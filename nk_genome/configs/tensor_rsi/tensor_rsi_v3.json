@@ -274,9 +274,13 @@
     },
     {
       "id": "O3",
-      "name": "TEST_ORACLE_HARDENING",
+      "name": "TEST_PORTFOLIO_OPTIMIZE",
       "tracks": ["CODE_TRACK"],
-      "description": "Rafforzamento test zero-mock in staging su branch e mutanti."
+      "bandit_eligible": false,
+      "rule_triggered": true,
+      "triggers": ["T1", "T2", "T3", "T4", "T5"],
+      "sub_operators": ["O3a_STRENGTHEN", "O3b_REPLACE_DOMINATED", "O3c_SET_COVER_COMPACT"],
+      "description": "Governatore deterministico 3-Zone su portafoglio test Grid-7 (no bandit)."
     },
     {
       "id": "O4",
@@ -291,6 +295,15 @@
       "description": "Allineamento deterministico documentazione, gemelli e STE100."
     }
   ],
+  "test_portfolio_governor": {
+    "cap_per_grid": 150,
+    "p0_sub_cap": 30,
+    "green_max": 90,
+    "amber_t4_trigger": 105,
+    "red_audit_trigger": 120,
+    "max_rho": 3.0,
+    "escape_rate_30d_max": 0.05
+  },
   "bandit": {
     "cold_max_n": 12,
     "warm_max_n": 30,

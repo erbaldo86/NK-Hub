@@ -9,9 +9,10 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-from ..nk_common.transcript_io import wal_bucket_hash
+from ..nk_common.staging_manifest import is_reparse_entry
+from ..nk_common.wal_scope import repo_wal_bucket_hash
 from .constants import compute_sha256
 from .io_and_paths import (
     _atomic_write_bytes,
@@ -21,21 +22,51 @@ from .io_and_paths import (
     get_repo_batch_mutex_name,
 )
 from .journal import BatchJournalV2
+from .journal_multi import MultiBatchJournalV3
 from .mutex import Win32NamedMutex
+
+def wal_bucket_hash(workspace_root: Union[str, Path]) -> str:
+    """Alias retrocompatibile delegato a repo_wal_bucket_hash in wal_scope."""
+    return repo_wal_bucket_hash(workspace_root)
+_WAL_SCAN_SKIP_DIRS = frozenset({".git", ".staging", "__pycache__", ".pytest_cache"})
+
+
+def _scan_dir_wal_buckets(
+    cur_dir: Path, temp_wal_root: Path, wal_dirs: List[Path], stack: List[Tuple[Path, int]], depth: int
+) -> None:
+    try:
+        with os.scandir(cur_dir) as it:
+            for entry in it:
+                if entry.name in _WAL_SCAN_SKIP_DIRS or not entry.is_dir(follow_symlinks=False):
+                    continue
+                sub_p = Path(entry.path)
+                if is_reparse_entry(sub_p):
+                    continue
+                b_dir = temp_wal_root / repo_wal_bucket_hash(sub_p)
+                if b_dir.is_dir() and b_dir not in wal_dirs:
+                    wal_dirs.append(b_dir)
+                stack.append((sub_p, depth + 1))
+    except OSError:
+        return
 
 
 class WriteAheadLogManager:
     """Gestisce i file Write-Ahead Log per l'isolamento e il ripristino 2PC."""
 
-    def __init__(self, wal_dir: Optional[Union[str, Path]] = None) -> None:
+    def __init__(
+        self,
+        wal_dir: Optional[Union[str, Path]] = None,
+        repo_root: Optional[Union[str, Path]] = None,
+    ) -> None:
         self.custom_wal_dir = Path(wal_dir) if wal_dir else None
+        self.repo_root = Path(repo_root).resolve() if repo_root else None
 
     def _get_wal_dir(self, target_file: Path) -> Path:
         if self.custom_wal_dir is not None:
             wal_dir = self.custom_wal_dir
         elif os.environ.get("NK_WAL_IN_TEMP", "1") != "0":
-            ws_hash = wal_bucket_hash(target_file.parent)
-            wal_dir = Path(tempfile.gettempdir()) / "nk_2pc_wal" / ws_hash
+            scope_root = self.repo_root if self.repo_root is not None else target_file.parent
+            wal_dir = Path(tempfile.gettempdir()) / "nk_2pc_wal" / repo_wal_bucket_hash(scope_root)
         else:
             wal_dir = target_file.parent / ".wal"
         wal_dir.mkdir(parents=True, exist_ok=True)
@@ -126,12 +157,30 @@ class WriteAheadLogManager:
         _replace_with_retry(wal_file, q_dest)
         return q_dest
 
+    def _collect_repo_wal_dirs(self, root: Path, real_root: Path, temp_wal_root: Path) -> List[Path]:
+        """Raccoglie le directory WAL del solo repository corrente senza iterare tutto %TEMP%."""
+        wal_dirs: List[Path] = []
+        for cand in (root / ".wal", self.custom_wal_dir):
+            if cand is not None and cand.is_dir() and cand not in wal_dirs:
+                wal_dirs.append(cand)
+        if not temp_wal_root.is_dir():
+            return wal_dirs
+        root_bucket = temp_wal_root / repo_wal_bucket_hash(real_root)
+        if root_bucket.is_dir() and root_bucket not in wal_dirs:
+            wal_dirs.append(root_bucket)
+        stack: List[Tuple[Path, int]] = [(real_root, 0)]
+        while stack:
+            cur_dir, depth = stack.pop()
+            if depth < 4:
+                _scan_dir_wal_buckets(cur_dir, temp_wal_root, wal_dirs, stack, depth)
+        return wal_dirs
+
     def recover(
         self,
         root_dir: Union[str, Path],
         stale_age_sec: float = 10.0,
     ) -> List[Dict[str, Any]]:
-        """Ripristina BatchJournalV2 e file WAL in root/.wal e %TEMP%\\nk_2pc_wal sotto mutex di repo."""
+        """Ripristina BatchJournalV3 PREPARED, BatchJournalV2 e file WAL scoped al repository."""
         root = Path(root_dir).resolve()
         real_root = Path(os.path.realpath(str(root)))
         recovered: List[Dict[str, Any]] = []
@@ -142,39 +191,21 @@ class WriteAheadLogManager:
             is_path=False,
         ):
             now = time.time()
-            journal_rec, rolled_back_norms = BatchJournalV2.recover_crashed_batches(
-                root
+            v3_norms: Set[str] = set()
+            recovered.extend(
+                MultiBatchJournalV3.recover_all_batches(
+                    root, prepared_only=True, rolled_back_norms_out=v3_norms
+                )
             )
+            journal_rec, rolled_back_norms = BatchJournalV2.recover_crashed_batches(root)
+            rolled_back_norms.update(v3_norms)
             recovered.extend(journal_rec)
 
-            wal_dirs: List[Path] = []
-            root_wal = root / ".wal"
-            if root_wal.exists() and root_wal.is_dir():
-                wal_dirs.append(root_wal)
-
-            if (
-                self.custom_wal_dir is not None
-                and self.custom_wal_dir.exists()
-                and self.custom_wal_dir.is_dir()
-                and self.custom_wal_dir not in wal_dirs
-            ):
-                wal_dirs.append(self.custom_wal_dir)
-
             temp_wal_root = Path(tempfile.gettempdir()) / "nk_2pc_wal"
-            if temp_wal_root.exists() and temp_wal_root.is_dir():
-                if temp_wal_root not in wal_dirs:
-                    wal_dirs.append(temp_wal_root)
-                for sub_w in temp_wal_root.iterdir():
-                    if (
-                        sub_w.is_dir()
-                        and sub_w.name.lower() != "quarantine"
-                        and sub_w not in wal_dirs
-                    ):
-                        wal_dirs.append(sub_w)
-
+            wal_dirs = self._collect_repo_wal_dirs(root, real_root, temp_wal_root)
             seen_wals: Set[Path] = set()
             for w_dir in wal_dirs:
-                if not w_dir.is_dir() or w_dir.name.lower() == "quarantine":
+                if not w_dir.is_dir() or w_dir.name.lower() == "quarantine" or w_dir == temp_wal_root:
                     continue
                 is_temp_scan = (
                     w_dir == temp_wal_root or temp_wal_root in w_dir.parents
@@ -185,31 +216,23 @@ class WriteAheadLogManager:
                         continue
                     seen_wals.add(wal_file)
                     try:
-                        with open(
-                            _win_long_path(wal_file), "r", encoding="utf-8-sig"
-                        ) as f:
+                        with open(_win_long_path(wal_file), "r", encoding="utf-8-sig") as f:
                             data = json.load(f)
                         if not isinstance(data, dict):
                             raise ValueError("Il record WAL non e un oggetto JSON.")
                         raw_target_str = str(data.get("target_path", "")).strip()
                         state = str(data.get("state", "")).strip()
-                        if not raw_target_str or state not in (
-                            "COMMITTED",
-                            "PREPARED",
-                            "ABORTED",
-                        ):
-                            raise ValueError(
-                                f"Campi WAL obbligatori mancanti o stato invalido ({state!r})."
-                            )
+                        if not raw_target_str or state not in ("COMMITTED", "PREPARED", "ABORTED"):
+                            raise ValueError(f"Campi WAL obbligatori mancanti o stato invalido ({state!r}).")
                         ts_utc = float(data.get("timestamp_utc", 0.0))
                     except Exception as parse_exc:
+                        if w_dir == temp_wal_root:
+                            continue
                         try:
                             q_path = self._quarantine_corrupt_wal(wal_file, w_dir)
                             recovered.append({
-                                "wal_file": str(wal_file),
-                                "quarantined_to": str(q_path),
-                                "error": str(parse_exc),
-                                "action": "QUARANTINED_CORRUPT",
+                                "wal_file": str(wal_file), "quarantined_to": str(q_path),
+                                "error": str(parse_exc), "action": "QUARANTINED_CORRUPT",
                             })
                         except Exception as q_exc:
                             recovered.append({
@@ -223,12 +246,8 @@ class WriteAheadLogManager:
                         tx_id = str(data.get("tx_id", ""))
                         target = Path(raw_target_str)
                         target_real = Path(os.path.realpath(str(target)))
-                        if is_temp_scan:
-                            if (
-                                target_real != real_root
-                                and real_root not in target_real.parents
-                            ):
-                                continue
+                        if is_temp_scan and target_real != real_root and real_root not in target_real.parents:
+                            continue
 
                         staging_raw = str(data.get("staging_path", "")).strip()
                         staging = Path(staging_raw) if staging_raw else Path()
@@ -239,20 +258,12 @@ class WriteAheadLogManager:
                         action_taken = "NONE"
                         with Win32NamedMutex(target, timeout_ms=2000):
                             if target_norm in rolled_back_norms:
-                                if (
-                                    staging_raw
-                                    and staging != target
-                                    and _win_long_path(staging).exists()
-                                ):
+                                if staging_raw and staging != target and _win_long_path(staging).exists():
                                     _unlink_with_retry(staging)
                                 _unlink_with_retry(wal_file)
                                 action_taken = "PURGED_AFTER_BATCH_ROLLBACK"
                             elif state == "COMMITTED":
-                                if (
-                                    staging_raw
-                                    and staging != target
-                                    and _win_long_path(staging).exists()
-                                ):
+                                if staging_raw and staging != target and _win_long_path(staging).exists():
                                     stg_bytes = _win_long_path(staging).read_bytes()
                                     if compute_sha256(stg_bytes) == expected_sha:
                                         _atomic_write_bytes(target, stg_bytes)
@@ -261,37 +272,22 @@ class WriteAheadLogManager:
                                 _unlink_with_retry(wal_file)
                             elif state == "PREPARED":
                                 if age >= stale_age_sec:
-                                    if (
-                                        staging_raw
-                                        and staging != target
-                                        and _win_long_path(staging).exists()
-                                    ):
+                                    if staging_raw and staging != target and _win_long_path(staging).exists():
                                         _unlink_with_retry(staging)
                                     _unlink_with_retry(wal_file)
                                     action_taken = "ABORTED_STALE"
                                 else:
                                     action_taken = "SKIPPED_ACTIVE"
                             elif state == "ABORTED":
-                                if (
-                                    staging_raw
-                                    and staging != target
-                                    and _win_long_path(staging).exists()
-                                ):
+                                if staging_raw and staging != target and _win_long_path(staging).exists():
                                     _unlink_with_retry(staging)
                                 _unlink_with_retry(wal_file)
                                 action_taken = "PURGED_ABORTED"
 
                         recovered.append({
-                            "wal_file": str(wal_file),
-                            "tx_id": tx_id,
-                            "state": state,
-                            "action": action_taken,
+                            "wal_file": str(wal_file), "tx_id": tx_id, "state": state, "action": action_taken,
                         })
                     except Exception as exc:
-                        recovered.append({
-                            "wal_file": str(wal_file),
-                            "error": str(exc),
-                            "action": "ERROR",
-                        })
+                        recovered.append({"wal_file": str(wal_file), "error": str(exc), "action": "ERROR"})
 
         return recovered

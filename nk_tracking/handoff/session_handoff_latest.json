@@ -1,25 +1,60 @@
 {
   "version": "1.0.0-Generation",
-  "steps": 189,
-  "tokens": 187025,
+  "steps": 175,
+  "tokens": 226448,
   "dirty_files": false,
   "project_root": "G:\\Il mio Drive\\Antigravity\\NK_Hub",
   "project_dirty_files": false,
   "stash_patch": null,
-  "baseline_tests": 513,
+  "baseline_tests": 161,
   "baseline_pass_rate_pct": 100.0,
-  "milestone": "NK-GEN-1.0.0",
-  "handoff_template": "Template 11",
-  "standby_mode": false,
+  "milestone": "NK-GEN-5.0.1-OPT-MERGED-ZIP",
+  "handoff_template": "Template 12",
+  "standby_mode": true,
   "unverified_claims": [],
-  "actual_tokens": 187025,
-  "estimated_tokens": 113482,
-  "conversation_id": "c49a9e6a-0680-4380-925b-96b581f854d1",
-  "turn": 1,
-  "state_sha256": "7e0d6479df2b11c3986980011f3b046924459f40302b7f71662a7a7e03c12710",
+  "actual_tokens": 226448,
+  "estimated_tokens": 146768,
+  "conversation_id": "2201eb30-ebea-43c1-acd8-db4a58e34613",
+  "turn": 0,
+  "state_sha256": "8e7515a9a80e5a2e07fe5ff8d35929a1a0b6d1500b9d1a9374a15ee6252c109b",
   "staging_state_sha256": "e8e057a4970fb9c1fa10e5b0c5944a27b0e3be653ee5caa1b280bb37cb574ebc",
+  "turn_phase": "IDLE_CHECKPOINT",
+  "manifest": {
+    "manifest_version": "1.0.0-Generation",
+    "handoff_type": "PASSIVE_STATE_HANDOFF",
+    "timestamp": "2026-11-27T00:07:37.218182+00:00",
+    "source_conversation_id": "2201eb30-ebea-43c1-acd8-db4a58e34613",
+    "active_mode": "MODE_D_DISCOVERY",
+    "rsi_state": {
+      "iteration": 0,
+      "delta_k": 0,
+      "fitness_q": 100.0,
+      "status": "CONVERGED_OPTIMAL"
+    },
+    "topology": {
+      "pattern": "HUB_AND_SPOKE_2_TIER",
+      "critic_role": "NK-Orchestrator",
+      "worker_role": "[4] NK-Delta-Architect"
+    },
+    "milestone_anchor_id": "NK-GEN-5.0.1-OPT-MERGED-ZIP",
+    "pentad_paths": {
+      "concept_map": "nk_genome/concept_map.md",
+      "structural_tree": "nk_genome/structural_tree.md",
+      "implementation_plan": "nk_genome/implementation_plan.md",
+      "repo_map": "nk_genome/repo_map.md",
+      "modules_dir": "nk_genome/modules"
+    },
+    "critic_state": {
+      "fsm_state": "BYPASSED",
+      "correction_attempts": 0,
+      "last_cold_review_gate": "NONE"
+    }
+  },
+  "pending_actions": [],
+  "last_failed_checks": [],
+  "last_summary": "Auto-checkpoint Template 12 su NK-GEN-5.0.1-OPT-MERGED-ZIP.",
   "prompt_lint": {
-    "mode": "auto",
+    "mode": "state-handoff",
     "passed": true,
     "violations_count": 0
   }

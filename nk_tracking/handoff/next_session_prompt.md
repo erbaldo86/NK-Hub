@@ -1,44 +1,41 @@
-# Turnkey Hand-off Prompt (Template 11: SOVEREIGN_SWARM_TASK_PROMPT)
+# [HANDOFF STATO SESSIONE NK-HUB] (Template 12: PASSIVE_SESSION_STATE_HANDOFF)
+Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
+[NK-ANCHOR:START:PASSIVE_STATE_HANDOFF]
 
-Riprendi la sessione dallo stato salvato con i protocolli intrinseci attivi.
+### 1. Identità e Percorsi Operativi
+- **Ruolo Ricevente:** `NK-Orchestrator` in modalità passiva `STANDBY`.
+- **Hub Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
+- **Project Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
+- **Milestone Anchor:** `NK-GEN-5.0.1-OPT-MERGED-ZIP`.
 
-Orchestra lo Swarm 2-Tier (`[RULE-01]`) sul progetto `G:/Il mio Drive/Antigravity/NK_Hub` per il Milestone `NK-GEN-1.0.0`.
+### 2. Stato Tecnico Verificato
+- **Baseline Test Certificati:** `161` test totali con pass rate `100.0%`.
+- **Workspace State SHA-256:** `8e7515a9a80e5a2e07fe5ff8d35929a1a0b6d1500b9d1a9374a15ee6252c109b`.
+- **Modalità Iniziale Gate L0:** `BYPASSED` (`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).
 
-### PASSO 0: Bootstrap, Cleanup e Intent Brief (`[RULE-00.4]`, `[RULE-00.6]`, `[RULE-01.3]`)
-1. Esegui `python scripts/nk_session_bootstrap.py` e ferma i server orfani con `python scripts/safe_cleanup_dev_servers.py`.
-2. Leggi l'Intent Brief salvato in `nk_tracking/reports_and_briefs/IB-*.md` e il piano `nk_genome/implementation_plan.md`.
-3. Registra il Builder operativo con `define_subagent(EnableWriteTools=True, EnableSubagentTools=False)` prima della Fase Build.
-4. Rispetta `[RULE-EPISTEMIC-HONESTY]` (`report-conflict`, divieto `PYTEST_CURRENT_TEST`/`currentframe`/`len(grants)`), `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.
-
-### FASE 1: Discovery e Audit in Sola Lettura (Mode D)
-- Delega con `invoke_subagent` e `<env_capsule>` la verifica dello stato reale a `NK-RSI-Auditor` e `NK-Security-DAST-Auditor`.
-- Partiziona i batch superiori a 8 query web su sub-agenti `research` paralleli.
-- Congela l'oracolo di test con `python scripts/nk_transcript_tools.py oracle-lock create --root "G:/Il mio Drive/Antigravity/NK_Hub"` (`[RULE-ORACLE-LOCK]`).
-- `STOP_GATE`: presenta i gap reali misurati (`Measure-First`) tramite `ask_question` prima di modificare i file.
-
-### FASE 2: Build Chirurgico in `.staging/` (Mode B/A)
-- Delega con `invoke_subagent` al Builder registrato (`EnableWriteTools=True`) la scrittura esclusiva in `G:/Il mio Drive/Antigravity/NK_Hub/.staging/`.
-- Inietta in `<env_capsule>` le regole `[RULE-EPISTEMIC-HONESTY]` (`report-conflict`, divieto `PYTEST_CURRENT_TEST`), `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.
-- Esegui il Two-Stage Grounding (`[RULE-02.5]`) leggendo il modello Pydantic target prima di modificare i dati.
-- Valida il codice in staging con `python scripts/ast_guard_validator.py --stage-dir "G:/Il mio Drive/Antigravity/NK_Hub/.staging"`.
-
-### FASE 3: Verifica Indipendente, Commit 2PC e Scribe
-- Delega a `NK-RSI-Auditor` la verifica indipendente dei test reali e la convergenza matematica:
-  `python scripts/rsi_convergence_engine.py --verify --root "G:/Il mio Drive/Antigravity/NK_Hub" --benchmark-suite "G:/Il mio Drive/Antigravity/NK_Hub/tests"`
-- Esegui la promozione atomica solo dopo esito `PASS` reale (`[RULE-EVIDENCE]`):
-  `python scripts/win32_2pc_engine.py --promote-staging --repo-root "G:/Il mio Drive/Antigravity/NK_Hub"`
-- Delega infine a `NK-Scribe-Agent` l'aggiornamento prepend-only di `PATCH_NOTES.md` e `repo_map.md`.
-
-### Capsule Info
+### 3. Ultima Attività Conclusa
+- **Sintesi Attività:** Sessione precedente chiusa con stato verificato.
 
 ```json
-{"step_index": 692, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-17T15:17:29Z", "content": "Created At: 2026-11-17T16:17:29+01:00 Completed At: 2026-11-17T16:17:29+01:00 Created At: 2026-11-17T16:17:29+01:00 Completed At: 2026-11-17T16:17:29+01:00 Show..."}
-{"step_index": 693, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-17T15:17:29Z", "content": "Created At: 2026-11-17T16:17:29+01:00 Completed At: 2026-11-17T16:17:29+01:00 Created At: 2026-11-17T16:17:29+01:00 Completed At: 2026-11-17T16:17:29+01:00 Show..."}
-{"step_index": 694, "source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "status": "DONE", "created_at": "2026-11-17T15:17:30Z", "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.  <SYSTEM_MESSAGE> ..."}
-{"step_index": 695, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-17T15:17:30Z"}
-{"step_index": 696, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-17T15:17:38Z", "content": "Created At: 2026-11-17T16:17:38+01:00 Completed At: 2026-11-17T16:17:41+01:00 Created At: 2026-11-17T16:17:38+01:00 Completed At: 2026-11-17T16:17:41+01:00 Comm..."}
-{"step_index": 697, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-17T15:17:42Z"}
-{"step_index": 698, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-11-17T15:17:49Z", "content": "Created At: 2026-11-17T16:17:49+01:00 Completed At: 2026-11-17T16:17:52+01:00 Created At: 2026-11-17T16:17:49+01:00 Completed At: 2026-11-17T16:17:52+01:00 Comm..."}
-{"step_index": 699, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-17T15:17:53Z", "content": "### Stato Avanzamento & Risultati Verificati  1. **Test Suite, Coverage & Governance Locali (`NK-GEN-1.0.0`):**    - Esteso [test_nk_registry_indexer.py](file:/..."}
-{"step_index": 700, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-17T15:20:17Z", "content": "<USER_REQUEST> /compact  </USER_REQUEST> <ADDITIONAL_METADATA> The current local time is: 2026-11-17T16:20:17+01:00. </ADDITIONAL_METADATA>"}
+{
+  "milestone_anchor_id": "NK-GEN-5.0.1-OPT-MERGED-ZIP",
+  "state_sha256": "8e7515a9a80e5a2e07fe5ff8d35929a1a0b6d1500b9d1a9374a15ee6252c109b",
+  "baseline_tests": 161,
+  "baseline_pass_rate_pct": 100.0,
+  "capsule_lines_summarized": 8,
+  "raw_transcript_included": false
+}
 ```
+
+### 4. Contesto Aperto Neutrale e Vincoli Costituzionali
+- **Stato Aperto:** Nessun task attivo pre-assegnato. In attesa di direttive utente.
+- **Invarianti Attivi:** Rispetta `[RULE-00]`, `[RULE-01]`, `[RULE-EPISTEMIC-HONESTY]`, `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.
+- **Neutralità Cognitiva (`AP-13`):** Il presente handoff non impone alcuna pista prescrittiva e preserva la piena libertà analitica.
+
+### 5. Protocollo Ricezione Standby
+1. Esegui `python -B -u "G:/Il mio Drive/Antigravity/NK_Hub/scripts/nk_session_bootstrap.py" --project-root "G:/Il mio Drive/Antigravity/NK_Hub"` e leggi passivamente `nk_genome/`.
+2. Conferma in modo sintetico l'acquisizione dello stato oggettivo.
+3. Vietato attivare `INTRINSIC_GOAL`, `INTRINSIC_PLAN`, invocare `ask_question` per proporre task autonomi o generare `implementation_plan.md`.
+4. Rimani in stato passivo `STANDBY` in attesa delle decisioni dell'utente.
+
+[NK-ANCHOR:END:PASSIVE_STATE_HANDOFF]

@@ -3,32 +3,62 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import os
 from pathlib import Path
+import stat
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from _internal.ast_repo_mapper.models import (
-    SymbolEdge,
-    SymbolNode,
-    SymbolType,
-)
+from _internal.ast_repo_mapper.models import SymbolEdge, SymbolNode, SymbolType
 from _internal.ast_repo_mapper.parser_resilient import ResilientParser
 from _internal.ast_repo_mapper.symbol_extractor import SymbolExtractor
 
 try:
-    from _internal.nk_common.ast_exports import (
-        group_lazy_exports_by_module,
-        resolve_dotted_module_file,
-    )
+    from _internal.nk_common.ast_exports import group_lazy_exports_by_module, resolve_dotted_module_file
 except ImportError:  # pragma: no cover
     import _internal.nk_common as _nk_common_pkg
 
     _stg_common_dir = str(Path(__file__).resolve().parent.parent / "nk_common")
     if hasattr(_nk_common_pkg, "__path__") and _stg_common_dir not in _nk_common_pkg.__path__:
         _nk_common_pkg.__path__.insert(0, _stg_common_dir)
-    from _internal.nk_common.ast_exports import (
-        group_lazy_exports_by_module,
-        resolve_dotted_module_file,
+    from _internal.nk_common.ast_exports import group_lazy_exports_by_module, resolve_dotted_module_file
+
+RACY_MTIME_WINDOW_NS = 2_000_000_000
+
+
+def read_and_stamp_file(path: Path) -> Tuple[str, Tuple[int, int, str]]:
+    """Legge i byte una sola volta e restituisce (testo_utf8, (mtime_ns, size, sha256))."""
+    with path.open("rb") as fh:
+        raw = fh.read()
+        st = os.fstat(fh.fileno())
+    return raw.decode("utf-8", errors="replace"), (st.st_mtime_ns, st.st_size, hashlib.sha256(raw).hexdigest())
+
+
+def is_file_stamp_valid(
+    path: Path, mtime_ns: int, size: int, sha256: str, cached_at_ns: Optional[int] = None
+) -> bool:
+    """Valida uno stamp file con verifica SHA-256 nella finestra racy-mtime."""
+    if not isinstance(sha256, str) or not sha256 or type(mtime_ns) is not int or type(size) is not int:
+        return False
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_mtime_ns != mtime_ns or st.st_size != size:
+        return False
+    eff_cached = cached_at_ns if type(cached_at_ns) is int else None
+    needs_hash = (
+        eff_cached is None
+        or abs(eff_cached - st.st_mtime_ns) <= RACY_MTIME_WINDOW_NS
+        or abs(time.time_ns() - st.st_mtime_ns) <= RACY_MTIME_WINDOW_NS
     )
+    if not needs_hash:
+        return True
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+    except OSError:
+        return False
 
 
 def _candidate_scripts_roots(file_path: Path, root_dir: Optional[Path]) -> List[Path]:
@@ -90,7 +120,7 @@ def _collect_from_internal_module(
     collected_nodes: Dict[str, SymbolNode],
     collected_edges: List[SymbolEdge],
     collected_calls: Dict[str, Set[str]],
-    dep_stamps: Dict[str, Tuple[float, int]],
+    dep_stamps: Dict[str, Tuple[int, int, str]],
 ) -> None:
     """Estrae simboli esportati da un modulo _internal mantenendo module_path della facade."""
     sub_file = _resolve_internal_file(mod_name, roots)
@@ -98,7 +128,6 @@ def _collect_from_internal_module(
         return
     try:
         resolved_sub = sub_file.resolve()
-        st = sub_file.stat()
     except OSError:
         return
 
@@ -108,13 +137,12 @@ def _collect_from_internal_module(
     )
     if visit_key in visited:
         return
-    visited.add(visit_key)
-    dep_stamps[str(sub_file)] = (st.st_mtime, st.st_size)
-
     try:
-        sub_content = sub_file.read_text(encoding="utf-8", errors="replace")
+        sub_content, stamp = read_and_stamp_file(sub_file)
     except OSError:
         return
+    visited.add(visit_key)
+    dep_stamps[str(sub_file)] = stamp
 
     sub_lines = sub_content.splitlines(keepends=True)
     sub_tree, _ = ResilientParser.parse_safe(sub_content, filename=facade_rel_str)
@@ -215,12 +243,9 @@ def extract_python_module_symbols(
     nodes_map: Dict[str, SymbolNode] = dict(extractor.graph.nodes)
     edges_list: List[SymbolEdge] = list(extractor.graph.edges)
     scope_calls_map: Dict[str, Set[str]] = {k: set(v) for k, v in extractor.scope_calls.items()}
-    dep_stamps: Dict[str, Tuple[float, int]] = {}
+    dep_stamps: Dict[str, Tuple[int, int, str]] = {}
 
-    is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in (
-        "scripts",
-        "schemas",
-    )
+    is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in ("scripts", "schemas")
     if is_canonical_script and isinstance(tree, ast.Module):
         roots = _candidate_scripts_roots(file_path, root_dir)
         visited: Set[Tuple[Path, Tuple[str, ...]]] = set()
@@ -230,53 +255,40 @@ def extract_python_module_symbols(
             mod = stmt.module
             if not (mod.startswith("_internal.") or mod.startswith("scripts._internal.")):
                 continue
-            wanted: Optional[Set[str]] = (
-                None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
-            )
+            wanted = None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
             _collect_from_internal_module(
-                mod_name=mod,
-                wanted_names=wanted,
-                roots=roots,
-                facade_rel_str=rel_str,
-                visited=visited,
-                collected_nodes=nodes_map,
-                collected_edges=edges_list,
-                collected_calls=scope_calls_map,
-                dep_stamps=dep_stamps,
+                mod, wanted, roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
             )
 
         for mod_name, lazy_names in group_lazy_exports_by_module(tree).items():
-            if not (
-                mod_name.startswith("_internal.")
-                or mod_name.startswith("scripts._internal.")
-            ):
+            if not (mod_name.startswith("_internal.") or mod_name.startswith("scripts._internal.")):
                 continue
             _collect_from_internal_module(
-                mod_name=mod_name,
-                wanted_names=set(lazy_names),
-                roots=roots,
-                facade_rel_str=rel_str,
-                visited=visited,
-                collected_nodes=nodes_map,
-                collected_edges=edges_list,
-                collected_calls=scope_calls_map,
-                dep_stamps=dep_stamps,
+                mod_name, set(lazy_names), roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
             )
 
-    deps_meta = [[p, m, s] for p, (m, s) in sorted(dep_stamps.items())]
+    deps_meta = [[p, m, s, h] for p, (m, s, h) in sorted(dep_stamps.items())]
     return list(nodes_map.values()), edges_list, scope_calls_map, deps_meta
 
 
-def internal_deps_still_valid(c_entry: Dict[str, Any]) -> bool:
-    """Verifica se eventuali dipendenze _internal memorizzate in cache sono ancora valide."""
-    for item in c_entry.get("internal_deps", ()):
-        if not isinstance(item, (list, tuple)) or len(item) != 3:
+def are_internal_deps_fresh(deps: Any, cached_at_ns: Optional[int] = None) -> bool:
+    """Verifica freschezza delle dipendenze _internal con fail-closed sulle vecchie 3-tuple."""
+    if deps is None:
+        return True
+    if not isinstance(deps, (list, tuple)):
+        return False
+    for item in deps:
+        if not isinstance(item, (list, tuple)) or len(item) != 4:
             return False
-        dep_path_str, dep_mtime, dep_size = item
-        try:
-            st = Path(str(dep_path_str)).stat()
-        except OSError:
-            return False
-        if st.st_mtime != dep_mtime or st.st_size != dep_size:
+        dep_path_str, dep_mtime_ns, dep_size, dep_sha256 = item
+        if not is_file_stamp_valid(
+            Path(str(dep_path_str)), dep_mtime_ns, dep_size, dep_sha256, cached_at_ns=cached_at_ns
+        ):
             return False
     return True
+
+
+def internal_deps_still_valid(c_entry: Dict[str, Any], cached_at_ns: Optional[int] = None) -> bool:
+    """Verifica se eventuali dipendenze _internal memorizzate in cache sono ancora valide."""
+    eff_cached = cached_at_ns if cached_at_ns is not None else c_entry.get("cached_at_ns")
+    return are_internal_deps_fresh(c_entry.get("internal_deps", ()), cached_at_ns=eff_cached)

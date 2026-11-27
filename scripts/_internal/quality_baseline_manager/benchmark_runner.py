@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -30,19 +31,26 @@ _ORIG_SUBPROCESS_RUN = subprocess.run
 _TESTSUITES_TIME_RE = re.compile(r'<testsuites\b[^>]*\btime="([0-9]+(?:\.[0-9]+)?)"')
 
 
-def _count_live_skills_overlay(ws_root: Path, deleted_rel: set[str], stg_dir: Optional[Path] = None) -> int:
+def _count_live_skills_overlay(
+    ws_root: Path,
+    deleted_rel: set[str],
+    stg_dir: Optional[Path] = None,
+    *,
+    include_staging: bool = True,
+) -> int:
     """Conta le skill canoniche con SKILL.md applicando overlay .staging/lane e tombstone."""
-    eff_stg = stg_dir or (ws_root / ".staging")
     skill_dirs: set[str] = set()
     prod_skills = ws_root / ".agents" / "skills"
     if prod_skills.is_dir():
         for sk_md in prod_skills.glob("*/SKILL.md"):
             if f".agents/skills/{sk_md.parent.name}/SKILL.md" not in deleted_rel:
                 skill_dirs.add(sk_md.parent.name)
-    stg_skills = eff_stg / ".agents" / "skills"
-    if stg_skills.is_dir():
-        for sk_md in stg_skills.glob("*/SKILL.md"):
-            skill_dirs.add(sk_md.parent.name)
+    if include_staging:
+        eff_stg = stg_dir or (ws_root / ".staging")
+        stg_skills = eff_stg / ".agents" / "skills"
+        if stg_skills.is_dir():
+            for sk_md in stg_skills.glob("*/SKILL.md"):
+                skill_dirs.add(sk_md.parent.name)
     return len(skill_dirs)
 
 
@@ -84,10 +92,15 @@ def _load_deleted_rel(del_manifest: Path) -> set[str]:
     return {str(item).replace("\\", "/").lstrip("/") for item in items if str(item).strip()}
 
 
-def _collect_overlay_tests(ws_root: Path, deleted_rel: set[str], stg_dir: Optional[Path] = None) -> Dict[str, Path]:
+def _collect_overlay_tests(
+    ws_root: Path,
+    deleted_rel: set[str],
+    stg_dir: Optional[Path] = None,
+    *,
+    include_staging: bool = True,
+) -> Dict[str, Path]:
     """Raccoglie i file test_*.py attivi in overlay staging/lane > produzione."""
     prod_tests = ws_root / "tests"
-    stg_tests = (stg_dir or (ws_root / ".staging")) / "tests"
     overlay_tests: Dict[str, Path] = {}
     if prod_tests.is_dir():
         for tf in sorted(prod_tests.rglob("test_*.py")):
@@ -95,16 +108,20 @@ def _collect_overlay_tests(ws_root: Path, deleted_rel: set[str], stg_dir: Option
                 rel_k = tf.relative_to(prod_tests).as_posix()
                 if f"tests/{rel_k}" not in deleted_rel:
                     overlay_tests[rel_k] = tf
-    if stg_tests.is_dir():
-        for tf in sorted(stg_tests.rglob("test_*.py")):
-            if "__pycache__" not in tf.parts:
-                overlay_tests[tf.relative_to(stg_tests).as_posix()] = tf
+    if include_staging:
+        stg_tests = (stg_dir or (ws_root / ".staging")) / "tests"
+        if stg_tests.is_dir():
+            for tf in sorted(stg_tests.rglob("test_*.py")):
+                if "__pycache__" not in tf.parts:
+                    overlay_tests[tf.relative_to(stg_tests).as_posix()] = tf
     return overlay_tests
 
 
-def _collect_overlay_py_scripts(ws_root: Path, eff_stg: Path, deleted_rel: set[str]) -> Dict[str, Path]:
-    """Raccoglie i file Python attivi in scripts/ combinando produzione e staging/lane."""
-    prod_scripts, stg_scripts = ws_root / "scripts", eff_stg / "scripts"
+def _collect_overlay_py_scripts(
+    ws_root: Path, eff_stg: Optional[Path], deleted_rel: set[str]
+) -> Dict[str, Path]:
+    """Raccoglie i file Python attivi in scripts/ combinando produzione ed eventuale staging/lane."""
+    prod_scripts = ws_root / "scripts"
     py_map: Dict[str, Path] = {}
     if prod_scripts.is_dir():
         for pf in sorted(prod_scripts.rglob("*.py")):
@@ -112,17 +129,26 @@ def _collect_overlay_py_scripts(ws_root: Path, eff_stg: Path, deleted_rel: set[s
                 rel_k = pf.relative_to(ws_root).as_posix()
                 if rel_k not in deleted_rel:
                     py_map[rel_k] = pf
-    if stg_scripts.is_dir():
-        for pf in sorted(stg_scripts.rglob("*.py")):
-            if "__pycache__" not in pf.parts:
-                py_map[pf.relative_to(eff_stg).as_posix()] = pf
+    if eff_stg is not None:
+        stg_scripts = eff_stg / "scripts"
+        if stg_scripts.is_dir():
+            for pf in sorted(stg_scripts.rglob("*.py")):
+                if "__pycache__" not in pf.parts:
+                    py_map[pf.relative_to(eff_stg).as_posix()] = pf
     return py_map
 
 
-def _measure_live_sast_violations(ws_root: Path, deleted_rel: set[str], stg_dir: Optional[Path] = None) -> Optional[int]:
+def _measure_live_sast_violations(
+    ws_root: Path,
+    deleted_rel: set[str],
+    stg_dir: Optional[Path] = None,
+    *,
+    include_staging: bool = True,
+) -> Optional[int]:
     """Conta in sola lettura le violazioni SAST live nei file Python attivi se scripts/ esiste."""
-    eff_stg = stg_dir or (ws_root / ".staging")
-    if not (ws_root / "scripts").is_dir() and not (eff_stg / "scripts").is_dir():
+    eff_stg = (stg_dir or (ws_root / ".staging")) if include_staging else None
+    has_stg_scripts = eff_stg is not None and (eff_stg / "scripts").is_dir()
+    if not (ws_root / "scripts").is_dir() and not has_stg_scripts:
         return None
     try:
         from ast_guard_validator import ASTGuardValidator
@@ -147,7 +173,7 @@ def _build_qbm_env() -> Dict[str, str]:
     env = os.environ.copy()
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"})
     env.setdefault("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-    env.setdefault("NK_PYTEST_WORKERS", str(min(12, max(2, os.cpu_count() or 4))))
+    env.setdefault("NK_PYTEST_WORKERS", str(min(4, max(2, os.cpu_count() or 4))))
     for cov_env_k in ("COV_CORE_SOURCE", "COV_CORE_CONFIG", "COV_CORE_DATAFILE", "COVERAGE_PROCESS_START"):
         env.pop(cov_env_k, None)
     return env
@@ -164,18 +190,30 @@ def _extract_junit_wall_s(junit_xml: Path, fallback_s: float) -> float:
     return round(float(fallback_s), 2)
 
 
+def _assign_qbm_pythonpath(base_paths: List[str], env: Dict[str, str]) -> None:
+    if existing_pp := env.get("PYTHONPATH", ""):
+        base_paths.append(existing_pp)
+    env["PYTHONPATH"] = os.pathsep.join(base_paths)
+
+
 def _prepare_qbm_targets(
-    ws_root: Path, mirror_dir: Optional[Path], overlay_tests: Dict[str, Path], env: Dict[str, str], stg_dir: Optional[Path] = None,
+    ws_root: Path,
+    mirror_dir: Optional[Path],
+    overlay_tests: Dict[str, Path],
+    env: Dict[str, str],
+    stg_dir: Optional[Path] = None,
+    *,
+    include_staging: bool = True,
 ) -> Tuple[Path, List[str]]:
     """Configura PYTHONPATH e target pytest per mirror NVMe o workspace temporaneo."""
     if mirror_dir is not None:
         env["PYTHONPATH"] = str(mirror_dir)
         return mirror_dir, [str(mirror_dir / "tests")]
+    if not include_staging:
+        _assign_qbm_pythonpath([str(ws_root)], env)
+        return ws_root, [str(ws_root / "tests")]
     eff_stg = stg_dir or (ws_root / ".staging")
-    py_paths = ([str(eff_stg)] if eff_stg.is_dir() else []) + [str(ws_root)]
-    if existing_pp := env.get("PYTHONPATH", ""):
-        py_paths.append(existing_pp)
-    env["PYTHONPATH"] = os.pathsep.join(py_paths)
+    _assign_qbm_pythonpath(([str(eff_stg)] if eff_stg.is_dir() else []) + [str(ws_root)], env)
     stg_tests_dir = eff_stg / "tests"
     tgts = [str(overlay_tests[k]) for k in sorted(overlay_tests)] if stg_tests_dir.is_dir() else [str(ws_root / "tests")]
     return ws_root, tgts
@@ -272,34 +310,81 @@ def _format_qbm_live_result(parsed: Dict[str, Any], cov_metrics: Dict[str, float
     return result
 
 
+def _invoke_skills_counter(
+    ws_root: Path, deleted_rel: set[str], stg_dir: Optional[Path], include_staging: bool
+) -> int:
+    skills_fn = _facade_attr("_count_live_skills_overlay", _count_live_skills_overlay)
+    try:
+        params = inspect.signature(skills_fn).parameters
+        accepts_inc = "include_staging" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        accepts_inc = False
+    eff_stg = stg_dir if include_staging else None
+    if accepts_inc:
+        return int(skills_fn(ws_root, deleted_rel, stg_dir=eff_stg, include_staging=include_staging))
+    return int(skills_fn(ws_root, deleted_rel, stg_dir=eff_stg))
+
+
+def _strip_mirror_staging_for_prod(mirror_dir: Optional[Path]) -> None:
+    """Rimuove artefatti .staging nel mirror NVMe per misurazione produzione pura."""
+    if mirror_dir is None:
+        return
+    mir_stg = mirror_dir / ".staging"
+    if mir_stg.exists():
+        safe_rmtree(mir_stg)
+        mir_stg.mkdir(exist_ok=True)
+        (mir_stg / ".gitkeep").write_text("", encoding="utf-8")
+
+
+def _resolve_qbm_ws_and_stg(
+    workspace_root: Optional[Path], lane_id: Optional[str], staging_dir: Optional[Path], include_staging: bool
+) -> Tuple[Path, Optional[Path], Optional[str], set[str]]:
+    if workspace_root is None:
+        s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
+        ws_root = s_dir.parent.parent if s_dir.parent.name == ".staging" else s_dir.parent
+    else:
+        ws_root = Path(workspace_root).resolve()
+    if not include_staging:
+        return ws_root, None, None, set()
+    stg_dir, norm_lane = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=staging_dir)
+    return ws_root, stg_dir, norm_lane, _load_deleted_rel(stg_dir / ".deleted_files.json")
+
+
 def measure_live_pytest_metrics(
     workspace_root: Optional[Path] = None,
     with_coverage: bool = False,
     *,
     lane_id: Optional[str] = None,
     staging_dir: Optional[Path] = None,
+    include_staging: bool = True,
 ) -> dict:
-    """Esegue pytest reale NVMe con overlay .staging/[lanes/<id>/] e separa skipped da failed."""
-    if workspace_root is None:
-        s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
-        ws_root = s_dir.parent.parent if s_dir.parent.name == ".staging" else s_dir.parent
-    else:
-        ws_root = Path(workspace_root).resolve()
-
-    stg_dir, norm_lane = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=staging_dir)
-    deleted_rel = _load_deleted_rel(stg_dir / ".deleted_files.json")
-    overlay_tests = _collect_overlay_tests(ws_root, deleted_rel, stg_dir=stg_dir)
-    skills_cnt = _facade_attr("_count_live_skills_overlay", _count_live_skills_overlay)(ws_root, deleted_rel)
-    sast_cnt = _measure_live_sast_violations(ws_root, deleted_rel, stg_dir=stg_dir)
+    """Esegue pytest reale NVMe (solo produzione se include_staging=False, altrimenti overlay)."""
+    ws_root, stg_dir, norm_lane, deleted_rel = _resolve_qbm_ws_and_stg(
+        workspace_root, lane_id, staging_dir, include_staging
+    )
+    overlay_tests = _collect_overlay_tests(ws_root, deleted_rel, stg_dir=stg_dir, include_staging=include_staging)
+    skills_cnt = _invoke_skills_counter(ws_root, deleted_rel, stg_dir, include_staging)
+    sast_cnt = _measure_live_sast_violations(ws_root, deleted_rel, stg_dir=stg_dir, include_staging=include_staging)
     if not overlay_tests:
         return _format_qbm_live_result({}, {}, 0.0, 0, skills_cnt, sast_cnt)
 
     env = _build_qbm_env()
     sub_mod = _facade_attr("subprocess", subprocess)
     is_real_ws = not is_temp_workspace(ws_root)
-    mirror_dir = mirror_workspace_to_nvme(ws_root, staging_dir=stg_dir, prefix="nk_qbm_iso_", apply_overlay=True, lane_id=norm_lane) if is_real_ws else None
+    mirror_dir = (
+        mirror_workspace_to_nvme(
+            ws_root, staging_dir=stg_dir, prefix="nk_qbm_iso_",
+            apply_overlay=include_staging, lane_id=norm_lane,
+        )
+        if is_real_ws
+        else None
+    )
+    if not include_staging:
+        _strip_mirror_staging_for_prod(mirror_dir)
     try:
-        run_cwd, pytest_targets = _prepare_qbm_targets(ws_root, mirror_dir, overlay_tests, env, stg_dir=stg_dir)
+        run_cwd, pytest_targets = _prepare_qbm_targets(
+            ws_root, mirror_dir, overlay_tests, env, stg_dir=stg_dir, include_staging=include_staging
+        )
         can_par = _can_use_qbm_parallel(is_real_ws, len(overlay_tests), sub_mod)
         par_out = _run_qbm_parallel_nvme(mirror_dir, env, with_coverage) if (can_par and mirror_dir is not None) else None
         if par_out is None:

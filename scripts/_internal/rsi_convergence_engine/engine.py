@@ -18,10 +18,11 @@ from _internal.rsi_convergence_engine.constants import (
 )
 from _internal.rsi_convergence_engine.ecosystem_verify import verify_ecosystem_impl
 from _internal.rsi_convergence_engine.gt14_probes import emit_gt14_bundle_impl
+from _internal.rsi_convergence_engine.lane_audit_helpers import verify_telemetry_chain_locked
 from _internal.rsi_convergence_engine.loop_and_cove import (
     append_telemetry_record_impl, check_hard_gate_regression_impl, compute_files_state_hash_impl,
     compute_record_hash_impl, extract_script_supported_flags_impl, get_last_telemetry_hash_impl,
-    run_convergence_loop_impl, verify_cli_flags_cove_impl, verify_telemetry_chain_impl,
+    run_convergence_loop_impl, verify_cli_flags_cove_impl, verify_telemetry_chain_impl,  # noqa: F401
 )
 from _internal.rsi_convergence_engine.profiles import compute_delta, compute_fitness, compute_fitness_v2
 from _internal.rsi_convergence_engine.sast_scanner import scan_sast_and_mojibake_impl
@@ -96,8 +97,11 @@ class RSIConvergenceEngine:
         d_k = compute_delta(defects, profile=profile)
         return d_k == 0 and compute_fitness(defects, delta_k=d_k, profile=profile) >= 100.0
     @staticmethod
-    def check_hard_gate_regression(prev_defects: RSIDefectVector, curr_defects: RSIDefectVector, strict_monotonic: bool = False) -> Tuple[bool, str]:
-        return check_hard_gate_regression_impl(prev_defects, curr_defects, strict_monotonic=strict_monotonic)
+    def check_hard_gate_regression(
+        prev_defects: RSIDefectVector, curr_defects: RSIDefectVector, strict_monotonic: bool = False,
+        *, allow_compaction: bool = False,
+    ) -> Tuple[bool, str]:
+        return check_hard_gate_regression_impl(prev_defects, curr_defects, strict_monotonic=strict_monotonic, allow_compaction=allow_compaction)
     @staticmethod
     def compute_files_state_hash(target_files: Sequence[Path | str]) -> str: return compute_files_state_hash_impl(target_files)
     @staticmethod
@@ -105,18 +109,28 @@ class RSIConvergenceEngine:
     def _get_last_telemetry_hash(self) -> str: return get_last_telemetry_hash_impl(self)
     def append_telemetry_record(self, record: RSIIterationRecord) -> RSIIterationRecord: return append_telemetry_record_impl(self, record)
     def verify_telemetry_chain(self, telemetry_path: Optional[Path] = None) -> Tuple[bool, int, str]:
-        return verify_telemetry_chain_impl(self, telemetry_path=telemetry_path)
+        target = Path(telemetry_path) if telemetry_path else self.telemetry_path
+        return verify_telemetry_chain_locked(target, self.workspace_root, self._compute_record_hash)
     def run_convergence_loop(
         self, evaluate_fn: Callable[[int], RSIDefectVector], refine_fn: Optional[Callable[[int, RSIDefectVector], bool]] = None,
         target_files: Optional[Sequence[Path | str]] = None, mode: str = "mode_a", session_id: Optional[str] = None, profile: str = "code_rsi",
+        *, allow_compaction: bool = False,
     ) -> RSISessionReport:
-        return run_convergence_loop_impl(self, evaluate_fn, refine_fn=refine_fn, target_files=target_files, mode=mode, session_id=session_id, profile=profile)
-    def _resolve_candidate(self, root: Path, rel_path: str) -> Path: return resolve_candidate_impl(root, rel_path)
+        return run_convergence_loop_impl(self, evaluate_fn, refine_fn=refine_fn, target_files=target_files, mode=mode, session_id=session_id, profile=profile, allow_compaction=allow_compaction)
+    def _resolve_candidate(
+        self, root: Path, rel_path: str, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    ) -> Path:
+        return resolve_candidate_impl(root, rel_path, lane_id=lane_id, staging_dir=staging_dir)
     @staticmethod
-    def _collect_overlay_md_files(root: Path, rel_subdir: str, recursive: bool = True) -> List[Path]:
-        return _collect_overlay_md_files(root=root, rel_subdir=rel_subdir, recursive=recursive)
-    def _extract_script_supported_flags(self, script_path: Path) -> Set[str]: return extract_script_supported_flags_impl(script_path)
-    def verify_cli_flags_cove(self, root_dir: Optional[Path] = None) -> Dict[str, Any]: return verify_cli_flags_cove_impl(self, root_dir=root_dir)
+    def _collect_overlay_md_files(
+        root: Path, rel_subdir: str, recursive: bool = True, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    ) -> List[Path]:
+        return _collect_overlay_md_files(root=root, rel_subdir=rel_subdir, recursive=recursive, lane_id=lane_id, staging_dir=staging_dir)
+    def _extract_script_supported_flags(self, script_path: Path, *, staging_dir: Optional[Path] = None) -> Set[str]: return extract_script_supported_flags_impl(script_path, staging_dir=staging_dir)
+    def verify_cli_flags_cove(
+        self, root_dir: Optional[Path] = None, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        return verify_cli_flags_cove_impl(self, root_dir=root_dir, lane_id=lane_id, staging_dir=staging_dir)
     def run_vibe_check(
         self, target_path: Path | str, profile: str = "vibe_sprint_micro_rsi",
         sast_report: Optional[Path | str] = None, strict_verify: bool = False, strict_profile: bool = False,
@@ -131,7 +145,10 @@ class RSIConvergenceEngine:
     ) -> Dict[str, Any]:
         return run_benchmark_suite_impl(self, benchmark_suite, root_dir=root_dir, lane_id=lane_id, staging_dir=staging_dir)
     @staticmethod
-    def _load_staging_deleted_set(root: Path) -> Set[str]: return load_staging_deleted_set_impl(root)
+    def _load_staging_deleted_set(
+        root: Path, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    ) -> Set[str]:
+        return load_staging_deleted_set_impl(root, lane_id=lane_id, staging_dir=staging_dir)
     def _scan_sast_and_mojibake(
         self, root: Path, sast_report: Optional[Path | str] = None,
         lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,

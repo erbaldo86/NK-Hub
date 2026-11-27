@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, List, Optional, Tuple, Union
 
+from _internal.nk_common.constants import NK_LOCK_FILENAMES
 from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.paths import resolve_scripts_dir
 
@@ -135,7 +136,6 @@ RETRY_ATTEMPTS_IO = 5
 RETRY_DELAY_SEC_IO = 0.025
 IGNORED_STAGING_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".tmp", ".bak")
 _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
-from _internal.nk_common.constants import NK_LOCK_FILENAMES
 
 _LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
     item
@@ -157,6 +157,11 @@ _COMMON_GOV_DENYLIST: Tuple[str, ...] = _LOCK_DENY_ENTRIES + (
     "scripts/ast_guard_validator.py",
     "scripts/rsi_convergence_engine.py",
     "scripts/tensor_rsi.py",
+    ".agents/hooks.json",
+    "scripts/nk_transcript_tools.py",
+    "scripts/platform_runner.py",
+    "scripts/quality_baseline_manager.py",
+    "pytest.ini",
 )
 PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
 _COMMON_GOV_PREFIXES: Tuple[str, ...] = (
@@ -170,6 +175,7 @@ _COMMON_GOV_PREFIXES: Tuple[str, ...] = (
     "scripts/_internal/ast_guard_validator/",
     "scripts/_internal/rsi_convergence_engine/",
     "scripts/_internal/tensor_rsi/",
+    "scripts/_internal/nk_common/",
     "nk_genome/configs/tensor_rsi/",
 )
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)

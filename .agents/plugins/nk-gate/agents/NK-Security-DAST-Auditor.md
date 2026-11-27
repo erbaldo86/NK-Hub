@@ -5,8 +5,8 @@ version: "1.0.0-Generation"
 subagent: true
 mainAgent: false
 nk_tas_audit: "CRV-1.0.0-Generation"
-patch_version: 12
-nk_tas_date: "2026-11-23"
+patch_version: 13
+nk_tas_date: "2026-11-26"
 domain_id: "DOM-04"
 enable_write_tools: false
 enable_subagent_tools: false
@@ -37,10 +37,10 @@ Il tuo profilo nativo risiede in `.agents/agents/NK-Security-DAST-Auditor/agent.
 
 ## Verifica Deterministica e Soglie Wave 1 e Wave 2
 
-1. Esamina i report dell'Orchestratore lanciati con `python -B -u` in `nk_diagnostics/` (`exit_code: 0`).
-2. Valuta `python -B -u NK_Hub/scripts/ast_guard_validator.py --stage-dir NK_Hub/.staging --overlay-staging --quality-diff --json`.
-3. Valuta `python -B -u NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --profile evaluator --verify-holdout --json` con esito tri-stato.
-4. Valuta `python -B -u NK_Hub/scripts/platform_runner.py --pytest-isolated --overlay-staging --json` e `python -B -u NK_Hub/scripts/sbfl_pytest_bridge.py --collect-pass-coverage --hybrid-fl --json`.
+1. Esamina i report AST, DAST e SBFL per `--lane-id` lanciati con `python -B -u` in `nk_diagnostics/` (`exit_code: 0`).
+2. Valuta `python -B -u NK_Hub/scripts/ast_guard_validator.py --stage-dir NK_Hub/.staging --overlay-staging --lane-id <id> --quality-diff --json`.
+3. Valuta `python -B -u NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --lane-id <id> --profile evaluator --verify-holdout --json` con esito tri-stato.
+4. Valuta `python -B -u NK_Hub/scripts/platform_runner.py --pytest-isolated --overlay-staging --json` e `python -B -u NK_Hub/scripts/sbfl_pytest_bridge.py --collect-pass-coverage --hybrid-fl --json` sulla telemetria SBFL di corsia.
 5. Verifica `Q_v2 == 100.0`, `G_hard == 1` e segnala conflitti con `NK_Hub/scripts/nk_transcript_tools.py report-conflict`.
 6. Invia con `send_message` il verdetto sintetico (`< 1.800` caratteri) basato esclusivamente sulle prove lette.
 </directive>

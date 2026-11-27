@@ -19,7 +19,7 @@ from _internal.nk_registry_indexer.shards import (
     build_shards_and_slim_manifest,
     rehydrate_manifest_from_shards,
 )
-from _internal.nk_registry_indexer.taxonomy import _DEFAULT_WORKSPACE_ROOT
+from _internal.nk_registry_indexer.taxonomy import _DEFAULT_WORKSPACE_ROOT  # noqa: F401
 
 
 def _strip_yaml_frontmatter(raw_text: str) -> str:
@@ -137,48 +137,61 @@ def _sync_integrity_index_unlocked(self_obj: Any, write_to_staging: bool) -> boo
         return False
 
 
-def sync_impl(
-    self, sync_staging: bool = False, allow_ratchet_down: bool = False
-) -> Dict[str, Any]:
-    """Genera manifest, shard, 6/6 mirror e indice integrita sotto mutex fail-closed."""
-    t0 = time.perf_counter()
-    manifest = self.build_manifest()
-    root_genome, is_legacy = self.resolve_genome_dir(self.workspace_root)
+def _collect_ratchet_prev_counts(check_candidates: List[Path]) -> Tuple[int, int]:
+    """Legge i conteggi massimi precedenti di skill e script dai manifest candidati."""
+    prev_skills, prev_scripts = 0, 0
+    for cand_manifest in check_candidates:
+        if not cand_manifest.is_file():
+            continue
+        try:
+            prev_data = json.loads(cand_manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(prev_data, dict):
+            prev_skills = max(prev_skills, len(prev_data.get("skills_index", {})))
+            prev_scripts = max(prev_scripts, len(prev_data.get("scripts_index", {})))
+    return prev_skills, prev_scripts
+
+
+def _preserve_existing_generated_at(root_manifest_path: Path, slim_manifest: Dict[str, Any]) -> None:
+    """Preserva generated_at se il manifesto slim risultante e identico."""
+    if not root_manifest_path.exists():
+        return
+    try:
+        existing_data = json.loads(root_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return
+    if not isinstance(existing_data, dict):
+        return
+    curr_cmp = {k: v for k, v in slim_manifest.items() if k != "generated_at"}
+    exist_cmp = {k: v for k, v in existing_data.items() if k != "generated_at"}
+    if curr_cmp == exist_cmp and "generated_at" in existing_data:
+        slim_manifest["generated_at"] = existing_data["generated_at"]
+
+
+def _sync_under_genome_mutex(
+    self_obj: Any,
+    t0: float,
+    root_genome: Path,
+    write_to_staging: bool,
+    sync_staging: bool,
+    allow_ratchet_down: bool,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Dict[str, Any], Dict[str, str], Path, Path]]]:
+    """Esegue build_manifest, ratchet check e scrittura atomica sotto mutex GenomeSync."""
+    manifest = self_obj.build_manifest()
     root_manifest_path = root_genome / "nk_registry_manifest.json"
-
-    default_prod_staging = (_DEFAULT_WORKSPACE_ROOT / ".staging").resolve()
-    is_prod_staging = self.stage_dir.resolve() == default_prod_staging
-    write_to_staging = bool(sync_staging) or (
-        self._explicit_stage_dir and not is_prod_staging
-    )
-
     target_manifest_path = (
-        self.stage_dir / "nk_genome" / "nk_registry_manifest.json"
+        self_obj.stage_dir / "nk_genome" / "nk_registry_manifest.json"
         if write_to_staging
         else root_manifest_path
     )
     check_candidates: List[Path] = [target_manifest_path]
     if sync_staging:
-        prod_manifest_path = self.workspace_root / "nk_genome" / "nk_registry_manifest.json"
+        prod_manifest_path = self_obj.workspace_root / "nk_genome" / "nk_registry_manifest.json"
         if prod_manifest_path not in check_candidates:
             check_candidates.append(prod_manifest_path)
 
-    prev_skills = 0
-    prev_scripts = 0
-    for cand_manifest in check_candidates:
-        if cand_manifest.is_file():
-            try:
-                prev_data = json.loads(cand_manifest.read_text(encoding="utf-8"))
-                if isinstance(prev_data, dict):
-                    prev_skills = max(
-                        prev_skills, len(prev_data.get("skills_index", {}))
-                    )
-                    prev_scripts = max(
-                        prev_scripts, len(prev_data.get("scripts_index", {}))
-                    )
-            except Exception:
-                pass
-
+    prev_skills, prev_scripts = _collect_ratchet_prev_counts(check_candidates)
     new_skills = len(manifest.get("skills_index", {}))
     new_scripts = len(manifest.get("scripts_index", {}))
     if (new_skills < prev_skills or new_scripts < prev_scripts) and not allow_ratchet_down:
@@ -188,50 +201,59 @@ def sync_impl(
             "prev_scripts": prev_scripts, "new_scripts": new_scripts,
             "sync_staging": bool(write_to_staging),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-        }
+        }, None
 
-    slim_manifest, shards_payload = build_shards_and_slim_manifest(self, manifest)
-
-    if root_manifest_path.exists():
-        try:
-            existing_data = json.loads(root_manifest_path.read_text(encoding="utf-8"))
-            if isinstance(existing_data, dict):
-                curr_cmp = {k: v for k, v in slim_manifest.items() if k != "generated_at"}
-                exist_cmp = {k: v for k, v in existing_data.items() if k != "generated_at"}
-                if curr_cmp == exist_cmp and "generated_at" in existing_data:
-                    slim_manifest["generated_at"] = existing_data["generated_at"]
-        except Exception:
-            pass
-
-    md_content = self.render_skill_index_markdown(manifest)
+    slim_manifest, shards_payload = build_shards_and_slim_manifest(self_obj, manifest)
+    _preserve_existing_generated_at(root_manifest_path, slim_manifest)
+    md_content = self_obj.render_skill_index_markdown(manifest)
     manifest_json = json.dumps(slim_manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
 
     primary_manifest_path = root_manifest_path
     primary_skill_index_path = root_genome / "SKILL_INDEX.md"
-    m_hash = hashlib.sha256(str(root_genome.resolve()).lower().encode("utf-8")).hexdigest()[:16]
-
-    with FailClosedNamedMutex(f"Global\\NK_GenomeSync_{m_hash}", wait_ms=5000):
-        if write_to_staging:
-            target_genome_dir = self.stage_dir / "nk_genome"
-            _write_genome_bundle_unlocked(
-                target_genome_dir, shards_payload, manifest_json, md_content, check_unchanged=False
-            )
-            primary_manifest_path = target_genome_dir / "nk_registry_manifest.json"
-            primary_skill_index_path = target_genome_dir / "SKILL_INDEX.md"
-
-        if self.workspace_root != _DEFAULT_WORKSPACE_ROOT or not write_to_staging:
-            _write_genome_bundle_unlocked(
-                root_genome, shards_payload, manifest_json, md_content, check_unchanged=True
-            )
-
-        self._sync_nk_gate_plugin_mirrors(
-            write_to_staging=write_to_staging, root_genome=root_genome
+    if write_to_staging:
+        target_genome_dir = self_obj.stage_dir / "nk_genome"
+        _write_genome_bundle_unlocked(
+            target_genome_dir, shards_payload, manifest_json, md_content, check_unchanged=False
         )
-        _sync_integrity_index_unlocked(self, write_to_staging)
+        primary_manifest_path = target_genome_dir / "nk_registry_manifest.json"
+        primary_skill_index_path = target_genome_dir / "SKILL_INDEX.md"
 
+    if not write_to_staging:
+        _write_genome_bundle_unlocked(
+            root_genome, shards_payload, manifest_json, md_content, check_unchanged=True
+        )
+
+    self_obj._sync_nk_gate_plugin_mirrors(
+        write_to_staging=write_to_staging, root_genome=root_genome
+    )
+    _sync_integrity_index_unlocked(self_obj, write_to_staging)
+    return None, (manifest, shards_payload, primary_manifest_path, primary_skill_index_path)
+
+
+def sync_impl(
+    self, sync_staging: bool = False, allow_ratchet_down: bool = False
+) -> Dict[str, Any]:
+    """Genera manifest, shard, 6/6 mirror e indice integrita sotto mutex fail-closed."""
+    t0 = time.perf_counter()
+    root_genome, is_legacy = self.resolve_genome_dir(self.workspace_root)
+    default_ws_staging = (self.workspace_root / ".staging").resolve()
+    is_default_ws_staging = self.stage_dir.resolve() == default_ws_staging
+    write_to_staging = bool(sync_staging) or (
+        self._explicit_stage_dir and not is_default_ws_staging
+    )
+
+    m_hash = hashlib.sha256(str(root_genome.resolve()).lower().encode("utf-8")).hexdigest()[:16]
+    with FailClosedNamedMutex(f"Global\\NK_GenomeSync_{m_hash}", wait_ms=5000):
+        ratchet_err, synced_bundle = _sync_under_genome_mutex(
+            self, t0, root_genome, write_to_staging, sync_staging, allow_ratchet_down
+        )
+    if ratchet_err is not None or synced_bundle is None:
+        return ratchet_err  # type: ignore[return-value]
+
+    manifest, shards_payload, primary_manifest_path, primary_skill_index_path = synced_bundle
     type(self)._MANIFEST_CACHE.clear()
     self._last_verify_cache = None
-    self._save_persistent_hash_cache()
+    self._save_persistent_hash_cache(self.workspace_root)
     tetralogy_info = self.resolve_tetralogy_files(self.workspace_root)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {

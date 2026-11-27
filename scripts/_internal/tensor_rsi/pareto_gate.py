@@ -14,6 +14,8 @@ from _internal.tensor_rsi.schemas import (
     MetricSnapshot, ParetoDecisionResult, SecondaryQualityVector,
 )
 
+from .helper_ops import evaluate_tier1_pairs
+
 MIN_KILL_RATE_FLOOR: float = 0.80
 MIN_BRANCH_COVERAGE_FLOOR: float = 0.82
 MIN_DIRECTIONAL_EFFECT: float = 0.005
@@ -134,23 +136,13 @@ def _tier1_pairs(snap: MetricSnapshot) -> Tuple[Tuple[str, float], ...]:
     return (("p_pass", float(p.p_pass)), ("k_mut", float(p.k_mut)), ("c_branch", float(p.c_branch)), ("-critical", -float(p.critical_count)), ("-high", -float(p.high_count)))
 
 
-def _t1_pair_deltas(base_pairs: Tuple[Tuple[str, float], ...], curr_pairs: Tuple[Tuple[str, float], ...]) -> Tuple[List[str], bool]:
-    regressions: List[str] = []
-    improved = False
-    for (name, b_val), (_, c_val) in zip(base_pairs, curr_pairs):
-        if not (math.isfinite(b_val) and math.isfinite(c_val)):
-            regressions.append(f"{name}:non_finite")
-        elif c_val + 1e-12 < b_val:
-            regressions.append(f"{name}:{b_val:.4f}->{c_val:.4f}")
-        elif c_val > b_val + 1e-12:
-            improved = True
-    return regressions, improved
+_t1_pair_deltas = evaluate_tier1_pairs
 
 
 def _evaluate_tier1_ratchet(base: MetricSnapshot, curr: MetricSnapshot) -> Tuple[List[str], bool]:
     if base.intent_track != curr.intent_track:
         return [f"intent_track_mismatch:{base.intent_track}->{curr.intent_track}"], False
-    return _t1_pair_deltas(_tier1_pairs(base), _tier1_pairs(curr))
+    return evaluate_tier1_pairs(_tier1_pairs(base), _tier1_pairs(curr))
 
 
 def _secondary_tuple(sec: SecondaryQualityVector) -> Tuple[float, float, float, float]:

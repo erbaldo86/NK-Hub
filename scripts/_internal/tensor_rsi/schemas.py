@@ -26,7 +26,11 @@ ModelTierLiteral = Literal["NEON", "CARBON_GEN", "PRO", "FLASH", "STANDARD"]
 ACSZoneLiteral = Literal["Z0", "Z1", "Z2", "Z3"]
 PhaseLiteral = Literal["NONE", "INTAKE", "DIAGNOSE", "PROPOSE", "EVALUATE", "DECIDE", "RECORDED", "ABORTED"]
 StepLiteral = Literal["intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort"]
-MacroOperatorLiteral = Literal["SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT", "TEST_ORACLE_HARDENING", "ISOLATED_SUBAGENT_SLICE", "OP_DOC_ALIGN"]
+MacroOperatorLiteral = Literal[
+    "SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT",
+    "TEST_ORACLE_HARDENING", "TEST_PORTFOLIO_OPTIMIZE",
+    "ISOLATED_SUBAGENT_SLICE", "OP_DOC_ALIGN",
+]
 StatisticalRegimeLiteral = Literal["COLD", "WARM_BANDIT", "CALIBRATED_VOI"]
 PytestModeLiteral = Literal["FULL_ISOLATED_COV", "FAST_MARK_ISOLATED", "TARGETED_SLICE", "SKIP_READONLY"]
 DecisionVerdictLiteral = Literal[

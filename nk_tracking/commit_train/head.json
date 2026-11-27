@@ -1,0 +1,10 @@
+{
+  "schema_version": "CommitTrainHeadV1",
+  "repo_hash12": "c30da13c7a7f",
+  "seq": 8,
+  "last_batch_id": "batch_1795738016612_36abbfac",
+  "last_lane_id": "opt501_zip",
+  "last_record_hash": "dbf31a9fe8eb839147ebaf7fd5f96c57f4d4eb438ae74f369d627ffa69be9971",
+  "updated_at": 1795738020.491846,
+  "hmac_sha256": "367e6739653dacfef0b0e4e1b9df0a710d2708f89889ccca4371d55aacf15aea"
+}

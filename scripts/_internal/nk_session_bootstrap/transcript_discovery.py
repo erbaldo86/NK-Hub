@@ -41,22 +41,29 @@ def _iter_regular_hook_entries(hooks_dir: Path) -> List[os.DirEntry[str]]:
         return []
 
 
+def _entry_active_cid(entry: os.DirEntry[str], now: float, max_age_seconds: float) -> str:
+    """Restituisce il CID valido se il file hook rientra in max_age_seconds."""
+    if not (cid := _extract_cid_from_hook_name(entry.name)):
+        return ""
+    try:
+        return cid if (now - entry.stat().st_mtime) <= max_age_seconds else ""
+    except OSError:
+        return ""
+
+
 def infer_active_conversation_id(cls: Any, max_age_seconds: float = 60.0) -> str:
-    """Deduce il conversation_id dai file probe, fastguard o integrity recenti."""
+    """Deduce il conversation_id dai file hook recenti fallendo chiuso se attivi >= 2 CID."""
     hooks_dir = cls._get_hooks_temp_dir()
     if not hooks_dir.exists():
         return ""
-    now, best_conv, best_mtime = time.time(), "", -1.0
+    now = time.time()
+    active_cids: set[str] = set()
     for entry in _iter_regular_hook_entries(hooks_dir):
-        if not (cid := _extract_cid_from_hook_name(entry.name)):
-            continue
-        try:
-            mtime = entry.stat().st_mtime
-            if (now - mtime) <= max_age_seconds and mtime > best_mtime:
-                best_mtime, best_conv = mtime, cid
-        except OSError:
-            continue
-    return best_conv
+        if cid := _entry_active_cid(entry, now, max_age_seconds):
+            active_cids.add(cid)
+            if len(active_cids) >= 2:
+                return ""
+    return next(iter(active_cids)) if len(active_cids) == 1 else ""
 
 
 def _is_newer_dir_entry(entry: os.DirEntry[str], conv_name: str, cand_mtime: float, now: float, win: float) -> bool:

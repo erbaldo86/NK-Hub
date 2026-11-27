@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Consolidamento post-commit in L1: frammenti changelog.d, CAS baseline, store e closure lane."""
+"""Consolidamento post-commit in L1: frammenti changelog.d, refreeze lock, CAS baseline, store e closure lane."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from _internal.nk_common.commit_train_store import append_commit_train_entry
+from _internal.nk_common.commit_train_store import append_commit_train_entry, read_commit_train_head
 from _internal.nk_common.lane_registry import release_lane
+from _internal.nk_common.staging_manifest import is_reparse_entry
 
+from . import constants as _consts
+from . import staging_guards as _guards
 from .constants import TwoPhaseCommitError
-from .io_and_paths import _atomic_write_bytes, _extract_patch_notes_headers, _unlink_with_retry, _win_long_path
+from .io_and_paths import _atomic_write_bytes, _extract_patch_notes_headers, _is_reparse_point, _unlink_with_retry, _win_long_path
+from .lock_refreeze import refreeze_impacted_locks_atomic
 from .tensor_session_guard import close_active_tensor_session_post_commit
 
 
@@ -118,32 +122,145 @@ def compute_live_chain_anchor_sha256(root: Path) -> str:
     return hashlib.sha256(f"{oracle_sha}|{tests_sha}|{scripts_sha}|{agents_sha}|{last_tel}".encode("utf-8")).hexdigest()
 
 
-def consolidate_post_commit(
-    root: Path, *, batch_id: str, lane_id: Optional[str], milestone: Optional[str],
+def _is_idempotent_baseline_replay(bl_path: Path, batch_id: str) -> bool:
+    if not batch_id or is_reparse_entry(bl_path) or not bl_path.is_file():
+        return False
+    try:
+        data = json.loads(_win_long_path(bl_path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    history = data.get("history") if isinstance(data, dict) else None
+    if not isinstance(history, list) or not history:
+        return False
+    last = history[-1]
+    return isinstance(last, dict) and f"[batch:{batch_id}]" in str(last.get("reason") or "")
+
+
+def _apply_baseline_update_idempotent(
+    res_root: Path, batch_id: str, milestone: Optional[str],
+    baseline_metrics_update: Dict[str, Any], expected_baseline_sha256: Optional[str],
+) -> None:
+    from _internal.quality_baseline_manager.ratchet_core import update_baseline_metrics
+
+    bl_path = res_root / "nk_tracking" / "quality_baseline.json"
+    base_reason = str(milestone or "2PC_PROMOTE").strip() or "2PC_PROMOTE"
+    tag_reason = f"{base_reason} [batch:{batch_id}]" if batch_id else base_reason
+    upd = update_baseline_metrics(str(bl_path), baseline_metrics_update, reason=tag_reason, expected_baseline_sha256=expected_baseline_sha256)
+    if upd.get("verdict") == "PASS":
+        return
+    is_cas = upd.get("error_code") == "BASELINE_CAS_CONFLICT" or "BASELINE_CAS_CONFLICT" in str(upd.get("message") or "")
+    if not (is_cas and _is_idempotent_baseline_replay(bl_path, batch_id)):
+        raise TwoPhaseCommitError(f"Aggiornamento CAS quality_baseline fallito: {upd.get('message') or upd}")
+
+
+def _record_baseline_and_train(
+    res_root: Path, *, batch_id: str, lane_id: Optional[str], milestone: Optional[str],
     committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
-    baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
-    key_path: Optional[Union[str, Path]] = None,
-) -> Dict[str, Any]:
-    """Materializza hotspot changelog/baseline, registra Commit Train e chiude la lane."""
-    res_root = Path(root).resolve()
-    frags = materialize_changelog_fragments(res_root, milestone=milestone)
-    if baseline_metrics_update is not None:
-        from _internal.quality_baseline_manager.ratchet_core import update_baseline_metrics
-
-        upd = update_baseline_metrics(
-            str(res_root / "nk_tracking" / "quality_baseline.json"),
-            baseline_metrics_update, reason=milestone or "2PC_PROMOTE", expected_baseline_sha256=expected_baseline_sha256,
-        )
-        if upd.get("verdict") != "PASS":
-            raise TwoPhaseCommitError(f"Aggiornamento CAS quality_baseline fallito: {upd.get('message') or upd}")
-
+    baseline_metrics_update: Optional[Dict[str, Any]], expected_baseline_sha256: Optional[str],
+    key_path: Optional[Union[str, Path]],
+) -> Tuple[int, str, str]:
+    head = read_commit_train_head(res_root, key_path=key_path)
+    head_bid = str(head.get("last_batch_id") or head.get("batch_id") or "")
+    already_committed = bool(batch_id) and head_bid == str(batch_id)
+    if baseline_metrics_update is not None and not already_committed:
+        _apply_baseline_update_idempotent(res_root, batch_id, milestone, baseline_metrics_update, expected_baseline_sha256)
     anchor_sha = compute_live_chain_anchor_sha256(res_root)
+    if already_committed:
+        return int(head.get("seq", 0)), str(head.get("last_record_hash") or head.get("record_hash") or ""), anchor_sha
     entry, _head = append_commit_train_entry(
         res_root, batch_id=batch_id, lane_id=lane_id or "legacy", milestone=milestone or "2PC_PROMOTE",
         committed_files=list(committed_files), deleted_files=list(deleted_files),
         staging_manifest_sha256=staging_manifest_sha256, chain_anchor_sha256=anchor_sha, key_path=key_path,
     )
+    return int(entry["seq"]), str(entry["record_hash"]), anchor_sha
+
+
+def consolidate_post_commit(
+    root: Path, *, batch_id: str, lane_id: Optional[str], milestone: Optional[str],
+    committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
+    baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
+    key_path: Optional[Union[str, Path]] = None,
+    pre_lock_valid: bool = True, has_valid_gov_token: bool = False, refreeze_locks: bool = True,
+) -> Dict[str, Any]:
+    """Materializza changelog, refreeze lock atomico, baseline CAS, Commit Train e chiude la lane."""
+    res_root = Path(root).resolve()
+    frags = materialize_changelog_fragments(res_root, milestone=milestone)
+    refrozen = refreeze_impacted_locks_atomic(res_root, committed_files, deleted_files, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token) if refreeze_locks else []
+    committed_seq, record_hash, anchor_sha = _record_baseline_and_train(
+        res_root, batch_id=batch_id, lane_id=lane_id, milestone=milestone,
+        committed_files=committed_files, deleted_files=deleted_files, staging_manifest_sha256=staging_manifest_sha256,
+        baseline_metrics_update=baseline_metrics_update, expected_baseline_sha256=expected_baseline_sha256, key_path=key_path,
+    )
     close_active_tensor_session_post_commit(res_root, lane_id=lane_id)
     if lane_id is not None:
         release_lane(res_root, lane_id, conv_id=None, force=True)
-    return {"committed_seq": int(entry["seq"]), "record_hash": str(entry["record_hash"]), "materialized_fragments": frags, "chain_anchor_sha256": anchor_sha}
+    return {"committed_seq": committed_seq, "record_hash": record_hash, "materialized_fragments": frags, "chain_anchor_sha256": anchor_sha, "refrozen_locks": refrozen}
+
+
+def _safe_staged_rel_path(stg_dir: Path, raw_rel: str) -> Optional[Path]:
+    rel_p = Path(str(raw_rel))
+    if rel_p.is_absolute() or ".." in rel_p.parts:
+        return None
+    cur = stg_dir
+    for part in rel_p.parts:
+        cur = cur / part
+        if _is_reparse_point(cur):
+            return None
+    return cur
+
+
+def _resolve_confined_staging_dir(meta: Dict[str, Any], root: Path) -> Optional[Tuple[Path, Path]]:
+    if not meta.get("cleanup_staging") or not meta.get("staging_dir"):
+        return None
+    stg_dir = Path(str(meta["staging_dir"]))
+    if _is_reparse_point(stg_dir) or _is_reparse_point(stg_dir.parent):
+        return None
+    real_root, real_stg = Path(os.path.realpath(str(root))), Path(os.path.realpath(str(stg_dir)))
+    if real_stg == real_root or real_root not in real_stg.parents or not stg_dir.is_dir():
+        return None
+    rel_parts = real_stg.relative_to(real_root).parts
+    return (stg_dir, real_stg) if (rel_parts and rel_parts[0].lower() == ".staging") else None
+
+
+def _collect_safe_promoted_files(stg_dir: Path, real_stg: Path, raw_rels: Any) -> List[Path]:
+    promoted: List[Path] = []
+    for raw_rel in raw_rels:
+        if (raw_cand := _safe_staged_rel_path(stg_dir, str(raw_rel))) is None:
+            continue
+        cand = raw_cand.resolve()
+        if not _is_reparse_point(cand) and real_stg in Path(os.path.realpath(str(cand))).parents:
+            promoted.append(cand)
+    return promoted
+
+
+def _cleanup_roll_forward_staging(meta: Dict[str, Any], root: Path) -> None:
+    """Rimuove in sicurezza i file gia promossi da staging_dir solo se confinato sotto root/.staging."""
+    resolved = _resolve_confined_staging_dir(meta, root)
+    if resolved is None:
+        return
+    stg_dir, real_stg = resolved
+    promoted = _collect_safe_promoted_files(stg_dir, real_stg, meta.get("staging_files_rel", ()))
+    del_man = stg_dir / ".deleted_files.json"
+    del_arg = del_man if (not _is_reparse_point(del_man) and del_man.exists()) else None
+    _consts._get_facade_attr("_cleanup_promoted_staging", _guards._cleanup_promoted_staging)(
+        staging_dir=stg_dir, promoted_files=promoted, deleted_manifest=del_arg,
+    )
+
+
+def _roll_forward_committed_batch(manifest: Dict[str, Any], root: Path, ct_key: Optional[Union[str, Path]]) -> None:
+    """Completa in modo idempotente il roll-forward di un batch COMMITTED_FS."""
+    raw_meta = manifest.get("metadata")
+    meta: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    raw_lane = manifest.get("lane_id")
+    norm_lane = None if raw_lane in (None, "", "legacy") else str(raw_lane)
+    if meta.get("post_consolidate") is True:
+        consolidate_post_commit(
+            root, batch_id=str(manifest.get("batch_id") or ""), lane_id=norm_lane, milestone=manifest.get("milestone"),
+            committed_files=list(meta.get("committed_files", ())), deleted_files=list(meta.get("deleted_files", ())),
+            staging_manifest_sha256=str(meta.get("staging_manifest_sha256") or ("0" * 64)),
+            baseline_metrics_update=meta.get("baseline_metrics_update"), expected_baseline_sha256=meta.get("expected_baseline_sha256"),
+            key_path=ct_key, pre_lock_valid=bool(meta.get("pre_lock_valid", True)), has_valid_gov_token=bool(meta.get("has_valid_gov_token", False)),
+        )
+    else:
+        close_active_tensor_session_post_commit(Path(root).resolve(), lane_id=norm_lane)
+    _cleanup_roll_forward_staging(meta, root)

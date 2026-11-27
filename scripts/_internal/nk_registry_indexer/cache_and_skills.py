@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.io import atomic_write_text
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
+from _internal.nk_common.win32_mutex import repo_path_hash12
 from _internal.nk_registry_indexer.skills_scan import (
     collect_priority_skills_impl,  # noqa: F401
     load_staging_deleted_paths_impl,  # noqa: F401
@@ -19,70 +21,99 @@ from _internal.nk_registry_indexer.skills_scan import (
 from _internal.nk_registry_indexer.taxonomy import (
     DOMAIN_TAXONOMY,
     TETRALOGY_FILENAMES,
+    _DEFAULT_WORKSPACE_ROOT,
 )
 
 
-def get_persistent_cache_file_impl(cls) -> Path:
+def _resolve_cache_scope_root(cls: Any, workspace_root: Optional[Path] = None) -> Path:
+    if workspace_root is not None:
+        return Path(workspace_root).resolve()
+    active = getattr(cls, "_ACTIVE_CACHE_ROOT", None)
+    if active is not None:
+        return Path(active).resolve()
+    return _DEFAULT_WORKSPACE_ROOT.resolve()
+
+
+def get_persistent_cache_file_impl(cls, workspace_root: Optional[Path] = None) -> Path:
     """Restituisce il percorso del file di cache persistente Fast-Stat in %TEMP%."""
     tmp_base = Path(os.environ.get("TEMP", tempfile.gettempdir()))
-    return tmp_base / "nk_diagnostics" / "registry_fast_stat_cache.json"
+    h12 = repo_path_hash12(_resolve_cache_scope_root(cls, workspace_root))
+    return tmp_base / "nk_diagnostics" / f"registry_fast_stat_cache_{h12}.json"
 
 
-def get_persistent_meta_cache_file_impl(cls) -> Path:
+def get_persistent_meta_cache_file_impl(cls, workspace_root: Optional[Path] = None) -> Path:
     """Restituisce il percorso del file di cache persistente metadati AST in %TEMP%."""
     tmp_base = Path(os.environ.get("TEMP", tempfile.gettempdir()))
-    return tmp_base / "nk_diagnostics" / "registry_meta_fast_stat_cache.json"
+    h12 = repo_path_hash12(_resolve_cache_scope_root(cls, workspace_root))
+    return tmp_base / "nk_diagnostics" / f"registry_meta_fast_stat_cache_{h12}.json"
 
 
-def load_persistent_hash_cache_impl(cls) -> None:
-    """Carica la cache SHA-256 e metadati AST persistente da %TEMP% per azzerare le letture su Google Drive."""
-    if cls._PERSISTENT_CACHE_LOADED:
+def _read_cache_entries_unlocked(
+    cache_file: Path, dest: Dict[Tuple[str, int, int], Any], *, expect_dict: bool
+) -> None:
+    if not cache_file.is_file():
+        return
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return
+    if not isinstance(raw, dict):
+        return
+    val_type = dict if expect_dict else str
+    for k_str, val in raw.items():
+        parts = k_str.split("|")
+        if len(parts) == 3 and isinstance(val, val_type):
+            try:
+                dest[(parts[0], int(parts[1]), int(parts[2]))] = val
+            except ValueError:
+                continue
+
+
+def _write_cache_entries_unlocked(
+    cache_file: Path, src_items: List[Tuple[Tuple[str, int, int], Any]]
+) -> None:
+    try:
+        payload = {f"{p}|{m}|{s}": v for (p, m, s), v in src_items}
+        atomic_write_text(cache_file, json.dumps(payload), fsync_data=False)
+    except (OSError, TypeError, ValueError):
+        return
+
+
+def _call_cache_path_method(method: Any, eff_root: Path) -> Path:
+    try:
+        return method(eff_root)
+    except TypeError:
+        return method()
+
+
+def load_persistent_hash_cache_impl(cls, workspace_root: Optional[Path] = None) -> None:
+    """Carica la cache SHA-256 e metadati AST persistente da %TEMP% sotto mutex repo-scoped."""
+    eff_root = _resolve_cache_scope_root(cls, workspace_root)
+    cls._ACTIVE_CACHE_ROOT = eff_root
+    h12 = repo_path_hash12(eff_root)
+    tmp_base = os.environ.get("TEMP", tempfile.gettempdir())
+    loaded_scopes = getattr(cls, "_LOADED_CACHE_SCOPES", None)
+    if cls._PERSISTENT_CACHE_LOADED and isinstance(loaded_scopes, set) and (h12, tmp_base) in loaded_scopes:
         return
     cls._PERSISTENT_CACHE_LOADED = True
-    cfile = cls._get_persistent_cache_file()
-    if cfile.is_file():
-        try:
-            raw = json.loads(cfile.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                for k_str, sha_val in raw.items():
-                    parts = k_str.split("|")
-                    if len(parts) == 3 and isinstance(sha_val, str):
-                        cls._HASH_CACHE[(parts[0], int(parts[1]), int(parts[2]))] = sha_val
-        except Exception:
-            pass
-    mfile = cls._get_persistent_meta_cache_file()
-    if mfile.is_file():
-        try:
-            raw_m = json.loads(mfile.read_text(encoding="utf-8"))
-            if isinstance(raw_m, dict):
-                for k_str, meta_val in raw_m.items():
-                    parts = k_str.split("|")
-                    if len(parts) == 3 and isinstance(meta_val, dict):
-                        cls._META_CACHE[(parts[0], int(parts[1]), int(parts[2]))] = meta_val
-        except Exception:
-            pass
+    if isinstance(loaded_scopes, set):
+        loaded_scopes.add((h12, tmp_base))
+    cfile = _call_cache_path_method(cls._get_persistent_cache_file, eff_root)
+    mfile = _call_cache_path_method(cls._get_persistent_meta_cache_file, eff_root)
+    with FailClosedNamedMutex(f"Local\\NK_RegCache_{h12}", wait_ms=3000):
+        _read_cache_entries_unlocked(cfile, cls._HASH_CACHE, expect_dict=False)
+        _read_cache_entries_unlocked(mfile, cls._META_CACHE, expect_dict=True)
 
 
-def save_persistent_hash_cache_impl(cls) -> None:
-    """Salva atomicamente la cache SHA-256 e metadati AST Fast-Stat in %TEMP%/nk_diagnostics."""
-    cfile = cls._get_persistent_cache_file()
-    try:
-        serializable: Dict[str, str] = {}
-        items = list(cls._HASH_CACHE.items())[-600:]
-        for (p_str, mtime_ns, sz), sha_val in items:
-            serializable[f"{p_str}|{mtime_ns}|{sz}"] = sha_val
-        atomic_write_text(cfile, json.dumps(serializable), fsync_data=False)
-    except Exception:
-        pass
-    mfile = cls._get_persistent_meta_cache_file()
-    try:
-        serializable_m: Dict[str, Dict[str, Any]] = {}
-        m_items = list(cls._META_CACHE.items())[-300:]
-        for (p_str, mtime_ns, sz), meta_val in m_items:
-            serializable_m[f"{p_str}|{mtime_ns}|{sz}"] = meta_val
-        atomic_write_text(mfile, json.dumps(serializable_m), fsync_data=False)
-    except Exception:
-        pass
+def save_persistent_hash_cache_impl(cls, workspace_root: Optional[Path] = None) -> None:
+    """Salva atomicamente la cache SHA-256 e metadati AST in %TEMP%/nk_diagnostics sotto mutex."""
+    eff_root = _resolve_cache_scope_root(cls, workspace_root)
+    h12 = repo_path_hash12(eff_root)
+    cfile = _call_cache_path_method(cls._get_persistent_cache_file, eff_root)
+    mfile = _call_cache_path_method(cls._get_persistent_meta_cache_file, eff_root)
+    with FailClosedNamedMutex(f"Local\\NK_RegCache_{h12}", wait_ms=3000):
+        _write_cache_entries_unlocked(cfile, list(cls._HASH_CACHE.items())[-600:])
+        _write_cache_entries_unlocked(mfile, list(cls._META_CACHE.items())[-300:])
 
 
 def resolve_genome_dir_impl(

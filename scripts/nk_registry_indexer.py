@@ -123,6 +123,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Directory di staging target per la scrittura del manifesto",
     )
     parser.add_argument(
+        "--lane-id",
+        type=str,
+        default=None,
+        help="Lane ID staging",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Stampa l'output in formato JSON strutturato",
@@ -144,7 +150,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     getattr(_self_mod, "reconfigure_streams")()
     root_path = Path(args.root).resolve() if args.root else None
     stage_path = Path(args.stage_dir) if args.stage_dir else None
-    indexer = getattr(_self_mod, "NKRegistryIndexer")(workspace_root=root_path, stage_dir=stage_path)
+    indexer = getattr(_self_mod, "NKRegistryIndexer")(
+        workspace_root=root_path, stage_dir=stage_path, lane_id=args.lane_id
+    )
 
     if args.build_release_zip:
         res = indexer.build_release_zip(Path(args.build_release_zip))

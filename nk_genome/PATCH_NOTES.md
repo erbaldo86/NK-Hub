@@ -12,6 +12,81 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-GEN-5.0.1-OPT-MERGED] (2026-11-27)
+
+* **Indurimento Mutazione `Grid-7` (`5/5` Target):** Elimina `16/16` mutanti su `quality_diff_checker.py`, `16/16` su `profiles.py` e `16/16` su `value_matrix.py`.
+* **Hardening `grid_tia.py` e `pytest_parallel.py`:** Uccide `grid_tia.py` L181 e L224 (`KILLED`) e verifica `pytest_parallel.py` (`7/7` async + spy L46). Esclude il mutante equivalente `pareto_gate.py:203`.
+* **Espansione Test `L1` (`138 -> 161`):** Aggiunge `23` test fast portando `-m fast` a `133` test in `5.75s <= 8.0s`. La suite completa termina in `14.54s <= 28.0s`.
+* **Bilanciamento `Grid-7` (`70/70` Contratti):** Mantiene ogni griglia entro `<= 29/30` (`G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`) con `100.0%` PASS.
+* **Copertura, `AST` e Allineamento SSOT:** Registra `statement 67.72%`, `true_branch 50.82%` (`+2.36%`) e `combined 62.86%` con `0` violazioni `AST`. Aggiorna baseline, `DOM-06`, `.github/` e manuali.
+
+## [NK-GEN-4.1.6-POST-V4-HARDENING] (2026-11-26)
+
+* **Hardening Post-V4 su `14` Moduli:** Estende la sicurezza in `ast_repo_mapper`, `win32_2pc_engine`, `nk_hook_gate`, `nk_common`, `rsi_convergence_engine`, `nk_session_handoff` e `tensor_rsi`.
+* **Nuovo Modulo `ast_alias_guard.py` (`-S`):** Introduce `scripts/_internal/nk_hook_gate/ast_alias_guard.py` (`pure stdlib`, zero `_internal`) contro alias AST, `symtab` ed env tamper.
+* **Suite `Grid-7` (`138` Golden Tests):** Estende i test sulle `7` griglie (`18` file `Grid-7`) con `138/138 PASS` (`100.0%`).
+* **Copertura e Sigilli `SHA-256`:** Registra `14.88s <= 28.0s`, `statement 65.83%`, `true_branch 48.46%` e `combined 60.84%`. Aggiorna i lock `oracle_lock.json` (`441` file) e `governance_lock.json` (`354` file).
+
+# Changelog `NK-GEN-5.0.0-GRID7` (`2026-11-26`)
+
+## 1. Migrazione Clean-Slate `Grid-7` in `3` Batch `2PC`
+
+La milestone `NK-GEN-5.0.0-GRID7` rifonda la suite di verifica attraverso `3` batch atomici `Win32 2PC`.
+
+1. **Batch `1` (`p0_infra`):** Attiva il selettore `grid_tia.py`, `test_grid_manifest.json` e il supporto alle `7` griglie chiuse `G0..G6`.
+2. **Batch `2` (`grid_rewrite`):** Ritira `51` file test legacy e introduce `18` file test canonici `Grid-7` in `tests/`.
+3. **Batch `3` (`p2_docs`):** Ottimizza i tempi NVMe a `4` worker, ricalibra `quality_baseline.json` e sincronizza `nk_genome/`.
+
+## 2. Topologia Chiusa `G0..G6` e Copertura Contratti
+
+La piramide `Grid-7` copre `100%` dei `70` contratti `C-001..C-070` definiti in [test_grid_manifest.json](configs/tensor_rsi/test_grid_manifest.json).
+
+| Griglia | Perimetro Operativo | File Test (`18` totali) | Contratti |
+| :--- | :--- | :--- | :--- |
+| `G0` | Kernel, schemi `L0`, `platform_runner.py` e guardia `P0` | `test_g0_p0_fast.py`, `test_g0_fast.py`, `test_g0_integration.py` | `C-001..C-010` |
+| `G1` | `win32_2pc_engine.py`, corsie e `tensor_rsi.py` | `test_g1_fast.py`, `test_g1_integration.py`, `stress/test_g1_stress.py` | `C-011..C-020` |
+| `G2` | `nk_hook_gate.py`, `nk_acs_fastguard.py` e `vibe_sprint_router.py` | `test_g2_fast.py`, `test_g2_integration.py` | `C-021..C-030` |
+| `G3` | Bootstrap, registro, `ast_repo_mapper.py` e preflight | `test_g3_fast.py`, `test_g3_integration.py` | `C-031..C-040` |
+| `G4` | `ast_guard_validator.py`, `dast_sandbox_runner.py` e `oracle_evaluator_l3.py` | `test_g4_fast.py`, `test_g4_integration.py`, `stress/test_g4_stress.py` | `C-041..C-050` |
+| `G5` | `rsi_convergence_engine.py`, `sbfl_pytest_bridge.py`, mutazione e heal | `test_g5_fast.py`, `test_g5_integration.py`, `stress/test_g5_stress.py` | `C-051..C-060` |
+| `G6` | `memory_3tier_engine.py`, `nk_session_handoff.py` e `quality_baseline_manager.py` | `test_g6_fast.py`, `test_g6_integration.py` | `C-061..C-070` |
+
+1. **Suite Totale:** Esegue `107` Golden Tests reali distribuiti su `18` file `Grid-7` in `tests/`.
+2. **Tier Fast (`-m fast`):** Esegue `80` test fast isolati con blocco `subprocesses` e `time.sleep > 0.05s`.
+3. **Ritiro Legacy:** Rimuove `51` file test obsoleti nel Batch `2` riducendo ridondanza e latenza.
+
+## 3. Baseline Schema `v2` Ricalibrata (`NK_PYTEST_WORKERS=4`)
+
+I valori live certificati in [quality_baseline.json](../nk_tracking/quality_baseline.json) usano `NK_PYTEST_WORKERS=4` su Windows NVMe.
+
+| Metrica (`Schema v2`) | Valore Certificato | Soglia / Vincolo | Stato |
+| :--- | :--- | :--- | :--- |
+| `total_golden_tests` | `107` (`107/107 PASS`) | `100.0%` `pass_rate_pct` | `PASS` |
+| `failed_tests` / `tests_skipped` | `0` / `0` | `0` ammessi | `PASS` |
+| `pytest_duration_s` | `12.38` | `<= 28.0` | `PASS` |
+| `statement_coverage_pct` | `64.89%` | `threshold_min: 63.89%` | `PASS` |
+| `true_branch_coverage_pct` | `47.1%` | `threshold_min: 46.1%` | `PASS` |
+| `combined_coverage_pct` | `59.77%` | `threshold_min: 58.77%` | `PASS` |
+| `skills_audited` | `11` | `11` skill `NK_Hub` | `PASS` |
+| `sast_critical_violations` | `0` | `0` violazioni critiche | `PASS` |
+
+## 4. Fix Tecnici in Batch `3` (`p2_docs`)
+
+1. **Cache AST Single-Parse (`grid_tia.py`):** Introduce cache AST in `scripts/_internal/nk_common/grid_tia.py` evitando parsing multipli.
+2. **Pool Parallelo (`value_matrix.py`):** Abilita esecuzione parallela su pool in `scripts/_internal/builder_mutation_gate/value_matrix.py`.
+3. **Fix Lane Isolate (`constants.py`):** Corregge `strip_staging_rel_parts` in `scripts/_internal/quality_baseline_manager/constants.py` per gestire `.staging/lanes/<id>/`.
+4. **Cap Worker NVMe (`4` worker):** Imposta `4` worker default in `benchmark_runner.py` e `pytest_parallel.py`.
+5. **Bilanciamento Stress e Integration:** Regola budget e mutanti in `tests/stress/test_g4_stress.py`, `tests/stress/test_g5_stress.py` e `tests/test_g5_integration.py`.
+6. **Check `L1` Fast:** Aggiorna verifiche `L1` in `tests/test_g0_fast.py`, `tests/test_g5_fast.py` e `tests/test_g6_fast.py`.
+
+## [NK-GEN-4.1.0-PARALLEL-SOVEREIGN-V4] (2026-11-26)
+
+* **Wave `W0` (`Journal v3` e `lock_refreeze` `L1`):** Aggiunge `lock_refreeze.py` per verifica pre-swap e refreeze atomico in `L1`. Estende `journal_multi.py`, `promoter.py`, `commit_train_store.py` e `commit_train_orchestrator.py` con `Journal v3` firmato `HMAC-SHA256`.
+* **Wave `W1` (`nk-gate v4` e Hardening `-S`):** Introduce `_internal/nk_hook_gate/guard_helpers_v4.py` (`pure stdlib -S`) riducendo i falsi positivi su `$env:` e citazioni CLI. Rafforza l'ownership di corsia su `nk_genome/plans/<lane_id>.md` e il blocco read-only su `NK Proget/Online/`.
+* **Wave `W2` (Control Plane Lane, Handoff e Audit Isolation):** Introduce `parallel_cli_ops.py` (`lane-register`, `lane-claim`, `lane-authorize-child`, `lane-release`), `lane_isolation.py` (`NK_HandoffState`) e `lane_audit_helpers.py`. Allinea `preflight_health_check.py conflicts|waves`, `safe_cleanup_dev_servers.py --lease-op`, `deterministic_api_cache.py --scope` e `auto_heal_pipeline.py --lane-id`.
+* **Wave `W3` (Moduli `<= 400` LOC e Suite NVMe):** Riduce il tetto `_internal/` a `<= 400` LOC con `0` cicli Tarjan. Rafforza la suite zero-mock su NVMe e i controlli di `quality_baseline.json`.
+* **Wave `W4` (Allineamento SSOT, `Pentad 4+1` e Documentazione):** Sincronizza `repo_map.md`, `implementation_plan.md`, `concept_map.md`, `structural_tree.md`, `PATCH_NOTES.md`, `nk_docs_and_setup/` e `.github/README.md` in `.staging/`.
+
 ## [NK-GEN-4.0.4-PARALLEL-SOVEREIGN] (2026-11-25)
 
 * **Scheduler Kahn e Pre-Flight AST:** Aggiunge `dag_wave_scheduler.py` con graph coloring su write set. Aggiunge `preflight_conflict_predictor.py` per prevedere conflitti in sola lettura.

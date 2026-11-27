@@ -14,6 +14,7 @@ from _internal.rsi_convergence_engine.constants import resolve_effective_staging
 from _internal.rsi_convergence_engine.eco_audits import (
     audit_quality_and_frontend_impl as _audit_quality_and_frontend, audit_twin_manifest_parity_impl as _audit_twin_manifest_parity,
 )
+from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs, resolve_audit_staging_dir
 from _internal.rsi_convergence_engine.vibe_report_helpers import (
     audit_coverage_report_payload, audit_dast_report_payload, audit_mutation_report_payload,
 )
@@ -216,12 +217,13 @@ def scan_staging_ast_mock_and_taint_ext(
 
 def evaluate_holdout_gate_ext(
     engine: Any, root: Path, strict_verify: bool, dast_chk: Any, checks: Dict[str, Any], violations: List[str],
+    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> int:
     """Calcola f_holdout da DAST report ed eventuale Canary Holdout in strict_verify."""
     f_holdout = int(dast_chk.get("f_holdout", 0)) if isinstance(dast_chk, dict) else 0
+    stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
     cand_canary: Optional[Path] = None
-    for rel in (".staging/nk_tracking/canary_v1.json", "nk_tracking/canary_v1.json"):
-        p = root / rel
+    for p in (stg_dir / "nk_tracking" / "canary_v1.json", root / "nk_tracking" / "canary_v1.json"):
         if p.is_file():
             cand_canary = p
             break
@@ -251,7 +253,8 @@ def audit_builder_ecosystem_gates_ext(
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> Dict[str, int]:
     """Esegue twin parity, quality-diff AST, frontend, mutation, DAST e coverage gate."""
-    twin_res = _audit_twin_manifest_parity(root)
+    twin_kw = build_lane_optional_kwargs(_audit_twin_manifest_parity, {}, lane_id=lane_id, staging_dir=staging_dir)
+    twin_res = _audit_twin_manifest_parity(root, **twin_kw)
     checks["twin_manifest_parity"] = twin_res
     if not twin_res.get("skipped"):
         measured_components.append("twin_manifest_parity")

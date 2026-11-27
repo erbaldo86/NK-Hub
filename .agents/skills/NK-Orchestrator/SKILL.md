@@ -14,15 +14,15 @@ default_mode: "mode_c"
 read_only: false
 routing_keywords: ["orchestratore", "hub", "2-tier", "dashboard", "2pc", "meta-prompt", "bootstrap", "handoff", "handoff v2", "passive_standby", "active_continuation", "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub", "start nk", "start hub", "attiva nk", "attiva ambiente nk", "avvia generation", "avvia nk generation", "avvia nk hub generation", "avvia ambiente generation", "start generation", "start nk generation", "attiva generation", "attiva ambiente generation", "nk hub generation"]
 priority_keywords: ["avvia nk", "avvia generation", "start generation", "nk hub generation", "orchestratore", "2pc", "handoff"]
-cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_registry_indexer.py", "nk_session_handoff.py"]
+cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_registry_indexer.py", "nk_session_handoff.py", "tensor_rsi.py", "preflight_health_check.py", "safe_cleanup_dev_servers.py"]
 ---
 <strict_boundaries>
-1. SOVEREIGNTY_AND_READONLY_HUB [RULE-00]: Lock Win32, DAG, 2PC (`win32_2pc_engine.py`). Zero write.
-2. SUBAGENT_ORCHESTRATION [RULE-01]: 2-Tier `invoke_subagent` (`.staging/`). Built-in solo `DOM-01`.
+1. SOVEREIGNTY_AND_READONLY_HUB [RULE-00]: Lock Win32, DAG, `scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes`. Zero write.
+2. SUBAGENT_ORCHESTRATION [RULE-01]: 2-Tier `invoke_subagent` (`.staging/lanes/<lane_id>/`). Analisi con `scripts/preflight_health_check.py conflicts --plans-json <file>` e `waves`. Built-in solo `DOM-01`.
 3. FAST_STAT_AND_META_GATE [RULE-00.5/0.6]: `nk_session_bootstrap.py`, `vibe_sprint_router.py --meta-prompt-gate`.
 4. DUAL_EXECUTION_COLD_REVIEW [GT-14]: Sonde `nk_diagnostics/`, Auditor read-only.
 5. AUTO_BRIEF_SWARM_FSM [RULE-03]: 5 turni (`Draft/Attack/Refine/1:1/Final Handoff`), `INTRINSIC_GOAL/BOOST/PLAN`.
-6. REACTIVE_SILENCE: `schedule(DurationSeconds=180, TimerCondition="any")`, no polling, stop demoni.
+6. REACTIVE_SILENCE: `schedule(DurationSeconds=180, TimerCondition="any")`, no polling, lease `scripts/safe_cleanup_dev_servers.py --workspace-root "<root>" --lane-id <id> --lease-op <op>`.
 7. CODE_GROUNDING [RULE-02.5]: `repo_map.md`, `read_file` (`<= 800` righe) su `SKILL.md`, piano, target.
 8. COMPACT_AND_HANDOFF [RULE-02.8]: `generation`/`carbon` (`150/250`, `160k/185k/205k`), `/compact` host, `--serialize --ecosystem-scan`, `--handoff-verify`.
 9. CONSTITUTIONAL_HONESTY [RULE-STE100]: `.agents/AGENTS.md`, `oracle_lock.json`, `active_context.md` `[RULE-REHYDRATE]`.
@@ -45,9 +45,11 @@ cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_eng
 * [8] NK-Bug-Diagnostic-Engine: RCA, Ochiai.
 * [9] NK-Scribe-Memory: SSOT, repo_map, RRF.
 > Modalità Diretta: `[0]`..`[9]`. Modalità Goal-Driven: descrivi obiettivo.
-## FSM e Gate 6 (RSI Convergence)
+## FSM, Governance Parallela v4 e Gate 6 (RSI Convergence)
 1. Turni 1..5: L0, Draft, `nk_diagnostics/`, `1:1`, Final Handoff (`8A`/`11`); `--serialize --ecosystem-scan`, `--handoff-verify` (`PASSIVE_STANDBY`/`ACTIVE_CONTINUATION`).
-2. Gate 6 (RSI Convergence): `--overlay-staging`, `--with-coverage`, quadruplo lock `SHA-256`, `HMAC`; `Q_v2(S_k) = 100.0` (`G_hard == 1`, `STATIC_PASS`/`CERTIFIED_PASS`), `2PC`.
+2. Corsie v4: registra con `scripts/tensor_rsi.py --step lane-register` (`lane-claim`, `lane-authorize-child`, `lane-release`, `lane-list`). Pianifica con `scripts/preflight_health_check.py conflicts` e `waves --plans-json`.
+3. Commit Train: consolida con `scripts/win32_2pc_engine.py --consolidate-sublanes --parent-lane <id>`, poi `--commit-train` e `--promote-staging`.
+4. Gate 6 (RSI Convergence): `--overlay-staging`, `--with-coverage`, refreeze atomico `L1` (`lock_refreeze`), `HMAC`; `Q_v2(S_k) = 100.0` (`G_hard == 1`, `STATIC_PASS`/`CERTIFIED_PASS`), `2PC`.
 ## Tensor-RSI (<rsi_micro_loop>)
 * [`tensor_rsi_v3_protocol.md`](references/tensor_rsi_v3_protocol.md): `tensor_rsi.py` (`L2+L3`), `ACTIVE.json`, `6 Gate`, `G_hard == 1` e `Q_v2 == 100.0` (`CONVERGED_OPTIMAL`, floor `82.0%`).
 </directive>

@@ -157,14 +157,12 @@ def _validate_oracle_entries_and_combined(
     return isinstance(saved_combined, str) and combined_eff != saved_combined.lower()
 
 
-def verify_oracle_lock_manifest(
-    lock_file: Union[str, Path],
-    target_root: Union[str, Path],
-    current_map: Optional[Dict[str, str]] = None,
+def _verify_oracle_lock_unlocked(
+    lock_path: Path,
+    resolved_target: Path,
+    current_map: Optional[Dict[str, str]],
 ) -> Dict[str, Any]:
-    """Verifica integrita fail-closed di oracle_lock.json tollerando fine riga CRLF/LF."""
-    lock_path = Path(lock_file)
-    resolved_target = Path(target_root).resolve()
+    """Legge e verifica oracle_lock.json assumendo mutex Local\\NK_OracleLock gia' acquisito."""
     if not lock_path.is_file():
         return {
             "status": "FAIL: oracle_lock missing",
@@ -213,6 +211,27 @@ def verify_oracle_lock_manifest(
         "files_count": len(live_map),
         "mismatches": [],
     }
+
+
+def verify_oracle_lock_manifest(
+    lock_file: Union[str, Path],
+    target_root: Union[str, Path],
+    current_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Verifica integrita fail-closed di oracle_lock.json sotto mutex Win32."""
+    lock_path = Path(lock_file)
+    resolved_target = Path(target_root).resolve()
+    mutex_handle, acquired, lock_err = _acquire_lock_mutex_state(resolved_target)
+    if not acquired:
+        return {
+            "status": "FAIL: oracle_lock mutex",
+            "passed": False,
+            "mismatches": [f"mutex_acquire_failed:{lock_err or 'timeout'}"],
+        }
+    try:
+        return _verify_oracle_lock_unlocked(lock_path, resolved_target, current_map)
+    finally:
+        release_win32_mutex(mutex_handle)
 
 
 def _write_manifest_under_mutex(

@@ -57,6 +57,31 @@ def _format_heal_session_id(lane_id: Optional[str], target_path: Path) -> str:
     return f"HEAL-{lane_id}-{target_path.stem}" if lane_id else f"HEAL-{target_path.stem}"
 
 
+def _evaluate_cycle_fitness(
+    snapshot_mgr: Any, curr_passed: int, curr_failed: int, prev_passed: int, prev_failed: int, exit_code: int, allow_compaction: bool,
+) -> Any:
+    kw: Dict[str, Any] = {"current_passed": curr_passed, "current_failed": curr_failed, "prev_passed": prev_passed, "prev_failed": prev_failed, "exit_code": exit_code}
+    if allow_compaction:
+        kw["allow_compaction"] = True
+    return snapshot_mgr.evaluate_fitness(**kw)
+
+
+def _cycle_converged_ok(allow_compaction: bool, verdict: Any, exit_code: int, curr_failed: int, monotonic_accepted: bool) -> bool:
+    if exit_code != 0 or curr_failed != 0 or not monotonic_accepted:
+        return False
+    if verdict == FitnessVerdict.PASSED:
+        return True
+    return bool(allow_compaction and verdict == FitnessVerdict.REFACTOR_EQUIVALENT)
+
+
+def _cycle_monotonic_accepted(
+    allow_compaction: bool, exit_code: int, curr_passed: int, curr_failed: int, curr_total: int, prev_passed: int, prev_total: int,
+) -> bool:
+    if curr_total >= prev_total and curr_total > 0 and curr_passed > prev_passed:
+        return True
+    return bool(allow_compaction and exit_code == 0 and curr_failed == 0 and curr_total > 0)
+
+
 class AutoHealPipeline:
     """Orchestratore end-to-end del ciclo di auto-riparazione con scoping per lane."""
 
@@ -64,13 +89,14 @@ class AutoHealPipeline:
 
     def __init__(
         self, cwd: Optional[Path] = None, max_cycles: int = 3,
-        *, lane_id: Optional[str] = None, stage_dir: Optional[Path] = None,
+        *, lane_id: Optional[str] = None, stage_dir: Optional[Path] = None, allow_compaction: bool = False,
     ):
         reconfigure_streams()
         _ensure_sbfl_bridge_loaded()
         _ensure_rsi_loaded()
         self.cwd = Path(cwd).resolve() if cwd else Path.cwd()
         self.max_cycles = max_cycles
+        self.allow_compaction = bool(allow_compaction)
         self.lane_id = _norm_lane_arg(lane_id)
         self.stage_dir = Path(stage_dir).resolve() if stage_dir is not None else None
         self.bridge = _instantiate_scoped(_facade_attr("SBFLPytestBridge", _ms.SBFLPytestBridge), {"cwd": self.cwd}, {"lane_id": self.lane_id, "stage_dir": self.stage_dir})
@@ -156,10 +182,10 @@ class AutoHealPipeline:
             new_summary, new_loc = self.bridge.run_and_diagnose(test_cmd=norm_test_cmd, target_file_hint=str(target_file))
             curr_passed, curr_failed = new_summary.passed_count, new_summary.failed_count
             curr_total, prev_total = curr_passed + curr_failed, prev_passed + prev_failed
-            fitness = self.snapshot_mgr.evaluate_fitness(current_passed=curr_passed, current_failed=curr_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=new_summary.exit_code)
-            monotonic_accepted = curr_total >= prev_total and curr_total > 0 and curr_passed > prev_passed
+            fitness = _evaluate_cycle_fitness(self.snapshot_mgr, curr_passed, curr_failed, prev_passed, prev_failed, new_summary.exit_code, self.allow_compaction)
+            monotonic_accepted = _cycle_monotonic_accepted(self.allow_compaction, new_summary.exit_code, curr_passed, curr_failed, curr_total, prev_passed, prev_total)
 
-            if monotonic_accepted and fitness.verdict == FitnessVerdict.PASSED and new_summary.exit_code == 0 and curr_failed == 0:
+            if _cycle_converged_ok(self.allow_compaction, fitness.verdict, new_summary.exit_code, curr_failed, monotonic_accepted):
                 precomputed = _compute_rsi_metrics_with_vector(curr_passed, 0, target_path, pre_code)
                 d_k, q_k, _ = precomputed
                 if d_k == 0:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.constants import NK_LOCK_FILENAMES
 from _internal.nk_hook_gate.constants import (
@@ -15,6 +15,10 @@ from _internal.nk_hook_gate.constants import (
     _WORKSPACE_ROOT,
 )
 from _internal.nk_hook_gate.json_io import _extract_args_dict
+from _internal.nk_hook_gate.lane_write_guard import (
+    check_lane_plan_write_authorization,
+    check_lane_write_authorization,
+)
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path,
     _deny_online_readonly,
@@ -159,10 +163,30 @@ def _is_mcp_protected_gov_file(cand_name_low: str) -> bool:
 
 
 def _is_mcp_gov_or_tensor_target(cand_name_low: str, cand_parts_low: List[str]) -> bool:
-    """Verifica file di governance protetti o directory nk_tracking/tensor_sessions in MCP."""
+    """Verifica file di governance protetti, tensor_sessions o commit_train in MCP."""
     if _is_mcp_protected_gov_file(cand_name_low):
         return True
-    return "nk_tracking" in cand_parts_low and "tensor_sessions" in cand_parts_low
+    return "nk_tracking" in cand_parts_low and (
+        "tensor_sessions" in cand_parts_low or "commit_train" in cand_parts_low
+    )
+
+
+def _check_mcp_staging_or_plan(
+    cand_path: Path, project_root: Path, conv_id: str
+) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """Gestisce valid staging e whitelist outside staging verificando l'ownership lane."""
+    if _is_valid_staging_path(cand_path, project_root):
+        return True, check_lane_write_authorization(cand_path, project_root, conv_id) or None
+    cand_parts_low = [p.lower().rstrip(". ") for p in cand_path.parts]
+    cand_name_low = cand_path.name.lower().split(":", 1)[0].rstrip(". ")
+    if _is_mcp_gov_or_tensor_target(cand_name_low, cand_parts_low):
+        return True, {
+            "decision": "deny",
+            "reason": f"Blocked call_mcp_tool targeting protected governance artifact outside .staging/: {cand_path.name}",
+        }
+    if _is_whitelisted_outside_staging(cand_path, project_root):
+        return True, check_lane_plan_write_authorization(cand_path, project_root, conv_id) or None
+    return False, None
 
 
 def _check_mcp_candidate_path(
@@ -171,6 +195,7 @@ def _check_mcp_candidate_path(
     eff_root: Path,
     proj_canon: Path,
     ws_hub: Path,
+    conv_id: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Valida un singolo percorso estratto da argomenti MCP contro ADS, reparse, Online e .staging/."""
     if _has_ntfs_ads_stream(cand_str):
@@ -186,15 +211,10 @@ def _check_mcp_candidate_path(
     cand_path = _resolve_target_path(cand_str, project_root)
     if _is_nk_proget_online_target(cand_path):
         return _deny_online_readonly()
-    if _is_valid_staging_path(cand_path, project_root):
-        return None
+    handled, lane_res = _check_mcp_staging_or_plan(cand_path, project_root, conv_id)
+    if handled:
+        return lane_res
     cand_parts_low = [p.lower().rstrip(". ") for p in cand_path.parts]
-    cand_name_low = cand_path.name.lower().split(":", 1)[0].rstrip(". ")
-    if _is_mcp_gov_or_tensor_target(cand_name_low, cand_parts_low):
-        return {
-            "decision": "deny",
-            "reason": f"Blocked call_mcp_tool targeting protected governance artifact outside .staging/: {cand_path.name}",
-        }
     if _is_nk_proget_locale_target(cand_path) or any(p in _MCP_PROTECTED_SEGS for p in cand_parts_low):
         return {
             "decision": "deny",
@@ -202,7 +222,7 @@ def _check_mcp_candidate_path(
         }
     if any(
         cand_path == br or br in cand_path.parents for br in (eff_root, proj_canon, ws_hub)
-    ) and not _is_whitelisted_outside_staging(cand_path, project_root):
+    ):
         return {
             "decision": "deny",
             "reason": "Blocked call_mcp_tool targeting NK_Hub path outside .staging/.",
@@ -211,7 +231,7 @@ def _check_mcp_candidate_path(
 
 
 def _classify_mcp_tool_call(
-    args: Dict[str, Any], project_root: Path, fallback_tool_name: str = ""
+    args: Dict[str, Any], project_root: Path, fallback_tool_name: str = "", conv_id: str = ""
 ) -> Dict[str, Any]:
     """Applica il gate di sicurezza ai tool MCP bloccando mutazioni, shell e path protetti."""
     mcp_server = str(
@@ -261,7 +281,7 @@ def _classify_mcp_tool_call(
     ws_hub = _resolve_effective_hub_root(_WORKSPACE_ROOT)
     for cand_str in _extract_mcp_candidate_paths(raw_mcp_args):
         path_denial = _check_mcp_candidate_path(
-            cand_str, project_root, eff_root, proj_canon, ws_hub
+            cand_str, project_root, eff_root, proj_canon, ws_hub, conv_id=conv_id
         )
         if path_denial is not None:
             return path_denial

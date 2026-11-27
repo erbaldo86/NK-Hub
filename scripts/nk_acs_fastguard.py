@@ -65,7 +65,7 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_cold_backscan_64kb": (_M, "_cold_backscan_64kb"), "_extract_tokens": (_M, "_extract_tokens"),
     "_extract_tokens_from_mapping": (_M, "_extract_tokens_from_mapping"), "_is_subagent_transcript": (_M, "_is_subagent_transcript"),
     "_is_verified_compaction": (_M, "_is_verified_compaction"), "_parse_json_bytes": (_M, "_parse_json_bytes"),
-    "_safe_int_val": (_M, "_safe_int_val"), "_valid_int_tok": (_M, "_valid_int_tok"),
+    "_safe_int_val": (_C, "_safe_int_val"), "_valid_int_tok": (_M, "_valid_int_tok"),
     "_check_l0_gate_one_shot": (_E, "_check_l0_gate_one_shot"), "_format_hook_output": (_E, "_format_hook_output"),
     "_has_active_wal": (_E, "_has_active_wal"), "_is_batch_mutex_busy": (_E, "_is_batch_mutex_busy"),
     "_is_l0_exempt_fast": (_E, "_is_l0_exempt_fast"), "_maybe_spawn_z2": (_E, "_maybe_spawn_z2"),

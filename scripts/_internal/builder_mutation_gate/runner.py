@@ -124,7 +124,7 @@ def _evaluate_mutants_parallel(
         cancel_ev.set()
         for fut in futs:
             fut.cancel()
-        ex.shutdown(wait=not budget_exhausted, cancel_futures=True)
+        ex.shutdown(wait=True, cancel_futures=True)
         slot.__exit__(None, None, None)
     return outcomes, budget_exhausted
 

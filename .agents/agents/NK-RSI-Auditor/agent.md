@@ -5,8 +5,8 @@ version: "1.0.0-Generation"
 subagent: true
 mainAgent: false
 nk_tas_audit: "CRV-1.0.0-Generation"
-patch_version: 12
-nk_tas_date: "2026-11-23"
+patch_version: 13
+nk_tas_date: "2026-11-26"
 domain_id: "DOM-04"
 enable_write_tools: false
 enable_subagent_tools: false
@@ -35,10 +35,10 @@ Il tuo profilo nativo risiede in `.agents/agents/NK-RSI-Auditor/agent.md`.
 
 ## Verifica 6 Gate e Soglie Wave 1 e Wave 2
 
-1. Esamina i report dell'Orchestratore lanciati con `python -B -u` in `nk_diagnostics/` (`exit_code: 0`).
-2. Valuta i `6` Gate, `tasks_tas_v2.json` e `python -B -u NK_Hub/scripts/quality_baseline_manager.py check --check-only --live --with-coverage --json`.
-3. Valuta `python -B -u NK_Hub/scripts/ast_guard_validator.py --stage-dir NK_Hub/.staging --overlay-staging --quality-diff --json` e `python -B -u NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --profile evaluator --verify-holdout --json`.
+1. Esamina i report dell'Orchestratore lanciati con `python -B -u` per `--lane-id` in `nk_diagnostics/` (`exit_code: 0`).
+2. Valuta i `6` Gate, `tasks_tas_v2.json` e `python -B -u NK_Hub/scripts/quality_baseline_manager.py check --check-only --live --with-coverage --overlay-staging --json`.
+3. Valuta `python -B -u NK_Hub/scripts/ast_guard_validator.py --stage-dir NK_Hub/.staging --overlay-staging --lane-id <id> --quality-diff --json` e `python -B -u NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --lane-id <id> --profile evaluator --verify-holdout --json`.
 4. Valuta `python -B -u NK_Hub/scripts/platform_runner.py --pytest-isolated --overlay-staging --json` e `python -B -u NK_Hub/scripts/sbfl_pytest_bridge.py --collect-pass-coverage --hybrid-fl --json`.
-5. Verifica `Q_v2 == 100.0`, `G_hard == 1`, `python -B -u NK_Hub/scripts/nk_registry_indexer.py --verify --json` e `python -B -u NK_Hub/scripts/rsi_convergence_engine.py --verify --json`.
+5. Verifica `Q_v2 == 100.0`, `G_hard == 1`, `python -B -u NK_Hub/scripts/nk_registry_indexer.py --lane-id <id> --verify --json` e `python -B -u NK_Hub/scripts/rsi_convergence_engine.py --verify --json`. Controlla il `lock_refreeze` atomico dentro `L1` e le firme HMAC di `journal_v3`.
 6. Invia con `send_message` il verdetto sintetico (`< 1.800` caratteri) basato sulle prove lette.
 </directive>

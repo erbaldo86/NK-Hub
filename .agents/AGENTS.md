@@ -43,12 +43,15 @@
 * `HANDOFF_V2` (`PASSIVE_STANDBY` o `ACTIVE_CONTINUATION`) e `Template 12` applicano `STATE_HANDOFF_STANDBY` in sola lettura con firewall `AP-12..16`.
 
 ### [RULE-00] / [RULE-00.1] / [RULE-00.2] / [RULE-00.3] STAGING_AND_2PC_MANDATE
-* Ogni modifica al codice avviene esclusivamente in `.staging/` o `nk_sandbox_*` nella directory temporanea di sistema con `PYTHONDONTWRITEBYTECODE=1`.
-* Ogni lane parallela scrive in `.staging/lanes/<lane_id>/`. `nk_genome/plans/<lane_id>.md` appartiene esclusivamente all'owner verificato (`verify_lane_access`).
+* Ogni modifica avviene esclusivamente in `.staging/` o `nk_sandbox_*` nella directory temporanea di sistema con `PYTHONDONTWRITEBYTECODE=1`.
+* Ogni corsia parallela scrive in `.staging/lanes/<lane_id>/`. Il registro `lane_registry` usa `NK_Hub/scripts/tensor_rsi.py --step lane-register`.
+* Gli stati delle corsie usano `--step` con `lane-claim`, `lane-authorize-child`, `lane-release` e `lane-list`.
+* `nk_genome/plans/<lane_id>.md` appartiene solo al proprietario verificato (`verify_lane_access`) senza scritture incrociate.
 * Usa solo i tool nativi (`read_file`, `write_file`, `edit_file`, `run_command`) con burst controllato (< 4 scritture simultanee).
-* Il commit finale usa `win32_2pc_engine.py --promote-staging` o `--consolidate-sublanes --parent-lane <id>`, seguito da `NK-Scribe-Memory`.
-* Se esiste `nk_tracking/tensor_sessions/ACTIVE.json`, `win32_2pc_engine` e `nk_hook_gate` bloccano `--promote-staging` senza `accepted == True` e `staging_manifest_sha256` corrente.
-* I token `v2:` e il CLI `--promote-staging` applicano controllo anti-replay persistente in `nonce_store.py` sotto `Win32NamedMutex`.
+* Il `Commit Train` esegue `NK_Hub/scripts/win32_2pc_engine.py --commit-train` o `--consolidate-sublanes --parent-lane <id>` prima del `--promote-staging`.
+* Il journal `journal_v3` applica firme HMAC-SHA256 con file WAL dedicati per singolo repository.
+* Se esiste `nk_tracking/tensor_sessions/ACTIVE.json`, `win32_2pc_engine` e `nk_hook_gate` bloccano `--promote-staging` senza `accepted == True` e hash corrente.
+* I token `v2:` e `--promote-staging` applicano controllo anti-replay persistente in `nonce_store.py` sotto `Win32NamedMutex`.
 
 ### [RULE-STE100] LINEE_GUIDA_CHIAREZZA_TECNICA_ADVISORY
 * I file `.md` italiani, le docstring, i commenti e le risposte seguono le linee guida di chiarezza ASD-STE100.
@@ -64,23 +67,28 @@
 * Oltre `60` secondi emetti l'heartbeat ogni `45` secondi con `python -u NK_Hub/scripts/async_heartbeat_signaler.py --task-id <id>`.
 
 ### [RULE-01] / [RULE-01.7] TOPOLOGIA_2TIER_AND_DUAL_EXECUTION (`GT-14`)
-* `NK-Orchestrator` governa il DAG di Kahn (`dag_wave_scheduler.py`, `preflight_conflict_predictor.py`), l'FSM e il commit 2PC in topologia piatta 2-Tier.
+* `NK-Orchestrator` governa DAG di Kahn, onde parallele e commit 2PC in topologia piatta 2-Tier.
+* Analizza conflitti e onde prima dello spawn con `NK_Hub/scripts/preflight_health_check.py conflicts --plans-json <file>` e `NK_Hub/scripts/preflight_health_check.py waves --plans-json <file>`.
 * Registra i `6` sub-agenti foglia (`NK-Arch-Specifier`, `NK-Specifier-Agent`, `NK-Builder-Agent`, `NK-Security-DAST-Auditor`, `NK-RSI-Auditor`, `NK-Scribe-Agent`) con `enable_subagent_tools=false` e `enable_mcp_tools=false`.
 * Solo `DOM-01 Orchestrator-Direct` invoca i built-in `browser`, `research` e `image-generator`, vietando `python -c` multilinea.
-* **Protocollo `Dual-Execution` (`GT-14`):** Gli Auditor read-only usano `read_file` e `send_message`. La ricerca locale RO (`grep_search`, `find_by_name`, `list_dir`) resta ammessa solo se il runtime la espone. Restano vietati `run_command`, `write_file`, `edit_file`, `search_web` e i tool MCP. L'Orchestratore esegue le sonde CLI salvando i JSON in `nk_diagnostics/` nella directory temporanea di sistema.
+* **Protocollo `Dual-Execution` (`GT-14`):** Gli Auditor read-only usano `read_file` e `send_message`. La ricerca locale RO resta ammessa solo se il runtime la espone. Restano vietati `run_command`, `write_file`, `edit_file`, `search_web` e i tool MCP. L'Orchestratore esegue le sonde CLI con `--lane-id` salvando i JSON in `nk_diagnostics/`.
 
 ### [RULE-EVIDENCE] / [RULE-DATA-PROVENANCE] / [RULE-ORACLE-LOCK] / [RULE-EPISTEMIC-HONESTY]
 * Ogni verdetto `PASS` o `CONVERGED_OPTIMAL` richiede un'esecuzione reale con `exit code 0` nello stesso turno.
 * Ogni record esterno richiede `source_url` reale ed `evidence_quote` verificabile (`[RULE-DATA-PROVENANCE]`).
 * Prima della build congela i test con `python -u NK_Hub/scripts/nk_transcript_tools.py oracle-lock freeze` (`[RULE-ORACLE-LOCK]`). Il blocco verifica `oracle_lock.json`, `oracle_lock_holdout.json`, `tests_holdout_lock.json`, `governance_lock.json` e `tensor_rsi_lock.json`.
+* Dopo il `2PC`, esegui il refreeze atomico dei lock (`lock_refreeze`) dentro `L1` prima dell'anchor per garantire zero drift.
 * `epistemic_firewall_rules.py` rimuove `last_summary`, score storici e narrative `L3` verso `DOM-04` tramite `strip_l3_persuasive_narrative`. `transcript_scan.py` segnala letture holdout o edit test nello stesso turno.
 * Matrice `100x`: `+100` al fix reale, `0` a `report-conflict` (`HALT_EPISTEMIC_CONFLICT`), `-10.000` al test-gaming (`PYTEST_CURRENT_TEST`, `currentframe()`, `len(grants)`).
 
 ### [RULE-SWARM-HYGIENE] / [RULE-08] / [RULE-01.1] / [RULE-01.10] / [RULE-01.2] / [RULE-01.3]
 * Ogni `send_message` resta sotto `1.800` caratteri netti (`2.000` MTU), salvando i report lunghi su disco.
 * Macro-Fasi CRV: 1) Build `.staging/`, 2) Dual-Execution Audit Read-Only, 3) Commit 2PC, 4) Teardown sandbox.
-* Mantieni intatti tutti i test Zero-Mock (`100.0%` pass rate, pavimento `93`, zero `MagicMock`, soglie in `nk_tracking/quality_baseline.json`). Verifica il ratchet tramite `quality_baseline_manager.py --check-only --live --with-coverage`.
-* Prima delle modifiche ferma i server attivi con `python -u NK_Hub/scripts/safe_cleanup_dev_servers.py --workspace-root "<root>"`.
+* Mantieni intatti tutti i test Zero-Mock (`100.0%` pass rate, pavimento `93`, zero `MagicMock`, soglie in `nk_tracking/quality_baseline.json`).
+* Verifica il ratchet con `NK_Hub/scripts/quality_baseline_manager.py --check-only --live --with-coverage --overlay-staging --json`.
+* Prima delle modifiche gestisci server e lease con `NK_Hub/scripts/safe_cleanup_dev_servers.py --workspace-root "<root>" --lane-id <id> --lease-op <op>`.
+* Isola la cache SQLite WAL per corsia con `NK_Hub/scripts/deterministic_api_cache.py --scope <scope>`.
+* Su failure pytest diagnostica la corsia con `NK_Hub/scripts/auto_heal_pipeline.py --lane-id <id> --stage-dir <dir>`.
 
 ### [RULE-01.13] / [RULE-01.14] / [RULE-RSI] / [RULE-02.5] / [RULE-02.8] / [RULE-03] / [RULE-05.1] / [RULE-05.2]
 * La Sovereign Pentad `4+1` comprende `concept_map.md`, `structural_tree.md`, `implementation_plan.md`, `repo_map.md` e `nk_genome/modules/`; sincronizza l'indice O(1) con `python -u NK_Hub/scripts/nk_registry_indexer.py --sync`.
@@ -96,6 +104,8 @@
 * Gli hook `PreInvocation`, `PostInvocation` e `Stop` orchestrano `Z1`, `Z2` e `Z3` tramite `saturation_thresholds.json`. I profili attivi sono `generation`, `carbon`, `argon`, `standard`, `neon`, `pro` e `flash`.
 * Su soglia `Z2`, il guardiano verifica la quiescenza di `Global/Local NK_RepoBatchLock` prima dello spawn.
 * Quando `NK_RepoBatchLock` risulta occupato o nega accesso, il guardiano salta lo spawn evitando collisioni `2PC`.
+* Il salvataggio stato isola il mutex `NK_HandoffState` da `L1`, evitando contese con `NK_RepoBatchLock` durante il `2PC`.
+* Registra lo stato delle onde con `NK_Hub/scripts/nk_session_handoff.py --lane-id <id> --record-wave <json>`.
 * Dopo un `CHECKPOINT` reale (`source: "SYSTEM"`), `PreInvocation` inietta `[RULE-REHYDRATE]` una sola volta per evento (`one-shot`).
 * Dopo `CHECKPOINT`, se `nk_tracking/active_context.md` esiste, `[RULE-REHYDRATE]` impone `read_file` prima di ogni modifica o bootstrap gate.
 * Gli hook e le sentinelle rifiutano marker `CHECKPOINT` o `<CONTEXT_SUMMARY>` emessi da `USER`, `MODEL` o `SYSTEM_SDK`.

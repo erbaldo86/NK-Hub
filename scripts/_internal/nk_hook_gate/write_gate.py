@@ -12,6 +12,7 @@ from _internal.nk_hook_gate.constants import (
     pre_command_gate,
 )
 from _internal.nk_hook_gate.core_env import _READ_ONLY_TOOLS_SET
+from _internal.nk_hook_gate.guard_helpers_v4 import check_cli_conv_id_and_lane_ownership
 from _internal.nk_hook_gate.json_io import (
     _extract_args_dict,
     _extract_first_section,
@@ -109,48 +110,9 @@ def _extract_promote_root_candidates(words: List[str], project_root: Path) -> Li
     return list(dict.fromkeys([_resolve_effective_hub_root(project_root), _canonical_path(project_root)]))
 
 
-def _verify_promote_roots(roots: List[_RuntimePath]) -> Dict[str, Any]:
-    """Verifica verify_active_tensor_session su tutte le root candidate e blocca fail-closed."""
-    from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
-    from _internal.win32_2pc_engine.tensor_session_guard import verify_active_tensor_session
-
-    for root_cand in roots:
-        try:
-            verify_active_tensor_session(root_cand, root_cand / ".staging")
-        except TwoPhaseCommitError as exc:
-            return {
-                "decision": "deny",
-                "reason_code": "ACTIVE_TENSOR_SESSION_UNAPPROVED",
-                "reason": f"Promozione staging bloccata: {exc}",
-            }
-    return {}
-
-
-def _collect_promote_segment_roots(
-    cmd_deobf: str, project_root: Path, has_inline: bool
-) -> List[_RuntimePath]:
-    """Estrae le root candidate per ogni segmento shell di --promote-staging."""
-    from _internal.nk_hook_gate.constants_patterns import has_win32_2pc_promote_tokens
-    from _internal.nk_hook_gate.shell_parser import (
-        _split_shell_segments,
-        _tokenize_shell_tokens,
-        _unwrap_shell_subcommands,
-    )
-
-    seen_roots: Dict[_RuntimePath, None] = {}
-    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
-        for seg in _split_shell_segments(cand) or [cand]:
-            words = [u for _, u, _ in _tokenize_shell_tokens(seg)]
-            if has_win32_2pc_promote_tokens(words):
-                for rc in _extract_promote_root_candidates(words, project_root):
-                    seen_roots[rc] = None
-    if has_inline:
-        for rc in _extract_promote_root_candidates([], project_root):
-            seen_roots[rc] = None
-    return list(seen_roots.keys())
-
-
-def _check_tensor_session_promote_gate(cmd_deobf: str, cmd_low: str, project_root: Path) -> Dict[str, Any]:
+def _check_tensor_session_promote_gate(
+    cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = ""
+) -> Dict[str, Any]:
     """Blocca --promote-staging, --commit-train, --consolidate-sublanes o promote inline valutando ogni segmento."""
     from _internal.nk_hook_gate.shell_redaction import _mask_balanced_prompt_payloads
 
@@ -169,16 +131,23 @@ def _check_tensor_session_promote_gate(cmd_deobf: str, cmd_low: str, project_roo
     if not has_cli and not has_inline:
         return {}
     return verify_promote_targets_with_lanes(
-        cmd_deobf, project_root, has_inline, _extract_promote_root_candidates
+        cmd_deobf, project_root, has_inline, _extract_promote_root_candidates, conv_id=conv_id
     )
 
 
-def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path) -> Dict[str, Any]:
-    """Esegue pre_command_gate e la precondizione Tensor-RSI su --promote-staging."""
+def _evaluate_pre_command_gates(
+    cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = ""
+) -> Dict[str, Any]:
+    """Esegue pre_command_gate, CLI conv_id/ownership e Tensor-RSI promote gate."""
     hallucinated_res = pre_command_gate(cmd_deobf)
     if hallucinated_res:
         return hallucinated_res
-    return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root)
+    cli_res = check_cli_conv_id_and_lane_ownership(
+        cmd_deobf, project_root, conv_id, _extract_promote_root_candidates
+    )
+    if cli_res:
+        return cli_res
+    return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
 
 
 def _is_protected_unstaged_direct_target(cand: Path, cand_parts_low: List[str]) -> bool:
@@ -331,7 +300,7 @@ def _handle_write_gate(
     if has_mcp_payload:
         from _internal.nk_hook_gate.mcp_classifier import _classify_mcp_tool_call
 
-        return _classify_mcp_tool_call(args, project_root, fallback_tool_name=tool_name)
+        return _classify_mcp_tool_call(args, project_root, fallback_tool_name=tool_name, conv_id=conv_id)
 
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content)
     if cmd.strip():
@@ -339,7 +308,7 @@ def _handle_write_gate(
 
         cmd_deobf = _deobfuscate_ps_backticks(cmd)
         cmd_low = cmd_deobf.replace("\\", "/").lower()
-        pre_res = _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root)
+        pre_res = _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
         if pre_res:
             return pre_res
     else:

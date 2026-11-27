@@ -3,13 +3,31 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.commit_train_store import read_commit_train_head
 from _internal.nk_common.isolated_test_runner import mirror_workspace_to_nvme, run_detached_pytest, safe_rmtree
 
 from .constants import TwoPhaseCommitError
+
+
+def _is_seqlock_pending(head: Dict[str, Any]) -> bool:
+    seqlock_seq = head.get("seqlock_seq")
+    odd_seq = isinstance(seqlock_seq, int) and not isinstance(seqlock_seq, bool) and (seqlock_seq % 2 == 1)
+    return bool(head.get("seqlock_writing")) or odd_seq
+
+
+def _heads_seqlock_consistent(head_pre: Dict[str, Any], head_post: Dict[str, Any]) -> bool:
+    if _is_seqlock_pending(head_post):
+        return False
+    return (
+        int(head_pre.get("seq", 0)) == int(head_post.get("seq", 0))
+        and head_pre.get("record_hash") == head_post.get("record_hash")
+        and head_pre.get("last_record_hash") == head_post.get("last_record_hash")
+        and head_pre.get("chain_anchor_sha256") == head_post.get("chain_anchor_sha256")
+    )
 
 
 def build_seqlock_consistent_mirror(
@@ -20,11 +38,14 @@ def build_seqlock_consistent_mirror(
     max_seqlock_retries: int = 3,
     key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Path, int, int]:
-    """Costruisce un mirror NVMe overlay garantendo seq_pre == seq_post via Seqlock."""
+    """Costruisce un mirror NVMe overlay garantendo snapshot Seqlock coerente."""
     res_root = Path(root).resolve()
     attempts = max(1, int(max_seqlock_retries))
     for retry in range(attempts):
-        seq_pre = int(read_commit_train_head(res_root, key_path=key_path).get("seq", 0))
+        head_pre = read_commit_train_head(res_root, key_path=key_path)
+        if _is_seqlock_pending(head_pre):
+            time.sleep(0.05)
+            continue
         mirror_dir = mirror_workspace_to_nvme(
             res_root,
             staging_dir=staging_dir,
@@ -33,52 +54,94 @@ def build_seqlock_consistent_mirror(
             mirror_siblings=False,
             lane_id=lane_id,
         )
-        seq_post = int(read_commit_train_head(res_root, key_path=key_path).get("seq", 0))
-        if seq_pre == seq_post:
-            return mirror_dir, seq_post, retry
+        head_post = read_commit_train_head(res_root, key_path=key_path)
+        if _heads_seqlock_consistent(head_pre, head_post):
+            return mirror_dir, int(head_post.get("seq", 0)), retry
         safe_rmtree(mirror_dir.parent)
     raise TwoPhaseCommitError("SEQLOCK_RETRIES_EXHAUSTED: head.json avanzato durante il mirroring NVMe.")
 
 
-def _audit_scripts_tree(mirror_dir: Path) -> Dict[str, Any]:
-    """Valida SAST/scope sui .py in mirror_dir/scripts tramite ASTGuardValidator."""
+def _collect_audit_targets(mirror_dir: Path) -> List[Tuple[Path, Path]]:
     scripts_dir = mirror_dir / "scripts"
     if not scripts_dir.is_dir():
+        return []
+    return [
+        (py_f, py_f.relative_to(mirror_dir))
+        for py_f in sorted(scripts_dir.rglob("*.py"))
+        if "__pycache__" not in py_f.parts
+    ]
+
+
+def _resolve_audit_old_code(
+    res_prod: Optional[Path],
+    res_stg: Optional[Path],
+    rel_py: Path,
+    new_code: str,
+) -> str:
+    if res_prod is not None:
+        prod_py = res_prod / rel_py
+        if prod_py.is_file():
+            return prod_py.read_text(encoding="utf-8-sig", errors="replace")
+        if res_stg is not None and (res_stg / rel_py).is_file():
+            return ""
+    return new_code
+
+
+def _record_audit_report(rep: Any, mir_py: Path, violations: List[str]) -> int:
+    m_rep = getattr(rep, "metrics", None)
+    sast_add = int(m_rep.get("sast_violations_count", 0) or 0) if isinstance(m_rep, dict) else 0
+    if not rep.is_valid:
+        violations.extend(f"{mir_py.name}: {v.message}" for v in rep.violations[:3])
+    return sast_add
+
+
+def _audit_scripts_tree(
+    mirror_dir: Path,
+    prod_root: Optional[Path] = None,
+    staging_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Valida SAST/diff AST su mirror_dir/scripts confrontando prod_root/rel vs mirror_dir/rel."""
+    targets = _collect_audit_targets(mirror_dir)
+    if not targets:
         return {"passed": True, "violations": [], "sast_critical": 0}
     from ast_guard_validator import ASTGuardValidator
 
+    res_prod = Path(prod_root).resolve() if prod_root is not None else None
+    res_stg = Path(staging_dir).resolve() if staging_dir is not None else None
     violations: List[str] = []
     sast_crit = 0
-    for py_f in sorted(scripts_dir.rglob("*.py")):
-        if "__pycache__" in py_f.parts:
-            continue
-        code = py_f.read_text(encoding="utf-8-sig", errors="replace")
-        rep = ASTGuardValidator.validate_code_edit(code, code, target_file=py_f.as_posix())
-        m_rep = getattr(rep, "metrics", None)
-        if isinstance(m_rep, dict):
-            sast_crit += int(m_rep.get("sast_violations_count", 0) or 0)
-        if not rep.is_valid:
-            violations.extend(f"{py_f.name}: {v.message}" for v in rep.violations[:3])
-            if len(violations) >= 5:
-                break
+    for mir_py, rel_py in targets:
+        new_code = mir_py.read_text(encoding="utf-8-sig", errors="replace")
+        old_code = _resolve_audit_old_code(res_prod, res_stg, rel_py, new_code)
+        rep = ASTGuardValidator.validate_code_edit(old_code, new_code, target_file=mir_py.as_posix())
+        sast_crit += _record_audit_report(rep, mir_py, violations)
+        if len(violations) >= 5:
+            break
     return {"passed": not violations, "violations": violations[:5], "sast_critical": sast_crit}
 
 
 _COV_KEYS: Tuple[str, str, str] = ("statement_coverage_pct", "true_branch_coverage_pct", "combined_coverage_pct")
 
 
+def _extract_aux_test_counts(src: Dict[str, Any]) -> Tuple[int, int]:
+    return int(src.get("xfailed", 0) or 0), int(src.get("deselected", 0) or 0)
+
+
 def _extract_pytest_metrics(py_res: Dict[str, Any]) -> Dict[str, Any]:
-    """Estrae i contatori reali top-level (con fallback metrics) da run_detached_pytest."""
+    """Estrae i contatori reali top-level (con fallback metrics) inclusi xfailed e deselected."""
     src = py_res.get("metrics") if isinstance(py_res.get("metrics"), dict) else py_res
     passed = int(src.get("passed", 0) or 0)
     failed = int(src.get("failed", 0) or 0) + int(src.get("errors", 0) or 0)
     skipped = int(src.get("skipped", 0) or 0)
+    xfailed, deselected = _extract_aux_test_counts(src)
     duration_s = float(src.get("duration_s", py_res.get("duration_s", 0.0)) or 0.0)
     cov = py_res.get("coverage") if isinstance(py_res.get("coverage"), dict) else src.get("coverage")
     return {
         "passed": passed,
         "failed": failed,
         "skipped": skipped,
+        "xfailed": xfailed,
+        "deselected": deselected,
         "total": passed + failed + skipped,
         "duration_s": duration_s,
         "coverage": cov if isinstance(cov, dict) else None,
@@ -114,20 +177,28 @@ def _run_bl_compliance(check_fn: Any, bl_path: Path, metrics: Dict[str, Any]) ->
     return False, f"Baseline compliance Re-Gate fallita: {bl_res.get('details', '')}"
 
 
-def _eval_fast_mode_invariants(pm: Dict[str, Any], pytest_ok: bool, ast_ok: bool, sast_crit: int) -> Tuple[bool, Optional[str]]:
+def _has_filter_flags(extra_args: Sequence[str]) -> bool:
+    """True se extra_args contiene selettori -m/-k che possono deselezionare test."""
+    return any(a in ("-m", "-k") or str(a).startswith(("-m", "-k")) for a in extra_args)
+
+
+def _eval_fast_mode_invariants(
+    pm: Dict[str, Any], pytest_ok: bool, ast_ok: bool, sast_crit: int, *, allow_deselected: bool = False
+) -> Tuple[bool, Optional[str]]:
     ok_fast = (
         pytest_ok
         and ast_ok
         and int(pm["passed"]) > 0
         and int(pm["failed"]) == 0
         and int(pm["skipped"]) == 0
+        and (allow_deselected or int(pm.get("deselected", 0)) == 0)
         and int(sast_crit) == 0
     )
     return (True, None) if ok_fast else (False, "Baseline fast Re-Gate fallita: test/SAST invariant non rispettato")
 
 
 def _eval_regate_baseline(
-    bl_path: Path, pm: Dict[str, Any], pytest_ok: bool, ast_ok: bool, sast_crit: int,
+    bl_path: Path, pm: Dict[str, Any], pytest_ok: bool, ast_ok: bool, sast_crit: int, *, allow_deselected: bool = False
 ) -> Tuple[bool, Optional[str]]:
     """Valida il ratchet baseline: full 12-key se coverage presente, invarianti fail-closed se fast."""
     if not bl_path.is_file():
@@ -146,8 +217,24 @@ def _eval_regate_baseline(
         return False, f"Baseline illeggibile in Re-Gate: {exc}"
     bl_metrics = bl_data.get("metrics", {}) if isinstance(bl_data, dict) else {}
     if any(k in bl_metrics for k in _COV_KEYS):
-        return _eval_fast_mode_invariants(pm, pytest_ok, ast_ok, sast_crit)
+        return _eval_fast_mode_invariants(pm, pytest_ok, ast_ok, sast_crit, allow_deselected=allow_deselected)
     return _run_bl_compliance(check_baseline_compliance, bl_path, metrics)
+
+
+def _resolve_t2_regate_targets(mirror_dir: Path, staging_dir: Path) -> Tuple[Tuple[str, ...], List[str]]:
+    """Usa selezione Grid TIA Tier 2 file-level quando test_g0_p0_fast.py e manifesto sono attivi."""
+    p0_file = mirror_dir / "tests" / "test_g0_p0_fast.py"
+    mf_file = mirror_dir / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json"
+    if not (p0_file.is_file() and mf_file.is_file()):
+        return ("tests",), ["-m", "fast", "-q"]
+    from _internal.nk_common.grid_tia import select_grid_targets
+    changed = [
+        p.relative_to(staging_dir).as_posix()
+        for p in sorted(staging_dir.rglob("*"))
+        if p.is_file() and p.name not in (".gitkeep", ".deleted_files.json") and "__pycache__" not in p.parts
+    ] if staging_dir.is_dir() else []
+    plan = select_grid_targets(mirror_dir, changed, tier="T2", include_stress=False)
+    return tuple(plan.target_test_files), ["-q"]
 
 
 def _default_regate_checks(
@@ -160,15 +247,23 @@ def _default_regate_checks(
     """Esegue AST/SAST, pytest isolato NVMe, verify_ecosystem e ratchet compliance live."""
     from rsi_convergence_engine import RSIConvergenceEngine
 
-    _ = staging_dir
     violations: List[str] = []
-    ast_rep = _audit_scripts_tree(mirror_dir)
+    ast_rep = _audit_scripts_tree(mirror_dir, prod_root=root, staging_dir=staging_dir)
     ast_ok = bool(ast_rep.get("passed", True))
     sast_crit = int(ast_rep.get("sast_critical", 0))
     if not ast_ok:
         violations.extend(str(v) for v in ast_rep.get("violations", [])[:5])
 
-    py_res = run_detached_pytest(mirror_dir, extra_args=["-m", "fast", "-q"], apply_overlay=False, timeout_sec=60.0)
+    py_targets, py_extra = _resolve_t2_regate_targets(mirror_dir, staging_dir)
+    py_res = run_detached_pytest(
+        mirror_dir,
+        targets=py_targets,
+        extra_args=py_extra,
+        apply_overlay=False,
+        timeout_sec=60.0,
+        skip_mirror=True,
+        lane_id=lane_id,
+    )
     pytest_ok = int(py_res.get("exit_code", 1)) == 0
     if not pytest_ok:
         violations.append(f"Pytest fast Re-Gate fallito (rc={py_res.get('exit_code')})")
@@ -180,8 +275,8 @@ def _default_regate_checks(
         "tests_passed": pm["passed"],
         "tests_failed": pm["failed"],
         "tests_skipped": pm["skipped"],
-        "xfailed_count": 0,
-        "deselected_count": 0,
+        "xfailed_count": pm["xfailed"],
+        "deselected_count": pm["deselected"],
         "tests_total": pm["total"],
         "exit_code": int(py_res.get("exit_code", 1)),
         "duration_s": pm["duration_s"],
@@ -196,7 +291,14 @@ def _default_regate_checks(
     if not eco_ok:
         violations.extend(str(v) for v in eco.get("violations", [])[:5])
 
-    baseline_ok, bl_err = _eval_regate_baseline(root / "nk_tracking" / "quality_baseline.json", pm, pytest_ok, ast_ok, sast_crit)
+    baseline_ok, bl_err = _eval_regate_baseline(
+        root / "nk_tracking" / "quality_baseline.json",
+        pm,
+        pytest_ok,
+        ast_ok,
+        sast_crit,
+        allow_deselected=_has_filter_flags(py_extra),
+    )
     if not baseline_ok and bl_err:
         violations.append(bl_err)
 

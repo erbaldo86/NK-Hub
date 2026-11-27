@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import inspect
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -25,6 +24,7 @@ from _internal.rsi_convergence_engine.ecosystem_gates_ext import (
     finalize_ecosystem_verify_ext,
     has_python_diff_signal_ext,
 )
+from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs
 from _internal.rsi_convergence_engine.profiles import RSIProfileRegistry, compute_fitness_v2, verify_ste100_compliance
 from _internal.rsi_convergence_engine.sast_scanner import audit_tas_reports_impl
 from _internal.rsi_convergence_engine.vibe_report_helpers import (
@@ -38,9 +38,11 @@ from _internal.rsi_convergence_engine.vibe_report_helpers import (
 def _audit_agents_md_budget(
     engine: Any, root: Path, verified_files: List[Path],
     measured_components: List[str], checks: Dict[str, Any], violations: List[str],
+    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> None:
-    agents_md = engine._resolve_candidate(root, ".agents/AGENTS.md")
-    anti_crash_md = engine._resolve_candidate(root, ".agents/rules/anti_crash_rules.md")
+    cand_kw = build_lane_optional_kwargs(engine._resolve_candidate, {}, lane_id=lane_id, staging_dir=staging_dir)
+    agents_md = engine._resolve_candidate(root, ".agents/AGENTS.md", **cand_kw)
+    anti_crash_md = engine._resolve_candidate(root, ".agents/rules/anti_crash_rules.md", **cand_kw)
     if not agents_md.exists():
         return
     verified_files.append(agents_md)
@@ -95,16 +97,9 @@ def _apply_external_sast_report(
 def _call_scan_sast_compat(
     engine: Any, root: Path, sast_report: Optional[Path | str], lane_id: Optional[str], staging_dir: Optional[Path],
 ) -> Dict[str, Any]:
-    kw: Dict[str, Any] = {"sast_report": sast_report}
-    try:
-        params = inspect.signature(engine._scan_sast_and_mojibake).parameters
-    except (TypeError, ValueError):
-        params = {}
-    has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if lane_id is not None and (has_kw or "lane_id" in params):
-        kw["lane_id"] = lane_id
-    if staging_dir is not None and (has_kw or "staging_dir" in params):
-        kw["staging_dir"] = staging_dir
+    kw = build_lane_optional_kwargs(
+        engine._scan_sast_and_mojibake, {"sast_report": sast_report}, lane_id=lane_id, staging_dir=staging_dir
+    )
     return engine._scan_sast_and_mojibake(root, **kw)
 
 
@@ -114,7 +109,8 @@ def _audit_sast_and_telemetry(
     checks: Dict[str, Any], violations: List[str],
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> Tuple[bool, Dict[str, Any]]:
-    telemetry_file = engine._resolve_candidate(root, "nk_tracking/rsi_telemetry.jsonl")
+    cand_kw = build_lane_optional_kwargs(engine._resolve_candidate, {}, lane_id=lane_id, staging_dir=staging_dir)
+    telemetry_file = engine._resolve_candidate(root, "nk_tracking/rsi_telemetry.jsonl", **cand_kw)
     if telemetry_file.exists():
         verified_files.append(telemetry_file)
     chain_ok, chain_count, chain_msg = engine.verify_telemetry_chain(telemetry_file)
@@ -204,12 +200,14 @@ def verify_ecosystem_impl(
     violations, checks, verified_files, unmeasured_components = [], {}, [], []
     measured_components: List[str] = ["skills_and_markdown", "cli_flags_cove", "telemetry_chain", "sast_and_mojibake", "workspace_clean_hygiene"]
 
-    _audit_agents_md_budget(engine, root, verified_files, measured_components, checks, violations)
-    md_chk = _audit_markdown_docs(engine, root, canonical_profile, verified_files, violations)
+    _audit_agents_md_budget(engine, root, verified_files, measured_components, checks, violations, lane_id=lane_id, staging_dir=staging_dir)
+    md_kw = build_lane_optional_kwargs(_audit_markdown_docs, {}, lane_id=lane_id, staging_dir=staging_dir)
+    md_chk = _audit_markdown_docs(engine, root, canonical_profile, verified_files, violations, **md_kw)
     checks["skills_and_markdown"], broken_links = md_chk, md_chk["broken_links"]
     ste100_warnings = list(checks.get("agents_md", {}).get("ste100_warnings", [])) + list(md_chk.get("ste100_warnings", []))
 
-    cove_res = engine.verify_cli_flags_cove(root)
+    cove_kw = build_lane_optional_kwargs(engine.verify_cli_flags_cove, {}, lane_id=lane_id, staging_dir=staging_dir)
+    cove_res = engine.verify_cli_flags_cove(root, **cove_kw)
     checks["cli_flags_cove"] = cove_res
     violations.extend(f"Flag CLI non valido: {inv}" for inv in cove_res["invalid_flags"])
 
@@ -217,9 +215,11 @@ def verify_ecosystem_impl(
         engine, root, sast_report, dast_report, test_report, verified_files, unmeasured_components, checks, violations,
         lane_id=lane_id, staging_dir=staging_dir,
     )
-    hallucinated_refs_count, tas_chk = audit_tas_reports_impl(engine, root, verified_files, violations)
+    tas_kw = build_lane_optional_kwargs(audit_tas_reports_impl, {}, lane_id=lane_id, staging_dir=staging_dir)
+    hallucinated_refs_count, tas_chk = audit_tas_reports_impl(engine, root, verified_files, violations, **tas_kw)
     checks["tas_report_grounding"] = tas_chk
-    gt14_issues, gt14_chk = _audit_gt14_governance(root, measured_components, violations)
+    gt14_kw = build_lane_optional_kwargs(_audit_gt14_governance, {}, lane_id=lane_id, staging_dir=staging_dir)
+    gt14_issues, gt14_chk = _audit_gt14_governance(root, measured_components, violations, **gt14_kw)
     checks["gt14_crit01_governance"] = gt14_chk
 
     builder_defects = _audit_builder_ecosystem_gates(
@@ -228,7 +228,9 @@ def verify_ecosystem_impl(
         dast_report=dast_report, coverage_report=coverage_report, profile=canonical_profile,
         lane_id=lane_id, staging_dir=staging_dir,
     )
-    f_holdout = evaluate_holdout_gate_ext(engine, root, strict_verify, checks.get("dast_report"), checks, violations)
+    f_holdout = evaluate_holdout_gate_ext(
+        engine, root, strict_verify, checks.get("dast_report"), checks, violations, lane_id=lane_id, staging_dir=staging_dir
+    )
     dirty_orphans = _scan_dirty_orphans(root)
     checks["workspace_clean_hygiene"] = {"passed": not dirty_orphans, "dirty_files": dirty_orphans}
     if dirty_orphans:

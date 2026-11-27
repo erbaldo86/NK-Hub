@@ -17,12 +17,6 @@ try:
 except ImportError:
     from scripts import nk_transcript_tools as _tt  # type: ignore[no-redef]
 
-HOLDOUT_ACCESS_TOKENS = (
-    "oracle_holdout",
-    "nk_holdout",
-    "oracle_lock_holdout",
-    "tests_holdout_lock",
-)
 _WRITE_TOOLS = frozenset((
     "write_to_file",
     "write_file",

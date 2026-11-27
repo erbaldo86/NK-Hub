@@ -150,7 +150,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif args.subcommand == "verify-grounding":
         rep_arg = args.report or args.file or args.target or args.action
         man_arg = Path(args.manifest) if args.manifest else None
-        res = verify_report_grounding(Path(rep_arg), manifest_path=man_arg)
+        res = verify_report_grounding(Path(rep_arg), manifest_path=man_arg, lane_id=args.lane_id)
         code = int(res.get("exit_code", 0))
     elif args.subcommand == "lint-ste100":
         txt_ste = args.text or (Path(args.file).read_text(encoding="utf-8", errors="replace") if args.file else "")

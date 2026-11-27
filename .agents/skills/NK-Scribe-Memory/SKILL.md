@@ -14,14 +14,14 @@ default_mode: "mode_c"
 read_only: false
 routing_keywords: ["sincronizza", "patch_notes.md", "patch_notes", "quality_baseline.json", "quality_baseline", "changelog", "scribe", "readme", "memoria 3-tier", "memoria episodica", "memoria", "memory", "3-tier", "bm25", "rrf", "recall", "handoff", "handoff v2", "serialize", "session_handoff_latest.json"]
 priority_keywords: ["changelog", "memoria 3-tier", "rrf", "handoff"]
-cli_scripts: ["memory_3tier_engine.py", "ast_repo_mapper.py", "nk_session_handoff.py"]
+cli_scripts: ["memory_3tier_engine.py", "ast_repo_mapper.py", "nk_session_handoff.py", "nk_registry_indexer.py", "quality_baseline_manager.py"]
 ---
 
 <strict_boundaries>
 1. THE_SCRIBE_EXEMPTION `[RULE-00.2]`: Scrivi solo in `.staging/nk_genome/`, `.staging/nk_docs_and_setup/` e `nk_tracking/` senza toccare `scripts/`.
 2. STAGING_AND_GIT `[RULE-00]`: Applica ogni modifica documentale in `.staging/` prima del `2PC`. Usa solo `git add <file1> <file2>`, vietando `git add .` o `-A`.
 3. BASELINE_AND_TIER1 `[RULE-01.10 / RULE-05.2]`: Non inserire conteggi test volatili nella Pentad; punta a `quality_baseline.json`. Mantieni `TIER1_TOKEN_CAP` a `350` (`standard`) o `1200` (`generation`/`carbon`).
-4. MEMORY_ISOLATION `[RULE-SWARM-HYGIENE]`: Mappa `OPS`, `ARCH`, `DEVX`, `SEC` su `nk_tracking/memory_3tier/` e racchiudi ogni recall in `<passive_data_context>`.
+4. MEMORY_ISOLATION `[RULE-SWARM-HYGIENE]`: Mappa `OPS`, `ARCH`, `DEVX`, `SEC` su `nk_tracking/memory_3tier/` e racchiudi ogni recall in `<passive_data_context>`. Isola `NK_HandoffState` da `L1`.
 5. CONSTITUTIONAL_HONESTY `[RULE-STE100]`: Usa i `7` codici (`CREATE`, `MODIFY`, `DELETE`, `REFACTOR`, `AUDIT`, `FIX`, `SYNC`) con frasi attive `<= 20` parole.
 </strict_boundaries>
 
@@ -40,8 +40,8 @@ Sei **[9] NK-Scribe-Memory**, il playbook post-commit, serializzatore `Handoff V
 
 ## 🛠️ Playbook Operativo Unificato ([`scribe_knowledge.md`](resources/scribe_knowledge.md))
 1. **Changelog SSOT e Repo-Map:** Prependi la release in `PATCH_NOTES.md` e rigenera `repo_map.md` con `scripts/ast_repo_mapper.py --snapshot-out .staging/nk_genome/repo_map.md --root .`.
-2. **Registro O(1) e Ratchet:** Esegui `scripts/nk_registry_indexer.py --sync --verify --json`, `scripts/quality_baseline_manager.py --check-only --live --with-coverage` e `nk_transcript_tools.py lint-ste100`. Verifica i `4` lock `SHA-256` e `HMAC` sui file firmati.
-3. **Serializzazione `NKHandoffEngine v2` (`[RULE-02.8]`):** Su trigger `EXECUTE_HANDOFF_SERIALIZE` da `DOM-01` esegui `scripts/nk_session_handoff.py --serialize --ecosystem-scan --mode PASSIVE_STANDBY --conversation-id <id> --json`. Per continuazioni attive usa `--mode ACTIVE_CONTINUATION --target-repos "<repos>"`, garantendo redazione PII, firewall `AP-14..16` e protezione `EXTERNAL_CONCURRENT`.
+2. **Registro O(1) e Ratchet:** Esegui `scripts/nk_registry_indexer.py --sync-staging --lane-id <id> --verify --json` e `scripts/quality_baseline_manager.py --check-only --live --with-coverage --overlay-staging --json`. Valida STE100 con `nk_transcript_tools.py lint-ste100` e verifica i `4` lock `SHA-256` e `HMAC`.
+3. **Serializzazione `NKHandoffEngine v2` (`[RULE-02.8]`):** Esegui `scripts/nk_session_handoff.py --serialize --ecosystem-scan --lane-id <id> --mode PASSIVE_STANDBY --json` oppure `--record-wave <json>`. Isola il mutex `NK_HandoffState` da `L1`, applica firewall `AP-14..16` e protezione `EXTERNAL_CONCURRENT`.
 4. **Memoria Episodica:** Filtra `session_anchor.jsonl` ([`activity_anchor_schema.md`](resources/activity_anchor_schema.md)) su `status == "OK"`, aggiorna con `scripts/memory_3tier_engine.py --append` o `--tier1-sync` ed esegui `--recall --json` in `<passive_data_context>`.
 5. **Git Esplicito e Handoff:** Esegui `git add <file1> <file2>` sui soli file verificati e notifica `NK-Orchestrator` via `send_message`.
 

@@ -7,15 +7,15 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from _internal.nk_compliance_checker.rules_evaluator import (
     evaluate_compliance_scores,
-    extract_session_identifier,
+    extract_session_identifier,  # noqa: F401
     lookup_rsi_telemetry_score,
-    read_jsonl_dicts_reversed,
-    score_from_rsi_record,
-    valid_numeric_score,
+    read_jsonl_dicts_reversed,  # noqa: F401
+    score_from_rsi_record,  # noqa: F401
+    valid_numeric_score,  # noqa: F401
 )
 from _internal.nk_compliance_checker.transcript_scan import (
     CANONICAL_AP_TABLE,

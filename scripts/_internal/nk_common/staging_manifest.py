@@ -16,6 +16,10 @@ from _internal.nk_common.io import win_long_path
 
 _MANIFEST_SKIP_SUFFIXES = frozenset({".pyc", ".pyo", ".tmp", ".bak"})
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+_NON_FAST_DIR_PARTS = frozenset({"evals", "stress", "holdout"})
+_PYTESTMARK_ASSIGN_RE = re.compile(
+    r"^\s*pytestmark\s*=\s*(\[[^\]]*\]|[^\n]+)", re.MULTILINE
+)
 LANE_CONTAINER_DIRNAME = "lanes"
 LANE_REGISTRY_FILENAME = "lane_registry.json"
 _ASYNC_TEST_LINE_RE = re.compile(
@@ -50,20 +54,27 @@ def file_has_async_marker(fp: Path) -> bool:
     return hit
 
 
+def _is_fast_marker_file(rel_f: str, m_res: Path) -> bool:
+    """True se il file test appartiene al profilo '-m fast' (esclude evals/stress/holdout)."""
+    rel_parts = {p.lower() for p in Path(str(rel_f).replace("\\", "/")).parts}
+    if rel_parts & _NON_FAST_DIR_PARTS:
+        return False
+    try:
+        txt = (m_res / rel_f).read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return True
+    pm_match = _PYTESTMARK_ASSIGN_RE.search(txt)
+    if pm_match is not None and "fast" not in pm_match.group(1):
+        return False
+    return "mark.fast" in txt
+
+
 def filter_fast_marker_files(discovered: Sequence[str], profile: str, m_res: Path) -> List[str]:
-    """Esclude file privi di mark.fast quando viene richiesto il profilo puro '-m fast'."""
+    """Esclude file non-fast (evals/stress/holdout o privi di mark.fast) sul profilo '-m fast'."""
     items = list(discovered)
     if profile != "fast":
         return items
-    kept: List[str] = []
-    for rel_f in items:
-        try:
-            txt = (m_res / rel_f).read_text(encoding="utf-8-sig", errors="ignore")
-        except OSError:
-            kept.append(rel_f)
-            continue
-        if "mark.fast" in txt or "pytestmark" in txt:
-            kept.append(rel_f)
+    kept = [rel_f for rel_f in items if _is_fast_marker_file(rel_f, m_res)]
     return kept if len(kept) >= 4 else items
 
 

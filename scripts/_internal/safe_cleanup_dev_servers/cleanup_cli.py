@@ -13,7 +13,13 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from _internal.nk_common.lane_leases import get_protected_leased_pids
+from _internal.nk_common.lane_leases import (
+    get_active_leased_pids_and_ports,
+    get_protected_leased_pids,
+    list_active_leases,
+    register_runtime_lease,
+    release_runtime_lease,
+)
 from _internal.safe_cleanup_dev_servers.win32_proc import (
     TARGET_PORTS,
     _HAS_PSUTIL,
@@ -45,6 +51,7 @@ def _call_netstat_scan(
     strict_scope: bool,
     port_range: Optional[tuple[int, int]] = None,
     port_set: Optional[Set[int]] = None,
+    lane_id: Optional[str] = None,
 ) -> Set[int]:
     scan_fn = _facade_attr("_scan_netstat_listening_pids", _scan_netstat_listening_pids)
     kwargs: Dict[str, Any] = {"workspace_root": resolved_ws}
@@ -54,7 +61,24 @@ def _call_netstat_scan(
         kwargs["port_set"] = port_set
     if strict_scope:
         kwargs["strict_scope"] = True
+    if lane_id is not None:
+        kwargs["exclude_lane_id"] = lane_id
     return scan_fn(**kwargs)
+
+
+def _should_collect_psutil_conn(
+    conn: Any, ps_mod: Any, current_pid: int,
+    skip_pids: Set[int], skip_ports: Set[int],
+    port_range: Optional[tuple[int, int]], port_set: Optional[Set[int]],
+) -> Optional[int]:
+    if conn.status != ps_mod.CONN_LISTEN or not conn.laddr or not conn.pid:
+        return None
+    p_num, c_pid = int(conn.laddr.port), int(conn.pid)
+    if c_pid == current_pid or c_pid in skip_pids or p_num in skip_ports:
+        return None
+    if not _port_in_filter(p_num, port_range, port_set):
+        return None
+    return c_pid
 
 
 def _collect_psutil_pids(
@@ -64,16 +88,18 @@ def _collect_psutil_pids(
     strict_scope: bool,
     port_range: Optional[tuple[int, int]],
     port_set: Optional[Set[int]],
+    leased_pids: Optional[Set[int]] = None,
+    leased_ports: Optional[Set[int]] = None,
 ) -> Set[int]:
     pids: Set[int] = set()
     current_pid = os.getpid()
+    skip_pids, skip_ports = leased_pids or set(), leased_ports or set()
     for conn in ps_mod.net_connections(kind="inet"):
-        if conn.status != ps_mod.CONN_LISTEN or not conn.laddr or not conn.pid:
-            continue
-        if conn.pid == current_pid or not _port_in_filter(int(conn.laddr.port), port_range, port_set):
-            continue
-        if _call_target_fn(target_fn, int(conn.pid), resolved_ws, strict_scope):
-            pids.add(int(conn.pid))
+        c_pid = _should_collect_psutil_conn(
+            conn, ps_mod, current_pid, skip_pids, skip_ports, port_range, port_set
+        )
+        if c_pid is not None and _call_target_fn(target_fn, c_pid, resolved_ws, strict_scope):
+            pids.add(c_pid)
     return pids
 
 
@@ -83,6 +109,7 @@ def _scan_ports_compat(
     strict_scope: bool,
     port_range: Optional[tuple[int, int]] = None,
     port_set: Optional[Set[int]] = None,
+    lane_id: Optional[str] = None,
 ) -> Set[int]:
     default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
     resolved_ws = Path(workspace_root).resolve() if workspace_root is not None else default_ws
@@ -91,15 +118,18 @@ def _scan_ports_compat(
     target_fn = _facade_attr("is_target_workspace_process", is_target_workspace_process)
 
     if has_ps and ps_mod is not None:
+        leased_pids, leased_ports = get_active_leased_pids_and_ports(resolved_ws, exclude_lane_id=lane_id)
         try:
-            return _collect_psutil_pids(ps_mod, target_fn, resolved_ws, strict_scope, port_range, port_set)
-        except (OSError, RuntimeError, AttributeError):
-            return _call_netstat_scan(
-                resolved_ws=resolved_ws, strict_scope=strict_scope, port_range=port_range, port_set=port_set
+            return _collect_psutil_pids(
+                ps_mod, target_fn, resolved_ws, strict_scope, port_range, port_set,
+                leased_pids=leased_pids, leased_ports=leased_ports,
             )
+        except (OSError, RuntimeError, AttributeError):
+            pass
 
     return _call_netstat_scan(
-        resolved_ws=resolved_ws, strict_scope=strict_scope, port_range=port_range, port_set=port_set
+        resolved_ws=resolved_ws, strict_scope=strict_scope,
+        port_range=port_range, port_set=port_set, lane_id=lane_id,
     )
 
 
@@ -109,10 +139,12 @@ def scan_listening_port_range(
     workspace_root: Optional[Path | str] = None,
     *,
     strict_scope: bool = False,
+    lane_id: Optional[str] = None,
 ) -> Set[int]:
     """Scansiona in modo fail-closed le porte TCP LISTENING appartenenti al workspace."""
     return _scan_ports_compat(
-        workspace_root=workspace_root, strict_scope=strict_scope, port_range=(port_min, port_max)
+        workspace_root=workspace_root, strict_scope=strict_scope,
+        port_range=(port_min, port_max), lane_id=lane_id,
     )
 
 
@@ -121,10 +153,12 @@ def get_pids_listening_on_ports(
     workspace_root: Optional[Path | str] = None,
     *,
     strict_scope: bool = False,
+    lane_id: Optional[str] = None,
 ) -> Set[int]:
     """Individua i PID in ascolto sulle porte target filtrati fail-closed per il workspace."""
     return _scan_ports_compat(
-        workspace_root=workspace_root, strict_scope=strict_scope, port_set={int(p) for p in ports}
+        workspace_root=workspace_root, strict_scope=strict_scope,
+        port_set={int(p) for p in ports}, lane_id=lane_id,
     )
 
 
@@ -167,13 +201,18 @@ def kill_pid_tree(pid: int) -> bool:
         return False
 
 
-def _invoke_get_pids(get_pids_fn: Any, ports: Sequence[int], resolved_ws: Path, strict_scope: bool) -> Set[int]:
+def _invoke_get_pids(
+    get_pids_fn: Any, ports: Sequence[int], resolved_ws: Path, strict_scope: bool, lane_id: Optional[str] = None
+) -> Set[int]:
+    kw: Dict[str, Any] = {"workspace_root": resolved_ws}
     if strict_scope:
-        try:
-            return set(get_pids_fn(ports, workspace_root=resolved_ws, strict_scope=True))
-        except TypeError:
-            pass
-    return set(get_pids_fn(ports, workspace_root=resolved_ws))
+        kw["strict_scope"] = True
+    if lane_id is not None and get_pids_fn is _ORIG_GET_PIDS:
+        kw["lane_id"] = lane_id
+    try:
+        return set(get_pids_fn(ports, **kw))
+    except TypeError:
+        return set(get_pids_fn(ports, workspace_root=resolved_ws))
 
 
 def _terminate_target_pids(
@@ -213,6 +252,49 @@ def _pick_cleanup_hook(name: str, current: Any, orig: Any) -> Any:
     return current if current is not orig else _facade_attr(name, current)
 
 
+def _resolve_cleanup_ws(workspace_root: Optional[Path | str]) -> Path:
+    default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
+    return Path(workspace_root).resolve() if workspace_root is not None else default_ws
+
+
+def _resolve_effective_strict(
+    workspace_root: Optional[Path | str], lane_id: Optional[str], strict_scope: Optional[bool]
+) -> bool:
+    if strict_scope is not None:
+        return bool(strict_scope)
+    return workspace_root is not None or lane_id is not None
+
+
+def _execute_cleanup_plan(
+    resolved_ws: Path,
+    ports: Optional[Sequence[int] | str],
+    lane_id: Optional[str],
+    eff_strict: bool,
+    dry_run: bool,
+) -> tuple[List[int], Set[int], List[int], List[int], List[int]]:
+    parse_fn = _pick_cleanup_hook("parse_ports_arg", parse_ports_arg, _ORIG_PARSE_PORTS)
+    get_pids_fn = _pick_cleanup_hook("get_pids_listening_on_ports", get_pids_listening_on_ports, _ORIG_GET_PIDS)
+    kill_fn = _pick_cleanup_hook("kill_pid_tree", kill_pid_tree, _ORIG_KILL_PID)
+    time_mod = _pick_cleanup_hook("time", time, _ORIG_TIME)
+
+    effective_ports = parse_fn(ports)
+    leased_pids, leased_ports = get_active_leased_pids_and_ports(resolved_ws, exclude_lane_id=lane_id)
+    if get_protected_leased_pids is not _ORIG_GET_PROTECTED:
+        leased_pids = leased_pids | set(get_protected_leased_pids(exclude_lane_id=lane_id, exclude_repo_root=resolved_ws))
+
+    scan_ports = [p for p in effective_ports if p not in leased_ports]
+    skipped_ports = sorted(set(effective_ports) & leased_ports)
+    detected_pids = (
+        _invoke_get_pids(get_pids_fn, scan_ports, resolved_ws, eff_strict, lane_id=lane_id)
+        if (scan_ports or get_pids_fn is not _ORIG_GET_PIDS)
+        else set()
+    )
+    skipped_leased = sorted(detected_pids & leased_pids)
+    pids_to_kill = detected_pids - leased_pids
+    terminated = _terminate_target_pids(pids_to_kill, dry_run, kill_fn, time_mod)
+    return effective_ports, pids_to_kill, skipped_leased, skipped_ports, terminated
+
+
 def run_cleanup(
     workspace_root: Optional[Path | str] = None,
     dry_run: bool = False,
@@ -220,54 +302,68 @@ def run_cleanup(
     ports: Optional[Sequence[int] | str] = None,
     *,
     lane_id: Optional[str] = None,
-    strict_scope: bool = False,
+    strict_scope: bool = None,  # type: ignore[assignment]
 ) -> int:
     """Esegue la bonifica fail-closed dei server workspace rispettando i lease di altre lane."""
-    default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
-    resolved_ws = Path(workspace_root).resolve() if workspace_root is not None else default_ws
-    parse_fn = _pick_cleanup_hook("parse_ports_arg", parse_ports_arg, _ORIG_PARSE_PORTS)
-    get_pids_fn = _pick_cleanup_hook("get_pids_listening_on_ports", get_pids_listening_on_ports, _ORIG_GET_PIDS)
-    kill_fn = _pick_cleanup_hook("kill_pid_tree", kill_pid_tree, _ORIG_KILL_PID)
-    time_mod = _pick_cleanup_hook("time", time, _ORIG_TIME)
-
-    effective_ports = parse_fn(ports)
-    detected_pids = _invoke_get_pids(get_pids_fn, effective_ports, resolved_ws, strict_scope)
-    excl_root = resolved_ws
-    protected_pids = get_protected_leased_pids(exclude_lane_id=lane_id, exclude_repo_root=excl_root)
-    skipped_leased = sorted(detected_pids & protected_pids)
-    pids_to_kill = detected_pids - protected_pids
-    terminated = _terminate_target_pids(pids_to_kill, dry_run, kill_fn, time_mod)
-
+    eff_strict = _resolve_effective_strict(workspace_root, lane_id, strict_scope)
+    resolved_ws = _resolve_cleanup_ws(workspace_root)
+    effective_ports, pids_to_kill, skipped_leased, skipped_ports, terminated = _execute_cleanup_plan(
+        resolved_ws, ports, lane_id, eff_strict, dry_run
+    )
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "status": "OK",
-                    "workspace_root": str(resolved_ws),
-                    "lane_id": lane_id,
-                    "strict_scope": bool(strict_scope),
-                    "dry_run": dry_run,
-                    "target_ports": effective_ports,
-                    "detected_pids": sorted(list(pids_to_kill)),
-                    "skipped_leased_pids": skipped_leased,
-                    "terminated_pids": sorted(terminated),
-                },
-                indent=2,
-            )
-        )
+        print(json.dumps({
+            "status": "OK", "workspace_root": str(resolved_ws), "lane_id": lane_id,
+            "strict_scope": eff_strict, "dry_run": dry_run, "target_ports": effective_ports,
+            "detected_pids": sorted(list(pids_to_kill)), "skipped_leased_pids": skipped_leased,
+            "skipped_leased_ports": skipped_ports, "terminated_pids": sorted(terminated),
+        }, indent=2))
         return 0
-
     _print_cleanup_text(effective_ports, pids_to_kill, terminated, dry_run)
+    return 0
+
+
+def _lease_op_register(args: argparse.Namespace, resolved_ws: Path) -> Dict[str, Any]:
+    lane = getattr(args, "lane_id", None) or "default"
+    reg_ports = parse_ports_arg(args.ports) if args.ports else []
+    rec = register_runtime_lease(resolved_ws, lane_id=lane, ports=reg_ports)
+    return {"status": "OK", "lease_op": "register", "lease": rec}
+
+
+def _lease_op_release(args: argparse.Namespace, resolved_ws: Path) -> Dict[str, Any]:
+    lane = getattr(args, "lane_id", None) or "default"
+    target_lane = str(lane).strip().lower()
+    released = [
+        str(r["lease_id"]) for r in list_active_leases(resolved_ws, prune_dead=True)
+        if str(r.get("lane_id") or "").strip().lower() == target_lane and release_runtime_lease(str(r["lease_id"]))
+    ]
+    return {"status": "OK", "lease_op": "release", "workspace_root": str(resolved_ws), "lane_id": lane, "released_count": len(released), "released_lease_ids": released}
+
+
+def _lease_op_list(args: argparse.Namespace, resolved_ws: Path) -> Dict[str, Any]:
+    items = list_active_leases(resolved_ws if args.workspace_root else None, prune_dead=True)
+    if lane := getattr(args, "lane_id", None):
+        lane_low = str(lane).strip().lower()
+        items = [r for r in items if str(r.get("lane_id") or "").strip().lower() == lane_low]
+    return {"status": "OK", "lease_op": "list", "count": len(items), "leases": items}
+
+
+_LEASE_OP_HANDLERS = {"register": _lease_op_register, "release": _lease_op_release, "list": _lease_op_list}
+
+
+def _run_lease_op_cli(args: argparse.Namespace, resolved_ws: Path) -> int:
+    """Esegue --lease-op register|release|list su runtime_leases."""
+    op = str(args.lease_op)
+    payload = _LEASE_OP_HANDLERS[op](args, resolved_ws)
+    print(json.dumps(payload, indent=2) if args.json else f"[LEASE-{op.upper()}] OK")
     return 0
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI per safe_cleanup_dev_servers."""
-    parser = argparse.ArgumentParser(
-        description="Bonifica sicura dei server di sviluppo per NK Hub Generation 1.0.0-Generation"
-    )
+    parser = argparse.ArgumentParser(description="Bonifica sicura dei server di sviluppo NK Hub")
     parser.add_argument("--workspace-root", type=str, default=None, help="Directory radice del workspace target")
     parser.add_argument("--lane-id", type=str, default=None, help="ID lane corrente da bonificare")
+    parser.add_argument("--lease-op", choices=("register", "release", "list"), default=None, help="Op lease")
     parser.add_argument("--strict-scope", action="store_true", help="Limita la bonifica al solo workspace-root")
     parser.add_argument("--ports", type=str, default=None, help="Elenco porte separate da virgola da bonificare")
     parser.add_argument("--dry-run", action="store_true", help="Elenca i PID rilevati senza terminarli")
@@ -278,22 +374,19 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Interfaccia CLI per la bonifica sicura dei server di sviluppo."""
     args = _build_cli_parser().parse_args(argv)
+    if getattr(args, "lease_op", None):
+        return _run_lease_op_cli(args, _resolve_cleanup_ws(args.workspace_root))
     run_fn = _facade_attr("run_cleanup", run_cleanup)
-    extra_kw = {}
+    extra_kw: Dict[str, Any] = {}
     if getattr(args, "lane_id", None) is not None:
         extra_kw["lane_id"] = args.lane_id
     if getattr(args, "strict_scope", False):
         extra_kw["strict_scope"] = True
-    return run_fn(
-        workspace_root=args.workspace_root,
-        dry_run=args.dry_run,
-        as_json=args.json,
-        ports=args.ports,
-        **extra_kw,
-    )
+    return run_fn(workspace_root=args.workspace_root, dry_run=args.dry_run, as_json=args.json, ports=args.ports, **extra_kw)
 
 
 _ORIG_PARSE_PORTS = parse_ports_arg
 _ORIG_GET_PIDS = get_pids_listening_on_ports
 _ORIG_KILL_PID = kill_pid_tree
 _ORIG_TIME = time
+_ORIG_GET_PROTECTED = get_protected_leased_pids

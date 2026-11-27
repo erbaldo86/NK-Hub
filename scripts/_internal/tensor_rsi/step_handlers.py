@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib, secrets, time, uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from _internal.nk_common.commit_train_store import read_commit_train_head
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.tensor_rsi.cold_warm_bandit import (
     NoveltyGate, check_conservation_invariants, select_operator_cold_warm, select_prior_signature,
@@ -115,7 +116,8 @@ def _claim_and_commit_intake(
         tkt = _next_ticket(None, session_id=sid, step_seq=1, iteration=0, phase="INTAKE", cell=cell, baseline_sha=base_sha, prev_tkt_sha="0" * 64)
         extra_state = {
             "policy_cell": cell.model_dump(), "clade_id": str(inp.get("clade_id", "default")),
-            "lane_id": norm_lane, "baseline_snapshot": base_snap.model_dump() if base_snap else None, "seen_novelty": [],
+            "lane_id": norm_lane, "base_repo_seq": int(read_commit_train_head(root, verify_hmac=False).get("seq", 0)),
+            "baseline_snapshot": base_snap.model_dump() if base_snap else None, "seen_novelty": [],
         }
         raw_tkt, _ = commit_session_ticket(root, tkt, extra_state, key_path=key_path, closed=bool(halted))
         return raw_tkt
@@ -208,11 +210,11 @@ def handle_decide(root: Path, key_path: Optional[Any], prev_tkt: TensorRSIStateT
         pareto = ParetoDecisionResult(verdict="REJECT_TIER0_HARD_GATE", accepted=False, tier_stopped_at=0, directional_projection=0.0, min_effect=pareto.min_effect, delta_secondary=pareto.delta_secondary, band_violations=dropped, rationale=f"Violazione conservazione: {dropped}")
     if pareto.accepted and state.get("candidate_id"):
         stg_sha = commit_fn(root, prev_tkt, state, stg_sha)
-    write_active_session(root, prev_tkt.session_id, "DECIDE", pareto.accepted, stg_sha, key_path=key_path, lane_id=lane_id)
     frame = RSIReasoningFrame.model_validate(state["reasoning_frame"]) if state.get("reasoning_frame") else None
     gates = map_gates(cand, reasoning_frame=frame, pareto=pareto, conservation_ok=cons_ok, tier1_ok=(pareto.verdict != "REJECT_TIER1_REGRESSION"), ast_ok=state.get("ast_ok"), workspace_root=root)
     tkt = _next_ticket(prev_tkt, session_id=prev_tkt.session_id, step_seq=prev_tkt.step_seq + 1, iteration=prev_tkt.iteration, phase="DECIDE", cell=cell, baseline_sha=prev_tkt.baseline_state_sha256, prev_tkt_sha=str(state["active_ticket_sha256"]), verdict=pareto.verdict, stg_sha=stg_sha)
     raw_tkt, _ = commit_session_ticket(root, tkt, {**state, "pareto_decision": pareto.model_dump(), "gate_status": gates.model_dump()}, key_path=key_path, expected_ticket_sha256=str(state["active_ticket_sha256"]))
+    write_active_session(root, prev_tkt.session_id, "DECIDE", pareto.accepted, stg_sha, key_path=key_path, lane_id=lane_id)
     out_status = "HALT" if pareto.verdict == "HALT_EPISTEMIC_CONFLICT" else ("CONVERGED_OPTIMAL" if pareto.verdict == "CONVERGED_OPTIMAL" else ("OK" if pareto.accepted else "REJECT"))
     return TensorRSIStepOutput(status=out_status, step="decide", phase="DECIDE", session_id=tkt.session_id, step_seq=tkt.step_seq, iteration=tkt.iteration, ticket=raw_tkt, policy_cell=cell, pareto_decision=pareto, gate_status=gates, summary=pareto.rationale)
 

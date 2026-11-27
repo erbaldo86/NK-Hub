@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -13,6 +14,7 @@ from _internal.nk_common.io import atomic_write_json
 
 from .constants import CREATE_SUSPENDED, _facade_attr, win32_detached_flags
 from .sandbox_fs import _resolve_confined_sandbox_path
+from .staging_overlay import resolve_dast_lane_report_path
 from .win32_job import (
     _assign_pid_to_job,
     _close_job_handle_safe,
@@ -22,27 +24,41 @@ from .win32_job import (
 )
 
 
+def _resolve_explicit_report_path(explicit_output: Path | str) -> Optional[Path]:
+    raw_str = str(explicit_output).strip()
+    if not raw_str:
+        return None
+    out_p = Path(raw_str)
+    if (out_p.exists() and out_p.is_dir()) or raw_str.endswith(("/", "\\")):
+        return out_p / f"dast_report_{uuid.uuid4().hex[:8]}.json"
+    return out_p
+
+
 def resolve_dast_report_path(
-    target_dir: Path | str, explicit_output: Optional[Path | str] = None
+    target_dir: Path | str = "",
+    explicit_output: Optional[Path | str] = None,
+    *,
+    repo_root: Optional[Path | str] = None,
+    lane_id: Optional[str] = None,
 ) -> Path:
-    """Risolve il percorso del report usando dast_report_<uuid8>.json quando non esplicito."""
-    if explicit_output is not None:
-        raw_str = str(explicit_output).strip()
-        if raw_str:
-            out_p = Path(raw_str)
-            if (out_p.exists() and out_p.is_dir()) or raw_str.endswith(("/", "\\")):
-                return out_p / f"dast_report_{uuid.uuid4().hex[:8]}.json"
-            return out_p
-    return Path(target_dir) / f"dast_report_{uuid.uuid4().hex[:8]}.json"
+    """Risolve il percorso report DAST isolato per repo_root/lane_id o dast_report_<uuid8>.json."""
+    if explicit_output is not None and (resolved_exp := _resolve_explicit_report_path(explicit_output)) is not None:
+        return resolved_exp
+    has_target = bool(target_dir and str(target_dir).strip())
+    if has_target and repo_root is None and lane_id is None:
+        return Path(target_dir) / f"dast_report_{uuid.uuid4().hex[:8]}.json"
+    base_dir = Path(target_dir) if has_target else (Path(tempfile.gettempdir()) / "nk_diagnostics")
+    return resolve_dast_lane_report_path(base_dir, lane_id, repo_root=repo_root)
 
 
 def write_atomic_dast_report(
-    payload: Dict[str, Any],
-    target_dir: Path | str,
-    explicit_output: Optional[Path | str] = None,
+    payload: Dict[str, Any], target_dir: Path | str = "", explicit_output: Optional[Path | str] = None,
+    *, repo_root: Optional[Path | str] = None, lane_id: Optional[str] = None,
 ) -> Path:
     """Scrive atomicamente il report JSON DAST prevenendo collisioni concorrenti."""
-    final_path = resolve_dast_report_path(target_dir, explicit_output=explicit_output)
+    final_path = resolve_dast_report_path(
+        target_dir, explicit_output=explicit_output, repo_root=repo_root, lane_id=lane_id
+    )
     write_fn = _facade_attr("atomic_write_json", atomic_write_json)
     ok, err_msg = write_fn(final_path, payload, indent=2, ensure_ascii=False)
     if not ok:
@@ -59,17 +75,9 @@ def _close_handle_ref(handle_ref: List[Optional[int]], close_job_fn: Any) -> Non
 
 
 def _spawn_job_isolated_proc(
-    cmd: Sequence[str],
-    cwd: Path,
-    env: Dict[str, str],
-    handle_ref: List[Optional[int]],
-    sub_mod: Any,
-    devnull_in: Any,
-    assign_job_fn: Any,
-    resume_fn: Any,
-    close_job_fn: Any,
-    detached_flags: int,
-    suspended_flags: int,
+    cmd: Sequence[str], cwd: Path, env: Dict[str, str], handle_ref: List[Optional[int]],
+    sub_mod: Any, devnull_in: Any, assign_job_fn: Any, resume_fn: Any,
+    close_job_fn: Any, detached_flags: int, suspended_flags: int,
 ) -> Any:
     """Avvia il sottoprocesso in Job Object Win32 con fallback detached sicuro."""
     if handle_ref[0] is None:

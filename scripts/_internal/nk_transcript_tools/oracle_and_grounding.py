@@ -9,14 +9,16 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_common.constants import HALLUCINATED_SCRIPT_DENYLIST, NK_LOCK_FILENAMES
-from _internal.nk_common.lane_paths import validate_lane_id
+from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
 from _internal.nk_common.oracle_lock import (
+    _acquire_lock_mutex_state,
     compute_lf_sha256,
     sha256_eol_matches,
     verify_oracle_lock_manifest,
     write_oracle_lock_manifest,
 )
 from _internal.nk_common.paths import resolve_workspace_root
+from _internal.nk_common.win32_mutex import release_win32_mutex
 from _internal.nk_transcript_tools.constants import validate_intent_brief_id
 
 _GROUNDING_SCRIPT_PATH_RE = re.compile(
@@ -108,15 +110,27 @@ def _sha256_eol_matches(file_path: Path, expected_sha: str) -> bool:
     return sha256_eol_matches(file_path, expected_sha)
 
 
-def handle_oracle_lock(action: str, target: Path, lock_file: Path) -> Tuple[Dict[str, Any], int]:
-    current_map = _hash_target_files(target, exclude_paths={lock_file.resolve()})
+def _run_oracle_lock_unlocked(action: str, target: Path, resolved_target: Path, lock_file: Path) -> Tuple[Dict[str, Any], int]:
+    current_map = _hash_target_files(resolved_target, exclude_paths={lock_file.resolve()})
     if not current_map:
         return {"status": "ERROR", "passed": False, "error": f"Empty or missing target: {target}"}, 1
     if action in ("create", "freeze"):
-        res = write_oracle_lock_manifest(lock_file, target, current_map)
+        res = write_oracle_lock_manifest(lock_file, resolved_target, current_map)
         return res, (0 if res.get("passed") else 1)
-    res = verify_oracle_lock_manifest(lock_file, target, current_map=current_map)
+    res = verify_oracle_lock_manifest(lock_file, resolved_target, current_map=current_map)
     return res, (0 if res.get("passed") else 1)
+
+
+def handle_oracle_lock(action: str, target: Path, lock_file: Path) -> Tuple[Dict[str, Any], int]:
+    """Esegue freeze/create/verify di oracle_lock.json acquisendo il mutex PRIMA dell'hashing."""
+    resolved_target = Path(target).resolve()
+    mutex_handle, acquired, lock_err = _acquire_lock_mutex_state(resolved_target)
+    if not acquired:
+        return {"status": "ERROR", "passed": False, "error": f"mutex_acquire_failed:{lock_err or 'timeout'}"}, 1
+    try:
+        return _run_oracle_lock_unlocked(action, target, resolved_target, lock_file)
+    finally:
+        release_win32_mutex(mutex_handle)
 
 
 def _resolve_conflict_output_path(
@@ -166,7 +180,32 @@ def _is_explicitly_negated_script_mention(line: str, match_start: int, match_end
     return bool(targeted_status_re.search(line))
 
 
-def _collect_grounding_valid_scripts(root_dir: Path, mpath: Path) -> Tuple[Set[str], Set[str]]:
+def _resolve_grounding_paths(
+    root_dir: Path, mpath: Path, lane_id: Optional[str] = None
+) -> Tuple[List[Path], List[Path]]:
+    """Restituisce (index_candidates, script_dirs) rispettando l'eventuale --lane-id."""
+    stg_dir, norm_lane = (
+        resolve_staging_dir(root_dir, lane_id=lane_id)
+        if (lane_id is not None and str(lane_id).strip())
+        else ((root_dir / ".staging").resolve(), None)
+    )
+    index_candidates = [
+        stg_dir / "nk_tracking" / "internal_integrity_index.json",
+        root_dir / "nk_tracking" / "internal_integrity_index.json",
+    ]
+    if mpath.parent.name == "nk_genome":
+        index_candidates.append(mpath.parent.parent / "nk_tracking" / "internal_integrity_index.json")
+    script_dirs = (
+        [root_dir / "scripts", stg_dir / "scripts"]
+        if norm_lane is not None
+        else [root_dir / "scripts", root_dir / ".staging" / "scripts"]
+    )
+    return index_candidates, script_dirs
+
+
+def _collect_grounding_valid_scripts(
+    root_dir: Path, mpath: Path, lane_id: Optional[str] = None
+) -> Tuple[Set[str], Set[str]]:
     valid_basenames: Set[str] = set()
     valid_rel_paths: Set[str] = set()
 
@@ -187,9 +226,7 @@ def _collect_grounding_valid_scripts(root_dir: Path, mpath: Path) -> Tuple[Set[s
         except Exception:
             pass
 
-    index_candidates = [root_dir / ".staging" / "nk_tracking" / "internal_integrity_index.json", root_dir / "nk_tracking" / "internal_integrity_index.json"]
-    if mpath.parent.name == "nk_genome":
-        index_candidates.append(mpath.parent.parent / "nk_tracking" / "internal_integrity_index.json")
+    index_candidates, script_dirs = _resolve_grounding_paths(root_dir, mpath, lane_id=lane_id)
     for idx_path in index_candidates:
         if not idx_path.is_file():
             continue
@@ -210,7 +247,7 @@ def _collect_grounding_valid_scripts(root_dir: Path, mpath: Path) -> Tuple[Set[s
             for k in idata.keys():
                 _register_entry(k)
 
-    for sdir in (root_dir / "scripts", root_dir / ".staging" / "scripts"):
+    for sdir in script_dirs:
         if sdir.is_dir():
             for p in sdir.rglob("*.py"):
                 if "__pycache__" not in p.parts:
@@ -219,15 +256,30 @@ def _collect_grounding_valid_scripts(root_dir: Path, mpath: Path) -> Tuple[Set[s
     return valid_basenames, valid_rel_paths
 
 
-def verify_report_grounding(report_path: Path, manifest_path: Optional[Path] = None) -> Dict[str, Any]:
+def _resolve_grounding_root_and_manifest(
+    base_root: Path, manifest_path: Optional[Path], lane_id: Optional[str],
+) -> Tuple[Path, Path]:
+    root_dir = base_root
+    if manifest_path:
+        mpath = Path(manifest_path).resolve()
+        if mpath.parent.name == "nk_genome":
+            root_dir = mpath.parent.parent
+        return root_dir, mpath
+    if lane_id is not None and str(lane_id).strip():
+        stg_dir, _ = resolve_staging_dir(root_dir, lane_id=lane_id)
+        lane_man = stg_dir / "nk_genome" / "nk_registry_manifest.json"
+        return root_dir, (lane_man if lane_man.is_file() else (root_dir / "nk_genome" / "nk_registry_manifest.json"))
+    return root_dir, root_dir / "nk_genome" / "nk_registry_manifest.json"
+
+
+def verify_report_grounding(
+    report_path: Path, manifest_path: Optional[Path] = None, *, lane_id: Optional[str] = None
+) -> Dict[str, Any]:
     rpath = Path(report_path).resolve()
     if not rpath.is_file():
         return {"passed": False, "status": "MISSING_REPORT", "report": str(rpath), "verified_scripts": [], "hallucinated_scripts": [], "intent_brief_ids": [], "exit_code": 1}
-    root_dir = Path(resolve_workspace_root(__file__)).resolve()
-    mpath = Path(manifest_path).resolve() if manifest_path else (root_dir / "nk_genome" / "nk_registry_manifest.json")
-    if manifest_path and mpath.parent.name == "nk_genome":
-        root_dir = mpath.parent.parent
-    valid_basenames, valid_rel_paths = _collect_grounding_valid_scripts(root_dir, mpath)
+    root_dir, mpath = _resolve_grounding_root_and_manifest(Path(resolve_workspace_root(__file__)).resolve(), manifest_path, lane_id)
+    valid_basenames, valid_rel_paths = _collect_grounding_valid_scripts(root_dir, mpath, lane_id=lane_id)
 
     denylist_set = {s.lower() for s in HALLUCINATED_SCRIPT_DENYLIST}
     content = rpath.read_text(encoding="utf-8", errors="replace")

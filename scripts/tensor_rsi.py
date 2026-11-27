@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import pkgutil
 import sys
 from pathlib import Path
@@ -19,6 +20,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 __nk_domain__: str = "DOM-01"
 __nk_role__: str = "facade"
 __nk_facade__: str = "tensor_rsi"
+
+_STEP_CHOICES: Tuple[str, ...] = (
+    "intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort",
+    "lane-register", "lane-claim", "lane-authorize-child", "lane-release", "lane-list",
+)
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
@@ -29,8 +35,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--step",
         required=True,
-        choices=("intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort"),
-        help="Fase FSM Tensor-RSI da eseguire",
+        choices=_STEP_CHOICES,
+        help="Fase FSM Tensor-RSI o operazione lane da eseguire",
     )
     parser.add_argument(
         "--ticket",
@@ -110,9 +116,44 @@ def __dir__() -> List[str]:
     return sorted(set(globals()) | set(_LAZY_EXPORT_MAP))
 
 
+def _parse_lane_input_stdlib(raw_input: Optional[str]) -> Dict[str, Any]:
+    from _internal.nk_common.staging_manifest import no_dup_pairs_hook
+
+    if not raw_input:
+        return {}
+    s = str(raw_input).strip()
+    raw_txt = s if s.startswith("{") else Path(s).read_text(encoding="utf-8-sig")
+    parsed = json.loads(raw_txt, object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=ValueError))
+    if not isinstance(parsed, dict):
+        raise ValueError("--input deve rappresentare un oggetto JSON.")
+    return parsed
+
+
+def _run_lane_cli_stdlib(args: argparse.Namespace) -> int:
+    from _internal.nk_common.parallel_cli_ops import run_tensor_lane_step
+    from _internal.nk_common.paths import reconfigure_streams, resolve_workspace_root
+
+    reconfigure_streams()
+    try:
+        eff_root = Path(args.root).resolve() if args.root else Path(resolve_workspace_root(__file__))
+        inp = _parse_lane_input_stdlib(args.input)
+        need_stdin = args.step == "lane-claim" and not bool(inp.get("refresh")) and not inp.get("claim_secret") and not inp.get("claim_token")
+        raw_stdin = sys.stdin.read().strip() if (need_stdin and sys.stdin is not None and not sys.stdin.isatty()) else ""
+        res = run_tensor_lane_step(args.step, eff_root, getattr(args, "lane_id", None), inp, stdin_secret=raw_stdin or None)
+        print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"[OK] step={args.step} lane_id={res.get('lane_id', res.get('count', '-'))}")
+        return 0
+    except (ValueError, PermissionError, TimeoutError, OSError) as exc:
+        err_payload = {"status": "ERROR", "step": args.step, "error": str(exc)}
+        print(json.dumps(err_payload, ensure_ascii=False) if args.json else f"[ERROR] {exc}", file=sys.stdout if args.json else sys.stderr)
+        return 2
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Punto di ingresso CLI per il Control Plane Tensor-RSI."""
     parser = _build_cli_parser()
+    args = parser.parse_args(argv)
+    if args.step.startswith("lane-"):
+        return _run_lane_cli_stdlib(args)
     return importlib.import_module("_internal.tensor_rsi.co_executor").run_tensor_cli(
         argv=argv,
         parser=parser,

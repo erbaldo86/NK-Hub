@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Interfaccia CLI per check read-only, update CAS e recalibrate Schema v2."""
+"""Interfaccia CLI per check read-only, update CAS e recalibrate Schema v2/v3."""
 
 from __future__ import annotations
 
@@ -25,17 +25,18 @@ from _internal.quality_baseline_manager.ratchet_core import (
 
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI per il gestore del Ratchet di qualita."""
-    parser = argparse.ArgumentParser(description="Gestore Ratchet Qualita NK Hub Generation (Schema v2)")
+    parser = argparse.ArgumentParser(description="Gestore Ratchet Qualita NK Hub Generation (Schema v2/v3)")
     parser.add_argument("action", nargs="?", default=None, help="Azione posizionale: check, update o recalibrate")
     parser.add_argument("pos_file", nargs="?", default=None, help="Percorso posizionale del file quality_baseline.json")
     parser.add_argument("pos_metrics", nargs="?", default=None, help="Stringa JSON delle metriche da verificare o aggiornare")
     parser.add_argument("--file", dest="file_flag", default=None, help="Percorso del file quality_baseline.json")
     parser.add_argument("--update", dest="update_json", nargs="?", const="__LIVE__", default=None, help="Aggiorna il baseline da JSON o pytest reale")
-    parser.add_argument("--recalibrate", dest="recalibrate_flag", action="store_true", help="Ricalibra il baseline alla soglia costituzionale (>= 93)")
-    parser.add_argument("--target-tests", dest="target_tests", type=int, default=None, help="Conteggio target opzionale per --recalibrate (>= 93)")
+    parser.add_argument("--recalibrate", dest="recalibrate_flag", action="store_true", help="Ricalibra il baseline alla soglia attiva")
+    parser.add_argument("--target-tests", dest="target_tests", type=int, default=None, help="Conteggio target opzionale per --recalibrate")
     parser.add_argument("--check-only", "--check", dest="check_only", action="store_true", help="Verifica read-only del baseline senza modificare il file")
     parser.add_argument("--live", dest="live_flag", action="store_true", help="Esegue pytest reale per misurare passed e total su check o update")
     parser.add_argument("--lane-id", dest="lane_id", type=str, default=None, help="ID lane di staging isolata")
+    parser.add_argument("--overlay-staging", dest="overlay_staging", action="store_true", help="Include overlay .staging/ nella misurazione --live")
     parser.add_argument("--expected-baseline-sha256", dest="expected_baseline_sha256", type=str, default=None, help="SHA-256 atteso di quality_baseline.json per CAS")
     parser.add_argument("--with-coverage", dest="with_coverage", action="store_true", help="Misura copertura statement/branch con pytest-cov durante --live")
     parser.add_argument("--allow-ratchet-down", dest="allow_ratchet_down", action="store_true", help="Consente riduzione controllata mantenendo floor costituzionali")
@@ -45,17 +46,29 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _accepted_measure_params(measure_fn: Any) -> Tuple[set[str], bool]:
+    try:
+        params = inspect.signature(measure_fn).parameters
+        has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        return set(params.keys()), has_var
+    except (TypeError, ValueError):
+        return set(), False
+
+
 def _call_measure_live(
-    measure_fn: Any, ws_root: Any, with_coverage: bool, lane_id: Optional[str] = None
+    measure_fn: Any,
+    ws_root: Any,
+    with_coverage: bool,
+    lane_id: Optional[str] = None,
+    *,
+    include_staging: bool = True,
 ) -> Dict[str, Any]:
     kw: Dict[str, Any] = {"with_coverage": with_coverage}
-    if lane_id is not None:
-        try:
-            params = inspect.signature(measure_fn).parameters
-            if "lane_id" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-                kw["lane_id"] = lane_id
-        except (TypeError, ValueError):
-            pass
+    param_names, has_var = _accepted_measure_params(measure_fn)
+    if lane_id is not None and ("lane_id" in param_names or has_var):
+        kw["lane_id"] = lane_id
+    if "include_staging" in param_names or (not include_staging and has_var):
+        kw["include_staging"] = include_staging
     return measure_fn(ws_root, **kw)
 
 
@@ -66,7 +79,7 @@ def _attach_recal_opt_kwargs(
         kwargs["reason"] = reason
     if not isinstance(live_metrics, dict):
         return
-    for opt_k in ("pytest_duration_s", "combined_coverage_pct"):
+    for opt_k in ("pytest_duration_s", "combined_coverage_pct", "statement_coverage_pct", "true_branch_coverage_pct"):
         if (accepts_kw or opt_k in params) and live_metrics.get(opt_k) is not None:
             kwargs[opt_k] = live_metrics.get(opt_k)
 
@@ -87,6 +100,12 @@ def _invoke_recalibrate_fn(
     return recal_fn(baseline_path, target_cnt, **kwargs)
 
 
+def _should_include_staging(args: argparse.Namespace, cmd: str) -> bool:
+    if cmd == "check":
+        return True
+    return bool(getattr(args, "lane_id", None) or getattr(args, "overlay_staging", False))
+
+
 def _run_recalibrate_cli(args: argparse.Namespace, b_path: str) -> int:
     measure_fn = _facade_attr("measure_live_pytest_metrics", measure_live_pytest_metrics)
     resolve_ws_fn = _facade_attr("_resolve_workspace_root_from_baseline", _resolve_workspace_root_from_baseline)
@@ -95,7 +114,10 @@ def _run_recalibrate_cli(args: argparse.Namespace, b_path: str) -> int:
     if args.target_tests is not None:
         target_cnt = args.target_tests
     elif args.live_flag:
-        live_metrics = _call_measure_live(measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage), getattr(args, "lane_id", None))
+        live_metrics = _call_measure_live(
+            measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage),
+            getattr(args, "lane_id", None), include_staging=_should_include_staging(args, "recalibrate"),
+        )
         if int(live_metrics.get("failed_tests", 0)) > 0 or float(live_metrics.get("pass_rate_pct", 0.0)) < 100.0 or (args.with_coverage and "true_branch_coverage_pct" not in live_metrics):
             res = {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione --live rifiutata: pytest ha fallito ({live_metrics.get('unit_tests_passed')}/{live_metrics.get('unit_tests_total')}).", "live_metrics": live_metrics, "regressions": []}
             print(json.dumps(res, indent=2))
@@ -125,7 +147,10 @@ def _resolve_metrics_for_cli(args: argparse.Namespace, cmd: str, b_path: str) ->
             print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": f"JSON metriche non valido: {exc}"}))
             return None, use_live, 1
     if use_live:
-        return _call_measure_live(measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage), getattr(args, "lane_id", None)), True, 0
+        return _call_measure_live(
+            measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage),
+            getattr(args, "lane_id", None), include_staging=_should_include_staging(args, cmd),
+        ), True, 0
     print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": "Specificare --live oppure --metrics JSON: auto-confronto del baseline disabilitato."}))
     return None, False, 1
 
@@ -175,7 +200,9 @@ def main() -> int:
     else:
         res = _facade_attr("check_baseline_compliance", check_baseline_compliance)(b_path, metrics, allow_ratchet_down=bool(args.allow_ratchet_down))
         if use_live and res.get("verdict") == "PASS":
-            gate_err = _validate_legitimate_update_gate(metrics)
+            from _internal.quality_baseline_manager.constants import resolve_effective_floors
+            eff_floor, _, _, _ = resolve_effective_floors(b_path, metrics)
+            gate_err = _validate_legitimate_update_gate(metrics, min_floor=eff_floor)
             if gate_err is not None:
                 res = {"status": "SUCCESS", "verdict": "FAIL", "regressions": gate_err.get("regressions", []), "details": gate_err.get("message", "Live pytest gate failed."), "live_metrics": metrics}
             else:

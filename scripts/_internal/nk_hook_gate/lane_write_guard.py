@@ -14,7 +14,9 @@ from _internal.nk_common.lane_paths import (
     validate_lane_id,
 )
 from _internal.nk_common.lane_registry import verify_lane_access
+from _internal.nk_common.paths import resolve_external_project_root
 from _internal.nk_hook_gate.constants import _WORKSPACE_ROOT, _strip_wrapping_quotes
+from _internal.nk_hook_gate.guard_helpers_v4 import check_cli_conv_id_and_lane_ownership
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _has_ancestor_reparse_escape, _resolve_effective_hub_root, _resolve_target_path,
 )
@@ -91,7 +93,10 @@ def _collect_promote_target_pairs(
     seen: Dict[Tuple[Path, Optional[str], Optional[str]], None] = {}
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         for seg in _split_shell_segments(cand) or [cand]:
-            words = [u for _, u, _ in _tokenize_shell_tokens(seg)]
+            toks = _tokenize_shell_tokens(seg)
+            if toks is None:
+                raise ValueError("Quote non bilanciate nel segmento shell.")
+            words = [u for _, u, _ in toks]
             if has_win32_2pc_promote_tokens(words):
                 lane_id, raw_stg = extract_promote_lane_and_staging(words)
                 for rc in extract_roots_fn(words, project_root):
@@ -102,21 +107,36 @@ def _collect_promote_target_pairs(
     return list(seen.keys())
 
 
-def verify_promote_targets_with_lanes(
-    cmd_deobf: str, project_root: Path, has_inline: bool, extract_roots_fn: Any
-) -> Dict[str, Any]:
-    """Verifica verify_active_tensor_session per ogni tripla (root, lane_id, staging_dir)."""
-    from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
+def _resolve_and_verify_pair(root_cand: Path, raw_lane: Optional[str], raw_stg: Optional[str]) -> None:
+    """Normalizza --staging-dir .staging con --lane-id e verifica lo slot Tensor-RSI."""
     from _internal.win32_2pc_engine.tensor_session_guard import verify_active_tensor_session
 
+    eff_stg = None if (raw_lane is not None and raw_stg == ".staging") else raw_stg
+    stg_dir, norm_lane = resolve_staging_dir(root_cand, lane_id=raw_lane, staging_dir=eff_stg)
+    verify_active_tensor_session(root_cand, stg_dir, lane_id=norm_lane)
+
+
+def _verify_promote_pairs_guarded(
+    cmd_deobf: str, project_root: Path, has_inline: bool, extract_roots_fn: Any
+) -> Dict[str, Any]:
+    """Valida ogni tripla (root, lane_id, staging_dir) estratta convertendo errori in deny."""
+    from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
+
     try:
-        pairs = _collect_promote_target_pairs(cmd_deobf, project_root, has_inline, extract_roots_fn)
-        for root_cand, raw_lane, raw_stg in pairs:
-            stg_dir, norm_lane = resolve_staging_dir(root_cand, lane_id=raw_lane, staging_dir=raw_stg)
-            verify_active_tensor_session(root_cand, stg_dir, lane_id=norm_lane)
+        for root_cand, raw_lane, raw_stg in _collect_promote_target_pairs(cmd_deobf, project_root, has_inline, extract_roots_fn):
+            _resolve_and_verify_pair(root_cand, raw_lane, raw_stg)
     except (TwoPhaseCommitError, ValueError, OSError) as exc:
         return {"decision": "deny", "reason_code": "ACTIVE_TENSOR_SESSION_UNAPPROVED", "reason": f"Promozione staging bloccata: {exc}"}
     return {}
+
+
+def verify_promote_targets_with_lanes(
+    cmd_deobf: str, project_root: Path, has_inline: bool, extract_roots_fn: Any, conv_id: str = ""
+) -> Dict[str, Any]:
+    """Verifica ownership, quote e verify_active_tensor_session per ogni tripla (root, lane_id, staging_dir)."""
+    return check_cli_conv_id_and_lane_ownership(
+        cmd_deobf, project_root, conv_id, extract_roots_fn
+    ) or _verify_promote_pairs_guarded(cmd_deobf, project_root, has_inline, extract_roots_fn)
 
 
 def check_lane_plan_write_authorization(cand: Path, project_root: Path, conv_id: str) -> Dict[str, Any]:
@@ -125,7 +145,9 @@ def check_lane_plan_write_authorization(cand: Path, project_root: Path, conv_id:
     eff_root = _resolve_effective_hub_root(_canonical_path(project_root))
     proj_canon = _canonical_path(project_root)
     ws_root = _canonical_path(_WORKSPACE_ROOT)
-    for base_r in (eff_root, proj_canon, ws_root):
+    ext_root = resolve_external_project_root(cand_res) or resolve_external_project_root(cand_res, anchor_root=project_root)
+    base_roots = (eff_root, proj_canon, ws_root) + ((_canonical_path(ext_root),) if ext_root is not None else ())
+    for base_r in dict.fromkeys(base_roots):
         if cand_res == base_r or base_r in cand_res.parents:
             try:
                 rel_parts = cand_res.relative_to(base_r).parts
@@ -189,7 +211,10 @@ def _collect_shell_lane_write_candidates(seg: str, project_root: Path) -> List[P
     raw_targets: List[str] = _extract_redirection_targets(seg) + _extract_output_flag_targets(seg) + _extract_archive_targets(seg)
     if _has_non_redirection_write_indicator(seg):
         raw_targets.extend(m.group(0) for m in _LANE_PATH_TOKEN_RE.finditer(seg))
-        for _, unq, _ in _tokenize_shell_tokens(seg):
+        toks = _tokenize_shell_tokens(seg)
+        if toks is None:
+            raise ValueError("Quote shell non bilanciate nel segmento lane.")
+        for _, unq, _ in toks:
             if ".staging/lanes/" in unq.replace("\\", "/").lower():
                 raw_targets.append(unq)
     cands, seen = [], set()
@@ -211,7 +236,10 @@ def _check_inline_python_lane_seg(seg: str, project_root: Path, conv_id: str) ->
     from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads, inspect_python_source_mutations
     from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
 
-    payloads, _ = extract_python_inline_c_payloads(_tokenize_shell_tokens(seg))
+    toks = _tokenize_shell_tokens(seg)
+    if toks is None:
+        return {"decision": "deny", "reason_code": "MALFORMED_SHELL_QUOTES", "reason": "Malformed/unbalanced shell quotes are blocked fail-closed."}
+    payloads, _ = extract_python_inline_c_payloads(toks)
     for code_str in payloads:
         if (denial := inspect_python_source_mutations(code_str, project_root, conv_id=conv_id)) is not None:
             return denial

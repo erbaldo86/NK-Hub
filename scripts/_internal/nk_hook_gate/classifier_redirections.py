@@ -73,7 +73,56 @@ def _looks_like_write_path_candidate(tok: str) -> bool:
     return ext in _PROTECTED_FILE_EXTS
 
 
-def _extract_candidate_write_targets(cmd_str: str) -> List[str]:
+def _allowed_py_script_idx(tokens: List[Tuple[str, str, bool]], project_root: Path) -> Optional[int]:
+    """Restituisce l'indice dello script Python invocato solo se risiede in scripts/ produzione."""
+    from _internal.nk_hook_gate.shell_ast_paths import _find_invoked_script_index
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb
+    from _internal.nk_hook_gate.shell_write_detector import _is_allowed_script_parent
+
+    words = [u for _, u, _ in tokens]
+    first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
+    if first_idx >= len(words) or _norm_cmd_verb(words[first_idx]) not in ("python", "python3", "py"):
+        return None
+    s_idx = _find_invoked_script_index(words, first_idx, _norm_cmd_verb(words[first_idx]))
+    if s_idx is not None and s_idx < len(words) and _is_allowed_script_parent(words[s_idx], project_root):
+        return s_idx
+    return None
+
+
+def _extract_path_prefix_arg(unq_t: str) -> Optional[str]:
+    low_t = unq_t.lower()
+    for pref in _PATH_PREFIX_FLAGS:
+        if low_t.startswith(pref):
+            return unq_t[len(pref) :]
+    return None
+
+
+def _iter_safe_non_inline_tokens(
+    tokens: List[Tuple[str, str, bool]], skip_c_indices: set[int], project_root: Path, add_fn: Any
+) -> None:
+    """Estrae argomenti target dai token non-inline saltando lo script Python in scripts/."""
+    allowed_script_idx = _allowed_py_script_idx(tokens, project_root)
+    skip_next = False
+    for idx_t, (_, unq_t, was_q) in enumerate(tokens):
+        if idx_t in skip_c_indices or idx_t == allowed_script_idx:
+            skip_next = False
+            continue
+        if idx_t == 0 and not unq_t.startswith("-") and "/" not in unq_t and "\\" not in unq_t:
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if unq_t.lower() in _VALUE_NEXT_FLAGS:
+            skip_next = True
+            continue
+        if (pref_val := _extract_path_prefix_arg(unq_t)) is not None:
+            add_fn(pref_val)
+            continue
+        if not (unq_t.startswith("-") and not was_q):
+            add_fn(unq_t)
+
+
+def _extract_candidate_write_targets(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> List[str]:
     """Estrae i token candidati di path dai segmenti mutanti isolando i payload python -c."""
     from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads
     from _internal.nk_hook_gate.shell_parser import (
@@ -130,31 +179,7 @@ def _extract_candidate_write_targets(cmd_str: str) -> List[str]:
                     _add(m_ass.group(2))
 
             if tokens:
-                skip_next = False
-                for idx_t, (_, unq_t, was_q) in enumerate(tokens):
-                    if idx_t in skip_c_indices:
-                        skip_next = False
-                        continue
-                    if idx_t == 0 and not unq_t.startswith("-") and "/" not in unq_t and "\\" not in unq_t:
-                        continue
-                    if skip_next:
-                        skip_next = False
-                        continue
-                    low_t = unq_t.lower()
-                    if low_t in _VALUE_NEXT_FLAGS:
-                        skip_next = True
-                        continue
-                    matched_pref = False
-                    for pref in _PATH_PREFIX_FLAGS:
-                        if low_t.startswith(pref):
-                            _add(unq_t[len(pref) :])
-                            matched_pref = True
-                            break
-                    if matched_pref:
-                        continue
-                    if unq_t.startswith("-") and not was_q:
-                        continue
-                    _add(unq_t)
+                _iter_safe_non_inline_tokens(tokens, skip_c_indices, project_root, _add)
     return out
 
 
@@ -240,7 +265,7 @@ def _classify_non_redirection_write_targets(
     cmd_str: str, project_root: Path
 ) -> Optional[Dict[str, Any]]:
     """Valida tutti i target di scrittura non-redirezione contro staging e whitelist (B1)."""
-    for cand_tok in _extract_candidate_write_targets(cmd_str):
+    for cand_tok in _extract_candidate_write_targets(cmd_str, project_root=project_root):
         if _is_safe_redirection_target(cand_tok, project_root):
             continue
         viol = _classify_redirection_target_violation(cand_tok, project_root)
@@ -267,6 +292,12 @@ def _check_inline_python_ast_blocks(
     for raw_sub in (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)):
         for seg in (_split_shell_segments(raw_sub) or [raw_sub]):
             tokens = _tokenize_shell_tokens(seg)
+            if tokens is None:
+                return {
+                    "decision": "deny",
+                    "reason_code": "MALFORMED_SHELL_QUOTES",
+                    "reason": "Malformed/unbalanced shell quotes are blocked fail-closed.",
+                }, False
             if not tokens:
                 continue
             payloads, _ = extract_python_inline_c_payloads(tokens)

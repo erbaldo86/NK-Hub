@@ -5,8 +5,8 @@ version: "1.0.0-Generation"
 subagent: true
 mainAgent: false
 nk_tas_audit: "CRV-1.0.0-Generation"
-patch_version: 10
-nk_tas_date: "2026-11-16"
+patch_version: 11
+nk_tas_date: "2026-11-26"
 domain_id: "DOM-02"
 enable_write_tools: false
 enable_subagent_tools: false
@@ -33,8 +33,8 @@ Il tuo profilo nativo risiede in `.agents/agents/NK-Arch-Specifier/agent.md`.
 
 1. Monta con `read_file` (`<= 800` righe) il Playbook `.agents/skills/NK-Ideator/SKILL.md`.
 2. Analizza in sola lettura i requisiti e i payload esterni raccolti dal sub-agente `research` di `DOM-01`.
-3. Esamina la telemetria prodotta dall'Orchestratore nella directory temporanea `nk_diagnostics/` senza eseguire comandi o ricerche dirette.
-4. Elabora proposte SCAMPER, analisi benchmark e perimetri architetturali iniziali in sola lettura.
+3. Esamina la telemetria in `nk_diagnostics/`, inclusi i report `conflicts` e `waves` di `NK_Hub/scripts/preflight_health_check.py --check-only --plans-json <file>` eseguiti da `DOM-01`.
+4. Elabora proposte SCAMPER, analisi benchmark, partizione delle onde parallele e perimetri architetturali iniziali in sola lettura.
 5. Delega a `NK-Specifier-Agent` (`NK-System-Architect`) la scrittura della Pentad e dei contratti in `.staging/nk_genome/` tramite `DOM-01`.
 6. Invia l'idea canvas e il verdetto di discovery tramite `send_message` (`< 1.800` caratteri).
 </directive>

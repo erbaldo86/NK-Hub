@@ -22,56 +22,17 @@ _HARNESS_ERR_RE = re.compile(
 
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI senza importare pydantic su --help."""
-    parser = argparse.ArgumentParser(
-        description="NK Hub Generation DAST Shadow Sandbox Runner",
-    )
-    parser.add_argument(
-        "--script", type=str, help="Percorso dello script Python da eseguire"
-    )
-    parser.add_argument(
-        "--overlay-staging",
-        type=str,
-        default=None,
-        help="Percorso radice su cui eseguire la Shadow Run sovrapponendo .staging/",
-    )
-    parser.add_argument(
-        "--staging-dir",
-        type=str,
-        default=None,
-        help="Percorso opzionale alla cartella .staging/ per --overlay-staging",
-    )
-    parser.add_argument(
-        "--lane-id",
-        type=str,
-        default=None,
-        help="ID lane isolata in .staging/lanes/<id>/",
-    )
-    parser.add_argument(
-        "--profile",
-        type=str,
-        choices=("evaluator", "builder"),
-        default="builder",
-        help="Profilo di isolamento della sandbox (default fail-safe: builder)",
-    )
-    parser.add_argument(
-        "--verify-holdout",
-        action="store_true",
-        help="Verifica fail-closed gli holdout protetti in sandbox (richiede --profile evaluator)",
-    )
-    parser.add_argument(
-        "--output",
-        type=str,
-        default=None,
-        help="Percorso file JSON esplicito o cartella nk_tracking per il report DAST",
-    )
-    parser.add_argument(
-        "--report-to-tracking",
-        action="store_true",
-        help="Salva il report automatico atomico dast_report_<uuid8>.json in nk_tracking/",
-    )
-    parser.add_argument(
-        "--timeout", type=float, default=10.0, help="Timeout in secondi"
-    )
+    parser = argparse.ArgumentParser(description="NK Hub Generation DAST Shadow Sandbox Runner")
+    parser.add_argument("--script", type=str, help="Percorso dello script Python da eseguire")
+    parser.add_argument("--overlay-staging", type=str, default=None, help="Root su cui eseguire la Shadow Run")
+    parser.add_argument("--staging-dir", type=str, default=None, help="Percorso .staging/ per --overlay-staging")
+    parser.add_argument("--lane-id", type=str, default=None, help="ID lane isolata in .staging/lanes/<id>/")
+    parser.add_argument("--fe-cmd", type=str, default=None, help="Comando test FE shadow")
+    parser.add_argument("--profile", type=str, choices=("evaluator", "builder"), default="builder", help="Profilo sandbox")
+    parser.add_argument("--verify-holdout", action="store_true", help="Verifica fail-closed holdout (richiede evaluator)")
+    parser.add_argument("--output", type=str, default=None, help="Percorso file JSON o dir nk_tracking per report")
+    parser.add_argument("--report-to-tracking", action="store_true", help="Salva report automatico in nk_tracking/")
+    parser.add_argument("--timeout", type=float, default=10.0, help="Timeout in secondi")
     parser.add_argument("--json", action="store_true", help="Stampa il report in JSON")
     return parser
 
@@ -378,6 +339,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     holdout_err = _prepare_verify_holdout_args(args, sys_mod)
     if holdout_err is not None:
         return holdout_err
+
+    if getattr(args, "fe_cmd", None):
+        from .fe_shadow import run_fe_shadow_cli_command
+
+        fe_root = Path(args.overlay_staging) if args.overlay_staging else _resolve_hub_repo_root()
+        return run_fe_shadow_cli_command(
+            fe_root,
+            args.fe_cmd,
+            getattr(args, "lane_id", None),
+            timeout_sec=max(float(args.timeout), 60.0),
+            as_json=bool(args.json),
+        )
 
     if args.script:
         return _run_script_cli(args, sys_mod, asyncio_mod, write_rep_fn)

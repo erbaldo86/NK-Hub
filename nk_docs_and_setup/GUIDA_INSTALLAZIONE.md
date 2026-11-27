@@ -1,10 +1,10 @@
-# Guida Rapida all'Installazione 1-Click (`NK Hub Generation v3.0.2-Generation`)
+# Guida Rapida all'Installazione 1-Click (`NK Hub Generation v5.0.1-Generation`)
 
-> **Versione Pacchetto:** `v3.0.2-Generation`  
-> **Milestone Anchor ID:** `NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN`  
+> **Versione Pacchetto:** `v5.0.1-Generation` (`NK-GEN-5.0.1-OPT-MERGED`)  
+> **Milestone Anchor ID:** `NK-GEN-5.0.1-OPT-MERGED` (`Grid-7` Mutation Hardening + `Parallel Sovereign v4`)  
 > **Core Engine ABI:** `1.0.0-Generation`  
 > **Profilo Modello Predefinito:** `NK_MODEL_PROFILE=generation` (fallback `carbon`; supporta `neon`, `pro`, `flash`, `argon`, `standard`)  
-> **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
+> **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip (Download Diretto dal Repository)](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
 > **Manuali Collegati:** **[🇮🇹 README Italiano](README.it.md)** | **[🇬🇧 English README](README.md)** | **[🗺️ Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[📋 Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
 ---
@@ -22,8 +22,8 @@
 ### Passo 1: Scarica ed Estrai il Pacchetto ZIP
 Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (ad esempio `Antigravity/`).
 * `.agents/` contiene il bridge di scoperta immediata zero-discovery (`AGENTS.md`, `plugins.json`, `skills.json`).
-* `NK_Hub/` ospita il motore multi-agente `v3.0.2-Generation` (`Core Engine ABI 1.0.0-Generation`) con `Pentad Sovrana 4+1`, `Tensor-RSI v3`, `11` skill e `6` sub-agenti nativi `GT-14`.
-* `NK Proget/Locale/` ospita tutte le applicazioni locali (compatibile con `NK_External_Projects/`). `NK Proget/Online/` resta un mirror di rilascio in sola lettura.
+* `NK_Hub/` ospita il motore multi-agente `Core Engine ABI 1.0.0-Generation` con `Pentad Sovrana 4+1`, `Tensor-RSI v3`, `lane_registry` e `Journal v3`. Include `11` skill JIT e `6` sub-agenti nativi `GT-14`.
+* `NK Proget/Locale/` ospita tutte le applicazioni locali (compatibile con `NK_External_Projects/`). `NK Proget/Online/` resta un mirror di rilascio in sola lettura protetto da `nk-gate v4`.
 
 ### Passo 2: Esegui lo Script di Installazione Automatica
 Apri il terminale dentro `NK_Hub/` ed esegui l'installer corrispondente al tuo sistema operativo.
@@ -54,7 +54,7 @@ In poche decine di millisecondi si apre la **Dashboard a `10` Nodi (`[0]`..`[9]`
 
 ---
 
-## 3. Diagnostica Rapida Post-Installazione (`--strict-verify` & Pytest NVMe)
+## 3. Diagnostica Rapida Post-Installazione (`--strict-verify`, Corsie Parallele & Pytest NVMe)
 
 Per verificare l'integrità completa dell'installazione esegui i comandi seguenti dalla cartella `NK_Hub/`:
 
@@ -63,6 +63,7 @@ $env:PYTHONDONTWRITEBYTECODE="1"
 $env:PYTHONUTF8="1"
 $env:NK_MODEL_PROFILE="generation"
 python -B -u scripts/preflight_health_check.py --check-only
+python -B -u scripts/preflight_health_check.py conflicts --json
 python -B -u scripts/nk_session_bootstrap.py
 python -B -u scripts/nk_registry_indexer.py --verify
 python -B -u scripts/ast_guard_validator.py --target all
@@ -77,5 +78,24 @@ python -B -u scripts/platform_runner.py --pytest-isolated
 Su Linux o macOS esegui la stessa sequenza sostituendo `$env:CHIAVE="VALORE"` con `export CHIAVE="VALORE"`.
 Su Windows `scripts/platform_runner.py --pytest-isolated` clona il codice in `%TEMP%` su NVMe con `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
 Questo evita crash `0xC000013A` su Drive FS (`[RULE-WIN32-ISOLATED-PYTEST]`).
-Verifica `tier 1 -m fast <= 8.0s` e `tier 1+2 <= 28.0s` sui `4` sigilli `SHA-256`.
-I conteggi correnti di suite e coperture (`384/384` in `20.0s`, `stmt 91.25%`, `true_branch 83.43%`, `combined 88.98%`) risiedono in [`nk_tracking/quality_baseline.json`](../nk_tracking/quality_baseline.json).
+Verifica `tier 1 -m fast <= 8.0s` (`133` test in `5.75s`) e `tier 1+2 <= 28.0s` sui `4` sigilli (`441` / `2` / `354` / `2`).
+[`nk_tracking/quality_baseline.json`](../nk_tracking/quality_baseline.json) certifica `161` Golden Tests (`100.0% PASS`, `14.54s`, coverage `67.72% / 50.82% / 62.86%`).
+Le `7` griglie `Grid-7` (`G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`) coprono `70/70` contratti.
+
+---
+
+## 4. Comandi Rapidi `NK-Parallel Sovereign v4` e `Hardening 5.0.1`
+
+1. **Corsie Parallele Isolate (`.staging/lanes/<lane_id>/`) & `lane_registry`:**
+   ```powershell
+   python -B -u scripts/tensor_rsi.py --step lane-register --lane-id lane_a --json
+   python -B -u scripts/tensor_rsi.py --step lane-claim --lane-id lane_a --json
+   python -B -u scripts/tensor_rsi.py --step lane-authorize-child --lane-id lane_a --json
+   python -B -u scripts/tensor_rsi.py --step lane-list --json
+   python -B -u scripts/tensor_rsi.py --step lane-release --lane-id lane_a --json
+   ```
+2. **Commit Train, Sub-Lane & `Journal v3`:**
+   Usa `scripts/win32_2pc_engine.py --commit-train --lane-id <id>` per la promozione serializzata con `Journal v3` (firma HMAC-SHA256) e refreeze atomico dei lock dentro `L1`. Usa `--consolidate-sublanes --parent-lane <id>` per fondere sub-lane disgiunte.
+3. **Preflight, Lease Server, Cache & Hook Gate `-S`:**
+   Verifica collisioni e wave con `scripts/preflight_health_check.py conflicts|waves`, gestisci i lease con `--lease-op` e isola il WAL con `--scope`.
+   `nk_hook_gate` usa `ast_alias_guard.py`, `guard_helpers_v4.py` e `ast_inline_guard.py`, allineati con `NK-GEN-5.0.1-OPT-MERGED`.

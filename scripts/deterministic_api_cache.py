@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -45,6 +46,28 @@ from _internal.nk_common.nvme_storage_guards import (
 )
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
+_SAFE_SCOPE_RE = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+def _resolve_scoped_db_path(
+    db_path: Optional[Path], scope: Optional[str]
+) -> Optional[Path]:
+    """Risolve il percorso DB isolato per scope in %TEMP%/nk_cache quando db_path e None."""
+    if db_path is not None or not scope:
+        return db_path
+    safe_scope = _SAFE_SCOPE_RE.sub("_", str(scope).strip()).strip("_-")
+    if not safe_scope:
+        return None
+    return Path(tempfile.gettempdir()) / "nk_cache" / f"{safe_scope}_deterministic_api_cache.db"
+
+
+def _unregister_atexit_close(close_fn: Any) -> None:
+    """Deregistra in sicurezza la callback atexit evitando accumulo di riferimenti."""
+    try:
+        atexit.unregister(close_fn)
+    except Exception as exc:
+        sys.stderr.write(f"[NK_WARN] atexit unregister skipped: {exc}\n")
+
 
 class DeterministicApiCache:
     """Cache SQLite in modalita WAL con connessione persistente per chiamate di rete."""
@@ -67,9 +90,11 @@ class DeterministicApiCache:
         self,
         db_path: Optional[Path] = None,
         ttl_seconds: float = 86400.0,
+        scope: Optional[str] = None,
     ) -> None:
         reconfigure_streams()
-        self.db_path = self._resolve_cache_db_path(db_path)
+        self.scope = scope
+        self.db_path = self._resolve_cache_db_path(_resolve_scoped_db_path(db_path, scope))
 
         self.ttl_seconds = ttl_seconds
         self._lock = threading.RLock()
@@ -129,6 +154,7 @@ class DeterministicApiCache:
 
     def close(self) -> None:
         """Chiude esplicitamente la connessione SQLite persistente eseguendo checkpoint WAL."""
+        _unregister_atexit_close(self.close)
         with self._lock:
             conn = self._conn
             self._conn = None
@@ -326,9 +352,15 @@ def main() -> int:
         action="store_true",
         help="Invalida la cache forzando il refresh di rete",
     )
+    parser.add_argument(
+        "--scope",
+        type=str,
+        default=None,
+        help="Scope opzionale per isolare il file DB della cache",
+    )
 
     args = parser.parse_args()
-    cache = DeterministicApiCache()
+    cache = DeterministicApiCache(scope=args.scope)
     try:
         if args.force_refresh:
             os.environ["NK_FORCE_NETWORK_REFRESH"] = "1"

@@ -19,6 +19,20 @@ from _internal.nk_acs_fastguard.state_rmw import (
     _reset_state_on_compaction,
 )
 
+_COMPACTION_PREFILTER_MARKERS = (
+    b"CHECKPOINT",
+    b"CONTEXT_SUMMARY",
+    b"COMPACTION",
+    b"CONTEXT_COMPACTION",
+    b"compacted",
+    b"Resuming from a compaction",
+)
+
+
+def _has_compaction_marker(raw: bytes) -> bool:
+    """Verifica la presenza di marker di compattazione nel buffer grezzo."""
+    return any(marker in raw for marker in _COMPACTION_PREFILTER_MARKERS)
+
 
 def _is_subagent_transcript(tp_path: str) -> bool:
     """Verifica TV-03: scansiona fino a 5 righe iniziali non vuote con step_index <= 2."""
@@ -200,12 +214,7 @@ def _cold_backscan_64kb(tp_path: str, file_size: int, state: Dict[str, Any]) -> 
                 stripped = raw_line.strip()
                 if not stripped or not stripped.startswith(b"{"):
                     continue
-                if (
-                    b"CHECKPOINT" in stripped
-                    or b"CONTEXT_SUMMARY" in stripped
-                    or b"compacted" in stripped
-                    or b"Resuming from a compaction" in stripped
-                ):
+                if _has_compaction_marker(stripped):
                     rec = _parse_json_bytes(stripped)
                     if rec is not None and _is_verified_compaction(rec):
                         found_compaction = True

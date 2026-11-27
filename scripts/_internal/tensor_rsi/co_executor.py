@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.paths import reconfigure_streams, resolve_workspace_root
@@ -41,6 +41,10 @@ from rsi_convergence_engine import RSIConvergenceEngine  # noqa: F401
 
 _DEFAULT_WORKSPACE_ROOT = Path(resolve_workspace_root(__file__))
 _UNTRUSTED_SNAPSHOT_KEYS = ("baseline_snapshot", "candidate_snapshot")
+_STEP_CHOICES: Tuple[str, ...] = (
+    "intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort",
+    "lane-register", "lane-claim", "lane-authorize-child", "lane-release", "lane-list",
+)
 
 
 def _normalize_lane_opt(lane_id: Optional[str]) -> Optional[str]:
@@ -126,6 +130,10 @@ class TensorRSICoExecutor:
         self.key_path = key_path
         self.lane_id = _normalize_lane_opt(lane_id)
 
+    def _assert_ticket_lane(self, state: Dict[str, Any]) -> None:
+        if self.lane_id is not None and state.get("lane_id") != self.lane_id:
+            raise TicketAuthError(f"LANE_TICKET_MISMATCH: ticket lane={state.get('lane_id')!r} != {self.lane_id!r}")
+
     def _dispatch_simple_step(self, step: StepLiteral, t_obj: TensorRSIStateTicket, state: Dict[str, Any], cell: PolicyCell, inp: Dict[str, Any], candidate_snapshot: Optional[MetricSnapshot]) -> TensorRSIStepOutput:
         if step == "evaluate":
             return handle_evaluate(self.workspace_root, self.key_path, t_obj, state, cell, inp, candidate_snapshot=candidate_snapshot)
@@ -145,6 +153,7 @@ class TensorRSICoExecutor:
             ticket, self.workspace_root, key_path=self.key_path,
             allow_closed=(step == "status"), allow_expired_if_closed=(step == "status"),
         )
+        self._assert_ticket_lane(state)
         cell = PolicyCell.model_validate(state["policy_cell"])
         if step == "status":
             verdict = (state.get("pareto_decision") or {}).get("verdict")
@@ -178,13 +187,30 @@ def _load_cli_input(raw_input: Optional[str]) -> Dict[str, Any]:
     return parsed
 
 
+def _run_lane_cli_step(args: argparse.Namespace) -> int:
+    from _internal.nk_common.parallel_cli_ops import run_tensor_lane_step
+
+    try:
+        eff_root = Path(args.root).resolve() if args.root else _DEFAULT_WORKSPACE_ROOT
+        inp = _load_cli_input(args.input)
+        need_stdin = args.step == "lane-claim" and not bool(inp.get("refresh")) and not inp.get("claim_secret") and not inp.get("claim_token")
+        raw_stdin = sys.stdin.read().strip() if (need_stdin and sys.stdin is not None and not sys.stdin.isatty()) else ""
+        res = run_tensor_lane_step(args.step, eff_root, getattr(args, "lane_id", None), inp, stdin_secret=raw_stdin or None)
+        print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"[OK] step={args.step} lane_id={res.get('lane_id', res.get('count', '-'))}")
+        return 0
+    except (TicketAuthError, ValueError, PermissionError, TimeoutError, OSError) as exc:
+        err_payload = {"status": "ERROR", "step": args.step, "error": str(exc)}
+        print(json.dumps(err_payload, ensure_ascii=False) if args.json else f"[ERROR] {exc}", file=sys.stdout if args.json else sys.stderr)
+        return 2
+
+
 def run_tensor_cli(argv: Optional[Sequence[str]] = None, parser: Optional[argparse.ArgumentParser] = None) -> int:
     """Dispatcher CLI fail-closed per scripts/tensor_rsi.py."""
     reconfigure_streams()
     if parser is None:
         parser = argparse.ArgumentParser(description="Tensor-RSI Control Plane DOM-01")
         for opt, kw in (
-            ("--step", {"required": True, "choices": ("intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort")}),
+            ("--step", {"required": True, "choices": _STEP_CHOICES}),
             ("--ticket", {"default": None}),
             ("--input", {"default": None}),
             ("--root", {"default": None}),
@@ -193,6 +219,8 @@ def run_tensor_cli(argv: Optional[Sequence[str]] = None, parser: Optional[argpar
         ):
             parser.add_argument(opt, **kw)
     args = parser.parse_args(argv)
+    if args.step.startswith("lane-"):
+        return _run_lane_cli_step(args)
     try:
         out = TensorRSICoExecutor(workspace_root=args.root, lane_id=getattr(args, "lane_id", None)).execute_step(
             args.step, ticket=args.ticket, input_data=_load_cli_input(args.input)

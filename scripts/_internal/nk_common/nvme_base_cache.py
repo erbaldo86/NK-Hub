@@ -7,12 +7,15 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import repo_path_hash12
+
+_RACY_MTIME_WINDOW_NS = 2_000_000_000
 
 
 def _ensure_writable_file(path: Path) -> None:
@@ -98,19 +101,27 @@ def _prune_stale_base_files(base_dir: Path, keep_rels: Dict[str, Tuple[Path, int
                 pass
 
 
+def _is_cached_file_fresh(src_f: Path, dst_f: Path, src_mt: int, src_sz: int) -> bool:
+    """Verifica mtime/size della cache NVMe con guardia racy-mtime (<2s) sui byte."""
+    dst_st = dst_f.stat(follow_symlinks=False)
+    if int(dst_st.st_mtime_ns) != src_mt or int(dst_st.st_size) != src_sz:
+        return False
+    if abs(time.time_ns() - src_mt) < _RACY_MTIME_WINDOW_NS:
+        return src_f.read_bytes() == dst_f.read_bytes()
+    return True
+
+
 def _sync_single_base_file(base_dir: Path, rel_k: str, meta: Tuple[Path, int, int]) -> None:
     """Sincronizza un singolo file nella base cache NVMe lasciandolo read-only."""
     src_f, src_mt, src_sz = meta
     dst_f = base_dir / rel_k
     if dst_f.is_file():
         try:
-            dst_st = dst_f.stat(follow_symlinks=False)
-            if int(dst_st.st_mtime_ns) == src_mt and int(dst_st.st_size) == src_sz:
+            if _is_cached_file_fresh(src_f, dst_f, src_mt, src_sz):
                 return
         except OSError:
-            _ensure_writable_file(dst_f)
-        else:
-            _ensure_writable_file(dst_f)
+            pass
+        _ensure_writable_file(dst_f)
     dst_f.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_f, dst_f)
     _mark_readonly_file(dst_f)
@@ -144,11 +155,11 @@ def sync_nvme_base_cache(
     resolved = Path(proj_root).resolve()
     h12 = repo_path_hash12(resolved)
     raw_root, raw_dir, base_root, base_dir = _resolve_safe_base_cache_dirs(cache_root, h12)
-    src_index = _collect_source_index(
-        resolved, subdir_names, ignore_fn, root_file_filter, is_safe_dir_fn
-    )
     with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=5000):
         _assert_safe_cache_paths(raw_root, raw_dir, base_root, base_dir)
+        src_index = _collect_source_index(
+            resolved, subdir_names, ignore_fn, root_file_filter, is_safe_dir_fn
+        )
         base_dir.mkdir(parents=True, exist_ok=True)
         _prune_stale_base_files(base_dir, src_index)
         for rel_k, meta in src_index.items():
@@ -162,11 +173,12 @@ def clone_nvme_base_to_mirror(
     *,
     repo_root_hint: Optional[Path] = None,
 ) -> None:
-    """Clona da cache base NVMe a mirror_dir tramite copia file indipendente (zero os.link)."""
+    """Clona da cache base NVMe a mirror_dir tramite copia file indipendente scrivibile."""
     h12 = repo_path_hash12(repo_root_hint) if repo_root_hint is not None else base_cache_dir.name
     with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=5000):
-        shutil.copytree(base_cache_dir, mirror_dir, dirs_exist_ok=True)
-    for cur_dir, _dirs, files in os.walk(mirror_dir, followlinks=False):
-        cur_p = Path(cur_dir)
-        for fname in files:
-            _ensure_writable_file(cur_p / fname)
+        shutil.copytree(
+            base_cache_dir,
+            mirror_dir,
+            copy_function=shutil.copyfile,
+            dirs_exist_ok=True,
+        )

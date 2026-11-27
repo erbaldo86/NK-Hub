@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from _internal.ast_repo_mapper.facade_resolver import (
     extract_python_module_symbols,
     internal_deps_still_valid,
+    is_file_stamp_valid,
+    read_and_stamp_file,
 )
 from _internal.ast_repo_mapper.map_rendering import (
     compact_sig_for_ste100_impl,
@@ -102,16 +104,22 @@ def link_cross_file_calls_impl(
 
 
 def _can_reuse_repo_map_cache(
-    c_entry: Any, rel_str: str, mtime: float, size: int, file_path: Path
+    c_entry: Any, rel_str: str, file_path: Path
 ) -> bool:
-    """Valuta la validita del record cache inclusa corrispondenza abs_path e __init__.py."""
+    """Valuta la validita del record cache inclusa sha256, racy-mtime e __init__.py."""
     if not (
-        c_entry
-        and c_entry.get("mtime") == mtime
-        and c_entry.get("size") == size
+        isinstance(c_entry, dict)
         and c_entry.get("abs_path") == str(file_path)
+        and "nodes" in c_entry
         and "edges" in c_entry
         and "scope_calls" in c_entry
+        and is_file_stamp_valid(
+            file_path,
+            c_entry.get("mtime_ns"),
+            c_entry.get("size"),
+            c_entry.get("sha256"),
+            cached_at_ns=c_entry.get("cached_at_ns"),
+        )
         and internal_deps_still_valid(c_entry)
     ):
         return False
@@ -175,11 +183,8 @@ def generate_repo_map_impl(
     hits = 0
 
     for rel_str, file_path in sorted(file_map.items()):
-        mtime = file_path.stat().st_mtime
-        size = file_path.stat().st_size
-
         c_entry = cached_files.get(rel_str)
-        if _can_reuse_repo_map_cache(c_entry, rel_str, mtime, size, file_path):
+        if _can_reuse_repo_map_cache(c_entry, rel_str, file_path):
             for nd in c_entry.get("nodes", []):
                 try:
                     master_graph.add_node(SymbolNode.model_validate(nd))
@@ -197,9 +202,10 @@ def generate_repo_map_impl(
             continue
 
         try:
-            content = file_path.read_text(encoding="utf-8", errors="replace")
+            content, (mtime_ns, size, sha256) = read_and_stamp_file(file_path)
         except Exception:
             continue
+        cached_at_ns = time.time_ns()
 
         file_nodes: List[SymbolNode] = []
         file_edges: List[SymbolEdge] = []
@@ -252,8 +258,10 @@ def generate_repo_map_impl(
 
         new_cached_files[rel_str] = {
             "abs_path": str(file_path),
-            "mtime": mtime,
+            "mtime_ns": mtime_ns,
             "size": size,
+            "sha256": sha256,
+            "cached_at_ns": cached_at_ns,
             "internal_deps": internal_deps,
             "nodes": [n.model_dump() for n in file_nodes],
             "edges": [e.model_dump() for e in file_edges],

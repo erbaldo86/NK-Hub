@@ -10,6 +10,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from . import constants as _consts
+from .root_hygiene import cleanup_orphan_root_temp_files
+
+
+def _build_cache_mem_key(self_obj: Any) -> str:
+    """Costruisce _cache_mem_key canonico con repo_root, conv_id e staging_mtime."""
+    raw_root = getattr(self_obj, "repo_root", self_obj.workspace_root)
+    canon_root = os.path.realpath(str(raw_root)).lower().replace("/", "\\").rstrip("\\")
+    conv_id = str(getattr(self_obj, "conversation_id", "") or "").strip() or "global"
+    stg_mtime = self_obj._get_staging_mtime()
+    return f"{canon_root}::{conv_id}::{stg_mtime:.6f}"
 
 
 def _attach_handoff_verify_check(
@@ -66,6 +76,7 @@ def _run_bootstrap_impl(
         self_obj.explicit_prompt = prompt
     os.environ["PYTHONUTF8"] = "1"
     os.environ["PYTHONIOENCODING"] = "utf-8"
+    self_obj._cache_mem_key = _build_cache_mem_key(self_obj)
 
     cached_state = self_obj._load_fast_cache() if fast_stat else None
     can_fast = bool(fast_stat and self_obj._can_fast_pass(cached=cached_state))
@@ -153,17 +164,17 @@ def _run_bootstrap_impl(
                 self_obj._last_root_mtime = self_obj._get_root_mtime()
                 self_obj._save_state(report)
             else:
-                ws_key = str(self_obj.workspace_root)
+                mem_key = getattr(self_obj, "_cache_mem_key", str(self_obj.workspace_root))
                 lock = _consts._get_facade_attr("_BOOTSTRAP_LOCK", _consts._BOOTSTRAP_LOCK)
                 with lock:
-                    mem_entry = self_obj._MEMORY_CACHE.get(ws_key)
+                    mem_entry = self_obj._MEMORY_CACHE.get(mem_key)
                     if isinstance(mem_entry, dict):
                         import copy
 
                         updated_mem = copy.deepcopy(mem_entry)
                         updated_mem["duration_ms"] = report["duration_ms"]
                         updated_mem["execution_time_ms"] = report["execution_time_ms"]
-                        self_obj._MEMORY_CACHE[ws_key] = updated_mem
+                        self_obj._MEMORY_CACHE[mem_key] = updated_mem
             return report
 
     # 2. Controlla l'igiene della radice con scansione diretta os.scandir
@@ -177,18 +188,7 @@ def _run_bootstrap_impl(
     # 3. Bonifica i file WAL orfani e isola i corrotti sotto mutex canonico 2PC
     wal_purge_check = self_obj._purge_stale_wal_files(ttl_seconds=60.0)
     report["checks"]["wal_hygiene"] = wal_purge_check
-    now_orphan_ts = time.time()
-    try:
-        with os.scandir(self_obj.repo_root) as it:
-            for entry in it:
-                if entry.is_file(follow_symlinks=False) and entry.name.endswith((".tmp", ".bak")):
-                    try:
-                        if (now_orphan_ts - entry.stat().st_mtime) > 60.0:
-                            Path(entry.path).unlink(missing_ok=True)
-                    except OSError:
-                        pass
-    except OSError:
-        pass
+    cleanup_orphan_root_temp_files(self_obj, ttl_seconds=60.0)
 
     # 4. Verifica la coerenza di quality_baseline.json
     baseline_check = self_obj._verify_baseline(cached=None)

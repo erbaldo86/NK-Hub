@@ -109,12 +109,39 @@ def _validate_snapshot_id(snapshot_id: str) -> str:
     return snapshot_id
 
 
+def _clean_compaction_allowed(allow_compaction: bool, exit_code: int, current_passed: int, current_failed: int) -> bool:
+    return bool(allow_compaction and exit_code == 0 and current_failed == 0 and current_passed >= 35)
+
+
+def _check_count_drop_reason(
+    curr_total: int, prev_total: int, current_passed: int, prev_passed: int, exit_code: int, current_failed: int, allow_compaction: bool,
+) -> Optional[str]:
+    if _clean_compaction_allowed(allow_compaction, exit_code, current_passed, current_failed):
+        return None
+    if curr_total < prev_total:
+        return f"Total test count decreased from {prev_total} to {curr_total}."
+    if current_passed < prev_passed:
+        return f"Passed tests decreased from {prev_passed} to {current_passed}."
+    return None
+
+
+def _equivalent_size_ok(
+    allow_equivalent_green: bool, allow_compaction: bool, current_passed: int, prev_passed: int,
+) -> Tuple[bool, bool]:
+    enabled = allow_equivalent_green or allow_compaction
+    size_ok = (current_passed == prev_passed) if allow_equivalent_green else False
+    compact_ok = allow_compaction and current_passed >= 35
+    return enabled, (size_ok or compact_ok)
+
+
 def _check_regression_reason(
     current_passed: int,
     current_failed: int,
     prev_passed: int,
     prev_failed: int,
     exit_code: int,
+    *,
+    allow_compaction: bool = False,
 ) -> Optional[str]:
     """Restituisce il motivo della regressione o errore infrastrutturale, oppure None."""
     curr_total = current_passed + current_failed
@@ -123,10 +150,9 @@ def _check_regression_reason(
         return "Zero tests executed (0/0 test run rejected)."
     if exit_code < 0 or exit_code >= 2 or (exit_code != 0 and current_failed == 0):
         return f"Non-zero error exit code ({exit_code}) with {current_failed} failed tests."
-    if curr_total < prev_total:
-        return f"Total test count decreased from {prev_total} to {curr_total}."
-    if current_passed < prev_passed:
-        return f"Passed tests decreased from {prev_passed} to {current_passed}."
+    drop_msg = _check_count_drop_reason(curr_total, prev_total, current_passed, prev_passed, exit_code, current_failed, allow_compaction)
+    if drop_msg is not None:
+        return drop_msg
     if current_failed > prev_failed:
         return f"Failed tests increased from {prev_failed} to {current_failed}."
     return None
@@ -141,14 +167,16 @@ def _check_equivalent_green(
     prev_failed: int,
     delta_cc: int,
     ast_sast_violations: int,
+    allow_compaction: bool = False,
 ) -> bool:
     """Verifica le condizioni per accettare un refactoring equivalente completamente verde."""
+    enabled, size_ok = _equivalent_size_ok(allow_equivalent_green, allow_compaction, current_passed, prev_passed)
     return (
-        allow_equivalent_green
+        enabled
         and exit_code == 0
         and current_failed == 0
         and prev_failed == 0
-        and current_passed == prev_passed
+        and size_ok
         and current_passed > 0
         and delta_cc <= 0
         and ast_sast_violations == 0

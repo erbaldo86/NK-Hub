@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir
@@ -153,6 +153,37 @@ def _prune_stale_leases(leases: Dict[str, Any], now_ts: float) -> bool:
     return changed
 
 
+def _build_lease_record(
+    eff_lid: str,
+    repo_root: Optional[Union[str, Path]],
+    lane_id: str,
+    conversation_id: str,
+    eff_pid: int,
+    ctime: Optional[float],
+    ports: Sequence[int],
+    now_ts: float,
+    ttl_sec: float,
+) -> Dict[str, Any]:
+    """Costruisce il dizionario canonico di un lease runtime."""
+    return {
+        "lease_id": eff_lid,
+        "repo_root": _canon_root(repo_root) if repo_root is not None else "",
+        "lane_id": str(lane_id or "default").strip(),
+        "conversation_id": str(conversation_id or "").strip(),
+        "pid": eff_pid,
+        "process_create_time_epoch": ctime,
+        "ports": sorted({int(p) for p in ports if 1 <= int(p) <= 65535}),
+        "updated_at": now_ts,
+        "ttl_sec": max(5.0, float(ttl_sec)),
+    }
+
+
+def _write_store_or_raise(reg_p: Path, store: Dict[str, Any], label: str) -> None:
+    ok, err = atomic_write_json(reg_p, store, indent=2, ensure_parent=True, fsync_data=False)
+    if not ok:
+        raise OSError(err or f"Impossibile salvare {label} in {reg_p}")
+
+
 def register_runtime_lease(
     repo_root: Union[str, Path],
     *,
@@ -169,24 +200,15 @@ def register_runtime_lease(
     eff_pid = int(pid if pid is not None else os.getpid())
     eff_lid = str(lease_id or f"lease_{uuid.uuid4().hex[:12]}")
     now_ts = time.time()
-    rec: Dict[str, Any] = {
-        "lease_id": eff_lid,
-        "repo_root": _canon_root(repo_root),
-        "lane_id": str(lane_id or "default").strip(),
-        "conversation_id": str(conversation_id or "").strip(),
-        "pid": eff_pid,
-        "process_create_time_epoch": get_process_create_time_epoch(eff_pid),
-        "ports": sorted({int(p) for p in ports if 1 <= int(p) <= 65535}),
-        "updated_at": now_ts,
-        "ttl_sec": max(5.0, float(ttl_sec)),
-    }
+    rec = _build_lease_record(
+        eff_lid, repo_root, lane_id, conversation_id, eff_pid,
+        get_process_create_time_epoch(eff_pid), ports, now_ts, ttl_sec,
+    )
     with FailClosedNamedMutex(_LEASES_MUTEX_NAME, wait_ms=3000):
         store = _read_store(reg_p)
         _prune_stale_leases(store["leases"], now_ts)
         store["leases"][eff_lid] = rec
-        ok, err = atomic_write_json(reg_p, store, indent=2, ensure_parent=True, fsync_data=False)
-        if not ok:
-            raise OSError(err or f"Impossibile salvare runtime lease in {reg_p}")
+        _write_store_or_raise(reg_p, store, "runtime lease")
     return rec
 
 
@@ -240,6 +262,33 @@ def get_active_leased_conversation_ids(
     }
 
 
+def get_active_leased_pids_and_ports(
+    repo_root: Optional[Union[str, Path]] = None,
+    exclude_lane_id: Optional[str] = None,
+    *,
+    registry_path: Optional[Union[str, Path]] = None,
+) -> Tuple[Set[int], Set[int]]:
+    """Restituisce (pids, ports) dei lease attivi vivi escludendo eventuale lane corrente."""
+    ex_lane = str(exclude_lane_id).strip().lower() if exclude_lane_id else None
+    ex_root = _canon_root(repo_root) if repo_root is not None else None
+    pids: Set[int] = set()
+    ports: Set[int] = set()
+    for rec in list_active_leases(prune_dead=True, registry_path=registry_path):
+        pid = int(rec.get("pid", 0) or 0)
+        if pid <= 0:
+            continue
+        same_root = (ex_root is None) or (rec.get("repo_root") == ex_root)
+        rec_lane = str(rec.get("lane_id") or "").strip().lower()
+        if ex_lane is not None and same_root and rec_lane == ex_lane:
+            continue
+        pids.add(pid)
+        for raw_p in rec.get("ports", ()):
+            p_num = int(raw_p)
+            if 1 <= p_num <= 65535:
+                ports.add(p_num)
+    return pids, ports
+
+
 def get_protected_leased_pids(
     *,
     exclude_lane_id: Optional[str] = None,
@@ -247,35 +296,14 @@ def get_protected_leased_pids(
     registry_path: Optional[Union[str, Path]] = None,
 ) -> Set[int]:
     """Restituisce i PID appartenenti ad altre lane o progetti attivi da proteggere."""
-    ex_lane = str(exclude_lane_id).strip() if exclude_lane_id else None
-    ex_root = _canon_root(exclude_repo_root) if exclude_repo_root is not None else None
-    protected: Set[int] = set()
-    for rec in list_active_leases(prune_dead=True, registry_path=registry_path):
-        pid = int(rec.get("pid", 0) or 0)
-        if pid <= 0:
-            continue
-        same_root = (ex_root is None) or (rec.get("repo_root") == ex_root)
-        if ex_lane is not None and same_root and rec.get("lane_id") == ex_lane:
-            continue
-        protected.add(pid)
-    return protected
+    return get_active_leased_pids_and_ports(
+        exclude_repo_root, exclude_lane_id=exclude_lane_id, registry_path=registry_path
+    )[0]
 
 
-def allocate_lane_loopback_port(
-    lane_id: str,
-    *,
-    port_min: int = 18000,
-    port_max: int = 28999,
-    registry_path: Optional[Union[str, Path]] = None,
+def _find_free_loopback_port(
+    port_min: int, port_max: int, start_off: int, span: int, leased_ports: Set[int]
 ) -> int:
-    """Alloca una porta TCP loopback 127.0.0.1 libera evitando porte gia leased."""
-    span = max(1, int(port_max) - int(port_min) + 1)
-    start_off = int(hashlib.sha256(str(lane_id or "default").encode("utf-8")).hexdigest()[:8], 16) % span
-    leased_ports = {
-        int(p)
-        for rec in list_active_leases(prune_dead=True, registry_path=registry_path)
-        for p in rec.get("ports", ())
-    }
     for idx in range(min(span, 256)):
         cand = int(port_min) + ((start_off + idx) % span)
         if cand in leased_ports:
@@ -287,3 +315,40 @@ def allocate_lane_loopback_port(
             except OSError:
                 continue
     raise OSError(f"Nessuna porta loopback libera nell'intervallo {port_min}..{port_max}")
+
+
+def allocate_lane_loopback_port(
+    lane_id: str,
+    *,
+    port_min: int = 18000,
+    port_max: int = 28999,
+    repo_root: Optional[Union[str, Path]] = None,
+    conversation_id: str = "",
+    pid: Optional[int] = None,
+    ttl_sec: float = 300.0,
+    lease_id: Optional[str] = None,
+    registry_path: Optional[Union[str, Path]] = None,
+) -> int:
+    """Alloca atomicamente una porta TCP loopback 127.0.0.1 registrandone il lease sotto mutex."""
+    reg_p = _leases_file_path(registry_path)
+    span = max(1, int(port_max) - int(port_min) + 1)
+    start_off = int(hashlib.sha256(str(lane_id or "default").encode("utf-8")).hexdigest()[:8], 16) % span
+    eff_pid = int(pid if pid is not None else os.getpid())
+    eff_lid = str(lease_id or f"port_{uuid.uuid4().hex[:12]}")
+    now_ts = time.time()
+    ctime = get_process_create_time_epoch(eff_pid)
+    with FailClosedNamedMutex(_LEASES_MUTEX_NAME, wait_ms=3000):
+        store = _read_store(reg_p)
+        _prune_stale_leases(store["leases"], now_ts)
+        leased_ports = {
+            int(p)
+            for rec in store["leases"].values()
+            if isinstance(rec, dict)
+            for p in rec.get("ports", ())
+        }
+        chosen = _find_free_loopback_port(port_min, port_max, start_off, span, leased_ports)
+        store["leases"][eff_lid] = _build_lease_record(
+            eff_lid, repo_root, lane_id, conversation_id, eff_pid, ctime, (chosen,), now_ts, ttl_sec
+        )
+        _write_store_or_raise(reg_p, store, "port lease")
+    return chosen

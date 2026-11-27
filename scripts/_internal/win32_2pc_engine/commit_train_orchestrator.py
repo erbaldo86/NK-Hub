@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
@@ -40,6 +41,64 @@ def _fail_outcome(
         priority_barrier_used=barrier,
         message=msg,
     )
+
+
+def _lookup_lane_base_seq(root: Path, norm_lane: str) -> Optional[int]:
+    """Legge base_repo_seq registrato per la lane fuori da L1 se valido (>= 0)."""
+    try:
+        from _internal.nk_common import lane_registry as _lr
+
+        rec: Any = (
+            _lr.get_lane_record(root, norm_lane)
+            if hasattr(_lr, "get_lane_record")
+            else _lr.list_active_lanes(root, redact_owner=True).get(norm_lane)
+        )
+        if isinstance(rec, dict):
+            raw_seq = rec.get("base_repo_seq")
+            if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq >= 0:
+                return int(raw_seq)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _resolve_effective_base_seq(
+    root: Path,
+    norm_lane: str,
+    base_seq: int,
+    *,
+    key_path: Optional[Union[str, Path]],
+) -> int:
+    """Risolve base_seq esplicito (>= 0), da lane_registry oppure dal commit_train head."""
+    if isinstance(base_seq, bool):
+        raise ValueError(f"base_seq non valido: {base_seq!r}")
+    if base_seq is not None and int(base_seq) >= 0:
+        return int(base_seq)
+    reg_seq = _lookup_lane_base_seq(root, norm_lane)
+    if reg_seq is not None:
+        return reg_seq
+    return int(read_commit_train_head(root, key_path=key_path).get("seq", 0))
+
+
+def _wait_for_priority_barrier_turn(
+    root: Path,
+    norm_lane: str,
+    *,
+    queue_path: Optional[Union[str, Path]],
+    barrier_wait_sec: float,
+) -> Tuple[bool, Optional[str]]:
+    """Attende cooperativamente lo sblocco Priority Barrier fuori da L1 fino a barrier_wait_sec."""
+    turn_ok, blocker = is_lane_turn(root, norm_lane, queue_path=queue_path)
+    if turn_ok or not (float(barrier_wait_sec) > 0.0):
+        return turn_ok, blocker
+    deadline = time.monotonic() + float(barrier_wait_sec)
+    while not turn_ok:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            break
+        time.sleep(min(0.25, remaining))
+        turn_ok, blocker = is_lane_turn(root, norm_lane, queue_path=queue_path)
+    return turn_ok, blocker
 
 
 def _execute_l1_cas_promote(
@@ -85,11 +144,12 @@ def run_commit_train_promote(
     repo_root: Optional[Union[str, Path]],
     *,
     lane_id: Optional[str] = None,
-    base_seq: int = 0,
+    base_seq: int = -1,
     milestone: Optional[str] = None,
     base_signatures: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
     max_rebases: int = 3,
     barrier_threshold: int = 2,
+    barrier_wait_sec: float = 0.0,
     verify_baseline: bool = False,
     allow_governance_override: bool = False,
     governance_override_reason: Optional[str] = None,
@@ -109,6 +169,7 @@ def run_commit_train_promote(
     root = _resolve_repo_root(repo_root)
     staging_dir, norm_lane = resolve_staging_dir(root, lane_id=lane_id)
     assert norm_lane is not None
+    eff_base_seq = _resolve_effective_base_seq(root, norm_lane, base_seq, key_path=key_path)
 
     enqueue_lane(
         root,
@@ -133,7 +194,7 @@ def run_commit_train_promote(
     try:
         for _attempt in range(max(0, int(max_rebases)) + 1):
             occ = evaluate_occ_and_ast_gate(
-                root, staging_dir, base_seq=int(base_seq),
+                root, staging_dir, base_seq=eff_base_seq,
                 base_signatures=base_signatures, exclude_lanes=False, key_path=key_path,
             )
             if not occ["passed"]:
@@ -141,7 +202,9 @@ def run_commit_train_promote(
             regate = run_delta_regate(root, staging_dir, lane_id=norm_lane, run_gates_fn=run_gates_fn, key_path=key_path)
             if not regate["passed"]:
                 return _fail_outcome("REGATE_FAILED", norm_lane, "; ".join(regate.get("violations", ())) or "REGATE_FAILED", rebases=rebases, barrier=barrier_used)
-            turn_ok, blocker = is_lane_turn(root, norm_lane, queue_path=queue_path)
+            turn_ok, blocker = _wait_for_priority_barrier_turn(
+                root, norm_lane, queue_path=queue_path, barrier_wait_sec=barrier_wait_sec,
+            )
             if not turn_ok:
                 return _fail_outcome("BLOCKED_BY_PRIORITY_BARRIER", norm_lane, f"In attesa Priority Barrier Ticket della lane {blocker}.", rebases=rebases, barrier=barrier_used)
             cas_advanced, res = _execute_l1_cas_promote(root, norm_lane, int(regate["validated_seq"]), promote_kw, key_path=key_path)

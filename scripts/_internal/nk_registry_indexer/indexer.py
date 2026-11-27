@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 from _internal.nk_common.constants import DEFAULT_MILESTONE_ID, VERSION
+from _internal.nk_common.lane_paths import resolve_staging_dir
 from _internal.nk_registry_indexer.cache_and_skills import (
     collect_priority_skills_impl,
     compute_sha256_impl,
@@ -82,22 +83,19 @@ class NKRegistryIndexer:
         workspace_root: Optional[Path] = None,
         stage_dir: Optional[Path] = None,
         global_config_dir: Optional[Path] = None,
+        lane_id: Optional[str] = None,
     ) -> None:
         self.workspace_root = (
             Path(workspace_root).resolve()
             if workspace_root is not None
             else _DEFAULT_WORKSPACE_ROOT
         )
-        self._explicit_stage_dir = stage_dir is not None
-        if stage_dir is not None:
-            s_path = Path(stage_dir)
-            self.stage_dir = (
-                s_path.resolve()
-                if s_path.is_absolute()
-                else (self.workspace_root / s_path).resolve()
-            )
-        else:
-            self.stage_dir = self.workspace_root / ".staging"
+        resolved_stg, norm_lane = resolve_staging_dir(
+            self.workspace_root, lane_id=lane_id, staging_dir=stage_dir
+        )
+        self.lane_id: Optional[str] = norm_lane
+        self.stage_dir = resolved_stg
+        self._explicit_stage_dir = (stage_dir is not None) or (norm_lane is not None)
 
         self._explicit_global_config_dir = global_config_dir is not None
         self.global_config_dir = (
@@ -114,7 +112,7 @@ class NKRegistryIndexer:
                 self._skill_to_domain[sk] = dom_id
             for sc in dom_meta["scripts"]:
                 self._script_to_domain[sc] = dom_id
-        self._load_persistent_hash_cache()
+        self._load_persistent_hash_cache(self.workspace_root)
         self._last_verify_cache: Optional[Tuple[float, Dict[str, Any]]] = None
 
     _HASH_CACHE: Dict[Tuple[str, int, int], str] = {}
@@ -123,29 +121,31 @@ class NKRegistryIndexer:
     _HYGIENE_CACHE: Optional[Tuple[float, str, int, Dict[str, Any]]] = None
     _MANIFEST_CACHE: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
     _PERSISTENT_CACHE_LOADED: bool = False
+    _LOADED_CACHE_SCOPES: Set[Tuple[str, str]] = set()
+    _ACTIVE_CACHE_ROOT: Optional[Path] = None
 
     GCP_DATA_SKILLS: Tuple[str, ...] = GCP_DATA_SKILLS
     DEV_UTILITY_SKILLS: Tuple[str, ...] = DEV_UTILITY_SKILLS
 
     @classmethod
-    def _get_persistent_cache_file(cls) -> Path:
+    def _get_persistent_cache_file(cls, workspace_root: Optional[Path] = None) -> Path:
         """Restituisce il percorso del file di cache persistente Fast-Stat in %TEMP%."""
-        return get_persistent_cache_file_impl(cls)
+        return get_persistent_cache_file_impl(cls, workspace_root=workspace_root)
 
     @classmethod
-    def _get_persistent_meta_cache_file(cls) -> Path:
+    def _get_persistent_meta_cache_file(cls, workspace_root: Optional[Path] = None) -> Path:
         """Restituisce il percorso del file di cache persistente metadati AST in %TEMP%."""
-        return get_persistent_meta_cache_file_impl(cls)
+        return get_persistent_meta_cache_file_impl(cls, workspace_root=workspace_root)
 
     @classmethod
-    def _load_persistent_hash_cache(cls) -> None:
+    def _load_persistent_hash_cache(cls, workspace_root: Optional[Path] = None) -> None:
         """Carica la cache SHA-256 e metadati AST persistente da %TEMP% per azzerare le letture su Google Drive."""
-        return load_persistent_hash_cache_impl(cls)
+        return load_persistent_hash_cache_impl(cls, workspace_root=workspace_root)
 
     @classmethod
-    def _save_persistent_hash_cache(cls) -> None:
+    def _save_persistent_hash_cache(cls, workspace_root: Optional[Path] = None) -> None:
         """Salva atomicamente la cache SHA-256 e metadati AST Fast-Stat in %TEMP%/nk_diagnostics."""
-        return save_persistent_hash_cache_impl(cls)
+        return save_persistent_hash_cache_impl(cls, workspace_root=workspace_root)
 
     def resolve_genome_dir(
         self, root: Optional[Path] = None

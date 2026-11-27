@@ -10,12 +10,7 @@ from typing import Dict, List
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.nk_common.constants import NK_LOCK_FILENAMES
-from _internal.nk_common.isolated_test_runner import (
-    WIN32_CREATE_NEW_PROCESS_GROUP,
-    WIN32_CREATE_NO_WINDOW,
-    WIN32_DETACHED_FLAGS,
-    win32_detached_flags,
-)
+from _internal.nk_common.isolated_test_runner import win32_detached_flags  # noqa: F401
 
 from . import _facade_attr  # noqa: F401
 

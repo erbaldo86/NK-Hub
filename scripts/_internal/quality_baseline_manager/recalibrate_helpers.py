@@ -16,6 +16,7 @@ from _internal.quality_baseline_manager.constants import (
     _facade_attr,
     extract_baseline_metrics_v1_fallback,
     load_baseline,
+    resolve_effective_floors,
 )
 
 _RATCHET_DOWN_COVERAGE_KEYS = {
@@ -31,13 +32,17 @@ def _is_below_floor(effective_metrics: Dict[str, Any], floor: float, *keys: str)
     return val is not None and val < floor
 
 
-def _has_passing_coverage_floors(effective_metrics: Dict[str, Any]) -> bool:
+def _has_passing_coverage_floors(
+    effective_metrics: Dict[str, Any],
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
     """Verifica i floor costituzionali minimi di copertura se presenti nel payload."""
-    if _is_below_floor(effective_metrics, MIN_COMBINED_COVERAGE_FLOOR, "combined_coverage_pct"):
+    if _is_below_floor(effective_metrics, min_comb_floor, "combined_coverage_pct"):
         return False
-    if _is_below_floor(effective_metrics, MIN_COMBINED_COVERAGE_FLOOR, "statement_coverage_pct"):
+    if _is_below_floor(effective_metrics, min_comb_floor, "statement_coverage_pct"):
         return False
-    return not _is_below_floor(effective_metrics, MIN_TRUE_BRANCH_COVERAGE_FLOOR, "true_branch_coverage_pct", "branch_coverage_pct")
+    return not _is_below_floor(effective_metrics, min_branch_floor, "true_branch_coverage_pct", "branch_coverage_pct")
 
 
 def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any]) -> bool:
@@ -53,52 +58,121 @@ def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any]) -> bool:
     return not (dur_val is not None and dur_val > MAX_PYTEST_DURATION_CEIL)
 
 
-def _ratchet_allows_test_count_key(current_val: float, effective_metrics: Dict[str, Any]) -> bool:
+def _ratchet_allows_test_count_key(
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_tests_floor: int = MIN_GOLDEN_TESTS_FLOOR,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
     """Verifica i floor costituzionali dei test prima di autorizzare allow_ratchet_down."""
-    if current_val < MIN_GOLDEN_TESTS_FLOOR:
+    if current_val < min_tests_floor:
         return False
     tot_val = _extract_numeric_metric(effective_metrics, "total_golden_tests", "unit_tests_total")
     pass_val = _extract_numeric_metric(effective_metrics, "unit_tests_passed")
-    if tot_val is not None and (tot_val < MIN_GOLDEN_TESTS_FLOOR or (pass_val is not None and pass_val != tot_val)):
+    if tot_val is not None and (tot_val < min_tests_floor or (pass_val is not None and pass_val != tot_val)):
         return False
-    return _has_passing_rate_and_zeros(effective_metrics) and _has_passing_coverage_floors(effective_metrics)
+    return _has_passing_rate_and_zeros(effective_metrics) and _has_passing_coverage_floors(
+        effective_metrics, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+    )
 
 
-def _ratchet_allows_coverage_key(metric_key: str, current_val: float, effective_metrics: Dict[str, Any]) -> bool:
-    """Consente ricalibrazione coverage nel rispetto dei floor (>=85% combined/stmt, >=75% branch)."""
+def _ratchet_allows_coverage_key(
+    metric_key: str,
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Consente ricalibrazione coverage nel rispetto dei floor attivi."""
     comb_val = _extract_numeric_metric(effective_metrics, "combined_coverage_pct")
-    if comb_val is not None and comb_val < MIN_COMBINED_COVERAGE_FLOOR:
+    if comb_val is not None and comb_val < min_comb_floor:
         return False
     if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct"):
-        return current_val >= MIN_TRUE_BRANCH_COVERAGE_FLOOR
-    return current_val >= MIN_COMBINED_COVERAGE_FLOOR
+        return current_val >= min_branch_floor
+    return current_val >= min_comb_floor
 
 
-def _allows_authorized_ratchet_down(metric_key: str, current_val: float, effective_metrics: Dict[str, Any]) -> bool:
-    """Consente allow_ratchet_down solo nel rispetto dei floor costituzionali inviolabili."""
+def _allows_authorized_ratchet_down(
+    metric_key: str,
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_tests_floor: int = MIN_GOLDEN_TESTS_FLOOR,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Consente allow_ratchet_down solo nel rispetto dei floor costituzionali attivi."""
     if metric_key == "skills_audited":
         return current_val > 0
     if metric_key in RECALIBRATED_COUNT_KEYS:
-        return _ratchet_allows_test_count_key(current_val, effective_metrics)
+        return _ratchet_allows_test_count_key(
+            current_val, effective_metrics,
+            min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+        )
     if metric_key == "pytest_duration_s":
         return 0.0 <= current_val <= MAX_PYTEST_DURATION_CEIL
     if metric_key in _RATCHET_DOWN_COVERAGE_KEYS:
-        return _ratchet_allows_coverage_key(metric_key, current_val, effective_metrics)
+        return _ratchet_allows_coverage_key(
+            metric_key, current_val, effective_metrics,
+            min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+        )
     return False
 
 
-def _carry_clean_baseline_sast(baseline_path: str, recal_metrics: Dict[str, Any]) -> None:
+def _load_existing_base_metrics(baseline_path: str) -> Dict[str, Any]:
     load_fn = _facade_attr("load_baseline", load_baseline)
     try:
         baseline = load_fn(baseline_path)
     except (OSError, ValueError):
-        return
-    if not isinstance(baseline, dict):
-        return
-    base_metrics = extract_baseline_metrics_v1_fallback(baseline)
+        return {}
+    return extract_baseline_metrics_v1_fallback(baseline) if isinstance(baseline, dict) else {}
+
+
+def _carry_clean_baseline_sast(base_metrics: Dict[str, Any], recal_metrics: Dict[str, Any]) -> None:
     sast_val = _extract_numeric_metric(base_metrics, "sast_critical_violations")
     if sast_val is not None and sast_val == 0:
         recal_metrics["sast_critical_violations"] = 0
+
+
+def _attach_optional_cov_metrics(
+    recal_metrics: Dict[str, Any],
+    base_metrics: Dict[str, Any],
+    combined_coverage_pct: Optional[float],
+    statement_coverage_pct: Optional[float],
+    true_branch_coverage_pct: Optional[float],
+    min_comb_floor: float,
+    min_branch_floor: float,
+) -> Optional[dict]:
+    if combined_coverage_pct is not None and float(combined_coverage_pct) < min_comb_floor:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: combined_coverage_pct={combined_coverage_pct}% < {min_comb_floor}%.", "regressions": []}
+    if statement_coverage_pct is not None and float(statement_coverage_pct) < min_comb_floor:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: statement_coverage_pct={statement_coverage_pct}% < {min_comb_floor}%.", "regressions": []}
+    if true_branch_coverage_pct is not None and float(true_branch_coverage_pct) < min_branch_floor:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: true_branch_coverage_pct={true_branch_coverage_pct}% < {min_branch_floor}%.", "regressions": []}
+    if combined_coverage_pct is not None:
+        recal_metrics["combined_coverage_pct"] = float(combined_coverage_pct)
+    if statement_coverage_pct is not None and (not base_metrics or "statement_coverage_pct" in base_metrics):
+        recal_metrics["statement_coverage_pct"] = float(statement_coverage_pct)
+    if true_branch_coverage_pct is not None and (not base_metrics or "true_branch_coverage_pct" in base_metrics):
+        recal_metrics["true_branch_coverage_pct"] = float(true_branch_coverage_pct)
+    return None
+
+
+def _resolve_recal_upd_kwargs(upd_fn: Any, allow_ratchet_down: bool, reason: Optional[str]) -> Dict[str, Any]:
+    try:
+        params = inspect.signature(upd_fn).parameters
+        has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params, has_var = {}, False
+    upd_kw: Dict[str, Any] = {}
+    if has_var or "allow_ratchet_down" in params:
+        upd_kw["allow_ratchet_down"] = allow_ratchet_down
+    if reason and (has_var or "reason" in params):
+        upd_kw["reason"] = reason
+    return upd_kw
 
 
 def _build_and_apply_recalibration(
@@ -108,34 +182,29 @@ def _build_and_apply_recalibration(
     pytest_duration_s: Optional[float],
     combined_coverage_pct: Optional[float],
     update_fn: Optional[Callable[..., dict]] = None,
+    *,
+    statement_coverage_pct: Optional[float] = None,
+    true_branch_coverage_pct: Optional[float] = None,
+    reason: Optional[str] = None,
 ) -> dict:
-    """Costruisce il payload di ricalibrazione Schema v2 e applica update_baseline_metrics."""
+    """Costruisce il payload di ricalibrazione Schema v2 completo (incluse stmt/branch) e aggiorna il baseline."""
     if pytest_duration_s is not None and float(pytest_duration_s) > MAX_PYTEST_DURATION_CEIL:
         return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: pytest_duration_s={pytest_duration_s}s > {MAX_PYTEST_DURATION_CEIL}s.", "regressions": []}
-    if combined_coverage_pct is not None and float(combined_coverage_pct) < MIN_COMBINED_COVERAGE_FLOOR:
-        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: combined_coverage_pct={combined_coverage_pct}% < {MIN_COMBINED_COVERAGE_FLOOR}%.", "regressions": []}
+    _min_t, min_comb_floor, min_branch_floor, _grid = resolve_effective_floors(baseline_path)
+    base_metrics = _load_existing_base_metrics(baseline_path)
     recal_metrics: Dict[str, Any] = {
-        "total_golden_tests": target_golden_tests,
-        "unit_tests_total": target_golden_tests,
-        "unit_tests_passed": target_golden_tests,
-        "unit_tests_pass_pct": 100.0,
-        "pass_rate_pct": 100.0,
-        "failed_tests": 0,
-        "tests_skipped": 0,
+        "total_golden_tests": target_golden_tests, "unit_tests_total": target_golden_tests,
+        "unit_tests_passed": target_golden_tests, "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0, "failed_tests": 0, "tests_skipped": 0,
     }
-    _carry_clean_baseline_sast(baseline_path, recal_metrics)
+    if (cov_err := _attach_optional_cov_metrics(
+        recal_metrics, base_metrics, combined_coverage_pct, statement_coverage_pct, true_branch_coverage_pct, min_comb_floor, min_branch_floor
+    )) is not None:
+        return cov_err
+    _carry_clean_baseline_sast(base_metrics, recal_metrics)
     if pytest_duration_s is not None:
         recal_metrics["pytest_duration_s"] = float(pytest_duration_s)
-    if combined_coverage_pct is not None:
-        recal_metrics["combined_coverage_pct"] = float(combined_coverage_pct)
     upd_fn = _facade_attr("update_baseline_metrics", update_fn)
     if upd_fn is None:
         return {"status": "REJECTED", "verdict": "FAIL", "message": "update_baseline_metrics non disponibile.", "regressions": []}
-    try:
-        params = inspect.signature(upd_fn).parameters
-        has_ratchet_arg = "allow_ratchet_down" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    except (TypeError, ValueError):
-        has_ratchet_arg = False
-    if has_ratchet_arg:
-        return upd_fn(baseline_path, recal_metrics, allow_ratchet_down=allow_ratchet_down)
-    return upd_fn(baseline_path, recal_metrics)
+    return upd_fn(baseline_path, recal_metrics, **_resolve_recal_upd_kwargs(upd_fn, allow_ratchet_down, reason))

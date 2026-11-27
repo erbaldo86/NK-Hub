@@ -488,6 +488,17 @@ def _fast_guard_no_subprocess_or_sleep(
     yield
 
 
+@pytest.fixture(autouse=True)
+def _isolate_nk_parallel_dir(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+):
+    """Isola NK_PARALLEL_DIR in tmp_path_factory per ogni test evitando leak in %TEMP%/nk_parallel."""
+    parallel_dir = tmp_path_factory.mktemp("nk_parallel")
+    monkeypatch.setenv("NK_PARALLEL_DIR", str(parallel_dir))
+    yield parallel_dir
+    safe_rmtree(parallel_dir)
+
+
 @pytest.fixture(scope="session")
 def session_registry_manifest() -> Dict[str, Any]:
     """Memorizza in cache di sessione il manifesto JSON nk_registry_manifest.json."""

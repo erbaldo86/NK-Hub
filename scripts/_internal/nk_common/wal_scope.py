@@ -13,10 +13,18 @@ from typing import List, Optional, Sequence, Union
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 
+def _canon_wal_path(target: Union[str, Path]) -> str:
+    """Normalizza un percorso in formato canonico case-folded compatibile Win32/POSIX."""
+    try:
+        resolved = os.path.realpath(str(target))
+    except OSError:
+        resolved = os.path.abspath(str(target))
+    return resolved.lower().replace("/", "\\").rstrip("\\")
+
+
 def repo_wal_bucket_hash(root: Union[str, Path]) -> str:
     """Calcola il bucket hash SHA-256 canonico a 12 char per la root del repository."""
-    norm = os.path.realpath(str(root)).lower().replace("/", "\\").rstrip("\\")
-    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(_canon_wal_path(root).encode("utf-8")).hexdigest()[:12]
 
 
 def get_scoped_wal_dirs(
@@ -37,14 +45,14 @@ def get_scoped_wal_dirs(
             continue
         root_p = Path(raw_root)
         cand_local = root_p / ".wal"
-        key_l = str(cand_local).lower()
+        key_l = _canon_wal_path(cand_local)
         if key_l not in seen:
             seen.add(key_l)
             scoped.append(cand_local)
         try:
             bucket = repo_wal_bucket_hash(root_p)
             cand_tmp = temp_wal_base / bucket
-            key_t = str(cand_tmp).lower()
+            key_t = _canon_wal_path(cand_tmp)
             if key_t not in seen:
                 seen.add(key_t)
                 scoped.append(cand_tmp)

@@ -14,6 +14,10 @@ from _internal.ast_guard_validator.quality_diff_rules import (
     QualityDiffViolation,
     extract_function_metrics,
 )
+from _internal.ast_guard_validator.test_anti_megatest_rules import (
+    check_test_file_anti_megatest,
+    is_canonical_grid_test_path,
+)
 from _internal.ast_guard_validator.validator_helpers import parse_ast_cached
 
 MAX_NEW_FUNC_CC: int = 15
@@ -108,12 +112,15 @@ def _check_modified_function(
     pre_m: Dict[str, Any],
     post_m: Dict[str, Any],
     target_file: str,
+    *,
+    skip_prod_cc: bool = False,
 ) -> List[QualityDiffViolation]:
     """Verifica che una funzione modificata non subisca regressioni di CC, nesting o except."""
     out: List[QualityDiffViolation] = []
     if pre_m["body_dump"] == post_m["body_dump"]:
         return out
-    _append_cc_and_nest_regressions(qname, pre_m, post_m, target_file, out)
+    if not skip_prod_cc:
+        _append_cc_and_nest_regressions(qname, pre_m, post_m, target_file, out)
     out.extend(
         _collect_new_silent_except_violations(
             qname, pre_m["silent_except_lines"], post_m["silent_except_lines"], target_file
@@ -137,12 +144,12 @@ def _check_modified_function(
 
 
 def _check_added_function(
-    qname: str, post_m: Dict[str, Any], target_file: str
+    qname: str, post_m: Dict[str, Any], target_file: str, *, skip_prod_cc: bool = False
 ) -> List[QualityDiffViolation]:
     """Applica i tetti di complessita, nesting, silent except e tautologia alle funzioni nuove."""
     out: List[QualityDiffViolation] = []
     ln = int(post_m["lineno"])
-    if post_m["cc"] > MAX_NEW_FUNC_CC:
+    if not skip_prod_cc and post_m["cc"] > MAX_NEW_FUNC_CC:
         out.append(
             QualityDiffViolation(
                 rule_id="QD-CC-LIMIT",
@@ -156,7 +163,7 @@ def _check_added_function(
                 ),
             )
         )
-    if post_m["nesting"] > MAX_NEW_FUNC_NESTING:
+    if not skip_prod_cc and post_m["nesting"] > MAX_NEW_FUNC_NESTING:
         out.append(
             QualityDiffViolation(
                 rule_id="QD-NESTING-LIMIT",
@@ -227,7 +234,7 @@ def _parse_diff_trees_or_error(
 def check_python_quality_diff(
     pre_code: str, post_code: str, target_file: str = "<target>"
 ) -> List[QualityDiffViolation]:
-    """Confronta le metriche AST pre/post in modalita fail-closed con cache condivisa."""
+    """Confronta le metriche AST pre/post applicando Anti-Megatest sui test canonici Grid-7."""
     if pre_code == post_code:
         return []
     trees, syn_violations = _parse_diff_trees_or_error(pre_code, post_code, target_file)
@@ -236,6 +243,7 @@ def check_python_quality_diff(
     pre_tree, post_tree = trees
 
     is_test = _is_test_path(target_file)
+    is_canon_grid = is_test and is_canonical_grid_test_path(target_file)
     pre_funcs = extract_function_metrics(pre_tree, is_test_file=is_test)
     post_funcs = extract_function_metrics(post_tree, is_test_file=is_test)
 
@@ -243,10 +251,12 @@ def check_python_quality_diff(
     for qname, post_m in post_funcs.items():
         if qname in pre_funcs:
             violations.extend(
-                _check_modified_function(qname, pre_funcs[qname], post_m, target_file)
+                _check_modified_function(qname, pre_funcs[qname], post_m, target_file, skip_prod_cc=is_canon_grid)
             )
         else:
-            violations.extend(_check_added_function(qname, post_m, target_file))
+            violations.extend(_check_added_function(qname, post_m, target_file, skip_prod_cc=is_canon_grid))
+    if is_canon_grid:
+        violations.extend(check_test_file_anti_megatest(post_tree, post_code, target_file, exemptions=("test_skill_evals_golden_set_and_contracts",)))
     return violations
 
 

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.constants import HIGH_CAPACITY_PROFILES, SUPPORTED_MODEL_PROFILES
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.lane_paths import resolve_staging_dir
 from _internal.nk_session_handoff.constants import DEFAULT_MILESTONE_ID, HANDOFF_VERSION, _workspace_root, resolve_session_tracking_dir
 from _internal.nk_session_handoff.ecosystem_scanner import extract_patch_notes_head
 from _internal.nk_session_handoff.handoff_engine import (
@@ -22,10 +23,34 @@ from _internal.nk_session_handoff.session_state import (
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
 
 
-def _collect_staging_relative_files(target_root: Path, limit: int = 15) -> Tuple[List[str], int]:
+def _resolve_staging_scan_dir(target_root: Path, lane_id: Optional[str]) -> Optional[Path]:
+    """Risolve la directory di staging (globale o di lane) se esistente."""
+    try:
+        staging_dir = resolve_staging_dir(target_root, lane_id=lane_id)[0] if lane_id else (target_root / ".staging")
+    except (OSError, ValueError):
+        return None
+    return staging_dir if staging_dir.is_dir() else None
+
+
+def _normalize_optional_lane(target_root: Path, lane_id: Optional[str]) -> Optional[str]:
+    """Normalizza e valida opzionalmente lane_id senza alterare la complessita del chiamante."""
+    if lane_id and str(lane_id).strip():
+        return resolve_staging_dir(target_root, lane_id=lane_id)[1]
+    return None
+
+
+def _append_lane_context_line(try_append_fn: Any, lane_id: Optional[str]) -> None:
+    """Appende la riga Lane Attiva solo quando lane_id e valorizzato."""
+    if lane_id:
+        try_append_fn(f"- **Lane Attiva:** `{lane_id}`.")
+
+
+def _collect_staging_relative_files(
+    target_root: Path, limit: int = 15, lane_id: Optional[str] = None
+) -> Tuple[List[str], int]:
     """Enumera i file modificati in .staging/ relativi a target_root."""
-    staging_dir = target_root / ".staging"
-    if not staging_dir.is_dir():
+    staging_dir = _resolve_staging_scan_dir(target_root, lane_id)
+    if staging_dir is None:
         return [], 0
     found: List[str] = []
     stack: List[Path] = [staging_dir]
@@ -81,11 +106,12 @@ def _format_handoff_list_field(raw_val: Any, max_items: int = 3) -> str:
 def _build_active_context_delta_lines(
     target_root: Path, sess_dir: Optional[Path], out_file: Path,
     anchor_state: Dict[str, Any], base_char_len: int, max_tokens: int,
+    lane_id: Optional[str] = None,
 ) -> List[str]:
     """Costruisce la sezione Delta e Stato Operativo Corrente entro il budget token."""
     max_chars, item_cap = max_tokens * 4, (120 if max_tokens >= 1200 else 72)
     latest_data = _read_latest_handoff_state(target_root, sess_dir, out_file)
-    staged_top, total_staged = _collect_staging_relative_files(target_root, limit=15)
+    staged_top, total_staged = _collect_staging_relative_files(target_root, limit=15, lane_id=lane_id)
 
     raw_pending = anchor_state.get("pending_actions")
     if raw_pending is None:
@@ -106,6 +132,7 @@ def _build_active_context_delta_lines(
         used_chars += len(line) + 1
         return True
 
+    _append_lane_context_line(_try_append, lane_id)
     if summary_txt := _format_handoff_list_field(raw_summary, max_items=1):
         if s_body := summary_txt[:item_cap].rstrip("."):
             _try_append(f"- **Ultimo Riepilogo:** {s_body}.")
@@ -149,10 +176,12 @@ def _resolve_active_context_milestone(
 def generate_active_context_view(
     root: Optional[Path] = None, output_path: Optional[Path] = None, profile: str = "generation",
     dry_run: bool = False, conversation_id: Optional[str] = None, state_sha256_override: Optional[str] = None,
+    lane_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Genera nk_tracking/active_context.md in standard ASD-STE100."""
     eff_ws_root = Path(resolve_facade_attr(_FACADES, "_workspace_root", _workspace_root)).resolve()
     target_root = Path(root).resolve() if root is not None else eff_ws_root
+    norm_lane = _normalize_optional_lane(target_root, lane_id)
     if output_path is not None:
         raw_out = Path(output_path)
         out_file = raw_out.resolve() if raw_out.is_absolute() else (target_root / raw_out).resolve()
@@ -199,7 +228,7 @@ def generate_active_context_view(
         "4. Promuovi i file in produzione tramite `win32_2pc_engine.py`.",
     ]
     base_len = sum(len(ln) + 1 for ln in lines)
-    lines.extend(_build_active_context_delta_lines(target_root, sess_dir, out_file, anchor_state, base_len, max_tokens))
+    lines.extend(_build_active_context_delta_lines(target_root, sess_dir, out_file, anchor_state, base_len, max_tokens, lane_id=norm_lane))
     content = "\n".join(lines) + "\n"
     if not dry_run:
         encoded = content.encode("utf-8")
@@ -212,5 +241,6 @@ def generate_active_context_view(
         "status": "DRY_RUN" if dry_run else "GENERATED", "dry_run": bool(dry_run),
         "passed": estimated_tokens <= max_tokens, "output_path": str(out_file),
         "profile": norm_profile, "max_tokens": max_tokens,
-        "estimated_tokens": estimated_tokens, "char_count": len(content), "content": content,
+        "estimated_tokens": estimated_tokens, "char_count": len(content),
+        "lane_id": norm_lane, "content": content,
     }

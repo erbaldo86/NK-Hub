@@ -260,13 +260,33 @@ def _stop_read_anchor_meta(
     return mid or "NK-ACS-AUTO", turn_val
 
 
+def _stop_load_idle_thresholds(proj_root: Path) -> Tuple[int, int]:
+    """Carica z1_tokens e z2_steps da saturation_thresholds.json con fallback 160000/150."""
+    roots = [proj_root] if proj_root == _WORKSPACE_ROOT else [proj_root, _WORKSPACE_ROOT]
+    for root in roots:
+        for rel in (
+            Path(".staging") / "nk_genome" / "configs" / "saturation_thresholds.json",
+            Path("nk_genome") / "configs" / "saturation_thresholds.json",
+        ):
+            data = _read_json_safe(root / rel)
+            acs = data.get("autonomous_context_shield") if isinstance(data, dict) else None
+            if not isinstance(acs, dict):
+                continue
+            z1_raw = acs.get("z1_tokens")
+            z2_raw = acs.get("z2_steps")
+            z1 = z1_raw if isinstance(z1_raw, int) and not isinstance(z1_raw, bool) and z1_raw > 0 else 160_000
+            z2 = z2_raw if isinstance(z2_raw, int) and not isinstance(z2_raw, bool) and z2_raw > 0 else 150
+            return z1, z2
+    return 160_000, 150
+
+
 def _maybe_spawn_stop_idle_checkpoint(
     conv_id: str,
     proj_root: Path,
     tp_path: Optional[Path],
     payload: Dict[str, Any],
 ) -> None:
-    """Su idle sicuro >=150k con latch e mutex liberi spawna detached --auto-checkpoint live."""
+    """Su idle sicuro >=z1_tokens/z2_steps con latch e mutex liberi spawna --auto-checkpoint."""
     try:
         if tp_path is None:
             try:
@@ -290,7 +310,8 @@ def _maybe_spawn_stop_idle_checkpoint(
         except Exception:
             pass
         cur_tokens, cur_steps, cur_epoch = _stop_read_tokens_and_epoch(tp_path, conv_id)
-        if cur_tokens < 150_000 and cur_steps < 150:
+        min_tok, min_steps = _stop_load_idle_thresholds(proj_root)
+        if cur_tokens < min_tok and cur_steps < min_steps:
             return
         hooks_dir = _get_hooks_temp_dir()
         if _is_path_reparse_point(hooks_dir):
@@ -304,9 +325,9 @@ def _maybe_spawn_stop_idle_checkpoint(
         if fg_state is not None and int(fg_state.get("z2_last_spawn_epoch", -1)) == cur_epoch:
             if (now - float(fg_state.get("z2_last_spawn_ts", 0.0))) < 60.0:
                 return
-        roots = [proj_root] if proj_root == _WORKSPACE_ROOT else [proj_root, _WORKSPACE_ROOT]
-        if _stop_is_batch_mutex_or_wal_busy(roots):
+        if _stop_is_batch_mutex_or_wal_busy([proj_root]):
             return
+        roots = [proj_root] if proj_root == _WORKSPACE_ROOT else [proj_root, _WORKSPACE_ROOT]
         handoff_script = _SCRIPT_DIR / "nk_session_handoff.py"
         if not handoff_script.is_file():
             handoff_script = _WORKSPACE_ROOT / "scripts" / "nk_session_handoff.py"

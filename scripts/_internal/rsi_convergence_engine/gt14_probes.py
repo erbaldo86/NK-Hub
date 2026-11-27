@@ -3,38 +3,31 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
-import inspect
-import json
-import sys
-import tempfile
-import time
+import importlib, importlib.util, inspect, json, sys, time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.epistemic_firewall_rules import strip_l3_persuasive_narrative
 from _internal.nk_common.io import atomic_write_text
 from _internal.nk_common.isolated_test_runner import is_temp_workspace
-from _internal.nk_common.lane_paths import is_lane_container_entry, resolve_staging_dir
+from _internal.nk_common.lane_paths import is_lane_container_entry, resolve_staging_dir  # noqa: F401
 from _internal.rsi_convergence_engine.constants import _scripts_dir, _workspace_root
 from _internal.rsi_convergence_engine.ecosystem_verify import verify_ecosystem_impl
+from _internal.rsi_convergence_engine.lane_audit_helpers import (
+    build_gt14_raw_bundle, build_lane_optional_kwargs, collect_lane_script_dirs, instantiate_with_lane,
+    is_active_staged_py, resolve_audit_staging_dir, resolve_gt14_bundle_path, resolve_staging_with_excl,
+)
 from _internal.rsi_convergence_engine.vibe_report_helpers import audit_dast_report_payload
 
 
-def _is_valid_staged_py(py_file: Path, stg_dir: Path) -> bool:
-    if not py_file.is_file() or "__pycache__" in py_file.parts:
-        return False
-    if stg_dir.name == ".staging":
-        rel_parts = py_file.relative_to(stg_dir).parts
-        if rel_parts and is_lane_container_entry(rel_parts):
-            return False
-    return True
+def _is_valid_staged_py(py_file: Path, stg_dir: Path, excl_lanes: Optional[bool] = None) -> bool:
+    eff_excl = (stg_dir.name == ".staging") if excl_lanes is None else bool(excl_lanes)
+    return is_active_staged_py(py_file, stg_dir, eff_excl)
 
 
-def _collect_ast_guard_targets(root: Path, stg_dir: Path) -> Tuple[List[Path], str]:
+def _collect_ast_guard_targets(root: Path, stg_dir: Path, excl_lanes: Optional[bool] = None) -> Tuple[List[Path], str]:
     """Raccoglie i file .py target da .staging/ o da produzione scripts/ e tests/."""
-    staged_py = sorted(p for p in stg_dir.rglob("*.py") if _is_valid_staged_py(p, stg_dir)) if stg_dir.is_dir() else []
+    staged_py = sorted(p for p in stg_dir.rglob("*.py") if _is_valid_staged_py(p, stg_dir, excl_lanes)) if stg_dir.is_dir() else []
     if staged_py:
         return staged_py, "staging"
     prod_py: List[Path] = []
@@ -56,13 +49,15 @@ def _count_live_overlay_skills(root: Path, stg_dir: Path) -> int:
     return len(skill_names)
 
 
-def _run_ast_guard_probe(root: Path, stg_dir: Path, load_probe_fn: Callable[[Path, str], Any]) -> Dict[str, Any]:
+def _run_ast_guard_probe(
+    root: Path, stg_dir: Path, load_probe_fn: Callable[..., Any], *, lane_id: Optional[str] = None, excl_lanes: Optional[bool] = None,
+) -> Dict[str, Any]:
     """Esegue la sonda AST Guard sui file staged o di produzione."""
-    py_targets, ast_scope = _collect_ast_guard_targets(root, stg_dir)
+    py_targets, ast_scope = _collect_ast_guard_targets(root, stg_dir, excl_lanes=excl_lanes)
     if not py_targets:
         return {"passed": True, "skipped": True, "files_scanned": 0, "scope": "empty", "reason": "no_python_files_found"}
     try:
-        agv_mod = load_probe_fn(root, "ast_guard_validator")
+        agv_mod = load_probe_fn(root, "ast_guard_validator", **build_lane_optional_kwargs(load_probe_fn, {}, lane_id=lane_id))
         validator_cls = agv_mod.ASTGuardValidator
         total_v, total_sast, ag_issues = 0, 0, []
         for py_file in py_targets:
@@ -74,10 +69,7 @@ def _run_ast_guard_probe(root: Path, stg_dir: Path, load_probe_fn: Callable[[Pat
             if not rep.is_valid:
                 total_v += len(rep.violations)
                 ag_issues.extend(f"{py_file.name}: {v.message}" for v in rep.violations[:5])
-        return {
-            "passed": total_v == 0, "skipped": False, "scope": ast_scope,
-            "files_scanned": len(py_targets), "total_violations": total_v, "sast_critical": total_sast, "issues": ag_issues,
-        }
+        return {"passed": total_v == 0, "skipped": False, "scope": ast_scope, "files_scanned": len(py_targets), "total_violations": total_v, "sast_critical": total_sast, "issues": ag_issues}
     except Exception as exc:
         return {"passed": False, "skipped": False, "scope": ast_scope, "files_scanned": len(py_targets), "error": f"ast_guard error: {exc}"}
 
@@ -110,17 +102,14 @@ def _build_dast_test_report(dast_res: Any) -> Optional[Dict[str, Any]]:
 
 
 def _run_dast_probe(
-    root: Path, stg_dir: Path, with_dast: bool, load_probe_fn: Callable[[Path, str], Any],
-    dast_report: Optional[Union[str, Path]] = None, lane_id: Optional[str] = None,
+    root: Path, stg_dir: Path, with_dast: bool, load_probe_fn: Callable[..., Any], dast_report: Optional[Union[str, Path]] = None, lane_id: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     """Esegue la sonda DAST overlay in shadow sandbox con verify_holdout=True esplicito."""
     if not with_dast:
         return _audit_external_dast_probe(dast_report), None
     try:
-        dast_mod = load_probe_fn(root, "dast_sandbox_runner")
-        dast_kw: Dict[str, Any] = {"repo_root": root, "staging_dir": stg_dir, "profile": "evaluator", "verify_holdout": True}
-        if lane_id is not None and "lane_id" in inspect.signature(dast_mod.run_staging_shadow_verification).parameters:
-            dast_kw["lane_id"] = lane_id
+        dast_mod = load_probe_fn(root, "dast_sandbox_runner", **build_lane_optional_kwargs(load_probe_fn, {}, lane_id=lane_id))
+        dast_kw = build_lane_optional_kwargs(dast_mod.run_staging_shadow_verification, {"repo_root": root, "staging_dir": stg_dir, "profile": "evaluator", "verify_holdout": True}, lane_id=lane_id)
         dast_res = dast_mod.run_staging_shadow_verification(**dast_kw)
         return dast_res, _build_dast_test_report(dast_res)
     except Exception as exc:
@@ -139,10 +128,7 @@ def _extract_bench_live_fields(bench_res: Dict[str, Any], dast_test_report: Opti
     t_skip = int(bench_res.get("tests_skipped", bench_res.get("skipped_count", 0)))
     t_tot = int(bench_res.get("tests_total", t_pass + t_fail + t_skip))
     pass_rate = round((float(t_pass) / float(t_tot)) * 100.0, 2) if t_tot > 0 else 0.0
-    out: Dict[str, Any] = {
-        "total_golden_tests": t_tot, "unit_tests_total": t_tot, "unit_tests_passed": t_pass,
-        "unit_tests_pass_pct": pass_rate, "pass_rate_pct": pass_rate, "failed_tests": t_fail, "tests_skipped": t_skip,
-    }
+    out: Dict[str, Any] = {"total_golden_tests": t_tot, "unit_tests_total": t_tot, "unit_tests_passed": t_pass, "unit_tests_pass_pct": pass_rate, "pass_rate_pct": pass_rate, "failed_tests": t_fail, "tests_skipped": t_skip}
     if (dur := _pick_probe_num(bench_res, dast_test_report, "duration_s")) is not None:
         out["pytest_duration_s"] = dur
     for cov_k in ("branch_coverage_pct", "statement_coverage_pct", "true_branch_coverage_pct", "combined_coverage_pct"):
@@ -173,11 +159,11 @@ def _extract_probe_live_metrics(
 
 def _run_quality_baseline_probe(
     root: Path, stg_dir: Path, probes: Dict[str, Any], dast_test_report: Optional[Dict[str, Any]],
-    load_probe_fn: Callable[[Path, str], Any], strict_verify: bool = False,
+    load_probe_fn: Callable[..., Any], strict_verify: bool = False, *, lane_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Verifica compliance e metriche live rispetto a quality_baseline.json."""
     try:
-        qbm_mod = load_probe_fn(root, "quality_baseline_manager")
+        qbm_mod = load_probe_fn(root, "quality_baseline_manager", **build_lane_optional_kwargs(load_probe_fn, {}, lane_id=lane_id))
         stg_bl, prod_bl = stg_dir / "nk_tracking" / "quality_baseline.json", root / "nk_tracking" / "quality_baseline.json"
         bl_path = stg_bl if stg_bl.is_file() else prod_bl
         if not bl_path.is_file():
@@ -189,8 +175,7 @@ def _run_quality_baseline_probe(
         if not live_tests_measured and comp_res.get("verdict") == "PASS":
             details = "Suite test non misurata dal vivo: esegui con --strict-verify o --with-dast."
         return {
-            "passed": qb_passed,
-            "status": comp_res.get("status", "SUCCESS") if live_tests_measured else "UNMEASURED",
+            "passed": qb_passed, "status": comp_res.get("status", "SUCCESS") if live_tests_measured else "UNMEASURED",
             "verdict": comp_res.get("verdict", "FAIL") if live_tests_measured else "UNMEASURED",
             "baseline_path": str(bl_path), "pass_rate_pct": pass_rate, "live_tests_measured": live_tests_measured,
             "schema_valid": bool(cur_metrics), "metrics_checked": comp_res.get("metrics_checked", 0),
@@ -200,10 +185,9 @@ def _run_quality_baseline_probe(
         return {"passed": False, "status": "ERROR", "details": f"quality_baseline error: {exc}"}
 
 
-def _load_probe_module(root: Path, mod_name: str) -> Any:
-    """Carica un modulo sonda privilegiando .staging/ rispetto alla produzione."""
-    cand_dirs = [root / ".staging" / "scripts", root / "scripts", _scripts_dir, _workspace_root / ".staging" / "scripts", _workspace_root / "scripts"]
-    for d in cand_dirs:
+def _load_probe_module(root: Path, mod_name: str, *, lane_id: Optional[str] = None) -> Any:
+    """Carica un modulo sonda privilegiando lane/.staging/ rispetto alla produzione."""
+    for d in collect_lane_script_dirs(root, _scripts_dir, _workspace_root, lane_id=lane_id):
         fpath = d / f"{mod_name}.py"
         if not fpath.is_file():
             continue
@@ -226,38 +210,22 @@ def _load_probe_module(root: Path, mod_name: str) -> Any:
 
 
 def _collect_bundle_verify_kwargs(
-    root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]],
-    dast_report: Optional[Union[str, Path]], mutation_report: Optional[Any],
-    allowed_files: Optional[Union[str, Sequence[str]]], scan_prod_frontend: bool,
-    diff_aware: bool, profile: Optional[str], lane_id: Optional[str] = None,
+    root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]], dast_report: Optional[Union[str, Path]], mutation_report: Optional[Any],
+    allowed_files: Optional[Union[str, Sequence[str]]], scan_prod_frontend: bool, diff_aware: bool, profile: Optional[str], lane_id: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], bool]:
-    v_kwargs: Dict[str, Any] = {
-        "root_dir": root, "run_pytest": bool(strict_verify and dast_test_report is None),
-        "strict_verify": bool(strict_verify), "test_report": dast_test_report,
-    }
-    opt_items = (
-        ("dast_report", dast_report), ("mutation_report", mutation_report),
-        ("allowed_files", allowed_files), ("scan_prod_frontend", True if scan_prod_frontend else None),
-        ("diff_aware", True if diff_aware else None), ("profile", profile), ("lane_id", lane_id),
-    )
-    for opt_k, opt_v in opt_items:
+    v_kwargs: Dict[str, Any] = {"root_dir": root, "run_pytest": bool(strict_verify and dast_test_report is None), "strict_verify": bool(strict_verify), "test_report": dast_test_report}
+    for opt_k, opt_v in (("dast_report", dast_report), ("mutation_report", mutation_report), ("allowed_files", allowed_files), ("scan_prod_frontend", True if scan_prod_frontend else None), ("diff_aware", True if diff_aware else None), ("profile", profile), ("lane_id", lane_id)):
         if opt_v is not None:
             v_kwargs[opt_k] = opt_v
-    has_ext = any(k in v_kwargs for k in ("allowed_files", "scan_prod_frontend", "diff_aware", "profile", "lane_id"))
-    return v_kwargs, has_ext
+    return v_kwargs, any(k in v_kwargs for k in ("allowed_files", "scan_prod_frontend", "diff_aware", "profile", "lane_id"))
 
 
 def _invoke_rsi_verify_for_bundle(
-    engine: Any, root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]],
-    dast_report: Optional[Union[str, Path]], mutation_report: Optional[Any],
-    allowed_files: Optional[Union[str, Sequence[str]]], scan_prod_frontend: bool,
-    diff_aware: bool = False, profile: Optional[str] = None, lane_id: Optional[str] = None,
+    engine: Any, root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]], dast_report: Optional[Union[str, Path]], mutation_report: Optional[Any],
+    allowed_files: Optional[Union[str, Sequence[str]]], scan_prod_frontend: bool, diff_aware: bool = False, profile: Optional[str] = None, lane_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Invoca engine.verify_ecosystem o verify_ecosystem_impl propagando i report e flag opzionali."""
-    v_kwargs, has_ext = _collect_bundle_verify_kwargs(
-        root, strict_verify, dast_test_report, dast_report, mutation_report,
-        allowed_files, scan_prod_frontend, diff_aware, profile, lane_id=lane_id,
-    )
+    v_kwargs, has_ext = _collect_bundle_verify_kwargs(root, strict_verify, dast_test_report, dast_report, mutation_report, allowed_files, scan_prod_frontend, diff_aware, profile, lane_id=lane_id)
     if not has_ext:
         return engine.verify_ecosystem(**v_kwargs)
     try:
@@ -274,14 +242,9 @@ def _format_qbm_as_test_report(live: Dict[str, Any]) -> Dict[str, Any]:
     """Converte l'output Schema v2 di measure_live_pytest_metrics in test_report RSI."""
     t_pass, t_fail = int(live.get("unit_tests_passed", 0)), int(live.get("failed_tests", 0))
     t_skip, t_tot = int(live.get("tests_skipped", 0)), int(live.get("unit_tests_total", 0))
-    t_xfail = int(live.get("xfailed_count", live.get("xfailed", 0)))
-    t_desel = int(live.get("deselected_count", live.get("deselected", 0)))
+    t_xfail, t_desel = int(live.get("xfailed_count", live.get("xfailed", 0))), int(live.get("deselected_count", live.get("deselected", 0)))
     all_ok = t_fail == 0 and t_skip == 0 and t_xfail == 0 and t_desel == 0 and t_pass == t_tot
-    rep: Dict[str, Any] = {
-        "status": "PASS" if all_ok else "FAIL",
-        "tests_passed": t_pass, "tests_failed": t_fail, "tests_skipped": t_skip,
-        "xfailed_count": t_xfail, "deselected_count": t_desel, "tests_total": t_tot,
-    }
+    rep: Dict[str, Any] = {"status": "PASS" if all_ok else "FAIL", "tests_passed": t_pass, "tests_failed": t_fail, "tests_skipped": t_skip, "xfailed_count": t_xfail, "deselected_count": t_desel, "tests_total": t_tot}
     if live.get("pytest_duration_s") is not None:
         rep["duration_s"] = live["pytest_duration_s"]
     for cov_k in ("statement_coverage_pct", "true_branch_coverage_pct", "combined_coverage_pct"):
@@ -300,49 +263,35 @@ def _has_cov_metrics(report: Optional[Dict[str, Any]]) -> bool:
 
 def _needs_live_cov_measure(strict_verify: bool, dast_test_report: Optional[Dict[str, Any]]) -> bool:
     has_cov = _has_cov_metrics(dast_test_report)
-    if strict_verify and (dast_test_report is None or not has_cov):
-        return True
-    return dast_test_report is not None and not has_cov
+    return (strict_verify and (dast_test_report is None or not has_cov)) or (dast_test_report is not None and not has_cov)
 
 
-def _invoke_qbm_live_measure(
-    root: Path, load_probe_fn: Callable[[Path, str], Any], lane_id: Optional[str]
-) -> Any:
+def _invoke_qbm_live_measure(root: Path, load_probe_fn: Callable[..., Any], lane_id: Optional[str]) -> Any:
     """Carica quality_baseline_manager ed esegue measure_live_pytest_metrics fail-safe."""
     try:
-        qbm_mod = load_probe_fn(root, "quality_baseline_manager")
+        qbm_mod = load_probe_fn(root, "quality_baseline_manager", **build_lane_optional_kwargs(load_probe_fn, {}, lane_id=lane_id))
         measure_fn = getattr(qbm_mod, "measure_live_pytest_metrics", None)
         if not callable(measure_fn):
             return None
-        m_kw: Dict[str, Any] = {"workspace_root": root, "with_coverage": True}
-        if lane_id is not None and "lane_id" in inspect.signature(measure_fn).parameters:
-            m_kw["lane_id"] = lane_id
-        return measure_fn(**m_kw)
+        return measure_fn(**build_lane_optional_kwargs(measure_fn, {"workspace_root": root, "with_coverage": True}, lane_id=lane_id))
     except Exception:
         return None
 
 
 def _measure_strict_bundle_test_report(
-    root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]],
-    load_probe_fn: Callable[[Path, str], Any], lane_id: Optional[str] = None,
+    root: Path, strict_verify: bool, dast_test_report: Optional[Dict[str, Any]], load_probe_fn: Callable[..., Any], lane_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Misura pytest NVMe sharded + branch coverage una sola volta su workspace reale."""
     if is_temp_workspace(root) or not _needs_live_cov_measure(strict_verify, dast_test_report):
         return dast_test_report
     live = _invoke_qbm_live_measure(root, load_probe_fn, lane_id)
-    if not isinstance(live, dict) or int(live.get("unit_tests_total", 0)) <= 0:
-        return dast_test_report
-    return _format_qbm_as_test_report(live)
+    return _format_qbm_as_test_report(live) if (isinstance(live, dict) and int(live.get("unit_tests_total", 0)) > 0) else dast_test_report
 
 
-def _pick_effective_dast_report(
-    with_dast: bool, dast_res: Any, dast_report: Optional[Union[str, Path]]
-) -> Optional[Any]:
+def _pick_effective_dast_report(with_dast: bool, dast_res: Any, dast_report: Optional[Union[str, Path]]) -> Optional[Any]:
     if dast_report is not None:
         return dast_report
-    if with_dast and isinstance(dast_res, dict) and (not dast_res.get("skipped") or not dast_res.get("passed", True)):
-        return dast_res
-    return None
+    return dast_res if (with_dast and isinstance(dast_res, dict) and (not dast_res.get("skipped") or not dast_res.get("passed", True))) else None
 
 
 def emit_gt14_bundle_impl(
@@ -354,40 +303,31 @@ def emit_gt14_bundle_impl(
     """Esegue in-process le sonde GT-14 (6 -> 1) e salva atomicamente il bundle JSON."""
     t0 = time.perf_counter()
     root = Path(workspace_root).resolve() if workspace_root else engine.workspace_root
-    stg_dir, _ = resolve_staging_dir(root, lane_id=lane_id)
+    stg_dir, norm_lane, excl_lanes = resolve_staging_with_excl(root, lane_id=lane_id)
     probes: Dict[str, Any] = {}
     try:
-        probes["registry_verify"] = _load_probe_module(root, "nk_registry_indexer").NKRegistryIndexer(workspace_root=root).verify()
+        nri_cls = _load_probe_module(root, "nk_registry_indexer", lane_id=norm_lane).NKRegistryIndexer
+        probes["registry_verify"] = instantiate_with_lane(nri_cls, root, lane_id=norm_lane, staging_dir=stg_dir).verify()
     except Exception as exc:
         probes["registry_verify"] = {"passed": False, "status": "ERROR", "issues": [f"registry_verify error: {exc}"]}
     try:
-        pf_res = _load_probe_module(root, "preflight_health_check").PreflightHealthChecker(workspace_root=root).run_full_check(auto_fix=False)
-        pf_out = dict(pf_res)
-        pf_out["passed"] = bool(pf_res.get("status") not in ("CRITICAL_FAIL", "FAIL") and not pf_res.get("issues_detected"))
-        probes["preflight_check"] = pf_out
+        pf_cls = _load_probe_module(root, "preflight_health_check", lane_id=norm_lane).PreflightHealthChecker
+        pf_res = instantiate_with_lane(pf_cls, root, lane_id=norm_lane, staging_dir=stg_dir).run_full_check(auto_fix=False)
+        probes["preflight_check"] = {**dict(pf_res), "passed": bool(pf_res.get("status") not in ("CRITICAL_FAIL", "FAIL") and not pf_res.get("issues_detected"))}
     except Exception as exc:
         probes["preflight_check"] = {"passed": False, "status": "ERROR", "issues_detected": [f"preflight_check error: {exc}"]}
-    probes["ast_guard"] = _run_ast_guard_probe(root, stg_dir, _load_probe_module)
-    dast_res, dast_test_report = _run_dast_probe(root, stg_dir, bool(with_dast), _load_probe_module, dast_report=dast_report, lane_id=lane_id)
+    probes["ast_guard"] = _run_ast_guard_probe(root, stg_dir, _load_probe_module, lane_id=norm_lane, excl_lanes=excl_lanes)
+    dast_res, dast_test_report = _run_dast_probe(root, stg_dir, bool(with_dast), _load_probe_module, dast_report=dast_report, lane_id=norm_lane)
     probes["dast_overlay"] = dast_res
-    dast_test_report = _measure_strict_bundle_test_report(root, bool(strict_verify), dast_test_report, _load_probe_module, lane_id=lane_id)
+    dast_test_report = _measure_strict_bundle_test_report(root, bool(strict_verify), dast_test_report, _load_probe_module, lane_id=norm_lane)
     eff_dast_report = _pick_effective_dast_report(bool(with_dast), dast_res, dast_report)
     try:
-        probes["rsi_verify"] = _invoke_rsi_verify_for_bundle(
-            engine, root, bool(strict_verify), dast_test_report, eff_dast_report,
-            mutation_report, allowed_files, scan_prod_frontend, diff_aware=bool(diff_aware), profile=profile, lane_id=lane_id,
-        )
+        probes["rsi_verify"] = _invoke_rsi_verify_for_bundle(engine, root, bool(strict_verify), dast_test_report, eff_dast_report, mutation_report, allowed_files, scan_prod_frontend, diff_aware=bool(diff_aware), profile=profile, lane_id=norm_lane)
     except Exception as exc:
         probes["rsi_verify"] = {"passed": False, "status": "ERROR", "violations": [f"rsi_verify error: {exc}"]}
-    probes["quality_baseline"] = _run_quality_baseline_probe(root, stg_dir, probes, dast_test_report, _load_probe_module, strict_verify=bool(strict_verify))
-    target_out = Path(output_path).resolve() if output_path is not None else (Path(tempfile.gettempdir()) / "nk_diagnostics" / "gt14_audit_bundle.json")
-    all_passed = all(bool(probes[k].get("passed", False)) for k in ("registry_verify", "preflight_check", "ast_guard", "rsi_verify", "quality_baseline", "dast_overlay"))
-    raw_bundle: Dict[str, Any] = {
-        "passed": all_passed, "status": "PASS" if all_passed else "FAIL", "workspace_root": str(root),
-        "with_dast": bool(with_dast), "strict_verify": bool(strict_verify),
-        "probes_executed": 5 if dast_res.get("skipped") else 6, "bundle_path": str(target_out),
-        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2), "probes": probes,
-    }
+    probes["quality_baseline"] = _run_quality_baseline_probe(root, stg_dir, probes, dast_test_report, _load_probe_module, strict_verify=bool(strict_verify), lane_id=norm_lane)
+    target_out = Path(output_path).resolve() if output_path is not None else resolve_gt14_bundle_path(root, lane_id=norm_lane)
+    raw_bundle = build_gt14_raw_bundle(root, norm_lane, target_out, round((time.perf_counter() - t0) * 1000.0, 2), probes, dast_res, bool(with_dast), bool(strict_verify))
     bundle_payload = strip_l3_persuasive_narrative(raw_bundle)
     ok_w, err_w = atomic_write_text(target_out, json.dumps(bundle_payload, indent=2, ensure_ascii=False))
     if not ok_w:

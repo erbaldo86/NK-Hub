@@ -16,6 +16,7 @@ from _internal.nk_hook_gate.constants import (
     _WORKSPACE_ROOT,
     _strip_wrapping_quotes,
 )
+from _internal.nk_hook_gate.guard_helpers_v4 import _PY_CM_FLAG_RE
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path,
     _cmd_mentions_nk_proget_online,
@@ -133,7 +134,7 @@ def _find_invoked_script_index(words: List[str], first_idx: int, v0: str) -> Opt
     if v0 in ("python", "python3", "py"):
         while i < n:
             wl = words[i].lower()
-            if wl in ("-c", "-m"):
+            if _PY_CM_FLAG_RE.match(wl):
                 return None
             if wl in _PY_FLAGS_WITH_ARG:
                 i += 2

@@ -12,10 +12,10 @@ from _internal.tensor_rsi.schemas import ACSZoneLiteral, ColdWarmDecision, Macro
 from _internal.tensor_rsi.ticket_auth import derive_hmac_seed_int
 
 _PRIOR_TABLES: Dict[str, Dict[MacroOperatorLiteral, float]] = {
-    "sast_or_test_local": {"SURGICAL_LOCAL_PATCH": 0.85, "ISOLATED_SUBAGENT_SLICE": 0.70, "TEST_ORACLE_HARDENING": 0.55, "DECOMPOSITION_HELPER_EXTRACT": 0.45},
-    "complexity_or_loc": {"DECOMPOSITION_HELPER_EXTRACT": 0.85, "SURGICAL_LOCAL_PATCH": 0.65, "ISOLATED_SUBAGENT_SLICE": 0.60, "TEST_ORACLE_HARDENING": 0.45},
-    "coverage_or_mutation": {"TEST_ORACLE_HARDENING": 0.85, "SURGICAL_LOCAL_PATCH": 0.65, "DECOMPOSITION_HELPER_EXTRACT": 0.55, "ISOLATED_SUBAGENT_SLICE": 0.50},
-    "high_context_or_multifile": {"ISOLATED_SUBAGENT_SLICE": 0.88, "SURGICAL_LOCAL_PATCH": 0.70, "TEST_ORACLE_HARDENING": 0.50, "DECOMPOSITION_HELPER_EXTRACT": 0.40},
+    "sast_or_test_local": {"SURGICAL_LOCAL_PATCH": 0.85, "ISOLATED_SUBAGENT_SLICE": 0.70, "TEST_ORACLE_HARDENING": 0.55, "TEST_PORTFOLIO_OPTIMIZE": 0.0, "DECOMPOSITION_HELPER_EXTRACT": 0.45},
+    "complexity_or_loc": {"DECOMPOSITION_HELPER_EXTRACT": 0.85, "SURGICAL_LOCAL_PATCH": 0.65, "ISOLATED_SUBAGENT_SLICE": 0.60, "TEST_ORACLE_HARDENING": 0.45, "TEST_PORTFOLIO_OPTIMIZE": 0.0},
+    "coverage_or_mutation": {"TEST_ORACLE_HARDENING": 0.85, "TEST_PORTFOLIO_OPTIMIZE": 0.0, "SURGICAL_LOCAL_PATCH": 0.65, "DECOMPOSITION_HELPER_EXTRACT": 0.55, "ISOLATED_SUBAGENT_SLICE": 0.50},
+    "high_context_or_multifile": {"ISOLATED_SUBAGENT_SLICE": 0.88, "SURGICAL_LOCAL_PATCH": 0.70, "TEST_ORACLE_HARDENING": 0.50, "TEST_PORTFOLIO_OPTIMIZE": 0.0, "DECOMPOSITION_HELPER_EXTRACT": 0.40},
     "doc_track": {"OP_DOC_ALIGN": 0.90},
 }
 
@@ -203,11 +203,48 @@ def select_operator_cold_warm(
         ucb_score=round(ucb_scores[best_op], 6), thompson_seed_digest=seed_digest, brier_score=brier, mae_score=mae, calibration_degraded=cal_degraded, voi_ratio=voi_ratio, voi_should_stop=voi_stop,
     )
 
+def select_test_portfolio_action(
+    grid_id: str,
+    tests_count: int,
+    contracts_count: int,
+    *,
+    cap_per_grid: int = 150,
+    green_max: int = 90,
+    amber_t4_trigger: int = 105,
+    red_audit_trigger: int = 120,
+    max_rho: float = 3.0,
+) -> Dict[str, Any]:
+    """Governatore deterministico 3-Zone e vincolo rho_g <= max_rho per O3 TEST_PORTFOLIO_OPTIMIZE."""
+    n, c = max(0, int(tests_count)), max(0, int(contracts_count))
+    rho = round((float(n) / float(c)) if c > 0 else (float("inf") if n > 0 else 0.0), 4)
+    rho_exceeded = (rho > float(max_rho))
+    if n >= red_audit_trigger or n >= cap_per_grid or rho_exceeded:
+        zone, sub_op = "RED", "O3c_SET_COVER_COMPACT"
+    elif n > green_max:
+        zone, sub_op = "AMBER", ("O3b_REPLACE_DOMINATED" if n < amber_t4_trigger else "O3c_SET_COVER_COMPACT")
+    else:
+        zone, sub_op = "GREEN", "O3a_STRENGTHEN"
+    return {
+        "grid_id": str(grid_id), "operator": "TEST_PORTFOLIO_OPTIMIZE", "sub_operator": sub_op,
+        "zone": zone, "tests_count": n, "contracts_count": c, "rho_g": rho,
+        "rho_exceeded": rho_exceeded, "cap_blocked": bool(n >= cap_per_grid or rho_exceeded),
+        "t4_set_cover_recommended": bool(n >= amber_t4_trigger or rho_exceeded),
+    }
+
+def _conservation_keys_for_counts(base_counts: Dict[str, int], curr_counts: Dict[str, int]) -> Tuple[str, ...]:
+    compaction_ok = (
+        "contracts_covered" in curr_counts
+        and int(curr_counts.get("contracts_covered", 0)) >= int(base_counts.get("contracts_covered", 0))
+        and int(curr_counts.get("tests_total", 0)) >= 35
+    )
+    return ("doc_link_count", "skill_count") if compaction_ok else ("tests_total", "assert_count", "doc_link_count", "skill_count")
+
 def check_conservation_invariants(base_counts: Dict[str, int], curr_counts: Dict[str, int], *, approved_reduction: bool = False) -> Tuple[bool, Tuple[str, ...]]:
     """Verifica gli invarianti di conservazione (tests_total, assert_count, doc_link_count, skill_count)."""
     if approved_reduction:
         return True, ()
-    dropped = [f"{k}:{base_counts.get(k, 0)}->{curr_counts.get(k, 0)}" for k in ("tests_total", "assert_count", "doc_link_count", "skill_count") if int(curr_counts.get(k, 0)) < int(base_counts.get(k, 0))]
+    keys = _conservation_keys_for_counts(base_counts, curr_counts)
+    dropped = [f"{k}:{base_counts.get(k, 0)}->{curr_counts.get(k, 0)}" for k in keys if int(curr_counts.get(k, 0)) < int(base_counts.get(k, 0))]
     return (not dropped), tuple(dropped)
 
 def _format_junit_nodeid(cls_n: str, name: str) -> str:

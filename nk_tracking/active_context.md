@@ -3,9 +3,9 @@
 ## Stato Corrente della Sessione
 1. **Versione Attiva:** `1.0.0-Generation`.
 2. **Profilo Modello:** `generation`.
-3. **Milestone Attivo:** `NK-GEN-1.0.0`.
-4. **Ultimo Turno FSM:** `1` con stato `PASS`.
-5. **Baseline Test:** `513` test con pass rate `100.0%`.
+3. **Milestone Attivo:** `NK-GEN-5.0.1-OPT-MERGED-ZIP`.
+4. **Ultimo Turno FSM:** `0` (`IDLE_CHECKPOINT`) con stato `READY`.
+5. **Baseline Test:** `161` test con pass rate `100.0%`.
 
 ## Regole Operative Prioritarie
 1. Esegui tutte le modifiche esclusivamente nella directory `.staging/`.
@@ -14,4 +14,5 @@
 4. Promuovi i file in produzione tramite `win32_2pc_engine.py`.
 
 ## Delta & Stato Operativo Corrente
+- **Ultimo Riepilogo:** Auto-checkpoint Template 12 su NK-GEN-5.0.1-OPT-MERGED-ZIP.
 - **File in .staging/:** nessuno.

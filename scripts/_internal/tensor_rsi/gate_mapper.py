@@ -14,15 +14,14 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from _internal.nk_common.io import atomic_write_text, unlink_with_retry  # noqa: F401
 from _internal.nk_common.tas_ssot_io import read_last_jsonl_entry
 from _internal.tensor_rsi.active_slot_io import (
-    _read_slot_unlocked,
-    assert_slot_owner_or_idle,
+    assert_slot_owner_or_idle,  # noqa: F401
     claim_active_session_slot,
     close_active_slot,
     ensure_slot_available,
     read_active_slot,
-    resolve_active_slot_mutex_name,
-    resolve_active_slot_path,
-    verify_slot_payload_integrity,
+    resolve_active_slot_mutex_name,  # noqa: F401
+    resolve_active_slot_path,  # noqa: F401
+    verify_slot_payload_integrity,  # noqa: F401
 )
 from _internal.tensor_rsi.config_loader import load_tensor_v3_config
 from _internal.tensor_rsi.helper_ops import next_ledger_prev_hash, parse_verified_active_file  # noqa: F401
@@ -93,39 +92,6 @@ def map_gates(
         last_cold_review_gate=last_gate, passed_gates=tuple(passed_gates),
         failed_gates=tuple(failed_gates), gate_details=details,
     )
-
-
-def _active_session_path(root: Path, lane_id: Optional[str] = None) -> Path:
-    return resolve_active_slot_path(root, lane_id=lane_id)
-
-
-def _active_mutex_name(root: Path, lane_id: Optional[str] = None) -> str:
-    return resolve_active_slot_mutex_name(root, lane_id=lane_id)
-
-
-def _verify_active_hmac(
-    payload: Dict[str, Any],
-    key_path: Optional[Union[str, Path]],
-    *,
-    lane_id: Optional[str] = None,
-) -> None:
-    verify_slot_payload_integrity(payload, lane_id=lane_id, key_path=key_path)
-
-
-def _read_active_session_payload(
-    active_path: Path,
-    *,
-    key_path: Optional[Union[str, Path]] = None,
-    allow_expired: bool = False,
-    lane_id: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    return _read_slot_unlocked(active_path, lane_id=lane_id, key_path=key_path, allow_expired=allow_expired)
-
-
-def _assert_session_owner_or_idle(
-    payload: Optional[Dict[str, Any]], session_id: Optional[str], *, strict_owner: bool = False
-) -> None:
-    assert_slot_owner_or_idle(payload, session_id, strict_owner=strict_owner)
 
 
 def read_verified_active_session(

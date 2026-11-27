@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Costanti Schema v2, I/O atomico baseline e verifica SHA-256 oracle_lock.json."""
+"""Costanti Schema v2/v3, resolver Grid-7, I/O atomico baseline e verifica SHA-256 oracle_lock."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from _internal.nk_common.constants import NK_MANDATORY_HUB_LOCKS, VERSION
 from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.io import atomic_write_json
+from _internal.nk_common.lane_paths import strip_staging_rel_parts
 from _internal.nk_common.oracle_lock import verify_oracle_lock_manifest
 from _internal.nk_common.staging_manifest import is_valid_sha256_hex
 
@@ -28,6 +29,12 @@ MIN_GOLDEN_TESTS_FLOOR = 93
 CONSTITUTIONAL_GOLDEN_FLOOR = MIN_GOLDEN_TESTS_FLOOR
 MIN_COMBINED_COVERAGE_FLOOR = 85.0
 MIN_TRUE_BRANCH_COVERAGE_FLOOR = 75.0
+GRID_GOLDEN_FLOOR = 35
+GRID_COMBINED_COVERAGE_FLOOR = 55.0
+GRID_TRUE_BRANCH_COVERAGE_FLOOR = 45.0
+MAX_TESTS_PER_GRID = 150
+MAX_P0_TESTS = 30
+MAX_TOTAL_TESTS_CEIL = 1050
 MAX_PYTEST_DURATION_CEIL = 28.0
 MAX_PYTEST_FAST_DURATION_CEIL = 8.0
 
@@ -58,6 +65,7 @@ PHANTOM_V1_METRIC_KEYS: FrozenSet[str] = frozenset({
 })
 
 RECALIBRATED_COUNT_KEYS = {"total_golden_tests", "unit_tests_total", "unit_tests_passed"}
+BOUNDED_COUNT_KEYS = frozenset({"total_golden_tests", "unit_tests_total", "unit_tests_passed"})
 
 LOWER_IS_BETTER_KEYS = {
     "sast_critical", "sast_critical_violations", "rsi_residual_delta",
@@ -106,7 +114,7 @@ def _normalize_baseline_entry(k: str, v: Any) -> Any:
 def create_default_baseline(project_name: str, metrics: dict) -> dict:
     """Crea la struttura Schema v2 di quality_baseline.json al primo commit."""
     now_iso = datetime.now().isoformat()
-    filtered = {k: v for k, v in metrics.items() if k not in PHANTOM_V1_METRIC_KEYS}
+    filtered = {k: v for k, v in metrics.items() if k not in PHANTOM_V1_METRIC_KEYS and k not in ("grid_mode", "per_grid_counts")}
     normalized_metrics = {k: _normalize_baseline_entry(k, v) for k, v in filtered.items()}
     return {
         "_version": DEFAULT_BASELINE_VERSION,
@@ -146,19 +154,51 @@ def _is_valid_gt68_recalibration(current_metrics: dict) -> bool:
     return False
 
 
+def _strip_staging_base(path_obj: Path) -> Optional[Path]:
+    """Restituisce la root sopra .staging/[lanes/<id>/] se presente nel percorso."""
+    idx, _rel, _lane = strip_staging_rel_parts(path_obj.parts)
+    if idx >= 0:
+        return (Path(*path_obj.parts[:idx]) if idx > 0 else Path(".")).resolve()
+    return None
+
+
 def _resolve_workspace_root_from_baseline(baseline_path: str) -> Path:
     """Risolve la root del workspace partendo dal percorso di quality_baseline.json."""
     b_file = Path(baseline_path).resolve()
+    if (stripped := _strip_staging_base(b_file)) is not None:
+        return stripped
     if b_file.parent.name == "nk_tracking":
-        return b_file.parent.parent.parent if b_file.parent.parent.name == ".staging" else b_file.parent.parent
+        return b_file.parent.parent
     s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
-    return s_dir.parent.parent if s_dir.parent.name == ".staging" else s_dir.parent
+    return _strip_staging_base(s_dir) or s_dir.parent
+
+
+def _is_grid_workspace_active(ws_root: Path, current_metrics: Optional[Dict[str, Any]] = None) -> bool:
+    """Attiva i floor Grid-7 solo su workspace con test_g0_p0_fast.py + test_grid_manifest.json o flag esplicito."""
+    if isinstance(current_metrics, dict) and (current_metrics.get("grid_mode") is True or isinstance(current_metrics.get("per_grid_counts"), dict)):
+        return True
+    has_p0 = (ws_root / "tests" / "test_g0_p0_fast.py").is_file() or (ws_root / ".staging" / "tests" / "test_g0_p0_fast.py").is_file()
+    has_mf = (ws_root / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json").is_file() or (ws_root / ".staging" / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json").is_file()
+    return bool(has_p0 and has_mf)
+
+
+def resolve_effective_floors(baseline_path: Optional[str] = None, current_metrics: Optional[Dict[str, Any]] = None) -> Tuple[int, float, float, bool]:
+    """Restituisce (min_tests, min_combined_cov, min_branch_cov, is_grid_mode) preservando legacy."""
+    grid_on = False
+    if baseline_path:
+        ws_root = _resolve_workspace_root_from_baseline(baseline_path)
+        grid_on = _is_grid_workspace_active(ws_root, current_metrics)
+    elif isinstance(current_metrics, dict) and (current_metrics.get("grid_mode") is True or isinstance(current_metrics.get("per_grid_counts"), dict)):
+        grid_on = True
+    if grid_on:
+        return GRID_GOLDEN_FLOOR, GRID_COMBINED_COVERAGE_FLOOR, GRID_TRUE_BRANCH_COVERAGE_FLOOR, True
+    return MIN_GOLDEN_TESTS_FLOOR, MIN_COMBINED_COVERAGE_FLOOR, MIN_TRUE_BRANCH_COVERAGE_FLOOR, False
 
 
 def _resolve_default_baseline_path() -> str:
     """Risolve il percorso predefinito di quality_baseline.json nel workspace."""
     s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
-    root_dir = s_dir.parent.parent if s_dir.parent.name == ".staging" else s_dir.parent
+    root_dir = _strip_staging_base(s_dir) or s_dir.parent
     staging_cand = root_dir / ".staging" / "nk_tracking" / BASELINE_FILENAME
     prod_cand = root_dir / "nk_tracking" / BASELINE_FILENAME
     return str(staging_cand if staging_cand.exists() else prod_cand)
@@ -167,16 +207,8 @@ def _resolve_default_baseline_path() -> str:
 _is_hex_sha256 = is_valid_sha256_hex
 
 
-def _oracle_anom(
-    baseline_val: Any, current_val: Any, message: str, field: Optional[str] = None
-) -> Dict[str, Any]:
-    anom: Dict[str, Any] = {
-        "metric": "oracle_lock_integrity",
-        "baseline_value": baseline_val,
-        "current_value": current_val,
-        "direction": "higher_is_better",
-        "message": message,
-    }
+def _oracle_anom(baseline_val: Any, current_val: Any, message: str, field: Optional[str] = None) -> Dict[str, Any]:
+    anom: Dict[str, Any] = {"metric": "oracle_lock_integrity", "baseline_value": baseline_val, "current_value": current_val, "direction": "higher_is_better", "message": message}
     if field is not None:
         anom["field"] = field
     return anom
@@ -187,25 +219,14 @@ def _resolve_locked_target_file(ws_root: Path, lock_target: Optional[Path], rel_
     cands: List[Path] = []
     if lock_target is not None:
         cands.append((lock_target / rel_entry).resolve())
-    cands.extend([
-        (ws_root / "tests" / rel_entry).resolve(),
-        (ws_root / rel_entry).resolve(),
-    ])
+    cands.extend([(ws_root / "tests" / rel_entry).resolve(), (ws_root / rel_entry).resolve()])
     for cand in cands:
         if (cand == ws_root or ws_root in cand.parents) and cand.is_file():
             return cand
     return None
 
 
-def _check_single_oracle_entry(
-    ws_root: Path,
-    lock_target: Optional[Path],
-    rel_entry: str,
-    expected_sha: Any,
-    raw_files: Any,
-    raw_locked: Any,
-    cur_effective_map: Dict[str, str],
-) -> Optional[Dict[str, Any]]:
+def _check_single_oracle_entry(ws_root: Path, lock_target: Optional[Path], rel_entry: str, expected_sha: Any, raw_files: Any, raw_locked: Any, cur_effective_map: Dict[str, str]) -> Optional[Dict[str, Any]]:
     target_file = _resolve_locked_target_file(ws_root, lock_target, rel_entry)
     if target_file is None:
         return _oracle_anom("PRESENT", "MISSING", f"File registrato in oracle_lock.json mancante su disco: {rel_entry}")
@@ -237,9 +258,7 @@ def _collect_lock_items(lock_data: Dict[str, Any]) -> List[Tuple[str, Any]]:
     return items
 
 
-def _check_combined_lock_sha(
-    lock_data: Dict[str, Any], raw_files: Any, cur_effective_map: Dict[str, str], had_file_issue: bool
-) -> Optional[Dict[str, Any]]:
+def _check_combined_lock_sha(lock_data: Dict[str, Any], raw_files: Any, cur_effective_map: Dict[str, str], had_file_issue: bool) -> Optional[Dict[str, Any]]:
     if not (isinstance(raw_files, dict) and len(raw_files) > 0 and not had_file_issue):
         return None
     saved = lock_data.get("combined_sha256")
@@ -260,39 +279,25 @@ _MANDATORY_SUB_LOCK_TARGETS: Dict[str, Tuple[str, ...]] = {
 }
 
 
-def _resolve_lock_target_for_ws(
-    lock_name: str, ws_root: Path, raw_target: Any, default_sub: Optional[Path] = None
-) -> Optional[Path]:
+def _resolve_lock_target_for_ws(lock_name: str, ws_root: Path, raw_target: Any, default_sub: Optional[Path] = None) -> Optional[Path]:
     """Risolve la directory target del lock entro ws_root tollerando mirror cross-path."""
     if isinstance(raw_target, str) and raw_target.strip():
         cand_lt = Path(raw_target.strip()).resolve()
         if cand_lt == ws_root or ws_root in cand_lt.parents:
             return cand_lt
         raw_low = raw_target.replace("\\", "/").rstrip("/").lower()
-        for suf in (
-            "nk_tracking/oracle_holdout",
-            "nk_genome/configs/tensor_rsi",
-            "scripts/_internal/tensor_rsi",
-            "tests",
-            "scripts",
-        ):
+        for suf in ("nk_tracking/oracle_holdout", "nk_genome/configs/tensor_rsi", "scripts/_internal/tensor_rsi", "tests", "scripts"):
             if raw_low.endswith(f"/{suf}") or raw_low == suf:
                 cand_mirror = (ws_root / suf).resolve()
                 if cand_mirror.exists():
                     return cand_mirror
     sub_parts = _MANDATORY_SUB_LOCK_TARGETS.get(lock_name)
-    if sub_parts is not None:
-        return ws_root.joinpath(*sub_parts).resolve()
-    return default_sub
+    return ws_root.joinpath(*sub_parts).resolve() if sub_parts is not None else default_sub
 
 
 def _is_full_hub_for_locks(ws_root: Path) -> bool:
     """Riconosce il repo Hub completo per verificare tutti gli NK_MANDATORY_HUB_LOCKS."""
-    return (
-        (ws_root / ".agents" / "skills").is_dir()
-        and (ws_root / "nk_genome").is_dir()
-        and (ws_root / "scripts" / "tensor_rsi.py").is_file()
-    )
+    return (ws_root / ".agents" / "skills").is_dir() and (ws_root / "nk_genome").is_dir() and (ws_root / "scripts" / "tensor_rsi.py").is_file()
 
 
 def _read_lock_target_field(lk_path: Path) -> Any:
@@ -314,8 +319,7 @@ def _check_mandatory_extra_hub_locks(ws_root: Path) -> List[Dict[str, Any]]:
         if not lk_path.is_file():
             anoms.append(_oracle_anom("PRESENT", "MISSING", f"File {lock_name} obbligatorio mancante.", field=lock_name))
             continue
-        raw_target = _read_lock_target_field(lk_path)
-        eff_target = _resolve_lock_target_for_ws(lock_name, ws_root, raw_target, default_sub=ws_root) or ws_root
+        eff_target = _resolve_lock_target_for_ws(lock_name, ws_root, _read_lock_target_field(lk_path), default_sub=ws_root) or ws_root
         res = verify_oracle_lock_manifest(lk_path, eff_target)
         if not res.get("passed"):
             mism = "; ".join(str(x) for x in (res.get("mismatches") or [])[:5])
@@ -323,9 +327,7 @@ def _check_mandatory_extra_hub_locks(ws_root: Path) -> List[Dict[str, Any]]:
     return anoms
 
 
-def _check_untracked_oracle_files(
-    lock_file: Path, lock_data: Dict[str, Any], ws_root: Path, lock_target: Optional[Path]
-) -> List[Dict[str, Any]]:
+def _check_untracked_oracle_files(lock_file: Path, lock_data: Dict[str, Any], ws_root: Path, lock_target: Optional[Path]) -> List[Dict[str, Any]]:
     """Rileva file non tracciati (added:) o escape nel target di oracle_lock.json."""
     raw_files = lock_data.get("files")
     if not isinstance(raw_files, dict) or not raw_files:
@@ -342,9 +344,7 @@ def _check_untracked_oracle_files(
 
 def _collect_missing_lock_anomalies(ws_root: Path, b_file: Path, require_lock: Optional[bool], is_full_hub: bool) -> List[Dict[str, Any]]:
     """Segnala l'assenza di oracle_lock.json e dei lock Hub obbligatori se applicabile."""
-    must_exist = require_lock if require_lock is not None else (
-        ((ws_root / ".agents" / "AGENTS.md").is_file() or (ws_root / ".agents" / "skills").is_dir()) and (ws_root / "tests").is_dir()
-    )
+    must_exist = require_lock if require_lock is not None else (((ws_root / ".agents" / "AGENTS.md").is_file() or (ws_root / ".agents" / "skills").is_dir()) and (ws_root / "tests").is_dir())
     anoms = [_oracle_anom("PRESENT", "MISSING", "File oracle_lock.json mancante nel workspace sovrano.")] if must_exist else []
     return anoms + (_check_mandatory_extra_hub_locks(ws_root) if is_full_hub else [])
 
@@ -368,8 +368,7 @@ def _verify_oracle_lock_coherence(baseline_path: str, require_lock: Optional[boo
         cur_effective_map: Dict[str, str] = {}
         anomalies: List[Dict[str, Any]] = []
         for rel_entry, expected_sha in locked_items:
-            anom = _check_single_oracle_entry(ws_root, lock_target, rel_entry, expected_sha, lock_data.get("files"), lock_data.get("locked_files"), cur_effective_map)
-            if anom is not None:
+            if (anom := _check_single_oracle_entry(ws_root, lock_target, rel_entry, expected_sha, lock_data.get("files"), lock_data.get("locked_files"), cur_effective_map)) is not None:
                 anomalies.append(anom)
         if (comb_anom := _check_combined_lock_sha(lock_data, lock_data.get("files"), cur_effective_map, bool(anomalies))) is not None:
             anomalies.append(comb_anom)

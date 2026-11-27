@@ -206,9 +206,15 @@ def build_policy_cell(
     return PolicyCell(**raw_fields, policy_cell_hash=cell_hash)
 
 
+def _is_bandit_eligible_track_op(entry: Any, intent_track: IntentTrackLiteral) -> bool:
+    if not isinstance(entry, dict) or intent_track not in (entry.get("tracks") or ()):
+        return False
+    return entry.get("bandit_eligible") is not False
+
+
 def _track_ops_from_cfg(intent_track: IntentTrackLiteral, workspace_root: Optional[Union[str, Path]]) -> Tuple[str, ...]:
     ops_cfg = load_tensor_v3_config(workspace_root).get("macro_operators", ())
-    return tuple(str(o["name"]) for o in ops_cfg if isinstance(o, dict) and intent_track in (o.get("tracks") or ()))
+    return tuple(str(o["name"]) for o in ops_cfg if _is_bandit_eligible_track_op(o, intent_track))
 
 
 def allowed_operators_for_cell(

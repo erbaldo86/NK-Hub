@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Esecutore sicuro di sottoprocessi e gestore stream UTF-8 per NK Hub Generation 1.0.0-Generation.
-Inietta -u nei comandi Python, supporta pytest NVMe detached e tree-kill su timeout.
+Inietta -u nei comandi Python, supporta pytest NVMe detached, Grid TIA e tree-kill su timeout.
 """
 
 from __future__ import annotations
@@ -87,12 +87,10 @@ def _kill_process_tree_sync(pid: int) -> None:
             )
         except Exception:
             pass
-
     try:
         import psutil
     except ImportError:
         psutil = None
-
     if psutil is not None:
         try:
             parent = psutil.Process(pid)
@@ -114,49 +112,28 @@ def _tokenize_command_no_shell(cmd_str: str) -> List[str]:
     """Suddivide una stringa comando senza shell preservando percorsi Windows, parentesi e .exe."""
     if "\x00" in cmd_str:
         raise ValueError("Null byte rilevato nel comando.")
-    tokens: List[str] = []
-    buf: List[str] = []
+    tokens, buf = [], []
     quote_char: Optional[str] = None
-    in_token = False
-    i = 0
-    n = len(cmd_str)
-
+    in_token, i, n = False, 0, len(cmd_str)
     while i < n:
         ch = cmd_str[i]
         if quote_char is not None:
             if ch == "\\" and quote_char == '"' and (i + 1) < n and cmd_str[i + 1] == '"':
-                buf.append('"')
-                i += 2
-                continue
+                buf.append('"'); i += 2; continue
             if ch == quote_char:
-                quote_char = None
-                i += 1
-                continue
-            buf.append(ch)
-            i += 1
-            continue
-
+                quote_char = None; i += 1; continue
+            buf.append(ch); i += 1; continue
         if ch in ('"', "'"):
-            quote_char = ch
-            in_token = True
-            i += 1
-            continue
+            quote_char = ch; in_token = True; i += 1; continue
         if ch in _UNQUOTED_SHELL_METACHARS:
             raise ValueError(f"Metacarattere shell non quotato vietato ({ch!r}) con use_shell=False.")
         if ch == "$" and (i + 1) < n and cmd_str[i + 1] == "(":
             raise ValueError("Sostituzione comando '$()' vietata con use_shell=False.")
         if ch.isspace():
             if in_token:
-                tokens.append("".join(buf))
-                buf.clear()
-                in_token = False
-            i += 1
-            continue
-
-        in_token = True
-        buf.append(ch)
-        i += 1
-
+                tokens.append("".join(buf)); buf.clear(); in_token = False
+            i += 1; continue
+        in_token = True; buf.append(ch); i += 1
     if quote_char is not None:
         raise ValueError("Virgolette non bilanciate nella stringa comando.")
     if in_token:
@@ -169,26 +146,20 @@ def _prepare_argv_no_shell(normalized_cmd: Union[str, Sequence[str]], run_env: D
     argv = _tokenize_command_no_shell(normalized_cmd) if isinstance(normalized_cmd, str) else [str(part) for part in normalized_cmd]
     if not argv or not argv[0].strip():
         raise ValueError("Comando vuoto non valido.")
-
     exe = argv[0]
     if any(c in exe for c in ("\x00", "\n", "\r")):
         raise ValueError("Caratteri di controllo vietati in cmd[0].")
-
     if not Path(exe).is_file():
         import shutil
-        resolved_exe = shutil.which(exe, path=run_env.get("PATH"))
-        if resolved_exe:
+        if resolved_exe := shutil.which(exe, path=run_env.get("PATH")):
             argv[0] = resolved_exe
-
     for arg in argv[1:]:
         if "\x00" in arg:
             raise ValueError("Null byte vietato negli argomenti del comando.")
-
     if argv[0].lower().endswith((".bat", ".cmd")):
         for arg in argv[1:]:
             if any(mc in arg for mc in _BATCH_ARG_METACHARS):
                 raise ValueError("Metacaratteri potenzialmente pericolosi rilevati negli argomenti per script .bat/.cmd.")
-
     return argv
 
 
@@ -221,13 +192,11 @@ def safe_subprocess_run(
     import subprocess
     reconfigure_streams()
     run_env = _build_subprocess_env(env, replace_env)
-
     normalized_cmd = _normalize_python_command(cmd)
     cwd_str = str(cwd) if cwd is not None else None
     effective_shell = bool(use_shell)
     stdout_pipe = subprocess.PIPE if capture else None
     stderr_pipe = subprocess.PIPE if capture else None
-
     proc: Optional[subprocess.Popen[str]] = None
     try:
         if effective_shell:
@@ -242,7 +211,6 @@ def safe_subprocess_run(
             popen_target: Union[str, List[str]] = raw_shell_str
         else:
             popen_target = _prepare_argv_no_shell(normalized_cmd, run_env)
-
         proc = subprocess.Popen(
             popen_target, cwd=cwd_str, stdin=subprocess.DEVNULL, stdout=stdout_pipe, stderr=stderr_pipe,
             text=True, encoding="utf-8", errors="replace", env=run_env, shell=effective_shell, creationflags=_win32_detached_flags(),
@@ -262,20 +230,35 @@ def safe_subprocess_run(
                 rem_out, rem_err = "", ""
         else:
             rem_out, rem_err = "", ""
-
-        out_str = _decode_stream_output(exc.stdout or rem_out)
-        err_str = _decode_stream_output(exc.stderr or rem_err)
+        out_str, err_str = _decode_stream_output(exc.stdout or rem_out), _decode_stream_output(exc.stderr or rem_err)
         timeout_msg = f"[TIMEOUT] Command timed out after {timeout} seconds: {exc}"
-        combined_err = f"{err_str}\n{timeout_msg}".strip() if err_str else timeout_msg
-        return (-1, out_str, combined_err)
+        return (-1, out_str, f"{err_str}\n{timeout_msg}".strip() if err_str else timeout_msg)
     except FileNotFoundError as exc:
         return (127, "", f"[FILE_NOT_FOUND] {exc}")
     except Exception as exc:
         return (1, "", f"[EXECUTION_ERROR] {type(exc).__name__}: {exc}")
 
 
+def _resolve_grid_isolated_targets(
+    args: object, ws_root: Path, extra_args: Tuple[str, ...]
+) -> Tuple[Tuple[str, ...], Optional[dict]]:
+    """Risolve i target tramite Grid TIA se --grid-tier o --full-grid sono attivi."""
+    full_grid = bool(getattr(args, "full_grid", False))
+    grid_tier = getattr(args, "grid_tier", None) or ("T3" if full_grid else None)
+    if not grid_tier:
+        return tuple(getattr(args, "targets", None) or ("tests",)), None
+    if any(a == "-k" or a.startswith("-k") or a == "--deselect" or a.startswith("--deselect=") for a in extra_args):
+        raise ValueError("Parametri -k/--deselect vietati con --grid-tier / --full-grid (deselection=0 obbligatorio).")
+    from _internal.nk_common.grid_tia import select_grid_targets
+    plan = select_grid_targets(
+        ws_root, list(getattr(args, "changed", None) or ()),
+        tier=grid_tier, lane_id=getattr(args, "lane_id", None), include_stress=(grid_tier == "T3" and full_grid),
+    )
+    return plan.target_test_files, plan.model_dump()
+
+
 def _run_pytest_isolated_cli(args: object) -> int:
-    """Delega l'esecuzione pytest isolata su NVMe al runner detached."""
+    """Delega l'esecuzione pytest isolata su NVMe al runner detached con supporto Grid TIA."""
     _ensure_nk_common_paths()
     from _internal.nk_common.isolated_test_runner import run_detached_pytest
     script_dir = Path(__file__).resolve().parent
@@ -284,19 +267,23 @@ def _run_pytest_isolated_cli(args: object) -> int:
     ws_root = Path(ws_arg).resolve() if ws_arg else default_ws
     raw_extra = getattr(args, "pytest_args", None)
     extra_args = tuple(shlex.split(raw_extra)) if raw_extra else ("-q", "--tb=short")
+    targets_tup, grid_plan = _resolve_grid_isolated_targets(args, ws_root, extra_args)
     timeout_val = getattr(args, "timeout", None)
     res = run_detached_pytest(
-        workspace_root=ws_root, targets=tuple(getattr(args, "targets", None) or ("tests",)),
-        extra_args=extra_args, timeout_sec=float(timeout_val) if timeout_val is not None else 180.0,
+        workspace_root=ws_root, targets=targets_tup, extra_args=extra_args,
+        timeout_sec=float(timeout_val) if timeout_val is not None else 180.0,
         coverage=bool(getattr(args, "coverage", False)), apply_overlay=bool(getattr(args, "overlay_staging", False)),
         lane_id=getattr(args, "lane_id", None),
     )
+    if grid_plan is not None:
+        res["grid_plan"] = grid_plan
     if getattr(args, "json", False):
         sys.stdout.write(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
     else:
         sys.stdout.write(
             f"[NK-PYTEST-ISO] status={res['status']} passed={res['passed']} failed={res['failed']} "
-            f"errors={res['errors']} skipped={res['skipped']} duration_s={res['duration_s']} log={res['log_file']}\n"
+            f"errors={res['errors']} skipped={res['skipped']} deselected={res.get('deselected', 0)} "
+            f"duration_s={res['duration_s']} log={res['log_file']}\n"
         )
         if not res["success"] and res.get("tail"):
             sys.stdout.write(str(res["tail"]) + "\n")
@@ -315,6 +302,9 @@ def main() -> int:
     parser.add_argument("--no-capture", action="store_true", help="Disabilita la cattura di stdout e stderr")
     parser.add_argument("--pytest-isolated", action="store_true", help="Esegue pytest in mirror NVMe detached su TEMP")
     parser.add_argument("--targets", nargs="+", default=["tests"], help="Percorsi target pytest da eseguire in isolamento")
+    parser.add_argument("--grid-tier", choices=("T1", "T2", "T3"), default=None, help="Selezione selettiva Grid TIA T1/T2/T3")
+    parser.add_argument("--changed", nargs="*", default=None, help="Percorsi modificati per calcolo Grid TIA")
+    parser.add_argument("--full-grid", action="store_true", help="Forza esecuzione di tutte le 7 griglie + stress T3")
     parser.add_argument("--workspace-root", type=str, default=None, help="Radice del workspace da replicare su NVMe")
     parser.add_argument("--coverage", action="store_true", help="Abilita la raccolta coverage con pytest-cov")
     parser.add_argument("--overlay-staging", action="store_true", help="Sovrappone .staging/ su produzione nel mirror")

@@ -102,6 +102,25 @@ def _collect_descendant_pids(k32: Any, root_pid: int) -> Set[int]:
     return pids
 
 
+def _configure_kill_on_close_job(k32: Any, h_job: int) -> bool:
+    """Configura KILL_ON_JOB_CLOSE sul Job Object chiudendo l'handle su errore."""
+    try:
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok_info = k32.SetInformationJobObject(
+            ctypes.c_void_p(h_job),
+            JobObjectExtendedLimitInformation,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if ok_info:
+            return True
+    except Exception as exc:
+        sys.stderr.write(f"[DAST_WIN32_WARN] SetInformationJobObject failed: {exc}\n")
+    k32.CloseHandle(ctypes.c_void_p(h_job))
+    return False
+
+
 def _create_kill_on_close_job() -> Optional[int]:
     """Crea e configura un Job Object Win32 con flag KILL_ON_JOB_CLOSE."""
     sys_mod = _facade_attr("sys", sys)
@@ -112,16 +131,7 @@ def _create_kill_on_close_job() -> Optional[int]:
         h_job = k32.CreateJobObjectW(None, None)
         if not h_job or h_job == INVALID_HANDLE_VALUE:
             return None
-        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        ok_info = k32.SetInformationJobObject(
-            ctypes.c_void_p(h_job),
-            JobObjectExtendedLimitInformation,
-            ctypes.byref(info),
-            ctypes.sizeof(info),
-        )
-        if not ok_info:
-            k32.CloseHandle(ctypes.c_void_p(h_job))
+        if not _configure_kill_on_close_job(k32, int(h_job)):
             return None
         return int(h_job)
     except Exception:

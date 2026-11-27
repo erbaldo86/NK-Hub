@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any, Optional, Union
+
+from .wal_scope import repo_wal_bucket_hash
 
 _USER_REQUEST_RE = re.compile(
     r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>",
@@ -129,6 +130,5 @@ def extract_last_user_input(
 
 
 def wal_bucket_hash(workspace_root: Union[str, Path]) -> str:
-    """Calcola l'hash univoco a 12 caratteri del bucket WAL dalla root risolta."""
-    resolved = str(Path(workspace_root).resolve())
-    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    """Calcola l'hash univoco a 12 caratteri del bucket WAL tramite repo_wal_bucket_hash."""
+    return repo_wal_bucket_hash(workspace_root)

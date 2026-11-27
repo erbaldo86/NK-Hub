@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
+import tempfile  # noqa: F401
 import time
 import uuid
 from pathlib import Path
@@ -14,7 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.lane_leases import get_process_create_time_epoch, is_pid_lease_alive
 from _internal.nk_common.lane_paths import validate_lane_id
-from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, ensure_nvme_local_dir
+from _internal.nk_common.lane_registry import _parallel_root
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, ensure_nvme_local_dir  # noqa: F401
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
@@ -23,13 +24,17 @@ def resolve_commit_train_queue_path(
     root: Union[str, Path],
     queue_path: Optional[Union[str, Path]] = None,
 ) -> Path:
-    """Restituisce %TEMP%/nk_parallel/<repo12>/commit_train_queue.json o path esplicito."""
+    """Restituisce NK_PARALLEL_DIR/<repo12>/commit_train_queue.json o path esplicito."""
     if queue_path is not None:
         cand = Path(queue_path)
         if is_reparse_entry(cand) or is_reparse_entry(cand.parent):
             raise OSError(f"Reparse point vietato su queue_path: {cand}")
         return cand.resolve()
-    base_dir = ensure_nvme_local_dir(Path(tempfile.gettempdir()) / "nk_parallel", "nk_parallel")
+    base_dir = (
+        _parallel_root()
+        if "NK_PARALLEL_DIR" in os.environ
+        else ensure_nvme_local_dir(Path(tempfile.gettempdir()) / "nk_parallel", "nk_parallel")
+    )
     repo_dir = base_dir / repo_path_hash12(Path(root).resolve())
     if is_reparse_entry(repo_dir):
         raise OSError(f"Reparse point vietato su {repo_dir}")

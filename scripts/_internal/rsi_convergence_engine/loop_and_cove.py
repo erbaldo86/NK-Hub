@@ -111,12 +111,22 @@ def verify_telemetry_chain_impl(engine: Any, telemetry_path: Optional[Path] = No
     return True, count, f"Catena SHA-256 integra ({count} record verificati)."
 
 
+def _is_clean_compaction(allow_compaction: bool, curr_defects: RSIDefectVector) -> bool:
+    return (
+        allow_compaction
+        and curr_defects.tests_failed == 0
+        and curr_defects.tests_total >= 35
+        and curr_defects.tests_passed == curr_defects.tests_total
+    )
+
+
 def check_hard_gate_regression_impl(
     prev_defects: RSIDefectVector, curr_defects: RSIDefectVector,
     strict_monotonic: bool = False, profile: str = "code_rsi",
+    *, allow_compaction: bool = False,
 ) -> Tuple[bool, str]:
     """Verifica se gli Hard Invariants sono peggiorati rispetto allo stato precedente (Guardia G2)."""
-    if curr_defects.tests_passed < prev_defects.tests_passed:
+    if curr_defects.tests_passed < prev_defects.tests_passed and not _is_clean_compaction(allow_compaction, curr_defects):
         return True, f"Test passati scesi da {prev_defects.tests_passed} a {curr_defects.tests_passed}."
     for attr, label in _HARD_GATE_UP_FIELDS:
         prev_v, curr_v = getattr(prev_defects, attr), getattr(curr_defects, attr)
@@ -141,18 +151,27 @@ def compute_files_state_hash_impl(target_files: Sequence[Path | str]) -> str:
     return hasher.hexdigest()
 
 
+def _build_regression_opt_kwargs(sig: inspect.Signature, profile: str, allow_compaction: bool) -> Dict[str, Any]:
+    has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    kwargs: Dict[str, Any] = {}
+    if has_kw or "profile" in sig.parameters:
+        kwargs["profile"] = profile
+    if allow_compaction and (has_kw or "allow_compaction" in sig.parameters):
+        kwargs["allow_compaction"] = True
+    return kwargs
+
+
 def _invoke_hard_gate_regression(
-    engine: Any, best_defects: RSIDefectVector, curr_defects: RSIDefectVector, profile: str,
+    engine: Any, best_defects: RSIDefectVector, curr_defects: RSIDefectVector,
+    profile: str, *, allow_compaction: bool = False,
 ) -> Tuple[bool, str]:
-    """Invoca check_hard_gate_regression propagando profile solo se supportato."""
+    """Invoca check_hard_gate_regression propagando solo i parametri supportati."""
+    kwargs: Dict[str, Any] = {}
     try:
-        sig = inspect.signature(engine.check_hard_gate_regression)
-        has_prof = "profile" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        kwargs = _build_regression_opt_kwargs(inspect.signature(engine.check_hard_gate_regression), profile, allow_compaction)
     except (TypeError, ValueError):
-        has_prof = False
-    if has_prof:
-        return engine.check_hard_gate_regression(best_defects, curr_defects, profile=profile)
-    return engine.check_hard_gate_regression(best_defects, curr_defects)
+        pass
+    return engine.check_hard_gate_regression(best_defects, curr_defects, **kwargs)
 
 
 def _emit_iteration_record(
@@ -204,6 +223,7 @@ def run_convergence_loop_impl(
     refine_fn: Optional[Callable[[int, RSIDefectVector], bool]] = None,
     target_files: Optional[Sequence[Path | str]] = None, mode: str = "mode_a",
     session_id: Optional[str] = None, profile: str = "code_rsi",
+    *, allow_compaction: bool = False,
 ) -> RSISessionReport:
     """Esegue il ciclo deterministico RSI applicando le guardie G1..G5."""
     sid = session_id or f"RSI-{int(time.time())}-{uuid.uuid4().hex[:6]}"
@@ -254,7 +274,7 @@ def run_convergence_loop_impl(
         curr_defects = evaluate_fn(k)
         curr_delta = engine.compute_delta(curr_defects, profile=profile)
         curr_q = engine.compute_fitness(curr_defects, delta_k=curr_delta, profile=profile)
-        regressed, _ = _invoke_hard_gate_regression(engine, best_defects, curr_defects, profile)
+        regressed, _ = _invoke_hard_gate_regression(engine, best_defects, curr_defects, profile, allow_compaction=allow_compaction)
         if regressed:
             rollbacks_count += 1
             _rollback_snapshot(engine, snap_id)

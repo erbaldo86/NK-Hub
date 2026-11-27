@@ -3,20 +3,22 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 import stat
-import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_common.constants import VERSION as _COMMON_VERSION
 from _internal.nk_common.io import atomic_write_text
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
+from _internal.nk_common.parallel_cli_ops import gc_stale_nk_parallel_dirs
 from _internal.nk_common.win32_mutex import (
     create_or_open_named_mutex,
+    get_named_mutex_name,
+    get_repo_batch_mutex_name,
     release_win32_mutex,
 )
 
@@ -24,23 +26,24 @@ VERSION: str = _COMMON_VERSION
 DEFAULT_VERSION: str = VERSION
 
 
-def _write_anchor_atomic(anchor_path: Path, text: str) -> None:
-    """Scrive session_anchor.jsonl in modo atomico protetto da Named Mutex Win32."""
-    norm = os.path.abspath(str(anchor_path)).lower()
-    m_hash = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
-    m_name = f"Global\\NK_Anchor_{m_hash}"
-    handle, acquired, _err = (
-        create_or_open_named_mutex(m_name, wait_ms=2000)
-        if sys.platform == "win32"
-        else (None, False, "non_win32")
-    )
-    try:
+def _resolve_anchor_root(anchor_path: Path, workspace_root: Optional[Path] = None) -> Path:
+    if workspace_root is not None:
+        return Path(workspace_root).resolve()
+    resolved = Path(anchor_path).resolve()
+    if resolved.parent.name == "anchor" and resolved.parent.parent.name == "nk_tracking":
+        return resolved.parent.parent.parent
+    return resolved.parent
+
+
+def _write_anchor_atomic(anchor_path: Path, text: str, workspace_root: Optional[Path] = None) -> None:
+    """Scrive session_anchor.jsonl in modo atomico sotto gerarchia NK_HandoffState -> NK_FileLock."""
+    eff_root = _resolve_anchor_root(anchor_path, workspace_root)
+    handoff_mtx = get_named_mutex_name(eff_root, "Global\\NK_HandoffState", chars=16)
+    file_mtx = get_named_mutex_name(Path(anchor_path).resolve(), "Global\\NK_FileLock", chars=64)
+    with FailClosedNamedMutex(handoff_mtx, wait_ms=2000), FailClosedNamedMutex(file_mtx, wait_ms=2000):
         ok, err = atomic_write_text(anchor_path, text)
         if not ok:
             raise OSError(err or f"Atomic write failed for {anchor_path}")
-    finally:
-        if acquired and handle is not None:
-            release_win32_mutex(handle)
 
 
 def safe_remove_dir(dir_path: Path) -> bool:
@@ -215,6 +218,10 @@ def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     }
 
 
+def _maybe_gc_parallel(auto_fix: bool) -> Optional[Dict[str, Any]]:
+    return gc_stale_nk_parallel_dirs(max_age_hours=24.0) if auto_fix else None
+
+
 def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     """Pulisce cartelle temporanee orfane, .patch in stashes e garantisce manifests/."""
     orphan_dirs = [
@@ -257,6 +264,7 @@ def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     return {
         "passed": passed,
         "cleaned_directories": cleaned,
+        "parallel_gc": _maybe_gc_parallel(auto_fix),
         "manifests_exists": checker.manifests_dir.exists(),
         "details": "Staging and stashes hygiene verified." if passed else f"Orphan items: {cleaned}",
     }
@@ -291,10 +299,26 @@ def is_committed_wal(wal_file: Path) -> bool:
     return False
 
 
+def _purge_stale_wal_entries_locked(
+    stale_wal_files: List[Path], stale_wal_dirs: List[Path], root_wal_dir: Path
+) -> int:
+    purged_count = 0
+    for wf in stale_wal_files:
+        if safe_remove_file(wf):
+            purged_count += 1
+    for wd in stale_wal_dirs:
+        try:
+            if wd.resolve() != root_wal_dir and wd.exists() and not any(wd.iterdir()):
+                safe_remove_dir(wd)
+        except OSError:
+            continue
+    return purged_count
+
+
 def check_and_purge_stale_wals(
     checker: Any, auto_fix: bool, ttl_seconds: float = 60.0
 ) -> Dict[str, Any]:
-    """Scansiona le directory .wal canoniche ed elimina i WAL scaduti oltre il TTL."""
+    """Scansiona le directory .wal canoniche ed elimina i WAL scaduti sotto mutex L1."""
     now = time.time()
     _, wal_candidates, stale_wal_dirs = checker._scan_workspace_once()
     stale_wal_files: List[Path] = []
@@ -307,16 +331,9 @@ def check_and_purge_stale_wals(
 
     purged_count = 0
     root_wal_dir = (checker.workspace_root / ".wal").resolve()
-    if auto_fix:
-        for wf in stale_wal_files:
-            if safe_remove_file(wf):
-                purged_count += 1
-        for wd in stale_wal_dirs:
-            try:
-                if wd.resolve() != root_wal_dir and wd.exists() and not any(wd.iterdir()):
-                    safe_remove_dir(wd)
-            except Exception:
-                pass
+    if auto_fix and (stale_wal_files or stale_wal_dirs):
+        with FailClosedNamedMutex(get_repo_batch_mutex_name(checker.workspace_root), wait_ms=3000):
+            purged_count = _purge_stale_wal_entries_locked(stale_wal_files, stale_wal_dirs, root_wal_dir)
 
     return {
         "passed": True if auto_fix else (len(stale_wal_files) == 0),

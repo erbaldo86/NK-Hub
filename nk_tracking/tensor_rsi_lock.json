@@ -1,7 +1,8 @@
 {
   "target": "G:/Il mio Drive/Antigravity/NK_Hub/nk_genome/configs/tensor_rsi",
   "files": {
-    "tensor_rsi_v3.json": "36be253cef8287b254a829177ae74758f52b72b915924cd05035980dedd8dcef"
+    "tensor_rsi_v3.json": "22442effda30300c2c68dd7e71dbd7855c0f9d02e4dab1b051b08ffb5308d00b",
+    "test_grid_manifest.json": "017445b135bdee258318e44f287b6feec874b245b97bc235d0b688df18ac5456"
   },
-  "combined_sha256": "e99e6bdd25d21bfa7e6a5858de0989382e74f5cc18b720e54c1e3c05fd7a0916"
+  "combined_sha256": "a3d5e1060a953ea5fded4fcd40b10414bbf0b8f7ab98e9c82f6091b4da598c9c"
 }

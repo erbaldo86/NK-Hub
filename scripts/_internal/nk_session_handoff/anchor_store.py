@@ -12,6 +12,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_session_handoff.constants import DEFAULT_MILESTONE_ID, _drift_response, _idle_anchor_state_key, _is_fsm_checkpoint_rec, _is_meaningful_milestone, _iter_anchor_lines_reversed, _workspace_root, resolve_session_tracking_dir
 from _internal.nk_session_handoff.ecosystem_helpers import _clean_str, _load_json_dict, _read_tail_lines
+from _internal.nk_session_handoff.lane_isolation import verify_anchor_commit_train_coherence
 from _internal.nk_session_handoff.session_state import (  # noqa: F401
     SESSION_RETENTION_LIMIT, Win32NamedMutex, _compute_staging_state_sha256,
     _compute_workspace_state_sha256, _parse_ts_ns_value, get_handoff_state_mutex_name,
@@ -127,8 +128,10 @@ def record_fsm_checkpoint(turn: int, gate_status: str, milestone_id: str = "", r
 
 
 def record_idle_checkpoint_anchor(gate_status: str = "PASS", milestone_id: str = "", root: Optional[Path] = None, state_sha256_override: Optional[str] = None, staging_state_sha256: Optional[str] = None, conversation_id: Optional[str] = None, handoff_template: str = "Template 12") -> Dict[str, Any]:
-    """Registra una traccia passiva di auto-checkpoint senza promuovere turni FSM attivi."""
-    return _build_and_append_anchor("auto_checkpoint_idle", {"turn_phase": "IDLE_CHECKPOINT", "template": str(handoff_template or "Template 12").strip()}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id)
+    """Registra una traccia passiva di auto-checkpoint garantendo template passivo conforme."""
+    raw_tpl = str(handoff_template or "").strip()
+    eff_tpl = "Template 12" if raw_tpl in ("", "Template 11") else raw_tpl
+    return _build_and_append_anchor("auto_checkpoint_idle", {"turn_phase": "IDLE_CHECKPOINT", "template": eff_tpl}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id)
 
 
 def record_wave_dispatch_anchor(
@@ -161,6 +164,43 @@ def record_wave_dispatch_anchor(
         state_sha256_override,
         staging_state_sha256,
         conversation_id,
+    )
+
+
+def record_wave_dispatch_from_raw(
+    raw_spec: str,
+    *,
+    milestone_id: str = "",
+    gate_status: str = "DISPATCHED",
+    root: Optional[Path] = None,
+    state_sha256_override: Optional[str] = None,
+    staging_state_sha256: Optional[str] = None,
+    conversation_id: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Parsa un payload CLI --record-wave (JSON, path o indice) e registra l'anchor."""
+    raw_s = str(raw_spec or "").strip()
+    if raw_s.endswith(".json") and Path(raw_s).is_file():
+        raw_s = Path(raw_s).read_text(encoding="utf-8")
+    if raw_s.lstrip("+-").isdigit():
+        wave_val, tasks, eff_gate = int(raw_s), [], gate_status
+    else:
+        parsed = json.loads(raw_s)
+        if isinstance(parsed, dict):
+            wave_val = parsed.get("wave_index", 0)
+            tasks = list(parsed.get("tasks") or [])
+            eff_gate = str(parsed.get("gate_status") or gate_status)
+        elif isinstance(parsed, list):
+            wave_val, tasks, eff_gate = 0, parsed, gate_status
+        else:
+            raise ValueError("Payload --record-wave deve essere dict, list o indice intero.")
+    if dry_run:
+        if isinstance(wave_val, bool) or int(wave_val) < 0:
+            raise ValueError(f"wave_index non valido: {wave_val!r}")
+        return {"status": "DRY_RUN", "dry_run": True, "passed": True, "event": "wave_dispatch", "wave_index": int(wave_val), "task_count": len(tasks)}
+    return record_wave_dispatch_anchor(
+        wave_val, tasks, milestone_id=milestone_id, gate_status=eff_gate, root=root,
+        state_sha256_override=state_sha256_override, staging_state_sha256=staging_state_sha256, conversation_id=conversation_id,
     )
 
 
@@ -215,4 +255,5 @@ def resume_from_anchor(root: Optional[Path] = None, conversation_id: Optional[st
         "milestone_id": str(last_cp.get("milestone_id", "")),
         "milestone_ts_ns": _parse_ts_ns_value(last_cp.get("timestamp") or last_cp.get("ts") or last_cp.get("timestamp_ns")),
         "state_sha256": current_sha256, "expected_state_sha256": saved_sha256,
+        "commit_train_status": verify_anchor_commit_train_coherence(target_root, last_cp),
     }

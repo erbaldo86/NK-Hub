@@ -17,6 +17,35 @@ def _norm_cmd_verb(tok: str) -> str:
     return base[:-4] if base.endswith(".exe") else base
 
 
+def _step_single_q(text: str, idx: int, n: int) -> Tuple[int, bool]:
+    """Gestisce il carattere ' dentro una stringa single-quote supportando '' PowerShell."""
+    if text[idx] != "'":
+        return idx + 1, True
+    if idx + 1 < n and text[idx + 1] == "'":
+        return idx + 2, True
+    return idx + 1, False
+
+
+def _step_quoted_tok_char(seg: str, idx: int, n: int, in_q: str, unq: List[str]) -> Tuple[int, str]:
+    """Avanza di un passo dentro una stringa quotata durante la tokenizzazione shell."""
+    ch = seg[idx]
+    if in_q == '"' and ch == "\\" and idx + 1 < n and seg[idx + 1] in ('"', "\\"):
+        unq.append(seg[idx + 1])
+        return idx + 2, in_q
+    if in_q == '"' and ch == "`" and idx + 1 < n:
+        unq.append(seg[idx + 1])
+        return idx + 2, in_q
+    if in_q == "'" and ch == "'":
+        nxt, still = _step_single_q(seg, idx, n)
+        if still:
+            unq.append("'")
+        return nxt, ("'" if still else "")
+    if ch == in_q:
+        return idx + 1, ""
+    unq.append(ch)
+    return idx + 1, in_q
+
+
 def _has_unquoted_ps_backtick_obfuscation(cmd_str: str) -> bool:
     """Rileva backtick di offuscamento PowerShell fuori dalle stringhe quotate."""
     if "`" not in cmd_str:
@@ -28,9 +57,7 @@ def _has_unquoted_ps_backtick_obfuscation(cmd_str: str) -> bool:
     while idx < n:
         ch = cmd_str[idx]
         if in_single:
-            if ch == "'":
-                in_single = False
-            idx += 1
+            idx, in_single = _step_single_q(cmd_str, idx, n)
             continue
         if in_double:
             if ch == "\\" and idx + 1 < n and cmd_str[idx + 1] in ('"', "\\"):
@@ -68,10 +95,9 @@ def _deobfuscate_ps_backticks(cmd_str: str) -> str:
     while idx < n:
         ch = cmd_str[idx]
         if in_single:
-            if ch == "'":
-                in_single = False
-            out.append(ch)
-            idx += 1
+            nxt, in_single = _step_single_q(cmd_str, idx, n)
+            out.append(cmd_str[idx:nxt])
+            idx = nxt
             continue
         if ch == "'":
             in_single = True
@@ -99,10 +125,9 @@ def _split_shell_segments(cmd_str: str) -> List[str]:
     while idx < n:
         ch = cmd_str[idx]
         if in_single:
-            curr.append(ch)
-            if ch == "'":
-                in_single = False
-            idx += 1
+            nxt, in_single = _step_single_q(cmd_str, idx, n)
+            curr.append(cmd_str[idx:nxt])
+            idx = nxt
             continue
         if in_double:
             curr.append(ch)
@@ -171,46 +196,22 @@ def _split_shell_segments(cmd_str: str) -> List[str]:
 
 def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
     """Tokenizza una riga shell rispettando le quote e restituendo (raw, unquoted, was_quoted) o None."""
-    tokens: List[Tuple[str, str, bool]] = []
-    n = len(seg)
-    idx = 0
+    tokens, n, idx = [], len(seg), 0
     while idx < n:
         while idx < n and seg[idx].isspace():
             idx += 1
         if idx >= n:
             break
-        start = idx
-        unq: List[str] = []
-        was_quoted = False
-        in_q = ""
+        start, unq, was_quoted, in_q = idx, [], False, ""
         while idx < n:
             ch = seg[idx]
             if in_q:
-                if (
-                    in_q == '"'
-                    and ch == "\\"
-                    and idx + 1 < n
-                    and seg[idx + 1] in ('"', "\\")
-                ):
-                    unq.append(seg[idx + 1])
-                    idx += 2
-                    continue
-                if in_q == '"' and ch == "`" and idx + 1 < n:
-                    unq.append(seg[idx + 1])
-                    idx += 2
-                    continue
-                if ch == in_q:
-                    in_q = ""
-                    idx += 1
-                    continue
-                unq.append(ch)
-                idx += 1
+                idx, in_q = _step_quoted_tok_char(seg, idx, n, in_q, unq)
                 continue
             if ch.isspace():
                 break
             if ch in ("'", '"'):
-                in_q = ch
-                was_quoted = True
+                in_q, was_quoted = ch, True
                 idx += 1
                 continue
             unq.append(ch)
@@ -221,19 +222,27 @@ def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
     return tokens
 
 
+def _step_leading_quote_char(text: str, idx: int, n: int, q: str) -> Tuple[int, bool]:
+    """Avanza di un passo in _extract_leading_quoted restituendo (next_idx, closed_here)."""
+    ch = text[idx]
+    if q == '"' and ((ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\")) or (ch == "`" and idx + 1 < n)):
+        return idx + 2, False
+    if q == "'" and ch == "'":
+        nxt, still = _step_single_q(text, idx, n)
+        return nxt, not still
+    return idx + 1, (ch == q)
+
+
 def _extract_leading_quoted(text: str) -> str:
     """Estrae il payload dalla prima stringa quotata se seguita da fine o operatore shell."""
     if len(text) < 2 or text[0] not in ('"', "'"):
         return ""
     q, idx, n = text[0], 1, len(text)
     while idx < n:
-        ch = text[idx]
-        if q == '"' and ((ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\")) or (ch == "`" and idx + 1 < n)):
-            idx += 2
-            continue
-        if ch == q:
-            return text[1:idx].strip() if (idx + 1 == n or text[idx + 1] in " \t&|;\n\r)") else ""
-        idx += 1
+        nxt, closed = _step_leading_quote_char(text, idx, n, q)
+        if closed:
+            return text[1:idx].strip() if (nxt == n or text[nxt] in " \t&|;\n\r)") else ""
+        idx = nxt
     return ""
 
 
@@ -298,11 +307,7 @@ def _extract_balanced_parens(text: str, open_paren_idx: int) -> Optional[Tuple[s
     """Estrae il contenuto tra parentesi bilanciate rispettando apici e sequenze di escape."""
     if open_paren_idx >= len(text) or text[open_paren_idx] != "(":
         return None
-    depth = 1
-    in_single = False
-    in_double = False
-    idx = open_paren_idx + 1
-    n = len(text)
+    depth, in_single, in_double, idx, n = 1, False, False, open_paren_idx + 1, len(text)
     while idx < n:
         ch = text[idx]
         if in_single:
@@ -337,15 +342,10 @@ def _extract_balanced_parens(text: str, open_paren_idx: int) -> Optional[Tuple[s
 
 def _split_top_level_args(inner: str) -> List[str]:
     """Divide gli argomenti separati da virgola solo al livello zero di annidamento."""
-    args: List[str] = []
-    curr: List[str] = []
-    p_depth = 0
-    b_depth = 0
-    c_depth = 0
-    in_single = False
-    in_double = False
-    idx = 0
-    n = len(inner)
+    args, curr = [], []
+    p_depth = b_depth = c_depth = 0
+    in_single = in_double = False
+    idx, n = 0, len(inner)
     while idx < n:
         ch = inner[idx]
         if in_single:

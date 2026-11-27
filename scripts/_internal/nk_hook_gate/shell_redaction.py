@@ -8,28 +8,31 @@ from typing import Dict, List, Optional, Tuple
 
 from _internal.nk_hook_gate.constants import (
     _CHAINED_FILE_WRITE_RE, _CMD_C_WRAPPER_RE, _ENCODED_CMD_RE, _OPEN_TOKEN_RE,
-    _PATH_CTOR_TOKEN_RE, _PATH_MUTATION_METHOD_RE, _PROMPT_FLAG_SCAN_RE,
-    _PROMPT_SHELL_HAZARD_RE, _PS_COMMAND_WRAPPER_RE, _READONLY_OPEN_TAIL_RE,
-    _SAFE_SI_CMD_START_RE, _SAFE_SI_FORBIDDEN_RE, _SAFE_SI_QUOTED_ARG_RE,
+    _PATH_CTOR_TOKEN_RE, _PATH_MUTATION_METHOD_RE, _PROMPT_SHELL_HAZARD_RE,
+    _PS_COMMAND_WRAPPER_RE, _READONLY_OPEN_TAIL_RE, _SAFE_SI_CMD_START_RE,
+    _SAFE_SI_FORBIDDEN_RE, _SAFE_SI_QUOTED_ARG_RE,
 )
+from _internal.nk_hook_gate.guard_helpers_v4 import _PROMPT_FLAG_EQ_SCAN_RE
 from _internal.nk_hook_gate.shell_parser import _extract_balanced_parens, _split_top_level_args
+
+
+def _step_in_quote(text: str, idx: int, n: int, in_q: str, allow_backslash_escape: bool) -> Tuple[int, str]:
+    """Avanza di un passo dentro una stringa quotata gestendo escape \" e PowerShell ''."""
+    ch = text[idx]
+    if allow_backslash_escape and in_q == '"' and ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
+        return idx + 2, in_q
+    if in_q == "'" and ch == "'" and idx + 1 < n and text[idx + 1] == "'":
+        return idx + 2, in_q
+    return idx + 1, ("" if ch == in_q else in_q)
 
 
 def _scan_quotes_clean(text: str, allow_backslash_escape: bool) -> bool:
     """Verifica bilanciamento quote e assenza di pipe/redirezioni/catene shell fuori dalle quote."""
-    in_q = ""
-    idx = 0
-    n = len(text)
+    in_q, idx, n = "", 0, len(text)
     while idx < n:
         ch = text[idx]
         if in_q:
-            # In single-quote PowerShell/POSIX il backslash resta letterale e non esegue escape.
-            if allow_backslash_escape and in_q == '"' and ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
-                idx += 2
-                continue
-            if ch == in_q:
-                in_q = ""
-            idx += 1
+            idx, in_q = _step_in_quote(text, idx, n, in_q, allow_backslash_escape)
             continue
         if ch in ("'", '"'):
             in_q = ch
@@ -135,15 +138,12 @@ def _mask_balanced_prompt_payloads(raw_cmd: str, cand_s: str) -> str:
             return cand_s
         if _ENCODED_CMD_RE.search(text) or _CMD_C_WRAPPER_RE.search(text) or _PS_COMMAND_WRAPPER_RE.search(text):
             return cand_s
-        if not _scan_quotes_clean(text, allow_backslash_escape=True):
-            return cand_s
-        if not _scan_quotes_clean(text, allow_backslash_escape=False):
-            return cand_s
-    m_raw = _SAFE_SI_CMD_START_RE.match(raw_cmd)
-    m_cand = _SAFE_SI_CMD_START_RE.match(cand_s)
-    if not m_raw or not m_cand:
+    if not _scan_quotes_clean(cand_s, allow_backslash_escape=True) or not _scan_quotes_clean(cand_s, allow_backslash_escape=False):
         return cand_s
-    if ".." in m_raw.group(0) or ".." in m_cand.group(0):
+    m_cand = _SAFE_SI_CMD_START_RE.match(cand_s)
+    if not m_cand or ".." in m_cand.group(0):
+        return cand_s
+    if (m_raw := _SAFE_SI_CMD_START_RE.match(raw_cmd)) and ".." in m_raw.group(0):
         return cand_s
 
     spans: List[Tuple[int, int]] = []
@@ -171,7 +171,7 @@ def _mask_balanced_prompt_payloads(raw_cmd: str, cand_s: str) -> str:
         if cand_s[idx] == "-":
             can_start_flag = idx == 0 or cand_s[idx - 1].isspace()
             if can_start_flag:
-                m_flag = _PROMPT_FLAG_SCAN_RE.match(cand_s, idx)
+                m_flag = _PROMPT_FLAG_EQ_SCAN_RE.match(cand_s, idx)
                 if m_flag:
                     q_start = idx + len(m_flag.group(1)) + len(m_flag.group(2))
                     q_char = m_flag.group(3)

@@ -7,15 +7,15 @@ rsi_profile: "ste100_rsi"
 
 # Indice Skill O(1) (`SKILL_INDEX.md`)
 
-Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `11` skill e `34` script.
+Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `11` skill e `37` script.
 
 ## 1. Domini Funzionali (`DOM-01..DOM-05`)
 
 | ID | Nome | Skill Primaria | Skill | Script | Shard |
 | --- | --- | --- | --- | --- | --- |
-| DOM-01 | GOV_AND_ROUTING | NK-Orchestrator | 1 | 12 | `shards/DOM-01.json` |
+| DOM-01 | GOV_AND_ROUTING | NK-Orchestrator | 1 | 13 | `shards/DOM-01.json` |
 | DOM-02 | IDEATION_AND_ARCH | NK-Ideator | 2 | 3 | `shards/DOM-02.json` |
-| DOM-03 | BUILD_AND_HEAL | NK-Python-Async-Builder | 3 | 7 | `shards/DOM-03.json` |
+| DOM-03 | BUILD_AND_HEAL | NK-Python-Async-Builder | 3 | 9 | `shards/DOM-03.json` |
 | DOM-04 | AUDIT_DAST_AND_RCA | NK-Security-Auditor | 4 | 6 | `shards/DOM-04.json` |
 | DOM-05 | MEMORY_TELEMETRY_AND_DOCS | NK-Scribe-Memory | 1 | 6 | `shards/DOM-05.json` |
 
@@ -29,9 +29,9 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `11` skill e `34` scrip
 | NK-Dynamic-Sandbox-StressTester | DOM-04 | NK-Security-DAST-Auditor | HIGH | 9368c5d8 |
 | NK-Ideator | DOM-02 | NK-Arch-Specifier | HIGH | 9ff97286 |
 | NK-Oracle-Evaluator | DOM-04 | NK-RSI-Auditor | HIGH | d880a945 |
-| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | 87158000 |
+| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | 4a532879 |
 | NK-Python-Async-Builder | DOM-03 | NK-Builder-Agent | HIGH | 2a1b75a8 |
-| NK-Scribe-Memory | DOM-05 | NK-Scribe-Agent | HIGH | 662b83e1 |
+| NK-Scribe-Memory | DOM-05 | NK-Scribe-Agent | HIGH | a39a5b89 |
 | NK-Security-Auditor | DOM-04 | NK-Security-DAST-Auditor | HIGH | 0ae10a1d |
 | NK-System-Architect | DOM-02 | NK-Specifier-Agent | HIGH | 9a73cdd2 |
 

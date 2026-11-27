@@ -25,6 +25,10 @@ from _internal.nk_session_handoff.constants import (  # noqa: F401
     _sanitize_ste100_inline, _scan_session_dir_candidate, _select_retained_session_names,
     _state_memo_cache_path, _workspace_root, resolve_session_tracking_dir,
 )
+from _internal.nk_session_handoff.lane_isolation import (  # noqa: F401
+    is_session_dir_protected,
+    write_session_isolated_files,
+)
 
 try:
     from win32_2pc_engine import TwoPhaseCommitEngine, Win32NamedMutex, get_repo_batch_mutex_name
@@ -90,12 +94,19 @@ def _read_baseline_pass_rate(root_dir: Optional[Path] = None) -> float:
     return _extract_baseline_pair(_read_baseline_data(root_dir))[1]
 
 
+def _is_session_dir_removable(
+    resolved_root: Path, name: str, dir_path: Path, keep_names: set[str]
+) -> bool:
+    """True se la directory di sessione non e protetta da retention, lease o lane."""
+    return name not in keep_names and not is_session_dir_protected(resolved_root, name, dir_path)
+
+
 def prune_session_tracking_dirs(
     target_root: Path,
     active_conversation_id: Optional[str] = None,
     max_sessions: int = SESSION_RETENTION_LIMIT,
 ) -> List[str]:
-    """Mantiene fino a max_sessions directory preservando la sessione attiva e i lease vivi."""
+    """Mantiene fino a max_sessions directory preservando sessione attiva, lease vivi e lane protette."""
     if max_sessions < 1:
         return []
     resolved_root = Path(target_root).resolve()
@@ -115,7 +126,7 @@ def prune_session_tracking_dirs(
     keep_names.update(get_active_leased_conversation_ids(resolved_root))
     removed: List[str] = []
     for _, name, dir_path in candidates:
-        if name not in keep_names:
+        if _is_session_dir_removable(resolved_root, name, dir_path, keep_names):
             shutil.rmtree(dir_path, ignore_errors=True)
             if not dir_path.exists():
                 removed.append(name)

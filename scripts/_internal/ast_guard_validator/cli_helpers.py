@@ -7,11 +7,8 @@ import argparse
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from _internal.nk_common.lane_paths import (
-    is_lane_container_entry,
-    resolve_staging_dir,
-    strip_staging_rel_parts,
-)
+from _internal.nk_common.lane_paths import resolve_staging_dir, strip_staging_rel_parts
+from _internal.nk_common.staging_manifest import is_lane_container_entry
 
 
 def _scan_overlay_frontend(
@@ -95,6 +92,62 @@ def _collect_quality_diff_violations(
 def _is_active_staged_file(f: Path, stage_base: Path, excl_lanes: bool) -> bool:
     """True se il file e regolare e non appartiene a lanes/ in modalita legacy."""
     return f.is_file() and not (excl_lanes and is_lane_container_entry(f.relative_to(stage_base).parts))
+
+
+def _iter_dir_py_files(target_dir: Path, exclude_lanes: bool) -> List[Path]:
+    """Raccoglie i file .py in target_dir escludendo __pycache__ e lanes/ in .staging legacy."""
+    excl = exclude_lanes and target_dir.name == ".staging"
+    out: List[Path] = []
+    for f in sorted(target_dir.rglob("*.py")):
+        if "__pycache__" in f.parts:
+            continue
+        if excl and is_lane_container_entry(f.relative_to(target_dir).parts):
+            continue
+        out.append(f)
+    return out
+
+
+def expand_py_files_from_targets(
+    targets_to_scan: List[Path], exclude_lanes: bool = False
+) -> List[Path]:
+    """Espande la lista dei file .py dai target rispettando l'esclusione di lanes/ legacy."""
+    py_files: List[Path] = []
+    for t in targets_to_scan:
+        if t.is_file() and t.suffix == ".py":
+            py_files.append(t)
+        elif t.is_dir():
+            py_files.extend(_iter_dir_py_files(t, exclude_lanes))
+    return sorted(list(dict.fromkeys(py_files)))
+
+
+def collect_cli_raw_targets_with_lane(
+    args: Any, scan_root: Path, lane_id_arg: Optional[str]
+) -> Tuple[List[Tuple[str, bool]], bool]:
+    """Risolve i target CLI e il flag exclude_lanes tramite resolve_staging_dir."""
+    raw_targets: List[Tuple[str, bool]] = []
+    norm_lane: Optional[str] = None
+    if args.stage_dir is not None or (
+        lane_id_arg is not None and not getattr(args, "overlay_staging", False)
+    ):
+        if args.stage_dir is not None and not str(args.stage_dir).strip():
+            raw_targets.append((str(args.stage_dir), True))
+        else:
+            resolved_stg, norm_lane = resolve_staging_dir(
+                scan_root, staging_dir=args.stage_dir, lane_id=lane_id_arg
+            )
+            raw_targets.append((str(resolved_stg), True))
+    elif lane_id_arg is not None:
+        _, norm_lane = resolve_staging_dir(
+            scan_root, staging_dir=args.stage_dir, lane_id=lane_id_arg
+        )
+    if args.target is not None:
+        raw_targets.append((str(args.target), False))
+    if args.target_path:
+        if isinstance(args.target_path, list):
+            raw_targets.extend((str(x), False) for x in args.target_path if str(x).strip())
+        elif str(args.target_path).strip():
+            raw_targets.append((str(args.target_path).strip(), False))
+    return raw_targets or [("all", False)], (norm_lane is None)
 
 
 def _collect_allowed_file_violations(

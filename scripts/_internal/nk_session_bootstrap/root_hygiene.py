@@ -11,8 +11,49 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from _internal.nk_common.staging_manifest import is_lane_container_entry
+from _internal.nk_common.wal_scope import has_scoped_active_wal
+from _internal.nk_common.win32_mutex import is_win32_handle_valid
 
 from . import constants as _consts
+from .wal_hygiene import release_2pc_mutex, try_acquire_2pc_mutex_nonblocking
+
+
+def _unlink_if_stale_temp_entry(
+    entry: os.DirEntry[str], now_ts: float, ttl_seconds: float
+) -> int:
+    """Elimina un singolo file .tmp/.bak piu vecchio di ttl_seconds restituendo 1 o 0."""
+    if not entry.is_file(follow_symlinks=False) or not entry.name.endswith((".tmp", ".bak")):
+        return 0
+    try:
+        if (now_ts - entry.stat().st_mtime) > ttl_seconds:
+            Path(entry.path).unlink(missing_ok=True)
+            return 1
+    except OSError:
+        pass
+    return 0
+
+
+def cleanup_orphan_root_temp_files(self_obj: Any, ttl_seconds: float = 60.0) -> int:
+    """Bonifica .tmp/.bak orfani nella root solo senza WAL attivi e con mutex L1 non-bloccante."""
+    repo_root = Path(getattr(self_obj, "repo_root", self_obj.workspace_root)).resolve()
+    if has_scoped_active_wal([repo_root]):
+        return 0
+    acq_fn = getattr(self_obj, "_try_acquire_2pc_mutex_nonblocking", try_acquire_2pc_mutex_nonblocking)
+    rel_fn = getattr(self_obj, "_release_2pc_mutex", release_2pc_mutex)
+    mutex_handle = acq_fn(repo_root)
+    if mutex_handle is None or not is_win32_handle_valid(mutex_handle):
+        return 0
+    removed = 0
+    now_ts = time.time()
+    try:
+        with os.scandir(repo_root) as it:
+            for entry in it:
+                removed += _unlink_if_stale_temp_entry(entry, now_ts, ttl_seconds)
+    except OSError:
+        pass
+    finally:
+        rel_fn(mutex_handle)
+    return removed
 
 
 def get_staging_mtime(self_obj: Any) -> float:

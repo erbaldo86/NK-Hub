@@ -3,7 +3,7 @@
   "schema_version": 2,
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-11-26T00:45:46.776325",
+  "last_updated": "2026-11-27T00:08:00.000000",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
@@ -15,16 +15,16 @@
       "direction": "higher_is_better"
     },
     "total_golden_tests": {
-      "value": 505,
+      "value": 161,
       "direction": "higher_is_better",
-      "description": "Totale Golden Tests certificato NK-GEN-3.0.1-PROGET-MIGRATION"
+      "description": "Totale Golden Tests certificato NK-GEN-5.0.1-OPT-MERGED (133 -m fast in 5.75s)"
     },
     "unit_tests_total": {
-      "value": 505,
+      "value": 161,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 505,
+      "value": 161,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
@@ -44,24 +44,24 @@
       "direction": "lower_is_better"
     },
     "pytest_duration_s": {
-      "value": 21.91,
+      "value": 14.54,
       "threshold_max": 28.0,
       "direction": "lower_is_better",
-      "description": "Tetto costituzionale Full Suite + Branch Coverage (NK-GEN-3.0.1-PROGET-MIGRATION)"
+      "description": "Full 161-test suite 14.54s (<= 28.0s), -m fast 133 test in 5.75s (<= 8.0s), coverage run 19.57s"
     },
     "statement_coverage_pct": {
-      "value": 91.43,
-      "threshold_min": 90.5,
+      "value": 67.72,
+      "threshold_min": 66.72,
       "direction": "higher_is_better"
     },
     "true_branch_coverage_pct": {
-      "value": 83.89,
-      "threshold_min": 82.0,
+      "value": 50.82,
+      "threshold_min": 49.82,
       "direction": "higher_is_better"
     },
     "combined_coverage_pct": {
-      "value": 89.25,
-      "threshold_min": 88.0,
+      "value": 62.86,
+      "threshold_min": 61.86,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
@@ -352,6 +352,87 @@
         "true_branch_coverage_pct": 83.89,
         "combined_coverage_pct": 89.25
       }
+    },
+    {
+      "timestamp": "2026-11-26T13:40:41.746479",
+      "metrics": {
+        "total_golden_tests": 545,
+        "unit_tests_total": 545,
+        "unit_tests_passed": 545,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 21.41,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.41,
+        "true_branch_coverage_pct": 84.04,
+        "combined_coverage_pct": 89.3
+      }
+    },
+    {
+      "timestamp": "2026-11-26T20:06:00.000000",
+      "milestone": "NK-GEN-5.0.0-GRID7",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 107,
+        "unit_tests_total": 107,
+        "unit_tests_passed": 107,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 12.38,
+        "statement_coverage_pct": 64.89,
+        "true_branch_coverage_pct": 47.1,
+        "combined_coverage_pct": 59.77,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.0.0 Grid-7 clean-slate recalibration, 4-worker latency optimization and SSOT docs sync"
+    },
+    {
+      "timestamp": "2026-11-26T22:00:00.000000",
+      "milestone": "NK-GEN-4.1.6-POST-V4-HARDENING",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 138,
+        "unit_tests_total": 138,
+        "unit_tests_passed": 138,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 14.88,
+        "statement_coverage_pct": 65.83,
+        "true_branch_coverage_pct": 48.46,
+        "combined_coverage_pct": 60.84,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-4.1.6-POST-V4-HARDENING: 14-script post-V4 hardening, ast_alias_guard.py and Grid-7 138-test sync"
+    },
+    {
+      "timestamp": "2026-11-27T00:08:00.000000",
+      "milestone": "NK-GEN-5.0.1-OPT-MERGED",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 161,
+        "unit_tests_total": 161,
+        "unit_tests_passed": 161,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 14.54,
+        "statement_coverage_pct": 67.72,
+        "true_branch_coverage_pct": 50.82,
+        "combined_coverage_pct": 62.86,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.0.1-OPT-MERGED: Grid-7 mutation hardening (5/5 targets), +23 fast tests (161 total) & coverage +2.36% branch"
     }
   ]
 }

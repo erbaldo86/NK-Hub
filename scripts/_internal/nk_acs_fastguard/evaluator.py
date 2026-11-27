@@ -13,6 +13,7 @@ from _internal.nk_acs_fastguard.compaction import (
 )
 from _internal.nk_acs_fastguard.constants import (
     _Z1_STEPS,
+    _Z2_STEPS,
     _Z3_STEPS,
     _fg_attr,
     _load_acs_thresholds,
@@ -115,6 +116,40 @@ def _safe_persist_state(state_path: Optional[str], state: Dict[str, Any], fg_mut
     _persist_state_or_warn(state_path, state)
 
 
+def _eval_fallback_preinvocation(
+    state: Dict[str, Any],
+    fb_steps: int,
+    fb_cfg: Dict[str, Any],
+    epoch: int,
+    native_contract: bool,
+) -> Dict[str, Any]:
+    """Valuta le soglie fallback z3/z2/z1 in PreInvocation senza transcript."""
+    if fb_steps >= int(fb_cfg.get("z3", _Z3_STEPS)):
+        if int(state.get("z3_pre_epoch", -1)) != epoch:
+            state["z3_pre_epoch"] = epoch
+            state["z1_epoch"] = epoch
+            return _format_hook_output(
+                f"[ACS-Z3 CRITICO] Soglia fallback raggiunta ({fb_steps} step senza transcript). Concludi il turno senza avviare task multi-file.",
+                None, native_contract,
+            )
+    elif fb_steps >= int(fb_cfg.get("z2", _Z2_STEPS)):
+        if int(state.get("z2_pre_epoch", -1)) != epoch:
+            state["z2_pre_epoch"] = epoch
+            state["z1_epoch"] = epoch
+            return _format_hook_output(
+                f"[ACS-Z2 PRE-SATURAZIONE] Fallback a {fb_steps} step senza transcript. Esegui nk_session_handoff.py --auto-checkpoint o /compact.",
+                None, native_contract,
+            )
+    elif fb_steps >= int(fb_cfg.get("z1", _Z1_STEPS)):
+        if int(state.get("z1_epoch", -1)) != epoch:
+            state["z1_epoch"] = epoch
+            return _format_hook_output(
+                f"[ACS-Z1 SOFT-FOLDING] Fallback a {fb_steps} step senza transcript. Usa letture mirate, invoke_subagent e risposte compatte.",
+                None, native_contract,
+            )
+    return {}
+
+
 def _evaluate_fallback_no_transcript(
     roots: List[str], explicit_conv_id: Optional[str], event: str, native_contract: bool,
 ) -> int:
@@ -133,23 +168,11 @@ def _evaluate_fallback_no_transcript(
         state["fallback_steps"] = fb_steps
         fb_cfg = cfg["fallback_steps"]
         epoch = int(state.get("compaction_epoch", 0))
-        out_fb: Dict[str, Any] = {}
-        if event == "PreInvocation":
-            if fb_steps >= int(fb_cfg.get("z3", _Z3_STEPS)):
-                if int(state.get("z3_pre_epoch", -1)) != epoch:
-                    state["z3_pre_epoch"] = epoch
-                    state["z1_epoch"] = epoch
-                    out_fb = _format_hook_output(
-                        f"[ACS-Z3 CRITICO] Soglia fallback raggiunta ({fb_steps} step senza transcript). Concludi il turno senza avviare task multi-file.",
-                        None, native_contract,
-                    )
-            elif fb_steps >= int(fb_cfg.get("z1", _Z1_STEPS)):
-                if int(state.get("z1_epoch", -1)) != epoch:
-                    state["z1_epoch"] = epoch
-                    out_fb = _format_hook_output(
-                        f"[ACS-Z1 SOFT-FOLDING] Fallback a {fb_steps} step senza transcript. Usa letture mirate, invoke_subagent e risposte compatte.",
-                        None, native_contract,
-                    )
+        out_fb = (
+            _eval_fallback_preinvocation(state, fb_steps, fb_cfg, epoch, native_contract)
+            if event == "PreInvocation"
+            else {}
+        )
         _safe_persist_state(state_path, state, fg_mutex)
         print(json.dumps(out_fb, ensure_ascii=True))
     finally:

@@ -216,7 +216,6 @@ _PS_COLON_CMD_RE = re.compile(r"^[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?:", re
 _STDIN_SHELL_VERBS = frozenset(("powershell", "pwsh", "cmd", "%comspec%"))
 _CD_SHELL_VERBS = frozenset(("cd", "chdir", "pushd", "push-location", "set-location", "sl"))
 _SHELL_SEP_TOKENS = frozenset(("&&", "||", "|", ";", "&"))
-_PS_COLON_CMD_PREFIXES = ("-c:", "-command:", "/c:", "/command:")
 
 
 def has_win32_2pc_promote_tokens(words: list[str]) -> bool:

@@ -24,7 +24,9 @@ _CLI_FLAGS: Tuple[str, ...] = (
     "--diagnose-slice",
     "--fail-on-empty-staging",
     "--json",
+    "--lane-id",
     "--max-cycles",
+    "--stage-dir",
     "--target-file",
     "--test-cmd",
 )

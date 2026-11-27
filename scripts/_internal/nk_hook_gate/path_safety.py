@@ -15,7 +15,7 @@ from _internal.nk_common.lane_paths import (
 )
 from _internal.nk_common.paths import (
     cmd_mentions_external_project, cmd_mentions_nk_proget_online, is_external_projects_staging_path,
-    is_nk_proget_locale_path, is_nk_proget_online_path,
+    is_nk_proget_locale_path, is_nk_proget_online_path, resolve_external_project_root,
 )
 from _internal.nk_hook_gate.constants import (
     _PROD_DIR_PREFIXES, _SAFE_DIR_COMPONENTS, _SAFE_ROOT_FILENAMES, _WORKSPACE_ROOT, _strip_wrapping_quotes,
@@ -375,16 +375,13 @@ def _is_whitelisted_outside_staging(cand: Path, project_root: Path) -> bool:
     ws_root = _canonical_path(_WORKSPACE_ROOT)
     eff_root = _resolve_effective_hub_root(project_root)
     proj_canon = _canonical_path(project_root)
-
-    in_proj = cand == proj_canon or proj_canon in cand.parents
-    in_eff = cand == eff_root or eff_root in cand.parents
-    in_ws = cand == ws_root or ws_root in cand.parents
-
-    if not in_proj and not in_eff and not in_ws:
+    ext_root = resolve_external_project_root(cand) or resolve_external_project_root(cand, anchor_root=project_root)
+    ext_canon = _canonical_path(ext_root) if ext_root is not None else None
+    base_roots = (eff_root, proj_canon, ws_root) + ((ext_canon,) if ext_canon is not None else ())
+    if not any(cand == br or br in cand.parents for br in base_roots):
         if _is_non_workspace_whitelisted(cand, cand_norm_posix):
             return True
-
-    for base_r in (eff_root, proj_canon, ws_root):
+    for base_r in base_roots:
         if cand == base_r or base_r in cand.parents:
             try:
                 raw_parts = cand.relative_to(base_r).parts

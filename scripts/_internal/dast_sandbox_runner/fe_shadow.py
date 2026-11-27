@@ -10,6 +10,7 @@ import shlex
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -191,32 +192,72 @@ class FrontendShadowSandbox:
         self.fe_port: int = 0
         self.be_port: int = 0
         self.lease_id: str = ""
+        self._port_lease_ids: List[str] = []
+
+    def _release_temp_port_leases(self) -> None:
+        while self._port_lease_ids:
+            lid = self._port_lease_ids.pop()
+            release_runtime_lease(lid, registry_path=self.lease_registry_path)
+
+    def _cleanup_resources(self) -> None:
+        try:
+            if self.junction_path is not None and (self.junction_path.exists() or is_reparse_entry(self.junction_path)):
+                remove_junction_safely(self.junction_path)
+        finally:
+            try:
+                if self.shadow_dir is not None:
+                    safe_rmtree(self.shadow_dir)
+            finally:
+                try:
+                    self._release_temp_port_leases()
+                finally:
+                    if self.lease_id:
+                        release_runtime_lease(self.lease_id, registry_path=self.lease_registry_path)
+
+    def _alloc_port_tracked(self, suffix: str, *, port_min: int = 18000) -> int:
+        tmp_lid = f"fe_tmp_{self.lane_id}_{suffix}_{uuid.uuid4().hex[:8]}"
+        self._port_lease_ids.append(tmp_lid)
+        return allocate_lane_loopback_port(
+            f"{self.lane_id}_{suffix}",
+            port_min=port_min,
+            repo_root=self.repo_root,
+            lease_id=tmp_lid,
+            registry_path=self.lease_registry_path,
+        )
+
+    def _attach_node_modules_junction(self) -> None:
+        if self.shadow_dir is None or self.host_node_modules is None or not self.host_node_modules.is_dir():
+            return
+        j_path = self.shadow_dir / "node_modules"
+        if sys.platform == "win32":
+            proc = _run_job_isolated_subprocess(
+                ["cmd", "/c", "mklink", "/J", str(j_path), str(self.host_node_modules)],
+                cwd=self.shadow_dir, env=os.environ.copy(), timeout_sec=15.0,
+            )
+            if proc.returncode != 0:
+                raise OSError(f"Creazione NTFS junction fallita: {proc.stderr or proc.stdout}")
+        else:
+            os.symlink(self.host_node_modules, j_path, target_is_directory=True)
+        self.junction_path = j_path
 
     def __enter__(self) -> FrontendShadowSandbox:
         self.shadow_dir = Path(tempfile.mkdtemp(prefix=f"nk_fe_shadow_{self.lane_id}_")).resolve()
-        self.fe_port = allocate_lane_loopback_port(f"{self.lane_id}_fe", registry_path=self.lease_registry_path)
-        self.be_port = allocate_lane_loopback_port(f"{self.lane_id}_be", registry_path=self.lease_registry_path)
-        if self.be_port == self.fe_port:
-            self.be_port = allocate_lane_loopback_port(f"{self.lane_id}_be2", port_min=self.fe_port + 1, registry_path=self.lease_registry_path)
-        lease = register_runtime_lease(
-            self.repo_root, lane_id=self.lane_id, conversation_id=self.conversation_id,
-            ports=(self.fe_port, self.be_port), registry_path=self.lease_registry_path,
-        )
-        self.lease_id = str(lease["lease_id"])
-
-        if self.host_node_modules is not None and self.host_node_modules.is_dir():
-            j_path = self.shadow_dir / "node_modules"
-            if sys.platform == "win32":
-                proc = _run_job_isolated_subprocess(
-                    ["cmd", "/c", "mklink", "/J", str(j_path), str(self.host_node_modules)],
-                    cwd=self.shadow_dir, env=os.environ.copy(), timeout_sec=15.0,
-                )
-                if proc.returncode != 0:
-                    raise OSError(f"Creazione NTFS junction fallita: {proc.stderr or proc.stdout}")
-            else:
-                os.symlink(self.host_node_modules, j_path, target_is_directory=True)
-            self.junction_path = j_path
-        return self
+        try:
+            self.fe_port = self._alloc_port_tracked("fe")
+            self.be_port = self._alloc_port_tracked("be")
+            if self.be_port == self.fe_port:
+                self.be_port = self._alloc_port_tracked("be2", port_min=self.fe_port + 1)
+            lease = register_runtime_lease(
+                self.repo_root, lane_id=self.lane_id, conversation_id=self.conversation_id,
+                ports=(self.fe_port, self.be_port), registry_path=self.lease_registry_path,
+            )
+            self.lease_id = str(lease["lease_id"])
+            self._release_temp_port_leases()
+            self._attach_node_modules_junction()
+            return self
+        except Exception:
+            self._cleanup_resources()
+            raise
 
     def run_command(
         self, cmd: Sequence[str], *, env: Optional[Dict[str, str]] = None,
@@ -232,16 +273,7 @@ class FrontendShadowSandbox:
         return fn(list(cmd), cwd=self.shadow_dir, env=run_env, timeout_sec=timeout_sec)
 
     def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
-        try:
-            if self.junction_path is not None and (self.junction_path.exists() or is_reparse_entry(self.junction_path)):
-                remove_junction_safely(self.junction_path)
-        finally:
-            try:
-                if self.shadow_dir is not None:
-                    safe_rmtree(self.shadow_dir)
-            finally:
-                if self.lease_id:
-                    release_runtime_lease(self.lease_id, registry_path=self.lease_registry_path)
+        self._cleanup_resources()
 
 
 def evaluate_frontend_test_suite(
@@ -269,3 +301,37 @@ def evaluate_frontend_test_suite(
         "stdout": _truncate_utf8_bytes(proc.stdout or "", DAST_MAX_OUTPUT_BYTES),
         "stderr": _truncate_utf8_bytes(proc.stderr or "", DAST_MAX_OUTPUT_BYTES),
     }
+
+
+def run_fe_shadow_cli_command(
+    repo_root: Union[str, Path],
+    fe_cmd: str,
+    lane_id: Optional[str] = None,
+    *,
+    timeout_sec: float = 60.0,
+    as_json: bool = False,
+) -> int:
+    """Esegue un comando test FE dentro FrontendShadowSandbox con cleanup garantito."""
+    root = Path(repo_root).resolve()
+    eff_lane = validate_lane_id(lane_id) if lane_id else "fe_cli"
+    try:
+        assert_no_node_modules_mutation_cmd(fe_cmd)
+        cmd_toks = _split_cmd_tokens(fe_cmd)
+        if not cmd_toks:
+            raise ValueError("Comando --fe-cmd vuoto")
+    except ValueError as exc:
+        payload = {"status": "FAIL", "passed": False, "exit_code": 2, "lane_id": eff_lane, "error": str(exc)}
+        print(json.dumps(payload, indent=2, ensure_ascii=False) if as_json else f"[FE-SHADOW] FAIL: {exc}")
+        return 2
+    host_nm = (root / "node_modules") if (root / "node_modules").is_dir() else None
+    with FrontendShadowSandbox(root, lane_id=eff_lane, host_node_modules=host_nm) as sb:
+        proc = sb.run_command(cmd_toks, timeout_sec=timeout_sec)
+        rc = 0 if proc.returncode == 0 else (int(proc.returncode) or 1)
+        payload = {
+            "status": "PASS" if rc == 0 else "FAIL", "passed": rc == 0, "exit_code": rc,
+            "lane_id": sb.lane_id, "fe_port": sb.fe_port, "be_port": sb.be_port,
+            "stdout": _truncate_utf8_bytes(proc.stdout or "", DAST_MAX_OUTPUT_BYTES),
+            "stderr": _truncate_utf8_bytes(proc.stderr or "", DAST_MAX_OUTPUT_BYTES),
+        }
+    print(json.dumps(payload, indent=2, ensure_ascii=False) if as_json else f"[FE-SHADOW] {payload['status']} | Exit: {rc}")
+    return rc

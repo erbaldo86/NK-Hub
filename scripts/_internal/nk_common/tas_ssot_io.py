@@ -158,18 +158,9 @@ def _match_pytest_summary_line(line: str) -> Optional[Dict[str, Any]]:
     if m_none:
         dur = round(float(m_none.group(1)), 3) if m_none.group(1) else 0.0
         return {
-            "source": "stdout_tail",
-            "total": 0,
-            "passed": 0,
-            "failed": 0,
-            "errors": 0,
-            "skipped": 0,
-            "xfailed": 0,
-            "tests_skipped": 0,
-            "deselected": 0,
-            "duration_s": dur,
-            "pass_rate_pct": 0.0,
-            "found": True,
+            "source": "stdout_tail", "total": 0, "passed": 0, "failed": 0, "errors": 0,
+            "skipped": 0, "xfailed": 0, "tests_skipped": 0, "deselected": 0,
+            "duration_s": dur, "pass_rate_pct": 0.0, "found": True,
         }
 
     tokens = _PYTEST_TOKEN_RE.findall(clean)
@@ -180,37 +171,23 @@ def _match_pytest_summary_line(line: str) -> Optional[Dict[str, Any]]:
     if not has_dur and not has_banner:
         bare = re.sub(
             r"(?:\d+\s+(?:passed|failed|errors?|skipped|xfailed|xpassed|deselected)\s*,?\s*)+",
-            "",
-            clean,
-            flags=re.IGNORECASE,
+            "", clean, flags=re.IGNORECASE,
         ).strip()
         if bare:
             return None
 
     counts = _accumulate_pytest_tokens(tokens)
-    total = (
-        counts["passed"]
-        + counts["failed"]
-        + counts["errors"]
-        + counts["skipped"]
-        + counts["xfailed"]
-    )
+    total = counts["passed"] + counts["failed"] + counts["errors"] + counts["skipped"] + counts["xfailed"]
     executed = counts["passed"] + counts["failed"] + counts["errors"]
     duration_s = round(float(has_dur.group(1)), 3) if has_dur else 0.0
     pass_rate_pct = round((counts["passed"] / executed) * 100.0, 2) if executed > 0 else 0.0
     return {
-        "source": "stdout_tail",
-        "total": total,
-        "passed": counts["passed"],
-        "failed": counts["failed"],
-        "errors": counts["errors"],
-        "skipped": counts["skipped"],
-        "xfailed": counts["xfailed"],
+        "source": "stdout_tail", "total": total, "passed": counts["passed"],
+        "failed": counts["failed"], "errors": counts["errors"],
+        "skipped": counts["skipped"], "xfailed": counts["xfailed"],
         "tests_skipped": counts["skipped"] + counts["xfailed"],
-        "deselected": counts["deselected"],
-        "duration_s": duration_s,
-        "pass_rate_pct": pass_rate_pct,
-        "found": True,
+        "deselected": counts["deselected"], "duration_s": duration_s,
+        "pass_rate_pct": pass_rate_pct, "found": True,
     }
 
 
@@ -228,24 +205,15 @@ def _parse_dot_progress_fallback(stdout: str, stderr: str) -> Optional[Dict[str,
     total = passed + failed + errors + skipped + xfailed
     executed = passed + failed + errors
     return {
-        "source": "stdout_dots",
-        "total": total,
-        "passed": passed,
-        "failed": failed,
-        "errors": errors,
-        "skipped": skipped,
-        "xfailed": xfailed,
-        "tests_skipped": skipped + xfailed,
-        "deselected": 0,
-        "duration_s": 0.0,
+        "source": "stdout_dots", "total": total, "passed": passed,
+        "failed": failed, "errors": errors, "skipped": skipped, "xfailed": xfailed,
+        "tests_skipped": skipped + xfailed, "deselected": 0, "duration_s": 0.0,
         "pass_rate_pct": round((passed / executed) * 100.0, 2) if executed > 0 else 0.0,
         "found": total > 0,
     }
 
 
-def _try_parse_junit_xml(
-    junit_xml_path: Optional[Union[str, Path]],
-) -> Optional[Dict[str, Any]]:
+def _try_parse_junit_xml(junit_xml_path: Optional[Union[str, Path]]) -> Optional[Dict[str, Any]]:
     """Parsa junit_xml_path se fornito e presente su disco."""
     if junit_xml_path is None:
         return None
@@ -253,9 +221,7 @@ def _try_parse_junit_xml(
     return parse_junit_xml_summary(xp) if xp.is_file() else None
 
 
-def _scan_pytest_summary_lines(
-    stdout: str, stderr: str
-) -> Optional[Dict[str, Any]]:
+def _scan_pytest_summary_lines(stdout: str, stderr: str) -> Optional[Dict[str, Any]]:
     """Scansiona in ordine inverso le righe di stdout e stderr per il riepilogo pytest."""
     for text in (stdout or "", stderr or ""):
         for raw_line in reversed(text.splitlines()):
@@ -265,14 +231,34 @@ def _scan_pytest_summary_lines(
     return None
 
 
+def _sum_stdout_deselected_and_xfailed(stdout: str, stderr: str) -> Tuple[int, int]:
+    """Somma deselected e xfailed dai riepiloghi testuali multi-shard per evitare zero da JUnit."""
+    deselected_sum = 0
+    xfailed_sum = 0
+    for text in (stdout or "", stderr or ""):
+        for raw_line in text.splitlines():
+            parsed = _match_pytest_summary_line(raw_line)
+            if parsed is not None:
+                deselected_sum += int(parsed.get("deselected", 0))
+                xfailed_sum += int(parsed.get("xfailed", 0))
+    return deselected_sum, xfailed_sum
+
+
 def parse_pytest_summary(
     stdout: str,
     stderr: str = "",
     junit_xml_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Estrae il riepilogo pytest privilegiando JUnit XML e scansione bottom-up."""
+    """Estrae il riepilogo pytest da JUnit XML fondendo deselected/xfailed reali da stdout/stderr."""
     xml_parsed = _try_parse_junit_xml(junit_xml_path)
     if xml_parsed is not None:
+        desel_cnt, xf_cnt = _sum_stdout_deselected_and_xfailed(stdout, stderr)
+        xml_parsed["deselected"] = max(int(xml_parsed.get("deselected", 0)), desel_cnt)
+        xml_parsed["xfailed"] = max(int(xml_parsed.get("xfailed", 0)), xf_cnt)
+        xml_parsed["tests_skipped"] = max(
+            int(xml_parsed.get("tests_skipped", 0)),
+            int(xml_parsed.get("skipped", 0)) + xml_parsed["xfailed"],
+        )
         return xml_parsed
 
     line_parsed = _scan_pytest_summary_lines(stdout, stderr)
@@ -284,18 +270,9 @@ def parse_pytest_summary(
         return dot_parsed
 
     return {
-        "source": "stdout_tail",
-        "total": 0,
-        "passed": 0,
-        "failed": 0,
-        "errors": 0,
-        "skipped": 0,
-        "xfailed": 0,
-        "tests_skipped": 0,
-        "deselected": 0,
-        "duration_s": 0.0,
-        "pass_rate_pct": 0.0,
-        "found": False,
+        "source": "stdout_tail", "total": 0, "passed": 0, "failed": 0, "errors": 0,
+        "skipped": 0, "xfailed": 0, "tests_skipped": 0, "deselected": 0,
+        "duration_s": 0.0, "pass_rate_pct": 0.0, "found": False,
     }
 
 

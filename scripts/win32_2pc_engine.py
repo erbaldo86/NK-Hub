@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 def _build_cli_parser() -> Any:
@@ -30,7 +30,8 @@ def _build_cli_parser() -> Any:
     parser.add_argument("--repo-root", type=str, default=None, help="Percorso alla radice del repository")
     parser.add_argument("--staging-dir", type=str, default=".staging", help="Nome della cartella di staging")
     parser.add_argument("--lane-id", type=str, default=None, help="ID lane isolata in .staging/lanes/<id>/")
-    parser.add_argument("--base-seq", type=int, default=0, help="Sequenza T0 del Commit Train per controllo OCC")
+    parser.add_argument("--base-seq", type=int, default=None, help="Sequenza T0 del Commit Train per controllo OCC")
+    parser.add_argument("--base-sigs", type=str, default=None, help="JSON firme T0 per Commit Train")
     parser.add_argument("--git-sync", action="store_true", help="Esegue git add sui file promossi")
     parser.add_argument("--verify-baseline", action="store_true", help="Verifica l'assenza di regressioni sul baseline prima del commit")
     parser.add_argument("--keep-staging", action="store_true", help="Mantiene i file in .staging dopo la promozione")
@@ -101,16 +102,31 @@ from _internal.win32_2pc_engine.wal import WriteAheadLogManager  # noqa: E402
 _register_facade_module(sys.modules.get(__name__))
 
 
+def _load_base_signatures_file(raw_path: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not raw_path or not str(raw_path).strip():
+        return None
+    sigs_p = Path(str(raw_path).strip()).expanduser()
+    if _is_reparse_point(sigs_p) or not sigs_p.is_file():
+        raise ValueError(f"File --base-sigs non valido o assente: {sigs_p}")
+    data = json.loads(sigs_p.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError("--base-sigs deve contenere un oggetto JSON dict.")
+    return data
+
+
 def _run_commit_train_cli(args: Any) -> int:
     try:
         from _internal.win32_2pc_engine.commit_train_orchestrator import run_commit_train_promote
 
+        loaded_sigs = _load_base_signatures_file(getattr(args, "base_sigs", None))
+        eff_base_seq = -1 if args.base_seq is None else int(args.base_seq)
         ct_res = run_commit_train_promote(
-            repo_root=args.repo_root, lane_id=args.lane_id or "", base_seq=int(args.base_seq or 0),
-            milestone=args.milestone, git_sync=args.git_sync, verify_baseline=args.verify_baseline,
-            cleanup_staging=not bool(args.keep_staging), allow_governance_override=bool(args.allow_governance_override),
+            repo_root=args.repo_root, lane_id=args.lane_id or "", base_seq=eff_base_seq,
+            milestone=args.milestone, base_signatures=loaded_sigs, git_sync=args.git_sync,
+            verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
+            allow_governance_override=bool(args.allow_governance_override),
             governance_override_reason=args.override_reason, sandbox_report=args.sandbox_report,
-            governance_token=args.governance_token,
+            governance_token=args.governance_token, barrier_wait_sec=30.0,
         )
         print(ct_res.model_dump_json(indent=2))
         return 0 if ct_res.passed else 1
@@ -123,9 +139,10 @@ def _run_consolidate_sublanes_cli(args: Any) -> int:
     try:
         from _internal.win32_2pc_engine.sublane_consolidator import consolidate_sublanes_and_promote
 
+        eff_base_seq = -1 if args.base_seq is None else int(args.base_seq)
         res = consolidate_sublanes_and_promote(
             repo_root=args.repo_root, parent_lane=args.parent_lane or args.lane_id or "",
-            base_seq=int(args.base_seq or 0), milestone=args.milestone, use_commit_train=bool(args.commit_train),
+            base_seq=eff_base_seq, milestone=args.milestone, use_commit_train=True,
             allow_governance_override=bool(args.allow_governance_override), governance_override_reason=args.override_reason,
             governance_token=args.governance_token, sandbox_report=args.sandbox_report,
             git_sync=bool(args.git_sync), verify_baseline=bool(args.verify_baseline),
@@ -141,12 +158,19 @@ def _run_promote_cli(args: Any) -> int:
     if args.commit_train:
         return _run_commit_train_cli(args)
     try:
+        eff_root = _resolve_repo_root(args.repo_root)
+        auto_consolidate = (
+            bool(args.lane_id)
+            or (eff_root / "nk_tracking" / "oracle_lock.json").is_file()
+            or (eff_root / "nk_tracking" / "commit_train").is_dir()
+        )
         res = promote_staging_to_production(
             repo_root=args.repo_root, milestone=args.milestone, staging_dirname=args.staging_dir,
             git_sync=args.git_sync, verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
             allow_governance_override=bool(args.allow_governance_override), governance_override_reason=args.override_reason,
             sandbox_report=args.sandbox_report, governance_token=args.governance_token,
             enforce_nonce_replay=True, lane_id=args.lane_id,
+            use_multi_journal=True, post_commit_consolidate=auto_consolidate,
         )
         print(json.dumps(res, indent=2))
         return 0

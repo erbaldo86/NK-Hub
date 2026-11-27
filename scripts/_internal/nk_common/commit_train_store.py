@@ -19,6 +19,12 @@ from _internal.nk_common.win32_mutex import repo_path_hash12
 
 GENESIS_HASH: str = "0" * 64
 COMMIT_TRAIN_DIR_REL: Tuple[str, str] = ("nk_tracking", "commit_train")
+_TRAIN_STORE_MUTEX_WAIT_MS: int = 5000
+_HMAC_KEY_MUTEX_NAME: str = "Local\\NK_CommitTrainHmacKey"
+
+
+def _store_mutex_name(resolved_root: Path) -> str:
+    return f"Local\\NK_CommitTrainStore_{repo_path_hash12(resolved_root)}"
 
 
 def casefold_win32_rel(path_str: str) -> str:
@@ -51,17 +57,46 @@ def _read_key_bytes(resolved: Path) -> bytes:
     return raw
 
 
-def ensure_commit_train_hmac_key(key_path: Optional[Union[str, Path]] = None) -> Path:
-    """Crea la chiave HMAC Commit Train su NVMe se assente, verificando non-reparse."""
-    resolved = resolve_commit_train_hmac_key_path(key_path)
+def _write_fd_all(fd: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    written = 0
+    while written < len(view):
+        n_written = os.write(fd, view[written:])
+        if n_written <= 0:
+            raise OSError("Short write su chiave HMAC Commit Train")
+        written += n_written
+    os.fsync(fd)
+
+
+def _create_key_exclusive_unlocked(resolved: Path) -> None:
+    win_long_path(resolved.parent).mkdir(parents=True, exist_ok=True)
+    if is_reparse_entry(resolved.parent) or is_reparse_entry(resolved):
+        raise OSError(f"Reparse point vietato su directory chiave Commit Train: {resolved.parent}")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(str(win_long_path(resolved)), flags, 0o600)
+    except FileExistsError:
+        _read_key_bytes(resolved)
+        return
+    try:
+        _write_fd_all(fd, secrets.token_hex(32).encode("ascii"))
+    finally:
+        os.close(fd)
+
+
+def _ensure_hmac_key_locked(resolved: Path) -> Path:
     if resolved.exists():
         _read_key_bytes(resolved)
         return resolved
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    if is_reparse_entry(resolved.parent):
-        raise OSError(f"Reparse point vietato su directory chiave Commit Train: {resolved.parent}")
-    resolved.write_bytes(secrets.token_hex(32).encode("ascii"))
+    _create_key_exclusive_unlocked(resolved)
     return resolved
+
+
+def ensure_commit_train_hmac_key(key_path: Optional[Union[str, Path]] = None) -> Path:
+    """Crea la chiave HMAC Commit Train su NVMe con mutex foglia e creazione atomica O_EXCL."""
+    resolved = resolve_commit_train_hmac_key_path(key_path)
+    with FailClosedNamedMutex(_HMAC_KEY_MUTEX_NAME, wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        return _ensure_hmac_key_locked(resolved)
 
 
 def sign_commit_train_payload(payload: Dict[str, Any], key_bytes: bytes) -> str:
@@ -99,21 +134,18 @@ def _genesis_head_dict(root: Union[str, Path]) -> Dict[str, Any]:
     }
 
 
-def read_commit_train_head(
-    root: Union[str, Path], *, verify_hmac: bool = True, key_path: Optional[Union[str, Path]] = None,
-) -> Dict[str, Any]:
-    """Legge head.json verificandone HMAC o restituisce il record genesis se assente."""
-    _train_dir, head_path, _hist_path = resolve_commit_train_paths(root)
-    if not head_path.exists():
-        return _genesis_head_dict(root)
-    data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int) or int(data["seq"]) < 0:
-        raise ValueError(f"head.json malformato in {head_path}")
-    if str(data.get("repo_hash12") or "") != repo_path_hash12(Path(root).resolve()):
-        raise ValueError(f"repo_hash12 mismatch in {head_path}")
-    if verify_hmac and not verify_commit_train_signature(data, _read_key_bytes(resolve_commit_train_hmac_key_path(key_path))):
-        raise ValueError(f"Firma HMAC non valida in {head_path}")
-    return data
+def _build_head_from_entry(h12: str, entry: Dict[str, Any], key_bytes: bytes) -> Dict[str, Any]:
+    head: Dict[str, Any] = {
+        "schema_version": "CommitTrainHeadV1",
+        "repo_hash12": h12,
+        "seq": int(entry["seq"]),
+        "last_batch_id": str(entry.get("batch_id") or ""),
+        "last_lane_id": str(entry.get("lane_id") or ""),
+        "last_record_hash": str(entry.get("record_hash") or ""),
+        "updated_at": float(entry.get("timestamp_utc") or time.time()),
+    }
+    head["hmac_sha256"] = sign_commit_train_payload(head, key_bytes)
+    return head
 
 
 def _load_history_entries_unlocked(history_path: Path) -> List[Dict[str, Any]]:
@@ -148,11 +180,103 @@ def _validate_chain_entries(entries: List[Dict[str, Any]], key_bytes: bytes, exp
     return errors
 
 
-def verify_commit_train_chain(
-    root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None,
+def _head_needs_crash_repair(h12: str, head_path: Path, last_seq: int, key_bytes: bytes) -> bool:
+    if not head_path.exists():
+        return True
+    try:
+        data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return True
+    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int):
+        return True
+    head_seq = int(data["seq"])
+    if head_seq < 0:
+        return True
+    if str(data.get("repo_hash12") or "") != h12:
+        return False
+    if head_seq < last_seq:
+        if head_seq == 0 and not data.get("hmac_sha256"):
+            return True
+        return verify_commit_train_signature(data, key_bytes)
+    return False
+
+
+def _maybe_repair_head_unlocked(
+    h12: str, head_path: Path, entries: List[Dict[str, Any]], key_bytes: bytes,
+) -> Optional[Dict[str, Any]]:
+    if not entries:
+        return None
+    last = entries[-1]
+    last_seq = int(last.get("seq", 0))
+    if last_seq <= 0 or not _head_needs_crash_repair(h12, head_path, last_seq, key_bytes):
+        return None
+    repaired = _build_head_from_entry(h12, last, key_bytes)
+    ok_w, err_w = atomic_write_json(
+        head_path, repaired, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry,
+    )
+    if not ok_w:
+        raise OSError(f"Riparazione atomica head.json fallita: {err_w}")
+    return repaired
+
+
+def _read_head_raw_unlocked(
+    resolved_root: Path, h12: str, head_path: Path, *,
+    verify_hmac: bool = True, key_bytes: Optional[bytes] = None, key_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    if not head_path.exists():
+        return _genesis_head_dict(resolved_root)
+    data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int) or int(data["seq"]) < 0:
+        raise ValueError(f"head.json malformato in {head_path}")
+    if str(data.get("repo_hash12") or "") != h12:
+        raise ValueError(f"repo_hash12 mismatch in {head_path}")
+    if verify_hmac:
+        eff_key = key_bytes if key_bytes is not None else _read_key_bytes(resolve_commit_train_hmac_key_path(key_path))
+        if not verify_commit_train_signature(data, eff_key):
+            raise ValueError(f"Firma HMAC non valida in {head_path}")
+    return data
+
+
+def _read_commit_train_head_unlocked(
+    resolved_root: Path, *, verify_hmac: bool = True, key_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    h12 = repo_path_hash12(resolved_root)
+    _train_dir, head_path, history_path = resolve_commit_train_paths(resolved_root)
+    key_bytes: Optional[bytes] = None
+    if history_path.exists():
+        try:
+            entries = _load_history_entries_unlocked(history_path)
+        except (OSError, ValueError):
+            entries = []
+        if entries:
+            try:
+                key_bytes = _read_key_bytes(resolve_commit_train_hmac_key_path(key_path))
+            except (OSError, ValueError):
+                if verify_hmac:
+                    raise
+            if key_bytes is not None and not _validate_chain_entries(entries, key_bytes, expected_repo_hash12=h12):
+                repaired = _maybe_repair_head_unlocked(h12, head_path, entries, key_bytes)
+                if repaired is not None:
+                    return repaired
+    return _read_head_raw_unlocked(
+        resolved_root, h12, head_path, verify_hmac=verify_hmac, key_bytes=key_bytes, key_path=key_path,
+    )
+
+
+def read_commit_train_head(
+    root: Union[str, Path], *, verify_hmac: bool = True, key_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Legge head.json verificandone HMAC o restituisce il record genesis se assente."""
+    resolved_root = Path(root).resolve()
+    with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        return _read_commit_train_head_unlocked(resolved_root, verify_hmac=verify_hmac, key_path=key_path)
+
+
+def _verify_commit_train_chain_unlocked(
+    resolved_root: Path, *, key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
-    """Verifica crittograficamente history.jsonl e head.json in fail-closed."""
-    _train_dir, head_path, history_path = resolve_commit_train_paths(root)
+    h12 = repo_path_hash12(resolved_root)
+    _train_dir, head_path, history_path = resolve_commit_train_paths(resolved_root)
     if not history_path.exists() and not head_path.exists():
         return True, [], []
     errors: List[str] = []
@@ -161,9 +285,14 @@ def verify_commit_train_chain(
         entries = _load_history_entries_unlocked(history_path)
     except Exception as exc:
         return False, [], [f"Errore lettura catena Commit Train: {exc}"]
-    errors.extend(_validate_chain_entries(entries, key_bytes, expected_repo_hash12=repo_path_hash12(Path(root).resolve())))
+    errors.extend(_validate_chain_entries(entries, key_bytes, expected_repo_hash12=h12))
+    if entries and not errors:
+        try:
+            _maybe_repair_head_unlocked(h12, head_path, entries, key_bytes)
+        except Exception as exc:
+            return False, entries, [f"Riparazione head.json fallita: {exc}"]
     try:
-        head = read_commit_train_head(root, verify_hmac=True, key_path=key_path)
+        head = _read_head_raw_unlocked(resolved_root, h12, head_path, verify_hmac=True, key_bytes=key_bytes)
     except Exception as exc:
         return False, entries, errors + [f"Verifica head.json fallita: {exc}"]
     if entries:
@@ -173,6 +302,15 @@ def verify_commit_train_chain(
     elif int(head.get("seq", 0)) != 0:
         errors.append("history.jsonl assente con head.seq > 0")
     return not errors, entries, errors
+
+
+def verify_commit_train_chain(
+    root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None,
+) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
+    """Verifica crittograficamente history.jsonl e head.json in fail-closed."""
+    resolved_root = Path(root).resolve()
+    with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        return _verify_commit_train_chain_unlocked(resolved_root, key_path=key_path)
 
 
 def append_commit_train_entry(
@@ -186,13 +324,13 @@ def append_commit_train_entry(
     key_bytes = _read_key_bytes(key_p)
     train_dir, head_path, history_path = resolve_commit_train_paths(resolved_root)
 
-    with FailClosedNamedMutex(f"Local\\NK_CommitTrainStore_{h12}", wait_ms=5000):
-        ok, entries, errs = verify_commit_train_chain(resolved_root, key_path=key_p)
+    with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        ok, entries, errs = _verify_commit_train_chain_unlocked(resolved_root, key_path=key_p)
         if not ok:
             raise ValueError(f"Catena Commit Train corrotta prima di append: {errs}")
         for existing in entries:
             if existing.get("batch_id") == batch_id:
-                return existing, read_commit_train_head(resolved_root, verify_hmac=True, key_path=key_p)
+                return existing, _read_commit_train_head_unlocked(resolved_root, verify_hmac=True, key_path=key_p)
         now_ts = time.time()
         entry: Dict[str, Any] = {
             "seq": (int(entries[-1]["seq"]) if entries else 0) + 1, "repo_hash12": h12,
@@ -211,23 +349,17 @@ def append_commit_train_entry(
             fh.write(canonical_json_bytes(entry).decode("utf-8") + "\n")
             fh.flush()
             os.fsync(fh.fileno())
-        head: Dict[str, Any] = {
-            "schema_version": "CommitTrainHeadV1", "repo_hash12": h12, "seq": entry["seq"],
-            "last_batch_id": entry["batch_id"], "last_lane_id": entry["lane_id"],
-            "last_record_hash": entry["record_hash"], "updated_at": now_ts,
-        }
-        head["hmac_sha256"] = sign_commit_train_payload(head, key_bytes)
+        head = _build_head_from_entry(h12, entry, key_bytes)
         ok_w, err_w = atomic_write_json(head_path, head, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
         if not ok_w:
             raise OSError(f"Scrittura atomica head.json fallita: {err_w}")
         return entry, head
 
 
-def compute_changed_files_range(
-    root: Union[str, Path], from_seq: int, to_seq: Optional[int] = None, *, key_path: Optional[Union[str, Path]] = None,
+def _compute_changed_files_range_unlocked(
+    resolved_root: Path, from_seq: int, to_seq: Optional[int] = None, *, key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Set[str], Dict[str, str]]:
-    """Restituisce file toccati in (from_seq, to_seq] con confronto case-folded Win32."""
-    ok, entries, errs = verify_commit_train_chain(root, key_path=key_path)
+    ok, entries, errs = _verify_commit_train_chain_unlocked(resolved_root, key_path=key_path)
     if not ok:
         raise ValueError(f"Catena Commit Train non valida per OCC range: {errs}")
     eff_to = int(to_seq) if to_seq is not None else (int(entries[-1]["seq"]) if entries else 0)
@@ -239,3 +371,12 @@ def compute_changed_files_range(
                     changed_cf.add(cf)
                     cf_to_canon[cf] = str(raw_rel).replace("\\", "/").lstrip("/")
     return changed_cf, cf_to_canon
+
+
+def compute_changed_files_range(
+    root: Union[str, Path], from_seq: int, to_seq: Optional[int] = None, *, key_path: Optional[Union[str, Path]] = None,
+) -> Tuple[Set[str], Dict[str, str]]:
+    """Restituisce file toccati in (from_seq, to_seq] con confronto case-folded Win32."""
+    resolved_root = Path(root).resolve()
+    with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        return _compute_changed_files_range_unlocked(resolved_root, from_seq, to_seq=to_seq, key_path=key_path)

@@ -212,9 +212,12 @@ def _reject_invalid_holdout_profile(
 
 
 def _persist_diagnostic_report(
-    report_payload: Dict[str, Any], write_rep_fn: Any, lane_id: Optional[str] = None
+    report_payload: Dict[str, Any],
+    write_rep_fn: Any,
+    lane_id: Optional[str] = None,
+    repo_root: Optional[Path] = None,
 ) -> None:
-    """Salva il report diagnostico DAST in tempdir isolata per lane."""
+    """Salva il report diagnostico DAST in tempdir isolata per repo_root e lane."""
     try:
         diag_dir = Path(tempfile.gettempdir()) / "nk_diagnostics"
         unique_diag_path = write_rep_fn(report_payload, diag_dir)
@@ -222,7 +225,7 @@ def _persist_diagnostic_report(
         write_rep_fn(
             report_payload,
             diag_dir,
-            explicit_output=resolve_dast_lane_report_path(diag_dir, lane_id),
+            explicit_output=resolve_dast_lane_report_path(diag_dir, lane_id, repo_root=repo_root),
         )
     except OSError as exc:
         report_payload["diagnostic_warning"] = str(exc)
@@ -256,7 +259,11 @@ def _attach_failure_tails(
 
 
 def _build_shadow_probe_env(
-    env_fn: Any, hooks_iso_dir: str, sb_dir: Path, lane_id: Optional[str] = None
+    env_fn: Any,
+    hooks_iso_dir: str,
+    sb_dir: Path,
+    lane_id: Optional[str] = None,
+    repo_root: Optional[Path] = None,
 ) -> Dict[str, str]:
     """Costruisce env sanitizzato isolato per i sottoprocessi AST Guard e pytest."""
     env = env_fn()
@@ -268,7 +275,7 @@ def _build_shadow_probe_env(
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONPATH"] = str(sb_dir)
-    env["NK_DAST_PORT"] = str(allocate_dast_port(lane_id))
+    env["NK_DAST_PORT"] = str(allocate_dast_port(lane_id, repo_root=repo_root))
     return env
 
 
@@ -330,14 +337,14 @@ def run_staging_shadow_verification(
     ):
         sb_id, sb_dir_str = sb.sandbox_id, str(sb.sandbox_dir)
         overlay_files, deleted_applied, stripped_holdouts = prepare_staging_overlay(
-            root, snap_stg, sb, norm_prof
+            root, snap_stg, sb, norm_prof, lane_id=norm_lane
         )
         if verify_holdout:
             holdout_res = verify_sandbox_holdouts(
                 root, sb.sandbox_dir, norm_prof, overlay_files, deleted_applied
             )
 
-        env = _build_shadow_probe_env(env_fn, hooks_iso_dir, sb.sandbox_dir, lane_id=norm_lane)
+        env = _build_shadow_probe_env(env_fn, hooks_iso_dir, sb.sandbox_dir, lane_id=norm_lane, repo_root=root)
 
         if run_ast_guard:
             ast_guard_res = _run_ast_guard_on_sandbox(
@@ -369,7 +376,7 @@ def run_staging_shadow_verification(
     if not overall_passed:
         _attach_failure_tails(report_payload, ast_guard_res, pytest_res, holdout_res)
 
-    _persist_diagnostic_report(report_payload, write_rep_fn, lane_id=norm_lane)
+    _persist_diagnostic_report(report_payload, write_rep_fn, lane_id=norm_lane, repo_root=root)
     return report_payload
 
 

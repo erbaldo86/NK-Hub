@@ -39,9 +39,12 @@ from _internal.ast_guard_validator.cli_helpers import (  # noqa: E402
     _build_cli_parser,
     _resolve_pre_codes,
     _run_quality_and_scope_checks,
+    collect_cli_raw_targets_with_lane,
+    expand_py_files_from_targets,
     format_compact_violation,
 )
-from _internal.nk_common.lane_paths import resolve_staging_dir  # noqa: E402
+from _internal.nk_common.lane_paths import resolve_staging_dir  # noqa: E402, F401
+from _internal.nk_common.paths import resolve_workspace_root  # noqa: E402
 
 _EXPORTS_LOADED = False
 
@@ -144,21 +147,16 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _expand_py_files_from_targets(targets_to_scan: List[Path]) -> List[Path]:
-    py_files: List[Path] = []
-    for t in targets_to_scan:
-        if t.is_file() and t.suffix == ".py":
-            py_files.append(t)
-        elif t.is_dir():
-            py_files.extend(
-                sorted([f for f in t.rglob("*.py") if "__pycache__" not in f.parts])
-            )
-    return sorted(list(dict.fromkeys(py_files)))
+def _expand_py_files_from_targets(
+    targets_to_scan: List[Path], exclude_lanes: bool = False
+) -> List[Path]:
+    return expand_py_files_from_targets(targets_to_scan, exclude_lanes=exclude_lanes)
 
 
 def _collect_direct_targets_and_files(
     raw_targets: List[Tuple[str, bool]],
     scan_root: Path,
+    exclude_lanes: bool = False,
 ) -> Tuple[List[Path], List[Path], Optional[str]]:
     targets_to_scan: List[Path] = []
     for raw_target, require_dir in raw_targets:
@@ -176,29 +174,15 @@ def _collect_direct_targets_and_files(
         if require_dir and not p.is_dir():
             return [], [], f"Stage directory is not a directory: {p}"
         targets_to_scan.append(p)
-    return _expand_py_files_from_targets(targets_to_scan), targets_to_scan, None
+    return _expand_py_files_from_targets(targets_to_scan, exclude_lanes=exclude_lanes), targets_to_scan, None
 
 
 def _collect_cli_raw_targets(
-    args: argparse.Namespace, scan_root: Path, lane_id_arg: Optional[str]
-) -> List[tuple[str, bool]]:
+    args: Any, scan_root: Path, lane_id_arg: Optional[str]
+) -> List[Tuple[str, bool]]:
     """Costruisce la lista normalizzata di target CLI per ast_guard_validator."""
-    raw_targets: List[tuple[str, bool]] = []
-    if args.stage_dir is not None or (
-        lane_id_arg is not None and not getattr(args, "overlay_staging", False)
-    ):
-        resolved_stg, _ = resolve_staging_dir(
-            scan_root, staging_dir=args.stage_dir, lane_id=lane_id_arg
-        )
-        raw_targets.append((str(resolved_stg), True))
-    if args.target is not None:
-        raw_targets.append((str(args.target), False))
-    if args.target_path:
-        if isinstance(args.target_path, list):
-            raw_targets.extend((str(x), False) for x in args.target_path if str(x).strip())
-        elif str(args.target_path).strip():
-            raw_targets.append((str(args.target_path).strip(), False))
-    return raw_targets or [("all", False)]
+    raw_targets, _ = collect_cli_raw_targets_with_lane(args, scan_root, lane_id_arg)
+    return raw_targets
 
 
 def main() -> int:
@@ -211,12 +195,7 @@ def main() -> int:
         _write_json_atomic,
     )
 
-    script_dir = Path(__file__).resolve().parent
-    workspace_root = (
-        script_dir.parent.parent
-        if script_dir.parent.name == ".staging"
-        else script_dir.parent
-    )
+    workspace_root = Path(resolve_workspace_root(__file__)).resolve()
     lane_id_arg = getattr(args, "lane_id", None)
 
     def _fail_closed_missing(msg: str) -> int:
@@ -248,8 +227,10 @@ def main() -> int:
         scan_root = cwd_resolved
 
     try:
-        raw_targets = _collect_cli_raw_targets(args, scan_root, lane_id_arg)
-    except ValueError as exc:
+        raw_targets, exclude_lanes = collect_cli_raw_targets_with_lane(
+            args, scan_root, lane_id_arg
+        )
+    except (ValueError, OSError) as exc:
         return _fail_closed_missing(str(exc))
 
     allowed_set = {
@@ -278,7 +259,7 @@ def main() -> int:
         effective_ws = prod_root
     else:
         py_files, targets_to_scan, err_msg = _collect_direct_targets_and_files(
-            raw_targets, scan_root
+            raw_targets, scan_root, exclude_lanes=exclude_lanes
         )
         if err_msg:
             return _fail_closed_missing(err_msg)

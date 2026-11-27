@@ -24,7 +24,7 @@ from _internal.nk_common.staging_manifest import is_reparse_entry as _is_reparse
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
 
 _MIRROR_DIRS: Sequence[str] = (
-    "scripts", "tests", ".agents", "nk_genome", "nk_docs_and_setup", "nk_tracking",
+    "scripts", "tests", ".agents", ".github", "nk_genome", "nk_docs_and_setup", "nk_tracking",
     "src", "src_app", "app", "config", "deploy", "static", "templates", "frontend", "migrations",
     "public", "pages", "components", "lib", "hooks", "styles", "e2e", "playwright",
     "packages", "apps", "client", "web", "server", "api", "shared", "prisma", "__tests__",
@@ -48,7 +48,7 @@ _IGNORED: Set[str] = {"__pycache__", ".pytest_cache", ".git", ".venv", "venv", "
 def _handle_rm_readonly(func: Any, path: str, _exc: Any) -> None:
     """Rimuove il bit sola lettura su Windows durante la pulizia."""
     try:
-        os.chmod(path, stat.S_IWRITE)
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
         func(path)
     except OSError:
         pass

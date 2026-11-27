@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.lane_leases import get_active_leased_pids_and_ports
 from _internal.nk_common.paths import (
     cmd_mentions_nk_proget_online,
     is_nk_proget_online_path,
@@ -252,64 +253,35 @@ def _call_target_fn(target_fn: Any, pid: int, resolved_ws: Path, strict_scope: b
     return bool(target_fn(pid, resolved_ws))
 
 
-def _scan_netstat_listening_pids(
-    *,
-    port_set: Optional[Set[int]] = None,
-    port_range: Optional[Tuple[int, int]] = None,
-    workspace_root: Optional[Path | str] = None,
-    strict_scope: bool = False,
+def _parse_scan_line_pairs(line: str) -> List[Tuple[int, int]]:
+    """Estrae coppie (port, pid) da una riga netstat LISTENING o ss LISTEN."""
+    pairs: List[Tuple[int, int]] = []
+    if "LISTENING" in line:
+        parts = line.split()
+        if len(parts) >= 5 and ":" in parts[1]:
+            try:
+                pairs.append((int(parts[1].rsplit(":", 1)[1]), int(parts[-1])))
+            except ValueError:
+                return []
+    elif line.startswith("LISTEN"):
+        parts = line.split()
+        if len(parts) >= 4 and ":" in parts[3]:
+            local_tok = parts[3].replace("[", "").replace("]", "")
+            try:
+                port_num = int(local_tok.rsplit(":", 1)[1])
+            except ValueError:
+                return []
+            for pid_txt in re.findall(r"pid=(\d+)", line):
+                pairs.append((port_num, int(pid_txt)))
+    return pairs
+
+
+def _filter_candidate_pids(
+    candidate_pids: Set[int], resolved_ws: Path, strict_scope: bool, sys_mod: Any
 ) -> Set[int]:
-    """Scansiona le porte LISTENING tramite netstat o ss con filtro fail-closed."""
     pids: Set[int] = set()
-    current_pid = os.getpid()
-    default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
-    resolved_ws = Path(workspace_root).resolve() if workspace_root is not None else default_ws
-    sub_mod = _facade_attr("subprocess", subprocess)
-    sys_mod = _facade_attr("sys", sys)
-
-    candidate_pids: Set[int] = set()
-    scan_cmd = ["netstat", "-ano"] if sys_mod.platform == "win32" else ["ss", "-ltnp"]
-    try:
-        output = sub_mod.check_output(
-            scan_cmd, shell=False, text=True, encoding="utf-8", errors="replace", stderr=sub_mod.DEVNULL, timeout=5.0,
-        )
-        for line in output.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            line_ports_pids: List[Tuple[int, int]] = []
-            if "LISTENING" in line:
-                parts = line.split()
-                if len(parts) >= 5 and ":" in parts[1]:
-                    try:
-                        line_ports_pids.append((int(parts[1].rsplit(":", 1)[1]), int(parts[-1])))
-                    except ValueError:
-                        continue
-            elif line.startswith("LISTEN"):
-                parts = line.split()
-                if len(parts) >= 4 and ":" in parts[3]:
-                    local_tok = parts[3].replace("[", "").replace("]", "")
-                    try:
-                        port_num = int(local_tok.rsplit(":", 1)[1])
-                    except ValueError:
-                        continue
-                    for pid_txt in re.findall(r"pid=(\d+)", line):
-                        line_ports_pids.append((port_num, int(pid_txt)))
-            for port_num, pid in line_ports_pids:
-                if pid <= 0 or pid == current_pid:
-                    continue
-                if port_set is not None and port_num not in port_set:
-                    continue
-                if port_range is not None and not (port_range[0] <= port_num <= port_range[1]):
-                    continue
-                candidate_pids.add(pid)
-    except Exception as exc:
-        print(f"Avviso durante la scansione porte: {exc}", file=sys.stderr)
-        return pids
-
     if not candidate_pids:
         return pids
-
     has_ps = bool(_facade_attr("_HAS_PSUTIL", _HAS_PSUTIL))
     ps_mod = _facade_attr("psutil", psutil)
     target_fn = _facade_attr("is_target_workspace_process", is_target_workspace_process)
@@ -329,3 +301,41 @@ def _scan_netstat_listening_pids(
         if _call_target_fn(target_fn, pid, resolved_ws, strict_scope):
             pids.add(pid)
     return pids
+
+
+def _scan_netstat_listening_pids(
+    *,
+    port_set: Optional[Set[int]] = None,
+    port_range: Optional[Tuple[int, int]] = None,
+    workspace_root: Optional[Path | str] = None,
+    strict_scope: bool = False,
+    exclude_lane_id: Optional[str] = None,
+) -> Set[int]:
+    """Scansiona le porte LISTENING tramite netstat o ss con filtro fail-closed e skip lease."""
+    current_pid = os.getpid()
+    default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
+    resolved_ws = Path(workspace_root).resolve() if workspace_root is not None else default_ws
+    leased_pids, leased_ports = get_active_leased_pids_and_ports(resolved_ws, exclude_lane_id=exclude_lane_id)
+    sub_mod = _facade_attr("subprocess", subprocess)
+    sys_mod = _facade_attr("sys", sys)
+
+    candidate_pids: Set[int] = set()
+    scan_cmd = ["netstat", "-ano"] if sys_mod.platform == "win32" else ["ss", "-ltnp"]
+    try:
+        output = sub_mod.check_output(
+            scan_cmd, shell=False, text=True, encoding="utf-8", errors="replace", stderr=sub_mod.DEVNULL, timeout=5.0,
+        )
+        for line in output.splitlines():
+            for port_num, pid in _parse_scan_line_pairs(line.strip()):
+                if pid <= 0 or pid == current_pid or pid in leased_pids or port_num in leased_ports:
+                    continue
+                if port_set is not None and port_num not in port_set:
+                    continue
+                if port_range is not None and not (port_range[0] <= port_num <= port_range[1]):
+                    continue
+                candidate_pids.add(pid)
+    except Exception as exc:
+        print(f"Avviso durante la scansione porte: {exc}", file=sys.stderr)
+        return set()
+
+    return _filter_candidate_pids(candidate_pids, resolved_ws, strict_scope, sys_mod)

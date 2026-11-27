@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Stato `DOM-00`
 
-Il dominio `DOM-00` governa il bootstrap zero-discovery, il plugin `nk-gate`, gli hook runtime e le regole anti-crash (`NK-GEN-1.0.0`).
+Il dominio `DOM-00` governa il bootstrap zero-discovery, il plugin `nk-gate`, gli hook runtime e le regole anti-crash (`NK-GEN-4.1.6-POST-V4-HARDENING`).
 I path operativi risiedono in `../00_GENOME_INDEX.md`, `shards/DOM-00.json` e `.agents/plugins/nk-gate/`.
 
 | ID | Componente Reale | Percorso Canonico | Funzione Chiave |
@@ -14,26 +14,29 @@ I path operativi risiedono in `../00_GENOME_INDEX.md`, `shards/DOM-00.json` e `.
 | `B-05` | Plugin Hook & Mount | `.agents/plugins/nk-gate/` | Monta `6/6` sub-agenti foglia e `rules/AGENTS.md` senza frontmatter |
 | `B-06` | Hook Runtime | `.agents/plugins/nk-gate/hooks.json` | Esegue `5` hook con `python -S -B -u` senza `site-packages` |
 
-## 2. Hardening Hook (`nk_hook_gate.py` e `nk_acs_fastguard.py`)
+## 2. Hardening Hook (`nk_hook_gate.py`, `ast_alias_guard.py` e `nk_acs_fastguard.py`)
 
 Tutti gli hook in `.agents/plugins/nk-gate/hooks.json` usano `python -S -B -u` per avvio istantaneo deterministico.
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Garanzia Operativa |
 | :--- | :--- | :--- | :--- |
-| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 500` LOC) | Guard `PreToolUse` su shell e `call_mcp_tool`, fail-closed |
-| `H-02` | `scripts/nk_acs_fastguard.py` | `_internal/nk_acs_fastguard/` (`<= 500` LOC) | Legge `saturation_thresholds.json` stdlib, isola `sessions/` |
+| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 400` LOC) | Guard `PreToolUse` su shell e `call_mcp_tool`, fail-closed |
+| `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia `pure stdlib -S` (zero `_internal`) | Rileva alias AST, `symtab` path-like e env tamper |
+| `H-03` | `scripts/_internal/nk_hook_gate/guard_helpers_v4.py` | Helper `v4` (`pure stdlib -S`) + `ast_inline_guard.py` | Filtra `$env:`, citazioni CLI, ownership corsie e blocchi inline |
+| `H-04` | `scripts/nk_acs_fastguard.py` | `_internal/nk_acs_fastguard/` (`<= 400` LOC) | Legge `saturation_thresholds.json` stdlib, isola `sessions/` |
 
 Vincoli operativi attivi per `DOM-00`:
 1. **Guard `PreToolUse`:** `nk_hook_gate.py` blocca redirezioni non quotate, mutazioni fuori `.staging/` e `call_mcp_tool` di scrittura.
-2. **Re-Trigger L0 Incrementale:** `[RULE-00.6]` forza `--meta-prompt-gate` prima di ogni scrittura e `l0_gate_<cid>.json` sblocca l'hook.
-3. **Baseline `--enforce-stop`:** registra il delta token intermedio evitando falsi blocchi con evidenza valida.
-4. **Onboarding a `16` Shortcut:** `[RULE-00.5]` riconosce `8` trigger legacy e `8` trigger `Generation` in singolo passaggio CLI.
+2. **Analisi Alias AST (`ast_alias_guard.py`):** Traccia import `os`/`shutil`/`pathlib`/`io`, `symtab` e variabili d'ambiente protette sotto `python -S`.
+3. **Re-Trigger L0 Incrementale:** `[RULE-00.6]` forza `--meta-prompt-gate` prima di ogni scrittura e `l0_gate_<cid>.json` sblocca l'hook.
+4. **Baseline `--enforce-stop`:** Registra il delta token intermedio evitando falsi blocchi con evidenza valida.
+5. **Onboarding a `16` Shortcut:** `[RULE-00.5]` riconosce `8` trigger legacy e `8` trigger `Generation` in singolo passaggio CLI.
 
 ## 3. Flusso Single-Gate e Criteri di Verifica
 
 ```text
 Prompt / Comando --> Hook (python -S -B -u) --> nk_acs_fastguard + nk_hook_gate
-                 --> PreToolUse Guard       --> Blocca scritture fuori .staging/ e MCP
+                 --> PreToolUse Guard       --> ast_alias_guard + guard_helpers_v4 + ast_inline_guard
                  --> VibeSprintRouter       --> Single-Gate Mode D o 16 shortcut avvio
 ```
 

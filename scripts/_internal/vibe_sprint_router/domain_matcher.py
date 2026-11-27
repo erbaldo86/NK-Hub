@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from _internal.vibe_sprint_router.constants_core import (
     _DEFAULT_WORKSPACE_ROOT,
@@ -29,6 +29,22 @@ from _internal.vibe_sprint_router.routing_helpers import (
 )
 
 
+def _resolve_shard_file_path(base_dir: Path, rel_path: str) -> Optional[Path]:
+    """Risolve uno shard JSON in base_dir con fallback su nk_genome di produzione."""
+    shard_file = base_dir / str(rel_path)
+    if shard_file.is_file():
+        return shard_file
+    prod_genome_dir = next(
+        (anc.parent / "nk_genome" for anc in base_dir.parents if anc.name == ".staging"),
+        None,
+    )
+    if prod_genome_dir is not None:
+        alt_file = prod_genome_dir / str(rel_path)
+        if alt_file.is_file():
+            return alt_file
+    return None
+
+
 def _rehydrate_router_manifest_shards(
     manifest_path: Path, slim_data: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -45,12 +61,8 @@ def _rehydrate_router_manifest_shards(
     for shard_id, rel_path in sorted(shards_decl.items()):
         if shard_id in ("DOM-00", "DOM-06"):
             continue
-        shard_file = base_dir / str(rel_path)
-        if not shard_file.is_file() and base_dir.parent.name == ".staging":
-            alt_file = base_dir.parent.parent / "nk_genome" / str(rel_path)
-            if alt_file.is_file():
-                shard_file = alt_file
-        if not shard_file.is_file():
+        shard_file = _resolve_shard_file_path(base_dir, str(rel_path))
+        if shard_file is None:
             continue
         try:
             sdata = json.loads(shard_file.read_text(encoding="utf-8"))

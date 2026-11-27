@@ -4,27 +4,20 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional, Set
 
 from _internal.ast_repo_mapper.facade_resolver import (
     extract_python_module_symbols,
     internal_deps_still_valid,
+    is_file_stamp_valid,
+    read_and_stamp_file,
 )
 from _internal.ast_repo_mapper.generator import RepoMapGenerator
 from _internal.ast_repo_mapper.models import (
-    CACHE_SCHEMA_VERSION,
-    EdgeType,
-    RepoMapConfig,
-    RepoMapResult,
-    SymbolEdge,
-    SymbolGraph,
-    SymbolNode,
-    SymbolType,
+    CACHE_SCHEMA_VERSION, EdgeType, RepoMapConfig, RepoMapResult, SymbolEdge, SymbolGraph, SymbolNode, SymbolType,
 )
-from _internal.ast_repo_mapper.polyglot_and_cache import (
-    AtomicCacheManager,
-    PolyglotExtractor,
-)
+from _internal.ast_repo_mapper.polyglot_and_cache import AtomicCacheManager, PolyglotExtractor
 from _internal.nk_common.io import atomic_write_text
 
 
@@ -36,6 +29,57 @@ def export_markdown_snapshot(root_dir: Path, output_path: Path, max_tokens: int 
     if not ok:
         raise OSError(err or f"Scrittura atomica snapshot repo_map fallita: {output_path}")
     return res
+
+
+def _collect_staging_subgraph_files(
+    staging_root: Path,
+    staging_excluded: Set[str],
+    subgraph_exts: Set[str],
+    file_map: Dict[str, Path],
+) -> None:
+    """Raccoglie i file sorgente da .staging/ escludendo solo il prefisso top-level .staging/lanes/."""
+    if not (staging_root.exists() and staging_root.is_dir()):
+        return
+    for dirpath, dirnames, filenames in os.walk(staging_root, topdown=True):
+        dpath = Path(dirpath)
+        is_staging_top = dpath == staging_root
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in staging_excluded and not (is_staging_top and d == "lanes")
+        ]
+        for fname in filenames:
+            p = dpath / fname
+            if p.suffix.lower() not in subgraph_exts:
+                continue
+            try:
+                rel_parts = p.relative_to(staging_root).parts
+            except ValueError:
+                rel_parts = p.parts
+            if any(part in staging_excluded for part in rel_parts):
+                continue
+            if rel_parts and rel_parts[0] == "lanes":
+                continue
+            file_map[str(p.relative_to(staging_root)).replace("\\", "/")] = p
+
+
+def _is_subgraph_cache_hit(c_entry: Any, file_path: Path) -> bool:
+    """Verifica la validita della cache AST inclusi SHA-256, finestra racy-mtime e internal_deps."""
+    return bool(
+        isinstance(c_entry, dict)
+        and c_entry.get("abs_path") == str(file_path)
+        and "nodes" in c_entry
+        and "edges" in c_entry
+        and "scope_calls" in c_entry
+        and is_file_stamp_valid(
+            file_path,
+            c_entry.get("mtime_ns"),
+            c_entry.get("size"),
+            c_entry.get("sha256"),
+            cached_at_ns=c_entry.get("cached_at_ns"),
+        )
+        and internal_deps_still_valid(c_entry)
+    )
 
 
 def query_symbol_subgraph(
@@ -74,23 +118,12 @@ def query_symbol_subgraph(
                 file_map[rel_key] = p
 
     master_graph = SymbolGraph()
-    staging_root = root_dir / ".staging"
-    if staging_root.exists() and staging_root.is_dir():
-        staging_excluded = RepoMapGenerator.EXCLUDED_DIRS - {".staging"}
-        for dirpath, dirnames, filenames in os.walk(staging_root, topdown=True):
-            dirnames[:] = [d for d in dirnames if d not in staging_excluded]
-            dpath = Path(dirpath)
-            for fname in filenames:
-                p = dpath / fname
-                if p.suffix.lower() in subgraph_exts:
-                    try:
-                        rel_parts = p.relative_to(staging_root).parts
-                    except ValueError:
-                        rel_parts = p.parts
-                    if any(part in staging_excluded for part in rel_parts):
-                        continue
-                    rel_key = str(p.relative_to(staging_root)).replace("\\", "/")
-                    file_map[rel_key] = p
+    _collect_staging_subgraph_files(
+        root_dir / ".staging",
+        RepoMapGenerator.EXCLUDED_DIRS - {".staging"},
+        subgraph_exts,
+        file_map,
+    )
     scope_calls: Dict[str, Set[str]] = {}
     node_by_id: Dict[str, SymbolNode] = {}
 
@@ -104,23 +137,8 @@ def query_symbol_subgraph(
     cache_dirty = False
 
     for rel_str, file_path in sorted(file_map.items()):
-        try:
-            st = file_path.stat()
-            mtime, size = st.st_mtime, st.st_size
-        except OSError:
-            continue
-
         c_entry = cached_files.get(rel_str)
-        if (
-            c_entry
-            and c_entry.get("mtime") == mtime
-            and c_entry.get("size") == size
-            and c_entry.get("abs_path") == str(file_path)
-            and "nodes" in c_entry
-            and "edges" in c_entry
-            and "scope_calls" in c_entry
-            and internal_deps_still_valid(c_entry)
-        ):
+        if _is_subgraph_cache_hit(c_entry, file_path):
             for nd in c_entry.get("nodes", []):
                 try:
                     node = SymbolNode.model_validate(nd)
@@ -138,9 +156,10 @@ def query_symbol_subgraph(
             continue
 
         try:
-            content = file_path.read_text(encoding="utf-8", errors="replace")
+            content, (mtime_ns, size, sha256) = read_and_stamp_file(file_path)
         except Exception:
             continue
+        cached_at_ns = time.time_ns()
 
         file_nodes: List[SymbolNode] = []
         file_edges: List[SymbolEdge] = []
@@ -179,8 +198,10 @@ def query_symbol_subgraph(
 
         cached_files[rel_str] = {
             "abs_path": str(file_path),
-            "mtime": mtime,
+            "mtime_ns": mtime_ns,
             "size": size,
+            "sha256": sha256,
+            "cached_at_ns": cached_at_ns,
             "internal_deps": internal_deps,
             "nodes": [n.model_dump() for n in file_nodes],
             "edges": [e.model_dump() for e in file_edges],

@@ -159,9 +159,9 @@ class HealingSnapshotManager:
 
     def evaluate_fitness(
         self, current_passed: int, current_failed: int, prev_passed: int, prev_failed: int, exit_code: int,
-        *, allow_equivalent_green: bool = False, delta_cc: int = 0, ast_sast_violations: int = 0,
+        *, allow_equivalent_green: bool = False, allow_compaction: bool = False, delta_cc: int = 0, ast_sast_violations: int = 0,
     ) -> FitnessReport:
-        reg_reason = _check_regression_reason(current_passed, current_failed, prev_passed, prev_failed, exit_code)
+        reg_reason = _check_regression_reason(current_passed, current_failed, prev_passed, prev_failed, exit_code, allow_compaction=allow_compaction)
         if reg_reason is not None:
             return FitnessReport(verdict=FitnessVerdict.REGRESSION, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason=reg_reason)
 
@@ -171,7 +171,7 @@ class HealingSnapshotManager:
             return FitnessReport(verdict=FitnessVerdict.PASSED, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason="All tests passed successfully with strict monotonic gain (0 failures).")
         if monotonic_gain and current_failed < prev_failed and exit_code in (0, 1):
             return FitnessReport(verdict=FitnessVerdict.IMPROVED, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason=f"Failures reduced from {prev_failed} to {current_failed} (passed: {current_passed}).")
-        if _check_equivalent_green(allow_equivalent_green, exit_code, current_passed, current_failed, prev_passed, prev_failed, delta_cc, ast_sast_violations):
+        if _check_equivalent_green(allow_equivalent_green, exit_code, current_passed, current_failed, prev_passed, prev_failed, delta_cc, ast_sast_violations, allow_compaction=allow_compaction):
             return FitnessReport(verdict=FitnessVerdict.REFACTOR_EQUIVALENT, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason="Equivalent green refactoring accepted (0 failures, delta_cc <= 0, 0 AST/SAST violations).")
         return FitnessReport(verdict=FitnessVerdict.NEUTRAL, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason="Test count unchanged or no monotonic gain.")
 

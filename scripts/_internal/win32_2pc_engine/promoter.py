@@ -19,12 +19,20 @@ from . import constants as _consts
 from . import staging_guards as _guards
 from .constants import TwoPhaseCommitError, compute_crc32, compute_sha256
 from .engine import TwoPhaseCommitEngine
-from .io_and_paths import _assert_no_external_reparse, _resolve_repo_root, _unlink_with_retry, _win_long_path, get_repo_batch_mutex_name
+from .io_and_paths import (
+    _assert_no_external_reparse, _resolve_repo_root,
+    _unlink_with_retry, _win_long_path, get_repo_batch_mutex_name,
+)
 from .journal import BatchJournalV2
 from .journal_multi import MultiBatchJournalV3
+from .lock_refreeze import verify_impacted_locks_pre_swap
 from .mutex import Win32NamedMutex
 from .nonce_store import flush_pending_batch_nonces, governance_batch_nonce_scope
-from .post_commit_consolidator import consolidate_post_commit
+from .post_commit_consolidator import (
+    _cleanup_roll_forward_staging,  # noqa: F401
+    _roll_forward_committed_batch,
+    consolidate_post_commit,
+)
 from .promoter_helpers import collect_staged_payloads, collect_validated_deletions, run_git_sync  # noqa: F401
 from .tensor_session_guard import (
     _finalize_promotion_records, _prune_deleted_parent_dirs, _resolve_tensor_nonce_enforce,
@@ -122,25 +130,6 @@ def _begin_promote_journal(
     return bid, None, jr, bd, json.loads(_win_long_path(jr / "active_batch.json").read_text(encoding="utf-8-sig"))
 
 
-def _roll_forward_committed_batch(manifest: Dict[str, Any], root: Path, ct_key: Optional[Union[str, Path]]) -> None:
-    """Completa in modo idempotente il roll-forward di un batch COMMITTED_FS."""
-    meta = manifest.get("metadata")
-    if not isinstance(meta, dict) or meta.get("post_consolidate") is not True:
-        return
-    raw_lane = manifest.get("lane_id")
-    norm_lane = None if raw_lane in (None, "", "legacy") else str(raw_lane)
-    consolidate_post_commit(
-        root,
-        batch_id=str(manifest.get("batch_id") or ""),
-        lane_id=norm_lane,
-        milestone=manifest.get("milestone"),
-        committed_files=list(meta.get("committed_files", ())),
-        deleted_files=list(meta.get("deleted_files", ())),
-        staging_manifest_sha256=str(meta.get("staging_manifest_sha256") or ("0" * 64)),
-        key_path=ct_key,
-    )
-
-
 def _recover_multi_batches_fail_closed(root: Path, ct_key: Optional[Union[str, Path]]) -> None:
     """Esegue recovery MultiBatchJournalV3 fallendo chiuso su ERROR o UNKNOWN_STATE_ERROR."""
     outcomes = MultiBatchJournalV3.recover_all_batches(
@@ -151,18 +140,47 @@ def _recover_multi_batches_fail_closed(root: Path, ct_key: Optional[Union[str, P
         raise TwoPhaseCommitError(f"Recovery MultiBatchJournalV3 fallito (fail-closed): {failed[:3]}")
 
 
+def _mark_batch_committed_fs(
+    eff_multi: bool, jf: Optional[Path], *, post_consolidate: bool,
+    committed: List[Dict[str, Any]], deleted: List[str], stg_sha: str,
+    pre_lock_valid: bool, has_valid_gov_token: bool,
+    bl_upd: Optional[Dict[str, Any]], exp_bl_sha: Optional[str],
+    cleanup_staging: bool, staging_dir: Path, staging_files: List[Path],
+) -> None:
+    if not (eff_multi and jf is not None):
+        return
+    MultiBatchJournalV3.transition_state(
+        jf, "COMMITTED_FS",
+        extra={
+            "post_consolidate": bool(post_consolidate),
+            "committed_files": [c["relative_path"] for c in committed],
+            "deleted_files": deleted,
+            "staging_manifest_sha256": stg_sha,
+            "pre_lock_valid": bool(pre_lock_valid),
+            "has_valid_gov_token": bool(has_valid_gov_token),
+            "baseline_metrics_update": bl_upd,
+            "expected_baseline_sha256": exp_bl_sha,
+            "cleanup_staging": bool(cleanup_staging),
+            "staging_dir": str(staging_dir),
+            "staging_files_rel": [p.relative_to(staging_dir).as_posix() for p in staging_files],
+        },
+    )
+
+
 def _finalize_journal_and_consolidate(
     root: Path, *, bid: str, jf: Optional[Path], jr: Optional[Path], bd: Optional[Path],
     use_multi: bool, post_consolidate: bool, norm_lane: Optional[str], milestone: Optional[str],
     committed: List[Dict[str, Any]], deleted: List[str], stg_sha: str,
     bl_upd: Optional[Dict[str, Any]], exp_bl_sha: Optional[str], ct_key: Optional[Union[str, Path]],
+    pre_lock_valid: bool = True, has_valid_gov_token: bool = False,
 ) -> Dict[str, Any]:
     cons_res: Dict[str, Any] = {}
     if post_consolidate:
         cons_res = consolidate_post_commit(
             root, batch_id=bid or f"batch_{uuid.uuid4().hex[:8]}", lane_id=norm_lane, milestone=milestone,
             committed_files=[c["relative_path"] for c in committed], deleted_files=deleted,
-            staging_manifest_sha256=stg_sha, baseline_metrics_update=bl_upd, expected_baseline_sha256=exp_bl_sha, key_path=ct_key,
+            staging_manifest_sha256=stg_sha, baseline_metrics_update=bl_upd, expected_baseline_sha256=exp_bl_sha,
+            key_path=ct_key, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
         )
     else:
         close_active_tensor_session_post_commit(root, lane_id=norm_lane)
@@ -214,6 +232,24 @@ def _apply_fs_writes_and_deletes(
     return committed, deleted
 
 
+def _build_promote_result(
+    milestone: Optional[str], batch_id: str, committed: List[Dict[str, Any]],
+    unchanged: List[str], deleted: List[str], effective_git_sync: bool,
+    overridden_paths: List[str], norm_lane: Optional[str], cons_res: Dict[str, Any],
+) -> Dict[str, Any]:
+    out_res: Dict[str, Any] = {
+        "status": "SUCCESS", "passed": True, "milestone": milestone, "batch_id": batch_id,
+        "committed_files": committed, "unchanged_files": unchanged, "deleted_files": deleted,
+        "git_sync": effective_git_sync, "governance_override_recorded": bool(overridden_paths),
+    }
+    if norm_lane is not None:
+        out_res["lane_id"] = norm_lane
+    for extra_k in ("committed_seq", "refrozen_locks"):
+        if extra_k in cons_res:
+            out_res[extra_k] = cons_res[extra_k]
+    return out_res
+
+
 def promote_staging_to_production(
     repo_root: Optional[Union[str, Path]] = None, milestone: Optional[str] = None, staging_dirname: str = ".staging",
     subdirs: Optional[List[str]] = None, git_sync: bool = False, verify_baseline: bool = False, cleanup_staging: bool = True,
@@ -223,8 +259,9 @@ def promote_staging_to_production(
     use_multi_journal: bool = False, post_commit_consolidate: bool = False, commit_train_key_path: Optional[Union[str, Path]] = None,
     baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Promuove in modo atomico i file da .staging/[lanes/<id>/] con Goldilocks Nonce e CAS."""
+    """Promuove in modo atomico i file da .staging/[lanes/<id>/] con Goldilocks Nonce e JournalV3."""
     root, real_root, staging_dir, norm_lane, excl_lanes = _resolve_promote_context(repo_root, staging_dirname, lane_id)
+    eff_multi = bool(use_multi_journal or post_commit_consolidate or norm_lane is not None)
     unchanged, overridden_paths = [], []
 
     with Win32NamedMutex(get_repo_batch_mutex_name(root), timeout_ms=15000, is_path=False):
@@ -234,6 +271,7 @@ def promote_staging_to_production(
             raise FileNotFoundError(f"Staging directory does not exist: {staging_dir}")
 
         engine = TwoPhaseCommitEngine()
+        engine.wal.repo_root = real_root
         _recover_multi_batches_fail_closed(root, commit_train_key_path)
         engine.wal.recover(root, stale_age_sec=60.0)
         staging_files = _consts._get_facade_attr("_scan_staging_canonical", _guards._scan_staging_canonical)(staging_dir, real_root, subdirs=subdirs)
@@ -270,7 +308,10 @@ def promote_staging_to_production(
 
             to_promote = _filter_to_promote_entries(staged_payloads, unchanged)
             batch_targets: List[Tuple[str, Path]] = [(str(rp), pf) for _, rp, pf, _, _ in to_promote] + list(validated_deletions)
-            batch_id, jf, jr, bd, active_manifest = _begin_promote_journal(root, batch_targets, use_multi=use_multi_journal, norm_lane=norm_lane, milestone=milestone or "")
+            if post_commit_consolidate:
+                verify_impacted_locks_pre_swap(root, [str(rp) for rp, _ in batch_targets])
+            pre_lock_valid, has_valid_gov_token = True, bool(overridden_paths)
+            batch_id, jf, jr, bd, active_manifest = _begin_promote_journal(root, batch_targets, use_multi=eff_multi, norm_lane=norm_lane, milestone=milestone or "")
 
             def _rollback_batch() -> None:
                 if active_manifest is None:
@@ -280,7 +321,7 @@ def promote_staging_to_production(
                     BatchJournalV2.rollback_from_manifest(active_manifest, bd)
                     ok_rb = True
                 finally:
-                    if ok_rb and use_multi_journal and jf is not None:
+                    if ok_rb and eff_multi and jf is not None:
                         MultiBatchJournalV3.cleanup_batch(jf, bd)
                     elif ok_rb and jr is not None:
                         BatchJournalV2.cleanup_journal(jr, bd)
@@ -292,34 +333,21 @@ def promote_staging_to_production(
                 raise
 
         committed, deleted = _apply_fs_writes_and_deletes(engine, root, real_root, to_promote, validated_deletions, _rollback_batch)
-        if use_multi_journal and jf is not None:
-            MultiBatchJournalV3.transition_state(
-                jf,
-                "COMMITTED_FS",
-                extra={
-                    "post_consolidate": bool(post_commit_consolidate),
-                    "committed_files": [c["relative_path"] for c in committed],
-                    "deleted_files": deleted,
-                    "staging_manifest_sha256": stg_manifest_sha,
-                },
-            )
-        if cleanup_staging:
-            _consts._get_facade_attr("_cleanup_promoted_staging", _guards._cleanup_promoted_staging)(staging_dir=staging_dir, promoted_files=staging_files, deleted_manifest=deleted_manifest if deleted_manifest.exists() else None)
+        _mark_batch_committed_fs(
+            eff_multi, jf, post_consolidate=post_commit_consolidate, committed=committed, deleted=deleted,
+            stg_sha=stg_manifest_sha, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
+            bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256,
+            cleanup_staging=cleanup_staging, staging_dir=staging_dir, staging_files=staging_files,
+        )
         _invoke_targeted_purge(_consts._get_facade_attr("_purge_production_bytecode", _guards._purge_production_bytecode), root, committed, deleted)
         effective_git_sync = _finalize_promotion_records(root, milestone, committed, deleted, overridden_paths, governance_override_reason, git_sync)
         cons_res = _finalize_journal_and_consolidate(
-            root, bid=batch_id, jf=jf, jr=jr, bd=bd, use_multi=use_multi_journal, post_consolidate=post_commit_consolidate,
+            root, bid=batch_id, jf=jf, jr=jr, bd=bd, use_multi=eff_multi, post_consolidate=post_commit_consolidate,
             norm_lane=norm_lane, milestone=milestone, committed=committed, deleted=deleted, stg_sha=stg_manifest_sha,
             bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256, ct_key=commit_train_key_path,
+            pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
         )
+        if cleanup_staging:
+            _consts._get_facade_attr("_cleanup_promoted_staging", _guards._cleanup_promoted_staging)(staging_dir=staging_dir, promoted_files=staging_files, deleted_manifest=deleted_manifest if deleted_manifest.exists() else None)
 
-    out_res: Dict[str, Any] = {
-        "status": "SUCCESS", "passed": True, "milestone": milestone, "batch_id": batch_id,
-        "committed_files": committed, "unchanged_files": unchanged, "deleted_files": deleted,
-        "git_sync": effective_git_sync, "governance_override_recorded": bool(overridden_paths),
-    }
-    if norm_lane is not None:
-        out_res["lane_id"] = norm_lane
-    if "committed_seq" in cons_res:
-        out_res["committed_seq"] = cons_res["committed_seq"]
-    return out_res
+    return _build_promote_result(milestone, batch_id, committed, unchanged, deleted, effective_git_sync, overridden_paths, norm_lane, cons_res)

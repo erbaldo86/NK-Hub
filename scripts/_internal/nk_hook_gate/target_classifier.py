@@ -15,6 +15,7 @@ from _internal.nk_hook_gate.constants import (
     _PYTEST_CLOUD_DRIVE_MARKERS, _PYTEST_ISOLATED_SAFE_RUNNERS, _PYTEST_TEMP_SAFE_MARKERS, _SHELL_CMD_START_RE, _WORKSPACE_ROOT, _strip_wrapping_quotes, extract_cd_target,
 )
 from _internal.nk_hook_gate.constants_patterns import _CD_SHELL_VERBS, has_stdin_shell_exec
+from _internal.nk_hook_gate.guard_helpers_v4 import check_unbalanced_quotes_fail_closed
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_nk_proget_online, _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream,
     _is_nk_proget_online_target, _is_safe_redirection_target, _is_valid_staging_path, _is_whitelisted_outside_staging,
@@ -51,8 +52,7 @@ def _find_seg_python_script(seg: str) -> Optional[tuple[List[tuple[str, str, boo
     s_idx = _find_invoked_script_index(words, first_idx, v0)
     if s_idx is None or s_idx >= len(tokens):
         return None
-    sc_norm = _strip_wrapping_quotes(words[s_idx]).replace("\\", "/").lower()
-    return tokens, s_idx, sc_norm
+    return tokens, s_idx, _strip_wrapping_quotes(words[s_idx]).replace("\\", "/").lower()
 
 
 def _invoked_safe_runner_basename(seg: str) -> str:
@@ -101,11 +101,7 @@ def _is_temp_root_path(path: Path) -> bool:
     if la := os.environ.get("LOCALAPPDATA", "").strip():
         temp_cands.append(os.path.join(la, "Temp"))
     p_canon = _canonical_path(path)
-    for tc in temp_cands:
-        t_canon = _canonical_path(tc)
-        if p_canon == t_canon or t_canon in p_canon.parents:
-            return True
-    return False
+    return any((tc_c := _canonical_path(tc)) == p_canon or tc_c in p_canon.parents for tc in temp_cands)
 
 
 def _segment_targets_temp_isolated(seg_low: str, temp_sys: str) -> bool:
@@ -145,8 +141,7 @@ def _classify_isolated_pytest_violation(cmd_str: str, cmd_deobf: str, project_ro
     proj_markers = {proj_canon.as_posix().lower(), eff_root.as_posix().lower(), str(project_root).replace("\\", "/").lower()} - {"", "/"}
     temp_sys = _canonical_path(tempfile.gettempdir()).as_posix().lower()
 
-    candidates = [cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)]
-    for cand in candidates:
+    for cand in [cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)]:
         for seg in _split_shell_segments(cand) or [cand]:
             seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_str, seg))
             seg_low = seg_clean.replace("\\", "/").lower()
@@ -154,32 +149,13 @@ def _classify_isolated_pytest_violation(cmd_str: str, cmd_deobf: str, project_ro
             if not (_PYTEST_DIRECT_CMD_RE.search(seg_low) or is_pr_cmd):
                 continue
             invoked_runner = _invoked_safe_runner_basename(seg_clean)
-            if invoked_runner == "platform_runner.py" and "--pytest-isolated" in seg_low.split():
+            if (invoked_runner == "platform_runner.py" and "--pytest-isolated" in seg_low.split()) or invoked_runner in _PYTEST_ISOLATED_SAFE_RUNNERS:
                 continue
-            if invoked_runner in _PYTEST_ISOLATED_SAFE_RUNNERS:
-                continue
-
             has_cloud = any(m in seg_low for m in _PYTEST_CLOUD_DRIVE_MARKERS)
             has_proj = (not proj_is_temp) and any(pm in seg_low for pm in proj_markers)
-            temp_scoped = _segment_targets_temp_isolated(seg_low, temp_sys)
-            if has_cloud or has_proj or ((not proj_is_temp) and not temp_scoped):
+            if has_cloud or has_proj or ((not proj_is_temp) and not _segment_targets_temp_isolated(seg_low, temp_sys)):
                 return {"decision": "deny", "reason": "[RULE-WIN32-ISOLATED-PYTEST] Direct pytest execution on Drive FS / Hub outside %TEMP% is blocked; use python -B -u scripts/platform_runner.py --pytest-isolated --targets ..."}
     return None
-
-
-def _extract_cd_dir_arg(tokens: List[Tuple[str, str, bool]]) -> str:
-    """Estrae l'argomento directory da un segmento cd/chdir/pushd/Set-Location."""
-    idx = 1 if len(tokens) > 1 and tokens[0][1] == "&" else 0
-    for _, unq, was_q in tokens[idx + 1 :]:
-        low = unq.lower()
-        if was_q or (low not in _CD_SKIP_FLAGS and not low.startswith("-")):
-            if low.startswith("/d") and not was_q and len(unq) > 2:
-                return _strip_wrapping_quotes(unq[2:])
-            return _strip_wrapping_quotes(unq)
-        for pfx in _CD_INLINE_PREFIXES:
-            if low.startswith(pfx):
-                return _strip_wrapping_quotes(unq[len(pfx) :])
-    return ""
 
 
 def _segments_cd_into_online(cand: str, project_root: Path) -> bool:
@@ -188,6 +164,10 @@ def _segments_cd_into_online(cand: str, project_root: Path) -> bool:
     cwd = project_root
     for seg in _split_shell_segments(cand) or [cand]:
         toks = _tokenize_shell_tokens(seg)
+        if toks is None:
+            if "online" in seg.lower():
+                return True
+            continue
         if not toks:
             continue
         if cd_arg := extract_cd_target(toks, _norm_cmd_verb, _CD_SHELL_VERBS, _CD_SKIP_FLAGS, _CD_INLINE_PREFIXES):
@@ -223,11 +203,15 @@ def _check_cmd_online_mutation(cmd_str: str, cmd_deobf: str, project_root: Path)
     return None
 
 
+def _check_online_or_malformed_quotes(cmd_str: str, cmd_deobf: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    """Verifica Online lock prioritario e quindi quote shell non bilanciate."""
+    return _check_cmd_online_mutation(cmd_str, cmd_deobf, project_root) or check_unbalanced_quotes_fail_closed(cmd_deobf)
+
+
 def _check_cmd_early_blocks(cmd_str: str, cmd_deobf: str, project_root: Path, conv_id: str = "") -> Tuple[Optional[Dict[str, Any]], bool]:
-    """Esegue i controlli prioritari Online lock, stdin shell, AST inline e pytest isolato su cmd_str."""
+    """Esegue i controlli prioritari Online lock, quote fail-closed, stdin shell, AST inline e pytest isolato su cmd_str."""
     from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
-    online_denial = _check_cmd_online_mutation(cmd_str, cmd_deobf, project_root)
-    if online_denial is not None:
+    if (online_denial := _check_online_or_malformed_quotes(cmd_str, cmd_deobf, project_root)) is not None:
         return online_denial, False
     if any(has_stdin_shell_exec(c, _split_shell_segments, _tokenize_shell_tokens, _norm_cmd_verb) for c in (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str))):
         return {"decision": "deny", "reason": "Piped or stdin shell execution (| powershell / | pwsh / | cmd / -Command -) is forbidden in run_command."}, False
@@ -332,23 +316,17 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
 
         cmd_deobf = _deobfuscate_ps_backticks(cmd_str)
         cmd_low = cmd_deobf.replace("\\", "/").lower()
-
-        gov_denial = _check_governance_override_denial(cmd_str, cmd_deobf, project_root)
-        if gov_denial is not None:
+        if (gov_denial := _check_governance_override_denial(cmd_str, cmd_deobf, project_root)) is not None:
             return gov_denial
-
         if ("\n" in cmd_str or "\r" in cmd_str) and re.search(r"\b(?:python(?:3)?|py)(?:\.exe)?\b[^\n\r]*\s-c\b", cmd_deobf, re.IGNORECASE):
             return {"decision": "deny", "reason": "Multi-line python -c one-liner is forbidden ([RULE-01]); write a script in scratch/ or %TEMP%\\nk_diagnostics\\."}
-
         if _has_unquoted_ps_backtick_obfuscation(cmd_str):
             return {"decision": "deny", "reason": "Obfuscated PowerShell backtick command execution is forbidden in run_command."}
-
         for candidate_cmd in (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)):
             if _ENCODED_CMD_RE.search(candidate_cmd) or _DYNAMIC_PS_EXEC_RE.search(candidate_cmd):
                 return {"decision": "deny", "reason": "Obfuscated PowerShell -EncodedCommand / Invoke-Expression (iex) / dynamic & call is forbidden in run_command."}
             if _DESTRUCTIVE_GIT_RE.search(candidate_cmd):
                 return {"decision": "deny", "reason": "Destructive git command (checkout/restore/reset --hard/clean -f) is forbidden."}
-
         early_denial, saw_python_c = _check_cmd_early_blocks(cmd_str, cmd_deobf, project_root, conv_id=conv_id)
         if early_denial is not None:
             return early_denial
@@ -360,35 +338,25 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
             return {"decision": "deny", "reason": "NTFS Alternate Data Streams (:) are forbidden in file targets."}
         if _has_ancestor_reparse_escape(target, project_root):
             return {"decision": "deny", "reason": "Symlink or reparse point escape on target or ancestor path is forbidden (anti-TOCTOU)."}
-        cand = _resolve_target_path(target, project_root)
-        target_res = _classify_resolved_file_target(cand, project_root)
-        if target_res is not None:
+        if (target_res := _classify_resolved_file_target(_resolve_target_path(target, project_root), project_root)) is not None:
             return target_res
 
     if cmd_low:
         all_redir_and_out = _extract_redirection_targets(cmd_str) + _extract_output_flag_targets(cmd_str) + _extract_archive_targets(cmd_str)
         for rt in all_redir_and_out:
-            if not _is_safe_redirection_target(rt, project_root):
-                viol = _classify_redirection_target_violation(rt, project_root)
-                if viol is not None:
-                    return viol
-
+            if not _is_safe_redirection_target(rt, project_root) and (viol := _classify_redirection_target_violation(rt, project_root)) is not None:
+                return viol
         if _has_unstaged_temp_script_targeting_protected(cmd_str, project_root):
             return {"decision": "deny", "reason": "Execution of unstaged Temp/scratch script targeting protected paths outside .staging/ is blocked."}
-
         has_write_ind = _has_cmd_write_indicator(cmd_str, project_root)
         sanitized_cmd = _sanitize_staged_tokens_in_cmd(cmd_low)
-        cmd_gov_res = _classify_cmd_lock_and_gov_write(cmd_low, sanitized_cmd, has_write_ind, saw_python_c)
-        if cmd_gov_res is not None:
+        if (cmd_gov_res := _classify_cmd_lock_and_gov_write(cmd_low, sanitized_cmd, has_write_ind, saw_python_c)) is not None:
             return cmd_gov_res
-
-        is_auth = _is_authorized_script_invocation(cmd_str, project_root)
-        if not is_auth and has_write_ind:
+        if not _is_authorized_script_invocation(cmd_str, project_root) and has_write_ind:
             protected_scan_cmd = _strip_invoked_python_script_path(sanitized_cmd)
             if not saw_python_c and _PROTECTED_DIR_CMD_RE.search(protected_scan_cmd):
                 return {"decision": "deny", "reason": "Direct shell write to scripts/, .agents/, or nk_genome/ outside .staging/ is blocked; stage in .staging/ and promote via win32_2pc_engine.py."}
-            b1_viol = _classify_non_redirection_write_targets(cmd_str, project_root)
-            if b1_viol is not None:
+            if (b1_viol := _classify_non_redirection_write_targets(cmd_str, project_root)) is not None:
                 return b1_viol
 
     return {}

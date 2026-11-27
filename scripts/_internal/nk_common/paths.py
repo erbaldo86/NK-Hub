@@ -210,3 +210,102 @@ def resolve_nk_proget_roots(anchor_root: Path | str) -> Tuple[Optional[Path], Op
         if cand.is_dir():
             return (cand / "Locale").resolve(), (cand / "Online").resolve()
     return None, None
+
+
+def _has_reparse_segment(raw_path: str) -> bool:
+    """Rifiuta symlink, junction o reparse point su ogni segmento del percorso grezzo."""
+    from _internal.nk_common.staging_manifest import is_reparse_entry
+
+    raw_p = Path(raw_path)
+    parts = raw_p.parts
+    if not parts:
+        return True
+    cur = Path(parts[0]) if raw_p.is_absolute() else Path.cwd()
+    anc_check = (cur,) if raw_p.is_absolute() else (cur, *cur.parents)
+    if any(is_reparse_entry(a) for a in anc_check):
+        return True
+    for part in parts[1 if raw_p.is_absolute() else 0 :]:
+        if part in ("", "."):
+            continue
+        cur = cur.parent if part == ".." else (cur / part)
+        if is_reparse_entry(cur):
+            return True
+    norm_abs = Path(os.path.abspath(str(raw_p)))
+    return any(is_reparse_entry(anc) for anc in (norm_abs, *norm_abs.parents))
+
+
+def _extract_project_child(resolved_p: Path, base_root: Path) -> Optional[Path]:
+    """Estrae la directory progetto immediata sotto base_root escludendo Online e reparse."""
+    if _has_reparse_segment(str(base_root)) or not resolved_p.is_relative_to(base_root):
+        return None
+    rel = resolved_p.relative_to(base_root)
+    if not rel.parts or rel.parts[0].lower() in (".", "..", ".staging"):
+        return None
+    cand = (base_root / rel.parts[0]).resolve(strict=False)
+    if is_nk_proget_online_path(cand) or _has_reparse_segment(str(cand)):
+        return None
+    return cand
+
+
+def _resolve_legacy_external_project_root(
+    resolved_p: Path, anchor_root: Optional[Path | str]
+) -> Optional[Path]:
+    """Risolve un progetto sotto NK_External_Projects/<proj> senza reparse point."""
+    if anchor_root is not None:
+        anc_res = Path(anchor_root).resolve()
+        for anc in (anc_res, anc_res.parent):
+            base = (anc / "NK_External_Projects").resolve(strict=False)
+            if (found := _extract_project_child(resolved_p, base)) is not None:
+                return found
+        return None
+    parts_low = [p.lower().rstrip(". ") for p in resolved_p.parts]
+    if "nk_external_projects" not in parts_low:
+        return None
+    idx = parts_low.index("nk_external_projects")
+    if len(resolved_p.parts) <= idx + 1 or parts_low[idx + 1] in (".", "..", ".staging"):
+        return None
+    cand = Path(*resolved_p.parts[: idx + 2]).resolve(strict=False)
+    return None if (is_nk_proget_online_path(cand) or _has_reparse_segment(str(cand))) else cand
+
+
+def _is_online_root_match(resolved_p: Path, online_root: Optional[Path]) -> bool:
+    if online_root is None:
+        return False
+    if _has_reparse_segment(str(online_root)):
+        return True
+    return resolved_p == online_root or resolved_p.is_relative_to(online_root)
+
+
+def _resolve_proget_roots_for_path(
+    norm_abs: Path, anchor_root: Optional[Path | str]
+) -> Tuple[Optional[Path], Optional[Path]]:
+    eff_anchor = anchor_root
+    if eff_anchor is None:
+        eff_anchor = next(
+            (anc for anc in (norm_abs, *norm_abs.parents) if anc.name.lower() == "nk proget"),
+            Path(resolve_workspace_root(__file__)),
+        )
+    return resolve_nk_proget_roots(eff_anchor)
+
+
+def resolve_external_project_root(
+    path: Path | str, *, anchor_root: Optional[Path | str] = None
+) -> Optional[Path]:
+    """Risolve la root del progetto esterno sotto NK Proget/Locale o NK_External_Projects.
+
+    Restituisce None in modo fail-closed se path e vuoto, ricade in NK Proget/Online/,
+    attraversa symlink/reparse point su qualsiasi segmento, o e fuori dalle root consentite.
+    """
+    raw = _strip_win32_device_prefix(str(path or ""))
+    if not raw or "\x00" in raw or is_nk_proget_online_path(raw) or _has_reparse_segment(raw):
+        return None
+    norm_abs = Path(os.path.abspath(os.path.normpath(raw.replace("/", os.sep).replace("\\", os.sep))))
+    resolved_p = norm_abs.resolve(strict=False)
+    if is_nk_proget_online_path(norm_abs) or is_nk_proget_online_path(resolved_p):
+        return None
+    locale_root, online_root = _resolve_proget_roots_for_path(norm_abs, anchor_root)
+    if _is_online_root_match(resolved_p, online_root):
+        return None
+    if locale_root is not None and (found := _extract_project_child(resolved_p, locale_root)) is not None:
+        return found
+    return _resolve_legacy_external_project_root(resolved_p, anchor_root)

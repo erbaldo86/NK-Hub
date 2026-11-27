@@ -14,6 +14,7 @@ from _internal.rsi_convergence_engine.constants import (
     _workspace_root, get_ast_guard_validator, get_report_grounding_validator, load_staging_deleted_set_impl,
     normalize_rel_for_root, resolve_effective_staging,
 )
+from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs, resolve_audit_staging_dir
 from _internal.rsi_convergence_engine.report_sanitizers import audit_sast_report_payload
 
 _MD_LINK_RE = re.compile(r"\]\(([^\)\r\n]+)\)")
@@ -78,8 +79,7 @@ def _check_markdown_scripts(
     resolve_candidate_fn: Callable[[Path, str], Path], del_set: Set[str],
 ) -> List[str]:
     """Verifica gli script referenziati e i nomi vietati in un documento Markdown."""
-    phantom: List[str] = []
-    seen: Set[str] = set()
+    phantom, seen = [], set()
     hub_root = _workspace_root() if callable(_workspace_root) else _workspace_root
     for line in content.splitlines():
         if _MD_NEGATION_RE.search(line):
@@ -89,10 +89,7 @@ def _check_markdown_scripts(
             if rel_sc in seen:
                 continue
             is_hub_ref = line[: m_sc.start()].lower().endswith(("nk_hub/", "nk_hub\\"))
-            if is_hub_ref:
-                is_missing = not (hub_root / rel_sc).exists() and not (hub_root / ".staging" / rel_sc).exists()
-            else:
-                is_missing = rel_sc in del_set or not resolve_candidate_fn(resolved_root, rel_sc).exists()
+            is_missing = (not (hub_root / rel_sc).exists() and not (hub_root / ".staging" / rel_sc).exists()) if is_hub_ref else (rel_sc in del_set or not resolve_candidate_fn(resolved_root, rel_sc).exists())
             if is_missing:
                 seen.add(rel_sc)
                 phantom.append(f"{logical_rel}: script mancante '{rel_sc}'")
@@ -104,11 +101,7 @@ def _check_markdown_scripts(
 
 
 def _normalize_deleted_rel_set(items: Any) -> Set[str]:
-    return {
-        re.sub(r"^(?:\./)+", "", str(item).strip().replace("\\", "/")).lstrip("/")
-        for item in (items or ())
-        if str(item).strip()
-    }
+    return {re.sub(r"^(?:\./)+", "", str(item).strip().replace("\\", "/")).lstrip("/") for item in (items or ()) if str(item).strip()}
 
 
 def audit_markdown_doc_references(
@@ -125,9 +118,7 @@ def audit_markdown_doc_references(
     stg_idx, rel_after, _lane = strip_staging_rel_parts(Path(rel_md).parts)
     logical_rel = "/".join(rel_after) if stg_idx == 0 else rel_md
     logical_dir = posixpath.dirname(logical_rel)
-    broken_links = _check_markdown_links(
-        _strip_fenced_code(content), resolved_md, resolved_root, logical_rel, logical_dir, resolve_candidate_fn, del_set
-    )
+    broken_links = _check_markdown_links(_strip_fenced_code(content), resolved_md, resolved_root, logical_rel, logical_dir, resolve_candidate_fn, del_set)
     phantom_scripts = _check_markdown_scripts(content, resolved_root, logical_rel, resolve_candidate_fn, del_set) if check_scripts else []
     return broken_links, phantom_scripts
 
@@ -141,9 +132,7 @@ def _should_skip_overlay_prod(p: Path, root: Path, is_hub_root: bool, idx: int, 
     return (not is_hub_root) and any(part in staging_excluded for part in rel_parts)
 
 
-def _collect_prod_overlay_files(
-    root: Path, deleted_rel: Set[str], staging_excluded: Set[str], overlay_map: Dict[str, Path]
-) -> None:
+def _collect_prod_overlay_files(root: Path, deleted_rel: Set[str], staging_excluded: Set[str], overlay_map: Dict[str, Path]) -> None:
     is_hub_root = root.resolve() == _workspace_root.resolve()
     sub_dirs = [root / s for s in ("scripts", "tests", ".agents", "nk_genome", "nk_tracking") if (root / s).is_dir()]
     base_dirs = ([root] + sub_dirs) if is_hub_root else [root]
@@ -172,6 +161,7 @@ def _collect_stg_overlay_entries(stg_root: Path, staging_excluded: Set[str], ove
             continue
         overlay_map[p.relative_to(stg_root).as_posix()] = p
 
+
 def _collect_overlay_scan_files(root: Path, deleted_rel: Set[str], lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> List[Path]:
     """Raccoglie i file .py, .md e .json attivi in overlay .staging/ > produzione."""
     staging_excluded, overlay_map = EXCLUDED_SCAN_DIRS - {".staging"}, {}
@@ -180,6 +170,7 @@ def _collect_overlay_scan_files(root: Path, deleted_rel: Set[str], lane_id: Opti
     _collect_stg_overlay_entries(stg_root, staging_excluded, overlay_map, exclude_lanes=(lane_id is None and staging_dir is None and stg_root.name == ".staging"))
     return sorted({p.resolve() for p in overlay_map.values()})
 
+
 def _audit_external_sast_report(sast_report: Optional[Path | str]) -> Tuple[int, List[str]]:
     if sast_report is None:
         return 0, []
@@ -187,16 +178,17 @@ def _audit_external_sast_report(sast_report: Optional[Path | str]) -> Tuple[int,
     sast_count = int(rep_chk.get("sast_critical", 0)) + int(rep_chk.get("sast_taint", 0))
     return (max(1, sast_count), list(rep_chk.get("violations", []))) if not rep_chk.get("passed", False) else (sast_count, [])
 
+
 def _collect_deleted_and_overlay_files(engine: Any, root: Path, lane_id: Optional[str], staging_dir: Optional[Path]) -> List[Path]:
     raw_del = load_staging_deleted_set_impl(root, lane_id=lane_id, staging_dir=staging_dir) if (lane_id is not None or staging_dir is not None) else engine._load_staging_deleted_set(root)
     return _collect_overlay_scan_files(root, _normalize_deleted_rel_set(raw_del), lane_id=lane_id, staging_dir=staging_dir)
 
+
 def scan_sast_and_mojibake_impl(engine: Any, root: Path, sast_report: Optional[Path | str] = None, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Scansiona .staging/ e produzione (codice, JSON e doc) per SAST, syntax e U+FFFD."""
     sast_count, sast_issues = _audit_external_sast_report(sast_report)
-    mojibake_files, invalid_json_files = [], []
+    mojibake_files, invalid_json_files, agv_cls = [], [], None
     unique_files = _collect_deleted_and_overlay_files(engine, root, lane_id, staging_dir)
-    agv_cls: Any = None
     for fpath in unique_files:
         try:
             rel_label = fpath.relative_to(root.resolve()).as_posix()
@@ -239,34 +231,32 @@ def scan_sast_and_mojibake_impl(engine: Any, root: Path, sast_report: Optional[P
 
 
 def audit_tas_reports_impl(
-    engine: Any, root: Path, verified_files: List[Path], violations: List[str]
+    engine: Any, root: Path, verified_files: List[Path], violations: List[str], *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> Tuple[int, Dict[str, Any]]:
     """Verifica Grounding dei report TAS (tas_certification_report*.md)."""
-    hallucinated_refs_count = 0
-    tas_grounding_reports: List[Dict[str, Any]] = []
+    hallucinated_refs_count, tas_grounding_reports = 0, []
     verify_report_grounding = get_report_grounding_validator()
     if verify_report_grounding is not None:
-        tas_deleted = engine._load_staging_deleted_set(root)
+        tas_deleted = engine._load_staging_deleted_set(root, **build_lane_optional_kwargs(engine._load_staging_deleted_set, {}, lane_id=lane_id, staging_dir=staging_dir))
+        stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
         tas_map: Dict[str, Path] = {}
-        for is_stg, rep_dir in ((False, root / "nk_tracking" / "reports_and_briefs"), (True, root / ".staging" / "nk_tracking" / "reports_and_briefs")):
+        for is_stg, rep_dir in ((False, root / "nk_tracking" / "reports_and_briefs"), (True, stg_dir / "nk_tracking" / "reports_and_briefs")):
             if not rep_dir.is_dir():
                 continue
             for t_pat in ("tas_certification_report*.md", "TAS_Report_*.md"):
                 for rep_p in sorted(rep_dir.glob(t_pat)):
                     if rep_p.is_file() and (is_stg or rep_p.relative_to(root).as_posix() not in tas_deleted):
                         tas_map[rep_p.name] = rep_p
+        gr_kw = build_lane_optional_kwargs(verify_report_grounding, {}, lane_id=lane_id)
         for rep_name, rep_path in sorted(tas_map.items()):
             verified_files.append(rep_path)
-            g_res = verify_report_grounding(rep_path)
+            g_res = verify_report_grounding(rep_path, **gr_kw)
             tas_grounding_reports.append(g_res)
             h_list = g_res.get("hallucinated_scripts", [])
             if h_list:
                 hallucinated_refs_count += len(h_list)
                 violations.append(f"{rep_name}: script allucinati rilevati da verify_report_grounding: {h_list}")
-    return hallucinated_refs_count, {
-        "passed": hallucinated_refs_count == 0, "reports_checked": len(tas_grounding_reports),
-        "hallucinated_refs": hallucinated_refs_count, "details": tas_grounding_reports,
-    }
+    return hallucinated_refs_count, {"passed": hallucinated_refs_count == 0, "reports_checked": len(tas_grounding_reports), "hallucinated_refs": hallucinated_refs_count, "details": tas_grounding_reports}
 
 
 def _collect_ast_cli_flags(tree: ast.AST) -> Set[str]:
@@ -283,31 +273,35 @@ def _collect_ast_cli_flags(tree: ast.AST) -> Set[str]:
     return found
 
 
-def _collect_internal_subpkg_files(script_path: Path) -> List[Path]:
+def _merge_subpkg_py_dir(sub_map: Dict[str, Path], sub_dir: Path) -> None:
+    if sub_dir.is_dir():
+        for py_f in sorted(sub_dir.glob("*.py")):
+            sub_map[py_f.name] = py_f
+
+
+def _collect_internal_subpkg_files(
+    script_path: Path, *, staging_dir: Optional[Path] = None
+) -> List[Path]:
     """Raccoglie i moduli _internal/<stem>/*.py unendo produzione e overlay .staging/."""
     if script_path.parent.name != "scripts":
         return []
     sub_map: Dict[str, Path] = {}
     stg_idx, _r, _l = strip_staging_rel_parts(script_path.parts)
     if stg_idx >= 0:
-        prod_sub = Path(*script_path.parts[:stg_idx]) / "scripts" / "_internal" / script_path.stem
-        if prod_sub.is_dir():
-            for pf in sorted(prod_sub.glob("*.py")):
-                sub_map[pf.name] = pf
-    sub_pkg = script_path.parent / "_internal" / script_path.stem
-    if sub_pkg.is_dir():
-        for sf in sorted(sub_pkg.glob("*.py")):
-            sub_map[sf.name] = sf
+        _merge_subpkg_py_dir(sub_map, Path(*script_path.parts[:stg_idx]) / "scripts" / "_internal" / script_path.stem)
+    _merge_subpkg_py_dir(sub_map, script_path.parent / "_internal" / script_path.stem)
+    if stg_idx < 0 and staging_dir is not None:
+        _merge_subpkg_py_dir(sub_map, Path(staging_dir) / "scripts" / "_internal" / script_path.stem)
     return [sub_map[k] for k in sorted(sub_map)]
 
 
-def extract_script_supported_flags_impl(script_path: Path) -> Set[str]:
+def extract_script_supported_flags_impl(
+    script_path: Path, *, staging_dir: Optional[Path] = None
+) -> Set[str]:
     """Estrae i flag CLI --flag supportati nell'AST inclusi i sottomoduli _internal/<stem>."""
     if not script_path.exists() or not script_path.is_file():
         return set()
-    flags: Set[str] = set()
-    scan_paths: List[Path] = [script_path]
-    scan_paths.extend(_collect_internal_subpkg_files(script_path))
+    flags, scan_paths = set(), [script_path, *_collect_internal_subpkg_files(script_path, staging_dir=staging_dir)]
     for cand_p in scan_paths:
         try:
             source_text, tree = _get_cached_file_and_ast(cand_p)
@@ -338,18 +332,24 @@ def extract_cove_args_tail(content: str, match_start: int, match_end: int) -> st
     return re.split(r"&&|\|\||[;|]", sanitized, maxsplit=1)[0]
 
 
-def _resolve_script_flag_entry(engine: Any, root: Path, script_rel: str, flag_cache: Dict[str, Tuple[bool, Set[str]]]) -> Tuple[bool, Set[str]]:
+def _resolve_script_flag_entry(
+    engine: Any, root: Path, script_rel: str, flag_cache: Dict[str, Tuple[bool, Set[str]]], *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+) -> Tuple[bool, Set[str]]:
     if script_rel not in flag_cache:
-        cand_script = engine._resolve_candidate(root, f"scripts/{script_rel}")
+        cand_kw = build_lane_optional_kwargs(engine._resolve_candidate, {}, lane_id=lane_id, staging_dir=staging_dir)
+        cand_script = engine._resolve_candidate(root, f"scripts/{script_rel}", **cand_kw)
         if not cand_script.exists():
-            cand_script = engine._resolve_candidate(engine.workspace_root, f"scripts/{script_rel}")
+            cand_script = engine._resolve_candidate(engine.workspace_root, f"scripts/{script_rel}", **cand_kw)
         exists = cand_script.exists() and cand_script.is_file()
-        flag_cache[script_rel] = (exists, engine._extract_script_supported_flags(cand_script) if exists else set())
+        eff_stg, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
+        flag_kw = build_lane_optional_kwargs(engine._extract_script_supported_flags, {}, staging_dir=eff_stg)
+        flag_cache[script_rel] = (exists, engine._extract_script_supported_flags(cand_script, **flag_kw) if exists else set())
     return flag_cache[script_rel]
 
 
 def _inspect_md_cli_flags(
-    md_file: Path, engine: Any, root: Path, pattern: re.Pattern[str], flag_cache: Dict[str, Tuple[bool, Set[str]]], invalid_flags: List[str]
+    md_file: Path, engine: Any, root: Path, pattern: re.Pattern[str], flag_cache: Dict[str, Tuple[bool, Set[str]]], invalid_flags: List[str],
+    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> int:
     try:
         content = md_file.read_text(encoding="utf-8", errors="replace")
@@ -362,7 +362,7 @@ def _inspect_md_cli_flags(
         if not cited_flags:
             continue
         script_rel = match.group(1).replace("\\", "/")
-        script_exists, supported = _resolve_script_flag_entry(engine, root, script_rel, flag_cache)
+        script_exists, supported = _resolve_script_flag_entry(engine, root, script_rel, flag_cache, lane_id=lane_id, staging_dir=staging_dir)
         for fl in cited_flags:
             checked += 1
             if not script_exists:
@@ -372,13 +372,14 @@ def _inspect_md_cli_flags(
     return checked
 
 
-def verify_cli_flags_cove_impl(engine: Any, root_dir: Optional[Path] = None) -> Dict[str, Any]:
+def verify_cli_flags_cove_impl(engine: Any, root_dir: Optional[Path] = None, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Verifica i flag CLI su skill, agent e workflow inclusi moduli _internal e schemas."""
     root = Path(root_dir).resolve() if root_dir else engine.workspace_root
     invalid_flags, checked_invocations, flag_cache = [], 0, {}
-    has_agents_tree = (root / ".agents").is_dir() or (root / ".staging" / ".agents").is_dir()
-    md_files = _collect_overlay_md_files(root, ".agents" if has_agents_tree else "", recursive=True)
+    stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
+    has_agents_tree = (root / ".agents").is_dir() or (stg_dir / ".agents").is_dir()
+    md_files = _collect_overlay_md_files(root, ".agents" if has_agents_tree else "", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
     pattern = re.compile(r"scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)")
     for md_file in md_files:
-        checked_invocations += _inspect_md_cli_flags(md_file, engine, root, pattern, flag_cache, invalid_flags)
+        checked_invocations += _inspect_md_cli_flags(md_file, engine, root, pattern, flag_cache, invalid_flags, lane_id=lane_id, staging_dir=staging_dir)
     return {"passed": not invalid_flags, "checked_flags_count": checked_invocations, "files_checked": len(md_files), "invalid_flags": invalid_flags}

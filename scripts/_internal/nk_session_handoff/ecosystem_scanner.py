@@ -22,6 +22,10 @@ from _internal.nk_session_handoff.ecosystem_helpers import (  # noqa: F401
     _collect_staging_raw_items, _entry_stat_item, _first_rec_ts_ns, _inspect_anchor_tail_writers, _inspect_latest_handoff_writer, _inspect_tracking_state,
     _is_concurrent_ts, _load_json_dict, _parse_ts_ns, _read_tail_lines, _scandir_safe, _scrub_handoff_free_text, _trim_excerpt_clean,
 )
+from _internal.nk_session_handoff.lane_isolation import (
+    classify_lane_staging_rel,
+    resolve_lane_prod_counterpart,
+)
 from _internal.nk_session_handoff.session_state import _compute_workspace_state_sha256, _hash_file_cached, _read_fastguard_session_start_ns, resolve_baseline_verification_source
 
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
@@ -147,7 +151,17 @@ def _read_file_sha256(path: Path) -> Optional[str]:
         return None
 
 
-def _classify_staging_ownership(rel_sub: str, mtime_ns: int, cond_repo: bool, conc_detected: bool, own_cids: Set[str], session_start_ns: int) -> str:
+def _classify_staging_ownership(
+    rel_sub: str,
+    mtime_ns: int,
+    cond_repo: bool,
+    conc_detected: bool,
+    own_cids: Set[str],
+    session_start_ns: int,
+    repo_root: Optional[Path] = None,
+) -> str:
+    if repo_root is not None and (lane_own := classify_lane_staging_rel(repo_root, rel_sub, own_cids)) is not None:
+        return lane_own
     if not cond_repo or conc_detected:
         return "EXTERNAL_CONCURRENT"
     is_own_sess = any(rel_sub.startswith(f"sessions/{c}/") or f"/sessions/{c}/" in f"/{rel_sub}" for c in own_cids)
@@ -167,7 +181,7 @@ def _walk_staging_with_tracking(repo_root: Path, current_cid: str, target_repo_i
     for rel_sub, ep, fsize, mtime_ns in sorted(_collect_staging_raw_items(staging_dir), key=lambda x: x[0]):
         if not (sha := _hash_file_cached(ep) or _read_file_sha256(ep)):
             continue
-        own = _classify_staging_ownership(rel_sub, mtime_ns, cond_repo, conc_det, own_cids, session_start_ns)
+        own = _classify_staging_ownership(rel_sub, mtime_ns, cond_repo, conc_det, own_cids, session_start_ns, repo_root=repo_res)
         entries.append({"rel_path": f".staging/{rel_sub}", "sha256": sha, "size_bytes": fsize, "mtime_ns": mtime_ns, "ownership": own})
     return entries, conc_det, conc_cids, anc_warn, last_cid, rec_sha
 
@@ -267,7 +281,9 @@ def build_staging_diffs_for_continuation(repo_snapshots: Sequence[Dict[str, Any]
                 diffs.append({"repo_id": repo_id, "rel_path": rel_p, "sha256": str(entry["sha256"]), "ownership": own, "action_policy": "DO_NOT_TOUCH_OR_PROMOTE", "diff_patch": None})
                 continue
             sub_rel = rel_p[len(".staging/") :] if rel_p.startswith(".staging/") else rel_p
-            stg_f, prod_f, patch_val = repo_root / ".staging" / sub_rel, repo_root / sub_rel, None
+            stg_f = repo_root / ".staging" / sub_rel
+            prod_f = resolve_lane_prod_counterpart(repo_root, sub_rel)
+            patch_val = None
             try:
                 prod_ln = prod_f.read_text(encoding="utf-8", errors="replace").splitlines() if prod_f.is_file() else []
                 stg_ln = stg_f.read_text(encoding="utf-8", errors="replace").splitlines()

@@ -51,7 +51,7 @@ def resolve_worker_count(num_files: int, env: Optional[Mapping[str, str]] = None
             return max(1, min(12, num_files, int(raw)))
         except ValueError:
             raw = ""
-    return min(10, max(2, os.cpu_count() or 4), num_files)
+    return min(4, max(2, os.cpu_count() or 4), num_files)
 
 def _has_disqualifying_shard_args(norm_targets: Sequence[str], extra_args: Sequence[str], env_map: Mapping[str, str]) -> bool:
     """Verifica le condizioni che impongono il percorso single-process."""
@@ -337,7 +337,7 @@ def _resolve_parallel_env(base_env: Mapping[str, str], disable_async: bool) -> M
 
 def _execute_shards_with_budget(
     mirror_dir: Path, mirror_root: Path, test_files: Sequence[str], eff_env: Mapping[str, str], clean_extra: Sequence[str],
-    deadline: float, coverage: bool, cov_parts_dir: Optional[Path], workers: Optional[int], req_w: int,
+    deadline: float, coverage: bool, cov_parts_dir: Optional[Path], req_w: int,
     prof: str, repo_key: str, cov_src: Optional[str], disable_async: bool,
     kill_tree_fn: Optional[Callable[[int], None]], detached_flags: int,
 ) -> Tuple[List[Dict[str, Any]], int]:
@@ -345,7 +345,7 @@ def _execute_shards_with_budget(
     outcomes: List[Dict[str, Any]] = []
     shards: List[List[str]] = []
     with WorkerBudgetSlot(req_w) as budget:
-        allocated = budget.workers if workers is None else req_w
+        allocated = min(req_w, budget.workers)
         shards = partition_files_lpt(test_files, mirror_dir, allocated, profile=prof, repo_key=repo_key)
         if not shards:
             return outcomes, 0
@@ -369,7 +369,7 @@ def run_parallel_pytest_shards(
 ) -> Dict[str, Any]:
     """Esegue gli shard pytest in parallelo su NVMe sotto budget globale <= 12 worker."""
     t0, deadline = time.perf_counter(), time.perf_counter() + max(0.05, float(timeout_sec))
-    req_w = workers if (workers is not None and workers >= 1) else resolve_worker_count(len(test_files), base_env)
+    req_w = min(max(1, len(test_files)), max(1, min(12, int(workers)))) if (workers is not None and workers >= 1) else resolve_worker_count(len(test_files), base_env)
     clean_extra = strip_junitxml_args(extra_args)
     prof, repo_key = _timing_profile_key(clean_extra, coverage), mirror_dir.name or repo_path_hash12(mirror_dir)
     cov_src, disable_async = resolve_coverage_source(mirror_dir), not detect_async_pytest_needed(mirror_dir, test_files)
@@ -379,7 +379,7 @@ def run_parallel_pytest_shards(
         cov_parts_dir.mkdir(parents=True, exist_ok=True)
     outcomes, workers_used = _execute_shards_with_budget(
         mirror_dir, mirror_root, test_files, eff_env, clean_extra, deadline, coverage, cov_parts_dir,
-        workers, req_w, prof, repo_key, cov_src, disable_async, kill_tree_fn, detached_flags,
+        req_w, prof, repo_key, cov_src, disable_async, kill_tree_fn, detached_flags,
     )
     wall_s = round(time.perf_counter() - t0, 3)
     rc, timed_out = _aggregate_worker_outcomes(outcomes)

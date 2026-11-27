@@ -13,7 +13,6 @@ WAIT_OBJECT_0 = 0x00000000
 WAIT_ABANDONED_0 = 0x00000080
 WAIT_TIMEOUT = 0x00000102
 ERROR_ACCESS_DENIED = 5
-SYNCHRONIZE = 0x00100000
 
 _KERNEL32_CACHE: Any = None
 
@@ -172,6 +171,17 @@ def try_acquire_mutex_nonblocking(
     return -1
 
 
+def _release_and_close_win32_handle(active_k32: Any, h_int: int) -> None:
+    """Rilascia il mutex Win32 e chiude sempre l'handle nel blocco finally."""
+    import ctypes
+
+    h_ptr = ctypes.c_void_p(h_int)
+    try:
+        active_k32.ReleaseMutex(h_ptr)
+    finally:
+        active_k32.CloseHandle(h_ptr)
+
+
 def release_win32_mutex(handle: Optional[int], *, k32: Any = None) -> None:
     """Rilascia e chiude in sicurezza un handle mutex Win32 valido."""
     if sys.platform != "win32" or handle is None or isinstance(handle, bool):
@@ -186,10 +196,6 @@ def release_win32_mutex(handle: Optional[int], *, k32: Any = None) -> None:
     if active_k32 is None:
         return
     try:
-        import ctypes
-
-        h_ptr = ctypes.c_void_p(h_int)
-        active_k32.ReleaseMutex(h_ptr)
-        active_k32.CloseHandle(h_ptr)
+        _release_and_close_win32_handle(active_k32, h_int)
     except Exception:
         pass

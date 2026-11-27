@@ -113,6 +113,16 @@ def _as_dict(mapping: Dict[str, Any], key: str) -> Dict[str, Any]:
     val = mapping.get(key)
     return val if isinstance(val, dict) else {}
 
+def _resolve_raw_branch_cov(bench: Dict[str, Any], cov_chk: Dict[str, Any]) -> Any:
+    cov_ok = bool(cov_chk.get("passed", False))
+    for key in ("diff_branch_coverage_pct", "true_branch_coverage_pct", "branch_coverage_pct"):
+        if bench.get(key) is not None:
+            return bench.get(key)
+        if cov_ok and cov_chk.get(key) is not None:
+            return cov_chk.get(key)
+    return None
+
+
 def _extract_primary_from_oracle(
     res: Dict[str, Any], checks: Dict[str, Any], intent_track: IntentTrackLiteral
 ) -> Tuple[PrimaryInvariantVector, Dict[str, Any]]:
@@ -123,9 +133,7 @@ def _extract_primary_from_oracle(
     t_tot, t_pass, t_fail = _safe_int(bench.get("tests_total")), _safe_int(bench.get("tests_passed")), _safe_int(bench.get("tests_failed"))
     p_pass = (float(t_pass) / float(t_tot)) if t_tot > 0 else 0.0
     k_mut = _safe_float(mut.get("kill_rate"), 0.0) if mut else (1.0 if intent_track == "DOC_TRACK" else 0.0)
-    raw_cov = bench.get("true_branch_coverage_pct", bench.get("branch_coverage_pct"))
-    if raw_cov is None and cov_chk.get("passed", False):
-        raw_cov = cov_chk.get("true_branch_coverage_pct", cov_chk.get("branch_coverage_pct"))
+    raw_cov = _resolve_raw_branch_cov(bench, cov_chk)
     c_branch = (_safe_float(raw_cov) / 100.0) if raw_cov is not None else (1.0 if intent_track == "DOC_TRACK" else 0.0)
     crit = max(_safe_int(sast_chk.get("sast_critical")), _safe_int(sast_rep.get("sast_critical")))
     dast_hi = max(_safe_int(res.get("dast_high_findings")), _safe_int(dast.get("high_findings")))

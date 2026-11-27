@@ -75,18 +75,26 @@ def calculate_vat(amount: float, rate: float = 0.22) -> float:
     return 0
 
 
+def _resolve_l0_conv_id(args: Any) -> str:
+    """Risolve e sanifica il CID L0 gate con fallback default_<ppid>."""
+    raw_cid = (
+        getattr(args, "conversation_id", None)
+        or os.environ.get("NK_CONVERSATION_ID")
+        or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
+        or ""
+    )
+    clean_cid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(raw_cid).strip())
+    if not clean_cid or clean_cid.lower() in ("auto", "default"):
+        return f"default_{os.getppid()}"
+    return clean_cid
+
+
 def _persist_l0_gate_state(
     effective_prompt: str, envelope: Dict[str, Any], args: Any
 ) -> None:
-    """Salva atomicamente lo stato L0 gate per la conversazione corrente."""
+    """Salva atomicamente lo stato L0 gate in l0_gate_<cid>.json (fallback default_<ppid>)."""
     try:
-        raw_cid = (
-            getattr(args, "conversation_id", None)
-            or os.environ.get("NK_CONVERSATION_ID")
-            or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
-            or "default"
-        )
-        conv_id = re.sub(r"[^a-zA-Z0-9_-]", "_", str(raw_cid).strip()) or "default"
+        conv_id = _resolve_l0_conv_id(args)
         hooks_dir = get_hooks_temp_dir_common(create=True)
         norm_p = normalize_prompt_for_hash(effective_prompt)
         turn_sha = hashlib.sha256(norm_p.encode("utf-8")).hexdigest()

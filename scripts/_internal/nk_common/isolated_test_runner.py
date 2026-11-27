@@ -26,6 +26,7 @@ from _internal.nk_common.nvme_mirror_helpers import (
     _mirror_project_base, _resolve_mirror_targets, _ROOT_ALLOWED_SUFFIXES, _ROOT_FILES,
     _sync_staging_tests_for_pytest, safe_rmtree,
 )
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, is_cloud_mount_path
 from _internal.nk_common.paths import (  # noqa: F401
     is_nk_proget_locale_path, normalize_rel_path,
 )
@@ -167,6 +168,7 @@ def _extract_pytest_metrics(
         "errors": int(summary.get("errors", 0)),
         "skipped": int(summary.get("skipped", 0)),
         "xfailed": int(summary.get("xfailed", 0)),
+        "deselected": int(summary.get("deselected", 0)),
     }
     if cov_json is not None and cov_json.is_file():
         try:
@@ -287,25 +289,52 @@ def _build_single_pytest_cmd(
     return cmd
 
 
+def _write_scoped_diag_report(
+    path: Optional[Path], mutex_name: str, wait_ms: int, payload: Dict[str, Any]
+) -> None:
+    """Scrive atomicamente un report diagnostico sotto Named Mutex Win32."""
+    if path is None:
+        return
+    with FailClosedNamedMutex(mutex_name, wait_ms=wait_ms):
+        atomic_write_json(path, payload, indent=2, ensure_ascii=False)
+
+
+def _prepare_detached_mirror(
+    ws_root: Path, staging_dir: Optional[Path], apply_overlay: bool, lane_id: Optional[str], skip_mirror: bool
+) -> Tuple[Path, Path]:
+    """Prepara mirror_dir e mirror_root validando skip_mirror esclusivamente in TEMP."""
+    if skip_mirror:
+        if is_cloud_mount_path(ws_root) or not is_temp_workspace(ws_root):
+            raise ValueError(f"[RULE-WIN32-ISOLATED-PYTEST] skip_mirror consentito solo in workspace TEMP locale: {ws_root}")
+        return ws_root, Path(tempfile.mkdtemp(prefix="nk_pytest_run_")).resolve()
+    mirror_dir = mirror_workspace_to_nvme(ws_root, staging_dir=staging_dir, apply_overlay=apply_overlay, lane_id=lane_id)
+    if not apply_overlay and (mirror_dir / ".staging").is_dir():
+        _sync_staging_tests_for_pytest(mirror_dir, ws_root)
+    return mirror_dir, mirror_dir.parent
+
+
 def _assemble_detached_pytest_result(
     run_id: str, rc: int, timed_out: bool, duration_s: float, parsed: Dict[str, Any],
     norm_targets: List[str], mirror_dir: Path, mirror_cleaned: bool, log_file: Path,
-    status_file: Path, repo_last_file: Path, last_file: Path, log_text: str,
+    status_file: Path, repo_last_file: Path, last_file: Optional[Path], repo_hash: str, log_text: str,
 ) -> Dict[str, Any]:
-    """Assemblea e salva atomicamente il verdetto detached pytest."""
+    """Assemblea e salva atomicamente sotto mutex il verdetto detached pytest."""
     passed_ok = (rc == 0) and (not timed_out) and parsed["failed"] == 0 and parsed["errors"] == 0
     result: Dict[str, Any] = {
         "run_id": run_id, "status": "PASS" if passed_ok else ("TIMEOUT" if timed_out else "FAIL"),
         "success": passed_ok, "exit_code": rc, "timed_out": timed_out,
         "passed": parsed["passed"], "failed": parsed["failed"], "errors": parsed["errors"],
-        "skipped": parsed["skipped"], "xfailed": parsed["xfailed"], "duration_s": duration_s,
+        "skipped": parsed["skipped"], "xfailed": parsed["xfailed"],
+        "deselected": int(parsed.get("deselected", 0)), "duration_s": duration_s,
         "targets": norm_targets, "mirror_dir": str(mirror_dir), "mirror_cleaned": mirror_cleaned,
-        "log_file": str(log_file), "status_file": str(status_file), "tail": "\n".join(log_text.splitlines()[-40:]),
+        "log_file": str(log_file), "status_file": str(status_file),
+        "report_file": str(repo_last_file), "tail": "\n".join(log_text.splitlines()[-40:]),
     }
     if "coverage" in parsed:
         result["coverage"] = parsed["coverage"]
-    for out_p in (status_file, repo_last_file, last_file):
-        atomic_write_json(out_p, result, indent=2, ensure_ascii=False)
+    atomic_write_json(status_file, result, indent=2, ensure_ascii=False)
+    _write_scoped_diag_report(repo_last_file, f"Local\\NK_PytestIsoDiag_{repo_hash}", 3000, result)
+    _write_scoped_diag_report(last_file, "Local\\NK_PytestIsoDiag_last", 2000, result)
     return result
 
 
@@ -321,18 +350,19 @@ def run_detached_pytest(
     keep_mirror: bool = False,
     *,
     lane_id: Optional[str] = None,
+    skip_mirror: bool = False,
 ) -> Dict[str, Any]:
     """Esegue pytest in mirror NVMe su TEMP con sharding parallelo o fallback single-process."""
-    ws_root, run_id = Path(workspace_root).resolve(), uuid.uuid4().hex[:10]
+    ws_root = Path(workspace_root).resolve()
+    mirror_dir, mirror_root = _prepare_detached_mirror(ws_root, staging_dir, apply_overlay, lane_id, skip_mirror)
+    run_id, repo_hash = uuid.uuid4().hex[:10], repo_path_hash12(ws_root)
     diag_dir = Path(log_dir).resolve() if log_dir is not None else (Path(tempfile.gettempdir()) / "nk_diagnostics")
     diag_dir.mkdir(parents=True, exist_ok=True)
     lane_sfx = f"_{lane_id}" if lane_id else ""
     log_file, status_file = diag_dir / f"pytest_iso_{run_id}.log", diag_dir / f"pytest_iso_{run_id}_status.json"
-    last_file, repo_last_file = diag_dir / "pytest_iso_last.json", diag_dir / f"pytest_iso_last_{repo_path_hash12(ws_root)}{lane_sfx}.json"
-    mirror_dir = mirror_workspace_to_nvme(ws_root, staging_dir=staging_dir, apply_overlay=apply_overlay, lane_id=lane_id)
-    if not apply_overlay and (mirror_dir / ".staging").is_dir():
-        _sync_staging_tests_for_pytest(mirror_dir, ws_root)
-    mirror_root, basetemp = mirror_dir.parent, mirror_dir.parent / "basetemp"
+    repo_last_file = diag_dir / f"pytest_iso_last_{repo_hash}{lane_sfx}.json"
+    last_file: Optional[Path] = None if lane_id else (diag_dir / "pytest_iso_last.json")
+    basetemp = mirror_root / "basetemp"
     basetemp.mkdir(parents=True, exist_ok=True)
     norm_targets = _resolve_mirror_targets(mirror_dir, ws_root, targets)
     cov_json: Optional[Path] = (mirror_root / "cov.json") if coverage else None
@@ -340,7 +370,7 @@ def run_detached_pytest(
     env = _prepare_detached_env(mirror_dir, apply_overlay)
     parallel_files = should_use_parallel_shards(norm_targets, extra_args, mirror_dir, env)
     timed_out, rc, duration_s, mirror_cleaned, log_text = False, 1, 0.0, False, ""
-    parsed: Dict[str, Any] = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "xfailed": 0}
+    parsed: Dict[str, Any] = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "xfailed": 0, "deselected": 0}
     try:
         if parallel_files:
             par = run_parallel_pytest_shards(
@@ -355,9 +385,9 @@ def run_detached_pytest(
             rc, timed_out, duration_s, log_text = _run_single_detached_proc(cmd, mirror_dir, env, log_file, timeout_sec)
         parsed = _extract_pytest_metrics(log_text, cov_json, junit_xml=junit_xml_path)
     finally:
-        if not keep_mirror:
+        if skip_mirror or not keep_mirror:
             mirror_cleaned = safe_rmtree(mirror_root)
     return _assemble_detached_pytest_result(
         run_id, rc, timed_out, duration_s, parsed, norm_targets, mirror_dir,
-        mirror_cleaned, log_file, status_file, repo_last_file, last_file, log_text,
+        mirror_cleaned, log_file, status_file, repo_last_file, last_file, repo_hash, log_text,
     )

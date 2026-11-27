@@ -19,6 +19,7 @@ from _internal.nk_hook_gate.constants import (
     _WORKSPACE_ROOT,
     _strip_wrapping_quotes,
 )
+from _internal.nk_hook_gate.guard_helpers_v4 import is_safe_ps_env_assignment_seg
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path,
     _is_safe_redirection_target,
@@ -52,7 +53,8 @@ _GOV_ENV_VAR_PAT = (
     r"(?:NK_ALLOW_GOVERNANCE_OVERRIDE|NK_GOVERNANCE_[A-Z0-9_]*|"
     r"NK_TENSOR_[A-Z0-9_]*|NK_COMMIT_TRAIN_[A-Z0-9_]*|NK_HOLDOUT_DIR|(?:NK_)?PROGET_ROOT|"
     r"NK_HOOKS_TEMP_DIR|ANTIGRAVITY_CONVERSATION_ID|NK_CONVERSATION_ID|"
-    r"NK_LANE_ID|NK_LANE_SECRET)"
+    r"NK_LANE_ID|NK_LANE_SECRET|LOCALAPPDATA|TEMP|TMP|PYTHONPATH|PYTHONSTARTUP|"
+    r"NK_JOURNAL_V3_HMAC_KEY_PATH|NK_PARALLEL_DIR)"
 )
 _GOV_ENV_TAMPER_RE = re.compile(
     rf"(?:"
@@ -70,6 +72,8 @@ _GOV_ENV_TAMPER_RE = re.compile(
 
 def _segment_has_write_indicator(raw_cmd: str, seg: str) -> bool:
     """Valuta gli indicatori di scrittura su un singolo segmento applicando FP-mask."""
+    if is_safe_ps_env_assignment_seg(seg):
+        return False
     cand_prompt = _mask_balanced_prompt_payloads(
         raw_cmd, _redact_safe_si_literals(raw_cmd, seg)
     )
@@ -200,6 +204,19 @@ def _resolve_override_staging_sha(
     return compute_staging_manifest_sha256(eff_stg, reject_symlinks=True, exclude_lanes=excl_lanes)
 
 
+def _has_valid_reason_and_token(
+    tokens: Optional[List[Tuple[str, str, bool]]]
+) -> Optional[Tuple[str, str]]:
+    """Estrae (reason, token) se i token sono validi e i requisiti minimi risultano soddisfatti."""
+    if tokens is None:
+        return None
+    reason = _extract_cli_flag_value(tokens, "--override-reason")
+    token = _extract_cli_flag_value(tokens, "--governance-token") or os.environ.get(
+        "NK_GOVERNANCE_TOKEN", ""
+    ).strip()
+    return (reason, token) if (len(reason.strip()) >= 8 and token) else None
+
+
 def _is_authorized_governance_override_cmd(
     cmd_str: str, project_root: Path = _WORKSPACE_ROOT
 ) -> bool:
@@ -224,12 +241,10 @@ def _is_authorized_governance_override_cmd(
     if not _is_allowed_script_parent(raw_script_tok, project_root):
         return False
     tokens = _tokenize_shell_tokens(cmd_str)
-    reason = _extract_cli_flag_value(tokens, "--override-reason")
-    token = _extract_cli_flag_value(tokens, "--governance-token") or os.environ.get(
-        "NK_GOVERNANCE_TOKEN", ""
-    ).strip()
-    if len(reason.strip()) < 8 or not token:
+    parsed = _has_valid_reason_and_token(tokens)
+    if parsed is None:
         return False
+    reason, token = parsed
     try:
         from _internal.win32_2pc_engine.governance_auth import verify_governance_token
 
