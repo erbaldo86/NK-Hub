@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
-from _internal.nk_common.staging_manifest import safe_finite_float
+from _internal.nk_common.lane_paths import is_lane_container_entry
+from _internal.nk_common.staging_manifest import is_reparse_entry, safe_finite_float
 from _internal.tensor_rsi.config_loader import load_tensor_v3_config
 from _internal.tensor_rsi.schemas import (
     ACCEPT_DECISION_VERDICTS, ClassifiedTrackLiteral, DecisionVerdictLiteral,
@@ -18,6 +20,7 @@ from .helper_ops import evaluate_tier1_pairs
 
 MIN_KILL_RATE_FLOOR: float = 0.80
 MIN_BRANCH_COVERAGE_FLOOR: float = 0.82
+MIN_GLOBAL_BRANCH_COVERAGE_FLOOR: float = 0.70
 MIN_DIRECTIONAL_EFFECT: float = 0.005
 
 _EPSILON_BANDS: Dict[str, Tuple[float, float, float, float]] = {
@@ -48,6 +51,45 @@ def _load_track_rules(
     return eps, weights, min_eff, float(floors.get("min_kill_rate", MIN_KILL_RATE_FLOOR)), float(floors.get("min_branch_coverage", MIN_BRANCH_COVERAGE_FLOOR))  # type: ignore[return-value]
 
 
+def _load_dual_track_floors(
+    intent_track: str, workspace_root: Optional[Union[str, Path]] = None,
+) -> Tuple[float, float]:
+    """Legge le soglie min_diff_branch_coverage e min_global_branch_coverage dal config."""
+    cfg = load_tensor_v3_config(workspace_root)
+    it_cfg = cfg.get("intent_tracks", {}).get(intent_track, {})
+    floors = it_cfg.get("hard_floors", {}) if isinstance(it_cfg.get("hard_floors"), dict) else {}
+    def_diff = 0.0 if intent_track == "DOC_TRACK" else MIN_BRANCH_COVERAGE_FLOOR
+    def_glob = 0.0 if intent_track == "DOC_TRACK" else MIN_GLOBAL_BRANCH_COVERAGE_FLOOR
+    min_diff = float(floors.get("min_diff_branch_coverage", floors.get("min_branch_coverage", def_diff)))
+    min_glob = float(floors.get("min_global_branch_coverage", def_glob))
+    return min_diff, min_glob
+
+
+def _prune_staged_dirs(rp: Path, stg: Path, dirs: List[str]) -> List[str]:
+    return [
+        d for d in dirs
+        if d != "__pycache__" and not is_reparse_entry(rp / d) and not (rp == stg and is_lane_container_entry((d,)))
+    ]
+
+
+def _dir_has_staged_py(rp: Path, files: List[str]) -> bool:
+    return any(fname.endswith(".py") and not is_reparse_entry(rp / fname) for fname in files)
+
+
+def _has_active_staged_py(workspace_root: Optional[Union[str, Path]]) -> bool:
+    if workspace_root is None:
+        return False
+    stg = Path(workspace_root) / ".staging"
+    if is_reparse_entry(stg) or not stg.is_dir():
+        return False
+    for r, dirs, files in os.walk(stg, followlinks=False):
+        rp = Path(r)
+        dirs[:] = _prune_staged_dirs(rp, stg, dirs)
+        if _dir_has_staged_py(rp, files):
+            return True
+    return False
+
+
 def compute_secondary_vector(
     *, medium_findings: int = 0, low_findings: int = 0, dirty_orphans: int = 0, doc_drift: int = 0,
     semantic_drift: int = 0, duration_s: float = 0.0, loc_delta: int = 0, ste100_warnings: int = 0,
@@ -67,7 +109,25 @@ def compute_secondary_vector(
     return SecondaryQualityVector(v_sec_hyg=v_sec_hyg, v_qual=v_qual, v_eff=v_eff, v_ste100=v_ste100)
 
 
-def _check_code_hard_gates(snap: MetricSnapshot, min_k: float, min_c: float) -> List[str]:
+def _append_code_coverage_floors(
+    checks: List[Tuple[str, bool]], snap: MetricSnapshot, min_k: float, min_diff_c: float, min_global_c: float, has_staged_py: bool,
+) -> None:
+    static_py_block = snap.certification_tier == "STATIC_PASS" and (snap.has_python_diff or has_staged_py)
+    if static_py_block:
+        checks.append(("STATIC_PASS_FORBIDDEN_WITH_PYTHON_DIFF", False))
+    if snap.certification_tier != "STATIC_PASS" or static_py_block:
+        k_val = safe_finite_float(snap.primary.k_mut, default=0.0)
+        c_val = safe_finite_float(snap.primary.c_branch, default=0.0)
+        checks.append((f"k_mut>={min_k:.2f}", k_val >= min_k))
+        checks.append((f"c_branch>={min_diff_c:.2f}", c_val >= min_diff_c))
+    if snap.global_branch_coverage is not None and min_global_c > 0.0:
+        g_val = safe_finite_float(snap.global_branch_coverage, default=0.0)
+        checks.append((f"global_c_branch>={min_global_c:.2f}", g_val >= min_global_c))
+
+
+def _check_code_hard_gates(
+    snap: MetricSnapshot, min_k: float, min_diff_c: float, min_global_c: float, has_staged_py: bool,
+) -> List[str]:
     """Valuta i vincoli disgiunti G_hard_code, governance e pavimenti k_mut/c_branch."""
     checks: List[Tuple[str, bool]] = [
         ("tests_total>0", snap.tests_total > 0), ("failed_tests==0", snap.failed_tests == 0),
@@ -82,11 +142,7 @@ def _check_code_hard_gates(snap: MetricSnapshot, min_k: float, min_c: float) -> 
         ("gt14_governance_ok==1", snap.gt14_governance_ok == 1),
         ("twin_parity_ok==1", snap.twin_parity_ok == 1),
     ]
-    if snap.certification_tier != "STATIC_PASS":
-        k_val = safe_finite_float(snap.primary.k_mut, default=0.0)
-        c_val = safe_finite_float(snap.primary.c_branch, default=0.0)
-        checks.append((f"k_mut>={min_k:.2f}", k_val >= min_k))
-        checks.append((f"c_branch>={min_c:.2f}", c_val >= min_c))
+    _append_code_coverage_floors(checks, snap, min_k, min_diff_c, min_global_c, has_staged_py)
     return [name for name, ok in checks if not ok]
 
 
@@ -121,8 +177,9 @@ def evaluate_tier0_hard_gates(
     if snap.intent_track == "DOC_TRACK":
         failed.extend(_check_doc_hard_gates(snap))
     else:
-        _, _, _, min_k, min_c = _load_track_rules(snap.intent_track, "IMPROVEMENT", workspace_root)
-        failed.extend(_check_code_hard_gates(snap, min_k, min_c))
+        _, _, _, min_k, _ = _load_track_rules(snap.intent_track, "IMPROVEMENT", workspace_root)
+        min_diff_c, min_global_c = _load_dual_track_floors(snap.intent_track, workspace_root)
+        failed.extend(_check_code_hard_gates(snap, min_k, min_diff_c, min_global_c, _has_active_staged_py(workspace_root)))
     if snap.g_hard == 0 and not failed:
         failed.append("ORACLE_G_HARD_ZERO")
     unique = tuple(dict.fromkeys(failed))

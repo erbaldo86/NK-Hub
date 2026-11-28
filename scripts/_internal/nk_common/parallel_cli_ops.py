@@ -3,15 +3,18 @@
 
 from __future__ import annotations
 
-import hashlib, json, os, shutil, tempfile, time
+import hashlib, json, os, tempfile, time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from _internal.nk_common.io import read_json_safe
 from _internal.nk_common.lane_leases import is_pid_lease_alive, list_active_leases
 from _internal.nk_common.lane_paths import validate_lane_id
-from _internal.nk_common.lane_registry import (authorize_lane_child, claim_lane, list_active_lanes, refresh_lane_claim, register_lane, release_lane)
+from _internal.nk_common.lane_registry import (_is_lane_expired, authorize_lane_child, claim_lane, list_active_lanes, refresh_lane_claim, register_lane, release_lane)
+from _internal.nk_common.nvme_mirror_helpers import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.staging_manifest import is_reparse_entry
+
 
 def _require_lane_id(lane_id: Optional[str], inp: Dict[str, Any]) -> str:
     raw = lane_id if lane_id is not None else inp.get("lane_id")
@@ -19,8 +22,10 @@ def _require_lane_id(lane_id: Optional[str], inp: Dict[str, Any]) -> str:
         raise ValueError("lane_id obbligatorio per questo step.")
     return validate_lane_id(str(raw))
 
+
 def _first_str(data: Dict[str, Any], *keys: str) -> str:
     return next((str(data[k]).strip() for k in keys if data.get(k)), "")
+
 
 def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dict[str, Any]:
     raw_seq = inp.get("base_repo_seq")
@@ -34,6 +39,7 @@ def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dic
         out["claim_secret"] = secret
     return out
 
+
 def _handle_lane_claim(root: Path, eff_lane: str, inp: Dict[str, Any], stdin_secret: Optional[str]) -> Dict[str, Any]:
     secret = stdin_secret or inp.get("claim_secret") or inp.get("claim_token")
     if bool(inp.get("refresh", False)) or not secret:
@@ -45,6 +51,7 @@ def _handle_lane_claim(root: Path, eff_lane: str, inp: Dict[str, Any], stdin_sec
         parent = inp.get("parent_cid")
         rec = claim_lane(root, eff_lane, cid, str(secret), parent_cid=str(parent) if parent else None)
     return {"status": "OK", "step": "lane-claim", "lane_id": rec.get("lane_id", eff_lane), "record": rec}
+
 
 def run_tensor_lane_step(
     step: str, root: Path, lane_id: Optional[str], input_data: Dict[str, Any], stdin_secret: Optional[str] = None,
@@ -67,6 +74,7 @@ def run_tensor_lane_step(
         return {"status": "OK", "step": step, "lane_id": eff_lane, "released": bool(released)}
     raise ValueError(f"Step lane non supportato: {step!r}")
 
+
 def _load_plans_payload(plans_json: Optional[str], root: Path) -> Any:
     if plans_json is None or not str(plans_json).strip():
         return None
@@ -76,6 +84,7 @@ def _load_plans_payload(plans_json: Optional[str], root: Path) -> Any:
     cand = Path(raw)
     cand = (root / cand) if (not cand.is_absolute() and (root / cand).is_file()) else cand
     return json.loads(cand.read_text(encoding="utf-8-sig"))
+
 
 def _discover_staged_lanes_write_sets(root: Path) -> Dict[str, List[str]]:
     write_sets = {lid: list(rec.get("declared_write_set") or ()) for lid, rec in list_active_lanes(root, redact_owner=True).items()}
@@ -93,6 +102,7 @@ def _discover_staged_lanes_write_sets(root: Path) -> Dict[str, List[str]]:
         write_sets[lid] = sorted(set(write_sets.get(lid, ())) | set(rels))
     return write_sets
 
+
 def _scan_lane_map_conflicts(root: Path, lane_map: Dict[str, Any], predict_fn: Any) -> Dict[str, Any]:
     override = {lid: {"declared_write_set": list(ws)} for lid, ws in lane_map.items() if isinstance(ws, (list, tuple, set))}
     if not override:
@@ -107,6 +117,7 @@ def _scan_lane_map_conflicts(root: Path, lane_map: Dict[str, Any], predict_fn: A
     sev = "HARD_CONFLICT" if hard_all else ("SEMANTIC_COUPLED" if sem_all else "DISJOINT")
     return {"status": "FAIL" if sev == "HARD_CONFLICT" else "PASS", "mode": "conflicts", "severity": sev, "hard_conflicts": hard_all, "semantic_couplings": sem_all, "active_lanes_checked": checked, "active_leases_count": leases_n}
 
+
 def _run_conflicts_mode(root: Path, parsed: Any) -> Dict[str, Any]:
     from _internal.nk_common.preflight_conflict_predictor import predict_lane_conflicts
 
@@ -117,6 +128,7 @@ def _run_conflicts_mode(root: Path, parsed: Any) -> Dict[str, Any]:
         rep = predict_lane_conflicts(root, parsed)
         return {"status": "FAIL" if rep.severity == "HARD_CONFLICT" else "PASS", "mode": "conflicts", **rep.model_dump()}
     return _scan_lane_map_conflicts(root, parsed if isinstance(parsed, dict) else _discover_staged_lanes_write_sets(root), predict_lane_conflicts)
+
 
 def _run_waves_mode(root: Path, parsed: Any) -> Dict[str, Any]:
     from _internal.nk_common.dag_wave_scheduler import compute_parallel_waves
@@ -135,6 +147,7 @@ def _run_waves_mode(root: Path, parsed: Any) -> Dict[str, Any]:
     kw = {k: (int(parsed[k]) if k == "max_lanes" else str(parsed[k])) for k in ("max_lanes", "parent_lane_prefix") if isinstance(parsed, dict) and k in parsed}
     return {"status": "PASS", "mode": "waves", **compute_parallel_waves(nodes, **kw).model_dump()}
 
+
 def run_preflight_conflicts_or_waves(mode: str, root: Path, plans_json: Optional[str] = None) -> Dict[str, Any]:
     """Esegue preflight conflicts o waves da plans_json o da .staging/lanes/*."""
     parsed = _load_plans_payload(plans_json, root)
@@ -144,18 +157,21 @@ def run_preflight_conflicts_or_waves(mode: str, root: Path, plans_json: Optional
         return _run_waves_mode(root, parsed)
     raise ValueError(f"Modalita preflight non valida: {mode!r}")
 
-def _read_json_safe(path: Path) -> Any:
-    if not path.is_file() or is_reparse_entry(path):
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
-def _has_active_registry_lane(reg_path: Path) -> bool:
+def _read_json_safe(path: Path) -> Any:
+    """Delega la lettura JSON sicura con guardia reparse a nk_common.io.read_json_safe."""
+    return read_json_safe(path, reparse_check=is_reparse_entry)
+
+
+def _has_active_registry_lane(reg_path: Path, now_ts: Optional[float] = None) -> bool:
     reg_data = _read_json_safe(reg_path)
     lanes = reg_data.get("lanes", {}) if isinstance(reg_data, dict) else {}
-    return isinstance(lanes, dict) and any(isinstance(r, dict) and r.get("active") is True for r in lanes.values())
+    eff_now = time.time() if now_ts is None else now_ts
+    return isinstance(lanes, dict) and any(
+        isinstance(r, dict) and r.get("active") is True and not _is_lane_expired(r, eff_now)
+        for r in lanes.values()
+    )
+
 
 def _is_queue_item_active(it: Any, active_pids: Set[int]) -> bool:
     if not isinstance(it, dict):
@@ -171,37 +187,47 @@ def _is_queue_item_active(it: Any, active_pids: Set[int]) -> bool:
     except (ValueError, TypeError):
         return True
 
+
 def _has_active_queue_item(q_path: Path, active_pids: Set[int]) -> bool:
     q_data = _read_json_safe(q_path)
     items = q_data.get("items", []) if isinstance(q_data, dict) else []
     return isinstance(items, list) and any(_is_queue_item_active(it, active_pids) for it in items)
 
-def _is_parallel_dir_active(sub_p: Path, active_tokens: Set[str], active_pids: Set[int]) -> bool:
+
+def _is_parallel_dir_active(
+    sub_p: Path, active_tokens: Set[str], active_pids: Set[int], now_ts: Optional[float] = None
+) -> bool:
     return (
         sub_p.name.lower() in active_tokens
-        or _has_active_registry_lane(sub_p / "lane_registry.json")
+        or _has_active_registry_lane(sub_p / "lane_registry.json", now_ts=now_ts)
         or _has_active_queue_item(sub_p / "commit_train_queue.json", active_pids)
     )
 
-def _locked_remove_stale_parallel_dir(sub_p: Path, cutoff_ts: float, active_tokens: Set[str], active_pids: Set[int]) -> bool:
+
+def _locked_remove_stale_parallel_dir(
+    sub_p: Path, cutoff_ts: float, active_tokens: Set[str], active_pids: Set[int], now_ts: Optional[float] = None
+) -> bool:
     reg_mtx = FailClosedNamedMutex(f"Local\\NK_LaneRegistry_{sub_p.name}", wait_ms=500)
     q_mtx = FailClosedNamedMutex(f"Local\\NK_CommitTrainQueue_{sub_p.name}", wait_ms=500)
     with reg_mtx, q_mtx:
         if is_reparse_entry(sub_p) or not sub_p.is_dir():
             return False
-        if os.stat(sub_p, follow_symlinks=False).st_mtime > cutoff_ts or _is_parallel_dir_active(sub_p, active_tokens, active_pids):
+        if os.stat(sub_p, follow_symlinks=False).st_mtime > cutoff_ts or _is_parallel_dir_active(sub_p, active_tokens, active_pids, now_ts=now_ts):
             return False
-        shutil.rmtree(sub_p)
-        return True
+        return bool(safe_rmtree(sub_p))
 
-def _try_remove_stale_parallel_dir(entry: os.DirEntry[str], cutoff_ts: float, active_tokens: Set[str], active_pids: Set[int]) -> bool:
+
+def _try_remove_stale_parallel_dir(
+    entry: os.DirEntry[str], cutoff_ts: float, active_tokens: Set[str], active_pids: Set[int], now_ts: Optional[float] = None
+) -> bool:
     sub_p = Path(entry.path)
     try:
-        if is_reparse_entry(sub_p) or entry.stat(follow_symlinks=False).st_mtime > cutoff_ts or _is_parallel_dir_active(sub_p, active_tokens, active_pids):
+        if is_reparse_entry(sub_p) or entry.stat(follow_symlinks=False).st_mtime > cutoff_ts or _is_parallel_dir_active(sub_p, active_tokens, active_pids, now_ts=now_ts):
             return False
-        return _locked_remove_stale_parallel_dir(sub_p, cutoff_ts, active_tokens, active_pids)
+        return _locked_remove_stale_parallel_dir(sub_p, cutoff_ts, active_tokens, active_pids, now_ts=now_ts)
     except (OSError, TimeoutError):
         return False
+
 
 def gc_stale_nk_parallel_dirs(max_age_hours: float = 24.0) -> Dict[str, Any]:
     """Ripulisce sottocartelle stale di NK_PARALLEL_DIR o %TEMP%/nk_parallel saltando reparse e lane/PID attivi."""
@@ -219,5 +245,5 @@ def gc_stale_nk_parallel_dirs(max_age_hours: float = 24.0) -> Dict[str, Any]:
     with os.scandir(base_dir) as it:
         for entry in it:
             if entry.is_dir(follow_symlinks=False):
-                (removed if _try_remove_stale_parallel_dir(entry, cutoff_ts, active_tokens, active_pids) else skipped).append(entry.name)
+                (removed if _try_remove_stale_parallel_dir(entry, cutoff_ts, active_tokens, active_pids, now_ts=now_ts) else skipped).append(entry.name)
     return {"base_dir": str(base_dir), "removed": removed, "skipped": skipped, "removed_count": len(removed)}

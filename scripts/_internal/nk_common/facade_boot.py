@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from typing import Any, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 
 def _prepend_pkg_overlay(
@@ -132,3 +132,63 @@ def resolve_facade_attr(
             if key == name:
                 return val
     return default
+
+
+def register_facade_ref(registry: List[Any], module_obj: Any) -> None:
+    """Registra un riferimento modulo facciata nella lista evitando duplicati per id."""
+    if module_obj is None:
+        return
+    obj_id = id(module_obj)
+    if any(id(item) == obj_id for item in registry):
+        return
+    registry.append(module_obj)
+
+
+def iter_registered_facades(
+    mod_names: Sequence[str], registry: Optional[Sequence[Any]] = None
+) -> List[Any]:
+    """Restituisce tutte le istanze uniche delle facciate attive da sys.modules e registry."""
+    found: List[Any] = []
+    seen_ids: set[int] = set()
+    for mod_name in mod_names:
+        mod = sys.modules.get(mod_name)
+        if mod is not None and id(mod) not in seen_ids:
+            seen_ids.add(id(mod))
+            found.append(mod)
+    if registry:
+        for mod in registry:
+            if mod is not None and id(mod) not in seen_ids:
+                seen_ids.add(id(mod))
+                found.append(mod)
+    return found
+
+
+def resolve_registered_facade_attr(
+    mod_names: Sequence[str],
+    name: str,
+    default: Any = None,
+    *,
+    registry: Optional[Sequence[Any]] = None,
+) -> Any:
+    """Risolve un attributo dalle facciate attive in sys.modules e registry."""
+    for mod in iter_registered_facades(mod_names, registry=registry):
+        try:
+            mod_items = vars(mod).copy().items()
+        except TypeError:
+            continue
+        for key, val in mod_items:
+            if key == name:
+                return val
+    return default
+
+
+def sync_facade_attr(
+    mod_names: Sequence[str],
+    name: str,
+    value: Any,
+    *,
+    registry: Optional[Sequence[Any]] = None,
+) -> None:
+    """Propaga il valore di un attributo verso tutte le istanze attive della facciata."""
+    for mod in iter_registered_facades(mod_names, registry=registry):
+        setattr(mod, name, value)

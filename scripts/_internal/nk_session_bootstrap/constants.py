@@ -16,7 +16,11 @@ from ..nk_common.constants import (
     ONBOARDING_TRIGGERS,
     SUPPORTED_MODEL_PROFILES,
 )
-from ..nk_common.facade_boot import resolve_facade_attr
+from ..nk_common.facade_boot import (
+    register_facade_ref,
+    resolve_facade_attr,  # noqa: F401
+    resolve_registered_facade_attr,
+)
 from ..nk_common.transcript_guards import valid_token_int
 from ..nk_common.win32_mutex import get_repo_batch_mutex_name
 
@@ -82,25 +86,27 @@ _UNTRUSTED_COMPACTION_TYPES: tuple[str, ...] = (
 )
 
 _FACADE_MODULES: List[Any] = []
+_FACADE_MOD_NAMES: tuple[str, ...] = ("scripts.nk_session_bootstrap", "nk_session_bootstrap")
 
 
 def _register_facade_module(mod: Any) -> None:
-    """Registra dinamicamente il modulo facade per preservare compatibilita monkeypatch."""
-    if mod is not None and mod not in _FACADE_MODULES:
-        _FACADE_MODULES.append(mod)
+    """Registra dinamicamente il modulo facade delegando a facade_boot.register_facade_ref."""
+    register_facade_ref(_FACADE_MODULES, mod)
 
 
 def _get_facade_attr(name: str, default: Any = None) -> Any:
-    """Risolve un attributo sul modulo facade registrato delegando a resolve_facade_attr."""
+    """Risolve un attributo sul modulo facade registrato delegando a facade_boot."""
     mod_names = [
         getattr(mod, "__name__", "")
         for mod in reversed(_FACADE_MODULES)
         if getattr(mod, "__name__", "")
     ]
-    for fallback in ("scripts.nk_session_bootstrap", "nk_session_bootstrap"):
+    for fallback in _FACADE_MOD_NAMES:
         if fallback not in mod_names:
             mod_names.append(fallback)
-    return resolve_facade_attr(mod_names, name, default)
+    return resolve_registered_facade_attr(
+        mod_names, name, default, registry=tuple(reversed(_FACADE_MODULES))
+    )
 
 
 def _get_win32_k32() -> Any:

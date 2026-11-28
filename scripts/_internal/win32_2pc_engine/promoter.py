@@ -4,25 +4,20 @@
 
 from __future__ import annotations
 
-import inspect
 import json
-import os
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from _internal.nk_common.commit_train_store import read_commit_train_head
-from _internal.nk_common.lane_paths import resolve_staging_dir
-from _internal.nk_common.paths import is_nk_proget_online_path
+from _internal.nk_common.commit_train_store import read_commit_train_head, set_commit_train_seqlock
+from _internal.nk_common.lane_paths import resolve_staging_dir  # noqa: F401
+from _internal.nk_common.paths import is_nk_proget_online_path  # noqa: F401
 
 from . import constants as _consts
 from . import staging_guards as _guards
 from .constants import TwoPhaseCommitError, compute_crc32, compute_sha256
 from .engine import TwoPhaseCommitEngine
-from .io_and_paths import (
-    _assert_no_external_reparse, _resolve_repo_root,
-    _unlink_with_retry, _win_long_path, get_repo_batch_mutex_name,
-)
+from .io_and_paths import _unlink_with_retry, _win_long_path, get_repo_batch_mutex_name
 from .journal import BatchJournalV2
 from .journal_multi import MultiBatchJournalV3
 from .lock_refreeze import verify_impacted_locks_pre_swap
@@ -33,89 +28,24 @@ from .post_commit_consolidator import (
     _roll_forward_committed_batch,
     consolidate_post_commit,
 )
-from .promoter_helpers import collect_staged_payloads, collect_validated_deletions, run_git_sync  # noqa: F401
+from .promoter_helpers import (  # noqa: F401
+    _assert_pre_swap_cas_and_subdirs,
+    _assert_repo_not_readonly_online,
+    _build_promote_result,
+    _collect_staged_json_to_validate,
+    _filter_to_promote_entries,
+    _invoke_targeted_purge,
+    _resolve_promote_context,
+    _verify_in_memory_tensor_payloads,
+    collect_staged_payloads,
+    collect_validated_deletions,
+    run_git_sync,
+)
 from .tensor_session_guard import (
     _finalize_promotion_records, _prune_deleted_parent_dirs, _resolve_tensor_nonce_enforce,
     close_active_tensor_session_post_commit, compute_staging_manifest_sha256,
-    resolve_slot_path_for_2pc, verify_staged_payloads_tensor_session,
+    resolve_slot_path_for_2pc, verify_staged_payloads_tensor_session,  # noqa: F401
 )
-
-
-def _assert_repo_not_readonly_online(root: Path, real_root: Path, staging_dir: Path) -> None:
-    for cand in (root, real_root, staging_dir):
-        if is_nk_proget_online_path(cand):
-            raise TwoPhaseCommitError(f"[NK_PROGET_ONLINE_READONLY] Promozione 2PC vietata sul mirror read-only: {root}")
-
-
-def _filter_to_promote_entries(
-    staged_payloads: List[Tuple[Path, Path, Path, bytes, str]], unchanged: List[str],
-) -> List[Tuple[Path, Path, Path, bytes, str]]:
-    to_promote: List[Tuple[Path, Path, Path, bytes, str]] = []
-    for stg_file, rel_path, prod_file, stg_bytes, stg_sha in staged_payloads:
-        prod_lp = _win_long_path(prod_file)
-        if prod_lp.exists() and prod_lp.is_file() and stg_sha == compute_sha256(prod_lp.read_bytes()):
-            unchanged.append(str(rel_path))
-            continue
-        to_promote.append((stg_file, rel_path, prod_file, stg_bytes, stg_sha))
-    return to_promote
-
-
-def _verify_in_memory_tensor_payloads(
-    root: Path, staged_payloads: List[Tuple[Path, Path, Path, bytes, str]], deleted_manifest: Path,
-    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
-) -> None:
-    in_mem_payloads: Dict[str, bytes] = {rel_path.as_posix(): stg_bytes for _, rel_path, _, stg_bytes, _ in staged_payloads}
-    if deleted_manifest.exists() and deleted_manifest.is_file():
-        in_mem_payloads[".deleted_files.json"] = _win_long_path(deleted_manifest).read_bytes()
-    verify_staged_payloads_tensor_session(root, in_mem_payloads, lane_id=lane_id, staging_dir=staging_dir)
-
-
-def _invoke_targeted_purge(purge_fn: Any, root: Path, committed: List[Dict[str, Any]], deleted: List[str]) -> None:
-    touched_py = [str(c["relative_path"]) for c in committed if str(c.get("relative_path", "")).lower().endswith(".py")] + [str(d) for d in deleted if str(d).lower().endswith(".py")]
-    try:
-        params = inspect.signature(purge_fn).parameters
-        accepts_touched = "touched_rel_paths" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    except (TypeError, ValueError):
-        accepts_touched = False
-    purge_fn(root, touched_rel_paths=touched_py) if accepts_touched else purge_fn(root)
-
-
-def _resolve_promote_context(
-    repo_root: Optional[Union[str, Path]], staging_dirname: str, lane_id: Optional[str],
-) -> Tuple[Path, Path, Path, Optional[str], bool]:
-    root = _resolve_repo_root(repo_root)
-    real_root = Path(os.path.realpath(str(root)))
-    stg_arg = None if (lane_id is not None and staging_dirname == ".staging") else staging_dirname
-    staging_dir, norm_lane = resolve_staging_dir(root, lane_id=lane_id, staging_dir=stg_arg)
-    excl_lanes = norm_lane is None and staging_dir.name == ".staging"
-    _assert_repo_not_readonly_online(root, real_root, staging_dir)
-    return root, real_root, staging_dir, norm_lane, excl_lanes
-
-
-def _collect_staged_json_to_validate(
-    staging_files: List[Path], deleted_manifest: Path, real_root: Path, staging_dir: Path,
-) -> List[Path]:
-    all_stg_json = [p for p in staging_files if p.suffix.lower() == ".json"]
-    if deleted_manifest.exists() and deleted_manifest.is_file():
-        _assert_no_external_reparse(deleted_manifest, real_root, stop_at=staging_dir)
-        all_stg_json.append(deleted_manifest)
-    return all_stg_json
-
-
-def _assert_pre_swap_cas_and_subdirs(
-    root: Path, norm_lane: Optional[str], expected_head_seq: Optional[int], key_path: Optional[Union[str, Path]],
-    *, post_consolidate: bool = False, bl_upd: Optional[Dict[str, Any]] = None, exp_bl_sha: Optional[str] = None,
-) -> None:
-    if expected_head_seq is not None:
-        cur_seq = int(read_commit_train_head(root, key_path=key_path).get("seq", 0))
-        if cur_seq != int(expected_head_seq):
-            raise TwoPhaseCommitError(f"COMMIT_TRAIN_CAS_CONFLICT: head.seq {cur_seq} != {expected_head_seq}")
-    if post_consolidate and bl_upd is not None and exp_bl_sha is not None:
-        from _internal.quality_baseline_manager.cas_guard import check_baseline_cas
-
-        cas_ok, _cur_sha, cas_err = check_baseline_cas(root / "nk_tracking" / "quality_baseline.json", exp_bl_sha)
-        if not cas_ok and cas_err is not None:
-            raise TwoPhaseCommitError(str(cas_err.get("message") or cas_err))
 
 
 def _begin_promote_journal(
@@ -152,44 +82,39 @@ def _mark_batch_committed_fs(
     MultiBatchJournalV3.transition_state(
         jf, "COMMITTED_FS",
         extra={
-            "post_consolidate": bool(post_consolidate),
-            "committed_files": [c["relative_path"] for c in committed],
-            "deleted_files": deleted,
-            "staging_manifest_sha256": stg_sha,
-            "pre_lock_valid": bool(pre_lock_valid),
-            "has_valid_gov_token": bool(has_valid_gov_token),
-            "baseline_metrics_update": bl_upd,
-            "expected_baseline_sha256": exp_bl_sha,
-            "cleanup_staging": bool(cleanup_staging),
-            "staging_dir": str(staging_dir),
+            "post_consolidate": bool(post_consolidate), "committed_files": [c["relative_path"] for c in committed],
+            "deleted_files": deleted, "staging_manifest_sha256": stg_sha,
+            "pre_lock_valid": bool(pre_lock_valid), "has_valid_gov_token": bool(has_valid_gov_token),
+            "baseline_metrics_update": bl_upd, "expected_baseline_sha256": exp_bl_sha,
+            "cleanup_staging": bool(cleanup_staging), "staging_dir": str(staging_dir),
             "staging_files_rel": [p.relative_to(staging_dir).as_posix() for p in staging_files],
         },
     )
 
 
-def _finalize_journal_and_consolidate(
-    root: Path, *, bid: str, jf: Optional[Path], jr: Optional[Path], bd: Optional[Path],
-    use_multi: bool, post_consolidate: bool, norm_lane: Optional[str], milestone: Optional[str],
+def _run_post_commit_consolidation(
+    root: Path, *, bid: str, post_consolidate: bool, norm_lane: Optional[str], milestone: Optional[str],
     committed: List[Dict[str, Any]], deleted: List[str], stg_sha: str,
     bl_upd: Optional[Dict[str, Any]], exp_bl_sha: Optional[str], ct_key: Optional[Union[str, Path]],
     pre_lock_valid: bool = True, has_valid_gov_token: bool = False,
 ) -> Dict[str, Any]:
-    cons_res: Dict[str, Any] = {}
     if post_consolidate:
-        cons_res = consolidate_post_commit(
+        return consolidate_post_commit(
             root, batch_id=bid or f"batch_{uuid.uuid4().hex[:8]}", lane_id=norm_lane, milestone=milestone,
             committed_files=[c["relative_path"] for c in committed], deleted_files=deleted,
             staging_manifest_sha256=stg_sha, baseline_metrics_update=bl_upd, expected_baseline_sha256=exp_bl_sha,
             key_path=ct_key, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
         )
-    else:
-        close_active_tensor_session_post_commit(root, lane_id=norm_lane)
+    close_active_tensor_session_post_commit(root, lane_id=norm_lane)
+    return {}
+
+
+def _close_promote_journal(*, use_multi: bool, jf: Optional[Path], jr: Optional[Path], bd: Optional[Path]) -> None:
     if use_multi and jf is not None:
         MultiBatchJournalV3.transition_state(jf, "FINALIZED")
         MultiBatchJournalV3.cleanup_batch(jf, bd)
     elif jr is not None:
         BatchJournalV2.cleanup_journal(jr, bd)
-    return cons_res
 
 
 def _apply_fs_writes_and_deletes(
@@ -232,22 +157,53 @@ def _apply_fs_writes_and_deletes(
     return committed, deleted
 
 
-def _build_promote_result(
-    milestone: Optional[str], batch_id: str, committed: List[Dict[str, Any]],
-    unchanged: List[str], deleted: List[str], effective_git_sync: bool,
-    overridden_paths: List[str], norm_lane: Optional[str], cons_res: Dict[str, Any],
+def _clear_orphaned_seqlock(root: Path, key_path: Optional[Union[str, Path]]) -> None:
+    """Ripulisce eventuali seqlock_writing/dispari orfani dopo recovery o eccezione post-swap."""
+    head = read_commit_train_head(root, verify_hmac=False, key_path=key_path)
+    sl_seq = head.get("seqlock_seq")
+    if bool(head.get("seqlock_writing")) or (isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1):
+        set_commit_train_seqlock(root, writing=False, key_path=key_path)
+
+
+def _apply_fs_writes_under_seqlock(
+    engine: TwoPhaseCommitEngine, root: Path, real_root: Path,
+    to_promote: List[Tuple[Path, Path, Path, bytes, str]],
+    validated_deletions: List[Tuple[str, Path]], rollback_cb: Any,
+    *, use_seqlock: bool, key_path: Optional[Union[str, Path]],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    if not use_seqlock:
+        return _apply_fs_writes_and_deletes(engine, root, real_root, to_promote, validated_deletions, rollback_cb)
+    set_commit_train_seqlock(root, writing=True, key_path=key_path)
+    try:
+        return _apply_fs_writes_and_deletes(engine, root, real_root, to_promote, validated_deletions, rollback_cb)
+    except Exception:
+        set_commit_train_seqlock(root, writing=False, key_path=key_path)
+        raise
+
+
+def _finalize_committed_batch(
+    root: Path, *, eff_multi: bool, jf: Optional[Path], post_consolidate: bool, committed: List[Dict[str, Any]],
+    deleted: List[str], stg_sha: str, pre_lock_valid: bool, has_valid_gov_token: bool, bl_upd: Optional[Dict[str, Any]],
+    exp_bl_sha: Optional[str], cleanup_staging: bool, staging_dir: Path, staging_files: List[Path],
+    bid: str, norm_lane: Optional[str], milestone: Optional[str], ct_key: Optional[Union[str, Path]],
 ) -> Dict[str, Any]:
-    out_res: Dict[str, Any] = {
-        "status": "SUCCESS", "passed": True, "milestone": milestone, "batch_id": batch_id,
-        "committed_files": committed, "unchanged_files": unchanged, "deleted_files": deleted,
-        "git_sync": effective_git_sync, "governance_override_recorded": bool(overridden_paths),
-    }
-    if norm_lane is not None:
-        out_res["lane_id"] = norm_lane
-    for extra_k in ("committed_seq", "refrozen_locks"):
-        if extra_k in cons_res:
-            out_res[extra_k] = cons_res[extra_k]
-    return out_res
+    """Marca COMMITTED_FS, esegue purge bytecode e consolidamento pulendo seqlock su eccezione."""
+    try:
+        _mark_batch_committed_fs(
+            eff_multi, jf, post_consolidate=post_consolidate, committed=committed, deleted=deleted, stg_sha=stg_sha,
+            pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token, bl_upd=bl_upd, exp_bl_sha=exp_bl_sha,
+            cleanup_staging=cleanup_staging, staging_dir=staging_dir, staging_files=staging_files,
+        )
+        _invoke_targeted_purge(_consts._get_facade_attr("_purge_production_bytecode", _guards._purge_production_bytecode), root, committed, deleted)
+        return _run_post_commit_consolidation(
+            root, bid=bid, post_consolidate=post_consolidate, norm_lane=norm_lane, milestone=milestone, committed=committed,
+            deleted=deleted, stg_sha=stg_sha, bl_upd=bl_upd, exp_bl_sha=exp_bl_sha, ct_key=ct_key,
+            pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
+        )
+    except Exception:
+        if post_consolidate:
+            _clear_orphaned_seqlock(root, ct_key)
+        raise
 
 
 def promote_staging_to_production(
@@ -274,6 +230,7 @@ def promote_staging_to_production(
         engine.wal.repo_root = real_root
         _recover_multi_batches_fail_closed(root, commit_train_key_path)
         engine.wal.recover(root, stale_age_sec=60.0)
+        _clear_orphaned_seqlock(root, commit_train_key_path)
         staging_files = _consts._get_facade_attr("_scan_staging_canonical", _guards._scan_staging_canonical)(staging_dir, real_root, subdirs=subdirs)
         deleted_manifest = staging_dir / ".deleted_files.json"
         all_stg_json = _collect_staged_json_to_validate(staging_files, deleted_manifest, real_root, staging_dir)
@@ -308,9 +265,9 @@ def promote_staging_to_production(
 
             to_promote = _filter_to_promote_entries(staged_payloads, unchanged)
             batch_targets: List[Tuple[str, Path]] = [(str(rp), pf) for _, rp, pf, _, _ in to_promote] + list(validated_deletions)
-            if post_commit_consolidate:
-                verify_impacted_locks_pre_swap(root, [str(rp) for rp, _ in batch_targets])
             pre_lock_valid, has_valid_gov_token = True, bool(overridden_paths)
+            if post_commit_consolidate:
+                verify_impacted_locks_pre_swap(root, [str(rp) for rp, _ in batch_targets], has_valid_gov_token=has_valid_gov_token)
             batch_id, jf, jr, bd, active_manifest = _begin_promote_journal(root, batch_targets, use_multi=eff_multi, norm_lane=norm_lane, milestone=milestone or "")
 
             def _rollback_batch() -> None:
@@ -332,22 +289,21 @@ def promote_staging_to_production(
                 _rollback_batch()
                 raise
 
-        committed, deleted = _apply_fs_writes_and_deletes(engine, root, real_root, to_promote, validated_deletions, _rollback_batch)
-        _mark_batch_committed_fs(
-            eff_multi, jf, post_consolidate=post_commit_consolidate, committed=committed, deleted=deleted,
-            stg_sha=stg_manifest_sha, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
+        committed, deleted = _apply_fs_writes_under_seqlock(
+            engine, root, real_root, to_promote, validated_deletions, _rollback_batch,
+            use_seqlock=post_commit_consolidate, key_path=commit_train_key_path,
+        )
+        cons_res = _finalize_committed_batch(
+            root, eff_multi=eff_multi, jf=jf, post_consolidate=post_commit_consolidate,
+            committed=committed, deleted=deleted, stg_sha=stg_manifest_sha,
+            pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
             bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256,
             cleanup_staging=cleanup_staging, staging_dir=staging_dir, staging_files=staging_files,
+            bid=batch_id, norm_lane=norm_lane, milestone=milestone, ct_key=commit_train_key_path,
         )
-        _invoke_targeted_purge(_consts._get_facade_attr("_purge_production_bytecode", _guards._purge_production_bytecode), root, committed, deleted)
         effective_git_sync = _finalize_promotion_records(root, milestone, committed, deleted, overridden_paths, governance_override_reason, git_sync)
-        cons_res = _finalize_journal_and_consolidate(
-            root, bid=batch_id, jf=jf, jr=jr, bd=bd, use_multi=eff_multi, post_consolidate=post_commit_consolidate,
-            norm_lane=norm_lane, milestone=milestone, committed=committed, deleted=deleted, stg_sha=stg_manifest_sha,
-            bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256, ct_key=commit_train_key_path,
-            pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token,
-        )
         if cleanup_staging:
             _consts._get_facade_attr("_cleanup_promoted_staging", _guards._cleanup_promoted_staging)(staging_dir=staging_dir, promoted_files=staging_files, deleted_manifest=deleted_manifest if deleted_manifest.exists() else None)
+        _close_promote_journal(use_multi=eff_multi, jf=jf, jr=jr, bd=bd)
 
     return _build_promote_result(milestone, batch_id, committed, unchanged, deleted, effective_git_sync, overridden_paths, norm_lane, cons_res)

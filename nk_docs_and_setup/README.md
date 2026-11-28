@@ -1,9 +1,9 @@
-# NK Hub Generation (`v5.0.1-Generation` / `NK-GEN-5.0.1-OPT-MERGED`)
+# NK Hub Generation (`v5.1.0-Generation` / `NK-GEN-5.1.0-STRESS-HARDENING`)
 ## The Organized, Safe, and Autonomous Multi-Agent Environment for Google Antigravity 2.0
 
 > 🌍 **Language / Lingua:** **[🇬🇧 English (Active)](README.md)** | **[🇮🇹 Versione Italiana](README.it.md)** | **[📖 1-Click ZIP Install Guide](GUIDA_INSTALLAZIONE.md)** | **[🗺️ Library Map](00_MAPPA_LIBRERIA_NK.md)** | **[📋 Patch Notes](../nk_genome/PATCH_NOTES.md)**
 >
-> 📦 **1-CLICK DOWNLOAD OF THE COMPLETE ENVIRONMENT (`.ZIP`, `v5.0.1-Generation`, Milestone `NK-GEN-5.0.1-OPT-MERGED`, `Grid-7`, `Core ABI 1.0.0-Generation`):**  
+> 📦 **1-CLICK DOWNLOAD OF THE COMPLETE ENVIRONMENT (`.ZIP`, `v5.1.0-Generation`, Milestone `NK-GEN-5.1.0-STRESS-HARDENING`, `Grid-7`, `Core ABI 1.0.0-Generation`):**  
 > 👉 **[Download NK_Hub_OneClick_Package.zip (Direct Repository Download)](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
 > *(Contains `.agents/`, `NK_Hub/`, and multi-root configuration targeting `NK Proget/Locale/` with default `NK_MODEL_PROFILE=generation` and `carbon` fallback.)*
 
@@ -17,38 +17,38 @@ Building software with AI starts fast. As projects grow, three recurring problem
 2. **Unsafe live edits:** the agent alters production files directly without isolated verification.
 3. **Context loss and test gaming:** long sessions forget constraints or weaken tests.
 
-**`NK Hub Generation` (`v5.0.1-Generation`, Milestone `NK-GEN-5.0.1-OPT-MERGED`, `Core ABI 1.0.0-Generation`) eliminates these problems.**
+**`NK Hub Generation` (`v5.1.0-Generation`, Milestone `NK-GEN-5.1.0-STRESS-HARDENING`, `Core ABI 1.0.0-Generation`) eliminates these problems.**
 It organizes Google Antigravity 2.0 around `6` `GT-14` Native Sub-Agents and `11` JIT `SKILL.md` Playbooks.
 The default profile sets `NK_MODEL_PROFILE=generation` (fallback `carbon`, plus `neon`, `pro`, `flash`, `argon`, `standard`).
-Parallel lanes build inside `.staging/lanes/<lane_id>/` and promote via atomic `Win32 2PC` Commit Train (`Journal v3`).
+Parallel lanes build inside `.staging/lanes/<lane_id>/` and promote via atomic `Win32 2PC` Commit Train (`Journal v3`, `Seqlock`).
 
 ### Immediate Benefits at a Glance
 
-| Standard AI Agent Behavior | What Happens with `NK Hub Generation` (`v5.0.1-Generation`) |
+| Standard AI Agent Behavior | What Happens with `NK Hub Generation` (`v5.1.0-Generation`) |
 | :--- | :--- |
 | Mixed engine files and user apps | **Clean Multi-Root Isolation:** `.agents/` bridge, `NK_Hub/` engine, `NK Proget/Locale/` apps (compat `NK_External_Projects/`), and read-only `NK Proget/Online/` mirror |
 | Immediate execution on ambiguous prompts | **1-Click L0 Gate:** summarizes requirements, plan, and rules before starting |
-| Direct live edits or multi-agent collisions | **Isolated `.staging/lanes/<lane_id>/` + Commit Train `2PC`:** `lane_registry` and `Journal v3` (HMAC-SHA256) serialize commits while `NK Proget/Online/` stays strictly read-only |
-| Single agent writes and self-grades code | **`Dual-Execution` (`GT-14`):** read-only Auditors inspect JSON telemetry under `Tensor-RSI v3` |
-| Risk of weakening tests to pass | **`4` `SHA-256` Locks + Atomic `lock_refreeze` (`L1`):** seal `tests/` (`441`), `oracle_holdout/` (`2`), `scripts/` (`354`), and `configs/tensor_rsi/` (`2`) |
-| Drive FS `conhost.exe` crashes on Windows | **NVMe Isolated Pytest (`[RULE-WIN32-ISOLATED-PYTEST]`):** mirrors to `%TEMP%` via `--pytest-isolated` with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and per-repo isolated WAL |
+| Direct live edits or multi-agent collisions | **Isolated `.staging/lanes/<lane_id>/` + Commit Train `2PC`:** `lane_registry` (TTL + HMAC) and `Journal v3` (`Seqlock`) serialize commits while `NK Proget/Online/` stays read-only |
+| Single agent writes and self-grades code | **`Dual-Execution` (`GT-14`):** read-only Auditors inspect JSON telemetry under Dual-Track `Tensor-RSI v3` (`q_v2 >= 100.0`) |
+| Risk of weakening tests to pass | **`4` `SHA-256` Locks (`469+2+382+2 = 855` files) + Atomic `lock_refreeze` (`L1`):** seal `tests/` (`469`), `oracle_holdout/` (`2`), `scripts/` (`382`), and `configs/tensor_rsi/` (`2`) |
+| Drive FS `conhost.exe` crashes on Windows | **NVMe Isolated Pytest (`[RULE-WIN32-ISOLATED-PYTEST]`):** mirrors via `nvme_base_cache` to `%TEMP%` with `worker_budget <= 12` and per-repo isolated WAL |
 
 ---
 
-## ✨ 2. Upgrade & Qualitative Leap (`v1.0.0-Generation` -> `NK-GEN-5.0.1-OPT-MERGED`)
+## ✨ 2. Upgrade & Qualitative Leap (`v1.0.0-Generation` -> `NK-GEN-5.1.0-STRESS-HARDENING`)
 
 `NK Hub Generation` keeps `Core ABI 1.0.0-Generation` intact (`6` Sub-Agents, `11` Skills, `10` nodes, `16` triggers, `5` domains).
-This release consolidates `Grid-7` (`G0..G6`), 5/5 mutation hardening targets, and `+23` L1 fast tests over `v1.0.0-Generation`:
+This release completes Waves `W0..W5` across `Grid-7` (`586` tests), Dual-Track RSI, resource-leak hardening, and `<= 350` LOC modularity:
 
-| Measured / Architectural Dimension | `v1.0.0-Generation` (`NK-GEN-1.0.0`, `2026-11-17`) | `NK-GEN-5.0.1-OPT-MERGED` (`v5.0.1-Generation`, `Grid-7`) |
+| Measured / Architectural Dimension | `v1.0.0-Generation` (`NK-GEN-1.0.0`, `2026-11-17`) | `NK-GEN-5.1.0-STRESS-HARDENING` (`v5.1.0-Generation`, `Grid-7`) |
 | :--- | :--- | :--- |
-| **Control Plane & Parallel Lanes** | Base `Win32 2PC` + `RSI` foundation | **`Tensor-RSI v3` + `lane_registry`:** isolated `.staging/lanes/<lane_id>/`, `trsi1` HMAC, `ParetoGate`, `CladeBandit K=4`, `Jeffreys LCB90`, `fitness_q = 100.0` (`Q_v2 = 92.3951`, $\Delta_k = 0$) |
-| **Commit Train & Promotion Locks** | `1` initial lock (`oracle_lock.json`) | **Commit Train + `Journal v3` (HMAC-SHA256):** **`4` `SHA-256` locks** (`oracle_lock` `441`, `holdout` `2`, `governance_lock` `354`, `tensor_rsi` `2`) with `L1` `lock_refreeze` |
-| **Mutation Hardening (`5/5` Targets)** | Baseline mutation checks | **`quality_diff_checker.py` (`16/16`), `profiles.py` (`16/16`), `value_matrix.py` (`16/16`), `grid_tia.py` L181/L224 `KILLED`, `pytest_parallel.py` (`7/7` async + spy L46)** |
-| **Closed `Grid-7` Suite (`tests/`)** | Initial baseline (`522/522` in `70.43s`) | **`161` Golden Tests (`133` `-m fast` in `5.75s <= 8.0s`):** full **`14.54s <= 28.0s`** (`G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`, `70/70` contracts) |
-| **Code Coverage & Ratchet `Schema v2`** | `stmt 89.29%`, `true_branch 80.09%`, `combined 86.56%` | **`statement 67.72%`**, **`true_branch 50.82%`** (`+2.36%`), **`combined 62.86%`** (`threshold_min 66.72% / 49.82% / 61.86%`), `AST 0` violations |
+| **Control Plane & Parallel Lanes** | Base `Win32 2PC` + `RSI` foundation | **Dual-Track `Tensor-RSI v3` + `lane_registry`:** `_is_lane_expired` TTL, `verify_hmac=True`, `pareto_gate` Dual-Track, `oracle_bridge` (`gt14`/`twin`), `q_v2 >= 100.0` |
+| **Commit Train & Promotion Locks** | `1` initial lock (`oracle_lock.json`) | **Commit Train + `Journal v3` + `Seqlock`:** **`4` `SHA-256` locks (`469+2+382+2 = 855` files)** with `L1` `lock_refreeze`, `constants` denylist, `nonce_store.py` |
+| **Security `P0`, TTL & Mutation** | Single-lane preflight and basic mutation | **Waves `W0..W1`:** hardened `nk_hook_gate`, `dast_sandbox_runner` sharded (`e2e_and_audit`, `fe_shadow`), `TEMP` isolation, `value_matrix` `t_mut0` post-pool + zero-mutant guard |
+| **Closed `Grid-7` Suite (`tests/`)** | Initial baseline (`522/522` in `70.43s`) | **`586` Golden Tests (`430` `-m fast` in `8.06s`):** DAST full **`17.74s`**, cov **`20.7s <= 28.0s`** (`G0:87 G1:87 G2:83 G3:80 G4:74 G5:88 G6:87`, `p0_count: 12`, `70/70` contracts) |
+| **Code Coverage & Ratchet `Schema v2`** | `stmt 89.29%`, `true_branch 80.09%`, `combined 86.56%` | **`statement 82.63%`**, **`true_branch 70.22%`**, **`combined 79.08%`** (`threshold_min 81.63% / 69.22% / 78.08%`), `0` `AST`/SAST violations (`403` files) |
 | **External Apps & `NK Proget/`** | Legacy `NK_External_Projects/` isolation | **`NK Proget/Locale/`** isolated lanes (`compat NK_External_Projects/`) and **`NK Proget/Online/`** locked read-only (`nk-gate v4` / `CRIT-01`) |
-| **Indexed `scripts/` & Genome** | `39` pre-debloat scripts, `Pentad 4+1` | **`37` modules** across **`5` domains**, acyclic `_internal/` (`<= 400` LOC, `14` hardened modules), `7` JSON shards (`DOM-00..06`) |
+| **Indexed `scripts/` & Genome** | `39` pre-debloat scripts, `Pentad 4+1` | **`37` modules** across **`5` domains**, acyclic `_internal/` (`<= 350` LOC, `nk_common` helpers, `13` dead funcs & `parallel_contracts` pruned), `7` shards (`DOM-00..06`) |
 
 ---
 
@@ -73,19 +73,19 @@ This release consolidates `Grid-7` (`G0..G6`), 5/5 mutation hardening targets, a
 
 ---
 
-## 🎯 4. `NK-Parallel Sovereign v4` & `5.0.1` Mutation Hardening Pillars
+## 🎯 4. `NK-Parallel Sovereign v4` & `Stress Hardening 5.1.0` Pillars
 
-1. **Isolated Parallel Lanes (`.staging/lanes/<lane_id>/`) & `lane_registry`:** `python -B -u scripts/tensor_rsi.py --step lane-register|lane-claim|lane-authorize-child|lane-release|lane-list` manages isolated build lanes, parent-child sub-lane authorization, and non-overlapping write sets.
-2. **Commit Train, `Journal v3` & Atomic `lock_refreeze`:** `scripts/win32_2pc_engine.py --commit-train` and `--consolidate-sublanes` orchestrate OCC promotions. They enforce `Journal v3` (HMAC-SHA256), per-repo WAL, and atomic `L1` refreeze for non-holdout seals.
+1. **Isolated Parallel Lanes (`.staging/lanes/<lane_id>/`) & `lane_registry`:** `python -B -u scripts/tensor_rsi.py --step lane-register|lane-claim|lane-authorize-child|lane-release|lane-list` manages isolated lanes with `_is_lane_expired` TTL and `verify_hmac=True`.
+2. **Commit Train, `Journal v3`, `Seqlock` & `lock_refreeze`:** `scripts/win32_2pc_engine.py --commit-train` and `--consolidate-sublanes` orchestrate OCC promotions via `Journal v3` (HMAC-SHA256), `commit_train_store.py` (`Seqlock`), and atomic `L1` refreeze.
 3. **Preflight, Hook `-S` & I/O/Cache Isolation:**
    * `scripts/preflight_health_check.py conflicts|waves` predicts write-set collisions and builds parallel Kahn execution waves.
-   * `scripts/safe_cleanup_dev_servers.py --lease-op` tracks runtime server leases per lane, while `scripts/deterministic_api_cache.py --scope` isolates SQLite WAL cache namespaces.
-   * `scripts/auto_heal_pipeline.py --lane-id/--stage-dir` heals isolated lanes. `nk-gate v4` (`ast_alias_guard.py`, `guard_helpers_v4.py`) keeps `NK Proget/Online/` read-only.
-4. **Multi-Profile Support (`NK_MODEL_PROFILE=generation`) & `Dual-Execution` (`GT-14`):** Context Sentry enforces `150/250` steps, `250k/500k` tokens, and Tier-1 `1,200` tokens (`carbon` fallback). [`.agents/plugins.json`](../.agents/plugins.json) mounts [`.agents/plugins/nk-gate/hooks.json`](../.agents/plugins/nk-gate/hooks.json) in `python -S -B -u` isolating read-only Auditors.
-5. **Windows NVMe Isolated Pytest (`--pytest-isolated`):** `python -B -u scripts/platform_runner.py --pytest-isolated` mirrors the workspace to `%TEMP%` with `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, preventing Drive FS `0xC000013A` crashes.
+   * `scripts/safe_cleanup_dev_servers.py --lease-op` tracks server leases per lane, while `scripts/deterministic_api_cache.py --scope` uses `api_cache_helpers.py` for isolated SQLite WAL namespaces.
+   * `scripts/auto_heal_pipeline.py --lane-id/--stage-dir` heals isolated lanes. `nk-gate v4` (`ast_alias_guard.py`, `guard_helpers_v4.py`, `shell_ast_paths.py`) keeps `NK Proget/Online/` read-only.
+4. **Multi-Profile Support (`NK_MODEL_PROFILE=generation`) & Dual-Track `GT-14`:** `saturation_thresholds.json` unifies thresholds across Context Sentry and `Tensor-RSI`. [`.agents/plugins.json`](../.agents/plugins.json) mounts [`.agents/plugins/nk-gate/hooks.json`](../.agents/plugins/nk-gate/hooks.json) in `python -S -B -u` isolating read-only Auditors.
+5. **Windows NVMe Isolated Pytest (`--pytest-isolated`):** `scripts/platform_runner.py --pytest-isolated` reuses `nvme_base_cache` in `%TEMP%` (`worker_budget <= 12`, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`), preventing Drive FS `0xC000013A` crashes.
 6. **Verified SLA Gates & SSOT Telemetry:**
-   * **Session Bootstrap & `O(1)` Registry:** `scripts/nk_session_bootstrap.py` (`TTL 900s`) and `scripts/nk_registry_indexer.py --verify` validate domains. They verify `37` modules, `11` skills, `5` domains, and `7` shards (`DOM-00..06`).
-   * **Quadruple SHA-256 Lock & Baseline Schema `v2`:** `4` locks ([`oracle_lock.json`](../nk_tracking/oracle_lock.json) `441`, `oracle_lock_holdout.json` `2`, `governance_lock.json` `354`, `tensor_rsi_lock.json` `2`) seal code and tests. Live metrics (`161/161 PASS`, `133` `-m fast` in `5.75s`, full `14.54s`, coverage run `19.57s`, `67.72% / 50.82% / 62.86%`) reside in [`quality_baseline.json`](../nk_tracking/quality_baseline.json).
+   * **Fast-Stat Bootstrap & `O(1)` Registry:** `scripts/nk_session_bootstrap.py` (`112.72ms`, `TTL 900s`) and `scripts/nk_registry_indexer.py --verify` validate `37` modules, `11` skills, `5` domains, and `7` shards (`DOM-00..06`).
+   * **Quadruple SHA-256 Lock & Baseline Schema `v2`:** `4` locks ([`oracle_lock.json`](../nk_tracking/oracle_lock.json) `469`, `oracle_lock_holdout.json` `2`, `governance_lock.json` `382`, `tensor_rsi_lock.json` `2` = `855` files) seal code and tests. Live metrics (`586/586 PASS`, `430` `-m fast` in `8.06s`, DAST full `17.74s`, cov `20.7s`, `82.63% / 70.22% / 79.08%`) reside in [`quality_baseline.json`](../nk_tracking/quality_baseline.json).
 
 ---
 
@@ -98,8 +98,8 @@ flowchart LR
     R -->|"Mode D (Read-Only)"| RO["NK-Arch-Specifier + Discovery"]
     R -->|"Mode C <= 150 LOC"| FB["Fast-Bypass .staging/lanes/ + Vibe-Check"]
     R -->|"Mode A / B"| S["6 GT-14 Sub-Agents + 11 JIT Skills + preflight conflicts/waves"]
-    S --> A["Dual-Execution 6 Gates + Tensor-RSI v3 + 4 SHA-256 Locks"]
-    FB --> C["Commit Train 2PC + Journal v3 + lock_refreeze (Delta_k = 0, fitness_q = 100.0, Q_v2 = 92.3951)"]
+    S --> A["Dual-Execution 6 Gates + Dual-Track Tensor-RSI v3 + 4 SHA-256 Locks"]
+    FB --> C["Commit Train 2PC + Journal v3 + Seqlock + lock_refreeze (Delta_k = 0, fitness_q = 100.0, Q_v2 = 100.0)"]
     A --> C
     C --> SCR["NK-Scribe-Agent (NKHandoffEngine v2 + 3-Tier Memory)"]
 ```
@@ -122,8 +122,8 @@ All `6` leaf sub-agents enforce `enable_subagent_tools: false` and `enable_mcp_t
 | **[NK-Arch-Specifier](../.agents/agents/NK-Arch-Specifier/agent.md)** | `DOM-02` | **`write: false`**, `mcp: false` | Drives L0 ideation (`NK-Ideator`), `SCAMPER`, `Mode D` discovery, and research analysis over `DOM-01` payloads (does NOT write DAG/OpenAPI). |
 | **[NK-Specifier-Agent](../.agents/agents/NK-Specifier-Agent/agent.md)** | `DOM-02` | `write: true`, `mcp: false` | Designs systemic UX/UI (`8px/HSL` WCAG AAA, `Generative UI`), acyclic Kahn DAGs, OpenAPI `3.0` / Pydantic v2, and `Pentad Sovrana 4+1` in `.staging/nk_genome/*`. |
 | **[NK-Builder-Agent](../.agents/agents/NK-Builder-Agent/agent.md)** | `DOM-03` | `write: true`, `mcp: false` | Builds async Python / SQLite WAL backends, React/Next.js/Tailwind UIs, and Playbook skills strictly inside `.staging/` or `.staging/lanes/<lane_id>/`. |
-| **[NK-Security-DAST-Auditor](../.agents/agents/NK-Security-DAST-Auditor/agent.md)** | `DOM-04` | **`write: false`**, `mcp: false` | Audits `SAST L1/L2/L3`, DAST sandbox stress reports, Browser E2E telemetry (`DOM-01` / `chrome-devtools-mcp`), and `SBFL Ochiai` RCA. |
-| **[NK-RSI-Auditor](../.agents/agents/NK-RSI-Auditor/agent.md)** | `DOM-04` | **`write: false`**, `mcp: false` | Read-only critic auditing `6` CRV Gates, Turn 4 `1:1` alignment, Kahn DAG integrity, `SHA-256` drift, and $\Delta_k = 0$. |
+| **[NK-Security-DAST-Auditor](../.agents/agents/NK-Security-DAST-Auditor/agent.md)** | `DOM-04` | **`write: false`**, `mcp: false` | Audits `SAST L1/L2/L3`, sharded DAST sandbox stress reports, Browser E2E telemetry (`DOM-01` / `chrome-devtools-mcp`), and `SBFL Ochiai` RCA. |
+| **[NK-RSI-Auditor](../.agents/agents/NK-RSI-Auditor/agent.md)** | `DOM-04` | **`write: false`**, `mcp: false` | Read-only critic auditing `6` CRV Gates, Turn 4 `1:1` alignment, Kahn DAG integrity, Dual-Track `diff/global`, and `q_v2 >= 100.0`. |
 | **[NK-Scribe-Agent](../.agents/agents/NK-Scribe-Agent/agent.md)** | `DOM-05` | `write: true`, `mcp: false` | Updates SSOT docs in `.staging/`, `Pentad 4+1`, AST `repo_map.md`, `PATCH_NOTES.md`, ratchet, and 3-Tier `RRF` memory. |
 
 ### 5.3 The `10`-Node Dashboard (`[0]`..`[9]`) & `11` Playbook Skills
@@ -131,7 +131,7 @@ All `6` leaf sub-agents enforce `enable_subagent_tools: false` and `enable_mcp_t
 | Node | Skill Playbook | Domain | Native Sub-Agent | Core Responsibility |
 | :---: | :--- | :---: | :--- | :--- |
 | **Hub** | [NK-Orchestrator](../.agents/skills/NK-Orchestrator/SKILL.md) | `DOM-01` | `Orchestrator-Direct` | Governs `2-Tier` routing, `5`-turn FSM, `lane_registry`, `Dual-Execution`, and `Commit Train` `2PC`. |
-| **`[0]`** | [NK-Ideator](../.agents/skills/NK-Ideator/SKILL.md) | `DOM-02` | `NK-Arch-Specifier` | Drives L0 ideation, `SCAMPER`, `STORM`, and read-only `Mode D` discovery. |
+| **`[0]`** | [NK-Ideator](../.agents/skills/NK-Ideator/SKILL.md) | `DOM-02` | `NK-Arch-Specifier` | Drives L0 ideation, `SCAMPER`, `STORM`, and `Mode D` discovery. |
 | **`[1]`** | [NK-System-Architect](../.agents/skills/NK-System-Architect/SKILL.md) | `DOM-02` | `NK-Specifier-Agent` | Designs `Pentad Sovrana 4+1`, `8px/HSL`, `Generative UI`, Kahn DAG, and OpenAPI `3.0`. |
 | **`[2]`** | [NK-Agent-Instruction-Forge](../.agents/skills/NK-Agent-Instruction-Forge/SKILL.md) | `DOM-03` | `NK-Builder-Agent` | Forges skills and agent instructions in ASD-STE100 standard. |
 | **`[3]`** | [NK-Python-Async-Builder](../.agents/skills/NK-Python-Async-Builder/SKILL.md) | `DOM-03` | `NK-Builder-Agent` | Builds async Python backends and SQLite WAL modules in `.staging/`. |
@@ -144,18 +144,18 @@ All `6` leaf sub-agents enforce `enable_subagent_tools: false` and `enable_mcp_t
 
 ### 5.4 `scripts/` Architecture (`37` Modules / `5` Domains / `6` `L0` Schemas) & `Grid-7` Suite
 
-Every top-level facade delegates to acyclic `scripts/_internal/` submodules (`<= 400` LOC, `0` Tarjan SCC cycles). Together with `scripts/schemas/` (`6` strict Pydantic v2 `L0` schemas), the registry indexes `37` modules across `5` domains:
+Every top-level facade uses `facade_boot.init_nk_facade` and delegates to acyclic `scripts/_internal/` submodules (`<= 350` LOC, `0` Tarjan SCC cycles). Together with `scripts/schemas/` (`6` strict Pydantic v2 `L0` schemas), the registry indexes `37` modules across `5` domains:
 
-1. **`DOM-01` (Governance, Routing, `Tensor-RSI v3` & `Commit Train 2PC`):** Includes `nk_session_bootstrap.py`, `nk_registry_indexer.py`, `vibe_sprint_router.py`, `nk_hook_gate.py` (`ast_alias_guard`, `guard_helpers_v4`), `nk_acs_fastguard.py`, and `win32_2pc_engine.py`. Also includes `preflight_health_check.py`, `tensor_rsi.py`, and `scripts/schemas/` (`dual_ledgers*`, `nk_catalog_contracts.py`, `nk_ipc_contracts.py`, `test_grid_contracts.py`).
+1. **`DOM-01` (Governance, Routing, `Tensor-RSI v3` & `Commit Train 2PC`):** Includes `nk_session_bootstrap.py`, `nk_registry_indexer.py`, `vibe_sprint_router.py`, `nk_hook_gate.py` (`target_classifier`, `ast_inline_guard`, `shell_ast_paths`, `mcp_classifier`, `integrity_anchor_sync`), `nk_acs_fastguard.py`, and `win32_2pc_engine.py` (`Seqlock`, `lock_refreeze`, `sublane_consolidator`). Also includes `preflight_health_check.py`, `tensor_rsi.py` (Dual-Track), and `scripts/schemas/` (`dual_ledgers*`, `nk_catalog_contracts.py`, `nk_ipc_contracts.py`, `test_grid_contracts.py`).
 2. **`DOM-02` (Ideation, AST Map & Scaffolding):** `ast_repo_mapper.py`, `external_project_scaffolder.py` (targets `NK Proget/Locale/`, compat `NK_External_Projects/`, blocks `NK Proget/Online/`), and `env_capability_probe.py`.
-3. **`DOM-03` (Build, Healing, Leases & NVMe Runner):** `auto_heal_pipeline.py`, `builder_mutation_gate.py`, `healing_snapshot_rollback.py`, `platform_runner.py`, `safe_cleanup_dev_servers.py`, `deterministic_api_cache.py`, `async_heartbeat_signaler.py`, `test_grid_selector.py`, and `test_grid_gardener.py`.
-4. **`DOM-04` (Security, DAST & RSI Convergence):** `ast_guard_validator.py`, `dast_sandbox_runner.py`, `oracle_evaluator_l3.py`, `sbfl_pytest_bridge.py`, `rsi_convergence_engine.py`, and `nk_transcript_tools.py`.
+3. **`DOM-03` (Build, Healing, Leases & NVMe Runner):** `auto_heal_pipeline.py`, `builder_mutation_gate.py` (`value_matrix` `t_mut0` post-pool), `healing_snapshot_rollback.py`, `platform_runner.py` (`nvme_base_cache`, `worker_budget <= 12`), `safe_cleanup_dev_servers.py`, `deterministic_api_cache.py` (`api_cache_helpers`), `async_heartbeat_signaler.py`, `test_grid_selector.py`, and `test_grid_gardener.py`.
+4. **`DOM-04` (Security, DAST & RSI Convergence):** `ast_guard_validator.py` (`0` violations across `403` files), `dast_sandbox_runner.py` (sharded), `oracle_evaluator_l3.py`, `sbfl_pytest_bridge.py`, `rsi_convergence_engine.py` (`diff_coverage.py`, `q_v2 >= 100.0`), and `nk_transcript_tools.py`.
 5. **`DOM-05` (Memory, Handoff, Telemetry & Ratchet):** `memory_3tier_engine.py`, `quality_baseline_manager.py`, `nk_context_sentry.py`, `nk_compliance_checker.py`, `nk_session_handoff.py`, and `scripts/schemas/handoff_contracts.py`.
-6. **`Grid-7` Pyramid (`7` Grids, `18` Test Files):** Runs `161` Golden Tests (`133` `-m fast` in `5.75s <= 8.0s`, full `14.54s <= 28.0s`, `G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`, `<= 29/30` per grid, `70/70` contracts) on `4` NVMe workers. Cross-OS CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) verifies `4` locks (`441` / `2` / `354` / `2`). [`quality_baseline.json`](../nk_tracking/quality_baseline.json) records `67.72% / 50.82% / 62.86%`.
+6. **`Grid-7` Pyramid (`7` Grids, `18` Test Files):** Runs `586` Golden Tests (`430` `-m fast` in `8.06s`, DAST full `17.74s`, coverage `20.7s <= 28.0s`, `G0:87 G1:87 G2:83 G3:80 G4:74 G5:88 G6:87`, `p0_count: 12`, `70/70` contracts, `0` cap violations). Cross-OS CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) verifies `4` locks (`469` / `2` / `382` / `2` = `855` files) and floor `>= 72.0% / >= 62.0%`. [`quality_baseline.json`](../nk_tracking/quality_baseline.json) records `82.63% / 70.22% / 79.08%`.
 
 ---
 
-## 📋 6. Patch Notes Summary (`v1.0.0` -> `NK-GEN-5.0.1-OPT-MERGED`)
+## 📋 6. Patch Notes Summary (`v1.0.0` -> `NK-GEN-5.1.0-STRESS-HARDENING`)
 
 * **`NK-GEN-1.0.0..1.0.3` (`2026-11-17..18`):** Inaugurates `NK Hub Generation` (`Core ABI 1.0.0-Generation`), `GT-14` topology, isolated NVMe runner, and `HookGateV2`.
 * **`NK-GEN-1.1.0..1.1.1` (`HANDOFF-V2`, `2026-11-19`):** Introduces `NKHandoffEngine v2` (`35`-key whitelist) and pure-stdlib `Epistemic Firewall` (`AP-14..16`).
@@ -166,8 +166,9 @@ Every top-level facade delegates to acyclic `scripts/_internal/` submodules (`<=
 * **`NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN` (`2026-11-24..25`):** Enforces `NaN/Inf` clamp, `Jeffreys LCB90`, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, orphan pruning (`18` files), post-compaction precedence, and `384/384 PASS` (`20.0s`).
 * **`NK-GEN-4.1.0` (`Parallel Sovereign v4`, `2026-11-25..26`):** Adds `.staging/lanes/`, `Journal v3`, `lock_refreeze` `L1`, `nk-gate v4` (`guard_helpers_v4`), and `<= 400` LOC modules.
 * **`NK-GEN-5.0.0-GRID7` (`2026-11-26`):** Rebuilds `tests/` onto `7` `Grid-7` suites (`18` files, `70` contracts, `4` NVMe workers). Retires `51` legacy test files.
-* **`NK-GEN-4.1.6-POST-V4-HARDENING` (`2026-11-26`):** Adds `ast_alias_guard.py`, hardens `14` post-V4 modules, and certifies `138/138 PASS` (`14.88s`, `65.83% / 48.46% / 60.84%`). Updates locks (`441` / `354`).
-* **`NK-GEN-5.0.1-OPT-MERGED` (`2026-11-27`):** Hardens `5/5` mutation targets (`quality_diff_checker.py`, `profiles.py`, `value_matrix.py`, `grid_tia.py`, `pytest_parallel.py`), adds `+23` fast tests (`161` total, `133` `-m fast` in `5.75s`, full `14.54s`), and reaches `67.72% / 50.82% / 62.86%` (`AST 0`). History in **[📋 PATCH_NOTES.md](../nk_genome/PATCH_NOTES.md)**.
+* **`NK-GEN-4.1.6-POST-V4-HARDENING` (`2026-11-26`):** Adds `ast_alias_guard.py`, hardens `14` post-V4 modules, and certifies `138/138 PASS` (`14.88s`, `65.83% / 48.46% / 60.84%`).
+* **`NK-GEN-5.0.1-OPT-MERGED` (`2026-11-27`):** Hardens `5/5` mutation targets and expands `L1` tests (`138 -> 161`, `67.72% / 50.82% / 62.86%`).
+* **`NK-GEN-5.1.0-STRESS-HARDENING` (`2026-11-28`):** Completes `W0..W5` across `P0` security, TTL/resource leaks, Dual-Track RSI (`q_v2 >= 100.0`, `diff_coverage.py`), `nvme_base_cache`, sharded DAST (`17.74s`), `<= 350` LOC split (`13` dead funcs & `parallel_contracts` pruned, `0` AST violations on `403` files), `586` Golden Tests (`430` fast in `8.06s`, cov `20.7s`, `82.63% / 70.22% / 79.08%`), and `855` sealed files. History in **[📋 PATCH_NOTES.md](../nk_genome/PATCH_NOTES.md)**.
 
 ---
-*NK Hub Generation (`v5.0.1-Generation`) | Milestone `NK-GEN-5.0.1-OPT-MERGED` | Core ABI `1.0.0-Generation` | SSOT: `nk_tracking/quality_baseline.json` | $\Delta_k = 0, \text{fitness}_q = 100.0, Q_{v2} = 92.3951$*
+*NK Hub Generation (`v5.1.0-Generation`) | Milestone `NK-GEN-5.1.0-STRESS-HARDENING` | Core ABI `1.0.0-Generation` | SSOT: `nk_tracking/quality_baseline.json` | $\Delta_k = 0, \text{fitness}_q = 100.0, Q_{v2} = 100.0$*

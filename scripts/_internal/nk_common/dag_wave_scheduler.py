@@ -7,6 +7,7 @@ from typing import Collection, Dict, List, Optional, Sequence, Set, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.nk_common.lane_paths import validate_lane_id
+from _internal.nk_common.paths import strip_rel_dot_prefix
 from schemas.dual_ledgers_models import TaskDAGNode
 
 WriteKey = Tuple[str, str]
@@ -48,7 +49,7 @@ def _norm_repo_key(raw: Optional[str]) -> str:
 
 
 def _norm_rel_key(raw: str) -> str:
-    return raw.strip().replace("\\", "/").lstrip("./").casefold()
+    return strip_rel_dot_prefix(raw).casefold()
 
 
 def _node_write_keys(node: TaskDAGNode) -> Set[WriteKey]:

@@ -193,6 +193,45 @@ def atomic_write_text(
     )
 
 
+def atomic_write_bytes_strict(target_path: Union[str, Path], payload: bytes) -> None:
+    """Scrive atomicamente byte su file sollevando OSError in caso di errore."""
+    ok, err = atomic_write_bytes(target_path, payload)
+    if not ok:
+        raise OSError(err or f"Scrittura atomica byte fallita per {target_path}")
+
+
+def atomic_write_text_strict(
+    target_path: Union[str, Path], content: str, *, encoding: str = "utf-8"
+) -> None:
+    """Scrive atomicamente testo su file sollevando OSError in caso di errore."""
+    ok, err = atomic_write_text(target_path, content, encoding=encoding)
+    if not ok:
+        raise OSError(err or f"Scrittura atomica testo fallita per {target_path}")
+
+
+def read_json_safe(
+    path_obj: Union[str, Path],
+    *,
+    require_dict: bool = False,
+    reparse_check: Optional[Callable[[Path], bool]] = None,
+) -> Any:
+    """Legge un JSON locale rifiutando file non regolari e reparse point su path e parent."""
+    cand = Path(path_obj)
+    try:
+        if reparse_check is not None and (
+            reparse_check(cand) or (cand.parent and reparse_check(cand.parent))
+        ):
+            return None
+        if not cand.is_file():
+            return None
+        data = json.loads(win_long_path(cand).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if require_dict and not isinstance(data, dict):
+        return None
+    return data
+
+
 def atomic_write_json(
     target_path: Union[str, Path],
     payload: Any,

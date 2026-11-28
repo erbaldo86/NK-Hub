@@ -35,6 +35,7 @@ from _internal.ast_repo_mapper.polyglot_and_cache import (
     PolyglotExtractor,
 )
 from _internal.ast_repo_mapper.ranking_and_slicing import PersonalizedPageRank
+from _internal.nk_common.nvme_storage_guards import is_temp_workspace
 
 
 def link_cross_module_edges_impl(graph: SymbolGraph) -> None:
@@ -128,18 +129,23 @@ def _can_reuse_repo_map_cache(
     return True
 
 
+def _resolve_disk_cache_target(root_dir: Path, config: RepoMapConfig) -> Optional[Path]:
+    use_disk_cache = bool(config.cache_enabled) and (
+        bool(config.cache_dir) or not is_temp_workspace(root_dir)
+    )
+    if not use_disk_cache:
+        return None
+    return Path(config.cache_dir) if config.cache_dir else AtomicCacheManager.get_default_cache_path(root_dir)
+
+
 def generate_repo_map_impl(
     cls: type, root_dir: Path, config: Optional[RepoMapConfig] = None
 ) -> RepoMapResult:
     start_time = time.perf_counter()
     config = config or RepoMapConfig()
-    cache_path = (
-        Path(config.cache_dir)
-        if config.cache_dir
-        else AtomicCacheManager.get_default_cache_path(root_dir)
-    )
+    cache_path = _resolve_disk_cache_target(root_dir, config)
 
-    cached_payload = AtomicCacheManager.load_safe(cache_path) if config.cache_enabled else None
+    cached_payload = AtomicCacheManager.load_safe(cache_path) if cache_path is not None else None
     cached_files = (
         (cached_payload or {}).get("files", {})
         if (cached_payload or {}).get("version") == CACHE_SCHEMA_VERSION
@@ -271,7 +277,7 @@ def generate_repo_map_impl(
     cls._link_cross_module_edges(master_graph)
     cls._link_cross_file_calls(master_graph, all_scope_calls)
 
-    if config.cache_enabled:
+    if cache_path is not None:
         AtomicCacheManager.save_atomic(
             {"version": CACHE_SCHEMA_VERSION, "files": new_cached_files}, cache_path
         )

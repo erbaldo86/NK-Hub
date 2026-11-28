@@ -167,6 +167,11 @@ def sync_nvme_base_cache(
     return base_dir
 
 
+def _assert_safe_mirror_dir(m_path: Path) -> None:
+    if is_reparse_entry(m_path) or is_reparse_entry(m_path.parent):
+        raise OSError(f"Reparse point vietato su mirror_dir: {m_path}")
+
+
 def clone_nvme_base_to_mirror(
     base_cache_dir: Path,
     mirror_dir: Path,
@@ -174,11 +179,14 @@ def clone_nvme_base_to_mirror(
     repo_root_hint: Optional[Path] = None,
 ) -> None:
     """Clona da cache base NVMe a mirror_dir tramite copia file indipendente scrivibile."""
+    m_path = Path(mirror_dir)
+    _assert_safe_mirror_dir(m_path)
     h12 = repo_path_hash12(repo_root_hint) if repo_root_hint is not None else base_cache_dir.name
     with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=5000):
+        _assert_safe_mirror_dir(m_path)
         shutil.copytree(
             base_cache_dir,
-            mirror_dir,
+            m_path,
             copy_function=shutil.copyfile,
             dirs_exist_ok=True,
         )

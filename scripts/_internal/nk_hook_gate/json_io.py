@@ -8,6 +8,7 @@ import sys
 import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.io import read_json_safe
 from _internal.nk_hook_gate.core_env import (
     _DELEGATION_TOOLS,
     _IS_WIN,
@@ -144,20 +145,10 @@ def _is_path_reparse_point(path_obj: Path | str) -> bool:
 
 
 def _read_json_safe(path_obj: Path | str) -> Optional[Dict[str, Any]]:
-    """Legge un JSON locale rifiutando symlink o reparse point."""
-    path_str = str(path_obj)
-    try:
-        if (
-            not os.path.isfile(path_str)
-            or _is_path_reparse_str(os.path.dirname(path_str))
-            or _is_path_reparse_str(path_str)
-        ):
-            return None
-        with open(path_str, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        return data if isinstance(data, dict) else None
-    except Exception:
-        return None
+    """Legge un JSON locale rifiutando symlink o reparse point su path e parent."""
+    return read_json_safe(
+        path_obj, require_dict=True, reparse_check=_is_path_reparse_point
+    )
 
 
 def _write_json_atomic_str(path_str: str, data: Dict[str, Any]) -> None:

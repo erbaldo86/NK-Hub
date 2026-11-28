@@ -17,6 +17,21 @@ ERROR_ACCESS_DENIED = 5
 _KERNEL32_CACHE: Any = None
 
 
+def clear_win32_last_error() -> None:
+    """Azzera il codice di errore Win32 thread-local su piattaforme supportate."""
+    import ctypes
+
+    if hasattr(ctypes, "set_last_error"):
+        ctypes.set_last_error(0)
+
+
+def get_win32_last_error() -> int:
+    """Legge l'ultimo codice di errore Win32 thread-local su piattaforme supportate."""
+    import ctypes
+
+    return int(ctypes.get_last_error()) if hasattr(ctypes, "get_last_error") else 0
+
+
 def canonical_mutex_path(target_path: Union[str, Path]) -> str:
     """Normalizza il percorso canonico in lowercase Win32 per nomi Named Mutex deterministici."""
     return os.path.realpath(str(target_path)).lower().replace("/", "\\").rstrip("\\")
@@ -108,18 +123,18 @@ def create_or_open_named_mutex(
     mutex_name = str(name)
     handle: Any = None
     try:
-        ctypes.set_last_error(0)
+        clear_win32_last_error()
         handle = active_k32.CreateMutexW(None, False, mutex_name)
-        err = ctypes.get_last_error()
+        err = get_win32_last_error()
         if (
             (not handle or handle == invalid_h)
             and err == ERROR_ACCESS_DENIED
             and mutex_name.startswith("Global\\")
         ):
             local_name = "Local\\" + mutex_name.split("\\", 1)[1]
-            ctypes.set_last_error(0)
+            clear_win32_last_error()
             handle = active_k32.CreateMutexW(None, False, local_name)
-            err = ctypes.get_last_error()
+            err = get_win32_last_error()
 
         if not handle or handle == invalid_h:
             return None, False, f"create_mutex_failed:{err}"
@@ -128,7 +143,7 @@ def create_or_open_named_mutex(
         if h_int <= 0:
             return None, False, "invalid_mutex_handle"
 
-        ctypes.set_last_error(0)
+        clear_win32_last_error()
         wait_rc = int(
             active_k32.WaitForSingleObject(
                 ctypes.c_void_p(h_int),
@@ -138,7 +153,7 @@ def create_or_open_named_mutex(
         if wait_rc in (WAIT_OBJECT_0, WAIT_ABANDONED_0):
             return h_int, True, None
 
-        wait_err = ctypes.get_last_error()
+        wait_err = get_win32_last_error()
         try:
             active_k32.CloseHandle(ctypes.c_void_p(h_int))
         except Exception:

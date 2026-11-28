@@ -5,7 +5,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from _internal.nk_common.transcript_guards import valid_token_int
+from _internal.nk_common.transcript_guards import (
+    estimate_tokens as _shared_estimate_tokens,
+    extract_actual_tokens_from_record as _shared_extract_actual_tokens,
+    valid_token_int,  # noqa: F401
+)
 from _internal.nk_context_sentry.thresholds_proxy import (
     FLASH_ACTUAL_RED_TOKENS,
     FLASH_ACTUAL_WARN_TOKENS,
@@ -19,10 +23,8 @@ from _internal.nk_context_sentry.thresholds_proxy import (
 
 
 def estimate_tokens(text: str) -> int:
-    """Stima il numero di token con rapporto medio di quattro caratteri."""
-    if not text:
-        return 0
-    return max(1, len(text) // 4)
+    """Stima il numero di token delegando a nk_common.transcript_guards."""
+    return _shared_estimate_tokens(text)
 
 
 def format_head_tail(
@@ -42,38 +44,9 @@ def format_head_tail(
 
 
 def extract_actual_tokens_from_record(data: Dict[str, Any]) -> Optional[int]:
-    """Estrae actual_context_tokens sommando input_tokens e cache_read_tokens."""
-    if not isinstance(data, dict):
-        return None
-    in_tok = valid_token_int(data.get("input_tokens"))
-    cache_tok = valid_token_int(data.get("cache_read_tokens"))
-    if in_tok is not None or cache_tok is not None:
-        total_in = (in_tok or 0) + (cache_tok or 0)
-        if total_in > 0:
-            return total_in
-    for key in ("actual_context_tokens", "context_tokens", "prompt_tokens"):
-        val = valid_token_int(data.get(key))
-        if val is not None and val > 0:
-            return val
-    for sub_key in ("metadata", "usage", "token_usage", "context_window"):
-        sub = data.get(sub_key)
-        if isinstance(sub, dict):
-            sub_in = valid_token_int(sub.get("input_tokens"))
-            sub_cache = valid_token_int(sub.get("cache_read_tokens"))
-            if sub_in is not None or sub_cache is not None:
-                total_sub = (sub_in or 0) + (sub_cache or 0)
-                if total_sub > 0:
-                    return total_sub
-            for key in (
-                "actual_context_tokens",
-                "context_tokens",
-                "prompt_tokens",
-                "total_tokens",
-            ):
-                val = valid_token_int(sub.get(key))
-                if val is not None and val > 0:
-                    return val
-    return None
+    """Estrae actual_context_tokens delegando a nk_common.transcript_guards (> 0)."""
+    val = _shared_extract_actual_tokens(data)
+    return val if (val is not None and val > 0) else None
 
 
 def is_background_task_message(data: Dict[str, Any], content: str) -> bool:
@@ -118,23 +91,39 @@ def _resolve_profile_thresholds(sentry: Any, active_profile: str, prof_cfg: Dict
     )
 
 
+def _resolve_actual_token_limits(
+    sentry: Any, active_profile: str, cfg: Dict[str, Any]
+) -> tuple[int, int]:
+    """Risolve i limiti actual_warn e actual_red dal profilo o dalle costanti."""
+    default_red = (
+        sentry.CARBON_ACTUAL_RED_TOKENS
+        if active_profile in HIGH_CAPACITY_PROFILES
+        else getattr(sentry, "FLASH_ACTUAL_RED_TOKENS", FLASH_ACTUAL_RED_TOKENS)
+    )
+    default_warn = (
+        sentry.CARBON_ACTUAL_WARN_TOKENS
+        if active_profile in HIGH_CAPACITY_PROFILES
+        else getattr(sentry, "FLASH_ACTUAL_WARN_TOKENS", FLASH_ACTUAL_WARN_TOKENS)
+    )
+    return (
+        _safe_pos_int(cfg.get("actual_warn_tokens"), default_warn),
+        _safe_pos_int(cfg.get("actual_red_tokens"), default_red),
+    )
+
+
 def _apply_actual_token_caps(
-    sentry: Any, active_profile: str, actual_context_tokens: Optional[int], status: str, recommendation: str,
+    sentry: Any,
+    active_profile: str,
+    actual_context_tokens: Optional[int],
+    status: str,
+    recommendation: str,
+    prof_cfg: Optional[Dict[str, Any]] = None,
 ) -> tuple[str, str]:
     if active_profile not in HIGH_CAPACITY_PROFILES and active_profile != "flash":
         return status, recommendation
     if actual_context_tokens is None or actual_context_tokens <= 0:
         return status, recommendation
-    act_red = (
-        sentry.CARBON_ACTUAL_RED_TOKENS
-        if active_profile in HIGH_CAPACITY_PROFILES
-        else getattr(sentry, "FLASH_ACTUAL_RED_TOKENS", FLASH_ACTUAL_RED_TOKENS)
-    )
-    act_warn = (
-        sentry.CARBON_ACTUAL_WARN_TOKENS
-        if active_profile in HIGH_CAPACITY_PROFILES
-        else getattr(sentry, "FLASH_ACTUAL_WARN_TOKENS", FLASH_ACTUAL_WARN_TOKENS)
-    )
+    act_warn, act_red = _resolve_actual_token_limits(sentry, active_profile, prof_cfg or {})
     if actual_context_tokens >= act_red:
         return "RED", "Critical saturation (503 risk): Execute /compact or nk_session_handoff.py."
     if actual_context_tokens >= act_warn and status != "RED":
@@ -202,7 +191,7 @@ def get_traffic_light_status_impl(
         )
 
     status, recommendation = _apply_actual_token_caps(
-        sentry, active_profile, actual_context_tokens, status, recommendation
+        sentry, active_profile, actual_context_tokens, status, recommendation, prof_cfg=prof_cfg
     )
 
     result: Dict[str, Any] = {

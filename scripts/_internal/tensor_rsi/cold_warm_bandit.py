@@ -190,7 +190,7 @@ def select_operator_cold_warm(
         seed = derive_hmac_seed_int(f"thompson:{session_id}:{iteration}:{step_seq}:{ledger_tail_hash}", key_path=key_path)
         seed_digest = hashlib.sha256(str(seed).encode("ascii")).hexdigest()
         rng = random.Random(seed)
-        draws = {op: rng.betavariate(stats[op]["alpha"], stats[op]["beta"]) for op in allowed_ops}
+        draws = {op: rng.betavariate(max(1e-3, float(stats[op]["alpha"])), max(1e-3, float(stats[op]["beta"]))) for op in allowed_ops}
         if cal_degraded:
             draws = {op: 0.5 * draws[op] + 0.5 * ucb_scores[op] for op in allowed_ops}
         best_op = max(allowed_ops, key=lambda op: (draws[op], ucb_scores[op]))
@@ -198,7 +198,7 @@ def select_operator_cold_warm(
     voi_ratio, voi_stop = compute_voi_stop(n_samples=n_samples, g_hard=g_hard, iteration=iteration, q_star=q_star, expected_improvement_k=expected_improvement_k, elapsed_s=elapsed_s, max_iters=max_iters, warm_max_n=warm_max)
     return ColdWarmDecision(
         regime=regime, n_samples=n_samples, selected_operator=best_op, allowed_operators=tuple(allowed_ops),
-        predicted_accept_prob=round(st_b["alpha_acc"] / (st_b["alpha_acc"] + st_b["beta_acc"]), 6),
+        predicted_accept_prob=round(st_b["alpha_acc"] / max(1e-9, st_b["alpha_acc"] + st_b["beta_acc"]), 6),
         wilson_lcb_95=wilson_lcb_95(st_b["raw_s"], st_b["raw_n"]), lcb_90_stochastic=jeffreys_lcb_90_stochastic(st_b["raw_s"], st_b["raw_n"]),
         ucb_score=round(ucb_scores[best_op], 6), thompson_seed_digest=seed_digest, brier_score=brier, mae_score=mae, calibration_degraded=cal_degraded, voi_ratio=voi_ratio, voi_should_stop=voi_stop,
     )

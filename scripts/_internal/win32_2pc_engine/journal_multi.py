@@ -8,7 +8,6 @@ import hmac
 import json
 import os
 import secrets
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -16,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_common.isolated_test_runner import safe_rmtree
 from _internal.nk_common.lane_paths import extract_lane_id_from_path
-from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir
 from _internal.nk_common.staging_manifest import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex
 
 from . import constants as _consts
@@ -39,7 +38,7 @@ def resolve_journal_hmac_key_path() -> Path:
     cand = (
         Path(env_p).expanduser()
         if env_p
-        else Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "nk_hub" / "journal_v3_hmac.key"
+        else resolve_local_appdata_dir() / "nk_hub" / "journal_v3_hmac.key"
     )
     if cand.is_symlink() or is_reparse_entry(cand) or is_reparse_entry(cand.parent):
         raise TwoPhaseCommitError(f"Reparse point vietato su chiave HMAC JournalV3: {cand}")
@@ -133,11 +132,7 @@ class MultiBatchJournalV3:
         preimages_dir = batch_dir / "preimages"
         _win_long_path(preimages_dir).mkdir(parents=True, exist_ok=True)
 
-        entries = (
-            BatchJournalV2._collect_preimage_entries(targets, preimages_dir)
-            if hasattr(BatchJournalV2, "_collect_preimage_entries")
-            else cls._collect_entries(targets, preimages_dir)
-        )
+        entries = BatchJournalV2.collect_preimage_entries(targets, preimages_dir)
         eff_lane = lane_id if lane_id is not None else extract_lane_id_from_path(root / ".staging")
         manifest: Dict[str, Any] = {
             "schema_version": "MultiBatchJournalV3",
@@ -157,41 +152,6 @@ class MultiBatchJournalV3:
         journal_file = active_dir / f"{batch_id}.json"
         BatchJournalV2._write_json_fsync(journal_file, manifest)
         return batch_id, journal_file, batch_dir
-
-    @staticmethod
-    def _collect_entries(targets: List[Tuple[str, Path]], preimages_dir: Path) -> List[Dict[str, Any]]:
-        from .constants import compute_crc32, compute_sha256
-
-        seen_real: set[str] = set()
-        entries: List[Dict[str, Any]] = []
-        for idx, (rel_str, target_path) in enumerate(targets):
-            norm_t = os.path.realpath(str(target_path)).lower().replace("/", "\\")
-            if norm_t in seen_real:
-                continue
-            seen_real.add(norm_t)
-            target_lp = _win_long_path(target_path)
-            if target_lp.exists() and target_lp.is_file():
-                pre_bytes = target_lp.read_bytes()
-                pre_sha = compute_sha256(pre_bytes)
-                pre_crc = compute_crc32(pre_bytes)
-                pre_name = f"{idx:04d}_{pre_sha[:12]}.bin"
-                pre_file = preimages_dir / pre_name
-                with open(_win_long_path(pre_file), "wb") as pf:
-                    pf.write(pre_bytes)
-                    pf.flush()
-                    os.fsync(pf.fileno())
-                entries.append({
-                    "index": idx, "relative_path": rel_str, "target_path": str(target_path),
-                    "existed_before": True, "preimage_rel": f"preimages/{pre_name}",
-                    "preimage_file": str(pre_file), "preimage_sha256": pre_sha, "preimage_crc32": pre_crc,
-                })
-            else:
-                entries.append({
-                    "index": idx, "relative_path": rel_str, "target_path": str(target_path),
-                    "existed_before": False, "preimage_rel": None, "preimage_file": None,
-                    "preimage_sha256": None, "preimage_crc32": None,
-                })
-        return entries
 
     @classmethod
     def transition_state(
@@ -248,6 +208,17 @@ class MultiBatchJournalV3:
             if _win_long_path(batch_dir).exists() and attempt + 1 < _consts.RETRY_ATTEMPTS_IO:
                 time.sleep(_consts.RETRY_DELAY_SEC_IO)
 
+    @staticmethod
+    def _cleanup_empty_journal_dirs(active_dir: Path) -> None:
+        try:
+            if active_dir.is_dir() and not any(active_dir.iterdir()):
+                active_dir.rmdir()
+            journal_root = active_dir.parent
+            if journal_root.name.startswith("nk_2pc_journal_") and journal_root.is_dir() and not any(journal_root.iterdir()):
+                journal_root.rmdir()
+        except OSError:
+            pass
+
     @classmethod
     def cleanup_batch(cls, journal_file: Path, batch_dir: Optional[Path] = None) -> None:
         """Elimina journal_file e, solo se rimosso, elimina preimages batch_dir con retry Win32."""
@@ -257,12 +228,7 @@ class MultiBatchJournalV3:
             pass
         if batch_dir is not None and not _win_long_path(journal_file).exists():
             cls._cleanup_batch_dir_tree(batch_dir)
-        active_dir = journal_file.parent
-        try:
-            if active_dir.is_dir() and not any(active_dir.iterdir()):
-                active_dir.rmdir()
-        except OSError:
-            pass
+        cls._cleanup_empty_journal_dirs(journal_file.parent)
 
     @classmethod
     def _process_single_journal(

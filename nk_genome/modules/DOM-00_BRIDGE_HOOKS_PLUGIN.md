@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Stato `DOM-00`
 
-Il dominio `DOM-00` governa il bootstrap zero-discovery, il plugin `nk-gate`, gli hook runtime e le regole anti-crash (`NK-GEN-4.1.6-POST-V4-HARDENING`).
+Il dominio `DOM-00` governa il bootstrap zero-discovery, il plugin `nk-gate`, gli hook runtime e le regole anti-crash (`NK-GEN-5.1.0-STRESS-HARDENING`).
 I path operativi risiedono in `../00_GENOME_INDEX.md`, `shards/DOM-00.json` e `.agents/plugins/nk-gate/`.
 
 | ID | Componente Reale | Percorso Canonico | Funzione Chiave |
@@ -20,10 +20,10 @@ Tutti gli hook in `.agents/plugins/nk-gate/hooks.json` usano `python -S -B -u` p
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Garanzia Operativa |
 | :--- | :--- | :--- | :--- |
-| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 400` LOC) | Guard `PreToolUse` su shell e `call_mcp_tool`, fail-closed |
-| `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia `pure stdlib -S` (zero `_internal`) | Rileva alias AST, `symtab` path-like e env tamper |
-| `H-03` | `scripts/_internal/nk_hook_gate/guard_helpers_v4.py` | Helper `v4` (`pure stdlib -S`) + `ast_inline_guard.py` | Filtra `$env:`, citazioni CLI, ownership corsie e blocchi inline |
-| `H-04` | `scripts/nk_acs_fastguard.py` | `_internal/nk_acs_fastguard/` (`<= 400` LOC) | Legge `saturation_thresholds.json` stdlib, isola `sessions/` |
+| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 350` LOC) | Guard `PreToolUse` su `target_classifier`, `shell_ast_paths`, `mcp_classifier` |
+| `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia `pure stdlib -S` | Rileva alias AST, `ast_sink_guard`, `symtab` ed env tamper |
+| `H-03` | `scripts/_internal/nk_hook_gate/guard_helpers_v4.py` | `ast_inline_guard.py` + `integrity_anchor_sync.py` | Filtra `$env:`, citazioni CLI, ownership corsie e `constants_shell_patterns` |
+| `H-04` | `scripts/nk_acs_fastguard.py` | `_internal/nk_acs_fastguard/` (`<= 350` LOC) | Legge `saturation_thresholds.json` stdlib, isola `sessions/` |
 
 Vincoli operativi attivi per `DOM-00`:
 1. **Guard `PreToolUse`:** `nk_hook_gate.py` blocca redirezioni non quotate, mutazioni fuori `.staging/` e `call_mcp_tool` di scrittura.
@@ -41,5 +41,5 @@ Prompt / Comando --> Hook (python -S -B -u) --> nk_acs_fastguard + nk_hook_gate
 ```
 
 1. Il plugin `nk-gate` espone `6/6` sub-agenti in `agents/*.md` e `rules/AGENTS.md` verificati da `nk_registry_indexer.py --verify`.
-2. Tutti i `5` hook girano sotto `python -S -B -u` con import di sola libreria standard.
+2. Tutti i `5` hook girano sotto `python -S -B -u` con import di sola libreria standard e sottomoduli `<= 350` LOC.
 3. Puntatore dati: [DOM-00.json](../shards/DOM-00.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Set, Union
 
 from _internal.nk_common.io import (
-    atomic_write_bytes as _common_atomic_write_bytes,
+    atomic_write_bytes_strict as _common_atomic_write_bytes_strict,
     unlink_with_retry as _common_unlink_with_retry,
     win_long_path as _common_win_long_path,
 )
@@ -78,12 +78,8 @@ def _unlink_with_retry(
 
 
 def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
-    """Scrive atomicamente i byte sul target tramite nk_common.io.atomic_write_bytes."""
-    ok, err = _common_atomic_write_bytes(
-        target_path, data, ensure_parent=True, fsync_data=True
-    )
-    if not ok:
-        raise OSError(err or f"Atomic write failed for {target_path}")
+    """Scrive atomicamente i byte sul target tramite nk_common.io.atomic_write_bytes_strict."""
+    _common_atomic_write_bytes_strict(target_path, data)
 
 
 def _get_repo_hash16(root: Union[str, Path]) -> str:

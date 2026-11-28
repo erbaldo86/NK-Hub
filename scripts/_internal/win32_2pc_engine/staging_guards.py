@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.lane_paths import is_lane_container_entry
+from _internal.nk_common.staging_manifest import LANE_CONTAINER_DIRNAME
 
 from . import constants as _consts
 from .constants import (
@@ -107,6 +108,21 @@ def _rmdir_empty_staging_dirs(staging_dir: Path, excl_lanes: bool) -> None:
             pass
 
 
+def _finalize_promoted_staging_dir(staging_dir: Path, is_lane_dir: bool) -> None:
+    gitkeep = staging_dir / ".gitkeep"
+    try:
+        if is_lane_dir:
+            if gitkeep.exists():
+                _unlink_with_retry(gitkeep)
+            if staging_dir.is_dir() and not any(staging_dir.iterdir()):
+                staging_dir.rmdir()
+        elif not gitkeep.exists():
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            gitkeep.write_text("", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _cleanup_promoted_staging(
     staging_dir: Path,
     promoted_files: List[Path],
@@ -114,6 +130,10 @@ def _cleanup_promoted_staging(
 ) -> None:
     """Rimuove i file promossi da .staging/ (preservando lanes/ in legacy) e ripristina .gitkeep."""
     excl_lanes = Path(staging_dir).name == ".staging"
+    is_lane_dir = (
+        staging_dir.parent.name == LANE_CONTAINER_DIRNAME
+        and staging_dir.parent.parent.name == ".staging"
+    )
     for stg_file in promoted_files:
         try:
             if stg_file.exists() and stg_file.name != ".gitkeep":
@@ -127,13 +147,7 @@ def _cleanup_promoted_staging(
             pass
     _unlink_residual_staging_files(staging_dir, excl_lanes)
     _rmdir_empty_staging_dirs(staging_dir, excl_lanes)
-    gitkeep = staging_dir / ".gitkeep"
-    if not gitkeep.exists():
-        try:
-            staging_dir.mkdir(parents=True, exist_ok=True)
-            gitkeep.write_text("", encoding="utf-8")
-        except OSError:
-            pass
+    _finalize_promoted_staging_dir(staging_dir, is_lane_dir)
 
 
 def _collect_targeted_pycache_dirs(root: Path, touched_rel_paths: Sequence[str]) -> List[Path]:

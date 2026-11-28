@@ -93,7 +93,6 @@ def build_static_project_templates(project_name: str, target_dir: Path) -> Dict[
         "python_files = test_*.py\n"
         "python_classes = Test*\n"
         "python_functions = test_*\n"
-        "asyncio_mode = strict\n"
         "filterwarnings =\n"
         "    ignore::DeprecationWarning\n"
     )

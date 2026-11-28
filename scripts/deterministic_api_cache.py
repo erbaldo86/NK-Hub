@@ -13,78 +13,71 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
-import re
+import pkgutil
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 _scripts_dir = Path(__file__).resolve().parent
-_workspace_root = (
-    _scripts_dir.parent.parent
+_prod_scripts = (
+    _scripts_dir.parent.parent / "scripts"
     if _scripts_dir.parent.name == ".staging"
-    else _scripts_dir.parent
+    else (
+        _scripts_dir.parent.parent.parent.parent / "scripts"
+        if _scripts_dir.parent.parent.name == "lanes" and _scripts_dir.parent.parent.parent.name == ".staging"
+        else _scripts_dir
+    )
 )
-if _scripts_dir.name == ".staging":
-    _workspace_root = _scripts_dir.parent
-if str(_workspace_root) not in sys.path:
-    sys.path.insert(0, str(_workspace_root))
-if str(_scripts_dir) not in sys.path:
-    sys.path.insert(0, str(_scripts_dir))
+_workspace_root = _prod_scripts.parent
+for _p in (str(_workspace_root), str(_prod_scripts), str(_scripts_dir)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if _scripts_dir != _prod_scripts and (_scripts_dir / "_internal" / "nk_common").is_dir():
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+
+    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
+    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+
+from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+
+init_nk_facade(__file__)
 
 try:
     from platform_runner import reconfigure_streams
 except ImportError:
     from scripts.platform_runner import reconfigure_streams
 
-from _internal.nk_common.nvme_storage_guards import (
+from _internal.nk_common.api_cache_helpers import (  # noqa: E402, F401
+    SQLITE_BASE_DELAY_SEC,
+    SQLITE_MAX_RETRIES,
+    _SAFE_SCOPE_RE,
+    _resolve_scoped_db_path,
+    _unregister_atexit_close,
+    close_wal_connection,
+    init_api_cache_schema,
+    open_wal_sqlite_connection,
+    resolve_cache_db_path,
+)
+from _internal.nk_common.nvme_storage_guards import (  # noqa: E402, F401
     ensure_nvme_local_dir,
     is_cloud_mount_path,
 )
-from _internal.nk_common.win32_mutex import repo_path_hash12
-
-_SAFE_SCOPE_RE = re.compile(r"[^A-Za-z0-9_-]+")
-
-
-def _resolve_scoped_db_path(
-    db_path: Optional[Path], scope: Optional[str]
-) -> Optional[Path]:
-    """Risolve il percorso DB isolato per scope in %TEMP%/nk_cache quando db_path e None."""
-    if db_path is not None or not scope:
-        return db_path
-    safe_scope = _SAFE_SCOPE_RE.sub("_", str(scope).strip()).strip("_-")
-    if not safe_scope:
-        return None
-    return Path(tempfile.gettempdir()) / "nk_cache" / f"{safe_scope}_deterministic_api_cache.db"
-
-
-def _unregister_atexit_close(close_fn: Any) -> None:
-    """Deregistra in sicurezza la callback atexit evitando accumulo di riferimenti."""
-    try:
-        atexit.unregister(close_fn)
-    except Exception as exc:
-        sys.stderr.write(f"[NK_WARN] atexit unregister skipped: {exc}\n")
+from _internal.nk_common.win32_mutex import repo_path_hash12  # noqa: E402, F401
 
 
 class DeterministicApiCache:
     """Cache SQLite in modalita WAL con connessione persistente per chiamate di rete."""
 
+    _SQLITE_MAX_RETRIES = SQLITE_MAX_RETRIES
+    _SQLITE_BASE_DELAY_SEC = SQLITE_BASE_DELAY_SEC
+
     @staticmethod
     def _resolve_cache_db_path(db_path: Optional[Path]) -> Path:
         """Risolve db_path su NVMe locale evitando mount cloud Drive FS."""
-        if db_path is None:
-            cache_dir = Path(tempfile.gettempdir()) / "nk_cache"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            return cache_dir / "deterministic_api_cache.db"
-        cand = Path(db_path)
-        if is_cloud_mount_path(cand):
-            safe_dir = ensure_nvme_local_dir(cand.parent, f"api_cache_{repo_path_hash12(cand)}")
-            return safe_dir / cand.name
-        cand.parent.mkdir(parents=True, exist_ok=True)
-        return cand
+        return resolve_cache_db_path(db_path)
 
     def __init__(
         self,
@@ -95,7 +88,6 @@ class DeterministicApiCache:
         reconfigure_streams()
         self.scope = scope
         self.db_path = self._resolve_cache_db_path(_resolve_scoped_db_path(db_path, scope))
-
         self.ttl_seconds = ttl_seconds
         self._lock = threading.RLock()
         self._conn: Optional[sqlite3.Connection] = None
@@ -103,33 +95,14 @@ class DeterministicApiCache:
         self._init_db()
         atexit.register(self.close)
 
-    _SQLITE_MAX_RETRIES = 5
-    _SQLITE_BASE_DELAY_SEC = 0.025
-
     def _open_persistent_connection(self) -> sqlite3.Connection:
         """Apre o restituisce la connessione SQLite WAL persistente dell'istanza."""
         if self._conn is None:
-            conn = sqlite3.connect(
-                str(self.db_path),
-                timeout=10.0,
-                check_same_thread=False,
+            self._conn = open_wal_sqlite_connection(
+                self.db_path,
+                max_retries=self._SQLITE_MAX_RETRIES,
+                base_delay_sec=self._SQLITE_BASE_DELAY_SEC,
             )
-            try:
-                conn.execute("PRAGMA busy_timeout = 10000;")
-                for attempt in range(self._SQLITE_MAX_RETRIES):
-                    try:
-                        conn.execute("PRAGMA journal_mode = WAL;")
-                        conn.execute("PRAGMA synchronous = NORMAL;")
-                        conn.execute("PRAGMA wal_autocheckpoint = 1000;")
-                        break
-                    except sqlite3.OperationalError:
-                        if attempt + 1 >= self._SQLITE_MAX_RETRIES:
-                            raise
-                        time.sleep(self._SQLITE_BASE_DELAY_SEC * (attempt + 1))
-            except Exception:
-                conn.close()
-                raise
-            self._conn = conn
         return self._conn
 
     def _run_with_sqlite_retry(self, op_fn: Any) -> Any:
@@ -158,17 +131,7 @@ class DeterministicApiCache:
         with self._lock:
             conn = self._conn
             self._conn = None
-            if conn is None:
-                return
-            try:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            except sqlite3.Error as exc:
-                sys.stderr.write(f"[NK_WARN] wal_checkpoint skipped: {exc}\n")
-            finally:
-                try:
-                    conn.close()
-                except sqlite3.Error as exc:
-                    sys.stderr.write(f"[NK_WARN] sqlite close skipped: {exc}\n")
+            close_wal_connection(conn)
 
     def __enter__(self) -> "DeterministicApiCache":
         return self
@@ -178,26 +141,7 @@ class DeterministicApiCache:
 
     def _init_db(self) -> None:
         """Inizializza la tabella e l'indice della cache SQLite."""
-        def _op(conn: sqlite3.Connection) -> None:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS api_cache (
-                    request_hash TEXT PRIMARY KEY,
-                    endpoint TEXT NOT NULL,
-                    method TEXT NOT NULL,
-                    status_code INTEGER NOT NULL,
-                    response_body TEXT NOT NULL,
-                    response_headers TEXT,
-                    created_at REAL NOT NULL,
-                    hit_count INTEGER DEFAULT 1
-                )
-                """
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_endpoint ON api_cache(endpoint);"
-            )
-
-        self._run_with_sqlite_retry(_op)
+        self._run_with_sqlite_retry(init_api_cache_schema)
 
     @staticmethod
     def compute_hash(

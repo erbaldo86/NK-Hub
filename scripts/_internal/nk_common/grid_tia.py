@@ -4,12 +4,20 @@
 from __future__ import annotations
 
 import ast
-import json
 import re
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from _internal.nk_common.grid_tia_audit import (  # noqa: F401
+    _audit_manifest_paths,
+    _audit_single_grid,
+    _collect_active_tests,
+    _count_def_tests_ast,
+    _load_deleted_set,
+    _norm_rel,
+    _parametrize_mult,
+)
 from schemas.test_grid_contracts import (
     CANONICAL_GRID_IDS,
     GridCapAuditReport,
@@ -20,21 +28,11 @@ from schemas.test_grid_contracts import (
 )
 
 _MANIFEST_REL = Path("nk_genome/configs/tensor_rsi/test_grid_manifest.json")
-_CONTRACT_TAG_RE = re.compile(r"\bC-\d{3}\b")
 _DYNAMIC_CALL_NAMES = frozenset({"load_nk_script_module", "load_script_by_relpath", "init_nk_facade", "import_module"})
 _REV_GRAPH_CACHE: Dict[
     Tuple[str, Optional[str], Tuple[Tuple[str, int, int], ...]],
     Tuple[Dict[str, Set[str]], List[str]],
 ] = {}
-
-
-def _norm_rel(raw: str) -> str:
-    clean = str(raw or "").strip().replace("\\", "/")
-    while clean.startswith("./"):
-        clean = clean[2:]
-    if clean.startswith("NK_Hub/"):
-        clean = clean[7:]
-    return clean.lstrip("/")
 
 
 def load_grid_manifest(ws_root: Path, *, lane_id: Optional[str] = None) -> TestGridManifestV1:
@@ -75,10 +73,14 @@ def _extract_call_str_deps(node: ast.Call) -> Set[str]:
     return {a.value for a in node.args[:2] if isinstance(a, ast.Constant) and isinstance(a.value, str)}
 
 
-def _extract_lazy_map_deps(node: ast.Assign) -> Set[str]:
-    if not any(isinstance(t, ast.Name) and t.id == "_LAZY_EXPORT_MAP" for t in node.targets):
-        return set()
-    if not isinstance(node.value, ast.Dict):
+def _is_lazy_export_map_node(node: ast.Assign | ast.AnnAssign) -> bool:
+    if isinstance(node, ast.AnnAssign):
+        return isinstance(node.target, ast.Name) and node.target.id == "_LAZY_EXPORT_MAP"
+    return any(isinstance(t, ast.Name) and t.id == "_LAZY_EXPORT_MAP" for t in node.targets)
+
+
+def _extract_lazy_map_deps(node: ast.Assign | ast.AnnAssign) -> Set[str]:
+    if not _is_lazy_export_map_node(node) or not isinstance(node.value, ast.Dict):
         return set()
     deps: Set[str] = set()
     for v in node.value.values:
@@ -88,28 +90,46 @@ def _extract_lazy_map_deps(node: ast.Assign) -> Set[str]:
     return deps
 
 
-def _extract_dynamic_string_deps(tree: ast.AST) -> Set[str]:
-    """Estrae stringhe letterali da load_nk_script_module, init_nk_facade e _LAZY_EXPORT_MAP."""
-    deps: Set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            deps.update(_extract_call_str_deps(node))
-        elif isinstance(node, ast.Assign):
-            deps.update(_extract_lazy_map_deps(node))
-    return deps
+def _extract_import_from_tokens(node: ast.ImportFrom, rel: str) -> Set[str]:
+    out: Set[str] = set()
+    if node.level > 0:
+        sub_rel = rel[8:] if rel.startswith("scripts/") else rel
+        pkg_parts = Path(sub_rel).parent.parts
+        up = node.level - 1
+        if up > len(pkg_parts):
+            return out
+        base_parts = pkg_parts[: len(pkg_parts) - up] if up else pkg_parts
+        mod_parts = tuple(p for p in (node.module or "").split(".") if p)
+        base_mod = ".".join(base_parts + mod_parts).casefold()
+    else:
+        if not node.module:
+            return out
+        base_mod = node.module.casefold()
+    if base_mod:
+        out.add(base_mod)
+    for alias in node.names:
+        if alias.name == "*":
+            continue
+        out.add(f"{base_mod}.{alias.name}".casefold() if base_mod else alias.name.casefold())
+    return out
 
 
-def _resolve_mod_token_to_rel(token: str, scripts_rels: Sequence[str]) -> Set[str]:
-    norm = str(token or "").replace("\\", "/").strip().lstrip("./")
+def _build_cf_rel_map(scripts_rels: Collection[str] | Mapping[str, str]) -> Mapping[str, str]:
+    return scripts_rels if isinstance(scripts_rels, Mapping) else {r.casefold(): r for r in scripts_rels}
+
+
+def _resolve_mod_token_to_rel(token: str, scripts_rels: Collection[str] | Mapping[str, str]) -> Set[str]:
+    norm = str(token or "").replace("\\", "/").strip().lstrip("./").casefold()
     if not norm:
         return set()
+    cf_map = _build_cf_rel_map(scripts_rels)
     if norm.endswith(".py"):
         cand = norm if norm.startswith("scripts/") else f"scripts/{norm}"
-        return {cand} if cand in scripts_rels else set()
+        return {cf_map[cand]} if cand in cf_map else set()
     mod = norm[8:] if norm.startswith("scripts.") else norm
     mod_path = mod.replace(".", "/")
     cands = {f"scripts/{mod_path}.py", f"scripts/{mod_path}/__init__.py", f"scripts/_internal/{mod_path}.py"}
-    return {c for c in cands if c in scripts_rels}
+    return {cf_map[c] for c in cands if c in cf_map}
 
 
 def _collect_overlay_scripts(ws_root: Path, lane_id: Optional[str] = None) -> Dict[str, Path]:
@@ -140,7 +160,7 @@ def _build_scripts_fingerprint(files_map: Dict[str, Path]) -> Tuple[Tuple[str, i
 
 
 def _extract_single_file_tokens(fp: Path, rel: str) -> Tuple[Set[str], Optional[str]]:
-    """Esegue un singolo ast.parse estraendo import statici e loader dinamici."""
+    """Esegue un singolo ast.parse estraendo import statici, relativi e loader dinamici."""
     try:
         src = fp.read_text(encoding="utf-8-sig", errors="replace")
         tree = ast.parse(src)
@@ -152,11 +172,11 @@ def _extract_single_file_tokens(fp: Path, rel: str) -> Tuple[Set[str], Optional[
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             tokens.update(alias.name.casefold() for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            tokens.add(node.module.casefold())
+        elif isinstance(node, ast.ImportFrom):
+            tokens.update(_extract_import_from_tokens(node, rel))
         elif isinstance(node, ast.Call):
             tokens.update(_extract_call_str_deps(node))
-        elif isinstance(node, ast.Assign):
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             tokens.update(_extract_lazy_map_deps(node))
     return tokens, None
 
@@ -167,7 +187,7 @@ def _build_reverse_import_graph(ws_root: Path, lane_id: Optional[str] = None) ->
     cache_key = (str(Path(ws_root).resolve()), lane_id, _build_scripts_fingerprint(files_map))
     if (cached := _REV_GRAPH_CACHE.get(cache_key)) is not None:
         return {k: set(v) for k, v in cached[0].items()}, list(cached[1])
-    all_rels = sorted(files_map.keys())
+    all_rels_cf = {r.casefold(): r for r in files_map.keys()}
     rev_graph: Dict[str, Set[str]] = {}
     parse_errors: List[str] = []
     for rel, fp in files_map.items():
@@ -176,7 +196,7 @@ def _build_reverse_import_graph(ws_root: Path, lane_id: Optional[str] = None) ->
             parse_errors.append(parse_err)
             continue
         for tok in tokens:
-            for dep_rel in _resolve_mod_token_to_rel(tok, all_rels):
+            for dep_rel in _resolve_mod_token_to_rel(tok, all_rels_cf):
                 rev_graph.setdefault(dep_rel, set()).add(rel)
     while len(_REV_GRAPH_CACHE) >= 16:
         _REV_GRAPH_CACHE.pop(next(iter(_REV_GRAPH_CACHE)))
@@ -221,7 +241,7 @@ def _collect_impact_reasons(
     for ch in norm_changed:
         if ch in triggers:
             reasons.append(f"FAIL_CLOSED_TRIGGER:{ch}")
-        elif ch.startswith("tests/test_g") and ch.endswith(".py"):
+        elif ch.startswith(("tests/test_g", "tests/stress/test_g")) and ch.endswith(".py"):
             if gid_m := re.search(r"test_(g[0-6])", ch):
                 impacted_grids.add(gid_m.group(1).upper())  # type: ignore[arg-type]
     for py_f in sorted(expanded_py):
@@ -284,90 +304,16 @@ def select_grid_targets(
     )
 
 
-def _parametrize_mult(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
-    mult = 1
-    for dec in node.decorator_list:
-        if not isinstance(dec, ast.Call):
-            continue
-        fn = dec.func
-        nm = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
-        if nm == "parametrize" and len(dec.args) >= 2 and isinstance(dec.args[1], (ast.List, ast.Tuple, ast.Set)):
-            mult *= max(1, len(dec.args[1].elts))
-    return mult
-
-
-def _count_def_tests_ast(py_file: Path) -> Tuple[int, Set[str]]:
-    """Conta i test effettivi (incl. parametrize) e i contratti C-XXX taggati via AST."""
-    txt = py_file.read_text(encoding="utf-8-sig", errors="replace")
-    cids = set(_CONTRACT_TAG_RE.findall(txt))
-    tree = ast.parse(txt)
-    cnt = sum(
-        _parametrize_mult(node)
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
-    )
-    return cnt, cids
-
-
-def _load_deleted_set(stg_base: Path) -> Set[str]:
-    del_p = stg_base / ".deleted_files.json"
-    if not del_p.is_file():
-        return set()
-    raw_d = json.loads(del_p.read_text(encoding="utf-8-sig"))
-    items = raw_d.get("deleted_files", []) if isinstance(raw_d, dict) else raw_d
-    return {_norm_rel(str(x)) for x in items}
-
-
-def _collect_active_tests(ws_root: Path, stg_base: Path, deleted: Set[str]) -> Dict[str, Path]:
-    active_tests: Dict[str, Path] = {}
-    for base_d in (ws_root / "tests", stg_base / "tests"):
-        if not base_d.is_dir():
-            continue
-        root_ref = stg_base if base_d.parent == stg_base else ws_root
-        for p in sorted(base_d.rglob("test_*.py")):
-            if "__pycache__" in p.parts:
-                continue
-            rel = p.relative_to(root_ref).as_posix()
-            if rel not in deleted or base_d.parent == stg_base:
-                active_tests[rel] = p
-    return active_tests
-
-
-def _audit_single_grid(
-    gid: GridIdLiteral, sp: Any, min_tests_per_grid: int, always_on_p0: str, active_tests: Dict[str, Path], found_cids: Set[str],
-) -> Tuple[int, int, List[str]]:
-    cnt = p0_cnt = g_l1 = g_l2 = g_l3 = 0
-    for rel in (*sp.fast_files, *sp.integration_files, *sp.stress_files):
-        if (fp := active_tests.get(rel)) is None:
-            continue
-        n, cids = _count_def_tests_ast(fp)
-        found_cids.update(cids)
-        cnt += n
-        p0_cnt = n if rel == always_on_p0 else p0_cnt
-        if rel in sp.fast_files:
-            g_l1 += n
-        elif rel in sp.integration_files:
-            g_l2 += n
-        else:
-            g_l3 += n
-    viols: List[str] = []
-    if cnt > sp.cap_per_grid:
-        viols.append(f"GRID_CAP_EXCEEDED:{gid}:{cnt}>{sp.cap_per_grid}")
-    if cnt < min_tests_per_grid:
-        viols.append(f"GRID_BELOW_MIN:{gid}:{cnt}<{min_tests_per_grid}")
-    if g_l1 > sp.tier_caps.l1_max or g_l2 > sp.tier_caps.l2_max or g_l3 > sp.tier_caps.l3_max:
-        viols.append(f"GRID_TIER_CAP_EXCEEDED:{gid}:({g_l1},{g_l2},{g_l3})")
-    return cnt, p0_cnt, viols
-
-
 def audit_grid_caps(ws_root: Path, *, lane_id: Optional[str] = None) -> GridCapAuditReport:
-    """Verifica file canonici, cap <= 150/griglia, P0 <= 30, min >= 5/griglia e 100% contratti."""
+    """Verifica file canonici, esistenza path, cap <= 150/griglia, P0 <= 30, min >= 5 e 100% contratti."""
     manifest = load_grid_manifest(ws_root, lane_id=lane_id)
     stg_base = (ws_root / ".staging" / "lanes" / lane_id) if lane_id else (ws_root / ".staging")
-    active_tests = _collect_active_tests(ws_root, stg_base, _load_deleted_set(stg_base))
+    deleted = _load_deleted_set(stg_base)
+    active_tests = _collect_active_tests(ws_root, stg_base, deleted)
     allowed_files = {rel for gid in CANONICAL_GRID_IDS for sp in (manifest.grids[gid],) for rel in (*sp.fast_files, *sp.integration_files, *sp.stress_files)}
     unauthorized = sorted(f for f in active_tests if f not in allowed_files)
     violations: List[str] = [f"UNAUTHORIZED_TEST_FILE:{u}" for u in unauthorized]
+    violations.extend(_audit_manifest_paths(ws_root, stg_base, deleted, manifest))
     per_grid: Dict[str, int] = {}
     found_cids: Set[str] = set()
     p0_cnt = total = 0

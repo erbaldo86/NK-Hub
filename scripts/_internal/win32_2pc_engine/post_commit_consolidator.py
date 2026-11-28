@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from _internal.nk_common.commit_train_store import append_commit_train_entry, read_commit_train_head
+from _internal.nk_common.commit_train_store import append_commit_train_entry, read_commit_train_head, set_commit_train_seqlock
 from _internal.nk_common.lane_registry import release_lane
 from _internal.nk_common.staging_manifest import is_reparse_entry
 
@@ -102,6 +102,32 @@ def _hash_tree(base_dir: Path, root: Path, suffixes: Tuple[str, ...]) -> str:
     return hashlib.sha256(json.dumps(entries, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
 
+def _read_last_nonempty_line(fp: Path, chunk_size: int = 4096) -> str:
+    """Legge da EOF l'ultima riga non vuota anche se supera 4096 byte."""
+    if not fp.is_file():
+        return ""
+    with open(_win_long_path(fp), "rb") as tf:
+        tf.seek(0, os.SEEK_END)
+        pos = tf.tell()
+        if pos <= 0:
+            return ""
+        tail = b""
+        while pos > 0:
+            read_sz = min(chunk_size, pos)
+            pos -= read_sz
+            tf.seek(pos, os.SEEK_SET)
+            tail = tf.read(read_sz) + tail
+            stripped = tail.rstrip(b"\r\n \t")
+            if not stripped:
+                tail = b""
+                continue
+            nl_idx = stripped.rfind(b"\n")
+            if nl_idx >= 0:
+                return stripped[nl_idx + 1 :].decode("utf-8", errors="replace").strip()
+        stripped = tail.rstrip(b"\r\n \t")
+        return stripped.decode("utf-8", errors="replace").strip() if stripped else ""
+
+
 def compute_live_chain_anchor_sha256(root: Path) -> str:
     """Calcola chain_anchor_sha256 identico a nk_hook_gate per sincronizzazione multi-lane."""
     res_root = Path(root).resolve()
@@ -112,13 +138,7 @@ def compute_live_chain_anchor_sha256(root: Path) -> str:
     tests_sha = _hash_tree(res_root / "tests", res_root, (".py", ".json"))
     scripts_sha = _hash_tree(res_root / "scripts", res_root, (".py",))
     agents_sha = _hash_tree(res_root / ".agents", res_root, (".py", ".md", ".json"))
-    tel_file = res_root / "nk_tracking" / "rsi_telemetry.jsonl"
-    last_tel = ""
-    if tel_file.is_file():
-        with open(tel_file, "rb") as tf:
-            tf.seek(0, os.SEEK_END)
-            tf.seek(max(0, tf.tell() - 4096), os.SEEK_SET)
-            last_tel = next((ln.strip() for ln in reversed(tf.read().decode("utf-8", errors="replace").splitlines()) if ln.strip()), "")
+    last_tel = _read_last_nonempty_line(res_root / "nk_tracking" / "rsi_telemetry.jsonl")
     return hashlib.sha256(f"{oracle_sha}|{tests_sha}|{scripts_sha}|{agents_sha}|{last_tel}".encode("utf-8")).hexdigest()
 
 
@@ -153,6 +173,14 @@ def _apply_baseline_update_idempotent(
         raise TwoPhaseCommitError(f"Aggiornamento CAS quality_baseline fallito: {upd.get('message') or upd}")
 
 
+def _clear_pending_seqlock_if_needed(
+    res_root: Path, head: Dict[str, Any], key_path: Optional[Union[str, Path]]
+) -> None:
+    sl_seq = head.get("seqlock_seq")
+    if bool(head.get("seqlock_writing")) or (isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1):
+        set_commit_train_seqlock(res_root, writing=False, key_path=key_path)
+
+
 def _record_baseline_and_train(
     res_root: Path, *, batch_id: str, lane_id: Optional[str], milestone: Optional[str],
     committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
@@ -166,6 +194,7 @@ def _record_baseline_and_train(
         _apply_baseline_update_idempotent(res_root, batch_id, milestone, baseline_metrics_update, expected_baseline_sha256)
     anchor_sha = compute_live_chain_anchor_sha256(res_root)
     if already_committed:
+        _clear_pending_seqlock_if_needed(res_root, head, key_path)
         return int(head.get("seq", 0)), str(head.get("last_record_hash") or head.get("record_hash") or ""), anchor_sha
     entry, _head = append_commit_train_entry(
         res_root, batch_id=batch_id, lane_id=lane_id or "legacy", milestone=milestone or "2PC_PROMOTE",
@@ -182,15 +211,15 @@ def consolidate_post_commit(
     key_path: Optional[Union[str, Path]] = None,
     pre_lock_valid: bool = True, has_valid_gov_token: bool = False, refreeze_locks: bool = True,
 ) -> Dict[str, Any]:
-    """Materializza changelog, refreeze lock atomico, baseline CAS, Commit Train e chiude la lane."""
+    """Esegue refreeze lock, CAS baseline e Commit Train PRIMA di changelog, poi chiude la lane."""
     res_root = Path(root).resolve()
-    frags = materialize_changelog_fragments(res_root, milestone=milestone)
     refrozen = refreeze_impacted_locks_atomic(res_root, committed_files, deleted_files, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token) if refreeze_locks else []
     committed_seq, record_hash, anchor_sha = _record_baseline_and_train(
         res_root, batch_id=batch_id, lane_id=lane_id, milestone=milestone,
         committed_files=committed_files, deleted_files=deleted_files, staging_manifest_sha256=staging_manifest_sha256,
         baseline_metrics_update=baseline_metrics_update, expected_baseline_sha256=expected_baseline_sha256, key_path=key_path,
     )
+    frags = materialize_changelog_fragments(res_root, milestone=milestone)
     close_active_tensor_session_post_commit(res_root, lane_id=lane_id)
     if lane_id is not None:
         release_lane(res_root, lane_id, conv_id=None, force=True)

@@ -7,7 +7,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Optional, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Union
 
 SPOOF_SOURCES: FrozenSet[str] = frozenset(
     ("USER", "USER_EXPLICIT", "MODEL", "ASSISTANT", "TOOL", "GENERIC")
@@ -29,6 +29,21 @@ _COMPACTION_TYPES: FrozenSet[str] = frozenset(
 _COMPACTION_ALLOWED_TYPES: FrozenSet[str] = frozenset(
     ("", "SYSTEM_MESSAGE", "COMPACTION", "CHECKPOINT", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY")
 )
+_NESTED_TOKEN_KEYS = (
+    "usage",
+    "token_usage",
+    "usageMetadata",
+    "usage_metadata",
+    "message",
+    "metadata",
+    "context_window",
+)
+_FALLBACK_TOKEN_KEYS = (
+    "actual_context_tokens",
+    "context_tokens",
+    "prompt_tokens",
+    "total_tokens",
+)
 
 
 def valid_token_int(val: Any) -> Optional[int]:
@@ -40,33 +55,53 @@ def valid_token_int(val: Any) -> Optional[int]:
     return None
 
 
-def extract_actual_tokens_from_record(parsed: Dict[str, Any]) -> Optional[int]:
-    """Estrae input_tokens + cache_read_tokens dai record JSONL senza bool."""
-    if not isinstance(parsed, dict):
-        return None
-    candidates = [parsed]
-    for key in ("usage", "token_usage", "usageMetadata", "usage_metadata", "message", "metadata"):
+def _first_valid_token(mapping: Dict[str, Any], keys: tuple[str, ...]) -> Optional[int]:
+    """Restituisce il primo conteggio token valido tra le chiavi indicate."""
+    for key in keys:
+        val = valid_token_int(mapping.get(key))
+        if val is not None:
+            return val
+    return None
+
+
+def _collect_token_candidates(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Raccoglie il dizionario radice e i sotto-blocchi usage/metadata/context_window."""
+    candidates: List[Dict[str, Any]] = [parsed]
+    for key in _NESTED_TOKEN_KEYS:
         nested = parsed.get(key)
-        if isinstance(nested, dict):
-            candidates.append(nested)
-            sub_usage = nested.get("usage") or nested.get("token_usage")
+        if not isinstance(nested, dict):
+            continue
+        candidates.append(nested)
+        for sub_key in ("usage", "token_usage", "usageMetadata", "usage_metadata"):
+            sub_usage = nested.get(sub_key)
             if isinstance(sub_usage, dict):
                 candidates.append(sub_usage)
+    return candidates
+
+
+def extract_actual_tokens_from_record(parsed: Dict[str, Any]) -> Optional[int]:
+    """Estrae input + cache_read o chiavi di contesto fallback dai record JSONL senza bool."""
+    if not isinstance(parsed, dict):
+        return None
+    candidates = _collect_token_candidates(parsed)
+    saw_zero_pair = False
+    for cand in candidates:
+        in_tok = _first_valid_token(cand, ("input_tokens", "prompt_tokens", "promptTokenCount"))
+        cache_tok = _first_valid_token(
+            cand, ("cache_read_tokens", "cache_read_input_tokens", "cachedContentTokenCount")
+        )
+        if in_tok is not None or cache_tok is not None:
+            pair_sum = (in_tok or 0) + (cache_tok or 0)
+            if pair_sum > 0:
+                return pair_sum
+            saw_zero_pair = True
 
     for cand in candidates:
-        in_tok = valid_token_int(cand.get("input_tokens"))
-        if in_tok is None:
-            in_tok = valid_token_int(cand.get("prompt_tokens"))
-        if in_tok is None:
-            in_tok = valid_token_int(cand.get("promptTokenCount"))
-        cache_tok = valid_token_int(cand.get("cache_read_tokens"))
-        if cache_tok is None:
-            cache_tok = valid_token_int(cand.get("cache_read_input_tokens"))
-        if cache_tok is None:
-            cache_tok = valid_token_int(cand.get("cachedContentTokenCount"))
-        if in_tok is not None or cache_tok is not None:
-            return (in_tok or 0) + (cache_tok or 0)
-    return None
+        for fb_key in _FALLBACK_TOKEN_KEYS:
+            val = valid_token_int(cand.get(fb_key))
+            if val is not None and val > 0:
+                return val
+    return 0 if saw_zero_pair else None
 
 
 def estimate_tokens(text: str) -> int:

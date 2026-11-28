@@ -13,8 +13,13 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple, Union
 
 from _internal.nk_common.constants import NK_LOCK_FILENAMES
-from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.facade_boot import (
+    register_facade_ref,
+    resolve_facade_attr,  # noqa: F401
+    resolve_registered_facade_attr,
+)
 from _internal.nk_common.paths import resolve_scripts_dir
+from _internal.nk_common.win32_mutex import get_win32_last_error as _common_get_win32_last_error
 
 try:
     import fcntl as _fcntl
@@ -36,33 +41,26 @@ def _resolve_scripts_dir() -> Path:
 
 def _register_facade_module(mod: Any) -> None:
     """Registra dinamicamente il modulo facade per preservare compatibilita monkeypatch."""
-    if mod is not None and mod not in _FACADE_MODULES:
-        _FACADE_MODULES.append(mod)
+    register_facade_ref(_FACADE_MODULES, mod)
 
 
 def _get_facade_attr(name: str, default: Any = None) -> Any:
-    """Risolve un attributo sul modulo facade registrato o tramite resolve_facade_attr."""
-    for mod in reversed(_FACADE_MODULES):
-        if mod is not None and hasattr(mod, name):
-            return getattr(mod, name)
-    return resolve_facade_attr(("scripts.win32_2pc_engine", "win32_2pc_engine"), name, default)
+    """Risolve un attributo sul modulo facade registrato o tramite resolve_registered_facade_attr."""
+    return resolve_registered_facade_attr(
+        ("scripts.win32_2pc_engine", "win32_2pc_engine"),
+        name,
+        default,
+        registry=list(reversed(_FACADE_MODULES)),
+    )
 
 
 def _ensure_ipc_contracts_loaded() -> None:
     """Carica pigramente i contratti Pydantic da schemas.nk_ipc_contracts."""
     global IPCPointerReturn, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict
-    if (
-        IPCPointerReturn is not _UNSET
-        and TwoPhaseCommitPrepare is not _UNSET
-        and TwoPhaseCommitVerdict is not _UNSET
-    ):
+    if IPCPointerReturn is not _UNSET and TwoPhaseCommitPrepare is not _UNSET and TwoPhaseCommitVerdict is not _UNSET:
         return
     with _IPC_LOAD_LOCK:
-        if (
-            IPCPointerReturn is not _UNSET
-            and TwoPhaseCommitPrepare is not _UNSET
-            and TwoPhaseCommitVerdict is not _UNSET
-        ):
+        if IPCPointerReturn is not _UNSET and TwoPhaseCommitPrepare is not _UNSET and TwoPhaseCommitVerdict is not _UNSET:
             return
         try:
             from schemas.nk_ipc_contracts import (
@@ -73,19 +71,8 @@ def _ensure_ipc_contracts_loaded() -> None:
         except (ImportError, ModuleNotFoundError):
             scripts_dir = _resolve_scripts_dir()
             repo_parent = scripts_dir.parent
-            root_scripts = (
-                repo_parent.parent / "scripts"
-                if repo_parent.name == ".staging"
-                else scripts_dir
-            )
-            candidates = [
-                scripts_dir,
-                repo_parent,
-                root_scripts,
-                Path.cwd(),
-                Path.cwd() / "scripts",
-            ]
-            for c in candidates:
+            root_scripts = repo_parent.parent / "scripts" if repo_parent.name == ".staging" else scripts_dir
+            for c in (scripts_dir, repo_parent, root_scripts, Path.cwd(), Path.cwd() / "scripts"):
                 if str(c) not in sys.path and c.exists():
                     sys.path.insert(0, str(c))
             try:
@@ -138,9 +125,7 @@ IGNORED_STAGING_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".tmp", ".bak")
 _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
 
 _LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
-    item
-    for name in NK_LOCK_FILENAMES
-    for item in (f"nk_tracking/{name.lower()}", name.lower())
+    item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower())
 )
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
 _COMMON_GOV_DENYLIST: Tuple[str, ...] = _LOCK_DENY_ENTRIES + (
@@ -158,9 +143,14 @@ _COMMON_GOV_DENYLIST: Tuple[str, ...] = _LOCK_DENY_ENTRIES + (
     "scripts/rsi_convergence_engine.py",
     "scripts/tensor_rsi.py",
     ".agents/hooks.json",
+    ".agents/plugins/nk-gate/hooks.json",
     "scripts/nk_transcript_tools.py",
     "scripts/platform_runner.py",
     "scripts/quality_baseline_manager.py",
+    "scripts/dast_sandbox_runner.py",
+    "scripts/nk_acs_fastguard.py",
+    "scripts/test_grid_selector.py",
+    "scripts/test_grid_gardener.py",
     "pytest.ini",
 )
 PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
@@ -176,6 +166,10 @@ _COMMON_GOV_PREFIXES: Tuple[str, ...] = (
     "scripts/_internal/rsi_convergence_engine/",
     "scripts/_internal/tensor_rsi/",
     "scripts/_internal/nk_common/",
+    "scripts/_internal/dast_sandbox_runner/",
+    "scripts/_internal/quality_baseline_manager/",
+    "scripts/_internal/nk_transcript_tools/",
+    "scripts/_internal/nk_acs_fastguard/",
     "nk_genome/configs/tensor_rsi/",
 )
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
@@ -228,36 +222,20 @@ def is_protected_governance_path(
 
 if sys.platform == "win32":
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-    _kernel32.CreateMutexW.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_bool,
-        ctypes.c_wchar_p,
-    ]
+    _kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
     _kernel32.CreateMutexW.restype = ctypes.c_void_p
-
     _kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     _kernel32.WaitForSingleObject.restype = ctypes.c_uint32
-
     _kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
     _kernel32.ReleaseMutex.restype = ctypes.c_bool
-
     _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
     _kernel32.CloseHandle.restype = ctypes.c_bool
-
-    _kernel32.MoveFileExW.argtypes = [
-        ctypes.c_wchar_p,
-        ctypes.c_wchar_p,
-        ctypes.c_uint32,
-    ]
+    _kernel32.MoveFileExW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
     _kernel32.MoveFileExW.restype = ctypes.c_bool
-
     _kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
     _kernel32.GetFileAttributesW.restype = ctypes.c_uint32
-
     _kernel32.GetLastError.argtypes = []
     _kernel32.GetLastError.restype = ctypes.c_uint32
-
     _kernel32.GetCurrentThreadId.argtypes = []
     _kernel32.GetCurrentThreadId.restype = ctypes.c_uint32
 else:
@@ -287,7 +265,7 @@ def _get_win32_last_error() -> int:
     k32 = _get_active_kernel32()
     if k32 is None:
         return 0
-    err = ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0
+    err = _common_get_win32_last_error()
     if err:
         return int(err) & 0xFFFFFFFF
     return int(k32.GetLastError()) & 0xFFFFFFFF

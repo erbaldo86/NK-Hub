@@ -9,11 +9,45 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..nk_common import transcript_guards as _nk_guards
+from ..nk_common.thresholds import _safe_pos_int, load_saturation_thresholds
 from .constants import (
     BINARY_CHUNK_SIZE,
     HIGH_CAPACITY_PROFILES,
     MAX_EXACT_COUNT_BYTES,
 )
+
+
+def _resolve_fast_profile_limits(
+    active_prof: str,
+) -> tuple[int, int, int, int, int, int, bool]:
+    """Risolve le soglie dinamiche per profilo senza dipendenze Pydantic."""
+    is_high_cap = active_prof in HIGH_CAPACITY_PROFILES
+    if is_high_cap:
+        defaults = (150, 250, 250_000, 500_000, 250_000, 480_000)
+    elif active_prof == "flash":
+        defaults = (90, 140, 100_000, 160_000, 120_000, 160_000)
+    else:
+        defaults = (70, 100, 80_000, 120_000, 80_000, 120_000)
+
+    data = load_saturation_thresholds()
+    profiles = data.get("profiles") if isinstance(data.get("profiles"), dict) else {}
+    raw_prof = profiles.get(active_prof)
+    if not isinstance(raw_prof, dict) and is_high_cap:
+        raw_prof = profiles.get("generation") or profiles.get("carbon")
+    prof_cs = (
+        raw_prof.get("context_sentry")
+        if isinstance(raw_prof, dict) and isinstance(raw_prof.get("context_sentry"), dict)
+        else {}
+    )
+    return (
+        _safe_pos_int(prof_cs.get("green_step_threshold"), defaults[0]),
+        _safe_pos_int(prof_cs.get("red_step_threshold"), defaults[1]),
+        _safe_pos_int(prof_cs.get("green_token_threshold"), defaults[2]),
+        _safe_pos_int(prof_cs.get("red_token_threshold"), defaults[3]),
+        _safe_pos_int(prof_cs.get("actual_warn_tokens"), defaults[4]),
+        _safe_pos_int(prof_cs.get("actual_red_tokens"), defaults[5]),
+        is_high_cap,
+    )
 
 
 def _compute_fast_traffic_light(
@@ -24,11 +58,15 @@ def _compute_fast_traffic_light(
 ) -> Dict[str, Any]:
     """Calcola lo stato semaforico in O(1) senza importare Pydantic su cold start."""
     active_prof = (profile or "generation").strip().lower()
-    is_high_cap = active_prof in HIGH_CAPACITY_PROFILES
-    green_steps = 150 if is_high_cap else 70
-    red_steps = 250 if is_high_cap else 100
-    green_tokens = 250000 if is_high_cap else 80000
-    red_tokens = 500000 if is_high_cap else 120000
+    (
+        green_steps,
+        red_steps,
+        green_tokens,
+        red_tokens,
+        act_warn,
+        act_red,
+        is_high_cap,
+    ) = _resolve_fast_profile_limits(active_prof)
 
     safe_steps = (
         0
@@ -44,26 +82,31 @@ def _compute_fast_traffic_light(
         actual_context_tokens
         if isinstance(actual_context_tokens, int)
         and not isinstance(actual_context_tokens, bool)
+        and actual_context_tokens >= 0
         else None
     )
 
-    if safe_steps < green_steps and safe_est < green_tokens:
+    effective_tokens = (
+        safe_actual if (safe_actual is not None and safe_actual > 0) else safe_est
+    )
+    if safe_steps < green_steps and effective_tokens < green_tokens:
         status = "GREEN"
-    elif safe_steps < red_steps and safe_est < red_tokens:
+    elif safe_steps < red_steps and effective_tokens < red_tokens:
         status = "YELLOW"
     else:
         status = "RED"
 
-    if is_high_cap and safe_actual is not None and safe_actual > 0:
-        if safe_actual >= 200000:
+    if (is_high_cap or active_prof == "flash") and safe_actual is not None and safe_actual > 0:
+        if safe_actual >= act_red:
             status = "RED"
-        elif safe_actual >= 150000 and status != "RED":
+        elif safe_actual >= act_warn and status != "RED":
             status = "WARN"
 
     return {
         "status": status,
         "step_count": safe_steps,
         "estimated_tokens": safe_est,
+        "actual_context_tokens": safe_actual,
         "profile": active_prof,
     }
 

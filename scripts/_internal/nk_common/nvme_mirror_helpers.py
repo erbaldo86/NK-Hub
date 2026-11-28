@@ -19,6 +19,7 @@ from _internal.nk_common.nvme_base_cache import (
     clone_nvme_base_to_mirror,
     sync_nvme_base_cache,
 )
+from _internal.nk_common.nvme_storage_guards import is_temp_workspace
 from _internal.nk_common.paths import is_nk_proget_locale_path, normalize_rel_path
 from _internal.nk_common.staging_manifest import is_reparse_entry as _is_reparse_entry
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
@@ -208,15 +209,26 @@ def _is_mirror_root_file(entry: Path) -> bool:
     return not entry.name.startswith((".coverage", ".env")) and not low.endswith(_ROOT_EXCLUDED_SUFFIXES) and (entry.name in _ROOT_FILES or entry.suffix.lower() in _ROOT_ALLOWED_SUFFIXES)
 
 
+def _try_clone_via_base_cache(
+    proj_root: Path, dst_dir: Path, subdir_names: List[str], ignore_fn: Callable[[str, List[str]], Set[str]]
+) -> bool:
+    if is_temp_workspace(proj_root):
+        return False
+    try:
+        clone_nvme_base_to_mirror(sync_nvme_base_cache(proj_root, subdir_names, ignore_fn, _is_mirror_root_file, _is_safe_local_dir), dst_dir, repo_root_hint=proj_root)
+        return True
+    except OSError as exc:
+        if any(tok in str(exc).lower() for tok in ("reparse", "symlink", "junction")):
+            raise
+    return False
+
+
 def _mirror_project_base(proj_root: Path, dst_dir: Path) -> None:
     """Copia base progetto tramite NVMe Base Cache RO + clone indipendente (zero os.link)."""
     dst_dir.mkdir(parents=True, exist_ok=True)
     ignore_fn, subdir_names = _build_mirror_ignore(proj_root), _iter_mirror_subdir_names(proj_root)
-    try:
-        clone_nvme_base_to_mirror(sync_nvme_base_cache(proj_root, subdir_names, ignore_fn, _is_mirror_root_file, _is_safe_local_dir), dst_dir, repo_root_hint=proj_root)
+    if _try_clone_via_base_cache(proj_root, dst_dir, subdir_names, ignore_fn):
         return
-    except OSError:
-        pass
     for rel_dir in subdir_names:
         if _is_safe_local_dir(src_sub := proj_root / rel_dir, proj_root):
             shutil.copytree(src_sub, dst_dir / rel_dir, ignore=ignore_fn, dirs_exist_ok=True)

@@ -53,19 +53,12 @@ class BatchJournalV2:
                 except OSError:
                     pass
 
-    @classmethod
-    def begin_batch(
-        cls,
-        root: Path,
+    @staticmethod
+    def collect_preimage_entries(
         targets: List[Tuple[str, Path]],
-    ) -> Tuple[str, Path, Path]:
-        """Salva copie binarie pre-immagine con fsync e pubblica active_batch.json."""
-        journal_root = cls.get_journal_root(root)
-        batch_id = f"batch_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
-        batch_dir = journal_root / batch_id
-        preimages_dir = batch_dir / "preimages"
-        _win_long_path(preimages_dir).mkdir(parents=True, exist_ok=True)
-
+        preimages_dir: Path,
+    ) -> List[Dict[str, Any]]:
+        """Raccoglie le pre-immagini binarie con fsync e restituisce le entry del manifest."""
         seen_real: Set[str] = set()
         entries: List[Dict[str, Any]] = []
         for idx, (rel_str, target_path) in enumerate(targets):
@@ -105,7 +98,21 @@ class BatchJournalV2:
                     "preimage_sha256": None,
                     "preimage_crc32": None,
                 })
+        return entries
 
+    @classmethod
+    def begin_batch(
+        cls,
+        root: Path,
+        targets: List[Tuple[str, Path]],
+    ) -> Tuple[str, Path, Path]:
+        """Salva copie binarie pre-immagine con fsync e pubblica active_batch.json."""
+        journal_root = cls.get_journal_root(root)
+        batch_id = f"batch_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+        batch_dir = journal_root / batch_id
+        preimages_dir = batch_dir / "preimages"
+        _win_long_path(preimages_dir).mkdir(parents=True, exist_ok=True)
+        entries = cls.collect_preimage_entries(targets, preimages_dir)
         manifest: Dict[str, Any] = {
             "schema_version": "BatchJournalV2",
             "batch_id": batch_id,

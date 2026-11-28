@@ -7,11 +7,23 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Sequence
 
+from _internal.nk_common.paths import strip_rel_dot_prefix
+
 
 def _norm_cov_rel(raw_key: str) -> str:
     norm = str(raw_key or "").replace("\\", "/").strip()
     idx = norm.rfind("scripts/")
-    return norm[idx:] if idx >= 0 else norm.lstrip("./")
+    return norm[idx:] if idx >= 0 else strip_rel_dot_prefix(norm)
+
+
+def _lookup_fallback_counts(
+    norm_map: Dict[str, Dict[str, Any]], fallback_grid_files: Optional[Iterable[str]],
+) -> Optional[tuple[int, int]]:
+    if not fallback_grid_files:
+        return None
+    fb_targets = {_norm_cov_rel(f) for f in fallback_grid_files if str(f).endswith(".py")}
+    matched = _sum_branch_counts(norm_map, fb_targets)
+    return matched if matched[0] > 0 else None
 
 
 def _resolve_scoped_branch_counts(
@@ -21,14 +33,11 @@ def _resolve_scoped_branch_counts(
     matched_sum = _sum_branch_counts(norm_map, targets)
     if matched_sum[0] > 0:
         return matched_sum, "diff"
-    if fallback_grid_files:
-        fb_targets = {_norm_cov_rel(f) for f in fallback_grid_files if str(f).endswith(".py")}
-        matched_sum = _sum_branch_counts(norm_map, fb_targets)
-        if matched_sum[0] > 0:
-            return matched_sum, "grid"
-    if isinstance(totals, dict):
+    if (fb_sum := _lookup_fallback_counts(norm_map, fallback_grid_files)) is not None:
+        return fb_sum, "grid"
+    if not targets and isinstance(totals, dict):
         return (int(totals.get("num_branches", 0) or 0), int(totals.get("covered_branches", 0) or 0)), "totals"
-    return matched_sum, "diff"
+    return (0, 0), "diff"
 
 
 def compute_diff_branch_coverage(
@@ -50,7 +59,7 @@ def compute_diff_branch_coverage(
 
     norm_map = {_norm_cov_rel(k): v for k, v in files_map.items() if isinstance(v, dict)}
     (num_b, cov_b), scope = _resolve_scoped_branch_counts(norm_map, data.get("totals"), changed_files, fallback_grid_files)
-    pct = round((cov_b / num_b) * 100.0, 2) if num_b > 0 else 100.0
+    pct = round((cov_b / num_b) * 100.0, 2) if num_b > 0 else None
     return {"found": True, "diff_branch_coverage_pct": pct, "num_branches": num_b, "covered_branches": cov_b, "scope": scope}
 
 

@@ -13,9 +13,23 @@
         "red_step_threshold": 100,
         "green_token_threshold": 80000,
         "red_token_threshold": 120000,
+        "actual_warn_tokens": 80000,
+        "actual_red_tokens": 120000,
         "include_thinking_tokens": true,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 80000,
+        "z2_tokens": 100000,
+        "z3_tokens": 120000,
+        "z1_steps": 70,
+        "z2_steps": 85,
+        "z3_steps": 100,
+        "velocity_floor": 70000,
+        "velocity_step_floor": 60,
+        "velocity_jump": 20000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 60,
@@ -32,9 +46,23 @@
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
         "red_token_threshold": 500000,
+        "actual_warn_tokens": 250000,
+        "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 250000,
+        "z2_tokens": 375000,
+        "z3_tokens": 480000,
+        "z1_steps": 150,
+        "z2_steps": 200,
+        "z3_steps": 250,
+        "velocity_floor": 220000,
+        "velocity_step_floor": 120,
+        "velocity_jump": 35000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 120,
@@ -52,9 +80,23 @@
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
         "red_token_threshold": 500000,
+        "actual_warn_tokens": 250000,
+        "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 250000,
+        "z2_tokens": 375000,
+        "z3_tokens": 480000,
+        "z1_steps": 150,
+        "z2_steps": 200,
+        "z3_steps": 250,
+        "velocity_floor": 220000,
+        "velocity_step_floor": 120,
+        "velocity_jump": 35000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 120,
@@ -72,9 +114,23 @@
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
         "red_token_threshold": 500000,
+        "actual_warn_tokens": 250000,
+        "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 250000,
+        "z2_tokens": 375000,
+        "z3_tokens": 480000,
+        "z1_steps": 150,
+        "z2_steps": 200,
+        "z3_steps": 250,
+        "velocity_floor": 220000,
+        "velocity_step_floor": 120,
+        "velocity_jump": 35000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 120,
@@ -92,9 +148,23 @@
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
         "red_token_threshold": 500000,
+        "actual_warn_tokens": 250000,
+        "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 250000,
+        "z2_tokens": 375000,
+        "z3_tokens": 480000,
+        "z1_steps": 150,
+        "z2_steps": 200,
+        "z3_steps": 250,
+        "velocity_floor": 220000,
+        "velocity_step_floor": 120,
+        "velocity_jump": 35000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 120,
@@ -112,9 +182,23 @@
         "red_step_threshold": 140,
         "green_token_threshold": 100000,
         "red_token_threshold": 160000,
+        "actual_warn_tokens": 120000,
+        "actual_red_tokens": 160000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 100000,
+        "z2_tokens": 130000,
+        "z3_tokens": 160000,
+        "z1_steps": 90,
+        "z2_steps": 115,
+        "z3_steps": 140,
+        "velocity_floor": 90000,
+        "velocity_step_floor": 80,
+        "velocity_jump": 25000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 80,
@@ -132,9 +216,23 @@
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
         "red_token_threshold": 500000,
+        "actual_warn_tokens": 250000,
+        "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
         "swarm_msg_safe_mss": 1800
+      },
+      "autonomous_context_shield": {
+        "z1_tokens": 250000,
+        "z2_tokens": 375000,
+        "z3_tokens": 480000,
+        "z1_steps": 150,
+        "z2_steps": 200,
+        "z3_steps": 250,
+        "velocity_floor": 220000,
+        "velocity_step_floor": 120,
+        "velocity_jump": 35000,
+        "cooldown_s": 60
       },
       "runtime_sentinel": {
         "green_max_steps": 120,
@@ -146,21 +244,21 @@
   },
   "autonomous_context_shield": {
     "description": "Soglie del guardiano autonomo L0 (ACS-v1.0.0-Generation-Unified)",
-    "z1_steps": 120,
-    "z1_tokens": 160000,
-    "z2_steps": 150,
-    "z2_tokens": 185000,
-    "z3_steps": 180,
-    "z3_tokens": 205000,
+    "z1_steps": 150,
+    "z1_tokens": 250000,
+    "z2_steps": 200,
+    "z2_tokens": 375000,
+    "z3_steps": 250,
+    "z3_tokens": 480000,
     "epoch_baseline_tokens": 0,
     "fallback_steps": {
-      "z1": 120,
-      "z2": 150,
-      "z3": 180
+      "z1": 150,
+      "z2": 200,
+      "z3": 250
     },
-    "velocity_floor": 140000,
-    "velocity_step_floor": 100,
-    "velocity_jump": 25000,
+    "velocity_floor": 220000,
+    "velocity_step_floor": 120,
+    "velocity_jump": 35000,
     "cooldown_s": 60
   }
 }

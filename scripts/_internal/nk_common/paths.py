@@ -72,6 +72,14 @@ def normalize_rel_path(raw: str) -> str:
     return norm
 
 
+def strip_rel_dot_prefix(raw: str) -> str:
+    """Rimuove prefissi ./ e / iniziali preservando directory dotfile (.agents/, .github/, .staging/)."""
+    s = str(raw or "").strip().replace("\\", "/")
+    while s.startswith(("./", "/")):
+        s = s[2:] if s.startswith("./") else s.lstrip("/")
+    return s
+
+
 def get_hooks_temp_dir_common(create: bool = True) -> Path:
     """Restituisce la directory temporanea per gli hook creandola se richiesto."""
     env_dir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()

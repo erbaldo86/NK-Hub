@@ -55,10 +55,7 @@ def _ensure_exports_loaded() -> Dict[str, Any]:
     if _EXPORTS_LOADED:
         return globals()
 
-    from _internal.ast_guard_validator.frontend_static_checker import (
-        scan_frontend_code,
-        scan_frontend_directory,
-    )
+    from _internal.ast_guard_validator.frontend_static_checker import scan_frontend_code, scan_frontend_directory
     from _internal.ast_guard_validator.models import (
         PROTECTED_SECURITY_ANCHORS,
         FunctionSignatureSnapshot,
@@ -89,16 +86,10 @@ def _ensure_exports_loaded() -> Dict[str, Any]:
         validate_pydantic_catalog_records,
     )
     from _internal.ast_guard_validator.sast_checker import SASTConstructChecker
-    from _internal.ast_guard_validator.scope_checker import (
-        MODULE_DUNDERS,
-        ScopeIntegrityChecker,
-    )
+    from _internal.ast_guard_validator.scope_checker import MODULE_DUNDERS, ScopeIntegrityChecker
     from _internal.ast_guard_validator.signature_collector import SignatureCollector
     from _internal.ast_guard_validator.validator import ASTGuardValidator
-    from _internal.ast_guard_validator.validator_helpers import (
-        _resolve_production_counterpart,
-        _write_json_atomic,
-    )
+    from _internal.ast_guard_validator.validator_helpers import _resolve_production_counterpart, _write_json_atomic
 
     exported: Dict[str, Any] = {
         "PROTECTED_SECURITY_ANCHORS": PROTECTED_SECURITY_ANCHORS,
@@ -177,23 +168,12 @@ def _collect_direct_targets_and_files(
     return _expand_py_files_from_targets(targets_to_scan, exclude_lanes=exclude_lanes), targets_to_scan, None
 
 
-def _collect_cli_raw_targets(
-    args: Any, scan_root: Path, lane_id_arg: Optional[str]
-) -> List[Tuple[str, bool]]:
-    """Costruisce la lista normalizzata di target CLI per ast_guard_validator."""
-    raw_targets, _ = collect_cli_raw_targets_with_lane(args, scan_root, lane_id_arg)
-    return raw_targets
-
-
 def main() -> int:
     parser = _build_cli_parser()
     args = parser.parse_args()
     _ensure_exports_loaded()
     from _internal.ast_guard_validator.validator import ASTGuardValidator
-    from _internal.ast_guard_validator.validator_helpers import (
-        _resolve_production_counterpart,
-        _write_json_atomic,
-    )
+    from _internal.ast_guard_validator.validator_helpers import _resolve_production_counterpart, _write_json_atomic
 
     workspace_root = Path(resolve_workspace_root(__file__)).resolve()
     lane_id_arg = getattr(args, "lane_id", None)
@@ -204,9 +184,7 @@ def main() -> int:
             "files_scanned": 0,
             "total_violations": 1,
             "sast_critical": 1,
-            "violations": [
-                format_compact_violation("", None, "CLI_ERROR", None, "CRITICAL", msg)
-            ],
+            "violations": [format_compact_violation("", None, "CLI_ERROR", None, "CRITICAL", msg)],
             "error": msg,
         }
         if args.output_json:
@@ -227,32 +205,21 @@ def main() -> int:
         scan_root = cwd_resolved
 
     try:
-        raw_targets, exclude_lanes = collect_cli_raw_targets_with_lane(
-            args, scan_root, lane_id_arg
-        )
+        raw_targets, exclude_lanes = collect_cli_raw_targets_with_lane(args, scan_root, lane_id_arg)
     except (ValueError, OSError) as exc:
         return _fail_closed_missing(str(exc))
 
-    allowed_set = {
-        s.strip() for s in args.allowed_mutations.split(",") if s.strip()
-    }
+    allowed_set = {s.strip() for s in args.allowed_mutations.split(",") if s.strip()}
     validator = ASTGuardValidator(allowed_mutations=allowed_set)
 
     overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None
     effective_ws = workspace_root
     if getattr(args, "overlay_staging", False):
-        from _internal.ast_guard_validator.overlay_helpers import (
-            resolve_overlay_scan_files,
-        )
+        from _internal.ast_guard_validator.overlay_helpers import resolve_overlay_scan_files
 
-        (
-            py_files,
-            targets_to_scan,
-            prod_root,
-            stage_root,
-            deleted_norm,
-            err_msg,
-        ) = resolve_overlay_scan_files(raw_targets, args, scan_root)
+        py_files, targets_to_scan, prod_root, stage_root, deleted_norm, err_msg = resolve_overlay_scan_files(
+            raw_targets, args, scan_root
+        )
         if err_msg:
             return _fail_closed_missing(err_msg)
         overlay_ctx = (prod_root, stage_root, deleted_norm)
@@ -283,43 +250,27 @@ def main() -> int:
             total_violations += 1
             total_sast_violations += 1
             compact_violations.append(
-                format_compact_violation(
-                    rel_path, None, "IO_ERROR", None, "CRITICAL", f"Could not read file: {e}"
-                )
+                format_compact_violation(rel_path, None, "IO_ERROR", None, "CRITICAL", f"Could not read file: {e}")
             )
             continue
 
-        pre_code, qd_pre = _resolve_pre_codes(
-            py_file, code, effective_ws, _resolve_production_counterpart
-        )
+        pre_code, qd_pre = _resolve_pre_codes(py_file, code, effective_ws, _resolve_production_counterpart)
         qd_py_items.append((py_file, qd_pre, code))
 
         report = validator.validate_code_edit(
-            pre_code,
-            code,
-            allowed_mutations=validator.allowed_mutations,
-            target_file=rel_path,
+            pre_code, code, allowed_mutations=validator.allowed_mutations, target_file=rel_path
         )
         total_sast_violations += int(report.metrics.get("sast_violations_count", 0))
         if not report.is_valid:
             if not args.json:
                 print(f"[FAIL] {rel_path}: {len(report.violations)} AST violation(s):")
                 for v in report.violations:
-                    loc = (
-                        f"L{v.line_number}:{v.column}"
-                        if v.line_number is not None
-                        else "GLOBAL"
-                    )
+                    loc = f"L{v.line_number}:{v.column}" if v.line_number is not None else "GLOBAL"
                     print(f"       - [{v.violation_type.value}] {loc}: {v.message}")
             for v in report.violations:
                 compact_violations.append(
                     format_compact_violation(
-                        rel_path,
-                        v.line_number,
-                        v.violation_type.value,
-                        v.symbol_name,
-                        v.severity,
-                        v.message,
+                        rel_path, v.line_number, v.violation_type.value, v.symbol_name, v.severity, v.message
                     )
                 )
             total_violations += len(report.violations)
@@ -334,12 +285,7 @@ def main() -> int:
         if qv.severity in ("HIGH", "MEDIUM", "CRITICAL"):
             compact_violations.append(
                 format_compact_violation(
-                    qv.file_path,
-                    qv.line_number,
-                    qv.rule_id,
-                    qv.symbol_name,
-                    qv.severity,
-                    qv.message,
+                    qv.file_path, qv.line_number, qv.rule_id, qv.symbol_name, qv.severity, qv.message
                 )
             )
     total_violations += qd_blocking
@@ -362,13 +308,9 @@ def main() -> int:
 
     print("=" * 80)
     if total_violations == 0:
-        print(
-            f"[RESULT] ALL {len(py_files)} FILES PASSED DETERMINISTIC AST GUARD VALIDATION."
-        )
+        print(f"[RESULT] ALL {len(py_files)} FILES PASSED DETERMINISTIC AST GUARD VALIDATION.")
         return 0
-    print(
-        f"[RESULT] FAILED: {total_violations} total violations detected across {len(py_files)} files."
-    )
+    print(f"[RESULT] FAILED: {total_violations} total violations detected across {len(py_files)} files.")
     return 1
 
 

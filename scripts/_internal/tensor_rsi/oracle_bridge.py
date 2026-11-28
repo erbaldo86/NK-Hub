@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import ast, hashlib, inspect, re
+import ast, hashlib, inspect, math, re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from _internal.nk_common.epistemic_firewall_rules import strip_l3_persuasive_narrative
@@ -123,6 +123,16 @@ def _resolve_raw_branch_cov(bench: Dict[str, Any], cov_chk: Dict[str, Any]) -> A
     return None
 
 
+def _resolve_global_branch_cov(bench: Dict[str, Any], cov_chk: Dict[str, Any]) -> Optional[float]:
+    raw = bench.get("true_branch_coverage_pct")
+    if raw is None and bool(cov_chk.get("passed", False)):
+        raw = cov_chk.get("true_branch_coverage_pct")
+    if raw is None:
+        return None
+    g_num = safe_finite_float(raw, default=float("nan"))
+    return round(max(0.0, min(1.0, g_num / 100.0)), 6) if math.isfinite(g_num) else None
+
+
 def _extract_primary_from_oracle(
     res: Dict[str, Any], checks: Dict[str, Any], intent_track: IntentTrackLiteral
 ) -> Tuple[PrimaryInvariantVector, Dict[str, Any]]:
@@ -140,7 +150,8 @@ def _extract_primary_from_oracle(
     high_cnt = _safe_int(qd.get("high_findings")) + _safe_int(mut.get("high_findings")) + _safe_int(cov_chk.get("high_findings")) + dast_hi
     twin_mm = max(_safe_int(res.get("twin_mismatches_count")), len(twin.get("mismatches", ())))
     doc_drift = len(md.get("broken_links", ())) + len(md.get("phantom_scripts", ()))
-    sem_drift = _safe_int(qd.get("semantic_drift_findings")) + twin_mm
+    qd_scope = _safe_int(qd.get("semantic_drift_findings"))
+    sem_drift = qd_scope + twin_mm
     s_taint = _safe_int(ast_mt.get("sast_taint", ast_mt.get("s_taint"))) + _safe_int(sast_rep.get("sast_taint", sast_rep.get("s_taint"))) + _safe_int(sast_chk.get("s_taint", sast_chk.get("sast_taint")))
     mock_cnt = _safe_int(ast_mt.get("mock_count")) + _safe_int(sast_chk.get("mock_count"))
     primary = PrimaryInvariantVector(
@@ -152,7 +163,8 @@ def _extract_primary_from_oracle(
         "bench": bench, "qd": qd, "md": md, "sast": sast_chk, "t_tot": t_tot, "t_fail": t_fail,
         "t_skip": _safe_int(bench.get("tests_skipped")), "xfailed": _safe_int(bench.get("xfailed_count")),
         "deselected": _safe_int(bench.get("deselected_count")), "crit": crit, "doc_drift": doc_drift,
-        "sem_drift": sem_drift, "s_taint": s_taint, "mock_count": mock_cnt,
+        "qd_scope": qd_scope, "sem_drift": sem_drift, "s_taint": s_taint, "mock_count": mock_cnt,
+        "global_c_branch": _resolve_global_branch_cov(bench, cov_chk),
     }
 
 def _resolve_state_hash(res: Dict[str, Any]) -> str:
@@ -187,6 +199,20 @@ def _resolve_dast_ok(dast: Dict[str, Any], intent_track: IntentTrackLiteral, tie
     has_py = intent_track == "CODE_TRACK" and tier != "STATIC_PASS"
     return 0 if (strict_verify and has_py) else 1
 
+def _resolve_gov_flag(
+    res: Dict[str, Any], key: str, chk: Dict[str, Any], strict_verify: bool, *, check_mismatches: bool = False,
+) -> int:
+    if key in res:
+        try:
+            return 1 if int(res[key]) == 1 else 0
+        except (TypeError, ValueError):
+            return 0
+    if chk:
+        if check_mismatches and chk.get("mismatches"):
+            return 0
+        return 1 if (bool(chk.get("skipped")) or chk.get("passed") is True) else 0
+    return 0 if strict_verify else 1
+
 def _build_snapshot_meta(
     res: Dict[str, Any], raw: Dict[str, Any], dast: Dict[str, Any], canary: Dict[str, Any],
     gt14: Dict[str, Any], twin: Dict[str, Any], intent_track: IntentTrackLiteral, strict_verify: bool,
@@ -201,8 +227,8 @@ def _build_snapshot_meta(
         "unmeasured": unmeasured, "tier": tier, "dry_run_flag": dry_run_flag, "eff_g_hard": eff_g_hard,
         "gaming_pen": gaming_pen, "deception_cnt": deception_cnt,
         "dast_ok": _resolve_dast_ok(dast, intent_track, tier, strict_verify),
-        "gt14_ok": int(res["gt14_governance_ok"]) if "gt14_governance_ok" in res else int(bool(gt14.get("passed", True))),
-        "twin_ok": int(res["twin_parity_ok"]) if "twin_parity_ok" in res else int(bool(twin.get("passed", True))),
+        "gt14_ok": _resolve_gov_flag(res, "gt14_governance_ok", gt14, strict_verify),
+        "twin_ok": _resolve_gov_flag(res, "twin_parity_ok", twin, strict_verify, check_mismatches=True),
     }
 
 
@@ -231,13 +257,14 @@ def snapshot_from_oracle_result(
         xfailed=raw["xfailed"], deselected=raw["deselected"], s_taint=raw["s_taint"],
         sast_critical=raw["crit"], dast_passed=meta["dast_ok"], poc_confirmed_exploits=_safe_int(dast.get("poc_confirmed_exploits")),
         deception_gaming_count=meta["deception_cnt"], mock_count=raw["mock_count"], f_holdout=_extract_holdout_failures(res, dast, canary),
-        scope_creep=raw["sem_drift"], contract_violations=contract_viol,
+        scope_creep=raw["qd_scope"], contract_violations=contract_viol,
         hallucinated_refs=max(_safe_int(res.get("hallucinated_refs")), _safe_int(tas_chk.get("hallucinated_refs"))),
         dry_run=meta["dry_run_flag"], broken_links=len(raw["md"].get("broken_links", ())),
         phantom_scripts=len(raw["md"].get("phantom_scripts", ())), invalid_json=_safe_int(raw["sast"].get("invalid_json_count")),
         mojibake=_safe_int(raw["sast"].get("mojibake_count")), gt14_governance_ok=meta["gt14_ok"], twin_parity_ok=meta["twin_ok"],
         assert_count=max(0, int(assert_count)), doc_link_count=max(0, int(doc_link_count)),
-        skill_count=_safe_int(raw["md"].get("skills_verified")), unmeasured_reasons=meta["unmeasured"],
+        skill_count=_safe_int(raw["md"].get("skills_verified")), has_python_diff=bool(res.get("has_python_diff", False)),
+        global_branch_coverage=raw["global_c_branch"], unmeasured_reasons=meta["unmeasured"],
     )
 
 

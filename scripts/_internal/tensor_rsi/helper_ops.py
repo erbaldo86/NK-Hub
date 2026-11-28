@@ -133,7 +133,8 @@ def acs_spike_match(cur_tok: int, prev_tok: int, steps: int, acs: Dict[str, Any]
     if (z3_pre >= 0 and z3_pre == epoch) or (z3_post >= 0 and z3_post == epoch):
         return True
     last_vel, direct_vel, jump = max(0, int(fg_data.get("last_velocity_delta", 0))), (max(0, cur_tok - prev_tok) if prev_tok > 0 else 0), int(acs["velocity_jump"])
-    return last_vel >= jump or (direct_vel >= jump and (cur_tok >= int(acs["velocity_floor"]) or steps >= int(acs["velocity_step_floor"])))
+    floor_ok = cur_tok >= int(acs["velocity_floor"]) or steps >= int(acs["velocity_step_floor"])
+    return floor_ok and (last_vel >= jump or direct_vel >= jump)
 
 def resolve_fg_numbers(tok_ov: Optional[int], stp_ov: Optional[int], fg_data: Dict[str, Any]) -> Tuple[int, int, int]:
     cur_tok = max(0, int(tok_ov if tok_ov is not None else fg_data.get("last_actual_tokens", 0)))

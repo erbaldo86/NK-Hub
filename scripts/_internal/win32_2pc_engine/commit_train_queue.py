@@ -23,6 +23,8 @@ from _internal.nk_common.win32_mutex import repo_path_hash12
 def resolve_commit_train_queue_path(
     root: Union[str, Path],
     queue_path: Optional[Union[str, Path]] = None,
+    *,
+    create_dir: bool = True,
 ) -> Path:
     """Restituisce NK_PARALLEL_DIR/<repo12>/commit_train_queue.json o path esplicito."""
     if queue_path is not None:
@@ -31,19 +33,23 @@ def resolve_commit_train_queue_path(
             raise OSError(f"Reparse point vietato su queue_path: {cand}")
         return cand.resolve()
     base_dir = (
-        _parallel_root()
+        _parallel_root(create_dir=create_dir)
         if "NK_PARALLEL_DIR" in os.environ
-        else ensure_nvme_local_dir(Path(tempfile.gettempdir()) / "nk_parallel", "nk_parallel")
+        else ensure_nvme_local_dir(Path(tempfile.gettempdir()) / "nk_parallel", "nk_parallel", create_dir=create_dir)
     )
     repo_dir = base_dir / repo_path_hash12(Path(root).resolve())
     if is_reparse_entry(repo_dir):
         raise OSError(f"Reparse point vietato su {repo_dir}")
-    repo_dir.mkdir(parents=True, exist_ok=True)
+    if create_dir:
+        repo_dir.mkdir(parents=True, exist_ok=True)
     return repo_dir / "commit_train_queue.json"
 
 
-def _queue_mutex(root: Union[str, Path]) -> FailClosedNamedMutex:
-    h12 = repo_path_hash12(Path(root).resolve())
+def _queue_mutex(
+    root: Union[str, Path], queue_path: Optional[Union[str, Path]] = None
+) -> FailClosedNamedMutex:
+    target = Path(queue_path).resolve() if queue_path is not None else Path(root).resolve()
+    h12 = repo_path_hash12(target)
     return FailClosedNamedMutex(f"Local\\NK_CommitTrainQueue_{h12}", wait_ms=5000)
 
 
@@ -98,7 +104,7 @@ def enqueue_lane(
     eff_pid = int(pid if pid is not None else os.getpid())
     q_path = resolve_commit_train_queue_path(root, queue_path)
     ctime = get_process_create_time_epoch(eff_pid)
-    with _queue_mutex(root):
+    with _queue_mutex(root, queue_path):
         data = _load_queue_unlocked(q_path)
         items, _ = _reap_dead_items(data["items"])
         for existing in items:
@@ -136,7 +142,7 @@ def record_rebase_and_promote_barrier(
     """Incrementa rebase_count e attiva priority_barrier oltre threshold anti-starvation."""
     norm_lane = validate_lane_id(lane_id)
     q_path = resolve_commit_train_queue_path(root, queue_path)
-    with _queue_mutex(root):
+    with _queue_mutex(root, queue_path):
         data = _load_queue_unlocked(q_path)
         items, _ = _reap_dead_items(data["items"])
         for item in items:
@@ -152,6 +158,15 @@ def record_rebase_and_promote_barrier(
     )
 
 
+def _resolve_ro_queue_if_present(
+    root: Union[str, Path], queue_path: Optional[Union[str, Path]]
+) -> Optional[Path]:
+    q_path = resolve_commit_train_queue_path(root, queue_path, create_dir=False)
+    if is_reparse_entry(q_path):
+        raise OSError(f"Reparse point vietato su {q_path}")
+    return q_path if q_path.is_file() else None
+
+
 def is_lane_turn(
     root: Union[str, Path],
     lane_id: str,
@@ -160,8 +175,9 @@ def is_lane_turn(
 ) -> Tuple[bool, Optional[str]]:
     """Verifica se lane_id puo avanzare rispettando eventuali Priority Barrier Ticket."""
     norm_lane = validate_lane_id(lane_id)
-    q_path = resolve_commit_train_queue_path(root, queue_path)
-    with _queue_mutex(root):
+    if (q_path := _resolve_ro_queue_if_present(root, queue_path)) is None:
+        return True, None
+    with _queue_mutex(root, queue_path):
         data = _load_queue_unlocked(q_path)
         items, changed = _reap_dead_items(data["items"])
         if changed:
@@ -184,8 +200,9 @@ def dequeue_lane(
 ) -> bool:
     """Rimuove lane_id dalla coda Commit Train al termine o abort definitivo."""
     norm_lane = validate_lane_id(lane_id)
-    q_path = resolve_commit_train_queue_path(root, queue_path)
-    with _queue_mutex(root):
+    if (q_path := _resolve_ro_queue_if_present(root, queue_path)) is None:
+        return False
+    with _queue_mutex(root, queue_path):
         data = _load_queue_unlocked(q_path)
         before = len(data["items"])
         data["items"] = [it for it in data["items"] if isinstance(it, dict) and it.get("lane_id") != norm_lane]
@@ -201,8 +218,9 @@ def list_queue_items(
     queue_path: Optional[Union[str, Path]] = None,
 ) -> List[Dict[str, Any]]:
     """Restituisce gli elementi vivi ordinati della coda Commit Train."""
-    q_path = resolve_commit_train_queue_path(root, queue_path)
-    with _queue_mutex(root):
+    if (q_path := _resolve_ro_queue_if_present(root, queue_path)) is None:
+        return []
+    with _queue_mutex(root, queue_path):
         data = _load_queue_unlocked(q_path)
         items, changed = _reap_dead_items(data["items"])
         if changed:

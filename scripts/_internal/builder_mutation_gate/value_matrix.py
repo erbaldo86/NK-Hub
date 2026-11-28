@@ -209,6 +209,12 @@ def _run_mutants_in_pool(
     return kill_matrix, (early_budget or fut_budget)
 
 
+def _resolve_kill_matrix_status(budget_exhausted: bool, planned_count: int, total: int) -> str:
+    if budget_exhausted or (planned_count > 0 and total < planned_count):
+        return "FAIL"
+    return "UNMEASURED" if total == 0 else "PASS"
+
+
 def build_grid_kill_matrix(
     workspace_root: Path | str,
     grid_id: str,
@@ -231,15 +237,18 @@ def build_grid_kill_matrix(
         base_rc, base_killers, _ = _eval_base(pool, test_targets, per_mutant_timeout)
         if base_rc != 0:
             return {"status": "FAIL", "grid_id": grid_id, "baseline_passed": False, "base_failures": list(base_killers), "elapsed_sec": round(time.perf_counter() - t0, 4)}
-        kill_matrix, budget_exhausted = _run_mutants_in_pool(pool, mut_pairs, test_targets, per_mutant_timeout, total_budget_sec, t0)
+        mut_t0 = time.perf_counter()
+        kill_matrix, budget_exhausted = _run_mutants_in_pool(pool, mut_pairs, test_targets, per_mutant_timeout, total_budget_sec, mut_t0)
     killed = sum(1 for v in kill_matrix.values() if v)
     all_tests = sorted({t for v in kill_matrix.values() for t in v if not t.startswith("<exit:")})
     dom_info = compute_marginal_values_and_dominated(kill_matrix, all_tests, p0_pinned=p0_pinned, sole_contract_tests=sole_contract_tests)
     total = len(kill_matrix)
+    status = _resolve_kill_matrix_status(budget_exhausted, len(mut_pairs), total)
+    kill_rate = round(killed / total, 4) if total > 0 else 0.0
     return {
-        "status": "PASS", "grid_id": grid_id, "baseline_passed": True,
+        "status": status, "grid_id": grid_id, "baseline_passed": True,
         "mutants_total": total, "mutants_killed": killed,
-        "kill_rate": round(killed / total, 4) if total else 1.0,
+        "kill_rate": kill_rate,
         "budget_exhausted": budget_exhausted, "kill_matrix": kill_matrix, **dom_info,
         "elapsed_sec": round(time.perf_counter() - t0, 4),
     }

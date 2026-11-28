@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import shlex
+import shutil
 import sys
 import tempfile
 import time
@@ -24,104 +23,29 @@ from _internal.nk_common.nvme_mirror_helpers import safe_rmtree
 from _internal.nk_common.staging_manifest import is_reparse_entry
 
 from .constants import DAST_MAX_OUTPUT_BYTES
+from .fe_cmd_guard import (  # noqa: F401
+    _MUTATING_PKG_ACTIONS,
+    _PKG_VALUE_FLAGS,
+    _PKG_WRAPPERS,
+    _SAFE_SCRIPT_VERBS,
+    _SHELL_SPLIT_RE,
+    _SHELL_WRAPPERS,
+    _check_exec_tail,
+    _check_segment_node_mutation,
+    _check_shell_wrapper,
+    _collect_pkg_positionals,
+    _norm_bin_name,
+    _split_cmd_tokens,
+    assert_no_node_modules_mutation_cmd,
+)
 from .process_runner import _run_job_isolated_subprocess
 from .sandbox_fs import _truncate_utf8_bytes
 
-_MUTATING_PKG_ACTIONS: Dict[str, Tuple[str, ...]] = {
-    "npm": ("install", "i", "ci", "update", "up", "uninstall", "remove", "rm", "add", "link", "rebuild"),
-    "yarn": ("install", "add", "remove", "upgrade", "up", "link"),
-    "pnpm": ("install", "i", "add", "remove", "rm", "update", "up", "link"),
-    "bun": ("install", "i", "add", "remove", "rm", "update", "link"),
-}
-_PKG_WRAPPERS = frozenset(("npx", "pnpx", "bunx", "corepack"))
-_SHELL_WRAPPERS = frozenset(("cmd", "powershell", "pwsh", "sh", "bash"))
-_PKG_VALUE_FLAGS = frozenset((
-    "--prefix", "-c", "--cwd", "--dir", "--config", "--registry",
-    "--cache", "--workspace", "-w", "--userconfig", "--globalconfig", "--filter",
-))
-_SAFE_SCRIPT_VERBS = frozenset(("run", "run-script", "test", "t", "exec", "x"))
 _FE_TEST_EXTS = frozenset((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"))
-_SHELL_SPLIT_RE = re.compile(r"(?:&&|\|\||[;|&])")
-
-
-def _split_cmd_tokens(seg: Union[str, Sequence[str]]) -> List[str]:
-    if isinstance(seg, str):
-        return [tok.strip("\"'") for tok in shlex.split(seg, posix=False) if tok.strip("\"'")]
-    return [str(tok).strip("\"'") for tok in seg if str(tok).strip("\"'")]
-
-
-def _norm_bin_name(tok: str) -> str:
-    base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    for ext in (".exe", ".cmd", ".bat"):
-        if base.endswith(ext):
-            base = base[: -len(ext)]
-    return base
-
-
-def _collect_pkg_positionals(rest: Sequence[str]) -> List[str]:
-    positionals: List[str] = []
-    skip_next = False
-    for raw in rest:
-        if skip_next:
-            skip_next = False
-            continue
-        low = raw.lower()
-        if low == "--":
-            break
-        if low.startswith("-"):
-            if "=" not in low and low in _PKG_VALUE_FLAGS:
-                skip_next = True
-            continue
-        positionals.append(low)
-    return positionals
-
-
-def _check_shell_wrapper(rest: Sequence[str]) -> None:
-    non_flags = [a for a in rest if not a.startswith(("-", "/"))]
-    if len(non_flags) > 1:
-        assert_no_node_modules_mutation_cmd(" ".join(non_flags))
-    for arg in non_flags:
-        assert_no_node_modules_mutation_cmd(arg)
-
-
-def _check_exec_tail(pos: Sequence[str], tail: Sequence[str], raw_str: str) -> None:
-    if not pos or pos[0] not in ("exec", "x"):
-        return
-    after = tail[tail.index("--") + 1 :] if "--" in tail else list(pos[1:])
-    _check_segment_node_mutation(after, raw_str)
-
-
-def _check_segment_node_mutation(seg: Union[str, Sequence[str]], raw_str: str) -> None:
-    toks = _split_cmd_tokens(seg)
-    if not toks:
-        return
-    idx = 0
-    while idx < len(toks) and _norm_bin_name(toks[idx]) in _PKG_WRAPPERS:
-        idx += 1
-    if idx >= len(toks):
-        return
-    verb = _norm_bin_name(toks[idx])
-    if verb in _SHELL_WRAPPERS:
-        _check_shell_wrapper(toks[idx + 1 :])
-        return
-    if verb not in _MUTATING_PKG_ACTIONS:
-        return
-    pos = _collect_pkg_positionals(toks[idx + 1 :])
-    if verb == "yarn" and not pos:
-        raise ValueError(f"NODE_MODULES_MUTATION_FORBIDDEN: bare yarn install ({raw_str})")
-    if pos and pos[0] not in _SAFE_SCRIPT_VERBS:
-        bad = next((a for a in pos if a in _MUTATING_PKG_ACTIONS[verb]), None)
-        if bad is not None:
-            raise ValueError(f"NODE_MODULES_MUTATION_FORBIDDEN: {verb} {bad} ({raw_str})")
-    _check_exec_tail(pos, toks[idx + 1 :], raw_str)
-
-
-def assert_no_node_modules_mutation_cmd(cmd: Union[str, Sequence[str]]) -> None:
-    """Vieta comandi npm/yarn/pnpm/bun che mutano node_modules condivisi."""
-    raw_str = cmd if isinstance(cmd, str) else " ".join(str(x) for x in cmd)
-    segments = _SHELL_SPLIT_RE.split(cmd) if isinstance(cmd, str) else [cmd]
-    for seg in segments:
-        _check_segment_node_mutation(seg, raw_str)
+_FE_SKIP_DIRS = frozenset({
+    "node_modules", ".staging", ".git", ".venv", "venv",
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".wal",
+})
 
 
 def remove_junction_safely(junction_path: Path) -> bool:
@@ -174,6 +98,30 @@ def detect_frontend_project(project_dir: Path) -> Dict[str, Any]:
     }
 
 
+def _copy_frontend_project_tree(src_root: Path, dst_root: Path) -> None:
+    """Copia configurazione e sorgenti FE nella shadow_dir escludendo node_modules, .staging e reparse."""
+    if not src_root.is_dir() or is_reparse_entry(src_root):
+        return
+    src_res, dst_res = src_root.resolve(), dst_root.resolve()
+    for walk_root, dirs, files in os.walk(src_res, followlinks=False):
+        w_p = Path(walk_root)
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if d not in _FE_SKIP_DIRS and not is_reparse_entry(w_p / d)
+            and (w_p / d).resolve() != dst_res and dst_res not in (w_p / d).resolve().parents
+        ]
+        rel_dir = w_p.relative_to(src_res)
+        for fname in sorted(files):
+            if fname.endswith((".pyc", ".pyo")):
+                continue
+            src_f = w_p / fname
+            if is_reparse_entry(src_f) or not src_f.is_file():
+                continue
+            dst_f = dst_root / rel_dir / fname
+            dst_f.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_f, dst_f)
+
+
 class FrontendShadowSandbox:
     """Sandbox isolata per suite frontend con porte dedicata, lease e junction NTFS sicura."""
 
@@ -214,15 +162,14 @@ class FrontendShadowSandbox:
                     if self.lease_id:
                         release_runtime_lease(self.lease_id, registry_path=self.lease_registry_path)
 
-    def _alloc_port_tracked(self, suffix: str, *, port_min: int = 18000) -> int:
+    def _alloc_port_tracked(self, suffix: str, *, port_min: int = 18000, port_max: int = 28999) -> int:
+        if port_min > port_max:
+            port_min, port_max = 18000, 28999
         tmp_lid = f"fe_tmp_{self.lane_id}_{suffix}_{uuid.uuid4().hex[:8]}"
         self._port_lease_ids.append(tmp_lid)
         return allocate_lane_loopback_port(
-            f"{self.lane_id}_{suffix}",
-            port_min=port_min,
-            repo_root=self.repo_root,
-            lease_id=tmp_lid,
-            registry_path=self.lease_registry_path,
+            f"{self.lane_id}_{suffix}", port_min=port_min, port_max=port_max,
+            repo_root=self.repo_root, lease_id=tmp_lid, registry_path=self.lease_registry_path,
         )
 
     def _attach_node_modules_junction(self) -> None:
@@ -246,13 +193,15 @@ class FrontendShadowSandbox:
             self.fe_port = self._alloc_port_tracked("fe")
             self.be_port = self._alloc_port_tracked("be")
             if self.be_port == self.fe_port:
-                self.be_port = self._alloc_port_tracked("be2", port_min=self.fe_port + 1)
+                lo, hi = (self.fe_port + 1, 28999) if self.fe_port < 28999 else (18000, 28998)
+                self.be_port = self._alloc_port_tracked("be2", port_min=lo, port_max=hi)
             lease = register_runtime_lease(
                 self.repo_root, lane_id=self.lane_id, conversation_id=self.conversation_id,
                 ports=(self.fe_port, self.be_port), registry_path=self.lease_registry_path,
             )
             self.lease_id = str(lease["lease_id"])
             self._release_temp_port_leases()
+            _copy_frontend_project_tree(self.repo_root, self.shadow_dir)
             self._attach_node_modules_junction()
             return self
         except Exception:
@@ -291,25 +240,26 @@ def evaluate_frontend_test_suite(
         assert_no_node_modules_mutation_cmd(cmd)
     except ValueError as exc:
         return {"executed": True, "passed": False, "exit_code": 2, "runner": "frontend", "error": str(exc), "stdout": "", "stderr": str(exc)}
+    eff_fe_lane = f"fe-{validate_lane_id(lane_id)}" if lane_id else "fe-legacy"
+    fe_lease_id = f"fe_eval_{eff_fe_lane}_{uuid.uuid4().hex[:8]}"
     fe_env = dict(env)
-    fe_env["NK_FE_PORT"] = str(allocate_lane_loopback_port(f"fe-{validate_lane_id(lane_id)}" if lane_id else "fe-legacy"))
-    t0 = time.perf_counter()
-    proc = run_sub_fn(cmd, cwd=sb_dir, env=fe_env, timeout_sec=timeout_sec)
-    return {
-        "executed": True, "passed": proc.returncode == 0, "exit_code": proc.returncode, "runner": "frontend",
-        "duration_s": round(time.perf_counter() - t0, 3),
-        "stdout": _truncate_utf8_bytes(proc.stdout or "", DAST_MAX_OUTPUT_BYTES),
-        "stderr": _truncate_utf8_bytes(proc.stderr or "", DAST_MAX_OUTPUT_BYTES),
-    }
+    try:
+        fe_env["NK_FE_PORT"] = str(allocate_lane_loopback_port(eff_fe_lane, lease_id=fe_lease_id))
+        t0 = time.perf_counter()
+        proc = run_sub_fn(cmd, cwd=sb_dir, env=fe_env, timeout_sec=timeout_sec)
+        return {
+            "executed": True, "passed": proc.returncode == 0, "exit_code": proc.returncode, "runner": "frontend",
+            "duration_s": round(time.perf_counter() - t0, 3),
+            "stdout": _truncate_utf8_bytes(proc.stdout or "", DAST_MAX_OUTPUT_BYTES),
+            "stderr": _truncate_utf8_bytes(proc.stderr or "", DAST_MAX_OUTPUT_BYTES),
+        }
+    finally:
+        release_runtime_lease(fe_lease_id)
 
 
 def run_fe_shadow_cli_command(
-    repo_root: Union[str, Path],
-    fe_cmd: str,
-    lane_id: Optional[str] = None,
-    *,
-    timeout_sec: float = 60.0,
-    as_json: bool = False,
+    repo_root: Union[str, Path], fe_cmd: str, lane_id: Optional[str] = None,
+    *, timeout_sec: float = 60.0, as_json: bool = False,
 ) -> int:
     """Esegue un comando test FE dentro FrontendShadowSandbox con cleanup garantito."""
     root = Path(repo_root).resolve()

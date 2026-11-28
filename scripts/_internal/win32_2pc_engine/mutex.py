@@ -12,7 +12,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
-from _internal.nk_common.win32_mutex import is_win32_handle_valid
+from _internal.nk_common.win32_mutex import (
+    clear_win32_last_error as _common_clear_win32_last_error,
+    is_win32_handle_valid,
+)
 
 from . import constants as _consts
 from .constants import (
@@ -25,8 +28,7 @@ from .io_and_paths import get_mutex_name_for_path
 
 def _clear_win32_last_error() -> None:
     """Azzera il codice di errore Win32 thread-local su piattaforme supportate."""
-    if hasattr(ctypes, "set_last_error"):
-        ctypes.set_last_error(0)
+    _common_clear_win32_last_error()
 
 
 class Win32NamedMutex:

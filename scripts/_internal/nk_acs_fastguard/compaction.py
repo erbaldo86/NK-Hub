@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_acs_fastguard.constants import (
     _CHUNK_SIZE,
@@ -26,6 +26,36 @@ _COMPACTION_PREFILTER_MARKERS = (
     b"CONTEXT_COMPACTION",
     b"compacted",
     b"Resuming from a compaction",
+)
+_NESTED_TOKEN_KEYS = (
+    "usage",
+    "token_usage",
+    "usageMetadata",
+    "usagemetadata",
+    "usage_metadata",
+    "message",
+    "metadata",
+    "context_window",
+)
+_SUB_USAGE_KEYS = ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata")
+_INPUT_TOKEN_KEYS = ("input_tokens", "prompt_tokens", "promptTokenCount")
+_CACHE_READ_TOKEN_KEYS = ("cache_read_tokens", "cache_read_input_tokens", "cachedContentTokenCount")
+_FALLBACK_TOKEN_KEYS = ("actual_context_tokens", "context_tokens", "prompt_tokens", "total_tokens")
+_TOKEN_PREFILTER_BYTES = (
+    b"input_tokens",
+    b"cache_read_tokens",
+    b"cache_read_input_tokens",
+    b"actual_context_tokens",
+    b"context_tokens",
+    b"prompt_tokens",
+    b"total_tokens",
+    b"promptTokenCount",
+    b"cachedContentTokenCount",
+    b'"usage"',
+    b'"token_usage"',
+    b'"usageMetadata"',
+    b'"usagemetadata"',
+    b'"usage_metadata"',
 )
 
 
@@ -116,33 +146,63 @@ def _valid_int_tok(val: Any) -> Optional[int]:
     return val
 
 
-def _extract_tokens_from_mapping(d: Dict[str, Any]) -> Optional[int]:
-    """Estrae input_tokens + cache_read_tokens con fallback a chiavi di contesto."""
-    has_in = "input_tokens" in d
-    has_cr = "cache_read_tokens" in d
-    in_tok = _valid_int_tok(d.get("input_tokens")) if has_in else None
-    cr_tok = _valid_int_tok(d.get("cache_read_tokens")) if has_cr else None
-    if (in_tok is not None or cr_tok is not None) and not (
-        (has_in and isinstance(d.get("input_tokens"), bool))
-        or (has_cr and isinstance(d.get("cache_read_tokens"), bool))
-    ):
-        return (in_tok or 0) + (cr_tok or 0)
-    for key in ("actual_context_tokens", "context_tokens", "prompt_tokens"):
-        val = _valid_int_tok(d.get(key))
+def _first_valid_tok(mapping: Dict[str, Any], keys: Tuple[str, ...]) -> Optional[int]:
+    """Restituisce il primo conteggio token valido tra le chiavi indicate."""
+    for key in keys:
+        val = _valid_int_tok(mapping.get(key))
         if val is not None:
             return val
     return None
 
 
+def _collect_token_candidates(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Raccoglie il dizionario radice e i sotto-blocchi usage/usageMetadata/metadata."""
+    candidates: List[Dict[str, Any]] = [rec]
+    for key in _NESTED_TOKEN_KEYS:
+        nested = rec.get(key)
+        if not isinstance(nested, dict):
+            continue
+        candidates.append(nested)
+        for sub_key in _SUB_USAGE_KEYS:
+            sub_usage = nested.get(sub_key)
+            if isinstance(sub_usage, dict):
+                candidates.append(sub_usage)
+    return candidates
+
+
+def _extract_pair_tokens(candidates: List[Dict[str, Any]]) -> Tuple[Optional[int], bool]:
+    """Cerca la coppia input+cache_read nei candidati token restituendo (val, saw_zero)."""
+    saw_zero_pair = False
+    for cand in candidates:
+        if any(isinstance(cand.get(k), bool) for k in (*_INPUT_TOKEN_KEYS, *_CACHE_READ_TOKEN_KEYS)):
+            continue
+        in_tok = _first_valid_tok(cand, _INPUT_TOKEN_KEYS)
+        cache_tok = _first_valid_tok(cand, _CACHE_READ_TOKEN_KEYS)
+        if in_tok is not None or cache_tok is not None:
+            pair_sum = (in_tok or 0) + (cache_tok or 0)
+            if pair_sum > 0:
+                return pair_sum, True
+            saw_zero_pair = True
+    return None, saw_zero_pair
+
+
+def _extract_fallback_tokens(candidates: List[Dict[str, Any]], saw_zero: bool) -> Optional[int]:
+    """Cerca chiavi di contesto fallback positive o restituisce 0 se visto solo zero."""
+    for cand in candidates:
+        for fb_key in _FALLBACK_TOKEN_KEYS:
+            val = _valid_int_tok(cand.get(fb_key))
+            if val is not None and val > 0:
+                return val
+    return 0 if saw_zero else None
+
+
 def _extract_tokens(rec: Dict[str, Any]) -> Optional[int]:
-    """Estrae i token di contesto dal record o dal dizionario annidato usage."""
-    tok = _extract_tokens_from_mapping(rec)
-    if tok is not None:
-        return tok
-    usage = rec.get("usage")
-    if isinstance(usage, dict):
-        return _extract_tokens_from_mapping(usage)
-    return None
+    """Estrae i token di contesto da record Anthropic, OpenAI o Gemini senza bool."""
+    if not isinstance(rec, dict):
+        return None
+    candidates = _collect_token_candidates(rec)
+    pair_tok, saw_zero = _extract_pair_tokens(candidates)
+    return pair_tok if pair_tok is not None else _extract_fallback_tokens(candidates, saw_zero)
 
 
 def _parse_json_bytes(raw_line: bytes) -> Optional[Dict[str, Any]]:
@@ -221,14 +281,7 @@ def _cold_backscan_64kb(tp_path: str, file_size: int, state: Dict[str, Any]) -> 
                         comp_offset = line_end
                         break
                 steps_post += 1
-                if (
-                    b"input_tokens" in stripped
-                    or b"cache_read_tokens" in stripped
-                    or b"actual_context_tokens" in stripped
-                    or b"context_tokens" in stripped
-                    or b"prompt_tokens" in stripped
-                    or b'"usage"' in stripped
-                ):
+                if any(tok in stripped for tok in _TOKEN_PREFILTER_BYTES):
                     rec = _parse_json_bytes(stripped)
                     if rec is not None:
                         tok = _extract_tokens(rec)

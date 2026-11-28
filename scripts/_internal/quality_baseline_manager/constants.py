@@ -39,38 +39,24 @@ MAX_PYTEST_DURATION_CEIL = 28.0
 MAX_PYTEST_FAST_DURATION_CEIL = 8.0
 
 REQUIRED_RATCHET_KEYS: Tuple[str, ...] = (
-    "total_golden_tests",
-    "unit_tests_total",
-    "unit_tests_passed",
-    "unit_tests_pass_pct",
-    "pass_rate_pct",
-    "failed_tests",
-    "tests_skipped",
-    "pytest_duration_s",
-    "statement_coverage_pct",
-    "true_branch_coverage_pct",
-    "combined_coverage_pct",
-    "sast_critical_violations",
+    "total_golden_tests", "unit_tests_total", "unit_tests_passed", "unit_tests_pass_pct",
+    "pass_rate_pct", "failed_tests", "tests_skipped", "pytest_duration_s",
+    "statement_coverage_pct", "true_branch_coverage_pct", "combined_coverage_pct", "sast_critical_violations",
 )
-
 SCHEMA_V2_LIVE_KEYS: Tuple[str, ...] = REQUIRED_RATCHET_KEYS + ("skills_audited", "crv_macro_phases")
-
 PHANTOM_V1_METRIC_KEYS: FrozenSet[str] = frozenset({
-    "pass_rate_percent", "unit_tests_pass_rate", "golden_tests_68",
-    "code_duplication_ratio", "cyclomatic_complexity_avg", "anti_crash_rules_enforced",
-    "mutation_score_synthetic", "hallucination_rate", "token_efficiency_score",
-    "prompt_compliance_score", "agent_alignment_score", "latency_budget_score",
-    "synthetic_eval_pass_rate", "doc_drift_score", "vibe_latency_target_ms",
-    "legacy_v1_compat_score", "eval_harness_score", "entropy_budget_score",
+    "pass_rate_percent", "unit_tests_pass_rate", "golden_tests_68", "code_duplication_ratio",
+    "cyclomatic_complexity_avg", "anti_crash_rules_enforced", "mutation_score_synthetic", "hallucination_rate",
+    "token_efficiency_score", "prompt_compliance_score", "agent_alignment_score", "latency_budget_score",
+    "synthetic_eval_pass_rate", "doc_drift_score", "vibe_latency_target_ms", "legacy_v1_compat_score",
+    "eval_harness_score", "entropy_budget_score",
 })
-
 RECALIBRATED_COUNT_KEYS = {"total_golden_tests", "unit_tests_total", "unit_tests_passed"}
 BOUNDED_COUNT_KEYS = frozenset({"total_golden_tests", "unit_tests_total", "unit_tests_passed"})
-
 LOWER_IS_BETTER_KEYS = {
-    "sast_critical", "sast_critical_violations", "rsi_residual_delta",
-    "failed_tests", "tests_failed", "tests_skipped", "delta_k",
-    "vulnerabilities", "errors", "harness_token_overhead_pct", "pytest_duration_s",
+    "sast_critical", "sast_critical_violations", "rsi_residual_delta", "failed_tests",
+    "tests_failed", "tests_skipped", "delta_k", "vulnerabilities", "errors",
+    "harness_token_overhead_pct", "pytest_duration_s",
 }
 
 
@@ -96,43 +82,32 @@ def extract_baseline_metrics_v1_fallback(baseline: Dict[str, Any]) -> Dict[str, 
     if "metrics" in baseline and isinstance(baseline["metrics"], dict):
         return dict(baseline["metrics"])
     return {
-        bk: bv
-        for bk, bv in baseline.items()
-        if isinstance(bv, (int, float, dict))
-        and not isinstance(bv, bool)
+        bk: bv for bk, bv in baseline.items()
+        if isinstance(bv, (int, float, dict)) and not isinstance(bv, bool)
         and bk not in ("invariants", "metadata", "schema_version", "history")
     }
 
 
 def _normalize_baseline_entry(k: str, v: Any) -> Any:
-    if isinstance(v, dict):
-        return v
-    default_dir = "lower_is_better" if k in LOWER_IS_BETTER_KEYS else "higher_is_better"
-    return {"value": v, "direction": default_dir}
+    return v if isinstance(v, dict) else {"value": v, "direction": "lower_is_better" if k in LOWER_IS_BETTER_KEYS else "higher_is_better"}
 
 
 def create_default_baseline(project_name: str, metrics: dict) -> dict:
     """Crea la struttura Schema v2 di quality_baseline.json al primo commit."""
     now_iso = datetime.now().isoformat()
     filtered = {k: v for k, v in metrics.items() if k not in PHANTOM_V1_METRIC_KEYS and k not in ("grid_mode", "per_grid_counts")}
-    normalized_metrics = {k: _normalize_baseline_entry(k, v) for k, v in filtered.items()}
     return {
-        "_version": DEFAULT_BASELINE_VERSION,
-        "schema_version": SCHEMA_VERSION_V2,
-        "project": project_name,
-        "baseline_date": now_iso,
-        "last_updated": now_iso,
-        "metrics": normalized_metrics,
-        "ratchet_rule": "no_metric_may_worsen",
-        "history": [{"timestamp": now_iso, "metrics": filtered}],
+        "_version": DEFAULT_BASELINE_VERSION, "schema_version": SCHEMA_VERSION_V2,
+        "project": project_name, "baseline_date": now_iso, "last_updated": now_iso,
+        "metrics": {k: _normalize_baseline_entry(k, v) for k, v in filtered.items()},
+        "ratchet_rule": "no_metric_may_worsen", "history": [{"timestamp": now_iso, "metrics": filtered}],
     }
 
 
 def _atomic_write_baseline(baseline_path: str, data: dict) -> None:
     """Scrive atomicamente quality_baseline.json tramite nk_common.io.atomic_write_json."""
     abs_path = os.path.abspath(baseline_path)
-    write_fn = _facade_attr("atomic_write_json", atomic_write_json)
-    ok, err_msg = write_fn(abs_path, data, indent=2, ensure_ascii=True)
+    ok, err_msg = _facade_attr("atomic_write_json", atomic_write_json)(abs_path, data, indent=2, ensure_ascii=True)
     if not ok:
         raise PermissionError(f"Impossibile scrivere atomicamente {abs_path}: {err_msg}")
 
@@ -157,9 +132,7 @@ def _is_valid_gt68_recalibration(current_metrics: dict) -> bool:
 def _strip_staging_base(path_obj: Path) -> Optional[Path]:
     """Restituisce la root sopra .staging/[lanes/<id>/] se presente nel percorso."""
     idx, _rel, _lane = strip_staging_rel_parts(path_obj.parts)
-    if idx >= 0:
-        return (Path(*path_obj.parts[:idx]) if idx > 0 else Path(".")).resolve()
-    return None
+    return (Path(*path_obj.parts[:idx]) if idx > 0 else Path(".")).resolve() if idx >= 0 else None
 
 
 def _resolve_workspace_root_from_baseline(baseline_path: str) -> Path:
@@ -186,8 +159,7 @@ def resolve_effective_floors(baseline_path: Optional[str] = None, current_metric
     """Restituisce (min_tests, min_combined_cov, min_branch_cov, is_grid_mode) preservando legacy."""
     grid_on = False
     if baseline_path:
-        ws_root = _resolve_workspace_root_from_baseline(baseline_path)
-        grid_on = _is_grid_workspace_active(ws_root, current_metrics)
+        grid_on = _is_grid_workspace_active(_resolve_workspace_root_from_baseline(baseline_path), current_metrics)
     elif isinstance(current_metrics, dict) and (current_metrics.get("grid_mode") is True or isinstance(current_metrics.get("per_grid_counts"), dict)):
         grid_on = True
     if grid_on:
@@ -200,8 +172,7 @@ def _resolve_default_baseline_path() -> str:
     s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
     root_dir = _strip_staging_base(s_dir) or s_dir.parent
     staging_cand = root_dir / ".staging" / "nk_tracking" / BASELINE_FILENAME
-    prod_cand = root_dir / "nk_tracking" / BASELINE_FILENAME
-    return str(staging_cand if staging_cand.exists() else prod_cand)
+    return str(staging_cand if staging_cand.exists() else (root_dir / "nk_tracking" / BASELINE_FILENAME))
 
 
 _is_hex_sha256 = is_valid_sha256_hex
@@ -216,14 +187,8 @@ def _oracle_anom(baseline_val: Any, current_val: Any, message: str, field: Optio
 
 def _resolve_locked_target_file(ws_root: Path, lock_target: Optional[Path], rel_entry: str) -> Optional[Path]:
     """Risolve il path fisico bloccato sul disco di produzione senza fallback verso .staging/."""
-    cands: List[Path] = []
-    if lock_target is not None:
-        cands.append((lock_target / rel_entry).resolve())
-    cands.extend([(ws_root / "tests" / rel_entry).resolve(), (ws_root / rel_entry).resolve()])
-    for cand in cands:
-        if (cand == ws_root or ws_root in cand.parents) and cand.is_file():
-            return cand
-    return None
+    cands = ([(lock_target / rel_entry).resolve()] if lock_target is not None else []) + [(ws_root / "tests" / rel_entry).resolve(), (ws_root / rel_entry).resolve()]
+    return next((cand for cand in cands if (cand == ws_root or ws_root in cand.parents) and cand.is_file()), None)
 
 
 def _check_single_oracle_entry(ws_root: Path, lock_target: Optional[Path], rel_entry: str, expected_sha: Any, raw_files: Any, raw_locked: Any, cur_effective_map: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -237,11 +202,9 @@ def _check_single_oracle_entry(ws_root: Path, lock_target: Optional[Path], rel_e
     if not _is_hex_sha256(expected_sha):
         return _oracle_anom("VALID_64HEX_SHA256", repr(expected_sha), f"Digest SHA-256 non valido in oracle_lock.json per {rel_entry}")
     lf_bytes = target_file.read_bytes().replace(b"\r\n", b"\n")
-    lf_sha = hashlib.sha256(lf_bytes).hexdigest()
-    crlf_sha = hashlib.sha256(lf_bytes.replace(b"\n", b"\r\n")).hexdigest()
-    exp_lower = str(expected_sha).lower()
-    if exp_lower not in (lf_sha, crlf_sha):
-        return _oracle_anom(exp_lower, lf_sha, f"Mismatch SHA-256 in oracle_lock.json per {rel_entry}")
+    lf_sha, crlf_sha = hashlib.sha256(lf_bytes).hexdigest(), hashlib.sha256(lf_bytes.replace(b"\n", b"\r\n")).hexdigest()
+    if str(expected_sha).lower() not in (lf_sha, crlf_sha):
+        return _oracle_anom(str(expected_sha).lower(), lf_sha, f"Mismatch SHA-256 in oracle_lock.json per {rel_entry}")
     if in_files_dict:
         cur_effective_map[rel_entry] = str(expected_sha)
     return None
@@ -250,8 +213,7 @@ def _check_single_oracle_entry(ws_root: Path, lock_target: Optional[Path], rel_e
 def _collect_lock_items(lock_data: Dict[str, Any]) -> List[Tuple[str, Any]]:
     items: List[Tuple[str, Any]] = []
     for key in ("locked_files", "files"):
-        raw = lock_data.get(key)
-        if isinstance(raw, dict):
+        if isinstance(raw := lock_data.get(key), dict):
             items.extend((str(k), v) for k, v in raw.items())
         elif isinstance(raw, list):
             items.extend((str(item), None) for item in raw)
@@ -267,9 +229,7 @@ def _check_combined_lock_sha(lock_data: Dict[str, Any], raw_files: Any, cur_effe
     if len(cur_effective_map) != len(raw_files):
         return _oracle_anom(len(raw_files), len(cur_effective_map), "Copertura mappa SHA-256 incompleta in oracle_lock.json", field="combined_sha256")
     computed = hashlib.sha256(json.dumps(cur_effective_map, sort_keys=True).encode("utf-8")).hexdigest()
-    if computed != saved.lower():
-        return _oracle_anom(saved.lower(), computed, "Mismatch combined_sha256 in oracle_lock.json")
-    return None
+    return _oracle_anom(saved.lower(), computed, "Mismatch combined_sha256 in oracle_lock.json") if computed != saved.lower() else None
 
 
 _MANDATORY_SUB_LOCK_TARGETS: Dict[str, Tuple[str, ...]] = {
@@ -287,10 +247,8 @@ def _resolve_lock_target_for_ws(lock_name: str, ws_root: Path, raw_target: Any, 
             return cand_lt
         raw_low = raw_target.replace("\\", "/").rstrip("/").lower()
         for suf in ("nk_tracking/oracle_holdout", "nk_genome/configs/tensor_rsi", "scripts/_internal/tensor_rsi", "tests", "scripts"):
-            if raw_low.endswith(f"/{suf}") or raw_low == suf:
-                cand_mirror = (ws_root / suf).resolve()
-                if cand_mirror.exists():
-                    return cand_mirror
+            if (raw_low.endswith(f"/{suf}") or raw_low == suf) and (cand_mirror := (ws_root / suf).resolve()).exists():
+                return cand_mirror
     sub_parts = _MANDATORY_SUB_LOCK_TARGETS.get(lock_name)
     return ws_root.joinpath(*sub_parts).resolve() if sub_parts is not None else default_sub
 
@@ -304,9 +262,9 @@ def _read_lock_target_field(lk_path: Path) -> Any:
     """Legge in modo fail-safe il campo opzionale target da un file lock JSON."""
     try:
         raw_obj = json.loads(lk_path.read_text(encoding="utf-8-sig"))
+        return raw_obj.get("target") if isinstance(raw_obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    return raw_obj.get("target") if isinstance(raw_obj, dict) else None
 
 
 def _check_mandatory_extra_hub_locks(ws_root: Path) -> List[Dict[str, Any]]:
@@ -320,8 +278,7 @@ def _check_mandatory_extra_hub_locks(ws_root: Path) -> List[Dict[str, Any]]:
             anoms.append(_oracle_anom("PRESENT", "MISSING", f"File {lock_name} obbligatorio mancante.", field=lock_name))
             continue
         eff_target = _resolve_lock_target_for_ws(lock_name, ws_root, _read_lock_target_field(lk_path), default_sub=ws_root) or ws_root
-        res = verify_oracle_lock_manifest(lk_path, eff_target)
-        if not res.get("passed"):
+        if not (res := verify_oracle_lock_manifest(lk_path, eff_target)).get("passed"):
             mism = "; ".join(str(x) for x in (res.get("mismatches") or [])[:5])
             anoms.append(_oracle_anom("VERIFIED", str(res.get("status") or "FAIL"), f"Integrita {lock_name} fallita: {mism}", field=lock_name))
     return anoms
@@ -337,9 +294,7 @@ def _check_untracked_oracle_files(lock_file: Path, lock_data: Dict[str, Any], ws
     if mf_res.get("passed"):
         return []
     mism = [str(x) for x in (mf_res.get("mismatches") or []) if str(x).startswith(("added:", "escaped:"))]
-    if not mism:
-        return []
-    return [_oracle_anom("NO_UNTRACKED_FILES", mism[0], f"File non tracciati o escape in oracle_lock.json: {', '.join(mism[:5])}")]
+    return [_oracle_anom("NO_UNTRACKED_FILES", mism[0], f"File non tracciati o escape in oracle_lock.json: {', '.join(mism[:5])}")] if mism else []
 
 
 def _collect_missing_lock_anomalies(ws_root: Path, b_file: Path, require_lock: Optional[bool], is_full_hub: bool) -> List[Dict[str, Any]]:
@@ -358,18 +313,13 @@ def _verify_oracle_lock_coherence(baseline_path: str, require_lock: Optional[boo
     if lock_file is None:
         return _collect_missing_lock_anomalies(ws_root, b_file, require_lock, is_full_hub)
     try:
-        lock_data = json.loads(lock_file.read_text(encoding="utf-8-sig"))
-        if not isinstance(lock_data, dict):
+        if not isinstance(lock_data := json.loads(lock_file.read_text(encoding="utf-8-sig")), dict):
             return [_oracle_anom("VALID_DICT", "INVALID_ROOT", "Il file oracle_lock.json non contiene un dizionario valido.")]
-        locked_items = _collect_lock_items(lock_data)
-        if not locked_items:
+        if not (locked_items := _collect_lock_items(lock_data)):
             return [_oracle_anom("NON_EMPTY_LOCK", "EMPTY", "Il file oracle_lock.json non contiene file protetti.")]
         lock_target = _resolve_lock_target_for_ws("oracle_lock.json", ws_root, lock_data.get("target"))
         cur_effective_map: Dict[str, str] = {}
-        anomalies: List[Dict[str, Any]] = []
-        for rel_entry, expected_sha in locked_items:
-            if (anom := _check_single_oracle_entry(ws_root, lock_target, rel_entry, expected_sha, lock_data.get("files"), lock_data.get("locked_files"), cur_effective_map)) is not None:
-                anomalies.append(anom)
+        anomalies = [a for rel_e, exp_s in locked_items if (a := _check_single_oracle_entry(ws_root, lock_target, rel_e, exp_s, lock_data.get("files"), lock_data.get("locked_files"), cur_effective_map)) is not None]
         if (comb_anom := _check_combined_lock_sha(lock_data, lock_data.get("files"), cur_effective_map, bool(anomalies))) is not None:
             anomalies.append(comb_anom)
         if not anomalies:

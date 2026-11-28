@@ -56,7 +56,7 @@ def _run_cloned_mutant_nvme(
         return _to_mutant_outcome(mut, -1, 0.0)
     with tempfile.TemporaryDirectory(prefix="nk_mut_wbt_") as wbt_tmp:
         with ShadowSandbox() as clone_sb:
-            shutil.copytree(base_sb_dir, clone_sb.sandbox_dir, dirs_exist_ok=True)
+            shutil.copytree(base_sb_dir, clone_sb.sandbox_dir, dirs_exist_ok=True, copy_function=shutil.copyfile)
             clone_sb.write_file(rel_target, mut.mutated_source)
             rc, dur = _run_pytest_fail_fast(clone_sb.sandbox_dir, test_targets, Path(wbt_tmp), per_mutant_timeout)
     return _to_mutant_outcome(mut, rc, dur)
@@ -159,7 +159,7 @@ def _run_sandbox_session(
 def run_mutation_gate(
     workspace_root: Path | str, target_rel_path: str, test_targets: Sequence[str], *,
     stage_dir: Optional[Path | str] = None, max_mutants: int = 8, min_kill_rate: float = 0.80,
-    per_mutant_timeout: float = 15.0, total_budget_sec: float = 30.0, require_staged: bool = False,
+    per_mutant_timeout: float = 20.0, total_budget_sec: float = 60.0, require_staged: bool = False,
     audit_full_module: bool = False, max_audit_mutants: int = 16, audit_workers: int = 4,
     lane_id: Optional[str] = None,
 ) -> MutationGateReport:

@@ -150,8 +150,15 @@ def _eval_fallback_preinvocation(
     return {}
 
 
+def _load_cfg_for_payload(roots: List[str], payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Carica le soglie ACS rispettando eventuale profilo esplicito nel payload."""
+    prof_hint = str(payload.get("model_profile") or payload.get("profile") or "").strip() or None
+    return _load_acs_thresholds(roots, profile=prof_hint) if prof_hint is not None else _load_acs_thresholds(roots)
+
+
 def _evaluate_fallback_no_transcript(
     roots: List[str], explicit_conv_id: Optional[str], event: str, native_contract: bool,
+    payload: Optional[Dict[str, Any]] = None,
 ) -> int:
     if explicit_conv_id is None or explicit_conv_id.startswith("default_"):
         print("{}")
@@ -161,7 +168,7 @@ def _evaluate_fallback_no_transcript(
     fg_mutex: Optional[int] = _acquire_fastguard_mutex(explicit_conv_id)
     try:
         state = _load_state(state_path)
-        cfg = _load_acs_thresholds(roots)
+        cfg = _load_cfg_for_payload(roots, payload or {})
         if int(state.get("epoch_baseline_tokens", 0)) == 0 and cfg["epoch_baseline_tokens"] > 0:
             state["epoch_baseline_tokens"] = cfg["epoch_baseline_tokens"]
         fb_steps = int(state.get("fallback_steps", 0)) + 1
@@ -217,12 +224,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         roots = _candidate_roots(eff_root)
 
         if tp_path is None:
-            return _evaluate_fallback_no_transcript(roots, explicit_conv_id, event, native_contract)
+            return _evaluate_fallback_no_transcript(roots, explicit_conv_id, event, native_contract, payload=payload)
         if _is_subagent_transcript(tp_path):
             print("{}")
             return 0
 
-        cfg = _load_acs_thresholds(roots)
+        cfg = _load_cfg_for_payload(roots, payload)
         conv_id = explicit_conv_id if explicit_conv_id is not None else _resolve_conv_id(arg_conv_id, payload, eff_root)
         hooks_dir = _get_hooks_temp_dir()
         state_path = os.path.join(hooks_dir, f"fastguard_{conv_id}.json") if hooks_dir is not None else None

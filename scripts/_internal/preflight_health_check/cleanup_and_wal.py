@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
 import time
 from pathlib import Path
@@ -13,14 +12,16 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_common.constants import VERSION as _COMMON_VERSION
 from _internal.nk_common.io import atomic_write_text
+from _internal.nk_common.nvme_mirror_helpers import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.parallel_cli_ops import gc_stale_nk_parallel_dirs
 from _internal.nk_common.win32_mutex import (
-    create_or_open_named_mutex,
+    create_or_open_named_mutex,  # noqa: F401
     get_named_mutex_name,
     get_repo_batch_mutex_name,
-    release_win32_mutex,
+    release_win32_mutex,  # noqa: F401
 )
+from _internal.preflight_health_check.temp_gc import gc_stale_temp_artifacts
 
 VERSION: str = _COMMON_VERSION
 DEFAULT_VERSION: str = VERSION
@@ -47,22 +48,8 @@ def _write_anchor_atomic(anchor_path: Path, text: str, workspace_root: Optional[
 
 
 def safe_remove_dir(dir_path: Path) -> bool:
-    """Rimuove un albero di directory gestendo i permessi su Windows."""
-    if not dir_path.exists():
-        return True
-
-    def on_error(func: Any, p: str, exc_info: Any) -> None:
-        try:
-            os.chmod(p, stat.S_IWRITE)
-            func(p)
-        except Exception:
-            pass
-
-    try:
-        shutil.rmtree(dir_path, onerror=on_error)
-        return True
-    except Exception:
-        return not dir_path.exists()
+    """Rimuove un albero di directory scollegando prima junction e reparse point."""
+    return safe_rmtree(dir_path)
 
 
 def safe_remove_file(file_path: Path) -> bool:
@@ -222,6 +209,10 @@ def _maybe_gc_parallel(auto_fix: bool) -> Optional[Dict[str, Any]]:
     return gc_stale_nk_parallel_dirs(max_age_hours=24.0) if auto_fix else None
 
 
+def _maybe_gc_temp(workspace_root: Path, auto_fix: bool) -> Optional[Dict[str, Any]]:
+    return gc_stale_temp_artifacts(workspace_root) if auto_fix else None
+
+
 def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     """Pulisce cartelle temporanee orfane, .patch in stashes e garantisce manifests/."""
     orphan_dirs = [
@@ -265,6 +256,7 @@ def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
         "passed": passed,
         "cleaned_directories": cleaned,
         "parallel_gc": _maybe_gc_parallel(auto_fix),
+        "temp_gc": _maybe_gc_temp(checker.workspace_root, auto_fix),
         "manifests_exists": checker.manifests_dir.exists(),
         "details": "Staging and stashes hygiene verified." if passed else f"Orphan items: {cleaned}",
     }

@@ -11,16 +11,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.io import atomic_write_json
+from _internal.nk_common.staging_manifest import is_reparse_entry
 
 from .constants import CREATE_SUSPENDED, _facade_attr, win32_detached_flags
 from .sandbox_fs import _resolve_confined_sandbox_path
 from .staging_overlay import resolve_dast_lane_report_path
 from .win32_job import (
-    _assign_pid_to_job,
-    _close_job_handle_safe,
-    _create_kill_on_close_job,
-    _resume_process_primary_thread,
-    _terminate_process_tree_fallback,
+    _assign_pid_to_job, _close_job_handle_safe, _create_kill_on_close_job,
+    _resume_process_primary_thread, _terminate_process_tree_fallback,
 )
 
 
@@ -59,6 +57,8 @@ def write_atomic_dast_report(
     final_path = resolve_dast_report_path(
         target_dir, explicit_output=explicit_output, repo_root=repo_root, lane_id=lane_id
     )
+    if is_reparse_entry(final_path) or is_reparse_entry(final_path.parent):
+        raise OSError(f"Reparse point vietato su report DAST: {final_path}")
     write_fn = _facade_attr("atomic_write_json", atomic_write_json)
     ok, err_msg = write_fn(final_path, payload, indent=2, ensure_ascii=False)
     if not ok:
@@ -74,6 +74,29 @@ def _close_handle_ref(handle_ref: List[Optional[int]], close_job_fn: Any) -> Non
         close_job_fn(h_job)
 
 
+def _close_proc_pipes(proc: Any) -> None:
+    """Chiude in sicurezza stdout e stderr di proc ignorando errori I/O."""
+    for pipe in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except (OSError, ValueError):
+                pass
+
+
+def _kill_and_reap_proc(proc: Any) -> None:
+    """Termina proc, attende reap breve e chiude le pipe stdout/stderr."""
+    try:
+        proc.kill()
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        pass
+    try:
+        proc.wait(timeout=1.0)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    _close_proc_pipes(proc)
+
+
 def _spawn_job_isolated_proc(
     cmd: Sequence[str], cwd: Path, env: Dict[str, str], handle_ref: List[Optional[int]],
     sub_mod: Any, devnull_in: Any, assign_job_fn: Any, resume_fn: Any,
@@ -82,17 +105,13 @@ def _spawn_job_isolated_proc(
     """Avvia il sottoprocesso in Job Object Win32 con fallback detached sicuro."""
     if handle_ref[0] is None:
         return sub_mod.Popen(
-            list(cmd), cwd=str(cwd), env=env, stdin=devnull_in,
-            stdout=sub_mod.PIPE, stderr=sub_mod.PIPE,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=detached_flags,
+            list(cmd), cwd=str(cwd), env=env, stdin=devnull_in, stdout=sub_mod.PIPE,
+            stderr=sub_mod.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=detached_flags,
         )
 
     proc = sub_mod.Popen(
-        list(cmd), cwd=str(cwd), env=env, stdin=devnull_in,
-        stdout=sub_mod.PIPE, stderr=sub_mod.PIPE,
-        text=True, encoding="utf-8", errors="replace",
-        creationflags=suspended_flags,
+        list(cmd), cwd=str(cwd), env=env, stdin=devnull_in, stdout=sub_mod.PIPE,
+        stderr=sub_mod.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=suspended_flags,
     )
     try:
         assigned = bool(proc.pid and assign_job_fn(handle_ref[0], proc.pid))
@@ -100,60 +119,38 @@ def _spawn_job_isolated_proc(
             _close_handle_ref(handle_ref, close_job_fn)
         resumed = bool(proc.pid and resume_fn(proc.pid))
     except Exception:
-        try:
-            proc.kill()
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
-            pass
+        _kill_and_reap_proc(proc)
         raise
 
     if not resumed:
-        try:
-            proc.kill()
-            proc.wait(timeout=1.0)
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
-            pass
+        _kill_and_reap_proc(proc)
         _close_handle_ref(handle_ref, close_job_fn)
         return sub_mod.Popen(
-            list(cmd), cwd=str(cwd), env=env, stdin=devnull_in,
-            stdout=sub_mod.PIPE, stderr=sub_mod.PIPE,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=detached_flags,
+            list(cmd), cwd=str(cwd), env=env, stdin=devnull_in, stdout=sub_mod.PIPE,
+            stderr=sub_mod.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=detached_flags,
         )
     return proc
 
 
 def _kill_timed_out_job_proc(
-    proc: Any,
-    is_win: bool,
-    sub_mod: Any,
-    devnull_in: Any,
-    detached_flags: int,
-    term_fallback_fn: Any,
+    proc: Any, is_win: bool, sub_mod: Any, devnull_in: Any,
+    detached_flags: int, term_fallback_fn: Any,
 ) -> None:
     """Termina l'albero di processi in caso di TimeoutExpired."""
     if is_win and proc.pid:
         try:
             sub_mod.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdin=devnull_in,
-                stdout=sub_mod.DEVNULL,
-                stderr=sub_mod.DEVNULL,
-                creationflags=detached_flags,
-                timeout=2.0,
+                stdin=devnull_in, stdout=sub_mod.DEVNULL, stderr=sub_mod.DEVNULL,
+                creationflags=detached_flags, timeout=2.0,
             )
         except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
             term_fallback_fn(proc.pid)
-    try:
-        proc.kill()
-    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
-        pass
+    _kill_and_reap_proc(proc)
 
 
 def _run_job_isolated_subprocess(
-    cmd: Sequence[str],
-    cwd: Path,
-    env: Dict[str, str],
-    timeout_sec: float,
+    cmd: Sequence[str], cwd: Path, env: Dict[str, str], timeout_sec: float,
 ) -> subprocess.CompletedProcess[str]:
     """Esegue un sottoprocesso sincrono con CREATE_SUSPENDED e Job Object Win32 detached."""
     sys_mod = _facade_attr("sys", sys)
@@ -176,29 +173,21 @@ def _run_job_isolated_subprocess(
         handle_ref[0] = create_job_fn() if is_win else None
         proc = _spawn_job_isolated_proc(
             cmd, cwd, env, handle_ref, sub_mod, devnull_in,
-            assign_job_fn, resume_fn, close_job_fn,
-            detached_flags, suspended_flags,
+            assign_job_fn, resume_fn, close_job_fn, detached_flags, suspended_flags,
         )
         out_str, err_str = proc.communicate(timeout=timeout_sec)
         completed = True
         return sub_mod.CompletedProcess(
-            args=list(cmd),
-            returncode=proc.returncode if proc.returncode is not None else -1,
-            stdout=out_str,
-            stderr=err_str,
+            args=list(cmd), returncode=proc.returncode if proc.returncode is not None else -1,
+            stdout=out_str, stderr=err_str,
         )
     except sub_mod.TimeoutExpired:
         if proc is not None:
-            _kill_timed_out_job_proc(
-                proc, is_win, sub_mod, devnull_in, detached_flags, term_fallback_fn
-            )
+            _kill_timed_out_job_proc(proc, is_win, sub_mod, devnull_in, detached_flags, term_fallback_fn)
         raise
     finally:
         if not completed and proc is not None:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            _kill_and_reap_proc(proc)
         _close_handle_ref(handle_ref, close_job_fn)
 
 
@@ -315,12 +304,8 @@ def _resolve_traced_entry_arg(sandbox_dir: Path, raw_arg: str, resolve_fn: Any) 
 
 
 def _extract_traced_entry_and_args(
-    sandbox_dir: Path,
-    args_seq: List[str],
-    default_entry: Path,
-    target_script_name: str,
-    check_existing: bool,
-    resolve_fn: Any,
+    sandbox_dir: Path, args_seq: List[str], default_entry: Path,
+    target_script_name: str, check_existing: bool, resolve_fn: Any,
 ) -> Tuple[Path, List[str]]:
     """Estrae e confina lo script di ingresso dagli argomenti del comando tracciato."""
     if not args_seq:
@@ -343,12 +328,8 @@ def _extract_traced_entry_and_args(
 
 
 def build_traced_command(
-    sandbox_dir: Path,
-    raw_cmd: List[str],
-    target_script_name: Optional[str],
-    trace_coverage: bool,
-    env: Dict[str, str],
-    cov_out_file: Path,
+    sandbox_dir: Path, raw_cmd: List[str], target_script_name: Optional[str],
+    trace_coverage: bool, env: Dict[str, str], cov_out_file: Path,
 ) -> List[str]:
     """Avvolge il comando nell'harness PEP 669/trace.Trace quando trace_coverage e target sono attivi."""
     if not (trace_coverage and target_script_name):

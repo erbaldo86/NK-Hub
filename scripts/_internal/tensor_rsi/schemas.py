@@ -144,6 +144,8 @@ class MetricSnapshot(_StrictBase):
     assert_count: NonNegInt = 0
     doc_link_count: NonNegInt = 0
     skill_count: NonNegInt = 0
+    has_python_diff: bool = False
+    global_branch_coverage: Optional[UnitFloat] = None
     unmeasured_reasons: StrictTuple[str] = ()
     flaky_nodeids: StrictTuple[str] = ()
 

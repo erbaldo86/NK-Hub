@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import time
 from pathlib import Path
@@ -81,6 +82,7 @@ def _run_bootstrap_impl(
     cached_state = self_obj._load_fast_cache() if fast_stat else None
     can_fast = bool(fast_stat and self_obj._can_fast_pass(cached=cached_state))
 
+    # Valutati dopo _can_fast_pass per riflettere l'eventuale conversation_id vincolato da cache.
     onboarding_bypass, _gate_mode = self_obj._resolve_onboarding_and_gate_mode(
         cached=cached_state if can_fast else None
     )
@@ -169,12 +171,10 @@ def _run_bootstrap_impl(
                 with lock:
                     mem_entry = self_obj._MEMORY_CACHE.get(mem_key)
                     if isinstance(mem_entry, dict):
-                        import copy
-
-                        updated_mem = copy.deepcopy(mem_entry)
-                        updated_mem["duration_ms"] = report["duration_ms"]
-                        updated_mem["execution_time_ms"] = report["execution_time_ms"]
-                        self_obj._MEMORY_CACHE[mem_key] = updated_mem
+                        updated = copy.deepcopy(mem_entry)
+                        updated["duration_ms"] = report["duration_ms"]
+                        updated["execution_time_ms"] = report["execution_time_ms"]
+                        self_obj._MEMORY_CACHE[mem_key] = updated
             return report
 
     # 2. Controlla l'igiene della radice con scansione diretta os.scandir

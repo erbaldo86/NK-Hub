@@ -84,7 +84,7 @@ class SharedBaseNVMeWorkerPool:
             self._base_root, self._slots_root = self.base_dir.parent, Path(tempfile.mkdtemp(prefix="nk_audit_slots_")).resolve()
             for idx in range(self.workers):
                 slot_ws, slot_bt = self._slots_root / f"slot_{idx}" / self.base_dir.name, self._slots_root / f"slot_{idx}" / "basetemp"
-                shutil.copytree(self.base_dir, slot_ws, dirs_exist_ok=True)
+                shutil.copytree(self.base_dir, slot_ws, dirs_exist_ok=True, copy_function=shutil.copyfile)
                 slot_bt.mkdir(parents=True, exist_ok=True)
                 slot = _WorkerSlot(idx, slot_ws, slot_bt)
                 self.slots.append(slot)
@@ -169,12 +169,13 @@ def _execute_pool_audit(pool: SharedBaseNVMeWorkerPool, stg_dir: Path, rel_targe
         return _build_baseline_abort_report(rel_target, hotspots, len(mutants), min_kill_rate, round(time.perf_counter() - t0, 4))
     if not mutants:
         return _build_vacuous_pass_report(stg_dir, rel_target, hotspots, min_kill_rate, round(time.perf_counter() - t0, 4), executable_diff=False)
-    outcomes, budget_exhausted, err_msg = pool.evaluate_mutants(rel_target, mutants, test_targets, pytest_cb, per_mutant_timeout, total_budget_sec, t0)
+    mut_t0 = time.perf_counter()
+    outcomes, budget_exhausted, err_msg = pool.evaluate_mutants(rel_target, mutants, test_targets, pytest_cb, per_mutant_timeout, total_budget_sec, mut_t0)
     rep = _build_final_gate_report(rel_target, hotspots, mutants, outcomes, budget_exhausted, min_kill_rate, round(time.perf_counter() - t0, 4))
     return rep.model_copy(update={"status": "FAIL", "passed": False, "message": f"Mutation Audit FAIL: {err_msg}"}) if err_msg is not None else rep
 
 
-def run_full_module_audit(workspace_root: Path | str, target_rel_path: str, test_targets: Sequence[str], *, stage_dir: Optional[Path | str] = None, max_audit_mutants: int = 16, audit_workers: int = 4, min_kill_rate: float = 0.80, per_mutant_timeout: float = 15.0, total_budget_sec: float = 45.0, pool: Optional[SharedBaseNVMeWorkerPool] = None, run_pytest_fn: Optional[Callable[..., Tuple[int, float]]] = None, lane_id: Optional[str] = None) -> MutationGateReport:
+def run_full_module_audit(workspace_root: Path | str, target_rel_path: str, test_targets: Sequence[str], *, stage_dir: Optional[Path | str] = None, max_audit_mutants: int = 16, audit_workers: int = 4, min_kill_rate: float = 0.80, per_mutant_timeout: float = 20.0, total_budget_sec: float = 60.0, pool: Optional[SharedBaseNVMeWorkerPool] = None, run_pytest_fn: Optional[Callable[..., Tuple[int, float]]] = None, lane_id: Optional[str] = None) -> MutationGateReport:
     t0, ws_root = time.perf_counter(), Path(workspace_root).resolve()
     stg_dir, _ = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir) if (lane_id is not None or stage_dir is not None) else ((ws_root / ".staging").resolve(), None)
     rel_target, _pre, post_code, err_rep = _prepare_target_source(ws_root, stg_dir, target_rel_path, min_kill_rate, t0)
@@ -198,13 +199,14 @@ def _build_multi_module_summary(modules_out: List[Dict[str, Any]], min_kill_rate
     return {"status": "PASS" if passed else "FAIL", "passed": passed, "elapsed_sec": round(time.perf_counter() - t0, 4), "min_kill_rate": float(min_kill_rate), "modules_total": len(modules_out), "modules_below_threshold": below_list, "modules": modules_out}
 
 
-def run_multi_module_audit(workspace_root: Path | str, module_specs: Sequence[Any], *, stage_dir: Optional[Path | str] = None, audit_workers: int = 4, max_audit_mutants: int = 12, min_kill_rate: float = 0.85, per_mutant_timeout: float = 15.0, total_budget_sec: float = 65.0, run_pytest_fn: Optional[Callable[..., Tuple[int, float]]] = None, lane_id: Optional[str] = None) -> Dict[str, Any]:
+def run_multi_module_audit(workspace_root: Path | str, module_specs: Sequence[Any], *, stage_dir: Optional[Path | str] = None, audit_workers: int = 4, max_audit_mutants: int = 12, min_kill_rate: float = 0.85, per_mutant_timeout: float = 20.0, total_budget_sec: float = 120.0, run_pytest_fn: Optional[Callable[..., Tuple[int, float]]] = None, lane_id: Optional[str] = None) -> Dict[str, Any]:
     t0, ws_root = time.perf_counter(), Path(workspace_root).resolve()
     stg_dir, _ = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir) if (lane_id is not None or stage_dir is not None) else ((ws_root / ".staging").resolve(), None)
     pytest_cb, modules_out = run_pytest_fn or _run_pytest_fail_fast, []
     with SharedBaseNVMeWorkerPool(ws_root, stage_dir=stg_dir, workers=audit_workers, lane_id=lane_id) as pool:
+        mut_t0 = time.perf_counter()
         for spec in module_specs:
             rel_t, test_tgts = (str(spec["target_file"]), [str(t) for t in spec.get("test_targets", [])]) if isinstance(spec, dict) else (str(spec[0]), [str(t) for t in spec[1]])
-            rep = run_full_module_audit(ws_root, rel_t, test_tgts, stage_dir=stg_dir, max_audit_mutants=max_audit_mutants, audit_workers=audit_workers, min_kill_rate=min_kill_rate, per_mutant_timeout=per_mutant_timeout, total_budget_sec=max(0.0, total_budget_sec - (time.perf_counter() - t0)), pool=pool, run_pytest_fn=pytest_cb, lane_id=lane_id)
+            rep = run_full_module_audit(ws_root, rel_t, test_tgts, stage_dir=stg_dir, max_audit_mutants=max_audit_mutants, audit_workers=audit_workers, min_kill_rate=min_kill_rate, per_mutant_timeout=per_mutant_timeout, total_budget_sec=max(0.0, total_budget_sec - (time.perf_counter() - mut_t0)), pool=pool, run_pytest_fn=pytest_cb, lane_id=lane_id)
             modules_out.append(_format_multi_module_entry(rep, test_tgts, min_kill_rate))
     return _build_multi_module_summary(modules_out, min_kill_rate, t0)

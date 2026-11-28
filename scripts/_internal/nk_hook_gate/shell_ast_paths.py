@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import List, Optional
 
+from _internal.nk_hook_gate.ast_sink_guard import expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
     _HUB_ROOT,
     _PROD_DIR_PREFIXES,
@@ -36,6 +37,7 @@ from _internal.nk_hook_gate.shell_parser import (
 )
 
 _INTERPRETER_VERBS = frozenset(("python", "python3", "py", "powershell", "pwsh", "cmd"))
+_PYTHON_VERBS = frozenset(("python", "python3", "py"))
 _SCRIPT_EXTS = frozenset((".py", ".ps1", ".bat", ".cmd", ".vbs", ".js"))
 _PY_FLAGS_WITH_ARG = frozenset(("-w", "-x", "--check-hash-based-pycs"))
 _PS_FLAGS_WITH_ARG = frozenset(
@@ -54,33 +56,40 @@ _CORE_SCRIPT_BASENAMES = frozenset(
 )
 
 
+def _is_abs_temp_dir_path(expanded: str) -> bool:
+    """True se expanded e un path assoluto sotto TEMP/TMP/TMPDIR di sistema."""
+    try:
+        import tempfile
+
+        cand = Path(expanded)
+        if not cand.is_absolute():
+            return False
+        temp_roots = [tempfile.gettempdir()] + [
+            ev for env_k in ("TEMP", "TMP", "TMPDIR") if (ev := os.environ.get(env_k, "").strip())
+        ]
+        cand_c = _canonical_path(cand)
+        return any((tc := _canonical_path(tr)) == cand_c or tc in cand_c.parents for tr in temp_roots)
+    except Exception:
+        return False
+
+
 def _is_temp_or_scratch_script_token(tok: str) -> bool:
     """Verifica se un argomento punta a uno script in Temp/scratch fuori da .staging/."""
     cleaned = _strip_wrapping_quotes(tok).strip()
     if not cleaned:
         return False
-    norm = cleaned.replace("\\", "/")
-    low = norm.lower()
+    expanded = expand_temp_env_vars(cleaned)
+    low = expanded.replace("\\", "/").lower()
+    raw_low = cleaned.replace("\\", "/").lower()
     if ".staging/" in low and not any(bad in low.split(".staging/", 1)[0] for bad in _PROD_DIR_PREFIXES):
         return False
-    if _is_safe_temp_marker_path(low):
+    if _is_safe_temp_marker_path(raw_low) or _is_safe_temp_marker_path(low):
         return True
     if low.startswith(("scratch/", "./scratch/")) or "/scratch/" in low:
         prefix = low.split("scratch/", 1)[0]
         if not any(bad in prefix for bad in _PROD_DIR_PREFIXES):
             return True
-    try:
-        import tempfile
-
-        temp_canon = _canonical_path(tempfile.gettempdir())
-        cand = Path(cleaned)
-        if cand.is_absolute():
-            cand_c = _canonical_path(cand)
-            if cand_c == temp_canon or temp_canon in cand_c.parents:
-                return True
-    except Exception:
-        pass
-    return False
+    return _is_abs_temp_dir_path(expanded)
 
 
 def _is_online_or_unstaged_external_arg(
@@ -131,7 +140,7 @@ def _find_invoked_script_index(words: List[str], first_idx: int, v0: str) -> Opt
     """Individua l'indice dello script invocato dall'interprete ignorando i soli flag dell'interprete."""
     i = first_idx + 1
     n = len(words)
-    if v0 in ("python", "python3", "py"):
+    if v0 in _PYTHON_VERBS:
         while i < n:
             wl = words[i].lower()
             if _PY_CM_FLAG_RE.match(wl):
@@ -202,7 +211,7 @@ def _has_unstaged_temp_script_targeting_protected(
             script_tok = words[script_idx]
             if not _is_temp_or_scratch_script_token(script_tok):
                 continue
-            cleaned_tok = _strip_wrapping_quotes(script_tok).strip()
+            cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(script_tok).strip())
             tok_low = cleaned_tok.replace("\\", "/").lower()
             if "/nk_sandbox_" not in tok_low and (
                 "/scripts/" in tok_low
@@ -210,12 +219,13 @@ def _has_unstaged_temp_script_targeting_protected(
                 or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()
             ):
                 return True
-            _, ext = os.path.splitext(cleaned_tok.lower())
-            if ext and ext not in _SCRIPT_EXTS:
-                continue
-            if v0 in ("python", "python3", "py"):
-                if inspect_script_file_ast(script_tok, project_root) is not None:
+            if v0 in _PYTHON_VERBS:
+                if inspect_script_file_ast(cleaned_tok, project_root) is not None:
                     return True
+            else:
+                _, ext = os.path.splitext(cleaned_tok.lower())
+                if ext and ext not in _SCRIPT_EXTS:
+                    continue
             for idx_w in range(first_idx + 1, len(words)):
                 if idx_w == script_idx:
                     continue

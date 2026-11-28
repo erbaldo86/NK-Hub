@@ -93,10 +93,27 @@ def _collect_impacted_existing_locks(root: Path, rel_paths: Sequence[str]) -> Di
     return impacted
 
 
-def verify_impacted_locks_pre_swap(root: Path, rel_paths: Sequence[str]) -> Dict[str, bool]:
-    """Verifica i lock esistenti impattati prima dello swap sotto mutex Local\\NK_OracleLock."""
+def assert_refreeze_authorized(
+    res_root: Path, rel_paths: Sequence[str], *, has_valid_gov_token: bool
+) -> None:
+    """Verifica autorizzazione refreeze coerentemente con is_protected_governance_path."""
+    if not has_valid_gov_token and any(is_protected_governance_path(r, repo_root=res_root) for r in rel_paths):
+        raise TwoPhaseCommitError(
+            "GOVERNANCE_LOCK_REFREEZE_DENIED: token governance valido richiesto per refreeze su tests/ o governance."
+        )
+
+
+def verify_impacted_locks_pre_swap(
+    root: Path,
+    rel_paths: Sequence[str],
+    *,
+    has_valid_gov_token: Optional[bool] = None,
+) -> Dict[str, bool]:
+    """Verifica i lock esistenti impattati e l'autorizzazione al refreeze prima dello swap."""
     res_root = Path(root).resolve()
     impacted = _collect_impacted_existing_locks(res_root, rel_paths)
+    if impacted and has_valid_gov_token is not None:
+        assert_refreeze_authorized(res_root, rel_paths, has_valid_gov_token=bool(has_valid_gov_token))
     verified: Dict[str, bool] = {}
     for lock_name in REFREEZABLE_LOCKS:
         if lock_name not in impacted:
@@ -151,8 +168,7 @@ def refreeze_impacted_locks_atomic(
         return []
     if not pre_lock_valid:
         raise TwoPhaseCommitError("PRE_SWAP_ORACLE_LOCK_INVALID: impossibile eseguire refreeze su lock non valido pre-swap.")
-    if not has_valid_gov_token and any(is_protected_governance_path(r, repo_root=res_root) or _normalize_rel(r).lower().startswith("tests/") for r in all_rels):
-        raise TwoPhaseCommitError("GOVERNANCE_LOCK_REFREEZE_DENIED: token governance valido richiesto per refreeze su tests/ o governance.")
+    assert_refreeze_authorized(res_root, all_rels, has_valid_gov_token=has_valid_gov_token)
 
     updated: List[str] = []
     for lock_name in sorted(impacted.keys()):

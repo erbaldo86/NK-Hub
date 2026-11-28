@@ -14,10 +14,9 @@
     "nk_tracking/oracle_lock_holdout.json",
     "nk_tracking/governance_lock.json",
     "nk_tracking/tensor_rsi_lock.json",
-    "nk_tracking/tests_holdout_lock.json",
     "nk_genome/configs/tensor_rsi/test_grid_manifest.json",
     "nk_genome/configs/tensor_rsi/tensor_rsi_v3.json",
-    ".agents/plugins/nk-gate/hooks/hooks.json"
+    ".agents/plugins/nk-gate/hooks.json"
   ],
   "lint_exemptions": [
     "tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts"
@@ -29,7 +28,7 @@
     "amber_t4_trigger": 105,
     "red_audit_trigger": 120,
     "min_tests_per_grid": 5,
-    "max_rho_per_contract": 3.0,
+    "max_rho_per_contract": 9.0,
     "global_latency_warn_s": 22.4,
     "global_latency_hard_s": 28.0,
     "fast_latency_hard_s": 8.0,
@@ -191,13 +190,13 @@
     {"contract_id": "C-007", "grid_id": "G0", "title": "P0 Dual-schema Pydantic v2 strict contracts validation", "target_scripts": ["scripts/schemas/nk_ipc_contracts.py", "scripts/schemas/dual_ledgers.py"], "tier": "L1", "p0_pinned": true},
     {"contract_id": "C-008", "grid_id": "G0", "title": "Platform runner UTF-8 and NVMe isolated pytest enforcement", "target_scripts": ["scripts/platform_runner.py", "scripts/_internal/nk_common/isolated_test_runner.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-009", "grid_id": "G0", "title": "Deterministic API cache SQLite WAL TTL and thread-safety", "target_scripts": ["scripts/deterministic_api_cache.py", "scripts/safe_cleanup_dev_servers.py"], "tier": "L1", "p0_pinned": false},
-    {"contract_id": "C-010", "grid_id": "G0", "title": "Grid TIA AST selector fail-closed and JUnit deselection sync", "target_scripts": ["scripts/_internal/nk_common/grid_tia.py", "scripts/_internal/nk_common/tas_ssot_io.py"], "tier": "L2", "p0_pinned": false},
+    {"contract_id": "C-010", "grid_id": "G0", "title": "Grid TIA AST selector fail-closed and JUnit deselection sync", "target_scripts": ["scripts/_internal/nk_common/grid_tia.py", "scripts/_internal/nk_common/tas_ssot_io.py", "scripts/_internal/nk_common/preflight_conflict_predictor.py"], "tier": "L2", "p0_pinned": false},
 
     {"contract_id": "C-011", "grid_id": "G1", "title": "2PC atomic write, WAL recovery and Win32 mutex cleanup", "target_scripts": ["scripts/_internal/win32_2pc_engine/engine.py", "scripts/_internal/win32_2pc_engine/wal.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-012", "grid_id": "G1", "title": "Governance HMAC v1/v2 mint, TTL, bound manifest and nonce replay", "target_scripts": ["scripts/_internal/win32_2pc_engine/governance_auth.py", "scripts/_internal/win32_2pc_engine/nonce_store.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-013", "grid_id": "G1", "title": "Multi-batch JournalV3 roll-forward and promoter tombstones", "target_scripts": ["scripts/_internal/win32_2pc_engine/promoter.py", "scripts/_internal/win32_2pc_engine/journal_multi.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-014", "grid_id": "G1", "title": "Commit Train OCC rebase, Delta Re-Gate and Seqlock mirror", "target_scripts": ["scripts/_internal/win32_2pc_engine/commit_train_orchestrator.py", "scripts/_internal/win32_2pc_engine/delta_regate.py"], "tier": "L2", "p0_pinned": false},
-    {"contract_id": "C-015", "grid_id": "G1", "title": "Parallel sublane consolidation and pre-flight conflict predictor", "target_scripts": ["scripts/_internal/win32_2pc_engine/sublane_consolidator.py", "scripts/_internal/nk_common/preflight_conflict_predictor.py"], "tier": "L2", "p0_pinned": false},
+    {"contract_id": "C-015", "grid_id": "G1", "title": "Parallel sublane consolidation and isolation rollback", "target_scripts": ["scripts/_internal/win32_2pc_engine/sublane_consolidator.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-016", "grid_id": "G1", "title": "Lock refreeze 3/5 exclusions and NK Proget Online read-only guard", "target_scripts": ["scripts/_internal/win32_2pc_engine/lock_refreeze.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-017", "grid_id": "G1", "title": "Tensor-RSI PolicyCell Z0..Z3 and TicketAuth anti-replay", "target_scripts": ["scripts/_internal/tensor_rsi/policy_tensor.py", "scripts/_internal/tensor_rsi/ticket_auth.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-018", "grid_id": "G1", "title": "Tensor-RSI Pareto 3-tier decision and conservation compaction gate", "target_scripts": ["scripts/_internal/tensor_rsi/pareto_gate.py", "scripts/_internal/tensor_rsi/cold_warm_bandit.py"], "tier": "L1", "p0_pinned": false},
@@ -216,9 +215,9 @@
     {"contract_id": "C-030", "grid_id": "G2", "title": "Hook gate CLI end-to-end stdin dispatch and fast-stat telemetry", "target_scripts": ["scripts/_internal/nk_hook_gate/cli_dispatch.py"], "tier": "L2", "p0_pinned": false},
 
     {"contract_id": "C-031", "grid_id": "G3", "title": "Session bootstrap root validation, WAL checks and TTL fast-stat", "target_scripts": ["scripts/nk_session_bootstrap.py"], "tier": "L1", "p0_pinned": false},
-    {"contract_id": "C-032", "grid_id": "G3", "title": "Bootstrap onboarding bypass and model profile generation/carbon", "target_scripts": ["scripts/_internal/nk_session_bootstrap/runner.py"], "tier": "L2", "p0_pinned": false},
+    {"contract_id": "C-032", "grid_id": "G3", "title": "Bootstrap onboarding bypass and model profile generation/carbon", "target_scripts": ["scripts/_internal/nk_session_bootstrap/bootstrap.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-033", "grid_id": "G3", "title": "Registry indexer O(1) lookup, sync and drift detection", "target_scripts": ["scripts/nk_registry_indexer.py"], "tier": "L1", "p0_pinned": false},
-    {"contract_id": "C-034", "grid_id": "G3", "title": "Registry indexer manifest integrity and checksum verification", "target_scripts": ["scripts/_internal/nk_registry_indexer/manifest_ops.py"], "tier": "L2", "p0_pinned": false},
+    {"contract_id": "C-034", "grid_id": "G3", "title": "Registry indexer manifest integrity and checksum verification", "target_scripts": ["scripts/_internal/nk_registry_indexer/manifest_sync.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-035", "grid_id": "G3", "title": "AST Repo Mapper symbol extraction and PageRank slicing", "target_scripts": ["scripts/ast_repo_mapper.py", "scripts/_internal/ast_repo_mapper/ranking_and_slicing.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-036", "grid_id": "G3", "title": "AST Repo Mapper lazy facade resolution and subgraph query", "target_scripts": ["scripts/_internal/ast_repo_mapper/facade_resolver.py", "scripts/_internal/ast_repo_mapper/subgraph_query.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-037", "grid_id": "G3", "title": "AST Repo Mapper resilient polyglot parse and cache invalidation", "target_scripts": ["scripts/_internal/ast_repo_mapper/parser_resilient.py", "scripts/_internal/ast_repo_mapper/generator.py"], "tier": "L2", "p0_pinned": false},

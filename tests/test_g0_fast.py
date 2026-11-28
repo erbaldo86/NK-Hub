@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Test Grid G0 Fast L1 (C-007, C-009, C-010) senza sottoprocessi reali."""
+"""Test Grid G0 Fast L1 (C-001..C-010) senza sottoprocessi reali."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ import ast
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
@@ -24,6 +26,23 @@ from tests.conftest import (
 )
 
 pytestmark = [pytest.mark.fast, pytest.mark.grid_g0]
+
+
+def _mk_reparse_dir(link_path: Path, target_dir: Path) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target_dir), str(link_path))
+    else:
+        link_path.symlink_to(target_dir, target_is_directory=True)
+
+
+def _rm_reparse_dir(link_path: Path) -> None:
+    if sys.platform == "win32" and link_path.exists() and not link_path.is_symlink():
+        os.rmdir(link_path)
+    elif link_path.is_symlink():
+        link_path.unlink()
 
 
 class _SpyEnvMapping(Mapping[str, str]):
@@ -101,7 +120,7 @@ def _verify_grid_tia_and_worker_helpers(gt: Any, mini_ws: Path, tmp_path: Path) 
     assert any("bad_ws.py" in msg for msg in e_bad)
     (mini_ws / "scripts/bad_ws.py").unlink(missing_ok=True)
     gt._REV_GRAPH_CACHE.clear()
-    exp_def = min(4, max(2, os.cpu_count() or 4))
+    exp_def = min(6, max(2, os.cpu_count() or 4))
     assert (pp.resolve_worker_count(0, {}) == 1 and pp.resolve_worker_count(1, {}) == 1 and pp.resolve_worker_count(2, {}) == 2)
     assert (pp.resolve_worker_count(20, {}) == exp_def and pp.resolve_worker_count(20, {"NK_PYTEST_WORKERS": "6"}) == 6)
     assert (pp.resolve_worker_count(20, {"NK_PYTEST_WORKERS": "99"}) == 12 and pp.resolve_worker_count(20, {"NK_PYTEST_WORKERS": "bad"}) == exp_def)
@@ -283,6 +302,7 @@ def test_c007_ledger_lock_io_branches_and_stale_recovery(tmp_path: Path) -> None
     corrupt_lock.release()
 
 
+
 def test_c007_dag_wave_scheduler_kahn_coloring_and_errors() -> None:
     """Verifica C-007: Kahn wave scheduling, conflict graph coloring, get_ready_wave ed errori DAG."""
     from _internal.nk_common import dag_wave_scheduler as dws
@@ -344,15 +364,17 @@ def test_c009_lane_registry_and_ast_exports_branches(tmp_path: Path) -> None:
 def test_d3b_gc_stale_parallel_dirs_protects_active_expired_and_corrupt_pid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """[C-009] Protegge lane attive/scadute e PID corrotti durante GC parallel dirs."""
+    """[C-009] Protegge lane attive live e PID corrotti rimuovendo lane attive scadute durante GC parallel dirs."""
     from _internal.nk_common.parallel_cli_ops import gc_stale_nk_parallel_dirs
 
     par_dir = tmp_path / "par_d3b"
     par_dir.mkdir(parents=True)
     monkeypatch.setenv("NK_PARALLEL_DIR", str(par_dir))
     old_ts = time.time() - 7200.0
+    future_ts = time.time() + 3600.0
 
     cases = {
+        "live_active_lane": ("lane_registry.json", json.dumps({"lanes": {"l_live": {"active": True, "expires_at": future_ts, "claim_expires_at": future_ts}}})),
         "expired_active_lane": ("lane_registry.json", json.dumps({"lanes": {"l1": {"active": True, "expires_at": 1.0}}})),
         "corrupt_pid_q": ("commit_train_queue.json", json.dumps({"items": [{"lane_id": "lx", "pid": "bad_pid"}]})),
         "inactive_lane": ("lane_registry.json", json.dumps({"lanes": {"l2": {"active": False, "expires_at": 1.0}}})),
@@ -365,9 +387,9 @@ def test_d3b_gc_stale_parallel_dirs_protects_active_expired_and_corrupt_pid(
         os.utime(d, (old_ts, old_ts))
 
     gc_res = gc_stale_nk_parallel_dirs(max_age_hours=1.0)
-    assert sorted(gc_res["removed"]) == ["dead_pid_q", "inactive_lane"]
-    assert {"expired_active_lane", "corrupt_pid_q"}.issubset(set(gc_res["skipped"]))
-    assert ((par_dir / "expired_active_lane").is_dir(), (par_dir / "corrupt_pid_q").is_dir()) == (True, True)
+    assert sorted(gc_res["removed"]) == ["dead_pid_q", "expired_active_lane", "inactive_lane"]
+    assert {"live_active_lane", "corrupt_pid_q"}.issubset(set(gc_res["skipped"]))
+    assert ((par_dir / "live_active_lane").is_dir(), (par_dir / "corrupt_pid_q").is_dir(), (par_dir / "expired_active_lane").exists()) == (True, True, False)
 
 
 def test_parallel_cli_ops_gc_missing_reparse_fresh_and_staged_discover(
@@ -499,3 +521,874 @@ def test_c009_detect_async_pytest_needed_ini_and_files(tmp_path: Path) -> None:
     abs_any = tmp_path / "abs_coro_test.py"
     abs_any.write_text(f"import pytest\npytestmark = pytest.mark.{m_any}\n", encoding="utf-8")
     assert pp.detect_async_pytest_needed(ws_sync, [str(abs_any)]) is True
+
+
+def _make_phantom_audit_ws(tmp_path: Path) -> Path:
+    from schemas.test_grid_contracts import CANONICAL_GRID_IDS
+
+    ws = tmp_path / "phantom_audit_ws"
+    (ws / "scripts").mkdir(parents=True)
+    (ws / "tests").mkdir(parents=True)
+    (ws / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (ws / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
+    contracts, grids, cid_num = [], {}, 1
+    for gid in CANONICAL_GRID_IDS:
+        f_rel = "tests/test_g0_p0_fast.py" if gid == "G0" else f"tests/test_{gid.lower()}_fast.py"
+        i_rel = f"tests/test_{gid.lower()}_integration.py"
+        c_tags = [f"C-{cid_num + k:03d}" for k in range(5)]
+        for c_id in c_tags:
+            tgt = "scripts/ghost_mod.py" if c_id == "C-011" else "scripts/ok.py"
+            contracts.append({"contract_id": c_id, "grid_id": gid, "title": f"Contract {c_id}", "target_scripts": [tgt], "tier": "L1", "p0_pinned": gid == "G0"})
+        cid_num += 5
+        grids[gid] = {"grid_id": gid, "name": f"Grid {gid}", "cap_per_grid": 150, "script_globs": ["scripts/**"], "fast_files": [f_rel], "integration_files": [i_rel], "stress_files": [], "fail_closed_full_grid": gid == "G0"}
+        (ws / f_rel).write_text(f'"""{" ".join(c_tags)}"""\n' + "\n".join(f"def test_{gid.lower()}_{idx}():\n    assert True\n" for idx in range(5)), encoding="utf-8")
+        (ws / i_rel).write_text("", encoding="utf-8")
+    man_p = ws / "nk_genome/configs/tensor_rsi/test_grid_manifest.json"
+    man_p.parent.mkdir(parents=True, exist_ok=True)
+    man_p.write_text(json.dumps({"schema_version": "5.0.0-GRID7", "always_on_p0_file": "tests/test_g0_p0_fast.py", "canonical_preserve_files": ["a", "b", "c", "d"], "fail_closed_triggers": ["pytest.ini", "scripts/ok.py", "pytest.ini", "scripts/ok.py", "nk_tracking/ghost_lock.json"], "grids": grids, "contracts": contracts}), encoding="utf-8")
+    return ws
+
+
+def test_c010_grid_tia_hooks_stress_relative_and_annassign(tmp_path: Path) -> None:
+    """Verifica C-010: hooks.json -> FULL_GRID, stress -> G1, import relativi, from pkg import submod e AnnAssign."""
+    from _internal.nk_common import grid_tia as gt
+
+    mini_ws = _build_mini_tia_ws(tmp_path)
+    plan_hooks = gt.select_grid_targets(mini_ws, [".agents/plugins/nk-gate/hooks.json"], tier="T1")
+    plan_stress = gt.select_grid_targets(mini_ws, ["tests/stress/test_g1_stress.py"], tier="T1")
+    assert plan_hooks.mode == "FULL_GRID"
+    assert "FAIL_CLOSED_TRIGGER:.agents/plugins/nk-gate/hooks.json" in plan_hooks.fail_closed_reasons
+    assert (plan_stress.mode, "G1" in plan_stress.impacted_grids) == ("GRID_SELECTIVE", True)
+
+    pkg_g1 = mini_ws / "scripts/_internal/win32_2pc_engine"
+    pkg_g0 = mini_ws / "scripts/_internal/nk_common"
+    pkg_g1.mkdir(parents=True, exist_ok=True)
+    pkg_g0.mkdir(parents=True, exist_ok=True)
+    for p in (pkg_g1 / "__init__.py", pkg_g0 / "__init__.py", pkg_g1 / "wal.py", pkg_g0 / "paths.py", pkg_g0 / "grid_tia.py"):
+        p.write_text("X = 1\n", encoding="utf-8")
+    (pkg_g1 / "engine.py").write_text('from . import wal\nfrom _internal.nk_common import paths\n_LAZY_EXPORT_MAP: dict[str, str] = {"G": "_internal.nk_common.grid_tia"}\n', encoding="utf-8")
+    gt._REV_GRAPH_CACHE.clear()
+    rev, errs = gt._build_reverse_import_graph(mini_ws)
+    assert errs == []
+    assert "scripts/_internal/win32_2pc_engine/engine.py" in rev.get("scripts/_internal/win32_2pc_engine/wal.py", set())
+    assert "scripts/_internal/win32_2pc_engine/engine.py" in rev.get("scripts/_internal/nk_common/paths.py", set())
+    assert "scripts/_internal/win32_2pc_engine/engine.py" in rev.get("scripts/_internal/nk_common/grid_tia.py", set())
+
+
+def test_c010_audit_grid_caps_detects_phantom_paths(tmp_path: Path) -> None:
+    """Verifica C-010: audit_grid_caps rileva trigger e target_scripts fantasma assenti su disco."""
+    from _internal.nk_common import grid_tia as gt
+
+    ws = _make_phantom_audit_ws(tmp_path)
+    rep = gt.audit_grid_caps(ws)
+    assert rep.passed is False
+    assert "MISSING_TRIGGER_FILE:nk_tracking/ghost_lock.json" in rep.violations
+    assert "MISSING_CONTRACT_TARGET:C-011:scripts/ghost_mod.py" in rep.violations
+
+
+def test_w1_lane_registry_ttl_ro_and_verify_hmac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[C-009] Verifica lane_registry RO no-mkdir, TTL expiry enforcement, cleanup dir e verify_hmac=True."""
+    from _internal.nk_common import commit_train_store as cts, lane_registry as lr
+
+    par_ro = tmp_path / "par_ro_lr"
+    monkeypatch.setenv("NK_PARALLEL_DIR", str(par_ro))
+    repo = tmp_path / "repo_lr_w1"
+    repo.mkdir()
+    assert lr.verify_lane_access(repo, "l_miss", "cid_owner_1") == (False, "lane_not_registered")
+    assert lr.list_active_lanes(repo) == {}
+    assert lr.release_lane(repo, "l_miss", "cid_owner_1") is False
+    assert not par_ro.exists()
+
+    now_box = [1_750_000_000.0]
+    monkeypatch.setattr(lr.time, "time", lambda: now_box[0])
+    lr.register_lane(repo, "l_ttl", "cid_owner_1", claim_ttl_sec=10.0, base_repo_seq=0)
+    now_box[0] += 15.0
+    assert lr.verify_lane_access(repo, "l_ttl", "cid_owner_1") == (False, "lane_expired")
+    assert lr.list_active_lanes(repo) == {}
+    lr.register_lane(repo, "l_ttl", "cid_owner_2", claim_ttl_sec=10.0, base_repo_seq=0)
+    assert lr.release_lane(repo, "l_ttl", "cid_owner_2") is True
+    assert not lr.resolve_lane_registry_path(repo, create_dir=False).parent.exists()
+
+    key_p = tmp_path / "ct_hmac.key"
+    monkeypatch.setenv("NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(key_p))
+    cts.append_commit_train_entry(repo, batch_id="b1", lane_id="l_ok", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
+    head_p = cts.resolve_commit_train_paths(repo)[1]
+    head_p.write_text(json.dumps({**json.loads(head_p.read_text(encoding="utf-8")), "hmac_sha256": "0" * 64}), encoding="utf-8")
+    with pytest.raises(ValueError, match="HMAC"):
+        lr.register_lane(repo, "l_hmac", "cid_owner_1")
+
+
+def test_w1_worker_budget_cap12_and_lane_leases_reparse_mutex(tmp_path: Path) -> None:
+    """[C-009] Verifica worker_budget cap 12/slots=12 e lane_leases path-scoped mutex + reparse guard."""
+    from _internal.nk_common import lane_leases as ll, worker_budget as wb
+
+    assert wb.compute_fair_worker_budget(4, 1, cap=12) == 4
+    assert wb.compute_fair_worker_budget(20, 1, cap=12) == 12
+    assert wb.compute_fair_worker_budget(4, 12, cap=12) == 1
+    wb_path = tmp_path / "wb_custom.json"
+    with wb.WorkerBudgetSlot(4, budget_path=wb_path) as slot:
+        assert slot.workers == 4
+        assert slot._mutex_name.startswith("Local\\NK_WorkerBudget_")
+        assert wb_path.is_file()
+
+    reg_a = tmp_path / "leases_a.json"
+    assert ll._leases_mutex_name(reg_a, reg_a).startswith("Local\\NK_RuntimeLeases_")
+    assert ll._leases_mutex_name(reg_a, None) == ll._LEASES_MUTEX_NAME
+    ll.register_runtime_lease(tmp_path, lane_id="la", registry_path=reg_a)
+    assert len(ll.list_active_leases(tmp_path, registry_path=reg_a)) == 1
+
+    outside = tmp_path / "out_lease"
+    junc = tmp_path / "junc_lease"
+    _mk_reparse_dir(junc, outside)
+    try:
+        with pytest.raises(OSError, match="Reparse"):
+            ll.list_active_leases(registry_path=junc / "leases.json")
+    finally:
+        _rm_reparse_dir(junc)
+
+
+def test_w1_commit_train_store_fast_path_and_torn_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[C-009] Verifica fast-path O(1) read_commit_train_head e torn-tail recovery vs verify_commit_train_chain."""
+    from _internal.nk_common import commit_train_store as cts
+
+    repo = tmp_path / "repo_ct_w1"
+    repo.mkdir()
+    key_p = tmp_path / "ct_w1.key"
+    monkeypatch.setenv("NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(key_p))
+    cts.append_commit_train_entry(repo, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
+    cts.append_commit_train_entry(repo, batch_id="b2", lane_id="l1", milestone="W1", committed_files=["b.py"], deleted_files=[], staging_manifest_sha256="b" * 64)
+
+    orig_loader = cts._load_history_entries_unlocked
+    monkeypatch.setattr(cts, "_load_history_entries_unlocked", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("full scan called")))
+    assert cts.read_commit_train_head(repo)["seq"] == 2
+    monkeypatch.setattr(cts, "_load_history_entries_unlocked", orig_loader)
+
+    hist_p = cts.resolve_commit_train_paths(repo)[2]
+    with open(hist_p, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write('{"seq":3,"broken_torn')
+    assert cts.read_commit_train_head(repo)["seq"] == 2
+    ok_chain, _, _ = cts.verify_commit_train_chain(repo)
+    assert ok_chain is False
+
+
+def test_c001_win32_proc_parse_ports_and_subpath(tmp_path: Path) -> None:
+    """[C-001] Copre parse_ports_arg, _is_subpath_str e controllo Online readonly."""
+    from _internal.safe_cleanup_dev_servers import win32_proc as wp
+
+    assert wp.parse_ports_arg(None) == list(wp.TARGET_PORTS)
+    assert wp.parse_ports_arg("8000, 99999, 8000, abc, 3001") == [8000, 3001]
+    assert wp.parse_ports_arg([5000, 0, 5000, 7000]) == [5000, 7000]
+    assert wp.parse_ports_arg("invalid") == list(wp.TARGET_PORTS)
+    assert wp._is_subpath_str("c:\\ws\\sub", "c:\\ws\\") is True
+    assert wp._is_subpath_str("c:\\ws_other", "c:\\ws") is False
+    assert wp._is_subpath_str("", "c:\\ws") is False
+    assert wp._process_targets_readonly_online("g:\\nk proget\\online\\app", "", "") is True
+    assert wp._matches_any_norm_root("g:\\nk proget\\online\\app", "", "", ["g:\\nk proget\\online"]) is False
+    assert wp._matches_any_norm_root("c:\\ws\\app", "", "", ["c:\\ws"]) is True
+
+
+def test_c001_win32_proc_matches_ws_and_scan_lines(tmp_path: Path) -> None:
+    """[C-001] Copre _matches_workspace_paths, _parse_scan_line_pairs e _call_target_fn."""
+    from _internal.safe_cleanup_dev_servers import win32_proc as wp
+
+    ws = tmp_path / "ws_proc"
+    ws.mkdir()
+    ws_s = str(ws.resolve())
+    assert wp._matches_workspace_paths("notepad.exe", "notepad", ws_s, "", ws) is False
+    assert wp._matches_workspace_paths("python.exe", f"python {ws_s.lower()}/app.py", "", "", ws, strict_scope=True) is True
+    assert wp._matches_workspace_paths("python.exe", "python /other/app.py", "/other", "", ws, strict_scope=True) is False
+    assert wp._parse_scan_line_pairs("  TCP    127.0.0.1:8000   0.0.0.0:0   LISTENING   4321") == [(8000, 4321)]
+    assert wp._parse_scan_line_pairs("  TCP    127.0.0.1:bad   0.0.0.0:0   LISTENING   4321") == []
+    assert wp._parse_scan_line_pairs('LISTEN 0 128 [::1]:8080 [::]:* users:(("python",pid=99,fd=3))') == [(8080, 99)]
+    assert wp._parse_scan_line_pairs("LISTEN 0 128 *:bad *:*") == []
+    assert wp._call_target_fn(lambda pid, _ws: pid == 5, 5, ws, True) is True
+
+
+def test_c001_win32_proc_is_target_ws_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-001] Copre is_target_workspace_process su PID invalido, CIM cache e psutil."""
+    from _internal.safe_cleanup_dev_servers import win32_proc as wp
+
+    ws = tmp_path / "ws_t"
+    ws.mkdir()
+    assert wp.is_target_workspace_process(0, ws) is False
+    assert wp.is_target_workspace_process(os.getpid(), ws) is False
+
+    monkeypatch.setattr(wp, "_HAS_PSUTIL", False)
+    monkeypatch.setattr(wp, "psutil", None)
+    monkeypatch.setattr(wp.sys, "platform", "win32")
+    tok = wp._CIM_BATCH_CACHE.set({12345: ("python.exe", f"python {ws}/srv.py", str(ws / "python.exe"))})
+    try:
+        assert wp.is_target_workspace_process(12345, ws, strict_scope=True) is True
+        assert wp.is_target_workspace_process(99999, ws, strict_scope=True) is False
+    finally:
+        wp._CIM_BATCH_CACHE.reset(tok)
+
+    fake_proc = SimpleNamespace(name=lambda: "uvicorn", cmdline=lambda: ["uvicorn", "app:app"], cwd=lambda: str(ws))
+    monkeypatch.setattr(wp, "_HAS_PSUTIL", True)
+    monkeypatch.setattr(wp, "psutil", SimpleNamespace(Process=lambda _p: fake_proc))
+    assert wp.is_target_workspace_process(4242, ws, strict_scope=True) is True
+
+
+def test_c001_win32_proc_scan_netstat_and_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-001] Copre _filter_candidate_pids e _scan_netstat_listening_pids senza sottoprocessi."""
+    from _internal.safe_cleanup_dev_servers import win32_proc as wp
+
+    ws = tmp_path / "ws_net"
+    ws.mkdir()
+    monkeypatch.setattr(wp, "_HAS_PSUTIL", False)
+    monkeypatch.setattr(wp, "psutil", None)
+    monkeypatch.setattr(wp.sys, "platform", "win32")
+    monkeypatch.setattr(wp, "_query_win32_cim_processes", lambda pids: {p: ("python.exe", f"python {str(ws).lower()}/s.py", "") for p in pids})
+    out_text = "  TCP 127.0.0.1:8000 0.0.0.0:0 LISTENING 5555\n  TCP 127.0.0.1:9001 0.0.0.0:0 LISTENING 6666\n"
+    monkeypatch.setattr(wp.subprocess, "check_output", lambda *_a, **_k: out_text)
+    found = wp._scan_netstat_listening_pids(port_set={8000}, workspace_root=ws, strict_scope=True)
+    assert found == {5555}
+    assert wp._filter_candidate_pids(set(), ws, True, wp.sys) == set()
+    monkeypatch.setattr(wp.subprocess, "check_output", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert wp._scan_netstat_listening_pids(port_range=(8000, 8090), workspace_root=ws) == set()
+
+
+def test_c002_cleanup_cli_port_filters_and_psutil_collect(tmp_path: Path) -> None:
+    """[C-002] Copre _port_in_filter, _should_collect_psutil_conn, _collect_psutil_pids e strict."""
+    from _internal.safe_cleanup_dev_servers import cleanup_cli as cc
+
+    assert cc._port_in_filter(8000, None, {8000}) is True
+    assert cc._port_in_filter(8000, (3000, 9000), None) is True
+    assert cc._port_in_filter(8000, None, None) is False
+    assert cc._resolve_effective_strict(None, None, True) is True
+    assert cc._resolve_effective_strict(tmp_path, None, None) is True
+    assert cc._resolve_effective_strict(None, None, None) is False
+
+    c_ok = SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(port=8000), pid=777)
+    c_skip = SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(port=8000), pid=888)
+    ps_stub = SimpleNamespace(CONN_LISTEN="LISTEN", net_connections=lambda kind="inet": [c_ok, c_skip])
+    assert cc._should_collect_psutil_conn(c_ok, ps_stub, os.getpid(), set(), set(), None, {8000}) == 777
+    assert cc._should_collect_psutil_conn(c_skip, ps_stub, os.getpid(), {888}, set(), None, {8000}) is None
+    pids = cc._collect_psutil_pids(ps_stub, lambda pid, _w, strict_scope=False: pid == 777, tmp_path, True, None, {8000}, leased_pids={888})
+    assert pids == {777}
+
+
+def test_c002_cleanup_cli_run_and_kill_pid_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """[C-002] Copre run_cleanup JSON, kill_pid_tree su Win32/POSIX stub e main CLI dry-run."""
+    from _internal.safe_cleanup_dev_servers import cleanup_cli as cc
+
+    assert cc.kill_pid_tree(0) is False
+    assert cc.kill_pid_tree(os.getpid()) is False
+    monkeypatch.setattr(cc.sys, "platform", "win32")
+    monkeypatch.setattr(cc.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
+    assert cc.kill_pid_tree(999991) is True
+
+    monkeypatch.setattr(cc, "get_pids_listening_on_ports", lambda *_a, **_k: {999991})
+    rc = cc.main(["--workspace-root", str(tmp_path), "--ports", "8000", "--dry-run", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert payload["detected_pids"] == [999991]
+    assert payload["terminated_pids"] == []
+
+    cc._print_cleanup_text([8000], {999991}, [999991], False)
+    assert "TERMINATO" in capsys.readouterr().out
+
+
+def test_c002_cleanup_cli_lease_filters_and_strict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-002] Copre _execute_cleanup_plan con lease attive e _lease_op_list filtrato."""
+    from _internal.safe_cleanup_dev_servers import cleanup_cli as cc
+
+    monkeypatch.setattr(cc, "get_active_leased_pids_and_ports", lambda *_a, **_k: ({111}, {8080}))
+    monkeypatch.setattr(cc, "get_pids_listening_on_ports", lambda *_a, **_k: {111, 222})
+    monkeypatch.setattr(cc, "kill_pid_tree", lambda _p: True)
+    monkeypatch.setattr(cc.time, "sleep", lambda _s: None)
+    ports, to_kill, sk_pids, sk_ports, term = cc._execute_cleanup_plan(tmp_path, "8000,8080", "la", True, False)
+    assert ports == [8000, 8080]
+    assert to_kill == {222}
+    assert sk_pids == [111]
+    assert sk_ports == [8080]
+    assert term == [222]
+
+    monkeypatch.setattr(cc, "list_active_leases", lambda *_a, **_k: [{"lane_id": "LA"}, {"lane_id": "LB"}])
+    listed = cc._lease_op_list(SimpleNamespace(workspace_root=str(tmp_path), lane_id="la"), tmp_path)
+    assert listed["count"] == 1
+
+
+def test_c003_pytest_parallel_coverage_source_and_flags(tmp_path: Path) -> None:
+    """[C-003] Copre resolve_coverage_source, disqualifying args, _expand_single_target e strip_junitxml."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    ext = tmp_path / "ext"
+    (ext / "src_app").mkdir(parents=True)
+    assert pp.resolve_coverage_source(ext) == "src_app"
+    hub = tmp_path / "hub"
+    (hub / ".agents" / "skills").mkdir(parents=True)
+    (hub / "scripts").mkdir(parents=True)
+    assert pp.resolve_coverage_source(hub) == "scripts"
+
+    assert pp._has_disqualifying_shard_args(["tests/a.py::test_x"], [], {}) is True
+    assert pp._has_disqualifying_shard_args(["tests"], ["--maxfail=1"], {}) is True
+    assert pp._has_disqualifying_shard_args(["tests"], [], {"NK_PYTEST_WORKERS": "1"}) is True
+    assert pp.strip_junitxml_args(["-q", "--junitxml", "a.xml", "--junitxml=b.xml", "-x"]) == ["-q", "-x"]
+
+    (hub / "tests").mkdir()
+    for idx in range(4):
+        (hub / "tests" / f"test_s{idx}.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+    assert len(pp._expand_single_target("tests", hub)) == 4
+    assert pp._expand_single_target("../outside.py", hub) == []
+    assert len(pp.should_use_parallel_shards(["tests"], ["-q"], hub, {})) == 4
+
+
+def test_c003_pytest_parallel_timing_store_and_lpt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-003] Copre _timing_profile_key, _load_timing_weights con repo_key, _save_timing_weights e LPT."""
+    from _internal.nk_common import pytest_parallel as pp
+    import xml.etree.ElementTree as ET
+
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    assert pp._timing_profile_key(["-m", "fast"], False) == "fast"
+    assert pp._timing_profile_key(["-m", "not stress"], False) == "t1_t2"
+    assert pp._timing_profile_key(["-q"], True) == "cov"
+    assert pp._normalize_timing_entries({"a": True, "b": 15.7, "c": "x"}) == {"b": 15}
+
+    suite = ET.fromstring('<testsuite><testcase classname="tests.test_a" time="0.25"/><testcase classname="tests.test_b" time="0.05"/></testsuite>')
+    pp._save_timing_weights([suite], profile="fast", repo_key="rk1")
+    weights = pp._load_timing_weights("fast", repo_key="rk1")
+    assert weights == {"tests/test_a.py": 250, "tests/test_b.py": 50}
+
+    shards = pp.partition_files_lpt(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], tmp_path, 2, profile="fast", repo_key="rk1")
+    assert len(shards) == 2
+    assert pp.partition_files_lpt([], tmp_path, 2) == []
+
+
+def test_c003_pytest_parallel_xml_merge_and_outcomes(tmp_path: Path) -> None:
+    """[C-003] Copre _extract_suites_from_xml, merge_junit_xml_files, _aggregate_worker_outcomes e log."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    x_ent = tmp_path / "ent.xml"
+    x_ent.write_text('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', encoding="utf-8")
+    with pytest.raises(ValueError, match="ENTITY"):
+        pp._extract_suites_from_xml(x_ent)
+
+    x_bad = tmp_path / "bad.xml"
+    x_bad.write_text("<broken", encoding="utf-8")
+    assert pp._extract_suites_from_xml(x_bad) == []
+
+    x_ok = tmp_path / "ok.xml"
+    x_ok.write_text('<testsuites><testsuite tests="2" failures="0" errors="0" skipped="1"/></testsuites>', encoding="utf-8")
+    dest = tmp_path / "out" / "merged.xml"
+    assert pp.merge_junit_xml_files([x_ok], dest, 1.25) == dest
+    assert dest.is_file()
+    assert pp._aggregate_worker_outcomes([]) == (5, False)
+    assert pp._aggregate_worker_outcomes([{"rc": 0, "timed_out": True}]) == (-1, True)
+    assert pp._aggregate_worker_outcomes([{"rc": 5}, {"rc": 0}]) == (0, False)
+    assert pp._aggregate_worker_outcomes([{"rc": 0}, {"rc": 2}]) == (2, False)
+
+
+def test_c003_pytest_parallel_combine_cov_cmd_and_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-003] Copre combine_worker_coverage, _build_worker_command e run_parallel_pytest_shards in-process."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    assert pp.combine_worker_coverage(tmp_path / "empty", tmp_path, tmp_path / "cov.json") is False
+    cmd = pp._build_worker_command(["tests/t.py"], tmp_path / "bt", tmp_path / "j.xml", ["-q"], True, {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
+    assert "-p" in cmd and "--cov=scripts" in cmd
+    assert pp._resolve_parallel_env({}, True)["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
+
+    x1 = tmp_path / "w1.xml"
+    x1.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase classname="tests.test_a" time="0.01"/></testsuite>', encoding="utf-8")
+    monkeypatch.setattr(pp, "_run_single_worker", lambda idx, *_a, **_k: {"idx": idx, "rc": 0, "timed_out": False, "log": f"ok {idx}", "xml": x1})
+    res = pp.run_parallel_pytest_shards(
+        tmp_path, tmp_path, ["tests/test_a.py", "tests/test_b.py"], {}, ["-q"], 5.0,
+        False, junit_xml_path=tmp_path / "junit.xml", log_file=tmp_path / "run.log", workers=2,
+    )
+    assert res["rc"] == 0 and res["workers_used"] == 2 and (tmp_path / "run.log").is_file()
+
+
+def test_c003_pytest_parallel_prune_and_workers_cap6(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-003] Copre W3 resolve_worker_count cap 6 e pruning chiavi nk_sandbox_/file morti in timing store."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    assert pp.resolve_worker_count(10, {}) == 6
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    cache_p = pp._timings_cache_path()
+    cache_p.parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_alive.py").write_text("x = 1\n", encoding="utf-8")
+    cache_p.write_text(json.dumps({
+        "nk_sandbox_dead:fast": {"tests/test_x.py": 10},
+        "alive_repo:fast": {"tests/test_alive.py": 20, "tests/test_dead.py": 99},
+    }), encoding="utf-8")
+    assert "nk_sandbox_dead:fast" in pp._read_timing_store()
+    assert pp._load_timing_weights("fast", repo_key="alive_repo")["tests/test_alive.py"] == 20
+
+
+def test_c004_platform_runner_normalize_and_tokenize() -> None:
+    """[C-004] Copre _normalize_python_command e _tokenize_command_no_shell."""
+    pr = load_nk_script_module("platform_runner")
+
+    assert pr._normalize_python_command(["python", "a.py"]) == ["python", "-u", "a.py"]
+    assert pr._normalize_python_command(["pytest", "-q"])[-3:] == ["-m", "pytest", "-q"]
+    assert " -u " in pr._normalize_python_command("python script.py")
+    assert " -u -m pytest" in pr._normalize_python_command("pytest tests/")
+    assert pr._tokenize_command_no_shell('py "a \\"b\\"" \'c d\'') == ["py", 'a "b"', "c d"]
+
+    for bad_cmd in ("echo\x00x", "echo hi & whoami", "echo $(id)", 'echo "unclosed'):
+        with pytest.raises(ValueError):
+            pr._tokenize_command_no_shell(bad_cmd)
+
+
+def test_c004_platform_runner_prepare_argv_and_env() -> None:
+    """[C-004] Copre _prepare_argv_no_shell, _decode_stream_output e _build_subprocess_env."""
+    pr = load_nk_script_module("platform_runner")
+
+    with pytest.raises(ValueError, match="vuoto"):
+        pr._prepare_argv_no_shell("   ", {})
+    with pytest.raises(ValueError, match="controllo"):
+        pr._prepare_argv_no_shell(["bad\ncmd"], {})
+    with pytest.raises(ValueError, match="Null byte"):
+        pr._prepare_argv_no_shell([sys.executable, "arg\x00x"], {})
+    with pytest.raises(ValueError, match=".bat/.cmd"):
+        pr._prepare_argv_no_shell(["run.bat", "a&b"], {})
+
+    env_rep = pr._build_subprocess_env({"CUSTOM_A": "1"}, replace_env=True)
+    assert env_rep["CUSTOM_A"] == "1" and env_rep["PYTHONUTF8"] == "1"
+    assert pr._decode_stream_output(b"abc") == "abc"
+    assert pr._decode_stream_output(None) == ""
+
+
+def test_c004_platform_runner_grid_targets_and_safe_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-004] Copre _resolve_grid_isolated_targets e safe_subprocess_run con Popen finto."""
+    import subprocess
+    pr = load_nk_script_module("platform_runner")
+
+    assert pr._resolve_grid_isolated_targets(SimpleNamespace(full_grid=False, grid_tier=None, targets=["tests/t.py"]), tmp_path, ()) == (("tests/t.py",), None)
+    with pytest.raises(ValueError, match="-k/--deselect"):
+        pr._resolve_grid_isolated_targets(SimpleNamespace(full_grid=False, grid_tier="T1"), tmp_path, ("-k", "foo"))
+
+    class _FakePopen:
+        pid = 0
+        returncode = 0
+        def __init__(self, *_a: Any, **_k: Any) -> None:
+            pass
+        def communicate(self, timeout: Any = None) -> tuple[str, str]:
+            return "ok_out", ""
+
+    monkeypatch.setattr(subprocess, "Popen", _FakePopen)
+    assert pr.safe_subprocess_run([sys.executable, "-V"], timeout=1.0) == (0, "ok_out", "")
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: (_ for _ in ()).throw(FileNotFoundError("no exe")))
+    assert pr.safe_subprocess_run(["missing_exe"])[0] == 127
+
+
+def test_c004_platform_runner_cli_isolated_stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """[C-004] Copre _run_pytest_isolated_cli JSON e testo senza sottoprocessi reali."""
+    from _internal.nk_common import isolated_test_runner as itr
+    pr = load_nk_script_module("platform_runner")
+
+    stub_res = {"status": "PASS", "passed": 3, "failed": 0, "errors": 0, "skipped": 0, "deselected": 0, "duration_s": 0.1, "log_file": "x.log", "success": True, "exit_code": 0}
+    monkeypatch.setattr(itr, "run_detached_pytest", lambda **_k: dict(stub_res))
+    args_j = SimpleNamespace(workspace_root=str(tmp_path), pytest_args=None, full_grid=False, grid_tier=None, targets=["tests"], timeout=10.0, coverage=False, overlay_staging=False, lane_id=None, json=True)
+    assert pr._run_pytest_isolated_cli(args_j) == 0
+    assert json.loads(capsys.readouterr().out)["passed"] == 3
+
+    args_t = SimpleNamespace(**{**vars(args_j), "json": False})
+    assert pr._run_pytest_isolated_cli(args_t) == 0
+    assert "[NK-PYTEST-ISO]" in capsys.readouterr().out
+
+
+def test_c005_gt14_envelope_digest_and_budget_trim(tmp_path: Path) -> None:
+    """[C-005] Copre build_gt14_exec_digest, _derive_certification_tier e _trim_metrics_to_budget."""
+    from _internal.nk_common import gt14_envelope as ge
+
+    assert ge._derive_certification_tier("PASS", 1, None) == "CERTIFIED_PASS"
+    assert ge._derive_certification_tier("FAIL", 0, None) == "FAIL"
+    assert ge._derive_certification_tier("PASS", 1, "custom") == "CUSTOM"
+    assert ge.default_gt14_pointer_uri("pack.json", tmp_path).endswith("/pack.json")
+
+    huge_metrics = {f"k_{i}": "x" * 120 for i in range(12)}
+    huge_metrics["nested"] = {"a": 1}
+    dig = ge.build_gt14_exec_digest(
+        "PASS", 1, huge_metrics, ["finding " + ("y" * 100) for _ in range(5)], max_tokens=110,
+    )
+    assert dig["passed"] is True
+    assert dig["findings_truncated"] >= 2
+    assert dig.get("metrics_truncated") is True
+
+
+def test_c006_transcript_io_strip_and_tail_bytes(tmp_path: Path) -> None:
+    """[C-006] Copre strip_antigravity_envelope, normalize_prompt_for_hash e read_transcript_tail_bytes."""
+    from _internal.nk_common import transcript_io as tio
+
+    wrapped = "<SYSTEM_MESSAGE>meta</SYSTEM_MESSAGE>\n<USER_REQUEST>  ciao   mondo </USER_REQUEST>"
+    assert tio.strip_antigravity_envelope(wrapped) == "ciao   mondo"
+    assert tio.normalize_prompt_for_hash(wrapped) == "ciao mondo"
+    assert tio.strip_antigravity_envelope("") == ""
+    assert tio.read_transcript_tail_bytes(tmp_path / "missing.jsonl") == b""
+
+    empty_f = tmp_path / "empty.jsonl"
+    empty_f.write_bytes(b"")
+    assert tio.read_transcript_tail_bytes(empty_f) == b""
+
+    big_f = tmp_path / "big.jsonl"
+    big_f.write_text("line_one\nline_two\nline_three\n", encoding="utf-8")
+    tail = tio.read_transcript_tail_bytes(big_f, max_bytes=20)
+    assert b"line_three" in tail
+
+
+def test_c006_transcript_io_extract_last_user_input(tmp_path: Path) -> None:
+    """[C-006] Copre extract_last_user_input su list/dict/str, compaction skip e malformed JSON."""
+    from _internal.nk_common import transcript_io as tio
+
+    tp = tmp_path / "tp.jsonl"
+    assert tio.extract_last_user_input(tp) is None
+    lines = [
+        json.dumps({"role": "user", "content": [{"text": "primo"}, "secondo"]}),
+        "{broken_json",
+        json.dumps({"source": "USER", "content": "<CONTEXT_SUMMARY>skip me"}),
+        json.dumps({"type": "USER_INPUT", "content": {"text": "<USER_REQUEST>finale ok</USER_REQUEST>"}}),
+    ]
+    tp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert tio.extract_last_user_input(tp) == "finale ok"
+    assert len(tio.wal_bucket_hash(tmp_path)) == 12
+
+
+def test_c007_ledger_runtime_integrity_tamper_error(tmp_path: Path) -> None:
+    """[C-007] Copre rilevamento tampering su reload TaskLedger."""
+    from _internal.nk_common import ledger_runtime as lr
+
+    tl_path = tmp_path / "tamper_ledger.jsonl"
+    tl = lr.TaskLedger(tl_path)
+    tl.add_task("t1", "build", "NK-Builder-Agent")
+    rec = json.loads(tl_path.read_text(encoding="utf-8").strip())
+    rec["action"] = "tampered"
+    tl_path.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="integrity violation"):
+        lr.TaskLedger(tl_path)
+
+
+def test_c008_ast_exports_specs_and_dotted_resolve(tmp_path: Path) -> None:
+    """[C-008] Copre extract_lazy_export_specs, group_lazy_exports e resolve_dotted_module_file."""
+    from _internal.nk_common import ast_exports as ae
+
+    tree = ast.parse(
+        '_LAZY_EXPORT_MAP: dict = {"A": ("_internal.pkg.m", "OrigA"), "B": "_internal.pkg.m:OrigB", "Bad": ""}\n'
+    )
+    assert ae.extract_lazy_export_specs(tree) == {"A": ("_internal.pkg.m", "OrigA"), "B": ("_internal.pkg.m", "OrigB")}
+    assert ae.group_lazy_exports_by_module(tree) == {"_internal.pkg.m": {"OrigA", "OrigB"}}
+    assert ae.group_lazy_export_pairs_by_module(tree) == {"_internal.pkg.m": [("OrigA", "A"), ("OrigB", "B")]}
+
+    sc_dir = tmp_path / "scripts"
+    pkg_d = sc_dir / "_internal" / "sub"
+    pkg_d.mkdir(parents=True)
+    (pkg_d / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_d / "target.py").write_text("X = 1\n", encoding="utf-8")
+    assert ae.resolve_dotted_module_file("scripts._internal.sub.target", [sc_dir]) == (pkg_d / "target.py").resolve()
+    assert ae.resolve_dotted_module_file(".target", [sc_dir], cur_dir=pkg_d) == (pkg_d / "target.py").resolve()
+    assert ae.resolve_dotted_module_file("..missing", [sc_dir], cur_dir=sc_dir) is None
+
+
+def test_c008_ast_exports_search_roots_and_reexports(tmp_path: Path) -> None:
+    """[C-008] Copre resolve_scripts_search_roots con staging e collect_exported_class_names star import."""
+    from _internal.nk_common import ast_exports as ae
+
+    stg_sc = tmp_path / "repo" / ".staging" / "scripts"
+    prod_sc = tmp_path / "repo" / "scripts"
+    (stg_sc / "_internal" / "p").mkdir(parents=True)
+    (prod_sc / "_internal" / "p").mkdir(parents=True)
+    (stg_sc / "_internal" / "p" / "m.py").write_text("class StgCls:\n    pass\n", encoding="utf-8")
+    fac = stg_sc / "fac.py"
+    fac.write_text("from _internal.p.m import *\n", encoding="utf-8")
+    roots = ae.resolve_scripts_search_roots(fac)
+    assert roots[0].resolve() == stg_sc.resolve()
+    assert ae.collect_exported_class_names(ast.parse(fac.read_text(encoding="utf-8")), fac) == ["StgCls"]
+
+
+def test_c009_nvme_storage_guards_cloud_and_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-009] Copre is_cloud_mount_path, is_temp_workspace, ensure_nvme_local_dir e reparse guard."""
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    assert nsg.is_cloud_mount_path("G:/Il mio Drive/Antigravity/NK_Hub") is True
+    assert nsg.is_cloud_mount_path("C:/Users/demo/Google/DriveFS/x") is True
+    assert nsg.is_cloud_mount_path("") is False
+    assert nsg.is_temp_workspace(tmp_path) is True
+    la_dir = tmp_path / "local_app"
+    la_dir.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(la_dir))
+    assert nsg.ensure_nvme_local_dir(tmp_path / "nvme_ok", "sub").is_dir()
+
+    outside = tmp_path / "out_nsg"
+    junc = tmp_path / "junc_nsg"
+    _mk_reparse_dir(junc, outside)
+    try:
+        with pytest.raises(OSError, match="Reparse"):
+            nsg.ensure_nvme_local_dir(junc, "sub")
+    finally:
+        _rm_reparse_dir(junc)
+
+
+def test_c009_nvme_storage_guards_mutex_and_posix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-009] Copre FailClosedNamedMutex su Win32 e branch POSIX simulato."""
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    with nsg.FailClosedNamedMutex("Local\\NK_Test_G0_NSG", wait_ms=1000) as m_win:
+        assert m_win._acquired is True
+    assert m_win._acquired is False
+
+    monkeypatch.setattr(nsg.sys, "platform", "linux")
+    monkeypatch.setattr(nsg, "_fcntl", None)
+    monkeypatch.setattr(nsg.tempfile, "gettempdir", lambda: str(tmp_path))
+    m1 = nsg.FailClosedNamedMutex("Local\\NK_Test_Posix", wait_ms=500)
+    with m1:
+        with m1:
+            assert m1._posix_depth == 2
+        assert m1._posix_depth == 1
+    assert m1._acquired is False
+
+
+def test_c009_commit_train_store_chain_and_head_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-009] Copre _validate_chain_entries, _head_needs_crash_repair e _maybe_repair_head_unlocked."""
+    from _internal.nk_common import commit_train_store as cts
+
+    assert cts.casefold_win32_rel("././Scripts\\A.py") == "scripts/a.py"
+    key = b"secret_key_for_test_0123456789ab"
+    e1 = {"seq": 1, "repo_hash12": "r12", "prev_hash": cts.GENESIS_HASH, "batch_id": "b1", "lane_id": "l1", "timestamp_utc": 100.0}
+    e1["record_hash"] = cts.compute_entry_record_hash(e1)
+    e1["hmac_sha256"] = cts.sign_commit_train_payload(e1, key)
+    assert cts._validate_chain_entries([e1], key, expected_repo_hash12="r12") == []
+
+    bad = {**e1, "seq": 9, "repo_hash12": "bad", "prev_hash": "1" * 64, "record_hash": "2" * 64, "hmac_sha256": "3" * 64}
+    assert len(cts._validate_chain_entries([bad], key, expected_repo_hash12="r12")) == 5
+
+    head_p = tmp_path / "head.json"
+    assert cts._head_needs_crash_repair("r12", head_p, 1, key) is True
+    repaired = cts._maybe_repair_head_unlocked("r12", head_p, [e1], key)
+    assert repaired is not None and repaired["seq"] == 1
+    assert cts.verify_commit_train_signature(repaired, key) is True
+
+
+def test_c010_epistemic_firewall_patterns_redact_pii() -> None:
+    """[C-010] Copre redact_pii_deterministic su PEM, DSN, Bearer, secret prefix, kv, email e phone."""
+    from _internal.nk_common import epistemic_firewall_patterns as efp
+
+    sample = (
+        "-----BEGIN RSA PRIVATE KEY-----\nABC\n-----END RSA PRIVATE KEY-----\n"
+        "postgres://user:pass123@db.internal:5432/app\n"
+        "https://alice:pw99@api.real.org/v1\n"
+        "Bearer tok_abcdef1234567890\n"
+        "sk-proj-1234567890abcdefghij\n"
+        "api_key='mySecret_99' mail=john@realcorp.io ok=test@example.com\n"
+        "tel:+39 333 1234567 date=2026-11-28"
+    )
+    redacted, count = efp.redact_pii_deterministic(sample)
+    assert count >= 7
+    assert "[REDACTED_SECRET]" in redacted
+    assert "[REDACTED_EMAIL]" in redacted
+    assert "test@example.com" in redacted
+    assert "[REDACTED_PHONE]" in redacted
+    assert "2026-11-28" in redacted
+
+
+def test_c010_epistemic_firewall_patterns_live_endpoints() -> None:
+    """[C-010] Copre _is_safe_host e _has_unguarded_live_endpoint su host sicuri e live."""
+    from _internal.nk_common import epistemic_firewall_patterns as efp
+
+    assert efp._is_safe_host("localhost") is True
+    assert efp._is_safe_host("sub.example.com") is True
+    assert efp._is_safe_host("evil\\host") is False
+    assert efp._has_unguarded_live_endpoint("http://localhost:8000/health", True) is False
+    assert efp._has_unguarded_live_endpoint("https://api.prod.io/v1/items", False) is True
+    assert efp._has_unguarded_live_endpoint("postgres://prod-db.io/app", False) is True
+    assert efp._has_unguarded_live_endpoint("https://user:pass@example.com/x", False) is True
+
+
+def test_c010_epistemic_firewall_wire_fences_and_v2() -> None:
+    """[C-010] Copre scan_fences_strict e parse_verified_handoff_v2_wire PASSIVE/ACTIVE."""
+    from _internal.nk_common import epistemic_firewall_wire as efw
+
+    blocks, unclosed, outside = efw.scan_fences_strict("intro\n```json\n{\"a\":1}\n```\nout")
+    assert (len(blocks), unclosed, outside) == (1, False, ["intro", "out"])
+    _, unclosed_tilde, _ = efw.scan_fences_strict("~~~\nopen")
+    assert unclosed_tilde is True
+
+    body = {
+        "schema_version": "2.0.0", "handoff_id": "h1", "state_sha256": "a" * 64,
+        "external_live_calls_prohibited": True,
+        "manifest": {"timestamp": "2026-11-28T00:00:00Z", "handoff_type": "PASSIVE_STANDBY"},
+        "payload": {"handoff_mode": "PASSIVE_STANDBY", "ecosystem_repos": [{"id": "NK_Hub"}], "transcript_raw_jsonl_included": False},
+    }
+    body["envelope_sha256"] = efw.compute_envelope_sha256_stdlib(body)
+    wire = f"{efw.HANDOFF_V2_START_PASSIVE}\n# [NK-HANDOFF-V2] Mode: PASSIVE_STANDBY\n```json\n{json.dumps(body)}\n```\n{efw.HANDOFF_V2_END_PASSIVE}"
+    assert efw.parse_verified_handoff_v2_wire(wire) is not None
+    assert efw.parse_verified_handoff_v2_wire(wire.replace('"h1"', '"h2"')) is None
+
+
+def test_c010_epistemic_firewall_wire_t12_and_capsule() -> None:
+    """[C-010] Copre check_legacy_t12_framing, is_sealed_t12_json_capsule e extract_t12_scan_lines."""
+    from _internal.nk_common import epistemic_firewall_wire as efw
+
+    ok_t12 = (
+        f"{efw.T12_HEADER_PREFIX}\nModalità: PASSIVE\n{efw.T12_START}\n### 1. Stato\n"
+        f"```json\n{{\"ok\": true}}\n```\n{'b' * 64}\n{efw.T12_END}"
+    )
+    assert efw.check_legacy_t12_framing(ok_t12) == (True, "HAS_SHA")
+    assert efw.is_sealed_t12_json_capsule(ok_t12) is True
+    strict_ln, neutral_ln = efw.extract_t12_scan_lines(ok_t12)
+    assert any("### 1. Stato" in s for s in strict_ln) and neutral_ln == []
+    assert efw.check_legacy_t12_framing("bad")[0] is False
+
+
+@pytest.mark.fast
+def test_g0_ahs_loop_watchdog_and_start_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-008] Copre AsyncHeartbeatSignaler default telemetry, start/stop e _run_loop watchdog."""
+    ahs = load_nk_script_module("async_heartbeat_signaler")
+    monkeypatch.setattr(ahs.tempfile, "gettempdir", lambda: str(tmp_path))
+    sig = ahs.AsyncHeartbeatSignaler(step_name="loop_s", cadence_sec=0.1, watchdog_sec=5.0)
+    assert sig.telemetry_file == tmp_path / "nk_diagnostics" / "heartbeat_stream.jsonl"
+
+    now_v = [1000.0]
+    calls = [0]
+    monkeypatch.setattr(ahs.time, "time", lambda: now_v[0])
+    sig.last_beat_time = 1000.0
+
+    def _fake_sleep(_s: float) -> None:
+        calls[0] += 1
+        now_v[0] += 0.2 if calls[0] == 1 else 6.0
+        if calls[0] >= 3:
+            sig.running = False
+
+    monkeypatch.setattr(ahs.time, "sleep", _fake_sleep)
+    sig.running = True
+    sig._run_loop()
+    lines = [json.loads(ln)["status"] for ln in sig.telemetry_file.read_text(encoding="utf-8").splitlines()]
+    assert "PULSE_OK" in lines and any(s.startswith("WATCHDOG_ALERT_DUMP:") for s in lines)
+
+    sig.running = True
+    sig.start()
+    sig.running = False
+    sig.start()
+    sig.stop()
+    assert sig.thread is not None
+
+
+@pytest.mark.fast
+def test_g0_ahs_run_standalone_test_and_cli_once_beats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """[C-008] Copre AsyncHeartbeatSignaler run_standalone_test e CLI --test/--once/--max-beats."""
+    ahs = load_nk_script_module("async_heartbeat_signaler")
+    monkeypatch.setattr(ahs.tempfile, "gettempdir", lambda: str(tmp_path))
+    orig_emit = ahs.AsyncHeartbeatSignaler.emit_pulse
+
+    def _fake_sleep(_sec: float) -> None:
+        return None
+
+    monkeypatch.setattr(ahs.time, "sleep", _fake_sleep)
+    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "start", lambda self: setattr(self, "running", True))
+    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "stop", lambda self: setattr(self, "running", False))
+    monkeypatch.setattr(
+        ahs.AsyncHeartbeatSignaler,
+        "reset_step",
+        lambda self, name: (orig_emit(self, "S1"), orig_emit(self, "S2"), orig_emit(self, name)),
+    )
+    assert ahs.run_standalone_test() == 0
+    assert "Heartbeat Signaler test PASS" in capsys.readouterr().out
+
+    assert call_script_main_captured(ahs, ["--once", "--json", "--task-id", "t1"])[0] == 0
+    rc2, out2, _ = call_script_main_captured(ahs, ["--once", "--task-id", "t2"])
+    assert rc2 == 0 and "Pulse #1 emitted" in out2
+    rc3, out3, _ = call_script_main_captured(ahs, ["--max-beats", "2", "--interval", "0.01", "--json"])
+    assert rc3 == 0 and len(out3.strip().splitlines()) == 2
+
+
+@pytest.mark.fast
+def test_g0_ahs_cli_daemon_keyboard_interrupt_and_write_err(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """[C-008] Copre emit_pulse su errore I/O e main() daemon interrotto da KeyboardInterrupt."""
+    ahs = load_nk_script_module("async_heartbeat_signaler")
+    monkeypatch.setattr(ahs.tempfile, "gettempdir", lambda: str(tmp_path))
+    dir_target = tmp_path / "is_dir"
+    dir_target.mkdir()
+    sig = ahs.AsyncHeartbeatSignaler(step_name="err", telemetry_file=dir_target)
+    assert sig.emit_pulse("ALIVE")["pulse_index"] == 1
+
+    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "start", lambda self: setattr(self, "running", True))
+    monkeypatch.setattr(ahs.time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))
+    rc, out, _ = call_script_main_captured(ahs, ["--task-id", "daemon_t"])
+    assert rc == 0 and "Heartbeat stopped." in out
+
+
+@pytest.mark.fast
+def test_g0_w4_consolidated_helpers_and_lane_record(tmp_path: Path) -> None:
+    """[C-009] Verifica helper consolidati in nk_common e get_lane_record con redazione."""
+    from _internal.nk_common import (
+        facade_boot as fb,
+        io as nk_io,
+        lane_registry as lr,
+        win32_atomic_replace as war,
+        win32_mutex as wm,
+    )
+
+    p_bin = tmp_path / "strict.bin"
+    nk_io.atomic_write_bytes_strict(p_bin, b"abc")
+    p_json = tmp_path / "ok.json"
+    nk_io.atomic_write_text_strict(p_json, '{"k": 1}')
+    p_arr = tmp_path / "arr.json"
+    p_arr.write_text("[1, 2]", encoding="utf-8")
+    assert p_bin.read_bytes() == b"abc"
+    assert nk_io.read_json_safe(p_json, require_dict=True) == {"k": 1}
+    assert nk_io.read_json_safe(p_arr, require_dict=True) is None
+    assert nk_io.read_json_safe(tmp_path / "missing.json") is None
+
+    wm.clear_win32_last_error()
+    assert isinstance(wm.get_win32_last_error(), int)
+
+    src_r, dst_r = tmp_path / "src_w4.txt", tmp_path / "dst_w4.txt"
+    src_r.write_text("NEW_W4", encoding="utf-8")
+    dst_r.write_text("OLD_W4", encoding="utf-8")
+    war.win32_atomic_replace_file(src_r, dst_r, max_retries=1)
+    assert dst_r.read_text(encoding="utf-8") == "NEW_W4"
+
+    reg: list[Any] = []
+    stub = SimpleNamespace(val=1)
+    fb.register_facade_ref(reg, stub)
+    fb.register_facade_ref(reg, stub)
+    assert len(reg) == 1
+    assert stub in fb.iter_registered_facades((), registry=reg)
+    fb.sync_facade_attr((), "val", 42, registry=reg)
+    assert fb.resolve_registered_facade_attr((), "val", registry=reg) == 42
+
+    repo = tmp_path / "repo_lr_g0w4"
+    (repo / ".staging").mkdir(parents=True)
+    lr.register_lane(repo, "w4_rec", "cid_w4_owner", base_repo_seq=5)
+    try:
+        rec = lr.get_lane_record(repo, "w4_rec", redact_owner=True)
+        assert rec is not None and rec["base_repo_seq"] == 5 and rec["owner_cid"] == "<redacted>"
+        assert lr.get_lane_record(repo, "w4_missing") is None
+    finally:
+        lr.release_lane(repo, "w4_rec", None, force=True)
+
+
+

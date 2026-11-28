@@ -11,23 +11,16 @@ from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple, Union
 
 from _internal.auto_heal_pipeline.schemas import (
-    MAX_HEALING_CYCLES,
-    AutoHealSessionReport,
-    CodeSlice,
-    DiagnoseSliceReport,
-    DSPyTelemetryRecord,
-    HealingCycleLog,
-    HealingResult,
+    MAX_HEALING_CYCLES, AutoHealSessionReport, CodeSlice, DiagnoseSliceReport,
+    DSPyTelemetryRecord, HealingCycleLog, HealingResult,
 )
-from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.facade_boot import (
+    iter_registered_facades, resolve_facade_attr, resolve_registered_facade_attr, sync_facade_attr,  # noqa: F401
+)
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
-_root_dir = (
-    _scripts_dir.parent.parent
-    if _scripts_dir.parent.name == ".staging"
-    else _scripts_dir.parent
-)
+_root_dir = _scripts_dir.parent.parent if _scripts_dir.parent.name == ".staging" else _scripts_dir.parent
 
 _FACADE_MOD_NAMES: Tuple[str, ...] = ("auto_heal_pipeline", "scripts.auto_heal_pipeline")
 _LAZY_LOAD_LOCK = threading.Lock()
@@ -42,46 +35,33 @@ compute_delta: Any = _UNSET
 compute_fitness: Any = _UNSET
 ASTGuardValidator: Any = _UNSET
 
-_TIMEOUT_MARKER_RE = re.compile(
-    r"\btimeout\s*(?:error|exceeded|reached)\b", re.IGNORECASE
-)
+_TIMEOUT_MARKER_RE = re.compile(r"\btimeout\s*(?:error|exceeded|reached)\b", re.IGNORECASE)
 
 
 def _iter_facades() -> List[Any]:
     """Restituisce tutte le istanze attive della facciata auto_heal_pipeline in sys.modules."""
-    found: List[Any] = []
-    seen_ids: set[int] = set()
-    for mod_key in _FACADE_MOD_NAMES:
-        fac = sys.modules.get(mod_key)
-        if fac is not None and id(fac) not in seen_ids:
-            seen_ids.add(id(fac))
-            found.append(fac)
-    for fac in tuple(sys.modules.values()):
-        if (
-            fac is not None
-            and id(fac) not in seen_ids
-            and getattr(fac, "__nk_facade__", None) == "auto_heal_pipeline"
-        ):
-            seen_ids.add(id(fac))
-            found.append(fac)
-    return found
+    extra = [
+        fac for fac in tuple(sys.modules.values())
+        if fac is not None and getattr(fac, "__nk_facade__", None) == "auto_heal_pipeline"
+    ]
+    return iter_registered_facades(_FACADE_MOD_NAMES, registry=extra)
 
 
 def _facade_attr(attr_name: str, default: Any) -> Any:
-    """Delega la risoluzione facciata a nk_common.facade_boot.resolve_facade_attr."""
-    return resolve_facade_attr(_FACADE_MOD_NAMES, attr_name, default)
+    """Delega la risoluzione facciata a nk_common.facade_boot.resolve_registered_facade_attr."""
+    return resolve_registered_facade_attr(
+        _FACADE_MOD_NAMES, attr_name, default, registry=_iter_facades()
+    )
 
 
 def _sync_facade_attr(attr_name: str, value: Any) -> None:
     """Propaga il valore caricato pigramente verso le facciate che espongono _UNSET."""
-    for fac in _iter_facades():
-        cur = _UNSET
-        for key, val in vars(fac).copy().items():
-            if key == attr_name:
-                cur = val
-                break
-        if cur is _UNSET:
-            setattr(fac, attr_name, value)
+    targets = [
+        fac for fac in _iter_facades()
+        if vars(fac).copy().get(attr_name, _UNSET) is _UNSET
+    ]
+    if targets:
+        sync_facade_attr((), attr_name, value, registry=targets)
 
 
 def _pin_staging_sys_path() -> None:
@@ -195,11 +175,8 @@ def _expand_contiguous_window(
     raw_lines: List[str], center_idx: int, budget: int, initial_tokens: int
 ) -> Tuple[int, int]:
     """Espande una finestra contigua attorno a center_idx senza mai superare budget."""
-    left = center_idx
-    right = center_idx
-    used_tokens = initial_tokens
-    left_open = left > 0
-    right_open = right + 1 < len(raw_lines)
+    left, right, used_tokens = center_idx, center_idx, initial_tokens
+    left_open, right_open = left > 0, right + 1 < len(raw_lines)
     while left_open or right_open:
         grew = False
         if left_open and left > 0:
@@ -207,8 +184,7 @@ def _expand_contiguous_window(
             if used_tokens + cand_l <= budget:
                 left -= 1
                 used_tokens += cand_l
-                grew = True
-                left_open = left > 0
+                grew, left_open = True, left > 0
             else:
                 left_open = False
         if right_open and right + 1 < len(raw_lines):
@@ -216,8 +192,7 @@ def _expand_contiguous_window(
             if used_tokens + cand_r <= budget:
                 right += 1
                 used_tokens += cand_r
-                grew = True
-                right_open = right + 1 < len(raw_lines)
+                grew, right_open = True, right + 1 < len(raw_lines)
             else:
                 right_open = False
         if not grew:
@@ -225,9 +200,7 @@ def _expand_contiguous_window(
     return left, right
 
 
-def trim_code_slice_tokens(
-    code_slice: CodeSlice, max_tokens: int = 80
-) -> Tuple[CodeSlice, int]:
+def trim_code_slice_tokens(code_slice: CodeSlice, max_tokens: int = 80) -> Tuple[CodeSlice, int]:
     """Limita il frammento AST a max_tokens espandendosi in modo contiguo dalla riga guasta."""
     budget = max(1, int(max_tokens))
     raw_lines = code_slice.content.splitlines() if code_slice.content else []
@@ -239,33 +212,21 @@ def trim_code_slice_tokens(
     if len(center_words) > budget:
         truncated = " ".join(center_words[:budget])
         trimmed = CodeSlice(
-            start_line=code_slice.target_line,
-            end_line=code_slice.target_line,
-            target_line=code_slice.target_line,
-            content=truncated,
-            function_name=code_slice.function_name,
+            start_line=code_slice.target_line, end_line=code_slice.target_line,
+            target_line=code_slice.target_line, content=truncated, function_name=code_slice.function_name,
         )
         return trimmed, len(truncated.split())
 
-    left, right = _expand_contiguous_window(
-        raw_lines, center_idx, budget, len(center_words)
-    )
+    left, right = _expand_contiguous_window(raw_lines, center_idx, budget, len(center_words))
     kept_lines = raw_lines[left : right + 1]
-    new_start = code_slice.start_line + left
-    new_end = code_slice.start_line + right
     trimmed_slice = CodeSlice(
-        start_line=new_start,
-        end_line=new_end,
-        target_line=code_slice.target_line,
-        content="\n".join(kept_lines),
-        function_name=code_slice.function_name,
+        start_line=code_slice.start_line + left, end_line=code_slice.start_line + right,
+        target_line=code_slice.target_line, content="\n".join(kept_lines), function_name=code_slice.function_name,
     )
     return trimmed_slice, sum(len(ln.split()) for ln in kept_lines)
 
 
-def _find_innermost_function(
-    source_code: str, target_line: int
-) -> Optional[Tuple[str, int, int]]:
+def _find_innermost_function(source_code: str, target_line: int) -> Optional[Tuple[str, int, int]]:
     """Individua la funzione piu interna contenente target_line nell'AST."""
     try:
         tree = ast.parse(source_code)
@@ -343,10 +304,8 @@ def _is_timeout_output(text: str) -> bool:
         return False
     low = text.lower()
     return (
-        "TimeoutExpired" in text
-        or "TIMEOUT_EXPIRED" in text
-        or "timed out" in low
-        or "execution timeout" in low
+        "TimeoutExpired" in text or "TIMEOUT_EXPIRED" in text
+        or "timed out" in low or "execution timeout" in low
         or bool(_TIMEOUT_MARKER_RE.search(text))
     )
 

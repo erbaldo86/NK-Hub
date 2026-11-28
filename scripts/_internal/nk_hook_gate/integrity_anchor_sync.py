@@ -189,9 +189,11 @@ def _check_chain_and_latest_anchor(
     head_seq = int(entries[-1]["seq"])
     if head_seq <= saved_seq:
         return f"commit_train seq did not advance ({head_seq} <= {saved_seq})"
+    if saved_seq > len(entries):
+        return "saved commit_train_head_hash mismatch"
     saved_hash = str(saved_snap.get("commit_train_head_hash") or GENESIS_HASH).lower()
     expected_base = GENESIS_HASH if saved_seq == 0 else str(entries[saved_seq - 1]["record_hash"]).lower()
-    if saved_seq > len(entries) or not hmac.compare_digest(saved_hash, expected_base):
+    if not hmac.compare_digest(saved_hash, expected_base):
         return "saved commit_train_head_hash mismatch"
     latest = entries[-1]
     lat_m = str(latest.get("staging_manifest_sha256") or "").lower()

@@ -48,11 +48,7 @@ def _lookup_lane_base_seq(root: Path, norm_lane: str) -> Optional[int]:
     try:
         from _internal.nk_common import lane_registry as _lr
 
-        rec: Any = (
-            _lr.get_lane_record(root, norm_lane)
-            if hasattr(_lr, "get_lane_record")
-            else _lr.list_active_lanes(root, redact_owner=True).get(norm_lane)
-        )
+        rec: Any = _lr.get_lane_record(root, norm_lane)
         if isinstance(rec, dict):
             raw_seq = rec.get("base_repo_seq")
             if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq >= 0:

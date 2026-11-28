@@ -22,7 +22,7 @@ from _internal.rsi_convergence_engine.ecosystem_gates_ext import (
     evaluate_holdout_gate_ext,
     extract_bench_signals_ext,  # noqa: F401
     finalize_ecosystem_verify_ext,
-    has_python_diff_signal_ext,
+    has_python_diff_signal_ext,  # noqa: F401
 )
 from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs
 from _internal.rsi_convergence_engine.profiles import RSIProfileRegistry, compute_fitness_v2, verify_ste100_compliance
@@ -134,14 +134,6 @@ def _audit_sast_and_telemetry(
     return chain_ok, sast_mojibake
 
 
-def _has_python_diff_signal(
-    root: Path, canonical_profile: str, mut_chk: Any,
-    *, diff_aware: bool = False, allowed_files: Optional[Union[str, Sequence[str]]] = None,
-    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
-) -> bool:
-    return has_python_diff_signal_ext(root, canonical_profile, mut_chk, diff_aware=diff_aware, allowed_files=allowed_files, lane_id=lane_id, staging_dir=staging_dir)
-
-
 def _compute_ecosystem_q_v2(
     root: Path, canonical_profile: str, defects: RSIDefectVector,
     checks: Dict[str, Any], unmeasured_components: List[str], ste100_warnings: List[str],
@@ -167,7 +159,7 @@ def _resolve_ecosystem_status_and_pass(
     legacy_ok = (not violations) and delta_k == 0 and fitness_q >= 100.0 and bool(checks["workspace_clean_hygiene"]["passed"])
     if not legacy_ok:
         return "REFINING", False
-    if int(q_v2_res["g_hard"]) == 1 and q_v2_res["certification_tier"] in ("CERTIFIED_PASS", "STATIC_PASS"):
+    if int(q_v2_res["g_hard"]) == 1 and float(q_v2_res.get("q_v2", 0.0)) >= 100.0 - 1e-9 and q_v2_res["certification_tier"] in ("CERTIFIED_PASS", "STATIC_PASS"):
         return "CONVERGED_OPTIMAL", True
     if q_v2_res["certification_tier"] == "UNMEASURED":
         return "UNMEASURED", False

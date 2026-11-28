@@ -297,7 +297,7 @@ class AtomicCacheManager:
             ok, _ = atomic_write_json(
                 cache_path,
                 payload,
-                indent=2,
+                indent=None,
                 ensure_ascii=False,
                 ensure_parent=True,
                 delays=delays,

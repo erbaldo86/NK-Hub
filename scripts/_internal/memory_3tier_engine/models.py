@@ -6,10 +6,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
-import random
 import shutil
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -19,11 +17,17 @@ from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from _internal.nk_common.constants import VERSION
-from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.facade_boot import (
+    iter_registered_facades,
+    resolve_facade_attr,  # noqa: F401
+    resolve_registered_facade_attr,
+    sync_facade_attr,
+)
 from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.transcript_guards import (
     estimate_tokens as _shared_estimate_tokens,
 )
+from _internal.nk_common.win32_atomic_replace import win32_atomic_replace_file
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
@@ -75,37 +79,29 @@ ERROR_SHARING_VIOLATION = 32
 ERROR_LOCK_VIOLATION = 33
 
 
+def _registered_facades_extra() -> List[Any]:
+    return [
+        fac
+        for fac in tuple(sys.modules.values())
+        if fac is not None and getattr(fac, "__nk_facade__", None) == "memory_3tier_engine"
+    ]
+
+
 def _iter_facades() -> List[Any]:
     """Restituisce tutte le istanze attive della facciata memory_3tier_engine in sys.modules."""
-    found: List[Any] = []
-    seen_ids: set[int] = set()
-    for mod_key in _FACADE_MOD_NAMES:
-        fac = sys.modules.get(mod_key)
-        if fac is not None and id(fac) not in seen_ids:
-            seen_ids.add(id(fac))
-            found.append(fac)
-    for fac in tuple(sys.modules.values()):
-        if fac is not None and id(fac) not in seen_ids and getattr(fac, "__nk_facade__", None) == "memory_3tier_engine":
-            seen_ids.add(id(fac))
-            found.append(fac)
-    return found
+    return iter_registered_facades(_FACADE_MOD_NAMES, registry=_registered_facades_extra())
 
 
 def _facade_attr(attr_name: str, default: Any) -> Any:
-    """Delega la risoluzione facciata a nk_common.facade_boot.resolve_facade_attr."""
-    return resolve_facade_attr(_FACADE_MOD_NAMES, attr_name, default)
+    """Delega la risoluzione facciata a nk_common.facade_boot.resolve_registered_facade_attr."""
+    return resolve_registered_facade_attr(
+        _FACADE_MOD_NAMES, attr_name, default, registry=_registered_facades_extra()
+    )
 
 
 def _sync_facade_attr(attr_name: str, value: Any) -> None:
-    """Propaga il valore caricato pigramente verso le facciate con valore _UNSET."""
-    for fac in _iter_facades():
-        cur = _UNSET
-        for key, val in vars(fac).copy().items():
-            if key == attr_name:
-                cur = val
-                break
-        if cur is _UNSET:
-            setattr(fac, attr_name, value)
+    """Delega la propagazione facciata a nk_common.facade_boot.sync_facade_attr."""
+    sync_facade_attr(_FACADE_MOD_NAMES, attr_name, value, registry=_registered_facades_extra())
 
 
 def _ensure_win32_2pc_loaded() -> None:
@@ -203,49 +199,15 @@ def win32_atomic_replace(src_path: Path, dst_path: Path, max_retries: int = 8) -
     if rep_fn is not None and rep_fn is not _UNSET:
         rep_fn(src_path, dst_path, max_retries=max_retries)
         return
-    src_str, dst_str = str(src_path.resolve()), str(dst_path.resolve())
-    os_mod, time_mod = _facade_attr("os", os), _facade_attr("time", time)
-
-    k32 = _get_kernel32() if os_mod.name == "nt" else None
-    if os_mod.name == "nt" and k32 is not None:
-        import ctypes
-
-        flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED
-        for attempt in range(max_retries):
-            if k32.MoveFileExW(src_str, dst_str, flags):
-                return
-            err = (ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0) or k32.GetLastError()
-            if err in (ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION):
-                time_mod.sleep(random.uniform(0.010, min(0.080 * (1.6 ** attempt), 1.500)))
-            else:
-                try:
-                    os_mod.replace(src_str, dst_str)
-                    return
-                except (PermissionError, OSError):
-                    time_mod.sleep(random.uniform(0.010, min(0.080 * (1.6 ** attempt), 1.500)))
-
-        ts_tag = f"{os_mod.getpid()}_{int(time_mod.time() * 1000)}.tmp"
-        shadow_tmp = dst_path.parent / f".shadow_{dst_path.name}_{ts_tag}"
-        old_tmp = dst_path.parent / f".old_{dst_path.name}_{ts_tag}"
-        for _ in range(max_retries):
-            try:
-                shutil.copy2(src_path, shadow_tmp)
-                if dst_path.exists():
-                    try:
-                        os_mod.replace(dst_str, str(old_tmp))
-                    except OSError:
-                        pass
-                os_mod.replace(str(shadow_tmp), dst_str)
-                for stale_p in (old_tmp, src_path):
-                    try:
-                        stale_p.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                return
-            except Exception:
-                time_mod.sleep(random.uniform(0.010, 0.080))
-
-    os_mod.replace(src_str, dst_str)
+    os_mod = _facade_attr("os", os)
+    win32_atomic_replace_file(
+        src_path,
+        dst_path,
+        max_retries=max_retries,
+        os_mod=os_mod,
+        time_mod=_facade_attr("time", time),
+        kernel32=_get_kernel32() if os_mod.name == "nt" else None,
+    )
 
 
 def _resolve_external_backup_dir(target_path: Path) -> Optional[Path]:

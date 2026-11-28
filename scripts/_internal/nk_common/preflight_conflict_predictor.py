@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from _internal.nk_common.lane_leases import list_active_leases
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.lane_registry import list_active_lanes
+from _internal.nk_common.paths import strip_rel_dot_prefix
 from _internal.nk_common.staging_manifest import is_reparse_entry
 
 ConflictSeverity = Literal["DISJOINT", "SEMANTIC_COUPLED", "HARD_CONFLICT"]
@@ -32,7 +33,7 @@ class ConflictPredictionReport(BaseModel):
 
 
 def _norm_rel(raw: str) -> str:
-    return raw.strip().replace("\\", "/").lstrip("./").casefold()
+    return strip_rel_dot_prefix(raw).casefold()
 
 
 def extract_python_imported_targets(source_code: str, *, file_rel: str = "") -> Dict[str, Any]:

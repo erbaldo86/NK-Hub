@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote
 
 from _internal.nk_common.constants import NK_LOCK_FILENAMES
 from _internal.nk_hook_gate.constants import (
@@ -87,7 +88,8 @@ def _extract_mcp_candidate_paths(
         return []
     if val_low.startswith("file://"):
         stripped = val[8:] if val_low.startswith("file:///") else val[7:]
-        return [stripped] if stripped else []
+        decoded = unquote(stripped).strip()
+        return [decoded] if decoded else []
     key_low = key_hint.lower()
     is_path_key = any(sub in key_low for sub in _MCP_PATH_KEY_SUBSTRINGS)
     if is_path_key:
@@ -189,6 +191,26 @@ def _check_mcp_staging_or_plan(
     return False, None
 
 
+def _check_mcp_lex_escapes(cand_str: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    """Verifica ADS, path traversal '..' ed escape symlink/reparse prima di risolvere il path MCP."""
+    if _has_ntfs_ads_stream(cand_str):
+        return {
+            "decision": "deny",
+            "reason": "Blocked call_mcp_tool with NTFS Alternate Data Stream path target.",
+        }
+    if ".." in cand_str.replace("\\", "/").split("/"):
+        return {
+            "decision": "deny",
+            "reason": "Blocked call_mcp_tool with parent directory traversal ('..') path target.",
+        }
+    if _has_ancestor_reparse_escape(cand_str, project_root):
+        return {
+            "decision": "deny",
+            "reason": "Blocked call_mcp_tool with symlink/reparse point escape path target.",
+        }
+    return None
+
+
 def _check_mcp_candidate_path(
     cand_str: str,
     project_root: Path,
@@ -197,17 +219,9 @@ def _check_mcp_candidate_path(
     ws_hub: Path,
     conv_id: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Valida un singolo percorso estratto da argomenti MCP contro ADS, reparse, Online e .staging/."""
-    if _has_ntfs_ads_stream(cand_str):
-        return {
-            "decision": "deny",
-            "reason": "Blocked call_mcp_tool with NTFS Alternate Data Stream path target.",
-        }
-    if _has_ancestor_reparse_escape(cand_str, project_root):
-        return {
-            "decision": "deny",
-            "reason": "Blocked call_mcp_tool with symlink/reparse point escape path target.",
-        }
+    """Valida un singolo percorso estratto da argomenti MCP contro ADS, traversal, reparse, Online e .staging/."""
+    if (esc_denial := _check_mcp_lex_escapes(cand_str, project_root)) is not None:
+        return esc_denial
     cand_path = _resolve_target_path(cand_str, project_root)
     if _is_nk_proget_online_target(cand_path):
         return _deny_online_readonly()

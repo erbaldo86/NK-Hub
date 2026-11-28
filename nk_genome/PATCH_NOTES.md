@@ -12,6 +12,15 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-GEN-5.1.0-STRESS-HARDENING] (2026-11-28)
+
+* **Wave `W0` (Sicurezza e Governance `P0`):** Indurisce `nk_hook_gate`, `win32_2pc_engine` (`Seqlock`, `lock_refreeze`, `sublane_consolidator`), `dast_sandbox_runner` (`e2e_and_audit`, `fe_shadow`) e `grid_tia`.
+* **Wave `W1` (Leak Risorse e TTL):** Attiva `_is_lane_expired`, `verify_hmac=True`, cleanup `journal_multi`, isolamento `TEMP` e `worker_budget <= 12`. Fissa `t_mut0` post-pool e blocca `PASS` su `0` mutanti in `value_matrix`.
+* **Wave `W2` (Coerenza RSI e Dual-Track):** Rende `diff_coverage.py` non vacuo su `0` branch. Cabla `ecosystem_verify` (`q_v2 >= 100.0`), `ecosystem_gates_ext`, `pareto_gate` Dual-Track, `oracle_bridge`, `saturation_thresholds.json` e bootstrap `112.72ms`.
+* **Wave `W3` (Prestazioni e Copertura `Grid-7`):** Riusa `nvme_base_cache`, sharda `dast_sandbox_runner` e regola LPT (`430` fast in `8.06s`, DAST `17.74s`). Ripristina copertura su `87` moduli (`586` test, `70/70` contratti, `true_branch 70.22%`).
+* **Wave `W4` (Igiene Modulare e Split `<= 350` LOC):** Pota `13` funzioni morte, rimuove `parallel_contracts.py` e `2` branch `hasattr`. Consolida `nk_common` (`facade_boot`, `win32_mutex`, `api_cache_helpers`, `paths`), splitta i moduli sotto `<= 350` LOC (`0` violazioni su `403` file `ast_guard`).
+* **Wave `W5` (Sync SSOT, Baseline, CI e Manuali):** Aggiorna `Pentad 4+1`, `repo_map.md` e `quality_baseline.json` (`82.63% / 70.22% / 79.08%`, `20.7s`). Certifica sigilli `SHA-256` (`469+2+382+2 = 855`), floor CI (`>= 72.0% / >= 62.0%`), manuali bilingui e `NK_Hub_OneClick_Package.zip`.
+
 ## [NK-GEN-5.0.1-OPT-MERGED] (2026-11-27)
 
 * **Indurimento Mutazione `Grid-7` (`5/5` Target):** Elimina `16/16` mutanti su `quality_diff_checker.py`, `16/16` su `profiles.py` e `16/16` su `value_matrix.py`.
@@ -139,6 +148,7 @@ I valori live certificati in [quality_baseline.json](../nk_tracking/quality_base
 * **Oracolo `DOM-04` e Skill Sync:** `rsi_convergence_engine` richiede `G_hard == 1` e `Q_v2 == 100.0` per `CONVERGED_OPTIMAL`, applica cap `49.9` su `FAIL` e `MIN_KILL_RATE_FLOOR = 0.80`. Le `11` skill, `AGENTS.md`, `tensor_rsi_v3_protocol.md`, i gemelli `nk-gate` (`6/6`) e `nk_genome/` recepiscono il floor `82.0%`.
 * **Promozione e Baseline (`quality_baseline.json`):** `NK-GEN-3.0.0-TENSOR-CORE` promuove `75` file atomici via `Win32 2PC`. La suite supera `355/355` test `PASS` (`17.3s`, `stmt 91.41%`, `branch 83.6%`, `combined 89.14%`).
 
+
 ## [NK-GEN-2.1.0-W6] (2026-11-23)
 
 * **Milestone e Promozione `Win32 2PC`:** `NK-GEN-2.1.0-W6` promuove `36` file in modo atomico. Mantiene `10` file invariati, `0` rimossi e `GOVERNANCE_OVERRIDE` su `6` percorsi protetti.
@@ -217,6 +227,7 @@ I valori live certificati in [quality_baseline.json](../nk_tracking/quality_base
 * **Convergenza RSI e Oracle Lock:** Il motore RSI segna `CONVERGED_OPTIMAL` (`delta_k: 0`, `fitness_q: 100.0`, `state_hash: 61a371c710ebdac3daad27b253456fbc9b4c0a40d6a1940ba20e7161d9fc080a`). `oracle_lock.json` certifica `404` file `VERIFIED` (`combined_sha256: e33d66b918ecc7c2a7fc5fd2c2270fd7317e013eff5ba3ffd15c399ded3b43db`).
 * **Suite Zero-Mock e Copertura:** `test_builder_120_coverage_part1.py` e `test_builder_120_coverage_part2.py` portano la suite a `605/605 PASS` (`100.0%`, `0` failed, `0` skipped, `115.12s`). La copertura raggiunge `statement 94.68%`, `true_branch 89.73%` e `branch 89.32%` e `combined 93.22%`.
 
+
 ## `[NK-MS-20261120-SOVEREIGN-STRESS-DUALMODE-TAS-V2]` (2026-11-20)
 
 * **Milestone e Brief:** `NK-MS-20261120-SOVEREIGN-STRESS-DUALMODE-TAS-V2` (`IB-20261120-06B7E3`, `v6.2.0-PreRelease-RSI`). Certifica l'ecosistema federato prima del rilascio.
@@ -252,14 +263,14 @@ I valori live certificati in [quality_baseline.json](../nk_tracking/quality_base
 * **Isolamento Sibling:** `isolated_test_runner.py` imposta `overlay_siblings: bool = False` per bloccare overlay `.staging/` di progetti fratelli.
 * **Suite Permanente:** la suite completa supera `527` test su `527` in stato `PASS` (`run_id: 51ba4f1f47`).
 
-## [NK-GEN-1.0.2-RSI] (2026-11-18)
+## `[NK-GEN-1.0.2-RSI]` (2026-11-18)
 
 * **Milestone:** `NK-GEN-1.0.2-RSI` consolida sicurezza mirror NVMe, scansione SAST esplicita e test di regressione tramite `Win32 2PC`.
 * **Mirror NVMe Isolato:** `isolated_test_runner.py` include `deploy/`, rileva sibling `NK_External_Projects` e blocca symlink, junction e tombstone root.
 * **Scanner SAST:** `sast_scanner.py` risolve i moduli tramite percorso esplicito `NK_Hub/scripts/...` senza ambiguità di directory.
 * **Suite Permanente:** la suite completa supera `527` test su `527` in stato `PASS` (`run_id: 174b8eb3ef`).
 
-## [NK-GEN-1.0.1-RSI] (2026-11-18)
+## `[NK-GEN-1.0.1-RSI]` (2026-11-18)
 
 * **Milestone:** `NK-GEN-1.0.1-RSI` consolida il Lotto 1 tramite promozione atomica `Win32 2PC`.
 * **Sicurezza `HookGateV2`:** il modulo `HookGateV2` rafforza i filtri anti-smuggling e anti-spoofing su shell e redazione.

@@ -21,9 +21,9 @@ from _internal.vibe_sprint_router.intent_track_classifier import resolve_intent_
 
 _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _DEFAULT_ACS: Dict[str, int] = {
-    "z1_tokens": 160_000, "z2_tokens": 185_000, "z3_tokens": 205_000,
-    "z1_steps": 120, "z2_steps": 150, "z3_steps": 180,
-    "velocity_floor": 140_000, "velocity_step_floor": 100, "velocity_jump": 25_000,
+    "z1_tokens": 250_000, "z2_tokens": 375_000, "z3_tokens": 480_000,
+    "z1_steps": 150, "z2_steps": 200, "z3_steps": 250,
+    "velocity_floor": 220_000, "velocity_step_floor": 120, "velocity_jump": 35_000,
 }
 _DEFAULT_CELLS: Dict[Tuple[ACSZoneLiteral, ModelTierLiteral], Dict[str, Any]] = {
     ("Z0", "NEON"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
@@ -131,6 +131,19 @@ def _select_acs_zone(
     return _resolve_acs_zone(cur_tok, prev_tok, steps, acs, fg_data if tokens_override is None else {})
 
 
+def _merge_acs_profile(cfg_json: Dict[str, Any], active_profile: str) -> Dict[str, Any]:
+    """Fonde le soglie ACS top-level con il profilo attivo per read_acs_state."""
+    merged: Dict[str, Any] = {**_DEFAULT_ACS}
+    top_acs = cfg_json.get("autonomous_context_shield")
+    if isinstance(top_acs, dict):
+        merged.update(top_acs)
+    profiles_map = cfg_json.get("profiles")
+    prof_entry = profiles_map.get(active_profile) if isinstance(profiles_map, dict) else None
+    if isinstance(prof_entry, dict) and isinstance(prof_entry.get("autonomous_context_shield"), dict):
+        merged.update(prof_entry["autonomous_context_shield"])
+    return merged
+
+
 def read_acs_state(
     workspace_root: Union[str, Path],
     conversation_id: Optional[str] = None,
@@ -139,9 +152,10 @@ def read_acs_state(
     steps_override: Optional[int] = None,
     zone_override: Optional[ACSZoneLiteral] = None,
 ) -> Tuple[ACSZoneLiteral, int, int]:
-    """Legge fastguard_<cid>.json e soglie ACS restituendo (ACSZone, tokens, steps)."""
-    raw_acs = _load_json_overlay(Path(workspace_root), "nk_genome/configs/saturation_thresholds.json").get("autonomous_context_shield")
-    acs = {**_DEFAULT_ACS, **(raw_acs if isinstance(raw_acs, dict) else {})}
+    """Legge fastguard_<cid>.json e soglie ACS per profilo restituendo (ACSZone, tokens, steps)."""
+    active_profile = (os.environ.get("NK_MODEL_PROFILE", "generation") or "generation").strip().lower() or "generation"
+    cfg_json = _load_json_overlay(Path(workspace_root), "nk_genome/configs/saturation_thresholds.json")
+    acs = _merge_acs_profile(cfg_json, active_profile)
     fg_data = _load_opt_fg(conversation_id, tokens_override, workspace_root)
     cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, fg_data)
     zone = _select_acs_zone(zone_override, cur_tok, prev_tok, steps, acs, fg_data, tokens_override)

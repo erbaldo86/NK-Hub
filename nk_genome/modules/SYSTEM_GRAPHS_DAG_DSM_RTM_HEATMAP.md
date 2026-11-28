@@ -2,13 +2,13 @@
 
 ## 1. Matrice DSM Aciclica (`scc_cycle_count == 0`)
 
-`NK Hub Generation` (`v1.0.0-Generation`, Milestone `NK-GEN-1.0.0`) mantiene il grafo Python privo di cicli Tarjan (`scc_cycle_count == 0`).
+`NK Hub Generation` (`v1.0.0-Generation`, Milestone `NK-GEN-5.1.0-STRESS-HARDENING`) mantiene il grafo Python privo di cicli Tarjan (`scc_cycle_count == 0`).
 I moduli Python evitano duplicati di classe e delegano i contratti condivisi a `scripts/schemas/` e `scripts/_internal/nk_common/`.
 Tutti i conteggi test e copertura live risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 
-* **Layer `L0` foglia (`scripts/schemas/`):** `dual_ledgers.py`, `nk_catalog_contracts.py` e `nk_ipc_contracts.py` non importano motori `L1..L3`.
-* **Zero duplicati:** `SBFLEngine`, `SBFLLocation`, `HealingSnapshotManager`, `KarpathySlicer` e `DSPyTelemetryHook` hanno un solo SSOT.
-* **Split `_internal/`:** tutti i sottomoduli restano entro `500` LOC sotto le facciate CLI compatibili.
+* **Layer `L0` foglia (`scripts/schemas/`):** `dual_ledgers.py`, `nk_catalog_contracts.py`, `nk_ipc_contracts.py` e `test_grid_contracts.py` non importano motori `L1..L3` (`parallel_contracts.py` rimosso).
+* **Zero duplicati:** `facade_boot`, `win32_mutex`, `api_cache_helpers`, `paths`, `HealingSnapshotManager` e `KarpathySlicer` hanno un solo SSOT.
+* **Split `_internal/`:** tutti i sottomoduli restano entro `350` LOC sotto le facciate CLI compatibili.
 
 ## 2. DAG Topologico di Kahn a `4` Layer
 
@@ -34,14 +34,14 @@ flowchart TD
 
 | ID | Area | Architettura `1.0.0-Generation` | Beneficio Chiave |
 | :--- | :--- | :--- | :--- |
-| `HM-01` | Plugin `nk-gate` | Unico `hooks.json` con `python -S -B -u` e `6/6` mirror | Zero duplicati |
+| `HM-01` | Plugin `nk-gate` | Unico `hooks.json` con `python -S -B -u`, `ast_alias_guard` e `6/6` mirror | Zero duplicati |
 | `HM-02` | Manifest JSON | Facciata `<= 800` tok e `7` shard `DOM-00..06.json` | Caricamento `O(1)` |
 | `HM-03` | `nk_genome/` | `00_GENOME_INDEX.md <= 950` tok e `Pentad Sovrana 4+1 <= 1.100` tok | Taglio contesto |
 | `HM-04` | Catalogo e Dashboard | `11` skill JIT, `6` sub-agenti foglia e `10` nodi `[0]..[9]` | Routing mirato |
 | `HM-05` | Onboarding `16` Shortcut | `8` shortcut legacy + `8` shortcut `Generation` in `nk_common.constants` | Boot singolo CLI |
-| `HM-06` | Sonde `GT-14` | `--emit-gt14-bundle --with-dast` in `%TEMP%/nk_diagnostics` | Audit unificato |
+| `HM-06` | Sonde `GT-14` & Dual-Track | `--emit-gt14-bundle --with-dast`, `diff_coverage.py` e `pareto_gate` Dual-Track | Audit unificato |
 | `HM-07` | Soglie `ACS` | Profilo `generation` (alias `carbon`): `160k/185k/205k` tok, `120/150/180` step, `1200` tier1 | Piu margine |
-| `HM-08` | Runner Pytest NVMe | `isolated_test_runner.py`, `--pytest-isolated`, `WIN32_DETACHED_FLAGS`, `PIDFileLock` | Zero crash `0xC000013A` |
+| `HM-08` | Runner Pytest NVMe | `nvme_base_cache.py`, `worker_budget <= 12`, `WIN32_DETACHED_FLAGS`, `PIDFileLock` | Zero crash `0xC000013A` |
 
 ## 4. Matrice RTM `GT-14`
 

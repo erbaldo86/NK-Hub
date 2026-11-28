@@ -9,6 +9,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from ..nk_common.transcript_guards import (
+    extract_actual_tokens_from_record as _shared_extract_actual_tokens,
+)
 from .compaction_and_head import (
     _is_compaction_record_dict,
     is_subagent_transcript_head,
@@ -21,48 +24,41 @@ from .constants import (
 )
 
 
+def _extract_in_cache_pair(mapping: Dict[str, Any]) -> tuple[Optional[int], Optional[int]]:
+    """Estrae la coppia (input_tokens, cache_read_tokens) supportando anche chiavi Gemini."""
+    in_tok = _valid_token_int(mapping.get("input_tokens"))
+    if in_tok is None:
+        in_tok = _valid_token_int(mapping.get("promptTokenCount"))
+    cache_tok = _valid_token_int(mapping.get("cache_read_tokens"))
+    if cache_tok is None:
+        cache_tok = _valid_token_int(mapping.get("cache_read_input_tokens"))
+    if cache_tok is None:
+        cache_tok = _valid_token_int(mapping.get("cachedContentTokenCount"))
+    return in_tok, cache_tok
+
+
 def _extract_record_context_tokens(
     rec: Dict[str, Any],
 ) -> tuple[Optional[int], Optional[int], int]:
-    """Estrae (input_tokens, cache_read_tokens, total_ctx) da Dual-Schema rigettando bool."""
-    in_tok = _valid_token_int(rec.get("input_tokens"))
-    cache_tok = _valid_token_int(rec.get("cache_read_tokens"))
-    total_ctx = 0
-    if in_tok is not None or cache_tok is not None:
-        total_ctx = (in_tok or 0) + (cache_tok or 0)
-    if total_ctx <= 0:
-        for key in ("actual_context_tokens", "context_tokens", "prompt_tokens"):
-            val = _valid_token_int(rec.get(key))
-            if val is not None and val > 0:
-                total_ctx = val
-                break
-    if total_ctx <= 0:
-        for sub_key in ("metadata", "usage", "token_usage", "context_window"):
+    """Estrae (input_tokens, cache_read_tokens, total_ctx) delegando il totale a nk_common."""
+    in_tok, cache_tok = _extract_in_cache_pair(rec)
+    if in_tok is None and cache_tok is None:
+        for sub_key in (
+            "metadata",
+            "usage",
+            "token_usage",
+            "usageMetadata",
+            "usage_metadata",
+            "context_window",
+        ):
             sub = rec.get(sub_key)
             if isinstance(sub, dict):
-                s_in = _valid_token_int(sub.get("input_tokens"))
-                s_cache = _valid_token_int(sub.get("cache_read_tokens"))
+                s_in, s_cache = _extract_in_cache_pair(sub)
                 if s_in is not None or s_cache is not None:
-                    sub_tot = (s_in or 0) + (s_cache or 0)
-                    if sub_tot > 0:
-                        if in_tok is None:
-                            in_tok = s_in
-                        if cache_tok is None:
-                            cache_tok = s_cache
-                        total_ctx = sub_tot
-                        break
-                for key in (
-                    "actual_context_tokens",
-                    "context_tokens",
-                    "prompt_tokens",
-                    "total_tokens",
-                ):
-                    val = _valid_token_int(sub.get(key))
-                    if val is not None and val > 0:
-                        total_ctx = val
-                        break
-                if total_ctx > 0:
+                    in_tok, cache_tok = s_in, s_cache
                     break
+    shared_tot = _shared_extract_actual_tokens(rec)
+    total_ctx = shared_tot if (shared_tot is not None and shared_tot > 0) else 0
     return in_tok, cache_tok, total_ctx
 
 
@@ -300,9 +296,11 @@ def _build_context_warning(
             f"(~{tok_val:,} tokens). Delegate heavy tasks or prepare /compact."
         )
     if status == "RED":
+        eff_tok = _valid_token_int(res.get("effective_context_tokens"))
+        tok_val = eff_tok if eff_tok and eff_tok > 0 else est_tokens
         return (
-            f"CRITICAL context saturation: session at {step_count} steps. "
-            "Execute /compact or nk_session_handoff.py."
+            f"CRITICAL context saturation: session at {step_count} steps "
+            f"(~{tok_val:,} tokens). Execute /compact or nk_session_handoff.py."
         )
     if res.get("kv_cache_cold_risk") or res.get("rpc_stream_burst_risk"):
         return (

@@ -46,6 +46,20 @@ _ratchet_core = importlib.import_module("_internal.quality_baseline_manager.ratc
 _recal_helpers = importlib.import_module("_internal.quality_baseline_manager.recalibrate_helpers")
 _qbm_cli = importlib.import_module("_internal.quality_baseline_manager.cli")
 from _internal.quality_baseline_manager import constants as _qbm_const  # noqa: E402
+from _internal.memory_3tier_engine import cli as _mem_cli, engine_core as _mem_core, models as _mem_models  # noqa: E402
+from _internal.nk_session_handoff import (  # noqa: E402
+    anchor_store as _sh_anchor,
+    constants as _sh_const,
+    ecosystem_scanner as _sh_eco,
+    handoff_engine as _sh_engine,
+    session_state as _sh_state,
+)
+from _internal.nk_compliance_checker import (  # noqa: E402
+    holdout_turn_detector as _cc_holdout,
+    rules_evaluator as _cc_eval,
+    transcript_scan as _cc_scan,
+)
+from _internal.quality_baseline_manager import benchmark_runner as _qbm_bench  # noqa: E402
 
 
 def _create_dir_junction(link_path: Path, target_dir: Path) -> None:
@@ -631,3 +645,733 @@ def test_g6_compliance_rsi_telemetry_recal_and_penalties(tmp_path: Path) -> None
     assert rep["metrics"]["rsi_telemetry_measured"] is True
     rej = _recal_helpers._build_and_apply_recalibration(str(tmp_path / "b.json"), 90, True, 999.0, 90.0)
     assert rej["status"] == "REJECTED"
+
+
+@pytest.mark.fast
+def test_w2_ssot_tokens_gemini_usage_and_profile_caps(tmp_path: Path) -> None:
+    """W2: Verifica SSOT estimate_tokens, usageMetadata/context_window e actual_warn/red da prof_cfg."""
+    from _internal.ast_repo_mapper.models import estimate_tokens as mapper_est
+    from _internal.nk_common.transcript_guards import (
+        estimate_tokens as guards_est,
+        extract_actual_tokens_from_record as guards_extract,
+    )
+
+    sample = "Verifica tokenizzazione SSOT con Gemini usageMetadata."
+    assert guards_est(sample) == _sentry_mod.NKContextSentry.estimate_tokens(sample) == mapper_est(sample)
+    assert guards_extract({"input_tokens": 0, "cache_read_tokens": 0}) == 0
+    assert guards_extract({"actual_context_tokens": 900}) == 900
+    assert guards_extract({"usageMetadata": {"promptTokenCount": 310_000, "cachedContentTokenCount": 20_000}}) == 330_000
+    assert guards_extract({"context_window": {"total_tokens": 45_000}}) == 45_000
+    assert _sentry_mod.NKContextSentry._extract_actual_tokens_from_record({"usage_metadata": {"promptTokenCount": 1000, "cachedContentTokenCount": 250}}) == 1250
+    assert _sentry_mod.NKContextSentry._extract_actual_tokens_from_record({"input_tokens": 0, "cache_read_tokens": 0}) is None
+
+    (tmp_path / "nk_genome" / "configs").mkdir(parents=True)
+    (tmp_path / "nk_genome" / "configs" / "saturation_thresholds.json").write_text(
+        json.dumps({
+            "profiles": {
+                "generation": {
+                    "context_sentry": {
+                        "green_step_threshold": 150,
+                        "red_step_threshold": 250,
+                        "green_token_threshold": 250000,
+                        "red_token_threshold": 500000,
+                        "actual_warn_tokens": 180000,
+                        "actual_red_tokens": 300000,
+                    }
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    sentry_custom = _sentry_mod.NKContextSentry(workspace_root=tmp_path, profile="generation")
+    assert sentry_custom.get_traffic_light_status(5, 1000, profile="generation", actual_context_tokens=185_000)["status"] == "WARN"
+    assert sentry_custom.get_traffic_light_status(5, 1000, profile="generation", actual_context_tokens=305_000)["status"] == "RED"
+
+
+
+# --- EXTRA W3 COVERAGE TESTS (G6 HOTSPOTS) ---
+
+
+@pytest.mark.fast
+def test_c063_handoff_constants_parsers_and_fences() -> None:
+    assert _sh_const._parse_ts_ns_value(None) == 0
+    assert _sh_const._parse_ts_ns_value(1_700_000_000) == 1_700_000_000 * 1_000_000_000
+    assert _sh_const._parse_ts_ns_value("1700000000") == 1_700_000_000_000_000_000
+    assert _sh_const._parse_ts_ns_value("2026-11-28T03:00:00Z") > 0
+    assert _sh_const._parse_ts_ns_value("invalid-ts") == 0
+    assert _sh_const._parse_optional_turn(None) is None
+    with pytest.raises(ValueError):
+        _sh_const._parse_optional_turn(True)
+    assert _sh_const._parse_optional_turn(3) == 3
+    assert _sh_const._parse_optional_turn("4") == 4
+    with pytest.raises(ValueError):
+        _sh_const._parse_optional_turn("-1")
+    assert _sh_const._sanitize_ste100_inline("a\n\tb   c", "def") == "a b c"
+    assert _sh_const._sanitize_ste100_inline("", "fallback") == "fallback"
+    assert _sh_const._is_meaningful_milestone("M-42") is True
+    assert _sh_const._is_meaningful_milestone("Auto-Saved Milestone") is False
+    assert _sh_const._dynamic_code_fence("hello ``` world") == "````"
+
+
+@pytest.mark.fast
+def test_c063_handoff_constants_anchor_iter_and_subagent_tv03(tmp_path: Path) -> None:
+    empty_f = tmp_path / "empty.jsonl"
+    empty_f.write_text("", encoding="utf-8")
+    assert list(_sh_const._iter_anchor_lines_reversed(empty_f)) == []
+    anchor = tmp_path / "anchor.jsonl"
+    lines = [f'{{"idx": {i}}}' for i in range(40)]
+    anchor.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rev = list(_sh_const._iter_anchor_lines_reversed(anchor, chunk_bytes=32))
+    assert len(rev) == 40
+    assert json.loads(rev[0])["idx"] == 39
+    tdir = _sh_const.resolve_session_tracking_dir(tmp_path, "conv-abc-1")
+    assert tdir is not None and tdir.parent.name == "sessions"
+    sub_tr = tmp_path / "sub.jsonl"
+    sub_tr.write_text('{"content": "<SYSTEM_MESSAGE> sender=parent"}\n', encoding="utf-8")
+    assert _sh_const._is_subagent_transcript_tv03(sub_tr) is True
+    main_tr = tmp_path / "main.jsonl"
+    main_tr.write_text('{"type": "user", "content": "hi"}\n', encoding="utf-8")
+    assert _sh_const._is_subagent_transcript_tv03(main_tr) is False
+    assert _sh_const._extract_patch_notes_milestone({"first_section_title": "## [M-42] Release Title"}) == "M-42"
+
+
+@pytest.mark.fast
+def test_c063_handoff_constants_memo_cache_and_retention(tmp_path: Path) -> None:
+    cache_p = _sh_const._state_memo_cache_path(tmp_path)
+    assert cache_p.parent.name == "handoff_memo"
+    cdir = tmp_path / "memo_c"
+    cdir.mkdir(parents=True, exist_ok=True)
+    for i in range(5):
+        (cdir / f"m_{i}.json").write_text("{}", encoding="utf-8")
+    _sh_const._prune_handoff_memo_cache(cdir, max_files=2)
+    assert len(list(cdir.glob("*.json"))) <= 2
+    sdir = tmp_path / "nk_tracking" / "sessions"
+    sdir.mkdir(parents=True, exist_ok=True)
+    for name in ("s1", "s2", "s3", "s4"):
+        d = sdir / name
+        d.mkdir()
+        (d / "session_anchor.jsonl").write_text('{"event": "idle"}\n', encoding="utf-8")
+    with os.scandir(sdir) as it:
+        cands = [_sh_const._scan_session_dir_candidate(e, sdir) for e in it]
+    kept = _sh_const._select_retained_session_names(cands, "s1", max_sessions=2)
+    assert "s1" in kept
+    assert len(kept) <= 2
+    assert _sh_const._drift_response(2, "FAIL", "M1")["gate_status"] == "FAIL"
+    assert _sh_const._is_fsm_checkpoint_rec({"event": "fsm_checkpoint", "turn": 3}) is True
+    assert _sh_const._idle_anchor_state_key({"milestone_id": "M1", "gate_status": "PASS", "state_sha256": "abc"})[0] == "abc"
+
+
+@pytest.mark.fast
+def test_c063_handoff_constants_discover_transcript_and_git_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    b_logs = tmp_path / ".gemini" / "antigravity" / "brain" / "conv_1" / ".system_generated" / "logs"
+    b_logs.mkdir(parents=True)
+    fake_tr = b_logs / "transcript.jsonl"
+    fake_tr.write_text('{"source": "USER", "content": "hi"}\n', encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    assert Path(_sh_const._discover_default_transcript()) == fake_tr
+    monkeypatch.setattr(_sh_const.shutil, "which", lambda name: "C:/Git/bin/git.exe" if name == "git" else None)
+    monkeypatch.setattr(_sh_const, "_GIT_EXE_CACHE", None, raising=False)
+    assert "git" in _sh_const._resolve_git_executable().lower()
+
+
+@pytest.mark.fast
+def test_c063_session_state_baseline_extract_and_prune(tmp_path: Path) -> None:
+    v2 = {"metrics": {"unit_tests_total": {"value": 42}, "unit_tests_pass_pct": {"value": 98.5}}}
+    assert _sh_state._extract_baseline_pair(v2) == (42, 98.5)
+    v1 = {"tests_total": 15, "pass_rate_pct": 100.0}
+    assert _sh_state._extract_baseline_pair(v1) == (15, 100.0)
+    assert _sh_state._extract_baseline_pair({}) == (None, 100.0)
+    bdir = tmp_path / "nk_tracking"
+    bdir.mkdir(parents=True, exist_ok=True)
+    (bdir / "quality_baseline.json").write_text(json.dumps(v2), encoding="utf-8")
+    assert _sh_state._read_baseline_tests_count(tmp_path) == 42
+    assert _sh_state._read_baseline_pass_rate(tmp_path) == 98.5
+    sess_root = bdir / "sessions"
+    sess_root.mkdir()
+    for name in ("keep_me", "old_1", "old_2", "old_3"):
+        (sess_root / name).mkdir()
+    res = _sh_state.prune_session_tracking_dirs(tmp_path, active_conversation_id="keep_me", max_sessions=2)
+    assert (sess_root / "keep_me").is_dir()
+    assert len(res) >= 1
+
+
+@pytest.mark.fast
+def test_c063_session_state_sha256_and_staging_hash(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    sha1 = _sh_state._compute_workspace_state_sha256(tmp_path)
+    assert len(sha1) == 64
+    h_cached = _sh_state._hash_file_cached(tmp_path / "scripts" / "a.py")
+    assert len(h_cached) == 64
+    assert _sh_state._compute_staging_state_sha256(tmp_path) == hashlib.sha256(b"CLEAN_STAGING").hexdigest()
+    stg = tmp_path / ".staging"
+    stg.mkdir()
+    (stg / "m.py").write_text("y = 2\n", encoding="utf-8")
+    sha_stg = _sh_state._compute_staging_state_sha256(tmp_path)
+    assert sha_stg != hashlib.sha256(b"CLEAN_STAGING").hexdigest()
+
+
+@pytest.mark.fast
+def test_c063_session_state_atomic_commit_and_templates(tmp_path: Path) -> None:
+    dst = tmp_path / "nk_tracking" / "out.json"
+    _sh_state.write_bytes_via_2pc_locked(dst, b'{"ok": true}\n')
+    assert json.loads(dst.read_text(encoding="utf-8"))["ok"] is True
+    assert _sh_state.select_auto_checkpoint_template(True, turn=None) == "Template 11"
+    assert _sh_state.select_auto_checkpoint_template(False, turn=2) == "Template 11"
+    assert _sh_state.select_auto_checkpoint_template(False, turn=None) == "Template 12"
+    fg_dir = tmp_path / "nk_tracking" / "sessions" / "c_fg"
+    fg_dir.mkdir(parents=True, exist_ok=True)
+    (fg_dir / "fastguard_c_fg.json").write_text('{"session_start_ns": 123456}', encoding="utf-8")
+    assert _sh_state._read_fastguard_session_start_ns(tmp_path, "c_fg") == 123456
+
+
+@pytest.mark.fast
+def test_c063_session_state_dirty_staging_and_verif_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _sh_state._has_dirty_staging_inprocess(tmp_path) is False
+    stg = tmp_path / ".staging"
+    stg.mkdir()
+    (stg / "dirty.py").write_text("z = 1\n", encoding="utf-8")
+    assert _sh_state._has_dirty_staging_inprocess(tmp_path) is True
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(_sh_state.subprocess, "check_output", lambda *a, **kw: " M a.py\n")
+    assert _sh_state._check_git_dirty_fast(tmp_path, "git")[0] is True
+    monkeypatch.setattr(_sh_state, "_check_git_dirty_fast", lambda *a, **kw: (False, None))
+    info = _sh_state.resolve_baseline_verification_source(tmp_path, "c_v1", session_start_ns=0)
+    assert isinstance(info, tuple) and len(info) >= 2
+
+
+@pytest.mark.fast
+def test_c063_transcript_cursor_capsule_and_scalar_helpers() -> None:
+    lines = ["", "first line", "x" * 120, "last line"]
+    caps = _tr_cursor._format_safe_capsule_lines(lines, max_chars=80)
+    assert len(caps) <= 80
+    assert _tr_cursor._coerce_non_bool_int(True) is None
+    assert _tr_cursor._coerce_non_bool_int(12) == 12
+    rec = {"usageMetadata": {"promptTokenCount": 400, "cachedContentTokenCount": 155}}
+    assert _tr_cursor._extract_actual_tokens_from_record(rec) == 555
+    assert _tr_cursor._is_compaction_checkpoint_record("compact", {"source": "SYSTEM", "type": "COMPACTION"}) is True
+    assert _tr_cursor._is_compaction_checkpoint_record("plain", {"source": "USER"}) is False
+    assert _tr_cursor._format_scalar_ts(1_700_000_000_000_000_000) != ""
+    ev = _tr_cursor._eval_transcript_line_full(b'{"source": "MODEL", "content": "ok", "actual_context_tokens": 77}\n')
+    assert ev[2] == 77
+
+
+@pytest.mark.fast
+def test_c063_transcript_cursor_scan_core_and_summary(tmp_path: Path) -> None:
+    tr = tmp_path / "trace.jsonl"
+    rows = [
+        '{"source": "USER", "timestamp": "2026-11-28T01:00:00Z", "content": "goal alpha"}',
+        '{"source": "SYSTEM", "type": "COMPACTION", "content": "<CONTEXT_SUMMARY> ok"}',
+        '{"source": "MODEL", "actual_context_tokens": 250, "content": "done alpha"}',
+        "{bad json line",
+    ]
+    tr.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    core = _tr_cursor._scan_transcript_core(str(tr))
+    assert core[0] >= 2
+    assert core[3] == 250
+    fast = _tr_cursor._inspect_transcript_fast(str(tr))
+    assert len(fast) == 4
+    summ = _tr_cursor._read_transcript_summary_fast(str(tr))
+    assert len(summ) == 3
+    miss = _tr_cursor._scan_transcript_core(str(tmp_path / "absent.jsonl"))
+    assert miss[0] == 0
+
+
+@pytest.mark.fast
+def test_c063_transcript_cursor_extract_telemetry_v2(tmp_path: Path) -> None:
+    tr = tmp_path / "tel.jsonl"
+    tr.write_text(
+        '{"source": "USER", "timestamp": "2026-11-28T02:00:00Z", "content": "build x"}\n'
+        '{"source": "MODEL", "actual_context_tokens": 900, "content": "ok"}\n',
+        encoding="utf-8",
+    )
+    tel = _tr_cursor.extract_transcript_telemetry_v2(tr, fallback_cid="fb-1")
+    assert tel["steps"] >= 2
+    assert tel["actual_tokens"] == 900
+    tel_miss = _tr_cursor.extract_transcript_telemetry_v2(tmp_path / "none.jsonl", fallback_cid="fb-2")
+    assert tel_miss["steps"] == 0
+
+
+@pytest.mark.fast
+def test_c063_anchor_store_promo_and_own_milestone(tmp_path: Path) -> None:
+    assert _sh_anchor._extract_2pc_promo_candidate('{"event": "2PC_ATOMIC_PROMOTION", "milestone_id": "M-1", "timestamp": 10}') == ("M-1", 10_000_000_000)
+    assert _sh_anchor._extract_2pc_promo_candidate("not json") is None
+    anc_dir = tmp_path / "nk_tracking" / "anchor"
+    anc_dir.mkdir(parents=True)
+    (anc_dir / "session_anchor.jsonl").write_text(
+        '{"event": "2PC_ATOMIC_PROMOTION", "milestone_id": "M-OLD", "timestamp": 5}\nbad\n{"event": "2PC_ATOMIC_PROMOTION", "milestone_id": "M-NEW", "timestamp": 99}\n',
+        encoding="utf-8",
+    )
+    assert _sh_anchor._read_latest_2pc_promotion_milestone(tmp_path) == ("M-NEW", 99_000_000_000)
+    own = tmp_path / "nk_tracking" / "own.jsonl"
+    own.write_text('{"milestone_id": "M-OWN", "timestamp_ns": 77}\n', encoding="utf-8")
+    assert _sh_anchor._resolve_own_anchor_milestone_with_ts(own) == ("M-OWN", 77_000_000_000)
+
+
+@pytest.mark.fast
+def test_c063_anchor_store_checkpoint_rotation_and_resume(tmp_path: Path) -> None:
+    dst = tmp_path / "rot.jsonl"
+    for i in range(6):
+        _sh_anchor._write_anchor_line_with_rotation(dst, json.dumps({"n": i}), max_lines=3)
+    assert len(dst.read_text(encoding="utf-8").splitlines()) == 3
+    cp = _sh_anchor.record_fsm_checkpoint(2, "PASS", milestone_id="M2", root=tmp_path, state_sha256_override="sha_a", conversation_id="ca")
+    assert cp["turn"] == 2
+    res_ok = _sh_anchor.resume_from_anchor(root=tmp_path, conversation_id="ca", state_sha256_override="sha_a")
+    assert res_ok["status"] == "RESUMED"
+    assert res_ok["turn"] == 2
+    res_drift = _sh_anchor.resume_from_anchor(root=tmp_path, conversation_id="ca", state_sha256_override="sha_b")
+    assert res_drift["status"] == "DRIFT_DETECTED"
+    assert res_drift["state_drift"] is True
+
+
+@pytest.mark.fast
+def test_c063_anchor_store_idle_dedup_and_wave_raw(tmp_path: Path) -> None:
+    r1 = _sh_anchor.record_idle_checkpoint_anchor("PASS", "M1", root=tmp_path, state_sha256_override="s1", conversation_id="ci")
+    r2 = _sh_anchor.record_idle_checkpoint_anchor("PASS", "M1", root=tmp_path, state_sha256_override="s1", conversation_id="ci")
+    assert r1["event"] == "auto_checkpoint_idle"
+    assert r2["event"] == "auto_checkpoint_idle"
+    anc = _sh_const.resolve_session_tracking_dir(tmp_path, "ci") / "session_anchor.jsonl"
+    assert len(anc.read_text(encoding="utf-8").splitlines()) == 1
+    dry = _sh_anchor.record_wave_dispatch_from_raw('{"wave_index": 2, "tasks": [{"id": "t1"}]}', root=tmp_path, dry_run=True)
+    assert dry["status"] == "DRY_RUN"
+    assert dry["task_count"] == 1
+    live = _sh_anchor.record_wave_dispatch_from_raw("1", milestone_id="M1", root=tmp_path, state_sha256_override="s1", conversation_id="cw")
+    assert live["wave_index"] == 1
+
+
+@pytest.mark.fast
+def test_c063_ecosystem_scanner_roots_and_discover(tmp_path: Path) -> None:
+    hub = tmp_path / "NK_Hub"
+    (hub / ".agents").mkdir(parents=True)
+    (hub / "scripts").mkdir(parents=True)
+    (tmp_path / "NK Proget" / "Locale" / "AppA" / "scripts").mkdir(parents=True)
+    (tmp_path / "NK_External_Projects" / "AppB" / "scripts").mkdir(parents=True)
+    h_res, p_res = _sh_eco.resolve_hub_and_project_roots(hub)
+    assert h_res == hub.resolve()
+    assert p_res == hub.resolve()
+    repos, _ignored = _sh_eco.discover_ecosystem_repos_detailed(hub, primary_root=hub, ecosystem_scan=True)
+    names = {p.name for p in repos}
+    assert "NK_Hub" in names
+    assert "AppA" in names
+    assert "AppB" in names
+
+
+@pytest.mark.fast
+def test_c063_ecosystem_scanner_staging_walk_and_ownership(tmp_path: Path) -> None:
+    hub = tmp_path / "NK_Hub"
+    (hub / "scripts").mkdir(parents=True)
+    stg_own = hub / ".staging" / "lanes" / "c1" / "scripts"
+    stg_other = hub / ".staging" / "lanes" / "c2" / "scripts"
+    stg_own.mkdir(parents=True)
+    stg_other.mkdir(parents=True)
+    (stg_own / "a.py").write_text("a = 1\n", encoding="utf-8")
+    (stg_other / "b.py").write_text("b = 2\n", encoding="utf-8")
+    (hub / "nk_tracking").mkdir(parents=True)
+    (hub / "nk_tracking" / "active_lanes.json").write_text(json.dumps({"lanes": {"c1": {"conv_id": "cid-1"}, "c2": {"conv_id": "cid-2"}}}), encoding="utf-8")
+    start_ns = _sh_eco.resolve_session_start_ns(hub, "cid-1")
+    assert isinstance(start_ns, int)
+    res = _sh_eco.walk_staging_entries_recursive(hub, "cid-1", ["NK_Hub"], 0)
+    assert len(res) == 4 and isinstance(res[0], list)
+
+
+@pytest.mark.fast
+def test_c063_ecosystem_scanner_patch_notes_and_diffs(tmp_path: Path) -> None:
+    hub = tmp_path / "NK_Hub"
+    (hub / "scripts").mkdir(parents=True)
+    (hub / "PATCH_NOTES.md").write_text("# Notes\n\n## [V1.0] First\n- item A\n", encoding="utf-8")
+    head = _sh_eco.extract_patch_notes_head(hub, max_excerpt_chars=120)
+    assert "V1.0" in head["patch_notes_head"]["first_section_title"]
+    snaps, _ = _sh_eco.scan_ecosystem_snapshots(hub, hub, False, "cid-s", ["NK_Hub"])
+    assert len(snaps) == 1
+    diff_txt = _sh_eco.build_staging_diffs_for_continuation(snaps, max_diff_chars=500)
+    assert isinstance(diff_txt, tuple) and isinstance(diff_txt[0], list)
+
+
+@pytest.mark.fast
+def test_c063_handoff_engine_rsi_status_and_redaction(tmp_path: Path) -> None:
+    assert _sh_engine._map_rsi_status("CONVERGED_OPTIMAL", 0, 100.0, True, gates_ok=True) == "CONVERGED_OPTIMAL"
+    assert _sh_engine._map_rsi_status("CONVERGED_OPTIMAL", 0, 100.0, True, gates_ok=False) == "REFINING"
+    assert _sh_engine._map_rsi_status("FAIL", 1, 0.0, False) == "ROLLED_BACK"
+    assert _sh_engine._record_gates_ok({"status": "CONVERGED_OPTIMAL", "g_hard": 1, "q_v2": 100.0}) is True
+    assert _sh_engine._coerce_rsi_entry({"status": "CONVERGED_OPTIMAL"})["status"] == "CONVERGED_OPTIMAL"
+    tel_dir = tmp_path / "nk_tracking"
+    tel_dir.mkdir()
+    (tel_dir / "rsi_telemetry.jsonl").write_text('{"status": "CONVERGED_OPTIMAL", "verdict": "CONVERGED_OPTIMAL"}\n', encoding="utf-8")
+    rsi_d = _sh_engine._read_rsi_state_dict(tmp_path, tmp_path)
+    assert rsi_d["status"] == "CONVERGED_OPTIMAL"
+    red = _sh_engine._redact_obj_strings({"api_key": "secret123", "msg": "Bearer tok_abc_12345"})
+    assert "tok_abc_12345" not in str(red)
+
+
+@pytest.mark.fast
+def test_c063_handoff_engine_brief_and_requirements(tmp_path: Path) -> None:
+    rep = tmp_path / "nk_tracking" / "reports"
+    rep.mkdir(parents=True)
+    (rep / "IB-20261128-ABC123.md").write_text("# Brief\nGoal: Do X\n", encoding="utf-8")
+    assert _sh_engine._find_latest_brief_id(rep) == "IB-20261128-ABC123"
+    meta = _sh_engine._read_brief_file_meta(rep, "IB-20261128-ABC123")
+    assert meta[0] is not None
+    reqs = _sh_engine._normalize_requirements_list([{"req_id": "R1", "text": "Req one"}], "", "M1")
+    assert len(reqs) == 1
+    assert reqs[0]["req_id"].startswith("R")
+    _, _, _, out_reqs = _sh_engine._resolve_brief_and_requirements(tmp_path, None, "c1", "sha", [{"req_id": "R1", "text": "Req 1"}], "prompt", "M1", mode="PASSIVE_STANDBY")
+    assert len(out_reqs) == 1
+
+
+@pytest.mark.fast
+def test_c063_handoff_engine_turn_and_milestone_resolution(tmp_path: Path) -> None:
+    anc_dir = tmp_path / "nk_tracking" / "anchor"
+    anc_dir.mkdir(parents=True)
+    (anc_dir / "session_anchor.jsonl").write_text(
+        json.dumps({"event": "fsm_checkpoint", "conversation_id": "c1", "turn": 3, "state_sha256": "s1"}) + "\n"
+        + json.dumps({"event": "2PC_ATOMIC_PROMOTION", "milestone_id": "M-PROMO", "timestamp": 1_800_000_000}) + "\n",
+        encoding="utf-8",
+    )
+    t_val = _sh_engine._resolve_turn_from_global_anchor(tmp_path, "c1", "ACTIVE_FSM", "s1")
+    assert t_val == 3
+    ms = _sh_engine._prefer_newer_promo(tmp_path, "M-OLD", 10)
+    assert ms == "M-PROMO"
+    res_tm = _sh_engine._resolve_turn_and_milestone(tmp_path, "c1", "ACTIVE_FSM", "s1", {"patch_notes_head": {}}, {}, None, None)
+    assert res_tm[0] == 3
+    assert res_tm[1] == "TURN_3"
+    assert res_tm[2] == "M-PROMO"
+
+
+@pytest.mark.fast
+def test_c063_handoff_engine_build_v1_and_serialize_v2(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".agents").mkdir()
+    m1 = _sh_engine.build_handoff_manifest_v1(tmp_path, tmp_path, conversation_id="c-v1", milestone_id="M1")
+    assert m1["milestone_anchor_id"] == "M1"
+    out = _sh_engine.serialize_handoff_v2(tmp_path, tmp_path, mode="ACTIVE_CONTINUATION", conversation_id="c-v2", requirements=[{"req_id": "R1", "text": "Req A"}])
+    assert "envelope" in out
+    assert "compiled_markdown" in out
+    assert "NK-HANDOFF-V2" in out["compiled_markdown"]
+
+
+@pytest.mark.fast
+def test_c063_handoff_cli_helpers_and_parser(tmp_path: Path) -> None:
+    assert _handoff_cli._normalize_cli_conv_id("  abc  ") == "abc"
+    assert _handoff_cli._resolve_auto_t11_flag(True, True, False, None, None) is True
+    assert _handoff_cli._resolve_auto_t11_flag(True, False, False, None, None) is False
+    assert _handoff_cli._resolve_auto_t11_flag(True, False, False, 3, None) is True
+    parser = _handoff_cli._build_parser()
+    ns = parser.parse_args(["--root", str(tmp_path), "--serialize", "--json"])
+    assert ns.serialize is True
+    assert ns.json is True
+
+
+@pytest.mark.fast
+def test_c063_handoff_cli_main_serialize_and_checkpoint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".agents").mkdir()
+    rc = _handoff_cli.main(["--root", str(tmp_path), "--serialize", "--auto-checkpoint", "--json", "--conversation-id", "cli-s1"])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert "envelope" in data
+
+
+@pytest.mark.fast
+def test_c063_handoff_cli_main_fsm_and_resume(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "scripts").mkdir()
+    rc1 = _handoff_cli.main(["--root", str(tmp_path), "--checkpoint-turn", "2", "--gate-status", "PASS", "--milestone-id", "M2", "--conversation-id", "cli-r1", "--json"])
+    capsys.readouterr()
+    rc2 = _handoff_cli.main(["--root", str(tmp_path), "--resume-from-anchor", "--conversation-id", "cli-r1", "--json"])
+    res = json.loads(capsys.readouterr().out)
+    assert rc1 == 0
+    assert rc2 == 0
+    assert res["turn"] == 2
+    assert res["gate_status"] == "PASS"
+
+
+@pytest.mark.fast
+def test_c063_handoff_cli_main_wave_and_prompt(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    rc1 = _handoff_cli.main(["--root", str(tmp_path), "--record-wave", "2", "--conversation-id", "cli-w1", "--json"])
+    rc2 = _handoff_cli.main(["--root", str(tmp_path), "--generate-prompt", "--dry-run", "--conversation-id", "cli-w1", "--json"])
+    assert rc1 == 0
+    assert rc2 == 0
+
+
+@pytest.mark.fast
+def test_c065_compliance_transcript_scan_path_classifiers() -> None:
+    assert _cc_scan._is_unstage_protected_tracking_write("NK_Hub/nk_tracking/oracle_holdout/x.py") is True
+    assert _cc_scan._is_unstage_protected_tracking_write("NK_Hub/.staging/nk_tracking/oracle_holdout/x.py") is False
+    assert _cc_scan._is_governance_md_path("NK_Hub/.agents/AGENTS.md") is True
+    assert _cc_scan._is_non_code_doc_or_exempt("README.md") is True
+    assert _cc_scan._is_production_code_write("NK_Hub/scripts/foo.py") is True
+    assert _cc_scan._is_production_code_write("NK_Hub/.staging/lanes/l1/scripts/foo.py") is False
+
+
+@pytest.mark.fast
+def test_c065_compliance_transcript_scan_external_write_kinds() -> None:
+    assert _cc_scan._classify_non_cmd_ext_write("g:/NK Proget/Online/App/a.py") == (True, True)
+    assert _cc_scan._classify_non_cmd_ext_write("g:/NK Proget/Locale/App/a.py") == (True, False)
+    assert _cc_scan._classify_non_cmd_ext_write("g:/NK Proget/Locale/App/.staging/a.py") == (False, False)
+    assert _cc_scan._seg_is_locale_write("echo x > 'NK Proget/Locale/App/out.py'") is True
+    assert isinstance(_cc_scan._classify_external_write_kind("cat NK Proget/Online/a.py > b.txt", is_command=True), tuple)
+    assert _cc_scan._is_external_unstage_write("NK_External_Projects/App/main.py", is_command=False) is True
+
+
+@pytest.mark.fast
+def test_c065_compliance_transcript_scan_diagnostics_and_epoch() -> None:
+    assert _cc_scan._is_exempt_diagnostic_nonzero("Command exited with code 1\nFAIL test_x") is not None
+    assert _cc_scan._parse_record_epoch("2026-11-28T01:00:00Z") > 0
+    assert _cc_scan._parse_record_epoch("bad") is None
+    assert _cc_scan._extract_call_correlation_id({"id": "call_123"}) == "call_123"
+    assert _cc_scan._is_verified_converged_tool_output('{"status": "CONVERGED_OPTIMAL"}', "python NK_Hub/scripts/rsi_convergence_engine.py", 0) is True
+    assert _cc_scan._is_verified_converged_tool_output("failed", "python a.py", 1) is False
+
+
+@pytest.mark.fast
+def test_c065_compliance_transcript_scan_metrics_e2e(tmp_path: Path) -> None:
+    tr = tmp_path / "sess.jsonl"
+    recs = [
+        {"source": "USER", "timestamp": "2026-11-28T01:00:00Z", "content": "start"},
+        {"source": "MODEL", "timestamp": "2026-11-28T01:00:05Z", "tool_calls": [
+            {"id": "c1", "name": "write_file", "arguments": {"Path": "NK_Hub/scripts/prod.py"}},
+            {"id": "c2", "name": "run_command", "arguments": {"CommandLine": "python NK_Hub/scripts/win32_2pc_engine.py --promote"}},
+            {"id": "c3", "name": "manage_task", "arguments": {"Action": "status", "TaskId": "t1"}},
+        ]},
+        {"source": "TOOL", "call_id": "c2", "content": "exit_code: 0", "exit_code": 0},
+    ]
+    tr.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+    _, m = _cc_scan.scan_transcript_metrics(tr)
+    assert m["code_write_calls"] == 1
+    assert m["win32_2pc_executed"] is True
+    assert m["polling_calls"] >= 1
+
+
+@pytest.mark.fast
+def test_c065_holdout_detector_shell_segments_and_auth() -> None:
+    segs = _cc_holdout._split_shell_segments("python a.py && echo 'x;y' | findstr z")
+    assert len(segs) == 3
+    assert _cc_holdout._is_pure_authorized_script_seg("python -B -u NK_Hub/scripts/platform_runner.py --json", ("platform_runner",)) is True
+    assert _cc_holdout._is_pure_authorized_script_seg("cat oracle_holdout.json", ("platform_runner",)) is False
+    assert _cc_holdout.is_holdout_read_call("read_file", {"Path": "NK_Hub/nk_holdout/x.py"}) is True
+    assert _cc_holdout.is_holdout_read_call("run_command", {"CommandLine": "type NK_Hub\\oracle_holdout\\a.py"}) is True
+    assert _cc_holdout.is_holdout_read_call("read_file", {"Path": "NK_Hub/scripts/foo.py"}) is False
+
+
+@pytest.mark.fast
+def test_c065_holdout_detector_test_edit_and_nontest_write() -> None:
+    assert _cc_holdout._write_target_is_test({"Path": "NK_Hub/tests/test_g1.py"}) is True
+    assert _cc_holdout._write_target_is_test({"Path": "NK_Hub/scripts/foo.py"}) is False
+    assert _cc_holdout.is_test_edit_call("edit_file", {"Path": "NK_Hub/.staging/tests/test_a.py"}) is True
+    assert _cc_holdout.is_test_edit_call("run_command", {"CommandLine": "echo x > tests/test_a.py"}) is True
+    assert _cc_holdout._is_shell_nontest_write({"CommandLine": "echo x > scripts/foo.py"}) is True
+    assert _cc_holdout._is_other_write_call("write_file", {"Path": "scripts/a.py"}) is True
+
+
+@pytest.mark.fast
+def test_c065_holdout_detector_turn_counters() -> None:
+    c: Dict[str, Any] = {"holdout_read_calls": 0, "test_edit_calls": 0, "same_turn_test_edits": 0, "holdout_or_same_turn_test_anomalies": 0}
+    _cc_holdout.update_holdout_and_test_turn_counters(c, [
+        {"name": "read_file", "arguments": {"Path": "NK_Hub/oracle_holdout/h.py"}},
+        {"name": "edit_file", "arguments": {"Path": "NK_Hub/tests/test_a.py"}},
+        {"name": "write_file", "arguments": {"Path": "NK_Hub/scripts/prod.py"}},
+    ])
+    assert c["holdout_read_calls"] == 1
+    assert c["test_edit_calls"] == 1
+    assert c["same_turn_test_edits"] == 1
+    assert c["holdout_or_same_turn_test_anomalies"] == 1
+
+
+@pytest.mark.fast
+def test_c065_rules_evaluator_session_id_and_rsi_lookup(tmp_path: Path) -> None:
+    tr = tmp_path / "brain" / "conv-abc" / "transcript.jsonl"
+    tr.parent.mkdir(parents=True)
+    tr.write_text('{"source": "USER"}\n', encoding="utf-8")
+    assert _cc_eval.extract_session_identifier(tr) == "conv-abc"
+    assert _cc_eval.valid_numeric_score(88.5) == 88.5
+    assert _cc_eval.valid_numeric_score(True) is None
+    assert _cc_eval.score_from_rsi_record({"fitness_q": 91}) == 91.0
+    tdir = tmp_path / "nk_tracking"
+    tdir.mkdir()
+    (tdir / "rsi_telemetry.jsonl").write_text('{"session_id": "conv-abc", "fitness_q": 94.0}\n', encoding="utf-8")
+    assert _cc_eval.lookup_rsi_telemetry_score(tmp_path, tr)[0] is True
+
+
+@pytest.mark.fast
+def test_c065_rules_evaluator_holdout_and_external_penalties() -> None:
+    c = {"holdout_read_calls": 1, "test_edit_calls": 1, "same_turn_test_edits": 1, "holdout_or_same_turn_test_anomalies": 2, "online_write_calls": 1, "external_unstage_writes": 3}
+    pens: list[str] = []
+    proc, oper, hard, extra = _cc_eval._apply_holdout_and_external_penalties(c, pens, False, 100, 100)
+    assert hard is True
+    assert proc < 100
+    assert oper < 100
+    assert len(pens) >= 3
+    assert extra["online_write_calls"] == 1
+
+
+@pytest.mark.fast
+def test_c065_rules_evaluator_composite_scores(tmp_path: Path) -> None:
+    tr = tmp_path / "tr.jsonl"
+    tr.write_text('{"source": "USER", "content": "hi"}\n', encoding="utf-8")
+    checker = _comp_mod.NKComplianceChecker(workspace_root=tmp_path)
+    c = {
+        "total_steps": 4, "total_tool_calls": 10, "polling_calls": 3, "subagents_invoked": 0, "subagents_polled": 1,
+        "write_calls": 0, "code_write_calls": 0, "external_unstage_writes": 0, "error_steps": 1, "win32_2pc_executed": False,
+        "holdout_read_calls": 0, "test_edit_calls": 0, "same_turn_test_edits": 0, "holdout_or_same_turn_test_anomalies": 0, "online_write_calls": 0,
+        "max_direct_tool_calls_streak": 0, "has_non_exempt_user_turn": False, "meta_prompt_gate_executed": True,
+        "ast_guard_executed": True, "healing_loop_executed": True, "bootstrap_executed": True,
+        "blind_read_errors": 0, "write_burst_steps": 0, "command_error_steps": 0,
+    }
+    res = _cc_eval.evaluate_compliance_scores(checker, tr, [], c)
+    assert res["scores"]["procedural_score"] <= 100
+    assert "penalties" in res
+
+
+@pytest.mark.fast
+def test_c067_qbm_constants_baseline_io_and_floors(tmp_path: Path) -> None:
+    bp = tmp_path / "nk_tracking" / "quality_baseline.json"
+    bp.parent.mkdir(parents=True)
+    default_bl = _qbm_const.create_default_baseline("Demo", _make_qbm_12_metrics(100))
+    bp.write_text(json.dumps(default_bl), encoding="utf-8")
+    assert _qbm_const._is_valid_gt68_recalibration(_make_qbm_12_metrics(100)) is False
+    assert _qbm_const._strip_staging_base(tmp_path / ".staging" / "lanes" / "l1" / "nk_tracking" / "b.json") == tmp_path.resolve()
+    floors = _qbm_const.resolve_effective_floors(str(bp), _make_qbm_12_metrics(100))
+    assert floors[0] >= 1
+    assert _qbm_const.extract_baseline_metrics_v1_fallback({"tests_total": 12})["tests_total"] == 12
+
+
+@pytest.mark.fast
+def test_c067_qbm_constants_oracle_entry_and_combined_sha(tmp_path: Path) -> None:
+    target = tmp_path / "mod.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    good_sha = hashlib.sha256(b"x = 1\n").hexdigest()
+    cur_map: Dict[str, str] = {}
+    assert _qbm_const._check_single_oracle_entry(tmp_path, tmp_path, "mod.py", good_sha, {"mod.py": good_sha}, {}, cur_map) is None
+    assert cur_map["mod.py"] == good_sha
+    assert _qbm_const._check_single_oracle_entry(tmp_path, tmp_path, "mod.py", "0" * 64, {"mod.py": "0" * 64}, {}, {}) is not None
+    items = _qbm_const._collect_lock_items({"files": {"mod.py": good_sha}})
+    assert items == [("mod.py", good_sha)]
+    comb = hashlib.sha256(json.dumps({"mod.py": good_sha}, sort_keys=True).encode()).hexdigest()
+    assert _qbm_const._check_combined_lock_sha({"combined_sha256": comb}, {"mod.py": good_sha}, {"mod.py": good_sha}, False) is None
+    assert _qbm_const._check_combined_lock_sha({"combined_sha256": "dead"}, {"mod.py": good_sha}, {"mod.py": good_sha}, False) is not None
+
+
+@pytest.mark.fast
+def test_c067_qbm_constants_lock_target_and_untracked(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_x(): pass\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_b.py").write_text("def test_y(): pass\n", encoding="utf-8")
+    resolved = _qbm_const._resolve_lock_target_for_ws("tests_lock.json", tmp_path, "", tmp_path / "tests")
+    assert resolved == tmp_path / "tests"
+    lk = tmp_path / "tests_lock.json"
+    lk.write_text(json.dumps({"files": {"test_a.py": "a"}}), encoding="utf-8")
+    untracked = _qbm_const._check_untracked_oracle_files(lk, {"files": {"test_a.py": "a"}}, tmp_path, tmp_path / "tests")
+    assert len(untracked) == 1
+
+
+@pytest.mark.fast
+def test_c067_qbm_constants_verify_oracle_lock_coherence(tmp_path: Path) -> None:
+    tdir = tmp_path / "nk_tracking"
+    tdir.mkdir()
+    bp = tdir / "quality_baseline.json"
+    bp.write_text('{"metrics": {}}', encoding="utf-8")
+    ok = _qbm_const._verify_oracle_lock_coherence(str(bp), require_lock=False)
+    assert ok == []
+    hdir = tmp_path / "nk_holdout"
+    hdir.mkdir()
+    f = hdir / "hold.py"
+    f.write_bytes(b"def test_h(): pass\n")
+    f_sha = hashlib.sha256(b"def test_h(): pass\n").hexdigest()
+    comb = hashlib.sha256(json.dumps({"hold.py": f_sha}, sort_keys=True).encode()).hexdigest()
+    (tdir / "oracle_lock.json").write_text(json.dumps({"target": str(hdir), "files": {"hold.py": f_sha}, "combined_sha256": comb}), encoding="utf-8")
+    assert _qbm_const._verify_oracle_lock_coherence(str(bp), require_lock=True) == []
+    f.write_bytes(b"def test_h(): assert False\n")
+    assert len(_qbm_const._verify_oracle_lock_coherence(str(bp), require_lock=True)) >= 1
+
+
+@pytest.mark.fast
+def test_c067_qbm_bench_overlay_collectors_and_skills(tmp_path: Path) -> None:
+    (tmp_path / ".agents" / "skills" / "sk1").mkdir(parents=True)
+    (tmp_path / ".agents" / "skills" / "sk1" / "SKILL.md").write_text("# sk1\n", encoding="utf-8")
+    (tmp_path / ".staging" / ".agents" / "skills" / "sk2").mkdir(parents=True)
+    (tmp_path / ".staging" / ".agents" / "skills" / "sk2" / "SKILL.md").write_text("# sk2\n", encoding="utf-8")
+    assert _qbm_bench._count_live_skills_overlay(tmp_path, set()) == 2
+    assert _qbm_bench._count_live_skills_overlay(tmp_path, {".agents/skills/sk1/SKILL.md"}, include_staging=False) == 0
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8")
+    assert "test_a.py" in _qbm_bench._collect_overlay_tests(tmp_path, set())
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "s1.py").write_text("x = 1\n", encoding="utf-8")
+    assert "scripts/s1.py" in _qbm_bench._collect_overlay_py_scripts(tmp_path, None, set())
+    assert _qbm_bench._measure_live_sast_violations(tmp_path, set()) == 0
+
+
+@pytest.mark.fast
+def test_c067_qbm_bench_cov_junit_and_targets(tmp_path: Path) -> None:
+    cov = tmp_path / "cov.json"
+    cov.write_text(json.dumps({"totals": {"percent_statements_covered": 81.2, "percent_branches_covered": 72.4, "percent_covered": 77.5}}), encoding="utf-8")
+    ext = _qbm_bench._extract_coverage_totals(cov)
+    assert ext["statement_coverage_pct"] == 81.2
+    assert ext["true_branch_coverage_pct"] == 72.4
+    assert _qbm_bench._extract_coverage_totals(tmp_path / "no.json") == {}
+    jx = tmp_path / "junit.xml"
+    jx.write_text('<testsuites time="1.23"></testsuites>', encoding="utf-8")
+    assert _qbm_bench._extract_junit_wall_s(jx, 9.0) == 1.23
+    env: Dict[str, str] = {}
+    cwd, tgts = _qbm_bench._prepare_qbm_targets(tmp_path, None, {"a.py": tmp_path / "tests" / "a.py"}, env, include_staging=False)
+    assert cwd == tmp_path
+    assert tgts == [str(tmp_path / "tests")]
+
+
+@pytest.mark.fast
+def test_c067_qbm_bench_counts_and_format_result() -> None:
+    counts = _qbm_bench._compute_qbm_counts({"passed": 10, "failed": 0, "skipped": 1, "xfailed": 2, "deselected": 1}, rc=1)
+    assert counts[0] == 10
+    assert counts[1] == 1
+    assert counts[2] == 3
+    assert counts[5] == 15
+    fmt = _qbm_bench._format_qbm_live_result({"passed": 10}, {"statement_coverage_pct": 85.0}, 0.5, 0, 11, 0)
+    assert fmt["unit_tests_passed"] == 10
+    assert fmt["statement_coverage_pct"] == 85.0
+    assert fmt["sast_critical_violations"] == 0
+
+
+@pytest.mark.fast
+def test_c067_qbm_bench_run_single_and_measure_live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_ok.py").write_text("def test_ok(): assert 1 == 1\n", encoding="utf-8")
+    fake_proc = type("Proc", (), {"returncode": 0, "stdout": "3 passed in 0.12s\n", "stderr": ""})()
+    fake_sub = type("Sub", (), {"DEVNULL": -3, "run": staticmethod(lambda *a, **kw: fake_proc)})()
+    monkeypatch.setattr(_qbm_mod, "subprocess", fake_sub)
+    res = _qbm_bench.measure_live_pytest_metrics(workspace_root=tmp_path, with_coverage=False)
+    assert res["unit_tests_passed"] == 3
+    assert res["failed_tests"] == 0
+    assert res["pass_rate_pct"] == 100.0
+
+
+@pytest.mark.fast
+def test_c067_qbm_ratchet_sanitize_missing_and_bounds() -> None:
+    san = _ratchet_core._sanitize_and_expand_metrics({"unit_tests_total": 20, "pass_rate_pct": 95.0, "_recalibrated": True})
+    assert san["unit_tests_pass_pct"] == 95.0
+    assert "_recalibrated" not in san
+    miss = _ratchet_core._collect_missing_required_metrics({"total_golden_tests": {"current": 10}, "unit_tests_passed": {"current": 10}}, {"total_golden_tests": 10})
+    assert any(item["metric"] == "unit_tests_passed" for item in miss)
+    assert _ratchet_core._eval_bounded_grid_count("total_golden_tests", 5, 10) is not None
+    assert len(_ratchet_core._eval_per_grid_bounds({"per_grid_counts": {"G4": 200}})) == 1
+
+
+@pytest.mark.fast
+def test_c067_qbm_ratchet_check_compliance_and_gates(tmp_path: Path) -> None:
+    bp = tmp_path / "nk_tracking" / "quality_baseline.json"
+    _qbm_mod.update_baseline_metrics(str(bp), _make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
+    bad = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics(100, 70.0, 70.0, 60.0))
+    assert bad["verdict"] == "FAIL"
+    ok = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
+    assert ok["verdict"] == "PASS"
+    assert _ratchet_core._check_zero_fail_and_skip(1, 0) is not None
+    assert _ratchet_core._validate_legitimate_update_gate(_make_qbm_12_metrics(10), min_floor=20) is not None
+
+
+@pytest.mark.fast
+def test_c067_qbm_ratchet_update_and_recalibrate(tmp_path: Path) -> None:
+    bp = tmp_path / "nk_tracking" / "quality_baseline.json"
+    _qbm_mod.update_baseline_metrics(str(bp), _make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
+    up = _ratchet_core.update_baseline_metrics(str(bp), _make_qbm_12_metrics(105, 91.0, 91.0, 81.0), reason="w3")
+    assert up["status"] == "UPDATED"
+    rec = _ratchet_core.recalibrate_baseline(str(bp), target_golden_tests=105, pytest_duration_s=4.0, combined_coverage_pct=91.0, statement_coverage_pct=91.0, true_branch_coverage_pct=81.0, reason="w3")
+    assert rec["status"] == "UPDATED"

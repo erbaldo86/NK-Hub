@@ -1,7 +1,7 @@
-# Guida Rapida all'Installazione 1-Click (`NK Hub Generation v5.0.1-Generation`)
+# Guida Rapida all'Installazione 1-Click (`NK Hub Generation v5.1.0-Generation`)
 
-> **Versione Pacchetto:** `v5.0.1-Generation` (`NK-GEN-5.0.1-OPT-MERGED`)  
-> **Milestone Anchor ID:** `NK-GEN-5.0.1-OPT-MERGED` (`Grid-7` Mutation Hardening + `Parallel Sovereign v4`)  
+> **Versione Pacchetto:** `v5.1.0-Generation` (`NK-GEN-5.1.0-STRESS-HARDENING`)  
+> **Milestone Anchor ID:** `NK-GEN-5.1.0-STRESS-HARDENING` (`Grid-7` + `Stress Hardening W0..W5`)  
 > **Core Engine ABI:** `1.0.0-Generation`  
 > **Profilo Modello Predefinito:** `NK_MODEL_PROFILE=generation` (fallback `carbon`; supporta `neon`, `pro`, `flash`, `argon`, `standard`)  
 > **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip (Download Diretto dal Repository)](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
@@ -76,15 +76,15 @@ python -B -u scripts/platform_runner.py --pytest-isolated
 ```
 
 Su Linux o macOS esegui la stessa sequenza sostituendo `$env:CHIAVE="VALORE"` con `export CHIAVE="VALORE"`.
-Su Windows `scripts/platform_runner.py --pytest-isolated` clona il codice in `%TEMP%` su NVMe con `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
+Su Windows `scripts/platform_runner.py --pytest-isolated` clona il codice in `%TEMP%` su NVMe con `nvme_base_cache` e `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
 Questo evita crash `0xC000013A` su Drive FS (`[RULE-WIN32-ISOLATED-PYTEST]`).
-Verifica `tier 1 -m fast <= 8.0s` (`133` test in `5.75s`) e `tier 1+2 <= 28.0s` sui `4` sigilli (`441` / `2` / `354` / `2`).
-[`nk_tracking/quality_baseline.json`](../nk_tracking/quality_baseline.json) certifica `161` Golden Tests (`100.0% PASS`, `14.54s`, coverage `67.72% / 50.82% / 62.86%`).
-Le `7` griglie `Grid-7` (`G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`) coprono `70/70` contratti.
+Verifica `430` test `-m fast` (`8.06s`), suite DAST full (`17.74s`) e coverage run (`20.7s <= 28.0s`) sui `4` sigilli (`469` / `2` / `382` / `2` = `855` file).
+[`nk_tracking/quality_baseline.json`](../nk_tracking/quality_baseline.json) certifica `586` Golden Tests (`100.0% PASS`, coverage `82.63% / 70.22% / 79.08%`).
+Le `7` griglie `Grid-7` (`G0:87 G1:87 G2:83 G3:80 G4:74 G5:88 G6:87`, `p0_count: 12`) coprono `70/70` contratti con `0` violazioni caps.
 
 ---
 
-## 4. Comandi Rapidi `NK-Parallel Sovereign v4` e `Hardening 5.0.1`
+## 4. Comandi Rapidi `NK-Parallel Sovereign v4` e `Hardening 5.1.0`
 
 1. **Corsie Parallele Isolate (`.staging/lanes/<lane_id>/`) & `lane_registry`:**
    ```powershell
@@ -94,8 +94,8 @@ Le `7` griglie `Grid-7` (`G0:29 G1:25 G2:21 G3:27 G4:18 G5:21 G6:20`) coprono `7
    python -B -u scripts/tensor_rsi.py --step lane-list --json
    python -B -u scripts/tensor_rsi.py --step lane-release --lane-id lane_a --json
    ```
-2. **Commit Train, Sub-Lane & `Journal v3`:**
-   Usa `scripts/win32_2pc_engine.py --commit-train --lane-id <id>` per la promozione serializzata con `Journal v3` (firma HMAC-SHA256) e refreeze atomico dei lock dentro `L1`. Usa `--consolidate-sublanes --parent-lane <id>` per fondere sub-lane disgiunte.
+2. **Commit Train, Sub-Lane, `Seqlock` & `Journal v3`:**
+   Usa `scripts/win32_2pc_engine.py --commit-train --lane-id <id>` per la promozione serializzata con `Journal v3` (HMAC-SHA256), `Seqlock` (`commit_train_store.py`) e refreeze atomico dei lock dentro `L1`. Usa `--consolidate-sublanes --parent-lane <id>` per fondere sub-lane disgiunte.
 3. **Preflight, Lease Server, Cache & Hook Gate `-S`:**
-   Verifica collisioni e wave con `scripts/preflight_health_check.py conflicts|waves`, gestisci i lease con `--lease-op` e isola il WAL con `--scope`.
-   `nk_hook_gate` usa `ast_alias_guard.py`, `guard_helpers_v4.py` e `ast_inline_guard.py`, allineati con `NK-GEN-5.0.1-OPT-MERGED`.
+   Verifica collisioni e wave con `scripts/preflight_health_check.py conflicts|waves`, gestisci i lease con `--lease-op` e isola il WAL con `--scope` (`api_cache_helpers.py`).
+   `nk_hook_gate` usa `ast_alias_guard.py`, `guard_helpers_v4.py`, `ast_inline_guard.py` e `shell_ast_paths.py`, allineati con `NK-GEN-5.1.0-STRESS-HARDENING`.

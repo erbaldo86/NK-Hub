@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import math
-import re
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from _internal.nk_common.transcript_guards import estimate_tokens as _shared_estimate_tokens
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 CACHE_SCHEMA_VERSION: str = "1.0.0-Generation"
@@ -182,13 +181,5 @@ class RepoMapResult(BaseModel):
 
 
 def estimate_tokens(text: str) -> int:
-    """
-    Stima il numero di token in modo deterministico compatibile con BPE.
-    Combina la frammentazione lessicale con la lunghezza in caratteri.
-    """
-    if not text:
-        return 0
-    pattern = re.compile(r"\w+|[^\w\s]", re.UNICODE)
-    tokens = pattern.findall(text)
-    char_estimate = int(math.ceil(len(text) / 3.5))
-    return max(len(tokens), char_estimate)
+    """Stima il numero di token delegando allo standard condiviso nk_common."""
+    return _shared_estimate_tokens(text)

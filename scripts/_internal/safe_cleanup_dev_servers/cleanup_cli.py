@@ -20,7 +20,17 @@ from _internal.nk_common.lane_leases import (
     register_runtime_lease,
     release_runtime_lease,
 )
-from _internal.safe_cleanup_dev_servers.win32_proc import (
+from _internal.safe_cleanup_dev_servers.cleanup_reporting import (  # noqa: F401
+    _build_cli_parser,
+    _collect_psutil_pids,
+    _format_cleanup_json,
+    _port_in_filter,
+    _print_cleanup_text,
+    _resolve_effective_strict,
+    _should_collect_psutil_conn,
+    _terminate_target_pids,
+)
+from _internal.safe_cleanup_dev_servers.win32_proc import (  # noqa: F401
     TARGET_PORTS,
     _HAS_PSUTIL,
     _call_target_fn,
@@ -31,18 +41,6 @@ from _internal.safe_cleanup_dev_servers.win32_proc import (
     parse_ports_arg,
     psutil,
 )
-
-
-def _port_in_filter(
-    port_num: int,
-    port_range: Optional[tuple[int, int]],
-    port_set: Optional[Set[int]],
-) -> bool:
-    if port_set is not None:
-        return port_num in port_set
-    if port_range is not None:
-        return port_range[0] <= port_num <= port_range[1]
-    return False
 
 
 def _call_netstat_scan(
@@ -64,43 +62,6 @@ def _call_netstat_scan(
     if lane_id is not None:
         kwargs["exclude_lane_id"] = lane_id
     return scan_fn(**kwargs)
-
-
-def _should_collect_psutil_conn(
-    conn: Any, ps_mod: Any, current_pid: int,
-    skip_pids: Set[int], skip_ports: Set[int],
-    port_range: Optional[tuple[int, int]], port_set: Optional[Set[int]],
-) -> Optional[int]:
-    if conn.status != ps_mod.CONN_LISTEN or not conn.laddr or not conn.pid:
-        return None
-    p_num, c_pid = int(conn.laddr.port), int(conn.pid)
-    if c_pid == current_pid or c_pid in skip_pids or p_num in skip_ports:
-        return None
-    if not _port_in_filter(p_num, port_range, port_set):
-        return None
-    return c_pid
-
-
-def _collect_psutil_pids(
-    ps_mod: Any,
-    target_fn: Any,
-    resolved_ws: Path,
-    strict_scope: bool,
-    port_range: Optional[tuple[int, int]],
-    port_set: Optional[Set[int]],
-    leased_pids: Optional[Set[int]] = None,
-    leased_ports: Optional[Set[int]] = None,
-) -> Set[int]:
-    pids: Set[int] = set()
-    current_pid = os.getpid()
-    skip_pids, skip_ports = leased_pids or set(), leased_ports or set()
-    for conn in ps_mod.net_connections(kind="inet"):
-        c_pid = _should_collect_psutil_conn(
-            conn, ps_mod, current_pid, skip_pids, skip_ports, port_range, port_set
-        )
-        if c_pid is not None and _call_target_fn(target_fn, c_pid, resolved_ws, strict_scope):
-            pids.add(c_pid)
-    return pids
 
 
 def _scan_ports_compat(
@@ -215,38 +176,6 @@ def _invoke_get_pids(
         return set(get_pids_fn(ports, workspace_root=resolved_ws))
 
 
-def _terminate_target_pids(
-    pids_to_kill: Set[int], dry_run: bool, kill_fn: Any, time_mod: Any
-) -> List[int]:
-    if not pids_to_kill or dry_run:
-        return []
-    terminated = [pid for pid in pids_to_kill if kill_fn(pid)]
-    time_mod.sleep(0.3)
-    return terminated
-
-
-def _print_cleanup_text(
-    effective_ports: Sequence[int],
-    pids_to_kill: Set[int],
-    terminated: Sequence[int],
-    dry_run: bool,
-) -> None:
-    print("======================================================================")
-    print("BONIFICA SERVER DI SVILUPPO E PREVENZIONE LOCK FILE WINDOWS")
-    print("======================================================================")
-    ports_str = ", ".join(str(p) for p in effective_ports)
-    if not pids_to_kill:
-        print(f"Nessun server attivo rilevato sulle porte target ({ports_str}).")
-    elif dry_run:
-        print(f"[DRY-RUN] Rilevati {len(pids_to_kill)} processi server: {list(pids_to_kill)}")
-    else:
-        print(f"Rilevati {len(pids_to_kill)} processi server da terminare: {list(pids_to_kill)}")
-        for pid in pids_to_kill:
-            status_tag = "TERMINATO" if pid in terminated else "ERRORE"
-            print(f"  PID {pid}: {status_tag}")
-    print("======================================================================")
-
-
 def _pick_cleanup_hook(name: str, current: Any, orig: Any) -> Any:
     """Privilegia monkeypatch locali del sottomodulo rispetto alla facciata cacheata."""
     return current if current is not orig else _facade_attr(name, current)
@@ -255,14 +184,6 @@ def _pick_cleanup_hook(name: str, current: Any, orig: Any) -> Any:
 def _resolve_cleanup_ws(workspace_root: Optional[Path | str]) -> Path:
     default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
     return Path(workspace_root).resolve() if workspace_root is not None else default_ws
-
-
-def _resolve_effective_strict(
-    workspace_root: Optional[Path | str], lane_id: Optional[str], strict_scope: Optional[bool]
-) -> bool:
-    if strict_scope is not None:
-        return bool(strict_scope)
-    return workspace_root is not None or lane_id is not None
 
 
 def _execute_cleanup_plan(
@@ -311,12 +232,7 @@ def run_cleanup(
         resolved_ws, ports, lane_id, eff_strict, dry_run
     )
     if as_json:
-        print(json.dumps({
-            "status": "OK", "workspace_root": str(resolved_ws), "lane_id": lane_id,
-            "strict_scope": eff_strict, "dry_run": dry_run, "target_ports": effective_ports,
-            "detected_pids": sorted(list(pids_to_kill)), "skipped_leased_pids": skipped_leased,
-            "skipped_leased_ports": skipped_ports, "terminated_pids": sorted(terminated),
-        }, indent=2))
+        print(_format_cleanup_json(resolved_ws, lane_id, eff_strict, dry_run, effective_ports, pids_to_kill, skipped_leased, skipped_ports, terminated))
         return 0
     _print_cleanup_text(effective_ports, pids_to_kill, terminated, dry_run)
     return 0
@@ -356,19 +272,6 @@ def _run_lease_op_cli(args: argparse.Namespace, resolved_ws: Path) -> int:
     payload = _LEASE_OP_HANDLERS[op](args, resolved_ws)
     print(json.dumps(payload, indent=2) if args.json else f"[LEASE-{op.upper()}] OK")
     return 0
-
-
-def _build_cli_parser() -> argparse.ArgumentParser:
-    """Costruisce il parser CLI per safe_cleanup_dev_servers."""
-    parser = argparse.ArgumentParser(description="Bonifica sicura dei server di sviluppo NK Hub")
-    parser.add_argument("--workspace-root", type=str, default=None, help="Directory radice del workspace target")
-    parser.add_argument("--lane-id", type=str, default=None, help="ID lane corrente da bonificare")
-    parser.add_argument("--lease-op", choices=("register", "release", "list"), default=None, help="Op lease")
-    parser.add_argument("--strict-scope", action="store_true", help="Limita la bonifica al solo workspace-root")
-    parser.add_argument("--ports", type=str, default=None, help="Elenco porte separate da virgola da bonificare")
-    parser.add_argument("--dry-run", action="store_true", help="Elenca i PID rilevati senza terminarli")
-    parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
-    return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

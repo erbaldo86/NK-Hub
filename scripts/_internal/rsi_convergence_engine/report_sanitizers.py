@@ -12,6 +12,7 @@ MIN_KILL_RATE_FLOOR: float = 0.80
 
 _BENCH_COV_KEYS: Tuple[str, ...] = (
     "duration_s",
+    "diff_branch_coverage_pct",
     "branch_coverage_pct",
     "statement_coverage_pct",
     "true_branch_coverage_pct",
@@ -247,6 +248,19 @@ def _pct_in_range(val: Any) -> bool:
     return _is_valid_num(val) and 0.0 <= float(val) <= 100.0
 
 
+def _validate_coverage_metrics(payload: Dict[str, Any]) -> Tuple[Optional[float], Optional[float], Optional[str]]:
+    branch_val = payload.get("true_branch_coverage_pct", payload.get("branch_coverage_pct"))
+    stmt_val, comb_val = payload.get("statement_coverage_pct"), payload.get("combined_coverage_pct")
+    if not _pct_in_range(branch_val) or (stmt_val is None and comb_val is None):
+        return None, None, "Coverage report incompleto, NaN o fuori scala 0..100."
+    if ("statement_coverage_pct" in payload and not _pct_in_range(stmt_val)) or ("combined_coverage_pct" in payload and not _pct_in_range(comb_val)):
+        return None, None, "Coverage report contiene metriche None, NaN o fuori scala."
+    diff_val = payload.get("diff_branch_coverage_pct")
+    if diff_val is not None and not _pct_in_range(diff_val):
+        return None, None, "Coverage report contiene diff_branch_coverage_pct NaN o fuori scala."
+    return float(branch_val), (float(diff_val) if diff_val is not None else None), None
+
+
 def audit_coverage_report_payload(coverage_report: Optional[Any]) -> Dict[str, Any]:
     """Valuta fail-closed un report copertura rifiutando NaN/Inf, fuori scala o status=''."""
     payload, early = _load_json_report_dict(coverage_report, "Coverage")
@@ -255,14 +269,14 @@ def audit_coverage_report_payload(coverage_report: Optional[Any]) -> Dict[str, A
     bad_status, status_val = _has_invalid_status(payload, ("PASS", "OK"))
     if bad_status:
         return {"passed": False, "skipped": False, "high_findings": 1, "violations": [f"Coverage report status invalido: {status_val}."]}
-    branch_val = payload.get("true_branch_coverage_pct", payload.get("branch_coverage_pct"))
-    stmt_val, comb_val = payload.get("statement_coverage_pct"), payload.get("combined_coverage_pct")
-    if not _pct_in_range(branch_val) or (stmt_val is None and comb_val is None):
-        return {"passed": False, "skipped": False, "high_findings": 1, "violations": ["Coverage report incompleto, NaN o fuori scala 0..100."]}
-    if ("statement_coverage_pct" in payload and not _pct_in_range(stmt_val)) or ("combined_coverage_pct" in payload and not _pct_in_range(comb_val)):
-        return {"passed": False, "skipped": False, "high_findings": 1, "violations": ["Coverage report contiene metriche None, NaN o fuori scala."]}
+    branch_f, diff_f, err = _validate_coverage_metrics(payload)
+    if err is not None or branch_f is None:
+        return {"passed": False, "skipped": False, "high_findings": 1, "violations": [err or "Coverage report invalido."]}
     ok = payload.get("passed") is not False
-    return {"passed": ok, "skipped": False, "true_branch_coverage_pct": float(branch_val), "high_findings": 0 if ok else 1, "violations": [] if ok else ["Coverage gate fallito."]}
+    out: Dict[str, Any] = {"passed": ok, "skipped": False, "true_branch_coverage_pct": branch_f, "high_findings": 0 if ok else 1, "violations": [] if ok else ["Coverage gate fallito."]}
+    if diff_f is not None:
+        out["diff_branch_coverage_pct"] = diff_f
+    return out
 
 
 def _inspect_nested_holdout(hv: Any) -> Tuple[int, bool]:

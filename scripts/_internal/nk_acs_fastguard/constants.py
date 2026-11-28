@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import stat
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.facade_boot import register_facade_ref, resolve_facade_attr, resolve_registered_facade_attr  # noqa: F401
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _INTERNAL_DIR = os.path.dirname(_HERE)
@@ -23,6 +24,7 @@ _WORKSPACE_ROOT = (
 _SCRIPT_DIR = _SCRIPTS_DIR_PHYS
 
 _FACADE_MOD_NAMES: List[str] = ["nk_acs_fastguard", "scripts.nk_acs_fastguard"]
+_FACADE_MOD_REFS: List[Any] = []
 
 _CONV_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 _RETRY_WINERRORS = frozenset((5, 32, 33))
@@ -32,12 +34,12 @@ _Z2_COOLDOWN_SEC = 60.0
 _SMALL_FILE_THRESHOLD = 524288
 _WAL_ACTIVE_AGE_SEC = 120.0
 
-_Z1_TOKENS, _Z1_STEPS = 160_000, 120
-_Z2_TOKENS, _Z2_STEPS = 185_000, 150
-_Z3_TOKENS, _Z3_STEPS = 205_000, 180
-_VEL_DELTA, _VEL_CUR, _VEL_STEPS = 25_000, 140_000, 100
+_Z1_TOKENS, _Z1_STEPS = 250_000, 150
+_Z2_TOKENS, _Z2_STEPS = 375_000, 200
+_Z3_TOKENS, _Z3_STEPS = 480_000, 250
+_VEL_DELTA, _VEL_CUR, _VEL_STEPS = 35_000, 220_000, 120
 _DEFAULT_EPOCH_BASELINE_TOKENS = 0
-_DEFAULT_FALLBACK_STEPS = {"z1": 120, "z2": 150, "z3": 180}
+_DEFAULT_FALLBACK_STEPS = {"z1": 150, "z2": 200, "z3": 250}
 
 _SPOOF_SOURCES = frozenset(("USER", "USER_EXPLICIT", "MODEL", "ASSISTANT", "TOOL", "GENERIC"))
 _SPOOF_TYPES = frozenset(("USER_INPUT", "PLANNER_RESPONSE", "TOOL_RESULT", "TOOL_OUTPUT", "GENERIC"))
@@ -56,14 +58,18 @@ _ACS_PARSED_JSON_CACHE: Dict[str, Tuple[int, int, Dict[str, Any]]] = {}
 
 
 def register_facade_module(mod_name: str) -> None:
-    """Registra il nome modulo della facciata per risolvere eventuali monkeypatch di test."""
-    if mod_name and mod_name not in _FACADE_MOD_NAMES:
+    """Registra il nome modulo della facciata delegando a nk_common.facade_boot.register_facade_ref."""
+    if not mod_name:
+        return
+    if mod_name not in _FACADE_MOD_NAMES:
         _FACADE_MOD_NAMES.insert(0, mod_name)
+    if (mod_obj := sys.modules.get(mod_name)) is not None:
+        register_facade_ref(_FACADE_MOD_REFS, mod_obj)
 
 
 def _fg_attr(name: str, default: Any) -> Any:
     """Risolve eventuali override monkeypatch applicati sulla facciata nk_acs_fastguard."""
-    return resolve_facade_attr(_FACADE_MOD_NAMES, name, default)
+    return resolve_registered_facade_attr(_FACADE_MOD_NAMES, name, default, registry=_FACADE_MOD_REFS)
 
 
 def _get_k32() -> Tuple[Any, Any]:
@@ -244,29 +250,8 @@ def _safe_int_val(val: Any, default: int, min_val: int = 1) -> int:
     return default
 
 
-def _load_acs_thresholds(roots: List[str]) -> Dict[str, Any]:
-    """Carica le soglie ACS da saturation_thresholds.json via stdlib json in modo -S safe."""
-    cfg: Dict[str, Any] = {
-        "z1_tokens": _Z1_TOKENS,
-        "z1_steps": _Z1_STEPS,
-        "z2_tokens": _Z2_TOKENS,
-        "z2_steps": _Z2_STEPS,
-        "z3_tokens": _Z3_TOKENS,
-        "z3_steps": _Z3_STEPS,
-        "vel_delta": _VEL_DELTA,
-        "vel_cur": _VEL_CUR,
-        "vel_steps": _VEL_STEPS,
-        "cooldown_s": _Z2_COOLDOWN_SEC,
-        "epoch_baseline_tokens": _DEFAULT_EPOCH_BASELINE_TOKENS,
-        "fallback_steps": dict(_DEFAULT_FALLBACK_STEPS),
-    }
-    ws_root = str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
-    search_roots: List[str] = []
-    for r in (*roots, ws_root):
-        if r and r not in search_roots:
-            search_roots.append(r)
-
-    acs_raw: Optional[Dict[str, Any]] = None
+def _load_parsed_thresholds_doc(search_roots: List[str]) -> Optional[Dict[str, Any]]:
+    """Carica e memorizza in cache il documento JSON completo di saturation_thresholds.json."""
     for root in search_roots:
         for rel_parts in (
             (".staging", "nk_genome", "configs", "saturation_thresholds.json"),
@@ -278,20 +263,57 @@ def _load_acs_thresholds(roots: List[str]) -> Dict[str, Any]:
                 continue
             cached_entry = _ACS_PARSED_JSON_CACHE.get(cand)
             if cached_entry is not None and cached_entry[0] == st_meta[0] and cached_entry[1] == st_meta[1]:
-                acs_raw = cached_entry[2]
-                break
+                return cached_entry[2]
             try:
                 with open(cand, "r", encoding="utf-8") as fh:
                     parsed = json.load(fh)
-                if isinstance(parsed, dict) and isinstance(parsed.get("autonomous_context_shield"), dict):
-                    acs_raw = parsed["autonomous_context_shield"]
-                    _ACS_PARSED_JSON_CACHE[cand] = (st_meta[0], st_meta[1], acs_raw)
-                    break
+                if isinstance(parsed, dict) and (
+                    isinstance(parsed.get("autonomous_context_shield"), dict)
+                    or isinstance(parsed.get("profiles"), dict)
+                ):
+                    _ACS_PARSED_JSON_CACHE[cand] = (st_meta[0], st_meta[1], parsed)
+                    return parsed
             except Exception:
                 continue
-        if acs_raw is not None:
-            break
+    return None
 
+
+def _merge_profile_acs(parsed: Dict[str, Any], active_profile: str) -> Optional[Dict[str, Any]]:
+    """Fonde autonomous_context_shield top-level con l'eventuale blocco del profilo attivo."""
+    top_acs = parsed.get("autonomous_context_shield")
+    profiles = parsed.get("profiles")
+    prof_entry = profiles.get(active_profile) if isinstance(profiles, dict) else None
+    prof_acs = prof_entry.get("autonomous_context_shield") if isinstance(prof_entry, dict) else None
+    if not isinstance(top_acs, dict) and not isinstance(prof_acs, dict):
+        return None
+    merged: Dict[str, Any] = dict(top_acs) if isinstance(top_acs, dict) else {}
+    if isinstance(prof_acs, dict):
+        if "fallback_steps" not in prof_acs:
+            merged.pop("fallback_steps", None)
+        merged.update(prof_acs)
+    return merged
+
+
+def _load_acs_thresholds(roots: List[str], profile: Optional[str] = None) -> Dict[str, Any]:
+    """Carica le soglie ACS per profilo da saturation_thresholds.json via stdlib json (-S safe)."""
+    cfg: Dict[str, Any] = {
+        "z1_tokens": _Z1_TOKENS, "z1_steps": _Z1_STEPS,
+        "z2_tokens": _Z2_TOKENS, "z2_steps": _Z2_STEPS,
+        "z3_tokens": _Z3_TOKENS, "z3_steps": _Z3_STEPS,
+        "vel_delta": _VEL_DELTA, "vel_cur": _VEL_CUR, "vel_steps": _VEL_STEPS,
+        "cooldown_s": _Z2_COOLDOWN_SEC,
+        "epoch_baseline_tokens": _DEFAULT_EPOCH_BASELINE_TOKENS,
+        "fallback_steps": dict(_DEFAULT_FALLBACK_STEPS),
+    }
+    ws_root = str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
+    search_roots: List[str] = []
+    for r in (*roots, ws_root):
+        if r and r not in search_roots:
+            search_roots.append(r)
+
+    active_profile = (profile or os.environ.get("NK_MODEL_PROFILE", "generation")).strip().lower() or "generation"
+    parsed_doc = _load_parsed_thresholds_doc(search_roots)
+    acs_raw = _merge_profile_acs(parsed_doc, active_profile) if parsed_doc is not None else None
     if acs_raw is None:
         return cfg
 
@@ -308,7 +330,7 @@ def _load_acs_thresholds(roots: List[str]) -> Dict[str, Any]:
         acs_raw.get("epoch_baseline_tokens"), _DEFAULT_EPOCH_BASELINE_TOKENS, min_val=0
     )
     raw_cd = acs_raw.get("cooldown_s")
-    if isinstance(raw_cd, (int, float)) and not isinstance(raw_cd, bool) and raw_cd >= 0:
+    if isinstance(raw_cd, (int, float)) and not isinstance(raw_cd, bool) and math.isfinite(raw_cd) and raw_cd >= 0:
         cfg["cooldown_s"] = float(raw_cd)
     raw_fb = acs_raw.get("fallback_steps")
     if isinstance(raw_fb, dict):

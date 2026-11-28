@@ -15,7 +15,9 @@ from typing import Any, Dict, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.nk_common.facade_boot import resolve_facade_attr
-from _internal.nk_common.io import atomic_write_bytes, atomic_write_text
+from _internal.nk_common.io import (
+    atomic_write_bytes, atomic_write_bytes_strict, atomic_write_text, atomic_write_text_strict,  # noqa: F401
+)
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
@@ -87,19 +89,13 @@ class SnapshotBundle(BaseModel):
 
 
 def _atomic_write_bytes(target_path: Path, payload: bytes) -> None:
-    """Scrive byte grezzi su disco in modo atomico fallendo esplicitamente su errore."""
-    ok, err = atomic_write_bytes(
-        target_path, payload, ensure_parent=True, fsync_data=True
-    )
-    if not ok:
-        raise OSError(err or f"Atomic write failed for {target_path}")
+    """Scrive byte grezzi su disco in modo atomico delegando a nk_common.io."""
+    atomic_write_bytes_strict(target_path, payload)
 
 
 def _atomic_write_text(target_path: Path, payload: str) -> None:
-    """Scrive una stringa UTF-8 su disco in modo atomico tramite nk_common.io."""
-    ok, err = atomic_write_text(target_path, payload)
-    if not ok:
-        raise OSError(err or f"Atomic text write failed for {target_path}")
+    """Scrive una stringa UTF-8 su disco in modo atomico delegando a nk_common.io."""
+    atomic_write_text_strict(target_path, payload)
 
 
 def _validate_snapshot_id(snapshot_id: str) -> str:

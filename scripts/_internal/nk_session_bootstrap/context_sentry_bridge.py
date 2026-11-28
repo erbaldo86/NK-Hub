@@ -91,6 +91,33 @@ def fast_tail_estimate(
     return traffic
 
 
+def _cached_sentry_hit(
+    self_obj: Any,
+    cached: Optional[Dict[str, Any]],
+    transcript_file: Path,
+    t_mtime: float,
+    t_size: int,
+) -> Optional[Dict[str, Any]]:
+    """Restituisce una copia profonda dello stato Context Sentry in cache se invariato."""
+    if cached is None or str(cached.get("conversation_id", "")).strip() != self_obj.conversation_id:
+        return None
+    if (
+        cached.get("last_transcript_path") != str(transcript_file)
+        or cached.get("active_profile") != self_obj.model_profile
+        or cached.get("transcript_mtime") != t_mtime
+        or int(cached.get("transcript_size", 0) or 0) != t_size
+    ):
+        return None
+    cached_cs = cached.get("checks", {}).get("context_sentry")
+    if not isinstance(cached_cs, dict) or not cached_cs.get("passed"):
+        return None
+    import copy
+
+    cached_out = copy.deepcopy(cached_cs)
+    cached_out.setdefault("actual_context_tokens", None)
+    return cached_out
+
+
 def verify_context_sentry(
     self_obj: Any,
     use_fast_cache: bool = False,
@@ -106,6 +133,7 @@ def verify_context_sentry(
             "health_status": "PASS",
             "step_count": 0,
             "estimated_tokens": 0,
+            "actual_context_tokens": None,
             "last_transcript_path": "",
             "transcript_mtime": 0.0,
             "transcript_size": 0,
@@ -164,6 +192,7 @@ def verify_context_sentry(
             "mode": "ACTIVE_SESSION",
             "step_count": 0,
             "estimated_tokens": 0,
+            "actual_context_tokens": None,
             "last_transcript_path": "",
             "transcript_mtime": 0.0,
             "transcript_size": 0,
@@ -175,26 +204,8 @@ def verify_context_sentry(
         t_stat = transcript_file.stat()
         t_mtime = t_stat.st_mtime
         t_size = t_stat.st_size
-
-        if (
-            cached is not None
-            and str(cached.get("conversation_id", "")).strip()
-            == self_obj.conversation_id
-        ):
-            prev_t_size = int(cached.get("transcript_size", 0) or 0)
-            if (
-                cached.get("last_transcript_path") == str(transcript_file)
-                and cached.get("active_profile") == self_obj.model_profile
-            ):
-                cached_cs = cached.get("checks", {}).get("context_sentry")
-                if isinstance(cached_cs, dict) and cached_cs.get("passed"):
-                    if (
-                        cached.get("transcript_mtime") == t_mtime
-                        and prev_t_size == t_size
-                    ):
-                        import copy
-
-                        return copy.deepcopy(cached_cs)
+        if (hit := _cached_sentry_hit(self_obj, cached, transcript_file, t_mtime, t_size)) is not None:
+            return hit
 
         sentry_cls = _consts._get_facade_attr(
             "NKContextSentry", _consts.NKContextSentry
@@ -214,6 +225,11 @@ def verify_context_sentry(
         status = res.get("status", "GREEN")
         step_count = int(res.get("step_count", 0))
         est_tokens = int(res.get("estimated_tokens", 0))
+        eff_ctx = int(
+            res.get("effective_context_tokens")
+            or res.get("actual_context_tokens")
+            or 0
+        )
         warn_fn = _consts._get_facade_attr(
             "_build_context_warning", _resilience_tail._build_context_warning
         )
@@ -226,6 +242,7 @@ def verify_context_sentry(
             "health_status": "WARN" if status in ("RED", "WARN") else "PASS",
             "step_count": step_count,
             "estimated_tokens": est_tokens,
+            "actual_context_tokens": eff_ctx if eff_ctx > 0 else None,
             "last_transcript_path": str(transcript_file),
             "transcript_mtime": t_mtime,
             "transcript_size": t_size,
@@ -240,5 +257,6 @@ def verify_context_sentry(
         return {
             "passed": True,
             "status": "GREEN",
+            "actual_context_tokens": None,
             "details": f"Context Sentry check error: {exc}",
         }
