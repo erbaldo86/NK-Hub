@@ -38,6 +38,7 @@ def _load_recorded_integrity_files(self: Any, issues: List[str]) -> Optional[Dic
     prod_idx = self.workspace_root / "nk_tracking" / "internal_integrity_index.json"
     idx_path = stg_idx if stg_idx.is_file() else prod_idx
     if not idx_path.is_file():
+        issues.append("Indice obbligatorio nk_tracking/internal_integrity_index.json mancante.")
         return None
     try:
         recorded_payload = json.loads(idx_path.read_text(encoding="utf-8"))

@@ -64,7 +64,6 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "run_multi_module_audit": ("_internal.builder_mutation_gate.audit_mode", "run_multi_module_audit"),
     "run_mutation_gate": ("_internal.builder_mutation_gate.runner", "run_mutation_gate"),
     "select_hotspot_functions": ("_internal.builder_mutation_gate.hotspot_audit", "select_hotspot_functions"),
-    "reconfigure_streams": ("_internal.nk_common.paths", "reconfigure_streams"),
 }
 
 

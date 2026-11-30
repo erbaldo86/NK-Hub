@@ -1,7 +1,7 @@
 # Regolamento di Sistema: Ecosistema Antigravity (NK Hub Generation v1.0.0-Generation)
 
 > **Versione:** `1.0.0-Generation` / `S-OMEGA v1.1` (`11` skill, `6` sub-agenti foglia, `GT-01..GT-14`).  
-> **Milestone Anchor:** `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` | **Standard:** `[RULE-STE100]`.
+> **Milestone Anchor:** `NK-GEN-7.1.0-INDEX-AND-HARDENING` | **Standard:** `[RULE-STE100]`.
 
 ---
 
@@ -81,7 +81,7 @@
 ## 2. Autonomia Sovrana `S-OMEGA v1.1` (`3-Tier`, `TokenBroker`, `nk-sovereign-mcp`)
 
 ### [RULE-S-OMEGA-3TIER] MATRICE 3-TIER E CHIUSURA INVERSA AST
-* **`TIER_A`:** lettura, staging, `NK Proget/Locale/`, `docs/`, `nk_tracking/reports/`, `nk_tracking/anchor/`, `PATCH_NOTES.md`; fast-path autonomo senza `TokenBroker` né `ACTIVE.json`.
+* **`TIER_A`:** lettura, staging, `NK Proget/Locale/`, `docs/`, `nk_docs_and_setup/`, `nk_tracking/reports/`, `nk_tracking/anchor/`, `PATCH_NOTES.md`, `nk_genome/PATCH_NOTES.md`; fast-path senza `TokenBroker` né `ACTIVE.json`.
 * **`TIER_B`:** `scripts/`, `tests/`, `.agents/skills/`, `nk_genome/`, `quality_baseline.json` fuori `Security Core` tramite Broker.
 * **`TIER_C`:** `Security Core` e chiusura inversa AST (`compute_verifier_ast_closure`) attivano blocco umano fail-closed (`REQUIRES_HUMAN_TIER_C`).
 

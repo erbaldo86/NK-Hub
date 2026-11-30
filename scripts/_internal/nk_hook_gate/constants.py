@@ -69,7 +69,7 @@ def pre_command_gate(cmd: str) -> Dict[str, Any]:
     return {}
 
 
-_SAFE_DIR_COMPONENTS = ("scratch", "nk_hooks", "nk_diagnostics")
+_SAFE_DIR_COMPONENTS = ("scratch", "nk_diagnostics")
 _SAFE_ROOT_FILENAMES = ("readme.md", "readme.it.md", "guida_installazione.md")
 _PROTECTED_ROOT_FILENAMES = frozenset(
     (

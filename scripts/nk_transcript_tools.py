@@ -75,10 +75,9 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "_inspect_record_blind_reads_and_bursts": (_LC, "_inspect_record_blind_reads_and_bursts"),
     "_classify_command_targets": (_EV, "_classify_command_targets"),
     "_hash_target_files": (_OG, "_hash_target_files"),
-    "_sha256_eol_matches": (_OG, "_sha256_eol_matches"),
+    "_sha256_eol_matches": (_OG, "sha256_eol_matches"),
     "_is_explicitly_negated_script_mention": (_OG, "_is_explicitly_negated_script_mention"),
     "_collect_grounding_valid_scripts": (_OG, "_collect_grounding_valid_scripts"),
-    "main": ("_internal.nk_transcript_tools.cli", "main"),
 }
 
 

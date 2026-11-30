@@ -48,8 +48,11 @@ def resolve_model_tier(tier_hint: Optional[str] = None, workspace_root: Optional
     return profile_map.get(raw, "STANDARD")  # type: ignore[return-value]
 
 
-def _load_json_overlay(workspace_root: Path, rel_path: str) -> Dict[str, Any]:
-    for cand in (workspace_root / ".staging" / rel_path, workspace_root / rel_path):
+def _load_json_overlay(
+    workspace_root: Path, rel_path: str, *, allow_staging_overlay: bool = False,
+) -> Dict[str, Any]:
+    cands = (workspace_root / ".staging" / rel_path, workspace_root / rel_path) if allow_staging_overlay else (workspace_root / rel_path,)
+    for cand in cands:
         if cand.is_file():
             try:
                 data = json.loads(cand.read_text(encoding="utf-8-sig"))
@@ -153,10 +156,13 @@ def read_acs_state(
     tokens_override: Optional[int] = None,
     steps_override: Optional[int] = None,
     zone_override: Optional[ACSZoneLiteral] = None,
+    allow_staging_overlay: bool = False,
 ) -> Tuple[ACSZoneLiteral, int, int]:
     """Legge fastguard_<cid>.json e soglie ACS per profilo restituendo (ACSZone, tokens, steps)."""
     active_profile = (os.environ.get("NK_MODEL_PROFILE", "generation") or "generation").strip().lower() or "generation"
-    cfg_json = _load_json_overlay(Path(workspace_root), "nk_genome/configs/saturation_thresholds.json")
+    cfg_json = _load_json_overlay(
+        Path(workspace_root), "nk_genome/configs/saturation_thresholds.json", allow_staging_overlay=allow_staging_overlay,
+    )
     acs = _merge_acs_profile(cfg_json, active_profile)
     fg_data = _load_opt_fg(conversation_id, tokens_override, workspace_root)
     cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, fg_data)
@@ -191,13 +197,17 @@ def build_policy_cell(
     is_micro: bool = False,
     tokens_override: Optional[int] = None,
     steps_override: Optional[int] = None,
+    allow_staging_overlay: bool = False,
 ) -> PolicyCell:
     """Calcola la PolicyCell deterministica per (Intent, ModelTier, ACSZone)."""
     root = Path(workspace_root)
-    cfg_v3 = load_tensor_v3_config(root)
+    cfg_v3 = load_tensor_v3_config(root, allow_staging_overlay=True) if allow_staging_overlay else load_tensor_v3_config(root)
     _, tier_caps = get_model_tier_maps(root)
     eff_tier = resolve_model_tier(model_tier, root)
-    eff_zone, _, _ = read_acs_state(root, conversation_id=conversation_id, tokens_override=tokens_override, steps_override=steps_override, zone_override=acs_zone)
+    eff_zone, _, _ = read_acs_state(
+        root, conversation_id=conversation_id, tokens_override=tokens_override,
+        steps_override=steps_override, zone_override=acs_zone, allow_staging_overlay=allow_staging_overlay,
+    )
     ctw = cfg_v3.get("classified_track_weights", {}).get(classified_track, {})
     intent_track: IntentTrackLiteral = str(ctw.get("intent_track", "DOC_TRACK" if classified_track == "DOC_SPEC" else "CODE_TRACK"))  # type: ignore[assignment]
     intent_cat: IntentCategoryLiteral = resolve_intent_category(classified_track, is_micro=is_micro)

@@ -138,6 +138,25 @@ def get_skill_routing_rules(
     return tuple(rules)
 
 
+def get_skill_priority_keywords_map(
+    workspace_root: Optional[Union[str, Path]] = None,
+) -> Dict[str, Tuple[str, ...]]:
+    """Restituisce la mappa skill -> priority_keywords normalizzate per pesatura routing."""
+    base_root = _resolve_base_root(workspace_root)
+    manifest = load_registry_manifest(base_root, rehydrate=True)
+    fm_map = _iter_overlay_skill_frontmatters(base_root)
+    skills_idx = manifest.get("skills_index") if isinstance(manifest.get("skills_index"), dict) else {}
+    out: Dict[str, Tuple[str, ...]] = {}
+    for sk_name in dict.fromkeys(list(fm_map.keys()) + list(skills_idx.keys())):
+        fm = fm_map.get(sk_name, {})
+        idx_meta = skills_idx.get(sk_name, {}) if isinstance(skills_idx.get(sk_name), dict) else {}
+        pkws = fm.get("priority_keywords") or idx_meta.get("priority_keywords") or []
+        cleaned = tuple(dict.fromkeys(str(k).strip().lower() for k in pkws if str(k).strip()))
+        if cleaned:
+            out[sk_name] = cleaned
+    return out
+
+
 def get_dashboard_node_map(
     workspace_root: Optional[Union[str, Path]] = None,
 ) -> Dict[int, Tuple[str, str, str, str, bool]]:

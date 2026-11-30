@@ -14,7 +14,7 @@ default_mode: "mode_d"
 read_only: true
 routing_keywords: ["cold review", "6 gate", "oracolo", "oracle", "delta_k", "rsi", "convergenza", "convergenza rsi", "valuta", "allinea 1:1", "verifica pentad", "turno 4", "verifica dag", "audit dag", "kahn oracle", "drift sha"]
 priority_keywords: ["6 gate", "oracolo", "rsi", "convergenza", "convergenza rsi"]
-cli_scripts: []
+cli_scripts: ["test_grid_gardener.py", "test_grid_selector.py"]
 ---
 
 <strict_boundaries>

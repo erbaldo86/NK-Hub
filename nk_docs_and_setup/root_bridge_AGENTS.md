@@ -1,7 +1,7 @@
 # Bridge di Scoperta Root: Ecosistema Antigravity (NK Hub Generation v1.0.0-Generation)
 
 > **Root Sovrana:** `NK_Hub` | **Costituzione Completa:** `NK_Hub/.agents/AGENTS.md`.  
-> **Versione:** `1.0.0-Generation` / `S-OMEGA v1.1` | **Milestone:** `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` | **Profilo:** `generation` (fallback `carbon`).  
+> **Versione:** `1.0.0-Generation` / `S-OMEGA v1.1` | **Milestone:** `NK-GEN-7.1.0-INDEX-AND-HARDENING` | **Profilo:** `generation` (fallback `carbon`).  
 > **Standard:** `[RULE-STE100]` (`<= 20` parole per frase, zero trattini spaziati).
 
 ---

@@ -10,29 +10,17 @@ from pathlib import Path
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.grid_tia_audit import (  # noqa: F401
-    _audit_manifest_paths,
-    _audit_single_grid,
-    _collect_active_tests,
-    _count_def_tests_ast,
-    _load_deleted_set,
-    _norm_rel,
-    _parametrize_mult,
+    _audit_manifest_paths, _audit_single_grid, _collect_active_tests,
+    _count_def_tests_ast, _load_deleted_set, _norm_rel, _parametrize_mult,
 )
 from schemas.test_grid_contracts import (
-    CANONICAL_GRID_IDS,
-    GridCapAuditReport,
-    GridIdLiteral,
-    GridSelectionPlan,
-    RunTierLiteral,
-    TestGridManifestV1,
+    CANONICAL_GRID_IDS, GridCapAuditReport, GridIdLiteral,
+    GridSelectionPlan, RunTierLiteral, TestGridManifestV1,
 )
 
 _MANIFEST_REL = Path("nk_genome/configs/tensor_rsi/test_grid_manifest.json")
 _DYNAMIC_CALL_NAMES = frozenset({"load_nk_script_module", "load_script_by_relpath", "init_nk_facade", "import_module"})
-_REV_GRAPH_CACHE: Dict[
-    Tuple[str, Optional[str], Tuple[Tuple[str, int, int], ...]],
-    Tuple[Dict[str, Set[str]], List[str]],
-] = {}
+_REV_GRAPH_CACHE: Dict[Tuple[str, Optional[str], Tuple[Tuple[str, int, int], ...]], Tuple[Dict[str, Set[str]], List[str]]] = {}
 
 
 def load_grid_manifest(ws_root: Path, *, lane_id: Optional[str] = None) -> TestGridManifestV1:
@@ -79,15 +67,37 @@ def _is_lazy_export_map_node(node: ast.Assign | ast.AnnAssign) -> bool:
     return any(isinstance(t, ast.Name) and t.id == "_LAZY_EXPORT_MAP" for t in node.targets)
 
 
-def _extract_lazy_map_deps(node: ast.Assign | ast.AnnAssign) -> Set[str]:
+def _collect_top_str_constants(tree: ast.AST) -> Dict[str, str]:
+    """Raccoglie le costanti stringa top-level per risolvere gli alias in _LAZY_EXPORT_MAP."""
+    consts: Dict[str, str] = {}
+    for stmt in getattr(tree, "body", ()):
+        val = getattr(stmt, "value", None)
+        if not (isinstance(val, ast.Constant) and isinstance(val.value, str)):
+            continue
+        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            consts[stmt.target.id] = val.value
+        elif isinstance(stmt, ast.Assign):
+            for t in stmt.targets:
+                if isinstance(t, ast.Name):
+                    consts[t.id] = val.value
+    return consts
+
+
+def _resolve_lazy_dep_token(v: ast.AST, str_consts: Optional[Mapping[str, str]]) -> Optional[str]:
+    cand = v.elts[0] if (isinstance(v, ast.Tuple) and v.elts) else v
+    if isinstance(cand, ast.Constant) and isinstance(cand.value, str):
+        return cand.value
+    if isinstance(cand, ast.Name) and str_consts and cand.id in str_consts:
+        return str_consts[cand.id]
+    return None
+
+
+def _extract_lazy_map_deps(
+    node: ast.Assign | ast.AnnAssign, str_consts: Optional[Mapping[str, str]] = None
+) -> Set[str]:
     if not _is_lazy_export_map_node(node) or not isinstance(node.value, ast.Dict):
         return set()
-    deps: Set[str] = set()
-    for v in node.value.values:
-        cand = v.elts[0] if (isinstance(v, ast.Tuple) and v.elts) else v
-        if isinstance(cand, ast.Constant) and isinstance(cand.value, str):
-            deps.add(cand.value)
-    return deps
+    return {tok for v in node.value.values if (tok := _resolve_lazy_dep_token(v, str_consts)) is not None}
 
 
 def _extract_import_from_tokens(node: ast.ImportFrom, rel: str) -> Set[str]:
@@ -168,6 +178,7 @@ def _extract_single_file_tokens(fp: Path, rel: str) -> Tuple[Set[str], Optional[
         return set(), None
     except SyntaxError as exc:
         return set(), f"{rel}: {exc}"
+    str_consts = _collect_top_str_constants(tree)
     tokens: Set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -177,7 +188,7 @@ def _extract_single_file_tokens(fp: Path, rel: str) -> Tuple[Set[str], Optional[
         elif isinstance(node, ast.Call):
             tokens.update(_extract_call_str_deps(node))
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            tokens.update(_extract_lazy_map_deps(node))
+            tokens.update(_extract_lazy_map_deps(node, str_consts=str_consts))
     return tokens, None
 
 

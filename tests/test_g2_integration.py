@@ -2154,7 +2154,8 @@ def test_g2_somega_handlers_core_dispatch_part2_and_schema(
     assert all(t["inputSchema"].get("additionalProperties") is False for t in hc.TOOL_DEFINITIONS)
     repo, kp = _setup_somega_v11_mcp_env(tmp_path, monkeypatch, "hc2_repo")
     sgs.issue_session_grant(repo, "c2", "a" * 64, "a" * 64, key_path=kp)
-    monkeypatch.setattr(hc, "run_sandboxed_cmd", lambda cmd, _r, **kw: {"exit_code": 0, "stdout": "{}", "stderr": "", "timed_out": False, "parsed_json": {}})
+    cmds_p2: list[list[str]] = []
+    monkeypatch.setattr(hc, "run_sandboxed_cmd", lambda cmd, _r, **kw: cmds_p2.append(list(cmd)) or {"exit_code": 0, "stdout": "{}", "stderr": "", "timed_out": False, "parsed_json": {}})
     monkeypatch.setattr(hc.TokenBroker, "evaluate_and_promote", staticmethod(lambda _r, _c, **kw: {"status": {True: "REQUIRES_HUMAN_TIER_C", False: "OK"}[bool(kw.get("dry_run"))], "reason": "ok"}))
 
     cases = [
@@ -2173,10 +2174,13 @@ def test_g2_somega_handlers_core_dispatch_part2_and_schema(
         ("nk_staging_and_scribe", {"action": "quarantine", "lane_id": "l1"}, "DENIED"),
         ("nk_staging_and_scribe", {"action": "quarantine", "conv_id": "c2", "lane_id": "l1"}, "OK"),
         ("nk_staging_and_scribe", {"action": "dry_run_promote", "lane_id": "l1", "milestone": "M1"}, "OK"),
-        ("nk_staging_and_scribe", {"action": "registry_sync", "lane_id": "l1", "sync_staging": True}, "OK"),
+        ("nk_staging_and_scribe", {"action": "registry_sync", "lane_id": "l1", "sync_staging": True}, "DENIED"),
+        ("nk_staging_and_scribe", {"action": "registry_sync", "conv_id": "c2"}, "DENIED"),
+        ("nk_staging_and_scribe", {"action": "registry_sync", "conv_id": "c2", "lane_id": "l1", "sync_staging": False}, "OK"),
         ("nk_staging_and_scribe", {"action": "bad"}, "DENIED"),
     ]
     assert [hc.dispatch_tool_call(t, a, repo)["status"] for t, a, _ in cases] == [exp for _, _, exp in cases]
+    assert ("--sync-staging" in cmds_p2[-1], "--lane-id" in cmds_p2[-1], "l1" in cmds_p2[-1]) == (True, True, True)
 
     den_f1 = hc.dispatch_tool_call("nk_lane_ops", {"action": "lane-claim", "lane_id": "l1", "conv_id": "c_sec", "force": True}, repo)
     den_f2 = hc.dispatch_tool_call("nk_lane_ops", {"action": "lane-claim", "lane_id": "l1", "conv_id": "c_sec", "input": {"force": True}}, repo)

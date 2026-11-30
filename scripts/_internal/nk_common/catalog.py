@@ -13,6 +13,7 @@ from _internal.nk_common.catalog_routing import (
     get_catalog_counts,
     get_dashboard_node_map,
     get_skill_mode_map,
+    get_skill_priority_keywords_map,
     get_skill_routing_rules,
     validate_catalog_contracts,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "get_catalog_counts",
     "get_dashboard_node_map",
     "get_skill_mode_map",
+    "get_skill_priority_keywords_map",
     "get_skill_routing_rules",
     "load_all_domain_shards",
     "load_domain_shard",

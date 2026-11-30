@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import ast
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +26,7 @@ from _internal.ast_guard_validator.quality_diff_rule_helpers import (
     find_silent_except_handlers,
     find_test_assert_issues,
 )
+from _internal.nk_common.shared_helpers import classify_decorator_role as _metric_decorator_role
 
 
 class QualityDiffViolation(BaseModel):
@@ -139,16 +140,6 @@ def _stmt_list_max_depth(stmts: Sequence[ast.stmt], depth: int) -> int:
 def compute_max_nesting(fn_node: ast.AST) -> int:
     """Restituisce la profondita massima di nesting strutturato dentro fn_node.body."""
     return _stmt_list_max_depth(getattr(fn_node, "body", ()), 0)
-
-
-def _metric_decorator_role(stmt: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    """Estrae il ruolo @property/setter/deleter/getter dai decoratori."""
-    for dec in stmt.decorator_list:
-        if isinstance(dec, ast.Name) and dec.id == "property":
-            return "property"
-        if isinstance(dec, ast.Attribute) and dec.attr in ("setter", "deleter", "getter"):
-            return dec.attr
-    return ""
 
 
 def _resolve_metric_qname(

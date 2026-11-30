@@ -12,28 +12,18 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from _internal.nk_common.constants import HALLUCINATED_SCRIPT_DENYLIST, NK_LOCK_FILENAMES
 from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
 from _internal.nk_common.oracle_lock import (
-    _acquire_lock_mutex_state,
-    compute_lf_sha256,
-    has_oracle_sibling_scope,
+    _acquire_lock_mutex_state, compute_lf_sha256, has_oracle_sibling_scope,
     sha256_eol_matches,  # noqa: F401
-    verify_oracle_lock_manifest,
-    write_oracle_lock_manifest,
+    verify_oracle_lock_manifest, write_oracle_lock_manifest,
 )
 from _internal.nk_common.paths import resolve_workspace_root
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import release_win32_mutex
 from _internal.nk_transcript_tools.constants import validate_intent_brief_id
 
-_GROUNDING_SCRIPT_PATH_RE = re.compile(
-    r"scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)"
-)
-_GROUNDING_TABLE_SCRIPT_RE = re.compile(
-    r"^\s*\|\s*(?:\d+\s*\|\s*)?`?(?:scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?))?([a-zA-Z0-9_]+\.py)`?\s*\|"
-)
-_EXPLICIT_SCRIPT_NEGATION_RE = re.compile(
-    r"\b(?:inesistent\w*|allucinat\w*|non\s+esist\w*|denylist\w*|vietat\w*|proibit\w*|non\s+usar\w*|mai\s+usar\w*)\b",
-    re.IGNORECASE,
-)
+_GROUNDING_SCRIPT_PATH_RE = re.compile(r"scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)")
+_GROUNDING_TABLE_SCRIPT_RE = re.compile(r"^\s*\|\s*(?:\d+\s*\|\s*)?`?(?:scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?))?([a-zA-Z0-9_]+\.py)`?\s*\|")
+_EXPLICIT_SCRIPT_NEGATION_RE = re.compile(r"\b(?:inesistent\w*|allucinat\w*|non\s+esist\w*|denylist\w*|vietat\w*|proibit\w*|non\s+usar\w*|mai\s+usar\w*)\b", re.IGNORECASE)
 
 
 def _expand_path_guard(raw_p: Path | str) -> Path:
@@ -66,6 +56,24 @@ def _collect_safe_dir_hashes(base_dir: Path, pattern: str, prefix: str, skip_fn:
         if not skip_fn(entry_f, base_dir):
             files_map[f"{prefix}{entry_f.relative_to(base_dir).as_posix()}"] = compute_lf_sha256(entry_f)
 
+
+def _hash_genome_tree(ws_root: Path, skip_fn: Any, files_map: Dict[str, str]) -> None:
+    genome_dir = ws_root / "nk_genome"
+    if not genome_dir.is_dir() or is_reparse_entry(genome_dir):
+        return
+    excluded = {"PATCH_NOTES.md", "repo_map.md", "SKILL_INDEX.md", "nk_registry_manifest.json"}
+    for nf in sorted(genome_dir.rglob("*.md")):
+        if skip_fn(nf, genome_dir):
+            continue
+        rel_n = nf.relative_to(genome_dir).as_posix()
+        if rel_n == "shards" or rel_n.startswith("shards/") or rel_n in excluded:
+            continue
+        if "/" in rel_n and not rel_n.startswith("modules/"):
+            continue
+        files_map[f"../nk_genome/{rel_n}"] = compute_lf_sha256(nf)
+    sat_cfg = genome_dir / "configs" / "saturation_thresholds.json"
+    if sat_cfg.is_file() and not skip_fn(sat_cfg, genome_dir):
+        files_map["../nk_genome/configs/saturation_thresholds.json"] = compute_lf_sha256(sat_cfg)
 
 def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) -> Dict[str, str]:
     raw_target = _expand_path_guard(target)
@@ -100,18 +108,7 @@ def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) 
             _hash_benchmark_suite_dir(ws_root, files_map, _skip_entry)
             for sub_name in (".agents", ".github"):
                 _collect_safe_dir_hashes(ws_root / sub_name, "*", f"../{sub_name}/", _skip_entry, files_map)
-            genome_dir = ws_root / "nk_genome"
-            if genome_dir.is_dir() and not is_reparse_entry(genome_dir):
-                excluded = {"PATCH_NOTES.md", "repo_map.md", "SKILL_INDEX.md", "nk_registry_manifest.json"}
-                for nf in sorted(genome_dir.rglob("*.md")):
-                    if _skip_entry(nf, genome_dir):
-                        continue
-                    rel_n = nf.relative_to(genome_dir).as_posix()
-                    if rel_n == "shards" or rel_n.startswith("shards/") or rel_n in excluded:
-                        continue
-                    if "/" in rel_n and not rel_n.startswith("modules/"):
-                        continue
-                    files_map[f"../nk_genome/{rel_n}"] = compute_lf_sha256(nf)
+            _hash_genome_tree(ws_root, _skip_entry, files_map)
     return files_map
 
 

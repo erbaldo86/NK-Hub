@@ -1,7 +1,7 @@
 # Intent Brief: `S-OMEGA v1.0` (`IB-20261129-F83868`)
 
 > **Milestone Target:** `NK-GEN-6.0.0-SOVEREIGN-AUTONOMY` | **Standard:** `[RULE-STE100]`
-> **Fonti:** Fusione di [Neon (`A3*`)](conversation://9eb007ff-aa71-4dda-904f-04ee88bc6c03), [Carbon (`C3`)](conversation://905395b7-4f5e-47ad-b160-f16c84b996c5), [Opus (`5-Layer`)](conversation://7b281d22-6c3b-4ab2-90e8-afb7276a8372) e audit forense su `NK_Hub`.
+> **Fonti:** Fusione di `Neon (A3*)`, `Carbon (C3)`, `Opus (5-Layer)` e audit forense su `NK_Hub`.
 
 ## 1. Diagnosi e Obiettivi Approvati
 1. **Causa Radice Risolta:** Elimina i blocchi manuali PowerShell su token `v2:`, `NK_ALLOW_GOVERNANCE_OVERRIDE=1` e `oracle-lock freeze`. Preserva `Turbo` e Gate `L0`.

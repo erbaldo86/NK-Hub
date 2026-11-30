@@ -4,7 +4,7 @@
 
 ## 1. Consolidamento Prepend-Only (`[RULE-05.1]`)
 1. `nk_genome/PATCH_NOTES.md` costituisce l'unica SSOT del changelog.
-2. Se esiste la data odierna `YYYY-MM-DD`, aggiungi le voci sotto quella intestazione; altrimenti anteponi `## [vX.Y.Z] - YYYY-MM-DD` preservando lo storico.
+2. Se esiste la data odierna `YYYY-MM-DD`, aggiungi le voci sotto quella intestazione; altrimenti anteponi `## [vX.Y.Z] (YYYY-MM-DD)` preservando lo storico.
 
 ## 2. Sincronizzazione Pentad `4+1` e Manuali (`[RULE-01.10 / RULE-01.13 / RULE-01.14]`)
 1. Rigenera `.staging/nk_genome/repo_map.md` con `python -B -u NK_Hub/scripts/ast_repo_mapper.py --snapshot-out .staging/nk_genome/repo_map.md --root NK_Hub`.

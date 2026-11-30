@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.shared_helpers import is_valid_finite_score as valid_numeric_score
 from _internal.nk_compliance_checker.transcript_scan import (
     NKContextSentry,
     SESSION_TELEMETRY_MAX_SKEW_SECONDS,
@@ -39,14 +39,6 @@ def extract_session_identifier(transcript_file: Optional[Path]) -> str:
     if len(parts) >= 2 and resolved.name in ("transcript.jsonl", "transcript_full.jsonl") and parts[-2] and parts[-2] != resolved.anchor:
         return parts[-2]
     return ""
-
-
-def valid_numeric_score(val: Any) -> Optional[float]:
-    """Convalida un valore numerico finito escludendo i booleani."""
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return None
-    num = float(val)
-    return num if math.isfinite(num) else None
 
 
 def score_from_rsi_record(rec: Dict[str, Any]) -> int | float:

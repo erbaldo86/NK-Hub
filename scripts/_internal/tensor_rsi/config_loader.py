@@ -7,7 +7,7 @@ import copy
 from functools import lru_cache
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 _CONFIG_REL = Path("nk_genome/configs/tensor_rsi/tensor_rsi_v3.json")
 
@@ -58,8 +58,8 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
             "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
             "STANDARD": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
         },
-        "Z2": {"DEFAULT": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 0, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False}},
-        "Z3": {"DEFAULT": {"max_in_context_branches": 0, "delegate_subagent_slices": False, "max_subagent_fanout": 0, "max_rsi_iterations_code": 0, "max_rsi_iterations_micro": 0, "pytest_mode": "SKIP_READONLY", "recommend_compact": True, "halt_for_handoff": True}},
+        "Z2": {"DEFAULT": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 0, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False}},
+        "Z3": {"DEFAULT": {"max_in_context_branches": 0, "delegate_subagent_slices": False, "subagent_slice_token_cap": 350, "max_subagent_fanout": 0, "max_rsi_iterations_code": 0, "max_rsi_iterations_micro": 0, "pytest_mode": "SKIP_READONLY", "recommend_compact": True, "halt_for_handoff": True}},
     },
     "macro_operators": [
         {"id": "O1", "name": "SURGICAL_LOCAL_PATCH", "tracks": ["CODE_TRACK"]},
@@ -78,9 +78,14 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
 
 
 @lru_cache(maxsize=8)
-def _cached_read_v3(stg_str: str, stg_mtime: int, prod_str: str, prod_mtime: int) -> Dict[str, Any]:
+def _cached_read_v3(
+    stg_str: str, stg_mtime: int, prod_str: str, prod_mtime: int, allow_staging_overlay: bool = False,
+) -> Dict[str, Any]:
     merged: Dict[str, Any] = copy.deepcopy(_DEFAULT_V3_CONFIG)
-    for p_str in (prod_str, stg_str):
+    paths = (prod_str, stg_str) if allow_staging_overlay else (prod_str,)
+    for p_str in paths:
+        if not p_str:
+            continue
         p = Path(p_str)
         if p.is_file():
             try:
@@ -92,15 +97,20 @@ def _cached_read_v3(stg_str: str, stg_mtime: int, prod_str: str, prod_mtime: int
     return merged
 
 
-def load_tensor_v3_config(workspace_root: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
-    """Carica con cache mtime tensor_rsi_v3.json preferendo .staging/."""
+def load_tensor_v3_config(
+    workspace_root: Optional[Union[str, Path]] = None, *, allow_staging_overlay: bool = False,
+) -> Dict[str, Any]:
+    """Carica con cache mtime tensor_rsi_v3.json (solo produzione di default per sicurezza policy)."""
     if workspace_root is None:
         return copy.deepcopy(_DEFAULT_V3_CONFIG)
     root = Path(workspace_root).resolve()
-    stg, prod = root / ".staging" / _CONFIG_REL, root / _CONFIG_REL
-    stg_m = int(stg.stat().st_mtime_ns) if stg.is_file() else -1
+    prod = root / _CONFIG_REL
     prod_m = int(prod.stat().st_mtime_ns) if prod.is_file() else -1
-    return _cached_read_v3(str(stg), stg_m, str(prod), prod_m)
+    if allow_staging_overlay:
+        stg = root / ".staging" / _CONFIG_REL
+        stg_m = int(stg.stat().st_mtime_ns) if stg.is_file() else -1
+        return _cached_read_v3(str(stg), stg_m, str(prod), prod_m, True)
+    return _cached_read_v3("", -1, str(prod), prod_m, False)
 
 
 def resolve_profile_for_track(classified_track: str, workspace_root: Optional[Union[str, Path]] = None) -> str:

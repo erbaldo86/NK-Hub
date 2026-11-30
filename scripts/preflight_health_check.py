@@ -40,7 +40,6 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "PreflightHealthChecker": ("_internal.preflight_health_check.checker", "PreflightHealthChecker"),
     "safe_remove_dir": ("_internal.preflight_health_check.cleanup_and_wal", "safe_remove_dir"),
     "safe_remove_file": ("_internal.preflight_health_check.cleanup_and_wal", "safe_remove_file"),
-    "main": ("_internal.preflight_health_check.cli", "main"),
 }
 
 

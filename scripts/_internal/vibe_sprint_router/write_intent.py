@@ -29,6 +29,8 @@ from _internal.vibe_sprint_router.write_intent_rules import (
     _WRITE_ROOT_PATTERNS,
 )
 
+_PERMISSIVE_INTENT_TOKENS: Tuple[str, ...] = ("puoi", "libero", "libera")
+
 
 def _has_destructive_shell_command(text: str) -> bool:
     """Rileva comandi distruttivi shell evitando collisioni con la preposizione italiana del."""
@@ -111,6 +113,18 @@ def _strip_last_n_words(tokens: List[str], count: int) -> List[str]:
     return out
 
 
+def _has_exec_or_permissive_cue(prev_words: List[str]) -> bool:
+    """True se gli ultimi token prima del match contengono un verbo esecutivo, deontico o permissivo."""
+    if not prev_words:
+        return False
+    if prev_words[-1] in _COORDINATED_IMPERATIVE_PREFIX_TOKENS:
+        return True
+    return any(
+        w in _LIGHT_EXEC_VERBS or w in _DEONTIC_MODAL_TOKENS or w in _PERMISSIVE_INTENT_TOKENS
+        for w in prev_words[-5:]
+    )
+
+
 def _check_actionable_write_nouns(text_low: str, found_negated: bool) -> Tuple[bool, bool]:
     """Rileva sostantivi azionabili italiani escludendo contesti negati, analitici o esplicativi."""
     for m in _ACTIONABLE_WRITE_NOUN_RE.finditer(text_low):
@@ -124,10 +138,7 @@ def _check_actionable_write_nouns(text_low: str, found_negated: bool) -> Tuple[b
             continue
         if prev_words and prev_words[-1] in _SUBORDINATE_WH_TOKENS:
             continue
-        if any(w in _ANALYTICAL_AUDIT_HEADS for w in prev_words) and not any(
-            w in _LIGHT_EXEC_VERBS or w in _COORDINATED_IMPERATIVE_PREFIX_TOKENS
-            for w in prev_words[-3:]
-        ):
+        if any(w in _ANALYTICAL_AUDIT_HEADS for w in prev_words) and not _has_exec_or_permissive_cue(prev_words):
             continue
         clause_head = text_low[c_start : min(len(text_low), c_start + 96)].lstrip(" ,;:-")
         has_deontic = any(w in _DEONTIC_MODAL_TOKENS for w in prev_words[-3:])
@@ -200,7 +211,7 @@ def _analyze_write_intent(clean_text: str) -> Tuple[bool, bool]:
                 and tok.startswith("refactor")
                 and prev_words
                 and any(w in _ANALYTICAL_AUDIT_HEADS for w in prev_words)
-                and prev_words[-1] not in _COORDINATED_IMPERATIVE_PREFIX_TOKENS
+                and not _has_exec_or_permissive_cue(prev_words)
             ):
                 continue
 

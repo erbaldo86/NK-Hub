@@ -61,6 +61,8 @@ def _assert_no_reparse_rel_chain(res_root: Path, clean_rel: str) -> Path:
 
 def _map_genome_oracle_key(clean_rel: str) -> Optional[str]:
     low = clean_rel.lower()
+    if low == "nk_genome/configs/saturation_thresholds.json":
+        return f"../{clean_rel}"
     if not (low.startswith("nk_genome/") and low.endswith(".md")):
         return None
     rel_n_low = low[10:]

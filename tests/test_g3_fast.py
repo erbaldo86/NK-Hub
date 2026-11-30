@@ -1788,3 +1788,94 @@ def test_g3_fast_sbfl_coverage_matrix_errors_and_ties() -> None:
     assert me.rank_bridge_coverage(recs, norm_hint="other.py")[0] is None
     best, ranked, _ = me.rank_bridge_coverage(recs, preferred_locations=[("a.py", 2)])
     assert best is not None and best.statement == "a.py:2" and len(ranked) == 2
+
+
+def _audit_single_facade_exports(facade_p: Path) -> None:
+    import ast
+    import importlib
+
+    src = facade_p.read_text(encoding="utf-8")
+    if "_LAZY_EXPORT_MAP" not in src:
+        return
+    tree = ast.parse(src, filename=facade_p.name)
+    top_defs = {s.name for s in tree.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    top_imps = {a.asname or a.name.split(".")[0] for s in tree.body if isinstance(s, (ast.Import, ast.ImportFrom)) for a in s.names}
+    mod = load_nk_script_module(facade_p.stem)
+    lazy_map = getattr(mod, "_LAZY_EXPORT_MAP", {})
+    assert lazy_map and not (set(lazy_map) & (top_defs | top_imps)), f"{facade_p.name}: shadowing in _LAZY_EXPORT_MAP"
+    for exp_name, target in sorted(lazy_map.items()):
+        mod_name, attr_name = (target[0], target[1]) if isinstance(target, tuple) else (target, exp_name)
+        assert hasattr(importlib.import_module(mod_name), attr_name), f"{facade_p.name}: missing {exp_name} -> {mod_name}.{attr_name}"
+
+
+@pytest.mark.fast
+def test_g3_fast_facades_lazy_exports_no_ghost_or_shadowing() -> None:
+    """[C-031] Verifica assenza ghost export e shadowing in _LAZY_EXPORT_MAP su tutte le facciate."""
+    from tests.conftest import WORKSPACE_ROOT
+
+    facades = [p for p in sorted((WORKSPACE_ROOT / "scripts").glob("*.py")) if "_LAZY_EXPORT_MAP" in p.read_text(encoding="utf-8")]
+    for facade_p in facades:
+        _audit_single_facade_exports(facade_p)
+    assert len(facades) >= 20
+
+
+def _assert_lookup_asset(idx: object, query: str, exp_path: str) -> None:
+    res = idx.lookup(query)  # type: ignore[attr-defined]
+    assert res["found"] is True
+    assert res["path"] == exp_path
+    assert len(res["sha256"]) == 64 and res["domain_id"].startswith("DOM-")
+
+
+@pytest.mark.fast
+def test_g3_fast_lookup_internal_asset_special_shards_and_boundary(
+    tmp_path: Path, isolated_nk_env: Path
+) -> None:
+    """[C-033] Copre lookup Step 3b asset/internal, DOM-00/DOM-06 e word-boundary delta_k."""
+    from _internal.nk_registry_indexer import lookup_helpers as lh
+
+    mod = load_nk_script_module("nk_registry_indexer")
+    hub = _setup_registry_hub(tmp_path)
+    (hub / "scripts" / "_internal" / "win32_2pc_engine").mkdir(parents=True)
+    (hub / "scripts" / "_internal" / "win32_2pc_engine" / "tier_classifier.py").write_text("X = 1\n", encoding="utf-8")
+    (hub / "nk_genome" / "configs").mkdir(parents=True)
+    (hub / "nk_genome" / "configs" / "saturation_thresholds.json").write_text('{"ok": true}\n', encoding="utf-8")
+    idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
+    assert idx.sync()["passed"] is True
+    _assert_lookup_asset(idx, "tier_classifier", "scripts/_internal/win32_2pc_engine/tier_classifier.py")
+    _assert_lookup_asset(idx, "saturation_thresholds", "nk_genome/configs/saturation_thresholds.json")
+    d00, d06 = idx.lookup("DOM-00"), idx.lookup("DOM-06")
+    assert (d00["found"], d00["domain_id"], d06["found"], d06["domain_id"]) == (True, "DOM-00", True, "DOM-06")
+    assert lh._count_rule_keyword_hits(("delta",), "verifica delta_k finale", {"verifica", "delta_k", "finale"}) == 0
+    assert lh._count_rule_keyword_hits(("delta",), "verifica delta finale", {"verifica", "delta", "finale"}, priority_kws=("delta",)) == 2
+
+
+def _assert_annassign_constants() -> None:
+    import ast
+    from _internal.ast_repo_mapper.models import SymbolType
+    from _internal.ast_repo_mapper.symbol_extractor import SymbolExtractor
+
+    ann_src = 'VERSION: str = "1.0.0"\nclass M:\n    domain_id: str = "DOM-01"\n'
+    ext = SymbolExtractor("scripts/m.py", ann_src.splitlines(keepends=True))
+    ext.visit(ast.parse(ann_src))
+    assert ext.graph.nodes["scripts/m.py:VERSION"].symbol_type == SymbolType.CONSTANT
+    assert ext.graph.nodes["scripts/m.py:M.domain_id"].symbol_type == SymbolType.CONSTANT
+
+
+@pytest.mark.fast
+def test_g3_fast_tia_shorthand_annassign_and_fail_closed_integrity(
+    tmp_path: Path, isolated_nk_env: Path
+) -> None:
+    """[C-033] [C-035] Copre shorthand _LAZY_EXPORT_MAP in grid_tia, visit_AnnAssign e integrity fail-closed."""
+    from _internal.nk_common import grid_tia as gt
+
+    fac_f = tmp_path / "fac.py"
+    fac_f.write_text('_C = "_internal.pkg.const"\n_LAZY_EXPORT_MAP = {"X": (_C, "X")}\n', encoding="utf-8")
+    toks, err = gt._extract_single_file_tokens(fac_f, "scripts/fac.py")
+    assert err is None and "_internal.pkg.const" in toks
+    _assert_annassign_constants()
+    hub = _setup_registry_hub(tmp_path / "h2")
+    idx = load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
+    assert idx.sync()["passed"] is True
+    (hub / "nk_tracking" / "internal_integrity_index.json").unlink()
+    ver = idx.verify()
+    assert ver["passed"] is False and any("internal_integrity_index.json mancante" in i for i in ver["issues"])

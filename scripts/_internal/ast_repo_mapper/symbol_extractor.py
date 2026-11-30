@@ -143,41 +143,46 @@ class SymbolExtractor(ast.NodeVisitor):
                 )
         self.generic_visit(node)
 
-    def visit_Assign(self, node: ast.Assign) -> None:
+    def _record_constant_targets(
+        self, node: ast.AST, targets: List[ast.expr], *, require_upper_in_class: bool
+    ) -> None:
+        """Registra costanti di modulo e campi annotati di classe come SymbolType.CONSTANT."""
         if self._extraction_pass in (0, 1):
             if self.current_scope_id is None or self.current_scope_id == self.current_class_id:
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and (target.id.isupper() or self.current_class_id is None):
-                        sym_id = (
-                            f"{self.current_class_id}.{target.id}"
-                            if self.current_class_id
-                            else f"{self.module_path}:{target.id}"
-                        )
-                        end_ln = getattr(node, "end_lineno", node.lineno)
-                        sym_node = SymbolNode(
-                            id=sym_id,
-                            name=target.id,
-                            symbol_type=SymbolType.CONSTANT,
-                            module_path=self.module_path,
-                            parent_id=self.current_class_id,
-                            line_start=node.lineno,
-                            line_end=end_ln,
-                            signature=f"{target.id} = ...",
-                            raw_source=self._get_raw_source(node.lineno, end_ln),
-                        )
-                        self.graph.add_node(sym_node)
-                        self._register_name_mapping(target.id, sym_id)
-                        if self.current_class_id:
-                            self._add_unique_edge(
-                                SymbolEdge(
-                                    source_id=self.current_class_id,
-                                    target_id=sym_id,
-                                    edge_type=EdgeType.CONTAINMENT,
-                                    weight=1.0,
-                                )
-                            )
+                for target in targets:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    if require_upper_in_class and self.current_class_id is not None and not target.id.isupper():
+                        continue
+                    sym_id = (
+                        f"{self.current_class_id}.{target.id}"
+                        if self.current_class_id
+                        else f"{self.module_path}:{target.id}"
+                    )
+                    end_ln = getattr(node, "end_lineno", node.lineno)  # type: ignore[attr-defined]
+                    sym_node = SymbolNode(
+                        id=sym_id, name=target.id, symbol_type=SymbolType.CONSTANT,
+                        module_path=self.module_path, parent_id=self.current_class_id,
+                        line_start=node.lineno, line_end=end_ln,  # type: ignore[attr-defined]
+                        signature=f"{target.id} = ...",
+                        raw_source=self._get_raw_source(node.lineno, end_ln),  # type: ignore[attr-defined]
+                    )
+                    self.graph.add_node(sym_node)
+                    self._register_name_mapping(target.id, sym_id)
+                    if self.current_class_id:
+                        self._add_unique_edge(SymbolEdge(
+                            source_id=self.current_class_id, target_id=sym_id,
+                            edge_type=EdgeType.CONTAINMENT, weight=1.0,
+                        ))
         if self._extraction_pass in (0, 2):
             self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self._record_constant_targets(node, list(node.targets), require_upper_in_class=True)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        """Estrae costanti tipizzate di modulo e campi BaseModel come SymbolType.CONSTANT."""
+        self._record_constant_targets(node, [node.target], require_upper_in_class=False)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         class_id = (

@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0.0-Generation",
-  "updated_at": 1795720252.6484032,
-  "profile": "standard",
-  "token_cap": 350,
+  "updated_at": 1796046559.1107583,
+  "profile": "generation",
+  "token_cap": 1200,
   "domains": {
     "01_Bug_Diagnostics": {
       "total_tokens": 207,
@@ -29,36 +29,48 @@
       ]
     },
     "02_Development_Patterns": {
-      "total_tokens": 338,
-      "context": "[ep_1795720251_166268] NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.\n[ep_1795641789_f01144] NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.\n[ep_1795536523_e362f0] NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: Hardening Forense, Pulizia 23 File e Baseline 380 Test: Chiusa milestone NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: hardening forense Wave 0..3 su tensor_rsi, TTL/CAS, env tamper, AP-12 e --with-dast; isolamento PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 e wall-time JUnit XML; pulizia 23 file obsoleti. Telemetria certificata: suite 380/380 PASS (100.0%, 24.54s <= 28.0s), 225/225 fast, statement 91.2%, branch 83.29%, combined 88.9%, SAST 0, 4/4 lock SHA-256 VERIFIED e 0 drift su nk_registry_manifest.json.",
+      "total_tokens": 632,
+      "context": "[EP-GEN-710-INDEX-HARDENING] NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.\n[EP-GEN-700-OPT-CHECKPOINT] NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.\n[EP-GEN-610-SOVEREIGN] NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.\n[ep_1795720251_166268] NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.\n[ep_1795641789_f01144] NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
       "items": [
-        {
-          "key": "ep_1795536523_e362f0",
-          "value": "NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: Hardening Forense, Pulizia 23 File e Baseline 380 Test: Chiusa milestone NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: hardening forense Wave 0..3 su tensor_rsi, TTL/CAS, env tamper, AP-12 e --with-dast; isolamento PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 e wall-time JUnit XML; pulizia 23 file obsoleti. Telemetria certificata: suite 380/380 PASS (100.0%, 24.54s <= 28.0s), 225/225 fast, statement 91.2%, branch 83.29%, combined 88.9%, SAST 0, 4/4 lock SHA-256 VERIFIED e 0 drift su nk_registry_manifest.json.",
-          "priority": 5,
-          "estimated_tokens": 180
-        },
         {
           "key": "ep_1795641789_f01144",
           "value": "NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
-          "priority": 6,
+          "priority": 3,
           "estimated_tokens": 55
         },
         {
           "key": "ep_1795720251_166268",
           "value": "NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.",
-          "priority": 7,
+          "priority": 4,
           "estimated_tokens": 103
+        },
+        {
+          "key": "EP-GEN-610-SOVEREIGN",
+          "value": "NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.",
+          "priority": 5,
+          "estimated_tokens": 153
+        },
+        {
+          "key": "EP-GEN-700-OPT-CHECKPOINT",
+          "value": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.",
+          "priority": 6,
+          "estimated_tokens": 178
+        },
+        {
+          "key": "EP-GEN-710-INDEX-HARDENING",
+          "value": "NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.",
+          "priority": 7,
+          "estimated_tokens": 143
         }
       ]
     },
     "03_Ideation_and_Decisions": {
       "total_tokens": 127,
-      "context": "[EP-GEN-IDEA-002] Separazione Dual-Execution GT-14 per gli Auditor read-only: Orchestrator-Direct genera telemetria diagnostica JSON via emit_gt14_bundle mentre NK-Arch-Specifier, NK-Security-DAST-Auditor e NK-RSI-Auditor operano con write:false.\n[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 160k/185k/205k token, 120/150/180 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+      "context": "[EP-GEN-IDEA-002] Separazione Dual-Execution GT-14 per gli Auditor read-only: Orchestrator-Direct genera telemetria diagnostica JSON via emit_gt14_bundle mentre NK-Arch-Specifier, NK-Security-DAST-Auditor e NK-RSI-Auditor operano con write:false.\n[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
       "items": [
         {
           "key": "EP-GEN-IDEA-001",
-          "value": "Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 160k/185k/205k token, 120/150/180 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+          "value": "Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
           "priority": 3,
           "estimated_tokens": 61
         },
@@ -119,29 +131,43 @@
     },
     {
       "domain": "02_Development_Patterns",
-      "key": "ep_1795536523_e362f0",
-      "lesson": "[ep_1795536523_e362f0] NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: Hardening Forense, Pulizia 23 File e Baseline 380 Test: Chiusa milestone NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN: hardening forense Wave 0..3 su tensor_rsi, TTL/CAS, env tamper, AP-12 e --with-dast; isolamento PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 e wall-time JUnit XML; pulizia 23 file obsoleti. Telemetria certificata: suite 380/380 PASS (100.0%, 24.54s <= 28.0s), 225/225 fast, statement 91.2%, branch 83.29%, combined 88.9%, SAST 0, 4/4 lock SHA-256 VERIFIED e 0 drift su nk_registry_manifest.json.",
-      "priority": 5,
-      "estimated_tokens": 180
-    },
-    {
-      "domain": "02_Development_Patterns",
       "key": "ep_1795641789_f01144",
       "lesson": "[ep_1795641789_f01144] NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
-      "priority": 6,
+      "priority": 3,
       "estimated_tokens": 55
     },
     {
       "domain": "02_Development_Patterns",
       "key": "ep_1795720251_166268",
       "lesson": "[ep_1795720251_166268] NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.",
-      "priority": 7,
+      "priority": 4,
       "estimated_tokens": 103
+    },
+    {
+      "domain": "02_Development_Patterns",
+      "key": "EP-GEN-610-SOVEREIGN",
+      "lesson": "[EP-GEN-610-SOVEREIGN] NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.",
+      "priority": 5,
+      "estimated_tokens": 153
+    },
+    {
+      "domain": "02_Development_Patterns",
+      "key": "EP-GEN-700-OPT-CHECKPOINT",
+      "lesson": "[EP-GEN-700-OPT-CHECKPOINT] NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.",
+      "priority": 6,
+      "estimated_tokens": 178
+    },
+    {
+      "domain": "02_Development_Patterns",
+      "key": "EP-GEN-710-INDEX-HARDENING",
+      "lesson": "[EP-GEN-710-INDEX-HARDENING] NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.",
+      "priority": 7,
+      "estimated_tokens": 143
     },
     {
       "domain": "03_Ideation_and_Decisions",
       "key": "EP-GEN-IDEA-001",
-      "lesson": "[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 160k/185k/205k token, 120/150/180 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+      "lesson": "[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
       "priority": 3,
       "estimated_tokens": 61
     },

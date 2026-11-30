@@ -108,32 +108,25 @@ _LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
     item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower())
 )
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
-_COMMON_GOV_DENYLIST: Tuple[str, ...] = _LOCK_DENY_ENTRIES + (
-    "nk_tracking/quality_baseline.json", "quality_baseline.json",
-    "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
-    "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json",
-    "tests/evals/skill_golden_eval_set.json", "scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py",
-    "scripts/ast_guard_validator.py", "scripts/rsi_convergence_engine.py", "scripts/tensor_rsi.py",
-    "scripts/vibe_sprint_router.py", "scripts/nk_session_bootstrap.py", "scripts/oracle_evaluator_l3.py",
-    "scripts/builder_mutation_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/nk_compliance_checker.py",
-    ".agents/plugins/nk-gate/hooks.json", ".agents/plugins.json", ".agents/agents.md",
-    "scripts/nk_transcript_tools.py", "scripts/platform_runner.py", "scripts/quality_baseline_manager.py",
-    "scripts/dast_sandbox_runner.py", "scripts/nk_acs_fastguard.py", "scripts/test_grid_selector.py",
-    "scripts/test_grid_gardener.py", "pytest.ini",
+_COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *_LOCK_DENY_ENTRIES,
+            "nk_tracking/quality_baseline.json",
+            "quality_baseline.json",
+            "nk_tracking/tensor_sessions/active.json",
+            "nk_tracking/tensor_sessions",
+            "nk_tracking/commit_train",
+            "active.json",
+            "hooks.json",
+            "mcp_config.json",
+            *TIER_C_EXACT,
+            *VERIFIER_ENTRYPOINTS,
+        )
+    )
 )
 PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
-_COMMON_GOV_PREFIXES: Tuple[str, ...] = (
-    "nk_tracking/oracle_holdout/", "nk_tracking/benchmark_suite/", "nk_tracking/tensor_sessions/",
-    "nk_tracking/commit_train/", "tests/evals/", "tests/holdout/", ".agents/plugins/nk-gate/",
-    "scripts/_internal/win32_2pc_engine/", "scripts/_internal/nk_hook_gate/", "scripts/_internal/ast_guard_validator/",
-    "scripts/_internal/rsi_convergence_engine/", "scripts/_internal/tensor_rsi/", "scripts/_internal/nk_common/",
-    "scripts/_internal/dast_sandbox_runner/", "scripts/_internal/quality_baseline_manager/",
-    "scripts/_internal/nk_transcript_tools/", "scripts/_internal/nk_acs_fastguard/",
-    "scripts/_internal/vibe_sprint_router/", "scripts/_internal/nk_session_bootstrap/",
-    "scripts/_internal/oracle_evaluator_l3/", "scripts/_internal/builder_mutation_gate/",
-    "scripts/_internal/nk_sovereign_mcp/", "scripts/_internal/nk_compliance_checker/",
-    "nk_genome/configs/tensor_rsi/",
-)
+_COMMON_GOV_PREFIXES: Tuple[str, ...] = TIER_C_PREFIXES
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
 
 

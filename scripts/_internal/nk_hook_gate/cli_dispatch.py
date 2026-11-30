@@ -183,8 +183,9 @@ def _fast_readonly_write_gate_resp(args: argparse.Namespace, payload: Dict[str, 
     if args.shadow or args.target or args.command or args.content:
         return None
     tool_call, tool_name = _extract_tool_identity(payload)
+    tool_low = tool_name.lower()
     ro_args = _extract_args_dict(payload, tool_call)
-    if tool_name.lower() not in _READ_ONLY_TOOLS_SET or _has_unsafe_readonly_args(ro_args):
+    if tool_low in ("list_resources", "read_resource") or tool_low not in _READ_ONLY_TOOLS_SET or _has_unsafe_readonly_args(ro_args):
         return None
     return _eval_ro_deep_resp(tool_name, ro_args, args, payload, conv_id)
 
@@ -299,6 +300,3 @@ def dispatch_hook_cli(args: argparse.Namespace) -> int:
         return _handle_stop_evidence_cli(args, conv_id, payload, stdin_parse_error)
     print("{}")
     return 0
-
-
-__all__ = ["_format_write_gate_output", "_handle_stop_evidence_cli", "_resolve_proj_root_path", "dispatch_hook_cli"]

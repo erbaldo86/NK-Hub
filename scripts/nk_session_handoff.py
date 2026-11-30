@@ -22,7 +22,7 @@ _PROD_SCRIPTS_DIR = (
 )
 for _p in (str(_PROD_SCRIPTS_DIR), str(_SCRIPT_DIR)):
     if _p not in sys.path:
-        sys.path.insert(0, _p)
+        sys.path.insert(0, str(_p))
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
     import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
@@ -110,7 +110,6 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "subprocess": (_SS, "subprocess"),
     "locate_transcript": ("_internal.nk_session_handoff.cli", "locate_transcript"),
     "lint_prompt_text": ("_internal.nk_session_handoff.cli", "lint_prompt_text"),
-    "main": ("_internal.nk_session_handoff.cli", "main"),
 }
 
 

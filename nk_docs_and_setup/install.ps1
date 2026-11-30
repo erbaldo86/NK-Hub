@@ -71,7 +71,8 @@ try {
     }
 
     if (Test-Path ".agents") {
-        (Get-Item ".agents" -Force).Attributes = 'Directory'
+        $agentsItem = Get-Item ".agents" -Force
+        $agentsItem.Attributes = $agentsItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
         Write-Host "[OK] Cartella .agents/ configurata (6 Sub-Agenti Nativi, 11 Skill Playbook, facciate CLI scripts/, sottopacchetti _internal/, 7 shard DOM-00..06)." -ForegroundColor Green
     }
 
@@ -149,4 +150,3 @@ try {
 } finally {
     Pop-Location
 }
-

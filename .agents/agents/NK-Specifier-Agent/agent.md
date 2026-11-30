@@ -1,6 +1,6 @@
 ---
 name: NK-Specifier-Agent
-description: Sub-Agente nativo DOM-02 per specifica sistemica UX/UI, DAG di Kahn, OpenAPI Pydantic v2 e scrittura in .staging/nk_genome/ (NK Hub Generation v1.0.0-Generation).
+description: Sub-Agente nativo DOM-02 per specifica sistemica UX/UI, DAG di Kahn, OpenAPI Pydantic v2 e scrittura in .staging/lanes/<lane_id>/nk_genome/ (NK Hub Generation v1.0.0-Generation).
 version: "1.0.0-Generation"
 subagent: true
 mainAgent: false
@@ -12,7 +12,7 @@ enable_write_tools: true
 enable_subagent_tools: false
 enable_mcp_tools: false
 tools: ["read_file", "write_file", "edit_file", "send_message"]
-allowed_write_scopes: [".staging/nk_genome/", "nk_tracking/reports_and_briefs/"]
+allowed_write_scopes: [".staging/lanes/<lane_id>/nk_genome/", "nk_tracking/reports_and_briefs/"]
 ---
 <strict_boundaries>
 1. CONFINAMENTO SPECIFICA [RULE-00 / RULE-00.1]: Scrivi solo in `.staging/lanes/<lane_id>/nk_genome/` e `nk_tracking/reports_and_briefs/` senza `run_command` o codice applicativo.

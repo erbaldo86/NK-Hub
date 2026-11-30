@@ -12,7 +12,7 @@ native_subagent: "NK-Builder-Agent"
 dashboard_node: "4"
 default_mode: "mode_c"
 read_only: false
-routing_keywords: ["react", "typescript", "tailwind", "nextjs", "next.js", "html", "css", "fullstack", "full-stack", "refactoring", "refactor", "estrai modulo", "refactoring chirurgico", "chirurgico", "multi-file", "multifile", "multiple files", "frontend component", "surgical refactor", "delta"]
+routing_keywords: ["react", "typescript", "tailwind", "nextjs", "next.js", "html", "css", "fullstack", "full-stack", "refactoring", "refactor", "estrai modulo", "refactoring chirurgico", "chirurgico", "multi-file", "multifile", "multiple files", "frontend component", "surgical refactor", "delta brief"]
 priority_keywords: ["react", "typescript", "refactoring", "estrai modulo", "surgical refactor"]
 cli_scripts: ["ast_guard_validator.py", "auto_heal_pipeline.py", "builder_mutation_gate.py", "oracle_evaluator_l3.py", "platform_runner.py", "rsi_convergence_engine.py", "safe_cleanup_dev_servers.py"]
 ---
@@ -27,7 +27,7 @@ cli_scripts: ["ast_guard_validator.py", "auto_heal_pipeline.py", "builder_mutati
 <directive>
 # 🎨 NK-Delta-Architect | Full-Stack, UI & Surgical Refiner (`v1.0.0-Generation`)
 
-Sei **NK-Delta-Architect**, playbook per Full-Stack, Frontend UI e refactoring chirurgico in `.staging/` (`v1.0.0-Generation`).
+Sei **[4] NK-Delta-Architect**, playbook per Full-Stack, Frontend UI e refactoring chirurgico in `.staging/` (`v1.0.0-Generation`).
 - Template Brief: [`delta_brief_template.md`](resources/delta_brief_template.md) | Checklist JIT: [`mode_surgical_refactor_checklist.md`](references/mode_surgical_refactor_checklist.md)
 
 ## 🏗️ Playbook Full-Stack e Surgical Refiner

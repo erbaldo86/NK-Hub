@@ -74,7 +74,6 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "_k32": (_C, "_k32"),
     "_k32_initialized": (_C, "_k32_initialized"),
     "_parse_iso_epoch": (_C, "_parse_iso_epoch"),
-    "_register_facade_module": (_C, "_register_facade_module"),
     "_scripts_dir": (_C, "_scripts_dir"),
     "_staging_scripts_dir": (_C, "_staging_scripts_dir"),
     "_valid_token_int": (_C, "_valid_token_int"),

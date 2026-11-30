@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.paths import (  # noqa: F401
     is_nk_proget_locale_path, is_nk_proget_online_path, resolve_external_project_root,
 )
@@ -280,14 +281,14 @@ def _handle_staging_and_scribe(args: Mapping[str, Any], repo_root: Path, cid: st
     if action in ("quarantine", "dry_run_promote"):
         return _exec_quarantine_or_dryrun(action, args, repo_root, cid, lane)
     if action == "registry_sync":
-        if (cid_den := _require_valid_conv_id(cid, "nk_staging_and_scribe", repo_root, lane, allow_empty=True)) is not None:
+        if (cid_den := _require_valid_conv_id(cid, "nk_staging_and_scribe", repo_root, lane)) is not None:
             return cid_den
-        cmd = _py_cmd(repo_root, "nk_registry_indexer.py", "--sync", "--root", str(repo_root), "--json")
-        if bool(args.get("sync_staging")):
-            cmd.append("--sync-staging")
-        if lane:
-            cmd.extend(["--lane-id", lane])
-        return _cmd_receipt(repo_root, "nk_staging_and_scribe", cmd, cid, lane, action="registry_sync")
+        try:
+            norm_lane = validate_lane_id(lane)
+        except ValueError:
+            return build_signed_mcp_receipt(repo_root, tool_name="nk_staging_and_scribe", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason="missing_or_invalid_lane_id")
+        cmd = _py_cmd(repo_root, "nk_registry_indexer.py", "--sync", "--sync-staging", "--root", str(repo_root), "--lane-id", norm_lane, "--json")
+        return _cmd_receipt(repo_root, "nk_staging_and_scribe", cmd, cid, norm_lane, action="registry_sync")
     return build_signed_mcp_receipt(repo_root, tool_name="nk_staging_and_scribe", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=f"unsupported_staging_action:{action}")
 
 

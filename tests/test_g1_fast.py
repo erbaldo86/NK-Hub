@@ -2292,3 +2292,82 @@ def test_c019_oracle_bridge_helpers_snapshot_and_v1_projection(tmp_path: Path) -
     pareto = tr_par.evaluate_pareto_decision(_mk_snap(), _mk_snap(q_v2=95.0), "IMPROVEMENT", workspace_root=tmp_path)
     tr_ob.append_v1_telemetry_projection(tmp_path, snap, tkt, cell, pareto)
     assert (tmp_path / "nk_tracking" / "rsi_telemetry.jsonl").is_file()
+
+
+@pytest.mark.fast
+def test_g1_wave3_tier_classifier_and_constants_parity(tmp_path: Path) -> None:
+    """[Wave3] Copre nk_genome/PATCH_NOTES.md & nk_docs_and_setup/ TIER_A, nk_genome/configs/ TIER_C e constants parity."""
+    import ast
+    from _internal.nk_common import shared_helpers as sh
+    from _internal.nk_common.oracle_lock import compute_lf_sha256, write_oracle_lock_manifest
+    from _internal.win32_2pc_engine import constants as w2c, tier_classifier as tc
+
+    repo = tmp_path / "repo_w3"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "nk_tracking").mkdir(parents=True)
+    res_a = tc.classify_staging_tier(repo, ["nk_genome/PATCH_NOTES.md", "nk_docs_and_setup/install.sh"])
+    res_c = tc.classify_staging_tier(repo, ["nk_genome/configs/saturation_thresholds.json"])
+    assert (res_a["effective_tier"], res_a["tier_a_paths"]) == ("TIER_A", ["nk_genome/PATCH_NOTES.md", "nk_docs_and_setup/install.sh"])
+    assert (res_c["effective_tier"], res_c["requires_human_approval"], res_c["broker_eligible"]) == ("TIER_C", True, False)
+    assert w2c._COMMON_GOV_PREFIXES == tc.TIER_C_PREFIXES
+    assert set(tc.VERIFIER_ENTRYPOINTS).issubset(w2c._COMMON_GOV_DENYLIST)
+    assert w2c.is_protected_governance_path("nk_genome/configs/saturation_thresholds.json", repo_root=repo) is True
+    assert w2c.is_protected_governance_path("nk_genome/PATCH_NOTES.md", repo_root=repo) is False
+    assert w2_lr._normalize_rel("./scripts/a.py") == "scripts/a.py"
+    assert w2_lr._map_rel_to_lock_keys(repo, "C:bad.py") == {}
+    assert w2_lr._map_rel_to_lock_keys(repo, "pytest.ini") == {"oracle_lock.json": "../pytest.ini"}
+    assert w2_lr._map_rel_to_lock_keys(repo, ".agents/x.md") == {"oracle_lock.json": "../.agents/x.md"}
+    outer = tmp_path / "outer_ws"
+    for sub in ("NK_Hub", "scripts", "tests"):
+        (outer / sub).mkdir(parents=True)
+    assert w2_lr._map_rel_to_lock_keys(outer, ".agents/x.md") == {}
+    ext_only = tmp_path / "ext_only"
+    (ext_only / "tests").mkdir(parents=True)
+    with pytest.raises(TwoPhaseCommitError, match="ORACLE_LOCK_REFREEZE_FORBIDDEN_SIBLING_KEY"):
+        w2_lr._assert_no_forbidden_sibling_keys(ext_only, "oracle_lock.json", {"../scripts/a.py": "abc"})
+    assert w2_lr._map_rel_to_lock_keys(repo, "nk_genome/configs/saturation_thresholds.json") == {"oracle_lock.json": "../nk_genome/configs/saturation_thresholds.json"}
+    assert w2_lr._map_rel_to_lock_keys(repo, "nk_genome/modules/DOM-01.md") == {"oracle_lock.json": "../nk_genome/modules/DOM-01.md"}
+    assert w2_lr._map_rel_to_lock_keys(repo, "nk_genome/other/sub.md") == {}
+    assert w2_lr._map_rel_to_lock_keys(repo, "nk_tracking/benchmark_suite/b.json") == {"oracle_lock.json": "../nk_tracking/benchmark_suite/b.json"}
+    assert w2_lr._map_rel_to_lock_keys(repo, ".github/README.md") == {"oracle_lock.json": "../.github/README.md"}
+    assert w2_lr._map_rel_to_lock_keys(repo, "../escape.py") == {}
+    fmap = {"../scripts/gone.py": "deadbeef"}
+    w2_lr._apply_committed_rel_to_map(repo.resolve(), "oracle_lock.json", "nk_docs_and_setup/README.md", fmap)
+    w2_lr._apply_committed_rel_to_map(repo.resolve(), "oracle_lock.json", "scripts/gone.py", fmap)
+    assert "../scripts/gone.py" not in fmap
+    (repo / "tests" / "t.py").write_text("x=1\n", encoding="utf-8")
+    (repo / "tests" / "keep.py").write_text("y=2\n", encoding="utf-8")
+    ol_path = repo / "nk_tracking" / "oracle_lock.json"
+    write_oracle_lock_manifest(ol_path, repo / "tests", {"t.py": compute_lf_sha256(repo / "tests" / "t.py"), "keep.py": compute_lf_sha256(repo / "tests" / "keep.py")})
+    with pytest.raises(TwoPhaseCommitError, match="PRE_SWAP_ORACLE_LOCK_INVALID"):
+        w2_lr.refreeze_impacted_locks_atomic(repo, ["tests/t.py"], [], pre_lock_valid=False, has_valid_gov_token=True)
+    w2_lr._apply_single_lock_refreeze(repo.resolve(), "oracle_lock.json", ol_path, [], ["tests/t.py", "nk_docs_and_setup/README.md"])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(w2_lr, "write_oracle_lock_manifest", lambda *a, **k: {"passed": False, "error": "disk"})
+        with pytest.raises(TwoPhaseCommitError, match="ORACLE_LOCK_REFREEZE_FAILED"):
+            w2_lr._apply_single_lock_refreeze(repo.resolve(), "oracle_lock.json", ol_path, [], [])
+        mp.setattr(w2_lr, "is_reparse_entry", lambda p: p == repo.resolve())
+        with pytest.raises(TwoPhaseCommitError, match="ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED"):
+            w2_lr._assert_no_reparse_rel_chain(repo.resolve(), "tests/t.py")
+        mp.setattr(w2_lr, "is_reparse_entry", lambda p: p.name == "t.py")
+        with pytest.raises(TwoPhaseCommitError, match="ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED"):
+            w2_lr._assert_no_reparse_rel_chain(repo.resolve(), "tests/t.py")
+        mp.setattr(w2_lr, "is_reparse_entry", lambda p: p.name == "oracle_lock.json")
+        with pytest.raises(TwoPhaseCommitError, match="PRE_SWAP_ORACLE_LOCK_REPARSE"):
+            w2_lr.verify_impacted_locks_pre_swap(repo, ["tests/t.py"])
+        with pytest.raises(TwoPhaseCommitError, match="ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED"):
+            w2_lr._apply_single_lock_refreeze(repo.resolve(), "oracle_lock.json", ol_path, [], [])
+    with pytest.raises(TwoPhaseCommitError, match="PRE_SWAP_ORACLE_LOCK_INVALID"):
+        w2_lr.verify_impacted_locks_pre_swap(repo, ["tests/t.py"])
+    with pytest.raises(TwoPhaseCommitError, match="Lock non supportato"):
+        w2_lr._lock_target_dir(repo, "bad.json")
+    with pytest.raises(TwoPhaseCommitError, match="GOVERNANCE_LOCK_REFREEZE_DENIED"):
+        w2_lr.assert_refreeze_authorized(repo, ["nk_genome/configs/saturation_thresholds.json"], has_valid_gov_token=False, attested_tier_b=True)
+    assert w2_lr.refreeze_impacted_locks_atomic(repo, ["nk_docs_and_setup/README.md"], [], pre_lock_valid=True, has_valid_gov_token=False) == []
+    assert sh.unpack_shard_intent_table(None) == {}
+    assert sh.unpack_shard_intent_table({"_routes": "not_list", "k": 1}) == {"k": 1}
+    assert sh.unpack_shard_intent_table({"_routes": [["DOM-01", "SK", ["k1"]], "bad"], "k2": ["DOM-02", "SK2"]}) == {"k1": ["DOM-01", "SK"], "k2": ["DOM-02", "SK2"]}
+    mod = ast.parse("@property\ndef a(): pass\n@a.setter\ndef b(): pass\n@x.unknown\ndef d(): pass\n")
+    assert [sh.classify_decorator_role(n) for n in mod.body] == ["property", "setter", ""]
+    assert sh.is_valid_finite_score(True) is None and sh.is_valid_finite_score(float("inf")) is None and sh.is_valid_finite_score("str") is None and sh.is_valid_finite_score(1.5) == 1.5

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from _internal.nk_common.shared_helpers import unpack_shard_intent_table as _unpack_shard_intent_table
+
 
 def _resolve_shard_file_path(base_dir: Path, rel_path: str) -> Optional[Path]:
     """Risolve uno shard JSON in base_dir con fallback su nk_genome di produzione."""
@@ -21,22 +23,6 @@ def _resolve_shard_file_path(base_dir: Path, rel_path: str) -> Optional[Path]:
         if alt_file.is_file():
             return alt_file
     return None
-
-
-def _unpack_shard_intent_table(raw_intent_tbl: Any) -> Dict[str, Any]:
-    unpacked: Dict[str, Any] = {}
-    if not isinstance(raw_intent_tbl, dict):
-        return unpacked
-    routes_grp = raw_intent_tbl.get("_routes")
-    if isinstance(routes_grp, list):
-        for item in routes_grp:
-            if isinstance(item, list) and len(item) >= 3 and isinstance(item[2], list):
-                for kw in item[2]:
-                    unpacked[str(kw)] = [str(item[0]), str(item[1])]
-    for kw, entry in raw_intent_tbl.items():
-        if kw != "_routes":
-            unpacked[kw] = entry
-    return unpacked
 
 
 def _merge_single_shard_into(

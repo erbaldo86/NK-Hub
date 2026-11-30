@@ -6,6 +6,8 @@ from __future__ import annotations
 import ast
 from typing import List, Optional, Sequence, Set, Tuple
 
+from _internal.nk_common.shared_helpers import classify_decorator_role as _decorator_role
+
 try:
     from _internal.nk_common.repo_snapshot_cache import get_repo_snapshot_cache
 except ImportError:
@@ -27,16 +29,6 @@ def _parse_ast_cached(code: str) -> Optional[ast.Module]:
     except SyntaxError:
         return None
     return parsed if isinstance(parsed, ast.Module) else None
-
-
-def _decorator_role(stmt: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    """Estrae il ruolo accessor (@property, setter, deleter, getter) dai decoratori."""
-    for dec in stmt.decorator_list:
-        if isinstance(dec, ast.Name) and dec.id == "property":
-            return "property"
-        if isinstance(dec, ast.Attribute) and dec.attr in ("setter", "deleter", "getter"):
-            return dec.attr
-    return ""
 
 
 def _unique_func_qname(stmt: ast.FunctionDef | ast.AsyncFunctionDef, prefix: str, seen: Set[str]) -> str:

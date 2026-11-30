@@ -62,7 +62,7 @@ def _compact_skill_entry(
 def _compact_classes_field(out: Dict[str, Any], classes: List[str], compact_mode: int, trim_classes_only: bool) -> None:
     if compact_mode < 2:
         out["classes"] = classes[:3] if (trim_classes_only and classes) else classes
-    elif classes:
+    elif classes and not trim_classes_only:
         out["classes"] = classes[:2]
 
 
@@ -159,6 +159,19 @@ def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
         }
         for k, v in docs_raw.items()
     }
+    base_mirrors = [
+        ".agents/AGENTS.md",
+        ".agents/plugins/nk-gate/plugin.json",
+        ".agents/plugins/nk-gate/hooks.json",
+        ".agents/plugins/nk-gate/mcp_config.json",
+        ".agents/plugins/nk-gate/rules/AGENTS.md",
+    ]
+    agent_names = sorted(full_manifest.get("native_agents_index", {}).keys())
+    extra_mirrors = [
+        ".agents/plugins.json",
+        ".agents/skills.json",
+        *[f".agents/agents/{ag}/agent.md" for ag in agent_names],
+    ]
     dom00_payload: Dict[str, Any] = {
         "domain_id": "DOM-00",
         "name": "ROOT_BRIDGE_AND_HOOKS",
@@ -167,13 +180,7 @@ def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
         "milestone_anchor_id": full_manifest.get("milestone_anchor_id", ""),
         "global_hygiene_profile": full_manifest.get("global_hygiene_profile", {}),
         "docs_and_setup_index": compact_docs,
-        "plugin_mirrors": [
-            ".agents/AGENTS.md",
-            ".agents/plugins/nk-gate/plugin.json",
-            ".agents/plugins/nk-gate/hooks.json",
-            ".agents/plugins/nk-gate/mcp_config.json",
-            ".agents/plugins/nk-gate/rules/AGENTS.md",
-        ],
+        "plugin_mirrors": base_mirrors + extra_mirrors,
     }
     dom00_raw = _compact_json(dom00_payload)
     if len(dom00_raw.encode("utf-8")) > SHARD_MAX_BYTES:
@@ -181,5 +188,8 @@ def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
             k: {"relative_path": v["relative_path"], "sha256": v["sha256"]}
             for k, v in compact_docs.items()
         }
+        dom00_raw = _compact_json(dom00_payload)
+    if len(dom00_raw.encode("utf-8")) > SHARD_MAX_BYTES:
+        dom00_payload["plugin_mirrors"] = base_mirrors
         dom00_raw = _compact_json(dom00_payload)
     return dom00_raw + "\n"

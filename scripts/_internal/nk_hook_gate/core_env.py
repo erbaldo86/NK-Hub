@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any
 
 _IS_WIN = (os.name == "nt") or (sys.platform == "win32")
 
@@ -61,30 +62,74 @@ _STREAK_EXEMPT_TOOLS = _READ_ONLY_TOOLS_SET | frozenset(
 
 _SAFE_READONLY_UNSAFE_ARG_KEYS = frozenset(
     (
-        "CommandLine",
-        "command_line",
-        "command",
-        "cmd",
-        "Content",
-        "content",
-        "CodeContent",
-        "code_content",
-        "Replacement",
-        "replacement",
-        "ReplacementContent",
-        "replacement_content",
-        "ReplacementChunks",
-        "replacement_chunks",
-        "new_string",
-        "new_str",
-        "ServerName",
-        "server_name",
-        "serverName",
-        "ToolName",
-        "mcp_tool_name",
-        "mcpToolName",
+        "CommandLine", "command_line", "command", "cmd",
+        "Content", "content", "CodeContent", "code_content",
+        "Replacement", "replacement", "ReplacementContent", "replacement_content",
+        "ReplacementChunks", "replacement_chunks", "new_string", "new_str",
+        "ServerName", "server_name", "serverName",
+        "ToolName", "mcp_tool_name", "mcpToolName",
     )
 )
+
+_LEAF_CALLER_EXACT_LOW = frozenset((
+    "nk-arch-specifier", "nk-specifier-agent", "nk-builder-agent",
+    "nk-security-dast-auditor", "nk-rsi-auditor", "nk-scribe-agent",
+    "leaf", "subagent", "leaf_subagent",
+))
+_ORCHESTRATOR_CALLER_LOW = frozenset((
+    "nk-orchestrator", "orchestrator-direct", "orchestrator", "main", "main_agent", "dom-01",
+))
+_LEAF_BOOL_KEYS = ("is_subagent", "isSubagent", "leaf_subagent", "leafSubagent")
+_LEAF_NAME_KEYS = (
+    "agent_name", "agentName", "subagent_name", "subagentName",
+    "caller_agent", "callerAgent", "agent_role", "agentRole",
+    "agent_type", "agentType", "caller_name", "callerName",
+    "source_agent", "sourceAgent", "caller", "agent", "sender",
+)
+_LEAF_NON_BOOL_FALSE = frozenset(("false", "0", "no", "none", "off", ""))
+
+
+_LEAF_SCOPE_KEYS = ("context", "caller", "agent", "metadata", "toolCall", "tool_call")
+_LEAF_ID_KEYS = ("subagent_id", "subagentId", "parent_agent", "parentAgent")
+_LEAF_DOMAINS = frozenset(("DOM-02", "DOM-03", "DOM-04", "DOM-05"))
+
+
+def _has_leaf_marker_in_dict(d: Dict[str, Any]) -> bool:
+    for b_key in _LEAF_BOOL_KEYS:
+        b_val = d.get(b_key)
+        if b_val is True or (isinstance(b_val, str) and b_val.strip().lower() == "true"):
+            return True
+    sub_val = d.get("subagent")
+    if sub_val is True:
+        return True
+    if isinstance(sub_val, str):
+        s_low = sub_val.strip().lower()
+        return s_low not in _LEAF_NON_BOOL_FALSE and s_low not in _ORCHESTRATOR_CALLER_LOW
+    return False
+
+
+def _dict_indicates_leaf_subagent(d: Dict[str, Any]) -> bool:
+    if _has_leaf_marker_in_dict(d):
+        return True
+    if any(isinstance(v := d.get(k), str) and bool(v.strip()) for k in _LEAF_ID_KEYS):
+        return True
+    dom_val = d.get("domain_id") or d.get("domainId")
+    if isinstance(dom_val, str) and dom_val.strip().upper() in _LEAF_DOMAINS:
+        return True
+    for n_key in _LEAF_NAME_KEYS:
+        if isinstance(n_val := d.get(n_key), str):
+            n_low = n_val.strip().lower()
+            if n_low in _LEAF_CALLER_EXACT_LOW or (n_low.startswith("nk-") and n_low not in _ORCHESTRATOR_CALLER_LOW):
+                return True
+    return False
+
+
+def is_leaf_subagent_payload(payload: Any) -> bool:
+    """True se il payload hook indica un chiamante sub-agente foglia (enforcement [CRIT-01])."""
+    if not isinstance(payload, dict):
+        return False
+    scopes = [payload, *(v for k in _LEAF_SCOPE_KEYS if isinstance(v := payload.get(k), dict))]
+    return any(_dict_indicates_leaf_subagent(d) for d in scopes)
 
 
 def _is_safe_conv_id(cid: object) -> bool:

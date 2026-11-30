@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -14,6 +15,7 @@ from _internal.nk_registry_indexer.lookup_helpers import (
     _infer_granular_mode,  # noqa: F401
     _lookup_dispatch_fallback,
     _lookup_granular_skills,
+    lookup_internal_or_asset_impl,
 )
 from _internal.nk_registry_indexer.taxonomy import SCRIPT_SKILL_MAP
 
@@ -27,18 +29,67 @@ def get_skill_routing_rules(
     return _impl(workspace_root)
 
 _DOM_TO_NATIVE: Dict[str, str] = {
+    "DOM-00": "Orchestrator-Direct",
     "DOM-01": "Orchestrator-Direct",
     "DOM-02": "NK-Specifier-Agent",
     "DOM-03": "NK-Builder-Agent",
     "DOM-04": "NK-Security-DAST-Auditor",
     "DOM-05": "NK-Scribe-Agent",
+    "DOM-06": "NK-RSI-Auditor",
 }
 
 
-def _lookup_domain(
-    domains: Dict[str, Any], q_upper: str, query: str, t0: float
+def _load_special_shard_domain(
+    indexer: Any, dom_id: str, query: str, t0: float
 ) -> Optional[Dict[str, Any]]:
-    """Step 1: Lookup diretto per ID o nome del dominio."""
+    """Carica DOM-00 o DOM-06 dagli shard su disco quando assenti da domains."""
+    if indexer is None:
+        return None
+    cands = (
+        indexer.stage_dir / "nk_genome" / "shards" / f"{dom_id}.json",
+        indexer.workspace_root / "nk_genome" / "shards" / f"{dom_id}.json",
+        indexer.workspace_root / "genome" / "shards" / f"{dom_id}.json",
+    )
+    sdata: Optional[Dict[str, Any]] = None
+    for cand in cands:
+        if cand.is_file():
+            try:
+                parsed = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    sdata = parsed
+                    break
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                continue
+    if sdata is None:
+        return None
+    if dom_id == "DOM-00":
+        dom_name = str(sdata.get("name", "ROOT_BRIDGE_AND_HOOKS"))
+        primary_sk = "NK-Orchestrator"
+        scripts_list: List[str] = list(sdata.get("plugin_mirrors", []))
+    else:
+        dom_name = str(sdata.get("name", "TESTS_LOCK_CI_RELEASE"))
+        primary_sk = "NK-Oracle-Evaluator"
+        scripts_list = list(sdata.get("test_suites", []))
+    return {
+        "found": True,
+        "match_type": "domain",
+        "query": query,
+        "domain_id": dom_id,
+        "domain_name": dom_name,
+        "primary_skill": primary_sk,
+        "matched_skills": [primary_sk],
+        "native_subagent": _DOM_TO_NATIVE.get(dom_id, "Orchestrator-Direct"),
+        "skills": [primary_sk],
+        "scripts": scripts_list,
+        "result": sdata,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+    }
+
+
+def _lookup_domain(
+    domains: Dict[str, Any], q_upper: str, query: str, t0: float, indexer: Any = None
+) -> Optional[Dict[str, Any]]:
+    """Step 1: Lookup diretto per ID o nome del dominio (inclusi DOM-00 e DOM-06)."""
     matched_dom_id: Optional[str] = None
     if q_upper in domains:
         matched_dom_id = domains[q_upper]["domain_id"]
@@ -48,6 +99,10 @@ def _lookup_domain(
                 matched_dom_id = dom_id
                 break
     if matched_dom_id is None:
+        if q_upper in ("DOM-00", "ROOT_BRIDGE_AND_HOOKS"):
+            return _load_special_shard_domain(indexer, "DOM-00", query, t0)
+        if q_upper in ("DOM-06", "TESTS_LOCK_CI_RELEASE"):
+            return _load_special_shard_domain(indexer, "DOM-06", query, t0)
         return None
     dom = domains[matched_dom_id]
     return {
@@ -175,13 +230,21 @@ def _lookup_script(
     return None
 
 
+def _lookup_internal_or_asset(
+    indexer: Any, manifest: Dict[str, Any], domains: Dict[str, Any],
+    q_lower: str, query: str, t0: float,
+) -> Optional[Dict[str, Any]]:
+    """Step 3b: Lookup O(1) su moduli _internal, schemi, test e asset."""
+    return lookup_internal_or_asset_impl(indexer, manifest, domains, q_lower, query, t0)
+
+
 def _lookup_direct_entity(
     indexer: Any, manifest: Dict[str, Any], q_upper: str, q_lower: str, query: str, t0: float
 ) -> Optional[Dict[str, Any]]:
-    """Esegue in cascata i lookup diretti per dominio, skill, native_agent e script."""
+    """Esegue in cascata i lookup diretti per dominio, skill, native_agent, script e asset."""
     domains = manifest.get("domains", {})
     skills_index = manifest.get("skills_index", {})
-    hit = _lookup_domain(domains, q_upper, query, t0)
+    hit = _lookup_domain(domains, q_upper, query, t0, indexer=indexer)
     if hit is not None:
         return hit
     hit = _lookup_skill(indexer, domains, skills_index, q_lower, query, t0)
@@ -192,7 +255,10 @@ def _lookup_direct_entity(
     )
     if hit is not None:
         return hit
-    return _lookup_script(indexer, domains, manifest.get("scripts_index", {}), q_lower, query, t0)
+    hit = _lookup_script(indexer, domains, manifest.get("scripts_index", {}), q_lower, query, t0)
+    if hit is not None:
+        return hit
+    return _lookup_internal_or_asset(indexer, manifest, domains, q_lower, query, t0)
 
 
 def _build_fallback_result(domains: Dict[str, Any], query: str, t0: float) -> Dict[str, Any]:

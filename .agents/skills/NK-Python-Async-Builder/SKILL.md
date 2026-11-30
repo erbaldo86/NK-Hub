@@ -14,7 +14,7 @@ default_mode: "mode_c"
 read_only: false
 routing_keywords: ["backend python", "fastapi", "pydantic", "asincrono", "async", "asyncio", "sqlite", "endpoint", "python"]
 priority_keywords: ["backend python", "fastapi", "pydantic", "asyncio"]
-cli_scripts: ["ast_guard_validator.py", "auto_heal_pipeline.py", "builder_mutation_gate.py", "deterministic_api_cache.py", "external_project_scaffolder.py", "nk_transcript_tools.py", "platform_runner.py", "rsi_convergence_engine.py", "safe_cleanup_dev_servers.py", "tensor_rsi.py"]
+cli_scripts: ["ast_guard_validator.py", "auto_heal_pipeline.py", "builder_mutation_gate.py", "deterministic_api_cache.py", "external_project_scaffolder.py", "healing_snapshot_rollback.py", "nk_transcript_tools.py", "platform_runner.py", "rsi_convergence_engine.py", "safe_cleanup_dev_servers.py", "tensor_rsi.py"]
 ---
 
 <strict_boundaries>

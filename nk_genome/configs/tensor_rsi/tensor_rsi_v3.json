@@ -242,6 +242,7 @@
       "DEFAULT": {
         "max_in_context_branches": 1,
         "delegate_subagent_slices": true,
+        "subagent_slice_token_cap": 350,
         "max_subagent_fanout": 1,
         "max_rsi_iterations_code": 1,
         "max_rsi_iterations_micro": 0,
@@ -254,6 +255,7 @@
       "DEFAULT": {
         "max_in_context_branches": 0,
         "delegate_subagent_slices": false,
+        "subagent_slice_token_cap": 350,
         "max_subagent_fanout": 0,
         "max_rsi_iterations_code": 0,
         "max_rsi_iterations_micro": 0,
@@ -290,7 +292,7 @@
       "id": "O4",
       "name": "ISOLATED_SUBAGENT_SLICE",
       "tracks": ["CODE_TRACK"],
-      "description": "Delega slice isolata sotto 1200 token a sub-agente specializzato."
+      "description": "Delega slice isolata entro il cap di profilo (350, 800 o 1200 token) a sub-agente specializzato."
     },
     {
       "id": "OD",

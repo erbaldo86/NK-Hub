@@ -1,11 +1,11 @@
 name: 🐛 Bug Report
-description: Report a reproducible issue or unexpected behavior in NK Hub Generation v1.0.0-Generation
+description: Report a reproducible issue or unexpected behavior in NK Hub Generation v7.1.0 (Core ABI 1.0.0-Generation)
 labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue! Before opening, please run `python -B -u scripts/preflight_health_check.py --check-only` to verify your local `v1.0.0-Generation` environment.
+        Thanks for reporting an issue! Before opening, please run `python -B -u scripts/preflight_health_check.py --check-only` to verify your local `v7.1.0 (Core ABI 1.0.0-Generation)` environment.
   - type: textarea
     id: what-happened
     attributes:

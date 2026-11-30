@@ -12,9 +12,9 @@ native_subagent: "NK-Scribe-Agent"
 dashboard_node: "9"
 default_mode: "mode_c"
 read_only: false
-routing_keywords: ["sincronizza", "patch_notes.md", "patch_notes", "quality_baseline.json", "quality_baseline", "changelog", "scribe", "readme", "pentad", "memoria 3-tier", "memoria episodica", "memoria", "memory", "bm25", "rrf", "recall", "handoff serialize", "serialize", "session_handoff_latest.json"]
-priority_keywords: ["changelog", "memoria 3-tier", "rrf", "pentad"]
-cli_scripts: ["memory_3tier_engine.py", "ast_repo_mapper.py", "nk_session_handoff.py", "nk_registry_indexer.py", "nk_transcript_tools.py", "quality_baseline_manager.py"]
+routing_keywords: ["sincronizza", "patch_notes.md", "patch_notes", "quality_baseline.json", "quality_baseline", "changelog", "scribe", "readme", "sincronizza pentad", "genoma", "repo_map", "repo_map.md", "structural_tree", "00_genome_index", "memoria 3-tier", "memoria episodica", "memoria", "memory", "bm25", "rrf", "recall", "handoff serialize", "serialize", "session_handoff_latest.json"]
+priority_keywords: ["changelog", "memoria 3-tier", "rrf", "sincronizza pentad"]
+cli_scripts: ["memory_3tier_engine.py", "ast_repo_mapper.py", "nk_session_handoff.py", "nk_registry_indexer.py", "nk_transcript_tools.py", "quality_baseline_manager.py", "nk_compliance_checker.py", "nk_context_sentry.py"]
 ---
 
 <strict_boundaries>

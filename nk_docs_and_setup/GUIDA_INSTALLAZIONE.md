@@ -1,9 +1,9 @@
-# Guida Rapida all'Installazione 1-Click (`NK Hub Generation v7.0.0-Generation`)
+# Guida Rapida all'Installazione 1-Click: NK Hub Generation (v7.1.0)
 
-> **Versione Pacchetto:** `v7.0.0-Generation` (`NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT`)  
-> **Milestone Anchor ID:** `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` (`S-OMEGA v1.1` e `Grid-7` `76` contratti)  
+> **Versione Pacchetto:** `v7.1.0` (`v7.1.0-Generation`)  
+> **Milestone Anchor ID:** `NK-GEN-7.1.0-INDEX-AND-HARDENING` (`S-OMEGA v1.1` e `Grid-7` `76` contratti)  
 > **Core Engine ABI:** `1.0.0-Generation`  
-> **Profilo Modello Predefinito:** `NK_MODEL_PROFILE=generation` (fallback `carbon`; supporta `neon`, `pro`, `flash`, `argon`, `standard`)  
+> **Profili Contesto (`8`):** `NK_MODEL_PROFILE=generation` (default), fallback `carbon`; supporta inoltre `carbon_gen`, `neon`, `pro`, `flash`, `argon`, `standard`  
 > **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
 > **Manuali Collegati:** **[README Italiano](README.it.md)** | **[English README](README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
@@ -22,7 +22,7 @@
 ### Passo 1: Scarica ed Estrai il Pacchetto ZIP
 Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (es. `Antigravity/`).
 * `.agents/` contiene il bridge zero-discovery (`AGENTS.md`, `plugins.json`, `skills.json`).
-* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v1.1`, `11` skill (`-22.37%`) e `6` agenti (`6/6` twin).
+* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v1.1`, `11` skill e `6` agenti (`6/6` twin `nk-gate`).
 * `NK Proget/Locale/` ospita le applicazioni locali. `NK Proget/Online/` resta mirror in sola lettura.
 
 ### Passo 2: Esegui lo Script di Installazione Automatica
@@ -42,21 +42,30 @@ bash ./nk_docs_and_setup/install.sh
 *(In alternativa esegui `chmod +x ./nk_docs_and_setup/install.sh && ./nk_docs_and_setup/install.sh`.)*
 
 Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (fallback `carbon`).
-Supporta inoltre `neon`, `pro`, `flash`, `argon` e `standard`.
+L'installer accetta i `7` profili standard (`generation`, `carbon`, `neon`, `pro`, `flash`, `argon`, `standard`), mentre il motore runtime (`saturation_thresholds.json`) supporta `8` profili includendo `carbon_gen`.
 Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, sincronizza `../.agents/AGENTS.md` da [`root_bridge_AGENTS.md`](root_bridge_AGENTS.md) ed esegue `--verify` e `--strict-verify`.
 
 ### Passo 3: Apri il Workspace e Avvia `NK Hub Generation`
-Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0. Scrivi in chat uno dei `16` trigger (`8` legacy, `8` `Generation`):
-* **Trigger legacy (`8`):** `"avvia ambiente nk"`, `"avvia nk hub"`, `"avvia nk"`, `"avvia hub"`. Anche `"start nk"`, `"start hub"`, `"attiva nk"`, `"attiva ambiente nk"`.
-* **Trigger Generation (`8`):** `"avvia generation"`, `"avvia nk generation"`, `"avvia nk hub generation"`, `"avvia ambiente generation"`. Anche `"start generation"`, `"start nk generation"`, `"attiva generation"`, `"attiva ambiente generation"`.
+Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e scrivi in chat uno dei trigger consigliati: **`"avvia generation"`** oppure **`"avvia nk hub"`**.
+
+<details>
+<summary>Tutti i 16 trigger di avvio riconosciuti (8 Generation + 8 Legacy)</summary>
+
+* **Trigger Generation (`8`):** `"avvia generation"`, `"avvia nk generation"`, `"avvia nk hub generation"`, `"avvia ambiente generation"`, `"start generation"`, `"start nk generation"`, `"attiva generation"`, `"attiva ambiente generation"`.
+* **Trigger Legacy (`8`):** `"avvia ambiente nk"`, `"avvia nk hub"`, `"avvia nk"`, `"avvia hub"`, `"start nk"`, `"start hub"`, `"attiva nk"`, `"attiva ambiente nk"`.
+
+</details>
 
 In poche decine di millisecondi si apre la **Dashboard a `10` Nodi (`[0]`..`[9]`)** pronta all'uso.
 
 ---
 
-## 3. Diagnostica Rapida Post-Installazione (`--strict-verify`, `S-OMEGA v1.1` & `Grid-7`)
+## 3. Diagnostica Post-Installazione (`--strict-verify`, `4` Lock & `Grid-7`)
 
-Per verificare l'integrità completa esegui questi comandi dalla cartella `NK_Hub/`:
+Il motore esegue i controlli essenziali in automatico tramite l'installer. Le metriche live certificate in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`583/583` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `23.09s`), Statement `90.74%`, True Branch `82.30%`, Combined `88.33%` e `0` SAST critiche su `22` file test (`18` suite `Grid-7` `G0..G6` su `76` contratti `C-001..C-076` + `4` file di supporto).
+
+<details>
+<summary>Comandi diagnostici completi da eseguire in NK_Hub/ (12+ verifiche avanzate)</summary>
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE="1"
@@ -76,15 +85,17 @@ python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-a
 python -B -u scripts/platform_runner.py --pytest-isolated
 ```
 
-Su Linux o macOS usa `export CHIAVE="VALORE"` al posto di `$env:CHIAVE="VALORE"`.
-Su Windows `scripts/platform_runner.py --pytest-isolated` clona in `%TEMP%` con `nvme_base_cache` e `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
-Questo previene crash `0xC000013A` su Drive FS (`[RULE-WIN32-ISOLATED-PYTEST]`).
-Le `7` griglie `Grid-7` (`G0..G6`, `18` file) coprono `76/76` contratti (`C-001..C-076`) con stato `7/7 GREEN`.
-I valori live certificati di test, copertura e tempi risiedono in [`quality_baseline.json`](../nk_tracking/quality_baseline.json).
+* Nota Linux/macOS: usa `export CHIAVE="VALORE"` al posto di `$env:CHIAVE="VALORE"`.
+* `oracle_lock.json` (`523` file, include `nk_genome/configs/saturation_thresholds.json`), `governance_lock.json` (`434` file), `tensor_rsi_lock.json` (`2` file) e `oracle_lock_holdout.json` proteggono l'integrità `SHA-256`.
+
+</details>
 
 ---
 
-## 4. Comandi Rapidi `S-OMEGA v1.1` e `NK-GEN-7.0.0`
+## 4. Comandi Rapidi `S-OMEGA v1.1` e Hook `python -I -S -B -u`
+
+<details>
+<summary>Riferimento rapido: corsie isolate, smoke nk-sovereign-mcp, hook gate e Commit Train 2PC</summary>
 
 1. **Corsie Parallele Isolate (`.staging/lanes/<lane_id>/`) & `lane_registry`:**
    ```powershell
@@ -93,11 +104,25 @@ I valori live certificati di test, copertura e tempi risiedono in [`quality_base
    python -B -u scripts/tensor_rsi.py --step lane-list --json
    python -B -u scripts/tensor_rsi.py --step lane-release --lane-id lane_a --json
    ```
-2. **Smoke Server `nk-sovereign-mcp` (`-I -S -B -u`) e Hook Gate (`-S`):**
+2. **Smoke Server `nk-sovereign-mcp` e Hook Gate `nk-gate` (`python -I -S -B -u`):**
    ```powershell
-   '{"tool_name":"read_file","tool_input":{"path":"scripts/platform_runner.py"}}' | python -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse
+   '{"tool_name":"read_file","tool_input":{"path":"scripts/platform_runner.py"}}' | python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse
    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .
    ```
 3. **Commit Train, `TokenBroker` & `.gitignore`:**
    `scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes` orchestrano promozioni `Journal v3`, `Seqlock` e `lock_refreeze` `L1`.
    [`.gitignore`](../.gitignore) esclude automaticamente `nk_diagnostics/` e `nk_tracking/tensor_sessions/`.
+
+</details>
+
+---
+
+## 5. Risoluzione Rapida Problemi (Troubleshooting)
+
+* **Windows PowerShell `ExecutionPolicy`:** se `install.ps1` viene bloccato dai criteri locali, esegui nella stessa sessione:
+  ```powershell
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+  .\nk_docs_and_setup\install.ps1
+  ```
+* **Python non trovato nel `PATH`:** verifica con `python --version` (`>= 3.11`). Su Windows installa Python da python.org spuntando **"Add python.exe to PATH"** e riapri il terminale.
+* **Crash `0xC000013A` o timeout su Drive FS (`G:\`):** non eseguire mai `pytest` diretto sulla cartella cloud sincronizzata. Lancia sempre `python -B -u scripts/platform_runner.py --pytest-isolated`, che clona in sicurezza su `%TEMP%` (NVMe locale) con `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.

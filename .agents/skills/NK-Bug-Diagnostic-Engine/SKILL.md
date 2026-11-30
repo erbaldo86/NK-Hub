@@ -14,7 +14,7 @@ default_mode: "mode_d"
 read_only: true
 routing_keywords: ["bug", "sbfl", "ochiai", "tarantula", "dstar", "causa radice", "rca", "falsi bug", "crash", "diagnosi"]
 priority_keywords: ["sbfl", "ochiai", "rca"]
-cli_scripts: []
+cli_scripts: ["sbfl_pytest_bridge.py"]
 ---
 
 <strict_boundaries>

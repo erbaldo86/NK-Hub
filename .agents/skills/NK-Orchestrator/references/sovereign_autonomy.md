@@ -4,7 +4,7 @@
 
 ## 1. Modello `3-Tier`, Fast-Path `TIER_A` e Chiusura Inversa AST
 `scripts/_internal/win32_2pc_engine/tier_classifier.py` classifica `.staging/` tramite `classify_staging_tier`:
-- **`TIER_A`:** `NK Proget/Locale/`, `docs/`, `nk_tracking/reports/`, `nk_tracking/reports_and_briefs/`, `nk_tracking/anchor/`, `PATCH_NOTES.md`. Fast-path autonomo senza `TokenBroker` né `ACTIVE.json`.
+- **`TIER_A`:** `NK Proget/Locale/`, `docs/`, `nk_docs_and_setup/`, `nk_tracking/reports/`, `nk_tracking/reports_and_briefs/`, `nk_tracking/anchor/`, `PATCH_NOTES.md`, `nk_genome/PATCH_NOTES.md`. Fast-path autonomo senza `TokenBroker` né `ACTIVE.json`.
 - **`TIER_B`:** `scripts/`, `tests/`, `.agents/skills/`, `nk_genome/`, `nk_tracking/quality_baseline.json` fuori `Security Core`. Autonomo via `nk-sovereign-mcp` con `SessionAuthGrantV1` e `TokenBroker`.
 - **`TIER_C`:** `VERIFIER_ENTRYPOINTS`, `TIER_C_EXACT`, `TIER_C_BASENAMES`, `TIER_C_PREFIXES`, path invalidi e `compute_verifier_ast_closure`. Blocco umano fail-closed (`REQUIRES_HUMAN_TIER_C`).
 

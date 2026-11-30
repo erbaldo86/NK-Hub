@@ -27,24 +27,27 @@
   `functions`: `main, init_nk_facade, win32_atomic_replace, rotate_circular_backups, resolve_domain, estimate_tokens, consolidate_similar_episodes, sync_tier1_capsule`
 
 ## 📄 `scripts/builder_mutation_gate.py`
-  `class MutantOutcome`: `empty`
-  `class MutationGateReport`: `empty`
-  `class MutantSpec`: `empty`
-  `class SharedBaseNVMeWorkerPool`: `run_baseline, __init__, run_mutant, evaluate_mutants, close`
-  `functions`: `main, init_nk_facade, atomic_write_json, reconfigure_streams, run_mutation_gate, find_touched_functions, generate_differential_mutants, generate_audit_mutants`
+  `class MutationGateReport`: `touched_functions, passed, elapsed_sec, message, outcomes, min_kill_rate, baseline_passed, status`
+  `class MutationGateReport cont`: `budget_exhausted, report_signature, mutants_timed_out, mutants_crashed, mutants_killed, mutants_total, kill_rate, target_file`
+  `class MutationGateReport cont`: `mutants_survived`
+  `class MutantOutcome`: `function_name, mutant_id, exit_code, duration_sec, timed_out, crashed, line_number, operator`
+  `class MutantOutcome cont`: `killed`
+  `class MutantSpec`: `rel_path, line_number, original_snippet, mutant_id, function_name, mutated_source, operator, mutated_snippet`
+  `class SharedBaseNVMeWorkerPool`: `run_baseline, run_mutant, close, evaluate_mutants, __init__`
+  `functions`: `main, init_nk_facade, atomic_write_json, reconfigure_streams, run_mutation_gate, generate_audit_mutants, find_touched_functions, generate_differential_mutants`
   `functions cont`: `run_multi_module_audit, run_full_module_audit, select_hotspot_functions`
 
 ## 📄 `scripts/win32_2pc_engine.py`
+  `class TwoPhaseCommitError`: `empty`
   `class Win32LockTimeoutError`: `empty`
   `class Win32LockError`: `empty`
-  `class TwoPhaseCommitError`: `empty`
-  `class TwoPhaseCommitEngine`: `__init__, prepare, atomic_write, create_ipc_pointer, commit, abort`
-  `class BatchJournalV2`: `cleanup_journal, recover_crashed_batches, collect_preimage_entries, rollback_from_manifest, get_journal_root, begin_batch`
-  `class Win32NamedMutex`: `__enter__, release, acquire, __init__, __exit__, _cleanup_handle, _get_posix_held_map`
-  `class WriteAheadLogManager`: `update_wal_state, get_wal_path, write_wal, recover, purge_wal, __init__`
-  `functions`: `main, has_commit_train_store, init_nk_facade, no_dup_pairs_hook, reconfigure_stdio_utf8, compute_crc32, compute_sha256, is_protected_governance_path`
-  `functions cont`: `win32_atomic_replace, ensure_governance_hmac_key, verify_governance_token, resolve_governance_hmac_key_path, mint_governance_token, authorize_governance_override, get_repo_batch_mutex_name, get_mutex_name_for_path`
-  `functions cont`: `promote_staging_to_production, quarantine_staging, record_governance_override_audit, validate_staging_json_files, record_session_anchor_commit, validate_sandbox_report_not_dry_run`
+  `class TwoPhaseCommitEngine`: `atomic_write, commit, create_ipc_pointer, prepare, abort, __init__`
+  `class BatchJournalV2`: `get_journal_root, begin_batch, rollback_from_manifest, cleanup_journal, collect_preimage_entries, recover_crashed_batches`
+  `class Win32NamedMutex`: `__init__, _get_posix_held_map, acquire, release, __enter__, __exit__, _cleanup_handle`
+  `class WriteAheadLogManager`: `update_wal_state, purge_wal, recover, __init__, get_wal_path, write_wal`
+  `functions`: `main, has_commit_train_store, init_nk_facade, no_dup_pairs_hook, reconfigure_stdio_utf8, is_protected_governance_path, compute_sha256, compute_crc32`
+  `functions cont`: `win32_atomic_replace, resolve_governance_hmac_key_path, authorize_governance_override, mint_governance_token, verify_governance_token, ensure_governance_hmac_key, get_mutex_name_for_path, get_repo_batch_mutex_name`
+  `functions cont`: `promote_staging_to_production, quarantine_staging, record_session_anchor_commit, validate_staging_json_files, record_governance_override_audit, validate_sandbox_report_not_dry_run`
 
 ## 📄 `scripts/schemas/nk_ipc_contracts.py`
   `class MetaPromptGateContract`: `empty`
@@ -61,44 +64,44 @@
   `class RSIIterationRecord`: `_validate_defects, to_hash_payload`
   `class RSISessionReport`: `_validate_history`
 
-## 📄 `scripts/vibe_sprint_router.py`
-  `class _ASTDepthVisitor`: `generic_visit, __init__`
-  `class VibeSprintRouter`: `resolve_intrinsic_vibe_protocols, normalize_voice_stt_input, format_meta_prompt_markdown, validate_generated_prompt, compute_ast_risk_score, format_compact_env_capsule, load_prewarmed_capsule, is_passive_state_handoff`
-  `class VibeSprintRouter cont`: `generate_env_capsule, classify_prompt_intent, evaluate_meta_prompt_gate, generate_inline_micro_spec, resolve_domain_from_manifest, is_gate_exempt, __init__, build_meta_prompt_envelope`
-  `functions`: `detect_outbound_handoff_intent, detect_active_continuation_handoff, main, init_nk_facade, reconfigure_streams, is_passive_state_handoff, lint_nk_prompt, normalize_voice_stt_input`
-  `functions cont`: `load_prewarmed_capsule, format_compact_env_capsule, resolve_domain_from_manifest, resolve_intrinsic_vibe_protocols, classify_prompt_intent, evaluate_meta_prompt_gate, generate_env_capsule, is_gate_exempt`
-  `functions cont`: `build_meta_prompt_envelope, format_meta_prompt_markdown, validate_generated_prompt, detect_outbound_handoff_intent_impl, detect_active_continuation_handoff_impl, dispatch_router_cli, run_test`
-
-## 📄 `scripts/nk_compliance_checker.py`
-  `class NKComplianceChecker`: `_lookup_rsi_telemetry_score, __init__, audit_transcript`
-  `functions`: `main, init_nk_facade, find_active_transcript, reconfigure_streams`
+## 📄 `scripts/healing_snapshot_rollback.py`
+  `class SnapshotBundle`: `empty`
+  `class FitnessVerdict`: `REGRESSION, PASSED, IMPROVED, REFACTOR_EQUIVALENT, NEUTRAL`
+  `class FileSnapshot`: `empty`
+  `class FitnessReport`: `empty`
+  `class HealingSnapshotManager`: `cleanup_snapshot, evaluate_fitness, cleanup, create_snapshot, rollback, __init__`
+  `functions`: `main, init_nk_facade, atomic_write_text, atomic_write_bytes, reconfigure_streams`
 
 ### Moduli Secondari
-- `scripts/*`: `healing_snapshot_rollback.py, nk_context_sentry.py, nk_hook_gate.py, sbfl_pytest_bridge.py, async_heartbeat_signaler.py, dast_sandbox_runner.py, nk_sovereign_mcp.py, preflight_health_check.py`
-- `scripts/*`: `auto_heal_pipeline.py, nk_registry_indexer.py, oracle_evaluator_l3.py, external_project_scaffolder.py, nk_session_bootstrap.py, tensor_rsi.py, platform_runner.py, nk_transcript_tools.py`
-- `scripts/*`: `ast_guard_validator.py, quality_baseline_manager.py, env_capability_probe.py, safe_cleanup_dev_servers.py, ast_repo_mapper.py, nk_session_handoff.py, nk_acs_fastguard.py, __init__.py`
-- `scripts/*`: `test_grid_selector.py, test_grid_gardener.py`
-- `scripts/schemas/*`: `dual_ledgers_models.py, handoff_contracts.py, dual_ledgers.py, nk_catalog_contracts.py, nk_sovereign_contracts.py, __init__.py, test_grid_contracts.py`
-- `scripts/_internal/rsi_convergence_engine/*`: `profiles.py, benchmark_and_vibe.py, ecosystem_verify.py, lane_audit_helpers.py, engine.py, constants.py, report_sanitizers.py, gt14_probes.py`
-- `scripts/_internal/rsi_convergence_engine/*`: `report_sanitizers_dast.py, vibe_report_helpers.py, loop_and_cove.py, probe_cache_helpers.py, sast_scanner.py, eco_audits.py, sast_scanner_helpers.py, eco_audits_helpers.py`
-- `scripts/_internal/rsi_convergence_engine/*`: `ecosystem_gates_ext.py, gt14_probe_runners.py, ecosystem_gates_helpers.py, canary_holdout.py, cli.py, __init__.py`
-- `scripts/_internal/memory_3tier_engine/*`: `search_bm25_dense.py, engine_core.py, sqlite_store.py, models.py, tier1_capsule.py, cli.py, __init__.py`
-- `scripts/_internal/nk_common/*`: `ledger_lock_io.py, report_signing.py, session_grant_store.py, commit_train_store.py, autonomous_queue.py, command_ledger.py, evidence_cache.py, commit_train_crypto.py`
-- `scripts/_internal/nk_common/*`: `repo_snapshot_cache.py, lane_leases.py, nvme_storage_guards.py, preflight_conflict_predictor.py, lane_registry.py, isolated_test_runner.py, parallel_cli_ops.py, oracle_lock.py`
-- `scripts/_internal/nk_common/*`: `nvme_base_cache.py, worker_budget.py, lane_registry_io.py, isolated_test_env.py, dag_wave_scheduler.py, pytest_parallel.py, pytest_shard_timings.py, ledger_runtime.py`
-- `scripts/_internal/nk_common/*`: `commit_train_contracts.py, win32_mutex.py, nvme_mirror_helpers.py, io.py, win32_atomic_replace.py, session_grant_validation.py, chain_anchor.py, commit_train_io.py`
-- `scripts/_internal/nk_common/*`: `staging_manifest.py, paths.py, facade_boot.py, transcript_guards.py, api_cache_helpers.py, shell_utils.py, lane_paths.py, wal_scope.py`
-- `scripts/_internal/nk_common/*`: `lane_lease_probe.py, catalog_loader.py, thresholds.py, epistemic_firewall_wire.py, epistemic_firewall_patterns.py, prompt_linter_core.py, catalog_routing.py, ast_exports.py`
-- `scripts/_internal/nk_common/*`: `grid_tia_audit.py, grid_tia.py, transcript_io.py, gt14_envelope.py, diff_coverage.py, tas_ssot_io.py, epistemic_firewall_rules.py, catalog.py`
-- `scripts/_internal/nk_common/*`: `prompt_linter_rules.py, __init__.py`
-- `scripts/_internal/nk_sovereign_mcp/*`: `handlers_exec.py, token_broker.py, broker_proofs.py, handlers_core.py, win32_job.py, handlers_schema.py, __init__.py`
-- `scripts/_internal/vibe_sprint_router/*`: `router_core.py, ast_risk_and_capsule.py, transcript_and_cli.py, cli_handlers.py, write_intent.py, intent_track_classifier.py, intent_classifier.py, routing_helpers.py`
-- `scripts/_internal/vibe_sprint_router/*`: `prompt_linter.py, envelope_builder.py, stt_normalize.py, stt_helpers.py, intent_builders.py, constants_core.py, domain_matcher.py, envelope_renderers.py`
-- `scripts/_internal/vibe_sprint_router/*`: `constants_stt.py, domain_matcher_helpers.py, write_intent_rules.py, keywords_core.py, __init__.py`
-- `scripts/_internal/builder_mutation_gate/*`: `audit_mode.py, value_matrix.py, __init__.py, mutant_gen.py, target_prep.py, runner.py, report_builders.py, hotspot_audit.py`
-- `scripts/_internal/builder_mutation_gate/*`: `operators.py`
-- `scripts/_internal/auto_heal_pipeline/*`: `models_and_slice.py, runner.py, schemas.py, diagnose_helper.py, rsi_bridge_helpers.py, cli.py, __init__.py`
-- `scripts/_internal/tensor_rsi/*`: `schemas.py, ticket_auth.py, policy_tensor.py, oracle_bridge.py, gate_mapper.py, co_executor.py, step_handlers.py, pareto_gate.py`
-- `scripts/_internal/tensor_rsi/*`: `active_slot_io.py, cold_warm_bandit.py, materializer.py, config_loader.py, helper_ops.py, __init__.py`
-- `scripts/_internal/sbfl_pytest_bridge/*`: `models.py, scoring_helpers.py, matrix_engine.py, bridge_core.py, pass_tracer.py, coverage_matrix.py, frame_extractor.py, runner_and_cli.py`
-- `scripts/_internal/sbfl_pytest_bridge/*`: `plugin_template.py, __init__.py`
+- `scripts/* (27)`: `vibe_sprint_router.py, nk_context_sentry.py, nk_hook_gate.py, ...`
+- `scripts/schemas/* (7)`: `dual_ledgers_models.py, handoff_contracts.py, dual_ledgers.py, ...`
+- `scripts/_internal/rsi_convergence_engine/* (22)`: `profiles.py, benchmark_and_vibe.py, ecosystem_verify.py, ...`
+- `scripts/_internal/memory_3tier_engine/* (7)`: `search_bm25_dense.py, engine_core.py, tier1_capsule.py, ...`
+- `scripts/_internal/nk_common/* (60)`: `ledger_lock_io.py, report_signing.py, session_grant_store.py, ...`
+- `scripts/_internal/nk_sovereign_mcp/* (7)`: `handlers_exec.py, token_broker.py, broker_proofs.py, ...`
+- `scripts/_internal/vibe_sprint_router/* (21)`: `router_core.py, ast_risk_and_capsule.py, transcript_and_cli.py, ...`
+- `scripts/_internal/builder_mutation_gate/* (9)`: `audit_mode.py, value_matrix.py, __init__.py, ...`
+- `scripts/_internal/win32_2pc_engine/* (32)`: `constants.py, nonce_store.py, mutex.py, ...`
+- `scripts/_internal/auto_heal_pipeline/* (7)`: `models_and_slice.py, runner.py, schemas.py, ...`
+- `scripts/_internal/tensor_rsi/* (14)`: `schemas.py, ticket_auth.py, oracle_bridge.py, ...`
+- `scripts/_internal/sbfl_pytest_bridge/* (10)`: `models.py, scoring_helpers.py, matrix_engine.py, ...`
+- `scripts/_internal/ast_guard_validator/* (29)`: `sast_checker.py, validator.py, quality_diff_rules.py, ...`
+- `scripts/_internal/nk_registry_indexer/* (19)`: `manifest_sync.py, cache_and_skills.py, indexer.py, ...`
+- `scripts/_internal/healing_snapshot_rollback/* (3)`: `models_and_io.py, manager_and_cli.py, __init__.py`
+- `scripts/_internal/nk_session_handoff/* (15)`: `lane_isolation.py, anchor_store.py, handoff_engine.py, ...`
+- `scripts/_internal/dast_sandbox_runner/* (18)`: `sandbox_fs.py, fe_shadow.py, constants.py, ...`
+- `scripts/_internal/nk_context_sentry/* (6)`: `cli.py, transcript_tail.py, transcript_tail_helpers.py, ...`
+- `scripts/_internal/ast_repo_mapper/* (11)`: `map_rendering.py, generator.py, symbol_extractor.py, ...`
+- `scripts/_internal/preflight_health_check/* (7)`: `wal_hygiene.py, cleanup_and_wal.py, checker.py, ...`
+- `scripts/_internal/quality_baseline_manager/* (9)`: `cas_guard.py, constants.py, cli.py, ...`
+- `scripts/_internal/oracle_evaluator_l3/* (6)`: `models_and_dom.py, gate_validators.py, expectations.py, ...`
+- `scripts/_internal/external_project_scaffolder/* (3)`: `scaffolder_cli.py, templates.py, __init__.py`
+- `scripts/_internal/nk_hook_gate/* (34)`: `command_context.py, target_classifier.py, json_io.py, ...`
+- `scripts/_internal/nk_session_bootstrap/* (15)`: `bootstrap.py, resilience_tail.py, handoff_verify.py, ...`
+- `scripts/_internal/nk_compliance_checker/* (7)`: `cli.py, holdout_turn_detector.py, transcript_scan.py, ...`
+- `scripts/_internal/nk_acs_fastguard/* (8)`: `constants.py, z2_and_l0.py, l0_exempt_rules.py, ...`
+- `scripts/_internal/nk_transcript_tools/* (8)`: `oracle_and_grounding.py, cli.py, locate_helper.py, ...`
+- `scripts/_internal/* (2)`: `platform_runner_cache.py, __init__.py`
+- `scripts/_internal/safe_cleanup_dev_servers/* (4)`: `win32_proc.py, cleanup_cli.py, cleanup_reporting.py, ...`
+- `tests/* (16)`: `test_g0_fast.py, test_g1_fast.py, test_g4_fast.py, ...`
+- `tests/stress/* (3)`: `test_g4_stress.py, test_g1_stress.py, test_g5_stress.py`

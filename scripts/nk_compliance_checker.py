@@ -12,7 +12,7 @@ import importlib
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Sequence
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _PROD_SCRIPTS = (
@@ -41,7 +41,6 @@ if _SCRIPT_DIR != _PROD_SCRIPTS:
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "NKComplianceChecker": ("_internal.nk_compliance_checker.cli", "NKComplianceChecker"),
-    "main": ("_internal.nk_compliance_checker.cli", "main"),
     "COMPLIANCE_CHECKER_VERSION": ("_internal.nk_compliance_checker.transcript_scan", "COMPLIANCE_CHECKER_VERSION"),
     "DDI_DIRECT_STREAK_LIMIT": ("_internal.nk_compliance_checker.transcript_scan", "DDI_DIRECT_STREAK_LIMIT"),
     "SESSION_TELEMETRY_MAX_SKEW_SECONDS": ("_internal.nk_compliance_checker.transcript_scan", "SESSION_TELEMETRY_MAX_SKEW_SECONDS"),
@@ -78,9 +77,9 @@ def __dir__() -> List[str]:
     return sorted(set(globals()) | set(_LAZY_EXPORT_MAP))
 
 
-def main() -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Punto di ingresso CLI delegato a _internal.nk_compliance_checker.cli."""
-    return importlib.import_module("_internal.nk_compliance_checker.cli").main()
+    return importlib.import_module("_internal.nk_compliance_checker.cli").main(argv)
 
 
 if __name__ == "__main__":

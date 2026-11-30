@@ -11,6 +11,7 @@ from urllib.parse import unquote
 from _internal.nk_common.constants import NK_LOCK_FILENAMES
 from _internal.nk_common.lane_registry import verify_lane_access
 from _internal.nk_hook_gate.constants import _MCP_CHROME_DEVTOOLS_TOOLS, _MCP_MUTATING_TOOL_RE, _MCP_PATH_KEY_SUBSTRINGS, _WORKSPACE_ROOT
+from _internal.nk_hook_gate.core_env import is_leaf_subagent_payload
 from _internal.nk_hook_gate.json_io import _extract_args_dict  # noqa: F401
 from _internal.nk_hook_gate.lane_write_guard import check_lane_plan_write_authorization, check_lane_write_authorization
 from _internal.nk_hook_gate.path_safety import (
@@ -21,21 +22,23 @@ from _internal.nk_hook_gate.path_safety import (
 )
 from _internal.nk_hook_gate.turbo_policy_guard import is_nk_hooks_write_target, is_out_of_workspace_write_denied, is_sensitive_read_target
 
-_KNOWN_MCP_EAGER_PREFIXES = (
-    "mcp_tavily-mcp_", "mcp_google-docs-mcp_", "mcp_puppeteer_", "mcp_chrome-devtools-mcp_",
-    "mcp_firebase-mcp-server_", "mcp_sentry_sentry_", "mcp_cloudflare_cloudflare_",
-    "mcp_nk-gate_nk-sovereign-mcp_", "mcp_nk-sovereign-mcp_",
-)
+_KNOWN_MCP_EAGER_PREFIXES = ("mcp_tavily-mcp_", "mcp_google-docs-mcp_", "mcp_puppeteer_", "mcp_chrome-devtools-mcp_", "mcp_firebase-mcp-server_", "mcp_sentry_sentry_", "mcp_cloudflare_cloudflare_", "mcp_nk-gate_nk-sovereign-mcp_", "mcp_nk-sovereign-mcp_")
 _MCP_PROTECTED_SEGS = ("scripts", ".agents", "nk_genome", "schemas", "tests", ".wal", "nk_external_projects")
 _MCP_PATH_KEY_TOKENS = frozenset(_MCP_PATH_KEY_SUBSTRINGS) | frozenset(("destination", "filename", "filepath", "workdir", "directory", "basedir", "rootdir"))
 _CAMEL_KEY_TOK_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+")
 _RO_CLOUDFLARE_SENTRY_RE = re.compile(r"^(?:get|list|find|search|read|view|show|describe|inspect|check|analyze|whois|dns)_", re.IGNORECASE)
 _MCP_DENIED_CHROME_TOOLS = frozenset(("upload_file", "evaluate_script", "puppeteer_evaluate"))
+_CRIT01_FORBIDDEN_MCP_TOOLS = frozenset(("call_mcp_tool", "list_resources", "read_resource"))
 _SOVEREIGN_MCP_SERVERS = frozenset(("nk-sovereign-mcp", "nk-gate_nk-sovereign-mcp"))
-_SOVEREIGN_MCP_TOOLS = frozenset((
-    "nk_preflight_status", "nk_lane_ops", "nk_verify_nvme", "nk_promote_and_refreeze",
-    "nk_tensor_rsi_step", "nk_session_grant_control", "nk_queue_and_handoff", "nk_staging_and_scribe",
-))
+_SOVEREIGN_MCP_TOOLS = frozenset(("nk_preflight_status", "nk_lane_ops", "nk_verify_nvme", "nk_promote_and_refreeze", "nk_tensor_rsi_step", "nk_session_grant_control", "nk_queue_and_handoff", "nk_staging_and_scribe"))
+
+
+def _check_leaf_subagent_mcp_crit01(tool_name: str, payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Blocca [CRIT-01] call_mcp_tool, list_resources, read_resource e mcp_* per chiamanti sub-agenti foglia."""
+    t_low = str(tool_name or "").strip().lower()
+    if (t_low in _CRIT01_FORBIDDEN_MCP_TOOLS or t_low.startswith("mcp_")) and is_leaf_subagent_payload(payload):
+        return {"decision": "deny", "reason_code": "CRIT01_LEAF_MCP_FORBIDDEN", "reason": f"Blocked [CRIT-01] MCP tool '{tool_name}' for leaf subagent caller (enable_mcp_tools: false)."}
+    return None
 
 
 def _is_mcp_path_key(key_hint: str) -> bool:
@@ -129,8 +132,7 @@ def _check_mcp_lex_escapes(cand_str: str, project_root: Path) -> Optional[Dict[s
 
 
 def _check_mcp_post_staging(
-    cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str,
-    strict_external: bool,
+    cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool,
 ) -> Optional[Dict[str, Any]]:
     if ext_den := is_out_of_workspace_write_denied(cand_path, project_root, conv_id, strict_external):
         return ext_den
@@ -142,10 +144,7 @@ def _check_mcp_post_staging(
     return None
 
 
-def _check_mcp_resolved_target(
-    cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str,
-    strict_external: bool = False,
-) -> Optional[Dict[str, Any]]:
+def _check_mcp_resolved_target(cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool = False) -> Optional[Dict[str, Any]]:
     if _is_nk_proget_online_target(cand_path):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand_path):
@@ -157,8 +156,7 @@ def _check_mcp_resolved_target(
 
 
 def _check_mcp_candidate_path(
-    cand_str: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str = "",
-    strict_external: bool = False,
+    cand_str: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str = "", strict_external: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Valida un singolo percorso estratto da argomenti MCP contro ADS, EX-06, Online, nk_hooks e .staging/."""
     if (esc_denial := _check_mcp_lex_escapes(cand_str, project_root)) is not None:
@@ -183,8 +181,7 @@ def _check_sovereign_staging_subpath(cand_path: Path, tool_low: str, project_roo
 
 
 def _check_sovereign_mcp_path(
-    cand_str: str, tool_low: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str,
-    strict_external: bool = False,
+    cand_str: str, tool_low: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Valida i path passati a nk-sovereign-mcp contro EX-06, Online, holdout, .gemini e staging/lane."""
     if (esc_denial := _check_mcp_lex_escapes(cand_str, project_root)) is not None:
@@ -270,8 +267,7 @@ def _check_sovereign_lane_and_conv(args_dict: Dict[str, Any], tool_low: str, eff
 
 
 def _classify_sovereign_mcp_call(
-    mcp_tool: str, raw_mcp_args: Any, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str,
-    strict_external: bool = False,
+    mcp_tool: str, raw_mcp_args: Any, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool = False,
 ) -> Dict[str, Any]:
     tool_low = mcp_tool.lower()
     if tool_low not in _SOVEREIGN_MCP_TOOLS:
@@ -322,23 +318,24 @@ def _extract_raw_mcp_args(args: Dict[str, Any], fallback_tool_name: str) -> Any:
     return raw_mcp_args if isinstance(raw_mcp_args, (dict, list)) else (args if fallback_tool_name.lower().startswith("mcp_") else {})
 
 
-def _classify_mcp_tool_call(
-    args: Dict[str, Any], project_root: Path, fallback_tool_name: str = "", conv_id: str = "",
-    strict_external: bool = False,
-) -> Dict[str, Any]:
-    """Applica il gate di sicurezza ai tool MCP bloccando mutazioni, EX-06, shell e path protetti."""
-    mcp_server = str(args.get("ServerName") or args.get("server_name") or args.get("serverName") or args.get("server") or "").strip()
-    mcp_tool = str(args.get("ToolName") or args.get("tool_name") or args.get("mcp_tool_name") or args.get("mcpToolName") or "").strip()
-    mcp_server, mcp_tool = _resolve_eager_mcp_names(mcp_server, mcp_tool, fallback_tool_name)
+def _extract_mcp_server_and_tool(args: Dict[str, Any], fallback_tool_name: str) -> Tuple[str, str]:
+    mcp_server = next((str(args[k]).strip() for k in ("ServerName", "server_name", "serverName", "server") if args.get(k)), "")
+    mcp_tool = next((str(args[k]).strip() for k in ("ToolName", "tool_name", "mcp_tool_name", "mcpToolName") if args.get(k)), "")
+    return _resolve_eager_mcp_names(mcp_server, mcp_tool, fallback_tool_name)
+
+
+def _classify_mcp_tool_call(args: Dict[str, Any], project_root: Path, fallback_tool_name: str = "", conv_id: str = "", strict_external: bool = False, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Applica il gate di sicurezza ai tool MCP bloccando CRIT-01 foglia, mutazioni, EX-06, shell e path protetti."""
+    if (crit01_den := _check_leaf_subagent_mcp_crit01(fallback_tool_name or "call_mcp_tool", payload)) is not None:
+        return crit01_den
+    mcp_server, mcp_tool = _extract_mcp_server_and_tool(args, fallback_tool_name)
     if not mcp_tool:
         return {"decision": "deny", "reason": "Blocked call_mcp_tool without explicit ToolName (fail-closed)."}
-
     raw_mcp_args = _extract_raw_mcp_args(args, fallback_tool_name)
     eff_root, proj_canon, ws_hub = _resolve_effective_hub_root(project_root), _canonical_path(project_root), _resolve_effective_hub_root(_WORKSPACE_ROOT)
     srv_low, tool_low = mcp_server.lower(), mcp_tool.lower()
     if srv_low in _SOVEREIGN_MCP_SERVERS:
         return _classify_sovereign_mcp_call(mcp_tool, raw_mcp_args, project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external=strict_external)
-
     for cand_str in _extract_mcp_candidate_paths(raw_mcp_args):
         if (path_denial := _check_mcp_candidate_path(cand_str, project_root, eff_root, proj_canon, ws_hub, conv_id=conv_id, strict_external=strict_external)) is not None:
             return path_denial

@@ -79,7 +79,6 @@ def _verify_mcp_lane_ownership(root_cand: Path, raw_lane: Optional[str], conv_id
     if not conv_id:
         return {"decision": "deny", "reason_code": "LANE_OWNERSHIP_DENIED", "reason": f"Accesso negato alla lane '{raw_lane}' (conversation_id mancante)."}
     from _internal.nk_common.lane_registry import verify_lane_access
-
     try:
         ok, code = verify_lane_access(root_cand, raw_lane, conv_id)
     except (OSError, ValueError, TimeoutError) as exc:
@@ -94,7 +93,6 @@ def _verify_mcp_sovereign_promote(mcp_args: Dict[str, Any], project_root: Path, 
     if mcp_args.get("dry_run") is True:
         return {}
     from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
-
     raw_root = str(mcp_args.get("repo_root") or mcp_args.get("root") or "").strip()
     raw_lane = str(mcp_args.get("lane_id") or mcp_args.get("parent_lane") or "").strip() or None
     raw_stg = str(mcp_args.get("staging_dir") or mcp_args.get("stage_dir") or "").strip() or None
@@ -110,7 +108,6 @@ def _verify_mcp_sovereign_promote(mcp_args: Dict[str, Any], project_root: Path, 
 
 def _has_promote_trigger(cmd_deobf: str, cmd_low: str) -> Tuple[bool, bool]:
     from _internal.nk_hook_gate.shell_redaction import _mask_balanced_prompt_payloads
-
     _ = cmd_low
     masked_low = _mask_balanced_prompt_payloads(cmd_deobf, cmd_deobf).replace("\\", "/").lower()
     has_cli = "win32_2pc_engine" in masked_low and any(
@@ -222,7 +219,6 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
 def _seg_has_unauthorized_write(seg: str, project_root: Path) -> bool:
     """Valuta un singolo segmento shell contro scritture non autorizzate fuori da .staging/."""
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _has_unstaged_temp_script_targeting_protected, _is_authorized_script_invocation
-
     if _is_safe_temp_git_segment(seg, project_root):
         return False
     seg_low = seg.replace("\\", "/").lower()
@@ -239,7 +235,6 @@ def _seg_has_unauthorized_write(seg: str, project_root: Path) -> bool:
 def _has_unauthorized_shell_write(cmd: str, project_root: Path) -> bool:
     """Valuta ogni segmento shell isolatamente consentendo cloni git isolati in %TEMP%."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments
-
     return any(_seg_has_unauthorized_write(seg, project_root) for seg in (_split_shell_segments(cmd) or [cmd]))
 
 
@@ -268,8 +263,7 @@ def _is_canonical_patch_notes(cand: Path, base_roots: Tuple[_RuntimePath, ...]) 
 
 
 def _classify_direct_file_write_target(
-    target: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str,
-    strict_external: bool = False,
+    target: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool = False,
 ) -> Dict[str, Any]:
     cand = _resolve_target_path(target, project_root)
     if (pre_den := _check_direct_write_preconditions(cand, project_root, conv_id, strict_external)) is not None:
@@ -301,10 +295,7 @@ def _check_readonly_fast_gate(
     return None
 
 
-def _eval_write_target_and_cmd(
-    target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path,
-    args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool,
-) -> Dict[str, Any]:
+def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool) -> Dict[str, Any]:
     if target.strip():
         if prot_t := _classify_protected_target(target, "", project_root, strict_external=strict_external, conv_id=conv_id):
             return prot_t
@@ -317,19 +308,24 @@ def _eval_write_target_and_cmd(
     return {}
 
 
-def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str = "") -> Dict[str, Any]:
-    """Valuta la sicurezza delle scritture su file o dei comandi prima dell'esecuzione (EX-06 prioritario)."""
-    tool_call, tool_name = _extract_tool_identity(payload)
-    tool_low = tool_name.lower()
-    args = _extract_args_dict(payload, tool_call)
-    if (ro_res := _check_readonly_fast_gate(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, conv_id=conv_id)) is not None:
-        return ro_res
+def _check_crit01_or_readonly(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, cli_content: str, payload: Dict[str, Any], conv_id: str = "") -> Optional[Dict[str, Any]]:
+    if tool_low in ("call_mcp_tool", "list_resources", "read_resource") or tool_low.startswith("mcp_"):
+        from _internal.nk_hook_gate.mcp_classifier import _check_leaf_subagent_mcp_crit01
+        if (crit01_den := _check_leaf_subagent_mcp_crit01(tool_name, payload)) is not None:
+            return crit01_den
+    return _check_readonly_fast_gate(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, conv_id=conv_id)
 
+
+def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str = "") -> Dict[str, Any]:
+    """Valuta la sicurezza delle scritture su file, CRIT-01 foglia o dei comandi prima dell'esecuzione."""
+    tool_call, tool_name = _extract_tool_identity(payload)
+    tool_low, args = tool_name.lower(), _extract_args_dict(payload, tool_call)
+    if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
+        return pre_den
     has_mcp_payload = tool_low == "call_mcp_tool" or tool_low.startswith("mcp_") or (not cli_cmd and not cli_target and any(k in args for k in ("ServerName", "server_name", "serverName", "mcp_tool_name", "mcpToolName")))
     if has_mcp_payload:
         from _internal.nk_hook_gate.mcp_classifier import _classify_mcp_tool_call
-        return _classify_mcp_tool_call(args, project_root, fallback_tool_name=tool_name, conv_id=conv_id, strict_external=strict_external)
-
+        return _classify_mcp_tool_call(args, project_root, fallback_tool_name=tool_name, conv_id=conv_id, strict_external=strict_external, payload=payload)
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content)
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
@@ -341,9 +337,7 @@ def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_exter
     return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external)
 
 
-def evaluate_pre_tool_use(
-    payload: Dict[str, Any], project_root: Optional[Path] = None, *, strict_external: bool = False, conv_id: str = "",
-) -> Dict[str, Any]:
+def evaluate_pre_tool_use(payload: Dict[str, Any], project_root: Optional[Path] = None, *, strict_external: bool = False, conv_id: str = "") -> Dict[str, Any]:
     """Valuta un payload PreToolUse restituendo un dict normalizzato con chiave decision."""
     eff_root = _RuntimePath(project_root).resolve() if project_root is not None else _RuntimePath.cwd().resolve()
     res = _handle_write_gate(payload, eff_root, strict_external, "", "", "", conv_id=conv_id)

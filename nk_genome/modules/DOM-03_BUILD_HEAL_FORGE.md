@@ -20,7 +20,7 @@ Tutti i moduli `_internal/` restano entro `350` LOC:
 1. **Estrazione DTO `L0`:** `RSIDefectVector`, `RSIIterationRecord`, `RSISessionReport` e `OchiaiDiagnosticPayload` vivono in `scripts/schemas/nk_ipc_contracts.py`.
 2. **Consolidamento `nk_common`:** `chain_anchor.py`, `session_grant_validation.py`, `commit_train_io.py`, `report_signing.py`, `facade_boot.py`, `win32_mutex.py` e `paths.py`.
 3. **Zero archi retrogradi:** Ogni import ascendente verso `rsi_convergence_engine.py` resta vietato garantendo `scc_cycle_count = 0`.
-4. **Confinamento Sibling NVMe:** `isolated_test_runner.py`, `isolated_test_env.py` e `nvme_base_cache.py` isolano `TEMP` e `TMP`.
+4. **Confinamento Sibling NVMe:** `platform_runner_cache.py`, `isolated_test_runner.py`, `isolated_test_env.py` e `nvme_base_cache.py` isolano cache e `TEMP`/`TMP`.
 
 ## 3. Moduli Runtime e Auto-Healing (`DOM-03`)
 
@@ -29,7 +29,7 @@ Tutti i moduli `_internal/` restano entro `350` LOC:
 | `W-01` | `scripts/auto_heal_pipeline.py` | `AutoHealPipeline`, `HealingCycleLog` | Ciclo Fast-Healing confinato in `.staging/lanes/` con rollback automatico |
 | `W-02` | `scripts/healing_snapshot_rollback.py` | `HealingSnapshotManager`, `_atomic_write_bytes` | Snapshot e ripristino atomico multi-file |
 | `W-03` | `scripts/builder_mutation_gate.py` | `SharedBaseNVMeWorkerPool`, `value_matrix.py` | Timer `t_mut0` post-pool, blocco `PASS` su `0` mutanti, moduli `<= 350` LOC |
-| `W-04` | `scripts/platform_runner.py` | `safe_subprocess_run`, `worker_budget <= 12` | Processi `-B -u`, `nvme_base_cache`, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
+| `W-04` | `scripts/platform_runner.py` | `safe_subprocess_run`, `platform_runner_cache.py` | Processi `-B -u`, cache NVMe `platform_runner_cache.py`, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
 | `W-05` | `scripts/deterministic_api_cache.py` | `DeterministicApiCache`, `api_cache_helpers` | Cache SQLite WAL persistente su NVMe con retry backoff e `--scope` |
 | `W-06` | `scripts/safe_cleanup_dev_servers.py` | `scan_listening_port_range`, `--lease-op` | Libera porte orfane in `NK Proget/Locale/` ignorando `Online/` |
 | `W-07` | `scripts/async_heartbeat_signaler.py` | `AsyncHeartbeatSignaler` | Segnalatore heartbeat asincrono per task lunghi |

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from _internal.nk_common.shared_helpers import unpack_shard_intent_table as _unpack_shard_intents
 from _internal.nk_registry_indexer.taxonomy import SKILL_PRIMARY_SCRIPTS
 
 
@@ -37,23 +38,6 @@ def _apply_dom00_shard(merged: Dict[str, Any], sdata: Dict[str, Any]) -> None:
         }
     if sdata.get("milestone_anchor_id"):
         merged["milestone_anchor_id"] = sdata["milestone_anchor_id"]
-
-
-def _unpack_shard_intents(raw_intent_tbl: Any) -> Dict[str, Any]:
-    """Espande il formato raggruppato _routes mantenendo eventuali voci dirette."""
-    unpacked: Dict[str, Any] = {}
-    if not isinstance(raw_intent_tbl, dict):
-        return unpacked
-    routes_grp = raw_intent_tbl.get("_routes")
-    if isinstance(routes_grp, list):
-        for item in routes_grp:
-            if isinstance(item, list) and len(item) >= 3 and isinstance(item[2], list):
-                for kw in item[2]:
-                    unpacked[str(kw)] = [str(item[0]), str(item[1])]
-    for kw, entry in raw_intent_tbl.items():
-        if kw != "_routes":
-            unpacked[kw] = entry
-    return unpacked
 
 
 def _resolve_domain_header(

@@ -146,10 +146,9 @@ def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
                 break
         if bridge_text:
             zf.writestr(".agents/AGENTS.md", bridge_text)
-        zf.writestr("NK_External_Projects/.gitkeep", "")
         zf.writestr("NK Proget/Locale/.gitkeep", "")
         zf.writestr("NK Proget/Online/.gitkeep", "")
-        files_archived += 6 if bridge_text else 5
+        files_archived += 5 if bridge_text else 4
 
     os.replace(str(tmp_zip), str(out_zip))
     size_bytes = out_zip.stat().st_size

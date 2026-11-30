@@ -3,17 +3,17 @@
 ## 1. Perimetro e Stato `DOM-00`
 
 Il dominio `DOM-00` governa bootstrap zero-discovery, plugin `nk-gate`, hook runtime e regole anti-crash (`NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT`).
-I path operativi risiedono in `../00_GENOME_INDEX.md`, `shards/DOM-00.json` e `.agents/plugins/nk-gate/`.
+I path operativi risiedono in `../00_GENOME_INDEX.md`, `../shards/DOM-00.json` e `../../.agents/plugins/nk-gate/`.
 La cura `.agents/` riduce il peso del `22.37%` preservando la parità `6/6` sui manifesti agente.
 
 | ID | Componente Reale | Percorso Canonico | Funzione Chiave |
 | :--- | :--- | :--- | :--- |
-| `B-01` | Bridge Root | `../.agents/AGENTS.md` | Instrada verso `NK_Hub` con `[RULE-00.4]` e `[RULE-00.5]` |
-| `B-02` | Manifest Root | `.agents/plugins.json`, `.agents/skills.json` | Montano `nk-gate` e il catalogo `11` skill JIT |
-| `B-03` | Costituzione Hub | `.agents/AGENTS.md` | Regole `[RULE-00]`..`[RULE-S-OMEGA-MCP]` snellite (`-22.37%`) |
-| `B-04` | Guardie Windows (SSOT) | `.agents/plugins/nk-gate/rules/AGENTS.md` | Regole I/O Windows, `[RULE-WIN32-ISOLATED-PYTEST]` e fast-path `TIER_A` |
-| `B-05` | Plugin Hook & Mount | `.agents/plugins/nk-gate/` | Parità `6/6` sub-agenti foglia e `mcp_config.json` `-I -S` |
-| `B-06` | Hook Runtime | `.agents/plugins/nk-gate/hooks.json` | Esegue `5` hook con `python -S -B -u` senza `site-packages` |
+| `B-01` | Bridge Root | `../../../.agents/AGENTS.md` | Instrada verso `NK_Hub` con `[RULE-00.4]` e `[RULE-00.5]` |
+| `B-02` | Manifest Root | `../../../.agents/plugins.json`, `../../../.agents/skills.json` | Montano `nk-gate` e il catalogo `11` skill JIT |
+| `B-03` | Costituzione Hub | `../../.agents/AGENTS.md` | Regole `[RULE-00]`..`[RULE-S-OMEGA-MCP]` snellite (`-22.37%`) |
+| `B-04` | Guardie Windows (SSOT) | `../../.agents/plugins/nk-gate/rules/AGENTS.md` | Regole I/O Windows, `[RULE-WIN32-ISOLATED-PYTEST]` e fast-path `TIER_A` |
+| `B-05` | Plugin Hook & Mount | `../../.agents/plugins/nk-gate/` | Parità `6/6` sub-agenti foglia e `mcp_config.json` `-I -S` |
+| `B-06` | Hook Runtime | `../../.agents/plugins/nk-gate/hooks.json` | Esegue `5` hook con `python -S -B -u` senza `site-packages` |
 
 ## 2. Hardening Hook (`nk_hook_gate.py`, `cli_dispatch.py`, `ast_alias_guard.py`)
 

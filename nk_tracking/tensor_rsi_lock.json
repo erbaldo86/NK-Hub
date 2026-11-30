@@ -1,8 +1,8 @@
 {
   "target": "../nk_genome/configs/tensor_rsi",
   "files": {
-    "tensor_rsi_v3.json": "0c31767e6a48288248f960d5d48e2f98b1d402204e3c8a4bc30702f099757ba7",
+    "tensor_rsi_v3.json": "445e3375fa92c52a130b82db6c108fbd066332f02578de4a264cacc99f59a934",
     "test_grid_manifest.json": "6e4cea6d8968c4de196ffcd1dc7e9b57a21c64732527383f570f1baa13f5531e"
   },
-  "combined_sha256": "48191d1eebba15cb690132f915c67b2f59aae327aa452354da969767ff981d1f"
+  "combined_sha256": "51f043ae8fc13d9b6288ac40f6b91435c671d37ef8d50abbb89f07e9bd9a1f77"
 }

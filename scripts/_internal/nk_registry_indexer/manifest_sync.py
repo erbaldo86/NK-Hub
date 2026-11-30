@@ -153,20 +153,55 @@ def _collect_ratchet_prev_counts(check_candidates: List[Path]) -> Tuple[int, int
     return prev_skills, prev_scripts
 
 
-def _preserve_existing_generated_at(root_manifest_path: Path, slim_manifest: Dict[str, Any]) -> None:
-    """Preserva generated_at se il manifesto slim risultante e identico."""
+def _shards_sha256_match(shards_dir: Path, shards_payload: Optional[Dict[str, str]]) -> bool:
+    """Verifica che gli shard su disco abbiano identico SHA-256 rispetto a shards_payload."""
+    if shards_payload is None:
+        return True
+    if not shards_dir.is_dir():
+        return False
+    for s_name, s_json in shards_payload.items():
+        s_path = shards_dir / s_name
+        if not s_path.is_file():
+            return False
+        try:
+            disk_sha = hashlib.sha256(s_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        except OSError:
+            return False
+        mem_sha = hashlib.sha256(s_json.encode("utf-8").replace(b"\r\n", b"\n")).hexdigest()
+        if disk_sha != mem_sha:
+            return False
+    return True
+
+
+def _can_preserve_manifest_ts(
+    root_manifest_path: Path,
+    existing_data: Dict[str, Any],
+    slim_manifest: Dict[str, Any],
+    shards_payload: Optional[Dict[str, str]],
+) -> bool:
+    curr_cmp = {k: v for k, v in slim_manifest.items() if k != "generated_at"}
+    exist_cmp = {k: v for k, v in existing_data.items() if k != "generated_at"}
+    return curr_cmp == exist_cmp and "generated_at" in existing_data and _shards_sha256_match(root_manifest_path.parent / "shards", shards_payload)
+
+
+def _preserve_existing_generated_at(
+    root_manifest_path: Path,
+    slim_manifest: Dict[str, Any],
+    shards_payload: Optional[Dict[str, str]] = None,
+) -> None:
+    """Preserva generated_at se manifesto slim e SHA-256 degli shard risultano identici."""
     if not root_manifest_path.exists():
         return
     try:
         existing_data = json.loads(root_manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return
-    if not isinstance(existing_data, dict):
-        return
-    curr_cmp = {k: v for k, v in slim_manifest.items() if k != "generated_at"}
-    exist_cmp = {k: v for k, v in existing_data.items() if k != "generated_at"}
-    if curr_cmp == exist_cmp and "generated_at" in existing_data:
+    if isinstance(existing_data, dict) and _can_preserve_manifest_ts(root_manifest_path, existing_data, slim_manifest, shards_payload):
         slim_manifest["generated_at"] = existing_data["generated_at"]
+
+
+def _resolve_cmp_manifest_path(write_to_staging: bool, target_manifest_path: Path, root_manifest_path: Path) -> Path:
+    return target_manifest_path if (write_to_staging and target_manifest_path.exists()) else root_manifest_path
 
 
 def _sync_under_genome_mutex(
@@ -204,7 +239,8 @@ def _sync_under_genome_mutex(
         }, None
 
     slim_manifest, shards_payload = build_shards_and_slim_manifest(self_obj, manifest)
-    _preserve_existing_generated_at(root_manifest_path, slim_manifest)
+    cmp_manifest = _resolve_cmp_manifest_path(write_to_staging, target_manifest_path, root_manifest_path)
+    _preserve_existing_generated_at(cmp_manifest, slim_manifest, shards_payload=shards_payload)
     md_content = self_obj.render_skill_index_markdown(manifest)
     manifest_json = json.dumps(slim_manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
 

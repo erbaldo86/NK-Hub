@@ -49,7 +49,6 @@ init_nk_facade(__file__, pkg="external_project_scaffolder")
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "SCAFFOLDER_VERSION": ("_internal.external_project_scaffolder.templates", "SCAFFOLDER_VERSION"),
-    "_FILE_ATTRIBUTE_REPARSE_POINT": ("_internal.external_project_scaffolder.templates", "_FILE_ATTRIBUTE_REPARSE_POINT"),
     "_scripts_dir": ("_internal.external_project_scaffolder.templates", "_scripts_dir"),
     "_workspace_root": ("_internal.external_project_scaffolder.templates", "_workspace_root"),
     "_is_symlink_or_reparse": ("_internal.external_project_scaffolder.templates", "_is_symlink_or_reparse"),

@@ -250,13 +250,16 @@ def _safe_int_val(val: Any, default: int, min_val: int = 1) -> int:
     return default
 
 
-def _load_parsed_thresholds_doc(search_roots: List[str]) -> Optional[Dict[str, Any]]:
+_THRESHOLD_PROD_RELS = (("nk_genome", "configs", "saturation_thresholds.json"),)
+_THRESHOLD_STG_RELS = ((".staging", "nk_genome", "configs", "saturation_thresholds.json"), ("nk_genome", "configs", "saturation_thresholds.json"))
+_THRESHOLD_REL_MAP = {False: _THRESHOLD_PROD_RELS, True: _THRESHOLD_STG_RELS}
+
+
+def _load_parsed_thresholds_doc(search_roots: List[str], *, allow_staging_overlay: bool = False) -> Optional[Dict[str, Any]]:
     """Carica e memorizza in cache il documento JSON completo di saturation_thresholds.json."""
+    rel_candidates = _THRESHOLD_REL_MAP[bool(allow_staging_overlay)]
     for root in search_roots:
-        for rel_parts in (
-            (".staging", "nk_genome", "configs", "saturation_thresholds.json"),
-            ("nk_genome", "configs", "saturation_thresholds.json"),
-        ):
+        for rel_parts in rel_candidates:
             cand = os.path.join(root, *rel_parts)
             st_meta = _stat_safe_file(cand)
             if st_meta is None:
@@ -296,7 +299,7 @@ def _merge_profile_acs(parsed: Dict[str, Any], active_profile: str) -> Optional[
     return merged
 
 
-def _load_acs_thresholds(roots: List[str], profile: Optional[str] = None) -> Dict[str, Any]:
+def _load_acs_thresholds(roots: List[str], profile: Optional[str] = None, *, allow_staging_overlay: bool = False) -> Dict[str, Any]:
     """Carica le soglie ACS per profilo da saturation_thresholds.json via stdlib json (-S safe)."""
     cfg: Dict[str, Any] = {
         "z1_tokens": _Z1_TOKENS, "z1_steps": _Z1_STEPS,
@@ -314,7 +317,7 @@ def _load_acs_thresholds(roots: List[str], profile: Optional[str] = None) -> Dic
             search_roots.append(r)
 
     active_profile = (profile or os.environ.get("NK_MODEL_PROFILE", "generation")).strip().lower() or "generation"
-    parsed_doc = _load_parsed_thresholds_doc(search_roots)
+    parsed_doc = _load_parsed_thresholds_doc(search_roots, allow_staging_overlay=allow_staging_overlay)
     acs_raw = _merge_profile_acs(parsed_doc, active_profile) if parsed_doc is not None else None
     if acs_raw is None:
         return cfg

@@ -2797,3 +2797,51 @@ def test_g2_somega_nk_sovereign_mcp_main_and_rpc_dispatch(
     finally:
         sys.path[:] = orig_path
         sys.meta_path[:] = orig_meta
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g2
+def test_g2_wave3_write_intent_enclitics_idioms_and_audit_heads() -> None:
+    """[Wave3] Copre enclitici, -e/-ere, radici applic/miglior/risolv/apport, idiomi permissivi e audit-head non soppressi."""
+    from _internal.vibe_sprint_router import write_intent as wi
+
+    pos = (
+        "applicarle adesso", "ottimizzarle bene", "modificarle in staging", "implementarle ora",
+        "scrivere un test", "aggiungere helper", "correggere il bug", "rimuovere i log", "ridurre la latenza",
+        "migliorare il modulo", "risolvere il problema", "apportare modifiche", "applicare migliorie",
+        "sei libero di applicarle", "puoi ottimizzarle subito", "puoi farlo ora",
+        "Controllo/analisi: puoi applicarle", "Controllo/analisi: sei libero di apportare miglioramenti",
+        "Controllo/analisi: esegui refactor",
+    )
+    neg = (
+        "solo analisi read-only", "analizza senza modificare", "non puoi applicarle", "non sei libero di farlo",
+        "controllo delle ottimizzazioni e delle migliorie", "libero di analizzare il codice", "in questo genere di analisi",
+    )
+    assert all(wi._analyze_write_intent(p)[0] is True for p in pos)
+    assert all(wi._analyze_write_intent(p)[0] is False for p in neg)
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g2
+def test_g2_wave3_crit01_leaf_mcp_and_acs_staging_default(tmp_path: Path) -> None:
+    """[Wave3] Copre blocco CRIT-01 su sub-agenti foglia, nk_hooks fuori safe dirs e ACS staging_overlay=False."""
+    from _internal.nk_acs_fastguard import constants as fg_c
+    from _internal.nk_hook_gate import cli_dispatch as cd, constants as hg_c, mcp_classifier as mc, write_gate as wg
+
+    repo = _make_g2_repo(tmp_path)
+    leaf_pay = {"agent_name": "NK-Builder-Agent"}
+    for tname in ("call_mcp_tool", "list_resources", "read_resource", "mcp_tavily-mcp_search"):
+        res = wg._handle_write_gate({"tool_name": tname, "tool_input": {"query": "x"}, **leaf_pay}, repo, False, "", "", "c1")
+        assert (res.get("decision"), res.get("reason_code")) == ("deny", "CRIT01_LEAF_MCP_FORBIDDEN"), tname
+    assert mc._classify_mcp_tool_call({"ServerName": "tavily-mcp", "ToolName": "tavily_search"}, repo, payload={"is_subagent": True})["reason_code"] == "CRIT01_LEAF_MCP_FORBIDDEN"
+    ns = SimpleNamespace(shadow=False, target="", command="", content="")
+    assert (cd._fast_readonly_write_gate_resp(ns, {"tool_name": "list_resources"}), cd._fast_readonly_write_gate_resp(ns, {"tool_name": "read_resource"})) == (None, None)
+    assert wg._handle_write_gate({"tool_name": "list_resources", "tool_input": {}, "agent_name": "NK-Orchestrator"}, repo, False, "", "", "c1") == {}
+    assert "nk_hooks" not in hg_c._SAFE_DIR_COMPONENTS
+
+    (repo / "nk_genome" / "configs" / "saturation_thresholds.json").write_text('{"autonomous_context_shield": {"z1_tokens": 100}}', encoding="utf-8")
+    stg_acs = repo / ".staging" / "nk_genome" / "configs" / "saturation_thresholds.json"
+    stg_acs.parent.mkdir(parents=True, exist_ok=True)
+    stg_acs.write_text('{"autonomous_context_shield": {"z1_tokens": 999}}', encoding="utf-8")
+    assert fg_c._load_parsed_thresholds_doc([str(repo)])["autonomous_context_shield"]["z1_tokens"] == 100
+    assert fg_c._load_parsed_thresholds_doc([str(repo)], allow_staging_overlay=True)["autonomous_context_shield"]["z1_tokens"] == 999

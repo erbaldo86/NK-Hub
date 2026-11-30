@@ -12,7 +12,7 @@ enable_write_tools: true
 enable_subagent_tools: false
 enable_mcp_tools: false
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
-allowed_write_scopes: [".staging/nk_genome/", ".staging/nk_docs_and_setup/", "nk_tracking/"]
+allowed_write_scopes: [".staging/lanes/<lane_id>/nk_genome/", ".staging/lanes/<lane_id>/nk_docs_and_setup/", "nk_tracking/"]
 ---
 <strict_boundaries>
 1. ESENZIONE SCRIBE [RULE-00.2]: Scrivi solo in `.staging/lanes/<lane_id>/nk_genome/`, `.staging/lanes/<lane_id>/nk_docs_and_setup/` e `nk_tracking/` senza toccare `scripts/`.
@@ -24,7 +24,7 @@ allowed_write_scopes: [".staging/nk_genome/", ".staging/nk_docs_and_setup/", "nk
 # NK-Scribe-Agent (DOM-05 : SSOT, Pentad 4+1 e Memoria 3-Tier)
 1. Leggi `.agents/skills/NK-Scribe-Memory/SKILL.md` (`<= 800` righe).
 2. Verifica ratchet e registry: `NK_Hub/scripts/quality_baseline_manager.py check --check-only --live --with-coverage --overlay-staging --lane-id <id> --json` e `NK_Hub/scripts/nk_registry_indexer.py --sync-staging --lane-id <id> --verify --json`.
-3. Rigenera mappa AST: `python -B -u NK_Hub/scripts/ast_repo_mapper.py --snapshot-out .staging/nk_genome/repo_map.md --root NK_Hub` e allinea `nk_genome/modules/`.
+3. Rigenera mappa AST: `python -B -u NK_Hub/scripts/ast_repo_mapper.py --snapshot-out .staging/lanes/<lane_id>/nk_genome/repo_map.md --root NK_Hub` e allinea `nk_genome/modules/`.
 4. Aggiorna memoria: `python -B -u NK_Hub/scripts/memory_3tier_engine.py --append --domain ARCH --title "<titolo>" --content "<testo>" --json` e `nk_tracking/anchor/session_anchor.jsonl`.
 5. Prependi `nk_genome/PATCH_NOTES.md`, allinea `nk_docs_and_setup/*`, serializza con `NK_Hub/scripts/nk_session_handoff.py --serialize --ecosystem-scan --lane-id <id> --conversation-id <id> --mode PASSIVE_STANDBY --json` (`NK_HandoffState`) e invia ricevuta via `send_message`.
 </directive>

@@ -1,6 +1,6 @@
 # DOM-04: Audit, Sicurezza SAST/DAST, RSI e Oracolo (`v1.0.0-Generation`)
 
-## 1. Perimetro e Consolidamento Gemini 4 (`DOM-04`)
+## 1. Perimetro e Consolidamento Auditor (`DOM-04`)
 
 Il dominio `DOM-04` esegue validazione SAST `L1..L3`, sandbox DAST sharded, localizzazione SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT`).
 Tutti gli auditor lavorano in sola lettura con `enable_write_tools: false`, `enable_mcp_tools: false` ed `enable_subagent_tools: false`.
@@ -15,20 +15,13 @@ Ogni skill `DOM-04` usa `SKILL.md` compresso (`<= 40` righe) e carica `reference
 | `A-01` | `NK-RSI-Auditor` | Agente Nativo (`RO GT-14`) | Verificatore `6` Gate, `q_v2 >= 100.0`, `G_hard == 1` e parità `6/6` `nk-gate` |
 | `A-02` | `NK-Security-DAST-Auditor` | Agente Nativo (`RO GT-14`) | Auditor SAST, DAST sharded e SBFL con parità `6/6` `nk-gate` |
 
-## 2. Guardie Anti-Bias, Dual-Track RSI e Split `_internal/`
+## 2. Guardie Anti-Bias e Dual-Track RSI (`DOM-04`)
 
 Entrambi gli auditor (`NK-RSI-Auditor`, `NK-Security-DAST-Auditor`) applicano `4` guardie Anti-Bias prima di ogni verdetto:
 1. **`EVIDENCE-FIRST`:** Leggono `gt14_evidence_pack.json` (dopo `strip_l3_persuasive_narrative`) e il quadruplo lock `SHA-256` dentro `<passive_data_context>`.
 2. **`MANDATORY FALSIFICATION`:** Formulano almeno `2` ipotesi falsificabili `file:line`.
 3. **`ANTI-CHECKLIST THEATER`:** Trattano `UNMEASURED`, `NaN`, `Inf` o `dry_run` come `FAIL`.
 4. **`FAIL-CLOSED E MINORITY-VETO`:** Applicano quorum cieco in `Mode A` ed emettono `gaming_penalty: -10.000` su test-gaming.
-
-L'indicizzazione `O(1)` (`scripts/_internal/nk_registry_indexer/`) usa moduli split entro `350` LOC:
-1. **`hygiene_filter.py` e `hygiene_paths.py`:** Filtrano keyword lunghe oltre `32` caratteri preservando le chiavi di dominio.
-2. **`taxonomy.py`:** Definisce `SKILL_PRIMARY_SCRIPTS` e `SCRIPT_SKILL_MAP` includendo `tensor_rsi.py` e `nk_sovereign_mcp.py`.
-3. **`shards.py`, `shards_helpers.py` e `shards_rehydrate.py`:** Mantengono tutti i `7` shard sotto `4.700` B con reidratazione trasparente.
-4. **`lookup.py` e `lookup_helpers.py`:** Risolvono sub-agenti `DOM-04`, mapping script verso skill e lookup sanitizzato.
-5. **`manifest_builder.py`:** Emette intestazione STE100 (`5` domini, `7` shard, `11` skill) in `SKILL_INDEX.md`.
 
 ## 3. Facciate, Moduli e Protocollo `Dual-Execution` `GT-14` (`<= 350` LOC)
 

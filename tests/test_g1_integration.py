@@ -197,9 +197,18 @@ def _remove_junction(link_path: Path) -> None:
 def _exercise_policy_tensor_branches(ws: Path, hooks_dir: Path) -> None:
     sat = ws / ".staging" / "nk_genome" / "configs" / "saturation_thresholds.json"
     sat.parent.mkdir(parents=True, exist_ok=True)
+    sat.write_text('{"autonomous_context_shield": {"z1_tokens": 999}}', encoding="utf-8")
+    ignored_sat = tr_pol._load_json_overlay(ws, "nk_genome/configs/saturation_thresholds.json")
+    v3_stg = ws / ".staging" / "nk_genome" / "configs" / "tensor_rsi" / "tensor_rsi_v3.json"
+    v3_stg.parent.mkdir(parents=True, exist_ok=True)
+    v3_stg.write_text('{"bandit": {"cold_max_n": 99}}', encoding="utf-8")
+    v3_def = tr_pol.load_tensor_v3_config(ws)
+    v3_ov = tr_pol.load_tensor_v3_config(ws, allow_staging_overlay=True)
+    v3_stg.unlink()
     sat.write_text("{bad", encoding="utf-8")
-    empty_ov = tr_pol._load_json_overlay(ws, "nk_genome/configs/saturation_thresholds.json")
+    empty_ov = tr_pol._load_json_overlay(ws, "nk_genome/configs/saturation_thresholds.json", allow_staging_overlay=True)
     sat.unlink()
+    assert (ignored_sat, v3_def["bandit"]["cold_max_n"] != 99, v3_ov["bandit"]["cold_max_n"]) == ({}, True, 99)
     merged = tr_pol._merge_acs_profile({"autonomous_context_shield": {"z1_tokens": 100}, "profiles": {"generation": {"autonomous_context_shield": {"z2_tokens": 200}}}}, "generation")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("NK_CONVERSATION_ID", "cid_env_1")
@@ -594,6 +603,7 @@ def test_w0_seqlock_anti_torn_mirror_and_tia_deleted_files(
     (stg_del / ".deleted_files.json").write_text('["scripts/win32_2pc_engine.py"]', encoding="utf-8")
     tgts, extra = _resolve_t2_regate_targets(mir, stg_del)
     assert ("tests/test_g1_integration.py" in tgts, extra) == (True, ["-q"])
+
 
 
 @pytest.mark.integration
@@ -1193,6 +1203,7 @@ def test_g1_step_handlers_ro_diagnose_propose_voi_and_evaluate(
     (ws / "nk_tracking" / "tensor_rsi_ledger.jsonl").write_text(json.dumps({**entries[0], "prev_hash": "f" * 64}) + "\n", encoding="utf-8")
     with pytest.raises(tr_co.TicketAuthError, match="LEDGER_CHAIN_CORRUPT"):
         gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")
+
 
 
 @pytest.mark.integration

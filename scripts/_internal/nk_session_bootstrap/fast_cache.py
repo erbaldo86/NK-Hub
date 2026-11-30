@@ -5,24 +5,17 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ..nk_common import io as _nk_io
+from ..nk_common.shared_helpers import is_valid_finite_score as _finite_num
 from ..nk_common.staging_manifest import is_reparse_entry
 from . import compaction_and_head as _compaction
 from . import constants as _consts
 from . import transcript_prompt as _tp
-
-
-def _finite_num(val: Any) -> Optional[float]:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        return None
-    num = float(val)
-    return num if math.isfinite(num) else None
 
 
 def _mtime_matches(raw_val: Any, getter: Any) -> bool:

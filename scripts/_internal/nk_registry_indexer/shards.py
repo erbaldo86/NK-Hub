@@ -38,10 +38,10 @@ def _build_domain_shard_payload(
     if mode >= 1:
         dom_obj.pop("title", None)
         dom_obj.pop("description", None)
-    if mode >= 2:
-        dom_obj["keywords"] = list(dom_obj.get("keywords", []))[:4]
-    if mode >= 3:
+    if mode >= 3 or (mode == 2 and trim_classes_only):
         dom_obj["keywords"] = list(dom_obj.get("keywords", []))[:2]
+    elif mode >= 2:
+        dom_obj["keywords"] = list(dom_obj.get("keywords", []))[:4]
 
     intents_payload = (
         _pack_intents_grouped(dom_intents, dom_primary)
@@ -78,7 +78,7 @@ def _serialize_domain_shard_with_cap(
 ) -> str:
     """Serializza lo shard DOM-01..DOM-05 garantendo dimensione compatta entro il budget."""
     last_raw = ""
-    for mode, trim_cls in ((0, False), (1, False), (1, True), (2, False), (3, False)):
+    for mode, trim_cls in ((0, False), (1, False), (1, True), (2, False), (2, True), (3, False)):
         payload = _build_domain_shard_payload(
             dom_id=dom_id,
             dom_meta=dom_meta,

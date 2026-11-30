@@ -75,6 +75,63 @@ def _dir_chunk_lines(d: str, fnames: List[str]) -> List[str]:
     ]
 
 
+def _compact_remaining_dir_lines(
+    rem_groups: Dict[str, List[str]],
+    t1_prefix: str,
+    tier2_lines: List[str],
+    target_budget: int,
+) -> List[str]:
+    """Genera riepilogo compatto per tutti i pacchetti residui entro target_budget."""
+    full_chunks = [ln for d, fnames in rem_groups.items() for ln in _dir_chunk_lines(d, fnames)]
+    if estimate_tokens(t1_prefix + "\n".join(tier2_lines + full_chunks)) <= target_budget:
+        return full_chunks
+    for preview_n in (3, 2, 1, 0):
+        compact_lines: List[str] = []
+        for d, fnames in rem_groups.items():
+            prefix = "root/*" if (d == "." or not d) else f"{d}/*"
+            if preview_n > 0:
+                sample = f"{', '.join(fnames[:preview_n])}, ..." if len(fnames) > preview_n else ", ".join(fnames)
+            else:
+                sample = f"{len(fnames)} files"
+            compact_lines.append(f"- `{_safe_bt(prefix)} ({len(fnames)})`: `{_safe_bt(sample)}`")
+        if estimate_tokens(t1_prefix + "\n".join(tier2_lines + compact_lines)) <= target_budget:
+            return compact_lines
+    fitted: List[str] = []
+    for d, fnames in rem_groups.items():
+        prefix = "root/*" if (d == "." or not d) else f"{d}/*"
+        cand = f"- `{_safe_bt(prefix)} ({len(fnames)})`: `{len(fnames)} files`"
+        if estimate_tokens(t1_prefix + "\n".join(tier2_lines + fitted + [cand])) <= target_budget:
+            fitted.append(cand)
+    return fitted
+
+
+def _truncate_with_marker(final_content: str, hard_cap: int) -> Tuple[str, int]:
+    """Tronca le righe oltre hard_cap aggiungendo un marker esplicito di troncamento."""
+    all_lines = final_content.splitlines()
+    trimmed: List[str] = []
+    omitted_start = len(all_lines)
+    for idx, ln in enumerate(all_lines):
+        if estimate_tokens("\n".join(trimmed + [ln]) + "\n") <= hard_cap:
+            trimmed.append(ln)
+        else:
+            omitted_start = idx
+            break
+    omitted = len(all_lines) - omitted_start
+    if omitted > 0:
+        while trimmed:
+            marker = f"# [TRUNCATED: {len(all_lines) - len(trimmed)} lines omitted]"
+            if estimate_tokens("\n".join(trimmed + [marker]) + "\n") <= hard_cap:
+                trimmed.append(marker)
+                break
+            trimmed.pop()
+        if not trimmed:
+            marker = f"# [TRUNCATED: {len(all_lines)} lines omitted]"
+            if estimate_tokens(marker + "\n") <= hard_cap:
+                trimmed.append(marker)
+    res_txt = "\n".join(trimmed).strip() + "\n"
+    return res_txt, estimate_tokens(res_txt)
+
+
 def render_expanded_module_impl(mod: str, syms: List[SymbolNode]) -> str:
     """Renderizza il modulo in formato esteso con classi, metodi e funzioni."""
     mod_lines = [f"## 📄 `{_safe_bt(mod)}`"]
@@ -268,18 +325,7 @@ def render_two_tier_map_impl(
 
     if remaining_mods:
         rem_groups, _ = _group_remaining_by_dir(remaining_mods, collapse_tests=False)
-        unadded_dirs: List[str] = []
-        for d, fnames in rem_groups.items():
-            prefix = "root/*" if (d == "." or not d) else f"{d}/*"
-            f_chunks = _dir_chunk_lines(d, fnames)
-            if estimate_tokens(t1_prefix + "\n".join(tier2_lines + f_chunks)) <= target_budget:
-                tier2_lines.extend(f_chunks)
-            else:
-                unadded_dirs.append(prefix)
-        for d, fnames in rem_groups.items():
-            prefix = "root" if (d == "." or not d) else d
-            if f"{prefix}/*" in unadded_dirs:
-                tier2_lines.append(f"- `{_safe_bt(prefix)}`: `{_safe_bt(', '.join(fnames))}`")
+        tier2_lines.extend(_compact_remaining_dir_lines(rem_groups, t1_prefix, tier2_lines, target_budget))
 
     blocks = [header.rstrip(), ""]
     if tier1_blocks:
@@ -292,13 +338,6 @@ def render_two_tier_map_impl(
     final_tokens = estimate_tokens(final_content)
     hard_cap = 850 if max_tokens == 1024 else max_tokens
     if final_tokens > hard_cap:
-        trimmed = []
-        for ln in final_content.splitlines():
-            if estimate_tokens("\n".join(trimmed + [ln]) + "\n") <= hard_cap:
-                trimmed.append(ln)
-            else:
-                break
-        final_content = "\n".join(trimmed).strip() + "\n"
-        final_tokens = estimate_tokens(final_content)
+        final_content, final_tokens = _truncate_with_marker(final_content, hard_cap)
 
     return final_content, final_tokens

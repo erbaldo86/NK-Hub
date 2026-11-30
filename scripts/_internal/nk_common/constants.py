@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Tuple
 
 VERSION: str = "1.0.0-Generation"
-DEFAULT_MILESTONE_ID: str = "NK-GEN-1.0.0"
+DEFAULT_MILESTONE_ID: str = "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT"
 
 SUPPORTED_MODEL_PROFILES: Tuple[str, ...] = (
     "neon",

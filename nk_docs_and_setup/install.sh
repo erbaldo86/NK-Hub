@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NK Hub Generation 1-Click Automated Installer (v1.0.0-Generation)
-set -e
+set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUTF8=1
 export PYTHONIOENCODING=utf-8
@@ -15,17 +15,12 @@ case "$REQ_PROFILE" in
 esac
 
 if [ -n "${BASH_VERSION:-}" ]; then
-    eval 'SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"'
+    SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
 else
     echo "[WARN] Esecuzione rilevata senza Bash; attivo fallback POSIX \$0." >&2
     SCRIPT_PATH="$0"
 fi
-if command -v readlink >/dev/null 2>&1; then
-    RESOLVED_PATH="$(readlink -f "$SCRIPT_PATH" 2>/dev/null || printf '%s' "$SCRIPT_PATH")"
-else
-    RESOLVED_PATH="$SCRIPT_PATH"
-fi
-SCRIPT_DIR="$(cd "$(dirname "$RESOLVED_PATH")" && pwd)"
+SCRIPT_DIR="$(cd -P -- "$(dirname -- "$SCRIPT_PATH")" && pwd -P)"
 if [ -d "$SCRIPT_DIR/../scripts" ]; then
     cd "$SCRIPT_DIR/.."
 else
@@ -65,19 +60,32 @@ if ! command -v python >/dev/null 2>&1; then
 fi
 
 if [ -f ".agents/plugins/nk-gate/mcp_config.json" ]; then
-    "$PY_CMD" -S -B -u -c "import json, pathlib; d = json.loads(pathlib.Path('.agents/plugins/nk-gate/mcp_config.json').read_text(encoding='utf-8')); srv = d['mcpServers']['nk-sovereign-mcp']; args = srv['args']; assert srv['command'] == 'python' and all(f in args for f in ('-I', '-S', '-B', '-u')) and any('nk_sovereign_mcp.py' in str(a) for a in args); print('[OK] mcp_config.json valido:', srv['command'], ' '.join(args))"
+    "$PY_CMD" -S -B -u -c "import json, os, pathlib, sys; d = json.loads(pathlib.Path('.agents/plugins/nk-gate/mcp_config.json').read_text(encoding='utf-8')); srv = d['mcpServers']['nk-sovereign-mcp']; args = srv['args']; py_name = os.path.basename(sys.argv[1]).lower(); assert srv['command'] in ('python', 'python3', py_name) and all(f in args for f in ('-I', '-S', '-B', '-u')) and any('nk_sovereign_mcp.py' in str(a) for a in args); print('[OK] mcp_config.json valido:', srv['command'], ' '.join(args))" "$PY_CMD"
 else
     echo "[WARN] File .agents/plugins/nk-gate/mcp_config.json non trovato."
 fi
 
+REQ_FILE=""
 if [ -f "nk_docs_and_setup/requirements.txt" ]; then
-    echo "[INFO] Installazione dipendenze da nk_docs_and_setup/requirements.txt..."
-    "$PY_CMD" -B -u -m pip install --disable-pip-version-check -r nk_docs_and_setup/requirements.txt
-    echo "[OK] Dipendenze installate con successo."
+    REQ_FILE="nk_docs_and_setup/requirements.txt"
 elif [ -f "requirements.txt" ]; then
-    echo "[INFO] Installazione dipendenze da requirements.txt..."
-    "$PY_CMD" -B -u -m pip install --disable-pip-version-check -r requirements.txt
-    echo "[OK] Dipendenze installate con successo."
+    REQ_FILE="requirements.txt"
+fi
+if [ -n "$REQ_FILE" ]; then
+    IN_VENV="$("$PY_CMD" -S -B -u -c "import sys; print('1' if sys.prefix != getattr(sys, 'base_prefix', sys.prefix) else '0')")"
+    IS_PEP668="$("$PY_CMD" -B -u -c "import pathlib, sysconfig; std = pathlib.Path(sysconfig.get_path('stdlib')); print('1' if ((std / 'EXTERNALLY-MANAGED').is_file() or (std.parent / 'EXTERNALLY-MANAGED').is_file()) else '0')")"
+    if [ "$IN_VENV" = "0" ] && [ "$IS_PEP668" = "1" ]; then
+        if "$PY_CMD" -B -u -c "import pydantic, psutil, pytest, pytest_cov, pytest_asyncio" >/dev/null 2>&1; then
+            echo "[OK] Ambiente PEP 668 rilevato; dipendenze core gia disponibili."
+        else
+            echo "[ERR] Ambiente Python gestito esternamente (PEP 668). Attiva un virtualenv prima di installare $REQ_FILE." >&2
+            exit 1
+        fi
+    else
+        echo "[INFO] Installazione dipendenze da $REQ_FILE..."
+        "$PY_CMD" -B -u -m pip install --disable-pip-version-check -r "$REQ_FILE"
+        echo "[OK] Dipendenze installate con successo."
+    fi
 fi
 
 mkdir -p "nk_tracking/anchor"
@@ -106,9 +114,11 @@ fi
 if [ -f "scripts/rsi_convergence_engine.py" ] && [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale RSI (SSOT: nk_tracking/quality_baseline.json)..."
     "$PY_CMD" -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
+elif [ -f "scripts/platform_runner.py" ] && [ -d "tests" ]; then
+    echo "[INFO] Esecuzione verifica pytest isolata su NVMe..."
+    "$PY_CMD" -B -u scripts/platform_runner.py --pytest-isolated
 elif [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale pytest (SSOT: nk_tracking/quality_baseline.json)..."
     "$PY_CMD" -B -u -m pytest tests -p no:cacheprovider -q
 fi
 echo "[OK] NK Hub Generation (v1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia generation' o 'avvia nk hub'"
-

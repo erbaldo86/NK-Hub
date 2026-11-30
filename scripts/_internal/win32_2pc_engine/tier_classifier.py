@@ -56,7 +56,7 @@ TIER_C_EXACT: FrozenSet[str] = frozenset({
 TIER_C_PREFIXES: Tuple[str, ...] = (
     ".agents/plugins/nk-gate/", "nk_tracking/oracle_holdout/", "nk_tracking/benchmark_suite/",
     "nk_tracking/tensor_sessions/", "nk_tracking/commit_train/", "tests/evals/", "tests/holdout/",
-    "nk_genome/configs/tensor_rsi/",
+    "nk_genome/configs/",
     "scripts/_internal/nk_hook_gate/", "scripts/_internal/nk_acs_fastguard/",
     "scripts/_internal/win32_2pc_engine/", "scripts/_internal/nk_sovereign_mcp/",
     "scripts/_internal/rsi_convergence_engine/", "scripts/_internal/dast_sandbox_runner/",
@@ -71,10 +71,10 @@ TIER_C_PREFIXES: Tuple[str, ...] = (
 
 _TIER_B_PREFIXES: Tuple[str, ...] = ("tests/", "scripts/", ".agents/skills/", "nk_genome/")
 _TIER_A_PREFIXES: Tuple[str, ...] = (
-    "nk proget/locale/", "nk_external_projects/", "docs/", "nk_tracking/reports/",
-    "nk_tracking/reports_and_briefs/", "nk_tracking/anchor/",
+    "nk proget/locale/", "nk_external_projects/", "docs/", "nk_docs_and_setup/",
+    "nk_tracking/reports/", "nk_tracking/reports_and_briefs/", "nk_tracking/anchor/",
 )
-_TIER_A_EXACT: FrozenSet[str] = frozenset({"readme.md", "changelog.md", "patch_notes.md"})
+_TIER_A_EXACT: FrozenSet[str] = frozenset({"readme.md", "changelog.md", "patch_notes.md", "nk_genome/patch_notes.md"})
 _EXT_APP_TIER_A_PREFIXES: Tuple[str, ...] = (
     "src/", "src_app/", "app/", "frontend/", "backend/", "tests/", "docs/",
 )
@@ -168,6 +168,8 @@ def _classify_single_path(
         return "TIER_C", in_closure
     if not is_hub:
         return _classify_ext_app_path(low), False
+    if low in _TIER_A_EXACT:
+        return "TIER_A", False
     if low == "nk_tracking/quality_baseline.json" or low.startswith(_TIER_B_PREFIXES):
         return "TIER_B", False
     return ("TIER_A", False) if _is_hub_tier_a(low) else ("TIER_C", False)

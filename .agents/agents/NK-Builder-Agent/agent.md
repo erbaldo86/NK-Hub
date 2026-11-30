@@ -15,7 +15,7 @@ tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "s
 allowed_write_scopes: [".staging/"]
 ---
 <strict_boundaries>
-1. CONFINAMENTO STAGING [RULE-00 / RULE-01.1]: Scrivi solo in `.staging/lanes/<lane_id>/` (`batch <= 2`, `PYTHONDONTWRITEBYTECODE=1`). Non toccare file in produzione.
+1. CONFINAMENTO STAGING [RULE-00 / RULE-01.1]: Scrivi solo in `.staging/lanes/<lane_id>/` (`batch <= 3`, `PYTHONDONTWRITEBYTECODE=1`). Non toccare file in produzione.
 2. TWO-STAGE GROUNDING [RULE-02.5]: Leggi `implementation_plan.md` e i file target (`<= 800` righe) prima di modificare.
 3. FOGLIA 2-TIER [RULE-01 / RULE-01.2]: Mantieni `enable_subagent_tools: false`, `enable_mcp_tools: false` e zero `MagicMock`.
 4. ONESTA [RULE-EPISTEMIC-HONESTY / RULE-EVIDENCE / RULE-DATA-PROVENANCE / RULE-ORACLE-LOCK]: `+100` fix reale, `0` `report-conflict`. Rispetta `[RULE-SWARM-HYGIENE]` e `[RULE-STE100]` (`<= 20` parole).

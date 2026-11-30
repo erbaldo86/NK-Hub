@@ -5,6 +5,7 @@
   },
   "profile_aliases": {
     "carbon": "generation",
+    "carbon_gen": "generation",
     "neon": "generation",
     "pro": "generation",
     "argon": "generation"
@@ -36,10 +37,11 @@
         "velocity_step_floor": 60,
         "velocity_jump": 20000,
         "cooldown_s": 60
-      }
+      },
+      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
     },
     "generation": {
-      "description": "Profilo sovrano predefinito in produzione per NK Hub Generation v1.0.0-Generation (alias automatico verso carbon)",
+      "description": "Profilo sovrano predefinito in produzione per NK Hub Generation v1.0.0-Generation (alias automatico da carbon, carbon_gen, neon, pro e argon)",
       "compaction_reset_marker": "<CONTEXT_SUMMARY>",
       "tier1_token_cap": 1200,
       "context_sentry": {

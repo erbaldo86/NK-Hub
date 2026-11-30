@@ -14,7 +14,7 @@ default_mode: "mode_c"
 read_only: false
 routing_keywords: ["orchestratore", "hub", "2-tier", "dashboard", "2pc", "meta-prompt", "bootstrap", "handoff", "handoff v2", "s-omega 3-tier", "passive_standby", "active_continuation", "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub", "start nk", "start hub", "attiva nk", "attiva ambiente nk", "avvia generation", "avvia nk generation", "avvia nk hub generation", "avvia ambiente generation", "start generation", "start nk generation", "attiva generation", "attiva ambiente generation", "nk hub generation"]
 priority_keywords: ["avvia nk", "avvia generation", "start generation", "nk hub generation", "orchestratore", "2pc", "handoff", "handoff v2"]
-cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_acs_fastguard.py", "nk_registry_indexer.py", "nk_session_handoff.py", "tensor_rsi.py", "preflight_health_check.py", "safe_cleanup_dev_servers.py", "nk_sovereign_mcp.py", "async_heartbeat_signaler.py", "nk_transcript_tools.py", "platform_runner.py", "rsi_convergence_engine.py", "dast_sandbox_runner.py", "quality_baseline_manager.py"]
+cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_acs_fastguard.py", "nk_registry_indexer.py", "nk_session_handoff.py", "tensor_rsi.py", "preflight_health_check.py", "safe_cleanup_dev_servers.py", "nk_sovereign_mcp.py", "async_heartbeat_signaler.py", "nk_transcript_tools.py", "platform_runner.py", "rsi_convergence_engine.py", "dast_sandbox_runner.py", "quality_baseline_manager.py", "ast_guard_validator.py", "oracle_evaluator_l3.py", "sbfl_pytest_bridge.py", "test_grid_gardener.py", "test_grid_selector.py"]
 ---
 <strict_boundaries>
 1. SOVEREIGNTY_AND_READONLY_HUB [RULE-00]: Governa Lock Win32, DAG, `NK_Hub/scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes`. Zero write diretti.
@@ -55,5 +55,5 @@ cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_eng
 ## Autonomia Sovrana `S-OMEGA v1.1` (`DOM-01`)
 * Vedi [`sovereign_autonomy.md`](references/sovereign_autonomy.md). Solo `DOM-01` usa gli `8` tool `nk-sovereign-mcp`; tutte le `6` foglie mantengono `enable_mcp_tools: false` (`[CRIT-01]`).
 * `TIER_A` fast-path promuove senza Broker né `ACTIVE.json`; `TIER_B` esige `SessionAuthGrantV1` e token `v2-bound:`.
-* `autonomous_queue` continua su `Stop` solo con grant valido e `Z3` inattivo; `TIER_C`, `f_holdout > 0` e comandi `Turbo` bloccati impongono halt umano.
+* `autonomous_queue` continua su `Stop` solo con grant valido e `Z3` inattivo. `TIER_C`, `f_holdout > 0` e comandi `Turbo` bloccati impongono halt umano.
 </directive>

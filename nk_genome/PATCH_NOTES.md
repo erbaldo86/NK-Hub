@@ -1,7 +1,7 @@
 ---
 title: "NK Genome: Registro Ufficiale Patch Notes"
 version: "1.0.0-Generation"
-milestone_anchor_id: "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT"
+milestone_anchor_id: "NK-GEN-7.1.0-INDEX-AND-HARDENING"
 rsi_profile: "ste100_rsi"
 ---
 
@@ -11,6 +11,14 @@ rsi_profile: "ste100_rsi"
 > **Standard:** Italiano Tecnico ASD-STE100 (`[RULE-STE100]`, frasi attive `<= 20` parole).
 
 ---
+
+## [7.1.0-Generation] (2026-11-30)
+
+* **Baseline `NK-GEN-7.1.0` Integrata:** Certifica `583/583` test `Grid-7` (`0` falliti, `0` skipped, `23.09s`). Registra `90.74%` statement, `82.30%` true-branch e `88.33%` combined (`0` SAST).
+* **Memoria Episodica `3-Tier`:** Normalizza i domini `3-Tier` e aggiorna `EP-GEN-IDEA-001` (`250k/375k/480k`, `150/200/250` step). Rimuove l'episodio estraneo e rigenera `tier1_active_capsule.json` (`1.200` token).
+* **Igiene Tracking e Archivio:** Archivia `2` brief obsoleti in `nk_tracking/archive/` e rimuove `3` sessioni obsolete via `.deleted_files.json`. Pulisce `conversation://` e riallinea `quality_baseline.json`.
+* **Genoma SSOT e Manuali:** Indicizza `PATCH_NOTES.md`, `configs/*`, `4` lock e `internal_integrity_index.json` in `00_GENOME_INDEX.md`. Allinea `structural_tree.md`, `00_MAPPA_LIBRERIA_NK.md`, `DOM-00..06`, `implementation_plan.md` e `README*` (`0 Tarjan import-time cycles`).
+* **Sigillo Soglie e Vetrina `v7.1.0`:** Rifinisce `lock_refreeze.py` su `saturation_thresholds.json` in `oracle_lock.json`. Aggiorna la vetrina GitHub Dual-Track bilingue e i manuali.
 
 ## [NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT] (2026-11-30)
 
@@ -64,7 +72,7 @@ rsi_profile: "ste100_rsi"
 * **Suite `Grid-7` (`138` Golden Tests):** Estende i test sulle `7` griglie (`18` file `Grid-7`) con `138/138 PASS` (`100.0%`).
 * **Copertura e Sigilli `SHA-256`:** Registra `14.88s <= 28.0s`, `statement 65.83%`, `true_branch 48.46%` e `combined 60.84%`. Aggiorna i lock `oracle_lock.json` (`441` file) e `governance_lock.json` (`354` file).
 
-## [NK-GEN-5.0.0-GRID7] (`2026-11-26`)
+## [NK-GEN-5.0.0-GRID7] (2026-11-26)
 
 ### 1. Migrazione Clean-Slate `Grid-7` in `3` Batch `2PC`
 

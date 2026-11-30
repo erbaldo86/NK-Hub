@@ -40,7 +40,6 @@ init_nk_facade(__file__, pkg="nk_context_sentry")
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "NKContextSentry": ("_internal.nk_context_sentry.cli", "NKContextSentry"),
-    "main": ("_internal.nk_context_sentry.cli", "main"),
     "SWARM_MSG_MSS_CAP": ("_internal.nk_context_sentry.thresholds_proxy", "SWARM_MSG_MSS_CAP"),
     "SWARM_MSG_HARD_CAP": ("_internal.nk_context_sentry.thresholds_proxy", "SWARM_MSG_HARD_CAP"),
     "STANDARD_GREEN_STEP_THRESHOLD": ("_internal.nk_context_sentry.thresholds_proxy", "STANDARD_GREEN_STEP_THRESHOLD"),
