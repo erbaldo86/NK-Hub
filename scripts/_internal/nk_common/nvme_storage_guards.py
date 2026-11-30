@@ -161,6 +161,19 @@ def ensure_nvme_local_dir(
     return _finalize_nvme_target_dir(target, create_dir)
 
 
+def _prepare_posix_lock_path(mutex_name: str) -> str:
+    """Prepara in modo fail-closed nk_2pc_posix_locks/<sha16>.lock verificando reparse."""
+    lock_dir = Path(tempfile.gettempdir()) / "nk_2pc_posix_locks"
+    if is_reparse_entry(lock_dir) or is_reparse_entry(lock_dir.parent):
+        raise OSError(f"Reparse point vietato su directory POSIX lock: {lock_dir}")
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    h16 = hashlib.sha256(mutex_name.lower().encode("utf-8")).hexdigest()[:16]
+    lock_path_obj = lock_dir / f"{h16}.lock"
+    if is_reparse_entry(lock_dir) or is_reparse_entry(lock_path_obj):
+        raise OSError(f"Reparse point vietato su POSIX lock: {lock_path_obj}")
+    return str(lock_path_obj)
+
+
 class FailClosedNamedMutex:
     """Context manager Named Mutex Win32 (o flock POSIX) rigorosamente fail-closed."""
 
@@ -185,7 +198,10 @@ class FailClosedNamedMutex:
         return True
 
     def _try_open_posix_lock(self, lock_path: str, tid: int) -> bool:
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        if is_reparse_entry(Path(lock_path)):
+            raise OSError(f"Reparse point vietato su lock file POSIX: {lock_path}")
+        open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(lock_path, open_flags, 0o600)
         try:
             if _fcntl is not None:
                 _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
@@ -219,10 +235,8 @@ class FailClosedNamedMutex:
         return False
 
     def _acquire_posix(self) -> None:
-        lock_dir = Path(tempfile.gettempdir()) / "nk_locks"
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        h16 = hashlib.sha256(self.mutex_name.lower().encode("utf-8")).hexdigest()[:16]
-        lock_path, tid = str(lock_dir / f"{h16}.lock"), threading.get_ident()
+        lock_path = _prepare_posix_lock_path(self.mutex_name)
+        tid = threading.get_ident()
         deadline = time.monotonic() + (self.wait_ms / 1000.0)
         while not self._try_acquire_posix_once(lock_path, tid, deadline):
             time.sleep(0.01)

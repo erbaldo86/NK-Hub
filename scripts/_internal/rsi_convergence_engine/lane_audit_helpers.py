@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Helper foglia pure-common per lane staging, bundle GT-14 e lettura telemetria con mutex."""
+"""Helper foglia pure-common per lane staging, bundle GT-14, HMAC report e mutex telemetria."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util, inspect, json, os, tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from _internal.nk_common.lane_paths import (
     extract_lane_id_from_path,
@@ -14,6 +15,7 @@ from _internal.nk_common.lane_paths import (
     validate_lane_id,
 )
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
+from _internal.nk_common.report_signing import verify_report_payload
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
@@ -53,11 +55,47 @@ def resolve_gt14_bundle_path(root: Union[str, Path], lane_id: Optional[str] = No
     return tmp_base / "nk_diagnostics" / f"gt14_audit_bundle_{h12}{suffix}.json"
 
 
+def _resolve_telemetry_mutex_root(target: Union[str, Path]) -> Path:
+    p = Path(target).resolve()
+    if p.name.endswith(".jsonl") or p.suffix == ".jsonl":
+        return p.parent.parent if p.parent.name == "nk_tracking" else p.parent
+    return p
+
+
+@contextmanager
+def telemetry_file_mutex(target: Union[str, Path], wait_ms: int = 5000) -> Iterator[None]:
+    """Mutex cross-platform unificato FailClosedNamedMutex su Local\\NK_Telemetry_<repo_hash12>."""
+    mutex_name = f"Local\\NK_Telemetry_{repo_path_hash12(_resolve_telemetry_mutex_root(target))}"
+    with FailClosedNamedMutex(mutex_name, wait_ms=wait_ms):
+        yield
+
+
+def verify_external_report_hmac(
+    domain: str,
+    payload: Dict[str, Any],
+    repo_root: Optional[Union[str, Path]] = None,
+    *,
+    from_file: bool = False,
+    require_hmac: bool = False,
+    require_hmac_in_memory: bool = False,
+) -> Optional[str]:
+    """Verifica firma HMAC report_signing se presente o obbligatoria su file e opzionalmente in-memory."""
+    if repo_root is None:
+        return None
+    if "report_signature" in payload:
+        ok, reason = verify_report_payload(domain, payload, repo_root)
+        return None if ok else f"{domain.upper()} report HMAC firma invalida: {reason}."
+    if require_hmac and from_file:
+        return f"{domain.upper()} report su file privo di firma HMAC obbligatoria."
+    if require_hmac_in_memory and not from_file:
+        return f"{domain.upper()} report in-memory privo di firma HMAC obbligatoria."
+    return None
+
+
 def read_telemetry_lines_locked(tel_file: Union[str, Path], root: Union[str, Path]) -> List[str]:
     """Legge rsi_telemetry.jsonl sotto FailClosedNamedMutex fail-closed per repo."""
     tel_p = Path(tel_file)
-    mutex_name = f"Local\\NK_Telemetry_{repo_path_hash12(Path(root).resolve())}"
-    with FailClosedNamedMutex(mutex_name, wait_ms=5000):
+    with telemetry_file_mutex(root):
         return tel_p.read_text(encoding="utf-8").splitlines() if tel_p.exists() else []
 
 

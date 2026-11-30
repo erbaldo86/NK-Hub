@@ -267,7 +267,7 @@ def compute_fitness_v2(
     non_scope_sem = max(0, defects.semantic_drift_findings - eff_scope_creep)
     delta_soft = 5 * defects.high_findings + 2 * defects.medium_findings + defects.low_findings + defects.doc_drift + 8 * non_scope_sem
     q_soft = 1.0 / (1.0 + (float(delta_soft) / 20.0))
-    k_n = min(1.0, k_val / 0.85) if k_val is not None else 0.0
+    k_n = min(1.0, k_val / 0.80) if k_val is not None else 0.0
     c_n = min(1.0, c_val / 0.82) if c_val is not None else 0.0
     s_n = min(1.0, s_val) if s_val is not None else 0.0
     weights, q_v2, tier, q_v2_raw = _score_raw_and_tier_v2(

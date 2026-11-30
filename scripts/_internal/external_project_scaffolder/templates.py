@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
 from _internal.nk_common.constants import VERSION
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.staging_manifest import is_reparse_entry
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
@@ -24,7 +24,6 @@ _FACADE_MOD_NAMES: Tuple[str, ...] = (
 )
 
 SCAFFOLDER_VERSION: str = VERSION
-_FILE_ATTRIBUTE_REPARSE_POINT: int = 0x0400
 
 PACKAGE_INIT_TARGETS: Tuple[str, ...] = (
     "src/__init__.py",
@@ -42,16 +41,8 @@ def _facade_attr(attr_name: str, default: Any) -> Any:
 
 
 def _is_symlink_or_reparse(path_obj: Path) -> bool:
-    """Rileva symlink o reparse point Win32 senza seguire il collegamento."""
-    try:
-        if path_obj.is_symlink():
-            return True
-        st = os.lstat(path_obj)
-        if (getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT) != 0:
-            return True
-    except OSError:
-        pass
-    return False
+    """Rileva symlink o reparse point Win32 delegando a nk_common.staging_manifest.is_reparse_entry."""
+    return is_reparse_entry(path_obj)
 
 
 def build_baseline_json(project_name: str) -> str:

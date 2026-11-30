@@ -112,57 +112,74 @@ def estimate_tokens(text: str) -> int:
     return max(1, math.ceil(len(words) * 1.15))
 
 
+def _content_has_subagent_marker(content: str) -> bool:
+    if "<subagent_reminder>" in content:
+        return True
+    if "<SYSTEM_MESSAGE>" in content and ("sender=" in content or "[Message]" in content):
+        return True
+    return "[Message]" in content and "sender=" in content and "<env_capsule>" in content
+
+
+def _record_has_subagent_markers(data: Dict[str, Any]) -> bool:
+    """Verifica i marker TV-03 reali evitando falsi positivi sulla sola riga SYSTEM iniziale."""
+    src = str(data.get("source") or "").strip().upper()
+    typ = str(data.get("type") or "").strip().upper()
+    role = str(data.get("role") or "").strip().lower()
+    if src in SPOOF_SOURCES or typ in SPOOF_TYPES or role in SPOOF_ROLES:
+        return False
+    raw_idx = data.get("step_index")
+    step_idx = 1 if raw_idx is None else raw_idx
+    if isinstance(step_idx, bool) or not isinstance(step_idx, int) or step_idx < 0 or step_idx > 2:
+        return False
+    return _content_has_subagent_marker(str(data.get("content") or ""))
+
+
+def _raw_head_has_subagent_markers(raw_text: str) -> bool:
+    if '"source": "USER"' in raw_text or '"source":"USER"' in raw_text:
+        return False
+    return (
+        ("<Agent System Instructions>" in raw_text and "<subagent_reminder>" in raw_text)
+        or ("[Message]" in raw_text and "sender=" in raw_text and "<env_capsule>" in raw_text)
+        or "<subagent_reminder>" in raw_text
+    )
+
+
+def is_subagent_head_bytes(head_bytes: bytes, max_non_empty: int = 5) -> bool:
+    """Verifica TV-03 su byte di testa senza falsi positivi da singolo record source=SYSTEM."""
+    if not head_bytes:
+        return False
+    limit = max(1, int(max_non_empty))
+    non_empty = 0
+    fallback_raw: List[str] = []
+    for raw_ln in head_bytes.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        non_empty += 1
+        if non_empty > limit:
+            break
+        txt = ln.decode("utf-8", errors="replace")
+        try:
+            data = json.loads(txt)
+        except Exception:
+            fallback_raw.append(txt)
+            continue
+        if isinstance(data, dict) and _record_has_subagent_markers(data):
+            return True
+    return any(_raw_head_has_subagent_markers(item) for item in fallback_raw)
+
+
 def is_subagent_transcript_head(
     tp_path: Union[str, Path], max_non_empty: int = 5
 ) -> bool:
     """Verifica TV-03: scansiona fino a max_non_empty righe iniziali con step_index <= 2."""
     limit = max(1, int(max_non_empty))
     try:
-        with open(tp_path, "r", encoding="utf-8", errors="replace") as f:
-            non_empty = 0
-            for _ in range(max(20, limit * 4)):
-                raw_line = f.readline()
-                if not raw_line:
-                    break
-                line = raw_line.strip()
-                if not line:
-                    continue
-                non_empty += 1
-                if non_empty > limit:
-                    break
-                try:
-                    data = json.loads(line)
-                except Exception:
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                src = str(data.get("source") or "").strip().upper()
-                typ = str(data.get("type") or "").strip().upper()
-                role = str(data.get("role") or "").strip().lower()
-                if src in SPOOF_SOURCES or typ in SPOOF_TYPES or role in SPOOF_ROLES:
-                    continue
-                raw_idx = data.get("step_index")
-                step_idx = 1 if raw_idx is None else raw_idx
-                if (
-                    isinstance(step_idx, bool)
-                    or not isinstance(step_idx, int)
-                    or not (0 <= step_idx <= 2)
-                ):
-                    continue
-                content = str(data.get("content") or "")
-                if (
-                    ("<SYSTEM_MESSAGE>" in content and "sender=" in content)
-                    or (
-                        "[Message]" in content
-                        and "sender=" in content
-                        and "<env_capsule>" in content
-                    )
-                    or "<subagent_reminder>" in content
-                ):
-                    return True
+        with open(tp_path, "rb") as f:
+            head_chunk = f.read(16384)
+        return is_subagent_head_bytes(head_chunk, max_non_empty=limit)
     except Exception:
-        pass
-    return False
+        return False
 
 
 def is_verified_compaction(record: Dict[str, Any]) -> bool:

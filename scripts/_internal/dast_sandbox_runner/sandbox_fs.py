@@ -9,8 +9,9 @@ import stat
 import tempfile
 import time
 import uuid
+import weakref
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from _internal.nk_common.isolated_test_runner import _is_reparse_entry
 
@@ -21,12 +22,17 @@ from .constants import (
     _SENSITIVE_ENV_TOKENS,
     _facade_attr,
 )
+from .sandbox_fs_tree import (  # noqa: F401
+    _SKIP_TREE_DIRS,
+    _copy_flat_script_siblings,
+    _copy_tree_to_sandbox,
+    _find_enclosing_package_root,
+    _is_sandbox_cycle_dir,
+    _should_copy_child_pkg,
+    copy_script_package_context,
+)
 
 _SANDBOX_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
-_SKIP_TREE_DIRS = frozenset({
-    "__pycache__", ".git", ".venv", "venv", "node_modules",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".staging", ".wal",
-})
 
 
 def _truncate_utf8_bytes(raw: bytes | str, max_bytes: int = DAST_MAX_OUTPUT_BYTES) -> str:
@@ -107,13 +113,10 @@ def _resolve_confined_sandbox_path(sandbox_dir: Path, rel_path: Path | str) -> P
     return target
 
 
-def _handle_remove_readonly(func: Any, path: str, exc_info: Any) -> None:
-    """Rimuove l'attributo di sola lettura durante la pulizia della sandbox."""
-    try:
-        os.chmod(path, stat.S_IWRITE)
-        func(path)
-    except Exception:
-        pass
+def _handle_remove_readonly(func: Any, path: str, _exc_info: Any) -> None:
+    """Rimuove readonly e propaga eventuali errori così rmtree retries restano attivi."""
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    func(path)
 
 
 def _strip_builder_holdouts_from_sandbox(sandbox_dir: Path) -> List[str]:
@@ -154,6 +157,16 @@ def _build_sanitized_sandbox_env(extra_env: Optional[Dict[str, str]] = None) -> 
     return sanitized
 
 
+def _cleanup_sandbox_dir_finalizer(base_temp_dir: Path, sandbox_dir: Path) -> None:
+    """Finalizer weakref per pulire la directory sandbox residua su GC o uscita processo."""
+    try:
+        _assert_sandbox_dir_confined(base_temp_dir, sandbox_dir)
+        if sandbox_dir.exists():
+            shutil.rmtree(sandbox_dir, onerror=_handle_remove_readonly)
+    except (OSError, ValueError) as exc:
+        os.write(2, f"[DAST_SB_CLEANUP_WARN] {exc}\n".encode("utf-8", errors="replace"))
+
+
 class ShadowSandbox:
     """Gestisce una cartella temporanea isolata dentro tempfile.gettempdir()."""
 
@@ -163,12 +176,17 @@ class ShadowSandbox:
         self.sandbox_dir = self.base_temp_dir / self.sandbox_id
         _assert_sandbox_dir_confined(self.base_temp_dir, self.sandbox_dir)
         self._is_active = False
+        self._finalizer: Optional[weakref.finalize] = None
 
     def create(self) -> Path:
-        """Crea la cartella isolata della sandbox su disco."""
+        """Crea la cartella isolata della sandbox su disco con finalizer weakref."""
         _assert_sandbox_dir_confined(self.base_temp_dir, self.sandbox_dir)
         self.sandbox_dir.mkdir(parents=True, exist_ok=True)
         self._is_active = True
+        if self._finalizer is None or not self._finalizer.alive:
+            self._finalizer = weakref.finalize(
+                self, _cleanup_sandbox_dir_finalizer, self.base_temp_dir, self.sandbox_dir
+            )
         return self.sandbox_dir
 
     def write_file(
@@ -226,6 +244,9 @@ class ShadowSandbox:
 
     def cleanup(self) -> None:
         """Rimuove la cartella temporanea dopo controllo confinamento gestendo lock Windows."""
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
         _assert_sandbox_dir_confined(self.base_temp_dir, self.sandbox_dir)
         if not self.sandbox_dir.exists():
             self._is_active = False
@@ -255,124 +276,3 @@ class ShadowSandbox:
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.cleanup()
-
-
-def _is_sandbox_cycle_dir(
-    cand: Path, sb_res: Optional[Path] = None, temp_res: Optional[Path] = None
-) -> bool:
-    """Esclude directory sandbox, TEMP di sistema o antenati/discendenti ciclici."""
-    if cand.name.startswith("nk_sandbox_"):
-        return True
-    t_res = temp_res if temp_res is not None else Path(tempfile.gettempdir()).resolve()
-    try:
-        d_res = cand.resolve()
-    except OSError:
-        return True
-    if d_res == t_res:
-        return True
-    if sb_res is None:
-        return False
-    return d_res == sb_res or d_res in sb_res.parents or sb_res in d_res.parents
-
-
-def _copy_tree_to_sandbox(
-    sb: ShadowSandbox,
-    src_dir: Path,
-    dst_rel_dir: str,
-    overwrite: bool = True,
-    max_files: int = 2000,
-) -> int:
-    """Copia un albero package dentro la sandbox saltando cache e reparse point esterni."""
-    src_resolved, sb_res, temp_res = src_dir.resolve(), sb.sandbox_dir.resolve(), Path(tempfile.gettempdir()).resolve()
-    if _is_sandbox_cycle_dir(src_resolved, sb_res, temp_res):
-        return 0
-    copied = 0
-    for walk_root, dirs, files in os.walk(src_resolved, followlinks=False):
-        root_p = Path(walk_root)
-        dirs[:] = [
-            d for d in sorted(dirs)
-            if d not in _SKIP_TREE_DIRS
-            and not _is_reparse_entry(root_p / d)
-            and not _is_sandbox_cycle_dir(root_p / d, sb_res, temp_res)
-        ]
-        rel_dir = root_p.relative_to(src_resolved)
-        for fname in sorted(files):
-            if fname.endswith((".pyc", ".pyo")):
-                continue
-            fpath = root_p / fname
-            if _is_reparse_entry(fpath) or not fpath.is_file():
-                continue
-            dst = _resolve_confined_sandbox_path(sb.sandbox_dir, (Path(dst_rel_dir) / rel_dir / fname).as_posix())
-            if not overwrite and dst.exists():
-                continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(fpath, dst)
-            copied += 1
-            if copied >= max_files:
-                return copied
-    return copied
-
-
-def _find_enclosing_package_root(script_dir: Path) -> Optional[Path]:
-    """Risale le directory con __init__.py per individuare la radice del pacchetto Python."""
-    pkg_root: Optional[Path] = None
-    cur = script_dir.resolve()
-    temp_root = Path(tempfile.gettempdir()).resolve()
-    while cur != cur.parent and cur != temp_root and (cur / "__init__.py").is_file():
-        pkg_root = cur
-        cur = cur.parent
-    return pkg_root
-
-
-def _should_copy_child_pkg(sub: Path, sb_res: Optional[Path] = None) -> bool:
-    """Determina se una sottodirectory contiene un pacchetto Python o moduli importabili."""
-    if not sub.is_dir() or sub.name.startswith(".") or sub.name in _SKIP_TREE_DIRS:
-        return False
-    if sub.name in ("tests", "nk_tracking", "data") or _is_reparse_entry(sub) or _is_sandbox_cycle_dir(sub, sb_res):
-        return False
-    if (sub / "nk_tracking").exists() or (sub / ".staging").exists():
-        return False
-    if (sub / "__init__.py").is_file() or sub.name in ("_internal", "schemas", "scripts", "src", "src_app", "app"):
-        return True
-    return any(True for _ in sub.rglob("*.py"))
-
-
-def _copy_flat_script_siblings(
-    sb: ShadowSandbox, script_dir: Path, script_res: Path, overwrite: bool
-) -> None:
-    """Copia fino a 50 moduli Python fratelli non reparse dalla directory dello script."""
-    sibling_py = [
-        p for p in sorted(script_dir.glob("*.py"))
-        if p.is_file() and p.resolve() != script_res and not _is_reparse_entry(p)
-    ]
-    if len(sibling_py) > 50:
-        return
-    for sib in sibling_py:
-        sib_dst = _resolve_confined_sandbox_path(sb.sandbox_dir, sib.name)
-        if overwrite or not sib_dst.exists():
-            sb.copy_file(sib)
-
-
-def copy_script_package_context(
-    sb: ShadowSandbox,
-    src_script: Path,
-    overwrite: bool = True,
-) -> Tuple[str, List[str]]:
-    """Copia uno script con l'intero albero package nella sandbox e restituisce (rel_entry, py_roots)."""
-    script_res = src_script.resolve()
-    script_dir, sb_res, temp_res = script_res.parent, sb.sandbox_dir.resolve(), Path(tempfile.gettempdir()).resolve()
-    pkg_root = _find_enclosing_package_root(script_dir)
-    if pkg_root is not None and not _is_sandbox_cycle_dir(pkg_root, sb_res, temp_res):
-        _copy_tree_to_sandbox(sb, pkg_root, pkg_root.name, overwrite=overwrite)
-        target_rel = script_res.relative_to(pkg_root.parent).as_posix()
-        return target_rel, [str(sb.sandbox_dir), str((sb.sandbox_dir / target_rel).parent)]
-
-    target_dst = _resolve_confined_sandbox_path(sb.sandbox_dir, script_res.name)
-    if overwrite or not target_dst.exists():
-        sb.copy_file(script_res)
-    if script_dir != temp_res:
-        _copy_flat_script_siblings(sb, script_dir, script_res, overwrite)
-        for sub in sorted(script_dir.iterdir()):
-            if _should_copy_child_pkg(sub, sb_res):
-                _copy_tree_to_sandbox(sb, sub, sub.name, overwrite=overwrite)
-    return script_res.name, [str(sb.sandbox_dir)]

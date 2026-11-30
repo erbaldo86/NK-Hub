@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
 from _internal.nk_common.paths import resolve_workspace_root
+from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_transcript_tools.evidence_and_ears import check_evidence
 from _internal.nk_transcript_tools.locate_and_compliance import (
     analyze_compliance,
@@ -26,31 +28,66 @@ from _internal.nk_transcript_tools.prompt_and_ste100 import (
 )
 
 
-def _resolve_cli_path(raw_val: str, root_dir: Path, require_exists: bool, has_explicit_root: bool) -> Path:
-    cand = Path(raw_val)
+def _try_resolve_lock_rel(cand: Path, lock_dir: Optional[Path], has_explicit_root: bool, require_exists: bool) -> Optional[Path]:
+    if lock_dir is None or has_explicit_root:
+        return None
+    lock_cand = lock_dir / cand
+    if is_reparse_entry(lock_cand):
+        return None
+    if lock_cand.exists() or (not require_exists and lock_cand.parent.exists()):
+        return lock_cand.resolve()
+    return None
+
+
+def _resolve_explicit_root_rel(root_dir: Path, cand: Path) -> Path:
+    target_res = (root_dir / cand).resolve()
+    if is_reparse_entry(target_res):
+        raise ValueError(f"Refusing symlink/reparse path: {target_res}")
+    return target_res
+
+
+def _resolve_cli_path(
+    raw_val: str,
+    root_dir: Path,
+    require_exists: bool,
+    has_explicit_root: bool,
+    lock_dir: Optional[Path] = None,
+) -> Path:
+    cand = Path(os.path.expandvars(raw_val))
+    if is_reparse_entry(cand):
+        raise ValueError(f"Refusing symlink/reparse CLI path: {cand}")
     if cand.is_absolute():
         return cand.resolve()
+    if (lock_res := _try_resolve_lock_rel(cand, lock_dir, has_explicit_root, require_exists)) is not None:
+        return lock_res
     if has_explicit_root:
-        return (root_dir / cand).resolve()
-    if cand.exists() or (not require_exists and cand.parent.exists()):
+        return _resolve_explicit_root_rel(root_dir, cand)
+    if cand.exists():
         return cand.resolve()
-    return (root_dir / cand).resolve()
+    return cand.resolve() if (not require_exists and cand.parent.exists()) else (root_dir / cand).resolve()
 
 
-def _read_saved_lock_target(lock_p: Path, default_root: Path) -> Optional[Path]:
-    if not lock_p.is_file():
-        return None
+def _extract_raw_lock_target(lock_p: Path) -> Optional[str]:
     try:
         saved = json.loads(lock_p.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     raw_t = saved.get("target") if isinstance(saved, dict) else None
-    if not isinstance(raw_t, str) or not raw_t.strip():
+    return raw_t.strip() if isinstance(raw_t, str) and raw_t.strip() else None
+
+
+def _read_saved_lock_target(lock_p: Path, default_root: Path) -> Optional[Path]:
+    if not lock_p.is_file() or is_reparse_entry(lock_p):
         return None
-    cand = Path(raw_t.strip()).resolve()
-    if (cand == default_root or default_root in cand.parents) and cand.exists():
-        return cand
-    return None
+    if (raw_t := _extract_raw_lock_target(lock_p)) is None:
+        return None
+    raw_cand = Path(os.path.expandvars(raw_t))
+    eff_cand = raw_cand if raw_cand.is_absolute() else (lock_p.parent / raw_cand)
+    if is_reparse_entry(eff_cand):
+        return None
+    cand = eff_cand.resolve()
+    in_root = cand == default_root or default_root in cand.parents
+    return cand if (in_root and cand.exists()) else None
 
 
 _DEFAULT_LOCK_TARGETS = {
@@ -76,9 +113,9 @@ def _infer_default_lock_target(act: str, lock_p: Path, default_root: Path) -> Pa
 def _resolve_oracle_lock_args(args: argparse.Namespace) -> Tuple[str, Path, Path]:
     act = args.action if args.action in ("create", "freeze", "verify") else "verify"
     has_root = bool(args.root)
-    default_root = Path(args.root).resolve() if has_root else Path(resolve_workspace_root(__file__)).resolve()
+    default_root = Path(os.path.expandvars(args.root)).resolve() if has_root else Path(resolve_workspace_root(__file__)).resolve()
     lock_p = _resolve_cli_path(args.lock_file, default_root, False, has_root) if args.lock_file else (default_root / "nk_tracking" / "oracle_lock.json").resolve()
-    target_p = _resolve_cli_path(args.target, default_root, True, has_root) if args.target else _infer_default_lock_target(act, lock_p, default_root)
+    target_p = _resolve_cli_path(args.target, default_root, True, has_root, lock_dir=lock_p.parent) if args.target else _infer_default_lock_target(act, lock_p, default_root)
     return act, target_p, lock_p
 
 

@@ -220,10 +220,16 @@ def _build_exhausted_message(rb_ok: bool, escalation_required: bool, hypothesis:
     return "Exhausted maximum healing cycles. Rollback to original state completed." if rb_ok else "Exhausted maximum healing cycles. Rollback integrity verification failed."
 
 
-def _invoke_repair_cb(repair_callback: Optional[Callable[[OchiaiBridgeLocation, int], bool]], latest_loc: Optional[OchiaiBridgeLocation], cycle: int) -> None:
+def _invoke_repair_cb(
+    repair_callback: Optional[Callable[[OchiaiBridgeLocation, int], bool]],
+    latest_loc: Optional[OchiaiBridgeLocation],
+    cycle: int,
+) -> Optional[bool]:
     if not repair_callback or not latest_loc:
-        return
+        return None
     try:
-        repair_callback(latest_loc, cycle)
+        res = repair_callback(latest_loc, cycle)
+        return False if res is False else True
     except Exception as exc:
         sys.stderr.write(f"[auto_heal_pipeline] repair_callback warning: {exc}\n")
+        return False

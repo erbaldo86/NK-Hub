@@ -16,13 +16,17 @@ from typing import Any, Dict, Optional, Sequence
 
 _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 _PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
-_PROD_SCRIPTS_DIR = (
-    os.path.join(os.path.dirname(_PARENT_DIR), "scripts")
-    if os.path.basename(_PARENT_DIR) == ".staging"
-    else _SCRIPT_DIR
-)
-for _cand_dir in (_PROD_SCRIPTS_DIR, _SCRIPT_DIR):
-    if _cand_dir and os.path.isdir(_cand_dir) and _cand_dir not in sys.path:
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
         sys.path.insert(0, _cand_dir)
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
@@ -38,6 +42,9 @@ from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
 init_nk_facade(__file__, pkg="nk_hook_gate")
 
 _LAZY_EXPORT_MAP: Dict[str, str] = {
+    "CommandContext": "_internal.nk_hook_gate.command_context",
+    "build_command_context": "_internal.nk_hook_gate.command_context",
+    "build_ast_symtab": "_internal.nk_hook_gate.ast_symtab",
     "dispatch_hook_cli": "_internal.nk_hook_gate.cli_dispatch",
     "HALLUCINATED_SCRIPT_DENYLIST": "_internal.nk_hook_gate.constants",
     "_AUTH_PY_TOK_RE": "_internal.nk_hook_gate.constants",
@@ -140,6 +147,7 @@ _LAZY_EXPORT_MAP: Dict[str, str] = {
     "_classify_redirection_target_violation": "_internal.nk_hook_gate.target_classifier",
     "_classify_non_redirection_write_targets": "_internal.nk_hook_gate.target_classifier",
     "_handle_write_gate": "_internal.nk_hook_gate.write_gate",
+    "evaluate_pre_tool_use": "_internal.nk_hook_gate.write_gate",
     "_IS_WIN": "_internal.nk_hook_gate.core_env",
     "_HUB_ROOT": "_internal.nk_hook_gate.core_env",
     "_is_safe_conv_id": "_internal.nk_hook_gate.core_env",
@@ -171,24 +179,14 @@ def __getattr__(name: str) -> Any:
     return val
 
 
-_VALID_SUBCOMMANDS = frozenset(
-    ("probe", "session-start", "write-gate", "fasttrack", "integrity", "stop-evidence")
-)
+_VALID_SUBCOMMANDS = frozenset(("probe", "session-start", "write-gate", "fasttrack", "integrity", "stop-evidence"))
 _BOOL_FLAGS = {
-    "--shadow": "shadow",
-    "--enforce-stop": "enforce_stop",
-    "--native-contract": "native_contract",
-    "--strict-external": "strict_external",
-    "--init": "init",
-    "--check": "check",
+    "--shadow": "shadow", "--enforce-stop": "enforce_stop", "--native-contract": "native_contract",
+    "--strict-external": "strict_external", "--init": "init", "--check": "check",
 }
 _VAL_FLAGS = {
-    "--event": "event",
-    "--conversation-id": "conversation_id",
-    "--project-root": "project_root",
-    "--target": "target",
-    "--command": "command",
-    "--content": "content",
+    "--event": "event", "--conversation-id": "conversation_id", "--project-root": "project_root",
+    "--target": "target", "--command": "command", "--content": "content",
 }
 
 
@@ -197,19 +195,7 @@ def _argparse_fallback_help(argv: Optional[Sequence[str]]) -> Any:
     import argparse
 
     parser = argparse.ArgumentParser(description="NK Hub Generation Fast Stdlib Hook Gate V2")
-    parser.add_argument(
-        "subcommand",
-        nargs="?",
-        default="probe",
-        choices=(
-            "probe",
-            "session-start",
-            "write-gate",
-            "fasttrack",
-            "stop-evidence",
-            "integrity",
-        ),
-    )
+    parser.add_argument("subcommand", nargs="?", default="probe", choices=("probe", "session-start", "write-gate", "fasttrack", "stop-evidence", "integrity"))
     parser.add_argument("--event", type=str, default="Unknown")
     parser.add_argument("--conversation-id", type=str, default=None)
     parser.add_argument("--project-root", type=str, default=None)
@@ -232,25 +218,12 @@ def _parse_hook_cli_args(argv: Optional[Sequence[str]]) -> Any:
     tokens = list(sys.argv[1:] if argv is None else argv)
     if "-h" in tokens or "--help" in tokens:
         return _argparse_fallback_help(tokens)
-
     parsed = SimpleNamespace(
-        subcommand="probe",
-        event="Unknown",
-        conversation_id=None,
-        project_root=None,
-        shadow=False,
-        enforce_stop=False,
-        native_contract=False,
-        strict_external=False,
-        target="",
-        command="",
-        content="",
-        init=False,
-        check=False,
+        subcommand="probe", event="Unknown", conversation_id=None, project_root=None,
+        shadow=False, enforce_stop=False, native_contract=False, strict_external=False,
+        target="", command="", content="", init=False, check=False,
     )
-    seen_pos = False
-    i = 0
-    n = len(tokens)
+    seen_pos, i, n = False, 0, len(tokens)
     while i < n:
         tok = tokens[i]
         if tok in _BOOL_FLAGS:
@@ -258,8 +231,7 @@ def _parse_hook_cli_args(argv: Optional[Sequence[str]]) -> Any:
             i += 1
             continue
         key, eq, val = tok.partition("=")
-        attr = _VAL_FLAGS.get(key)
-        if attr is not None:
+        if (attr := _VAL_FLAGS.get(key)) is not None:
             if eq:
                 setattr(parsed, attr, val)
                 i += 1
@@ -269,18 +241,17 @@ def _parse_hook_cli_args(argv: Optional[Sequence[str]]) -> Any:
             else:
                 return _argparse_fallback_help(tokens)
             continue
-        if tok.startswith("-") or seen_pos or tok not in _VALID_SUBCOMMANDS:
-            return _argparse_fallback_help(tokens)
-        parsed.subcommand = tok
-        seen_pos = True
-        i += 1
+        if not seen_pos and tok in _VALID_SUBCOMMANDS:
+            parsed.subcommand, seen_pos = tok, True
+            i += 1
+            continue
+        return _argparse_fallback_help(tokens)
     return parsed
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Punto di ingresso CLI per il gate degli hook HookGateV2 di NK Hub Generation 1.0.0-Generation."""
+    """Entry point CLI fast-path lazy senza argparse né pydantic."""
     args = _parse_hook_cli_args(argv)
-
     from _internal.nk_hook_gate.cli_dispatch import dispatch_hook_cli
 
     return dispatch_hook_cli(args)

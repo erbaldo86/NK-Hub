@@ -38,7 +38,7 @@ STANDARD_RED_TOKEN_THRESHOLD: int = 120_000
 CARBON_GREEN_STEP_THRESHOLD: int = 150
 CARBON_RED_STEP_THRESHOLD: int = 250
 CARBON_GREEN_TOKEN_THRESHOLD: int = 250_000
-CARBON_RED_TOKEN_THRESHOLD: int = 500_000
+CARBON_RED_TOKEN_THRESHOLD: int = 480_000
 CARBON_ACTUAL_WARN_TOKENS: int = 250_000
 CARBON_ACTUAL_RED_TOKENS: int = 480_000
 GENERATION_GREEN_STEP_THRESHOLD: int = CARBON_GREEN_STEP_THRESHOLD
@@ -63,7 +63,7 @@ FLASH_GREEN_STEP_THRESHOLD: int = 90
 FLASH_RED_STEP_THRESHOLD: int = 140
 FLASH_GREEN_TOKEN_THRESHOLD: int = 100_000
 FLASH_RED_TOKEN_THRESHOLD: int = 160_000
-FLASH_ACTUAL_WARN_TOKENS: int = 120_000
+FLASH_ACTUAL_WARN_TOKENS: int = 100_000
 FLASH_ACTUAL_RED_TOKENS: int = 160_000
 ARGON_ACTUAL_WARN_TOKENS: int = CARBON_ACTUAL_WARN_TOKENS
 ARGON_ACTUAL_RED_TOKENS: int = CARBON_ACTUAL_RED_TOKENS
@@ -92,11 +92,20 @@ def _get_thresholds_data(workspace_root: Optional[Path] = None) -> Dict[str, Any
     return _THRESHOLDS_CACHE
 
 
+def _resolve_profile_ctx_entry(profiles: Dict[str, Any], alias_map: Any, key: str) -> Any:
+    if isinstance(entry := profiles.get(key), dict):
+        return entry
+    if isinstance(alias_map, dict) and key in alias_map:
+        return profiles.get(str(alias_map[key]).strip().lower())
+    return None
+
+
 def _lookup_profile_ctx(candidates: Tuple[str, ...]) -> Dict[str, Any]:
-    """Restituisce il blocco context_sentry per la prima chiave profilo presente."""
+    """Restituisce il blocco context_sentry per la prima chiave profilo o alias presente."""
     profiles = get_lazy_threshold_attr("_PROFILES_DATA")
+    aliases = _get_thresholds_data().get("profile_aliases")
     for key in candidates:
-        entry = profiles.get(key)
+        entry = _resolve_profile_ctx_entry(profiles, aliases, key)
         if isinstance(entry, dict):
             return entry.get("context_sentry", {})
     return {}

@@ -26,6 +26,7 @@ _NK_PROGET_SLICE_RE = re.compile(
     r"nk\s+proget[/\\][^\"';|&\n\r,)]+",
     re.IGNORECASE,
 )
+_UNEXPANDED_ENV_RE = re.compile(r"%[^%\s/\\]+%")
 
 
 def resolve_scripts_dir(anchor_file: str) -> str:
@@ -40,15 +41,14 @@ def resolve_scripts_dir(anchor_file: str) -> str:
 
 
 def resolve_workspace_root(anchor_file: str) -> str:
-    """Risolve la radice del workspace gestendo scripts/, _internal/ e .staging/scripts/."""
+    """Risolve la radice del workspace valutando .staging prima di scripts/ e _internal/."""
     cur = Path(anchor_file or __file__).resolve()
-    for cand in (cur, *cur.parents):
-        if cand.name == "scripts":
-            parent = cand.parent
-            if parent.name == ".staging":
-                return str(parent.parent)
-            return str(parent)
+    ancestors = (cur, *cur.parents)
+    for cand in ancestors:
         if cand.name == ".staging":
+            return str(cand.parent)
+    for cand in ancestors:
+        if cand.name == "scripts":
             return str(cand.parent)
     return str(cur.parent.parent if cur.parent != cur else cur)
 
@@ -80,9 +80,19 @@ def strip_rel_dot_prefix(raw: str) -> str:
     return s
 
 
+def _expand_env_strict(var_name: str) -> str:
+    raw_env = os.environ.get(var_name, "").strip()
+    if not raw_env:
+        return ""
+    expanded = os.path.expandvars(raw_env)
+    if _UNEXPANDED_ENV_RE.search(expanded):
+        raise ValueError(f"Variabile ambiente non espansa in {var_name}: {expanded!r}")
+    return expanded
+
+
 def get_hooks_temp_dir_common(create: bool = True) -> Path:
-    """Restituisce la directory temporanea per gli hook creandola se richiesto."""
-    env_dir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
+    """Restituisce la directory temporanea per gli hook espandendo NK_HOOKS_TEMP_DIR in fail-closed."""
+    env_dir = _expand_env_strict("NK_HOOKS_TEMP_DIR")
     hooks_dir = Path(env_dir) if env_dir else (Path(tempfile.gettempdir()) / "nk_hooks")
     if create:
         hooks_dir.mkdir(parents=True, exist_ok=True)
@@ -208,7 +218,7 @@ def cmd_mentions_external_project(text: str) -> bool:
 
 def resolve_nk_proget_roots(anchor_root: Path | str) -> Tuple[Optional[Path], Optional[Path]]:
     """Risolve (locale_root, online_root) da NK_PROGET_ROOT o entro due livelli padre."""
-    env_proget = os.environ.get("NK_PROGET_ROOT", "").strip()
+    env_proget = _expand_env_strict("NK_PROGET_ROOT")
     if env_proget:
         base = Path(env_proget).resolve()
         return (base / "Locale").resolve(), (base / "Online").resolve()
@@ -296,16 +306,26 @@ def _resolve_proget_roots_for_path(
     return resolve_nk_proget_roots(eff_anchor)
 
 
+def _is_invalid_external_raw(raw: str) -> bool:
+    return (
+        not raw
+        or "\x00" in raw
+        or bool(_UNEXPANDED_ENV_RE.search(raw))
+        or is_nk_proget_online_path(raw)
+        or _has_reparse_segment(raw)
+    )
+
+
 def resolve_external_project_root(
     path: Path | str, *, anchor_root: Optional[Path | str] = None
 ) -> Optional[Path]:
     """Risolve la root del progetto esterno sotto NK Proget/Locale o NK_External_Projects.
 
     Restituisce None in modo fail-closed se path e vuoto, ricade in NK Proget/Online/,
-    attraversa symlink/reparse point su qualsiasi segmento, o e fuori dalle root consentite.
+    contiene marker %VAR% non espansi, attraversa reparse point o e fuori scope.
     """
     raw = _strip_win32_device_prefix(str(path or ""))
-    if not raw or "\x00" in raw or is_nk_proget_online_path(raw) or _has_reparse_segment(raw):
+    if _is_invalid_external_raw(raw):
         return None
     norm_abs = Path(os.path.abspath(os.path.normpath(raw.replace("/", os.sep).replace("\\", os.sep))))
     resolved_p = norm_abs.resolve(strict=False)

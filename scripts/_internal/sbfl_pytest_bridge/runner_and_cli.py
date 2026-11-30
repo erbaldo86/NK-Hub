@@ -8,7 +8,7 @@ import inspect
 import json
 import re
 from pathlib import Path
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.paths import reconfigure_streams
 
@@ -166,7 +166,10 @@ def _emit_bridge_result(summary: Any, loc: Any, as_json: bool) -> int:
     return int(summary.exit_code)
 
 
-def _emit_hybrid_bridge_result(summary: Any, loc: Any, bridge: Any, as_json: bool) -> int:
+def _resolve_hybrid_slices_from_bridge(bridge: Any, loc: Any) -> List[Dict[str, Any]]:
+    cached = getattr(bridge, "last_hybrid_slices", None)
+    if cached:
+        return list(cached)
     from _internal.sbfl_pytest_bridge.frame_extractor import build_hybrid_fl_slices
     from _internal.sbfl_pytest_bridge.scoring_helpers import split_stmt
 
@@ -174,7 +177,11 @@ def _emit_hybrid_bridge_result(summary: Any, loc: Any, bridge: Any, as_json: boo
     cands: List[Tuple[str, int, float]] = [(*split_stmt(item.statement), float(item.ochiai)) for item in ranked[:3]]
     if not cands and loc is not None:
         cands = [(str(loc.file_path), int(loc.line_number), float(loc.suspiciousness))]
-    slices = build_hybrid_fl_slices(cands, [getattr(bridge, "_active_mirror_dir", None), getattr(bridge, "cwd", Path.cwd())], max_blocks=3, max_tokens=80)
+    return build_hybrid_fl_slices(cands, [getattr(bridge, "_active_mirror_dir", None), getattr(bridge, "cwd", Path.cwd())], max_blocks=3, max_tokens=80)
+
+
+def _emit_hybrid_bridge_result(summary: Any, loc: Any, bridge: Any, as_json: bool) -> int:
+    slices = _resolve_hybrid_slices_from_bridge(bridge, loc)
     if as_json:
         base_obj = json.loads(loc.render_payload_json()) if loc else {"status": "PASSED", "total_tests": summary.total_tests}
         base_obj["hybrid_slices"] = slices

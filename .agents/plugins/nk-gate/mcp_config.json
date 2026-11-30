@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "nk-sovereign-mcp": {
+      "command": "python",
+      "args": [
+        "-I",
+        "-S",
+        "-B",
+        "-u",
+        "../../../scripts/nk_sovereign_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "NK_MODEL_PROFILE": "generation"
+      }
+    }
+  }
+}

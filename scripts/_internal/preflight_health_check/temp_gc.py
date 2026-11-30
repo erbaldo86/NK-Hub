@@ -77,7 +77,7 @@ def _gc_base_cache(tmp_root: Path, protected_h12s: Set[str], cutoff_ts: float) -
     return removed
 
 
-def _try_prune_empty_journal_dir(entry: os.DirEntry[str]) -> Optional[str]:
+def _try_prune_journal_dir(entry: os.DirEntry[str], cutoff_ts: Optional[float] = None) -> Optional[str]:
     if not entry.name.startswith("nk_2pc_journal_"):
         return None
     jp = Path(entry.path)
@@ -91,18 +91,44 @@ def _try_prune_empty_journal_dir(entry: os.DirEntry[str]) -> Optional[str]:
         if not children:
             jp.rmdir()
             return entry.name
+        if cutoff_ts is not None and entry.stat(follow_symlinks=False).st_mtime <= cutoff_ts and safe_rmtree(jp):
+            return entry.name
     except OSError:
         return None
     return None
 
 
-def _gc_empty_journals(tmp_root: Path) -> List[str]:
+def _gc_empty_journals(tmp_root: Path, cutoff_ts: Optional[float] = None) -> List[str]:
     removed: List[str] = []
     try:
         with os.scandir(tmp_root) as it:
             for entry in it:
-                if (name := _try_prune_empty_journal_dir(entry)):
+                if (name := _try_prune_journal_dir(entry, cutoff_ts=cutoff_ts)):
                     removed.append(name)
+    except OSError:
+        return removed
+    return removed
+
+
+def _is_stale_sandbox_dir(entry: os.DirEntry[str], cutoff_ts: float) -> bool:
+    if not entry.name.startswith("nk_sandbox_"):
+        return False
+    sp = Path(entry.path)
+    if is_reparse_entry(sp) or not entry.is_dir(follow_symlinks=False):
+        return False
+    try:
+        return entry.stat(follow_symlinks=False).st_mtime <= cutoff_ts
+    except OSError:
+        return False
+
+
+def _gc_stale_sandboxes(tmp_root: Path, cutoff_ts: float) -> List[str]:
+    removed: List[str] = []
+    try:
+        with os.scandir(tmp_root) as it:
+            for entry in it:
+                if _is_stale_sandbox_dir(entry, cutoff_ts) and safe_rmtree(Path(entry.path)):
+                    removed.append(entry.name)
     except OSError:
         return removed
     return removed
@@ -157,8 +183,18 @@ def gc_stale_temp_artifacts(workspace_root: Path, *, max_age_hours: float = 24.0
         pass
     tmp_root = Path(tempfile.gettempdir())
     if is_reparse_entry(tmp_root) or not tmp_root.is_dir():
-        diag_rm, base_rm, jrn_rm = [], [], []
+        diag_rm, base_rm, jrn_rm, sb_rm = [], [], [], []
     else:
-        diag_rm, base_rm, jrn_rm = _gc_diagnostics(tmp_root, active_h12, cutoff_ts, diag_keep_recent), _gc_base_cache(tmp_root, protected_h12s, cutoff_ts), _gc_empty_journals(tmp_root)
+        diag_rm = _gc_diagnostics(tmp_root, active_h12, cutoff_ts, diag_keep_recent)
+        base_rm = _gc_base_cache(tmp_root, protected_h12s, cutoff_ts)
+        jrn_rm = _gc_empty_journals(tmp_root, cutoff_ts=cutoff_ts)
+        sb_rm = _gc_stale_sandboxes(tmp_root, cutoff_ts)
     lanes_rm = _gc_inactive_empty_lanes(ws_res)
-    return {"diagnostics_removed": diag_rm, "base_cache_removed": base_rm, "journals_removed": jrn_rm, "lanes_removed": lanes_rm, "total_removed": len(diag_rm) + len(base_rm) + len(jrn_rm) + len(lanes_rm)}
+    return {
+        "diagnostics_removed": diag_rm,
+        "base_cache_removed": base_rm,
+        "journals_removed": jrn_rm,
+        "sandboxes_removed": sb_rm,
+        "lanes_removed": lanes_rm,
+        "total_removed": len(diag_rm) + len(base_rm) + len(jrn_rm) + len(sb_rm) + len(lanes_rm),
+    }

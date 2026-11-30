@@ -33,6 +33,7 @@ from _internal.healing_snapshot_rollback.models_and_io import (
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.paths import reconfigure_streams
+from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
 
@@ -63,6 +64,7 @@ class HealingSnapshotManager:
         repo_root: Optional[Path] = None,
     ):
         reconfigure_streams()
+        self.repo_root = Path(repo_root).resolve() if repo_root else None
         self.lane_id, self.base_temp_dir, self._proc_mutex_name = _resolve_lane_dir_and_mutex(
             base_temp_dir, lane_id, repo_root,
         )
@@ -80,6 +82,8 @@ class HealingSnapshotManager:
         return cand
 
     def _assert_dir_confined(self, target_dir: Path) -> Optional[Path]:
+        if is_reparse_entry(target_dir):
+            return None
         try:
             base_resolved = self.base_temp_dir.resolve()
             resolved = target_dir.resolve()
@@ -176,14 +180,19 @@ class HealingSnapshotManager:
         return FitnessReport(verdict=FitnessVerdict.NEUTRAL, current_passed=current_passed, current_failed=current_failed, prev_passed=prev_passed, prev_failed=prev_failed, exit_code=exit_code, reason="Test count unchanged or no monotonic gain.")
 
     def _resolve_snapshot_bundle(self, snapshot_id: str, snap_dir: Path) -> SnapshotBundle:
-        if snapshot_id not in self.active_snapshots:
-            self._load_manifest()
-        if snapshot_id not in self.active_snapshots:
+        with _MANIFEST_LOCK:
+            if snapshot_id in self.active_snapshots:
+                return self.active_snapshots[snapshot_id]
+        self._load_manifest()
+        with _MANIFEST_LOCK:
+            if snapshot_id in self.active_snapshots:
+                return self.active_snapshots[snapshot_id]
             local_manifest = snap_dir / "snapshot_manifest.json"
             if not local_manifest.exists():
                 raise KeyError(f"Unknown snapshot ID: {snapshot_id}")
-            self.active_snapshots[snapshot_id] = SnapshotBundle.model_validate_json(local_manifest.read_bytes().decode("utf-8", errors="replace"))
-        return self.active_snapshots[snapshot_id]
+            bundle = SnapshotBundle.model_validate_json(local_manifest.read_bytes().decode("utf-8", errors="replace"))
+            self.active_snapshots[snapshot_id] = bundle
+            return bundle
 
     def rollback(self, snapshot_id: str) -> Dict[str, bool]:
         snap_dir = self._resolve_confined_snapshot_dir(snapshot_id)
@@ -191,7 +200,10 @@ class HealingSnapshotManager:
         bundle = self._resolve_snapshot_bundle(snapshot_id, snap_dir)
         confined_backup = self._assert_dir_confined(Path(bundle.temp_backup_dir))
         backup_dir_str = str(confined_backup if confined_backup is not None else snap_dir)
-        return {fps: _restore_single_entry(Path(fps), fs, backup_dir_str, write_bin) for fps, fs in bundle.files.items()}
+        return {
+            fps: _restore_single_entry(Path(fps), fs, backup_dir_str, write_bin, repo_root=self.repo_root)
+            for fps, fs in bundle.files.items()
+        }
 
     def _cleanup_single_snapshot(self, snapshot_id: str) -> None:
         snap_dir = self._resolve_confined_snapshot_dir(snapshot_id)
@@ -204,6 +216,15 @@ class HealingSnapshotManager:
                 shutil.rmtree(confined, ignore_errors=True)
         if snap_dir.exists():
             shutil.rmtree(snap_dir, ignore_errors=True)
+
+    def _cleanup_orphan_snap_dirs(self) -> None:
+        if not self.base_temp_dir.is_dir():
+            return
+        for entry in list(self.base_temp_dir.iterdir()):
+            if entry.is_dir() and entry.name.startswith("snap_") and not is_reparse_entry(entry):
+                confined = self._assert_dir_confined(entry)
+                if confined is not None and confined.exists():
+                    shutil.rmtree(confined, ignore_errors=True)
 
     def _cleanup_all_snapshots(self) -> None:
         with _MANIFEST_LOCK, _manifest_file_mutex(self._proc_mutex_name):
@@ -218,6 +239,7 @@ class HealingSnapshotManager:
             confined = self._assert_dir_confined(Path(bundle.temp_backup_dir))
             if confined is not None and confined.exists():
                 shutil.rmtree(confined, ignore_errors=True)
+        self._cleanup_orphan_snap_dirs()
 
     def cleanup(self, snapshot_id: Optional[str] = None) -> None:
         if snapshot_id is not None:

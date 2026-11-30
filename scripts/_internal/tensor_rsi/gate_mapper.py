@@ -126,8 +126,9 @@ def write_active_session(
     key_path: Optional[Union[str, Path]] = None,
     ttl_seconds: int = 1800,
     lane_id: Optional[str] = None,
+    strict_verified: bool = False,
 ) -> None:
-    """Aggiorna ACTIVE.json o slot lane firmato HMAC con TTL in mutua esclusione."""
+    """Aggiorna ACTIVE.json o slot lane firmato HMAC con TTL e strict_verified in mutua esclusione."""
     claim_active_session_slot(
         root,
         session_id,
@@ -138,6 +139,7 @@ def write_active_session(
         key_path=key_path,
         ttl_seconds=ttl_seconds,
         write_file=True,
+        strict_verified=strict_verified,
     )
 
 

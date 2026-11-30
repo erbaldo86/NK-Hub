@@ -136,7 +136,7 @@ def main() -> int:
     evaluator = eval_cls()
     try:
         report = evaluator.evaluate_deltas(
-            exp_text, act_text, expected_kind=exp_kind
+            exp_text, act_text, expected_kind=exp_kind, actual_is_content=True
         )
     except (ValueError, FileNotFoundError, OSError) as exc:
         return _emit_dom_source_error(str(exc), bool(args.json), DOMEvaluationReport)

@@ -25,7 +25,7 @@ from _internal.nk_common.isolated_test_env import (  # noqa: F401
     _write_scoped_diag_report,
     win32_detached_flags,
 )
-from _internal.nk_common.lane_paths import resolve_staging_dir
+from _internal.nk_common.lane_paths import is_lane_container_entry, resolve_staging_dir
 from _internal.nk_common.nvme_base_cache import (  # noqa: F401
     clone_nvme_base_to_mirror, sync_nvme_base_cache,
 )
@@ -61,6 +61,25 @@ __all__ = [
     "win32_detached_flags", "is_temp_workspace", "safe_rmtree",
     "mirror_workspace_to_nvme", "run_detached_pytest",
 ]
+
+
+def _collect_staged_py_rel_paths(
+    ws_root: Path, staging_dir: Optional[Path], lane_id: Optional[str],
+) -> List[str]:
+    """Raccoglie i percorsi relativi .py in staging/lane per diff_branch_coverage."""
+    stg_src, norm_lane = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=staging_dir) if (lane_id is not None or staging_dir is not None) else ((ws_root / ".staging").resolve(), None)
+    if not (stg_src.is_dir() and not _is_reparse_entry(stg_src)):
+        return []
+    excl_lanes = norm_lane is None and stg_src.name == ".staging"
+    out: List[str] = []
+    for fp in sorted(stg_src.rglob("*.py")):
+        if not fp.is_file() or "__pycache__" in fp.parts or _is_reparse_entry(fp):
+            continue
+        rel = fp.relative_to(stg_src)
+        if excl_lanes and is_lane_container_entry(rel.parts):
+            continue
+        out.append(rel.as_posix())
+    return out
 
 
 def _copy_staging_to_mirror(
@@ -208,6 +227,7 @@ def run_detached_pytest(
     junit_flags, junit_xml_path = _resolve_junit_flag_path(extra_args, mirror_root / f"junit_{run_id}.xml")
     env = _prepare_detached_env(mirror_dir, apply_overlay)
     parallel_files = should_use_parallel_shards(norm_targets, extra_args, mirror_dir, env)
+    changed_py = _collect_staged_py_rel_paths(ws_root, staging_dir, lane_id) if coverage else []
     timed_out, rc, duration_s, mirror_cleaned, log_text = False, 1, 0.0, False, ""
     parsed: Dict[str, Any] = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "xfailed": 0, "deselected": 0}
     try:
@@ -226,7 +246,7 @@ def run_detached_pytest(
             single_env = {**env, "TEMP": str(s_tmp), "TMP": str(s_tmp), "TMPDIR": str(s_tmp), "NK_HOOKS_TEMP_DIR": str(s_hooks)}
             cmd = _build_single_pytest_cmd(norm_targets, basetemp, junit_flags, extra_args, coverage, cov_json, mirror_root, mirror_dir, single_env)
             rc, timed_out, duration_s, log_text = _run_single_detached_proc(cmd, mirror_dir, single_env, log_file, timeout_sec)
-        parsed = _extract_pytest_metrics(log_text, cov_json, junit_xml=junit_xml_path)
+        parsed = _extract_pytest_metrics(log_text, cov_json, junit_xml=junit_xml_path, changed_files=changed_py, fallback_grid_files=parallel_files or norm_targets)
     finally:
         if skip_mirror or not keep_mirror:
             mirror_cleaned = safe_rmtree(mirror_root)

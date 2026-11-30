@@ -3,6 +3,12 @@
     "version": "v1.0.0-Generation",
     "source_note": "NK-Orchestrator Multi-Profile Saturation Thresholds aligned to nk_context_sentry.py (GT-01) and nk_acs_fastguard.py (ACS)"
   },
+  "profile_aliases": {
+    "carbon": "generation",
+    "neon": "generation",
+    "pro": "generation",
+    "argon": "generation"
+  },
   "profiles": {
     "standard": {
       "description": "Profilo baseline predefinito di classe per i Golden Tests GT-01 e GT-02",
@@ -30,46 +36,7 @@
         "velocity_step_floor": 60,
         "velocity_jump": 20000,
         "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 60,
-        "caution_max_steps": 85,
-        "critical_max_steps": 100
       }
-    },
-    "neon": {
-      "description": "Profilo frontier ad alta capacita con branching massimo su ACS Z0",
-      "compaction_reset_marker": "<CONTEXT_SUMMARY>",
-      "tier1_token_cap": 1200,
-      "context_sentry": {
-        "green_step_threshold": 150,
-        "red_step_threshold": 250,
-        "green_token_threshold": 250000,
-        "red_token_threshold": 500000,
-        "actual_warn_tokens": 250000,
-        "actual_red_tokens": 480000,
-        "include_thinking_tokens": false,
-        "swarm_msg_hard_cap_mtu": 2000,
-        "swarm_msg_safe_mss": 1800
-      },
-      "autonomous_context_shield": {
-        "z1_tokens": 250000,
-        "z2_tokens": 375000,
-        "z3_tokens": 480000,
-        "z1_steps": 150,
-        "z2_steps": 200,
-        "z3_steps": 250,
-        "velocity_floor": 220000,
-        "velocity_step_floor": 120,
-        "velocity_jump": 35000,
-        "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 120,
-        "caution_max_steps": 180,
-        "critical_max_steps": 250
-      },
-      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
     },
     "generation": {
       "description": "Profilo sovrano predefinito in produzione per NK Hub Generation v1.0.0-Generation (alias automatico verso carbon)",
@@ -79,7 +46,7 @@
         "green_step_threshold": 150,
         "red_step_threshold": 250,
         "green_token_threshold": 250000,
-        "red_token_threshold": 500000,
+        "red_token_threshold": 480000,
         "actual_warn_tokens": 250000,
         "actual_red_tokens": 480000,
         "include_thinking_tokens": false,
@@ -97,79 +64,6 @@
         "velocity_step_floor": 120,
         "velocity_jump": 35000,
         "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 120,
-        "caution_max_steps": 180,
-        "critical_max_steps": 250
-      },
-      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
-    },
-    "carbon": {
-      "description": "Profilo ad alta capacita alias simmetrico di generation",
-      "compaction_reset_marker": "<CONTEXT_SUMMARY>",
-      "tier1_token_cap": 1200,
-      "context_sentry": {
-        "green_step_threshold": 150,
-        "red_step_threshold": 250,
-        "green_token_threshold": 250000,
-        "red_token_threshold": 500000,
-        "actual_warn_tokens": 250000,
-        "actual_red_tokens": 480000,
-        "include_thinking_tokens": false,
-        "swarm_msg_hard_cap_mtu": 2000,
-        "swarm_msg_safe_mss": 1800
-      },
-      "autonomous_context_shield": {
-        "z1_tokens": 250000,
-        "z2_tokens": 375000,
-        "z3_tokens": 480000,
-        "z1_steps": 150,
-        "z2_steps": 200,
-        "z3_steps": 250,
-        "velocity_floor": 220000,
-        "velocity_step_floor": 120,
-        "velocity_jump": 35000,
-        "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 120,
-        "caution_max_steps": 180,
-        "critical_max_steps": 250
-      },
-      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
-    },
-    "pro": {
-      "description": "Profilo frontier bilanciato con branching prudente <= 2",
-      "compaction_reset_marker": "<CONTEXT_SUMMARY>",
-      "tier1_token_cap": 1200,
-      "context_sentry": {
-        "green_step_threshold": 150,
-        "red_step_threshold": 250,
-        "green_token_threshold": 250000,
-        "red_token_threshold": 500000,
-        "actual_warn_tokens": 250000,
-        "actual_red_tokens": 480000,
-        "include_thinking_tokens": false,
-        "swarm_msg_hard_cap_mtu": 2000,
-        "swarm_msg_safe_mss": 1800
-      },
-      "autonomous_context_shield": {
-        "z1_tokens": 250000,
-        "z2_tokens": 375000,
-        "z3_tokens": 480000,
-        "z1_steps": 150,
-        "z2_steps": 200,
-        "z3_steps": 250,
-        "velocity_floor": 220000,
-        "velocity_step_floor": 120,
-        "velocity_jump": 35000,
-        "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 120,
-        "caution_max_steps": 180,
-        "critical_max_steps": 250
       },
       "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
     },
@@ -182,7 +76,7 @@
         "red_step_threshold": 140,
         "green_token_threshold": 100000,
         "red_token_threshold": 160000,
-        "actual_warn_tokens": 120000,
+        "actual_warn_tokens": 100000,
         "actual_red_tokens": 160000,
         "include_thinking_tokens": false,
         "swarm_msg_hard_cap_mtu": 2000,
@@ -199,45 +93,6 @@
         "velocity_step_floor": 80,
         "velocity_jump": 25000,
         "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 80,
-        "caution_max_steps": 115,
-        "critical_max_steps": 140
-      },
-      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
-    },
-    "argon": {
-      "description": "Profilo ad alta capacita mantenuto per continuita sui test di guardia",
-      "compaction_reset_marker": "<CONTEXT_SUMMARY>",
-      "tier1_token_cap": 1200,
-      "context_sentry": {
-        "green_step_threshold": 150,
-        "red_step_threshold": 250,
-        "green_token_threshold": 250000,
-        "red_token_threshold": 500000,
-        "actual_warn_tokens": 250000,
-        "actual_red_tokens": 480000,
-        "include_thinking_tokens": false,
-        "swarm_msg_hard_cap_mtu": 2000,
-        "swarm_msg_safe_mss": 1800
-      },
-      "autonomous_context_shield": {
-        "z1_tokens": 250000,
-        "z2_tokens": 375000,
-        "z3_tokens": 480000,
-        "z1_steps": 150,
-        "z2_steps": 200,
-        "z3_steps": 250,
-        "velocity_floor": 220000,
-        "velocity_step_floor": 120,
-        "velocity_jump": 35000,
-        "cooldown_s": 60
-      },
-      "runtime_sentinel": {
-        "green_max_steps": 120,
-        "caution_max_steps": 180,
-        "critical_max_steps": 250
       },
       "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
     }

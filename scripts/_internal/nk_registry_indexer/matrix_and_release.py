@@ -76,6 +76,16 @@ def generate_tas_certification_matrix_impl(self) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _is_excluded_release_file(
+    rel_posix: str, fname: str, suffix_low: str, excluded_dirs: Any, excluded_suffixes: Any, excluded_filenames: Any, excluded_prefixes: Any
+) -> bool:
+    if fname in excluded_filenames or fname.startswith(excluded_prefixes) or ".bak" in fname or suffix_low in excluded_suffixes:
+        return True
+    if any(part in excluded_dirs for part in rel_posix.split("/")):
+        return True
+    return rel_posix.startswith("nk_tracking/reports_and_briefs/IB-") and fname.endswith(".md")
+
+
 def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
     """Crea un pacchetto ZIP pulito con prefisso radice NK_Hub/ escludendo artefatti effimeri."""
     t0 = time.perf_counter()
@@ -84,58 +94,24 @@ def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
     tmp_zip = out_zip.with_suffix(f"{out_zip.suffix}.tmp")
 
     excluded_dirs = {
-        ".staging",
-        "__pycache__",
-        ".wal",
-        ".git",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".venv",
-        "venv",
-        "ENV",
-        "node_modules",
-        ".archive",
-        "anchor",
-        "handoff",
-        "cockpit",
-        "sessions",
+        ".staging", "__pycache__", ".wal", ".git", ".pytest_cache", ".mypy_cache",
+        ".ruff_cache", ".venv", "venv", "ENV", "node_modules", ".archive",
+        "anchor", "handoff", "cockpit", "sessions", "commit_train",
     }
     excluded_suffixes = (".pyc", ".pyo", ".pyd", ".tmp", ".log", ".zip")
     excluded_filenames = {
-        ".coverage",
-        ".wal_2pc.jsonl",
-        "session_anchor.jsonl",
-        "session_bootstrap_state.json",
-        "session_handoff_latest.json",
-        "next_session_prompt.md",
-        "active_context.md",
-        "dast_last_report.json",
+        ".coverage", ".wal_2pc.jsonl", "session_anchor.jsonl", "session_bootstrap_state.json",
+        "session_handoff_latest.json", "next_session_prompt.md", "active_context.md",
+        "dast_last_report.json", "rsi_telemetry.jsonl", "tensor_rsi_ledger.jsonl",
     }
-    excluded_prefixes = (
-        ".coverage.",
-        "dast_report_",
-        "FORENSIC_INSPECTOR_",
-        "PROMPT_A_",
-        "PROMPT_B_",
-    )
+    excluded_prefixes = (".coverage.", "dast_report_", "FORENSIC_INSPECTOR_", "PROMPT_A_", "PROMPT_B_")
 
     files_archived = 0
-    with zipfile.ZipFile(
-        tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED
-    ) as zf:
+    with zipfile.ZipFile(tmp_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for cur_root, dirnames, filenames in os.walk(self.workspace_root):
-            dirnames[:] = sorted(
-                d for d in dirnames if d not in excluded_dirs
-            )
+            dirnames[:] = sorted(d for d in dirnames if d not in excluded_dirs)
             cur_path = Path(cur_root)
             for fname in sorted(filenames):
-                if (
-                    fname in excluded_filenames
-                    or fname.startswith(excluded_prefixes)
-                    or ".bak" in fname
-                ):
-                    continue
                 fpath = cur_path / fname
                 try:
                     resolved_f = fpath.resolve()
@@ -143,15 +119,13 @@ def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
                     continue
                 if resolved_f in (out_zip, tmp_zip):
                     continue
-                if fpath.suffix.lower() in excluded_suffixes:
-                    continue
                 rel_posix = fpath.relative_to(self.workspace_root).as_posix()
-                if any(part in excluded_dirs for part in rel_posix.split("/")):
+                if _is_excluded_release_file(rel_posix, fname, fpath.suffix.lower(), excluded_dirs, excluded_suffixes, excluded_filenames, excluded_prefixes):
                     continue
                 zf.write(fpath, arcname=f"NK_Hub/{rel_posix}")
                 files_archived += 1
 
-        # Includi i manifesti Bridge alla radice ZIP (fuori NK_Hub/) e NK_External_Projects/.gitkeep
+        # Includi i manifesti Bridge alla radice ZIP (fuori NK_Hub/) e directory progetti esterni
         zf.writestr(
             ".agents/skills.json",
             '{\n  "entries": [\n    {\n      "path": "NK_Hub/.agents/skills"\n    }\n  ]\n}\n',
@@ -173,7 +147,9 @@ def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
         if bridge_text:
             zf.writestr(".agents/AGENTS.md", bridge_text)
         zf.writestr("NK_External_Projects/.gitkeep", "")
-        files_archived += 4 if bridge_text else 3
+        zf.writestr("NK Proget/Locale/.gitkeep", "")
+        zf.writestr("NK Proget/Online/.gitkeep", "")
+        files_archived += 6 if bridge_text else 5
 
     os.replace(str(tmp_zip), str(out_zip))
     size_bytes = out_zip.stat().st_size

@@ -88,12 +88,28 @@ def _cleanup_after_promote(
 def _promote_parent_tree(
     root: Path, norm_parent: str, *, base_seq: int, milestone: Optional[str], use_commit_train: bool,
     run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]],
+    cached_gate_res: Optional[Dict[str, Any]],
     allow_governance_override: bool, governance_override_reason: Optional[str], governance_token: Optional[str],
     sandbox_report: Optional[Union[str, Path, Dict[str, Any]]], git_sync: bool, verify_baseline: bool,
     key_path: Optional[Union[str, Path]], queue_path: Optional[Union[str, Path]],
 ) -> Tuple[Dict[str, Any], bool]:
     if use_commit_train:
-        adapted_gate = (lambda m_dir, v_seq: {**run_combined_gate_fn(m_dir, norm_parent), "validated_seq": v_seq}) if run_combined_gate_fn is not None else None
+        used_cache = False
+
+        def _adapted_gate(m_dir: Path, v_seq: int) -> Dict[str, Any]:
+            nonlocal used_cache
+            if (
+                not used_cache
+                and cached_gate_res is not None
+                and base_seq >= 0
+                and int(v_seq) == int(base_seq)
+            ):
+                used_cache = True
+                return {**cached_gate_res, "validated_seq": v_seq}
+            assert run_combined_gate_fn is not None
+            return {**run_combined_gate_fn(m_dir, norm_parent), "validated_seq": v_seq}
+
+        adapted_gate = _adapted_gate if run_combined_gate_fn is not None else None
         ct_res = run_commit_train_promote(
             repo_root=root, lane_id=norm_parent, base_seq=base_seq, milestone=milestone, git_sync=git_sync,
             verify_baseline=verify_baseline, cleanup_staging=True, run_gates_fn=adapted_gate,
@@ -121,7 +137,8 @@ def _materialize_snapshot_and_promote(
             _materialize_parent_verified(root, parent_stg, norm_parent, tmp_merge, merged_files, merged_deletes, src_hashes)
             promo_res, promo_ok = _promote_parent_tree(
                 root, norm_parent, base_seq=kw["base_seq"], milestone=kw["milestone"], use_commit_train=kw["use_commit_train"],
-                run_combined_gate_fn=kw["run_combined_gate_fn"], allow_governance_override=kw["allow_governance_override"],
+                run_combined_gate_fn=kw["run_combined_gate_fn"], cached_gate_res=kw["cached_gate_res"],
+                allow_governance_override=kw["allow_governance_override"],
                 governance_override_reason=kw["governance_override_reason"], governance_token=kw["governance_token"],
                 sandbox_report=kw["sandbox_report"], git_sync=kw["git_sync"], verify_baseline=kw["verify_baseline"],
                 key_path=kw["key_path"], queue_path=kw["queue_path"],
@@ -194,10 +211,12 @@ def consolidate_sublanes_and_promote(
             return {"passed": False, "status": "COMBINED_GATE_FAILED", "parent_lane": norm_parent, "sublanes": sub_names, "gate_result": gate_res}
         promo_res, promo_ok = _materialize_and_promote_locked(
             root, norm_parent, parent_stg, sublanes, tmp_merge, merged_files, merged_deletes, src_hashes,
-            base_seq=eff_base_seq, milestone=milestone, use_commit_train=use_commit_train, run_combined_gate_fn=run_combined_gate_fn,
-            cleanup_sublanes=cleanup_sublanes, release_sublanes=release_sublanes, allow_governance_override=allow_governance_override,
-            governance_override_reason=governance_override_reason, governance_token=governance_token, sandbox_report=sandbox_report,
-            git_sync=git_sync, verify_baseline=verify_baseline, key_path=key_path, queue_path=queue_path,
+            base_seq=eff_base_seq, milestone=milestone, use_commit_train=use_commit_train,
+            run_combined_gate_fn=run_combined_gate_fn, cached_gate_res=gate_res,
+            cleanup_sublanes=cleanup_sublanes, release_sublanes=release_sublanes,
+            allow_governance_override=allow_governance_override, governance_override_reason=governance_override_reason,
+            governance_token=governance_token, sandbox_report=sandbox_report, git_sync=git_sync,
+            verify_baseline=verify_baseline, key_path=key_path, queue_path=queue_path,
         )
     finally:
         safe_rmtree(tmp_merge)

@@ -26,9 +26,9 @@ _DEFAULT_ACS: Dict[str, int] = {
     "velocity_floor": 220_000, "velocity_step_floor": 120, "velocity_jump": 35_000,
 }
 _DEFAULT_CELLS: Dict[Tuple[ACSZoneLiteral, ModelTierLiteral], Dict[str, Any]] = {
-    ("Z0", "NEON"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
-    ("Z0", "CARBON_GEN"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
-    ("Z0", "PRO"): {"br": 2, "del": False, "fan": 2, "it_c": 3, "it_m": 2, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
+    ("Z0", "NEON"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
+    ("Z0", "CARBON_GEN"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
+    ("Z0", "PRO"): {"br": 2, "del": False, "fan": 2, "it_c": 3, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
     ("Z0", "FLASH"): {"br": 1, "del": True, "fan": 1, "it_c": 2, "it_m": 1, "pm": "FAST_MARK_ISOLATED", "cmp": False, "hlt": False},
     ("Z0", "STANDARD"): {"br": 2, "del": False, "fan": 1, "it_c": 2, "it_m": 1, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
     ("Z1", "NEON"): {"br": 1, "del": True, "fan": 2, "it_c": 2, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": False, "hlt": False},
@@ -132,13 +132,15 @@ def _select_acs_zone(
 
 
 def _merge_acs_profile(cfg_json: Dict[str, Any], active_profile: str) -> Dict[str, Any]:
-    """Fonde le soglie ACS top-level con il profilo attivo per read_acs_state."""
+    """Fonde le soglie ACS top-level con il profilo attivo (supporta profile_aliases)."""
     merged: Dict[str, Any] = {**_DEFAULT_ACS}
     top_acs = cfg_json.get("autonomous_context_shield")
     if isinstance(top_acs, dict):
         merged.update(top_acs)
     profiles_map = cfg_json.get("profiles")
-    prof_entry = profiles_map.get(active_profile) if isinstance(profiles_map, dict) else None
+    aliases = cfg_json.get("profile_aliases")
+    eff_prof = str(aliases.get(active_profile, active_profile)).strip().lower() if isinstance(aliases, dict) else active_profile
+    prof_entry = (profiles_map.get(active_profile) or profiles_map.get(eff_prof)) if isinstance(profiles_map, dict) else None
     if isinstance(prof_entry, dict) and isinstance(prof_entry.get("autonomous_context_shield"), dict):
         merged.update(prof_entry["autonomous_context_shield"])
     return merged

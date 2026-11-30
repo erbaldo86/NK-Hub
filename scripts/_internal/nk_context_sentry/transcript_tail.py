@@ -10,12 +10,25 @@ from typing import Any, Dict, List, Optional
 
 from _internal.nk_context_sentry.thresholds_proxy import (
     COMPACTION_SUMMARY_MARKER,
-    CONTEXT_BACKSCAN_CHUNK_BYTES,
-    CONTEXT_MAX_SCAN_BYTES,
+    CONTEXT_BACKSCAN_CHUNK_BYTES,  # noqa: F401
+    CONTEXT_MAX_SCAN_BYTES,  # noqa: F401
     HIGH_CAPACITY_PROFILES,
     _contains_compaction_marker,
-    has_compaction_candidate_bytes,
+    has_compaction_candidate_bytes,  # noqa: F401
 )
+from _internal.nk_context_sentry.transcript_tail_helpers import (  # noqa: F401
+    compute_tail_resilience_flags_impl,
+    find_last_compaction_offset_core,
+)
+
+
+def find_last_compaction_offset_impl(transcript_path: Path) -> int:
+    """Esegue un backscan a chunk da 64 KB (<= 50 MB) per l'ultimo checkpoint."""
+    return find_last_compaction_offset_core(
+        transcript_path,
+        chunk_bytes=int(CONTEXT_BACKSCAN_CHUNK_BYTES),
+        max_scan_bytes=int(CONTEXT_MAX_SCAN_BYTES),
+    )
 
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^\)]+\)")
 _CODE_SPAN_RE = re.compile(r"`[^`]+`")
@@ -33,92 +46,6 @@ def _get_transcript_tools() -> Any:
         return _tt
 
 
-def find_last_compaction_offset_impl(transcript_path: Path) -> int:
-    """Esegue un backscan a chunk da 64 KB (<= 50 MB) per l'ultimo checkpoint."""
-    try:
-        with open(transcript_path, "rb") as bf:
-            bf.seek(0, 2)
-            file_size = bf.tell()
-            if file_size <= 0:
-                return 0
-            min_offset = max(0, file_size - CONTEXT_MAX_SCAN_BYTES)
-            end = file_size
-            carry = b""
-            fallback_start = 0
-            while end > min_offset:
-                start = max(min_offset, end - CONTEXT_BACKSCAN_CHUNK_BYTES)
-                bf.seek(start)
-                raw = bf.read(end - start)
-                buf = raw + carry
-                if start > 0:
-                    first_nl = buf.find(b"\n")
-                    if first_nl == -1:
-                        if start <= min_offset:
-                            fallback_start = start
-                            break
-                        carry = buf
-                        end = start
-                        continue
-                    carry = buf[: first_nl + 1]
-                    scan_slice = buf[first_nl + 1 :]
-                    slice_base = start + first_nl + 1
-                else:
-                    carry = b""
-                    scan_slice = buf
-                    slice_base = 0
-
-                pos = len(scan_slice)
-                while pos > 0:
-                    nl = scan_slice.rfind(b"\n", 0, pos)
-                    line_start = (nl + 1) if nl != -1 else 0
-                    raw_line = scan_slice[line_start:pos].rstrip(b"\r\n")
-                    if raw_line and has_compaction_candidate_bytes(raw_line):
-                        line_str = raw_line.decode("utf-8", errors="replace").strip()
-                        try:
-                            data = json.loads(line_str)
-                            if isinstance(data, dict) and _contains_compaction_marker(
-                                line_str, data
-                            ):
-                                return slice_base + line_start
-                        except Exception:
-                            pass
-                    pos = nl if nl != -1 else 0
-
-                if start <= min_offset:
-                    fallback_start = slice_base if min_offset > 0 else 0
-                    break
-                end = start
-            return fallback_start
-    except Exception:
-        return 0
-
-
-def compute_tail_resilience_flags_impl(
-    transcript_path: Path,
-    estimated_tokens: int,
-    actual_tokens: Optional[int],
-) -> Dict[str, Any]:
-    """Calcola kv_cache_cold_risk e rpc_stream_burst_risk sulla coda."""
-    try:
-        from nk_session_bootstrap import _inspect_tail_resilience_risks
-    except ImportError:
-        try:
-            from scripts.nk_session_bootstrap import _inspect_tail_resilience_risks
-        except ImportError:
-            return {
-                "kv_cache_cold_risk": False,
-                "rpc_stream_burst_risk": False,
-                "idle_gap_seconds": 0.0,
-            }
-    safe_actual = (
-        actual_tokens
-        if isinstance(actual_tokens, int) and not isinstance(actual_tokens, bool)
-        else 0
-    )
-    eff_est = max(0, safe_actual) if safe_actual > 0 else estimated_tokens
-    return _inspect_tail_resilience_risks(transcript_path, est_tokens=eff_est)
-
-
 def analyze_transcript_impl(
     sentry: Any,
     transcript_path: Path,
@@ -128,7 +55,7 @@ def analyze_transcript_impl(
 ) -> Dict[str, Any]:
     """Analizza transcript.jsonl in Dual-Schema dall'ultimo <CONTEXT_SUMMARY>."""
     transcript_path = Path(transcript_path).resolve()
-    active_profile = (profile or sentry.profile or "standard").lower().strip()
+    active_profile = (profile or sentry.profile or "generation").lower().strip()
     if isinstance(actual_context_tokens, bool) or not isinstance(
         actual_context_tokens, int
     ):

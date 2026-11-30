@@ -81,12 +81,39 @@ try {
         Write-Host "[WARN] File .agents/AGENTS.md non trovato." -ForegroundColor Yellow
     }
 
+    if (Test-Path ".agents/plugins/nk-gate/mcp_config.json") {
+        python -S -B -u -c "import json, pathlib; d = json.loads(pathlib.Path('.agents/plugins/nk-gate/mcp_config.json').read_text(encoding='utf-8')); srv = d['mcpServers']['nk-sovereign-mcp']; args = srv['args']; assert srv['command'] == 'python' and all(f in args for f in ('-I', '-S', '-B', '-u')) and any('nk_sovereign_mcp.py' in str(a) for a in args); print('[OK] mcp_config.json valido:', srv['command'], ' '.join(args))"
+        if ($LASTEXITCODE -ne 0) { throw "Validazione mcp_config.json fallita ($LASTEXITCODE)." }
+    } else {
+        Write-Host "[WARN] File .agents/plugins/nk-gate/mcp_config.json non trovato." -ForegroundColor Yellow
+    }
+
     $ReqFile = if (Test-Path "nk_docs_and_setup/requirements.txt") { "nk_docs_and_setup/requirements.txt" } elseif (Test-Path "requirements.txt") { "requirements.txt" } else { $null }
     if ($ReqFile) {
         Write-Host "[INFO] Installazione dipendenze da $ReqFile..." -ForegroundColor Cyan
         python -B -u -m pip install --disable-pip-version-check -r $ReqFile
         if ($LASTEXITCODE -ne 0) { throw "Installazione dipendenze fallita ($LASTEXITCODE)." }
         Write-Host "[OK] Dipendenze installate con successo." -ForegroundColor Green
+    }
+
+    $AnchorDir = Join-Path $HubRoot "nk_tracking\anchor"
+    $AnchorFile = Join-Path $AnchorDir "session_anchor.jsonl"
+    if (-not (Test-Path $AnchorDir)) {
+        New-Item -ItemType Directory -Path $AnchorDir -Force | Out-Null
+    }
+    if (-not (Test-Path $AnchorFile)) {
+        $InitUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        $AnchorInit = "{`"event`":`"INSTALLER_INITIALIZED`",`"timestamp`":`"$InitUtc`",`"status`":`"INITIALIZED`"}`n"
+        [System.IO.File]::WriteAllText($AnchorFile, $AnchorInit, $Utf8NoBom)
+        Write-Host "[OK] Inizializzato session_anchor.jsonl canonico." -ForegroundColor Green
+    }
+    if ((Test-Path "scripts/_internal/nk_common/session_grant_store.py") -and (Test-Path "scripts/_internal/nk_common/report_signing.py")) {
+        python -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.report_signing import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
+        if ($LASTEXITCODE -ne 0) { throw "Inizializzazione chiavi HMAC S-OMEGA fallita ($LASTEXITCODE)." }
+    }
+    if (Test-Path "scripts/rsi_convergence_engine.py") {
+        python -B -u -c "import sys; sys.path.insert(0, 'scripts'); from rsi_convergence_engine import ensure_canary_holdout_file; print('[CANARY-INIT]', ensure_canary_holdout_file())"
+        if ($LASTEXITCODE -ne 0) { throw "Inizializzazione canary holdout fallita ($LASTEXITCODE)." }
     }
 
     if (Test-Path "scripts/nk_session_bootstrap.py") {
@@ -97,9 +124,16 @@ try {
         python -B -u scripts/nk_registry_indexer.py --verify
         if ($LASTEXITCODE -ne 0) { throw "Verifica registro fallita ($LASTEXITCODE)." }
     }
+    if (Test-Path "scripts/nk_sovereign_mcp.py") {
+        $McpSmokeReq = "{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"initialize`",`"params`":{`"protocolVersion`":`"2024-11-05`"}}`n{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"tools/list`",`"params`":{}}"
+        $McpSmokeOut = $McpSmokeReq | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root $HubRoot
+        if ($LASTEXITCODE -ne 0) { throw "Smoke test JSON-RPC nk_sovereign_mcp.py fallito ($LASTEXITCODE)." }
+        $McpSmokeOut | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 8, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tool')"
+        if ($LASTEXITCODE -ne 0) { throw "Validazione output JSON-RPC nk_sovereign_mcp.py fallita ($LASTEXITCODE)." }
+    }
     if ((Test-Path "scripts/rsi_convergence_engine.py") -and (Test-Path "tests")) {
         Write-Host "[INFO] Esecuzione verifica reale RSI (SSOT: nk_tracking/quality_baseline.json)..." -ForegroundColor Cyan
-        python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify
+        python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
         if ($LASTEXITCODE -ne 0) { throw "Verifica convergenza RSI fallita ($LASTEXITCODE)." }
     } elseif ((Test-Path "scripts/platform_runner.py") -and (Test-Path "tests")) {
         Write-Host "[INFO] Esecuzione verifica pytest isolata su NVMe (%TEMP%)..." -ForegroundColor Cyan
@@ -115,3 +149,4 @@ try {
 } finally {
     Pop-Location
 }
+

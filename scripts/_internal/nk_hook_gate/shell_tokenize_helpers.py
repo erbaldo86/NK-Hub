@@ -1,4 +1,4 @@
-"""Helper di quoting, deoffuscamento backtick e bilanciamento parentesi per shell_tokenize."""
+"""Helper di quoting, here-string PowerShell, backtick e bilanciamento parentesi per shell_tokenize."""
 
 from __future__ import annotations
 
@@ -8,12 +8,41 @@ from typing import List, Optional, Tuple
 
 from _internal.nk_hook_gate.constants import _strip_wrapping_quotes
 
+_HERE_STRING_START_RE = re.compile(r"^@(['\"])[ \t]*\r?\n")
+
 
 def _norm_cmd_verb(tok: str) -> str:
     """Normalizza il nome di un eseguibile shell eliminando &, parentesi, percorso e .exe."""
     cleaned = _strip_wrapping_quotes(tok).lstrip("&({").rstrip(")}").strip("\"'").replace("\\", "/")
     base = os.path.basename(cleaned).lower()
     return base[:-4] if base.endswith(".exe") else base
+
+
+def _match_here_string_open(text: str, idx: int) -> Optional[Tuple[int, str]]:
+    """Se idx apre una here-string PowerShell @' o @\", restituisce (body_start, quote_char)."""
+    if idx + 2 >= len(text) or text[idx] != "@" or text[idx + 1] not in ("'", '"'):
+        return None
+    m = _HERE_STRING_START_RE.match(text[idx:])
+    if not m:
+        return None
+    return idx + len(m.group(0)), m.group(1)
+
+
+def _find_here_string_close(text: str, body_start: int, q_char: str) -> int:
+    """Restituisce l'indice dopo '@ o \"@ di chiusura here-string, oppure -1 se non chiusa."""
+    marker = f"{q_char}@"
+    n = len(text)
+    pos = body_start
+    while pos < n:
+        hit = text.find(marker, pos)
+        if hit == -1:
+            return -1
+        if hit > 0 and text[hit - 1] == "\n":
+            after = hit + 2
+            if after >= n or text[after] in (" ", "\t", "\r", "\n", ";", "|", "&", ")", "}"):
+                return after
+        pos = hit + 1
+    return -1
 
 
 def _step_single_q(text: str, idx: int, n: int) -> Tuple[int, bool]:
@@ -55,25 +84,34 @@ def _skip_double_quoted_span(text: str, idx: int, n: int) -> Tuple[int, bool]:
     return idx + 1, (ch != '"')
 
 
+def _here_string_end_idx(text: str, idx: int, n: int, single_only: bool = False) -> Optional[int]:
+    hs = _match_here_string_open(text, idx)
+    if hs is None or (single_only and hs[1] != "'"):
+        return None
+    close_i = _find_here_string_close(text, hs[0], hs[1])
+    return close_i if close_i != -1 else n
+
+
+def _is_backtick_obf_char(text: str, idx: int, n: int) -> bool:
+    return text[idx] == "`" and idx + 1 < n and bool(re.match(r"[a-zA-Z0-9_./\\:-]", text[idx + 1]))
+
+
 def _has_unquoted_ps_backtick_obfuscation(cmd_str: str) -> bool:
     """Rileva backtick di offuscamento PowerShell fuori dalle stringhe quotate."""
     if "`" not in cmd_str:
         return False
-    in_single = False
-    in_double = False
-    idx = 0
-    n = len(cmd_str)
+    in_single, in_double, idx, n = False, False, 0, len(cmd_str)
     while idx < n:
         ch = cmd_str[idx]
         if in_single:
             idx, in_single = _step_single_q(cmd_str, idx, n)
         elif in_double:
             idx, in_double = _skip_double_quoted_span(cmd_str, idx, n)
-        elif ch == "'":
-            in_single, idx = True, idx + 1
-        elif ch == '"':
-            in_double, idx = True, idx + 1
-        elif ch == "`" and idx + 1 < n and re.match(r"[a-zA-Z0-9_./\\:-]", cmd_str[idx + 1]):
+        elif ch == "@" and (hs_end := _here_string_end_idx(cmd_str, idx, n)) is not None:
+            idx = hs_end
+        elif ch in ("'", '"'):
+            in_single, in_double, idx = (ch == "'"), (ch == '"'), idx + 1
+        elif _is_backtick_obf_char(cmd_str, idx, n):
             return True
         else:
             idx += 1
@@ -81,13 +119,10 @@ def _has_unquoted_ps_backtick_obfuscation(cmd_str: str) -> bool:
 
 
 def _deobfuscate_ps_backticks(cmd_str: str) -> str:
-    """Rimuove i backtick di offuscamento PowerShell fuori dalle stringhe a singolo apice."""
+    """Rimuove i backtick di offuscamento PowerShell fuori dalle stringhe a singolo apice e here-string @'."""
     if "`" not in cmd_str:
         return cmd_str
-    out: List[str] = []
-    in_single = False
-    idx = 0
-    n = len(cmd_str)
+    out, in_single, idx, n = [], False, 0, len(cmd_str)
     while idx < n:
         ch = cmd_str[idx]
         if in_single:
@@ -95,12 +130,16 @@ def _deobfuscate_ps_backticks(cmd_str: str) -> str:
             out.append(cmd_str[idx:nxt])
             idx = nxt
             continue
+        if ch == "@" and (hs_end := _here_string_end_idx(cmd_str, idx, n, single_only=True)) is not None:
+            out.append(cmd_str[idx:hs_end])
+            idx = hs_end
+            continue
         if ch == "'":
             in_single = True
             out.append(ch)
             idx += 1
             continue
-        if ch == "`" and idx + 1 < n and re.match(r"[a-zA-Z0-9_./\\:-]", cmd_str[idx + 1]):
+        if _is_backtick_obf_char(cmd_str, idx, n):
             idx += 1
             continue
         out.append(ch)
@@ -145,14 +184,7 @@ def _clean_wrapped_inner(raw: str) -> str:
     return inner
 
 
-_DEPTH_DELTAS = {
-    "(": (1, 0, 0),
-    ")": (-1, 0, 0),
-    "[": (0, 1, 0),
-    "]": (0, -1, 0),
-    "{": (0, 0, 1),
-    "}": (0, 0, -1),
-}
+_DEPTH_DELTAS = {"(": (1, 0, 0), ")": (-1, 0, 0), "[": (0, 1, 0), "]": (0, -1, 0), "{": (0, 0, 1), "}": (0, 0, -1)}
 
 
 def _step_paren_quote(text: str, idx: int, n: int, quote_ch: str) -> Tuple[int, str]:

@@ -118,6 +118,12 @@ def _cached_sentry_hit(
     return cached_out
 
 
+def _resolve_brain_dir() -> Path:
+    raw_home = os.environ.get("USERPROFILE", "").strip()
+    home_p = Path(raw_home) if raw_home else Path.home()
+    return home_p / ".gemini" / "antigravity" / "brain"
+
+
 def verify_context_sentry(
     self_obj: Any,
     use_fast_cache: bool = False,
@@ -177,13 +183,7 @@ def verify_context_sentry(
                 transcript_file = None
 
     if transcript_file is None:
-        brain_dir = (
-            Path(os.environ.get("USERPROFILE", ""))
-            / ".gemini"
-            / "antigravity"
-            / "brain"
-        )
-        transcript_file = self_obj._find_recent_transcript(brain_dir)
+        transcript_file = self_obj._find_recent_transcript(_resolve_brain_dir())
 
     if not transcript_file or not transcript_file.exists():
         return {

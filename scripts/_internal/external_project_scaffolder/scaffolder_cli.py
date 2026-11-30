@@ -19,6 +19,7 @@ from _internal.external_project_scaffolder.templates import (
     build_pentad_genome_templates,
     build_static_project_templates,
 )
+from _internal.nk_common.io import atomic_write_text
 from _internal.nk_common.paths import (
     is_nk_proget_online_path,
     reconfigure_streams,
@@ -31,8 +32,7 @@ def _resolve_default_external_root(ws_root: Path) -> Path:
     locale_root, _ = resolve_nk_proget_roots(ws_root)
     if locale_root is not None and locale_root.exists():
         return locale_root
-    legacy_inner = ws_root / "NK_External_Projects"
-    return legacy_inner if legacy_inner.exists() else (ws_root.parent / "NK_External_Projects")
+    return ws_root.parent / "NK_External_Projects"
 
 
 class ExternalProjectScaffolder:
@@ -129,13 +129,7 @@ class ExternalProjectScaffolder:
             (self.target_dir, self.hub_root),
             (real_target, real_hub),
         ):
-            is_inside_hub = cand_t == cand_h or (
-                cand_h in cand_t.parents
-                and (
-                    "NK_External_Projects" not in cand_t.parts
-                    or cand_t.name == "NK_External_Projects"
-                )
-            )
+            is_inside_hub = cand_t == cand_h or cand_h in cand_t.parents
             if is_inside_hub:
                 raise ValueError(
                     f"Violazione [RULE-PROJECT-ISOLATION]: la cartella target '{self.target_dir}' "
@@ -205,6 +199,8 @@ class ExternalProjectScaffolder:
                 d.mkdir(parents=True, exist_ok=True)
             created_dirs.append(str(d))
 
+        skip_sym = _facade_attr("_is_symlink_or_reparse", _is_symlink_or_reparse)
+
         def _write_file(rel_path: str, content: str) -> None:
             if ".." in Path(rel_path).parts:
                 raise ValueError(
@@ -218,7 +214,9 @@ class ExternalProjectScaffolder:
                     return
             if not is_dry_run:
                 fpath.parent.mkdir(parents=True, exist_ok=True)
-                fpath.write_text(content, encoding="utf-8")
+                ok, err = atomic_write_text(fpath, content, reparse_check=skip_sym)
+                if not ok:
+                    raise OSError(err or f"Scrittura atomica fallita per {fpath}")
             created_files.append(rel_path)
 
         static_map = build_static_project_templates(self.project_name, self.target_dir)
@@ -232,7 +230,6 @@ class ExternalProjectScaffolder:
         ):
             _write_file(rel_p, static_map[rel_p])
 
-        skip_sym = _facade_attr("_is_symlink_or_reparse", _is_symlink_or_reparse)
         pentad_files = build_pentad_genome_templates(self.project_name)
         for p_name, p_body in pentad_files.items():
             legacy_cand = self.target_dir / "genome" / p_name

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Sequence, Set, Tuple
+from pathlib import Path
+from typing import Any, List, Optional, Sequence, Set, Tuple, Union
 
-from _internal.nk_common.catalog import get_skill_routing_rules
 from _internal.vibe_sprint_router.constants_core import (
     DOMAIN_TO_NATIVE_SUBAGENT,
     _AUDIT_FORENSIC_WORD_RE,
@@ -18,7 +18,31 @@ from _internal.vibe_sprint_router.constants_core import (
 )
 from _internal.vibe_sprint_router.write_intent import _has_imperative_write_keyword
 
-SKILL_ROUTING_RULES = get_skill_routing_rules()
+_SKILL_ROUTING_RULES_CACHE: Any = None
+
+
+def get_skill_routing_rules(
+    workspace_root: Optional[Union[str, Path]] = None,
+) -> Tuple[Tuple[str, str, str, str, Tuple[str, ...]], ...]:
+    """Delega pigramente a nk_common.catalog.get_skill_routing_rules."""
+    from _internal.nk_common.catalog import get_skill_routing_rules as _impl
+
+    return _impl(workspace_root)
+
+
+def _get_skill_routing_rules() -> Any:
+    """Carica pigramente SKILL_ROUTING_RULES al primo utilizzo effettivo."""
+    global _SKILL_ROUTING_RULES_CACHE
+    if _SKILL_ROUTING_RULES_CACHE is None:
+        _SKILL_ROUTING_RULES_CACHE = get_skill_routing_rules()
+    return _SKILL_ROUTING_RULES_CACHE
+
+
+def __getattr__(name: str) -> Any:
+    if name == "SKILL_ROUTING_RULES":
+        return _get_skill_routing_rules()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _MatchTuple = Tuple[int, int, int, int, int, int, str, str, str, str, List[str]]
 _DOM03_BUILDER_SKILLS: Set[str] = {"NK-Python-Async-Builder", "NK-Delta-Architect"}
@@ -225,7 +249,7 @@ def _match_granular_skills(text_low: str) -> List[Tuple[str, str, str, str, List
     """Valuta le regole granulari di skill restituendo le corrispondenze ordinate per punteggio."""
     write_active = _is_write_override_active(text_low)
     matches: List[_MatchTuple] = []
-    for idx, (sk_name, dom_id, dom_name, subagent, kws) in enumerate(SKILL_ROUTING_RULES):
+    for idx, (sk_name, dom_id, dom_name, subagent, kws) in enumerate(_get_skill_routing_rules()):
         score, multi_hits, exact_hits, max_kw_len, hits = _score_skill_rule(
             sk_name, kws, text_low, has_write=write_active
         )

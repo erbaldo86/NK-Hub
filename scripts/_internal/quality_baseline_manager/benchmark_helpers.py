@@ -217,7 +217,10 @@ def _compute_qbm_counts(parsed: Dict[str, Any], rc: int) -> Tuple[int, int, int,
     return passed, failed, skipped, xfailed, deselected, total, pass_rate
 
 
-def _format_qbm_live_result(parsed: Dict[str, Any], cov_metrics: Dict[str, float], duration_s: float, rc: int, skills_cnt: int, sast_cnt: Optional[int]) -> Dict[str, Any]:
+def _format_qbm_live_result(
+    parsed: Dict[str, Any], cov_metrics: Dict[str, float], duration_s: float, rc: int, skills_cnt: int, sast_cnt: Optional[int],
+    *, cov_duration_s: Optional[float] = None,
+) -> Dict[str, Any]:
     """Compone il dizionario metriche Schema v2 dal riepilogo pytest e coverage."""
     passed, failed, skipped, xfailed, deselected, total, pass_rate = _compute_qbm_counts(parsed, rc)
     result: Dict[str, Any] = {
@@ -225,6 +228,8 @@ def _format_qbm_live_result(parsed: Dict[str, Any], cov_metrics: Dict[str, float
         "unit_tests_pass_pct": pass_rate, "pass_rate_pct": pass_rate,
         "failed_tests": failed, "tests_skipped": skipped, "pytest_duration_s": duration_s,
     }
+    if cov_duration_s is not None:
+        result["pytest_coverage_duration_s"] = cov_duration_s
     if xfailed > 0:
         result["tests_xfailed"] = xfailed
     if deselected > 0:

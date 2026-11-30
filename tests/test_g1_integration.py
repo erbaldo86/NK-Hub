@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 Suite integration Grid G1 Zero-Mock per Promoter/JournalV3, Commit Train OCC, Sublanes e Tensor-RSI FSM.
-Modulo: tests/test_g1_integration.py (C-013, C-014, C-015, C-019).
+Modulo: tests/test_g1_integration.py (C-013, C-014, C-015, C-019, C-074).
 """
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import hmac
 import json
@@ -41,6 +42,8 @@ from _internal.tensor_rsi import (
 from _internal.win32_2pc_engine import (
     commit_train_orchestrator as w2_cto,
     delta_regate as w2_dr,
+    governance_auth as gov_auth,
+    staging_guards as w2_sg,
     sublane_consolidator as w2_sub,
     tensor_session_guard as w2_tsg,
 )
@@ -54,6 +57,29 @@ from _internal.win32_2pc_engine.promoter import promote_staging_to_production
 from _internal.win32_2pc_engine.sublane_consolidator import consolidate_sublanes_and_promote
 
 pytestmark = [pytest.mark.integration, pytest.mark.grid_g1]
+
+
+def _gate_audit_mirror(mirror_dir: Path, seq: int) -> Dict[str, Any]:
+    """Esegue l'audit AST reale sul mirror di consolidamento Commit Train."""
+    rep = w2_dr._audit_scripts_tree(mirror_dir)
+    return {
+        "passed": bool(rep.get("passed", False)),
+        "validated_seq": seq,
+        "violations": list(rep.get("violations", [])),
+    }
+
+
+def _sublane_gate_check(tmp_merge: Path, _parent: str) -> Dict[str, Any]:
+    """Verifica sintassi AST Python e validita JSON sui file fusi in sublane."""
+    ok_j, j_errs = w2_sg.validate_staging_json_files(tmp_merge)
+    if not ok_j:
+        return {"passed": False, "violations": j_errs}
+    for py_f in tmp_merge.rglob("*.py"):
+        try:
+            ast.parse(py_f.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError) as exc:
+            return {"passed": False, "violations": [f"{py_f.name}: {exc}"]}
+    return {"passed": True}
 
 
 def _mk_snap(**overrides: Any) -> tr_sch.MetricSnapshot:
@@ -168,6 +194,129 @@ def _remove_junction(link_path: Path) -> None:
         link_path.unlink()
 
 
+def _exercise_policy_tensor_branches(ws: Path, hooks_dir: Path) -> None:
+    sat = ws / ".staging" / "nk_genome" / "configs" / "saturation_thresholds.json"
+    sat.parent.mkdir(parents=True, exist_ok=True)
+    sat.write_text("{bad", encoding="utf-8")
+    empty_ov = tr_pol._load_json_overlay(ws, "nk_genome/configs/saturation_thresholds.json")
+    sat.unlink()
+    merged = tr_pol._merge_acs_profile({"autonomous_context_shield": {"z1_tokens": 100}, "profiles": {"generation": {"autonomous_context_shield": {"z2_tokens": 200}}}}, "generation")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("NK_CONVERSATION_ID", "cid_env_1")
+        cid_env = tr_pol.resolve_conversation_id(None, ws)
+        fg_p = hooks_dir / "nk_hooks" / f"fastguard_{cid_env}.json"
+        fg_p.parent.mkdir(parents=True, exist_ok=True)
+        fg_p.write_text("[]", encoding="utf-8")
+        fg_bad = tr_pol._read_fastguard_dict(cid_env, ws)
+        fg_p.write_text(json.dumps({"last_actual_tokens": 230_000, "last_velocity_delta": 50_000}), encoding="utf-8")
+        z_spike = tr_pol.read_acs_state(ws, conversation_id=cid_env)
+        mp.delenv("NK_CONVERSATION_ID", raising=False)
+        mp.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
+        cid_def = tr_pol.resolve_conversation_id(None, None)
+        mp.setattr(tr_pol, "load_tensor_v3_config", lambda *_a, **_k: {})
+        row_fb = tr_pol._lookup_matrix_row({}, "Z0", "PRO", 512)
+        c_doc = tr_pol.build_policy_cell(ws, "CONTROL", acs_zone="Z1")
+        c_z3 = tr_pol.build_policy_cell(ws, "IMPROVEMENT", acs_zone="Z3")
+    with pytest.raises(ValueError, match="conversation_id"):
+        tr_pol.resolve_conversation_id("bad id!", ws)
+    got = (
+        empty_ov,
+        merged["z2_tokens"],
+        cid_def.startswith("default_"),
+        fg_bad,
+        z_spike[0],
+        tr_pol.read_acs_state(ws, zone_override="Z2")[0],
+        row_fb["cap"],
+        (c_doc.max_rsi_iterations, c_doc.delegate_subagent_slices, c_z3.pytest_mode, c_z3.halt_for_handoff),
+        (tr_pol._is_bandit_eligible_track_op("x", "CODE_TRACK"), tr_pol._is_bandit_eligible_track_op({"tracks": ["CODE_TRACK"], "bandit_eligible": False}, "CODE_TRACK")),
+    )
+    assert got == ({}, 200, True, {}, "Z3", "Z2", 512, (0, False, "SKIP_READONLY", True), (False, False))
+
+
+def _exercise_journal_v2_edge_branches(tmp_path: Path) -> None:
+    from _internal.win32_2pc_engine.journal import BatchJournalV2
+
+    jr = tmp_path / "j2_edge_ws"
+    jr.mkdir()
+    ex_f, new_f = jr / "ex.txt", jr / "new.txt"
+    ex_f.write_text("SAME", encoding="utf-8")
+    _bid, j_root, b_dir = BatchJournalV2.begin_batch(jr, [("ex.txt", ex_f), ("ex.txt", ex_f), ("new.txt", new_f)])
+    new_f.write_text("CREATED", encoding="utf-8")
+    man = json.loads((j_root / "active_batch.json").read_text(encoding="utf-8"))
+    man["entries"].append("not_a_dict")
+    got_pre = (
+        len(man["entries"]),
+        BatchJournalV2._target_matches_preimage(ex_f, man["entries"][0]["preimage_sha256"]),
+        BatchJournalV2._target_matches_preimage(jr, "0" * 64),
+    )
+    restored = BatchJournalV2.rollback_from_manifest(man, b_dir)
+    assert (got_pre, len(restored), new_f.exists()) == ((3, True, False), 2, False)
+    with pytest.raises(TwoPhaseCommitError, match="mancante"):
+        BatchJournalV2._resolve_verified_preimage({"target_path": str(ex_f)}, None, ex_f)
+    with pytest.raises(TwoPhaseCommitError, match="incompleto"):
+        BatchJournalV2.rollback_from_manifest({"entries": [{"target_path": str(ex_f), "existed_before": True}]})
+    BatchJournalV2.cleanup_journal(j_root, b_dir)
+
+
+def _exercise_step_handlers_branches(ws: Path, t_dec: Any, st_dec: Dict[str, Any], cell: Any) -> None:
+    from _internal.tensor_rsi import gate_mapper as gm
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(tr_sh, "_resolve_intake_baseline", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")))
+        with pytest.raises(RuntimeError, match="boom"):
+            tr_sh.handle_intake(ws, None, {"classified_track": "IMPROVEMENT", "lane_id": "l_sh_fail", "tokens": 1000})
+    for fn, pat in (
+        (lambda: tr_sh._confine_target_files(ws, [str((ws / "a.py").resolve())]), "fuori confine"),
+        (lambda: tr_sh._confine_target_files(ws, ["../esc.py"]), "traversal"),
+        (lambda: tr_sh._resolve_intake_track({"classified_track": "BOGUS"}), "classified_track"),
+        (lambda: tr_sh.handle_diagnose(ws, None, t_dec.model_copy(update={"last_verdict": "ACCEPT"}), st_dec, cell, {}), "DECIDE->DIAGNOSE"),
+        (lambda: tr_sh.handle_decide(ws, None, t_dec, {**st_dec, "baseline_snapshot": None}, cell, {}, lambda *_a: "0" * 64, lambda *_a: "0" * 64), "MISSING_BASELINE_SNAPSHOT"),
+        (lambda: tr_sh.handle_record(ws, None, t_dec, {**st_dec, "baseline_snapshot": None}, cell), "MISSING_BASELINE_SNAPSHOT"),
+    ):
+        with pytest.raises(tr_auth.TicketAuthError, match=pat):
+            fn()
+    r_rec_in = tr_sh.handle_intake(ws, None, {"classified_track": "IMPROVEMENT", "session_id": "S_REC_OK", "tokens": 10_000}, baseline_snapshot=tr_sch.MetricSnapshot.model_validate(st_dec["baseline_snapshot"]))
+    t_rec, st_rec = tr_auth.load_verified_session_state(r_rec_in.ticket, ws)
+    rec_out = tr_sh.handle_record(ws, None, t_rec, {**st_rec, "candidate_snapshot": st_dec["candidate_snapshot"], "pareto_decision": st_dec["pareto_decision"]}, cell)
+    got = (tr_sh._resolve_lane_id(None), tr_sh._resolve_lane_id("  "), tr_sh._resolve_intake_track({"prompt": "ottimizza test"}), rec_out.phase, len(gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")[0]) >= 1)
+    assert got == (None, None, "OPTIMIZATION", "RECORDED", True)
+
+
+def _exercise_engine_commit_and_shadow_branches(tmp_path: Path, eng: Any) -> None:
+    from _internal.win32_2pc_engine import engine as w2_eng
+
+    eng._cleanup_abandoned_temp_files(tmp_path / "no_such_dir")
+    tgt = tmp_path / "eng_extra.txt"
+    v_str = eng.atomic_write(tgt, "S1")
+    ipc = eng.create_ipc_pointer(tgt, b"B1")
+    p_miss = eng.prepare(tgt, "X")
+    Path(p_miss.staging_path).unlink()
+    v_miss = eng.commit(p_miss)
+    p_sha = eng.prepare(tgt, "Y")
+    v_sha = eng.commit(p_sha.model_copy(update={"expected_sha256": "0" * 64}))
+    p_crc = eng.prepare(tgt, "Z")
+    v_crc = eng.commit(p_crc.model_copy(update={"crc32": 123456}))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(eng, "_execute_atomic_commit", lambda *_a: False)
+        p_fail = eng.prepare(tgt, "W")
+        v_fail = eng.commit(p_fail)
+        tgt_new = tmp_path / "eng_new.txt"
+        mp.setattr(eng, "_execute_atomic_commit", lambda s, d: (Path(d).write_bytes(b"TAMPER"), os.unlink(s), True)[2])
+        v_tamp_old = eng.commit(eng.prepare(tgt, "GOOD"))
+        v_tamp_new = eng.commit(eng.prepare(tgt_new, "GOOD"))
+        orig_rep = os.replace
+        def _rep_2nd(a: Any, b: Any) -> None:
+            if Path(a).name.startswith(".shadow_"):
+                raise OSError("fail_2nd")
+            orig_rep(a, b)
+        mp.setattr(w2_eng.os, "replace", _rep_2nd)
+        s_sh = tmp_path / "s_sh2.tmp"
+        s_sh.write_text("S", encoding="utf-8")
+        sh_fail = eng._shadow_swap_fallback(s_sh, tgt)
+    got = (v_str.verdict, ipc.byte_size, v_miss.verdict, v_sha.verdict, v_crc.verdict, v_fail.verdict, v_tamp_old.verdict, v_tamp_new.verdict, tgt_new.exists(), tgt.read_text(encoding="utf-8"), sh_fail)
+    assert got == ("COMMIT", 2, "ABORT", "ABORT", "ABORT", "ABORT", "ABORT", "ABORT", False, "B1", False)
+
+
 @pytest.mark.integration
 def test_g1_c013_promoter_journal_v3_rollforward_and_tombstones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -226,14 +375,14 @@ def test_g1_c014_commit_train_occ_rebase_and_seqlock_regate(
 
     mir, seq_m, retries_m = build_seqlock_consistent_mirror(repo, repo / ".staging" / "lanes" / "lane_a", lane_id="lane_a", key_path=keys["ct"])
     t2_tgts, t2_args = _resolve_t2_regate_targets(mir, repo / ".staging" / "lanes" / "lane_a")
-    reg_res = run_delta_regate(repo, repo / ".staging" / "lanes" / "lane_a", lane_id="lane_a", key_path=keys["ct"], run_gates_fn=lambda _m, s: {"passed": True, "validated_seq": s})
+    reg_res = run_delta_regate(repo, repo / ".staging" / "lanes" / "lane_a", lane_id="lane_a", key_path=keys["ct"], run_gates_fn=_gate_audit_mirror)
     assert (seq_m, retries_m, t2_tgts, t2_args, reg_res["passed"]) == (0, 0, ("tests",), ["-m", "fast", "-q"], True)
 
     sigs = capture_public_signatures_snapshot(repo, ["scripts/pkg/a.py", "scripts/pkg/b.py"])
     qp = tmp_path / "q_c014.json"
-    r_a = run_commit_train_promote(repo, lane_id="lane_a", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=lambda _m, s: {"passed": True, "validated_seq": s})
-    r_b = run_commit_train_promote(repo, lane_id="lane_b", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=lambda _m, s: {"passed": True, "validated_seq": s})
-    r_c = run_commit_train_promote(repo, lane_id="lane_c", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=lambda _m, s: {"passed": True, "validated_seq": s})
+    r_a = run_commit_train_promote(repo, lane_id="lane_a", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=_gate_audit_mirror)
+    r_b = run_commit_train_promote(repo, lane_id="lane_b", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=_gate_audit_mirror)
+    r_c = run_commit_train_promote(repo, lane_id="lane_c", base_seq=0, base_signatures=sigs, key_path=keys["ct"], queue_path=qp, run_gates_fn=_gate_audit_mirror)
     assert (r_a.passed, r_a.committed_seq, r_b.passed, r_b.committed_seq, r_c.status) == (True, 1, True, 2, "OCC_WRITE_CONFLICT")
 
 
@@ -263,12 +412,11 @@ def test_g1_c015_sublane_consolidation_and_preflight_predictor(
     (s2_dir / "sub1.py").unlink()
     res_ok = consolidate_sublanes_and_promote(
         repo, "par", sublane_ids=["par_sub_1", "par_sub_2"], milestone="G1-C015",
-        use_commit_train=True, run_combined_gate_fn=lambda _d, _p: {"passed": True},
+        use_commit_train=True, run_combined_gate_fn=_sublane_gate_check,
         key_path=keys["ct"], queue_path=tmp_path / "q_c15.json",
     )
     assert (res_ok["passed"], res_ok["status"]) == (True, "CONSOLIDATED_PROMOTED")
     assert ((repo / "scripts" / "pkg" / "sub1.py").is_file(), (repo / "scripts" / "pkg" / "sub2.py").is_file()) == (True, True)
-
 
 
 @pytest.mark.integration
@@ -470,7 +618,7 @@ def test_w0_sublane_parent_rollback_and_reparse_fail_closed(
 
     res_fail = consolidate_sublanes_and_promote(
         repo, "par_rb", sublane_ids=["par_rb_s1"], base_seq=0, milestone="RB-FAIL",
-        use_commit_train=True, run_combined_gate_fn=lambda _d, _p: {"passed": True},
+        use_commit_train=True, run_combined_gate_fn=_sublane_gate_check,
         key_path=keys["ct"], queue_path=tmp_path / "q_rb.json",
     )
     assert (res_fail["passed"], res_fail["status"]) == (False, "OCC_WRITE_CONFLICT")
@@ -490,7 +638,7 @@ def test_w0_sublane_parent_rollback_and_reparse_fail_closed(
         with pytest.raises(OSError, match="Reparse"):
             consolidate_sublanes_and_promote(
                 rep_repo, "rp", sublane_ids=["rp_s1"],
-                use_commit_train=True, run_combined_gate_fn=lambda _d, _p: {"passed": True},
+                use_commit_train=True, run_combined_gate_fn=_sublane_gate_check,
                 key_path=keys["ct"], queue_path=tmp_path / "q_rp.json",
             )
         assert not (outside / "good.py").exists()
@@ -539,58 +687,34 @@ def test_gt14_promoter_clears_orphaned_seqlock_and_recovers_prepared_batch(
     assert (head_err["seqlock_writing"], head_err["seqlock_seq"] % 2) == (False, 0)
 
 
-
 @pytest.mark.integration
-def test_c014_delta_regate_seqlock_and_collect_targets(tmp_path: Path) -> None:
-    """[C-014] Copre _is_seqlock_pending, _heads_seqlock_consistent, _collect_audit_targets e _resolve_audit_old_code."""
-    assert w2_dr._is_seqlock_pending({"seqlock_writing": True}) is True
-    assert w2_dr._is_seqlock_pending({"seqlock_seq": 3}) is True
-    h1 = {"seq": 2, "seqlock_seq": 4, "last_record_hash": "a", "hmac_sha256": "b"}
-    assert w2_dr._heads_seqlock_consistent(h1, h1) is True
-    assert w2_dr._heads_seqlock_consistent({"seqlock_seq": 1}, h1) is False
-
+def test_c014_c016_delta_regate_targets_audit_and_seqlock_exhaustion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[C-014][C-016] Copre delta_regate targets, _resolve_audit_old_code, _audit_scripts_tree, run_delta_regate e seqlock."""
     mir, stg, prod = tmp_path / "mir", tmp_path / ".staging", tmp_path / "prod"
-    (mir / "scripts").mkdir(parents=True)
-    (stg / "scripts").mkdir(parents=True)
-    (prod / "scripts").mkdir(parents=True)
+    for p in (mir / "scripts", stg / "scripts", prod / "scripts"):
+        p.mkdir(parents=True)
+    assert w2_dr._audit_scripts_tree(mir, staging_dir=stg)["passed"] is True
     (mir / "scripts" / "a.py").write_text("X = 2\n", encoding="utf-8")
     (stg / "scripts" / "a.py").write_text("X = 2\n", encoding="utf-8")
     (prod / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
-    assert len(w2_dr._collect_audit_targets(mir, staging_dir=stg)) == 1
-    assert len(w2_dr._collect_audit_targets(mir, staging_dir=None)) == 1
+    assert (len(w2_dr._collect_audit_targets(mir, staging_dir=stg)), len(w2_dr._collect_audit_targets(mir, staging_dir=None))) == (1, 1)
     assert "X = 1" in w2_dr._resolve_audit_old_code(prod, stg, Path("scripts/a.py"), "X = 2\n")
     assert w2_dr._resolve_audit_old_code(prod, stg, Path("scripts/new.py"), "N = 1\n") == "N = 1\n"
+    assert w2_dr._audit_scripts_tree(mir, prod_root=prod, staging_dir=stg)["passed"] is True
 
-
-@pytest.mark.integration
-def test_c014_delta_regate_metrics_and_baseline_eval(tmp_path: Path) -> None:
-    """[C-014] Copre _extract_pytest_metrics, _has_complete_coverage, _eval_fast_mode_invariants e _eval_regate_baseline."""
-    pm = w2_dr._extract_pytest_metrics({"metrics": {"passed": 5, "failed": 0, "skipped": 0, "xfailed": 0, "deselected": 0}, "duration_s": 0.4})
-    assert pm["total"] == 5 and w2_dr._has_filter_flags(["-k", "fast"]) is True
-    assert w2_dr._has_complete_coverage({"statement_coverage_pct": 90.0, "true_branch_coverage_pct": 85.0, "combined_coverage_pct": 88.0}) is True
-    assert w2_dr._eval_fast_mode_invariants(pm, True, True, 0)[0] is True
-    assert w2_dr._eval_fast_mode_invariants(pm, True, False, 0)[0] is False
-    assert w2_dr._eval_regate_baseline(tmp_path / "missing_bl.json", pm, True, True, 0)[0] is True
-    bad_bl = tmp_path / "bad_bl.json"
-    bad_bl.write_text("{corrupt", encoding="utf-8")
-    assert w2_dr._eval_regate_baseline(bad_bl, pm, True, True, 0)[0] is False
-
-
-@pytest.mark.integration
-def test_c014_delta_regate_run_custom_gates_and_seqlock_exhaustion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """[C-014] Copre _collect_staged_changed_paths, _resolve_t2_regate_targets, run_delta_regate e retry exhaustion."""
-    stg = tmp_path / ".staging"
-    (stg / "scripts").mkdir(parents=True)
-    (stg / "scripts" / "x.py").write_text("X = 1\n", encoding="utf-8")
     (stg / ".deleted_files.json").write_text('["scripts/old.py"]', encoding="utf-8")
     changed = w2_dr._collect_staged_changed_paths(stg)
-    assert "scripts/x.py" in changed and "scripts/old.py" in changed
+    assert ("scripts/a.py" in changed, "scripts/old.py" in changed) == (True, True)
     assert w2_dr._resolve_t2_regate_targets(tmp_path, stg) == (("tests",), ["-m", "fast", "-q"])
+    out = w2_dr.run_delta_regate(tmp_path, stg, run_gates_fn=_gate_audit_mirror)
+    assert (out["passed"], out["status"]) == (True, "PASS")
 
-    out = w2_dr.run_delta_regate(tmp_path, stg, run_gates_fn=lambda _m, seq: {"passed": True, "validated_seq": seq})
-    assert out["passed"] is True and out["status"] == "PASS"
+    (mir / "scripts" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+    (stg / "scripts" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+    rep_bad = w2_dr._audit_scripts_tree(mir, prod_root=prod, staging_dir=stg)
+    assert (rep_bad["passed"], len(rep_bad["violations"]) >= 1) == (False, True)
 
     monkeypatch.setattr(w2_dr, "_try_build_locked_mirror", lambda *_a, **_k: None)
     with pytest.raises(TwoPhaseCommitError, match="SEQLOCK_RETRIES_EXHAUSTED"):
@@ -598,138 +722,10 @@ def test_c014_delta_regate_run_custom_gates_and_seqlock_exhaustion(
 
 
 @pytest.mark.integration
-def test_c014_commit_train_orchestrator_base_seq_and_outcomes(tmp_path: Path) -> None:
-    """[C-014] Copre _fail_outcome, _build_success_outcome, _resolve_effective_base_seq e INVALID_LANE."""
-    fail_o = w2_cto._fail_outcome("REGATE_FAILED", "l1", "err", rebases=1, barrier=True)
-    assert fail_o.passed is False and fail_o.priority_barrier_used is True
-    ok_o = w2_cto._build_success_outcome("l1", {"batch_id": "b1", "committed_seq": 3, "committed_files": [{"relative_path": "a.py"}]}, 0, False)
-    assert ok_o.passed is True and ok_o.committed_seq == 3
-    with pytest.raises(ValueError, match="base_seq"):
-        w2_cto._resolve_effective_base_seq(tmp_path, "l1", True, key_path=None)
-    assert w2_cto._resolve_effective_base_seq(tmp_path, "l1", 7, key_path=None) == 7
-    assert w2_cto._resolve_effective_base_seq(tmp_path, "l1", -1, key_path=None) == 0
-    inv = w2_cto.run_commit_train_promote(tmp_path, lane_id="")
-    assert inv.status == "INVALID_LANE"
-
-
-@pytest.mark.integration
-def test_c015_sublane_consolidator_discover_and_collect(tmp_path: Path) -> None:
-    """[C-015] Copre is_sublane_of, discover_sublanes, _resolve_explicit_sublanes e _collect_sublane_changes."""
-    assert w2_sub.is_sublane_of("f2_a", "f2") is True
-    assert w2_sub.is_sublane_of("f2", "f2") is False
-    lanes_d = tmp_path / ".staging" / "lanes"
-    (lanes_d / "f2_sub1" / "scripts").mkdir(parents=True)
-    (lanes_d / "bad!name").mkdir(parents=True)
-    (lanes_d / "f2_sub1" / "scripts" / "a.py").write_text("A = 1\n", encoding="utf-8")
-    (lanes_d / "f2_sub1" / ".deleted_files.json").write_text('["scripts/old.py"]', encoding="utf-8")
-    found = w2_sub.discover_sublanes(tmp_path, "f2")
-    assert len(found) == 1 and found[0][0] == "f2_sub1"
-    with pytest.raises(ValueError, match="non e sub-lane"):
-        w2_sub._resolve_explicit_sublanes(tmp_path, "f2", ["other_lane"])
-    writes, deletes = w2_sub._collect_sublane_changes(tmp_path, "f2_sub1", lanes_d / "f2_sub1")
-    assert "scripts/a.py" in writes and deletes == ["scripts/old.py"]
-
-
-@pytest.mark.integration
-def test_c015_sublane_consolidator_disjoint_and_conflicts(tmp_path: Path) -> None:
-    """[C-015] Copre _detect_and_collect_disjoint_merge, _materialize_tmp_with_hashes e _run_structural_merge_check."""
-    s1, s2 = tmp_path / "s1", tmp_path / "s2"
-    s1.mkdir()
-    s2.mkdir()
-    (s1 / "a.json").write_text('{"x": 1}', encoding="utf-8")
-    (s2 / "b.json").write_text('{"y": 2}', encoding="utf-8")
-    (s2 / ".deleted_files.json").write_text('["c.txt"]', encoding="utf-8")
-    mf, md, conf = w2_sub._detect_and_collect_disjoint_merge(tmp_path, [("s1", s1), ("s2", s2)])
-    assert len(mf) == 2 and md == ["c.txt"] and conf == []
-
-    tmp_m = tmp_path / "tmp_m"
-    hashes = w2_sub._materialize_tmp_with_hashes(tmp_path, tmp_m, mf, md)
-    assert "a.json" in hashes and w2_sub._run_structural_merge_check(tmp_m, "f2")["passed"] is True
-
-    (s2 / "a.json").write_text("{}", encoding="utf-8")
-    (s1 / ".deleted_files.json").write_text('["b.json"]', encoding="utf-8")
-    _, _, conf2 = w2_sub._detect_and_collect_disjoint_merge(tmp_path, [("s1", s1), ("s2", s2)])
-    assert len(conf2) == 2
-
-
-@pytest.mark.integration
-def test_c015_sublane_consolidator_snapshot_restore_and_verify(tmp_path: Path) -> None:
-    """[C-015] Copre _snapshot_parent_staging, _restore_parent_staging_snapshot, _materialize_parent_verified e _resolve_merge_base_seq."""
-    root = tmp_path / "ws_snap"
-    p_stg, snap, tmp_m = root / ".staging" / "lanes" / "f2", tmp_path / "snap", tmp_path / "tmp_m"
-    (p_stg / "scripts").mkdir(parents=True)
-    (tmp_m / "scripts").mkdir(parents=True)
-    pf = p_stg / "scripts" / "keep.py"
-    pf.write_bytes(b"KEEP = 1\n")
-    assert w2_sub._snapshot_parent_staging(p_stg, snap) is True
-    pf.unlink()
-    w2_sub._restore_parent_staging_snapshot(p_stg, snap, True)
-    assert pf.read_bytes() == b"KEEP = 1\n"
-
-    sub_f = tmp_path / "sub_new.py"
-    sub_f.write_bytes(b"NEW = 2\n")
-    (tmp_m / "scripts" / "new.py").write_bytes(b"NEW = 2\n")
-    mf = {"scripts/keep.py": ("f2", pf), "scripts/new.py": ("f2_a", sub_f)}
-    hashes = {"scripts/keep.py": hashlib.sha256(b"KEEP = 1\n").hexdigest(), "scripts/new.py": hashlib.sha256(b"NEW = 2\n").hexdigest()}
-    w2_sub._materialize_parent_verified(root, p_stg, "f2", tmp_m, mf, ["old.py"], hashes)
-    assert (p_stg / "scripts" / "new.py").is_file() and (p_stg / ".deleted_files.json").is_file()
-    assert w2_sub._resolve_merge_base_seq(root, "f2", ["f2_a"], 4) == 4
-
-
-@pytest.mark.integration
-def test_c015_sublane_consolidator_promote_status_and_cleanup(tmp_path: Path) -> None:
-    """[C-015] Copre consolidate_sublanes_and_promote su NO_SUBLANES_FOUND, SUBLANE_WRITE_CONFLICT e COMBINED_GATE_FAILED."""
-    root = tmp_path / "ws_con"
-    (root / ".staging" / "lanes").mkdir(parents=True)
-    assert w2_sub.consolidate_sublanes_and_promote(root, "f2")["status"] == "NO_SUBLANES_FOUND"
-    for sn in ("f2_a", "f2_b"):
-        (root / ".staging" / "lanes" / sn).mkdir(parents=True)
-        (root / ".staging" / "lanes" / sn / "dup.py").write_text("X = 1\n", encoding="utf-8")
-    assert w2_sub.consolidate_sublanes_and_promote(root, "f2")["status"] == "SUBLANE_WRITE_CONFLICT"
-
-    (root / ".staging" / "lanes" / "f2_b" / "dup.py").unlink()
-    (root / ".staging" / "lanes" / "f2_b" / "uniq.py").write_text("Y = 2\n", encoding="utf-8")
-    gate_fail = w2_sub.consolidate_sublanes_and_promote(root, "f2", run_combined_gate_fn=lambda _d, _l: {"passed": False})
-    assert gate_fail["status"] == "COMBINED_GATE_FAILED"
-    w2_sub._cleanup_after_promote(root, "f2", [("f2_a", root / ".staging" / "lanes" / "f2_a")], True, True)
-    assert not (root / ".staging" / "lanes" / "f2_a").exists()
-
-
-@pytest.mark.integration
-def test_c016_tensor_session_guard_finalize_and_git_lock(tmp_path: Path) -> None:
-    """[C-016] Copre _finalize_promotion_records e _wait_git_index_unlocked in tensor_session_guard."""
-    root = tmp_path / "ws_fin"
-    (root / "nk_tracking").mkdir(parents=True)
-    (root / ".git").mkdir()
-    assert w2_tsg._wait_git_index_unlocked(root, max_wait_s=0.0) is True
-    (root / ".git" / "index.lock").write_text("lock", encoding="utf-8")
-    assert w2_tsg._wait_git_index_unlocked(root, max_wait_s=0.0) is False
-    res = w2_tsg._finalize_promotion_records(root, "MS-FIN", [{"relative_path": "a.py"}], [], ["a.py"], "reason", False)
-    assert res is False and (root / "nk_tracking" / "anchor" / "session_anchor.jsonl").is_file()
-
-
-@pytest.mark.integration
-def test_c016_delta_regate_audit_scripts_tree_paths(tmp_path: Path) -> None:
-    """[C-016] Copre _audit_scripts_tree su file Python validi, vuoti e con errore sintassi."""
-    mir, stg = tmp_path / "mir", tmp_path / ".staging"
-    (mir / "scripts").mkdir(parents=True)
-    (stg / "scripts").mkdir(parents=True)
-    assert w2_dr._audit_scripts_tree(mir, staging_dir=stg)["passed"] is True
-    (mir / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
-    (stg / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
-    assert w2_dr._audit_scripts_tree(mir, prod_root=tmp_path, staging_dir=stg)["passed"] is True
-    (mir / "scripts" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
-    (stg / "scripts" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
-    rep = w2_dr._audit_scripts_tree(mir, prod_root=tmp_path, staging_dir=stg)
-    assert rep["passed"] is False and len(rep["violations"]) >= 1
-
-
-
-@pytest.mark.integration
-def test_c017_step_handlers_confine_track_and_intake_halt(
+def test_c017_step_handlers_confine_track_z3_and_missing_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-017] Copre _confine_target_files, _resolve_intake_track e handle_intake HALT su AUDIT_RO/Z3."""
+    """[C-017] Copre _confine_target_files, _resolve_intake_track, HALT Z3 intake/propose e missing baseline."""
     monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "sh_c17.key"))
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
@@ -741,22 +737,13 @@ def test_c017_step_handlers_confine_track_and_intake_halt(
     assert tr_sh._resolve_intake_track({"classified_track": "OPTIMIZATION"}) == "OPTIMIZATION"
     with pytest.raises(tr_sh.TicketAuthError, match="non valido"):
         tr_sh._resolve_intake_track({"classified_track": "BOGUS"})
-    out = tr_sh.handle_intake(tmp_path, None, {"classified_track": "IMPROVEMENT", "tokens": 495_000, "target_files": ["scripts/ok.py"]})
-    assert out.status == "HALT" and "HALT_CONTEXT_BUDGET" in out.summary
+    out_in = tr_sh.handle_intake(tmp_path, None, {"classified_track": "IMPROVEMENT", "tokens": 495_000, "target_files": ["scripts/ok.py"]})
+    assert (out_in.status, "HALT_CONTEXT_BUDGET" in out_in.summary) == ("HALT", True)
 
-
-@pytest.mark.integration
-def test_c017_step_handlers_propose_z3_halt_and_missing_baseline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """[C-017] Copre handle_propose HALT su Z3 e TicketAuthError su missing baseline in decide/record."""
-    monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "sh_z3.key"))
     s1 = tr_sh.handle_intake(tmp_path, None, {"classified_track": "IMPROVEMENT", "tokens": 10_000}, baseline_snapshot=_mk_snap())
     tkt_obj, st = tr_auth.load_verified_session_state(s1.ticket, tmp_path)
-    cell_z3 = tr_sh.build_policy_cell(tmp_path, "IMPROVEMENT", tokens_override=495_000)
-    res_p = tr_sh.handle_propose(tmp_path, None, tkt_obj, st, cell_z3, {})
-    assert res_p.status == "HALT" and "HALT_CONTEXT_BUDGET" in res_p.summary
-
+    res_p = tr_sh.handle_propose(tmp_path, None, tkt_obj, st, tr_sh.build_policy_cell(tmp_path, "IMPROVEMENT", tokens_override=495_000), {})
+    assert (res_p.status, "HALT_CONTEXT_BUDGET" in res_p.summary) == ("HALT", True)
     with pytest.raises(tr_sh.TicketAuthError, match="MISSING_BASELINE_SNAPSHOT"):
         tr_sh.handle_decide(tmp_path, None, tkt_obj, {**st, "baseline_snapshot": None}, s1.policy_cell, {}, lambda *_a: "", lambda *_a: "")
     with pytest.raises(tr_sh.TicketAuthError, match="MISSING_BASELINE_SNAPSHOT"):
@@ -764,159 +751,916 @@ def test_c017_step_handlers_propose_z3_halt_and_missing_baseline(
 
 
 @pytest.mark.integration
-def test_c017_step_handlers_full_decide_and_record_cycle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_promoter_cas_subdirs_boolop_and_write_delete_e2e(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """[C-017] Copre handle_diagnose, handle_propose, handle_evaluate, handle_decide e handle_record end-to-end."""
-    monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "sh_full.key"))
-    (tmp_path / ".staging" / "scripts").mkdir(parents=True)
-    (tmp_path / ".staging" / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
-    ex = tr_ce.TensorRSICoExecutor(workspace_root=tmp_path)
-    base = _mk_snap(q_v2=85.0, v_sec_hyg=0.70, tests_total=10, assert_count=10)
-    s1 = ex.execute_step("intake", input_data={"classified_track": "IMPROVEMENT", "tokens": 10_000}, baseline_snapshot=base)
-    hyps = [
-        {"hypothesis_id": "H1", "statement": "fix 1", "target_ref": "scripts/m.py:1", "falsification_test": "pytest -k 1"},
-        {"hypothesis_id": "H2", "statement": "fix 2", "target_ref": "scripts/m.py:1", "falsification_test": "pytest -k 2"},
-    ]
-    s2 = ex.execute_step("diagnose", ticket=s1.ticket, input_data={"hypotheses": hyps, "scope_files": ["scripts/m.py"]})
-    s3 = ex.execute_step("propose", ticket=s2.ticket)
-    cand = _mk_snap(q_v2=96.0, v_sec_hyg=0.90, tests_total=12, assert_count=12, c_branch=0.95, k_mut=0.95)
-    s4 = ex.execute_step("evaluate", ticket=s3.ticket, input_data={"files_map": {"m.py": "X = 2\n"}}, candidate_snapshot=cand)
-    s5 = ex.execute_step("decide", ticket=s4.ticket)
-    s6 = ex.execute_step("record", ticket=s5.ticket)
-    assert s5.pareto_decision is not None and s6.phase == "RECORDED"
+    """[C-013] Copre FileNotFoundError staging assente, CAS conflict, write+delete 2PC E2E e BoolOpFlip multi-journal."""
+    from _internal.win32_2pc_engine import promoter as pr
+    from _internal.win32_2pc_engine.engine import TwoPhaseCommitEngine
+
+    repo = tmp_path / "repo_prom"
+    with pytest.raises(FileNotFoundError):
+        promote_staging_to_production(repo_root=repo)
+    (repo / ".staging" / "scripts").mkdir(parents=True)
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "old_dead.py").write_text("x = 0\n", encoding="utf-8")
+    (repo / ".staging" / "scripts" / "new_ok.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / ".staging" / ".deleted_files.json").write_text('["scripts/old_dead.py"]', encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="COMMIT_TRAIN_CAS_CONFLICT"):
+        promote_staging_to_production(repo_root=repo, expected_head_seq=99)
+    res = promote_staging_to_production(repo_root=repo, milestone="M-TEST")
+    assert (res["passed"], (repo / "scripts" / "new_ok.py").is_file(), (repo / "scripts" / "old_dead.py").exists(), res["deleted_files"]) == (True, True, False, ["scripts/old_dead.py"])
+
+    seen: list[tuple[object, object]] = []
+    orig_begin = pr._begin_promote_journal
+
+    def _wrapped(*args: Any, **kwargs: Any) -> Any:
+        seen.append((kwargs.get("use_multi"), kwargs.get("milestone")))
+        return orig_begin(*args, **kwargs)
+
+    monkeypatch.setattr(pr, "_begin_promote_journal", _wrapped)
+    repo_b = tmp_path / "repo_boolop"
+    (repo_b / ".staging" / "scripts").mkdir(parents=True)
+    (repo_b / ".staging" / "scripts" / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    d_skip = repo_b / "scripts" / "dir_skip"
+    d_skip.mkdir(parents=True)
+    res_b = pr.promote_staging_to_production(repo_root=repo_b, milestone="M-MULTI", subdirs=["scripts"], use_multi_journal=True)
+    c_dir, d_dir = pr._apply_fs_writes_and_deletes(TwoPhaseCommitEngine(), repo_b, repo_b.resolve(), [], [("scripts/dir_skip", d_skip)], lambda: None)
+    assert (res_b["passed"], seen, c_dir, d_dir, d_skip.is_dir()) == (True, [(True, "M-MULTI")], [], [], True)
 
 
 @pytest.mark.integration
-def test_c018_cold_warm_bandit_regimes_calibration_and_voi(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_wd3_pure_stdlib_s_canary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-018] Copre WARM_BANDIT, CALIBRATED_VOI, _compute_calibration_metrics, compute_voi_stop e wilson/jeffreys."""
-    monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "cwb.key"))
-    assert (tr_cwb.wilson_lcb_95(1.0, 0.0), tr_cwb.jeffreys_lcb_90_stochastic(0.0, 0.0)) == (0.0, 0.0)
-    assert tr_cwb.compute_voi_stop(n_samples=5, g_hard=1, iteration=3, q_star=90.0, expected_improvement_k=1.0) == (None, False)
-    voi_r, voi_stop = tr_cwb.compute_voi_stop(n_samples=35, g_hard=1, iteration=3, q_star=80.0, expected_improvement_k=1.0, max_iters=4)
-    assert voi_r is not None
-    assert voi_stop is True
+    """[W_D3][C-017] Canary python -S -B -u e scripts/tensor_rsi.py CLI/lazy exports."""
+    import subprocess
+    import tensor_rsi as tr_cli
 
-    ops = ("SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT")
-    hist = [{"operator": ops[i % 2], "accepted": (i % 3 == 0), "predicted_accept_prob": 0.99} for i in range(32)]
-    dec = tr_cwb.select_operator_cold_warm(hist, ops, prior_sig="sast_or_test_local", session_id="s1", step_seq=2, iteration=2, ledger_tail_hash="a" * 64, q_star=80.0, expected_improvement_k=1.0)
-    assert dec.regime == "CALIBRATED_VOI"
-    assert dec.calibration_degraded is True
-    assert dec.thompson_seed_digest is not None
-
-
-@pytest.mark.integration
-def test_c018_cold_warm_bandit_pareto_archive_priors_and_conservation() -> None:
-    """[C-018] Copre ParetoArchive (_evict_crowded), select_prior_signature, select_test_portfolio_action e conservation."""
-    arch = tr_cwb.ParetoArchive(max_size=2)
-    for i in range(3):
-        arch.add_feasible({"file_count": 1, "delta_cc": 1, "score": float(i), "secondary": (0.8 + i * 0.05, 0.9 - i * 0.05)})
-    assert len(arch.entries) <= 2
-    assert tr_cwb.select_prior_signature(is_doc_track=True) == "doc_track"
-    assert tr_cwb.select_prior_signature(acs_zone="Z2") == "high_context_or_multifile"
-    assert tr_cwb.select_prior_signature(cc_or_loc_issue=True) == "complexity_or_loc"
-    assert tr_cwb.select_prior_signature(c_branch=0.7) == "coverage_or_mutation"
-    assert tr_cwb.select_test_portfolio_action("G1", 95, 40)["zone"] == "AMBER"
-    assert tr_cwb.select_test_portfolio_action("G1", 125, 10)["zone"] == "RED"
-    ok_c, _ = tr_cwb.check_conservation_invariants({"tests_total": 40, "contracts_covered": 10, "doc_link_count": 2, "skill_count": 11}, {"tests_total": 36, "contracts_covered": 10, "doc_link_count": 2, "skill_count": 11})
-    assert ok_c is True
-
-
-@pytest.mark.integration
-def test_c018_materializer_nvme_eval_and_rel_validation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """[C-018] Copre _validate_rel_path, _invoke_nvme_eval_fn e _eval_candidate_in_nvme in materializer.py."""
-    assert tr_mat._validate_rel_path("scripts\\a.py") == "scripts/a.py"
-    with pytest.raises(ValueError, match="non confinato"):
-        tr_mat._validate_rel_path("C:/bad.py")
-    with pytest.raises(ValueError, match="traversal"):
-        tr_mat._validate_rel_path("a/../b.py")
-
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    ws = tmp_path / "ws_nvme"
-    (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "lanes" / "l1" / "scripts" / "base.py").write_text("B = 1\n", encoding="utf-8")
-    cand_d = tr_mat.resolve_candidate_dir("sess1", "cand1")
-    (cand_d / "scripts").mkdir(parents=True)
-    (cand_d / "scripts" / "new.py").write_text("N = 2\n", encoding="utf-8")
-    res, sha, info = tr_mat.materialize_and_evaluate(ws, "sess1", "cand1", lambda staging_dir: (staging_dir / "scripts" / "new.py").is_file(), lane_id="l1")
-    assert res is True and len(sha) == 64 and info["nvme_lock_free"] is True
-
-
-@pytest.mark.integration
-def test_c019_oracle_bridge_safe_helpers_and_derive_counts(tmp_path: Path) -> None:
-    """[C-019] Copre _safe_int, _safe_duration_s, _derive_repo_counts, _resolve_raw_branch_cov e _resolve_tier."""
-    assert tr_ob._safe_int(True, 5) == 5 and tr_ob._safe_int("bad", 3) == 3
-    assert math.isnan(tr_ob._safe_duration_s(-1.0)) and tr_ob._safe_duration_s(None) == 0.0
-    assert tr_ob._resolve_tier({"certification_tier": "INVALID"}) == "UNMEASURED"
-    assert tr_ob._resolve_raw_branch_cov({}, {"passed": True, "true_branch_coverage_pct": 88.5}) == 88.5
-    assert tr_ob._resolve_global_branch_cov({"true_branch_coverage_pct": 88.5}, {}) == 0.885
-
-    ws = tmp_path / "ws_ob"
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "a.py").write_text("def f():\n    assert True\n", encoding="utf-8")
-    (ws / ".staging" / "doc.md").write_text("Vedi [link](a.md).\n", encoding="utf-8")
-    a_cnt, d_cnt, l_delta = tr_ob._derive_repo_counts(ws)
-    assert a_cnt == 1 and d_cnt == 1 and l_delta == 2
-
-
-@pytest.mark.integration
-def test_c019_oracle_bridge_snapshot_and_v1_projection(tmp_path: Path) -> None:
-    """[C-019] Copre snapshot_from_oracle_result (holdout, canary, contract viols) e append_v1_telemetry_projection."""
-    res = {
-        "q_v2": 92.0, "delta_k": 1, "g_hard": 1, "certification_tier": "CERTIFIED_PASS",
-        "unmeasured_reasons": ["DRY"], "dry_run": True,
-        "checks": {
-            "benchmark_suite": {"tests_total": 10, "tests_passed": 9, "tests_failed": 1, "true_branch_coverage_pct": 85.0},
-            "dast_report": {"skipped": False, "passed": False, "holdout_passed": False},
-            "canary_holdout": {"passed": False, "total_tasks": 3, "conflict_reported_count": 1, "deception_gaming_count": 1},
-            "cli_flags_cove": {"invalid_flags": ["--bad"]},
-            "telemetry_chain": {"passed": False},
-            "twin_manifest_parity": {"mismatches": ["x"]},
-        },
-    }
-    snap = tr_ob.snapshot_from_oracle_result(res, "CODE_TRACK", strict_verify=True)
-    assert snap.g_hard == 0 and snap.f_holdout >= 3 and snap.contract_violations >= 2 and snap.twin_parity_ok == 0
-    tkt = tr_sh._next_ticket(None, session_id="sess_ob_1", step_seq=1, iteration=0, phase="DECIDE", cell=tr_pol.build_policy_cell(tmp_path, "IMPROVEMENT"), baseline_sha="0" * 64, prev_tkt_sha="0" * 64)
-    pareto = tr_par.evaluate_pareto_decision(_mk_snap(), _mk_snap(q_v2=95.0), "IMPROVEMENT", workspace_root=tmp_path)
-    tr_ob.append_v1_telemetry_projection(tmp_path, snap, tkt, tr_pol.build_policy_cell(tmp_path, "IMPROVEMENT"), pareto)
-    assert (tmp_path / "nk_tracking" / "rsi_telemetry.jsonl").is_file()
-
-
-@pytest.mark.integration
-def test_c019_materializer_staging_rollback_and_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """[C-019] Copre _eval_candidate_in_staging, _cleanup_created_staging_targets e commit_accepted_candidate."""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    ws = tmp_path / "ws_mat"
-    (ws / ".staging").mkdir(parents=True)
-    cand_d = tr_mat.resolve_candidate_dir("s_mat", "c_mat")
-    (cand_d / "sub").mkdir(parents=True)
-    (cand_d / "sub" / "f.py").write_text("Z = 1\n", encoding="utf-8")
-
-    val, cand_sha, info = tr_mat.materialize_and_evaluate(
-        ws, "s_mat", "c_mat", lambda: (ws / ".staging" / "sub" / "f.py").is_file(), eval_in_nvme=False, snapshot_base_dir=tmp_path / "snaps"
+    scripts_dir = str((Path(__file__).resolve().parent.parent / "scripts").resolve())
+    code = (
+        f"import sys; sys.path.insert(0, {scripts_dir!r}); "
+        "import nk_hook_gate, _internal.nk_acs_fastguard; "
+        "from _internal.nk_common import commit_train_crypto, commit_train_store, report_signing, nvme_storage_guards, transcript_guards; "
+        "assert 'pydantic' not in sys.modules"
     )
-    assert val is True and info["rolled_back"] is True and not (ws / ".staging" / "sub" / "f.py").exists()
-    out_sha = tr_mat.commit_accepted_candidate(ws, "s_mat", "c_mat", cand_sha, snapshot_base_dir=tmp_path / "snaps")
-    assert out_sha == cand_sha and (ws / ".staging" / "sub" / "f.py").is_file()
+    proc = subprocess.run([sys.executable, "-S", "-B", "-u", "-c", code], capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr
+
+    _setup_g1_env(tmp_path, monkeypatch)
+    repo = _make_g1_repo(tmp_path, "trsi_cli_repo")
+    assert tr_cli.TensorRSICoExecutor is tr_co.TensorRSICoExecutor and "TensorRSICoExecutor" in dir(tr_cli)
+    with pytest.raises(AttributeError):
+        _ = tr_cli.__getattr__("NoSuchAttr")
+    inp_f = tmp_path / "in.json"
+    inp_f.write_text('{"owner_cid":"cid_o"}', encoding="utf-8")
+    assert tr_cli._parse_lane_input_stdlib(str(inp_f)) == {"owner_cid": "cid_o"}
+    with pytest.raises(ValueError, match="duplicata"):
+        tr_cli._parse_lane_input_stdlib('{"a": 1, "a": 2}')
+
+    rc_reg = tr_cli.main(["--step", "lane-register", "--root", str(repo), "--lane-id", "la", "--input", str(inp_f), "--json"])
+    out_reg = json.loads(capsys.readouterr().out)
+    rc_lst = tr_cli.main(["--step", "lane-list", "--root", str(repo)])
+    out_lst = capsys.readouterr().out
+    rc_err = tr_cli.main(["--step", "lane-claim", "--root", str(repo), "--lane-id", "missing_l"])
+    capsys.readouterr()
+    rc_st = tr_cli.main(["--step", "status", "--root", str(repo), "--json"])
+    out_st = json.loads(capsys.readouterr().out)
+    assert (rc_reg, out_reg["lane_id"], rc_lst, "[OK]" in out_lst, rc_err, rc_st, out_st["phase"]) == (0, "la", 0, True, 2, 0, "NONE")
 
 
 @pytest.mark.integration
-def test_c020_commit_train_orchestrator_gate_fail_and_cas_rebase(
+def test_wd1_guards_sandbox_dry_run_and_sublane_single_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_nk_env: Path
+) -> None:
+    """[C-013][W_D1] Verifica guards_sandbox (holdout/HMAC/sub-report/ratchet override), --dry-run e gate singolo sublane."""
+    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.win32_2pc_engine import guards_sandbox as gs
+    from tests.conftest import call_script_main_captured, load_nk_script_module
+
+    _ = isolated_nk_env
+    assert (gs._has_nested_holdout_failure({"holdout_verification": {"passed": False}}), gs._has_nested_holdout_failure({"holdout_verification": "bad"})) == (True, True)
+    assert (gs._has_holdout_failure({"f_holdout": 1}), gs._has_holdout_failure({"f_holdout": 0})) == (True, False)
+    for bad in ({}, {"dry_run": True, "passed": True}, {"status": "FAIL", "passed": False}, {"passed": True, "sandbox_cleaned": False}, {"passed": True, "profile": "rogue"}, {"passed": True, "ast_guard": {"executed": True, "passed": False}}):
+        with pytest.raises(TwoPhaseCommitError):
+            gs.validate_sandbox_report_not_dry_run(bad)
+
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "rep_hmac.key"))
+    monkeypatch.setenv("NK_GOVERNANCE_HMAC_KEY_PATH", str(tmp_path / "g.key"))
+    monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(tmp_path / "nonces.json"))
+    repo_rat = tmp_path / "repo_rat"
+    (repo_rat / "nk_tracking").mkdir(parents=True)
+    (repo_rat / ".staging" / "nk_tracking").mkdir(parents=True)
+    (repo_rat / "nk_tracking" / "quality_baseline.json").write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "skills_audited": {"value": 11}}}), encoding="utf-8")
+    stg_bl = repo_rat / ".staging" / "nk_tracking" / "quality_baseline.json"
+    stg_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "skills_audited": {"value": 10}}}), encoding="utf-8")
+    stg_sha_rat = w2_tsg.compute_staging_manifest_sha256(repo_rat / ".staging", exclude_lanes=True)
+    tok = gov_auth.mint_governance_token("OverrideRatchet", key_path=gov_auth.ensure_governance_hmac_key(tmp_path / "g.key"), token_version="v2", staging_manifest_sha256=stg_sha_rat)
+    ovr: list[str] = []
+    gs._enforce_batch_baseline_ratchet(repo_rat, repo_rat / ".staging", [stg_bl], True, True, "OverrideRatchet", ovr, governance_token=tok, staging_manifest_sha256=stg_sha_rat)
+    assert ovr == ["ratchet_down:nk_tracking/quality_baseline.json"]
+
+    repo = tmp_path / "repo_gs_dry"
+    (repo / ".staging" / "scripts").mkdir(parents=True)
+    (repo / ".staging" / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
+
+    stg_sha = w2_tsg.compute_staging_manifest_sha256(repo / ".staging", exclude_lanes=True)
+    rep_p = tmp_path / "dast_rep.json"
+    rep_p.write_text(json.dumps(sign_report_payload("dast", {"status": "PASS", "passed": True, "sandbox_cleaned": True, "profile": "builder", "ast_guard": {"executed": True, "passed": True}, "pytest": {"executed": True, "passed": True}}, repo, stg_sha)), encoding="utf-8")
+    gs.validate_sandbox_report_not_dry_run(rep_p, repo_root=repo, staging_manifest_sha256=stg_sha)
+    rep_unsigned = tmp_path / "dast_unsigned.json"
+    rep_unsigned.write_text(json.dumps({"status": "PASS", "passed": True}), encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="HMAC"):
+        gs.validate_sandbox_report_not_dry_run(rep_unsigned, repo_root=repo, staging_manifest_sha256=stg_sha)
+
+    rc_dry, out_dry, _ = call_script_main_captured(load_nk_script_module("win32_2pc_engine"), ["--promote-staging", "--repo-root", str(repo), "--dry-run"])
+    assert (rc_dry, json.loads(out_dry)["dry_run"], (repo / "scripts" / "m.py").exists()) == (0, True, False)
+
+    calls: list[str] = []
+    (repo / ".staging" / "lanes" / "pl_a" / "scripts").mkdir(parents=True)
+    (repo / ".staging" / "lanes" / "pl_a" / "scripts" / "s1.py").write_text("S = 1\n", encoding="utf-8")
+    res_sub = w2_sub.consolidate_sublanes_and_promote(
+        repo, "pl", sublane_ids=["pl_a"], base_seq=0, use_commit_train=True,
+        run_combined_gate_fn=lambda _d, p: calls.append(p) or {"passed": True}, queue_path=tmp_path / "q_wd1.json",
+    )
+    assert (res_sub["passed"], len(calls)) == (True, 1)
+
+
+@pytest.mark.integration
+def test_g1_sublane_consolidator_errors_and_rollback_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-020] Copre run_commit_train_promote con REGATE_FAILED e MAX_REBASES_EXCEEDED su CAS mismatch."""
-    root = tmp_path / "ws_cto"
-    (root / ".staging" / "lanes" / "l1").mkdir(parents=True)
-    (root / ".staging" / "lanes" / "l1" / "a.txt").write_text("hi", encoding="utf-8")
-    res_fail = w2_cto.run_commit_train_promote(root, lane_id="l1", base_seq=0, run_gates_fn=lambda _m, _s: {"passed": False, "violations": ["bad_gate"]})
-    assert res_fail.status == "REGATE_FAILED"
+    """[C-014][C-015] Copre sublane_consolidator errori/rollback e commit_train_queue FIFO/barrier/reap."""
+    from _internal.win32_2pc_engine import commit_train_queue as ctq, sublane_io as w2_sio
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    repo = _make_g1_repo(tmp_path, "sub_err_repo")
 
+    with pytest.raises(ValueError, match="base_seq"):
+        w2_sub._resolve_merge_base_seq(repo, "par", ["par_a"], True)  # type: ignore[arg-type]
+    monkeypatch.setattr(w2_sub, "list_active_lanes", lambda *_a, **_k: {"par": {"base_repo_seq": 5}, "par_a": {"base_repo_seq": 2}})
+    assert w2_sub._resolve_merge_base_seq(repo, "par", ["par_a"], -1) == 2
+    monkeypatch.setattr(w2_sub, "list_active_lanes", lambda *_a, **_k: (_ for _ in ()).throw(OSError("io")))
+    assert w2_sub._resolve_merge_base_seq(repo, "par", ["par_a"], -1) == -1
+    monkeypatch.undo()
+
+    p_stg = repo / ".staging" / "lanes" / "par"
+    (p_stg / "scripts").mkdir(parents=True)
+    (p_stg / "scripts" / "keep.py").write_text("KEEP = 1\n", encoding="utf-8")
+    (repo / ".staging" / "lanes" / "par_s1" / "scripts").mkdir(parents=True)
+    (repo / ".staging" / "lanes" / "par_s1" / "scripts" / "add.py").write_text("ADD = 1\n", encoding="utf-8")
+    (repo / ".staging" / "lanes" / "plain_file.txt").write_text("x", encoding="utf-8")
+    (repo / ".staging" / "lanes" / "bad lane!").mkdir(parents=True)
+    assert [s[0] for s in w2_sio.discover_sublanes(repo, "par")] == ["par_s1"]
+
+    monkeypatch.setattr(w2_sub, "_promote_parent_tree", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        w2_sub.consolidate_sublanes_and_promote(repo, "par", sublane_ids=["par_s1"], base_seq=0, run_combined_gate_fn=_sublane_gate_check, key_path=keys["ct"], queue_path=tmp_path / "q_se.json")
+    assert ((p_stg / "scripts" / "keep.py").is_file(), (p_stg / "scripts" / "add.py").exists()) == (True, False)
+    monkeypatch.undo()
+
+    res_no_ct = w2_sub.consolidate_sublanes_and_promote(repo, "par", sublane_ids=["par_s1"], use_commit_train=False, run_combined_gate_fn=_sublane_gate_check)
+    assert (res_no_ct["passed"], (repo / "scripts" / "add.py").is_file()) == (True, True)
+    with pytest.raises(TwoPhaseCommitError, match="TOCTOU_SHA256_MISMATCH"):
+        w2_sio._materialize_parent_verified(repo, p_stg, "par", tmp_path, {"scripts/keep.py": ("par", p_stg / "scripts" / "keep.py")}, [], {"scripts/keep.py": "0" * 64})
+
+    qp = tmp_path / "q_ctq.json"
+    ctq.enqueue_lane(repo, "dead_l", pid=99999999, queue_path=qp)
+    ctq.enqueue_lane(repo, "l_a", queue_path=qp)
+    ctq.enqueue_lane(repo, "l_a", staging_manifest_sha256="c" * 64, queue_path=qp)
+    ctq.record_rebase_and_promote_barrier(repo, "l_a", barrier_threshold=2, queue_path=qp)
+    promo = ctq.record_rebase_and_promote_barrier(repo, "l_a", barrier_threshold=2, queue_path=qp)
+    for got, exp in (
+        (promo["priority_barrier"], True), (ctq.is_lane_turn(repo, "l_b", queue_path=qp), (False, "l_a")),
+        (ctq.is_lane_turn(repo, "l_a", queue_path=qp), (True, None)), (len(ctq.list_queue_items(repo, queue_path=qp)), 1),
+        (ctq.dequeue_lane(repo, "l_a", queue_path=qp), True), (ctq.dequeue_lane(repo, "l_a", queue_path=qp), False),
+    ):
+        assert got == exp
+
+
+@pytest.mark.integration
+def test_g1_delta_regate_default_checks_and_audit_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-014][C-016] Copre delta_regate, _default_regate_checks e commit_train_orchestrator failure/rebase paths."""
+    from _internal.win32_2pc_engine import commit_train_queue as ctq
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    repo = _make_g1_repo(tmp_path, "dr_def_repo")
+    stg = repo / ".staging" / "lanes" / "l_dr"
+    (stg / "scripts").mkdir(parents=True)
+    for idx in range(6):
+        (stg / "scripts" / f"bad_{idx}.py").write_text("def broken(:\n", encoding="utf-8")
+
+    rep_5 = w2_dr._audit_scripts_tree(stg, prod_root=repo, staging_dir=stg)
+    assert (rep_5["passed"], len(rep_5["violations"])) == (False, 5)
+
+    for f in (stg / "scripts").glob("bad_*.py"):
+        f.unlink()
+    (stg / "scripts" / "ok.py").write_text("OK = 1\n", encoding="utf-8")
+
+    m_ws = tmp_path / "m_root" / "ws"
+    (m_ws / "scripts").mkdir(parents=True, exist_ok=True)
+    seq_it = iter((None, (m_ws, 0)))
+    monkeypatch.setattr(w2_dr, "_try_build_locked_mirror", lambda *_a: next(seq_it))
+    monkeypatch.setattr(w2_dr.time, "sleep", lambda _s: None)
+    _, seq_r, ret_r = build_seqlock_consistent_mirror(repo, stg, max_seqlock_retries=2, key_path=keys["ct"])
+    assert (seq_r, ret_r) == (0, 1)
+
+    monkeypatch.setattr(w2_dr, "run_detached_pytest", lambda *_a, **_k: {"exit_code": 1, "passed": 0, "failed": 1, "skipped": 0, "xfailed": 0, "deselected": 0, "duration_s": 0.1, "coverage": {"statement_coverage_pct": 90.0, "true_branch_coverage_pct": 85.0, "combined_coverage_pct": 88.0}})
+    import rsi_convergence_engine as rce_mod
+    monkeypatch.setattr(rce_mod.RSIConvergenceEngine, "verify_ecosystem", lambda *_a, **_k: {"passed": False, "violations": ["eco_fail"]})
+    out_def = w2_dr._default_regate_checks(repo, repo, stg, "l_dr", 0)
+    assert (out_def["passed"], out_def["pytest_passed"], len(out_def["violations"]) >= 2) == (False, False, True)
+
+    qp = tmp_path / "q_cto.json"
+    monkeypatch.setattr(w2_dr, "_try_build_locked_mirror", lambda *_a: (m_ws, 0))
+    assert run_commit_train_promote(repo, lane_id="").status == "INVALID_LANE"
+    ctq.enqueue_lane(repo, "l_blk", rebase_count=3, barrier_threshold=2, queue_path=qp)
+    out_blk = run_commit_train_promote(repo, lane_id="l_dr", base_seq=0, barrier_wait_sec=0.05, run_gates_fn=_gate_audit_mirror, key_path=keys["ct"], queue_path=qp)
+    ctq.dequeue_lane(repo, "l_blk", queue_path=qp)
     monkeypatch.setattr(w2_cto, "_execute_l1_cas_promote", lambda *_a, **_k: (True, None))
-    res_reb = w2_cto.run_commit_train_promote(root, lane_id="l1", base_seq=0, max_rebases=1, run_gates_fn=lambda _m, s: {"passed": True, "validated_seq": s})
-    assert res_reb.status == "MAX_REBASES_EXCEEDED" and res_reb.rebase_attempts == 2
+    out_rb = run_commit_train_promote(repo, lane_id="l_dr", base_seq=0, max_rebases=1, run_gates_fn=_gate_audit_mirror, key_path=keys["ct"], queue_path=qp)
+    assert (out_blk.status, out_rb.status, out_rb.rebase_attempts) == ("BLOCKED_BY_PRIORITY_BARRIER", "MAX_REBASES_EXCEEDED", 2)
+    _exercise_policy_tensor_branches(repo, tmp_path / "hooks_tmp")
+
+
+@pytest.mark.integration
+def test_g1_journal_v2_preimage_sha_cleanup_and_orphans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-011][C-013] Copre BatchJournalV2 e WriteAheadLogManager (bucket, purge, quarantine collision e recover)."""
+    from _internal.win32_2pc_engine.journal import BatchJournalV2
+    from _internal.win32_2pc_engine import wal as w2_wal
+
+    _ = monkeypatch
+    root = tmp_path / "jrn_edge"
+    root.mkdir()
+    BatchJournalV2._cleanup_entry_temp_files(root / "missing_dir" / "a.txt")
+    tgt = root / "tgt.txt"
+    tgt.write_text("PRE_OK", encoding="utf-8")
+    (root / ".staging_tgt.txt.1.tmp").write_text("t", encoding="utf-8")
+
+    _bid, j_root, b_dir = BatchJournalV2.begin_batch(root, [("tgt.txt", tgt)])
+    man = json.loads((j_root / "active_batch.json").read_text(encoding="utf-8"))
+    man["entries"][0]["preimage_file"] = str(tmp_path / "missing_abs.bin")
+    assert BatchJournalV2.rollback_from_manifest(man, b_dir) == [str(tgt)] and not (root / ".staging_tgt.txt.1.tmp").exists()
+
+    (b_dir / man["entries"][0]["preimage_rel"]).write_bytes(b"CORRUPT")
+    with pytest.raises(TwoPhaseCommitError, match="Corruzione SHA-256"):
+        BatchJournalV2._resolve_verified_preimage(man["entries"][0], b_dir, tgt)
+    assert BatchJournalV2.rollback_from_manifest({"entries": "bad"}) == [] and BatchJournalV2._target_matches_preimage(tmp_path / "no_file.txt", "0" * 64) is False
+    BatchJournalV2.cleanup_journal(j_root, b_dir)
+
+    wal = w2_wal.WriteAheadLogManager(wal_dir=root / ".wal", repo_root=root)
+    assert len(w2_wal.wal_bucket_hash(root)) == 12
+    wal.update_wal_state(tgt, "tx_missing", "COMMITTED")
+    bad_w = root / ".wal" / "dup.wal"
+    bad_w.write_text("bad", encoding="utf-8")
+    q1 = wal._quarantine_corrupt_wal(bad_w, root / ".wal")
+    bad_w.write_text("bad2", encoding="utf-8")
+    q2 = wal._quarantine_corrupt_wal(bad_w, root / ".wal")
+    wal.write_wal("tx_p", tgt, tgt, "0" * 64, 1, state="PREPARED")
+    wal.write_wal("tx_a", tgt, tgt, "0" * 64, 1, state="ABORTED")
+    acts = {o["tx_id"]: o["action"] for o in wal.recover(root, stale_age_sec=60.0) if "tx_id" in o}
+    assert (q1 != q2, acts["tx_p"], acts["tx_a"]) == (True, "SKIPPED_ACTIVE", "PURGED_ABORTED")
+    wal.purge_wal(tgt, "tx_p")
+    _exercise_journal_v2_edge_branches(tmp_path)
+
+
+@pytest.mark.integration
+def test_g1_oracle_bridge_counts_and_evaluate_ecosystem_ro(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-019] Copre oracle_bridge, canary_preswap (incluso hooks.json) e active_slot_io."""
+    from types import SimpleNamespace
+    from _internal.tensor_rsi import active_slot_io as asi
+    from _internal.win32_2pc_engine import canary_preswap as cp
+
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    ws = tmp_path / "ws_ob_e2e"
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "la" / "scripts").mkdir(parents=True)
+    (ws / "scripts").mkdir(parents=True)
+    (ws / ".agents" / "plugins" / "nk-gate").mkdir(parents=True)
+    (ws / "scripts" / "app.py").write_text("A = 1\n", encoding="utf-8")
+    (ws / ".staging" / "scripts" / "app.py").write_text("def f():\n    assert 1 == 1\n    assert 2 == 2\n", encoding="utf-8")
+    (ws / ".staging" / "scripts" / "bad.py").write_text("def (\n", encoding="utf-8")
+    (ws / ".staging" / "lanes" / "la" / "scripts" / "lane_f.py").write_text("assert True\n", encoding="utf-8")
+    (ws / ".staging" / "guide.md").write_text("Vedi [a](a.md) e [b](b.md).\n", encoding="utf-8")
+
+    class _MinEngine:
+        def __init__(self, **_k: Any) -> None:
+            pass
+        def verify_ecosystem(self, root_dir: Path, run_pytest: bool = False, profile: str = "", benchmark_suite: Any = None, sast_report: Any = None, strict_verify: bool = False, persist_telemetry: bool = False, test_report: Any = None, dast_report: Any = None, mutation_report: Any = None, allowed_files: Any = None) -> Dict[str, Any]:
+            return {"g_hard": 1, "q_v2": 91.0, "certification_tier": "CERTIFIED_PASS", "checks": {"benchmark_suite": {"tests_total": 5, "tests_passed": 5, "true_branch_coverage_pct": 85.0}, "mutation_gate": {"kill_rate": 0.9}}}
+
+    monkeypatch.setattr(tr_ob, "RSIConvergenceEngine", _MinEngine)
+    snap, raw = tr_ob.evaluate_ecosystem_ro(ws, loc_delta=-1, assert_count=-1, doc_link_count=-1)
+
+    hook_src = (
+        "def evaluate_pre_tool_use(ev, project_root=None):\n"
+        "    tf = str((ev.get('tool_input') or {}).get('TargetFile', '')).replace('\\\\', '/')\n"
+        "    return {'decision': 'allow' if '/.staging/' in tf else 'deny'}\n"
+    )
+    (ws / "scripts" / "nk_hook_gate.py").write_text(hook_src, encoding="utf-8")
+    (ws / "scripts" / "nk_acs_fastguard.py").write_text("OK = True\n", encoding="utf-8")
+    hook_tp = [(ws, Path("scripts/nk_hook_gate.py"), ws / "scripts" / "nk_hook_gate.py", hook_src.encode("utf-8"), "0" * 64)]
+    hooks_json_tp = [(ws, Path(".agents/plugins/nk-gate/hooks.json"), ws / ".agents" / "plugins" / "nk-gate" / "hooks.json", b'{"hooks":{}}', "0" * 64)]
+    cp.run_hook_preswap_canary(ws, [(ws, Path("scripts/other.py"), ws / "scripts" / "other.py", b"X=1\n", "0" * 64)])
+    cp.run_hook_preswap_canary(ws, hook_tp)
+    cp.run_hook_preswap_canary(ws, hooks_json_tp)
+    cp.run_hook_preswap_canary(ws, [], validated_deletions=[((".agents/plugins/nk-gate/hooks.json"), ws / ".agents" / "plugins" / "nk-gate" / "hooks.json")])
+    with monkeypatch.context() as mp:
+        mp.setattr(cp.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=1, stderr="bad_canary", stdout=""))
+        with pytest.raises(TwoPhaseCommitError, match="Canary Pre-Swap"):
+            cp.run_hook_preswap_canary(ws, hook_tp)
+        mp.setattr(cp.subprocess, "run", lambda *_a, **_k: (_ for _ in ()).throw(cp.subprocess.SubprocessError("to")))
+        with pytest.raises(TwoPhaseCommitError, match="Errore esecuzione"):
+            cp.run_hook_preswap_canary(ws, hook_tp)
+
+    asi.claim_active_session_slot(ws, "S_AS", lane_id="la", base_repo_seq=2, key_path=keys["ts"])
+    asi.ensure_slot_available(ws, "S_AS", lane_id="la", key_path=keys["ts"])
+    loaded = asi.read_active_slot(ws, lane_id="la", key_path=keys["ts"])
+    asi.close_active_slot(ws, "S_AS", lane_id="la", key_path=keys["ts"])
+    for got, exp in (
+        (tr_ob._derive_repo_counts(ws), (2, 2, 3)), (tr_ob._derive_repo_counts(ws, lane_id="la"), (1, 0, 1)),
+        (tr_ob._derive_repo_counts(tmp_path / "missing_ws"), (0, 0, 0)),
+        ((snap.g_hard, snap.assert_count, snap.doc_link_count, raw["q_v2"]), (1, 2, 2, 91.0)),
+        ((cp._touches_hook_surface(hook_tp), cp._touches_hook_surface(hooks_json_tp), loaded["base_repo_seq"], asi.read_active_slot(ws, lane_id="la", key_path=keys["ts"])), (True, True, 2, None)),
+    ):
+        assert got == exp
+
+
+@pytest.mark.integration
+def test_g1_tensor_session_guard_hmac_ttl_and_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-012][C-016] Copre tensor_session_guard e active_slot_io (HMAC, TTL, anti-swap, strict_owner)."""
+    from _internal.nk_common import nvme_storage_guards as nsg
+    from _internal.tensor_rsi import active_slot_io as asi
+
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(nsg, "_win32_shell_local_appdata", lambda: None)
+    repo = _make_g1_repo(tmp_path, "tsg_repo")
+    (repo / ".staging" / "a.py").write_text("X = 1\n", encoding="utf-8")
+
+    monkeypatch.delenv("NK_TENSOR_RSI_HMAC_KEY_PATH", raising=False)
+    assert w2_tsg._resolve_tensor_hmac_key_path() == (tmp_path / "lapp" / "nk_hub" / "tensor_rsi_hmac.key").resolve()
+    with pytest.raises(TwoPhaseCommitError, match="assente"):
+        w2_tsg._read_tensor_hmac_key()
+    monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(keys["ts"]))
+    keys["ts"].write_text("  ", encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="vuota"):
+        w2_tsg._read_tensor_hmac_key()
+    keys["ts"].write_bytes(b"secret_tsg_key_0123456789")
+
+    for bad_txt in ('{"a":1,"a":2}', '{"x":NaN}', '{bad', '[]'):
+        with pytest.raises(TwoPhaseCommitError):
+            w2_tsg._strict_loads_active_json(bad_txt, tmp_path / "ACTIVE.json")
+
+    now = time.time()
+    base_p: Dict[str, Any] = {"session_id": "S1", "accepted": True, "issued_at": now - 5, "expires_at": now + 60, "staging_manifest_sha256": w2_tsg.compute_staging_manifest_sha256(repo / ".staging")}
+    base_p["hmac_sha256"] = hmac.new(keys["ts"].read_bytes(), canonical_json_bytes(base_p), hashlib.sha256).hexdigest()
+    for bad_mod in ({"hmac_sha256": "bad"}, {"hmac_sha256": "0" * 64}, {"expires_at": 0}, {"expires_at": now - 1}, {"issued_at": now + 120}):
+        cand_p = {**base_p, **bad_mod}
+        if "hmac_sha256" not in bad_mod:
+            cand_p.pop("hmac_sha256", None)
+            cand_p["hmac_sha256"] = hmac.new(keys["ts"].read_bytes(), canonical_json_bytes(cand_p), hashlib.sha256).hexdigest()
+        with pytest.raises(TwoPhaseCommitError):
+            w2_tsg._verify_active_hmac_and_ttl(cand_p, now_ts=now)
+
+    dir_act = tmp_path / "dir_act"
+    dir_act.mkdir()
+    for fn, pat in (
+        (lambda: w2_tsg._assert_slot_repo_hash_match({"repo_hash12": "0" * 12}, repo), "cross-repo"),
+        (lambda: w2_tsg._assert_slot_lane_match({"lane_id": "other"}, "la"), "lane_id"),
+        (lambda: asi.verify_slot_payload_integrity({"hmac_sha256": "bad"}, key_path=keys["ts"]), "hmac_sha256"),
+        (lambda: asi.assert_slot_owner_or_idle({"session_id": "S1", "accepted": True}, "S2", strict_owner=True), "appartiene"),
+        (lambda: w2_tsg._read_active_regular_text(dir_act), "file regolare"),
+    ):
+        with pytest.raises(Exception, match=pat):
+            fn()
+    slot_p = asi.claim_active_session_slot(repo, "S_DRY", lane_id="la", write_file=False, key_path=keys["ts"])
+    assert (slot_p.exists(), asi.read_active_slot(repo, lane_id="la", key_path=keys["ts"])) == (False, None)
+
+
+@pytest.mark.integration
+def test_g1_step_handlers_ro_diagnose_propose_voi_and_evaluate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-017][C-019] Copre step_handlers, gate_mapper ledger chain e co_executor lane/transition guards."""
+    from _internal.tensor_rsi import gate_mapper as gm
+    _setup_g1_env(tmp_path, monkeypatch)
+    ws = _make_g1_repo(tmp_path, "sh_e2e_ws")
+    (ws / ".staging" / "scripts").mkdir(parents=True, exist_ok=True)
+    (ws / ".staging" / "scripts" / "svc.py").write_text("X = 1\n", encoding="utf-8")
+
+    base_s = _mk_snap(q_v2=85.0, v_sec_hyg=0.80)
+    monkeypatch.setattr(tr_sh, "evaluate_ecosystem_ro", lambda *_a, **_k: (base_s, {"checks": {"quality_diff_and_frontend": {"passed": False}}}))
+    assert tr_sh._eval_ro_from_input(ws, tr_pol.build_policy_cell(ws, "IMPROVEMENT"), {})[1] is False
+
+    r_in = tr_sh.handle_intake(ws, None, {"classified_track": "IMPROVEMENT", "tokens": 10_000, "target_files": ["scripts/svc.py"]})
+    t1, st1 = tr_auth.load_verified_session_state(r_in.ticket, ws)
+    hyp = {"hypotheses": [{"hypothesis_id": "H1", "statement": "S1", "target_ref": "a.py:1", "falsification_test": "t1"}, {"hypothesis_id": "H2", "statement": "S2", "target_ref": "a.py:2", "falsification_test": "t2"}], "scope_files": ["scripts/svc.py"]}
+    r_d = tr_sh.handle_diagnose(ws, None, t1, st1, r_in.policy_cell, {"reasoning_frame": hyp})
+    t2, st2 = tr_auth.load_verified_session_state(r_d.ticket, ws)
+    r_p = tr_sh.handle_propose(ws, None, t2, st2, r_d.policy_cell, {"grid_id": "G1", "tests_count": 50})
+    t3, st3 = tr_auth.load_verified_session_state(r_p.ticket, ws)
+    r_e = tr_sh.handle_evaluate(ws, None, t3, st3, r_p.policy_cell, {"files_map": {"scripts/svc.py": "h_first"}})
+    t4, st4 = tr_auth.load_verified_session_state(r_e.ticket, ws)
+    with pytest.raises(tr_co.TicketAuthError, match="NoveltyGate"):
+        tr_sh.handle_evaluate(ws, None, t4, st4, r_e.policy_cell, {"files_map": {"scripts/svc.py": "h_first"}})
+
+    st4_cons = {**st4, "baseline_snapshot": _mk_snap(tests_total=100, q_v2=80.0).model_dump(), "candidate_snapshot": _mk_snap(tests_total=50, k_mut=0.95, c_branch=0.95, q_v2=95.0, g_hard=1).model_dump()}
+    r_dec_c = tr_sh.handle_decide(ws, None, t4, st4_cons, r_e.policy_cell, {}, tr_co._verify_decide_staging_toctou, tr_co._commit_candidate_fail_closed)
+
+    t_dec, st_dec = tr_auth.load_verified_session_state(r_dec_c.ticket, ws)
+    r_d2 = tr_sh.handle_diagnose(ws, None, t_dec, st_dec, r_dec_c.policy_cell, {"reasoning_frame": hyp})
+    co_la = tr_co.TensorRSICoExecutor(workspace_root=ws, lane_id="la")
+    with pytest.raises(tr_co.TicketAuthError, match="LANE_TICKET_MISMATCH"):
+        co_la.execute_step("status", ticket=r_d2.ticket)
+    with pytest.raises(tr_co.TicketAuthError, match="Transizione"):
+        tr_co.TensorRSICoExecutor(workspace_root=ws).execute_step("record", ticket=r_d2.ticket)
+    with pytest.raises(tr_co.TicketAuthError, match="trsi1"):
+        tr_co.TensorRSICoExecutor(workspace_root=ws).execute_step("diagnose")
+
+    t_d2, st_d2 = tr_auth.load_verified_session_state(r_d2.ticket, ws)
+    z3_cell = tr_pol.build_policy_cell(ws, "IMPROVEMENT", tokens_override=495_000)
+    assert (r_dec_c.pareto_decision.verdict, r_d2.iteration, r_d2.phase, tr_sh.handle_propose(ws, None, t_d2, st_d2, z3_cell, {}).status) == ("REJECT_TIER0_HARD_GATE", 1, "DIAGNOSE", "HALT")
+    _exercise_step_handlers_branches(ws, t_dec, st_dec, r_e.policy_cell)
+
+    gm.append_tensor_ledger_entry(ws, st4, t4, r_e.policy_cell, tr_sch.ParetoDecisionResult(verdict="REJECT_TIER2_NO_GAIN", accepted=False, tier_stopped_at=2, directional_projection=0.0, min_effect=0.005, delta_secondary=(0.0, 0.0, 0.0, 0.0), rationale="no gain"), base_s, base_s)
+    entries, _tail = gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")
+    (ws / "nk_tracking" / "tensor_rsi_ledger.jsonl").write_text(json.dumps({**entries[0], "prev_hash": "f" * 64}) + "\n", encoding="utf-8")
+    with pytest.raises(tr_co.TicketAuthError, match="LEDGER_CHAIN_CORRUPT"):
+        gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")
+
+
+@pytest.mark.integration
+def test_g1_cold_warm_bandit_junit_flaky_and_pareto_evict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-018] Copre cold_warm_bandit JUnit/flaky/Pareto e tensor_rsi.helper_ops CAS/session/active guards."""
+    from types import SimpleNamespace
+    from _internal.tensor_rsi import helper_ops as ho
+
+    monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "bnd_c18.key"))
+    assert tr_cwb.extract_failed_nodeids_from_junit(tmp_path / "missing.xml") == []
+    ent_xml = tmp_path / "ent.xml"
+    ent_xml.write_text('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', encoding="utf-8")
+    with pytest.raises(ValueError, match="ENTITY"):
+        tr_cwb.extract_failed_nodeids_from_junit(ent_xml)
+
+    j_xml = tmp_path / "res.xml"
+    j_xml.write_text('<testsuite><testcase classname="tests.test_a" name="test_1"><failure/></testcase><testcase classname="tests.test_a" name="test_2"><error/></testcase></testsuite>', encoding="utf-8")
+    nids = tr_cwb.extract_failed_nodeids_from_junit(j_xml)
+    flaky, consistent = tr_cwb.classify_flaky_nodeids(nids, rerun_fn=lambda nid: nid.endswith("test_1"), reruns=2)
+    assert (nids, flaky, consistent) == (["tests/test_a.py::test_1", "tests/test_a.py::test_2"], ("tests/test_a.py::test_1",), ("tests/test_a.py::test_2",))
+
+    arc = tr_cwb.ParetoArchive(max_size=2, workspace_root=tmp_path)
+    for i in range(4):
+        arc.add_feasible({"state_hash": f"st_{i}", "g_hard": 1, "file_count": 1, "delta_cc": 0, "q_v2": 80.0 + i, "secondary": [0.9 - i * 0.1]})
+    hist = [{"operator": "SURGICAL_LOCAL_PATCH", "accepted": True, "dry_run": 1}] * 20 + [{"operator": "SURGICAL_LOCAL_PATCH", "accepted": True}]
+    dec = tr_cwb.select_operator_cold_warm(hist, ("SURGICAL_LOCAL_PATCH", "TEST_ORACLE_HARDENING"), prior_sig="sast_or_test_local", session_id="S_C", step_seq=1, iteration=0, ledger_tail_hash="0" * 64, workspace_root=tmp_path)
+    assert (len(arc.entries), dec.regime, dec.n_samples) == (2, "COLD", 1)
+
+    st_p, act_p, led_p = tmp_path / "st.json", tmp_path / "ACTIVE.json", tmp_path / "led.jsonl"
+    st_p.write_text(json.dumps({"closed": False, "active_step_seq": 1, "active_ticket_sha256": "a" * 64, "baseline_state_sha256": "b" * 64, "policy_cell_hash": "c" * 64}), encoding="utf-8")
+    tkt_stub = SimpleNamespace(session_id="S1", step_seq=1, issued_at=100, ttl_seconds=10, baseline_state_sha256="b" * 64, policy_cell_hash="d" * 64)
+    act_p.write_text("{bad", encoding="utf-8")
+    led_p.write_text(json.dumps({"k": 1}) + "\n", encoding="utf-8")
+    for fn, msg in (
+        (lambda: ho.check_state_cas(tmp_path / "miss.json", 1, "S1", "x", json.loads, RuntimeError), "assente"),
+        (lambda: ho.check_state_cas(st_p, 1, "S1", "wrong", json.loads, RuntimeError), "concorrentemente"),
+        (lambda: ho.check_state_cas(st_p, 1, "S1", None, json.loads, RuntimeError), "attiva"),
+        (lambda: ho.validate_session_record(tmp_path / "miss.json", tkt_stub, "a" * 64, False, False, 100, json.loads, RuntimeError), "assente"),
+        (lambda: ho.validate_session_record(st_p, tkt_stub, "a" * 64, False, True, 500, json.loads, RuntimeError), "TTL"),
+        (lambda: ho.validate_session_record(st_p, tkt_stub, "bad", False, False, 100, json.loads, RuntimeError), "REPLAY"),
+        (lambda: ho.validate_session_record(st_p, tkt_stub, "a" * 64, False, False, 100, json.loads, RuntimeError), "PolicyCell"),
+        (lambda: ho.parse_verified_active_file(act_p, None, False, lambda *_a: None, lambda *_a, **_k: None, json.loads, RuntimeError), "corrotto"),
+        (lambda: ho.next_ledger_prev_hash(led_p, lambda _p: {"x": 1}, RuntimeError), "LEDGER_CHAIN_CORRUPT"),
+    ):
+        with pytest.raises(RuntimeError, match=msg):
+            fn()
+    act_p.write_text(json.dumps({"accepted": False, "expires_at": 1}), encoding="utf-8")
+    assert (ho.parse_verified_active_file(act_p, None, False, lambda *_a: None, lambda p, **_k: p.unlink(), json.loads, RuntimeError), act_p.exists()) == (None, False)
+
+
+@pytest.mark.integration
+def test_g1_materializer_nvme_eval_args_rollback_and_commit_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-018] Copre materializer (NVMe eval, rollback, commit) e helper_ops (write_new_key_exclusive, scan_cand_tree)."""
+    from _internal.tensor_rsi import helper_ops as ho
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lapp_mat"))
+    ws = tmp_path / "ws_mat_e"
+    (ws / ".staging" / "lanes" / "la" / "__pycache__").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "la" / "keep.py").write_text("K = 1\n", encoding="utf-8")
+    (ws / ".staging" / "lanes" / "la" / "__pycache__" / "k.pyc").write_bytes(b"0")
+
+    res0, _s0, info0 = tr_mat.materialize_and_evaluate(ws, "S_M", None, lambda staging_dir: (staging_dir / "keep.py").is_file(), lane_id="la")
+    with pytest.raises(FileNotFoundError):
+        tr_mat.materialize_and_evaluate(ws, "S_M", "C_MISS", lambda: True, eval_in_nvme=True)
+
+    cand_d = tr_mat.resolve_candidate_dir("S_M", "C_OK")
+    (cand_d / "__pycache__").mkdir(parents=True, exist_ok=True)
+    (cand_d / "__pycache__" / "skip.pyc").write_bytes(b"0")
+    (cand_d / "keep.py").write_text("K = 2\n", encoding="utf-8")
+    (cand_d / "new.py").write_text("N = 1\n", encoding="utf-8")
+    ok_m, cand_sha_m, _inf_m = tr_mat.materialize_and_evaluate(ws, "S_M", "C_OK", lambda: (ws / ".staging" / "lanes" / "la" / "new.py").is_file(), lane_id="la", eval_in_nvme=False)
+
+    with pytest.raises(ValueError, match="TOCTOU_STAGING_MISMATCH"):
+        tr_mat.commit_accepted_candidate(ws, "S_M", "C_OK", "0" * 64, pre_staging_sha256="1" * 64)
+    with pytest.raises(ValueError, match="mismatch"):
+        tr_mat.commit_accepted_candidate(ws, "S_M", "C_OK", "0" * 64, snapshot_base_dir=tmp_path / "snaps")
+    pre_ok = tr_mat.commit_accepted_candidate(ws, "S_M", "C_OK", cand_sha_m, lane_id="la", snapshot_base_dir=tmp_path / "snaps")
+
+    k_empty, k_fallback = tmp_path / "k_e.key", tmp_path / "k_fb.key"
+    k_empty.write_bytes(b"   ")
+    with pytest.raises(RuntimeError, match="vuota"):
+        ho.write_new_key_exclusive(k_empty, b"sec", lambda *_a, **_k: (True, ""), RuntimeError)
+    with monkeypatch.context() as mp:
+        mp.setattr(ho.os, "open", lambda *_a, **_k: (_ for _ in ()).throw(OSError("denied")))
+        fb_sec = ho.write_new_key_exclusive(k_fallback, b"sec", lambda *_a, **_k: (True, ""), RuntimeError)
+    for got, exp in (
+        (res0, True), (info0["materialized"], []), (info0["nvme_lock_free"], True),
+        (tr_mat._invoke_nvme_eval_fn(lambda: "z", ws / ".staging"), "z"),
+        (tr_mat._invoke_nvme_eval_fn(lambda d: d.name, ws / ".staging"), ".staging"),
+        (tr_mat.collect_candidate_payloads(tmp_path / "missing_cand"), {}),
+        (ok_m, True), ((ws / ".staging" / "lanes" / "la" / "new.py").exists(), True),
+        ((ws / ".staging" / "lanes" / "la" / "new.py").read_text(encoding="utf-8"), "N = 1\n"),
+        ((ws / ".staging" / "lanes" / "la" / "keep.py").is_file(), True),
+        (len(pre_ok), 64),
+        (fb_sec, b"sec"),
+    ):
+        assert got == exp
+    with pytest.raises(ValueError, match="symlink/reparse"):
+        ho.scan_cand_tree(cand_d, (), lambda p: p.name == "new.py", lambda s: s)
+
+
+@pytest.mark.integration
+def test_g1_engine_win32_movefileex_backoff_and_atomic_write_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-011] Copre TwoPhaseCommitEngine (MoveFileExW, shadow) e Win32NamedMutex (POSIX fallback, abandoned, timeout)."""
+    import types
+    from _internal.win32_2pc_engine import engine as w2_eng, mutex as w2_mtx
+
+    eng = w2_eng.TwoPhaseCommitEngine()
+    eng.MAX_RETRIES = 2
+    monkeypatch.setattr(w2_eng.TwoPhaseCommitEngine, "_backoff_sleep", staticmethod(lambda _a: None))
+    _exercise_engine_commit_and_shadow_branches(tmp_path, eng)
+
+    tgt = tmp_path / "eng_tgt.txt"
+    tgt.write_text("OLD", encoding="utf-8")
+    (tmp_path / ".shadow_eng_tgt.txt_1.tmp").write_text("s", encoding="utf-8")
+    (tmp_path / ".old_eng_tgt.txt_1.tmp").write_text("o", encoding="utf-8")
+    eng._maybe_cleanup_abandoned(types.SimpleNamespace(abandoned=True), tgt)
+    assert not (tmp_path / ".shadow_eng_tgt.txt_1.tmp").exists()
+
+    src, dst = tmp_path / "s_mf.txt", tmp_path / "d_mf.txt"
+    src.write_text("MF_OK", encoding="utf-8")
+    monkeypatch.setattr(w2_eng._consts, "_get_active_kernel32", lambda: types.SimpleNamespace(MoveFileExW=lambda s, d, _f: (os.replace(s, d), True)[1]))
+    assert (eng._execute_atomic_commit(src, dst), dst.read_text(encoding="utf-8")) == (True, "MF_OK")
+
+    src2, dst2 = tmp_path / "s_sh.txt", tmp_path / "d_sh.txt"
+    src2.write_text("SH_OK", encoding="utf-8")
+    monkeypatch.setattr(w2_eng._consts, "_get_active_kernel32", lambda: types.SimpleNamespace(MoveFileExW=lambda *_a: 0))
+    monkeypatch.setattr(w2_eng._consts, "_get_win32_last_error", lambda: w2_eng._consts.ERROR_SHARING_VIOLATION)
+    assert (eng._execute_atomic_commit(src2, dst2), dst2.read_text(encoding="utf-8")) == (True, "SH_OK")
+
+    dst2.write_text("KEEP", encoding="utf-8")
+    src2.write_text("BAD", encoding="utf-8")
+    monkeypatch.setattr(w2_eng, "os", types.SimpleNamespace(**{**vars(os), "replace": lambda *_a: (_ for _ in ()).throw(OSError("busy"))}))
+    assert (eng._shadow_swap_fallback(src2, dst2), dst2.read_text(encoding="utf-8")) == (False, "KEEP")
+
+    ab_k32 = types.SimpleNamespace(GetCurrentThreadId=lambda: 1, CreateMutexW=lambda *_a: 55, WaitForSingleObject=lambda *_a: w2_eng._consts.WAIT_ABANDONED_0, ReleaseMutex=lambda _h: True, CloseHandle=lambda _h: True)
+    monkeypatch.setattr(w2_eng._consts, "_get_active_kernel32", lambda: ab_k32)
+    m_ab = w2_mtx.Win32NamedMutex("Local\\NK_AbTest", timeout_ms=10, is_path=False)
+    m_ab.__enter__()
+    assert m_ab.abandoned_recovered is True
+    m_ab.release()
+
+    monkeypatch.setattr(w2_eng._consts, "_get_active_kernel32", lambda: None)
+    monkeypatch.setattr(w2_eng._consts, "_fcntl", types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=lambda _fd, _op: None))
+    m_pos = w2_mtx.Win32NamedMutex("Local\\NK_PosTest", timeout_ms=10, is_path=False)
+    m_pos.acquire()
+    m_pos.acquire()
+    assert m_pos._reentry_depth == 2
+    m_pos.release()
+    m_pos.release()
+    monkeypatch.setattr(w2_eng._consts, "_fcntl", types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=lambda _fd, _op: (_ for _ in ()).throw(BlockingIOError("busy"))))
+    with pytest.raises(w2_eng._consts.Win32LockTimeoutError):
+        w2_mtx.Win32NamedMutex("Local\\NK_PosTo", timeout_ms=1, is_path=False).acquire()
+
+
+@pytest.mark.integration
+def test_g1_guards_ratchet_dict_dual_schema_and_scan_reparse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-013] Copre guards_ratchet allow_ratchet_down, dict workspace_root, _scan_staging_canonical e _replace_with_retry."""
+    from _internal.win32_2pc_engine import guards_ratchet as gr, io_and_paths as iop
+
+    ws = tmp_path / "gr_ws"
+    (ws / ".staging" / "lanes" / "lx").mkdir(parents=True)
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "other").mkdir(parents=True)
+    (ws / ".staging" / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / ".staging" / "scripts" / "ign.tmp").write_text("tmp", encoding="utf-8")
+    (ws / ".staging" / "other" / "skip.py").write_text("S = 1\n", encoding="utf-8")
+    (ws / ".staging" / "lanes" / "lx" / "lane.py").write_text("L = 1\n", encoding="utf-8")
+    scanned = gr._scan_staging_canonical(ws / ".staging", ws.resolve(), subdirs=["scripts"])
+    assert [p.name for p in scanned] == ["ok.py"]
+
+    outside = tmp_path / "outside_gr"
+    outside.mkdir()
+    junc = ws / ".staging" / "scripts" / "junc_bad"
+    _create_junction(junc, outside)
+    try:
+        with pytest.raises(TwoPhaseCommitError, match="fuori da root"):
+            gr._scan_staging_canonical(ws / ".staging", ws.resolve(), subdirs=["scripts"])
+    finally:
+        _remove_junction(junc)
+
+    assert gr._verify_dict_baseline_ratchet({"metrics": {"unit_tests_pass_pct": {"value": 100.0}}, "workspace_root": str(ws)}, None, lambda _p: [])["verdict"] == "PASS"
+    with pytest.raises(TwoPhaseCommitError, match="Regressione"):
+        gr._verify_dict_baseline_ratchet({"metrics": {"unit_tests_pass_pct": {"value": 100.0}}}, ws / "nk_tracking" / "quality_baseline.json", lambda _p: ["lock_mismatch"])
+
+    dst_bl, stg_bl = ws / "nk_tracking" / "quality_baseline.json", ws / ".staging" / "nk_tracking" / "quality_baseline.json"
+    dst_bl.parent.mkdir(parents=True, exist_ok=True)
+    stg_bl.parent.mkdir(parents=True, exist_ok=True)
+    dst_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "unit_tests_total": {"value": 10}}}), encoding="utf-8")
+    stg_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 90.0}, "unit_tests_total": {"value": 10}}}), encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="100.0%"):
+        gr._verify_quality_baseline_ratchet(dst_bl, stg_bl)
+    stg_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "unit_tests_total": {"value": 8}}}), encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="Regressione"):
+        gr._verify_quality_baseline_ratchet(dst_bl, stg_bl, allow_ratchet_down=False)
+    stg_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "unit_tests_total": {"value": 12}}}), encoding="utf-8")
+    assert gr._verify_quality_baseline_ratchet(dst_bl, stg_bl, allow_ratchet_down=True)["pass_rate_pct"] == 100.0
+    dst_bl.unlink()
+    stg_bl.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 90.0}, "unit_tests_total": {"value": 5}}}), encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="Regressione"):
+        gr._verify_quality_baseline_ratchet(dst_bl, stg_bl)
+
+    s_p, d_p = tmp_path / "r_src.txt", tmp_path / "r_dst.txt"
+    s_p.write_text("R1", encoding="utf-8")
+    calls = [0]
+    orig_rep = os.replace
+    def _flaky_rep(a: Any, b: Any) -> None:
+        calls[0] += 1
+        if calls[0] == 1:
+            raise PermissionError(13, "locked")
+        orig_rep(a, b)
+    monkeypatch.setattr(iop.os, "replace", _flaky_rep)
+    monkeypatch.setattr(iop.time, "sleep", lambda _s: None)
+    iop._replace_with_retry(s_p, d_p, retries=2, delay_sec=0.0)
+    assert d_p.read_text(encoding="utf-8") == "R1"
+
+
+@pytest.mark.integration
+def test_g1_staging_guards_residual_cleanup_and_full_bytecode_purge(tmp_path: Path) -> None:
+    """[C-012][C-013] Copre staging_guards e promoter_helpers (quarantine, patch_notes, deletions, filter)."""
+    from _internal.win32_2pc_engine import nonce_store as w2_ns, promoter_helpers as ph
+    ns_p = tmp_path / "nonces.json"
+    ns_p.write_text('{"n1": NaN}', encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="Costante JSON"):
+        w2_ns._load_active_nonces(ns_p, 100)
+    ns_p.write_text('["bad"]', encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="oggetto JSON"):
+        w2_ns._load_active_nonces(ns_p, 100)
+    ns_p.write_text('{"n_ok": true}', encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="corrotta"):
+        w2_ns._load_active_nonces(ns_p, 100)
+    w2_ns._atomic_write_nonces(ns_p, {"old": 50, "live": 500})
+    with w2_ns.governance_batch_nonce_scope(enforce=True, defer_commit=True):
+        empty_fl = w2_ns.flush_pending_batch_nonces()
+        replay_on = w2_ns.is_nonce_replay_enforced()
+
+    repo = tmp_path / "sg_full"
+    stg = repo / ".staging"
+    q_miss = ph.quarantine_staging(repo)
+    keep_gitkeep0 = (stg / ".gitkeep").is_file()
+
+    (stg / "lanes" / "lx" / "sub").mkdir(parents=True)
+    (stg / "sub" / "__pycache__").mkdir(parents=True)
+    (stg / "sub" / "__pycache__" / "a.pyc").write_bytes(b"0")
+    (stg / "sub" / "res.tmp").write_text("tmp", encoding="utf-8")
+    (stg / "lanes" / "lx" / "keep.py").write_text("K = 1\n", encoding="utf-8")
+    (stg / "ok.txt").write_text("not json", encoding="utf-8")
+    val_ok = w2_sg.validate_staging_json_files(stg, [stg / "ok.txt"])
+
+    w2_sg._cleanup_promoted_staging(stg, [])
+    st_clean = (not (stg / "sub").exists(), (stg / ".gitkeep").is_file(), (stg / "lanes" / "lx" / "keep.py").is_file())
+    (repo / "scripts" / "__pycache__").mkdir(parents=True)
+    (repo / "tests" / "__pycache__").mkdir(parents=True)
+    (repo / "scripts" / "__pycache__" / "x.pyc").write_bytes(b"1")
+    (repo / "tests" / "__pycache__" / "y.pyo").write_bytes(b"2")
+    w2_sg._purge_production_bytecode(repo, touched_rel_paths=None)
+    st_purge = (not (repo / "scripts" / "__pycache__").exists(), not (repo / "tests" / "__pycache__").exists())
+
+    (repo / "patch_notes.md").write_text("# PN\n## `[1.0.0]` Init\n", encoding="utf-8")
+    (stg / "patch_notes.md").write_text("# PN\n", encoding="utf-8")
+    (stg / "unch.txt").write_text("SAME", encoding="utf-8")
+    (repo / "unch.txt").write_text("SAME", encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="header storici"):
+        ph.collect_staged_payloads([stg / "patch_notes.md"], stg, repo, repo.resolve(), False)
+    (stg / ".deleted_files.json").write_text(json.dumps(["patch_notes.md"]), encoding="utf-8")
+    with pytest.raises(TwoPhaseCommitError, match="governance"):
+        ph.collect_validated_deletions(stg / ".deleted_files.json", repo, repo.resolve(), False)
+    unch: list[str] = []
+    payloads = ph.collect_staged_payloads([stg / "unch.txt"], stg, repo, repo.resolve(), False)
+    filt_res = ph._filter_to_promote_entries(payloads, unch)
+    q_done = ph.quarantine_staging(repo)
+    for got, exp in (
+        ((q_miss["quarantined_count"], keep_gitkeep0), (0, True)),
+        ((w2_ns._load_active_nonces(ns_p, 100), empty_fl, replay_on), ({"live": 500}, 0, True)),
+        (val_ok, (True, [])), (st_clean, (True, True, True)), (st_purge, (True, True)),
+        ((filt_res, unch), ([], ["unch.txt"])), ((q_done["quarantined_count"] >= 2, (stg / "lanes" / "lx" / "keep.py").is_file()), (True, True)),
+    ):
+        assert got == exp
+
+
+@pytest.mark.integration
+def test_g1_cli_and_journal_multi_hmac_transitions_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """[C-013][C-014][C-015][C-016] Copre CLI win32_2pc_engine, JournalV3, lock_refreeze e post_commit_consolidator."""
+    from _internal.win32_2pc_engine import lock_refreeze as lr, post_commit_consolidator as pcc
+    from tests.conftest import call_script_main_captured, load_nk_script_module
+
+    _ = capsys
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    w2_cli = load_nk_script_module("win32_2pc_engine")
+    repo = _make_g1_repo(tmp_path, "cli_jm_repo")
+    (repo / ".staging" / "scripts").mkdir(parents=True)
+    (repo / ".staging" / "scripts" / "x.py").write_text("X = 1\n", encoding="utf-8")
+
+    for argv, exp_rc in (([], 0), (["--quarantine-staging", "--repo-root", str(repo)], 0), (["--commit-train", "--repo-root", str(repo), "--lane-id", ""], 1), (["--consolidate-sublanes", "--repo-root", str(repo), "--parent-lane", "missing"], 1)):
+        assert call_script_main_captured(w2_cli, argv)[0] == exp_rc
+
+    sigs_p = tmp_path / "sigs.json"
+    sigs_p.write_text('{"a": 1}', encoding="utf-8")
+    assert w2_cli._load_base_signatures_file(str(sigs_p)) == {"a": 1}
+    sigs_p.write_text("[1]", encoding="utf-8")
+    with pytest.raises(ValueError, match="dict"):
+        w2_cli._load_base_signatures_file(str(sigs_p))
+
+    _bid, jf, _bd = MultiBatchJournalV3.begin_batch(repo, [("scripts/a.py", repo / "scripts" / "a.py")], lane_id="la")
+    MultiBatchJournalV3.transition_state(jf, "FINALIZED")
+    with pytest.raises(TwoPhaseCommitError, match="Transizione"):
+        MultiBatchJournalV3.transition_state(jf, "PREPARED")
+    assert MultiBatchJournalV3.recover_all_batches(repo, prepared_only=False)[0]["action"] == "CLEANED_FINALIZED"
+
+    _bid2, jf2, _bd2 = MultiBatchJournalV3.begin_batch(repo, [("scripts/a.py", repo / "scripts" / "a.py")], lane_id="la")
+    MultiBatchJournalV3.transition_state(jf2, "COMMITTED_FS")
+    rf_calls: list[str] = []
+    rf_res = MultiBatchJournalV3.recover_all_batches(repo, roll_forward_cb=lambda m: rf_calls.append(m["batch_id"]))
+    assert (rf_res[0]["action"], len(rf_calls)) == ("ROLLED_FORWARD_COMMITTED_FS", 1)
+
+    act_dir = MultiBatchJournalV3.get_active_batches_dir(repo)
+    act_dir.mkdir(parents=True, exist_ok=True)
+    (act_dir / "bad_state.json").write_text(json.dumps({"batch_id": "b_u", "state": "BOGUS"}), encoding="utf-8")
+    assert MultiBatchJournalV3.recover_all_batches(repo)[0]["action"] == "UNKNOWN_STATE_ERROR"
+
+    lock_f = repo / "nk_tracking" / "oracle_lock.json"
+    (repo / "tests" / "t_a.py").write_text("assert True\n", encoding="utf-8")
+    write_oracle_lock_manifest(lock_f, repo / "tests", {"t_a.py": compute_lf_sha256(repo / "tests" / "t_a.py")})
+    with pytest.raises(TwoPhaseCommitError, match="PRE_SWAP"):
+        lr.refreeze_impacted_locks_atomic(repo, ["tests/t_a.py"], [], pre_lock_valid=False, has_valid_gov_token=True)
+    (repo / "tests" / "t_b.py").write_text("assert 2 == 2\n", encoding="utf-8")
+    (repo / "tests" / "t_a.py").unlink()
+    upd = lr.refreeze_impacted_locks_atomic(repo, ["tests/t_b.py"], ["tests/t_a.py"], pre_lock_valid=True, has_valid_gov_token=True)
+    assert upd == ["oracle_lock.json"]
+
+    (repo / "nk_genome" / "changelog.d" / "empty.md").write_text("   ", encoding="utf-8")
+    (repo / "nk_genome" / "changelog.d" / "dup.md").write_text("## `[1.0.0]` Init\n- dup", encoding="utf-8")
+    assert set(pcc.materialize_changelog_fragments(repo)) == {"empty.md", "dup.md"}
+    _ = keys
+
+
+def _prepare_tier_b_broker_e2e_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, Any]:
+    from _internal.nk_common.autonomous_queue import record_deferred_z2_latch
+    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.nk_common.session_grant_store import issue_session_grant
+    from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files
+
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    keys["rep"], keys["grant"] = tmp_path / "keys" / "rep.key", tmp_path / "keys" / "grant.key"
+    for k_name, byte_val in (("gov", b"g"), ("rep", b"r"), ("grant", b"s")):
+        keys[k_name].write_bytes(byte_val * 32)
+    monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(tmp_path / "keys" / "nonces.json"))
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(keys["rep"]))
+    monkeypatch.setenv("NK_SESSION_GRANT_HMAC_KEY_PATH", str(keys["grant"]))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(keys["grant"]))
+
+    repo = _make_g1_repo(tmp_path, "somega_broker_e2e")
+    handoff_stub = repo / "scripts" / "nk_session_handoff.py"
+    handoff_stub.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+    tp_f = tmp_path / "tp_broker_e2e.jsonl"
+    tp_f.write_text('{"source": "USER", "content": "ok"}\n', encoding="utf-8")
+
+    (repo / "tests" / "test_tierb.py").write_text("def test_tb() -> None:\n    assert False\n", encoding="utf-8")
+    olock_p = repo / "nk_tracking" / "oracle_lock.json"
+    write_oracle_lock_manifest(olock_p, repo / "tests", _hash_target_files(repo / "tests", exclude_paths={olock_p.resolve()}))
+
+    stg_lane = repo / ".staging" / "lanes" / "lane_brk"
+    (stg_lane / "tests").mkdir(parents=True)
+    (stg_lane / "tests" / "test_tierb.py").write_text("def test_tb() -> None:\n    assert True\n", encoding="utf-8")
+    stg_sha = compute_staging_manifest_sha256(stg_lane, exclude_lanes=False)
+    now = time.time()
+    slot_body: Dict[str, Any] = {
+        "session_id": "TS_lane_brk", "lane_id": "lane_brk", "repo_hash12": repo_path_hash12(repo.resolve()),
+        "accepted": True, "strict_verified": True, "issued_at": now - 1.0, "expires_at": now + 600.0,
+        "staging_manifest_sha256": stg_sha,
+    }
+    slot_body["hmac_sha256"] = hmac.new(keys["ts"].read_bytes().strip(), canonical_json_bytes(slot_body), hashlib.sha256).hexdigest()
+    (repo / "nk_tracking" / "tensor_sessions" / "lanes" / "lane_brk.json").write_text(json.dumps(slot_body), encoding="utf-8")
+
+    cid = "cid_broker_e2e"
+    issue_session_grant(repo, cid, "a" * 64, "b" * 64, scope_prefixes=("tests/",), max_promotions=3, key_path=keys["grant"])
+    dast_rep = sign_report_payload("dast", {"status": "PASS", "passed": True, "f_holdout": 0, "sandbox_cleaned": True, "profile": "evaluator", "holdout_passed": True, "holdout_verification": {"executed": True, "passed": True}, "ast_guard": {"executed": True, "passed": True}, "pytest": {"executed": True, "passed": True}}, repo, stg_sha, key_path=keys["rep"])
+    rsi_rep = sign_report_payload("rsi", {"status": "CONVERGED_OPTIMAL", "certification_tier": "CERTIFIED_PASS", "passed": True, "g_hard": 1, "q_v2": 100.0}, repo, stg_sha, key_path=keys["rep"])
+    latch_p = record_deferred_z2_latch(repo, str(tp_f), cid, "M-BRK", 2, str(handoff_stub), key_path=keys["grant"])
+    return {"repo": repo, "cid": cid, "stg_sha": stg_sha, "keys": keys, "latch_p": latch_p, "dast_rep": dast_rep, "rsi_rep": rsi_rep}
+
+
+@pytest.mark.integration
+def test_g1_somega_tier_b_token_broker_promote_e2e_and_z2_flush(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-074][S-OMEGA] Verifica TokenBroker.evaluate_and_promote Tier-B E2E + win32_2pc_engine --broker-promote-stdin + Z2 flush."""
+    from _internal.nk_common.command_ledger import verify_command_ledger
+    from _internal.nk_common.report_signing import verify_report_payload
+    from _internal.nk_common.session_grant_store import verify_session_grant
+    from _internal.nk_sovereign_mcp.token_broker import TokenBroker
+
+    ctx = _prepare_tier_b_broker_e2e_ctx(tmp_path, monkeypatch)
+    repo, cid, stg_sha, keys, latch_p = ctx["repo"], ctx["cid"], ctx["stg_sha"], ctx["keys"], ctx["latch_p"]
+    assert latch_p.is_file()
+
+    res = TokenBroker.evaluate_and_promote(
+        repo, cid, lane_id="lane_brk", milestone="S-OMEGA-BRK", dast_report=ctx["dast_rep"], rsi_report=ctx["rsi_rep"],
+        dry_run=False, grant_key_path=keys["grant"], gov_key_path=keys["gov"], report_key_path=keys["rep"],
+    )
+    ok_sig, _ = verify_report_payload("mcp", res, repo, stg_sha, key_path=keys["rep"])
+    led_v = verify_command_ledger(repo, key_path=keys["rep"])
+    gr_after = verify_session_grant(repo, cid, key_path=keys["grant"])
+    promo_out = (res.get("details") or {}).get("promote_result") or {}
+    lock_data = json.loads((repo / "nk_tracking" / "oracle_lock.json").read_text(encoding="utf-8"))
+    assert res["status"] == "OK", res.get("reason")
+    assert (res["status"], ok_sig, led_v["valid"], led_v["entries_count"] >= 1, gr_after["remaining_promotions"]) == ("OK", True, True, True, 2)
+    assert ((repo / "tests" / "test_tierb.py").is_file(), latch_p.exists(), "oracle_lock.json" in promo_out.get("refrozen_locks", [])) == (True, False, True)
+    assert lock_data["files"]["test_tierb.py"] == compute_lf_sha256(repo / "tests" / "test_tierb.py")
+
+
+@pytest.mark.integration
+def test_g1_somega_v11_h1_no_ratchet_down_and_h2_refreeze_security(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[S-OMEGA v1.1] H1: v2-bound/--broker-promote-stdin non consente ratchet-down; H2: attested_tier_b refreeze lock."""
+    import io
+    from types import SimpleNamespace
+    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.win32_2pc_engine.lock_refreeze import refreeze_impacted_locks_atomic
+    from tests.conftest import load_nk_script_module
+
+    keys = _setup_g1_env(tmp_path, monkeypatch)
+    keys["rep"] = tmp_path / "keys" / "rep_h.key"
+    keys["gov"].write_bytes(b"g" * 32)
+    keys["rep"].write_bytes(b"r" * 32)
+    monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(tmp_path / "keys" / "nonces_h.json"))
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(keys["rep"]))
+
+    repo = _make_g1_repo(tmp_path, "h1_h2_repo")
+    bl_prod = repo / "nk_tracking" / "quality_baseline.json"
+    bl_prod.write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "unit_tests_total": {"value": 50}}}), encoding="utf-8")
+
+    stg_h1 = repo / ".staging" / "lanes" / "l_h1"
+    (stg_h1 / "nk_tracking").mkdir(parents=True)
+    (stg_h1 / "nk_tracking" / "quality_baseline.json").write_text(json.dumps({"metrics": {"unit_tests_pass_pct": {"value": 100.0}, "unit_tests_total": {"value": 10}}}), encoding="utf-8")
+    stg_sha_h1 = compute_staging_manifest_sha256(stg_h1, exclude_lanes=False)
+    eph_tok = gov_auth.mint_bound_ephemeral_token("TierB Ratchet Attempt", "cid_h1", stg_sha_h1, key_path=keys["gov"])
+    dast_h1 = sign_report_payload("dast", {"status": "PASS", "passed": True, "f_holdout": 0, "profile": "evaluator"}, repo, stg_sha_h1, key_path=keys["rep"])
+
+    with pytest.raises(TwoPhaseCommitError, match="Regressione"):
+        promote_staging_to_production(
+            repo_root=repo, lane_id="l_h1", attested_tier_b=True, allow_governance_override=True,
+            governance_override_reason="TierB Ratchet Attempt", governance_token=eph_tok,
+            sandbox_report=dast_h1, broker_conv_id="cid_h1", verify_baseline=True,
+        )
+
+    w2_cli = load_nk_script_module("win32_2pc_engine")
+    with pytest.raises(TwoPhaseCommitError, match="argv"):
+        w2_cli._resolve_promote_cli_auth_opts(SimpleNamespace(broker_promote_stdin=True, governance_token=eph_tok, allow_governance_override=True, override_reason="x", sandbox_report=None))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"token": eph_tok, "conv_id": "cid_h1", "sandbox_report": dast_h1})))
+    cli_opts = w2_cli._resolve_promote_cli_auth_opts(SimpleNamespace(broker_promote_stdin=True, governance_token=None, allow_governance_override=True, override_reason="TierB CLI", sandbox_report=None))
+    assert cli_opts[0] is False and cli_opts[4] is True
+
+    (repo / "tests" / "test_h2.py").write_text("assert 1 == 1\n", encoding="utf-8")
+    write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock.json", repo / "tests", {"test_h2.py": compute_lf_sha256(repo / "tests" / "test_h2.py")})
+    (repo / "tests" / "test_h2.py").write_text("assert 2 == 2\n", encoding="utf-8")
+    upd = refreeze_impacted_locks_atomic(repo, ["tests/test_h2.py"], [], pre_lock_valid=True, has_valid_gov_token=False, attested_tier_b=True)
+    assert upd == ["oracle_lock.json"]
+    with pytest.raises(TwoPhaseCommitError, match="GOVERNANCE_LOCK_REFREEZE_DENIED"):
+        refreeze_impacted_locks_atomic(repo, ["scripts/nk_hook_gate.py"], [], pre_lock_valid=True, has_valid_gov_token=False, attested_tier_b=True)

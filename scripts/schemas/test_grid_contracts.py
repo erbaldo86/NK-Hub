@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-from typing import Dict, Literal, Optional, Tuple
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pathlib import Path, PurePosixPath
+from typing import Dict, List, Literal, Optional, Tuple
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 StrictGridCfg = ConfigDict(strict=True, frozen=True, extra="forbid", allow_inf_nan=False)
 
@@ -15,6 +16,17 @@ SelectionModeLiteral = Literal["GRID_SELECTIVE", "FULL_GRID"]
 ZoneStateLiteral = Literal["GREEN", "AMBER", "RED", "CAPPED"]
 
 CANONICAL_GRID_IDS: Tuple[GridIdLiteral, ...] = ("G0", "G1", "G2", "G3", "G4", "G5", "G6")
+
+
+def _validate_safe_rel_paths(paths: Tuple[str, ...], field_name: str) -> Tuple[str, ...]:
+    """Rifiuta path vuoti, assoluti o con segmenti '..' di path traversal."""
+    for raw in paths:
+        norm = str(raw or "").strip().replace("\\", "/")
+        if not norm or norm.startswith("/") or ":" in norm:
+            raise ValueError(f"{field_name} non puo contenere path vuoti o assoluti: {raw!r}")
+        if ".." in PurePosixPath(norm).parts:
+            raise ValueError(f"{field_name} vieta path traversal '..': {raw!r}")
+    return paths
 
 
 class _StrictGridBase(BaseModel):
@@ -49,6 +61,11 @@ class ContractSpec(_StrictGridBase):
     target_scripts: Tuple[str, ...] = Field(min_length=1)
     tier: TestTierLiteral = "L1"
     p0_pinned: bool = False
+
+    @field_validator("target_scripts")
+    @classmethod
+    def _validate_target_scripts_safe(cls, v: Tuple[str, ...]) -> Tuple[str, ...]:
+        return _validate_safe_rel_paths(v, "target_scripts")
 
 
 class GridSpec(_StrictGridBase):
@@ -92,6 +109,24 @@ class TestGridManifestV1(_StrictGridBase):
     governor: GovernorThresholds = Field(default_factory=GovernorThresholds)
     grids: Dict[GridIdLiteral, GridSpec]
     contracts: Tuple[ContractSpec, ...] = Field(min_length=35)
+
+    @field_validator("fail_closed_triggers")
+    @classmethod
+    def _validate_triggers_safe(cls, v: Tuple[str, ...]) -> Tuple[str, ...]:
+        return _validate_safe_rel_paths(v, "fail_closed_triggers")
+
+    def validate_paths_exist(self, repo_root: Path) -> List[str]:
+        """Verifica su disco l'esistenza di trigger e target_scripts non glob restituendo i mancanti."""
+        root = Path(repo_root).resolve()
+        missing: set[str] = set()
+        for rel in self.fail_closed_triggers:
+            if not (root / rel).exists():
+                missing.add(rel)
+        for contract in self.contracts:
+            for rel in contract.target_scripts:
+                if "*" not in rel and not (root / rel).exists():
+                    missing.add(rel)
+        return sorted(missing)
 
     @model_validator(mode="after")
     def _validate_closed_topology(self) -> TestGridManifestV1:

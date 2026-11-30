@@ -52,21 +52,26 @@ class DOMOracleEvaluator:
         """Valida vincoli strutturali JSON o Markdown contro l'albero DOM effettivo."""
         return validate_structured_expectations_impl(spec, act_root, path_prefix, deltas)
 
+    def _read_actual_html_content(self, actual_html: str, actual_is_content: bool) -> str:
+        return actual_html if actual_is_content else resolve_html_source(actual_html)
+
     def evaluate_deltas(
         self,
         expected_html: str,
         actual_html: str,
         path_prefix: str = "root",
         expected_kind: Optional[str] = None,
+        *,
+        actual_is_content: bool = False,
     ) -> DOMEvaluationReport:
-        """Confronta la struttura attesa con il DOM HTML effettivo."""
+        """Confronta la struttura attesa con il DOM HTML effettivo evitando LFI di secondo ordine."""
         if expected_kind is None:
             exp_content, exp_kind = resolve_expected_source(expected_html)
         else:
             exp_content = expected_html
             exp_kind = expected_kind
 
-        act_content = resolve_html_source(actual_html)
+        act_content = self._read_actual_html_content(actual_html, actual_is_content)
         act_root = self.parse_html(act_content)
         act_count = self.count_nodes(act_root)
 

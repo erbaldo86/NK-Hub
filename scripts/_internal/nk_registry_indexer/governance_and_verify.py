@@ -2,16 +2,84 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 from _internal.nk_registry_indexer.governance_gt14 import (
     audit_gt14_crit01_entries_impl,  # noqa: F401
     sha256_matches_eol_normalized_impl,  # noqa: F401
     verify_gt14_crit01_governance_impl,  # noqa: F401
 )
+from _internal.nk_registry_indexer.scripts_and_agents import collect_internal_integrity_index
+from _internal.nk_registry_indexer.shards import SHARD_MAX_BYTES
 from _internal.nk_registry_indexer.taxonomy import _DEFAULT_WORKSPACE_ROOT
+
+
+def _verify_shards_budget(self: Any, tetralogy_info: Dict[str, Any], issues: List[str]) -> None:
+    stg_manifest = self.stage_dir / "nk_genome" / "nk_registry_manifest.json"
+    stg_shards = self.stage_dir / "nk_genome" / "shards"
+    shards_dir = stg_shards if (stg_manifest.is_file() and stg_shards.is_dir()) else (Path(tetralogy_info["genome_dir"]) / "shards")
+    if not shards_dir.is_dir():
+        return
+    if not (shards_dir / "DOM-00.json").is_file():
+        issues.append("Shard obbligatorio DOM-00.json mancante.")
+    for shard_p in sorted(shards_dir.glob("DOM-*.json")):
+        try:
+            if (sz := shard_p.stat().st_size) > SHARD_MAX_BYTES:
+                issues.append(f"Shard {shard_p.name} supera il limite {SHARD_MAX_BYTES}B ({sz}B).")
+        except OSError:
+            issues.append(f"Impossibile leggere dimensione shard {shard_p.name}.")
+
+
+def _load_recorded_integrity_files(self: Any, issues: List[str]) -> Optional[Dict[str, Any]]:
+    stg_idx = self.stage_dir / "nk_tracking" / "internal_integrity_index.json"
+    prod_idx = self.workspace_root / "nk_tracking" / "internal_integrity_index.json"
+    idx_path = stg_idx if stg_idx.is_file() else prod_idx
+    if not idx_path.is_file():
+        return None
+    try:
+        recorded_payload = json.loads(idx_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        issues.append(f"internal_integrity_index.json illeggibile: {exc}")
+        return None
+    if not isinstance(recorded_payload, dict) or not isinstance(recorded_payload.get("files"), dict):
+        return None
+    return {k: v for k, v in recorded_payload["files"].items() if isinstance(v, dict) and v.get("kind") in ("internal", "schema")}
+
+
+def _verify_internal_integrity_index(self: Any, issues: List[str]) -> None:
+    if (rec_files := _load_recorded_integrity_files(self, issues)) is None:
+        return
+    live_all = collect_internal_integrity_index(
+        self.workspace_root,
+        self.stage_dir,
+        self._load_staging_deleted_paths(),
+        hash_cache=type(self)._HASH_CACHE,
+        include_tests=False,
+        include_loc=False,
+    ).get("files", {})
+    live_files = {k: v for k, v in live_all.items() if isinstance(v, dict) and v.get("kind") in ("internal", "schema")}
+    if (missing := sorted(set(live_files) - set(rec_files))):
+        issues.append(f"Moduli internal/schema mancanti da internal_integrity_index.json ({len(missing)}): {missing[:10]}")
+    if (extra := sorted(set(rec_files) - set(live_files))):
+        issues.append(f"Moduli internal/schema obsoleti in internal_integrity_index.json ({len(extra)}): {extra[:10]}")
+    if (drifted := sorted(k for k in (set(live_files) & set(rec_files)) if live_files[k].get("sha256") != rec_files[k].get("sha256"))):
+        issues.append(f"Drift SHA-256 in internal_integrity_index.json ({len(drifted)}): {drifted[:10]}")
+
+
+def _verify_integrity_shards_and_contracts(
+    self: Any, manifest: Dict[str, Any], tetralogy_info: Dict[str, Any], issues: List[str]
+) -> None:
+    """Verifica shard DOM-00..06, internal_integrity_index.json e schemas/nk_catalog_contracts.py."""
+    _verify_shards_budget(self, tetralogy_info, issues)
+    _verify_internal_integrity_index(self, issues)
+    schemas_dir = self.workspace_root / "scripts" / "schemas"
+    if schemas_dir.is_dir() or "schemas/nk_catalog_contracts.py" in manifest.get("scripts_index", {}):
+        stg_c = self.stage_dir / "scripts" / "schemas" / "nk_catalog_contracts.py"
+        if not (stg_c.is_file() or (schemas_dir / "nk_catalog_contracts.py").is_file()):
+            issues.append("Contratto obbligatorio scripts/schemas/nk_catalog_contracts.py mancante.")
 
 
 def verify_impl(self) -> Dict[str, Any]:
@@ -183,6 +251,7 @@ def verify_impl(self) -> Dict[str, Any]:
             unchanged_skills=unchanged_skills,
         )
     )
+    _verify_integrity_shards_and_contracts(self, manifest, tetralogy_info, issues)
 
     if len(type(self)._HASH_CACHE) != prev_cache_size:
         self._save_persistent_hash_cache()

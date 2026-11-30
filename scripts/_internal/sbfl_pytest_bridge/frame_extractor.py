@@ -9,10 +9,39 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.transcript_guards import estimate_tokens
+from _internal.sbfl_pytest_bridge.scoring_helpers import matches_rel_hint
 
 _TRACEBACK_FILE_RE = re.compile(
     r"((?:[A-Za-z]:[\\/])?[A-Za-z0-9_\-\./\\ ]+\.py):(\d+):"
 )
+
+
+def _path_suffix_matches(norm_a: str, norm_b: str) -> bool:
+    """Confronta due percorsi POSIX normalizzati per uguaglianza o suffisso segment-aware."""
+    a_clean = norm_a.lstrip("./")
+    b_clean = norm_b.lstrip("./")
+    return a_clean == b_clean or a_clean.endswith(f"/{b_clean}") or b_clean.endswith(f"/{a_clean}")
+
+
+def _match_hinted_line_count(
+    passed_line_counts: Dict[Tuple[str, int], int],
+    norm_full: str,
+    norm_base: str,
+    has_sep: bool,
+    target_line: int,
+) -> int:
+    qualified_cnt, base_match = 0, 0
+    for (k_path, k_line), cnt in passed_line_counts.items():
+        if k_line != target_line:
+            continue
+        k_norm = k_path.replace("\\", "/").lower()
+        if k_norm == norm_full:
+            return cnt
+        if "/" in k_norm and has_sep and _path_suffix_matches(k_norm, norm_full):
+            qualified_cnt = max(qualified_cnt, cnt)
+        elif Path(k_norm).name == norm_base and ("/" not in k_norm or not has_sep):
+            base_match = max(base_match, cnt)
+    return qualified_cnt if qualified_cnt > 0 else base_match
 
 
 def _lookup_passed_line_count(
@@ -20,53 +49,54 @@ def _lookup_passed_line_count(
     target_file: str,
     target_line: int,
 ) -> int:
-    """Cerca il conteggio n_ep normalizzando il case su Windows per file e basename."""
+    """Cerca il conteggio n_ep privilegiando relpath esatto prima del fallback basename."""
     exact = passed_line_counts.get((target_file, target_line))
     if exact is not None:
         return exact
-    base_name = Path(target_file).name
-    by_base = passed_line_counts.get((base_name, target_line))
-    if by_base is not None:
-        return by_base
     norm_full = target_file.replace("\\", "/").lower()
-    norm_base = base_name.lower()
-    base_match = 0
-    for (k_path, k_line), cnt in passed_line_counts.items():
-        if k_line != target_line:
-            continue
-        k_norm = k_path.replace("\\", "/").lower()
-        if k_norm == norm_full:
-            return cnt
-        if Path(k_norm).name.lower() == norm_base:
-            base_match = max(base_match, cnt)
-    return base_match
+    matched = _match_hinted_line_count(passed_line_counts, norm_full, Path(target_file).name.lower(), "/" in norm_full, target_line)
+    if matched > 0:
+        return matched
+    return passed_line_counts.get((Path(target_file).name, target_line), 0)
 
 
 def _matches_target_hint(fpath: str, norm_hint: Optional[str]) -> bool:
-    """Confronta il filename del traceback con norm_hint in modo case-safe su Windows."""
-    fname = Path(fpath).name
+    """Confronta il filename del traceback con norm_hint in modo relpath-aware su Windows."""
     if norm_hint:
-        return fname.lower() == norm_hint.lower()
-    low = fname.lower()
+        return matches_rel_hint(fpath, norm_hint)
+    low = Path(fpath).name.lower()
     return low != "conftest.py" and "test_" not in low and not low.endswith("_test.py")
 
 
+def _append_unique(items: Optional[List[str]], val: str) -> None:
+    if items is not None and val and val not in items:
+        items.append(val)
+
+
 def _classify_pytest_line(
-    clean_line: str, passed_tests: List[str], failed_tests: List[str]
+    clean_line: str,
+    passed_tests: List[str],
+    failed_tests: List[str],
+    *,
+    skipped_tests: Optional[List[str]] = None,
+    xfailed_tests: Optional[List[str]] = None,
+    error_tests: Optional[List[str]] = None,
 ) -> None:
-    """Classifica una riga verbose di pytest in test passati o falliti/error."""
+    """Classifica una riga verbose di pytest in PASSED, FAILED, SKIPPED, XFAIL, XPASS o ERROR."""
     if " PASSED" in clean_line:
-        tname = clean_line.split(" PASSED", 1)[0].strip()
-        if tname and tname not in passed_tests:
-            passed_tests.append(tname)
+        _append_unique(passed_tests, clean_line.split(" PASSED", 1)[0].strip())
     elif " FAILED" in clean_line:
-        tname = clean_line.split(" FAILED", 1)[0].strip()
-        if tname and tname not in failed_tests:
-            failed_tests.append(tname)
+        _append_unique(failed_tests, clean_line.split(" FAILED", 1)[0].strip())
+    elif " SKIPPED" in clean_line:
+        _append_unique(skipped_tests, clean_line.split(" SKIPPED", 1)[0].strip())
+    elif " XFAIL" in clean_line:
+        _append_unique(xfailed_tests, clean_line.split(" XFAIL", 1)[0].strip())
+    elif " XPASS" in clean_line:
+        _append_unique(passed_tests, clean_line.split(" XPASS", 1)[0].strip())
     elif " ERROR" in clean_line and "::" in clean_line.split(" ERROR", 1)[0]:
         tname = clean_line.split(" ERROR", 1)[0].strip()
-        if tname and tname not in failed_tests:
-            failed_tests.append(tname)
+        _append_unique(failed_tests, tname)
+        _append_unique(error_tests, tname)
 
 
 def _extract_error_header(lines: Sequence[str]) -> Tuple[str, str]:
@@ -85,7 +115,7 @@ def _extract_error_header(lines: Sequence[str]) -> Tuple[str, str]:
 def _is_frame_boundary(line_str: str) -> bool:
     """Riconosce separatori di sezione o righe esito test pytest."""
     return line_str.startswith(("___", "_ _ _", "===")) or line_str.endswith(
-        (" PASSED", " FAILED", " ERROR")
+        (" PASSED", " FAILED", " ERROR", " SKIPPED", " XFAIL", " XPASS")
     )
 
 
@@ -137,22 +167,30 @@ def _parse_traceback_diagnostics(
     return error_type, error_msg, ordered, frame_counts, frame_code_map
 
 
+def _frame_code_matches(fpath: str, norm_t: str, norm_base: str, has_sep: bool) -> Tuple[bool, bool]:
+    norm_f = fpath.replace("\\", "/").lower()
+    is_exact = norm_f == norm_t or (has_sep and _path_suffix_matches(norm_f, norm_t))
+    is_base = (not has_sep) and (Path(norm_f).name == norm_base)
+    return is_exact, is_base
+
+
 def _lookup_frame_code(
     frame_code_map: Dict[Tuple[str, int], str], target_file: str, target_line: int
 ) -> str:
-    """Cerca il sorgente '>' estratto per il frame specifico normalizzando su Windows."""
+    """Cerca il sorgente '>' estratto per il frame privilegiando match relpath rispetto al basename."""
     exact = frame_code_map.get((target_file, target_line))
     if exact:
         return exact
     norm_t = target_file.replace("\\", "/").lower()
-    norm_base = Path(norm_t).name.lower()
+    has_sep, norm_base, base_fallback = ("/" in norm_t), Path(norm_t).name.lower(), ""
     for (fpath, lno), code_txt in frame_code_map.items():
         if lno != target_line or not code_txt:
             continue
-        norm_f = fpath.replace("\\", "/").lower()
-        if norm_f == norm_t or Path(norm_f).name.lower() == norm_base:
+        is_exact, is_base = _frame_code_matches(fpath, norm_t, norm_base, has_sep)
+        if is_exact:
             return code_txt
-    return ""
+        base_fallback = base_fallback or (code_txt if is_base else "")
+    return base_fallback
 
 
 def _read_source_line(

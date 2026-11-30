@@ -6,7 +6,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from _internal.nk_common.chain_anchor import (
+    compute_live_chain_anchor_parts,
+    hash_tree_manifest,
+    read_last_nonempty_line,
+)
 
 from _internal.nk_hook_gate.integrity_anchor_sync import (
     attach_commit_train_anchor_fields,
@@ -23,9 +29,11 @@ from _internal.nk_hook_gate.json_io import (
     _write_json_atomic_safe,
     _write_probe_record,
 )
+from _internal.nk_common.staging_manifest import no_dup_pairs_hook
 from _internal.nk_hook_gate.path_safety import _resolve_effective_hub_root
 
 _HEX_CHARS = frozenset("0123456789abcdef")
+_PLANNER_TAIL_WINDOWS = (262144, 1048576, 4194304)
 
 
 def _is_valid_sha256_hex(val: str) -> bool:
@@ -36,84 +44,98 @@ def _is_contained_path(cand: Path, base: Path) -> bool:
     return cand == base or base in cand.parents
 
 
+def _has_reparse_chain_rel(base: Path, rel_str: str) -> bool:
+    """Verifica l'assenza di symlink/junction lungo i segmenti relativi prima di resolve()."""
+    if os.path.isabs(rel_str):
+        return _is_path_reparse_point(Path(rel_str))
+    cur = base
+    for part in Path(rel_str).parts:
+        if part in ("", "."):
+            continue
+        cur = cur.parent if part == ".." else (cur / part)
+        if _is_path_reparse_point(cur):
+            return True
+    return False
+
+
 def _handle_probe(conv_id: str, event: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return _write_probe_record(conv_id, event, payload)
 
 
+def _resolve_lock_target(rel_str: str, tests_base: Path, root_canon: Path) -> Tuple[Optional[Path], Optional[str]]:
+    if _has_reparse_chain_rel(tests_base, rel_str) or _has_reparse_chain_rel(root_canon, rel_str):
+        return None, f"oracle_lock reparse point blocked: {rel_str}"
+    cand_tests, cand_root = (tests_base / rel_str).resolve(), (root_canon / rel_str).resolve()
+    in_tests, in_root = _is_contained_path(cand_tests, root_canon), _is_contained_path(cand_root, root_canon)
+    if in_tests and cand_tests.is_file() and not _is_path_reparse_point(cand_tests):
+        return cand_tests, None
+    if in_root and cand_root.is_file() and not _is_path_reparse_point(cand_root):
+        return cand_root, None
+    if (not in_tests and not in_root) or (not in_root and (cand_root.exists() or os.path.isabs(rel_str))):
+        return None, f"oracle_lock path escape blocked: {rel_str}"
+    return None, f"oracle_lock missing target: {rel_str}"
+
+
+def _verify_single_oracle_entry(rel_str: str, expected_sha: Any, tests_base: Path, root_canon: Path) -> Tuple[Optional[str], Optional[str]]:
+    target, err = _resolve_lock_target(rel_str, tests_base, root_canon)
+    if target is None:
+        return None, err
+    exp_str = str(expected_sha).lower()
+    if not _is_valid_sha256_hex(exp_str):
+        return None, f"oracle_lock invalid SHA-256 entry: {rel_str}"
+    lf_bytes = target.read_bytes().replace(b"\r\n", b"\n")
+    if exp_str not in (hashlib.sha256(lf_bytes).hexdigest(), hashlib.sha256(lf_bytes.replace(b"\n", b"\r\n")).hexdigest()):
+        return None, f"oracle_lock SHA-256 mismatch: {rel_str}"
+    return str(expected_sha), None
+
+
+def _verify_combined_oracle_sha(lock_data: Dict[str, Any], cur_effective: Dict[str, str], raw_files: Dict[str, Any], had_err: bool) -> Optional[str]:
+    if had_err or len(cur_effective) != len(raw_files):
+        return None
+    saved_combined = str(lock_data.get("combined_sha256", "")).lower()
+    if not _is_valid_sha256_hex(saved_combined):
+        return "oracle_lock missing or invalid combined_sha256"
+    if hashlib.sha256(json.dumps(cur_effective, sort_keys=True).encode("utf-8")).hexdigest() != saved_combined:
+        return "oracle_lock combined_sha256 mismatch"
+    return None
+
+
 def _verify_oracle_lock_files(root: Path, oracle_lock_file: Path) -> List[str]:
-    violations: List[str] = []
     if not oracle_lock_file.is_file():
-        return violations
+        return []
+    if _is_path_reparse_point(oracle_lock_file):
+        return ["oracle_lock.json is a reparse point"]
     try:
-        lock_data = json.loads(oracle_lock_file.read_text(encoding="utf-8"))
+        lock_data = json.loads(oracle_lock_file.read_text(encoding="utf-8"), object_pairs_hook=no_dup_pairs_hook)
     except Exception:
         return ["Invalid JSON in oracle_lock.json"]
     if not isinstance(lock_data, dict):
         return ["Invalid root object in oracle_lock.json"]
     raw_files = lock_data.get("files")
     if not isinstance(raw_files, dict) or not raw_files:
-        return violations
+        return ["oracle_lock missing or empty files mapping"]
 
     root_canon, tests_base = root.resolve(), (root.resolve() / "tests").resolve()
+    violations: List[str] = []
     cur_effective: Dict[str, str] = {}
-    had_entry_error = False
     for rel_key, expected_sha in raw_files.items():
         rel_str = str(rel_key)
-        cand_tests, cand_root = (tests_base / rel_str).resolve(), (root_canon / rel_str).resolve()
-        in_tests_root, in_root = _is_contained_path(cand_tests, root_canon), _is_contained_path(cand_root, root_canon)
-        target: Path | None = None
-        if in_tests_root and cand_tests.is_file() and not _is_path_reparse_point(cand_tests):
-            target = cand_tests
-        elif in_root and cand_root.is_file() and not _is_path_reparse_point(cand_root):
-            target = cand_root
-        elif (not in_tests_root and not in_root) or (not in_root and (cand_root.exists() or os.path.isabs(rel_str))):
-            violations.append(f"oracle_lock path escape blocked: {rel_str}")
-            had_entry_error = True
-            continue
-        if target is None:
-            violations.append(f"oracle_lock missing target: {rel_str}")
-            had_entry_error = True
-            continue
-        exp_str = str(expected_sha).lower()
-        if not _is_valid_sha256_hex(exp_str):
-            violations.append(f"oracle_lock invalid SHA-256 entry: {rel_str}")
-            had_entry_error = True
-            continue
-        lf_bytes = target.read_bytes().replace(b"\r\n", b"\n")
-        if exp_str not in (hashlib.sha256(lf_bytes).hexdigest(), hashlib.sha256(lf_bytes.replace(b"\n", b"\r\n")).hexdigest()):
-            violations.append(f"oracle_lock SHA-256 mismatch: {rel_str}")
-            had_entry_error = True
-        else:
-            cur_effective[rel_str] = str(expected_sha)
-
-    saved_combined = str(lock_data.get("combined_sha256", "")).lower()
-    if not had_entry_error and len(cur_effective) == len(raw_files) and _is_valid_sha256_hex(saved_combined):
-        if hashlib.sha256(json.dumps(cur_effective, sort_keys=True).encode("utf-8")).hexdigest() != saved_combined:
-            violations.append("oracle_lock combined_sha256 mismatch")
+        valid_sha, err = _verify_single_oracle_entry(rel_str, expected_sha, tests_base, root_canon)
+        if err is not None:
+            violations.append(err)
+        elif valid_sha is not None:
+            cur_effective[rel_str] = valid_sha
+    if comb_err := _verify_combined_oracle_sha(lock_data, cur_effective, raw_files, bool(violations)):
+        violations.append(comb_err)
     return violations
 
 
 def _hash_tree_manifest(base_dir: Path, root: Path, suffixes: Tuple[str, ...]) -> str:
-    entries: Dict[str, str] = {}
-    if base_dir.is_dir():
-        for fp in sorted(base_dir.rglob("*")):
-            if fp.is_file() and fp.suffix.lower() in suffixes and "__pycache__" not in fp.parts and ".pytest_cache" not in fp.parts:
-                entries[fp.relative_to(root).as_posix()] = _sha256_file(fp)
-    return hashlib.sha256(json.dumps(entries, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
+    return hash_tree_manifest(base_dir, root, suffixes)
 
 
 def _read_last_telemetry_line(telemetry_file: Path) -> str:
-    if not telemetry_file.is_file():
-        return ""
-    try:
-        with open(telemetry_file, "rb") as tf_bin:
-            tf_bin.seek(0, os.SEEK_END)
-            tf_bin.seek(max(0, tf_bin.tell() - 4096), os.SEEK_SET)
-            tail_lines = tf_bin.read().decode("utf-8", errors="replace").splitlines()
-    except OSError as exc:
-        _ = str(exc)
-        return ""
-    return next((ln.strip() for ln in reversed(tail_lines) if ln.strip()), "")
+    return read_last_nonempty_line(telemetry_file)
 
 
 def _collect_live_integrity_state(root: Path) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]], Path, str, str, str, str, str]:
@@ -128,15 +150,7 @@ def _collect_live_integrity_state(root: Path) -> Tuple[Dict[str, str], Dict[str,
         if pc.is_file():
             txt = pc.read_text(encoding="utf-8", errors="replace")
             patch_info[pc.relative_to(root).as_posix()] = {"sha256": _sha256_file(pc), "first_section": _extract_first_section(txt), "historical_headers": _extract_historical_headers(txt)}
-    oracle_lock_file = tracking_dir / "oracle_lock.json"
-    if not oracle_lock_file.is_file() and (root / "oracle_lock.json").is_file():
-        oracle_lock_file = root / "oracle_lock.json"
-    oracle_sha = _sha256_file(oracle_lock_file) if oracle_lock_file.is_file() else hashlib.sha256(b"").hexdigest()
-    tests_sha = _hash_tree_manifest(root / "tests", root, (".py", ".json"))
-    scripts_sha = _hash_tree_manifest(root / "scripts", root, (".py",))
-    agents_sha = _hash_tree_manifest(root / ".agents", root, (".py", ".md", ".json"))
-    last_tel = _read_last_telemetry_line(tracking_dir / "rsi_telemetry.jsonl")
-    chain_anchor = hashlib.sha256(f"{oracle_sha}|{tests_sha}|{scripts_sha}|{agents_sha}|{last_tel}".encode("utf-8")).hexdigest()
+    oracle_lock_file, oracle_sha, tests_sha, scripts_sha, agents_sha, chain_anchor = compute_live_chain_anchor_parts(root)
     return checkpoints, patch_info, oracle_lock_file, oracle_sha, tests_sha, scripts_sha, agents_sha, chain_anchor
 
 
@@ -159,7 +173,8 @@ def _handle_integrity(
         snap, _hit = compute_or_load_session_start_snapshot(root, _build_snap) if use_start_cache else (_build_snap(), False)
         _write_json_atomic_safe(state_file, snap)
         return {
-            "status": "INITIALIZED", "passed": True, "checkpoints_count": len(snap["checkpoints"]),
+            "status": "INITIALIZED", "passed": True, "cache_hit": bool(_hit),
+            "checkpoints_count": len(snap["checkpoints"]),
             "oracle_lock_sha256": snap["oracle_lock_sha256"], "tests_manifest_sha256": snap["tests_manifest_sha256"],
             "scripts_manifest_sha256": snap["scripts_manifest_sha256"], "agents_manifest_sha256": snap["agents_manifest_sha256"],
             "chain_anchor_sha256": snap["chain_anchor_sha256"],
@@ -223,22 +238,56 @@ def _handle_fasttrack(conv_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return _update_fasttrack_streak(conv_id, payload)
 
 
+def _planner_content_from_line(raw: str) -> str:
+    if not raw.strip():
+        return ""
+    try:
+        rec = json.loads(raw)
+    except Exception:
+        return ""
+    if not isinstance(rec, dict):
+        return ""
+    rec_type = str(rec.get("type") or "").upper()
+    src = str(rec.get("source") or rec_type or rec.get("role") or "").upper()
+    if (rec_type == "GENERIC" and src == "MODEL") or src not in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL"):
+        return ""
+    content = str(rec.get("content") or rec.get("message") or rec.get("response") or "")
+    return content if content.strip() else ""
+
+
+def _scan_lines_for_planner(lines: List[str]) -> str:
+    for raw in reversed(lines):
+        if msg := _planner_content_from_line(raw):
+            return msg
+    return ""
+
+
+def _read_planner_window_lines(transcript_path: Path, offset: int) -> Optional[List[str]]:
+    try:
+        with open(transcript_path, "rb") as tf:
+            if offset > 0:
+                tf.seek(offset, os.SEEK_SET)
+            lines = tf.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    return lines[1:] if (offset > 0 and lines) else lines
+
+
 def _extract_last_planner_message(transcript_path: Path) -> str:
-    last_msg = ""
     if not transcript_path.is_file():
-        return last_msg
-    for raw in transcript_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not raw.strip():
-            continue
-        try:
-            rec = json.loads(raw)
-        except Exception:
-            continue
-        rec_type = str(rec.get("type") or "").upper()
-        src = str(rec.get("source") or rec_type or rec.get("role") or "").upper()
-        if rec_type == "GENERIC" and src == "MODEL":
-            continue
-        content = str(rec.get("content") or rec.get("message") or rec.get("response") or "")
-        if src in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL") and content.strip():
-            last_msg = content
-    return last_msg
+        return ""
+    try:
+        fsize = transcript_path.stat().st_size
+    except OSError:
+        return ""
+    if fsize <= 0:
+        return ""
+    for win in (*_PLANNER_TAIL_WINDOWS, fsize):
+        offset = max(0, fsize - win)
+        if (lines := _read_planner_window_lines(transcript_path, offset)) is None:
+            return ""
+        if msg := _scan_lines_for_planner(lines):
+            return msg
+        if offset == 0:
+            break
+    return ""

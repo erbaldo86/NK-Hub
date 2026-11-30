@@ -21,6 +21,8 @@ from _internal.dast_sandbox_runner.sandbox_fs import (
 )
 from _internal.nk_common.io import atomic_write_bytes
 from _internal.nk_common.lane_paths import resolve_staging_dir
+from _internal.nk_common.report_signing import sign_report_payload
+from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
 
 try:
     from platform_runner import safe_subprocess_run
@@ -43,16 +45,21 @@ def _format_nodeid_from_tc(tc: ET.Element) -> str:
     return f"{'/'.join(parts)}.py::{name}"
 
 
-def extract_killing_nodeids_from_junit(xml_path: Path) -> Tuple[str, ...]:
-    """Estrae tutti i nodeid che uccidono il mutante (failure o error) con guardia XXE."""
+def _parse_junit_root(xml_path: Path) -> Optional[ET.Element]:
     if not xml_path.is_file():
-        return ()
+        return None
     txt = xml_path.read_text(encoding="utf-8-sig", errors="replace")
     if "<!ENTITY" in txt.upper():
         raise ValueError(f"Dichiarazione XML ENTITY non consentita: {xml_path}")
     try:
-        root = ET.fromstring(txt)
+        return ET.fromstring(txt)
     except ET.ParseError:
+        return None
+
+
+def extract_killing_nodeids_from_junit(xml_path: Path) -> Tuple[str, ...]:
+    """Estrae tutti i nodeid che uccidono il mutante (failure o error) con guardia XXE."""
+    if (root := _parse_junit_root(xml_path)) is None:
         return ()
     killed: List[str] = []
     for tc in root.iter("testcase"):
@@ -63,10 +70,23 @@ def extract_killing_nodeids_from_junit(xml_path: Path) -> Tuple[str, ...]:
     return tuple(killed)
 
 
+def extract_all_nodeids_from_junit(xml_path: Path) -> Tuple[str, ...]:
+    """Estrae tutti i nodeid eseguiti (inclusi test a 0 kill) dal JUnit XML."""
+    if (root := _parse_junit_root(xml_path)) is None:
+        return ()
+    seen: List[str] = []
+    for tc in root.iter("testcase"):
+        nid = _format_nodeid_from_tc(tc)
+        if nid and nid not in seen:
+            seen.append(nid)
+    return tuple(seen)
+
+
 def _run_pytest_kill_matrix(
     sandbox_dir: Path, test_targets: Sequence[str], basetemp_dir: Path, timeout_sec: float,
+    *, collect_all: bool = False,
 ) -> Tuple[int, Tuple[str, ...], float]:
-    """Esegue pytest SENZA -x su NVMe con JUnit XML per raccogliere tutti i test killer."""
+    """Esegue pytest SENZA -x su NVMe con JUnit XML per raccogliere tutti i test killer o totali."""
     junit_path = basetemp_dir / "junit_km.xml"
     targets = [str(t).strip() for t in test_targets if str(t).strip()]
     cmd = [
@@ -78,16 +98,20 @@ def _run_pytest_kill_matrix(
     hooks_iso = basetemp_dir / "nk_hooks_iso"
     hooks_iso.mkdir(parents=True, exist_ok=True)
     env = _build_sanitized_sandbox_env({
-        "PYTHONPATH": str(sandbox_dir),
-        "PYTHONUTF8": "1",
-        "PYTHONIOENCODING": "utf-8",
-        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        "NK_HOOKS_TEMP_DIR": str(hooks_iso),
+        "PYTHONPATH": str(sandbox_dir), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NK_HOOKS_TEMP_DIR": str(hooks_iso),
     })
     t0 = time.perf_counter()
     rc, _, _ = safe_subprocess_run(cmd=cmd, cwd=str(sandbox_dir), timeout=timeout_sec, env=env, replace_env=True)
     elapsed = round(time.perf_counter() - t0, 4)
+    if rc == 0 and collect_all:
+        return rc, extract_all_nodeids_from_junit(junit_path), elapsed
     return rc, extract_killing_nodeids_from_junit(junit_path), elapsed
+
+
+def _scope_mutant_id(rel_target: str, mutant_id: str) -> str:
+    norm_rel = str(rel_target).replace("\\", "/").strip()
+    return mutant_id if "::" in mutant_id or not norm_rel else f"{norm_rel}::{mutant_id}"
 
 
 def _eval_mutant_in_pool(
@@ -105,7 +129,7 @@ def _eval_mutant_in_pool(
             rc, killer_ids, _ = _run_pytest_kill_matrix(slot.workspace_dir, test_targets, run_bt, timeout_sec)
         finally:
             _restore_slot_target(target_path, orig_bytes, orig_sha, rel_target)
-        return mut.mutant_id, killer_ids, rc
+        return _scope_mutant_id(rel_target, mut.mutant_id), killer_ids, rc
 
 
 def _index_kills_by_test(kill_matrix: Dict[str, Sequence[str]], all_tests: Sequence[str]) -> Dict[str, Set[str]]:
@@ -168,31 +192,32 @@ def _collect_mutants_for_targets(
 
 
 def _record_mutant_outcome(kill_matrix: Dict[str, List[str]], mid: str, killer_ids: Tuple[str, ...], rc: int) -> None:
-    kill_matrix[mid] = list(killer_ids) if killer_ids else ([f"<exit:{rc}>"] if rc != 0 else [])
+    """Registra i killer reali; rc=2/crashed senza killer resta sopravvissuto ([])."""
+    kill_matrix[mid] = list(killer_ids) if killer_ids else ([f"<exit:{rc}>"] if rc == 1 else [])
 
 
 def _run_mutants_in_pool(
     pool: SharedBaseNVMeWorkerPool, mut_pairs: Sequence[Tuple[str, MutantSpec]], test_targets: Sequence[str],
     per_mutant_timeout: float, total_budget_sec: float, t0: float,
 ) -> Tuple[Dict[str, List[str]], bool]:
-    """Valuta i mutanti in parallelo sul pool NVMe preservando ordine e budget."""
+    """Valuta i mutanti in parallelo sul pool NVMe preservando ID file-scoped e budget."""
     kill_matrix: Dict[str, List[str]] = {}
     if pool._executor is None:
         for rel_t, mut in mut_pairs:
             if (time.perf_counter() - t0) >= total_budget_sec:
                 return kill_matrix, True
             mid, killer_ids, rc = _eval_mutant_in_pool(pool, rel_t, mut, test_targets, per_mutant_timeout)
-            _record_mutant_outcome(kill_matrix, mid, killer_ids, rc)
+            _record_mutant_outcome(kill_matrix, _scope_mutant_id(rel_t, mid), killer_ids, rc)
         return kill_matrix, False
-    futs: List[Future[Tuple[str, Tuple[str, ...], int]]] = []
+    fut_pairs: List[Tuple[str, Future[Tuple[str, Tuple[str, ...], int]]]] = []
     early_budget = False
     for rel_t, mut in mut_pairs:
         if (time.perf_counter() - t0) >= total_budget_sec:
             early_budget = True
             break
-        futs.append(pool._executor.submit(_eval_mutant_in_pool, pool, rel_t, mut, test_targets, per_mutant_timeout))
+        fut_pairs.append((rel_t, pool._executor.submit(_eval_mutant_in_pool, pool, rel_t, mut, test_targets, per_mutant_timeout)))
     fut_budget = False
-    for fut in futs:
+    for rel_t, fut in fut_pairs:
         rem = total_budget_sec - (time.perf_counter() - t0)
         if rem <= 0.0 and not fut.done():
             fut_budget = True
@@ -202,9 +227,9 @@ def _run_mutants_in_pool(
         except FuturesTimeoutError:
             fut_budget = True
             break
-        _record_mutant_outcome(kill_matrix, mid, killer_ids, rc)
+        _record_mutant_outcome(kill_matrix, _scope_mutant_id(rel_t, mid), killer_ids, rc)
     if fut_budget:
-        for fut in futs:
+        for _, fut in fut_pairs:
             fut.cancel()
     return kill_matrix, (early_budget or fut_budget)
 
@@ -213,6 +238,11 @@ def _resolve_kill_matrix_status(budget_exhausted: bool, planned_count: int, tota
     if budget_exhausted or (planned_count > 0 and total < planned_count):
         return "FAIL"
     return "UNMEASURED" if total == 0 else "PASS"
+
+
+def _sign_kill_matrix_payload(payload: Dict[str, Any], stg_dir: Path, ws_root: Path, clean_lane: Optional[str]) -> Dict[str, Any]:
+    stg_sha = compute_staging_manifest_sha256(stg_dir, exclude_lanes=(clean_lane is None and stg_dir.name == ".staging")) if stg_dir.is_dir() else ""
+    return sign_report_payload("mut", payload, ws_root, stg_sha)
 
 
 def build_grid_kill_matrix(
@@ -234,26 +264,27 @@ def build_grid_kill_matrix(
     stg_dir, clean_lane = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir) if (lane_id is not None or stage_dir is not None) else ((ws_root / ".staging").resolve(), None)
     mut_pairs = _collect_mutants_for_targets(ws_root, stg_dir, target_files, max_mutants_per_file)
     with SharedBaseNVMeWorkerPool(ws_root, stage_dir=stg_dir, workers=2, lane_id=clean_lane) as pool:
-        base_rc, base_killers, _ = _eval_base(pool, test_targets, per_mutant_timeout)
+        base_rc, base_nodeids, _ = _eval_base(pool, test_targets, per_mutant_timeout)
         if base_rc != 0:
-            return {"status": "FAIL", "grid_id": grid_id, "baseline_passed": False, "base_failures": list(base_killers), "elapsed_sec": round(time.perf_counter() - t0, 4)}
+            return {"status": "FAIL", "grid_id": grid_id, "baseline_passed": False, "base_failures": list(base_nodeids), "elapsed_sec": round(time.perf_counter() - t0, 4)}
         mut_t0 = time.perf_counter()
         kill_matrix, budget_exhausted = _run_mutants_in_pool(pool, mut_pairs, test_targets, per_mutant_timeout, total_budget_sec, mut_t0)
     killed = sum(1 for v in kill_matrix.values() if v)
-    all_tests = sorted({t for v in kill_matrix.values() for t in v if not t.startswith("<exit:")})
+    killer_tests = {t for v in kill_matrix.values() for t in v if not t.startswith("<exit:")}
+    all_tests = sorted(set(base_nodeids) | killer_tests)
     dom_info = compute_marginal_values_and_dominated(kill_matrix, all_tests, p0_pinned=p0_pinned, sole_contract_tests=sole_contract_tests)
     total = len(kill_matrix)
     status = _resolve_kill_matrix_status(budget_exhausted, len(mut_pairs), total)
     kill_rate = round(killed / total, 4) if total > 0 else 0.0
-    return {
+    payload: Dict[str, Any] = {
         "status": status, "grid_id": grid_id, "baseline_passed": True,
-        "mutants_total": total, "mutants_killed": killed,
-        "kill_rate": kill_rate,
+        "mutants_total": total, "mutants_killed": killed, "kill_rate": kill_rate,
         "budget_exhausted": budget_exhausted, "kill_matrix": kill_matrix, **dom_info,
         "elapsed_sec": round(time.perf_counter() - t0, 4),
     }
+    return _sign_kill_matrix_payload(payload, stg_dir, ws_root, clean_lane)
 
 
 def _eval_base(pool: SharedBaseNVMeWorkerPool, test_targets: Sequence[str], timeout_sec: float) -> Tuple[int, Tuple[str, ...], float]:
     with pool._checkout_slot("base_km") as (slot, run_bt):
-        return _run_pytest_kill_matrix(slot.workspace_dir, test_targets, run_bt, timeout_sec)
+        return _run_pytest_kill_matrix(slot.workspace_dir, test_targets, run_bt, timeout_sec, collect_all=True)

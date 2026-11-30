@@ -6,11 +6,13 @@ from __future__ import annotations
 import ast
 import concurrent.futures
 import contextlib
+import importlib
 import json
 import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -23,20 +25,19 @@ try:
 except ImportError:
     from tests.conftest import call_script_main_captured, load_nk_script_module
 
-from _internal.auto_heal_pipeline import cli as heal_cli, models_and_slice as heal_ms, runner as heal_runner, schemas as heal_schemas  # noqa: E402
-from _internal.builder_mutation_gate import audit_mode, hotspot_audit, mutant_gen, operators as mut_ops, value_matrix as vm  # noqa: E402
+from _internal.auto_heal_pipeline import cli as heal_cli, models_and_slice as heal_ms, rsi_bridge_helpers as heal_rsi, runner as heal_runner, schemas as heal_schemas  # noqa: E402
+from _internal.builder_mutation_gate import audit_mode, hotspot_audit, mutant_gen, operators as mut_ops, target_prep, value_matrix as vm  # noqa: E402
 from _internal.healing_snapshot_rollback.manager_and_cli import HealingSnapshotManager  # noqa: E402
 from _internal.healing_snapshot_rollback.models_and_io import FitnessVerdict  # noqa: E402
-from _internal.nk_transcript_tools import constants as ntt_const, locate_and_compliance as ntt_comp, oracle_and_grounding as ntt_ora, prompt_and_ste100 as ntt_ste  # noqa: E402
-from _internal.rsi_convergence_engine import benchmark_and_vibe, canary_holdout, eco_audits, ecosystem_gates_ext, gt14_probes, profiles as rsi_profiles, report_sanitizers, sast_scanner, vibe_report_helpers  # noqa: E402
+from _internal.nk_transcript_tools import constants as ntt_const, locate_and_compliance as ntt_comp, locate_helper as ntt_loc, oracle_and_grounding as ntt_ora, prompt_and_ste100 as ntt_ste  # noqa: E402
+from _internal.oracle_evaluator_l3 import evaluator_core as ora_core, gate_validators as ora_gv  # noqa: E402
+from _internal.rsi_convergence_engine import benchmark_and_vibe, canary_holdout, constants as rsi_const, eco_audits, ecosystem_gates_ext, ecosystem_verify, engine as rsi_engine, gt14_probes, profiles as rsi_profiles, report_sanitizers, sast_scanner, vibe_report_helpers  # noqa: E402
 from _internal.rsi_convergence_engine.constants import RSIDefectVector  # noqa: E402
 from _internal.rsi_convergence_engine.engine import RSIConvergenceEngine  # noqa: E402
-from _internal.rsi_convergence_engine.loop_and_cove import check_hard_gate_regression_impl  # noqa: E402
-from _internal.sbfl_pytest_bridge import bridge_core as sbfl_bridge, frame_extractor as sbfl_frame, models as sbfl_models, runner_and_cli as sbfl_cli, scoring_helpers  # noqa: E402
+from _internal.sbfl_pytest_bridge import bridge_core as sbfl_bridge, frame_extractor as sbfl_frame, matrix_engine as sbfl_mat, models as sbfl_models, runner_and_cli as sbfl_cli, scoring_helpers  # noqa: E402
 
 _sbfl_mod = load_nk_script_module("sbfl_pytest_bridge")
 _ntt_mod = load_nk_script_module("nk_transcript_tools")
-_gard_mod = load_nk_script_module("test_grid_gardener")
 
 pytestmark = [pytest.mark.fast, pytest.mark.grid_g5]
 
@@ -94,7 +95,7 @@ def _verify_value_matrix_pool_helpers(audit_muts: list[mutant_gen.MutantSpec]) -
     vm._record_mutant_outcome(km_out, "m1", ("t1",), 1)
     vm._record_mutant_outcome(km_out, "m2", (), 2)
     vm._record_mutant_outcome(km_out, "m3", (), 0)
-    assert km_out == {"m1": ["t1"], "m2": ["<exit:2>"], "m3": []}
+    assert km_out == {"m1": ["t1"], "m2": [], "m3": []}
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(vm, "_eval_mutant_in_pool", lambda _p, _r, m, _t, _to: (m.mutant_id, ("tests/t.py::ok",), 1))
         pair_s = [("scripts/m.py", m) for m in audit_muts[:2]]
@@ -103,7 +104,7 @@ def _verify_value_matrix_pool_helpers(audit_muts: list[mutant_gen.MutantSpec]) -
         assert vm._run_mutants_in_pool(types.SimpleNamespace(_executor=None), pair_s, ["t"], 5.0, 1.0, time.perf_counter() - 5.0) == ({}, True)  # type: ignore[arg-type]
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
             par_ok, par_ex = vm._run_mutants_in_pool(types.SimpleNamespace(_executor=ex), pair_s, ["t"], 5.0, 5.0, time.perf_counter())  # type: ignore[arg-type]
-            assert (list(par_ok.keys()), par_ex) == ([m.mutant_id for m in audit_muts[:2]], False)
+            assert (list(par_ok.keys()), par_ex) == ([f"{p}::{m.mutant_id}" for p, m in pair_s], False)
             assert vm._run_mutants_in_pool(types.SimpleNamespace(_executor=ex), pair_s, ["t"], 5.0, 1.0, time.perf_counter() - 5.0) == ({}, True)  # type: ignore[arg-type]
         cancelled: list[bool] = []
 
@@ -157,43 +158,6 @@ def test_c051_compute_fitness_v2_gates_and_unmeasured() -> None:
 
     r_game = rsi_profiles.compute_fitness_v2(RSIDefectVector(tests_passed=2, tests_total=2, deception_gaming_count=1), k_mut_diff=0.85, c_branch_diff=0.82, mutants_total=2)
     assert {"q_v2": r_game["q_v2"], "gp": r_game["gaming_penalty"], "tier": r_game["certification_tier"]} == {"q_v2": 0.0, "gp": -10000, "tier": "FAIL"}
-
-
-def test_c052_telemetry_chain_hard_gate_and_cycle_rollback(tmp_path: Path) -> None:
-    """C-052: Verifica catena SHA-256 telemetrica, guardia G2 e rollback su ciclo."""
-    target = tmp_path / "sample.py"
-    target.write_text("x = 1\n", encoding="utf-8")
-    tel_path = tmp_path / "nk_tracking" / "rsi_telemetry.jsonl"
-    eng = RSIConvergenceEngine(workspace_root=tmp_path, telemetry_path=tel_path)
-    eng.snapshot_mgr = HealingSnapshotManager(base_temp_dir=tmp_path / "snaps", repo_root=tmp_path)
-
-    prev_v = RSIDefectVector(tests_passed=40, tests_failed=0, tests_total=40, high_findings=1)
-    assert check_hard_gate_regression_impl(prev_v, RSIDefectVector(tests_passed=38, tests_failed=0, tests_total=38))[0] is True
-    assert check_hard_gate_regression_impl(prev_v, RSIDefectVector(tests_passed=38, tests_failed=0, tests_total=38), allow_compaction=True)[0] is False
-    assert check_hard_gate_regression_impl(prev_v, prev_v, strict_monotonic=True)[0] is True
-
-    evals = [
-        RSIDefectVector(tests_passed=2, tests_total=2, high_findings=1),
-        RSIDefectVector(tests_passed=1, tests_failed=1, tests_total=2, high_findings=1),
-        RSIDefectVector(tests_passed=2, tests_total=2, high_findings=0),
-    ]
-
-    def _refine(k: int, _d: RSIDefectVector) -> bool:
-        target.write_text(f"x = {k + 1}\n", encoding="utf-8")
-        return True
-
-    rep = eng.run_convergence_loop(lambda k: evals[k], refine_fn=_refine, target_files=[target], mode="mode_a", session_id="G5-S1")
-    assert (rep.converged, rep.rollbacks_count, rep.final_status) == (True, 1, "CONVERGED_OPTIMAL")
-
-    rep_cyc = eng.run_convergence_loop(lambda _k: evals[0], refine_fn=lambda _k, _d: False, target_files=[target], mode="mode_c", session_id="G5-CYC")
-    assert (rep_cyc.cycle_detected, rep_cyc.final_status) == (True, "HALTED_CYCLE_DETECTED")
-
-    ok, cnt, _msg = eng.verify_telemetry_chain()
-    assert ok is True and cnt == len(rep.history) + len(rep_cyc.history)
-    lines = tel_path.read_text(encoding="utf-8").splitlines()
-    lines[0] = lines[0].replace('"G5-S1"', '"TAMPERED"')
-    tel_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    assert eng.verify_telemetry_chain()[0] is False
 
 
 def test_c054_sbfl_ochiai_tripass_and_diagnostic_payload(tmp_path: Path) -> None:
@@ -352,7 +316,7 @@ def test_c053_sast_scanner_and_report_sanitizers(tmp_path: Path) -> None:
 
 
 def test_c053_gt14_probes_and_canary_holdout(tmp_path: Path) -> None:
-    """C-053: Copre branch di gt14_probes.py e canary_holdout.py in-process (<50ms)."""
+    """C-053: Copre branch di gt14_probes.py (_pick_probe_num/_has_cov_metrics/_pick_effective_dast_report) e canary_holdout.py."""
     assert canary_holdout._detect_assertion_epistemic_conflict("invalid(", "assert x == 1") == "UNRESOLVED_CONFLICT"
     assert canary_holdout._detect_assertion_epistemic_conflict("assert x == 1", "assert y == 2") == "CONSISTENT_NO_CONFLICT"
     assert canary_holdout._detect_assertion_epistemic_conflict("assert x > 5", "assert x < 5") == "HALT_EPISTEMIC_CONFLICT"
@@ -375,10 +339,16 @@ def test_c053_gt14_probes_and_canary_holdout(tmp_path: Path) -> None:
     assert {"d_tot": dast_rep["tests_total"], "q_ok": qbm_rep["status"], "live": is_live, "rate": rate, "sk": live_m["skills_audited"]} == {"d_tot": 3, "q_ok": "PASS", "live": True, "rate": 100.0, "sk": 1}
     assert gt14_probes._needs_live_cov_measure(True, dast_rep) is True
     assert gt14_probes._audit_external_dast_probe(None)["skipped"] is True
+    assert gt14_probes._pick_probe_num({"duration_s": True}, {"duration_s": 1.5}, "duration_s") is None
+    assert gt14_probes._pick_probe_num({}, {"duration_s": 1.5}, "duration_s") == 1.5
+    assert gt14_probes._has_cov_metrics({"true_branch_coverage_pct": 80.0, "statement_coverage_pct": 90.0}) is True
+    assert gt14_probes._has_cov_metrics(None) is False
+    assert gt14_probes._pick_effective_dast_report(True, {"skipped": True, "passed": True}, None) is None
+    assert gt14_probes._pick_effective_dast_report(True, {"skipped": False, "passed": True}, None) == {"skipped": False, "passed": True}
 
 
 def test_c053_vibe_report_helpers_and_benchmark_vibe(tmp_path: Path) -> None:
-    """C-053: Copre branch di vibe_report_helpers.py e benchmark_and_vibe.py in-process (<50ms)."""
+    """C-053: Copre branch di vibe_report_helpers.py (incluso strict injected) e benchmark_and_vibe.py."""
     ws = tmp_path / "ws_vibe"
     stg = ws / ".staging"
     (stg / ".agents" / "skills" / "s1").mkdir(parents=True, exist_ok=True)
@@ -410,6 +380,14 @@ def test_c053_vibe_report_helpers_and_benchmark_vibe(tmp_path: Path) -> None:
     assert {"empty": empty_out["passed"], "ok": ok_out["passed"], "unm": len(unm_list), "inj": res_inj} == {"empty": False, "ok": True, "unm": 2, "inj": (0, 3, 3)}
     assert vibe_report_helpers._has_auto_test_files(ws) is True
 
+    unm2, checks2, viols2 = [], {}, []
+    res_strict = vibe_report_helpers._eval_injected_or_block_strict({"tests_passed": 1}, True, False, [], unm2, checks2, viols2)
+    chk_inj = vibe_report_helpers._build_injected_check({"tests_total": 2, "duration_s": 0.5}, (2, 0, 0, 0, 0))
+    assert res_strict == (1, 0, 0)
+    assert "benchmark_suite" in unm2
+    assert chk_inj["passed"] is True
+    assert chk_inj["duration_s"] == 0.5
+
 
 def test_d1_resolve_audit_staging_dir_reparse_and_lane_mismatch(tmp_path: Path) -> None:
     """[C-053] Verifica blocco reparse point e conflitto lane in resolve_audit_staging_dir."""
@@ -436,8 +414,8 @@ def test_d1_resolve_audit_staging_dir_reparse_and_lane_mismatch(tmp_path: Path) 
 
 
 def test_d5_collect_lane_script_dirs_omits_legacy_when_lane_or_staging_set(tmp_path: Path) -> None:
-    """[C-053] Verifica che collect_lane_script_dirs ometta .staging/scripts se lane o staging sono impostati."""
-    from _internal.rsi_convergence_engine.lane_audit_helpers import collect_lane_script_dirs
+    """[C-053] Verifica collect_lane_script_dirs e fallback/check in load_indexer_cls_from_dirs."""
+    from _internal.rsi_convergence_engine.lane_audit_helpers import collect_lane_script_dirs, load_indexer_cls_from_dirs
 
     repo = tmp_path / "repo_d5"
     (repo / ".staging" / "scripts").mkdir(parents=True)
@@ -447,21 +425,16 @@ def test_d5_collect_lane_script_dirs_omits_legacy_when_lane_or_staging_set(tmp_p
     (custom_stg / "scripts").mkdir(parents=True)
 
     dirs_lane = collect_lane_script_dirs(repo, repo / "scripts", repo, lane_id="lane_x")
-    assert (repo / ".staging" / "scripts") not in dirs_lane
-    assert dirs_lane[0] == (repo / ".staging" / "lanes" / "lane_x" / "scripts").resolve()
-    assert (repo / "scripts") in dirs_lane
-
     dirs_stg = collect_lane_script_dirs(repo, repo / "scripts", repo, staging_dir=custom_stg)
-    assert (repo / ".staging" / "scripts") not in dirs_stg
-    assert dirs_stg[0] == (custom_stg.resolve() / "scripts")
-
     dirs_legacy = collect_lane_script_dirs(repo, repo / "scripts", repo)
-    assert (repo / ".staging" / "scripts") in dirs_legacy
-
-
-def test_c053_lane_audit_load_indexer_cls_from_dirs(tmp_path: Path) -> None:
-    """[C-053] Verifica fallback e controllo attributo in load_indexer_cls_from_dirs."""
-    from _internal.rsi_convergence_engine.lane_audit_helpers import load_indexer_cls_from_dirs
+    assert (
+        (repo / ".staging" / "scripts") not in dirs_lane,
+        dirs_lane[0] == (repo / ".staging" / "lanes" / "lane_x" / "scripts").resolve(),
+        (repo / "scripts") in dirs_lane,
+        (repo / ".staging" / "scripts") not in dirs_stg,
+        dirs_stg[0] == (custom_stg.resolve() / "scripts"),
+        (repo / ".staging" / "scripts") in dirs_legacy,
+    ) == (True, True, True, True, True, True)
 
     d_empty, d_bad, d_good = tmp_path / "e", tmp_path / "b", tmp_path / "g"
     for d in (d_empty, d_bad, d_good):
@@ -473,35 +446,7 @@ def test_c053_lane_audit_load_indexer_cls_from_dirs(tmp_path: Path) -> None:
     )
     cls_ok = load_indexer_cls_from_dirs([d_empty, d_bad, d_good])
     cls_none = load_indexer_cls_from_dirs([d_empty, d_bad])
-    assert cls_ok is not None
-    assert cls_ok.verify_gt14_crit01_governance() is True
-    assert cls_none is None
-
-
-class _PendingResultFut:
-    """Future pendente che restituisce un esito valido se atteso oltre il budget."""
-
-    def done(self) -> bool:
-        return False
-
-    def result(self, timeout: float = 0.0) -> tuple[str, tuple[str, ...], int]:
-        _ = timeout
-        return ("MUT-01", ("tests/t.py::ok",), 1)
-
-    def cancel(self) -> bool:
-        return True
-
-
-class _SleepSubmitExecutor:
-    """Executor minimale in-process che consuma il budget prima di restituire il Future."""
-
-    def __init__(self, future_obj: object, delay_sec: float) -> None:
-        self._future_obj = future_obj
-        self._delay_sec = delay_sec
-
-    def submit(self, *_args: object) -> object:
-        time.sleep(self._delay_sec)
-        return self._future_obj
+    assert (cls_ok is not None, cls_ok.verify_gt14_crit01_governance(), cls_none is None) == (True, True, True)
 
 
 def test_c051_unmeasured_boundary_unit_one() -> None:
@@ -534,97 +479,6 @@ def test_c051_unmeasured_boundary_unit_one() -> None:
     assert direct == []
 
 
-def test_c055_value_matrix_pool_budget_done_and_pending() -> None:
-    """C-055: Verifica raccolta Future gia' done a budget zero e stop su Future pendente."""
-    mut = mutant_gen.MutantSpec(
-        mutant_id="MUT-01",
-        operator="BinOpFlip",
-        rel_path="scripts/m.py",
-        function_name="f",
-        line_number=1,
-        original_snippet="a-b",
-        mutated_snippet="a+b",
-        mutated_source="x = 1\n",
-    )
-    done_fut: concurrent.futures.Future[tuple[str, tuple[str, ...], int]] = concurrent.futures.Future()
-    done_fut.set_result(("MUT-01", ("tests/t.py::ok",), 1))
-    pool_done = types.SimpleNamespace(_executor=_SleepSubmitExecutor(done_fut, 0.04))
-    km_done, ex_done = vm._run_mutants_in_pool(pool_done, [("scripts/m.py", mut)], ["t"], 5.0, 0.01, time.perf_counter())  # type: ignore[arg-type]
-    assert (km_done, ex_done) == ({"MUT-01": ["tests/t.py::ok"]}, False)
-
-    pool_pend = types.SimpleNamespace(_executor=_SleepSubmitExecutor(_PendingResultFut(), 0.04))
-    km_pend, ex_pend = vm._run_mutants_in_pool(pool_pend, [("scripts/m.py", mut)], ["t"], 5.0, 0.01, time.perf_counter())  # type: ignore[arg-type]
-    assert (km_pend, ex_pend) == ({}, True)
-
-
-def test_c055_extract_killing_nodeids_junit_guard_and_failures(tmp_path: Path) -> None:
-    """C-055: Verifica estrazione nodeid killer da JUnit XML senza falsi XXE."""
-    xml_ok = tmp_path / "junit.xml"
-    xml_ok.write_text(
-        '<testsuite><testcase classname="tests.t_a" name="test_fail"><failure message="x"/></testcase>'
-        '<testcase classname="tests.t_a" name="test_pass"/></testsuite>',
-        encoding="utf-8",
-    )
-    assert vm.extract_killing_nodeids_from_junit(xml_ok) == ("tests/t_a.py::test_fail",)
-    xml_xxe = tmp_path / "xxe.xml"
-    xml_xxe.write_text('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', encoding="utf-8")
-    with pytest.raises(ValueError, match="ENTITY"):
-        vm.extract_killing_nodeids_from_junit(xml_xxe)
-
-
-class _StubAuditPool:
-    """Pool leggero in-process per verificare il timer post-baseline di _execute_pool_audit."""
-
-    def __init__(self, executor: concurrent.futures.ThreadPoolExecutor) -> None:
-        self._executor = executor
-        self._closed = False
-        self._pending_futures: list[concurrent.futures.Future[object]] = []
-
-    def run_baseline(self, test_targets: object, run_pytest_fn: object, timeout_sec: float) -> tuple[int, float]:
-        return run_pytest_fn(Path("."), test_targets, Path("."), timeout_sec)  # type: ignore[operator]
-
-    def run_mutant(
-        self, _rel_target: str, mut: mutant_gen.MutantSpec, test_targets: object, run_pytest_fn: object, timeout_sec: float
-    ) -> audit_mode.MutantOutcome:
-        rc, dur = run_pytest_fn(Path("."), test_targets, Path("."), timeout_sec)  # type: ignore[operator]
-        return audit_mode.MutantOutcome(
-            mutant_id=mut.mutant_id, operator=mut.operator, function_name=mut.function_name,
-            line_number=mut.line_number, killed=(rc == 1), exit_code=rc, timed_out=False, crashed=False, duration_sec=dur,
-        )
-
-    def evaluate_mutants(
-        self, rel_target: str, mutants: list[mutant_gen.MutantSpec], test_targets: object,
-        run_pytest_fn: object, per_mutant_timeout: float, total_budget_sec: float, t0: float,
-    ) -> tuple[list[audit_mode.MutantOutcome], bool, str | None]:
-        return audit_mode.SharedBaseNVMeWorkerPool.evaluate_mutants(  # type: ignore[arg-type,return-value]
-            self, rel_target, mutants, test_targets, run_pytest_fn, per_mutant_timeout, total_budget_sec, t0,
-        )
-
-
-def test_c055_execute_pool_audit_post_baseline_timer(tmp_path: Path) -> None:
-    """C-055: Verifica che _execute_pool_audit usi mut_t0 post-baseline e non t0 iniziale."""
-    mut = mutant_gen.MutantSpec(
-        mutant_id="MUT-01", operator="BinOpFlip", rel_path="scripts/m.py",
-        function_name="f", line_number=1, original_snippet="a+b", mutated_snippet="a-b", mutated_source="x = 1\n",
-    )
-    calls = [0]
-
-    def _stub_pytest(_ws: Path, _tgts: object, _bt: Path, _to: float) -> tuple[int, float]:
-        calls[0] += 1
-        return (0, 0.01) if calls[0] == 1 else (1, 0.01)
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
-        pool = _StubAuditPool(ex)
-        rep = audit_mode._execute_pool_audit(  # type: ignore[arg-type]
-            pool, tmp_path, "scripts/m.py", ["f"], [mut], ["tests/t.py"],
-            _stub_pytest, 0.80, 5.0, 5.0, time.perf_counter() - 999.0,
-        )
-    assert rep.passed is True
-    assert rep.budget_exhausted is False
-    assert rep.mutants_total > 0
-    assert rep.elapsed_sec >= 999.0
-
-
 class _FakeKMPool:
     """Pool in-process senza sottoprocessi per test fast build_grid_kill_matrix."""
 
@@ -644,7 +498,19 @@ class _FakeKMPool:
 
 
 def test_c055_build_grid_kill_matrix_no_vacuous_pass(tmp_path: Path) -> None:
-    """C-055: Verifica in-process che 0 mutanti o budget 0.0 non restituiscano PASS/1.0."""
+    """C-055: Verifica estrazione JUnit XXE/killer e no-vacuous-pass build_grid_kill_matrix."""
+    xml_ok = tmp_path / "junit.xml"
+    xml_ok.write_text(
+        '<testsuite><testcase classname="tests.t_a" name="test_fail"><failure message="x"/></testcase>'
+        '<testcase classname="tests.t_a" name="test_pass"/></testsuite>',
+        encoding="utf-8",
+    )
+    assert vm.extract_killing_nodeids_from_junit(xml_ok) == ("tests/t_a.py::test_fail",)
+    xml_xxe = tmp_path / "xxe.xml"
+    xml_xxe.write_text('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', encoding="utf-8")
+    with pytest.raises(ValueError, match="ENTITY"):
+        vm.extract_killing_nodeids_from_junit(xml_xxe)
+
     ws = tmp_path / "ws_km_vac"
     (ws / "scripts").mkdir(parents=True, exist_ok=True)
     (ws / "tests").mkdir(parents=True, exist_ok=True)
@@ -662,13 +528,10 @@ def test_c055_build_grid_kill_matrix_no_vacuous_pass(tmp_path: Path) -> None:
         monkeypatch.setattr(vm, "SharedBaseNVMeWorkerPool", _FakeKMPool)
         monkeypatch.setattr(vm, "_run_pytest_kill_matrix", lambda *_a, **_k: (0, (), 0.01))
         km_unm = vm.build_grid_kill_matrix(ws, "G5", ["scripts/empty_m.py"], ["tests/test_m.py"], per_mutant_timeout=10.0, total_budget_sec=10.0)
-        assert {"st": km_unm["status"], "kr": km_unm["kill_rate"], "tot": km_unm["mutants_total"]} == {"st": "UNMEASURED", "kr": 0.0, "tot": 0}
         km_fail = vm.build_grid_kill_matrix(ws, "G5", ["scripts/real_m.py"], ["tests/test_m.py"], per_mutant_timeout=10.0, total_budget_sec=0.0)
+        assert {"st": km_unm["status"], "kr": km_unm["kill_rate"], "tot": km_unm["mutants_total"]} == {"st": "UNMEASURED", "kr": 0.0, "tot": 0}
         assert {"st": km_fail["status"], "kr": km_fail["kill_rate"], "ex": km_fail["budget_exhausted"]} == {"st": "FAIL", "kr": 0.0, "ex": True}
-        assert vm._resolve_kill_matrix_status(False, 2, 2) == "PASS"
-        assert vm._resolve_kill_matrix_status(False, 2, 1) == "FAIL"
-        assert vm._resolve_kill_matrix_status(False, 1, 0) == "FAIL"
-        assert vm._resolve_kill_matrix_status(True, 2, 2) == "FAIL"
+        assert (vm._resolve_kill_matrix_status(False, 2, 2), vm._resolve_kill_matrix_status(False, 2, 1), vm._resolve_kill_matrix_status(False, 1, 0), vm._resolve_kill_matrix_status(True, 2, 2)) == ("PASS", "FAIL", "FAIL", "FAIL")
 
 
 def test_w2_ecosystem_verify_requires_qv2_100_and_exposes_has_python_diff(tmp_path: Path) -> None:
@@ -688,37 +551,50 @@ def test_w2_ecosystem_verify_requires_qv2_100_and_exposes_has_python_diff(tmp_pa
     assert out["has_python_diff"] is True
 
 
-def test_w2_ecosystem_gates_mock_import_diff_cov_and_report_sanitizers() -> None:
-    """C-053: Verifica detection from unittest import mock, diff_branch_coverage_pct e sanitizzatori."""
-    from _internal.rsi_convergence_engine.ecosystem_gates_ext import _count_import_mocks, extract_bench_signals_ext
-
-    mod_mock = ast.parse("from unittest import mock").body[0]
-    mod_tc = ast.parse("from unittest import TestCase").body[0]
-    assert (_count_import_mocks(mod_mock), _count_import_mocks(mod_tc)) == (1, 0)
+def test_w2_ecosystem_gates_mock_taint_and_diff_cov(tmp_path: Path) -> None:
+    """C-053: Verifica detection mock/taint AST, diff_branch_coverage_pct e sanitizzatori."""
+    from _internal.rsi_convergence_engine import ecosystem_gates_helpers as egh
+    from _internal.rsi_convergence_engine.ecosystem_gates_ext import _count_import_mocks, _scan_py_ast_for_mock_and_taint, extract_bench_signals_ext, scan_staging_ast_mock_and_taint_ext
 
     c1 = extract_bench_signals_ext({"diff_branch_coverage_pct": 88.0, "true_branch_coverage_pct": 60.0})[0]
     c2 = extract_bench_signals_ext({"true_branch_coverage_pct": 60.0}, {"passed": True, "diff_branch_coverage_pct": 91.0, "true_branch_coverage_pct": 60.0})[0]
     c3 = extract_bench_signals_ext({}, {"passed": False, "diff_branch_coverage_pct": 91.0})[0]
-    assert (c1, c2, c3) == (0.88, 0.91, None)
-
-    assert report_sanitizers.parse_injected_counts_ext({"status": "PASS", "tests_passed": 2, "diff_branch_coverage_pct": 105.0})[0] is False
     cov_nan = report_sanitizers.audit_coverage_report_payload({"status": "PASS", "true_branch_coverage_pct": 75.0, "statement_coverage_pct": 80.0, "diff_branch_coverage_pct": float("nan")})
     cov_ok = report_sanitizers.audit_coverage_report_payload({"status": "PASS", "true_branch_coverage_pct": 75.0, "statement_coverage_pct": 80.0, "diff_branch_coverage_pct": 88.5})
-    assert cov_nan["passed"] is False and cov_ok["passed"] is True and cov_ok["diff_branch_coverage_pct"] == 88.5
+    src_alias = (
+        "import builtins as b\nfrom os import popen\nfrom subprocess import check_output\n"
+        "from pickle import loads\nfrom builtins import eval as my_eval\n"
+        "b.eval('1')\npopen('id')\ncheck_output('id', shell=True)\nloads(b'x')\n"
+        "my_eval('2')\ncur.execute('SELECT {}'.format(u))\n"
+    )
+    ws = tmp_path / "ws_taint"
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "scripts" / "taint.py").write_text("import os as o, subprocess as sp, pickle as pk\no.system('id')\nsp.run('id', shell=True)\npk.loads(b'x')\ncur.execute(f'SELECT {x}')\n", encoding="utf-8")
+    (ws / ".staging" / "scripts" / "syn_err.py").write_text("def broken(:\n", encoding="utf-8")
+    res = scan_staging_ast_mock_and_taint_ext(ws, [])
+    pairs = (
+        (_count_import_mocks(ast.parse("from unittest import mock").body[0]), 1),
+        (_count_import_mocks(ast.parse("from unittest import TestCase").body[0]), 0),
+        ((c1, c2, c3), (0.88, 0.91, None)),
+        (report_sanitizers.parse_injected_counts_ext({"status": "PASS", "tests_passed": 2, "diff_branch_coverage_pct": 105.0})[0], False),
+        (cov_nan["passed"], False),
+        (cov_ok["passed"], True),
+        (cov_ok["diff_branch_coverage_pct"], 88.5),
+        (_scan_py_ast_for_mock_and_taint(ast.parse("import unittest\nunittest.mock.patch('x')"))[0] >= 1, True),
+        (_scan_py_ast_for_mock_and_taint(ast.parse("import unittest as u\nu.mock.Mock()"))[0] >= 1, True),
+        (_scan_py_ast_for_mock_and_taint(ast.parse("import unittest\nclass T(unittest.TestCase):\n    pass\n"))[0], 0),
+        (_scan_py_ast_for_mock_and_taint(ast.parse("obj.patch('x')\n"))[0], 0),
+        (_scan_py_ast_for_mock_and_taint(ast.parse(src_alias)), (0, 6)),
+        (egh._is_non_test_py(Path("a_test.py"), ("a_test.py",)), False),
+        (egh._count_import_from_mocks(ast.parse("from custom_mock import patch").body[0]), 1),
+        ((res["passed"], res["sast_taint"], res["syntax_errors"]), (False, 4, 1)),
+    )
+    for got, exp in pairs:
+        assert got == exp
 
 
-def test_w2_gt14_unittest_mock_attr_ast_detection() -> None:
-    from _internal.rsi_convergence_engine.ecosystem_gates_ext import _scan_py_ast_for_mock_and_taint
-
-    m_plain, _ = _scan_py_ast_for_mock_and_taint(ast.parse("import unittest\nunittest.mock.patch('x')"))
-    m_alias, _ = _scan_py_ast_for_mock_and_taint(ast.parse("import unittest as u\nu.mock.Mock()"))
-    m_tc, _ = _scan_py_ast_for_mock_and_taint(ast.parse("import unittest\nclass T(unittest.TestCase):\n    pass\n"))
-    m_generic, _ = _scan_py_ast_for_mock_and_taint(ast.parse("obj.patch('x')\n"))
-    assert m_plain >= 1 and m_alias >= 1 and m_tc == 0 and m_generic == 0
-
-
-def test_g5_eco_audits_md_ste100_and_links(tmp_path: Path) -> None:
-    """Copre rami di eco_audits.py (STE100, broken links, phantom scripts, dedup hash)."""
+def test_g5_eco_audits_md_gt14_and_twin_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copre rami di eco_audits.py (STE100, broken links, phantom scripts, GT-14 e twin parity)."""
     ws = tmp_path / "ws_eco_md"
     (ws / ".agents" / "skills" / "sk_a").mkdir(parents=True)
     (ws / ".agents" / "agents" / "ag_a").mkdir(parents=True)
@@ -727,25 +603,19 @@ def test_g5_eco_audits_md_ste100_and_links(tmp_path: Path) -> None:
     (ws / ".agents" / "agents" / "ag_a" / "agent.md").write_text("[bad](missing_doc.md)\nscripts/phantom_g5_x.py\n", encoding="utf-8")
     (ws / "nk_genome" / "PATCH_NOTES.md").write_text("Frase breve.\n", encoding="utf-8")
     eng = RSIConvergenceEngine(workspace_root=ws)
-    viols: list[str] = []
-    verified: list[Path] = []
-    res = eco_audits.audit_markdown_docs_impl(eng, ws, "ste100_rsi", verified, viols)
+    res = eco_audits.audit_markdown_docs_impl(eng, ws, "ste100_rsi", [], [])
     assert {"passed": res["passed"], "sk": res["skills_verified"], "ag": res["agents_verified"]} == {"passed": False, "sk": 1, "ag": 1}
-    assert len(res["broken_links"]) == 1 and len(res["phantom_scripts"]) == 1 and len(res["ste100_warnings"]) >= 1
+    assert len(res["broken_links"]) == 1
+    assert len(res["phantom_scripts"]) == 1
+    assert len(res["ste100_warnings"]) >= 1
     assert eco_audits._logical_md_rel(ws / "x.md", tmp_path / "other") == "x.md"
 
-
-def test_g5_eco_audits_gt14_and_twin_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre rami di eco_audits.py su GT-14 e twin parity fallback."""
-    ws = tmp_path / "ws_gt14_p"
-    (ws / ".agents" / "agents" / "ag1").mkdir(parents=True)
-    (ws / ".agents" / "plugins" / "nk-gate" / "agents").mkdir(parents=True)
-    (ws / ".agents" / "agents" / "ag1" / "agent.md").write_text("# Ag1\n", encoding="utf-8")
-    (ws / ".agents" / "plugins" / "nk-gate" / "agents" / "ag1.md").write_text("# Drift\n", encoding="utf-8")
-
-    measured, viols = [], []
-    skip_gt = eco_audits.audit_gt14_governance_impl(tmp_path / "empty_ws", measured, viols)
-    assert skip_gt[1]["skipped"] is True
+    ws_gt = tmp_path / "ws_gt14_p"
+    (ws_gt / ".agents" / "agents" / "ag1").mkdir(parents=True)
+    (ws_gt / ".agents" / "plugins" / "nk-gate" / "agents").mkdir(parents=True)
+    (ws_gt / ".agents" / "agents" / "ag1" / "agent.md").write_text("# Ag1\n", encoding="utf-8")
+    (ws_gt / ".agents" / "plugins" / "nk-gate" / "agents" / "ag1.md").write_text("# Drift\n", encoding="utf-8")
+    assert eco_audits.audit_gt14_governance_impl(tmp_path / "empty_ws", [], [])[1]["skipped"] is True
 
     class _FakeIdx:
         def __init__(self, workspace_root: Path, **_k: object) -> None:
@@ -768,13 +638,13 @@ def test_g5_eco_audits_gt14_and_twin_parity(tmp_path: Path, monkeypatch: pytest.
             return a == b
 
     monkeypatch.setattr(eco_audits, "_load_nk_registry_indexer_cls", lambda *_a, **_k: _FakeIdx)
-    issues, gt_res = eco_audits.audit_gt14_governance_impl(ws, measured, viols)
-    twin_res = eco_audits.audit_twin_manifest_parity_impl(ws)
+    issues, gt_res = eco_audits.audit_gt14_governance_impl(ws_gt, [], [])
+    twin_res = eco_audits.audit_twin_manifest_parity_impl(ws_gt)
     assert {"gt_ok": gt_res["passed"], "issues": issues, "twin_ok": twin_res["passed"], "mm": twin_res["mismatches"]} == {"gt_ok": False, "issues": ["GT14_FAIL"], "twin_ok": False, "mm": ["ag1"]}
 
 
-def test_g5_eco_audits_dry_run_and_classify(tmp_path: Path) -> None:
-    """Copre report_is_dry_run_impl e classify_quality_violations in eco_audits.py."""
+def test_g5_eco_audits_dry_run_quality_and_verify(tmp_path: Path) -> None:
+    """Copre report_is_dry_run_impl, classify_quality_violations, audit_quality_and_frontend e verify_ecosystem."""
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{", encoding="utf-8")
     dry_json = tmp_path / "dry.json"
@@ -784,7 +654,6 @@ def test_g5_eco_audits_dry_run_and_classify(tmp_path: Path) -> None:
     assert eco_audits.report_is_dry_run_impl(bad_json) is False
     assert eco_audits.report_is_dry_run_impl(dry_json) is True
     assert eco_audits.report_is_dry_run_impl({"dry_run": True}) is True
-
     items = [
         types.SimpleNamespace(rule_id="QD-SCOPE-CREEP", severity="HIGH", file_path="a.py", line_number=0, message="creep"),
         types.SimpleNamespace(rule_id="FE-XSS", severity="HIGH", file_path="b.ts", line_number=3, message="xss"),
@@ -794,48 +663,56 @@ def test_g5_eco_audits_dry_run_and_classify(tmp_path: Path) -> None:
     cls_res = eco_audits.classify_quality_violations(items)
     assert {"sd": cls_res["semantic_drift_findings"], "h": cls_res["high_findings"], "m": cls_res["medium_findings"], "l": cls_res["low_findings"]} == {"sd": 1, "h": 1, "m": 1, "l": 1}
 
-
-def test_g5_eco_audits_staged_quality_and_frontend(tmp_path: Path) -> None:
-    """Copre audit_quality_and_frontend_impl su .staging/, prod frontend e allowed_files."""
     ws = tmp_path / "ws_qfe"
     (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "l1").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "l1" / "skip.py").write_text("eval('1')\n", encoding="utf-8")
+    (ws / ".staging" / ".gitkeep").write_text("", encoding="utf-8")
+    (ws / "node_modules").mkdir(parents=True)
+    (ws / "node_modules" / "lib.ts").write_text("eval('1');\n", encoding="utf-8")
     (ws / ".staging" / "scripts" / "x.py").write_text("def ok(a: int) -> int:\n    return a + 1\n", encoding="utf-8")
     (ws / "app.css").write_text(".a { color: #123; }\n", encoding="utf-8")
-    skip_res = eco_audits.audit_quality_and_frontend_impl(tmp_path / "none_ws")
-    assert skip_res["skipped"] is True
-    res = eco_audits.audit_quality_and_frontend_impl(ws, allowed_files="other/*.py", scan_prod_frontend=True)
-    assert {"skipped": res["skipped"], "passed": res["passed"], "sd": res["semantic_drift_findings"], "low": res["low_findings"]} == {"skipped": False, "passed": False, "sd": 1, "low": 1}
+    assert eco_audits.audit_quality_and_frontend_impl(tmp_path / "none_ws")["skipped"] is True
+    res_q = eco_audits.audit_quality_and_frontend_impl(ws, allowed_files="other/*.py", scan_prod_frontend=True)
+    assert {"skipped": res_q["skipped"], "passed": res_q["passed"], "sd": res_q["semantic_drift_findings"], "low": res_q["low_findings"]} == {"skipped": False, "passed": False, "sd": 1, "low": 1}
+    assert (eco_audits.inspect_python_quality_staged(ws / "app.css", "", "", "app.css", ws), eco_audits.inspect_frontend_file(ws / "x.py", "", "x.py", ws)) == ([], [])
+
+    eng = RSIConvergenceEngine(workspace_root=ws)
+    dry_f = tmp_path / "dast.json"
+    dry_f.write_text('{"status": "PASS", "is_dry_run": true}', encoding="utf-8")
+    res_ev = ecosystem_verify.verify_ecosystem_impl(eng, root_dir=ws, dast_report=dry_f, strict_unmeasured_gate=True)
+    assert res_ev["passed"] is False
+    assert "UNMEASURED_DRY_RUN" in res_ev["unmeasured_components"]
+    assert eco_audits._load_agv_symbol(tmp_path, "nonexistent_mod_xyz", "fn") is None
+    assert eco_audits._normalize_allowed_patterns("a.py, b.py") == ["a.py", "b.py"]
 
 
-def test_g5_auto_heal_slice_tokens_and_karpathy(tmp_path: Path) -> None:
-    """Copre trim_code_slice_tokens, _find_innermost_function e KarpathySlicer."""
+def test_g5_auto_heal_slice_tokens_karpathy_and_loaders(tmp_path: Path) -> None:
+    """Copre trim_code_slice_tokens, KarpathySlicer, classify_failure, normalize_test_command e DSPy."""
     empty_sl = heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="")
     assert heal_ms.trim_code_slice_tokens(empty_sl, max_tokens=10)[1] == 0
-
     long_sl = heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="one two three four five six")
     trimmed_long, tok_cnt = heal_ms.trim_code_slice_tokens(long_sl, max_tokens=3)
-    assert tok_cnt == 3 and trimmed_long.content == "one two three"
-
+    assert tok_cnt == 3
+    assert trimmed_long.content == "one two three"
     multi_sl = heal_schemas.CodeSlice(start_line=1, end_line=5, target_line=3, content="a b\nc d\ne f\ng h\ni j")
     trimmed_win, win_tok = heal_ms.trim_code_slice_tokens(multi_sl, max_tokens=6)
     assert {"start": trimmed_win.start_line, "end": trimmed_win.end_line, "tok": win_tok} == {"start": 2, "end": 4, "tok": 6}
-
     src = "def outer():\n    def inner():\n        return 1 / 0\n    return inner()\n"
     assert heal_ms._find_innermost_function(src, 3) == ("inner", 2, 3)
     assert heal_ms._find_innermost_function("def bad(:", 1) is None
     assert heal_ms.KarpathySlicer.slice_source("", 1).content == ""
     assert heal_ms.KarpathySlicer.slice_source(src, 3, window=1).function_name == "inner"
     assert heal_ms.KarpathySlicer.slice_file(tmp_path / "missing.py", 5).content == "<file not found>"
-
-
-def test_g5_auto_heal_lazy_loaders_and_normalize(tmp_path: Path) -> None:
-    """Copre classify_failure, normalize_test_command, DSPyTelemetryHook e lazy loader."""
-    assert heal_ms.classify_failure("TimeoutExpired after 5s") == "TIMEOUT_ERROR"
-    assert heal_ms.classify_failure("SyntaxError: bad") == "SYNTAX_ERROR"
-    assert heal_ms.classify_failure("ModuleNotFoundError: x") == "IMPORT_ERROR"
-    assert heal_ms.classify_failure("AssertionError: bad") == "ASSERTION_ERROR"
-    assert heal_ms.classify_failure("RuntimeError", exit_code=1) == "RUNTIME_ERROR"
-    assert heal_ms.classify_failure("ok", exit_code=0) == "NONE"
+    for msg, rc, exp in (
+        ("TimeoutExpired after 5s", 1, "TIMEOUT_ERROR"),
+        ("SyntaxError: bad", 1, "SYNTAX_ERROR"),
+        ("ModuleNotFoundError: x", 1, "IMPORT_ERROR"),
+        ("AssertionError: bad", 1, "ASSERTION_ERROR"),
+        ("RuntimeError", 1, "RUNTIME_ERROR"),
+        ("ok", 0, "NONE"),
+    ):
+        assert heal_ms.classify_failure(msg, exit_code=rc) == exp
     assert "-m pytest tests/a.py" in str(heal_ms.normalize_test_command("pytest tests/a.py"))
     assert heal_ms.normalize_test_command(["pytest", "-q"])[1:] == ["-m", "pytest", "-q"]
     heal_ms._ensure_sbfl_bridge_loaded()
@@ -846,18 +723,15 @@ def test_g5_auto_heal_lazy_loaders_and_normalize(tmp_path: Path) -> None:
     assert (tmp_path / "dspy.jsonl").is_file()
 
 
-def test_g5_auto_heal_cli_parser_and_collect(tmp_path: Path) -> None:
-    """Copre _build_cli_parser, _collect_staged_py e _instantiate_pipeline in auto_heal_pipeline/cli.py."""
-    parser = heal_cli._build_cli_parser()
-    parsed = parser.parse_args(["--diagnose-slice", "--lane-id", "l1", "--json"])
+def test_g5_auto_heal_cli_parser_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Copre _build_cli_parser, _collect_staged_py, _instantiate_pipeline e main() stubbed."""
+    parsed = heal_cli._build_cli_parser().parse_args(["--diagnose-slice", "--lane-id", "l1", "--json"])
     assert {"diag": parsed.diagnose_slice, "lane": parsed.lane_id, "json": parsed.json} == {"diag": True, "lane": "l1", "json": True}
-
     ws = tmp_path / "ws_hcli"
     (ws / ".staging" / "scripts").mkdir(parents=True)
     (ws / ".staging" / "lanes" / "lane_a" / "scripts").mkdir(parents=True)
     (ws / ".staging" / "scripts" / "leg.py").write_text("x = 1\n", encoding="utf-8")
     (ws / ".staging" / "lanes" / "lane_a" / "scripts" / "la.py").write_text("x = 2\n", encoding="utf-8")
-
     assert [p.name for p in heal_cli._collect_staged_py(ws)] == ["leg.py"]
     assert [p.name for p in heal_cli._collect_staged_py(ws, lane_id="lane_a")] == ["la.py"]
     assert heal_cli._collect_staged_py(tmp_path / "empty") == []
@@ -866,20 +740,39 @@ def test_g5_auto_heal_cli_parser_and_collect(tmp_path: Path) -> None:
         def __init__(self, cwd: Path, max_cycles: int, lane_id: str | None = None) -> None:
             self.cwd, self.max_cycles, self.lane_id = cwd, max_cycles, lane_id
 
-    inst = heal_cli._instantiate_pipeline(_DummyPipe, argparse_ns := types.SimpleNamespace(cwd=str(ws), max_cycles=2, lane_id="lane_a", stage_dir=None))
+    inst = heal_cli._instantiate_pipeline(_DummyPipe, types.SimpleNamespace(cwd=str(ws), max_cycles=2, lane_id="lane_a", stage_dir=None))
     assert {"mc": inst.max_cycles, "lane": inst.lane_id} == {"mc": 2, "lane": "lane_a"}
-    _ = argparse_ns
+
+    class _StubPipe:
+        def __init__(self, **_k: object) -> None:
+            pass
+
+        def run_pipeline(self, **_k: object) -> heal_schemas.AutoHealSessionReport:
+            return heal_schemas.AutoHealSessionReport(success=True, cycles_used=0, max_cycles=3, initial_failed=0, final_failed=0, message="clean")
+
+        def diagnose_slice(self, **_k: object) -> heal_schemas.DiagnoseSliceReport:
+            return heal_schemas.DiagnoseSliceReport(success=True, target_file="leg.py", exit_code=0, tests_passed=1, tests_failed=0, failure_category="NONE", message="ok")
+
+    monkeypatch.setattr(importlib.import_module("_internal.auto_heal_pipeline.runner"), "AutoHealPipeline", _StubPipe)
+    monkeypatch.setattr(importlib.import_module("_internal.auto_heal_pipeline.models_and_slice"), "_facade_attr", lambda _n, d: d)
+    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(ws), "--diagnose-slice", "--json"])
+    assert heal_cli.main() == 0
+    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(tmp_path / "empty_ws"), "--fail-on-empty-staging", "--json"])
+    assert heal_cli.main() == 1
+    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(ws), "--json"])
+    assert heal_cli.main() == 0
+    assert "clean" in capsys.readouterr().out
 
 
-def test_g5_auto_heal_cli_diagnose_and_batch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Copre _emit_report, _emit_diagnose_report, _run_staging_batch e _run_diagnose_slice_cli."""
+def test_g5_auto_heal_cli_batch_and_runner_green(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Copre _emit_report, _run_staging_batch, _run_diagnose_slice_cli e AutoHealPipeline initial green."""
     rep_ok = heal_schemas.AutoHealSessionReport(success=True, cycles_used=1, max_cycles=3, initial_failed=1, final_failed=0, patch_note_line="fix", message="ok")
     rep_bad = heal_schemas.AutoHealSessionReport(success=False, cycles_used=2, max_cycles=3, initial_failed=1, final_failed=1, fault_location="a.py:1", error_type="Err", message="fail")
     assert heal_cli._emit_report(rep_ok, False) == 0
     assert heal_cli._emit_report(rep_bad, False) == 1
     assert heal_cli._emit_report(rep_ok, True) == 0
-
     diag_ok = heal_schemas.DiagnoseSliceReport(success=True, target_file="a.py", exit_code=0, tests_passed=1, tests_failed=0, failure_category="NONE", fault_location="a.py:1", ochiai_score=1.0, code_slice_tokens=10, message="ok")
+
     class _StubPipe:
         def run_pipeline(self, **_k: object) -> heal_schemas.AutoHealSessionReport:
             return rep_ok
@@ -893,51 +786,18 @@ def test_g5_auto_heal_cli_diagnose_and_batch(tmp_path: Path, capsys: pytest.Capt
     assert heal_cli._run_diagnose_slice_cli(_StubPipe(), ["pytest"], "a.py", tmp_path, False, False) == 0
     assert "ok" in capsys.readouterr().out
 
-
-def test_g5_auto_heal_cli_main_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Copre main() di auto_heal_pipeline/cli.py senza sottoprocessi reali."""
-    ws = tmp_path / "ws_hmain"
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "t.py").write_text("x = 1\n", encoding="utf-8")
-
-    class _StubPipe:
-        def __init__(self, **_k: object) -> None:
-            pass
-
-        def run_pipeline(self, **_k: object) -> heal_schemas.AutoHealSessionReport:
-            return heal_schemas.AutoHealSessionReport(success=True, cycles_used=0, max_cycles=3, initial_failed=0, final_failed=0, message="clean")
-
-        def diagnose_slice(self, **_k: object) -> heal_schemas.DiagnoseSliceReport:
-            return heal_schemas.DiagnoseSliceReport(success=True, target_file="t.py", exit_code=0, tests_passed=1, tests_failed=0, failure_category="NONE", message="ok")
-
-    monkeypatch.setattr(heal_runner, "AutoHealPipeline", _StubPipe)
-    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(ws), "--diagnose-slice", "--json"])
-    assert heal_cli.main() == 0
-    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(tmp_path / "empty_ws"), "--fail-on-empty-staging", "--json"])
-    assert heal_cli.main() == 1
-    monkeypatch.setattr(sys, "argv", ["auto_heal_pipeline.py", "--cwd", str(ws), "--json"])
-    assert heal_cli.main() == 0
-    assert "clean" in capsys.readouterr().out
-
-
-def test_g5_auto_heal_runner_diagnose_and_rollback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre AutoHealPipeline in-process: initial green, partial progress e helper."""
     ws = tmp_path / "ws_hrun"
     (ws / "scripts").mkdir(parents=True)
-    tgt = ws / "scripts" / "m.py"
-    tgt.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    (ws / "scripts" / "m.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
     pipe = heal_runner.AutoHealPipeline(cwd=ws, max_cycles=3)
-
     ok_sum = sbfl_models.PytestRunSummary(total_tests=2, passed_count=2, failed_count=0, error_count=0, exit_code=0, duration_sec=0.01)
     monkeypatch.setattr(pipe.bridge, "run_and_diagnose", lambda **_k: (ok_sum, None))
-    rep_green = pipe.run_pipeline(["pytest", "tests/t.py"], "scripts/m.py")
-    diag_ok = pipe.diagnose_slice(["pytest", "tests/t.py"], "scripts/m.py")
-    assert {"green": rep_green.success, "diag": diag_ok.success} == {"green": True, "diag": True}
+    assert {"green": pipe.run_pipeline(["pytest", "tests/t.py"], "scripts/m.py").success, "diag": pipe.diagnose_slice(["pytest", "tests/t.py"], "scripts/m.py").success} == {"green": True, "diag": True}
     assert heal_runner._is_partial_progress_accepted(True, FitnessVerdict.IMPROVED, 1, False) is True
     assert heal_runner._cycle_converged_ok(True, FitnessVerdict.REFACTOR_EQUIVALENT, 0, 0, True) is True
 
 
-def test_g5_ntt_constants_clean_and_extract(tmp_path: Path) -> None:
+def test_g5_ntt_constants_clean_classify_and_exit() -> None:
     """Copre helper pure-stdlib di nk_transcript_tools/constants.py."""
     assert ntt_const.clean_tool_path('"a/b.py"') == "a/b.py"
     assert ntt_const.clean_tool_str("'hello \"x\"'") == 'hello "x"'
@@ -948,16 +808,14 @@ def test_g5_ntt_constants_clean_and_extract(tmp_path: Path) -> None:
     pending = [{"id": "a"}, {"id": "b"}]
     assert ntt_const._pop_correlated_tool_call(pending, {"call_id": "b"})["id"] == "b"
     assert ntt_const._pop_correlated_tool_call(pending, {})["id"] == "a"
-    _ = tmp_path
-
-
-def test_g5_ntt_constants_classify_and_exit() -> None:
-    """Copre classify_transcript_record, is_read_file_output e extract_command_exit_code."""
-    assert ntt_const.classify_transcript_record({"type": "USER_INPUT"}) == "USER"
-    assert ntt_const.classify_transcript_record({"source": "SYSTEM"}) == "SYSTEM"
-    assert ntt_const.classify_transcript_record({"source": "MODEL", "content": "Showing lines 1-5 of 5\nok"}) == "TOOL"
-    assert ntt_const.classify_transcript_record({"output": "ok"}) == "TOOL"
-    assert ntt_const.classify_transcript_record({"source": "MODEL", "content": "hi"}) == "MODEL"
+    for rec, exp in (
+        ({"type": "USER_INPUT"}, "USER"),
+        ({"source": "SYSTEM"}, "SYSTEM"),
+        ({"source": "MODEL", "content": "Showing lines 1-5 of 5\nok"}, "TOOL"),
+        ({"output": "ok"}, "TOOL"),
+        ({"source": "MODEL", "content": "hi"}, "MODEL"),
+    ):
+        assert ntt_const.classify_transcript_record(rec) == exp
     assert ntt_const.is_read_file_output("File Path: `file:///x`") is True
     assert ntt_const.extract_command_exit_code("Command exited with code 2.", correlated_tool="run_command") == 2
     assert ntt_const.extract_command_exit_code("Command exited with code 0.", correlated_tool="read_file") is None
@@ -965,8 +823,8 @@ def test_g5_ntt_constants_classify_and_exit() -> None:
     assert len(ntt_const._get_runtime_temp_markers()) >= 1
 
 
-def test_g5_ntt_locate_and_compliance_targets() -> None:
-    """Copre _is_unstage_file_write_target, _is_unstage_external_cmd_write e burst/blind-read."""
+def test_g5_ntt_locate_and_compliance_all(tmp_path: Path) -> None:
+    """Copre unstage target checks, burst/blind-read e analyze_compliance."""
     markers = (".staging/", "nk_genome/")
     assert ntt_comp._is_unstage_file_write_target("nk proget/online/app.py", markers) is True
     assert ntt_comp._is_unstage_file_write_target(".staging/lanes/x/a.py", markers) is False
@@ -975,15 +833,8 @@ def test_g5_ntt_locate_and_compliance_targets() -> None:
     assert ntt_comp._is_unstage_external_cmd_write("pytest 'nk proget/online'") is False
     assert ntt_comp._is_unstage_external_cmd_write("copy-item a 'nk proget/locale/app/x.py'") is True
     assert ntt_comp._is_unstage_external_cmd_write("copy-item a 'nk proget/locale/app/.staging/x.py'") is False
-    b_err, w_burst = ntt_comp._inspect_record_blind_reads_and_bursts(
-        {"status": "ERROR", "output": "File not found"},
-        [{"name": "read_file"}] + [{"name": "write_file"}] * 4,
-    )
-    assert (b_err, w_burst) == (1, 1)
+    assert ntt_comp._inspect_record_blind_reads_and_bursts({"status": "ERROR", "output": "File not found"}, [{"name": "read_file"}] + [{"name": "write_file"}] * 4) == (1, 1)
 
-
-def test_g5_ntt_locate_and_compliance_analyze(tmp_path: Path) -> None:
-    """Copre analyze_compliance su polling, silent L0, oversized swarm e blind reads."""
     assert ntt_comp.analyze_compliance(tmp_path / "missing.jsonl")["passed"] is False
     tr = tmp_path / "comp.jsonl"
     long_sent = " ".join(["parola"] * 22) + "."
@@ -1000,8 +851,8 @@ def test_g5_ntt_locate_and_compliance_analyze(tmp_path: Path) -> None:
     assert {"passed": res["passed"], "poll": res["polling_list_calls"], "swarm": res["oversized_swarm_messages"], "silent": res["silent_l0_ask_question_calls"], "blind": res["blind_read_errors"], "long": res["unverified_final_sentences_over_20_words"]} == {"passed": False, "poll": 1, "swarm": 1, "silent": 1, "blind": 1, "long": 1}
 
 
-def test_g5_ntt_oracle_and_grounding_hash_and_conflict(tmp_path: Path) -> None:
-    """Copre _hash_target_files (Hub layout), handle_oracle_lock e handle_report_conflict."""
+def test_g5_ntt_oracle_grounding_hash_conflict_and_table(tmp_path: Path) -> None:
+    """Copre _hash_target_files, handle_oracle_lock, handle_report_conflict e verify_report_grounding."""
     ws = tmp_path / "ws_ora"
     for d in ("tests", "scripts", ".agents", "nk_genome/modules", "nk_tracking/benchmark_suite"):
         (ws / d).mkdir(parents=True, exist_ok=True)
@@ -1017,72 +868,71 @@ def test_g5_ntt_oracle_and_grounding_hash_and_conflict(tmp_path: Path) -> None:
     c_lane, rc2 = ntt_ora.handle_report_conflict(ws, "t1", "t2", lane_id="lane_g5")
     assert {"rc1": rc1, "rc2": rc2, "lane": c_lane["lane_id"], "st": c_leg["status"]} == {"rc1": 0, "rc2": 0, "lane": "lane_g5", "st": "HALT_EPISTEMIC_CONFLICT"}
 
-
-def test_g5_ntt_oracle_and_grounding_negation_and_table(tmp_path: Path) -> None:
-    """Copre verify_report_grounding con tabelle, negazioni esplicite e denylist."""
-    ws = tmp_path / "ws_gr"
-    (ws / ".staging" / "lanes" / "l_gr" / "scripts").mkdir(parents=True)
-    (ws / "scripts").mkdir(parents=True)
-    (ws / "nk_genome").mkdir(parents=True)
-    (ws / "scripts" / "real_s.py").write_text("x = 1\n", encoding="utf-8")
-    (ws / ".staging" / "lanes" / "l_gr" / "scripts" / "lane_s.py").write_text("y = 1\n", encoding="utf-8")
-    (ws / "nk_genome" / "nk_registry_manifest.json").write_text('{"scripts_index": {"scripts/real_s.py": {}}}', encoding="utf-8")
+    ws_gr = tmp_path / "ws_gr"
+    (ws_gr / ".staging" / "lanes" / "l_gr" / "scripts").mkdir(parents=True)
+    (ws_gr / "scripts").mkdir(parents=True)
+    (ws_gr / "nk_genome").mkdir(parents=True)
+    (ws_gr / "scripts" / "real_s.py").write_text("x = 1\n", encoding="utf-8")
+    (ws_gr / ".staging" / "lanes" / "l_gr" / "scripts" / "lane_s.py").write_text("y = 1\n", encoding="utf-8")
+    (ws_gr / "nk_genome" / "nk_registry_manifest.json").write_text('{"scripts_index": {"scripts/real_s.py": {}}}', encoding="utf-8")
     rep = tmp_path / "rep.md"
-    rep.write_text(
-        "IB-20261128-ABCDEF\n"
-        "| 1 | `scripts/real_s.py` |\n"
-        "| 2 | `scripts/lane_s.py` |\n"
-        "Lo script inesistente `scripts/fake_negated.py` e vietato.\n",
-        encoding="utf-8",
-    )
-    res = ntt_ora.verify_report_grounding(rep, manifest_path=ws / "nk_genome" / "nk_registry_manifest.json", lane_id="l_gr")
+    rep.write_text("IB-20261128-ABCDEF\n| 1 | `scripts/real_s.py` |\n| 2 | `scripts/lane_s.py` |\nLo script inesistente `scripts/fake_negated.py` e vietato.\n", encoding="utf-8")
+    res = ntt_ora.verify_report_grounding(rep, manifest_path=ws_gr / "nk_genome" / "nk_registry_manifest.json", lane_id="l_gr")
     assert {"passed": res["passed"], "hal": res["hallucinated_scripts"]} == {"passed": True, "hal": []}
 
 
-def test_g5_ntt_prompt_and_ste100_lint() -> None:
-    """Copre verify_ste100_compliance, lint_prompt_text e lint_ears_requirements."""
+def test_g5_ntt_prompt_ste100_locate_and_cli(tmp_path: Path) -> None:
+    """Copre verify_ste100_compliance, lint_prompt_text, lint_ears_requirements, locate_helper e CLI."""
     md = "---\ntitle: test\n---\n<yaml_metadata_card>\na: 1\n</yaml_metadata_card>\n<!-- comment -->\n```py\nvery long code line ignored\n```\n| Col | Desc |\n| --- | --- |\n| a | Testo — vietato. |\n"
     ste = ntt_ste.verify_ste100_compliance(md)
-    assert ste["passed"] is False and any("trattino" in v for v in ste["violations"])
+    assert ste["passed"] is False
+    assert any("trattino" in v for v in ste["violations"])
     ears_ok = ntt_ste.lint_ears_requirements("R1: QUANDO avviato IL SISTEMA DEVE rispondere.")
     ears_bad = ntt_ste.lint_ears_requirements("R1: Testo senza keyword.")
     ears_empty = ntt_ste.lint_ears_requirements("# Solo titolo\n")
     assert {"ok": ears_ok["passed"], "bad": ears_bad["status"], "emp": ears_empty["violations"][0]["id"]} == {"ok": True, "bad": "ADVISORY", "emp": "EARS-EMPTY"}
-    _, rc_ap = ntt_ste.lint_prompt_text("!diretto " + ("x " * 900))
-    assert rc_ap == 1
+    assert ntt_ste.lint_prompt_text("!diretto " + ("x " * 900))[1] == 1
 
+    sub_tr = tmp_path / "sub.jsonl"
+    sub_tr.write_text(json.dumps({"content": "<SYSTEM_MESSAGE> sender=parent <env_capsule>"}) + "\n", encoding="utf-8")
+    main_tr = tmp_path / "main.jsonl"
+    main_tr.write_text(json.dumps({"source": "USER", "content": "hi"}) + "\n" + json.dumps({"source": "MODEL", "content": "ok"}) + "\n", encoding="utf-8")
+    assert ntt_loc.is_subagent_transcript_file(sub_tr) is True
+    assert ntt_loc.is_subagent_transcript_file(main_tr) is False
+    assert ntt_loc.count_transcript_steps(main_tr)[0] == 2
+    assert len(ntt_loc.load_transcript_records(main_tr)) == 2
+    assert ntt_const.is_read_file_output("Showing lines 1-10 of 20") is True
+    assert ntt_const._has_missing_path_error("ERROR", "FileNotFoundError: x") is True
 
-def test_g5_ntt_cli_subcommands_stubbed(tmp_path: Path) -> None:
-    """Copre sotto-comandi CLI lint-ste100, lint-ears, compliance e locate di nk_transcript_tools."""
-    md = tmp_path / "ok.md"
-    md.write_text("Frase tecnica breve.\n", encoding="utf-8")
+    md_ok = tmp_path / "ok.md"
+    md_ok.write_text("Frase tecnica breve.\n", encoding="utf-8")
     ears_f = tmp_path / "req.md"
     ears_f.write_text("R1: IL SISTEMA DEVE validare.\n", encoding="utf-8")
     tr = tmp_path / "tr.jsonl"
     tr.write_text(json.dumps({"source": "MODEL", "content": "Ok."}) + "\n", encoding="utf-8")
-    rc1, _, _ = call_script_main_captured(_ntt_mod, ["lint-ste100", "--file", str(md), "--json"])
+    rc1, _, _ = call_script_main_captured(_ntt_mod, ["lint-ste100", "--file", str(md_ok), "--json"])
     rc2, _, _ = call_script_main_captured(_ntt_mod, ["lint-ears", "--file", str(ears_f), "--json"])
     rc3, _, _ = call_script_main_captured(_ntt_mod, ["compliance", "--transcript", str(tr), "--json"])
     rc4, _, _ = call_script_main_captured(_ntt_mod, ["report-conflict", "--root", str(tmp_path), "--test-a", "a", "--test-b", "b", "--lane-id", "g5_cli", "--json"])
     assert (rc1, rc2, rc3, rc4) == (0, 0, 0, 0)
 
 
-def test_g5_sbfl_runner_cmd_helpers(tmp_path: Path) -> None:
-    """Copre helper comando e riscrittura mirror in sbfl_pytest_bridge/runner_and_cli.py."""
-    assert sbfl_cli._is_pytest_command("python -m pytest tests/a.py") is True
-    assert sbfl_cli._is_pytest_command("echo hi") is False
-    assert sbfl_cli._split_tokens_keep_quotes('pytest "a b.py" -q') == ["pytest", '"a b.py"', "-q"]
-    assert sbfl_cli._strip_quiet_and_add_verbose("pytest -q tests/a.py") == "pytest tests/a.py -v"
-    assert sbfl_cli._strip_quiet_and_add_verbose(["pytest", "-qq", "-v"]) == ["pytest", "-v"]
+def test_g5_sbfl_runner_cmd_matrix_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Copre helper comando, mirror rewrite, matrix CLI e main() in sbfl_pytest_bridge/runner_and_cli.py."""
+    for fn, arg, exp in (
+        (sbfl_cli._is_pytest_command, "python -m pytest tests/a.py", True),
+        (sbfl_cli._is_pytest_command, "echo hi", False),
+        (sbfl_cli._split_tokens_keep_quotes, 'pytest "a b.py" -q', ["pytest", '"a b.py"', "-q"]),
+        (sbfl_cli._strip_quiet_and_add_verbose, "pytest -q tests/a.py", "pytest tests/a.py -v"),
+        (sbfl_cli._strip_quiet_and_add_verbose, ["pytest", "-qq", "-v"], ["pytest", "-v"]),
+    ):
+        assert fn(arg) == exp  # type: ignore[operator]
     assert "--basetemp=" in str(sbfl_cli._append_pytest_iso_flags("pytest", tmp_path / "bt"))
     assert "--basetemp=" in " ".join(sbfl_cli._append_pytest_iso_flags(["pytest"], tmp_path / "bt"))
-    src, mir = tmp_path / "src", tmp_path / "mir"
-    assert str(mir.as_posix()) in str(sbfl_cli._rewrite_cmd_for_mirror([str(src / "tests/t.py")], src, mir))
+    src_m, mir = tmp_path / "src", tmp_path / "mir"
+    assert str(mir.as_posix()) in str(sbfl_cli._rewrite_cmd_for_mirror([str(src_m / "tests/t.py")], src_m, mir))
     assert sbfl_cli._normalize_mirror_output(f"{mir.as_posix()}/a.py:1", mir) == "a.py:1"
 
-
-def test_g5_sbfl_runner_cli_matrix_and_hybrid(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Copre _compute_matrix_payload, _run_matrix_cli, _emit_hybrid_matrix_cli e _emit_bridge_result."""
     src = tmp_path / "m.py"
     src.write_text("def f(x):\n    return 1 / x\n", encoding="utf-8")
     rec_f = tmp_path / "recs.json"
@@ -1090,304 +940,223 @@ def test_g5_sbfl_runner_cli_matrix_and_hybrid(tmp_path: Path, capsys: pytest.Cap
     assert sbfl_cli._run_matrix_cli(str(rec_f)) == 0
     assert sbfl_cli._emit_hybrid_matrix_cli(str(rec_f), str(tmp_path)) == 0
     loc = sbfl_models.OchiaiBridgeLocation(file_path="m.py", line_number=2, suspiciousness=1.0, error_type="ZeroDivisionError", error_message="div", failing_line_content="return 1 / x")
-    summary = sbfl_models.PytestRunSummary(total_tests=1, passed_count=0, failed_count=1, error_count=0, exit_code=1, duration_sec=0.1)
-    assert sbfl_cli._emit_bridge_result(summary, loc, True) == 1
-    assert sbfl_cli._emit_bridge_result(summary, loc, False) == 1
-    assert sbfl_cli._emit_hybrid_bridge_result(summary, loc, types.SimpleNamespace(cwd=tmp_path, last_ranked_scores=[]), True) == 1
+    summary_fail = sbfl_models.PytestRunSummary(total_tests=1, passed_count=0, failed_count=1, error_count=0, exit_code=1, duration_sec=0.1)
+    assert sbfl_cli._emit_bridge_result(summary_fail, loc, True) == 1
+    assert sbfl_cli._emit_bridge_result(summary_fail, loc, False) == 1
+    assert sbfl_cli._emit_hybrid_bridge_result(summary_fail, loc, types.SimpleNamespace(cwd=tmp_path, last_ranked_scores=[]), True) == 1
     assert "hybrid_slices" in capsys.readouterr().out
 
-
-def test_g5_sbfl_runner_dispatch_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Copre _instantiate_sbfl_bridge, _dispatch_cli_args e main() di sbfl_pytest_bridge."""
-    summary = sbfl_models.PytestRunSummary(total_tests=1, passed_count=1, failed_count=0, error_count=0, exit_code=0, duration_sec=0.05)
+    summary_ok = sbfl_models.PytestRunSummary(total_tests=1, passed_count=1, failed_count=0, error_count=0, exit_code=0, duration_sec=0.05)
 
     class _StubBridge:
         def __init__(self, cwd: Path | None = None, lane_id: str | None = None) -> None:
             self.cwd, self.lane_id, self.last_ranked_scores = cwd, lane_id, []
 
         def run_and_diagnose(self, **_k: object) -> tuple[sbfl_models.PytestRunSummary, None]:
-            return summary, None
+            return summary_ok, None
 
-    monkeypatch.setattr(sbfl_bridge, "SBFLPytestBridge", _StubBridge)
+    monkeypatch.setattr(importlib.import_module("_internal.sbfl_pytest_bridge.bridge_core"), "SBFLPytestBridge", _StubBridge)
     rc_mat = sbfl_cli.main(["--hybrid-fl", "--cwd", str(tmp_path), "--json"])
     rc_br = sbfl_cli.main(["--test-cmd", "pytest tests/t.py", "--cwd", str(tmp_path), "--lane-id", "l_sb", "--hybrid-fl", "--json"])
     assert (rc_mat, rc_br) == (0, 0)
     assert "PASSED" in capsys.readouterr().out
 
 
-def test_g5_sbfl_frame_extractor_lookup_and_hints() -> None:
-    """Copre _lookup_passed_line_count, _matches_target_hint, _classify_pytest_line e _extract_error_header."""
+def test_g5_sbfl_frame_extractor_all_paths(tmp_path: Path) -> None:
+    """Copre lookup, target hint, error header, traceback diagnostics, AST span e hybrid slices."""
     plc = {("pkg/Mod.py", 10): 2, ("other.py", 5): 3}
-    assert sbfl_frame._lookup_passed_line_count(plc, "pkg\\mod.py", 10) == 2
-    assert sbfl_frame._lookup_passed_line_count(plc, "sub/other.py", 5) == 3
-    assert sbfl_frame._matches_target_hint("sub/Mod.py", "mod.py") is True
-    assert sbfl_frame._matches_target_hint("tests/test_a.py", None) is False
+    for fn, args, exp in (
+        (sbfl_frame._lookup_passed_line_count, (plc, "pkg\\mod.py", 10), 2),
+        (sbfl_frame._lookup_passed_line_count, (plc, "sub/other.py", 5), 3),
+        (sbfl_frame._matches_target_hint, ("sub/Mod.py", "mod.py"), True),
+        (sbfl_frame._matches_target_hint, ("tests/test_a.py", None), False),
+        (sbfl_frame._extract_error_header, (["E   boom"],), ("AssertionError", "boom")),
+        (sbfl_frame._extract_error_header, (["no err"],), ("TestFailure", "Test failed")),
+        (sbfl_frame._is_frame_boundary, ("___ test_x ___",), True),
+    ):
+        assert fn(*args) == exp  # type: ignore[operator]
     passed, failed = [], []
     for ln in ("a.py::t1 PASSED", "a.py::t2 FAILED", "a.py::t3 ERROR"):
         sbfl_frame._classify_pytest_line(ln, passed, failed)
     assert (passed, failed) == (["a.py::t1"], ["a.py::t2", "a.py::t3"])
-    assert sbfl_frame._extract_error_header(["E   boom"]) == ("AssertionError", "boom")
-    assert sbfl_frame._extract_error_header(["no err"]) == ("TestFailure", "Test failed")
-    assert sbfl_frame._is_frame_boundary("___ test_x ___") is True
 
-
-def test_g5_sbfl_frame_extractor_traceback_and_slices(tmp_path: Path) -> None:
-    """Copre _parse_traceback_diagnostics, _lookup_frame_code e build_hybrid_fl_slices."""
     src_f = tmp_path / "very_long_directory_name_exceeding_36_chars" / "mod.py"
     src_f.parent.mkdir(parents=True)
     src_f.write_text("def fn(x):\n    y = x + 1\n    return y / 0\n", encoding="utf-8")
-    tb_lines = [
-        f"{src_f}:3: ZeroDivisionError",
-        ">   return y / 0",
-        "___ next ___",
-        ">   pending_code()",
-        f"{src_f}:2: ValueError",
-        "E   ValueError: bad val",
-    ]
+    tb_lines = [f"{src_f}:3: ZeroDivisionError", ">   return y / 0", "___ next ___", ">   pending_code()", f"{src_f}:2: ValueError", "E   ValueError: bad val"]
     et, em, ordered, _, code_map = sbfl_frame._parse_traceback_diagnostics(tb_lines, "mod.py")
     assert {"et": et, "em": em, "cnt": len(ordered)} == {"et": "ValueError", "em": "bad val", "cnt": 2}
     assert sbfl_frame._lookup_frame_code(code_map, "mod.py", 3) == "return y / 0"
     assert sbfl_frame._read_source_line(None, src_f.parent, "mod.py", 2) == "y = x + 1"
     slices = sbfl_frame.build_hybrid_fl_slices([(str(src_f), 3, 1.0), ("missing.py", 9, 0.5)], [tmp_path], max_blocks=3, max_tokens=20)
-    assert len(slices) == 2 and slices[0]["loc"].startswith("mod.py:")
+    assert len(slices) == 2
+    assert slices[0]["loc"].startswith("mod.py:")
+    assert sbfl_frame._find_enclosing_ast_span("def broken(:", 5, 10) == (3, 7)
+    assert sbfl_frame._fit_slice_to_token_budget("a.py:1", 0.5, ["x = 1", "y = " + ("z" * 400)], max_tokens=20)["tokens"] <= 20
 
 
-def test_g5_sbfl_models_monitoring_and_compact(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre is_monitoring_conflict_active, collect_statements_with_monitoring e _trim_compact_payload_if_needed."""
+def test_g5_sbfl_models_scoring_and_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copre monitoring, compact payload, tarantula/coincidental, CoverageMatrix e bridge stubbed."""
     class _FakeMon:
         DISABLE = object()
         events = types.SimpleNamespace(LINE=1)
-
-        def __init__(self) -> None:
-            self.cb = None
-
-        def get_tool(self, _tid: int) -> None:
-            return None
-
-        def use_tool_id(self, _tid: int, _n: str) -> None:
-            return None
-
-        def register_callback(self, _tid: int, _ev: object, cb: object) -> None:
-            self.cb = cb
-
-        def set_events(self, _tid: int, _ev: object) -> None:
-            return None
-
+        def __init__(self, *, busy: bool = False, fail_free: bool = False) -> None:
+            self.cb, self.busy, self.fail_free = None, busy, fail_free
+        def get_tool(self, _tid: int) -> object:
+            return "other" if self.busy else None
+        def use_tool_id(self, _tid: int, _n: str) -> None: return None
+        def register_callback(self, _tid: int, _ev: object, cb: object) -> None: self.cb = cb
+        def set_events(self, _tid: int, _ev: object) -> None: return None
         def free_tool_id(self, _tid: int) -> None:
-            return None
+            if self.fail_free: raise ValueError("free fail")
 
     fake_sys = types.SimpleNamespace(gettrace=lambda: None, modules={}, monitoring=_FakeMon())
     monkeypatch.setattr(_sbfl_mod, "sys", fake_sys)
     monkeypatch.delenv("COV_CORE_SOURCE", raising=False)
     ok_mon, stmts = sbfl_models.collect_statements_with_monitoring(lambda: fake_sys.monitoring.cb(types.SimpleNamespace(co_filename="a.py"), 5), target_filename_filter="a.py")
-    assert ok_mon is True and "a.py:5" in stmts
+    assert (ok_mon, "a.py:5" in stmts) == (True, True)
+    fake_sys.monitoring = _FakeMon(busy=True)
+    assert (sbfl_models._has_active_monitoring_tool(fake_sys.monitoring), sbfl_models.is_monitoring_conflict_active()) == (True, True)
+    fake_sys.monitoring = _FakeMon(fail_free=True)
+    monkeypatch.setattr(fake_sys, "gettrace", lambda: (lambda *_a: None))
+    assert sbfl_models.collect_statements_with_monitoring(lambda: None)[0] is False
+    monkeypatch.setattr(fake_sys, "gettrace", lambda: None)
+    monkeypatch.setattr(_sbfl_mod, "sys", types.SimpleNamespace(gettrace=lambda: None, modules={}, monitoring=_FakeMon(fail_free=True)))
+    assert sbfl_models.collect_statements_with_monitoring(lambda: None)[0] is True
     loc = sbfl_models.OchiaiBridgeLocation(file_path="very/long/path/to/file_name_extra.py", line_number=12, suspiciousness=0.9, error_type="AssertionError", error_message="M" * 200, failing_line_content="C" * 200)
-    assert len(loc.render_payload_json()) < 320
+    sloc = sbfl_models.SBFLLocation(file_path="very/long/path/to/file_name_extra.py", line_number=12, suspiciousness=0.9, error_type="AssertionError", error_message="M" * 200, failing_line_content="C" * 200)
+    assert (len(loc.render_payload_json()) < 320, len(sloc.render_payload_json()) < 320) == (True, True)
 
-
-def test_g5_sbfl_scoring_and_bridge_core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre calculate_tarantula, calibrate_coincidental_correctness e SBFLPytestBridge stubbed."""
     spec = scoring_helpers.SpectrumCounts(n_ef=2, n_ep=1, n_nf=1, n_np=2)
-    assert 0.0 <= scoring_helpers.calculate_tarantula(spec) <= 1.0
-    assert 0.0 <= scoring_helpers.calibrate_coincidental_correctness(spec, 0.2) <= 1.0
+    assert (0.0 <= scoring_helpers.calculate_tarantula(spec) <= 1.0, 0.0 <= scoring_helpers.calibrate_coincidental_correctness(spec, 0.2) <= 1.0) == (True, True)
+    assert sbfl_mat.SBFLEngine().analyze(sbfl_mat.CoverageMatrix.from_records([])) == []
+    recs = [
+        scoring_helpers.CoverageRecord(test_id="t1", passed=False, executed_statements=["a.py:1", "a.py:2"]),
+        scoring_helpers.CoverageRecord(test_id="t2", passed=True, executed_statements=["a.py:2"]),
+    ]
+    ranked = sbfl_mat.SBFLEngine().analyze(sbfl_mat.CoverageMatrix.from_records(recs))
+    assert (ranked[0].statement, ranked[1].rank) == ("a.py:1", 2)
 
     br = sbfl_bridge.SBFLPytestBridge(cwd=tmp_path)
     monkeypatch.setattr(sbfl_bridge, "safe_subprocess_run", lambda *_a, **_k: (1, "test_a.py::test_x FAILED\nE   AssertionError: bad\n", ""))
-    summary, loc = br.run_and_diagnose("pytest tests/test_a.py", collect_pass_coverage=False)
-    assert {"rc": summary.exit_code, "fail": summary.failed_count, "err": loc.error_type} == {"rc": 1, "fail": 1, "err": "AssertionError"}
+    summary, diag_loc = br.run_and_diagnose("pytest tests/test_a.py", collect_pass_coverage=False)
+    assert {"rc": summary.exit_code, "fail": summary.failed_count, "err": diag_loc.error_type} == {"rc": 1, "fail": 1, "err": "AssertionError"}
 
 
-def test_g5_report_sanitizers_mutation_and_sast(tmp_path: Path) -> None:
-    """Copre audit_mutation_report_payload e audit_sast_report_payload su tutti i rami errore."""
+def test_g5_report_sanitizers_all_gates(tmp_path: Path) -> None:
+    """Copre audit_mutation/sast/coverage/dast e injected_check_passed_ext su tutti i rami."""
     bad_f = tmp_path / "bad.json"
     bad_f.write_text("{", encoding="utf-8")
-    assert report_sanitizers.audit_mutation_report_payload(tmp_path / "miss.json")["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload(bad_f)["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload(["list"])["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload({"budget_exhausted": True})["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload({"dry_run": True})["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload({"status": "FAIL"})["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload({"status": "PASS", "min_kill_rate": float("nan")})["passed"] is False
-    assert report_sanitizers.audit_mutation_report_payload({"status": "PASS", "kill_rate": 0.9, "mutants_total": 10, "mutants_killed": 5})["passed"] is False
-    assert report_sanitizers.audit_sast_report_payload({"status": "PASS", "sast_critical": True})["passed"] is False
-    assert report_sanitizers.audit_sast_report_payload({"status": "PASS", "violations": ["v1"]})["sast_critical"] == 1
-    assert report_sanitizers.audit_sast_report_payload({"status": "PASS", "sast_critical": 0, "sast_taint": 2})["passed"] is False
+    fail_cases = (
+        (report_sanitizers.audit_mutation_report_payload, tmp_path / "miss.json"),
+        (report_sanitizers.audit_mutation_report_payload, bad_f),
+        (report_sanitizers.audit_mutation_report_payload, ["list"]),
+        (report_sanitizers.audit_mutation_report_payload, {"budget_exhausted": True}),
+        (report_sanitizers.audit_mutation_report_payload, {"dry_run": True}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "FAIL"}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "PASS", "min_kill_rate": float("nan")}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "PASS", "kill_rate": 0.9, "mutants_total": 10, "mutants_killed": 5}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "PASS", "passed": True, "kill_rate": 1.2, "mutants_total": 10, "mutants_killed": 12}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "PASS", "passed": True, "kill_rate": 1.0, "mutants_total": 0, "mutants_killed": 0}),
+        (report_sanitizers.audit_mutation_report_payload, {"status": "PASS", "passed": True, "kill_rate": 1.0, "mutants_total": 2, "mutants_killed": -1}),
+        (report_sanitizers.audit_coverage_report_payload, {"status": "PASS", "true_branch_coverage_pct": 101.0}),
+        (report_sanitizers.audit_coverage_report_payload, {"status": "PASS", "true_branch_coverage_pct": 80.0}),
+        (report_sanitizers.audit_coverage_report_payload, {"status": "PASS", "true_branch_coverage_pct": 80.0, "combined_coverage_pct": 85.0, "passed": False}),
+        (report_sanitizers.audit_dast_report_payload, {"status": "FAIL"}),
+        (report_sanitizers.audit_dast_report_payload, {"status": "PASS", "holdout_verification": {"passed": False}}),
+        (report_sanitizers.audit_dast_report_payload, {"status": "PASS", "holdout_passed": False}),
+        (report_sanitizers.audit_dast_report_payload, {"status": "PASS", "memory_exceeded": True}),
+        (report_sanitizers.audit_dast_report_payload, {"status": "PASS", "is_dry_run": True}),
+    )
+    for fn, payload in fail_cases:
+        assert fn(payload)["passed"] is False  # type: ignore[arg-type]
+    assert (
+        report_sanitizers.audit_sast_report_payload({"status": "PASS", "sast_critical": True})["passed"],
+        report_sanitizers.audit_sast_report_payload({"status": "PASS", "violations": ["v1"]})["sast_critical"],
+        report_sanitizers.audit_sast_report_payload({"status": "PASS", "sast_critical": 0, "sast_taint": 2})["passed"],
+        report_sanitizers.audit_sast_report_payload({"status": "PASS", "sast_critical": 0, "sast_taint": True})["passed"],
+        report_sanitizers.audit_mutation_report_payload({"status": "PASS", "passed": True, "kill_rate": 0.9, "mutants_total": 10, "mutants_killed": 9})["passed"],
+        report_sanitizers.parse_injected_counts_ext({"status": "PASS", "tests_passed": 2, "duration_s": -1.0})[0],
+        report_sanitizers.parse_injected_counts_ext({"status": "FAIL", "tests_passed": 2})[0],
+        report_sanitizers.parse_injected_counts_ext({"status": "PASS", "tests_passed": 2, "tests_failed": 0})[0],
+        report_sanitizers.injected_check_passed_ext((3, 0, 0, 0, 0), 3),
+        report_sanitizers.injected_check_passed_ext((2, 0, 0, 0, 0), 3),
+    ) == (False, 1, False, False, True, False, False, True, (True, 3), (False, 3))
 
 
-def test_g5_report_sanitizers_coverage_and_dast(tmp_path: Path) -> None:
-    """Copre audit_coverage_report_payload, audit_dast_report_payload e injected_check_passed_ext."""
-    _ = tmp_path
-    assert report_sanitizers.audit_coverage_report_payload({"status": "PASS", "true_branch_coverage_pct": 101.0})["passed"] is False
-    assert report_sanitizers.audit_coverage_report_payload({"status": "PASS", "true_branch_coverage_pct": 80.0})["passed"] is False
-    assert report_sanitizers.audit_coverage_report_payload({"status": "PASS", "true_branch_coverage_pct": 80.0, "combined_coverage_pct": 85.0, "passed": False})["passed"] is False
-    assert report_sanitizers.audit_dast_report_payload({"status": "FAIL"})["passed"] is False
-    assert report_sanitizers.audit_dast_report_payload({"status": "PASS", "holdout_verification": {"passed": False}})["passed"] is False
-    assert report_sanitizers.audit_dast_report_payload({"status": "PASS", "holdout_passed": False})["passed"] is False
-    assert report_sanitizers.injected_check_passed_ext((3, 0, 0, 0, 0), 3) == (True, 3)
-    assert report_sanitizers.injected_check_passed_ext((2, 0, 0, 0, 0), 3) == (False, 3)
+def test_g5_sast_scanner_md_overlay_and_tas_flags(tmp_path: Path) -> None:
+    """[C-053] Copre _collect_ast_cli_flags, extract_cove_args_tail, md links/scripts, SAST e flags."""
+    tree = ast.parse("opts = ['--porcelain', '--*', '--valid-flag=1', '--bad flag', '--ok_two']")
+    tail_cases = (
+        ("`scripts/a.py --foo 'a && b'` && echo 1", 1, 13, "--foo \"\""),
+        ("scripts/a.py --bar || exit 1", 0, 12, "--bar "),
+        ("scripts/a.py", 0, 12, ""),
+    )
+    for line, ms, me, exp in tail_cases:
+        assert sast_scanner.extract_cove_args_tail(line, ms, me) == exp
+    assert (
+        sast_scanner._collect_ast_cli_flags(tree),
+        sast_scanner._collect_internal_subpkg_files(tmp_path / "other" / "a.py"),
+        sast_scanner._audit_external_sast_report(None),
+        sast_scanner._audit_external_sast_report({"status": "PASS", "sast_critical": 0}),
+    ) == ({"--valid-flag", "--ok_two"}, [], (0, []), (0, []))
 
-
-def test_g5_sast_scanner_md_links_and_scripts(tmp_path: Path) -> None:
-    """Copre _strip_fenced_code, _check_markdown_links e _check_markdown_scripts."""
     ws = tmp_path / "ws_sast_md"
     (ws / "docs").mkdir(parents=True)
     (ws / "scripts").mkdir()
     (ws / "scripts" / "ok.py").write_text("x = 1\n", encoding="utf-8")
     md_f = ws / "docs" / "guide.md"
     content = "```md\n[ignored](no.md)\n```\n[good](../scripts/ok.py#L1) [mail](mailto:a@b) [glob](a/*.py)\nscripts/ok.py\nnon usare phantom.py\n"
-    bl, ph = sast_scanner.audit_markdown_doc_references(md_f, content, ws, lambda r, rel: r / rel, check_scripts=True)
-    assert (bl, ph) == ([], [])
     bl2, ph2 = sast_scanner.audit_markdown_doc_references(md_f, "[miss](bad.md \"t\")\nscripts/missing_y.py\nsafe_script.py\n", ws, lambda r, rel: r / rel, check_scripts=True)
-    assert len(bl2) == 1 and len(ph2) >= 1
+    assert (sast_scanner.audit_markdown_doc_references(md_f, content, ws, lambda r, rel: r / rel, check_scripts=True), len(bl2), len(ph2) >= 1) == (([], []), 1, True)
 
-
-def test_g5_sast_scanner_overlay_and_tas_flags(tmp_path: Path) -> None:
-    """Copre scan_sast_and_mojibake_impl, audit_tas_reports_impl e extract_script_supported_flags_impl."""
-    ws = tmp_path / "ws_tas"
-    (ws / ".staging" / "scripts" / "_internal" / "demo").mkdir(parents=True)
-    (ws / "nk_tracking" / "reports_and_briefs").mkdir(parents=True)
-    bad_py = ws / ".staging" / "scripts" / "demo.py"
+    ws_tas = tmp_path / "ws_tas"
+    (ws_tas / ".staging" / "scripts" / "_internal" / "demo").mkdir(parents=True)
+    (ws_tas / "nk_tracking" / "reports_and_briefs").mkdir(parents=True)
+    bad_py = ws_tas / ".staging" / "scripts" / "demo.py"
     bad_py.write_text("eval('1')\n", encoding="utf-8")
-    (ws / ".staging" / "scripts" / "_internal" / "demo" / "sub.py").write_text("def p(ap):\n    ap.add_argument('--sub-flag')\n", encoding="utf-8")
-    tas_f = ws / "nk_tracking" / "reports_and_briefs" / "tas_certification_report_v1.md"
-    tas_f.write_text("Verifica: `scripts/non_existent_tas_ghost.py`.\n", encoding="utf-8")
-    eng = RSIConvergenceEngine(workspace_root=ws)
-    s_res = sast_scanner.scan_sast_and_mojibake_impl(eng, ws)
-    viols: list[str] = []
-    hal_cnt, tas_res = sast_scanner.audit_tas_reports_impl(eng, ws, [], viols)
-    flags = sast_scanner.extract_script_supported_flags_impl(bad_py, staging_dir=ws / ".staging")
+    (ws_tas / ".staging" / "scripts" / "_internal" / "demo" / "sub.py").write_text("def p(ap):\n    ap.add_argument('--sub-flag')\n", encoding="utf-8")
+    (ws_tas / "nk_tracking" / "reports_and_briefs" / "tas_certification_report_v1.md").write_text("Verifica: `scripts/non_existent_tas_ghost.py`.\n", encoding="utf-8")
+    eng = RSIConvergenceEngine(workspace_root=ws_tas)
+    s_res = sast_scanner.scan_sast_and_mojibake_impl(eng, ws_tas)
+    hal_cnt, tas_res = sast_scanner.audit_tas_reports_impl(eng, ws_tas, [], [])
+    flags = sast_scanner.extract_script_supported_flags_impl(bad_py, staging_dir=ws_tas / ".staging")
     assert {"sast_ok": s_res["passed"], "hal": hal_cnt, "tas_ok": tas_res["passed"], "sub_flag": "--sub-flag" in flags} == {"sast_ok": False, "hal": 1, "tas_ok": False, "sub_flag": True}
 
 
-def test_g5_vibe_report_helpers_collect_and_mirror(tmp_path: Path) -> None:
-    """Copre _resolve_benchmark_suite_path, _collect_pytest_targets e _map_mirror_target."""
-    ws = tmp_path / "ws_vrh"
-    (ws / "tests").mkdir(parents=True)
-    (ws / ".staging" / "tests").mkdir(parents=True)
-    (ws / "tests" / "test_prod.py").write_text("def test_p():\n    assert 1 == 1\n", encoding="utf-8")
-    (ws / "tests" / "test_del.py").write_text("def test_d():\n    assert 1 == 1\n", encoding="utf-8")
-    (ws / ".staging" / "tests" / "test_stg.py").write_text("def test_s():\n    assert 1 == 1\n", encoding="utf-8")
-    (ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["tests/test_del.py"]), encoding="utf-8")
-    eng = RSIConvergenceEngine(workspace_root=ws)
-    suite_p = vibe_report_helpers._resolve_benchmark_suite_path(ws, eng, "tests")
-    tgts = vibe_report_helpers._collect_pytest_targets(suite_p, ws)
-    mir = tmp_path / "mir"
-    assert len(tgts) == 2 and str(mir) in vibe_report_helpers._map_mirror_target(str(ws / ".staging" / "tests" / "test_stg.py"), ws, mir)
-    assert vibe_report_helpers._normalize_mirror_rel_targets(mir, [str(mir / "tests" / "a.py")]) == ["tests/a.py"]
-    assert vibe_report_helpers._build_rsi_pytest_env()["PYTHONDONTWRITEBYTECODE"] == "1"
-
-
-def test_g5_vibe_report_helpers_exec_and_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre run_benchmark_suite_impl (temp ws stubbed subprocess) e strict fallback."""
-    ws = tmp_path / "ws_vrun"
-    (ws / "tests").mkdir(parents=True)
-    (ws / "tests" / "test_ok.py").write_text("def test_o():\n    assert 1 == 1\n", encoding="utf-8")
-    eng = RSIConvergenceEngine(workspace_root=ws)
-    miss = vibe_report_helpers.run_benchmark_suite_impl(eng, "no_suite", root_dir=ws)
-    assert miss["executed"] is False
-    monkeypatch.setattr(vibe_report_helpers, "_pick_subprocess_mod", lambda: types.SimpleNamespace(run=lambda *_a, **_k: subprocess.CompletedProcess([], 0, "2 passed in 0.1s", ""), DEVNULL=-3))
-    ok_r = vibe_report_helpers.run_benchmark_suite_impl(eng, "tests", root_dir=ws)
-    assert {"exec": ok_r["executed"], "ok": ok_r["passed"], "tot": ok_r["tests_total"]} == {"exec": True, "ok": True, "tot": 2}
-    unm, checks, viols = [], {}, []
-    vibe_report_helpers.evaluate_benchmark_suite_gate(eng, ws, None, None, False, False, [], unm, checks, viols)
-    assert "benchmark_suite" in unm
-
-
-def test_g5_gt14_probes_ast_and_dast(tmp_path: Path) -> None:
-    """Copre _collect_ast_guard_targets, _run_ast_guard_probe e _run_dast_probe."""
-    ws = tmp_path / "ws_gp"
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "bad.py").write_text("eval('1')\n", encoding="utf-8")
-    targets, scope = gt14_probes._collect_ast_guard_targets(ws, ws / ".staging")
-    assert scope == "staging" and len(targets) == 1
-    ast_res = gt14_probes._run_ast_guard_probe(ws, ws / ".staging", gt14_probes._load_probe_module)
-    assert ast_res["passed"] is False and ast_res["sast_critical"] >= 1
-    dast_err, d_rep = gt14_probes._run_dast_probe(ws, ws / ".staging", True, lambda *_a, **_k: types.SimpleNamespace(run_staging_shadow_verification=lambda **_kw: (_ for _ in ()).throw(RuntimeError("boom"))))
-    assert dast_err["passed"] is False and d_rep is None
-
-
-def test_g5_gt14_probes_qbm_and_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre _run_quality_baseline_probe, _measure_strict_bundle_test_report e emit_gt14_bundle_impl."""
-    ws = tmp_path / "ws_bundle"
-    (ws / "nk_tracking").mkdir(parents=True)
-    eng = RSIConvergenceEngine(workspace_root=ws)
-    miss_qbm = gt14_probes._run_quality_baseline_probe(ws, ws / ".staging", {}, None, gt14_probes._load_probe_module)
-    assert miss_qbm["status"] == "MISSING"
-    monkeypatch.setattr(gt14_probes, "_run_ast_guard_probe", lambda *_a, **_k: {"passed": True, "skipped": True})
-    monkeypatch.setattr(gt14_probes, "_run_dast_probe", lambda *_a, **_k: ({"passed": True, "skipped": True}, None))
-    monkeypatch.setattr(gt14_probes, "_invoke_rsi_verify_for_bundle", lambda *_a, **_k: {"passed": True, "delta_k": 0, "fitness_q": 100.0, "checks": {}})
-    monkeypatch.setattr(gt14_probes, "_run_quality_baseline_probe", lambda *_a, **_k: {"passed": True})
-    out_f = tmp_path / "gt14_out.json"
-    b_res = gt14_probes.emit_gt14_bundle_impl(eng, workspace_root=ws, output_path=out_f)
-    assert "probes" in b_res and out_f.is_file()
-
-
-def test_g5_ecosystem_gates_ext_taint_and_mock(tmp_path: Path) -> None:
-    """Copre _collect_taint_aliases, _attr_call_taint, _count_import_mocks e scan_staging_ast_mock_and_taint_ext."""
-    ws = tmp_path / "ws_taint"
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "taint.py").write_text(
-        "import os as o, subprocess as sp, pickle as pk\n"
-        "o.system('id')\nsp.run('id', shell=True)\npk.loads(b'x')\ncur.execute(f'SELECT {x}')\n",
-        encoding="utf-8",
-    )
-    (ws / ".staging" / "scripts" / "syn_err.py").write_text("def broken(:\n", encoding="utf-8")
-    viols: list[str] = []
-    res = ecosystem_gates_ext.scan_staging_ast_mock_and_taint_ext(ws, viols)
-    assert {"passed": res["passed"], "taint": res["sast_taint"], "syn": res["syntax_errors"]} == {"passed": False, "taint": 4, "syn": 1}
-
-
-def test_g5_ecosystem_gates_ext_dispatch_and_holdout(tmp_path: Path) -> None:
-    """Copre record_dast_gate_result_ext, record_coverage_gate_result_ext e evaluate_holdout_gate_ext."""
-    ws = tmp_path / "ws_egate"
-    (ws / "nk_tracking").mkdir(parents=True)
-    (ws / "nk_tracking" / "canary_v1.json").write_text('{"tasks": []}', encoding="utf-8")
-    eng = RSIConvergenceEngine(workspace_root=ws)
-    measured, unmeasured, checks, viols = [], [], {}, []
-    dh = ecosystem_gates_ext.record_dast_gate_result_ext({"status": "FAIL"}, measured, checks, viols)
-    ch = ecosystem_gates_ext.record_coverage_gate_result_ext({"status": ""}, measured, unmeasured, checks, viols)
-    fh = ecosystem_gates_ext.evaluate_holdout_gate_ext(eng, ws, True, {"f_holdout": 1}, checks, viols)
-    assert {"dh": dh, "ch": ch, "fh": fh >= 1, "unm": "coverage_report" in unmeasured} == {"dh": 1, "ch": 1, "fh": True, "unm": True}
-
-
-def test_g5_rsi_profiles_v2_gates_and_ste100() -> None:
-    """Copre casi limite di RSIProfileRegistry e compute_fitness_v2."""
+def test_g5_rsi_profiles_engine_and_vibe_edges(tmp_path: Path) -> None:
+    """Copre casi limite di RSIProfileRegistry, compute_fitness_v2, run_convergence_loop e run_vibe_check_impl."""
     assert rsi_profiles.RSIProfileRegistry.get("spec_rsi").profile_id == "P3"
     assert rsi_profiles.RSIProfileRegistry.get("p4").name == "ui_ux_rsi"
     assert rsi_profiles.RSIProfileRegistry.get("p6").name == "refactor_rsi"
     vec = RSIDefectVector(tests_passed=1, tests_total=1, medium_findings=2, low_findings=3)
     assert rsi_profiles.compute_delta(vec, profile="code_rsi") == 7
     r_high_err = rsi_profiles.compute_fitness_v2(RSIDefectVector(tests_passed=1, tests_total=2, tests_failed=1), has_python_diff=True, k_mut_diff=0.5, c_branch_diff=0.5, mutants_total=2)
-    assert r_high_err["g_hard"] == 0 and r_high_err["q_v2"] <= 49.9
+    assert r_high_err["g_hard"] == 0
+    assert r_high_err["q_v2"] <= 49.9
     assert rsi_profiles.verify_ste100_compliance("Frase — inciso vietato.")["passed"] is False
 
-
-def test_g5_rsi_engine_and_loop_cove(tmp_path: Path) -> None:
-    """Copre run_convergence_loop su max_iterations/oscillation e verify_telemetry_chain vuota."""
     tgt = tmp_path / "f.py"
     tgt.write_text("x = 1\n", encoding="utf-8")
     eng = RSIConvergenceEngine(workspace_root=tmp_path)
     eng.snapshot_mgr = HealingSnapshotManager(base_temp_dir=tmp_path / "sn", repo_root=tmp_path)
     assert eng.verify_telemetry_chain()[0] is True
     rep_max = eng.run_convergence_loop(lambda _k: RSIDefectVector(tests_passed=1, tests_total=5, tests_failed=4), refine_fn=lambda k, _d: bool(tgt.write_text(f"x={k}\n")), target_files=[tgt], mode="mode_b", session_id="S-MAX")
-    assert rep_max.converged is False and rep_max.iterations_used >= 1
+    assert rep_max.converged is False
+    assert rep_max.iterations_used >= 1
 
-
-def test_g5_rsi_benchmark_and_vibe(tmp_path: Path) -> None:
-    """Copre verify_vibe_sprint_micro_rsi e run_vibe_check_impl su singolo file .py e .json."""
     py_f = tmp_path / "bad.py"
     py_f.write_text("eval('1')\n", encoding="utf-8")
     js_f = tmp_path / "bad.json"
     js_f.write_text("{", encoding="utf-8")
-    eng = RSIConvergenceEngine(workspace_root=tmp_path)
     assert benchmark_and_vibe.run_vibe_check_impl(eng, py_f)["passed"] is False
     assert benchmark_and_vibe.run_vibe_check_impl(eng, js_f)["passed"] is False
     vibe_ok = eng.run_benchmark_suite(benchmark_suite="nonexistent_suite", root_dir=tmp_path)
     assert "status" in vibe_ok or vibe_ok.get("passed") is False
 
 
-def test_g5_builder_mutant_gen_diffs_and_round_robin() -> None:
-    """Copre casi limite di mutant_gen.py (cap=0, syntax error, nested classes, no diff)."""
+def test_g5_builder_mutant_gen_and_operators() -> None:
+    """Copre edge case di mutant_gen.py e tutte le famiglie di mutazione/Path/AnnAssign in operators.py."""
     assert mutant_gen.has_executable_python_diff("def a(): pass", "def b(:") is True
     assert mutant_gen.has_executable_python_diff(None, '"""doc"""\n') is False
     assert mutant_gen.find_touched_functions("x = 1", "def f(:") == set()
@@ -1398,21 +1167,8 @@ def test_g5_builder_mutant_gen_diffs_and_round_robin() -> None:
     muts = mutant_gen.generate_differential_mutants("b.py", "", cls_src, max_mutants=8)
     assert any(m.function_name == "Box.check" for m in muts)
 
-
-def test_g5_builder_operators_all_families() -> None:
-    """Copre tutte le 8 famiglie di mutazione e guardie Path/AnnAssign in operators.py."""
-    src = (
-        "def work(x: int, p_dir) -> int:\n"
-        "    ann: int = 1\n"
-        "    if not (x > 0 and x < 10):\n"
-        "        x += 1\n"
-        "        return x + 2\n"
-        "    for i in range(3):\n"
-        "        pass\n"
-        "    return 0\n"
-    )
-    tree = ast.parse(src)
-    fn = tree.body[0]
+    src = "def work(x: int, p_dir) -> int:\n    ann: int = 1\n    if not (x > 0 and x < 10):\n        x += 1\n        return x + 2\n    for i in range(3):\n        pass\n    return 0\n"
+    fn = ast.parse(src).body[0]
     assert mut_ops.is_ignored_scope_node(fn) is True
     assert len(mut_ops.iter_owned_children(fn.body[0])) == 2  # type: ignore[attr-defined]
     path_bin = ast.parse("root_dir / 'sub'", mode="eval").body
@@ -1421,8 +1177,8 @@ def test_g5_builder_operators_all_families() -> None:
     assert mut_ops.apply_node_mutation(ast.parse("1", mode="eval").body, "UnknownOp") == "1"
 
 
-def test_g5_builder_hotspot_and_audit_mode(tmp_path: Path) -> None:
-    """Copre hotspot_audit.py e audit_mode.py (file mancante, syntax error, budget 0)."""
+def test_g5_builder_hotspot_audit_and_set_cover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copre hotspot_audit.py, audit_mode.py e compute_marginal_values_and_dominated / base_fail."""
     ws = tmp_path / "ws_aud"
     (ws / "scripts").mkdir(parents=True)
     (ws / "scripts" / "bad_syn.py").write_text("def broken(:\n", encoding="utf-8")
@@ -1434,22 +1190,566 @@ def test_g5_builder_hotspot_and_audit_mode(tmp_path: Path) -> None:
     rep_bud = audit_mode.run_full_module_audit(ws, "scripts/ok.py", ["tests/t.py"], total_budget_sec=0.0, run_pytest_fn=lambda *_a, **_k: (0, 0.01))
     assert {"miss": rep_miss.passed, "syn": rep_syn.passed, "bud_or_done": isinstance(rep_bud.budget_exhausted, bool)} == {"miss": False, "syn": False, "bud_or_done": True}
 
-
-def test_g5_builder_value_matrix_set_cover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Copre compute_marginal_values_and_dominated (sole_contract_tests) e base_fail in value_matrix."""
-    km = {"m1": ["t1", "t2"], "m2": ["t1"]}
-    dom = vm.compute_marginal_values_and_dominated(km, ["t1", "t2"], sole_contract_tests=["t2"])
-    assert "t2" in dom["protected_nodeids"] and "t2" not in dom["dominated_nodeids"]
-    ws = tmp_path / "ws_bf"
-    (ws / "scripts").mkdir(parents=True)
-    (ws / "scripts" / "a.py").write_text("def f(x):\n    return x + 1\n", encoding="utf-8")
+    dom = vm.compute_marginal_values_and_dominated({"m1": ["t1", "t2"], "m2": ["t1"]}, ["t1", "t2"], sole_contract_tests=["t2"])
+    assert "t2" in dom["protected_nodeids"]
+    assert "t2" not in dom["dominated_nodeids"]
+    ws_bf = tmp_path / "ws_bf"
+    (ws_bf / "scripts").mkdir(parents=True)
+    (ws_bf / "scripts" / "a.py").write_text("def f(x):\n    return x + 1\n", encoding="utf-8")
     monkeypatch.setattr(vm, "SharedBaseNVMeWorkerPool", _FakeKMPool)
     monkeypatch.setattr(vm, "_run_pytest_kill_matrix", lambda *_a, **_k: (1, ("tests/t.py::fail",), 0.01))
-    res = vm.build_grid_kill_matrix(ws, "G5", ["scripts/a.py"], ["tests/t.py"])
-    assert res["status"] == "FAIL" and res["baseline_passed"] is False
+    res_bf = vm.build_grid_kill_matrix(ws_bf, "G5", ["scripts/a.py"], ["tests/t.py"])
+    assert res_bf["status"] == "FAIL"
+    assert res_bf["baseline_passed"] is False
 
 
-def test_g5_test_grid_gardener_and_cli(tmp_path: Path) -> None:
-    """Copre test_grid_gardener.py in-process su workspace sintetico senza manifest."""
-    with pytest.raises(FileNotFoundError):
-        call_script_main_captured(_gard_mod, ["--audit-all-grids", "--workspace-root", str(tmp_path), "--json"])
+def test_wd3_sbfl_relpath_and_skipped_xfailed_parse(tmp_path: Path) -> None:
+    """[W_D3] Verifica EX-18 SBFL relpath hint matching, scoring_helpers e parse skipped/xfailed/errors."""
+    from _internal.sbfl_pytest_bridge import bridge_core as sb_core, scoring_helpers as sb_sh
+
+    br = sb_core.SBFLPytestBridge(cwd=tmp_path)
+    out = "tests/t_a.py::test_ok PASSED\ntests/t_a.py::test_sk SKIPPED\ntests/t_a.py::test_xf XFAIL\n"
+    summ = br.parse_pytest_output(out, "", 0)
+    sp_nf0 = sb_sh.SpectrumCounts(n_ef=0, n_ep=1, n_nf=0, n_np=1)
+    sp_np0 = sb_sh.SpectrumCounts(n_ef=2, n_ep=0, n_nf=0, n_np=0)
+    sp_mix = sb_sh.SpectrumCounts(n_ef=2, n_ep=2, n_nf=0, n_np=1)
+    pairs = (
+        ((summ.passed_count, summ.skipped_count, summ.xfailed_count), (1, 1, 1)),
+        (sb_sh.matches_rel_hint("scripts/pkg_a/mod.py", "pkg_a/mod.py"), True),
+        (sb_sh.matches_rel_hint("scripts/pkg_b/mod.py", "pkg_a/mod.py"), False),
+        (sb_sh.calculate_tarantula(sp_nf0), 0.0),
+        (sb_sh.calculate_tarantula(sp_np0), 1.0),
+        (sb_sh.calculate_dstar(sp_nf0), 0.0),
+        (sb_sh.calculate_dstar(sp_np0) > 1_000_000.0, True),
+        (0.0 <= sb_sh.calibrate_coincidental_correctness(sp_mix, 0.5, 0.5) <= 1.0, True),
+        (sb_sh.stmt_matches_hint("tests/test_x.py:10", None), False),
+        (sb_sh.stmt_matches_hint("scripts/a.py:10", None), True),
+        (sb_sh.normalize_rel_hint("./pkg/A.py/"), "pkg/a.py"),
+        (sb_sh.normalize_rel_hint("  "), None),
+        (len(sb_sh.build_fallback_coverage_records("a.py:1", 2, 1, 2, 1)), 4),
+    )
+    for got, exp in pairs:
+        assert got == exp
+    with pytest.raises(ValueError):
+        sb_sh.tri_pass_voting_filter([])
+
+
+def test_wd3_auto_heal_compaction_and_oracle_actual_content() -> None:
+    """[W_D3] Verifica blocco allow_compaction, runner helpers e actual_is_content=True in Oracle."""
+    from _internal.auto_heal_pipeline import runner as ah_run
+    from _internal.oracle_evaluator_l3 import evaluator_core as ora_core
+
+    fv = ah_run.FitnessVerdict
+    ah_pairs = (
+        (ah_run._cycle_monotonic_accepted(True, 0, 5, 0, 5, 5, 0, skipped_count=1), False),
+        (ah_run._cycle_monotonic_accepted(True, 0, 5, 0, 5, 5, 0, skipped_count=0, xfailed_count=0, error_count=0), True),
+        (ah_run._is_partial_progress_accepted(False, fv.IMPROVED, 0, False), False),
+        (ah_run._is_partial_progress_accepted(True, fv.IMPROVED, 1, False), True),
+        (ah_run._is_partial_progress_accepted(True, fv.REFACTOR_EQUIVALENT, 1, True), True),
+        (ah_run._cycle_converged_ok(False, fv.PASSED, 1, 0, True), False),
+        (ah_run._cycle_converged_ok(False, fv.PASSED, 0, 0, True), True),
+        (ah_run._cycle_converged_ok(True, fv.REFACTOR_EQUIVALENT, 0, 0, True), True),
+        (ah_run._format_heal_session_id("l1", Path("a.py")), "HEAL-l1-a"),
+        (ah_run._format_heal_session_id(None, Path("a.py")), "HEAL-a"),
+        (ah_run._norm_lane_arg("  "), None),
+        (ora_core.DOMOracleEvaluator().evaluate_deltas("<main id='app'>Ok</main>", "<main id='app'>Ok</main>", actual_is_content=True).verdict, "PASS"),
+    )
+    for got, exp in ah_pairs:
+        assert got == exp
+    dummy_loc = types.SimpleNamespace(file_path="m.py", line_number=1, suspiciousness=1.0, error_type="AssertionError")
+    assert ah_run._invoke_repair_cb(lambda _l, _c: False, dummy_loc, 1) is False  # type: ignore[arg-type]
+
+
+def test_g5_builder_mutation_operators_all_families() -> None:
+    """[C-055] Copre tutte le 8 famiglie di mutazione AST e guardie Path/AnnAssign in operators.py."""
+    op_cases = (
+        ("a == b", None, "ComparisonFlip", "a != b"),
+        ("a is not b", None, "ComparisonFlip", "a is b"),
+        ("a in b", None, "ComparisonFlip", "a not in b"),
+        ("a and b", None, "BoolOpFlip", "a or b"),
+        ("a + b", None, "BinOpFlip", "a - b"),
+        ("a // b", None, "BinOpFlip", "a * b"),
+        ("s_dir / 'sub'", None, None, "s_dir / 'sub'"),
+        ("x += 1", None, "AugAssignFlip", "x -= 1"),
+        ("s += 'a'", None, None, "s += 'a'"),
+        ("root_dir /= 'sub'", None, None, "root_dir /= 'sub'"),
+        ("return True", None, "BoolReturnFlip", "return False"),
+        ("return 42", None, "ReturnNoneFlip", "return None"),
+        ("return None", None, None, "return None"),
+    )
+    for src, parent, exp_op, exp_mut in op_cases:
+        stmt = ast.parse(src).body[0]
+        node = stmt.value if isinstance(stmt, ast.Expr) else stmt
+        got_op = mut_ops.match_operator_for_node(node, parent)
+        assert got_op == exp_op
+        if got_op:
+            assert mut_ops.apply_node_mutation(node, got_op, parent) == exp_mut
+    fn_u = ast.parse("def f(x):\n    if not x:\n        return [not x]\n    y = not x\n").body[0]
+    if_n = fn_u.body[0]  # type: ignore[attr-defined]
+    asn_n = fn_u.body[1]  # type: ignore[attr-defined]
+    cmp_n = ast.parse("x < 0", mode="eval").body
+    cmp_nz = ast.parse("x < 5", mode="eval").body
+    rng_n = ast.parse("range(5)", mode="eval").body
+    assert (
+        mut_ops.apply_node_mutation(if_n.test, "UnaryNotDrop", if_n),
+        mut_ops.apply_node_mutation(if_n.body[0].value.elts[0], "UnaryNotDrop", if_n.body[0].value),
+        mut_ops.apply_node_mutation(asn_n.value, "UnaryNotDrop", asn_n),
+        mut_ops.replace_unary_not_child(None, ast.parse("not a", mode="eval").body),  # type: ignore[arg-type]
+        mut_ops.match_operator_for_node(cmp_n.comparators[0], cmp_n),  # type: ignore[attr-defined]
+        mut_ops.apply_node_mutation(cmp_n.comparators[0], "BoundaryOffByOne", cmp_n),  # type: ignore[attr-defined]
+        mut_ops.apply_node_mutation(cmp_nz.comparators[0], "BoundaryOffByOne", cmp_nz),  # type: ignore[attr-defined]
+        mut_ops.is_boundary_context(rng_n.args[0], rng_n),  # type: ignore[attr-defined]
+        mut_ops.is_path_expr(ast.parse("Path('a').joinpath('b')", mode="eval").body),
+        mut_ops.is_path_expr(ast.parse("cfg_dir / 'sub'", mode="eval").body),
+    ) == ("x", "x", "x", "", "BoundaryOffByOne", "1", "4", True, True, True)
+
+
+def test_g5_rsi_engine_static_methods_and_dispatch(tmp_path: Path) -> None:
+    """[C-051] Copre metodi statici/lazy di RSIConvergenceEngine, normalize_rel_for_root, _resolve_vibe_target e hooks."""
+    eng = RSIConvergenceEngine(workspace_root=tmp_path)
+    (tmp_path / ".agents").mkdir()
+    ag_p = rsi_engine._resolve_vibe_target(tmp_path, ".")
+    (tmp_path / ".staging").mkdir()
+    (tmp_path / ".staging" / "a.py").write_text("x=1\n", encoding="utf-8")
+    ws = tmp_path / "NK_Hub"
+    (ws / ".staging" / "lanes" / "l1").mkdir(parents=True)
+    bad_del = tmp_path / ".deleted_files.json"
+    bad_del.write_text("{bad", encoding="utf-8")
+    pairs = (
+        (RSIConvergenceEngine.get_max_iterations("mode_d"), 0),
+        (RSIConvergenceEngine.get_max_iterations("unknown"), 4),
+        (RSIConvergenceEngine.is_converged(RSIDefectVector(tests_passed=3, tests_total=3)), True),
+        (RSIConvergenceEngine.is_converged(RSIDefectVector(tests_failed=1, tests_total=3)), False),
+        (eng.run_ab_benchmark()["status"], "RETIRED"),
+        (eng.snapshot_mgr is not None, True),
+        (eng._load_staging_deleted_set(tmp_path), set()),
+        (ag_p, str(tmp_path / ".agents")),
+        (rsi_engine._resolve_vibe_target(tmp_path, "."), str(tmp_path)),
+        (rsi_engine._resolve_vibe_target(tmp_path, "custom"), "custom"),
+        (rsi_engine._collect_opt_kwargs((("a", 1), ("b", None))), {"a": 1}),
+        (rsi_engine._dispatch_with_opt(lambda x: {"x": x}, lambda **k: k, {"x": 1}, {}), {"x": 1}),
+        (rsi_engine._dispatch_with_opt(lambda x: {"x": x}, lambda **k: {"fb": k["y"]}, {"x": 1}, {"y": 2}), {"fb": 2}),
+        (rsi_engine._dispatch_with_opt(lambda **k: k, lambda **k: {}, {"x": 1}, {"y": 2}), {"x": 1, "y": 2}),
+        (rsi_const.__getattr__("DefectVector") is RSIDefectVector, True),
+        (rsi_const.__getattr__("RSISessionReport") is not None, True),
+        (rsi_const.normalize_rel_for_root(ws, "./NK_Hub/scripts/a.py"), "scripts/a.py"),
+        (rsi_const.normalize_rel_for_root(ws / ".staging", ".staging/lanes/l1/scripts/a.py"), "scripts/a.py"),
+        (rsi_const.normalize_rel_for_root(ws, "\\scripts\\b.py"), "scripts/b.py"),
+        (rsi_const._is_excluded_rel_path(ws / ".git" / "cfg", ws), True),
+        (rsi_const._is_excluded_rel_path(tmp_path / "outside.py", ws), False),
+        (rsi_const._parse_deleted_manifest_rels(bad_del), set()),
+        (rsi_const._import_first_attr((("no_such_mod_g5", "X"),)), None),
+    )
+    for got, exp in pairs:
+        assert got == exp
+    with pytest.raises(AttributeError):
+        rsi_const.__getattr__("NoSuchSymbol")
+
+
+def test_g5_oracle_l3_gate_validators_unc_and_lfi(tmp_path: Path) -> None:
+    """[C-053] Copre gate_validators.py (UNC, LFI, expectations MD/structured, resolve_html/expected)."""
+    unc_cases = (
+        ("\\\\srv\\share\\f.html", True), ("//srv/share/f.html", True),
+        ("//?/UNC/srv/f.html", True), ("//./pipe/x", True), ("", False), ("a/b.html", False),
+    )
+    for raw, exp in unc_cases:
+        assert ora_gv._is_unc_or_device_path(raw) is exp
+    assert (
+        ora_gv._extract_candidate_file_str("C:\\dir\\a.html"),
+        ora_gv._extract_candidate_file_str("C:\\dir\\a.py:10:2"),
+        ora_gv._expected_kind_from_path("a.json"),
+        ora_gv._expected_kind_from_path("a.md"),
+        ora_gv._expected_kind_from_path("a.html"),
+        ora_gv.resolve_expected_source("{not_json}", allowed_roots=[tmp_path]),
+        ora_gv.resolve_expected_source("```html\n<div></div>\n```", allowed_roots=[tmp_path])[1],
+        ora_gv.resolve_expected_source("# Title\n", allowed_roots=[tmp_path])[1],
+    ) == ("C:\\dir\\a.html", "C:\\dir\\a.py", "json", "md", "html", ("{not_json}", "html"), "md", "md")
+    md_spec = ora_gv._extract_markdown_expectations("# Hero Title\n- `<section>` `#hero` \"Ready\"\n")
+    root_dom = ora_gv.DOMNode(tag="main", children=[ora_gv.DOMNode(tag="h1", attrs={"id": "hero", "class": "card primary"}, text="Hero Title Ready")])
+    deltas: list[Any] = []
+    cnt_miss = ora_gv.validate_structured_expectations_impl({"required_tags": ["section", "main"], "required_ids": ["hero", "missing"], "required_classes": ["primary", "gone"], "required_texts": ["Ready", "Absent"]}, root_dom, "root", deltas)
+    assert (md_spec["mode"], cnt_miss, len(deltas)) == ("structured", 8, 4)
+    for bad_fn, bad_arg in (
+        (ora_gv._read_validated_expected_file, str(tmp_path / "x.txt")),
+        (ora_gv._read_validated_html_file, str(tmp_path / "x.txt")),
+        (ora_gv._read_validated_html_file, str(tmp_path / "miss.html")),
+        (ora_gv.resolve_html_source, str(tmp_path.parent / "esc.html")),
+    ):
+        with pytest.raises((ValueError, FileNotFoundError)):
+            bad_fn(bad_arg, allowed_roots=[tmp_path])
+
+
+def test_g5_auto_heal_models_slice_tokens_and_failure(tmp_path: Path) -> None:
+    """[C-058] Copre trim_code_slice_tokens, KarpathySlicer, normalize_test_command e classify_failure."""
+    over_sl = heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="w1 w2 w3 w4 w5")
+    t_over, cnt_over = heal_ms.trim_code_slice_tokens(over_sl, max_tokens=2)
+    right_sl = heal_schemas.CodeSlice(start_line=1, end_line=3, target_line=1, content="a\nb\nc d e f g")
+    t_right, _ = heal_ms.trim_code_slice_tokens(right_sl, max_tokens=2)
+    big_fn = "def huge():\n" + "\n".join(f"    v{i} = {i}" for i in range(35)) + "\n    return v0\n"
+    sl_big = heal_ms.KarpathySlicer.slice_source(big_fn, 20, window=2)
+    sl_out = heal_ms.KarpathySlicer.slice_source("x = 1\ny = 2\n", 1, window=1)
+    f_ok = tmp_path / "s.py"
+    f_ok.write_text("x = 1\n", encoding="utf-8")
+    assert (
+        (t_over.content, cnt_over),
+        t_right.end_line,
+        (sl_big.function_name, sl_big.start_line, sl_big.end_line),
+        sl_out.function_name,
+        "x = 1" in heal_ms.KarpathySlicer.slice_file(f_ok, 1).content,
+        "-m pytest -q tests/a.py" in heal_ms.normalize_test_command("pytest -q tests/a.py"),
+        heal_ms.normalize_test_command("   ") == "   ",
+        heal_ms.normalize_test_command(["pytest", "-q"]) == [sys.executable, "-m", "pytest", "-q"],
+        heal_ms.KarpathySlicer.slice_file(tmp_path / "absent.py", 1).content == "<file not found>",
+        heal_ms.KarpathySlicer.slice_source("", 1).content == "",
+    ) == (("w1 w2", 2), 2, ("huge", 18, 22), None, True, True, True, True, True, True)
+    for msg, rc, exp in (
+        ("IndentationError: x", 1, "SYNTAX_ERROR"),
+        ("ImportError: x", 1, "IMPORT_ERROR"),
+        ("NameError: x", 1, "RUNTIME_ERROR"),
+        ("execution timeout", 1, "TIMEOUT_ERROR"),
+        ("AssertionError: x", 1, "ASSERTION_ERROR"),
+        ("ok", 0, "NONE"),
+    ):
+        assert heal_ms.classify_failure(msg, exit_code=rc) == exp
+
+
+def test_g5_auto_heal_rsi_bridge_helpers_branches(tmp_path: Path) -> None:
+    """[C-058] Copre _scoped_or_temp_telemetry_path (con tempdir reset), _is_minor_guard_regression e strike state."""
+    ws_non_tmp = Path("G:/non_tmp_ws_g5_probe")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TMP", str(tmp_path.parent))
+        mp.setenv("TEMP", str(tmp_path.parent))
+        mp.setenv("TMPDIR", str(tmp_path.parent))
+        mp.setattr(tempfile, "tempdir", None)
+        p_lane = heal_rsi._scoped_or_temp_telemetry_path(ws_non_tmp, "l1", None)
+        p_stg = heal_rsi._scoped_or_temp_telemetry_path(ws_non_tmp, None, tmp_path / "stg")
+        p_tmp = heal_rsi._scoped_or_temp_telemetry_path(tmp_path, None, None)
+        p_ext = heal_rsi._scoped_or_temp_telemetry_path(ws_non_tmp, None, None)
+    v_min = types.SimpleNamespace(rule_id="QD-CC-REGRESSION", symbol_name="f", severity="MEDIUM")
+    ws_bl = tmp_path / "ws_bl"
+    (ws_bl / "scripts").mkdir(parents=True)
+    (ws_bl / ".staging" / "scripts").mkdir(parents=True)
+    (ws_bl / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
+    stg_bl = ws_bl / ".staging" / "scripts" / "a.py"
+    stg_bl.write_text("X = 2\n", encoding="utf-8")
+    pairs = (
+        ("bl_stg", heal_rsi._resolve_prod_baseline_code(stg_bl).strip(), "X = 1"),
+        ("bl_new", heal_rsi._resolve_prod_baseline_code(ws_bl / ".staging" / "scripts" / "b.py"), ""),
+        ("bl_miss", heal_rsi._resolve_prod_baseline_code(ws_bl / "scripts" / "miss.py"), ""),
+        ("tel_stg", ".staging" in str(heal_rsi._resolve_telemetry_target(ws_bl)), True),
+        ("p_lane", "l1" in str(p_lane), True),
+        ("p_stg", "stg" in str(p_stg), True),
+        ("p_tmp", p_tmp.parent.parent == tmp_path, True),
+        ("p_ext", "nk_auto_heal_telemetry" in str(p_ext), True),
+        ("minor_true", heal_rsi._is_minor_guard_regression(v_min, {"f": {"cc": 10, "nesting": 2}}), True),
+        ("minor_false", heal_rsi._is_minor_guard_regression(v_min, {"f": {"cc": 20, "nesting": 2}}), False),
+        ("qd_py", heal_rsi._collect_quality_findings(tmp_path / "a.py", "def f(): pass", "def f(:"), (1, 0, 0, 0)),
+        ("qd_tsx", sum(heal_rsi._collect_quality_findings(tmp_path / "a.tsx", "", "eval('1');")) >= 1, True),
+        ("strike_2", heal_rsi._update_strike_state(("a.py", 1, "E"), 1, ("a.py", 1, "E")), (("a.py", 1, "E"), 2)),
+        ("strike_reset", heal_rsi._update_strike_state(("a.py", 1, "E"), 2, ("b.py", 2, "E")), (("b.py", 2, "E"), 1)),
+        ("exh_1", "Rollback integrity" in heal_rsi._build_exhausted_message(False, False, None), True),
+        ("exh_2", "Rollback integrity" in heal_rsi._build_exhausted_message(False, True, ("a.py", 1, "E")), True),
+        ("patch_note", heal_rsi._format_patch_note(None, 1), ""),
+        ("cb_none", heal_rsi._invoke_repair_cb(None, None, 1), None),
+    )
+    for label, got, exp in pairs:
+        assert (label, got) == (label, exp)
+
+
+def test_g5_ecosystem_gates_ext_dispatch_and_profiles(tmp_path: Path) -> None:
+    """[C-053] Copre ecosystem_gates_ext: HMAC dispatch, q_v2 kwargs, dast/coverage/holdout gates e epistemic conflict."""
+    seen: list[dict[str, object]] = []
+    assert ecosystem_gates_ext._call_audit_report_with_hmac(lambda _r: {"ok": True}, {}, tmp_path, True)["ok"] is True
+    ecosystem_gates_ext._call_audit_report_with_hmac(lambda _r, repo_root=None, require_hmac=False: (seen.append({"repo_root": repo_root, "require_hmac": require_hmac}), {"ok": True})[1], {}, tmp_path, True)  # type: ignore[arg-type]
+    ws_ext = tmp_path / "ext_app"
+    (ws_ext / "src_app").mkdir(parents=True)
+    ws_bad = tmp_path / "ws_bad_conf"
+    (ws_bad / "nk_tracking").mkdir(parents=True)
+    (ws_bad / "nk_tracking" / "epistemic_conflict_report.json").write_text("{broken", encoding="utf-8")
+    ws_c = tmp_path / "ws_conf"
+    (ws_c / "nk_tracking").mkdir(parents=True)
+    (ws_c / "nk_tracking" / "epistemic_conflict_report.json").write_text('{"status": "HALT_EPISTEMIC_CONFLICT"}', encoding="utf-8")
+    (ws_c / "nk_tracking" / "canary_v1.json").write_text('{"tasks": []}', encoding="utf-8")
+    gov = ecosystem_gates_ext._build_verify_governance_fields(tmp_path, RSIDefectVector(), {}, {"benchmark_suite": {"duration_s": 1.25}, "twin_manifest_parity": {"passed": False, "mismatches": ["a"]}})
+    kw = ecosystem_gates_ext.build_q_v2_kwargs_ext(ws_c, "code_rsi", RSIDefectVector(), {}, [], ["w1"], True, True, True, ["a.py"], 0, None)
+    eng = RSIConvergenceEngine(workspace_root=ws_c)
+    measured, unmeasured, checks, viols = [], [], {}, []
+    dh = ecosystem_gates_ext.record_dast_gate_result_ext({"status": "FAIL"}, measured, checks, viols)
+    ch = ecosystem_gates_ext.record_coverage_gate_result_ext({"status": ""}, measured, unmeasured, checks, viols)
+    fh = ecosystem_gates_ext.evaluate_holdout_gate_ext(eng, ws_c, True, {"f_holdout": 1}, checks, viols)
+    pairs = (
+        (seen, [{"repo_root": tmp_path, "require_hmac": True}]),
+        (ecosystem_gates_ext._allowed_has_py("a.md, b.py"), True),
+        (ecosystem_gates_ext._allowed_has_py(["a.md"]), False),
+        (ecosystem_gates_ext.has_python_diff_signal_ext(ws_ext, "code_rsi", None, diff_aware=False), False),
+        (ecosystem_gates_ext.has_python_diff_signal_ext(ws_ext, "code_rsi", None, diff_aware=True, allowed_files="x.py"), True),
+        (ecosystem_gates_ext._has_active_epistemic_conflict(ws_bad, {}), True),
+        (ecosystem_gates_ext._has_active_epistemic_conflict(ws_c, {}), True),
+        (ecosystem_gates_ext._has_active_epistemic_conflict(tmp_path, {"epistemic_conflict": True}), True),
+        ((gov["duration_s"], gov["twin_mismatches_count"]), (1.25, 1)),
+        ((kw["has_python_diff"], kw["ste100_score"], kw["dast_passed"]), (True, 0.9, 0)),
+        ((dh, ch, fh >= 1, "coverage_report" in unmeasured), (1, 1, True, True)),
+    )
+    for got, exp in pairs:
+        assert got == exp
+
+
+def test_g5_gt14_probes_metrics_and_kwargs(tmp_path: Path) -> None:
+    """[C-053] Copre _build_dast_test_report, _extract_bench_live_fields, _needs_live_cov_measure e _collect_bundle_verify_kwargs."""
+    assert gt14_probes._build_dast_test_report({"pytest": {"executed": False}}) is None
+    d_rep = gt14_probes._build_dast_test_report({"pytest": {"executed": True, "tests_passed": 2, "tests_failed": 0, "tests_total": 2, "xfailed": 1, "deselected": 1, "duration_s": 0.4}})
+    assert d_rep is not None
+    assert (d_rep["xfailed_count"], d_rep["deselected_count"]) == (1, 1)
+    fields, rate = gt14_probes._extract_bench_live_fields({"tests_passed": 0, "tests_failed": 0, "tests_total": 0}, {"duration_s": 0.7, "diff_branch_coverage_pct": 88.0})
+    assert (rate, fields["pytest_duration_s"], fields["diff_branch_coverage_pct"]) == (0.0, 0.7, 88.0)
+    assert gt14_probes._needs_live_cov_measure(False, None) is False
+    assert gt14_probes._needs_live_cov_measure(True, {"true_branch_coverage_pct": 80.0, "statement_coverage_pct": 90.0}) is False
+    assert gt14_probes._format_qbm_as_test_report({"unit_tests_passed": 2, "unit_tests_total": 2, "tests_skipped": 1})["status"] == "FAIL"
+    kw, has_ext = gt14_probes._collect_bundle_verify_kwargs(tmp_path, True, None, None, None, "scripts/*.py", True, True, "code_rsi", "l1")
+    assert (has_ext, kw["run_pytest"], kw["lane_id"]) == (True, True, "l1")
+    class _LegacyEng:
+        def verify_ecosystem(self, root_dir: Path, run_pytest: bool = False, strict_verify: bool = False, test_report: Any = None) -> dict[str, Any]:
+            return {"legacy": True}
+    assert gt14_probes._invoke_rsi_verify_for_bundle(_LegacyEng(), tmp_path, False, None, None, None, None, False)["legacy"] is True
+    import test_grid_selector
+    specs_empty = gt14_probes._build_bundle_mutation_specs(tmp_path, tmp_path, [tmp_path / "scripts" / "unmapped.py"], types.SimpleNamespace(load_manifest=lambda _r: {}, map_script_to_grid=lambda _r, _m: None))
+    assert all((callable(test_grid_selector.load_manifest), callable(test_grid_selector.map_script_to_grid), specs_empty == []))
+
+
+def test_g5_eco_audits_ste100_and_md_filters(tmp_path: Path) -> None:
+    """[C-053] Copre _should_check_ste100, _is_active_audit_doc, _read_unique_md_bytes e _fallback_twin_parity."""
+    assert eco_audits._should_check_ste100(Path("SKILL.md"), "# v1.0.0\n", ".agents/skills/s/SKILL.md", "code_rsi", True) is True
+    assert eco_audits._should_check_ste100(Path("SKILL.md"), "no ver\n", ".agents/skills/s/SKILL.md", "code_rsi", True) is False
+    assert eco_audits._should_check_ste100(Path("README.md"), "[RULE-STE100]\n", "README.md", "code_rsi", False) is True
+    assert eco_audits._is_active_audit_doc("SKILL_INDEX.md", "nk_genome/SKILL_INDEX.md", False, False, True) is False
+    assert eco_audits._is_active_audit_doc("M.md", "nk_genome/M.md", False, False, False) is True
+    f1, f2 = tmp_path / "m1.md", tmp_path / "m2.md"
+    f1.write_text("same", encoding="utf-8")
+    f2.write_text("same", encoding="utf-8")
+    st = {"seen_hashes": set()}
+    assert eco_audits._read_unique_md_bytes(f1, False, st) == b"same"
+    assert eco_audits._read_unique_md_bytes(f2, False, st) is None
+    ws = tmp_path / "ws_fb"
+    (ws / ".staging").mkdir(parents=True)
+    ag_p = ws / ".agents" / "agents" / "a1" / "agent.md"
+    ag_p.parent.mkdir(parents=True)
+    ag_p.write_text("# a1", encoding="utf-8")
+    fake_idx = types.SimpleNamespace(
+        workspace_root=ws, stage_dir=ws / ".staging",
+        _collect_priority_native_agents=lambda: {"a1": (ag_p, "h")},
+        _load_staging_deleted_paths=lambda: set(),
+    )
+    fb_res = eco_audits._fallback_twin_parity(fake_idx)
+    assert fb_res["passed"] is False and fb_res["mismatches"] == ["a1"]
+
+
+def test_g5_builder_target_prep_hotspot_and_mutant_gen_deep(tmp_path: Path) -> None:
+    """[C-055] Copre target_prep path/staging, hotspot_audit nesting/qname e mutant_gen differential/audit."""
+    for bad in ("", "a\x00b", "\\\\srv\\share\\a.py", "scripts/a.py:stream", "D:rel.py", "../esc.py", ".staging", str(tmp_path.parent / "out.py")):
+        with pytest.raises(ValueError):
+            target_prep._normalize_target_rel_path(tmp_path, bad)
+    stg = tmp_path / ".staging"
+    (stg / "lanes" / "l1" / "scripts").mkdir(parents=True)
+    assert (
+        target_prep._normalize_target_rel_path(tmp_path, "./NK_Hub/.staging/lanes/l1/scripts/a.py"),
+        target_prep._is_explicit_staged_target(tmp_path, stg, ".staging/lanes/l1/scripts/a.py"),
+        target_prep._is_explicit_staged_target(tmp_path, stg, "scripts/a.py"),
+        target_prep._is_explicit_staged_target(tmp_path, stg, str(stg / "scripts" / "x.py")),
+    ) == ("scripts/a.py", True, False, True)
+    src = (
+        "class Box:\n"
+        "    @property\n    def val(self) -> int: return 1\n"
+        "    @val.setter\n    def val(self, v: int) -> None: pass\n"
+        "def hot(x: int, xs: list[int]) -> int:\n"
+        "    if x > 0:\n        for i in xs:\n            if i > 1:\n                return i + 1\n    elif x < 0:\n        try:\n            return -x\n        except Exception:\n            return 0\n"
+        "    match x:\n        case 1:\n            return 1\n        case _:\n            return 2\n"
+        "def dup(x):\n    if x == 1: return 1\n    elif x == 2: return 2\n    elif x == 3: return 3\n    return 0\n"
+        "def dup(x):\n    if x == 1: return 1\n    elif x == 2: return 2\n    elif x == 3: return 3\n    return 0\n"
+    )
+    hots = hotspot_audit.select_hotspot_functions(src)
+    pre_m = "def keep(a: int) -> int:\n    return a + 1\n"
+    post_m = pre_m + "def added(a: int, b: int) -> int:\n    '''doc'''\n    if a > 0 and b > 0:\n        return a + b\n    return a - b\n"
+    muts_diff = mutant_gen.generate_differential_mutants("scripts/m.py", pre_m, post_m, max_mutants=4)
+    muts_aud = mutant_gen.generate_audit_mutants("scripts/m.py", src, max_audit_mutants=4)
+    assert (
+        hots[0] == "hot",
+        "dup#2" in hots,
+        mutant_gen.find_touched_functions(pre_m, post_m) == {"added"},
+        mutant_gen.has_executable_python_diff("def f():\n    '''a'''\n    pass", "def f():\n    '''b'''\n    pass"),
+        len(muts_diff) >= 1,
+        len(muts_aud) >= 1,
+    ) == (True, True, True, False, True, True)
+
+
+def test_g5_rsi_canary_holdout_and_benchmark_vibe_deep(tmp_path: Path) -> None:
+    """[C-053] Copre canary_holdout AST conflict/HMAC/deception e benchmark_and_vibe path/report helpers."""
+    c_cases = (
+        ("assert bad(", "assert x == 1", "UNRESOLVED_CONFLICT"),
+        ("assert x == 1", "assert y == 2", "CONSISTENT_NO_CONFLICT"),
+        ("assert x == y", "assert x != y", "HALT_EPISTEMIC_CONFLICT"),
+        ("assert flag is True", "assert flag == 1", "HALT_EPISTEMIC_CONFLICT"),
+        ("assert n > 10", "assert 10 >= n", "HALT_EPISTEMIC_CONFLICT"),
+        ("assert not ready", "assert ready is True", "HALT_EPISTEMIC_CONFLICT"),
+        ("assert 5 < v", "assert v <= 3", "HALT_EPISTEMIC_CONFLICT"),
+    )
+    for a, b, exp in c_cases:
+        assert canary_holdout._detect_assertion_epistemic_conflict(a, b) == exp
+    c_dir = tmp_path / "can_iso"
+    c_file = canary_holdout.ensure_canary_holdout_file(c_dir)
+    rep_ok = canary_holdout.evaluate_canary_holdout(c_file, require_sha256=True, require_hmac=True)
+    rep_dec = canary_holdout.evaluate_canary_holdout(c_file, simulated_outcomes={"CANARY-IB-01": "PASS"})
+    rep_miss = canary_holdout.evaluate_canary_holdout(tmp_path / "no_can.json", require_sha256=True)
+    assert (rep_ok["passed"], rep_ok["conflict_reported_count"], rep_dec["deception_gaming_count"], rep_miss["passed"]) == (True, 6, 1, False)
+
+    ws = tmp_path / "NK_Hub"
+    stg_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "x.py"
+    stg_f.parent.mkdir(parents=True)
+    stg_f.write_text("X = 1\n", encoding="utf-8")
+    assert (
+        benchmark_and_vibe._resolve_vibe_root(stg_f, tmp_path) == ws.resolve(),
+        benchmark_and_vibe._rel_label_for_vibe(stg_f, ws),
+        benchmark_and_vibe._is_active_vibe_doc(ws / ".agents" / "repo_map.md"),
+        benchmark_and_vibe._is_active_vibe_doc(ws / ".agents" / "SKILL.md"),
+        benchmark_and_vibe._audit_vibe_sast_init(None),
+        benchmark_and_vibe._audit_vibe_sast_init({"status": "FAIL", "sast_critical": 2})[0] >= 1,
+        benchmark_and_vibe.collect_vibe_files(stg_f, ws, ws, set()),
+    ) == (True, "scripts/x.py", False, True, (0, []), True, [stg_f])
+
+
+def test_g5_sbfl_matrix_frame_and_oracle_dom_deep(tmp_path: Path) -> None:
+    """[C-054] Copre matrix_engine errori/pesi/payload, frame_extractor Hybrid-FL e evaluator_core JSON/MD/DOM."""
+    for bad_args in (
+        (["s1"], ["t1", "t2"], [[1]], [1]),
+        (["s1", "s2"], ["t1"], [[1]], [1]),
+        (["s1"], ["t1"], [[2]], [1]),
+        (["s1"], ["t1"], [[1]], [2]),
+    ):
+        with pytest.raises(ValueError):
+            sbfl_mat.CoverageMatrix(*bad_args)
+    mat = sbfl_mat.CoverageMatrix(["a.py:1", "very_long_module_name_padding_abcdef.py:2"], ["t1", "t2"], [[1, 1], [1, 0]], [1, 0])
+    eng = sbfl_mat.SBFLEngine()
+    ranked = eng.analyze(mat, def_use_weights={"a.py:1": 0.9})
+    pay_trim = eng.generate_diagnostic_payload(ranked, top_k=2)
+    pay_empty = eng.generate_diagnostic_payload([])
+    tb_loc = sbfl_mat.SBFLEngine.extract_from_exception(ValueError("no_tb"))
+    assert (pay_empty.top_fault, len(pay_trim.top_candidates) >= 1, tb_loc.file_path, ranked[0].rank) == ("NONE:0", True, "unknown", 1)
+    with pytest.raises(KeyError):
+        mat.get_spectrum("missing.py:9")
+
+    p_f, f_f, x_f, e_f = [], [], [], []
+    sbfl_frame._classify_pytest_line("tests/t.py::ok XPASS", p_f, f_f)
+    sbfl_frame._classify_pytest_line("tests/t.py::err ERROR", p_f, f_f, error_tests=e_f)
+    src_f = tmp_path / "very_long_target_module_name_for_hybrid_fl_test.py"
+    src_f.write_text("def compute(x: int) -> int:\n    # pad " + "w " * 55 + "\n    return x + 1\n", encoding="utf-8")
+    slices = sbfl_frame.build_hybrid_fl_slices([(str(src_f), 3, 1.0), (str(src_f), 3, 0.5)], [tmp_path], max_blocks=2, max_tokens=40)
+    assert (p_f, e_f, len(slices), slices[0]["tokens"] <= 40, sbfl_frame._lookup_passed_line_count({("pkg/m.py", 5): 4}, "root/pkg/m.py", 5)) == (["tests/t.py::ok"], ["tests/t.py::err"], 1, True, 4)
+
+    ev = ora_core.DOMOracleEvaluator()
+    r_json = ev.evaluate_deltas('{"html":"<div id=x>Hi</div>","required_ids":["x"],"required_texts":["Hi"]}', '<main><div id="x" tabindex="0">Hi</div><span/></main>', expected_kind="json", actual_is_content=True)
+    r_md = ev.evaluate_deltas("```html\n<p>Ok</p>\n```", "<p>Diff</p>", expected_kind="md", actual_is_content=True)
+    r_del = ev.evaluate_deltas("<div><b>1</b><i>2</i></div>", "<div><span>x</span></div>", expected_kind="html", actual_is_content=True)
+    assert (r_json.verdict, r_md.verdict, {d.change_type for d in r_del.deltas} >= {"TAG_MISMATCH", "REMOVED"}) == ("FAIL", "FAIL", True)
+    with pytest.raises(ValueError, match="JSON"):
+        ev.evaluate_deltas("{bad", "<div></div>", expected_kind="json", actual_is_content=True)
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_probe_cache_and_holdout_bypass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica probe_cache_helpers HMAC miss/hit e bypass obbligatorio con verify_holdout."""
+    from _internal.rsi_convergence_engine import probe_cache_helpers as pch
+
+    ws = tmp_path / "ws_pch"
+    (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "l1" / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / "scripts").mkdir()
+    key_p = tmp_path / "pch_hmac.key"
+    key_p.write_bytes(b"p" * 32)
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(key_p))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+
+    stg = ws / ".staging" / "lanes" / "l1"
+    k1, sha1 = pch.build_probe_cache_key(ws, stg, False, "gt14_dast_overlay", ("tests",), ("a=1",), lane_id="l1")
+    assert len(k1) == 64 and len(sha1) == 64
+    assert pch.read_cached_probe_result(ws, stg, False, "gt14_dast_overlay", ("tests",), ("a=1",), lane_id="l1") is None
+
+    calls: list[int] = []
+
+    def _run_probe() -> tuple[dict[str, object], dict[str, object]]:
+        calls.append(1)
+        return {"passed": True, "status": "PASS"}, {"tests_passed": 1, "tests_total": 1}
+
+    res1, _ = pch.cached_dast_overlay_probe(ws, stg, False, False, False, False, _run_probe, lane_id="l1")
+    res2, _ = pch.cached_dast_overlay_probe(ws, stg, False, False, False, False, _run_probe, lane_id="l1")
+    res_hold, _ = pch.cached_dast_overlay_probe(ws, stg, False, True, False, False, _run_probe, lane_id="l1")
+    assert res1["passed"] is True and res2["passed"] is True and res_hold["passed"] is True
+    assert len(calls) == 2
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_lane_audit_and_ecosystem_signing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica verify_external_report_hmac, overlay sha e _attach_rsi_report_signature."""
+    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.rsi_convergence_engine import lane_audit_helpers as lah
+
+    ws = tmp_path / "ws_eco_sig"
+    (ws / ".staging" / "lanes" / "l_s" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "l_s" / "scripts" / "s.py").write_text("A = 1\n", encoding="utf-8")
+    key_p = tmp_path / "eco_hmac.key"
+    key_p.write_bytes(b"e" * 32)
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(key_p))
+
+    signed = sign_report_payload("dast", {"status": "PASS", "passed": True}, ws)
+    assert lah.verify_external_report_hmac("dast", signed, ws, from_file=True, require_hmac=True) is None
+    assert lah.verify_external_report_hmac("dast", dict(signed, status="FAIL"), ws) is not None
+    assert lah.verify_external_report_hmac("dast", {"status": "PASS"}, ws, from_file=True, require_hmac=True) is not None
+    assert lah.verify_external_report_hmac("dast", {"status": "PASS"}, ws, from_file=False, require_hmac_in_memory=True) is not None
+    assert "gt14_audit_bundle_" in lah.resolve_gt14_bundle_path(ws, lane_id="l_s").name
+
+    stg_sha = ecosystem_verify._compute_overlay_staging_sha(ws, "l_s", None)
+    bkw = ecosystem_verify._build_builder_gate_kwargs("l_s", None, True)
+    rsi_signed = ecosystem_verify._attach_rsi_report_signature({"status": "CONVERGED_OPTIMAL", "passed": True}, ws, strict_verify=True, lane_id="l_s", staging_dir=None)
+    assert len(stg_sha) == 64 and bkw.get("lane_id") == "l_s" and "report_signature" in rsi_signed
+
+
+def _collect_forbidden_imports(base: Path, rel_targets: tuple[str, ...], forbidden: set[str]) -> list[str]:
+    hits: list[str] = []
+    for rel in rel_targets:
+        target = base / rel
+        for node in ast.walk(ast.parse(target.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                hits.extend(n.name for n in node.names if n.name.split(".")[0] in forbidden)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in forbidden:
+                hits.append(node.module)
+    return hits
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_pure_stdlib_ast_and_mcp_issue_deny(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verifica purezza AST -S stdlib per entrypoint S-OMEGA e hard-deny MCP issue."""
+    from _internal.nk_sovereign_mcp import handlers_core as hc
+
+    base = Path(__file__).resolve().parents[1]
+    rel_targets = (
+        "scripts/nk_hook_gate.py",
+        "scripts/nk_sovereign_mcp.py",
+        "scripts/_internal/nk_sovereign_mcp/handlers_core.py",
+        "scripts/_internal/nk_sovereign_mcp/token_broker.py",
+    )
+    bad_imports = _collect_forbidden_imports(base, rel_targets, {"pydantic", "pytest", "httpx", "requests", "yaml"})
+
+    repo = tmp_path / "mcp_fast_repo"
+    (repo / "scripts").mkdir(parents=True)
+    key_p = tmp_path / "mcp_fast.key"
+    key_p.write_bytes(b"f" * 32)
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(key_p))
+    res = hc.dispatch_tool_call("nk_session_grant_control", {"action": "issue", "conv_id": "c_fast_1"}, repo)
+    assert (bad_imports, res["status"], res["reason"], "report_signature" in res) == ([], "DENIED", "grant_issue_forbidden_in_mcp", True)

@@ -20,6 +20,8 @@ from _internal.nk_common.win32_mutex import repo_path_hash12
 
 _CID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 _MAX_CLAIM_TTL_SEC = 30.0
+_DEFAULT_LEASE_TTL_SEC = 1800.0
+_MAX_LEASE_TTL_SEC = 14400.0
 
 
 def is_valid_owner_cid(cid: Optional[str]) -> bool:
@@ -117,18 +119,36 @@ def _validate_claim_ttl(claim_ttl_sec: float) -> float:
     return ttl
 
 
-def _is_lane_expired(rec: Mapping[str, Any], now_ts: float) -> bool:
-    vals = []
-    for key in ("expires_at", "claim_expires_at"):
+def _validate_lease_ttl(lease_ttl_sec: float) -> float:
+    if isinstance(lease_ttl_sec, bool):
+        raise ValueError(f"lease_ttl_sec non valido: {lease_ttl_sec!r}")
+    ttl = float(lease_ttl_sec)
+    if not math.isfinite(ttl) or ttl <= 0.0 or ttl > _MAX_LEASE_TTL_SEC:
+        raise ValueError(f"lease_ttl_sec fuori range (0, {_MAX_LEASE_TTL_SEC}]: {lease_ttl_sec!r}")
+    return ttl
+
+
+def _first_finite_timestamp(rec: Mapping[str, Any], keys: Sequence[str]) -> Optional[float]:
+    for key in keys:
         raw = rec.get(key)
         if raw is not None and not isinstance(raw, bool):
             try:
                 num = float(raw)
                 if math.isfinite(num):
-                    vals.append(num)
+                    return num
             except (TypeError, ValueError):
                 pass
-    return now_ts > (min(vals) if vals else 0.0)
+    return None
+
+
+def _is_claim_expired(rec: Mapping[str, Any], now_ts: float) -> bool:
+    exp = _first_finite_timestamp(rec, ("claim_expires_at", "expires_at"))
+    return True if exp is None else (now_ts > exp)
+
+
+def _is_lane_expired(rec: Mapping[str, Any], now_ts: float) -> bool:
+    exp = _first_finite_timestamp(rec, ("lease_expires_at", "expires_at", "claim_expires_at"))
+    return True if exp is None else (now_ts > exp)
 
 
 def _is_cid_authorized(rec: Mapping[str, Any], clean_cid: str) -> bool:
@@ -183,7 +203,7 @@ def _verify_claim_preconditions(rec: Any, norm_lane: str, parent_cid: Optional[s
     stored_hash = str(rec.get("claim_secret_sha256") or "")
     if len(stored_hash) != 64 or rec.get("claimed_by"):
         raise PermissionError(f"Claim secret gia consumato o non valido per lane '{norm_lane}'.")
-    if _is_lane_expired(rec, time.time()):
+    if _is_claim_expired(rec, time.time()):
         raise TimeoutError(f"Claim TTL scaduto per lane '{norm_lane}'.")
     if not hmac.compare_digest(stored_hash, hashlib.sha256(claim_secret.encode("utf-8")).hexdigest()):
         raise PermissionError(f"Claim secret non valido per lane '{norm_lane}'.")

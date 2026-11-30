@@ -11,12 +11,12 @@ import hashlib
 import hmac
 import json
 import os
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from _internal.nk_common.lane_paths import extract_lane_id_from_path, validate_lane_id
+from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.staging_manifest import (
     canonical_json_bytes,
     compute_payloads_manifest_sha256,
@@ -77,10 +77,14 @@ def compute_staging_manifest_sha256(staging_dir: Path, *, exclude_lanes: Optiona
 def _resolve_tensor_hmac_key_path() -> Path:
     """Risolve il percorso esterno della chiave HMAC Tensor-RSI fuori dal repository."""
     env_path = os.environ.get("NK_TENSOR_RSI_HMAC_KEY_PATH", "").strip()
-    if env_path:
-        return Path(env_path).expanduser().resolve()
-    base_dir = os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()
-    return (Path(base_dir) / "nk_hub" / "tensor_rsi_hmac.key").resolve()
+    cand = (
+        Path(env_path).expanduser()
+        if env_path
+        else resolve_local_appdata_dir() / "nk_hub" / "tensor_rsi_hmac.key"
+    )
+    if cand.is_symlink() or is_reparse_entry(cand) or is_reparse_entry(cand.parent):
+        raise TwoPhaseCommitError(f"Reparse point vietato su chiave HMAC Tensor-RSI: {cand}")
+    return cand.resolve()
 
 
 def _read_tensor_hmac_key() -> bytes:

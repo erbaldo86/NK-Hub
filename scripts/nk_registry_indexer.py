@@ -71,6 +71,26 @@ def __dir__() -> List[str]:
     return sorted(set(globals()) | set(_LAZY_EXPORT_MAP))
 
 
+def _run_sync_cli_action(indexer: Any, args: Any, json_mod: Any) -> int:
+    res = indexer.sync(sync_staging=bool(args.sync_staging), allow_ratchet_down=bool(args.allow_ratchet_down))
+    if args.verify and res.get("passed", True):
+        v_res = indexer.verify()
+        res["verify"], res["verify_status"] = v_res, v_res.get("status", "UNKNOWN")
+        v_ok = bool(v_res.get("passed", False))
+        res["passed"] = v_ok
+        if not v_ok:
+            res["status"] = "DRIFT_DETECTED"
+    if args.json:
+        print(json_mod.dumps(res, indent=2, ensure_ascii=False))
+    elif res.get("passed", True):
+        print(f"🟢 [NK-REGISTRY-SYNC] Status: {res['status']} | Domains: {res['summary']['total_domains']} | Skills: {res['summary']['total_skills']} | Scripts: {res['summary']['total_scripts']} ({res['elapsed_ms']} ms)")
+    else:
+        print(f"🔴 [NK-REGISTRY-SYNC] Status: {res['status']} | Error: {res.get('error_code', 'ERR')} | Skills: {res.get('prev_skills', '?')} -> {res.get('new_skills', '?')} | Scripts: {res.get('prev_scripts', '?')} -> {res.get('new_scripts', '?')} ({res['elapsed_ms']} ms)")
+        for issue in res.get("verify", {}).get("issues", []):
+            print(f"  - {issue}")
+    return 0 if res.get("passed", True) else 1
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Punto di ingresso CLI per l'indicizzatore modulare di NK Hub Generation."""
     parser = argparse.ArgumentParser(
@@ -204,27 +224,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0 if res.get("passed", True) else 1
 
     if args.sync or args.sync_staging:
-        res = indexer.sync(
-            sync_staging=bool(args.sync_staging),
-            allow_ratchet_down=bool(args.allow_ratchet_down),
-        )
-        if args.json:
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-        elif res.get("passed", True):
-            print(
-                f"🟢 [NK-REGISTRY-SYNC] Status: {res['status']} | "
-                f"Domains: {res['summary']['total_domains']} | "
-                f"Skills: {res['summary']['total_skills']} | "
-                f"Scripts: {res['summary']['total_scripts']} ({res['elapsed_ms']} ms)"
-            )
-        else:
-            print(
-                f"🔴 [NK-REGISTRY-SYNC] Status: {res['status']} | "
-                f"Error: {res.get('error_code', 'ERR')} | "
-                f"Skills: {res.get('prev_skills')} -> {res.get('new_skills')} | "
-                f"Scripts: {res.get('prev_scripts')} -> {res.get('new_scripts')} ({res['elapsed_ms']} ms)"
-            )
-        return 0 if res.get("passed", True) else 1
+        return _run_sync_cli_action(indexer, args, json)
 
     if args.lookup is not None:
         res = indexer.lookup(args.lookup)

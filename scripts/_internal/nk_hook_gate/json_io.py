@@ -1,4 +1,4 @@
-"""I/O stdin/JSON atomico, gestione reparse point e helper fast-path a bassa latenza."""
+"""I/O stdin/JSON atomico, PeekNamedPipe deadline 50ms (EX-14) e fast-path a bassa latenza."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.io import read_json_safe
+from _internal.nk_common.paths import get_hooks_temp_dir_common
 from _internal.nk_hook_gate.core_env import (
     _DELEGATION_TOOLS,
     _IS_WIN,
@@ -26,26 +27,32 @@ else:
     Path = Any
 
 
-def _get_hooks_temp_dir_str() -> str:
-    """Restituisce e crea la directory temporanea hook evitando nk_hooks/nk_hooks."""
-    temp_base = (
-        os.environ.get("NK_HOOKS_TEMP_DIR")
-        or os.environ.get("TEMP")
-        or os.environ.get("TMP")
-        or os.environ.get("TMPDIR")
-    )
-    if not temp_base:
-        import tempfile
-
-        temp_base = tempfile.gettempdir()
-    norm_base = os.path.normpath(temp_base)
-    base = (
-        norm_base
-        if os.path.basename(norm_base).lower() == "nk_hooks"
-        else os.path.join(norm_base, "nk_hooks")
-    )
+def _ensure_hooks_subdir(raw_base: str) -> str:
+    norm_base = os.path.normpath(raw_base)
+    base = norm_base if os.path.basename(norm_base).lower() == "nk_hooks" else os.path.join(norm_base, "nk_hooks")
     os.makedirs(base, exist_ok=True)
     return base
+
+
+def _first_env_temp() -> str:
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _get_hooks_temp_dir_str() -> str:
+    """Restituisce e crea la directory temporanea hook delegando a nk_common.paths."""
+    env_tmp = _first_env_temp()
+    if not os.environ.get("NK_HOOKS_TEMP_DIR") and env_tmp:
+        return _ensure_hooks_subdir(env_tmp)
+    try:
+        return _ensure_hooks_subdir(str(get_hooks_temp_dir_common(create=False)))
+    except ValueError:
+        import tempfile
+
+        return _ensure_hooks_subdir(tempfile.gettempdir())
 
 
 def _get_hooks_temp_dir() -> Path:
@@ -55,21 +62,30 @@ def _get_hooks_temp_dir() -> Path:
     return Path(_get_hooks_temp_dir_str())
 
 
-def _is_win_pipe_empty(fd: int) -> bool:
-    """Verifica con singolo PeekNamedPipe (max 1ms) se una pipe Win32 stdin e vuota."""
+def _wait_win_pipe_data(handle: int, winapi_mod: Any, deadline_ms: float) -> bool:
+    """Attende fino a deadline_ms dati disponibili sulla pipe Win32 senza bloccare."""
+    avail, _ = winapi_mod.PeekNamedPipe(handle, 0)
+    if avail > 0:
+        return False
+    deadline = time.monotonic() + (max(1.0, float(deadline_ms)) / 1000.0)
+    while time.monotonic() < deadline:
+        time.sleep(0.002)
+        avail, _ = winapi_mod.PeekNamedPipe(handle, 0)
+        if avail > 0:
+            return False
+    return True
+
+
+def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0) -> bool:
+    """Verifica con PeekNamedPipe su finestra deadline >= 50ms (EX-14) se la pipe Win32 e vuota."""
     import _winapi
     import msvcrt
 
     try:
         handle = msvcrt.get_osfhandle(fd)
-        avail, _ = _winapi.PeekNamedPipe(handle, 0)
-        if avail == 0:
-            time.sleep(0.001)
-            avail, _ = _winapi.PeekNamedPipe(handle, 0)
-            return avail == 0
+        return _wait_win_pipe_data(handle, _winapi, deadline_ms)
     except OSError:
         return False
-    return False
 
 
 def _read_stdin_payload_ex() -> Tuple[Dict[str, Any], bool]:
@@ -146,9 +162,7 @@ def _is_path_reparse_point(path_obj: Path | str) -> bool:
 
 def _read_json_safe(path_obj: Path | str) -> Optional[Dict[str, Any]]:
     """Legge un JSON locale rifiutando symlink o reparse point su path e parent."""
-    return read_json_safe(
-        path_obj, require_dict=True, reparse_check=_is_path_reparse_point
-    )
+    return read_json_safe(path_obj, require_dict=True, reparse_check=_is_path_reparse_point)
 
 
 def _write_json_atomic_str(path_str: str, data: Dict[str, Any]) -> None:
@@ -265,11 +279,8 @@ def _write_probe_record(conv_id: str, event: str, payload: Dict[str, Any]) -> Di
     probe_file = os.path.join(_get_hooks_temp_dir_str(), f"probe_{conv_id}.jsonl")
     _, tool_name = _extract_tool_identity(payload)
     record = {
-        "timestamp": time.time(),
-        "event": event,
-        "conversation_id": conv_id,
-        "payload_keys": sorted(payload.keys()),
-        "tool_name": tool_name,
+        "timestamp": time.time(), "event": event, "conversation_id": conv_id,
+        "payload_keys": sorted(payload.keys()), "tool_name": tool_name,
     }
     with open(probe_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")
@@ -278,8 +289,7 @@ def _write_probe_record(conv_id: str, event: str, payload: Dict[str, Any]) -> Di
 
 def _read_fasttrack_streak(conv_id: str) -> int:
     """Legge lo streak fasttrack corrente con sola libreria os/json senza reparse escape."""
-    ft_file = os.path.join(_get_hooks_temp_dir_str(), f"fasttrack_{conv_id}.json")
-    data = _read_json_safe(ft_file)
+    data = _read_json_safe(os.path.join(_get_hooks_temp_dir_str(), f"fasttrack_{conv_id}.json"))
     if data is None:
         return 0
     try:
@@ -309,27 +319,17 @@ def _update_fasttrack_streak(conv_id: str, payload: Dict[str, Any]) -> Dict[str,
             state["streak"] = 1
     _write_json_atomic_str(ft_file, state)
     if state["streak"] > 12:
-        return {
-            "streak": state["streak"],
-            "ephemeralMessage": f"[RULE-01] Fast-Track streak ({state['streak']} > 12). Delegate work via invoke_subagent.",
-        }
+        return {"streak": state["streak"], "ephemeralMessage": f"[RULE-01] Fast-Track streak ({state['streak']} > 12). Delegate work via invoke_subagent."}
     return {}
 
 
-def _log_shadow_decision(
-    conv_id: str, subcommand: str, event: str, res: Dict[str, Any]
-) -> None:
+def _log_shadow_decision(conv_id: str, subcommand: str, event: str, res: Dict[str, Any]) -> None:
     """Registra in modalita shadow i potenziali blocchi o avvisi nel file shadow jsonl."""
     shadow_file = os.path.join(_get_hooks_temp_dir_str(), f"shadow_{conv_id}.jsonl")
     decision_val = res.get("decision") or ("warn" if res.get("ephemeralMessage") else "allow")
     record = {
-        "timestamp": time.time(),
-        "subcommand": subcommand,
-        "event": event,
-        "conversation_id": conv_id,
-        "would_decide": decision_val,
-        "decision": decision_val,
-        "reason": res.get("reason") or res.get("ephemeralMessage") or "",
+        "timestamp": time.time(), "subcommand": subcommand, "event": event, "conversation_id": conv_id,
+        "would_decide": decision_val, "decision": decision_val, "reason": res.get("reason") or res.get("ephemeralMessage") or "",
     }
     with open(shadow_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")

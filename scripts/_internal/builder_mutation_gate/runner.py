@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as Futur
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from _internal.builder_mutation_gate.audit_mode import run_full_module_audit
+from _internal.builder_mutation_gate.audit_mode import _sign_report_model, run_full_module_audit
 from _internal.builder_mutation_gate.mutant_gen import (
     MutantSpec,
     find_touched_functions,
@@ -25,14 +25,14 @@ from _internal.builder_mutation_gate.report_builders import (
     _build_vacuous_pass_report,
 )
 from _internal.builder_mutation_gate.target_prep import (
-    _check_ads_and_drive,
-    _is_explicit_staged_target,
-    _normalize_target_rel_path,
+    _check_ads_and_drive,  # noqa: F401
+    _is_explicit_staged_target,  # noqa: F401
+    _normalize_target_rel_path,  # noqa: F401
     _prepare_target_source,
     _run_pytest_fail_fast,
-    _strip_workspace_prefixes,
-    get_repo_snapshot_cache,
-    safe_subprocess_run,
+    _strip_workspace_prefixes,  # noqa: F401
+    get_repo_snapshot_cache,  # noqa: F401
+    safe_subprocess_run,  # noqa: F401
 )
 from _internal.dast_sandbox_runner.sandbox_fs import ShadowSandbox
 from _internal.dast_sandbox_runner.staging_overlay import prepare_staging_overlay
@@ -170,13 +170,15 @@ def run_mutation_gate(
         return run_full_module_audit(ws_root, target_rel_path, test_targets, stage_dir=stg_dir, max_audit_mutants=max_audit_mutants, audit_workers=audit_workers, min_kill_rate=min_kill_rate, per_mutant_timeout=per_mutant_timeout, total_budget_sec=total_budget_sec, run_pytest_fn=_run_pytest_fail_fast, lane_id=lane_id)
     rel_target, pre_code, post_code, err_rep = _prepare_target_source(ws_root, stg_dir, target_rel_path, min_kill_rate, t0, require_staged=require_staged)
     if err_rep is not None or rel_target is None or post_code is None:
-        return err_rep  # type: ignore[return-value]
+        return _sign_report_model(err_rep, ws_root, stg_dir, lane_id)  # type: ignore[arg-type]
     touched = sorted(find_touched_functions(pre_code, post_code))
     mutants = generate_differential_mutants(rel_target, pre_code, post_code, max_mutants=max_mutants)
     baseline_ok, outcomes, budget_exhausted = _run_sandbox_session(ws_root, stg_dir, rel_target, post_code, mutants, test_targets, per_mutant_timeout, total_budget_sec)
     elapsed = round(time.perf_counter() - t0, 4)
     if not baseline_ok:
-        return _build_baseline_abort_report(rel_target, touched, len(mutants), min_kill_rate, elapsed)
-    if not mutants:
-        return _build_vacuous_pass_report(stg_dir, rel_target, touched, min_kill_rate, elapsed, executable_diff=has_executable_python_diff(pre_code, post_code))
-    return _build_final_gate_report(rel_target, touched, mutants, outcomes, budget_exhausted, min_kill_rate, elapsed)
+        rep = _build_baseline_abort_report(rel_target, touched, len(mutants), min_kill_rate, elapsed)
+    elif not mutants:
+        rep = _build_vacuous_pass_report(stg_dir, rel_target, touched, min_kill_rate, elapsed, executable_diff=has_executable_python_diff(pre_code, post_code))
+    else:
+        rep = _build_final_gate_report(rel_target, touched, mutants, outcomes, budget_exhausted, min_kill_rate, elapsed)
+    return _sign_report_model(rep, ws_root, stg_dir, lane_id)

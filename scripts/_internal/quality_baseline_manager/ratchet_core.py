@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
+import os
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from _internal.quality_baseline_manager.cas_guard import baseline_mutex, check_baseline_cas
 from _internal.quality_baseline_manager.constants import (
     CONSTITUTIONAL_GOLDEN_FLOOR,
     DEFAULT_BASELINE_VERSION,
     LOWER_IS_BETTER_KEYS,
+    MAX_PYTEST_COVERAGE_DURATION_CEIL,
+    MAX_PYTEST_DURATION_CEIL,
     PHANTOM_V1_METRIC_KEYS,
     SCHEMA_VERSION_V2,
     _atomic_write_baseline,
@@ -20,6 +24,7 @@ from _internal.quality_baseline_manager.constants import (
     _verify_oracle_lock_coherence,
     create_default_baseline,
     extract_baseline_metrics_v1_fallback,
+    find_non_finite_metric_keys,
     load_baseline,
     resolve_effective_floors,
 )
@@ -50,6 +55,63 @@ from _internal.quality_baseline_manager.recalibrate_helpers import (  # noqa: F4
 )
 
 
+def _authorize_ratchet_down_governance(
+    allow_ratchet_down: bool,
+    reason: Optional[str],
+    governance_token: Optional[str],
+    require_governance_auth: bool,
+    *,
+    consume_nonce: bool = True,
+) -> Optional[dict]:
+    """Verifica token HMAC governance su ratchet-down quando richiesto da CLI o parametro."""
+    if not allow_ratchet_down or (not require_governance_auth and governance_token is None):
+        return None
+    eff_tok = os.environ.get("NK_GOVERNANCE_TOKEN") if governance_token is None else governance_token
+    if not str(eff_tok or "").strip():
+        return {"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --governance-token obbligatorio quando si utilizza --allow-ratchet-down.", "regressions": []}
+    try:
+        from _internal.win32_2pc_engine.governance_auth import TwoPhaseCommitError, verify_governance_token
+    except ImportError:
+        from scripts._internal.win32_2pc_engine.governance_auth import TwoPhaseCommitError, verify_governance_token  # type: ignore[no-redef]
+    try:
+        verify_governance_token(eff_tok, reason, consume_nonce=consume_nonce)
+    except TwoPhaseCommitError as exc:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Governance token non valido per ratchet-down: {exc}", "regressions": []}
+    return None
+
+
+def _build_non_finite_compliance_err(bad_nf: List[str]) -> Tuple[dict, None]:
+    return (
+        {
+            "status": "ERROR",
+            "verdict": "FAIL",
+            "message": f"Metriche non finite (NaN/Inf) rifiutate: {', '.join(bad_nf)}.",
+            "regressions": [
+                {
+                    "metric": bad_nf[0],
+                    "baseline_value": "FINITE",
+                    "current_value": "NON_FINITE",
+                    "error_code": "NON_FINITE_METRIC",
+                    "message": f"Metrica {bad_nf[0]} non finita (NaN/Inf).",
+                }
+            ],
+        },
+        None,
+    )
+
+
+def _load_baseline_safe(
+    load_fn: Callable[[str], Optional[dict]], baseline_path: str, preloaded_baseline: Optional[dict],
+) -> Tuple[Optional[dict], Optional[dict]]:
+    if preloaded_baseline is not None:
+        return preloaded_baseline, None
+    try:
+        return load_fn(baseline_path), None
+    except (json.JSONDecodeError, ValueError, OSError) as exc:
+        err = {"status": "ERROR", "verdict": "FAIL", "message": f"Errore lettura baseline in {baseline_path}: {exc}", "regressions": [{"metric": "__corrupted_baseline__", "message": f"Baseline JSON corrotto: {exc}"}]}
+        return None, err
+
+
 def _evaluate_baseline_compliance(
     baseline_path: str, current_metrics: dict, project_name: str = "NK_Project",
     preloaded_baseline: Optional[dict] = None, allow_ratchet_down: bool = False, read_only: bool = False,
@@ -58,13 +120,12 @@ def _evaluate_baseline_compliance(
     write_fn = _facade_attr("_atomic_write_baseline", _atomic_write_baseline)
     lock_fn = _facade_attr("_verify_oracle_lock_coherence", _verify_oracle_lock_coherence)
 
-    if preloaded_baseline is not None:
-        baseline: Optional[dict] = preloaded_baseline
-    else:
-        try:
-            baseline = load_fn(baseline_path)
-        except (json.JSONDecodeError, ValueError, OSError) as exc:
-            return ({"status": "ERROR", "verdict": "FAIL", "message": f"Errore lettura baseline in {baseline_path}: {exc}", "regressions": [{"metric": "__corrupted_baseline__", "message": f"Baseline JSON corrotto: {exc}"}]}, None)
+    if bad_nf := find_non_finite_metric_keys(current_metrics):
+        return _build_non_finite_compliance_err(bad_nf)
+
+    baseline, load_err = _load_baseline_safe(load_fn, baseline_path, preloaded_baseline)
+    if load_err is not None:
+        return load_err, None
 
     effective_metrics = _sanitize_and_expand_metrics(current_metrics)
     if baseline is None:
@@ -112,12 +173,36 @@ def _sync_recalibrated_threshold_min(
     entry: Dict[str, Any], metric_key: str, raw_val: Any, min_comb_floor: float, min_branch_floor: float,
 ) -> None:
     """Aggiorna threshold_min su allow_ratchet_down per evitare fail al check successivo."""
-    if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+    if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool) or not math.isfinite(float(raw_val)):
         return
     if "threshold_min" not in entry or metric_key not in _RATCHET_DOWN_COVERAGE_KEYS:
         return
     floor = min_branch_floor if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct") else min_comb_floor
     entry["threshold_min"] = round(max(floor, float(raw_val) - 1.0), 2)
+
+
+def _ratchet_up_threshold_min(entry: Dict[str, Any], metric_key: str, raw_val: Any) -> None:
+    """Innalza monotonicamente threshold_min su --update positivo senza abbassarlo."""
+    if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool) or not math.isfinite(float(raw_val)):
+        return
+    if metric_key in LOWER_IS_BETTER_KEYS or "threshold_min" not in entry:
+        return
+    old_t = entry.get("threshold_min")
+    if isinstance(old_t, (int, float)) and not isinstance(old_t, bool) and math.isfinite(float(old_t)):
+        if float(raw_val) > float(old_t):
+            entry["threshold_min"] = float(raw_val) if isinstance(raw_val, float) else int(raw_val)
+
+
+def _sync_duration_threshold_max(entry: Dict[str, Any], metric_key: str) -> None:
+    """Imposta e preserva threshold_max >= 60.0 su pytest_coverage_duration_s e >= 28.0 su pytest_duration_s."""
+    if metric_key == "pytest_coverage_duration_s":
+        raw_t = entry.get("threshold_max")
+        cur_t = float(raw_t) if isinstance(raw_t, (int, float)) and not isinstance(raw_t, bool) and math.isfinite(float(raw_t)) else 0.0
+        entry["threshold_max"] = max(cur_t, MAX_PYTEST_COVERAGE_DURATION_CEIL)
+    elif metric_key == "pytest_duration_s" and "threshold_max" in entry:
+        raw_t = entry.get("threshold_max")
+        cur_t = float(raw_t) if isinstance(raw_t, (int, float)) and not isinstance(raw_t, bool) and math.isfinite(float(raw_t)) else 0.0
+        entry["threshold_max"] = max(cur_t, MAX_PYTEST_DURATION_CEIL)
 
 
 def _write_v2_metric_entry(
@@ -130,8 +215,11 @@ def _write_v2_metric_entry(
         metrics_section[k]["value"] = v
         if allow_ratchet_down:
             _sync_recalibrated_threshold_min(metrics_section[k], k, v, min_comb_floor, min_branch_floor)
+        else:
+            _ratchet_up_threshold_min(metrics_section[k], k, v)
     else:
         metrics_section[k] = {"value": v, "direction": "lower_is_better" if k in LOWER_IS_BETTER_KEYS else "higher_is_better"}
+    _sync_duration_threshold_max(metrics_section[k], k)
 
 
 def _apply_v2_baseline_write(
@@ -185,13 +273,15 @@ def _run_locked_baseline_update(
 
 def update_baseline_metrics(
     baseline_path: str, new_metrics: dict, allow_ratchet_down: bool = False, reason: Optional[str] = None,
-    *, expected_baseline_sha256: Optional[str] = None,
+    *, expected_baseline_sha256: Optional[str] = None, governance_token: Optional[str] = None, require_governance_auth: bool = False,
 ) -> dict:
     """Verifica floor dinamico (legacy 93 / Grid-7 35), CAS SHA-256 sotto Win32NamedMutex, pass_rate 100% e Ratchet."""
     load_fn = _facade_attr("load_baseline", load_baseline)
     write_fn = _facade_attr("_atomic_write_baseline", _atomic_write_baseline)
     eval_fn = _facade_attr("_evaluate_baseline_compliance", _evaluate_baseline_compliance)
 
+    if (auth_err := _authorize_ratchet_down_governance(allow_ratchet_down, reason, governance_token, require_governance_auth)) is not None:
+        return auth_err
     min_floor, _, _, _ = resolve_effective_floors(baseline_path, new_metrics if isinstance(new_metrics, dict) else None)
     gate_err = _validate_legitimate_update_gate(new_metrics, min_floor=min_floor)
     if gate_err is not None:
@@ -210,14 +300,16 @@ def recalibrate_baseline(
     baseline_path: str, target_golden_tests: int = CONSTITUTIONAL_GOLDEN_FLOOR, allow_ratchet_down: bool = False,
     *, pytest_duration_s: Optional[float] = None, combined_coverage_pct: Optional[float] = None,
     statement_coverage_pct: Optional[float] = None, true_branch_coverage_pct: Optional[float] = None,
-    reason: Optional[str] = None,
+    reason: Optional[str] = None, governance_token: Optional[str] = None, require_governance_auth: bool = False,
 ) -> dict:
     """Ricalibra il baseline rispettando floor dinamici (legacy 93 / Grid-7 35) e allow_ratchet_down."""
+    if (auth_err := _authorize_ratchet_down_governance(allow_ratchet_down, reason, governance_token, require_governance_auth)) is not None:
+        return auth_err
     min_floor, _, _, _ = resolve_effective_floors(baseline_path)
     if target_golden_tests < min_floor:
         return {"status": "REJECTED", "verdict": "FAIL", "message": f"Soglia {target_golden_tests} inferiore al minimo costituzionale ({min_floor}).", "regressions": []}
     return _build_and_apply_recalibration(
         baseline_path, target_golden_tests, allow_ratchet_down, pytest_duration_s, combined_coverage_pct,
         statement_coverage_pct=statement_coverage_pct, true_branch_coverage_pct=true_branch_coverage_pct,
-        reason=reason, update_fn=update_baseline_metrics,
+        reason=reason, update_fn=update_baseline_metrics, governance_token=governance_token, require_governance_auth=require_governance_auth,
     )

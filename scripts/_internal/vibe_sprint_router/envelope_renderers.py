@@ -1,4 +1,4 @@
-"""Parser requisiti R1..Rn, risoluzione CID e rendering testuale L0."""
+"""Parser requisiti R1..Rn, risoluzione CID e rendering testuale L0 Unicode/quote-safe."""
 
 from __future__ import annotations
 
@@ -17,6 +17,19 @@ _BULLET_NUM_SPLIT_RE = re.compile(r"\s+(?=\d+\)\s+)")
 _BULLET_NUM_DETECT_RE = re.compile(r"(?:^|\s)\d+\)\s+")
 _REQ_PREFIX_RE = re.compile(r"^R\d+\s*:\s*", re.IGNORECASE)
 _VALID_CID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def _safe_truncate_slice(text: str, max_len: int) -> str:
+    """Tronca text entro max_len sui confini di parola chiudendo o pulendo quote/backtick aperti."""
+    s = str(text or "")
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:") or s[:max_len]
+    for delim in ("`", '"'):
+        if cut.count(delim) % 2 == 1:
+            last_i = cut.rfind(delim)
+            cut = cut[:last_i].rstrip(" ,;:") if last_i > max_len // 3 else (cut + delim)
+    return cut
 
 
 def _split_single_clause_segment(seg_clean: str) -> List[str]:
@@ -45,16 +58,13 @@ def _split_requirement_clauses(cleaned_prompt: str) -> List[str]:
 
 
 def _first_nonempty_str(mapping: Dict[str, Any], keys: Tuple[str, ...], default: str = "") -> str:
-    """Restituisce il primo valore truthy tra le chiavi indicate come stringa stripped."""
     for key in keys:
-        val = mapping.get(key)
-        if val:
+        if val := mapping.get(key):
             return str(val).strip()
     return default
 
 
 def _format_active_v2_req_item(idx: int, item: Any) -> Optional[str]:
-    """Normalizza una singola voce requisito R1..Rn da dizionario o stringa."""
     if isinstance(item, dict):
         rid = _first_nonempty_str(item, ("req_id", "id"), f"R{idx}")
         rtxt = _first_nonempty_str(item, ("text", "description", "requirement"))
@@ -64,26 +74,22 @@ def _format_active_v2_req_item(idx: int, item: Any) -> Optional[str]:
 
 
 def _active_v2_fallback_text(envelope_or_payload: Dict[str, Any], inner: Dict[str, Any], default: str) -> str:
-    """Estrae il testo fallback di continuazione preservando l'ordine canonico dei campi."""
     primary = envelope_or_payload.get("last_summary") or inner.get("active_brief_id")
     return str(primary).strip() if primary else _first_nonempty_str(envelope_or_payload, ("summary", "goal"), default)
 
 
 def _extract_active_v2_requirements(envelope_or_payload: Dict[str, Any]) -> List[str]:
-    """Estrae i requisiti R1..Rn dal payload ACTIVE_CONTINUATION senza _split_requirement_clauses."""
     inner = envelope_or_payload.get("payload") if isinstance(envelope_or_payload.get("payload"), dict) else envelope_or_payload
     raw_reqs = inner.get("requirements") or envelope_or_payload.get("requirements") or []
     out: List[str] = []
     if isinstance(raw_reqs, list):
         for idx, item in enumerate(raw_reqs, start=1):
-            formatted = _format_active_v2_req_item(idx, item)
-            if formatted:
+            if formatted := _format_active_v2_req_item(idx, item):
                 out.append(formatted)
     return out or [f"R1: {_active_v2_fallback_text(envelope_or_payload, inner, 'Eseguire la continuazione richiesta')}"]
 
 
 def _valid_cid_token(raw_val: Optional[str]) -> str:
-    """Valida un token conversation_id escludendo sentinelle auto o default."""
     raw = str(raw_val or "").strip()
     low = raw.lower()
     if not raw or not _VALID_CID_RE.fullmatch(raw) or low in ("auto", "default") or low.startswith("default_"):
@@ -92,7 +98,6 @@ def _valid_cid_token(raw_val: Optional[str]) -> str:
 
 
 def _cid_from_hook_filename(fname: str) -> str:
-    """Estrae il token conversation_id grezzo dai nomi file runtime degli hook."""
     if fname.startswith("fastguard_") and fname.endswith(".json"):
         return fname[len("fastguard_") : -len(".json")]
     if fname.startswith("probe_") and fname.endswith(".jsonl"):
@@ -101,7 +106,6 @@ def _cid_from_hook_filename(fname: str) -> str:
 
 
 def _entry_cid_if_recent(entry: Any, now: float) -> Tuple[float, str]:
-    """Restituisce (mtime, cid) se il file hook e valido e aggiornato entro 60 secondi."""
     try:
         if not entry.is_file(follow_symlinks=False):
             return -1.0, ""
@@ -113,7 +117,6 @@ def _entry_cid_if_recent(entry: Any, now: float) -> Tuple[float, str]:
 
 
 def _scan_hooks_dir_for_cid(hooks_dir: Path) -> str:
-    """Cerca nella directory temporanea degli hook il conversation_id piu recente."""
     now, best_cid, best_mtime = time.time(), "", -1.0
     try:
         with os.scandir(hooks_dir) as it:
@@ -130,21 +133,28 @@ def _scan_hooks_dir_for_cid(hooks_dir: Path) -> str:
 def _resolve_cid(conversation_id: Optional[str]) -> str:
     """Risolve un conversation_id esplicito o da env/discovery senza emettere 'auto'."""
     for cand in (conversation_id, os.environ.get("NK_CONVERSATION_ID"), os.environ.get("ANTIGRAVITY_CONVERSATION_ID")):
-        valid = _valid_cid_token(cand)
-        if valid:
+        if valid := _valid_cid_token(cand):
             return valid
     hooks_env = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
     return _scan_hooks_dir_for_cid(Path(hooks_env)) if (hooks_env and Path(hooks_env).is_dir()) else ""
 
 
+def _prepend_unpaired_tail_delims(tail_part: str) -> str:
+    """Bilancia eventuali backtick o virgolette aperte nella coda del sommario."""
+    for delim in ("`", '"'):
+        if tail_part.count(delim) % 2 == 1:
+            tail_part = delim + tail_part
+    return tail_part
+
+
 def _summarize_eval_text(eval_text: str) -> str:
-    """Genera il sommario mirror testuale troncato ai confini di parola oltre 240 caratteri."""
+    """Genera il sommario mirror testuale troncato sui confini di parola senza spezzare quote/backtick."""
     if len(eval_text) <= 240:
         return eval_text
-    head_part = eval_text[:140].rsplit(" ", 1)[0].rstrip(" ,;:") or eval_text[:140]
+    head_part = _safe_truncate_slice(eval_text, 140)
     tail_slice = eval_text[-90:]
     tail_part = (tail_slice.split(" ", 1)[1] if " " in tail_slice and not tail_slice.startswith(" ") else tail_slice).lstrip(" ,;:") or tail_slice
-    return f"{head_part} ... {tail_part}"
+    return f"{head_part} ... {_prepend_unpaired_tail_delims(tail_part)}"
 
 
 def _render_full_meta_prompt(
@@ -173,5 +183,5 @@ def _render_standard_envelope_texts(
 ) -> Tuple[List[str], str, str]:
     """Seleziona il rendering compatto o esteso per i testi L0 dell'envelope."""
     if compact:
-        return (["Read-Only"] if rec_mode == "mode_d" else ["Solo .staging/"]), f"{eval_text[:48]} ({rec_mode}/{primary_ag}).", f"[L0:{rec_mode}:{primary_ag}] {eval_text[:64]} | {'; '.join(requirements_r_ids)}"
+        return (["Read-Only"] if rec_mode == "mode_d" else ["Solo .staging/"]), f"{_safe_truncate_slice(eval_text, 48)} ({rec_mode}/{primary_ag}).", f"[L0:{rec_mode}:{primary_ag}] {_safe_truncate_slice(eval_text, 64)} | {'; '.join(requirements_r_ids)}"
     return _render_full_meta_prompt(rec_mode, primary_ag, native_sub, bypassed, bypass_reason, eval_text, requirements_r_ids, protocols_str)

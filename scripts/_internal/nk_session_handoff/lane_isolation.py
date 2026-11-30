@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Union
@@ -32,11 +33,13 @@ def _atomic_write_checked(target: Path, payload_bytes: bytes, label: str) -> Pat
 def write_session_isolated_files(
     root: Union[str, Path], sess_dir: Optional[Path], filename: str,
     payload_bytes: bytes, latest_file: Optional[Path] = None,
+    *, already_locked: bool = False,
 ) -> Optional[Path]:
     """Scrive atomicamente in sessions/<cid>/<filename> e aggiorna latest_file sotto NK_HandoffState."""
     mutex_name = get_named_mutex_name(Path(root).resolve(), "Global\\NK_HandoffState", chars=16)
     sess_written: Optional[Path] = None
-    with FailClosedNamedMutex(mutex_name, wait_ms=2000):
+    lock_ctx = contextlib.nullcontext() if already_locked else FailClosedNamedMutex(mutex_name, wait_ms=2000)
+    with lock_ctx:
         if sess_dir is not None:
             sess_written = _atomic_write_checked(Path(sess_dir) / filename, payload_bytes, "Scrittura isolata sessione fallita")
         if latest_file is not None:

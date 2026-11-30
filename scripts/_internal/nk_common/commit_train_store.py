@@ -10,119 +10,38 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.commit_train_crypto import (  # noqa: F401
-    COMMIT_TRAIN_DIR_REL,
-    GENESIS_HASH,
-    _HMAC_KEY_MUTEX_NAME,
-    _TRAIN_STORE_MUTEX_WAIT_MS,
-    _build_head_from_entry,
-    _create_key_exclusive_unlocked,
-    _genesis_head_dict,
-    _next_even_seqlock,
-    _read_key_bytes,
-    _store_mutex_name,
-    _validate_chain_entries,
-    _write_fd_all,
-    casefold_win32_rel,
-    compute_entry_record_hash,
-    ensure_commit_train_hmac_key,
-    resolve_commit_train_hmac_key_path,
-    resolve_commit_train_paths,
-    sign_commit_train_payload,
+    COMMIT_TRAIN_DIR_REL, GENESIS_HASH, _HMAC_KEY_MUTEX_NAME, _TRAIN_STORE_MUTEX_WAIT_MS,
+    _build_head_from_entry, _create_key_exclusive_unlocked, _genesis_head_dict, _next_even_seqlock,
+    _read_key_bytes, _store_mutex_name, _validate_chain_entries, _write_fd_all, casefold_win32_rel,
+    compute_entry_record_hash, ensure_commit_train_hmac_key, resolve_commit_train_hmac_key_path,
+    resolve_commit_train_paths, resolve_legacy_commit_train_paths, sign_commit_train_payload,
     verify_commit_train_signature,
 )
-from _internal.nk_common.io import atomic_write_json, win_long_path
-from _internal.nk_common.nvme_storage_guards import (  # noqa: F401
-    FailClosedNamedMutex,
-    resolve_local_appdata_dir,
+from _internal.nk_common.commit_train_io import (
+    _copy_and_verify_file,  # noqa: F401
+    _effective_read_paths,
+    _has_store_files,
+    _head_needs_crash_repair,  # noqa: F401
+    _load_history_entries_unlocked,
+    _maybe_repair_head_unlocked,
+    _migrate_legacy_to_nvme_unlocked,
+    _parse_history_line_unlocked,  # noqa: F401
+    _read_last_history_entry,
 )
-from _internal.nk_common.staging_manifest import (  # noqa: F401
-    canonical_json_bytes,
-    is_reparse_entry,
-    is_valid_sha256_hex,
-)
+from _internal.nk_common.io import atomic_write_bytes, atomic_write_json, win_long_path  # noqa: F401
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir  # noqa: F401
+from _internal.nk_common.staging_manifest import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex  # noqa: F401
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
 
-def _read_last_history_entry(history_path: Path) -> Optional[Dict[str, Any]]:
-    if not history_path.is_file():
-        return None
-    try:
-        with open(win_long_path(history_path), "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            if (size := fh.tell()) <= 0:
-                return None
-            fh.seek(start := max(0, size - 8192))
-            chunk = fh.read(8192)
-    except OSError:
-        return None
-    if start > 0:
-        if (nl_idx := chunk.find(b"\n")) < 0:
-            return None
-        chunk = chunk[nl_idx + 1 :]
-    for raw_line in reversed(chunk.decode("utf-8-sig", errors="replace").splitlines()):
-        if (clean := raw_line.strip()):
-            try:
-                return obj if isinstance((obj := json.loads(clean)), dict) else None
-            except ValueError:
-                return None
-    return None
-
-
-def _parse_history_line_unlocked(
-    line: str, idx: int, last_idx: int, history_path: Path, allow_torn_tail: bool
-) -> Optional[Dict[str, Any]]:
-    if not (clean := line.strip()):
-        return None
-    try:
-        obj = json.loads(clean)
-    except ValueError:
-        if allow_torn_tail and (idx - 1) == last_idx and not line.endswith("\n"):
-            return None
-        raise
-    if not isinstance(obj, dict):
-        raise ValueError(f"Riga non oggetto JSON in {history_path}:{idx}")
-    return obj
-
-
-def _load_history_entries_unlocked(history_path: Path, *, allow_torn_tail: bool = False) -> List[Dict[str, Any]]:
-    if not history_path.exists():
-        return []
-    lines = win_long_path(history_path).read_text(encoding="utf-8-sig").splitlines(keepends=True)
-    last_idx = max((i for i, ln in enumerate(lines) if ln.strip()), default=-1)
-    entries: List[Dict[str, Any]] = []
-    for idx, line in enumerate(lines, start=1):
-        if (obj := _parse_history_line_unlocked(line, idx, last_idx, history_path, allow_torn_tail)) is not None:
-            entries.append(obj)
-    return entries
-
-
-def _head_needs_crash_repair(h12: str, head_path: Path, last_seq: int, key_bytes: bytes) -> bool:
-    if not head_path.exists():
+def has_commit_train_store(root: Union[str, Path]) -> bool:
+    """Verifica in sola lettura se esiste uno store Commit Train NVMe o legacy per root."""
+    resolved_root = Path(root).resolve()
+    nvme_dir, nvme_head, nvme_hist = resolve_commit_train_paths(resolved_root)
+    if _has_store_files(nvme_head, nvme_hist) or (nvme_dir.is_dir() and any(nvme_dir.iterdir())):
         return True
-    try:
-        data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return True
-    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int) or int(data["seq"]) < 0:
-        return True
-    if str(data.get("repo_hash12") or "") != h12 or int(data["seq"]) >= last_seq:
-        return False
-    return True if (int(data["seq"]) == 0 and not data.get("hmac_sha256")) else verify_commit_train_signature(data, key_bytes)
-
-
-def _maybe_repair_head_unlocked(
-    h12: str, head_path: Path, entries: List[Dict[str, Any]], key_bytes: bytes
-) -> Optional[Dict[str, Any]]:
-    if not entries:
-        return None
-    last = entries[-1]
-    if int(last.get("seq", 0)) <= 0 or not _head_needs_crash_repair(h12, head_path, int(last.get("seq", 0)), key_bytes):
-        return None
-    repaired = _build_head_from_entry(h12, last, key_bytes)
-    ok_w, err_w = atomic_write_json(head_path, repaired, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
-    if not ok_w:
-        raise OSError(f"Riparazione atomica head.json fallita: {err_w}")
-    return repaired
+    _leg_dir, leg_head, leg_hist = resolve_legacy_commit_train_paths(resolved_root)
+    return _has_store_files(leg_head, leg_hist)
 
 
 def _read_head_raw_unlocked(
@@ -161,7 +80,7 @@ def _try_fast_read_head_unlocked(
 def _read_commit_train_head_unlocked(
     resolved_root: Path, *, verify_hmac: bool = True, key_path: Optional[Union[str, Path]] = None
 ) -> Dict[str, Any]:
-    h12, (_td, head_path, history_path), key_bytes = repo_path_hash12(resolved_root), resolve_commit_train_paths(resolved_root), None
+    h12, (_td, head_path, history_path), key_bytes = repo_path_hash12(resolved_root), _effective_read_paths(resolved_root), None
     if history_path.exists():
         if (fast_head := _try_fast_read_head_unlocked(resolved_root, h12, head_path, history_path, verify_hmac, key_path)) is not None:
             return fast_head
@@ -193,11 +112,12 @@ def read_commit_train_head(
 def set_commit_train_seqlock(
     root: Union[str, Path], *, writing: bool, key_path: Optional[Union[str, Path]] = None
 ) -> Dict[str, Any]:
-    """Imposta seqlock_seq (dispari=writing, pari=idle) su head.json con firma HMAC-SHA256."""
+    """Imposta seqlock_seq (dispari=writing, pari=idle) su head.json NVMe con firma HMAC-SHA256."""
     resolved_root = Path(root).resolve()
     key_p = ensure_commit_train_hmac_key(key_path)
-    key_bytes, (_train_dir, head_path, _history_path) = _read_key_bytes(key_p), resolve_commit_train_paths(resolved_root)
+    key_bytes = _read_key_bytes(key_p)
     with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+        _train_dir, head_path, _history_path = _migrate_legacy_to_nvme_unlocked(resolved_root)
         cur = _read_commit_train_head_unlocked(resolved_root, verify_hmac=True, key_path=key_p)
         raw_sl = cur.get("seqlock_seq")
         cur_sl = raw_sl if isinstance(raw_sl, int) and not isinstance(raw_sl, bool) and raw_sl >= 0 else int(cur.get("seq", 0)) * 2
@@ -210,11 +130,17 @@ def set_commit_train_seqlock(
         return updated
 
 
+def _resolve_chain_read_paths(
+    resolved_root: Path, paths: Optional[Tuple[Path, Path, Path]]
+) -> Tuple[Path, Path, Path]:
+    return paths if paths is not None else _effective_read_paths(resolved_root)
+
+
 def _verify_commit_train_chain_unlocked(
-    resolved_root: Path, *, key_path: Optional[Union[str, Path]] = None
+    resolved_root: Path, *, key_path: Optional[Union[str, Path]] = None, paths: Optional[Tuple[Path, Path, Path]] = None,
 ) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
     h12 = repo_path_hash12(resolved_root)
-    _train_dir, head_path, history_path = resolve_commit_train_paths(resolved_root)
+    _train_dir, head_path, history_path = _resolve_chain_read_paths(resolved_root, paths)
     if not history_path.exists() and not head_path.exists():
         return True, [], []
     try:
@@ -255,12 +181,15 @@ def append_commit_train_entry(
     committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
     chain_anchor_sha256: str = "", key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Appende in modo idempotente un commit in history.jsonl e aggiorna head.json."""
+    """Appende in modo idempotente un commit in history.jsonl su NVMe e aggiorna head.json."""
     resolved_root = Path(root).resolve()
     h12, key_p = repo_path_hash12(resolved_root), ensure_commit_train_hmac_key(key_path)
-    key_bytes, (train_dir, head_path, history_path) = _read_key_bytes(key_p), resolve_commit_train_paths(resolved_root)
+    key_bytes = _read_key_bytes(key_p)
     with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
-        ok, entries, errs = _verify_commit_train_chain_unlocked(resolved_root, key_path=key_p)
+        train_dir, head_path, history_path = _migrate_legacy_to_nvme_unlocked(resolved_root)
+        ok, entries, errs = _verify_commit_train_chain_unlocked(
+            resolved_root, key_path=key_p, paths=(train_dir, head_path, history_path)
+        )
         if not ok:
             raise ValueError(f"Catena Commit Train corrotta prima di append: {errs}")
         for existing in entries:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Autenticazione HMAC-SHA256 State-Ticket trsi1., JSON strict e anti-replay con Mutex Win32."""
+"""Autenticazione HMAC-SHA256 State-Ticket trsi1., JSON strict e anti-replay con Mutex Win32/POSIX."""
 
 from __future__ import annotations
 
@@ -10,25 +10,22 @@ import hmac
 import json
 import os
 import secrets
-import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, Optional, Tuple, Union
 
 from _internal.nk_common.io import atomic_write_bytes, atomic_write_text
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
+from _internal.nk_common.win32_mutex import create_or_open_named_mutex, release_win32_mutex  # noqa: F401
 from _internal.nk_common.staging_manifest import canonical_json_bytes as _cm_canonical_json_bytes
 from _internal.nk_common.staging_manifest import no_dup_pairs_hook as _cm_no_dup_pairs_hook
-from _internal.nk_common.win32_mutex import create_or_open_named_mutex, release_win32_mutex
 from _internal.tensor_rsi.helper_ops import check_state_cas, validate_session_record, write_new_key_exclusive
 from _internal.tensor_rsi.schemas import TensorRSIStateTicket
 
 _TICKET_PREFIX = "trsi1"
 _MAX_FUTURE_SKEW_SEC = 30
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
-_THREAD_LOCKS_GUARD = threading.Lock()
-_THREAD_LOCKS: Dict[str, threading.RLock] = {}
 
 
 class TicketAuthError(RuntimeError):
@@ -93,19 +90,12 @@ def derive_hmac_seed_int(domain_tag: str, key_path: Optional[Union[str, Path]] =
 
 @contextmanager
 def tensor_named_mutex(mutex_name: str, wait_ms: int = 5000) -> Iterator[None]:
-    """Context manager rientrante fail-closed su Win32NamedMutex e RLock locale."""
-    with _THREAD_LOCKS_GUARD:
-        t_lock = _THREAD_LOCKS.setdefault(mutex_name, threading.RLock())
-    h_mutex: Optional[int] = None
-    with t_lock:
-        if sys.platform == "win32":
-            h_mutex, acquired, err = create_or_open_named_mutex(mutex_name, wait_ms=wait_ms)
-            if not acquired:
-                raise TicketAuthError(f"Timeout/errore Win32NamedMutex {mutex_name}: {err}")
-        try:
+    """Context manager rientrante fail-closed su Win32NamedMutex e fcntl.flock POSIX."""
+    try:
+        with FailClosedNamedMutex(mutex_name, wait_ms=wait_ms):
             yield
-        finally:
-            release_win32_mutex(h_mutex)
+    except (OSError, TimeoutError, RuntimeError) as exc:
+        raise TicketAuthError(f"Timeout/errore Mutex {mutex_name}: {exc}") from exc
 
 
 def repo_hash12(workspace_root: Union[str, Path]) -> str:
@@ -169,7 +159,7 @@ def load_verified_session_state(
     key_path: Optional[Union[str, Path]] = None, now_ts: Optional[int] = None,
     allow_closed: bool = False, allow_expired_if_closed: bool = False,
 ) -> Tuple[TensorRSIStateTicket, Dict[str, Any]]:
-    """Verifica firma + anti-replay step_seq/hash dentro Win32NamedMutex."""
+    """Verifica firma + anti-replay step_seq/hash dentro FailClosedNamedMutex."""
     ticket = verify_ticket_signature(raw_ticket, key_path=key_path, now_ts=now_ts, allow_expired=allow_expired_if_closed)
     raw_sha = hashlib.sha256(str(raw_ticket).strip().encode("utf-8")).hexdigest()
     state_path = resolve_tensor_state_path(workspace_root, ticket.session_id)

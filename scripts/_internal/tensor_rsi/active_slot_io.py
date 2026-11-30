@@ -176,6 +176,7 @@ def claim_active_session_slot(
     key_path: Optional[Union[str, Path]] = None,
     ttl_seconds: int = 1800,
     write_file: bool = True,
+    strict_verified: bool = False,
 ) -> Path:
     """Reclama atomicamente lo slot sotto Mutex eliminando race tra check e write (BS-04)."""
     norm_lane = validate_lane_id(lane_id) if lane_id is not None else None
@@ -186,6 +187,7 @@ def claim_active_session_slot(
         "session_id": session_id,
         "phase": phase,
         "accepted": bool(accepted),
+        "strict_verified": bool(strict_verified),
         "staging_manifest_sha256": staging_manifest_sha256,
         "repo_hash12": repo_path_hash12(Path(workspace_root).resolve()),
         "issued_at": now_ts,

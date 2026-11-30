@@ -1,13 +1,18 @@
-"""Analisi script Temp/scratch e argomenti verso percorsi protetti (P1-BUG-08)."""
+"""Analisi script Temp/scratch, python -m, contenuto .ps1 Temp e argomenti verso percorsi protetti (EX-03)."""
 
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional, Tuple
 
 from _internal.nk_hook_gate.ast_sink_guard import expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
+    _CMD_WORD_WRITE_RE,
+    _CMD_WRITE_INDICATORS,
+    _DYNAMIC_PS_EXEC_RE,
+    _ENCODED_CMD_RE,
     _HUB_ROOT,
     _PROD_DIR_PREFIXES,
     _PROTECTED_DIR_CMD_RE,
@@ -21,8 +26,10 @@ from _internal.nk_hook_gate.guard_helpers_v4 import _PY_CM_FLAG_RE
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path,
     _cmd_mentions_nk_proget_online,
+    _cmd_mentions_protected_local_appdata,
     _is_nk_proget_locale_target,
     _is_nk_proget_online_target,
+    _is_protected_local_appdata_nk_path,
     _is_safe_redirection_target,
     _is_safe_temp_marker_path,
     _is_valid_staging_path,
@@ -36,8 +43,8 @@ from _internal.nk_hook_gate.shell_parser import (
     _unwrap_shell_subcommands,
 )
 
-_INTERPRETER_VERBS = frozenset(("python", "python3", "py", "powershell", "pwsh", "cmd"))
-_PYTHON_VERBS = frozenset(("python", "python3", "py"))
+_INTERPRETER_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w", "powershell", "pwsh", "cmd"))
+_PYTHON_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _SCRIPT_EXTS = frozenset((".py", ".ps1", ".bat", ".cmd", ".vbs", ".js"))
 _PY_FLAGS_WITH_ARG = frozenset(("-w", "-x", "--check-hash-based-pycs"))
 _PS_FLAGS_WITH_ARG = frozenset(
@@ -53,6 +60,31 @@ _CORE_SCRIPT_BASENAMES = frozenset(
         "ast_guard_validator.py",
         "nk_registry_indexer.py",
     )
+)
+_PY_DANGEROUS_M_MODULES = frozenset(
+    (
+        "win32_2pc_engine",
+        "tensor_rsi",
+        "nk_hook_gate",
+        "nk_transcript_tools",
+        "rsi_convergence_engine",
+        "quality_baseline_manager",
+        "dast_sandbox_runner",
+        "platform_runner",
+        "nk_sovereign_mcp",
+        "zipfile",
+        "tarfile",
+        "shutil",
+        "compileall",
+        "pip",
+        "ensurepip",
+        "http.server",
+    )
+)
+_PY_M_SPLIT_RE = re.compile(r"^-[bdeiopqrsuvx]*m(.*)$", re.IGNORECASE)
+_PS_SCRIPT_PROTECTED_RE = re.compile(
+    r"(?:scripts|\.agents|nk_genome|schemas|tests|src_app|oracle_lock|quality_baseline|patch_notes|commit_train|tensor_sessions|nk\s+proget|appdata[/\\]+local[/\\]+nk_(?:hub|holdout)|%localappdata%|env:localappdata)",
+    re.IGNORECASE,
 )
 
 
@@ -92,18 +124,16 @@ def _is_temp_or_scratch_script_token(tok: str) -> bool:
     return _is_abs_temp_dir_path(expanded)
 
 
-def _is_online_or_unstaged_external_arg(
-    val: str, low: str, project_root: Path
-) -> Optional[bool]:
-    """Valuta un argomento verso NK Proget/Online o Locale; True=blocca, False=consenti."""
+def _is_online_or_unstaged_external_arg(val: str, low: str, project_root: Path) -> Optional[bool]:
+    """Valuta un argomento verso NK Proget/Online, EX-06 o Locale; True=blocca, False=consenti."""
     cand = _resolve_target_path(val, project_root)
     if _cmd_mentions_nk_proget_online(low) or _is_nk_proget_online_target(cand):
         return True
+    if _cmd_mentions_protected_local_appdata(low) or _is_protected_local_appdata_nk_path(cand):
+        return True
     if ".staging/" in low and _is_valid_staging_path(cand, project_root):
         return False
-    if _is_nk_proget_locale_target(cand):
-        return True
-    return None
+    return True if _is_nk_proget_locale_target(cand) else None
 
 
 def _arg_targets_protected_outside_staging(raw_arg: str, project_root: Path) -> bool:
@@ -181,54 +211,107 @@ def _find_invoked_script_index(words: List[str], first_idx: int, v0: str) -> Opt
     return None
 
 
-def _has_unstaged_temp_script_targeting_protected(
-    cmd_str: str, project_root: Path = _WORKSPACE_ROOT
-) -> bool:
-    """Rileva script in Temp/scratch con argomenti o AST che mutano percorsi protetti (P1-BUG-08)."""
+def _extract_python_m_target(words: List[str], first_idx: int) -> Optional[tuple[str, int]]:
+    """Estrae (module_name, next_arg_idx) per invocazioni `python -m <mod>` (incluso -Bm)."""
+    i, n = first_idx + 1, len(words)
+    while i < n:
+        wl = words[i].lower()
+        if m_m := _PY_M_SPLIT_RE.match(wl):
+            tail = m_m.group(1)
+            if tail:
+                return tail.lower(), i + 1
+            return (words[i + 1].lower(), i + 2) if i + 1 < n else ("", n)
+        if wl in _PY_FLAGS_WITH_ARG:
+            i += 2
+            continue
+        if wl.startswith("-"):
+            i += 1
+            continue
+        return None
+    return None
+
+
+def _is_python_m_targeting_protected(words: List[str], first_idx: int, project_root: Path) -> bool:
+    """Blocca `python -m` pericolosi (zipfile/tarfile/win32_2pc_engine/pip/http.server) o con argomenti protetti."""
+    m_hit = _extract_python_m_target(words, first_idx)
+    if m_hit is None:
+        return False
+    mod_name, arg_start = m_hit
+    base_mod = mod_name[len("scripts.") :] if mod_name.startswith("scripts.") else mod_name
+    if any(base_mod == dm or base_mod.startswith(dm + ".") for dm in _PY_DANGEROUS_M_MODULES):
+        return True
+    if any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(arg_start, len(words))):
+        return True
+    return False
+
+
+def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> bool:
+    """Ispeziona il contenuto di script .ps1/.bat/.cmd in Temp/scratch in fail-closed se protetti (EX-03)."""
+    from _internal.nk_hook_gate.shell_write_detector import _has_inline_governance_env_tampering
+    try:
+        cand = _resolve_target_path(expand_temp_env_vars(_strip_wrapping_quotes(cleaned_tok)), project_root)
+        if _is_valid_staging_path(cand, project_root) or (not cand.exists() and not cand.is_symlink()):
+            return False
+        if not cand.is_file() or cand.stat().st_size > 524_288:
+            return True
+        text = cand.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    low = text.replace("\\", "/").lower()
+    if _ENCODED_CMD_RE.search(text) or _DYNAMIC_PS_EXEC_RE.search(text) or _has_inline_governance_env_tampering(text):
+        return True
+    has_mut = any(ind in low for ind in _CMD_WRITE_INDICATORS) or bool(_CMD_WORD_WRITE_RE.search(low)) or ">" in text
+    return bool(has_mut and _PS_SCRIPT_PROTECTED_RE.search(low))
+
+
+def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any) -> bool:
+    if "/nk_sandbox_" not in tok_low and ("/scripts/" in tok_low or os.path.basename(tok_low) in _CORE_SCRIPT_BASENAMES or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()):
+        return True
+    if v0 in _PYTHON_VERBS:
+        return inspect_py_fn(cleaned_tok, project_root) is not None
+    _, ext = os.path.splitext(tok_low)
+    return ext in (".ps1", ".bat", ".cmd") and _inspect_temp_shell_script_content(cleaned_tok, project_root)
+
+
+def _resolve_interpreter_seg(seg: str) -> Optional[Tuple[List[str], int, str]]:
+    tokens = _tokenize_shell_tokens(seg)
+    if not tokens or len(tokens) < 2:
+        return None
+    words = [u for _, u, _ in tokens]
+    first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
+    if first_idx >= len(words):
+        return None
+    v0 = _norm_cmd_verb(words[first_idx])
+    return (words, first_idx, v0) if v0 in _INTERPRETER_VERBS else None
+
+
+def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any) -> bool:
+    resolved = _resolve_interpreter_seg(seg)
+    if resolved is None:
+        return False
+    words, first_idx, v0 = resolved
+    if v0 in _PYTHON_VERBS and _is_python_m_targeting_protected(words, first_idx, project_root):
+        return True
+    script_idx = _find_invoked_script_index(words, first_idx, v0)
+    if script_idx is None or script_idx >= len(words) or not _is_temp_or_scratch_script_token(words[script_idx]):
+        return False
+    cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(words[script_idx]).strip())
+    tok_low = cleaned_tok.replace("\\", "/").lower()
+    if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn):
+        return True
+    _, ext = os.path.splitext(tok_low)
+    if v0 not in _PYTHON_VERBS and ext and ext not in _SCRIPT_EXTS:
+        return False
+    return any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(first_idx + 1, len(words)) if idx_w != script_idx)
+
+
+def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> bool:
+    """Rileva script Temp/scratch (Python, PS1, python -m) che mutano percorsi protetti (EX-03)."""
     if not cmd_str:
         return False
     from _internal.nk_hook_gate.ast_inline_guard import inspect_script_file_ast
 
-    for raw_sub in (
-        cmd_str,
-        _deobfuscate_ps_backticks(cmd_str),
-        *_unwrap_shell_subcommands(cmd_str),
-    ):
-        for seg in _split_shell_segments(raw_sub):
-            tokens = _tokenize_shell_tokens(seg)
-            if not tokens or len(tokens) < 2:
-                continue
-            words = [u for _, u, _ in tokens]
-            first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
-            if first_idx >= len(words):
-                continue
-            v0 = _norm_cmd_verb(words[first_idx])
-            if v0 not in _INTERPRETER_VERBS:
-                continue
-            script_idx = _find_invoked_script_index(words, first_idx, v0)
-            if script_idx is None or script_idx >= len(words):
-                continue
-            script_tok = words[script_idx]
-            if not _is_temp_or_scratch_script_token(script_tok):
-                continue
-            cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(script_tok).strip())
-            tok_low = cleaned_tok.replace("\\", "/").lower()
-            if "/nk_sandbox_" not in tok_low and (
-                "/scripts/" in tok_low
-                or os.path.basename(tok_low) in _CORE_SCRIPT_BASENAMES
-                or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()
-            ):
-                return True
-            if v0 in _PYTHON_VERBS:
-                if inspect_script_file_ast(cleaned_tok, project_root) is not None:
-                    return True
-            else:
-                _, ext = os.path.splitext(cleaned_tok.lower())
-                if ext and ext not in _SCRIPT_EXTS:
-                    continue
-            for idx_w in range(first_idx + 1, len(words)):
-                if idx_w == script_idx:
-                    continue
-                if _arg_targets_protected_outside_staging(words[idx_w], project_root):
-                    return True
+    for raw_sub in (cmd_str, _deobfuscate_ps_backticks(cmd_str), *_unwrap_shell_subcommands(cmd_str)):
+        if any(_seg_has_unstaged_temp_script(seg, project_root, inspect_script_file_ast) for seg in _split_shell_segments(raw_sub)):
+            return True
     return False

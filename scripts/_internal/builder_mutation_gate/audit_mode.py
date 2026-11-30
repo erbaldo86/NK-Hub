@@ -16,6 +16,8 @@ from _internal.dast_sandbox_runner.sandbox_fs import _resolve_confined_sandbox_p
 from _internal.nk_common.io import atomic_write_bytes
 from _internal.nk_common.isolated_test_runner import mirror_workspace_to_nvme, safe_rmtree
 from _internal.nk_common.lane_paths import resolve_staging_dir
+from _internal.nk_common.report_signing import sign_report_payload
+from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
 from _internal.nk_common.worker_budget import WorkerBudgetSlot
 
 _WorkerSlot = NamedTuple("_WorkerSlot", [("slot_id", int), ("workspace_dir", Path), ("basetemp_dir", Path)])
@@ -46,6 +48,14 @@ def _restore_slot_target(target_path: Path, orig_bytes: bytes, orig_sha: str, re
         raise RuntimeError(f"Slot restore failed for {rel_target}: {last_err}")
     finally:
         _purge_target_pyc(target_path)
+
+
+def _sign_report_model(rep: MutationGateReport, ws_root: Path, stg_dir: Path, lane_id: Optional[str]) -> MutationGateReport:
+    """Allega la firma HMAC-SHA256 dominio 'mut' a MutationGateReport."""
+    excl = lane_id is None and stg_dir.name == ".staging"
+    stg_sha = compute_staging_manifest_sha256(stg_dir, exclude_lanes=excl) if stg_dir.is_dir() else ""
+    signed = sign_report_payload("mut", rep.model_dump(exclude={"report_signature"}), ws_root, stg_sha)
+    return rep.model_copy(update={"report_signature": signed["report_signature"]})
 
 
 def _collect_audit_futures(futs: Sequence[Future[MutantOutcome]], total_budget_sec: float, t0: float) -> Tuple[List[MutantOutcome], bool, Optional[str]]:
@@ -115,19 +125,40 @@ class SharedBaseNVMeWorkerPool:
                 safe_rmtree(d)
         self._budget_slot.__exit__(None, None, None)
 
+    def _discard_and_replace_dirty_slot(self, slot: _WorkerSlot) -> None:
+        """Scarta uno slot contaminato e rigenera un clone pulito dal base mirror."""
+        safe_rmtree(slot.workspace_dir.parent)
+        if self._closed or self._slots_root is None or self.base_dir is None:
+            return
+        try:
+            idx = slot.slot_id
+            slot_ws = self._slots_root / f"slot_{idx}" / self.base_dir.name
+            slot_bt = self._slots_root / f"slot_{idx}" / "basetemp"
+            shutil.copytree(self.base_dir, slot_ws, dirs_exist_ok=True, copy_function=shutil.copyfile)
+            slot_bt.mkdir(parents=True, exist_ok=True)
+            self._slot_queue.put(_WorkerSlot(idx, slot_ws, slot_bt))
+        except (OSError, ValueError):
+            pass
+
     @contextlib.contextmanager
     def _checkout_slot(self, prefix: str) -> Iterator[Tuple[_WorkerSlot, Path]]:
         if self._closed:
             raise RuntimeError("SharedBaseNVMeWorkerPool is closed")
-        slot, run_bt = self._slot_queue.get(), None
+        slot, run_bt, slot_dirty = self._slot_queue.get(), None, False
         try:
             run_bt = slot.basetemp_dir / f"{prefix}_{next(self._run_seq)}"
             run_bt.mkdir(parents=True, exist_ok=True)
             yield slot, run_bt
+        except BaseException:
+            slot_dirty = True
+            raise
         finally:
             if run_bt is not None:
                 safe_rmtree(run_bt)
-            self._slot_queue.put(slot)
+            if slot_dirty:
+                self._discard_and_replace_dirty_slot(slot)
+            else:
+                self._slot_queue.put(slot)
 
     def run_baseline(self, test_targets: Sequence[str], run_pytest_fn: Callable[..., Tuple[int, float]], timeout_sec: float) -> Tuple[int, float]:
         with self._checkout_slot("base") as (slot, run_bt):
@@ -180,11 +211,12 @@ def run_full_module_audit(workspace_root: Path | str, target_rel_path: str, test
     stg_dir, _ = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir) if (lane_id is not None or stage_dir is not None) else ((ws_root / ".staging").resolve(), None)
     rel_target, _pre, post_code, err_rep = _prepare_target_source(ws_root, stg_dir, target_rel_path, min_kill_rate, t0)
     if err_rep is not None or rel_target is None or post_code is None:
-        return err_rep  # type: ignore[return-value]
+        return _sign_report_model(err_rep, ws_root, stg_dir, lane_id)  # type: ignore[arg-type]
     hotspots, mutants = select_hotspot_functions(post_code), generate_audit_mutants(rel_target, post_code, max_audit_mutants=max_audit_mutants)
     pytest_cb = run_pytest_fn or _run_pytest_fail_fast
     with (contextlib.nullcontext(pool) if pool is not None else SharedBaseNVMeWorkerPool(ws_root, stage_dir=stg_dir, workers=audit_workers, lane_id=lane_id)) as active_pool:
-        return _execute_pool_audit(active_pool, stg_dir, rel_target, hotspots, mutants, test_targets, pytest_cb, min_kill_rate, per_mutant_timeout, total_budget_sec, t0)
+        rep = _execute_pool_audit(active_pool, stg_dir, rel_target, hotspots, mutants, test_targets, pytest_cb, min_kill_rate, per_mutant_timeout, total_budget_sec, t0)
+    return _sign_report_model(rep, ws_root, stg_dir, lane_id)
 
 
 def _format_multi_module_entry(rep: MutationGateReport, test_tgts: List[str], min_kill_rate: float) -> Dict[str, Any]:
@@ -199,6 +231,14 @@ def _build_multi_module_summary(modules_out: List[Dict[str, Any]], min_kill_rate
     return {"status": "PASS" if passed else "FAIL", "passed": passed, "elapsed_sec": round(time.perf_counter() - t0, 4), "min_kill_rate": float(min_kill_rate), "modules_total": len(modules_out), "modules_below_threshold": below_list, "modules": modules_out}
 
 
+def _compute_stg_sha_for_report(stg_dir: Path, lane_id: Optional[str]) -> str:
+    return compute_staging_manifest_sha256(stg_dir, exclude_lanes=(lane_id is None and stg_dir.name == ".staging")) if stg_dir.is_dir() else ""
+
+
+def _sign_audit_summary(summary: Dict[str, Any], stg_dir: Path, ws_root: Path, lane_id: Optional[str]) -> Dict[str, Any]:
+    return sign_report_payload("mut", summary, ws_root, _compute_stg_sha_for_report(stg_dir, lane_id))
+
+
 def run_multi_module_audit(workspace_root: Path | str, module_specs: Sequence[Any], *, stage_dir: Optional[Path | str] = None, audit_workers: int = 4, max_audit_mutants: int = 12, min_kill_rate: float = 0.85, per_mutant_timeout: float = 20.0, total_budget_sec: float = 120.0, run_pytest_fn: Optional[Callable[..., Tuple[int, float]]] = None, lane_id: Optional[str] = None) -> Dict[str, Any]:
     t0, ws_root = time.perf_counter(), Path(workspace_root).resolve()
     stg_dir, _ = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir) if (lane_id is not None or stage_dir is not None) else ((ws_root / ".staging").resolve(), None)
@@ -209,4 +249,4 @@ def run_multi_module_audit(workspace_root: Path | str, module_specs: Sequence[An
             rel_t, test_tgts = (str(spec["target_file"]), [str(t) for t in spec.get("test_targets", [])]) if isinstance(spec, dict) else (str(spec[0]), [str(t) for t in spec[1]])
             rep = run_full_module_audit(ws_root, rel_t, test_tgts, stage_dir=stg_dir, max_audit_mutants=max_audit_mutants, audit_workers=audit_workers, min_kill_rate=min_kill_rate, per_mutant_timeout=per_mutant_timeout, total_budget_sec=max(0.0, total_budget_sec - (time.perf_counter() - mut_t0)), pool=pool, run_pytest_fn=pytest_cb, lane_id=lane_id)
             modules_out.append(_format_multi_module_entry(rep, test_tgts, min_kill_rate))
-    return _build_multi_module_summary(modules_out, min_kill_rate, t0)
+    return _sign_audit_summary(_build_multi_module_summary(modules_out, min_kill_rate, t0), stg_dir, ws_root, lane_id)

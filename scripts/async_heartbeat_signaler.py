@@ -10,30 +10,39 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pkgutil
 import sys
 import tempfile
 import threading
 import time
-import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-if _SCRIPT_DIR.parent.name == ".staging" and (_SCRIPT_DIR / "_internal").is_dir():
-    import _internal as _stg_internal_pkg
+_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
+for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-    _stg_int_str = str(_SCRIPT_DIR / "_internal")
-    if _stg_int_str not in _stg_internal_pkg.__path__:
-        _stg_internal_pkg.__path__.insert(0, _stg_int_str)
+    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
+    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+    _stg_nkc_dir = str(_SCRIPT_DIR / "_internal" / "nk_common")
+    if isinstance(_stg_nkc.__path__, list):
+        if _stg_nkc_dir in _stg_nkc.__path__:
+            _stg_nkc.__path__.remove(_stg_nkc_dir)
+        _stg_nkc.__path__.insert(0, _stg_nkc_dir)
 
+from _internal.nk_common.io import atomic_write_json  # noqa: E402
 from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 
 reconfigure_streams()
 
 DEFAULT_CADENCE_SEC = 15.0
 DEFAULT_WATCHDOG_SEC = 45.0
+_ORIG_TIME_SLEEP = time.sleep
 
 
 class AsyncHeartbeatSignaler:
@@ -53,101 +62,120 @@ class AsyncHeartbeatSignaler:
         self.thread: Optional[threading.Thread] = None
         self.last_beat_time = time.time()
         self.pulse_count = 0
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
 
         self.diag_dir = Path(tempfile.gettempdir()) / "nk_diagnostics"
         self.diag_dir.mkdir(parents=True, exist_ok=True)
-
-        if telemetry_file:
-            self.telemetry_file = Path(telemetry_file)
-        else:
-            self.telemetry_file = self.diag_dir / "heartbeat_stream.jsonl"
+        self.telemetry_file = Path(telemetry_file) if telemetry_file else (self.diag_dir / "heartbeat_stream.jsonl")
 
     def reset_step(self, new_step_name: str) -> None:
         """Azzera il timer di inattivita all'inizio di un nuovo step operativo."""
-        self.step_name = new_step_name
-        self.last_beat_time = time.time()
+        with self._lock:
+            self.step_name = new_step_name
+            self.last_beat_time = time.time()
         self.emit_pulse(status="STEP_RESET")
 
-    def start(self) -> None:
-        """Avvia il thread demone di monitoraggio in background."""
-        if self.running:
-            return
-        self.running = True
-        self.last_beat_time = time.time()
-        self.thread = threading.Thread(target=self._run_loop, daemon=True)
-        self.thread.start()
-
-    def stop(self) -> None:
-        """Arresta il thread di heartbeat in modo pulito."""
-        self.running = False
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=1.0)
-
-    def emit_pulse(self, status: str = "ALIVE") -> Dict[str, Any]:
-        """Registra un singolo impulso telemetrico sul file JSONL locale."""
+    def _emit_pulse_unlocked(self, status: str) -> Dict[str, Any]:
         now = time.time()
         self.pulse_count += 1
-        elapsed = round(now - self.last_beat_time, 2)
         payload = {
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
             "step": self.step_name,
             "status": status,
             "pulse_index": self.pulse_count,
-            "elapsed_since_last_pulse_sec": elapsed,
+            "elapsed_since_last_pulse_sec": round(now - self.last_beat_time, 2),
             "pid": os.getpid(),
         }
-
         try:
             with open(self.telemetry_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(payload) + "\n")
-        except Exception:
-            pass
-
+        except OSError as exc:
+            _ = exc
         return payload
 
+    def _start_unlocked(self) -> None:
+        if self.running:
+            return
+        self._stop_event.clear()
+        self.running = True
+        self.last_beat_time = time.time()
+        self.thread = threading.Thread(target=self._run_loop, daemon=True)
+        self.thread.start()
+
+    def start(self) -> None:
+        """Avvia il thread demone di monitoraggio in background."""
+        with self._lock:
+            self._start_unlocked()
+
+    def stop(self) -> None:
+        """Arresta il thread di heartbeat in modo pulito."""
+        self.running = False
+        self._stop_event.set()
+        if self.thread and self.thread.is_alive():
+            self.thread.join(timeout=1.0)
+
+    def emit_pulse(self, status: str = "ALIVE") -> Dict[str, Any]:
+        """Registra un singolo impulso telemetrico sul file JSONL locale."""
+        with self._lock:
+            return self._emit_pulse_unlocked(status)
+
     def dump_diagnostics(self) -> Path:
-        """Salva lo stack trace di tutti i thread attivi in %TEMP%/nk_diagnostics/."""
+        """Salva metadati dei thread attivi in modo atomico in %TEMP%/nk_diagnostics/."""
         timestamp = time.strftime("%Y%m%d_%H%M%S")
-        dump_path = self.diag_dir / f"diag_dump_{timestamp}.json"
-
-        thread_names = {
-            t.ident: t.name for t in threading.enumerate() if t.ident is not None
-        }
-        frames: Dict[str, Any] = {}
-        for thread_id, frame in sys._current_frames().items():
-            frames[str(thread_id)] = {
-                "trace": "".join(traceback.format_stack(frame)),
-                "thread_name": thread_names.get(thread_id, f"Thread-{thread_id}"),
+        dump_path = self.diag_dir / f"diag_dump_{timestamp}_{uuid.uuid4().hex[:8]}.json"
+        threads_meta: Dict[str, Any] = {}
+        for thr in threading.enumerate():
+            tid = thr.ident if thr.ident is not None else id(thr)
+            threads_meta[str(tid)] = {
+                "thread_name": thr.name,
+                "daemon": bool(thr.daemon),
+                "alive": bool(thr.is_alive()),
             }
-
         data = {
             "event": "WATCHDOG_45S_DEADLOCK_TRIGGER",
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "step": self.step_name,
             "pid": os.getpid(),
-            "threads": frames,
+            "threads": threads_meta,
         }
-
-        with open(dump_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-
+        ok, err_msg = atomic_write_json(dump_path, data, indent=2, ensure_ascii=True)
+        if not ok:
+            raise OSError(f"Atomic diagnostics dump failed for {dump_path}: {err_msg}")
         return dump_path
+
+    def _wait_cadence(self) -> bool:
+        """Attende il battito usando Event o time.sleep se monkeypatchato."""
+        if time.sleep is not _ORIG_TIME_SLEEP:
+            time.sleep(self.cadence_sec)
+            return not self.running
+        return self._stop_event.wait(max(0.01, float(self.cadence_sec)))
+
+    def _wait_daemon_tick(self) -> bool:
+        """Attende 1s nel loop demone usando time.sleep se monkeypatchato."""
+        if time.sleep is not _ORIG_TIME_SLEEP:
+            time.sleep(1.0)
+            return False
+        return self._stop_event.wait(1.0)
+
+    def _tick_heartbeat(self) -> None:
+        now = time.time()
+        with self._lock:
+            inactivity = now - self.last_beat_time
+        if inactivity >= self.watchdog_sec:
+            dump_file = self.dump_diagnostics()
+            self.emit_pulse(status=f"WATCHDOG_ALERT_DUMP:{dump_file.name}")
+            with self._lock:
+                self.last_beat_time = now
+        else:
+            self.emit_pulse(status="PULSE_OK")
 
     def _run_loop(self) -> None:
         """Esegue il ciclo periodico e attiva il dump se lo step supera watchdog_sec."""
         while self.running:
-            time.sleep(self.cadence_sec)
-            if not self.running:
+            if self._wait_cadence() or not self.running:
                 break
-
-            now = time.time()
-            inactivity = now - self.last_beat_time
-            if inactivity >= self.watchdog_sec:
-                dump_file = self.dump_diagnostics()
-                self.emit_pulse(status=f"WATCHDOG_ALERT_DUMP:{dump_file.name}")
-                self.last_beat_time = now
-            else:
-                self.emit_pulse(status="PULSE_OK")
+            self._tick_heartbeat()
 
 
 def run_standalone_test() -> int:
@@ -174,59 +202,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Demone di battito asincrono e watchdog per NK Hub Generation 1.0.0-Generation"
     )
-    parser.add_argument(
-        "--task-id",
-        "--step-name",
-        dest="task_id",
-        type=str,
-        default="general_task",
-        help="Identificativo del task o step attivo",
-    )
-    parser.add_argument(
-        "--interval",
-        type=float,
-        default=DEFAULT_CADENCE_SEC,
-        help="Intervallo tra gli impulsi in secondi",
-    )
-    parser.add_argument(
-        "--max-beats",
-        type=int,
-        default=None,
-        help="Numero massimo di impulsi prima di terminare",
-    )
-    parser.add_argument(
-        "--once",
-        action="store_true",
-        help="Emette un singolo impulso immediato e termina con codice 0",
-    )
-    parser.add_argument(
-        "--test",
-        action="store_true",
-        help="Esegue l'autotest rapido del segnalatore",
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Stampa l'impulso in formato JSON",
-    )
+    parser.add_argument("--task-id", "--step-name", dest="task_id", type=str, default="general_task", help="Identificativo del task o step attivo")
+    parser.add_argument("--interval", type=float, default=DEFAULT_CADENCE_SEC, help="Intervallo tra gli impulsi in secondi")
+    parser.add_argument("--max-beats", type=int, default=None, help="Numero massimo di impulsi prima di terminare")
+    parser.add_argument("--once", action="store_true", help="Emette un singolo impulso immediato e termina con codice 0")
+    parser.add_argument("--test", action="store_true", help="Esegue l'autotest rapido del segnalatore")
+    parser.add_argument("--json", action="store_true", help="Stampa l'impulso in formato JSON")
     args = parser.parse_args()
 
     if args.test:
         return run_standalone_test()
 
-    signaler = AsyncHeartbeatSignaler(
-        step_name=args.task_id,
-        cadence_sec=args.interval,
-    )
+    signaler = AsyncHeartbeatSignaler(step_name=args.task_id, cadence_sec=args.interval)
 
     if args.once or (args.max_beats is not None and args.max_beats <= 1):
         pulse = signaler.emit_pulse(status="ALIVE")
-        if args.json:
-            print(json.dumps(pulse, indent=2))
-        else:
-            print(
-                f"Heartbeat Signaler active. Pulse #{pulse['pulse_index']} emitted for '{args.task_id}'."
-            )
+        print(json.dumps(pulse, indent=2) if args.json else f"Heartbeat Signaler active. Pulse #{pulse['pulse_index']} emitted for '{args.task_id}'.")
         return 0
 
     if args.max_beats is not None and args.max_beats > 1:
@@ -241,8 +232,8 @@ def main() -> int:
     signaler.start()
     print(f"Heartbeat Signaler active. Telemetry: {signaler.telemetry_file}")
     try:
-        while True:
-            time.sleep(1.0)
+        while not signaler._wait_daemon_tick():
+            pass
     except KeyboardInterrupt:
         signaler.stop()
         print("Heartbeat stopped.")

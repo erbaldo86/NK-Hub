@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
+from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import (
     clear_win32_last_error as _common_clear_win32_last_error,
     is_win32_handle_valid,
@@ -40,16 +41,7 @@ class Win32NamedMutex:
         timeout_ms: int = 5000,
         is_path: bool = True,
     ) -> None:
-        if is_path:
-            self.name = get_mutex_name_for_path(name_or_path)
-            self._local_fallback_name = "Local\\" + self.name.split("\\", 1)[1]
-        else:
-            self.name = str(name_or_path)
-            if self.name.startswith("Global\\"):
-                self._local_fallback_name = "Local\\" + self.name.split("\\", 1)[1]
-            else:
-                self._local_fallback_name = self.name
-
+        self.name = get_mutex_name_for_path(name_or_path) if is_path else str(name_or_path)
         self.timeout_ms = timeout_ms
         self.handle: Optional[int] = None
         self.acquired: bool = False
@@ -111,9 +103,17 @@ class Win32NamedMutex:
                 return
 
             lock_dir = Path(tempfile.gettempdir()) / "nk_2pc_posix_locks"
+            if is_reparse_entry(lock_dir):
+                raise Win32LockError(f"Reparse point vietato su directory lock POSIX: {lock_dir}")
             lock_dir.mkdir(parents=True, exist_ok=True)
             lock_file = lock_dir / f"{compute_sha256(self.name)}.lock"
-            fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+            if is_reparse_entry(lock_file):
+                raise Win32LockError(f"Reparse point vietato su file lock POSIX: {lock_file}")
+            fd = os.open(
+                str(lock_file),
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
             deadline = (
                 None
                 if self.timeout_ms == _consts.INFINITE
@@ -146,13 +146,6 @@ class Win32NamedMutex:
         _clear_win32_last_error()
         handle = k32.CreateMutexW(None, False, self.name)
         err = _consts._get_win32_last_error()
-
-        if (
-            not handle or handle == _consts.INVALID_HANDLE_VALUE
-        ) and err == _consts.ERROR_ACCESS_DENIED:
-            _clear_win32_last_error()
-            handle = k32.CreateMutexW(None, False, self._local_fallback_name)
-            err = _consts._get_win32_last_error()
 
         if not handle or handle == _consts.INVALID_HANDLE_VALUE or not is_win32_handle_valid(handle):
             raise Win32LockError(

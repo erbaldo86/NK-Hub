@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper pure-stdlib (-S) per espansione env Temp e sink AST pericolosi."""
+"""Helper pure-stdlib (-S) per espansione env Temp e sink AST pericolosi (compile/FileHandler)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_hook_gate.ast_alias_guard import _expr_references_alias, _lower_set
 
@@ -19,9 +19,12 @@ _TEMP_ENV_RE = re.compile(
 _SUBPROCESS_EXEC_FUNCS = frozenset(
     ("run", "popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")
 )
-_DANGEROUS_BUILTINS = frozenset(("eval", "exec", "__import__"))
+_DANGEROUS_BUILTINS = frozenset(("eval", "exec", "__import__", "compile"))
 _IMPORTLIB_EXEC_FUNCS = frozenset(
     ("import_module", "reload", "spec_from_file_location", "module_from_spec")
+)
+_LOGGING_HANDLER_CLSS = frozenset(
+    ("filehandler", "rotatingfilehandler", "timedrotatingfilehandler", "watchedfilehandler")
 )
 _ARCHIVE_READONLY_TAR_PREFIX = "r:"
 _MOD_IMPORT_KEYS = {
@@ -31,6 +34,8 @@ _MOD_IMPORT_KEYS = {
     "tarfile": "tar_mods",
     "importlib": "implib_mods",
     "importlib.util": "implib_mods",
+    "logging": "log_mods",
+    "logging.handlers": "log_mods",
 }
 
 
@@ -60,6 +65,27 @@ def _record_sink_import(node: ast.Import, ctx: Dict[str, Set[str]]) -> None:
             ctx[ctx_key].add((a.asname or a.name.split(".")[0]).lower())
 
 
+_IMPORT_FROM_SPECIAL_SUBMODS = {
+    ("os", "popen"): "os_popen",
+    ("nt", "popen"): "os_popen",
+    ("posix", "popen"): "os_popen",
+    ("importlib", "util"): "implib_mods",
+    ("logging", "handlers"): "log_mods",
+}
+
+
+def _record_single_import_from_alias(
+    mod: str, orig: str, as_nm: str, ctx: Dict[str, Set[str]], rules: Tuple[Tuple[str, FrozenSet[str], str], ...],
+) -> None:
+    if (special_key := _IMPORT_FROM_SPECIAL_SUBMODS.get((mod, orig))) is not None:
+        ctx[special_key].add(as_nm)
+        return
+    for r_mod, r_origs, r_key in rules:
+        if mod == r_mod and orig in r_origs:
+            ctx[r_key].add(as_nm)
+            return
+
+
 def _record_sink_import_from(node: ast.ImportFrom, ctx: Dict[str, Set[str]]) -> None:
     mod = (node.module or "").lower()
     rules = (
@@ -69,26 +95,18 @@ def _record_sink_import_from(node: ast.ImportFrom, ctx: Dict[str, Set[str]]) -> 
         ("tarfile", frozenset(("open", "tarfile")), "tar_fns"),
         ("importlib", frozenset(("import_module", "reload")), "implib_fns"),
         ("importlib.util", frozenset(("spec_from_file_location", "module_from_spec")), "implib_fns"),
+        ("logging", _LOGGING_HANDLER_CLSS, "log_clss"),
+        ("logging.handlers", _LOGGING_HANDLER_CLSS, "log_clss"),
     )
     for a in node.names:
-        orig, as_nm = a.name.lower(), (a.asname or a.name).lower()
-        if mod in ("os", "nt", "posix") and orig == "popen":
-            ctx["os_popen"].add(as_nm)
-            continue
-        if mod == "importlib" and orig == "util":
-            ctx["implib_mods"].add(as_nm)
-            continue
-        for r_mod, r_origs, r_key in rules:
-            if mod == r_mod and orig in r_origs:
-                ctx[r_key].add(as_nm)
-                break
+        _record_single_import_from_alias(mod, a.name.lower(), (a.asname or a.name).lower(), ctx, rules)
 
 
 def collect_sink_aliases(tree: ast.AST) -> Dict[str, Set[str]]:
-    """Indicizza alias AST di builtins, subprocess, os.popen, importlib, zipfile e tarfile."""
+    """Indicizza alias AST di builtins, subprocess, os.popen, importlib, logging FileHandler, zipfile e tarfile."""
     ctx: Dict[str, Set[str]] = {
         "builtins": {"builtins"},
-        "dyn_exec": {"eval", "exec", "__import__"},
+        "dyn_exec": {"eval", "exec", "__import__", "compile"},
         "os_popen": set(),
         "sub_mods": {"subprocess"},
         "sub_fns": set(),
@@ -98,6 +116,8 @@ def collect_sink_aliases(tree: ast.AST) -> Dict[str, Set[str]]:
         "zip_clss": set(),
         "tar_mods": {"tarfile"},
         "tar_fns": set(),
+        "log_mods": {"logging"},
+        "log_clss": set(_LOGGING_HANDLER_CLSS),
     }
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -239,6 +259,14 @@ def _check_archive_sink_call(
     return None
 
 
+def _check_reflective_getattr_sink(node: ast.Call, func_low: str) -> Optional[Dict[str, Any]]:
+    if func_low == "getattr" and len(node.args) >= 2:
+        attr_lit = (_call_literal_str(node.args[1]) or "").lower()
+        if attr_lit in (_DANGEROUS_BUILTINS | {"popen"} | _SUBPROCESS_EXEC_FUNCS | _IMPORTLIB_EXEC_FUNCS | _LOGGING_HANDLER_CLSS):
+            return {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": f"Python AST guard: reflective sink getattr(..., {attr_lit!r}) is forbidden."}
+    return None
+
+
 def check_dangerous_sink_call(
     node: ast.Call,
     base_nm: str,
@@ -248,7 +276,7 @@ def check_dangerous_sink_call(
     ctx: Dict[str, Set[str]],
     classify_target_fn: Callable[[ast.AST], Optional[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Rileva sink pericolosi (eval, exec, subprocess.*, os.popen, ZipFile/tarfile write/extract)."""
+    """Rileva sink pericolosi (eval/exec/compile, subprocess.*, os.popen, FileHandler, ZipFile/tarfile)."""
     func_low = (attr_nm or base_nm).lower()
     os_set = _lower_set(os_aliases, ("os", "nt", "posix"))
     if _expr_binds_fn(node.func, symtab, ctx["dyn_exec"], ctx["builtins"], _DANGEROUS_BUILTINS):
@@ -259,8 +287,7 @@ def check_dangerous_sink_call(
         return {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": f"Python AST guard: subprocess.{attr_nm or base_nm}() execution is forbidden."}
     if _expr_binds_fn(node.func, symtab, ctx["implib_fns"], ctx["implib_mods"], _IMPORTLIB_EXEC_FUNCS):
         return {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": f"Python AST guard: importlib.{attr_nm or base_nm}() dynamic import is forbidden."}
-    if func_low == "getattr" and len(node.args) >= 2:
-        attr_lit = (_call_literal_str(node.args[1]) or "").lower()
-        if attr_lit in (_DANGEROUS_BUILTINS | {"popen"} | _SUBPROCESS_EXEC_FUNCS | _IMPORTLIB_EXEC_FUNCS):
-            return {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": f"Python AST guard: reflective sink getattr(..., {attr_lit!r}) is forbidden."}
-    return _check_archive_sink_call(node, func_low, attr_nm, symtab, ctx, classify_target_fn)
+    if _expr_binds_fn(node.func, symtab, ctx["log_clss"], ctx["log_mods"], _LOGGING_HANDLER_CLSS):
+        tgt = _extract_arg_or_kw(node, 0, ("filename",))
+        return classify_target_fn(tgt) if tgt is not None else {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": "Python AST guard: FileHandler without resolvable filename is forbidden."}
+    return _check_reflective_getattr_sink(node, func_low) or _check_archive_sink_call(node, func_low, attr_nm, symtab, ctx, classify_target_fn)

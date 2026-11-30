@@ -9,6 +9,7 @@ from _internal.vibe_sprint_router.constants_core import (
     _normalize_input_text,
 )
 from _internal.vibe_sprint_router.write_intent_rules import (
+    _ACTIONABLE_WRITE_NOUN_RE,
     _ADVERSATIVE_TOKENS,
     _ANALYTICAL_AUDIT_HEADS,
     _COORDINATED_IMPERATIVE_PREFIX_TOKENS,
@@ -110,6 +111,32 @@ def _strip_last_n_words(tokens: List[str], count: int) -> List[str]:
     return out
 
 
+def _check_actionable_write_nouns(text_low: str, found_negated: bool) -> Tuple[bool, bool]:
+    """Rileva sostantivi azionabili italiani escludendo contesti negati, analitici o esplicativi."""
+    for m in _ACTIONABLE_WRITE_NOUN_RE.finditer(text_low):
+        c_start, c_end = _clause_bounds_at(text_low, m.start())
+        ctx_prefix = text_low[c_start:m.start()]
+        prev_neg = _NEG_TOKEN_RE.findall(ctx_prefix)
+        prev_words = [w for w in prev_neg if w != ","]
+        after_words = _WORD_TOKEN_RE.findall(text_low[m.end() : c_end])
+        if _is_negated_window_12(prev_neg, after_words):
+            found_negated = True
+            continue
+        if prev_words and prev_words[-1] in _SUBORDINATE_WH_TOKENS:
+            continue
+        if any(w in _ANALYTICAL_AUDIT_HEADS for w in prev_words) and not any(
+            w in _LIGHT_EXEC_VERBS or w in _COORDINATED_IMPERATIVE_PREFIX_TOKENS
+            for w in prev_words[-3:]
+        ):
+            continue
+        clause_head = text_low[c_start : min(len(text_low), c_start + 96)].lstrip(" ,;:-")
+        has_deontic = any(w in _DEONTIC_MODAL_TOKENS for w in prev_words[-3:])
+        if _EXPLANATORY_CLAUSE_START_RE.match(clause_head) and not has_deontic:
+            continue
+        return True, found_negated
+    return False, found_negated
+
+
 def _analyze_write_intent(clean_text: str) -> Tuple[bool, bool]:
     """Restituisce (has_affirmative_write, has_negated_write) in tempo lineare senza falsi positivi."""
     text_low = _normalize_input_text(clean_text).strip().lower()
@@ -138,9 +165,6 @@ def _analyze_write_intent(clean_text: str) -> Tuple[bool, bool]:
     ] + [
         (pat, True) for marker, pat in _WRITE_IDIOM_PATTERNS if marker in text_low
     ]
-    if not active_pats:
-        return False, found_negated
-
     has_light_exec = any(lv in text_low for lv in _LIGHT_EXEC_VERBS)
     seen_ctx: Set[Tuple[str, str]] = set()
 
@@ -209,7 +233,7 @@ def _analyze_write_intent(clean_text: str) -> Tuple[bool, bool]:
 
             return True, found_negated
 
-    return False, found_negated
+    return _check_actionable_write_nouns(text_low, found_negated)
 
 
 def _has_imperative_write_keyword(clean_text: str) -> bool:

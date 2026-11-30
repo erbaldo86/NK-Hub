@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import inspect
+import json
+import math
 import os  # noqa: F401 - preservato per compatibilita export facciata
 import shutil  # noqa: F401 - preservato per compatibilita export facciata
 import subprocess
@@ -13,6 +15,13 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.evidence_cache import (
+    build_evidence_cache_key,
+    compute_prod_tree_fingerprint,
+    hash_sequence,
+    read_cached_evidence,
+    write_cached_evidence,
+)
 from _internal.nk_common.isolated_test_runner import (
     _kill_detached_tree,
     is_temp_workspace,
@@ -22,7 +31,9 @@ from _internal.nk_common.isolated_test_runner import (
 )
 from _internal.nk_common.lane_paths import resolve_staging_dir
 from _internal.nk_common.pytest_parallel import resolve_coverage_source, run_parallel_pytest_shards, should_use_parallel_shards
+from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest, parse_pytest_summary  # noqa: F401
+from _internal.nk_common.win32_mutex import repo_path_hash12
 from _internal.quality_baseline_manager.benchmark_helpers import (  # noqa: F401
     _TESTSUITES_TIME_RE,
     _assign_qbm_pythonpath,
@@ -138,6 +149,86 @@ def _resolve_qbm_ws_and_stg(
     return ws_root, stg_dir, norm_lane, _load_deleted_rel(stg_dir / ".deleted_files.json")
 
 
+def _read_existing_pytest_duration(
+    ws_root: Path, stg_dir: Optional[Path], include_staging: bool
+) -> Optional[float]:
+    """Legge il valore pytest_duration_s esistente dal baseline senza sovrascriverlo con coverage."""
+    cands = ([stg_dir / "nk_tracking" / "quality_baseline.json"] if (include_staging and stg_dir is not None) else []) + [
+        ws_root / "nk_tracking" / "quality_baseline.json"
+    ]
+    for cand in cands:
+        if not cand.is_file():
+            continue
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        metrics = data.get("metrics") if isinstance(data, dict) else None
+        if isinstance(metrics, dict) and "pytest_duration_s" in metrics:
+            raw = metrics["pytest_duration_s"]
+            val = raw.get("value") if isinstance(raw, dict) else raw
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)) and float(val) >= 0.0:
+                return float(val)
+    return None
+
+
+def _build_qbm_cache_ctx(
+    ws_root: Path, stg_dir: Optional[Path], norm_lane: Optional[str], include_staging: bool,
+    with_coverage: bool, overlay_tests: Dict[str, Path], skills_cnt: int, sast_cnt: Optional[int], no_cache: bool,
+) -> Tuple[str, str]:
+    if no_cache:
+        return "", ""
+    excl = norm_lane is None and stg_dir is not None and stg_dir.name == ".staging"
+    try:
+        stg_sha = compute_staging_manifest_sha256(stg_dir, exclude_lanes=excl) if (include_staging and stg_dir is not None) else ""
+    except (OSError, ValueError):
+        return "", ""
+    args_tokens = [f"cov={bool(with_coverage)}", f"stg={bool(include_staging)}", f"skills={skills_cnt}", f"sast={sast_cnt}"]
+    key = build_evidence_cache_key(
+        repo_path_hash12(ws_root), norm_lane, stg_sha, "qbm_live_pytest",
+        hash_sequence(sorted(overlay_tests.keys())), hash_sequence(args_tokens),
+        profile="qbm", prod_tree_fingerprint=compute_prod_tree_fingerprint(ws_root),
+    )
+    return key, stg_sha
+
+
+def _read_qbm_cached_metrics(
+    ws_root: Path, cache_key: str, stg_sha: str, norm_lane: Optional[str], with_coverage: bool, no_cache: bool
+) -> Optional[dict]:
+    if no_cache or not cache_key:
+        return None
+    cached = read_cached_evidence(
+        ws_root, cache_key, command_kind="qbm_live_pytest",
+        staging_manifest_sha256=stg_sha, lane_id=norm_lane, verify_holdout=False, no_cache=no_cache,
+    )
+    if not isinstance(cached, dict) or cached.get("exit_code") != 0:
+        return None
+    metrics = cached.get("metrics")
+    if not isinstance(metrics, dict) or (with_coverage and "true_branch_coverage_pct" not in metrics):
+        return None
+    return dict(metrics)
+
+
+def _write_qbm_cached_metrics(
+    ws_root: Path, cache_key: str, stg_sha: str, norm_lane: Optional[str], rc: int, result: dict, no_cache: bool
+) -> None:
+    if no_cache or not cache_key or rc != 0:
+        return
+    write_cached_evidence(
+        ws_root, cache_key, {"exit_code": 0, "metrics": result}, command_kind="qbm_live_pytest",
+        staging_manifest_sha256=stg_sha, lane_id=norm_lane, verify_holdout=False, no_cache=no_cache,
+    )
+
+
+def _resolve_effective_base_duration(
+    duration_s: float, with_coverage: bool, ws_root: Path, stg_dir: Optional[Path], include_staging: bool
+) -> float:
+    if not with_coverage:
+        return duration_s
+    prev_dur = _read_existing_pytest_duration(ws_root, stg_dir, include_staging)
+    return prev_dur if prev_dur is not None else duration_s
+
+
 def measure_live_pytest_metrics(
     workspace_root: Optional[Path] = None,
     with_coverage: bool = False,
@@ -145,6 +236,7 @@ def measure_live_pytest_metrics(
     lane_id: Optional[str] = None,
     staging_dir: Optional[Path] = None,
     include_staging: bool = True,
+    no_cache: bool = False,
 ) -> dict:
     """Esegue pytest reale NVMe (solo produzione se include_staging=False, altrimenti overlay)."""
     ws_root, stg_dir, norm_lane, deleted_rel = _resolve_qbm_ws_and_stg(
@@ -155,6 +247,9 @@ def measure_live_pytest_metrics(
     sast_cnt = _measure_live_sast_violations(ws_root, deleted_rel, stg_dir=stg_dir, include_staging=include_staging)
     if not overlay_tests:
         return _format_qbm_live_result({}, {}, 0.0, 0, skills_cnt, sast_cnt)
+    cache_key, stg_sha = _build_qbm_cache_ctx(ws_root, stg_dir, norm_lane, include_staging, with_coverage, overlay_tests, skills_cnt, sast_cnt, no_cache)
+    if (cached_metrics := _read_qbm_cached_metrics(ws_root, cache_key, stg_sha, norm_lane, with_coverage, no_cache)) is not None:
+        return cached_metrics
 
     env = _build_qbm_env()
     sub_mod = _facade_attr("subprocess", subprocess)
@@ -182,4 +277,10 @@ def measure_live_pytest_metrics(
     finally:
         if mirror_dir is not None:
             safe_rmtree(mirror_dir.parent)
-    return _format_qbm_live_result(parsed, cov_metrics, duration_s, rc, skills_cnt, sast_cnt)
+    base_dur_s = _resolve_effective_base_duration(duration_s, with_coverage, ws_root, stg_dir, include_staging)
+    result = _format_qbm_live_result(
+        parsed, cov_metrics, base_dur_s, rc, skills_cnt, sast_cnt,
+        cov_duration_s=duration_s if with_coverage else None,
+    )
+    _write_qbm_cached_metrics(ws_root, cache_key, stg_sha, norm_lane, rc, result, no_cache)
+    return result

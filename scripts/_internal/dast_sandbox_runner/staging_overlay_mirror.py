@@ -12,6 +12,7 @@ from _internal.nk_common.lane_paths import is_lane_container_entry
 from _internal.nk_common.nvme_mirror_helpers import (
     _ROOT_ALLOWED_SUFFIXES,
     _ROOT_FILES,
+    _is_mirror_ignored_name,
     _iter_mirror_subdir_names,
     _mirror_project_base,
 )
@@ -72,35 +73,44 @@ def _dir_exceeds_bytes(dir_path: Path, max_bytes: int) -> bool:
     return False
 
 
+def _should_ignore_sandbox_entry(
+    cand: Path, name: str, src_path: Path, root_resolved: Path, in_trk: bool, in_heavy_dir: bool, max_heavy_bytes: int
+) -> bool:
+    """Decide in sicurezza se escludere cand dalla copia Shadow Sandbox."""
+    try:
+        if _is_mirror_ignored_name(name, src_path, in_trk) or _is_blocked_reparse(cand, root_resolved):
+            return True
+        if not (in_heavy_dir or name.lower() == "data"):
+            return False
+        return (cand.is_file() and cand.stat().st_size > max_heavy_bytes) or (
+            cand.is_dir() and _dir_exceeds_bytes(cand, max_heavy_bytes)
+        )
+    except OSError:
+        return True
+
+
 def _build_sandbox_ignore_fn(
     root: Path, max_heavy_bytes: int
 ) -> Callable[[str, List[str]], set[str]]:
-    """Costruisce la funzione ignore per shutil.copytree con blocco symlink, junction e file pesanti."""
+    """Costruisce ignore per copytree bloccando segreti (.env/.key/.pem/.db), reparse e data pesanti."""
     root_resolved = root.resolve()
+    trk_root = (root_resolved / "nk_tracking").resolve()
     base_ignore = shutil.ignore_patterns(
         "__pycache__", "*.pyc", "*.pyo", ".pytest_cache", ".git",
         ".venv", "venv", "node_modules", ".wal", ".mypy_cache", ".ruff_cache",
+        "*.pem", "*.key", ".env", ".env.*",
     )
 
     def _sandbox_ignore_heavy(src: str, names: List[str]) -> set[str]:
         ignored = set(base_ignore(src, names))
         src_path = Path(src)
-        parts_lower = {pt.lower() for pt in src_path.parts}
-        in_heavy_dir = "data" in parts_lower
+        src_res = src_path.resolve()
+        in_trk = src_res == trk_root or trk_root in src_res.parents
+        in_heavy_dir = "data" in {pt.lower() for pt in src_path.parts}
         for name in names:
-            if name in ignored:
-                continue
-            cand = src_path / name
-            try:
-                if _is_blocked_reparse(cand, root_resolved):
-                    ignored.add(name)
-                    continue
-                if in_heavy_dir or name.lower() == "data":
-                    if cand.is_file() and cand.stat().st_size > max_heavy_bytes:
-                        ignored.add(name)
-                    elif cand.is_dir() and _dir_exceeds_bytes(cand, max_heavy_bytes):
-                        ignored.add(name)
-            except OSError:
+            if name not in ignored and _should_ignore_sandbox_entry(
+                src_path / name, name, src_path, root_resolved, in_trk, in_heavy_dir, max_heavy_bytes
+            ):
                 ignored.add(name)
         return ignored
 
@@ -172,7 +182,7 @@ def _copy_allowed_root_files(
     """Copia directory extra non escluse e file radice autorizzati nella ShadowSandbox."""
     allowed_root_names = set(_ROOT_FILES)
     allowed_root_exts = {".py", *_ROOT_ALLOWED_SUFFIXES}
-    excluded_root_suffixes = (".db", ".sqlite", ".sqlite3", ".env", ".zip", ".wal", ".shm")
+    excluded_root_suffixes = (".db", ".sqlite", ".sqlite3", ".env", ".zip", ".wal", ".shm", ".pem", ".key")
     seen_dirs = copied_dirs if copied_dirs is not None else set(_MIRROR_DIRS)
     for item in root.iterdir():
         if _is_blocked_reparse(item, root_resolved):

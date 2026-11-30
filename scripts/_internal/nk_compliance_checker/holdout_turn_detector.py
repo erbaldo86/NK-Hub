@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
+
+from _internal.nk_common.shell_utils import split_shell_segments
 
 try:
     import nk_transcript_tools as _tt
@@ -18,36 +20,16 @@ except ImportError:
     from scripts import nk_transcript_tools as _tt  # type: ignore[no-redef]
 
 _WRITE_TOOLS = frozenset((
-    "write_to_file",
-    "write_file",
-    "replace_file_content",
-    "edit_file",
-    "notebook_edit",
-    "multi_replace_file_content",
+    "write_to_file", "write_file", "replace_file_content",
+    "edit_file", "notebook_edit", "multi_replace_file_content",
 ))
 _READ_SEARCH_TOOLS = frozenset(_tt.READ_FILE_TOOLS) | frozenset((
-    "grep_search",
-    "find_by_name",
-    "list_dir",
-    "multi_grep",
-    "view_file",
-    "view_file_outline",
-    "view_code_item",
+    "grep_search", "find_by_name", "list_dir", "multi_grep",
+    "view_file", "view_file_outline", "view_code_item",
 ))
-_ARG_INSPECT_KEYS = (
-    "TargetFile",
-    "Path",
-    "AbsolutePath",
-    "SearchPath",
-    "Directory",
-    "Pattern",
-    "Query",
-    "NotebookPath",
-    "file",
-    "path",
-    "file_path",
-    "query",
-    "pattern",
+_PATH_INSPECT_KEYS = (
+    "TargetFile", "Path", "AbsolutePath", "SearchPath",
+    "Directory", "NotebookPath", "file", "path", "file_path",
 )
 _TEST_PATH_TOK_RE = r"(?:^|[/\\\s\"'(])tests[/\\]"
 _SHELL_WRITE_ACTIONS_RE = (
@@ -67,6 +49,15 @@ _HOLDOUT_TOKEN_BOUNDARY_RE = re.compile(
     r"(?:^|[/\\\s\"'=:,])(?:oracle_holdout|nk_holdout|oracle_lock_holdout|tests_holdout_lock)(?:\.json)?(?=$|[/\\\s\"'.,:;])",
     re.IGNORECASE,
 )
+_HOLDOUT_PATH_SEG_RE = re.compile(
+    r"(?:[/\\](?:oracle_holdout|nk_holdout)\b|\b(?:oracle_holdout|nk_holdout)[/\\]|\b(?:oracle_lock_holdout|tests_holdout_lock)\.json\b)",
+    re.IGNORECASE,
+)
+_SAFE_CODE_SEARCH_PATH_RE = re.compile(
+    r"(?:^|/)(?:scripts|tests|\.agents|nk_genome|\.staging/(?:scripts|tests|\.agents|nk_genome))(?:/|$)",
+    re.IGNORECASE,
+)
+_SEARCH_CMD_VERBS = frozenset(("select-string", "sls", "grep", "rg", "findstr"))
 _PY_VERBS = frozenset(("python", "python.exe", "python3", "python3.exe", "py", "py.exe"))
 _SHORT_PY_FLAG_RE = re.compile(r"^-[bsueioqv]+$", re.IGNORECASE)
 _INLINE_SHELL_HAZARD_RE = re.compile(r"`|\$\(|\$\{|[<>|;\r\n]|(?:^|\s)-(?:c|command|enc|encodedcommand|e|ec)\b", re.IGNORECASE)
@@ -77,40 +68,7 @@ def _norm_path(raw: Any) -> str:
 
 
 def _split_shell_segments(cmd_str: str) -> List[str]:
-    segs: List[str] = []
-    cur: List[str] = []
-    quote = ""
-    i, n = 0, len(cmd_str)
-    while i < n:
-        ch = cmd_str[i]
-        if quote:
-            cur.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < n:
-                cur.append(cmd_str[i + 1])
-                i += 2
-                continue
-            if ch == quote:
-                quote = ""
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            cur.append(ch)
-            i += 1
-            continue
-        if ch in (";", "|", "\n", "\r") or cmd_str[i : i + 2] in ("&&", "||"):
-            seg = "".join(cur).strip()
-            if seg:
-                segs.append(seg)
-            cur = []
-            i += 2 if cmd_str[i : i + 2] in ("&&", "||") else 1
-            continue
-        cur.append(ch)
-        i += 1
-    tail = "".join(cur).strip()
-    if tail:
-        segs.append(tail)
-    return segs
+    return split_shell_segments(cmd_str)
 
 
 def _is_pure_authorized_script_seg(seg: str, allowed_scripts: Tuple[str, ...]) -> bool:
@@ -134,22 +92,71 @@ def _is_pure_authorized_script_seg(seg: str, allowed_scripts: Tuple[str, ...]) -
     return bool(re.fullmatch(pat, script_tok, re.IGNORECASE))
 
 
+def _extract_search_path_candidates(args: Sequence[str]) -> Tuple[List[str], List[str]]:
+    path_cands: List[str] = []
+    pos_args: List[str] = []
+    skip_val = False
+    expect_path = False
+    for tok in args:
+        low_t = tok.lower()
+        if expect_path:
+            path_cands.append(tok)
+            expect_path = False
+        elif skip_val:
+            skip_val = False
+        elif low_t in ("-path", "-literalpath"):
+            expect_path = True
+        elif low_t in ("-pattern", "-e", "-f"):
+            skip_val = True
+        elif not low_t.startswith(("-", "/")):
+            pos_args.append(tok)
+    if len(pos_args) >= 2:
+        path_cands.extend(pos_args[1:])
+    return path_cands, pos_args
+
+
+def _validate_safe_search_paths(args: Sequence[str]) -> bool:
+    if any(_HOLDOUT_PATH_SEG_RE.search(tok) for tok in args):
+        return False
+    path_cands, pos_args = _extract_search_path_candidates(args)
+    if not path_cands:
+        return False
+    if len(pos_args) == 1 and _HOLDOUT_TOKEN_BOUNDARY_RE.search(pos_args[0]):
+        return False
+    if any(_HOLDOUT_TOKEN_BOUNDARY_RE.search(pc) for pc in path_cands):
+        return False
+    return all(_SAFE_CODE_SEARCH_PATH_RE.search(pc.replace("\\", "/")) for pc in path_cands)
+
+
+def _is_safe_code_pattern_search_seg(seg: str) -> bool:
+    """Consente Select-String/grep/rg/findstr su scripts/tests/.agents per query letterali."""
+    try:
+        raw_toks = shlex.split(seg, posix=False)
+    except ValueError:
+        raw_toks = seg.split()
+    words = [t.strip("\"'") for t in raw_toks if t.strip("\"'")]
+    idx = 1 if len(words) > 1 and words[0] == "&" else 0
+    if idx >= len(words) or os.path.basename(words[idx]).lower() not in _SEARCH_CMD_VERBS:
+        return False
+    return _validate_safe_search_paths(words[idx + 1 :])
+
+
 def _cmd_reads_holdout(cmd_low: str) -> bool:
-    """Verifica accessi holdout non autorizzati su confini di comando e token reali."""
+    """Verifica accessi holdout non autorizzati distinguendo search su scripts/tests/.agents."""
     if not cmd_low:
         return False
     for seg in _split_shell_segments(cmd_low):
         if _is_pure_authorized_script_seg(seg, ("platform_runner", "dast_sandbox_runner", "win32_2pc_engine")):
             continue
-        if _HOLDOUT_TOKEN_BOUNDARY_RE.search(seg):
+        if _HOLDOUT_TOKEN_BOUNDARY_RE.search(seg) and not _is_safe_code_pattern_search_seg(seg):
             return True
     return False
 
 
 def is_holdout_read_call(tname: str, args: Dict[str, Any]) -> bool:
-    """Rileva accessi in lettura/ricerca su oracle_holdout o nk_holdout."""
+    """Rileva accessi in lettura/ricerca su oracle_holdout o nk_holdout tramite chiavi path."""
     if tname in _READ_SEARCH_TOOLS:
-        vals = [_tt.clean_tool_str(args.get(key) or "").replace("\\", "/").lower() for key in _ARG_INSPECT_KEYS]
+        vals = [_tt.clean_tool_str(args.get(key) or "").replace("\\", "/").lower() for key in _PATH_INSPECT_KEYS]
         return any(_HOLDOUT_TOKEN_BOUNDARY_RE.search(val) for val in vals if val)
     if tname == "run_command":
         return _cmd_reads_holdout(_tt.clean_tool_str(args.get("CommandLine") or args.get("command") or "").replace("\\", "/").lower())

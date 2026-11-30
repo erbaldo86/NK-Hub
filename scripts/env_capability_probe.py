@@ -13,60 +13,55 @@ import importlib.util
 import json
 import locale
 import os
+import pkgutil
 import platform
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-_scripts_dir = Path(__file__).resolve().parent
-_workspace_root = (
-    _scripts_dir.parent.parent
-    if _scripts_dir.parent.name == ".staging"
-    else _scripts_dir.parent
-)
-if str(_workspace_root) not in sys.path:
-    sys.path.insert(0, str(_workspace_root))
-if str(_scripts_dir) not in sys.path:
-    sys.path.insert(0, str(_scripts_dir))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
+_workspace_root = _PROD_SCRIPTS.parent
+for _p in (str(_workspace_root), str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.io import atomic_write_json
-from _internal.nk_common.paths import reconfigure_streams
+    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
+    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+    _stg_nkc_dir = str(_SCRIPT_DIR / "_internal" / "nk_common")
+    if isinstance(_stg_nkc.__path__, list):
+        if _stg_nkc_dir in _stg_nkc.__path__:
+            _stg_nkc.__path__.remove(_stg_nkc_dir)
+        _stg_nkc.__path__.insert(0, _stg_nkc_dir)
+
+from _internal.nk_common.io import atomic_write_json  # noqa: E402
+from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 
 STANDARD_MODULES_TO_PROBE: List[str] = [
-    "sqlite3",
-    "json",
-    "csv",
-    "re",
-    "asyncio",
-    "pathlib",
-    "typing",
+    "sqlite3", "json", "csv", "re", "asyncio", "pathlib", "typing",
 ]
 
 THIRD_PARTY_MODULES_TO_PROBE: List[str] = [
-    "fastapi",
-    "pydantic",
-    "pytest",
-    "uvicorn",
-    "httpx",
-    "psutil",
-    "pywin32",
-    "sqlalchemy",
+    "fastapi", "pydantic", "pytest", "pytest-cov", "pytest-asyncio",
+    "uvicorn", "httpx", "psutil", "pywin32", "sqlalchemy",
 ]
 
 CORE_HUB_MODULES: List[str] = [
-    "pydantic",
-    "psutil",
-    "pytest",
+    "pydantic", "psutil", "pytest", "pytest-cov", "pytest-asyncio",
 ]
 
 OPTIONAL_APP_MODULES: List[str] = [
-    "fastapi",
-    "uvicorn",
-    "httpx",
-    "pywin32",
-    "sqlalchemy",
+    "fastapi", "uvicorn", "httpx", "pywin32", "sqlalchemy",
 ]
+
+_IMPORT_ALIAS_MAP: Dict[str, str] = {
+    "pywin32": "win32api",
+    "pytest-cov": "pytest_cov",
+    "pytest-asyncio": "pytest_asyncio",
+}
 
 
 def check_module_availability(module_name: str) -> Dict[str, Any]:
@@ -79,10 +74,7 @@ def check_module_availability(module_name: str) -> Dict[str, Any]:
         "location": None,
         "error": None,
     }
-
-    target_import = cleaned_name
-    if cleaned_name.lower() == "pywin32":
-        target_import = "win32api"
+    target_import = _IMPORT_ALIAS_MAP.get(cleaned_name.lower(), cleaned_name)
 
     try:
         spec = importlib.util.find_spec(target_import)
@@ -111,9 +103,7 @@ def check_module_availability(module_name: str) -> Dict[str, Any]:
 
     if version is None:
         try:
-            mod = sys.modules.get(target_import)
-            if mod is None:
-                mod = importlib.import_module(target_import)
+            mod = sys.modules.get(target_import) or importlib.import_module(target_import)
             ver_attr = getattr(mod, "__version__", None)
             if ver_attr is not None:
                 version = str(ver_attr)
@@ -122,9 +112,7 @@ def check_module_availability(module_name: str) -> Dict[str, Any]:
 
     stdlib_names = getattr(sys, "stdlib_module_names", set())
     if version is None and cleaned_name in stdlib_names:
-        version = (
-            f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-        )
+        version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 
     result["version"] = version
     return result
@@ -148,15 +136,16 @@ def probe_environment() -> Dict[str, Any]:
         "is_64bit": sys.maxsize > (2**32),
     }
 
+    sys_low = platform.system().lower()
     os_info: Dict[str, Any] = {
         "system": platform.system(),
         "release": platform.release(),
         "version": platform.version(),
         "platform": platform.platform(),
         "name": os.name,
-        "is_windows": platform.system().lower() == "windows",
-        "is_linux": platform.system().lower() == "linux",
-        "is_darwin": platform.system().lower() == "darwin",
+        "is_windows": sys_low == "windows",
+        "is_linux": sys_low == "linux",
+        "is_darwin": sys_low == "darwin",
     }
 
     encoding_info: Dict[str, Any] = {
@@ -175,34 +164,18 @@ def probe_environment() -> Dict[str, Any]:
         "architecture": platform.architecture()[0],
     }
 
-    std_modules_map: Dict[str, Dict[str, Any]] = {}
-    for mod_name in STANDARD_MODULES_TO_PROBE:
-        std_modules_map[mod_name] = check_module_availability(mod_name)
-
-    third_party_map: Dict[str, Dict[str, Any]] = {}
-    for mod_name in THIRD_PARTY_MODULES_TO_PROBE:
-        third_party_map[mod_name] = check_module_availability(mod_name)
-
-    core_hub_map: Dict[str, Dict[str, Any]] = {
-        m: third_party_map.get(m, check_module_availability(m))
-        for m in CORE_HUB_MODULES
-    }
-    optional_app_map: Dict[str, Dict[str, Any]] = {
-        m: third_party_map.get(m, check_module_availability(m))
-        for m in OPTIONAL_APP_MODULES
-    }
+    std_modules_map = {m: check_module_availability(m) for m in STANDARD_MODULES_TO_PROBE}
+    third_party_map = {m: check_module_availability(m) for m in THIRD_PARTY_MODULES_TO_PROBE}
+    core_hub_map = {m: third_party_map.get(m, check_module_availability(m)) for m in CORE_HUB_MODULES}
+    optional_app_map = {m: third_party_map.get(m, check_module_availability(m)) for m in OPTIONAL_APP_MODULES}
 
     all_std_ok = all(info["available"] for info in std_modules_map.values())
     all_core_ok = all(info["available"] for info in core_hub_map.values())
     total_probed = len(std_modules_map) + len(third_party_map)
     total_available = sum(
-        1
-        for m in list(std_modules_map.values()) + list(third_party_map.values())
-        if m["available"]
+        1 for m in list(std_modules_map.values()) + list(third_party_map.values()) if m["available"]
     )
-    total_missing = total_probed - total_available
-
-    report: Dict[str, Any] = {
+    return {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "python": python_info,
         "os": os_info,
@@ -215,14 +188,20 @@ def probe_environment() -> Dict[str, Any]:
         "summary": {
             "total_probed": total_probed,
             "available_count": total_available,
-            "missing_count": total_missing,
+            "missing_count": total_probed - total_available,
             "all_standard_available": all_std_ok,
             "all_core_hub_available": all_core_ok,
             "status": "PASS" if (all_std_ok and all_core_ok) else "DEGRADED",
         },
     }
 
-    return report
+
+def _append_section_lines(lines: List[str], title: str, mapping: Dict[str, Any]) -> None:
+    lines.extend(("-" * 80, title))
+    for name, info in mapping.items():
+        status = "[AVAILABLE]" if info["available"] else "[MISSING]"
+        ver = f"v{info['version']}" if info["version"] else ""
+        lines.append(f"  {status:12} {name:15} {ver}")
 
 
 def format_human_readable(data: Dict[str, Any]) -> str:
@@ -235,36 +214,30 @@ def format_human_readable(data: Dict[str, Any]) -> str:
         f"Python:      {data['python']['version'].split()[0]} ({data['python']['implementation']})",
         f"Executable:  {data['python']['executable']}",
         f"OS:          {data['os']['system']} {data['os']['release']}",
-        "-" * 80,
-        "[STANDARD LIBRARY MODULES]",
     ]
+    for title, mapping in (
+        ("[STANDARD LIBRARY MODULES]", data.get("standard_modules", {})),
+        ("[CORE HUB MODULES]", data.get("core_hub_modules", {})),
+        ("[OPTIONAL APP MODULES]", data.get("optional_app_modules", {})),
+    ):
+        _append_section_lines(lines, title, mapping)
 
-    for name, info in data["standard_modules"].items():
-        status = "[AVAILABLE]" if info["available"] else "[MISSING]"
-        ver = f"v{info['version']}" if info["version"] else ""
-        lines.append(f"  {status:12} {name:15} {ver}")
-
-    lines.append("-" * 80)
-    lines.append("[CORE HUB MODULES]")
-    for name, info in data.get("core_hub_modules", {}).items():
-        status = "[AVAILABLE]" if info["available"] else "[MISSING]"
-        ver = f"v{info['version']}" if info["version"] else ""
-        lines.append(f"  {status:12} {name:15} {ver}")
-
-    lines.append("-" * 80)
-    lines.append("[OPTIONAL APP MODULES]")
-    for name, info in data.get("optional_app_modules", {}).items():
-        status = "[AVAILABLE]" if info["available"] else "[MISSING]"
-        ver = f"v{info['version']}" if info["version"] else ""
-        lines.append(f"  {status:12} {name:15} {ver}")
-
-    lines.append("=" * 80)
     summary = data["summary"]
-    lines.append(
-        f"STATUS: {summary['status']} | Available: {summary['available_count']}/{summary['total_probed']}"
-    )
-    lines.append("=" * 80)
+    lines.extend([
+        "=" * 80,
+        f"STATUS: {summary['status']} | Available: {summary['available_count']}/{summary['total_probed']}",
+        "=" * 80,
+    ])
     return "\n".join(lines)
+
+
+def _export_probe_report(export_arg: str, report: Dict[str, Any], quiet: bool) -> None:
+    export_path = Path(export_arg)
+    ok, err_msg = atomic_write_json(export_path, report, indent=2, ensure_ascii=True)
+    if not ok:
+        raise OSError(f"Esportazione fallita su {export_path}: {err_msg}")
+    if not quiet:
+        print(f"[EXPORT] Report successfully written to: {export_path}")
 
 
 def main() -> int:
@@ -273,25 +246,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="NK Hub Generation 1.0.0-Generation Environment Capability Probe",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Stampa il rapporto in formato JSON",
-    )
-    parser.add_argument(
-        "--check-module",
-        type=str,
-        default=None,
-        metavar="NAME",
-        help="Verifica la disponibilita di un singolo modulo",
-    )
-    parser.add_argument(
-        "--export",
-        type=str,
-        default=None,
-        metavar="PATH",
-        help="Esporta il rapporto completo nel percorso file JSON specificato",
-    )
+    parser.add_argument("--json", action="store_true", help="Stampa il rapporto in formato JSON")
+    parser.add_argument("--check-module", type=str, default=None, metavar="NAME", help="Verifica la disponibilita di un singolo modulo")
+    parser.add_argument("--export", type=str, default=None, metavar="PATH", help="Esporta il rapporto completo nel percorso file JSON specificato")
+    parser.add_argument("--strict", action="store_true", help="Restituisce codice 1 se status != PASS")
 
     args = parser.parse_args()
 
@@ -309,24 +267,14 @@ def main() -> int:
     report = probe_environment()
 
     if args.export:
-        export_path = Path(args.export)
-        ok, err_msg = atomic_write_json(
-            export_path,
-            report,
-            indent=2,
-            ensure_ascii=True,
-        )
-        if not ok:
-            raise OSError(f"Esportazione fallita su {export_path}: {err_msg}")
-        if not args.json:
-            print(f"[EXPORT] Report successfully written to: {export_path}")
+        _export_probe_report(args.export, report, bool(args.json))
 
     if args.json:
         print(json.dumps(report, indent=2))
     elif not args.export:
         print(format_human_readable(report))
 
-    return 0
+    return 1 if (args.strict and report["summary"]["status"] != "PASS") else 0
 
 
 if __name__ == "__main__":

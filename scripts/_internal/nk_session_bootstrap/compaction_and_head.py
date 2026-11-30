@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from ..nk_common import transcript_guards as _nk_guards
 from ..nk_common.thresholds import _safe_pos_int, load_saturation_thresholds
@@ -92,7 +92,7 @@ def _compute_fast_traffic_light(
     if safe_steps < green_steps and effective_tokens < green_tokens:
         status = "GREEN"
     elif safe_steps < red_steps and effective_tokens < red_tokens:
-        status = "YELLOW"
+        status = "WARN"
     else:
         status = "RED"
 
@@ -117,74 +117,8 @@ def _is_compaction_record_dict(rec: Dict[str, Any]) -> bool:
 
 
 def is_subagent_transcript_head(head_bytes: bytes) -> bool:
-    """Restituisce True se le prime 5 righe (step_index <= 2) identificano un sub-agente."""
-    if not head_bytes:
-        return False
-    lines_seen = 0
-    saw_user_turn = False
-    fallback_nonjson: List[str] = []
-    for raw_ln in head_bytes.splitlines():
-        ln = raw_ln.strip()
-        if not ln:
-            continue
-        lines_seen += 1
-        if lines_seen > 5:
-            break
-        try:
-            rec = json.loads(ln.decode("utf-8", errors="replace"))
-        except Exception:
-            fallback_nonjson.append(ln.decode("utf-8", errors="replace"))
-            continue
-        if not isinstance(rec, dict):
-            continue
-        step_idx = rec.get("step_index")
-        if (
-            isinstance(step_idx, int)
-            and not isinstance(step_idx, bool)
-            and step_idx > 2
-        ):
-            break
-        src = str(rec.get("source", rec.get("role", ""))).strip().upper()
-        text_dump = json.dumps(rec, ensure_ascii=False)
-        if (
-            "<Agent System Instructions>" in text_dump
-            and "<subagent_reminder>" in text_dump
-        ):
-            return True
-        if (
-            "[Message]" in text_dump
-            and "sender=" in text_dump
-            and "<env_capsule>" in text_dump
-        ):
-            return True
-        if src == "USER":
-            saw_user_turn = True
-            return False
-        if not saw_user_turn and (
-            src == "SYSTEM"
-            or ("<SYSTEM_MESSAGE>" in text_dump and "[Message]" in text_dump)
-            or ("[Message]" in text_dump and "sender=" in text_dump)
-            or "<subagent_reminder>" in text_dump
-        ):
-            return True
-
-    for text_head in fallback_nonjson:
-        if (
-            "<Agent System Instructions>" in text_head
-            and "<subagent_reminder>" in text_head
-        ):
-            return True
-        if '"source": "USER"' in text_head or '"source":"USER"' in text_head:
-            return False
-        if '"source": "SYSTEM"' in text_head or '"source":"SYSTEM"' in text_head:
-            return True
-        if (
-            "[Message]" in text_head
-            and "sender=" in text_head
-            and "<env_capsule>" in text_head
-        ):
-            return True
-    return False
+    """Delega il rilevamento TV-03 su bytes a nk_common.transcript_guards.is_subagent_head_bytes."""
+    return _nk_guards.is_subagent_head_bytes(head_bytes)
 
 
 def count_lines_binary_64kb(transcript_file: Path, t_size: int) -> int:

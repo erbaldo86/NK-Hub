@@ -31,7 +31,7 @@ init_nk_facade(__file__, pkg="test_grid_gardener")
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Grid-7 Portfolio Gardener & 3-Zone Governor (NK-GEN-5.0.0)")
+    p = argparse.ArgumentParser(description="Grid-7 Portfolio Gardener & 3-Zone Governor (v1.0.0-Generation)")
     p.add_argument("--audit-all-grids", action="store_true", help="Valuta tutte le griglie G0..G6 rispetto a 3-Zone e rho_g")
     p.add_argument("--grid", type=str, default=None, choices=CANONICAL_GRID_IDS, help="Griglia singola da analizzare")
     p.add_argument("--analyze", action="store_true", help="Produce proposte di razionalizzazione (sola lettura/proposta)")
@@ -40,6 +40,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workspace-root", type=str, default=None, help="Root NK_Hub opzionale")
     p.add_argument("--json", action="store_true", help="Output JSON strict")
     return p
+
+
+def _has_grid_cap_violation(violations: Sequence[str], target_grids: Sequence[str]) -> bool:
+    for v in violations:
+        text = str(v)
+        for gid in target_grids:
+            if text.startswith((f"GRID_CAP_EXCEEDED:{gid}:", f"GRID_TIER_CAP_EXCEEDED:{gid}:")):
+                return True
+    return False
 
 
 def _evaluate_grid_rows(ws_root: Path, lane_id: Optional[str], grid_filter: Optional[str]) -> Dict[str, Any]:
@@ -53,7 +62,7 @@ def _evaluate_grid_rows(ws_root: Path, lane_id: Optional[str], grid_filter: Opti
 
     target_grids = [grid_filter] if grid_filter else list(CANONICAL_GRID_IDS)
     rows: List[Dict[str, Any]] = []
-    any_blocked = False
+    any_blocked = _has_grid_cap_violation(cap_rep.violations, target_grids)
     for gid in target_grids:
         spec = manifest.grids[gid]
         act = select_test_portfolio_action(
@@ -85,7 +94,7 @@ def _attach_kill_matrix(ws_root: Path, lane_id: Optional[str], grid_id: str, sum
     all_scripts = sorted(_collect_overlay_scripts(ws_root, lane_id=lane_id).keys())
     grid_scripts = [s for s in all_scripts if map_script_to_grid(s, manifest) == grid_id]
     grid_tests = [*spec.fast_files, *spec.integration_files]
-    km = build_grid_kill_matrix(ws_root, grid_id, grid_scripts[:8], grid_tests, lane_id=lane_id)
+    km = build_grid_kill_matrix(ws_root, grid_id, grid_scripts, grid_tests, lane_id=lane_id)
     summary["kill_matrix_analysis"] = km
 
 

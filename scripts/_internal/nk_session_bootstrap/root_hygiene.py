@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from pathlib import Path
@@ -15,6 +14,7 @@ from _internal.nk_common.wal_scope import has_scoped_active_wal
 from _internal.nk_common.win32_mutex import is_win32_handle_valid
 
 from . import constants as _consts
+from .root_hygiene_helpers import verify_baseline  # noqa: F401
 from .wal_hygiene import release_2pc_mutex, try_acquire_2pc_mutex_nonblocking
 
 
@@ -295,84 +295,3 @@ def check_root_hygiene(
         if passed
         else f"Pollution detected in: {detected}",
     }
-
-
-def verify_baseline(
-    self_obj: Any, cached: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
-    """Verifica che quality_baseline.json esista e abbia pass rate pari a 100%."""
-    baseline_path: Optional[Path] = None
-    b_stat: Any = None
-    if self_obj._cached_baseline_stat is not None:
-        baseline_path, b_stat = self_obj._cached_baseline_stat
-    else:
-        staging_baseline = (
-            self_obj.workspace_root / ".staging" / "nk_tracking" / "quality_baseline.json"
-        )
-        prod_baseline = self_obj.workspace_root / "nk_tracking" / "quality_baseline.json"
-        for cand in (staging_baseline, prod_baseline):
-            try:
-                b_stat = os.stat(cand)
-                baseline_path = cand
-                self_obj._cached_baseline_stat = (cand, b_stat)
-                break
-            except OSError:
-                continue
-
-    if baseline_path is None or b_stat is None:
-        return {"passed": False, "details": "quality_baseline.json missing."}
-
-    if cached is not None:
-        cached_b_meta = cached.get("baseline_stat")
-        cached_b_chk = cached.get("checks", {}).get("quality_baseline")
-        if (
-            isinstance(cached_b_meta, list)
-            and len(cached_b_meta) == 3
-            and cached_b_meta[0] == str(baseline_path)
-            and int(cached_b_meta[1]) == b_stat.st_mtime_ns
-            and int(cached_b_meta[2]) == b_stat.st_size
-            and isinstance(cached_b_chk, dict)
-        ):
-            import copy
-
-            return copy.deepcopy(cached_b_chk)
-
-    try:
-        data = json.loads(baseline_path.read_text(encoding="utf-8"))
-        metrics = (
-            data.get("metrics", {}) if isinstance(data.get("metrics"), dict) else {}
-        )
-        raw_pct = metrics.get("unit_tests_pass_pct")
-        if isinstance(raw_pct, dict) and "value" in raw_pct:
-            unit_pass = float(raw_pct["value"])
-        elif isinstance(raw_pct, (int, float)):
-            unit_pass = float(raw_pct)
-        elif data.get("pass_rate_pct") is not None:
-            unit_pass = float(data["pass_rate_pct"])
-        elif data.get("pass_rate") is not None:
-            unit_pass = float(data["pass_rate"])
-        else:
-            unit_pass = 0.0
-
-        raw_tot = metrics.get("unit_tests_total") or metrics.get("total_golden_tests")
-        if isinstance(raw_tot, dict) and "value" in raw_tot:
-            total_tests = int(raw_tot["value"])
-        elif isinstance(raw_tot, (int, float)):
-            total_tests = int(raw_tot)
-        else:
-            total_tests = int(
-                data.get("total_tests")
-                or data.get("golden_tests_count")
-                or data.get("passed_tests")
-                or 0
-            )
-
-        passed = unit_pass >= 100.0
-        return {
-            "passed": passed,
-            "unit_pass_pct": unit_pass,
-            "total_tests": total_tests,
-            "details": f"Baseline pass rate: {unit_pass}%",
-        }
-    except Exception as exc:
-        return {"passed": False, "details": str(exc)}

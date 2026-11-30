@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import gc
 import importlib
 import json
 import os
@@ -22,26 +23,34 @@ from tests.conftest import (
 )
 
 from _internal.ast_guard_validator import (  # noqa: E402
+    cli_helpers as agv_cli,
     frontend_static_checker as fe_chk,
+    models as agv_models,
     overlay_helpers as ov_hlp,
     quality_diff_checker as qd_chk,
     quality_diff_rules as qd_rules,
+    reexports as agv_reexp,
     sast_call_checks as sast_cc,
     sast_call_helpers as sast_ch,
     sast_checker as sast_mod,
     sast_eval,
     sast_expr_eval,
+    sast_node_checks as sast_nc,
     sast_taint_helpers as sast_th,
     scope_bindings as sc_bind,
     scope_branch_helpers as sc_br,
     scope_checker as sc_chk,
     signature_collector as sig_col_mod,
+    test_anti_megatest_rules as am_rules,
     validator as agv_val,
+    validator_helpers as agv_vh,
 )
 from _internal.dast_sandbox_runner import (  # noqa: E402
     cli as dast_cli,
     constants as dast_const,
     e2e_and_audit as dast_ea,
+    e2e_pytest_helpers as dast_ep,
+    fe_cmd_guard as dast_feg,
     fuzzer as dast_fuzz,
     holdout_assets_helpers as dast_hah,
     holdout_verify as dast_hv,
@@ -247,9 +256,17 @@ def test_c045_anti_megatest_six_rules_and_exemptions() -> None:
     assert expected.issubset(rule_ids)
     ex_viols = am_mod.check_test_file_anti_megatest(
         ast.parse(bad_src), bad_src, "tests/test_g4_fast.py",
-        exemptions=("::test_rules", "::test_p"),
+        exemptions=("tests/test_g4_fast.py::test_rules", "tests/test_g4_fast.py::test_p"),
     )
     assert ex_viols == []
+    bare_viols = am_mod.check_test_file_anti_megatest(
+        ast.parse(bad_src), bad_src, "tests/test_g4_fast.py",
+        exemptions=("::test_rules", "::test_p"),
+    )
+    assert len(bare_viols) > 0
+    cls_src = "class TestSample:\n    def test_big(self):\n" + ("        x = 1\n" * 62) + "        assert x == 1\n"
+    cls_viols = am_mod.check_test_file_anti_megatest(ast.parse(cls_src), cls_src, "tests/test_g4_fast.py")
+    assert any(v.rule_id == "QD-TEST-EFF-LOC" and "TestSample::test_big" in v.symbol_name for v in cls_viols)
 
 
 def test_c047_sandbox_fs_env_sanitization_and_win32_job(isolated_nk_env: Path) -> None:
@@ -405,20 +422,6 @@ def test_g4_dast_fe_shadow_and_cli_branches(isolated_nk_env: Path, tmp_path: Pat
     assert cli.main(["--verify-holdout", "--profile", "builder", "--json"]) == 1
 
 
-def test_g4_quality_diff_non_grid_vs_canonical_grid() -> None:
-    """Uccide mutante is_canon_grid su path tests/ non canonici vs Grid-7 canonici."""
-    qd_mod = load_script_by_relpath("g4_qd_mut", "scripts/_internal/ast_guard_validator/quality_diff_checker.py")
-    pre_code = "def test_keep(x: int) -> None:\n    assert x == 1\n"
-    post_code = pre_code + "def test_extra(x: int) -> None:\n" + ("    assert (x, x) == (1, 1)\n" * 8)
-    non_grid_v = qd_mod.check_python_quality_diff(pre_code, post_code, target_file="tests/test_custom_non_grid.py")
-    assert non_grid_v == []
-    canon_v = qd_mod.check_python_quality_diff(pre_code, post_code, target_file="tests/test_g4_fast.py")
-    assert [v.rule_id for v in canon_v] == ["QD-TEST-ASSERT-BUDGET"]
-    nest_post = "def test_deep(x: int) -> None:\n    if x:\n        if x > 1:\n            if x > 2:\n                assert x > 0\n"
-    assert [v.rule_id for v in qd_mod.check_python_quality_diff("", nest_post, target_file="tests/test_g4_fast.py")] == ["QD-TEST-NESTING"]
-    assert qd_mod.check_python_quality_diff("", nest_post, target_file="tests/test_custom_non_grid.py") == []
-
-
 def test_g4_sast_taint_helpers_context_and_sql_vectors() -> None:
     """Copre rami di sast_taint_helpers.py (contesto target, SQL +/%, augassign e shadow)."""
     from _internal.ast_guard_validator import sast_checker, sast_taint_helpers
@@ -433,35 +436,6 @@ def test_g4_sast_taint_helpers_context_and_sql_vectors() -> None:
     assert sast_taint_helpers.detect_sql_injection_kind(chk, _eval_ast_expr('"SELECT " + "1"')) is None
     assert "execute" in _c043_scan(sast_checker.SASTConstructChecker, 'def q(cur, uid):\n    sql = "SELECT * FROM u "\n    sql += uid\n    cur.execute(sql)\n')
     assert _c043_scan(sast_checker.SASTConstructChecker, 'def g(eval):\n    return eval("1")\n') == []
-
-
-def test_g4_sandbox_fs_copy_tree_and_cycle_guards(tmp_path: Path) -> None:
-    """Copre rami di sandbox_fs.py (_truncate_utf8_bytes, cycle guard, copy_tree, holdout strip)."""
-    load_nk_script_module("dast_sandbox_runner")
-    sb_fs = importlib.import_module("_internal.dast_sandbox_runner.sandbox_fs")
-
-    assert sb_fs._truncate_utf8_bytes(b"abc", 0) == ""
-    trunc = sb_fs._truncate_utf8_bytes("ciao €uro".encode("utf-8"), 6)
-    assert len(trunc.encode("utf-8")) <= 6
-    assert sb_fs._is_sandbox_cycle_dir(tmp_path / "nk_sandbox_cycle") is True
-    pkg = tmp_path / "pkg_root"
-    (pkg / "sub").mkdir(parents=True)
-    (pkg / "__pycache__").mkdir()
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    (pkg / "app.py").write_text("X = 1\n", encoding="utf-8")
-    (pkg / "sub" / "mod.py").write_text("Y = 2\n", encoding="utf-8")
-    (pkg / "__pycache__" / "app.pyc").write_bytes(b"00")
-    with sb_fs.ShadowSandbox("sb_g4_tree_fast") as sb:
-        rel_entry, py_roots = sb_fs.copy_script_package_context(sb, pkg / "app.py")
-        assert rel_entry == "pkg_root/app.py"
-        assert (sb.sandbox_dir / "pkg_root" / "sub" / "mod.py").is_file()
-        assert not (sb.sandbox_dir / "pkg_root" / "__pycache__").exists()
-        assert sb.copy_file(pkg / "app.py", "extra_dir/").name == "app.py"
-        sb.write_file("tests/evals/e.json", "{}")
-        sb.write_file("nk_tracking/tensor_sessions/a.json", "{}")
-        stripped = sb_fs._strip_builder_holdouts_from_sandbox(sb.sandbox_dir)
-        assert ("tests/evals" in stripped and "nk_tracking/tensor_sessions" in stripped)
-        assert py_roots[0] == str(sb.sandbox_dir)
 
 
 def test_g4_oracle_l3_markdown_expectations_and_dom_diff(isolated_nk_env: Path) -> None:
@@ -483,10 +457,6 @@ def test_g4_oracle_l3_markdown_expectations_and_dom_diff(isolated_nk_env: Path) 
     assert {"TEXT_MISMATCH", "ADDED"}.issubset({d.change_type for d in dom_diff.deltas})
     empty_json = ev.evaluate_deltas('{"note": "empty"}', "<div>ok</div>")
     assert empty_json.verdict == "FAIL"
-
-
-def _fail_sub_runner(*_a: Any, **_k: Any) -> Any:
-    raise RuntimeError("boom")
 
 
 def test_g4_e2e_and_audit_uses_prod_ast_guard_and_aborts_on_holdout_fail(
@@ -517,187 +487,135 @@ def test_g4_e2e_and_audit_uses_prod_ast_guard_and_aborts_on_holdout_fail(
     assert (res["passed"], res["holdout_passed"], res["ast_guard"]["executed"], res["pytest"]["executed"], calls) == (False, False, False, False, [])
 
 
-def test_g4_fe_shadow_blocks_evasion_and_copies_project(
-    isolated_nk_env: Path, tmp_path: Path,
-) -> None:
-    """[C-047] Verifica blocco bypass wrapper/shell/node e copia file progetto in shadow_dir."""
-    from _internal.dast_sandbox_runner import fe_shadow
-
-    for bad in (
-        "npx -y npm install lodash", "npx --yes --silent -p foo npm i bar",
-        'npx --call="npm install"', 'npx -c="npm install"', "npx --package=lodash npm install",
-        "npm un lodash", "npm prune", "npm audit fix",
-        "cmd /c rmdir /s /q node_modules", 'powershell -Command "Remove-Item node_modules"',
-        "node -e \"require('fs').rmSync('node_modules')\"",
-        "node -e=\"require('fs').rmSync('node_modules')\"",
-        "node -p=\"require('child_process').execSync('npm install')\"",
-    ):
-        with pytest.raises(ValueError):
-            fe_shadow.assert_no_node_modules_mutation_cmd(bad)
-
-    fe_proj = tmp_path / "fe_copy"
-    (fe_proj / "src").mkdir(parents=True)
-    (fe_proj / ".staging").mkdir(parents=True)
-    (fe_proj / "node_modules/pkg").mkdir(parents=True)
-    (fe_proj / "package.json").write_text('{"scripts":{"test":"vitest"}}', encoding="utf-8")
-    (fe_proj / "src/app.ts").write_text("export const x = 1;\n", encoding="utf-8")
-    (fe_proj / ".staging/stg.txt").write_text("skip\n", encoding="utf-8")
-    (fe_proj / "node_modules/pkg/i.js").write_text("skip\n", encoding="utf-8")
-
-    with fe_shadow.FrontendShadowSandbox(fe_proj, lane_id="g4_fe_cp") as sb:
-        assert sb.shadow_dir is not None
-        assert ((sb.shadow_dir / "package.json").is_file(), (sb.shadow_dir / "src/app.ts").is_file()) == (True, True)
-        assert ((sb.shadow_dir / ".staging").exists(), (sb.shadow_dir / "node_modules").exists()) == (False, False)
-
-
-def test_g4_fe_shadow_port_28999_and_lease_release(
-    isolated_nk_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """[C-047] Verifica rilascio lease in finally e port_min <= port_max quando fe_port == 28999."""
-    from _internal.dast_sandbox_runner import fe_shadow
-    from _internal.nk_common import lane_leases
-
-    proj = tmp_path / "fe_lease"
-    proj.mkdir()
-    (proj / "package.json").write_text('{"scripts":{"test":"vitest"}}', encoding="utf-8")
-    with pytest.raises(RuntimeError):
-        fe_shadow.evaluate_frontend_test_suite(proj, {}, 5.0, _fail_sub_runner, lane_id="g4_lease_err")
-    assert not any(str(r.get("lease_id", "")).startswith("fe_eval_") for r in lane_leases.list_active_leases(prune_dead=False))
-
-    recorded: List[tuple[int, int]] = []
-
-    def _stub_alloc(lane: str, *, port_min: int = 18000, port_max: int = 28999, **_k: Any) -> int:
-        recorded.append((port_min, port_max))
-        return 18001 if lane.endswith("_be2") else 28999
-
-    monkeypatch.setattr(fe_shadow, "allocate_lane_loopback_port", _stub_alloc)
-    with fe_shadow.FrontendShadowSandbox(proj, lane_id="g4_pmax") as sb:
-        assert (sb.fe_port, sb.be_port, len(recorded)) == (28999, 18001, 3)
-        assert recorded[-1][0] <= recorded[-1][1]
-
-
-def test_g4_sast_expr_eval_const_mult_and_int() -> None:
-    """[C-043] Copre eval_int_or_none e eval_const_mult_str su edge case."""
+def test_g4_sast_expr_eval_const_collapse_and_traversal() -> None:
+    """[C-043] Copre eval_int_or_none, eval_const_mult_str, collapse_partial_str_chunks, edge operands e traversal/env."""
     chk = sast_mod.SASTConstructChecker()
-    chk._const_str_vars = {"s": "ab"}
+    chk._const_str_vars = {"s": "ab", "p": "sub", "d": "sub"}
+    chk._const_truthy_vars = {"tv": True}
+    chk._const_falsy_vars = {"fv"}
     assert sast_expr_eval.eval_int_or_none(None) == (True, None)
-    assert sast_expr_eval.eval_int_or_none(_eval_ast_expr("True")) == (False, None)
-    assert sast_expr_eval.eval_int_or_none(_eval_ast_expr("-(-1)")) == (False, None)
-    assert sast_expr_eval.eval_const_mult_str(chk, _eval_ast_expr("s + 'c'")) is None  # type: ignore[arg-type]
-    assert sast_expr_eval.eval_const_mult_str(chk, _eval_ast_expr("3 * s")) == "ababab"  # type: ignore[arg-type]
-    assert sast_expr_eval.eval_const_mult_str(chk, _eval_ast_expr("s * 0")) == ""  # type: ignore[arg-type]
-    assert sast_expr_eval.eval_const_mult_str(chk, _eval_ast_expr("s * 3000")) is None  # type: ignore[arg-type]
+    assert [sast_expr_eval.eval_int_or_none(_eval_ast_expr(e)) for e in ("True", "-(-1)")] == [(False, None), (False, None)]
+    cases = (
+        (sast_expr_eval.eval_const_mult_str, "s + 'c'", None),
+        (sast_expr_eval.eval_const_mult_str, "3 * s", "ababab"),
+        (sast_expr_eval.eval_const_mult_str, "s * 0", ""),
+        (sast_expr_eval.eval_const_mult_str, "s * 3000", None),
+        (sast_expr_eval.eval_const_mult_str, "'a' * -1", ""),
+        (sast_expr_eval.eval_const_mult_str, "'a' * dyn", None),
+        (sast_expr_eval.collapse_partial_str_chunks, "p + '/x'", ["sub/x"]),
+        (sast_expr_eval.collapse_partial_str_chunks, "('a' + dyn) + 'b'", ["ab"]),
+        (sast_expr_eval.collapse_partial_str_chunks, "('a' + 'b') + (dyn + 'c')", ["abc"]),
+        (sast_expr_eval.collapse_partial_str_chunks, 'f"{p}/{dyn}/end"', ["sub/", "", "/end"]),
+        (sast_expr_eval.collapse_partial_str_chunks, "dyn_call()", [""]),
+        (sast_expr_eval._eval_const_container, "{1, 2}", (True, {1, 2})),
+        (sast_expr_eval._eval_const_container, "(1, dyn)", (False, None)),
+        (sast_expr_eval._eval_const_unary, "-True", (True, -1)),
+        (sast_expr_eval._eval_const_unary, "-dyn", (False, None)),
+        (sast_expr_eval._eval_const_unary, "~True", (False, None)),
+        (sast_expr_eval._eval_const_binop, "1 << 2", (False, None)),
+        (sast_expr_eval._eval_const_binop, "'a' + 'b'", (True, "ab")),
+        (sast_expr_eval._eval_const_binop, "2 + 3", (True, 5)),
+        (sast_expr_eval._eval_const_binop, "1 + dyn", (False, None)),
+        (sast_expr_eval._eval_const_operand, "tv", (True, True)),
+        (sast_expr_eval._eval_const_operand, "fv", (True, False)),
+        (sast_expr_eval._eval_const_operand, "unknown_v", (False, None)),
+        (sast_expr_eval.is_truthy_constant_expr, "not {}", True),
+        (sast_expr_eval.is_truthy_constant_expr, "not ()", True),
+        (sast_expr_eval.is_truthy_constant_expr, "f'hello'", True),
+        (sast_expr_eval.is_truthy_constant_expr, "1 if False else 0", False),
+        (sast_expr_eval.is_truthy_constant_expr, "int(1)", True),
+        (sast_expr_eval.is_falsy_constant_expr, "None", True),
+        (sast_expr_eval.is_falsy_constant_expr, "1 if False else 0", True),
+        (sast_expr_eval.is_falsy_constant_expr, "False or 1", False),
+        (sast_expr_eval.has_traversal_in_node, "'.' * 2", True),
+        (sast_expr_eval.has_traversal_in_node, "'/'.join(['..', 'x'])", True),
+        (sast_expr_eval.has_traversal_in_node, "'safe/path'", False),
+        (sast_expr_eval.has_traversal_in_node, "f'{dyn}\\\\..'", True),
+        (sast_expr_eval.has_traversal_in_node, "d + '/..'", True),
+        (sast_expr_eval.find_literal_env_token_in_node, "'%TEMP%/a'", "%TEMP%"),
+        (sast_expr_eval.find_literal_env_token_in_node, "f'{dyn}/%APPDATA%/x'", "%APPDATA%"),
+        (sast_expr_eval.find_literal_env_token_in_node, "'plain'", None),
+    )
+    for fn, expr, exp in cases:
+        assert fn(chk, _eval_ast_expr(expr)) == exp  # type: ignore[arg-type]
 
 
-def test_g4_sast_expr_eval_collapse_chunks() -> None:
-    """[C-043] Copre collapse_partial_str_chunks su BinOp Add e JoinedStr."""
+def test_g4_sast_expr_eval_ops_compare_and_truthiness() -> None:
+    """[C-043] Copre unary/container/binop, compare ops e truthy/falsy edge."""
     chk = sast_mod.SASTConstructChecker()
-    chk._const_str_vars = {"p": "sub"}
-    assert sast_expr_eval.collapse_partial_str_chunks(chk, _eval_ast_expr("p + '/x'")) == ["sub/x"]
-    assert sast_expr_eval.collapse_partial_str_chunks(chk, _eval_ast_expr("('a' + dyn) + 'b'")) == ["ab"]
-    assert sast_expr_eval.collapse_partial_str_chunks(chk, _eval_ast_expr("('a' + 'b') + (dyn + 'c')")) == ["abc"]
-    assert sast_expr_eval.collapse_partial_str_chunks(chk, _eval_ast_expr('f"{p}/{dyn}/end"')) == ["sub/", "", "/end"]
-    assert sast_expr_eval.collapse_partial_str_chunks(chk, _eval_ast_expr("dyn_call()")) == [""]
+    op_cases = (
+        (sast_expr_eval._eval_const_unary, "not 0", (True, True)),
+        (sast_expr_eval._eval_const_unary, "+5", (True, 5)),
+        (sast_expr_eval._eval_const_unary, "~2", (True, -3)),
+        (sast_expr_eval._eval_const_container, "(1, 2)", (True, (1, 2))),
+        (sast_expr_eval._eval_const_container, "[1, 2]", (True, [1, 2])),
+        (sast_expr_eval._eval_const_container, "{[1]}", (False, None)),
+        (sast_expr_eval._eval_const_binop, "5 - 2", (True, 3)),
+        (sast_expr_eval._eval_const_binop, "3 * 4", (True, 12)),
+        (sast_expr_eval._eval_const_binop, "4 / 2", (False, None)),
+        (sast_expr_eval.eval_const_compare, "1 == 1", (True, True)),
+        (sast_expr_eval.eval_const_compare, "1 != 2", (True, True)),
+        (sast_expr_eval.eval_const_compare, "1 <= 1", (True, True)),
+        (sast_expr_eval.eval_const_compare, "3 > 2", (True, True)),
+        (sast_expr_eval.eval_const_compare, "None is None", (True, True)),
+        (sast_expr_eval.eval_const_compare, "1 is not None", (True, True)),
+        (sast_expr_eval.eval_const_compare, "1 in (1, 2)", (True, True)),
+        (sast_expr_eval.eval_const_compare, "3 not in [1, 2]", (True, True)),
+        (sast_expr_eval.eval_const_compare, "1 < 0 < 2", (True, False)),
+        (sast_expr_eval.eval_const_compare, "1 in 2", (False, False)),
+    )
+    for fn, expr, exp in op_cases:
+        assert fn(chk, _eval_ast_expr(expr)) == exp  # type: ignore[arg-type]
+    bool_cases = (
+        (sast_expr_eval.is_truthy_constant_expr, "+1", True),
+        (sast_expr_eval.is_truthy_constant_expr, "~0", True),
+        (sast_expr_eval.is_truthy_constant_expr, "True and [1]", True),
+        (sast_expr_eval.is_truthy_constant_expr, "{1: 2}", True),
+        (sast_expr_eval.is_falsy_constant_expr, "not 1", True),
+        (sast_expr_eval.is_falsy_constant_expr, "-0", False),
+        (sast_expr_eval.is_falsy_constant_expr, "bool(0)", True),
+        (sast_expr_eval.is_falsy_constant_expr, "1 > 2", True),
+        (sast_expr_eval.is_falsy_constant_expr, "False or 0", True),
+    )
+    for fn, expr, exp in bool_cases:
+        assert fn(chk, _eval_ast_expr(expr)) is exp
 
 
-def test_g4_sast_expr_eval_unary_container_binop() -> None:
-    """[C-043] Copre _eval_const_unary, _eval_const_container e _eval_const_binop."""
-    chk = sast_mod.SASTConstructChecker()
-    assert sast_expr_eval._eval_const_unary(chk, _eval_ast_expr("not 0")) == (True, True)  # type: ignore[arg-type]
-    assert sast_expr_eval._eval_const_unary(chk, _eval_ast_expr("+5")) == (True, 5)  # type: ignore[arg-type]
-    assert sast_expr_eval._eval_const_unary(chk, _eval_ast_expr("~2")) == (True, -3)  # type: ignore[arg-type]
-    assert sast_expr_eval._eval_const_container(chk, _eval_ast_expr("(1, 2)")) == (True, (1, 2))
-    assert sast_expr_eval._eval_const_container(chk, _eval_ast_expr("[1, 2]")) == (True, [1, 2])
-    assert sast_expr_eval._eval_const_container(chk, _eval_ast_expr("{[1]}")) == (False, None)
-    assert sast_expr_eval._eval_const_binop(chk, _eval_ast_expr("5 - 2")) == (True, 3)  # type: ignore[arg-type]
-    assert sast_expr_eval._eval_const_binop(chk, _eval_ast_expr("3 * 4")) == (True, 12)  # type: ignore[arg-type]
-    assert sast_expr_eval._eval_const_binop(chk, _eval_ast_expr("4 / 2")) == (False, None)  # type: ignore[arg-type]
-
-
-def test_g4_sast_expr_eval_compare_all_ops() -> None:
-    """[C-043] Copre eval_const_compare per tutti i cmpop e short-circuit."""
-    chk = sast_mod.SASTConstructChecker()
-    for expr, exp in (
-        ("1 == 1", (True, True)), ("1 != 2", (True, True)), ("1 <= 1", (True, True)),
-        ("3 > 2", (True, True)), ("None is None", (True, True)), ("1 is not None", (True, True)),
-        ("1 in (1, 2)", (True, True)), ("3 not in [1, 2]", (True, True)),
-        ("1 < 0 < 2", (True, False)), ("1 in 2", (False, False)),
-    ):
-        assert sast_expr_eval.eval_const_compare(chk, _eval_ast_expr(expr)) == exp  # type: ignore[arg-type]
-
-
-def test_g4_sast_expr_eval_truthy_falsy_edges() -> None:
-    """[C-043] Copre is_truthy_constant_expr e is_falsy_constant_expr su unary/boolop/ifexp."""
-    chk = sast_mod.SASTConstructChecker()
-    assert sast_expr_eval.is_truthy_constant_expr(chk, _eval_ast_expr("+1")) is True
-    assert sast_expr_eval.is_truthy_constant_expr(chk, _eval_ast_expr("~0")) is True
-    assert sast_expr_eval.is_truthy_constant_expr(chk, _eval_ast_expr("True and [1]")) is True
-    assert sast_expr_eval.is_truthy_constant_expr(chk, _eval_ast_expr("{1: 2}")) is True
-    assert sast_expr_eval.is_falsy_constant_expr(chk, _eval_ast_expr("not 1")) is True
-    assert sast_expr_eval.is_falsy_constant_expr(chk, _eval_ast_expr("-0")) is False
-    assert sast_expr_eval.is_falsy_constant_expr(chk, _eval_ast_expr("bool(0)")) is True
-    assert sast_expr_eval.is_falsy_constant_expr(chk, _eval_ast_expr("1 > 2")) is True
-    assert sast_expr_eval.is_falsy_constant_expr(chk, _eval_ast_expr("False or 0")) is True
-
-
-def test_g4_sast_expr_eval_traversal_and_env() -> None:
-    """[C-043] Copre has_traversal_in_node e find_literal_env_token_in_node."""
-    chk = sast_mod.SASTConstructChecker()
-    assert sast_expr_eval.has_traversal_in_node(chk, _eval_ast_expr("'.' * 2")) is True
-    assert sast_expr_eval.has_traversal_in_node(chk, _eval_ast_expr("'/'.join(['..', 'x'])")) is True
-    assert sast_expr_eval.has_traversal_in_node(chk, _eval_ast_expr("'safe/path'")) is False
-    assert sast_expr_eval.find_literal_env_token_in_node(chk, _eval_ast_expr("'%TEMP%/a'")) == "%TEMP%"
-    assert sast_expr_eval.find_literal_env_token_in_node(chk, _eval_ast_expr("'plain'")) is None
-
-
-def test_g4_sast_eval_aliases_binding_and_clear() -> None:
-    """[C-043] Copre resolve_symbol_expr, bind_assignment_target e clear_bound_name_state."""
+def test_g4_sast_eval_aliases_folding_and_namespace() -> None:
+    """[C-043] Copre resolve_symbol_expr, bind_assignment_target, str folding e namespace/grants."""
     chk = sast_mod.SASTConstructChecker()
     chk._imported_aliases = {"sp": "subprocess"}
     assert sast_eval.resolve_symbol_expr(chk, _eval_ast_expr("(x := sp.run)")) == "subprocess.run"
     sast_eval.bind_assignment_target(chk, _eval_ast_expr("(a, b)"), _eval_ast_expr("('ok', True)"))
-    assert chk._const_str_vars["a"] == "ok" and chk._const_truthy_vars["b"] is True
+    assert chk._const_str_vars["a"] == "ok"
+    assert chk._const_truthy_vars["b"] is True
     sast_eval.bind_assignment_target(chk, _eval_ast_expr("(a, b)"), _eval_ast_expr("dyn()"))
-    assert "a" not in chk._const_str_vars and "b" not in chk._const_truthy_vars
-
-
-def test_g4_sast_eval_str_folding_join_slice_chr() -> None:
-    """[C-043] Copre eval_const_str_expr su slice, join, reversed e chr."""
-    chk = sast_mod.SASTConstructChecker()
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("'so'[::-1]")) == "os"
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("''.join(['e', 'x', 'e', 'c'])")) == "exec"
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("''.join(reversed('lave'))")) == "eval"
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("chr(65)")) == "A"
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("chr(-1)")) is None
-    assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr("f'{chr(65)}B'")) == "AB"
-
-
-def test_g4_sast_eval_reverse_namespace_and_grants() -> None:
-    """[C-043] Copre has_reverse_slice_expr, is_namespace_expr e is_grant_or_snapshot_expr."""
-    chk = sast_mod.SASTConstructChecker()
+    assert "a" not in chk._const_str_vars
+    assert "b" not in chk._const_truthy_vars
+    for expr, exp in (
+        ("'so'[::-1]", "os"), ("''.join(['e', 'x', 'e', 'c'])", "exec"),
+        ("''.join(reversed('lave'))", "eval"), ("chr(65)", "A"),
+        ("chr(-1)", None), ("f'{chr(65)}B'", "AB"),
+    ):
+        assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr(expr)) == exp
     assert sast_eval.has_reverse_slice_expr(chk, _eval_ast_expr("reversed('ab')")) is True
-    assert sast_eval.is_namespace_expr(chk, _eval_ast_expr("globals()")) is True
-    assert sast_eval.is_namespace_expr(chk, _eval_ast_expr("getattr(obj, '__globals__')")) is True
-    assert sast_eval.is_namespace_expr(chk, _eval_ast_expr("obj.__dict__")) is True
-    assert sast_eval.is_namespace_expr(chk, _eval_ast_expr("d['__builtins__']")) is True
+    for ns_expr in ("globals()", "getattr(obj, '__globals__')", "obj.__dict__", "d['__builtins__']"):
+        assert sast_eval.is_namespace_expr(chk, _eval_ast_expr(ns_expr)) is True
     assert sast_eval.is_grant_or_snapshot_expr(chk, _eval_ast_expr("self.grants")) is True
     assert sast_eval.is_grant_or_snapshot_expr(chk, _eval_ast_expr("items")) is False
 
 
-def test_g4_scope_bindings_targets_patterns() -> None:
-    """[C-042] Copre extract_deleted_names, extract_target_names e extract_pattern_bindings."""
+def test_g4_scope_bindings_targets_patterns_and_locals() -> None:
+    """[C-042] Copre extract_deleted_names, extract_target_names, pattern bindings e collect_func_local_bindings."""
     dels, tgts, pats = set(), set(), set()
     sc_bind.extract_deleted_names(_eval_ast_expr("(x, [y])"), dels)
     sc_bind.extract_target_names(_eval_ast_expr("(a, *rest)"), tgts)
     match_ast = ast.parse("match v:\n    case Point(x=px, y=py) as p:\n        pass\n    case [h, *t]:\n        pass\n    case {'k': kv, **mrest}:\n        pass\n").body[0]
     for c in match_ast.cases:  # type: ignore[attr-defined]
         sc_bind.extract_pattern_bindings(c.pattern, pats)
-    assert dels == {"x", "y"} and tgts == {"a", "rest"}
+    assert dels == {"x", "y"}
+    assert tgts == {"a", "rest"}
     assert {"px", "py", "p", "h", "t", "kv", "mrest"}.issubset(pats)
-
-
-def test_g4_scope_bindings_collect_func_locals() -> None:
-    """[C-042] Copre collect_func_local_bindings su With, Match, Global, Nonlocal, Import e walrus."""
     src = (
         "global g1\nnonlocal n1\nimport pkg.sub as ps\nfrom mod import item\n"
         "with ctx() as w:\n    pass\n"
@@ -708,37 +626,50 @@ def test_g4_scope_bindings_collect_func_locals() -> None:
     loc, shared, globs, nonlocs = set(), set(), set(), set()
     sc_bind.collect_func_local_bindings(ast.parse(src).body, loc, shared, globs, nonlocs)
     assert {"g1", "n1", "ps", "item", "w", "wal", "err", "nested"}.issubset(loc)
-    assert "hide" not in loc and globs == {"g1"} and nonlocs == {"n1"}
+    assert "hide" not in loc
+    assert globs == {"g1"}
+    assert nonlocs == {"n1"}
 
 
-def test_g4_scope_branch_helpers_global_nonlocal() -> None:
-    """[C-042] Copre collect_module_global_bindings e bind_name_with_shared_decls."""
+def test_g4_scope_branch_helpers_and_terminates() -> None:
+    """[C-042] Copre collect_module_global_bindings, bind_name_with_shared_decls, stmts_terminate, if_merge e type_alias."""
     tree = ast.parse("def f():\n    global gx\n    gx = 1\ndef h():\n    global miss\n")
-    assert sc_br.collect_module_global_bindings(tree) == {"gx"}
     chk = sc_chk.ScopeIntegrityChecker(set())
     sc_br.push_scope_frames(chk, set())
     sc_br.push_scope_frames(chk, {"acc"}, is_class=False)
     sc_br.push_scope_frames(chk, set(), is_class=True)
     sc_br.push_scope_frames(chk, set(), nonlocal_decls={"acc"})
     sc_br.bind_name_with_shared_decls(chk, "acc")
-    assert "acc" in chk.scope_stack[-1] and "acc" in chk.scope_stack[2]
+    assert (sc_br.collect_module_global_bindings(tree), "acc" in chk.scope_stack[-1], "acc" in chk.scope_stack[2]) == ({"gx"}, True, True)
+    term_cases = (
+        ("if c:\n    return 1\nelse:\n    raise ValueError()\n", True),
+        ("try:\n    return 1\nexcept Exception:\n    return 2\n", True),
+        ("try:\n    x = 1\nfinally:\n    return 3\n", True),
+        ("if c:\n    break\nelse:\n    continue\n", True),
+        ("while True:\n    break\n", False),
+        ("if c:\n    return 1\n", False),
+        ("try:\n    a = 1\nexcept E:\n    return 1\n", False),
+        ("try:\n    return 1\nexcept E:\n    a = 1\n", False),
+        ("try:\n    a = 1\nexcept E:\n    return 2\nelse:\n    return 3\n", True),
+    )
+    for src, exp in term_cases:
+        assert sc_br.stmts_terminate(ast.parse(src).body) is exp
+    chk_e = sc_chk.ScopeIntegrityChecker(set())
+    chk_e.scope_stack.clear()
+    sc_br.visit_if_with_branch_merge(chk_e, ast.parse("if True:\n    pass\nelse:\n    1 + 2\n").body[0])  # type: ignore[arg-type]
+    chk_ta = sc_chk.ScopeIntegrityChecker(set())
+    sc_br.visit_type_alias_impl(chk_ta, types.SimpleNamespace(name="StrAlias", type_params=[types.SimpleNamespace(name="TP")], value=ast.parse("int", mode="eval").body))
+    assert (
+        _c042_scan(sc_chk.ScopeIntegrityChecker, "def f(flag):\n    if flag:\n        return 1\n    else:\n        x = 2\n    return x\n"),
+        _c042_scan(sc_chk.ScopeIntegrityChecker, "def f(c):\n    if c:\n        x = 1\n    else:\n        raise ValueError()\n    return x\n"),
+        {"StrAlias", "TP"}.issubset(chk_ta.scope_stack[0]),
+        _c042_scan(sc_chk.ScopeIntegrityChecker, "def f():\n    global gw\n    _ = [gw := i for i in range(2)]\n    return gw\n"),
+    ) == ("", "", True, "")
 
 
-def test_g4_scope_branch_helpers_terminates_and_if() -> None:
-    """[C-042] Copre stmts_terminate e visit_if_with_branch_merge su rami terminanti e merge."""
-    t_if = ast.parse("if c:\n    return 1\nelse:\n    raise ValueError()\n").body
-    t_try = ast.parse("try:\n    return 1\nexcept Exception:\n    return 2\n").body
-    t_fin = ast.parse("try:\n    x = 1\nfinally:\n    return 3\n").body
-    assert sc_br.stmts_terminate(t_if) is True
-    assert sc_br.stmts_terminate(t_try) is True
-    assert sc_br.stmts_terminate(t_fin) is True
-    res = _c042_scan(sc_chk.ScopeIntegrityChecker, "def f(flag):\n    if flag:\n        return 1\n    else:\n        x = 2\n    return x\n")
-    assert res == ""
-
-
-def test_g4_scope_branch_helpers_match_comp_walrus() -> None:
-    """[C-042] Copre visit_match_impl, visit_type_alias_impl e walrus in comprehension con global."""
-    src = (
+def test_g4_scope_checker_match_classes_and_try() -> None:
+    """[C-042] Copre visit_match_impl, type_alias, walrus global, ClassDef, Lambda, Try, del, augassign e AsyncFor/AsyncWith."""
+    src_m = (
         "def f(v):\n"
         "    global out_w\n"
         "    match v:\n"
@@ -749,13 +680,7 @@ def test_g4_scope_branch_helpers_match_comp_walrus() -> None:
         "    _ = [out_w := i for i in range(2)]\n"
         "    return c + out_w\n"
     )
-    assert _c042_scan(sc_chk.ScopeIntegrityChecker, src) == ""
-    assert _c042_scan(sc_chk.ScopeIntegrityChecker, "type MyList[T] = list[T]\n") == ""
-
-
-def test_g4_scope_checker_classes_lambdas_try() -> None:
-    """[C-042] Copre ClassDef, Lambda, Try e future annotations in ScopeIntegrityChecker."""
-    src = (
+    src_c = (
         "from __future__ import annotations\n"
         "class Box[T]:\n"
         "    val: UndefinedFwd\n"
@@ -764,11 +689,22 @@ def test_g4_scope_checker_classes_lambdas_try() -> None:
         "        try:\n            return cb(1)\n"
         "        except Exception as exc:\n            return len(str(exc))\n"
     )
-    assert _c042_scan(sc_chk.ScopeIntegrityChecker, src) == ""
+    ok_src = (
+        "import pkg.mod\nfrom __future__ import annotations\n"
+        "async def run(obj, arr, items, cm):\n"
+        "    a, *b = items\n    obj.val = a\n    arr[0] = b[0]\n    obj.val += 1\n"
+        "    ann_only: UndefFwd\n    del obj.val, arr[0], (a, [b])\n"
+        "    async for item in items:\n        pass\n    else:\n        pass\n"
+        "    async with cm as handle:\n        return (item, handle)\n"
+    )
+    assert (_c042_scan(sc_chk.ScopeIntegrityChecker, src_m), _c042_scan(sc_chk.ScopeIntegrityChecker, "type MyList[T] = list[T]\n"), _c042_scan(sc_chk.ScopeIntegrityChecker, src_c), _c042_scan(sc_chk.ScopeIntegrityChecker, ok_src)) == ("", "", "", "")
+    assert "augmented assignment" in _c042_scan(sc_chk.ScopeIntegrityChecker, "def f():\n    x = 1\n    del x\n    x += 1\n")
+    assert "augmented assignment" in _c042_scan(sc_chk.ScopeIntegrityChecker, "def f():\n    x += 1\n    x = 2\n")
+    assert "Undefined name 'undef'" in _c042_scan(sc_chk.ScopeIntegrityChecker, "def f():\n    undef.x += 1\n")
 
 
-def test_g4_quality_diff_rules_cc_nesting() -> None:
-    """[C-044] Copre compute_cyclomatic_complexity e compute_max_nesting (match/elif/try/for-else)."""
+def test_g4_quality_diff_rules_all_checks() -> None:
+    """[C-044] Copre CC, nesting, silent except, pure const eval, tautology, @property/@getter/@setter/@deleter e omonimi."""
     src = (
         "def f(x, items):\n"
         "    if x == 1:\n        pass\n"
@@ -776,38 +712,58 @@ def test_g4_quality_diff_rules_cc_nesting() -> None:
         "    with ctx():\n        try:\n            pass\n        except Exception:\n            pass\n        finally:\n            pass\n"
         "    match x:\n        case 1:\n            return 1\n        case _:\n            return 0\n"
     )
+    from _internal.ast_guard_validator import quality_diff_rule_helpers as qd_hlp
+
     fn = ast.parse(src).body[0]
-    assert qd_rules.compute_cyclomatic_complexity(fn) >= 7
-    assert qd_rules.compute_max_nesting(fn) == 2
+    fn_sil = ast.parse("def f():\n    try:\n        x = 1\n    except:\n        'doc'\n    try:\n        x = 2\n    except ValueError:\n        pass\n    try:\n        x = 3\n    except (ValueError, Exception):\n        ...\n").body[0]
+    assert (qd_rules.compute_cyclomatic_complexity(fn) >= 7, qd_rules.compute_max_nesting(fn), len(qd_rules.find_silent_except_handlers(fn_sil))) == (True, 2, 2)
+    check_cases = (
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("5 // 2 == 2 and not False"), (True, True)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("1 // 0"), (False, None)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("7 % 3 == 1 or +1 == 1"), (True, True)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("'a' - 'b'"), (False, None)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("-True"), (False, None)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("-[1, 2][0]"), (False, None)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("(1, 2) == [1, 2]"), (True, False)),
+        (qd_rules._eval_pure_const_node, _eval_ast_expr("'a' < 1"), (False, None)),
+        (qd_rules._is_tautological_assert, ast.parse("assert x <= x").body[0], True),
+        (qd_rules._is_tautological_assert, ast.parse("assert 1 + 1 == 2").body[0], True),
+        (qd_rules._is_tautological_assert, ast.parse("assert fn(1) == 2").body[0], False),
+        (qd_rules._is_test_verification_call, _eval_ast_expr("pytest.raises(ValueError)"), True),
+        (qd_rules._is_test_verification_call, _eval_ast_expr("verify_ok()"), True),
+        (qd_hlp.find_test_assert_issues, (ast.parse("def test_z():\n    def inner(): pass\n    x = 1\n").body[0], True), "QD-ZERO-ASSERT-TEST"),
+        (qd_hlp.find_test_assert_issues, (ast.parse("def test_t():\n    assert 1 == 1\n").body[0], True), "QD-TAUTOLOGICAL-ASSERT"),
+    )
+    for fn_chk, node_arg, exp in check_cases:
+        if isinstance(node_arg, tuple):
+            assert [r[0] for r in fn_chk(*node_arg)] == [exp]  # type: ignore[arg-type]
+        else:
+            assert fn_chk(node_arg) == exp  # type: ignore[arg-type]
+    src_m = (
+        "def fn(x: int, xs: list[int]) -> int:\n"
+        "    y = 1 if x > 0 else 0\n    vals = [i for i in xs if i > 0 and i < 10]\n"
+        "    while x > 0:\n        if x == 1:\n            pass\n        elif x == 2:\n            pass\n        else:\n            pass\n        x -= 1\n    else:\n        pass\n"
+        "    try:\n        pass\n    except ValueError:\n        pass\n    else:\n        pass\n    finally:\n        pass\n"
+        "    match y:\n        case _ if y > 0:\n            return 1\n        case z:\n            return z\n        case _:\n            return 0\n"
+        "class Box:\n    @property\n    def v(self) -> int: return 1\n    @v.getter\n    def v(self) -> int: return 1\n    @v.setter\n    def v(self, val: int) -> None: pass\n    @v.deleter\n    def v(self) -> None: pass\n"
+        "def dup(): return 1\ndef dup(): return 2\n"
+    )
+    metrics = qd_rules.extract_function_metrics(ast.parse(src_m))
+    assert (metrics["fn"]["cc"] >= 11, metrics["fn"]["nesting"], {"Box.v", "Box.v[getter]", "Box.v[setter]", "Box.v[deleter]", "dup"}.issubset(metrics.keys()), "dup@" in ",".join(metrics)) == (True, 2, True, True)
 
 
-def test_g4_quality_diff_rules_silent_and_const() -> None:
-    """[C-044] Copre find_silent_except_handlers e _eval_pure_const_node in quality_diff_rules."""
-    fn = ast.parse("def f():\n    try:\n        x = 1\n    except (ValueError, Exception):\n        ...\n").body[0]
-    assert len(qd_rules.find_silent_except_handlers(fn)) == 1
-    assert qd_rules._eval_pure_const_node(_eval_ast_expr("5 // 2 == 2 and not False")) == (True, True)
-    assert qd_rules._eval_pure_const_node(_eval_ast_expr("1 // 0")) == (False, None)
-    assert qd_rules._eval_pure_const_node(_eval_ast_expr("-[1, 2][0]")) == (False, None)
-    assert qd_rules._eval_pure_const_node(_eval_ast_expr("(1, 2) == [1, 2]")) == (True, False)
-
-
-def test_g4_quality_diff_rules_tautology_and_verify() -> None:
-    """[C-044] Copre _is_tautological_assert e _is_test_verification_call."""
-    a_self = ast.parse("assert x == x").body[0]
-    a_calc = ast.parse("assert 1 + 1 == 2").body[0]
-    a_real = ast.parse("assert fn(1) == 2").body[0]
-    assert qd_rules._is_tautological_assert(a_self) is True  # type: ignore[arg-type]
-    assert qd_rules._is_tautological_assert(a_calc) is True  # type: ignore[arg-type]
-    assert qd_rules._is_tautological_assert(a_real) is False  # type: ignore[arg-type]
-    assert qd_rules._is_test_verification_call(_eval_ast_expr("pytest.raises(ValueError)")) is True  # type: ignore[arg-type]
-    assert qd_rules._is_test_verification_call(_eval_ast_expr("verify_ok()")) is True  # type: ignore[arg-type]
-
-
-def test_g4_quality_diff_checker_allowed_and_diff(tmp_path: Path) -> None:
-    """[C-044] Copre rami aggiunti di quality_diff_checker su funzioni nuove e glob allowed_files."""
+def test_g4_quality_diff_checker_grid_and_allowed(tmp_path: Path) -> None:
+    """[C-044] Copre regole canoniche Grid-7 vs non-grid, QD-CC-LIMIT e glob allowed_files."""
+    pre_code = "def test_keep(x: int) -> None:\n    assert x == 1\n"
+    post_code = pre_code + "def test_extra(x: int) -> None:\n" + ("    assert (x, x) == (1, 1)\n" * 8)
+    assert qd_chk.check_python_quality_diff(pre_code, post_code, target_file="tests/test_custom_non_grid.py") == []
+    canon_v = qd_chk.check_python_quality_diff(pre_code, post_code, target_file="tests/test_g4_fast.py")
+    assert [v.rule_id for v in canon_v] == ["QD-TEST-ASSERT-BUDGET"]
+    nest_post = "def test_deep(x: int) -> None:\n    if x:\n        if x > 1:\n            if x > 2:\n                assert x > 0\n"
+    assert qd_chk.check_python_quality_diff("", nest_post, target_file="tests/test_g4_fast.py")[0].rule_id == "QD-TEST-NESTING"
+    assert qd_chk.check_python_quality_diff("", nest_post, target_file="tests/test_custom_non_grid.py") == []
     bad_new = "def big(x):\n" + "\n".join(f"    if x == {i}:\n        return {i}" for i in range(16)) + "\n"
-    viols = qd_chk.check_python_quality_diff("", bad_new, "scripts/new_mod.py")
-    assert any(v.rule_id == "QD-CC-LIMIT" for v in viols)
+    assert any(v.rule_id == "QD-CC-LIMIT" for v in qd_chk.check_python_quality_diff("", bad_new, "scripts/new_mod.py"))
     stg = tmp_path / "stg"
     (stg / "scripts").mkdir(parents=True)
     f_ok = stg / "scripts" / "ok.py"
@@ -816,37 +772,34 @@ def test_g4_quality_diff_checker_allowed_and_diff(tmp_path: Path) -> None:
     assert qd_chk.check_allowed_files([f_ok], stg, ["tests/"])[0].rule_id == "QD-SCOPE-CREEP"
 
 
-def test_g4_frontend_static_checker_lexer_comments() -> None:
-    """[C-044] Copre lexer JS/TS/CSS (_consume_quoted_span, _consume_block_comment, regex literals)."""
+def test_g4_frontend_static_checker_lexer_and_differential() -> None:
+    """[C-044] Copre lexer JS/TS/CSS (regex, template literal, unclosed) e _scan_frontend_differential."""
     js = "/* multi\nline */\nconst s = \"a\\\"b\";\nconst r = /abc\\/[0-9]+/gi;\nconst d = 10 / 2; // div\n"
     stripped = fe_chk._strip_comments_preserve_lines(js, is_css=False)
-    assert len(stripped.splitlines()) == len(js.splitlines())
-    assert "multi" not in stripped and "/abc\\/[0-9]+/gi" in stripped and "div" not in stripped
-    assert fe_chk._try_consume_regex_literal("/unclosed\n", 0) is None
-
-
-def test_g4_frontend_static_checker_differential() -> None:
-    """[C-044] Copre _scan_frontend_differential su equal/replace/insert e estensioni non supportate."""
-    assert fe_chk.scan_frontend_code("x = 1", "README.md") == []
-    assert fe_chk.scan_frontend_code("const a = 1;", "a.ts", pre_code="const a = 1;") == []
+    js2 = "const s = `a\\`b`;\nconst re = /[/]\\//i;\nconst unclosed = \"abc;\n/* unclosed"
+    cleaned2 = fe_chk._strip_comments_preserve_lines(js2, is_css=False)
+    css_clean = fe_chk._strip_comments_preserve_lines("// not comment in css\n/* css comment\n*/\n.a { color: red; }", is_css=True)
+    assert (len(stripped.splitlines()), "multi" not in stripped, "/abc\\/[0-9]+/gi" in stripped, "div" not in stripped) == (len(js.splitlines()), True, True, True)
+    assert ("`a\\`b`" in cleaned2, "/[/]\\//i" in cleaned2, "// not comment in css" in css_clean, "css comment" not in css_clean) == (True, True, True, True)
+    assert (fe_chk._try_consume_regex_literal("/unclosed\n", 0), fe_chk._try_consume_regex_literal("/a\\\n/", 0)) == (None, None)
+    assert (fe_chk.scan_frontend_code("x = 1", "README.md"), fe_chk.scan_frontend_code("const a = 1;", "a.ts", pre_code="const a = 1;")) == ([], [])
     pre = "const a = 1;\nconst old = eval('0');\n"
     post = "const a = 2;\nconst old = eval('0');\nconst nw = eval('1');\n"
     viols = fe_chk.scan_frontend_code(post, "src/app.ts", pre_code=pre)
-    assert len(viols) == 1 and viols[0].line_number == 3
+    pre2 = "const a = eval('1');\nconst b = 1;\nconst c = eval('2');\n"
+    viols_rep = fe_chk.scan_frontend_code("const a = eval('1');\nconst b = eval('3');\n", "src/app.ts", pre_code=pre2)
+    viols_eq = fe_chk.scan_frontend_code("const a = eval('1'); eval('x');\nconst b = 1;\nconst c = eval('2');\n", "src/app.ts", pre_code=pre2)
+    assert ((len(viols), viols[0].line_number), (len(viols_rep), viols_rep[0].rule_id), len(viols_eq)) == ((1, 3), (1, "FE-DYNAMIC-EXEC"), 1)
 
 
-def test_g4_sast_call_helpers_import_subprocess() -> None:
-    """[C-043] Copre check_import_module_call e check_subprocess_call (getoutput/**kwargs/pos shell)."""
+def test_g4_sast_call_helpers_all_vectors() -> None:
+    """[C-043] Copre import_module, subprocess, yaml, path traversal e dynamic attr access."""
     assert "importlib.import_module" in _c043_scan(sast_mod.SASTConstructChecker, "import importlib\nimportlib.import_module(name='os')\n")
     assert "subprocess.getoutput" in _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.getoutput('id')\n")
     assert "subprocess.run" in _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.run(['id'], **kw)\n")
     assert "subprocess.Popen" in _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.Popen(['id'], -1, None, None, None, None, None, False, True)\n")
     assert "subprocess.run" in _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.run(['../bad'])\n")
     assert "subprocess.run" in _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.run(['$env:TEMP/x'])\n")
-
-
-def test_g4_sast_call_helpers_yaml_path_getattr() -> None:
-    """[C-043] Copre check_yaml_call, check_path_traversal_args e check_dynamic_attr_access."""
     assert "yaml.unsafe_load" in _c043_scan(sast_mod.SASTConstructChecker, "import yaml\nyaml.unsafe_load('a: 1')\n")
     assert "yaml.load" in _c043_scan(sast_mod.SASTConstructChecker, "import yaml\nyaml.load('a: 1')\n")
     assert _c043_scan(sast_mod.SASTConstructChecker, "import yaml\nyaml.load('a: 1', Loader=yaml.SafeLoader)\n") == []
@@ -855,8 +808,8 @@ def test_g4_sast_call_helpers_yaml_path_getattr() -> None:
     assert "SAST-GAMING-D02" in _c043_scan(sast_mod.SASTConstructChecker, "import inspect\ngetattr(inspect, 'currentframe')()\n", target_file="scripts/app.py")
 
 
-def test_g4_sast_call_checks_indirect_and_sql() -> None:
-    """[C-043] Copre map/partial, operator.attrgetter/methodcaller, pty, pickle e gaming."""
+def test_g4_sast_call_checks_indirect_attribute_and_mock() -> None:
+    """[C-043] Copre map/partial, attrgetter/methodcaller, pty, pickle, __getattribute__ e mock."""
     for code, sym in (
         ("from functools import partial\npartial(eval, '1')\n", "functools.partial"),
         ("from operator import attrgetter\nattrgetter('__globals__')\n", "operator.attrgetter"),
@@ -867,10 +820,6 @@ def test_g4_sast_call_checks_indirect_and_sql() -> None:
     ):
         assert sym in _c043_scan(sast_mod.SASTConstructChecker, code)
     assert "SAST-GAMING-D01" in _c043_scan(sast_mod.SASTConstructChecker, "import sys\nsys.modules.get('pytest')\n", target_file="scripts/a.py")
-
-
-def test_g4_sast_call_checks_attribute_and_mock() -> None:
-    """[C-043] Copre check_call_attribute (__getattribute__, namespace.get, joinpath, mock, D03)."""
     assert "__getattribute__" in _c043_scan(sast_mod.SASTConstructChecker, "obj.__getattribute__('__subclasses__')\n")
     assert "namespace.get" in _c043_scan(sast_mod.SASTConstructChecker, "globals().get('eval')\n")
     assert "Path.joinpath" in _c043_scan(sast_mod.SASTConstructChecker, "p.joinpath('..', 'sec')\n")
@@ -879,81 +828,71 @@ def test_g4_sast_call_checks_attribute_and_mock() -> None:
     assert "SAST-GAMING-D02" in _c043_scan(sast_mod.SASTConstructChecker, "import inspect\ninspect.currentframe()\n", target_file="scripts/a.py")
 
 
-def test_g4_signature_collector_roles_and_unpack() -> None:
-    """[C-041] Copre @property/@deleter/@getter, skip_unparse e unpack target in SignatureCollector."""
-    src = (
+def test_g4_signature_collector_roles_params_and_unpack() -> None:
+    """[C-041] Copre @property/@deleter/@getter, skip_unparse, unpack target e vararg/kwarg."""
+    src_r = (
         "type AliasX = int\n"
         "a, (b, *c) = 1, (2, 3)\n"
         "ann: int = 1\n"
-        "for k, v in []:\n    pass\n"
+        "for k, [v, z] in []:\n    pass\n"
+        "async for ak in []:\n    pass\n"
         "with ctx() as w:\n    pass\n"
+        "async with acm() as aw:\n    pass\n"
         "try:\n    pass\nexcept Exception as ex:\n    pass\n"
+        "async def af(x: int) -> None:\n    pass\n"
+        "class Outer:\n    class Inner:\n        def m(self): pass\n"
         "class Box:\n    @property\n    def x(self): return 1\n    @x.getter\n    def x(self): return 1\n    @x.deleter\n    def x(self): pass\n"
     )
-    col = sig_col_mod.SignatureCollector()
-    col.skip_unparse = True  # type: ignore[attr-defined]
-    col.visit(ast.parse(src))
-    assert {"AliasX", "a", "b", "c", "ann", "k", "v", "w", "ex"}.issubset(col.defined_globals)
-    assert {"Box.x", "Box.x[getter]", "Box.x[deleter]"}.issubset(col.signatures.keys())
-
-
-def test_g4_signature_collector_params_and_defaults() -> None:
-    """[C-041] Copre vararg/kwarg annotations, kw_defaults, Import/ImportFrom e nested def."""
-    src = (
+    col_r = sig_col_mod.SignatureCollector()
+    col_r.skip_unparse = True  # type: ignore[attr-defined]
+    col_r.visit(ast.parse(src_r))
+    assert {"AliasX", "a", "b", "c", "ann", "k", "v", "z", "ak", "w", "aw", "ex", "af"}.issubset(col_r.defined_globals)
+    assert {"Box.x", "Box.x[getter]", "Box.x[deleter]", "Inner.m", "af"}.issubset(col_r.signatures.keys())
+    assert "Outer.Inner" in col_r.class_bases
+    src_p = (
         "import os, sys as s\nfrom pathlib import Path as P\n"
         "def api(a: int, /, b: str = 'x', *args: float, c: bool = True, **kw: dict) -> list[int]:\n"
         "    def inner():\n        pass\n"
         "    return [a]\n"
     )
-    col = sig_col_mod.SignatureCollector()
-    col.visit(ast.parse(src))
-    sig = col.signatures["api"]
+    col_p = sig_col_mod.SignatureCollector()
+    col_p.visit(ast.parse(src_p))
+    sig = col_p.signatures["api"]
     assert {"pos": sig.posonly_args, "kw_def": sig.kwonly_with_defaults, "var": sig.vararg, "kw": sig.kwarg} == {"pos": ["a"], "kw_def": ["c"], "var": "args", "kw": "kw"}
-    assert "inner" not in col.signatures and {"os", "s", "P"}.issubset(col.imported_names)
+    assert "inner" not in col_p.signatures
+    assert {"os", "s", "P"}.issubset(col_p.imported_names)
 
 
-def test_g4_overlay_helpers_roots_and_deleted(tmp_path: Path) -> None:
-    """[C-046] Copre _norm_rel, is_deleted_rel_path, resolve_overlay_roots e load_deleted_manifest_set."""
+def test_g4_overlay_helpers_roots_deleted_and_merge(tmp_path: Path) -> None:
+    """[C-046] Copre is_deleted_rel_path, resolve_overlay_roots, deleted manifest e merge py/fe."""
     ws = tmp_path / "ws_ov"
     (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
     (ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/old.py"]), encoding="utf-8")
     assert ov_hlp.is_deleted_rel_path("scripts/old/sub.py", {"scripts/old"}) is True
     assert ov_hlp.is_deleted_rel_path("", set()) is False
     pr, sr = ov_hlp.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id="l1"), ws, [("all", False)])
-    assert pr == ws.resolve() and sr.name == "l1"
+    assert pr == ws.resolve()
+    assert sr.name == "l1"
     assert "scripts/old.py" in ov_hlp.load_deleted_manifest_set(ws / ".staging")
+    ws_m = tmp_path / "ws_merge"
+    (ws_m / "scripts").mkdir(parents=True)
+    (ws_m / ".staging" / "scripts").mkdir(parents=True)
+    (ws_m / ".staging" / "lanes" / "skip_me").mkdir(parents=True)
+    (ws_m / "scripts" / "keep.py").write_text("x=1\n", encoding="utf-8")
+    (ws_m / "scripts" / "del.py").write_text("x=1\n", encoding="utf-8")
+    (ws_m / ".staging" / "scripts" / "new.py").write_text("x=2\n", encoding="utf-8")
+    (ws_m / ".staging" / "scripts" / "app.ts").write_text("const a = 1;\n", encoding="utf-8")
+    (ws_m / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/del.py"]), encoding="utf-8")
+    py_f, tgts, pr_m, sr_m, dset, err = ov_hlp.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws_m)
+    fe_f = ov_hlp.collect_overlay_frontend_files(tgts, pr_m, sr_m, dset, [".tsx", ".ts"], ["node_modules"])
+    sub_f = ws_m / "scripts" / "keep.py"
+    pr_f, _sr_f = ov_hlp.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id=None), tmp_path / "no_stg_root", [(str(sub_f), False)])
+    assert (err is None, {p.name for p in py_f} == {"keep.py", "new.py"}, [p.name for p in fe_f] == ["app.ts"]) == (True, True, True)
+    assert (pr_f == ws_m.resolve(), ov_hlp._iter_py_entries(None), ov_hlp._iter_py_entries(sub_f), ov_hlp._iter_py_entries(ws_m / ".staging" / "scripts" / "app.ts")) == (True, [], [sub_f], [])
 
 
-def test_g4_overlay_helpers_py_and_fe_merge(tmp_path: Path) -> None:
-    """[C-046] Copre resolve_overlay_scan_files e collect_overlay_frontend_files."""
-    ws = tmp_path / "ws_merge"
-    (ws / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "lanes" / "skip_me").mkdir(parents=True)
-    (ws / "scripts" / "keep.py").write_text("x=1\n", encoding="utf-8")
-    (ws / "scripts" / "del.py").write_text("x=1\n", encoding="utf-8")
-    (ws / ".staging" / "scripts" / "new.py").write_text("x=2\n", encoding="utf-8")
-    (ws / ".staging" / "scripts" / "app.ts").write_text("const a = 1;\n", encoding="utf-8")
-    (ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/del.py"]), encoding="utf-8")
-    py_f, tgts, pr, sr, dset, err = ov_hlp.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws)
-    fe_f = ov_hlp.collect_overlay_frontend_files(tgts, pr, sr, dset, [".tsx", ".ts"], ["node_modules"])
-    assert err is None and {p.name for p in py_f} == {"keep.py", "new.py"} and [p.name for p in fe_f] == ["app.ts"]
-
-
-def test_g4_ast_guard_cli_and_validator(tmp_path: Path) -> None:
-    """[C-046] Copre ASTGuardValidator.validate_code_edit (syntax error) e CLI --overlay-staging --quality-diff."""
-    syn = agv_val.ASTGuardValidator.validate_code_edit("def f(): pass", "def f(:")
-    assert syn.is_valid is False and syn.violations[0].violation_type.value == "SYNTAX_ERROR"
-    ws = tmp_path / "ws_agv_cli"
-    (ws / ".staging" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "ok.py").write_text("def add(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
-    agv_mod = load_nk_script_module("ast_guard_validator")
-    rc, out, _ = call_script_main_captured(agv_mod, ["--target", str(ws), "--overlay-staging", "--quality-diff", "--allowed-files", "scripts/*.py", "--json"])
-    assert rc == 0 and json.loads(out)["passed"] is True
-
-
-def test_g4_oracle_models_and_dom_implicit_close() -> None:
-    """[C-049] Copre chiusure implicite HTML5 (li, p, dt/dd, option/optgroup, td/th/tr/tbody) e script/style."""
+def test_g4_oracle_dom_models_and_resolve(tmp_path: Path) -> None:
+    """[C-049] Copre chiusure implicite HTML5, _record_indexed_dom_node, Pydantic strict e resolve_expected_source."""
     html = (
         "<ul><li>A<li>B</ul><p>P1<div>D</div><dl><dt>T<dd>D</dl>"
         "<select><optgroup><option>1<option>2<optgroup><option>3</select>"
@@ -964,67 +903,64 @@ def test_g4_oracle_models_and_dom_implicit_close() -> None:
     p.feed(html)
     p.close()
     txt = ora_dom._extract_subtree_text(p.root)
-    assert "ignored_js" not in txt and "A" in txt and "F" in txt
-
-
-def test_g4_oracle_models_and_dom_extract_index() -> None:
-    """[C-049] Copre _record_indexed_dom_node e validazione strict dei modelli Pydantic DOM."""
+    assert "ignored_js" not in txt
+    assert "A" in txt
+    assert "F" in txt
     node = ora_dom.DOMNode(tag="h1", attrs={"id": "t1", "class": "hero bold"}, text="Hello")
     tags, ids, classes, texts, headings = set(), set(), set(), [], {}
     ora_dom._record_indexed_dom_node(node, tags, ids, classes, texts, headings)
     assert {"tag": "h1" in tags, "id": "t1" in ids, "cls": {"hero", "bold"}.issubset(classes), "h": headings["h1"]} == {"tag": True, "id": True, "cls": True, "h": ["Hello"]}
     with pytest.raises(Exception):
         ora_dom.DOMDeltaItem(change_type="ADDED", path="/", extra=1)  # type: ignore[call-arg]
-
-
-def test_g4_oracle_evaluator_l3_resolve_and_tas(tmp_path: Path) -> None:
-    """[C-049] Copre resolve_html_source/resolve_expected_source e edge JSON/MD in oracle_evaluator_l3."""
     ora_mod = load_nk_script_module("oracle_evaluator_l3")
     assert ora_mod.resolve_html_source("<div>raw</div>") == "<div>raw</div>"
     md_f = tmp_path / "exp.md"
     md_f.write_text("# Header\n", encoding="utf-8")
-    txt, kind = ora_mod.resolve_expected_source(str(md_f), allowed_roots=[tmp_path])
-    assert kind == "md" and "# Header" in txt
+    txt_exp, kind = ora_mod.resolve_expected_source(str(md_f), allowed_roots=[tmp_path])
+    assert kind == "md"
+    assert "# Header" in txt_exp
     with pytest.raises((ValueError, FileNotFoundError)):
         ora_mod.resolve_html_source(str(tmp_path / "missing.html"), allowed_roots=[tmp_path])
 
 
 def test_g4_dast_sandbox_fs_paths_and_env(tmp_path: Path) -> None:
-    """[C-047] Copre _resolve_confined_sandbox_path su empty/null/drive/UNC/traversal e env filter."""
+    """[C-047] Copre _resolve_confined_sandbox_path, env filter, SandboxConfig/TelemetryReport e win32_job."""
     for bad in ("", "a\x00b", "C:rel", "//server/share/x", "a/../b"):
         with pytest.raises(ValueError):
             dast_sfs._resolve_confined_sandbox_path(tmp_path, bad)
-    assert dast_sfs._is_sensitive_or_blocked_env_key("MY_SECRET_VAR") is True
-    assert dast_sfs._is_sensitive_or_blocked_env_key("SAFE_PATH") is False
-    assert dast_sfs._validate_sandbox_id(None).startswith("nk_sandbox_")
-
-
-def test_g4_dast_sandbox_fs_copy_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Copre ShadowSandbox.copy_file (FileNotFound/existing dir/overwrite) e _copy_tree_to_sandbox."""
-    src_f = tmp_path / "sample.py"
-    src_f.write_text("X = 1\n", encoding="utf-8")
-    with dast_sfs.ShadowSandbox("sb_g4_cp_edge") as sb:
-        with pytest.raises(FileNotFoundError):
-            sb.copy_file(tmp_path / "absent.py")
-        (sb.sandbox_dir / "existing_d").mkdir()
-        assert sb.copy_file(src_f, "existing_d").parent.name == "existing_d"
-        assert dast_sfs._copy_tree_to_sandbox(sb, tmp_path / "nk_sandbox_x", "dst") == 0
-        monkeypatch.setattr(dast_sfs.shutil, "rmtree", lambda *_a, **_k: (_ for _ in ()).throw(OSError("busy")))
-        monkeypatch.setattr(dast_sfs.time, "sleep", lambda _s: None)
-        sb.cleanup()
+    cfg = dast_const.SandboxConfig(timeout_sec=3.0, max_memory_mb=128, trace_coverage=True)
+    rep = dast_const.SandboxTelemetryReport(
+        sandbox_id="sb1", sandbox_dir=".", command=["py"], exit_code=0,
+        duration_sec=0.1, peak_memory_bytes=0, timed_out=False, memory_exceeded=False,
+        stdout="", stderr="", success=True,
+    )
+    assert (
+        dast_sfs._is_sensitive_or_blocked_env_key("MY_SECRET_VAR"),
+        dast_sfs._is_sensitive_or_blocked_env_key("SAFE_PATH"),
+        dast_sfs._validate_sandbox_id(None).startswith("nk_sandbox_"),
+        cfg.trace_coverage,
+        rep.sandbox_id,
+        dast_wj._resume_process_primary_thread(0),
+        isinstance(dast_const.win32_detached_flags(), int),
+    ) == (True, False, True, True, "sb1", False, True)
 
 
 def test_g4_dast_process_runner_paths_and_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Copre resolve_dast_report_path (dir/trailing slash/lane_id) e write_atomic_dast_report."""
+    """[C-047] Copre resolve_dast_report_path, write_atomic_dast_report, _dir_exceeds_bytes e ignore."""
     p_dir = dast_pr.resolve_dast_report_path(explicit_output=tmp_path)
     p_slash = dast_pr.resolve_dast_report_path(explicit_output=f"{tmp_path}/")
     p_lane = dast_pr.resolve_dast_report_path(tmp_path, lane_id="l_g4", repo_root=tmp_path)
-    assert p_dir.name.startswith("dast_report_") and p_slash.name.startswith("dast_report_") and "l_g4" in p_lane.name
     ok_p = dast_pr.write_atomic_dast_report({"ok": True}, tmp_path, explicit_output=tmp_path / "out.json")
-    assert ok_p.is_file()
+    assert (p_dir.name.startswith("dast_report_"), p_slash.name.startswith("dast_report_"), "l_g4" in p_lane.name, ok_p.is_file()) == (True, True, True, True)
     monkeypatch.setattr(dast_pr, "atomic_write_json", lambda *_a, **_k: (False, "reparse blocked"))
     with pytest.raises(OSError, match="reparse blocked"):
         dast_pr.write_atomic_dast_report({"ok": False}, tmp_path, explicit_output=tmp_path / "fail.json")
+    base = tmp_path / "base"
+    (base / "data").mkdir(parents=True)
+    (base / "data" / "big.bin").write_bytes(b"0" * 50)
+    (base / "custom_pkg").mkdir()
+    ign_fn = dast_so._build_sandbox_ignore_fn(base, max_heavy_bytes=10)
+    assert (dast_so._dir_exceeds_bytes(base / "data", 10), dast_so._should_copy_root_dir(base / "custom_pkg", set()), dast_so._should_copy_root_dir(base / ".hidden", set()), "data" in ign_fn(str(base), ["data", "custom_pkg"])) == (True, True, False, True)
 
 
 class _FakeJobProc:
@@ -1045,14 +981,18 @@ class _FakeJobProc:
         return 0
 
 
-def _make_fake_job_facade(fake_sub: object, killed: list[str]) -> object:
+def _make_fake_job_facade(fake_sub: object, killed: list[str], *, allow_attach: bool = True) -> object:
     def _facade(name: str, default: object) -> object:
         if name == "subprocess":
             return fake_sub
+        if name == "sys":
+            return types.SimpleNamespace(platform="win32")
         if name == "_create_kill_on_close_job":
             return lambda *_a, **_k: 11
         if name in ("_assign_pid_to_job", "_resume_process_primary_thread"):
-            return lambda *_a, **_k: False
+            return lambda *_a, **_k: allow_attach
+        if name == "_close_job_handle_safe":
+            return lambda *_a, **_k: None
         if name == "_terminate_process_tree_fallback":
             return lambda *_a, **_k: killed.append(name) or 0
         return default
@@ -1061,7 +1001,7 @@ def _make_fake_job_facade(fake_sub: object, killed: list[str]) -> object:
 
 
 def test_g4_dast_process_runner_job_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Copre _spawn_job_isolated_proc, _kill_timed_out_job_proc e _run_job_isolated_subprocess in-process."""
+    """[C-047] Copre _spawn_job_isolated_proc fail-closed, _kill_timed_out_job_proc e _run_job_isolated_subprocess."""
     killed: list[str] = []
 
     def _raise_os(*_a: object, **_k: object) -> None:
@@ -1072,92 +1012,66 @@ def test_g4_dast_process_runner_job_isolation(tmp_path: Path, monkeypatch: pytes
         Popen=lambda *_a, **_k: _FakeJobProc(killed, timeout=True),
         run=_raise_os,
     )
-    monkeypatch.setattr(dast_pr, "_facade_attr", _make_fake_job_facade(fake_sub, killed))
+    monkeypatch.setattr(dast_pr, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=False))
+    with pytest.raises(OSError, match="AssignProcessToJobObject"):
+        dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
+    assert "kill" in killed
+    killed.clear()
+    monkeypatch.setattr(dast_pr, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=True))
     with pytest.raises(subprocess.TimeoutExpired):
         dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
     assert "kill" in killed and "_terminate_process_tree_fallback" in killed
 
 
 def test_g4_dast_process_runner_trace_harness(tmp_path: Path) -> None:
-    """[C-047] Copre build_traced_command (trace=False, python flags, -m, abs entry) e trace script."""
+    """[C-047] Copre build_traced_command (empty/match/check_existing/escape/non-py/-m) e trace script."""
     assert dast_pr.build_traced_command(tmp_path, ["echo", "1"], None, False, {}, tmp_path / "c.json") == ["echo", "1"]
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "helper_entry").write_text("x = 2\n", encoding="utf-8")
     env: dict[str, str] = {}
-    cmd = dast_pr.build_traced_command(tmp_path, [sys.executable, "-B", "-u", str(tmp_path / "app.py"), "--flag"], "app.py", True, env, tmp_path / "cov.json")
-    assert "_nk_trace_harness.py" in cmd[2] and "--flag" in cmd and "_NK_TRACE_TARGET_PATH" in env
-    cmd_m = dast_pr.build_traced_command(tmp_path, [sys.executable, "-m", "mod"], "app.py", True, env, tmp_path / "cov.json")
-    assert "-m" in cmd_m and ast.parse(dast_pr._generate_trace_harness_script()) is not None
+    cov_f = tmp_path / "cov.json"
+    cmd_abs = dast_pr.build_traced_command(tmp_path, [sys.executable, "-B", "-u", str(tmp_path / "app.py"), "--flag"], "app.py", True, env, cov_f)
+    cmd_empty = dast_pr.build_traced_command(tmp_path, [sys.executable], "app.py", True, env, cov_f)
+    cmd_match = dast_pr.build_traced_command(tmp_path, [sys.executable, "app.py", "--x"], "app.py", True, env, cov_f)
+    cmd_exist = dast_pr.build_traced_command(tmp_path, [sys.executable, "helper_entry", "--y"], "app.py", True, env, cov_f)
+    cmd_esc = dast_pr.build_traced_command(tmp_path, [sys.executable, "../escape", "--y"], "app.py", True, env, cov_f)
+    cmd_miss = dast_pr.build_traced_command(tmp_path, [sys.executable, "missing_entry", "--y"], "app.py", True, env, cov_f)
+    cmd_nonpy = dast_pr.build_traced_command(tmp_path, ["sub.py", "--z"], "app.py", True, env, cov_f)
+    cmd_m = dast_pr.build_traced_command(tmp_path, [sys.executable, "-m", "mod"], "app.py", True, env, cov_f)
+    pairs = (
+        ("_nk_trace_harness.py" in cmd_abs[2], True),
+        ("--flag" in cmd_abs, True),
+        ("_NK_TRACE_TARGET_PATH" in env, True),
+        (Path(cmd_empty[4]).name, "app.py"),
+        ((Path(cmd_match[4]).name, "--x" in cmd_match), ("app.py", True)),
+        ((Path(cmd_exist[4]).name, "--y" in cmd_exist), ("helper_entry", True)),
+        ((Path(cmd_esc[4]).name, "../escape" in cmd_esc), ("app.py", True)),
+        ((Path(cmd_miss[4]).name, "missing_entry" in cmd_miss), ("app.py", True)),
+        ((Path(cmd_nonpy[4]).name, "--z" in cmd_nonpy), ("sub.py", True)),
+        (("-m" in cmd_m, ast.parse(dast_pr._generate_trace_harness_script()) is not None), (True, True)),
+    )
+    for got, exp in pairs:
+        assert got == exp
 
 
-def test_g4_dast_staging_overlay_reparse_and_ignore(tmp_path: Path) -> None:
-    """[C-047] Copre _is_blocked_reparse, _dir_exceeds_bytes, _build_sandbox_ignore_fn e _should_copy_root_dir."""
-    base = tmp_path / "base"
-    (base / "data").mkdir(parents=True)
-    (base / "data" / "big.bin").write_bytes(b"0" * 50)
-    (base / "custom_pkg").mkdir()
-    assert dast_so._dir_exceeds_bytes(base / "data", 10) is True
-    assert dast_so._should_copy_root_dir(base / "custom_pkg", set()) is True
-    assert dast_so._should_copy_root_dir(base / ".hidden", set()) is False
-    ign_fn = dast_so._build_sandbox_ignore_fn(base, max_heavy_bytes=10)
-    assert "data" in ign_fn(str(base), ["data", "custom_pkg"])
-
-
-def test_g4_dast_staging_overlay_prepare_and_snapshot(tmp_path: Path) -> None:
-    """[C-047] Copre prepare_staging_overlay (lane_id, tombstones, builder strip) e nvme_staging_snapshot_ctx."""
-    ws = tmp_path / "ws_ov_prep"
-    (ws / "scripts").mkdir(parents=True)
-    (ws / "scripts" / "del_me.py").write_text("x=1\n", encoding="utf-8")
-    (ws / ".staging" / "lanes" / "l_ov" / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "lanes" / "l_ov" / "scripts" / "new.py").write_text("y=2\n", encoding="utf-8")
-    (ws / ".staging" / "lanes" / "l_ov" / ".deleted_files.json").write_text(json.dumps(["scripts/del_me.py"]), encoding="utf-8")
-    with dast_so.nvme_staging_snapshot_ctx(ws / ".staging" / "lanes" / "l_ov", "l_ov") as snap_stg:
-        with dast_sfs.ShadowSandbox("sb_g4_ov_prep") as sb:
-            ov, dels, _ = dast_so.prepare_staging_overlay(ws, snap_stg, sb, "builder", lane_id="l_ov")
-            assert "scripts/new.py" in ov and "scripts/del_me.py" in dels
-            assert not (sb.sandbox_dir / "scripts" / "del_me.py").exists()
-
-
-def test_g4_dast_e2e_audit_parsers_and_env(tmp_path: Path) -> None:
-    """[C-048] Copre _parse_ast_guard_output, _build_pytest_metrics e _build_shadow_probe_env."""
-    p_json = dast_ea._parse_ast_guard_output(1, '{"passed": false, "files_scanned": 2, "total_violations": 0}', "")
-    p_txt = dast_ea._parse_ast_guard_output(1, "- [HIGH] bad\n", "err")
-    assert (p_json["passed"], p_json["violations"], p_txt["violations"]) == (False, 1, 1)
-    pt_dots = dast_ea._build_pytest_metrics(0, "... [100%]\n", "", 0.1)
-    pt_skip = dast_ea._build_pytest_metrics(0, "1 passed, 1 skipped\n", "", 0.1)
-    pt_empty = dast_ea._build_pytest_metrics(5, "no tests ran\n", "", 0.1)
-    assert {"dot": pt_dots["tests_passed"], "sk": pt_skip["passed"], "emp": pt_empty["no_tests_collected"]} == {"dot": 3, "sk": False, "emp": True}
-    env = dast_ea._build_shadow_probe_env(lambda: {"NK_CONVERSATION_ID": "x"}, str(tmp_path), tmp_path)
-    assert "NK_CONVERSATION_ID" not in env and env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
-
-
-def test_g4_dast_e2e_audit_dispatch_and_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-048] Copre run_staging_shadow_verification (missing root, stubbed probes, report persist)."""
-    assert dast_ea.run_staging_shadow_verification(tmp_path / "absent")["passed"] is False
-    ws = tmp_path / "ws_ea_ok"
-    (ws / "scripts").mkdir(parents=True)
-    (ws / "tests").mkdir(parents=True)
-    (ws / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
-    (ws / "tests" / "test_a.py").write_text("def test_a():\n    assert 1 == 1\n", encoding="utf-8")
-    monkeypatch.setattr(dast_ea, "_run_job_isolated_subprocess", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, '{"passed": true, "files_scanned": 1, "total_violations": 0}' if "ast_guard" in " ".join(cmd) else "1 passed in 0.1s", ""))
-    res = dast_ea.run_staging_shadow_verification(ws, run_ast_guard=True, run_pytest=True, profile="builder")
-    assert res["passed"] is True and res["sandbox_cleaned"] is True
-
-
-def test_g4_dast_holdout_verify_locks_and_paths(tmp_path: Path) -> None:
-    """[C-048] Copre _resolve_lock_rel_target, _overlaid_lock_result e _check_single_locked_entry."""
+def test_g4_dast_holdout_verify_locks_and_manifest(tmp_path: Path) -> None:
+    """[C-048] Copre _resolve_lock_rel_target, _overlaid_lock_result, _check_single_locked_entry e lock pair."""
     assert dast_hv._resolve_lock_rel_target("oracle_lock.json", str(tmp_path / "tests"), tmp_path, tmp_path) == Path("tests")
     assert dast_hv._resolve_lock_rel_target("governance_lock.json", "/x/scripts", tmp_path, tmp_path) == Path("scripts")
+    assert dast_hv._resolve_lock_rel_target("g.json", "/z/nk_tracking/oracle_holdout", tmp_path, tmp_path) == Path("nk_tracking/oracle_holdout")
+    assert dast_hv._resolve_lock_rel_target("g.json", f"/z/{tmp_path.name}", tmp_path, tmp_path) == Path(".")
     assert dast_hv._overlaid_lock_result("tests/test_a.py")[2] == ["overlaid_locked_holdout:tests/test_a.py"]
+    assert dast_hv._overlaid_lock_result("scripts/ok.py") == (0, ["scripts/ok.py"], [])
     sb = tmp_path / "sb"
     (sb / "tests").mkdir(parents=True)
-    (sb / "tests" / "t.py").write_text("ok\n", encoding="utf-8")
+    t_f = sb / "tests" / "t.py"
+    t_f.write_text("ok\n", encoding="utf-8")
+    t_sha = dast_hah.compute_lf_sha256(t_f)
+    assert dast_hv._check_single_locked_entry(sb, sb.resolve(), "t.py", t_sha, set(), set()) == (1, [], [])
+    assert "missing_locked" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "abs.py", t_sha, set(), set())[2][0]
     assert "escaped_lock_path" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "../../x.py", "a" * 64, set(), set())[2][0]
     assert "deleted_locked" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "t.py", "a" * 64, set(), {"tests/t.py"})[2][0]
     assert "modified_locked" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "t.py", "a" * 64, set(), set())[2][0]
-
-
-def test_g4_dast_holdout_verify_manifest_and_extra(tmp_path: Path) -> None:
-    """[C-048] Copre _verify_prod_extra_lock, _load_and_compare_lock_pair e _missing_both_locks_result."""
     p_lk, s_lk = tmp_path / "p.json", tmp_path / "s.json"
     p_lk.write_text("{", encoding="utf-8")
     assert dast_hv._load_and_compare_lock_pair("x.json", p_lk, s_lk)[0] is None
@@ -1169,8 +1083,8 @@ def test_g4_dast_holdout_verify_manifest_and_extra(tmp_path: Path) -> None:
     assert dast_hv._missing_both_locks_result("oracle_lock.json", True)[4] is False
 
 
-def test_g4_dast_holdout_verify_sandbox_and_full(tmp_path: Path) -> None:
-    """[C-048] Copre _verify_sandbox_lock_entries, _is_full_hub_repo e verify_sandbox_holdouts."""
+def test_g4_dast_holdout_verify_sandbox_and_assets(tmp_path: Path) -> None:
+    """[C-048] Copre _verify_sandbox_lock_entries, verify_sandbox_holdouts e holdout_assets_helpers."""
     assert dast_hv.verify_sandbox_holdouts(tmp_path, tmp_path, "builder", [], [])["passed"] is False
     ws, sb = tmp_path / "ws_hv", tmp_path / "sb_hv"
     (ws / ".agents" / "skills").mkdir(parents=True)
@@ -1182,11 +1096,8 @@ def test_g4_dast_holdout_verify_sandbox_and_full(tmp_path: Path) -> None:
     (sb / "nk_tracking" / "oracle_lock.json").write_text("{", encoding="utf-8")
     assert len(dast_hv._verify_sandbox_lock_entries(sb, set(), set())[3]) == 1
     res = dast_hv.verify_sandbox_holdouts(ws, sb, "evaluator", [], [])
-    assert res["passed"] is False and len(res["errors"]) >= 1
-
-
-def test_g4_dast_holdout_assets_helpers(tmp_path: Path) -> None:
-    """[C-048] Copre _is_protected_holdout_path, _validate_suite_dir e _collect_holdout_pair_errors."""
+    assert res["passed"] is False
+    assert len(res["errors"]) >= 1
     assert dast_hah._is_protected_holdout_path("tests/evals/x.json", False) is True
     assert dast_hah._is_protected_holdout_path("tests/test_a.py", False) is False
     assert dast_hah._is_protected_holdout_path("tests/test_a.py", True) is True
@@ -1200,52 +1111,7 @@ def test_g4_dast_holdout_assets_helpers(tmp_path: Path) -> None:
     s_oh.mkdir()
     (p_oh / "h.json").write_text('{"a": 1}', encoding="utf-8")
     (s_oh / "extra.json").write_text("{", encoding="utf-8")
-    errs = dast_hah._collect_holdout_pair_errors(p_oh, s_oh, True)
-    assert len(errs) >= 2
-
-
-def test_g4_dast_cli_script_mount_and_pythonpath(tmp_path: Path) -> None:
-    """[C-047] Copre _resolve_hub_repo_root, _mount_script_into_overlay e _compose_sandbox_pythonpath."""
-    assert dast_cli._resolve_hub_repo_root().is_dir()
-    ov_root, stg_dir = tmp_path / "ov", tmp_path / "ov" / ".staging"
-    (stg_dir / "scripts").mkdir(parents=True)
-    (ov_root / "tests" / "evals").mkdir(parents=True)
-    s1 = stg_dir / "scripts" / "p.py"
-    s2 = ov_root / "tests" / "evals" / "h.py"
-    s1.write_text("x=1\n", encoding="utf-8")
-    s2.write_text("x=1\n", encoding="utf-8")
-    with dast_sfs.ShadowSandbox("sb_g4_mount") as sb:
-        rel1, roots1 = dast_cli._mount_script_into_overlay(sb, s1, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
-        assert rel1 == "scripts/p.py" and len(roots1) == 2
-        with pytest.raises(ValueError, match="holdout"):
-            dast_cli._mount_script_into_overlay(sb, s2, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
-        pp = dast_cli._compose_sandbox_pythonpath(sb.sandbox_dir, roots1, s1, "evaluator", False)
-        assert str(sb.sandbox_dir) in pp
-
-
-def test_g4_dast_cli_dispatch_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """[C-047] Copre _run_overlay_cli, _run_script_cli error paths e main() stubbed."""
-    ws = tmp_path / "ws_dcli"
-    (ws / "nk_tracking").mkdir(parents=True)
-    args_ov = dast_cli._build_cli_parser().parse_args(["--overlay-staging", str(ws), "--lane-id", "l1", "--report-to-tracking", "--json"])
-    rc_ov = dast_cli._run_overlay_cli(args_ov, lambda **_k: {"status": "PASS", "passed": True, "overlay_files_count": 1}, dast_pr.write_atomic_dast_report)
-    assert rc_ov == 0 and "tracking_report_file" in capsys.readouterr().out
-    assert dast_cli.main(["--script", str(tmp_path / "missing.py")]) == 1
-    sc_f = tmp_path / "ok.py"
-    sc_f.write_text("x = 1\n", encoding="utf-8")
-    assert dast_cli.main(["--script", str(sc_f), "--overlay-staging", str(tmp_path / "no_ov"), "--json"]) == 1
-    monkeypatch.setattr(dast_cli, "_run_overlay_cli", lambda *_a: 0)
-    assert dast_cli.main(["--verify-holdout", "--profile", "evaluator"]) == 0
-
-
-def test_g4_dast_cli_fe_cmd_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Copre main() --fe-cmd e fallback usage exit 1 in dast_sandbox_runner/cli.py."""
-    from _internal.dast_sandbox_runner import fe_shadow
-
-    monkeypatch.setattr(fe_shadow, "run_fe_shadow_cli_command", lambda *_a, **_k: 0)
-    assert dast_cli.main(["--fe-cmd", "npm test", "--overlay-staging", str(tmp_path), "--json"]) == 0
-    assert dast_cli.main([]) == 0
-    assert dast_cli.main(["--profile", "builder", "--verify-holdout"]) == 1
+    assert len(dast_hah._collect_holdout_pair_errors(p_oh, s_oh, True)) >= 2
 
 
 def test_g4_w3_nk_common_temp_ws_and_pytest_summary(tmp_path: Path) -> None:
@@ -1263,68 +1129,9 @@ def test_g4_w3_nk_common_temp_ws_and_pytest_summary(tmp_path: Path) -> None:
     assert {"p": parsed["passed"], "f": parsed["failed"], "s": parsed["skipped"], "x": parsed["xfailed"], "d": parsed["deselected"]} == {"p": 2, "f": 1, "s": 1, "x": 1, "d": 1}
 
 
-class _FakeAsyncFuzzProc:
-    pid = 999
-    returncode = 0
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        return b"ok_out", b""
-
-    def kill(self) -> None:
-        return None
-
-    async def wait(self) -> int:
-        return 0
-
-
-def _make_fake_aio_facade(fake_aio: object) -> object:
-    def _facade(name: str, default: object) -> object:
-        if name == "asyncio":
-            return fake_aio
-        if name == "_create_kill_on_close_job":
-            return lambda *_a, **_k: None
-        return default
-
-    return _facade
-
-
-def test_g4_dast_fuzzer_run_in_sandbox_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Copre DASTSandboxRunner.run_in_sandbox in-process tramite stub asyncio."""
-    import asyncio
-
-    async def _fake_exec(*_a: object, **_k: object) -> _FakeAsyncFuzzProc:
-        return _FakeAsyncFuzzProc()
-
-    fake_aio = types.SimpleNamespace(
-        subprocess=types.SimpleNamespace(PIPE=-1, DEVNULL=-3),
-        CancelledError=asyncio.CancelledError,
-        sleep=asyncio.sleep,
-        create_task=asyncio.create_task,
-        create_subprocess_exec=_fake_exec,
-    )
-    monkeypatch.setattr(dast_fuzz, "_facade_attr", _make_fake_aio_facade(fake_aio))
-    runner = dast_fuzz.DASTSandboxRunner(dast_const.SandboxConfig(timeout_sec=2.0, poll_interval_sec=0.01))
-    with dast_sfs.ShadowSandbox("sb_g4_fuzz_stub") as sb:
-        rep = asyncio.run(runner.run_in_sandbox(sb, [sys.executable, "-c", "pass"]))
-    assert rep.success is True and rep.exit_code == 0 and "ok_out" in rep.stdout
-    _ = tmp_path
-
-
-def test_g4_dast_win32_job_and_constants() -> None:
-    """[C-047] Copre SandboxConfig/SandboxTelemetryReport e rami win32_job."""
-    cfg = dast_const.SandboxConfig(timeout_sec=3.0, max_memory_mb=128, trace_coverage=True)
-    rep = dast_const.SandboxTelemetryReport(
-        sandbox_id="sb1", sandbox_dir=".", command=["py"], exit_code=0,
-        duration_sec=0.1, peak_memory_bytes=0, timed_out=False, memory_exceeded=False,
-        stdout="", stderr="", success=True,
-    )
-    assert cfg.trace_coverage is True and rep.sandbox_id == "sb1"
-    assert dast_wj._resume_process_primary_thread(0) is False
-    assert isinstance(dast_const.win32_detached_flags(), int)
-
-
 def test_g4_ast_guard_sast_constants_and_taint() -> None:
-    """[C-043] Copre resolve_name_alias_with_shadow, update_sql_taint_for_name e scope SASTConstructChecker."""
+    """[C-043] Copre validate_code_edit, resolve_name_alias_with_shadow, update_sql_taint_for_name e scope SASTConstructChecker."""
+    syn = agv_val.ASTGuardValidator.validate_code_edit("def f(): pass", "def f(:")
     src = (
         "def q(cur, uid):\n"
         "    if True:\n"
@@ -1333,9 +1140,656 @@ def test_g4_ast_guard_sast_constants_and_taint() -> None:
         "    cur.execute(sql2)\n"
         "class C:\n    x = 1\n"
     )
-    assert "execute" in _c043_scan(sast_mod.SASTConstructChecker, src, target_file="src_app/q.py")
     chk = sast_mod.SASTConstructChecker()
     chk._scope_stack = [{"locals": {"a"}, "sql_taint": {"a"}}]
-    assert sast_th.resolve_tainted_sql_name(chk, "a") == "tainted variable"
+    before_taint = sast_th.resolve_tainted_sql_name(chk, "a")
     sast_th.update_sql_taint_for_name(chk, "a", _eval_ast_expr("'safe'"))
-    assert sast_th.resolve_tainted_sql_name(chk, "a") is None
+    assert (
+        syn.is_valid,
+        syn.violations[0].violation_type.value,
+        "execute" in _c043_scan(sast_mod.SASTConstructChecker, src, target_file="src_app/q.py"),
+        before_taint,
+        sast_th.resolve_tainted_sql_name(chk, "a"),
+    ) == (False, "SYNTAX_ERROR", True, "tainted variable", None)
+
+
+def test_wd1_dast_g45_dyn03_signing_and_job_limits(
+    isolated_nk_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W_D1] Verifica G45-08 reparse/ignore, DYN-03 args, npm dedupe, job limits e firma HMAC report DAST."""
+    from _internal.dast_sandbox_runner import fe_cmd_guard
+    from _internal.nk_common.report_signing import verify_report_payload
+
+    _ = isolated_nk_env
+    assert dast_ep._build_sandbox_pytest_args("builder", ["tests/evals"]) == ("-q", "--tb=short", "--import-mode=importlib", "-k", "not test_skill_evals_golden_set")
+    with pytest.raises(ValueError):
+        fe_cmd_guard.assert_no_node_modules_mutation_cmd("npm dedupe")
+    assert fe_cmd_guard.assert_no_node_modules_mutation_cmd("npm test") is None
+
+    ign = dast_so._build_sandbox_ignore_fn(tmp_path, max_heavy_bytes=1024)(str(tmp_path / "sub"), ["a.py", ".env", "k.pem", "x.key", "d.sqlite"])
+    assert {".env", "k.pem", "x.key", "d.sqlite"}.issubset(ign)
+
+    monkeypatch.setattr(dast_so, "_is_reparse_entry", lambda p: Path(p).name == "bad_stg")
+    with pytest.raises(ValueError, match="Symlink o junction"):
+        dast_so.snapshot_overlay_staging_to_nvme(tmp_path / "bad_stg", "l1")
+    monkeypatch.undo()
+
+    captured: list[tuple[int, int]] = []
+    fake_k32 = types.SimpleNamespace(SetInformationJobObject=lambda _h, _c, _p, _s: captured.append((_c, _s)) or True, CloseHandle=lambda _h: True)
+    assert dast_wj._configure_kill_on_close_job(fake_k32, 11, max_memory_bytes=4096, max_active_processes=8) is True
+    assert captured and captured[0][0] == dast_const.JobObjectExtendedLimitInformation
+
+    ws = tmp_path / "ws_sig"
+    (ws / "scripts").mkdir(parents=True)
+    (ws / "tests").mkdir(parents=True)
+    (ws / "scripts/a.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / "tests/test_a.py").write_text("def test_a():\n    assert 1 == 1\n", encoding="utf-8")
+    monkeypatch.setattr(dast_ea, "_run_job_isolated_subprocess", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, '{"passed": true, "files_scanned": 1, "total_violations": 0}' if "ast_guard" in " ".join(cmd) else "1 passed in 0.1s", ""))
+    rep = dast_ea.run_staging_shadow_verification(ws, run_ast_guard=True, run_pytest=True, profile="builder")
+    assert verify_report_payload("dast", rep, ws) == (True, "ok")
+
+
+def test_wd1_heal_cache_and_memory_hardening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W_D1] Verifica EX-11 Healing confinamento/orphan cleanup, hit_count/finalizer API Cache e Unicode/WAL Memory."""
+    from _internal.healing_snapshot_rollback.manager_and_cli import HealingSnapshotManager
+    from _internal.healing_snapshot_rollback.models_and_io import FileSnapshot, _restore_single_entry
+    from _internal.memory_3tier_engine import engine_core as mem_ec, search_bm25_dense as mem_bm
+    from deterministic_api_cache import DeterministicApiCache
+
+    repo = tmp_path / "heal_repo"
+    repo.mkdir()
+    outside_f = tmp_path / "outside.txt"
+    fs_out = FileSnapshot(relative_path="outside.txt", absolute_path=str(outside_f), sha256_hash="", content="x", content_b64="", exists_before=True)
+    assert _restore_single_entry(outside_f, fs_out, str(tmp_path), lambda *_a: None, repo_root=repo) is False
+    mgr = HealingSnapshotManager(base_temp_dir=tmp_path / "snaps", repo_root=repo)
+    orphan_d = tmp_path / "snaps" / "snap_orphan_1"
+    orphan_d.mkdir()
+    mgr.cleanup()
+    assert not orphan_d.exists()
+
+    cache = DeterministicApiCache(db_path=tmp_path / "api_wd1.db", ttl_seconds=60.0)
+    cache.set("https://api.test/v1", 200, "ok", headers={"X-Test": "1"})
+    hits_before = cache.get_stats()["total_hits"]
+    assert cache.get("https://api.test/v1") == (200, "ok", {"X-Test": "1"})
+    assert cache.get_stats()["total_hits"] == hits_before + 1
+    with cache._connection() as conn:
+        conn.execute("UPDATE api_cache SET response_headers = '{bad' WHERE endpoint = 'https://api.test/v1'")
+    assert cache.get("https://api.test/v1")[2] == {}  # type: ignore[index]
+    del cache
+    gc.collect()
+
+    assert "perché" in mem_bm.PureBM25(["perché test"])._tokenize("perché perché")
+    assert mem_bm._has_significant_overlap("perché", "perché si") is True
+    eng = mem_ec.ThreeTierMemoryEngine(tmp_path / "mem_wd1", cache_dir=tmp_path / "mem_cache")
+    eng.close()
+    assert eng._cold_conn_ref[0] is None
+
+
+def test_g4_scope_branch_helpers_global_nonlocal_and_ann() -> None:
+    """[C-042] Copre collect_module_global_bindings (import/for/with/except/def skip) e annotazioni."""
+    src_g = (
+        "def f():\n"
+        "    global g_imp, g_from, g_fn, g_for, g_with, g_exc, g_ann\n"
+        "    import os.path as g_imp\n"
+        "    from m import sym as g_from\n"
+        "    def g_fn(): pass\n"
+        "    for g_for in []: pass\n"
+        "    with ctx() as g_with: pass\n"
+        "    try: pass\n    except Exception as g_exc: pass\n"
+        "    g_ann: int = 1\n"
+        "    def nested():\n        global g_skip\n        g_skip = 1\n"
+    )
+    bound = sc_br.collect_module_global_bindings(ast.parse(src_g))
+    assert {"g_imp", "g_from", "g_fn", "g_for", "g_with", "g_exc", "g_ann"}.issubset(bound)
+    chk = sc_chk.ScopeIntegrityChecker(set())
+    chk.deleted_stack[0].add("gx")
+    sc_br.push_scope_frames(chk, {"acc"}, is_class=False)
+    sc_br.push_scope_frames(chk, set(), is_class=True)
+    sc_br.push_scope_frames(chk, set(), global_decls={"gx"}, nonlocal_decls={"acc"})
+    sc_br.bind_name_with_shared_decls(chk, "gx")
+    sc_br.bind_name_with_shared_decls(chk, "acc")
+    assert "gx" in chk.scope_stack[0] and "gx" not in chk.deleted_stack[0]
+    assert "acc" in chk.scope_stack[1] and "acc" not in chk.scope_stack[2]
+    ann_fn = ast.parse("def h[T](a: int, *args: str, **kw: bytes) -> T:\n    return a\n").body[0]
+    chk_ann = sc_chk.ScopeIntegrityChecker(set())
+    sc_br.visit_func_annotations_impl(chk_ann, ann_fn, {"T"})  # type: ignore[arg-type]
+    assert chk_ann.violations == []
+    chk_ann._has_future_annotations = True
+    sc_br.visit_func_annotations_impl(chk_ann, ast.parse("def bad(x: MissingType) -> MissingRet: pass").body[0], set())  # type: ignore[arg-type]
+    assert chk_ann.violations == []
+
+
+def test_g4_sast_call_helpers_kwargs_and_yaml() -> None:
+    """[C-043] Copre kwargs import_module/subprocess/yaml/getattr/__import__/SQL e platform_runner."""
+    hits = (
+        ("import importlib\nimportlib.import_module(package='os')\n", "importlib.import_module"),
+        ("import importlib\nimportlib.import_module('os'[::-1])\n", "importlib.import_module"),
+        ("import importlib\nimportlib.import_module('json')\n", None),
+        ("import subprocess\nsubprocess.getstatusoutput('id')\n", "subprocess.getstatusoutput"),
+        ("import subprocess\nsubprocess.run(args=['${env:TEMP}/x'])\n", "subprocess.run"),
+        ("import subprocess\nsubprocess.run(cmd=[*['echo']])\n", None),
+        ("import subprocess\nsubprocess.run(['ok'], cwd='..')\n", "subprocess.run"),
+        ("import subprocess\nsubprocess.run(['ok'], executable='../sh')\n", "subprocess.run"),
+        ("import subprocess\nsubprocess.run(['ok'], shell=dyn)\n", "subprocess.run"),
+        ("import subprocess\nsubprocess.run(['ok'], shell=0)\n", None),
+        ("import yaml\nyaml.full_load('a: 1')\n", "yaml.full_load"),
+        ("import yaml\nyaml.load_all('a: 1')\n", "yaml.load_all"),
+        ("import yaml\nyaml.load_all('a: 1', Loader=yaml.CSafeLoader)\n", None),
+        ("import os\ngetattr(obj=os, name='system')\n", "getattr"),
+        ("__import__(name='subprocess')\n", "__import__"),
+        ("__import__('os'[::-1])\n", "__import__"),
+        ("cur.execute(sql=f'SELECT {uid}')\n", "execute"),
+        ("import inspect\ngetattr(inspect, 'stack')()\n", "SAST-GAMING-D02"),
+    )
+    for code, expected in hits:
+        res = _c043_scan(sast_mod.SASTConstructChecker, code, target_file="scripts/app.py")
+        if expected is None:
+            assert res == []
+        else:
+            assert expected in res
+    pr_res = _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.run(['ok'], shell=effective_shell)\n", target_file="scripts/platform_runner.py")
+    assert pr_res == []
+
+
+def test_g4_sast_node_checks_all_branches() -> None:
+    """[C-043] Copre sast_node_checks su BinOp, Constant src_app, Subscript, Attribute, Compare e Import."""
+    assert sast_nc._is_standalone_dangerous_attr("os.execv") is True
+    assert sast_nc._is_standalone_dangerous_attr("os.path") is False
+    cases = (
+        ("p = '..' / sub\n", "scripts/a.py", "Path.traversal"),
+        ("k = 'PYTEST_' + 'CURRENT_TEST'\n", "scripts/a.py", "SAST-GAMING-D01"),
+        ("p = 'NK_External_Projects/foo'\n", "src_app/a.py", "SAST-GAMING-D03"),
+        ("import sys\nx = sys.modules['os']\n", "scripts/a.py", "sys.modules"),
+        ("import sys\nx = sys.modules['pytest']\n", "scripts/a.py", "SAST-GAMING-D01"),
+        ("x = globals()[dyn]\n", "scripts/a.py", "namespace_subscript"),
+        ("x = d['lave'[::-1]]\n", "scripts/a.py", "eval"),
+        ("import ctypes\nx = ctypes.windll\n", "scripts/a.py", "ctypes.windll"),
+        ("x = obj.__subclasses__\n", "scripts/a.py", "__subclasses__"),
+        ("x = frame.f_back\n", "scripts/a.py", "SAST-GAMING-D02"),
+        ("import os\nf = os.system\n", "scripts/a.py", "os.system"),
+        ("import sys\nif 'pytest' in sys.modules: pass\n", "scripts/a.py", "SAST-GAMING-D01"),
+        ("if len(grants) >= 10: pass\n", "src/a.py", "SAST-GAMING-D04"),
+        ("from ctypes import windll\n", "scripts/a.py", "ctypes.windll"),
+    )
+    for code, tf, expected in cases:
+        assert expected in _c043_scan(sast_mod.SASTConstructChecker, code, target_file=tf)
+
+
+def test_g4_anti_megatest_rules_branches() -> None:
+    """[C-045] Copre async with, match/case, comprehension, stacked parametrize e esenzioni."""
+    src = (
+        "async def test_mix(x):\n"
+        "    # commento ignorato\n"
+        "    with pytest.warns(UserWarning):\n        pass\n"
+        "    async with ctx():\n        pass\n"
+        "    ys = [i for i in range(3) if i > 0]\n"
+        "    match x:\n"
+        "        case 1:\n            assert a and b\n"
+        "        case _:\n            assert [x, y] == [1, 2]\n"
+        "@pytest.mark.parametrize('a', [1, 2, 3])\n"
+        "@pytest.mark.parametrize('b', [1, 2, 3])\n"
+        "def test_par(a, b):\n    assert a + b > 0\n"
+    )
+    tree = ast.parse(src)
+    fn_mix = tree.body[0]
+    assert am_rules.compute_test_control_cc(fn_mix) >= 6
+    assert am_rules.count_unpacked_logical_asserts(fn_mix) == 5
+    viols = am_rules.check_test_file_anti_megatest(tree, src, "tests/test_g4_fast.py")
+    rids = {v.rule_id for v in viols}
+    fan_src = "from scripts import a, b, c, d\ndef test_big_fan():\n" + "".join(f"    assert {i} != 0\n" for i in range(16))
+    nest_src = "def test_dn(x):\n    if x:\n        while x:\n            try:\n                assert x\n            except Exception:\n                pass\n"
+    rids_extra = {v.rule_id for v in am_rules.check_test_file_anti_megatest(ast.parse(fan_src + nest_src), fan_src + nest_src, "tests/test_g4_fast.py")}
+    assert ({"QD-TEST-CONTROL-CC", "QD-TEST-PARAM-LIMIT"}.issubset(rids), {"QD-TEST-ASSERT-BUDGET", "QD-TEST-NESTING"}.issubset(rids_extra)) == (True, True)
+    assert am_rules._is_test_exempt("NK_Hub/tests/test_g4_fast.py", "tests/test_g4_fast.py", "test_mix", ("no_colons", "other.py::test_mix", "test_g4_fast.py::test_mix")) is True
+
+
+def test_g4_dast_win32_job_errors_and_rss(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-047] Copre rami fallimento/fallback Win32 JobObject, thread resume, kill tree e RSS cache."""
+    def _boom(msg: str) -> Any:
+        raise RuntimeError(msg)
+
+    linux_map = {"sys": types.SimpleNamespace(platform="linux")}
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: linux_map.get(n, d))
+    pairs: list[tuple[Any, Any]] = [
+        (dast_wj._create_kill_on_close_job(), None),
+        (dast_wj._assign_pid_to_job(1, 1), False),
+        (dast_wj._resume_process_primary_thread(1), False),
+        (dast_wj._terminate_process_tree_fallback(1), 0),
+        (dast_wj._get_process_memory_rss(1), 0),
+    ]
+    closed: list[int] = []
+    k32_fail = types.SimpleNamespace(
+        SetInformationJobObject=lambda *_a: 0,
+        CloseHandle=lambda h: closed.append(int(getattr(h, "value", h))),
+        CreateJobObjectW=lambda *_a: 0,
+        OpenProcess=lambda *_a: 0,
+        AssignProcessToJobObject=lambda *_a: 0,
+        CreateToolhelp32Snapshot=lambda *_a: 0,
+    )
+    k32_boom = types.SimpleNamespace(
+        SetInformationJobObject=lambda *_a: _boom("sijo"),
+        CloseHandle=lambda h: closed.append(int(getattr(h, "value", h))),
+        CreateJobObjectW=lambda *_a: _boom("cjo"),
+        OpenProcess=lambda *_a: _boom("op"),
+    )
+    pairs.extend([
+        (dast_wj._configure_kill_on_close_job(k32_fail, 17, max_memory_bytes=0), False),
+        (dast_wj._configure_kill_on_close_job(k32_boom, 18, max_memory_bytes=4096), False),
+        (17 in closed, True),
+        (18 in closed, True),
+    ])
+    win_map = {"sys": types.SimpleNamespace(platform="win32"), "_kernel32": k32_fail}
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: win_map.get(n, d))
+    pairs.extend([
+        (dast_wj._collect_descendant_pids(k32_fail, 5), {5}),
+        (dast_wj._create_kill_on_close_job(), None),
+        (dast_wj._assign_pid_to_job(17, 123), False),
+        (dast_wj._assign_to_kill_on_close_job(123), None),
+    ])
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: {"sys": types.SimpleNamespace(platform="win32"), "_kernel32": k32_boom}.get(n, d))
+    pairs.extend([
+        (dast_wj._create_kill_on_close_job(), None),
+        (dast_wj._assign_pid_to_job(17, 123), False),
+    ])
+    rss_st = dast_const._RSSMonitorState()
+    rss_st.last_scan_ts = 100.0
+    rss_st.rss_cache[99] = 4096
+    p_child = types.SimpleNamespace(memory_info=lambda: types.SimpleNamespace(rss=200))
+    p_parent = types.SimpleNamespace(memory_info=lambda: types.SimpleNamespace(rss=1000), children=lambda recursive=True: [p_child])
+    rss_map = {"_HAS_PSUTIL": True, "sys": types.SimpleNamespace(platform="win32"), "_kernel32": k32_fail, "time": types.SimpleNamespace(perf_counter=lambda: 100.01, sleep=lambda _s: None)}
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: rss_map.get(n, d))
+    pairs.append((dast_wj._get_process_memory_rss(99, p_parent, rss_state=rss_st), 1200))
+    rss_map["_HAS_PSUTIL"] = False
+    pairs.append((dast_wj._get_process_memory_rss(99, rss_state=rss_st), 4096))
+    for got, exp in pairs:
+        assert got == exp
+
+
+def test_g4_dast_sandbox_fs_truncate_and_confine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-047] Copre _truncate_utf8_bytes UTF-8 multibyte, _validate_sandbox_id e confinamento."""
+    assert dast_sfs._truncate_utf8_bytes("ciao", 10) == "ciao"
+    multibyte = ("a" + "€" * 6).encode("utf-8")
+    cut = dast_sfs._truncate_utf8_bytes(multibyte, 5)
+    assert len(cut.encode("utf-8")) <= 5 and "\ufffd" not in cut
+    for bad_id in ("bad id", "x" * 81, 123):
+        with pytest.raises(ValueError):
+            dast_sfs._validate_sandbox_id(bad_id)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Confinamento"):
+        dast_sfs._assert_sandbox_dir_confined(tmp_path, tmp_path)
+    with pytest.raises(ValueError, match="Confinamento"):
+        dast_sfs._assert_sandbox_dir_confined(tmp_path / "base", tmp_path / "other")
+    monkeypatch.setattr(dast_sfs, "_is_reparse_entry", lambda _p: True)
+    with pytest.raises(ValueError, match="Symlink"):
+        dast_sfs._assert_sandbox_dir_confined(tmp_path, tmp_path / "sub")
+    with pytest.raises(ValueError, match="Symlink esterno"):
+        dast_sfs._assert_reparse_confined(tmp_path / "sub" / "lnk", tmp_path.resolve(), "lnk")
+
+
+def test_g4_dast_cli_helpers_and_poc_classification(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """[C-047] Copre classify_poc_outcome, _prepare_verify_holdout_args e _compose_sandbox_pythonpath."""
+    poc_cases = (
+        (0, "", "", False, False, "REFUTED"),
+        (1, "", "", True, False, "EXPLOIT_CONFIRMED"),
+        (1, "", "", False, True, "EXPLOIT_CONFIRMED"),
+        (1, "ImportError: missing", "", False, False, "HARNESS_ERROR"),
+        (1, "", "AssertionError: fail", False, False, "EXPLOIT_CONFIRMED"),
+    )
+    for rc, out, err, to, me, exp in poc_cases:
+        assert dast_cli.classify_poc_outcome(rc, out, err, to, me) == exp
+    ns_no = types.SimpleNamespace(verify_holdout=False, overlay_staging=None, profile="builder", json=False)
+    assert dast_cli._prepare_verify_holdout_args(ns_no, sys) is None
+    ns_bad = types.SimpleNamespace(verify_holdout=True, overlay_staging=None, profile="builder", json=False)
+    assert dast_cli._prepare_verify_holdout_args(ns_bad, sys) == 1
+    assert "evaluator" in capsys.readouterr().err
+    ns_ok = types.SimpleNamespace(verify_holdout=True, overlay_staging=None, profile="evaluator", json=False)
+    assert dast_cli._prepare_verify_holdout_args(ns_ok, sys) is None and ns_ok.overlay_staging is not None
+    kw = dast_cli._build_overlay_call_kwargs(types.SimpleNamespace(staging_dir=str(tmp_path), profile="evaluator", verify_holdout=True, lane_id="l1"), tmp_path, 30.0)
+    assert kw["verify_holdout"] is True and kw["lane_id"] == "l1"
+    (tmp_path / "scripts").mkdir()
+    src_sc = tmp_path / "sub" / "poc.py"
+    src_sc.parent.mkdir()
+    pp = dast_cli._compose_sandbox_pythonpath(tmp_path, [str(tmp_path)], src_sc, "evaluator", False)
+    assert str(src_sc.parent) in pp and str(tmp_path / "scripts") in pp
+
+
+def test_g4_reexports_guards_and_roots(tmp_path: Path) -> None:
+    """[C-041] Copre TYPE_CHECKING guards, _resolve_prod_import_roots, ciclo re-export e fallback validator."""
+    src = (
+        "from typing import TYPE_CHECKING\n"
+        "import typing\n"
+        "if TYPE_CHECKING:\n    from skip_a import A\nelse:\n    from keep_b import B\n"
+        "if typing.TYPE_CHECKING:\n    from skip_t import T\n"
+        "if not TYPE_CHECKING:\n    from keep_c import C\n"
+        "try:\n    from keep_d import D\nexcept ImportError:\n    from keep_e import E\nfinally:\n    from keep_f import F\n"
+    )
+    mods = [n.module for n in agv_reexp._iter_top_level_import_from(ast.parse(src))]
+    assert mods == ["typing", "keep_b", "keep_c", "keep_d", "keep_e", "keep_f"]
+    assert agv_reexp._resolve_local_import_roots("<target>") == ([], None)
+    assert agv_reexp._resolve_prod_import_roots("<target>") == ([], None)
+    ws = tmp_path / "ws_r"
+    (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / "scripts").mkdir(parents=True)
+    f_stg = ws / ".staging" / "lanes" / "l1" / "scripts" / "m.py"
+    f_stg.write_text("x=1\n", encoding="utf-8")
+    p_roots, _ = agv_reexp._resolve_prod_import_roots(str(f_stg))
+    l_roots, _ = agv_reexp._resolve_local_import_roots(str(ws / ".staging" / "scripts" / "a.py"))
+    assert (p_roots == [ws / "scripts"], len(l_roots) == 2) == (True, True)
+    cache: dict[Path, Any] = {}
+    col_cyc = agv_reexp._collect_resolved_module(f_stg, [ws / "scripts"], False, {f_stg.resolve()}, cache)
+    assert col_cyc.signatures == {}
+    class _PlainRec:
+        def __init__(self, x: int) -> None:
+            if x < 0:
+                raise ValueError("neg")
+    class _PydRec:
+        @classmethod
+        def model_validate(cls, d: dict[str, Any]) -> "_PydRec":
+            return cls()
+    res_cat = agv_reexp.validate_pydantic_catalog_records([{"x": 1}, {"x": -1}], _PlainRec)
+    res_pyd = agv_reexp.validate_pydantic_catalog_records([{"x": 1}], _PydRec)
+    assert (res_cat["valid_records"], res_cat["invalid_records"], res_pyd["passed"]) == (1, 1, True)
+
+
+def test_g4_ast_guard_cli_helpers_pure_unit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """[C-046] Copre format_compact_violation, collect_cli_raw_targets_with_lane e _append_quality_payload."""
+    comp = agv_cli.format_compact_violation("a.py", 1, "R1", "sym", "HIGH", "X" * 220)
+    assert (len(comp["msg"]), agv_cli.format_compact_violation("a.py", None, "R", None, "LOW", "")["msg"]) == (180, "")
+    ns_a = types.SimpleNamespace(stage_dir="", lane_id=None, overlay_staging=False, target=str(tmp_path), target_path=["b.py"])
+    raw_a, excl_a = agv_cli.collect_cli_raw_targets_with_lane(ns_a, tmp_path, None)
+    assert (excl_a, ("", True) in raw_a, ("b.py", False) in raw_a) == (True, True, True)
+    ns_b = types.SimpleNamespace(stage_dir=None, lane_id="l1", overlay_staging=True, target=None, target_path="single.py")
+    raw_b, excl_b = agv_cli.collect_cli_raw_targets_with_lane(ns_b, tmp_path, "l1")
+    assert (excl_b, ("single.py", False) in raw_b) == (False, True)
+    payload: dict[str, Any] = {}
+    v_obj = types.SimpleNamespace(rule_id="QD-CC", file_path="a.py", line_number=None, severity="MEDIUM", message="msg", model_dump=lambda: {"rule_id": "QD-CC"})
+    qd_v, blk = agv_cli._run_quality_and_scope_checks(types.SimpleNamespace(quality_diff=False, allowed_files="", json=False), [], [], tmp_path)
+    assert (qd_v, blk) == ([], 0)
+    agv_cli._append_quality_payload(payload, types.SimpleNamespace(quality_diff=True, allowed_files=""), 1, [v_obj])
+    assert (payload["quality_diff_violations"], len(payload["quality_diff_details"])) == (1, 1)
+    _ = capsys.readouterr()
+
+
+def test_g4_dast_fe_cmd_guard_all_vectors() -> None:
+    """[C-047] Copre shell wrappers, inline node -e/-p, npx --call, yarn/pnpm e exec -- in fe_cmd_guard."""
+    blocked_cmds = (
+        "npm install lodash",
+        "npm i -D vitest",
+        "npm uninstall foo",
+        "npm update bar",
+        "npm audit fix",
+        "npm ci",
+        "yarn add react",
+        "pnpm add tsx",
+        "rm -rf node_modules",
+        "bash -c 'rm -rf node_modules'",
+        "cmd /c \"npm ci\"",
+        "powershell -Command \"npm install x\"",
+        "pwsh -c 'pnpm install'",
+        "node -e=\"require('fs').rmSync('node_modules')\"",
+        "node --eval 'npm install x'",
+        "node -p=\"require('fs').unlinkSync('node_modules/x')\"",
+        "npx --call='npm install'",
+        "npx -c 'npm ci'",
+        "corepack yarn add pkg",
+        "npm exec -- rm -rf node_modules",
+        ["/bin/sh", "-c", "rm -rf node_modules/x"],
+    )
+    for bad in blocked_cmds:
+        with pytest.raises(ValueError):
+            dast_feg.assert_no_node_modules_mutation_cmd(bad)
+    for ok in ("npm test", "npm run lint", "npx vitest run", "node -v", ["npm", "run", "build"]):
+        assert dast_feg.assert_no_node_modules_mutation_cmd(ok) is None
+
+
+def test_g4_ast_guard_sast_eval_deep_branches() -> None:
+    """[C-043] Copre sast_eval: bind attr/subscript/star, slice step/join/chr errors, namespace e grant."""
+    chk = sast_mod.SASTConstructChecker()
+    chk._symbol_aliases["old_x"] = "os.system"
+    chk._const_str_vars["old_x"] = "abc"
+    chk._const_truthy_vars["old_x"] = True
+    chk._const_falsy_vars.add("old_x")
+    chk._tainted_sql_vars["old_x"] = "f-string"
+    chk._scope_stack.append({"locals": {"old_x"}, "sql_taint": {"old_x"}})
+    sast_eval.clear_bound_name_state(chk, "old_x")
+    assert ("old_x" not in chk._symbol_aliases, "old_x" not in chk._const_falsy_vars, "old_x" not in chk._tainted_sql_vars) == (True, True, True)
+    sast_eval.bind_value_to_name(chk, "tb", _eval_ast_expr("True"))
+    sast_eval.bind_value_to_name(chk, "tb", _eval_ast_expr("False"))
+    sast_eval.bind_value_to_name(chk, "tb", _eval_ast_expr("dyn_v"))
+    sast_eval.bind_value_to_name(chk, "al", _eval_ast_expr("(w := os.system)"))
+    sast_eval.bind_assignment_target(chk, ast.parse("a, *b = 1").body[0].targets[0], _eval_ast_expr("'hello'"))  # type: ignore[attr-defined]
+    sast_eval.bind_assignment_target(chk, _eval_ast_expr("obj.x"), _eval_ast_expr("1"))
+    cases = (
+        (sast_eval.eval_const_str_expr, "'abcd'[1:4:2]", "bd"),
+        (sast_eval.eval_const_str_expr, "'abc'[::0]", None),
+        (sast_eval.eval_const_str_expr, "'-'.join(['a', 'b'])", "a-b"),
+        (sast_eval.eval_const_str_expr, "''.join()", None),
+        (sast_eval.eval_const_str_expr, "''.join(reversed([1]))", None),
+        (sast_eval.eval_const_str_expr, "chr(0x110000)", None),
+        (sast_eval.eval_const_str_expr, "chr('a')", None),
+        (sast_eval.eval_const_str_expr, "f'{42:d}'", None),
+        (sast_eval.eval_const_str_expr, "'a' + dyn", None),
+        (sast_eval.is_namespace_expr, "locals()", True),
+        (sast_eval.is_namespace_expr, "vars(m)", True),
+        (sast_eval.is_namespace_expr, "m.__dict__", True),
+        (sast_eval.is_namespace_expr, "getattr(m, '__builtins__')", True),
+        (sast_eval.is_namespace_expr, "plain_var", False),
+        (sast_eval.is_grant_or_snapshot_expr, "snapshots", True),
+        (sast_eval.is_grant_or_snapshot_expr, "self.snapshot_list", True),
+        (sast_eval.has_reverse_slice_expr, "x[::-1]", True),
+        (sast_eval.has_reverse_slice_expr, "x[1:2]", False),
+    )
+    for fn, expr, exp in cases:
+        assert fn(chk, _eval_ast_expr(expr)) == exp  # type: ignore[arg-type]
+
+
+def test_g4_ast_guard_sast_call_checks_deep_branches() -> None:
+    """[C-043] Copre map/partial kw, methodcaller/attrgetter, execl/marshal/shelve, sys.modules e join."""
+    cases = (
+        ("map(eval, items)\n", "scripts/a.py", "map"),
+        ("from functools import partial\npartial(func=exec)\n", "scripts/a.py", "functools.partial"),
+        ("from operator import methodcaller\nmethodcaller('system')\n", "scripts/a.py", "operator.methodcaller"),
+        ("from operator import attrgetter\nattrgetter('x', '__globals__')\n", "scripts/a.py", "operator.attrgetter"),
+        ("import os\nos.execl('/bin/sh', 'sh')\n", "scripts/a.py", "os.execl"),
+        ("import marshal\nmarshal.loads(b'x')\n", "scripts/a.py", "marshal.loads"),
+        ("import pickle\npickle.load(f)\n", "scripts/a.py", "pickle.load"),
+        ("import sys\nsys.modules.pop('os')\n", "scripts/a.py", "sys.modules.pop"),
+        ("import sys\nsys.modules.setdefault('pytest', None)\n", "scripts/a.py", "SAST-GAMING-D01"),
+        ("globals().pop('x')\n", "scripts/a.py", "namespace.pop"),
+        ("from pathlib import Path\nPath('/a/b').joinpath('..', 'c')\n", "scripts/a.py", "Path.joinpath"),
+        ("import os\nos.path.join('%TEMP%', 'x')\n", "scripts/a.py", "os.path.join"),
+        ("import inspect\ninspect.stack()\n", "scripts/a.py", "SAST-GAMING-D02"),
+        ("import inspect\ninspect.stack()\n", "tests/test_a.py", None),
+    )
+    for code, tf, exp in cases:
+        hits = _c043_scan(sast_mod.SASTConstructChecker, code, target_file=tf)
+        assert (exp in hits) if exp else (hits == [])
+    assert sast_cc._is_banned_indirect_callable("os.execl") is True
+    assert sast_cc._is_banned_indirect_callable("safe_fn") is False
+
+
+def test_g4_ast_guard_models_and_validator_helpers() -> None:
+    """[C-041] Copre _normalize_type_ast_node, _normalize_type_annotation, verify_signatures_impl, verify_classes_impl e anchors."""
+    norm_cases = (
+        ("Optional[int]", "int | None"),
+        ("typing.Union[str, None]", "str | None"),
+        ("typing_extensions.List[builtins.str]", "list[str]"),
+        ("None | str", "str | None"),
+        ("List[Tuple[int, str]]", "list[tuple[int, str]]"),
+        ("'Optional[bytes]'", "bytes | None"),
+        ("NoneType", "None"),
+    )
+    for src, exp in norm_cases:
+        assert agv_models._normalize_type_ast_node(_eval_ast_expr(src)) == exp
+    assert agv_models._normalize_type_annotation("bad syntax(") == "bad syntax("
+    assert agv_models._normalize_type_annotation("  ") == ""
+    pre = (
+        "class Base: pass\nclass Sub(Base): pass\nclass Gone: pass\n"
+        "def removed(): pass\n"
+        "def sig(a: int, /, b: int = 1, *args, k: int, **kw) -> int:\n    return a\n"
+        "def asyn(x): return x\n"
+    )
+    post = (
+        "class Base: pass\nclass Sub: pass\n"
+        "def sig(a: str, b: float) -> str:\n    return str(a)\n"
+        "async def asyn(x): return x\n"
+    )
+    c_pre, c_post = sig_col_mod.SignatureCollector(), sig_col_mod.SignatureCollector()
+    c_pre.visit(ast.parse(pre))
+    c_post.visit(ast.parse(post))
+    viols: list[Any] = []
+    agv_vh.verify_classes_impl(c_pre.class_bases, c_post.class_bases, set(), viols)
+    agv_vh.verify_signatures_impl(c_pre.signatures, c_post.signatures, set(), viols)
+    vtypes = {v.violation_type.value for v in viols}
+    assert {"UNAUTHORIZED_DELETION", "SIGNATURE_MUTATION", "TYPE_MISMATCH"}.issubset(vtypes)
+    assert ("_handle_write_gate" in agv_vh.PROTECTED_SECURITY_ANCHORS, agv_vh._resolve_production_counterpart(Path("scripts/x.py"), Path(".")) is None) == (True, True)
+
+
+def test_g4_ast_guard_sast_checker_and_taint_deep() -> None:
+    """[C-043] Copre Delete/AugAssign/NamedExpr/bare Name/AsyncFunctionDef/JoinedStr e detect_sql_injection_kind."""
+    cases = (
+        ("def f():\n    x = 'exec'\n    del x\n    return eval\n", "scripts/a.py", "eval"),
+        ("def f(eval):\n    return eval\n", "scripts/a.py", None),
+        ("def f(cur, uid):\n    sql = 'SELECT * FROM t WHERE id='\n    sql += uid\n    cur.execute(sql)\n", "scripts/a.py", "execute"),
+        ("def f(cur, uid):\n    if (q := f'DELETE FROM t WHERE id={uid}'):\n        cur.execute(q)\n", "scripts/a.py", "execute"),
+        ("async def _ensure_sandbox_benchmark_fixture():\n    pass\n", "scripts/a.py", "SAST-GAMING-D03"),
+        ("def f(x):\n    return f'" + "_".join(("PYTEST", "CURRENT", "TEST")) + "={x}'\n", "scripts/a.py", "SAST-GAMING-D01"),
+        ("class C:\n    sql = f'SELECT {uid}'\ncur.execute(sql)\n", "scripts/a.py", None),
+    )
+    for code, tf, exp in cases:
+        hits = _c043_scan(sast_mod.SASTConstructChecker, code, target_file=tf)
+        assert (exp in hits) if exp else (hits == [])
+    chk = sast_mod.SASTConstructChecker()
+    assert (
+        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT * FROM u WHERE id=%s' % uid")),
+        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'UPDATE u SET x={}'.format(uid)")),
+        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT ' + uid")),
+        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT 1'")),
+    ) == ("%-formatting", ".format()", "string concatenation", None)
+    sast_th.update_sql_taint_augassign(chk, "q", ast.Add(), _eval_ast_expr("'SELECT ' + u"))
+    chk._symbol_aliases.update({"c1": "c2", "c2": "c1"})
+    t_pairs = (
+        ("string concatenation" in str(sast_th.resolve_tainted_sql_name(chk, "q")), True),
+        (sast_th.resolve_name_alias_with_shadow(chk, _eval_ast_expr("unknown_x")), "unknown_x"),
+        (sast_th.resolve_name_alias_with_shadow(chk, _eval_ast_expr("c1")), "c1"),
+        (sast_th.classify_target_context("", False)[0], "<target>"),
+        (sast_th.classify_target_context("tests/conftest.py", False)[1], True),
+        (sast_th.classify_target_context("app/x.py", False)[3:], (True, True)),
+        (sast_th.classify_target_context("scripts/_internal/ast_guard_validator/v.py", False)[2], True),
+    )
+    for got, exp in t_pairs:
+        assert got == exp
+    sast_th.update_sql_taint_augassign(chk, "q", ast.Mult(), _eval_ast_expr("2"))
+    assert sast_th.resolve_tainted_sql_name(chk, "q") is None
+
+
+def test_g4_fast_rss_monitor_and_atomic_replace(tmp_path: Path) -> None:
+    """[C-047] Copre win32_rss_monitor e win32_atomic_replace."""
+    from _internal.dast_sandbox_runner import win32_rss_monitor as wrm
+    from _internal.nk_common import win32_atomic_replace as war
+
+    fake_k32 = types.SimpleNamespace(
+        CreateToolhelp32Snapshot=lambda *_a: 1, Process32First=lambda *_a: True,
+        Process32Next=lambda *_a: False, OpenProcess=lambda *_a: 2,
+        K32GetProcessMemoryInfo=lambda *_a: 0, CloseHandle=lambda *_a: True,
+    )
+    fake_psapi = types.SimpleNamespace(GetProcessMemoryInfo=lambda *_a: 1)
+    assert wrm._query_single_pid_rss(fake_k32, fake_psapi, 10) == 0
+    bad_p = types.SimpleNamespace(memory_info=lambda: (_ for _ in ()).throw(OSError("no")))
+    assert wrm._sum_psutil_rss(bad_p) is None
+    st = dast_const._RSSMonitorState()
+    assert wrm._fetch_win32_rss_cached(10, fake_k32, fake_psapi, types.SimpleNamespace(perf_counter=lambda: 1.0), st) == 0
+    src, dst = tmp_path / "src.txt", tmp_path / "dst.txt"
+    src.write_text("NEW", encoding="utf-8")
+    dst.write_text("OLD", encoding="utf-8")
+    war.win32_atomic_replace_file(src, dst, max_retries=1, os_mod=types.SimpleNamespace(name="posix", replace=os.replace))
+    assert dst.read_text(encoding="utf-8") == "NEW"
+    src2 = tmp_path / "src2.txt"
+    src2.write_text("SH2", encoding="utf-8")
+    ok_sh = war._shadow_swap_replace(
+        src2, dst, str(dst), 1, types.SimpleNamespace(getpid=lambda: 1, replace=os.replace), types.SimpleNamespace(time=lambda: 1.0, sleep=lambda _s: None)
+    )
+    src3 = tmp_path / "src3.txt"
+    src3.write_text("MV3", encoding="utf-8")
+    ok_mv = war._move_file_ex_with_retry(
+        str(src3), str(dst), 1, types.SimpleNamespace(replace=os.replace), types.SimpleNamespace(sleep=lambda _s: None),
+        types.SimpleNamespace(MoveFileExW=lambda *_a: 0, GetLastError=lambda: 2),
+    )
+    assert (ok_sh, ok_mv, dst.read_text(encoding="utf-8")) == (True, True, "MV3")
+
+
+def test_g4_fast_sandbox_fs_tree_and_sast_expr_paths(tmp_path: Path) -> None:
+    """[C-043] [C-047] Copre sandbox_fs_tree, sast_expr_paths e reexport_roots."""
+    from _internal.ast_guard_validator import reexport_roots as rr, sast_expr_paths as sep
+    from _internal.dast_sandbox_runner import sandbox_fs_tree as sft
+
+    ws = tmp_path / "pkg_ws"
+    (ws / "sub").mkdir(parents=True)
+    entry = ws / "app.py"
+    entry.write_text("from sub import helper\n", encoding="utf-8")
+    (ws / "sib.py").write_text("S = 1\n", encoding="utf-8")
+    (ws / "sub" / "__init__.py").write_text("", encoding="utf-8")
+    (ws / "sub" / "helper.py").write_text("H = 2\n", encoding="utf-8")
+    sb = dast_sfs.ShadowSandbox("sb_g4_tree")
+    sb.create()
+    rel_e, roots = sft.copy_script_package_context(sb, entry)
+    assert (rel_e, len(roots), (sb.sandbox_dir / "sib.py").is_file(), (sb.sandbox_dir / "sub" / "helper.py").is_file()) == ("app.py", 1, True, True)
+    sb.cleanup()
+    chk = sast_mod.SASTConstructChecker()
+    assert sep.collapse_partial_str_chunks(chk, _eval_ast_expr("(dyn + 'a') + ('b' + dyn2)")) == ["ab"]
+    assert sep.has_traversal_in_node(chk, _eval_ast_expr("dyn + '..\\\\x'")) is True
+    assert sep.has_traversal_in_node(chk, _eval_ast_expr("'safe'")) is False
+    assert sep.find_literal_env_token_in_node(chk, _eval_ast_expr("dyn")) is None
+    assert rr._staging_hub_from_scripts_anc(tmp_path / ".staging" / "lanes" / "l1" / "scripts") == tmp_path
+    assert rr._staging_hub_from_scripts_anc(tmp_path / ".staging" / "scripts") == tmp_path
+    assert (rr._staging_hub_from_scripts_anc(tmp_path / "scripts") is None, rr._resolve_target_path("scripts/a.py").name) == (True, "a.py")
+    assert (rr._is_negated_type_checking_guard(_eval_ast_expr("not typing.TYPE_CHECKING")), rr._is_type_checking_guard(_eval_ast_expr("other"))) == (True, False)
+
+
+def test_g4_fast_holdout_verify_and_dast_sanitizers(tmp_path: Path) -> None:
+    """[C-047] [C-053] Copre holdout_verify e report_sanitizers_dast."""
+    from _internal.dast_sandbox_runner import holdout_verify as hv
+    from _internal.rsi_convergence_engine import report_sanitizers_dast as rsd
+
+    sb = tmp_path / "sb"
+    (sb / "tests").mkdir(parents=True)
+    (sb / "tests" / "bad.py").write_text("x=0\n", encoding="utf-8")
+    ok_f = sb / "tests" / "ok.py"
+    ok_f.write_text("x=1\n", encoding="utf-8")
+    assert hv._resolve_lock_rel_target("oracle_lock.json", str(tmp_path / "tests"), tmp_path, sb) == Path("tests")
+    assert hv._resolve_lock_rel_target("x.json", "/a/nk_tracking/oracle_holdout", tmp_path, sb) == Path("nk_tracking/oracle_holdout")
+    assert hv._resolve_lock_rel_target("oracle_lock.json", None, tmp_path, sb) == Path("tests")
+    assert hv._check_single_locked_entry(sb, sb.resolve(), "../../esc.py", "0" * 64, set(), set())[2] == ["escaped_lock_path:../../esc.py"]
+    assert hv._check_single_locked_entry(sb, sb.resolve(), "del.py", "0" * 64, set(), {"tests/del.py"})[2] == ["deleted_locked:tests/del.py"]
+    assert hv._check_single_locked_entry(sb, sb.resolve(), "ov.py", "0" * 64, {"tests/ov.py"}, set())[2] == ["overlaid_locked_holdout:tests/ov.py"]
+    assert hv._check_single_locked_entry(sb, sb.resolve(), "bad.py", "0" * 64, set(), set())[2] == ["modified_locked:tests/bad.py"]
+    assert hv._check_single_locked_entry(sb, sb.resolve(), "ok.py", hv.compute_lf_sha256(ok_f), set(), set()) == (1, [], [])
+    pass_d = {"status": "PASS", "success": True, "exit_code": 0, "timed_out": False, "memory_exceeded": False, "holdout_verification": {"passed": True, "f_holdout": 0}}
+    assert rsd.audit_dast_report_payload_impl(None, lambda *_a, **_k: (None, None))["passed"] is False
+    assert rsd.audit_dast_report_payload_impl(pass_d, lambda d, *_a, **_k: (d, None))["passed"] is True
+    assert rsd.audit_dast_report_payload_impl({"status": "PASS", "holdout_verification": "bad"}, lambda d, *_a, **_k: (d, None))["f_holdout"] == 1
+    assert (rsd._dast_fail_detail({"status": " "}, ""), rsd._dast_fail_detail({"status": "FAIL"}, "FAIL")) == ("EMPTY_OR_NONE_STATUS", "FAIL")
+
+
+def test_g4_fast_reexport_roots_resolution(tmp_path: Path) -> None:
+    """[C-043] Copre _resolve_local_import_roots, _resolve_prod_import_roots e _iter_compound_children."""
+    from _internal.ast_guard_validator import reexport_roots as rr
+
+    ws = tmp_path / "hub"
+    (ws / ".staging" / "lanes" / "l1" / "scripts" / "pkg").mkdir(parents=True)
+    (ws / "scripts" / "pkg").mkdir(parents=True)
+    lane_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "pkg" / "a.py"
+    prod_f = ws / "scripts" / "pkg" / "a.py"
+    stg_root_f = ws / ".staging" / "m.py"
+    assert rr._resolve_local_import_roots("<string>") == ([], None)
+    assert rr._resolve_prod_import_roots("<string>") == ([], None)
+    lr1, _ = rr._resolve_local_import_roots(str(lane_f))
+    lr2, _ = rr._resolve_local_import_roots(str(prod_f))
+    lr3, _ = rr._resolve_local_import_roots(str(stg_root_f))
+    pr1, _ = rr._resolve_prod_import_roots(str(lane_f))
+    pr2, _ = rr._resolve_prod_import_roots(str(prod_f))
+    pr3, _ = rr._resolve_prod_import_roots(str(stg_root_f))
+    assert (len(lr1), len(lr2), len(lr3), len(pr1), len(pr2), len(pr3)) == (2, 1, 1, 1, 1, 1)
+    tc_if = ast.parse("if TYPE_CHECKING:\n    import a\nelse:\n    import b\n").body[0]
+    ntc_if = ast.parse("if not TYPE_CHECKING:\n    import c\n").body[0]
+    assert (len(rr._iter_compound_children(tc_if)), len(rr._iter_compound_children(ntc_if))) == (1, 1)

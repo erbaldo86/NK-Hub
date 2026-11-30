@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Shadow Sandbox Frontend con junction NTFS sicura, porte isolate e guardia node_modules."""
+"""Shadow Sandbox Frontend con copia isolata node_modules, porte dedicate e lease."""
 
 from __future__ import annotations
 
 import json
 import os
 import shutil
-import sys
 import tempfile
 import time
 import uuid
@@ -39,7 +38,7 @@ from .fe_cmd_guard import (  # noqa: F401
     assert_no_node_modules_mutation_cmd,
 )
 from .process_runner import _run_job_isolated_subprocess
-from .sandbox_fs import _truncate_utf8_bytes
+from .sandbox_fs import _build_sanitized_sandbox_env, _truncate_utf8_bytes
 
 _FE_TEST_EXTS = frozenset((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"))
 _FE_SKIP_DIRS = frozenset({
@@ -122,8 +121,23 @@ def _copy_frontend_project_tree(src_root: Path, dst_root: Path) -> None:
             shutil.copy2(src_f, dst_f)
 
 
+def _copy_node_modules_isolated(src_nm: Path, dst_nm: Path) -> None:
+    """Copia node_modules nella shadow_dir in modo isolato saltando symlink e junction."""
+    for walk_root, dirs, files in os.walk(src_nm, followlinks=False):
+        w_p = Path(walk_root)
+        dirs[:] = [d for d in sorted(dirs) if not is_reparse_entry(w_p / d)]
+        rel_dir = w_p.relative_to(src_nm)
+        for fname in sorted(files):
+            src_f = w_p / fname
+            if is_reparse_entry(src_f) or not src_f.is_file():
+                continue
+            dst_f = dst_nm / rel_dir / fname
+            dst_f.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_f, dst_f)
+
+
 class FrontendShadowSandbox:
-    """Sandbox isolata per suite frontend con porte dedicata, lease e junction NTFS sicura."""
+    """Sandbox isolata per suite frontend con porte dedicate, lease e copia isolata node_modules."""
 
     def __init__(
         self, repo_root: Union[str, Path], *, lane_id: str = "fe_default",
@@ -173,19 +187,14 @@ class FrontendShadowSandbox:
         )
 
     def _attach_node_modules_junction(self) -> None:
+        """Popola una copia isolata di node_modules senza junction RW verso la produzione."""
         if self.shadow_dir is None or self.host_node_modules is None or not self.host_node_modules.is_dir():
             return
-        j_path = self.shadow_dir / "node_modules"
-        if sys.platform == "win32":
-            proc = _run_job_isolated_subprocess(
-                ["cmd", "/c", "mklink", "/J", str(j_path), str(self.host_node_modules)],
-                cwd=self.shadow_dir, env=os.environ.copy(), timeout_sec=15.0,
-            )
-            if proc.returncode != 0:
-                raise OSError(f"Creazione NTFS junction fallita: {proc.stderr or proc.stdout}")
-        else:
-            os.symlink(self.host_node_modules, j_path, target_is_directory=True)
-        self.junction_path = j_path
+        if is_reparse_entry(self.host_node_modules):
+            raise ValueError(f"Reparse point vietato su host_node_modules: {self.host_node_modules}")
+        dst_nm = self.shadow_dir / "node_modules"
+        _copy_node_modules_isolated(self.host_node_modules, dst_nm)
+        self.junction_path = None
 
     def __enter__(self) -> FrontendShadowSandbox:
         self.shadow_dir = Path(tempfile.mkdtemp(prefix=f"nk_fe_shadow_{self.lane_id}_")).resolve()
@@ -212,11 +221,11 @@ class FrontendShadowSandbox:
         self, cmd: Sequence[str], *, env: Optional[Dict[str, str]] = None,
         timeout_sec: float = 60.0, run_sub_fn: Any = None,
     ) -> Any:
-        """Esegue un comando test frontend validando il blocco mutazione node_modules."""
+        """Esegue un comando test frontend con env sanitizzato e blocco mutazione node_modules."""
         if self.shadow_dir is None:
             raise RuntimeError("FrontendShadowSandbox non attivo")
         assert_no_node_modules_mutation_cmd(cmd)
-        run_env = dict(env) if env is not None else os.environ.copy()
+        run_env = _build_sanitized_sandbox_env(env)
         run_env["PORT"], run_env["API_PORT"] = str(self.fe_port), str(self.be_port)
         fn = run_sub_fn or _run_job_isolated_subprocess
         return fn(list(cmd), cwd=self.shadow_dir, env=run_env, timeout_sec=timeout_sec)

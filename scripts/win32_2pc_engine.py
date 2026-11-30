@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _build_cli_parser() -> Any:
@@ -22,6 +22,8 @@ def _build_cli_parser() -> Any:
         description="Win32 Two-Phase Commit (2PC) & Staging Promotion Engine 1.0.0-Generation",
     )
     parser.add_argument("--promote-staging", action="store_true", help="Promuove i file modificati da .staging alla produzione")
+    parser.add_argument("--broker-promote-stdin", action="store_true", help="Promozione Tier B attestata leggendo token effimero v2-bound: da stdin")
+    parser.add_argument("--dry-run", action="store_true", help="Esegue tutte le validazioni pre-swap senza scrivere in produzione")
     parser.add_argument("--commit-train", action="store_true", help="Promuove una lane tramite Commit Train OCC, Re-Gate e CAS")
     parser.add_argument("--consolidate-sublanes", action="store_true", help="Fonde e promuove le sub-lane di parent-lane tramite 2PC")
     parser.add_argument("--parent-lane", type=str, default=None, help="Nome lane padre per consolidamento sub-lanes")
@@ -31,6 +33,7 @@ def _build_cli_parser() -> Any:
     parser.add_argument("--staging-dir", type=str, default=".staging", help="Nome della cartella di staging")
     parser.add_argument("--lane-id", type=str, default=None, help="ID lane isolata in .staging/lanes/<id>/")
     parser.add_argument("--base-seq", type=int, default=None, help="Sequenza T0 del Commit Train per controllo OCC")
+    parser.add_argument("--expected-head-seq", type=int, default=None, help="Sequenza Commit Train attesa per controllo CAS")
     parser.add_argument("--base-sigs", type=str, default=None, help="JSON firme T0 per Commit Train")
     parser.add_argument("--git-sync", action="store_true", help="Esegue git add sui file promossi")
     parser.add_argument("--verify-baseline", action="store_true", help="Verifica l'assenza di regressioni sul baseline prima del commit")
@@ -62,7 +65,9 @@ if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is
         _cur_p = list(getattr(_pkg_obj, "__path__", ()))
         _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
 
+from _internal.nk_common.commit_train_store import has_commit_train_store  # noqa: E402
 from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+from _internal.nk_common.staging_manifest import no_dup_pairs_hook  # noqa: E402
 from _internal.nk_common.tas_ssot_io import reconfigure_stdio_utf8  # noqa: E402
 
 init_nk_facade(__file__, pkg="win32_2pc_engine")
@@ -91,7 +96,7 @@ from _internal.win32_2pc_engine.io_and_paths import (  # noqa: E402
 from _internal.win32_2pc_engine.journal import BatchJournalV2  # noqa: E402
 from _internal.win32_2pc_engine.mutex import Win32NamedMutex  # noqa: E402
 from _internal.win32_2pc_engine.promoter import promote_staging_to_production  # noqa: E402
-from _internal.win32_2pc_engine.promoter_helpers import quarantine_staging  # noqa: E402
+from _internal.win32_2pc_engine.promoter_helpers import quarantine_staging  # noqa: F401, E402
 from _internal.win32_2pc_engine.staging_guards import (  # noqa: E402
     _cleanup_promoted_staging, _extract_dual_schema_baseline, _purge_production_bytecode,
     _scan_staging_canonical, _verify_quality_baseline_ratchet, record_governance_override_audit,
@@ -112,6 +117,58 @@ def _load_base_signatures_file(raw_path: Optional[str]) -> Optional[Dict[str, An
     if not isinstance(data, dict):
         raise ValueError("--base-sigs deve contenere un oggetto JSON dict.")
     return data
+
+
+def _has_valid_broker_sandbox_report(sandbox_rep: Any) -> bool:
+    if sandbox_rep is None:
+        return False
+    if isinstance(sandbox_rep, str):
+        return bool(sandbox_rep.strip())
+    if isinstance(sandbox_rep, dict):
+        return bool(sandbox_rep)
+    return isinstance(sandbox_rep, Path)
+
+
+def _validate_broker_stdin_fields(
+    tok: str, conv_id: Optional[str], sandbox_rep: Any, *, require_sandbox_report: bool = True,
+) -> Tuple[str, str]:
+    if not tok.lower().startswith("v2-bound:"):
+        raise TwoPhaseCommitError("Token letto da stdin deve iniziare con 'v2-bound:'.")
+    if not conv_id:
+        raise TwoPhaseCommitError("conv_id obbligatorio per --broker-promote-stdin.")
+    if require_sandbox_report and not _has_valid_broker_sandbox_report(sandbox_rep):
+        raise TwoPhaseCommitError("sandbox_report firmato obbligatorio per --broker-promote-stdin.")
+    return tok, conv_id
+
+
+def _extract_broker_json_fields(
+    raw_stdin: str, default_reason: str, default_sb_rep: Any,
+) -> Tuple[str, Optional[str], str, Any, bool]:
+    parsed = json.loads(raw_stdin, object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=TwoPhaseCommitError))
+    if not isinstance(parsed, dict):
+        raise TwoPhaseCommitError("Payload stdin --broker-promote-stdin deve essere JSON object o token.")
+    tok = str(parsed.get("token") or parsed.get("governance_token") or "").strip()
+    conv_id = str(parsed.get("conv_id") or "").strip() or None
+    reason = str(parsed.get("reason") or default_reason).strip()
+    sandbox_rep = parsed["sandbox_report"] if parsed.get("sandbox_report") is not None else default_sb_rep
+    require_sb = str(parsed.get("tier") or "").strip().upper() != "TIER_A"
+    return tok, conv_id, reason, sandbox_rep, require_sb
+
+
+def _parse_broker_stdin_payload(args: Any) -> Tuple[str, str, str, Any]:
+    if getattr(args, "governance_token", None) is not None:
+        raise TwoPhaseCommitError("--broker-promote-stdin vieta --governance-token su argv.")
+    raw_stdin = sys.stdin.read().strip() if sys.stdin is not None else ""
+    if not raw_stdin:
+        raise TwoPhaseCommitError("Token effimero v2-bound: mancante su stdin per --broker-promote-stdin.")
+    reason = str(getattr(args, "override_reason", None) or "Sovereign Broker Tier B attested promotion").strip()
+    sandbox_rep: Any = getattr(args, "sandbox_report", None)
+    if raw_stdin.startswith("{"):
+        tok, conv_id, reason, sandbox_rep, require_sb = _extract_broker_json_fields(raw_stdin, reason, sandbox_rep)
+    else:
+        tok, conv_id, require_sb = raw_stdin, None, True
+    clean_tok, clean_cid = _validate_broker_stdin_fields(tok, conv_id, sandbox_rep, require_sandbox_report=require_sb)
+    return clean_tok, clean_cid, reason, sandbox_rep
 
 
 def _run_commit_train_cli(args: Any) -> int:
@@ -154,6 +211,13 @@ def _run_consolidate_sublanes_cli(args: Any) -> int:
         return 1
 
 
+def _resolve_promote_cli_auth_opts(args: Any) -> Tuple[bool, Optional[str], Optional[str], Any, bool, Optional[str]]:
+    if not getattr(args, "broker_promote_stdin", False):
+        return bool(args.allow_governance_override), args.override_reason, args.governance_token, args.sandbox_report, False, None
+    gov_tok, broker_cid, ovr_reason, sb_rep = _parse_broker_stdin_payload(args)
+    return False, ovr_reason, gov_tok, sb_rep, True, broker_cid
+
+
 def _run_promote_cli(args: Any) -> int:
     if args.commit_train:
         return _run_commit_train_cli(args)
@@ -162,15 +226,19 @@ def _run_promote_cli(args: Any) -> int:
         auto_consolidate = (
             bool(args.lane_id)
             or (eff_root / "nk_tracking" / "oracle_lock.json").is_file()
-            or (eff_root / "nk_tracking" / "commit_train").is_dir()
+            or has_commit_train_store(eff_root)
         )
+        allow_ovr, ovr_reason, gov_tok, sb_rep, attested_tb, broker_cid = _resolve_promote_cli_auth_opts(args)
         res = promote_staging_to_production(
             repo_root=args.repo_root, milestone=args.milestone, staging_dirname=args.staging_dir,
             git_sync=args.git_sync, verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
-            allow_governance_override=bool(args.allow_governance_override), governance_override_reason=args.override_reason,
-            sandbox_report=args.sandbox_report, governance_token=args.governance_token,
+            allow_governance_override=allow_ovr, governance_override_reason=ovr_reason,
+            sandbox_report=sb_rep, governance_token=gov_tok,
             enforce_nonce_replay=True, lane_id=args.lane_id,
+            expected_head_seq=getattr(args, "expected_head_seq", None),
             use_multi_journal=True, post_commit_consolidate=auto_consolidate,
+            dry_run=bool(getattr(args, "dry_run", False)),
+            attested_tier_b=attested_tb, broker_conv_id=broker_cid,
         )
         print(json.dumps(res, indent=2))
         return 0
@@ -196,7 +264,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.consolidate_sublanes:
         return _run_consolidate_sublanes_cli(args)
 
-    if args.promote_staging or args.commit_train:
+    if args.promote_staging or args.commit_train or getattr(args, "broker_promote_stdin", False):
         return _run_promote_cli(args)
 
     parser.print_help()

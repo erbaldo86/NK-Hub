@@ -1,4 +1,4 @@
-"""Helper di canonicalizzazione, anti-reparse, ADS e whitelist per path_safety."""
+"""Helper di canonicalizzazione, anti-reparse, ADS, EX-06 LocalAppData e whitelist per path_safety."""
 
 from __future__ import annotations
 
@@ -26,10 +26,22 @@ from _internal.nk_hook_gate.constants import (
 )
 from _internal.nk_hook_gate.json_io import _is_path_reparse_point
 
-_SAFE_TEMP_PREFIXES = ("%temp%/", "$env:temp/", "${env:temp}/", "/tmp/")
+_SAFE_TEMP_PREFIXES = (
+    "%temp%/",
+    "%tmp%/",
+    "$env:temp/",
+    "$env:tmp/",
+    "${env:temp}/",
+    "${env:tmp}/",
+    "/tmp/",
+)
 _SAFE_TEMP_MARKERS = ("appdata/local/temp/", ".gemini/antigravity/brain/")
 _PS_ENV_PREFIX_RE = re.compile(
     r"^(?:\$env:[A-Za-z0-9_]+|\$\{env:[^}:/\\]+\})(?=$|[/\\])",
+    re.IGNORECASE,
+)
+_LOCAL_APPDATA_NK_RE = re.compile(
+    r"(?:%localappdata%|\$\{?env:localappdata\}?|appdata[/\\]+local)[/\\]+nk_(?:hub|holdout)(?=$|[/\\;\"',\s)])",
     re.IGNORECASE,
 )
 
@@ -45,6 +57,15 @@ def _deny_online_readonly() -> Dict[str, Any]:
         "decision": "deny",
         "reason_code": "NK_PROGET_ONLINE_READONLY",
         "reason": "Direct write, mutation, or staging inside NK Proget/Online/ is forbidden (read-only production release mirror).",
+    }
+
+
+def _deny_local_appdata_nk() -> Dict[str, Any]:
+    """Restituisce il verdetto di blocco fail-closed EX-06 per %LOCALAPPDATA%/nk_hub|nk_holdout/."""
+    return {
+        "decision": "deny",
+        "reason_code": "PROTECTED_LOCALAPPDATA_NK_STATE",
+        "reason": "Direct write or mutation targeting %LOCALAPPDATA%/nk_hub/ or nk_holdout/ (Commit Train, HMAC keys, holdout) is forbidden ([RULE-00] / EX-06).",
     }
 
 
@@ -85,6 +106,60 @@ def _canonical_path(p: Path | str) -> Path:
         return Path(os.path.normpath(os.path.realpath(str(real_anc))))
     except Exception:
         return Path(norm_s).resolve(strict=False)
+
+
+def _iter_protected_local_appdata_roots() -> List[Path]:
+    """Restituisce le root canoniche protette EX-06 (%LOCALAPPDATA%/nk_hub, nk_holdout, env holdout/train/key)."""
+    roots: List[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if not local_app:
+        temp_s = os.environ.get("TEMP", "").strip()
+        norm_t = temp_s.replace("\\", "/").rstrip("/")
+        if norm_t.lower().endswith("/appdata/local/temp"):
+            local_app = str(Path(temp_s).parent)
+    if local_app:
+        la_path = Path(local_app)
+        roots.extend((_canonical_path(la_path / "nk_hub"), _canonical_path(la_path / "nk_holdout")))
+    for env_k in ("NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR"):
+        if ev := os.environ.get(env_k, "").strip():
+            roots.append(_canonical_path(ev))
+    for env_f in (
+        "NK_GOVERNANCE_HMAC_KEY_PATH",
+        "NK_COMMIT_TRAIN_HMAC_KEY_PATH",
+        "NK_SESSION_GRANT_HMAC_KEY_PATH",
+        "NK_REPORT_SIGNING_HMAC_KEY_PATH",
+        "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH",
+        "NK_COMMAND_LEDGER_PATH",
+    ):
+        if ev := os.environ.get(env_f, "").strip():
+            roots.append(_canonical_path(ev))
+    return roots
+
+
+def _is_protected_local_appdata_nk_path(cand: Path | str) -> bool:
+    """True se cand punta a %LOCALAPPDATA%/nk_hub/, %LOCALAPPDATA%/nk_holdout/ o file protetti (EX-06)."""
+    raw_s = str(cand or "").strip()
+    if not raw_s:
+        return False
+    norm_low = raw_s.replace("\\", "/").lower()
+    if _LOCAL_APPDATA_NK_RE.search(norm_low):
+        return True
+    cand_c = cand if isinstance(cand, Path) and cand.is_absolute() else _canonical_path(raw_s)
+    cand_c = _canonical_path(cand_c)
+    cand_parts = [p.lower().rstrip(". ") for p in cand_c.parts]
+    for idx in range(len(cand_parts) - 2):
+        if cand_parts[idx] == "appdata" and cand_parts[idx + 1] == "local" and cand_parts[idx + 2] in ("nk_hub", "nk_holdout"):
+            return True
+    for prot in _iter_protected_local_appdata_roots():
+        if cand_c == prot or prot in cand_c.parents:
+            return True
+    return False
+
+
+def _cmd_mentions_protected_local_appdata(raw: str) -> bool:
+    """True se il comando o stringa contiene riferimenti lessicali EX-06 a LocalAppData/nk_hub|nk_holdout."""
+    norm_low = str(raw or "").replace("\\", "/").lower()
+    return bool(_LOCAL_APPDATA_NK_RE.search(norm_low))
 
 
 def _has_ntfs_ads_stream(raw_target: str) -> bool:
@@ -129,7 +204,7 @@ def _is_reparse_escaping_target(
     return real_curr != eff_root and eff_root not in real_curr.parents and real_curr != proj_canon and proj_canon not in real_curr.parents
 
 
-def _build_lexical_target_path(target_str: str, eff_root: Path, proj_canon: Path) -> Optional[Path]:
+def _build_lexical_target_path(target_str: str, eff_root: Path, proj_canon: Path) -> Path | None:
     """Normalizza i prefissi UNC e risolve lessicalmente target_str rispetto alla root."""
     cleaned = _strip_wrapping_quotes(target_str)
     if not cleaned:
@@ -201,12 +276,12 @@ def _is_forbidden_staged_subpath(tok: str) -> bool:
 
 
 def _has_forbidden_redir_prefix(cleaned: str, raw_target: str, low: str) -> bool:
-    """Verifica blocchi preliminari su target di redirezione (vuoto, backtick, ADS, .., .wal, Online)."""
+    """Verifica blocchi preliminari su target di redirezione (vuoto, backtick, ADS, .., .wal, Online, EX-06)."""
     if not cleaned or cleaned == "__empty_redirect__" or "`" in raw_target:
         return True
     if _has_ntfs_ads_stream(cleaned) or ".." in low or ".wal" in low:
         return True
-    return cmd_mentions_nk_proget_online(low)
+    return cmd_mentions_nk_proget_online(low) or _cmd_mentions_protected_local_appdata(low)
 
 
 def _is_unsafe_staged_token(tok: str) -> bool:
@@ -215,8 +290,8 @@ def _is_unsafe_staged_token(tok: str) -> bool:
 
 
 def _is_non_workspace_whitelisted(cand: Path, cand_norm_posix: str) -> bool:
-    """Verifica whitelist per artefatti brain/ o tempdir fuori dai confini workspace."""
-    if is_nk_proget_locale_path(cand):
+    """Verifica whitelist per artefatti brain/ o tempdir fuori dai confini workspace (mai EX-06)."""
+    if is_nk_proget_locale_path(cand) or _is_protected_local_appdata_nk_path(cand):
         return False
     if ".gemini/antigravity/brain/" in cand_norm_posix:
         return True

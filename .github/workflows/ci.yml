@@ -1,4 +1,4 @@
-name: NK Hub Generation Continuous Verification (v5.1.0-Generation)
+name: NK Hub Generation Continuous Verification (v1.0.0-Generation / S-OMEGA v1.1)
 
 on:
   push:
@@ -35,10 +35,10 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: "pip"
@@ -46,17 +46,29 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          python -B -u -m pip install --upgrade pip pytest-cov
+          python -B -u -m pip install --upgrade pip "pytest-cov==7.1.0"
           if [ -f "nk_docs_and_setup/requirements.txt" ]; then
             python -B -u -m pip install -r nk_docs_and_setup/requirements.txt
           elif [ -f "requirements.txt" ]; then
             python -B -u -m pip install -r requirements.txt
           fi
 
-      - name: Initialize Tracked Runtime Directories & Off-Repo Canary Holdout
+      - name: Initialize Tracked Runtime Directories, Session Anchor & Canary Holdout
         run: |
-          mkdir -p .staging nk_tracking/manifests
+          mkdir -p .staging nk_tracking/manifests nk_tracking/anchor
+          if [ ! -f "nk_tracking/anchor/session_anchor.jsonl" ]; then
+            printf '{"event":"CI_INITIALIZED","timestamp":"%s","status":"INITIALIZED"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "nk_tracking/anchor/session_anchor.jsonl"
+          fi
           python -B -u -c "import sys; sys.path.insert(0, 'scripts'); from rsi_convergence_engine import ensure_canary_holdout_file; print('[CANARY-INIT]', ensure_canary_holdout_file())"
+
+      - name: Smoke Test Hook Gate Under python -S
+        run: |
+          printf '{"tool_name":"read_file","tool_input":{"path":"scripts/platform_runner.py"}}\n' | python -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse
+
+      - name: Smoke Test nk-sovereign-mcp JSON-RPC Under python -I -S
+        run: |
+          MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
+          printf '%s\n' "$MCP_SMOKE_OUT" | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 8, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tools')"
 
       - name: Run Pre-Flight Environment Capability Discovery
         run: |
@@ -82,50 +94,50 @@ jobs:
         run: |
           python -B -u scripts/nk_registry_indexer.py --verify
 
-      - name: Run Epistemic Oracle Lock Verification
+      - name: Run Unconditional Quadruple Lock Verification
         run: |
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify
-          if [ -f "nk_tracking/oracle_lock_holdout.json" ]; then
-            python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
-          fi
-          if [ -f "nk_tracking/governance_lock.json" ]; then
-            python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
-          fi
-          if [ -f "nk_tracking/tensor_rsi_lock.json" ]; then
-            python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/tensor_rsi_lock.json --target nk_genome/configs/tensor_rsi
-          fi
+          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
+          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
+          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/tensor_rsi_lock.json --target nk_genome/configs/tensor_rsi
 
       - name: Run Tier 1 Fast Gate (-m fast <= 45.0s CI runner budget)
         run: |
-          JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-results.xml"
+          JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-fast.xml"
           python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --pytest-args "-m fast -q --junitxml=\"${JUNIT_XML}\"" --json > "${RUNNER_TEMP}/tier1_fast.json"
           python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'tier1_fast.json'), encoding='utf-8')); dur = float(d.get('duration_s', 999.0)); print(f'[TIER-1] status={d.get(\"status\")} passed={d.get(\"passed\")} duration_s={dur}'); sys.exit(0 if d.get('exit_code') == 0 and dur <= 45.0 else 1)"
 
-      - name: Run Full T1+T2 Gate (<= 120.0s CI runner budget) & Grid-7 Coverage (>= 72.0% / >= 62.0%)
+      - name: Run Full Grid-7 Gate & Coverage (>= 86.0% / >= 82.0% true-branch)
         run: |
-          JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-results.xml"
-          python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --pytest-args "-m \"not stress\" -q --junitxml=\"${JUNIT_XML}\"" --json > "${RUNNER_TEMP}/t1_t2_clean.json"
-          python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 't1_t2_clean.json'), encoding='utf-8')); dur = float(d.get('duration_s', 999.0)); print(f'[T1+T2 CLEAN] status={d.get(\"status\")} passed={d.get(\"passed\")} duration_s={dur}'); sys.exit(0 if d.get('exit_code') == 0 and dur <= 120.0 else 1)"
-          python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --coverage --pytest-args "-m \"not stress\" -q --junitxml=\"${JUNIT_XML}\"" --json > "${RUNNER_TEMP}/t1_t2_cov.json"
-          python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 't1_t2_cov.json'), encoding='utf-8')); c = d.get('coverage', {}); comb = float(c.get('combined_coverage_pct', 0.0)); br = float(c.get('true_branch_coverage_pct', 0.0)); print(f'[T1+T2 COV] status={d.get(\"status\")} combined={comb}% true_branch={br}%'); sys.exit(0 if d.get('exit_code') == 0 and comb >= 72.0 and br >= 62.0 else 1)"
+          JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-full.xml"
+          python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --full-grid --coverage --pytest-args "-q --junitxml=\"${JUNIT_XML}\"" --json > "${RUNNER_TEMP}/t1_t2_cov.json"
+          python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 't1_t2_cov.json'), encoding='utf-8')); c = d.get('coverage', {}); dur = float(d.get('duration_s', 999.0)); comb = float(c.get('combined_coverage_pct', 0.0)); br = float(c.get('true_branch_coverage_pct', 0.0)); print(f'[FULL COV] status={d.get(\"status\")} passed={d.get(\"passed\")} duration_s={dur} combined={comb}% true_branch={br}%'); sys.exit(0 if d.get('exit_code') == 0 and dur <= 60.0 and comb >= 86.0 and br >= 82.0 else 1)"
+
+      - name: Run Quality Baseline Check (Strict Coverage Ratchet)
+        run: |
+          METRICS_JSON="$(python -B -c "import json, os; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 't1_t2_cov.json'), encoding='utf-8')); c = d.get('coverage', {}); p = int(d.get('passed', 0)); f = int(d.get('failed', 0)) + int(d.get('errors', 0)); sk = int(d.get('skipped', 0)) + int(d.get('xfailed', 0)); des = int(d.get('deselected', 0)); tot = p + f + sk + des; rate = round((p / tot) * 100.0, 2) if tot > 0 else 0.0; dur = float(d.get('duration_s', 0.0)); print(json.dumps({'total_golden_tests': tot, 'unit_tests_total': tot, 'unit_tests_passed': p, 'unit_tests_pass_pct': rate, 'pass_rate_pct': rate, 'failed_tests': f, 'tests_skipped': sk, 'pytest_duration_s': dur, 'pytest_coverage_duration_s': dur, 'statement_coverage_pct': float(c.get('statement_coverage_pct', 0.0)), 'true_branch_coverage_pct': float(c.get('true_branch_coverage_pct', 0.0)), 'combined_coverage_pct': float(c.get('combined_coverage_pct', 0.0)), 'sast_critical_violations': 0}))")"
+          python -B -u scripts/quality_baseline_manager.py check --check-only --metrics "${METRICS_JSON}" --json
+
+      - name: Run DAST Evaluator Holdout Integrity Gate
+        run: |
+          python -B -u scripts/dast_sandbox_runner.py --overlay-staging . --profile evaluator --verify-holdout --json
 
       - name: Run Bounded-RSI Strict Ecosystem Verification
         run: |
-          python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware --benchmark-suite tests/test_g5_fast.py
+          python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
 
       - name: Report Failing Tests Diagnostic
         if: failure()
         shell: pwsh
         run: |
-          $xmlPath = Join-Path $env:RUNNER_TEMP "pytest-results.xml"
-          if (Test-Path $xmlPath) {
-            [xml]$xml = Get-Content $xmlPath
+          Get-ChildItem -Path $env:RUNNER_TEMP -Filter "pytest-*.xml" -ErrorAction SilentlyContinue | ForEach-Object {
+            [xml]$xml = Get-Content $_.FullName
             $failures = $xml.SelectNodes("//testcase[failure or error]")
             foreach ($f in $failures) {
               foreach ($node in $f.SelectNodes("failure | error")) {
                 $kind = $node.Name.ToUpperInvariant()
                 $msg = $node.GetAttribute("message")
-                Write-Host "::error::TEST ${kind}: $($f.classname).$($f.name) -> $msg"
+                Write-Host "::error::[$($_.Name)] TEST ${kind}: $($f.classname).$($f.name) -> $msg"
                 if ($node.InnerText) {
                   Write-Host $node.InnerText
                 }

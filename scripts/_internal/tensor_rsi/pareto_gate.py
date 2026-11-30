@@ -20,7 +20,7 @@ from .helper_ops import evaluate_tier1_pairs
 
 MIN_KILL_RATE_FLOOR: float = 0.80
 MIN_BRANCH_COVERAGE_FLOOR: float = 0.82
-MIN_GLOBAL_BRANCH_COVERAGE_FLOOR: float = 0.70
+MIN_GLOBAL_BRANCH_COVERAGE_FLOOR: float = 0.82
 MIN_DIRECTIONAL_EFFECT: float = 0.005
 
 _EPSILON_BANDS: Dict[str, Tuple[float, float, float, float]] = {

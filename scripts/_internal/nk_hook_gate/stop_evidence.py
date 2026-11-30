@@ -13,11 +13,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from _internal.nk_common.transcript_guards import is_verified_compaction
 from _internal.nk_common.transcript_io import wal_bucket_hash  # noqa: F401
 from _internal.nk_common.wal_scope import has_scoped_active_wal
-from _internal.nk_hook_gate.constants import (
-    _SAFE_CONV_ID_RE,
-    _SCRIPT_DIR,
-    _WORKSPACE_ROOT,
-)
+from _internal.nk_hook_gate.constants import _SAFE_CONV_ID_RE, _SCRIPT_DIR, _WORKSPACE_ROOT
 from _internal.nk_hook_gate.json_io import (
     _get_hooks_temp_dir,
     _is_path_reparse_point,
@@ -39,10 +35,7 @@ def _stop_extract_tokens(rec: Dict[str, Any]) -> Optional[int]:
     def _vint(v: Any) -> Optional[int]:
         return None if isinstance(v, bool) or not isinstance(v, int) or v < 0 else v
 
-    for mapping in (
-        rec,
-        rec.get("usage") if isinstance(rec.get("usage"), dict) else None,
-    ):
+    for mapping in (rec, rec.get("usage") if isinstance(rec.get("usage"), dict) else None):
         if mapping is None:
             continue
         has_in, has_cr = "input_tokens" in mapping, "cache_read_tokens" in mapping
@@ -59,9 +52,7 @@ def _stop_extract_tokens(rec: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def _stop_read_tokens_and_epoch(
-    tp_path: Path, conv_id: str
-) -> Tuple[int, int, int]:
+def _stop_read_tokens_and_epoch(tp_path: Path, conv_id: str) -> Tuple[int, int, int]:
     """Restituisce (tokens, steps, epoch) dal fastguard cacheato o dal transcript."""
     try:
         file_size = tp_path.stat().st_size
@@ -194,10 +185,7 @@ def _stop_read_tail_dicts(anchor: Path, max_bytes: int = 32768) -> List[Dict[str
 
 
 def _stop_read_anchor_meta(
-    roots: Sequence[Path],
-    payload: Dict[str, Any],
-    conv_id: Optional[str] = None,
-    default_turn: int = 1,
+    roots: Sequence[Path], payload: Dict[str, Any], conv_id: Optional[str] = None, default_turn: int = 1
 ) -> Tuple[str, int]:
     """Estrae milestone_id (con fallback 2PC_ATOMIC_PROMOTION) e turn dall'ancora."""
     mid = str(payload.get("milestoneId") or payload.get("milestone_id") or os.environ.get("NK_MILESTONE_ID") or "").strip()
@@ -212,8 +200,7 @@ def _stop_read_anchor_meta(
         if valid_cid:
             sess_recs = _stop_read_tail_dicts(root / "nk_tracking" / "sessions" / valid_cid / "session_anchor.jsonl", 32768)
             if sess_recs:
-                last_r = sess_recs[-1]
-                rt = last_r.get("turn")
+                rt = sess_recs[-1].get("turn")
                 if not found_turn and isinstance(rt, int) and not isinstance(rt, bool) and 1 <= rt <= max_active_turn:
                     turn_val, found_turn = rt, True
                 for r in reversed(sess_recs):
@@ -260,31 +247,39 @@ def _stop_read_anchor_meta(
     return mid or "NK-ACS-AUTO", turn_val
 
 
+def _stop_pick_acs(data: Any, prof: str) -> Optional[Dict[str, Any]]:
+    """Estrae autonomous_context_shield per profilo con fallback sicuro."""
+    if not isinstance(data, dict):
+        return None
+    profiles = data.get("profiles")
+    if isinstance(profiles, dict):
+        for key in dict.fromkeys((prof, "generation", "carbon", "neon")):
+            cand = profiles.get(key)
+            if isinstance(cand, dict) and isinstance(cand.get("autonomous_context_shield"), dict):
+                return cand["autonomous_context_shield"]
+    acs = data.get("autonomous_context_shield")
+    return acs if isinstance(acs, dict) else None
+
+
 def _stop_load_idle_thresholds(proj_root: Path) -> Tuple[int, int]:
-    """Carica z1_tokens e z2_steps da saturation_thresholds.json con fallback 160000/150."""
+    """Carica z1_tokens e z2_steps da saturation_thresholds.json con fallback 250000/150."""
+    prof = os.environ.get("NK_MODEL_PROFILE", "generation").strip().lower() or "generation"
     roots = [proj_root] if proj_root == _WORKSPACE_ROOT else [proj_root, _WORKSPACE_ROOT]
+    rels = (Path(".staging/nk_genome/configs/saturation_thresholds.json"), Path("nk_genome/configs/saturation_thresholds.json"))
     for root in roots:
-        for rel in (
-            Path(".staging") / "nk_genome" / "configs" / "saturation_thresholds.json",
-            Path("nk_genome") / "configs" / "saturation_thresholds.json",
-        ):
-            data = _read_json_safe(root / rel)
-            acs = data.get("autonomous_context_shield") if isinstance(data, dict) else None
-            if not isinstance(acs, dict):
+        for rel in rels:
+            acs = _stop_pick_acs(_read_json_safe(root / rel), prof)
+            if acs is None:
                 continue
-            z1_raw = acs.get("z1_tokens")
-            z2_raw = acs.get("z2_steps")
-            z1 = z1_raw if isinstance(z1_raw, int) and not isinstance(z1_raw, bool) and z1_raw > 0 else 160_000
+            z1_raw, z2_raw = acs.get("z1_tokens"), acs.get("z2_steps")
+            z1 = z1_raw if isinstance(z1_raw, int) and not isinstance(z1_raw, bool) and z1_raw > 0 else 250_000
             z2 = z2_raw if isinstance(z2_raw, int) and not isinstance(z2_raw, bool) and z2_raw > 0 else 150
             return z1, z2
-    return 160_000, 150
+    return 250_000, 150
 
 
 def _maybe_spawn_stop_idle_checkpoint(
-    conv_id: str,
-    proj_root: Path,
-    tp_path: Optional[Path],
-    payload: Dict[str, Any],
+    conv_id: str, proj_root: Path, tp_path: Optional[Path], payload: Dict[str, Any]
 ) -> None:
     """Su idle sicuro >=z1_tokens/z2_steps con latch e mutex liberi spawna --auto-checkpoint."""
     try:
@@ -335,9 +330,7 @@ def _maybe_spawn_stop_idle_checkpoint(
             return
         import subprocess
 
-        milestone_id, turn_val = _stop_read_anchor_meta(
-            roots, payload, conv_id=conv_id, default_turn=0
-        )
+        milestone_id, turn_val = _stop_read_anchor_meta(roots, payload, conv_id=conv_id, default_turn=0)
         cmd = [
             sys.executable, "-B", "-u", str(handoff_script),
             "--auto-checkpoint", "--project-root", str(proj_root),
@@ -345,17 +338,9 @@ def _maybe_spawn_stop_idle_checkpoint(
             "--milestone-id", milestone_id, "--turn", str(turn_val),
         ]
         if sys.platform == "win32":
-            subprocess.Popen(
-                cmd, cwd=str(proj_root), stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                close_fds=True, creationflags=0x00000008 | 0x08000000 | 0x00000200,
-            )
+            subprocess.Popen(cmd, cwd=str(proj_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=0x00000008 | 0x08000000 | 0x00000200)
         else:
-            subprocess.Popen(
-                cmd, cwd=str(proj_root), stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                close_fds=True, start_new_session=True,
-            )
+            subprocess.Popen(cmd, cwd=str(proj_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         _write_json_atomic_safe(latch_file, {"epoch": cur_epoch, "ts": now, "tokens": cur_tokens})
     except Exception:
         pass

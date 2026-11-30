@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
 import random
 import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union
+
+from _internal.nk_common.win32_atomic_replace import win32_atomic_replace_file
 
 if TYPE_CHECKING:
     from .constants import (
@@ -54,6 +55,19 @@ class TwoPhaseCommitEngine:
         sleep_s = random.uniform(0.0, cap_ms) / 1000.0
         time.sleep(sleep_s)
 
+    @staticmethod
+    def _cleanup_abandoned_temp_files(target: Path) -> None:
+        """Pulisce residui .shadow_ e .old_ dopo recupero di un mutex abbandonato."""
+        parent_lp = _win_long_path(target.parent)
+        if not parent_lp.is_dir():
+            return
+        for pat in (f".shadow_{target.name}_*.tmp", f".old_{target.name}_*.tmp"):
+            for leftover in list(parent_lp.glob(pat)):
+                try:
+                    _unlink_with_retry(leftover)
+                except OSError:
+                    pass
+
     def prepare(
         self,
         target_path: Union[str, Path],
@@ -96,6 +110,10 @@ class TwoPhaseCommitEngine:
             timestamp_utc=time.time(),
         )
 
+    def _maybe_cleanup_abandoned(self, mtx: Win32NamedMutex, target: Path) -> None:
+        if mtx.abandoned:
+            self._cleanup_abandoned_temp_files(target)
+
     def commit(self, prepare_req: TwoPhaseCommitPrepare) -> TwoPhaseCommitVerdict:
         """Fase 2 (Commit): acquisisce il mutex, salva la pre-immagine e promuove il file."""
         _consts._ensure_ipc_contracts_loaded()
@@ -103,52 +121,29 @@ class TwoPhaseCommitEngine:
         target = Path(prepare_req.target_path).resolve()
         staging = Path(prepare_req.staging_path).resolve()
 
-        with Win32NamedMutex(target, timeout_ms=prepare_req.timeout_ms):
+        with Win32NamedMutex(target, timeout_ms=prepare_req.timeout_ms) as mtx:
+            self._maybe_cleanup_abandoned(mtx, target)
             if not _win_long_path(staging).exists():
-                return self.abort(
-                    prepare_req,
-                    reason=f"Staging file {staging} does not exist",
-                )
+                return self.abort(prepare_req, reason=f"Staging file {staging} does not exist")
 
             staging_data = _win_long_path(staging).read_bytes()
             if compute_sha256(staging_data) != prepare_req.expected_sha256:
-                return self.abort(
-                    prepare_req,
-                    reason="Staging file SHA-256 mismatch during commit phase",
-                )
-
+                return self.abort(prepare_req, reason="Staging file SHA-256 mismatch during commit phase")
             if compute_crc32(staging_data) != prepare_req.crc32:
-                return self.abort(
-                    prepare_req,
-                    reason="Staging file CRC32 mismatch during commit phase",
-                )
+                return self.abort(prepare_req, reason="Staging file CRC32 mismatch during commit phase")
 
             target_lp = _win_long_path(target)
             had_previous = target_lp.exists() and target_lp.is_file()
-            previous_bytes: Optional[bytes] = (
-                target_lp.read_bytes() if had_previous else None
-            )
+            previous_bytes: Optional[bytes] = target_lp.read_bytes() if had_previous else None
 
-            self.wal.update_wal_state(
-                target,
-                prepare_req.transaction_id,
-                state="COMMITTED",
-            )
-            success = self._execute_atomic_commit(staging, target)
-            if not success:
-                if (
-                    had_previous
-                    and previous_bytes is not None
-                    and not target_lp.exists()
-                ):
+            self.wal.update_wal_state(target, prepare_req.transaction_id, state="COMMITTED")
+            if not self._execute_atomic_commit(staging, target):
+                if had_previous and previous_bytes is not None and not target_lp.exists():
                     try:
                         _atomic_write_bytes(target, previous_bytes)
                     except OSError:
                         pass
-                return self.abort(
-                    prepare_req,
-                    reason="Atomic move and Shadow Swap fallback exhausted all retries",
-                )
+                return self.abort(prepare_req, reason="Atomic move and Shadow Swap fallback exhausted all retries")
 
             written_bytes = target_lp.read_bytes()
             if compute_sha256(written_bytes) != prepare_req.expected_sha256:
@@ -159,10 +154,7 @@ class TwoPhaseCommitEngine:
                         _unlink_with_retry(target)
                     except OSError:
                         pass
-                return self.abort(
-                    prepare_req,
-                    reason="Committed file SHA-256 verification failed on disk",
-                )
+                return self.abort(prepare_req, reason="Committed file SHA-256 verification failed on disk")
 
             self.wal.purge_wal(target, prepare_req.transaction_id)
 
@@ -211,42 +203,19 @@ class TwoPhaseCommitEngine:
         )
 
     def _execute_atomic_commit(self, src: Path, dst: Path) -> bool:
-        """Esegue la sostituzione atomica con MoveFileExW e Shadow Swap."""
-        src_lp = _win_long_path(src.resolve())
-        dst_lp = _win_long_path(dst.resolve())
-        src_w = str(src_lp)
-        dst_w = str(dst_lp)
-        flags = (
-            _consts.MOVEFILE_REPLACE_EXISTING
-            | _consts.MOVEFILE_WRITE_THROUGH
-            | _consts.MOVEFILE_COPY_ALLOWED
-        )
-
-        k32 = _consts._get_active_kernel32()
-        for attempt in range(self.MAX_RETRIES):
-            if k32 is not None:
-                if hasattr(ctypes, "set_last_error"):
-                    ctypes.set_last_error(0)
-                res = k32.MoveFileExW(src_w, dst_w, flags)
-                if res:
-                    return True
-
-                err = _consts._get_win32_last_error()
-                if err in (
-                    _consts.ERROR_SHARING_VIOLATION,
-                    _consts.ERROR_ACCESS_DENIED,
-                    _consts.ERROR_LOCK_VIOLATION,
-                ):
-                    self._backoff_sleep(attempt)
-                    continue
-
-            try:
-                os.replace(src_lp, dst_lp)
-                return True
-            except (PermissionError, OSError):
-                self._backoff_sleep(attempt)
-
-        return self._shadow_swap_fallback(src, dst)
+        """Esegue la sostituzione atomica delegando a nk_common.win32_atomic_replace con fallback Shadow Swap."""
+        try:
+            win32_atomic_replace_file(
+                src,
+                dst,
+                max_retries=self.MAX_RETRIES,
+                os_mod=os,
+                kernel32=_consts._get_active_kernel32(),
+                get_last_error_fn=_consts._get_win32_last_error,
+            )
+            return True
+        except OSError:
+            return self._shadow_swap_fallback(src, dst)
 
     def _shadow_swap_fallback(self, src: Path, dst: Path) -> bool:
         """Esegue la strategia Shadow Swap per aggirare i lock di Google Drive FS."""
@@ -307,7 +276,8 @@ class TwoPhaseCommitEngine:
     ) -> TwoPhaseCommitVerdict:
         """Esegue prepare e commit sotto un unico Win32NamedMutex rientrante sul file target."""
         target = Path(target_path).resolve()
-        with Win32NamedMutex(target, timeout_ms=timeout_ms):
+        with Win32NamedMutex(target, timeout_ms=timeout_ms) as mtx:
+            self._maybe_cleanup_abandoned(mtx, target)
             prep = self.prepare(target, content, timeout_ms=timeout_ms)
             return self.commit(prep)
 
@@ -341,7 +311,7 @@ def win32_atomic_replace(
     dst_path: Union[str, Path],
     max_retries: int = 8,
 ) -> None:
-    """Sostituisce un file in modo atomico usando MoveFileExW e Shadow Swap."""
+    """Sostituisce un file in modo atomico delegando a TwoPhaseCommitEngine / nk_common.win32_atomic_replace."""
     src = Path(src_path).resolve()
     dst = Path(dst_path).resolve()
     dst.parent.mkdir(parents=True, exist_ok=True)

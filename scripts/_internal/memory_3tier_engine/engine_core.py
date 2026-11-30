@@ -10,6 +10,7 @@ import re
 import sqlite3
 import tempfile
 import uuid
+import weakref
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -34,6 +35,7 @@ from _internal.memory_3tier_engine.search_bm25_dense import (
 )
 from _internal.memory_3tier_engine.sqlite_store import (
     archive_to_tier3_impl,
+    close_cold_fts_conn_ref,
     get_cached_cold_episodes_impl,
     init_cold_fts_schema_impl,
     load_tier2_raw_impl,
@@ -81,9 +83,29 @@ class ThreeTierMemoryEngine:
         self.sliding_window_max = sliding_window_max
 
         self._lock = _MEMORY_THREAD_LOCK
+        self._closed = False
+        self._cold_conn_ref: List[Optional[sqlite3.Connection]] = [None]
+        self._cold_conn_meta: List[Any] = [None, None]
+        self._cold_finalizer = weakref.finalize(
+            self, close_cold_fts_conn_ref, self._cold_conn_ref
+        )
         self.tier1 = Tier1CoreMemory(token_cap=token_cap, profile=profile)
         self.search_engine = HybridRRFSearchEngine()
         self._init_storage()
+
+    def close(self) -> None:
+        """Chiude la connessione SQLite cold FTS5 persistente con checkpoint WAL TRUNCATE."""
+        self._closed = True
+        if getattr(self, "_cold_finalizer", None) is not None:
+            self._cold_finalizer.detach()
+        with self._lock:
+            close_cold_fts_conn_ref(self._cold_conn_ref)
+
+    def __enter__(self) -> ThreeTierMemoryEngine:
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()
 
     def _init_storage(self) -> None:
         for domain in NK_DOMAINS:
@@ -93,8 +115,26 @@ class ThreeTierMemoryEngine:
             if not t2_file.exists():
                 t2_file.touch()
 
+    def _write_episodes_tmp_and_replace(
+        self, d_dir: Path, t2_file: Path, episodes: List[MemoryEpisode], rep_fn: Any
+    ) -> None:
+        tmp_file = d_dir / f"episodes_{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                for ep in episodes:
+                    f.write(ep.model_dump_json() + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            rep_fn(tmp_file, t2_file)
+        finally:
+            if tmp_file.exists():
+                try:
+                    tmp_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def append_episode(self, episode: MemoryEpisode) -> None:
-        """Aggiunge un episodio al Livello 2 e compatta le eccedenze nel Livello 3."""
+        """Aggiunge un episodio al Livello 2 con fsync e compatta le eccedenze nel Livello 3."""
         canon = resolve_domain(episode.domain)
         d_dir = self.base_dir / canon
         t2_file = d_dir / "episodes.jsonl"
@@ -103,20 +143,12 @@ class ThreeTierMemoryEngine:
         with self._lock, _acquire_memory_file_mutex(t2_file):
             episodes = self._load_tier2_raw(t2_file)
             episodes.append(episode)
-
             if len(episodes) > self.sliding_window_max:
                 surplus_count = len(episodes) - self.sliding_window_max
-                to_archive = episodes[:surplus_count]
+                self._archive_to_tier3(canon, episodes[:surplus_count])
                 episodes = episodes[surplus_count:]
-                self._archive_to_tier3(canon, to_archive)
-
             rotate_circular_backups(t2_file)
-            tmp_file = d_dir / f"episodes_{uuid.uuid4().hex[:8]}.tmp"
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                for ep in episodes:
-                    f.write(ep.model_dump_json() + "\n")
-
-            rep_fn(tmp_file, t2_file)
+            self._write_episodes_tmp_and_replace(d_dir, t2_file, episodes, rep_fn)
             self._update_shadow_cache(canon, episodes)
             self.tier1.set_item(
                 domain=canon, key=episode.episode_id,
@@ -170,7 +202,7 @@ class ThreeTierMemoryEngine:
         """Esegue una ricerca ibrida RRF adattiva combinando Livello 2 e Livello 3."""
         if not query or not query.strip():
             return []
-        q_tokens = set(re.findall(r"\b[a-zA-Z0-9_]{2,}\b", query.lower()))
+        q_tokens = set(re.findall(r"\b\w{2,}\b", query.lower()))
         if not q_tokens:
             return []
 
@@ -284,8 +316,8 @@ def sync_tier1_capsule(
     eff_prof = profile or os.environ.get("NK_MODEL_PROFILE")
     if isinstance(eff_prof, str):
         eff_prof = eff_prof.strip().lower() or None
-    engine = ThreeTierMemoryEngine(base_dir=resolved_base, profile=eff_prof)
-    return engine.sync_tier1_capsule(output_path=output_path, profile=eff_prof)
+    with ThreeTierMemoryEngine(base_dir=resolved_base, profile=eff_prof) as engine:
+        return engine.sync_tier1_capsule(output_path=output_path, profile=eff_prof)
 
 
 def consolidate_similar_episodes(
@@ -313,5 +345,5 @@ def consolidate_similar_episodes(
     else:
         resolved_base = ws_root / "nk_tracking" / "memory_3tier"
 
-    engine = ThreeTierMemoryEngine(base_dir=resolved_base)
-    return engine.consolidate_similar_episodes(domain=domain, threshold=threshold)
+    with ThreeTierMemoryEngine(base_dir=resolved_base) as engine:
+        return engine.consolidate_similar_episodes(domain=domain, threshold=threshold)

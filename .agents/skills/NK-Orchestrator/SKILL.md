@@ -7,32 +7,32 @@ domain_id: "DOM-01"
 sector: "GOV_AND_ROUTING"
 thinking_level: "HIGH"
 nk_tas_audit: "CRV-1.0.0-Generation"
-tools: ["read_file", "run_command", "invoke_subagent", "manage_task", "schedule", "send_message"]
+tools: ["read_file", "run_command", "invoke_subagent", "manage_task", "schedule", "send_message", "call_mcp_tool"]
 native_subagent: "Orchestrator-Direct"
 dashboard_node: "Hub"
 default_mode: "mode_c"
 read_only: false
-routing_keywords: ["orchestratore", "hub", "2-tier", "dashboard", "2pc", "meta-prompt", "bootstrap", "handoff", "handoff v2", "passive_standby", "active_continuation", "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub", "start nk", "start hub", "attiva nk", "attiva ambiente nk", "avvia generation", "avvia nk generation", "avvia nk hub generation", "avvia ambiente generation", "start generation", "start nk generation", "attiva generation", "attiva ambiente generation", "nk hub generation"]
-priority_keywords: ["avvia nk", "avvia generation", "start generation", "nk hub generation", "orchestratore", "2pc", "handoff"]
-cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_registry_indexer.py", "nk_session_handoff.py", "tensor_rsi.py", "preflight_health_check.py", "safe_cleanup_dev_servers.py"]
+routing_keywords: ["orchestratore", "hub", "2-tier", "dashboard", "2pc", "meta-prompt", "bootstrap", "handoff", "handoff v2", "s-omega 3-tier", "passive_standby", "active_continuation", "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub", "start nk", "start hub", "attiva nk", "attiva ambiente nk", "avvia generation", "avvia nk generation", "avvia nk hub generation", "avvia ambiente generation", "start generation", "start nk generation", "attiva generation", "attiva ambiente generation", "nk hub generation"]
+priority_keywords: ["avvia nk", "avvia generation", "start generation", "nk hub generation", "orchestratore", "2pc", "handoff", "handoff v2"]
+cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py", "nk_hook_gate.py", "nk_acs_fastguard.py", "nk_registry_indexer.py", "nk_session_handoff.py", "tensor_rsi.py", "preflight_health_check.py", "safe_cleanup_dev_servers.py", "nk_sovereign_mcp.py", "async_heartbeat_signaler.py", "nk_transcript_tools.py", "platform_runner.py", "rsi_convergence_engine.py", "dast_sandbox_runner.py", "quality_baseline_manager.py"]
 ---
 <strict_boundaries>
-1. SOVEREIGNTY_AND_READONLY_HUB [RULE-00]: Lock Win32, DAG, `scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes`. Zero write.
-2. SUBAGENT_ORCHESTRATION [RULE-01]: 2-Tier `invoke_subagent` (`.staging/lanes/<lane_id>/`). Analisi con `scripts/preflight_health_check.py conflicts --plans-json <file>` e `waves`. Built-in solo `DOM-01`.
-3. FAST_STAT_AND_META_GATE [RULE-00.5/0.6]: `nk_session_bootstrap.py`, `vibe_sprint_router.py --meta-prompt-gate`.
-4. DUAL_EXECUTION_COLD_REVIEW [GT-14]: Sonde `nk_diagnostics/`, Auditor read-only.
-5. AUTO_BRIEF_SWARM_FSM [RULE-03]: 5 turni (`Draft/Attack/Refine/1:1/Final Handoff`), `INTRINSIC_GOAL/BOOST/PLAN`.
-6. REACTIVE_SILENCE: `schedule(DurationSeconds=180, TimerCondition="any")`, no polling, lease `scripts/safe_cleanup_dev_servers.py --workspace-root "<root>" --lane-id <id> --lease-op <op>`.
-7. CODE_GROUNDING [RULE-02.5]: `repo_map.md`, `read_file` (`<= 800` righe) su `SKILL.md`, piano, target.
-8. COMPACT_AND_HANDOFF [RULE-02.8]: `generation`/`carbon` (`150/250`, `160k/185k/205k`), `/compact` host, `--serialize --ecosystem-scan`, `--handoff-verify`.
-9. CONSTITUTIONAL_HONESTY [RULE-STE100]: `.agents/AGENTS.md`, `oracle_lock.json`, `active_context.md` `[RULE-REHYDRATE]`.
-10. UNIFIED_ONBOARDING_COMPLIANCE [RULE-00.5]: 16 trigger -> `nk_session_bootstrap.py`, `[0]`..`[9]`.
+1. SOVEREIGNTY_AND_READONLY_HUB [RULE-00]: Governa Lock Win32, DAG, `NK_Hub/scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes`. Zero write diretti.
+2. SUBAGENT_ORCHESTRATION [RULE-01]: Delega in `2-Tier` via `invoke_subagent` (`.staging/lanes/<lane_id>/`). Analizza onde con `NK_Hub/scripts/preflight_health_check.py conflicts` e `waves --plans-json <file>`.
+3. FAST_STAT_AND_META_GATE [RULE-00.5/0.6]: Salta bootstrap su `SessionStart` `cache_hit=True`; altrimenti `nk_session_bootstrap.py`, poi `vibe_sprint_router.py --meta-prompt-gate --conversation-id <id>`.
+4. DUAL_EXECUTION_COLD_REVIEW [GT-14]: Esegui sonde `nk_diagnostics/` (`DOM-01`); gli Auditor restano read-only. Solo `DOM-01` usa browser e ricerca web.
+5. AUTO_BRIEF_SWARM_FSM [RULE-03]: Esegui `5` turni (`Draft`, `Attack`, `Refine`, `1:1`, `Final Handoff`) con `INTRINSIC_GOAL/BOOST/PLAN`.
+6. REACTIVE_SILENCE: Attendi con `schedule(DurationSeconds=180, TimerCondition="any")`; vieta polling; gestisci lease con `safe_cleanup_dev_servers.py --lane-id <id> --lease-op <op>`.
+7. CODE_GROUNDING [RULE-02.5]: Leggi `repo_map.md`, `SKILL.md`, piano e target (`<= 800` righe, `batch <= 3`).
+8. COMPACT_AND_HANDOFF [RULE-02.8]: Soglie `generation`/`carbon` (`150/250`, `250k/375k/480k`); `/compact` UI host; `nk_session_handoff.py --serialize --ecosystem-scan --conversation-id <id>` e `--handoff-verify`.
+9. CONSTITUTIONAL_HONESTY [RULE-STE100]: Rispetta `.agents/AGENTS.md`, `oracle_lock.json` e `active_context.md` (`[RULE-REHYDRATE]`).
+10. UNIFIED_ONBOARDING_COMPLIANCE [RULE-00.5]: I `16` trigger avviano `nk_session_bootstrap.py` mostrando `[0]`..`[9]`.
 </strict_boundaries>
 <directive>
-# NK-Orchestrator (v1.0.0-Generation)
-* Docs: [protocols](references/hub_execution_protocols.md), [templates](references/handoff_and_swarm_templates.md), [clean](resources/clean_handoff_protocol.md), [schema](resources/handoff_anchor_schema.md), [prompts](resources/prompt_templates.md), [soglie](../../../nk_genome/configs/saturation_thresholds.json).
+# NK-Orchestrator (`v1.0.0-Generation` / `S-OMEGA v1.1`)
+* Docs: [protocols](references/hub_execution_protocols.md), [templates](references/handoff_and_swarm_templates.md), [sovereign](references/sovereign_autonomy.md), [clean](resources/clean_handoff_protocol.md), [schema](resources/handoff_anchor_schema.md), [prompts](resources/prompt_templates.md), [soglie](../../../nk_genome/configs/saturation_thresholds.json).
 ## Master Dashboard [WAIT_INIT]
-* Legacy: "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub". Anche "start nk", "start hub", "attiva nk", "attiva ambiente nk".
+* Legacy: "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub", "start nk", "start hub", "attiva nk", "attiva ambiente nk".
 * Generation: "avvia generation", "avvia nk generation", "avvia nk hub generation", "avvia ambiente generation". Anche "start generation", "start nk generation", "attiva generation", "attiva ambiente generation".
 * [0] NK-Ideator: L0, SCAMPER, Mode D.
 * [1] NK-System-Architect: Pentad, UX/UI, DAG.
@@ -45,11 +45,15 @@ cli_scripts: ["nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_eng
 * [8] NK-Bug-Diagnostic-Engine: RCA, Ochiai.
 * [9] NK-Scribe-Memory: SSOT, repo_map, RRF.
 > Modalità Diretta: `[0]`..`[9]`. Modalità Goal-Driven: descrivi obiettivo.
-## FSM, Governance Parallela v4 e Gate 6 (RSI Convergence)
-1. Turni 1..5: L0, Draft, `nk_diagnostics/`, `1:1`, Final Handoff (`8A`/`11`); `--serialize --ecosystem-scan`, `--handoff-verify` (`PASSIVE_STANDBY`/`ACTIVE_CONTINUATION`).
-2. Corsie v4: registra con `scripts/tensor_rsi.py --step lane-register` (`lane-claim`, `lane-authorize-child`, `lane-release`, `lane-list`). Pianifica con `scripts/preflight_health_check.py conflicts` e `waves --plans-json`.
-3. Commit Train: consolida con `scripts/win32_2pc_engine.py --consolidate-sublanes --parent-lane <id>`, poi `--commit-train` e `--promote-staging`.
-4. Gate 6 (RSI Convergence): `--overlay-staging`, `--with-coverage`, refreeze atomico `L1` (`lock_refreeze`), `HMAC`; `Q_v2(S_k) = 100.0` (`G_hard == 1`, `STATIC_PASS`/`CERTIFIED_PASS`), `2PC`.
-## Tensor-RSI (<rsi_micro_loop>)
-* [`tensor_rsi_v3_protocol.md`](references/tensor_rsi_v3_protocol.md): `tensor_rsi.py` (`L2+L3`), `ACTIVE.json`, `6 Gate`, `G_hard == 1` e `Q_v2 == 100.0` (`CONVERGED_OPTIMAL`, floor `82.0%`).
+## FSM, Corsie v4 e Gate 6 (RSI Convergence)
+1. Turni `1..5`: L0, Draft, `nk_diagnostics/`, `1:1`, Final Handoff (`8A`/`11`), `--serialize --ecosystem-scan --conversation-id <id>` (`PASSIVE_STANDBY`/`ACTIVE_CONTINUATION`).
+2. Corsie v4: registra con `NK_Hub/scripts/tensor_rsi.py --step lane-register --lane-id <id>`; pianifica con `preflight_health_check.py conflicts` e `waves --plans-json`.
+3. Commit Train: `win32_2pc_engine.py --consolidate-sublanes --parent-lane <id>`, `--commit-train` e `--promote-staging`.
+4. Gate 6 (RSI Convergence): `--overlay-staging`, `--with-coverage`, `lock_refreeze` `L1`, `HMAC`, `Q_v2(S_k) == 100.0` (`G_hard == 1`, `STATIC_PASS`/`CERTIFIED_PASS`).
+## Tensor-RSI (`<rsi_micro_loop>`)
+* [`tensor_rsi_v3_protocol.md`](references/tensor_rsi_v3_protocol.md): `tensor_rsi.py` (`L2+L3`), `ACTIVE.json`, `6 Gate`, `G_hard == 1`, `Q_v2 == 100.0` (`CONVERGED_OPTIMAL`, floor `82.0%`).
+## Autonomia Sovrana `S-OMEGA v1.1` (`DOM-01`)
+* Vedi [`sovereign_autonomy.md`](references/sovereign_autonomy.md). Solo `DOM-01` usa gli `8` tool `nk-sovereign-mcp`; tutte le `6` foglie mantengono `enable_mcp_tools: false` (`[CRIT-01]`).
+* `TIER_A` fast-path promuove senza Broker né `ACTIVE.json`; `TIER_B` esige `SessionAuthGrantV1` e token `v2-bound:`.
+* `autonomous_queue` continua su `Stop` solo con grant valido e `Z3` inattivo; `TIER_C`, `f_holdout > 0` e comandi `Turbo` bloccati impongono halt umano.
 </directive>

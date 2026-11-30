@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from _internal.nk_common.io import win_long_path
+
 MOVEFILE_REPLACE_EXISTING = 0x00000001
 MOVEFILE_COPY_ALLOWED = 0x00000002
 MOVEFILE_WRITE_THROUGH = 0x00000008
@@ -20,6 +22,7 @@ ERROR_LOCK_VIOLATION = 33
 
 _RETRY_WIN32_ERRORS = (ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION)
 _KERNEL32_MOVE_CACHE: Any = None
+_KERNEL32_UNSET: Any = object()
 
 
 def _get_kernel32_move() -> Any:
@@ -39,7 +42,13 @@ def _get_kernel32_move() -> Any:
 
 
 def _move_file_ex_with_retry(
-    src_str: str, dst_str: str, retries: int, os_mod: Any, time_mod: Any, k32: Any
+    src_str: str,
+    dst_str: str,
+    retries: int,
+    os_mod: Any,
+    time_mod: Any,
+    k32: Any,
+    get_last_error_fn: Any = None,
 ) -> bool:
     """Tenta MoveFileExW con fallback os.replace e exponential backoff."""
     import ctypes
@@ -48,7 +57,12 @@ def _move_file_ex_with_retry(
     for attempt in range(retries):
         if k32.MoveFileExW(src_str, dst_str, flags):
             return True
-        err = (ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0) or k32.GetLastError()
+        if get_last_error_fn is not None:
+            err = get_last_error_fn()
+        else:
+            err = (ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0) or (
+                k32.GetLastError() if hasattr(k32, "GetLastError") else 0
+            )
         if err not in _RETRY_WIN32_ERRORS:
             try:
                 os_mod.replace(src_str, dst_str)
@@ -98,19 +112,24 @@ def win32_atomic_replace_file(
     max_retries: int = 8,
     os_mod: Any = None,
     time_mod: Any = None,
-    kernel32: Any = None,
+    kernel32: Any = _KERNEL32_UNSET,
+    get_last_error_fn: Any = None,
 ) -> None:
     """Sostituisce dst_path con src_path usando MoveFileExW, shadow-swap e fallback os.replace."""
     src, dst = Path(src_path), Path(dst_path)
-    src_str, dst_str = str(src.resolve()), str(dst.resolve())
+    src_lp = win_long_path(os.path.abspath(str(src)))
+    dst_lp = win_long_path(os.path.abspath(str(dst)))
+    src_str, dst_str = str(src_lp), str(dst_lp)
     eff_os = os_mod if os_mod is not None else os
     eff_time = time_mod if time_mod is not None else time
     retries = max(1, int(max_retries))
     if eff_os.name == "nt":
-        eff_k32 = kernel32 if kernel32 is not None else _get_kernel32_move()
+        eff_k32 = _get_kernel32_move() if kernel32 is _KERNEL32_UNSET else kernel32
         if eff_k32 is not None:
-            if _move_file_ex_with_retry(src_str, dst_str, retries, eff_os, eff_time, eff_k32):
+            if _move_file_ex_with_retry(
+                src_str, dst_str, retries, eff_os, eff_time, eff_k32, get_last_error_fn=get_last_error_fn
+            ):
                 return
-            if _shadow_swap_replace(src, dst, dst_str, retries, eff_os, eff_time):
+            if _shadow_swap_replace(src_lp, dst_lp, dst_str, retries, eff_os, eff_time):
                 return
     eff_os.replace(src_str, dst_str)

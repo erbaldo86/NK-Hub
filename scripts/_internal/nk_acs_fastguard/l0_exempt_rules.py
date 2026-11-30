@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Dict, FrozenSet, Tuple
+from typing import Any, Dict, FrozenSet, List, Tuple
 
 from _internal.nk_common.constants import ONBOARDING_TRIGGERS
 from _internal.nk_common.epistemic_firewall_rules import (
@@ -31,6 +31,7 @@ _META_LINE_RE = re.compile(
     r"^\s*(?:staging|dirty\s+files|stato|workspace|project\s+root|hub\s+root)\s*:|\bpresenti\s+artefatti\b)", re.IGNORECASE)
 _DIRETTO_CMD_RE = re.compile(r"(?:^|\s)!(?:diretto|raw)\b", re.IGNORECASE)
 _IMPERATIVE_TARGET_RE = re.compile(r"\b(?:il\s+file|i\s+file|il\s+codice|lo\s+script|i\s+test|nel\s+repo|in\s+\.staging)\b", re.IGNORECASE)
+_COMPACT_CMD_RE = re.compile(r"^/compact(?:\s+[^\n;|&`$<>\[\]]*)?$", re.IGNORECASE)
 
 
 def _is_unprohibited_write_line(line_s: str) -> bool:
@@ -98,7 +99,7 @@ def _is_env_capsule_exempt(clean: str, low: str) -> bool:
         return False
     open_cnt, close_cnt = low.count("<env_capsule>"), low.count("</env_capsule>")
     if open_cnt == 1 and close_cnt == 1 and low.endswith("</env_capsule>"):
-        return True
+        return not _WRITE_VERB_FAST_RE.search(low)
     return close_cnt == 0 and open_cnt == 1 and len(low) <= 128 and not _WRITE_VERB_FAST_RE.search(low)
 
 
@@ -109,14 +110,26 @@ def _is_diretto_exempt(clean: str, low: str) -> bool:
     return not any(p.search(low) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
 
 
+def _is_single_word_mutating(norm: str) -> bool:
+    """Rileva verbi/comandi mutanti in una singola parola normalizzata."""
+    return bool(_WRITE_VERB_FAST_RE.search(norm) or _MUTATING_ORDER_RE.search(norm) or _DESTRUCTIVE_SHELL_RE.search(norm))
+
+
 def _is_menu_or_pure_exempt(clean: str, low: str) -> bool:
-    """Riconosce selezioni dashboard, token singoli non-path e conferme pure."""
+    """Riconosce selezioni dashboard e conferme pure escludendo verbi/comandi mutanti a parola singola."""
     if (low.isdigit() and 0 <= int(low) <= 9) or (low.startswith("[") and low.endswith("]") and low[1:-1].isdigit()):
         return True
     norm = " ".join(low.replace("!", "").replace(".", "").replace(",", "").replace("-", " ").replace("_", " ").split())
     if len(norm.split()) <= 1 and "/" not in clean and "\\" not in clean and "." not in clean:
-        return True
+        return not _is_single_word_mutating(norm)
     return norm in _PURE_L0_EXEMPT
+
+
+def _is_compact_exempt(clean: str, low: str) -> bool:
+    """Verifica esenzione /compact (con argomenti opzionali sicuri) escludendo comandi mutanti."""
+    if not _COMPACT_CMD_RE.match(clean):
+        return False
+    return not any(p.search(low) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
 
 
 def _is_l0_exempt_fast(clean_prompt: str) -> bool:
@@ -131,40 +144,50 @@ def _is_l0_exempt_fast(clean_prompt: str) -> bool:
         return _is_env_capsule_exempt(clean, low)
     if _DIRETTO_CMD_RE.search(low):
         return _is_diretto_exempt(clean, low)
-    if detect_outbound_handoff_intent_fast(clean) is not None or low in ("/compact", "procedi e quando raggiungi la saturazione di contesto esegui un /compact"):
+    if detect_outbound_handoff_intent_fast(clean) is not None or low == "procedi e quando raggiungi la saturazione di contesto esegui un /compact" or _is_compact_exempt(clean, low):
         return True
     return _is_menu_or_pure_exempt(clean, low)
 
 
 def _extract_user_raw_text(rec: Dict[str, Any]) -> str:
-    """Estrae contenuto grezzo se il record JSONL rappresenta un input utente."""
     is_u = str(rec.get("type") or "").strip().upper() == "USER_INPUT" or str(rec.get("source") or "").strip().upper() in ("USER", "USER_EXPLICIT") or str(rec.get("role") or "").strip().lower() == "user"
     raw_c = rec.get("content") if rec.get("content") is not None else rec.get("text")
     return raw_c if is_u and isinstance(raw_c, str) and raw_c.strip() else ""
 
 
 def _extract_user_from_line(line: str) -> str:
-    """Estrae prompt utente valido da una riga JSONL di transcript."""
     if not (ls := line.strip()).startswith("{"):
         return ""
     try:
         rec = json.loads(ls)
-    except (json.JSONDecodeError, ValueError, TypeError):
+    except Exception:
         return ""
-    if not isinstance(rec, dict) or not (raw_c := _extract_user_raw_text(rec)):
+    if not isinstance(rec, dict):
         return ""
-    cleaned = _strip_xml_wrapper_fast(raw_c)
-    return "" if not cleaned or cleaned.lstrip().startswith(("<CONTEXT_SUMMARY>", "# Resuming from a compaction")) else cleaned
+    raw_u = _extract_user_raw_text(rec)
+    return _strip_xml_wrapper_fast(raw_u) if raw_u else ""
+
+
+def _find_last_user_in_lines(raw_lines: List[str]) -> str:
+    """Restituisce l'ultimo prompt utente non vuoto scorrendo le righe in ordine inverso."""
+    for raw_ln in reversed(raw_lines):
+        if extracted := _extract_user_from_line(raw_ln):
+            return extracted
+    return ""
 
 
 def _read_last_user_prompt(tp_path: str) -> str:
-    """Legge l'ultimo prompt USER_INPUT valido dagli ultimi 128KB del transcript."""
     try:
-        if (sz := os.stat(tp_path).st_size) <= 0:
-            return ""
-        with open(tp_path, "rb") as fh:
-            fh.seek(max(0, sz - 131072))
-            raw_lines = fh.read().decode("utf-8", errors="replace").splitlines()
-    except (OSError, UnicodeDecodeError):
+        fsize = os.stat(tp_path).st_size
+    except OSError:
         return ""
-    return next((p for ln in reversed(raw_lines) if (p := _extract_user_from_line(ln))), "")
+    if fsize <= 0:
+        return ""
+    try:
+        with open(tp_path, "rb") as f:
+            f.seek(max(0, fsize - 131072))
+            buf = f.read()
+        return _find_last_user_in_lines(buf.decode("utf-8", errors="replace").splitlines())
+    except OSError:
+        pass
+    return ""

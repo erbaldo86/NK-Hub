@@ -24,7 +24,10 @@ data/
 # Temp / Logs / Runtime
 *.log
 *.bak*
+nk_diagnostics/
+nk_tracking/tensor_sessions/
 nk_tracking/sessions/
+nk_tracking/commit_train/
 nk_tracking/session_bootstrap_state.json
 nk_tracking/dast_last_report.json
 .coverage

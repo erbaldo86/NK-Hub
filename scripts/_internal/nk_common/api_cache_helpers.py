@@ -3,14 +3,13 @@
 
 from __future__ import annotations
 
-import atexit
 import re
 import sqlite3
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from _internal.nk_common.nvme_storage_guards import (
     ensure_nvme_local_dir,
@@ -47,14 +46,6 @@ def resolve_cache_db_path(db_path: Optional[Path]) -> Path:
         return safe_dir / cand.name
     cand.parent.mkdir(parents=True, exist_ok=True)
     return cand
-
-
-def _unregister_atexit_close(close_fn: Any) -> None:
-    """Deregistra in sicurezza la callback atexit evitando accumulo di riferimenti."""
-    try:
-        atexit.unregister(close_fn)
-    except Exception as exc:
-        sys.stderr.write(f"[NK_WARN] atexit unregister skipped: {exc}\n")
 
 
 def open_wal_sqlite_connection(

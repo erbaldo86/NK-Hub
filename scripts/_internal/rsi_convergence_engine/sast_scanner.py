@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-import ast, json, re
+import ast
+import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -40,20 +42,24 @@ from _internal.rsi_convergence_engine.sast_scanner_helpers import (
 _IGNORED_CLI_FLAGS = frozenset({"--porcelain", "--tb=short", "--version"})
 
 
-def scan_sast_and_mojibake_impl(engine: Any, root: Path, sast_report: Optional[Path | str] = None, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
+def scan_sast_and_mojibake_impl(
+    engine: Any, root: Path, sast_report: Optional[Path | str] = None,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Scansiona .staging/ e produzione (codice, JSON e doc) per SAST, syntax e U+FFFD."""
     sast_count, sast_issues = _audit_external_sast_report(sast_report)
-    mojibake_files, invalid_json_files, agv_cls = [], [], None
+    mojibake_files, invalid_json_files, agv_cls, agv_checked = [], [], None, False
     unique_files = _collect_deleted_and_overlay_files(engine, root, lane_id, staging_dir)
     for fpath in unique_files:
         try:
             rel_label = fpath.relative_to(root.resolve()).as_posix()
         except ValueError:
             rel_label = fpath.name
+        suffix_low = fpath.suffix.lower()
         try:
             text, _cached_ast = _get_cached_file_and_ast(fpath)
         except OSError as exc:
-            if fpath.suffix == ".py":
+            if suffix_low == ".py":
                 sast_count += 1
                 sast_issues.append(f"{rel_label}: errore lettura file ({exc})")
             else:
@@ -61,22 +67,26 @@ def scan_sast_and_mojibake_impl(engine: Any, root: Path, sast_report: Optional[P
             continue
         if "\ufffd" in text:
             mojibake_files.append(rel_label)
-        if fpath.suffix == ".json":
+        if suffix_low == ".json":
             try:
                 json.loads(text)
             except (json.JSONDecodeError, ValueError) as exc:
                 invalid_json_files.append(f"{rel_label}: {exc}")
-        elif fpath.suffix == ".py":
-            if agv_cls is None:
+        elif suffix_low == ".py":
+            if not agv_checked:
                 agv_cls = get_ast_guard_validator()
-            if agv_cls is not None:
-                try:
-                    v_list = agv_cls.check_sast_constructs(text, target_file=fpath.as_posix())
-                except TypeError:
-                    v_list = agv_cls.check_sast_constructs(text)
-                if v_list:
-                    sast_count += len(v_list)
-                    sast_issues.extend(f"{rel_label}: {v.message}" for v in v_list[:3])
+                agv_checked = True
+            if agv_cls is None:
+                sast_count += 1
+                sast_issues.append(f"{rel_label}: ASTGuardValidator non disponibile (fail-closed)")
+                continue
+            try:
+                v_list = agv_cls.check_sast_constructs(text, target_file=fpath.as_posix())
+            except TypeError:
+                v_list = agv_cls.check_sast_constructs(text)
+            if v_list:
+                sast_count += len(v_list)
+                sast_issues.extend(f"{rel_label}: {v.message}" for v in v_list[:3])
     return {
         "passed": sast_count == 0 and not mojibake_files and not invalid_json_files,
         "sast_critical": sast_count, "sast_issues": sast_issues,
@@ -92,26 +102,28 @@ def audit_tas_reports_impl(
     """Verifica Grounding dei report TAS (tas_certification_report*.md)."""
     hallucinated_refs_count, tas_grounding_reports = 0, []
     verify_report_grounding = get_report_grounding_validator()
-    if verify_report_grounding is not None:
-        tas_deleted = engine._load_staging_deleted_set(root, **build_lane_optional_kwargs(engine._load_staging_deleted_set, {}, lane_id=lane_id, staging_dir=staging_dir))
-        stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
-        tas_map: Dict[str, Path] = {}
-        for is_stg, rep_dir in ((False, root / "nk_tracking" / "reports_and_briefs"), (True, stg_dir / "nk_tracking" / "reports_and_briefs")):
-            if not rep_dir.is_dir():
-                continue
-            for t_pat in ("tas_certification_report*.md", "TAS_Report_*.md"):
-                for rep_p in sorted(rep_dir.glob(t_pat)):
-                    if rep_p.is_file() and (is_stg or rep_p.relative_to(root).as_posix() not in tas_deleted):
-                        tas_map[rep_p.name] = rep_p
-        gr_kw = build_lane_optional_kwargs(verify_report_grounding, {}, lane_id=lane_id)
-        for rep_name, rep_path in sorted(tas_map.items()):
-            verified_files.append(rep_path)
-            g_res = verify_report_grounding(rep_path, **gr_kw)
-            tas_grounding_reports.append(g_res)
-            h_list = g_res.get("hallucinated_scripts", [])
-            if h_list:
-                hallucinated_refs_count += len(h_list)
-                violations.append(f"{rep_name}: script allucinati rilevati da verify_report_grounding: {h_list}")
+    if verify_report_grounding is None:
+        violations.append("verify_report_grounding non disponibile (fail-closed)")
+        return 1, {"passed": False, "reports_checked": 0, "hallucinated_refs": 1, "details": [], "error": "report_grounding_validator_unavailable"}
+    tas_deleted = engine._load_staging_deleted_set(root, **build_lane_optional_kwargs(engine._load_staging_deleted_set, {}, lane_id=lane_id, staging_dir=staging_dir))
+    stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
+    tas_map: Dict[str, Path] = {}
+    for is_stg, rep_dir in ((False, root / "nk_tracking" / "reports_and_briefs"), (True, stg_dir / "nk_tracking" / "reports_and_briefs")):
+        if not rep_dir.is_dir():
+            continue
+        for t_pat in ("tas_certification_report*.md", "TAS_Report_*.md"):
+            for rep_p in sorted(rep_dir.glob(t_pat)):
+                if rep_p.is_file() and (is_stg or rep_p.relative_to(root).as_posix() not in tas_deleted):
+                    tas_map[rep_p.name] = rep_p
+    gr_kw = build_lane_optional_kwargs(verify_report_grounding, {}, lane_id=lane_id)
+    for rep_name, rep_path in sorted(tas_map.items()):
+        verified_files.append(rep_path)
+        g_res = verify_report_grounding(rep_path, **gr_kw)
+        tas_grounding_reports.append(g_res)
+        h_list = g_res.get("hallucinated_scripts", [])
+        if h_list:
+            hallucinated_refs_count += len(h_list)
+            violations.append(f"{rep_name}: script allucinati rilevati da verify_report_grounding: {h_list}")
     return hallucinated_refs_count, {"passed": hallucinated_refs_count == 0, "reports_checked": len(tas_grounding_reports), "hallucinated_refs": hallucinated_refs_count, "details": tas_grounding_reports}
 
 

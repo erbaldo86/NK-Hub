@@ -241,7 +241,8 @@ def run_cleanup(
 def _lease_op_register(args: argparse.Namespace, resolved_ws: Path) -> Dict[str, Any]:
     lane = getattr(args, "lane_id", None) or "default"
     reg_ports = parse_ports_arg(args.ports) if args.ports else []
-    rec = register_runtime_lease(resolved_ws, lane_id=lane, ports=reg_ports)
+    target_pid = int(args.pid) if getattr(args, "pid", None) is not None else None
+    rec = register_runtime_lease(resolved_ws, lane_id=lane, pid=target_pid, ports=reg_ports)
     return {"status": "OK", "lease_op": "register", "lease": rec}
 
 

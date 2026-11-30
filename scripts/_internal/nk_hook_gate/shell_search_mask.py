@@ -1,4 +1,4 @@
-"""Mascheramento pattern read-only (rg, grep, findstr, Select-String, git)."""
+"""Mascheramento pattern read-only (rg/grep/findstr/Select-String/git) con flag -A/-B/-C case-sensitive."""
 
 from __future__ import annotations
 
@@ -20,18 +20,55 @@ _READONLY_SEARCH_VERBS = frozenset(
 _READONLY_SEARCH_VAL_FLAGS = frozenset(
     (
         "-f", "--file", "-path", "-literalpath", "-g", "--glob", "-t", "--type",
-        "--type-not", "-a", "--after-context", "-b", "--before-context", "-c",
-        "--context", "-m", "--max-count", "--max-depth", "-j", "--threads",
+        "--type-not", "--after-context", "--before-context", "--context",
+        "-m", "--max-count", "--max-depth", "-j", "--threads",
         "--encoding", "-e-file", "--color", "-exclude", "-include", "-context",
         "-encoding", "--sort", "--sortr", "--max-columns", "--iglob",
     )
 )
+_READONLY_SEARCH_CASE_VAL_FLAGS = frozenset(("-A", "-B", "-C"))
 _GIT_SAFE_INSPECT_SUBS = frozenset(("grep", "log", "show", "diff", "status", "ls-files"))
 _GIT_SAFE_GLOBAL_VAL_FLAGS = frozenset(("--git-dir", "--work-tree"))
 
 
+def _is_readonly_search_val_flag(unq_t: str, tl: str) -> bool:
+    return unq_t in _READONLY_SEARCH_CASE_VAL_FLAGS or tl in _READONLY_SEARCH_VAL_FLAGS
+
+
+def _find_shell_payload_idx(tokens: list[tuple[str, str, bool]], v0: str) -> int | None:
+    i, n = 1, len(tokens)
+    while i < n:
+        tl = tokens[i][1].lower()
+        if (v0 == "cmd" and tl == "/c") or (v0 in ("powershell", "pwsh") and tl in ("-c", "-command")):
+            return i + 1
+        if v0 in ("powershell", "pwsh") and tl in _PS_FLAGS_WITH_ARG:
+            i += 2
+            continue
+        if tl.startswith("-") or (v0 == "cmd" and tl.startswith("/")):
+            i += 1
+            continue
+        return None
+    return None
+
+
+def _mask_shell_wrapped_search(tokens: list[tuple[str, str, bool]], v0: str, subcmd: str) -> str:
+    n = len(tokens)
+    payload_idx = _find_shell_payload_idx(tokens, v0)
+    if payload_idx is None or payload_idx >= n:
+        return subcmd
+    inner_cmd = tokens[payload_idx][1] if payload_idx == n - 1 else " ".join(raw for raw, _, _ in tokens[payload_idx:])
+    inner_segs = _split_shell_segments(inner_cmd)
+    if len(inner_segs) != 1:
+        return subcmd
+    masked_inner = _strip_readonly_search_patterns(inner_segs[0])
+    if masked_inner == inner_segs[0]:
+        return subcmd
+    prefix = " ".join(raw for raw, _, _ in tokens[:payload_idx])
+    return f"{prefix} {masked_inner}".strip()
+
+
 def _strip_readonly_search_patterns(subcmd: str) -> str:
-    """Maschera i soli pattern in un segmento read-only singolo (rg/grep/findstr/Select-String/git)."""
+    """Maschera i soli pattern in un segmento read-only singolo preservando rg -a/-b/-c case-sensitive."""
     if not subcmd or not subcmd.strip():
         return subcmd
     if (
@@ -104,7 +141,7 @@ def _strip_readonly_search_patterns(subcmd: str) -> str:
                     has_explicit_pat = True
                     i += 2
                     continue
-            if not after_dd and tl in _READONLY_SEARCH_VAL_FLAGS:
+            if not after_dd and _is_readonly_search_val_flag(unq_t, tl):
                 i += 2
                 continue
             if not after_dd and (tl.startswith("-") or (v0 == "findstr" and len(tl) == 2 and tl.startswith("/"))):
@@ -181,40 +218,7 @@ def _strip_readonly_search_patterns(subcmd: str) -> str:
                     pos_masked = True
             i += 1
     elif v0 in ("powershell", "pwsh", "cmd"):
-        payload_idx: int | None = None
-        i = 1
-        n = len(tokens)
-        while i < n:
-            _, unq_t, _ = tokens[i]
-            tl = unq_t.lower()
-            if v0 == "cmd" and tl == "/c":
-                payload_idx = i + 1
-                break
-            if v0 in ("powershell", "pwsh") and tl in ("-c", "-command"):
-                payload_idx = i + 1
-                break
-            if v0 in ("powershell", "pwsh") and tl in _PS_FLAGS_WITH_ARG:
-                i += 2
-                continue
-            if tl.startswith("-") or (v0 == "cmd" and tl.startswith("/")):
-                i += 1
-                continue
-            return subcmd
-        if payload_idx is None or payload_idx >= n:
-            return subcmd
-        inner_cmd = (
-            tokens[payload_idx][1]
-            if payload_idx == n - 1
-            else " ".join(raw for raw, _, _ in tokens[payload_idx:])
-        )
-        inner_segs = _split_shell_segments(inner_cmd)
-        if len(inner_segs) != 1:
-            return subcmd
-        masked_inner = _strip_readonly_search_patterns(inner_segs[0])
-        if masked_inner == inner_segs[0]:
-            return subcmd
-        prefix = " ".join(raw for raw, _, _ in tokens[:payload_idx])
-        return f"{prefix} {masked_inner}".strip()
+        return _mask_shell_wrapped_search(tokens, v0, subcmd)
     else:
         return subcmd
 

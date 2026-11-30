@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 _MUTATING_PKG_ACTIONS: Dict[str, Tuple[str, ...]] = {
     "npm": (
         "install", "i", "ci", "update", "up", "un", "uninstall",
-        "remove", "rm", "unlink", "prune", "add", "link", "rebuild",
+        "remove", "rm", "unlink", "prune", "add", "link", "rebuild", "dedupe", "ddp",
     ),
     "yarn": ("install", "add", "remove", "unlink", "upgrade", "up", "link"),
     "pnpm": ("install", "i", "add", "remove", "rm", "unlink", "prune", "update", "up", "link"),
@@ -45,7 +45,7 @@ _NODE_MUTATING_CODE_RE = re.compile(
     re.IGNORECASE,
 )
 _INLINE_PKG_MUT_RE = re.compile(
-    r"\b(?:npm\s+(?:install|i|ci|update|up|un|uninstall|remove|rm|unlink|prune|add|link|rebuild|audit\s+fix)"
+    r"\b(?:npm\s+(?:install|i|ci|update|up|un|uninstall|remove|rm|unlink|prune|add|link|rebuild|dedupe|ddp|audit\s+fix)"
     r"|(?:yarn|pnpm|bun)\s+(?:install|i|add|remove|rm|unlink|prune|update|up|upgrade|link))\b",
     re.IGNORECASE,
 )

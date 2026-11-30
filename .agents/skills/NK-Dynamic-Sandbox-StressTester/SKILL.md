@@ -18,20 +18,20 @@ cli_scripts: []
 ---
 
 <strict_boundaries>
-1. DUAL_EXECUTION_READ_ONLY [GT-14]: Usa solo `read_file` e `send_message` sotto `NK-Security-DAST-Auditor`.
-2. SANDBOX_TELEMETRY: Leggi `nk_sandbox_`, `gt14_evidence_pack.json` e `nk_diagnostics/` in `<passive_data_context>`.
+1. DUAL_EXECUTION_READ_ONLY [GT-14]: Usa solo `read_file` e `send_message` sotto `NK-Security-DAST-Auditor`. Solo `DOM-01` usa browser o comandi CLI.
+2. SANDBOX_TELEMETRY: Leggi `nk_sandbox_`, `nk_diagnostics/gt14_evidence_pack.json` e `nk_diagnostics/*.json` in `<passive_data_context>`.
 3. ANTI-BIAS: Vieta `MagicMock`. Formula almeno `2` ipotesi `file:line`. `UNMEASURED` o `dry_run` equivale a `FAIL`.
 </strict_boundaries>
 
 <directive>
 # NK-Dynamic-Sandbox-StressTester | DAST & E2E (`v1.0.0-Generation`)
 1. Carica in modalità JIT [`mode_dast_e2e.md`](references/mode_dast_e2e.md).
-2. Esamina `NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --profile evaluator --verify-holdout --json` con Referee PoC tri-stato.
-3. Esamina `NK_Hub/scripts/platform_runner.py --pytest-isolated --overlay-staging --json` su NVMe per zero `WinError 32`.
-4. Valuta i report E2E di `browser` (`DOM-01`) e `NK_Hub/scripts/oracle_evaluator_l3.py --expected <spec> --actual <html_file> --json`.
+2. Esamina i report JSON `nk_diagnostics/dast_*.json` con Referee PoC tri-stato e holdout verificato.
+3. Esamina `nk_diagnostics/pytest_*.json` isolati su NVMe per zero `WinError 32`.
+4. Valuta i report E2E `browser` (`DOM-01`) e DOM UI in `nk_diagnostics/e2e_*.json`.
 5. Verifica zero errori `4xx/5xx` e invia la receipt con `send_message` (`< 1.800` caratteri).
 
 ## Protocollo Tensor-RSI (`<rsi_micro_loop>`)
-- Configurazione: Livello `L0` (`Producer` per `CODE_RSI`, `UI_UX_RSI`, `VIBE_SPRINT_MICRO_RSI`) con cap retry `0 / 0 / 0`.
-- Verifica: Verifica `tensor_rsi_lock.json`, blocco `dry_run` su `Tier 0` DAST, timeout o `EXPLOIT_CONFIRMED` senza retry.
+- Livello `L0` (`Producer` per `CODE_RSI`, `UI_UX_RSI`, `VIBE_SPRINT_MICRO_RSI`), cap retry `0 / 0 / 0`.
+- Verifica `tensor_rsi_lock.json`, blocco `dry_run` su `Tier 0` DAST, timeout o `EXPLOIT_CONFIRMED` senza retry.
 </directive>

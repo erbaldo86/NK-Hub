@@ -128,14 +128,77 @@ class BatchJournalV2:
         cls._write_json_fsync(journal_root / "active_batch.json", manifest)
         return batch_id, journal_root, batch_dir
 
+    @staticmethod
+    def _cleanup_entry_temp_files(target_path: Path) -> None:
+        parent_lp = _win_long_path(target_path.parent)
+        if not (parent_lp.exists() and parent_lp.is_dir()):
+            return
+        for pattern in (
+            f".staging_{target_path.name}.*.tmp",
+            f".shadow_{target_path.name}_*.tmp",
+            f".old_{target_path.name}_*.tmp",
+        ):
+            for leftover in list(parent_lp.glob(pattern)):
+                try:
+                    _unlink_with_retry(leftover)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _resolve_verified_preimage(
+        entry: Dict[str, Any], eff_batch_dir: Optional[Path], target_path: Path
+    ) -> Tuple[bytes, Optional[str]]:
+        pre_candidates: List[Path] = []
+        if entry.get("preimage_file"):
+            pre_candidates.append(Path(entry["preimage_file"]))
+        if eff_batch_dir is not None and entry.get("preimage_rel"):
+            pre_candidates.append(eff_batch_dir / str(entry["preimage_rel"]))
+        pre_src = next((c for c in pre_candidates if _win_long_path(c).exists()), None)
+        if pre_src is None:
+            raise TwoPhaseCommitError(
+                f"Pre-immagine journal mancante durante il rollback di {target_path}"
+            )
+        pre_bytes = _win_long_path(pre_src).read_bytes()
+        exp_sha = entry.get("preimage_sha256")
+        if exp_sha and compute_sha256(pre_bytes) != exp_sha:
+            raise TwoPhaseCommitError(
+                f"Corruzione SHA-256 nella pre-immagine journal di {target_path}"
+            )
+        return pre_bytes, exp_sha
+
+    @staticmethod
+    def _target_matches_preimage(target_path: Path, exp_sha: Optional[str]) -> bool:
+        target_lp = _win_long_path(target_path)
+        if not (exp_sha and target_lp.exists() and target_lp.is_file()):
+            return False
+        try:
+            return compute_sha256(target_lp.read_bytes()) == exp_sha
+        except OSError:
+            return False
+
+    @classmethod
+    def _rollback_single_entry(cls, entry: Dict[str, Any], eff_batch_dir: Optional[Path]) -> str:
+        """Ripristina una singola entry saltando i file gia integri a preimage_sha256."""
+        target_path = Path(entry["target_path"])
+        with Win32NamedMutex(target_path, timeout_ms=5000):
+            cls._cleanup_entry_temp_files(target_path)
+            if not entry.get("existed_before"):
+                _unlink_with_retry(target_path)
+                return str(target_path)
+            pre_bytes, exp_sha = cls._resolve_verified_preimage(entry, eff_batch_dir, target_path)
+            if not cls._target_matches_preimage(target_path, exp_sha):
+                _atomic_write_bytes(target_path, pre_bytes)
+            return str(target_path)
+
     @classmethod
     def rollback_from_manifest(
         cls,
         manifest: Dict[str, Any],
         batch_dir_fallback: Optional[Path] = None,
     ) -> List[str]:
-        """Ripristina le pre-immagini binarie del batch con retry 5x 25ms."""
+        """Ripristina le pre-immagini binarie continuando sugli altri file in caso di errori I/O."""
         restored: List[str] = []
+        errors: List[str] = []
         raw_batch_dir = manifest.get("batch_dir")
         eff_batch_dir = Path(raw_batch_dir) if raw_batch_dir else batch_dir_fallback
         entries = manifest.get("entries", [])
@@ -145,46 +208,14 @@ class BatchJournalV2:
         for entry in reversed(entries):
             if not isinstance(entry, dict) or not entry.get("target_path"):
                 continue
-            target_path = Path(entry["target_path"])
-            with Win32NamedMutex(target_path, timeout_ms=5000):
-                parent_lp = _win_long_path(target_path.parent)
-                if parent_lp.exists() and parent_lp.is_dir():
-                    for pattern in (
-                        f".staging_{target_path.name}.*.tmp",
-                        f".shadow_{target_path.name}_*.tmp",
-                        f".old_{target_path.name}_*.tmp",
-                    ):
-                        for leftover in list(parent_lp.glob(pattern)):
-                            try:
-                                _unlink_with_retry(leftover)
-                            except OSError:
-                                pass
-
-                if entry.get("existed_before"):
-                    pre_candidates: List[Path] = []
-                    if entry.get("preimage_file"):
-                        pre_candidates.append(Path(entry["preimage_file"]))
-                    if eff_batch_dir is not None and entry.get("preimage_rel"):
-                        pre_candidates.append(eff_batch_dir / str(entry["preimage_rel"]))
-                    pre_src = next(
-                        (c for c in pre_candidates if _win_long_path(c).exists()),
-                        None,
-                    )
-                    if pre_src is None:
-                        raise TwoPhaseCommitError(
-                            f"Pre-immagine journal mancante durante il rollback di {target_path}"
-                        )
-                    pre_bytes = _win_long_path(pre_src).read_bytes()
-                    exp_sha = entry.get("preimage_sha256")
-                    if exp_sha and compute_sha256(pre_bytes) != exp_sha:
-                        raise TwoPhaseCommitError(
-                            f"Corruzione SHA-256 nella pre-immagine journal di {target_path}"
-                        )
-                    _atomic_write_bytes(target_path, pre_bytes)
-                    restored.append(str(target_path))
-                else:
-                    _unlink_with_retry(target_path)
-                    restored.append(str(target_path))
+            try:
+                restored.append(cls._rollback_single_entry(entry, eff_batch_dir))
+            except Exception as exc:
+                errors.append(f"{entry['target_path']}: {exc}")
+        if errors:
+            raise TwoPhaseCommitError(
+                f"Rollback batch incompleto ({len(errors)} errori): {'; '.join(errors[:5])}"
+            )
         return restored
 
     @classmethod

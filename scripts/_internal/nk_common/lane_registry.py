@@ -20,11 +20,14 @@ from _internal.nk_common.staging_manifest import is_reparse_entry  # noqa: F401
 from _internal.nk_common.win32_mutex import repo_path_hash12  # noqa: F401
 from _internal.nk_common.lane_registry_io import (  # noqa: F401
     _CID_CHARS,
+    _DEFAULT_LEASE_TTL_SEC,
     _MAX_CLAIM_TTL_SEC,
+    _MAX_LEASE_TTL_SEC,
     _append_authorized_child,
     _assert_no_active_foreign_owner,
     _evaluate_lane_access,
     _is_cid_authorized,
+    _is_claim_expired,
     _is_lane_expired,
     _load_registry_unlocked,
     _parallel_root,
@@ -36,6 +39,7 @@ from _internal.nk_common.lane_registry_io import (  # noqa: F401
     _save_registry_unlocked,
     _validate_authorized_cids,
     _validate_claim_ttl,
+    _validate_lease_ttl,
     _verify_claim_preconditions,
     is_valid_owner_cid,
     resolve_lane_registry_path,
@@ -50,10 +54,11 @@ def register_lane(
     parent_cid: Optional[str] = None,
     authorized_cids: Sequence[str] = (),
     claim_ttl_sec: float = _MAX_CLAIM_TTL_SEC,
+    lease_ttl_sec: float = _DEFAULT_LEASE_TTL_SEC,
     base_repo_seq: int = -1,
     declared_write_set: Sequence[str] = (),
 ) -> Dict[str, Any]:
-    """Registra una lane con owner_cid, parent_cid, auto-bind seq e Claim Secret >=128-bit."""
+    """Registra una lane con owner_cid, claim TTL breve (<=30s) e lease operativo (>=1800s)."""
     norm_lane = validate_lane_id(lane_id)
     if not is_valid_owner_cid(owner_cid):
         raise ValueError(f"owner_cid non valido o default_* vietato: {owner_cid!r}")
@@ -61,7 +66,9 @@ def register_lane(
     eff_parent = owner if parent_cid is None else parent_cid.strip()
     if not is_valid_owner_cid(eff_parent):
         raise ValueError(f"parent_cid non valido o default_* vietato: {parent_cid!r}")
-    ttl, auth_cids = _validate_claim_ttl(claim_ttl_sec), _validate_authorized_cids(authorized_cids, owner)
+    ttl = _validate_claim_ttl(claim_ttl_sec)
+    lease_ttl = _validate_lease_ttl(lease_ttl_sec)
+    auth_cids = _validate_authorized_cids(authorized_cids, owner)
     resolved_seq = _resolve_base_repo_seq(repo_root, base_repo_seq)
     claim_secret = secrets.token_hex(16)
     secret_sha = hashlib.sha256(claim_secret.encode("ascii")).hexdigest()
@@ -74,7 +81,10 @@ def register_lane(
             "lane_id": norm_lane, "owner_cid": owner, "parent_cid": eff_parent,
             "authorized_cids": auth_cids, "child_cids": [c for c in auth_cids if c != owner],
             "claimed_by": None, "claim_secret_sha256": secret_sha,
-            "claim_expires_at": now_ts + ttl, "expires_at": now_ts + ttl, "heartbeat_at": now_ts,
+            "claim_expires_at": now_ts + ttl,
+            "lease_expires_at": now_ts + lease_ttl,
+            "expires_at": now_ts + lease_ttl,
+            "heartbeat_at": now_ts,
             "base_repo_seq": resolved_seq,
             "declared_write_set": sorted({str(p) for p in declared_write_set if str(p).strip()}),
             "active": True, "created_at": now_ts,
@@ -129,7 +139,7 @@ def authorize_lane_child(
         if rec.get("owner_cid") != clean_owner:
             raise PermissionError(f"CID '{clean_owner}' non possiede la lane '{norm_lane}'.")
         if _is_lane_expired(rec, time.time()):
-            raise TimeoutError(f"Claim TTL scaduto per lane '{norm_lane}'.")
+            raise TimeoutError(f"Lease TTL scaduto per lane '{norm_lane}'.")
         _append_authorized_child(rec, clean_child)
         _save_registry_unlocked(reg_path, data)
         return dict(rec)
@@ -141,14 +151,17 @@ def refresh_lane_claim(
     conv_id: str,
     *,
     claim_ttl_sec: float = _MAX_CLAIM_TTL_SEC,
+    lease_ttl_sec: float = _DEFAULT_LEASE_TTL_SEC,
     claim_secret: Optional[str] = None,
     claim_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Estende expires_at e aggiorna heartbeat per owner, child autorizzato o token valido."""
+    """Estende claim_expires_at, lease_expires_at e aggiorna heartbeat finche il lease e attivo."""
     norm_lane = validate_lane_id(lane_id)
     if not is_valid_owner_cid(conv_id):
         raise ValueError(f"conv_id non valido o default_* vietato: {conv_id!r}")
-    ttl, clean_cid = _validate_claim_ttl(claim_ttl_sec), conv_id.strip()
+    ttl = _validate_claim_ttl(claim_ttl_sec)
+    lease_ttl = _validate_lease_ttl(lease_ttl_sec)
+    clean_cid = conv_id.strip()
     raw_token = claim_token if claim_token is not None else claim_secret
     reg_path = resolve_lane_registry_path(repo_root)
     with _registry_mutex(repo_root):
@@ -158,7 +171,7 @@ def refresh_lane_claim(
             raise PermissionError(f"Lane '{norm_lane}' non registrata o inattiva.")
         now_ts = time.time()
         if _is_lane_expired(rec, now_ts):
-            raise TimeoutError(f"Claim TTL scaduto per lane '{norm_lane}'.")
+            raise TimeoutError(f"Lease TTL scaduto per lane '{norm_lane}'.")
         is_auth, stored_hash = _is_cid_authorized(rec, clean_cid), str(rec.get("claim_secret_sha256") or "")
         if raw_token is not None:
             clean_tok = str(raw_token).strip()
@@ -171,7 +184,8 @@ def refresh_lane_claim(
                 raise PermissionError(f"Claim token non verificabile per lane '{norm_lane}'.")
         elif not is_auth:
             raise PermissionError(f"CID '{clean_cid}' non autorizzato su lane '{norm_lane}'.")
-        rec["claim_expires_at"] = rec["expires_at"] = now_ts + ttl
+        rec["claim_expires_at"] = now_ts + ttl
+        rec["lease_expires_at"] = rec["expires_at"] = now_ts + lease_ttl
         rec["heartbeat_at"], rec["last_heartbeat_by"] = now_ts, clean_cid
         _save_registry_unlocked(reg_path, data)
         return dict(rec)

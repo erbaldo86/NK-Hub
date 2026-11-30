@@ -18,6 +18,7 @@ from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.io import (
     atomic_write_bytes, atomic_write_bytes_strict, atomic_write_text, atomic_write_text_strict,  # noqa: F401
 )
+from _internal.nk_common.staging_manifest import is_reparse_entry
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
@@ -195,20 +196,38 @@ def _verify_restored_file(
     return disk_bytes == raw_bytes
 
 
+def _is_safe_restore_target(target_path: Path, repo_root: Optional[Path]) -> bool:
+    """Verifica assenza symlink/reparse e confinamento opzionale entro repo_root (EX-11)."""
+    if target_path.is_symlink() or is_reparse_entry(target_path) or is_reparse_entry(target_path.parent):
+        return False
+    if repo_root is None:
+        return True
+    try:
+        res_target = target_path.resolve()
+        res_root = Path(repo_root).resolve()
+        return res_target != res_root and res_target.is_relative_to(res_root)
+    except OSError:
+        return False
+
+
 def _restore_single_entry(
     target_path: Path,
     file_snap: FileSnapshot,
     temp_backup_dir: str,
     write_bin: Any,
+    *,
+    repo_root: Optional[Path] = None,
 ) -> bool:
-    """Ripristina e verifica un singolo file di snapshot restituendo True solo se integro."""
+    """Ripristina e verifica un singolo file di snapshot controllando reparse e confinamento."""
     try:
+        if not _is_safe_restore_target(target_path, repo_root):
+            return False
         if file_snap.exists_before:
             prefix = hashlib.sha256(str(target_path).encode("utf-8")).hexdigest()[:8]
             backup_src = Path(temp_backup_dir) / f"{prefix}_{file_snap.relative_path}"
             if file_snap.content_b64:
                 raw_bytes = base64.b64decode(file_snap.content_b64.encode("ascii"))
-            elif backup_src.exists() and backup_src.is_file():
+            elif backup_src.exists() and backup_src.is_file() and not is_reparse_entry(backup_src):
                 raw_bytes = backup_src.read_bytes()
             else:
                 raw_bytes = file_snap.content.encode("utf-8")

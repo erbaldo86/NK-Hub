@@ -144,12 +144,12 @@ def _is_repo_root_in_scope(repo_root: Any, allowed_roots: Sequence[Path]) -> boo
 
 
 def _read_anchor_tail_cid(cand: Path) -> Optional[Tuple[Optional[str], bool]]:
-    """Legge conversation_id dall'ultimo record valido o segnala corruzione tail."""
+    """Legge conversation_id dall'ultimo record valido con backscan 64 KB o segnala corruzione tail."""
     try:
         if (sz := cand.stat().st_size) <= 0:
             return None
         with open(cand, "rb") as fh:
-            fh.seek(max(0, sz - 8192))
+            fh.seek(max(0, sz - 65536))
             lines = [ln.strip() for ln in fh.read().decode("utf-8", errors="replace").splitlines() if ln.strip()]
         if not lines:
             return None

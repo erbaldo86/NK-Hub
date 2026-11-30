@@ -13,25 +13,42 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..nk_common import win32_mutex as _nk_mutex
+from ..nk_common.staging_manifest import is_reparse_entry
 from ..nk_common.transcript_io import wal_bucket_hash
 from . import constants as _consts
 
 
-def has_actionable_wal_entries(self_obj: Any) -> bool:
-    """Verifica rapidamente se .wal contiene voci diverse dalla sottocartella quarantine."""
-    if self_obj._wal_dir_exists is False:
+def _dir_has_wal_entries(scan_dir: Path) -> bool:
+    if is_reparse_entry(scan_dir) or not scan_dir.is_dir():
         return False
-    wal_dir = self_obj.workspace_root / ".wal"
     try:
-        with os.scandir(wal_dir) as it:
+        with os.scandir(scan_dir) as it:
             for entry in it:
                 if entry.name == "quarantine" and entry.is_dir(follow_symlinks=False):
                     continue
-                return True
+                if is_reparse_entry(Path(entry.path)):
+                    continue
+                if entry.is_file(follow_symlinks=False) and (
+                    entry.name.endswith((".wal", ".wal_2pc.jsonl")) or ".wal_tmp" in entry.name
+                ):
+                    return True
     except OSError:
-        self_obj._wal_dir_exists = False
         return False
     return False
+
+
+def has_actionable_wal_entries(self_obj: Any) -> bool:
+    """Verifica rapidamente se .wal o %TEMP%/nk_2pc_wal/{ws_hash,scripts_hash} hanno voci WAL."""
+    ws_resolved = self_obj.workspace_root.resolve()
+    temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
+    scan_dirs = (
+        self_obj.workspace_root / ".wal",
+        temp_wal_base / wal_bucket_hash(ws_resolved),
+        temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"),
+    )
+    found = any(_dir_has_wal_entries(cand) for cand in scan_dirs)
+    self_obj._wal_dir_exists = (self_obj.workspace_root / ".wal").is_dir()
+    return found
 
 
 def try_acquire_2pc_mutex_nonblocking(root: Optional[Path] = None) -> Optional[int]:
@@ -136,17 +153,67 @@ def _wal_targets_workspace(wal_path: Path, ws_real: Path) -> bool:
         return False
 
 
+def _collect_temp_bucket_wals(
+    temp_wal_base: Path, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
+) -> None:
+    if not temp_wal_base.is_dir() or is_reparse_entry(temp_wal_base):
+        return
+    try:
+        with os.scandir(temp_wal_base) as sub_it:
+            for sub_entry in sub_it:
+                if not sub_entry.is_dir(follow_symlinks=False) or sub_entry.name.lower() == "quarantine" or is_reparse_entry(Path(sub_entry.path)):
+                    continue
+                _scan_bucket_dir(sub_entry.path, ws_real, seen_wals, discovered_wals)
+    except OSError:
+        pass
+
+
+def _scan_bucket_dir(
+    bucket_path: str, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
+) -> None:
+    try:
+        with os.scandir(bucket_path) as w_it:
+            for w_entry in w_it:
+                if not w_entry.is_file(follow_symlinks=False) or not w_entry.name.endswith((".wal", ".wal_2pc.jsonl")):
+                    continue
+                wpath = Path(w_entry.path)
+                if not is_reparse_entry(wpath) and wpath not in seen_wals and _wal_targets_workspace(wpath, ws_real):
+                    seen_wals.add(wpath)
+                    discovered_wals.append((wpath, w_entry.stat().st_mtime))
+    except OSError:
+        pass
+
+
+def _scan_candidate_wal_dir(
+    cdir: Path, quarantine_dir: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
+) -> None:
+    if is_reparse_entry(cdir):
+        return
+    try:
+        with os.scandir(cdir) as it:
+            for entry in it:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                fname = entry.name
+                if not (fname.endswith((".wal", ".wal_2pc.jsonl")) or ".wal_tmp" in fname):
+                    continue
+                wpath = Path(entry.path)
+                if is_reparse_entry(wpath) or wpath.parent.resolve() == quarantine_dir:
+                    continue
+                seen_wals.add(wpath)
+                discovered_wals.append((wpath, entry.stat().st_mtime))
+    except OSError:
+        pass
+
+
 def purge_stale_wal_files(
     self_obj: Any, ttl_seconds: float = 60.0
 ) -> Dict[str, Any]:
     """Bonifica i file WAL scaduti e sposta i .wal corrotti in .wal/quarantine/ sotto mutex 2PC."""
     ws_resolved = self_obj.workspace_root.resolve()
     ws_real = Path(os.path.realpath(str(ws_resolved)))
-    ws_hash = wal_bucket_hash(ws_resolved)
-    scripts_hash = wal_bucket_hash(ws_resolved / "scripts")
     temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
     quarantine_dir = ws_resolved / ".wal" / "quarantine"
-
     candidate_dirs = (
         self_obj.workspace_root,
         self_obj.workspace_root / ".staging",
@@ -154,56 +221,14 @@ def purge_stale_wal_files(
         self_obj.workspace_root / "scripts" / ".wal",
         self_obj.workspace_root / "nk_tracking",
         self_obj.workspace_root / "nk_tracking" / ".wal",
-        temp_wal_base / ws_hash,
-        temp_wal_base / scripts_hash,
+        temp_wal_base / wal_bucket_hash(ws_resolved),
+        temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"),
     )
-
     discovered_wals: List[tuple[Path, float]] = []
     seen_wals: set[Path] = set()
     for cdir in candidate_dirs:
-        try:
-            with os.scandir(cdir) as it:
-                for entry in it:
-                    if not entry.is_file(follow_symlinks=False):
-                        continue
-                    fname = entry.name
-                    if fname.endswith((".wal", ".wal_2pc.jsonl")) or (
-                        ".wal_tmp" in fname
-                    ):
-                        wpath = Path(entry.path)
-                        if wpath.parent.resolve() == quarantine_dir:
-                            continue
-                        seen_wals.add(wpath)
-                        discovered_wals.append((wpath, entry.stat().st_mtime))
-        except OSError:
-            continue
-
-    if temp_wal_base.is_dir():
-        try:
-            with os.scandir(temp_wal_base) as sub_it:
-                for sub_entry in sub_it:
-                    if not sub_entry.is_dir(follow_symlinks=False):
-                        continue
-                    if sub_entry.name.lower() == "quarantine":
-                        continue
-                    try:
-                        with os.scandir(sub_entry.path) as w_it:
-                            for w_entry in w_it:
-                                if not w_entry.is_file(follow_symlinks=False):
-                                    continue
-                                if w_entry.name.endswith((".wal", ".wal_2pc.jsonl")):
-                                    wpath = Path(w_entry.path)
-                                    if wpath not in seen_wals and _wal_targets_workspace(
-                                        wpath, ws_real
-                                    ):
-                                        seen_wals.add(wpath)
-                                        discovered_wals.append(
-                                            (wpath, w_entry.stat().st_mtime)
-                                        )
-                    except OSError:
-                        continue
-        except OSError:
-            pass
+        _scan_candidate_wal_dir(cdir, quarantine_dir, seen_wals, discovered_wals)
+    _collect_temp_bucket_wals(temp_wal_base, ws_real, seen_wals, discovered_wals)
 
     if not discovered_wals:
         return {

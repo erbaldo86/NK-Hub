@@ -98,11 +98,22 @@ def quarantine_staging(
     return {"status": "SUCCESS", "passed": True, "lane_id": norm_lane, "quarantine_dir": str(quarantine_root) if moved_files else None, "quarantined_count": len(moved_files), "quarantined_files": moved_files}
 
 
+def _call_authorize_override(
+    reason: Optional[str], token: Optional[str], rel_ctx: str,
+    staging_manifest_sha256: Optional[str], conv_id: Optional[str],
+) -> None:
+    kw: Dict[str, Any] = {"staging_manifest_sha256": staging_manifest_sha256}
+    if conv_id is not None:
+        kw["conv_id"] = conv_id
+    authorize_governance_override(reason, token, rel_ctx, **kw)
+
+
 def _enforce_deletion_governance(
     rel_del: str, clean_rel_del: str, rel_del_norm: str, del_target: Path,
     allow_governance_override: bool, governance_override_reason: Optional[str],
     overridden_out: Optional[List[str]], governance_token: Optional[str] = None,
     staging_manifest_sha256: Optional[str] = None, repo_root: Optional[Path] = None,
+    conv_id: Optional[str] = None,
 ) -> None:
     del_name_low = Path(rel_del_norm).name.lower()
     is_protected = (
@@ -117,7 +128,7 @@ def _enforce_deletion_governance(
         raise TwoPhaseCommitError(
             f"Cancellazione bloccata per file di governance protetto ({rel_del}): richiesto --allow-governance-override ([RULE-ORACLE-LOCK])."
         )
-    authorize_governance_override(governance_override_reason, governance_token, rel_del, staging_manifest_sha256=staging_manifest_sha256)
+    _call_authorize_override(governance_override_reason, governance_token, rel_del, staging_manifest_sha256, conv_id)
     if overridden_out is not None:
         overridden_out.append(f"delete:{clean_rel_del}")
 
@@ -126,6 +137,7 @@ def collect_validated_deletions(
     deleted_manifest: Path, root: Path, real_root: Path, allow_governance_override: bool,
     governance_override_reason: Optional[str] = None, overridden_out: Optional[List[str]] = None,
     governance_token: Optional[str] = None, staging_manifest_sha256: Optional[str] = None,
+    conv_id: Optional[str] = None,
 ) -> List[Tuple[str, Path]]:
     """Valida il manifest .deleted_files.json contro denylist, Online read-only e reparse esterni."""
     try:
@@ -147,7 +159,7 @@ def collect_validated_deletions(
         _enforce_deletion_governance(
             rel_del, clean_rel_del, rel_del_norm, del_target, allow_governance_override,
             governance_override_reason, overridden_out, governance_token=governance_token,
-            staging_manifest_sha256=staging_manifest_sha256, repo_root=root,
+            staging_manifest_sha256=staging_manifest_sha256, repo_root=root, conv_id=conv_id,
         )
         validated_deletions.append((clean_rel_del, del_target))
     return validated_deletions
@@ -158,6 +170,7 @@ def _enforce_staged_payload_governance(
     allow_governance_override: bool, governance_override_reason: Optional[str],
     overridden_out: Optional[List[str]], governance_token: Optional[str] = None,
     staging_manifest_sha256: Optional[str] = None, repo_root: Optional[Path] = None,
+    conv_id: Optional[str] = None,
 ) -> None:
     rel_name_low = Path(rel_norm).name.lower()
     is_protected_cp = rel_name_low.startswith("checkpoint_") and rel_name_low.endswith(".json") and _win_long_path(prod_file).exists()
@@ -166,7 +179,7 @@ def _enforce_staged_payload_governance(
             raise TwoPhaseCommitError(
                 f"Promozione bloccata per file di governance protetto ({rel_path.as_posix()}): richiesto --allow-governance-override ([RULE-ORACLE-LOCK])."
             )
-        authorize_governance_override(governance_override_reason, governance_token, clean_rel, staging_manifest_sha256=staging_manifest_sha256)
+        _call_authorize_override(governance_override_reason, governance_token, clean_rel, staging_manifest_sha256, conv_id)
         if overridden_out is not None:
             overridden_out.append(f"promote:{clean_rel}")
 
@@ -181,7 +194,7 @@ def _enforce_staged_payload_governance(
                 raise TwoPhaseCommitError(
                     f"Promozione bloccata per {rel_path.as_posix()}: header storici ## [...] rimossi ({missing_headers[0]}); richiesto --allow-governance-override."
                 )
-            authorize_governance_override(governance_override_reason, governance_token, clean_rel, staging_manifest_sha256=staging_manifest_sha256)
+            _call_authorize_override(governance_override_reason, governance_token, clean_rel, staging_manifest_sha256, conv_id)
             if overridden_out is not None:
                 overridden_out.append(f"patch_notes_rewrite:{clean_rel}")
 
@@ -190,6 +203,7 @@ def collect_staged_payloads(
     staging_files: List[Path], staging_dir: Path, root: Path, real_root: Path, allow_governance_override: bool,
     governance_override_reason: Optional[str] = None, overridden_out: Optional[List[str]] = None,
     governance_token: Optional[str] = None, staging_manifest_sha256: Optional[str] = None,
+    conv_id: Optional[str] = None,
 ) -> List[Tuple[Path, Path, Path, bytes, str]]:
     """Valida e carica in memoria i payload di staging verificando governance lock, Online e PATCH_NOTES."""
     staged_payloads: List[Tuple[Path, Path, Path, bytes, str]] = []
@@ -208,7 +222,7 @@ def collect_staged_payloads(
         _enforce_staged_payload_governance(
             rel_path, clean_rel, rel_norm, prod_file, stg_bytes, allow_governance_override,
             governance_override_reason, overridden_out, governance_token=governance_token,
-            staging_manifest_sha256=staging_manifest_sha256, repo_root=root,
+            staging_manifest_sha256=staging_manifest_sha256, repo_root=root, conv_id=conv_id,
         )
         staged_payloads.append((stg_file, rel_path, prod_file, stg_bytes, compute_sha256(stg_bytes)))
     return staged_payloads

@@ -8,7 +8,6 @@ Mantiene una connessione persistente per istanza per evitare il churn dei file W
 from __future__ import annotations
 
 import argparse
-import atexit
 from contextlib import contextmanager
 import hashlib
 import json
@@ -18,8 +17,9 @@ import sqlite3
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 _scripts_dir = Path(__file__).resolve().parent
 _prod_scripts = (
@@ -45,17 +45,11 @@ from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
 
 init_nk_facade(__file__)
 
-try:
-    from platform_runner import reconfigure_streams
-except ImportError:
-    from scripts.platform_runner import reconfigure_streams
-
 from _internal.nk_common.api_cache_helpers import (  # noqa: E402, F401
     SQLITE_BASE_DELAY_SEC,
     SQLITE_MAX_RETRIES,
     _SAFE_SCOPE_RE,
     _resolve_scoped_db_path,
-    _unregister_atexit_close,
     close_wal_connection,
     init_api_cache_schema,
     open_wal_sqlite_connection,
@@ -65,7 +59,27 @@ from _internal.nk_common.nvme_storage_guards import (  # noqa: E402, F401
     ensure_nvme_local_dir,
     is_cloud_mount_path,
 )
+from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 from _internal.nk_common.win32_mutex import repo_path_hash12  # noqa: E402, F401
+
+
+def _close_conn_ref(conn_ref: List[Optional[sqlite3.Connection]]) -> None:
+    """Chiude in sicurezza una connessione SQLite via riferimento weakref senza tenere in vita self."""
+    conn = conn_ref[0]
+    if conn is not None:
+        conn_ref[0] = None
+        close_wal_connection(conn)
+
+
+def _parse_cached_headers(headers_json: Optional[str]) -> Dict[str, str]:
+    """Deserializza in sicurezza gli header JSON della cache tollerando JSON corrotto."""
+    if not headers_json:
+        return {}
+    try:
+        parsed_hdr = json.loads(headers_json)
+    except (json.JSONDecodeError, ValueError, TypeError):
+        return {}
+    return {str(k): str(v) for k, v in parsed_hdr.items()} if isinstance(parsed_hdr, dict) else {}
 
 
 class DeterministicApiCache:
@@ -91,9 +105,10 @@ class DeterministicApiCache:
         self.ttl_seconds = ttl_seconds
         self._lock = threading.RLock()
         self._conn: Optional[sqlite3.Connection] = None
+        self._conn_ref: List[Optional[sqlite3.Connection]] = [None]
         self._open_persistent_connection()
         self._init_db()
-        atexit.register(self.close)
+        self._finalizer = weakref.finalize(self, _close_conn_ref, self._conn_ref)
 
     def _open_persistent_connection(self) -> sqlite3.Connection:
         """Apre o restituisce la connessione SQLite WAL persistente dell'istanza."""
@@ -103,6 +118,7 @@ class DeterministicApiCache:
                 max_retries=self._SQLITE_MAX_RETRIES,
                 base_delay_sec=self._SQLITE_BASE_DELAY_SEC,
             )
+            self._conn_ref[0] = self._conn
         return self._conn
 
     def _run_with_sqlite_retry(self, op_fn: Any) -> Any:
@@ -127,10 +143,12 @@ class DeterministicApiCache:
 
     def close(self) -> None:
         """Chiude esplicitamente la connessione SQLite persistente eseguendo checkpoint WAL."""
-        _unregister_atexit_close(self.close)
+        if getattr(self, "_finalizer", None) is not None:
+            self._finalizer.detach()
         with self._lock:
             conn = self._conn
             self._conn = None
+            self._conn_ref[0] = None
             close_wal_connection(conn)
 
     def __enter__(self) -> "DeterministicApiCache":
@@ -163,7 +181,7 @@ class DeterministicApiCache:
         body: Optional[str] = None,
         force_refresh: bool = False,
     ) -> Optional[Tuple[int, str, Dict[str, str]]]:
-        """Recupera la risposta salvata in sola lettura su cache hit, purgando solo record scaduti."""
+        """Recupera la risposta salvata incrementando hit_count su hit e tollerando header corrotti."""
         if force_refresh or os.environ.get("NK_FORCE_NETWORK_REFRESH") == "1":
             return None
 
@@ -172,10 +190,7 @@ class DeterministicApiCache:
 
         def _op(conn: sqlite3.Connection) -> Optional[Tuple[int, str, Dict[str, str]]]:
             cur = conn.execute(
-                """
-                SELECT status_code, response_body, response_headers, created_at
-                FROM api_cache WHERE request_hash = ?
-                """,
+                "SELECT status_code, response_body, response_headers, created_at FROM api_cache WHERE request_hash = ?",
                 (req_hash,),
             )
             row = cur.fetchone()
@@ -184,14 +199,11 @@ class DeterministicApiCache:
 
             status_code, resp_body, headers_json, created_at = row
             if now - created_at > self.ttl_seconds:
-                conn.execute(
-                    "DELETE FROM api_cache WHERE request_hash = ?",
-                    (req_hash,),
-                )
+                conn.execute("DELETE FROM api_cache WHERE request_hash = ?", (req_hash,))
                 return None
 
-            headers = json.loads(headers_json) if headers_json else {}
-            return (status_code, resp_body, headers)
+            conn.execute("UPDATE api_cache SET hit_count = hit_count + 1 WHERE request_hash = ?", (req_hash,))
+            return (status_code, resp_body, _parse_cached_headers(headers_json))
 
         return self._run_with_sqlite_retry(_op)
 
@@ -224,15 +236,7 @@ class DeterministicApiCache:
                     created_at = excluded.created_at,
                     hit_count = hit_count + 1
                 """,
-                (
-                    req_hash,
-                    endpoint,
-                    method.upper(),
-                    status_code,
-                    response_body,
-                    headers_json,
-                    now,
-                ),
+                (req_hash, endpoint, method.upper(), status_code, response_body, headers_json, now),
             )
 
         self._run_with_sqlite_retry(_op)
@@ -242,8 +246,7 @@ class DeterministicApiCache:
         """Verifica l'accessibilita del database e lo stato della modalita WAL."""
         try:
             def _op(conn: sqlite3.Connection) -> bool:
-                cur = conn.execute("PRAGMA journal_mode;")
-                mode = cur.fetchone()[0]
+                mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
                 return str(mode).lower() == "wal"
 
             return bool(self._run_with_sqlite_retry(_op))
@@ -253,55 +256,29 @@ class DeterministicApiCache:
     def clear(self) -> int:
         """Svuota tutte le voci presenti nella cache."""
         def _op(conn: sqlite3.Connection) -> int:
-            cur = conn.execute("DELETE FROM api_cache;")
-            return int(cur.rowcount)
+            return int(conn.execute("DELETE FROM api_cache;").rowcount)
 
         return int(self._run_with_sqlite_retry(_op) or 0)
 
     def get_stats(self) -> Dict[str, Any]:
         """Restituisce le statistiche correnti della cache SQLite WAL."""
         def _op(conn: sqlite3.Connection) -> Tuple[int, int]:
-            cur = conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(hit_count), 0) FROM api_cache;"
-            )
-            row = cur.fetchone()
-            entries_cnt = int(row[0]) if row else 0
-            hits_cnt = int(row[1]) if row else 0
-            return entries_cnt, hits_cnt
+            row = conn.execute("SELECT COUNT(*), COALESCE(SUM(hit_count), 0) FROM api_cache;").fetchone()
+            return (int(row[0]), int(row[1])) if row else (0, 0)
 
         entries, total_hits = self._run_with_sqlite_retry(_op)
-        return {
-            "entries": entries,
-            "total_hits": total_hits,
-            "db_path": str(self.db_path),
-            "wal_healthy": self.health_check(),
-        }
+        return {"entries": entries, "total_hits": total_hits, "db_path": str(self.db_path), "wal_healthy": self.health_check()}
 
 
 def main() -> int:
     """Interfaccia CLI per la cache deterministica Tier-0."""
     reconfigure_streams()
-    parser = argparse.ArgumentParser(
-        description="NK Hub Generation 1.0.0-Generation Tier-0 Deterministic Local API Cache"
-    )
+    parser = argparse.ArgumentParser(description="NK Hub Generation 1.0.0-Generation Tier-0 Deterministic Local API Cache")
     parser.add_argument("--health", action="store_true", help="Verifica stato WAL")
     parser.add_argument("--clear", action="store_true", help="Svuota la cache")
-    parser.add_argument(
-        "--stats",
-        action="store_true",
-        help="Stampa le statistiche della cache in formato JSON",
-    )
-    parser.add_argument(
-        "--force-refresh",
-        action="store_true",
-        help="Invalida la cache forzando il refresh di rete",
-    )
-    parser.add_argument(
-        "--scope",
-        type=str,
-        default=None,
-        help="Scope opzionale per isolare il file DB della cache",
-    )
+    parser.add_argument("--stats", action="store_true", help="Stampa le statistiche della cache in formato JSON")
+    parser.add_argument("--force-refresh", action="store_true", help="Invalida la cache forzando il refresh di rete")
+    parser.add_argument("--scope", type=str, default=None, help="Scope opzionale per isolare il file DB della cache")
 
     args = parser.parse_args()
     cache = DeterministicApiCache(scope=args.scope)

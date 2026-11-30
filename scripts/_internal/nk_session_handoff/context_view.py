@@ -176,7 +176,7 @@ def _resolve_active_context_milestone(
 def generate_active_context_view(
     root: Optional[Path] = None, output_path: Optional[Path] = None, profile: str = "generation",
     dry_run: bool = False, conversation_id: Optional[str] = None, state_sha256_override: Optional[str] = None,
-    lane_id: Optional[str] = None,
+    lane_id: Optional[str] = None, *, already_locked: bool = False,
 ) -> Dict[str, Any]:
     """Genera nk_tracking/active_context.md in standard ASD-STE100."""
     eff_ws_root = Path(resolve_facade_attr(_FACADES, "_workspace_root", _workspace_root)).resolve()
@@ -232,9 +232,9 @@ def generate_active_context_view(
     content = "\n".join(lines) + "\n"
     if not dry_run:
         encoded = content.encode("utf-8")
-        _atomic_commit_bytes(target_root, out_file, encoded)
+        _atomic_commit_bytes(target_root, out_file, encoded, already_locked=already_locked)
         if sess_dir is not None:
-            _atomic_commit_bytes(target_root, (sess_dir / "active_context.md").resolve(), encoded)
+            _atomic_commit_bytes(target_root, (sess_dir / "active_context.md").resolve(), encoded, already_locked=already_locked)
 
     estimated_tokens = max(1, len(content) // 4)
     return {

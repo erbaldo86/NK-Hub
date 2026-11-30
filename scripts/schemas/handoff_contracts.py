@@ -263,12 +263,12 @@ class NKHandoffEnvelopeV2(BaseModel):
     version: str = "1.0.0-Generation"
     milestone: str = ""
     conversation_id: str = ""
-    steps: int = 0
-    steps_tail_window: int = 0
-    tokens: int = 0
-    actual_tokens: int = 0
-    estimated_tokens: int = 0
-    turn: int = 0
+    steps: int = Field(default=0, ge=0)
+    steps_tail_window: int = Field(default=0, ge=0)
+    tokens: int = Field(default=0, ge=0)
+    actual_tokens: int = Field(default=0, ge=0)
+    estimated_tokens: int = Field(default=0, ge=0)
+    turn: int = Field(default=0, ge=0)
     turn_phase: Literal[
         "TURN_1",
         "TURN_2",
@@ -279,8 +279,8 @@ class NKHandoffEnvelopeV2(BaseModel):
     ] = "IDLE_CHECKPOINT"
     handoff_template: str = "HANDOFF_V2"
     standby_mode: bool = True
-    baseline_tests: int = 0
-    baseline_pass_rate_pct: float = 100.0
+    baseline_tests: int = Field(default=0, ge=0)
+    baseline_pass_rate_pct: float = Field(default=100.0, ge=0.0, le=100.0)
     prompt_lint: Dict[str, Any] = Field(default_factory=dict)
     state_sha256: Sha256Hex
     staging_state_sha256: Optional[str] = None

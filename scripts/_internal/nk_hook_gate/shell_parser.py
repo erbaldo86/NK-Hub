@@ -1,4 +1,4 @@
-"""Estrazione target redirezione, flag output e archivi (re-export tokenizzazione)."""
+"""Estrazione target redirezione, flag output (-O case-sensitive) e archivi (re-export tokenizzazione)."""
 
 from __future__ import annotations
 
@@ -26,13 +26,13 @@ from _internal.nk_hook_gate.shell_tokenize import (
     _split_top_level_args,
     _tokenize_shell_tokens,
     _unwrap_shell_subcommands,
+    _unwrap_shell_subcommands_ex,
 )
 
 _ONLY_MATCHING_O_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep"))
-_ARCHIVE_VERBS = frozenset(
-    ("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive")
-)
+_ARCHIVE_VERBS = frozenset(("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive"))
 _ARCHIVE_CMD_SPLIT_RE = re.compile(r"([a-z0-9_.-]+)$", re.IGNORECASE)
+_PY_VERBS_SET = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 
 
 def _extract_redirection_targets_single(cmd_str: str) -> List[str]:
@@ -96,12 +96,7 @@ def _extract_redirection_targets_single(cmd_str: str) -> List[str]:
             while j < n:
                 c = cmd_str[j]
                 if q_char:
-                    if (
-                        q_char == '"'
-                        and c == "\\"
-                        and j + 1 < n
-                        and cmd_str[j + 1] == '"'
-                    ):
+                    if q_char == '"' and c == "\\" and j + 1 < n and cmd_str[j + 1] == '"':
                         tok_chars.append(cmd_str[j + 1])
                         j += 2
                         continue
@@ -138,7 +133,7 @@ def _extract_redirection_targets(cmd_str: str) -> List[str]:
 def _looks_like_path_token(val: str) -> bool:
     """Verifica rapidamente se una stringa ricorda un percorso o nome file di progetto."""
     low = val.replace("\\", "/").strip().lower()
-    if not low or " " in low and not (len(low) > 2 and low[1:3] == ":/"):
+    if not low or (" " in low and not (len(low) > 2 and low[1:3] == ":/")):
         if "/" not in low and "\\" not in val:
             return False
     if "/" in low or "\\" in val:
@@ -149,38 +144,43 @@ def _looks_like_path_token(val: str) -> bool:
     return ext in _PROTECTED_FILE_EXTS
 
 
+def _seg_is_pytest_invocation(words: List[str], first_idx: int, v0: str) -> bool:
+    """Riconosce invocazioni pytest dirette, python -m pytest o platform_runner.py --pytest-isolated."""
+    if v0 == "pytest":
+        return True
+    if v0 in _PY_VERBS_SET:
+        if "-m" in words[first_idx + 1 : first_idx + 4] and "pytest" in [os.path.basename(w).lower() for w in words[first_idx + 1 : first_idx + 5]]:
+            return True
+        if any(os.path.basename(w.replace("\\", "/")).lower() == "platform_runner.py" for w in words[first_idx + 1 : first_idx + 5]) and "--pytest-isolated" in words:
+            return True
+    return False
+
+
 def _extract_output_flag_targets_segment(seg: str) -> List[str]:
-    """Estrae i target passati ai flag di output (--snapshot-out, --output, -o, -OutFile, ecc.)."""
+    """Estrae i target passati ai flag output preservando case-sensitivity di python -O."""
     tokens = _tokenize_shell_tokens(seg)
     if not tokens:
         return []
     words = [u for _, u, _ in tokens]
     first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
     v0 = _norm_cmd_verb(words[first_idx])
-    is_pytest = v0 == "pytest" or (
-        v0 in ("python", "python3", "py")
-        and "-m" in words[first_idx + 1 : first_idx + 4]
-        and "pytest" in [os.path.basename(w).lower() for w in words[first_idx + 1 : first_idx + 5]]
-    )
+    is_python = v0 in _PY_VERBS_SET
+    is_pytest = _seg_is_pytest_invocation(words, first_idx, v0)
     out: List[str] = []
-    i = first_idx + 1
-    n = len(words)
+    i, n = first_idx + 1, len(words)
     while i < n:
         tok = words[i]
         low = tok.lower()
-        eq_val = ""
-        flag_key = low
+        eq_val, flag_key = "", low
         for sep in ("=", ":"):
             if sep in low and not (len(low) >= 2 and low[1] == ":" and sep == ":"):
-                flag_key, eq_val = low.split(sep, 1)
+                flag_key = low.split(sep, 1)[0]
                 eq_val = tok.split(sep, 1)[1]
                 break
-
         if eq_val and flag_key in _OUTPUT_FLAG_NAMES:
             out.append(_strip_wrapping_quotes(eq_val) or "__empty_redirect__")
             i += 1
             continue
-
         if low in _OUTPUT_FLAG_NAMES:
             if i + 1 < n and words[i + 1].strip():
                 out.append(_strip_wrapping_quotes(words[i + 1]))
@@ -189,8 +189,8 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
                 out.append("__empty_redirect__")
                 i += 1
             continue
-
-        if low == "-o":
+        is_lower_o_flag = (tok == "-o") if is_python else (low == "-o")
+        if is_lower_o_flag:
             if v0 in _ONLY_MATCHING_O_VERBS:
                 i += 1
                 continue
@@ -211,18 +211,10 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
                 out.append("__empty_redirect__")
                 i += 1
             continue
-
-        if (
-            low.startswith("-o")
-            and len(low) > 2
-            and v0 not in _ONLY_MATCHING_O_VERBS
-            and not is_pytest
-            and (v0 in ("7z", "7za") or "/" in tok[2:] or "\\" in tok[2:])
-        ):
+        if low.startswith("-o") and len(low) > 2 and v0 not in _ONLY_MATCHING_O_VERBS and not is_pytest and not is_python and (v0 in ("7z", "7za") or "/" in tok[2:] or "\\" in tok[2:]):
             out.append(_strip_wrapping_quotes(tok[2:]))
             i += 1
             continue
-
         i += 1
     return out
 
@@ -266,9 +258,7 @@ def _extract_archive_targets_segment(seg: str) -> List[str]:
     if v0 not in _ARCHIVE_VERBS:
         return ["."]
 
-    i = first_idx + 1
-    n = len(words)
-    pos_args: List[str] = []
+    i, n, pos_args = first_idx + 1, len(words), []
     while i < n:
         w = words[i]
         wl = w.lower()
@@ -283,15 +273,7 @@ def _extract_archive_targets_segment(seg: str) -> List[str]:
             i += 1
             continue
         if len(wl) > 2 and (wl.startswith("-c") or wl.startswith("-d") or wl.startswith("-o")):
-            if v0 in ("7z", "7za") and wl.startswith("-o"):
-                targets.append(_strip_wrapping_quotes(w[2:]) or ".")
-                i += 1
-                continue
-            if v0 == "tar" and wl.startswith("-c") and not wl.startswith("--"):
-                targets.append(_strip_wrapping_quotes(w[2:]) or ".")
-                i += 1
-                continue
-            if v0 == "unzip" and wl.startswith("-d"):
+            if (v0 in ("7z", "7za") and wl.startswith("-o")) or (v0 == "tar" and wl.startswith("-c") and not wl.startswith("--")) or (v0 == "unzip" and wl.startswith("-d")):
                 targets.append(_strip_wrapping_quotes(w[2:]) or ".")
                 i += 1
                 continue
@@ -338,4 +320,5 @@ __all__ = [
     "_split_top_level_args",
     "_tokenize_shell_tokens",
     "_unwrap_shell_subcommands",
+    "_unwrap_shell_subcommands_ex",
 ]

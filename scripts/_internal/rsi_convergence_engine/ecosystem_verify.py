@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import inspect
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.lane_lease_probe import is_active_2pc_dot_tmp
+from _internal.nk_common.report_signing import resolve_report_signing_hmac_key_path, sign_report_payload
+from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
 from _internal.rsi_convergence_engine.constants import RSIDefectVector, RSIIterationRecord
 from _internal.rsi_convergence_engine.eco_audits import (
     audit_gt14_governance_impl as _audit_gt14_governance,
@@ -24,7 +28,7 @@ from _internal.rsi_convergence_engine.ecosystem_gates_ext import (
     finalize_ecosystem_verify_ext,
     has_python_diff_signal_ext,  # noqa: F401
 )
-from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs
+from _internal.rsi_convergence_engine.lane_audit_helpers import build_lane_optional_kwargs, resolve_audit_staging_dir
 from _internal.rsi_convergence_engine.profiles import RSIProfileRegistry, compute_fitness_v2, verify_ste100_compliance
 from _internal.rsi_convergence_engine.sast_scanner import audit_tas_reports_impl
 from _internal.rsi_convergence_engine.vibe_report_helpers import (
@@ -35,6 +39,13 @@ from _internal.rsi_convergence_engine.vibe_report_helpers import (
 )
 
 
+def _resolve_agents_rule_files(engine: Any, root: Path, cand_kw: Dict[str, Any]) -> List[Path]:
+    cands = [engine._resolve_candidate(root, rel, **cand_kw) for rel in (".agents/rules/anti_crash_rules.md", ".agents/plugins/nk-gate/rules/AGENTS.md")]
+    if root.name == "NK_Hub":
+        cands.append(root.parent / ".agents" / "AGENTS.md")
+    return [p for p in cands if p.exists()]
+
+
 def _audit_agents_md_budget(
     engine: Any, root: Path, verified_files: List[Path],
     measured_components: List[str], checks: Dict[str, Any], violations: List[str],
@@ -42,15 +53,13 @@ def _audit_agents_md_budget(
 ) -> None:
     cand_kw = build_lane_optional_kwargs(engine._resolve_candidate, {}, lane_id=lane_id, staging_dir=staging_dir)
     agents_md = engine._resolve_candidate(root, ".agents/AGENTS.md", **cand_kw)
-    anti_crash_md = engine._resolve_candidate(root, ".agents/rules/anti_crash_rules.md", **cand_kw)
     if not agents_md.exists():
         return
-    verified_files.append(agents_md)
-    if anti_crash_md.exists():
-        verified_files.append(anti_crash_md)
+    rule_files = _resolve_agents_rule_files(engine, root, cand_kw)
+    verified_files.extend([agents_md, *rule_files])
     measured_components.insert(0, "agents_md")
     agents_bytes = agents_md.stat().st_size
-    crash_bytes = anti_crash_md.stat().st_size if anti_crash_md.exists() else 0
+    crash_bytes = sum(p.stat().st_size for p in rule_files)
     combined_bytes = agents_bytes + crash_bytes
     budget_ok = agents_bytes < 24000 and combined_bytes < 26000
     if not budget_ok:
@@ -77,13 +86,29 @@ def _scan_dirty_orphans(root: Path) -> List[str]:
     return dirty_orphans
 
 
+def _build_sast_report_kwargs(repo_root: Optional[Path], strict_verify: bool) -> Dict[str, Any]:
+    try:
+        s_params = inspect.signature(audit_sast_report_payload).parameters
+        has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in s_params.values())
+    except (TypeError, ValueError):
+        s_params, has_kw = {}, False
+    kw: Dict[str, Any] = {}
+    if repo_root is not None and (has_kw or "repo_root" in s_params):
+        kw["repo_root"] = repo_root
+    if strict_verify and (has_kw or "require_hmac" in s_params):
+        kw["require_hmac"] = True
+    return kw
+
+
 def _apply_external_sast_report(
     sast_report: Optional[Path | str], checks: Dict[str, Any], unmeasured_components: List[str],
     violations: List[str], sast_mojibake: Dict[str, Any],
+    *, repo_root: Optional[Path] = None, strict_verify: bool = False,
 ) -> None:
     if sast_report is None:
         return
-    sast_rep_chk = audit_sast_report_payload(sast_report)
+    kw = _build_sast_report_kwargs(repo_root, strict_verify)
+    sast_rep_chk = audit_sast_report_payload(sast_report, **kw) if kw else audit_sast_report_payload(sast_report)
     checks["sast_report"] = sast_rep_chk
     if sast_rep_chk.get("passed", False):
         return
@@ -107,7 +132,7 @@ def _audit_sast_and_telemetry(
     engine: Any, root: Path, sast_report: Optional[Path | str], dast_report: Optional[Path | str],
     test_report: Optional[Dict[str, Any]], verified_files: List[Path], unmeasured_components: List[str],
     checks: Dict[str, Any], violations: List[str],
-    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, strict_verify: bool = False,
 ) -> Tuple[bool, Dict[str, Any]]:
     cand_kw = build_lane_optional_kwargs(engine._resolve_candidate, {}, lane_id=lane_id, staging_dir=staging_dir)
     telemetry_file = engine._resolve_candidate(root, "nk_tracking/rsi_telemetry.jsonl", **cand_kw)
@@ -120,7 +145,7 @@ def _audit_sast_and_telemetry(
 
     sast_mojibake = _call_scan_sast_compat(engine, root, sast_report, lane_id, staging_dir)
     verified_files.extend(sast_mojibake.pop("scanned_files", []))
-    _apply_external_sast_report(sast_report, checks, unmeasured_components, violations, sast_mojibake)
+    _apply_external_sast_report(sast_report, checks, unmeasured_components, violations, sast_mojibake, repo_root=root, strict_verify=strict_verify)
     checks["sast_and_mojibake"] = sast_mojibake
 
     if _report_is_dry_run(sast_report) or _report_is_dry_run(dast_report) or _report_is_dry_run(test_report):
@@ -170,6 +195,53 @@ def _resolve_canonical_profile(profile: str, strict_profile: bool) -> str:
     return (RSIProfileRegistry.get_strict(profile) if strict_profile else RSIProfileRegistry.get(profile)).name
 
 
+def _build_builder_gate_kwargs(lane_id: Optional[str], staging_dir: Optional[Path], strict_verify: bool) -> Dict[str, Any]:
+    builder_kw = build_lane_optional_kwargs(_audit_builder_ecosystem_gates, {}, lane_id=lane_id, staging_dir=staging_dir)
+    if strict_verify:
+        try:
+            bg_params = inspect.signature(_audit_builder_ecosystem_gates).parameters
+            if "strict_verify" in bg_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in bg_params.values()):
+                builder_kw["strict_verify"] = True
+        except (TypeError, ValueError):
+            pass
+    return builder_kw
+
+
+def _compute_overlay_staging_sha(root: Path, lane_id: Optional[str], staging_dir: Optional[Path]) -> str:
+    try:
+        stg_p, norm_l = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
+        if not stg_p.is_dir():
+            return ""
+        excl = norm_l is None and stg_p.name == ".staging"
+        return compute_staging_manifest_sha256(stg_p, reject_symlinks=True, exclude_lanes=excl)
+    except (OSError, ValueError):
+        return ""
+
+
+def _attach_rsi_report_signature(
+    out: Dict[str, Any], root: Path, *, strict_verify: bool, lane_id: Optional[str], staging_dir: Optional[Path],
+) -> Dict[str, Any]:
+    env_key = bool(os.environ.get("NK_REPORT_SIGNING_HMAC_KEY_PATH", "").strip())
+    req_hmac = os.environ.get("NK_REQUIRE_RSI_REPORT_HMAC", "").strip() == "1"
+    try:
+        key_exists = resolve_report_signing_hmac_key_path().is_file()
+    except (OSError, ValueError):
+        key_exists = False
+    if not (key_exists or env_key):
+        if strict_verify and req_hmac:
+            out["passed"], out["status"] = False, "FAIL"
+            out.setdefault("violations", []).append("Chiave HMAC report_signing assente per --strict-verify.")
+        return out
+    stg_sha = _compute_overlay_staging_sha(root, lane_id, staging_dir)
+    try:
+        return sign_report_payload("rsi", out, root, stg_sha)
+    except (OSError, ValueError) as exc:
+        if strict_verify:
+            out["passed"], out["status"] = False, "FAIL"
+            out.setdefault("violations", []).append(f"Firma HMAC RSI fallita (fail-closed): {exc}")
+        return out
+
+
 def verify_ecosystem_impl(
     engine: Any, root_dir: Optional[Path] = None, run_pytest: bool = False,
     profile: str = "code_rsi", benchmark_suite: Optional[str] = None,
@@ -205,7 +277,7 @@ def verify_ecosystem_impl(
 
     chain_ok, sast_mojibake = _audit_sast_and_telemetry(
         engine, root, sast_report, dast_report, test_report, verified_files, unmeasured_components, checks, violations,
-        lane_id=lane_id, staging_dir=staging_dir,
+        lane_id=lane_id, staging_dir=staging_dir, strict_verify=strict_verify,
     )
     tas_kw = build_lane_optional_kwargs(audit_tas_reports_impl, {}, lane_id=lane_id, staging_dir=staging_dir)
     hallucinated_refs_count, tas_chk = audit_tas_reports_impl(engine, root, verified_files, violations, **tas_kw)
@@ -214,11 +286,12 @@ def verify_ecosystem_impl(
     gt14_issues, gt14_chk = _audit_gt14_governance(root, measured_components, violations, **gt14_kw)
     checks["gt14_crit01_governance"] = gt14_chk
 
+    builder_kw = _build_builder_gate_kwargs(lane_id, staging_dir, strict_verify)
     builder_defects = _audit_builder_ecosystem_gates(
         root, mutation_report, measured_components, unmeasured_components, checks, violations,
         allowed_files=allowed_files, scan_prod_frontend=scan_prod_frontend,
         dast_report=dast_report, coverage_report=coverage_report, profile=canonical_profile,
-        lane_id=lane_id, staging_dir=staging_dir,
+        **builder_kw,
     )
     f_holdout = evaluate_holdout_gate_ext(
         engine, root, strict_verify, checks.get("dast_report"), checks, violations, lane_id=lane_id, staging_dir=staging_dir
@@ -268,7 +341,7 @@ def verify_ecosystem_impl(
     )
     if lane_id is not None:
         out["lane_id"] = lane_id
-    return out
+    return _attach_rsi_report_signature(out, root, strict_verify=strict_verify, lane_id=lane_id, staging_dir=staging_dir)
 
 
 __all__ = [

@@ -8,8 +8,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from _internal.nk_common.diff_coverage import compute_diff_branch_coverage
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.pytest_parallel import resolve_coverage_source
@@ -62,7 +63,7 @@ def _kill_detached_tree(pid: int) -> None:
         pass
 
 
-def _parse_cov_totals(cov_json: Path) -> Optional[Dict[str, float]]:
+def _parse_cov_totals(cov_json: Path) -> Optional[Dict[str, Any]]:
     """Estrae le percentuali coverage dal file JSON di coverage."""
     try:
         tot = json.loads(cov_json.read_text(encoding="utf-8")).get("totals", {})
@@ -86,10 +87,28 @@ def _parse_cov_totals(cov_json: Path) -> Optional[Dict[str, float]]:
     }
 
 
+def _attach_diff_branch_coverage(
+    cov_metrics: Dict[str, Any],
+    cov_json: Path,
+    changed_files: Sequence[str],
+    fallback_grid_files: Optional[Iterable[str]],
+) -> None:
+    diff_cov = compute_diff_branch_coverage(
+        cov_json, changed_files, fallback_grid_files=fallback_grid_files
+    )
+    if diff_cov.get("found") and diff_cov.get("diff_branch_coverage_pct") is not None:
+        cov_metrics["diff_branch_coverage_pct"] = float(diff_cov["diff_branch_coverage_pct"])
+        cov_metrics["diff_branch_coverage_scope"] = str(diff_cov.get("scope") or "diff")
+
+
 def _extract_pytest_metrics(
-    log_text: str, cov_json: Optional[Path], junit_xml: Optional[Path] = None
+    log_text: str,
+    cov_json: Optional[Path],
+    junit_xml: Optional[Path] = None,
+    changed_files: Sequence[str] = (),
+    fallback_grid_files: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """Estrae conteggi Pytest tramite SSOT JUnit XML/bottom-up e metriche coverage JSON."""
+    """Estrae conteggi Pytest tramite SSOT JUnit XML/bottom-up e metriche coverage JSON (inclusa diff branch)."""
     try:
         summary = parse_pytest_summary(log_text, "", junit_xml_path=junit_xml)
     except (OSError, ValueError):
@@ -104,6 +123,7 @@ def _extract_pytest_metrics(
     }
     if cov_json is not None and cov_json.is_file():
         if cov_metrics := _parse_cov_totals(cov_json):
+            _attach_diff_branch_coverage(cov_metrics, cov_json, changed_files, fallback_grid_files)
             metrics["coverage"] = cov_metrics
     return metrics
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -45,6 +45,7 @@ class MutationGateReport(BaseModel):
     elapsed_sec: float
     outcomes: List[MutantOutcome]
     message: str
+    report_signature: Optional[Dict[str, Any]] = None
 
 
 def _build_missing_target_report(

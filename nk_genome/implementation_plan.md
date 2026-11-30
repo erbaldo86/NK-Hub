@@ -1,59 +1,55 @@
-# Implementation Plan: `NK-GEN-5.1.0-STRESS-HARDENING` (`Grid-7`) e `Parallel Sovereign v4`
+# Implementation Plan: `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` (`S-OMEGA v1.1`)
 
-> **Brief ID:** `NK-GEN-5.1.0-STRESS-HARDENING` | **Stato:** `STAGED_W5_SSOT_SYNC` | **Standard:** `[RULE-STE100]` | **Profilo:** `generation`  
-> **Origine:** Hardening integrale `W0..W5` su sicurezza `P0`, TTL/leak, Dual-Track RSI, prestazioni `Grid-7` e split `<= 350` LOC.  
-> **Perimetro:** `nk_hook_gate`, `win32_2pc_engine`, `dast_sandbox_runner`, `nk_common`, `tensor_rsi`, `rsi_convergence_engine`, `Grid-7` e sync SSOT.
+> **Milestone:** `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` | **ABI:** `1.0.0-Generation` | **Standard:** `[RULE-STE100]`  
+> **Base:** `S-OMEGA v1.1` (`NK-GEN-6.1.0-SOVEREIGN-HARDENING`, [AUDIT_EXTERNAL_S_OMEGA_V1_20261129.md](../nk_tracking/reports_and_briefs/AUDIT_EXTERNAL_S_OMEGA_V1_20261129.md))  
+> **Obiettivo:** Consolidare sicurezza, purge dead-code, split `<= 350` LOC, snellimento `.agents/` e `Grid-7` `7/7 GREEN`.
 
 ---
 
-## 1. Sintesi Esecutiva e Onde `W0..W5` (`NK-GEN-5.1.0-STRESS-HARDENING`)
+## 1. Stato Sub-Wave `NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT` (`opt_nk_gen_700`)
 
-**NK-GEN-5.1.0-STRESS-HARDENING** consolida `NK_Hub` sopra `v5.0.1` attraverso `6` onde atomiche `W0..W5` su `Core ABI 1.0.0-Generation`.
-Le metriche live di test, copertura, durata e sigilli risiedono in [quality_baseline.json](../nk_tracking/quality_baseline.json).
-
-| Wave | Scope Operativo (`W0..W5`) | Componenti Chiave | Stato |
+| Sub-Wave | Scope Operativo | Deliverable Verificati in `opt_nk_gen_700` | Stato |
 | :--- | :--- | :--- | :--- |
-| **`W0` (`Security P0`)** | Hardening `nk_hook_gate`, `win32_2pc_engine` (`Seqlock`, `lock_refreeze`), `dast_sandbox_runner` e `grid_tia` | `target_classifier`, `ast_inline_guard`, `fe_shadow`, `sublane_consolidator` | `COMPLETED` |
-| **`W1` (`Leak & TTL`)** | Enforcement `_is_lane_expired`, `verify_hmac=True`, `worker_budget <= 12`, `TEMP` isolation, `value_matrix` | `lane_registry`, `parallel_cli_ops`, `journal_multi`, `value_matrix` | `COMPLETED` |
-| **`W2` (`Dual-Track RSI`)** | `diff_coverage.py` non vacuo, `q_v2 >= 100.0`, `pareto_gate` Dual-Track, `oracle_bridge`, bootstrap Fast-Stat | `ecosystem_verify`, `ecosystem_gates_ext`, `saturation_thresholds.json` | `COMPLETED` |
-| **`W3` (`Grid-7 Perf`)** | Riuso `nvme_base_cache`, sharding `dast_sandbox_runner`, tuning LPT e ripristino copertura `87` moduli | `nvme_base_cache`, `dast_sandbox_runner`, `tests/test_g*_*.py` | `COMPLETED` |
-| **`W4` (`Igiene & LOC`)** | Potatura `13` funzioni morte, rimozione `parallel_contracts.py`, helper `nk_common` e split `<= 350` LOC | `facade_boot`, `win32_mutex`, `api_cache_helpers`, `paths` | `COMPLETED` |
-| **`W5` (`Sync SSOT`)** | Aggiornamento `Pentad 4+1`, `repo_map.md`, baseline `v2`, workflow CI, manuali e pacchetto ZIP | `quality_baseline.json`, `PATCH_NOTES.md`, `DOM-00..06`, `.github/` | `STAGED` |
+| **`Sub-Wave 1`** | Hardening `Security Core`, `nk_hook_gate` e `FastGuard`. | `handlers_schema.py`, `win32_job.py`, `broker_proofs.py`, `ipc_fallback.py`, `tier_ast_closure.py`, `anchor_reader.py` | `COMPLETED` |
+| **`Sub-Wave 2`** | Purge `8` simboli, fix Router/Cache/Bootstrap/Grid, lazy CLI, `_internal/ <= 350` LOC. | `chain_anchor.py`, `session_grant_validation.py`, `commit_train_io.py`, `domain_matcher*`, `shards*`, `lookup*`, `root_hygiene*`, `cli.py` | `COMPLETED` |
+| **`Sub-Wave 3`** | Snellimento `.agents/` (`-22.37%`) su `11` skill, `6` agenti, `AGENTS.md` e `6/6` twin. | `11` `SKILL.md`, `6` `agent.md`, `6` twin `nk-gate`, `AGENTS.md`, `root_bridge_AGENTS.md` | `COMPLETED` |
+| **`Sub-Wave 4`** | `Grid-7` `7/7 GREEN` (`76` contratti), CI snellita, `.gitignore`, hardening `Sub-Wave 4B` e sync SSOT. | `76` contratti `C-001..C-076`, `.github/workflows/ci.yml`, `Pentad 4+1`, `DOM-00..06`, `5` manuali, pronto `Wave 5` | `COMPLETED` |
 
 ---
 
-## 2. Perimetro Architetturale `W0..W5` e Moduli Consolidati
+## 2. Architettura `S-OMEGA v1.1` (`3-Tier`, `TokenBroker`, `nk-sovereign-mcp`)
 
-| Area / Modulo | Perimetro Operativo e Fix Applicati | Garanzia / Target | Stato |
-| :--- | :--- | :--- | :--- |
-| **`nk_hook_gate` (`-S`)** | Indurisce `target_classifier`, `ast_inline_guard`, `shell_ast_paths`, `mcp_classifier` e `integrity_anchor_sync` | Pure stdlib `-S`, `<= 350` LOC | `COMPLETED` |
-| **`win32_2pc_engine`** | `constants` denylist, `promoter` + `lock_refreeze` atomico, `Seqlock` (`commit_train_store`, `delta_regate`), `sublane_consolidator` | Integrita `Journal v3` e `2PC` | `COMPLETED` |
-| **`nk_common` Unificato** | Consolida `facade_boot`, `win32_mutex`, `api_cache_helpers`, `paths`, `nvme_base_cache`, `nvme_mirror_helpers`, `diff_coverage` | Zero duplicati, `parallel_contracts` rimosso | `COMPLETED` |
-| **`RSI & DAST Sharded`** | `pareto_gate` Dual-Track, `oracle_bridge` (`gt14`/`twin`), `ecosystem_verify` (`q_v2 >= 100.0`), `dast_sandbox_runner` sharded | Copertura e sigilli in `quality_baseline.json` | `COMPLETED` |
-
----
-
-## 3. Invarianti Non Negoziabili e Budget
-
-1. **Zero Nuovi Script Top-Level (`+0 B`):** Tutte le nuove librerie risiedono nei sottopacchetti `scripts/_internal/`.
-2. **Storage Anti-Lock e Chiavi Esterne:** `journal_v3_hmac.key` risiede in `%LOCALAPPDATA%/nk_hub/` fuori dal repository senza reparse point.
-3. **Purezza `-S` sugli Hook:** `ast_alias_guard.py`, `guard_helpers_v4.py` e `parallel_cli_ops.py` restano `pure stdlib` senza `pydantic` top-level.
-4. **Two-Phase Lock Protocol (`R3[P0]`):** `lock_refreeze.py` verifica pre-swap e rifirma `oracle_lock.json`, `governance_lock.json` e `tensor_rsi_lock.json`.
-5. **Qualita, Cap Worker e Moduli:** Tutti i sottomoduli `_internal/` restano `<= 350` LOC con `0` cicli Tarjan e `worker_budget <= 12` su NVMe.
+1. **Modello `3-Tier` (`tier_classifier.py` + `tier_ast_closure.py`):**
+   * `TIER_A`: `NK Proget/Locale/`, `docs/`, `nk_tracking/reports/`, `nk_tracking/anchor/`, `PATCH_NOTES.md`; fast-path autonomo senza `ACTIVE.json`.
+   * `TIER_B`: `scripts/`, `tests/`, `.agents/skills/`, `nk_genome/`, `quality_baseline.json` fuori `Security Core` tramite Broker.
+   * `TIER_C`: `VERIFIER_ENTRYPOINTS`, lock, hook e chiusura inversa AST con blocco umano (`REQUIRES_HUMAN_TIER_C`).
+2. **`nk-sovereign-mcp` (`8` Tool, solo `DOM-01`) e `TokenBroker`:**
+   * `scripts/nk_sovereign_mcp.py` (`-I -S -B -u`) usa `handlers_core.py`, `handlers_exec.py`, `handlers_schema.py` e `win32_job.py`.
+   * `token_broker.py` e `broker_proofs.py` verificano `6` prove RAM (grant HMAC, scope, zero `TIER_C`, `ACTIVE.json`, DAST `f_holdout==0`, RSI `Q_v2 >= 100.0`).
+   * `session_grant_store.py`, `autonomous_queue.py` e `z2_and_l0.py` firmano `grant_usage` e `l0_gate`, isolando `deferred_z2` post-mutex.
 
 ---
 
-## 4. Matrice di Verifica `NK-GEN-5.1.0-STRESS-HARDENING`
+## 3. Split `_internal/ <= 350` LOC, Dead-Code Purge e Lazy Loading
 
-I contatori live di test, durata, copertura e sigilli risiedono in [quality_baseline.json](../nk_tracking/quality_baseline.json) ed [oracle_lock.json](../nk_tracking/oracle_lock.json).
+1. **Purge `8` Simboli e Lazy CLI:** Rimossi `8` simboli pubblici inutilizzati e attivato lazy loading su `win32_2pc_engine.py` e `nk_hook_gate.py`.
+2. **Moduli Estratti sotto `350` LOC:**
+   * `nk_common/`: `chain_anchor.py`, `session_grant_validation.py`, `commit_train_io.py`.
+   * `win32_2pc_engine/`: `ipc_fallback.py`, `tier_ast_closure.py`, `promoter_broker_helpers.py`.
+   * `nk_sovereign_mcp/`: `handlers_schema.py`, `win32_job.py`, `broker_proofs.py`.
+   * `nk_acs_fastguard/`: `anchor_reader.py`.
+   * `vibe_sprint_router/`: `domain_matcher.py`, `domain_matcher_helpers.py`.
+   * `nk_registry_indexer/`: `shards.py`, `shards_helpers.py`, `lookup.py`, `lookup_helpers.py`.
+   * `nk_session_bootstrap/`: `root_hygiene.py`, `root_hygiene_helpers.py`.
+   * `rsi_convergence_engine/`: `cli.py`.
 
-| Controllo | Comando Canonico (`NVMe` / `.staging`) | Soglia |
+---
+
+## 4. Gate Finali `Wave 5` (Certificazione Post-Wave 4)
+
+| Controllo `Wave 5` | Criterio Bloccante | Verificatore |
 | :--- | :--- | :--- |
-| **1. AST + Quality-Diff** | `python -B -u NK_Hub/scripts/ast_guard_validator.py --stage-dir ".staging" --overlay-staging --quality-diff --json` | `0` violazioni, `_internal/ <= 350` LOC, `0` cicli |
-| **2. Purezza Stdlib `-S`** | `python -B -S -c "import sys; sys.path.insert(0,'NK_Hub/scripts'); import _internal.nk_hook_gate.ast_alias_guard, _internal.nk_hook_gate.guard_helpers_v4, _internal.nk_common.parallel_cli_ops; assert 'pydantic' not in sys.modules"` | `STDLIB_S_PASS`, zero `pydantic` |
-| **3. Preflight Conflicts/Waves** | `python -B -u NK_Hub/scripts/preflight_health_check.py conflicts --json` | `0` conflitti bloccanti, `exit_code: 0` |
-| **4. Linter STE100** | `python -B -u NK_Hub/scripts/nk_transcript_tools.py lint-ste100 --file <doc> --strict --json` | `0` violazioni STE100 |
-| **5. Baseline Live + Coverage** | `python -B -u NK_Hub/scripts/quality_baseline_manager.py check --check-only --live --with-coverage --overlay-staging` | Ratchet `quality_baseline.json` `PASS`, `<= 28.0s` |
-| **6. Mutation Gate v4** | `python -B -u NK_Hub/scripts/builder_mutation_gate.py --stage-dir ".staging" --audit-full-module --min-kill-rate 0.85 --max-audit-mutants 12` | `kill_rate >= 0.85`, `0` `UNMEASURED`, blocco `0` mutanti |
-| **7. Holdout & DAST Lane** | `python -B -u NK_Hub/scripts/dast_sandbox_runner.py --overlay-staging NK_Hub --profile evaluator --verify-holdout --json` | `passed: True`, `f_holdout == 0` |
-| **8. GT-14 Bundle + Quorum** | `python -B -u NK_Hub/scripts/rsi_convergence_engine.py --emit-gt14-bundle --strict-verify --with-dast --json` | `G_hard == 1`, `Q_v2 == 100.0`, doppio `APPROVE` `DOM-04` |
+| **1. `Grid-7` & Baseline** | `7/7 GREEN` su `76` contratti (`C-001..C-076`), `100% PASS` e floor `>= 86.0% / >= 82.0%`. | `platform_runner.py`, `quality_baseline_manager.py` |
+| **2. Sync Registry & Repo-Map** | Aggiornamento `repo_map.md`, `nk_registry_manifest.json` e `7` shard JSON. | `ast_repo_mapper.py`, `nk_registry_indexer.py --sync` |
+| **3. Conformità `STE100` & Vibe** | `VIBE_STATIC_PASS`, `violations: []`, `ste100_warnings: []` su `opt_nk_gen_700`. | `rsi_convergence_engine.py --vibe-check` |
+| **4. Holdout & `2PC` Atomico** | `f_holdout == 0`, `G_hard == 1`, `Q_v2 == 100.0`, doppio `APPROVE` `DOM-04` e `lock_refreeze`. | `dast_sandbox_runner.py`, `win32_2pc_engine.py` |

@@ -169,46 +169,87 @@ def _find_forbidden_constructs(fn_node: ast.AST) -> List[Tuple[int, str]]:
     return found
 
 
-def _evaluate_single_test_fn(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str], helpers: Dict[str, Tuple[int, int]],
-) -> List[QualityDiffViolation]:
-    ln = int(node.lineno)
+def _append_basic_test_viols(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, lines: Sequence[str], sym: str, ln: int,
+) -> Tuple[List[QualityDiffViolation], int, int]:
     ctrl_cc, nest, loc = compute_test_control_cc(node), compute_max_nesting(node), count_effective_loc(node, lines)
     asserts, cases = count_unpacked_logical_asserts(node), _count_parametrize_cases(node)
     viols: List[QualityDiffViolation] = []
     checks = (
-        (ctrl_cc > MAX_TEST_CONTROL_CC, "QD-TEST-CONTROL-CC", f"Test '{node.name}' control CC {ctrl_cc} > {MAX_TEST_CONTROL_CC}."),
-        (nest > MAX_TEST_NESTING, "QD-TEST-NESTING", f"Test '{node.name}' nesting {nest} > {MAX_TEST_NESTING}."),
-        (loc > MAX_TEST_EFF_LOC, "QD-TEST-EFF-LOC", f"Test '{node.name}' effective LOC {loc} > {MAX_TEST_EFF_LOC}."),
-        (asserts > MAX_TEST_UNPACKED_ASSERTS, "QD-TEST-ASSERT-BUDGET", f"Test '{node.name}' unpacked logical asserts {asserts} > {MAX_TEST_UNPACKED_ASSERTS}."),
-        (cases > MAX_PARAMETRIZE_CASES, "QD-TEST-PARAM-LIMIT", f"Test '{node.name}' parametrize cases {cases} > {MAX_PARAMETRIZE_CASES}."),
+        (ctrl_cc > MAX_TEST_CONTROL_CC, "QD-TEST-CONTROL-CC", f"Test '{sym}' control CC {ctrl_cc} > {MAX_TEST_CONTROL_CC}."),
+        (nest > MAX_TEST_NESTING, "QD-TEST-NESTING", f"Test '{sym}' nesting {nest} > {MAX_TEST_NESTING}."),
+        (loc > MAX_TEST_EFF_LOC, "QD-TEST-EFF-LOC", f"Test '{sym}' effective LOC {loc} > {MAX_TEST_EFF_LOC}."),
+        (asserts > MAX_TEST_UNPACKED_ASSERTS, "QD-TEST-ASSERT-BUDGET", f"Test '{sym}' unpacked logical asserts {asserts} > {MAX_TEST_UNPACKED_ASSERTS}."),
+        (cases > MAX_PARAMETRIZE_CASES, "QD-TEST-PARAM-LIMIT", f"Test '{sym}' parametrize cases {cases} > {MAX_PARAMETRIZE_CASES}."),
     )
     for hit, rule_id, msg in checks:
         if hit:
-            viols.append(QualityDiffViolation(rule_id=rule_id, file_path=target_file, symbol_name=node.name, line_number=ln, severity="MEDIUM", message=msg))
+            viols.append(QualityDiffViolation(rule_id=rule_id, file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=msg))
+    return viols, loc, asserts
+
+
+def _evaluate_single_test_fn(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str], helpers: Dict[str, Tuple[int, int]],
+    symbol_label: Optional[str] = None,
+) -> List[QualityDiffViolation]:
+    ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
+    viols, loc, asserts = _append_basic_test_viols(node, target_file, lines, sym, ln)
     called_h = _find_called_local_helpers(node, helpers)
     comb_loc, comb_as = loc + sum(helpers[h][0] for h in called_h), asserts + sum(helpers[h][1] for h in called_h)
     if comb_loc > MAX_TEST_HELPER_COMB_LOC or comb_as > MAX_TEST_HELPER_COMB_ASSERTS:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-HELPER-BUDGET", file_path=target_file, symbol_name=node.name, line_number=ln, severity="MEDIUM", message=f"Test '{node.name}' 1-hop helper budget exceeded (LOC={comb_loc}/{MAX_TEST_HELPER_COMB_LOC}, asserts={comb_as}/{MAX_TEST_HELPER_COMB_ASSERTS})."))
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-HELPER-BUDGET", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' 1-hop helper budget exceeded (LOC={comb_loc}/{MAX_TEST_HELPER_COMB_LOC}, asserts={comb_as}/{MAX_TEST_HELPER_COMB_ASSERTS})."))
     if norm_t.endswith("_fast.py") and len(fn_mods := _collect_l1_prod_modules(node)) > MAX_L1_PROD_FANOUT:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-FANOUT-L1", file_path=target_file, symbol_name=node.name, line_number=ln, severity="MEDIUM", message=f"Test '{node.name}' prod module fan-out {len(fn_mods)} > {MAX_L1_PROD_FANOUT}."))
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-FANOUT-L1", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' prod module fan-out {len(fn_mods)} > {MAX_L1_PROD_FANOUT}."))
     for bad_ln, bad_name in _find_forbidden_constructs(node):
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=node.name, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=sym, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
     return viols
+
+
+def _normalize_exemption_target(norm_t: str) -> str:
+    clean = norm_t.lstrip("./")
+    if ".staging/" in clean:
+        clean = clean.split(".staging/", 1)[1]
+    if "/tests/" in clean:
+        clean = "tests/" + clean.split("/tests/", 1)[1]
+    return clean
+
+
+def _is_test_exempt(norm_t: str, short_t: str, qual_name: str, exemptions: Sequence[str]) -> bool:
+    for raw_ex in exemptions:
+        ex_clean = str(raw_ex or "").strip().replace("\\", "/").lstrip("./")
+        if "::" not in ex_clean:
+            continue
+        ex_path, ex_sym = ex_clean.split("::", 1)
+        if not ex_path or ex_sym != qual_name:
+            continue
+        if norm_t == ex_path or short_t == ex_path or norm_t.endswith(f"/{ex_path}"):
+            return True
+    return False
+
+
+def _collect_test_targets(tree: ast.AST) -> List[Tuple[ast.FunctionDef | ast.AsyncFunctionDef, Optional[str]]]:
+    targets: List[Tuple[ast.FunctionDef | ast.AsyncFunctionDef, Optional[str]]] = []
+    for node in getattr(tree, "body", ()):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            targets.append((node, None))
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            for meth in node.body:
+                if isinstance(meth, (ast.FunctionDef, ast.AsyncFunctionDef)) and meth.name.startswith("test_"):
+                    targets.append((meth, f"{node.name}::{meth.name}"))
+    return targets
 
 
 def check_test_file_anti_megatest(
     tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = ()
 ) -> List[QualityDiffViolation]:
-    """Applica le 6 regole AST Anti-Megatest su un file canonico Grid-7."""
+    """Applica le 6 regole AST Anti-Megatest su funzioni test_* e classi Test* canoniche Grid-7."""
     norm_t = str(target_file).replace("\\", "/")
+    short_t = _normalize_exemption_target(norm_t)
     lines = source_code.splitlines()
     helpers = _collect_local_helpers(tree, lines)
     viols: List[QualityDiffViolation] = []
-    for node in getattr(tree, "body", ()):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
-            continue
-        if f"{norm_t}::{node.name}" in exemptions or any(ex.endswith(f"::{node.name}") for ex in exemptions):
-            continue
-        viols.extend(_evaluate_single_test_fn(node, target_file, norm_t, lines, helpers))
+    for fn_node, sym_label in _collect_test_targets(tree):
+        q_sym = sym_label if sym_label is not None else fn_node.name
+        if not _is_test_exempt(norm_t, short_t, q_sym, exemptions):
+            viols.extend(_evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, sym_label))
     return viols

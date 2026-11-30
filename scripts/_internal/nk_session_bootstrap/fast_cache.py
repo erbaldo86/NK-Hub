@@ -9,7 +9,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from ..nk_common import io as _nk_io
 from ..nk_common.staging_manifest import is_reparse_entry
@@ -85,6 +85,17 @@ def _load_disk_fast_cache(
     return None
 
 
+def _is_disk_cache_newer(self_obj: Any, mem_entry: Dict[str, Any]) -> bool:
+    for disk_cand in (self_obj.fast_cache_file, self_obj.state_file):
+        try:
+            disk_mt = os.stat(disk_cand).st_mtime
+            mem_ts = _finite_num(mem_entry.get("timestamp_epoch"))
+            return mem_ts is None or disk_mt > mem_ts + 0.05
+        except OSError:
+            continue
+    return False
+
+
 def load_fast_cache(self_obj: Any) -> Optional[Dict[str, Any]]:
     """Carica la cache veloce isolata per conversazione da _MEMORY_CACHE o disco."""
     ws_key = str(self_obj.workspace_root)
@@ -94,51 +105,13 @@ def load_fast_cache(self_obj: Any) -> Optional[Dict[str, Any]]:
     with lock:
         mem_entry = self_obj._MEMORY_CACHE.get(mem_key)
         if isinstance(mem_entry, dict):
-            disk_newer = False
-            try:
-                disk_mt = os.stat(self_obj.fast_cache_file).st_mtime
-                mem_ts = _finite_num(mem_entry.get("timestamp_epoch"))
-                disk_newer = mem_ts is None or disk_mt > mem_ts + 0.05
-            except OSError:
-                pass
-            if not disk_newer and self_obj._is_cache_entry_valid(
+            if not _is_disk_cache_newer(self_obj, mem_entry) and self_obj._is_cache_entry_valid(
                 mem_entry, ws_key, now=now_ts
             ):
                 import copy
 
                 return copy.deepcopy(mem_entry)
         return _load_disk_fast_cache(self_obj, ws_key, mem_key, now_ts)
-
-
-def _try_bind_unspecified_conv_cache(
-    self_obj: Any,
-    cached_conv: str,
-    last_tp: str,
-    now: float,
-    tp_max_age: float,
-) -> Tuple[bool, Optional[Path], Optional[os.stat_result]]:
-    """Vincola la conversazione dalla cache CLI quando conversation_id non e specificato."""
-    if (
-        not getattr(self_obj, "_conv_id_unspecified", False)
-        or self_obj.conversation_id
-        or not cached_conv
-        or self_obj.explicit_transcript_path is not None
-        or not last_tp
-    ):
-        return False, None, None
-    cand_tp = Path(last_tp)
-    if is_reparse_entry(cand_tp):
-        return False, None, None
-    try:
-        cand_st = cand_tp.stat()
-    except OSError:
-        return False, None, None
-    if (now - cand_st.st_mtime) > tp_max_age:
-        return False, None, None
-    if self_obj._has_newer_brain_directory(cand_tp):
-        return False, None, None
-    self_obj.conversation_id = cached_conv
-    return True, cand_tp, cand_st
 
 
 def _verify_tp_delta_window(
@@ -258,12 +231,6 @@ def can_fast_pass(
         same_conv = bool(self_obj.conversation_id) and (
             cached_conv == self_obj.conversation_id
         )
-        tp: Optional[Path] = None
-        t_stat: Optional[os.stat_result] = None
-        if not same_conv:
-            same_conv, tp, t_stat = _try_bind_unspecified_conv_cache(
-                self_obj, cached_conv, last_tp, now, tp_max_age
-            )
 
         if (
             not same_conv
@@ -276,19 +243,19 @@ def can_fast_pass(
         ):
             return False
 
-        if tp is None:
-            if self_obj.explicit_transcript_path is not None:
-                tp = self_obj.explicit_transcript_path
-            elif same_conv and last_tp:
-                tp = Path(last_tp)
+        tp: Optional[Path] = None
+        if self_obj.explicit_transcript_path is not None:
+            tp = self_obj.explicit_transcript_path
+        elif same_conv and last_tp:
+            tp = Path(last_tp)
 
-        return _verify_tp_delta_window(tp, t_stat, cached, now, tp_max_age, tail_limit)
+        return _verify_tp_delta_window(tp, None, cached, now, tp_max_age, tail_limit)
     except Exception:
         return False
 
 
 def save_state(self_obj: Any, report: Dict[str, Any]) -> None:
-    """Salva atomicamente una copia immutabile dello stato del bootstrap e della cache rapida."""
+    """Salva atomicamente una copia immutabile dello stato in memoria e in state_file."""
     try:
         import copy
 
@@ -353,7 +320,6 @@ def save_state(self_obj: Any, report: Dict[str, Any]) -> None:
             self_obj._MEMORY_CACHE[mem_key] = copy.deepcopy(
                 report_to_save
             )
-            self_obj._atomic_write_json(self_obj.fast_cache_file, serialized)
             self_obj._atomic_write_json(self_obj.state_file, serialized)
     except Exception:
         pass

@@ -19,6 +19,11 @@ from _internal.nk_transcript_tools.constants import (
 )
 
 
+def _default_brain_dir() -> Path:
+    raw_home = os.environ.get("USERPROFILE", "").strip()
+    return (Path(raw_home) if raw_home else Path.home()) / ".gemini" / "antigravity" / "brain"
+
+
 def is_subagent_transcript_file(transcript_path: Path) -> bool:
     """Verifica se un file transcript.jsonl appartiene a un sub-agente."""
     return is_subagent_transcript_head(transcript_path)
@@ -29,11 +34,7 @@ def discover_active_main_transcript(
     max_age_seconds: Optional[float] = None,
 ) -> Optional[Path]:
     """Individua il transcript attivo dell'agente principale escludendo i sub-agenti."""
-    base = (
-        Path(brain_dir).resolve()
-        if brain_dir
-        else Path(os.environ.get("USERPROFILE", "")) / ".gemini" / "antigravity" / "brain"
-    )
+    base = Path(brain_dir).resolve() if brain_dir else _default_brain_dir()
     if not base.exists():
         return None
     now = time.time()
@@ -304,11 +305,7 @@ def locate_transcript(
         return {"status": "UNMEASURED", "passed": False, "error": f"Transcript not found: {p}"}, 2
 
     if conversation_id:
-        base = (
-            Path(brain_dir).resolve()
-            if brain_dir
-            else Path(os.environ.get("USERPROFILE", "")) / ".gemini" / "antigravity" / "brain"
-        )
+        base = Path(brain_dir).resolve() if brain_dir else _default_brain_dir()
         for rel in (
             f"{conversation_id}/.system_generated/logs/transcript.jsonl",
             f"{conversation_id}/.system_generated/logs/transcript_full.jsonl",

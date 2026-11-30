@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from typing import Any, Callable, Dict, Optional
 
 from _internal.quality_baseline_manager.constants import (
@@ -25,6 +26,10 @@ _RATCHET_DOWN_COVERAGE_KEYS = {
     "true_branch_coverage_pct",
     "branch_coverage_pct",
 }
+
+
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
 
 
 def _is_below_floor(effective_metrics: Dict[str, Any], floor: float, *keys: str) -> bool:
@@ -67,7 +72,7 @@ def _ratchet_allows_test_count_key(
     min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
 ) -> bool:
     """Verifica i floor costituzionali dei test prima di autorizzare allow_ratchet_down."""
-    if current_val < min_tests_floor:
+    if not _is_finite_number(current_val) or float(current_val) < min_tests_floor:
         return False
     tot_val = _extract_numeric_metric(effective_metrics, "total_golden_tests", "unit_tests_total")
     pass_val = _extract_numeric_metric(effective_metrics, "unit_tests_passed")
@@ -87,12 +92,14 @@ def _ratchet_allows_coverage_key(
     min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
 ) -> bool:
     """Consente ricalibrazione coverage nel rispetto dei floor attivi."""
+    if not _is_finite_number(current_val):
+        return False
     comb_val = _extract_numeric_metric(effective_metrics, "combined_coverage_pct")
     if comb_val is not None and comb_val < min_comb_floor:
         return False
     if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct"):
-        return current_val >= min_branch_floor
-    return current_val >= min_comb_floor
+        return float(current_val) >= min_branch_floor
+    return float(current_val) >= min_comb_floor
 
 
 def _allows_authorized_ratchet_down(
@@ -105,15 +112,17 @@ def _allows_authorized_ratchet_down(
     min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
 ) -> bool:
     """Consente allow_ratchet_down solo nel rispetto dei floor costituzionali attivi."""
+    if not _is_finite_number(current_val):
+        return False
     if metric_key == "skills_audited":
-        return current_val > 0
+        return float(current_val) > 0
     if metric_key in RECALIBRATED_COUNT_KEYS:
         return _ratchet_allows_test_count_key(
             current_val, effective_metrics,
             min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
         )
     if metric_key == "pytest_duration_s":
-        return 0.0 <= current_val <= MAX_PYTEST_DURATION_CEIL
+        return 0.0 <= float(current_val) <= MAX_PYTEST_DURATION_CEIL
     if metric_key in _RATCHET_DOWN_COVERAGE_KEYS:
         return _ratchet_allows_coverage_key(
             metric_key, current_val, effective_metrics,
@@ -137,6 +146,14 @@ def _carry_clean_baseline_sast(base_metrics: Dict[str, Any], recal_metrics: Dict
         recal_metrics["sast_critical_violations"] = 0
 
 
+def _check_single_cov_floor(cov_k: str, cov_v: Any, cov_fl: float) -> Optional[dict]:
+    if cov_v is None:
+        return None
+    if not _is_finite_number(cov_v) or float(cov_v) < cov_fl:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: {cov_k}={cov_v} (< {cov_fl} o non finito).", "regressions": []}
+    return None
+
+
 def _attach_optional_cov_metrics(
     recal_metrics: Dict[str, Any],
     base_metrics: Dict[str, Any],
@@ -146,12 +163,16 @@ def _attach_optional_cov_metrics(
     min_comb_floor: float,
     min_branch_floor: float,
 ) -> Optional[dict]:
-    if combined_coverage_pct is not None and float(combined_coverage_pct) < min_comb_floor:
-        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: combined_coverage_pct={combined_coverage_pct}% < {min_comb_floor}%.", "regressions": []}
-    if statement_coverage_pct is not None and float(statement_coverage_pct) < min_comb_floor:
-        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: statement_coverage_pct={statement_coverage_pct}% < {min_comb_floor}%.", "regressions": []}
-    if true_branch_coverage_pct is not None and float(true_branch_coverage_pct) < min_branch_floor:
-        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: true_branch_coverage_pct={true_branch_coverage_pct}% < {min_branch_floor}%.", "regressions": []}
+    errs = (
+        _check_single_cov_floor(cov_k, cov_v, cov_fl)
+        for cov_k, cov_v, cov_fl in (
+            ("combined_coverage_pct", combined_coverage_pct, min_comb_floor),
+            ("statement_coverage_pct", statement_coverage_pct, min_comb_floor),
+            ("true_branch_coverage_pct", true_branch_coverage_pct, min_branch_floor),
+        )
+    )
+    if (err := next(filter(None, errs), None)) is not None:
+        return err
     if combined_coverage_pct is not None:
         recal_metrics["combined_coverage_pct"] = float(combined_coverage_pct)
     if statement_coverage_pct is not None and (not base_metrics or "statement_coverage_pct" in base_metrics):
@@ -161,17 +182,30 @@ def _attach_optional_cov_metrics(
     return None
 
 
-def _resolve_recal_upd_kwargs(upd_fn: Any, allow_ratchet_down: bool, reason: Optional[str]) -> Dict[str, Any]:
+def _maybe_set_param(
+    upd_kw: Dict[str, Any], params: Any, has_var: bool, key: str, val: Any, cond: bool = True,
+) -> None:
+    if cond and (has_var or key in params):
+        upd_kw[key] = val
+
+
+def _resolve_recal_upd_kwargs(
+    upd_fn: Any,
+    allow_ratchet_down: bool,
+    reason: Optional[str],
+    governance_token: Optional[str] = None,
+    require_governance_auth: bool = False,
+) -> Dict[str, Any]:
     try:
         params = inspect.signature(upd_fn).parameters
         has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
         params, has_var = {}, False
     upd_kw: Dict[str, Any] = {}
-    if has_var or "allow_ratchet_down" in params:
-        upd_kw["allow_ratchet_down"] = allow_ratchet_down
-    if reason and (has_var or "reason" in params):
-        upd_kw["reason"] = reason
+    _maybe_set_param(upd_kw, params, has_var, "allow_ratchet_down", allow_ratchet_down)
+    _maybe_set_param(upd_kw, params, has_var, "reason", reason, bool(reason))
+    _maybe_set_param(upd_kw, params, has_var, "governance_token", governance_token, governance_token is not None)
+    _maybe_set_param(upd_kw, params, has_var, "require_governance_auth", True, require_governance_auth)
     return upd_kw
 
 
@@ -186,10 +220,14 @@ def _build_and_apply_recalibration(
     statement_coverage_pct: Optional[float] = None,
     true_branch_coverage_pct: Optional[float] = None,
     reason: Optional[str] = None,
+    governance_token: Optional[str] = None,
+    require_governance_auth: bool = False,
 ) -> dict:
     """Costruisce il payload di ricalibrazione Schema v2 completo (incluse stmt/branch) e aggiorna il baseline."""
-    if pytest_duration_s is not None and float(pytest_duration_s) > MAX_PYTEST_DURATION_CEIL:
-        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: pytest_duration_s={pytest_duration_s}s > {MAX_PYTEST_DURATION_CEIL}s.", "regressions": []}
+    if not _is_finite_number(target_golden_tests):
+        return {"status": "REJECTED", "verdict": "FAIL", "message": "Ricalibrazione rifiutata: target_golden_tests non finito.", "regressions": []}
+    if pytest_duration_s is not None and (not _is_finite_number(pytest_duration_s) or float(pytest_duration_s) > MAX_PYTEST_DURATION_CEIL):
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: pytest_duration_s={pytest_duration_s} (> {MAX_PYTEST_DURATION_CEIL}s o non finito).", "regressions": []}
     _min_t, min_comb_floor, min_branch_floor, _grid = resolve_effective_floors(baseline_path)
     base_metrics = _load_existing_base_metrics(baseline_path)
     recal_metrics: Dict[str, Any] = {
@@ -207,4 +245,7 @@ def _build_and_apply_recalibration(
     upd_fn = _facade_attr("update_baseline_metrics", update_fn)
     if upd_fn is None:
         return {"status": "REJECTED", "verdict": "FAIL", "message": "update_baseline_metrics non disponibile.", "regressions": []}
-    return upd_fn(baseline_path, recal_metrics, **_resolve_recal_upd_kwargs(upd_fn, allow_ratchet_down, reason))
+    return upd_fn(
+        baseline_path, recal_metrics,
+        **_resolve_recal_upd_kwargs(upd_fn, allow_ratchet_down, reason, governance_token, require_governance_auth),
+    )

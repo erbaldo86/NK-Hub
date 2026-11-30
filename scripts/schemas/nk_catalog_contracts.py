@@ -1,34 +1,35 @@
 # -*- coding: utf-8 -*-
 """
-Contratti Pydantic v2 strict (compile-time) per il Catalogo Plug-and-Play SSOT (1.0.0-Generation).
+Contratti Pydantic v2 strict (compile-time, zero _internal) per il Catalogo SSOT (1.0.0-Generation).
 Valida i frontmatter di SKILL.md, agent.md e gli artefatti compilati (manifest e shard).
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from typing import Dict, List, Literal, Optional, Union
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from _internal.nk_common.constants import VERSION
+SCHEMA_VERSION = "1.0.0-Generation"
 
 DomainIdLiteral = Literal["DOM-00", "DOM-01", "DOM-02", "DOM-03", "DOM-04", "DOM-05"]
+ShardDomainIdLiteral = Literal["DOM-00", "DOM-01", "DOM-02", "DOM-03", "DOM-04", "DOM-05", "DOM-06"]
 ExecutionModeDefaultLiteral = Literal["mode_a", "mode_b", "mode_c", "mode_d"]
 
 
 class SkillFrontmatterContract(BaseModel):
     """Contratto strict per il frontmatter YAML di .agents/skills/<Nome>/SKILL.md."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
     name: str = Field(min_length=1, description="Identificatore univoco della skill")
     description: str = Field(min_length=1, description="Descrizione breve della skill")
-    version: str = Field(default=VERSION, description="Versione del playbook")
+    version: str = Field(default=SCHEMA_VERSION, description="Versione del playbook")
     domain_id: DomainIdLiteral = Field(description="Dominio SSOT di appartenenza")
     native_subagent: str = Field(
         default="", description="Sub-agente nativo associato alla skill"
     )
-    dashboard_node: Optional[int] = Field(
-        default=None, ge=0, description="Indice nodo nella dashboard NK-Orchestrator"
+    dashboard_node: Optional[Union[int, str]] = Field(
+        default=None, description="Indice numerico o nome nodo nella dashboard NK-Orchestrator"
     )
     default_mode: ExecutionModeDefaultLiteral = Field(
         default="mode_c", description="Modalita operativa predefinita"
@@ -57,15 +58,33 @@ class SkillFrontmatterContract(BaseModel):
     thinking_level: Optional[str] = Field(default=None, description="Livello reasoning")
     nk_tas_audit: Optional[str] = Field(default=None, description="Tag audit TAS")
 
+    @field_validator("dashboard_node")
+    @classmethod
+    def _validate_dashboard_node(
+        cls, v: Optional[Union[int, str]]
+    ) -> Optional[Union[int, str]]:
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            raise ValueError("dashboard_node non puo essere bool.")
+        if isinstance(v, int):
+            if v < 0:
+                raise ValueError("dashboard_node intero deve essere >= 0.")
+            return v
+        clean = str(v).strip()
+        if not clean:
+            raise ValueError("dashboard_node stringa non puo essere vuoto.")
+        return clean
+
 
 class AgentFrontmatterContract(BaseModel):
     """Contratto strict per il frontmatter YAML di .agents/agents/<Nome>/agent.md."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
     name: str = Field(min_length=1, description="Identificatore univoco del sub-agente")
     description: str = Field(min_length=1, description="Descrizione del sub-agente")
-    version: str = Field(default=VERSION, description="Versione del profilo")
+    version: str = Field(default=SCHEMA_VERSION, description="Versione del profilo")
     subagent: bool = Field(default=True, description="Flag di profilo sub-agente")
     mainAgent: bool = Field(default=False, description="Flag agente principale")
     domain_id: DomainIdLiteral = Field(description="Dominio SSOT di appartenenza")
@@ -90,34 +109,51 @@ class AgentFrontmatterContract(BaseModel):
 
 
 class RegistryManifestContract(BaseModel):
-    """Contratto strict per nk_genome/nk_registry_manifest.json."""
+    """Contratto strict allineato a nk_genome/nk_registry_manifest.json."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
-    schema_version: str = Field(default=VERSION)
-    milestone_anchor_id: str = Field(min_length=1)
-    generated_at_utc: str = Field(min_length=1)
-    total_domains: int = Field(ge=1)
-    total_skills: int = Field(ge=1)
-    total_native_agents: int = Field(ge=0)
-    total_scripts: int = Field(ge=1)
-    skills_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
-    native_agents_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
-    scripts_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
-    dashboard_nodes: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
+    version: str = Field(default=SCHEMA_VERSION, min_length=1)
+    generated_at: str = Field(min_length=1)
+    shards: Dict[str, str] = Field(default_factory=dict)
+    summary: Dict[str, int] = Field(default_factory=dict)
     domains: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
+    skills_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
+    scripts_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
+    intent_dispatch_table: Dict[str, JsonValue] = Field(default_factory=dict)
+    global_hygiene_profile: Dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class DomainShardContract(BaseModel):
-    """Contratto strict per i singoli shard nk_genome/shards/DOM-00..06.json."""
+    """Contratto strict allineato agli shard nk_genome/shards/DOM-00..06.json."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
-    schema_version: str = Field(default=VERSION)
-    domain_id: str = Field(min_length=1)
-    milestone_anchor_id: str = Field(min_length=1)
+    domain_id: ShardDomainIdLiteral
+    domain: Optional[Dict[str, JsonValue]] = None
     skills_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
     native_agents_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
     scripts_index: Dict[str, Dict[str, JsonValue]] = Field(default_factory=dict)
-    intent_dispatch_table: Dict[str, List[str]] = Field(default_factory=dict)
-    metadata: Dict[str, JsonValue] = Field(default_factory=dict)
+    intent_dispatch_table: Dict[str, JsonValue] = Field(default_factory=dict)
+    name: Optional[str] = None
+    version: Optional[str] = None
+    release_version: Optional[str] = None
+    milestone_anchor_id: Optional[str] = None
+    global_hygiene_profile: Optional[Dict[str, JsonValue]] = None
+    docs_and_setup_index: Optional[Dict[str, JsonValue]] = None
+    plugin_mirrors: Optional[List[str]] = None
+    summary: Optional[Dict[str, int]] = None
+    test_suites: Optional[List[str]] = None
+    artifacts: Optional[Dict[str, str]] = None
+
+    @model_validator(mode="after")
+    def _validate_shard_shape(self) -> DomainShardContract:
+        if self.domain_id == "DOM-00":
+            if self.docs_and_setup_index is None or self.plugin_mirrors is None:
+                raise ValueError("DOM-00 richiede docs_and_setup_index e plugin_mirrors.")
+        elif self.domain_id == "DOM-06":
+            if self.test_suites is None or self.artifacts is None:
+                raise ValueError("DOM-06 richiede test_suites e artifacts.")
+        elif not self.domain:
+            raise ValueError(f"{self.domain_id} richiede l'oggetto domain.")
+        return self

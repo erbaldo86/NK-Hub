@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Loop di convergenza RSI (G1..G5), telemetria SHA-256 con mutex Win32 e re-export CoVe."""
+"""Loop di convergenza RSI (G1..G5), telemetria SHA-256 con mutex unificato e re-export CoVe."""
 
 from __future__ import annotations
 
@@ -8,15 +8,15 @@ import hashlib
 import inspect
 import json
 import os
-import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.tas_ssot_io import read_last_jsonl_entry
-from _internal.nk_common.win32_mutex import create_or_open_named_mutex, release_win32_mutex
+from _internal.nk_common.win32_mutex import create_or_open_named_mutex, release_win32_mutex  # noqa: F401
 from _internal.rsi_convergence_engine.constants import _TELEMETRY_LOCK, RSIDefectVector, RSIIterationRecord, RSISessionReport
+from _internal.rsi_convergence_engine.lane_audit_helpers import telemetry_file_mutex
 from _internal.rsi_convergence_engine.profiles import compute_delta
 from _internal.rsi_convergence_engine.sast_scanner import (
     extract_cove_args_tail as _extract_cove_args_tail,
@@ -55,22 +55,13 @@ def get_last_telemetry_hash_impl(engine: Any) -> str:
 
 @contextmanager
 def _telemetry_file_mutex(telemetry_path: Path) -> Iterator[None]:
-    """Context manager fail-closed per mutex Win32 su rsi_telemetry.jsonl."""
-    h_mutex: Optional[int] = None
-    if sys.platform == "win32":
-        norm_path = str(telemetry_path.resolve()).lower().replace("/", "\\").rstrip("\\")
-        sig = hashlib.sha256(norm_path.encode("utf-8")).hexdigest()[:12]
-        h_mutex, acquired, lock_err = create_or_open_named_mutex(f"Local\\NK_RSITelemetry_{sig}", wait_ms=5000)
-        if not acquired:
-            raise RuntimeError(f"Impossibile acquisire mutex Win32 su rsi_telemetry.jsonl: {lock_err or 'timeout'}")
-    try:
+    """Context manager fail-closed per mutex cross-platform unificato su rsi_telemetry.jsonl."""
+    with telemetry_file_mutex(telemetry_path, wait_ms=5000):
         yield
-    finally:
-        release_win32_mutex(h_mutex)
 
 
 def append_telemetry_record_impl(engine: Any, record: RSIIterationRecord) -> RSIIterationRecord:
-    """Aggiunge in modo fail-closed sotto Win32 Named Mutex un record alla catena SHA-256."""
+    """Aggiunge in modo fail-closed sotto FailClosedNamedMutex un record alla catena SHA-256."""
     with _TELEMETRY_LOCK, _telemetry_file_mutex(engine.telemetry_path):
         engine.telemetry_path.parent.mkdir(parents=True, exist_ok=True)
         prev_hash = engine._get_last_telemetry_hash()

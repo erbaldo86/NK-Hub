@@ -99,13 +99,13 @@ def _oracle_lock_sha256(root: Path) -> str:
 
 
 def attach_commit_train_anchor_fields(root: Path, snap: Dict[str, Any]) -> Dict[str, Any]:
-    """Arricchisce lo snapshot di integrita con head Commit Train e hash hooks.json."""
+    """Arricchisce lo snapshot di integrita con head Commit Train (-1 su errore, EX-14) e hooks.json."""
     try:
         head = read_commit_train_head(root, verify_hmac=False)
         seq_val = int(head.get("seq", 0))
         head_hash = str(head.get("last_record_hash") or GENESIS_HASH)
     except Exception:
-        seq_val, head_hash = 0, GENESIS_HASH
+        seq_val, head_hash = -1, ""
     return {**snap, "commit_train_seq": seq_val, "commit_train_head_hash": head_hash, "hooks_json_sha256": resolve_hooks_config_sha256(root)}
 
 
@@ -120,6 +120,23 @@ def _read_live_cache_anchor(root: Path) -> Tuple[str, str, Dict[str, List[int]],
         return live_oracle, live_hooks, live_mtimes, -1, ""
 
 
+def _cached_snapshot_matches(
+    cached: Dict[str, Any], live_state: Tuple[str, str, Dict[str, List[int]], int, str], eff_ttl: float, eff_now: float,
+) -> bool:
+    """Verifica coerenza TTL, seq Commit Train, hash config e directory mtime della cache."""
+    age = eff_now - float(cached.get("cached_at", -1.0))
+    live_oracle, live_hooks, live_mtimes, live_seq, live_hash = live_state
+    return (
+        0.0 <= age <= eff_ttl
+        and live_seq >= 0
+        and cached.get("oracle_lock_sha256") == live_oracle
+        and cached.get("hooks_json_sha256") == live_hooks
+        and int(cached.get("commit_train_seq", -2)) == live_seq
+        and cached.get("commit_train_head_hash") == live_hash
+        and cached.get("dir_mtimes") == live_mtimes
+    )
+
+
 def _try_load_cached_snapshot(
     cache_file: Path, key_bytes: bytes, eff_ttl: float, eff_now: float,
     live_state: Tuple[str, str, Dict[str, List[int]], int, str],
@@ -132,25 +149,17 @@ def _try_load_cached_snapshot(
         return None
     if not isinstance(cached, dict) or not verify_commit_train_signature(cached, key_bytes):
         return None
-    age = eff_now - float(cached.get("cached_at", -1.0))
-    live_oracle, live_hooks, live_mtimes, live_seq, live_hash = live_state
-    matches = (
-        0.0 <= age <= eff_ttl
-        and cached.get("oracle_lock_sha256") == live_oracle
-        and cached.get("hooks_json_sha256") == live_hooks
-        and int(cached.get("commit_train_seq", -2)) == live_seq
-        and cached.get("commit_train_head_hash") == live_hash
-        and cached.get("dir_mtimes") == live_mtimes
-    )
     snap = cached.get("snapshot")
-    return dict(snap) if (matches and isinstance(snap, dict)) else None
+    if isinstance(snap, dict) and _cached_snapshot_matches(cached, live_state, eff_ttl, eff_now):
+        return dict(snap)
+    return None
 
 
 def compute_or_load_session_start_snapshot(
     root: Path, compute_fn: Callable[[], Dict[str, Any]], *, ttl_sec: float = MAX_SESSION_CACHE_TTL_SEC,
     key_path: Optional[Union[str, Path]] = None, now_ts: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], bool]:
-    """Carica cache SessionStart firmata HMAC se fresca e coerente, altrimenti ricalcola."""
+    """Carica cache SessionStart firmata HMAC se fresca e coerente, altrimenti ricalcola (EX-14 seq>=0)."""
     eff_ttl = min(max(1.0, float(ttl_sec)), MAX_SESSION_CACHE_TTL_SEC)
     eff_now = time.time() if now_ts is None else float(now_ts)
     cache_file = _get_hooks_temp_dir() / f"session_start_cache_{repo_path_hash12(root)}.json"
@@ -159,14 +168,16 @@ def compute_or_load_session_start_snapshot(
     if (hit := _try_load_cached_snapshot(cache_file, key_bytes, eff_ttl, eff_now, live_state)) is not None:
         return hit, True
     fresh = attach_commit_train_anchor_fields(root, compute_fn())
-    record: Dict[str, Any] = {
-        "cached_at": eff_now, "oracle_lock_sha256": live_state[0], "hooks_json_sha256": live_state[1],
-        "commit_train_seq": int(fresh.get("commit_train_seq", 0)),
-        "commit_train_head_hash": str(fresh.get("commit_train_head_hash") or GENESIS_HASH),
-        "dir_mtimes": live_state[2], "snapshot": fresh,
-    }
-    record["hmac_sha256"] = sign_commit_train_payload(record, key_bytes)
-    _write_json_atomic_safe(cache_file, record)
+    seq_i = int(fresh.get("commit_train_seq", -1))
+    if seq_i >= 0 and live_state[3] >= 0:
+        record: Dict[str, Any] = {
+            "cached_at": eff_now, "oracle_lock_sha256": live_state[0], "hooks_json_sha256": live_state[1],
+            "commit_train_seq": seq_i,
+            "commit_train_head_hash": str(fresh.get("commit_train_head_hash") or GENESIS_HASH),
+            "dir_mtimes": live_state[2], "snapshot": fresh,
+        }
+        record["hmac_sha256"] = sign_commit_train_payload(record, key_bytes)
+        _write_json_atomic_safe(cache_file, record)
     return fresh, False
 
 

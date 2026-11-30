@@ -16,17 +16,14 @@ _DEFAULT_IO_DELAYS: Tuple[float, ...] = (0.01, 0.02, 0.04, 0.08, 0.16)
 
 
 def win_long_path(path: Union[str, Path]) -> Path:
-    """Applica il prefisso esteso Win32 \\\\?\\ ai percorsi Windows lunghi (>= 240 char)."""
+    """Applica il prefisso esteso Win32 \\\\?\\ ai percorsi Windows lunghi (>= 240 char) senza resolve()."""
     path_obj = Path(path)
     raw_str = str(path_obj)
     if os.name != "nt":
         return path_obj
     if raw_str.startswith("\\\\?\\"):
         return path_obj
-    try:
-        resolved_str = str(path_obj.resolve())
-    except Exception:
-        resolved_str = os.path.abspath(raw_str)
+    resolved_str = os.path.abspath(raw_str)
     if resolved_str.startswith("\\\\?\\"):
         return Path(resolved_str)
     if len(resolved_str) >= 240 or len(raw_str) >= 240:

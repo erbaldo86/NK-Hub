@@ -139,7 +139,7 @@ def get_traffic_light_status_impl(
     actual_context_tokens: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Calcola lo stato semaforico in base a step, token e profilo."""
-    active_profile = (profile or sentry.profile or "standard").lower().strip()
+    active_profile = (profile or sentry.profile or "generation").lower().strip()
     if isinstance(step_count, bool) or not isinstance(step_count, int):
         step_count = 0
     if isinstance(estimated_tokens, bool) or not isinstance(estimated_tokens, int):
@@ -180,7 +180,7 @@ def get_traffic_light_status_impl(
         status = "GREEN"
         recommendation = "Nominal execution. Context is lean and responsive."
     elif step_count < red_steps and effective_tokens < red_tokens:
-        status = "YELLOW"
+        status = "WARN"
         recommendation = (
             "Warning: Context saturation nearing threshold. Delegate heavy tasks to subagents."
         )
@@ -210,7 +210,7 @@ def build_standalone_report_impl(
     sentry: Any, profile: Optional[str] = None
 ) -> Dict[str, Any]:
     """Costruisce un rapporto GREEN in modalita CLI_STANDALONE."""
-    active_profile = (profile or sentry.profile or "standard").lower().strip()
+    active_profile = (profile or sentry.profile or "generation").lower().strip()
     return {
         "status": "GREEN",
         "mode": "CLI_STANDALONE",

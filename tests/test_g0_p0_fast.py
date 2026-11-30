@@ -169,9 +169,12 @@ def test_c003_governance_hmac_v2_mint_verify_and_tamper(
     tampered = tok[:-1] + ("0" if tok[-1] != "0" else "1")
     with pytest.raises(ga.TwoPhaseCommitError):
         ga.verify_governance_token(tampered, "Override C-003 valid", staging_manifest_sha256=m_sha)
-    exp_tok = ga.mint_governance_token("Override C-003 valid", ts=int(time.time()) - 1000, token_version="v2")
+    exp_tok = ga.mint_governance_token("Override C-003 valid", ts=int(time.time()) - 1000, token_version="v2", staging_manifest_sha256=m_sha)
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(exp_tok, "Override C-003 valid", ttl_sec=60)
+        ga.verify_governance_token(exp_tok, "Override C-003 valid", ttl_sec=60, staging_manifest_sha256=m_sha)
+    unbound_tok = ga.mint_governance_token("Override C-003 valid", token_version="v2")
+    with pytest.raises(ga.TwoPhaseCommitError):
+        ga.verify_governance_token(unbound_tok, "Override C-003 valid", staging_manifest_sha256=m_sha)
     ok_replay = ga.verify_governance_token(tok, "Override C-003 valid", consume_nonce=True, staging_manifest_sha256=m_sha)
     assert ok_replay["valid"] is True
     with pytest.raises(ga.TwoPhaseCommitError):

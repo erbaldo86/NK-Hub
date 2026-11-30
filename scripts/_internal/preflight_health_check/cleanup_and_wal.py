@@ -4,24 +4,39 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional
 
 from _internal.nk_common.constants import VERSION as _COMMON_VERSION
 from _internal.nk_common.io import atomic_write_text
-from _internal.nk_common.nvme_mirror_helpers import safe_rmtree
+from _internal.nk_common.nvme_mirror_helpers import safe_rmtree  # noqa: F401
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.parallel_cli_ops import gc_stale_nk_parallel_dirs
+from _internal.nk_common.staging_manifest import is_reparse_entry  # noqa: F401
 from _internal.nk_common.win32_mutex import (
     create_or_open_named_mutex,  # noqa: F401
     get_named_mutex_name,
-    get_repo_batch_mutex_name,
+    get_repo_batch_mutex_name,  # noqa: F401
     release_win32_mutex,  # noqa: F401
 )
 from _internal.preflight_health_check.temp_gc import gc_stale_temp_artifacts
+from _internal.preflight_health_check.wal_hygiene import (  # noqa: F401
+    _cleanup_empty_wal_dirs,
+    _ensure_wal_quarantine_dir,
+    _is_regular_wal_entry,
+    _is_stale_uncommitted_wal,
+    _purge_stale_wal_entries_locked,
+    _quarantine_or_remove_wal,
+    _quarantine_stale_wal_files,
+    canonical_wal_directories,
+    check_and_purge_stale_wals,
+    is_committed_wal,
+    is_wal_filename,
+    safe_remove_dir,
+    safe_remove_file,
+    scan_workspace_once,
+)
 
 VERSION: str = _COMMON_VERSION
 DEFAULT_VERSION: str = VERSION
@@ -45,96 +60,6 @@ def _write_anchor_atomic(anchor_path: Path, text: str, workspace_root: Optional[
         ok, err = atomic_write_text(anchor_path, text)
         if not ok:
             raise OSError(err or f"Atomic write failed for {anchor_path}")
-
-
-def safe_remove_dir(dir_path: Path) -> bool:
-    """Rimuove un albero di directory scollegando prima junction e reparse point."""
-    return safe_rmtree(dir_path)
-
-
-def safe_remove_file(file_path: Path) -> bool:
-    """Rimuove un singolo file gestendo i permessi su Windows."""
-    if not file_path.exists():
-        return True
-    try:
-        os.chmod(file_path, stat.S_IWRITE)
-        file_path.unlink()
-        return True
-    except Exception:
-        return not file_path.exists()
-
-
-def canonical_wal_directories(workspace_root: Path) -> Tuple[Path, ...]:
-    """Restituisce l'elenco chiuso delle directory .wal canoniche."""
-    return (
-        workspace_root / ".wal",
-        workspace_root / "scripts" / ".wal",
-        workspace_root / "scripts" / "schemas" / ".wal",
-        workspace_root / "tests" / ".wal",
-        workspace_root / "nk_genome" / ".wal",
-        workspace_root / "nk_tracking" / ".wal",
-        workspace_root / ".agents" / ".wal",
-        workspace_root / ".staging" / ".wal",
-    )
-
-
-def is_wal_filename(fname: str) -> bool:
-    """Restituisce True se il nome appartiene a un file WAL."""
-    return (
-        fname.endswith(".wal")
-        or fname.endswith(".wal_2pc.jsonl")
-        or ".wal_tmp" in fname
-    )
-
-
-def scan_workspace_once(checker: Any) -> Tuple[List[Path], List[Path], List[Path]]:
-    """Scansiona con os.scandir piatto solo le directory .wal canoniche."""
-    if checker._cached_walk is not None:
-        return checker._cached_walk
-
-    cache_dirs: List[Path] = []
-    wal_files: List[Path] = []
-    wal_dirs: List[Path] = []
-    seen_files: Set[Path] = set()
-    quarantine_dir = (checker.workspace_root / ".wal" / "quarantine").resolve()
-
-    for wdir in checker._canonical_wal_directories():
-        if not wdir.exists() or not wdir.is_dir():
-            continue
-        wal_dirs.append(wdir)
-        try:
-            with os.scandir(wdir) as it:
-                for entry in it:
-                    if entry.is_dir(follow_symlinks=False):
-                        continue
-                    if entry.is_file(follow_symlinks=False) and checker._is_wal_filename(entry.name):
-                        fpath = Path(entry.path)
-                        if fpath.parent.resolve() != quarantine_dir and fpath not in seen_files:
-                            seen_files.add(fpath)
-                            wal_files.append(fpath)
-        except OSError:
-            continue
-
-    for shallow_dir in (
-        checker.workspace_root,
-        checker.workspace_root / ".staging",
-        checker.tracking_dir,
-    ):
-        if not shallow_dir.exists() or not shallow_dir.is_dir():
-            continue
-        try:
-            with os.scandir(shallow_dir) as it:
-                for entry in it:
-                    if entry.is_file(follow_symlinks=False) and checker._is_wal_filename(entry.name):
-                        fpath = Path(entry.path)
-                        if fpath not in seen_files:
-                            seen_files.add(fpath)
-                            wal_files.append(fpath)
-        except OSError:
-            continue
-
-    checker._cached_walk = (cache_dirs, wal_files, wal_dirs)
-    return checker._cached_walk
 
 
 def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
@@ -185,6 +110,9 @@ def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
                 elif not valid_lines:
                     passed = False
                     details.append("session_anchor.jsonl contains corrupted JSONL.")
+                else:
+                    passed = False
+                    details.append("session_anchor.jsonl contains corrupted or duplicate JSONL entries.")
         except Exception as exc:
             passed = False
             details.append(f"Error reading session_anchor.jsonl: {exc}")
@@ -215,11 +143,7 @@ def _maybe_gc_temp(workspace_root: Path, auto_fix: bool) -> Optional[Dict[str, A
 
 def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     """Pulisce cartelle temporanee orfane, .patch in stashes e garantisce manifests/."""
-    orphan_dirs = [
-        checker.workspace_root / ".commit_ready",
-        checker.workspace_root / ".sandbox_tmp",
-        checker.workspace_root / ".temp_sandbox",
-    ]
+    orphan_dirs = [checker.workspace_root / ".commit_ready", checker.workspace_root / ".sandbox_tmp", checker.workspace_root / ".temp_sandbox"]
     cleaned: List[str] = []
     passed = True
     for d in orphan_dirs:
@@ -230,7 +154,6 @@ def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
             else:
                 passed = False
                 cleaned.append(f"Orphan found: {d.name}")
-
     if checker.stashes_dir.exists() and checker.stashes_dir.is_dir():
         for pf in sorted(checker.stashes_dir.glob("*.patch")):
             if auto_fix:
@@ -242,94 +165,11 @@ def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
         if auto_fix and checker.stashes_dir.exists() and not any(checker.stashes_dir.iterdir()):
             if safe_remove_dir(checker.stashes_dir):
                 cleaned.append("handoff/stashes")
-
     if checker.tracking_dir.exists() and not checker.manifests_dir.exists() and auto_fix:
         checker.manifests_dir.mkdir(parents=True, exist_ok=True)
         cleaned.append("nk_tracking/manifests")
-
     staging_dir = checker.workspace_root / ".staging"
     if not staging_dir.exists() and auto_fix:
         staging_dir.mkdir(exist_ok=True)
         (staging_dir / ".gitkeep").touch(exist_ok=True)
-
-    return {
-        "passed": passed,
-        "cleaned_directories": cleaned,
-        "parallel_gc": _maybe_gc_parallel(auto_fix),
-        "temp_gc": _maybe_gc_temp(checker.workspace_root, auto_fix),
-        "manifests_exists": checker.manifests_dir.exists(),
-        "details": "Staging and stashes hygiene verified." if passed else f"Orphan items: {cleaned}",
-    }
-
-
-def is_committed_wal(wal_file: Path) -> bool:
-    """Restituisce True solo se l'ultimo record valido del file WAL e COMMITTED."""
-    try:
-        raw = wal_file.read_text(encoding="utf-8", errors="replace").strip()
-        if not raw:
-            return False
-        try:
-            obj = json.loads(raw)
-            if isinstance(obj, dict):
-                return str(obj.get("state", "")).strip().upper() == "COMMITTED"
-            return False
-        except Exception:
-            pass
-        for ln in reversed(raw.splitlines()):
-            ln_s = ln.strip()
-            if not ln_s:
-                continue
-            try:
-                rec = json.loads(ln_s)
-            except Exception:
-                return False
-            if not isinstance(rec, dict):
-                return False
-            return str(rec.get("state", "")).strip().upper() == "COMMITTED"
-    except Exception:
-        pass
-    return False
-
-
-def _purge_stale_wal_entries_locked(
-    stale_wal_files: List[Path], stale_wal_dirs: List[Path], root_wal_dir: Path
-) -> int:
-    purged_count = 0
-    for wf in stale_wal_files:
-        if safe_remove_file(wf):
-            purged_count += 1
-    for wd in stale_wal_dirs:
-        try:
-            if wd.resolve() != root_wal_dir and wd.exists() and not any(wd.iterdir()):
-                safe_remove_dir(wd)
-        except OSError:
-            continue
-    return purged_count
-
-
-def check_and_purge_stale_wals(
-    checker: Any, auto_fix: bool, ttl_seconds: float = 60.0
-) -> Dict[str, Any]:
-    """Scansiona le directory .wal canoniche ed elimina i WAL scaduti sotto mutex L1."""
-    now = time.time()
-    _, wal_candidates, stale_wal_dirs = checker._scan_workspace_once()
-    stale_wal_files: List[Path] = []
-    for f_path in wal_candidates:
-        try:
-            if f_path.exists() and (now - f_path.stat().st_mtime) > ttl_seconds and not checker._is_committed_wal(f_path):
-                stale_wal_files.append(f_path)
-        except OSError:
-            pass
-
-    purged_count = 0
-    root_wal_dir = (checker.workspace_root / ".wal").resolve()
-    if auto_fix and (stale_wal_files or stale_wal_dirs):
-        with FailClosedNamedMutex(get_repo_batch_mutex_name(checker.workspace_root), wait_ms=3000):
-            purged_count = _purge_stale_wal_entries_locked(stale_wal_files, stale_wal_dirs, root_wal_dir)
-
-    return {
-        "passed": True if auto_fix else (len(stale_wal_files) == 0),
-        "ttl_seconds": ttl_seconds,
-        "stale_wals_detected": len(stale_wal_files),
-        "purged_count": purged_count,
-    }
+    return {"passed": passed, "cleaned_directories": cleaned, "parallel_gc": _maybe_gc_parallel(auto_fix), "temp_gc": _maybe_gc_temp(checker.workspace_root, auto_fix), "manifests_exists": checker.manifests_dir.exists(), "details": "Staging and stashes hygiene verified." if passed else f"Orphan items: {cleaned}"}

@@ -110,7 +110,7 @@ def create_or_open_named_mutex(
     *,
     k32: Any = None,
 ) -> Tuple[Optional[int], bool, Optional[str]]:
-    """Crea/apre e attende un Named Mutex Win32 restituendo (handle, acquired, error)."""
+    """Crea/apre e attende un Named Mutex Win32 fail-closed restituendo (handle, acquired, error)."""
     if sys.platform != "win32":
         return None, False, "non_win32"
     active_k32 = k32 if k32 is not None else get_kernel32()
@@ -126,16 +126,6 @@ def create_or_open_named_mutex(
         clear_win32_last_error()
         handle = active_k32.CreateMutexW(None, False, mutex_name)
         err = get_win32_last_error()
-        if (
-            (not handle or handle == invalid_h)
-            and err == ERROR_ACCESS_DENIED
-            and mutex_name.startswith("Global\\")
-        ):
-            local_name = "Local\\" + mutex_name.split("\\", 1)[1]
-            clear_win32_last_error()
-            handle = active_k32.CreateMutexW(None, False, local_name)
-            err = get_win32_last_error()
-
         if not handle or handle == invalid_h:
             return None, False, f"create_mutex_failed:{err}"
 

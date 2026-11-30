@@ -46,6 +46,20 @@ from _internal.rsi_convergence_engine.vibe_report_helpers import (
 )
 
 
+def _call_audit_report_with_hmac(audit_fn: Any, report: Any, root: Optional[Path], strict_verify: bool) -> Dict[str, Any]:
+    try:
+        params = inspect.signature(audit_fn).parameters
+        has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params, has_kw = {}, False
+    kw: Dict[str, Any] = {}
+    if root is not None and (has_kw or "repo_root" in params):
+        kw["repo_root"] = root
+    if strict_verify and (has_kw or "require_hmac" in params):
+        kw["require_hmac"] = True
+    return audit_fn(report, **kw) if kw else audit_fn(report)
+
+
 def _build_qd_dispatch_kwargs(
     qd_params: Any, allowed_files: Optional[Union[str, Sequence[str]]], eff_prod: bool, lane_id: Optional[str], staging_dir: Optional[Path]
 ) -> Dict[str, Any]:
@@ -73,11 +87,12 @@ def dispatch_quality_frontend_audit_ext(
 
 def record_dast_gate_result_ext(
     dast_report: Optional[Any], measured_components: List[str], checks: Dict[str, Any], violations: List[str],
+    *, repo_root: Optional[Path] = None, strict_verify: bool = False,
 ) -> int:
-    """Valuta un eventuale DAST report e restituisce il conteggio high_findings."""
+    """Valuta un eventuale DAST report (con HMAC se presente/strict) e restituisce high_findings."""
     if dast_report is None:
         return 0
-    dast_res = audit_dast_report_payload(dast_report)
+    dast_res = _call_audit_report_with_hmac(audit_dast_report_payload, dast_report, repo_root, strict_verify)
     checks["dast_report"] = dast_res
     measured_components.append("dast_report")
     violations.extend(dast_res.get("violations", []))
@@ -87,11 +102,12 @@ def record_dast_gate_result_ext(
 def record_coverage_gate_result_ext(
     coverage_report: Optional[Any], measured_components: List[str],
     unmeasured_components: List[str], checks: Dict[str, Any], violations: List[str],
+    *, repo_root: Optional[Path] = None, strict_verify: bool = False,
 ) -> int:
-    """Valuta un eventuale report coverage e registra high_findings fail-closed."""
+    """Valuta un eventuale report coverage (con HMAC se presente/strict) e registra high_findings fail-closed."""
     if coverage_report is None:
         return 0
-    cov_res = audit_coverage_report_payload(coverage_report)
+    cov_res = _call_audit_report_with_hmac(audit_coverage_report_payload, coverage_report, repo_root, strict_verify)
     checks["coverage_report"] = cov_res
     (measured_components if cov_res.get("passed", False) else unmeasured_components).append("coverage_report")
     violations.extend(cov_res.get("violations", []))
@@ -102,11 +118,11 @@ def evaluate_holdout_gate_ext(
     engine: Any, root: Path, strict_verify: bool, dast_chk: Any, checks: Dict[str, Any], violations: List[str],
     *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> int:
-    """Calcola f_holdout da DAST report ed eventuale Canary Holdout in strict_verify."""
+    """Calcola f_holdout da DAST report ed eventuale Canary Holdout con priorita prod su staging (G45-07)."""
     f_holdout = int(dast_chk.get("f_holdout", 0)) if isinstance(dast_chk, dict) else 0
     stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
     cand_canary: Optional[Path] = None
-    for p in (stg_dir / "nk_tracking" / "canary_v1.json", root / "nk_tracking" / "canary_v1.json"):
+    for p in (root / "nk_tracking" / "canary_v1.json", stg_dir / "nk_tracking" / "canary_v1.json"):
         if p.is_file():
             cand_canary = p
             break
@@ -134,7 +150,7 @@ def audit_builder_ecosystem_gates_ext(
     checks: Dict[str, Any], violations: List[str], *, allowed_files: Optional[Union[str, Sequence[str]]] = None,
     scan_prod_frontend: bool = False, dast_report: Optional[Any] = None,
     coverage_report: Optional[Any] = None, profile: str = "code_rsi",
-    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, strict_verify: bool = False,
 ) -> Dict[str, int]:
     """Esegue twin parity, quality-diff AST, frontend, mutation, DAST e coverage gate."""
     twin_kw = build_lane_optional_kwargs(_audit_twin_manifest_parity, {}, lane_id=lane_id, staging_dir=staging_dir)
@@ -148,13 +164,13 @@ def audit_builder_ecosystem_gates_ext(
     if not qd_res.get("skipped"):
         measured_components.append("quality_diff_and_frontend")
     violations.extend(qd_res.get("violations", []))
-    mut_res = audit_mutation_report_payload(mutation_report)
+    mut_res = _call_audit_report_with_hmac(audit_mutation_report_payload, mutation_report, root, strict_verify)
     if mutation_report is not None:
         checks["mutation_gate"] = mut_res
         measured_components.append("mutation_gate")
         violations.extend(mut_res.get("violations", []))
-    dast_high = record_dast_gate_result_ext(dast_report, measured_components, checks, violations)
-    cov_high = record_coverage_gate_result_ext(coverage_report, measured_components, unmeasured_components, checks, violations)
+    dast_high = record_dast_gate_result_ext(dast_report, measured_components, checks, violations, repo_root=root, strict_verify=strict_verify)
+    cov_high = record_coverage_gate_result_ext(coverage_report, measured_components, unmeasured_components, checks, violations, repo_root=root, strict_verify=strict_verify)
     checks["ast_mock_and_taint"] = scan_staging_ast_mock_and_taint_ext(root, violations, lane_id=lane_id, staging_dir=staging_dir)
     qd_scope = int(qd_res.get("semantic_drift_findings", 0))
     return {

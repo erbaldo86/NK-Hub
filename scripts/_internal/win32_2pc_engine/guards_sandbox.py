@@ -11,7 +11,10 @@ import inspect
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from _internal.nk_common.report_signing import verify_report_payload
+from _internal.nk_common.staging_manifest import is_reparse_entry, is_valid_sha256_hex
 
 from . import constants as _consts
 from .constants import TwoPhaseCommitError
@@ -28,6 +31,7 @@ _POSITIVE_SANDBOX_STATUSES = frozenset(
 _POSITIVE_SANDBOX_OUTCOMES = frozenset(
     ("PASS", "PASSED", "OK", "CLEAN", "BENIGN", "SAFE", "NO_EXPLOIT")
 )
+_VALID_SANDBOX_PROFILES = frozenset(("builder", "evaluator"))
 
 
 def _has_nested_holdout_failure(payload: Dict[str, Any]) -> bool:
@@ -63,15 +67,30 @@ def _has_holdout_failure(payload: Dict[str, Any]) -> bool:
     return False
 
 
+def _has_sub_report_failure(payload: Dict[str, Any]) -> bool:
+    """Verifica holdout e sotto-blocchi ast_guard, pytest, sandbox_cleaned e profile."""
+    if _has_holdout_failure(payload) or payload.get("sandbox_cleaned") is False:
+        return True
+    if "profile" in payload and str(payload.get("profile") or "").strip().lower() not in _VALID_SANDBOX_PROFILES:
+        return True
+    for key in ("ast_guard", "pytest"):
+        sub = payload.get(key)
+        if sub is None:
+            continue
+        if not isinstance(sub, dict):
+            return True
+        if sub.get("passed") is False or (sub.get("executed") is True and sub.get("passed") is not True):
+            return True
+    return False
+
+
 def _has_sandbox_failure_flag(
     payload: Dict[str, Any], status_val: str, outcome_val: str
 ) -> bool:
-    """Rileva flag di fallimento, timeout, OOM, holdout, exit_code != 0 o stati bloccati."""
+    """Rileva flag di fallimento, timeout, OOM, holdout, exit_code != 0, sub-report o stati bloccati."""
     if payload.get("passed") is False or payload.get("dast_passed") is False or payload.get("success") is False:
         return True
-    if _has_holdout_failure(payload):
-        return True
-    if payload.get("timed_out") is True or payload.get("memory_exceeded") is True:
+    if _has_sub_report_failure(payload) or payload.get("timed_out") is True or payload.get("memory_exceeded") is True:
         return True
     rc = payload.get("exit_code")
     if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
@@ -104,27 +123,103 @@ def _assert_sandbox_report_payload_valid(payload: Dict[str, Any]) -> None:
         )
 
 
+def _assert_valid_report_manifest_sha(payload: Dict[str, Any], require_manifest_sha: bool) -> None:
+    if not require_manifest_sha:
+        return
+    sig_meta = payload.get("report_signature")
+    sig_stg = str(sig_meta.get("staging_manifest_sha256") or "").strip().lower() if isinstance(sig_meta, dict) else ""
+    if not is_valid_sha256_hex(sig_stg):
+        raise TwoPhaseCommitError(
+            "Promozione bloccata: report sandbox privo di binding staging_manifest_sha256 valido."
+        )
+
+
+def _verify_report_hmac_envelope(
+    payload: Dict[str, Any],
+    repo_root: Optional[Path],
+    staging_manifest_sha256: Optional[str],
+    *,
+    require_manifest_sha: bool = False,
+) -> None:
+    """Verifica firma HMAC report sandbox dominio 'dast' e manifest SHA-256 in fail-closed."""
+    eff_root = repo_root if repo_root is not None else Path(str(payload.get("repo_root") or "."))
+    ok, reason = verify_report_payload("dast", payload, eff_root, staging_manifest_sha256)
+    if not ok:
+        raise TwoPhaseCommitError(f"Promozione bloccata: firma HMAC report sandbox non valida ({reason}).")
+    _assert_valid_report_manifest_sha(payload, require_manifest_sha)
+
+
+def _load_sandbox_report_payload(report: Union[Path, str, Dict[str, Any]]) -> Tuple[bool, Dict[str, Any]]:
+    """Carica il payload JSON del report controllando symlink e reparse point."""
+    from_file = isinstance(report, (str, Path))
+    if not from_file:
+        if not isinstance(report, dict):
+            raise TwoPhaseCommitError("Report sandbox non valido: atteso dizionario JSON.")
+        return False, report
+    report_path = Path(report)
+    if report_path.is_symlink() or is_reparse_entry(report_path) or is_reparse_entry(report_path.parent):
+        raise TwoPhaseCommitError(f"Reparse point vietato su report sandbox: {report_path}")
+    if not report_path.is_file():
+        raise TwoPhaseCommitError(f"Report sandbox assente: {report_path}")
+    loaded = json.loads(_win_long_path(report_path).read_text(encoding="utf-8-sig"))
+    if not isinstance(loaded, dict):
+        raise TwoPhaseCommitError("Report sandbox non valido: atteso dizionario JSON.")
+    return True, loaded
+
+
+def _must_verify_sandbox_sig(
+    from_file: bool, payload: Dict[str, Any], require_signature: Optional[bool]
+) -> bool:
+    if from_file:
+        return require_signature is not False
+    return require_signature is True or "report_signature" in payload
+
+
 def validate_sandbox_report_not_dry_run(
     report: Union[Path, str, Dict[str, Any]],
+    *,
+    repo_root: Optional[Path] = None,
+    staging_manifest_sha256: Optional[str] = None,
+    require_signature: Optional[bool] = None,
 ) -> None:
-    """Blocca la promozione 2PC se il report sandbox risulta eseguito in dry-run o fallito."""
-    if isinstance(report, (str, Path)):
-        report_path = Path(report)
-        if not report_path.is_file():
-            raise TwoPhaseCommitError(f"Report sandbox assente: {report_path}")
-        payload = json.loads(_win_long_path(report_path).read_text(encoding="utf-8-sig"))
-    else:
-        payload = report
-
-    if not isinstance(payload, dict):
-        raise TwoPhaseCommitError("Report sandbox non valido: atteso dizionario JSON.")
+    """Blocca 2PC se il report sandbox e dry-run, fallito, su reparse point o con HMAC/manifest non validi."""
+    from_file, payload = _load_sandbox_report_payload(report)
     _assert_sandbox_report_payload_valid(payload)
+    if _must_verify_sandbox_sig(from_file, payload, require_signature):
+        _verify_report_hmac_envelope(
+            payload, repo_root, staging_manifest_sha256, require_manifest_sha=(require_signature is True),
+        )
+
+
+def _call_dry_run_validator(
+    dry_run_fn: Any,
+    target: Any,
+    repo_root: Optional[Path],
+    staging_manifest_sha256: Optional[str],
+    require_signature: Optional[bool] = None,
+) -> None:
+    try:
+        params = inspect.signature(dry_run_fn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    kw: Dict[str, Any] = {}
+    if repo_root is not None and "repo_root" in params:
+        kw["repo_root"] = repo_root
+    if staging_manifest_sha256 is not None and "staging_manifest_sha256" in params:
+        kw["staging_manifest_sha256"] = staging_manifest_sha256
+    if require_signature is not None and "require_signature" in params:
+        kw["require_signature"] = require_signature
+    dry_run_fn(target, **kw)
 
 
 def _validate_sandbox_evidence_in_batch(
     sandbox_report: Optional[Union[str, Path, Dict[str, Any]]],
     staging_files: List[Path],
     staging_dir: Path,
+    *,
+    repo_root: Optional[Path] = None,
+    staging_manifest_sha256: Optional[str] = None,
+    require_signature: Optional[bool] = None,
 ) -> None:
     """Valida l'evidenza sandbox esplicita e gli eventuali report sandbox in staging."""
     dry_run_fn = _consts._get_facade_attr(
@@ -132,7 +227,7 @@ def _validate_sandbox_evidence_in_batch(
         validate_sandbox_report_not_dry_run,
     )
     if sandbox_report is not None:
-        dry_run_fn(sandbox_report)
+        _call_dry_run_validator(dry_run_fn, sandbox_report, repo_root, staging_manifest_sha256, require_signature)
     for stg_file in staging_files:
         rel_pos = stg_file.relative_to(staging_dir).as_posix().lower()
         fname = stg_file.name.lower()
@@ -141,7 +236,7 @@ def _validate_sandbox_evidence_in_batch(
             and fname.endswith(".json")
             and (fname.startswith("dast_report") or fname.startswith("sandbox_report"))
         ):
-            dry_run_fn(stg_file)
+            _call_dry_run_validator(dry_run_fn, stg_file, repo_root, staging_manifest_sha256, require_signature)
 
 
 def _build_ratchet_auth_kwargs(

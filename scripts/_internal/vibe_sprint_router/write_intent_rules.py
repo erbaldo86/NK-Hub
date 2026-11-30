@@ -231,6 +231,14 @@ _WRITE_ROOT_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("impost", ("imposta", "imposti", "imposter")),
     ("predispon", ("predisponi", "predisponga", "predispon")),
     ("predispor", ("predisporr", "predispor")),
+    ("puli", ("pulisc", "pulir", "ripulisc")),
+    ("bonific", ("bonific", "bonifica", "bonifichi", "bonificher")),
+    ("cleans", ("cleans", "cleanse")),
+    ("sfolt", ("sfoltisc", "sfoltir")),
+    ("consolid", ("consolid", "consolida", "consolidi", "consolider")),
+    ("unific", ("unific", "unifica", "unifichi", "unificher")),
+    ("gener", ("genera", "generi", "generer", "gener")),
+    ("migr", ("migra", "migri", "migrer")),
 )
 _WRITE_ROOT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
     (
@@ -248,6 +256,11 @@ _WRITE_ROOT_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
             r"(?!\s+con\s+analisi\s+(?:approfondita|multi-livello)\b)"
         ),
     ),
+)
+_ACTIONABLE_WRITE_NOUN_RE = re.compile(
+    r"\b(?:snellimento|ottimizzazione|pulizia|bonifica|refactoring|rifattorizzazione|"
+    r"rimozione|eliminazione|nuovo\s+checkpoint|aggiornamento)\b",
+    re.IGNORECASE,
 )
 _WRITE_IDIOM_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     (

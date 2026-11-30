@@ -195,14 +195,6 @@ def check_dynamic_attr_access(
     return False
 
 
-def check_getattr_call(checker: Any, node: ast.Call) -> bool:
-    """Esegue il controllo dinamico su chiamate getattr() posizionali o keyword."""
-    pair = _extract_getattr_pair(node)
-    if pair is None:
-        return False
-    return check_dynamic_attr_access(checker, node, pair[0], pair[1], "getattr")
-
-
 def _check_dunder_import_call(checker: Any, node: ast.Call) -> None:
     """Verifica argomenti posizionali e keyword name= di __import__()."""
     cand_nodes: List[ast.AST] = list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg == "name"]

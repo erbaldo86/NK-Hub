@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -144,11 +145,18 @@ def write_bytes_via_2pc_locked(dst: Path, raw_bytes: bytes) -> None:
                 pass
 
 
-def _atomic_commit_bytes(root: Path, dst: Path, raw_bytes: bytes, timeout_ms: int = 2000) -> None:
+def _atomic_commit_bytes(
+    root: Path, dst: Path, raw_bytes: bytes, timeout_ms: int = 2000, *, already_locked: bool = False
+) -> None:
     """Scrive atomicamente artefatti handoff sotto mutex dedicato Global\\NK_HandoffState."""
     root_resolved, dst_resolved = Path(root).resolve(), Path(dst).resolve()
+    state_ctx = (
+        contextlib.nullcontext()
+        if already_locked
+        else Win32NamedMutex(get_handoff_state_mutex_name(root_resolved), timeout_ms=timeout_ms, is_path=False)
+    )
     with (
-        Win32NamedMutex(get_handoff_state_mutex_name(root_resolved), timeout_ms=timeout_ms, is_path=False),
+        state_ctx,
         Win32NamedMutex(dst_resolved, timeout_ms=timeout_ms, is_path=True),
     ):
         write_bytes_via_2pc_locked(dst_resolved, raw_bytes)

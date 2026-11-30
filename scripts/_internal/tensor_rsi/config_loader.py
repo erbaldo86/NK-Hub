@@ -21,8 +21,14 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
         "refactor_rsi": {"profile_id": "P6", "intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD"},
     },
     "intent_tracks": {
-        "CODE_TRACK": {"secondary_epsilon": [0.015, 0.015, 0.04, 0.02], "min_effect": 0.005, "hard_floors": {"min_kill_rate": 0.8, "min_branch_coverage": 0.82}},
-        "DOC_TRACK": {"secondary_epsilon": [0.01, 0.02, 0.03, 0.005], "min_effect": 0.005, "hard_floors": {"min_kill_rate": 0.0, "min_branch_coverage": 0.0}},
+        "CODE_TRACK": {
+            "secondary_epsilon": [0.015, 0.015, 0.04, 0.02], "min_effect": 0.005,
+            "hard_floors": {"min_kill_rate": 0.8, "min_branch_coverage": 0.82, "min_diff_branch_coverage": 0.82, "min_global_branch_coverage": 0.82},
+        },
+        "DOC_TRACK": {
+            "secondary_epsilon": [0.01, 0.02, 0.03, 0.005], "min_effect": 0.005,
+            "hard_floors": {"min_kill_rate": 0.0, "min_branch_coverage": 0.0, "min_diff_branch_coverage": 0.0, "min_global_branch_coverage": 0.0},
+        },
     },
     "classified_track_weights": {
         "IMPROVEMENT": {"intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD", "weights": [0.35, 0.35, 0.2, 0.1], "read_only": False},
@@ -39,9 +45,9 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
     },
     "policy_matrix": {
         "Z0": {
-            "NEON": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
-            "CARBON_GEN": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
-            "PRO": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 3, "max_rsi_iterations_micro": 2, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
+            "NEON": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
+            "CARBON_GEN": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
+            "PRO": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 3, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
             "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FAST_MARK_ISOLATED", "recommend_compact": False, "halt_for_handoff": False},
             "STANDARD": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
         },
@@ -58,7 +64,7 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
     "macro_operators": [
         {"id": "O1", "name": "SURGICAL_LOCAL_PATCH", "tracks": ["CODE_TRACK"]},
         {"id": "O2", "name": "DECOMPOSITION_HELPER_EXTRACT", "tracks": ["CODE_TRACK"]},
-        {"id": "O3", "name": "TEST_ORACLE_HARDENING", "tracks": ["CODE_TRACK"]},
+        {"id": "O3", "name": "TEST_PORTFOLIO_OPTIMIZE", "tracks": ["CODE_TRACK"], "bandit_eligible": False, "rule_triggered": True},
         {"id": "O4", "name": "ISOLATED_SUBAGENT_SLICE", "tracks": ["CODE_TRACK"]},
         {"id": "OD", "name": "OP_DOC_ALIGN", "tracks": ["DOC_TRACK"]},
     ],

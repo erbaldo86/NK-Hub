@@ -71,7 +71,14 @@ def check_python_quality_diff(
         else:
             violations.extend(_check_added_function(qname, post_m, target_file, skip_prod_cc=is_canon_grid))
     if is_canon_grid:
-        violations.extend(check_test_file_anti_megatest(post_tree, post_code, target_file, exemptions=("test_skill_evals_golden_set_and_contracts",)))
+        violations.extend(
+            check_test_file_anti_megatest(
+                post_tree,
+                post_code,
+                target_file,
+                exemptions=("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",),
+            )
+        )
     return violations
 
 

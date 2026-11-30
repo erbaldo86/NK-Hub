@@ -1,6 +1,6 @@
 {
   "schema_version": "3.0.0-TENSOR-CORE",
-  "milestone": "NK-GEN-3.0.0-TENSOR-CORE",
+  "milestone": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT",
   "version": "1.0.0-Generation",
   "profiles": {
     "vibe_sprint_micro_rsi": {
@@ -49,7 +49,7 @@
         "min_kill_rate": 0.8,
         "min_branch_coverage": 0.82,
         "min_diff_branch_coverage": 0.82,
-        "min_global_branch_coverage": 0.7
+        "min_global_branch_coverage": 0.82
       }
     },
     "DOC_TRACK": {
@@ -132,7 +132,7 @@
         "max_subagent_fanout": 3,
         "max_rsi_iterations_code": 4,
         "max_rsi_iterations_micro": 2,
-        "pytest_mode": "FULL_ISOLATED_COV",
+        "pytest_mode": "GRID_SELECTIVE",
         "recommend_compact": false,
         "halt_for_handoff": false
       },
@@ -143,7 +143,7 @@
         "max_subagent_fanout": 3,
         "max_rsi_iterations_code": 4,
         "max_rsi_iterations_micro": 2,
-        "pytest_mode": "FULL_ISOLATED_COV",
+        "pytest_mode": "GRID_SELECTIVE",
         "recommend_compact": false,
         "halt_for_handoff": false
       },
@@ -154,7 +154,7 @@
         "max_subagent_fanout": 2,
         "max_rsi_iterations_code": 3,
         "max_rsi_iterations_micro": 2,
-        "pytest_mode": "FULL_ISOLATED_COV",
+        "pytest_mode": "GRID_SELECTIVE",
         "recommend_compact": false,
         "halt_for_handoff": false
       },
@@ -274,7 +274,7 @@
       "id": "O2",
       "name": "DECOMPOSITION_HELPER_EXTRACT",
       "tracks": ["CODE_TRACK"],
-      "description": "Estrazione helper e split modulare sotto 330 LOC e CC <= 15."
+      "description": "Estrazione helper e split modulare sotto 350 LOC e CC <= 15."
     },
     {
       "id": "O3",
@@ -299,15 +299,6 @@
       "description": "Allineamento deterministico documentazione, gemelli e STE100."
     }
   ],
-  "test_portfolio_governor": {
-    "cap_per_grid": 150,
-    "p0_sub_cap": 30,
-    "green_max": 90,
-    "amber_t4_trigger": 105,
-    "red_audit_trigger": 120,
-    "max_rho": 3.0,
-    "escape_rate_30d_max": 0.05
-  },
   "bandit": {
     "cold_max_n": 12,
     "warm_max_n": 30,

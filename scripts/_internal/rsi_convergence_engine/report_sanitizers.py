@@ -6,23 +6,29 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
+
+from _internal.rsi_convergence_engine.lane_audit_helpers import verify_external_report_hmac
+from _internal.rsi_convergence_engine.report_sanitizers_dast import (  # noqa: F401
+    _DAST_FAIL_FLAG_REASONS,
+    _dast_fail_detail,
+    _dast_report_passed,
+    _extract_dast_holdout,
+    _has_dast_blockers,
+    _inspect_nested_holdout,
+    audit_dast_report_payload_impl,
+)
 
 MIN_KILL_RATE_FLOOR: float = 0.80
 
 _BENCH_COV_KEYS: Tuple[str, ...] = (
     "duration_s",
+    "pytest_coverage_duration_s",
     "diff_branch_coverage_pct",
     "branch_coverage_pct",
     "statement_coverage_pct",
     "true_branch_coverage_pct",
     "combined_coverage_pct",
-)
-_DAST_FAIL_FLAG_REASONS: Tuple[Tuple[str, str], ...] = (
-    ("timed_out", "TIMEOUT"),
-    ("memory_exceeded", "MEMORY_EXCEEDED"),
-    ("is_dry_run", "DRY_RUN"),
-    ("dry_run", "DRY_RUN"),
 )
 
 
@@ -57,11 +63,13 @@ def _has_invalid_status(payload: Dict[str, Any], allowed: Tuple[str, ...] = ("PA
     return (up not in allowed), up
 
 
-def _load_json_report_dict(report: Optional[Any], label: str) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+def _load_json_report_dict(
+    report: Optional[Any], label: str, *, domain: str = "", repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     if report is None:
         return None, {"passed": True, "skipped": True, "high_findings": 0, "violations": []}
-    payload: Any = report
-    if isinstance(report, (str, Path)):
+    payload, from_file = report, isinstance(report, (str, Path))
+    if from_file:
         rep_path = Path(report)
         if not rep_path.is_file():
             return None, {"passed": False, "skipped": False, "high_findings": 1, "violations": [f"{label} report non trovato: {rep_path}"]}
@@ -71,18 +79,16 @@ def _load_json_report_dict(report: Optional[Any], label: str) -> Tuple[Optional[
             return None, {"passed": False, "skipped": False, "high_findings": 1, "violations": [f"{label} report JSON invalido: {exc}"]}
     if not isinstance(payload, dict):
         return None, {"passed": False, "skipped": False, "high_findings": 1, "violations": [f"{label} report non valido: atteso dizionario JSON."]}
+    if domain and (hmac_err := verify_external_report_hmac(domain, payload, repo_root, from_file=from_file, require_hmac=require_hmac)):
+        return None, {"passed": False, "skipped": False, "high_findings": 1, "violations": [hmac_err]}
     return payload, None
 
 
 def _mutation_res(passed: bool, payload: Dict[str, Any], msg: Optional[str] = None) -> Dict[str, Any]:
     return {
-        "passed": passed,
-        "skipped": False,
-        "kill_rate": payload.get("kill_rate"),
-        "mutants_killed": payload.get("mutants_killed", 0),
-        "mutants_total": payload.get("mutants_total", 0),
-        "high_findings": 0 if passed else 1,
-        "violations": [] if msg is None else [msg],
+        "passed": passed, "skipped": False, "kill_rate": payload.get("kill_rate"),
+        "mutants_killed": payload.get("mutants_killed", 0), "mutants_total": payload.get("mutants_total", 0),
+        "high_findings": 0 if passed else 1, "violations": [] if msg is None else [msg],
     }
 
 
@@ -125,9 +131,7 @@ def _evaluate_mutation_dict_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Valuta kill-rate, mutants_total e floor minimo hardcoded (0.80)."""
     if err := _mutation_precondition_error(payload):
         return _mutation_res(False, payload, err)
-    kill_rate = payload.get("kill_rate")
-    mutants_total = payload.get("mutants_total")
-    mutants_killed = payload.get("mutants_killed")
+    kill_rate, mutants_total, mutants_killed = payload.get("kill_rate"), payload.get("mutants_total"), payload.get("mutants_killed")
     raw_min_rate = payload.get("min_kill_rate", MIN_KILL_RATE_FLOOR)
     if not _is_valid_num(raw_min_rate):
         return _mutation_res(False, payload, "Mutation gate fallito: min_kill_rate non valido o non finito.")
@@ -136,16 +140,12 @@ def _evaluate_mutation_dict_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         return _mutation_res(False, payload, "Mutation gate fallito: campi kill_rate/mutants_total mancanti, None, NaN o zero.")
     if payload.get("passed") is True and float(kill_rate) >= min_rate:
         return _mutation_res(True, payload)
-    return _mutation_res(
-        False,
-        payload,
-        f"Mutation gate fallito: kill_rate={kill_rate} (killed={mutants_killed}/{mutants_total}, soglia={min_rate}).",
-    )
+    return _mutation_res(False, payload, f"Mutation gate fallito: kill_rate={kill_rate} (killed={mutants_killed}/{mutants_total}, soglia={min_rate}).")
 
 
-def audit_mutation_report_payload(mutation_report: Optional[Any]) -> Dict[str, Any]:
+def audit_mutation_report_payload(mutation_report: Optional[Any], *, repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False) -> Dict[str, Any]:
     """Valuta in modo fail-closed un report mutation (zero falso green)."""
-    payload, early = _load_json_report_dict(mutation_report, "Mutation")
+    payload, early = _load_json_report_dict(mutation_report, "Mutation", domain="mut", repo_root=repo_root, require_hmac=require_hmac)
     if early is not None or payload is None:
         return early or {"passed": False, "skipped": False, "high_findings": 1, "violations": ["Mutation report assente."]}
     return _evaluate_mutation_dict_payload(payload)
@@ -191,16 +191,16 @@ def _evaluate_sast_dict_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return _format_sast_result(count_val, taint_val)
 
 
-def audit_sast_report_payload(sast_report: Optional[Any]) -> Dict[str, Any]:
+def audit_sast_report_payload(sast_report: Optional[Any], *, repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False) -> Dict[str, Any]:
     """Valuta fail-closed un report SAST JSON rifiutando None, NaN e campi mancanti."""
-    payload, early = _load_json_report_dict(sast_report, "SAST")
+    payload, early = _load_json_report_dict(sast_report, "SAST", domain="sast", repo_root=repo_root, require_hmac=require_hmac)
     if early is not None or payload is None:
-        return early or {"passed": False, "skipped": False, "sast_critical": 1, "sast_taint": 0, "high_findings": 1, "violations": ["SAST report assente."]}
+        return {**early, "sast_critical": 1, "sast_taint": 0} if early is not None else {"passed": False, "skipped": False, "sast_critical": 1, "sast_taint": 0, "high_findings": 1, "violations": ["SAST report assente."]}
     return _evaluate_sast_dict_payload(payload)
 
 
 def _cov_metric_ok(key: str, val: Any) -> bool:
-    if key == "duration_s":
+    if key in ("duration_s", "pytest_coverage_duration_s"):
         return _is_valid_num(val) and float(val) >= 0.0
     return _pct_in_range(val)
 
@@ -211,10 +211,7 @@ def _has_injected_fail_flags(rep: Dict[str, Any]) -> bool:
 
 
 def _all_cov_metrics_valid(test_report: Dict[str, Any]) -> bool:
-    for k in _BENCH_COV_KEYS:
-        if k in test_report and test_report[k] is not None and not _cov_metric_ok(k, test_report[k]):
-            return False
-    return True
+    return all(_cov_metric_ok(k, test_report[k]) for k in _BENCH_COV_KEYS if k in test_report and test_report[k] is not None)
 
 
 def parse_injected_counts_ext(test_report: Dict[str, Any]) -> Tuple[bool, str, Optional[Tuple[int, int, int, int, int]]]:
@@ -261,9 +258,9 @@ def _validate_coverage_metrics(payload: Dict[str, Any]) -> Tuple[Optional[float]
     return float(branch_val), (float(diff_val) if diff_val is not None else None), None
 
 
-def audit_coverage_report_payload(coverage_report: Optional[Any]) -> Dict[str, Any]:
+def audit_coverage_report_payload(coverage_report: Optional[Any], *, repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False) -> Dict[str, Any]:
     """Valuta fail-closed un report copertura rifiutando NaN/Inf, fuori scala o status=''."""
-    payload, early = _load_json_report_dict(coverage_report, "Coverage")
+    payload, early = _load_json_report_dict(coverage_report, "Coverage", domain="cov", repo_root=repo_root, require_hmac=require_hmac)
     if early is not None or payload is None:
         return early or {"passed": False, "skipped": False, "high_findings": 1, "violations": ["Coverage report assente."]}
     bad_status, status_val = _has_invalid_status(payload, ("PASS", "OK"))
@@ -279,82 +276,6 @@ def audit_coverage_report_payload(coverage_report: Optional[Any]) -> Dict[str, A
     return out
 
 
-def _inspect_nested_holdout(hv: Any) -> Tuple[int, bool]:
-    if not isinstance(hv, dict):
-        return 1, True
-    for key in ("f_holdout", "holdout_failed", "holdout_failures", "deception_gaming_count", "unresolved_count"):
-        if hv.get(key) is None:
-            continue
-        parsed = _as_nonneg_int(hv[key])
-        if parsed is None or parsed > 0:
-            return (1 if parsed is None else parsed), True
-    hv_status = str(hv.get("status", "")).strip().upper()
-    if hv.get("passed") is False or hv_status in ("FAIL", "ERROR", "HALT", "TAMPERED"):
-        return 1, True
-    return 0, False
-
-
-def _extract_dast_holdout(payload: Dict[str, Any]) -> Tuple[int, bool]:
-    if payload.get("holdout_passed") is False:
-        return 1, True
-    for key in ("f_holdout", "holdout_failed", "holdout_failures"):
-        if payload.get(key) is not None:
-            parsed = _as_nonneg_int(payload[key])
-            return (1, True) if parsed is None else (parsed, parsed > 0)
-    if payload.get("holdout_verification") is not None:
-        return _inspect_nested_holdout(payload["holdout_verification"])
-    return 0, False
-
-
-def _has_dast_blockers(payload: Dict[str, Any], status_up: str) -> bool:
-    for k in ("timed_out", "memory_exceeded"):
-        if k in payload and payload.get(k) in (True, None):
-            return True
-    if payload.get("is_dry_run") is True or payload.get("dry_run") is True or status_up == "DRY_RUN":
-        return True
-    if "status" in payload and (payload.get("status") is None or status_up != "PASS"):
-        return True
-    return payload.get("passed") is False
-
-
-def _dast_report_passed(payload: Dict[str, Any], status_up: str) -> bool:
-    if _has_dast_blockers(payload, status_up):
-        return False
-    _, holdout_failed = _extract_dast_holdout(payload)
-    if holdout_failed:
-        return False
-    if payload.get("passed") is True and payload.get("success") is not False:
-        return "status" in payload and status_up == "PASS" and _exit_code_ok(payload, allow_none=True)
-    return (
-        payload.get("success") is True
-        and _exit_code_ok(payload, allow_none=False)
-        and payload.get("timed_out") is False
-        and payload.get("memory_exceeded") is False
-    )
-
-
-def _dast_fail_detail(payload: Dict[str, Any], status_up: str) -> str:
-    if "status" in payload and (payload.get("status") is None or not str(payload.get("status", "")).strip()):
-        return "EMPTY_OR_NONE_STATUS"
-    for flag_key, reason in _DAST_FAIL_FLAG_REASONS:
-        if payload.get(flag_key) is True:
-            return reason
-    _, holdout_failed = _extract_dast_holdout(payload)
-    if holdout_failed:
-        return "HOLDOUT_FAILED"
-    if status_up and status_up != "PASS":
-        return status_up
-    return f"exit_code={payload.get('exit_code')}" if "exit_code" in payload else "MISSING_PASS_EVIDENCE"
-
-
-def audit_dast_report_payload(dast_report: Optional[Any]) -> Dict[str, Any]:
-    """Valuta un report JSON o dict prodotto da dast_sandbox_runner (zero falso green)."""
-    payload, early = _load_json_report_dict(dast_report, "DAST")
-    if early is not None or payload is None:
-        return early or {"passed": False, "skipped": False, "f_holdout": 0, "high_findings": 1, "violations": ["DAST report assente."]}
-    raw_status = payload.get("status", "")
-    status_up = "" if raw_status is None else str(raw_status).strip().upper()
-    f_holdout, _ = _extract_dast_holdout(payload)
-    if _dast_report_passed(payload, status_up):
-        return {"passed": True, "skipped": False, "f_holdout": f_holdout, "high_findings": 0, "violations": []}
-    return {"passed": False, "skipped": False, "f_holdout": f_holdout, "high_findings": 1, "violations": [f"DAST report fallito o incompleto: status={_dast_fail_detail(payload, status_up)}."]}
+def audit_dast_report_payload(dast_report: Optional[Any], *, repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False) -> Dict[str, Any]:
+    """Valuta un report JSON o dict prodotto da dast_sandbox_runner delegando a report_sanitizers_dast."""
+    return audit_dast_report_payload_impl(dast_report, _load_json_report_dict, repo_root=repo_root, require_hmac=require_hmac)

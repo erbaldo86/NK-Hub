@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Set, Tuple, Union
 
+from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
 from _internal.win32_2pc_engine.io_and_paths import _replace_with_retry
@@ -35,9 +36,8 @@ def resolve_governance_nonce_store_path(store_path: Optional[Union[str, Path]] =
     elif (env_override := os.environ.get("NK_GOVERNANCE_NONCE_STORE_PATH", "").strip()):
         cand = Path(env_override)
     else:
-        base_dir = os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()
-        cand = Path(base_dir) / "nk_hub" / "governance_nonces.json"
-    if is_reparse_entry(cand) or is_reparse_entry(cand.parent):
+        cand = resolve_local_appdata_dir() / "nk_hub" / "governance_nonces.json"
+    if cand.is_symlink() or is_reparse_entry(cand) or is_reparse_entry(cand.parent):
         raise TwoPhaseCommitError(f"Reparse point vietato su store nonce governance: {cand}")
     return cand.resolve()
 

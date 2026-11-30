@@ -5,16 +5,21 @@
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import pkgutil
 import sys
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
 _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 _SCRIPT_PARENT = os.path.dirname(_SCRIPT_DIR)
-_PROD_SCRIPTS = os.path.join(os.path.dirname(_SCRIPT_PARENT), "scripts") if os.path.basename(_SCRIPT_PARENT) == ".staging" else _SCRIPT_DIR
+_SCRIPT_GRAND = os.path.dirname(_SCRIPT_PARENT)
+_SCRIPT_GREAT = os.path.dirname(_SCRIPT_GRAND)
+if os.path.basename(_SCRIPT_PARENT) == ".staging":
+    _PROD_SCRIPTS = os.path.join(_SCRIPT_GRAND, "scripts")
+elif os.path.basename(_SCRIPT_GRAND) == "lanes" and os.path.basename(_SCRIPT_GREAT) == ".staging":
+    _PROD_SCRIPTS = os.path.join(os.path.dirname(_SCRIPT_GREAT), "scripts")
+else:
+    _PROD_SCRIPTS = _SCRIPT_DIR
 _WORKSPACE_ROOT = os.path.dirname(_PROD_SCRIPTS)
 for _p in (_PROD_SCRIPTS, _SCRIPT_DIR):
     if _p not in sys.path:
@@ -36,6 +41,7 @@ _CLI_FLAGS = ("--conversation-id", "--event", "--help", "--native-contract", "--
 _C = "_internal.nk_acs_fastguard.constants"
 _S = "_internal.nk_acs_fastguard.state_rmw"
 _M = "_internal.nk_acs_fastguard.compaction"
+_Z = "_internal.nk_acs_fastguard.z2_and_l0"
 _E = "_internal.nk_acs_fastguard.evaluator"
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_ACS_PARSED_JSON_CACHE": (_C, "_ACS_PARSED_JSON_CACHE"), "_CHUNK_SIZE": (_C, "_CHUNK_SIZE"),
@@ -66,11 +72,11 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_extract_tokens_from_mapping": (_M, "_extract_tokens_from_mapping"), "_is_subagent_transcript": (_M, "_is_subagent_transcript"),
     "_is_verified_compaction": (_M, "_is_verified_compaction"), "_parse_json_bytes": (_M, "_parse_json_bytes"),
     "_safe_int_val": (_C, "_safe_int_val"), "_valid_int_tok": (_M, "_valid_int_tok"),
-    "_check_l0_gate_one_shot": (_E, "_check_l0_gate_one_shot"), "_format_hook_output": (_E, "_format_hook_output"),
-    "_has_active_wal": (_E, "_has_active_wal"), "_is_batch_mutex_busy": (_E, "_is_batch_mutex_busy"),
-    "_is_l0_exempt_fast": (_E, "_is_l0_exempt_fast"), "_maybe_spawn_z2": (_E, "_maybe_spawn_z2"),
-    "_parse_fastguard_args": (_E, "_parse_fastguard_args"), "_read_anchor_meta": (_E, "_read_anchor_meta"),
-    "_strip_xml_wrapper_fast": (_E, "_strip_xml_wrapper_fast"),
+    "_check_l0_gate_one_shot": (_Z, "_check_l0_gate_one_shot"), "_has_active_wal": (_Z, "_has_active_wal"),
+    "_is_batch_mutex_busy": (_Z, "_is_batch_mutex_busy"), "_is_l0_exempt_fast": (_Z, "_is_l0_exempt_fast"),
+    "_maybe_spawn_z2": (_Z, "_maybe_spawn_z2"), "_read_anchor_meta": (_Z, "_read_anchor_meta"),
+    "_strip_xml_wrapper_fast": (_Z, "_strip_xml_wrapper_fast"),
+    "_format_hook_output": (_E, "_format_hook_output"), "_parse_fastguard_args": (_E, "_parse_fastguard_args"),
 }
 
 

@@ -93,9 +93,9 @@ def _read_baseline_data(root_dir: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def _read_baseline_tests_count(root_dir: Optional[Path] = None) -> int:
-    """Legge il numero totale di Golden Tests da quality_baseline.json."""
+    """Legge il numero totale di Golden Tests da quality_baseline.json senza fallback obsoleti."""
     tot, _ = _extract_baseline_pair(_read_baseline_data(root_dir))
-    return tot if tot is not None else 183
+    return tot if tot is not None else 0
 
 
 def _read_baseline_pass_rate(root_dir: Optional[Path] = None) -> float:

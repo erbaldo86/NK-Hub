@@ -15,7 +15,7 @@ from _internal.sbfl_pytest_bridge import _ensure_staging_pkg
 _ensure_staging_pkg(Path(__file__).resolve().parent)
 
 from _internal.sbfl_pytest_bridge.plugin_template import _build_pass_cov_plugin_source
-from _internal.sbfl_pytest_bridge.scoring_helpers import CoverageRecord
+from _internal.sbfl_pytest_bridge.scoring_helpers import CoverageRecord, normalize_rel_hint
 
 
 def _parse_pass_counts_json(out_json: Path) -> Optional[Dict[Tuple[str, int], int]]:
@@ -160,9 +160,10 @@ def _run_plugin_pass_cov(
 
 def _format_hint_filename(norm_hint: Optional[str]) -> Optional[str]:
     """Normalizza norm_hint aggiungendo .py se privo di suffisso."""
-    if not norm_hint:
+    norm = normalize_rel_hint(norm_hint)
+    if not norm:
         return None
-    return norm_hint if norm_hint.endswith(".py") else f"{norm_hint}.py"
+    return norm if norm.endswith(".py") else f"{norm}.py"
 
 
 def _collect_passed_lines_trace_fallback(
@@ -213,7 +214,7 @@ def collect_passed_lines_batched(
     )
     if not selected:
         return {}
-    norm_hint_name = Path(target_file_hint).name if target_file_hint else None
+    norm_hint_name = normalize_rel_hint(target_file_hint)
     return _run_plugin_pass_cov(
         selected,
         exec_root,
@@ -237,7 +238,7 @@ def collect_coverage_records_batched(
     selected = [t for t in test_names if isinstance(t, str) and t.strip()]
     if not selected:
         return {}, []
-    norm_hint_name = Path(target_file_hint).name if target_file_hint else None
+    norm_hint_name = normalize_rel_hint(target_file_hint)
     return _run_plugin_pass_fail_cov(
         selected,
         exec_root,

@@ -64,19 +64,20 @@ class PreflightHealthChecker:
     def _scan_workspace_once(self) -> Tuple[List[Path], List[Path], List[Path]]:
         return scan_workspace_once(self)
 
+    def _ensure_autofix_dirs(self) -> None:
+        try:
+            if self.tracking_dir.exists():
+                (self.workspace_root / "nk_tracking" / "manifests").mkdir(parents=True, exist_ok=True)
+            (self.workspace_root / ".staging").mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+
     def run_full_check(self, auto_fix: bool = True) -> Dict[str, Any]:
         """Esegue la verifica preflight completa applicando auto_fix se True."""
         start_time = time.time()
         self._cached_walk = None
-        try:
-            if self.tracking_dir.exists():
-                (self.workspace_root / "nk_tracking" / "manifests").mkdir(
-                    parents=True, exist_ok=True
-                )
-            if auto_fix or self.anchor_file.exists():
-                (self.workspace_root / ".staging").mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
+        if auto_fix:
+            self._ensure_autofix_dirs()
         report: Dict[str, Any] = {
             "status": "PASS",
             "version": DEFAULT_VERSION,

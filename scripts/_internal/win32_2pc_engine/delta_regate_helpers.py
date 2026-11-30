@@ -9,7 +9,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from _internal.nk_common.lane_paths import is_lane_container_entry
 from _internal.nk_common.paths import strip_rel_dot_prefix
 from _internal.nk_common.staging_manifest import is_reparse_entry
-from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
+from _internal.nk_common.tas_ssot_io import (
+    extract_pytest_metrics_from_dict,
+    parse_deleted_files_manifest,
+)
 
 _COV_KEYS: Tuple[str, str, str] = (
     "statement_coverage_pct",
@@ -75,24 +78,8 @@ def _extract_aux_test_counts(src: Dict[str, Any]) -> Tuple[int, int]:
 
 
 def _extract_pytest_metrics(py_res: Dict[str, Any]) -> Dict[str, Any]:
-    """Estrae i contatori reali top-level (con fallback metrics) inclusi xfailed e deselected."""
-    src = py_res.get("metrics") if isinstance(py_res.get("metrics"), dict) else py_res
-    passed = int(src.get("passed", 0) or 0)
-    failed = int(src.get("failed", 0) or 0) + int(src.get("errors", 0) or 0)
-    skipped = int(src.get("skipped", 0) or 0)
-    xfailed, deselected = _extract_aux_test_counts(src)
-    duration_s = float(src.get("duration_s", py_res.get("duration_s", 0.0)) or 0.0)
-    cov = py_res.get("coverage") if isinstance(py_res.get("coverage"), dict) else src.get("coverage")
-    return {
-        "passed": passed,
-        "failed": failed,
-        "skipped": skipped,
-        "xfailed": xfailed,
-        "deselected": deselected,
-        "total": passed + failed + skipped,
-        "duration_s": duration_s,
-        "coverage": cov if isinstance(cov, dict) else None,
-    }
+    """Estrae i contatori reali top-level delegando a nk_common.tas_ssot_io."""
+    return extract_pytest_metrics_from_dict(py_res)
 
 
 def _build_regate_metrics_dict(pm: Dict[str, Any], pytest_ok: bool, sast_crit: int) -> Dict[str, Any]:

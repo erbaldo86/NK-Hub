@@ -279,10 +279,12 @@ def _load_parsed_thresholds_doc(search_roots: List[str]) -> Optional[Dict[str, A
 
 
 def _merge_profile_acs(parsed: Dict[str, Any], active_profile: str) -> Optional[Dict[str, Any]]:
-    """Fonde autonomous_context_shield top-level con l'eventuale blocco del profilo attivo."""
+    """Fonde autonomous_context_shield top-level con l'eventuale blocco del profilo attivo (via profile_aliases)."""
     top_acs = parsed.get("autonomous_context_shield")
     profiles = parsed.get("profiles")
-    prof_entry = profiles.get(active_profile) if isinstance(profiles, dict) else None
+    aliases = parsed.get("profile_aliases")
+    eff_prof = str(aliases.get(active_profile, active_profile)).strip().lower() if isinstance(aliases, dict) else active_profile
+    prof_entry = (profiles.get(active_profile) or profiles.get(eff_prof)) if isinstance(profiles, dict) else None
     prof_acs = prof_entry.get("autonomous_context_shield") if isinstance(prof_entry, dict) else None
     if not isinstance(top_acs, dict) and not isinstance(prof_acs, dict):
         return None

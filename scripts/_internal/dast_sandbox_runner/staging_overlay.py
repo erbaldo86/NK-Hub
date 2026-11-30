@@ -64,6 +64,24 @@ def _resolve_lane_staging_dir(root_resolved: Path, stg: Path, lane_id: Optional[
     return stg
 
 
+def _assert_staging_not_reparse(stg: Path) -> None:
+    if stg.is_symlink() or _is_reparse_entry(stg):
+        raise ValueError(f"Symlink o junction vietato sulla directory .staging: {stg}")
+
+
+def _apply_deleted_tombstones(eff_stg: Path, sb: ShadowSandbox, sb_root_resolved: Path) -> List[str]:
+    deleted_applied: List[str] = []
+    del_manifest = eff_stg / ".deleted_files.json"
+    if not (del_manifest.exists() and del_manifest.is_file()):
+        return deleted_applied
+    for rel_del in _parse_deleted_files_manifest(del_manifest):
+        cand_del = _resolve_confined_sandbox_path(sb.sandbox_dir, rel_del)
+        if cand_del.is_relative_to(sb_root_resolved) and cand_del.exists() and cand_del.is_file():
+            cand_del.unlink(missing_ok=True)
+            deleted_applied.append(rel_del)
+    return deleted_applied
+
+
 def prepare_staging_overlay(
     root: Path,
     stg: Path,
@@ -81,8 +99,9 @@ def prepare_staging_overlay(
     sb_root_resolved = sb.sandbox_dir.resolve()
 
     _populate_sandbox_base(root, root_resolved, sb, norm_prof, max_heavy_data_bytes, ignore_fn)
+    _assert_staging_not_reparse(eff_stg)
 
-    if eff_stg.exists() and eff_stg.is_dir() and not _is_reparse_entry(eff_stg):
+    if eff_stg.exists() and eff_stg.is_dir():
         stg_resolved = eff_stg.resolve()
         for stg_file in _collect_safe_staging_files(eff_stg, stg_resolved):
             rel = stg_file.relative_to(eff_stg)
@@ -96,14 +115,7 @@ def prepare_staging_overlay(
             dst_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(stg_file, dst_file)
             overlay_files.append(rel.as_posix())
-
-        del_manifest = eff_stg / ".deleted_files.json"
-        if del_manifest.exists() and del_manifest.is_file():
-            for rel_del in _parse_deleted_files_manifest(del_manifest):
-                cand_del = _resolve_confined_sandbox_path(sb.sandbox_dir, rel_del)
-                if cand_del.is_relative_to(sb_root_resolved) and cand_del.exists() and cand_del.is_file():
-                    cand_del.unlink(missing_ok=True)
-                    deleted_applied.append(rel_del)
+        deleted_applied = _apply_deleted_tombstones(eff_stg, sb, sb_root_resolved)
 
     if norm_prof == "builder":
         stripped_holdouts = _strip_builder_holdouts_from_sandbox(sb.sandbox_dir)
@@ -112,11 +124,14 @@ def prepare_staging_overlay(
 
 
 def allocate_dast_port(
-    lane_id: Optional[str], repo_root: Optional[Path | str] = None
+    lane_id: Optional[str],
+    repo_root: Optional[Path | str] = None,
+    *,
+    lease_id: Optional[str] = None,
 ) -> int:
     """Alloca una porta loopback libera dedicata alla lane DAST."""
     lease_key = f"dast-{validate_lane_id(lane_id)}" if lane_id else "dast-legacy"
-    return allocate_lane_loopback_port(lease_key, repo_root=repo_root)
+    return allocate_lane_loopback_port(lease_key, repo_root=repo_root, lease_id=lease_id)
 
 
 def resolve_dast_lane_report_path(
@@ -134,7 +149,8 @@ def snapshot_overlay_staging_to_nvme(
     stg: Path, norm_lane: Optional[str]
 ) -> Tuple[Path, Optional[Path]]:
     """Crea uno snapshot NVMe isolato di .staging/[lanes/<id>/] con marker anti-override."""
-    if not (stg.exists() and stg.is_dir() and not _is_reparse_entry(stg)):
+    _assert_staging_not_reparse(stg)
+    if not (stg.exists() and stg.is_dir()):
         return stg, None
     snap_root = Path(tempfile.mkdtemp(prefix="nk_dast_stg_")).resolve()
     (snap_root / ".nk_dast_snapshot_marker").write_text(

@@ -65,7 +65,7 @@ def _attach_optional_dag_fields(
 class TaskDAGNode(BaseModel):
     """Nodo immutabile del grafo aciclico diretto dei task."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
 
     task_id: str = Field(description="Identificatore univoco del task nel DAG")
     parent_ids: List[str] = Field(
@@ -174,7 +174,7 @@ class TaskDAGNode(BaseModel):
 class ProgressEvent(BaseModel):
     """Evento sequenziale registrato nel Progress Ledger."""
 
-    model_config = ConfigDict(strict=True, extra="forbid")
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
 
     event_id: str = Field(description="Identificatore univoco dell'evento")
     task_id: str = Field(description="Identificatore del task associato")

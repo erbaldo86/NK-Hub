@@ -10,17 +10,37 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.constants import ONBOARDING_TRIGGERS, VERSION
 from _internal.nk_common.paths import (
-    _EXTERNAL_PROJECTS_CMD_RE, _NK_PROGET_LOCALE_CMD_RE as _LOCALE_PATH_RE,
-    _NK_PROGET_ONLINE_CMD_RE as _ONLINE_PATH_RE, reconfigure_streams,
+    _EXTERNAL_PROJECTS_CMD_RE,  # noqa: F401
+    _NK_PROGET_LOCALE_CMD_RE as _LOCALE_PATH_RE,  # noqa: F401
+    _NK_PROGET_ONLINE_CMD_RE as _ONLINE_PATH_RE,  # noqa: F401
+    reconfigure_streams,  # noqa: F401
+    resolve_workspace_root,
 )
 from _internal.nk_common.transcript_io import strip_antigravity_envelope
 from _internal.nk_compliance_checker.holdout_turn_detector import (
-    _split_shell_segments, update_holdout_and_test_turn_counters,
+    _split_shell_segments,  # noqa: F401
+    update_holdout_and_test_turn_counters,
+)
+from _internal.nk_compliance_checker.mcp_receipt_tally import (
+    _tally_sovereign_mcp_call, is_sovereign_mcp_tool,
+)
+from _internal.nk_compliance_checker.write_path_rules import (
+    EXEMPT_WRITE_MARKERS,  # noqa: F401
+    _EXT_CMD_WRITE_INDICATORS,  # noqa: F401
+    _ONLINE_MUTATE_RE,  # noqa: F401
+    _PROTECTED_TRACKING_MARKERS,  # noqa: F401
+    _READONLY_EXT_CMD_TOKENS,  # noqa: F401
+    _classify_external_write_kind,
+    _classify_non_cmd_ext_write,  # noqa: F401
+    _is_external_unstage_write,  # noqa: F401
+    _is_governance_md_path,  # noqa: F401
+    _is_non_code_doc_or_exempt,  # noqa: F401
+    _is_production_code_write,
+    _is_unstage_protected_tracking_write,  # noqa: F401
+    _seg_is_locale_write,  # noqa: F401
 )
 
-_THIS_DIR = Path(__file__).resolve().parent
-_SCRIPTS_DIR = _THIS_DIR.parent.parent
-_workspace_root = _SCRIPTS_DIR.parent.parent if _SCRIPTS_DIR.parent.name == ".staging" else _SCRIPTS_DIR.parent
+_workspace_root = Path(resolve_workspace_root(__file__)).resolve()
 
 try:
     from nk_context_sentry import NKContextSentry
@@ -56,25 +76,8 @@ COMPLIANCE_CHECKER_VERSION: str = VERSION
 DDI_DIRECT_STREAK_LIMIT: int = 12
 SESSION_TELEMETRY_MAX_SKEW_SECONDS: float = 7200.0
 _CONVERGED_JSON_RE = re.compile(r'"(?:status|verdict)"\s*:\s*"CONVERGED_OPTIMAL"')
-EXEMPT_WRITE_MARKERS = (
-    ".staging/", "/.staging/", "brain/", "/.gemini/antigravity/brain/",
-    "scratch/", "nk_genome/", "nk_tracking/", "appdata/local/temp", "/temp/", "%temp%", "nk_sandbox_", "nk_diagnostics",
-)
 _EXEMPT_SHORT_PROMPTS = frozenset({"ok", "si", "sì", "procedi", "approvo", "confermo"}) | frozenset(ONBOARDING_TRIGGERS)
-_PROTECTED_TRACKING_MARKERS = (
-    "oracle_lock", "oracle_lock_holdout", "tests_holdout_lock", "governance_lock",
-    "tensor_rsi_lock", "tensor_sessions", "quality_baseline", "/oracle_holdout/", "/benchmark_suite/", "checkpoint_",
-)
 _WRITE_TOOL_NAMES = ("write_to_file", "write_file", "replace_file_content", "edit_file", "notebook_edit", "multi_replace_file_content")
-_ONLINE_MUTATE_RE = re.compile(
-    r"(?:win32_2pc_engine(?:\.py)?|external_project_scaffolder(?:\.py)?|"
-    r"\b(?:set-content|out-file|add-content|copy-item|move-item|remove-item|new-item|sc|ac|ni|ri|del|erase|copy|move|ren|rm|cp|mv|robocopy|xcopy|rmdir|mkdir|write_text|write_bytes|fileio|unlink)\b|"
-    r"\bos\.(?:remove|unlink|replace|rename|open)\b|\bshutil\.[a-z_]+\b|\bopen\s*\([^)]*(?:['\"][rwa+xb]*[wa+x][^'\"]*['\"]|flags\s*=)|"
-    r"src_app/|tests/|checkpoint_|patch_notes\.md|update_|migrate_|\bgit\s+(?:add|commit|push|reset|checkout|clean)\b|>>|(?<![-\w])>(?![>=]))",
-    re.IGNORECASE,
-)
-_READONLY_EXT_CMD_TOKENS = ("pytest", "rsi_convergence_engine.py", "ast_guard_validator.py", "external_project_scaffolder.py --retrofit", "nk_transcript_tools.py")
-_EXT_CMD_WRITE_INDICATORS = ("src_app/", "tests/", "checkpoint_", "patch_notes.md", "update_", "migrate_", "set-content", "out-file", "copy-item", "remove-item", "write_text", "write_bytes", "robocopy", "xcopy", ">>")
 
 
 def _is_subagent_transcript(transcript_path: Path) -> bool:
@@ -85,88 +88,6 @@ def _is_subagent_transcript(transcript_path: Path) -> bool:
 def find_active_transcript() -> Optional[Path]:
     """Individua il transcript attivo dell'Agente Principale."""
     return discover_active_main_transcript()
-
-
-def _is_unstage_protected_tracking_write(norm: str) -> bool:
-    """Rileva scritture non staged su lock, tensor_sessions, holdout, benchmark, baseline o checkpoint."""
-    if ".staging/" in norm:
-        return False
-    norm_s = "/" + norm.lstrip("/")
-    if "/reports_and_briefs/" in norm_s:
-        return False
-    return any(m in norm_s for m in _PROTECTED_TRACKING_MARKERS)
-
-
-def _is_governance_md_path(norm: str) -> bool:
-    """Rileva file Markdown di governance (/.agents/, /rules/, /skills/, /plugins/ o AGENTS/SKILL)."""
-    norm_s = "/" + norm.lstrip("/")
-    base = norm.rsplit("/", 1)[-1]
-    return base in ("agents.md", "skill.md", "agent.md", "claude.md") or any(
-        m in norm_s for m in ("/.agents/", "/rules/", "/skills/", "/plugins/")
-    )
-
-
-def _is_non_code_doc_or_exempt(norm: str) -> bool:
-    """Restituisce True per estensioni documentali non critiche o directory esenti."""
-    if norm.endswith(".md"):
-        return not _is_governance_md_path(norm)
-    return norm.endswith((".txt", ".jsonl")) or any(t in norm for t in ("benchmark_", "reports_and_briefs"))
-
-
-def _is_production_code_write(target_file: str) -> bool:
-    """Determina se una scrittura riguarda codice applicativo o governance critica."""
-    cleaned = clean_tool_path(target_file)
-    if not cleaned:
-        return False
-    norm = cleaned.replace("\\", "/").lower()
-    if "prod_src" in norm or _is_unstage_protected_tracking_write(norm):
-        return True
-    if any(marker in norm for marker in EXEMPT_WRITE_MARKERS):
-        return False
-    return not _is_non_code_doc_or_exempt(norm)
-
-
-def _classify_non_cmd_ext_write(norm: str) -> Tuple[bool, bool]:
-    """Classifica path diretti verso Online read-only o Locale/Legacy fuori da .staging/."""
-    if _ONLINE_PATH_RE.search(norm):
-        return True, True
-    is_loc = "nk_external_projects/" in norm or bool(_LOCALE_PATH_RE.search(norm))
-    if is_loc and ".staging/" not in norm and "/.staging" not in norm:
-        return True, False
-    return False, False
-
-
-def _seg_is_locale_write(seg: str) -> bool:
-    """Verifica se un singolo segmento shell scrive fuori .staging/ verso Locale/Legacy."""
-    if not ("nk_external_projects/" in seg or _EXTERNAL_PROJECTS_CMD_RE.search(seg) or _LOCALE_PATH_RE.search(seg)):
-        return False
-    if ".staging/" in seg or "/.staging" in seg or "win32_2pc_engine.py" in seg:
-        return False
-    has_write = any(ind in seg for ind in _EXT_CMD_WRITE_INDICATORS) or bool(_ONLINE_MUTATE_RE.search(seg))
-    is_readonly = any(tok in seg for tok in _READONLY_EXT_CMD_TOKENS) and not _ONLINE_MUTATE_RE.search(seg)
-    return has_write and not is_readonly
-
-
-def _classify_external_write_kind(target_or_cmd: str, is_command: bool = False) -> Tuple[bool, bool]:
-    """Restituisce (is_external_unstage, is_online_write) ispezionando i segmenti shell singolarmente."""
-    cleaned = clean_tool_str(target_or_cmd) if is_command else clean_tool_path(target_or_cmd)
-    if not cleaned:
-        return False, False
-    norm = cleaned.replace("\\", "/").lower()
-    if not is_command:
-        return _classify_non_cmd_ext_write(norm)
-    ext_hit, online_hit = False, False
-    for seg in _split_shell_segments(norm) or [norm]:
-        if _ONLINE_PATH_RE.search(seg) and _ONLINE_MUTATE_RE.search(seg):
-            ext_hit, online_hit = True, True
-        elif _seg_is_locale_write(seg):
-            ext_hit = True
-    return ext_hit, online_hit
-
-
-def _is_external_unstage_write(target_or_cmd: str, is_command: bool = False) -> bool:
-    """Rileva scritture non consentite verso NK Proget/Online, Locale o NK_External_Projects."""
-    return _classify_external_write_kind(target_or_cmd, is_command=is_command)[0]
 
 
 def _is_exempt_diagnostic_nonzero(content_text: str) -> str:
@@ -244,10 +165,41 @@ def _tally_run_command(counters: Dict[str, Any], args: Dict[str, Any]) -> None:
             counters["online_write_calls"] += 1
 
 
-def scan_transcript_metrics(transcript_file: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Scansiona i record del transcript tramite il parser unificato."""
+def _tally_mcp_receipt_or_err(
+    ev: Dict[str, Any], counters: Dict[str, Any], eff_root: Path, step_has_error: bool,
+) -> None:
+    if not _tally_sovereign_mcp_call(counters, ev["corr_tool"], ev.get("corr_args"), ev["output_text"], repo_root=eff_root):
+        counters["command_error_steps"] += 1
+        counters["error_steps"] += 0 if step_has_error else 1
+
+
+def _scan_tool_output_event(ev: Dict[str, Any], counters: Dict[str, Any], eff_root: Path, step_has_error: bool) -> None:
+    """Processa un output tool correlato per exit_code, converged e ricevute MCP HMAC."""
+    content_text, corr_tool, corr_cmd = ev["output_text"], ev["corr_tool"], ev["corr_cmd"]
+    if is_read_file_output(content_text, correlated_tool=corr_tool):
+        return
+    if is_sovereign_mcp_tool(corr_tool, ev.get("corr_args")):
+        _tally_mcp_receipt_or_err(ev, counters, eff_root, step_has_error)
+        return
+    exit_val = extract_command_exit_code(content_text, correlated_tool=corr_tool)
+    if exit_val is not None and exit_val != 0:
+        err_kind = _is_exempt_diagnostic_nonzero(content_text)
+        if err_kind == "INTERMEDIATE_REFINING":
+            counters["refining_vibe_steps"] += 1
+        elif err_kind == "REAL_ERROR":
+            counters["command_error_steps"] += 1
+            counters["error_steps"] += 0 if step_has_error else 1
+    elif (not corr_tool or corr_tool == "run_command") and _is_verified_converged_tool_output(content_text, corr_cmd, exit_val):
+        counters["saw_converged_optimal"] = True
+
+
+def scan_transcript_metrics(
+    transcript_file: Path, *, repo_root: Optional[Path] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Scansiona i record del transcript tramite il parser unificato e verifica ricevute MCP HMAC."""
     events = parse_transcript_events(transcript_file, only_after_last_turn=False, hydrate_truncated=True)
     records = [ev["record"] for ev in events]
+    eff_root = Path(repo_root).resolve() if repo_root is not None else _workspace_root
     counters: Dict[str, Any] = {
         "total_steps": len(records), "total_tool_calls": 0, "polling_calls": 0,
         "subagents_invoked": 0, "subagents_polled": 0, "write_calls": 0, "code_write_calls": 0,
@@ -266,20 +218,11 @@ def scan_transcript_metrics(transcript_file: Path) -> Tuple[List[Dict[str, Any]]
         step_has_error = ev["status"] == "ERROR"
         if step_has_error:
             counters["error_steps"] += 1
-        content_text, calls, corr_tool, corr_cmd = ev["output_text"], ev["calls"], ev["corr_tool"], ev["corr_cmd"]
+        content_text, calls, corr_tool = ev["output_text"], ev["calls"], ev["corr_tool"]
         if cat == "TOOL" and not calls and corr_tool in READ_FILE_TOOLS and _has_missing_path_error(ev["status"], content_text):
             counters["blind_read_errors"] += 1
-        if (cat == "TOOL" or ev["has_inline_tool_out"]) and not is_read_file_output(content_text, correlated_tool=corr_tool):
-            exit_val = extract_command_exit_code(content_text, correlated_tool=corr_tool)
-            if exit_val is not None and exit_val != 0:
-                err_kind = _is_exempt_diagnostic_nonzero(content_text)
-                if err_kind == "INTERMEDIATE_REFINING":
-                    counters["refining_vibe_steps"] += 1
-                elif err_kind == "REAL_ERROR":
-                    counters["command_error_steps"] += 1
-                    counters["error_steps"] += 0 if step_has_error else 1
-            elif (not corr_tool or corr_tool == "run_command") and _is_verified_converged_tool_output(content_text, corr_cmd, exit_val):
-                counters["saw_converged_optimal"] = True
+        if cat == "TOOL" or ev["has_inline_tool_out"]:
+            _scan_tool_output_event(ev, counters, eff_root, step_has_error)
 
         if cat in ("USER", "SYSTEM"):
             if is_user_turn_record(data):

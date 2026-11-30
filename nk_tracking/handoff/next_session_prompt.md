@@ -1,41 +1,6 @@
-# [HANDOFF STATO SESSIONE NK-HUB] (Template 12: PASSIVE_SESSION_STATE_HANDOFF)
-Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
-[NK-ANCHOR:START:PASSIVE_STATE_HANDOFF]
-
-### 1. Identità e Percorsi Operativi
-- **Ruolo Ricevente:** `NK-Orchestrator` in modalità passiva `STANDBY`.
-- **Hub Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
-- **Project Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
-- **Milestone Anchor:** `NK-GEN-5.1.0-W5`.
-
-### 2. Stato Tecnico Verificato
-- **Baseline Test Certificati:** `586` test totali con pass rate `100.0%`.
-- **Workspace State SHA-256:** `04c6838c529b79ddafd25d34591bfc789825a99ed18fa0837034ba0becae3bd2`.
-- **Modalità Iniziale Gate L0:** `BYPASSED` (`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).
-
-### 3. Ultima Attività Conclusa
-- **Sintesi Attività:** Sessione precedente chiusa con stato verificato.
-
+[NK-ANCHOR:START:HANDOFF_V2:PASSIVE_STANDBY]
+# [NK-HANDOFF-V2] Mode: PASSIVE_STANDBY
 ```json
-{
-  "milestone_anchor_id": "NK-GEN-5.1.0-W5",
-  "state_sha256": "04c6838c529b79ddafd25d34591bfc789825a99ed18fa0837034ba0becae3bd2",
-  "baseline_tests": 586,
-  "baseline_pass_rate_pct": 100.0,
-  "capsule_lines_summarized": 8,
-  "raw_transcript_included": false
-}
+{"actual_tokens":255011,"baseline_pass_rate_pct":100.0,"baseline_tests":83,"canonical_bootstrap_cmd":"python -B -u \"G:/Il mio Drive/Antigravity/NK_Hub/scripts/nk_session_bootstrap.py\" --handoff-verify --project-root \"G:/Il mio Drive/Antigravity/NK_Hub\" --handoff-file \"G:/Il mio Drive/Antigravity/NK_Hub/nk_tracking/handoff/next_session_prompt.md\"","conversation_id":"b7e352eb-a6d0-45e3-9bd1-d2a7853c515d","dirty_files":false,"envelope_sha256":"518d32d73de16c56278523c6f7e8edb4f6adf83f6ee68c11ee60a4da7ff78482","estimated_tokens":116357,"external_live_calls_prohibited":true,"handoff_id":"HO-20261130125838-7230AEF4","handoff_template":"HANDOFF_V2","intent_brief_path":null,"intent_brief_sha256":null,"last_failed_checks":["CONCURRENT_WRITER:NK_Hub","ANCHOR_WARNING:NK_Hub"],"last_summary":"Handoff V2 PASSIVE_STANDBY serializzato su 1 repository.","manifest":{"active_mode":"MODE_D_DISCOVERY","critic_state":{"correction_attempts":0,"fsm_state":"BYPASSED","last_cold_review_gate":"NONE"},"handoff_type":"PASSIVE_STATE_HANDOFF","manifest_version":"1.0.0-Generation","milestone_anchor_id":"NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT","pentad_paths":{"concept_map":"nk_genome/concept_map.md","implementation_plan":"nk_genome/implementation_plan.md","modules_dir":"nk_genome/modules","repo_map":"nk_genome/repo_map.md","structural_tree":"nk_genome/structural_tree.md"},"rsi_state":{"delta_k":0,"fitness_q":100.0,"iteration":0,"status":"CONVERGED_OPTIMAL"},"source_conversation_id":"b7e352eb-a6d0-45e3-9bd1-d2a7853c515d","timestamp":"2026-11-30T12:58:38.605741+00:00","topology":{"critic_role":"NK-Orchestrator","pattern":"HUB_AND_SPOKE_2_TIER","worker_role":"[4] NK-Delta-Architect"}},"milestone":"NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT","payload":{"ecosystem_repos":[{"action_policy_hint":"DO_NOT_TOUCH_OR_PROMOTE","anchor_tail_warning":"CONCURRENT_ANCHOR_CID:91d7c163-28bc-46da-b24a-e16bf93292a1","concurrent_writer_cids":["91d7c163-28bc-46da-b24a-e16bf93292a1"],"concurrent_writer_detected":true,"is_external":false,"oracle_lock_sha256":"16e2f6b5461ebf2e213816a350bd7b31d8f3ad848f9378b25ba827ba85549424","oracle_lock_status":"PRESENT","patch_notes_head":{"first_section_excerpt":"* **Sub-Wave 1 (`Security Core`, `Hook Gate` e `FastGuard`):** Indurisce `nk_sovereign_mcp`, `tier_classifier`, `nk_hook_gate` e `nk_acs_fastguard`. Estrae `handlers_schema.py`, `win32_job.py`, `broker_proofs.py`, `ipc_fallback.py`, `tier_ast_closure.py`...","first_section_title":"[NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT] (2026-11-30)","patch_notes_sha256":"ad9f7f43080747386f4f5762b35b4b369372f619f33e2eb72daf867b6e9e86bf","present_on_disk":true,"rel_path":"nk_genome/PATCH_NOTES.md"},"repo_id":"NK_Hub","repo_root":"G:\\Il mio Drive\\Antigravity\\NK_Hub","staging_dirty":false,"staging_entries":[],"state_sha256":"7230aef48e35e7ab8088b9678af91b46d4766799a676c560c5c00373745be47a","tests_baseline_count":83,"tests_verified_in_session":true,"tracking_drift_detected":true,"tracking_last_conversation_id":"b7e352eb-a6d0-45e3-9bd1-d2a7853c515d","verification_source":"LIVE_PYTEST_ARTIFACT"}],"handoff_mode":"PASSIVE_STANDBY","ignored_non_nk_dirs":[],"transcript_raw_jsonl_included":false},"pending_actions":[],"pii_redacted_count":0,"project_dirty_files":false,"project_root":"G:\\Il mio Drive\\Antigravity\\NK_Hub","prompt_lint":{"mode":"state-handoff","passed":true,"violations_count":0},"schema_version":"2.0.0","staging_state_sha256":"e8e057a4970fb9c1fa10e5b0c5944a27b0e3be653ee5caa1b280bb37cb574ebc","standby_mode":true,"stash_patch":null,"state_sha256":"7230aef48e35e7ab8088b9678af91b46d4766799a676c560c5c00373745be47a","steps":273,"steps_tail_window":10,"tokens":255011,"turn":5,"turn_phase":"TURN_5","unverified_claims":[],"version":"1.0.0-Generation"}
 ```
-
-### 4. Contesto Aperto Neutrale e Vincoli Costituzionali
-- **Stato Aperto:** Nessun task attivo pre-assegnato. In attesa di direttive utente.
-- **Invarianti Attivi:** Rispetta `[RULE-00]`, `[RULE-01]`, `[RULE-EPISTEMIC-HONESTY]`, `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.
-- **Neutralità Cognitiva (`AP-13`):** Il presente handoff non impone alcuna pista prescrittiva e preserva la piena libertà analitica.
-
-### 5. Protocollo Ricezione Standby
-1. Esegui `python -B -u "G:/Il mio Drive/Antigravity/NK_Hub/scripts/nk_session_bootstrap.py" --project-root "G:/Il mio Drive/Antigravity/NK_Hub"` e leggi passivamente `nk_genome/`.
-2. Conferma in modo sintetico l'acquisizione dello stato oggettivo.
-3. Vietato attivare `INTRINSIC_GOAL`, `INTRINSIC_PLAN`, invocare `ask_question` per proporre task autonomi o generare `implementation_plan.md`.
-4. Rimani in stato passivo `STANDBY` in attesa delle decisioni dell'utente.
-
-[NK-ANCHOR:END:PASSIVE_STATE_HANDOFF]
+[NK-ANCHOR:END:HANDOFF_V2:PASSIVE_STANDBY]

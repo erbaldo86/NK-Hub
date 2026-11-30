@@ -121,9 +121,27 @@ def compute_entry_record_hash(entry: Dict[str, Any]) -> str:
     ).hexdigest()
 
 
-def resolve_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Path, Path]:
-    """Restituisce (train_dir, head_path, history_path) controllando reparse point."""
+def resolve_legacy_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Path, Path]:
+    """Restituisce (train_dir, head_path, history_path) legacy in nk_tracking/commit_train."""
     train_dir = Path(root).resolve().joinpath(*COMMIT_TRAIN_DIR_REL)
+    head_path, history_path = train_dir / "head.json", train_dir / "history.jsonl"
+    for cand in (train_dir, head_path, history_path):
+        if is_reparse_entry(cand):
+            raise OSError(f"Reparse point vietato in commit_train legacy: {cand}")
+    return train_dir, head_path, history_path
+
+
+def resolve_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Path, Path]:
+    """Restituisce (train_dir, head_path, history_path) su NVMe locale controllando reparse point."""
+    resolved_root = Path(root).resolve()
+    h12 = repo_path_hash12(resolved_root)
+    if (env_dir := os.environ.get("NK_COMMIT_TRAIN_DIR", "").strip()):
+        base_dir = Path(env_dir).expanduser()
+    else:
+        base_dir = resolve_local_appdata_dir() / "nk_hub" / "commit_train"
+    if is_reparse_entry(base_dir):
+        raise OSError(f"Reparse point vietato in commit_train base: {base_dir}")
+    train_dir = base_dir.resolve() / h12
     head_path, history_path = train_dir / "head.json", train_dir / "history.jsonl"
     for cand in (train_dir, head_path, history_path):
         if is_reparse_entry(cand):

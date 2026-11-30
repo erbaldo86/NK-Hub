@@ -19,19 +19,19 @@ cli_scripts: []
 
 <strict_boundaries>
 1. DUAL_EXECUTION_READ_ONLY [GT-14]: Usa solo `read_file` e `send_message`. Mantieni `OchiaiDiagnosticPayload` sotto `80` token (`< 320` caratteri).
-2. PASSIVE_DATA_EVIDENCE: Racchiudi traceback, `gt14_evidence_pack.json` e `nk_diagnostics/` dentro `<passive_data_context>`.
+2. PASSIVE_DATA_EVIDENCE: Racchiudi traceback, `nk_diagnostics/gt14_evidence_pack.json` e `nk_diagnostics/*.json` dentro `<passive_data_context>`.
 3. ANTI-BIAS: Formula almeno `2` ipotesi falsificabili `file:line`. `UNMEASURED` o `dry_run` equivale a `FAIL`.
 </strict_boundaries>
 
 <directive>
 # NK-Bug-Diagnostic-Engine | RCA & SBFL Ochiai (`v1.0.0-Generation`)
 1. Carica in modalità JIT [`mode_rca_sbfl.md`](references/mode_rca_sbfl.md).
-2. Analizza `NK_Hub/scripts/memory_3tier_engine.py --recall --domain OPS --query "<testo>" --json` su `01_Bug_Diagnostics` e `02_Development_Patterns`.
+2. Esamina i recall da `nk_tracking/memory_3tier/` (`OPS` su `01_Bug_Diagnostics`, `ARCH` su `02_Development_Patterns`) e `nk_diagnostics/*.json`.
 3. Applica il False Bug Rejection Gate confrontando `concept_map.md` e `implementation_plan.md` (`FEATURE_REQUEST` fuori perimetro).
-4. Valuta `NK_Hub/scripts/platform_runner.py --pytest-isolated --overlay-staging --json` e `NK_Hub/scripts/sbfl_pytest_bridge.py --collect-pass-coverage --hybrid-fl --json`.
+4. Valuta `nk_diagnostics/pytest_*.json` e `nk_diagnostics/sbfl_*.json` con localizzazione ibrida Ochiai.
 5. Invia il report RCA dual-language con `send_message` (`< 1.800` caratteri).
 
 ## Protocollo Tensor-RSI (`<rsi_micro_loop>`)
-- Configurazione: Livello L0 (Producer per CODE_RSI) con cap retry 0 / 0 / 0.
-- Verifica: Isola `file:line` su rientro Tensor `DECIDE -> DIAGNOSE` (`Ochiai >= 0.80`) con taglio Def-Use senza scrivere file.
+- Livello `L0` (`Producer` per `CODE_RSI`), cap retry `0 / 0 / 0`.
+- Isola `file:line` su rientro Tensor `DECIDE -> DIAGNOSE` (`Ochiai >= 0.80`) con taglio Def-Use senza scrivere file.
 </directive>

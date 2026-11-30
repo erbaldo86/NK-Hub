@@ -16,7 +16,7 @@ from _internal.nk_common.staging_manifest import LANE_CONTAINER_DIRNAME, is_repa
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
 
 from .constants import TwoPhaseCommitError
-from .io_and_paths import _resolve_repo_root
+from .io_and_paths import _atomic_write_bytes, _resolve_repo_root
 
 
 def _assert_no_reparse_in_chain(anchor: Path, target: Path, context: str) -> None:
@@ -181,7 +181,7 @@ def _restore_parent_staging_snapshot(parent_stg: Path, snap_dir: Path, existed: 
         for fn in files:
             dst_f = parent_stg / rel_dir / fn
             dst_f.parent.mkdir(parents=True, exist_ok=True)
-            dst_f.write_bytes((w_p / fn).read_bytes())
+            _atomic_write_bytes(dst_f, (w_p / fn).read_bytes())
 
 
 def _materialize_parent_verified(
@@ -208,10 +208,11 @@ def _materialize_parent_verified(
         if not src_fp.is_file() or hashlib.sha256(src_fp.read_bytes()).hexdigest() != expected_sha:
             raise TwoPhaseCommitError(f"TOCTOU_SHA256_MISMATCH su sorgente sub-lane {rel_p}")
         dst_fp.parent.mkdir(parents=True, exist_ok=True)
-        dst_fp.write_bytes(tmp_bytes)
+        _atomic_write_bytes(dst_fp, tmp_bytes)
         if hashlib.sha256(dst_fp.read_bytes()).hexdigest() != expected_sha:
             raise TwoPhaseCommitError(f"TOCTOU_SHA256_MISMATCH su parent staging {rel_p}")
     if merged_deletes:
         del_dst = parent_stg / ".deleted_files.json"
         _assert_no_reparse_in_chain(parent_stg, del_dst, "manifest cancellazioni parent staging")
-        del_dst.write_text(json.dumps(merged_deletes, indent=2, ensure_ascii=False), encoding="utf-8")
+        del_bytes = json.dumps(merged_deletes, indent=2, ensure_ascii=False).encode("utf-8")
+        _atomic_write_bytes(del_dst, del_bytes)

@@ -12,8 +12,6 @@ import importlib.util
 import io
 import json
 import os
-import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -146,6 +144,8 @@ def _install_staging_import_overlay() -> None:
 
 _install_staging_import_overlay()
 
+from _internal.nk_common.nvme_mirror_helpers import safe_rmtree as _shared_safe_rmtree  # noqa: E402
+
 _GLOBAL_MODULE_CACHE: Dict[str, Any] = {}
 _CACHED_DEP_IDS: Set[int] = set()
 _TRANSIENT_RELOAD_KEYS: Set[str] = set()
@@ -165,39 +165,10 @@ _PRESERVED_MODULE_PREFIXES: Tuple[str, ...] = (
 )
 
 
-def _handle_rm_readonly(func: Any, path: str, _exc: Any) -> None:
-    """Rimuove il bit sola lettura su Windows durante la pulizia ricorsiva."""
-    try:
-        os.chmod(path, stat.S_IWRITE)
-        func(path)
-    except OSError:
-        pass
-
-
 def safe_rmtree(path: Path, retries: int = 5, delay: float = 0.025) -> bool:
-    """Rimuove ricorsivamente una directory gestendo bit sola lettura e retry [WinError 32]."""
-    target = Path(path)
-    if not target.exists() and not target.is_symlink():
-        return True
-    kw: Dict[str, Any] = (
-        {"onexc": _handle_rm_readonly}
-        if sys.version_info >= (3, 12)
-        else {"onerror": _handle_rm_readonly}
-    )
-    attempts = max(1, int(retries))
-    for idx in range(attempts):
-        try:
-            if target.is_symlink():
-                target.unlink(missing_ok=True)
-            else:
-                shutil.rmtree(target, **kw)
-            return True
-        except FileNotFoundError:
-            return True
-        except OSError:
-            if idx + 1 < attempts:
-                time.sleep(max(0.0, float(delay)))
-    return not target.exists() and not target.is_symlink()
+    """Rimuove ricorsivamente una directory delegando a nk_common.nvme_mirror_helpers.safe_rmtree."""
+    _ = (retries, delay)
+    return _shared_safe_rmtree(Path(path))
 
 
 def _normalize_staged_rel(raw_path: str) -> str:
@@ -269,7 +240,7 @@ def _record_load_outcome(
 
 
 def _is_real_workspace_module(mod_name: str, mod_obj: Any) -> bool:
-    """True se il modulo risiede nei pacchetti scripts/ o .staging/scripts/ reali."""
+    """True se il modulo risiede nei pacchetti scripts/ o .staging/scripts reali."""
     if mod_name in _TRANSIENT_RELOAD_KEYS:
         return False
     mod_file = getattr(mod_obj, "__file__", None)
@@ -492,54 +463,64 @@ def _fast_guard_no_subprocess_or_sleep(
 def _isolate_nk_parallel_dir(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ):
-    """Isola NK_PARALLEL_DIR in tmp_path_factory per ogni test evitando leak in %TEMP%/nk_parallel."""
+    """Isola NK_PARALLEL_DIR, shell LOCALAPPDATA, ledger, cache, queue e chiavi HMAC in tmp_path_factory."""
+    from _internal.nk_common import nvme_storage_guards as nsg
+
     parallel_dir = tmp_path_factory.mktemp("nk_parallel")
+    commit_train_dir = tmp_path_factory.mktemp("nk_commit_train")
+    report_key_dir = tmp_path_factory.mktemp("nk_report_sig")
+    local_appdata_dir = tmp_path_factory.mktemp("nk_local_appdata")
+    orig_shell_fn = nsg._win32_shell_local_appdata
+    orig_get_shell32 = nsg._get_shell32
+
+    def _isolated_shell_local_appdata() -> Optional[Path]:
+        return local_appdata_dir if nsg._get_shell32 is orig_get_shell32 else orig_shell_fn()
+
+    monkeypatch.setattr(nsg, "_win32_shell_local_appdata", _isolated_shell_local_appdata)
     monkeypatch.setenv("NK_PARALLEL_DIR", str(parallel_dir))
+    monkeypatch.setenv("NK_COMMIT_TRAIN_DIR", str(commit_train_dir))
+    monkeypatch.setenv("NK_COMMAND_LEDGER_PATH", str(local_appdata_dir / "command_ledger.jsonl"))
+    monkeypatch.setenv("NK_EVIDENCE_CACHE_DIR", str(local_appdata_dir / "evidence_cache"))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_PATH", str(local_appdata_dir / "active_queue.json"))
+    monkeypatch.setenv("NK_SESSION_GRANT_HMAC_KEY_PATH", str(local_appdata_dir / "session_grant_hmac.key"))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(local_appdata_dir / "session_grant_hmac.key"))
+    monkeypatch.setenv(
+        "NK_REPORT_SIGNING_HMAC_KEY_PATH",
+        str(report_key_dir / "report_signing_hmac.key"),
+    )
     yield parallel_dir
     safe_rmtree(parallel_dir)
+    safe_rmtree(commit_train_dir)
+    safe_rmtree(report_key_dir)
+    safe_rmtree(local_appdata_dir)
 
 
 @pytest.fixture(scope="session")
 def session_registry_manifest() -> Dict[str, Any]:
-    """Memorizza in cache di sessione il manifesto JSON nk_registry_manifest.json."""
-    manifest_path = _resolve_staged_or_prod("nk_genome/nk_registry_manifest.json")
-    if not manifest_path.is_file():
-        return {}
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    """Compatibilita fixture session_registry_manifest."""
+    p = _resolve_staged_or_prod("nk_genome/nk_registry_manifest.json")
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
 
 
 @pytest.fixture(scope="session")
 def session_genome_docs() -> Dict[str, str]:
-    """Memorizza in cache di sessione i documenti Markdown della Pentad."""
-    docs: Dict[str, str] = {}
-    for rel_doc in (
-        "nk_genome/idea_canvas.md",
-        "nk_genome/concept_map.md",
-        "nk_genome/structural_tree.md",
-        "nk_genome/implementation_plan.md",
-        "nk_genome/repo_map.md",
-        "nk_genome/PATCH_NOTES.md",
-    ):
-        target = _resolve_staged_or_prod(rel_doc)
-        if target.is_file():
-            docs[Path(rel_doc).name] = target.read_text(encoding="utf-8")
-    return docs
+    """Compatibilita fixture session_genome_docs."""
+    return {
+        Path(r).name: p.read_text(encoding="utf-8")
+        for r in ("nk_genome/concept_map.md", "nk_genome/structural_tree.md", "nk_genome/implementation_plan.md", "nk_genome/repo_map.md", "nk_genome/PATCH_NOTES.md")
+        if (p := _resolve_staged_or_prod(r)).is_file()
+    }
 
 
 @pytest.fixture(scope="session")
 def session_skill_files() -> Dict[str, str]:
-    """Memorizza in cache di sessione il testo delle 11 skill in .agents/skills/."""
-    skills_map: Dict[str, str] = {}
-    skills_root = WORKSPACE_ROOT / ".agents" / "skills"
-    if not skills_root.is_dir():
-        return skills_map
-    for sdir in sorted(skills_root.iterdir()):
-        if sdir.is_dir() and (sdir / "SKILL.md").is_file():
-            target = _resolve_staged_or_prod(
-                f".agents/skills/{sdir.name}/SKILL.md"
-            )
-            skills_map[sdir.name] = target.read_text(encoding="utf-8")
-    return skills_map
+    """Compatibilita fixture session_skill_files."""
+    sr = WORKSPACE_ROOT / ".agents" / "skills"
+    return {
+        d.name: _resolve_staged_or_prod(f".agents/skills/{d.name}/SKILL.md").read_text(encoding="utf-8")
+        for d in (sorted(sr.iterdir()) if sr.is_dir() else ())
+        if d.is_dir() and (d / "SKILL.md").is_file()
+    }
 
 
 @pytest.fixture
@@ -563,15 +544,13 @@ def clean_sandbox_dir():
 @pytest.fixture(scope="session")
 def session_router() -> Any:
     """Istanza VibeSprintRouter condivisa a livello di sessione."""
-    router_mod = load_nk_script_module("vibe_sprint_router")
-    return router_mod.VibeSprintRouter(workspace_root=WORKSPACE_ROOT)
+    return load_nk_script_module("vibe_sprint_router").VibeSprintRouter(workspace_root=WORKSPACE_ROOT)
 
 
 @pytest.fixture(scope="session")
 def session_indexer() -> Any:
     """Istanza NKRegistryIndexer condivisa a livello di sessione."""
-    idx_mod = load_nk_script_module("nk_registry_indexer")
-    return idx_mod.NKRegistryIndexer(workspace_root=WORKSPACE_ROOT)
+    return load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=WORKSPACE_ROOT)
 
 
 @pytest.fixture

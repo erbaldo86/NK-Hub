@@ -1,4 +1,4 @@
-"""Gestione RMW atomica stato fastguard, risoluzione path e Named Mutex Win32."""
+"""Gestione RMW atomica stato fastguard, z2_pre_epoch, unificazione NK_HOOKS_TEMP_DIR e Named Mutex Win32."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from _internal.nk_acs_fastguard.constants import (
     _stat_safe_file,
     _warn_stderr,
 )
+from _internal.nk_common.paths import get_hooks_temp_dir_common
 
 _FASTGUARD_MUTEX_ACQUIRED: contextvars.ContextVar[bool] = contextvars.ContextVar("nk_fg_mutex_acq", default=True)
 
@@ -101,13 +102,25 @@ def _resolve_transcript_path(cli_tp: Optional[str], payload: Dict[str, Any], con
     return None
 
 
-def _get_hooks_temp_dir() -> Optional[str]:
-    reparse_fn = _fg_attr("_is_reparse_or_symlink", _is_reparse_or_symlink)
-    base_root = os.environ.get("NK_HOOKS_TEMP_DIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+def _resolve_hooks_temp_base(reparse_fn: Any) -> Optional[str]:
+    """Risolve e valida la radice base per nk_hooks senza seguire reparse point."""
+    try:
+        base_root = str(get_hooks_temp_dir_common(create=False))
+    except ValueError:
+        return None
+    if not base_root:
+        base_root = os.environ.get("TEMP") or os.environ.get("TMP") or os.environ.get("TMPDIR") or ""
     if not base_root:
         import tempfile
         base_root = tempfile.gettempdir()
-    if reparse_fn(base_root):
+    return None if reparse_fn(base_root) else base_root
+
+
+def _get_hooks_temp_dir() -> Optional[str]:
+    """Unifica risoluzione NK_HOOKS_TEMP_DIR con get_hooks_temp_dir_common e guardia reparse."""
+    reparse_fn = _fg_attr("_is_reparse_or_symlink", _is_reparse_or_symlink)
+    base_root = _resolve_hooks_temp_base(reparse_fn)
+    if not base_root:
         return None
     norm_base = os.path.normpath(base_root)
     hooks_dir = norm_base if os.path.basename(norm_base).lower() == "nk_hooks" else os.path.join(norm_base, "nk_hooks")
@@ -125,7 +138,7 @@ def _default_state() -> Dict[str, Any]:
         "version": 1, "byte_offset": 0, "steps": 0, "fallback_steps": 0,
         "last_actual_tokens": 0, "prev_actual_tokens": 0, "epoch_baseline_tokens": 0,
         "compaction_epoch": 0, "checkpoint_byte_offset": 0, "reanchor_emitted_offset": -1,
-        "z1_epoch": -1, "z3_pre_epoch": -1, "z3_post_epoch": -1,
+        "z1_epoch": -1, "z2_pre_epoch": -1, "z3_pre_epoch": -1, "z3_post_epoch": -1,
         "z2_last_spawn_ts": 0.0, "z2_last_spawn_epoch": -1,
         "enforced_prompt_sha256": "", "enforced_epoch": -1, "session_start_ns": 0,
     }
@@ -135,7 +148,7 @@ def _reset_state_on_compaction(state: Dict[str, Any], comp_offset: int, *, new_e
     state["compaction_epoch"], state["checkpoint_byte_offset"] = new_epoch, comp_offset
     state["steps"], state["fallback_steps"] = 0, 0
     state["last_actual_tokens"], state["prev_actual_tokens"], state["epoch_baseline_tokens"] = 0, 0, 0
-    state["z1_epoch"], state["z3_pre_epoch"], state["z3_post_epoch"] = -1, -1, -1
+    state["z1_epoch"], state["z2_pre_epoch"], state["z3_pre_epoch"], state["z3_post_epoch"] = -1, -1, -1, -1
     state["z2_last_spawn_epoch"], state["z2_last_spawn_ts"] = -1, 0.0
 
 

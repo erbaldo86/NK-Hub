@@ -19,6 +19,7 @@ from _internal.nk_common.epistemic_firewall_rules import (
     strip_zero_width_chars,
 )
 from _internal.nk_common.prompt_linter_core import evaluate_ap_rules
+from _internal.nk_common.prompt_linter_rules import _make_lint_violation as _shared_make_lint_violation
 from _internal.vibe_sprint_router.constants_core import (
     _HANDOFF_MUTATING_ORDER_RE,
     _ORCHESTRATOR_ROLES,
@@ -192,17 +193,8 @@ def _detect_prompt_role_conflicts(
 def _make_lint_violation(
     code: str, severity: str, msg: str, rule: str = ""
 ) -> Dict[str, str]:
-    """Costruisce un record di violazione compatibile con nk_transcript_tools.py e il router."""
-    rec = {
-        "code": code,
-        "message": msg,
-        "id": code,
-        "severity": severity,
-        "msg": msg,
-    }
-    if rule:
-        rec["rule"] = rule
-    return rec
+    """Delega a nk_common.prompt_linter_rules._make_lint_violation."""
+    return _shared_make_lint_violation(code, severity, msg, rule=rule)
 
 
 def lint_nk_prompt(prompt_text: str, mode: str = "auto") -> Dict[str, Any]:

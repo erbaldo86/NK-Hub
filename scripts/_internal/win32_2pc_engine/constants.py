@@ -21,6 +21,20 @@ from _internal.nk_common.facade_boot import (
 from _internal.nk_common.paths import resolve_scripts_dir
 from _internal.nk_common.win32_mutex import get_win32_last_error as _common_get_win32_last_error
 
+from .ipc_fallback import (  # noqa: F401
+    _StdlibIPCPointerReturn,
+    _StdlibTwoPhaseCommitPrepare,
+    _StdlibTwoPhaseCommitVerdict,
+    _assert_finite_float,
+    load_ipc_contract_classes_for_dir,
+)
+from .tier_classifier import (  # noqa: F401
+    TIER_C_BASENAMES,
+    TIER_C_EXACT,
+    TIER_C_PREFIXES,
+    VERIFIER_ENTRYPOINTS,
+)
+
 try:
     import fcntl as _fcntl
 except ImportError:
@@ -54,73 +68,39 @@ def _get_facade_attr(name: str, default: Any = None) -> Any:
     )
 
 
+def _load_ipc_contract_classes() -> Tuple[Any, Any, Any]:
+    return load_ipc_contract_classes_for_dir(_resolve_scripts_dir())
+
+
+def _sync_ipc_facade_attrs() -> None:
+    attrs = (("IPCPointerReturn", IPCPointerReturn), ("TwoPhaseCommitPrepare", TwoPhaseCommitPrepare), ("TwoPhaseCommitVerdict", TwoPhaseCommitVerdict))
+    for mod in _FACADE_MODULES:
+        for attr, val in attrs:
+            if hasattr(mod, attr):
+                setattr(mod, attr, val)
+
+
 def _ensure_ipc_contracts_loaded() -> None:
-    """Carica pigramente i contratti Pydantic da schemas.nk_ipc_contracts."""
+    """Carica pigramente i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib sotto -I/-S."""
     global IPCPointerReturn, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict
     if IPCPointerReturn is not _UNSET and TwoPhaseCommitPrepare is not _UNSET and TwoPhaseCommitVerdict is not _UNSET:
         return
     with _IPC_LOAD_LOCK:
-        if IPCPointerReturn is not _UNSET and TwoPhaseCommitPrepare is not _UNSET and TwoPhaseCommitVerdict is not _UNSET:
-            return
-        try:
-            from schemas.nk_ipc_contracts import (
-                IPCPointerReturn as _ipc_ptr,
-                TwoPhaseCommitPrepare as _tpc_prep,
-                TwoPhaseCommitVerdict as _tpc_verd,
-            )
-        except (ImportError, ModuleNotFoundError):
-            scripts_dir = _resolve_scripts_dir()
-            repo_parent = scripts_dir.parent
-            root_scripts = repo_parent.parent / "scripts" if repo_parent.name == ".staging" else scripts_dir
-            for c in (scripts_dir, repo_parent, root_scripts, Path.cwd(), Path.cwd() / "scripts"):
-                if str(c) not in sys.path and c.exists():
-                    sys.path.insert(0, str(c))
-            try:
-                from schemas.nk_ipc_contracts import (
-                    IPCPointerReturn as _ipc_ptr,
-                    TwoPhaseCommitPrepare as _tpc_prep,
-                    TwoPhaseCommitVerdict as _tpc_verd,
-                )
-            except (ImportError, ModuleNotFoundError):
-                from scripts.schemas.nk_ipc_contracts import (
-                    IPCPointerReturn as _ipc_ptr,
-                    TwoPhaseCommitPrepare as _tpc_prep,
-                    TwoPhaseCommitVerdict as _tpc_verd,
-                )
-        if IPCPointerReturn is _UNSET:
-            IPCPointerReturn = _ipc_ptr
-        if TwoPhaseCommitPrepare is _UNSET:
-            TwoPhaseCommitPrepare = _tpc_prep
-        if TwoPhaseCommitVerdict is _UNSET:
-            TwoPhaseCommitVerdict = _tpc_verd
-        for mod in _FACADE_MODULES:
-            if hasattr(mod, "IPCPointerReturn"):
-                setattr(mod, "IPCPointerReturn", IPCPointerReturn)
-            if hasattr(mod, "TwoPhaseCommitPrepare"):
-                setattr(mod, "TwoPhaseCommitPrepare", TwoPhaseCommitPrepare)
-            if hasattr(mod, "TwoPhaseCommitVerdict"):
-                setattr(mod, "TwoPhaseCommitVerdict", TwoPhaseCommitVerdict)
+        if IPCPointerReturn is _UNSET or TwoPhaseCommitPrepare is _UNSET or TwoPhaseCommitVerdict is _UNSET:
+            _ipc_ptr, _tpc_prep, _tpc_verd = _load_ipc_contract_classes()
+            IPCPointerReturn = _ipc_ptr if IPCPointerReturn is _UNSET else IPCPointerReturn
+            TwoPhaseCommitPrepare = _tpc_prep if TwoPhaseCommitPrepare is _UNSET else TwoPhaseCommitPrepare
+            TwoPhaseCommitVerdict = _tpc_verd if TwoPhaseCommitVerdict is _UNSET else TwoPhaseCommitVerdict
+            _sync_ipc_facade_attrs()
 
 
-WAIT_OBJECT_0 = 0x00000000
-WAIT_ABANDONED_0 = 0x00000080
-WAIT_TIMEOUT = 0x00000102
+WAIT_OBJECT_0, WAIT_ABANDONED_0, WAIT_TIMEOUT = 0x00000000, 0x00000080, 0x00000102
 INFINITE = 0xFFFFFFFF
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-
-MOVEFILE_REPLACE_EXISTING = 0x00000001
-MOVEFILE_COPY_ALLOWED = 0x00000002
-MOVEFILE_WRITE_THROUGH = 0x00000008
-
-INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
-FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
-
-ERROR_ACCESS_DENIED = 5
-ERROR_SHARING_VIOLATION = 32
-ERROR_LOCK_VIOLATION = 33
-
-RETRY_ATTEMPTS_IO = 5
-RETRY_DELAY_SEC_IO = 0.025
+MOVEFILE_REPLACE_EXISTING, MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH = 0x00000001, 0x00000002, 0x00000008
+INVALID_FILE_ATTRIBUTES, FILE_ATTRIBUTE_REPARSE_POINT = 0xFFFFFFFF, 0x00000400
+ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION = 5, 32, 33
+RETRY_ATTEMPTS_IO, RETRY_DELAY_SEC_IO = 5, 0.025
 IGNORED_STAGING_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".tmp", ".bak")
 _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
 
@@ -129,47 +109,29 @@ _LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
 )
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
 _COMMON_GOV_DENYLIST: Tuple[str, ...] = _LOCK_DENY_ENTRIES + (
-    "nk_tracking/quality_baseline.json",
-    "quality_baseline.json",
-    "nk_tracking/tensor_sessions/active.json",
-    "nk_tracking/tensor_sessions",
-    "nk_tracking/commit_train",
-    "active.json",
-    ".deleted_files.json",
-    "tests/evals/skill_golden_eval_set.json",
-    "scripts/win32_2pc_engine.py",
-    "scripts/nk_hook_gate.py",
-    "scripts/ast_guard_validator.py",
-    "scripts/rsi_convergence_engine.py",
-    "scripts/tensor_rsi.py",
-    ".agents/hooks.json",
-    ".agents/plugins/nk-gate/hooks.json",
-    "scripts/nk_transcript_tools.py",
-    "scripts/platform_runner.py",
-    "scripts/quality_baseline_manager.py",
-    "scripts/dast_sandbox_runner.py",
-    "scripts/nk_acs_fastguard.py",
-    "scripts/test_grid_selector.py",
-    "scripts/test_grid_gardener.py",
-    "pytest.ini",
+    "nk_tracking/quality_baseline.json", "quality_baseline.json",
+    "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
+    "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json",
+    "tests/evals/skill_golden_eval_set.json", "scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py",
+    "scripts/ast_guard_validator.py", "scripts/rsi_convergence_engine.py", "scripts/tensor_rsi.py",
+    "scripts/vibe_sprint_router.py", "scripts/nk_session_bootstrap.py", "scripts/oracle_evaluator_l3.py",
+    "scripts/builder_mutation_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/nk_compliance_checker.py",
+    ".agents/plugins/nk-gate/hooks.json", ".agents/plugins.json", ".agents/agents.md",
+    "scripts/nk_transcript_tools.py", "scripts/platform_runner.py", "scripts/quality_baseline_manager.py",
+    "scripts/dast_sandbox_runner.py", "scripts/nk_acs_fastguard.py", "scripts/test_grid_selector.py",
+    "scripts/test_grid_gardener.py", "pytest.ini",
 )
 PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
 _COMMON_GOV_PREFIXES: Tuple[str, ...] = (
-    "nk_tracking/oracle_holdout/",
-    "nk_tracking/benchmark_suite/",
-    "nk_tracking/tensor_sessions/",
-    "nk_tracking/commit_train/",
-    "tests/evals/",
-    "scripts/_internal/win32_2pc_engine/",
-    "scripts/_internal/nk_hook_gate/",
-    "scripts/_internal/ast_guard_validator/",
-    "scripts/_internal/rsi_convergence_engine/",
-    "scripts/_internal/tensor_rsi/",
-    "scripts/_internal/nk_common/",
-    "scripts/_internal/dast_sandbox_runner/",
-    "scripts/_internal/quality_baseline_manager/",
-    "scripts/_internal/nk_transcript_tools/",
-    "scripts/_internal/nk_acs_fastguard/",
+    "nk_tracking/oracle_holdout/", "nk_tracking/benchmark_suite/", "nk_tracking/tensor_sessions/",
+    "nk_tracking/commit_train/", "tests/evals/", "tests/holdout/", ".agents/plugins/nk-gate/",
+    "scripts/_internal/win32_2pc_engine/", "scripts/_internal/nk_hook_gate/", "scripts/_internal/ast_guard_validator/",
+    "scripts/_internal/rsi_convergence_engine/", "scripts/_internal/tensor_rsi/", "scripts/_internal/nk_common/",
+    "scripts/_internal/dast_sandbox_runner/", "scripts/_internal/quality_baseline_manager/",
+    "scripts/_internal/nk_transcript_tools/", "scripts/_internal/nk_acs_fastguard/",
+    "scripts/_internal/vibe_sprint_router/", "scripts/_internal/nk_session_bootstrap/",
+    "scripts/_internal/oracle_evaluator_l3/", "scripts/_internal/builder_mutation_gate/",
+    "scripts/_internal/nk_sovereign_mcp/", "scripts/_internal/nk_compliance_checker/",
     "nk_genome/configs/tensor_rsi/",
 )
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
@@ -180,20 +142,19 @@ def is_hub_repository_root(repo_root: Optional[Path]) -> bool:
     if repo_root is None:
         return True
     rp = Path(repo_root)
+    parts_low = [p.lower() for p in rp.parts]
+    is_proget_path = "nk_external_projects" in parts_low or ("nk proget" in parts_low and "locale" in parts_low)
+    if is_proget_path:
+        return False
     has_hub_marker = (
-        (rp / ".agents" / "skills").is_dir()
-        or (rp / "nk_tracking" / "oracle_lock.json").is_file()
-        or (rp / "tests" / "evals").is_dir()
+        ((rp / ".agents" / "skills").is_dir() and (rp / "scripts" / "tensor_rsi.py").is_file())
         or (rp / "nk_tracking" / "oracle_holdout").is_dir()
+        or (rp / "tests" / "evals").is_dir()
     )
     if has_hub_marker:
         return True
-    parts_low = [p.lower() for p in rp.parts]
-    is_proget_path = "nk_external_projects" in parts_low or (
-        "nk proget" in parts_low and "locale" in parts_low
-    )
     has_app_dir = any((rp / d).is_dir() for d in ("src_app", "src", "app"))
-    return not (is_proget_path or has_app_dir)
+    return not has_app_dir
 
 
 def _normalize_rel_gov_path(rel_norm: str) -> str:
@@ -204,9 +165,7 @@ def _normalize_rel_gov_path(rel_norm: str) -> str:
     return norm.lstrip("/")
 
 
-def is_protected_governance_path(
-    rel_norm: str, repo_root: Optional[Path] = None
-) -> bool:
+def is_protected_governance_path(rel_norm: str, repo_root: Optional[Path] = None) -> bool:
     """Verifica se rel_norm appartiene a percorsi protetti distinguendo Hub vs app esterne."""
     norm = _normalize_rel_gov_path(rel_norm)
     base = Path(norm).name
@@ -216,7 +175,7 @@ def is_protected_governance_path(
     return (
         norm in denylist
         or norm.startswith(prefixes)
-        or base in (*_LOCK_BASES, "active.json", ".deleted_files.json")
+        or base in (*_LOCK_BASES, "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json", "conftest.py")
     )
 
 
@@ -287,8 +246,7 @@ def validate_override_reason(reason: Optional[str], context_path: str) -> str:
     """Richiede una motivazione non vuota (>= 8 char) per ogni override di governance."""
     if not isinstance(reason, str) or len(reason.strip()) < 8:
         raise TwoPhaseCommitError(
-            f"Override di governance bloccato per {context_path}: "
-            "richiesto --override-reason (>= 8 caratteri)."
+            f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri)."
         )
     return reason.strip()
 

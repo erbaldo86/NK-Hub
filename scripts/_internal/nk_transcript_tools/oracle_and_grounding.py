@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -13,11 +14,13 @@ from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
 from _internal.nk_common.oracle_lock import (
     _acquire_lock_mutex_state,
     compute_lf_sha256,
-    sha256_eol_matches,
+    has_oracle_sibling_scope,
+    sha256_eol_matches,  # noqa: F401
     verify_oracle_lock_manifest,
     write_oracle_lock_manifest,
 )
 from _internal.nk_common.paths import resolve_workspace_root
+from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.win32_mutex import release_win32_mutex
 from _internal.nk_transcript_tools.constants import validate_intent_brief_id
 
@@ -33,9 +36,13 @@ _EXPLICIT_SCRIPT_NEGATION_RE = re.compile(
 )
 
 
+def _expand_path_guard(raw_p: Path | str) -> Path:
+    return Path(os.path.expandvars(str(raw_p)))
+
+
 def _hash_benchmark_suite_dir(ws_root: Path, files_map: Dict[str, str], skip_fn: Any) -> None:
     bench_dir = ws_root / "nk_tracking" / "benchmark_suite"
-    if not bench_dir.is_dir():
+    if not bench_dir.is_dir() or is_reparse_entry(bench_dir):
         return
     for bf in sorted(bench_dir.rglob("*.json")):
         if not skip_fn(bf, bench_dir):
@@ -47,13 +54,24 @@ def _normalize_exclude_set(exclude_paths: Optional[Set[Path]]) -> Set[Path]:
 
 
 def _is_ignored_oracle_file(file_p: Path, ignored_suffixes: Set[str], ignored_names: Set[str], exclude_set: Set[Path]) -> bool:
-    if file_p.suffix.lower() in ignored_suffixes or file_p.name in ignored_names:
+    if is_reparse_entry(file_p) or file_p.suffix.lower() in ignored_suffixes or file_p.name in ignored_names:
         return True
     return bool(exclude_set and file_p.resolve() in exclude_set)
 
 
+def _collect_safe_dir_hashes(base_dir: Path, pattern: str, prefix: str, skip_fn: Any, files_map: Dict[str, str]) -> None:
+    if not base_dir.is_dir() or is_reparse_entry(base_dir):
+        return
+    for entry_f in sorted(base_dir.rglob(pattern)):
+        if not skip_fn(entry_f, base_dir):
+            files_map[f"{prefix}{entry_f.relative_to(base_dir).as_posix()}"] = compute_lf_sha256(entry_f)
+
+
 def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) -> Dict[str, str]:
-    resolved = target.resolve()
+    raw_target = _expand_path_guard(target)
+    if is_reparse_entry(raw_target):
+        return {}
+    resolved = raw_target.resolve()
     if resolved.is_file():
         return {resolved.name: compute_lf_sha256(resolved)}
     ignored_parts = {"__pycache__", ".pytest_cache", ".git", ".staging", ".wal"}
@@ -72,27 +90,18 @@ def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) 
 
     files_map: Dict[str, str] = {}
     if resolved.is_dir():
-        for f in sorted(resolved.rglob("*")):
-            if not _skip_entry(f, resolved):
-                files_map[f.relative_to(resolved).as_posix()] = compute_lf_sha256(f)
-        if resolved.name == "tests" and (resolved.parent / "scripts").is_dir():
+        _collect_safe_dir_hashes(resolved, "*", "", _skip_entry, files_map)
+        if resolved.name == "tests" and has_oracle_sibling_scope(resolved.parent):
             ws_root = resolved.parent
-            scripts_dir = ws_root / "scripts"
-            for sf in sorted(scripts_dir.rglob("*.py")):
-                if not _skip_entry(sf, scripts_dir):
-                    files_map[f"../scripts/{sf.relative_to(scripts_dir).as_posix()}"] = compute_lf_sha256(sf)
+            _collect_safe_dir_hashes(ws_root / "scripts", "*.py", "../scripts/", _skip_entry, files_map)
             pytest_ini = ws_root / "pytest.ini"
-            if pytest_ini.is_file():
+            if pytest_ini.is_file() and not is_reparse_entry(pytest_ini):
                 files_map["../pytest.ini"] = compute_lf_sha256(pytest_ini)
             _hash_benchmark_suite_dir(ws_root, files_map, _skip_entry)
             for sub_name in (".agents", ".github"):
-                sub_dir = ws_root / sub_name
-                if sub_dir.is_dir():
-                    for af in sorted(sub_dir.rglob("*")):
-                        if not _skip_entry(af, sub_dir):
-                            files_map[f"../{sub_name}/{af.relative_to(sub_dir).as_posix()}"] = compute_lf_sha256(af)
+                _collect_safe_dir_hashes(ws_root / sub_name, "*", f"../{sub_name}/", _skip_entry, files_map)
             genome_dir = ws_root / "nk_genome"
-            if genome_dir.is_dir():
+            if genome_dir.is_dir() and not is_reparse_entry(genome_dir):
                 excluded = {"PATCH_NOTES.md", "repo_map.md", "SKILL_INDEX.md", "nk_registry_manifest.json"}
                 for nf in sorted(genome_dir.rglob("*.md")):
                     if _skip_entry(nf, genome_dir):
@@ -104,10 +113,6 @@ def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) 
                         continue
                     files_map[f"../nk_genome/{rel_n}"] = compute_lf_sha256(nf)
     return files_map
-
-
-def _sha256_eol_matches(file_path: Path, expected_sha: str) -> bool:
-    return sha256_eol_matches(file_path, expected_sha)
 
 
 def _run_oracle_lock_unlocked(action: str, target: Path, resolved_target: Path, lock_file: Path) -> Tuple[Dict[str, Any], int]:
@@ -122,13 +127,18 @@ def _run_oracle_lock_unlocked(action: str, target: Path, resolved_target: Path, 
 
 
 def handle_oracle_lock(action: str, target: Path, lock_file: Path) -> Tuple[Dict[str, Any], int]:
-    """Esegue freeze/create/verify di oracle_lock.json acquisendo il mutex PRIMA dell'hashing."""
-    resolved_target = Path(target).resolve()
+    """Esegue freeze/create/verify di oracle_lock.json verificando expandvars, reparse e mutex."""
+    raw_target = _expand_path_guard(target)
+    raw_lock = _expand_path_guard(lock_file)
+    if is_reparse_entry(raw_target) or is_reparse_entry(raw_lock):
+        return {"status": "ERROR", "passed": False, "error": "Refusing symlink/reparse oracle lock path."}, 1
+    resolved_target = raw_target.resolve()
+    resolved_lock = raw_lock.resolve()
     mutex_handle, acquired, lock_err = _acquire_lock_mutex_state(resolved_target)
     if not acquired:
         return {"status": "ERROR", "passed": False, "error": f"mutex_acquire_failed:{lock_err or 'timeout'}"}, 1
     try:
-        return _run_oracle_lock_unlocked(action, target, resolved_target, lock_file)
+        return _run_oracle_lock_unlocked(action, target, resolved_target, resolved_lock)
     finally:
         release_win32_mutex(mutex_handle)
 

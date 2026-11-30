@@ -88,6 +88,7 @@ def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
                     "ROLE_FUSION_OR_MISSING_DELEGATION",
                 )
                 ap2_role_emitted = True
+        has_subagent_deleg = any(d in low for d in ("define_subagent", "invoke_subagent"))
         if not ap2_role_emitted:
             has_ctrl = any(
                 k in low
@@ -97,17 +98,13 @@ def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
                 k in low
                 for k in ("oracle-evaluator", "security-auditor", "security-dast-auditor", "auditor", "evaluator")
             )
-            if has_ctrl and has_eval and has_broad_write and "define_subagent" not in low:
+            if has_ctrl and has_eval and has_broad_write and not has_subagent_deleg:
                 _add_violation(
                     violations, "AP-2", "CRITICA",
                     "Incompatible role fusion without subagent separation.",
                     "ROLE_FUSION_OR_MISSING_DELEGATION",
                 )
-        if (
-            (phase_count >= 2 or len(text) > 2500)
-            and "invoke_subagent" not in low
-            and "define_subagent" not in low
-        ):
+        if (phase_count >= 2 or len(text) > 2500) and not has_subagent_deleg:
             _add_violation(
                 violations, "AP-2", "ALTA",
                 "Prompt multi-fase privo di direttive di delega 2-Tier ('invoke_subagent' / '<env_capsule>').",

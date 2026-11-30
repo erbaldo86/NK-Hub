@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ ANCHOR_MAX_LINES: int = 200
 def _eff_ws_root() -> Path:
     return Path(resolve_facade_attr(_FACADES, "_workspace_root", _workspace_root)).resolve()
 
+
 def _extract_2pc_promo_candidate(raw_ln: str) -> Optional[Tuple[str, int]]:
     rec = _load_json_dict(raw_ln)
     if rec is None or _clean_str(rec.get("event") or rec.get("event_type")) != "2PC_ATOMIC_PROMOTION":
@@ -34,6 +36,7 @@ def _extract_2pc_promo_candidate(raw_ln: str) -> Optional[Tuple[str, int]]:
     if not _is_meaningful_milestone(ms):
         return None
     return ms, _parse_ts_ns_value(rec.get("timestamp") or rec.get("ts") or rec.get("timestamp_ns"))
+
 
 def _read_latest_2pc_promotion_milestone(target_root: Path) -> Tuple[str, int]:
     """Estrae l'ultimo milestone 2PC_ATOMIC_PROMOTION dalla coda dell'ancora globale."""
@@ -49,6 +52,7 @@ def _read_latest_2pc_promotion_milestone(target_root: Path) -> Tuple[str, int]:
             best_ms, seen_no_ts = ms, True
     return best_ms, best_ts
 
+
 def _resolve_own_anchor_milestone_with_ts(own_anchor: Optional[Path]) -> Tuple[str, int]:
     """Estrae (milestone_id, timestamp_ns) dell'ultimo record significativo nell'ancora di sessione."""
     if own_anchor is None or not own_anchor.is_file():
@@ -58,8 +62,10 @@ def _resolve_own_anchor_milestone_with_ts(own_anchor: Optional[Path]) -> Tuple[s
             return str(cand_ms).strip(), _parse_ts_ns_value(rec.get("timestamp") or rec.get("ts") or rec.get("timestamp_ns"))
     return "", 0
 
+
 def _resolve_own_anchor_milestone(own_anchor: Optional[Path]) -> str:
     return _resolve_own_anchor_milestone_with_ts(own_anchor)[0]
+
 
 def _is_consecutive_idle_duplicate(dst: Path, record: Mapping[str, Any]) -> bool:
     """Verifica se l'ultima riga valida di dst e' un auto_checkpoint_idle identico per stato/SHA."""
@@ -70,6 +76,7 @@ def _is_consecutive_idle_duplicate(dst: Path, record: Mapping[str, Any]) -> bool
     if (last_rec := _load_json_dict(tail_lines[-1])) is None or _clean_str(last_rec.get("event") or last_rec.get("event_type")) != "auto_checkpoint_idle":
         return False
     return _idle_anchor_state_key(last_rec) == _idle_anchor_state_key(record)
+
 
 def _write_anchor_line_with_rotation(dst: Path, line_stripped: str, max_lines: int = ANCHOR_MAX_LINES) -> None:
     """Appende line_stripped su dst ruotando atomicamente il file quando raggiunge max_lines."""
@@ -84,6 +91,7 @@ def _write_anchor_line_with_rotation(dst: Path, line_stripped: str, max_lines: i
         fh.flush()
         os.fsync(fh.fileno())
 
+
 def _write_single_anchor_target(dst: Path, record: Mapping[str, Any], line_stripped: str) -> bool:
     """Appende il record al singolo file ancora sotto mutex se non e' duplicato consecutivo."""
     with Win32NamedMutex(dst.resolve(), timeout_ms=2000, is_path=True):
@@ -92,13 +100,21 @@ def _write_single_anchor_target(dst: Path, record: Mapping[str, Any], line_strip
         _write_anchor_line_with_rotation(dst, line_stripped, max_lines=ANCHOR_MAX_LINES)
         return True
 
-def _append_anchor_record(record: Dict[str, Any], target_root: Path, conversation_id: Optional[str]) -> Dict[str, Any]:
+
+def _append_anchor_record(
+    record: Dict[str, Any], target_root: Path, conversation_id: Optional[str], *, already_locked: bool = False
+) -> Dict[str, Any]:
     """Appende atomicamente un record JSONL in session_anchor.jsonl con dedup idle e cap 200."""
     anchor_file = target_root / "nk_tracking" / "anchor" / "session_anchor.jsonl"
     sess_dir = resolve_session_tracking_dir(target_root, conversation_id)
     line_stripped = json.dumps(record, ensure_ascii=False)
     targets = [anchor_file] + ([sess_dir / "session_anchor.jsonl"] if sess_dir is not None else [])
-    with Win32NamedMutex(get_handoff_state_mutex_name(target_root), timeout_ms=2000, is_path=False):
+    lock_ctx = (
+        contextlib.nullcontext()
+        if already_locked
+        else Win32NamedMutex(get_handoff_state_mutex_name(target_root), timeout_ms=2000, is_path=False)
+    )
+    with lock_ctx:
         wrote_flags = [_write_single_anchor_target(dst, record, line_stripped) for dst in targets]
         prune_session_tracking_dirs(target_root, active_conversation_id=conversation_id, max_sessions=SESSION_RETENTION_LIMIT)
     wrote_any = any(wrote_flags)
@@ -107,14 +123,30 @@ def _append_anchor_record(record: Dict[str, Any], target_root: Path, conversatio
         out["session_anchor_path"] = str(sess_dir / "session_anchor.jsonl")
     return out
 
-def _build_and_append_anchor(event_name: str, extra: Dict[str, Any], gate_status: str, milestone_id: str, root: Optional[Path], state_sha256_override: Optional[str], staging_state_sha256: Optional[str], conversation_id: Optional[str]) -> Dict[str, Any]:
+
+def _build_and_append_anchor(
+    event_name: str, extra: Dict[str, Any], gate_status: str, milestone_id: str,
+    root: Optional[Path], state_sha256_override: Optional[str], staging_state_sha256: Optional[str],
+    conversation_id: Optional[str], *, already_locked: bool = False,
+) -> Dict[str, Any]:
     target_root = Path(root).resolve() if root is not None else _eff_ws_root()
-    record: Dict[str, Any] = {"event": event_name, "type": event_name, "event_type": event_name, **extra, "gate_status": str(gate_status).strip(), "milestone_id": str(milestone_id or DEFAULT_MILESTONE_ID).strip(), "state_sha256": state_sha256_override or _compute_workspace_state_sha256(target_root), "staging_state_sha256": staging_state_sha256 if staging_state_sha256 is not None else _compute_staging_state_sha256(target_root), "timestamp": datetime.now(timezone.utc).isoformat()}
+    record: Dict[str, Any] = {
+        "event": event_name, "type": event_name, "event_type": event_name, **extra,
+        "gate_status": str(gate_status).strip(), "milestone_id": str(milestone_id or DEFAULT_MILESTONE_ID).strip(),
+        "state_sha256": state_sha256_override or _compute_workspace_state_sha256(target_root),
+        "staging_state_sha256": staging_state_sha256 if staging_state_sha256 is not None else _compute_staging_state_sha256(target_root),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
     if conversation_id:
         record["conversation_id"] = str(conversation_id).strip()
-    return _append_anchor_record(record, target_root, conversation_id)
+    return _append_anchor_record(record, target_root, conversation_id, already_locked=already_locked)
 
-def record_fsm_checkpoint(turn: int, gate_status: str, milestone_id: str = "", root: Optional[Path] = None, state_sha256_override: Optional[str] = None, staging_state_sha256: Optional[str] = None, conversation_id: Optional[str] = None) -> Dict[str, Any]:
+
+def record_fsm_checkpoint(
+    turn: int, gate_status: str, milestone_id: str = "", root: Optional[Path] = None,
+    state_sha256_override: Optional[str] = None, staging_state_sha256: Optional[str] = None,
+    conversation_id: Optional[str] = None, *, already_locked: bool = False,
+) -> Dict[str, Any]:
     """Registra un checkpoint del turno FSM protetto da mutex in session_anchor.jsonl."""
     if isinstance(turn, bool):
         raise ValueError(f"Il turno FSM non puo essere booleano: {turn}")
@@ -124,14 +156,19 @@ def record_fsm_checkpoint(turn: int, gate_status: str, milestone_id: str = "", r
         raise ValueError(f"Il turno FSM deve essere un intero valido (1..5): {turn}") from exc
     if not (1 <= turn_val <= 5):
         raise ValueError(f"Il turno FSM deve essere compreso tra 1 e 5: {turn_val}")
-    return _build_and_append_anchor("fsm_checkpoint", {"turn": turn_val}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id)
+    return _build_and_append_anchor("fsm_checkpoint", {"turn": turn_val}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id, already_locked=already_locked)
 
 
-def record_idle_checkpoint_anchor(gate_status: str = "PASS", milestone_id: str = "", root: Optional[Path] = None, state_sha256_override: Optional[str] = None, staging_state_sha256: Optional[str] = None, conversation_id: Optional[str] = None, handoff_template: str = "Template 12") -> Dict[str, Any]:
+def record_idle_checkpoint_anchor(
+    gate_status: str = "PASS", milestone_id: str = "", root: Optional[Path] = None,
+    state_sha256_override: Optional[str] = None, staging_state_sha256: Optional[str] = None,
+    conversation_id: Optional[str] = None, handoff_template: str = "Template 12",
+    *, already_locked: bool = False,
+) -> Dict[str, Any]:
     """Registra una traccia passiva di auto-checkpoint garantendo template passivo conforme."""
     raw_tpl = str(handoff_template or "").strip()
     eff_tpl = "Template 12" if raw_tpl in ("", "Template 11") else raw_tpl
-    return _build_and_append_anchor("auto_checkpoint_idle", {"turn_phase": "IDLE_CHECKPOINT", "template": eff_tpl}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id)
+    return _build_and_append_anchor("auto_checkpoint_idle", {"turn_phase": "IDLE_CHECKPOINT", "template": eff_tpl}, gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id, already_locked=already_locked)
 
 
 def record_wave_dispatch_anchor(
@@ -144,6 +181,7 @@ def record_wave_dispatch_anchor(
     state_sha256_override: Optional[str] = None,
     staging_state_sha256: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    already_locked: bool = False,
 ) -> Dict[str, Any]:
     """Registra atomicamente una wave di dispatch parallelo nell'anchor JSONL."""
     if isinstance(wave_index, bool):
@@ -158,12 +196,7 @@ def record_wave_dispatch_anchor(
     return _build_and_append_anchor(
         "wave_dispatch",
         {"wave_index": wave_val, "tasks": norm_tasks, "task_count": len(norm_tasks)},
-        gate_status,
-        milestone_id,
-        root,
-        state_sha256_override,
-        staging_state_sha256,
-        conversation_id,
+        gate_status, milestone_id, root, state_sha256_override, staging_state_sha256, conversation_id, already_locked=already_locked,
     )
 
 
@@ -177,6 +210,7 @@ def record_wave_dispatch_from_raw(
     staging_state_sha256: Optional[str] = None,
     conversation_id: Optional[str] = None,
     dry_run: bool = False,
+    already_locked: bool = False,
 ) -> Dict[str, Any]:
     """Parsa un payload CLI --record-wave (JSON, path o indice) e registra l'anchor."""
     raw_s = str(raw_spec or "").strip()
@@ -200,7 +234,8 @@ def record_wave_dispatch_from_raw(
         return {"status": "DRY_RUN", "dry_run": True, "passed": True, "event": "wave_dispatch", "wave_index": int(wave_val), "task_count": len(tasks)}
     return record_wave_dispatch_anchor(
         wave_val, tasks, milestone_id=milestone_id, gate_status=eff_gate, root=root,
-        state_sha256_override=state_sha256_override, staging_state_sha256=staging_state_sha256, conversation_id=conversation_id,
+        state_sha256_override=state_sha256_override, staging_state_sha256=staging_state_sha256,
+        conversation_id=conversation_id, already_locked=already_locked,
     )
 
 
@@ -208,6 +243,7 @@ def _resolve_anchor_file_path(target_root: Path, conversation_id: Optional[str])
     sess_dir = resolve_session_tracking_dir(target_root, conversation_id)
     sess_anchor = (sess_dir / "session_anchor.jsonl") if sess_dir is not None else None
     return sess_anchor if (sess_anchor is not None and sess_anchor.is_file()) else (target_root / "nk_tracking" / "anchor" / "session_anchor.jsonl")
+
 
 def _scan_last_fsm_checkpoint(anchor_file: Path) -> Tuple[Optional[Dict[str, Any]], bool]:
     if not anchor_file.is_file():
@@ -224,6 +260,7 @@ def _scan_last_fsm_checkpoint(anchor_file: Path) -> Tuple[Optional[Dict[str, Any
         if isinstance(parsed, dict) and _is_fsm_checkpoint_rec(parsed):
             return parsed, False
     return None, False
+
 
 def _parse_checkpoint_turn(last_cp: Mapping[str, Any]) -> Tuple[int, bool]:
     raw_turn = last_cp.get("turn", 0)

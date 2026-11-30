@@ -74,11 +74,27 @@ def _cycle_converged_ok(allow_compaction: bool, verdict: Any, exit_code: int, cu
     return bool(allow_compaction and verdict == FitnessVerdict.REFACTOR_EQUIVALENT)
 
 
+def _has_skipped_or_error_outcomes(skipped_count: int, xfailed_count: int, error_count: int) -> bool:
+    return skipped_count > 0 or xfailed_count > 0 or error_count > 0
+
+
 def _cycle_monotonic_accepted(
-    allow_compaction: bool, exit_code: int, curr_passed: int, curr_failed: int, curr_total: int, prev_passed: int, prev_total: int,
+    allow_compaction: bool,
+    exit_code: int,
+    curr_passed: int,
+    curr_failed: int,
+    curr_total: int,
+    prev_passed: int,
+    prev_total: int,
+    *,
+    skipped_count: int = 0,
+    xfailed_count: int = 0,
+    error_count: int = 0,
 ) -> bool:
     if curr_total >= prev_total and curr_total > 0 and curr_passed > prev_passed:
         return True
+    if _has_skipped_or_error_outcomes(skipped_count, xfailed_count, error_count):
+        return False
     return bool(allow_compaction and exit_code == 0 and curr_failed == 0 and curr_total > 0)
 
 
@@ -154,6 +170,51 @@ class AutoHealPipeline:
             rolled_back=rb_ok, escalation_required=escalation_required, rsi_delta=rsi_d, rsi_fitness_q=rsi_q, message=msg,
         )
 
+    def _prepare_cycle_step(
+        self, latest_loc: Optional[OchiaiBridgeLocation], repair_callback: Optional[Callable[[OchiaiBridgeLocation, int], bool]],
+        cycle: int, target_path: Path, init_snap_id: str, session_id: str, pre_code: str, prev_passed: int, prev_failed: int,
+    ) -> Optional[str]:
+        if latest_loc is None:
+            return None
+        cycle_snap_id = self.snapshot_mgr.create_snapshot([target_path])
+        if _invoke_repair_cb(repair_callback, latest_loc, cycle) is False:
+            self._rollback_cycle_snapshot(cycle_snap_id, init_snap_id, session_id, cycle, target_path, pre_code, prev_passed, prev_failed)
+            return None
+        return cycle_snap_id
+
+    def _handle_strike_or_exhaustion(
+        self, cycle_snap_id: Any, init_snap_id: Any, session_id: str, cycle: int, target_path: Path, pre_code: str,
+        curr_passed: int, curr_failed: int, attempt_hyp: str, latest_loc: Optional[OchiaiBridgeLocation],
+        new_loc: Optional[OchiaiBridgeLocation], last_failed_hyp: Optional[str], consecutive_strikes: int,
+        initial_passed: int, initial_failed: int,
+    ) -> Tuple[Optional[str], int, Optional[AutoHealSessionReport]]:
+        self._rollback_cycle_snapshot(cycle_snap_id, init_snap_id, session_id, cycle, target_path, pre_code, curr_passed, curr_failed)
+        eff_hyp = attempt_hyp if latest_loc is not None else _hypothesis_key(new_loc, target_path)
+        new_hyp, new_strikes = _update_strike_state(last_failed_hyp, consecutive_strikes, eff_hyp)
+        if new_strikes >= 2:
+            rep = self._finalize_exhausted_session(
+                init_snap_id, target_path, pre_code, initial_passed, initial_failed, latest_loc,
+                cycles_used=cycle, escalation_required=True, hypothesis=new_hyp,
+            )
+            return new_hyp, new_strikes, rep
+        return new_hyp, new_strikes, None
+
+    def _build_converged_report(
+        self, session_id: str, cycle: int, target_path: Path, pre_code: str, curr_passed: int,
+        cycle_snap_id: Any, init_snap_id: Any, initial_failed: int, latest_loc: Optional[OchiaiBridgeLocation],
+        precomputed: Tuple[int, float, Any],
+    ) -> AutoHealSessionReport:
+        d_k, q_k, _ = precomputed
+        self._record_rsi_iteration(session_id, cycle, target_path, pre_code, curr_passed, 0, "CONVERGED_OPTIMAL", False, precomputed=precomputed)
+        _cleanup_session_snapshots(self.snapshot_mgr, cycle_snap_id, init_snap_id)
+        return AutoHealSessionReport(
+            success=True, cycles_used=cycle, max_cycles=self.max_cycles, initial_failed=initial_failed, final_failed=0,
+            fault_location=f"{latest_loc.file_path}:{latest_loc.line_number}" if latest_loc else None,
+            error_type=latest_loc.error_type if latest_loc else None, ochiai_score=latest_loc.suspiciousness if latest_loc else None,
+            patch_note_line=_format_patch_note(latest_loc, cycle), rolled_back=False, escalation_required=False,
+            rsi_delta=d_k, rsi_fitness_q=q_k, message=f"Healed successfully on cycle {cycle} via strict fitness gate.",
+        )
+
     def run_pipeline(
         self, test_cmd: Sequence[str] | str, target_file: Path | str,
         repair_callback: Optional[Callable[[OchiaiBridgeLocation, int], bool]] = None,
@@ -176,28 +237,32 @@ class AutoHealPipeline:
         latest_loc, last_failed_hyp, consecutive_strikes = loc, None, 0
 
         for cycle in range(1, self.max_cycles + 1):
+            cycle_snap_id = self._prepare_cycle_step(latest_loc, repair_callback, cycle, target_path, init_snap_id, session_id, pre_code, prev_passed, prev_failed)
+            if cycle_snap_id is None:
+                break
             attempt_hyp = _hypothesis_key(latest_loc, target_path)
-            cycle_snap_id = self.snapshot_mgr.create_snapshot([target_path])
-            _invoke_repair_cb(repair_callback, latest_loc, cycle)
             new_summary, new_loc = self.bridge.run_and_diagnose(test_cmd=norm_test_cmd, target_file_hint=str(target_file))
             curr_passed, curr_failed = new_summary.passed_count, new_summary.failed_count
             curr_total, prev_total = curr_passed + curr_failed, prev_passed + prev_failed
             fitness = _evaluate_cycle_fitness(self.snapshot_mgr, curr_passed, curr_failed, prev_passed, prev_failed, new_summary.exit_code, self.allow_compaction)
-            monotonic_accepted = _cycle_monotonic_accepted(self.allow_compaction, new_summary.exit_code, curr_passed, curr_failed, curr_total, prev_passed, prev_total)
+            monotonic_accepted = _cycle_monotonic_accepted(
+                self.allow_compaction, new_summary.exit_code, curr_passed, curr_failed, curr_total, prev_passed, prev_total,
+                skipped_count=int(getattr(new_summary, "skipped_count", 0)),
+                xfailed_count=int(getattr(new_summary, "xfailed_count", 0)),
+                error_count=int(getattr(new_summary, "error_count", 0)),
+            )
 
             if _cycle_converged_ok(self.allow_compaction, fitness.verdict, new_summary.exit_code, curr_failed, monotonic_accepted):
                 precomputed = _compute_rsi_metrics_with_vector(curr_passed, 0, target_path, pre_code)
-                d_k, q_k, _ = precomputed
-                if d_k == 0:
-                    self._record_rsi_iteration(session_id, cycle, target_path, pre_code, curr_passed, 0, "CONVERGED_OPTIMAL", False, precomputed=precomputed)
-                    _cleanup_session_snapshots(self.snapshot_mgr, cycle_snap_id, init_snap_id)
-                    return AutoHealSessionReport(
-                        success=True, cycles_used=cycle, max_cycles=self.max_cycles, initial_failed=initial_failed, final_failed=0,
-                        fault_location=f"{latest_loc.file_path}:{latest_loc.line_number}" if latest_loc else None,
-                        error_type=latest_loc.error_type if latest_loc else None, ochiai_score=latest_loc.suspiciousness if latest_loc else None,
-                        patch_note_line=_format_patch_note(latest_loc, cycle), rolled_back=False, escalation_required=False,
-                        rsi_delta=d_k, rsi_fitness_q=q_k, message=f"Healed successfully on cycle {cycle} via strict fitness gate.",
-                    )
+                if precomputed[0] == 0:
+                    return self._build_converged_report(session_id, cycle, target_path, pre_code, curr_passed, cycle_snap_id, init_snap_id, initial_failed, latest_loc, precomputed)
+                last_failed_hyp, consecutive_strikes, exh_rep = self._handle_strike_or_exhaustion(
+                    cycle_snap_id, init_snap_id, session_id, cycle, target_path, pre_code, curr_passed, curr_failed,
+                    attempt_hyp, latest_loc, new_loc, last_failed_hyp, consecutive_strikes, initial_passed, initial_failed,
+                )
+                if exh_rep is not None:
+                    return exh_rep
+                continue
 
             if _is_partial_progress_accepted(monotonic_accepted, fitness.verdict, new_summary.exit_code, unresolved_collect):
                 unresolved_collect, prev_failed, prev_passed, latest_loc = False, curr_failed, curr_passed, new_loc
@@ -206,11 +271,12 @@ class AutoHealPipeline:
                     self.snapshot_mgr.cleanup(snapshot_id=cycle_snap_id)
                 self._record_rsi_iteration(session_id, cycle, target_path, pre_code, prev_passed, prev_failed, "REFINING", False)
             else:
-                self._rollback_cycle_snapshot(cycle_snap_id, init_snap_id, session_id, cycle, target_path, pre_code, curr_passed, curr_failed)
-                eff_hyp = attempt_hyp if latest_loc is not None else _hypothesis_key(new_loc, target_path)
-                last_failed_hyp, consecutive_strikes = _update_strike_state(last_failed_hyp, consecutive_strikes, eff_hyp)
-                if consecutive_strikes >= 2:
-                    return self._finalize_exhausted_session(init_snap_id, target_path, pre_code, initial_passed, initial_failed, latest_loc, cycles_used=cycle, escalation_required=True, hypothesis=last_failed_hyp)
+                last_failed_hyp, consecutive_strikes, exh_rep = self._handle_strike_or_exhaustion(
+                    cycle_snap_id, init_snap_id, session_id, cycle, target_path, pre_code, curr_passed, curr_failed,
+                    attempt_hyp, latest_loc, new_loc, last_failed_hyp, consecutive_strikes, initial_passed, initial_failed,
+                )
+                if exh_rep is not None:
+                    return exh_rep
 
         return self._finalize_exhausted_session(init_snap_id, target_path, pre_code, initial_passed, initial_failed, latest_loc)
 

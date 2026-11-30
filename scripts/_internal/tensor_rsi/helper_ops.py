@@ -148,9 +148,9 @@ def select_cell_ops(zone: str, intent: str, track: str, file_count: int, track_o
     if track == "DOC_TRACK":
         return ("OP_DOC_ALIGN",) if (not track_ops or "OP_DOC_ALIGN" in track_ops) else ()
     if zone in ("Z1", "Z2") or file_count >= 3:
-        preferred = ("ISOLATED_SUBAGENT_SLICE", "SURGICAL_LOCAL_PATCH", "TEST_ORACLE_HARDENING")
+        preferred = ("ISOLATED_SUBAGENT_SLICE", "SURGICAL_LOCAL_PATCH", "TEST_PORTFOLIO_OPTIMIZE")
         return tuple(o for o in preferred if not track_ops or o in track_ops)
-    return track_ops or ("SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT", "TEST_ORACLE_HARDENING", "ISOLATED_SUBAGENT_SLICE")
+    return track_ops or ("SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT", "TEST_PORTFOLIO_OPTIMIZE", "ISOLATED_SUBAGENT_SLICE")
 
 def evaluate_tier1_pairs(base_pairs: Tuple[Tuple[str, float], ...], curr_pairs: Tuple[Tuple[str, float], ...]) -> Tuple[List[str], bool]:
     import math as _math

@@ -144,6 +144,30 @@ def tri_pass_voting_filter(pass_runs: Sequence[Sequence[CoverageRecord]]) -> Tri
     )
 
 
+def normalize_rel_hint(hint: Optional[str]) -> Optional[str]:
+    """Normalizza un percorso hint POSIX in minuscolo rimuovendo './' iniziale."""
+    if not hint or not str(hint).strip():
+        return None
+    clean = str(hint).strip().replace("\\", "/")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    clean = clean.strip("/")
+    return clean.lower() or None
+
+
+def matches_rel_hint(fpath: str, norm_hint: Optional[str]) -> bool:
+    """Confronta fpath con norm_hint (relpath segment-aware se contiene '/', basename altrimenti)."""
+    hint_n = normalize_rel_hint(norm_hint)
+    if not hint_n:
+        return True
+    norm_f = str(fpath or "").replace("\\", "/").strip().lower()
+    while norm_f.startswith("./"):
+        norm_f = norm_f[2:]
+    if "/" in hint_n:
+        return norm_f == hint_n or norm_f.endswith(f"/{hint_n}")
+    return Path(norm_f).name == hint_n
+
+
 def split_stmt(stmt: str) -> Tuple[str, int]:
     """Separa 'percorso:riga' in (percorso, numero_riga)."""
     if ":" not in stmt:
@@ -158,10 +182,9 @@ def split_stmt(stmt: str) -> Tuple[str, int]:
 def stmt_matches_hint(stmt: str, norm_hint: Optional[str]) -> bool:
     """Verifica se uno statement appartiene al file target o esclude file di test."""
     fpath, _ = split_stmt(stmt)
-    fname = Path(fpath).name
     if norm_hint:
-        return fname.lower() == norm_hint.lower()
-    low = fname.lower()
+        return matches_rel_hint(fpath, norm_hint)
+    low = Path(fpath).name.lower()
     return low != "conftest.py" and not low.startswith("test_") and not low.endswith("_test.py")
 
 

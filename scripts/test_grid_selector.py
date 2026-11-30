@@ -18,7 +18,8 @@ if (_PROD_SCRIPTS / "_internal").is_dir():
             sys.path.insert(0, _p)
 
 from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
-from _internal.nk_common.grid_tia import audit_grid_caps, select_grid_targets  # noqa: E402
+from _internal.nk_common.grid_tia import audit_grid_caps, load_grid_manifest as load_manifest, map_script_to_grid, select_grid_targets  # noqa: E402, F401
+from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id  # noqa: E402
 from _internal.nk_common.paths import resolve_workspace_root  # noqa: E402
 from _internal.nk_common.tas_ssot_io import reconfigure_stdio_utf8  # noqa: E402
 
@@ -26,7 +27,7 @@ init_nk_facade(__file__, pkg="test_grid_selector")
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Grid TIA Selector & Cap Auditor (NK-GEN-5.0.0)")
+    p = argparse.ArgumentParser(description="Grid TIA Selector & Cap Auditor (v1.0.0-Generation)")
     p.add_argument("--changed", nargs="*", default=[], help="Percorsi modificati relativi al repo")
     p.add_argument("--from-staging", action="store_true", help="Rileva i file modificati in .staging/[lanes/<id>/]")
     p.add_argument("--lane-id", type=str, default=None, help="ID lane staging isolata")
@@ -38,20 +39,21 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _is_collectable_staged_file(p: Path, stg_dir: Path, excl_lanes: bool) -> Optional[str]:
+    if not p.is_file() or p.name in (".gitkeep", ".deleted_files.json") or "__pycache__" in p.parts:
+        return None
+    rel = p.relative_to(stg_dir).as_posix()
+    return None if (excl_lanes and rel.startswith("lanes/")) else rel
+
+
 def _collect_staged_changed(ws_root: Path, lane_id: Optional[str]) -> List[str]:
-    stg_dir = (ws_root / ".staging" / "lanes" / lane_id) if lane_id else (ws_root / ".staging")
+    clean_lane = validate_lane_id(lane_id) if (lane_id is not None and str(lane_id).strip()) else None
+    stg_dir, _ = resolve_staging_dir(ws_root, lane_id=clean_lane)
     if not stg_dir.is_dir():
         return []
-    excl_lanes = lane_id is None and stg_dir.name == ".staging"
-    out: List[str] = []
-    for p in sorted(stg_dir.rglob("*")):
-        if not p.is_file() or p.name in (".gitkeep", ".deleted_files.json") or "__pycache__" in p.parts:
-            continue
-        rel = p.relative_to(stg_dir).as_posix()
-        if excl_lanes and rel.startswith("lanes/"):
-            continue
-        out.append(rel)
-    return out
+    excl_lanes = clean_lane is None and stg_dir.name == ".staging"
+    collected = (_is_collectable_staged_file(p, stg_dir, excl_lanes) for p in sorted(stg_dir.rglob("*")))
+    return [rel for rel in collected if rel is not None]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

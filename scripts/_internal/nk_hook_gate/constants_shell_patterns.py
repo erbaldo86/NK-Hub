@@ -1,4 +1,4 @@
-"""Regex compilate e costanti pattern per il gate shell/PowerShell/MCP di HookGateV2."""
+"""Pattern regex compilati e costanti shell/PowerShell/MCP per HookGateV2."""
 
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ _DYN_IMPORT_REFLECT_RE = re.compile(
 )
 
 _CMD_WORD_WRITE_RE = re.compile(
-    r"(?:^|[\s;|&,({])(?:(?<![>&])&(?!&)\s*)?[\"']?(?:del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cpi|mi|rni|clc|tee|mkdir|md|copy|move)[\"']?(?=\s)"
+    r"(?:^|[\s;|&,({])(?:(?<![>&])&(?!&)\s*)?[\"']?(?:del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start-transcript)[\"']?(?=$|\s)"
+    r"|(?:^|[;&|(\n\r]\s*|&&\s*|\|\|\s*)(?:(?<![>&])&(?!&)\s*)?[\"']?start[\"']?(?=\s)"
     r"|(?:^|[\s;|&,({\"'\\/:])(?:cmd(?:\.exe)?|%comspec%)[\"']?(?:\s+|(?=/))(?:/[a-z](?::[a-z0-9]+)?\s*)*/[ckr]\s*[\"']?(?:copy|move|ren|rename|del|erase|mkdir|md|rmdir|rd|mklink)\b"
     r"|\btar(?:\.exe)?\b(?:\s+x[vzfjc]*(?=\s)|[^\n;|&]*?(?:\s-[a-z]*x|\s--extract\b))"
     r"|\bexpand-archive\b"
@@ -46,19 +47,13 @@ _CERT_RE = re.compile(
 _FENCED_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
 _INLINE_CODE_SPAN_RE = re.compile(r"(`{1,3})([^`\n]+?)\1")
 _OPEN_TOKEN_RE = re.compile(r"(?<![a-zA-Z0-9_])open\s*\(", re.IGNORECASE)
-_PATH_CTOR_TOKEN_RE = re.compile(
-    r"\b(?:pathlib\.)?(?:pure)?(?:posix|windows)?path\s*\(",
-    re.IGNORECASE,
-)
+_PATH_CTOR_TOKEN_RE = re.compile(r"\b(?:pathlib\.)?(?:pure)?(?:posix|windows)?path\s*\(", re.IGNORECASE)
 _PATH_MUTATION_METHOD_RE = re.compile(
     r"^(?:\s*/\s*(?:['\"][^'\"]*['\"]|[a-zA-Z0-9_.-]+|\([^()]*\)))*\s*\)?\s*\.\s*"
     r"(?:write_text|write_bytes|replace|rename|unlink|mkdir|rmdir|touch|chmod|symlink_to|hardlink_to|link_to)\s*\(",
     re.IGNORECASE,
 )
-_CHAINED_FILE_WRITE_RE = re.compile(
-    r"^\s*\.\s*(?:write|writelines|truncate)\s*\(",
-    re.IGNORECASE,
-)
+_CHAINED_FILE_WRITE_RE = re.compile(r"^\s*\.\s*(?:write|writelines|truncate)\s*\(", re.IGNORECASE)
 _READONLY_OPEN_TAIL_RE = re.compile(
     r"^\s*(?:(?:mode\s*=\s*)?['\"]r[bt]?['\"]\s*)?"
     r"(?:,\s*(?:encoding|errors|newline)\s*=\s*['\"][^'\"]*['\"]\s*)*$",
@@ -80,15 +75,18 @@ _CMD_C_WRAPPER_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _DYNAMIC_PS_EXEC_RE = re.compile(
-    r"(?:^|[\s;|&({])(?:invoke-expression|iex)(?:\s+|\(|[\"'])"
+    r"(?:^|[\s;|&({])(?:invoke-expression|iex|invoke-command|icm)(?:\s+|\(|[\"'])"
+    r"|\[(?:system\.management\.automation\.)?scriptblock\]::create\b"
+    r"|(?<![A-Za-z0-9_])\$[a-zA-Z_][a-zA-Z0-9_]*::[a-zA-Z_]"
     r"|(?:^|[\s;|({])(?<![>&])&(?!&)\s*(?:\(|\$[a-zA-Z_{])",
     re.IGNORECASE,
 )
 _PS_CALL_WRITE_RE = re.compile(
     r"(?:^|[\s;|({])(?<![>&])&(?!&)\s*[\"']?"
     r"(?:set-content|add-content|out-file|set-item|remove-item|copy-item|move-item|"
-    r"new-item|clear-content|rename-item|tee-object|start-process|robocopy|xcopy|mklink|"
-    r"del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cpi|mi|rni|clc|tee|mkdir|md|copy|move)[\"']?(?=$|[\s\"';|&)])",
+    r"new-item|clear-content|rename-item|tee-object|start-process|start-transcript|"
+    r"robocopy|xcopy|mklink|del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|"
+    r"cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start)[\"']?(?=$|[\s\"';|&)])",
     re.IGNORECASE,
 )
 _DESTRUCTIVE_GIT_RE = re.compile(
@@ -116,19 +114,20 @@ _FS_PATH_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _SHELL_CMD_START_RE = re.compile(
-    r"^(?:(?<![>&])&(?!&)\s*|[\"']?[^\s\"']*?(?:python(?:3)?|py|powershell|pwsh|cmd|robocopy|xcopy)(?:\.exe)?[\"']?(?:\s|$)|"
+    r"^(?:(?<![>&])&(?!&)\s*|[\"']?[^\s\"']*?(?:python(?:3)?w?|pyw?|powershell|pwsh|cmd|robocopy|xcopy)(?:\.exe)?[\"']?(?:\s|$)|"
     r"(?:out-file|set-content|add-content|set-item|tee-object|copy-item|move-item|new-item|"
-    r"remove-item|clear-content|rename-item|start-process|git|tar|unzip|expand-archive|7z|7za)\b|"
-    r"(?:sc|ac|ni|ri|si|del|rm|cp|mv|ren|rmdir|rd)\s|"
-    r"\[(?:system\.)?io\.(?:file|streamwriter|directory)\])",
+    r"remove-item|clear-content|rename-item|start-process|start-transcript|invoke-command|icm|"
+    r"git|tar|unzip|expand-archive|7z|7za)\b|"
+    r"(?:sc|ac|ni|ri|si|saps|del|rm|cp|mv|ren|rmdir|rd)\s|"
+    r"\[(?:system\.)?io\.(?:file|streamwriter|filestream|fileinfo|directory)\]|\[scriptblock\]::)",
     re.IGNORECASE,
 )
 _SAFE_CONV_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 _PY_EXE_TOK_RE = (
-    r'(?:"[^"\n\r;|&<>`]*(?:[/\\])?(?:python(?:3)?|py)(?:\.exe)?"|'
-    r"'[^'\n\r;|&<>`]*(?:[/\\])?(?:python(?:3)?|py)(?:\.exe)?'|"
-    r"(?:[^\s\"';|&<>`]*[/\\])?(?:python(?:3)?|py)(?:\.exe)?)"
+    r'(?:"[^"\n\r;|&<>`]*(?:[/\\])?(?:python(?:3)?w?|pyw?)(?:\.exe)?"|'
+    r"'[^'\n\r;|&<>`]*(?:[/\\])?(?:python(?:3)?w?|pyw?)(?:\.exe)?'|"
+    r"(?:[^\s\"';|&<>`]*[/\\])?(?:python(?:3)?w?|pyw?)(?:\.exe)?)"
 )
 _SCRIPTS_PY_TOK_RE = (
     r'(?:"(?:[^"\n\r;|&<>`]*[/\\])?scripts[/\\][a-zA-Z0-9_.-]+\.py"|'
@@ -150,7 +149,7 @@ _SAFE_SI_FORBIDDEN_RE = re.compile(
     r"(?:^|\s)--[a-zA-Z0-9_-]+=|"
     r"(?:^|\s)-(?:e|ec|enc|encodedcommand)\b|"
     r"\b(?:powershell|pwsh|cmd)(?:\.exe)?\b|"
-    r"(?:^|\s)iex\b|\binvoke-expression\b",
+    r"(?:^|\s)(?:iex|icm)\b|\binvoke-(?:expression|command)\b",
     re.IGNORECASE,
 )
 _PROMPT_FLAG_SCAN_RE = re.compile(
@@ -162,7 +161,7 @@ _PROMPT_SHELL_HAZARD_RE = re.compile(
     r"\$\(|\$\{|"
     r"(?:^|\s)-(?:e|ec|enc|encodedcommand)\b|"
     r"\b(?:powershell|pwsh|cmd)(?:\.exe)?\b|"
-    r"(?:^|\s)iex\b|\binvoke-expression\b",
+    r"(?:^|\s)(?:iex|icm)\b|\binvoke-(?:expression|command)\b",
     re.IGNORECASE,
 )
 _AUTH_PY_TOK_RE = (
@@ -172,7 +171,7 @@ _AUTH_PY_TOK_RE = (
 )
 _AUTH_SCRIPT_NAMES = (
     r"(?:win32_2pc_engine|nk_registry_indexer|healing_snapshot_rollback|"
-    r"ast_repo_mapper|ast_guard_validator|dast_sandbox_runner|"
+    r"ast_repo_mapper|ast_guard_validator|dast_sandbox_runner|platform_runner|"
     r"nk_transcript_tools|vibe_sprint_router|external_project_scaffolder|builder_mutation_gate|tensor_rsi)"
 )
 _AUTH_SCRIPT_TOK_RE = (
@@ -197,8 +196,8 @@ _PROMOTE_VALUE_FLAGS = frozenset((
     "--sandbox-report", "--root", "--lane-id", "--parent-lane", "--base-seq",
 ))
 _PROMOTE_VALUE_EQ = tuple(f + "=" for f in _PROMOTE_VALUE_FLAGS)
-_PROMOTE_ACTION_FLAGS = frozenset(("--promote-staging", "--commit-train", "--consolidate-sublanes"))
-_PROMOTE_ACTION_EQ = ("--promote-staging=", "--commit-train=", "--consolidate-sublanes=")
+_PROMOTE_ACTION_FLAGS = frozenset(("--promote-staging", "--commit-train", "--consolidate-sublanes", "--broker-promote-stdin"))
+_PROMOTE_ACTION_EQ = ("--promote-staging=", "--commit-train=", "--consolidate-sublanes=", "--broker-promote-stdin=")
 _PROMOTE_IGNORED_VERBS = frozenset((
     "rg", "ripgrep", "grep", "egrep", "fgrep", "select-string", "echo", "write-output", "printf",
 ))

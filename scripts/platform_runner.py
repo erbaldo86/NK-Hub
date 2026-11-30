@@ -258,9 +258,10 @@ def _resolve_grid_isolated_targets(
 
 
 def _run_pytest_isolated_cli(args: object) -> int:
-    """Delega l'esecuzione pytest isolata su NVMe al runner detached con supporto Grid TIA."""
+    """Delega l'esecuzione pytest isolata su NVMe al runner detached con supporto Grid TIA e cache."""
     _ensure_nk_common_paths()
     from _internal.nk_common.isolated_test_runner import run_detached_pytest
+    from _internal.platform_runner_cache import run_pytest_isolated_with_cache
     script_dir = Path(__file__).resolve().parent
     default_ws = script_dir.parent.parent if script_dir.parent.name == ".staging" else script_dir.parent
     ws_arg = getattr(args, "workspace_root", None)
@@ -268,13 +269,7 @@ def _run_pytest_isolated_cli(args: object) -> int:
     raw_extra = getattr(args, "pytest_args", None)
     extra_args = tuple(shlex.split(raw_extra)) if raw_extra else ("-q", "--tb=short")
     targets_tup, grid_plan = _resolve_grid_isolated_targets(args, ws_root, extra_args)
-    timeout_val = getattr(args, "timeout", None)
-    res = run_detached_pytest(
-        workspace_root=ws_root, targets=targets_tup, extra_args=extra_args,
-        timeout_sec=float(timeout_val) if timeout_val is not None else 180.0,
-        coverage=bool(getattr(args, "coverage", False)), apply_overlay=bool(getattr(args, "overlay_staging", False)),
-        lane_id=getattr(args, "lane_id", None),
-    )
+    res = run_pytest_isolated_with_cache(args, ws_root, targets_tup, extra_args, run_detached_pytest)
     if grid_plan is not None:
         res["grid_plan"] = grid_plan
     if getattr(args, "json", False):
@@ -310,6 +305,9 @@ def main() -> int:
     parser.add_argument("--overlay-staging", action="store_true", help="Sovrappone .staging/ su produzione nel mirror")
     parser.add_argument("--lane-id", type=str, default=None, help="Lane di staging isolata in .staging/lanes/<id>/")
     parser.add_argument("--pytest-args", type=str, default=None, help="Argomenti extra passati a pytest")
+    parser.add_argument("--use-evidence-cache", action="store_true", help="Abilita evidence cache HMAC per --pytest-isolated")
+    parser.add_argument("--no-cache", action="store_true", help="Disabilita lettura e scrittura evidence cache")
+    parser.add_argument("--verify-holdout", action="store_true", help="Verifica holdout disabilitando read/write evidence cache")
     parser.add_argument("--json", action="store_true", help="Stampa il risultato isolato in formato JSON")
     args = parser.parse_args()
     if args.pytest_isolated:

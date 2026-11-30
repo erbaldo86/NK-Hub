@@ -88,6 +88,13 @@ def _is_subpath_str(candidate_norm: str, root_norm: str) -> bool:
     return candidate_norm == base or candidate_norm.startswith(base + "\\")
 
 
+def _cmd_mentions_norm_root(cmd_norm: str, norm_r: str) -> bool:
+    """Verifica con confini di token e path che cmd_norm referenzi esattamente norm_r."""
+    if not norm_r or not cmd_norm:
+        return False
+    return bool(re.search(r'(?:^|[\s"\'=;,])' + re.escape(norm_r) + r'(?:$|[\s"\'\\/,;:])', cmd_norm))
+
+
 def _query_win32_cim_processes(pids: Sequence[int]) -> Dict[int, Tuple[str, str, str]]:
     """Interroga Win32_Process via PowerShell CIM restituendo {pid: (name, cmdline, exe)}."""
     info_map: Dict[int, Tuple[str, str, str]] = {}
@@ -162,7 +169,7 @@ def _matches_any_norm_root(
     if _process_targets_readonly_online(proc_cwd, exe_norm, cmd_norm):
         return False
     for norm_r in norm_roots:
-        if _is_subpath_str(proc_cwd, norm_r) or _is_subpath_str(exe_norm, norm_r) or (norm_r and norm_r in cmd_norm):
+        if _is_subpath_str(proc_cwd, norm_r) or _is_subpath_str(exe_norm, norm_r) or _cmd_mentions_norm_root(cmd_norm, norm_r):
             return True
     return False
 

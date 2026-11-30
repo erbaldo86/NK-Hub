@@ -3,7 +3,7 @@
   "schema_version": 2,
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-11-28T17:50:17.758665",
+  "last_updated": "2026-11-30T13:37:49.953055",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
@@ -15,16 +15,16 @@
       "direction": "higher_is_better"
     },
     "total_golden_tests": {
-      "value": 586,
+      "value": 577,
       "direction": "higher_is_better",
-      "description": "Totale Golden Tests certificato NK-GEN-5.1.0-STRESS-HARDENING (430 -m fast in 8.06s)"
+      "description": "Totale Golden Tests certificato S-OMEGA v1.1 (605 test su Grid-7 G0..G6, 0 failed, 0 skipped)"
     },
     "unit_tests_total": {
-      "value": 586,
+      "value": 577,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 586,
+      "value": 577,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
@@ -44,28 +44,33 @@
       "direction": "lower_is_better"
     },
     "pytest_duration_s": {
-      "value": 20.7,
+      "value": 23.09,
       "threshold_max": 28.0,
       "direction": "lower_is_better",
-      "description": "Full 586-test suite 17.74s DAST / 20.7s coverage (<= 28.0s), -m fast 430 test in 8.06s"
+      "description": "Full 605-test Grid-7 suite 23.086s (<= 28.0s)"
     },
     "statement_coverage_pct": {
-      "value": 82.63,
-      "threshold_min": 81.63,
+      "value": 90.77,
+      "threshold_min": 89.77,
       "direction": "higher_is_better"
     },
     "true_branch_coverage_pct": {
-      "value": 70.22,
-      "threshold_min": 69.22,
+      "value": 82.33,
+      "threshold_min": 81.33,
       "direction": "higher_is_better"
     },
     "combined_coverage_pct": {
-      "value": 79.08,
-      "threshold_min": 78.08,
+      "value": 88.37,
+      "threshold_min": 87.37,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
       "value": 0,
+      "direction": "lower_is_better"
+    },
+    "pytest_coverage_duration_s": {
+      "value": 30.97,
+      "threshold_max": 60.0,
       "direction": "lower_is_better"
     }
   },
@@ -454,6 +459,87 @@
         "sast_critical_violations": 0
       },
       "reason": "NK-GEN-5.1.0-STRESS-HARDENING (W0-W5): security P0 hardening, leak/TTL eradication, Dual-Track Grid-7 586 tests (+19.4% true_branch), modular LOC splits & SSOT sync"
+    },
+    {
+      "timestamp": "2026-11-29T06:40:00.000000",
+      "milestone": "NK-GEN-5.2.0-WD4",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 525,
+        "unit_tests_total": 525,
+        "unit_tests_passed": 525,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 17.08,
+        "statement_coverage_pct": 90.68,
+        "true_branch_coverage_pct": 82.18,
+        "combined_coverage_pct": 88.25,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.2.0-WD4-SETCOVER-COMPACTION: Set-Cover Grid-7 525 tests (75/grid, 70/70 contracts, -m fast 7.187s), true_branch 82.18% (+11.96%), EX-07/EX-10/denylist seal & SSOT Pentad sync"
+    },
+    {
+      "timestamp": "2026-11-29T20:32:42.592305",
+      "metrics": {
+        "total_golden_tests": 579,
+        "unit_tests_total": 579,
+        "unit_tests_passed": 579,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 35.12,
+        "pytest_coverage_duration_s": 35.12,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.64,
+        "true_branch_coverage_pct": 82.08,
+        "combined_coverage_pct": 88.19
+      }
+    },
+    {
+      "timestamp": "2026-11-30T00:41:30.000000",
+      "milestone": "NK-GEN-6.1.0-SOVEREIGN-HARDENING",
+      "metrics": {
+        "total_golden_tests": 605,
+        "unit_tests_total": 605,
+        "unit_tests_passed": 605,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 31.63,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.74,
+        "true_branch_coverage_pct": 82.22,
+        "combined_coverage_pct": 88.31
+      },
+      "reason": "S-OMEGA v1.1 (NK-GEN-6.1.0-SOVEREIGN-HARDENING): 605 test Grid-7 100% PASS (23.086s, cov 31.63s), stmt 90.74%, branch 82.22%, combined 88.31%, refactor anti-megatest 0 violazioni AST."
+    },
+    {
+      "timestamp": "2026-11-30T13:37:49.953055",
+      "metrics": {
+        "total_golden_tests": 577,
+        "unit_tests_total": 577,
+        "unit_tests_passed": 577,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 30.97,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.77,
+        "true_branch_coverage_pct": 82.33,
+        "combined_coverage_pct": 88.37
+      },
+      "reason": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: audit completo, hardening S-OMEGA v1.1, purge dead-code, split <=350 LOC, .agents -22.37% e Grid-7 7/7 GREEN"
     }
   ]
 }

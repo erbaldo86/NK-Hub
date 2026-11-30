@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import os
 from typing import Any, Dict, Optional, Tuple
 
 from _internal.quality_baseline_manager.benchmark_runner import measure_live_pytest_metrics
@@ -16,11 +17,16 @@ from _internal.quality_baseline_manager.constants import (
     _resolve_workspace_root_from_baseline,
 )
 from _internal.quality_baseline_manager.ratchet_core import (
+    _authorize_ratchet_down_governance,
     _validate_legitimate_update_gate,
     check_baseline_compliance,
     recalibrate_baseline,
     update_baseline_metrics,
 )
+
+
+def _reject_nonfinite_json_constant(token: str) -> Any:
+    raise ValueError(f"Costante JSON non finita rifiutata: {token}")
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
@@ -41,6 +47,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--with-coverage", dest="with_coverage", action="store_true", help="Misura copertura statement/branch con pytest-cov durante --live")
     parser.add_argument("--allow-ratchet-down", dest="allow_ratchet_down", action="store_true", help="Consente riduzione controllata mantenendo floor costituzionali")
     parser.add_argument("--reason", dest="reason", type=str, default=None, help="Motivazione audit obbligatoria quando --allow-ratchet-down e attivo")
+    parser.add_argument("--governance-token", dest="governance_token", type=str, default=None, help="Token HMAC governance richiesto con --allow-ratchet-down")
     parser.add_argument("--metrics", dest="metrics_json", default=None, help="Stringa JSON delle metriche da confrontare con il baseline")
     parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
     return parser
@@ -61,49 +68,80 @@ def _call_measure_live(
     with_coverage: bool,
     lane_id: Optional[str] = None,
     *,
-    include_staging: bool = True,
+    include_staging: bool = False,
 ) -> Dict[str, Any]:
     kw: Dict[str, Any] = {"with_coverage": with_coverage}
     param_names, has_var = _accepted_measure_params(measure_fn)
     if lane_id is not None and ("lane_id" in param_names or has_var):
         kw["lane_id"] = lane_id
-    if "include_staging" in param_names or (not include_staging and has_var):
+    if "include_staging" in param_names or has_var:
         kw["include_staging"] = include_staging
     return measure_fn(ws_root, **kw)
 
 
-def _attach_recal_opt_kwargs(
-    kwargs: Dict[str, Any], params: Any, accepts_kw: bool, live_metrics: Optional[Dict[str, Any]], reason: Optional[str]
+def _set_opt_kw(
+    kwargs: Dict[str, Any], params: Any, accepts_kw: bool, key: str, val: Any,
 ) -> None:
-    if reason and (accepts_kw or "reason" in params):
-        kwargs["reason"] = reason
+    if val is not None and (accepts_kw or key in params):
+        kwargs[key] = val
+
+
+def _attach_live_metric_kwargs(
+    kwargs: Dict[str, Any], params: Any, accepts_kw: bool, live_metrics: Optional[Dict[str, Any]],
+) -> None:
     if not isinstance(live_metrics, dict):
         return
     for opt_k in ("pytest_duration_s", "combined_coverage_pct", "statement_coverage_pct", "true_branch_coverage_pct"):
-        if (accepts_kw or opt_k in params) and live_metrics.get(opt_k) is not None:
-            kwargs[opt_k] = live_metrics.get(opt_k)
+        _set_opt_kw(kwargs, params, accepts_kw, opt_k, live_metrics.get(opt_k))
+
+
+def _attach_recal_opt_kwargs(
+    kwargs: Dict[str, Any], params: Any, accepts_kw: bool, live_metrics: Optional[Dict[str, Any]],
+    reason: Optional[str], governance_token: Optional[str] = None,
+) -> None:
+    if reason:
+        _set_opt_kw(kwargs, params, accepts_kw, "reason", reason)
+    if governance_token:
+        _set_opt_kw(kwargs, params, accepts_kw, "governance_token", governance_token)
+    _set_opt_kw(kwargs, params, accepts_kw, "require_governance_auth", True)
+    _attach_live_metric_kwargs(kwargs, params, accepts_kw, live_metrics)
+
+
+def _inspect_fn_params(fn: Any) -> Tuple[Any, bool]:
+    try:
+        params = inspect.signature(fn).parameters
+        return params, any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        return {}, False
 
 
 def _invoke_recalibrate_fn(
     recal_fn: Any, baseline_path: str, target_cnt: int, allow_ratchet_down: bool,
-    live_metrics: Optional[Dict[str, Any]], reason: Optional[str] = None,
+    live_metrics: Optional[Dict[str, Any]], reason: Optional[str] = None, governance_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    try:
-        params = inspect.signature(recal_fn).parameters
-        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    except (TypeError, ValueError):
-        params, accepts_kw = {}, False
+    params, accepts_kw = _inspect_fn_params(recal_fn)
     kwargs: Dict[str, Any] = {}
-    if accepts_kw or "allow_ratchet_down" in params:
-        kwargs["allow_ratchet_down"] = allow_ratchet_down
-    _attach_recal_opt_kwargs(kwargs, params, accepts_kw, live_metrics, reason)
+    _set_opt_kw(kwargs, params, accepts_kw, "allow_ratchet_down", allow_ratchet_down)
+    _attach_recal_opt_kwargs(kwargs, params, accepts_kw, live_metrics, reason, governance_token)
     return recal_fn(baseline_path, target_cnt, **kwargs)
 
 
 def _should_include_staging(args: argparse.Namespace, cmd: str) -> bool:
-    if cmd == "check":
-        return True
+    _ = cmd
     return bool(getattr(args, "lane_id", None) or getattr(args, "overlay_staging", False))
+
+
+def _resolve_gov_token(args: argparse.Namespace) -> Optional[str]:
+    tok = getattr(args, "governance_token", None) or os.environ.get("NK_GOVERNANCE_TOKEN")
+    return str(tok).strip() if tok else None
+
+
+def _live_recal_failed(live_metrics: Dict[str, Any], with_coverage: bool) -> bool:
+    if int(live_metrics.get("failed_tests", 0)) > 0:
+        return True
+    if float(live_metrics.get("pass_rate_pct", 0.0)) < 100.0:
+        return True
+    return bool(with_coverage and "true_branch_coverage_pct" not in live_metrics)
 
 
 def _run_recalibrate_cli(args: argparse.Namespace, b_path: str) -> int:
@@ -118,19 +156,19 @@ def _run_recalibrate_cli(args: argparse.Namespace, b_path: str) -> int:
             measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage),
             getattr(args, "lane_id", None), include_staging=_should_include_staging(args, "recalibrate"),
         )
-        if int(live_metrics.get("failed_tests", 0)) > 0 or float(live_metrics.get("pass_rate_pct", 0.0)) < 100.0 or (args.with_coverage and "true_branch_coverage_pct" not in live_metrics):
+        if _live_recal_failed(live_metrics, bool(args.with_coverage)):
             res = {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione --live rifiutata: pytest ha fallito ({live_metrics.get('unit_tests_passed')}/{live_metrics.get('unit_tests_total')}).", "live_metrics": live_metrics, "regressions": []}
-            print(json.dumps(res, indent=2))
+            print(json.dumps(res, indent=2, allow_nan=False))
             return 1
         target_cnt = int(live_metrics["unit_tests_passed"])
     else:
         target_cnt = CONSTITUTIONAL_GOLDEN_FLOOR
-    res = _invoke_recalibrate_fn(recal_fn, b_path, target_cnt, bool(args.allow_ratchet_down), live_metrics, reason=args.reason)
+    res = _invoke_recalibrate_fn(recal_fn, b_path, target_cnt, bool(args.allow_ratchet_down), live_metrics, reason=args.reason, governance_token=_resolve_gov_token(args))
     if live_metrics is not None:
         res["live_metrics"] = live_metrics
     if args.reason and str(args.reason).strip():
         res["ratchet_reason"] = str(args.reason).strip()
-    print(json.dumps(res, indent=2))
+    print(json.dumps(res, indent=2, allow_nan=False))
     return 0 if res.get("verdict") == "PASS" else 1
 
 
@@ -142,32 +180,44 @@ def _resolve_metrics_for_cli(args: argparse.Namespace, cmd: str, b_path: str) ->
     use_live = bool(args.live_flag or (cmd == "update" and raw_metrics is None))
     if raw_metrics is not None:
         try:
-            return json.loads(raw_metrics), use_live, 0
-        except json.JSONDecodeError as exc:
-            print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": f"JSON metriche non valido: {exc}"}))
+            return json.loads(raw_metrics, parse_constant=_reject_nonfinite_json_constant), use_live, 0
+        except (json.JSONDecodeError, ValueError) as exc:
+            print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": f"JSON metriche non valido: {exc}"}, allow_nan=False))
             return None, use_live, 1
     if use_live:
         return _call_measure_live(
             measure_fn, resolve_ws_fn(b_path), bool(args.with_coverage),
             getattr(args, "lane_id", None), include_staging=_should_include_staging(args, cmd),
         ), True, 0
-    print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": "Specificare --live oppure --metrics JSON: auto-confronto del baseline disabilitato."}))
+    print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": "Specificare --live oppure --metrics JSON: auto-confronto del baseline disabilitato."}, allow_nan=False))
     return None, False, 1
 
 
 def _run_update_cmd(args: argparse.Namespace, b_path: str, metrics: dict) -> dict:
     upd_fn = _facade_attr("update_baseline_metrics", update_baseline_metrics)
-    try:
-        u_params = inspect.signature(upd_fn).parameters
-        has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in u_params.values())
-    except (TypeError, ValueError):
-        u_params, has_var = {}, False
+    u_params, has_var = _inspect_fn_params(upd_fn)
     upd_kw: Dict[str, Any] = {"allow_ratchet_down": bool(args.allow_ratchet_down)}
-    if args.reason and (has_var or "reason" in u_params):
-        upd_kw["reason"] = str(args.reason).strip()
-    if getattr(args, "expected_baseline_sha256", None) and (has_var or "expected_baseline_sha256" in u_params):
-        upd_kw["expected_baseline_sha256"] = str(args.expected_baseline_sha256).strip()
+    if args.reason:
+        _set_opt_kw(upd_kw, u_params, has_var, "reason", str(args.reason).strip())
+    _set_opt_kw(upd_kw, u_params, has_var, "governance_token", _resolve_gov_token(args))
+    _set_opt_kw(upd_kw, u_params, has_var, "require_governance_auth", True)
+    exp_sha = getattr(args, "expected_baseline_sha256", None)
+    if exp_sha:
+        _set_opt_kw(upd_kw, u_params, has_var, "expected_baseline_sha256", str(exp_sha).strip())
     return upd_fn(b_path, metrics, **upd_kw)
+
+
+def _check_cli_ratchet_auth(args: argparse.Namespace, cmd: str) -> Optional[int]:
+    if not args.allow_ratchet_down:
+        return None
+    if not args.reason or not str(args.reason).strip():
+        print(json.dumps({"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --reason obbligatorio quando si utilizza --allow-ratchet-down."}, allow_nan=False))
+        return 1
+    tok = _resolve_gov_token(args)
+    if (auth_err := _authorize_ratchet_down_governance(True, args.reason, tok, True, consume_nonce=(cmd == "check"))) is not None:
+        print(json.dumps(auth_err, indent=2, allow_nan=False))
+        return 1
+    return None
 
 
 def main() -> int:
@@ -175,16 +225,14 @@ def main() -> int:
     args = _build_cli_parser().parse_args()
     action_low = args.action.lower() if args.action else ""
     if args.action and action_low not in ("check", "update", "recalibrate"):
-        print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": f"Azione CLI sconosciuta: {args.action!r}"}))
+        print(json.dumps({"status": "ERROR", "verdict": "FAIL", "message": f"Azione CLI sconosciuta: {args.action!r}"}, allow_nan=False))
         return 1
     if args.check_only and (args.update_json is not None or args.recalibrate_flag or action_low in ("update", "recalibrate")):
-        print(json.dumps({"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --check-only e strettamente read-only e vieta update/recalibrate."}))
+        print(json.dumps({"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --check-only e strettamente read-only e vieta update/recalibrate."}, allow_nan=False))
         return 1
-    if args.allow_ratchet_down and (not args.reason or not str(args.reason).strip()):
-        print(json.dumps({"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --reason obbligatorio quando si utilizza --allow-ratchet-down."}))
-        return 1
-
     cmd = "recalibrate" if (args.recalibrate_flag or action_low == "recalibrate") else ("update" if (args.update_json is not None or action_low == "update") else "check")
+    if (auth_rc := _check_cli_ratchet_auth(args, cmd)) is not None:
+        return auth_rc
     b_path = args.file_flag or args.pos_file or _facade_attr("_resolve_default_baseline_path", _resolve_default_baseline_path)()
     if cmd == "recalibrate":
         return _run_recalibrate_cli(args, b_path)
@@ -209,5 +257,5 @@ def main() -> int:
                 res["live_metrics"] = metrics
     if args.reason and str(args.reason).strip():
         res["ratchet_reason"] = str(args.reason).strip()
-    print(json.dumps(res, indent=2))
+    print(json.dumps(res, indent=2, allow_nan=False))
     return 1 if (res.get("verdict") == "FAIL" or res.get("status") in ("ERROR", "REJECTED")) else 0

@@ -27,7 +27,10 @@ from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.transcript_guards import (
     estimate_tokens as _shared_estimate_tokens,
 )
-from _internal.nk_common.win32_atomic_replace import win32_atomic_replace_file
+from _internal.nk_common.win32_atomic_replace import (
+    _get_kernel32_move,
+    win32_atomic_replace_file,
+)
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
@@ -157,7 +160,7 @@ def _acquire_memory_file_mutex(target_file: Path) -> Any:
 
 
 def _get_kernel32() -> Any:
-    """Carica pigramente kernel32.dll con WinDLL(use_last_error=True) su Windows."""
+    """Delega il caricamento kernel32.dll a nk_common.win32_atomic_replace._get_kernel32_move."""
     global _kernel32
     cur_k32 = _facade_attr("_kernel32", _kernel32)
     if cur_k32 is not _UNSET:
@@ -167,17 +170,7 @@ def _get_kernel32() -> Any:
         cur_k32 = _facade_attr("_kernel32", _kernel32)
         if cur_k32 is not _UNSET:
             return cur_k32
-        if os_mod.name == "nt":
-            import ctypes
-
-            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            k32.MoveFileExW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
-            k32.MoveFileExW.restype = ctypes.c_bool
-            k32.GetLastError.argtypes = []
-            k32.GetLastError.restype = ctypes.c_uint32
-            _kernel32 = k32
-        else:
-            _kernel32 = None
+        _kernel32 = _get_kernel32_move() if os_mod.name == "nt" else None
         _sync_facade_attr("_kernel32", _kernel32)
     return _kernel32
 

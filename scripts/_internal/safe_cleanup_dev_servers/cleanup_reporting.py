@@ -140,6 +140,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace-root", type=str, default=None, help="Directory radice del workspace target")
     parser.add_argument("--lane-id", type=str, default=None, help="ID lane corrente da bonificare")
     parser.add_argument("--lease-op", choices=("register", "release", "list"), default=None, help="Op lease")
+    parser.add_argument("--pid", type=int, default=None, help="PID processo target per --lease-op register")
     parser.add_argument("--strict-scope", action="store_true", help="Limita la bonifica al solo workspace-root")
     parser.add_argument("--ports", type=str, default=None, help="Elenco porte separate da virgola da bonificare")
     parser.add_argument("--dry-run", action="store_true", help="Elenca i PID rilevati senza terminarli")

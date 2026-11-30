@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from _internal.nk_common.chain_anchor import (
+    compute_live_chain_anchor_sha256,
+    hash_tree_manifest as _hash_tree,  # noqa: F401
+    read_last_nonempty_line as _read_last_nonempty_line,  # noqa: F401
+    sha256_lf_file as _sha256_lf_file,  # noqa: F401
+)
 from _internal.nk_common.commit_train_store import append_commit_train_entry, read_commit_train_head, set_commit_train_seqlock
 from _internal.nk_common.lane_registry import release_lane
 from _internal.nk_common.staging_manifest import is_reparse_entry
@@ -89,59 +94,6 @@ def materialize_changelog_fragments(root: Path, *, milestone: Optional[str] = No
     return consumed
 
 
-def _sha256_lf_file(fp: Path) -> str:
-    return hashlib.sha256(fp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-
-
-def _hash_tree(base_dir: Path, root: Path, suffixes: Tuple[str, ...]) -> str:
-    entries: Dict[str, str] = {}
-    if base_dir.is_dir():
-        for fp in sorted(base_dir.rglob("*")):
-            if fp.is_file() and fp.suffix.lower() in suffixes and "__pycache__" not in fp.parts and ".pytest_cache" not in fp.parts:
-                entries[fp.relative_to(root).as_posix()] = _sha256_lf_file(fp)
-    return hashlib.sha256(json.dumps(entries, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
-
-
-def _read_last_nonempty_line(fp: Path, chunk_size: int = 4096) -> str:
-    """Legge da EOF l'ultima riga non vuota anche se supera 4096 byte."""
-    if not fp.is_file():
-        return ""
-    with open(_win_long_path(fp), "rb") as tf:
-        tf.seek(0, os.SEEK_END)
-        pos = tf.tell()
-        if pos <= 0:
-            return ""
-        tail = b""
-        while pos > 0:
-            read_sz = min(chunk_size, pos)
-            pos -= read_sz
-            tf.seek(pos, os.SEEK_SET)
-            tail = tf.read(read_sz) + tail
-            stripped = tail.rstrip(b"\r\n \t")
-            if not stripped:
-                tail = b""
-                continue
-            nl_idx = stripped.rfind(b"\n")
-            if nl_idx >= 0:
-                return stripped[nl_idx + 1 :].decode("utf-8", errors="replace").strip()
-        stripped = tail.rstrip(b"\r\n \t")
-        return stripped.decode("utf-8", errors="replace").strip() if stripped else ""
-
-
-def compute_live_chain_anchor_sha256(root: Path) -> str:
-    """Calcola chain_anchor_sha256 identico a nk_hook_gate per sincronizzazione multi-lane."""
-    res_root = Path(root).resolve()
-    oracle_p = res_root / "nk_tracking" / "oracle_lock.json"
-    if not oracle_p.is_file():
-        oracle_p = res_root / "oracle_lock.json"
-    oracle_sha = _sha256_lf_file(oracle_p) if oracle_p.is_file() else hashlib.sha256(b"").hexdigest()
-    tests_sha = _hash_tree(res_root / "tests", res_root, (".py", ".json"))
-    scripts_sha = _hash_tree(res_root / "scripts", res_root, (".py",))
-    agents_sha = _hash_tree(res_root / ".agents", res_root, (".py", ".md", ".json"))
-    last_tel = _read_last_nonempty_line(res_root / "nk_tracking" / "rsi_telemetry.jsonl")
-    return hashlib.sha256(f"{oracle_sha}|{tests_sha}|{scripts_sha}|{agents_sha}|{last_tel}".encode("utf-8")).hexdigest()
-
-
 def _is_idempotent_baseline_replay(bl_path: Path, batch_id: str) -> bool:
     if not batch_id or is_reparse_entry(bl_path) or not bl_path.is_file():
         return False
@@ -209,11 +161,15 @@ def consolidate_post_commit(
     committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
     baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
     key_path: Optional[Union[str, Path]] = None,
-    pre_lock_valid: bool = True, has_valid_gov_token: bool = False, refreeze_locks: bool = True,
+    pre_lock_valid: bool = True, has_valid_gov_token: bool = False,
+    attested_tier_b: bool = False, refreeze_locks: bool = True,
 ) -> Dict[str, Any]:
     """Esegue refreeze lock, CAS baseline e Commit Train PRIMA di changelog, poi chiude la lane."""
     res_root = Path(root).resolve()
-    refrozen = refreeze_impacted_locks_atomic(res_root, committed_files, deleted_files, pre_lock_valid=pre_lock_valid, has_valid_gov_token=has_valid_gov_token) if refreeze_locks else []
+    refrozen = refreeze_impacted_locks_atomic(
+        res_root, committed_files, deleted_files, pre_lock_valid=pre_lock_valid,
+        has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b,
+    ) if refreeze_locks else []
     committed_seq, record_hash, anchor_sha = _record_baseline_and_train(
         res_root, batch_id=batch_id, lane_id=lane_id, milestone=milestone,
         committed_files=committed_files, deleted_files=deleted_files, staging_manifest_sha256=staging_manifest_sha256,
@@ -288,7 +244,9 @@ def _roll_forward_committed_batch(manifest: Dict[str, Any], root: Path, ct_key: 
             committed_files=list(meta.get("committed_files", ())), deleted_files=list(meta.get("deleted_files", ())),
             staging_manifest_sha256=str(meta.get("staging_manifest_sha256") or ("0" * 64)),
             baseline_metrics_update=meta.get("baseline_metrics_update"), expected_baseline_sha256=meta.get("expected_baseline_sha256"),
-            key_path=ct_key, pre_lock_valid=bool(meta.get("pre_lock_valid", True)), has_valid_gov_token=bool(meta.get("has_valid_gov_token", False)),
+            key_path=ct_key, pre_lock_valid=bool(meta.get("pre_lock_valid", True)),
+            has_valid_gov_token=bool(meta.get("has_valid_gov_token", False)),
+            attested_tier_b=bool(meta.get("attested_tier_b", False)),
         )
     else:
         close_active_tensor_session_post_commit(Path(root).resolve(), lane_id=norm_lane)

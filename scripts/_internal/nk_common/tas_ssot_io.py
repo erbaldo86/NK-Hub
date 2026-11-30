@@ -324,24 +324,26 @@ def read_last_jsonl_entry(
     return None
 
 
-def build_compact_diagnostic_verdict(
-    status: str, hard_gate: int, metrics: Dict[str, Any], top_findings: List[str],
-    pointer_uri: str, max_tokens: int = DEFAULT_GT14_MAX_TOKENS,
-    certification_tier: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Costruisce il Tier A gt14_exec_digest garantito sotto max_tokens con pointer_uri."""
-    return build_gt14_exec_digest(
-        status=status, hard_gate=hard_gate, metrics=metrics,
-        top_findings=top_findings, pointer_uri=pointer_uri,
-        max_tokens=max_tokens, certification_tier=certification_tier,
-    )
+def extract_pytest_metrics_from_dict(py_res: Dict[str, Any]) -> Dict[str, Any]:
+    """Estrae i contatori reali top-level (con fallback metrics) inclusi xfailed e deselected."""
+    src = py_res.get("metrics") if isinstance(py_res.get("metrics"), dict) else py_res
+    passed, skipped = int(src.get("passed", 0) or 0), int(src.get("skipped", 0) or 0)
+    failed = int(src.get("failed", 0) or 0) + int(src.get("errors", 0) or 0)
+    cov = py_res.get("coverage") if isinstance(py_res.get("coverage"), dict) else src.get("coverage")
+    return {
+        "passed": passed, "failed": failed, "skipped": skipped,
+        "xfailed": int(src.get("xfailed", 0) or 0), "deselected": int(src.get("deselected", 0) or 0),
+        "total": passed + failed + skipped,
+        "duration_s": float(src.get("duration_s", py_res.get("duration_s", 0.0)) or 0.0),
+        "coverage": cov if isinstance(cov, dict) else None,
+    }
 
 
 __all__ = [
     "DEFAULT_GT14_MAX_TOKENS", "DEFAULT_GT14_PACK_MAX_BYTES",
-    "build_compact_diagnostic_verdict", "build_gt14_evidence_pack",
+    "build_gt14_evidence_pack",
     "build_gt14_exec_digest", "default_gt14_diagnostics_dir",
-    "default_gt14_pointer_uri", "estimate_compact_tokens",
+    "default_gt14_pointer_uri", "estimate_compact_tokens", "extract_pytest_metrics_from_dict",
     "parse_deleted_files_manifest", "parse_junit_xml_summary",
     "parse_pytest_summary", "read_last_jsonl_entry",
     "reconfigure_stdio_utf8", "write_gt14_two_tier_envelope",

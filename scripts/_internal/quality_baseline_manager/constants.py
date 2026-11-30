@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,9 @@ MAX_TESTS_PER_GRID = 150
 MAX_P0_TESTS = 30
 MAX_TOTAL_TESTS_CEIL = 1050
 MAX_PYTEST_DURATION_CEIL = 28.0
+MAX_PYTEST_COVERAGE_DURATION_CEIL: float = 60.0
 MAX_PYTEST_FAST_DURATION_CEIL = 8.0
+ALLOWED_GRID_IDS: FrozenSet[str] = frozenset({"G0_P0", "G0", "G1", "G2", "G3", "G4", "G5", "G6"})
 
 REQUIRED_RATCHET_KEYS: Tuple[str, ...] = (
     "total_golden_tests", "unit_tests_total", "unit_tests_passed", "unit_tests_pass_pct",
@@ -56,7 +59,7 @@ BOUNDED_COUNT_KEYS = frozenset({"total_golden_tests", "unit_tests_total", "unit_
 LOWER_IS_BETTER_KEYS = {
     "sast_critical", "sast_critical_violations", "rsi_residual_delta", "failed_tests",
     "tests_failed", "tests_skipped", "delta_k", "vulnerabilities", "errors",
-    "harness_token_overhead_pct", "pytest_duration_s",
+    "harness_token_overhead_pct", "pytest_duration_s", "pytest_coverage_duration_s",
 }
 
 
@@ -105,7 +108,8 @@ def create_default_baseline(project_name: str, metrics: dict) -> dict:
 
 
 def _atomic_write_baseline(baseline_path: str, data: dict) -> None:
-    """Scrive atomicamente quality_baseline.json tramite nk_common.io.atomic_write_json."""
+    """Scrive atomicamente quality_baseline.json tramite nk_common.io.atomic_write_json rifiutando NaN/Inf."""
+    json.dumps(data, indent=2, ensure_ascii=True, allow_nan=False)
     abs_path = os.path.abspath(baseline_path)
     ok, err_msg = _facade_attr("atomic_write_json", atomic_write_json)(abs_path, data, indent=2, ensure_ascii=True)
     if not ok:
@@ -113,14 +117,35 @@ def _atomic_write_baseline(baseline_path: str, data: dict) -> None:
 
 
 def _extract_numeric_metric(metrics: dict, *keys: str) -> Optional[float]:
-    """Estrae il primo valore numerico disponibile per una lista di chiavi sinonime."""
+    """Estrae il primo valore numerico finito disponibile per una lista di chiavi sinonime."""
     for key in keys:
         if key in metrics:
             raw = metrics[key]
             val = raw.get("value") if isinstance(raw, dict) else raw
             if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return float(val)
+                fval = float(val)
+                return fval if math.isfinite(fval) else None
     return None
+
+
+def find_non_finite_metric_keys(metrics: Any, prefix: str = "") -> List[str]:
+    """Scansiona ricorsivamente il payload metriche rilevando float NaN o Infinity."""
+    bad: List[str] = []
+    if not isinstance(metrics, dict):
+        return bad
+    for k, v in metrics.items():
+        key_path = f"{prefix}.{k}" if prefix else str(k)
+        if isinstance(v, dict):
+            bad.extend(find_non_finite_metric_keys(v, prefix=key_path))
+        elif isinstance(v, (list, tuple)):
+            for idx, item in enumerate(v):
+                if isinstance(item, dict):
+                    bad.extend(find_non_finite_metric_keys(item, prefix=f"{key_path}[{idx}]"))
+                elif isinstance(item, float) and not math.isfinite(item):
+                    bad.append(f"{key_path}[{idx}]")
+        elif isinstance(v, float) and not math.isfinite(v):
+            bad.append(key_path)
+    return bad
 
 
 def _is_valid_gt68_recalibration(current_metrics: dict) -> bool:
@@ -142,26 +167,20 @@ def _resolve_workspace_root_from_baseline(baseline_path: str) -> Path:
         return stripped
     if b_file.parent.name == "nk_tracking":
         return b_file.parent.parent
-    s_dir = Path(_facade_attr("_scripts_dir", _scripts_dir)).resolve()
-    return _strip_staging_base(s_dir) or s_dir.parent
+    return b_file.parent
 
 
 def _is_grid_workspace_active(ws_root: Path, current_metrics: Optional[Dict[str, Any]] = None) -> bool:
-    """Attiva i floor Grid-7 solo su workspace con test_g0_p0_fast.py + test_grid_manifest.json o flag esplicito."""
-    if isinstance(current_metrics, dict) and (current_metrics.get("grid_mode") is True or isinstance(current_metrics.get("per_grid_counts"), dict)):
-        return True
+    """Attiva i floor Grid-7 solo su workspace con test_g0_p0_fast.py e test_grid_manifest.json su disco."""
+    _ = current_metrics
     has_p0 = (ws_root / "tests" / "test_g0_p0_fast.py").is_file() or (ws_root / ".staging" / "tests" / "test_g0_p0_fast.py").is_file()
     has_mf = (ws_root / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json").is_file() or (ws_root / ".staging" / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json").is_file()
     return bool(has_p0 and has_mf)
 
 
 def resolve_effective_floors(baseline_path: Optional[str] = None, current_metrics: Optional[Dict[str, Any]] = None) -> Tuple[int, float, float, bool]:
-    """Restituisce (min_tests, min_combined_cov, min_branch_cov, is_grid_mode) preservando legacy."""
-    grid_on = False
-    if baseline_path:
-        grid_on = _is_grid_workspace_active(_resolve_workspace_root_from_baseline(baseline_path), current_metrics)
-    elif isinstance(current_metrics, dict) and (current_metrics.get("grid_mode") is True or isinstance(current_metrics.get("per_grid_counts"), dict)):
-        grid_on = True
+    """Restituisce (min_tests, min_combined_cov, min_branch_cov, is_grid_mode) senza spoof caller."""
+    grid_on = _is_grid_workspace_active(_resolve_workspace_root_from_baseline(baseline_path), current_metrics) if baseline_path else False
     if grid_on:
         return GRID_GOLDEN_FLOOR, GRID_COMBINED_COVERAGE_FLOOR, GRID_TRUE_BRANCH_COVERAGE_FLOOR, True
     return MIN_GOLDEN_TESTS_FLOOR, MIN_COMBINED_COVERAGE_FLOOR, MIN_TRUE_BRANCH_COVERAGE_FLOOR, False

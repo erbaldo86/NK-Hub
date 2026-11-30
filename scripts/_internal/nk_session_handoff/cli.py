@@ -6,9 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.win32_mutex import get_repo_batch_mutex_name as _win32_batch_mutex_name
 from _internal.nk_session_handoff.cli_helpers import (  # noqa: F401
     _FACADES,
     Win32LockError,
@@ -66,10 +67,12 @@ try:
 except ImportError:
     from scripts.nk_transcript_tools import lint_prompt_text  # type: ignore[no-redef]
 
-try:
-    from win32_2pc_engine import get_repo_batch_mutex_name  # noqa: F401
-except ImportError:
-    from scripts.win32_2pc_engine import get_repo_batch_mutex_name  # type: ignore[no-redef]
+_CLEAN_STAGING_SHA = hashlib.sha256(b"CLEAN_STAGING").hexdigest()
+
+
+def get_repo_batch_mutex_name(root: Union[str, Path]) -> str:
+    """Restituisce il nome canonico Global\\NK_RepoBatchLock_<sha16> per compatibilita CLI."""
+    return _win32_batch_mutex_name(root)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -101,7 +104,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     force_template_11 = bool(args.compile_template_11 or args.compile_task_prompt)
     want_prompt = bool(is_auto_checkpoint or args.generate_prompt or args.compile_handoff_prompt or args.compile_state_handoff or force_template_11)
-    use_template_11 = _resolve_auto_t11_flag(is_auto_checkpoint, force_template_11, _has_dirty_staging_inprocess(effective_root), cli_turn, args.checkpoint_turn)
+    need_staging_sha = is_auto_checkpoint or args.checkpoint_turn is not None or cli_turn is not None
+    if need_staging_sha:
+        staging_state_sha256: Optional[str] = _compute_staging_state_sha256(effective_root)
+        staging_dirty_cached = staging_state_sha256 != _CLEAN_STAGING_SHA
+    else:
+        staging_state_sha256 = None
+        staging_dirty_cached = _has_dirty_staging_inprocess(effective_root)
+    use_template_11 = _resolve_auto_t11_flag(is_auto_checkpoint, force_template_11, staging_dirty_cached, cli_turn, args.checkpoint_turn)
 
     persisted_ib_path: Optional[Path] = None
     persisted_ib_sha256: Optional[str] = None
@@ -112,7 +122,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     shared_state_sha256: Optional[str] = None
     if is_auto_checkpoint or args.checkpoint_turn is not None or (want_prompt and not use_template_11) or persisted_ib_path is not None or args.resume_from_anchor or args.generate_active_context:
         shared_state_sha256 = _compute_workspace_state_sha256(effective_root)
-    staging_state_sha256: Optional[str] = _compute_staging_state_sha256(effective_root) if (is_auto_checkpoint or args.checkpoint_turn is not None or cli_turn is not None) else None
 
     if not is_auto_checkpoint and args.checkpoint_turn is not None:
         if is_dry_run:
@@ -155,7 +164,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     estimated_tokens = max(1, total_chars // 4)
     tokens = actual_tokens if (actual_tokens is not None and actual_tokens > 0) else estimated_tokens
 
-    dirty_files = _has_dirty_staging_inprocess(effective_root)
+    dirty_files = staging_dirty_cached
     project_dirty_files = dirty_files if effective_root != eff_ws_root else False
     stash_patch = None
     if args.git_stash and not is_dry_run:

@@ -48,10 +48,18 @@ _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
 
 
 def _write_dual_files(
-    effective_root: Path, dst_file: Path, sess_dir: Optional[Path], sess_name: str, payload: bytes
+    effective_root: Path,
+    dst_file: Path,
+    sess_dir: Optional[Path],
+    sess_name: str,
+    payload: bytes,
+    *,
+    already_locked: bool = False,
 ) -> None:
     """Scrive atomicamente un artefatto handoff nella sessione isolata e nel puntatore condiviso."""
-    write_session_isolated_files(effective_root, sess_dir, sess_name, payload, dst_file)
+    write_session_isolated_files(
+        effective_root, sess_dir, sess_name, payload, dst_file, already_locked=already_locked
+    )
     if sess_dir is not None:
         prune_session_tracking_dirs(effective_root, active_conversation_id=sess_dir.name, max_sessions=SESSION_RETENTION_LIMIT)
 
@@ -71,14 +79,14 @@ def _persist_auto_checkpoint_locked(
             stack.enter_context(mutex_cls(get_handoff_state_mutex_name(effective_root.resolve()), timeout_ms=2000, is_path=False))
             gate_st = str(args.gate_status or "PASS")
             anchor_res = (
-                record_fsm_checkpoint(turn=fsm_cp_turn, gate_status=gate_st, milestone_id=effective_milestone, root=effective_root, state_sha256_override=shared_state_sha256, staging_state_sha256=staging_state_sha256, conversation_id=eff_cid)
+                record_fsm_checkpoint(turn=fsm_cp_turn, gate_status=gate_st, milestone_id=effective_milestone, root=effective_root, state_sha256_override=shared_state_sha256, staging_state_sha256=staging_state_sha256, conversation_id=eff_cid, already_locked=True)
                 if fsm_cp_turn is not None
-                else record_idle_checkpoint_anchor(gate_status=gate_st, milestone_id=effective_milestone, root=effective_root, state_sha256_override=shared_state_sha256, staging_state_sha256=staging_state_sha256, conversation_id=eff_cid, handoff_template=metadata["handoff_template"])
+                else record_idle_checkpoint_anchor(gate_status=gate_st, milestone_id=effective_milestone, root=effective_root, state_sha256_override=shared_state_sha256, staging_state_sha256=staging_state_sha256, conversation_id=eff_cid, handoff_template=metadata["handoff_template"], already_locked=True)
             )
-            _write_dual_files(effective_root, latest_file, sess_dir, "session_handoff_latest.json", json.dumps(metadata, indent=2, ensure_ascii=False).encode("utf-8"))
-            ctx_res = generate_active_context_view(root=effective_root, profile=str(args.profile or "generation"), dry_run=False, conversation_id=eff_cid, state_sha256_override=shared_state_sha256, lane_id=getattr(args, "lane_id", None))
+            _write_dual_files(effective_root, latest_file, sess_dir, "session_handoff_latest.json", json.dumps(metadata, indent=2, ensure_ascii=False).encode("utf-8"), already_locked=True)
+            ctx_res = generate_active_context_view(root=effective_root, profile=str(args.profile or "generation"), dry_run=False, conversation_id=eff_cid, state_sha256_override=shared_state_sha256, lane_id=getattr(args, "lane_id", None), already_locked=True)
             if compiled_prompt is not None:
-                _write_dual_files(effective_root, prompt_file, sess_dir, "next_session_prompt.md", compiled_prompt.encode("utf-8"))
+                _write_dual_files(effective_root, prompt_file, sess_dir, "next_session_prompt.md", compiled_prompt.encode("utf-8"), already_locked=True)
     except (Win32LockTimeoutError, Win32LockError) as lock_exc:
         print(json.dumps({"status": "SKIPPED_LOCK_BUSY", "passed": True, "skipped": True, "reason": str(lock_exc), "project_root": str(effective_root)}, indent=2, ensure_ascii=False))
         return 0
@@ -183,8 +191,8 @@ def _persist_serialized_handoff_outputs(
     sess_dir = resolve_session_tracking_dir(project_root, cid) if not args.output_dir else None
     mutex_cls = resolve_facade_attr(_FACADES, "Win32NamedMutex", Win32NamedMutex)
     with mutex_cls(get_handoff_state_mutex_name(project_root.resolve()), timeout_ms=2000, is_path=False):
-        _write_dual_files(project_root, prompt_file, sess_dir, "next_session_prompt.md", ser_res["compiled_markdown"].encode("utf-8"))
-        _write_dual_files(project_root, latest_file, sess_dir, "session_handoff_latest.json", json.dumps(ser_res["envelope"], indent=2, ensure_ascii=False).encode("utf-8"))
+        _write_dual_files(project_root, prompt_file, sess_dir, "next_session_prompt.md", ser_res["compiled_markdown"].encode("utf-8"), already_locked=True)
+        _write_dual_files(project_root, latest_file, sess_dir, "session_handoff_latest.json", json.dumps(ser_res["envelope"], indent=2, ensure_ascii=False).encode("utf-8"), already_locked=True)
 
 
 def _prepare_serialize_inputs(args: argparse.Namespace, project_root: Path) -> Dict[str, Any]:

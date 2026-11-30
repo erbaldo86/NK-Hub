@@ -34,7 +34,8 @@ _DOC_SPEC_RE = re.compile(
 )
 _OPTIMIZATION_RE = re.compile(
     r"\b(?:ottimizz\w*|optimi[sz]\w*|performance|velocizz\w*|latenza|latency|"
-    r"throughput|pareto|refactor\w*|rifattorizz\w*|snellisc\w*|debloat|"
+    r"throughput|pareto|refactor\w*|rifattorizz\w*|snell\w*|debloat|"
+    r"puliz\w*|bonific\w*|codice\s+(?:inerme|morto)|"
     r"riduc\w*\s+(?:loc|cc|complessit\w*|tempi|costi)|profiling|bottleneck|"
     r"paralleli\w*|token\s+budget|kill\s+rate)\b",
     re.IGNORECASE,

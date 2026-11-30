@@ -214,6 +214,8 @@ class PytestRunSummary(BaseModel):
     passed_count: int = Field(ge=0)
     failed_count: int = Field(ge=0)
     error_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0, default=0)
+    xfailed_count: int = Field(ge=0, default=0)
     exit_code: int
     duration_sec: float = Field(ge=0.0)
     failed_test_names: List[str] = Field(default_factory=list)

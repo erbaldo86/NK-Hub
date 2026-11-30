@@ -64,6 +64,12 @@ if ! command -v python >/dev/null 2>&1; then
     PY_CMD="python3"
 fi
 
+if [ -f ".agents/plugins/nk-gate/mcp_config.json" ]; then
+    "$PY_CMD" -S -B -u -c "import json, pathlib; d = json.loads(pathlib.Path('.agents/plugins/nk-gate/mcp_config.json').read_text(encoding='utf-8')); srv = d['mcpServers']['nk-sovereign-mcp']; args = srv['args']; assert srv['command'] == 'python' and all(f in args for f in ('-I', '-S', '-B', '-u')) and any('nk_sovereign_mcp.py' in str(a) for a in args); print('[OK] mcp_config.json valido:', srv['command'], ' '.join(args))"
+else
+    echo "[WARN] File .agents/plugins/nk-gate/mcp_config.json non trovato."
+fi
+
 if [ -f "nk_docs_and_setup/requirements.txt" ]; then
     echo "[INFO] Installazione dipendenze da nk_docs_and_setup/requirements.txt..."
     "$PY_CMD" -B -u -m pip install --disable-pip-version-check -r nk_docs_and_setup/requirements.txt
@@ -74,17 +80,35 @@ elif [ -f "requirements.txt" ]; then
     echo "[OK] Dipendenze installate con successo."
 fi
 
+mkdir -p "nk_tracking/anchor"
+if [ ! -f "nk_tracking/anchor/session_anchor.jsonl" ]; then
+    INIT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '{"event":"INSTALLER_INITIALIZED","timestamp":"%s","status":"INITIALIZED"}\n' "$INIT_UTC" > "nk_tracking/anchor/session_anchor.jsonl"
+    echo "[OK] Inizializzato session_anchor.jsonl canonico."
+fi
+if [ -f "scripts/_internal/nk_common/session_grant_store.py" ] && [ -f "scripts/_internal/nk_common/report_signing.py" ]; then
+    "$PY_CMD" -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.report_signing import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
+fi
+if [ -f "scripts/rsi_convergence_engine.py" ]; then
+    "$PY_CMD" -B -u -c "import sys; sys.path.insert(0, 'scripts'); from rsi_convergence_engine import ensure_canary_holdout_file; print('[CANARY-INIT]', ensure_canary_holdout_file())"
+fi
+
 if [ -f "scripts/nk_session_bootstrap.py" ]; then
     "$PY_CMD" -B -u scripts/nk_session_bootstrap.py
 fi
 if [ -f "scripts/nk_registry_indexer.py" ]; then
     "$PY_CMD" -B -u scripts/nk_registry_indexer.py --verify
 fi
+if [ -f "scripts/nk_sovereign_mcp.py" ]; then
+    MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$PY_CMD" -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
+    printf '%s\n' "$MCP_SMOKE_OUT" | "$PY_CMD" -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 8, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tool')"
+fi
 if [ -f "scripts/rsi_convergence_engine.py" ] && [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale RSI (SSOT: nk_tracking/quality_baseline.json)..."
-    "$PY_CMD" -B -u scripts/rsi_convergence_engine.py --verify --strict-verify
+    "$PY_CMD" -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
 elif [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale pytest (SSOT: nk_tracking/quality_baseline.json)..."
     "$PY_CMD" -B -u -m pytest tests -p no:cacheprovider -q
 fi
 echo "[OK] NK Hub Generation (v1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia generation' o 'avvia nk hub'"
+

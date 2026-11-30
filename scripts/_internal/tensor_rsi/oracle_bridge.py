@@ -73,8 +73,14 @@ def _derive_repo_counts(workspace_root: Path, lane_id: Optional[str] = None, sta
             doc_links += len(_MD_LINK_COUNT_RE.findall(txt))
     return asserts, doc_links, loc_delta
 
+def _attach_injected_flag(kwargs: Dict[str, Any], params: Any, has_kw: bool, allow_injected_test_report: Optional[bool]) -> None:
+    if allow_injected_test_report is not None and (has_kw or "allow_injected_test_report" in params):
+        kwargs["allow_injected_test_report"] = bool(allow_injected_test_report)
+
+
 def _attach_opt_verify_kwargs(
-    kwargs: Dict[str, Any], params: Any, coverage_report: Optional[Any], lane_id: Optional[str], staging_dir: Optional[Path] = None,
+    kwargs: Dict[str, Any], params: Any, coverage_report: Optional[Any], lane_id: Optional[str],
+    staging_dir: Optional[Path] = None, allow_injected_test_report: Optional[bool] = None,
 ) -> None:
     has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     if has_kw or "diff_aware" in params:
@@ -87,6 +93,7 @@ def _attach_opt_verify_kwargs(
         kwargs["lane_id"] = lane_id
     if staging_dir is not None and (has_kw or "staging_dir" in params):
         kwargs["staging_dir"] = staging_dir
+    _attach_injected_flag(kwargs, params, has_kw, allow_injected_test_report)
 
 def _invoke_verify_ecosystem_ro(
     engine: RSIConvergenceEngine, workspace_root: Path, *, profile: str, run_pytest: bool,
@@ -94,6 +101,7 @@ def _invoke_verify_ecosystem_ro(
     test_report: Optional[Dict[str, Any]], dast_report: Optional[Union[str, Path]],
     mutation_report: Optional[Any], coverage_report: Optional[Any], allowed_files: Optional[Union[str, Sequence[str]]],
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    allow_injected_test_report: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Chiama verify_ecosystem(..., diff_aware=True, strict_unmeasured_gate=True) in sola lettura."""
     kwargs: Dict[str, Any] = {
@@ -106,7 +114,7 @@ def _invoke_verify_ecosystem_ro(
         params = inspect.signature(engine.verify_ecosystem).parameters
     except (TypeError, ValueError):
         params = {}
-    _attach_opt_verify_kwargs(kwargs, params, coverage_report, lane_id, staging_dir)
+    _attach_opt_verify_kwargs(kwargs, params, coverage_report, lane_id, staging_dir, allow_injected_test_report)
     return engine.verify_ecosystem(**kwargs)
 
 def _as_dict(mapping: Dict[str, Any], key: str) -> Dict[str, Any]:
@@ -151,19 +159,19 @@ def _extract_primary_from_oracle(
     twin_mm = max(_safe_int(res.get("twin_mismatches_count")), len(twin.get("mismatches", ())))
     doc_drift = len(md.get("broken_links", ())) + len(md.get("phantom_scripts", ()))
     qd_scope = _safe_int(qd.get("semantic_drift_findings"))
-    sem_drift = qd_scope + twin_mm
+    non_scope_sem = twin_mm
     s_taint = _safe_int(ast_mt.get("sast_taint", ast_mt.get("s_taint"))) + _safe_int(sast_rep.get("sast_taint", sast_rep.get("s_taint"))) + _safe_int(sast_chk.get("s_taint", sast_chk.get("sast_taint")))
     mock_cnt = _safe_int(ast_mt.get("mock_count")) + _safe_int(sast_chk.get("mock_count"))
     primary = PrimaryInvariantVector(
         p_pass=round(max(0.0, min(1.0, p_pass)), 6), k_mut=round(max(0.0, min(1.0, k_mut)), 6),
         c_branch=round(max(0.0, min(1.0, c_branch)), 6), critical_count=crit, high_count=high_cnt,
-        doc_drift_count=doc_drift, semantic_drift_count=sem_drift,
+        doc_drift_count=doc_drift, semantic_drift_count=non_scope_sem,
     )
     return primary, {
         "bench": bench, "qd": qd, "md": md, "sast": sast_chk, "t_tot": t_tot, "t_fail": t_fail,
         "t_skip": _safe_int(bench.get("tests_skipped")), "xfailed": _safe_int(bench.get("xfailed_count")),
         "deselected": _safe_int(bench.get("deselected_count")), "crit": crit, "doc_drift": doc_drift,
-        "qd_scope": qd_scope, "sem_drift": sem_drift, "s_taint": s_taint, "mock_count": mock_cnt,
+        "qd_scope": qd_scope, "sem_drift": non_scope_sem, "s_taint": s_taint, "mock_count": mock_cnt,
         "global_c_branch": _resolve_global_branch_cov(bench, cov_chk),
     }
 
@@ -282,6 +290,7 @@ def evaluate_ecosystem_ro(
     coverage_report: Optional[Any] = None, allowed_files: Optional[Union[str, Sequence[str]]] = None,
     loc_delta: int = -1, assert_count: int = -1, doc_link_count: int = -1,
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    allow_injected_test_report: Optional[bool] = None,
 ) -> Tuple[MetricSnapshot, Dict[str, Any]]:
     """Esegue la verifica DOM-04 RO sanitizzando l'output contro AP-01..AP-13."""
     root = Path(workspace_root).resolve()
@@ -292,6 +301,7 @@ def evaluate_ecosystem_ro(
         benchmark_suite=benchmark_suite, sast_report=sast_report, test_report=test_report,
         dast_report=dast_report, mutation_report=mutation_report, coverage_report=coverage_report,
         allowed_files=allowed_files, lane_id=lane_id, staging_dir=staging_dir,
+        allow_injected_test_report=allow_injected_test_report,
     ))
     return snapshot_from_oracle_result(raw_res, intent_track, loc_delta=eff_loc, assert_count=eff_assert, doc_link_count=eff_doc, strict_verify=strict_verify), raw_res
 

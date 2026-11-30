@@ -19,18 +19,18 @@ from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
 from _internal.nk_common.paths import reconfigure_streams
 from _internal.sbfl_pytest_bridge.frame_extractor import (
     _TRACEBACK_FILE_RE, _classify_pytest_line, _lookup_frame_code, _lookup_passed_line_count,
-    _matches_target_hint, _parse_traceback_diagnostics, _read_source_line,
+    _matches_target_hint, _parse_traceback_diagnostics, _read_source_line, build_hybrid_fl_slices,  # noqa: F401
 )
 from _internal.sbfl_pytest_bridge.matrix_engine import rank_bridge_coverage
 from _internal.sbfl_pytest_bridge.models import (
-    CoverageRecord, OchiaiBridgeLocation, PytestRunSummary, SBFLScore, SpectrumCounts,
-    calculate_ochiai, compute_ochiai, is_monitoring_conflict_active,
+    CoverageRecord, OchiaiBridgeLocation, PytestRunSummary, SBFLScore, SpectrumCounts,  # noqa: F401
+    calculate_ochiai, compute_ochiai, is_monitoring_conflict_active,  # noqa: F401
 )
 from _internal.sbfl_pytest_bridge.pass_tracer import _collect_passed_lines_trace_fallback, collect_coverage_records_batched, collect_passed_lines_batched
 from _internal.sbfl_pytest_bridge.runner_and_cli import (
     _append_pytest_iso_flags, _is_pytest_command, _normalize_mirror_output, _rewrite_cmd_for_mirror, _strip_quiet_and_add_verbose,
 )
-from _internal.sbfl_pytest_bridge.scoring_helpers import build_fallback_coverage_records, split_stmt
+from _internal.sbfl_pytest_bridge.scoring_helpers import build_fallback_coverage_records, normalize_rel_hint, split_stmt
 
 try:
     from platform_runner import safe_subprocess_run
@@ -58,10 +58,6 @@ def _resolve_bridge_facade_attr(attr_name: str, default_val: Any) -> Any:
 
 def _resolve_safe_subprocess_run() -> Any:
     return _resolve_bridge_facade_attr("safe_subprocess_run", safe_subprocess_run)
-
-
-def _resolve_monitoring_conflict() -> bool:
-    return bool(_resolve_bridge_facade_attr("is_monitoring_conflict_active", is_monitoring_conflict_active)())
 
 
 def _resolve_nvme_staging_arg(
@@ -93,6 +89,11 @@ def _create_nvme_mirror(ws_root: Path, *, stage_dir: Optional[Path] = None, lane
     return mirror_dir, basetemp
 
 
+def _extract_summary_count(stdout: str, keyword_pat: str) -> int:
+    m = re.search(rf"(\d+)\s+{keyword_pat}", stdout)
+    return int(m.group(1)) if m else 0
+
+
 class SBFLPytestBridge:
     """Ponte che coordina esecuzione pytest su NVMe, CoverageMatrix e SBFLEngine."""
 
@@ -106,27 +107,48 @@ class SBFLPytestBridge:
         self._active_mirror_dir: Optional[Path] = None
         self.last_ranked_scores: List[SBFLScore] = []
         self.last_diagnostic_payload: Optional[Any] = None
+        self.last_hybrid_slices: List[Dict[str, Any]] = []
 
     def parse_pytest_output(self, stdout: str, stderr: str, exit_code: int, duration_sec: float = 0.0) -> PytestRunSummary:
-        passed_tests, failed_tests = [], []
+        passed_tests, failed_tests, skipped_tests, xfailed_tests, error_tests = [], [], [], [], []
         for line in stdout.splitlines():
-            _classify_pytest_line(line.strip(), passed_tests, failed_tests)
+            _classify_pytest_line(
+                line.strip(),
+                passed_tests,
+                failed_tests,
+                skipped_tests=skipped_tests,
+                xfailed_tests=xfailed_tests,
+                error_tests=error_tests,
+            )
         failed_cnt, passed_cnt = len(failed_tests), len(passed_tests)
         if failed_cnt == 0 and passed_cnt == 0:
-            if p_match := re.search(r"(\d+)\s+passed", stdout):
-                passed_cnt = int(p_match.group(1))
-            if f_match := re.search(r"(\d+)\s+failed", stdout):
-                failed_cnt = int(f_match.group(1))
+            passed_cnt = _extract_summary_count(stdout, "passed") + _extract_summary_count(stdout, "xpassed")
+            failed_cnt = _extract_summary_count(stdout, "failed")
+        skipped_cnt = len(skipped_tests) or _extract_summary_count(stdout, "skipped")
+        xfailed_cnt = len(xfailed_tests) or _extract_summary_count(stdout, "xfailed")
+        sum_errs = _extract_summary_count(stdout, "errors?")
+        err_cnt = max(len(error_tests), sum_errs)
+        if err_cnt == 0 and exit_code != 0 and failed_cnt == 0:
+            err_cnt = 1
         return PytestRunSummary(
-            total_tests=failed_cnt + passed_cnt, passed_count=passed_cnt, failed_count=failed_cnt,
-            error_count=1 if exit_code != 0 and failed_cnt == 0 else 0, exit_code=exit_code, duration_sec=duration_sec,
-            failed_test_names=failed_tests, passed_test_names=passed_tests, raw_stdout=stdout, raw_stderr=stderr,
+            total_tests=failed_cnt + passed_cnt + skipped_cnt + xfailed_cnt,
+            passed_count=passed_cnt,
+            failed_count=failed_cnt,
+            error_count=err_cnt,
+            skipped_count=skipped_cnt,
+            xfailed_count=xfailed_cnt,
+            exit_code=exit_code,
+            duration_sec=duration_sec,
+            failed_test_names=failed_tests,
+            passed_test_names=passed_tests,
+            raw_stdout=stdout,
+            raw_stderr=stderr,
         )
 
     def collect_passed_line_counts(
         self, passed_test_names: Sequence[str], target_file_hint: Optional[str] = None, timeout_sec: float = 30.0,
     ) -> Dict[Tuple[str, int], int]:
-        if not passed_test_names or _resolve_monitoring_conflict():
+        if not passed_test_names:
             return {}
         run_fn = _resolve_safe_subprocess_run()
         exec_root = self._active_mirror_dir or self.cwd
@@ -134,10 +156,10 @@ class SBFLPytestBridge:
         if self._active_mirror_dir is None and run_fn is safe_subprocess_run and not is_temp_workspace(exec_root):
             exec_root, _ = _create_nvme_mirror(self.cwd, stage_dir=self.stage_dir, lane_id=self.lane_id)
             own_mirror_root = exec_root.parent
-        norm_hint = Path(target_file_hint).stem if target_file_hint else None
+        norm_hint = normalize_rel_hint(target_file_hint)
         try:
             if run_fn is safe_subprocess_run:
-                batched = collect_passed_lines_batched(passed_test_names, exec_root, run_fn, target_file_hint=target_file_hint, timeout_sec=timeout_sec)
+                batched = collect_passed_lines_batched(passed_test_names, exec_root, run_fn, target_file_hint=norm_hint, timeout_sec=timeout_sec)
                 if batched is not None:
                     return batched
             return _collect_passed_lines_trace_fallback(passed_test_names, exec_root, self.cwd, run_fn, norm_hint, timeout_sec)
@@ -150,7 +172,7 @@ class SBFLPytestBridge:
     ) -> Tuple[Optional[Dict[Tuple[str, int], int]], Optional[List[CoverageRecord]]]:
         all_tests = list(summary.passed_test_names) + list(summary.failed_test_names)
         if run_fn is safe_subprocess_run and all_tests:
-            return collect_coverage_records_batched(all_tests, exec_cwd, run_fn, target_file_hint=target_file_hint, timeout_sec=timeout_sec)
+            return collect_coverage_records_batched(all_tests, exec_cwd, run_fn, target_file_hint=normalize_rel_hint(target_file_hint), timeout_sec=timeout_sec)
         if summary.passed_test_names:
             return self.collect_passed_line_counts(summary.passed_test_names, target_file_hint=target_file_hint, timeout_sec=min(timeout_sec, 30.0)), None
         return None, None
@@ -162,7 +184,7 @@ class SBFLPytestBridge:
         if summary.exit_code == 0:
             return None
         lines = (summary.raw_stdout + "\n" + summary.raw_stderr).splitlines()
-        norm_hint = Path(target_file_hint).name if target_file_hint else None
+        norm_hint = normalize_rel_hint(target_file_hint)
         error_type, error_msg, ordered_locs, frame_counts, frame_code_map = _parse_traceback_diagnostics(lines, norm_hint)
         top_score: Optional[SBFLScore] = None
         if coverage_records:
@@ -178,7 +200,7 @@ class SBFLPytestBridge:
             n_ef = total_failed if cnt == 0 else min(total_failed, cnt)
             n_ep = _lookup_passed_line_count(passed_line_counts, target_file, target_line) if passed_line_counts is not None else 0
             fb_recs = build_fallback_coverage_records(f"{target_file}:{target_line}", total_failed, n_ef, summary.passed_count, n_ep)
-            top_score, self.last_ranked_scores, self.last_diagnostic_payload = rank_bridge_coverage(fb_recs, norm_hint=Path(target_file).name)
+            top_score, self.last_ranked_scores, self.last_diagnostic_payload = rank_bridge_coverage(fb_recs, norm_hint=normalize_rel_hint(target_file))
         failing_code = _lookup_frame_code(frame_code_map, target_file, target_line) or _read_source_line(self._active_mirror_dir, self.cwd, target_file, target_line)
         spec = top_score.spectrum  # type: ignore[union-attr]
         return OchiaiBridgeLocation(
@@ -188,17 +210,25 @@ class SBFLPytestBridge:
             tarantula=top_score.tarantula, dstar=top_score.dstar,  # type: ignore[union-attr]
         )
 
+    def _capture_hybrid_slices_if_needed(
+        self, loc: Optional[OchiaiBridgeLocation], mirror_dir: Optional[Path]
+    ) -> None:
+        cands = [(*split_stmt(item.statement), float(item.ochiai)) for item in self.last_ranked_scores[:3]]
+        if not cands and loc is not None:
+            cands = [(str(loc.file_path), int(loc.line_number), float(loc.suspiciousness))]
+        if cands:
+            self.last_hybrid_slices = build_hybrid_fl_slices(cands, [mirror_dir, self.cwd], max_blocks=3, max_tokens=80)
+
     def run_and_diagnose(
         self, test_cmd: Sequence[str] | str, target_file_hint: Optional[str] = None, timeout_sec: float = 60.0,
         passed_line_counts: Optional[Dict[Tuple[str, int], int]] = None, collect_pass_coverage: bool = True,
     ) -> Tuple[PytestRunSummary, Optional[OchiaiBridgeLocation]]:
+        self.last_ranked_scores, self.last_diagnostic_payload, self.last_hybrid_slices = [], None, []
         cmd_str = test_cmd if isinstance(test_cmd, str) else " ".join(str(part) for part in test_cmd)
         has_cov_flag, is_pytest = ("--cov" in cmd_str), _is_pytest_command(cmd_str)
         effective_cmd: Sequence[str] | str = _strip_quiet_and_add_verbose(test_cmd) if (collect_pass_coverage and is_pytest) else test_cmd
         run_fn = _resolve_safe_subprocess_run()
-        mirror_dir: Optional[Path] = None
-        mirror_root: Optional[Path] = None
-        temp_bt: Optional[tempfile.TemporaryDirectory[str]] = None
+        mirror_dir, mirror_root, temp_bt = None, None, None
         try:
             if is_pytest and run_fn is safe_subprocess_run and not is_temp_workspace(self.cwd):
                 mirror_dir, bt_dir = _create_nvme_mirror(self.cwd, stage_dir=self.stage_dir, lane_id=self.lane_id)
@@ -218,9 +248,10 @@ class SBFLPytestBridge:
                 stdout, stderr = _normalize_mirror_output(stdout, mirror_dir), _normalize_mirror_output(stderr, mirror_dir)
             summary = self.parse_pytest_output(stdout, stderr, rc, duration)
             eff_passed_counts, eff_records = passed_line_counts, None
-            if eff_passed_counts is None and collect_pass_coverage and not has_cov_flag and not _resolve_monitoring_conflict() and summary.exit_code != 0:
+            if eff_passed_counts is None and collect_pass_coverage and not has_cov_flag and summary.exit_code != 0:
                 eff_passed_counts, eff_records = self._collect_run_coverage(exec_cwd, run_fn, summary, target_file_hint, timeout_sec)
             loc = self.extract_failure_location(summary, target_file_hint=target_file_hint, passed_line_counts=eff_passed_counts, coverage_records=eff_records)
+            self._capture_hybrid_slices_if_needed(loc, mirror_dir)
             return summary, loc
         finally:
             self._active_mirror_dir = None

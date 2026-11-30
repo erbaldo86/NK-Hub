@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Archivio cold gzip, indice SQLite FTS5 e caricamento raw Tier-2."""
+"""Archivio cold gzip, indice SQLite FTS5 persistente WAL e caricamento raw Tier-2."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 import sqlite3
 import zlib
 from pathlib import Path
-from typing import Any, List, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from _internal.memory_3tier_engine.models import (
     MemoryEpisode,
@@ -22,6 +22,23 @@ from _internal.memory_3tier_engine.models import (
 from _internal.memory_3tier_engine.search_bm25_dense import _light_stem_token
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.win32_mutex import repo_path_hash12
+
+
+def close_cold_fts_conn_ref(conn_ref: List[Optional[sqlite3.Connection]]) -> None:
+    """Esegue wal_checkpoint(TRUNCATE) e chiude la connessione SQLite cold FTS5 persistente."""
+    conn = conn_ref[0]
+    if conn is None:
+        return
+    conn_ref[0] = None
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    except sqlite3.Error:
+        pass
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
 
 def read_cold_archive_impl(cold_file: Path) -> List[MemoryEpisode]:
@@ -159,18 +176,35 @@ def _cold_fts_mutex(db_path: Any) -> FailClosedNamedMutex:
     return FailClosedNamedMutex(f"Local\\NK_ColdFTS5_{repo_path_hash12(db_path)}", wait_ms=5000)
 
 
+@contextlib.contextmanager
+def _open_or_reuse_cold_conn(engine: Any, sql_mod: Any):
+    """Restituisce la connessione SQLite WAL persistente dell'engine (riconnettendo se path/mod cambia)."""
+    conn_ref = getattr(engine, "_cold_conn_ref", None)
+    conn_meta = getattr(engine, "_cold_conn_meta", None)
+    db_key = str(engine._cold_fts_db_path)
+    if conn_ref is None or conn_meta is None or bool(getattr(engine, "_closed", False)):
+        with contextlib.closing(sql_mod.connect(db_key, timeout=5.0, check_same_thread=False)) as conn:
+            yield conn
+        return
+    if conn_ref[0] is not None and (conn_meta[0] != db_key or conn_meta[1] is not sql_mod):
+        close_cold_fts_conn_ref(conn_ref)
+    if conn_ref[0] is None:
+        conn_ref[0] = sql_mod.connect(db_key, timeout=5.0, check_same_thread=False)
+        conn_meta[0] = db_key
+        conn_meta[1] = sql_mod
+    yield conn_ref[0]
+
+
 def get_cached_cold_episodes_impl(
     engine: Any, cold_file: Path
 ) -> List[MemoryEpisode]:
-    """Recupera gli episodi cold dalla cache SQLite senza decomprimere file invariati."""
+    """Recupera gli episodi cold dalla cache SQLite WAL persistente senza decomprimere file invariati."""
     if not cold_file.exists():
         return []
     gz_key = os.path.realpath(str(cold_file)).lower()
     sql_mod = _facade_attr("sqlite3", sqlite3)
     try:
-        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), contextlib.closing(
-            sql_mod.connect(str(engine._cold_fts_db_path), timeout=5.0)
-        ) as conn:
+        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), _open_or_reuse_cold_conn(engine, sql_mod) as conn:
             engine._sync_cold_fts5_index(cold_file, conn)
             rows = conn.execute(
                 "SELECT episode_json FROM cold_episodes WHERE gz_path = ? ORDER BY seq_idx ASC",
@@ -190,10 +224,10 @@ def get_cached_cold_episodes_impl(
 def search_cold_fts5_impl(
     engine: Any, cold_file: Path, query: str, limit: int = 64
 ) -> List[MemoryEpisode]:
-    """Interroga l'archivio cold tramite indice FTS5 evitando decompressioni ripetute."""
+    """Interroga l'archivio cold tramite indice FTS5 persistente evitando decompressioni ripetute."""
     if not cold_file.exists() or not query or not query.strip():
         return []
-    raw_toks = re.findall(r"\b[a-z0-9_]{2,}\b", query.lower())
+    raw_toks = re.findall(r"\b\w{2,}\b", query.lower())
     if not raw_toks:
         return []
     fts_terms: List[str] = []
@@ -209,9 +243,7 @@ def search_cold_fts5_impl(
     gz_key = os.path.realpath(str(cold_file)).lower()
     sql_mod = _facade_attr("sqlite3", sqlite3)
     try:
-        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), contextlib.closing(
-            sql_mod.connect(str(engine._cold_fts_db_path), timeout=5.0)
-        ) as conn:
+        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), _open_or_reuse_cold_conn(engine, sql_mod) as conn:
             engine._sync_cold_fts5_index(cold_file, conn)
             rows = conn.execute(
                 "SELECT episode_json FROM cold_episodes_fts WHERE gz_path = ? AND cold_episodes_fts MATCH ? ORDER BY rank LIMIT ?",
@@ -228,17 +260,24 @@ def search_cold_fts5_impl(
         return engine._read_cold_archive(cold_file)
 
 
+def _write_gzip_fsync(raw_f: Any, payload: bytes) -> None:
+    with gzip.GzipFile(fileobj=raw_f, mode="ab") as gz_f:
+        gz_f.write(payload)
+    raw_f.flush()
+    os.fsync(raw_f.fileno())
+
+
 def archive_to_tier3_impl(
     base_dir: Path, domain: str, surplus: Sequence[MemoryEpisode]
 ) -> None:
-    """Appende in gzip gli episodi eccedenti sotto Named Mutex cross-processo."""
+    """Appende in gzip gli episodi eccedenti con flush + fsync sotto Named Mutex cross-processo."""
     if not surplus:
         return
     cold_file = base_dir / domain / "archive.cold.jsonl.gz"
     cold_file.parent.mkdir(parents=True, exist_ok=True)
     payload = "".join(ep.model_dump_json() + "\n" for ep in surplus).encode("utf-8")
-    with _acquire_memory_file_mutex(cold_file), gzip.open(cold_file, "ab") as f:
-        f.write(payload)
+    with _acquire_memory_file_mutex(cold_file), open(cold_file, "ab") as raw_f:
+        _write_gzip_fsync(raw_f, payload)
 
 
 def load_tier2_raw_impl(path: Path) -> List[MemoryEpisode]:

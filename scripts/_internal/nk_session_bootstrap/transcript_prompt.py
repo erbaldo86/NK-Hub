@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,36 +24,6 @@ from .transcript_discovery import (  # noqa: F401
 )
 
 
-def _temp_root_flags(brain_dir: Path, repo_root: Path) -> Tuple[bool, bool]:
-    """Verifica se brain_dir o repo_root risiedono nelle directory temporanee."""
-    try:
-        brain_res, repo_res = brain_dir.resolve(), repo_root.resolve()
-        temp_bases = [Path(tempfile.gettempdir()).resolve()]
-        for env_k in ("TEMP", "TMP"):
-            if env_v := os.environ.get(env_k, "").strip():
-                temp_bases.append(Path(env_v).resolve())
-        if env_hooks := os.environ.get("NK_HOOKS_TEMP_DIR", "").strip():
-            temp_bases.append(Path(env_hooks).resolve().parent)
-        return (
-            any(brain_res.is_relative_to(tb) for tb in temp_bases),
-            any(repo_res.is_relative_to(tb) for tb in temp_bases),
-        )
-    except (OSError, ValueError, RuntimeError):
-        return False, False
-
-
-def _bind_recent_conv_transcript(self_obj: Any, brain_dir: Path) -> Optional[Path]:
-    """Risolve il transcript recente e deduce conversation_id quando mancante."""
-    recent_tp = self_obj._find_recent_transcript(brain_dir, max_age_seconds=120.0)
-    if recent_tp is None or not recent_tp.is_file():
-        return None
-    if not self_obj.conversation_id and len(recent_tp.parents) >= 3:
-        cand_cid = recent_tp.parents[2].name
-        if cand_cid and not cand_cid.startswith("default_"):
-            self_obj.conversation_id = cand_cid
-    return recent_tp
-
-
 def _brain_dir() -> Path:
     """Restituisce la directory brain dell'utente corrente."""
     home_raw = os.environ.get("USERPROFILE", "").strip()
@@ -62,18 +31,14 @@ def _brain_dir() -> Path:
 
 
 def resolve_bound_transcript_path(self_obj: Any) -> Optional[Path]:
-    """Risolve il percorso del transcript vincolato anche per project_root != hub_root."""
+    """Risolve il percorso del transcript vincolato senza scansioni brain/* per st_mtime."""
     tp = self_obj.transcript_path or self_obj.explicit_transcript_path
     if tp is not None:
         return tp if tp.is_file() else None
-    brain_dir = _brain_dir()
-    if self_obj.conversation_id and not self_obj.conversation_id.startswith("default_"):
-        cand_tp = brain_dir / self_obj.conversation_id / ".system_generated" / "logs" / "transcript.jsonl"
+    cid = str(getattr(self_obj, "conversation_id", "") or "").strip()
+    if cid and not cid.startswith("default_"):
+        cand_tp = _brain_dir() / cid / ".system_generated" / "logs" / "transcript.jsonl"
         return cand_tp if cand_tp.is_file() else None
-    hub_root = Path(_consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT)).resolve()
-    in_temp_brain, repo_in_temp = _temp_root_flags(brain_dir, self_obj.repo_root)
-    if self_obj.repo_root.resolve() == hub_root or in_temp_brain or not repo_in_temp:
-        return _bind_recent_conv_transcript(self_obj, brain_dir)
     return None
 
 

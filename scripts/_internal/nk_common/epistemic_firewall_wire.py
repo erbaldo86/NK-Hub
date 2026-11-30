@@ -111,6 +111,27 @@ def _validate_v2_manifest_and_header(obj: Dict[str, Any]) -> bool:
     return isinstance(state_sha, str) and bool(re.fullmatch(r"[0-9a-f]{64}", state_sha)) and obj.get("external_live_calls_prohibited") is True
 
 
+def _validate_ecosystem_repo_entries(repos: Any) -> bool:
+    """Valida che ecosystem_repos sia non vuoto e ogni entry abbia repo_id, repo_root e state_sha256."""
+    if not isinstance(repos, list) or not repos:
+        return False
+    for entry in repos:
+        if not isinstance(entry, dict):
+            return False
+        repo_id = entry.get("repo_id")
+        if not (isinstance(repo_id, str) and repo_id.strip()):
+            repo_id = entry.get("id")
+        repo_root = entry.get("repo_root")
+        state_sha = entry.get("state_sha256")
+        if not isinstance(repo_id, str) or not repo_id.strip():
+            return False
+        if not isinstance(repo_root, str) or not repo_root.strip():
+            return False
+        if not isinstance(state_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", state_sha):
+            return False
+    return True
+
+
 def _validate_v2_structure(obj: Dict[str, Any], mode: str) -> bool:
     """Valida i vincoli strutturali pure-stdlib dell'envelope HANDOFF_V2."""
     if not _validate_v2_manifest_and_header(obj):
@@ -118,8 +139,7 @@ def _validate_v2_structure(obj: Dict[str, Any], mode: str) -> bool:
     payload = obj.get("payload")
     if not isinstance(payload, dict) or payload.get("handoff_mode") != mode:
         return False
-    repos = payload.get("ecosystem_repos")
-    if not isinstance(repos, list) or not repos or not all(isinstance(r, dict) for r in repos):
+    if not _validate_ecosystem_repo_entries(payload.get("ecosystem_repos")):
         return False
     if mode == "PASSIVE_STANDBY":
         return payload.get("transcript_raw_jsonl_included") is False

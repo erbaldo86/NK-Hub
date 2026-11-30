@@ -80,7 +80,7 @@ class PureBM25:
         )
 
     def _tokenize(self, text: str) -> List[str]:
-        return re.findall(r"\b[a-zA-Z0-9_]{2,}\b", text.lower())
+        return re.findall(r"\b\w{2,}\b", text.lower())
 
     def score(self, query: str) -> List[float]:
         """Calcola i punteggi BM25 per la query specificata."""
@@ -127,7 +127,7 @@ def _light_stem_token(token: str) -> str:
 
 def _extract_significant_terms(text: str) -> set[str]:
     """Estrae token e stem significativi di lunghezza almeno pari a 3 caratteri."""
-    raw_tokens = re.findall(r"\b[a-zA-Z0-9_]{3,}\b", (text or "").lower())
+    raw_tokens = re.findall(r"\b\w{3,}\b", (text or "").lower())
     if not raw_tokens:
         return set()
     filtered = [t for t in raw_tokens if t not in _LEXICAL_STOPWORDS] or raw_tokens
@@ -147,17 +147,17 @@ def _has_significant_overlap(query: str, doc_text: str) -> bool:
     q_terms = _extract_significant_terms(query)
     if q_terms:
         return bool(q_terms & _extract_significant_terms(doc_text))
-    q_short = set(re.findall(r"\b[a-zA-Z0-9_]{2,}\b", (query or "").lower()))
+    q_short = set(re.findall(r"\b\w{2,}\b", (query or "").lower()))
     if not q_short:
         return False
-    d_short = set(re.findall(r"\b[a-zA-Z0-9_]{2,}\b", (doc_text or "").lower()))
+    d_short = set(re.findall(r"\b\w{2,}\b", (doc_text or "").lower()))
     return bool(q_short & d_short)
 
 
 def _has_opposite_polarity(text_a: str, text_b: str) -> bool:
     """Rileva polarita opposta tra regole affermative e negazioni."""
-    toks_a = set(re.findall(r"\b[a-zA-Z0-9_]+\b", (text_a or "").lower()))
-    toks_b = set(re.findall(r"\b[a-zA-Z0-9_]+\b", (text_b or "").lower()))
+    toks_a = set(re.findall(r"\b\w+\b", (text_a or "").lower()))
+    toks_b = set(re.findall(r"\b\w+\b", (text_b or "").lower()))
     neg_a = bool(toks_a & _POLARITY_NEGATIVE_TOKENS)
     neg_b = bool(toks_b & _POLARITY_NEGATIVE_TOKENS)
     if neg_a != neg_b:
@@ -176,7 +176,7 @@ class DenseEmbedder:
         if dim <= 0:
             return []
         vec = [0.0] * dim
-        tokens = re.findall(r"\b[a-zA-Z0-9_]+\b", (text or "").lower())
+        tokens = re.findall(r"\b\w+\b", (text or "").lower())
         if not tokens:
             return vec
         for token in tokens:

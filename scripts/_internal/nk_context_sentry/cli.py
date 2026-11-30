@@ -90,11 +90,11 @@ class NKContextSentry:
             Path(workspace_root).resolve() if workspace_root else _workspace_root
         )
         if profile is not None:
-            self.profile = profile.lower().strip() or "standard"
+            self.profile = profile.lower().strip() or "generation"
         else:
             self.profile = (
-                os.environ.get("NK_MODEL_PROFILE", "standard").lower().strip()
-                or "standard"
+                os.environ.get("NK_MODEL_PROFILE", "generation").lower().strip()
+                or "generation"
             )
         self._thresholds = _get_thresholds_data(
             workspace_root=None if workspace_root is None else self.workspace_root
@@ -199,7 +199,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument("--transcript", type=str, required=False, default=None, help="Percorso opzionale del file transcript.jsonl")
     parser.add_argument("--conversation-id", type=str, required=False, default=None, help="ID opzionale della conversazione attiva")
-    parser.add_argument("--profile", type=str, default=None, help="Profilo soglie: standard, generation, carbon o argon")
+    parser.add_argument("--profile", type=str, default=None, help="Profilo soglie: generation, carbon, argon, flash o standard")
     parser.add_argument("--actual-context-tokens", type=int, default=None, help="Token di contesto reali osservati")
     parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
     parser.add_argument("--verbose", action="store_true", help="Mostra i dettagli completi")
