@@ -25,7 +25,6 @@ from _internal.preflight_health_check.ssot_governance import (
     check_ssot_governance,
     collect_agents_overlay,
     get_expected_skills_count,
-    normalize_tombstone_rel,
     resolve_overlay_file,
 )
 
@@ -245,10 +244,6 @@ class PreflightHealthChecker:
 
     def _check_baseline_alignment(self) -> Dict[str, Any]:
         return check_baseline_alignment(self)
-
-    @staticmethod
-    def _normalize_tombstone_rel(raw_item: str) -> str:
-        return normalize_tombstone_rel(raw_item)
 
     def _collect_agents_overlay(self) -> Dict[str, Path]:
         return collect_agents_overlay(self)

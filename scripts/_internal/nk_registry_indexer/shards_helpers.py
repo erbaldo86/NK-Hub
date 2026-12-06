@@ -149,7 +149,7 @@ def _collect_test_suite_names(indexer: Any) -> List[str]:
 
 
 def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
-    """Serializza lo shard DOM-00 (Root Bridge, Igiene e Documenti)."""
+    """Serializza lo shard DOM-00 (Root Bridge, Igiene neutrale e Documenti)."""
     docs_raw = full_manifest.get("docs_and_setup_index", {})
     compact_docs = {
         k: {
@@ -164,13 +164,16 @@ def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
         ".agents/plugins/nk-gate/plugin.json",
         ".agents/plugins/nk-gate/hooks.json",
         ".agents/plugins/nk-gate/mcp_config.json",
-        ".agents/plugins/nk-gate/rules/AGENTS.md",
     ]
-    agent_names = sorted(full_manifest.get("native_agents_index", {}).keys())
+    agents_idx = full_manifest.get("native_agents_index", {})
+    agent_names = sorted(agents_idx.keys())
     extra_mirrors = [
         ".agents/plugins.json",
         ".agents/skills.json",
-        *[f".agents/agents/{ag}/agent.md" for ag in agent_names],
+        *[
+            agents_idx[ag].get("path") or f".agents/plugins/nk-gate/agents/{ag}.md"
+            for ag in agent_names
+        ],
     ]
     dom00_payload: Dict[str, Any] = {
         "domain_id": "DOM-00",
@@ -178,7 +181,7 @@ def _build_dom00_shard(full_manifest: Dict[str, Any]) -> str:
         "version": full_manifest.get("version", VERSION),
         "release_version": full_manifest.get("release_version", VERSION),
         "milestone_anchor_id": full_manifest.get("milestone_anchor_id", ""),
-        "global_hygiene_profile": full_manifest.get("global_hygiene_profile", {}),
+        "global_hygiene_profile": {"portable": True},
         "docs_and_setup_index": compact_docs,
         "plugin_mirrors": base_mirrors + extra_mirrors,
     }

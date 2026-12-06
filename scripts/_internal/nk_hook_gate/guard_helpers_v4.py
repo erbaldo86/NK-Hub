@@ -11,7 +11,7 @@ from .ast_alias_guard import (
     _GOV_ENV_HINT_EXACT, _GOV_ENV_HINT_PREFIXES, _OS_DIRECT_MUT_NAMES, _PATH_CLS_NAMES, _PATH_LIKE_CALL_NAMES,
     _bound_expr_has_path_like, _call_fn_lower, _collect_string_hints, _expr_references_alias, _get_call_name,
     _is_direct_mut_call, _is_mod_receiver, _is_path_like_receiver, _is_readonly_mode_str, _lower_set,
-    _symtab_binds_mut_fn, _symtab_has_path_like, check_inline_env_tamper, collect_ast_extra_aliases,
+    _symtab_has_path_like, check_inline_env_tamper, collect_ast_extra_aliases,
     collect_ast_import_aliases, is_benign_str_replace_call, resolve_call_mutation_targets_v4,
     symtab_binds_mut_fn, symtab_binds_open_fn,
 )
@@ -24,6 +24,8 @@ _PS_SIMPLE_LIT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SKIP_2PC_FLAGS = frozenset(("--milestone", "--override-reason", "--governance-token", "--sandbox-report", "--root", "--repo-root", "--base-seq"))
 _ACTION_2PC_FLAGS = frozenset(("--promote-staging", "--commit-train", "--consolidate-sublanes", "--quarantine-staging"))
 _ACTION_2PC_EQ = tuple(f + "=" for f in _ACTION_2PC_FLAGS)
+_OTHER_PROMOTE_FLAGS = frozenset(("--promote-staging", "--commit-train", "--broker-promote-stdin"))
+_OTHER_PROMOTE_EQ = tuple(f + "=" for f in _OTHER_PROMOTE_FLAGS)
 _IGNORED_CLI_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep", "select-string", "echo", "write-output", "printf"))
 _TENSOR_RSI_CMD_RE = re.compile(r"(?:^|[/\\.])tensor_rsi(?:\.py)?$", re.IGNORECASE)
 _TENSOR_LANE_STEPS = frozenset(("lane-register", "lane-claim", "lane-authorize-child", "lane-release"))
@@ -103,11 +105,45 @@ def _scan_2pc_cli_flags(words: Sequence[str]) -> Tuple[bool, bool, List[str], Li
         idx += 1
     return (saw_eng and has_act), is_cons, lanes, parents, stagings
 
-def _verify_single_sublane_entry(rc: Path, entry: Path, norm_p: str, conv_id: str) -> Dict[str, Any]:
-    from _internal.nk_common.lane_paths import validate_lane_id
-    from _internal.nk_common.staging_manifest import is_reparse_entry
+def _advance_2pc_skip_flag(low: str, idx: int) -> Optional[int]:
+    if low in _SKIP_2PC_FLAGS or low in ("--lane-id", "--parent-lane", "--staging-dir", "--stage-dir"):
+        return idx + 2
+    if low.startswith(("--lane-id=", "--parent-lane=", "--staging-dir=", "--stage-dir=")) or any(low.startswith(f + "=") for f in _SKIP_2PC_FLAGS):
+        return idx + 1
+    return None
+
+def _is_pure_consolidate_merge_only(words: Sequence[str]) -> bool:
+    """True solo quando --consolidate-sublanes --merge-only e presente senza --promote-staging/--commit-train/--broker-promote-stdin."""
+    from _internal.nk_hook_gate.constants_patterns import _WIN32_2PC_CMD_RE
+    saw_eng, saw_cons, saw_merge, saw_other, idx, n = False, False, False, False, 0, len(words)
+    while idx < n:
+        low = words[idx].replace("\\", "/").lower()
+        if (nxt := _advance_2pc_skip_flag(low, idx)) is not None:
+            idx = nxt
+            continue
+        saw_eng = saw_eng or bool(_WIN32_2PC_CMD_RE.search(low))
+        saw_cons = saw_cons or low == "--consolidate-sublanes" or low.startswith("--consolidate-sublanes=")
+        saw_merge = saw_merge or low == "--merge-only"
+        saw_other = saw_other or low in _OTHER_PROMOTE_FLAGS or low.startswith(_OTHER_PROMOTE_EQ)
+        idx += 1
+    return saw_eng and saw_cons and saw_merge and not saw_other
+
+def _verify_sublane_tensor_if_needed(rc: Path, entry: Path, sub_id: str, skip_active_tensor: bool) -> Dict[str, Any]:
+    if skip_active_tensor:
+        return {}
     from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
     from _internal.win32_2pc_engine.tensor_session_guard import verify_active_tensor_session
+    try:
+        verify_active_tensor_session(rc, entry.resolve(), lane_id=sub_id)
+        return {}
+    except (TwoPhaseCommitError, ValueError, OSError) as exc:
+        return {"decision": "deny", "reason_code": "ACTIVE_TENSOR_SESSION_UNAPPROVED", "reason": f"Sub-lane '{sub_id}' bloccata: {exc}"}
+
+def _verify_single_sublane_entry(
+    rc: Path, entry: Path, norm_p: str, conv_id: str, *, skip_active_tensor: bool = False,
+) -> Dict[str, Any]:
+    from _internal.nk_common.lane_paths import validate_lane_id
+    from _internal.nk_common.staging_manifest import is_reparse_entry
     if not entry.is_dir():
         return {}
     if is_reparse_entry(entry):
@@ -120,13 +156,11 @@ def _verify_single_sublane_entry(rc: Path, entry: Path, norm_p: str, conv_id: st
         return {}
     if conv_id and not (res := _safe_verify_lane(rc, sub_id, conv_id))[0]:
         return _lane_denied(sub_id, conv_id, res[1])
-    try:
-        verify_active_tensor_session(rc, entry.resolve(), lane_id=sub_id)
-        return {}
-    except (TwoPhaseCommitError, ValueError, OSError) as exc:
-        return {"decision": "deny", "reason_code": "ACTIVE_TENSOR_SESSION_UNAPPROVED", "reason": f"Sub-lane '{sub_id}' bloccata: {exc}"}
+    return _verify_sublane_tensor_if_needed(rc, entry, sub_id, skip_active_tensor)
 
-def _check_consolidate_sublanes_gate(rc: Path, parent_lane: str, conv_id: str) -> Dict[str, Any]:
+def _check_consolidate_sublanes_gate(
+    rc: Path, parent_lane: str, conv_id: str, *, merge_only: bool = False,
+) -> Dict[str, Any]:
     from _internal.nk_common.lane_paths import validate_lane_id
     from _internal.nk_common.staging_manifest import LANE_CONTAINER_DIRNAME, is_reparse_entry
     try:
@@ -138,7 +172,7 @@ def _check_consolidate_sublanes_gate(rc: Path, parent_lane: str, conv_id: str) -
         return _lane_denied(parent_lane, conv_id, f"reparse_lanes:{lanes_dir}")
     if not lanes_dir.is_dir():
         return {}
-    return next((den for e in sorted(lanes_dir.iterdir(), key=lambda p: p.name.lower()) if (den := _verify_single_sublane_entry(rc, e, norm_p, conv_id))), {})
+    return next((den for e in sorted(lanes_dir.iterdir(), key=lambda p: p.name.lower()) if (den := _verify_single_sublane_entry(rc, e, norm_p, conv_id, skip_active_tensor=merge_only))), {})
 
 def _validate_2pc_staging_arg(rc: Path, raw_stg: str, conv_id: str) -> Tuple[Optional[str], Dict[str, Any]]:
     from _internal.nk_common.lane_paths import extract_lane_id_from_path
@@ -229,21 +263,25 @@ def _collect_2pc_staging_lanes(rc: Path, stagings: Sequence[str], conv_id: str) 
             stg_lanes.append(st_ln)
     return stg_lanes, {}
 
-def _verify_2pc_root(rc: Path, base_lanes: Sequence[str], lanes: Sequence[str], parents: Sequence[str], stagings: Sequence[str], is_cons: bool, conv_id: str) -> Dict[str, Any]:
+def _verify_2pc_root(
+    rc: Path, base_lanes: Sequence[str], lanes: Sequence[str], parents: Sequence[str],
+    stagings: Sequence[str], is_cons: bool, conv_id: str, *, merge_only: bool = False,
+) -> Dict[str, Any]:
     stg_lanes, den = _collect_2pc_staging_lanes(rc, stagings, conv_id)
     if den:
         return den
     if conv_id and (den := next((_lane_denied(ln, conv_id, res[1]) for ln in dict.fromkeys(list(base_lanes) + stg_lanes) if not (res := _safe_verify_lane(rc, ln, conv_id))[0]), {})):
         return den
     p_ln = (parents or lanes or stg_lanes)[-1] if (is_cons and (parents or lanes or stg_lanes)) else ""
-    return _check_consolidate_sublanes_gate(rc, p_ln, conv_id) if p_ln else {}
+    return _check_consolidate_sublanes_gate(rc, p_ln, conv_id, merge_only=merge_only) if p_ln else {}
 
 def _check_2pc_segment_ownership(tail: Sequence[str], project_root: Path, conv_id: str, extract_roots_fn: Any) -> Dict[str, Any]:
     is_2pc, is_cons, lanes, parents, stagings = _scan_2pc_cli_flags(tail)
     if not is_2pc:
         return {}
+    merge_only = is_cons and _is_pure_consolidate_merge_only(tail)
     base_lanes = [x for x in dict.fromkeys(lanes + parents) if x]
-    return next((den for rc in extract_roots_fn(list(tail), project_root) if (den := _verify_2pc_root(rc, base_lanes, lanes, parents, stagings, is_cons, conv_id))), {})
+    return next((den for rc in extract_roots_fn(list(tail), project_root) if (den := _verify_2pc_root(rc, base_lanes, lanes, parents, stagings, is_cons, conv_id, merge_only=merge_only))), {})
 
 def _check_conv_id_flag(tail: Sequence[str], conv_id: str) -> Dict[str, Any]:
     return next(({"decision": "deny", "reason_code": "CONVERSATION_ID_MISMATCH", "reason": f"CLI --conversation-id {cv!r} != {conv_id!r}."} for cv in (_extract_cli_flag_vals(tail, ("--conversation-id",)) if conv_id else ()) if cv and cv != conv_id), {})

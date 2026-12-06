@@ -10,7 +10,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "read_file|view_file|list_dir|find_by_name|grep_search|list_resources|read_resource|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command|call_mcp_tool|manage_task|mcp_.*",
+        "matcher": "read_file|view_file|view_file_outline|view_code_item|list_dir|find_by_name|grep_search|list_resources|read_resource|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|multi_edit|notebook_edit|run_command|send_command_input|call_mcp_tool|manage_task|define_subagent|invoke_subagent|run_workflow|swarm|mcp_.*",
         "hooks": [
           {
             "type": "command",
@@ -24,13 +24,6 @@
       {
         "type": "command",
         "command": "python -I -S -B -u ../../../scripts/nk_acs_fastguard.py --event PreInvocation --native-contract",
-        "timeout": 5
-      }
-    ],
-    "PostInvocation": [
-      {
-        "type": "command",
-        "command": "python -I -S -B -u ../../../scripts/nk_acs_fastguard.py --event PostInvocation --native-contract",
         "timeout": 5
       }
     ],

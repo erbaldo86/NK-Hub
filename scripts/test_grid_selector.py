@@ -5,25 +5,41 @@
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
-if (_PROD_SCRIPTS / "_internal").is_dir():
-    for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
-        if _p not in sys.path:
-            sys.path.insert(0, _p)
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
-from _internal.nk_common.grid_tia import audit_grid_caps, load_grid_manifest as load_manifest, map_script_to_grid, select_grid_targets  # noqa: E402, F401
-from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id  # noqa: E402
-from _internal.nk_common.paths import resolve_workspace_root  # noqa: E402
-from _internal.nk_common.tas_ssot_io import reconfigure_stdio_utf8  # noqa: E402
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+
+from _internal.nk_common.facade_boot import init_nk_facade, resolve_facade_workspace_root  # noqa: E402
 
 init_nk_facade(__file__, pkg="test_grid_selector")
+
+from _internal.nk_common.grid_tia import audit_grid_caps, load_grid_manifest as load_manifest, map_script_to_grid, select_grid_targets  # noqa: E402, F401
+from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id  # noqa: E402
+from _internal.nk_common.tas_ssot_io import reconfigure_stdio_utf8  # noqa: E402
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -59,7 +75,7 @@ def _collect_staged_changed(ws_root: Path, lane_id: Optional[str]) -> List[str]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     reconfigure_stdio_utf8()
     args = _build_parser().parse_args(list(argv) if argv is not None else None)
-    ws_root = Path(args.workspace_root).resolve() if args.workspace_root else Path(resolve_workspace_root(__file__)).resolve()
+    ws_root = Path(args.workspace_root).resolve() if args.workspace_root else Path(resolve_facade_workspace_root(__file__)).resolve()
 
     if args.check_caps:
         rep = audit_grid_caps(ws_root, lane_id=args.lane_id)

@@ -148,12 +148,6 @@ def find_non_finite_metric_keys(metrics: Any, prefix: str = "") -> List[str]:
     return bad
 
 
-def _is_valid_gt68_recalibration(current_metrics: dict) -> bool:
-    """Disabilita permanentemente ogni esenzione GT-68 o flag _recalibrated."""
-    _ = current_metrics
-    return False
-
-
 def _strip_staging_base(path_obj: Path) -> Optional[Path]:
     """Restituisce la root sopra .staging/[lanes/<id>/] se presente nel percorso."""
     idx, _rel, _lane = strip_staging_rel_parts(path_obj.parts)
@@ -261,8 +255,8 @@ _MANDATORY_SUB_LOCK_TARGETS: Dict[str, Tuple[str, ...]] = {
 def _resolve_lock_target_for_ws(lock_name: str, ws_root: Path, raw_target: Any, default_sub: Optional[Path] = None) -> Optional[Path]:
     """Risolve la directory target del lock entro ws_root tollerando mirror cross-path."""
     if isinstance(raw_target, str) and raw_target.strip():
-        cand_lt = Path(raw_target.strip()).resolve()
-        if cand_lt == ws_root or ws_root in cand_lt.parents:
+        cand_lt = (raw_p if (raw_p := Path(raw_target.strip())).is_absolute() else (ws_root / "nk_tracking" / raw_p)).resolve()
+        if (cand_lt == ws_root or ws_root in cand_lt.parents) and cand_lt.exists():
             return cand_lt
         raw_low = raw_target.replace("\\", "/").rstrip("/").lower()
         for suf in ("nk_tracking/oracle_holdout", "nk_genome/configs/tensor_rsi", "scripts/_internal/tensor_rsi", "tests", "scripts"):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.lane_paths import (
     extract_lane_id_from_path,
@@ -28,6 +28,8 @@ _LANE_PATH_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _PROMOTE_SKIP_VALUE_FLAGS = frozenset(("--milestone", "--override-reason", "--governance-token", "--sandbox-report", "--root", "--repo-root", "--base-seq"))
+_OTHER_PROMOTE_CLI_FLAGS = frozenset(("--promote-staging", "--commit-train", "--broker-promote-stdin"))
+_OTHER_PROMOTE_CLI_EQ = tuple(f + "=" for f in _OTHER_PROMOTE_CLI_FLAGS)
 
 
 def _parse_flag_step(words: List[str], idx: int, low: str, tok: str, names: Tuple[str, ...]) -> Tuple[Optional[str], int]:
@@ -83,6 +85,49 @@ def extract_promote_lane_and_staging(words: List[str]) -> Tuple[Optional[str], O
     return (lanes[-1] if lanes else None), (stagings[-1] if stagings else None)
 
 
+def _advance_promote_skip_flag(low: str, idx: int) -> Optional[int]:
+    if low in _PROMOTE_SKIP_VALUE_FLAGS or low in ("--lane-id", "--parent-lane", "--staging-dir", "--stage-dir"):
+        return idx + 2
+    if low.startswith(("--lane-id=", "--parent-lane=", "--staging-dir=", "--stage-dir=")) or any(low.startswith(f + "=") for f in _PROMOTE_SKIP_VALUE_FLAGS):
+        return idx + 1
+    return None
+
+
+def _is_merge_only_consolidate_words(words: Sequence[str]) -> bool:
+    """True solo quando --consolidate-sublanes --merge-only e presente senza altri flag di promozione."""
+    from _internal.nk_hook_gate.constants_patterns import _WIN32_2PC_CMD_RE
+
+    saw_eng, saw_cons, saw_merge, saw_other, idx, n = False, False, False, False, 0, len(words)
+    while idx < n:
+        low = words[idx].replace("\\", "/").lower()
+        if (nxt := _advance_promote_skip_flag(low, idx)) is not None:
+            idx = nxt
+            continue
+        saw_eng = saw_eng or bool(_WIN32_2PC_CMD_RE.search(low))
+        saw_cons = saw_cons or low == "--consolidate-sublanes" or low.startswith("--consolidate-sublanes=")
+        saw_merge = saw_merge or low == "--merge-only"
+        saw_other = saw_other or low in _OTHER_PROMOTE_CLI_FLAGS or low.startswith(_OTHER_PROMOTE_CLI_EQ)
+        idx += 1
+    return saw_eng and saw_cons and saw_merge and not saw_other
+
+
+def _append_promote_segment_targets(
+    seg: str, project_root: Path, extract_roots_fn: Any, has_promote_tokens_fn: Any, tokenize_fn: Any,
+    seen: Dict[Tuple[Path, Optional[str], Optional[str]], None],
+) -> None:
+    toks = tokenize_fn(seg)
+    if toks is None:
+        raise ValueError("Quote non bilanciate nel segmento shell.")
+    words = [u for _, u, _ in toks]
+    if not has_promote_tokens_fn(words):
+        return
+    lane_id, raw_stg = extract_promote_lane_and_staging(words)
+    if _is_merge_only_consolidate_words(words):
+        return
+    for rc in extract_roots_fn(words, project_root):
+        seen[(rc, lane_id, raw_stg)] = None
+
+
 def _collect_promote_target_pairs(
     cmd_deobf: str, project_root: Path, has_inline: bool, extract_roots_fn: Any
 ) -> List[Tuple[Path, Optional[str], Optional[str]]]:
@@ -93,14 +138,7 @@ def _collect_promote_target_pairs(
     seen: Dict[Tuple[Path, Optional[str], Optional[str]], None] = {}
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         for seg in _split_shell_segments(cand) or [cand]:
-            toks = _tokenize_shell_tokens(seg)
-            if toks is None:
-                raise ValueError("Quote non bilanciate nel segmento shell.")
-            words = [u for _, u, _ in toks]
-            if has_win32_2pc_promote_tokens(words):
-                lane_id, raw_stg = extract_promote_lane_and_staging(words)
-                for rc in extract_roots_fn(words, project_root):
-                    seen[(rc, lane_id, raw_stg)] = None
+            _append_promote_segment_targets(seg, project_root, extract_roots_fn, has_win32_2pc_promote_tokens, _tokenize_shell_tokens, seen)
     if has_inline:
         for rc in extract_roots_fn([], project_root):
             seen[(rc, None, None)] = None
@@ -181,7 +219,9 @@ def _check_staged_lane_plan_subpath(rel: Tuple[str, ...], lane_id: str) -> Dict[
     return {}
 
 
-def check_lane_write_authorization(cand: Path, project_root: Path, conv_id: str) -> Dict[str, Any]:
+def check_lane_write_authorization(
+    cand: Path, project_root: Path, conv_id: str, *, transcript_path: Optional[str] = None
+) -> Dict[str, Any]:
     """Verifica ownership della lane in .staging/lanes/<id>/ in modalita fail-closed."""
     lane_id = extract_lane_id_from_path(cand)
     if lane_id is None:
@@ -189,7 +229,11 @@ def check_lane_write_authorization(cand: Path, project_root: Path, conv_id: str)
     idx, rel, _raw = strip_staging_rel_parts(cand.parts)
     repo_root = Path(*cand.parts[:idx]) if idx > 0 else _resolve_effective_hub_root(_canonical_path(project_root))
     try:
-        ok, code = verify_lane_access(repo_root, lane_id, conv_id)
+        ok, code = (
+            verify_lane_access(repo_root, lane_id, conv_id)
+            if transcript_path is None
+            else verify_lane_access(repo_root, lane_id, conv_id, transcript_path=transcript_path)
+        )
     except (OSError, ValueError, TimeoutError) as exc:
         ok, code = False, str(exc)
     if not ok:

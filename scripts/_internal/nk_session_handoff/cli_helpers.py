@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper CLI, parser argparse, persistenza checkpoint e serialize per nk_session_handoff."""
+"""Helper CLI, parser argparse, persistenza checkpoint, compact-checkpoint e serialize."""
 
 from __future__ import annotations
 
@@ -11,7 +11,24 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from _internal.nk_common.epistemic_firewall_rules import redact_pii_deterministic  # noqa: F401
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.paths import iter_hooks_temp_dir_candidates  # noqa: F401
+from _internal.nk_common.staging_manifest import is_reparse_entry  # noqa: F401
+from _internal.nk_session_handoff.cli_t12_helpers import (  # noqa: F401
+    _compile_executive_summary_md,
+    _format_hard_deny_line,
+    _global_json_t12_status,
+    _has_active_template_12_state,
+    _is_t12_json_active,
+    _is_t12_prompt_file,
+    _read_hard_denies_tail,
+    _read_json_dict_safe,
+    _render_compact_executive_summary,
+    _sess_t12_status,
+    _write_compact_handoff_targets,
+    _write_dual_files,
+)
 from _internal.nk_session_handoff.constants import (
     _discover_default_transcript,
     resolve_session_tracking_dir,
@@ -23,13 +40,12 @@ from _internal.nk_session_handoff.handoff_engine import (
     record_wave_dispatch_from_raw,
     serialize_handoff_v2,
 )
-from _internal.nk_session_handoff.lane_isolation import write_session_isolated_files
+from _internal.nk_session_handoff.lane_isolation import write_session_isolated_files  # noqa: F401
 from _internal.nk_session_handoff.session_state import (
-    SESSION_RETENTION_LIMIT,
     Win32NamedMutex,
     _parse_optional_turn,
     get_handoff_state_mutex_name,
-    prune_session_tracking_dirs,
+    prune_session_tracking_dirs,  # noqa: F401
     select_auto_checkpoint_template,
 )
 from _internal.nk_session_handoff.templates_compiler import persist_intent_brief
@@ -45,23 +61,6 @@ except ImportError:
     from scripts.win32_2pc_engine import Win32LockError, Win32LockTimeoutError  # type: ignore[no-redef]
 
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
-
-
-def _write_dual_files(
-    effective_root: Path,
-    dst_file: Path,
-    sess_dir: Optional[Path],
-    sess_name: str,
-    payload: bytes,
-    *,
-    already_locked: bool = False,
-) -> None:
-    """Scrive atomicamente un artefatto handoff nella sessione isolata e nel puntatore condiviso."""
-    write_session_isolated_files(
-        effective_root, sess_dir, sess_name, payload, dst_file, already_locked=already_locked
-    )
-    if sess_dir is not None:
-        prune_session_tracking_dirs(effective_root, active_conversation_id=sess_dir.name, max_sessions=SESSION_RETENTION_LIMIT)
 
 
 def _persist_auto_checkpoint_locked(
@@ -156,6 +155,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile", type=str, required=False, default="generation", help="Profilo budget token")
     parser.add_argument("--git-stash", action="store_true", help="Controlla git diff generando stash_patch")
     parser.add_argument("--auto-checkpoint", action="store_true", help="Esegue checkpoint atomico unificato")
+    parser.add_argument("--compact-checkpoint", action="store_true", help="Materializza sincronamente HANDOFF_V2, active_context.md ed executive_summary")
     parser.add_argument("--serialize", action="store_true", help="Serializza envelope HANDOFF_V2 deterministico")
     parser.add_argument("--ecosystem-scan", action="store_true", help="Include NK_Hub e NK_External_Projects/*")
     parser.add_argument("--mode", choices=("PASSIVE_STANDBY", "ACTIVE_CONTINUATION"), default="PASSIVE_STANDBY", help="Modalita handoff v2")
@@ -205,16 +205,12 @@ def _prepare_serialize_inputs(args: argparse.Namespace, project_root: Path) -> D
     return {"cli_turn": cli_turn, "cli_ms": cli_ms, "tp": tp, "target_repos": target_repos}
 
 
-def _run_serialize_mode(args: argparse.Namespace, hub_root: Path, project_root: Path) -> int:
-    cid = _normalize_cli_conv_id(getattr(args, "conversation_id", None))
-    try:
-        ctx = _prepare_serialize_inputs(args, project_root)
-    except ValueError as exc:
-        print(json.dumps({"status": "ERROR", "passed": False, "error": str(exc)}, indent=2, ensure_ascii=False))
-        return 2
-
+def _serialize_and_check_lint(
+    args: argparse.Namespace, hub_root: Path, project_root: Path,
+    cid: Optional[str], ctx: Dict[str, Any], ser_mode: str,
+) -> Optional[Dict[str, Any]]:
     ser_res = serialize_handoff_v2(
-        hub_root=hub_root, project_root=project_root, mode=str(args.mode or "PASSIVE_STANDBY"),
+        hub_root=hub_root, project_root=project_root, mode=ser_mode,
         ecosystem_scan=bool(args.ecosystem_scan), conversation_id=cid,
         transcript_path=Path(ctx["tp"]) if ctx["tp"] else None, active_brief_id=args.persist_brief_id,
         target_repo_ids=ctx["target_repos"], prompt_text=args.prompt_text or None,
@@ -223,6 +219,20 @@ def _run_serialize_mode(args: argparse.Namespace, hub_root: Path, project_root: 
     lint_res = ser_res["lint_result"]
     if not bool(lint_res.get("passed", False)) or int(lint_res.get("return_code", 0)) != 0:
         print(json.dumps({"status": "LINT_FAILED", "passed": False, "lint_result": lint_res}, indent=2, ensure_ascii=False))
+        return None
+    return ser_res
+
+
+def _run_serialize_mode(args: argparse.Namespace, hub_root: Path, project_root: Path) -> int:
+    cid = _normalize_cli_conv_id(getattr(args, "conversation_id", None))
+    try:
+        ctx = _prepare_serialize_inputs(args, project_root)
+    except ValueError as exc:
+        print(json.dumps({"status": "ERROR", "passed": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+        return 2
+
+    ser_res = _serialize_and_check_lint(args, hub_root, project_root, cid, ctx, str(args.mode or "PASSIVE_STANDBY"))
+    if ser_res is None:
         return 1
 
     _persist_serialized_handoff_outputs(args, project_root, cid, ser_res)
@@ -232,3 +242,22 @@ def _run_serialize_mode(args: argparse.Namespace, hub_root: Path, project_root: 
         md_out = ser_res["compiled_markdown"]
         print(md_out, end="" if md_out.endswith("\n") else "\n")
     return 0
+
+
+def _run_compact_checkpoint_mode(args: argparse.Namespace, hub_root: Path, project_root: Path) -> int:
+    """Materializza sincronamente HANDOFF_V2, active_context.md ed executive_summary_<cid>.md."""
+    cid = _normalize_cli_conv_id(getattr(args, "conversation_id", None))
+    safe_cid = cid or "default"
+    try:
+        ctx = _prepare_serialize_inputs(args, project_root)
+    except ValueError as exc:
+        print(json.dumps({"status": "ERROR", "passed": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+        return 2
+    out_dir = Path(args.output_dir) if args.output_dir else (project_root / "nk_tracking" / "handoff")
+    sess_dir = resolve_session_tracking_dir(project_root, cid) if not args.output_dir else None
+    preserve_t12 = _has_active_template_12_state(project_root, sess_dir, conv_id=cid)
+    ser_mode = "PASSIVE_STANDBY" if preserve_t12 else str(args.mode or "PASSIVE_STANDBY")
+    ser_res = _serialize_and_check_lint(args, hub_root, project_root, cid, ctx, ser_mode)
+    if ser_res is None:
+        return 1
+    return _render_compact_executive_summary(args, project_root, cid, safe_cid, ser_res, preserve_t12, sess_dir, out_dir)

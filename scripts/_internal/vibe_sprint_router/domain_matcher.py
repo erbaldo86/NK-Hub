@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from _internal.vibe_sprint_router.constants_core import (
     _DEFAULT_WORKSPACE_ROOT,
     _LARGE_PROMPT_THRESHOLD,
     _ROUTER_MANIFEST_CACHE,
+    _matches_kw_boundary,
     _normalize_input_text,
     _sanitize_tetralogia_filenames,
 )
@@ -186,7 +187,7 @@ def resolve_domain_from_manifest_impl(self, prompt: str) -> Dict[str, Any]:
                 "matched_triggers": [kw],
             }
 
-    if any(kw in clean_text for kw in self.DISCOVERY_KEYWORDS):
+    if any(_matches_kw_boundary(kw, clean_text) for kw in self.DISCOVERY_KEYWORDS):
         return {
             "domain_id": "DOM-02", "domain_name": "IDEATION_AND_ARCH", "primary_skill": "NK-Ideator",
             "matched_skills": ["NK-Ideator"], "native_subagent": "NK-Arch-Specifier", "matched_triggers": [],

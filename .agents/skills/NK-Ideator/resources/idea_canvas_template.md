@@ -1,32 +1,25 @@
-# 💡 Idea Canvas Template (NK-Ideator L0 : `v1.0.0-Generation`)
-
-> **Destinazione:** `nk_genome/idea_canvas.md` (`[RULE-00]`) | **Standard:** `[RULE-STE100]`.
-
-## 1. Concetto Base
-- **Sintesi Progetto:** [Descrivi il prodotto in una frase attiva di massimo 20 parole]
-- **Problema Reale:** [Indica il problema concreto risolto]
-- **Soluzione Tecnica:** [Descrivi il meccanismo principale]
-
-## 2. Analisi di Mercato e Benchmark (`[1]`)
-- **Utenti Target:** [Elenca i profili utente primari e secondari]
-- **Concorrenti Analizzati:** [Elenca soluzioni esistenti e limiti tecnici]
-- **Vantaggio Competitivo:** [Specifica il valore misurabile]
-
-## 3. Valutazione Multi-Prospettiva e Rischi (`[2]`, `[3]`, `[4]`)
-- **Rilievi STORM (UX / Security / Performance):** [Riassumi i vincoli emersi]
-- **Frizioni User Journey e Rischi:** [Indica passaggi critici e limiti di piattaforma]
-
-## 4. Registro Pivot
-- **Data, Causa e Rettifica:** [Indica `Nessun pivot registrato` oppure data ISO, causa blocco e rettifica]
-
-## 5. Matrice SCAMPER
-- **S (Substitute):** [Componenti sostituibili]
-- **C (Combine):** [Funzioni integrabili]
-- **A (Adapt):** [Pattern adattabili]
-- **M (Modify):** [Elementi da potenziare]
-- **P (Put to another use):** [Scenari di riuso]
-- **E (Eliminate):** [Parti superflue da rimuovere]
-- **R (Reverse):** [Flussi invertibili]
-
-## 6. Decisione di Handoff verso L3
-- **Stato Canvas:** [`DRAFT` | `VALIDATING` | `APPROVED`] | **Destinatario:** `NK-System-Architect` (`nk_genome/`).
+# Idea Canvas Template (NK-Ideator L0: `v1.0.0-Generation`)
+> `nk_genome/idea_canvas.md` (`[RULE-00]`, `[RULE-STE100]`).
+## 1. Concetto
+* Sintesi: [Frase attiva <=20 parole]
+* Problema: [Problema risolto]
+* Soluzione: [Meccanismo]
+## 2. Mercato (`[1]`)
+* Utenti: [Target]
+* Concorrenti: [Soluzioni/limiti]
+* Vantaggio: [Valore misurabile]
+## 3. Rischi (`[2]`, `[3]`, `[4]`)
+* STORM (UX/Security/Perf): [Vincoli]
+* Frizioni: [Rischi]
+## 4. Pivot
+* Data/Causa/Rettifica: [Nessun pivot o ISO, causa, rettifica]
+## 5. SCAMPER
+* S (Substitute): [Sostituibili]
+* C (Combine): [Integrabili]
+* A (Adapt): [Adattabili]
+* M (Modify): [Potenziabili]
+* P (Put to another use): [Riuso]
+* E (Eliminate): [Superflui]
+* R (Reverse): [Invertibili]
+## 6. Handoff L3
+* Stato: [DRAFT|VALIDATING|APPROVED] | NK-System-Architect (`nk_genome/`).

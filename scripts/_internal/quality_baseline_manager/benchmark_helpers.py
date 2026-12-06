@@ -156,7 +156,7 @@ def _build_qbm_env() -> Dict[str, str]:
     env = os.environ.copy()
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"})
     env.setdefault("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-    env.setdefault("NK_PYTEST_WORKERS", str(min(4, max(2, os.cpu_count() or 4))))
+    env.setdefault("NK_PYTEST_WORKERS", str(min(10, max(2, os.cpu_count() or 4))))
     for cov_env_k in ("COV_CORE_SOURCE", "COV_CORE_CONFIG", "COV_CORE_DATAFILE", "COVERAGE_PROCESS_START"):
         env.pop(cov_env_k, None)
     return env

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Contratti Pydantic v2 strict (compile-time, zero _internal) per il Catalogo SSOT (1.0.0-Generation).
-Valida i frontmatter di SKILL.md, agent.md e gli artefatti compilati (manifest e shard).
+Valida i frontmatter di SKILL.md, .agents/plugins/nk-gate/agents/<Nome>.md (o legacy agent.md) e gli artefatti compilati.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ class SkillFrontmatterContract(BaseModel):
 
 
 class AgentFrontmatterContract(BaseModel):
-    """Contratto strict per il frontmatter YAML di .agents/agents/<Nome>/agent.md."""
+    """Contratto strict per il frontmatter YAML Single-SSOT di .agents/plugins/nk-gate/agents/<Nome>.md (fallback legacy agent.md)."""
 
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 

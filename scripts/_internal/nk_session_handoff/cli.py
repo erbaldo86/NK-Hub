@@ -20,6 +20,7 @@ from _internal.nk_session_handoff.cli_helpers import (  # noqa: F401
     _persist_auto_checkpoint_locked,
     _resolve_auto_t11_flag,
     _resolve_transcript_arg,
+    _run_compact_checkpoint_mode,
     _run_serialize_mode,
     _write_dual_files,
     locate_transcript,
@@ -75,6 +76,15 @@ def get_repo_batch_mutex_name(root: Union[str, Path]) -> str:
     return _win32_batch_mutex_name(root)
 
 
+def _dispatch_early_cli_modes(args: Any, hub_root: Path, project_root: Path) -> Optional[int]:
+    """Gestisce le modalita CLI anticipate serialize e compact_checkpoint."""
+    if args.serialize:
+        return _run_serialize_mode(args, hub_root, project_root)
+    if getattr(args, "compact_checkpoint", False):
+        return _run_compact_checkpoint_mode(args, hub_root, project_root)
+    return None
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Genera metadati di handoff e prompt Template 11/12 o HANDOFF_V2."""
     args = _build_parser().parse_args(argv)
@@ -88,8 +98,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         hub_root, project_root = eff_ws_root, eff_ws_root
     effective_root = project_root
 
-    if args.serialize:
-        return _run_serialize_mode(args, hub_root, project_root)
+    if (early_rc := _dispatch_early_cli_modes(args, hub_root, project_root)) is not None:
+        return early_rc
 
     eff_cid = _normalize_cli_conv_id(args.conversation_id)
     is_dry_run, is_auto_checkpoint = bool(args.dry_run), bool(args.auto_checkpoint)

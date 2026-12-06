@@ -33,7 +33,7 @@ class ManifestTopologyV1(BaseModel):
 
     model_config = StrictCfg
 
-    pattern: Literal["HUB_AND_SPOKE_2_TIER", "SWARM_PARALLEL", "RATCHET_RSI"]
+    pattern: Literal["HUB_AND_SPOKE_2_TIER", "SWARM_PARALLEL", "RATCHET_RSI", "TEAMWORK_POD"]
     critic_role: str = "NK-Orchestrator"
     worker_role: str = "[4] NK-Delta-Architect"
 

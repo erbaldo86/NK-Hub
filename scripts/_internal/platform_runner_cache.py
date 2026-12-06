@@ -163,8 +163,8 @@ def run_pytest_isolated_with_cache(
 ) -> Dict[str, Any]:
     """Esegue run_detached_pytest usando evidence cache HMAC solo se opt-in, no holdout e exit_code==0."""
     timeout_val = getattr(args, "timeout", None)
-    eff_timeout = float(timeout_val) if timeout_val is not None else 180.0
     coverage = bool(getattr(args, "coverage", False))
+    eff_timeout = float(timeout_val) if timeout_val is not None else (300.0 if coverage else 180.0)
     apply_overlay = bool(getattr(args, "overlay_staging", False))
     lane_id = getattr(args, "lane_id", None)
     no_cache, holdout_blocked, stg_sha, cache_key = _resolve_runner_cache_ctx(

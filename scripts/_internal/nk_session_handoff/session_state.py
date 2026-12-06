@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.io import atomic_write_text
 from _internal.nk_common.lane_leases import get_active_leased_conversation_ids  # noqa: F401
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.win32_mutex import get_named_mutex_name, repo_path_hash12  # noqa: F401
 from _internal.nk_session_handoff.constants import (  # noqa: F401
     _BASELINE_LOCK, _BASELINE_MEMO, _EXCLUDED_STATE_DIRS, _EXCLUDED_STATE_FILENAMES,
@@ -57,19 +58,45 @@ except ImportError:
     )
 
 
+def _handoff_memo_mutex_name(cache_file: Path) -> str:
+    key = cache_file.stem.removeprefix("nk_handoff_sha_memo_")
+    return f"Local\\NK_HandoffMemo_{key}"
+
+
+def _read_handoff_memo_locked(cache_file: Path) -> Dict[str, List[Any]]:
+    try:
+        with FailClosedNamedMutex(_handoff_memo_mutex_name(cache_file), wait_ms=5000):
+            if cache_file.is_file():
+                loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+                return loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError, TypeError, json.JSONDecodeError, TimeoutError):
+        return {}
+    return {}
+
+
+def _write_handoff_memo_locked(cache_file: Path, disk_memo: Dict[str, List[Any]]) -> bool:
+    try:
+        with FailClosedNamedMutex(_handoff_memo_mutex_name(cache_file), wait_ms=5000):
+            ok, _ = atomic_write_text(
+                cache_file,
+                json.dumps(disk_memo, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+                fsync_data=False,
+            )
+            if ok:
+                _prune_handoff_memo_cache(cache_file.parent, max_files=32)
+            return bool(ok)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError, TimeoutError):
+        return False
+
+
 def _compute_workspace_state_sha256(root: Path) -> str:
     """Calcola l'hash SHA-256 deterministico dello stato dei file."""
     resolved = root.resolve()
     if not resolved.exists():
         return hashlib.sha256(b"{}").hexdigest()
     cache_file = _state_memo_cache_path(resolved)
-    disk_memo: Dict[str, List[Any]] = {}
-    if cache_file.is_file():
-        try:
-            if isinstance(loaded := json.loads(cache_file.read_text(encoding="utf-8")), dict):
-                disk_memo = loaded
-        except Exception:
-            pass
+    disk_memo = _read_handoff_memo_locked(cache_file)
     files_map: Dict[str, str] = {}
     memo_dirty, now_ns = False, time.time_ns()
     stack: List[Tuple[Path, str]] = [(resolved, "")]
@@ -115,12 +142,7 @@ def _compute_workspace_state_sha256(root: Path) -> str:
             except OSError:
                 continue
     if memo_dirty and len(files_map) >= 16:
-        try:
-            ok, _ = atomic_write_text(cache_file, json.dumps(disk_memo, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", fsync_data=False)
-            if ok:
-                _prune_handoff_memo_cache(cache_file.parent, max_files=32)
-        except Exception:
-            pass
+        _write_handoff_memo_locked(cache_file, disk_memo)
     return hashlib.sha256(json.dumps(files_map, sort_keys=True).encode("utf-8")).hexdigest()
 
 

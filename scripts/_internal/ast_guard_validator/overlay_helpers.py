@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -12,6 +11,7 @@ from _internal.nk_common.lane_paths import (
     resolve_staging_dir,
     strip_staging_rel_parts,
 )
+from _internal.nk_common.paths import normalize_rel_posix
 from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
 
@@ -19,11 +19,7 @@ _DEFAULT_ROOT_CANDIDATES: Tuple[str, ...] = ("scripts", "src_app", "tests")
 
 
 def _norm_rel(rel_path: str) -> str:
-    clean = rel_path.strip().replace("\\", "/")
-    while clean.startswith("./"):
-        clean = clean[2:]
-    clean = clean.strip("/")
-    return clean.lower() if os.name == "nt" else clean
+    return normalize_rel_posix(rel_path, strip_trailing=True, lower_nt=True)
 
 
 def is_deleted_rel_path(rel_posix: str, deleted_norm: Set[str]) -> bool:

@@ -43,8 +43,6 @@ def _sbfl_sys() -> Any:
     for mod_name in (
         "sbfl_pytest_bridge",
         "scripts.sbfl_pytest_bridge",
-        "sbfl_engine",
-        "scripts.sbfl_engine",
     ):
         mod = sys.modules.get(mod_name)
         if mod is not None:
@@ -53,14 +51,7 @@ def _sbfl_sys() -> Any:
                 return cand
     for mod in list(sys.modules.values()):
         mfile = getattr(mod, "__file__", "") or ""
-        if mfile.endswith(
-            (
-                "sbfl_pytest_bridge.py",
-                "sbfl_pytest_bridge.pyc",
-                "sbfl_engine.py",
-                "sbfl_engine.pyc",
-            )
-        ):
+        if mfile.endswith(("sbfl_pytest_bridge.py", "sbfl_pytest_bridge.pyc")):
             cand = getattr(mod, "sys", None)
             if cand is not None:
                 return cand
@@ -70,23 +61,11 @@ def _sbfl_sys() -> Any:
 def _sbfl_conflict_fn() -> Callable[[], bool]:
     """Risolve eventuale override di is_monitoring_conflict_active sulla facciata."""
     fac_a = sys.modules.get("sbfl_pytest_bridge")
-    fac_b = sys.modules.get("sbfl_engine")
-    for mod in (fac_a, fac_b, *reversed(list(sys.modules.values()))):
+    for mod in (fac_a, *reversed(list(sys.modules.values()))):
         if mod is None:
             continue
         mod_file = getattr(mod, "__file__", "") or ""
-        if (
-            mod is fac_a
-            or mod is fac_b
-            or mod_file.endswith(
-                (
-                    "sbfl_pytest_bridge.py",
-                    "sbfl_pytest_bridge.pyc",
-                    "sbfl_engine.py",
-                    "sbfl_engine.pyc",
-                )
-            )
-        ):
+        if mod is fac_a or mod_file.endswith(("sbfl_pytest_bridge.py", "sbfl_pytest_bridge.pyc")):
             fn = getattr(mod, "is_monitoring_conflict_active", None)
             if callable(fn) and fn is not is_monitoring_conflict_active:
                 return fn

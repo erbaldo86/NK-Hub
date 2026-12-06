@@ -145,8 +145,23 @@ def _collect_call_expr_targets(seg: str, _add: Any, _extract_balanced_parens: An
             _add(m_lit.group(2))
 
 
+def _seg_has_non_ro_write_activity(
+    cmd_str: str, seg: str, seg_has_fn: Any, redir_fn: Any, out_fn: Any, arch_fn: Any,
+) -> bool:
+    from _internal.nk_hook_gate.shell_search_mask import _is_pure_ro_search_segment
+
+    if _is_pure_ro_search_segment(seg):
+        return False
+    return (
+        seg_has_fn(cmd_str, seg)
+        or bool(redir_fn(seg))
+        or bool(out_fn(seg))
+        or bool(arch_fn(seg))
+    )
+
+
 def _extract_candidate_write_targets(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> List[str]:
-    """Estrae i token candidati di path dai segmenti mutanti isolando i payload python -c."""
+    """Estrae i token candidati di path dai segmenti mutanti escludendo cmdlet di ricerca RO puri."""
     from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads
     from _internal.nk_hook_gate.shell_parser import (
         _deobfuscate_ps_backticks, _extract_archive_targets_segment, _extract_balanced_parens,
@@ -166,13 +181,10 @@ def _extract_candidate_write_targets(cmd_str: str, project_root: Path = _WORKSPA
 
     for raw_sub in (cmd_str, _deobfuscate_ps_backticks(cmd_str), *_unwrap_shell_subcommands(cmd_str)):
         for seg in (_split_shell_segments(raw_sub) or [raw_sub]):
-            has_seg_write = (
-                _segment_has_write_indicator(cmd_str, seg)
-                or bool(_extract_redirection_targets_single(seg))
-                or bool(_extract_output_flag_targets_segment(seg))
-                or bool(_extract_archive_targets_segment(seg))
-            )
-            if not has_seg_write:
+            if not _seg_has_non_ro_write_activity(
+                cmd_str, seg, _segment_has_write_indicator, _extract_redirection_targets_single,
+                _extract_output_flag_targets_segment, _extract_archive_targets_segment,
+            ):
                 continue
             tokens = _tokenize_shell_tokens(seg)
             c_payloads, skip_c_indices = extract_python_inline_c_payloads(tokens) if tokens else ([], set())

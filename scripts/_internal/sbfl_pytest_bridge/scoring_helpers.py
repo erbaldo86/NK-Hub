@@ -119,21 +119,33 @@ def calibrate_coincidental_correctness(
     return min(1.0, max(0.0, n_ef / denominator))
 
 
+def _classify_tri_pass_item(
+    t_id: str, pass_maps: Sequence[Dict[str, CoverageRecord]],
+) -> Optional[CoverageRecord]:
+    """Verifica unanimita 3/3 su un singolo test e restituisce il CoverageRecord unificato o None."""
+    r1, r2, r3 = pass_maps[0].get(t_id), pass_maps[1].get(t_id), pass_maps[2].get(t_id)
+    if r1 is None or r2 is None or r3 is None:
+        return None
+    if (r1.passed, r2.passed, r3.passed) in ((True, True, True), (False, False, False)):
+        unified_stmts = sorted(set(r1.executed_statements) | set(r2.executed_statements) | set(r3.executed_statements))
+        return CoverageRecord(test_id=t_id, passed=r1.passed, executed_statements=unified_stmts)
+    return None
+
+
 def tri_pass_voting_filter(pass_runs: Sequence[Sequence[CoverageRecord]]) -> TriPassFilterResult:
-    """Applica il filtro Tri-Pass mantenendo solo i test con esito unanime 3 su 3."""
+    """Applica il filtro Tri-Pass mantenendo i test unanimi 3/3 e marcando flaky quelli mancanti."""
     if len(pass_runs) < 3:
         raise ValueError(f"Tri-Pass filter requires exactly 3 run passes, got {len(pass_runs)}")
     pass_maps: List[Dict[str, CoverageRecord]] = [{rec.test_id: rec for rec in run} for run in pass_runs[:3]]
-    all_test_ids = sorted(set(pass_maps[0]) & set(pass_maps[1]) & set(pass_maps[2]))
+    all_test_ids = sorted(set(pass_maps[0]) | set(pass_maps[1]) | set(pass_maps[2]))
     retained_records: List[CoverageRecord] = []
     flaky_test_ids: List[str] = []
     for t_id in all_test_ids:
-        r1, r2, r3 = pass_maps[0][t_id], pass_maps[1][t_id], pass_maps[2][t_id]
-        if (r1.passed, r2.passed, r3.passed) in ((True, True, True), (False, False, False)):
-            unified_stmts = sorted(set(r1.executed_statements) | set(r2.executed_statements) | set(r3.executed_statements))
-            retained_records.append(CoverageRecord(test_id=t_id, passed=r1.passed, executed_statements=unified_stmts))
-        else:
+        unified = _classify_tri_pass_item(t_id, pass_maps)
+        if unified is None:
             flaky_test_ids.append(t_id)
+        else:
+            retained_records.append(unified)
     total = len(all_test_ids)
     det_ratio = float(len(retained_records)) / float(total) if total > 0 else 1.0
     return TriPassFilterResult(
@@ -198,16 +210,12 @@ def build_fallback_coverage_records(
     """Costruisce CoverageRecord coerenti con lo spettro osservato per CoverageMatrix."""
     records: List[CoverageRecord] = []
     eff_total_failed = max(1, total_failed)
-    eff_ef = min(max(0, n_ef), eff_total_failed)
-    eff_nf = max(0, eff_total_failed - eff_ef)
-    eff_ep = max(0, n_ep)
-    eff_np = max(0, max(total_passed, eff_ep) - eff_ep)
-    for idx in range(eff_ef):
-        records.append(CoverageRecord(test_id=f"F_exec_{idx}", passed=False, executed_statements=[stmt]))
-    for idx in range(eff_nf):
-        records.append(CoverageRecord(test_id=f"F_miss_{idx}", passed=False, executed_statements=[]))
-    for idx in range(eff_ep):
-        records.append(CoverageRecord(test_id=f"P_exec_{idx}", passed=True, executed_statements=[stmt]))
-    for idx in range(eff_np):
-        records.append(CoverageRecord(test_id=f"P_miss_{idx}", passed=True, executed_statements=[]))
+    eff_n_ef = min(max(1, n_ef), eff_total_failed)
+    for idx in range(eff_total_failed):
+        stmts = [stmt] if idx < eff_n_ef else []
+        records.append(CoverageRecord(test_id=f"fail_{idx}", passed=False, executed_statements=stmts))
+    eff_n_ep = min(max(0, n_ep), max(0, total_passed))
+    for idx in range(max(0, total_passed)):
+        stmts = [stmt] if idx < eff_n_ep else []
+        records.append(CoverageRecord(test_id=f"pass_{idx}", passed=True, executed_statements=stmts))
     return records

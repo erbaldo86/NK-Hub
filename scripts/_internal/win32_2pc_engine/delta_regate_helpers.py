@@ -73,10 +73,6 @@ def _record_audit_report(rep: Any, mir_py: Path, violations: List[str]) -> int:
     return sast_add
 
 
-def _extract_aux_test_counts(src: Dict[str, Any]) -> Tuple[int, int]:
-    return int(src.get("xfailed", 0) or 0), int(src.get("deselected", 0) or 0)
-
-
 def _extract_pytest_metrics(py_res: Dict[str, Any]) -> Dict[str, Any]:
     """Estrae i contatori reali top-level delegando a nk_common.tas_ssot_io."""
     return extract_pytest_metrics_from_dict(py_res)

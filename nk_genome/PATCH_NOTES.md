@@ -1,7 +1,7 @@
 ---
 title: "NK Genome: Registro Ufficiale Patch Notes"
 version: "1.0.0-Generation"
-milestone_anchor_id: "NK-GEN-7.1.0-INDEX-AND-HARDENING"
+milestone_anchor_id: "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
 rsi_profile: "ste100_rsi"
 ---
 
@@ -11,6 +11,40 @@ rsi_profile: "ste100_rsi"
 > **Standard:** Italiano Tecnico ASD-STE100 (`[RULE-STE100]`, frasi attive `<= 20` parole).
 
 ---
+
+## [9.1.0-Generation] (2026-12-03)
+
+* **Sicurezza `P0/P1` e Latenze Hook (`Wave 0`):** Chiude `Select-String`, evasioni Hard-Deny e `orchestration_gate`. Attiva fast-path zero-import e smoke installer a `9` tool.
+* **Integrità `TokenBroker`, `2PC` e `nk_git_push` (`Wave 0`):** Attiva CAS su `expected_head_seq` e canary strict. Applica mutex continuo co-swap, HMAC fail-closed e `nk_git_push` su `4` lock.
+* **FSM `/compact`, Mission Hub e `QBM` (`Wave 1`):** Corregge doppio epoch, `Z3`, `--compact-checkpoint` e routing `M05`/`M13`. Attiva Gate 2, blocco `QBM` e chiusura `_probe_*`.
+* **Split `<= 350` LOC e `QD-INTERNAL-MAX-LOC` (`Wave 2`):** Suddivide `24` moduli `_internal/*.py` entro `350` righe. Mantiene `483` moduli, `0` cicli Tarjan e regola non opt-in.
+* **Bilanciamento `Grid-7` (`Wave 3`):** Riporta `Grid-7` a `7/7 GREEN` su `91/91` contratti (`684/684` test, `<= 28.0s` NVMe, `91.05%` statement, `82.41%` branch, `88.60%` combined).
+* **Snellimento `.agents/` e Bonifica SSOT (`Wave 4..5`):** Riduce `.agents/` a `62.1 KB`, rimuove `15` import AST e corregge `shards.py`. Azzera staging su `DOM-00..06.json`, compatta `Tier-1` (`<= 350` token) e allinea i manuali.
+* **Certificazione Finale e Release (`Wave 6`):** Rigenera `NK_Hub_OneClick_Package.zip` (`612` file) e verifica `684/684` test NVMe (`21.823s`). Conferma `Q_v2=100.0`, `f_holdout=0`, `9` tool MCP e doppio `GT-14 PASS`.
+
+## [9.0.0-Generation] (2026-12-01)
+
+* **Autonomia `S-OMEGA v2.0` (`4-Tier`):** Promozione autonoma `TIER_C` via `TIER_ALL` con `9` prove RAM, canary pre-swap e rollback. Isola `TIER_REDLINE` su holdout e mirror `Online RO`.
+* **Server `nk-sovereign-mcp` (`9` Tool) & `nk_git_push`:** Introduce `nk_git_push` con lock verify, circuit breaker e push ledger HMAC. Shell `git push` diretto attiva `TURBO_GIT_DENIED`.
+* **Regimi `R0..R4` & Compact Resume:** `regime_selector.py` governa `R0..R4` separando `/swarm` (`R3`) e `/teamwork` (`R4` `[skip-interview]`). Supporta `/compact -> procedi` con `PAUSED_COMPACT`, `compaction_epoch` e lease `7200s`.
+* **Single-SSOT `.agents/` & Regole:** Consolida `6` agenti in `.agents/plugins/nk-gate/agents/*.md` e snellisce `AGENTS.md`. Introduce `.agents/rules/win32_io_and_testing.md` e `rsi_and_sovereign_cli.md`.
+* **Certificazione `Grid-7` (`v9.0.0`):** Consolida `Grid-7` su `77` contratti e `636` test `PASS` con `0` SAST critiche. Allinea `00_GENOME_INDEX`, `structural_tree`, manuali e `.github/README.md`.
+
+## [8.1.0-Generation] (2026-12-01)
+
+* **Router `L0` e `basetemp` NVMe (`Fix 5.1..5.2`):** Preferisce `transcript_full.jsonl` in `_prefer_full_transcript` eliminando derive `SHA-256`. Isola `single_basetemp` dentro `single_tmp` in `isolated_test_runner.py`.
+* **Guardie `RSI v4` e `QBM` (`Fix 5.3`):** Rende monotonico `stall_count` in `evaluate_intra_wave_gate_2` via `_resolve_monotonic_stall`. Blocca `bool` e non numerici nelle metriche `ratchet_helpers.py`.
+* **Bilanciamento `Grid-7` e Certificazione (`Wave 5`):** Consolida `Grid-7` a `7/7 GREEN` su `77/77` contratti (`588/588` test, `27.77s`, `90.71%`/`82.31%`/`88.32%`, `0` SAST).
+
+## [8.0.0-Generation] (2026-11-30)
+
+* **Sicurezza `S-OMEGA` e Hook (`Wave 0`):** Attiva filtri `NK-Dyn-*`, blocco `share`/`branch` su `NK_Hub`, `TTL 120s` e `mission_eval_set.json` (`20` casi).
+* **Motore `L0 v2` e Intent (`Wave 1`):** Estende `vibe_sprint_router` con `matched_skills` multi-skill, normalizzazione STT e latenza `< 350ms`.
+* **Mission Hub `Zero-Taint TIER_B` (`Wave 2`):** Introduce `scripts/nk_mission_hub.py` e `_internal/nk_mission_hub/` (`<= 350` LOC) con dual-ledger `HMAC` in `%TEMP%`.
+* **Simmetria `11` Skill e Workflow (`Wave 3`):** Aggiorna `11/11` `SKILL.md`, `.agents/workflows/nk_wave_dispatch.py` e `tri_engine_templates.md` (`R1..R3`).
+* **`AgentCard`, `WaveScheduler` e `MCP` (`Wave 4`):** Aggiunge `agent_cards.json`, `max_ro_per_wave`, `batch_verify` e `sublane_consolidator --merge-only` su `77` contratti.
+* **`Tensor-RSI v4` (`Wave 5`):** Attiva `Gate RSI-1/2/3`, score `HGM CMP` e scrittura lazy `Reflexion` su `01_Bug_Diagnostics`.
+* **Certificazione `Wave 6` e Piloti (`1..3`):** Verifica `594/594` test `Grid-7` (`27.64s`, `90.75%`/`82.33%`/`88.35%`, `f_holdout: 0`) e `3` missioni pilota.
 
 ## [7.1.0-Generation] (2026-11-30)
 
@@ -25,7 +59,6 @@ rsi_profile: "ste100_rsi"
 * **Sub-Wave 1 (`Security Core`, `Hook Gate` e `FastGuard`):** Indurisce `nk_sovereign_mcp`, `tier_classifier`, `nk_hook_gate` e `nk_acs_fastguard`. Estrae `handlers_schema.py`, `win32_job.py`, `broker_proofs.py`, `ipc_fallback.py`, `tier_ast_closure.py`, `promoter_broker_helpers.py` e `anchor_reader.py`.
 * **Sub-Wave 2 (Purge e Split `<= 350` LOC):** Rimuove `8` simboli obsoleti. Corregge router, cache, bootstrap e `grid_tia`. Attiva lazy CLI su `win32_2pc_engine.py` e `nk_hook_gate.py`. Porta ogni modulo `_internal/` entro `350` LOC (`chain_anchor.py`, `domain_matcher.py`, `shards.py`, `lookup.py`, `root_hygiene.py`, `cli.py`).
 * **Sub-Wave 3 (Snellimento `.agents/`):** Riduce `.agents/` del `22.37%` su `11` skill, `6` agenti, `AGENTS.md` e `root_bridge_AGENTS.md`. Preserva la parità `6/6` in `nk-gate`.
-* **Sub-Wave 4 (`Grid-7` `76` Contratti, CI e Sync SSOT):** Ribilancia `Grid-7` a `7/7 GREEN` su `76` contratti (`C-001..C-076`). Snellisce `.github/workflows/ci.yml`, aggiorna `.gitignore` (`nk_diagnostics/`, `nk_tracking/tensor_sessions/`) e sincronizza `Pentad 4+1`, Genoma e manuali.
 
 ## [NK-GEN-6.1.0-SOVEREIGN-HARDENING] (2026-11-30)
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -11,7 +10,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from _internal.nk_acs_fastguard.anchor_reader import (  # noqa: F401
     _allow_anchor_turn, _apply_anchor_rec, _extract_latest_promo, _find_promo_ms,
@@ -21,23 +20,24 @@ from _internal.nk_acs_fastguard.anchor_reader import (  # noqa: F401
 from _internal.nk_acs_fastguard.constants import (
     _ERROR_ACCESS_DENIED, _SCRIPT_DIR, _SUBPROCESS_DETACHED, _SYNCHRONIZE,
     _WAL_ACTIVE_AGE_SEC, _WORKSPACE_ROOT, _Z2_COOLDOWN_SEC, _fg_attr, _get_k32,
-    _is_safe_file, _stat_safe_file, _warn_stderr,
+    _is_safe_file, _warn_stderr,
+)
+from _internal.nk_acs_fastguard.z2_and_l0_helpers import (  # noqa: F401
+    _CONFIRMED_FSM_STATES, _CONFIRM_L0_PHRASES_CACHE, _PENDING_FSM_STATES, _ZW_TRANS,
+    _apply_confirm_gate_grant, _call_issue_host_grant, _confirm_l0_phrases,
+    _find_prev_non_confirm_sha_in_chunk, _find_verified_l0_gate, _gate_file_matches,
+    _handle_verified_l0_gate, _is_user_l0_confirmation, _issue_grant_once,
+    _load_verified_l0_gate, _maybe_grant_on_confirm_turn, _read_prev_non_confirm_sha,
+    _record_l0_enforcement, _scan_prev_non_confirm_sha_progressive, _should_skip_grant_reissue,
+    strip_zero_width_chars, write_signed_l0_gate,
 )
 from _internal.nk_common.constants import DEFAULT_MILESTONE_ID, ONBOARDING_TRIGGERS  # noqa: F401
-from _internal.nk_common.io import atomic_write_json
-from _internal.nk_common.paths import iter_hooks_temp_dir_candidates
-from _internal.nk_common.staging_manifest import is_reparse_entry
+from _internal.nk_common.io import atomic_write_json  # noqa: F401
+from _internal.nk_common.paths import iter_hooks_temp_dir_candidates  # noqa: F401
+from _internal.nk_common.staging_manifest import is_reparse_entry  # noqa: F401
 from _internal.nk_common.wal_scope import has_scoped_active_wal
 
-_CONFIRMED_FSM_STATES = frozenset(("CONFIRMED", "BYPASSED"))
-_PENDING_FSM_STATES = frozenset(("AWAIT_CONFIRM", "ARMED"))
-_ZW_TRANS = str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")
-_CONFIRM_L0_PHRASES_CACHE: Optional[frozenset[str]] = None
-_L0_NAMES = frozenset(("_is_l0_exempt_fast", "_read_last_user_prompt", "_extract_user_from_line", "_strip_xml_wrapper_fast", "_PURE_L0_EXEMPT", "_validate_handoff_exempt_fast", "_extract_user_raw_text"))
-
-
-def strip_zero_width_chars(text: str) -> str:
-    return (text or "").translate(_ZW_TRANS)
+_L0_NAMES = frozenset(("_is_l0_exempt_fast", "_read_last_user_prompt", "_extract_user_from_line", "_strip_xml_wrapper_fast", "_PURE_L0_EXEMPT", "_validate_handoff_exempt_fast", "_extract_user_raw_text", "is_compact_resume_prompt"))
 
 
 def _l0_mod() -> Any:
@@ -47,6 +47,11 @@ def _l0_mod() -> Any:
 
 def _aq_mod() -> Any:
     from _internal.nk_common import autonomous_queue as m
+    return m
+
+
+def _lr_mod() -> Any:
+    from _internal.nk_common import lane_registry as m
     return m
 
 
@@ -65,8 +70,8 @@ def flush_deferred_z2(repo_root: Union[str, Path], conv_id: Optional[str] = None
     return _aq_mod().flush_deferred_z2(repo_root, conv_id, key_path=key_path)
 
 
-def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None) -> Optional[Dict[str, Any]]:
-    return _aq_mod().maybe_issue_host_session_grant(repo_root, conv_id, prompt_sha, key_path=key_path)
+def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    return _aq_mod().maybe_issue_host_session_grant(repo_root, conv_id, prompt_sha, key_path=key_path, l0_brief_id=l0_brief_id)
 
 
 def record_deferred_z2_latch(repo_root: Union[str, Path], tp_path: str, conv_id: str, milestone_id: str, turn_val: int, script_path: str, *, key_path: Optional[Union[str, Path]] = None) -> Path:
@@ -79,6 +84,62 @@ def sign_l0_gate_payload(record: Mapping[str, Any], *, repo_root: Optional[Union
 
 def verify_l0_gate_hmac(gdata: Mapping[str, Any], conv_id: str = "", repo_root: Optional[Union[str, Path]] = None, *, key_path: Optional[Union[str, Path]] = None) -> bool:
     return _aq_mod().verify_l0_gate_hmac(gdata, conv_id=conv_id, repo_root=repo_root, key_path=key_path)
+
+
+def _has_valid_conv_roots(roots: Sequence[str], conv_id: str) -> bool:
+    return bool(roots and conv_id and not conv_id.startswith("default_"))
+
+
+def maybe_pause_queue_for_compact(roots: Sequence[str], conv_id: str, reason: str = "z3_context_saturation") -> bool:
+    """Sospende la coda autonoma in PAUSED_COMPACT se attualmente RUNNING (fail-safe)."""
+    if not _has_valid_conv_roots(roots, conv_id):
+        return False
+    try:
+        aq = _aq_mod()
+        st = aq.load_queue_state(roots[0], conv_id)
+        if isinstance(st, dict) and st.get("status") == "RUNNING":
+            aq.pause_queue_compact(roots[0], reason=reason)
+            return True
+    except (AttributeError, ImportError, OSError, ValueError, TypeError, TimeoutError):
+        return False
+    return False
+
+
+def _refresh_lanes_for_roots(roots: Sequence[str], conv_id: str) -> None:
+    """Rinnova il lease delle lane owner/parent iterando su tutte le root distinte."""
+    for r in dict.fromkeys(roots):
+        if not r:
+            continue
+        try:
+            _lr_mod().refresh_owner_lanes_lease(r, conv_id)
+        except (AttributeError, ImportError, OSError, ValueError, TypeError, PermissionError, TimeoutError):
+            _warn_stderr("lane_lease_refresh_failed", f"conv_id={conv_id} root={r}")
+
+
+def _can_resume_on_compact(roots: Sequence[str], conv_id: str, epoch_advanced: bool, is_z3_active: bool) -> bool:
+    return _has_valid_conv_roots(roots, conv_id) and not (is_z3_active and not epoch_advanced)
+
+
+def maybe_resume_queue_and_lanes_on_compact(
+    roots: Sequence[str], conv_id: str, last_prompt: str, *, epoch_advanced: bool, is_z3_active: bool = False,
+) -> bool:
+    """Rinnova i lease lane su compaction/ripresa e riprende la coda da PAUSED_COMPACT."""
+    if not _can_resume_on_compact(roots, conv_id, epoch_advanced, is_z3_active):
+        return False
+    wants_resume = bool(_l0_mod().is_compact_resume_prompt(last_prompt))
+    if epoch_advanced or wants_resume:
+        _refresh_lanes_for_roots(roots, conv_id)
+    if not wants_resume:
+        return False
+    try:
+        aq = _aq_mod()
+        st = aq.load_queue_state(roots[0], conv_id)
+        if isinstance(st, dict) and st.get("status") == "PAUSED_COMPACT":
+            aq.resume_queue_compact(roots[0])
+            return True
+    except (AttributeError, ImportError, OSError, ValueError, TypeError, TimeoutError):
+        return False
+    return False
 
 
 def check_passive_v2_tiered_content(meta: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -103,13 +164,6 @@ def has_unprohibited_pattern(line_s: str, pat: re.Pattern[str], prohibition_re: 
 
 def has_unprohibited_smuggle(line_s: str, prohibition_re: re.Pattern[str] = None) -> bool:  # type: ignore[assignment]
     return _ef_mod().has_unprohibited_smuggle(line_s) if prohibition_re is None else _ef_mod().has_unprohibited_smuggle(line_s, prohibition_re)
-
-
-def _confirm_l0_phrases() -> frozenset[str]:
-    global _CONFIRM_L0_PHRASES_CACHE
-    if _CONFIRM_L0_PHRASES_CACHE is None:
-        _CONFIRM_L0_PHRASES_CACHE = frozenset(_l0_mod()._PURE_L0_EXEMPT) - frozenset(ONBOARDING_TRIGGERS)
-    return _CONFIRM_L0_PHRASES_CACHE
 
 
 def _is_batch_mutex_busy(roots: List[str]) -> bool:
@@ -168,7 +222,9 @@ def _maybe_spawn_z2(roots: List[str], tp_path: str, conv_id: str, payload: Dict[
         return
     milestone_id, turn_val = _read_anchor_meta(roots, payload, conv_id=conv_id, default_turn=0)
     _opt, spawn_cwd = "-" * 2, tempfile.gettempdir()
-    cmd = [sys.executable, "-I", "-B", "-u", handoff_script, f"{_opt}auto-checkpoint", "--project-root", roots[0], "--transcript", tp_path, "--conversation-id", conv_id, f"{_opt}milestone-id", milestone_id, f"{_opt}turn", str(turn_val)]
+    base_args = ["--project-root", roots[0], "--transcript", tp_path, "--conversation-id", conv_id, f"{_opt}milestone-id", milestone_id]
+    mode_args = [f"{_opt}compact-checkpoint", *base_args] if turn_val == 0 else [f"{_opt}auto-checkpoint", *base_args, f"{_opt}turn", str(turn_val)]
+    cmd = [sys.executable, "-I", "-B", "-u", handoff_script, *mode_args]
     try:
         if sys.platform == "win32":
             subprocess.Popen(cmd, cwd=spawn_cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, creationflags=_SUBPROCESS_DETACHED)
@@ -177,103 +233,6 @@ def _maybe_spawn_z2(roots: List[str], tp_path: str, conv_id: str, payload: Dict[
         state["z2_last_spawn_ts"], state["z2_last_spawn_epoch"] = now, epoch
     except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         _warn_stderr("z2_spawn_failed", f"conv_id={conv_id} reason={exc}")
-
-
-def write_signed_l0_gate(gate_file: str, record: Dict[str, Any], *, repo_root: Optional[str] = None, conv_id: Optional[str] = None, key_path: Optional[str] = None) -> Dict[str, Any]:
-    """Scrive atomicamente l0_gate_<cid>.json firmato con HMAC-SHA256 EX-06."""
-    signed = sign_l0_gate_payload(record, repo_root=repo_root, conv_id=conv_id, key_path=key_path)
-    ok, err = atomic_write_json(gate_file, signed, sort_keys=True, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
-    if not ok:
-        raise OSError(f"Scrittura l0_gate firmata fallita: {err}")
-    return signed
-
-
-def _load_verified_l0_gate(gate_file: str, prompt_sha: str, *, conv_id: str = "", repo_root: Optional[str] = None, key_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    if _stat_safe_file(gate_file) is None:
-        return None
-    try:
-        with open(gate_file, "r", encoding="utf-8") as gf:
-            gdata = json.load(gf)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
-        return None
-    if not isinstance(gdata, dict) or gdata.get("turn_prompt_sha256") != prompt_sha:
-        return None
-    return gdata if verify_l0_gate_hmac(gdata, conv_id=conv_id, repo_root=repo_root, key_path=key_path) else None
-
-
-def _gate_file_matches(gate_file: str, prompt_sha: str, *, conv_id: str = "", repo_root: Optional[str] = None, key_path: Optional[str] = None) -> bool:
-    return _load_verified_l0_gate(gate_file, prompt_sha, conv_id=conv_id, repo_root=repo_root, key_path=key_path) is not None
-
-
-def _find_verified_l0_gate(hooks_dir: Optional[str], conv_id: str, prompt_sha: str, *, repo_root: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    fname = f"l0_gate_{conv_id}.json"
-    return next((g for d in iter_hooks_temp_dir_candidates(hooks_dir) if (g := _load_verified_l0_gate(os.path.join(str(d), fname), prompt_sha, conv_id=conv_id, repo_root=repo_root)) is not None), None)
-
-
-def _is_user_l0_confirmation(raw_prompt: str) -> bool:
-    clean = strip_zero_width_chars(raw_prompt or "").strip().lower()
-    norm = " ".join(clean.replace("!", "").replace(".", "").replace(",", "").replace("-", " ").replace("_", " ").split())
-    return norm in _confirm_l0_phrases()
-
-
-def _read_prev_non_confirm_sha(tp_path: str) -> str:
-    if (fsize := _is_safe_file(tp_path)) is None or fsize <= 0:
-        return ""
-    try:
-        lines = _read_tail_bytes(tp_path, fsize, 131072).decode("utf-8", errors="replace").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return ""
-    l0m = _l0_mod()
-    for raw_ln in reversed(lines):
-        extracted = l0m._extract_user_from_line(raw_ln)
-        if not extracted or _is_user_l0_confirmation(extracted) or l0m._is_l0_exempt_fast(extracted):
-            continue
-        return hashlib.sha256(" ".join(extracted.split()).encode("utf-8")).hexdigest()
-    return ""
-
-
-def _issue_grant_once(eff_root: str, conv_id: str, prompt_sha: str, state: Dict[str, Any]) -> None:
-    if not prompt_sha or prompt_sha in (state.get("last_granted_prompt_sha"), state.get("grant_issued_prompt_sha")):
-        return
-    maybe_issue_host_session_grant(eff_root, conv_id, prompt_sha)
-    state["last_granted_prompt_sha"] = state["grant_issued_prompt_sha"] = prompt_sha
-
-
-def _apply_confirm_gate_grant(gdata: Dict[str, Any], eff_root: str, conv_id: str, pending_sha: str, state: Dict[str, Any]) -> None:
-    if str(gdata.get("fsm_state") or "").strip().upper() in (_PENDING_FSM_STATES | _CONFIRMED_FSM_STATES):
-        _issue_grant_once(eff_root, conv_id, pending_sha, state)
-    state["l0_pending_confirm_sha"] = ""
-
-
-def _maybe_grant_on_confirm_turn(tp_path: str, hooks_dir: str, conv_id: str, eff_root: str, last_prompt: str, state: Dict[str, Any]) -> None:
-    if not _is_user_l0_confirmation(last_prompt):
-        return
-    pending_sha = str(state.get("l0_pending_confirm_sha") or "") or _read_prev_non_confirm_sha(tp_path)
-    if not pending_sha or pending_sha in (state.get("last_granted_prompt_sha"), state.get("grant_issued_prompt_sha")):
-        state["l0_pending_confirm_sha"] = ""
-        return
-    if (gdata := _find_verified_l0_gate(hooks_dir, conv_id, pending_sha, repo_root=eff_root)) is not None:
-        _apply_confirm_gate_grant(gdata, eff_root, conv_id, pending_sha, state)
-
-
-def _handle_verified_l0_gate(gdata: Dict[str, Any], eff_root: str, conv_id: str, prompt_sha: str, state: Dict[str, Any]) -> None:
-    state["verified_l0_prompt_sha"] = prompt_sha
-    fsm = str(gdata.get("fsm_state") or "").strip().upper()
-    if fsm in _CONFIRMED_FSM_STATES:
-        _issue_grant_once(eff_root, conv_id, prompt_sha, state)
-        state["l0_pending_confirm_sha"] = ""
-    elif fsm in _PENDING_FSM_STATES:
-        already_granted = prompt_sha in (state.get("last_granted_prompt_sha"), state.get("grant_issued_prompt_sha"))
-        state["l0_pending_confirm_sha"] = "" if already_granted else prompt_sha
-    else:
-        state["l0_pending_confirm_sha"] = ""
-
-
-def _record_l0_enforcement(state: Dict[str, Any], prompt_sha: str, epoch: int) -> Optional[str]:
-    if str(state.get("enforced_prompt_sha256") or "") == prompt_sha and int(state.get("enforced_epoch", -1)) == epoch:
-        return None
-    state["enforced_prompt_sha256"], state["enforced_epoch"] = prompt_sha, epoch
-    return "[RULE-00.6-ENFORCE] Prompt o task incrementale senza gate L0 verificato: esegui vibe_sprint_router.py --meta-prompt-gate ed esponi lo Specchio Concettuale L0 visibile prima di agire."
 
 
 def _check_l0_gate_one_shot(tp_path: str, conv_id: str, hooks_dir: Optional[str], state: Dict[str, Any], epoch: int, root: Optional[str] = None) -> Optional[str]:

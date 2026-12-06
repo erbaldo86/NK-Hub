@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -68,6 +68,18 @@ def _collect_env_transcript_candidates() -> List[Path]:
     return cands
 
 
+def _prefer_full_transcript(logs_dir: Path) -> Path:
+    """Seleziona transcript_full.jsonl se file regolare non reparse, altrimenti transcript.jsonl."""
+    full_tp = logs_dir / "transcript_full.jsonl"
+    try:
+        st = os.lstat(full_tp)
+        if not (getattr(st, "st_file_attributes", 0) & 0x400) and stat.S_ISREG(st.st_mode):
+            return full_tp
+    except OSError:
+        pass
+    return logs_dir / "transcript.jsonl"
+
+
 def _collect_brain_transcript_candidates(
     brain_dir: Path, conversation_id: Optional[str]
 ) -> List[Path]:
@@ -80,14 +92,14 @@ def _collect_brain_transcript_candidates(
         or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
     )
     if explicit_cid:
-        return [brain_dir / explicit_cid / ".system_generated" / "logs" / "transcript.jsonl"]
+        return [_prefer_full_transcript(brain_dir / explicit_cid / ".system_generated" / "logs")]
     now_ts = time.time()
     recent_logs: List[Tuple[float, Path]] = []
     try:
         for conv_dir in brain_dir.iterdir():
             if not conv_dir.is_dir():
                 continue
-            tp = conv_dir / ".system_generated" / "logs" / "transcript.jsonl"
+            tp = _prefer_full_transcript(conv_dir / ".system_generated" / "logs")
             if tp.is_file() and (now_ts - (st_mtime := tp.stat().st_mtime)) <= 1800.0:
                 recent_logs.append((st_mtime, tp))
     except OSError:
@@ -145,6 +157,8 @@ def _read_latest_user_input_from_transcript(
 
 def _invoke_transcript_reader(reader_fn: Any, args: Any) -> Optional[str]:
     """Invoca il lettore transcript passando conversation_id solo se supportato."""
+    import inspect
+
     tp_arg = getattr(args, "transcript", None)
     cid_arg = getattr(args, "conversation_id", None)
     try:

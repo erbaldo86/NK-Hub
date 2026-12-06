@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import pkgutil
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -77,22 +77,30 @@ if __name__ == "__main__" and (
     _cli_parser.print_help() if len(sys.argv) <= 1 else _cli_parser.parse_args()
     raise SystemExit(0)
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = (
-    _SCRIPT_DIR.parent.parent / "scripts"
-    if _SCRIPT_DIR.parent.name == ".staging"
-    else _SCRIPT_DIR
-)
-for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
-if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
     import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
 
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr, resolve_facade_workspace_root  # noqa: E402
 
 init_nk_facade(__file__, pkg="tensor_rsi")
 
@@ -101,15 +109,12 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
 }
 __all__ = ["TensorRSICoExecutor", "main"]
 
+_lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
+
 
 def __getattr__(name: str) -> Any:
     """Risolve pigramente la classe pubblica TensorRSICoExecutor."""
-    spec = _LAZY_EXPORT_MAP.get(name)
-    if spec is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    val = getattr(importlib.import_module(spec[0]), spec[1])
-    globals()[name] = val
-    return val
+    return _lazy_getattr(name)
 
 
 def __dir__() -> List[str]:
@@ -131,11 +136,11 @@ def _parse_lane_input_stdlib(raw_input: Optional[str]) -> Dict[str, Any]:
 
 def _run_lane_cli_stdlib(args: argparse.Namespace) -> int:
     from _internal.nk_common.parallel_cli_ops import run_tensor_lane_step
-    from _internal.nk_common.paths import reconfigure_streams, resolve_workspace_root
+    from _internal.nk_common.paths import reconfigure_streams
 
     reconfigure_streams()
     try:
-        eff_root = Path(args.root).resolve() if args.root else Path(resolve_workspace_root(__file__))
+        eff_root = Path(args.root).resolve() if args.root else Path(resolve_facade_workspace_root(__file__))
         inp = _parse_lane_input_stdlib(args.input)
         need_stdin = args.step == "lane-claim" and not bool(inp.get("refresh")) and not inp.get("claim_secret") and not inp.get("claim_token")
         raw_stdin = sys.stdin.read().strip() if (need_stdin and sys.stdin is not None and not sys.stdin.isatty()) else ""

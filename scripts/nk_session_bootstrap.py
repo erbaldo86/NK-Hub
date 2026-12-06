@@ -18,7 +18,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
+_PROD_SCRIPTS = (
+    _SCRIPT_DIR.parent.parent / "scripts"
+    if _SCRIPT_DIR.parent.name == ".staging"
+    else (
+        _SCRIPT_DIR.parent.parent.parent.parent / "scripts"
+        if _SCRIPT_DIR.parent.parent.name == "lanes" and _SCRIPT_DIR.parent.parent.parent.name == ".staging"
+        else _SCRIPT_DIR
+    )
+)
 for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -36,7 +44,6 @@ from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
 
 init_nk_facade(__file__, pkg="nk_session_bootstrap")
 
-from _internal.nk_session_bootstrap.bootstrap import NKSessionBootstrap  # noqa: E402
 from _internal.nk_session_bootstrap.constants import (  # noqa: E402
     BINARY_CHUNK_SIZE,
     FAST_CACHE_TTL_SECONDS,
@@ -67,6 +74,7 @@ _C = "_internal.nk_session_bootstrap.constants"
 _RT = "_internal.nk_session_bootstrap.resilience_tail"
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
+    "NKSessionBootstrap": (_B, "NKSessionBootstrap"),
     "_compute_fast_traffic_light": (_CH, "_compute_fast_traffic_light"),
     "_is_compaction_record_dict": (_CH, "_is_compaction_record_dict"),
     "NKContextSentry": (_C, "NKContextSentry"),
@@ -228,7 +236,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ws_root = Path(args.project_root).resolve() if args.project_root else None
     tp_path = Path(transcript_arg).resolve() if transcript_arg else None
     hf_path = Path(args.handoff_file).resolve() if args.handoff_file else None
-    bootstrap = NKSessionBootstrap(
+    bootstrap_cls = importlib.import_module(_B).NKSessionBootstrap
+    bootstrap = bootstrap_cls(
         workspace_root=ws_root,
         conversation_id=conv_id,
         transcript_path=tp_path,

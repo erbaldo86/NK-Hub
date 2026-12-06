@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import subprocess
 import sys
@@ -17,13 +18,8 @@ from _internal.nk_common.pytest_parallel import run_parallel_pytest_shards, shou
 from _internal.nk_common.tas_ssot_io import parse_pytest_summary
 from _internal.rsi_convergence_engine.constants import load_staging_deleted_set_impl, normalize_rel_for_root, resolve_effective_staging
 from _internal.rsi_convergence_engine.report_sanitizers import (
-    _BENCH_COV_KEYS,
-    audit_coverage_report_payload,
-    audit_dast_report_payload,
-    audit_mutation_report_payload,
-    audit_sast_report_payload,
-    injected_check_passed_ext,
-    parse_injected_counts_ext,
+    _BENCH_COV_KEYS, audit_coverage_report_payload, audit_dast_report_payload,
+    audit_mutation_report_payload, audit_sast_report_payload, injected_check_passed_ext, parse_injected_counts_ext,
 )
 
 _STDLIB_SUBPROCESS = subprocess
@@ -105,19 +101,36 @@ def _prepare_pytest_execution(base_root: Path, suite_path: Path, pytest_targets:
 
 def _build_rsi_pytest_env() -> Dict[str, str]:
     """Prepara ambiente UTF-8 isolato senza plugin autoload e senza residui coverage."""
-    env = {
-        **os.environ,
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUTF8": "1",
-        "PYTHONUNBUFFERED": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "NK_SKIP_PYTEST_MIRROR_HINT": "1",
-    }
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "NK_SKIP_PYTEST_MIRROR_HINT": "1"}
     env.setdefault("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-    env.setdefault("NK_PYTEST_WORKERS", str(min(6, max(2, os.cpu_count() or 4))))
+    env.setdefault("NK_PYTEST_WORKERS", str(min(10, max(2, os.cpu_count() or 4))))
     for cov_k in ("COV_CORE_SOURCE", "COV_CORE_CONFIG", "COV_CORE_DATAFILE", "COVERAGE_PROCESS_START"):
         env.pop(cov_k, None)
     return env
+
+
+def _extract_cov_totals_simple(cov_json: Optional[Path]) -> Dict[str, float]:
+    if cov_json is None or not cov_json.is_file():
+        return {}
+    try:
+        totals = json.loads(cov_json.read_text(encoding="utf-8-sig")).get("totals")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        return {}
+    if not isinstance(totals, dict) or not totals:
+        return {}
+    raw_br = totals.get("percent_branches_covered")
+    if raw_br is None:
+        n_br = float(totals.get("num_branches", 0) or 0)
+        raw_br = (float(totals.get("covered_branches", 0) or 0) / n_br) * 100.0 if n_br > 0 else 0.0
+    raw_st = totals.get("percent_statements_covered")
+    if raw_st is None:
+        n_st = float(totals.get("num_statements", 0) or 0)
+        raw_st = (float(totals.get("covered_lines", 0) or 0) / n_st) * 100.0 if n_st > 0 else 0.0
+    return {
+        "true_branch_coverage_pct": round(float(raw_br), 2),
+        "statement_coverage_pct": round(float(raw_st), 2),
+        "combined_coverage_pct": round(float(totals.get("percent_covered", raw_br)), 2),
+    }
 
 
 def _format_parsed_pytest_outcome(parsed: Dict[str, Any], returncode: int, suite_path: Path, duration_s: float) -> Dict[str, Any]:
@@ -148,7 +161,15 @@ def _normalize_mirror_rel_targets(mirror_dir: Path, run_targets: List[str]) -> L
     return rel_targets or ["tests"]
 
 
-def _run_rsi_parallel_nvme(mirror_dir: Path, run_targets: List[str], env: Dict[str, str], suite_path: Path) -> Optional[Dict[str, Any]]:
+def _attach_cov_if_enabled(out: Dict[str, Any], cov_json: Optional[Path]) -> Dict[str, Any]:
+    if cov_json is not None:
+        out.update(_extract_cov_totals_simple(cov_json))
+    return out
+
+
+def _run_rsi_parallel_nvme(
+    mirror_dir: Path, run_targets: List[str], env: Dict[str, str], suite_path: Path, *, with_coverage: bool = False,
+) -> Optional[Dict[str, Any]]:
     """Esegue la suite pytest con sharding parallelo NVMe quando idoneo."""
     rel_targets = _normalize_mirror_rel_targets(mirror_dir, run_targets)
     par_files = should_use_parallel_shards(rel_targets, ("-q",), mirror_dir, env)
@@ -156,14 +177,18 @@ def _run_rsi_parallel_nvme(mirror_dir: Path, run_targets: List[str], env: Dict[s
         return None
     par_tmp = Path(tempfile.mkdtemp(prefix="nk_rsi_par_"))
     try:
-        junit_xml = par_tmp / "junit.xml"
+        junit_xml, cov_json = par_tmp / "junit.xml", (par_tmp / "cov.json") if with_coverage else None
         par = run_parallel_pytest_shards(
             mirror_dir=mirror_dir, mirror_root=mirror_dir.parent, test_files=par_files, base_env=env,
-            extra_args=("-q",), timeout_sec=240.0, coverage=False, junit_xml_path=junit_xml,
+            extra_args=("-q",), timeout_sec=(300.0 if with_coverage else 240.0),
+            coverage=with_coverage, cov_json=cov_json, junit_xml_path=junit_xml,
             log_file=(par_tmp / "par.log"), kill_tree_fn=_kill_detached_tree, detached_flags=win32_detached_flags(),
         )
         parsed = parse_pytest_summary(par["log_text"], "", junit_xml_path=junit_xml)
-        return _format_parsed_pytest_outcome(parsed, int(par["rc"]), suite_path, round(float(par["duration_s"]), 2))
+        return _attach_cov_if_enabled(
+            _format_parsed_pytest_outcome(parsed, int(par["rc"]), suite_path, round(float(par["duration_s"]), 2)),
+            cov_json,
+        )
     finally:
         safe_rmtree(par_tmp)
 
@@ -174,24 +199,39 @@ def _pick_subprocess_mod() -> Any:
     return bv_sub if (bv_sub is not None and bv_sub is not _STDLIB_SUBPROCESS) else subprocess
 
 
+def _run_single_proc_pytest(
+    run_cwd: Path, run_targets: List[str], basetemp: Path, sp_mod: Any, env: Dict[str, str], suite_path: Path, with_coverage: bool,
+) -> Dict[str, Any]:
+    cmd = [sys.executable, "-B", "-u", "-m", "pytest", *run_targets, "-p", "no:cacheprovider", "--import-mode=importlib", f"--basetemp={basetemp.as_posix()}", "-q"]
+    cov_tmp: Optional[Path] = Path(tempfile.mkdtemp(prefix="nk_rsi_cov_")) if with_coverage else None
+    cov_json = (cov_tmp / "cov.json") if cov_tmp is not None else None
+    run_env = {**env, "COVERAGE_FILE": str(cov_tmp / ".coverage")} if cov_tmp is not None else env
+    if cov_json is not None:
+        cmd.extend(["--cov=scripts", "--cov-branch", f"--cov-report=json:{cov_json.as_posix()}"])
+    try:
+        t0 = time.perf_counter()
+        proc = sp_mod.run(cmd, cwd=str(run_cwd), env=run_env, stdin=getattr(sp_mod, "DEVNULL", _STDLIB_DEVNULL), creationflags=win32_detached_flags(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=(300 if with_coverage else 240), shell=False)
+        return _attach_cov_if_enabled(_build_pytest_outcome(proc, suite_path, round(time.perf_counter() - t0, 2)), cov_json)
+    finally:
+        if cov_tmp is not None:
+            safe_rmtree(cov_tmp)
+
+
 def _execute_prepared_benchmark(
     run_cwd: Path, run_targets: List[str], basetemp: Path, mirror_dir: Optional[Path],
-    sp_mod: Any, env: Dict[str, str], suite_path: Path,
+    sp_mod: Any, env: Dict[str, str], suite_path: Path, *, with_coverage: bool = False,
 ) -> Dict[str, Any]:
     """Esegue la suite pytest in NVMe sharded o fallback single-process."""
     if mirror_dir is not None and sp_mod is subprocess and getattr(sp_mod, "run", None) is _ORIG_SUBPROCESS_RUN:
-        if (par_res := _run_rsi_parallel_nvme(mirror_dir, run_targets, env, suite_path)) is not None:
+        if (par_res := _run_rsi_parallel_nvme(mirror_dir, run_targets, env, suite_path, with_coverage=with_coverage)) is not None:
             return par_res
-    t0 = time.perf_counter()
-    proc = sp_mod.run(
-        [sys.executable, "-B", "-u", "-m", "pytest", *run_targets, "-p", "no:cacheprovider", "--import-mode=importlib", f"--basetemp={basetemp.as_posix()}", "-q"],
-        cwd=str(run_cwd), env=env, stdin=getattr(sp_mod, "DEVNULL", _STDLIB_DEVNULL),
-        creationflags=win32_detached_flags(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, shell=False,
-    )
-    return _build_pytest_outcome(proc, suite_path, round(time.perf_counter() - t0, 2))
+    return _run_single_proc_pytest(run_cwd, run_targets, basetemp, sp_mod, env, suite_path, with_coverage)
 
 
-def run_benchmark_suite_impl(engine: Any, benchmark_suite: Path | str, root_dir: Optional[Path] = None, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
+def run_benchmark_suite_impl(
+    engine: Any, benchmark_suite: Path | str, root_dir: Optional[Path] = None,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, *, with_coverage: bool = False,
+) -> Dict[str, Any]:
     """Esegue pytest reale isolato (-B, NVMe) mantenendo tests_skipped separato da tests_failed."""
     base_root = Path(root_dir).resolve() if root_dir else engine.workspace_root
     suite_path = _resolve_benchmark_suite_path(base_root, engine, benchmark_suite, lane_id=lane_id, staging_dir=staging_dir)
@@ -203,7 +243,7 @@ def run_benchmark_suite_impl(engine: Any, benchmark_suite: Path | str, root_dir:
     mirror_dir, bt_tmp_dir = None, None
     try:
         run_cwd, run_targets, basetemp, mirror_dir, bt_tmp_dir = _prepare_pytest_execution(base_root, suite_path, pytest_targets, env, lane_id=lane_id, staging_dir=staging_dir)
-        return _execute_prepared_benchmark(run_cwd, run_targets, basetemp, mirror_dir, sp_mod, env, suite_path)
+        return _execute_prepared_benchmark(run_cwd, run_targets, basetemp, mirror_dir, sp_mod, env, suite_path, with_coverage=with_coverage)
     except Exception as exc:
         return {"executed": False, "executed_pytest": False, "passed": False, "tests_failed": 1, "tests_passed": 0, "tests_total": 1, "tests_skipped": 0, "duration_s": None, "suite_path": str(suite_path), "details": f"Errore esecuzione benchmark suite: {exc}"}
     finally:
@@ -248,28 +288,33 @@ def _eval_injected_or_block_strict(
     return _evaluate_injected_test_report(test_report, measured_components, checks, violations)
 
 
-def _call_bench_suite(engine: Any, target: str, root: Path, lane_id: Optional[str], staging_dir: Optional[Path]) -> Dict[str, Any]:
+def _build_bench_opt_kw(params: Any, lane_id: Optional[str], staging_dir: Optional[Path], with_coverage: bool) -> Dict[str, Any]:
+    has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    opts: Dict[str, Any] = {}
+    for k, v in (("lane_id", lane_id), ("staging_dir", staging_dir), ("with_coverage", True if with_coverage else None)):
+        if v is not None and (has_kw or k in params):
+            opts[k] = v
+    return opts
+
+
+def _call_bench_suite(engine: Any, target: str, root: Path, lane_id: Optional[str], staging_dir: Optional[Path], with_coverage: bool = False) -> Dict[str, Any]:
     kw: Dict[str, Any] = {"root_dir": root}
     try:
         params = inspect.signature(engine.run_benchmark_suite).parameters
     except (TypeError, ValueError):
         params = {}
-    has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if lane_id is not None and (has_kw or "lane_id" in params):
-        kw["lane_id"] = lane_id
-    if staging_dir is not None and (has_kw or "staging_dir" in params):
-        kw["staging_dir"] = staging_dir
+    kw.update(_build_bench_opt_kw(params, lane_id, staging_dir, with_coverage))
     return engine.run_benchmark_suite(target, **kw)
 
 
-def _run_suite_with_strict_fallback(engine: Any, root: Path, benchmark_suite: Optional[str], strict_verify: bool, has_tests: bool, violations: List[str], lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
+def _run_suite_with_strict_fallback(engine: Any, root: Path, benchmark_suite: Optional[str], strict_verify: bool, has_tests: bool, violations: List[str], lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, with_coverage: bool = False) -> Dict[str, Any]:
     stg_root = resolve_effective_staging(root, lane_id=lane_id, staging_dir=staging_dir)
     prod_tests = root / "tests"
     default_dir = prod_tests if prod_tests.is_dir() else (stg_root / "tests")
-    bench_res = _call_bench_suite(engine, benchmark_suite or str(default_dir), root, lane_id, staging_dir)
+    bench_res = _call_bench_suite(engine, benchmark_suite or str(default_dir), root, lane_id, staging_dir, with_coverage=with_coverage)
     if strict_verify and benchmark_suite and not bench_res.get("executed_pytest", False) and has_tests:
         violations.append(bench_res.get("details", "Benchmark suite priva di pytest reale."))
-        bench_res = _call_bench_suite(engine, str(default_dir), root, lane_id, staging_dir)
+        bench_res = _call_bench_suite(engine, str(default_dir), root, lane_id, staging_dir, with_coverage=with_coverage)
         bench_res["strict_fallback_pytest"] = True
     return bench_res
 
@@ -278,7 +323,7 @@ def evaluate_benchmark_suite_gate(
     engine: Any, root: Path, test_report: Optional[Dict[str, Any]], benchmark_suite: Optional[str],
     should_run_pytest: bool, strict_verify: bool, measured_components: List[str], unmeasured_components: List[str],
     checks: Dict[str, Any], violations: List[str], allow_injected_in_strict: bool = True,
-    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, with_coverage: bool = False,
 ) -> Tuple[int, int, int]:
     """Valuta test_report o suite pytest (CLI strict blocca test_report iniettato)."""
     if isinstance(test_report, dict):
@@ -289,7 +334,7 @@ def evaluate_benchmark_suite_gate(
         if strict_verify:
             violations.append(f"Nessuna suite di test misurata in modalita --strict-verify per '{root}'.")
         return 0, 0, 0
-    bench_res = _run_suite_with_strict_fallback(engine, root, benchmark_suite, strict_verify, has_tests, violations, lane_id=lane_id, staging_dir=staging_dir)
+    bench_res = _run_suite_with_strict_fallback(engine, root, benchmark_suite, strict_verify, has_tests, violations, lane_id=lane_id, staging_dir=staging_dir, with_coverage=with_coverage)
     checks["benchmark_suite"] = bench_res
     target_bucket = measured_components if (bench_res.get("executed_pytest", False) or bench_res.get("executed", False)) else unmeasured_components
     target_bucket.append("benchmark_suite")
@@ -298,11 +343,4 @@ def evaluate_benchmark_suite_gate(
     return int(bench_res.get("tests_failed", 0)), int(bench_res.get("tests_passed", 0)), int(bench_res.get("tests_total", 0))
 
 
-__all__ = [
-    "audit_coverage_report_payload",
-    "audit_dast_report_payload",
-    "audit_mutation_report_payload",
-    "audit_sast_report_payload",
-    "evaluate_benchmark_suite_gate",
-    "run_benchmark_suite_impl",
-]
+__all__ = ["audit_coverage_report_payload", "audit_dast_report_payload", "audit_mutation_report_payload", "audit_sast_report_payload", "evaluate_benchmark_suite_gate", "run_benchmark_suite_impl"]

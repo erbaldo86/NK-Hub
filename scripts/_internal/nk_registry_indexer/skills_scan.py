@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_common.constants import VERSION
 from _internal.nk_common.io import atomic_write_text  # noqa: F401
-from _internal.nk_registry_indexer.taxonomy import DOMAIN_TAXONOMY
 
 
 def load_staging_deleted_paths_impl(self) -> Set[str]:

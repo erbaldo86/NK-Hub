@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 import operator
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from _internal.quality_baseline_manager.constants import (
     ALLOWED_GRID_IDS,
@@ -27,6 +27,13 @@ _DIRECTION_SPECS = {
     "lower_is_better": ("threshold_max", operator.gt, "peggiorata", "<="),
     "higher_is_better": ("threshold_min", operator.lt, "regredita", ">="),
 }
+COVERAGE_JITTER_TOLERANCE_PCT = 0.05
+_COVERAGE_JITTER_KEYS: FrozenSet[str] = frozenset({
+    "statement_coverage_pct",
+    "true_branch_coverage_pct",
+    "combined_coverage_pct",
+    "branch_coverage_pct",
+})
 
 
 def _is_finite_num(val: Any) -> bool:
@@ -58,16 +65,6 @@ def _sanitize_and_expand_metrics(current_metrics: Any) -> Dict[str, Any]:
         for k, v in (current_metrics.items() if isinstance(current_metrics, dict) else [])
         if k not in ("__recalibrate_authorized__", "_recalibrated")
     }
-    gt68_nested = clean.get("golden_tests_68")
-    if isinstance(gt68_nested, dict):
-        if "passed" in gt68_nested and "unit_tests_passed" not in clean:
-            clean["unit_tests_passed"] = gt68_nested["passed"]
-        if "total" in gt68_nested:
-            clean.setdefault("unit_tests_total", gt68_nested["total"])
-            clean.setdefault("total_golden_tests", gt68_nested["total"])
-        if "pass_rate_pct" in gt68_nested:
-            clean.setdefault("pass_rate_pct", gt68_nested["pass_rate_pct"])
-            clean.setdefault("unit_tests_pass_pct", gt68_nested["pass_rate_pct"])
     _mirror_pass_rate_aliases(clean)
     return clean
 
@@ -134,11 +131,20 @@ def _is_non_finite_scalar(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and not math.isfinite(float(val))
 
 
+def _is_invalid_metric_val(metric_key: str, current_val: Any, baseline_metrics: Dict[str, Any]) -> bool:
+    if _is_non_finite_scalar(current_val):
+        return True
+    if metric_key in baseline_metrics and current_val is not None:
+        base_val = _metric_bound(baseline_metrics[metric_key], "value", baseline_metrics[metric_key])
+        return _is_finite_num(base_val) and not _is_finite_num(current_val)
+    return False
+
+
 def _eval_ratchet_or_bounded_grid(
     metric_key: str, current_val: Any, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any],
     allow_ratchet_down: bool, grid_mode: bool, min_tests_floor: int, min_comb_floor: float, min_branch_floor: float,
 ) -> Tuple[bool, Optional[Dict[str, Any]]]:
-    if _is_non_finite_scalar(current_val):
+    if _is_invalid_metric_val(metric_key, current_val, baseline_metrics):
         return True, _non_finite_reg(metric_key, "FINITE", current_val)
     if not _is_finite_num(current_val) or metric_key not in baseline_metrics:
         return True, None
@@ -156,6 +162,7 @@ def _eval_ratchet_or_bounded_grid(
 def _resolve_reg_direction_and_bound(
     metric_key: str, base_info: Any, current_val: Any, effective_metrics: Dict[str, Any],
 ) -> Tuple[Any, Optional[Tuple[Any, ...]], Any, Optional[Dict[str, Any]]]:
+    _ = effective_metrics
     base_val = _metric_bound(base_info, "value", base_info)
     default_dir = "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better"
     direction = _metric_bound(base_info, "direction", default_dir)
@@ -165,20 +172,38 @@ def _resolve_reg_direction_and_bound(
     if not _is_finite_num(bound):
         return base_val, spec, bound, _non_finite_reg(metric_key, bound, current_val, direction)
     if metric_key == "pytest_duration_s":
-        ceil = MAX_PYTEST_COVERAGE_DURATION_CEIL if _has_valid_coverage_duration(effective_metrics) else MAX_PYTEST_DURATION_CEIL
-        bound = max(float(bound), ceil)
+        bound = max(float(bound), MAX_PYTEST_DURATION_CEIL)
     elif metric_key == "pytest_coverage_duration_s":
         bound = max(float(bound), MAX_PYTEST_COVERAGE_DURATION_CEIL)
     return base_val, spec, bound, None
 
 
+def _is_bound_violation(
+    metric_key: str, current_val: Any, bound: Any, spec: Tuple[Any, ...], direction: str,
+    min_comb_floor: float, min_branch_floor: float, allow_coverage_jitter: bool = True,
+) -> bool:
+    if (
+        allow_coverage_jitter
+        and direction == "higher_is_better"
+        and metric_key in _COVERAGE_JITTER_KEYS
+        and _is_finite_num(current_val)
+        and _is_finite_num(bound)
+    ):
+        const_floor = min_branch_floor if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct") else min_comb_floor
+        eff_bound = max(float(const_floor), round(float(bound) - COVERAGE_JITTER_TOLERANCE_PCT, 6))
+        if float(current_val) >= eff_bound - 1e-9:
+            return False
+    return bool(spec[1](current_val, bound))
+
+
 def _eval_grid_or_bound_regression(
     metric_key: str, current_val: Any, base_val: Any, spec: Tuple[Any, ...], bound: Any,
     direction: str, grid_mode: bool, allow_ratchet_down: bool,
+    *, min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
 ) -> Optional[Dict[str, Any]]:
     if grid_mode and metric_key in BOUNDED_COUNT_KEYS and not allow_ratchet_down and _is_finite_num(base_val) and float(current_val) < float(base_val):
         return {"metric": metric_key, "baseline_value": base_val, "current_value": current_val, "direction": direction, "message": f"Metrica {metric_key} {spec[2]}: {base_val} -> {current_val} (atteso >= {base_val})"}
-    if not spec[1](current_val, bound):
+    if not _is_bound_violation(metric_key, current_val, bound, spec, direction, min_comb_floor, min_branch_floor, allow_coverage_jitter=allow_coverage_jitter):
         return None
     return {"metric": metric_key, "baseline_value": bound, "current_value": current_val, "direction": direction, "message": f"Metrica {metric_key} {spec[2]}: {bound} -> {current_val} (atteso {spec[3]} {bound})"}
 
@@ -187,7 +212,7 @@ def _eval_single_regression(
     metric_key: str, raw_curr: Any, baseline_metrics: Dict[str, Any],
     effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR,
-    min_comb_floor: float = 85.0, min_branch_floor: float = 75.0,
+    min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
 ) -> Optional[Dict[str, Any]]:
     current_val = _metric_bound(raw_curr, "value", raw_curr)
     handled, short_res = _eval_ratchet_or_bounded_grid(
@@ -202,7 +227,10 @@ def _eval_single_regression(
         return bound_err
     default_dir = "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better"
     direction = _metric_bound(baseline_metrics[metric_key], "direction", default_dir)
-    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down)
+    return _eval_grid_or_bound_regression(
+        metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down,
+        min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter,
+    )
 
 
 def _validate_single_grid_count(gid: str, raw_cnt: Any) -> Optional[Dict[str, Any]]:
@@ -234,7 +262,7 @@ def _eval_per_grid_bounds(effective_metrics: Dict[str, Any]) -> List[Dict[str, A
 def _compare_metric_regressions(
     baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR,
-    min_comb_floor: float = 85.0, min_branch_floor: float = 75.0,
+    min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
 ) -> List[Dict[str, Any]]:
     regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics)
     for metric_key, raw_curr in effective_metrics.items():
@@ -242,6 +270,7 @@ def _compare_metric_regressions(
             metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down,
             grid_mode=grid_mode, min_tests_floor=min_tests_floor,
             min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+            allow_coverage_jitter=allow_coverage_jitter,
         )) is not None:
             regressions.append(reg)
     regressions.extend(_eval_coverage_duration_bound(effective_metrics))

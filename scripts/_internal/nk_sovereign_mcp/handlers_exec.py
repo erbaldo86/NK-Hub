@@ -38,10 +38,11 @@ _CLEAN_ENV_KEEP_EXACT = (
     "NK_TENSOR_RSI_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH",
     "NK_COMMAND_LEDGER_PATH", "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_COMMIT_TRAIN_DIR",
     "NK_EVIDENCE_CACHE_DIR", "NK_MODEL_PROFILE", "NK_PARALLEL_DIR", "NK_HOOKS_TEMP_DIR", "NK_HOLDOUT_DIR",
+    "NK_ROLLBACK_SNAPSHOTS_DIR", "NK_GIT_PUSH_LEDGER_PATH",
 )
 _CLEAN_ENV_KEEP_PREFIXES = ("NK_AUTONOMOUS_QUEUE_",)
 _VALID_STATUSES = frozenset({"OK", "DENIED", "BLOCKED", "ERROR"})
-_VALID_TIERS = frozenset({"TIER_A", "TIER_B", "TIER_C"})
+_VALID_TIERS = frozenset({"TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"})
 _MAX_STREAM_CHARS = 65536
 _WIN32_NO_WINDOW = 0x08000200
 
@@ -101,6 +102,64 @@ def run_sandboxed_cmd(
     }
 
 
+def _resolve_pinned_mcp_entrypoint() -> Tuple[Path, Path]:
+    hub_scripts = Path(__file__).resolve().parents[2]
+    if any(part.lower() == ".staging" for part in hub_scripts.parts):
+        raise ValueError(f"hub_scripts non puo risiedere in .staging: {hub_scripts}")
+    if is_reparse_entry(hub_scripts):
+        raise ValueError(f"Reparse point vietato su hub_scripts: {hub_scripts}")
+    mcp_py = hub_scripts / "nk_sovereign_mcp.py"
+    if is_reparse_entry(mcp_py) or not mcp_py.is_file():
+        raise ValueError(f"nk_sovereign_mcp.py assente o reparse: {mcp_py}")
+    return hub_scripts.parent, mcp_py
+
+
+def _coerce_opt_report_arg(val: Any) -> Any:
+    return str(val) if isinstance(val, Path) else val
+
+
+def run_token_broker_worker(
+    repo_root: Path,
+    *,
+    conv_id: str,
+    lane_id: Optional[str] = None,
+    milestone: Optional[str] = None,
+    dast_report: Any = None,
+    rsi_report: Any = None,
+    dry_run: bool = False,
+    reason: str = "Sovereign Broker Tier B attested promotion",
+    git_sync: bool = False,
+    verify_baseline: bool = False,
+    keep_staging: bool = False,
+    timeout_sec: float = 240.0,
+) -> Dict[str, Any]:
+    """Esegue TokenBroker.evaluate_and_promote in sottoprocesso -I -S -B -u fresco con _AntiStagingFinder."""
+    hub_root, mcp_py = _resolve_pinned_mcp_entrypoint()
+    cmd = [sys.executable, "-I", "-S", "-B", "-u", "-X", "utf8", str(mcp_py), "--repo-root", str(hub_root), "--broker-worker"]
+    payload = {
+        "repo_root": str(Path(repo_root).resolve()),
+        "conv_id": conv_id,
+        "lane_id": lane_id,
+        "milestone": milestone,
+        "dast_report": _coerce_opt_report_arg(dast_report),
+        "rsi_report": _coerce_opt_report_arg(rsi_report),
+        "dry_run": bool(dry_run),
+        "reason": reason,
+        "git_sync": bool(git_sync),
+        "verify_baseline": bool(verify_baseline),
+        "keep_staging": bool(keep_staging),
+    }
+    res = run_sandboxed_cmd(cmd, hub_root, timeout_sec=timeout_sec, stdin_text=json.dumps(payload, ensure_ascii=False))
+    parsed = res.get("parsed_json")
+    if isinstance(parsed, dict):
+        return parsed
+    return {
+        "status": "ERROR",
+        "exit_code": int(res.get("exit_code") or 1),
+        "reason": _clean_str(res.get("stderr") or res.get("stdout"), "broker_worker_invalid_output", 240),
+    }
+
+
 def read_ledger_tail(repo_root: Path, limit: int = 10) -> Dict[str, Any]:
     """Legge le ultime N voci del command ledger verificando la catena HMAC."""
     return _cl_read_ledger_tail(repo_root, tail_limit=limit)
@@ -108,9 +167,11 @@ def read_ledger_tail(repo_root: Path, limit: int = 10) -> Dict[str, Any]:
 
 def _normalize_status_and_tier(status: str, tier: str) -> Tuple[str, str]:
     up_st = str(status or "ERROR").strip().upper()
+    up_tier = str(tier or "TIER_A").strip().upper()
+    if up_st == "TIER_REDLINE_BLOCKED":
+        return "BLOCKED", "TIER_REDLINE"
     if up_st == "REQUIRES_HUMAN_TIER_C":
         up_st = "BLOCKED"
-    up_tier = str(tier or "TIER_A").strip().upper()
     return (up_st if up_st in _VALID_STATUSES else "ERROR"), (up_tier if up_tier in _VALID_TIERS else "TIER_A")
 
 
@@ -186,19 +247,27 @@ def _coerce_broker_details(raw_det: Any) -> Dict[str, Any]:
     return eff_det
 
 
+def _adapt_blocked_broker_receipt(
+    repo_root: Path, broker_res: Mapping[str, Any], raw_status: str, stg_sha: str, conv_id: str, lane_id: str,
+) -> Dict[str, Any]:
+    raw_tier = _clean_str(broker_res.get("tier"), "TIER_C").upper()
+    eff_tier = "TIER_REDLINE" if (raw_status == "TIER_REDLINE_BLOCKED" or raw_tier == "TIER_REDLINE") else "TIER_C"
+    det = {k: v for k, v in broker_res.items() if k != "report_signature"}
+    det.setdefault("action", "promote")
+    return build_signed_mcp_receipt(
+        repo_root, tool_name="nk_promote_and_refreeze", status="BLOCKED", conv_id=conv_id,
+        lane_id=lane_id, tier=eff_tier, exit_code=2, reason=_clean_str(broker_res.get("reason"), raw_status),
+        staging_manifest_sha256=stg_sha, details=det, log_ledger=True,
+    )
+
+
 def adapt_broker_receipt(
     repo_root: Path, broker_res: Mapping[str, Any], *, conv_id: str, lane_id: str = "",
 ) -> Dict[str, Any]:
-    """Normalizza l'esito di TokenBroker in ricevuta MCP firmata (mappando Tier C su BLOCKED)."""
+    """Normalizza l'esito di TokenBroker in ricevuta MCP firmata (mappando Tier C / Redline su BLOCKED)."""
     raw_status, stg_sha = _clean_str(broker_res.get("status"), "ERROR").upper(), _clean_str(broker_res.get("staging_manifest_sha256"))
-    if raw_status == "REQUIRES_HUMAN_TIER_C":
-        det = {k: v for k, v in broker_res.items() if k != "report_signature"}
-        det.setdefault("action", "promote")
-        return build_signed_mcp_receipt(
-            repo_root, tool_name="nk_promote_and_refreeze", status="BLOCKED", conv_id=conv_id,
-            lane_id=lane_id, tier="TIER_C", exit_code=2, reason=_clean_str(broker_res.get("reason"), "REQUIRES_HUMAN_TIER_C"),
-            staging_manifest_sha256=stg_sha, details=det, log_ledger=True,
-        )
+    if raw_status in ("REQUIRES_HUMAN_TIER_C", "TIER_REDLINE_BLOCKED"):
+        return _adapt_blocked_broker_receipt(repo_root, broker_res, raw_status, stg_sha, conv_id, lane_id)
     raw_seq = broker_res.get("ledger_seq")
     seq_val = int(raw_seq) if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) else 0
     raw_rc = broker_res.get("exit_code")

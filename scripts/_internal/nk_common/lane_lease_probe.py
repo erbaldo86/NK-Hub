@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Set
 
+from _internal.nk_common.commit_train_crypto import casefold_win32_rel
 from _internal.nk_common.lane_leases import is_pid_lease_alive, list_active_leases
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.lane_registry import list_active_lanes
@@ -17,12 +18,7 @@ _ACTIVE_2PC_DOT_TMP_RE = re.compile(
     r"^(?:\.staging_(?P<stg>.+?)\.tx_[a-zA-Z0-9_]+|\.(?:shadow|old)_(?P<shd>.+?)_[a-fA-F0-9]{6,12})\.tmp$"
 )
 
-
-def _casefold_rel(path_str: str) -> str:
-    raw = str(path_str or "").strip().replace("\\", "/")
-    while raw.startswith("./"):
-        raw = raw[2:]
-    return raw.lstrip("/").lower()
+_casefold_rel = casefold_win32_rel
 
 
 def _extract_2pc_dot_tmp_target_name(filename: str) -> Optional[str]:
@@ -51,7 +47,7 @@ def _active_leased_write_sets(root: Path, registry_path: Optional[Path]) -> Set[
         if not isinstance(lane_rec, dict):
             continue
         for item in lane_rec.get("declared_write_set", ()) or ():
-            cf = _casefold_rel(item)
+            cf = casefold_win32_rel(item)
             if cf:
                 allowed_paths.add(cf)
     return allowed_paths
@@ -81,7 +77,7 @@ def is_active_2pc_dot_tmp(
         rel_target = (fpath.parent / target_name).resolve().relative_to(Path(root).resolve()).as_posix()
     except ValueError:
         return False
-    target_cf = _casefold_rel(rel_target)
+    target_cf = casefold_win32_rel(rel_target)
     if not target_cf:
         return False
     return target_cf in _active_leased_write_sets(Path(root).resolve(), registry_path)

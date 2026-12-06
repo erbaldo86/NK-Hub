@@ -12,7 +12,7 @@ from typing import Any, List, Optional, Sequence, Tuple, Union
 
 from _internal.auto_heal_pipeline.schemas import (
     MAX_HEALING_CYCLES, AutoHealSessionReport, CodeSlice, DiagnoseSliceReport,
-    DSPyTelemetryRecord, HealingCycleLog, HealingResult,
+    HealingCycleLog, HealingResult,
 )
 from _internal.nk_common.facade_boot import (
     iter_registered_facades, resolve_facade_attr, resolve_registered_facade_attr, sync_facade_attr,  # noqa: F401
@@ -284,18 +284,6 @@ class KarpathySlicer:
             )
         code = p.read_bytes().decode("utf-8", errors="replace")
         return KarpathySlicer.slice_source(code, target_line=target_line, window=window)
-
-
-class DSPyTelemetryHook:
-    """Registra gli episodi di riparazione su file JSONL."""
-
-    def __init__(self, log_path: Path) -> None:
-        self.log_path = Path(log_path).resolve()
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-
-    def record_run(self, record: DSPyTelemetryRecord) -> None:
-        with open(self.log_path, "a", encoding="utf-8") as f:
-            f.write(record.model_dump_json() + "\n")
 
 
 def _is_timeout_output(text: str) -> bool:

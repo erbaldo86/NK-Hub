@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import ast
 import difflib
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 

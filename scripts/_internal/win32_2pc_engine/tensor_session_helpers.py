@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from _internal.nk_common.constants import DEFAULT_MILESTONE_ID, PLACEHOLDER_MILESTONES
 from _internal.nk_common.lane_paths import validate_lane_id
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
@@ -121,16 +122,40 @@ def run_git_sync(root: Path, committed: List[Dict[str, Any]], deleted: List[str]
         return False
 
 
+def _parse_patch_notes_frontmatter_ms(head: str) -> str:
+    for line in head.splitlines():
+        if line.strip().startswith("milestone_anchor_id:"):
+            val = line.split(":", 1)[1].strip().strip("\"'")
+            return val if (val and val not in PLACEHOLDER_MILESTONES) else ""
+    return ""
+
+
+def _resolve_promotion_milestone(root: Path, milestone: Optional[str]) -> str:
+    clean = str(milestone or "").strip()
+    if clean and clean not in PLACEHOLDER_MILESTONES:
+        return clean
+    pn_path = root / "nk_genome" / "PATCH_NOTES.md"
+    try:
+        if pn_path.is_file() and not _is_reparse_point(pn_path):
+            val = _parse_patch_notes_frontmatter_ms(pn_path.read_text(encoding="utf-8", errors="replace")[:2048])
+            if val:
+                return val
+    except OSError:
+        pass
+    return DEFAULT_MILESTONE_ID
+
+
 def _finalize_promotion_records(
     root: Path, milestone: Optional[str], committed: List[Dict[str, Any]], deleted: List[str],
     overridden_paths: List[str], governance_override_reason: Optional[str], git_sync: bool,
 ) -> bool:
     """Registra session anchor, eventuale audit override e esegue git sync sotto mutex."""
     tracking_dir = root / "nk_tracking"
+    eff_ms = _resolve_promotion_milestone(root, milestone)
     if (tracking_dir.is_dir() or milestone) and (committed or deleted or milestone):
         anchor_fn = _consts._get_facade_attr("record_session_anchor_commit", _guards.record_session_anchor_commit)
-        anchor_fn(root, milestone or "2PC_PROMOTE", committed, deleted)
+        anchor_fn(root, eff_ms, committed, deleted)
     if overridden_paths:
         audit_fn = _consts._get_facade_attr("record_governance_override_audit", _guards.record_governance_override_audit)
-        audit_fn(root, milestone or "2PC_PROMOTE", str(governance_override_reason or ""), overridden_paths)
+        audit_fn(root, eff_ms, str(governance_override_reason or ""), overridden_paths)
     return run_git_sync(root, committed, deleted) if git_sync else False

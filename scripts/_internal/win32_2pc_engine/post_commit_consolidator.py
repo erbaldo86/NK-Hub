@@ -162,14 +162,18 @@ def consolidate_post_commit(
     baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
     key_path: Optional[Union[str, Path]] = None,
     pre_lock_valid: bool = True, has_valid_gov_token: bool = False,
-    attested_tier_b: bool = False, refreeze_locks: bool = True,
+    attested_tier_b: bool = False, attested_tier_c: bool = False, refreeze_locks: bool = True,
+    pre_refrozen_locks: Sequence[str] = (),
 ) -> Dict[str, Any]:
-    """Esegue refreeze lock, CAS baseline e Commit Train PRIMA di changelog, poi chiude la lane."""
+    """Esegue refreeze dei soli lock non co-swappati, CAS baseline e Commit Train PRIMA di changelog, poi chiude la lane."""
     res_root = Path(root).resolve()
-    refrozen = refreeze_impacted_locks_atomic(
+    already_refrozen = [str(lk) for lk in pre_refrozen_locks if str(lk)]
+    extra_refrozen = refreeze_impacted_locks_atomic(
         res_root, committed_files, deleted_files, pre_lock_valid=pre_lock_valid,
         has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b,
+        attested_tier_c=attested_tier_c, skip_locks=already_refrozen,
     ) if refreeze_locks else []
+    refrozen = sorted(set(already_refrozen) | set(extra_refrozen))
     committed_seq, record_hash, anchor_sha = _record_baseline_and_train(
         res_root, batch_id=batch_id, lane_id=lane_id, milestone=milestone,
         committed_files=committed_files, deleted_files=deleted_files, staging_manifest_sha256=staging_manifest_sha256,
@@ -247,6 +251,8 @@ def _roll_forward_committed_batch(manifest: Dict[str, Any], root: Path, ct_key: 
             key_path=ct_key, pre_lock_valid=bool(meta.get("pre_lock_valid", True)),
             has_valid_gov_token=bool(meta.get("has_valid_gov_token", False)),
             attested_tier_b=bool(meta.get("attested_tier_b", False)),
+            attested_tier_c=bool(meta.get("attested_tier_c", False)),
+            pre_refrozen_locks=list(meta.get("co_swapped_locks", ())),
         )
     else:
         close_active_tensor_session_post_commit(Path(root).resolve(), lane_id=norm_lane)

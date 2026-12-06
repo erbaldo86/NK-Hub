@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Helper puri estratti da tensor_rsi/* per mantenere CC<=baseline, Nest<=2 e LOC<=256."""
 from __future__ import annotations
-import hashlib, hmac, os, time
+import hmac, os, time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 

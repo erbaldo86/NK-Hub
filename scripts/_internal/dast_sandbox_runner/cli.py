@@ -97,16 +97,22 @@ def _build_overlay_call_kwargs(
     return call_kwargs
 
 
+def _maybe_save_overlay_tracking_report(args: Any, overlay_root: Path, res: Dict[str, Any], out_payload: Any, write_rep_fn: Any) -> None:
+    if args.output or args.report_to_tracking:
+        saved_rep = write_rep_fn(res, overlay_root.resolve() / "nk_tracking", explicit_output=args.output)
+        if isinstance(out_payload, dict) and not isinstance(res.get("report_signature"), dict):
+            out_payload["tracking_report_file"] = str(saved_rep)
+
+
 def _run_overlay_cli(args: Any, overlay_fn: Any, write_rep_fn: Any) -> int:
-    """Esegue la verifica DAST Shadow Sandbox in modalita --overlay-staging."""
+    """Esegue la verifica DAST Shadow Sandbox in modalita --overlay-staging preservando firma HMAC."""
     shadow_timeout = max(float(args.timeout), 120.0)
     overlay_root = Path(args.overlay_staging)
     res = overlay_fn(**_build_overlay_call_kwargs(args, overlay_root, shadow_timeout))
-    if args.output or args.report_to_tracking:
-        saved_rep = write_rep_fn(res, overlay_root.resolve() / "nk_tracking", explicit_output=args.output)
-        res["tracking_report_file"] = str(saved_rep)
+    out_payload = dict(res) if isinstance(res, dict) else res
+    _maybe_save_overlay_tracking_report(args, overlay_root, res, out_payload, write_rep_fn)
     if args.json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        print(json.dumps(out_payload, indent=2, ensure_ascii=False))
     else:
         print(
             f"[DAST-OVERLAY-STAGING] Status: {res['status']} | "
@@ -260,6 +266,19 @@ def _run_script_cli(args: Any, sys_mod: Any, asyncio_mod: Any, write_rep_fn: Any
     return 0 if report.success else 1
 
 
+def _dispatch_fe_shadow_cli(args: Any) -> int:
+    """Inoltra l'esecuzione Shadow FE CLI con risoluzione root e staging."""
+    from .fe_shadow import run_fe_shadow_cli_command
+
+    fe_root = Path(args.overlay_staging) if args.overlay_staging else _resolve_hub_repo_root()
+    return run_fe_shadow_cli_command(
+        fe_root, args.fe_cmd, getattr(args, "lane_id", None),
+        timeout_sec=max(float(args.timeout), 60.0), as_json=bool(args.json),
+        overlay_staging=bool(args.overlay_staging or args.staging_dir or getattr(args, "lane_id", None)),
+        staging_dir=Path(args.staging_dir) if args.staging_dir else None,
+    )
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Interfaccia CLI per l'esecuzione isolata in Shadow Sandbox."""
     args = _build_cli_parser().parse_args(argv)
@@ -273,12 +292,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if (holdout_err := _prepare_verify_holdout_args(args, sys_mod)) is not None:
         return holdout_err
     if getattr(args, "fe_cmd", None):
-        from .fe_shadow import run_fe_shadow_cli_command
-        fe_root = Path(args.overlay_staging) if args.overlay_staging else _resolve_hub_repo_root()
-        return run_fe_shadow_cli_command(
-            fe_root, args.fe_cmd, getattr(args, "lane_id", None),
-            timeout_sec=max(float(args.timeout), 60.0), as_json=bool(args.json),
-        )
+        return _dispatch_fe_shadow_cli(args)
     if args.script:
         return _run_script_cli(args, sys_mod, asyncio_mod, write_rep_fn)
     if args.overlay_staging:

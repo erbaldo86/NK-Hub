@@ -54,6 +54,15 @@ from .nk_ipc_contracts import (
     TwoPhaseCommitPrepare,
     TwoPhaseCommitVerdict,
 )
+from .nk_sovereign_contracts import (
+    AutonomousQueueEnvelopeV1,
+    AutonomousQueueStateV1,
+    BrokerPromotionRequestV1,
+    ReportSignatureV1,
+    SessionAuthGrantV1,
+    SovereignMCPReceiptV1,
+    TierClassificationResultV1,
+)
 from .test_grid_contracts import (
     CANONICAL_GRID_IDS,
     ContractSpec,
@@ -73,6 +82,9 @@ from .test_grid_contracts import (
 __all__ = [
     "ActiveContinuationPayloadV2",
     "AgentFrontmatterContract",
+    "AutonomousQueueEnvelopeV1",
+    "AutonomousQueueStateV1",
+    "BrokerPromotionRequestV1",
     "CANONICAL_GRID_IDS",
     "ContractSpec",
     "DomainShardContract",
@@ -104,6 +116,7 @@ __all__ = [
     "ProgressEvent",
     "RegistryManifestContract",
     "RepoSnapshotV2",
+    "ReportSignatureV1",
     "RequirementClauseV2",
     "RootCauseAnalysis",
     "RoutingIntentContract",
@@ -112,7 +125,9 @@ __all__ = [
     "RSISessionReport",
     "RunTierLiteral",
     "SelectionModeLiteral",
+    "SessionAuthGrantV1",
     "SkillFrontmatterContract",
+    "SovereignMCPReceiptV1",
     "StagingEntryV2",
     "StagingFileDiffV2",
     "StagingSnapshot",
@@ -120,9 +135,11 @@ __all__ = [
     "TaskStatus",
     "TestGridManifestV1",
     "TestTierLiteral",
+    "TierClassificationResultV1",
     "TwoPhaseCommitPrepare",
     "TwoPhaseCommitVerdict",
     "ZoneStateLiteral",
     "compute_envelope_sha256",
+    "nk_sovereign_contracts",
     "verify_envelope_v2_dict",
 ]

@@ -63,6 +63,7 @@ def _evaluate_cycle_fitness(
     kw: Dict[str, Any] = {"current_passed": curr_passed, "current_failed": curr_failed, "prev_passed": prev_passed, "prev_failed": prev_failed, "exit_code": exit_code}
     if allow_compaction:
         kw["allow_compaction"] = True
+        kw["allow_equivalent_green"] = True
     return snapshot_mgr.evaluate_fitness(**kw)
 
 
@@ -234,12 +235,13 @@ class AutoHealPipeline:
         init_snap_id = self.snapshot_mgr.create_snapshot([target_path])
         initial_passed, initial_failed = summary.passed_count, effective_initial_failed
         prev_failed, prev_passed, unresolved_collect = effective_initial_failed, summary.passed_count, (initial_total == 0)
-        latest_loc, last_failed_hyp, consecutive_strikes = loc, None, 0
+        latest_loc, last_failed_hyp, consecutive_strikes, cycles_used = loc, None, 0, 0
 
         for cycle in range(1, self.max_cycles + 1):
             cycle_snap_id = self._prepare_cycle_step(latest_loc, repair_callback, cycle, target_path, init_snap_id, session_id, pre_code, prev_passed, prev_failed)
             if cycle_snap_id is None:
                 break
+            cycles_used = cycle
             attempt_hyp = _hypothesis_key(latest_loc, target_path)
             new_summary, new_loc = self.bridge.run_and_diagnose(test_cmd=norm_test_cmd, target_file_hint=str(target_file))
             curr_passed, curr_failed = new_summary.passed_count, new_summary.failed_count
@@ -278,7 +280,10 @@ class AutoHealPipeline:
                 if exh_rep is not None:
                     return exh_rep
 
-        return self._finalize_exhausted_session(init_snap_id, target_path, pre_code, initial_passed, initial_failed, latest_loc)
+        return self._finalize_exhausted_session(
+            init_snap_id, target_path, pre_code, initial_passed, initial_failed, latest_loc,
+            cycles_used=cycles_used,
+        )
 
     def diagnose_slice(self, test_cmd: Sequence[str] | str, target_file: Path | str, *, max_slice_tokens: int = 80) -> DiagnoseSliceReport:
         return run_diagnose_slice(self.cwd, self.bridge, test_cmd, target_file, _resolve_prod_baseline_code, _compute_rsi_metrics, max_slice_tokens=max_slice_tokens)

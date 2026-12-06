@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -22,6 +23,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 import pytest
 
 CONFTEST_VERSION: str = "1.0.0-Generation"
+_NK_ISO_COUNTER = itertools.count()
 
 _CONFTEST_FILE = Path(__file__).resolve()
 CURRENT_DIR = _CONFTEST_FILE.parent
@@ -163,6 +165,14 @@ _PRESERVED_MODULE_PREFIXES: Tuple[str, ...] = (
     "coverage",
     "_coverage",
 )
+_IMPORT_STATE_PKGS: Tuple[str, ...] = (
+    "_internal",
+    "scripts._internal",
+    "scripts",
+    "tests",
+    "schemas",
+    "scripts.schemas",
+)
 
 
 def safe_rmtree(path: Path, retries: int = 5, delay: float = 0.025) -> bool:
@@ -253,16 +263,6 @@ def _is_real_workspace_module(mod_name: str, mod_obj: Any) -> bool:
     return mod_res.is_relative_to(_SCRIPTS_RESOLVED) or mod_res.is_relative_to(
         _STAGING_SCRIPTS_RESOLVED
     )
-
-
-def is_cov_instrumented() -> bool:
-    """Verifica se l'esecuzione corrente usa coverage o tracing Python attivo."""
-    if sys.gettrace() is not None:
-        return True
-    if hasattr(sys, "monitoring") and hasattr(sys.monitoring, "COVERAGE_ID"):
-        if sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID) is not None:
-            return True
-    return "COV_CORE_SOURCE" in os.environ
 
 
 def _resolve_staged_or_prod(rel_path: str) -> Path:
@@ -403,11 +403,35 @@ def _isolate_transient_sys_modules():
     baseline_keys = set(sys.modules.keys())
     yield
     cached_ids = {id(m) for m in _GLOBAL_MODULE_CACHE.values() if m is not None}
-    for mod_name in list(sys.modules.keys()):
+    for mod_name in sys.modules.keys() - baseline_keys:
         if not _is_preserved_sys_module(
             mod_name, sys.modules.get(mod_name), baseline_keys, cached_ids
         ):
             sys.modules.pop(mod_name, None)
+
+
+@pytest.fixture(autouse=True)
+def _restore_import_state_after_test():
+    """Salva e ripristina in-place sys.path, sys.meta_path e __path__ dei pacchetti canonici."""
+    saved_sys_path = list(sys.path)
+    saved_meta_path = list(sys.meta_path)
+    saved_pkg_paths: List[Tuple[Any, List[str]]] = []
+    for pkg_name in _IMPORT_STATE_PKGS:
+        mod_obj = sys.modules.get(pkg_name)
+        pkg_path = getattr(mod_obj, "__path__", None) if mod_obj is not None else None
+        if pkg_path is not None:
+            saved_pkg_paths.append((mod_obj, list(pkg_path)))
+    try:
+        yield
+    finally:
+        sys.path[:] = saved_sys_path
+        sys.meta_path[:] = saved_meta_path
+        for mod_obj, orig_path in saved_pkg_paths:
+            cur_path = getattr(mod_obj, "__path__", None)
+            if isinstance(cur_path, list):
+                cur_path[:] = orig_path
+            else:
+                setattr(mod_obj, "__path__", list(orig_path))
 
 
 def _is_fast_guard_active(request: pytest.FixtureRequest) -> bool:
@@ -459,17 +483,31 @@ def _fast_guard_no_subprocess_or_sleep(
     yield
 
 
+@pytest.fixture(scope="session")
+def _nk_iso_session_root(tmp_path_factory: pytest.TempPathFactory):
+    """Crea una radice temporanea di sessione per l'isolamento veloce per-test."""
+    root = tmp_path_factory.mktemp("nk_iso")
+    yield root
+    safe_rmtree(root)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_nk_parallel_dir(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    _nk_iso_session_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """Isola NK_PARALLEL_DIR, shell LOCALAPPDATA, ledger, cache, queue e chiavi HMAC in tmp_path_factory."""
+    """Isola NK_PARALLEL_DIR, shell LOCALAPPDATA, ledger, cache, queue e chiavi HMAC per test."""
     from _internal.nk_common import nvme_storage_guards as nsg
 
-    parallel_dir = tmp_path_factory.mktemp("nk_parallel")
-    commit_train_dir = tmp_path_factory.mktemp("nk_commit_train")
-    report_key_dir = tmp_path_factory.mktemp("nk_report_sig")
-    local_appdata_dir = tmp_path_factory.mktemp("nk_local_appdata")
+    base = _nk_iso_session_root / f"t{next(_NK_ISO_COUNTER)}"
+    parallel_dir = base / "p"
+    commit_train_dir = base / "ct"
+    report_key_dir = base / "rs"
+    local_appdata_dir = base / "la"
+    os.mkdir(base)
+    os.mkdir(parallel_dir)
+    os.mkdir(commit_train_dir)
+    os.mkdir(report_key_dir)
+    os.mkdir(local_appdata_dir)
     orig_shell_fn = nsg._win32_shell_local_appdata
     orig_get_shell32 = nsg._get_shell32
 
@@ -489,68 +527,6 @@ def _isolate_nk_parallel_dir(
         str(report_key_dir / "report_signing_hmac.key"),
     )
     yield parallel_dir
-    safe_rmtree(parallel_dir)
-    safe_rmtree(commit_train_dir)
-    safe_rmtree(report_key_dir)
-    safe_rmtree(local_appdata_dir)
-
-
-@pytest.fixture(scope="session")
-def session_registry_manifest() -> Dict[str, Any]:
-    """Compatibilita fixture session_registry_manifest."""
-    p = _resolve_staged_or_prod("nk_genome/nk_registry_manifest.json")
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-
-
-@pytest.fixture(scope="session")
-def session_genome_docs() -> Dict[str, str]:
-    """Compatibilita fixture session_genome_docs."""
-    return {
-        Path(r).name: p.read_text(encoding="utf-8")
-        for r in ("nk_genome/concept_map.md", "nk_genome/structural_tree.md", "nk_genome/implementation_plan.md", "nk_genome/repo_map.md", "nk_genome/PATCH_NOTES.md")
-        if (p := _resolve_staged_or_prod(r)).is_file()
-    }
-
-
-@pytest.fixture(scope="session")
-def session_skill_files() -> Dict[str, str]:
-    """Compatibilita fixture session_skill_files."""
-    sr = WORKSPACE_ROOT / ".agents" / "skills"
-    return {
-        d.name: _resolve_staged_or_prod(f".agents/skills/{d.name}/SKILL.md").read_text(encoding="utf-8")
-        for d in (sorted(sr.iterdir()) if sr.is_dir() else ())
-        if d.is_dir() and (d / "SKILL.md").is_file()
-    }
-
-
-@pytest.fixture
-def temp_test_dir():
-    """Fornisce una directory temporanea isolata per le operazioni di test."""
-    tmp = tempfile.mkdtemp(prefix="nk_test_dir_")
-    path = Path(tmp)
-    yield path
-    safe_rmtree(path)
-
-
-@pytest.fixture
-def clean_sandbox_dir():
-    """Fornisce una directory sandbox isolata per i test."""
-    tmp = tempfile.mkdtemp(prefix="nk_sandbox_test_")
-    path = Path(tmp)
-    yield path
-    safe_rmtree(path)
-
-
-@pytest.fixture(scope="session")
-def session_router() -> Any:
-    """Istanza VibeSprintRouter condivisa a livello di sessione."""
-    return load_nk_script_module("vibe_sprint_router").VibeSprintRouter(workspace_root=WORKSPACE_ROOT)
-
-
-@pytest.fixture(scope="session")
-def session_indexer() -> Any:
-    """Istanza NKRegistryIndexer condivisa a livello di sessione."""
-    return load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=WORKSPACE_ROOT)
 
 
 @pytest.fixture

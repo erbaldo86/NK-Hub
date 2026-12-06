@@ -25,6 +25,7 @@ data/
 *.log
 *.bak*
 nk_diagnostics/
+nk_tracking/reports/
 nk_tracking/tensor_sessions/
 nk_tracking/sessions/
 nk_tracking/commit_train/

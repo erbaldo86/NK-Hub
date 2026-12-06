@@ -45,6 +45,7 @@ def _run_post_commit_consolidation(
     committed: List[Dict[str, Any]], deleted: List[str], stg_sha: str,
     bl_upd: Optional[Dict[str, Any]], exp_bl_sha: Optional[str], ct_key: Optional[Union[str, Path]],
     pre_lock_valid: bool = True, has_valid_gov_token: bool = False, attested_tier_b: bool = False,
+    attested_tier_c: bool = False, pre_refrozen_locks: Sequence[str] = (),
 ) -> Dict[str, Any]:
     if post_consolidate:
         return consolidate_post_commit(
@@ -53,6 +54,7 @@ def _run_post_commit_consolidation(
             staging_manifest_sha256=stg_sha, baseline_metrics_update=bl_upd, expected_baseline_sha256=exp_bl_sha,
             key_path=ct_key, pre_lock_valid=pre_lock_valid,
             has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b,
+            attested_tier_c=attested_tier_c, pre_refrozen_locks=pre_refrozen_locks,
         )
     close_active_tensor_session_post_commit(root, lane_id=norm_lane)
     return {}
@@ -115,6 +117,7 @@ def _is_broker_tier_a_only_batch(
         tier_res.get("effective_tier") == "TIER_A"
         and not tier_res.get("tier_b_paths")
         and not tier_res.get("tier_c_paths")
+        and not tier_res.get("tier_redline_paths")
     )
 
 
@@ -130,22 +133,36 @@ def _assert_no_reparse_in_rel_chain(root: Path, clean_rel: str) -> Path:
     return curr
 
 
+def _assert_broker_tier_eligible(tier_res: Mapping[str, Any], *, attested_tier_c: bool) -> None:
+    if tier_res.get("effective_tier") == "TIER_REDLINE" or tier_res.get("tier_redline_paths"):
+        raise TwoPhaseCommitError(
+            f"TIER_REDLINE_PROMOTION_BLOCKED: percorsi TIER_REDLINE non consentiti: {tier_res.get('tier_redline_paths')}"
+        )
+    if (tier_res.get("effective_tier") == "TIER_C" or tier_res.get("tier_c_paths")) and not attested_tier_c:
+        raise TwoPhaseCommitError(
+            f"TIER_C_PROMOTION_BLOCKED: percorsi TIER_C non consentiti con attestazione Broker: {tier_res.get('tier_c_paths')}"
+        )
+    if not tier_res.get("broker_eligible"):
+        raise TwoPhaseCommitError(
+            f"TIER_REDLINE_PROMOTION_BLOCKED: batch non idoneo al Broker (effective_tier={tier_res.get('effective_tier')})."
+        )
+
+
 def _verify_broker_tier_b_attestation_strict(
     root: Path, staging_dir: Path, staging_files: Sequence[Path], deleted_rel_paths: Sequence[str],
     reason: Optional[str], governance_token: Optional[str], stg_manifest_sha: str, broker_conv_id: Optional[str],
+    *, attested_tier_c: bool = False,
 ) -> None:
     tok_s = str(governance_token or "").strip()
     if not tok_s.lower().startswith("v2-bound:"):
         raise TwoPhaseCommitError("Promozione Broker Tier B richiede token effimero v2-bound: valido.")
     rel_paths = [p.relative_to(staging_dir).as_posix() for p in staging_files] + list(deleted_rel_paths)
     tier_res = classify_staging_tier(root, rel_paths, staging_dir=staging_dir)
-    if tier_res.get("effective_tier") == "TIER_C" or tier_res.get("tier_c_paths"):
-        raise TwoPhaseCommitError(
-            f"TIER_C_PROMOTION_BLOCKED: percorsi TIER_C non consentiti con attestazione Broker: {tier_res.get('tier_c_paths')}"
-        )
+    _assert_broker_tier_eligible(tier_res, attested_tier_c=attested_tier_c)
     authorize_governance_override(
         reason, tok_s, "broker:tier_b", staging_manifest_sha256=stg_manifest_sha,
         conv_id=broker_conv_id, allow_bound_ephemeral=True,
+        expected_tier=("TIER_C" if attested_tier_c else "TIER_B"),
     )
 
 
@@ -205,17 +222,18 @@ def _collect_tier_b_payloads(
 
 def _prepare_batch_payloads_and_deletions(
     root: Path, real_root: Path, staging_dir: Path, staging_files: List[Path], deleted_manifest: Path,
-    *, attested_tier_b: bool, allow_governance_override: bool, governance_override_reason: Optional[str],
-    overridden_paths: List[str], governance_token: Optional[str], stg_manifest_sha: str, broker_conv_id: Optional[str],
+    *, attested_tier_b: bool, attested_tier_c: bool = False, allow_governance_override: bool,
+    governance_override_reason: Optional[str], overridden_paths: List[str], governance_token: Optional[str],
+    stg_manifest_sha: str, broker_conv_id: Optional[str],
 ) -> Tuple[List[Tuple[str, Path]], List[Tuple[Path, Path, Path, bytes, str]]]:
-    if attested_tier_b:
+    if attested_tier_b or attested_tier_c:
         try:
             raw_del = parse_deleted_files_manifest(deleted_manifest)
         except ValueError as exc:
             raise TwoPhaseCommitError(str(exc)) from exc
         _verify_broker_tier_b_attestation_strict(
             root, staging_dir, staging_files, raw_del, governance_override_reason,
-            governance_token, stg_manifest_sha, broker_conv_id,
+            governance_token, stg_manifest_sha, broker_conv_id, attested_tier_c=attested_tier_c,
         )
         return _collect_tier_b_deletions(raw_del, root, real_root), _collect_tier_b_payloads(staging_files, staging_dir, root, real_root)
     validated_deletions = collect_validated_deletions(

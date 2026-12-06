@@ -3,30 +3,19 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.epistemic_firewall_rules import (
+from _internal.vibe_sprint_router.constants_core import (
     HANDOFF_V2_START_ACTIVE,
     HANDOFF_V2_START_PASSIVE,
     T12_START,
-    _AGENT_DIRECTIVE_CUE_RE,
-    _CLAUSE_BREAK_RE,
-    _DESTRUCTIVE_SHELL_RE,
-    check_passive_v2_tiered_content,
-    evaluate_epistemic_firewall_rules,
-    extract_t12_scan_lines,
-    has_unprohibited_smuggle,
-    strip_zero_width_chars,
-)
-from _internal.nk_common.prompt_linter_core import evaluate_ap_rules
-from _internal.nk_common.prompt_linter_rules import _make_lint_violation as _shared_make_lint_violation
-from _internal.vibe_sprint_router.constants_core import (
     _HANDOFF_MUTATING_ORDER_RE,
     _ORCHESTRATOR_ROLES,
     _PROHIBITION_LINE_RE,
     _READ_ONLY_ROLES,
     _SHA256_HEX64_RE,
     _normalize_input_text,
+    _strip_zero_width_chars,
 )
 from _internal.vibe_sprint_router.constants_stt import (
     _ANTI_LOOP_EXEMPT_PREFIXES,
@@ -59,6 +48,48 @@ _T12_META_LINE_RE = re.compile(
 )
 
 
+def strip_zero_width_chars(text: str) -> str:
+    """Delega localmente senza importare epistemic_firewall_rules."""
+    return _strip_zero_width_chars(text)
+
+
+def check_passive_v2_tiered_content(meta: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Delega pigramente a epistemic_firewall_rules.check_passive_v2_tiered_content."""
+    from _internal.nk_common.epistemic_firewall_rules import check_passive_v2_tiered_content as _impl
+
+    return _impl(meta)
+
+
+def evaluate_epistemic_firewall_rules(
+    text: str, mode: str = "auto", is_state_handoff: bool = False, is_brief_scope: bool = False
+) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
+    """Delega pigramente a epistemic_firewall_rules.evaluate_epistemic_firewall_rules."""
+    from _internal.nk_common.epistemic_firewall_rules import evaluate_epistemic_firewall_rules as _impl
+
+    return _impl(text, mode=mode, is_state_handoff=is_state_handoff, is_brief_scope=is_brief_scope)
+
+
+def extract_t12_scan_lines(text: str) -> Tuple[List[str], List[str]]:
+    """Delega pigramente a epistemic_firewall_rules.extract_t12_scan_lines."""
+    from _internal.nk_common.epistemic_firewall_rules import extract_t12_scan_lines as _impl
+
+    return _impl(text)
+
+
+def has_unprohibited_smuggle(line_s: str, prohibition_re: re.Pattern[str] = _PROHIBITION_LINE_RE) -> bool:
+    """Delega pigramente a epistemic_firewall_rules.has_unprohibited_smuggle."""
+    from _internal.nk_common.epistemic_firewall_rules import has_unprohibited_smuggle as _impl
+
+    return _impl(line_s, prohibition_re=prohibition_re)
+
+
+def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
+    """Delega pigramente a nk_common.prompt_linter_core.evaluate_ap_rules."""
+    from _internal.nk_common.prompt_linter_core import evaluate_ap_rules as _impl
+
+    return _impl(prompt, mode=mode)
+
+
 def is_passive_state_handoff(raw_prompt: str) -> bool:
     """Verifica un handoff passivo V2 o T12 bloccando spoofing, fence aperti e ordini mutanti."""
     norm_text = strip_zero_width_chars(_normalize_input_text(raw_prompt)).strip()
@@ -69,6 +100,12 @@ def is_passive_state_handoff(raw_prompt: str) -> bool:
         return False
     if HANDOFF_V2_START_PASSIVE.lower() not in low and T12_START.lower() not in low:
         return False
+
+    from _internal.nk_common.epistemic_firewall_rules import (
+        _AGENT_DIRECTIVE_CUE_RE,
+        _CLAUSE_BREAK_RE,
+        _DESTRUCTIVE_SHELL_RE,
+    )
 
     fw_viols, fw_meta = evaluate_epistemic_firewall_rules(
         norm_text, mode="state-handoff", is_state_handoff=True
@@ -194,6 +231,8 @@ def _make_lint_violation(
     code: str, severity: str, msg: str, rule: str = ""
 ) -> Dict[str, str]:
     """Delega a nk_common.prompt_linter_rules._make_lint_violation."""
+    from _internal.nk_common.prompt_linter_rules import _make_lint_violation as _shared_make_lint_violation
+
     return _shared_make_lint_violation(code, severity, msg, rule=rule)
 
 

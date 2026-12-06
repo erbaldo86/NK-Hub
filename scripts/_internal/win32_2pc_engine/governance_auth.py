@@ -17,6 +17,7 @@ from .nonce_store import is_nonce_replay_enforced, verify_or_consume_governance_
 
 _TOKEN_VERSION, _DEFAULT_TTL_SEC, _EPHEMERAL_MAX_TTL_SEC, _MAX_FUTURE_SKEW_SEC = "v1", 900, 60, 30
 _SUPPORTED_TOKEN_VERSIONS = frozenset(("v1", "v2"))
+_SUPPORTED_BOUND_TIERS = frozenset(("TIER_B", "TIER_C"))
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 _GOV_KEY_MUTEX_NAME = "Local\\NK_GovernanceHmacKey"
 _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -35,6 +36,12 @@ def _validate_bound_ttl(ttl_sec: Any, cap: int = _EPHEMERAL_MAX_TTL_SEC) -> int:
     if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, int) or ttl_sec <= 0 or ttl_sec > cap:
         raise TwoPhaseCommitError(f"TTL token v2-bound fuori range [1, {cap}]: {ttl_sec!r}")
     return int(ttl_sec)
+
+def _normalize_bound_tier(tier: Optional[str]) -> str:
+    eff = str(tier or "TIER_B").strip().upper()
+    if eff not in _SUPPORTED_BOUND_TIERS:
+        raise TwoPhaseCommitError(f"Tier non valido per token v2-bound: {tier!r}")
+    return eff
 
 def resolve_governance_hmac_key_path(key_path: Optional[Union[str, Path]] = None) -> Path:
     """Risolve il percorso esterno della chiave HMAC fuori dal repository con guardia reparse."""
@@ -124,11 +131,12 @@ def _build_token_payload(
 
 def _build_bound_ephemeral_payload(
     ts_val: int, ttl_val: int, nonce_val: str, conv_id: str, clean_reason: str, manifest_sha256: str,
+    *, tier: str = "TIER_B",
 ) -> bytes:
-    return b"v2-bound-ephemeral:" + canonical_json_bytes(
-        {"v": "v2-bound", "ts": ts_val, "ttl": ttl_val, "nonce": nonce_val, "conv_id": conv_id, "reason": clean_reason, "manifest": manifest_sha256},
-        exc_cls=TwoPhaseCommitError,
-    )
+    body: Dict[str, Any] = {"v": "v2-bound", "ts": ts_val, "ttl": ttl_val, "nonce": nonce_val, "conv_id": conv_id, "reason": clean_reason, "manifest": manifest_sha256}
+    if tier == "TIER_C":
+        body["tier"] = "TIER_C"
+    return b"v2-bound-ephemeral:" + canonical_json_bytes(body, exc_cls=TwoPhaseCommitError)
 
 def _normalize_bound_manifest_sha(ver: str, staging_manifest_sha256: Optional[str]) -> Optional[str]:
     """Valida il binding staging_manifest_sha256 per token governance v2."""
@@ -161,21 +169,24 @@ def mint_governance_token(
 def mint_bound_ephemeral_token(
     reason: str, conv_id: str, staging_manifest_sha256: str, *,
     ttl_sec: int = _EPHEMERAL_MAX_TTL_SEC, key_path: Optional[Union[str, Path]] = None,
-    ts: Optional[int] = None, nonce: Optional[str] = None,
+    ts: Optional[int] = None, nonce: Optional[str] = None, tier: str = "TIER_B",
 ) -> str:
-    """Conia un token effimero v2-bound: legato a manifest SHA-256, conv_id, nonce e TTL <= 60s."""
+    """Conia un token effimero v2-bound: legato a manifest SHA-256, conv_id, nonce, tier e TTL <= 60s."""
     clean_reason = str(reason or "").strip()
     if not clean_reason:
         raise TwoPhaseCommitError("Override reason mancante per mint token v2-bound.")
+    eff_tier = _normalize_bound_tier(tier)
     clean_cid, clean_manifest = _validate_bound_conv_id(conv_id), _normalize_bound_manifest_sha("v2", staging_manifest_sha256)
     if clean_manifest is None:
         raise TwoPhaseCommitError("staging_manifest_sha256 obbligatorio per token v2-bound.")
-    eff_ttl = _validate_bound_ttl(ttl_sec)
-    eff_ts, eff_nonce = _validate_nonce_and_ts(ts, nonce)
+    eff_ttl, (eff_ts, eff_nonce) = _validate_bound_ttl(ttl_sec), _validate_nonce_and_ts(ts, nonce)
     resolved = resolve_governance_hmac_key_path(key_path)
     if not resolved.exists():
         resolved = ensure_governance_hmac_key(resolved)
-    sig = hmac.new(_read_hmac_key_bytes(resolved), _build_bound_ephemeral_payload(eff_ts, eff_ttl, eff_nonce, clean_cid, clean_reason, clean_manifest), hashlib.sha256).hexdigest()
+    payload = _build_bound_ephemeral_payload(eff_ts, eff_ttl, eff_nonce, clean_cid, clean_reason, clean_manifest, tier=eff_tier)
+    sig = hmac.new(_read_hmac_key_bytes(resolved), payload, hashlib.sha256).hexdigest()
+    if eff_tier == "TIER_C":
+        return f"v2-bound:{eff_ts}:{eff_ttl}:{eff_nonce}:{clean_cid}:{clean_manifest}:TIER_C:{sig}"
     return f"v2-bound:{eff_ts}:{eff_ttl}:{eff_nonce}:{clean_cid}:{clean_manifest}:{sig}"
 
 def _assert_hex_token_parts(nonce_s: str, sig_s: str) -> None:
@@ -226,23 +237,37 @@ def _validate_token_window(ts_int: int, ttl_sec: int) -> None:
     if now - ts_int > int(ttl_sec):
         raise TwoPhaseCommitError("Token governance HMAC scaduto.")
 
+def _parse_bound_ephemeral_parts(
+    token: Optional[str], max_ttl_sec: int, expected_tier: Optional[str],
+) -> Tuple[int, int, str, str, str, str, str]:
+    parts = str(token or "").strip().split(":")
+    if len(parts) not in (7, 8) or parts[0].lower() != "v2-bound" or not parts[1].isdigit() or not parts[2].isdigit():
+        raise TwoPhaseCommitError("Token v2-bound malformato.")
+    if len(parts) == 8:
+        if parts[6].upper() != "TIER_C":
+            raise TwoPhaseCommitError("Token v2-bound malformato.")
+        tok_tier, sig_hex = "TIER_C", parts[7].lower()
+    else:
+        tok_tier, sig_hex = "TIER_B", parts[6].lower()
+    if expected_tier is not None and tok_tier != _normalize_bound_tier(expected_tier):
+        raise TwoPhaseCommitError(f"Token v2-bound tier mismatch: atteso {expected_tier}, ricevuto {tok_tier}.")
+    tok_ttl = _validate_bound_ttl(int(parts[2]), cap=min(_EPHEMERAL_MAX_TTL_SEC, int(max_ttl_sec)))
+    return int(parts[1]), tok_ttl, parts[3].lower(), _validate_bound_conv_id(parts[4]), parts[5].lower(), tok_tier, sig_hex
+
 def verify_bound_ephemeral_token(
     token: Optional[str], reason: Optional[str], *, conv_id: Optional[str] = None,
     staging_manifest_sha256: Optional[str] = None, key_path: Optional[Union[str, Path]] = None,
     max_ttl_sec: int = _EPHEMERAL_MAX_TTL_SEC, consume_nonce: bool = True,
+    expected_tier: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Verifica fail-closed token v2-bound: manifest SHA-256, conv_id obbligatorio, TTL <= 60s e nonce monouso."""
+    """Verifica fail-closed token v2-bound: manifest SHA-256, conv_id, tier, TTL <= 60s e nonce monouso."""
     clean_reason = str(reason or "").strip()
     if not clean_reason:
         raise TwoPhaseCommitError("Override reason mancante per verifica token v2-bound.")
     if isinstance(max_ttl_sec, bool) or int(max_ttl_sec) <= 0:
         raise TwoPhaseCommitError("TTL token governance non valido.")
     expected_cid = _validate_bound_conv_id(conv_id)
-    parts = str(token or "").strip().split(":")
-    if len(parts) != 7 or parts[0].lower() != "v2-bound" or not parts[1].isdigit() or not parts[2].isdigit():
-        raise TwoPhaseCommitError("Token v2-bound malformato.")
-    ts_int, tok_ttl = int(parts[1]), _validate_bound_ttl(int(parts[2]), cap=min(_EPHEMERAL_MAX_TTL_SEC, int(max_ttl_sec)))
-    nonce_hex, tok_cid, tok_man, sig_hex = parts[3].lower(), _validate_bound_conv_id(parts[4]), parts[5].lower(), parts[6].lower()
+    ts_int, tok_ttl, nonce_hex, tok_cid, tok_man, tok_tier, sig_hex = _parse_bound_ephemeral_parts(token, max_ttl_sec, expected_tier)
     if not is_valid_sha256_hex(tok_man):
         raise TwoPhaseCommitError("staging_manifest_sha256 non valido nel token v2-bound.")
     _assert_hex_token_parts(nonce_hex, sig_hex)
@@ -251,11 +276,11 @@ def verify_bound_ephemeral_token(
     _verify_bound_manifest_match(tok_man, staging_manifest_sha256, token_version="v2")
     resolved = resolve_governance_hmac_key_path(key_path)
     _validate_token_window(ts_int, tok_ttl)
-    expected_sig = hmac.new(_read_hmac_key_bytes(resolved), _build_bound_ephemeral_payload(ts_int, tok_ttl, nonce_hex, tok_cid, clean_reason, tok_man), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected_sig, sig_hex):
+    payload = _build_bound_ephemeral_payload(ts_int, tok_ttl, nonce_hex, tok_cid, clean_reason, tok_man, tier=tok_tier)
+    if not hmac.compare_digest(hmac.new(_read_hmac_key_bytes(resolved), payload, hashlib.sha256).hexdigest(), sig_hex):
         raise TwoPhaseCommitError("Firma HMAC token v2-bound non valida.")
     verify_or_consume_governance_nonce(nonce_hex, ts_int, tok_ttl, check_replay=True, consume=bool(consume_nonce))
-    return {"valid": True, "version": "v2-bound", "ts": ts_int, "ttl_sec": tok_ttl, "conv_id": tok_cid, "nonce": nonce_hex, "reason": clean_reason, "staging_manifest_sha256": tok_man, "key_path": str(resolved)}
+    return {"valid": True, "version": "v2-bound", "tier": tok_tier, "ts": ts_int, "ttl_sec": tok_ttl, "conv_id": tok_cid, "nonce": nonce_hex, "reason": clean_reason, "staging_manifest_sha256": tok_man, "key_path": str(resolved)}
 
 def _verify_governance_token_impl(
     token: Optional[str], reason: Optional[str], key_path: Optional[Union[str, Path]],
@@ -291,21 +316,22 @@ def verify_governance_token(
 def _authorize_bound_override(
     eff_token: Optional[str], clean_reason: str, conv_id: Optional[str],
     staging_manifest_sha256: Optional[str], key_path: Optional[Union[str, Path]],
-    ttl_sec: int, allow_bound_ephemeral: bool,
+    ttl_sec: int, allow_bound_ephemeral: bool, expected_tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     if not allow_bound_ephemeral:
         raise TwoPhaseCommitError("Token v2-bound vietato quando attested_tier_b=False (richiesto flusso Broker Tier B).")
     return verify_bound_ephemeral_token(
         eff_token, clean_reason, conv_id=conv_id, staging_manifest_sha256=staging_manifest_sha256,
         key_path=key_path, max_ttl_sec=min(_EPHEMERAL_MAX_TTL_SEC, int(ttl_sec)), consume_nonce=True,
+        expected_tier=expected_tier,
     )
-
 
 def authorize_governance_override(
     reason: Optional[str], token: Optional[str], context_path: str,
     key_path: Optional[Union[str, Path]] = None, ttl_sec: int = _DEFAULT_TTL_SEC,
     consume_nonce: bool = False, staging_manifest_sha256: Optional[str] = None,
     *, conv_id: Optional[str] = None, allow_bound_ephemeral: bool = False,
+    expected_tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Valida motivo >= 8 char e token v2/v2-bound (rifiuta v1 in produzione) con anti-replay."""
     clean_reason = validate_override_reason(reason, context_path)
@@ -314,7 +340,7 @@ def authorize_governance_override(
     if tok_ver == "v1":
         raise TwoPhaseCommitError("Token governance v1 rifiutato in produzione: richiesto v2 o v2-bound.")
     if tok_ver == "v2-bound":
-        return _authorize_bound_override(eff_token, clean_reason, conv_id, staging_manifest_sha256, key_path, ttl_sec, allow_bound_ephemeral)
+        return _authorize_bound_override(eff_token, clean_reason, conv_id, staging_manifest_sha256, key_path, ttl_sec, allow_bound_ephemeral, expected_tier=expected_tier)
     return verify_governance_token(
         eff_token, clean_reason, key_path=key_path, ttl_sec=ttl_sec,
         consume_nonce=is_nonce_replay_enforced(token_version=tok_ver, consume_nonce=consume_nonce),

@@ -44,10 +44,11 @@ def _manifest_file_mutex(lock_name: str) -> FailClosedNamedMutex:
 def _resolve_lane_dir_and_mutex(
     base_temp_dir: Optional[Path], lane_id: Optional[str], repo_root: Optional[Path],
 ) -> tuple[Optional[str], Path, str]:
+    _ = repo_root
     clean_lane = validate_lane_id(lane_id) if (lane_id is not None and str(lane_id).strip()) else None
     root_base = Path(base_temp_dir) if base_temp_dir else (Path(tempfile.gettempdir()) / "nk_heal_snapshots")
     eff_dir = (root_base / "lanes" / clean_lane) if clean_lane else root_base
-    return clean_lane, eff_dir, f"Local\\NK_HealSnapshots_{repo_path_hash12(repo_root or eff_dir)}"
+    return clean_lane, eff_dir, f"Local\\NK_HealSnapshots_{repo_path_hash12(eff_dir.resolve())}"
 
 
 class HealingSnapshotManager:

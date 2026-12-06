@@ -145,6 +145,3 @@ def emit_gt14_bundle_impl(
     if not ok_w:
         raise OSError(f"Impossibile scrivere il bundle GT-14 {target_out}: {err_w}")
     return bundle_payload
-
-
-run_gt14_verification_bundle = emit_gt14_bundle_impl

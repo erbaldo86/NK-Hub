@@ -10,30 +10,40 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import pkgutil
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
-for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
-if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
     import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
-from _internal.nk_common.paths import (  # noqa: E402
-    reconfigure_streams as _nk_reconfigure_streams,
-    resolve_workspace_root,
-)
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+
+from _internal.nk_common.facade_boot import init_nk_facade, resolve_facade_workspace_root  # noqa: E402
+from _internal.nk_common.paths import reconfigure_streams as _nk_reconfigure_streams  # noqa: E402
 
 init_nk_facade(__file__, pkg="rsi_convergence_engine")
-_scripts_dir = _SCRIPT_DIR
-_workspace_root = Path(resolve_workspace_root(__file__))
+_scripts_dir = Path(_SCRIPT_DIR)
+_workspace_root = Path(resolve_facade_workspace_root(__file__))
 
 _STREAMS_RECONFIGURED = False
 _LAZY_HEALING_SNAPSHOT_CLS: Any = None
@@ -46,7 +56,6 @@ _EXPORTS_LOADED = False
 _HOOKS_REGISTERED = False
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "run_ab_benchmark": ("_internal.rsi_convergence_engine.engine", "run_ab_benchmark"),
     "_CANARY_SPECS": ("_internal.rsi_convergence_engine.canary_holdout", "_CANARY_SPECS"),
     "_detect_assertion_epistemic_conflict": ("_internal.rsi_convergence_engine.canary_holdout", "_detect_assertion_epistemic_conflict"),
     "_extract_lhs_op_rhs": ("_internal.rsi_convergence_engine.canary_holdout", "_extract_lhs_op_rhs"),
@@ -126,11 +135,12 @@ def __getattr__(name: str) -> Any:
 
 _HELP_CLI_BOOL_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--verify", "Verifica Guardia G6"), ("--strict-verify", "Pytest reale fail-closed"),
-    ("--run-pytest", "Esegue suite pytest"), ("--ab-benchmark", "Legacy dismessa"),
+    ("--run-pytest", "Esegue suite pytest"),
     ("--verify-canary", "Canary Holdout read-only"), ("--emit-gt14-bundle", "Sonde GT-14 in-process"),
     ("--with-dast", "DAST overlay GT-14"), ("--scan-prod-frontend", "Audit frontend produzione"),
     ("--persist-telemetry", "Salva telemetria JSONL"), ("--strict-profile", "Rifiuta profili sconosciuti"),
-    ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"), ("--json", "Output JSON"),
+    ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"),
+    ("--with-coverage", "Misura coverage branch in benchmark pytest NVMe"), ("--json", "Output JSON"),
 )
 _HELP_CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--bundle-output", "Output JSON GT-14"), ("--sast-report", "Path report JSON SAST"),

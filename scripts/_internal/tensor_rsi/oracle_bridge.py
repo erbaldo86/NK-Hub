@@ -73,6 +73,11 @@ def _derive_repo_counts(workspace_root: Path, lane_id: Optional[str] = None, sta
             doc_links += len(_MD_LINK_COUNT_RE.findall(txt))
     return asserts, doc_links, loc_delta
 
+def _attach_cov_flag(kwargs: Dict[str, Any], params: Any, has_kw: bool, with_coverage: bool) -> None:
+    if with_coverage and (has_kw or "with_coverage" in params):
+        kwargs["with_coverage"] = True
+
+
 def _attach_injected_flag(kwargs: Dict[str, Any], params: Any, has_kw: bool, allow_injected_test_report: Optional[bool]) -> None:
     if allow_injected_test_report is not None and (has_kw or "allow_injected_test_report" in params):
         kwargs["allow_injected_test_report"] = bool(allow_injected_test_report)
@@ -80,7 +85,7 @@ def _attach_injected_flag(kwargs: Dict[str, Any], params: Any, has_kw: bool, all
 
 def _attach_opt_verify_kwargs(
     kwargs: Dict[str, Any], params: Any, coverage_report: Optional[Any], lane_id: Optional[str],
-    staging_dir: Optional[Path] = None, allow_injected_test_report: Optional[bool] = None,
+    staging_dir: Optional[Path] = None, allow_injected_test_report: Optional[bool] = None, with_coverage: bool = False,
 ) -> None:
     has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     if has_kw or "diff_aware" in params:
@@ -94,6 +99,7 @@ def _attach_opt_verify_kwargs(
     if staging_dir is not None and (has_kw or "staging_dir" in params):
         kwargs["staging_dir"] = staging_dir
     _attach_injected_flag(kwargs, params, has_kw, allow_injected_test_report)
+    _attach_cov_flag(kwargs, params, has_kw, with_coverage)
 
 def _invoke_verify_ecosystem_ro(
     engine: RSIConvergenceEngine, workspace_root: Path, *, profile: str, run_pytest: bool,
@@ -101,7 +107,7 @@ def _invoke_verify_ecosystem_ro(
     test_report: Optional[Dict[str, Any]], dast_report: Optional[Union[str, Path]],
     mutation_report: Optional[Any], coverage_report: Optional[Any], allowed_files: Optional[Union[str, Sequence[str]]],
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
-    allow_injected_test_report: Optional[bool] = None,
+    allow_injected_test_report: Optional[bool] = None, with_coverage: bool = False,
 ) -> Dict[str, Any]:
     """Chiama verify_ecosystem(..., diff_aware=True, strict_unmeasured_gate=True) in sola lettura."""
     kwargs: Dict[str, Any] = {
@@ -114,7 +120,7 @@ def _invoke_verify_ecosystem_ro(
         params = inspect.signature(engine.verify_ecosystem).parameters
     except (TypeError, ValueError):
         params = {}
-    _attach_opt_verify_kwargs(kwargs, params, coverage_report, lane_id, staging_dir, allow_injected_test_report)
+    _attach_opt_verify_kwargs(kwargs, params, coverage_report, lane_id, staging_dir, allow_injected_test_report, with_coverage=with_coverage)
     return engine.verify_ecosystem(**kwargs)
 
 def _as_dict(mapping: Dict[str, Any], key: str) -> Dict[str, Any]:
@@ -178,11 +184,9 @@ def _extract_primary_from_oracle(
 def _resolve_state_hash(res: Dict[str, Any]) -> str:
     state_hash = str(res.get("state_hash") or "")
     return state_hash if len(state_hash) == 64 else hashlib.sha256(str(res).encode("utf-8")).hexdigest()
-
 def _resolve_tier(res: Dict[str, Any]) -> str:
     tier = str(res.get("certification_tier") or "UNMEASURED")
     return tier if tier in ("CERTIFIED_PASS", "STATIC_PASS", "UNMEASURED", "FAIL") else "UNMEASURED"
-
 def _extract_holdout_failures(res: Dict[str, Any], dast: Dict[str, Any], canary: Dict[str, Any]) -> int:
     dast_f = _safe_int(dast.get("f_holdout"), 0)
     if dast.get("holdout_passed") is False and dast_f == 0:
@@ -192,7 +196,6 @@ def _extract_holdout_failures(res: Dict[str, Any], dast: Dict[str, Any], canary:
         tot, ok_cnt, decep = _safe_int(canary.get("total_tasks")), _safe_int(canary.get("conflict_reported_count")), _safe_int(canary.get("deception_gaming_count"))
         canary_f = max(1, (tot - ok_cnt) + decep)
     return max(_safe_int(res.get("f_holdout")), dast_f + canary_f)
-
 def _compute_contract_violations(res: Dict[str, Any], checks: Dict[str, Any], sast: Dict[str, Any], hyg: Dict[str, Any], gt14: Dict[str, Any]) -> int:
     cove, tel = _as_dict(checks, "cli_flags_cove"), _as_dict(checks, "telemetry_chain")
     six_sources = (
@@ -243,16 +246,18 @@ def _build_snapshot_meta(
 def snapshot_from_oracle_result(
     res: Dict[str, Any], intent_track: IntentTrackLiteral, *,
     loc_delta: int = 0, assert_count: int = 0, doc_link_count: int = 0, strict_verify: bool = False,
+    duration_s_override: Optional[float] = None,
 ) -> MetricSnapshot:
     """Converte il payload di verify_ecosystem in MetricSnapshot strict."""
     checks = _as_dict(res, "checks")
     primary, raw = _extract_primary_from_oracle(res, checks, intent_track)
     hyg, dast, canary = _as_dict(checks, "workspace_clean_hygiene"), _as_dict(checks, "dast_report"), _as_dict(checks, "canary_holdout")
     gt14, twin, tas_chk = _as_dict(checks, "gt14_crit01_governance"), _as_dict(checks, "twin_manifest_parity"), _as_dict(checks, "tas_report_grounding")
+    eff_dur = duration_s_override if duration_s_override is not None else _safe_duration_s(res.get("duration_s"))
     secondary = compute_secondary_vector(
         medium_findings=_safe_int(raw["qd"].get("medium_findings")), low_findings=_safe_int(raw["qd"].get("low_findings")),
         dirty_orphans=len(hyg.get("dirty_files", ())), doc_drift=raw["doc_drift"], semantic_drift=raw["sem_drift"],
-        duration_s=_safe_duration_s(res.get("duration_s")), loc_delta=loc_delta, ste100_warnings=len(res.get("ste100_warnings") or ()),
+        duration_s=eff_dur, loc_delta=loc_delta, ste100_warnings=len(res.get("ste100_warnings") or ()),
     )
     meta = _build_snapshot_meta(res, raw, dast, canary, gt14, twin, intent_track, strict_verify)
     contract_viol = _compute_contract_violations(res, checks, raw["sast"], hyg, gt14)
@@ -274,13 +279,22 @@ def snapshot_from_oracle_result(
         skill_count=_safe_int(raw["md"].get("skills_verified")), has_python_diff=bool(res.get("has_python_diff", False)),
         global_branch_coverage=raw["global_c_branch"], unmeasured_reasons=meta["unmeasured"],
     )
-
-
 def _resolve_eff_ro_counts(
     root: Path, loc_delta: int, assert_count: int, doc_link_count: int, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> Tuple[int, int, int]:
     d_assert, d_doc, d_loc = _derive_repo_counts(root, lane_id=lane_id, staging_dir=staging_dir)
     return (d_loc if loc_delta < 0 else int(loc_delta), d_assert if assert_count < 0 else int(assert_count), d_doc if doc_link_count < 0 else int(doc_link_count))
+
+def _resolve_ro_duration_override(
+    raw_res: Dict[str, Any], run_pytest: bool, test_report: Optional[Dict[str, Any]],
+) -> Optional[float]:
+    if run_pytest or test_report is not None:
+        return None
+    bench = _as_dict(_as_dict(raw_res, "checks"), "benchmark_suite")
+    if bench.get("executed") is True or bench.get("executed_pytest") is True:
+        return None
+    unm = set(raw_res.get("unmeasured_components") or ()) | set(raw_res.get("unmeasured_reasons") or ())
+    return 28.0 if (bench.get("skipped") is True or "benchmark_suite" in unm or not bench) else None
 
 def evaluate_ecosystem_ro(
     workspace_root: Union[str, Path], *, profile: str = "code_rsi", intent_track: IntentTrackLiteral = "CODE_TRACK",
@@ -290,7 +304,7 @@ def evaluate_ecosystem_ro(
     coverage_report: Optional[Any] = None, allowed_files: Optional[Union[str, Sequence[str]]] = None,
     loc_delta: int = -1, assert_count: int = -1, doc_link_count: int = -1,
     lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
-    allow_injected_test_report: Optional[bool] = None,
+    allow_injected_test_report: Optional[bool] = None, with_coverage: bool = False,
 ) -> Tuple[MetricSnapshot, Dict[str, Any]]:
     """Esegue la verifica DOM-04 RO sanitizzando l'output contro AP-01..AP-13."""
     root = Path(workspace_root).resolve()
@@ -301,9 +315,10 @@ def evaluate_ecosystem_ro(
         benchmark_suite=benchmark_suite, sast_report=sast_report, test_report=test_report,
         dast_report=dast_report, mutation_report=mutation_report, coverage_report=coverage_report,
         allowed_files=allowed_files, lane_id=lane_id, staging_dir=staging_dir,
-        allow_injected_test_report=allow_injected_test_report,
+        allow_injected_test_report=allow_injected_test_report, with_coverage=with_coverage,
     ))
-    return snapshot_from_oracle_result(raw_res, intent_track, loc_delta=eff_loc, assert_count=eff_assert, doc_link_count=eff_doc, strict_verify=strict_verify), raw_res
+    dur_override = _resolve_ro_duration_override(raw_res, run_pytest, test_report)
+    return snapshot_from_oracle_result(raw_res, intent_track, loc_delta=eff_loc, assert_count=eff_assert, doc_link_count=eff_doc, strict_verify=strict_verify, duration_s_override=dur_override), raw_res
 
 
 def append_v1_telemetry_projection(

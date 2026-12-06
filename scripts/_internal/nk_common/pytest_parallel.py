@@ -79,7 +79,7 @@ def resolve_worker_count(num_files: int, env: Optional[Mapping[str, str]] = None
             return max(1, min(12, num_files, int(raw)))
         except ValueError:
             raw = ""
-    return min(6, max(2, os.cpu_count() or 4), num_files)
+    return min(10, max(2, os.cpu_count() or 4), num_files)
 
 
 def _has_disqualifying_shard_args(

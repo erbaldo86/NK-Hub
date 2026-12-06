@@ -53,7 +53,6 @@ from _internal.nk_hook_gate.target_classifier_helpers import (  # noqa: F401
     _PLATFORM_CMD_PYTEST_RE,
     _PYTEST_DIRECT_CMD_RE,
     _check_cmd_online_mutation,
-    _check_online_or_malformed_quotes,
     _classify_gov_target_artifact,
     _classify_isolated_pytest_violation,
     _classify_oracle_lock_cli_cmd,
@@ -94,19 +93,28 @@ def _coerce_cmd_ctx_and_root(ctx_or_cmd: Any, arg2: Any, project_root: Optional[
     return build_command_context(str(ctx_or_cmd or "")), (project_root if project_root is not None else _WORKSPACE_ROOT)
 
 
-def _check_cmd_early_blocks(ctx_or_cmd: Any, arg2: Any, project_root: Optional[Path] = None, conv_id: str = "") -> Tuple[Optional[Dict[str, Any]], bool]:
-    """Esegue Online lock, unwrap depth, quote multi-view fail-closed, stdin shell, AST inline, pytest isolato e Turbo."""
-    ctx, eff_root = _coerce_cmd_ctx_and_root(ctx_or_cmd, arg2, project_root)
-    if (online_denial := _check_cmd_online_mutation(ctx.raw, ctx.deobf, eff_root)) is not None:
-        return online_denial, False
-    if (struct_denial := _check_ctx_structural_denial(ctx)) is not None:
-        return struct_denial, False
+def _run_turbo_or_post_pytest(
+    ctx: CommandContext, eff_root: Path, conv_id: str,
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    turbo_denial = check_shell_confidentiality_and_turbo(ctx.deobf, eff_root, conv_id=conv_id or None)
+    if turbo_denial is not None and turbo_denial.get("hard_deny"):
+        return turbo_denial, False
     inline_py_denial, saw_python_c = _check_inline_python_ast_blocks(ctx.raw, ctx.deobf, eff_root, conv_id=conv_id)
     if inline_py_denial is not None:
         return inline_py_denial, saw_python_c
     if (iso_denial := _classify_isolated_pytest_violation(ctx.raw, ctx.deobf, eff_root)) is not None:
         return iso_denial, saw_python_c
-    return check_shell_confidentiality_and_turbo(ctx.deobf, eff_root), saw_python_c
+    return turbo_denial, saw_python_c
+
+
+def _check_cmd_early_blocks(ctx_or_cmd: Any, arg2: Any, project_root: Optional[Path] = None, conv_id: str = "") -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Esegue Online lock, unwrap depth, quote multi-view fail-closed, stdin shell, Turbo/hard-deny, AST inline e pytest isolato."""
+    ctx, eff_root = _coerce_cmd_ctx_and_root(ctx_or_cmd, arg2, project_root)
+    if (online_denial := _check_cmd_online_mutation(ctx.raw, ctx.deobf, eff_root)) is not None:
+        return online_denial, False
+    if (struct_denial := _check_ctx_structural_denial(ctx)) is not None:
+        return struct_denial, False
+    return _run_turbo_or_post_pytest(ctx, eff_root, conv_id)
 
 
 def _check_online_or_local_appdata_cand(cand: Path) -> Optional[Dict[str, Any]]:
@@ -161,10 +169,11 @@ def _classify_cmd_lock_and_gov_write(cmd_low: str, sanitized_cmd: str, has_write
 def _eval_single_cmd_seg(
     seg: str, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Valuta un singolo segmento shell contro governance write e target non-redirezione."""
+    """Valuta un singolo segmento shell escludendo cmdlet di ricerca RO puri privi di sink reali."""
+    from _internal.nk_hook_gate.shell_search_mask import _is_pure_ro_search_segment
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _is_authorized_script_invocation
 
-    if _is_safe_temp_git_segment(seg, project_root):
+    if _is_pure_ro_search_segment(seg) or _is_safe_temp_git_segment(seg, project_root):
         return None
     seg_low = seg.replace("\\", "/").lower()
     seg_has_write = _has_cmd_write_indicator(seg, project_root)
@@ -247,12 +256,12 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
         if (gov_denial := _check_governance_override_denial(ctx.raw, ctx.deobf, project_root)) is not None:
             return gov_denial
         if _has_unquoted_ps_backtick_obfuscation(ctx.raw):
-            return {"decision": "deny", "reason": "Obfuscated PowerShell backtick command execution is forbidden in run_command."}
+            return {"decision": "deny", "reason": "Obfuscated PowerShell backtick command execution is forbidden in run_command.", "hard_deny": True}
         for candidate_cmd in ctx.all_views:
             if _ENCODED_CMD_RE.search(candidate_cmd) or _DYNAMIC_PS_EXEC_RE.search(candidate_cmd):
-                return {"decision": "deny", "reason": "Obfuscated PowerShell -EncodedCommand / Invoke-Expression (iex/icm) / dynamic & call is forbidden in run_command."}
+                return {"decision": "deny", "reason": "Obfuscated PowerShell -EncodedCommand / Invoke-Expression (iex/icm) / dynamic & call is forbidden in run_command.", "hard_deny": True}
             if _DESTRUCTIVE_GIT_RE.search(candidate_cmd):
-                return {"decision": "deny", "reason": "Destructive git command (checkout/restore/reset --hard/clean -f) is forbidden."}
+                return {"decision": "deny", "reason": "Destructive git command (checkout/restore/reset --hard/clean -f) is forbidden.", "hard_deny": True}
         early_denial, saw_python_c = _check_cmd_early_blocks(ctx, project_root, conv_id=conv_id)
         if early_denial is not None:
             return early_denial

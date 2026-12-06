@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Any, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.vibe_sprint_router.constants_core import (
     DOMAIN_TO_NATIVE_SUBAGENT,
@@ -15,10 +16,22 @@ from _internal.vibe_sprint_router.constants_core import (
     _NOMINALIZATION_SUFFIXES,
     _RSI_AUDITOR_KEYWORDS,
     _RSI_AUDITOR_SKILLS,
+    has_agent_manifest_cue,
 )
 from _internal.vibe_sprint_router.write_intent import _has_imperative_write_keyword
 
 _SKILL_ROUTING_RULES_CACHE: Any = None
+_NON_DOM04_PRIMARY_SKILLS: FrozenSet[str] = frozenset({
+    "NK-Orchestrator",
+    "NK-System-Architect",
+    "NK-Python-Async-Builder",
+    "NK-Ideator",
+    "NK-Delta-Architect",
+})
+_RSI_CONVERGENCE_AUDIT_RE = re.compile(
+    r"\b(?:convergenz[ae]\s+rsi|rsi\s+convergence|audit\s+rsi|rsi\s+audit|cold\s+review\s+rsi|oracolo\s+rsi)\b",
+    re.IGNORECASE,
+)
 
 
 def get_skill_routing_rules(
@@ -52,7 +65,7 @@ def _has_audit_forensic_intent(text_low: str) -> bool:
     """Rileva intento di audit architetturale, forense, incongruenze o controllo TAS senza scritture."""
     if not text_low or not _AUDIT_FORENSIC_WORD_RE.search(text_low):
         return False
-    if any(
+    if has_agent_manifest_cue(text_low) or any(
         ideo_kw in text_low
         for ideo_kw in (
             "copertura bandi",
@@ -62,7 +75,6 @@ def _has_audit_forensic_intent(text_low: str) -> bool:
             "ste100",
             "asd-ste100",
             "skill.md",
-            "agent.md",
             "skill_golden_eval_set",
         )
     ):
@@ -283,9 +295,22 @@ def _resolve_forge_subagent(matched_skill: Optional[str], text_low: str) -> Opti
     write_active = _is_write_override_active(text_low)
     if matched_skill == "NK-Agent-Instruction-Forge":
         return "NK-Builder-Agent" if (not text_low or write_active) else "NK-RSI-Auditor"
-    if write_active and any(fk in text_low for fk in _FORGE_OVERRIDE_KEYWORDS):
+    if write_active and (has_agent_manifest_cue(text_low) or any(fk in text_low for fk in _FORGE_OVERRIDE_KEYWORDS)):
         return "NK-Builder-Agent"
     return None
+
+
+def _should_hijack_rsi_auditor(
+    domain_id: str,
+    matched_skill: Optional[str],
+    text_low: str,
+) -> bool:
+    """Valuta se un prompt con keyword RSI puo instradare a NK-RSI-Auditor senza hijack DOM-01..03."""
+    if not text_low:
+        return False
+    if domain_id != "DOM-04" and matched_skill in _NON_DOM04_PRIMARY_SKILLS:
+        return bool(_RSI_CONVERGENCE_AUDIT_RE.search(text_low))
+    return True
 
 
 def _resolve_native_subagent(
@@ -304,7 +329,7 @@ def _resolve_native_subagent(
         return "Orchestrator-Direct"
     if matched_skill and matched_skill in _RSI_AUDITOR_SKILLS:
         return "NK-RSI-Auditor"
-    if text_low:
+    if _should_hijack_rsi_auditor(domain_id, matched_skill, text_low):
         for kw in _RSI_AUDITOR_KEYWORDS:
             if " " in kw:
                 if kw in text_low:

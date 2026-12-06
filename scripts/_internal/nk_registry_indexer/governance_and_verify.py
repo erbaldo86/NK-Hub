@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.nk_registry_indexer.governance_gt14 import (
     audit_gt14_crit01_entries_impl,  # noqa: F401
@@ -81,6 +81,25 @@ def _verify_integrity_shards_and_contracts(
         stg_c = self.stage_dir / "scripts" / "schemas" / "nk_catalog_contracts.py"
         if not (stg_c.is_file() or (schemas_dir / "nk_catalog_contracts.py").is_file()):
             issues.append("Contratto obbligatorio scripts/schemas/nk_catalog_contracts.py mancante.")
+
+
+def _verify_nk_gate_agent_mirrors(
+    self: Any, agent_map: Dict[str, Tuple[Path, Any]], issues: List[str]
+) -> None:
+    """Verifica parita mirror nk-gate solo per agenti legacy provenienti da .agents/agents/."""
+    nk_gate_rel = Path(".agents") / "plugins" / "nk-gate"
+    if not ((self.stage_dir / nk_gate_rel / "plugin.json").is_file() or (self.workspace_root / nk_gate_rel / "plugin.json").is_file()):
+        return
+    for ag_name, (src_ag, _st) in agent_map.items():
+        if src_ag.parent.name == "agents" and src_ag.parent.parent.name == "nk-gate":
+            continue
+        stg_ag = self.stage_dir / nk_gate_rel / "agents" / f"{ag_name}.md"
+        prod_ag = self.workspace_root / nk_gate_rel / "agents" / f"{ag_name}.md"
+        dst_ag = stg_ag if stg_ag.is_file() else prod_ag
+        if not dst_ag.is_file():
+            issues.append(f"Mirror nk-gate agents/{ag_name}.md mancante.")
+        elif dst_ag.read_bytes().replace(b"\r\n", b"\n") != src_ag.read_bytes().replace(b"\r\n", b"\n"):
+            issues.append(f"Mirror nk-gate agents/{ag_name}.md disallineato.")
 
 
 def verify_impl(self) -> Dict[str, Any]:
@@ -206,41 +225,7 @@ def verify_impl(self) -> Dict[str, Any]:
                 else:
                     unchanged_agents.add(ag_name)
 
-    nk_gate_rel = Path(".agents") / "plugins" / "nk-gate"
-    if (self.stage_dir / nk_gate_rel / "plugin.json").is_file() or (
-        self.workspace_root / nk_gate_rel / "plugin.json"
-    ).is_file():
-        for ag_name, (src_ag, _st) in agent_map.items():
-            stg_ag = self.stage_dir / nk_gate_rel / "agents" / f"{ag_name}.md"
-            prod_ag = self.workspace_root / nk_gate_rel / "agents" / f"{ag_name}.md"
-            dst_ag = stg_ag if stg_ag.is_file() else prod_ag
-            if not dst_ag.is_file():
-                issues.append(f"Mirror nk-gate agents/{ag_name}.md mancante.")
-            elif dst_ag.read_bytes().replace(b"\r\n", b"\n") != src_ag.read_bytes().replace(b"\r\n", b"\n"):
-                issues.append(f"Mirror nk-gate agents/{ag_name}.md disallineato.")
-
-        stg_rule_src = self.stage_dir / ".agents" / "rules" / "anti_crash_rules.md"
-        prod_rule_src = self.workspace_root / ".agents" / "rules" / "anti_crash_rules.md"
-        src_rule = stg_rule_src if stg_rule_src.is_file() else prod_rule_src
-        if src_rule.is_file():
-            stg_rule_dst = self.stage_dir / nk_gate_rel / "rules" / "AGENTS.md"
-            prod_rule_dst = self.workspace_root / nk_gate_rel / "rules" / "AGENTS.md"
-            dst_rule = stg_rule_dst if stg_rule_dst.is_file() else prod_rule_dst
-            if not dst_rule.is_file():
-                issues.append("Mirror nk-gate rules/AGENTS.md mancante.")
-            else:
-                dst_text = dst_rule.read_text(encoding="utf-8", errors="replace")
-                raw_src = src_rule.read_text(encoding="utf-8", errors="replace")
-                if raw_src.startswith("---"):
-                    lines = raw_src.splitlines(keepends=True)
-                    for idx in range(1, len(lines)):
-                        if lines[idx].strip() == "---":
-                            raw_src = "".join(lines[idx + 1 :]).lstrip("\r\n")
-                            break
-                if dst_text.lstrip().startswith("---"):
-                    issues.append("Mirror nk-gate rules/AGENTS.md contiene frontmatter YAML.")
-                elif dst_text.replace("\r\n", "\n") != raw_src.replace("\r\n", "\n"):
-                    issues.append("Mirror nk-gate rules/AGENTS.md disallineato.")
+    _verify_nk_gate_agent_mirrors(self, agent_map, issues)
 
     issues.extend(
         self._audit_gt14_crit01_entries(

@@ -31,6 +31,9 @@ from _internal.nk_hook_gate.shell_tokenize_helpers import (  # noqa: F401
 )
 
 _CMD_C_FLAGS = frozenset(("/c", "/k", "/r"))
+_POSIX_SH_C_VERBS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "ash"))
+_ENV_VAL_FLAGS = frozenset(("-u", "--unset", "-c", "--chdir", "-a", "--argv0"))
+_ENV_ASSIGN_TOK_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _consume_here_string_raw(cmd_str: str, idx: int, n: int) -> Optional[int]:
@@ -127,6 +130,99 @@ def _extract_cmd_c_quote_aware(chunk: str) -> str:
     return ""
 
 
+def _skip_leading_meta_tokens(toks: List[Tuple[str, str, bool]]) -> int:
+    """Salta i prefissi sintattici iniziali di shell prima del verbo di comando."""
+    idx = 0
+    while idx < len(toks) and toks[idx][1] in ("&", "(", "{", "$(", "@("):
+        idx += 1
+    return idx
+
+
+def _extract_env_split_string(toks: List[Tuple[str, str, bool]], j: int, low_t: str, unq_t: str) -> Optional[str]:
+    """Estrae il payload interno di env -S/--split-string mantenendo eventuali argomenti residui."""
+    if low_t in ("-s", "--split-string"):
+        if j + 1 >= len(toks):
+            return ""
+        inner = _clean_wrapped_inner(toks[j + 1][0])
+        rest = " ".join(t[0] for t in toks[j + 2 :]).strip()
+        return f"{inner} {rest}".strip() if rest else inner
+    if low_t.startswith(("-s=", "--split-string=")):
+        inner = _clean_wrapped_inner(unq_t.split("=", 1)[1])
+        rest = " ".join(t[0] for t in toks[j + 1 :]).strip()
+        return f"{inner} {rest}".strip() if rest else inner
+    return None
+
+
+def _env_flag_step(low_t: str, after_dd: bool) -> Tuple[int, bool]:
+    """Calcola l'avanzamento dei token per i flag di env prima del comando target."""
+    if low_t == "--":
+        return 1, True
+    if low_t in _ENV_VAL_FLAGS:
+        return 2, after_dd
+    if low_t.startswith("-"):
+        return 1, after_dd
+    return 0, after_dd
+
+
+def _extract_env_wrapper(toks: Optional[List[Tuple[str, str, bool]]]) -> str:
+    """Estrae il comando interno dopo env [-i|-u VAR|VAR=VAL|...] in modo quote-aware."""
+    if not toks:
+        return ""
+    idx = _skip_leading_meta_tokens(toks)
+    if idx >= len(toks) or _norm_cmd_verb(toks[idx][1]) != "env":
+        return ""
+    j, n, after_dd = idx + 1, len(toks), False
+    while j < n:
+        _, unq_t, was_q = toks[j]
+        low_t = unq_t.lower()
+        if not after_dd and not was_q:
+            if (split_res := _extract_env_split_string(toks, j, low_t, unq_t)) is not None:
+                return split_res
+            step, after_dd = _env_flag_step(low_t, after_dd)
+            if step > 0:
+                j += step
+                continue
+        if not was_q and _ENV_ASSIGN_TOK_RE.match(unq_t):
+            j += 1
+            continue
+        break
+    return " ".join(t[0] for t in toks[j:]).strip() if j < n else ""
+
+
+def _match_posix_sh_c_payload(toks: List[Tuple[str, str, bool]], j: int, unq_t: str, low_t: str) -> Optional[str]:
+    """Estrae il payload di -c o --command per shell POSIX se presente al token corrente."""
+    if low_t.startswith("--command="):
+        return _clean_wrapped_inner(unq_t.split("=", 1)[1])
+    if low_t == "--command" or (low_t.startswith("-") and not low_t.startswith("--") and "c" in low_t[1:]):
+        return _clean_wrapped_inner(toks[j + 1][0]) if j + 1 < len(toks) else ""
+    return None
+
+
+def _extract_posix_sh_c_wrapper(toks: Optional[List[Tuple[str, str, bool]]]) -> str:
+    """Estrae il payload di bash/sh/zsh/dash/ksh -c|-lc|--command."""
+    if not toks:
+        return ""
+    idx = _skip_leading_meta_tokens(toks)
+    if idx >= len(toks) or _norm_cmd_verb(toks[idx][1]) not in _POSIX_SH_C_VERBS:
+        return ""
+    j, n = idx + 1, len(toks)
+    while j < n:
+        _, unq_t, was_q = toks[j]
+        low_t = unq_t.lower()
+        if was_q or low_t == "--":
+            break
+        if (payload := _match_posix_sh_c_payload(toks, j, unq_t, low_t)) is not None:
+            return payload
+        if low_t in ("-o", "+o"):
+            j += 2
+            continue
+        if low_t.startswith(("-", "+")):
+            j += 1
+            continue
+        break
+    return ""
+
+
 def _append_ps_positional(chunk: str, text: str, found: List[str]) -> None:
     """Aggiunge il payload posizionale o multi-argomento PowerShell se non duplicato."""
     toks = _tokenize_shell_tokens(chunk)
@@ -136,23 +232,26 @@ def _append_ps_positional(chunk: str, text: str, found: List[str]) -> None:
         found.append(pos_inner)
 
 
+def _add_unique_inner(cand: str, orig_text: str, found: List[str]) -> None:
+    if cand and cand != orig_text and cand not in found:
+        found.append(cand)
+
+
 def _unwrap_single_chunk(chunk: str, orig_text: str, found: List[str]) -> None:
-    cmd_inner = _extract_cmd_c_quote_aware(chunk)
-    if cmd_inner and cmd_inner != orig_text and cmd_inner not in found:
-        found.append(cmd_inner)
     toks_c = _tokenize_shell_tokens(chunk)
+    cmd_inner = _extract_cmd_c_quote_aware(chunk)
+    for cand in (cmd_inner, _extract_env_wrapper(toks_c), _extract_posix_sh_c_wrapper(toks_c)):
+        _add_unique_inner(cand, orig_text, found)
     for rx in (_PS_COMMAND_WRAPPER_RE, _CMD_C_WRAPPER_RE):
         if rx is _CMD_C_WRAPPER_RE and (cmd_inner or toks_c is not None):
             continue
         m = rx.search(chunk)
-        inner = _clean_wrapped_inner(m.group(1)) if m else ""
-        if inner and inner != orig_text and inner not in found:
-            found.append(inner)
+        _add_unique_inner(_clean_wrapped_inner(m.group(1)) if m else "", orig_text, found)
     _append_ps_positional(chunk, orig_text, found)
 
 
 def _unwrap_shell_once(text: str) -> List[str]:
-    """Estrae un livello di comandi annidati da powershell -c, cmd /c (quote-aware) o scriptblock & {...}."""
+    """Estrae un livello di comandi annidati da powershell -c, cmd /c, env, bash/sh -c o & {...}."""
     found: List[str] = []
     deobf = _deobfuscate_ps_backticks(text)
     for chunk in [deobf, *(s for s in _split_shell_segments(deobf) if s != deobf)]:
@@ -184,6 +283,6 @@ def _unwrap_shell_subcommands_ex(cmd_str: str, max_depth: int = 4) -> Tuple[List
 
 
 def _unwrap_shell_subcommands(cmd_str: str) -> List[str]:
-    """Estrae ricorsivamente (fino a 4 livelli) comandi annidati powershell -c, cmd /c e & {...}."""
+    """Estrae ricorsivamente (fino a 4 livelli) comandi annidati powershell -c, cmd /c, env, bash/sh e & {...}."""
     subcommands, _ = _unwrap_shell_subcommands_ex(cmd_str, max_depth=4)
     return subcommands

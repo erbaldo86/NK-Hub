@@ -11,33 +11,36 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = (
-    _SCRIPT_DIR.parent.parent / "scripts"
-    if _SCRIPT_DIR.parent.name == ".staging"
-    else _SCRIPT_DIR
-)
-for _p in (_PROD_SCRIPTS, _SCRIPT_DIR):
-    if _p.is_dir() and str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
-if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
     import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-    for _pkg_obj, _stg_dir in (
-        (_stg_int, str(_SCRIPT_DIR / "_internal")),
-        (_stg_nkc, str(_SCRIPT_DIR / "_internal" / "nk_common")),
-    ):
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
         _cur_p = list(getattr(_pkg_obj, "__path__", ()))
         _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
 
-from _internal.nk_common.facade_boot import _prepend_pkg_overlay, init_nk_facade  # noqa: E402
+from _internal.nk_common.facade_boot import _prepend_pkg_overlay, init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="nk_compliance_checker")
-if _SCRIPT_DIR != _PROD_SCRIPTS:
-    _prepend_pkg_overlay("_internal.nk_transcript_tools", str(_SCRIPT_DIR / "_internal" / "nk_transcript_tools"))
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR:
+    _prepend_pkg_overlay("_internal.nk_transcript_tools", os.path.join(_SCRIPT_DIR, "_internal", "nk_transcript_tools"))
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "NKComplianceChecker": ("_internal.nk_compliance_checker.cli", "NKComplianceChecker"),
@@ -61,16 +64,12 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "_workspace_root": ("_internal.nk_compliance_checker.transcript_scan", "_workspace_root"),
 }
 
+_lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
+
 
 def __getattr__(name: str) -> Any:
     """Risolve pigramente i simboli del pacchetto _internal/nk_compliance_checker."""
-    target = _LAZY_EXPORT_MAP.get(name)
-    if target is not None:
-        mod = importlib.import_module(target[0])
-        val = getattr(mod, target[1])
-        globals()[name] = val
-        return val
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _lazy_getattr(name)
 
 
 def __dir__() -> List[str]:

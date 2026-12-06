@@ -17,21 +17,40 @@ Funzionalita principali:
 from __future__ import annotations
 
 import json
-import pkgutil
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
-for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
-if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
     import _internal as _stg_int, _internal.nk_common as _stg_nkc
-    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+
+from _internal.nk_common.facade_boot import (  # noqa: E402
+    init_nk_facade,
+    make_lazy_getattr,
+    resolve_facade_workspace_root,
+)
+
 init_nk_facade(__file__, pkg="ast_guard_validator")
 
 from _internal.ast_guard_validator.cli_helpers import (  # noqa: E402
@@ -44,98 +63,51 @@ from _internal.ast_guard_validator.cli_helpers import (  # noqa: E402
     format_compact_violation,
 )
 from _internal.nk_common.lane_paths import resolve_staging_dir  # noqa: E402, F401
-from _internal.nk_common.paths import resolve_workspace_root  # noqa: E402
 
-_EXPORTS_LOADED = False
-
-
-def _ensure_exports_loaded() -> Dict[str, Any]:
-    """Carica pigramente i sottomoduli AST Guard evitando import Pydantic su --help."""
-    global _EXPORTS_LOADED
-    if _EXPORTS_LOADED:
-        return globals()
-
-    from _internal.ast_guard_validator.frontend_static_checker import scan_frontend_code, scan_frontend_directory
-    from _internal.ast_guard_validator.models import (
-        PROTECTED_SECURITY_ANCHORS,
-        FunctionSignatureSnapshot,
-        GuardViolation,
-        ValidationReport,
-        ViolationType,
-        _PEP585_TYPE_ALIASES,
-        _collect_union_parts,
-        _format_canonical_union,
-        _normalize_type_annotation,
-        _normalize_type_ast_node,
-    )
-    from _internal.ast_guard_validator.quality_diff_checker import (
-        QualityDiffReport,
-        check_allowed_files,
-        check_python_quality_diff,
-        compute_file_delta_cc,
-    )
-    from _internal.ast_guard_validator.quality_diff_rules import QualityDiffViolation
-    from _internal.ast_guard_validator.reexports import (
-        _collect_resolved_module,
-        _iter_top_level_import_from,
-        _merge_symbol_from_collector,
-        _resolve_import_from_module_file,
-        _resolve_local_import_exports,
-        _resolve_local_import_roots,
-        _resolve_prod_import_roots,
-        validate_pydantic_catalog_records,
-    )
-    from _internal.ast_guard_validator.sast_checker import SASTConstructChecker
-    from _internal.ast_guard_validator.scope_checker import MODULE_DUNDERS, ScopeIntegrityChecker
-    from _internal.ast_guard_validator.signature_collector import SignatureCollector
-    from _internal.ast_guard_validator.validator import ASTGuardValidator
-    from _internal.ast_guard_validator.validator_helpers import _resolve_production_counterpart, _write_json_atomic
-
-    exported: Dict[str, Any] = {
-        "PROTECTED_SECURITY_ANCHORS": PROTECTED_SECURITY_ANCHORS,
-        "FunctionSignatureSnapshot": FunctionSignatureSnapshot,
-        "GuardViolation": GuardViolation,
-        "ValidationReport": ValidationReport,
-        "ViolationType": ViolationType,
-        "QualityDiffViolation": QualityDiffViolation,
-        "QualityDiffReport": QualityDiffReport,
-        "_PEP585_TYPE_ALIASES": _PEP585_TYPE_ALIASES,
-        "_collect_union_parts": _collect_union_parts,
-        "_format_canonical_union": _format_canonical_union,
-        "_normalize_type_annotation": _normalize_type_annotation,
-        "_normalize_type_ast_node": _normalize_type_ast_node,
-        "_collect_resolved_module": _collect_resolved_module,
-        "_iter_top_level_import_from": _iter_top_level_import_from,
-        "_merge_symbol_from_collector": _merge_symbol_from_collector,
-        "_resolve_import_from_module_file": _resolve_import_from_module_file,
-        "_resolve_local_import_exports": _resolve_local_import_exports,
-        "_resolve_local_import_roots": _resolve_local_import_roots,
-        "_resolve_prod_import_roots": _resolve_prod_import_roots,
-        "validate_pydantic_catalog_records": validate_pydantic_catalog_records,
-        "check_python_quality_diff": check_python_quality_diff,
-        "compute_file_delta_cc": compute_file_delta_cc,
-        "check_allowed_files": check_allowed_files,
-        "scan_frontend_code": scan_frontend_code,
-        "scan_frontend_directory": scan_frontend_directory,
-        "SASTConstructChecker": SASTConstructChecker,
-        "MODULE_DUNDERS": MODULE_DUNDERS,
-        "ScopeIntegrityChecker": ScopeIntegrityChecker,
-        "SignatureCollector": SignatureCollector,
-        "ASTGuardValidator": ASTGuardValidator,
-        "_resolve_production_counterpart": _resolve_production_counterpart,
-        "_write_json_atomic": _write_json_atomic,
-    }
-    globals().update(exported)
-    _EXPORTS_LOADED = True
-    return globals()
+_LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
+    "PROTECTED_SECURITY_ANCHORS": ("_internal.ast_guard_validator.models", "PROTECTED_SECURITY_ANCHORS"),
+    "FunctionSignatureSnapshot": ("_internal.ast_guard_validator.models", "FunctionSignatureSnapshot"),
+    "GuardViolation": ("_internal.ast_guard_validator.models", "GuardViolation"),
+    "ValidationReport": ("_internal.ast_guard_validator.models", "ValidationReport"),
+    "ViolationType": ("_internal.ast_guard_validator.models", "ViolationType"),
+    "QualityDiffViolation": ("_internal.ast_guard_validator.quality_diff_rules", "QualityDiffViolation"),
+    "QualityDiffReport": ("_internal.ast_guard_validator.quality_diff_checker", "QualityDiffReport"),
+    "_PEP585_TYPE_ALIASES": ("_internal.ast_guard_validator.models", "_PEP585_TYPE_ALIASES"),
+    "_collect_union_parts": ("_internal.ast_guard_validator.models", "_collect_union_parts"),
+    "_format_canonical_union": ("_internal.ast_guard_validator.models", "_format_canonical_union"),
+    "_normalize_type_annotation": ("_internal.ast_guard_validator.models", "_normalize_type_annotation"),
+    "_normalize_type_ast_node": ("_internal.ast_guard_validator.models", "_normalize_type_ast_node"),
+    "_collect_resolved_module": ("_internal.ast_guard_validator.reexports", "_collect_resolved_module"),
+    "_iter_top_level_import_from": ("_internal.ast_guard_validator.reexports", "_iter_top_level_import_from"),
+    "_merge_symbol_from_collector": ("_internal.ast_guard_validator.reexports", "_merge_symbol_from_collector"),
+    "_resolve_import_from_module_file": ("_internal.ast_guard_validator.reexports", "_resolve_import_from_module_file"),
+    "_resolve_local_import_exports": ("_internal.ast_guard_validator.reexports", "_resolve_local_import_exports"),
+    "_resolve_local_import_roots": ("_internal.ast_guard_validator.reexports", "_resolve_local_import_roots"),
+    "_resolve_prod_import_roots": ("_internal.ast_guard_validator.reexports", "_resolve_prod_import_roots"),
+    "validate_pydantic_catalog_records": ("_internal.ast_guard_validator.reexports", "validate_pydantic_catalog_records"),
+    "check_python_quality_diff": ("_internal.ast_guard_validator.quality_diff_checker", "check_python_quality_diff"),
+    "compute_file_delta_cc": ("_internal.ast_guard_validator.quality_diff_checker", "compute_file_delta_cc"),
+    "check_allowed_files": ("_internal.ast_guard_validator.quality_diff_checker", "check_allowed_files"),
+    "scan_frontend_code": ("_internal.ast_guard_validator.frontend_static_checker", "scan_frontend_code"),
+    "scan_frontend_directory": ("_internal.ast_guard_validator.frontend_static_checker", "scan_frontend_directory"),
+    "SASTConstructChecker": ("_internal.ast_guard_validator.sast_checker", "SASTConstructChecker"),
+    "MODULE_DUNDERS": ("_internal.ast_guard_validator.scope_checker", "MODULE_DUNDERS"),
+    "ScopeIntegrityChecker": ("_internal.ast_guard_validator.scope_checker", "ScopeIntegrityChecker"),
+    "SignatureCollector": ("_internal.ast_guard_validator.signature_collector", "SignatureCollector"),
+    "ASTGuardValidator": ("_internal.ast_guard_validator.validator", "ASTGuardValidator"),
+    "_resolve_production_counterpart": ("_internal.ast_guard_validator.validator_helpers", "_resolve_production_counterpart"),
+    "_write_json_atomic": ("_internal.ast_guard_validator.validator_helpers", "_write_json_atomic"),
+}
+_lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
 
 
 def __getattr__(name: str) -> Any:
     """Espone in modo trasparente la facciata AST Guard al primo accesso."""
-    ns = _ensure_exports_loaded()
-    if name in ns:
-        return ns[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _lazy_getattr(name)
+
+
+def __dir__() -> List[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORT_MAP))
 
 
 def _expand_py_files_from_targets(
@@ -171,11 +143,10 @@ def _collect_direct_targets_and_files(
 def main() -> int:
     parser = _build_cli_parser()
     args = parser.parse_args()
-    _ensure_exports_loaded()
     from _internal.ast_guard_validator.validator import ASTGuardValidator
     from _internal.ast_guard_validator.validator_helpers import _resolve_production_counterpart, _write_json_atomic
 
-    workspace_root = Path(resolve_workspace_root(__file__)).resolve()
+    workspace_root = Path(resolve_facade_workspace_root(__file__)).resolve()
     lane_id_arg = getattr(args, "lane_id", None)
 
     def _fail_closed_missing(msg: str) -> int:

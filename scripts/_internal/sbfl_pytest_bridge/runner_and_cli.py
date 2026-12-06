@@ -6,6 +6,7 @@ import argparse
 import importlib
 import inspect
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -74,33 +75,38 @@ def _append_pytest_iso_flags(cmd: Sequence[str] | str, basetemp_dir: Path) -> Se
     return out
 
 
+def _replace_path_variants(text: str, variants: Sequence[str], replacement: str) -> str:
+    """Sostituisce varianti di percorso gestendo match case-insensitive su Windows via normcase."""
+    if not text:
+        return text
+    ci = os.path.normcase("A") != "A"
+    out = text
+    norm_out = os.path.normcase(out) if ci else out
+    for v in variants:
+        if not v:
+            continue
+        if ci:
+            if os.path.normcase(v) in norm_out:
+                out = re.sub(re.escape(v), lambda _m, rep=replacement: rep, out, flags=re.IGNORECASE)
+                norm_out = os.path.normcase(out)
+        elif v in out:
+            out = out.replace(v, replacement)
+    return out
+
+
 def _rewrite_cmd_for_mirror(cmd: Sequence[str] | str, src_root: Path, mirror_dir: Path) -> Sequence[str] | str:
     variants = tuple(dict.fromkeys((str(src_root), src_root.as_posix(), str(src_root).replace("/", "\\"))))
     mirror_posix = mirror_dir.as_posix()
     if isinstance(cmd, str):
-        res = cmd
-        for v in variants:
-            if v and v in res:
-                res = res.replace(v, mirror_posix)
-        return res
-    out: List[str] = []
-    for part in cmd:
-        s = str(part)
-        for v in variants:
-            if v and v in s:
-                s = s.replace(v, mirror_posix)
-        out.append(s)
-    return out
+        return _replace_path_variants(cmd, variants, mirror_posix)
+    return [_replace_path_variants(str(part), variants, mirror_posix) for part in cmd]
 
 
 def _normalize_mirror_output(text: str, mirror_dir: Path) -> str:
     if not text:
         return text
-    out = text
-    for pref in (f"{mirror_dir.as_posix()}/", f"{str(mirror_dir)}\\", mirror_dir.as_posix(), str(mirror_dir)):
-        if pref:
-            out = out.replace(pref, "")
-    return out
+    prefs = (f"{mirror_dir.as_posix()}/", f"{str(mirror_dir)}\\", mirror_dir.as_posix(), str(mirror_dir))
+    return _replace_path_variants(text, prefs, "")
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:

@@ -15,6 +15,9 @@ _REQ_INLINE_SPLIT_RE = re.compile(r"\s+(?=(?:[-*+]\s+)?R\d+\s*:)")
 _REQ_INLINE_DETECT_RE = re.compile(r"(?:^|\s)(?:[-*+]\s+)?R\d+\s*:")
 _BULLET_NUM_SPLIT_RE = re.compile(r"\s+(?=\d+\)\s+)")
 _BULLET_NUM_DETECT_RE = re.compile(r"(?:^|\s)\d+\)\s+")
+_BULLET_LIST_SPLIT_RE = re.compile(r"\s+(?=[-*]\s+\S)")
+_BULLET_LIST_DETECT_RE = re.compile(r"(?:^|\s)[-*]\s+\S")
+_BULLET_PREFIX_RE = re.compile(r"^[-*]\s+")
 _REQ_PREFIX_RE = re.compile(r"^R\d+\s*:\s*", re.IGNORECASE)
 _VALID_CID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
@@ -33,11 +36,13 @@ def _safe_truncate_slice(text: str, max_len: int) -> str:
 
 
 def _split_single_clause_segment(seg_clean: str) -> List[str]:
-    """Suddivide un segmento singolo su R1..Rn inline o elenchi numerati."""
+    """Suddivide un segmento singolo su R1..Rn inline, elenchi numerati o puntati."""
     if len(_REQ_INLINE_DETECT_RE.findall(seg_clean)) >= 2:
         return _REQ_INLINE_SPLIT_RE.split(seg_clean)
     if len(_BULLET_NUM_DETECT_RE.findall(seg_clean)) >= 2:
         return _BULLET_NUM_SPLIT_RE.split(seg_clean)
+    if len(_BULLET_LIST_DETECT_RE.findall(seg_clean)) >= 2:
+        return _BULLET_LIST_SPLIT_RE.split(seg_clean)
     return [seg_clean]
 
 
@@ -49,7 +54,7 @@ def _split_requirement_clauses(cleaned_prompt: str) -> List[str]:
         if len(seg_clean) < 3:
             continue
         for part in _split_single_clause_segment(seg_clean):
-            p_clean = part.strip(" .;")
+            p_clean = _BULLET_PREFIX_RE.sub("", part.strip(" .;")).strip(" .;")
             if len(p_clean) >= 3:
                 raw_clauses.append(p_clean)
     if len(raw_clauses) > _MAX_REQUIREMENT_CLAUSES:

@@ -129,12 +129,6 @@ class RepoSnapshotCache:
             for key in self._stats:
                 self._stats[key] = 0
 
-    def reset_stats(self) -> None:
-        """Azzera i contatori telemetrici mantenendo le voci valide in cache."""
-        with self._lock:
-            for key in self._stats:
-                self._stats[key] = 0
-
 
 _GLOBAL_REPO_SNAPSHOT_CACHE = RepoSnapshotCache()
 

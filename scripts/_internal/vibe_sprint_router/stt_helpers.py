@@ -10,9 +10,8 @@ from _internal.vibe_sprint_router.constants_stt import (
     _ANALYTICAL_INTERROGATIVE_PREFIXES, _BP_ANY_RE, _BP_DIRETTO_RE, _BP_RAW_RE, _CAMEL_GLUED_RE, _CODE_SPAN_RE,
     _EXPLICIT_BYPASS_NEG_RES, _FIRST_WORD_RE, _MULTI_SPACE_RE, _NODE_SELECTIONS, _ONBOARDING_TRIGGERS,
     _PUNCT_NORM_RE, _SALTA_GATE_RE, _SENT_SPLIT_RE, _SHELL_META_EXEMPT_BLOCKERS, _STT_INDEPENDENT_ACTION_START_RE,
-    _VOICE_CORRECTION_PATTERNS, _VOICE_SELF_CORRECTION_MARKERS, _normalize_trigger_text,
+    _STT_PHONETIC_REPLACEMENTS, _VOICE_CORRECTION_PATTERNS, _VOICE_SELF_CORRECTION_MARKERS, _normalize_trigger_text,
 )
-from _internal.vibe_sprint_router.prompt_linter import _is_anti_loop_confirmation
 from _internal.vibe_sprint_router.write_intent import _has_imperative_write_keyword
 
 _VOICE_TRIGGER_TOKENS: Tuple[str, ...] = ("scusa", "anzi", "meglio", "volevo", "praticamente")
@@ -102,8 +101,21 @@ def _apply_self_correction_marker(masked: str, marker: str, m_pat: re.Pattern[st
     return _choose_self_corrected_text(marker, before_part, after_part, last_clause, " ".join(sent_parts[:-1]).strip())
 
 
+def _apply_phonetic_replacements(masked: str, voice_corrections: List[str]) -> str:
+    """Corregge omofonie STT note preservando i code span gia mascherati."""
+    low = masked.lower()
+    if "disarm" not in low and "disworm" not in low:
+        return masked
+    for src_phrase, pat, target_phrase in _STT_PHONETIC_REPLACEMENTS:
+        if pat.search(masked):
+            masked = pat.sub(target_phrase, masked)
+            voice_corrections.append(f"{src_phrase} -> {target_phrase}")
+    return masked
+
+
 def _apply_voice_corrections(masked: str, voice_corrections: List[str]) -> str:
     """Rimuove i filler vocali e applica le auto-correzioni STT in sequenza."""
+    masked = _apply_phonetic_replacements(masked, voice_corrections)
     masked_low = masked.lower()
     if not any(tok in masked_low for tok in _VOICE_TRIGGER_TOKENS):
         return masked
@@ -148,4 +160,8 @@ def _is_exempt_short_trigger(text_low: str) -> bool:
     if len(text_low) > 256 or any(meta in text_low for meta in _SHELL_META_EXEMPT_BLOCKERS):
         return False
     norm = _MULTI_SPACE_RE.sub(" ", _PUNCT_NORM_RE.sub(" ", text_low)).strip()
-    return norm in _NODE_SELECTIONS or _normalize_trigger_text(text_low) in _ONBOARDING_TRIGGERS or _is_anti_loop_confirmation(text_low)
+    if norm in _NODE_SELECTIONS or _normalize_trigger_text(text_low) in _ONBOARDING_TRIGGERS:
+        return True
+    from _internal.vibe_sprint_router.prompt_linter import _is_anti_loop_confirmation
+
+    return _is_anti_loop_confirmation(text_low)

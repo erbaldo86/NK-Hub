@@ -10,7 +10,7 @@ if [ -n "${1:-}" ]; then
 fi
 REQ_PROFILE="$(printf '%s' "${NK_MODEL_PROFILE:-generation}" | tr '[:upper:]' '[:lower:]')"
 case "$REQ_PROFILE" in
-    generation|carbon|neon|pro|flash|argon|standard) export NK_MODEL_PROFILE="$REQ_PROFILE" ;;
+    generation|carbon|carbon_gen|neon|pro|flash|argon|standard) export NK_MODEL_PROFILE="$REQ_PROFILE" ;;
     *) export NK_MODEL_PROFILE="generation" ;;
 esac
 
@@ -29,7 +29,7 @@ fi
 
 echo "========================================================="
 echo "Inizializzazione NK Hub Generation (v1.0.0-Generation)"
-echo "Profilo: NK_MODEL_PROFILE=$NK_MODEL_PROFILE (supporta generation|carbon|neon|pro|flash|argon|standard; default generation, fallback carbon)"
+echo "Profilo: NK_MODEL_PROFILE=$NK_MODEL_PROFILE (supporta generation|carbon|carbon_gen|neon|pro|flash|argon|standard; default generation, fallback carbon)"
 echo "========================================================="
 
 mkdir -p "../.agents"
@@ -109,7 +109,7 @@ if [ -f "scripts/nk_registry_indexer.py" ]; then
 fi
 if [ -f "scripts/nk_sovereign_mcp.py" ]; then
     MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$PY_CMD" -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
-    printf '%s\n' "$MCP_SMOKE_OUT" | "$PY_CMD" -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 8, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tool')"
+    printf '%s\n' "$MCP_SMOKE_OUT" | "$PY_CMD" -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 9, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tool')"
 fi
 if [ -f "scripts/rsi_convergence_engine.py" ] && [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale RSI (SSOT: nk_tracking/quality_baseline.json)..."

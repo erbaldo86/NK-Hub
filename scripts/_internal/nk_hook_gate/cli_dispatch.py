@@ -5,10 +5,31 @@ from __future__ import annotations
 import importlib
 import json
 import os
-import sys
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from _internal.nk_hook_gate.core_env import _READ_ONLY_TOOLS_SET, _WORKSPACE_ROOT
+from _internal.nk_hook_gate.cli_dispatch_helpers import (  # noqa: F401
+    _STAGING_CMD_KEYS,
+    _STAGING_FAST_TOOLS,
+    _STAGING_SENSITIVE_TOKENS,
+    _STAGING_TARGET_KEYS,
+    _chain_has_reparse,
+    _check_shadow_hard_deny_override,
+    _collect_proj_root_candidates,
+    _emit_json,
+    _emit_shadow_write_gate_resp,
+    _ensure_hmac_key_if_missing,
+    _extract_shadow_cmd_str,
+    _extract_single_staging_target,
+    _fast_staging_write_gate_resp,
+    _format_write_gate_output,
+    _init_session_hmac_keys_safe,
+    _is_unsafe_staging_raw_path,
+    _is_valid_hmac_key_file,
+    _match_candidate_hub_root,
+    _resolve_proj_root_path,
+    _resolve_verified_staging_lane,
+)
+from _internal.nk_hook_gate.core_env import _READ_ONLY_TOOLS_SET
 from _internal.nk_hook_gate.json_io import (
     _extract_args_dict,
     _extract_tool_identity,
@@ -23,12 +44,10 @@ from _internal.nk_hook_gate.json_io import (
 
 if TYPE_CHECKING:
     import argparse
-    from pathlib import Path
 else:
     from types import SimpleNamespace
 
     argparse = SimpleNamespace(Namespace=Any)
-    Path = Any
 
 _RO_FAST_PATH_KEYS = (
     "TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path",
@@ -53,61 +72,6 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _match_candidate_hub_root(cand_p: Path) -> Optional[Path]:
-    """Seleziona cand_p o cand_p/NK_Hub privilegiando scripts/ prima di .staging/."""
-    nk_sub = cand_p / "NK_Hub"
-    for marker in ("scripts", ".staging"):
-        if (cand_p / marker).is_dir():
-            return cand_p
-        if (nk_sub / marker).is_dir():
-            return nk_sub.resolve()
-    return None
-
-
-def _collect_proj_root_candidates(payload: Dict[str, Any]) -> list[str]:
-    candidates: list[str] = []
-    ws_paths = payload.get("workspacePaths") or payload.get("workspace_paths")
-    if isinstance(ws_paths, (list, tuple)):
-        candidates.extend(item.strip() for item in ws_paths if isinstance(item, str) and item.strip())
-    for key in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd"):
-        if isinstance(val := payload.get(key), str) and val.strip():
-            candidates.append(val.strip())
-    return candidates
-
-
-def _resolve_proj_root_path(raw_root: Optional[str], payload: Optional[Dict[str, Any]] = None) -> Path:
-    """Risolve la root effettiva da CLI o da payload JSON (workspacePaths, projectRoot, cwd)."""
-    from pathlib import Path
-
-    if isinstance(raw_root, str) and raw_root.strip():
-        return Path(raw_root.strip()).resolve()
-    if isinstance(payload, dict):
-        existing_dirs: list[Path] = []
-        for raw_c in _collect_proj_root_candidates(payload):
-            try:
-                cand_p = Path(raw_c).resolve()
-            except OSError:
-                continue
-            if cand_p.is_dir():
-                existing_dirs.append(cand_p)
-                if (matched := _match_candidate_hub_root(cand_p)) is not None:
-                    return matched
-        if existing_dirs:
-            return existing_dirs[0]
-    return Path(_WORKSPACE_ROOT)
-
-
-def _format_write_gate_output(res: Dict[str, Any], native_contract: bool) -> Dict[str, Any]:
-    """Normalizza la risposta write-gate secondo il contratto nativo ProtoJSON."""
-    if not native_contract:
-        return res
-    if "decision" not in res:
-        return {"decision": "allow"}
-    if res.get("reason"):
-        return {"decision": str(res["decision"]), "reason": str(res["reason"])}
-    return {"decision": str(res["decision"])}
 
 
 def _ro_exact_dirs() -> tuple[str, ...]:
@@ -190,17 +154,6 @@ def _fast_readonly_write_gate_resp(args: argparse.Namespace, payload: Dict[str, 
     return _eval_ro_deep_resp(tool_name, ro_args, args, payload, conv_id)
 
 
-def _init_session_hmac_keys_safe() -> None:
-    try:
-        from _internal.nk_common.report_signing import ensure_report_signing_hmac_key
-        from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key
-
-        ensure_session_grant_hmac_key()
-        ensure_report_signing_hmac_key()
-    except (ImportError, OSError, ValueError) as exc:
-        sys.stderr.write(f"[SESSION-START-KEY-WARN] {exc}\n")
-
-
 def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> int:
     """Inizializza integrity anchor, chiavi HMAC S-OMEGA ed emette riepilogo session-start."""
     from _internal.nk_hook_gate.integrity_and_fasttrack import _handle_integrity
@@ -221,13 +174,13 @@ def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[
             f"(Fast-Stat: status={int_status}, cache_hit={cache_hit}, profile={profile_low}). "
             "[RULE-00.6] Emit visible L0 Conceptual Mirror in content before ask_question (content_len > 0 mandatory)."
         )
-        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg_txt}}]}, ensure_ascii=True))
+        _emit_json({"injectSteps": [{"systemMessage": {"systemMessage": msg_txt}}]})
     else:
-        print(json.dumps({
+        _emit_json({
             "status": "OK", "profile": profile_low, "pythonutf8": "1",
             "cache_hit": cache_hit, "integrity_status": int_status,
             "fast_stat": {"status": int_status, "cache_hit": cache_hit, "profile": profile_low},
-        }, ensure_ascii=True))
+        })
     return 0
 
 
@@ -238,7 +191,7 @@ def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[
             warn_ft = f"[RULE-01] Fast-Track streak ({streak_val} > 12). Delegate work via invoke_subagent."
             if args.shadow:
                 _log_shadow_decision(conv_id, "fasttrack", args.event, {"ephemeralMessage": warn_ft})
-            print(json.dumps({"injectSteps": [{"ephemeralMessage": warn_ft}]}, ensure_ascii=True))
+            _emit_json({"injectSteps": [{"ephemeralMessage": warn_ft}]})
         else:
             print("{}")
         return 0
@@ -247,9 +200,29 @@ def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[
         print("{}")
         return 0
     if args.native_contract and res.get("ephemeralMessage"):
-        print(json.dumps({"injectSteps": [{"ephemeralMessage": res["ephemeralMessage"]}]}, ensure_ascii=True))
+        _emit_json({"injectSteps": [{"ephemeralMessage": res["ephemeralMessage"]}]})
         return 0
-    print(json.dumps(res, ensure_ascii=True))
+    _emit_json(res)
+    return 0
+
+
+def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
+    malformed_pre = stdin_parse_error or (args.event == "PreToolUse" and not payload and not (args.target or args.command))
+    if malformed_pre:
+        res: Dict[str, Any] = {"decision": "deny", "reason": "Malformed or empty JSON payload on PreToolUse hook (fail-closed)."}
+    else:
+        if (fast_ro := _fast_readonly_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
+            print(fast_ro)
+            return 0
+        if (fast_stg := _fast_staging_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
+            print(fast_stg)
+            return 0
+        from _internal.nk_hook_gate.write_gate import _handle_write_gate
+
+        res = _handle_write_gate(payload, _resolve_proj_root_path(args.project_root, payload), args.strict_external, args.target, args.command, args.content, conv_id=conv_id)
+    if args.shadow and not res.get("hard_deny"):
+        return _emit_shadow_write_gate_resp(args, conv_id, payload, res)
+    _emit_json(_format_write_gate_output(res, args.native_contract))
     return 0
 
 
@@ -269,30 +242,14 @@ def dispatch_hook_cli(args: argparse.Namespace) -> int:
     if args.subcommand == "fasttrack":
         return _handle_fasttrack_cli(args, conv_id, payload)
     if args.subcommand == "write-gate":
-        malformed_pre = stdin_parse_error or (args.event == "PreToolUse" and not payload and not (args.target or args.command))
-        if malformed_pre:
-            res: Dict[str, Any] = {"decision": "deny", "reason": "Malformed or empty JSON payload on PreToolUse hook (fail-closed)."}
-        else:
-            if (fast_ro := _fast_readonly_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
-                print(fast_ro)
-                return 0
-            from _internal.nk_hook_gate.write_gate import _handle_write_gate
-
-            res = _handle_write_gate(payload, _resolve_proj_root_path(args.project_root, payload), args.strict_external, args.target, args.command, args.content, conv_id=conv_id)
-        if args.shadow:
-            if res.get("decision") in ("deny", "ask"):
-                _log_shadow_decision(conv_id, "write-gate", args.event, res)
-            print(json.dumps({"decision": "allow"} if args.native_contract else {}, ensure_ascii=True))
-            return 0
-        print(json.dumps(_format_write_gate_output(res, args.native_contract), ensure_ascii=True))
-        return 0
+        return _handle_write_gate_cli(args, conv_id, payload, stdin_parse_error)
     if args.subcommand == "session-start":
         return _handle_session_start(args, conv_id, payload)
     if args.subcommand == "integrity":
         from _internal.nk_hook_gate.integrity_and_fasttrack import _handle_integrity
 
         res, code = _handle_integrity(conv_id, _resolve_proj_root_path(args.project_root, payload), args.init, args.check)
-        print(json.dumps(res, ensure_ascii=True))
+        _emit_json(res)
         return code
     if args.subcommand == "stop-evidence":
         from _internal.nk_hook_gate.stop_evidence_cli import _handle_stop_evidence_cli

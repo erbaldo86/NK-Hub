@@ -7,7 +7,6 @@ Contiene solo DTO Pydantic v2 strict e funzioni di hashing deterministiche (zero
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import time
 from typing import Any, Dict, List, Literal, Optional, Sequence
@@ -32,13 +31,13 @@ EventType = Literal[
 
 
 def canonical_json_bytes(data: Dict[str, Any]) -> bytes:
-    """Genera byte JSON UTF-8 deterministici con chiavi ordinate."""
-    return json.dumps(
-        data,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
+    """Genera byte JSON UTF-8 deterministici con chiavi ordinate delegando a staging_manifest."""
+    try:
+        from _internal.nk_common.staging_manifest import canonical_json_bytes as _canon_bytes
+    except ImportError:
+        from scripts._internal.nk_common.staging_manifest import canonical_json_bytes as _canon_bytes
+
+    return _canon_bytes(data)
 
 
 def sha256_hex(data: bytes) -> str:

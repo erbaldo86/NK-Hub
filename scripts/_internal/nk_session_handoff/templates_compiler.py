@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import threading
 import time
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -17,6 +15,7 @@ from _internal.nk_common.epistemic_firewall_rules import (
     HANDOFF_V2_START_PASSIVE, T12_END, T12_START, redact_pii_deterministic,
 )
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.io import atomic_write_bytes
 from _internal.nk_session_handoff.constants import (
     _FILE_HASH_LOCK, _FILE_HASH_MEMO, _dynamic_code_fence, _workspace_root,
 )
@@ -42,6 +41,19 @@ def _sanitize_handoff_prose(raw_text: str, fallback: str) -> str:
     clean = (raw_text or fallback).strip() or fallback
     redacted, _ = redact_pii_deterministic(clean)
     return _AP14_SCRUB_RE.sub("[FILTERED]", redacted)
+
+
+def _write_intent_brief_atomic(ib_file: Path, raw_bytes: bytes) -> None:
+    """Scrive atomicamente l'Intent Brief e aggiorna la cache hash in memoria."""
+    ok, err = atomic_write_bytes(ib_file, raw_bytes, ensure_parent=True, fsync_data=True)
+    if not ok:
+        raise OSError(err or f"Scrittura Intent Brief fallita su {ib_file}")
+    try:
+        st = ib_file.stat()
+        with _FILE_HASH_LOCK:
+            _FILE_HASH_MEMO[str(ib_file)] = (st.st_mtime_ns, st.st_size, hashlib.sha256(raw_bytes).hexdigest())
+    except OSError:
+        return
 
 
 def persist_intent_brief(brief_id: str, prompt_text: str, project_root: str = "") -> Path:
@@ -75,22 +87,7 @@ def persist_intent_brief(brief_id: str, prompt_text: str, project_root: str = ""
         f"- **Project Root:** `{effective_proj}`\n- **Prompt Block SHA-256:** `{block_sha256}`\n\n"
         f"## Prompt Integrale e Vincoli Operativi\n\n{prompt_block}\n"
     )
-    raw_bytes = content.encode("utf-8")
-    tmp_file = ib_file.with_name(f"{ib_file.name}.tmp.{os.getpid()}.{threading.get_ident()}")
-    try:
-        with open(tmp_file, "wb") as fh:
-            fh.write(raw_bytes)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_file, ib_file)
-    finally:
-        tmp_file.unlink(missing_ok=True)
-    try:
-        st = ib_file.stat()
-        with _FILE_HASH_LOCK:
-            _FILE_HASH_MEMO[str(ib_file)] = (st.st_mtime_ns, st.st_size, hashlib.sha256(raw_bytes).hexdigest())
-    except OSError:
-        pass
+    _write_intent_brief_atomic(ib_file, content.encode("utf-8"))
     return ib_file
 
 

@@ -155,7 +155,7 @@ def sync_nvme_base_cache(
     resolved = Path(proj_root).resolve()
     h12 = repo_path_hash12(resolved)
     raw_root, raw_dir, base_root, base_dir = _resolve_safe_base_cache_dirs(cache_root, h12)
-    with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=5000):
+    with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=20000):
         _assert_safe_cache_paths(raw_root, raw_dir, base_root, base_dir)
         src_index = _collect_source_index(
             resolved, subdir_names, ignore_fn, root_file_filter, is_safe_dir_fn
@@ -182,7 +182,7 @@ def clone_nvme_base_to_mirror(
     m_path = Path(mirror_dir)
     _assert_safe_mirror_dir(m_path)
     h12 = repo_path_hash12(repo_root_hint) if repo_root_hint is not None else base_cache_dir.name
-    with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=5000):
+    with FailClosedNamedMutex(f"Local\\NK_NvmeBaseCache_{h12}", wait_ms=20000):
         _assert_safe_mirror_dir(m_path)
         shutil.copytree(
             base_cache_dir,

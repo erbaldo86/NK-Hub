@@ -267,7 +267,6 @@ def test_c058_auto_heal_2strike_and_sbfl_repair(tmp_path: Path) -> None:
         assert {"ok": rep_ok.success, "cyc": rep_ok.cycles_used, "fail": rep_ok.final_failed, "esc": rep_ok.escalation_required, "dk": rep_ok.rsi_delta} == {"ok": True, "cyc": 1, "fail": 0, "esc": False, "dk": 0}
 
 
-
 def test_g5_healing_snapshot_rollback_paths(tmp_path: Path) -> None:
     """Copre rollback_to_snapshot, cleanup e oracle_evaluator_l3 expectations/evaluator_core/models_and_dom."""
     from _internal.oracle_evaluator_l3 import evaluator_core as ora_core, expectations as ora_exp
@@ -403,10 +402,7 @@ def test_c054_sbfl_bridge_core_mirror_and_run_diagnose(tmp_path: Path, monkeypat
 
 
 def test_c053_rsi_engine_cli_dispatch_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """[C-053] Copre run_rsi_cli (--ab-benchmark, --verify-canary, --emit-gt14-bundle, --vibe-check, --test-report err)."""
-    assert rsi_engine.run_ab_benchmark(tmp_path)["status"] == "RETIRED"
-    assert rsi_engine.run_rsi_cli(["--ab-benchmark", "--root", str(tmp_path)]) == 1
-    assert json.loads(capsys.readouterr().out)["status"] == "RETIRED"
+    """[C-053] Copre run_rsi_cli (--verify-canary, --emit-gt14-bundle, --vibe-check, --test-report err)."""
     assert rsi_engine.run_rsi_cli(["--verify-canary", "--root", str(tmp_path)]) in (0, 1)
     capsys.readouterr()
 

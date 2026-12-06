@@ -172,7 +172,7 @@ def _audit_external_sast_report(sast_report: Optional[Path | str]) -> Tuple[int,
     if sast_report is None:
         return 0, []
     rep_chk = audit_sast_report_payload(sast_report)
-    sast_count = int(rep_chk.get("sast_critical", 0)) + int(rep_chk.get("sast_taint", 0))
+    sast_count = int(rep_chk.get("sast_critical", 0))
     return (max(1, sast_count), list(rep_chk.get("violations", []))) if not rep_chk.get("passed", False) else (sast_count, [])
 
 

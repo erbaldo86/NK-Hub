@@ -30,6 +30,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "nk_hook_gate.py",
             "nk_acs_fastguard.py",
             "nk_sovereign_mcp.py",
+            "nk_mission_hub.py",
             "tensor_rsi.py",
             "schemas/dual_ledgers.py",
             "schemas/dual_ledgers_models.py",
@@ -196,6 +197,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "nk_context_sentry.py",
             "nk_session_handoff.py",
             "quality_baseline_manager.py",
+            "schemas/handoff_contracts.py",
         ],
         "keywords": [
             "memory",

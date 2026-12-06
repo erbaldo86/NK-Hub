@@ -67,22 +67,37 @@ def _resolve_merge_base_seq(root: Path, norm_parent: str, sub_names: List[str], 
     return min(seqs) if seqs else -1
 
 
-def _cleanup_after_promote(
-    root: Path, norm_parent: str, sublanes: List[Tuple[str, Path]], cleanup_sublanes: bool, release_sublanes: bool
+def _cleanup_sublanes_entries(
+    root: Path, sublanes: List[Tuple[str, Path]], cleanup_sublanes: bool, release_sublanes: bool,
 ) -> None:
-    lanes_to_release = list(sublanes) if release_sublanes else []
     for _sub_id, sub_dir in sublanes:
         if cleanup_sublanes and sub_dir.exists():
             safe_rmtree(sub_dir)
-    for lid in [sid for sid, _ in lanes_to_release] + [norm_parent]:
+    if not release_sublanes:
+        return
+    for sid, _ in sublanes:
         try:
-            close_active_tensor_session_post_commit(root, lane_id=lid)
+            close_active_tensor_session_post_commit(root, lane_id=sid)
         except (OSError, ValueError, TwoPhaseCommitError):
             pass
         try:
-            release_lane(root, lid, None, force=True)
+            release_lane(root, sid, None, force=True)
         except (OSError, ValueError):
             pass
+
+
+def _cleanup_after_promote(
+    root: Path, norm_parent: str, sublanes: List[Tuple[str, Path]], cleanup_sublanes: bool, release_sublanes: bool
+) -> None:
+    _cleanup_sublanes_entries(root, sublanes, cleanup_sublanes, release_sublanes)
+    try:
+        close_active_tensor_session_post_commit(root, lane_id=norm_parent)
+    except (OSError, ValueError, TwoPhaseCommitError):
+        pass
+    try:
+        release_lane(root, norm_parent, None, force=True)
+    except (OSError, ValueError):
+        pass
 
 
 def _promote_parent_tree(
@@ -155,15 +170,33 @@ def _materialize_snapshot_and_promote(
         safe_rmtree(snap_dir)
 
 
-def _materialize_and_promote_locked(
+def _materialize_parent_only_unlocked(
+    root: Path, norm_parent: str, parent_stg: Path, sublanes: List[Tuple[str, Path]], tmp_merge: Path,
+    merged_files: Dict[str, Tuple[str, Path]], merged_deletes: List[str], src_hashes: Dict[str, str],
+    *, cleanup_sublanes: bool, release_sublanes: bool,
+) -> None:
+    assert_safe_staging_ancestors(root / ".staging", parent_stg, uses_lane=True)
+    _assert_no_reparse_in_chain(root, parent_stg, "parent staging")
+    snap_dir = Path(tempfile.mkdtemp(prefix=f"nk_parent_snap_{norm_parent}_")).resolve()
+    try:
+        parent_existed = _snapshot_parent_staging(parent_stg, snap_dir)
+        try:
+            _materialize_parent_verified(root, parent_stg, norm_parent, tmp_merge, merged_files, merged_deletes, src_hashes)
+        except Exception:
+            _restore_parent_staging_snapshot(parent_stg, snap_dir, parent_existed)
+            raise
+        _cleanup_sublanes_entries(root, sublanes, cleanup_sublanes, release_sublanes)
+    finally:
+        safe_rmtree(snap_dir)
+
+
+def _materialize_and_promote_unlocked(
     root: Path, norm_parent: str, parent_stg: Path, sublanes: List[Tuple[str, Path]], tmp_merge: Path,
     merged_files: Dict[str, Tuple[str, Path]], merged_deletes: List[str], src_hashes: Dict[str, str], **kw: Any,
 ) -> Tuple[Dict[str, Any], bool]:
-    merge_mutex = f"Local\\NK_SublaneMerge_{repo_path_hash12(root)}_{norm_parent}"
-    with Win32NamedMutex(merge_mutex, timeout_ms=15000, is_path=False):
-        assert_safe_staging_ancestors(root / ".staging", parent_stg, uses_lane=True)
-        _assert_no_reparse_in_chain(root, parent_stg, "parent staging")
-        return _materialize_snapshot_and_promote(root, norm_parent, parent_stg, sublanes, tmp_merge, merged_files, merged_deletes, src_hashes, kw)
+    assert_safe_staging_ancestors(root / ".staging", parent_stg, uses_lane=True)
+    _assert_no_reparse_in_chain(root, parent_stg, "parent staging")
+    return _materialize_snapshot_and_promote(root, norm_parent, parent_stg, sublanes, tmp_merge, merged_files, merged_deletes, src_hashes, kw)
 
 
 def _collect_merge_sources(root: Path, norm_parent: str, sublanes: List[Tuple[str, Path]]) -> Tuple[Path, List[Tuple[str, Path]]]:
@@ -177,23 +210,25 @@ def _collect_merge_sources(root: Path, norm_parent: str, sublanes: List[Tuple[st
     return parent_stg, merge_sources
 
 
-def _evaluate_pre_promote_gate(root: Path, tmp_merge: Path, norm_parent: str, use_commit_train: bool, run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]]) -> Dict[str, Any]:
+def _evaluate_pre_promote_gate(
+    root: Path, tmp_merge: Path, norm_parent: str, use_commit_train: bool,
+    run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]], merge_only: bool = False,
+) -> Dict[str, Any]:
     if run_combined_gate_fn is not None:
         return run_combined_gate_fn(tmp_merge, norm_parent)
-    return _run_structural_merge_check(tmp_merge, norm_parent) if use_commit_train else _run_default_combined_gate(root, tmp_merge, norm_parent)
+    if merge_only or use_commit_train:
+        return _run_structural_merge_check(tmp_merge, norm_parent)
+    return _run_default_combined_gate(root, tmp_merge, norm_parent)
 
 
-def consolidate_sublanes_and_promote(
-    repo_root: Optional[Union[str, Path]], parent_lane: str, *, sublane_ids: Optional[Sequence[str]] = None,
-    base_seq: int = -1, milestone: Optional[str] = None, use_commit_train: bool = True,
-    run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]] = None,
-    cleanup_sublanes: bool = True, release_sublanes: bool = True, allow_governance_override: bool = False,
-    governance_override_reason: Optional[str] = None, governance_token: Optional[str] = None,
-    sandbox_report: Optional[Union[str, Path, Dict[str, Any]]] = None, git_sync: bool = False,
-    verify_baseline: bool = False, key_path: Optional[Union[str, Path]] = None, queue_path: Optional[Union[str, Path]] = None,
+def _consolidate_sublanes_unlocked(
+    root: Path, norm_parent: str, *, sublane_ids: Optional[Sequence[str]], base_seq: int, milestone: Optional[str],
+    use_commit_train: bool, run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]],
+    cleanup_sublanes: bool, release_sublanes: bool, allow_governance_override: bool,
+    governance_override_reason: Optional[str], governance_token: Optional[str],
+    sandbox_report: Optional[Union[str, Path, Dict[str, Any]]], git_sync: bool, verify_baseline: bool,
+    key_path: Optional[Union[str, Path]], queue_path: Optional[Union[str, Path]], merge_only: bool,
 ) -> Dict[str, Any]:
-    """Fonde le sub-lane disgiunte su NVMe preservando parent_stg, verifica SHA-256 e promuove."""
-    root, norm_parent = _resolve_repo_root(repo_root), validate_lane_id(parent_lane)
     sublanes = _resolve_explicit_sublanes(root, norm_parent, sublane_ids) if sublane_ids is not None else discover_sublanes(root, norm_parent)
     sub_names = [sid for sid, _ in sublanes]
     if not sublanes:
@@ -206,10 +241,20 @@ def consolidate_sublanes_and_promote(
     tmp_merge = Path(tempfile.mkdtemp(prefix=f"nk_sublane_merge_{norm_parent}_")).resolve()
     try:
         src_hashes = _materialize_tmp_with_hashes(root, tmp_merge, merged_files, merged_deletes)
-        gate_res = _evaluate_pre_promote_gate(root, tmp_merge, norm_parent, use_commit_train, run_combined_gate_fn)
+        gate_res = _evaluate_pre_promote_gate(root, tmp_merge, norm_parent, use_commit_train, run_combined_gate_fn, merge_only=merge_only)
         if not bool(gate_res.get("passed")):
             return {"passed": False, "status": "COMBINED_GATE_FAILED", "parent_lane": norm_parent, "sublanes": sub_names, "gate_result": gate_res}
-        promo_res, promo_ok = _materialize_and_promote_locked(
+        if merge_only:
+            _materialize_parent_only_unlocked(
+                root, norm_parent, parent_stg, sublanes, tmp_merge, merged_files, merged_deletes, src_hashes,
+                cleanup_sublanes=cleanup_sublanes, release_sublanes=release_sublanes,
+            )
+            return {
+                "passed": True, "status": "MERGED_TO_PARENT_STAGING", "parent_lane": norm_parent,
+                "sublanes": sub_names, "merged_files": sorted(merged_files.keys()),
+                "merged_deletes": sorted(merged_deletes), "gate_result": gate_res, "promote_result": None,
+            }
+        promo_res, promo_ok = _materialize_and_promote_unlocked(
             root, norm_parent, parent_stg, sublanes, tmp_merge, merged_files, merged_deletes, src_hashes,
             base_seq=eff_base_seq, milestone=milestone, use_commit_train=use_commit_train,
             run_combined_gate_fn=run_combined_gate_fn, cached_gate_res=gate_res,
@@ -225,3 +270,28 @@ def consolidate_sublanes_and_promote(
         "parent_lane": norm_parent, "sublanes": sub_names, "merged_files": sorted(merged_files.keys()),
         "gate_result": gate_res, "promote_result": promo_res,
     }
+
+
+def consolidate_sublanes_and_promote(
+    repo_root: Optional[Union[str, Path]], parent_lane: str, *, sublane_ids: Optional[Sequence[str]] = None,
+    base_seq: int = -1, milestone: Optional[str] = None, use_commit_train: bool = True,
+    run_combined_gate_fn: Optional[Callable[[Path, str], Dict[str, Any]]] = None,
+    cleanup_sublanes: bool = True, release_sublanes: bool = True, allow_governance_override: bool = False,
+    governance_override_reason: Optional[str] = None, governance_token: Optional[str] = None,
+    sandbox_report: Optional[Union[str, Path, Dict[str, Any]]] = None, git_sync: bool = False,
+    verify_baseline: bool = False, key_path: Optional[Union[str, Path]] = None, queue_path: Optional[Union[str, Path]] = None,
+    merge_only: bool = False,
+) -> Dict[str, Any]:
+    """Fonde le sub-lane disgiunte su NVMe sotto mutex atomico preservando parent_stg e verifica SHA-256."""
+    root, norm_parent = _resolve_repo_root(repo_root), validate_lane_id(parent_lane)
+    merge_mutex = f"Local\\NK_SublaneMerge_{repo_path_hash12(root)}_{norm_parent}"
+    with Win32NamedMutex(merge_mutex, timeout_ms=15000, is_path=False):
+        return _consolidate_sublanes_unlocked(
+            root, norm_parent, sublane_ids=sublane_ids, base_seq=base_seq, milestone=milestone,
+            use_commit_train=use_commit_train, run_combined_gate_fn=run_combined_gate_fn,
+            cleanup_sublanes=cleanup_sublanes, release_sublanes=release_sublanes,
+            allow_governance_override=allow_governance_override,
+            governance_override_reason=governance_override_reason, governance_token=governance_token,
+            sandbox_report=sandbox_report, git_sync=git_sync, verify_baseline=verify_baseline,
+            key_path=key_path, queue_path=queue_path, merge_only=merge_only,
+        )

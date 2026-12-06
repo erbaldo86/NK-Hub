@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Test Grid G0 Integration L2 (C-008, C-010) con sottoprocessi reali e mirror NVMe."""
+"""Test Grid G0 Integration L2 (C-008, C-010, C-079) con sottoprocessi reali e mirror NVMe."""
 
 from __future__ import annotations
 
@@ -226,30 +226,33 @@ def test_c008_isolated_test_runner_nvme_mirror_and_grid_tier(tmp_path: Path) -> 
     assert res["mirror_cleaned"] is True
     assert itr.is_temp_workspace(Path(res["mirror_dir"])) is True
 
+    tia_ws = _build_mini_tia_ws(tmp_path / "tia_iso")
+    (tia_ws / "scripts" / "vibe_sprint_router.py").write_text('"""stub."""\n', encoding="utf-8")
     args_ok = SimpleNamespace(
         full_grid=False, grid_tier="T1", targets=None,
         changed=["scripts/vibe_sprint_router.py"], lane_id=None,
     )
-    targets_t1, plan = pr._resolve_grid_isolated_targets(args_ok, WORKSPACE_ROOT, ("-q",))
+    targets_t1, plan = pr._resolve_grid_isolated_targets(args_ok, tia_ws, ("-q",))
     assert "tests/test_g0_p0_fast.py" in targets_t1
     assert "tests/test_g2_fast.py" in targets_t1
     assert plan is not None
     with pytest.raises(ValueError):
-        pr._resolve_grid_isolated_targets(args_ok, WORKSPACE_ROOT, ("-k", "foo"))
+        pr._resolve_grid_isolated_targets(args_ok, tia_ws, ("-k", "foo"))
 
 
-def test_c010_test_grid_selector_cli_changed_tiers_and_caps() -> None:
+def test_c010_test_grid_selector_cli_changed_tiers_and_caps(tmp_path: Path) -> None:
     """Verifica C-010: CLI test_grid_selector.py per --changed, --tier T1/T2/T3 e --check-caps."""
     tgs = load_nk_script_module("test_grid_selector")
+    mini_arg = str(_build_mini_tia_ws(tmp_path))
     ws_arg = str(WORKSPACE_ROOT)
     rc1, out1, _ = call_script_main_captured(
-        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T1", "--workspace-root", ws_arg, "--json"]
+        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T1", "--workspace-root", mini_arg, "--json"]
     )
     rc2, out2, _ = call_script_main_captured(
-        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T2", "--workspace-root", ws_arg, "--json"]
+        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T2", "--workspace-root", mini_arg, "--json"]
     )
     rc3, out3, _ = call_script_main_captured(
-        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T3", "--workspace-root", ws_arg, "--json"]
+        tgs, ["--changed", "scripts/nk_session_bootstrap.py", "--tier", "T3", "--workspace-root", mini_arg, "--json"]
     )
     rc_caps, out_caps, _ = call_script_main_captured(
         tgs, ["--check-caps", "--workspace-root", ws_arg, "--json"]
@@ -825,7 +828,7 @@ def test_g0_lr_error_paths_and_authorize_claim_refresh_branches(
     ):
         assert got == exp
 
-    now_box[0] += 2000.0
+    now_box[0] += 8000.0
     with pytest.raises(TimeoutError, match="Lease TTL"):
         lr.authorize_lane_child(repo, "l_err", "cid_o", "cid_c")
     with pytest.raises(TimeoutError, match="Lease TTL"):
@@ -1001,11 +1004,17 @@ def test_g0_pr_ensure_paths_reconfigure_and_cli_branches(
     ahs = load_nk_script_module("async_heartbeat_signaler")
     ep = load_nk_script_module("env_capability_probe")
 
+    import _internal as _int_pkg
+    orig_sys_path = list(sys.path)
+    orig_int_path = list(_int_pkg.__path__)
     fake_stg_sc = tmp_path / ".staging" / "scripts"
     (fake_stg_sc / "_internal" / "nk_common").mkdir(parents=True)
-    pr._prepend_stg_pkg_paths(fake_stg_sc)
-    import _internal as _int_pkg
-    assert str(fake_stg_sc / "_internal") in list(_int_pkg.__path__)
+    try:
+        pr._prepend_stg_pkg_paths(fake_stg_sc)
+        assert str(fake_stg_sc / "_internal") in list(_int_pkg.__path__)
+    finally:
+        sys.path[:] = orig_sys_path
+        _int_pkg.__path__[:] = orig_int_path
 
     with monkeypatch.context() as mp:
         mp.setattr(pr.sys, "platform", "linux")
@@ -1304,7 +1313,7 @@ def test_g0_api_cache_retry_context_headers_and_stats(
     sc1.close()
     sc2.close()
     cli_outs = list(map(lambda av: call_script_main_captured(dac, av)[0], (["--scope", "g0_scope_a", "--stats"], ["--scope", "g0_scope_a", "--health"], ["--scope", "g0_scope_a", "--clear"], ["--scope", "g0_scope_a", "--force-refresh"], ["--scope", "g0_scope_a"])))
-    monkeypatch.delenv("NK_FORCE_NETWORK_REFRESH", raising=False)
+    os.environ.pop("NK_FORCE_NETWORK_REFRESH", None)
     assert (sc2_miss, sc1.db_path != sc2.db_path, cli_outs) == (None, True, [0, 0, 0, 0, 0])
 
 
@@ -1411,3 +1420,52 @@ def test_g0_preflight_checker_cleanup_wal_and_retention(tmp_path: Path) -> None:
     ):
         assert got == exp
     _exercise_checker_branches(ws, chk)
+
+
+@pytest.mark.integration
+def test_g0_somega_m10_deepcopy_and_m13_deselected() -> None:
+    """[S-OMEGA] Copre M-10 deepcopy thresholds/config e M-13 deselected/skipped metrics."""
+    from _internal.dast_sandbox_runner import e2e_pytest_helpers as ep
+    from _internal.nk_common import thresholds as thr
+    from _internal.tensor_rsi import config_loader as cl
+    from _internal.win32_2pc_engine import delta_regate_helpers as drh
+
+    t1 = thr.load_saturation_thresholds(workspace_root=WORKSPACE_ROOT)
+    t1["profiles"]["generation"]["_probe_m10"] = -1
+    t2 = thr.load_saturation_thresholds(workspace_root=WORKSPACE_ROOT)
+    c1 = cl.load_tensor_v3_config(workspace_root=WORKSPACE_ROOT)
+    c1["profiles"]["code_rsi"]["_probe_m10"] = 1
+    c2 = cl.load_tensor_v3_config(workspace_root=WORKSPACE_ROOT)
+    pm = ep._build_pytest_metrics(0, "2 passed, 1 deselected in 0.10s", "", 0.1)
+    pm_sk = ep._build_parallel_pytest_metrics({"rc": 0, "log_text": "1 passed, 1 skipped in 0.1s", "duration_s": 0.1}, Path("nonexistent.xml"))
+    inv_bad = drh._eval_fast_mode_invariants({"passed": 2, "failed": 0, "errors": 0, "skipped": 0, "deselected": 1}, True, True, 0)
+    inv_ok = drh._eval_fast_mode_invariants({"passed": 2, "failed": 0, "errors": 0, "skipped": 0, "deselected": 1}, True, True, 0, allow_deselected=True)
+    assert ("_probe_m10" not in t2["profiles"]["generation"], "_probe_m10" not in c2["profiles"]["code_rsi"]) == (True, True)
+    assert (pm["passed"], pm["tests_deselected"], pm["tests_failed"], pm_sk["passed"], inv_bad[0], inv_ok[0]) == (False, 1, 0, False, False, True)
+
+
+@pytest.mark.integration
+def test_g0_c079_paths_stdlib_s_and_platform_runner_safe_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[C-079] Copre import -S pure stdlib di paths/paths_helpers e platform_runner safe_subprocess_run/main."""
+    import subprocess
+    import platform_runner as pr
+    from _internal.nk_common import paths as p
+
+    scripts_dir = str(Path(p.__file__).resolve().parents[2])
+    rc_s = subprocess.run(
+        [sys.executable, "-S", "-c", "import _internal.nk_common.paths, _internal.nk_common.paths_helpers"],
+        env=dict(os.environ, PYTHONPATH=scripts_dir), capture_output=True, text=True, check=False,
+    )
+    assert rc_s.returncode == 0, rc_s.stderr
+
+    pr._ensure_nk_common_paths()
+    rc_ok, out_ok, _ = pr.safe_subprocess_run([sys.executable, "-c", "print('w2db_ok')"], cwd=tmp_path, timeout=5.0)
+    rc_nf, _, err_nf = pr.safe_subprocess_run(["__missing_w2db_bin__"], cwd=tmp_path)
+    monkeypatch.setattr(sys, "argv", ["platform_runner.py", "--cmd", f'"{sys.executable}" -c "print(42)"'])
+    rc_cli = pr.main()
+    assert (rc_ok, "w2db_ok" in out_ok, rc_nf, "[FILE_NOT_FOUND]" in err_nf, rc_cli, "42" in capsys.readouterr().out) == (0, True, 127, True, 0, True)
+    monkeypatch.setattr(sys, "argv", ["platform_runner.py"])
+    with pytest.raises(SystemExit):
+        pr.main()

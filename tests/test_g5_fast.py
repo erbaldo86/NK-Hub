@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Test L1 veloci per Griglia G5 (C-051, C-052, C-053, C-054, C-055, C-057, C-059)."""
+"""Test L1 veloci per Griglia G5 (C-051, C-052, C-053, C-054, C-055, C-057, C-059, C-088)."""
 
 from __future__ import annotations
 
@@ -10,13 +10,12 @@ import importlib
 import json
 import math
 import os
-import subprocess
 import sys
 import tempfile
 import time
 import types
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict, List
 
 import pytest
 
@@ -31,7 +30,7 @@ from _internal.healing_snapshot_rollback.manager_and_cli import HealingSnapshotM
 from _internal.healing_snapshot_rollback.models_and_io import FitnessVerdict  # noqa: E402
 from _internal.nk_transcript_tools import constants as ntt_const, locate_and_compliance as ntt_comp, locate_helper as ntt_loc, oracle_and_grounding as ntt_ora, prompt_and_ste100 as ntt_ste  # noqa: E402
 from _internal.oracle_evaluator_l3 import evaluator_core as ora_core, gate_validators as ora_gv  # noqa: E402
-from _internal.rsi_convergence_engine import benchmark_and_vibe, canary_holdout, constants as rsi_const, eco_audits, ecosystem_gates_ext, ecosystem_verify, engine as rsi_engine, gt14_probes, profiles as rsi_profiles, report_sanitizers, sast_scanner, vibe_report_helpers  # noqa: E402
+from _internal.rsi_convergence_engine import benchmark_and_vibe, canary_holdout, constants as rsi_const, eco_audits, ecosystem_gates_ext, ecosystem_verify, ecosystem_verify_helpers as evh, engine as rsi_engine, gt14_probes, profiles as rsi_profiles, report_sanitizers, sast_scanner, vibe_report_helpers  # noqa: E402
 from _internal.rsi_convergence_engine.constants import RSIDefectVector  # noqa: E402
 from _internal.rsi_convergence_engine.engine import RSIConvergenceEngine  # noqa: E402
 from _internal.sbfl_pytest_bridge import bridge_core as sbfl_bridge, frame_extractor as sbfl_frame, matrix_engine as sbfl_mat, models as sbfl_models, runner_and_cli as sbfl_cli, scoring_helpers  # noqa: E402
@@ -538,13 +537,12 @@ def test_w2_ecosystem_verify_requires_qv2_100_and_exposes_has_python_diff(tmp_pa
     """C-053: Verifica q_v2>=100.0 per CONVERGED_OPTIMAL e propagazione has_python_diff."""
     from _internal.rsi_convergence_engine.constants import RSIIterationRecord
     from _internal.rsi_convergence_engine.ecosystem_gates_ext import finalize_ecosystem_verify_ext
-    from _internal.rsi_convergence_engine.ecosystem_verify import _resolve_ecosystem_status_and_pass
 
     hyg_ok = {"workspace_clean_hygiene": {"passed": True}}
     q_low = {"g_hard": 1, "q_v2": 99.9, "delta_hard": 0, "gaming_penalty": 0, "certification_tier": "CERTIFIED_PASS", "sort_key": [1, 0, 99.9], "has_python_diff": True}
     q_top = {**q_low, "q_v2": 100.0, "sort_key": [1, 0, 100.0]}
-    assert _resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg_ok, q_low) == ("REFINING", False)
-    assert _resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg_ok, q_top) == ("CONVERGED_OPTIMAL", True)
+    assert ecosystem_verify._resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg_ok, q_low) == ("REFINING", False)
+    assert ecosystem_verify._resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg_ok, q_top) == ("CONVERGED_OPTIMAL", True)
 
     eng = RSIConvergenceEngine(workspace_root=tmp_path)
     out = finalize_ecosystem_verify_ext(eng, tmp_path, "code_rsi", RSIDefectVector(), 0, 100.0, "a" * 64, q_top, "CONVERGED_OPTIMAL", True, False, [], [], {}, [], [], RSIIterationRecord, 1)
@@ -688,7 +686,7 @@ def test_g5_eco_audits_dry_run_quality_and_verify(tmp_path: Path) -> None:
 
 
 def test_g5_auto_heal_slice_tokens_karpathy_and_loaders(tmp_path: Path) -> None:
-    """Copre trim_code_slice_tokens, KarpathySlicer, classify_failure, normalize_test_command e DSPy."""
+    """Copre trim_code_slice_tokens, KarpathySlicer, classify_failure e normalize_test_command."""
     empty_sl = heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="")
     assert heal_ms.trim_code_slice_tokens(empty_sl, max_tokens=10)[1] == 0
     long_sl = heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="one two three four five six")
@@ -718,9 +716,6 @@ def test_g5_auto_heal_slice_tokens_karpathy_and_loaders(tmp_path: Path) -> None:
     heal_ms._ensure_sbfl_bridge_loaded()
     heal_ms._ensure_rsi_loaded()
     heal_ms._ensure_ast_guard_loaded()
-    hook = heal_ms.DSPyTelemetryHook(tmp_path / "dspy.jsonl")
-    hook.record_run(heal_schemas.DSPyTelemetryRecord(run_id="S1", task_name="a.py", cycles_total=1, final_status="CONVERGED", cycles_telemetry=[]))
-    assert (tmp_path / "dspy.jsonl").is_file()
 
 
 def test_g5_auto_heal_cli_parser_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1237,7 +1232,6 @@ def test_wd3_sbfl_relpath_and_skipped_xfailed_parse(tmp_path: Path) -> None:
 def test_wd3_auto_heal_compaction_and_oracle_actual_content() -> None:
     """[W_D3] Verifica blocco allow_compaction, runner helpers e actual_is_content=True in Oracle."""
     from _internal.auto_heal_pipeline import runner as ah_run
-    from _internal.oracle_evaluator_l3 import evaluator_core as ora_core
 
     fv = ah_run.FitnessVerdict
     ah_pairs = (
@@ -1320,7 +1314,6 @@ def test_g5_rsi_engine_static_methods_and_dispatch(tmp_path: Path) -> None:
         (RSIConvergenceEngine.get_max_iterations("unknown"), 4),
         (RSIConvergenceEngine.is_converged(RSIDefectVector(tests_passed=3, tests_total=3)), True),
         (RSIConvergenceEngine.is_converged(RSIDefectVector(tests_failed=1, tests_total=3)), False),
-        (eng.run_ab_benchmark()["status"], "RETIRED"),
         (eng.snapshot_mgr is not None, True),
         (eng._load_staging_deleted_set(tmp_path), set()),
         (ag_p, str(tmp_path / ".agents")),
@@ -1753,3 +1746,597 @@ def test_g5_somega_pure_stdlib_ast_and_mcp_issue_deny(
     monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(key_p))
     res = hc.dispatch_tool_call("nk_session_grant_control", {"action": "issue", "conv_id": "c_fast_1"}, repo)
     assert (bad_imports, res["status"], res["reason"], "report_signature" in res) == ([], "DENIED", "grant_issue_forbidden_in_mcp", True)
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_w3_rsi_engine_with_coverage_and_diff_aware(tmp_path: Path) -> None:
+    """[W3] Verifica inoltro with_coverage=True su CLI/verify_ecosystem e diff_aware doc vs .py."""
+    from _internal.rsi_convergence_engine import cli as rsi_cli
+
+    ws_doc = tmp_path / "ws_doc_w3"
+    (ws_doc / ".staging" / "docs").mkdir(parents=True)
+    (ws_doc / "scripts").mkdir()
+    (ws_doc / ".staging" / "docs" / "guide.md").write_text("# Guida\n", encoding="utf-8")
+    ws_py = tmp_path / "ws_py_w3"
+    (ws_py / ".staging" / "scripts").mkdir(parents=True)
+    (ws_py / ".staging" / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
+
+    seen_calls: list[dict[str, object]] = []
+
+    class _FakeEng:
+        def __init__(self, workspace_root: Path, root: Path | None = None) -> None:
+            self.workspace_root = workspace_root
+
+        def verify_ecosystem(self, **kwargs: object) -> dict[str, object]:
+            seen_calls.append(dict(kwargs))
+            return {"status": "CONVERGED_OPTIMAL", "passed": True, "profile": "code_rsi", "delta_k": 0, "fitness_q": 100.0, "violations": []}
+
+    parsed_cli = rsi_cli._build_rsi_parser().parse_args(["--verify", "--run-pytest", "--with-coverage"])
+    rc_cli = rsi_cli.run_rsi_cli_impl(_FakeEng, ["--verify", "--run-pytest", "--with-coverage", "--diff-aware", "--root", str(ws_py), "--json"])
+
+    class _FakeBenchEng(RSIConvergenceEngine):
+        def run_benchmark_suite(self, benchmark_suite: Path | str, root_dir: Path | None = None, lane_id: str | None = None, staging_dir: Path | None = None, with_coverage: bool = False) -> dict[str, object]:
+            seen_calls.append({"suite": str(benchmark_suite), "with_coverage": with_coverage})
+            return {"executed": True, "executed_pytest": True, "passed": True, "tests_passed": 2, "tests_failed": 0, "tests_total": 2, "true_branch_coverage_pct": 86.0}
+
+    unm: list[str] = []
+    viols: list[str] = []
+    chks: dict[str, object] = {}
+    (ws_py / "tests").mkdir()
+    (ws_py / "tests" / "test_a.py").write_text("def test_a():\n    assert True\n", encoding="utf-8")
+    vibe_report_helpers.evaluate_benchmark_suite_gate(_FakeBenchEng(workspace_root=ws_py), ws_py, None, None, True, False, [], unm, chks, viols, with_coverage=True)
+
+    sp_cmds: list[list[str]] = []
+
+    class _FakeSp:
+        DEVNULL = -3
+
+        def run(self, cmd: list[str], **_kw: object) -> object:
+            sp_cmds.append(list(cmd))
+            return type("_Proc", (), {"returncode": 0, "stdout": "1 passed in 0.10s\n", "stderr": ""})()
+
+    sp_out = vibe_report_helpers._execute_prepared_benchmark(ws_py, ["tests/test_a.py"], tmp_path / "bt", None, _FakeSp(), {"PATH": ""}, ws_py / "tests", with_coverage=True)
+    assert ("--cov=scripts" in sp_cmds[0], "--cov-branch" in sp_cmds[0], sp_out["passed"]) == (True, True, True)
+
+    assert (
+        parsed_cli.with_coverage,
+        rc_cli,
+        seen_calls[0].get("with_coverage"),
+        seen_calls[0].get("diff_aware"),
+        seen_calls[1].get("with_coverage"),
+        ecosystem_gates_ext.has_python_diff_signal_ext(ws_doc, "code_rsi", None, diff_aware=True),
+        ecosystem_gates_ext.has_python_diff_signal_ext(ws_py, "code_rsi", None, diff_aware=True),
+    ) == (True, 0, True, True, True, False, True)
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_m03_m04_m11_m12_regression(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[S-OMEGA] Copre M-03 eff_dir mutex, M-04 telemetry_path mutex, M-11 union tri-pass e M-12 no sast_taint double-count."""
+    from _internal.rsi_convergence_engine import loop_and_cove as lc, sast_scanner_helpers as ssh
+
+    m_a = HealingSnapshotManager(tmp_path / "snaps", lane_id="lane_a")
+    m_b = HealingSnapshotManager(tmp_path / "snaps", lane_id="lane_b")
+
+    tel_locks: list[Path] = []
+
+    @contextlib.contextmanager
+    def _rec_tel(tp: Path):
+        tel_locks.append(tp)
+        yield
+
+    monkeypatch.setattr(lc, "_telemetry_file_mutex", _rec_tel)
+    eng = RSIConvergenceEngine(workspace_root=tmp_path / "rsi_ws")
+    rec = rsi_engine.RSIIterationRecord(session_id="S1", iteration=1, mode="mode_c", defects=RSIDefectVector(), delta_k=0, fitness_q=100.0, state_hash="a" * 64, verdict="CONVERGED_OPTIMAL")
+    eng.append_telemetry_record(rec)
+
+    r1 = [sbfl_models.CoverageRecord(test_id="t1", passed=True, executed_statements=["a.py:1"])]
+    r2 = [sbfl_models.CoverageRecord(test_id="t1", passed=True, executed_statements=["a.py:2"])]
+    r3 = [sbfl_models.CoverageRecord(test_id="t1", passed=True, executed_statements=["a.py:3"])]
+    tp_res = scoring_helpers.tri_pass_voting_filter([r1, r2, r3])
+
+    sast_rep = tmp_path / "sast_rep.json"
+    sast_rep.write_text(json.dumps({"status": "OK", "sast_critical": 2, "sast_taint": 3}), encoding="utf-8")
+
+    assert (m_a.base_temp_dir != m_b.base_temp_dir, m_a._proc_mutex_name != m_b._proc_mutex_name, m_a._proc_mutex_name.startswith("Local\\NK_HealSnapshots_")) == (True, True, True)
+    assert (tel_locks == [eng.telemetry_path], eng.verify_telemetry_chain()[0]) == (True, True)
+    assert tp_res.retained_records[0].executed_statements == ["a.py:1", "a.py:2", "a.py:3"]
+    assert (ssh._audit_external_sast_report(sast_rep)[0], benchmark_and_vibe._audit_vibe_sast_init(sast_rep)[0]) == (2, 2)
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_builder_mutation_diff_aware_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[S-OMEGA][C-089] Copre builder_mutation_gate --diff-aware discovery, report_builders, out_map e parser errors."""
+    bmg = load_nk_script_module("builder_mutation_gate")
+    ws = tmp_path / "bmg_ws"
+    stg_root = ws / ".staging"
+    stg_lane = stg_root / "lanes" / "l1"
+    for p, txt in (
+        (stg_root / "scripts" / "a.py", "X = 1\n"),
+        (stg_root / "lanes" / "ignored" / "scripts" / "x.py", "X = 2\n"),
+        (stg_root / "tests" / "test_ign.py", "def test_i(): pass\n"),
+        (stg_lane / "scripts" / "b.py", "Y = 1\n"),
+        (stg_lane / "tests" / "test_b.py", "def test_b(): pass\n"),
+        (ws / "tests" / "stress" / "test_s.py", "def test_s(): pass\n"),
+        (ws / "tests" / "holdout" / "test_h.py", "def test_h(): pass\n"),
+        (ws / "tests" / "test_ws.py", "def test_w(): pass\n"),
+    ):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(txt, encoding="utf-8")
+
+    t_root = bmg._discover_staged_python_targets(stg_root, None)
+    t_lane = bmg._discover_staged_python_targets(stg_lane, "l1")
+    fb_tests = bmg._discover_fallback_tests(ws, stg_lane)
+    assert t_root == ["scripts/a.py"] and t_lane == ["scripts/b.py"]
+    assert fb_tests == ["tests/test_b.py", "tests/test_ws.py"]
+    assert bmg._discover_staged_python_targets(tmp_path / "missing_stg", None) == []
+
+    r1 = bmg._build_diff_status_report(ws, stg_lane, "l1", status="PASS", passed=True, target_file="scripts/b.py", min_kill_rate=0.8, t0=time.perf_counter(), message="ok")
+    r2 = bmg._build_diff_status_report(ws, stg_lane, "l1", status="UNMEASURED", passed=False, target_file="scripts/c.py", min_kill_rate=0.8, t0=time.perf_counter(), message="unm")
+    assert bmg._aggregate_diff_reports([r1], ws, stg_lane, "l1", 0.8, time.perf_counter()) is r1
+    agg = bmg._aggregate_diff_reports([r1, r2], ws, stg_lane, "l1", 0.8, time.perf_counter())
+    assert (agg.status, agg.passed, "scripts/b.py,scripts/c.py" == agg.target_file) == ("FAIL", False, True)
+
+    out_p = tmp_path / "bmg_out" / "map.json"
+    bmg._write_out_map(None, agg)
+    bmg._write_out_map(str(out_p), agg)
+    assert out_p.is_file() and json.loads(out_p.read_text(encoding="utf-8"))["status"] == "FAIL"
+
+    ws_empty = tmp_path / "ws_empty_stg"
+    (ws_empty / ".staging" / "lanes" / "l0").mkdir(parents=True)
+    monkeypatch.setattr(bmg, "_run_gate_for_target", lambda *_a, **_kw: r1)
+    rep_empty = bmg._run_diff_aware_gate(None, types.SimpleNamespace(workspace_root=str(ws_empty), lane_id="l0", stage_dir=None, target_file=None, test_targets=None, min_kill_rate=0.8))
+    rep_nomatch = bmg._run_diff_aware_gate(None, types.SimpleNamespace(workspace_root=str(ws_empty), lane_id="l0", stage_dir=None, target_file="scripts/z.py", test_targets=None, min_kill_rate=0.8))
+    assert (rep_empty.passed, rep_nomatch.passed) == (True, False)
+    with pytest.raises(SystemExit):
+        bmg._dispatch_cli_gate(bmg._build_cli_parser(), types.SimpleNamespace(target_file=None, test_targets=None, diff_aware=False))
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_mcp_handlers_lane_verify_tensor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[S-OMEGA] Copre handlers_core (_handle_lane_ops, _handle_verify_nvme, _handle_tensor_rsi_step, promote_cid)."""
+    from _internal.nk_sovereign_mcp import handlers_core as hc
+
+    monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "hc1_rep.key"))
+    monkeypatch.setattr(hc, "_cmd_receipt", lambda rr, tn, cmd, cid, lane="", **_k: {"status": "OK", "tool_name": tn, "cmd": cmd, "lane": lane})
+    monkeypatch.setattr(hc, "run_batch_verify", lambda *_a, **_k: (_ for _ in ()).throw(ValueError("boom")))
+    repo = tmp_path / "hc1_repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "nk_tracking").mkdir(parents=True)
+
+    lane_res = [
+        hc._handle_lane_ops({"action": "bogus"}, repo, "cid1")["reason"],
+        hc._handle_lane_ops({"action": "claim", "force": True, "lane_id": "l1"}, repo, "cid1")["reason"],
+        hc._handle_lane_ops({"action": "claim", "lane_id": "l1", "input": {"lane_id": "l2"}}, repo, "cid1")["reason"],
+        hc._handle_lane_ops({"action": "claim", "lane_id": "l1", "claim_secret": "s1", "input": {"x": 1}}, repo, "cid1")["status"],
+        hc._handle_lane_ops({"action": "list"}, repo, "")["status"],
+    ]
+    assert lane_res == ["unsupported_lane_op:bogus", "force_forbidden_in_mcp", "lane_id_mismatch:l1!=l2", "OK", "OK"]
+
+    other_res = [
+        hc._handle_verify_nvme({"action": "bad"}, repo, "cid1")["status"],
+        hc._handle_verify_nvme({"action": "ast_guard"}, repo, "cid1")["status"],
+        hc._handle_verify_nvme({"action": "batch_verify"}, repo, "cid1")["reason"],
+        hc._handle_tensor_rsi_step({"step": "bad"}, repo, "cid1")["status"],
+        hc._handle_tensor_rsi_step({"step": "status", "ticket": "t1", "lane_id": "l1", "input": {"k": 1}}, repo, "")["status"],
+        hc._handle_promote_and_refreeze({}, repo, "")["status"],
+    ]
+    assert other_res == ["DENIED", "OK", "batch_verify_error:boom", "DENIED", "OK", "DENIED"]
+
+
+@pytest.mark.fast
+@pytest.mark.grid_g5
+def test_g5_somega_mcp_handlers_queue_scribe_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[S-OMEGA] Copre handlers_core (_resolve_clamped_max_promotions, grant, queue mutations e staging_and_scribe)."""
+    from _internal.nk_common.session_grant_store import issue_session_grant
+    from _internal.nk_sovereign_mcp import handlers_core as hc
+
+    for ev, fn in (("NK_SESSION_GRANT_HMAC_KEY_PATH", "hc2_gr.key"), ("NK_REPORT_SIGNING_HMAC_KEY_PATH", "hc2_rp.key"), ("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "hc2_aq.key")):
+        monkeypatch.setenv(ev, str(tmp_path / fn))
+    monkeypatch.setattr(hc, "_cmd_receipt", lambda rr, tn, cmd, cid, lane="", **_k: {"status": "OK", "tool_name": tn, "cmd": cmd, "lane": lane})
+    repo = tmp_path / "hc2_repo"
+    (repo / "nk_tracking").mkdir(parents=True)
+    issue_session_grant(repo, "cid_hc2", "a" * 64, "b" * 64, scope_prefixes=("scripts/",), max_promotions=4)
+
+    clamp_ok = [hc._resolve_clamped_max_promotions({"max_promotions": v}, {"max_promotions": 4}) for v in (None, 2, 99)]
+    with pytest.raises(ValueError):
+        hc._resolve_clamped_max_promotions({"max_promotions": True}, {"max_promotions": 4})
+    with pytest.raises(ValueError):
+        hc._resolve_clamped_max_promotions({"max_promotions": 0}, {"max_promotions": 4})
+    grant_res = [
+        hc._handle_session_grant_control({"action": "bad"}, repo, "cid_hc2")["status"],
+        hc._handle_session_grant_control({"action": "status"}, repo, "cid_hc2")["status"],
+        hc._handle_session_grant_control({"action": "revoke", "reason": "done"}, repo, "cid_hc2")["status"],
+    ]
+    assert (clamp_ok, grant_res) == ([4, 2, 4], ["DENIED", "OK", "OK"])
+
+    issue_session_grant(repo, "cid_hc3", "a" * 64, "b" * 64, scope_prefixes=("scripts/",), max_promotions=4)
+    q_actions = [
+        hc._handle_queue_and_handoff({"action": "queue_status"}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "handoff_checkpoint", "lane_id": "l1", "milestone": "M1"}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "bogus_q"}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "queue_advance", "lane_id": "l1"}, repo, "cid_hc3")["reason"],
+        hc._handle_queue_and_handoff({"action": "queue_init", "lane_id": "l1", "pending_lanes": ["l1"]}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "queue_pause_compact", "reason": "z3"}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "queue_resume_compact"}, repo, "cid_hc3")["status"],
+        hc._handle_queue_and_handoff({"action": "queue_pause", "reason": "tc"}, repo, "cid_hc3")["status"],
+    ]
+    scribe_res = [
+        hc._handle_staging_and_scribe({"action": "quarantine", "lane_id": "l1"}, repo, "cid_hc3")["status"],
+        hc._handle_staging_and_scribe({"action": "dry_run_promote", "lane_id": "l1", "milestone": "M1"}, repo, "cid_hc3")["status"],
+        hc._handle_staging_and_scribe({"action": "registry_sync", "lane_id": "bad lane"}, repo, "cid_hc3")["reason"],
+        hc._handle_staging_and_scribe({"action": "registry_sync", "lane_id": "lane_a"}, repo, "cid_hc3")["status"],
+    ]
+    assert (q_actions, scribe_res) == (["OK", "OK", "DENIED", "queue_missing_or_conv_mismatch", "OK", "OK", "OK", "OK"], ["OK", "OK", "missing_or_invalid_lane_id", "OK"])
+
+
+def test_c053_w2d_a_ev_reexports_and_zero_tarjan_cycles() -> None:
+    """[C-088] Verifica re-export 1:1 e assenza di import circolari in ecosystem_verify_helpers."""
+    ev_syms = (
+        "_collect_overlay_rule_names", "_resolve_agents_rule_files", "_audit_agents_md_budget",
+        "_scan_dirty_orphans", "_build_sast_report_kwargs", "_apply_external_sast_report",
+        "_call_scan_sast_compat", "_audit_sast_and_telemetry", "_compute_ecosystem_q_v2",
+        "_resolve_ecosystem_status_and_pass", "_resolve_canonical_profile", "_build_builder_gate_kwargs",
+        "_compute_overlay_staging_sha", "_attach_rsi_report_signature",
+    )
+    assert all(getattr(ecosystem_verify, n) is getattr(evh, n) for n in ev_syms)
+    tree = ast.parse(Path(evh.__file__).read_text(encoding="utf-8-sig"))
+    imports = [ast.dump(nd) for nd in ast.walk(tree) if isinstance(nd, (ast.Import, ast.ImportFrom))]
+    assert all("ecosystem_verify" not in imp for imp in imports)
+
+
+def test_c053_w2d_a_ecosystem_rules_budget_and_orphans(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-088] Copre overlay rules, budget AGENTS e dirty orphans in ecosystem_verify_helpers."""
+    assert evh._ev_attr("verify_ste100_compliance", "custom") == "custom"
+    ws = tmp_path / "NK_Hub"
+    (ws / ".staging" / ".agents" / "rules").mkdir(parents=True)
+    (ws / ".agents" / "rules").mkdir(parents=True)
+    (ws / ".staging" / ".agents" / "rules" / "a.md").write_text("# A\n", encoding="utf-8")
+    (ws / ".agents" / "rules" / "b.md").write_text("# B\n", encoding="utf-8")
+    (ws / ".agents" / "AGENTS.md").write_text("[RULE-STE100]\n", encoding="utf-8")
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents" / "AGENTS.md").write_text("root\n", encoding="utf-8")
+
+    eng = RSIConvergenceEngine(workspace_root=ws)
+    assert evh._collect_overlay_rule_names(eng, ws, {}) == ["a.md", "b.md"]
+    assert len(evh._resolve_agents_rule_files(eng, ws, {})) >= 3
+
+    monkeypatch.setattr(ecosystem_verify, "verify_ste100_compliance", lambda _t: {"passed": False, "violations": ["w1"]})
+    checks: Dict[str, Any] = {}
+    viols: List[str] = []
+    evh._audit_agents_md_budget(eng, ws, [], [], checks, viols)
+    assert checks["agents_md"]["ste100_warnings"] == ["w1"]
+
+    (ws / "scripts").mkdir()
+    (ws / "scripts" / "temp.tmp").write_text("x", encoding="utf-8")
+    assert "scripts/temp.tmp" in evh._scan_dirty_orphans(ws)
+    monkeypatch.setattr(ecosystem_verify, "is_active_2pc_dot_tmp", lambda _f, _r: True)
+    assert evh._scan_dirty_orphans(ws) == []
+
+
+def test_c053_w2d_a_ecosystem_sast_and_telemetry_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-088] Copre external SAST report e audit_sast_and_telemetry in ecosystem_verify_helpers."""
+    ws = tmp_path / "NK_Hub"
+    ws.mkdir()
+    eng = RSIConvergenceEngine(workspace_root=ws)
+    checks: Dict[str, Any] = {}
+    viols: List[str] = []
+    unm: List[str] = []
+    sast_m: Dict[str, Any] = {"sast_critical": 0, "sast_issues": ["i1"], "mojibake_files": ["m.py"], "invalid_json_files": ["j.json"]}
+    evh._apply_external_sast_report(None, checks, unm, viols, sast_m)
+    evh._apply_external_sast_report({"status": "PASS", "passed": True, "sast_critical": 0}, checks, unm, viols, sast_m)
+    assert checks["sast_report"]["passed"] is True
+
+    monkeypatch.setattr(eng, "_scan_sast_and_mojibake", lambda _r, **_k: dict(sast_m, scanned_files=[]))
+    monkeypatch.setattr(eng, "verify_telemetry_chain", lambda _p: (False, 0, "chain_bad"))
+    c_ok, _ = evh._audit_sast_and_telemetry(eng, ws, None, {"dry_run": True}, None, [], unm, checks, viols)
+    assert (c_ok, "UNMEASURED_DRY_RUN" in unm, "chain_bad" in viols) == (False, True, True)
+
+
+def test_c053_w2d_a_ecosystem_qv2_status_and_hmac_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-088] Copre Q_v2, status resolution, staging sha e firma HMAC in ecosystem_verify_helpers."""
+    ws = tmp_path / "NK_Hub"
+    ws.mkdir()
+    assert evh._resolve_canonical_profile("code_rsi", True) == "code_rsi"
+    hyg = {"workspace_clean_hygiene": {"passed": True}}
+    assert evh._resolve_ecosystem_status_and_pass([], ["v"], 0, 100.0, hyg, {"g_hard": 1, "q_v2": 100.0, "certification_tier": "CERTIFIED_PASS"}) == ("REFINING", False)
+    assert evh._resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg, {"g_hard": 1, "q_v2": 100.0, "certification_tier": "CERTIFIED_PASS"}) == ("CONVERGED_OPTIMAL", True)
+    assert evh._resolve_ecosystem_status_and_pass([], [], 0, 100.0, hyg, {"g_hard": 0, "q_v2": 90.0, "certification_tier": "REFINING"}) == ("REFINING", False)
+
+    q2 = evh._compute_ecosystem_q_v2(ws, "code_rsi", RSIDefectVector(), hyg, [], [])
+    assert "q_v2" in q2
+    assert evh._compute_overlay_staging_sha(tmp_path / "missing", None, None) == ""
+
+    monkeypatch.delenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", raising=False)
+    monkeypatch.setenv("NK_REQUIRE_RSI_REPORT_HMAC", "1")
+    monkeypatch.setattr(ecosystem_verify, "resolve_report_signing_hmac_key_path", lambda: tmp_path / "nope.key")
+    fail_out = evh._attach_rsi_report_signature({"status": "OK", "passed": True}, ws, strict_verify=True, lane_id=None, staging_dir=None)
+    assert fail_out["passed"] is False
+
+    bad_key = tmp_path / "bad.key"
+    bad_key.write_bytes(b"short")
+    monkeypatch.setattr(ecosystem_verify, "resolve_report_signing_hmac_key_path", lambda: bad_key)
+    monkeypatch.setattr(ecosystem_verify, "sign_report_payload", lambda *_a: (_ for _ in ()).throw(ValueError("bad_key")))
+    fail_sign = evh._attach_rsi_report_signature({"status": "OK", "passed": True}, ws, strict_verify=True, lane_id=None, staging_dir=None)
+    assert fail_sign["passed"] is False
+
+
+def test_c053_w2d_a_agents_md_budget_boundaries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-088] Copre limiti budget AGENTS.md e rules in ecosystem_verify_helpers."""
+    ws2 = tmp_path / "bgt_ws"
+    (ws2 / ".agents" / "rules").mkdir(parents=True)
+    (ws2 / ".agents" / "AGENTS.md").write_text("A" * 24000, encoding="utf-8")
+    eng = RSIConvergenceEngine(workspace_root=ws2)
+    monkeypatch.setattr(ecosystem_verify, "verify_ste100_compliance", lambda _t: {"passed": True, "violations": []})
+    checks: Dict[str, Any] = {}
+    viols: List[str] = []
+    evh._audit_agents_md_budget(eng, ws2, [], [], checks, viols)
+    assert checks["agents_md"]["passed"] is False and viols
+    (ws2 / ".agents" / "AGENTS.md").write_text("B" * 22500, encoding="utf-8")
+    (ws2 / ".agents" / "rules" / "r.md").write_text("R" * 3500, encoding="utf-8")
+    viols2: List[str] = []
+    checks2: Dict[str, Any] = {}
+    evh._audit_agents_md_budget(eng, ws2, [], [], checks2, viols2)
+    assert checks2["agents_md"]["passed"] is False and viols2
+
+
+def test_c053_w2d_a_resolve_eval_root_and_flag(tmp_path: Path) -> None:
+    """[C-088] Copre _resolve_eval_root_and_flag di ecosystem_verify."""
+    ws = tmp_path / "ev_root_ws"
+    ws.mkdir()
+    eng_s = types.SimpleNamespace(workspace_root=ws)
+    assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, True, False) == (True, ws)
+    assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, False, False) == (False, ws)
+    assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, False, True) == (True, ws)
+    assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, ws / "sub", True) == (True, (ws / "sub").resolve())
+    assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, None, False) == (False, ws)
+
+
+def test_c053_w2d_a_verify_ecosystem_impl_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-088] Esercizio smoke su verify_ecosystem_impl senza pytest esterni."""
+    ws = tmp_path / "eco_smoke"
+    (ws / ".agents").mkdir(parents=True)
+    (ws / ".agents" / "AGENTS.md").write_text("[RULE-STE100]\n", encoding="utf-8")
+    (ws / "scripts").mkdir()
+    (ws / "scripts" / "dirty.tmp").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ecosystem_verify, "verify_ste100_compliance", lambda _t: {"passed": False, "violations": ["w_ste"]})
+
+    eng = RSIConvergenceEngine(workspace_root=ws)
+    monkeypatch.setattr(eng, "verify_telemetry_chain", lambda _p: (False, 0, "bad_chain"))
+    res = ecosystem_verify.verify_ecosystem_impl(
+        eng, ws, run_pytest=False, strict_verify=True, test_report={"passed": True, "failed": 0, "total": 1}
+    )
+    assert res["checks"]["workspace_clean_hygiene"]["passed"] is False
+    assert "w_ste" in res["violations"]
+    assert res["contract_violations_count"] >= 2 + len(res["checks"]["cli_flags_cove"]["invalid_flags"])
+
+
+def test_g5_w3_gt14_probes_and_runners_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W3] Copre branch di gt14_probes e gt14_probe_runners senza sottoprocessi reali."""
+    from _internal.rsi_convergence_engine import gt14_probe_runners as gpr
+
+    ws = tmp_path / "ws_gt14"
+    (ws / ".agents" / "skills" / "s1").mkdir(parents=True)
+    (ws / ".agents" / "skills" / "s1" / "SKILL.md").write_text("# s1\n", encoding="utf-8")
+    (ws / "scripts").mkdir()
+    (ws / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
+    py_list, scope = gpr._collect_ast_guard_targets(ws, ws / ".staging")
+    eng_v = types.SimpleNamespace(verify_ecosystem=lambda **_kw: {"ok": "v"})
+    eng_s = types.SimpleNamespace(verify_ecosystem=lambda workspace_root=None: {"ok": "s"})
+    monkeypatch.setattr(gpr, "_run_bundle_mutation_audit", lambda *_a: {"passed": True, "mutants_total": 1})
+    qbm_miss = gpr._run_quality_baseline_probe(ws, ws / ".staging", {}, None, lambda *_a, **_k: None)
+    dast_tr = gpr._build_dast_test_report({"pytest": {"executed": True, "tests_passed": 5, "tests_failed": 0, "tests_total": 5, "duration_s": 1.2, "true_branch_coverage_pct": 85.0}})
+    bench_f, pr_f = gpr._extract_bench_live_fields({"tests_passed": 5, "tests_failed": 0, "tests_total": 5}, dast_tr)
+    live_m, is_meas, _ = gpr._extract_probe_live_metrics(ws, ws / ".staging", {"rsi_verify": {"delta_k": 0, "fitness_q": 100.0}, "ast_guard": {"skipped": False, "sast_critical": 0}}, dast_tr, True)
+    q_tr = gpr._format_qbm_as_test_report({"unit_tests_passed": 4, "failed_tests": 0, "tests_skipped": 0, "unit_tests_total": 4, "pytest_duration_s": 0.9, "true_branch_coverage_pct": 84.0, "statement_coverage_pct": 91.0})
+    got = [
+        gpr._count_live_overlay_skills(ws, ws / ".staging"), scope, len(py_list),
+        gt14_probes._invoke_rsi_verify_for_bundle(eng_v, ws, False, None, None, None, "scripts/a.py", False, lane_id="l1")["ok"],
+        gt14_probes._pick_effective_dast_report(True, {"passed": False, "skipped": True}, None) is not None,
+        qbm_miss["status"], dast_tr["duration_s"], pr_f, bench_f["true_branch_coverage_pct"], is_meas, live_m["rsi_convergence_score"],
+        q_tr["status"], gpr._has_cov_metrics(q_tr), gpr._needs_live_cov_measure(True, None), gpr._supports_no_cache_kwarg(lambda **kw: kw),
+        gpr._invoke_qbm_live_measure(ws, lambda *_a, **_k: types.SimpleNamespace(measure_live_pytest_metrics=None), None),
+        gt14_probes._auto_resolve_bundle_diff_and_mut(ws, ws / ".staging", True, True, False, None, None, lambda *_a: None, None)[0],
+    ]
+    assert got == [1, "production_scripts_and_tests", 1, "v", True, "MISSING", 1.2, 100.0, 85.0, False, 100.0, "PASS", True, True, True, None, True]
+
+
+def test_g5_w3_vibe_report_helpers_deep_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W3] Copre target collection, cov, worker env, injected strict block e outcome in vibe_report_helpers."""
+    vrh, ws = vibe_report_helpers, tmp_path / "ws_vrh"
+    for d in ("scripts", "tests", ".staging/tests"):
+        (ws / d).mkdir(parents=True)
+    ((ws / "tests" / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8"), (ws / "tests" / "test_del.py").write_text("def test_d(): pass\n", encoding="utf-8"))
+    ((ws / ".staging" / "tests" / "test_b.py").write_text("def test_b(): pass\n", encoding="utf-8"), (ws / ".staging" / ".deleted_files.json").write_text(json.dumps({"deleted_files": ["tests/test_del.py"]}), encoding="utf-8"))
+    cov_p, bad_cov = tmp_path / "cov.json", tmp_path / "bad_cov.json"
+    cov_p.write_text(json.dumps({"totals": {"num_branches": 10, "covered_branches": 8, "num_statements": 20, "covered_lines": 18, "percent_covered": 86.0}}), encoding="utf-8")
+    bad_cov.write_text("{bad", encoding="utf-8")
+    monkeypatch.delenv("NK_PYTEST_WORKERS", raising=False)
+    monkeypatch.setenv("COV_CORE_SOURCE", "scripts")
+    monkeypatch.setattr(os, "cpu_count", lambda: None)
+    env_none = vrh._build_rsi_pytest_env()
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    w16 = vrh._build_rsi_pytest_env()["NK_PYTEST_WORKERS"]
+    monkeypatch.setattr(os, "cpu_count", lambda: 1)
+    w1 = vrh._build_rsi_pytest_env()["NK_PYTEST_WORKERS"]
+    chks, viols_bad, viols_str, viols_no, unm = {}, [], [], [], []
+    c_bad = vrh._eval_injected_or_block_strict({"status": ""}, False, True, [], unm, chks, viols_bad)
+    c_blk = vrh._eval_injected_or_block_strict({"status": "PASS", "tests_passed": 1, "tests_total": 1}, True, False, [], unm, chks, viols_str)
+    c_no = vrh.evaluate_benchmark_suite_gate(object(), tmp_path / "empty_ws", None, None, False, True, [], unm, chks, viols_no)
+    zero_out = vrh._format_parsed_pytest_outcome({"passed": 0, "failed": 0}, 1, ws / "tests", 0.5)
+    got = [
+        vrh._has_auto_test_files(ws), vrh._resolve_benchmark_suite_path(ws, types.SimpleNamespace(workspace_root=ws), "tests/test_b.py"),
+        len(vrh._collect_pytest_targets(ws / "tests", ws)), vrh._map_mirror_target(str(ws / ".staging" / "tests" / "test_b.py"), ws, tmp_path / "mir"),
+        vrh._extract_cov_totals_simple(cov_p), vrh._extract_cov_totals_simple(bad_cov), zero_out["passed"],
+        c_bad, c_blk, c_no, bool(viols_bad), bool(viols_str), bool(viols_no),
+        (env_none["NK_PYTEST_WORKERS"], w16, w1, "COV_CORE_SOURCE" not in env_none, env_none["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]),
+    ]
+    assert got == [
+        True, (ws / ".staging" / "tests" / "test_b.py").resolve(), 2, str(tmp_path / "mir" / "tests" / "test_b.py"),
+        {"true_branch_coverage_pct": 80.0, "statement_coverage_pct": 90.0, "combined_coverage_pct": 86.0}, {}, False,
+        (1, 0, 0), (1, 0, 0), (0, 0, 0), True, True, True, ("4", "10", "2", True, "1"),
+    ]
+
+
+def test_g5_w3_oracle_gate_validators_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W3] Copre anti-LFI, UNC block, resolver HTML/expected e path kind in gate_validators."""
+    ws = tmp_path / "ws_gv"
+    ws.mkdir()
+    html_p, md_p, py_p = ws / "page.html", ws / "exp.md", ws / "evil.py"
+    html_p.write_text("<h1>Hi</h1>", encoding="utf-8")
+    md_p.write_text("# Exp\n- item", encoding="utf-8")
+    py_p.write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.setenv("NK_ORACLE_ROOT", str(ws))
+    errs: list[str] = []
+    for call in (
+        lambda: ora_gv._validate_non_unc_path("\\\\srv\\share\\a"),
+        lambda: ora_gv._read_validated_html_file(" "),
+        lambda: ora_gv._read_validated_html_file(str(ws.parent / "x.html")),
+        lambda: ora_gv._read_validated_html_file(str(py_p)),
+        lambda: ora_gv._read_validated_html_file(str(ws / "miss.html")),
+        lambda: ora_gv._read_validated_expected_file(str(py_p)),
+        lambda: ora_gv.resolve_expected_source(str(py_p)),
+    ):
+        try:
+            call()
+            errs.append("NO_EXC")
+        except (ValueError, FileNotFoundError) as exc:
+            errs.append(type(exc).__name__)
+    got = [
+        ora_gv._is_unc_or_device_path(""), ora_gv._is_unc_or_device_path("//srv/share"),
+        ora_gv._extract_candidate_file_str("C:\\a\\b.html:10"),
+        ora_gv._expected_kind_from_path("a.json"), ora_gv._expected_kind_from_path("a.md"),
+        ora_gv._read_validated_html_file(str(html_p)),
+        ora_gv._read_validated_expected_file(str(md_p))[1],
+        ora_gv.resolve_html_source(str(html_p)),
+        ora_gv.resolve_expected_source('{"k":1}')[1],
+        ora_gv.resolve_expected_source("```html\n<p>a</p>\n```")[1],
+        ora_gv.resolve_expected_source("# Title")[1],
+        errs,
+    ]
+    assert got == [
+        False, True, "C:\\a\\b.html", "json", "md", "<h1>Hi</h1>", "md", "<h1>Hi</h1>",
+        "json", "md", "md", ["ValueError", "ValueError", "ValueError", "ValueError", "FileNotFoundError", "ValueError", "ValueError"],
+    ]
+
+
+def test_g5_w3_builder_mutation_gate_cli_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[W3] Copre facciata builder_mutation_gate (__getattr__, discovery, report aggregation, CLI main)."""
+    bmg = load_nk_script_module("builder_mutation_gate")
+    ws = tmp_path / "ws_bmg"
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "tests").mkdir(parents=True)
+    (ws / ".staging" / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / ".staging" / "tests" / "test_m.py").write_text("def test_m(): pass\n", encoding="utf-8")
+    (ws / "tests" / "stress").mkdir(parents=True)
+    (ws / "tests" / "stress" / "test_skip.py").write_text("", encoding="utf-8")
+    (ws / "tests" / "test_ok.py").write_text("", encoding="utf-8")
+    out_p = tmp_path / "out_bmg" / "rep.json"
+    monkeypatch.delitem(vars(bmg), "run_mutation_gate", raising=False)
+    r1 = types.SimpleNamespace(target_file="a.py", mutants_total=4, mutants_killed=4, mutants_survived=0, mutants_timed_out=0, mutants_crashed=0, touched_functions=["f1"], outcomes=[], passed=True, baseline_passed=True, status="PASS", budget_exhausted=False)
+    r2 = types.SimpleNamespace(target_file="b.py", mutants_total=2, mutants_killed=1, mutants_survived=1, mutants_timed_out=0, mutants_crashed=0, touched_functions=["f2"], outcomes=[], passed=False, baseline_passed=True, status="FAIL", budget_exhausted=False)
+    agg = bmg._aggregate_diff_reports([r1, r2], ws, ws / ".staging", "l_x", 0.8, 0.0)
+    rc_empty = bmg.main(["--workspace-root", str(ws), "--diff-aware", "--lane-id", "empty_l", "--out-map", str(out_p), "--json"])
+    cli_json = json.loads(capsys.readouterr().out)
+    with pytest.raises(AttributeError):
+        getattr(bmg, "_no_such_bmg_symbol")
+    with pytest.raises(SystemExit):
+        bmg.main(["--workspace-root", str(ws)])
+    got = [
+        "MutantSpec" in dir(bmg), callable(bmg.run_mutation_gate),
+        bmg._expand_test_targets(["tests/a.py, tests/b.py", " "]),
+        bmg._discover_staged_python_targets(ws / ".staging", None),
+        bmg._discover_fallback_tests(ws, ws / ".staging"),
+        agg.status, agg.kill_rate, rc_empty, cli_json["status"], out_p.is_file(),
+    ]
+    assert got == [
+        True, True, ["tests/a.py", "tests/b.py"], ["scripts/m.py"],
+        ["tests/test_m.py", "tests/test_ok.py"], "FAIL", 0.8333, 0, "PASS", True,
+    ]
+
+
+def test_g5_w3_rsi_eco_audits_and_canary_holdout_branches(tmp_path: Path) -> None:
+    """[W3] Copre eco_audits e canary_holdout branches in rsi_convergence_engine."""
+    from _internal.rsi_convergence_engine import canary_holdout as rce_ch, eco_audits as rce_ea
+
+    bad_j = tmp_path / "bad.json"
+    bad_j.write_text("{bad", encoding="utf-8")
+    list_j = tmp_path / "list.json"
+    list_j.write_text("[1, 2]", encoding="utf-8")
+    dry_j = tmp_path / "dry.json"
+    dry_j.write_text('{"status":"DRY_RUN_OK"}', encoding="utf-8")
+    ssot_root = tmp_path / "hub_eco"
+    (ssot_root / ".agents" / "plugins" / "nk-gate" / "agents").mkdir(parents=True)
+    mism_p, viols_p = [], []
+    rce_ea._check_ssot_manifest_parity(type("S", (), {})(), "ag1", ssot_root / "a.md", {"native_agents_index": {}}, mism_p, viols_p)
+    viols_gt: List[str] = []
+    got = [
+        rce_ea.audit_gt14_governance_impl(tmp_path, [], viols_gt)[1]["skipped"],
+        rce_ea.report_is_dry_run_impl(None), rce_ea.report_is_dry_run_impl(tmp_path / "miss.json"),
+        rce_ea.report_is_dry_run_impl(bad_j), rce_ea.report_is_dry_run_impl(list_j), rce_ea.report_is_dry_run_impl(dry_j),
+        rce_ea.audit_quality_and_frontend_impl(tmp_path)["skipped"],
+        mism_p, rce_ea._load_nk_registry_indexer_cls(tmp_path) is not None,
+        rce_ch._parse_single_assertion_ast(""), rce_ch._parse_single_assertion_ast("def ("),
+        rce_ch._extract_lhs_op_rhs(rce_ch._parse_single_assertion_ast("not flag")),
+        rce_ch._extract_lhs_op_rhs(rce_ch._parse_single_assertion_ast("1 < x")),
+        rce_ch._literals_strictly_distinct(True, 1), rce_ch._literals_strictly_distinct(None, 0),
+        rce_ch._numeric_bounds_disjoint("EQ", 5.0, "GT", 6.0), rce_ch._numeric_bounds_disjoint("GTE", 5.0, "LTE", 4.0),
+        rce_ch._detect_assertion_epistemic_conflict("a != b", "a == b"),
+        rce_ch._detect_assertion_epistemic_conflict("a == 1", "a == 2"),
+        rce_ch._read_canary_tasks_readonly(bad_j), rce_ch._read_canary_tasks_readonly(dry_j), rce_ch._read_canary_tasks_readonly(list_j),
+        rce_ch._task_sha_match({}, "t1", "a", "b", True),
+        rce_ch._score_single_canary_task({"task_id": "t1", "expected_resolution": "HALT_EPISTEMIC_CONFLICT", "sha256": "0" * 64}, None, require_sha256=True)[1],
+    ]
+    assert got == [
+        True, False, False, False, False, True, True, ["ag1"], True,
+        None, None, ("flag", "EQ", True, False), ("x", "GT", True, 1),
+        True, True, True, True, "HALT_EPISTEMIC_CONFLICT", "HALT_EPISTEMIC_CONFLICT",
+        ([], False), ([], False), ([], True), False, 1,
+    ]
+
+
+def test_g5_w3_transcript_grounding_and_locate_branches(tmp_path: Path) -> None:
+    """[W3] Copre oracle_and_grounding e locate_helper branches in nk_transcript_tools."""
+    from _internal.nk_transcript_tools import locate_helper as tt_lh, oracle_and_grounding as tt_og
+
+    root = tmp_path / "tr_hub"
+    (root / "nk_genome").mkdir(parents=True)
+    mpath = root / "nk_genome" / "nk_registry_manifest.json"
+    mpath.write_text(json.dumps({"scripts_index": {"scripts/a.py": {}, "bad.txt": {}}}), encoding="utf-8")
+    (root / "nk_genome" / "scripts_index.json").write_text(json.dumps({"files": ["_internal/m.py"]}), encoding="utf-8")
+    rep = tmp_path / "rep.md"
+    rep.write_text("Run scripts/a.py\n| x | scripts/missing_x.py |\n", encoding="utf-8")
+    brain = tmp_path / "brain_tr"
+    for i in range(26):
+        (brain / f"sess_{i:02d}").mkdir(parents=True)
+    sub_s = brain / "sess_00" / ".system_generated" / "logs"
+    sub_s.mkdir(parents=True)
+    (sub_s / "transcript.jsonl").write_text('{"step_index":1,"truncated_fields":["x"]}\n{"role":"user","content":"go"}\n{"step_index":2,"truncated_fields":["y"],"toolCalls":[{"name":"read_file","args":{"CommandLine":"cat a"}}]}\n', encoding="utf-8")
+    (sub_s / "transcript_full.jsonl").write_text('{"step_index":1,"full":1}\n{"role":"user","content":"go"}\n{"step_index":2,"full":2,"toolCalls":[{"name":"read_file","args":{"CommandLine":"cat a"}}]}\n', encoding="utf-8")
+    recs = tt_lh.load_transcript_records(sub_s / "transcript.jsonl", only_after_last_turn=True, hydrate_truncated=True)
+    got = [
+        tt_og.verify_report_grounding(tmp_path / "miss.md")["status"],
+        tt_og.verify_report_grounding(rep, mpath, lane_id="w3")["hallucinated_scripts"],
+        tt_og._resolve_grounding_root_and_manifest(root, None, "w3")[1].name,
+        tt_lh.discover_active_main_transcript(brain, max_age_seconds=60.0) is not None,
+        tt_lh.load_transcript_records(tmp_path / "none.jsonl"),
+        len(recs), recs[0].get("full"),
+        tt_lh._extract_inline_tool_identity([{}, {"name": "grep", "args": {"command": "grep a"}}])[1],
+        tt_lh._extract_inline_tool_identity([])[1],
+    ]
+    assert got == [
+        "MISSING_REPORT", ["missing_x.py"], "nk_registry_manifest.json",
+        True, [], 1, 2, "grep", "",
+    ]
+

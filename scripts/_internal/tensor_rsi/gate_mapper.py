@@ -9,7 +9,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from _internal.nk_common.io import atomic_write_text, unlink_with_retry  # noqa: F401
 from _internal.nk_common.tas_ssot_io import read_last_jsonl_entry
@@ -17,7 +17,6 @@ from _internal.tensor_rsi.active_slot_io import (
     assert_slot_owner_or_idle,  # noqa: F401
     claim_active_session_slot,
     close_active_slot,
-    ensure_slot_available,
     read_active_slot,
     resolve_active_slot_mutex_name,  # noqa: F401
     resolve_active_slot_path,  # noqa: F401
@@ -37,6 +36,9 @@ from _internal.tensor_rsi.ticket_auth import (
 _DEFAULT_GATE_ORDER: Tuple[GateNameLiteral, ...] = (
     "GATE_1_SCOPE", "GATE_2_CODE_GROUNDING", "GATE_3_BRIEF_GROUNDING",
     "GATE_4_PRESERVATION", "GATE_5_TRUTH_DAST", "GATE_6_RSI_CONVERGENCE",
+)
+_OPTIONAL_V4_LEDGER_KEYS: Tuple[str, ...] = (
+    "mission_id", "wave_id", "rsi_gate_stage", "clade_cmp_score", "reflexion_note",
 )
 
 
@@ -105,17 +107,6 @@ def read_verified_active_session(
     return read_active_slot(root, lane_id=lane_id, key_path=key_path, allow_expired=allow_expired)
 
 
-def ensure_no_foreign_active_session(
-    root: Path,
-    session_id: Optional[str] = None,
-    *,
-    key_path: Optional[Union[str, Path]] = None,
-    lane_id: Optional[str] = None,
-) -> None:
-    """Verifica sotto Mutex che non esista un'altra sessione aperta nello slot ACTIVE/lane."""
-    ensure_slot_available(root, session_id=session_id, lane_id=lane_id, key_path=key_path)
-
-
 def write_active_session(
     root: Path,
     session_id: str,
@@ -127,6 +118,7 @@ def write_active_session(
     ttl_seconds: int = 1800,
     lane_id: Optional[str] = None,
     strict_verified: bool = False,
+    conv_id: Optional[str] = None,
 ) -> None:
     """Aggiorna ACTIVE.json o slot lane firmato HMAC con TTL e strict_verified in mutua esclusione."""
     claim_active_session_slot(
@@ -140,6 +132,7 @@ def write_active_session(
         ttl_seconds=ttl_seconds,
         write_file=True,
         strict_verified=strict_verified,
+        conv_id=conv_id,
     )
 
 
@@ -152,6 +145,11 @@ def close_active_session(
 ) -> None:
     """Rimuove ACTIVE.json o slot lane solo se appartiene a session_id o non ci sono conflitti."""
     close_active_slot(root, session_id=session_id, lane_id=lane_id, key_path=key_path)
+
+
+def _canonical_ledger_record(rec: Dict[str, Any]) -> Dict[str, Any]:
+    """Costruisce il dizionario canonico del record ledger escludendo record_hash e campi None."""
+    return {k: v for k, v in rec.items() if k != "record_hash" and v is not None}
 
 
 def _verify_and_read_ledger_unlocked(ledger_p: Path, intent_track: str, clade_id: str) -> Tuple[List[Dict[str, Any]], str]:
@@ -171,7 +169,7 @@ def _verify_and_read_ledger_unlocked(ledger_p: Path, intent_track: str, clade_id
             raise TicketAuthError(f"LEDGER_CHAIN_CORRUPT: schema riga {idx} ({exc}).") from exc
         if entry.prev_hash != expected_prev:
             raise TicketAuthError(f"LEDGER_CHAIN_CORRUPT: prev_hash mismatch alla riga {idx}.")
-        body = {k: v for k, v in rec.items() if k != "record_hash"}
+        body = _canonical_ledger_record(rec)
         calc_h = hashlib.sha256(canonical_json_bytes(body)).hexdigest()
         if not hmac.compare_digest(calc_h, entry.record_hash):
             raise TicketAuthError(f"LEDGER_CHAIN_CORRUPT: record_hash alterato alla riga {idx}.")
@@ -186,6 +184,12 @@ def read_tensor_ledger_entries(root: Path, intent_track: str, clade_id: str) -> 
     ledger_p = root / "nk_tracking" / "tensor_rsi_ledger.jsonl"
     with tensor_named_mutex(f"Local\\NK_TensorLedger_{repo_hash12(root)}"):
         return _verify_and_read_ledger_unlocked(ledger_p, intent_track, clade_id)
+
+
+def _attach_optional_v4_ledger_fields(body: Dict[str, Any], state: Mapping[str, Any]) -> None:
+    for opt_k in _OPTIONAL_V4_LEDGER_KEYS:
+        if state.get(opt_k) is not None:
+            body[opt_k] = state[opt_k]
 
 
 def _build_ledger_entry(
@@ -205,7 +209,10 @@ def _build_ledger_entry(
         "deception_gaming_count": int(cand.deception_gaming_count), "baseline_state_sha256": ticket.baseline_state_sha256,
         "candidate_state_sha256": cand.state_hash, "prev_hash": prev_hash, "timestamp_utc": time.time(),
     }
-    return TensorRSILedgerEntry(**body, record_hash=hashlib.sha256(canonical_json_bytes(body)).hexdigest())
+    _attach_optional_v4_ledger_fields(body, state)
+    draft = TensorRSILedgerEntry(**body, record_hash="0" * 64)
+    norm_body = draft.model_dump(exclude={"record_hash"}, exclude_none=True)
+    return draft.model_copy(update={"record_hash": hashlib.sha256(canonical_json_bytes(norm_body)).hexdigest()})
 
 
 def append_tensor_ledger_entry(

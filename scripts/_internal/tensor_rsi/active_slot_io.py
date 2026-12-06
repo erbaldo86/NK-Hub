@@ -164,6 +164,17 @@ def _sign_slot_body(body: Dict[str, Any], key_path: Optional[Union[str, Path]]) 
     return {**body, "hmac_sha256": sig}
 
 
+def _attach_optional_slot_fields(
+    body: Dict[str, Any], norm_lane: Optional[str], base_repo_seq: Optional[int], conv_id: Optional[str],
+) -> None:
+    if norm_lane is not None:
+        body["lane_id"] = norm_lane
+    if base_repo_seq is not None:
+        body["base_repo_seq"] = int(base_repo_seq)
+    if conv_id is not None and str(conv_id).strip():
+        body["conv_id"] = str(conv_id).strip()
+
+
 def claim_active_session_slot(
     workspace_root: Union[str, Path],
     session_id: str,
@@ -177,6 +188,7 @@ def claim_active_session_slot(
     ttl_seconds: int = 1800,
     write_file: bool = True,
     strict_verified: bool = False,
+    conv_id: Optional[str] = None,
 ) -> Path:
     """Reclama atomicamente lo slot sotto Mutex eliminando race tra check e write (BS-04)."""
     norm_lane = validate_lane_id(lane_id) if lane_id is not None else None
@@ -194,10 +206,7 @@ def claim_active_session_slot(
         "ttl_seconds": ttl_i,
         "expires_at": now_ts + ttl_i,
     }
-    if norm_lane is not None:
-        body["lane_id"] = norm_lane
-    if base_repo_seq is not None:
-        body["base_repo_seq"] = int(base_repo_seq)
+    _attach_optional_slot_fields(body, norm_lane, base_repo_seq, conv_id)
     payload = _sign_slot_body(body, key_path) if write_file else None
     with tensor_named_mutex(resolve_active_slot_mutex_name(workspace_root, lane_id=norm_lane)):
         existing = _read_slot_unlocked(slot_p, lane_id=norm_lane, key_path=key_path, workspace_root=workspace_root)

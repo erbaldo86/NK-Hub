@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.paths import get_hooks_temp_dir_common
+from _internal.nk_common.staging_manifest import is_reparse_entry
 from _internal.nk_common.transcript_io import normalize_prompt_for_hash
 from _internal.vibe_sprint_router.constants_core import _DEFAULT_WORKSPACE_ROOT, _normalize_explicit_mode
 from _internal.vibe_sprint_router.envelope_renderers import _resolve_cid
@@ -98,25 +99,55 @@ def _resolve_l0_conv_id(args: Any) -> str:
     return f"default_{hashlib.sha256(norm_ws).hexdigest()[:10]}"
 
 
+def _should_skip_bypass_overwrite(
+    gate_file: Path,
+    envelope: Dict[str, Any],
+    *,
+    conv_id: str = "",
+    ws_root: Optional[Union[str, Path]] = None,
+) -> bool:
+    """Preserva AWAIT_CONFIRM esistente verificato HMAC quando arriva un READONLY_MODE_D_BYPASS."""
+    if envelope.get("fsm_state") != "BYPASSED" or envelope.get("bypass_reason") != "READONLY_MODE_D_BYPASS":
+        return False
+    if is_reparse_entry(gate_file) or not gate_file.is_file():
+        return False
+    try:
+        existing = json.loads(gate_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    if not isinstance(existing, dict) or existing.get("fsm_state") != "AWAIT_CONFIRM":
+        return False
+    from _internal.nk_common.autonomous_queue import verify_l0_gate_hmac
+
+    return verify_l0_gate_hmac(existing, conv_id=conv_id, repo_root=ws_root)
+
+
+def _write_l0_gate_record(effective_prompt: str, envelope: Dict[str, Any], args: Any) -> None:
+    from _internal.nk_common.autonomous_queue import sign_l0_gate_payload
+
+    conv_id = _resolve_l0_conv_id(args)
+    hooks_dir = get_hooks_temp_dir_common(create=True)
+    gate_file = hooks_dir / f"l0_gate_{conv_id}.json"
+    ws_root = getattr(args, "workspace_root", None) or getattr(args, "repo_root", None) or _DEFAULT_WORKSPACE_ROOT
+    if _should_skip_bypass_overwrite(gate_file, envelope, conv_id=conv_id, ws_root=ws_root):
+        return
+    norm_p = normalize_prompt_for_hash(effective_prompt)
+    turn_sha = hashlib.sha256(norm_p.encode("utf-8")).hexdigest()
+    payload = {
+        "turn_prompt_sha256": turn_sha, "brief_id": str(envelope.get("brief_id") or ""),
+        "fsm_state": str(envelope.get("fsm_state") or ""), "bypassed": bool(envelope.get("bypassed", False)),
+        "classified_track": str(envelope.get("classified_track") or ""),
+        "rsi_profile": str(envelope.get("rsi_profile") or ""), "lane_id": getattr(args, "lane_id", None),
+        "ts": time.time(),
+    }
+    signed = sign_l0_gate_payload(payload, repo_root=ws_root, conv_id=conv_id)
+    atomic_write_json(gate_file, signed)
+
+
 def _persist_l0_gate_state(effective_prompt: str, envelope: Dict[str, Any], args: Any) -> None:
     """Salva atomicamente lo stato L0 gate firmato HMAC in l0_gate_<cid>.json."""
     try:
-        from _internal.nk_common.autonomous_queue import sign_l0_gate_payload
-
-        conv_id = _resolve_l0_conv_id(args)
-        hooks_dir = get_hooks_temp_dir_common(create=True)
-        norm_p = normalize_prompt_for_hash(effective_prompt)
-        turn_sha = hashlib.sha256(norm_p.encode("utf-8")).hexdigest()
-        ws_root = getattr(args, "workspace_root", None) or getattr(args, "repo_root", None) or _DEFAULT_WORKSPACE_ROOT
-        payload = {
-            "turn_prompt_sha256": turn_sha, "brief_id": str(envelope.get("brief_id") or ""),
-            "fsm_state": str(envelope.get("fsm_state") or ""), "bypassed": bool(envelope.get("bypassed", False)),
-            "classified_track": str(envelope.get("classified_track") or ""),
-            "rsi_profile": str(envelope.get("rsi_profile") or ""), "lane_id": getattr(args, "lane_id", None),
-            "ts": time.time(),
-        }
-        signed = sign_l0_gate_payload(payload, repo_root=ws_root, conv_id=conv_id)
-        atomic_write_json(hooks_dir / f"l0_gate_{conv_id}.json", signed)
+        _write_l0_gate_record(effective_prompt, envelope, args)
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         sys.stderr.write(f"[L0-PERSIST-WARN] {exc}\n")
 

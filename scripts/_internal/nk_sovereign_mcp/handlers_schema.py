@@ -32,6 +32,12 @@ _ALLOWED_RSI_PROFILES = frozenset({
     "vibe_sprint_micro_rsi", "code_rsi", "spec_rsi", "ui_ux_rsi", "ste100_rsi", "refactor_rsi",
     "p1", "p2", "p3", "p4", "p5", "p6", "code", "spec", "ste100",
 })
+_REPORT_FLAG_KEYS = (
+    ("--dast-report", "dast_report"),
+    ("--mutation-report", "mutation_report"),
+    ("--coverage-report", "coverage_report"),
+    ("--sast-report", "sast_report"),
+)
 _COMMON_PROPS = {"conv_id": {"type": "string"}, "conversation_id": {"type": "string"}, "repo_root": {"type": "string"}}
 _HUB_SCRIPTS_DIR = Path(__file__).resolve().parents[2]
 
@@ -42,23 +48,35 @@ def _schema(props: Dict[str, Any], req: Optional[List[str]] = None) -> Dict[str,
 
 
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
-    {"name": "nk_preflight_status", "description": "Verifica preflight, conflitti lane e stato grant/ledger.",
-     "inputSchema": _schema({"action": {"type": "string", "enum": ["conflicts", "status", "grant_status"]}, "plans_json": {"type": ["string", "array", "object"]}, "tail_limit": {"type": "integer"}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}})},
+    {"name": "nk_preflight_status", "description": "Verifica preflight, conflitti lane, onde Kahn e stato grant/ledger.",
+     "inputSchema": _schema({"action": {"type": "string", "enum": ["conflicts", "waves", "status", "grant_status"]}, "plans_json": {"type": ["string", "array", "object"]}, "tail_limit": {"type": "integer"}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}})},
     {"name": "nk_lane_ops", "description": "Gestisce ciclo di vita lane parallele via tensor_rsi.py.",
-     "inputSchema": _schema({"action": {"type": "string", "enum": sorted(_LANE_OPS_MAP)}, "op": {"type": "string"}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "input": {"type": "object"}, "owner_cid": {"type": "string"}, "parent_cid": {"type": "string"}, "child_cid": {"type": "string"}, "authorized_cid": {"type": "string"}, "authorized_cids": {"type": "array", "items": {"type": "string"}}, "declared_write_set": {"type": "array", "items": {"type": "string"}}, "claim_ttl_sec": {"type": ["number", "integer"]}, "base_repo_seq": {"type": "integer"}, "refresh": {"type": "boolean"}, "claim_secret": {"type": "string"}}, ["action"])},
-    {"name": "nk_verify_nvme", "description": "Esegue AST Guard, pytest NVMe isolato, DAST o RSI convergence.",
-     "inputSchema": _schema({"action": {"type": "string", "enum": ["ast_guard", "pytest_isolated", "dast_sandbox", "rsi_convergence"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "targets": {"type": "array", "items": {"type": "string"}}, "allowed_files": {"type": ["array", "string"]}, "overlay_staging": {"type": "boolean"}, "use_evidence_cache": {"type": "boolean"}, "no_cache": {"type": "boolean"}, "grid_tier": {"type": "string"}, "pytest_args": {"type": "string"}, "full_grid": {"type": "boolean"}, "profile": {"type": "string"}, "verify_holdout": {"type": "boolean"}, "vibe_check": {"type": "boolean"}, "strict_verify": {"type": "boolean"}, "timeout_sec": {"type": "number"}, "timeout": {"type": "number"}}, ["action"])},
-    {"name": "nk_promote_and_refreeze", "description": "Promuove staging Tier A/B tramite TokenBroker a 6 prove (blocca Tier C).",
+     "inputSchema": _schema({"action": {"type": "string", "enum": sorted(_LANE_OPS_MAP)}, "op": {"type": "string"}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "input": {"type": "object"}, "owner_cid": {"type": "string"}, "parent_cid": {"type": "string"}, "child_cid": {"type": "string"}, "authorized_cid": {"type": "string"}, "authorized_cids": {"type": "array", "items": {"type": "string"}}, "declared_write_set": {"type": "array", "items": {"type": "string"}}, "claim_ttl_sec": {"type": ["number", "integer"]}, "lease_ttl_sec": {"type": ["number", "integer"]}, "base_repo_seq": {"type": "integer"}, "refresh": {"type": "boolean"}, "claim_secret": {"type": "string"}}, ["action"])},
+    {"name": "nk_verify_nvme", "description": "Esegue AST Guard, pytest NVMe isolato, DAST, RSI convergence o batch_verify.",
+     "inputSchema": _schema({"action": {"type": "string", "enum": ["ast_guard", "pytest_isolated", "dast_sandbox", "rsi_convergence", "batch_verify"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "targets": {"type": "array", "items": {"type": "string"}}, "allowed_files": {"type": ["array", "string"]}, "overlay_staging": {"type": "boolean"}, "use_evidence_cache": {"type": "boolean"}, "no_cache": {"type": "boolean"}, "grid_tier": {"type": "string"}, "pytest_args": {"type": "string"}, "full_grid": {"type": "boolean"}, "profile": {"type": "string"}, "dast_profile": {"type": "string"}, "rsi_profile": {"type": "string"}, "diff_aware": {"type": "boolean"}, "with_mutation": {"type": "boolean"}, "verify_holdout": {"type": "boolean"}, "vibe_check": {"type": "boolean"}, "strict_verify": {"type": "boolean"}, "with_coverage": {"type": "boolean"}, "dast_report": {"type": "string"}, "mutation_report": {"type": "string"}, "coverage_report": {"type": "string"}, "sast_report": {"type": "string"}, "timeout_sec": {"type": "number"}, "timeout": {"type": "number"}}, ["action"])},
+    {"name": "nk_promote_and_refreeze", "description": "Promuove staging autonomo Tier A/B/C tramite TokenBroker a 6/9 prove (blocca Tier Redline).",
      "inputSchema": _schema({"lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "dry_run": {"type": "boolean"}, "dast_report": {"type": ["string", "object"]}, "rsi_report": {"type": ["string", "object"]}, "milestone": {"type": "string"}, "git_sync": {"type": "boolean"}, "verify_baseline": {"type": "boolean"}, "keep_staging": {"type": "boolean"}, "reason": {"type": "string"}})},
     {"name": "nk_tensor_rsi_step", "description": "Esegue uno step FSM Tensor-RSI (intake..abort).",
      "inputSchema": _schema({"step": {"type": "string", "enum": sorted(_TENSOR_FSM_STEPS)}, "ticket": {"type": "string"}, "input": {"type": ["object", "string"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}}, ["step"])},
-    {"name": "nk_session_grant_control", "description": "Interroga o revoca il session grant Tier B (emissione vietata).",
+    {"name": "nk_session_grant_control", "description": "Interroga o revoca il session grant Tier B/All (emissione vietata).",
      "inputSchema": _schema({"action": {"type": "string", "enum": ["status", "revoke"]}, "reason": {"type": "string"}}, ["action"])},
     {"name": "nk_queue_and_handoff", "description": "Gestisce coda autonoma grant-checked o esegue checkpoint nk_session_handoff.",
-     "inputSchema": _schema({"action": {"type": "string", "enum": ["queue_status", "handoff_checkpoint", "queue_init", "queue_advance", "queue_pause"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "milestone": {"type": "string"}, "turn": {"type": ["integer", "string"]}, "gate_status": {"type": "string"}, "queue_id": {"type": "string"}, "active_wave": {"type": "string"}, "pending_lanes": {"type": "array", "items": {"type": "string"}}, "max_promotions": {"type": "integer"}, "outcome": {"type": "string"}, "max_retries": {"type": "integer"}, "increment_promotion": {"type": "boolean"}, "reason": {"type": "string"}}, ["action"])},
+     "inputSchema": _schema({"action": {"type": "string", "enum": ["queue_status", "handoff_checkpoint", "queue_init", "queue_advance", "queue_pause", "queue_pause_compact", "queue_resume_compact"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "milestone": {"type": "string"}, "turn": {"type": ["integer", "string"]}, "gate_status": {"type": "string"}, "queue_id": {"type": "string"}, "active_wave": {"type": "string"}, "pending_lanes": {"type": "array", "items": {"type": "string"}}, "max_promotions": {"type": "integer"}, "outcome": {"type": "string"}, "max_retries": {"type": "integer"}, "increment_promotion": {"type": "boolean"}, "reason": {"type": "string"}}, ["action"])},
     {"name": "nk_staging_and_scribe", "description": "Esegue quarantena staging, dry-run 2PC o sync registro.",
      "inputSchema": _schema({"action": {"type": "string", "enum": ["quarantine", "dry_run_promote", "registry_sync"]}, "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "milestone": {"type": "string"}, "sync_staging": {"type": "boolean"}}, ["action"])},
+    {"name": "nk_git_push", "description": "Esegue git push confinato e grant-checked con verifica lock e circuit breaker.",
+     "inputSchema": _schema({"remote": {"type": "string"}, "branch": {"type": "string"}, "force": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "push_tags": {"type": "boolean"}, "set_upstream": {"type": "boolean"}, "reason": {"type": "string"}})},
 ]
+
+
+def _check_reparse_parts(cur: Path, parts: Tuple[str, ...], start_idx: int) -> bool:
+    for part in parts[start_idx:]:
+        if part in ("", "."):
+            continue
+        cur = cur.parent if part == ".." else (cur / part)
+        if is_reparse_entry(cur):
+            return True
+    return False
 
 
 def _has_raw_reparse(raw_p: Path) -> bool:
@@ -68,12 +86,7 @@ def _has_raw_reparse(raw_p: Path) -> bool:
     cur = Path(parts[0]) if raw_p.is_absolute() else Path.cwd()
     if is_reparse_entry(cur) or any(is_reparse_entry(a) for a in cur.parents):
         return True
-    for part in parts[1 if raw_p.is_absolute() else 0 :]:
-        if part not in ("", "."):
-            cur = cur / part
-            if is_reparse_entry(cur):
-                return True
-    return False
+    return _check_reparse_parts(cur, parts, 1 if raw_p.is_absolute() else 0)
 
 
 def _is_unsafe_raw_root_token(raw_rr: str) -> bool:
@@ -118,7 +131,7 @@ def _resolve_pinned_hub_script(script_name: str) -> Path:
 
 def _py_cmd(_repo_root: Path, script_name: str, *extra: str) -> List[str]:
     script_path = _resolve_pinned_hub_script(script_name)
-    return [sys.executable, "-I", "-B", "-u", "-X", "utf8", str(script_path), *extra]
+    return [sys.executable, "-E", "-P", "-B", "-u", "-X", "utf8", str(script_path), *extra]
 
 
 def _validate_targets_no_dash(targets: Any) -> Optional[str]:
@@ -130,6 +143,17 @@ def _validate_targets_no_dash(targets: Any) -> Optional[str]:
         clean = str(item).strip()
         if not clean or clean.startswith("-") or "\x00" in clean:
             return f"invalid_target:{clean!r}"
+    return None
+
+
+def _validate_safe_report_paths(args: Mapping[str, Any]) -> Optional[str]:
+    for _flag, key in _REPORT_FLAG_KEYS:
+        raw_v = args.get(key)
+        if raw_v is None or str(raw_v).strip() == "":
+            continue
+        clean = str(raw_v).strip()
+        if clean.startswith("-") or "\x00" in clean or ".." in clean.replace("\\", "/").split("/"):
+            return f"invalid_report_path:{key}"
     return None
 
 
@@ -153,8 +177,27 @@ def _validate_pytest_args(raw_args: Any) -> Optional[str]:
     return None
 
 
+def _validate_named_profile(raw_val: Any, allowed: Any, label: str) -> Optional[str]:
+    if raw_val is not None and str(raw_val).strip() and str(raw_val).strip().lower() not in allowed:
+        return f"disallowed_{label}:{raw_val}"
+    return None
+
+
+def _validate_verify_profile_and_reports(action: str, args: Mapping[str, Any]) -> Optional[str]:
+    if action in ("rsi_convergence", "batch_verify") and (rp_err := _validate_safe_report_paths(args)) is not None:
+        return rp_err
+    if action in ("dast_sandbox", "batch_verify") and (dp_err := _validate_named_profile(args.get("dast_profile"), _ALLOWED_DAST_PROFILES, "dast_profile")):
+        return dp_err
+    if action in ("rsi_convergence", "batch_verify") and (rp2_err := _validate_named_profile(args.get("rsi_profile"), _ALLOWED_RSI_PROFILES, "rsi_profile")):
+        return rp2_err
+    if action in ("dast_sandbox", "rsi_convergence", "batch_verify"):
+        allowed = _ALLOWED_DAST_PROFILES if action in ("dast_sandbox", "batch_verify") else _ALLOWED_RSI_PROFILES
+        return _validate_named_profile(args.get("profile"), allowed, "profile")
+    return None
+
+
 def _validate_verify_args(action: str, args: Mapping[str, Any]) -> Optional[str]:
-    if action in ("ast_guard", "pytest_isolated"):
+    if action in ("ast_guard", "pytest_isolated", "batch_verify"):
         if (t_err := _validate_targets_no_dash(args.get("targets"))) is not None:
             return t_err
     if action == "pytest_isolated":
@@ -163,11 +206,7 @@ def _validate_verify_args(action: str, args: Mapping[str, Any]) -> Optional[str]
             return f"disallowed_grid_tier:{raw_gt}"
         if (pa_err := _validate_pytest_args(args.get("pytest_args"))) is not None:
             return pa_err
-    if action in ("dast_sandbox", "rsi_convergence") and (raw_p := args.get("profile")) is not None and str(raw_p).strip():
-        allowed = _ALLOWED_DAST_PROFILES if action == "dast_sandbox" else _ALLOWED_RSI_PROFILES
-        if str(raw_p).strip().lower() not in allowed:
-            return f"disallowed_profile:{raw_p}"
-    return None
+    return _validate_verify_profile_and_reports(action, args)
 
 
 def _append_opt_flags(cmd: List[str], args: Mapping[str, Any], pairs: Tuple[Tuple[str, str], ...]) -> None:
@@ -215,7 +254,8 @@ def _cmd_pytest_isolated(args: Mapping[str, Any], repo_root: Path, lane: str) ->
 
 def _apply_dast_profile_flags(cmd: List[str], args: Mapping[str, Any]) -> None:
     verify_ho = bool(args.get("verify_holdout"))
-    cmd.extend(["--profile", "evaluator" if verify_ho else str(args.get("profile") or "builder").strip().lower()])
+    raw_prof = args.get("dast_profile") or args.get("profile") or "builder"
+    cmd.extend(["--profile", "evaluator" if verify_ho else str(raw_prof).strip().lower()])
     if verify_ho:
         cmd.extend(["--verify-holdout", "--no-cache"])
     elif bool(args.get("no_cache")):
@@ -223,7 +263,7 @@ def _apply_dast_profile_flags(cmd: List[str], args: Mapping[str, Any]) -> None:
 
 
 def _cmd_dast_sandbox(args: Mapping[str, Any], repo_root: Path, lane: str) -> List[str]:
-    cmd = _py_cmd(repo_root, "dast_sandbox_runner.py", "--overlay-staging", str(repo_root), "--report-to-tracking", "--json")
+    cmd = _py_cmd(repo_root, "dast_sandbox_runner.py", "--overlay-staging", str(repo_root), "--json")
     if lane:
         cmd.extend(["--lane-id", lane])
     _apply_dast_profile_flags(cmd, args)
@@ -233,11 +273,17 @@ def _cmd_dast_sandbox(args: Mapping[str, Any], repo_root: Path, lane: str) -> Li
     return cmd
 
 
+def _effective_rsi_args(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    prof_val = args.get("rsi_profile") or args.get("profile")
+    return {**args, "profile": prof_val} if prof_val else args
+
+
 def _cmd_rsi_convergence(args: Mapping[str, Any], repo_root: Path, lane: str) -> List[str]:
     cmd = _py_cmd(repo_root, "rsi_convergence_engine.py", "--root", str(repo_root), "--json")
     if lane:
         cmd.extend(["--lane-id", lane])
     cmd.append("--vibe-check" if bool(args.get("vibe_check")) else ("--strict-verify" if bool(args.get("strict_verify")) else "--verify"))
-    _append_opt_flags(cmd, args, (("--profile", "profile"),))
+    if bool(args.get("diff_aware")):
+        cmd.append("--diff-aware")
+    _append_opt_flags(cmd, _effective_rsi_args(args), (("--profile", "profile"), *_REPORT_FLAG_KEYS))
     return cmd
-

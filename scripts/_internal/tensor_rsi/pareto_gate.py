@@ -11,6 +11,11 @@ from typing import Dict, List, Optional, Tuple, Union
 from _internal.nk_common.lane_paths import is_lane_container_entry
 from _internal.nk_common.staging_manifest import is_reparse_entry, safe_finite_float
 from _internal.tensor_rsi.config_loader import load_tensor_v3_config
+from _internal.tensor_rsi.rsi_v4_gates import (  # noqa: F401
+    evaluate_rsi_gate_1_pre_wave,
+    evaluate_rsi_gate_2_intra_wave,
+    evaluate_rsi_gate_3_post_mission,
+)
 from _internal.tensor_rsi.schemas import (
     ACCEPT_DECISION_VERDICTS, ClassifiedTrackLiteral, DecisionVerdictLiteral,
     MetricSnapshot, ParetoDecisionResult, SecondaryQualityVector,

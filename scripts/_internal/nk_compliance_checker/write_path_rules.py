@@ -50,11 +50,15 @@ def _is_unstage_protected_tracking_write(norm: str) -> bool:
 
 
 def _is_governance_md_path(norm: str) -> bool:
-    """Rileva file Markdown di governance (/.agents/, /rules/, /skills/, /plugins/ o AGENTS/SKILL)."""
+    """Rileva file Markdown di governance (/.agents/, /rules/, /skills/, /plugins/ o agenti SSOT)."""
     norm_s = "/" + norm.lstrip("/")
     base = norm.rsplit("/", 1)[-1]
-    return base in ("agents.md", "skill.md", "agent.md", "claude.md") or any(
-        m in norm_s for m in ("/.agents/", "/rules/", "/skills/", "/plugins/")
+    if base in ("agents.md", "skill.md", "agent.md", "claude.md"):
+        return True
+    if base.startswith("nk-") and base.endswith(("-agent.md", "-auditor.md", "-specifier.md")):
+        return True
+    return any(
+        m in norm_s for m in ("/.agents/", "/rules/", "/skills/", "/plugins/", "/plugins/nk-gate/agents/")
     )
 
 

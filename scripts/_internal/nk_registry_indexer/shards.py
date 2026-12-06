@@ -78,7 +78,7 @@ def _serialize_domain_shard_with_cap(
 ) -> str:
     """Serializza lo shard DOM-01..DOM-05 garantendo dimensione compatta entro il budget."""
     last_raw = ""
-    for mode, trim_cls in ((0, False), (1, False), (1, True), (2, False), (2, True), (3, False)):
+    for mode, trim_cls in ((0, False), (1, False), (1, True), (2, False), (2, True), (3, False), (3, True)):
         payload = _build_domain_shard_payload(
             dom_id=dom_id,
             dom_meta=dom_meta,
@@ -89,10 +89,10 @@ def _serialize_domain_shard_with_cap(
             mode=mode,
             trim_classes_only=trim_cls,
         )
-        last_raw = _compact_json(payload)
+        last_raw = _compact_json(payload) + "\n"
         if len(last_raw.encode("utf-8")) <= max_bytes:
-            return last_raw + "\n"
-    return last_raw + "\n"
+            return last_raw
+    return last_raw
 
 
 def _build_dom06_shard(indexer: Any, full_manifest: Dict[str, Any]) -> str:
@@ -125,14 +125,37 @@ def _filter_by_domain(items: Dict[str, Dict[str, Any]], dom_id: str) -> Dict[str
     return {k: v for k, v in items.items() if v.get("domain_id") == dom_id}
 
 
+def _manifest_utf8_bytes(slim_manifest: Dict[str, Any]) -> int:
+    """Restituisce la dimensione UTF-8 del manifesto compatto serializzato."""
+    return len(_compact_json(slim_manifest).encode("utf-8"))
+
+
+def _trim_slim_manifest_accessories(slim_manifest: Dict[str, Any]) -> None:
+    """Riduce solo i campi accessori non obbligatori preservando intent_dispatch_table e global_hygiene_profile."""
+    if _manifest_utf8_bytes(slim_manifest) <= MANIFEST_MAX_BYTES:
+        return
+    for d_info in slim_manifest["domains"].values():
+        d_info.pop("shard", None)
+    if _manifest_utf8_bytes(slim_manifest) <= MANIFEST_MAX_BYTES:
+        return
+    slim_manifest["scripts_index"] = {k: {} for k in slim_manifest["scripts_index"]}
+    if _manifest_utf8_bytes(slim_manifest) <= MANIFEST_MAX_BYTES:
+        return
+    slim_manifest["skills_index"] = {k: {} for k in slim_manifest["skills_index"]}
+    if _manifest_utf8_bytes(slim_manifest) <= MANIFEST_MAX_BYTES:
+        return
+    slim_manifest.pop("summary", None)
+    for d_info in slim_manifest["domains"].values():
+        d_info.pop("name", None)
+
+
 def _build_slim_manifest(
     full_manifest: Dict[str, Any],
     shards_map: Dict[str, str],
     all_skills: Dict[str, Any],
     all_scripts: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Costruisce il dizionario slim_manifest sotto MANIFEST_MAX_BYTES."""
-    hygiene = full_manifest.get("global_hygiene_profile", {})
+    """Costruisce il dizionario slim_manifest sotto MANIFEST_MAX_BYTES con igiene neutrale."""
     summary_raw = full_manifest.get("summary", {})
     slim_manifest: Dict[str, Any] = {
         "version": full_manifest.get("version", VERSION),
@@ -156,21 +179,21 @@ def _build_slim_manifest(
             for sc_name, sc_meta in sorted(all_scripts.items())
         },
         "intent_dispatch_table": {},
-        "global_hygiene_profile": {
-            "external_skills_count": int(hygiene.get("external_skills_count", 0)),
-            "total_flat_skills": int(hygiene.get("total_flat_skills", 0)),
-        },
+        "global_hygiene_profile": {},
     }
-    if len(_compact_json(slim_manifest).encode("utf-8")) > MANIFEST_MAX_BYTES:
-        for d_info in slim_manifest["domains"].values():
-            d_info.pop("shard", None)
+    _trim_slim_manifest_accessories(slim_manifest)
+    final_bytes = _manifest_utf8_bytes(slim_manifest)
+    if final_bytes > MANIFEST_MAX_BYTES:
+        raise ValueError(
+            f"Manifesto slim supera il budget {MANIFEST_MAX_BYTES} B ({final_bytes} B) anche con sole chiavi obbligatorie."
+        )
     return slim_manifest
 
 
 def build_shards_and_slim_manifest(
     indexer: Any, full_manifest: Dict[str, Any]
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
-    """Costruisce il manifesto leggero (<= 3.200 B) e i 7 shard DOM-00..DOM-06 (<= 4.800 B)."""
+    """Costruisce il manifesto leggero (<= 3.150 B) e i 7 shard DOM-00..DOM-06 (<= 4.700 B)."""
     shards_map = {f"DOM-0{i}": f"shards/DOM-0{i}.json" for i in range(7)}
     shards_content: Dict[str, str] = {"DOM-00.json": _build_dom00_shard(full_manifest)}
 

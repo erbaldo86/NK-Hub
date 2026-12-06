@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -128,7 +129,7 @@ def test_c032_onboarding_bypass_and_model_profile_fallback(
 def test_c034_manifest_integrity_shards_and_rehydration(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """Verifica C-034a: integrita manifesto slim, 7 shard, sync prod/staging, >24KB mirror e ratchet block."""
+    """Verifica C-034a: integrita manifesto slim <=3150B, 7 shard, Single-SSOT agents e ratchet block."""
     from _internal.nk_registry_indexer import manifest_sync as ms
 
     mod = load_nk_script_module("nk_registry_indexer")
@@ -142,15 +143,21 @@ def test_c034_manifest_integrity_shards_and_rehydration(
     assert rehydrated is not None and "worker_mod.py" in rehydrated["scripts_index"]
     assert "NK-Builder-Agent" in rehydrated["native_agents_index"] and idx.verify()["passed"] is True
 
+    mf_bytes = (hub / ".staging" / "nk_genome" / "nk_registry_manifest.json").stat().st_size
+    dom00 = json.loads((hub / ".staging" / "nk_genome" / "shards" / "DOM-00.json").read_text(encoding="utf-8"))
+    assert mf_bytes <= 3150
+    assert dom00["global_hygiene_profile"] == {"portable": True}
+
     sc_file.unlink()
     ratchet_blk = idx.sync(sync_staging=True)
     assert ratchet_blk["passed"] is False and ratchet_blk["error_code"] == "ERR_REGISTRY_RATCHET_DOWN"
     assert idx.sync(sync_staging=True, allow_ratchet_down=True)["passed"] is True
 
-    (hub / ".agents" / "rules").mkdir(parents=True, exist_ok=True)
-    (hub / ".agents" / "rules" / "anti_crash_rules.md").write_text("---\nt: r\n---\n" + ("R " * 13000), encoding="utf-8")
-    with pytest.raises(ValueError):
-        ms.sync_nk_gate_plugin_mirrors_impl(idx, False, hub / "nk_genome")
+    ssot_ag = hub / ".agents" / "plugins" / "nk-gate" / "agents" / "NK-Builder-Agent.md"
+    ssot_ag.parent.mkdir(parents=True, exist_ok=True)
+    ssot_ag.write_text('---\nname: "NK-Builder-Agent"\ndomain_id: "DOM-03"\ntools: [read_file]\n---\n# SSOT\n', encoding="utf-8")
+    assert ms.sync_nk_gate_plugin_mirrors_impl(idx, False, hub / "nk_genome") == []
+    assert idx.scan_native_agents()["NK-Builder-Agent"]["path"] == ".agents/plugins/nk-gate/agents/NK-Builder-Agent.md"
 
 
 def test_c034_manifest_drift_detection_and_repair(
@@ -533,18 +540,13 @@ def test_g3_gv_verify_manifest_structural_and_gate_drift(
     idx.sync()
     gate_dir = hub / ".agents" / "plugins" / "nk-gate"
     (gate_dir / "agents").mkdir(parents=True, exist_ok=True)
-    (gate_dir / "rules").mkdir(parents=True, exist_ok=True)
     (gate_dir / "agents" / "NK-Builder-Agent.md").unlink(missing_ok=True)
     (gate_dir / "plugin.json").write_text('{"name":"nk-gate"}', encoding="utf-8")
-    (hub / ".agents" / "rules").mkdir(parents=True)
-    (hub / ".agents" / "rules" / "anti_crash_rules.md").write_text("---\ntitle: r\n---\n# Rules\n", encoding="utf-8")
-    (gate_dir / "rules" / "AGENTS.md").write_text("---\ntitle: bad\n---\n# Rules\n", encoding="utf-8")
     ag_md.write_text('---\nname: "NK-Builder-Agent"\ntools: [read_file, write_file]\n---\n', encoding="utf-8")
     res_gate = idx.verify()
     gate_joined = "\n".join(res_gate["issues"])
     assert res_gate["passed"] is False
     assert "Mirror nk-gate agents/NK-Builder-Agent.md mancante" in gate_joined
-    assert "contiene frontmatter YAML" in gate_joined
     assert "sub-agente nativo" in gate_joined
 
 
@@ -552,7 +554,7 @@ def test_g3_gv_verify_manifest_structural_and_gate_drift(
 def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """[C-039] Copre verify_impl nk-gate, governance_gt14 (EOL sha256 + RULE-01/CRIT-01/GT-14)."""
+    """[C-039] Copre verify_impl nk-gate Single-SSOT, governance_gt14 (EOL sha256 + RULE-01/CRIT-01/GT-14)."""
     from _internal.nk_registry_indexer import governance_gt14 as gt14
 
     hub = _setup_registry_hub(tmp_path)
@@ -562,17 +564,23 @@ def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     (hub / "scripts" / "big_tool.py").write_text('"""Big.\n@domain_id: DOM-03\n"""\n' + ("X = 1\n" * 60), encoding="utf-8")
     gate_dir = hub / ".agents" / "plugins" / "nk-gate"
     (gate_dir / "agents").mkdir(parents=True, exist_ok=True)
-    (gate_dir / "rules").mkdir(parents=True, exist_ok=True)
     (gate_dir / "plugin.json").write_text('{"name":"nk-gate"}', encoding="utf-8")
     (gate_dir / "agents" / "NK-Builder-Agent.md").write_text(ag_src, encoding="utf-8")
-    (hub / ".agents" / "rules").mkdir(parents=True)
-    (hub / ".agents" / "rules" / "anti_crash_rules.md").write_text("---\ntitle: r\n---\n# Rules\n", encoding="utf-8")
-    (gate_dir / "rules" / "AGENTS.md").write_text("# Rules\n", encoding="utf-8")
 
     mod = load_nk_script_module("nk_registry_indexer")
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     idx.sync()
     assert idx.verify()["passed"] is True
+
+    (hub / ".agents" / "agents" / "NK-Builder-Agent" / "agent.md").unlink()
+    (hub / ".agents" / "agents" / "NK-Builder-Agent").rmdir()
+    idx.sync()
+    assert idx.verify()["passed"] is True
+    assert idx.scan_native_agents()["NK-Builder-Agent"]["path"] == ".agents/plugins/nk-gate/agents/NK-Builder-Agent.md"
+
+    (gate_dir / "agents" / "NK-Builder-Agent.md").write_text(ag_src + "\n# Drift\n", encoding="utf-8")
+    res_dr = idx.verify()
+    assert res_dr["passed"] is False and any("Drift SHA-256 rilevato sul sub-agente nativo: NK-Builder-Agent" in i for i in res_dr["issues"])
 
     crlf_f = tmp_path / "eol.txt"
     crlf_f.write_bytes(b"line1\r\nline2\r\n")
@@ -594,10 +602,6 @@ def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     joined_gt = "\n".join(gt_issues)
     gt_checks = ["RULE-01" in joined_gt, "CRIT-01" in joined_gt, "NK-Specifier-Agent" in joined_gt, "Bad-Sk" in joined_gt, gt14.verify_gt14_crit01_governance_impl(idx)["passed"]]
     assert gt_checks == [True, True, True, True, False]
-
-    (gate_dir / "rules" / "AGENTS.md").write_text("# Drift\n", encoding="utf-8")
-    res_dr = idx.verify()
-    assert res_dr["passed"] is False and any("rules/AGENTS.md disallineato" in i for i in res_dr["issues"])
 
 
 @pytest.mark.integration
@@ -1190,3 +1194,38 @@ def test_g3_int_polyglot_cache_and_script_facade_attrs(tmp_path: Path, isolated_
     fin_checks = [rc_f, json.loads(out_f)["passed"], "RDoc" in sl_out, "FDoc" in sl_out, "K = 1" in sl_out, o_id in sl_om, r_id in sl_col, boot_mod._first_str_value({}, ("a",)), st_bad[0], st_lst[0], st_ok[2], boot_mod.verify_project_isolation(hub)["passed"], "passed" in boot_mod.enforce_wal_hygiene(hub), boot_mod.verify_fast_stat_invariant(hub, "c_iso")["passed"]]
     assert fin_checks == [0, True, True, True, True, True, True, None, "c0", "c0", "avvia hub", True, True, True]
 
+
+@pytest.mark.integration
+def test_g3_somega_m16_m17_and_single_ssot_agents(tmp_path: Path, isolated_nk_env: Path) -> None:
+    """[S-OMEGA] Copre M-16 root_bridge parity, M-17 manifest <=3150B e Single-SSOT 6 agenti plugins/nk-gate/agents."""
+    from _internal.nk_common.constants import VERSION
+    from _internal.preflight_health_check import ssot_governance as sg
+
+    hub = _setup_registry_hub(tmp_path)
+    ag_dir = hub / ".agents" / "plugins" / "nk-gate" / "agents"
+    ag_dir.mkdir(parents=True)
+    for idx_a in range(6):
+        (ag_dir / f"NK-Agent-{idx_a}.md").write_text(f"---\nname: NK-Agent-{idx_a}\ntools: [read_file]\nenable_mcp_tools: false\n---\n", encoding="utf-8")
+    (hub / "nk_docs_and_setup").mkdir()
+    cnt = sg.get_catalog_counts(hub)
+    doc_txt = f"Version `{VERSION}` | `{cnt['skills']}` `skill` | `{cnt['agents']}` `sub-agenti` | `{cnt['dashboard_nodes']}` `nodi`\n"
+    (hub / "nk_docs_and_setup" / "root_bridge_AGENTS.md").write_text(doc_txt, encoding="utf-8")
+    rb_p = tmp_path / "root_AGENTS.md"
+    rb_p.write_bytes(doc_txt.replace("\n", "\r\n").encode("utf-8"))
+
+    chk = SimpleNamespace(workspace_root=hub, stage_dir=hub / ".staging", _resolve_overlay_file=lambda rel: sg.resolve_overlay_file(hub, rel))
+    miss_ok: list[str] = []
+    sg._check_root_bridge_parity(chk, rb_p, miss_ok)
+    rb_p.write_text(doc_txt + "drift\n", encoding="utf-8")
+    miss_bad: list[str] = []
+    sg._check_root_bridge_parity(chk, rb_p, miss_bad)
+
+    idx = load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
+    sync_res = idx.sync()
+    mf_p = hub / "nk_genome" / "nk_registry_manifest.json"
+    mf_data = json.loads(mf_p.read_text(encoding="utf-8"))
+    gt14 = idx.verify_gt14_crit01_governance()
+
+    assert (miss_ok, "root_bridge_AGENTS.md_sha256_parity" in miss_bad) == ([], True)
+    assert (sync_res["passed"], mf_p.stat().st_size <= 3150, mf_data["global_hygiene_profile"]) == (True, True, {})
+    assert (gt14["passed"], gt14["agents_checked"]) == (True, 6)

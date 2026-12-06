@@ -42,6 +42,10 @@ GateNameLiteral = Literal[
     "NONE", "GATE_1_SCOPE", "GATE_2_CODE_GROUNDING", "GATE_3_BRIEF_GROUNDING",
     "GATE_4_PRESERVATION", "GATE_5_TRUTH_DAST", "GATE_6_RSI_CONVERGENCE", "ALL_PASSED",
 ]
+RSIGateStageLiteral = Literal["RSI_GATE_1_PRE_WAVE", "RSI_GATE_2_INTRA_WAVE", "RSI_GATE_3_POST_MISSION"]
+RSIV4ActionLiteral = Literal[
+    "PROCEED", "ESCALATE_PRO", "TARGETED_REPLAN", "HALT_Z3_HANDOFF", "GRADUATE_CLADE", "RECORD_REFLEXION",
+]
 REJECT_DECISION_VERDICTS = frozenset({"REJECT_TIER0_HARD_GATE", "REJECT_TIER1_REGRESSION", "REJECT_TIER2_EPSILON_BAND", "REJECT_TIER2_NO_GAIN"})
 ACCEPT_DECISION_VERDICTS = frozenset({"ACCEPT_TIER1_DOMINANT", "ACCEPT_PARETO_STRICT", "ACCEPT_EPSILON_DIRECTIONAL", "CONVERGED_OPTIMAL"})
 ALLOWED_TRANSITIONS: Dict[Tuple[str, str], PhaseLiteral] = {
@@ -149,6 +153,14 @@ class MetricSnapshot(_StrictBase):
     unmeasured_reasons: StrictTuple[str] = ()
     flaky_nodeids: StrictTuple[str] = ()
 
+class RSIV4GateVerdict(_StrictBase):
+    """Verdetto deterministico dei 3 Gate Tensor-RSI v4 (Pre-Wave, Intra-Wave, HGM CMP)."""
+    stage: RSIGateStageLiteral
+    passed: bool
+    action: RSIV4ActionLiteral
+    cmp_score: Optional[UnitFloat] = None
+    rationale: str = Field(min_length=1, max_length=240)
+
 class ParetoDecisionResult(_StrictBase):
     """Verdetto del Gate Gerarchico Tier 0 -> Tier 1 -> Tier 2."""
     verdict: DecisionVerdictLiteral
@@ -160,6 +172,7 @@ class ParetoDecisionResult(_StrictBase):
     band_violations: StrictTuple[str] = ()
     primary_regressions: StrictTuple[str] = ()
     rationale: str = Field(min_length=1, max_length=240)
+    rsi_gate_stage: Optional[RSIGateStageLiteral] = None
 
 class ColdWarmDecision(_StrictBase):
     """Output del Gate Statistico Progressivo (COLD / WARM_BANDIT / CALIBRATED_VOI)."""
@@ -177,6 +190,8 @@ class ColdWarmDecision(_StrictBase):
     calibration_degraded: bool = False
     voi_ratio: Optional[float] = Field(default=None, ge=0.0)
     voi_should_stop: bool = False
+    clade_cmp_score: Optional[UnitFloat] = None
+    graduation_eligible: Optional[bool] = None
 
 class GateStatusSummary(_StrictBase):
     """Mappa deterministica GATE_1_SCOPE..GATE_6_RSI_CONVERGENCE."""
@@ -246,3 +261,8 @@ class TensorRSILedgerEntry(_StrictBase):
     prev_hash: Sha256Hex
     record_hash: Sha256Hex
     timestamp_utc: float = Field(ge=0.0)
+    mission_id: Optional[str] = None
+    wave_id: Optional[str] = None
+    rsi_gate_stage: Optional[RSIGateStageLiteral] = None
+    clade_cmp_score: Optional[UnitFloat] = None
+    reflexion_note: Optional[str] = Field(default=None, max_length=240)

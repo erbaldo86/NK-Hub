@@ -76,32 +76,6 @@ def append_telemetry_record_impl(engine: Any, record: RSIIterationRecord) -> RSI
         return signed_record
 
 
-def verify_telemetry_chain_impl(engine: Any, telemetry_path: Optional[Path] = None) -> Tuple[bool, int, str]:
-    """Verifica l'integrita crittografica della catena SHA-256 in rsi_telemetry.jsonl."""
-    target = Path(telemetry_path) if telemetry_path else engine.telemetry_path
-    if not target.exists():
-        return True, 0, "Nessun file telemetrico presente."
-    expected_prev = "0" * 64
-    count = 0
-    try:
-        with open(target, "r", encoding="utf-8") as f:
-            for idx, line in enumerate(f, start=1):
-                clean = line.strip()
-                if not clean:
-                    continue
-                data = json.loads(clean)
-                if data.get("prev_hash", "") != expected_prev:
-                    return False, count, f"Violazione catena alla riga {idx}: prev_hash non corrisponde."
-                computed = engine._compute_record_hash(data)
-                if data.get("record_hash", "") != computed:
-                    return False, count, f"Violazione integrita alla riga {idx}: record_hash alterato."
-                expected_prev = computed
-                count += 1
-    except (OSError, json.JSONDecodeError, TypeError, KeyError) as exc:
-        return False, count, f"Errore lettura catena telemetrica: {exc}"
-    return True, count, f"Catena SHA-256 integra ({count} record verificati)."
-
-
 def _is_clean_compaction(allow_compaction: bool, curr_defects: RSIDefectVector) -> bool:
     return (
         allow_compaction
@@ -302,5 +276,4 @@ __all__ = [
     "get_last_telemetry_hash_impl",
     "run_convergence_loop_impl",
     "verify_cli_flags_cove_impl",
-    "verify_telemetry_chain_impl",
 ]

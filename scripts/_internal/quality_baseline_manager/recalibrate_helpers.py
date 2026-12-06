@@ -195,6 +195,7 @@ def _resolve_recal_upd_kwargs(
     reason: Optional[str],
     governance_token: Optional[str] = None,
     require_governance_auth: bool = False,
+    governance_already_authorized: bool = False,
 ) -> Dict[str, Any]:
     try:
         params = inspect.signature(upd_fn).parameters
@@ -206,6 +207,7 @@ def _resolve_recal_upd_kwargs(
     _maybe_set_param(upd_kw, params, has_var, "reason", reason, bool(reason))
     _maybe_set_param(upd_kw, params, has_var, "governance_token", governance_token, governance_token is not None)
     _maybe_set_param(upd_kw, params, has_var, "require_governance_auth", True, require_governance_auth)
+    _maybe_set_param(upd_kw, params, has_var, "governance_already_authorized", True, governance_already_authorized)
     return upd_kw
 
 
@@ -222,6 +224,7 @@ def _build_and_apply_recalibration(
     reason: Optional[str] = None,
     governance_token: Optional[str] = None,
     require_governance_auth: bool = False,
+    governance_already_authorized: bool = False,
 ) -> dict:
     """Costruisce il payload di ricalibrazione Schema v2 completo (incluse stmt/branch) e aggiorna il baseline."""
     if not _is_finite_number(target_golden_tests):
@@ -247,5 +250,7 @@ def _build_and_apply_recalibration(
         return {"status": "REJECTED", "verdict": "FAIL", "message": "update_baseline_metrics non disponibile.", "regressions": []}
     return upd_fn(
         baseline_path, recal_metrics,
-        **_resolve_recal_upd_kwargs(upd_fn, allow_ratchet_down, reason, governance_token, require_governance_auth),
+        **_resolve_recal_upd_kwargs(
+            upd_fn, allow_ratchet_down, reason, governance_token, require_governance_auth, governance_already_authorized,
+        ),
     )

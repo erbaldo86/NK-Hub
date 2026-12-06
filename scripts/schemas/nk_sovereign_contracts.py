@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Contratti Pydantic v2 strict per S-OMEGA v1.0 (Grant, Tier, Broker, MCP e Coda)."""
+"""Contratti Pydantic v2 strict per S-OMEGA v1.1 (Grant, Tier, Broker, MCP e Coda)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _GrantIdStr = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za
 
 
 class SessionAuthGrantV1(BaseModel):
-    """Contratto firmato HMAC per grant di sessione Tier B."""
+    """Contratto firmato HMAC per grant di sessione Tier B/All."""
 
     model_config = _STRICT_CFG
 
@@ -33,11 +33,12 @@ class SessionAuthGrantV1(BaseModel):
     user_prompt_sha256: _Sha256Hex
     plan_sha256: _Sha256Hex
     scope_prefixes: _StrictTuple[str] = Field(min_length=1)
-    allowed_tier: Literal["TIER_B_ONLY"] = "TIER_B_ONLY"
+    allowed_tier: Literal["TIER_B_ONLY", "TIER_ALL"] = "TIER_ALL"
     issued_at: float = Field(gt=0.0)
     ttl_sec: int = Field(default=28800, ge=1, le=43200)
     expires_at: float = Field(gt=0.0)
-    max_promotions: int = Field(default=20, ge=1, le=20)
+    max_promotions: int = Field(default=100, ge=1, le=100)
+    l0_brief_id: Optional[str] = Field(default=None, pattern=r"^IB-[0-9]{8}-[A-F0-9]{6}$")
     hmac_sha256: _Sha256Hex
 
     @field_validator("conv_id")
@@ -55,13 +56,14 @@ class SessionAuthGrantV1(BaseModel):
 
 
 class TierClassificationResultV1(BaseModel):
-    """Risultato deterministico del classificatore 3-Tier con chiusura inversa AST."""
+    """Risultato deterministico del classificatore 4-Tier (A/B/C/REDLINE) con chiusura AST."""
 
     model_config = _STRICT_CFG
 
     schema_version: Literal["v1"] = "v1"
-    effective_tier: Literal["TIER_A", "TIER_B", "TIER_C"]
+    effective_tier: Literal["TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"]
     target_paths: _StrictTuple[str] = Field(default_factory=tuple)
+    tier_redline_paths: _StrictTuple[str] = Field(default_factory=tuple)
     tier_c_paths: _StrictTuple[str] = Field(default_factory=tuple)
     tier_b_paths: _StrictTuple[str] = Field(default_factory=tuple)
     tier_a_paths: _StrictTuple[str] = Field(default_factory=tuple)
@@ -72,7 +74,7 @@ class TierClassificationResultV1(BaseModel):
 
 
 class BrokerPromotionRequestV1(BaseModel):
-    """Richiesta tipizzata al Sovereign Token Broker per promozione Tier B."""
+    """Richiesta tipizzata al Sovereign Token Broker per promozione autonoma."""
 
     model_config = _STRICT_CFG
 
@@ -110,7 +112,7 @@ class SovereignMCPReceiptV1(BaseModel):
     status: Literal["OK", "DENIED", "BLOCKED", "ERROR"]
     conv_id: str = Field(min_length=1, max_length=64)
     lane_id: str = ""
-    tier: Literal["TIER_A", "TIER_B", "TIER_C"] = "TIER_A"
+    tier: Literal["TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"] = "TIER_A"
     exit_code: int = 0
     reason: str = "ok"
     ledger_seq: int = Field(default=0, ge=0)
@@ -130,12 +132,12 @@ class AutonomousQueueStateV1(BaseModel):
     queue_id: str = Field(min_length=1, max_length=64)
     conv_id: _ConvIdStr
     active_wave: str = Field(default="W1", max_length=32)
-    status: Literal["IDLE", "RUNNING", "PAUSED_TIER_C", "COMPLETED", "FAILED", "REVOKED"] = "IDLE"
+    status: Literal["IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "COMPLETED", "FAILED", "REVOKED"] = "IDLE"
     pending_lanes: _StrictTuple[str] = Field(default_factory=tuple)
     completed_lanes: _StrictTuple[str] = Field(default_factory=tuple)
     failed_lanes: _StrictTuple[str] = Field(default_factory=tuple)
-    used_promotions: int = Field(default=0, ge=0, le=20)
-    max_promotions: int = Field(default=20, ge=1, le=20)
+    used_promotions: int = Field(default=0, ge=0, le=100)
+    max_promotions: int = Field(default=100, ge=1, le=100)
     updated_at: float = Field(gt=0.0)
 
     @model_validator(mode="after")

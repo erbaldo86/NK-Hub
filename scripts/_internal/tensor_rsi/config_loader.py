@@ -109,8 +109,8 @@ def load_tensor_v3_config(
     if allow_staging_overlay:
         stg = root / ".staging" / _CONFIG_REL
         stg_m = int(stg.stat().st_mtime_ns) if stg.is_file() else -1
-        return _cached_read_v3(str(stg), stg_m, str(prod), prod_m, True)
-    return _cached_read_v3("", -1, str(prod), prod_m, False)
+        return copy.deepcopy(_cached_read_v3(str(stg), stg_m, str(prod), prod_m, True))
+    return copy.deepcopy(_cached_read_v3("", -1, str(prod), prod_m, False))
 
 
 def resolve_profile_for_track(classified_track: str, workspace_root: Optional[Union[str, Path]] = None) -> str:

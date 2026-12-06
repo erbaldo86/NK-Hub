@@ -4,21 +4,37 @@
 from __future__ import annotations
 
 import contextvars
-import json
+import json  # noqa: F401
 import os
-import re
+import re  # noqa: F401
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.lane_leases import get_active_leased_pids_and_ports
-from _internal.nk_common.paths import (
+from _internal.nk_common.paths import (  # noqa: F401
     cmd_mentions_nk_proget_online,
     is_nk_proget_online_path,
     reconfigure_streams,
     resolve_nk_proget_roots,
+)
+from _internal.safe_cleanup_dev_servers.win32_proc_helpers import (  # noqa: F401
+    DEV_PROCESS_KEYWORDS,
+    PORT_SCAN_RANGE,
+    TARGET_PORTS,
+    _call_target_fn,
+    _cmd_mentions_norm_root,
+    _is_subpath_str,
+    _iter_external_workspace_norms,
+    _matches_any_norm_root,
+    _parse_cim_json_rows,
+    _parse_scan_line_pairs,
+    _process_targets_readonly_online,
+    _read_linux_proc_info,
+    _safe_psutil_proc_exe,
+    parse_ports_arg,
 )
 
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
@@ -43,13 +59,6 @@ except ImportError:
 
 reconfigure_streams()
 
-TARGET_PORTS: List[int] = [8000, 8080, 5000, 3000, 8018, 8090]
-PORT_SCAN_RANGE: Tuple[int, int] = (3000, 9999)
-DEV_PROCESS_KEYWORDS: Tuple[str, ...] = (
-    "python", "uvicorn", "fastapi", "flask",
-    "node", "vite", "next", "gunicorn",
-)
-
 _CIM_BATCH_CACHE: contextvars.ContextVar[Optional[Dict[int, Tuple[str, str, str]]]] = (
     contextvars.ContextVar("_cim_batch_cache", default=None)
 )
@@ -60,48 +69,12 @@ def _facade_attr(attr_name: str, default: Any) -> Any:
     return resolve_facade_attr(_FACADE_MOD_NAMES, attr_name, default)
 
 
-def parse_ports_arg(ports_arg: Optional[Sequence[int] | str] = None) -> List[int]:
-    """Analizza il parametro --ports restituendo la lista di porte valida."""
-    if ports_arg is None:
-        return list(TARGET_PORTS)
-    parsed: List[int] = []
-    if isinstance(ports_arg, str):
-        for raw in ports_arg.split(","):
-            tok = raw.strip()
-            if tok.isdigit():
-                val = int(tok)
-                if 1 <= val <= 65535 and val not in parsed:
-                    parsed.append(val)
-    else:
-        for item in ports_arg:
-            val = int(item)
-            if 1 <= val <= 65535 and val not in parsed:
-                parsed.append(val)
-    return parsed if parsed else list(TARGET_PORTS)
-
-
-def _is_subpath_str(candidate_norm: str, root_norm: str) -> bool:
-    """Verifica con confine di directory esatto che candidate_norm risieda sotto root_norm."""
-    if not candidate_norm or not root_norm:
-        return False
-    base = root_norm.rstrip("\\")
-    return candidate_norm == base or candidate_norm.startswith(base + "\\")
-
-
-def _cmd_mentions_norm_root(cmd_norm: str, norm_r: str) -> bool:
-    """Verifica con confini di token e path che cmd_norm referenzi esattamente norm_r."""
-    if not norm_r or not cmd_norm:
-        return False
-    return bool(re.search(r'(?:^|[\s"\'=;,])' + re.escape(norm_r) + r'(?:$|[\s"\'\\/,;:])', cmd_norm))
-
-
 def _query_win32_cim_processes(pids: Sequence[int]) -> Dict[int, Tuple[str, str, str]]:
     """Interroga Win32_Process via PowerShell CIM restituendo {pid: (name, cmdline, exe)}."""
-    info_map: Dict[int, Tuple[str, str, str]] = {}
     clean_pids = sorted({int(p) for p in pids if isinstance(p, int) and p > 0})
     sys_mod = _facade_attr("sys", sys)
     if sys_mod.platform != "win32" or not clean_pids:
-        return info_map
+        return {}
     filter_expr = " OR ".join(f"ProcessId={p}" for p in clean_pids)
     ps_cmd = (
         f'Get-CimInstance Win32_Process -Filter "{filter_expr}" '
@@ -115,63 +88,10 @@ def _query_win32_cim_processes(pids: Sequence[int]) -> Dict[int, Tuple[str, str,
             errors="replace", timeout=3.0, shell=False,
         )
         if res.returncode != 0 or not res.stdout.strip():
-            return info_map
-        parsed = json.loads(res.stdout)
-        rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
-        for row in rows:
-            if isinstance(row, dict):
-                raw_pid = row.get("ProcessId")
-                if isinstance(raw_pid, int) and not isinstance(raw_pid, bool):
-                    info_map[raw_pid] = (
-                        str(row.get("Name") or "").lower(),
-                        str(row.get("CommandLine") or "").lower(),
-                        str(row.get("ExecutablePath") or "").lower(),
-                    )
+            return {}
+        return _parse_cim_json_rows(res.stdout)
     except Exception:
         return {}
-    return info_map
-
-
-def _iter_external_workspace_norms(effective_ws: Path) -> List[str]:
-    """Normalizza le root esterne (NK_External_Projects e NK Proget/Locale) escludendo Online."""
-    ext_cand = (
-        effective_ws / "NK_External_Projects"
-        if (effective_ws / "NK_External_Projects").exists()
-        else effective_ws.parent / "NK_External_Projects"
-    )
-    raw_roots: List[Path] = [ext_cand]
-    locale_root, _ = resolve_nk_proget_roots(effective_ws)
-    if locale_root is not None:
-        raw_roots.append(locale_root)
-    norms: List[str] = []
-    for cand in raw_roots:
-        if not is_nk_proget_online_path(cand):
-            norms.append(os.path.realpath(str(cand)).lower().replace("/", "\\").rstrip("\\"))
-    return norms
-
-
-def _process_targets_readonly_online(proc_cwd: str, exe_norm: str, cmd_norm: str) -> bool:
-    """Verifica se il processo appartiene al mirror protetto NK Proget/Online."""
-    return (
-        is_nk_proget_online_path(proc_cwd)
-        or is_nk_proget_online_path(exe_norm)
-        or cmd_mentions_nk_proget_online(cmd_norm)
-    )
-
-
-def _matches_any_norm_root(
-    proc_cwd: str,
-    exe_norm: str,
-    cmd_norm: str,
-    norm_roots: Sequence[str],
-) -> bool:
-    """Verifica la corrispondenza su almeno una root consentita escludendo NK Proget/Online."""
-    if _process_targets_readonly_online(proc_cwd, exe_norm, cmd_norm):
-        return False
-    for norm_r in norm_roots:
-        if _is_subpath_str(proc_cwd, norm_r) or _is_subpath_str(exe_norm, norm_r) or _cmd_mentions_norm_root(cmd_norm, norm_r):
-            return True
-    return False
 
 
 def _matches_workspace_paths(
@@ -216,17 +136,11 @@ def is_target_workspace_process(
 
     if not has_ps or ps_mod is None:
         if sys_mod.platform != "win32":
-            proc_dir = Path(f"/proc/{pid}")
-            if not proc_dir.is_dir():
+            proc_info = _read_linux_proc_info(pid)
+            if proc_info is None:
                 return False
-            try:
-                cmd_raw = (proc_dir / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").lower()
-                cwd_str = os.path.realpath(str(proc_dir / "cwd")).lower().replace("/", "\\").rstrip("\\")
-                exe_str = os.path.realpath(str(proc_dir / "exe"))
-                proc_name = os.path.basename(exe_str).lower()
-                return _matches_workspace_paths(proc_name, cmd_raw, cwd_str, exe_str, workspace_root, strict_scope=strict_scope)
-            except OSError:
-                return False
+            proc_name, cmd_raw, cwd_str, exe_str = proc_info
+            return _matches_workspace_paths(proc_name, cmd_raw, cwd_str, exe_str, workspace_root, strict_scope=strict_scope)
         batch_cache = _CIM_BATCH_CACHE.get()
         if batch_cache is not None:
             entry = batch_cache.get(pid)
@@ -246,41 +160,10 @@ def is_target_workspace_process(
             proc_cwd = os.path.realpath(str(proc.cwd())).lower().replace("/", "\\").rstrip("\\")
         except Exception:
             proc_cwd = ""
-        return _matches_workspace_paths(proc_name, cmdline_str, proc_cwd, "", workspace_root, strict_scope=strict_scope)
+        proc_exe = _safe_psutil_proc_exe(proc)
+        return _matches_workspace_paths(proc_name, cmdline_str, proc_cwd, proc_exe, workspace_root, strict_scope=strict_scope)
     except Exception:
         return False
-
-
-def _call_target_fn(target_fn: Any, pid: int, resolved_ws: Path, strict_scope: bool) -> bool:
-    if strict_scope:
-        try:
-            return bool(target_fn(pid, resolved_ws, strict_scope=True))
-        except TypeError:
-            pass
-    return bool(target_fn(pid, resolved_ws))
-
-
-def _parse_scan_line_pairs(line: str) -> List[Tuple[int, int]]:
-    """Estrae coppie (port, pid) da una riga netstat LISTENING o ss LISTEN."""
-    pairs: List[Tuple[int, int]] = []
-    if "LISTENING" in line:
-        parts = line.split()
-        if len(parts) >= 5 and ":" in parts[1]:
-            try:
-                pairs.append((int(parts[1].rsplit(":", 1)[1]), int(parts[-1])))
-            except ValueError:
-                return []
-    elif line.startswith("LISTEN"):
-        parts = line.split()
-        if len(parts) >= 4 and ":" in parts[3]:
-            local_tok = parts[3].replace("[", "").replace("]", "")
-            try:
-                port_num = int(local_tok.rsplit(":", 1)[1])
-            except ValueError:
-                return []
-            for pid_txt in re.findall(r"pid=(\d+)", line):
-                pairs.append((port_num, int(pid_txt)))
-    return pairs
 
 
 def _filter_candidate_pids(

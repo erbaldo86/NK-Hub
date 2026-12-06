@@ -36,20 +36,10 @@ from _internal.rsi_convergence_engine.lane_audit_helpers import verify_telemetry
 from _internal.rsi_convergence_engine.loop_and_cove import (
     append_telemetry_record_impl, check_hard_gate_regression_impl, compute_files_state_hash_impl,
     compute_record_hash_impl, extract_script_supported_flags_impl, get_last_telemetry_hash_impl,
-    run_convergence_loop_impl, verify_cli_flags_cove_impl, verify_telemetry_chain_impl,  # noqa: F401
+    run_convergence_loop_impl, verify_cli_flags_cove_impl,  # noqa: F401
 )
 from _internal.rsi_convergence_engine.profiles import compute_delta, compute_fitness, compute_fitness_v2
 from _internal.rsi_convergence_engine.sast_scanner import scan_sast_and_mojibake_impl
-
-
-def run_ab_benchmark(workspace_root: Path = _workspace_root, suite_path: Optional[Path] = None, repetitions: int = 3) -> Dict[str, Any]:
-    """Wrapper fail-closed: la suite sintetica A/B JSON e stata dismessa in Generation v2."""
-    _ = workspace_root, repetitions
-    return {
-        "status": "RETIRED", "passed": False, "suite_path": str(suite_path) if suite_path else "",
-        "tasks_total": 0, "tasks_passed": 0, "tasks_failed": 0,
-        "details": "Suite A/B JSON sintetica dismessa: utilizzare pytest reale (run-pytest / strict-verify).",
-    }
 
 
 class RSIConvergenceEngine:
@@ -134,14 +124,11 @@ class RSIConvergenceEngine:
         sast_report: Optional[Path | str] = None, strict_verify: bool = False, strict_profile: bool = False,
     ) -> Dict[str, Any]:
         return run_vibe_check_impl(self, target_path, profile=profile, sast_report=sast_report, strict_verify=strict_verify, strict_profile=strict_profile)
-    def run_ab_benchmark(self, suite_path: Optional[Path] = None, repetitions: int = 3) -> Dict[str, Any]:
-        """Wrapper fail-closed dismesso: utilizzare run_benchmark_suite con pytest reale."""
-        return run_ab_benchmark(workspace_root=self.workspace_root, suite_path=suite_path, repetitions=repetitions)
     def run_benchmark_suite(
         self, benchmark_suite: Path | str, root_dir: Optional[Path] = None,
-        lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+        lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, with_coverage: bool = False,
     ) -> Dict[str, Any]:
-        return run_benchmark_suite_impl(self, benchmark_suite, root_dir=root_dir, lane_id=lane_id, staging_dir=staging_dir)
+        return run_benchmark_suite_impl(self, benchmark_suite, root_dir=root_dir, lane_id=lane_id, staging_dir=staging_dir, with_coverage=with_coverage)
     @staticmethod
     def _load_staging_deleted_set(
         root: Path, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
@@ -160,7 +147,7 @@ class RSIConvergenceEngine:
         persist_telemetry: bool = False, test_report: Optional[Dict[str, Any]] = None, dast_report: Optional[Path | str] = None,
         mutation_report: Optional[Any] = None, allowed_files: Optional[Union[str, Sequence[str]]] = None, scan_prod_frontend: bool = False,
         coverage_report: Optional[Path | str] = None, strict_profile: bool = False, diff_aware: bool = False, allow_injected_test_report: bool = True,
-        strict_unmeasured_gate: bool = False, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+        strict_unmeasured_gate: bool = False, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, with_coverage: bool = False,
     ) -> Dict[str, Any]:
         return verify_ecosystem_impl(
             self, root_dir=root_dir, run_pytest=run_pytest, profile=profile, benchmark_suite=benchmark_suite,
@@ -168,7 +155,7 @@ class RSIConvergenceEngine:
             test_report=test_report, dast_report=dast_report, mutation_report=mutation_report,
             allowed_files=allowed_files, scan_prod_frontend=scan_prod_frontend, coverage_report=coverage_report,
             strict_profile=strict_profile, diff_aware=diff_aware, allow_injected_test_report=allow_injected_test_report,
-            strict_unmeasured_gate=strict_unmeasured_gate, lane_id=lane_id, staging_dir=staging_dir,
+            strict_unmeasured_gate=strict_unmeasured_gate, lane_id=lane_id, staging_dir=staging_dir, with_coverage=with_coverage,
         )
 
     def emit_gt14_bundle(

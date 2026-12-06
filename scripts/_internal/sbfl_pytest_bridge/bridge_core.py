@@ -241,6 +241,7 @@ class SBFLPytestBridge:
                 if is_pytest:
                     temp_bt = tempfile.TemporaryDirectory(prefix="nk_sbfl_bt_")
                     effective_cmd = _append_pytest_iso_flags(effective_cmd, Path(temp_bt.name))
+            deadline = time.monotonic() + timeout_sec
             t0 = time.perf_counter()
             rc, stdout, stderr = run_fn(cmd=effective_cmd, cwd=str(exec_cwd), timeout=timeout_sec, env=run_env)
             duration = time.perf_counter() - t0
@@ -249,7 +250,8 @@ class SBFLPytestBridge:
             summary = self.parse_pytest_output(stdout, stderr, rc, duration)
             eff_passed_counts, eff_records = passed_line_counts, None
             if eff_passed_counts is None and collect_pass_coverage and not has_cov_flag and summary.exit_code != 0:
-                eff_passed_counts, eff_records = self._collect_run_coverage(exec_cwd, run_fn, summary, target_file_hint, timeout_sec)
+                rem_budget = max(1.0, deadline - time.monotonic())
+                eff_passed_counts, eff_records = self._collect_run_coverage(exec_cwd, run_fn, summary, target_file_hint, rem_budget)
             loc = self.extract_failure_location(summary, target_file_hint=target_file_hint, passed_line_counts=eff_passed_counts, coverage_records=eff_records)
             self._capture_hybrid_slices_if_needed(loc, mirror_dir)
             return summary, loc

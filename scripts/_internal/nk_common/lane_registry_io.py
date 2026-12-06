@@ -15,12 +15,13 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, ensure_nvme_local_dir
-from _internal.nk_common.staging_manifest import is_reparse_entry
+from _internal.nk_common.report_signing import ensure_report_signing_hmac_key
+from _internal.nk_common.staging_manifest import canonical_json_bytes, is_reparse_entry
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
 _CID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
-_MAX_CLAIM_TTL_SEC = 30.0
-_DEFAULT_LEASE_TTL_SEC = 1800.0
+_MAX_CLAIM_TTL_SEC = 120.0
+_DEFAULT_LEASE_TTL_SEC = 7200.0
 _MAX_LEASE_TTL_SEC = 14400.0
 
 
@@ -63,18 +64,47 @@ def _registry_mutex(repo_root: Union[str, Path]) -> FailClosedNamedMutex:
     return FailClosedNamedMutex(f"Local\\NK_LaneRegistry_{repo_path_hash12(Path(repo_root).resolve())}", wait_ms=3000)
 
 
+def _compute_registry_hmac(version: Any, lanes: Mapping[str, Any]) -> str:
+    """Calcola HMAC-SHA256 domain-separated sul contenuto canonico di lane_registry."""
+    key_path = ensure_report_signing_hmac_key()
+    if is_reparse_entry(key_path) or not key_path.is_file():
+        raise PermissionError("Chiave HMAC lane_registry assente o non valida.")
+    key_bytes = key_path.read_bytes().strip()
+    if not key_bytes:
+        raise PermissionError("Chiave HMAC lane_registry vuota.")
+    msg = b"nk-lane-registry-v1:" + canonical_json_bytes({"version": int(version or 1), "lanes": dict(lanes)})
+    return hmac.new(key_bytes, msg, hashlib.sha256).hexdigest()
+
+
+def _verify_registry_hmac_if_needed(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Verifica HMAC fail-closed su qualsiasi lane_registry.json letto da disco."""
+    lanes = raw["lanes"]
+    sig = str(raw.get("registry_hmac") or "").strip().lower()
+    exp = _compute_registry_hmac(raw.get("version", 1), lanes)
+    if len(sig) != 64 or not hmac.compare_digest(sig, exp):
+        raise PermissionError("Integrita HMAC lane_registry compromessa.")
+    return raw
+
+
 def _load_registry_unlocked(reg_path: Path) -> Dict[str, Any]:
     if is_reparse_entry(reg_path):
         raise OSError(f"Reparse point vietato su {reg_path}")
     if not reg_path.is_file():
         return {"version": 1, "lanes": {}}
     raw = json.loads(reg_path.read_text(encoding="utf-8"))
-    return raw if (isinstance(raw, dict) and isinstance(raw.get("lanes"), dict)) else {"version": 1, "lanes": {}}
+    if not (isinstance(raw, dict) and isinstance(raw.get("lanes"), dict)):
+        raise PermissionError("Integrita HMAC lane_registry compromessa.")
+    return _verify_registry_hmac_if_needed(raw)
 
 
 def _save_registry_unlocked(reg_path: Path, data: Dict[str, Any]) -> None:
+    payload: Dict[str, Any] = {
+        "version": int(data.get("version") or 1),
+        "lanes": dict(data.get("lanes") or {}),
+    }
+    payload["registry_hmac"] = _compute_registry_hmac(payload["version"], payload["lanes"])
     ok, err = atomic_write_json(
-        reg_path, data, indent=2, ensure_ascii=False, ensure_parent=True,
+        reg_path, payload, indent=2, ensure_ascii=False, ensure_parent=True,
         fsync_data=True, reparse_check=is_reparse_entry,
     )
     if not ok:
@@ -223,13 +253,20 @@ def _evaluate_lane_access(rec: Any, clean_cid: str, now_ts: Optional[float] = No
 
 
 def _redact_lane_record(rec: Mapping[str, Any]) -> Dict[str, Any]:
+    """Redige tutti gli identificativi sessione e segreti da un record lane."""
     out = dict(rec)
-    orig_owner = str(out.get("owner_cid") or "")
     out["owner_cid"] = "<redacted>"
-    if out.get("parent_cid") == orig_owner and orig_owner:
+    if out.get("parent_cid"):
         out["parent_cid"] = "<redacted>"
-    if isinstance(out.get("authorized_cids"), list):
-        out["authorized_cids"] = ["<redacted>" if c == orig_owner else c for c in out["authorized_cids"]]
-    if out.get("last_heartbeat_by") == orig_owner and orig_owner:
+    if out.get("last_heartbeat_by"):
         out["last_heartbeat_by"] = "<redacted>"
+    if out.get("claimed_by"):
+        out["claimed_by"] = "<redacted>"
+    if isinstance(out.get("authorized_cids"), list):
+        out["authorized_cids"] = ["<redacted>" for _ in out["authorized_cids"]]
+    if isinstance(out.get("child_cids"), list):
+        out["child_cids"] = ["<redacted>" for _ in out["child_cids"]]
+    out.pop("claim_secret", None)
+    if out.get("claim_secret_sha256"):
+        out["claim_secret_sha256"] = "<redacted>"
     return out

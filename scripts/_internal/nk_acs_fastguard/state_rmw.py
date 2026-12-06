@@ -137,7 +137,8 @@ def _default_state() -> Dict[str, Any]:
     return {
         "version": 1, "byte_offset": 0, "steps": 0, "fallback_steps": 0,
         "last_actual_tokens": 0, "prev_actual_tokens": 0, "epoch_baseline_tokens": 0,
-        "compaction_epoch": 0, "checkpoint_byte_offset": 0, "reanchor_emitted_offset": -1,
+        "compaction_epoch": 0, "checkpoint_byte_offset": 0,
+        "reanchor_emitted_offset": -1, "reanchor_emitted_epoch": 0, "compact_pause_epoch": -1,
         "z1_epoch": -1, "z2_pre_epoch": -1, "z3_pre_epoch": -1, "z3_post_epoch": -1,
         "z2_last_spawn_ts": 0.0, "z2_last_spawn_epoch": -1,
         "enforced_prompt_sha256": "", "enforced_epoch": -1, "session_start_ns": 0,
@@ -150,6 +151,7 @@ def _reset_state_on_compaction(state: Dict[str, Any], comp_offset: int, *, new_e
     state["last_actual_tokens"], state["prev_actual_tokens"], state["epoch_baseline_tokens"] = 0, 0, 0
     state["z1_epoch"], state["z2_pre_epoch"], state["z3_pre_epoch"], state["z3_post_epoch"] = -1, -1, -1, -1
     state["z2_last_spawn_epoch"], state["z2_last_spawn_ts"] = -1, 0.0
+    state["is_z3"], state["compact_pause_epoch"] = False, -1
 
 
 def _load_state_with_exists(state_path: Optional[str]) -> Tuple[Dict[str, Any], bool, bool]:

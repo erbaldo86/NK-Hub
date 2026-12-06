@@ -4,24 +4,21 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.epistemic_firewall_rules import (
-    _OUTBOUND_CODE_EXCLUSION_RE,
-    detect_outbound_handoff_intent_fast,
-    parse_verified_handoff_v2_wire,
-    strip_zero_width_chars,
-)
 from _internal.vibe_sprint_router.constants_core import _BRIEF_HEADER_PHASE_RE, _HANDOFF_MUTATING_ORDER_RE, _TECH_CAMEL_ALLOWLIST  # noqa: F401
 from _internal.vibe_sprint_router.constants_core import (
+    HANDOFF_V2_START_ACTIVE,
+    HANDOFF_V2_START_PASSIVE,
+    T12_START,
     _INTRINSIC_BOOST_KEYWORDS,
     _INTRINSIC_PLAN_KEYWORDS,
+    _matches_kw_boundary,
     _normalize_explicit_mode,
     _normalize_input_text,
+    _strip_zero_width_chars,
 )
 from _internal.vibe_sprint_router.constants_stt import _ANALYTICAL_INTERROGATIVE_PREFIXES, _BP_ANY_RE, _BP_DIRETTO_RE, _BP_RAW_RE, _CAMEL_GLUED_RE, _CODE_SPAN_RE, _EXPLICIT_BYPASS_NEG_RES, _FIRST_WORD_RE, _NODE_SELECTIONS, _ONBOARDING_TRIGGERS, _PUNCT_NORM_RE, _SALTA_GATE_RE, _SENT_SPLIT_RE, _SHELL_META_EXEMPT_BLOCKERS, _STT_INDEPENDENT_ACTION_START_RE, _VOICE_CORRECTION_PATTERNS, _VOICE_SELF_CORRECTION_MARKERS, _normalize_trigger_text  # noqa: F401
 from _internal.vibe_sprint_router.constants_stt import _MULTI_SPACE_RE, _parse_dashboard_selector
 from _internal.vibe_sprint_router.envelope_renderers import _safe_truncate_slice
-from _internal.vibe_sprint_router.prompt_linter import _is_anti_loop_confirmation  # noqa: F401
-from _internal.vibe_sprint_router.prompt_linter import is_passive_state_handoff
 from _internal.vibe_sprint_router.stt_helpers import _apply_self_correction_marker, _choose_self_corrected_text, _is_unsafe_bypass_prompt, _resolve_prefix_after_correction, _starts_with_analytical_word  # noqa: F401
 from _internal.vibe_sprint_router.stt_helpers import (
     _apply_voice_corrections,
@@ -43,9 +40,56 @@ _OUTBOUND_ANCHOR_BLOCK_MARKERS: Tuple[str, ...] = (
 )
 
 
+def __getattr__(name: str) -> Any:
+    if name == "_OUTBOUND_CODE_EXCLUSION_RE":
+        from _internal.nk_common.epistemic_firewall_rules import _OUTBOUND_CODE_EXCLUSION_RE
+
+        return _OUTBOUND_CODE_EXCLUSION_RE
+    if name == "_is_anti_loop_confirmation":
+        from _internal.vibe_sprint_router.prompt_linter import _is_anti_loop_confirmation
+
+        return _is_anti_loop_confirmation
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def strip_zero_width_chars(text: str) -> str:
+    """Delega localmente senza importare epistemic_firewall_rules."""
+    return _strip_zero_width_chars(text)
+
+
+def detect_outbound_handoff_intent_fast(text: str) -> str | None:
+    """Delega pigramente a epistemic_firewall_rules.detect_outbound_handoff_intent_fast."""
+    from _internal.nk_common.epistemic_firewall_rules import detect_outbound_handoff_intent_fast as _impl
+
+    return _impl(text)
+
+
+def parse_verified_handoff_v2_wire(text: str) -> Optional[Dict[str, Any]]:
+    """Delega pigramente a epistemic_firewall_rules.parse_verified_handoff_v2_wire."""
+    from _internal.nk_common.epistemic_firewall_rules import parse_verified_handoff_v2_wire as _impl
+
+    return _impl(text)
+
+
+def is_passive_state_handoff(raw_prompt: str) -> bool:
+    """Delega pigramente a prompt_linter.is_passive_state_handoff dopo fast marker guard."""
+    norm_low = _strip_zero_width_chars(_normalize_input_text(raw_prompt)).strip().lower()
+    if not norm_low or (HANDOFF_V2_START_PASSIVE.lower() not in norm_low and T12_START.lower() not in norm_low):
+        return False
+    from _internal.vibe_sprint_router.prompt_linter import is_passive_state_handoff as _impl
+
+    return _impl(raw_prompt)
+
+
 def is_passive_state_handoff_impl(self, raw_prompt: str) -> bool:
     """Restituisce True se il prompt contiene un marker di Passive Session State Handoff."""
     return is_passive_state_handoff(raw_prompt)
+
+
+def _parse_v2_wire_if_marked(clean: str) -> Optional[Dict[str, Any]]:
+    if not clean or not clean.startswith((HANDOFF_V2_START_PASSIVE, HANDOFF_V2_START_ACTIVE)):
+        return None
+    return parse_verified_handoff_v2_wire(clean)
 
 
 def _has_outbound_handoff_blocker(clean: str) -> bool:
@@ -54,23 +98,27 @@ def _has_outbound_handoff_blocker(clean: str) -> bool:
     low = clean.lower()
     if any(marker in low for marker in _OUTBOUND_ANCHOR_BLOCK_MARKERS):
         return True
-    return is_passive_state_handoff(clean) or parse_verified_handoff_v2_wire(clean) is not None
+    if is_passive_state_handoff(clean):
+        return True
+    return _parse_v2_wire_if_marked(clean) is not None
 
 
 def detect_outbound_handoff_intent_impl(text: str) -> Optional[str]:
-    clean = strip_zero_width_chars(_normalize_input_text(text)).strip()
-    if not clean or _has_outbound_handoff_blocker(clean):
+    clean = _strip_zero_width_chars(_normalize_input_text(text)).strip()
+    if not clean or "handoff" not in clean.lower():
         return None
+    if _has_outbound_handoff_blocker(clean):
+        return None
+    from _internal.nk_common.epistemic_firewall_rules import _OUTBOUND_CODE_EXCLUSION_RE
+
     if _OUTBOUND_CODE_EXCLUSION_RE.search(clean):
         return None
     return detect_outbound_handoff_intent_fast(clean)
 
 
 def detect_active_continuation_handoff_impl(text: str) -> Optional[Dict[str, Any]]:
-    clean = strip_zero_width_chars(_normalize_input_text(text)).strip()
-    if not clean:
-        return None
-    parsed = parse_verified_handoff_v2_wire(clean)
+    clean = _strip_zero_width_chars(_normalize_input_text(text)).strip()
+    parsed = _parse_v2_wire_if_marked(clean)
     if not isinstance(parsed, dict):
         return None
     payload = parsed.get("payload") if isinstance(parsed.get("payload"), dict) else {}
@@ -79,13 +127,13 @@ def detect_active_continuation_handoff_impl(text: str) -> Optional[Dict[str, Any
 
 
 def _detect_intrinsic_protocol_flags(text_low: str, rec_mode: str) -> Tuple[bool, bool, bool]:
-    boost_active = rec_mode in ("mode_a", "mode_d") or any(kw in text_low for kw in _INTRINSIC_BOOST_KEYWORDS)
-    plan_active = rec_mode in ("mode_a", "mode_b") or any(kw in text_low for kw in _INTRINSIC_PLAN_KEYWORDS)
+    boost_active = rec_mode in ("mode_a", "mode_d") or any(_matches_kw_boundary(kw, text_low) for kw in _INTRINSIC_BOOST_KEYWORDS)
+    plan_active = rec_mode in ("mode_a", "mode_b") or any(_matches_kw_boundary(kw, text_low) for kw in _INTRINSIC_PLAN_KEYWORDS)
     return True, boost_active, plan_active
 
 
 def resolve_intrinsic_vibe_protocols_impl(self, prompt: str, recommended_mode: str = "mode_c") -> Dict[str, Any]:
-    text = strip_zero_width_chars(_normalize_input_text(prompt)).strip()
+    text = _strip_zero_width_chars(_normalize_input_text(prompt)).strip()
     if is_passive_state_handoff_impl(self, text) or detect_outbound_handoff_intent_impl(text) is not None:
         return {
             "intrinsic_protocols": [],
@@ -134,7 +182,7 @@ def _is_handoff_or_selector_exempt(text: str, text_low: str) -> Optional[bool]:
 
 
 def is_gate_exempt_impl(self, raw_prompt: str) -> bool:
-    text = strip_zero_width_chars(_normalize_input_text(raw_prompt)).strip()
+    text = _strip_zero_width_chars(_normalize_input_text(raw_prompt)).strip()
     if not text:
         return True
     if _has_destructive_shell_command(text):
@@ -176,9 +224,18 @@ def _format_bypassed_l0_markdown(
     ])
 
 
+def _format_regime_lines(
+    regime: Optional[str], quota_impact: Optional[str], regime_rationale: Optional[str]
+) -> List[str]:
+    if not regime:
+        return []
+    return [f"- **Regime Auto-Selezionato:** `{regime}` | **Impatto Quota:** `{quota_impact or 'LOW'}` ({regime_rationale or 'Auto-selected'})"]
+
+
 def _format_full_l0_markdown(
     brief_id: str, fsm_state: str, intent_hash: str, mirror: str, reqs: List[str], voice_corrs: str,
     rec_mode: str, primary_ag: str, native_sub: str, protos: str, out_scope: str, ambiguities: str,
+    regime: Optional[str] = None, quota_impact: Optional[str] = None, regime_rationale: Optional[str] = None,
 ) -> str:
     req_lines = [f"  * {r}" for r in reqs] if reqs else ["  * R1: Eseguire il task richiesto"]
     lines = [
@@ -187,11 +244,11 @@ def _format_full_l0_markdown(
         f"- **Intent Hash SHA-256:** `{intent_hash}`",
         "- **1. Intenzione:**",
         f"- **Specchio Concettuale (Meta-Prompt Integrato):** {mirror}",
-        "- **Requisiti Tracciabili (R1..Rn):**",
-        *req_lines,
+        "- **Requisiti Tracciabili (R1..Rn):**", *req_lines,
         f"- **Correzioni vocali recepite:** {voice_corrs}",
         "- **2. Come Farlo:**",
         f"- **Modalità Consigliata:** `{rec_mode}` | **Skill:** `{primary_ag}` | **Sub-Agente:** `{native_sub}`",
+        *_format_regime_lines(regime, quota_impact, regime_rationale),
         f"- **Protocolli Intrinseci Auto-Attivati:** `{protos}`",
         "- **Flusso Post-Conferma L0:** 1) Creazione Brief in `nk_genome/` e `implementation_plan.md` confermato dall'utente (`RequestFeedback: true`) -> 2) Delega scrittura codice ai Builder in `.staging/` -> 3) Audit RSI e Commit 2PC.",
         "- **3. Regole e Perimetro:**",
@@ -216,4 +273,7 @@ def format_meta_prompt_markdown_impl(self, envelope: Dict[str, Any]) -> str:
     ambiguities = _join_envelope_list(envelope, "ambiguities", "Nessuna")
     if fsm_state == "BYPASSED":
         return _format_bypassed_l0_markdown(brief_id, fsm_state, intent_hash, mirror, reqs, rec_mode, primary_ag, native_sub, protos, out_scope, ambiguities)
-    return _format_full_l0_markdown(brief_id, fsm_state, intent_hash, mirror, reqs, voice_corrs, rec_mode, primary_ag, native_sub, protos, out_scope, ambiguities)
+    return _format_full_l0_markdown(
+        brief_id, fsm_state, intent_hash, mirror, reqs, voice_corrs, rec_mode, primary_ag, native_sub, protos, out_scope, ambiguities,
+        regime=envelope.get("recommended_regime"), quota_impact=envelope.get("quota_impact"), regime_rationale=envelope.get("regime_rationale"),
+    )

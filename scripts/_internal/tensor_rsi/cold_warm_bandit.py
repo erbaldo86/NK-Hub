@@ -8,6 +8,7 @@ from _internal.nk_common.isolated_test_runner import run_detached_pytest
 from _internal.nk_common.staging_manifest import safe_finite_float
 from _internal.tensor_rsi.config_loader import get_bandit_config
 from _internal.tensor_rsi.helper_ops import beta_quantile_bisect, pareto_add_node
+from _internal.tensor_rsi.rsi_v4_gates import compute_hgm_cmp_score
 from _internal.tensor_rsi.schemas import ACSZoneLiteral, ColdWarmDecision, MacroOperatorLiteral, StatisticalRegimeLiteral
 from _internal.tensor_rsi.ticket_auth import derive_hmac_seed_int
 
@@ -167,11 +168,18 @@ def compute_voi_stop(
     delta_b = max(max(0.0, safe_finite_float(elapsed_s, 0.0)) / max(1.0, float(time_budget_s)), 1.0 / max(1, int(max_iters)))
     return round(voi_norm, 6), bool(voi_norm < delta_b)
 
+def _opt_cmp_fields(verified: Sequence[Dict[str, Any]], include_hgm_cmp: bool) -> Dict[str, Any]:
+    if not include_hgm_cmp:
+        return {}
+    cmp_val, _succ, grad_ok = compute_hgm_cmp_score(verified)
+    return {"clade_cmp_score": cmp_val, "graduation_eligible": grad_ok}
+
 def select_operator_cold_warm(
     history: Sequence[Dict[str, Any]], allowed_ops: Sequence[MacroOperatorLiteral], *,
     prior_sig: str, session_id: str, step_seq: int, iteration: int, ledger_tail_hash: str,
     g_hard: int = 1, q_star: float = 0.0, expected_improvement_k: float = 5.0,
-    elapsed_s: float = 0.0, max_iters: int = 4, key_path: Optional[Path] = None, workspace_root: Optional[Union[str, Path]] = None,
+    elapsed_s: float = 0.0, max_iters: int = 4, key_path: Optional[Path] = None,
+    workspace_root: Optional[Union[str, Path]] = None, include_hgm_cmp: bool = False,
 ) -> ColdWarmDecision:
     """Seleziona il macro-operatore rispettando il gate progressivo COLD / WARM / CALIBRATED."""
     b_cfg = get_bandit_config(workspace_root)
@@ -200,7 +208,8 @@ def select_operator_cold_warm(
         regime=regime, n_samples=n_samples, selected_operator=best_op, allowed_operators=tuple(allowed_ops),
         predicted_accept_prob=round(st_b["alpha_acc"] / max(1e-9, st_b["alpha_acc"] + st_b["beta_acc"]), 6),
         wilson_lcb_95=wilson_lcb_95(st_b["raw_s"], st_b["raw_n"]), lcb_90_stochastic=jeffreys_lcb_90_stochastic(st_b["raw_s"], st_b["raw_n"]),
-        ucb_score=round(ucb_scores[best_op], 6), thompson_seed_digest=seed_digest, brier_score=brier, mae_score=mae, calibration_degraded=cal_degraded, voi_ratio=voi_ratio, voi_should_stop=voi_stop,
+        ucb_score=round(ucb_scores[best_op], 6), thompson_seed_digest=seed_digest, brier_score=brier, mae_score=mae,
+        calibration_degraded=cal_degraded, voi_ratio=voi_ratio, voi_should_stop=voi_stop, **_opt_cmp_fields(verified, include_hgm_cmp),
     )
 
 def select_test_portfolio_action(

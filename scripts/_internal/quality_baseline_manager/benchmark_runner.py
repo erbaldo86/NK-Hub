@@ -109,6 +109,18 @@ def _run_qbm_single_nvme(run_cwd: Path, pytest_targets: List[str], env: Dict[str
     return parse_pytest_summary(proc.stdout or "", proc.stderr or ""), cov_metrics, duration_s, int(proc.returncode)
 
 
+def _run_qbm_pass(
+    mirror_dir: Optional[Path], run_cwd: Path, pytest_targets: List[str],
+    env: Dict[str, str], with_coverage: bool, can_par: bool, sub_mod: Any,
+) -> Tuple[Dict[str, Any], Dict[str, float], float, int]:
+    """Esegue una passata pytest su mirror parallelo o fallback single-process."""
+    pass_env = dict(env)
+    par_out = _run_qbm_parallel_nvme(mirror_dir, pass_env, with_coverage) if (can_par and mirror_dir is not None) else None
+    if par_out is not None:
+        return par_out
+    return _run_qbm_single_nvme(run_cwd, pytest_targets, pass_env, with_coverage, sub_mod)
+
+
 def _invoke_skills_counter(
     ws_root: Path, deleted_rel: set[str], stg_dir: Optional[Path], include_staging: bool
 ) -> int:
@@ -175,6 +187,7 @@ def _read_existing_pytest_duration(
 def _build_qbm_cache_ctx(
     ws_root: Path, stg_dir: Optional[Path], norm_lane: Optional[str], include_staging: bool,
     with_coverage: bool, overlay_tests: Dict[str, Path], skills_cnt: int, sast_cnt: Optional[int], no_cache: bool,
+    *, measure_base_duration: bool = False,
 ) -> Tuple[str, str]:
     if no_cache:
         return "", ""
@@ -183,7 +196,13 @@ def _build_qbm_cache_ctx(
         stg_sha = compute_staging_manifest_sha256(stg_dir, exclude_lanes=excl) if (include_staging and stg_dir is not None) else ""
     except (OSError, ValueError):
         return "", ""
-    args_tokens = [f"cov={bool(with_coverage)}", f"stg={bool(include_staging)}", f"skills={skills_cnt}", f"sast={sast_cnt}"]
+    args_tokens = [
+        f"cov={bool(with_coverage)}",
+        f"base_dur={bool(measure_base_duration)}",
+        f"stg={bool(include_staging)}",
+        f"skills={skills_cnt}",
+        f"sast={sast_cnt}",
+    ]
     key = build_evidence_cache_key(
         repo_path_hash12(ws_root), norm_lane, stg_sha, "qbm_live_pytest",
         hash_sequence(sorted(overlay_tests.keys())), hash_sequence(args_tokens),
@@ -229,6 +248,33 @@ def _resolve_effective_base_duration(
     return prev_dur if prev_dur is not None else duration_s
 
 
+def _execute_qbm_nvme_passes(
+    ws_root: Path, stg_dir: Optional[Path], norm_lane: Optional[str], include_staging: bool,
+    with_coverage: bool, measure_base_duration: bool, overlay_tests: Dict[str, Path],
+) -> Tuple[Dict[str, Any], Dict[str, float], float, Optional[float], int]:
+    """Prepara mirror NVMe ed esegue passata pytest (piu passata base senza coverage se richiesta)."""
+    env, sub_mod = _build_qbm_env(), _facade_attr("subprocess", subprocess)
+    is_real_ws = not is_temp_workspace(ws_root)
+    mirror_dir = (
+        mirror_workspace_to_nvme(ws_root, staging_dir=stg_dir, prefix="nk_qbm_iso_", apply_overlay=include_staging, lane_id=norm_lane)
+        if is_real_ws else None
+    )
+    if not include_staging:
+        _strip_mirror_staging_for_prod(mirror_dir)
+    base_pass_dur: Optional[float] = None
+    try:
+        run_cwd, pytest_targets = _prepare_qbm_targets(ws_root, mirror_dir, overlay_tests, env, stg_dir=stg_dir, include_staging=include_staging)
+        can_par = _can_use_qbm_parallel(is_real_ws, len(overlay_tests), sub_mod)
+        parsed, cov_metrics, duration_s, rc = _run_qbm_pass(mirror_dir, run_cwd, pytest_targets, env, with_coverage, can_par, sub_mod)
+        if with_coverage and measure_base_duration and rc == 0:
+            base_parsed, _, base_pass_dur, base_rc = _run_qbm_pass(mirror_dir, run_cwd, pytest_targets, env, False, can_par, sub_mod)
+            parsed, rc = (base_parsed, base_rc) if base_rc != 0 else (parsed, rc)
+    finally:
+        if mirror_dir is not None:
+            safe_rmtree(mirror_dir.parent)
+    return parsed, cov_metrics, duration_s, base_pass_dur, rc
+
+
 def measure_live_pytest_metrics(
     workspace_root: Optional[Path] = None,
     with_coverage: bool = False,
@@ -237,6 +283,7 @@ def measure_live_pytest_metrics(
     staging_dir: Optional[Path] = None,
     include_staging: bool = True,
     no_cache: bool = False,
+    measure_base_duration: bool = False,
 ) -> dict:
     """Esegue pytest reale NVMe (solo produzione se include_staging=False, altrimenti overlay)."""
     ws_root, stg_dir, norm_lane, deleted_rel = _resolve_qbm_ws_and_stg(
@@ -247,37 +294,20 @@ def measure_live_pytest_metrics(
     sast_cnt = _measure_live_sast_violations(ws_root, deleted_rel, stg_dir=stg_dir, include_staging=include_staging)
     if not overlay_tests:
         return _format_qbm_live_result({}, {}, 0.0, 0, skills_cnt, sast_cnt)
-    cache_key, stg_sha = _build_qbm_cache_ctx(ws_root, stg_dir, norm_lane, include_staging, with_coverage, overlay_tests, skills_cnt, sast_cnt, no_cache)
+    cache_key, stg_sha = _build_qbm_cache_ctx(
+        ws_root, stg_dir, norm_lane, include_staging, with_coverage, overlay_tests, skills_cnt, sast_cnt, no_cache,
+        measure_base_duration=measure_base_duration,
+    )
     if (cached_metrics := _read_qbm_cached_metrics(ws_root, cache_key, stg_sha, norm_lane, with_coverage, no_cache)) is not None:
         return cached_metrics
-
-    env = _build_qbm_env()
-    sub_mod = _facade_attr("subprocess", subprocess)
-    is_real_ws = not is_temp_workspace(ws_root)
-    mirror_dir = (
-        mirror_workspace_to_nvme(
-            ws_root, staging_dir=stg_dir, prefix="nk_qbm_iso_",
-            apply_overlay=include_staging, lane_id=norm_lane,
-        )
-        if is_real_ws
-        else None
+    parsed, cov_metrics, duration_s, base_pass_dur, rc = _execute_qbm_nvme_passes(
+        ws_root, stg_dir, norm_lane, include_staging, with_coverage, measure_base_duration, overlay_tests,
     )
-    if not include_staging:
-        _strip_mirror_staging_for_prod(mirror_dir)
-    try:
-        run_cwd, pytest_targets = _prepare_qbm_targets(
-            ws_root, mirror_dir, overlay_tests, env, stg_dir=stg_dir, include_staging=include_staging
-        )
-        can_par = _can_use_qbm_parallel(is_real_ws, len(overlay_tests), sub_mod)
-        par_out = _run_qbm_parallel_nvme(mirror_dir, env, with_coverage) if (can_par and mirror_dir is not None) else None
-        if par_out is None:
-            parsed, cov_metrics, duration_s, rc = _run_qbm_single_nvme(run_cwd, pytest_targets, env, with_coverage, sub_mod)
-        else:
-            parsed, cov_metrics, duration_s, rc = par_out
-    finally:
-        if mirror_dir is not None:
-            safe_rmtree(mirror_dir.parent)
-    base_dur_s = _resolve_effective_base_duration(duration_s, with_coverage, ws_root, stg_dir, include_staging)
+    base_dur_s = (
+        base_pass_dur
+        if base_pass_dur is not None
+        else _resolve_effective_base_duration(duration_s, with_coverage, ws_root, stg_dir, include_staging)
+    )
     result = _format_qbm_live_result(
         parsed, cov_metrics, base_dur_s, rc, skills_cnt, sast_cnt,
         cov_duration_s=duration_s if with_coverage else None,

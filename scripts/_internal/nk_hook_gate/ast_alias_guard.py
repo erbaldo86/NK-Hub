@@ -27,7 +27,7 @@ _GOV_ENV_HINT_EXACT = frozenset((
     "nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root",
     "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id",
     "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix",
-    "nk_journal_v3_hmac_key_path", "nk_parallel_dir",
+    "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode",
 ))
 _GOV_ENV_HINT_PREFIXES = ("nk_governance_", "nk_tensor_", "nk_lane_", "nk_commit_train_")
 
@@ -199,9 +199,6 @@ def symtab_binds_mut_fn(
         elif isinstance(b, ast.Name) and symtab_binds_mut_fn(b.id, symtab, os_set, sh_set, os_mut_funcs, shutil_mut_funcs, nxt, os_mut_set=os_mut_set):
             return True
     return False
-
-
-_symtab_binds_mut_fn = symtab_binds_mut_fn
 
 
 def symtab_binds_open_fn(node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], io_al: Sequence[str] | FrozenSet[str], open_al: Sequence[str] | FrozenSet[str]) -> bool:

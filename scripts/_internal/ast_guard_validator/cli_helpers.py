@@ -176,6 +176,18 @@ def _collect_allowed_file_violations(
     return check_allowed_files(staged_files, stage_base, allowed_patterns)
 
 
+def _dedupe_quality_violations(violations: List[Any]) -> List[Any]:
+    """Deduplica le violazioni su (file_path, rule_id, line_number) preservando l'ordine."""
+    seen: Set[Tuple[str, str, Optional[int]]] = set()
+    out: List[Any] = []
+    for v in violations:
+        key = (v.file_path, v.rule_id, v.line_number)
+        if key not in seen:
+            seen.add(key)
+            out.append(v)
+    return out
+
+
 def _run_quality_and_scope_checks(
     args: Any,
     py_items: List[Tuple[Path, str, str]],
@@ -183,7 +195,11 @@ def _run_quality_and_scope_checks(
     workspace_root: Path,
     overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
 ) -> Tuple[List[Any], int]:
-    """Esegue --quality-diff e --allowed-files restituendo violazioni e bloccanti."""
+    """Esegue --quality-diff, --allowed-files e QD-INTERNAL-MAX-LOC incondizionato."""
+    from _internal.ast_guard_validator.structural_loc_rules import (
+        _collect_structural_loc_violations,
+    )
+
     qd_violations: List[Any] = []
     qd_violations.extend(
         _collect_quality_diff_violations(
@@ -191,6 +207,8 @@ def _run_quality_and_scope_checks(
         )
     )
     qd_violations.extend(_collect_allowed_file_violations(args, workspace_root))
+    qd_violations.extend(_collect_structural_loc_violations(py_items))
+    qd_violations = _dedupe_quality_violations(qd_violations)
     blocking_count = sum(1 for v in qd_violations if v.severity in ("HIGH", "MEDIUM", "CRITICAL"))
     if not args.json:
         for v in qd_violations:
@@ -225,7 +243,7 @@ def _append_quality_payload(
     qd_violations: List[Any],
 ) -> None:
     """Popola il payload JSON finale con i dettagli del ratchet differenziale."""
-    if args.quality_diff or args.allowed_files:
+    if args.quality_diff or args.allowed_files or qd_violations:
         json_payload["quality_diff_violations"] = qd_blocking
         json_payload["quality_diff_details"] = [v.model_dump() for v in qd_violations]
 

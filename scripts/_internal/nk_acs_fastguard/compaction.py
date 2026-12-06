@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from _internal.nk_acs_fastguard.constants import (
     _CHUNK_SIZE,
@@ -40,6 +40,16 @@ def _is_verified_compaction(rec: Dict[str, Any]) -> bool:
 
 _TOK_GUARD_KEYS = ("input_tokens", "prompt_tokens", "promptTokenCount", "cache_read_tokens", "cache_read_input_tokens", "cachedContentTokenCount")
 _NESTED_TOK_BLOCKS = ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata", "message", "metadata", "context_window")
+_TRUNCATION_PRESERVE_KEYS = (
+    "l0_pending_confirm_sha",
+    "last_granted_prompt_sha",
+    "verified_l0_prompt_sha",
+    "grant_issued_prompt_sha",
+    "last_granted_brief_id",
+    "enforced_prompt_sha256",
+    "enforced_epoch",
+    "session_start_ns",
+)
 
 
 def _dict_has_bool_tok(mapping: Any) -> bool:
@@ -77,7 +87,32 @@ def _parse_json_bytes(raw_line: bytes) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _cold_backscan_64kb(tp_path: str, file_size: int, state: Dict[str, Any]) -> None:
+def _apply_backscan_compaction(
+    state: Dict[str, Any],
+    comp_offset: int,
+    committed_end: int,
+    earliest_post_tokens: int,
+    from_truncation: bool,
+) -> None:
+    """Aggiorna lo stato di compattazione al termine del backscan evitando doppio incremento epoca su troncamento."""
+    prev_cp = int(state.get("checkpoint_byte_offset", 0))
+    if comp_offset > prev_cp or prev_cp > committed_end:
+        new_epoch = (
+            max(1, int(state.get("compaction_epoch", 1)))
+            if from_truncation
+            else max(1, int(state.get("compaction_epoch", 0)) + 1)
+        )
+        _reset_state_on_compaction(state, comp_offset, new_epoch=new_epoch)
+        state["epoch_baseline_tokens"] = earliest_post_tokens
+    else:
+        state["compaction_epoch"] = max(1, int(state.get("compaction_epoch", 0)))
+        if earliest_post_tokens > 0 and int(state.get("epoch_baseline_tokens", 0)) == 0:
+            state["epoch_baseline_tokens"] = earliest_post_tokens
+
+
+def _cold_backscan_64kb(
+    tp_path: str, file_size: int, state: Dict[str, Any], *, from_truncation: bool = False
+) -> None:
     """Backscan iterativo a blocchi da 64 KB fino a 50 MB su cold start per file grandi."""
     min_pos = max(0, file_size - _MAX_BACKSCAN_BYTES)
     pos = file_size
@@ -150,49 +185,37 @@ def _cold_backscan_64kb(tp_path: str, file_size: int, state: Dict[str, Any]) -> 
             pos = read_start
 
     if found_compaction:
-        prev_cp = int(state.get("checkpoint_byte_offset", 0))
-        if comp_offset > prev_cp or prev_cp > committed_end:
-            new_epoch = max(1, int(state.get("compaction_epoch", 0)) + 1)
-            _reset_state_on_compaction(state, comp_offset, new_epoch=new_epoch)
-            state["epoch_baseline_tokens"] = earliest_post_tokens
-        else:
-            state["compaction_epoch"] = max(1, int(state.get("compaction_epoch", 0)))
-            if earliest_post_tokens > 0 and int(state.get("epoch_baseline_tokens", 0)) == 0:
-                state["epoch_baseline_tokens"] = earliest_post_tokens
+        _apply_backscan_compaction(state, comp_offset, committed_end, earliest_post_tokens, from_truncation)
     state["byte_offset"] = committed_end
     state["steps"] = steps_post
     state["last_actual_tokens"] = latest_tokens
 
 
-def _advance_cursor(tp_path: str, state: Dict[str, Any]) -> None:
-    """Aggiorna lo stato leggendo O(1) solo righe complete terminate da b'\\n'."""
-    try:
-        file_size = os.stat(tp_path).st_size
-    except OSError:
-        return
+def _reset_state_on_truncation(state: Dict[str, Any]) -> int:
+    """Resetta lo stato su troncamento transcript preservando grant L0 e avanzando epoca."""
+    prev_epoch = int(state.get("compaction_epoch", 0))
+    prev_reanchor_ep = int(state.get("reanchor_emitted_epoch", prev_epoch))
+    preserved = {k: state[k] for k in _TRUNCATION_PRESERVE_KEYS if k in state}
+    fresh = _default_state()
+    state.clear()
+    state.update(fresh)
+    state.update(preserved)
+    _reset_state_on_compaction(state, 0, new_epoch=prev_epoch + 1)
+    state["byte_offset"] = 0
+    state["reanchor_emitted_offset"] = -1
+    state["reanchor_emitted_epoch"] = prev_reanchor_ep
+    return 0
 
-    byte_offset = int(state.get("byte_offset", 0))
-    if file_size < byte_offset:
-        fresh = _default_state()
-        state.clear()
-        state.update(fresh)
-        byte_offset = 0
 
-    if file_size == 0 or file_size == byte_offset:
-        return
-
-    if byte_offset == 0 and file_size > _SMALL_FILE_THRESHOLD:
-        _cold_backscan_64kb(tp_path, file_size, state)
-        return
-
-    with open(tp_path, "rb") as f:
-        f.seek(byte_offset)
-        delta = f.read(file_size - byte_offset)
-
-    last_nl = delta.rfind(b"\n")
-    if last_nl == -1:
-        return
-
+def _process_delta_lines(
+    delta: bytes,
+    byte_offset: int,
+    last_nl: int,
+    state: Dict[str, Any],
+    *,
+    consume_truncation_epoch: bool = False,
+) -> None:
+    """Elabora le righe JSONL complete dal delta incrementale aggiornando metriche ed epoca."""
     cur_off = byte_offset
     for raw_line in delta[:last_nl].split(b"\n"):
         cur_off += len(raw_line) + 1
@@ -200,7 +223,11 @@ def _advance_cursor(tp_path: str, state: Dict[str, Any]) -> None:
         if rec is None:
             continue
         if _is_verified_compaction(rec):
-            new_epoch = int(state.get("compaction_epoch", 0)) + 1
+            if consume_truncation_epoch:
+                new_epoch = max(1, int(state.get("compaction_epoch", 1)))
+                consume_truncation_epoch = False
+            else:
+                new_epoch = int(state.get("compaction_epoch", 0)) + 1
             _reset_state_on_compaction(state, cur_off, new_epoch=new_epoch)
             continue
         state["steps"] = int(state.get("steps", 0)) + 1
@@ -209,5 +236,26 @@ def _advance_cursor(tp_path: str, state: Dict[str, Any]) -> None:
             state["last_actual_tokens"] = tok
             if int(state.get("compaction_epoch", 0)) > 0 and int(state.get("epoch_baseline_tokens", 0)) == 0 and tok > 0:
                 state["epoch_baseline_tokens"] = tok
-
     state["byte_offset"] = byte_offset + last_nl + 1
+
+
+def _advance_cursor(tp_path: str, state: Dict[str, Any]) -> None:
+    """Aggiorna lo stato leggendo O(1) solo righe complete terminate da b'\\n'."""
+    try:
+        file_size = os.stat(tp_path).st_size
+    except OSError:
+        return
+    byte_offset = int(state.get("byte_offset", 0))
+    from_truncation = file_size < byte_offset
+    if from_truncation:
+        byte_offset = _reset_state_on_truncation(state)
+    if file_size == 0 or file_size == byte_offset:
+        return
+    if byte_offset == 0 and file_size > _SMALL_FILE_THRESHOLD:
+        _cold_backscan_64kb(tp_path, file_size, state, from_truncation=from_truncation)
+        return
+    with open(tp_path, "rb") as f:
+        f.seek(byte_offset)
+        delta = f.read(file_size - byte_offset)
+    if (last_nl := delta.rfind(b"\n")) != -1:
+        _process_delta_lines(delta, byte_offset, last_nl, state, consume_truncation_epoch=from_truncation)

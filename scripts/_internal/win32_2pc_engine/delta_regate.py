@@ -23,7 +23,6 @@ from .delta_regate_helpers import (  # noqa: F401
     _collect_staged_changed_paths,
     _eval_fast_mode_invariants,
     _eval_regate_baseline,
-    _extract_aux_test_counts,
     _extract_pytest_metrics,
     _has_complete_coverage,
     _has_filter_flags,

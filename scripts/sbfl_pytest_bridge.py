@@ -9,23 +9,38 @@ Modulo: scripts/sbfl_pytest_bridge.py.
 from __future__ import annotations
 
 import importlib
-import pkgutil
+import os
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 __nk_domain__: str = "DOM-04"
 __nk_role__: str = "facade"
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS_DIR = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
-for _cand in (_PROD_SCRIPTS_DIR, _SCRIPT_DIR):
-    if _cand.is_dir() and str(_cand) not in sys.path:
-        sys.path.insert(0, str(_cand))
-_int_pkg = sys.modules.get("_internal")
-if _int_pkg is not None and hasattr(_int_pkg, "__path__"):
-    _int_pkg.__path__ = pkgutil.extend_path(_int_pkg.__path__, "_internal")
-from _internal.nk_common.facade_boot import init_nk_facade
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+
+from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
+
 init_nk_facade(__file__, pkg="sbfl_pytest_bridge")
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
@@ -54,15 +69,11 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_build_cli_parser": ("_internal.sbfl_pytest_bridge.runner_and_cli", "_build_cli_parser"),
 }
 
+_lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
+
 
 def __getattr__(name: str) -> Any:
-    target = _LAZY_EXPORT_MAP.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    mod = importlib.import_module(target[0])
-    val = getattr(mod, target[1])
-    globals()[name] = val
-    return val
+    return _lazy_getattr(name)
 
 
 def __dir__() -> List[str]:

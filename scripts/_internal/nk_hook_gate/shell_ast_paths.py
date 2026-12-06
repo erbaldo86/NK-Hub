@@ -105,8 +105,17 @@ def _is_abs_temp_dir_path(expanded: str) -> bool:
         return False
 
 
+def _is_safe_rel_script_dir(low: str) -> bool:
+    for safe_dir in ("scratch/", "nk_diagnostics/"):
+        if low.startswith((safe_dir, f"./{safe_dir}")) or f"/{safe_dir}" in low:
+            prefix = low.split(safe_dir, 1)[0]
+            if not any(bad in prefix for bad in _PROD_DIR_PREFIXES):
+                return True
+    return False
+
+
 def _is_temp_or_scratch_script_token(tok: str) -> bool:
-    """Verifica se un argomento punta a uno script in Temp/scratch fuori da .staging/."""
+    """Verifica se un argomento punta a uno script in Temp/scratch/nk_diagnostics fuori da .staging/."""
     cleaned = _strip_wrapping_quotes(tok).strip()
     if not cleaned:
         return False
@@ -117,10 +126,8 @@ def _is_temp_or_scratch_script_token(tok: str) -> bool:
         return False
     if _is_safe_temp_marker_path(raw_low) or _is_safe_temp_marker_path(low):
         return True
-    if low.startswith(("scratch/", "./scratch/")) or "/scratch/" in low:
-        prefix = low.split("scratch/", 1)[0]
-        if not any(bad in prefix for bad in _PROD_DIR_PREFIXES):
-            return True
+    if _is_safe_rel_script_dir(low):
+        return True
     return _is_abs_temp_dir_path(expanded)
 
 

@@ -1,4 +1,4 @@
-name: NK Hub Generation Continuous Verification (v1.0.0-Generation / S-OMEGA v1.1)
+name: NK Hub Generation Continuous Verification (v1.0.0-Generation / S-OMEGA v2.0)
 
 on:
   push:
@@ -68,7 +68,7 @@ jobs:
       - name: Smoke Test nk-sovereign-mcp JSON-RPC Under python -I -S
         run: |
           MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
-          printf '%s\n' "$MCP_SMOKE_OUT" | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 8, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tools')"
+          printf '%s\n' "$MCP_SMOKE_OUT" | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 9, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tools')"
 
       - name: Run Pre-Flight Environment Capability Discovery
         run: |

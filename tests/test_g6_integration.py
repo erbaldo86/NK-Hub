@@ -197,18 +197,20 @@ def _verify_dom04_skills_and_jit_refs(skill_specs: List[Dict[str, Any]]) -> None
         assert ste_res["passed"] is True, f"{skill_name}/{ref_rel}: {ste_res.get('violations')}"
 
 
-def _verify_qbm_constants_contracts() -> None:
-    assert len(_qbm_const.REQUIRED_RATCHET_KEYS) == 12
-    assert _qbm_const.MIN_GOLDEN_TESTS_FLOOR == 93
-    assert _qbm_const.GRID_GOLDEN_FLOOR == 35
-    assert _qbm_const.MAX_TESTS_PER_GRID == 150
-    assert _qbm_const.MAX_P0_TESTS == 30
-    assert _qbm_const.MAX_TOTAL_TESTS_CEIL == 1050
-    assert _qbm_const.resolve_effective_floors(None, {"grid_mode": True}) == (93, 85.0, 75.0, False)
-    assert _qbm_const.resolve_effective_floors(str(WORKSPACE_ROOT / "nk_tracking" / "quality_baseline.json"), {}) == (35, 55.0, 45.0, True)
-    assert _qbm_const.resolve_effective_floors(None, {}) == (93, 85.0, 75.0, False)
-    assert _qbm_const._is_hex_sha256("a" * 64) is True
-    assert _qbm_const._is_hex_sha256("invalid") is False
+def _collect_qbm_constants_snapshot() -> tuple[Any, ...]:
+    return (
+        len(_qbm_const.REQUIRED_RATCHET_KEYS),
+        _qbm_const.MIN_GOLDEN_TESTS_FLOOR,
+        _qbm_const.GRID_GOLDEN_FLOOR,
+        _qbm_const.MAX_TESTS_PER_GRID,
+        _qbm_const.MAX_P0_TESTS,
+        _qbm_const.MAX_TOTAL_TESTS_CEIL,
+        _qbm_const.resolve_effective_floors(None, {"grid_mode": True}),
+        _qbm_const.resolve_effective_floors(str(WORKSPACE_ROOT / "nk_tracking" / "quality_baseline.json"), {}),
+        _qbm_const.resolve_effective_floors(None, {}),
+        _qbm_const._is_hex_sha256("a" * 64),
+        _qbm_const._is_hex_sha256("invalid"),
+    )
 
 
 def test_c068_qbm_nvme_benchmark_runner_coverage_and_skills(tmp_path: Path) -> None:
@@ -254,7 +256,7 @@ def test_c068_qbm_nvme_benchmark_runner_coverage_and_skills(tmp_path: Path) -> N
 
 
 def test_skill_evals_golden_set_and_contracts() -> None:
-    """C-069: Preserva tutte le verifiche Zero-Mock di skill_golden_eval_set.json e contratti QBM constants."""
+    """C-069: Preserva verifiche Zero-Mock di skill_golden_eval_set.json, shards DOM, JIT refs e QBM constants."""
     eval_cfg = _load_golden_eval_config()
     global_inv = eval_cfg["global_invariants"]
     skill_specs: List[Dict[str, Any]] = list(eval_cfg.get("skills", []))
@@ -265,7 +267,7 @@ def test_skill_evals_golden_set_and_contracts() -> None:
         _verify_single_skill_contract(skill_spec, global_inv)
     _verify_domain_shards_budget_and_modes()
     _verify_dom04_skills_and_jit_refs(skill_specs)
-    _verify_qbm_constants_contracts()
+    assert _collect_qbm_constants_snapshot() == (12, 93, 35, 150, 30, 1050, (93, 85.0, 75.0, False), (35, 55.0, 45.0, True), (93, 85.0, 75.0, False), True, False)
 
 
 def test_c070_e2e_memory_handoff_v2_and_qbm_cross_session(tmp_path: Path) -> None:

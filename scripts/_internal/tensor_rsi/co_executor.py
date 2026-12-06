@@ -15,7 +15,7 @@ from _internal.tensor_rsi.cold_warm_bandit import (
     NoveltyGate, check_conservation_invariants, select_operator_cold_warm, select_prior_signature,  # noqa: F401
 )
 from _internal.tensor_rsi.gate_mapper import (
-    append_tensor_ledger_entry, claim_active_session_slot, close_active_session, ensure_no_foreign_active_session,  # noqa: F401
+    append_tensor_ledger_entry, claim_active_session_slot, close_active_session,  # noqa: F401
     map_gates, read_tensor_ledger_entries, read_verified_active_session, write_active_session,  # noqa: F401
 )
 from _internal.tensor_rsi.materializer import (

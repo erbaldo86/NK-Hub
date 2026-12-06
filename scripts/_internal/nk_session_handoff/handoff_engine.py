@@ -234,15 +234,22 @@ def _resolve_latest_ms_and_ts(latest_data: Mapping[str, Any]) -> Tuple[str, int,
     return latest_ms, latest_ts, (_is_meaningful_milestone(latest_ms) and latest_ts > 0)
 
 
+def _pick_pn_or_latest(proj_res: Path, pn_head: Mapping[str, Any], pn_ms: str, latest_ms: str, latest_ts: int, latest_ok: bool) -> str:
+    return latest_ms if (latest_ok and _is_patch_notes_older(proj_res, pn_head, latest_ts)) else pn_ms
+
+
+def _should_use_pn_milestone(proj_res: Path, pn_head: Mapping[str, Any], pn_ms: str, promo_ms: str, promo_ts: int) -> bool:
+    return bool(pn_ms) and (not promo_ms or promo_ts <= 0 or not _is_patch_notes_older(proj_res, pn_head, promo_ts))
+
 def _resolve_milestone_from_promo_or_pn(proj_res: Path, primary_snap: Mapping[str, Any], latest_data: Mapping[str, Any]) -> str:
     promo_ms, promo_ts = _read_latest_2pc_promotion_milestone(proj_res)
     pn_head = primary_snap.get("patch_notes_head") if isinstance(primary_snap.get("patch_notes_head"), Mapping) else {}
     pn_ms = _extract_patch_notes_milestone(pn_head)
     latest_ms, latest_ts, latest_ok = _resolve_latest_ms_and_ts(latest_data)
+    if _should_use_pn_milestone(proj_res, pn_head, pn_ms, promo_ms, promo_ts):
+        return _pick_pn_or_latest(proj_res, pn_head, pn_ms, latest_ms, latest_ts, latest_ok)
     if promo_ms:
         return latest_ms if (latest_ok and (promo_ts <= 0 or latest_ts > promo_ts)) else promo_ms
-    if pn_ms:
-        return latest_ms if (latest_ok and _is_patch_notes_older(proj_res, pn_head, latest_ts)) else pn_ms
     return latest_ms if _is_meaningful_milestone(latest_ms) else DEFAULT_MILESTONE_ID
 
 

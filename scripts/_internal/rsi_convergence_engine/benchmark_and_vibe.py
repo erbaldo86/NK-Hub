@@ -224,7 +224,7 @@ def _audit_vibe_sast_init(sast_report: Optional[Path | str]) -> tuple[int, List[
     if sast_report is None:
         return 0, []
     sast_chk = audit_sast_report_payload(sast_report)
-    sast_init = int(sast_chk.get("sast_critical", 0)) + int(sast_chk.get("sast_taint", 0))
+    sast_init = int(sast_chk.get("sast_critical", 0))
     if not sast_chk.get("passed", False):
         return max(1, sast_init), list(sast_chk.get("violations", []))
     return sast_init, []

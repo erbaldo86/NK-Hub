@@ -121,19 +121,25 @@ def _write_primary_and_lane_reports(
 def _persist_diagnostic_report(
     report_payload: Dict[str, Any], write_rep_fn: Any, lane_id: Optional[str] = None, repo_root: Optional[Path] = None,
     *, diag_dir: Optional[Path] = None, primary_out: Optional[Path] = None, lane_out: Optional[Path] = None,
-) -> None:
-    """Salva il report diagnostico DAST in tempdir isolata per repo_root e lane."""
+) -> bool:
+    """Salva il report diagnostico DAST in tempdir isolata; True se aggiunge diagnostic_warning."""
     try:
         _write_primary_and_lane_reports(report_payload, write_rep_fn, lane_id, repo_root, diag_dir, primary_out, lane_out)
+        return False
     except OSError as exc:
         report_payload["diagnostic_warning"] = str(exc)
+        return True
 
+def _persist_and_resign_report(
+    report_payload: Dict[str, Any], write_rep_fn: Any, root: Path, stg: Path, norm_lane: Optional[str],
+    diag_dir: Path, primary_out: Path, lane_out: Path,
+) -> None:
+    if _persist_diagnostic_report(report_payload, write_rep_fn, lane_id=norm_lane, repo_root=root, diag_dir=diag_dir, primary_out=primary_out, lane_out=lane_out):
+        _sign_dast_report(report_payload, root, stg, norm_lane)
 
 def _format_holdout_error_summary(holdout_res: Dict[str, Any]) -> str:
-    """Formatta i primi messaggi di errore holdout senza aumentare la complessita del chiamante."""
     holdout_errs = holdout_res.get("errors")
     return "; ".join(str(e) for e in holdout_errs[:5]) if isinstance(holdout_errs, list) and holdout_errs else ""
-
 
 def _attach_failure_tails(report_payload: Dict[str, Any], ast_guard_res: Dict[str, Any], pytest_res: Dict[str, Any], holdout_res: Dict[str, Any]) -> None:
     """Allega la coda stderr (<= 2048 byte) senza duplicare stdout nei report di fallimento."""
@@ -266,10 +272,7 @@ def _persist_cached_dast_report(
     else:
         diag_dir, primary_out, lane_out = _prepare_diagnostic_report_paths(cached_rep, lane_id=norm_lane, repo_root=root)
         _sign_dast_report(cached_rep, root, stg, norm_lane)
-    _persist_diagnostic_report(
-        cached_rep, write_rep_fn, lane_id=norm_lane, repo_root=root,
-        diag_dir=diag_dir, primary_out=primary_out, lane_out=lane_out,
-    )
+    _persist_and_resign_report(cached_rep, write_rep_fn, root, stg, norm_lane, diag_dir, primary_out, lane_out)
     return cached_rep
 
 
@@ -338,6 +341,6 @@ def run_staging_shadow_verification(
         _attach_failure_tails(report_payload, ast_guard_res, pytest_res, holdout_res)
     diag_dir, primary_out, lane_out = _prepare_diagnostic_report_paths(report_payload, lane_id=norm_lane, repo_root=root)
     _sign_dast_report(report_payload, root, stg, norm_lane)
-    _persist_diagnostic_report(report_payload, write_rep_fn, lane_id=norm_lane, repo_root=root, diag_dir=diag_dir, primary_out=primary_out, lane_out=lane_out)
+    _persist_and_resign_report(report_payload, write_rep_fn, root, stg, norm_lane, diag_dir, primary_out, lane_out)
     _write_dast_cache(root, cache_key, stg_sha, norm_lane, verify_holdout, eff_no_cache, overall_passed, report_payload)
     return report_payload

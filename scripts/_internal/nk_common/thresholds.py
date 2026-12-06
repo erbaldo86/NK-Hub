@@ -32,11 +32,6 @@ def _safe_pos_int(val: Any, default: int) -> int:
         return default
 
 
-def clear_thresholds_cache() -> None:
-    """Svuota la cache in memoria delle soglie di saturazione."""
-    _THRESHOLDS_CACHE.clear()
-
-
 def _apply_profile_aliases(profiles: Dict[str, Any], aliases: Any) -> None:
     if not isinstance(aliases, dict):
         return

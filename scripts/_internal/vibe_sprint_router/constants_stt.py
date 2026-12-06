@@ -198,6 +198,11 @@ _VOICE_CORRECTION_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
     )
     for m in _VOICE_CORRECTION_MARKERS
 )
+_STT_PHONETIC_REPLACEMENTS: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
+    ("agentic disarm", re.compile(r"\bagentic\s+disarm\b", re.IGNORECASE), "agentic swarm"),
+    ("ai disarm", re.compile(r"\bai\s+disarm\b", re.IGNORECASE), "ai swarm"),
+    ("disworm", re.compile(r"\bdisworm\b", re.IGNORECASE), "swarm"),
+)
 _VOICE_SELF_CORRECTION_SPLIT_RE = re.compile(
     r"\b(?:scusa(?:mi)?[,\s]+volevo\s+dire|anzi[,\s]+scusa|anzi[,\s]+no|o\s+meglio|volevo\s+dire)\b",
     re.IGNORECASE,

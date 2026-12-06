@@ -17,11 +17,12 @@ from _internal.rsi_convergence_engine.gt14_probes import emit_gt14_bundle_impl
 
 _CLI_BOOL_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--verify", "Verifica Guardia G6"), ("--strict-verify", "Pytest reale fail-closed"),
-    ("--run-pytest", "Esegue suite pytest"), ("--ab-benchmark", "Legacy dismessa"),
+    ("--run-pytest", "Esegue suite pytest"),
     ("--verify-canary", "Canary Holdout read-only"), ("--emit-gt14-bundle", "Sonde GT-14 in-process"),
     ("--with-dast", "DAST overlay GT-14"), ("--scan-prod-frontend", "Audit frontend produzione"),
     ("--persist-telemetry", "Salva telemetria JSONL"), ("--strict-profile", "Rifiuta profili sconosciuti"),
-    ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"), ("--json", "Output JSON"),
+    ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"),
+    ("--with-coverage", "Misura coverage branch in benchmark pytest NVMe"), ("--json", "Output JSON"),
 )
 _CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--bundle-output", "Output JSON GT-14"), ("--sast-report", "Path report JSON SAST"),
@@ -133,6 +134,7 @@ def _build_verify_opt_kwargs(args: Any) -> Dict[str, Any]:
         ("scan_prod_frontend", True if args.scan_prod_frontend else None),
         ("strict_profile", True if args.strict_profile else None),
         ("diff_aware", True if args.diff_aware else None),
+        ("with_coverage", True if args.with_coverage else None),
         ("allow_injected_test_report", False if args.strict_verify else None),
         ("lane_id", getattr(args, "lane_id", None)),
     ))
@@ -157,10 +159,6 @@ def _handle_verify_canary_cli(args: Any, root_path: Path) -> Optional[int]:
 
 def _dispatch_rsi_cli_action(args: Any, engine: Any, root_path: Path) -> int:
     try:
-        if args.ab_benchmark:
-            ab_res = engine.run_ab_benchmark(suite_path=Path(args.benchmark_suite) if args.benchmark_suite else None)
-            print(json.dumps(ab_res, indent=2, ensure_ascii=False))
-            return 0 if ab_res.get("passed") else 1
         if (canary_rc := _handle_verify_canary_cli(args, root_path)) is not None:
             return canary_rc
         if args.emit_gt14_bundle:

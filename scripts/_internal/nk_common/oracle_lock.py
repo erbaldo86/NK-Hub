@@ -3,124 +3,47 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
-import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from _internal.nk_common.constants import NK_LOCK_FILENAMES
 from _internal.nk_common.io import atomic_write_text
-from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
-from _internal.nk_common.staging_manifest import is_reparse_entry, is_valid_sha256_hex
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir  # noqa: F401
+from _internal.nk_common.oracle_lock_helpers import (  # noqa: F401
+    _GOV_LOCK_HMAC_DOMAIN,
+    _GOV_LOCK_KEY_MUTEX,
+    _LF_SHA256_CACHE,
+    _LF_SHA256_CACHE_LOCK,
+    _LF_SHA256_CACHE_MAX,
+    _SCAN_IGNORED_NAMES,
+    _SCAN_IGNORED_PARTS,
+    _SCAN_IGNORED_SUFFIXES,
+    _assert_non_reparse_dir,
+    _is_strict_hmac_required,
+    _lookup_lf_cache,
+    _store_lf_cache,
+    clear_lf_sha256_cache,
+    compute_combined_sha256,
+    compute_governance_lock_hmac,
+    compute_lf_sha256,
+    compute_lf_sha256_bytes,
+    ensure_governance_lock_hmac_key,
+    has_oracle_sibling_scope,
+    resolve_governance_lock_hmac_key_path,
+    scan_directory_lf_hashes,
+    sha256_eol_matches,
+    verify_governance_lock_hmac,
+)
+from _internal.nk_common.report_signing import _read_report_key_bytes
+from _internal.nk_common.staging_manifest import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex  # noqa: F401
 from _internal.nk_common.win32_mutex import (
     create_or_open_named_mutex,
     get_named_mutex_name,
     release_win32_mutex,  # noqa: F401
 )
-
-_SCAN_IGNORED_PARTS = frozenset({"__pycache__", ".pytest_cache", ".git", ".staging", ".wal"})
-_SCAN_IGNORED_SUFFIXES = frozenset({".zip", ".tmp", ".bak"})
-_SCAN_IGNORED_NAMES = frozenset({
-    *NK_LOCK_FILENAMES, ".bootstrap_fast_cache.json", ".fast_stat_cache.json",
-    ".session_state.json", "session_anchor.jsonl",
-})
-_LF_SHA256_CACHE: Dict[Tuple[str, int, int], str] = {}
-_LF_SHA256_CACHE_LOCK = threading.Lock()
-_LF_SHA256_CACHE_MAX = 4096
-
-
-def clear_lf_sha256_cache() -> None:
-    """Svuota la cache memoizzata (path, mtime_ns, size) -> lf_sha256."""
-    with _LF_SHA256_CACHE_LOCK:
-        _LF_SHA256_CACHE.clear()
-
-
-def _lookup_lf_cache(p_obj: Path) -> Tuple[Optional[Tuple[str, int, int]], Optional[str]]:
-    try:
-        st = p_obj.stat()
-        key = (os.path.normcase(os.path.abspath(str(p_obj))), int(st.st_mtime_ns), int(st.st_size))
-    except OSError:
-        return None, None
-    with _LF_SHA256_CACHE_LOCK:
-        return key, _LF_SHA256_CACHE.get(key)
-
-
-def _store_lf_cache(cache_key: Optional[Tuple[str, int, int]], digest: str) -> None:
-    if cache_key is None:
-        return
-    with _LF_SHA256_CACHE_LOCK:
-        if len(_LF_SHA256_CACHE) >= _LF_SHA256_CACHE_MAX:
-            _LF_SHA256_CACHE.clear()
-        _LF_SHA256_CACHE[cache_key] = digest
-
-
-def compute_lf_sha256(file_path: Union[str, Path]) -> str:
-    """Calcola lo SHA-256 del file normalizzando CRLF in LF con cache memoizzata su (path, mtime_ns, size)."""
-    p_obj = Path(file_path)
-    cache_key, cached = _lookup_lf_cache(p_obj)
-    if cached is not None:
-        return cached
-    digest = hashlib.sha256(p_obj.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    _store_lf_cache(cache_key, digest)
-    return digest
-
-
-def sha256_eol_matches(file_path: Union[str, Path], expected_sha: str) -> bool:
-    """Verifica la corrispondenza SHA-256 tollerando differenze CRLF e LF."""
-    if not is_valid_sha256_hex(expected_sha):
-        return False
-    exp_low, p_obj = expected_sha.lower(), Path(file_path)
-    if is_reparse_entry(p_obj) or not p_obj.is_file():
-        return False
-    try:
-        if compute_lf_sha256(p_obj) == exp_low:
-            return True
-        lf_bytes = p_obj.read_bytes().replace(b"\r\n", b"\n")
-        return hashlib.sha256(lf_bytes.replace(b"\n", b"\r\n")).hexdigest() == exp_low
-    except OSError:
-        return False
-
-
-def _assert_non_reparse_dir(target_dir: Path) -> Path:
-    raw_target = Path(target_dir)
-    if is_reparse_entry(raw_target):
-        raise ValueError(f"Reparse point vietato su directory oracle_lock: {raw_target}")
-    resolved_dir = raw_target.resolve()
-    if is_reparse_entry(resolved_dir):
-        raise ValueError(f"Reparse point vietato su directory oracle_lock: {resolved_dir}")
-    return resolved_dir
-
-
-def has_oracle_sibling_scope(ws_root: Union[str, Path]) -> bool:
-    """True solo per workspace dotati di directory scripts/ non-reparse (es. NK_Hub)."""
-    scripts_dir = Path(ws_root) / "scripts"
-    return not is_reparse_entry(scripts_dir) and scripts_dir.is_dir()
-
-
-def scan_directory_lf_hashes(target_dir: Path) -> Dict[str, str]:
-    """Scansiona deterministicamente una directory rifiutando symlink/reparse point."""
-    resolved_dir = _assert_non_reparse_dir(target_dir)
-    if not resolved_dir.is_dir():
-        return {}
-    hashes: Dict[str, str] = {}
-    for item in sorted(resolved_dir.rglob("*")):
-        rel_obj = item.relative_to(resolved_dir)
-        if any(part in _SCAN_IGNORED_PARTS for part in rel_obj.parts):
-            continue
-        if is_reparse_entry(item):
-            raise ValueError(f"Symlink o reparse point vietato in oracle_lock scan: {rel_obj.as_posix()}")
-        if not item.is_file() or item.name in _SCAN_IGNORED_NAMES or item.suffix.lower() in _SCAN_IGNORED_SUFFIXES:
-            continue
-        hashes[rel_obj.as_posix()] = compute_lf_sha256(item)
-    return hashes
-
-
-def compute_combined_sha256(files_map: Dict[str, str]) -> str:
-    """Calcola l'impronta combinata deterministica della mappa file."""
-    return hashlib.sha256(json.dumps(files_map, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _lock_mutex(target_root: Path) -> FailClosedNamedMutex:
@@ -230,8 +153,21 @@ def _validate_oracle_entries_and_combined(
     return isinstance(saved_combined, str) and combined_eff != saved_combined.lower()
 
 
+def _check_gov_lock_hmac_mismatch(
+    lock_path: Path, saved: Dict[str, Any], mismatches: List[str],
+    *, require_hmac: bool = False,
+) -> None:
+    strict_req = _is_strict_hmac_required(saved, None, require_hmac)
+    if not (lock_path.name.lower() == "governance_lock.json" or strict_req or "hmac_sha256" in saved):
+        return
+    hmac_ok, hmac_reason = verify_governance_lock_hmac(saved, require_hmac=strict_req)
+    if not hmac_ok:
+        mismatches.append(f"governance_lock_hmac:{hmac_reason}")
+
+
 def _verify_oracle_lock_unlocked(
     lock_path: Path, resolved_target: Path, current_map: Optional[Dict[str, str]],
+    *, require_hmac: bool = False,
 ) -> Dict[str, Any]:
     """Legge e verifica oracle_lock.json assumendo mutex Local\\NK_OracleLock gia' acquisito."""
     if is_reparse_entry(lock_path) or not lock_path.is_file():
@@ -247,6 +183,7 @@ def _verify_oracle_lock_unlocked(
         return {"status": "FAIL: oracle_lock empty", "passed": False, "mismatches": ["Empty oracle_lock files map"]}
     live_map, mismatches = _collect_live_hash_map(resolved_target, saved_files, current_map)
     combined_mismatch = _validate_oracle_entries_and_combined(resolved_target, saved, saved_files, live_map, mismatches)
+    _check_gov_lock_hmac_mismatch(lock_path, saved, mismatches, require_hmac=require_hmac)
     if mismatches or combined_mismatch:
         return {"status": "FAIL: oracle_lock mismatch", "passed": False, "mismatches": mismatches or ["combined_sha256_mismatch"]}
     return {"status": "VERIFIED", "passed": True, "files_count": len(live_map), "mismatches": []}
@@ -264,13 +201,56 @@ def _run_under_oracle_mutex(
         return {"status": "ERROR", "passed": False, "error": f"mutex_acquire_failed:{exc}"}
 
 
+def _is_commit_train_seqlock_writing(repo_root: Path) -> bool:
+    """True se il Commit Train di repo_root riporta seqlock_writing=True."""
+    try:
+        from _internal.nk_common.commit_train_store import has_commit_train_store, read_commit_train_head
+
+        if not has_commit_train_store(repo_root):
+            return False
+        head = read_commit_train_head(repo_root, verify_hmac=False)
+        sl_seq = head.get("seqlock_seq")
+        return bool(head.get("seqlock_writing")) or (
+            isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1
+        )
+    except (OSError, ValueError, TypeError, TimeoutError):
+        return False
+
+
+def _should_retry_seqlock(
+    attempt: int, current_map: Optional[Dict[str, str]], repo_root: Optional[Path],
+) -> bool:
+    return attempt < 3 and current_map is None and repo_root is not None and _is_commit_train_seqlock_writing(repo_root)
+
+
+def _verify_oracle_lock_with_seqlock_retry(
+    lock_path: Path, resolved_target: Path, current_map: Optional[Dict[str, str]],
+    *, require_hmac: bool = False,
+) -> Dict[str, Any]:
+    repo_root = lock_path.parent.parent if lock_path.parent.name == "nk_tracking" else None
+    res: Dict[str, Any] = {"status": "FAIL: oracle_lock", "passed": False, "mismatches": []}
+    for attempt in range(4):
+        if _should_retry_seqlock(attempt, current_map, repo_root):
+            time.sleep(0.05)
+            continue
+        res = _run_under_oracle_mutex(
+            resolved_target,
+            lambda: _verify_oracle_lock_unlocked(lock_path, resolved_target, current_map, require_hmac=require_hmac),
+            verify_mode=True,
+        )
+        if res.get("passed") or not _should_retry_seqlock(attempt, current_map, repo_root):
+            return res
+        time.sleep(0.05)
+    return res
+
+
 def verify_oracle_lock_manifest(
     lock_file: Union[str, Path], target_root: Union[str, Path], current_map: Optional[Dict[str, str]] = None,
+    *, require_hmac: bool = False,
 ) -> Dict[str, Any]:
     """Verifica integrita fail-closed di oracle_lock.json sotto mutex Win32/POSIX."""
-    lock_path, resolved_target = Path(lock_file), Path(target_root).resolve()
-    return _run_under_oracle_mutex(
-        resolved_target, lambda: _verify_oracle_lock_unlocked(lock_path, resolved_target, current_map), verify_mode=True,
+    return _verify_oracle_lock_with_seqlock_retry(
+        Path(lock_file), Path(target_root).resolve(), current_map, require_hmac=require_hmac,
     )
 
 
@@ -282,15 +262,44 @@ def _relative_oracle_target(resolved_target: Path, lock_path: Path) -> str:
         return resolved_target.as_posix()
 
 
+def build_oracle_lock_payload_dict(
+    lock_file: Union[str, Path],
+    target_root: Union[str, Path],
+    files_map: Dict[str, str],
+    *,
+    sign_hmac: bool = False,
+    hmac_key_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Costruisce in RAM il dict manifest di un lock refreezabile con eventuale HMAC governance."""
+    lock_path, resolved_target = Path(lock_file), Path(target_root).resolve()
+    payload: Dict[str, Any] = {
+        "target": _relative_oracle_target(resolved_target, lock_path),
+        "files": files_map,
+        "combined_sha256": compute_combined_sha256(files_map),
+    }
+    if sign_hmac and lock_path.name.lower() == "governance_lock.json":
+        key_bytes = _read_report_key_bytes(ensure_governance_lock_hmac_key(hmac_key_path))
+        payload["hmac_required"] = True
+        payload["hmac_sha256"] = compute_governance_lock_hmac(payload, key_bytes)
+    return payload
+
+
 def write_oracle_lock_manifest(
-    lock_file: Union[str, Path], target_root: Union[str, Path], files_map: Dict[str, str],
+    lock_file: Union[str, Path],
+    target_root: Union[str, Path],
+    files_map: Dict[str, str],
+    *,
+    sign_hmac: bool = False,
+    hmac_key_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Scrive atomicamente oracle_lock.json sotto Named Mutex Win32/POSIX fail-closed."""
     if not files_map:
         return {"status": "ERROR", "passed": False, "error": "empty_files_map"}
     lock_path, resolved_target = Path(lock_file), Path(target_root).resolve()
-    combined = compute_combined_sha256(files_map)
-    payload = {"target": _relative_oracle_target(resolved_target, lock_path), "files": files_map, "combined_sha256": combined}
+    payload = build_oracle_lock_payload_dict(
+        lock_path, resolved_target, files_map, sign_hmac=sign_hmac, hmac_key_path=hmac_key_path,
+    )
+    combined = str(payload["combined_sha256"])
     raw_json = json.dumps(payload, indent=2, ensure_ascii=False)
     res = _run_under_oracle_mutex(
         resolved_target,

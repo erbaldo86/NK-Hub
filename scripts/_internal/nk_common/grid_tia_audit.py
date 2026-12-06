@@ -9,18 +9,14 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
+from _internal.nk_common.paths import normalize_rel_posix
 from schemas.test_grid_contracts import GridIdLiteral, TestGridManifestV1
 
 _CONTRACT_TAG_RE = re.compile(r"\bC-\d{3}\b")
 
 
 def _norm_rel(raw: str) -> str:
-    clean = str(raw or "").strip().replace("\\", "/")
-    while clean.startswith("./"):
-        clean = clean[2:]
-    if clean.startswith("NK_Hub/"):
-        clean = clean[7:]
-    return clean.lstrip("/")
+    return normalize_rel_posix(raw, strip_prefixes=("NK_Hub/",))
 
 
 def _parametrize_mult(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:

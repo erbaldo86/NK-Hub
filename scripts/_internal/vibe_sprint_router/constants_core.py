@@ -64,6 +64,15 @@ _ZERO_WIDTH_CHARS: Tuple[str, ...] = ("\u200b", "\u200c", "\u200d", "\ufeff", "\
 _LAST_NORM_CACHE: Tuple[Optional[str], str] = (None, "")
 
 
+def _strip_zero_width_chars(text: Optional[str]) -> str:
+    """Rimuove i caratteri zero-width invisibili senza importare epistemic_firewall_rules."""
+    if not text:
+        return ""
+    if text.isascii():
+        return text
+    return text.translate(_ZERO_WIDTH_TRANS) if any(zw in text for zw in _ZERO_WIDTH_CHARS) else text
+
+
 def _normalize_input_text(raw_text: Optional[str]) -> str:
     """Applica normalizzazione Unicode NFKC e rimuove i caratteri zero-width invisibili."""
     global _LAST_NORM_CACHE
@@ -167,8 +176,17 @@ _FORGE_OVERRIDE_KEYWORDS: Tuple[str, ...] = (
     "playbook",
     "skill.md",
     "agent.md",
+    "plugins/nk-gate/agents/",
     "strict_boundaries",
 )
+_AGENT_MD_CUE_RE = re.compile(r"\bnk-[a-z0-9-]+-(?:agent|auditor|specifier)\.md\b", re.IGNORECASE)
+
+
+def has_agent_manifest_cue(text_low: str) -> bool:
+    """Rileva riferimenti a manifesti sub-agenti Single-SSOT o legacy agent.md."""
+    return "agent.md" in text_low or "plugins/nk-gate/agents/" in text_low or bool(_AGENT_MD_CUE_RE.search(text_low))
+
+
 _NOMINALIZATION_SUFFIXES: Tuple[str, ...] = (
     "zione",
     "zioni",
@@ -176,6 +194,15 @@ _NOMINALIZATION_SUFFIXES: Tuple[str, ...] = (
     "menti",
 )
 from _internal.vibe_sprint_router.keywords_core import *  # noqa: F401,F403
+
+
+def __getattr__(name: str) -> Any:
+    if name in ("_AGENT_DIRECTIVE_CUE_RE", "_OUTBOUND_CODE_EXCLUSION_RE", "_OUTBOUND_HANDOFF_RE"):
+        from _internal.vibe_sprint_router import keywords_core as _kc
+
+        return getattr(_kc, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 def _sanitize_tetralogia_filenames(text_low: str) -> str:
     """Protegge i nomi file della Pentad da falsi positivi di sottostringa."""

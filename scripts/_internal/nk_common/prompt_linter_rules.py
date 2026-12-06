@@ -52,7 +52,7 @@ _AP10_PASSIVE_SLASH_RE = re.compile(
     r"|esegui\s+manualmente(?:\s+il\s+comando)?"
     r"|usa(?:\s+manualmente)?(?:\s+il\s+comando)?"
     r"|consigli[oa]\s+di\s+(?:utilizzare|usare|attivare|digitare|invocare|eseguire)"
-    r"|ti\s+suggerisco\s+di\s+(?:utilizzare|usare|digitare|lanciare|invocare))\s+[^\n]{0,60}/(?:goal|boost|plan|implementation)\b"
+    r"|ti\s+suggerisco\s+di\s+(?:utilizzare|usare|digitare|lanciare|invocare))\s+[^\n]{0,60}/(?:goal|boost|plan|implementation|swarm|teamwork)\b"
     r"|(?:in un unico passaggio|senza fermarti mai|non usare subagent)",
     re.IGNORECASE,
 )
@@ -87,13 +87,14 @@ _SELF_AGENT_INVOKE_RE = re.compile(
 )
 _WRITE_CALL_BLOCK_RE = re.compile(
     r"define_subagent\s*\([^)]{0,300}enable_?write_?tools\s*[:=]\s*true\b|"
-    r"invoke_subagent\s*\([^)]{0,300}(?:(?:typename|type_name)\s*[:=]\s*[\"']self[\"']|"
+    r"invoke_subagent\s*\([^)]{0,300}(?:(?:typename|type_name)\s*[:=]\s*[\"'](?:self|teamwork)[\"']|"
     r"nk-(?:builder|scribe|specifier)-agent)",
     re.IGNORECASE,
 )
+_ORCHESTRATED_WRITE_RE = re.compile(r"\b(?:swarm|run_workflow)\s*\(", re.IGNORECASE)
 _DELEGATION_NEGATION_RE = re.compile(
     r"\b(?:non|mai|senza|evita(?:re)?|vieta(?:to|re)?|no)\b[^\n;]{0,30}\b"
-    r"(?:invoke_subagent|define_subagent|enable_?write_?tools|sub-?agents?|sharding)\b",
+    r"(?:invoke_subagent|define_subagent|enable_?write_?tools|sub-?agents?|sharding|swarm|run_workflow|teamwork)\b",
     re.IGNORECASE,
 )
 _ORACLE_LOCK_NEGATION_RE = re.compile(
@@ -103,7 +104,7 @@ _ORACLE_LOCK_NEGATION_RE = re.compile(
     r"\boracle[-_]lock\b[^\n;]{0,25}(?:disabilitat[oa]|disattivat[oa]|opzionale|false)\b",
     re.IGNORECASE,
 )
-_AP7_DELEGATED_RE = re.compile(r"\b(?:invoke_subagent|sub-?agents?|sharding)\b", re.IGNORECASE)
+_AP7_DELEGATED_RE = re.compile(r"\b(?:invoke_subagent|sub-?agents?|sharding|swarm|run_workflow|teamwork)\b", re.IGNORECASE)
 _AP7_SIA_BOTH_RE = re.compile(r"\bsia\s+search_web\b[^\n]{0,40}\bsia\s+tavily\b", re.IGNORECASE)
 _AP7_HIGH_Q_RE = re.compile(
     r"\b(\d+)\s*(?:[a-z]+\s+){0,2}(?:query|queries|ricerche|fonti|portali)\b",
@@ -135,16 +136,25 @@ def _line_has_unnegated_native_invoke(line: str) -> bool:
     )
 
 
+def _line_has_orchestrated_write_grant(line: str) -> bool:
+    """Riconosce swarm(), run_workflow() o invoke_subagent con 'teamwork' non negati."""
+    if _DELEGATION_NEGATION_RE.search(line):
+        return False
+    if _ORCHESTRATED_WRITE_RE.search(line):
+        return True
+    return "invoke_subagent" in line and "teamwork" in line
+
+
 def _has_write_grant_for_ap2b(low: str) -> bool:
-    """Verifica concessione esplicita non negata (define_subagent/invoke_subagent nella stessa clausola)."""
+    """Verifica concessione esplicita non negata (define_subagent/invoke_subagent/swarm/run_workflow nella stessa clausola)."""
     for line in re.split(r"[\n;]+", low):
         if _DELEGATION_NEGATION_RE.search(line):
             continue
         if "define_subagent" in line and _ENABLE_WRITE_TRUE_RE.search(line):
             return True
-        if _line_has_unnegated_native_invoke(line):
+        if _line_has_unnegated_native_invoke(line) or _line_has_orchestrated_write_grant(line):
             return True
-    if _WRITE_CALL_BLOCK_RE.search(low) and not _DELEGATION_NEGATION_RE.search(low):
+    if (_WRITE_CALL_BLOCK_RE.search(low) or _ORCHESTRATED_WRITE_RE.search(low)) and not _DELEGATION_NEGATION_RE.search(low):
         return True
     return False
 

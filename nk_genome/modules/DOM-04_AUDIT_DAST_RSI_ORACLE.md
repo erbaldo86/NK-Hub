@@ -2,11 +2,11 @@
 
 ## 1. Perimetro e Consolidamento Auditor (`DOM-04`)
 
-Il dominio `DOM-04` esegue validazione SAST `L1..L3`, sandbox DAST sharded, localizzazione SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT`).
+Il dominio `DOM-04` esegue validazione SAST `L1..L3`, `QD-INTERNAL-MAX-LOC`, sandbox DAST sharded, SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
 Tutti gli auditor lavorano in sola lettura con `enable_write_tools: false`, `enable_mcp_tools: false` ed `enable_subagent_tools: false`.
-Ogni skill `DOM-04` usa `SKILL.md` compresso (`<= 40` righe) e carica `references/mode_*.md` (`<= 25` righe) JIT.
+Ogni skill `DOM-04` usa `SKILL.md` compatto e carica `references/mode_*.md` JIT (`retry_caps [0, 0, 0]`).
 
-| ID | Asset `DOM-04` | Tipo | Perimetro (`patch_version: 14`, `retry_caps [0, 0, 0]`) |
+| ID | Asset `DOM-04` | Tipo | Perimetro (`retry_caps [0, 0, 0]`) |
 | :--- | :--- | :--- | :--- |
 | `S-01` | `NK-Security-Auditor` | Skill (`[5]`, `L0 + L2`, `Producer`) | Audit SAST `L1..L3` e CoVe con [mode_sast_audit.md](../../.agents/skills/NK-Security-Auditor/references/mode_sast_audit.md) |
 | `S-02` | `NK-Oracle-Evaluator` | Skill (`[6]`, `L0`, `Producer`) | `6` Gate CRV, `4` lock SHA-256 con [mode_oracle_gate.md](../../.agents/skills/NK-Oracle-Evaluator/references/mode_oracle_gate.md) |
@@ -27,9 +27,9 @@ Entrambi gli auditor (`NK-RSI-Auditor`, `NK-Security-DAST-Auditor`) applicano `4
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Funzioni Critiche |
 | :--- | :--- | :--- | :--- |
-| `M-01` | `scripts/ast_guard_validator.py` | `_internal/ast_guard_validator/` | SAST AST (`0` violazioni), `--quality-diff`, `test_anti_megatest_rules` |
+| `M-01` | `scripts/ast_guard_validator.py` | `_internal/ast_guard_validator/` | SAST AST (`0` violazioni), `QD-INTERNAL-MAX-LOC`, `--quality-diff`, `test_anti_megatest_rules` |
 | `M-02` | `scripts/rsi_convergence_engine.py` | `_internal/rsi_convergence_engine/` | `cli.py`, `engine.py`, `ecosystem_verify` (`q_v2 >= 100.0`), `report_signing` HMAC |
-| `M-03` | `scripts/dast_sandbox_runner.py` | `_internal/dast_sandbox_runner/` | Sharding parallelo, `e2e_and_audit`, `fe_shadow`, `staging_overlay_mirror` |
+| `M-03` | `scripts/dast_sandbox_runner.py` | `_internal/dast_sandbox_runner/` | Sharding parallelo (`684/684` `PASS`), `e2e_and_audit`, `fe_shadow`, `staging_overlay_mirror` |
 | `M-04` | `scripts/oracle_evaluator_l3.py` | `_internal/oracle_evaluator_l3/` | Verifica `6` Gate CRV, floor CI `>= 86.0%` combined e `>= 82.0%` true branch |
 | `M-05` | `scripts/sbfl_pytest_bridge.py` | `_internal/sbfl_pytest_bridge/` | Spettri Ochiai `--collect-pass-coverage` e `--hybrid-fl` sotto `80` token |
 | `M-06` | `scripts/nk_transcript_tools.py` | `_internal/nk_transcript_tools/` | `lint-ste100`, `report-conflict`, grounding, `4` lock `SHA-256` e `transcript_scan.py` |

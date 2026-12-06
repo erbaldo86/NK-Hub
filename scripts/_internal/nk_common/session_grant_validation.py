@@ -15,12 +15,17 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from _internal.nk_common.io import atomic_write_json, win_long_path
 from _internal.nk_common.staging_manifest import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex, no_dup_pairs_hook
 
-_MAX_TTL_SEC, _DEFAULT_TTL_SEC, _MAX_PROMOTIONS_CAP = 43200, 28800, 20
-_MAX_FUTURE_SKEW_SEC, _ALLOWED_TIER = 30.0, "TIER_B_ONLY"
+_MAX_TTL_SEC, _DEFAULT_TTL_SEC, _MAX_PROMOTIONS_CAP = 43200, 28800, 100
+_MAX_FUTURE_SKEW_SEC, _ALLOWED_TIER = 30.0, "TIER_ALL"
+_ALLOWED_TIERS = frozenset(("TIER_B_ONLY", "TIER_ALL"))
 _GRANT_DOMAIN_PREFIX, _USAGE_DOMAIN_PREFIX, _L0_GATE_DOMAIN_PREFIX = b"nk-grant-v1:", b"nk-grant-usage-v1:", b"nk-l0-gate-v1:"
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_BRIEF_ID_RE = re.compile(r"^IB-[0-9]{8}-[A-F0-9]{6}$")
 _DEFAULT_SCOPE_PREFIXES: Tuple[str, ...] = (
-    "tests/", "nk_tracking/quality_baseline.json", "scripts/", ".agents/skills/", "nk_genome/", "NK Proget/Locale/",
+    "tests/", "nk_tracking/quality_baseline.json", "nk_tracking/internal_integrity_index.json",
+    "scripts/", ".agents/", ".agents/skills/", "nk_genome/", "nk_tracking/",
+    "docs/", "nk_docs_and_setup/", "NK Proget/Locale/",
+    "pytest.ini", "README.md", "PATCH_NOTES.md", "CHANGELOG.md",
 )
 
 
@@ -124,8 +129,26 @@ def _check_grant_ttl(grant: Dict[str, Any], ttl: int, now_ts: Optional[float]) -
     return None
 
 
-def _check_grant_fields(grant: Dict[str, Any], clean_cid: str, repo_h12: str, expected_plan_sha256: Optional[str], now_ts: Optional[float]) -> Optional[str]:
-    if (grant.get("version"), grant.get("conv_id"), grant.get("repo_hash12"), grant.get("allowed_tier")) != ("v1", clean_cid, repo_h12, _ALLOWED_TIER):
+def _check_grant_brief_id(grant: Dict[str, Any], expected_brief_id: Optional[str]) -> Optional[str]:
+    raw_bid = grant.get("l0_brief_id")
+    if raw_bid is not None and (not isinstance(raw_bid, str) or not _BRIEF_ID_RE.fullmatch(raw_bid)):
+        return "invalid_l0_brief_id"
+    if expected_brief_id is not None:
+        exp_s = str(expected_brief_id).strip()
+        if not raw_bid or not _BRIEF_ID_RE.fullmatch(exp_s) or not hmac.compare_digest(raw_bid, exp_s):
+            return "brief_id_mismatch"
+    return None
+
+
+def _has_valid_binding_and_tier(grant: Dict[str, Any], clean_cid: str, repo_h12: str) -> bool:
+    return (grant.get("version"), grant.get("conv_id"), grant.get("repo_hash12")) == ("v1", clean_cid, repo_h12) and grant.get("allowed_tier") in _ALLOWED_TIERS
+
+
+def _check_grant_fields(
+    grant: Dict[str, Any], clean_cid: str, repo_h12: str, expected_plan_sha256: Optional[str],
+    now_ts: Optional[float], expected_brief_id: Optional[str] = None,
+) -> Optional[str]:
+    if not _has_valid_binding_and_tier(grant, clean_cid, repo_h12):
         return "binding_or_tier_mismatch"
     try:
         _validate_id(grant.get("grant_id"), "grant_id")
@@ -137,6 +160,8 @@ def _check_grant_fields(grant: Dict[str, Any], clean_cid: str, repo_h12: str, ex
     norm_scopes = _normalize_safe_scope_prefixes(raw_scopes, require_list=True)
     if norm_scopes is None or norm_scopes != raw_scopes:
         return "invalid_scope_prefixes"
+    if (bid_err := _check_grant_brief_id(grant, expected_brief_id)) is not None:
+        return bid_err
     if expected_plan_sha256 is not None:
         if not is_valid_sha256_hex(expected_plan_sha256) or not hmac.compare_digest(str(grant.get("plan_sha256") or "").lower(), expected_plan_sha256.lower()):
             return "plan_sha256_mismatch"

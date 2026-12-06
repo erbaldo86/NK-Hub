@@ -1,22 +1,22 @@
 # DOM-02: Specifica, Architettura e Confine GT-14 (`v1.0.0-Generation`)
 
-## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT`)
+## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`)
 
 Il dominio `DOM-02` governa ideazione, architettura backend, UX/UI di specifica, mappa AST e controllo `GT-14`.
 La separazione netta tra lettura (`NK-Arch-Specifier`) e scrittura confinata (`NK-Specifier-Agent`) mantiene chiuso il difetto `CRIT-01`.
-La Sub-Wave 3 snellisce le skill e i profili agente preservando la parità `6/6` nel plugin `nk-gate`.
+La Wave 4 ottimizza le skill e i `6` profili agente preservando la parità `6/6` nel plugin `nk-gate`.
 
 | ID | Asset `DOM-02` | Tipo | Perimetro `v1.0.0-Generation` |
 | :--- | :--- | :--- | :--- |
 | `S-01` | `NK-Ideator` | Skill (`[0]`) | Ideazione `SCAMPER`, discovery `Mode D` automatico e Turno `1` FSM |
 | `S-02` | `NK-System-Architect` | Skill (`[1]`) | `Pentad Sovrana 4+1`, UX/UI `8px/HSL`, DAG di Kahn, OpenAPI `3.0` e Pydantic `v2` |
 | `S-03` | `NK-Arch-Specifier` | Agente Read-Only | Foglia `GT-14` con `enable_write_tools: false`, `allowed_write_scopes: []` e zero MCP |
-| `S-04` | `NK-Specifier-Agent` | Agente Writer | Confina scritture a `.staging/nk_genome/` e `nk_tracking/reports_and_briefs/` (`Online/` RO) |
+| `S-04` | `NK-Specifier-Agent` | Agente Writer | Confina scritture a `.staging/lanes/<lane_id>/nk_genome/` (`Online/` RO) |
 
 ## 2. Enforcement `GT-14`, `CRIT-01` e Isolamento `NK Proget`
 
 1. **`NK-Arch-Specifier` (`RO`):** Analizza architettura, contratti `L0`, report `preflight_health_check.py conflicts|waves` e DAG tramite `read_file` e `send_message`.
-2. **`NK-Specifier-Agent` (`Writer`):** Aggiorna `.staging/nk_genome/` senza `run_command`, `search_web`, `generate_image` o `mcp_*`.
+2. **`NK-Specifier-Agent` (`Writer`):** Aggiorna `.staging/lanes/<lane_id>/nk_genome/` senza `run_command`, `search_web`, `generate_image` o `mcp_*`.
 3. **Chiusura `CRIT-01`:** Tutti i manifesti di dominio disabilitano `enable_mcp_tools: false` e `enable_subagent_tools: false`.
 4. **Bundle unico `GT-14`:** `scripts/rsi_convergence_engine.py --emit-gt14-bundle --with-dast` genera l'evidenza per gli auditor.
 5. **Isolamento `NK Proget/Locale/` e `Online/` RO:** Le nuove app nascono in `NK Proget/Locale/<Nome>/` bloccando `NK Proget/Online/`.

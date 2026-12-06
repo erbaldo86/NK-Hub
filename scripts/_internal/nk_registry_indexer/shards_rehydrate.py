@@ -104,7 +104,7 @@ def _merge_shard_entities(
                 "enable_write_tools": bool(ag_meta.get("enable_write_tools", False)),
                 "enable_subagent_tools": bool(ag_meta.get("enable_subagent_tools", False)),
                 "enable_mcp_tools": bool(ag_meta.get("enable_mcp_tools", False)),
-                "path": ag_meta.get("path", f".agents/agents/{ag_name}/agent.md"),
+                "path": ag_meta.get("path", f".agents/plugins/nk-gate/agents/{ag_name}.md"),
                 "source_layer": ag_meta.get("source_layer", "production"),
                 **ag_meta,
             }

@@ -92,18 +92,7 @@ def _canonical_path(p: Path | str) -> Path:
         raw_s = raw_s[4:]
     norm_s = os.path.normpath(raw_s.replace("/", os.sep).replace("\\", os.sep))
     try:
-        curr = Path(norm_s)
-        missing_parts: List[str] = []
-        while not curr.exists() and not curr.is_symlink():
-            parent = curr.parent
-            if parent == curr:
-                break
-            missing_parts.append(curr.name)
-            curr = parent
-        real_anc = Path(os.path.normpath(os.path.realpath(str(curr))))
-        for part in reversed(missing_parts):
-            real_anc = real_anc / part
-        return Path(os.path.normpath(os.path.realpath(str(real_anc))))
+        return Path(os.path.normpath(os.path.realpath(norm_s)))
     except Exception:
         return Path(norm_s).resolve(strict=False)
 
@@ -144,8 +133,7 @@ def _is_protected_local_appdata_nk_path(cand: Path | str) -> bool:
     norm_low = raw_s.replace("\\", "/").lower()
     if _LOCAL_APPDATA_NK_RE.search(norm_low):
         return True
-    cand_c = cand if isinstance(cand, Path) and cand.is_absolute() else _canonical_path(raw_s)
-    cand_c = _canonical_path(cand_c)
+    cand_c = _canonical_path(cand)
     cand_parts = [p.lower().rstrip(". ") for p in cand_c.parts]
     for idx in range(len(cand_parts) - 2):
         if cand_parts[idx] == "appdata" and cand_parts[idx + 1] == "local" and cand_parts[idx + 2] in ("nk_hub", "nk_holdout"):

@@ -7,10 +7,14 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.epistemic_firewall_rules import strip_zero_width_chars
 from _internal.vibe_sprint_router import constants_core as _cc
 from _internal.vibe_sprint_router.constants_core import _CLAUSE_SPLIT_RE  # noqa: F401
-from _internal.vibe_sprint_router.constants_core import _get_ipc_contracts, _normalize_explicit_mode, _normalize_input_text
+from _internal.vibe_sprint_router.constants_core import (
+    _get_ipc_contracts,
+    _normalize_explicit_mode,
+    _normalize_input_text,
+    _strip_zero_width_chars,
+)
 from _internal.vibe_sprint_router.envelope_renderers import _BULLET_NUM_DETECT_RE, _BULLET_NUM_SPLIT_RE, _MAX_REQUIREMENT_CLAUSES, _REQ_INLINE_DETECT_RE, _REQ_INLINE_SPLIT_RE, _REQ_PREFIX_RE, _VALID_CID_RE, _valid_cid_token  # noqa: F401
 from _internal.vibe_sprint_router.envelope_renderers import (
     _active_v2_fallback_text,
@@ -21,6 +25,11 @@ from _internal.vibe_sprint_router.envelope_renderers import (
 )
 from _internal.vibe_sprint_router.stt_normalize import detect_active_continuation_handoff_impl, detect_outbound_handoff_intent_impl
 from _internal.vibe_sprint_router.write_intent import _has_destructive_shell_command, _has_imperative_write_keyword
+
+
+def strip_zero_width_chars(text: str) -> str:
+    """Delega pigramente senza importare epistemic_firewall_rules."""
+    return _strip_zero_width_chars(text)
 
 
 def is_passive_state_handoff(raw_prompt: str) -> bool:
@@ -35,13 +44,16 @@ _VALID_GATE_MODES = frozenset(("CONFIRM", "ECHO", "OFF", "BYPASS", "SINGLE_GATE_
 _VALID_SCOPES = frozenset(("NONE", "L0_GATE_ONLY", "STATE_HANDOFF_STANDBY", "EXECUTE_HANDOFF_SERIALIZE"))
 _VALID_EXEC_MODES = frozenset(("mode_a", "mode_b", "mode_c", "mode_d", "verify"))
 _VALID_TRACKS = frozenset(("IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"))
+_VALID_REGIMES = frozenset(("R0", "R1", "R2", "R3", "R4"))
+_VALID_QUOTA_IMPACTS = frozenset(("LOW", "MEDIUM", "HIGH"))
 _CONTRACT_ALLOWED_KEYS = frozenset((
     "brief_id", "fsm_state", "gate_mode", "enabled", "bypassed", "bypass_reason", "bypass_scope",
     "auto_bypass_eligible", "standby_mode", "conceptual_mirror", "optimized_meta_prompt",
     "requirements_r_ids", "voice_corrections_applied", "out_of_scope", "ambiguities",
-    "recommended_mode", "primary_agent", "native_subagent", "tools_allowed",
+    "recommended_mode", "primary_agent", "matched_skills", "native_subagent", "tools_allowed",
     "intrinsic_protocols", "autonomous_slash_equivalence", "intent_hash_sha256", "ttl_seconds",
-    "classified_track", "intent_track", "rsi_profile",
+    "classified_track", "intent_track", "rsi_profile", "mission_brief_pointer",
+    "recommended_regime", "regime_rationale", "quota_impact",
 ))
 
 _CONTRACT_BOOL_FIELDS = ("enabled", "bypassed", "auto_bypass_eligible", "standby_mode")
@@ -75,6 +87,26 @@ def _validate_contract_scalar_and_list_fields(payload: Dict[str, Any]) -> None:
             raise ValueError(f"MetaPromptGateContract field {lk!r} must be list[str]")
 
 
+def _validate_regime_and_quota(payload: Dict[str, Any]) -> None:
+    if payload.get("recommended_regime") is not None and payload.get("recommended_regime") not in _VALID_REGIMES:
+        raise ValueError("MetaPromptGateContract field 'recommended_regime' invalid regime")
+    if payload.get("quota_impact") is not None and payload.get("quota_impact") not in _VALID_QUOTA_IMPACTS:
+        raise ValueError("MetaPromptGateContract field 'quota_impact' invalid quota impact")
+
+
+def _validate_optional_contract_fields(payload: Dict[str, Any]) -> None:
+    """Valida i campi opzionali di MetaPromptGateContract solo se presenti e non-None."""
+    for trk_k in ("classified_track", "intent_track"):
+        if payload.get(trk_k) is not None and payload.get(trk_k) not in _VALID_TRACKS:
+            raise ValueError(f"MetaPromptGateContract field {trk_k!r} invalid track")
+    if payload.get("matched_skills") is not None and not _is_str_list(payload.get("matched_skills")):
+        raise ValueError("MetaPromptGateContract field 'matched_skills' must be list[str]")
+    for opt_str_k in ("mission_brief_pointer", "rsi_profile", "regime_rationale"):
+        if payload.get(opt_str_k) is not None and not isinstance(payload.get(opt_str_k), str):
+            raise ValueError(f"MetaPromptGateContract field {opt_str_k!r} must be str or None")
+    _validate_regime_and_quota(payload)
+
+
 def _validate_meta_prompt_gate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Valida in pure stdlib tutti i vincoli di MetaPromptGateContract senza caricare pydantic su CLI fast-path."""
     unknown = set(payload) - _CONTRACT_ALLOWED_KEYS
@@ -87,9 +119,7 @@ def _validate_meta_prompt_gate_payload(payload: Dict[str, Any]) -> Dict[str, Any
     ttl = payload.get("ttl_seconds")
     if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 60:
         raise ValueError("MetaPromptGateContract field 'ttl_seconds' must be int >= 60")
-    for trk_k in ("classified_track", "intent_track"):
-        if payload.get(trk_k) is not None and payload.get(trk_k) not in _VALID_TRACKS:
-            raise ValueError(f"MetaPromptGateContract field {trk_k!r} invalid track")
+    _validate_optional_contract_fields(payload)
     return dict(payload)
 
 
@@ -100,9 +130,11 @@ def _build_outbound_handoff_state(outbound_mode: str, conversation_id: Optional[
     return {
         "fsm_state": "BYPASSED", "bypassed": True, "bypass_reason": "EXECUTE_HANDOFF_SERIALIZE",
         "standby_mode": False, "auto_bypass_eligible": False, "rec_mode": "mode_d",
-        "primary_ag": "NK-Scribe-Memory", "native_sub": "NK-Scribe-Agent",
+        "primary_ag": "NK-Scribe-Memory", "matched_skills": ["NK-Scribe-Memory"], "native_sub": "NK-Scribe-Agent",
         "intrinsic_protocols": [], "slash_equivalence": dict(_SLASH_NONE),
         "requirements_r_ids": [], "role_conflicts": [], "tools_allowed": ["run_command", "read_file"],
+        "classified_track": "CONTROL", "intent_track": "CONTROL", "rsi_profile": "code_rsi",
+        "recommended_regime": "R0", "regime_rationale": "Read-only outbound handoff serialization", "quota_impact": "LOW",
         "out_of_scope": ["Modifica codice applicativo o piano task (solo serializzazione handoff in sola lettura)"],
         "conceptual_mirror": f"{handoff_cmd} | EXECUTE_HANDOFF_SERIALIZE ({outbound_mode})",
         "optimized_meta_prompt": f"[META-PROMPT L0 | Mode: mode_d | Skill: NK-Scribe-Memory | BypassScope: EXECUTE_HANDOFF_SERIALIZE]\nComando: {handoff_cmd}\nProtocolli Intrinseci Auto-Attivati: NONE\nDirettiva: esegui subito il comando di serializzazione handoff e restituisci l'envelope verificato.",
@@ -113,9 +145,11 @@ def _build_standby_handoff_state() -> Dict[str, Any]:
     return {
         "fsm_state": "BYPASSED", "bypassed": True, "bypass_reason": "STATE_HANDOFF_STANDBY",
         "standby_mode": True, "auto_bypass_eligible": False, "rec_mode": "mode_d",
-        "primary_ag": "NK-Orchestrator", "native_sub": "Orchestrator-Direct",
+        "primary_ag": "NK-Orchestrator", "matched_skills": ["NK-Orchestrator"], "native_sub": "Orchestrator-Direct",
         "intrinsic_protocols": [], "slash_equivalence": dict(_SLASH_NONE),
         "requirements_r_ids": [], "role_conflicts": [], "tools_allowed": ["read_file"],
+        "classified_track": "CONTROL", "intent_track": "CONTROL", "rsi_profile": "code_rsi",
+        "recommended_regime": "R0", "regime_rationale": "Passive standby handoff read-only", "quota_impact": "LOW",
         "out_of_scope": [
             "Qualsiasi modifica ai file del repository (acquisizione stato 100% Read-Only)",
             "Attivazione autonoma di INTRINSIC_GOAL, INTRINSIC_PLAN, implementation_plan.md o ask_question prescrittivi",
@@ -178,13 +212,42 @@ def _resolve_standard_gate_state(
     return bypassed, fsm_state, bypass_reason, effective_mode, auto_bypass_eligible, list(map(str, intent.get("tools_allowed") or ()))
 
 
+def _resolve_matched_skills(intent: Dict[str, Any], primary_ag: str) -> List[str]:
+    """Estrae la lista non vuota di skill abbinate dal dizionario intento."""
+    raw = intent.get("matched_skills") or ()
+    out = [str(s) for s in raw if str(s)]
+    return out or [primary_ag]
+
+
+def _resolve_protocols_and_gate_flags(
+    self: Any, is_active_v2: bool, cleaned_prompt: str, eval_text: str, rec_mode: str,
+    norm_prompt: str, stt_info: Dict[str, Any], gate_enabled: bool, effective_mode: str,
+    auto_bypass_readonly: bool, classified_mode: str, intent: Dict[str, Any],
+    files: Optional[List[str]], changed_lines: Optional[int],
+) -> Tuple[List[str], Dict[str, bool], bool, str, Optional[str], str, bool, List[str]]:
+    from _internal.vibe_sprint_router.prompt_linter import _is_anti_loop_confirmation
+
+    intrinsic_info = self.resolve_intrinsic_vibe_protocols(eval_text, recommended_mode=rec_mode)
+    protos, slash_eq = list(intrinsic_info["intrinsic_protocols"]), dict(intrinsic_info["autonomous_slash_equivalence"])
+    if not is_active_v2 and _is_anti_loop_confirmation(cleaned_prompt) and "INTRINSIC_PLAN" not in protos:
+        protos.append("INTRINSIC_PLAN")
+        slash_eq["plan"], slash_eq["implementation"] = True, True
+    if is_active_v2:
+        return protos, slash_eq, False, "AWAIT_CONFIRM", None, "CONFIRM", False, ["read_file", "ask_question"]
+    bypassed, fsm_state, bypass_reason, eff_mode, auto_bp, tools = _resolve_standard_gate_state(
+        self, norm_prompt, cleaned_prompt, stt_info, gate_enabled, effective_mode,
+        auto_bypass_readonly, classified_mode, rec_mode, intent, eval_text, files, changed_lines,
+    )
+    return protos, slash_eq, bypassed, fsm_state, bypass_reason, eff_mode, auto_bp, tools
+
+
 def _build_standard_envelope_state(
     self: Any, norm_prompt: str, cleaned_prompt: str, stt_info: Dict[str, Any],
     active_v2_payload: Optional[Dict[str, Any]], gate_enabled: bool, effective_mode: str,
     explicit_mode: Optional[str], mode: Optional[str], files: Optional[List[str]],
     changed_lines: Optional[int], compact: bool, auto_bypass_readonly: bool,
 ) -> Tuple[Dict[str, Any], str]:
-    from _internal.vibe_sprint_router.prompt_linter import _detect_prompt_role_conflicts, _is_anti_loop_confirmation
+    from _internal.vibe_sprint_router.prompt_linter import _detect_prompt_role_conflicts
 
     is_active_v2, requirements_r_ids, eval_text = _prepare_eval_text_and_reqs(active_v2_payload, cleaned_prompt)
     intent = self.classify_prompt_intent(eval_text, mode=mode, files=files, changed_lines=changed_lines)
@@ -192,35 +255,35 @@ def _build_standard_envelope_state(
     classified_mode = str(intent.get("recommended_mode", "mode_c"))
     rec_mode = explicit_mode or classified_mode
     primary_ag, native_sub = str(intent.get("primary_agent", "NK-Python-Async-Builder")), str(intent.get("native_subagent", "NK-Builder-Agent"))
-    intrinsic_info = self.resolve_intrinsic_vibe_protocols(eval_text, recommended_mode=rec_mode)
-    intrinsic_protocols, slash_equivalence = list(intrinsic_info["intrinsic_protocols"]), dict(intrinsic_info["autonomous_slash_equivalence"])
-    if not is_active_v2 and _is_anti_loop_confirmation(cleaned_prompt) and "INTRINSIC_PLAN" not in intrinsic_protocols:
-        intrinsic_protocols.append("INTRINSIC_PLAN")
-        slash_equivalence["plan"], slash_equivalence["implementation"] = True, True
-    if is_active_v2:
-        bypassed, fsm_state, bypass_reason, auto_bypass_eligible, effective_mode, tools_allowed = False, "AWAIT_CONFIRM", None, False, "CONFIRM", ["read_file", "ask_question"]
-    else:
-        bypassed, fsm_state, bypass_reason, effective_mode, auto_bypass_eligible, tools_allowed = _resolve_standard_gate_state(
-            self, norm_prompt, cleaned_prompt, stt_info, gate_enabled, effective_mode, auto_bypass_readonly, classified_mode, rec_mode, intent, eval_text, files, changed_lines,
-        )
-    out_of_scope, conceptual_mirror, optimized_meta_prompt = _render_standard_envelope_texts(
-        compact, rec_mode, primary_ag, native_sub, bypassed, bypass_reason, eval_text, requirements_r_ids, ", ".join(intrinsic_protocols)
+    protos, slash_eq, bypassed, fsm_state, bypass_reason, eff_mode, auto_bp, tools = _resolve_protocols_and_gate_flags(
+        self, is_active_v2, cleaned_prompt, eval_text, rec_mode, norm_prompt, stt_info,
+        gate_enabled, effective_mode, auto_bypass_readonly, classified_mode, intent, files, changed_lines,
     )
+    out_of_scope, conceptual_mirror, optimized_meta_prompt = _render_standard_envelope_texts(
+        compact, rec_mode, primary_ag, native_sub, bypassed, bypass_reason, eval_text, requirements_r_ids, ", ".join(protos)
+    )
+    classified_track = intent.get("classified_track")
     return {
         "fsm_state": fsm_state, "bypassed": bypassed, "bypass_reason": bypass_reason, "standby_mode": False,
-        "auto_bypass_eligible": auto_bypass_eligible, "rec_mode": rec_mode, "primary_ag": primary_ag,
-        "native_sub": native_sub, "intrinsic_protocols": intrinsic_protocols, "slash_equivalence": slash_equivalence,
-        "requirements_r_ids": requirements_r_ids, "role_conflicts": role_conflicts, "tools_allowed": tools_allowed,
-        "out_of_scope": out_of_scope, "conceptual_mirror": conceptual_mirror, "optimized_meta_prompt": optimized_meta_prompt,
-    }, effective_mode
+        "auto_bypass_eligible": auto_bp, "rec_mode": rec_mode, "primary_ag": primary_ag,
+        "matched_skills": _resolve_matched_skills(intent, primary_ag), "native_sub": native_sub,
+        "intrinsic_protocols": protos, "slash_equivalence": slash_eq, "requirements_r_ids": requirements_r_ids,
+        "role_conflicts": role_conflicts, "tools_allowed": tools, "out_of_scope": out_of_scope,
+        "conceptual_mirror": conceptual_mirror, "optimized_meta_prompt": optimized_meta_prompt,
+        "classified_track": classified_track, "intent_track": intent.get("intent_track") or classified_track,
+        "rsi_profile": intent.get("rsi_profile"), "recommended_regime": intent.get("recommended_regime"),
+        "regime_rationale": intent.get("regime_rationale"), "quota_impact": intent.get("quota_impact"),
+    }, eff_mode
 
 
-def _finalize_envelope_result(self: Any, state: Dict[str, Any], stt_info: Dict[str, Any], gate_enabled: bool, effective_mode: str, compact: bool) -> Dict[str, Any]:
+def _build_contract_payload(
+    state: Dict[str, Any], stt_info: Dict[str, Any], gate_enabled: bool, effective_mode: str,
+) -> Dict[str, Any]:
     reqs, opt_prompt = state["requirements_r_ids"], state["optimized_meta_prompt"]
     intent_hash = hashlib.sha256(f"{opt_prompt}|{'|'.join(reqs)}".encode("utf-8")).hexdigest()
     brief_id = f"IB-{time.strftime('%Y%m%d')}-{intent_hash[:6].upper()}"
     bypass_scope = state["bypass_reason"] if state["bypass_reason"] == "EXECUTE_HANDOFF_SERIALIZE" else ("STATE_HANDOFF_STANDBY" if state["standby_mode"] else ("L0_GATE_ONLY" if (state["bypassed"] or state["fsm_state"] == "BYPASSED") else "NONE"))
-    payload: Dict[str, Any] = {
+    return {
         "brief_id": brief_id, "fsm_state": state["fsm_state"], "gate_mode": effective_mode,
         "enabled": bool(gate_enabled and effective_mode != "OFF"), "bypassed": state["bypassed"],
         "bypass_reason": state["bypass_reason"], "bypass_scope": bypass_scope,
@@ -228,10 +291,20 @@ def _finalize_envelope_result(self: Any, state: Dict[str, Any], stt_info: Dict[s
         "conceptual_mirror": state["conceptual_mirror"], "optimized_meta_prompt": opt_prompt,
         "requirements_r_ids": reqs, "voice_corrections_applied": list(stt_info.get("voice_corrections_applied", [])),
         "out_of_scope": state["out_of_scope"], "ambiguities": list(state["role_conflicts"]),
-        "recommended_mode": state["rec_mode"], "primary_agent": state["primary_ag"], "native_subagent": state["native_sub"],
-        "tools_allowed": state["tools_allowed"], "intrinsic_protocols": state["intrinsic_protocols"],
-        "autonomous_slash_equivalence": state["slash_equivalence"], "intent_hash_sha256": intent_hash, "ttl_seconds": 1800,
+        "recommended_mode": state["rec_mode"], "primary_agent": state["primary_ag"],
+        "matched_skills": list(state.get("matched_skills") or [state["primary_ag"]]),
+        "native_subagent": state["native_sub"], "tools_allowed": state["tools_allowed"],
+        "intrinsic_protocols": state["intrinsic_protocols"], "autonomous_slash_equivalence": state["slash_equivalence"],
+        "intent_hash_sha256": intent_hash, "ttl_seconds": 1800, "classified_track": state.get("classified_track"),
+        "intent_track": state.get("intent_track"), "rsi_profile": state.get("rsi_profile"),
+        "mission_brief_pointer": state.get("mission_brief_pointer"),
+        "recommended_regime": state.get("recommended_regime"), "regime_rationale": state.get("regime_rationale"),
+        "quota_impact": state.get("quota_impact"),
     }
+
+
+def _finalize_envelope_result(self: Any, state: Dict[str, Any], stt_info: Dict[str, Any], gate_enabled: bool, effective_mode: str, compact: bool) -> Dict[str, Any]:
+    payload = _build_contract_payload(state, stt_info, gate_enabled, effective_mode)
     mp_contract_cls = _get_ipc_contracts()[0] if "pydantic" in sys.modules else _cc.MetaPromptGateContract
     result = mp_contract_cls(**payload).model_dump() if mp_contract_cls is not None else _validate_meta_prompt_gate_payload(payload)
     result.update({"topology_2tier_mandatory": True, "staging_2pc_mandatory": state["rec_mode"] != "mode_d", "max_direct_tools": 12, "compact_profile": bool(compact), "three_pillar_mirror_only": True})
@@ -250,7 +323,7 @@ def build_meta_prompt_envelope_impl(
 ) -> Dict[str, Any]:
     from _internal.vibe_sprint_router.prompt_linter import is_passive_state_handoff
 
-    norm_prompt = strip_zero_width_chars(_normalize_input_text(prompt))
+    norm_prompt = _strip_zero_width_chars(_normalize_input_text(prompt))
     explicit_mode = _normalize_explicit_mode(mode)
     raw_gm = (gate_mode or "CONFIRM").strip().upper()
     effective_mode = raw_gm if raw_gm in ("CONFIRM", "ECHO", "OFF", "BYPASS") else "CONFIRM"

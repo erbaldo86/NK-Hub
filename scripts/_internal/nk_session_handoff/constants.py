@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from _internal.nk_common.constants import (
     DEFAULT_MILESTONE_ID as _COMMON_MILESTONE_ID,
+    PLACEHOLDER_MILESTONES as _COMMON_PLACEHOLDERS,
     VERSION as _COMMON_VERSION,
 )
 from _internal.nk_common.epistemic_firewall_rules import (  # noqa: F401
@@ -21,7 +22,9 @@ from _internal.nk_common.epistemic_firewall_rules import (  # noqa: F401
     HANDOFF_V2_END_PASSIVE,
     HANDOFF_V2_START_ACTIVE,
     HANDOFF_V2_START_PASSIVE,
+    redact_pii_deterministic,
 )
+from _internal.nk_common.facade_boot import resolve_facade_attr
 from _internal.nk_common.transcript_guards import is_subagent_transcript_head
 from _internal.nk_session_handoff.session_cache_helpers import (  # noqa: F401
     _dir_latest_activity_ns,
@@ -73,7 +76,7 @@ _SKIP_STATE_REL_DIRS: Tuple[str, ...] = (
 _SKIP_STATE_REL_FILES: Tuple[str, ...] = (
     "nk_tracking/active_context.md", "nk_tracking/anchor/session_anchor.jsonl",
 )
-_PLACEHOLDER_MILESTONES = frozenset((DEFAULT_MILESTONE_ID, "Auto-Saved Milestone", "NK-ACS-AUTO", "2PC_PROMOTE"))
+_PLACEHOLDER_MILESTONES = _COMMON_PLACEHOLDERS
 
 
 def _parse_ts_ns_value(raw_val: Any) -> int:

@@ -14,9 +14,9 @@ from _internal.nk_common.staging_manifest import canonical_json_bytes, is_repars
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
 _QUEUE_DOMAIN, _L0_DOMAIN, _Z2_DOMAIN = b"nk-queue-v1:", b"nk-l0-gate-v1:", b"nk-deferred-z2-v1:"
-_KEY_MUTEX, _WAIT_MS, _MAX_PROMO = "Local\\NK_SessionGrantHmacKey", 5000, 20
+_KEY_MUTEX, _WAIT_MS, _MAX_PROMO = "Local\\NK_SessionGrantHmacKey", 5000, 100
 _DETACHED = 0x00000008 | 0x08000000 | 0x00000200
-_STATUSES = frozenset(("IDLE", "RUNNING", "PAUSED_TIER_C", "COMPLETED", "FAILED", "REVOKED"))
+_STATUSES = frozenset(("IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "COMPLETED", "FAILED", "REVOKED"))
 _TERMINAL_STATUSES = frozenset(("COMPLETED", "FAILED", "REVOKED"))
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -181,6 +181,21 @@ def pause_queue_tier_c(repo_root: Union[str, Path], reason: str = "tier_c_approv
         return {**st, "status": "PAUSED_TIER_C", "updated_at": time.time()}, ret, str(reason or "tier_c_approval_required").strip()
     return _with_verified_queue(repo_root, key_path, _pause_step)
 
+def pause_queue_compact(repo_root: Union[str, Path], reason: str = "context_saturation_compact", *, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Sospende la coda in PAUSED_COMPACT per compattazione contesto firmando atomicamente."""
+    def _compact_step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
+        if st["status"] in _TERMINAL_STATUSES: raise ValueError(f"Stato terminale immutabile: {st['status']}")
+        return {**st, "status": "PAUSED_COMPACT", "updated_at": time.time()}, ret, str(reason or "context_saturation_compact").strip()
+    return _with_verified_queue(repo_root, key_path, _compact_step)
+
+def resume_queue_compact(repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Riprende la coda solo da PAUSED_COMPACT a RUNNING o COMPLETED azzerando pause_reason."""
+    def _resume_step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
+        if st["status"] != "PAUSED_COMPACT": raise ValueError(f"Impossibile riprendere da stato {st['status']} (richiesto PAUSED_COMPACT)")
+        next_status = "RUNNING" if st.get("pending_lanes") else "COMPLETED"
+        return {**st, "status": next_status, "updated_at": time.time()}, ret, ""
+    return _with_verified_queue(repo_root, key_path, _resume_step)
+
 def flush_queue_sync(repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None) -> bool:
     """Esegue swap atomico con fsync sincrono sullo stato coda corrente (<400ms)."""
     h12, m_name, qp = *_queue_ctx(repo_root), resolve_queue_path(repo_root)
@@ -269,7 +284,9 @@ def _flush_single_deferred_z2(lp: Path, repo_root: Union[str, Path], h12: str, k
     tp, cid, scr, ms, tv, rr = parsed
     if not Path(scr).is_file() or is_reparse_entry(Path(scr)) or not Path(tp).is_file() or is_reparse_entry(Path(tp)):
         lp.unlink(missing_ok=True); return False
-    cmd = [sys.executable, "-B", "-u", scr, "--auto-checkpoint", "--project-root", rr, "--transcript", tp, "--conversation-id", cid, "--milestone-id", ms, "--turn", str(tv)]
+    base_args = ["--project-root", rr, "--transcript", tp, "--conversation-id", cid, "--milestone-id", ms]
+    mode_args = ["--compact-checkpoint", *base_args] if tv <= 0 else ["--auto-checkpoint", *base_args, "--turn", str(tv)]
+    cmd = [sys.executable, "-B", "-u", scr, *mode_args]
     _spawn_deferred_z2_proc(cmd, rr)
     lp.unlink(missing_ok=True)
     return True
@@ -288,12 +305,28 @@ def flush_deferred_z2(repo_root: Union[str, Path], conv_id: Optional[str] = None
 
 read_queue_state = load_queue_state
 
-def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None) -> Optional[Dict[str, Any]]:
-    """Emette/aggiorna SessionAuthGrantV1 inizializzando la chiave HMAC su cold-start."""
+def _clean_opt_brief_id(l0_brief_id: Optional[str]) -> Optional[str]:
+    return l0_brief_id.strip() if isinstance(l0_brief_id, str) and l0_brief_id.strip() else None
+
+def _resolve_valid_grant_or_reissue(
+    repo_root: Union[str, Path], conv_id: str, prompt_sha: str, res: Dict[str, Any],
+    clean_bid: Optional[str], key_path: Optional[Union[str, Path]], issue_fn: Any,
+) -> Dict[str, Any]:
+    cur_bid = str((res.get("grant") or {}).get("l0_brief_id") or "").strip() or None
+    if clean_bid is None or cur_bid == clean_bid:
+        return res
+    rem_cap = res.get("remaining_promotions")
+    eff_max = max(1, int(rem_cap)) if isinstance(rem_cap, int) and rem_cap >= 1 else _MAX_PROMO
+    return issue_fn(repo_root, conv_id, prompt_sha, prompt_sha, max_promotions=eff_max, key_path=key_path, l0_brief_id=clean_bid)
+
+def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Emette o aggiorna SessionAuthGrantV1 preservando il quota residuo su nuovo brief_id L0."""
     if not repo_root or not conv_id or conv_id.lower().startswith("default_") or not _ID_RE.fullmatch(conv_id) or not is_valid_sha256_hex(prompt_sha): return None
     try:
         from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key, issue_session_grant, verify_session_grant
         ensure_session_grant_hmac_key(key_path)
     except (ImportError, OSError, ValueError): return None
-    res = verify_session_grant(repo_root, conv_id, key_path=key_path)
-    return res if res.get("valid") else (None if res.get("reason") == "grant_revoked" else issue_session_grant(repo_root, conv_id, prompt_sha, prompt_sha, key_path=key_path))
+    res, clean_bid = verify_session_grant(repo_root, conv_id, key_path=key_path), _clean_opt_brief_id(l0_brief_id)
+    if res.get("valid"):
+        return _resolve_valid_grant_or_reissue(repo_root, conv_id, prompt_sha, res, clean_bid, key_path, issue_session_grant)
+    return None if res.get("reason") == "grant_revoked" else issue_session_grant(repo_root, conv_id, prompt_sha, prompt_sha, key_path=key_path, l0_brief_id=clean_bid)

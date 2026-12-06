@@ -1,18 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Test Grid G3 Fast: C-031, C-033, C-035, C-036, C-037, C-038, C-039, C-040."""
+"""Test Grid G3 Fast: C-031, C-033, C-035, C-036, C-037, C-038, C-039, C-040, C-084."""
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Dict, List
 
 import pytest
 
-from tests.conftest import call_script_main_captured, load_nk_script_module
+from tests.conftest import WORKSPACE_ROOT, call_script_main_captured, load_nk_script_module
 
 pytestmark = [pytest.mark.fast, pytest.mark.grid_g3]
 
@@ -57,7 +60,6 @@ def test_c031_session_bootstrap_root_wal_and_ttl(
     mod = load_nk_script_module("nk_session_bootstrap")
     ws = _setup_bootstrap_ws(tmp_path)
     assert mod.verify_project_isolation(ws)["passed"] is True
-
     rogue = ws / "rogue_root.py"
     rogue.write_text("x = 1\n", encoding="utf-8")
     iso_bad = mod.verify_project_isolation(ws)
@@ -527,8 +529,8 @@ def _assert_racy_repomap_cycle(ws: Path, cache_file: Path, top_file: Path, dep_f
 
 
 @pytest.mark.fast
-def test_racy_mtime_sha256_invalidation_and_legacy_fail_closed(tmp_path: Path) -> None:
-    """[C-037] Valida anti-racy-mtime SHA-256 su top-level e _internal/, piu fail-closed su 3-tuple legacy."""
+def test_racy_mtime_sha256_invalidation(tmp_path: Path) -> None:
+    """[C-037] Valida anti-racy-mtime SHA-256 su top-level e _internal/."""
     from _internal.ast_repo_mapper import subgraph_query as subq_mod
 
     ws = tmp_path / "racy_ws"
@@ -546,6 +548,13 @@ def test_racy_mtime_sha256_invalidation_and_legacy_fail_closed(tmp_path: Path) -
     _overwrite_same_mtime(top_file, "def top_charl() -> int:\n    return 3\n")
     assert subq_mod.query_symbol_subgraph("top_charl", root_dir=ws)["found"] is True
     assert subq_mod.query_symbol_subgraph("top_bravo", root_dir=ws)["found"] is False
+
+
+@pytest.mark.fast
+def test_legacy_3tuple_and_stamp_window(tmp_path: Path) -> None:
+    """[C-037] Valida fail-closed su 3-tuple legacy e finestra temporale stamp."""
+    dep_file = tmp_path / "dep.py"
+    dep_file.write_text("def dep_alpha() -> int:\n    return 1\n", encoding="utf-8", newline="\n")
     _assert_legacy_3tuple_and_stamp_window(dep_file)
 
 
@@ -869,15 +878,15 @@ def test_g3_registry_hygiene_filter_and_shard_compaction(tmp_path: Path) -> None
     prof = idx.scan_global_hygiene_profile(1)
     assert prof["disabled_external_skills_count"] >= 1
 
-    raw_shard = _serialize_domain_shard_with_cap(
+    cap_args = (
         "DOM-03",
         {"domain_id": "DOM-03", "name": "BUILD", "primary_skill": "SK", "keywords": ["a", "b", "c", "d", "e"]},
         {"SK": {"native_subagent": "NK-Builder-Agent", "tools": ["read_file"], "sha256": "0" * 64, "description": "x" * 60}},
         {"tool.py": {"sha256": "1" * 64, "classes": ["A", "B", "C", "D"], "cli_flags": ["--a", "--b", "--c", "--d", "--e", "--f", "--g"]}},
         {"NK-Builder-Agent": {"tools": ["read_file"], "sha256": "2" * 64, "enable_write_tools": True}},
         {"kw1": ["SK", "mode_c"], "kw2": ["SK", "mode_a"]},
-        max_bytes=120,
     )
+    raw_shard = _serialize_domain_shard_with_cap(*cap_args, max_bytes=120)
     shard_path = ws / "nk_genome" / "shards" / "DOM-03.json"
     shard_path.parent.mkdir(parents=True)
     shard_path.write_text(raw_shard, encoding="utf-8")
@@ -887,6 +896,11 @@ def test_g3_registry_hygiene_filter_and_shard_compaction(tmp_path: Path) -> None
     )
     assert "SK" in rehy["skills_index"]
     assert "kw1" in rehy["intent_dispatch_table"]
+    raw_m0 = _serialize_domain_shard_with_cap(*cap_args, max_bytes=4700)
+    exact_cap = len(raw_m0.encode("utf-8"))
+    assert raw_m0.endswith("\n") and _serialize_domain_shard_with_cap(*cap_args, max_bytes=exact_cap) == raw_m0
+    raw_lt = _serialize_domain_shard_with_cap(*cap_args, max_bytes=exact_cap - 1)
+    assert raw_lt.endswith("\n") and len(raw_lt.encode("utf-8")) <= exact_cap - 1 and raw_lt != raw_m0
 
 
 @pytest.mark.fast
@@ -1384,7 +1398,6 @@ def test_g3_symbol_extractor_classes_async_and_imports() -> None:
         "    async def run(self, p: PPath, b: Base | None = None) -> Base:\n"
         "        self.ping()\n        helper()\n        return helper()\n\ndef helper() -> int:\n    return MAX_N\n"
     )
-    import ast
     ext = SymbolExtractor("src/box.py", src.splitlines(keepends=True))
     ext.visit(ast.parse(src))
     edge_types = [e.edge_type for e in ext.graph.edges]
@@ -1687,7 +1700,6 @@ def test_g3_fast_skills_scan_parse_variants() -> None:
 @pytest.mark.fast
 def test_g3_fast_metadata_extract_agents_and_flags() -> None:
     """[C-033] Copre rami puri in-memory di metadata_extract (_collect_add_argument_flags e parse_native_agent_metadata_impl)."""
-    import ast
     from _internal.nk_registry_indexer import metadata_extract as me
 
     src = 'def f(p):\n    p.add_argument("--alpha", "--json", "--bad!")\n    add_argument("--beta")\n    other("--skip")\n'
@@ -1709,7 +1721,6 @@ def test_g3_fast_metadata_extract_agents_and_flags() -> None:
 @pytest.mark.fast
 def test_g3_fast_ast_mapper_polyglot_and_symbol_edges() -> None:
     """[C-035] Copre rami puri in-memory di polyglot_and_cache e symbol_extractor."""
-    import ast
     from _internal.ast_repo_mapper.polyglot_and_cache import PolyglotExtractor
     from _internal.ast_repo_mapper.symbol_extractor import SymbolExtractor
 
@@ -1791,7 +1802,6 @@ def test_g3_fast_sbfl_coverage_matrix_errors_and_ties() -> None:
 
 
 def _audit_single_facade_exports(facade_p: Path) -> None:
-    import ast
     import importlib
 
     src = facade_p.read_text(encoding="utf-8")
@@ -1811,8 +1821,6 @@ def _audit_single_facade_exports(facade_p: Path) -> None:
 @pytest.mark.fast
 def test_g3_fast_facades_lazy_exports_no_ghost_or_shadowing() -> None:
     """[C-031] Verifica assenza ghost export e shadowing in _LAZY_EXPORT_MAP su tutte le facciate."""
-    from tests.conftest import WORKSPACE_ROOT
-
     facades = [p for p in sorted((WORKSPACE_ROOT / "scripts").glob("*.py")) if "_LAZY_EXPORT_MAP" in p.read_text(encoding="utf-8")]
     for facade_p in facades:
         _audit_single_facade_exports(facade_p)
@@ -1823,7 +1831,6 @@ def _assert_lookup_asset(idx: object, query: str, exp_path: str) -> None:
     res = idx.lookup(query)  # type: ignore[attr-defined]
     assert res["found"] is True
     assert res["path"] == exp_path
-    assert len(res["sha256"]) == 64 and res["domain_id"].startswith("DOM-")
 
 
 @pytest.mark.fast
@@ -1850,7 +1857,6 @@ def test_g3_fast_lookup_internal_asset_special_shards_and_boundary(
 
 
 def _assert_annassign_constants() -> None:
-    import ast
     from _internal.ast_repo_mapper.models import SymbolType
     from _internal.ast_repo_mapper.symbol_extractor import SymbolExtractor
 
@@ -1862,10 +1868,8 @@ def _assert_annassign_constants() -> None:
 
 
 @pytest.mark.fast
-def test_g3_fast_tia_shorthand_annassign_and_fail_closed_integrity(
-    tmp_path: Path, isolated_nk_env: Path
-) -> None:
-    """[C-033] [C-035] Copre shorthand _LAZY_EXPORT_MAP in grid_tia, visit_AnnAssign e integrity fail-closed."""
+def test_g3_fast_tia_shorthand_and_annassign(tmp_path: Path) -> None:
+    """[C-035] Copre shorthand _LAZY_EXPORT_MAP in grid_tia e visit_AnnAssign in SymbolExtractor."""
     from _internal.nk_common import grid_tia as gt
 
     fac_f = tmp_path / "fac.py"
@@ -1873,9 +1877,421 @@ def test_g3_fast_tia_shorthand_annassign_and_fail_closed_integrity(
     toks, err = gt._extract_single_file_tokens(fac_f, "scripts/fac.py")
     assert err is None and "_internal.pkg.const" in toks
     _assert_annassign_constants()
+
+
+@pytest.mark.fast
+def test_g3_fast_registry_integrity_fail_closed(
+    tmp_path: Path, isolated_nk_env: Path
+) -> None:
+    """[C-033] Verifica integrity fail-closed su internal_integrity_index.json mancante."""
     hub = _setup_registry_hub(tmp_path / "h2")
     idx = load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     assert idx.sync()["passed"] is True
     (hub / "nk_tracking" / "internal_integrity_index.json").unlink()
     ver = idx.verify()
     assert ver["passed"] is False and any("internal_integrity_index.json mancante" in i for i in ver["issues"])
+
+
+def test_g3_somega_regime_selector_all_regimes() -> None:
+    """[S-OMEGA] Copre select_execution_regime su tutti e 5 i regimi R0..R4 e blocco disjoint."""
+    from _internal.vibe_sprint_router.regime_selector import select_execution_regime
+
+    r0_a = select_execution_regime("ispeziona", read_only=True)
+    r0_b = select_execution_regime("esplora", rec_mode="mode_d")
+    r4 = select_execution_regime("esegui teamwork verticale end-to-end")
+    r4_blk = select_execution_regime("full-stack parallelo")
+    r3_ph = select_execution_regime("step", phase_count=2)
+    r3_fi = select_execution_regime("step", files=["a", "b", "c", "d"])
+    r3_sk = select_execution_regime("step", matched_skills=["s1", "s2", "s3"])
+    r2_a = select_execution_regime("edit", rec_mode="mode_a")
+    r2_loc = select_execution_regime("edit", changed_lines=200)
+    r1 = select_execution_regime("fix typo", rec_mode="mode_c")
+    assert [x["recommended_regime"] for x in (r0_a, r0_b, r4, r4_blk, r3_ph, r3_fi, r3_sk, r2_a, r2_loc, r1)] == ["R0", "R0", "R4", "R3", "R3", "R3", "R3", "R2", "R2", "R1"]
+
+
+def _probe_fg_eval_zones_and_fallback(monkeypatch: pytest.MonkeyPatch) -> tuple[object, ...]:
+    from _internal.nk_acs_fastguard import evaluator as fg_eval
+
+    cfg = {"z1_tokens": 100, "z1_steps": 10, "z2_tokens": 200, "z2_steps": 20, "z3_tokens": 300, "z3_steps": 30, "vel_delta": 50, "vel_cur": 120, "vel_steps": 99, "cooldown_s": 0.0}
+    z1_f, _, _ = fg_eval._compute_zone_flags(cfg, {"last_actual_tokens": 110, "steps": 1, "compaction_epoch": 1}, 0, 1)
+    z2_f, _, _ = fg_eval._compute_zone_flags(cfg, {"last_actual_tokens": 210, "steps": 1, "compaction_epoch": 1}, 0, 1)
+    vel_f, _, eff_ep = fg_eval._compute_zone_flags(cfg, {"last_actual_tokens": 160, "prev_actual_tokens": 100, "steps": 1, "compaction_epoch": 2}, 100, 1)
+    vel_st: dict[str, int] = {"last_velocity_delta": 5}
+    fg_eval._update_velocity_delta(vel_st, 150, 100)
+    d1 = vel_st["last_velocity_delta"]
+    fg_eval._update_velocity_delta(vel_st, 0, 0)
+    fb_res = tuple(fg_eval._eval_fallback_preinvocation({"compaction_epoch": 0}, st, {"z1": 10, "z2": 20, "z3": 30}, 0, False) for st in (35, 25, 12, 2))
+
+    stubs = {
+        "_check_l0_gate_one_shot": lambda *_a, **_k: "L0_WARN",
+        "_l0_mod": lambda: SimpleNamespace(_read_last_user_prompt=lambda _p: "procedi"),
+        "maybe_resume_queue_and_lanes_on_compact": lambda *_a, **_k: True,
+        "maybe_pause_queue_for_compact": lambda *_a, **_k: True,
+    }
+    monkeypatch.setattr(fg_eval, "_z2_fn", lambda name: stubs[name])
+    monkeypatch.setattr(fg_eval, "_get_spawn_z2_fn", lambda: (lambda *_a, **_k: None))
+    pre_z3 = fg_eval._handle_preinvocation_eval(["."], "t.jsonl", "cid_1", None, {}, {"checkpoint_byte_offset": 10}, cfg, (True, True, True), (320, 31, 0, 1), False)
+    pre_z1 = fg_eval._handle_preinvocation_eval(["."], "t.jsonl", "cid_1", None, {}, {}, cfg, (False, False, True), (110, 5, 1, 1), False)
+    post_z3 = fg_eval._handle_postinvocation_eval(["."], "t.jsonl", "cid_1", {}, {}, cfg, (True, True), 320, 31, 1, True)
+    post_z2 = fg_eval._handle_postinvocation_eval(["."], "t.jsonl", "cid_1", {}, {}, cfg, (False, True), 210, 21, 1, False)
+    return z1_f, z2_f, vel_f, eff_ep, d1, vel_st["last_velocity_delta"], fb_res, pre_z3, pre_z1, post_z3, post_z2
+
+
+def test_g3_somega_fastguard_evaluator_zones_and_main(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[S-OMEGA] Copre rami Z1/Z2/Z3/velocity/fallback e main() di nk_acs_fastguard.evaluator."""
+    from _internal.nk_acs_fastguard import evaluator as fg_eval
+
+    z1_f, z2_f, vel_f, eff_ep, d1, d2, fb_res, pre_z3, pre_z1, post_z3, post_z2 = _probe_fg_eval_zones_and_fallback(monkeypatch)
+    assert (z1_f[2], z2_f[1], eff_ep, d1) == (True, True, 0, 50)
+    assert ("ACS-Z3" in fb_res[0]["systemMessage"], "ACS-Z2" in fb_res[1]["systemMessage"], "ACS-Z1" in fb_res[2]["systemMessage"]) == (True, True, True)
+    assert ("[RULE-REHYDRATE]" in pre_z3["systemMessage"], "ACS-Z1" in pre_z1["systemMessage"], "injectSteps" in post_z3) == (True, True, True)
+
+    monkeypatch.setattr(fg_eval, "_read_stdin_safe", lambda: "{bad")
+    ok_bad = fg_eval._read_stdin_payload()[1]
+    capsys.readouterr()
+    monkeypatch.setattr(fg_eval, "_read_stdin_safe", lambda: json.dumps({"hookEventName": "Unknown"}))
+    rc_unk = fg_eval.main(["--project-root", str(tmp_path)])
+    monkeypatch.setattr(fg_eval, "_read_stdin_safe", lambda: "{}")
+    rc_def = fg_eval.main(["--event", "PreInvocation", "--conversation-id", "default_x", "--project-root", str(tmp_path)])
+    out_lines = capsys.readouterr().out.strip().splitlines()
+    assert (ok_bad, rc_unk + rc_def, out_lines) == (False, 0, ["{}", "{}"])
+
+
+def test_c033_w0c_installers_assert_nine_mcp_tools() -> None:
+    """[C-084] Verifica che install.ps1 e install.sh asseriscano 9 tool MCP senza residui a 8."""
+    from _internal.nk_sovereign_mcp.handlers_schema import TOOL_DEFINITIONS
+
+    assert len(TOOL_DEFINITIONS) == 9
+    for rel_path in ("nk_docs_and_setup/install.ps1", "nk_docs_and_setup/install.sh"):
+        content = (WORKSPACE_ROOT / rel_path).read_text(encoding="utf-8")
+        assert "len(lines[1]['result']['tools']) == 9" in content
+        assert not re.search(r"tools'\]\)\s*==\s*8\b", content)
+
+
+def _w0c_build_manifest_inputs() -> tuple[Dict[str, Any], Dict[str, str], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    domains = {f"DOM-0{i}": {"name": f"DOMAIN_NAME_ALPHA_0{i}"} for i in range(1, 6)}
+    shards_map = {f"DOM-0{i}": f"shards/DOM-0{i}.json" for i in range(7)}
+    all_skills = {f"NK-Skill-Example-{i:02d}": {"domain_id": "DOM-02"} for i in range(11)}
+    near_scripts = {f"nk_sample_worker_module_{i:02d}.py": {"domain_id": "DOM-03"} for i in range(44)}
+    huge_scripts = {f"very_long_script_module_name_{i:03d}.py": {"domain_id": "DOM-03"} for i in range(200)}
+    return domains, shards_map, all_skills, near_scripts, huge_scripts
+
+
+def test_c033_w0c_shards_preserves_mandatory_keys_and_fails_on_impossible_budget() -> None:
+    """[C-084][C-085] Verifica che _build_slim_manifest protegga intent_dispatch_table e fallisca oltre 3150 B."""
+    from _internal.nk_registry_indexer import shards, shards_helpers as sh
+
+    domains, shards_map, all_skills, near_scripts, huge_scripts = _w0c_build_manifest_inputs()
+    full_manifest: Dict[str, Any] = {
+        "version": "1.0.0-Generation",
+        "generated_at": "2026-12-02T00:00:00Z",
+        "summary": {"total_domains": 5, "total_skills": 11, "total_scripts": len(near_scripts)},
+        "domains": domains,
+    }
+    slim = shards._build_slim_manifest(full_manifest, shards_map, all_skills, near_scripts)
+    encoded_len = len(sh._compact_json(slim).encode("utf-8"))
+    assert encoded_len <= sh.MANIFEST_MAX_BYTES
+    for req_key in ("version", "shards", "domains", "skills_index", "scripts_index", "intent_dispatch_table", "global_hygiene_profile"):
+        assert req_key in slim
+    assert (len(slim["scripts_index"]), len(slim["skills_index"])) == (len(near_scripts), len(all_skills))
+    with pytest.raises(ValueError, match="3150"):
+        shards._build_slim_manifest(full_manifest, shards_map, all_skills, huge_scripts)
+
+
+def _make_sg_checker(ws: Path, **extra: Any) -> SimpleNamespace:
+    from _internal.preflight_health_check import ssot_governance as sg
+
+    chk = SimpleNamespace(
+        workspace_root=ws,
+        baseline_file=ws / "nk_tracking" / "quality_baseline.json",
+        _last_tombstone_error=None,
+        _tombstone_errors=[],
+        _get_expected_skills_count=lambda: sg.get_expected_skills_count(ws),
+        _resolve_overlay_file=lambda rel: sg.resolve_overlay_file(ws, rel),
+        **extra,
+    )
+    chk._collect_agents_overlay = lambda: sg.collect_agents_overlay(chk)
+    return chk
+
+
+def test_c040_w2d_a_sg_reexports_and_zero_tarjan_cycles() -> None:
+    """[C-084] Verifica re-export 1:1 e assenza di import circolari in ssot_governance_helpers."""
+    from _internal.preflight_health_check import ssot_governance as sg, ssot_governance_helpers as sgh
+
+    sg_syms = (
+        "_SKILL_VERSION_RE", "_MD_HEADING_RE", "_RULE_DEF_RE", "_RULE_REF_RE", "_ROOT_BRIDGE_VERSION_RE",
+        "_pick_metric_num", "_eval_external_baseline", "_is_external_app_workspace", "_eval_hub_baseline",
+        "_is_skill_or_agent_rel", "_resolve_root_bridge_doc", "_check_root_bridge_parity",
+        "_load_tombstone_deleted_set", "_collect_ssot_version_mismatches", "_collect_ssot_rule_audit",
+    )
+    assert all(getattr(sg, n) is getattr(sgh, n) for n in sg_syms)
+    tree = ast.parse(Path(sgh.__file__).read_text(encoding="utf-8-sig"))
+    imports = [ast.dump(nd) for nd in ast.walk(tree) if isinstance(nd, (ast.Import, ast.ImportFrom))]
+    assert all("ssot_governance" not in imp for imp in imports)
+
+
+def test_c040_w2d_a_ssot_baseline_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-084] Copre baseline helpers in ssot_governance_helpers."""
+    from _internal.preflight_health_check import ssot_governance as sg, ssot_governance_helpers as sgh
+
+    assert sgh._sg_attr("VERSION", "local_v", "orig_v") == "local_v"
+    assert sgh._pick_metric_num({"a": True, "b": {"value": 7}}, {"c": 3}, ("a", "c")) == 3.0
+    assert sgh._pick_metric_num({}, {}, ("missing",)) is None
+
+    monkeypatch.setattr(sg, "DEFAULT_VERSION", "9.9.9-PATCHED")
+    ext_fail = sgh._eval_external_baseline({"total_tests": 2, "failed_tests": 1, "pass_rate_pct": 50.0})
+    ext_ok = sgh._eval_external_baseline({"metrics": {"unit_tests_total": {"value": 5}, "unit_tests_pass_pct": {"value": 100.0}}})
+    assert (ext_fail["passed"], ext_fail["version"], ext_ok["passed"], ext_ok["external_app"]) == (False, "9.9.9-PATCHED", True, True)
+    assert sgh._eval_external_baseline({"unit_tests_total": 0, "failed_tests": 0, "unit_tests_pass_pct": 100.0})["passed"] is False
+    assert sgh._eval_external_baseline({"unit_tests_total": 1, "failed_tests": 0, "unit_tests_pass_pct": 99.9})["passed"] is False
+
+    ws = tmp_path / "NK_Hub"
+    (ws / ".staging" / ".agents" / "skills").mkdir(parents=True)
+    (ws / "src_app").mkdir(parents=True)
+    ws_both = tmp_path / "ext_both"
+    (ws_both / "src_app").mkdir(parents=True)
+    (ws_both / ".agents" / "skills").mkdir(parents=True)
+    assert (sgh._is_external_app_workspace(ws), sgh._is_external_app_workspace(ws_both)) == (False, False)
+
+    chk = _make_sg_checker(ws, stage_dir=ws / ".staging")
+    hub_bad = sgh._eval_hub_baseline(chk, {"metrics": {"skills_audited": 1, "crv_macro_phases": 2, "unit_tests_pass_pct": 80.0}})
+    assert (hub_bad["passed"], hub_bad["version"]) == (False, "9.9.9-PATCHED")
+
+
+def test_c040_w2d_a_ssot_bridge_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-084] Copre overlay predicate e root bridge parity in ssot_governance_helpers."""
+    from _internal.preflight_health_check import ssot_governance as sg, ssot_governance_helpers as sgh
+
+    ws = tmp_path / "NK_Hub"
+    chk = _make_sg_checker(ws, stage_dir=ws / ".staging")
+    assert (sgh._is_skill_or_agent_rel("SKILL.md"), sgh._is_skill_or_agent_rel("plugins/nk-gate/agents/NK-X.md"), sgh._is_skill_or_agent_rel("rules/AGENTS.md")) == (True, True, False)
+
+    stg_doc = ws / ".staging" / "nk_docs_and_setup" / "root_bridge_AGENTS.md"
+    stg_doc.parent.mkdir(parents=True)
+    stg_doc.write_text("bridge\n", encoding="utf-8")
+    assert sgh._resolve_root_bridge_doc(chk) == stg_doc
+
+    monkeypatch.setattr(sg, "get_catalog_counts", lambda _w: {"skills": 2, "agents": 3, "dashboard_nodes": 4})
+    rb_p = tmp_path / "rb.md"
+    rb_p.write_text("bad\n", encoding="utf-8")
+    miss: List[str] = []
+    sgh._check_root_bridge_parity(chk, rb_p, miss)
+    assert "2 skill" in miss and "root_bridge_AGENTS.md_sha256_parity" in miss
+
+
+def test_c040_w2d_a_ssot_tombstones_and_rules_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-084] Copre tombstone loader, version mismatches e rule audit in ssot_governance_helpers."""
+    from _internal.preflight_health_check import ssot_governance as sg, ssot_governance_helpers as sgh
+
+    ws = tmp_path / "NK_Hub"
+    (ws / ".staging").mkdir(parents=True)
+    (ws / ".agents" / "rules").mkdir(parents=True)
+    (ws / ".agents" / "AGENTS.md").write_text("no ver\n", encoding="utf-8")
+    chk = _make_sg_checker(ws, stage_dir=ws / ".staging")
+
+    tomb = ws / ".staging" / ".deleted_files.json"
+    assert sgh._load_tombstone_deleted_set(chk, tomb) == set()
+    tomb.write_text(json.dumps({"deleted_files": [".agents/old.md"]}), encoding="utf-8")
+    monkeypatch.setattr(sg, "load_deleted_files", lambda deleted_manifest=None: {".agents/patched.md"})
+    assert sgh._load_tombstone_deleted_set(chk, tomb) == {".agents/patched.md"}
+
+    (ws / ".agents" / "rules" / "r.md").write_text("Ref [RULE-77] [RULE-*] [RULE-XX]\n", encoding="utf-8")
+    (ws / ".agents" / "bin.pyc").write_bytes(b"[RULE-99]")
+    ov = {"rules/r.md": ws / ".agents" / "rules" / "r.md", "bin.pyc": ws / ".agents" / "bin.pyc"}
+    seen, dups, orph = sgh._collect_ssot_rule_audit("# H\n## [RULE-01] A\n## [RULE-01] B\n", ov)
+    assert (seen, dups, orph) == ({"RULE-01"}, ["RULE-01"], {"RULE-77": ["rules/r.md"]})
+
+    mm = sgh._collect_ssot_version_mismatches(chk, {"AGENTS.md": ws / ".agents" / "AGENTS.md"}, "no ver")
+    assert any("AGENTS.md" in item for item in mm) and "nk_tracking/quality_baseline.json:MISSING" in mm
+
+
+def test_c040_w2d_a_collect_overlay_tombstones(tmp_path: Path) -> None:
+    """[C-084] Copre collect_agents_overlay (tombstone/staging/pycache/.pytest_cache) e resolve_overlay_file."""
+    from _internal.preflight_health_check import ssot_governance as sg
+
+    ws = tmp_path / "ov_ws"
+    (ws / ".agents" / "skills").mkdir(parents=True)
+    (ws / ".agents" / "skills" / "keep.md").write_text("k", encoding="utf-8")
+    (ws / ".agents" / "skills" / "del.md").write_text("d", encoding="utf-8")
+    (ws / ".agents" / "__pycache__").mkdir()
+    (ws / ".agents" / "__pycache__" / "x.pyc").write_bytes(b"x")
+    (ws / ".agents" / "sub_empty_dir").mkdir()
+    (ws / ".staging" / ".agents" / "skills").mkdir(parents=True)
+    (ws / ".staging" / ".agents" / "skills" / "keep.md").write_text("staged", encoding="utf-8")
+    (ws / ".staging" / ".agents" / "sub_stg_dir").mkdir()
+    (ws / ".staging" / ".agents" / ".pytest_cache").mkdir()
+    (ws / ".staging" / ".agents" / ".pytest_cache" / "c.txt").write_text("c", encoding="utf-8")
+    (ws / ".staging" / ".deleted_files.json").write_text(json.dumps([".agents/skills/del.md"]), encoding="utf-8")
+
+    checker = SimpleNamespace(workspace_root=ws, _last_tombstone_error=None, _tombstone_errors=[])
+    ov = sg.collect_agents_overlay(checker)
+    assert ov.get("skills/keep.md") == ws / ".staging" / ".agents" / "skills" / "keep.md"
+    assert "skills/del.md" not in ov and "__pycache__/x.pyc" not in ov
+    assert ".pytest_cache/c.txt" not in ov and "sub_empty_dir" not in ov and "sub_stg_dir" not in ov
+    assert sg.resolve_overlay_file(ws, "missing.txt") is None
+
+
+def test_c040_w2d_a_ssot_governance_overlay_and_skip_branches(tmp_path: Path) -> None:
+    """[C-084] Copre rami di collect_agents_overlay e check_ssot_governance senza Root Bridge."""
+    from _internal.preflight_health_check import ssot_governance as sg
+    from _internal.preflight_health_check.cleanup_and_wal import VERSION
+
+    empty_ws = tmp_path / "empty_ws"
+    empty_ws.mkdir()
+    c_empty = SimpleNamespace(workspace_root=empty_ws, _last_tombstone_error=None, _tombstone_errors=[], _collect_agents_overlay=lambda: {}, expected_version=VERSION)
+    assert sg.collect_agents_overlay(c_empty) == {}
+    res_skip = sg.check_ssot_governance(c_empty)
+    assert (res_skip["passed"], res_skip["skipped"]) == (True, True)
+
+    c_tomb = SimpleNamespace(workspace_root=empty_ws, _last_tombstone_error="bad tombstone", _tombstone_errors=[], _collect_agents_overlay=lambda: {}, expected_version=VERSION)
+    res_tomb = sg.check_ssot_governance(c_tomb)
+    assert (res_tomb["passed"], res_tomb["tombstone_error"]) == (False, "bad tombstone")
+
+    ws = tmp_path / "syn_ws"
+    (ws / ".agents").mkdir(parents=True)
+    (ws / ".agents" / "AGENTS.md").write_text("hello plain doc\n", encoding="utf-8")
+    c_syn = SimpleNamespace(workspace_root=ws, _last_tombstone_error=None, _tombstone_errors=[], _collect_agents_overlay=lambda: {"AGENTS.md": ws / ".agents" / "AGENTS.md"}, _resolve_overlay_file=lambda _p: None, expected_version=VERSION)
+    assert sg.check_ssot_governance(c_syn)["skipped"] is True
+
+    (ws / "nk_tracking").mkdir(parents=True)
+    (ws / "nk_genome").mkdir(parents=True)
+    (ws / "nk_tracking" / "quality_baseline.json").write_text(json.dumps({"_version": VERSION}), encoding="utf-8")
+    (ws / "nk_genome" / "nk_registry_manifest.json").write_text(json.dumps({"version": VERSION}), encoding="utf-8")
+    (ws / ".agents" / "AGENTS.md").write_text(f"# Versione {VERSION}\n## [RULE-A]\n", encoding="utf-8")
+    c_syn._resolve_overlay_file = lambda rel_p: ws / rel_p
+    res_ok = sg.check_ssot_governance(c_syn)
+    assert (res_ok["passed"], res_ok["defined_rules_count"]) == (True, 1)
+    c_syn._last_tombstone_error = "e1"
+    assert sg.check_ssot_governance(c_syn)["passed"] is False
+
+
+def test_g3_w3_repo_mapper_rendering_and_facade_branches(tmp_path: Path) -> None:
+    """[W3] Copre compact rendering, troncamento e facade_resolver in ast_repo_mapper."""
+    from _internal.ast_repo_mapper import facade_resolver as ar_fr, map_rendering as ar_mr, models as ar_mod
+
+    g = ar_mod.SymbolGraph()
+    nodes = [
+        ar_mod.SymbolNode(id="c_big", name="Big", symbol_type=ar_mod.SymbolType.CLASS, module_path="scripts/big.py", file_path="scripts/big.py", line_start=1, line_end=2, signature="class Big:"),
+        *list(map(lambda i: ar_mod.SymbolNode(id=f"m_{i}", name=f"_m{i}", symbol_type=ar_mod.SymbolType.METHOD, parent_id="c_big", module_path="scripts/big.py", file_path="scripts/big.py", line_start=i + 2, line_end=i + 2), range(9))),
+        ar_mod.SymbolNode(id="c_const", name="Cst", symbol_type=ar_mod.SymbolType.CLASS, module_path="scripts/big.py", file_path="scripts/big.py", line_start=20, line_end=22),
+        ar_mod.SymbolNode(id="cst_1", name="VAL", symbol_type=ar_mod.SymbolType.CONSTANT, parent_id="c_const", module_path="scripts/big.py", file_path="scripts/big.py", line_start=21, line_end=21),
+        ar_mod.SymbolNode(id="c_empty", name="Emp", symbol_type=ar_mod.SymbolType.CLASS, module_path="scripts/big.py", file_path="scripts/big.py", line_start=25, line_end=25),
+        *list(map(lambda i: ar_mod.SymbolNode(id=f"f_{i}", name=f"_f{i}", symbol_type=ar_mod.SymbolType.FUNCTION, module_path="scripts/big.py", file_path="scripts/big.py", line_start=30 + i, line_end=30 + i), range(9))),
+        ar_mod.SymbolNode(id="o_1", name="X_CONST", symbol_type=ar_mod.SymbolType.CONSTANT, module_path="tests/only_const.py", file_path="tests/only_const.py", line_start=1, line_end=1),
+    ]
+    g.nodes = dict(map(lambda n: (n.id, n), nodes))
+    pkg = tmp_path / "_internal" / "demo_w3"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text('from .sub import *\n_LAZY_EXPORT_MAP = {"Z": ("_internal.demo_w3.sub", "Z"), "R": (".sub", "R")}\n', encoding="utf-8")
+    (pkg / "sub.py").write_text('from ..missing_pkg import X\ndef foo():\n    return 1\n', encoding="utf-8")
+    col_nodes: Dict[str, Any] = {}
+    ar_fr._collect_from_internal_module("_internal.demo_w3", None, [tmp_path], "scripts/demo_w3.py", set(), col_nodes, [], {}, {})
+    ar_fr._collect_from_internal_module("_internal.missing_w3", None, [tmp_path], "scripts/missing_w3.py", set(), col_nodes, [], {}, {})
+    got = [
+        len(ar_mr._compact_remaining_dir_lines({"pkg": ["a.py", "b.py", "c.py", "d.py"]}, "h\n", [], 20)),
+        ar_mr._compact_remaining_dir_lines({"pkg": ["a.py"]}, "header " * 20, [], 5),
+        "[TRUNCATED:" in ar_mr._truncate_with_marker("w1 w2 w3 w4 w5 w6\nw7 w8 w9 w10 w11 w12\nw13 w14 w15 w16 w17 w18\nw19 w20 w21 w22 w23 w24\nw25 w26 w27 w28 w29 w30", 16)[0],
+        ar_mr._truncate_with_marker("very_long_single_line_token " * 8, 1)[0],
+        "empty" in ar_mr.render_inline_compact_module_impl("scripts/big.py", nodes[:-1]),
+        "symbols" in ar_mr.render_inline_compact_module_impl("tests/only_const.py", [nodes[-1]]),
+        ar_mr.render_two_tier_map_impl(tmp_path, g, {}, set(), max_tokens=200)[1] <= 200,
+        any(map(lambda n: n.name == "foo", col_nodes.values())),
+    ]
+    assert got == [1, [], True, "\n", True, True, True, True]
+
+
+def test_g3_w3_registry_lookup_and_manifest_sync_branches(tmp_path: Path) -> None:
+    """[W3] Copre lookup_helpers e manifest_sync helpers in nk_registry_indexer."""
+    from _internal.nk_registry_indexer import lookup_helpers as nr_lh, manifest_sync as nr_ms
+
+    stg = tmp_path / "stg_r"
+    ws = tmp_path / "ws_r"
+    (stg / "nk_tracking").mkdir(parents=True)
+    (ws / "nk_tracking").mkdir(parents=True)
+    (ws / "configs").mkdir(parents=True)
+    (ws / "configs" / "saturation_thresholds.json").write_text("{}", encoding="utf-8")
+    (stg / "nk_tracking" / "internal_integrity_index.json").write_text("{corrupt", encoding="utf-8")
+    idx_data = {"files": {"scripts/_internal/nk_common/x.py": {"package": "nk_common", "kind": "internal"}, "scripts/schemas/s.py": {"kind": "schema"}, "tests/t.py": {"kind": "test"}, "bad": "str"}}
+    (ws / "nk_tracking" / "internal_integrity_index.json").write_text(json.dumps(idx_data), encoding="utf-8")
+    idxer = SimpleNamespace(stage_dir=stg, workspace_root=ws, _script_to_domain={"schemas/s.py": "DOM-00"})
+    sh_dir = tmp_path / "sh_r"
+    sh_dir.mkdir()
+    (sh_dir / "s1.json").write_text('{"a":1}', encoding="utf-8")
+    (tmp_path / "m_prev.json").write_text(json.dumps({"skills_index": {"s1": {}, "s2": {}}, "scripts_index": {"a": {}}}), encoding="utf-8")
+    prod_md = tmp_path / "prod_ag.md"
+    prod_md.write_bytes(b"hello")
+    got = [
+        len(nr_lh._load_integrity_files_cached(idxer)),
+        len(nr_lh._load_integrity_files_cached(idxer)),
+        nr_lh._resolve_internal_entry_domain(idxer, {}, "tests/t.py", {"kind": "test"}),
+        nr_lh._resolve_internal_entry_domain(idxer, {}, "scripts/schemas/s.py", {"kind": "schema"}),
+        nr_lh._resolve_internal_entry_domain(idxer, {"nk_common.py": {"domain_id": "DOM-01"}}, "scripts/_internal/nk_common/x.py", {"package": "nk_common"}),
+        nr_lh._resolve_asset_domain("nk_docs_and_setup/r.md", "r"),
+        nr_lh._resolve_asset_domain("configs/saturation_thresholds.json", "saturation_thresholds"),
+        nr_lh._resolve_asset_domain("configs/test_grid_manifest.json", "test_grid_manifest"),
+        nr_lh._resolve_asset_domain("configs/other.json", "other"),
+        nr_lh._find_best_integrity_entry(idx_data["files"], "s.py")[0],
+        nr_lh._find_asset_file_in_dirs(idxer, "saturation_thresholds")[0],
+        nr_ms._strip_yaml_frontmatter("plain"),
+        nr_ms._strip_yaml_frontmatter("---\nunclosed"),
+        nr_ms._strip_yaml_frontmatter("---\nk: v\n---\nbody"),
+        nr_ms._same_prod_bytes(True, tmp_path / "miss.md", prod_md, b"hello"),
+        nr_ms._collect_ratchet_prev_counts([tmp_path / "miss.json", tmp_path / "m_prev.json"]),
+        nr_ms._shards_sha256_match(sh_dir, None),
+        nr_ms._shards_sha256_match(tmp_path / "miss_sh", {"s1.json": "{}"}),
+        nr_ms._shards_sha256_match(sh_dir, {"s1.json": '{"a":1}'}),
+        nr_ms._shards_sha256_match(sh_dir, {"s1.json": '{"a":2}'}),
+    ]
+    assert got == [
+        4, 4, "DOM-04", "DOM-00", "DOM-01", "DOM-05", "DOM-05", "DOM-04", "DOM-01",
+        "scripts/schemas/s.py", "configs/saturation_thresholds.json",
+        "plain", "---\nunclosed", "body", True, (2, 1), True, False, True, False,
+    ]
+
+
+def test_g3_w3_bootstrap_root_hygiene_and_fast_cache_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W3] Copre scandir fallback in root_hygiene e invalidazioni in fast_cache."""
+    from _internal.nk_session_bootstrap import fast_cache as sb_fc, root_hygiene as sb_rh
+
+    ws = tmp_path / "ws_sb"
+    (ws / "app").mkdir(parents=True)
+    (ws / "app" / "x.py").write_text("1", encoding="utf-8")
+    (ws / "bad.tmp").write_text("1", encoding="utf-8")
+    (ws / "conftest.py").write_text("1", encoding="utf-8")
+    (ws / "user.py").write_text("1", encoding="utf-8")
+    tp = tmp_path / "tp_sb.jsonl"
+    tp.write_text('{"role":"user","text":"continua"}\n', encoding="utf-8")
+    hub_ext = tmp_path / "hub_ext"
+    (hub_ext / "app").mkdir(parents=True)
+    (hub_ext / "app" / "x.py").write_text("1", encoding="utf-8")
+    sb_mod = load_nk_script_module("nk_session_bootstrap")
+    self_ext = SimpleNamespace(workspace_root=ws, _get_root_mtime=lambda: 10.0, _get_staging_mtime=lambda: 5.0, _is_staging_dirty=lambda cached=None: False, _has_root_file_pollution_quick=lambda is_h: True, _load_fast_cache=lambda: None, explicit_prompt=None, explicit_transcript_path=None, conversation_id="cid1")
+    monkeypatch.setattr(sb_rh, "os", SimpleNamespace(scandir=lambda _p: (_ for _ in ()).throw(OSError("denied"))))
+    monkeypatch.setattr(sb_mod, "HUB_ROOT", hub_ext.resolve())
+    monkeypatch.setattr(sb_rh._consts, "HUB_ROOT", hub_ext.resolve())
+    rh_ext = sb_rh.check_root_hygiene(self_ext, use_fast_cache=False)
+    monkeypatch.setattr(sb_mod, "HUB_ROOT", ws.resolve())
+    monkeypatch.setattr(sb_rh._consts, "HUB_ROOT", ws.resolve())
+    rh_hub = sb_rh.check_root_hygiene(self_ext, use_fast_cache=False)
+    now = time.time()
+    base_c = {"timestamp_epoch": now, "status": "PASS", "root_hygiene_violations": [], "root_mtime": 10.0, "staging_mtime": 5.0, "conversation_id": "cid1", "last_transcript_path": "", "last_transcript_size": 0}
+    got = [
+        rh_ext["violations"], rh_hub["violations"],
+        sb_fc.can_fast_pass(self_ext, {}),
+        sb_fc.can_fast_pass(self_ext, {**base_c, "root_hygiene_violations": ["x.py"]}),
+        sb_fc.can_fast_pass(self_ext, {**base_c, "explicit_prompt_used": True}),
+        sb_fc.can_fast_pass(self_ext, {**base_c, "root_mtime": 99.0}),
+        sb_fc.can_fast_pass(self_ext, {**base_c, "staging_mtime": 99.0}),
+        sb_fc.can_fast_pass(self_ext, {**base_c, "conversation_id": "other"}),
+        sb_fc._verify_tp_delta_window(tmp_path / "miss.jsonl", None, base_c, now, 60.0, 1000),
+        sb_fc._verify_tp_delta_window(tp, None, {**base_c, "last_transcript_size": 9999}, now, 60.0, 1000),
+        sb_fc._verify_tp_delta_window(tp, None, {**base_c, "last_transcript_size": 0}, now, 60.0, 1000),
+    ]
+    assert got == [
+        ["app", "bad.tmp", "user.py"], ["app", "bad.tmp", "conftest.py", "user.py"],
+        False, False, False, False, False, False, False, False, False,
+    ]

@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
-from typing import Tuple
+from typing import FrozenSet, Tuple
 
 VERSION: str = "1.0.0-Generation"
-DEFAULT_MILESTONE_ID: str = "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT"
+DEFAULT_MILESTONE_ID: str = "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+PLACEHOLDER_MILESTONES: FrozenSet[str] = frozenset((
+    "Auto-Saved Milestone",
+    "NK-ACS-AUTO",
+    "2PC_PROMOTE",
+    "NK-GEN-1.0.0",
+    "NK-SUPER-PLAN-W0.1",
+))
 
 SUPPORTED_MODEL_PROFILES: Tuple[str, ...] = (
     "neon",

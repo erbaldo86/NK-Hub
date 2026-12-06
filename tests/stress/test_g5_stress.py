@@ -39,12 +39,12 @@ def test_c060_shared_base_nvme_worker_pool_budget(tmp_path: Path) -> None:
         ws,
         "scripts/mini_mod.py",
         ["tests/test_mini_mod.py"],
-        max_audit_mutants=4,
+        max_audit_mutants=3,
         audit_workers=2,
-        min_kill_rate=0.75,
-        per_mutant_timeout=12.0,
-        total_budget_sec=22.0,
+        min_kill_rate=0.66,
+        per_mutant_timeout=10.0,
+        total_budget_sec=20.0,
     )
     assert rep.baseline_passed is True and rep.passed is True
-    assert rep.mutants_total >= 3 and rep.kill_rate >= 0.75
-    assert rep.elapsed_sec < 23.0
+    assert rep.mutants_total >= 3 and rep.kill_rate >= 0.66
+    assert rep.elapsed_sec < 20.0

@@ -49,6 +49,12 @@ from _internal.nk_hook_gate.shell_redaction import (
 from _internal.nk_hook_gate.shell_search_mask import _strip_readonly_search_patterns
 
 _AUTH_SCRIPT_TOKEN_RE = re.compile(_AUTH_SCRIPT_TOK_RE, re.IGNORECASE)
+_QBM_READONLY_FLAGS = frozenset((
+    "--check-only", "--check", "--file", "--json", "--live",
+    "--lane-id", "--overlay-staging", "--with-coverage", "--help", "-h",
+))
+_QBM_VALUE_FLAGS = frozenset(("--file", "--lane-id"))
+_QBM_MUTATING_VERBS = frozenset(("update", "recalibrate"))
 _GOV_ENV_VAR_PAT = (
     r"(?:NK_ALLOW_GOVERNANCE_OVERRIDE|NK_GOVERNANCE_[A-Z0-9_]*|"
     r"NK_TENSOR_[A-Z0-9_]*|NK_COMMIT_TRAIN_[A-Z0-9_]*|NK_HOLDOUT_DIR|(?:NK_)?PROGET_ROOT|"
@@ -244,6 +250,42 @@ def _check_governance_override_denial(cmd_str: str, cmd_deobf: str, project_root
     }
 
 
+def _is_readonly_quality_baseline_cmd(cmd_str: str, raw_script_tok: str) -> bool:
+    """Consente quality_baseline_manager.py solo con --check-only e flag/verbi in allowlist read-only strict."""
+    if os.path.basename(raw_script_tok.replace("\\", "/")).lower() != "quality_baseline_manager.py":
+        return True
+    tokens = _tokenize_shell_tokens(cmd_str)
+    if tokens is None:
+        return False
+    arg_tokens: List[str] = []
+    seen_script = False
+    for _, unq, _ in tokens:
+        if not seen_script:
+            if os.path.basename(unq.replace("\\", "/")).lower() == "quality_baseline_manager.py":
+                seen_script = True
+            continue
+        arg_tokens.append(unq.strip())
+    if not seen_script:
+        return False
+    has_check_only, expect_val = False, False
+    for tok in arg_tokens:
+        low = tok.lower()
+        if expect_val:
+            expect_val = False
+            continue
+        if low.startswith("-"):
+            opt_name = low.split("=", 1)[0]
+            if opt_name not in _QBM_READONLY_FLAGS:
+                return False
+            if opt_name in _QBM_VALUE_FLAGS and "=" not in low:
+                expect_val = True
+            if opt_name == "--check-only":
+                has_check_only = True
+        elif any(low == v or v.startswith(low) for v in _QBM_MUTATING_VERBS):
+            return False
+    return has_check_only
+
+
 def _is_authorized_script_invocation(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> bool:
     """Verifica che il comando invochi realmente uno script ancorato a HUB_ROOT senza concatenazioni."""
     norm = cmd_str.replace("\\", "/").strip()
@@ -255,4 +297,7 @@ def _is_authorized_script_invocation(cmd_str: str, project_root: Path = _WORKSPA
     if _has_cmd_write_indicator(norm, project_root) or not _AUTH_SCRIPT_RE.match(norm):
         return False
     m_tok = _AUTH_SCRIPT_TOKEN_RE.search(norm)
-    return bool(m_tok and _is_allowed_script_parent(_strip_wrapping_quotes(m_tok.group(0)).strip(), project_root))
+    if not m_tok:
+        return False
+    raw_script = _strip_wrapping_quotes(m_tok.group(0)).strip()
+    return _is_allowed_script_parent(raw_script, project_root) and _is_readonly_quality_baseline_cmd(cmd_str, raw_script)

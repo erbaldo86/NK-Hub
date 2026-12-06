@@ -29,7 +29,14 @@ from _internal.nk_hook_gate.shell_tokenize import (
     _unwrap_shell_subcommands_ex,
 )
 
-_ONLY_MATCHING_O_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep"))
+_ONLY_MATCHING_O_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep", "select-string", "sls"))
+_RO_SEARCH_ARCHIVE_EXEMPT = frozenset(("select-string", "sls", "rg", "ripgrep", "grep", "egrep", "fgrep", "findstr"))
+_SKIP_VAL_FLAGS_OUTPUT = frozenset(
+    ("-pattern", "-path", "-literalpath", "-filter", "-include", "-exclude", "-e", "--regexp", "-g", "--glob")
+)
+_SKIP_PFX_FLAGS_OUTPUT = (
+    "-pattern:", "-pattern=", "-path:", "-path=", "-literalpath:", "-literalpath=", "--regexp=", "-e="
+)
 _ARCHIVE_VERBS = frozenset(("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive"))
 _ARCHIVE_CMD_SPLIT_RE = re.compile(r"([a-z0-9_.-]+)$", re.IGNORECASE)
 _PY_VERBS_SET = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
@@ -156,6 +163,39 @@ def _seg_is_pytest_invocation(words: List[str], first_idx: int, v0: str) -> bool
     return False
 
 
+def _search_flag_skip_step(v0: str, low: str, idx: int, n: int) -> int:
+    if low in ("-pattern", "-path", "-literalpath") or (v0 in _ONLY_MATCHING_O_VERBS and low in _SKIP_VAL_FLAGS_OUTPUT):
+        return 2 if idx + 1 < n else 1
+    return 1 if low.startswith(_SKIP_PFX_FLAGS_OUTPUT) else 0
+
+
+def _parse_flag_eq_or_colon(tok: str, low: str) -> tuple[str, str]:
+    for sep in ("=", ":"):
+        if sep in low and not (len(low) >= 2 and low[1] == ":" and sep == ":"):
+            return low.split(sep, 1)[0], tok.split(sep, 1)[1]
+    return low, ""
+
+
+def _handle_lower_o_flag(
+    tok: str, low: str, words: List[str], i: int, n: int,
+    v0: str, is_pytest: bool, is_python: bool, out: List[str],
+) -> Optional[int]:
+    if not ((tok == "-o") if is_python else (low == "-o")):
+        return None
+    if v0 in _ONLY_MATCHING_O_VERBS:
+        return i + 1
+    if is_pytest:
+        if i + 1 < n:
+            nxt = _strip_wrapping_quotes(words[i + 1])
+            rhs = nxt.split("=", 1)[1] if "=" in nxt else nxt
+            if _looks_like_path_token(rhs):
+                out.append(rhs)
+            return i + 2
+        return i + 1
+    out.append(_strip_wrapping_quotes(words[i + 1]) if (i + 1 < n and words[i + 1].strip()) else "__empty_redirect__")
+    return i + (2 if (i + 1 < n and words[i + 1].strip()) else 1)
+
+
 def _extract_output_flag_targets_segment(seg: str) -> List[str]:
     """Estrae i target passati ai flag output preservando case-sensitivity di python -O."""
     tokens = _tokenize_shell_tokens(seg)
@@ -164,57 +204,31 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
     words = [u for _, u, _ in tokens]
     first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
     v0 = _norm_cmd_verb(words[first_idx])
-    is_python = v0 in _PY_VERBS_SET
-    is_pytest = _seg_is_pytest_invocation(words, first_idx, v0)
+    if v0 in ("select-string", "sls"):
+        return []
+    is_python, is_pytest = v0 in _PY_VERBS_SET, _seg_is_pytest_invocation(words, first_idx, v0)
     out: List[str] = []
     i, n = first_idx + 1, len(words)
-    while i < n:
-        tok = words[i]
-        low = tok.lower()
-        eq_val, flag_key = "", low
-        for sep in ("=", ":"):
-            if sep in low and not (len(low) >= 2 and low[1] == ":" and sep == ":"):
-                flag_key = low.split(sep, 1)[0]
-                eq_val = tok.split(sep, 1)[1]
-                break
+    while 0 <= i < n:
+        tok, low = words[i], words[i].lower()
+        if (skip_n := _search_flag_skip_step(v0, low, i, n)) > 0:
+            i += skip_n
+            continue
+        flag_key, eq_val = _parse_flag_eq_or_colon(tok, low)
         if eq_val and flag_key in _OUTPUT_FLAG_NAMES:
             out.append(_strip_wrapping_quotes(eq_val) or "__empty_redirect__")
             i += 1
             continue
         if low in _OUTPUT_FLAG_NAMES:
-            if i + 1 < n and words[i + 1].strip():
-                out.append(_strip_wrapping_quotes(words[i + 1]))
-                i += 2
-            else:
-                out.append("__empty_redirect__")
-                i += 1
+            has_nxt = i + 1 < n and bool(words[i + 1].strip())
+            out.append(_strip_wrapping_quotes(words[i + 1]) if has_nxt else "__empty_redirect__")
+            i += 2 if has_nxt else 1
             continue
-        is_lower_o_flag = (tok == "-o") if is_python else (low == "-o")
-        if is_lower_o_flag:
-            if v0 in _ONLY_MATCHING_O_VERBS:
-                i += 1
-                continue
-            if is_pytest:
-                if i + 1 < n:
-                    nxt = _strip_wrapping_quotes(words[i + 1])
-                    rhs = nxt.split("=", 1)[1] if "=" in nxt else nxt
-                    if _looks_like_path_token(rhs):
-                        out.append(rhs)
-                    i += 2
-                else:
-                    i += 1
-                continue
-            if i + 1 < n and words[i + 1].strip():
-                out.append(_strip_wrapping_quotes(words[i + 1]))
-                i += 2
-            else:
-                out.append("__empty_redirect__")
-                i += 1
+        if (nxt_i := _handle_lower_o_flag(tok, low, words, i, n, v0, is_pytest, is_python, out)) is not None:
+            i = nxt_i
             continue
         if low.startswith("-o") and len(low) > 2 and v0 not in _ONLY_MATCHING_O_VERBS and not is_pytest and not is_python and (v0 in ("7z", "7za") or "/" in tok[2:] or "\\" in tok[2:]):
             out.append(_strip_wrapping_quotes(tok[2:]))
-            i += 1
-            continue
         i += 1
     return out
 
@@ -228,36 +242,44 @@ def _extract_output_flag_targets(cmd_str: str) -> List[str]:
     return targets
 
 
+def _extract_unpack_archive_calls(seg: str) -> List[str]:
+    targets: List[str] = []
+    for m in re.finditer(r"\bunpack_archive\s*\(", seg, re.IGNORECASE):
+        bal = _extract_balanced_parens(seg, m.end() - 1)
+        if bal is not None:
+            p_args = _split_top_level_args(bal[0].strip())
+            dest = ""
+            for idx_a, a in enumerate(p_args):
+                if re.match(r"^extract_dir\s*=", a, re.IGNORECASE):
+                    dest = _strip_wrapping_quotes(a.split("=", 1)[1])
+                    break
+                if idx_a == 1 and "=" not in a:
+                    dest = _strip_wrapping_quotes(a)
+            targets.append(dest or ".")
+    return targets
+
+
 def _extract_archive_targets_segment(seg: str) -> List[str]:
-    """Estrae la directory destinazione per comandi di estrazione archivio (o '.' se omessa)."""
+    """Estrae la directory destinazione per comandi di estrazione archivio (escludendo RO search)."""
     if not _ARCHIVE_EXTRACT_RE.search(seg):
         return []
-    targets: List[str] = []
-    if "unpack_archive(" in seg.lower():
-        for m in re.finditer(r"\bunpack_archive\s*\(", seg, re.IGNORECASE):
-            bal = _extract_balanced_parens(seg, m.end() - 1)
-            if bal is not None:
-                p_args = _split_top_level_args(bal[0].strip())
-                dest = ""
-                for idx_a, a in enumerate(p_args):
-                    if re.match(r"^extract_dir\s*=", a, re.IGNORECASE):
-                        dest = _strip_wrapping_quotes(a.split("=", 1)[1])
-                        break
-                    if idx_a == 1 and "=" not in a:
-                        dest = _strip_wrapping_quotes(a)
-                targets.append(dest or ".")
-        if targets:
-            return targets
-
     tokens = _tokenize_shell_tokens(seg)
-    if not tokens:
+    if tokens is None:
         return ["."]
+    if not tokens:
+        return []
     words = [u for _, u, _ in tokens]
     first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
     v0 = _norm_cmd_verb(words[first_idx])
+    if v0 in _RO_SEARCH_ARCHIVE_EXEMPT:
+        return []
+    if "unpack_archive(" in seg.lower():
+        if unpack_targets := _extract_unpack_archive_calls(seg):
+            return unpack_targets
     if v0 not in _ARCHIVE_VERBS:
-        return ["."]
+        return []
 
+    targets: List[str] = []
     i, n, pos_args = first_idx + 1, len(words), []
     while i < n:
         w = words[i]

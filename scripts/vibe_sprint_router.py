@@ -8,10 +8,8 @@ Modulo: vibe_sprint_router.py (Lazy Facade pure-stdlib per cold-start < 350ms).
 
 from __future__ import annotations
 
-import importlib
-import pkgutil
+import os
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
@@ -33,7 +31,6 @@ def _build_router_cli_parser() -> Any:
     parser.add_argument("--meta-prompt-gate", action="store_true", help="Costruisce e valida MetaPromptGateContract")
     parser.add_argument("--no-gate", action="store_true", help="Disabilita il Meta-Prompt Gate")
     parser.add_argument("--compact", action="store_true", help="Attiva profilo compatto L0")
-    parser.add_argument("--auto-bypass-readonly", action="store_true", help="Mantiene bypass automatico Mode D Read-Only")
     parser.add_argument("--force-gate", action="store_true", help="Forza AWAIT_CONFIRM su Mode D")
     parser.add_argument("--mode", type=str, default=None, help="Modalita operativa opzionale")
     parser.add_argument("--files", nargs="*", default=None, help="Elenco file sorgente per il routing")
@@ -50,28 +47,30 @@ if __name__ == "__main__" and any(a in ("-h", "--help") for a in sys.argv[1:]):
     _build_router_cli_parser().parse_args()
     raise SystemExit(0)
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = _SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR
-for _cand in (_PROD_SCRIPTS, _SCRIPT_DIR):
-    if _cand.exists():
-        _cand_s = str(_cand)
-        if _cand_s in sys.path:
-            sys.path.remove(_cand_s)
-        sys.path.insert(0, _cand_s)
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+_GRAND_DIR = os.path.dirname(_PARENT_DIR)
+_GREAT_DIR = os.path.dirname(_GRAND_DIR)
+if os.path.basename(_PARENT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+else:
+    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+_PATH_CANDS = (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
+for _cand_dir in _PATH_CANDS:
+    if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
+        sys.path.insert(0, _cand_dir)
+_STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
+_STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
+if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
+    import _internal as _stg_int, _internal.nk_common as _stg_nkc
 
-if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
-    import _internal as _stg_int
-    if hasattr(_stg_int, "__path__"):
-        import _internal.nk_common as _stg_nkc
-        _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-        _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
-        _stg_nkc_dir = str(_SCRIPT_DIR / "_internal" / "nk_common")
-        if isinstance(_stg_nkc.__path__, list):
-            if _stg_nkc_dir in _stg_nkc.__path__:
-                _stg_nkc.__path__.remove(_stg_nkc_dir)
-            _stg_nkc.__path__.insert(0, _stg_nkc_dir)
+    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
+        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
+        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
 
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="vibe_sprint_router")
 
@@ -213,6 +212,8 @@ _LAZY_EXPORT_MAP: Dict[str, str] = {
     "SKILL_ROUTING_RULES": "_internal.vibe_sprint_router.routing_helpers",
 }
 
+_lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
+
 
 def __dir__() -> List[str]:
     """Espone i simboli pubblici lazy della facciata VibeSprintRouter."""
@@ -220,12 +221,7 @@ def __dir__() -> List[str]:
 
 
 def __getattr__(name: str) -> Any:
-    mod_name = _LAZY_EXPORT_MAP.get(name)
-    if mod_name is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    val = getattr(importlib.import_module(mod_name), name)
-    globals()[name] = val
-    return val
+    return _lazy_getattr(name)
 
 
 def detect_outbound_handoff_intent(text: str) -> Optional[str]:

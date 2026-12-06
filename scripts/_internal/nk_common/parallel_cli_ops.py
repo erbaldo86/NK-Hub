@@ -32,7 +32,17 @@ def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dic
     if isinstance(raw_seq, bool):
         raise ValueError("base_repo_seq non puo essere booleano.")
     ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else 30.0
-    rec = register_lane(root, eff_lane, _first_str(inp, "owner_cid", "conversation_id", "parent_cid"), parent_cid=inp.get("parent_cid"), authorized_cids=inp.get("authorized_cids") or (), claim_ttl_sec=ttl, base_repo_seq=int(raw_seq) if raw_seq is not None else -1, declared_write_set=inp.get("declared_write_set") or ())
+    reg_kw: Dict[str, Any] = {
+        "parent_cid": inp.get("parent_cid"),
+        "authorized_cids": inp.get("authorized_cids") or (),
+        "claim_ttl_sec": ttl,
+        "base_repo_seq": int(raw_seq) if raw_seq is not None else -1,
+        "declared_write_set": inp.get("declared_write_set") or (),
+        "preserve_children": bool(inp.get("refresh", False)),
+    }
+    if inp.get("lease_ttl_sec") is not None:
+        reg_kw["lease_ttl_sec"] = float(inp["lease_ttl_sec"])
+    rec = register_lane(root, eff_lane, _first_str(inp, "owner_cid", "conversation_id", "parent_cid"), **reg_kw)
     secret = rec.pop("claim_secret", None)
     out: Dict[str, Any] = {"status": "OK", "step": "lane-register", "lane_id": rec["lane_id"], "record": rec}
     if secret:
@@ -40,12 +50,19 @@ def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dic
     return out
 
 
+def _build_claim_refresh_kwargs(inp: Dict[str, Any], secret: Any) -> Dict[str, Any]:
+    ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else 30.0
+    lease_kw: Dict[str, Any] = {"claim_ttl_sec": ttl, "claim_token": str(secret) if secret else None}
+    if inp.get("lease_ttl_sec") is not None:
+        lease_kw["lease_ttl_sec"] = float(inp["lease_ttl_sec"])
+    return lease_kw
+
+
 def _handle_lane_claim(root: Path, eff_lane: str, inp: Dict[str, Any], stdin_secret: Optional[str]) -> Dict[str, Any]:
     secret = stdin_secret or inp.get("claim_secret") or inp.get("claim_token")
     if bool(inp.get("refresh", False)) or not secret:
         cid = _first_str(inp, "conv_id", "conversation_id", "owner_cid", "child_cid")
-        ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else 30.0
-        rec = refresh_lane_claim(root, eff_lane, cid, claim_ttl_sec=ttl, claim_token=str(secret) if secret else None)
+        rec = refresh_lane_claim(root, eff_lane, cid, **_build_claim_refresh_kwargs(inp, secret))
     else:
         cid = _first_str(inp, "child_cid", "conv_id", "conversation_id")
         parent = inp.get("parent_cid")
@@ -130,6 +147,19 @@ def _run_conflicts_mode(root: Path, parsed: Any) -> Dict[str, Any]:
     return _scan_lane_map_conflicts(root, parsed if isinstance(parsed, dict) else _discover_staged_lanes_write_sets(root), predict_lane_conflicts)
 
 
+def _extract_wave_kwargs(parsed: Any) -> Dict[str, Any]:
+    if not isinstance(parsed, dict):
+        return {}
+    kw: Dict[str, Any] = {}
+    for k in ("max_lanes", "max_ro_per_wave"):
+        if k in parsed and parsed[k] is not None:
+            kw[k] = int(parsed[k])
+    for k in ("parent_lane_prefix", "acs_zone"):
+        if k in parsed and parsed[k] is not None:
+            kw[k] = str(parsed[k])
+    return kw
+
+
 def _run_waves_mode(root: Path, parsed: Any) -> Dict[str, Any]:
     from _internal.nk_common.dag_wave_scheduler import compute_parallel_waves
     from schemas.dual_ledgers_models import TaskDAGNode
@@ -144,8 +174,7 @@ def _run_waves_mode(root: Path, parsed: Any) -> Dict[str, Any]:
             declared_write_set=it.get("declared_write_set") or (), target_repo_root=it.get("target_repo_root"),
         ) for it in items
     ]
-    kw = {k: (int(parsed[k]) if k == "max_lanes" else str(parsed[k])) for k in ("max_lanes", "parent_lane_prefix") if isinstance(parsed, dict) and k in parsed}
-    return {"status": "PASS", "mode": "waves", **compute_parallel_waves(nodes, **kw).model_dump()}
+    return {"status": "PASS", "mode": "waves", **compute_parallel_waves(nodes, **_extract_wave_kwargs(parsed)).model_dump()}
 
 
 def run_preflight_conflicts_or_waves(mode: str, root: Path, plans_json: Optional[str] = None) -> Dict[str, Any]:

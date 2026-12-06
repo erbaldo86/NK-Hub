@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.isolated_test_runner import _kill_detached_tree, win32_detached_flags
 from _internal.nk_common.pytest_parallel import run_parallel_pytest_shards, should_use_parallel_shards
@@ -32,25 +32,37 @@ def _count_dot_progress(pt_combined: str) -> int:
     )
 
 
+def _extract_non_pass_counts(source: Union[str, Dict[str, Any]], returncode: int) -> Tuple[int, int, int]:
+    """Estrae (skipped, deselected, failed) da log testuale o dizionario JUnit normalizzato."""
+    if isinstance(source, dict):
+        skipped = int(source.get("skipped", 0)) + int(source.get("xfailed", 0))
+        deselected = int(source.get("deselected", 0))
+        failed = int(source.get("failed", 0)) + int(source.get("errors", 0))
+    else:
+        skipped = _extract_re_int(r"(\d+)\s+skipped", source) + _extract_re_int(r"(\d+)\s+xfailed", source)
+        deselected = _extract_re_int(r"(\d+)\s+deselected", source)
+        failed = _extract_re_int(r"(\d+)\s+failed", source) + _extract_re_int(r"(\d+)\s+errors?", source)
+    if returncode != 0 and failed == 0:
+        failed = 1
+    return skipped, deselected, failed
+
+
 def _build_pytest_metrics(
     returncode: int, raw_out: str, raw_err: str, duration: float
 ) -> Dict[str, Any]:
-    """Estrae conteggi pytest ed applica gate anti-gaming su zero test o skip."""
+    """Estrae conteggi pytest ed applica gate anti-gaming su zero test, skip o deselected."""
     pt_combined = f"{raw_out}\n{raw_err}"
     pt_passed_cnt = _extract_re_int(r"(\d+)\s+passed", pt_combined)
     if pt_passed_cnt == 0 and returncode == 0:
         pt_passed_cnt = _count_dot_progress(pt_combined)
-    pt_skipped_cnt = _extract_re_int(r"(\d+)\s+skipped", pt_combined) + _extract_re_int(r"(\d+)\s+xfailed", pt_combined)
-    pt_failed_cnt = _extract_re_int(r"(\d+)\s+failed", pt_combined) + _extract_re_int(r"(\d+)\s+errors?", pt_combined) + pt_skipped_cnt
-    if returncode != 0 and pt_failed_cnt == 0:
-        pt_failed_cnt = 1
-    pt_total_cnt = pt_passed_cnt + pt_failed_cnt
+    pt_skipped_cnt, pt_deselected_cnt, pt_failed_cnt = _extract_non_pass_counts(pt_combined, returncode)
+    pt_total_cnt = pt_passed_cnt + pt_failed_cnt + pt_skipped_cnt + pt_deselected_cnt
     no_tests = returncode == 5 or pt_total_cnt == 0
-    pt_passed = returncode == 0 and not no_tests and pt_skipped_cnt == 0 and pt_passed_cnt > 0
+    pt_passed = returncode == 0 and not no_tests and pt_skipped_cnt == 0 and pt_deselected_cnt == 0 and pt_passed_cnt > 0
     res: Dict[str, Any] = {
         "executed": True, "passed": pt_passed, "exit_code": returncode, "no_tests_collected": no_tests,
         "tests_passed": pt_passed_cnt, "tests_failed": pt_failed_cnt, "tests_skipped": pt_skipped_cnt,
-        "tests_total": pt_total_cnt, "duration_s": round(duration, 3),
+        "tests_deselected": pt_deselected_cnt, "tests_total": pt_total_cnt, "duration_s": round(duration, 3),
         "stdout": _truncate_utf8_bytes(raw_out, DAST_MAX_OUTPUT_BYTES),
         "stderr": _truncate_utf8_bytes(raw_err, DAST_MAX_OUTPUT_BYTES),
     }
@@ -67,16 +79,14 @@ def _build_parallel_pytest_metrics(par: Dict[str, Any], junit_p: Path) -> Dict[s
     except (OSError, ValueError):
         parsed = parse_pytest_summary(log_txt, "", junit_xml_path=None)
     passed = int(parsed.get("passed", 0))
-    skipped = int(parsed.get("skipped", 0)) + int(parsed.get("xfailed", 0))
-    failed = int(parsed.get("failed", 0)) + int(parsed.get("errors", 0)) + skipped
-    if rc != 0 and failed == 0:
-        failed = 1
-    total = passed + failed
+    skipped, deselected, failed = _extract_non_pass_counts(parsed, rc)
+    total = passed + failed + skipped + deselected
     no_tests, timed_out = (rc == 5 or total == 0), bool(par.get("timed_out"))
-    pt_passed = rc == 0 and not timed_out and not no_tests and skipped == 0 and passed > 0
+    pt_passed = rc == 0 and not timed_out and not no_tests and skipped == 0 and deselected == 0 and passed > 0
     res: Dict[str, Any] = {
         "executed": True, "passed": pt_passed, "exit_code": rc, "no_tests_collected": no_tests,
-        "tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped, "tests_total": total,
+        "tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped,
+        "tests_deselected": deselected, "tests_total": total,
         "duration_s": round(float(par.get("duration_s", 0.0) or 0.0), 3),
         "stdout": _truncate_utf8_bytes(log_txt, DAST_MAX_OUTPUT_BYTES), "stderr": "",
         "workers_used": int(par.get("workers_used", 0) or 0),

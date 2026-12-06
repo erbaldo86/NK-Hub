@@ -25,6 +25,7 @@ from _internal.ast_guard_validator.quality_diff_rules import (
     QualityDiffViolation,
     extract_function_metrics,
 )
+from _internal.ast_guard_validator.structural_loc_rules import check_script_max_loc
 from _internal.ast_guard_validator.test_anti_megatest_rules import (
     check_test_file_anti_megatest,
     is_canonical_grid_test_path,
@@ -79,6 +80,7 @@ def check_python_quality_diff(
                 exemptions=("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",),
             )
         )
+    violations.extend(check_script_max_loc(post_code, target_file))
     return violations
 
 

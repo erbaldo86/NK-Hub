@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -12,7 +11,6 @@ from _internal.nk_registry_indexer.taxonomy import (
     CRIT01_FORBIDDEN_TOOLS,
     _DEFAULT_WORKSPACE_ROOT,
 )
-
 
 
 def sha256_matches_eol_normalized_impl(

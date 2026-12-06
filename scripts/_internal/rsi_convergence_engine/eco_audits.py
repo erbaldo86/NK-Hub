@@ -60,7 +60,7 @@ def _logical_md_rel(md_file: Path, root: Path) -> str:
 
 def _should_check_ste100(md_file: Path, content: str, logical_rel: str, canonical_profile: str, has_skills_hub: bool) -> bool:
     if has_skills_hub:
-        if canonical_profile == "ste100_rsi" or md_file.name == "PATCH_NOTES.md" or logical_rel.startswith((".agents/agents/", "nk_genome/")):
+        if canonical_profile == "ste100_rsi" or md_file.name == "PATCH_NOTES.md" or logical_rel.startswith((".agents/agents/", ".agents/plugins/nk-gate/agents/", "nk_genome/")):
             return True
         return logical_rel.startswith(".agents/skills/") and any(m in content for m in _VERSION_MARKERS)
     if canonical_profile in ("ste100_rsi", "spec_rsi") or ".agents" in md_file.parts or md_file.name in ("SKILL.md", "PATCH_NOTES.md"):
@@ -74,6 +74,13 @@ def _is_active_audit_doc(md_name: str, logical_rel: str, is_skill: bool, is_agen
     return (is_skill or is_agent or logical_rel.startswith("nk_genome/")) if has_skills_hub else logical_rel.startswith((".agents/", "nk_genome/"))
 
 
+def _is_agent_manifest_md(md_file: Path, logical_rel: str) -> bool:
+    return (
+        logical_rel.startswith(".agents/plugins/nk-gate/agents/")
+        or (logical_rel.startswith(".agents/agents/") and md_file.name == "agent.md")
+    )
+
+
 def _audit_single_markdown_file(
     md_file: Path, root: Path, resolve_fn: Any, canonical_profile: str, deleted_rel: Set[str], has_skills_hub: bool, state: Dict[str, Any],
 ) -> None:
@@ -83,10 +90,11 @@ def _audit_single_markdown_file(
         return
     logical_rel = _logical_md_rel(md_file, root)
     content = raw_bytes.decode("utf-8", errors="replace")
-    is_skill, is_agent = logical_rel.startswith(".agents/skills/"), logical_rel.startswith(".agents/agents/")
+    is_skill = logical_rel.startswith(".agents/skills/")
+    is_agent = logical_rel.startswith((".agents/agents/", ".agents/plugins/nk-gate/agents/"))
     if is_skill and md_file.name == "SKILL.md":
         state["skills"] += 1
-    if is_agent and md_file.name == "agent.md":
+    if _is_agent_manifest_md(md_file, logical_rel):
         state["agents"] += 1
     if _should_check_ste100(md_file, content, logical_rel, canonical_profile, has_skills_hub):
         ste_res = verify_ste100_compliance(content)
@@ -99,14 +107,24 @@ def _audit_single_markdown_file(
     state["phantom"].extend(p_scripts)
 
 
+def _collect_deduped_agents_md(root: Path, lane_id: Optional[str], staging_dir: Optional[Path]) -> List[Path]:
+    plugin_agents = _collect_overlay_md_files(root, ".agents/plugins/nk-gate/agents", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
+    seen_ssot = {p.stem for p in plugin_agents}
+    legacy_agents = [
+        p for p in _collect_overlay_md_files(root, ".agents/agents", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
+        if not (p.name == "agent.md" and p.parent.name in seen_ssot)
+    ]
+    return [*plugin_agents, *legacy_agents]
+
+
 def _collect_md_candidates_for_audit(
     root: Path, resolve_fn: Any, has_skills_hub: bool, lane_id: Optional[str], staging_dir: Optional[Path],
 ) -> List[Path]:
     if not has_skills_hub:
         return _collect_overlay_md_files(root, "", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
-    md_candidates: List[Path] = []
-    for sub in (".agents/skills", ".agents/agents", "nk_genome"):
-        md_candidates.extend(_collect_overlay_md_files(root, sub, recursive=True, lane_id=lane_id, staging_dir=staging_dir))
+    md_candidates = _collect_overlay_md_files(root, ".agents/skills", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
+    md_candidates.extend(_collect_deduped_agents_md(root, lane_id, staging_dir))
+    md_candidates.extend(_collect_overlay_md_files(root, "nk_genome", recursive=True, lane_id=lane_id, staging_dir=staging_dir))
     for doc_rel in ("nk_genome/PATCH_NOTES.md", "nk_docs_and_setup/README.md"):
         cand = resolve_fn(root, doc_rel)
         if cand.is_file():
@@ -167,7 +185,12 @@ def audit_gt14_governance_impl(
     root: Path, measured_components: List[str], violations: List[str], *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
     """Verifica governance GT-14 / CRIT-01 tramite NKRegistryIndexer."""
-    if not (_collect_overlay_md_files(root, ".agents/agents", True, lane_id=lane_id, staging_dir=staging_dir) or _collect_overlay_md_files(root, ".agents/skills", True, lane_id=lane_id, staging_dir=staging_dir)):
+    has_agents = (
+        _collect_overlay_md_files(root, ".agents/plugins/nk-gate/agents", True, lane_id=lane_id, staging_dir=staging_dir)
+        or _collect_overlay_md_files(root, ".agents/agents", True, lane_id=lane_id, staging_dir=staging_dir)
+        or _collect_overlay_md_files(root, ".agents/skills", True, lane_id=lane_id, staging_dir=staging_dir)
+    )
+    if not has_agents:
         return [], {"passed": True, "skipped": True, "reason": "no_agents_or_skills_md_files", "agents_checked": 0, "skills_checked": 0, "issues": []}
     try:
         nri_cls = _load_nk_registry_indexer_cls(root, **build_lane_optional_kwargs(_load_nk_registry_indexer_cls, {}, lane_id=lane_id, staging_dir=staging_dir))
@@ -186,29 +209,60 @@ def audit_gt14_governance_impl(
         return gt14_issues, {"passed": False, "issues": gt14_issues}
 
 
+def _check_ssot_manifest_parity(
+    indexer: Any, agent_name: str, src_p: Path, manifest: Optional[Dict[str, Any]], mismatches: List[str], local_viols: List[str],
+) -> None:
+    """Verifica SHA-256 tra manifesto Single-SSOT in plugins/nk-gate/agents/ e manifesto."""
+    if not manifest or "native_agents_index" not in manifest:
+        return
+    m_agents = manifest.get("native_agents_index", {})
+    if agent_name not in m_agents:
+        mismatches.append(agent_name)
+        local_viols.append(f"Agente Single-SSOT mancante dal manifesto: {agent_name}")
+        return
+    rec_sha = str(m_agents[agent_name].get("sha256", ""))
+    if not indexer._sha256_matches_eol_normalized(src_p, indexer._compute_sha256(src_p), rec_sha):
+        mismatches.append(agent_name)
+        local_viols.append(f"Drift manifesto Single-SSOT per {agent_name}: eseguire nk_registry_indexer.py --sync")
+
+
+def _audit_single_agent_parity(
+    indexer: Any, agent_name: str, src_p: Path, manifest: Optional[Dict[str, Any]],
+    deleted_rel: Set[str], mismatches: List[str], local_viols: List[str],
+) -> None:
+    rel_twin = f".agents/plugins/nk-gate/agents/{agent_name}.md"
+    if src_p.parent.name == "agents" and src_p.parent.parent.name == "nk-gate":
+        if rel_twin in deleted_rel or not src_p.is_file():
+            mismatches.append(agent_name)
+            local_viols.append(f"Manifesto Single-SSOT mancante o eliminato: {rel_twin}")
+        else:
+            _check_ssot_manifest_parity(indexer, agent_name, src_p, manifest, mismatches, local_viols)
+        return
+    stg_twin = indexer.stage_dir / rel_twin
+    twin_p = stg_twin if stg_twin.is_file() else (indexer.workspace_root / rel_twin)
+    if rel_twin in deleted_rel or not twin_p.is_file():
+        mismatches.append(agent_name)
+        local_viols.append(f"Manifesto gemello mancante o eliminato: {rel_twin}")
+    elif not indexer._sha256_matches_eol_normalized(twin_p, indexer._compute_sha256(twin_p), indexer._compute_sha256(src_p)):
+        mismatches.append(agent_name)
+        local_viols.append(f"Drift manifesto gemello per {agent_name}: eseguire nk_registry_indexer.py --sync")
+
+
 def _fallback_twin_parity(indexer: Any) -> Dict[str, Any]:
     agent_map, deleted_rel = indexer._collect_priority_native_agents(), indexer._load_staging_deleted_paths()
+    manifest = indexer.load_manifest() if hasattr(indexer, "load_manifest") else None
     mismatches, local_viols = [], []
     for agent_name in sorted(agent_map.keys()):
         src_p, _ = agent_map[agent_name]
-        rel_twin = f".agents/plugins/nk-gate/agents/{agent_name}.md"
-        stg_twin = indexer.stage_dir / rel_twin
-        twin_p = stg_twin if stg_twin.is_file() else (indexer.workspace_root / rel_twin)
-        if rel_twin in deleted_rel or not twin_p.is_file():
-            mismatches.append(agent_name)
-            local_viols.append(f"Manifesto gemello mancante o eliminato: {rel_twin}")
-        elif not indexer._sha256_matches_eol_normalized(twin_p, indexer._compute_sha256(twin_p), indexer._compute_sha256(src_p)):
-            mismatches.append(agent_name)
-            local_viols.append(f"Drift manifesto gemello per {agent_name}: eseguire nk_registry_indexer.py --sync")
+        _audit_single_agent_parity(indexer, agent_name, src_p, manifest, deleted_rel, mismatches, local_viols)
     return {"passed": not mismatches, "skipped": False, "checked_agents": len(agent_map), "mismatches": mismatches, "violations": local_viols}
 
 
 def audit_twin_manifest_parity_impl(root: Path, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Dict[str, Any]:
-    """Delega a NKRegistryIndexer la verifica di parita tra agent.md e plugin nk-gate."""
+    """Audit Single-SSOT plugins/nk-gate/agents/*.md contro il manifesto e fallback twin parity legacy."""
     stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
-    agents_ok = any(d.is_dir() for d in (stg_dir / ".agents" / "agents", root / ".agents" / "agents"))
     twins_ok = any(d.is_dir() for d in (stg_dir / ".agents" / "plugins" / "nk-gate" / "agents", root / ".agents" / "plugins" / "nk-gate" / "agents"))
-    if not agents_ok or not twins_ok:
+    if not twins_ok:
         return {"passed": True, "skipped": True, "checked_agents": 0, "mismatches": [], "violations": []}
     nri_cls = _load_nk_registry_indexer_cls(root, **build_lane_optional_kwargs(_load_nk_registry_indexer_cls, {}, lane_id=lane_id, staging_dir=staging_dir))
     if nri_cls is None:

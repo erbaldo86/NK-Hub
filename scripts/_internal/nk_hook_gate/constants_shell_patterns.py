@@ -172,7 +172,8 @@ _AUTH_PY_TOK_RE = (
 _AUTH_SCRIPT_NAMES = (
     r"(?:win32_2pc_engine|nk_registry_indexer|healing_snapshot_rollback|"
     r"ast_repo_mapper|ast_guard_validator|dast_sandbox_runner|platform_runner|"
-    r"nk_transcript_tools|vibe_sprint_router|external_project_scaffolder|builder_mutation_gate|tensor_rsi)"
+    r"nk_transcript_tools|vibe_sprint_router|external_project_scaffolder|builder_mutation_gate|tensor_rsi|"
+    r"quality_baseline_manager)"
 )
 _AUTH_SCRIPT_TOK_RE = (
     rf'(?:"(?:[^"\n\r;|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py"|'
@@ -180,7 +181,7 @@ _AUTH_SCRIPT_TOK_RE = (
     rf"(?:[^\s\"';|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py)"
 )
 _AUTH_SCRIPT_RE = re.compile(
-    rf"^\s*{_AUTH_PY_TOK_RE}\s+(?:-[a-zA-Z0-9]+\s+)*{_AUTH_SCRIPT_TOK_RE}(?=$|\s)",
+    rf"^\s*{_AUTH_PY_TOK_RE}\s+(?:-X\s+[a-zA-Z0-9_=-]+\s+|-[a-zA-Z0-9]+\s+)*{_AUTH_SCRIPT_TOK_RE}(?=$|\s)",
     re.IGNORECASE,
 )
 _MCP_MUTATING_TOOL_RE = re.compile(

@@ -7,7 +7,7 @@ import ast
 import re
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.grid_tia_audit import (  # noqa: F401
     _audit_manifest_paths, _audit_single_grid, _collect_active_tests,

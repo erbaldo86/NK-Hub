@@ -20,7 +20,6 @@ from _internal.ast_repo_mapper.graph_linker import (  # noqa: F401
     link_cross_module_edges_impl,
 )
 from _internal.ast_repo_mapper.map_rendering import (
-    compact_sig_for_ste100_impl,
     render_expanded_module_impl,  # noqa: F401
     render_inline_compact_module_impl,  # noqa: F401
     render_two_tier_map_impl,
@@ -245,11 +244,6 @@ class RepoMapGenerator:
     ) -> None:
         """Collega nella Passata 2 gli archi CALL verso simboli definiti nel progetto."""
         link_cross_file_calls_impl(graph, scope_calls)
-
-    @classmethod
-    def _compact_sig_for_ste100(cls, sig: str, max_words: int = 16) -> str:
-        """Garantisce che ogni firma renderizzata rispetti il limite di 20 parole STE100."""
-        return compact_sig_for_ste100_impl(sig, max_words=max_words)
 
     @classmethod
     def _render_two_tier_map(

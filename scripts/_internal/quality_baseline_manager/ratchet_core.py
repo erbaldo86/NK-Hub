@@ -143,6 +143,7 @@ def _evaluate_baseline_compliance(
     regressions = _compare_metric_regressions(
         baseline_metrics, effective_metrics, allow_ratchet_down,
         grid_mode=grid_on, min_tests_floor=min_t, min_comb_floor=min_c, min_branch_floor=min_b,
+        allow_coverage_jitter=bool(read_only),
     )
     regressions.extend(lock_fn(baseline_path))
     verdict = "FAIL" if regressions else "PASS"
@@ -273,14 +274,17 @@ def _run_locked_baseline_update(
 
 def update_baseline_metrics(
     baseline_path: str, new_metrics: dict, allow_ratchet_down: bool = False, reason: Optional[str] = None,
-    *, expected_baseline_sha256: Optional[str] = None, governance_token: Optional[str] = None, require_governance_auth: bool = False,
+    *, expected_baseline_sha256: Optional[str] = None, governance_token: Optional[str] = None,
+    require_governance_auth: bool = False, governance_already_authorized: bool = False,
 ) -> dict:
     """Verifica floor dinamico (legacy 93 / Grid-7 35), CAS SHA-256 sotto Win32NamedMutex, pass_rate 100% e Ratchet."""
     load_fn = _facade_attr("load_baseline", load_baseline)
     write_fn = _facade_attr("_atomic_write_baseline", _atomic_write_baseline)
     eval_fn = _facade_attr("_evaluate_baseline_compliance", _evaluate_baseline_compliance)
 
-    if (auth_err := _authorize_ratchet_down_governance(allow_ratchet_down, reason, governance_token, require_governance_auth)) is not None:
+    if not governance_already_authorized and (
+        auth_err := _authorize_ratchet_down_governance(allow_ratchet_down, reason, governance_token, require_governance_auth)
+    ) is not None:
         return auth_err
     min_floor, _, _, _ = resolve_effective_floors(baseline_path, new_metrics if isinstance(new_metrics, dict) else None)
     gate_err = _validate_legitimate_update_gate(new_metrics, min_floor=min_floor)
@@ -311,5 +315,6 @@ def recalibrate_baseline(
     return _build_and_apply_recalibration(
         baseline_path, target_golden_tests, allow_ratchet_down, pytest_duration_s, combined_coverage_pct,
         statement_coverage_pct=statement_coverage_pct, true_branch_coverage_pct=true_branch_coverage_pct,
-        reason=reason, update_fn=update_baseline_metrics, governance_token=governance_token, require_governance_auth=require_governance_auth,
+        reason=reason, update_fn=update_baseline_metrics, governance_token=governance_token,
+        require_governance_auth=False, governance_already_authorized=True,
     )

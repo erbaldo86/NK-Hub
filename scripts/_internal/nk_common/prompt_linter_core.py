@@ -88,7 +88,7 @@ def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
                     "ROLE_FUSION_OR_MISSING_DELEGATION",
                 )
                 ap2_role_emitted = True
-        has_subagent_deleg = any(d in low for d in ("define_subagent", "invoke_subagent"))
+        has_subagent_deleg = any(d in low for d in ("define_subagent", "invoke_subagent", "swarm", "run_workflow", "teamwork"))
         if not ap2_role_emitted:
             has_ctrl = any(
                 k in low
@@ -199,8 +199,8 @@ def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
             "HOLDOUT_SET_B_LEAK_TO_BUILDER",
         )
 
-    # AP-9: Spoofing <env_capsule> in prompt iniziale senza !diretto o invoke_subagent
-    if "<env_capsule>" in low and "!diretto" not in low and "invoke_subagent" not in low:
+    # AP-9: Spoofing <env_capsule> in prompt iniziale senza !diretto o delega orchestrata
+    if "<env_capsule>" in low and not any(d in low for d in ("!diretto", "invoke_subagent", "swarm", "run_workflow", "teamwork")):
         has_user_spoof_markers = any(
             m in low
             for m in (

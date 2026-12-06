@@ -202,6 +202,28 @@ def get_skill_mode_map(
     return modes
 
 
+def _count_agents_fallback(base_root: Path) -> int:
+    """Conta gli agenti Single-SSOT in plugins/nk-gate/agents/*.md con fallback legacy."""
+    plugin_names = {
+        p.stem
+        for base in (
+            base_root / ".staging" / ".agents" / "plugins" / "nk-gate" / "agents",
+            base_root / ".agents" / "plugins" / "nk-gate" / "agents",
+        )
+        if base.is_dir()
+        for p in base.glob("*.md")
+    }
+    if plugin_names:
+        return len(plugin_names)
+    legacy_names = {
+        p.parent.name
+        for base in (base_root / ".staging" / ".agents" / "agents", base_root / ".agents" / "agents")
+        if base.is_dir()
+        for p in base.glob("*/agent.md")
+    }
+    return len(legacy_names)
+
+
 def get_catalog_counts(
     workspace_root: Optional[Union[str, Path]] = None,
 ) -> Dict[str, int]:
@@ -212,11 +234,7 @@ def get_catalog_counts(
     skills_n = len(fm_map) if fm_map else len(manifest.get("skills_index", {}))
     agents_n = len(manifest.get("native_agents_index", {}))
     if agents_n == 0:
-        for base in (base_root / ".staging" / ".agents" / "agents", base_root / ".agents" / "agents"):
-            if base.is_dir():
-                agents_n = len(list(base.glob("*/agent.md")))
-                if agents_n:
-                    break
+        agents_n = _count_agents_fallback(base_root)
     nodes_n = len(get_dashboard_node_map(base_root))
     if workspace_root is not None and skills_n == 0 and agents_n == 0:
         hub_root = _resolve_base_root(None)

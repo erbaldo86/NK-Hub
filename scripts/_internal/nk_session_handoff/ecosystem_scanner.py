@@ -7,10 +7,11 @@ import difflib
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.epistemic_firewall_rules import redact_pii_deterministic
 from _internal.nk_common.facade_boot import resolve_facade_attr
+from _internal.nk_common.lane_registry import list_active_lanes
 from _internal.nk_common.paths import (
     is_nk_proget_locale_path,
     is_nk_proget_online_path,
@@ -27,6 +28,7 @@ from _internal.nk_session_handoff.lane_isolation import (
     resolve_lane_prod_counterpart,
 )
 from _internal.nk_session_handoff.session_state import _compute_workspace_state_sha256, _hash_file_cached, _read_fastguard_session_start_ns, resolve_baseline_verification_source
+from _internal.nk_session_handoff.session_state_helpers import _collect_orch_tree_active_cids
 
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
 
@@ -151,6 +153,42 @@ def _read_file_sha256(path: Path) -> Optional[str]:
         return None
 
 
+def _lane_record_cids(rec: Mapping[str, Any]) -> Set[str]:
+    cids = {str(rec.get(k) or "").strip() for k in ("owner_cid", "parent_cid", "claimed_by")}
+    for lk in ("authorized_cids", "child_cids"):
+        cids.update(str(v or "").strip() for v in (rec.get(lk) or ()))
+    return {c for c in cids if c and not c.startswith("default_") and c.lower() != "auto"}
+
+
+def _collect_verified_swarm_cids(repo_root: Optional[Path], seed_cids: Set[str]) -> Set[str]:
+    """Restituisce i CID sibling verificati su lane attive o orch_tree_*.json condivisi."""
+    if repo_root is None or not seed_cids:
+        return set()
+    repo_res = Path(repo_root).resolve()
+    cohort = set(seed_cids) | _collect_orch_tree_active_cids(repo_res, filter_cids=seed_cids)
+    try:
+        lanes = list_active_lanes(repo_res, redact_owner=False)
+    except (OSError, ValueError, TimeoutError):
+        return cohort
+    active_recs = [r for r in lanes.values() if isinstance(r, dict) and r.get("active") is True]
+    parents = {str(r.get("parent_cid") or "").strip() for r in active_recs if _lane_record_cids(r) & cohort}
+    parents.discard("")
+    for rec in active_recs:
+        rec_cids = _lane_record_cids(rec)
+        if (rec_cids & cohort) or (str(rec.get("parent_cid") or "").strip() in parents):
+            cohort.update(rec_cids)
+    return cohort
+
+
+def _collect_swarm_exempt_cids(
+    repo_res: Path, cid_clean: str, exempt_cids: Optional[Sequence[str]],
+) -> Tuple[Set[str], Optional[Sequence[str]]]:
+    """Raccoglie i CID sibling verificati e la relativa lista ordinata di esenzione."""
+    base_own = {c for c in _build_exempt_cid_set(cid_clean, exempt_cids) if not c.startswith("default_")}
+    own_cids = _collect_verified_swarm_cids(repo_res, base_own) if base_own else set()
+    return own_cids, (sorted(own_cids) if own_cids else exempt_cids)
+
+
 def _classify_staging_ownership(
     rel_sub: str,
     mtime_ns: int,
@@ -160,23 +198,26 @@ def _classify_staging_ownership(
     session_start_ns: int,
     repo_root: Optional[Path] = None,
 ) -> str:
-    if repo_root is not None and (lane_own := classify_lane_staging_rel(repo_root, rel_sub, own_cids)) is not None:
+    eff_own = _collect_verified_swarm_cids(repo_root, own_cids)
+    if repo_root is not None and (lane_own := classify_lane_staging_rel(repo_root, rel_sub, eff_own)) is not None:
         return lane_own
     if not cond_repo or conc_detected:
         return "EXTERNAL_CONCURRENT"
-    is_own_sess = any(rel_sub.startswith(f"sessions/{c}/") or f"/sessions/{c}/" in f"/{rel_sub}" for c in own_cids)
+    is_own_sess = any(rel_sub.startswith(f"sessions/{c}/") or f"/sessions/{c}/" in f"/{rel_sub}" for c in eff_own)
     return "OWN_SESSION" if (is_own_sess or (session_start_ns > 0 and mtime_ns >= session_start_ns)) else "EXTERNAL_CONCURRENT"
 
 
 def _walk_staging_with_tracking(repo_root: Path, current_cid: str, target_repo_ids: Sequence[str], session_start_ns: int, exempt_cids: Optional[Sequence[str]] = None) -> Tuple[List[Dict[str, Any]], bool, List[str], Optional[str], Optional[str], str]:
     """Esegue walk .staging/ e ispezione tracking in una singola passata."""
     repo_res, cid_clean = Path(repo_root).resolve(), _clean_str(current_cid)
-    conc_det, conc_cids, anc_warn, last_cid, rec_sha = _inspect_tracking_state(repo_res, cid_clean, session_start_ns, exempt_cids=exempt_cids)
+    own_cids, eff_exempt = _collect_swarm_exempt_cids(repo_res, cid_clean, exempt_cids)
+    conc_det, conc_cids, anc_warn, last_cid, rec_sha = _inspect_tracking_state(
+        repo_res, cid_clean, session_start_ns, exempt_cids=eff_exempt,
+    )
     staging_dir = repo_res / ".staging"
     if not staging_dir.is_dir() or staging_dir.is_symlink():
         return [], conc_det, conc_cids, anc_warn, last_cid, rec_sha
     cond_repo = repo_res.name in {str(r).strip() for r in target_repo_ids if str(r).strip()}
-    own_cids = {c for c in _build_exempt_cid_set(cid_clean, exempt_cids) if not c.startswith("default_")}
     entries: List[Dict[str, Any]] = []
     for rel_sub, ep, fsize, mtime_ns in sorted(_collect_staging_raw_items(staging_dir), key=lambda x: x[0]):
         if not (sha := _hash_file_cached(ep) or _read_file_sha256(ep)):
@@ -184,6 +225,7 @@ def _walk_staging_with_tracking(repo_root: Path, current_cid: str, target_repo_i
         own = _classify_staging_ownership(rel_sub, mtime_ns, cond_repo, conc_det, own_cids, session_start_ns, repo_root=repo_res)
         entries.append({"rel_path": f".staging/{rel_sub}", "sha256": sha, "size_bytes": fsize, "mtime_ns": mtime_ns, "ownership": own})
     return entries, conc_det, conc_cids, anc_warn, last_cid, rec_sha
+
 
 def walk_staging_entries_recursive(repo_root: Path, current_cid: str, target_repo_ids: Sequence[str], session_start_ns: int, exempt_cids: Optional[Sequence[str]] = None) -> Tuple[List[Dict[str, Any]], bool, List[str], Optional[str]]:
     """Walk ricorsivo iterativo su .staging/ con attribuzione ownership fail-closed a 3 condizioni."""
@@ -262,6 +304,7 @@ def _scan_ecosystem_snapshots_detailed(hub_root: Path, project_root: Path, ecosy
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda r: _scan_single_repo_snapshot(r, hub_res, conversation_id, target_repo_ids, sess_start_ns), repos))
     return [snap for snap, _ in results], sum(cnt for _, cnt in results), ignored_non_nk
+
 
 def scan_ecosystem_snapshots(hub_root: Path, project_root: Path, ecosystem_scan: bool, conversation_id: str, target_repo_ids: Sequence[str], transcript_path: Optional[Path] = None) -> Tuple[List[Dict[str, Any]], int]:
     """Scansiona in parallelo (ThreadPoolExecutor max_workers=4) tutti i repository target."""

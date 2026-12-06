@@ -1,108 +1,78 @@
 {
   "schema_version": "1.0.0-Generation",
-  "updated_at": 1796046559.1107583,
-  "profile": "generation",
-  "token_cap": 1200,
+  "updated_at": 1796278300.6428914,
+  "profile": "standard",
+  "token_cap": 350,
   "domains": {
     "01_Bug_Diagnostics": {
-      "total_tokens": 207,
-      "context": "[ep_1795650845_64c8ee] Milestone 4 NK-GEN-4.0.4 Promossa: Promossa Milestone 4 NK-GEN-4.0.4 (NK-Parallel Sovereign v3): dag_wave_scheduler, preflight_conflict_predictor, sublane_consolidator, fe_shadow, 505/505 pytest, 45/48 mutation, 6/6 GT-14 CONVERGED_OPTIMAL, 4/4 oracle locks.\n[EP-GEN-BUG-002] Eliminazione doppia esecuzione hook tramite plugin nk-gate: Centralizza hooks.json esclusivamente in .agents/plugins/nk-gate/hooks.json con python -S -B -u e usa scripts/sbfl_pytest_bridge.py per diagnosi Ochiai in .staging/.\n[EP-GEN-BUG-001] Runner Pytest isolato su NVMe %TEMP% anti-0xC000013A: Esegui pytest solo su mirror NVMe in %TEMP% tramite scripts/platform_runner.py --pytest-isolated --overlay-staging evitando crash 0xC000013A su Drive FS.",
+      "total_tokens": 85,
+      "context": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.\n[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
       "items": [
         {
           "key": "EP-GEN-BUG-001",
-          "value": "Runner Pytest isolato su NVMe %TEMP% anti-0xC000013A: Esegui pytest solo su mirror NVMe in %TEMP% tramite scripts/platform_runner.py --pytest-isolated --overlay-staging evitando crash 0xC000013A su Drive FS.",
+          "value": "Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
           "priority": 3,
-          "estimated_tokens": 61
+          "estimated_tokens": 34
         },
         {
           "key": "EP-GEN-BUG-002",
-          "value": "Eliminazione doppia esecuzione hook tramite plugin nk-gate: Centralizza hooks.json esclusivamente in .agents/plugins/nk-gate/hooks.json con python -S -B -u e usa scripts/sbfl_pytest_bridge.py per diagnosi Ochiai in .staging/.",
+          "value": "Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.",
           "priority": 4,
-          "estimated_tokens": 68
-        },
-        {
-          "key": "ep_1795650845_64c8ee",
-          "value": "Milestone 4 NK-GEN-4.0.4 Promossa: Promossa Milestone 4 NK-GEN-4.0.4 (NK-Parallel Sovereign v3): dag_wave_scheduler, preflight_conflict_predictor, sublane_consolidator, fe_shadow, 505/505 pytest, 45/48 mutation, 6/6 GT-14 CONVERGED_OPTIMAL, 4/4 oracle locks.",
-          "priority": 5,
-          "estimated_tokens": 78
+          "estimated_tokens": 51
         }
       ]
     },
     "02_Development_Patterns": {
-      "total_tokens": 632,
-      "context": "[EP-GEN-710-INDEX-HARDENING] NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.\n[EP-GEN-700-OPT-CHECKPOINT] NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.\n[EP-GEN-610-SOVEREIGN] NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.\n[ep_1795720251_166268] NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.\n[ep_1795641789_f01144] NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
+      "total_tokens": 110,
+      "context": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.\n[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
       "items": [
         {
-          "key": "ep_1795641789_f01144",
-          "value": "NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
+          "key": "EP-GEN-DEV-001",
+          "value": "NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
           "priority": 3,
-          "estimated_tokens": 55
+          "estimated_tokens": 68
         },
         {
-          "key": "ep_1795720251_166268",
-          "value": "NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.",
+          "key": "EP-GEN-DEV-002",
+          "value": "Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.",
           "priority": 4,
-          "estimated_tokens": 103
-        },
-        {
-          "key": "EP-GEN-610-SOVEREIGN",
-          "value": "NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.",
-          "priority": 5,
-          "estimated_tokens": 153
-        },
-        {
-          "key": "EP-GEN-700-OPT-CHECKPOINT",
-          "value": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.",
-          "priority": 6,
-          "estimated_tokens": 178
-        },
-        {
-          "key": "EP-GEN-710-INDEX-HARDENING",
-          "value": "NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.",
-          "priority": 7,
-          "estimated_tokens": 143
+          "estimated_tokens": 42
         }
       ]
     },
     "03_Ideation_and_Decisions": {
-      "total_tokens": 127,
-      "context": "[EP-GEN-IDEA-002] Separazione Dual-Execution GT-14 per gli Auditor read-only: Orchestrator-Direct genera telemetria diagnostica JSON via emit_gt14_bundle mentre NK-Arch-Specifier, NK-Security-DAST-Auditor e NK-RSI-Auditor operano con write:false.\n[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+      "total_tokens": 79,
+      "context": "[EP-GEN-IDEA-002] Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.\n[EP-GEN-IDEA-001] Profilo generation e 16 trigger: NK_MODEL_PROFILE=generation, ACS 250k/375k/480k token, 150/200/250 step, 16 trigger.",
       "items": [
         {
           "key": "EP-GEN-IDEA-001",
-          "value": "Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+          "value": "Profilo generation e 16 trigger: NK_MODEL_PROFILE=generation, ACS 250k/375k/480k token, 150/200/250 step, 16 trigger.",
           "priority": 3,
-          "estimated_tokens": 61
+          "estimated_tokens": 42
         },
         {
           "key": "EP-GEN-IDEA-002",
-          "value": "Separazione Dual-Execution GT-14 per gli Auditor read-only: Orchestrator-Direct genera telemetria diagnostica JSON via emit_gt14_bundle mentre NK-Arch-Specifier, NK-Security-DAST-Auditor e NK-RSI-Auditor operano con write:false.",
+          "value": "Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.",
           "priority": 4,
-          "estimated_tokens": 66
+          "estimated_tokens": 37
         }
       ]
     },
     "04_Governance_and_Rules": {
-      "total_tokens": 194,
-      "context": "[ep_1795602063_31bc32] Hardening Hook Gate Round 9 e Certificazione Round 10: Promozione atomica Win32 2PC di ast_inline_guard.py, shell_redaction.py, constants.py e test_nk_proget_locale_online_governance.py. Verifica post-promozione Round 10 con 385/385 test, 79/79 hook-gate live, 4 lock SHA-256 (742 file) e doppio verdetto PASS DOM-04.\n[EP-GEN-GOV-002] Standard sintattico ASD-STE100 Italiano e Genoma 3-Tier: Valida ogni documento della Pentad Sovrana 4+1 e PATCH_NOTES.md con frasi attive sotto 20 parole e zero trattini spaziati prima del commit 2PC.\n[EP-GEN-GOV-001] Sigillo oracle_lock.json e divieto assoluto di test-gaming: Proteggi tests/, scripts/ e .agents/ con scripts/nk_transcript_tools.py oracle-lock verify e segnala conflitti reali tramite report-conflict.",
+      "total_tokens": 76,
+      "context": "[EP-GEN-GOV-002] Standard STE100 e SSOT: Frasi attive <=20 parole senza trattini spaziati; 6 agenti Single-SSOT in nk-gate.\n[EP-GEN-GOV-001] Sigilli SHA-256 e zero mock: Verifica 4 lock con oracle-lock verify; zero MagicMock; usa report-conflict.",
       "items": [
         {
           "key": "EP-GEN-GOV-001",
-          "value": "Sigillo oracle_lock.json e divieto assoluto di test-gaming: Proteggi tests/, scripts/ e .agents/ con scripts/nk_transcript_tools.py oracle-lock verify e segnala conflitti reali tramite report-conflict.",
+          "value": "Sigilli SHA-256 e zero mock: Verifica 4 lock con oracle-lock verify; zero MagicMock; usa report-conflict.",
           "priority": 3,
-          "estimated_tokens": 57
+          "estimated_tokens": 38
         },
         {
           "key": "EP-GEN-GOV-002",
-          "value": "Standard sintattico ASD-STE100 Italiano e Genoma 3-Tier: Valida ogni documento della Pentad Sovrana 4+1 e PATCH_NOTES.md con frasi attive sotto 20 parole e zero trattini spaziati prima del commit 2PC.",
+          "value": "Standard STE100 e SSOT: Frasi attive <=20 parole senza trattini spaziati; 6 agenti Single-SSOT in nk-gate.",
           "priority": 4,
-          "estimated_tokens": 56
-        },
-        {
-          "key": "ep_1795602063_31bc32",
-          "value": "Hardening Hook Gate Round 9 e Certificazione Round 10: Promozione atomica Win32 2PC di ast_inline_guard.py, shell_redaction.py, constants.py e test_nk_proget_locale_online_governance.py. Verifica post-promozione Round 10 con 385/385 test, 79/79 hook-gate live, 4 lock SHA-256 (742 file) e doppio verdetto PASS DOM-04.",
-          "priority": 5,
-          "estimated_tokens": 81
+          "estimated_tokens": 38
         }
       ]
     }
@@ -111,93 +81,58 @@
     {
       "domain": "01_Bug_Diagnostics",
       "key": "EP-GEN-BUG-001",
-      "lesson": "[EP-GEN-BUG-001] Runner Pytest isolato su NVMe %TEMP% anti-0xC000013A: Esegui pytest solo su mirror NVMe in %TEMP% tramite scripts/platform_runner.py --pytest-isolated --overlay-staging evitando crash 0xC000013A su Drive FS.",
+      "lesson": "[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
       "priority": 3,
-      "estimated_tokens": 61
+      "estimated_tokens": 34
     },
     {
       "domain": "01_Bug_Diagnostics",
       "key": "EP-GEN-BUG-002",
-      "lesson": "[EP-GEN-BUG-002] Eliminazione doppia esecuzione hook tramite plugin nk-gate: Centralizza hooks.json esclusivamente in .agents/plugins/nk-gate/hooks.json con python -S -B -u e usa scripts/sbfl_pytest_bridge.py per diagnosi Ochiai in .staging/.",
+      "lesson": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.",
       "priority": 4,
+      "estimated_tokens": 51
+    },
+    {
+      "domain": "02_Development_Patterns",
+      "key": "EP-GEN-DEV-001",
+      "lesson": "[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+      "priority": 3,
       "estimated_tokens": 68
     },
     {
-      "domain": "01_Bug_Diagnostics",
-      "key": "ep_1795650845_64c8ee",
-      "lesson": "[ep_1795650845_64c8ee] Milestone 4 NK-GEN-4.0.4 Promossa: Promossa Milestone 4 NK-GEN-4.0.4 (NK-Parallel Sovereign v3): dag_wave_scheduler, preflight_conflict_predictor, sublane_consolidator, fe_shadow, 505/505 pytest, 45/48 mutation, 6/6 GT-14 CONVERGED_OPTIMAL, 4/4 oracle locks.",
-      "priority": 5,
-      "estimated_tokens": 78
-    },
-    {
       "domain": "02_Development_Patterns",
-      "key": "ep_1795641789_f01144",
-      "lesson": "[ep_1795641789_f01144] NK-GEN-4.0.3 M3 Commit Train 2PC: Promossi 51 file M3 in produzione via Win32 2PC, 4 lock congelati, baseline aggiornata a 461/461 test PASS e GT-14 6/6 CONVERGED_OPTIMAL.",
-      "priority": 3,
-      "estimated_tokens": 55
-    },
-    {
-      "domain": "02_Development_Patterns",
-      "key": "ep_1795720251_166268",
-      "lesson": "[ep_1795720251_166268] NK-GEN-5.0.0 Grid-7 Migration Complete: Clean-slate 7-grid suite verified on NK_Hub: 107/107 PASS in 12.38s (4 workers NVMe), 70/70 contracts covered across G0..G6, 51 legacy tests retired, 80 fast tests PASS in 4.41s, 0 SAST violations, statement 64.89%, true_branch 47.1%, combined 59.77%.",
+      "key": "EP-GEN-DEV-002",
+      "lesson": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.",
       "priority": 4,
-      "estimated_tokens": 103
-    },
-    {
-      "domain": "02_Development_Patterns",
-      "key": "EP-GEN-610-SOVEREIGN",
-      "lesson": "[EP-GEN-610-SOVEREIGN] NK-GEN-6.1.0-SOVEREIGN-HARDENING: S-OMEGA v1.1 D1..D5: Promossa milestone NK-GEN-6.1.0-SOVEREIGN-HARDENING (S-OMEGA v1.1): HMAC su grant_usage e l0_gate, fast-path TIER_A con NK Proget/Locale/, nk_queue_and_handoff scrivibile sotto mutex, Stop disaccoppiato, deferred_z2 post-mutex e soglie ACS 250k/375k/480k. Suite Grid-7 605/605 PASS in 23.09s (90.74% stmt, 82.22% branch, 88.31% combined), 0 violazioni AST/SAST.",
-      "priority": 5,
-      "estimated_tokens": 153
-    },
-    {
-      "domain": "02_Development_Patterns",
-      "key": "EP-GEN-700-OPT-CHECKPOINT",
-      "lesson": "[EP-GEN-700-OPT-CHECKPOINT] NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: Sub-Wave 1..4 e Grid-7 76 Contratti: Completate Sub-Wave 1..4 per NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: hardening Security Core/nk_hook_gate/FastGuard, purge 8 simboli, lazy CLI su 2PC e Hook, _internal/ <= 350 LOC aciclico, snellimento .agents/ -22.37% (parita 6/6) e Grid-7 7/7 GREEN su 76 contratti. Baseline live: 577/577 PASS in 23.09s (cov 30.97s), 90.77% stmt, 82.33% true_branch, 88.37% combined, 0 SAST.",
-      "priority": 6,
-      "estimated_tokens": 178
-    },
-    {
-      "domain": "02_Development_Patterns",
-      "key": "EP-GEN-710-INDEX-HARDENING",
-      "lesson": "[EP-GEN-710-INDEX-HARDENING] NK-GEN-7.1.0-INDEX-AND-HARDENING: Sync SSOT, Memoria 3-Tier e Igiene Tracking: Wave 4 NK-GEN-7.1.0-INDEX-AND-HARDENING: allineate soglie ACS 250k/375k/480k e domini canonici 3-Tier (cap 1200 tok generation), rimosso episodio estraneo, archiviati brief v302/Round9 e sessioni obsolete, aggiornati quality_baseline.json (577 test), PATCH_NOTES.md, 00_GENOME_INDEX.md, structural_tree.md, 00_MAPPA_LIBRERIA_NK.md, DOM-00..06 e README*.",
-      "priority": 7,
-      "estimated_tokens": 143
+      "estimated_tokens": 42
     },
     {
       "domain": "03_Ideation_and_Decisions",
       "key": "EP-GEN-IDEA-001",
-      "lesson": "[EP-GEN-IDEA-001] Profilo nativo generation e 16 trigger di onboarding: Attiva NK_MODEL_PROFILE=generation con fallback carbon, soglie ACS 250k/375k/480k token, 150/200/250 step, Tier-1 a 1200 token e 16 shortcut di avvio.",
+      "lesson": "[EP-GEN-IDEA-001] Profilo generation e 16 trigger: NK_MODEL_PROFILE=generation, ACS 250k/375k/480k token, 150/200/250 step, 16 trigger.",
       "priority": 3,
-      "estimated_tokens": 61
+      "estimated_tokens": 42
     },
     {
       "domain": "03_Ideation_and_Decisions",
       "key": "EP-GEN-IDEA-002",
-      "lesson": "[EP-GEN-IDEA-002] Separazione Dual-Execution GT-14 per gli Auditor read-only: Orchestrator-Direct genera telemetria diagnostica JSON via emit_gt14_bundle mentre NK-Arch-Specifier, NK-Security-DAST-Auditor e NK-RSI-Auditor operano con write:false.",
+      "lesson": "[EP-GEN-IDEA-002] Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.",
       "priority": 4,
-      "estimated_tokens": 66
+      "estimated_tokens": 37
     },
     {
       "domain": "04_Governance_and_Rules",
       "key": "EP-GEN-GOV-001",
-      "lesson": "[EP-GEN-GOV-001] Sigillo oracle_lock.json e divieto assoluto di test-gaming: Proteggi tests/, scripts/ e .agents/ con scripts/nk_transcript_tools.py oracle-lock verify e segnala conflitti reali tramite report-conflict.",
+      "lesson": "[EP-GEN-GOV-001] Sigilli SHA-256 e zero mock: Verifica 4 lock con oracle-lock verify; zero MagicMock; usa report-conflict.",
       "priority": 3,
-      "estimated_tokens": 57
+      "estimated_tokens": 38
     },
     {
       "domain": "04_Governance_and_Rules",
       "key": "EP-GEN-GOV-002",
-      "lesson": "[EP-GEN-GOV-002] Standard sintattico ASD-STE100 Italiano e Genoma 3-Tier: Valida ogni documento della Pentad Sovrana 4+1 e PATCH_NOTES.md con frasi attive sotto 20 parole e zero trattini spaziati prima del commit 2PC.",
+      "lesson": "[EP-GEN-GOV-002] Standard STE100 e SSOT: Frasi attive <=20 parole senza trattini spaziati; 6 agenti Single-SSOT in nk-gate.",
       "priority": 4,
-      "estimated_tokens": 56
-    },
-    {
-      "domain": "04_Governance_and_Rules",
-      "key": "ep_1795602063_31bc32",
-      "lesson": "[ep_1795602063_31bc32] Hardening Hook Gate Round 9 e Certificazione Round 10: Promozione atomica Win32 2PC di ast_inline_guard.py, shell_redaction.py, constants.py e test_nk_proget_locale_online_governance.py. Verifica post-promozione Round 10 con 385/385 test, 79/79 hook-gate live, 4 lock SHA-256 (742 file) e doppio verdetto PASS DOM-04.",
-      "priority": 5,
-      "estimated_tokens": 81
+      "estimated_tokens": 38
     }
   ]
 }

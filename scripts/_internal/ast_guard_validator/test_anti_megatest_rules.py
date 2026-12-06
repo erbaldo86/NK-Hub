@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from collections import deque
+from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from _internal.ast_guard_validator.quality_diff_rules import (
     QualityDiffViolation,
@@ -22,9 +23,12 @@ MAX_TEST_HELPER_COMB_ASSERTS = 18
 MAX_L1_PROD_FANOUT = 3
 MAX_PARAMETRIZE_CASES = 8
 
+HelperInfo = Tuple[int, int, Set[str], Set[str]]
+
 _CANONICAL_GRID_FILE_RE = re.compile(r"^test_g[0-6](?:_p0)?_(?:fast|integration|stress)\.py$")
 _CONTROL_BRANCH_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp)
 _FORBIDDEN_CALL_ATTRS = frozenset({"subTest", "skip", "skipTest", "xfail", "importorskip", "skipif"})
+_BUDGET_HELPER_PREFIXES = ("_assert_", "_check_", "_probe_")
 
 
 def is_canonical_grid_test_path(target_file: str) -> bool:
@@ -122,21 +126,13 @@ def _count_parametrize_cases(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) ->
     return cases
 
 
-def _collect_local_helpers(tree: ast.AST, source_lines: Sequence[str]) -> Dict[str, Tuple[int, int]]:
-    """Indicizza gli helper locali _assert_*/_check_* con (eff_loc, unpacked_asserts)."""
-    helpers: Dict[str, Tuple[int, int]] = {}
-    for node in getattr(tree, "body", ()):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(("_assert_", "_check_")):
-            helpers[node.name] = (count_effective_loc(node, source_lines), count_unpacked_logical_asserts(node))
-    return helpers
-
-
-def _find_called_local_helpers(fn_node: ast.AST, local_helpers: Dict[str, Tuple[int, int]]) -> Set[str]:
-    called: Set[str] = set()
-    for node in ast.walk(fn_node):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in local_helpers:
-            called.add(node.func.id)
-    return called
+def _is_pytest_fixture(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for dec in fn_node.decorator_list:
+        fn = dec.func if isinstance(dec, ast.Call) else dec
+        name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+        if name == "fixture":
+            return True
+    return False
 
 
 def _collect_l1_prod_modules(tree: ast.AST) -> Set[str]:
@@ -156,6 +152,55 @@ def _collect_l1_prod_modules(tree: ast.AST) -> Set[str]:
             if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                 mods.add(node.args[0].value.lower())
     return mods
+
+
+def _find_called_local_helpers(fn_node: ast.AST, local_names: Set[str] | Dict[str, HelperInfo]) -> Set[str]:
+    called: Set[str] = set()
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in local_names:
+            called.add(node.func.id)
+    return called
+
+
+def _is_private_helper_fn(node: ast.AST) -> bool:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    name = node.name
+    if not name.startswith("_") or (name.startswith("__") and name.endswith("__")):
+        return False
+    return not _is_pytest_fixture(node)
+
+
+def _collect_local_helpers(tree: ast.AST, source_lines: Sequence[str]) -> Dict[str, HelperInfo]:
+    """Indicizza gli helper privati a livello modulo (esclusi dunder e @pytest.fixture)."""
+    raw_nodes: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {
+        node.name: node for node in getattr(tree, "body", ()) if _is_private_helper_fn(node)
+    }
+    raw_names = set(raw_nodes)
+    return {
+        name: (
+            count_effective_loc(fn_node, source_lines),
+            count_unpacked_logical_asserts(fn_node),
+            _collect_l1_prod_modules(fn_node),
+            _find_called_local_helpers(fn_node, raw_names),
+        )
+        for name, fn_node in raw_nodes.items()
+    }
+
+
+def _collect_transitive_helpers(initial_calls: Set[str], helpers: Dict[str, HelperInfo]) -> Set[str]:
+    """Chiusura transitiva BFS cycle-safe sugli helper privati chiamati."""
+    visited: Set[str] = set()
+    queue: Deque[str] = deque(h for h in initial_calls if h in helpers)
+    while queue:
+        cur = queue.popleft()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        for nxt in helpers[cur][3]:
+            if nxt in helpers and nxt not in visited:
+                queue.append(nxt)
+    return visited
 
 
 def _find_forbidden_constructs(fn_node: ast.AST) -> List[Tuple[int, str]]:
@@ -188,18 +233,34 @@ def _append_basic_test_viols(
     return viols, loc, asserts
 
 
+def _check_transitive_budget_and_fanout(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, sym: str, ln: int,
+    loc: int, asserts: int, helpers: Dict[str, HelperInfo],
+) -> List[QualityDiffViolation]:
+    viols: List[QualityDiffViolation] = []
+    trans_h = _collect_transitive_helpers(_find_called_local_helpers(node, helpers), helpers)
+    budget_h = [h for h in trans_h if h.startswith(_BUDGET_HELPER_PREFIXES) or helpers[h][1] > 0]
+    comb_loc = loc + sum(helpers[h][0] for h in budget_h)
+    comb_as = asserts + sum(helpers[h][1] for h in budget_h)
+    if comb_loc > MAX_TEST_HELPER_COMB_LOC or comb_as > MAX_TEST_HELPER_COMB_ASSERTS:
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-HELPER-BUDGET", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' transitive helper budget exceeded (LOC={comb_loc}/{MAX_TEST_HELPER_COMB_LOC}, asserts={comb_as}/{MAX_TEST_HELPER_COMB_ASSERTS})."))
+    if not norm_t.endswith("_fast.py"):
+        return viols
+    fn_mods = _collect_l1_prod_modules(node)
+    for h in trans_h:
+        fn_mods.update(helpers[h][2])
+    if len(fn_mods) > MAX_L1_PROD_FANOUT:
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-FANOUT-L1", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' transitive prod module fan-out {len(fn_mods)} > {MAX_L1_PROD_FANOUT}."))
+    return viols
+
+
 def _evaluate_single_test_fn(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str], helpers: Dict[str, Tuple[int, int]],
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str], helpers: Dict[str, HelperInfo],
     symbol_label: Optional[str] = None,
 ) -> List[QualityDiffViolation]:
     ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
     viols, loc, asserts = _append_basic_test_viols(node, target_file, lines, sym, ln)
-    called_h = _find_called_local_helpers(node, helpers)
-    comb_loc, comb_as = loc + sum(helpers[h][0] for h in called_h), asserts + sum(helpers[h][1] for h in called_h)
-    if comb_loc > MAX_TEST_HELPER_COMB_LOC or comb_as > MAX_TEST_HELPER_COMB_ASSERTS:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-HELPER-BUDGET", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' 1-hop helper budget exceeded (LOC={comb_loc}/{MAX_TEST_HELPER_COMB_LOC}, asserts={comb_as}/{MAX_TEST_HELPER_COMB_ASSERTS})."))
-    if norm_t.endswith("_fast.py") and len(fn_mods := _collect_l1_prod_modules(node)) > MAX_L1_PROD_FANOUT:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-FANOUT-L1", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' prod module fan-out {len(fn_mods)} > {MAX_L1_PROD_FANOUT}."))
+    viols.extend(_check_transitive_budget_and_fanout(node, target_file, norm_t, sym, ln, loc, asserts, helpers))
     for bad_ln, bad_name in _find_forbidden_constructs(node):
         viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=sym, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
     return viols

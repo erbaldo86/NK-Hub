@@ -211,6 +211,7 @@ def run_detached_pytest(
     skip_mirror: bool = False,
 ) -> Dict[str, Any]:
     """Esegue pytest in mirror NVMe su TEMP con sharding parallelo o fallback single-process."""
+    eff_timeout_sec = float(timeout_sec)
     ws_root = Path(workspace_root).resolve()
     mirror_dir, mirror_root = _prepare_detached_mirror(ws_root, staging_dir, apply_overlay, lane_id, skip_mirror)
     run_id, repo_hash = uuid.uuid4().hex[:10], repo_path_hash12(ws_root)
@@ -234,18 +235,19 @@ def run_detached_pytest(
         if parallel_files:
             par = run_parallel_pytest_shards(
                 mirror_dir=mirror_dir, mirror_root=mirror_root, test_files=parallel_files, base_env=env,
-                extra_args=extra_args, timeout_sec=timeout_sec, coverage=coverage, cov_json=cov_json,
+                extra_args=extra_args, timeout_sec=eff_timeout_sec, coverage=coverage, cov_json=cov_json,
                 junit_xml_path=junit_xml_path, log_file=log_file, kill_tree_fn=_kill_detached_tree,
                 detached_flags=win32_detached_flags(),
             )
             rc, timed_out, duration_s, log_text = int(par["rc"]), bool(par["timed_out"]), float(par["duration_s"]), str(par["log_text"])
         else:
             s_tmp, s_hooks = mirror_root / "single_tmp", mirror_root / "single_hooks"
-            s_tmp.mkdir(parents=True, exist_ok=True)
+            single_basetemp = s_tmp / "basetemp"
+            single_basetemp.mkdir(parents=True, exist_ok=True)
             s_hooks.mkdir(parents=True, exist_ok=True)
             single_env = {**env, "TEMP": str(s_tmp), "TMP": str(s_tmp), "TMPDIR": str(s_tmp), "NK_HOOKS_TEMP_DIR": str(s_hooks)}
-            cmd = _build_single_pytest_cmd(norm_targets, basetemp, junit_flags, extra_args, coverage, cov_json, mirror_root, mirror_dir, single_env)
-            rc, timed_out, duration_s, log_text = _run_single_detached_proc(cmd, mirror_dir, single_env, log_file, timeout_sec)
+            cmd = _build_single_pytest_cmd(norm_targets, single_basetemp, junit_flags, extra_args, coverage, cov_json, mirror_root, mirror_dir, single_env)
+            rc, timed_out, duration_s, log_text = _run_single_detached_proc(cmd, mirror_dir, single_env, log_file, eff_timeout_sec)
         parsed = _extract_pytest_metrics(log_text, cov_json, junit_xml=junit_xml_path, changed_files=changed_py, fallback_grid_files=parallel_files or norm_targets)
     finally:
         if skip_mirror or not keep_mirror:

@@ -9,6 +9,19 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+def _resolve_fallback_agent_rel(self: Any, ag_name: str) -> str:
+    """Risolve il percorso relativo fallback del sub-agente preferendo plugins/nk-gate/agents/."""
+    plugin_rel = f".agents/plugins/nk-gate/agents/{ag_name}.md"
+    legacy_rel = f".agents/agents/{ag_name}/agent.md"
+    for base in (self.stage_dir, self.workspace_root):
+        if (base / plugin_rel).is_file():
+            return plugin_rel
+    for base in (self.stage_dir, self.workspace_root):
+        if (base / legacy_rel).is_file():
+            return legacy_rel
+    return plugin_rel
+
+
 def generate_tas_certification_matrix_impl(self) -> str:
     """Genera la tabella Markdown certificata di script, schemi, skill e sub-agenti con domini e SHA-256."""
     manifest = self.load_manifest()
@@ -67,7 +80,7 @@ def generate_tas_certification_matrix_impl(self) -> str:
     for idx, (ag_name, ag_info) in enumerate(sorted(agents_idx.items()), start=1):
         dom_id = ag_info.get("domain_id", "DOM-01")
         w_tools = str(bool(ag_info.get("enable_write_tools", False))).lower()
-        rel_p = ag_info.get("path", f".agents/agents/{ag_name}.md")
+        rel_p = ag_info.get("path") or _resolve_fallback_agent_rel(self, ag_name)
         sha = ag_info.get("sha256", "")
         lines.append(
             f"| {idx} | `{ag_name}` | `{dom_id}` | `{w_tools}` | `{rel_p}` | `{sha}` |"
@@ -83,7 +96,7 @@ def _is_excluded_release_file(
         return True
     if any(part in excluded_dirs for part in rel_posix.split("/")):
         return True
-    return rel_posix.startswith("nk_tracking/reports_and_briefs/IB-") and fname.endswith(".md")
+    return rel_posix.startswith("nk_tracking/reports_and_briefs/") and fname.endswith(".md")
 
 
 def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
@@ -97,6 +110,7 @@ def build_release_zip_impl(self, output_path: Path) -> Dict[str, Any]:
         ".staging", "__pycache__", ".wal", ".git", ".pytest_cache", ".mypy_cache",
         ".ruff_cache", ".venv", "venv", "ENV", "node_modules", ".archive",
         "anchor", "handoff", "cockpit", "sessions", "commit_train",
+        "reports", "archive", "tensor_sessions",
     }
     excluded_suffixes = (".pyc", ".pyo", ".pyd", ".tmp", ".log", ".zip")
     excluded_filenames = {

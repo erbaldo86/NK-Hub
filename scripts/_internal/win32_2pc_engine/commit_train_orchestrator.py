@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 from _internal.nk_common.commit_train_contracts import CommitTrainOutcomeV1
-from _internal.nk_common.commit_train_store import read_commit_train_head
+from _internal.nk_common.commit_train_store import has_commit_train_store, read_commit_train_head
 from _internal.nk_common.lane_paths import resolve_staging_dir
 
 from .commit_train_queue import (
@@ -43,8 +43,8 @@ def _fail_outcome(
     )
 
 
-def _lookup_lane_base_seq(root: Path, norm_lane: str) -> Optional[int]:
-    """Legge base_repo_seq registrato per la lane fuori da L1 se valido (>= 0)."""
+def _lookup_lane_base_seq_checked(root: Path, norm_lane: str) -> Tuple[Optional[int], Optional[Exception]]:
+    """Legge base_repo_seq registrato per la lane fuori da L1 distinguendo assenza da errore."""
     try:
         from _internal.nk_common import lane_registry as _lr
 
@@ -52,9 +52,37 @@ def _lookup_lane_base_seq(root: Path, norm_lane: str) -> Optional[int]:
         if isinstance(rec, dict):
             raw_seq = rec.get("base_repo_seq")
             if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq >= 0:
-                return int(raw_seq)
-    except (OSError, ValueError):
-        return None
+                return int(raw_seq), None
+    except (OSError, ValueError) as exc:
+        return None, exc
+    return None, None
+
+
+def _lookup_lane_base_seq(root: Path, norm_lane: str) -> Optional[int]:
+    """Legge base_repo_seq registrato per la lane fuori da L1 se valido (>= 0)."""
+    seq, _exc = _lookup_lane_base_seq_checked(root, norm_lane)
+    return seq
+
+
+_ORIG_LOOKUP_LANE_BASE_SEQ = _lookup_lane_base_seq
+
+
+def _lookup_lane_seq_fail_closed(root: Path, norm_lane: str) -> Optional[int]:
+    lookup_exc: Optional[Exception] = None
+    if _lookup_lane_base_seq is _ORIG_LOOKUP_LANE_BASE_SEQ:
+        reg_seq, lookup_exc = _lookup_lane_base_seq_checked(root, norm_lane)
+    else:
+        reg_seq = _lookup_lane_base_seq(root, norm_lane)
+    if reg_seq is not None:
+        return reg_seq
+    if lookup_exc is not None:
+        raise ValueError(
+            f"Impossibile risolvere base_repo_seq per lane '{norm_lane}': errore lettura lane_registry ({lookup_exc})."
+        ) from lookup_exc
+    if has_commit_train_store(root) and str(norm_lane or "").strip():
+        raise ValueError(
+            f"base_repo_seq mancante per lane '{norm_lane}' con Commit Train attivo: passare --base-seq o registrare la lane."
+        )
     return None
 
 
@@ -65,13 +93,12 @@ def _resolve_effective_base_seq(
     *,
     key_path: Optional[Union[str, Path]],
 ) -> int:
-    """Risolve base_seq esplicito (>= 0), da lane_registry oppure dal commit_train head."""
+    """Risolve base_seq esplicito (>= 0), da lane_registry o fail-closed con store Commit Train attivo."""
     if isinstance(base_seq, bool):
         raise ValueError(f"base_seq non valido: {base_seq!r}")
     if base_seq is not None and int(base_seq) >= 0:
         return int(base_seq)
-    reg_seq = _lookup_lane_base_seq(root, norm_lane)
-    if reg_seq is not None:
+    if (reg_seq := _lookup_lane_seq_fail_closed(root, norm_lane)) is not None:
         return reg_seq
     return int(read_commit_train_head(root, key_path=key_path).get("seq", 0))
 

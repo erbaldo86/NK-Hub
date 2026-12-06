@@ -43,6 +43,7 @@ class MetaPromptGateContract(BaseModel):
     ambiguities: List[str] = Field(default_factory=list)
     recommended_mode: ExecutionModeLiteral = "mode_c"
     primary_agent: str = "NK-Python-Async-Builder"
+    matched_skills: List[str] = Field(default_factory=list)
     native_subagent: str = "NK-Builder-Agent"
     tools_allowed: List[str] = Field(default_factory=list)
     intrinsic_protocols: List[str] = Field(default_factory=list)
@@ -52,6 +53,10 @@ class MetaPromptGateContract(BaseModel):
     classified_track: Optional[Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]] = None
     intent_track: Optional[Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]] = None
     rsi_profile: Optional[str] = None
+    mission_brief_pointer: Optional[str] = None
+    recommended_regime: Optional[Literal["R0", "R1", "R2", "R3", "R4"]] = None
+    regime_rationale: Optional[str] = None
+    quota_impact: Optional[Literal["LOW", "MEDIUM", "HIGH"]] = None
 
 
 class IPCPointerReturn(BaseModel):
@@ -201,6 +206,9 @@ class RoutingIntentContract(BaseModel):
     classified_track: Optional[Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]] = None
     intent_track: Optional[Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]] = None
     rsi_profile: Optional[str] = None
+    recommended_regime: Optional[Literal["R0", "R1", "R2", "R3", "R4"]] = None
+    regime_rationale: Optional[str] = None
+    quota_impact: Optional[Literal["LOW", "MEDIUM", "HIGH"]] = None
 
 
 class RSIDefectVector(BaseModel):

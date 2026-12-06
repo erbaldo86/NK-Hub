@@ -56,6 +56,7 @@ from _internal.nk_common.api_cache_helpers import (  # noqa: E402, F401
     resolve_cache_db_path,
 )
 from _internal.nk_common.nvme_storage_guards import (  # noqa: E402, F401
+    FailClosedNamedMutex,
     ensure_nvme_local_dir,
     is_cloud_mount_path,
 )
@@ -121,12 +122,18 @@ class DeterministicApiCache:
             self._conn_ref[0] = self._conn
         return self._conn
 
+    def _run_locked_sqlite_op(self, mutex_name: str, op_fn: Any) -> Any:
+        """Esegue op_fn sotto FailClosedNamedMutex e connessione transazionale."""
+        with FailClosedNamedMutex(mutex_name, wait_ms=10000):
+            with self._connection() as conn:
+                return op_fn(conn)
+
     def _run_with_sqlite_retry(self, op_fn: Any) -> Any:
-        """Esegue un'operazione SQLite con retry automatico su sqlite3.OperationalError."""
+        """Esegue un'operazione SQLite con mutex cross-process e retry su OperationalError."""
+        mutex_name = f"Local\\NK_ApiCache_{repo_path_hash12(self.db_path)}"
         for attempt in range(self._SQLITE_MAX_RETRIES):
             try:
-                with self._connection() as conn:
-                    return op_fn(conn)
+                return self._run_locked_sqlite_op(mutex_name, op_fn)
             except sqlite3.OperationalError:
                 if attempt + 1 >= self._SQLITE_MAX_RETRIES:
                     raise

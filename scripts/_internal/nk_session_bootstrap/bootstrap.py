@@ -114,12 +114,6 @@ class NKSessionBootstrap:
 
         return _compaction.is_subagent_transcript_head(head_bytes)
 
-    @staticmethod
-    def _has_newer_brain_directory(cand_tp: Path, recent_window_sec: float = 60.0) -> bool:
-        from . import transcript_prompt as _tp
-
-        return _tp.has_newer_brain_directory(cand_tp, recent_window_sec=recent_window_sec)
-
     def _get_staging_mtime(self) -> float:
         from . import root_hygiene as _root_hygiene
 
@@ -220,10 +214,6 @@ class NKSessionBootstrap:
         from . import wal_hygiene as _wal_hygiene
 
         return _wal_hygiene.inspect_wal_state(wal_file)
-
-    @classmethod
-    def _is_committed_wal_file(cls, wal_file: Path) -> bool:
-        return cls._inspect_wal_state(wal_file) == "COMMITTED"
 
     def _quarantine_corrupted_wal(self, wal_file: Path) -> Optional[Path]:
         from . import wal_hygiene as _wal_hygiene

@@ -10,12 +10,10 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 from _internal.nk_common.commit_train_store import read_commit_train_head, set_commit_train_seqlock
 
 from .constants import TwoPhaseCommitError
-from .governance_auth import authorize_governance_override
 from .io_and_paths import _win_long_path
 from .journal import BatchJournalV2
 from .journal_multi import MultiBatchJournalV3
 from .post_commit_consolidator import _roll_forward_committed_batch
-from .tier_classifier import classify_staging_tier
 
 
 def _begin_promote_journal(
@@ -49,6 +47,7 @@ def _mark_batch_committed_fs(
     pre_lock_valid: bool, has_valid_gov_token: bool, attested_tier_b: bool,
     bl_upd: Optional[Dict[str, Any]], exp_bl_sha: Optional[str],
     cleanup_staging: bool, staging_dir: Path, staging_files: List[Path],
+    co_swapped_locks: Sequence[str] = (), attested_tier_c: bool = False,
 ) -> None:
     if not (eff_multi and jf is not None):
         return
@@ -58,10 +57,11 @@ def _mark_batch_committed_fs(
             "post_consolidate": bool(post_consolidate), "committed_files": [c["relative_path"] for c in committed],
             "deleted_files": deleted, "staging_manifest_sha256": stg_sha,
             "pre_lock_valid": bool(pre_lock_valid), "has_valid_gov_token": bool(has_valid_gov_token),
-            "attested_tier_b": bool(attested_tier_b),
+            "attested_tier_b": bool(attested_tier_b), "attested_tier_c": bool(attested_tier_c),
             "baseline_metrics_update": bl_upd, "expected_baseline_sha256": exp_bl_sha,
             "cleanup_staging": bool(cleanup_staging), "staging_dir": str(staging_dir),
             "staging_files_rel": [p.relative_to(staging_dir).as_posix() for p in staging_files],
+            "co_swapped_locks": [str(lk) for lk in co_swapped_locks if str(lk)],
         },
     )
 
@@ -80,31 +80,3 @@ def _clear_orphaned_seqlock(root: Path, key_path: Optional[Union[str, Path]]) ->
     sl_seq = head.get("seqlock_seq")
     if bool(head.get("seqlock_writing")) or (isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1):
         set_commit_train_seqlock(root, writing=False, key_path=key_path)
-
-
-def verify_broker_tier_b_attestation(
-    attested_tier_b: bool,
-    root: Path,
-    staging_dir: Path,
-    staging_files: Sequence[Path],
-    validated_deletions: Sequence[Tuple[str, Path]],
-    reason: Optional[str],
-    governance_token: Optional[str],
-    stg_manifest_sha: str,
-    broker_conv_id: Optional[str],
-) -> None:
-    """Verifica token v2-bound e assenza di file TIER_C quando attested_tier_b=True."""
-    if not attested_tier_b:
-        return
-    tok_s = str(governance_token or "").strip()
-    if not tok_s.lower().startswith("v2-bound:"):
-        raise TwoPhaseCommitError("Promozione Broker Tier B richiede token effimero v2-bound: valido.")
-    rel_paths = [p.relative_to(staging_dir).as_posix() for p in staging_files] + [r for r, _ in validated_deletions]
-    tier_res = classify_staging_tier(root, rel_paths, staging_dir=staging_dir)
-    if tier_res.get("effective_tier") == "TIER_C" or tier_res.get("tier_c_paths"):
-        raise TwoPhaseCommitError(
-            f"TIER_C_PROMOTION_BLOCKED: percorsi TIER_C non consentiti con attestazione Broker: {tier_res.get('tier_c_paths')}"
-        )
-    authorize_governance_override(
-        reason, tok_s, "broker:tier_b", staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id,
-    )

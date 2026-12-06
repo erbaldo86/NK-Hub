@@ -198,16 +198,16 @@ class NKRegistryIndexer:
     def _collect_priority_native_agents(
         self,
     ) -> Dict[str, Tuple[Path, os.stat_result]]:
-        """Raccoglie la mappa agent_name -> (agent.md, stat) dando priorita a .staging/."""
+        """Raccoglie agent_name -> (manifesto, stat) dando priorita a plugins/nk-gate/agents/ e .staging/."""
         return collect_priority_native_agents_impl(self)
 
     @staticmethod
     def _parse_native_agent_metadata(content: str) -> Dict[str, Any]:
-        """Estrae frontmatter YAML, permessi hardware e lista tools da un file agent.md."""
+        """Estrae frontmatter YAML, permessi hardware e lista tools da un manifesto sub-agente."""
         return parse_native_agent_metadata_impl(content)
 
     def scan_native_agents(self) -> Dict[str, Dict[str, Any]]:
-        """Scansiona i sub-agenti nativi in .agents/agents/*/agent.md dando priorita a .staging/."""
+        """Scansiona i sub-agenti nativi prioritizzando plugins/nk-gate/agents/*.md su .staging/."""
         return scan_native_agents_impl(self)
 
     def scan_scripts(self) -> Dict[str, Dict[str, Any]]:
@@ -252,7 +252,7 @@ class NKRegistryIndexer:
     def _sync_nk_gate_plugin_mirrors(
         self, write_to_staging: bool, root_genome: Path
     ) -> List[str]:
-        """Sincronizza i mirror di agent.md e anti_crash_rules.md in .agents/plugins/nk-gate/."""
+        """Sincronizza i mirror legacy di agent.md in .agents/plugins/nk-gate/agents/ se non gia Single-SSOT."""
         return sync_nk_gate_plugin_mirrors_impl(self, write_to_staging, root_genome)
 
     def sync(

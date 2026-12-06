@@ -6,7 +6,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from typing import Any, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 
 def _prepend_pkg_overlay(
@@ -48,6 +48,31 @@ def _resolve_facade_dirs(facade_file: str) -> tuple[str, str, bool]:
     if os.path.basename(grand_dir) == "lanes" and os.path.basename(great_dir) == ".staging":
         return script_dir, os.path.join(os.path.dirname(great_dir), "scripts"), True
     return script_dir, script_dir, False
+
+
+def resolve_facade_workspace_root(facade_file: Union[str, os.PathLike[str]]) -> str:
+    """Risolve la root del workspace per facciate in prod, .staging/scripts/ o .staging/lanes/<id>/scripts/."""
+    _, prod_scripts_dir, _ = _resolve_facade_dirs(os.fspath(facade_file))
+    return os.path.dirname(prod_scripts_dir)
+
+
+def make_lazy_getattr(
+    export_map: Mapping[str, Union[str, Tuple[str, str]]],
+    mod_globals: Dict[str, Any],
+    mod_name: str,
+) -> Callable[[str], Any]:
+    """Crea una funzione __getattr__ lazy per facciate supportando mapping str o (mod, attr)."""
+
+    def _lazy_getattr(name: str) -> Any:
+        target = export_map.get(name)
+        if target is None:
+            raise AttributeError(f"module {mod_name!r} has no attribute {name!r}")
+        tgt_mod, tgt_attr = target if isinstance(target, tuple) else (target, name)
+        val = getattr(importlib.import_module(tgt_mod), tgt_attr)
+        mod_globals[name] = val
+        return val
+
+    return _lazy_getattr
 
 
 def init_nk_facade(facade_file: str, pkg: Optional[str] = None) -> str:

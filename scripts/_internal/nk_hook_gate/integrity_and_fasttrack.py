@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.chain_anchor import (
     compute_live_chain_anchor_parts,
-    hash_tree_manifest,
     read_last_nonempty_line,
 )
 
@@ -128,10 +127,6 @@ def _verify_oracle_lock_files(root: Path, oracle_lock_file: Path) -> List[str]:
     if comb_err := _verify_combined_oracle_sha(lock_data, cur_effective, raw_files, bool(violations)):
         violations.append(comb_err)
     return violations
-
-
-def _hash_tree_manifest(base_dir: Path, root: Path, suffixes: Tuple[str, ...]) -> str:
-    return hash_tree_manifest(base_dir, root, suffixes)
 
 
 def _read_last_telemetry_line(telemetry_file: Path) -> str:

@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-import time
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -45,18 +44,6 @@ class HealingResult(BaseModel):
     history: List[HealingCycleLog] = Field(default_factory=list)
     output: Optional[Any] = None
     final_error: Optional[str] = None
-
-
-class DSPyTelemetryRecord(BaseModel):
-    """Record telemetrico per la distillazione degli episodi di riparazione."""
-
-    model_config = ConfigDict(strict=True, extra="forbid")
-    run_id: str
-    timestamp: float = Field(default_factory=time.time)
-    task_name: str
-    cycles_total: int
-    final_status: str
-    cycles_telemetry: List[Dict[str, Any]]
 
 
 class AutoHealSessionReport(BaseModel):

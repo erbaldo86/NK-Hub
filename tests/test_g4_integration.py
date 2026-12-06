@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import importlib
 import json
 import os
@@ -213,6 +212,10 @@ def _make_fake_aio_facade(fake_aio: object) -> object:
         if name == "asyncio":
             return fake_aio
         if name == "_create_kill_on_close_job":
+            return lambda *_a, **_k: 11
+        if name in ("_assign_pid_to_job", "_resume_process_primary_thread"):
+            return lambda *_a, **_k: True
+        if name == "_close_job_handle_safe":
             return lambda *_a, **_k: None
         return default
 
@@ -305,6 +308,33 @@ def test_g4_fe_shadow_port_28999_and_lease_release(
     with fe_shadow.FrontendShadowSandbox(proj, lane_id="g4_pmax") as sb:
         assert (sb.fe_port, sb.be_port, len(recorded)) == (28999, 18001, 3)
         assert recorded[-1][0] <= recorded[-1][1]
+
+
+def test_g4_somega_m05_fe_shadow_staging_overlay(isolated_nk_env: Path, tmp_path: Path) -> None:
+    """[S-OMEGA] [M-05] Verifica overlay staging/lane e tombstone .deleted_files.json in FrontendShadowSandbox."""
+    from _internal.dast_sandbox_runner import fe_shadow
+
+    fe_proj = tmp_path / "fe_ov"
+    (fe_proj / "src").mkdir(parents=True)
+    (fe_proj / "package.json").write_text('{"scripts":{"test":"vitest"}}', encoding="utf-8")
+    (fe_proj / "src" / "keep.ts").write_text("old", encoding="utf-8")
+    (fe_proj / "src" / "remove.ts").write_text("del", encoding="utf-8")
+
+    lane_stg = fe_proj / ".staging" / "lanes" / "g4_fe_ov"
+    (lane_stg / "src").mkdir(parents=True)
+    (lane_stg / "src" / "keep.ts").write_text("staged_new", encoding="utf-8")
+    (lane_stg / "src" / "added.ts").write_text("added", encoding="utf-8")
+    (lane_stg / ".deleted_files.json").write_text(json.dumps(["src/remove.ts"]), encoding="utf-8")
+
+    with fe_shadow.FrontendShadowSandbox(fe_proj, lane_id="g4_fe_ov", overlay_staging=True) as sb:
+        assert sb.shadow_dir is not None
+        got = (
+            (sb.shadow_dir / "src" / "keep.ts").read_text(encoding="utf-8"),
+            (sb.shadow_dir / "src" / "added.ts").is_file(),
+            (sb.shadow_dir / "src" / "remove.ts").exists(),
+            (fe_proj / "src" / "remove.ts").is_file(),
+        )
+    assert got == ("staged_new", True, False, True)
 
 
 def test_g4_dast_sandbox_fs_copy_and_cleanup(tmp_path: Path) -> None:
@@ -425,6 +455,23 @@ def test_g4_dast_fuzzer_run_in_sandbox_stubbed(tmp_path: Path, monkeypatch: pyte
     runner = dast_fuzz.DASTSandboxRunner(dast_const.SandboxConfig(timeout_sec=2.0, poll_interval_sec=0.01))
     with dast_sfs.ShadowSandbox("sb_g4_fuzz_stub") as sb:
         rep = asyncio.run(runner.run_in_sandbox(sb, [sys.executable, "-c", "pass"]))
+    closed_jobs: list[object] = []
+    fail_assign_map = {
+        "asyncio": fake_aio,
+        "_create_kill_on_close_job": lambda *_a: 11,
+        "_assign_pid_to_job": lambda *_a: False,
+        "_close_job_handle_safe": lambda jh: closed_jobs.append(jh),
+    }
+    monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: fail_assign_map.get(n, d))
+    with dast_sfs.ShadowSandbox("sb_g4_fuzz_fail_assign") as sb_fail:
+        with pytest.raises(RuntimeError, match="AssignProcessToJobObject"):
+            asyncio.run(runner.run_in_sandbox(sb_fail, [sys.executable, "-c", "pass"]))
+    fail_create_map = {"asyncio": fake_aio, "_create_kill_on_close_job": lambda *_a: None}
+    monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: fail_create_map.get(n, d))
+    with dast_sfs.ShadowSandbox("sb_g4_fuzz_fail_create") as sb_none:
+        with pytest.raises(RuntimeError, match="Job Object"):
+            asyncio.run(runner.run_in_sandbox(sb_none, [sys.executable, "-c", "pass"]))
+    assert closed_jobs == [11]
     for bad_cmd in ('npx --call "npm install"', "yarn", "pnpm exec -- rm -rf node_modules", "npm audit fix", "node -e \"fs.rmSync('node_modules')\"", "cmd /c del node_modules"):
         with pytest.raises(ValueError):
             dast_feg.assert_no_node_modules_mutation_cmd(bad_cmd)
@@ -752,7 +799,13 @@ def test_g4_dast_fuzzer_runner_and_watchdog(tmp_path: Path, monkeypatch: pytest.
         fake_aio = types.SimpleNamespace(subprocess=types.SimpleNamespace(PIPE=-1, DEVNULL=-3), create_subprocess_exec=lambda *_a, **_k: asyncio.sleep(0, result=_FakeAsyncProc(mode)), sleep=lambda _s: asyncio.sleep(0.005), create_task=asyncio.create_task, CancelledError=asyncio.CancelledError)
         rss_val = 500 * 1024 * 1024 if mode == "oom" else 1024
         t_seq = iter([0.0, 0.0, 0.02, 5.0, 5.1] if mode == "to" else [0.0, 0.0, 0.01, 0.02, 0.03])
-        f_map = {"asyncio": fake_aio, "subprocess": fake_sub, "sys": types.SimpleNamespace(platform="win32"), "_HAS_PSUTIL": False, "_create_kill_on_close_job": lambda: None, "_get_process_memory_rss": lambda *_a, **_k: rss_val, "_terminate_process_tree_fallback": lambda *_a: 0, "time": types.SimpleNamespace(perf_counter=lambda: next(t_seq, 5.2))}
+        f_map = {
+            "asyncio": fake_aio, "subprocess": fake_sub, "sys": types.SimpleNamespace(platform="win32"), "_HAS_PSUTIL": False,
+            "_create_kill_on_close_job": lambda *_a: 11, "_assign_pid_to_job": lambda *_a: True,
+            "_resume_process_primary_thread": lambda *_a: True, "_close_job_handle_safe": lambda *_a: None,
+            "_get_process_memory_rss": lambda *_a, **_k: rss_val, "_terminate_process_tree_fallback": lambda *_a: 0,
+            "time": types.SimpleNamespace(perf_counter=lambda: next(t_seq, 5.2)),
+        }
         monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: f_map.get(n, d))
         runner = dast_fuzz.DASTSandboxRunner(dast_const.SandboxConfig(timeout_sec=0.5, max_memory_mb=1, poll_interval_sec=0.005))
         with dast_sfs.ShadowSandbox(f"sb_fuzz_{mode}") as sb:

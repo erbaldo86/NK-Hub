@@ -4,18 +4,20 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
 from _internal.rsi_convergence_engine.lane_audit_helpers import verify_external_report_hmac
 from _internal.rsi_convergence_engine.report_sanitizers_dast import (  # noqa: F401
     _DAST_FAIL_FLAG_REASONS,
+    _as_nonneg_int_dast as _as_nonneg_int,
     _dast_fail_detail,
     _dast_report_passed,
+    _exit_code_ok_dast as _exit_code_ok,
     _extract_dast_holdout,
     _has_dast_blockers,
     _inspect_nested_holdout,
+    _is_valid_num_dast as _is_valid_num,
     audit_dast_report_payload_impl,
 )
 
@@ -30,27 +32,6 @@ _BENCH_COV_KEYS: Tuple[str, ...] = (
     "true_branch_coverage_pct",
     "combined_coverage_pct",
 )
-
-
-def _is_valid_num(val: Any) -> bool:
-    """Verifica che val sia numerico finito e non booleano (rifiuta NaN/Inf)."""
-    if isinstance(val, bool):
-        return False
-    if isinstance(val, int):
-        return True
-    if isinstance(val, float):
-        return math.isfinite(val)
-    return False
-
-
-def _as_nonneg_int(val: Any) -> Optional[int]:
-    """Converte val numerico finito >= 0 in int; altrimenti ritorna None."""
-    if not _is_valid_num(val):
-        return None
-    fval = float(val)
-    if fval < 0.0:
-        return None
-    return int(fval)
 
 
 def _has_invalid_status(payload: Dict[str, Any], allowed: Tuple[str, ...] = ("PASS",)) -> Tuple[bool, str]:
@@ -99,14 +80,6 @@ def _mutation_precondition_error(payload: Dict[str, Any]) -> Optional[str]:
         return "Mutation gate fallito: dry-run non valido."
     bad_status, status_val = _has_invalid_status(payload, ("PASS", "OK", "CERTIFIED_PASS"))
     return f"Mutation gate fallito: status invalido ({status_val})." if bad_status else None
-
-
-def _exit_code_ok(payload: Dict[str, Any], *, allow_none: bool = True) -> bool:
-    """Rifiuta booleani (es. False==0) ed exit code diversi da zero."""
-    if "exit_code" not in payload or payload["exit_code"] is None:
-        return allow_none
-    ec = payload["exit_code"]
-    return isinstance(ec, int) and not isinstance(ec, bool) and ec == 0
 
 
 def _killed_counts_valid(k_rate: float, tot_f: float, mutants_killed: Any) -> bool:

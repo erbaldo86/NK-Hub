@@ -93,22 +93,23 @@ def verify_external_report_hmac(
 
 
 def read_telemetry_lines_locked(tel_file: Union[str, Path], root: Union[str, Path]) -> List[str]:
-    """Legge rsi_telemetry.jsonl sotto FailClosedNamedMutex fail-closed per repo."""
-    tel_p = Path(tel_file)
-    with telemetry_file_mutex(root):
-        return tel_p.read_text(encoding="utf-8").splitlines() if tel_p.exists() else []
+    """Legge rsi_telemetry.jsonl sotto FailClosedNamedMutex allineato al percorso file target."""
+    _ = root
+    target_path = Path(tel_file).resolve()
+    with telemetry_file_mutex(target_path):
+        return target_path.read_text(encoding="utf-8").splitlines() if target_path.exists() else []
 
 
 def verify_telemetry_chain_locked(
     tel_file: Union[str, Path], root: Union[str, Path], compute_hash_fn: Callable[[Dict[str, Any]], str],
 ) -> Tuple[bool, int, str]:
     """Verifica sotto mutex la catena SHA-256 di rsi_telemetry.jsonl."""
-    tel_p = Path(tel_file)
-    if not tel_p.exists():
+    target_path = Path(tel_file).resolve()
+    if not target_path.exists():
         return True, 0, "Nessun file telemetrico presente."
     expected_prev, count = "0" * 64, 0
     try:
-        for idx, line in enumerate(read_telemetry_lines_locked(tel_p, root), start=1):
+        for idx, line in enumerate(read_telemetry_lines_locked(target_path, root), start=1):
             clean = line.strip()
             if not clean:
                 continue

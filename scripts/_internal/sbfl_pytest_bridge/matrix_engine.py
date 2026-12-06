@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import traceback
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -166,8 +167,9 @@ class SBFLEngine:
 
         target_frame = frames[-1]
         if relevant_file_hint:
+            hint_norm = os.path.normcase(relevant_file_hint).replace("\\", "/")
             for f in reversed(frames):
-                if relevant_file_hint in f.filename:
+                if hint_norm in os.path.normcase(f.filename).replace("\\", "/"):
                     target_frame = f
                     break
 

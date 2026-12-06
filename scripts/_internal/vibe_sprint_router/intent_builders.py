@@ -13,11 +13,13 @@ except ImportError:  # pragma: no cover
     CRIT01_FORBIDDEN_TOOLS = ("search_web", "generate_image", "invoke_subagent", "schedule", "call_mcp_tool", "list_resources", "read_resource")
     FORBIDDEN_PHANTOM_MCP_TOOLS = ("call_mcp_tool", "list_resources", "read_resource")
 
-from _internal.vibe_sprint_router.constants_core import MODE_D_LABEL
+from _internal.vibe_sprint_router.constants_core import MODE_D_LABEL, has_agent_manifest_cue
 from _internal.vibe_sprint_router.constants_stt import DASHBOARD_NODE_MAP
 
 _MODE_D_READONLY_TOOLS: Tuple[str, ...] = ("read_file", "send_message")
-_GOV_RO_AUDIT_TARGETS: Tuple[str, ...] = ("ste100", "asd-ste100", "skill.md", "agent.md", "skill_golden_eval_set")
+_GOV_RO_AUDIT_TARGETS: Tuple[str, ...] = (
+    "ste100", "asd-ste100", "skill.md", "agent.md", "plugins/nk-gate/agents/", "skill_golden_eval_set"
+)
 _GOV_RO_AUDIT_VERBS: Tuple[str, ...] = ("verifica", "controlla", "valida", "ispeziona", "audit")
 _FORBIDDEN_TOOLS_SET: FrozenSet[str] = frozenset((*CRIT01_FORBIDDEN_TOOLS, *FORBIDDEN_PHANTOM_MCP_TOOLS, "read_url_content"))
 
@@ -28,8 +30,8 @@ def _sanitize_tools_allowed(tools: Sequence[str]) -> List[str]:
 
 
 def _detect_gov_ro_audit(text_lower: str) -> Tuple[bool, bool]:
-    """Rileva target di governance e verbi read-only per audit STE100/SKILL/agent."""
-    is_gov = any(gk in text_lower for gk in _GOV_RO_AUDIT_TARGETS)
+    """Rileva target di governance e verbi read-only per audit STE100/SKILL/agenti."""
+    is_gov = has_agent_manifest_cue(text_lower) or any(gk in text_lower for gk in _GOV_RO_AUDIT_TARGETS)
     has_verb = is_gov and any(vk in text_lower for vk in _GOV_RO_AUDIT_VERBS)
     return is_gov, has_verb
 

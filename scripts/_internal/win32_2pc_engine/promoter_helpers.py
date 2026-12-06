@@ -24,6 +24,7 @@ from .io_and_paths import (
     get_repo_batch_mutex_name,
 )
 from .mutex import Win32NamedMutex
+from .staging_guards import _rmdir_empty_staging_dirs
 from .tensor_session_guard import assert_no_active_tensor_session_for_quarantine, run_git_sync, verify_staged_payloads_tensor_session  # noqa: F401
 
 
@@ -53,21 +54,6 @@ def _move_staging_entries_to_quarantine(
     return moved_files
 
 
-def _prune_empty_staging_dirs(staging_dir: Path, excl_lanes: bool) -> None:
-    """Rimuove le sottodirectory vuote di staging preservando lanes/ in legacy."""
-    all_dirs = sorted(
-        (d for d in staging_dir.rglob("*") if d.is_dir() and not (excl_lanes and is_lane_container_entry(d.relative_to(staging_dir).parts))),
-        key=lambda p: len(p.parts),
-        reverse=True,
-    )
-    for d in all_dirs:
-        try:
-            if d.exists() and not any(d.iterdir()):
-                d.rmdir()
-        except OSError:
-            pass
-
-
 def quarantine_staging(
     repo_root: Optional[Union[str, Path]] = None,
     staging_dirname: str = ".staging",
@@ -89,7 +75,7 @@ def quarantine_staging(
             (staging_dir / ".gitkeep").write_text("", encoding="utf-8")
             return {"status": "SUCCESS", "passed": True, "lane_id": norm_lane, "quarantine_dir": None, "quarantined_count": 0, "quarantined_files": []}
         moved_files = _move_staging_entries_to_quarantine(staging_dir, quarantine_root, excl_lanes)
-        _prune_empty_staging_dirs(staging_dir, excl_lanes)
+        _rmdir_empty_staging_dirs(staging_dir, excl_lanes)
         gitkeep = staging_dir / ".gitkeep"
         if not gitkeep.exists():
             staging_dir.mkdir(parents=True, exist_ok=True)

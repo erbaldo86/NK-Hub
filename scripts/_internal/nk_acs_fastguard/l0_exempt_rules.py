@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from typing import Any, Dict, FrozenSet, List, Tuple
 
 from _internal.nk_common.constants import ONBOARDING_TRIGGERS
@@ -17,9 +18,13 @@ from _internal.nk_common.epistemic_firewall_rules import (
 
 _PURE_L0_EXEMPT: FrozenSet[str] = frozenset((
     "ok", "si", "sì", "procedi", "procedi pure", "procedi con il piano", "confermo", "approvo", "vai", "vai pure",
-    "vai avanti", "proceed", "premi proceed", "procedi alla creazione dell implementation plan",
+    "vai avanti", "proceed", "premi proceed", "continua", "riprendi", "avanti",
+    "procedi alla creazione dell implementation plan",
     "procedi alla creazione dell'implementation plan",
 )) | frozenset(ONBOARDING_TRIGGERS)
+_COMPACT_RESUME_PHRASES: FrozenSet[str] = frozenset((
+    "procedi", "procedi pure", "proceed", "continua", "riprendi", "vai", "vai avanti",
+))
 _PHASE_COUNT_RE = re.compile(r"\b(?:fase|phase|macro[- ]?fase)\s*\d+\b", re.IGNORECASE)
 _PROHIBITION_RE = re.compile(r"\b(?:vieta(?:to|ndo|re)?|divieto|proibit[oa]|non\s+(?:attivare|invocare|generare|eseguire|proporre|avviare|modificare|devi|impone)|mai\s+(?:attivare|invocare)|nessun[oa]?\s+(?:pista|task|opzione))\b", re.IGNORECASE)
 _MUTATING_ORDER_RE = re.compile(r"(?:\b(?:cancella(?:re)?|elimina(?:re)?|rimuovi|rimuovere|sovrascrivi|sovrascrivere|formatta(?:re)?|set-content|out-file|write_file|edit_file|write_to_file)\b|(?<![A-Za-z0-9_-])--promote-staging\b)", re.IGNORECASE)
@@ -32,6 +37,19 @@ _META_LINE_RE = re.compile(
 _DIRETTO_CMD_RE = re.compile(r"(?:^|\s)!(?:diretto|raw)\b", re.IGNORECASE)
 _IMPERATIVE_TARGET_RE = re.compile(r"\b(?:il\s+file|i\s+file|il\s+codice|lo\s+script|i\s+test|nel\s+repo|in\s+\.staging)\b", re.IGNORECASE)
 _COMPACT_CMD_RE = re.compile(r"^/compact(?:\s+[^\n;|&`$<>\[\]]*)?$", re.IGNORECASE)
+
+
+def is_compact_resume_prompt(raw_prompt: str) -> bool:
+    """Riconosce prompt di ripresa post-/compact escludendo /compact nudo e comandi mutanti."""
+    clean = strip_zero_width_chars(raw_prompt or "").strip().lower()
+    if not clean:
+        return False
+    norm = " ".join(clean.replace("!", "").replace(".", "").replace(",", "").replace("-", " ").replace("_", " ").split())
+    if norm in _COMPACT_RESUME_PHRASES:
+        return True
+    if norm.startswith("/compact "):
+        return norm[len("/compact "):].strip() in _COMPACT_RESUME_PHRASES
+    return False
 
 
 def _is_unprohibited_write_line(line_s: str) -> bool:
@@ -129,7 +147,7 @@ def _is_compact_exempt(clean: str, low: str) -> bool:
     """Verifica esenzione /compact (con argomenti opzionali sicuri) escludendo comandi mutanti."""
     if not _COMPACT_CMD_RE.match(clean):
         return False
-    return not any(p.search(low) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
+    return not any(p.search(low) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
 
 
 def _is_l0_exempt_fast(clean_prompt: str) -> bool:
@@ -144,7 +162,7 @@ def _is_l0_exempt_fast(clean_prompt: str) -> bool:
         return _is_env_capsule_exempt(clean, low)
     if _DIRETTO_CMD_RE.search(low):
         return _is_diretto_exempt(clean, low)
-    if detect_outbound_handoff_intent_fast(clean) is not None or low == "procedi e quando raggiungi la saturazione di contesto esegui un /compact" or _is_compact_exempt(clean, low):
+    if detect_outbound_handoff_intent_fast(clean) is not None or _is_compact_exempt(clean, low):
         return True
     return _is_menu_or_pure_exempt(clean, low)
 
@@ -176,18 +194,50 @@ def _find_last_user_in_lines(raw_lines: List[str]) -> str:
     return ""
 
 
-def _read_last_user_prompt(tp_path: str) -> str:
+def _resolve_full_transcript_path(tp_path: str) -> str:
+    """Preferisce transcript_full.jsonl adiacente sicuro quando tp_path punta a transcript.jsonl."""
+    if os.path.basename(tp_path or "").lower() != "transcript.jsonl":
+        return tp_path
+    cand = os.path.join(os.path.dirname(tp_path), "transcript_full.jsonl")
     try:
-        fsize = os.stat(tp_path).st_size
+        st = os.lstat(cand)
+        is_rep = (getattr(st, "st_file_attributes", 0) & 0x400) != 0
+        if is_rep or not stat.S_ISREG(st.st_mode):
+            return tp_path
+    except OSError:
+        return tp_path
+    return cand
+
+
+def _scan_tail_chunk_for_user(fh: Any, fsize: int, tail_sz: int) -> str:
+    start = max(0, fsize - tail_sz)
+    fh.seek(start)
+    raw = fh.read(fsize - start)
+    if start > 0:
+        nl = raw.find(b"\n")
+        raw = raw[nl + 1 :] if nl != -1 else b""
+    return _find_last_user_in_lines(raw.decode("utf-8", errors="replace").splitlines())
+
+
+def _scan_user_prompt_progressive(eff_tp: str, fsize: int) -> str:
+    with open(eff_tp, "rb") as f:
+        for tail_sz in (131072, 524288, 2097152):
+            if found := _scan_tail_chunk_for_user(f, fsize, tail_sz):
+                return found
+            if fsize <= tail_sz:
+                break
+    return ""
+
+
+def _read_last_user_prompt(tp_path: str) -> str:
+    eff_tp = _resolve_full_transcript_path(tp_path)
+    try:
+        fsize = os.stat(eff_tp).st_size
     except OSError:
         return ""
     if fsize <= 0:
         return ""
     try:
-        with open(tp_path, "rb") as f:
-            f.seek(max(0, fsize - 131072))
-            buf = f.read()
-        return _find_last_user_in_lines(buf.decode("utf-8", errors="replace").splitlines())
+        return _scan_user_prompt_progressive(eff_tp, fsize)
     except OSError:
-        pass
-    return ""
+        return ""

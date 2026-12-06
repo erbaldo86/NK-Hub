@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any
+from typing import Any, Dict, List, Tuple
 
 _IS_WIN = (os.name == "nt") or (sys.platform == "win32")
 
@@ -22,13 +22,18 @@ def _resolve_scripts_dir_str(anchor: str = "") -> str:
     return os.path.dirname(os.path.realpath(anchor or __file__))
 
 
+def _resolve_hub_root_from_scripts(scripts_dir: str) -> str:
+    parent = os.path.dirname(scripts_dir)
+    if os.path.basename(parent) == ".staging":
+        return os.path.dirname(parent)
+    grand = os.path.dirname(parent)
+    if os.path.basename(grand) == "lanes" and os.path.basename(os.path.dirname(grand)) == ".staging":
+        return os.path.dirname(os.path.dirname(grand))
+    return parent
+
+
 _SCRIPT_DIR = _resolve_scripts_dir_str()
-_SCRIPT_PARENT = os.path.dirname(_SCRIPT_DIR)
-_HUB_ROOT = (
-    os.path.dirname(_SCRIPT_PARENT)
-    if os.path.basename(_SCRIPT_PARENT) == ".staging"
-    else _SCRIPT_PARENT
-)
+_HUB_ROOT = _resolve_hub_root_from_scripts(_SCRIPT_DIR)
 _WORKSPACE_ROOT = _HUB_ROOT
 
 _RETRY_WINERRORS = frozenset((5, 32, 33))
@@ -39,7 +44,6 @@ _DELEGATION_TOOLS = (
     "define_subagent",
     "send_message",
     "swarm",
-    "post_message",
 )
 
 _READ_ONLY_TOOLS = (
@@ -52,12 +56,11 @@ _READ_ONLY_TOOLS = (
     "grep_search",
     "list_resources",
     "read_resource",
-    "search_web",
 )
 _READ_ONLY_TOOLS_SET = frozenset(_READ_ONLY_TOOLS)
 
 _STREAK_EXEMPT_TOOLS = _READ_ONLY_TOOLS_SET | frozenset(
-    ("read_board", "swarm_wait", "ask_question", "manage_task", "schedule")
+    ("ask_question", "manage_task")
 )
 
 _SAFE_READONLY_UNSAFE_ARG_KEYS = frozenset(
@@ -86,11 +89,15 @@ _LEAF_NAME_KEYS = (
     "agent_type", "agentType", "caller_name", "callerName",
     "source_agent", "sourceAgent", "caller", "agent", "sender",
 )
+_LEAF_SCOPED_ROLE_KEYS = ("name", "Name", "role", "Role")
+_LEAF_ROLE_CONTAINERS = frozenset(("agent", "caller", "subagent"))
 _LEAF_NON_BOOL_FALSE = frozenset(("false", "0", "no", "none", "off", ""))
 
-
-_LEAF_SCOPE_KEYS = ("context", "caller", "agent", "metadata", "toolCall", "tool_call")
-_LEAF_ID_KEYS = ("subagent_id", "subagentId", "parent_agent", "parentAgent")
+_LEAF_SCOPE_KEYS = ("context", "caller", "agent", "metadata", "toolCall", "tool_call", "subagent")
+_LEAF_ID_KEYS = (
+    "subagent_id", "subagentId", "parent_agent", "parentAgent",
+    "parent_conversation_id", "parentConversationId",
+)
 _LEAF_DOMAINS = frozenset(("DOM-02", "DOM-03", "DOM-04", "DOM-05"))
 
 
@@ -108,7 +115,14 @@ def _has_leaf_marker_in_dict(d: Dict[str, Any]) -> bool:
     return False
 
 
-def _dict_indicates_leaf_subagent(d: Dict[str, Any]) -> bool:
+def _matches_leaf_name_str(n_val: Any) -> bool:
+    if not isinstance(n_val, str):
+        return False
+    n_low = n_val.strip().lower()
+    return n_low in _LEAF_CALLER_EXACT_LOW or (n_low.startswith("nk-") and n_low not in _ORCHESTRATOR_CALLER_LOW)
+
+
+def _dict_indicates_leaf_subagent(d: Dict[str, Any], *, in_role_container: bool = False) -> bool:
     if _has_leaf_marker_in_dict(d):
         return True
     if any(isinstance(v := d.get(k), str) and bool(v.strip()) for k in _LEAF_ID_KEYS):
@@ -116,20 +130,34 @@ def _dict_indicates_leaf_subagent(d: Dict[str, Any]) -> bool:
     dom_val = d.get("domain_id") or d.get("domainId")
     if isinstance(dom_val, str) and dom_val.strip().upper() in _LEAF_DOMAINS:
         return True
-    for n_key in _LEAF_NAME_KEYS:
-        if isinstance(n_val := d.get(n_key), str):
-            n_low = n_val.strip().lower()
-            if n_low in _LEAF_CALLER_EXACT_LOW or (n_low.startswith("nk-") and n_low not in _ORCHESTRATOR_CALLER_LOW):
-                return True
-    return False
+    name_keys = _LEAF_NAME_KEYS + (_LEAF_SCOPED_ROLE_KEYS if in_role_container else ())
+    return any(_matches_leaf_name_str(d.get(k)) for k in name_keys)
+
+
+def _collect_nested_scopes(root_payload: Dict[str, Any], max_depth: int = 3) -> List[Tuple[Dict[str, Any], bool]]:
+    queue: List[Tuple[Dict[str, Any], bool, int]] = [(root_payload, False, 0)]
+    seen_ids: set[int] = set()
+    out: List[Tuple[Dict[str, Any], bool]] = []
+    while queue:
+        cur, in_role, depth = queue.pop(0)
+        if id(cur) in seen_ids:
+            continue
+        seen_ids.add(id(cur))
+        out.append((cur, in_role))
+        if depth >= max_depth:
+            continue
+        for key in _LEAF_SCOPE_KEYS:
+            sub = cur.get(key)
+            if isinstance(sub, dict):
+                queue.append((sub, in_role or key in _LEAF_ROLE_CONTAINERS, depth + 1))
+    return out
 
 
 def is_leaf_subagent_payload(payload: Any) -> bool:
     """True se il payload hook indica un chiamante sub-agente foglia (enforcement [CRIT-01])."""
     if not isinstance(payload, dict):
         return False
-    scopes = [payload, *(v for k in _LEAF_SCOPE_KEYS if isinstance(v := payload.get(k), dict))]
-    return any(_dict_indicates_leaf_subagent(d) for d in scopes)
+    return any(_dict_indicates_leaf_subagent(d, in_role_container=in_role) for d, in_role in _collect_nested_scopes(payload))
 
 
 def _is_safe_conv_id(cid: object) -> bool:
@@ -140,11 +168,19 @@ def _is_safe_conv_id(cid: object) -> bool:
     if n < 1 or n > 64:
         return False
     for ch in cid:
-        if not (
-            ("a" <= ch <= "z")
-            or ("A" <= ch <= "Z")
-            or ("0" <= ch <= "9")
-            or ch in ("_", "-")
-        ):
+        if not (("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch in ("_", "-")):
             return False
     return True
+
+
+_PHANTOM_REMOVED_TOOLS = frozenset(("post_message", "search_web", "read_board", "swarm_wait", "schedule"))
+
+
+def is_known_ro_or_delegation_tool(name: str) -> bool:
+    """True se il nome tool corrisponde a un tool reale read-only, esente streak o di delegazione."""
+    if not isinstance(name, str):
+        return False
+    norm = name.strip().lower()
+    if not norm or norm in _PHANTOM_REMOVED_TOOLS:
+        return False
+    return norm in _READ_ONLY_TOOLS_SET or norm in _STREAK_EXEMPT_TOOLS or norm in _DELEGATION_TOOLS

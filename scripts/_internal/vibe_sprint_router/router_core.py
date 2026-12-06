@@ -8,10 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.lane_paths import resolve_staging_dir
-from _internal.vibe_sprint_router.constants_core import (
-    MODE_D_KEYWORDS,
-    _DEFAULT_WORKSPACE_ROOT,
-)
+from _internal.vibe_sprint_router.constants_core import MODE_D_KEYWORDS, _DEFAULT_WORKSPACE_ROOT
 
 
 def _lazy_mod(submod: str) -> Any:
@@ -28,13 +25,21 @@ def _facade_workspace_root() -> Path:
     return _DEFAULT_WORKSPACE_ROOT
 
 
-def _attach_intent_track_metadata(res: Dict[str, Any], prompt: str) -> Dict[str, Any]:
+def _resolve_fallback_track(res: Dict[str, Any], prompt: str) -> str:
     itc = _lazy_mod("intent_track_classifier")
-    eff_text = str(res.get("optimized_meta_prompt") or prompt)
-    track = "CONTROL" if (res.get("recommended_mode") == "mode_d" and res.get("bypassed")) else itc.classify_intent_track(eff_text)
-    res.setdefault("classified_track", track)
-    res.setdefault("intent_track", track)
-    res.setdefault("rsi_profile", itc.resolve_intent_track_profile(track))
+    if res.get("recommended_mode") == "mode_d" and res.get("bypassed"):
+        return "CONTROL"
+    return itc.classify_intent_track(prompt)
+
+
+def _attach_intent_track_metadata(res: Dict[str, Any], prompt: str) -> Dict[str, Any]:
+    if not res.get("classified_track"):
+        res["classified_track"] = _resolve_fallback_track(res, prompt)
+    track = res["classified_track"]
+    if not res.get("intent_track"):
+        res["intent_track"] = track
+    if not res.get("rsi_profile"):
+        res["rsi_profile"] = _lazy_mod("intent_track_classifier").resolve_intent_track_profile(track)
     return res
 
 
@@ -45,16 +50,9 @@ class VibeSprintRouter:
     MODE_C_MAX_PROMPT_CHARS: int = 400
     DISCOVERY_KEYWORDS: Tuple[str, ...] = MODE_D_KEYWORDS
 
-    def __init__(
-        self, workspace_root: Optional[Path] = None, lane_id: Optional[str] = None
-    ) -> None:
-        if workspace_root is None:
-            self.workspace_root = _facade_workspace_root()
-        else:
-            self.workspace_root = Path(workspace_root).resolve()
-        self.staging_dir, self.lane_id = resolve_staging_dir(
-            self.workspace_root, lane_id=lane_id
-        )
+    def __init__(self, workspace_root: Optional[Path] = None, lane_id: Optional[str] = None) -> None:
+        self.workspace_root = _facade_workspace_root() if workspace_root is None else Path(workspace_root).resolve()
+        self.staging_dir, self.lane_id = resolve_staging_dir(self.workspace_root, lane_id=lane_id)
 
     def _load_registry_manifest(self) -> Dict[str, Any]:
         """Carica nk_registry_manifest.json da staging o root con cache statica O(1)."""
@@ -100,16 +98,8 @@ class VibeSprintRouter:
     ) -> Dict[str, Any]:
         """Costruisce e valida il contratto MetaPromptGateContract di Livello 0 con IntentTrack."""
         res = _lazy_mod("envelope_builder").build_meta_prompt_envelope_impl(
-            self,
-            prompt,
-            gate_enabled=gate_enabled,
-            gate_mode=gate_mode,
-            files=files,
-            compact=compact,
-            auto_bypass_readonly=auto_bypass_readonly,
-            mode=mode,
-            changed_lines=changed_lines,
-            conversation_id=conversation_id,
+            self, prompt, gate_enabled=gate_enabled, gate_mode=gate_mode, files=files, compact=compact,
+            auto_bypass_readonly=auto_bypass_readonly, mode=mode, changed_lines=changed_lines, conversation_id=conversation_id,
         )
         return _attach_intent_track_metadata(res, prompt)
 
@@ -130,6 +120,10 @@ class VibeSprintRouter:
         self, files: Optional[List[str]] = None, changed_lines: Optional[int] = None
     ) -> Optional[int]:
         """Stima il delta LOC effettivo per file staged rispetto alla produzione."""
+        if changed_lines is not None:
+            return max(0, int(changed_lines))
+        if not files:
+            return 0
         return _lazy_mod("ast_risk_and_capsule").estimate_changed_loc_impl(
             self, files=files, changed_lines=changed_lines
         )
@@ -229,15 +223,8 @@ def build_meta_prompt_envelope(
 ) -> Dict[str, Any]:
     """Funzione helper di modulo per costruire il contratto MetaPromptGateContract."""
     return VibeSprintRouter(workspace_root=workspace_root).build_meta_prompt_envelope(
-        prompt=prompt,
-        gate_enabled=gate_enabled,
-        gate_mode=gate_mode,
-        files=files,
-        compact=compact,
-        auto_bypass_readonly=auto_bypass_readonly,
-        mode=mode,
-        changed_lines=changed_lines,
-        conversation_id=conversation_id,
+        prompt=prompt, gate_enabled=gate_enabled, gate_mode=gate_mode, files=files, compact=compact,
+        auto_bypass_readonly=auto_bypass_readonly, mode=mode, changed_lines=changed_lines, conversation_id=conversation_id,
     )
 
 

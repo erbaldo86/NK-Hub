@@ -73,6 +73,20 @@ def _move_file_ex_with_retry(
     return False
 
 
+def _replace_shadow_with_rollback(
+    os_mod: Any, shadow_tmp: Path, old_tmp: Path, dst_str: str, moved_old: bool,
+) -> None:
+    try:
+        os_mod.replace(str(shadow_tmp), dst_str)
+    except OSError:
+        if moved_old:
+            try:
+                os_mod.replace(str(old_tmp), dst_str)
+            except OSError:
+                pass
+        raise
+
+
 def _shadow_swap_replace(
     src: Path,
     dst: Path,
@@ -88,12 +102,14 @@ def _shadow_swap_replace(
     for _ in range(retries):
         try:
             shutil.copy2(src, shadow_tmp)
+            moved_old = False
             if dst.exists():
                 try:
                     os_mod.replace(dst_str, str(old_tmp))
+                    moved_old = True
                 except OSError:
                     pass
-            os_mod.replace(str(shadow_tmp), dst_str)
+            _replace_shadow_with_rollback(os_mod, shadow_tmp, old_tmp, dst_str, moved_old)
             for stale_p in (old_tmp, src):
                 try:
                     stale_p.unlink(missing_ok=True)

@@ -15,7 +15,6 @@ from _internal.nk_hook_gate.constants import (
     _strip_wrapping_quotes, extract_cd_target,
 )
 from _internal.nk_hook_gate.constants_patterns import _CD_SHELL_VERBS, has_stdin_shell_exec
-from _internal.nk_hook_gate.guard_helpers_v4 import check_unbalanced_quotes_fail_closed
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata,
     _deny_local_appdata_nk, _deny_online_readonly, _is_nk_proget_online_target,
@@ -267,11 +266,6 @@ def _check_cmd_online_mutation(cmd_str: str, cmd_deobf: str, project_root: Path)
         if any(_seg_mutates_online(cmd_str, seg, cd_online) for seg in (_split_shell_segments(cand) or [cand])):
             return _deny_online_readonly()
     return None
-
-
-def _check_online_or_malformed_quotes(cmd_str: str, cmd_deobf: str, project_root: Path) -> Optional[Dict[str, Any]]:
-    """Verifica Online lock prioritario e quindi quote shell non bilanciate."""
-    return _check_cmd_online_mutation(cmd_str, cmd_deobf, project_root) or check_unbalanced_quotes_fail_closed(cmd_deobf)
 
 
 def _classify_nk_tracking_gov_target(cand_parts_low: List[str], cand_name_low: str) -> Optional[Dict[str, Any]]:
