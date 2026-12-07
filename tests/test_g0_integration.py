@@ -1437,11 +1437,20 @@ def test_g0_somega_m10_deepcopy_and_m13_deselected() -> None:
     c1["profiles"]["code_rsi"]["_probe_m10"] = 1
     c2 = cl.load_tensor_v3_config(workspace_root=WORKSPACE_ROOT)
     pm = ep._build_pytest_metrics(0, "2 passed, 1 deselected in 0.10s", "", 0.1)
+    pm_allow1 = ep._build_pytest_metrics(0, "2 passed, 1 deselected in 0.10s", "", 0.1, max_allowed_deselected=1)
+    pm_deny2 = ep._build_pytest_metrics(0, "2 passed, 2 deselected in 0.10s", "", 0.1, max_allowed_deselected=1)
+    pm_par1 = ep._build_parallel_pytest_metrics({"rc": 0, "log_text": "683 passed, 1 deselected in 1.0s", "duration_s": 1.0}, Path("nonexistent.xml"), max_allowed_deselected=1)
     pm_sk = ep._build_parallel_pytest_metrics({"rc": 0, "log_text": "1 passed, 1 skipped in 0.1s", "duration_s": 0.1}, Path("nonexistent.xml"))
     inv_bad = drh._eval_fast_mode_invariants({"passed": 2, "failed": 0, "errors": 0, "skipped": 0, "deselected": 1}, True, True, 0)
     inv_ok = drh._eval_fast_mode_invariants({"passed": 2, "failed": 0, "errors": 0, "skipped": 0, "deselected": 1}, True, True, 0, allow_deselected=True)
+    desel_exp = (
+        ep._expected_builder_holdout_deselections("builder", ["tests/evals"]),
+        ep._expected_builder_holdout_deselections("evaluator", ["tests/evals"]),
+        ep._expected_builder_holdout_deselections("builder", []),
+    )
     assert ("_probe_m10" not in t2["profiles"]["generation"], "_probe_m10" not in c2["profiles"]["code_rsi"]) == (True, True)
     assert (pm["passed"], pm["tests_deselected"], pm["tests_failed"], pm_sk["passed"], inv_bad[0], inv_ok[0]) == (False, 1, 0, False, False, True)
+    assert (pm_allow1["passed"], pm_deny2["passed"], pm_par1["passed"], desel_exp) == (True, False, True, (1, 0, 0))
 
 
 @pytest.mark.integration

@@ -43,8 +43,6 @@ _CRITICAL_WS_DELETE_FILES = frozenset((
     "quality_baseline.json", "active.json", "patch_notes.md", ".gitignore", ".env",
 ))
 _ENV_WRAPPER_VAL_FLAGS = frozenset(("-u", "--unset", "-c", "--chdir", "-a", "--argv0", "-s", "--split-string"))
-_GIT_ALIAS_PUSH_RE = re.compile(r"^alias\.[^=]+\s*=\s*(.+)$", re.IGNORECASE)
-_GIT_ALIAS_DANGEROUS_RHS_RE = re.compile(r"(?:^|[\s!;\"'])push(?=$|[\s\"';])", re.IGNORECASE)
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
@@ -85,8 +83,7 @@ def _is_dangerous_git_cfg_kv(cfg_val: str) -> bool:
     if key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(("fsmonitor.", "url.")) or (key.startswith("merge.") and key.endswith(".driver")):
         return True
     if key.startswith("alias."):
-        rhs = cfg_val.split("=", 1)[1].strip() if "=" in cfg_val else ""
-        return rhs.startswith("!") or bool(_GIT_ALIAS_DANGEROUS_RHS_RE.search(rhs)) or True
+        return True
     return False
 
 

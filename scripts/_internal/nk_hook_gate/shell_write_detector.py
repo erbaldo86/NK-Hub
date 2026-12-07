@@ -131,11 +131,15 @@ def _has_non_redirection_write_indicator(cmd_str: str) -> bool:
     return False
 
 
-def _has_cmd_write_indicator(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> bool:
+def _has_cmd_write_indicator(
+    cmd_str: str, project_root: Path = _WORKSPACE_ROOT, *, conv_id: str = "", check_temp_scripts: bool = True,
+) -> bool:
     """Rileva scritture shell consentendo redirezioni verso destinazioni temporanee/staged sicure."""
     if not cmd_str:
         return False
-    if _has_non_redirection_write_indicator(cmd_str) or _has_unstaged_temp_script_targeting_protected(cmd_str, project_root):
+    if _has_non_redirection_write_indicator(cmd_str):
+        return True
+    if check_temp_scripts and _has_unstaged_temp_script_targeting_protected(cmd_str, project_root, conv_id=conv_id):
         return True
     all_targets = _extract_redirection_targets(cmd_str) + _extract_output_flag_targets(cmd_str) + _extract_archive_targets(cmd_str)
     return bool(all_targets) and any(not _is_safe_redirection_target(rt, project_root) for rt in all_targets)
@@ -294,7 +298,7 @@ def _is_authorized_script_invocation(cmd_str: str, project_root: Path = _WORKSPA
         return False
     if "--allow-governance-override" in norm_low and not _is_authorized_governance_override_cmd(cmd_str, project_root):
         return False
-    if _has_cmd_write_indicator(norm, project_root) or not _AUTH_SCRIPT_RE.match(norm):
+    if not _AUTH_SCRIPT_RE.match(norm) or _has_cmd_write_indicator(norm, project_root):
         return False
     m_tok = _AUTH_SCRIPT_TOKEN_RE.search(norm)
     if not m_tok:

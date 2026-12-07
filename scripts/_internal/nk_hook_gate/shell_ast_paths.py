@@ -271,11 +271,12 @@ def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> 
     return bool(has_mut and _PS_SCRIPT_PROTECTED_RE.search(low))
 
 
-def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any) -> bool:
+def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
     if "/nk_sandbox_" not in tok_low and ("/scripts/" in tok_low or os.path.basename(tok_low) in _CORE_SCRIPT_BASENAMES or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()):
         return True
     if v0 in _PYTHON_VERBS:
-        return inspect_py_fn(cleaned_tok, project_root) is not None
+        res = inspect_py_fn(cleaned_tok, project_root, conv_id=conv_id) if conv_id else inspect_py_fn(cleaned_tok, project_root)
+        return res is not None
     _, ext = os.path.splitext(tok_low)
     return ext in (".ps1", ".bat", ".cmd") and _inspect_temp_shell_script_content(cleaned_tok, project_root)
 
@@ -292,7 +293,7 @@ def _resolve_interpreter_seg(seg: str) -> Optional[Tuple[List[str], int, str]]:
     return (words, first_idx, v0) if v0 in _INTERPRETER_VERBS else None
 
 
-def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any) -> bool:
+def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
     resolved = _resolve_interpreter_seg(seg)
     if resolved is None:
         return False
@@ -304,7 +305,7 @@ def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: A
         return False
     cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(words[script_idx]).strip())
     tok_low = cleaned_tok.replace("\\", "/").lower()
-    if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn):
+    if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn, conv_id=conv_id):
         return True
     _, ext = os.path.splitext(tok_low)
     if v0 not in _PYTHON_VERBS and ext and ext not in _SCRIPT_EXTS:
@@ -312,13 +313,17 @@ def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: A
     return any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(first_idx + 1, len(words)) if idx_w != script_idx)
 
 
-def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> bool:
+def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Path = _WORKSPACE_ROOT, *, conv_id: str = "") -> bool:
     """Rileva script Temp/scratch (Python, PS1, python -m) che mutano percorsi protetti (EX-03)."""
     if not cmd_str:
         return False
     from _internal.nk_hook_gate.ast_inline_guard import inspect_script_file_ast
 
-    for raw_sub in (cmd_str, _deobfuscate_ps_backticks(cmd_str), *_unwrap_shell_subcommands(cmd_str)):
-        if any(_seg_has_unstaged_temp_script(seg, project_root, inspect_script_file_ast) for seg in _split_shell_segments(raw_sub)):
-            return True
+    seen_segs: set[str] = set()
+    for raw_sub in dict.fromkeys((cmd_str, _deobfuscate_ps_backticks(cmd_str), *_unwrap_shell_subcommands(cmd_str))):
+        for seg in _split_shell_segments(raw_sub):
+            if seg not in seen_segs:
+                seen_segs.add(seg)
+                if _seg_has_unstaged_temp_script(seg, project_root, inspect_script_file_ast, conv_id=conv_id):
+                    return True
     return False

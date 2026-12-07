@@ -2311,6 +2311,12 @@ def test_g4_w3_dast_win32_job_edge_branches(monkeypatch: pytest.MonkeyPatch) -> 
     bad_k32 = types.SimpleNamespace(CreateJobObjectW=lambda *_a: 0, SetInformationJobObject=lambda *_a: 0, OpenProcess=lambda *_a: 0, CloseHandle=lambda *_a: (_ for _ in ()).throw(OSError("c")))
     monkeypatch.setattr(dwj, "_facade_attr", lambda k, d=None: {"sys": win_sys, "_kernel32": bad_k32, "_HAS_PSUTIL": False, "_create_kill_on_close_job": lambda: 55, "_assign_pid_to_job": lambda *_a: False}.get(k, d))
     fail_assign = dwj._assign_to_kill_on_close_job(10)
-    assert [non_w, ok_job, ok_asg, ok_res, rss_ps, 77 in closed, 88 in closed, fail_assign] == [
-        (None, False, False, 0), 77, True, False, 2048, True, True, None,
+    pt_m = (
+        dast_ep._build_pytest_metrics(0, "2 passed in 0.10s", "", 0.1)["passed"],
+        dast_ep._build_pytest_metrics(0, "... [100%]\n", "", 0.1)["tests_passed"],
+        dast_ep._build_pytest_metrics(0, "", "", 0.1)["no_tests_collected"],
+        dast_ep._build_pytest_metrics(0, "2 passed, 1 deselected in 0.10s", "", 0.1, max_allowed_deselected=1)["passed"],
+    )
+    assert [non_w, ok_job, ok_asg, ok_res, rss_ps, 77 in closed, 88 in closed, fail_assign, pt_m] == [
+        (None, False, False, 0), 77, True, False, 2048, True, True, None, (True, 3, True, True),
     ]

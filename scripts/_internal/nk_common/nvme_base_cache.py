@@ -101,21 +101,34 @@ def _collect_source_index(
 
 
 def _prune_stale_base_files(base_dir: Path, keep_rels: Dict[str, Tuple[Path, int, int]]) -> None:
-    """Rimuove dalla cache base NVMe i file non piu presenti nel workspace."""
-    for cur_dir, _dirs, files in os.walk(base_dir, topdown=False, followlinks=False):
-        cur_p = Path(cur_dir)
-        for fname in files:
-            fpath = cur_p / fname
-            rel_k = fpath.relative_to(base_dir).as_posix()
-            if rel_k not in keep_rels:
-                _ensure_writable_file(fpath)
-                fpath.unlink(missing_ok=True)
+    """Rimuove dalla cache base NVMe i file non piu presenti senza seguire reparse point."""
+    dirs_to_check: list[Path] = []
+    stack: list[Path] = [base_dir]
+    while stack:
+        cur_p = stack.pop()
         if cur_p != base_dir:
-            try:
-                if not any(cur_p.iterdir()):
-                    cur_p.rmdir()
-            except OSError:
-                pass
+            dirs_to_check.append(cur_p)
+        try:
+            with os.scandir(cur_p) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            if is_reparse_entry(entry) or (st := _entry_safe_lstat(entry)) is None:
+                continue
+            epath = Path(entry.path)
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(epath)
+            elif stat.S_ISREG(st.st_mode) and epath.relative_to(base_dir).as_posix() not in keep_rels:
+                _ensure_writable_file(epath)
+                epath.unlink(missing_ok=True)
+    for dpath in reversed(dirs_to_check):
+        try:
+            with os.scandir(dpath) as it:
+                if next(it, None) is None:
+                    dpath.rmdir()
+        except OSError:
+            pass
 
 
 def _is_cached_file_fresh(src_f: Path, dst_f: Path, src_mt: int, src_sz: int) -> bool:

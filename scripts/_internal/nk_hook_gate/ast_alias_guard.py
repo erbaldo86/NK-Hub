@@ -18,7 +18,7 @@ _PATH_LIKE_CALL_NAMES = _PATH_CLS_NAMES | frozenset(("resolve_target_path", "joi
 _STR_RETURNING_PATH_ATTRS = frozenset(("name", "stem", "suffix", "drive", "root", "anchor"))
 _STR_RETURNING_CALLS = frozenset((
     "str", "repr", "as_posix", "as_uri", "read_text", "format",
-    "strip", "lstrip", "rstrip", "lower", "upper", "title", "decode",
+    "strip", "lstrip", "rstrip", "lower", "upper", "title", "decode", "splitlines", "split",
 ))
 _IO_MOD_NAMES = frozenset(("io", "_io", "codecs", "builtins"))
 _OPEN_FN_NAMES = frozenset(("open", "open_code", "fileio"))

@@ -83,8 +83,6 @@ from _internal.nk_hook_gate.turbo_policy_rules import (  # noqa: F401
     _ENV_ASSIGN_RE,
     _ENV_WRAPPER_VAL_FLAGS,
     _EXFIL_VERBS,
-    _GIT_ALIAS_DANGEROUS_RHS_RE,
-    _GIT_ALIAS_PUSH_RE,
     _GIT_CFG_MUT_FLAGS,
     _GIT_CFG_RO_FLAGS,
     _GIT_CFG_VAL_FLAGS,

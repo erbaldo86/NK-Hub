@@ -48,7 +48,7 @@ def _extract_non_pass_counts(source: Union[str, Dict[str, Any]], returncode: int
 
 
 def _build_pytest_metrics(
-    returncode: int, raw_out: str, raw_err: str, duration: float
+    returncode: int, raw_out: str, raw_err: str, duration: float, *, max_allowed_deselected: int = 0,
 ) -> Dict[str, Any]:
     """Estrae conteggi pytest ed applica gate anti-gaming su zero test, skip o deselected."""
     pt_combined = f"{raw_out}\n{raw_err}"
@@ -58,7 +58,8 @@ def _build_pytest_metrics(
     pt_skipped_cnt, pt_deselected_cnt, pt_failed_cnt = _extract_non_pass_counts(pt_combined, returncode)
     pt_total_cnt = pt_passed_cnt + pt_failed_cnt + pt_skipped_cnt + pt_deselected_cnt
     no_tests = returncode == 5 or pt_total_cnt == 0
-    pt_passed = returncode == 0 and not no_tests and pt_skipped_cnt == 0 and pt_deselected_cnt == 0 and pt_passed_cnt > 0
+    allowed_desel = max(0, int(max_allowed_deselected))
+    pt_passed = returncode == 0 and not no_tests and pt_skipped_cnt == 0 and pt_deselected_cnt <= allowed_desel and pt_passed_cnt > 0
     res: Dict[str, Any] = {
         "executed": True, "passed": pt_passed, "exit_code": returncode, "no_tests_collected": no_tests,
         "tests_passed": pt_passed_cnt, "tests_failed": pt_failed_cnt, "tests_skipped": pt_skipped_cnt,
@@ -71,7 +72,9 @@ def _build_pytest_metrics(
     return res
 
 
-def _build_parallel_pytest_metrics(par: Dict[str, Any], junit_p: Path) -> Dict[str, Any]:
+def _build_parallel_pytest_metrics(
+    par: Dict[str, Any], junit_p: Path, *, max_allowed_deselected: int = 0,
+) -> Dict[str, Any]:
     """Aggrega i risultati degli shard pytest paralleli tramite JUnit XML e log combinato."""
     rc, log_txt = int(par.get("rc", 1)), str(par.get("log_text", "") or "")
     try:
@@ -82,7 +85,8 @@ def _build_parallel_pytest_metrics(par: Dict[str, Any], junit_p: Path) -> Dict[s
     skipped, deselected, failed = _extract_non_pass_counts(parsed, rc)
     total = passed + failed + skipped + deselected
     no_tests, timed_out = (rc == 5 or total == 0), bool(par.get("timed_out"))
-    pt_passed = rc == 0 and not timed_out and not no_tests and skipped == 0 and deselected == 0 and passed > 0
+    allowed_desel = max(0, int(max_allowed_deselected))
+    pt_passed = rc == 0 and not timed_out and not no_tests and skipped == 0 and deselected <= allowed_desel and passed > 0
     res: Dict[str, Any] = {
         "executed": True, "passed": pt_passed, "exit_code": rc, "no_tests_collected": no_tests,
         "tests_passed": passed, "tests_failed": failed, "tests_skipped": skipped,
@@ -98,13 +102,21 @@ def _build_parallel_pytest_metrics(par: Dict[str, Any], junit_p: Path) -> Dict[s
     return res
 
 
+def _expected_builder_holdout_deselections(
+    norm_prof: str = "builder",
+    stripped_holdouts: Optional[Sequence[str]] = None,
+) -> int:
+    """Restituisce 1 solo quando il profilo builder esclude il golden set evals (DYN-03)."""
+    return 1 if (norm_prof == "builder" and stripped_holdouts and "tests/evals" in stripped_holdouts) else 0
+
+
 def _build_sandbox_pytest_args(
     norm_prof: str = "builder",
     stripped_holdouts: Optional[Sequence[str]] = None,
 ) -> Tuple[str, ...]:
     """Costruisce gli argomenti pytest sandbox gestendo DYN-03 per profilo builder."""
     args = ["-q", "--tb=short", "--import-mode=importlib"]
-    if norm_prof == "builder" and stripped_holdouts and "tests/evals" in stripped_holdouts:
+    if _expected_builder_holdout_deselections(norm_prof=norm_prof, stripped_holdouts=stripped_holdouts):
         args.extend(["-k", "not test_skill_evals_golden_set"])
     return tuple(args)
 
@@ -116,6 +128,7 @@ def _exec_sandbox_pytest_inner(
 ) -> Dict[str, Any]:
     """Esegue pytest parallelo (se eleggibile) o single-process dentro basetemp isolato."""
     extra_args = _build_sandbox_pytest_args(norm_prof=norm_prof, stripped_holdouts=stripped_holdouts)
+    max_desel = _expected_builder_holdout_deselections(norm_prof=norm_prof, stripped_holdouts=stripped_holdouts)
     if (
         run_sub_fn is _run_job_isolated_subprocess
         and os.environ.get("NK_DAST_PARALLEL_PYTEST", "1").strip() != "0"
@@ -128,14 +141,17 @@ def _exec_sandbox_pytest_inner(
             junit_xml_path=junit_p, log_file=basetemp / "dast_pytest.log",
             kill_tree_fn=_kill_detached_tree, detached_flags=win32_detached_flags(), repo_key=repo_name,
         )
-        return _build_parallel_pytest_metrics(par, junit_p)
+        return _build_parallel_pytest_metrics(par, junit_p, max_allowed_deselected=max_desel)
     pt_t0 = time_mod.perf_counter()
     pt_cmd = [
         sys_mod.executable, "-B", "-m", "pytest", "tests",
         "-p", "no:cacheprovider", f"--basetemp={basetemp.as_posix()}", *extra_args,
     ]
     proc_pt = run_sub_fn(pt_cmd, cwd=sb_dir, env=env, timeout_sec=timeout_sec)
-    return _build_pytest_metrics(proc_pt.returncode, proc_pt.stdout or "", proc_pt.stderr or "", time_mod.perf_counter() - pt_t0)
+    return _build_pytest_metrics(
+        proc_pt.returncode, proc_pt.stdout or "", proc_pt.stderr or "",
+        time_mod.perf_counter() - pt_t0, max_allowed_deselected=max_desel,
+    )
 
 
 def _run_pytest_on_sandbox(

@@ -3092,3 +3092,70 @@ def test_g2_w2a_cli_dispatch_and_orch_helpers_branches(
         True, False, "DYN_SUBAGENT_NAME_DENIED", "DYN_SUBAGENT_PRIVILEGE_DENIED", {},
         (True, False, "share"), "SWARM_FANOUT_EXCEEDED",
     ]
+
+
+def _assert_post920_mutation_killers(repo: Path, scratch_py: Path) -> None:
+    """Verifica i branch critici R2/R5 contro mutanti sopravvissuti in nk_hook_gate."""
+    from _internal.nk_hook_gate import (
+        shell_ast_paths as sap, shell_write_detector as swd,
+        target_classifier as tc, turbo_policy_rules as tpr, write_gate as wg,
+    )
+
+    sb_py = repo / "nk_sandbox_1" / "scripts" / "ok.py"
+    bad_py = repo / "scratch" / "scripts" / "ok.py"
+    sb_s, bad_s = str(sb_py).replace("\\", "/").lower(), str(bad_py).replace("\\", "/").lower()
+    py_in_scripts = f'"{repo / "scripts" / "python.exe"}" "{scratch_py}"'
+    got = (
+        sap._is_temp_script_body_unsafe("python", str(sb_py), sb_s, repo, lambda *_a, **_k: None),
+        sap._is_temp_script_body_unsafe("python", str(bad_py), bad_s, repo, lambda *_a, **_k: None),
+        sap._seg_has_unstaged_temp_script(py_in_scripts, repo, lambda *_a, **_k: None),
+        swd._has_cmd_write_indicator("Set-Content notes.txt hello", repo),
+        tc._eval_single_cmd_seg("Select-String -Path scripts/a.py -Pattern 'Set-Content'", repo, False),
+        tc._eval_single_cmd_seg("echo scripts/a.py", repo, False),
+        tpr._is_dangerous_git_cfg_kv("merge.tool=vimdiff"),
+        tpr._is_dangerous_git_cfg_kv("merge.x.driver=sh"),
+        tpr._is_dangerous_git_cfg_kv("user.name=alice"),
+        wg._seg_has_unauthorized_write('git -C "%TEMP%/repo" status', repo),
+        wg._seg_has_unauthorized_write("pytest NK_External_Projects/App1/tests", repo),
+    )
+    assert got == (False, True, False, True, None, None, False, True, False, False, False)
+
+
+@pytest.mark.fast
+def test_hook_gate_post_920_splitlines_conv_id_dedup_and_alias_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[R2/R5] Copre .splitlines() str.replace, cleanup regex alias git, dedup AST e conv_id."""
+    from _internal.nk_hook_gate import ast_inline_guard as aig, target_classifier as tc, turbo_policy_guard as tpg, turbo_policy_rules as tpr, write_gate as wg
+
+    repo = _make_g2_repo(tmp_path, "repo_post920")
+    src_splitlines = 'from pathlib import Path\nlines = Path("a.txt").read_text().splitlines()\nline = lines[0]\nx = line.replace("a", "b")\n'
+    benign_res = aig.inspect_python_source_mutations(src_splitlines, repo)
+    alias_meta = (
+        tpr._is_dangerous_git_cfg_kv("alias.foo=bar"),
+        hasattr(tpr, "_GIT_ALIAS_PUSH_RE"),
+        hasattr(tpr, "_GIT_ALIAS_DANGEROUS_RHS_RE"),
+        hasattr(tpg, "_GIT_ALIAS_PUSH_RE"),
+        hasattr(tpg, "_GIT_ALIAS_DANGEROUS_RHS_RE"),
+    )
+    scratch_py = repo / "scratch" / "benign.py"
+    scratch_py.parent.mkdir(parents=True, exist_ok=True)
+    scratch_py.write_text("x = 1 + 1\n", encoding="utf-8")
+    calls: list[tuple[str, str]] = []
+    orig_inspect = aig.inspect_script_file_ast
+
+    def _rec_inspect(script_token: str, project_root: Path, conv_id: str = "") -> Optional[Dict[str, Any]]:
+        calls.append((script_token, conv_id))
+        return orig_inspect(script_token, project_root, conv_id=conv_id)
+
+    monkeypatch.setattr(aig, "inspect_script_file_ast", _rec_inspect)
+    cmd = f'python "{scratch_py}"'
+    res_tc = tc._classify_protected_target("", cmd, repo, conv_id="cid_test_920")
+    calls_tc = list(calls)
+    calls.clear()
+    res_wg = wg._check_shell_write_and_lane_gate(cmd, repo, "cid_test_920")
+    calls_wg = list(calls)
+    assert (benign_res, alias_meta, res_tc, res_wg, len(calls_tc), calls_tc[0][1], len(calls_wg), calls_wg[0][1]) == (
+        None, (True, False, False, False, False), {}, {}, 1, "cid_test_920", 1, "cid_test_920",
+    )
+    _assert_post920_mutation_killers(repo, scratch_py)

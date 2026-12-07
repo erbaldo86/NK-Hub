@@ -15,18 +15,4 @@
 
 ## Delta & Stato Operativo Corrente
 - **Ultimo Riepilogo:** Auto-checkpoint Template 12 su NK-GEN-9.2.0-CLEAN-CHECKPOINT.
-- **File in .staging/ (14):**
-  - `.staging/lanes/w_bl/nk_tracking/quality_baseline.json`
-  - `.staging/lanes/w_post/nk_docs_and_setup/README.it.md`
-  - `.staging/lanes/w_post/nk_docs_and_setup/README.md`
-  - `.staging/lanes/w_post/nk_genome/PATCH_NOTES.md`
-  - `.staging/lanes/w_post/nk_genome/SKILL_INDEX.md`
-  - `.staging/lanes/w_post/nk_genome/nk_registry_manifest.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-00.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-01.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-02.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-03.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-04.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-05.json`
-  - `.staging/lanes/w_post/nk_genome/shards/DOM-06.json`
-  - `.staging/lanes/w_post/nk_tracking/internal_integrity_index.json`
+- **File in .staging/:** nessuno.

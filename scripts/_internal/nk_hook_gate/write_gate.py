@@ -73,16 +73,16 @@ def _is_protected_unstaged_direct_target(cand: Path, cand_parts_low: List[str]) 
     return _is_nk_proget_locale_target(cand) or any(p in ("nk_external_projects", *_PROTECTED_PROJECT_SEGMENTS) for p in cand_parts_low)
 
 
-def _seg_has_unauthorized_write(seg: str, project_root: Path) -> bool:
+def _seg_has_unauthorized_write(seg: str, project_root: Path, conv_id: str = "") -> bool:
     """Valuta un singolo segmento shell contro scritture non autorizzate fuori da .staging/."""
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _has_unstaged_temp_script_targeting_protected, _is_authorized_script_invocation
 
     if _is_safe_temp_git_segment(seg, project_root):
         return False
     seg_low = seg.replace("\\", "/").lower()
-    is_temp_writer = _has_unstaged_temp_script_targeting_protected(seg, project_root)
+    is_temp_writer = _has_unstaged_temp_script_targeting_protected(seg, project_root, conv_id=conv_id)
     sanitized_seg = _sanitize_staged_tokens_in_cmd(_strip_verified_inline_py_c(seg).replace("\\", "/").lower())
-    has_write_ind = is_temp_writer or _has_cmd_write_indicator(seg, project_root)
+    has_write_ind = is_temp_writer or _has_cmd_write_indicator(seg, project_root, conv_id=conv_id, check_temp_scripts=False)
     is_pure_pytest = ("pytest" in seg_low) and not has_write_ind
     is_auth_script = _is_authorized_script_invocation(seg, project_root)
     ext_cmd_unstage = _cmd_mentions_external_project(sanitized_seg) and not is_auth_script and not is_pure_pytest and (has_write_ind or bool(_UNSTAGE_CODE_DIR_CMD_RE.search(sanitized_seg)))
@@ -90,16 +90,16 @@ def _seg_has_unauthorized_write(seg: str, project_root: Path) -> bool:
     return ext_cmd_unstage or local_cmd_unstage or (is_temp_writer and not is_auth_script)
 
 
-def _has_unauthorized_shell_write(cmd: str, project_root: Path) -> bool:
+def _has_unauthorized_shell_write(cmd: str, project_root: Path, conv_id: str = "") -> bool:
     """Valuta ogni segmento shell isolatamente consentendo cloni git isolati in %TEMP%."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments
 
-    return any(_seg_has_unauthorized_write(seg, project_root) for seg in (_split_shell_segments(cmd) or [cmd]))
+    return any(_seg_has_unauthorized_write(seg, project_root, conv_id=conv_id) for seg in (_split_shell_segments(cmd) or [cmd]))
 
 
 def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str, cmd_deobf: str = "") -> Dict[str, Any]:
     """Verifica scritture shell non autorizzate e isolamento cross-lane verso .staging/lanes/."""
-    if _has_unauthorized_shell_write(cmd, project_root):
+    if _has_unauthorized_shell_write(cmd, project_root, conv_id=conv_id):
         return {"decision": "deny", "reason": "Direct write to src_app/, app/, or tests/ outside .staging/ is blocked; stage and promote via win32_2pc_engine.py."}
     return check_shell_lane_write_authorization(cmd_deobf or cmd, project_root, conv_id)
 

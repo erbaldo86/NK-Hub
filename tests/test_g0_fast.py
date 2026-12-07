@@ -2287,7 +2287,7 @@ def test_w0_gemini_ro_cross_conv_and_temp_write_deny(
         json.dumps({"event": "2PC_ATOMIC_PROMOTION", "milestone_id": "NK-SUPER-PLAN-W0.1", "timestamp": "2026-11-29T10:00:00Z", "turn": 2}) + "\n",
         encoding="utf-8",
     )
-    assert se._stop_read_anchor_meta([repo_se], {}, default_turn=0)[0] == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+    assert se._stop_read_anchor_meta([repo_se], {}, default_turn=0)[0] == "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
 
 
 @pytest.mark.fast
@@ -2298,7 +2298,7 @@ def test_w0_milestone_regression_rsi_f05(tmp_path: Path) -> None:
     from _internal.nk_common.constants import DEFAULT_MILESTONE_ID, PLACEHOLDER_MILESTONES
     from _internal.win32_2pc_engine.tensor_session_helpers import _resolve_promotion_milestone
 
-    assert DEFAULT_MILESTONE_ID == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+    assert DEFAULT_MILESTONE_ID == "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
     assert DEFAULT_MILESTONE_ID not in PLACEHOLDER_MILESTONES
     assert "NK-SUPER-PLAN-W0.1" in PLACEHOLDER_MILESTONES
 
@@ -2311,11 +2311,11 @@ def test_w0_milestone_regression_rsi_f05(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     pn = repo / "nk_genome" / "PATCH_NOTES.md"
-    pn.write_text('---\nmilestone_anchor_id: "NK-GEN-9.1.0-CLEAN-CHECKPOINT"\n---\n# Patch Notes\n', encoding="utf-8")
+    pn.write_text('---\nmilestone_anchor_id: "NK-GEN-9.2.0-CLEAN-CHECKPOINT"\n---\n# Patch Notes\n', encoding="utf-8")
     newer_ts = datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc).timestamp()
     os.utime(pn, (newer_ts, newer_ts))
-    assert _read_anchor_meta([str(repo)], {}, default_turn=0)[0] == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
-    assert _resolve_promotion_milestone(repo, None) == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+    assert _read_anchor_meta([str(repo)], {}, default_turn=0)[0] == "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
+    assert _resolve_promotion_milestone(repo, None) == "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
 
 
 
@@ -3105,3 +3105,28 @@ def test_g0_w3_autonomous_queue_and_cleanup_cli_branches(
         ["exclude_lane_id", "port_range", "port_set", "strict_scope", "workspace_root"],
     ]
     _assert_agv_sig_and_main_branches(tmp_path, monkeypatch, capsys)
+
+
+@pytest.mark.fast
+def test_nvme_base_cache_prune_scandir_and_reparse_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica pruning iterativo os.scandir in nvme_base_cache con skip reparse point."""
+    import stat as _stat
+    from _internal.nk_common import nvme_base_cache as nbc
+
+    base = tmp_path / "nvme_base"
+    kept_f = base / "kept_dir" / "keep.py"
+    stale_ro = base / "stale_dir" / "nested" / "old.py"
+    rep_f = base / "rep_link" / "inside.py"
+    for fp in (kept_f, stale_ro, rep_f):
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text("x = 1\n", encoding="utf-8")
+    os.chmod(stale_ro, _stat.S_IREAD)
+    try:
+        monkeypatch.setattr(nbc, "is_reparse_entry", lambda e: e.name == "rep_link")
+        nbc._prune_stale_base_files(base, {"kept_dir/keep.py": (kept_f, 1, 6)})
+        assert (base.is_dir(), kept_f.is_file(), stale_ro.exists(), (base / "stale_dir").exists(), rep_f.is_file()) == (True, True, False, False, True)
+    finally:
+        if stale_ro.exists():
+            os.chmod(stale_ro, _stat.S_IWRITE | _stat.S_IREAD)

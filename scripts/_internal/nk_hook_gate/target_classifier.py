@@ -167,7 +167,7 @@ def _classify_cmd_lock_and_gov_write(cmd_low: str, sanitized_cmd: str, has_write
 
 
 def _eval_single_cmd_seg(
-    seg: str, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "",
+    seg: str, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Valuta un singolo segmento shell escludendo cmdlet di ricerca RO puri privi di sink reali."""
     from _internal.nk_hook_gate.shell_search_mask import _is_pure_ro_search_segment
@@ -176,13 +176,13 @@ def _eval_single_cmd_seg(
     if _is_pure_ro_search_segment(seg) or _is_safe_temp_git_segment(seg, project_root):
         return None
     seg_low = seg.replace("\\", "/").lower()
-    seg_has_write = _has_cmd_write_indicator(seg, project_root)
+    seg_has_write = _has_cmd_write_indicator(seg, project_root, conv_id=conv_id, check_temp_scripts=not temp_scripts_checked)
     sanitized_seg = _sanitize_staged_tokens_in_cmd(seg_low)
     if (cmd_gov_res := _classify_cmd_lock_and_gov_write(seg_low, sanitized_seg, seg_has_write, saw_python_c)) is not None:
         if cmd_gov_res == {}:
             return None
         return cmd_gov_res
-    if not _is_authorized_script_invocation(seg, project_root) and seg_has_write:
+    if seg_has_write and not _is_authorized_script_invocation(seg, project_root):
         no_c_san = _sanitize_staged_tokens_in_cmd(_strip_verified_inline_py_c(seg).replace("\\", "/").lower())
         protected_scan_seg = _strip_invoked_python_script_path(no_c_san)
         if _PROTECTED_DIR_CMD_RE.search(protected_scan_seg):
@@ -193,12 +193,12 @@ def _eval_single_cmd_seg(
 
 
 def _classify_cmd_segments(
-    ctx: CommandContext, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "",
+    ctx: CommandContext, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Valuta indicatori di scrittura, governance e directory protette per singolo segmento shell."""
     pending_ask: Optional[Dict[str, Any]] = None
     for seg in ctx.top_segments or (ctx.deobf,):
-        res = _eval_single_cmd_seg(seg, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id)
+        res = _eval_single_cmd_seg(seg, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=temp_scripts_checked)
         if res is None:
             continue
         if res.get("decision") == "ask":
@@ -275,9 +275,9 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
     if ctx is not None:
         if (redir_viol := _check_ctx_redirection_targets(ctx, project_root, strict_external=strict_external, conv_id=conv_id)) is not None:
             return redir_viol
-        if _has_unstaged_temp_script_targeting_protected(ctx.raw, project_root):
+        if _has_unstaged_temp_script_targeting_protected(ctx.raw, project_root, conv_id=conv_id):
             return {"decision": "deny", "reason": "Execution of unstaged Temp/scratch script targeting protected paths outside .staging/ is blocked."}
-        if (seg_res := _classify_cmd_segments(ctx, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id)) is not None:
+        if (seg_res := _classify_cmd_segments(ctx, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=True)) is not None:
             return seg_res
     return {}
 

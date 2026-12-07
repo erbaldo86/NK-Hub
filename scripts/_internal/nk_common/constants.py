@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import FrozenSet, Tuple
 
 VERSION: str = "1.0.0-Generation"
-DEFAULT_MILESTONE_ID: str = "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+DEFAULT_MILESTONE_ID: str = "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
 PLACEHOLDER_MILESTONES: FrozenSet[str] = frozenset((
     "Auto-Saved Milestone",
     "NK-ACS-AUTO",

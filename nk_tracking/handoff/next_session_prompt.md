@@ -10,7 +10,7 @@ Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
 
 ### 2. Stato Tecnico Verificato
 - **Baseline Test Certificati:** `684` test totali con pass rate `100.0%`.
-- **Workspace State SHA-256:** `db5a79d2568b0cc71692265bd44a37bf31b5ec79858c9f55bf7c8ea6c9e17c25`.
+- **Workspace State SHA-256:** `655549f9092141356e9d95dde2e82c82f3e27cac4b068c74bf079bb59543e271`.
 - **Modalità Iniziale Gate L0:** `BYPASSED` (`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).
 
 ### 3. Ultima Attività Conclusa
@@ -19,10 +19,10 @@ Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
 ```json
 {
   "milestone_anchor_id": "NK-GEN-9.2.0-CLEAN-CHECKPOINT",
-  "state_sha256": "db5a79d2568b0cc71692265bd44a37bf31b5ec79858c9f55bf7c8ea6c9e17c25",
+  "state_sha256": "655549f9092141356e9d95dde2e82c82f3e27cac4b068c74bf079bb59543e271",
   "baseline_tests": 684,
   "baseline_pass_rate_pct": 100.0,
-  "capsule_lines_summarized": 10,
+  "capsule_lines_summarized": 8,
   "raw_transcript_included": false
 }
 ```
