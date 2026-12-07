@@ -71,8 +71,8 @@ class RSIConvergenceEngine:
     @staticmethod
     def get_max_iterations(mode: str = "mode_a") -> int: return MODE_ITERATION_CAPS.get(mode.lower().strip(), 4)
     @staticmethod
-    def evaluate_canary_holdout(holdout_path: Optional[Path] = None, simulated_outcomes: Optional[Dict[str, str]] = None, require_sha256: bool = False) -> Dict[str, Any]:
-        return evaluate_canary_holdout(holdout_path=holdout_path, simulated_outcomes=simulated_outcomes, require_sha256=require_sha256)
+    def evaluate_canary_holdout(holdout_path: Optional[Path] = None, simulated_outcomes: Optional[Dict[str, str]] = None, require_sha256: bool = False, require_hmac: bool = False) -> Dict[str, Any]:
+        return evaluate_canary_holdout(holdout_path=holdout_path, simulated_outcomes=simulated_outcomes, require_sha256=require_sha256, require_hmac=require_hmac)
     @staticmethod
     def compute_delta(defects: RSIDefectVector, profile: str = "code_rsi") -> int: return compute_delta(defects, profile=profile)
     @staticmethod

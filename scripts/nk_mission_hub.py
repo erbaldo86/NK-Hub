@@ -16,11 +16,18 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-_PROD_SCRIPTS = (
-    _SCRIPT_DIR.parent.parent.parent / "scripts"
-    if _SCRIPT_DIR.parent.parent.name == "lanes"
-    else (_SCRIPT_DIR.parent.parent / "scripts" if _SCRIPT_DIR.parent.name == ".staging" else _SCRIPT_DIR)
-)
+
+
+def _resolve_prod_scripts_dir(script_dir: Path) -> Path:
+    """Risolve scripts/ di produzione a partire da script_dir live o .staging/lanes/<id>/scripts."""
+    if script_dir.parent.parent.name == "lanes" and script_dir.parent.parent.parent.name == ".staging":
+        return script_dir.parent.parent.parent.parent / "scripts"
+    if script_dir.parent.name == ".staging":
+        return script_dir.parent.parent / "scripts"
+    return script_dir
+
+
+_PROD_SCRIPTS = _resolve_prod_scripts_dir(_SCRIPT_DIR)
 for _cand in (_SCRIPT_DIR, _PROD_SCRIPTS):
     if _cand.is_dir() and str(_cand) not in sys.path:
         sys.path.insert(0, str(_cand))
@@ -33,6 +40,7 @@ if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_mission_hub
         p for p in _cur_path if os.path.normcase(p) != os.path.normcase(_stg_int_dir)
     ]
 
+from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 from _internal.nk_mission_hub.compiler_validator import (  # noqa: E402
     MissionValidationError,
     build_wave_capsules,
@@ -76,17 +84,6 @@ _RECEIPT_EVENT_MAP: Dict[str, str] = {
 }
 
 
-def reconfigure_streams(include_stdin: bool = False) -> None:
-    """Riconfigura gli stream standard in UTF-8."""
-    streams = (sys.stdout, sys.stderr, sys.stdin) if include_stdin else (sys.stdout, sys.stderr)
-    for stream in streams:
-        if stream is not None and hasattr(stream, "reconfigure"):
-            try:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-            except (OSError, ValueError):
-                pass
-
-
 def _load_input_payload(raw_input: Optional[str]) -> Dict[str, Any]:
     if not raw_input or not raw_input.strip():
         return {}
@@ -97,7 +94,7 @@ def _load_input_payload(raw_input: Optional[str]) -> Dict[str, Any]:
         path = validate_cli_input_path(Path(text))
         if not path.is_file():
             raise FileNotFoundError(f"Input JSON file not found: {path}")
-        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(obj, dict):
         raise ValueError("--input JSON must be an object")
     return obj

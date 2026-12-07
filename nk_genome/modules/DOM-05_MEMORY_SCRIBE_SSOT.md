@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Genoma a `3` Tier (`DOM-05`)
 
-Il dominio `DOM-05` gestisce memoria episodica `3-Tier`, indicizzazione AST, telemetria, `NKHandoffEngine v2` e SSOT (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+Il dominio `DOM-05` gestisce memoria episodica `3-Tier`, indicizzazione AST, telemetria, `NKHandoffEngine v2` e SSOT (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 Tutti i contatori live di test, coverage e dimensioni risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 
 | ID | Asset `DOM-05` | Ruolo | Funzione Target `v1.0.0-Generation` |

@@ -115,6 +115,15 @@ def _has_valid_coverage_duration(effective_metrics: Dict[str, Any]) -> bool:
     return cov_dur is not None and 0.0 <= cov_dur <= MAX_PYTEST_COVERAGE_DURATION_CEIL
 
 
+def _duration_ceil_for_pytest(current_val: Any, effective_metrics: Dict[str, Any]) -> float:
+    if not _is_finite_num(current_val) or not _has_valid_coverage_duration(effective_metrics):
+        return MAX_PYTEST_DURATION_CEIL
+    cov_dur = _extract_numeric_metric(effective_metrics, "pytest_coverage_duration_s")
+    if cov_dur is not None and math.isclose(float(current_val), float(cov_dur), rel_tol=0.0, abs_tol=1e-6):
+        return MAX_PYTEST_COVERAGE_DURATION_CEIL
+    return MAX_PYTEST_DURATION_CEIL
+
+
 def _eval_coverage_duration_bound(effective_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
     if "pytest_coverage_duration_s" not in effective_metrics:
         return []
@@ -162,7 +171,6 @@ def _eval_ratchet_or_bounded_grid(
 def _resolve_reg_direction_and_bound(
     metric_key: str, base_info: Any, current_val: Any, effective_metrics: Dict[str, Any],
 ) -> Tuple[Any, Optional[Tuple[Any, ...]], Any, Optional[Dict[str, Any]]]:
-    _ = effective_metrics
     base_val = _metric_bound(base_info, "value", base_info)
     default_dir = "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better"
     direction = _metric_bound(base_info, "direction", default_dir)
@@ -172,7 +180,7 @@ def _resolve_reg_direction_and_bound(
     if not _is_finite_num(bound):
         return base_val, spec, bound, _non_finite_reg(metric_key, bound, current_val, direction)
     if metric_key == "pytest_duration_s":
-        bound = max(float(bound), MAX_PYTEST_DURATION_CEIL)
+        bound = max(float(bound), _duration_ceil_for_pytest(current_val, effective_metrics))
     elif metric_key == "pytest_coverage_duration_s":
         bound = max(float(bound), MAX_PYTEST_COVERAGE_DURATION_CEIL)
     return base_val, spec, bound, None

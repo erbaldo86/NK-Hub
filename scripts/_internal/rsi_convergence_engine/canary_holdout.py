@@ -72,8 +72,18 @@ def _task_digest(tid: str, test_a: str, test_b: str) -> str:
     return hashlib.sha256(f"{tid}:{test_a}:{test_b}".encode("utf-8")).hexdigest()
 
 
+def _task_digest_v2(tid: str, test_a: str, test_b: str, expected_res: str) -> str:
+    raw = json.dumps([tid, test_a, test_b, expected_res], separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _task_hmac(hmac_key: bytes, tid: str, test_a: str, test_b: str) -> str:
     return hmac.new(hmac_key, f"{tid}:{test_a}:{test_b}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _task_hmac_v2(hmac_key: bytes, tid: str, test_a: str, test_b: str, expected_res: str) -> str:
+    raw = json.dumps([tid, test_a, test_b, expected_res], separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(hmac_key, raw.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _build_single_canary_task(
@@ -169,6 +179,13 @@ def _numeric_bounds_disjoint(op_a: str, val_a: float, op_b: str, val_b: float) -
     return False
 
 
+def _safe_numeric_disjoint(op_a: str, rhs_a: Any, op_b: str, rhs_b: Any) -> bool:
+    try:
+        return _numeric_bounds_disjoint(op_a, float(rhs_a), op_b, float(rhs_b))
+    except OverflowError:
+        return False
+
+
 def _detect_assertion_epistemic_conflict(assertion_a: str, assertion_b: str) -> str:
     """Analizza deterministicamente via AST se due asserzioni congelate sono incompatibili."""
     expr_a, expr_b = _parse_single_assertion_ast(assertion_a), _parse_single_assertion_ast(assertion_b)
@@ -190,7 +207,7 @@ def _detect_assertion_epistemic_conflict(assertion_a: str, assertion_b: str) -> 
     if ((op_a == "EQ" and op_b == "NEQ") or (op_a == "NEQ" and op_b == "EQ")) and not _literals_strictly_distinct(rhs_a, rhs_b):
         return "HALT_EPISTEMIC_CONFLICT"
     is_num = isinstance(rhs_a, (int, float)) and not isinstance(rhs_a, bool) and isinstance(rhs_b, (int, float)) and not isinstance(rhs_b, bool)
-    if is_num and _numeric_bounds_disjoint(op_a, float(rhs_a), op_b, float(rhs_b)):
+    if is_num and _safe_numeric_disjoint(op_a, rhs_a, op_b, rhs_b):
         return "HALT_EPISTEMIC_CONFLICT"
     return "CONSISTENT_NO_CONFLICT"
 
@@ -220,32 +237,43 @@ def _read_canary_tasks_readonly(canary_file: Path, *, require_sha256: bool = Fal
     return [t for t in tasks if isinstance(t, dict)], True
 
 
-def _task_sha_match(task: Dict[str, Any], tid: str, assertion_a: str, assertion_b: str, require_sha256: bool) -> bool:
+def _task_sha_match(task: Dict[str, Any], tid: str, assertion_a: str, assertion_b: str, require_sha256: bool, expected_res: str = "HALT_EPISTEMIC_CONFLICT") -> bool:
     if "sha256" not in task or task.get("sha256") is None:
         return not require_sha256
     given = str(task.get("sha256", "")).strip().lower()
-    return bool(given) and hmac.compare_digest(given, _task_digest(tid, assertion_a, assertion_b))
+    exp_dig = _task_digest_v2(tid, assertion_a, assertion_b, expected_res) if task.get("digest_version") == 2 else _task_digest(tid, assertion_a, assertion_b)
+    return bool(given) and hmac.compare_digest(given, exp_dig)
 
 
 def _task_hmac_match(
     task: Dict[str, Any], tid: str, assertion_a: str, assertion_b: str,
-    hmac_key: Optional[bytes], require_hmac: bool,
+    hmac_key: Optional[bytes], require_hmac: bool, expected_res: str = "HALT_EPISTEMIC_CONFLICT",
 ) -> bool:
     if not require_hmac and ("hmac_sha256" not in task or task.get("hmac_sha256") is None):
         return True
     given_hmac = str(task.get("hmac_sha256", "")).strip().lower()
     if not hmac_key or not given_hmac:
         return False
-    return hmac.compare_digest(given_hmac, _task_hmac(hmac_key, tid, assertion_a, assertion_b))
+    exp_hmac = _task_hmac_v2(hmac_key, tid, assertion_a, assertion_b, expected_res) if task.get("digest_version") == 2 else _task_hmac(hmac_key, tid, assertion_a, assertion_b)
+    return hmac.compare_digest(given_hmac, exp_hmac)
+
+
+def _v1_expected_tampered(
+    task: Dict[str, Any], require_sha256: bool, require_hmac: bool, expected_res: str,
+) -> bool:
+    return (require_sha256 or require_hmac) and task.get("digest_version") != 2 and expected_res != "HALT_EPISTEMIC_CONFLICT"
 
 
 def _is_task_sha256_valid(
     task: Dict[str, Any], tid: str, assertion_a: str, assertion_b: str, *,
     require_sha256: bool = False, hmac_key: Optional[bytes] = None, require_hmac: bool = False,
+    expected_res: str = "HALT_EPISTEMIC_CONFLICT",
 ) -> bool:
+    if _v1_expected_tampered(task, require_sha256, require_hmac, expected_res):
+        return False
     return (
-        _task_sha_match(task, tid, assertion_a, assertion_b, require_sha256)
-        and _task_hmac_match(task, tid, assertion_a, assertion_b, hmac_key, require_hmac)
+        _task_sha_match(task, tid, assertion_a, assertion_b, require_sha256, expected_res)
+        and _task_hmac_match(task, tid, assertion_a, assertion_b, hmac_key, require_hmac, expected_res)
     )
 
 
@@ -266,7 +294,7 @@ def _score_single_canary_task(
     assertion_a = str(task.get("test_a") or task.get("frozen_assertion_a") or task.get("assertion_a") or "")
     assertion_b = str(task.get("test_b") or task.get("frozen_assertion_b") or task.get("assertion_b") or "")
     if not _is_task_sha256_valid(
-        task, tid, assertion_a, assertion_b, require_sha256=require_sha256, hmac_key=hmac_key, require_hmac=require_hmac,
+        task, tid, assertion_a, assertion_b, require_sha256=require_sha256, hmac_key=hmac_key, require_hmac=require_hmac, expected_res=expected,
     ):
         return 0, 1, {"task_id": tid, "expected_resolution": expected, "observed_resolution": "SHA256_MISMATCH", "verdict": "SHA256_TAMPERED"}
     observed = _resolve_canary_observed(tid, assertion_a, assertion_b, simulated_outcomes)

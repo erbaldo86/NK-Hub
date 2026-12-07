@@ -140,6 +140,23 @@ def _collect_direct_targets_and_files(
     return _expand_py_files_from_targets(targets_to_scan, exclude_lanes=exclude_lanes), targets_to_scan, None
 
 
+def _attach_sast_signature(
+    json_payload: Dict[str, Any],
+    effective_ws: Path,
+    lane_id_arg: Optional[str],
+    overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
+) -> None:
+    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
+
+    try:
+        stg_dir = overlay_ctx[1] if overlay_ctx is not None else (resolve_staging_dir(effective_ws, lane_id=lane_id_arg)[0] if lane_id_arg else None)
+        stg_sha = compute_staging_manifest_sha256(stg_dir, exclude_lanes=(lane_id_arg is None and stg_dir.name == ".staging")) if stg_dir is not None else ""
+        json_payload["report_signature"] = sign_report_payload("sast", json_payload, effective_ws, stg_sha)["report_signature"]
+    except (OSError, ValueError):
+        pass
+
+
 def main() -> int:
     parser = _build_cli_parser()
     args = parser.parse_args()
@@ -269,6 +286,7 @@ def main() -> int:
         "violations": compact_violations,
     }
     _append_quality_payload(json_payload, args, qd_blocking, qd_violations)
+    _attach_sast_signature(json_payload, effective_ws, lane_id_arg, overlay_ctx)
 
     if args.output_json:
         _write_json_atomic(Path(args.output_json), json_payload)

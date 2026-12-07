@@ -161,6 +161,13 @@ def _verify_l0_brief_binding(
 
 
 def _verify_baseline_and_gov_lock(root: Path, stg_dir: Path) -> Optional[str]:
+    gov_lock = root / "nk_tracking" / "governance_lock.json"
+    if is_reparse_entry(gov_lock.parent) or is_reparse_entry(gov_lock) or is_reparse_entry(root / "scripts"):
+        return "reparse point vietato su governance_lock.json"
+    if gov_lock.is_file():
+        res = verify_oracle_lock_manifest(gov_lock, root / "scripts")
+        if not res.get("passed"):
+            return f"governance_lock.json corrotto o non allineato: {res.get('mismatches', ())[:3]}"
     dst_bl, stg_bl = root / "nk_tracking" / "quality_baseline.json", stg_dir / "nk_tracking" / "quality_baseline.json"
     if is_reparse_entry(dst_bl) or is_reparse_entry(stg_bl):
         return "reparse point vietato su quality_baseline.json"
@@ -169,13 +176,6 @@ def _verify_baseline_and_gov_lock(root: Path, stg_dir: Path) -> Optional[str]:
             _verify_quality_baseline_ratchet(dst_bl, stg_bl, allow_ratchet_down=False)
         except TwoPhaseCommitError as exc:
             return f"baseline ratchet fallito: {exc}"
-    gov_lock = root / "nk_tracking" / "governance_lock.json"
-    if is_reparse_entry(gov_lock.parent) or is_reparse_entry(gov_lock) or is_reparse_entry(root / "scripts"):
-        return "reparse point vietato su governance_lock.json"
-    if gov_lock.is_file():
-        res = verify_oracle_lock_manifest(gov_lock, root / "scripts")
-        if not res.get("passed"):
-            return f"governance_lock.json corrotto o non allineato: {res.get('mismatches', ())[:3]}"
     return None
 
 

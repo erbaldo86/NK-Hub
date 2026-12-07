@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -112,16 +113,31 @@ def _dispatch_batch_verify(args: Mapping[str, Any], repo_root: Path, lane: str, 
         return build_signed_mcp_receipt(repo_root, tool_name="nk_verify_nvme", status="ERROR", conv_id=cid, lane_id=lane, exit_code=1, reason=f"batch_verify_error:{exc}")
 
 
+def _parse_positive_timeout(args: Mapping[str, Any]) -> Optional[float]:
+    raw_to = args.get("timeout_sec") if args.get("timeout_sec") is not None else args.get("timeout")
+    if raw_to is None:
+        return 240.0
+    if isinstance(raw_to, bool):
+        return None
+    try:
+        val = float(raw_to)
+    except (TypeError, ValueError):
+        return None
+    return val if (math.isfinite(val) and val > 0.0) else None
+
+
 def _handle_verify_nvme(args: Mapping[str, Any], repo_root: Path, cid: str) -> Dict[str, Any]:
     action, lane = str(args.get("action") or "").strip().lower(), _lane_id(args)
     if (v_err := _validate_verify_args(action, args)) is not None:
         return build_signed_mcp_receipt(repo_root, tool_name="nk_verify_nvme", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=v_err)
+    if action != "batch_verify" and action not in _VERIFY_CMD_BUILDERS:
+        return build_signed_mcp_receipt(repo_root, tool_name="nk_verify_nvme", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=f"unsupported_verify_action:{action}")
+    eff_to = _parse_positive_timeout(args)
+    if eff_to is None:
+        return build_signed_mcp_receipt(repo_root, tool_name="nk_verify_nvme", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason="invalid_timeout")
     if action == "batch_verify":
         return _dispatch_batch_verify(args, repo_root, lane, cid)
-    fn = _VERIFY_CMD_BUILDERS.get(action)
-    if fn is None:
-        return build_signed_mcp_receipt(repo_root, tool_name="nk_verify_nvme", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=f"unsupported_verify_action:{action}")
-    eff_to = float(args.get("timeout_sec") or args.get("timeout") or 240.0)
+    fn = _VERIFY_CMD_BUILDERS[action]
     eff_cwd = repo_root if action == "ast_guard" else None
     return _cmd_receipt(repo_root, "nk_verify_nvme", fn(args, repo_root, lane), cid, lane, timeout_sec=eff_to, action=action, cwd=eff_cwd)
 
@@ -161,6 +177,23 @@ def _handle_promote_and_refreeze(args: Mapping[str, Any], repo_root: Path, cid: 
     return adapt_broker_receipt(repo_root, res, conv_id=cid, lane_id=lane)
 
 
+def _sanitize_tensor_step_input(raw_inp: Any) -> Optional[str]:
+    if raw_inp is None:
+        return None
+    if isinstance(raw_inp, Mapping):
+        cleaned = {k: v for k, v in raw_inp.items() if k != "approved_reduction"}
+        return json.dumps(cleaned, ensure_ascii=False)
+    raw_str = str(raw_inp)
+    try:
+        parsed = json.loads(raw_str)
+    except ValueError:
+        return raw_str
+    if isinstance(parsed, dict) and "approved_reduction" in parsed:
+        parsed.pop("approved_reduction", None)
+        return json.dumps(parsed, ensure_ascii=False)
+    return raw_str
+
+
 def _handle_tensor_rsi_step(args: Mapping[str, Any], repo_root: Path, cid: str) -> Dict[str, Any]:
     step, lane = str(args.get("step") or "").strip().lower(), _lane_id(args)
     if step not in _TENSOR_FSM_STEPS:
@@ -171,8 +204,8 @@ def _handle_tensor_rsi_step(args: Mapping[str, Any], repo_root: Path, cid: str) 
     _append_opt_flags(cmd, args, (("--ticket", "ticket"),))
     if lane:
         cmd.extend(["--lane-id", lane])
-    if (inp := args.get("input")) is not None:
-        cmd.extend(["--input", inp if isinstance(inp, str) else json.dumps(inp, ensure_ascii=False)])
+    if (sanitized_inp := _sanitize_tensor_step_input(args.get("input"))) is not None:
+        cmd.extend(["--input", sanitized_inp])
     return _cmd_receipt(repo_root, "nk_tensor_rsi_step", cmd, cid, lane, action=step)
 
 

@@ -2,7 +2,7 @@
 
 ## 1. Perimetro Integrità e Baseline Schema `v2` (`DOM-06`)
 
-Il dominio `DOM-06` presidia integrità anti-manomissione, suite `Grid-7` Zero-Mock, sharding NVMe e governance CI (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+Il dominio `DOM-06` presidia integrità anti-manomissione, suite `Grid-7` Zero-Mock, sharding NVMe e governance CI (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 I conteggi live di test, copertura e timing risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json) ed [oracle_lock.json](../../nk_tracking/oracle_lock.json).
 
 | ID | Asset Reale (`NK_Hub`) | Percorso Canonico | Funzione Operativa |
@@ -36,5 +36,5 @@ La guardia `[RULE-WIN32-ISOLATED-PYTEST]` vieta ogni esecuzione diretta di `pyte
 
 1. **Ratchet Fail-Closed:** `check --check-only` vieta scritture; `--update` blocca sotto `threshold_min`; `guards_ratchet.py` rifiuta booleani, `None` o `NaN`.
 2. **Quadruplo Sigillo SHA-256:** `oracle_lock.json`, `oracle_lock_holdout.json`, `governance_lock.json` e `tensor_rsi_lock.json` vengono riallineati via `lock_refreeze.py`.
-3. **Suite Bilanciata (`NK-GEN-9.1.0`):** `Grid-7` copre `91/91` contratti (`7/7 GREEN`, `684` test). I dati live risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
+3. **Suite Bilanciata (`NK-GEN-9.2.0`):** `Grid-7` copre `91/91` contratti (`7/7 GREEN`, `684` test). I dati live risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 4. **Riferimenti:** [DOM-06.json](../shards/DOM-06.json), [PATCH_NOTES.md](../PATCH_NOTES.md) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

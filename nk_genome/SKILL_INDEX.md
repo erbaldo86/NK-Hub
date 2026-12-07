@@ -23,17 +23,17 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `11` skill e `40` scrip
 
 | Skill | Dominio | Sub-Agente | Livello | SHA-256 |
 | --- | --- | --- | --- | --- |
-| NK-Agent-Instruction-Forge | DOM-03 | NK-Builder-Agent | HIGH | 92ad2e88 |
+| NK-Agent-Instruction-Forge | DOM-03 | NK-Builder-Agent | HIGH | 9f331361 |
 | NK-Bug-Diagnostic-Engine | DOM-04 | NK-Security-DAST-Auditor | HIGH | 6f7f711a |
-| NK-Delta-Architect | DOM-03 | NK-Builder-Agent | HIGH | 9b60cec0 |
+| NK-Delta-Architect | DOM-03 | NK-Builder-Agent | HIGH | d775f317 |
 | NK-Dynamic-Sandbox-StressTester | DOM-04 | NK-Security-DAST-Auditor | HIGH | 1956bd45 |
 | NK-Ideator | DOM-02 | NK-Arch-Specifier | HIGH | 839bfc0a |
 | NK-Oracle-Evaluator | DOM-04 | NK-RSI-Auditor | HIGH | 1d19c03e |
-| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | 70c246ce |
-| NK-Python-Async-Builder | DOM-03 | NK-Builder-Agent | HIGH | 9673e0a1 |
+| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | 2a06f0ee |
+| NK-Python-Async-Builder | DOM-03 | NK-Builder-Agent | HIGH | 1fb1ac5a |
 | NK-Scribe-Memory | DOM-05 | NK-Scribe-Agent | HIGH | ce768cf6 |
 | NK-Security-Auditor | DOM-04 | NK-Security-DAST-Auditor | HIGH | ac7e95d9 |
-| NK-System-Architect | DOM-02 | NK-Specifier-Agent | HIGH | 7618bd1f |
+| NK-System-Architect | DOM-02 | NK-Specifier-Agent | HIGH | 01260ace |
 
 ## 3. Script, Igiene e Lookup
 

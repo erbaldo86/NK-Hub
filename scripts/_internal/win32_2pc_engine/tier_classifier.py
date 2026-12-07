@@ -41,6 +41,7 @@ TIER_REDLINE_PREFIXES: Tuple[str, ...] = (
     "nk proget/online/",
     "nk_tracking/commit_train/",
     "nk_tracking/tensor_sessions/",
+    ".git/",
 )
 
 TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({
@@ -50,6 +51,7 @@ TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({
     "governance_lock.json",
     "tensor_rsi_lock.json",
     "active.json",
+    "canary_v1.json",
 })
 
 TIER_C_BASENAMES: FrozenSet[str] = frozenset({
@@ -191,9 +193,14 @@ def _is_tier_c_match(low: str, base: str, in_closure: bool, has_syntax_err: bool
     return _matches_tier_c_table(low, base, is_hub)
 
 
+def _is_git_redline(low: str) -> bool:
+    return low == ".git" or "/.git/" in low or low.endswith("/.git")
+
+
 def _is_tier_redline(low: str, base: str) -> bool:
     return (
-        low.startswith(("nk_tracking/commit_train/", "nk_tracking/tensor_sessions/"))
+        _is_git_redline(low)
+        or low.startswith(("nk_tracking/commit_train/", "nk_tracking/tensor_sessions/"))
         or low.startswith(TIER_REDLINE_PREFIXES)
         or base in TIER_REDLINE_BASENAMES
     )

@@ -23,7 +23,7 @@ _MCP_SCHEMA_FILE_RE = re.compile(
 )
 _PLUGIN_SKILL_FILE_RE = re.compile(
     r"^(?:[a-z]:(?:/[^/\n\r;|&]+)*|/|~|%userprofile%|%home%|\$home)"
-    r"/\.gemini/config/plugins/[a-z0-9_.-]+/skills/[a-z0-9_.-]+/[^\s;|&\"']+\.(?:md|json|txt)$",
+    r"/\.gemini/config/plugins/[a-z0-9_.-]+/skills/(?:[a-z0-9_.-]+/)*[^\s;|&\"']+\.(?:md|json|txt)$",
     re.IGNORECASE,
 )
 
@@ -86,8 +86,8 @@ def _is_builtin_or_mcp_ro(sub_parts: List[str], cand_c: Path) -> bool:
 
 
 def _is_plugin_skill_ro(sub_parts: List[str], cand_c: Path) -> bool:
-    is_plug = sub_parts[:3] == ["config", "plugins"] and len(sub_parts) >= 7 and sub_parts[4] == "skills"
-    return bool(is_plug and sub_parts[3] and sub_parts[5] and sub_parts[6] and cand_c.suffix.lower() in _RO_GEMINI_ALLOWED_EXTS)
+    is_plug = sub_parts[:2] == ["config", "plugins"] and len(sub_parts) >= 5 and sub_parts[3] == "skills"
+    return bool(is_plug and sub_parts[2] and all(sub_parts[4:]) and cand_c.suffix.lower() in _RO_GEMINI_ALLOWED_EXTS)
 
 
 def _is_ro_skill_or_mcp_cand(sub_parts: List[str], under_home: bool, cand_c: Path) -> bool:
@@ -127,6 +127,14 @@ def _has_env_runtime_match(cand_c: Path) -> bool:
     return False
 
 
+def _has_exempt_before_hub(parts: tuple[str, ...]) -> bool:
+    lows = [p.lower().rstrip(". ") for p in parts]
+    if "nk_mission_hub" not in lows:
+        return False
+    idx = lows.index("nk_mission_hub")
+    return bool(set(lows[:idx]) & {".staging", "scripts", "_internal"})
+
+
 def is_protected_temp_runtime_dir(cand_c: Path, raw_parts: tuple[str, ...]) -> bool:
     """True per directory di stato/registry runtime protette in %TEMP% (nk_hooks, nk_parallel, nk_mission_hub)."""
     if _has_env_runtime_match(cand_c):
@@ -134,6 +142,6 @@ def is_protected_temp_runtime_dir(cand_c: Path, raw_parts: tuple[str, ...]) -> b
     norm_parts = {p.lower().rstrip(". ") for p in (*raw_parts, *cand_c.parts)}
     if norm_parts & {"nk_hooks", "nk_parallel"}:
         return True
-    if "nk_mission_hub" in norm_parts and not (norm_parts & {".staging", "scripts", "_internal"}):
+    if "nk_mission_hub" in norm_parts and not (_has_exempt_before_hub(raw_parts) and _has_exempt_before_hub(cand_c.parts)):
         return _is_under_temp_runtime(cand_c)
     return False

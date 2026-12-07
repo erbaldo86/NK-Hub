@@ -1511,7 +1511,9 @@ def test_g6_fast_rsi_cli_and_telemetry_chain(tmp_path: Path) -> None:
             return rl.get_last_telemetry_hash_impl(self)
 
     assert rsi_cli.run_rsi_cli_impl(_Eng, ["--vibe-check", str(tmp_path), "--json"]) == 0
-    assert rsi_cli.run_rsi_cli_impl(_Eng, ["--verify-canary", "--root", str(tmp_path)]) == 1
+    with pytest.MonkeyPatch.context() as mp_h:
+        mp_h.setenv("NK_HOLDOUT_DIR", str(tmp_path / "empty_holdout"))
+        assert rsi_cli.run_rsi_cli_impl(_Eng, ["--verify-canary", "--root", str(tmp_path)]) == 1
     assert rsi_cli.run_rsi_cli_impl(_Eng, ["--test-report", str(bad_j), "--root", str(tmp_path), "--json"]) == 1
     eng = _Eng()
     assert lah.verify_telemetry_chain_locked(eng.telemetry_path, tmp_path, eng._compute_record_hash)[0] is True
@@ -1635,8 +1637,12 @@ def test_c091_qbm_duration_bounds_and_non_numeric_guards(tmp_path: Path) -> None
     _ratchet_core.update_baseline_metrics(str(bp), _make_qbm_12_metrics(dur=4.2, cov_dur=12.0))
     dir_got = (rh._has_valid_coverage_duration({"pytest_coverage_duration_s": 35.0}), rh._resolve_reg_direction_and_bound("x", {"value": 1, "direction": "unknown"}, 1, {})[1:])
     assert dir_got == (True, (None, None, None))
-    bnd_got = (rh._resolve_reg_direction_and_bound("pytest_duration_s", {"value": 4.2, "threshold_max": 28.0}, 28.1, {"pytest_coverage_duration_s": 35.0})[2], rh._resolve_reg_direction_and_bound("pytest_coverage_duration_s", {"value": 12.0, "threshold_max": 60.0}, 59.0, {"pytest_coverage_duration_s": 59.0})[2])
-    assert bnd_got == (28.0, 60.0)
+    bnd_got = (
+        rh._resolve_reg_direction_and_bound("pytest_duration_s", {"value": 4.2, "threshold_max": 28.0}, 28.1, {"pytest_coverage_duration_s": 35.0})[2],
+        rh._resolve_reg_direction_and_bound("pytest_duration_s", {"value": 4.2, "threshold_max": 28.0}, 35.0, {"pytest_coverage_duration_s": 35.0})[2],
+        rh._resolve_reg_direction_and_bound("pytest_coverage_duration_s", {"value": 12.0, "threshold_max": 60.0}, 59.0, {"pytest_coverage_duration_s": 59.0})[2],
+    )
+    assert bnd_got == (28.0, 60.0, 60.0)
     f_base = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics(dur=28.1, cov_dur=35.0))
     p_ok = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics(dur=28.0, cov_dur=60.0))
     f_cov = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics(dur=28.0, cov_dur=60.1))
@@ -2432,4 +2438,3 @@ def test_g6_w3_memory_models_and_backup_branches(tmp_path: Path, monkeypatch: py
         "nullcontext", None, None, "01_Bug_Diagnostics", "04_Governance_and_Rules", "ValueError", "v2",
         None, True, True, True, "v2", "hello",
     ]
-

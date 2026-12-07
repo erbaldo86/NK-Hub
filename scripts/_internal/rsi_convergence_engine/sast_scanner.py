@@ -183,14 +183,20 @@ def extract_script_supported_flags_impl(
     return flags
 
 
-def extract_cove_args_tail(content: str, match_start: int, match_end: int) -> str:
+def _resolve_cove_line_end(content: str, match_end: int, limit_end: Optional[int]) -> int:
+    line_end = content.find("\n", match_end)
+    bound = len(content) if line_end == -1 else line_end
+    return min(bound, limit_end) if limit_end is not None else bound
+
+
+def extract_cove_args_tail(
+    content: str, match_start: int, match_end: int, *, limit_end: Optional[int] = None,
+) -> str:
     """Estrae gli argomenti sulla riga corrente rispettando apici e delimitatori."""
     line_start = content.rfind("\n", 0, match_start) + 1
-    line_end = content.find("\n", match_end)
-    line_end = len(content) if line_end == -1 else line_end
-    tail_end = line_end
+    tail_end = _resolve_cove_line_end(content, match_end, limit_end)
     if content[line_start:match_start].count("`") % 2 == 1:
-        close_tick = content.find("`", match_end, line_end)
+        close_tick = content.find("`", match_end, tail_end)
         if close_tick != -1:
             tail_end = close_tick
     m_tail = re.match(r"""^['"]?[ \t]+(.*)$""", content[match_end:tail_end])
@@ -215,6 +221,26 @@ def _resolve_script_flag_entry(
     return flag_cache[script_rel]
 
 
+def _next_match_start(matches: List[re.Match[str]], idx: int) -> Optional[int]:
+    return matches[idx + 1].start() if idx + 1 < len(matches) else None
+
+
+def _extract_cove_script_rel(match: re.Match[str], pattern: re.Pattern[str]) -> str:
+    raw_rel = match.group(1) if pattern.groups < 2 else (match.group(1) or match.group(2) or "")
+    return raw_rel.replace("\\", "/")
+
+
+def _build_cove_script_pattern(root: Path, stg_dir: Path) -> re.Pattern[str]:
+    top_py: Set[str] = set()
+    for scr_d in (root / "scripts", stg_dir / "scripts"):
+        if scr_d.is_dir():
+            top_py.update(p.name for p in scr_d.glob("*.py") if p.is_file() and p.name != "__init__.py")
+    if not top_py:
+        return re.compile(r"scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)")
+    bare_alt = "|".join(sorted(map(re.escape, top_py)))
+    return re.compile(r"(?<![\w/\\])(?:scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)|(" + bare_alt + r"))(?!\w)")
+
+
 def _inspect_md_cli_flags(
     md_file: Path, engine: Any, root: Path, pattern: re.Pattern[str], flag_cache: Dict[str, Tuple[bool, Set[str]]], invalid_flags: List[str],
     *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
@@ -223,13 +249,13 @@ def _inspect_md_cli_flags(
         content = md_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return 0
-    checked = 0
-    for match in pattern.finditer(content):
-        args_tail = extract_cove_args_tail(content, match.start(), match.end())
+    checked, matches = 0, list(pattern.finditer(content))
+    for idx, match in enumerate(matches):
+        args_tail = extract_cove_args_tail(content, match.start(), match.end(), limit_end=_next_match_start(matches, idx))
         cited_flags = re.findall(r"(?<![-\w])(--(?:\*|[a-zA-Z0-9][a-zA-Z0-9_-]*))(?:=[^\s]*)?", args_tail) if args_tail else []
         if not cited_flags:
             continue
-        script_rel = match.group(1).replace("\\", "/")
+        script_rel = _extract_cove_script_rel(match, pattern)
         script_exists, supported = _resolve_script_flag_entry(engine, root, script_rel, flag_cache, lane_id=lane_id, staging_dir=staging_dir)
         for fl in cited_flags:
             checked += 1
@@ -247,7 +273,7 @@ def verify_cli_flags_cove_impl(engine: Any, root_dir: Optional[Path] = None, *, 
     stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
     has_agents_tree = (root / ".agents").is_dir() or (stg_dir / ".agents").is_dir()
     md_files = _collect_overlay_md_files(root, ".agents" if has_agents_tree else "", recursive=True, lane_id=lane_id, staging_dir=staging_dir)
-    pattern = re.compile(r"scripts[/\\]((?:_internal[/\\](?:[a-zA-Z0-9_]+[/\\])*|schemas[/\\])?[a-zA-Z0-9_]+\.py)")
+    pattern = _build_cove_script_pattern(root, stg_dir)
     for md_file in md_files:
         checked_invocations += _inspect_md_cli_flags(md_file, engine, root, pattern, flag_cache, invalid_flags, lane_id=lane_id, staging_dir=staging_dir)
     return {"passed": not invalid_flags, "checked_flags_count": checked_invocations, "files_checked": len(md_files), "invalid_flags": invalid_flags}

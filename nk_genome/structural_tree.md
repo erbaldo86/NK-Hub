@@ -10,7 +10,7 @@ standard: "ASD-STE100"
 
 ## 1. Perimetro Strutturale `NK_Hub` (`Core ABI 1.0.0-Generation`)
 
-Il sistema `NK-GEN-9.1.0-CLEAN-CHECKPOINT` (`S-OMEGA v2.0`) separa `.agents/`, `nk_genome/`, `scripts/` (`<= 350` LOC) e `.staging/lanes/<lane_id>/`.
+Il sistema `NK-GEN-9.2.0-CLEAN-CHECKPOINT` (`S-OMEGA v2.0`) separa `.agents/`, `nk_genome/`, `scripts/` (`<= 350` LOC) e `.staging/lanes/<lane_id>/`.
 Supporta `8` profili (`neon`, `generation`, `carbon`, `carbon_gen`, `pro`, `flash`, `argon`, `standard`).
 Metriche live di test, timing e copertura risiedono in [quality_baseline.json](../nk_tracking/quality_baseline.json).
 

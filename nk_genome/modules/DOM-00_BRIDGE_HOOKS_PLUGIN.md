@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Stato `DOM-00`
 
-Il dominio `DOM-00` governa bootstrap zero-discovery, plugin `nk-gate`, hook `hooks.json` e regole Windows (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+Il dominio `DOM-00` governa bootstrap zero-discovery, plugin `nk-gate`, hook `hooks.json` e regole Windows (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 I path operativi risiedono in `../00_GENOME_INDEX.md`, `../shards/DOM-00.json` e `../../.agents/plugins/nk-gate/`.
 La cura `S-OMEGA v2.0` consolida `6` agenti Single-SSOT, `9` tool MCP e `.agents/` compattata a `62.1 KB`.
 

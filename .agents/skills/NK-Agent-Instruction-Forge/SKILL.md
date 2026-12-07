@@ -7,7 +7,7 @@ sector: "BUILD_AND_HEAL"
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
 native_subagent: "NK-Builder-Agent"
 dashboard_node: "2"
-default_mode: "mode_c"
+default_mode: "mode_b"
 read_only: false
 routing_keywords: ["forgia", "forge", "skill.md", "agent.md", "manifesto gemello", "playbook", "metaprompt", "strict_boundaries", "ste100", "asd-ste100", "skill_golden_eval_set.json"]
 priority_keywords: ["skill.md", "agent.md", "ste100"]

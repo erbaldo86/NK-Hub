@@ -9,6 +9,7 @@ Modulo: scripts/builder_mutation_gate.py.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import pkgutil
@@ -32,10 +33,12 @@ _CLI_FLAGS: Tuple[str, ...] = (
     "--min-kill-rate",
     "--out-map",
     "--overlay-staging",
+    "--per-mutant-timeout",
     "--root",
     "--stage-dir",
     "--target-file",
     "--test-targets",
+    "--total-budget",
     "--workspace-root",
 )
 
@@ -59,7 +62,15 @@ from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
 from _internal.nk_common.io import atomic_write_json  # noqa: E402
 from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 
-init_nk_facade(__file__, pkg="builder_mutation_gate")
+
+def _init_bmg_facade() -> None:
+    init_nk_facade(__file__, pkg="builder_mutation_gate")
+    if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "builder_mutation_gate").is_dir():
+        for _mk in [k for k in list(sys.modules) if k.startswith("_internal.builder_mutation_gate.")]:
+            sys.modules.pop(_mk, None)
+
+
+_init_bmg_facade()
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "MutantOutcome": ("_internal.builder_mutation_gate.runner", "MutantOutcome"),
@@ -80,7 +91,7 @@ def __getattr__(name: str) -> Any:
     target = _LAZY_EXPORT_MAP.get(name)
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    init_nk_facade(__file__, pkg="builder_mutation_gate")
+    _init_bmg_facade()
     val = getattr(importlib.import_module(target[0]), target[1])
     globals()[name] = val
     return val
@@ -102,9 +113,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-kill-rate", type=float, default=0.80, help="Soglia minima di kill rate [0.0..1.0] (default: 0.80)")
     parser.add_argument("--out-map", type=str, default=None, help="Percorso JSON opzionale su cui salvare atomicamente il rapporto")
     parser.add_argument("--overlay-staging", action="store_true", help="Applica l'overlay di staging durante il gate")
+    parser.add_argument("--per-mutant-timeout", type=float, default=None, help="Timeout massimo per singolo mutante (s)")
     parser.add_argument("--stage-dir", type=str, default=None, help="Cartella staging opzionale (default: <workspace-root>/.staging)")
     parser.add_argument("--target-file", type=str, default=None, help="Percorso relativo del file sorgente Python da mutare")
     parser.add_argument("--test-targets", nargs="+", default=None, help="Uno o piu file test pytest da eseguire sui mutanti")
+    parser.add_argument("--total-budget", type=float, default=None, help="Budget massimo per singolo target (s)")
     parser.add_argument("--workspace-root", "--root", dest="workspace_root", type=str, default="NK_Hub", help="Root del repository target (default: NK_Hub)")
     return parser
 
@@ -119,14 +132,39 @@ def _expand_test_targets(raw_targets: Sequence[str]) -> List[str]:
     return expanded
 
 
-def _run_gate_for_target(runner_mod: Any, args: argparse.Namespace, target_file: str, targets: List[str]) -> Any:
+def _apply_gate_timeout_kwargs(common_kw: Dict[str, Any], args: argparse.Namespace) -> None:
+    if (pmt := getattr(args, "per_mutant_timeout", None)) is not None:
+        common_kw["per_mutant_timeout"] = float(pmt)
+    if (tbd := getattr(args, "total_budget", None)) is not None:
+        common_kw["total_budget_sec"] = float(tbd)
+
+
+def _apply_pool_kwargs(common_kw: Dict[str, Any], shared_pool: Any, baseline_cache: Any) -> None:
+    if shared_pool is not None:
+        common_kw.update({"shared_pool": shared_pool, "baseline_cache": baseline_cache})
+
+
+def _diff_pool_cm(runner_mod: Any, ws_root: Path, stg_dir: Path, norm_lane: Optional[str], target_count: int, audit_full: bool) -> Any:
+    if runner_mod is None or target_count <= 1 or audit_full or not hasattr(runner_mod, "open_diff_pool"):
+        return contextlib.nullcontext(None)
+    return runner_mod.open_diff_pool(ws_root, stg_dir, lane_id=norm_lane)
+
+
+def _run_gate_for_target(
+    runner_mod: Any, args: argparse.Namespace, target_file: str, targets: List[str],
+    *, shared_pool: Any = None, baseline_cache: Any = None,
+) -> Any:
     common_kw: Dict[str, Any] = {
         "workspace_root": Path(args.workspace_root), "target_rel_path": target_file,
         "test_targets": targets, "stage_dir": Path(args.stage_dir) if args.stage_dir else None,
         "min_kill_rate": args.min_kill_rate, "lane_id": getattr(args, "lane_id", None),
     }
+    _apply_gate_timeout_kwargs(common_kw, args)
     if getattr(args, "audit_full_module", False):
         return runner_mod.run_mutation_gate(**common_kw, audit_full_module=True, max_audit_mutants=args.max_audit_mutants, audit_workers=args.audit_workers)
+    if getattr(args, "diff_aware", False):
+        common_kw["auto_scale_timeout"] = True
+    _apply_pool_kwargs(common_kw, shared_pool, baseline_cache)
     return runner_mod.run_mutation_gate(**common_kw, max_mutants=args.max_mutants)
 
 
@@ -177,15 +215,13 @@ def _discover_fallback_tests(ws_root: Path, stg_dir: Path) -> List[str]:
 
 
 def _discover_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, norm_lane: Optional[str]) -> List[str]:
+    merge_fn = importlib.import_module("_internal.builder_mutation_gate.target_prep").merge_diff_aware_candidates
     try:
-        select_grid_targets = importlib.import_module("_internal.nk_common.grid_tia").select_grid_targets
-        plan = select_grid_targets(ws_root, [target_rel], tier="T1", lane_id=norm_lane)
+        plan = importlib.import_module("_internal.nk_common.grid_tia").select_grid_targets(ws_root, [target_rel], tier="T1", lane_id=norm_lane)
         matched = [t for t in plan.target_test_files if (stg_dir / t).is_file() or (ws_root / t).is_file()]
-        if matched:
-            return matched
     except (FileNotFoundError, ImportError, OSError, ValueError):
-        pass
-    return _discover_fallback_tests(ws_root, stg_dir)
+        matched = []
+    return merge_fn(ws_root, stg_dir, target_rel, matched, _discover_fallback_tests(ws_root, stg_dir))
 
 
 def _sign_diff_report(report: Any, ws_root: Path, stg_dir: Path, lane_id: Optional[str]) -> Any:
@@ -251,29 +287,31 @@ def _aggregate_diff_reports(
     return _sign_diff_report(rep, ws_root, stg_dir, lane_id)
 
 
-def _run_diff_aware_gate(runner_mod: Any, args: argparse.Namespace) -> Any:
-    t0 = time.perf_counter()
-    ws_root = Path(args.workspace_root).resolve()
-    stg_dir, norm_lane = _resolve_effective_stage_dir(ws_root, getattr(args, "lane_id", None), getattr(args, "stage_dir", None))
-    targets = [args.target_file] if args.target_file else _discover_staged_python_targets(stg_dir, norm_lane)
-    if not targets:
-        return _build_diff_status_report(
-            ws_root, stg_dir, norm_lane, status="PASS", passed=True, target_file="",
-            min_kill_rate=args.min_kill_rate, t0=t0,
-            message="No staged Python targets for diff-aware mutation gate (not applicable; kill_rate=0.0).",
-        )
-    explicit_tests = _expand_test_targets(args.test_targets) if args.test_targets else None
+def _collect_diff_target_reports(
+    runner_mod: Any, args: argparse.Namespace, ws_root: Path, stg_dir: Path, norm_lane: Optional[str],
+    targets: List[str], explicit_tests: Optional[List[str]], pool: Any, t0: float,
+) -> Tuple[List[Any], Optional[Any]]:
     reports: List[Any] = []
+    b_cache: Dict[Tuple[str, ...], Tuple[bool, float]] = {}
     for rel_t in targets:
         tests_for_t = explicit_tests if explicit_tests is not None else _discover_diff_aware_tests(ws_root, stg_dir, rel_t, norm_lane)
         if not tests_for_t:
-            return _build_diff_status_report(
-                ws_root, stg_dir, norm_lane, status="FAIL", passed=False, target_file=rel_t,
-                min_kill_rate=args.min_kill_rate, t0=t0,
-                message=f"No matching test targets found for diff-aware target: {rel_t}",
-            )
-        reports.append(_run_gate_for_target(runner_mod, args, rel_t, tests_for_t))
-    return _aggregate_diff_reports(reports, ws_root, stg_dir, norm_lane, args.min_kill_rate, t0)
+            return [], _build_diff_status_report(ws_root, stg_dir, norm_lane, status="FAIL", passed=False, target_file=rel_t, min_kill_rate=args.min_kill_rate, t0=t0, message=f"No matching test targets found for diff-aware target: {rel_t}")
+        p_kw: Dict[str, Any] = {"shared_pool": pool, "baseline_cache": b_cache} if pool is not None else {}
+        reports.append(_run_gate_for_target(runner_mod, args, rel_t, tests_for_t, **p_kw))
+    return reports, None
+
+
+def _run_diff_aware_gate(runner_mod: Any, args: argparse.Namespace) -> Any:
+    t0, ws_root = time.perf_counter(), Path(args.workspace_root).resolve()
+    stg_dir, norm_lane = _resolve_effective_stage_dir(ws_root, getattr(args, "lane_id", None), getattr(args, "stage_dir", None))
+    targets = [args.target_file] if args.target_file else _discover_staged_python_targets(stg_dir, norm_lane)
+    if not targets:
+        return _build_diff_status_report(ws_root, stg_dir, norm_lane, status="PASS", passed=True, target_file="", min_kill_rate=args.min_kill_rate, t0=t0, message="No staged Python targets for diff-aware mutation gate (not applicable; kill_rate=0.0).")
+    explicit_tests = _expand_test_targets(args.test_targets) if args.test_targets else None
+    with _diff_pool_cm(runner_mod, ws_root, stg_dir, norm_lane, len(targets), getattr(args, "audit_full_module", False)) as pool:
+        reports, err_rep = _collect_diff_target_reports(runner_mod, args, ws_root, stg_dir, norm_lane, targets, explicit_tests, pool, t0)
+    return err_rep if err_rep is not None else _aggregate_diff_reports(reports, ws_root, stg_dir, norm_lane, args.min_kill_rate, t0)
 
 
 def _write_out_map(out_map: Optional[str], report: Any) -> None:
@@ -288,7 +326,7 @@ def _write_out_map(out_map: Optional[str], report: Any) -> None:
 def _dispatch_cli_gate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Any:
     if not (args.target_file and args.test_targets) and not getattr(args, "diff_aware", False):
         parser.error("--target-file and --test-targets are required unless --diff-aware is specified.")
-    init_nk_facade(__file__, pkg="builder_mutation_gate")
+    _init_bmg_facade()
     runner_mod = importlib.import_module("_internal.builder_mutation_gate.runner")
     if args.target_file and args.test_targets:
         return _run_gate_from_args(runner_mod, args, _expand_test_targets(args.test_targets))

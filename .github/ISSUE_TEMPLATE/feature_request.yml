@@ -1,11 +1,11 @@
 name: 🚀 Feature Request
-description: Suggest a new capability or enhancement for NK Hub Generation v7.1.0 (Core ABI 1.0.0-Generation)
+description: Suggest a new capability or enhancement for NK Hub Generation v9.2.0 (Core ABI 1.0.0-Generation)
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        We welcome proposals for new skills, `generation` profile optimizations, or sandboxing improvements in `NK Hub Generation v7.1.0 (Core ABI 1.0.0-Generation)`.
+        We welcome proposals for new skills, `generation` profile optimizations, or sandboxing improvements in `NK Hub Generation v9.2.0 (Core ABI 1.0.0-Generation)`.
   - type: textarea
     id: problem-or-need
     attributes:

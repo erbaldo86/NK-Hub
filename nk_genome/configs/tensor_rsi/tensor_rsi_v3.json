@@ -1,6 +1,6 @@
 {
   "schema_version": "3.0.0-TENSOR-CORE",
-  "milestone": "NK-GEN-9.1.0-CLEAN-CHECKPOINT",
+  "milestone": "NK-GEN-9.2.0-CLEAN-CHECKPOINT",
   "version": "1.0.0-Generation",
   "profiles": {
     "vibe_sprint_micro_rsi": {

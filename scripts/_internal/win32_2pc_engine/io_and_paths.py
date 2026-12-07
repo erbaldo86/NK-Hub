@@ -151,7 +151,7 @@ def _assert_no_external_reparse(
 
 
 def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
-    """Rifiuta ADS (:), traversal (..) e componenti con punti o spazi finali Win32."""
+    """Rifiuta ADS (:), traversal (..), componenti .git e punti o spazi finali Win32."""
     raw_str = str(rel_raw)
     if not raw_str or "\x00" in raw_str:
         raise TwoPhaseCommitError(
@@ -169,6 +169,10 @@ def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
         if comp == "..":
             raise TwoPhaseCommitError(
                 f"Path traversal '..' vietato nel percorso: {rel_raw!r}"
+            )
+        if comp.lower().rstrip(". ") == ".git":
+            raise TwoPhaseCommitError(
+                f"Componente '.git' vietato nel percorso: {rel_raw!r}"
             )
         if comp != comp.rstrip(". "):
             raise TwoPhaseCommitError(

@@ -2,5 +2,5 @@
   "name": "nk-gate",
   "displayName": "NK Hub Generation Gate",
   "version": "1.0.0",
-  "description": "NK Hub Generation Lifecycle Hook Gate, Rules and Native Subagents v1.0.0-Generation"
+  "description": "NK Hub Generation Lifecycle Hook Gate and Native Subagents v1.0.0-Generation"
 }

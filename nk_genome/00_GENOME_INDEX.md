@@ -7,7 +7,7 @@ standard: "ASD-STE100"
 
 # `00_GENOME_INDEX`: Router `O(1)` Tier-0 (`1.0.0-Generation`)
 
-Questo indice guida il caricamento progressivo entro `950` token al Turno `0` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+Questo indice guida il caricamento progressivo entro `950` token al Turno `0` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 
 ## 1. Mappa Genoma (`nk_genome/`)
 
@@ -17,7 +17,7 @@ Questo indice guida il caricamento progressivo entro `950` token al Turno `0` (`
 | GN-01 | T1 | [idea_canvas.md](idea_canvas.md) | Visione `Generation` e requisiti EARS | `<= 1.100` tok |
 | GN-02 | T1 | [concept_map.md](concept_map.md) | Architettura C4 `2-Tier`, `S-OMEGA v2.0` e `4-Tier` | `<= 1.100` tok |
 | GN-03 | T1 | [structural_tree.md](structural_tree.md) | Topologia `483` moduli `.py`, `40` facciate e `Grid-7` (`91` contratti) | `<= 1.100` tok |
-| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | Piano `NK-GEN-9.1.0-CLEAN-CHECKPOINT` (`IB-20261202-104DA3`) | `<= 1.100` tok |
+| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | Piano `NK-GEN-9.2.0-CLEAN-CHECKPOINT` (`IB-20261207-91F47C`) | `<= 1.100` tok |
 | GN-05 | T1 | [repo_map.md](repo_map.md) | Snapshot AST completo | `~5.000` tok (on-demand) |
 | GN-06 | T0 | [nk_registry_manifest.json](nk_registry_manifest.json) | Facciata JSON per `shards/` | `<= 800` tok |
 | GN-07 | T0 | [SKILL_INDEX.md](SKILL_INDEX.md) | Registro `11` skill `DOM-01..05` | `<= 800` tok |

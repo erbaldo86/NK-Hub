@@ -815,11 +815,23 @@ def test_g2_acs_compaction_tokens_backscan_and_subagent(tmp_path: Path) -> None:
     ]
     assert tok_got == [50000, 12000, 600, 1500, 3400, None, None, None, None, None, None]
     assert comp_chk == [True, False, True, False, False, True, False, None, None, None, {"input_tokens": 10}, 5000, True]
+    assert (st["compaction_epoch"], 0 < st["checkpoint_byte_offset"] < st["byte_offset"] == tp.stat().st_size) == (1, True)
+    tp_single = tmp_path / "tp_single_parse.jsonl"
+    tp_single.write_bytes(b'{"source":"USER","type":"MSG","note":"CONTEXT_SUMMARY","input_tokens":333,"pad":"' + (b"y" * 66000) + b'"}\n')
+    parse_calls = {"n": 0}
+    orig_parse = comp._parse_json_bytes
+    with pytest.MonkeyPatch.context() as mp_c:
+        mp_c.setattr(comp, "_parse_json_bytes", lambda raw: parse_calls.__setitem__("n", parse_calls["n"] + 1) or orig_parse(raw))
+        st_sp = _default_state()
+        comp._cold_backscan_64kb(str(tp_single), tp_single.stat().st_size, st_sp)
+    assert (parse_calls["n"], st_sp["last_actual_tokens"]) == (1, 333)
+    import typing
+    assert typing.get_type_hints(comp._inspect_backscan_line)["return"] is not None
 
 
 def test_g2_wd2_ex06_mcp_write_gate_and_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W_D2][W4D] Verifica write_gate, mcp_classifier EX-06 e pre-filtro TIER_A senza AST closure."""
-    from _internal.nk_hook_gate import mcp_classifier as mc, write_gate as wg
+    from _internal.nk_hook_gate import gemini_ro_allowlist as gra, mcp_classifier as mc, write_gate as wg
     from _internal.win32_2pc_engine import tier_classifier as tc
 
     repo = _make_min_repo(tmp_path)
@@ -859,6 +871,17 @@ def test_g2_wd2_ex06_mcp_write_gate_and_allowlist(tmp_path: Path, monkeypatch: p
     assert [wg._is_mcp_promote_tier_a(hub_b, None, None), wg._is_mcp_promote_tier_a(hub_doc, None, None), wg._is_mcp_promote_tier_a(hub_py, None, None)] == [False, True, False]
     monkeypatch.setattr(tc, "classify_staging_tier", lambda *a, **kw: (calls.append(a), {"effective_tier": "TIER_A"})[1])
     assert wg._is_mcp_promote_tier_a(ext_app, None, None) is True and len(calls) == 1
+    gra_plug = (
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "skills", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "other", "p1", "skills", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "other", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "plugins", "", "skills", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "skills", "", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "skills", "bad.exe"], Path("bad.exe")),
+        gra.is_protected_temp_runtime_dir(temp_dir / "nk_mission_hub" / "scripts" / "x.py", ("nk_mission_hub", "scripts", "x.py")),
+        gra.is_protected_temp_runtime_dir(temp_dir / "scripts" / "_internal" / "nk_mission_hub" / "x.py", ("scripts", "_internal", "nk_mission_hub", "x.py")),
+    )
+    assert gra_plug == (True, False, False, False, False, False, True, False)
 
 
 def test_g2_wd2_vibe_router_lazy_cid_split_and_contract(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -977,11 +1000,16 @@ def test_g2_fast_target_classifier_and_search_mask() -> None:
         tc._classify_protected_target("", "powershell -EncodedCommand QQ==", dummy)["decision"],
         ssh._is_readonly_search_val_flag("-A", "-a"), ssh._scan_safe_ro_meta("rg -e 'ok' scripts/ | Select-String x", allow_pipe=True),
         ssh._scan_safe_ro_meta("rg $(whoami) scripts/", allow_pipe=True), ssh._split_unquoted_single_pipes("rg a || rg b"),
+        ssm._strip_readonly_search_patterns("findstr /G:nk_tracking/oracle_holdout/x.json a.py"),
+        ssm._strip_readonly_search_patterns("findstr /f nk_tracking/oracle_holdout/x.json pat"),
+        ssm._strip_readonly_search_patterns("findstr /c:secret target.py"),
+        ssh._step_findstr_flag(1, 2, "findstr", "/c", set(), {}),
+        ssh._step_findstr_flag(1, 2, "findstr", "/g", set(), {}),
     ]
-    assert got == [None, None, "platform_runner.py", True, False, True, True, False, (0, "%comspec%"), ("dir", False), "echo 1", True, "SHELL_UNWRAP_DEPTH_EXCEEDED", "MALFORMED_SHELL_QUOTES", "deny", "deny", True, True, False, None]
-    for cmd in ('rg "scripts/a.py" NK_Hub/', 'findstr /c:"scripts/a.py" foo.py', 'rg --regexp="NK_SECRET" scripts/', 'git grep -e "NK_KEY" scripts/', 'Select-String -Pattern "scripts/x" -Path a.py', 'cmd /c "rg pat a.py"', "rg -A 2 -- pat a.py", "git show -Gpat"):
+    assert got == [None, None, "platform_runner.py", True, False, True, True, False, (0, "%comspec%"), ("dir", False), "echo 1", True, "SHELL_UNWRAP_DEPTH_EXCEEDED", "MALFORMED_SHELL_QUOTES", "deny", "deny", True, True, False, None, "findstr /G:nk_tracking/oracle_holdout/x.json __SAFE_SEARCH_PAT__", "findstr /f nk_tracking/oracle_holdout/x.json __SAFE_SEARCH_PAT__", 'findstr /c:"__SAFE_SEARCH_PAT__" target.py', None, None]
+    for cmd in ('rg "scripts/a.py" NK_Hub/', 'findstr /c:"scripts/a.py" foo.py', 'rg --regexp="NK_SECRET" scripts/', 'git grep -e "NK_KEY" scripts/', 'Select-String -Pattern "scripts/x" -Path a.py', 'cmd /c "rg pat a.py"', "rg -A 2 -- pat a.py", "git show -Gpat", "git --attr-source main show -S pat"):
         assert "__SAFE_SEARCH_PAT__" in ssm._strip_readonly_search_patterns(cmd), cmd
-    for keep in ("", "rg `whoami` scripts/", 'rg "foo" scripts/ > scripts/out.txt', "git --upload-pack=evil log", "git status", "git -c core.fsmonitor=evil status"):
+    for keep in ("", "rg `whoami` scripts/", 'rg "foo" scripts/ > scripts/out.txt', "git --upload-pack=evil log", "git status", "git -c core.fsmonitor=evil status", "git show -s nk_tracking/oracle_holdout/x.json", "git --config-env=a=B log"):
         assert ssm._strip_readonly_search_patterns(keep) == keep, keep
 
 
@@ -1176,6 +1204,7 @@ def test_g2_fast_acs_compaction_delegation_and_l0_pure(tmp_path: Path, monkeypat
         l0._validate_handoff_exempt_fast("[NK-ANCHOR:x]\n```py", "[nk-anchor:x]\n```py"),
     ]
     assert got == [2, 42, (False, False), (False, "missing_state_path"), "_internal.nk_common.transcript_guards", -1, str(tmp_path / "wd2_fg" / "nk_hooks"), False, True, True, True, None, True, 1500, None, {"a": 1}, True, False, True, False, "ciao", "primo", True, True, True, False, False, True, False]
+    _assert_g2_acs_rehydrate_and_main(tmp_path)
 
 
 def test_g2_fast_vsr_domain_matcher_and_ast_risk_pure() -> None:
@@ -1964,6 +1993,26 @@ def test_g2_wave3_crit01_leaf_mcp_and_acs_staging_default(tmp_path: Path) -> Non
     assert fg_c._load_parsed_thresholds_doc([str(repo)], allow_staging_overlay=True)["autonomous_context_shield"]["z1_tokens"] == 999
 
 
+def _assert_g2_orch_teamwork_swarm(og: Any, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copre rami teamwork invoke e swarm kill su orchestration_gate."""
+    den_tag = og._gate_teamwork_invoke({"Prompt": "missing tag"}, repo, "cid_tw1")
+    with monkeypatch.context() as mp_og:
+        mp_og.setattr(og, "try_acquire_orch_mode", lambda *_a, **_k: (False, "ORCH_REGIME_CONFLICT", {}))
+        den_conf = og._gate_teamwork_invoke({"prompt": "[skip-interview] lowercase"}, repo, "cid_tw2")
+        mp_og.setattr(og, "try_acquire_orch_mode", lambda *_a, **_k: (True, "", {}))
+        ok_tw = og._gate_teamwork_invoke({"Prompt": "[skip-interview] ok"}, repo, "cid_tw3")
+        seen_sw: list[tuple[str, Any]] = []
+        mp_og.setattr(og, "release_orch_tree_mode", lambda *_a, **k: seen_sw.append(("rel", k.get("owner_cid"))) or True)
+        mp_og.setattr(og, "decrement_swarm_worker", lambda *_a, **k: seen_sw.append(("dec", k.get("owner_cid"))) or 0)
+        res_all = og._gate_swarm_kill(repo, {"all": True}, "cid_sw")
+        res_one = og._gate_swarm_kill(repo, {"all": False}, "cid_sw")
+    assert (
+        den_tag["decision"], den_tag["reason_code"],
+        den_conf["decision"], den_conf["reason_code"],
+        ok_tw, res_all, res_one, seen_sw,
+    ) == ("deny", "TEAMWORK_SKIP_INTERVIEW_REQUIRED", "deny", "ORCH_REGIME_CONFLICT", {}, {}, {}, [("rel", "cid_sw"), ("dec", "cid_sw")])
+
+
 def test_g2_w0_orchestration_gate_and_builtin_skills_ro(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W0-Sec][C-082] Copre hooks.json PreToolUse, orchestration_gate/helpers, builtin/skills RO e _AUTH_SCRIPT_RE."""
     from _internal.nk_hook_gate import orchestration_gate as og, orchestration_helpers as oh, turbo_policy_guard as tpg, write_gate as wg
@@ -2004,6 +2053,7 @@ def test_g2_w0_orchestration_gate_and_builtin_skills_ro(tmp_path: Path, monkeypa
         bool(_AUTH_SCRIPT_RE.match("python -B -u -X utf8 NK_Hub/scripts/win32_2pc_engine.py --dry-run")),
     ]
     assert tpg_got == [None, "EX06_READ_DENIED", "EX06_READ_DENIED", True, "PROTECTED_SYSTEM_OR_CONFIG_WRITE_DENIED", False, True]
+    _assert_g2_orch_teamwork_swarm(og, repo, monkeypatch)
 
 
 def test_g2_w1_l0_track_boundary_stt_and_mission_regime() -> None:
@@ -2169,11 +2219,13 @@ def test_g2_somega_orch_tree_gate_and_git_push_edges(tmp_path: Path, monkeypatch
     ots.update_orch_tree_state(repo, active_mode="R3_SWARM", owner_cid="cid_own2", teamwork_cid="", active_swarm_workers=1)
     s_kill = og.check_orchestration_tool_gate("swarm", "swarm", {"action": "kill"}, repo, conv_id="cid_own2")
 
-    for _ in range(3):
-        gpo._record_push_ledger_entry(h12, led_p, key_b, {"ts": time.time(), "conv_id": "c1"})
+    push_ok = all(gpo._reserve_push_ledger_slot(h12, led_p, key_b, {"ts": time.time(), "conv_id": "c1"}) is None for _ in range(3))
     cb_err = gpo._check_push_circuit_breaker(h12, led_p, key_b)
     issue_session_grant(repo, "cid_gpo", "a" * 64, "b" * 64, scope_prefixes=("scripts/",), max_promotions=2)
     prot_den = gpo.execute_nk_git_push({"branch": "main", "force": True}, repo, "cid_gpo")["reason"]
+    fp_chk = [gpo._is_force_protected_branch(b) for b in ("refs/heads/main", "refs/heads/release/v1", "heads/master", "refs/tags/v1.0", "tags/v1", "refs/remotes/origin/main", "feat/ok")]
+    inv_br = [gpo.execute_nk_git_push({"branch": b}, repo, "cid_gpo")["reason"] for b in ("refs/heads/main", "a//b", "feat.lock")]
+    inv_fl = [gpo.execute_nk_git_push({"branch": "feat/ok", "force": "false"}, repo, "cid_gpo")["reason"], gpo.execute_nk_git_push({"branch": "feat/ok", "dry_run": "true"}, repo, "cid_gpo")["reason"]]
     (repo / "nk_tracking" / "oracle_lock.json").write_text(json.dumps({"files": {"missing.py": "0" * 64}, "combined_sha256": "0" * 64}), encoding="utf-8")
     lock_den = gpo.execute_nk_git_push({"branch": "feat/ok"}, repo, "cid_gpo")["reason"]
     got = [
@@ -2181,9 +2233,33 @@ def test_g2_somega_orch_tree_gate_and_git_push_edges(tmp_path: Path, monkeypatch
         og_z2.get("reason_code"), og_ro, s_kill, ots.load_orch_tree_state(repo)["active_mode"],
         gpo._validate_push_auth(repo, "default_1")["reason"], gpo._validate_remote_and_branch({"remote": "-bad", "branch": "main"}, repo, {})[2],
         gpo._build_git_push_flags({"dry_run": True, "set_upstream": True, "push_tags": True}, True),
-        cb_err, prot_den, lock_den,
+        cb_err, prot_den, fp_chk, inv_br, inv_fl, lock_den, push_ok,
     ]
-    assert got == ["NONE", True, True, "ORCH_Z2_SPAWN_FREEZE", {}, {}, "NONE", "missing_or_invalid_conv_id", "GIT_PUSH_INVALID_REMOTE", ["--dry-run", "--set-upstream", "--force-with-lease", "--tags"], "GIT_PUSH_CIRCUIT_BREAKER_TRIPPED", "GIT_PUSH_FORCE_PROTECTED_BRANCH_DENIED", "GIT_PUSH_LOCK_DRIFT_DENIED"]
+    assert got == ["NONE", True, True, "ORCH_Z2_SPAWN_FREEZE", {}, {}, "NONE", "missing_or_invalid_conv_id", "GIT_PUSH_INVALID_REMOTE", ["--dry-run", "--set-upstream", "--force-with-lease", "--tags"], "GIT_PUSH_CIRCUIT_BREAKER_TRIPPED", "GIT_PUSH_FORCE_PROTECTED_BRANCH_DENIED", [True, True, True, True, True, True, False], ["GIT_PUSH_INVALID_OR_DETACHED_BRANCH"] * 3, ["GIT_PUSH_INVALID_FLAG"] * 2, "GIT_PUSH_LOCK_DRIFT_DENIED", True]
+
+    from _internal.nk_hook_gate import cli_dispatch as hg_cd
+    (hooks_d / "fastguard_cid_z3p.json").write_text(json.dumps({"compaction_epoch": 3, "z3_post_epoch": 3}), encoding="utf-8")
+    ots.try_acquire_orch_mode(repo, target_mode="R4_TEAMWORK", owner_cid="cid_o1", teamwork_cid="")
+    b_fresh = ots.try_bind_teamwork_child(repo, "cid_tw_fresh", "cid_o1")
+    ots.release_orch_tree_mode(repo, force=True)
+    a1 = ots.try_acquire_orch_mode(repo, target_mode="R4_TEAMWORK", owner_cid="cid_o1", teamwork_cid="cid_tw1")
+    a2 = ots.try_acquire_orch_mode(repo, target_mode="R4_TEAMWORK", owner_cid="cid_o1", teamwork_cid="")
+    a_conf = ots.try_acquire_orch_mode(repo, target_mode="R3_SWARM", owner_cid="cid_o2", swarm_delta=1)
+    b_bad = ots.try_bind_teamwork_child(repo, "cid_tw2", "wrong_owner")
+    b_same = ots.try_bind_teamwork_child(repo, "cid_tw1", "cid_o1")
+    rel_empty = ots.release_orch_tree_mode(repo, expected_mode="R4_TEAMWORK", owner_cid="")
+    hg_cd._maybe_release_orch_on_posttooluse(SimpleNamespace(event="PostToolUse", project_root=str(repo)), "cid_o1", {"tool_name": "invoke_subagent", "arguments": {"TypeName": "teamwork"}})
+    mode_after_post = ots.load_orch_tree_state(repo)["active_mode"]
+    s_cap = ots.try_acquire_orch_mode(repo, target_mode="R3_SWARM", owner_cid="cid_s1", swarm_delta=7, max_swarm_workers=6)
+    s_ok = ots.try_acquire_orch_mode(repo, target_mode="R3_SWARM", owner_cid="cid_s1", swarm_delta=2, max_swarm_workers=6)
+    d_wrong = ots.decrement_swarm_worker(repo, owner_cid="wrong_s")["active_swarm_workers"]
+    d_right = ots.decrement_swarm_worker(repo, owner_cid="cid_s1")["active_swarm_workers"]
+    ots.release_orch_tree_mode(repo, force=True)
+    assert (
+        ots.is_z2_or_z3_active("cid_z3p"), b_fresh, a1[:2], a2[2]["teamwork_cid"], a_conf[:2],
+        b_bad, b_same, rel_empty["active_mode"], mode_after_post, s_cap[:2], s_ok[:2], d_wrong, d_right,
+        ots.load_orch_tree_state(repo)["active_mode"],
+    ) == (True, True, (True, ""), "cid_tw1", (False, "ORCH_REGIME_CONFLICT"), False, True, "R4_TEAMWORK", "NONE", (False, "SWARM_ACTIVE_CAP_EXCEEDED"), (True, ""), 2, 1, "NONE")
 
 
 def test_g2_somega_token_broker_mcp_handlers_and_classifier_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2238,6 +2314,14 @@ def test_g2_w1a_compaction_evaluator_z3_and_deferred_z2(tmp_path: Path, monkeypa
     assert lp.is_file()
     assert (sec._parse_stop_bool("true", default=False), sec._parse_stop_bool(0, default=True), sec._extract_stop_flags({"continuationActive": True})) == (True, False, ("NO_TOOL_CALL", True, True))
     assert (sech._is_terminal_stop("MAX_STEPS", False), se._stop_extract_tokens({"input_tokens": 50})) == (True, 50)
+    monkeypatch.setattr(ev, "_spawn_z2_cfg", lambda *_a, **_k: None)
+    monkeypatch.setattr(ev, "_invoke_l0_gate", lambda *_a, **_k: "")
+    monkeypatch.setattr(ev, "_maybe_resume_compact_pre", lambda *_a, **_k: None)
+    st_pre: Dict[str, Any] = {"compaction_epoch": 4, "reanchor_emitted_epoch": 4}
+    st_post: Dict[str, Any] = {"compaction_epoch": 5}
+    ev._handle_preinvocation_eval([str(tmp_path)], str(tmp_path / "tp.jsonl"), "cid_z2p", str(hooks_d), {}, st_pre, {}, (False, True, False), (5000, 10, 4, 4), False)
+    ev._handle_postinvocation_eval([str(tmp_path)], str(tmp_path / "tp.jsonl"), "cid_z2p", {}, st_post, {}, (False, True), 5000, 10, 5, False)
+    assert (st_pre.get("z2_pre_epoch"), st_post.get("z2_pre_epoch")) == (4, 5)
 
 
 def test_g2_w2a_write_gate_promote_and_list_staged_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2462,6 +2546,93 @@ def test_g2_acs_state_rmw_roots_load_save_and_mutex(tmp_path: Path, monkeypatch:
     h_mtx = srw._acquire_fastguard_mutex("cid_rmw_test")
     assert srw.is_fastguard_mutex_acquired() is True
     srw._release_fastguard_mutex(h_mtx)
+
+
+def _assert_ev_kwargs_and_z3(ev: Any, z2m: Any, repo: Path, tp: Path) -> bool:
+    import types
+
+    res_c: list[str] = []
+    with pytest.MonkeyPatch.context() as mp_z:
+        mp_z.setattr(z2m, "maybe_resume_queue_and_lanes_on_compact", lambda *_a, **_k: res_c.append("r") or True)
+        ev._maybe_resume_if_safe([str(repo)], "c_z3", str(tp), 0, 1, [], True, last_prompt="procedi")
+        ev._maybe_resume_if_safe([str(repo)], "c_z3", str(tp), 0, 1, [], False, last_prompt="procedi")
+    k5 = ev._build_l0_gate_kwargs(lambda a, b, c, d, e: None, ["R"], "hi")
+    k6 = ev._build_l0_gate_kwargs(lambda a, b, c, d, e, root=None: None, ["R"], "hi")
+    k7 = ev._build_l0_gate_kwargs(lambda a, b, c, d, e, root=None, last_prompt=None: None, ["R"], "hi")
+    k_ns = ev._build_l0_gate_kwargs(types.SimpleNamespace(), ["R"], "hi")
+    return (k5, k6, k7, k_ns, res_c) == ({}, {"root": "R"}, {"root": "R", "last_prompt": "hi"}, {"root": "R", "last_prompt": "hi"}, ["r"])
+
+
+def _assert_g2_acs_rehydrate_and_main(tmp_path: Path) -> None:
+    """Copre condizioni RULE-REHYDRATE line-exact e rami main/stdin su evaluator ACS."""
+    import contextlib
+    from _internal.nk_acs_fastguard import evaluator as ev
+
+    repo = _make_g2_repo(tmp_path / "rh_repo")
+    tp = tmp_path / "rh_tp.jsonl"
+    tp.write_text(json.dumps({"source": "USER", "content": "procedi"}) + "\n", encoding="utf-8")
+    from _internal.nk_acs_fastguard import z2_and_l0 as z2m
+    read_cnt = {"n": 0}
+    orig_read_p = z2m._l0_mod()._read_last_user_prompt
+    with pytest.MonkeyPatch.context() as mp_ro:
+        mp_ro.setattr(z2m._l0_mod(), "_read_last_user_prompt", lambda p: read_cnt.__setitem__("n", read_cnt["n"] + 1) or orig_read_p(p))
+        st0 = {"checkpoint_byte_offset": 0, "reanchor_emitted_offset": -1, "reanchor_emitted_epoch": 0}
+        r0 = ev._handle_preinvocation_eval([str(repo)], str(tp), "c_rh", None, {}, st0, {}, (False, False, False), (1000, 1, 0, 0), False)
+    assert read_cnt["n"] == 1 and _assert_ev_kwargs_and_z3(ev, z2m, repo, tp)
+    st_dup = {"checkpoint_byte_offset": 10, "reanchor_emitted_offset": 10, "reanchor_emitted_epoch": 1}
+    r_dup = ev._handle_preinvocation_eval([str(repo)], str(tp), "c_rh", None, {}, st_dup, {}, (False, False, False), (1000, 1, 1, 1), False)
+    st_off = {"checkpoint_byte_offset": 1, "reanchor_emitted_offset": -1, "reanchor_emitted_epoch": 1}
+    r_off = ev._handle_preinvocation_eval([str(repo)], str(tp), "c_rh", None, {}, st_off, {}, (False, False, False), (1000, 1, 1, 1), False)
+    st_ep = {"checkpoint_byte_offset": 0, "reanchor_emitted_offset": -1, "reanchor_emitted_epoch": 1}
+    r_ep = ev._handle_preinvocation_eval([str(repo)], str(tp), "c_rh", None, {}, st_ep, {}, (False, False, False), (1000, 1, 1, 2), False)
+    st_ep1 = {"checkpoint_byte_offset": 0}
+    r_ep1 = ev._handle_preinvocation_eval([str(repo)], str(tp), "c_rh", None, {}, st_ep1, {}, (False, False, False), (1000, 1, 0, 1), False)
+    fb_ev: list[str] = []
+    with pytest.MonkeyPatch.context() as mp_ev:
+        mp_ev.setattr(sys, "stdin", io.StringIO('{"hookEventName": "Unknown"}'))
+        buf_unk = io.StringIO()
+        with contextlib.redirect_stdout(buf_unk):
+            rc_unk = ev.main(["--project-root", str(repo)])
+        mp_ev.setattr(ev, "_resolve_transcript_path", lambda *_a, **_k: None)
+        mp_ev.setattr(ev, "_evaluate_fallback_no_transcript", lambda _r, _c, evt, *_a, **_k: (fb_ev.append(evt), 7)[1])
+        mp_ev.setattr(sys, "stdin", io.StringIO('{"hookEventName": "PostInvocation"}'))
+        rc_post = ev.main(["--project-root", str(repo)])
+    assert (r0, r_dup, "[RULE-REHYDRATE]" in r_off.get("systemMessage", ""), st_off["reanchor_emitted_offset"], "[RULE-REHYDRATE]" in r_ep.get("systemMessage", ""), st_ep["reanchor_emitted_epoch"], "[RULE-REHYDRATE]" in r_ep1.get("systemMessage", ""), rc_unk, buf_unk.getvalue().strip(), rc_post, fb_ev) == ({}, {}, True, 1, True, 2, True, 0, "{}", 7, ["PostInvocation"])
+
+
+def _assert_g2_hook_gate_f26_survivors(repo: Path) -> None:
+    """Copre rami superstiti F-26 su cli_dispatch, gemini_ro_allowlist, orchestration_helpers e shell_search_helpers."""
+    import contextlib, types
+    from _internal.nk_hook_gate import cli_dispatch as cd, gemini_ro_allowlist as gra, orch_tree_state as ots, orchestration_helpers as oh, shell_search_helpers as ssh
+
+    rel_calls: list[Any] = []
+    binds: list[tuple[str, str]] = []
+    with pytest.MonkeyPatch.context() as mp_hg:
+        mp_hg.setattr(ots, "release_orch_tree_mode", lambda *_a, **k: rel_calls.append(k.get("expected_mode")) or True)
+        tw_pay = {"tool_name": "invoke_subagent", "tool_input": {"TypeName": "teamwork"}}
+        cd._maybe_release_orch_on_posttooluse(types.SimpleNamespace(event="PreToolUse", project_root=str(repo)), "cid_ft", tw_pay)
+        cd._maybe_release_orch_on_posttooluse(types.SimpleNamespace(event="PostToolUse", project_root=str(repo)), "cid_ft", {})
+        cd._maybe_release_orch_on_posttooluse(types.SimpleNamespace(event="PostToolUse", project_root=str(repo)), "cid_ft", tw_pay)
+        mp_hg.setattr(cd, "_read_fasttrack_streak", lambda _c: 12)
+        b12, b13 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(b12):
+            rc12 = cd._handle_fasttrack_cli(types.SimpleNamespace(native_contract=True, event="PreInvocation", shadow=False), "cid_ft", {})
+        mp_hg.setattr(cd, "_read_fasttrack_streak", lambda _c: 13)
+        with contextlib.redirect_stdout(b13):
+            rc13 = cd._handle_fasttrack_cli(types.SimpleNamespace(native_contract=True, event="PreInvocation", shadow=False), "cid_ft", {})
+        mp_hg.setattr(oh, "try_bind_teamwork_child", lambda _r, c, p: binds.append((c, p)) or True)
+        u1, u2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+        bind_ok, bind_bad = oh.bind_teamwork_child_cid(repo, u1, u2), oh.bind_teamwork_child_cid(repo, "", u1)
+    assert (
+        rel_calls, rc12, "Fast-Track streak" in b12.getvalue(), rc13, "Fast-Track streak" in b13.getvalue(),
+        gra._has_exempt_before_hub(("c:", "tmp", "other")), gra._has_exempt_before_hub(("scripts", "nk_mission_hub", "x.py")),
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "skills", "SKILL.md"], Path("SKILL.md")),
+        gra._is_plugin_skill_ro(["config", "plugins", "p1", "skills"], Path("skills.md")),
+        bind_bad, bind_ok, binds,
+        ssh._step_findstr_flag(1, 3, "findstr", "/c:foo", set(), {}),
+        ssh._step_ro_search_flag(1, 3, "findstr", "/s", "/s", set(), {}),
+        ssh._step_ro_search_flag(1, 3, "findstr", "/sp", "/sp", set(), {}),
+    ) == (["R4_TEAMWORK"], 0, False, 0, True, False, True, True, False, False, True, [(u1, u2)], (1, True), (1, False), None)
 
 
 def test_g2_acs_evaluator_args_fallback_and_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -2834,11 +3005,19 @@ def test_g2_w2a_pregate_fast_and_json_cli_branches(
         pjc._pregate_parse_payload('{"a": 1} trailing'), pjc._pregate_parse_payload("[1, 2]"),
         sys.stdin.read(), os.path.basename(pjc._resolve_prod_scripts_dir()),
     ]
+    monkeypatch.delenv("NK_AUTONOMOUS_QUEUE_PATH", raising=False)
+    q_dir = tmp_path / "env_pf_w3" / "nk_hub" / "queues"
+    q_dir.mkdir(parents=True, exist_ok=True)
+    q_empty = pf._stop_has_pending_queue_or_tp("cid_ok", False, "RUNNING", False, False, {})
+    (q_dir / "q1.json").write_text("{}", encoding="utf-8")
+    q_nonempty = pf._stop_has_pending_queue_or_tp("cid_ok", False, "RUNNING", False, False, {})
+    (q_dir / "q1.json").unlink()
+    no_tp_idle = pf._stop_has_pending_queue_or_tp("cid_ok", False, "NO_TOOL_CALL", False, False, {"transcriptPath": "x"})
     assert got == [
         ("NO_TOOL_CALL", False, False), ("MAX_STEPS", True, True), ("NO_TOOL_CALL", False, True),
         True, True, 0, {"decision": "allow"}, None, 0, {"decision": "allow"},
         {"a": [1, -2.5, True, False, None]}, None, None, '{"r":1}', "scripts",
-    ]
+    ] and (q_empty, q_nonempty, pf._dir_has_any_entry(str(tmp_path / "missing_q")), no_tp_idle) == (False, True, False, False)
 
 
 def test_g2_w2a_turbo_rules_and_search_mask_branches(tmp_path: Path) -> None:
@@ -2852,12 +3031,15 @@ def test_g2_w2a_turbo_rules_and_search_mask_branches(tmp_path: Path) -> None:
         tpr._split_verb_rest("env -u X -i A=1 -- firebase.cmd deploy"),
         tpr._has_dangerous_git_config_override(["-c", "core.fsmonitor=evil", "status"]),
         tpr._has_dangerous_git_config_override(["-C", "repo", "--bare", "status"]),
+        tpr._has_dangerous_git_config_override(["-ccore.editor=evil", "status"]),
+        tpr._has_dangerous_git_config_override(["-c"]),
         tpr._find_git_subcmd(["--git-dir", "g", "-v", "log"]),
         tpr._is_turbo_git_cmd("git", ["branch", "-D", "b1"]),
         tpr._is_turbo_git_cmd("git", ["remote", "add", "r", "u"]),
         tpr._is_turbo_git_cmd("git", ["config", "--global", "user.name", "x"]),
         tpr._is_turbo_git_cmd("git", ["tag", "-d", "v1"]),
         tpr._is_turbo_git_cmd("git", ["update-ref", "-d", "refs/heads/main"]),
+        [tpr._is_turbo_git_cmd("git", a) for a in (["--config-env=core.fsmonitor=X", "status"], ["--config-env", "a=X", "log"], ["--exec-path=/tmp", "status"], ["--upload-pack=x", "status"], ["--attr-source", "main", "push"], ["send-pack", "origin"], ["update-ref", "--stdin"], ["-C", "core.fsmonitor=X", "status"])],
         tpr._is_turbo_deploy_cmd("npx", ["wrangler", "deploy"]),
         tpr._is_turbo_platform_cmd("python", ["scripts/platform_runner.py", "--cmd", "dir"]),
         tpr._is_critical_ws_delete_target(str(ws / "scripts" / "a.py"), ws),
@@ -2867,9 +3049,10 @@ def test_g2_w2a_turbo_rules_and_search_mask_branches(tmp_path: Path) -> None:
         ("__SAFE_SEARCH_PAT__" in ssm._strip_readonly_search_patterns("rg pat a.py | Select-Object Line"), ssm._strip_readonly_search_patterns("git log --grep=sec -- -n")),
     ]
     assert got == [
-        ("firebase", ["deploy"]), True, False, ("log", []), True, True, True, True, True, True, True,
+        ("firebase", ["deploy"]), True, False, True, False, ("log", []), True, True, True, True, True, [True, True, True, True, True, True, True, False], True, True,
         True, False, "TURBO_EXFIL_DENIED", (True, True), (True, "git log --grep=__SAFE_SEARCH_PAT__ -- -n"),
     ]
+    _assert_g2_hook_gate_f26_survivors(ws)
 
 
 def test_g2_w2a_cli_dispatch_and_orch_helpers_branches(

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
-from _internal.nk_common.staging_manifest import is_reparse_entry
+from _internal.nk_common.staging_manifest import is_reparse_entry, is_reparse_stat
 from _internal.nk_common.win32_mutex import repo_path_hash12
 
 _RACY_MTIME_WINDOW_NS = 2_000_000_000
@@ -34,30 +34,53 @@ def _mark_readonly_file(path: Path) -> None:
         pass
 
 
+def _entry_safe_lstat(entry: os.DirEntry[str]) -> Optional[os.stat_result]:
+    try:
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return None
+    return None if is_reparse_stat(st) else st
+
+
 def _walk_subdir_index(
     sub_root: Path,
     proj_root: Path,
     ignore_fn: Callable[[str, list[str]], set[str]],
     index: Dict[str, Tuple[Path, int, int]],
 ) -> None:
-    """Scansiona una sottocartella workspace popolando index senza seguire reparse point."""
-    for cur_dir, dirs, files in os.walk(sub_root, followlinks=False):
-        cur_p = Path(cur_dir)
-        ignored = ignore_fn(cur_dir, list(dirs) + list(files))
-        dirs[:] = [d for d in dirs if d not in ignored and not is_reparse_entry(cur_p / d)]
-        for fname in files:
-            if fname in ignored:
+    """Scansiona una sottocartella workspace con os.scandir iterativo senza seguire reparse point."""
+    stack = [str(sub_root)]
+    while stack:
+        cur_dir = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        ignored = ignore_fn(cur_dir, [e.name for e in entries])
+        for entry in entries:
+            if entry.name in ignored or (st := _entry_safe_lstat(entry)) is None:
                 continue
-            src_f = cur_p / fname
-            if is_reparse_entry(src_f):
-                continue
-            try:
-                st = src_f.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            index[src_f.relative_to(proj_root).as_posix()] = (
-                src_f, int(st.st_mtime_ns), int(st.st_size)
-            )
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(entry.path)
+            elif stat.S_ISREG(st.st_mode):
+                src_f = Path(entry.path)
+                index[src_f.relative_to(proj_root).as_posix()] = (src_f, int(st.st_mtime_ns), int(st.st_size))
+
+
+def _scan_root_entries(
+    proj_root: Path,
+    root_file_filter: Callable[[Path], bool],
+    index: Dict[str, Tuple[Path, int, int]],
+) -> None:
+    try:
+        with os.scandir(proj_root) as it:
+            entries = list(it)
+    except OSError:
+        return
+    for entry in entries:
+        if (st := _entry_safe_lstat(entry)) is not None and stat.S_ISREG(st.st_mode) and root_file_filter(p := Path(entry.path)):
+            index[entry.name] = (p, int(st.st_mtime_ns), int(st.st_size))
 
 
 def _collect_source_index(
@@ -73,13 +96,7 @@ def _collect_source_index(
         sub_root = proj_root / rel_dir
         if is_safe_dir_fn(sub_root, proj_root):
             _walk_subdir_index(sub_root, proj_root, ignore_fn, index)
-    for entry in proj_root.iterdir():
-        if not is_reparse_entry(entry) and entry.is_file() and root_file_filter(entry):
-            try:
-                st = entry.stat(follow_symlinks=False)
-                index[entry.name] = (entry, int(st.st_mtime_ns), int(st.st_size))
-            except OSError:
-                continue
+    _scan_root_entries(proj_root, root_file_filter, index)
     return index
 
 

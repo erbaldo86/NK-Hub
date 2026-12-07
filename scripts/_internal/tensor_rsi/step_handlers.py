@@ -169,7 +169,7 @@ def _claim_and_commit_intake(
 def handle_intake(root: Path, key_path: Optional[Any], inp: Dict[str, Any], *, baseline_snapshot: Optional[MetricSnapshot] = None) -> TensorRSIStepOutput:
     norm_lane = _resolve_lane_id(inp.get("lane_id"))
     conv_id = extract_conv_id_from_input(inp)
-    cell = build_policy_cell(root, _resolve_intake_track(inp), model_tier=inp.get("model_tier"), acs_zone=inp.get("acs_zone"), conversation_id=inp.get("conversation_id"), is_micro=bool(inp.get("is_micro", False)), tokens_override=inp.get("tokens"), steps_override=inp.get("steps"))  # type: ignore[arg-type]
+    cell = build_policy_cell(root, _resolve_intake_track(inp), model_tier=inp.get("model_tier"), acs_zone=inp.get("acs_zone"), conversation_id=conv_id, is_micro=bool(inp.get("is_micro", False)), tokens_override=inp.get("tokens"), steps_override=inp.get("steps"))  # type: ignore[arg-type]
     sid = str(inp.get("session_id") or f"TRSI-{int(time.time())}-{uuid.uuid4().hex[:6]}")
     target_files = _confine_target_files(root, inp.get("target_files"))
     stg_sha = compute_staging_manifest_sha256(root, lane_id=norm_lane)
@@ -297,6 +297,9 @@ def handle_evaluate(root: Path, key_path: Optional[Any], prev_tkt: TensorRSIStat
 def _is_strict_verified(accepted: bool, eff_strict: bool) -> bool:
     return bool(accepted and eff_strict)
 
+def _can_reduce_in_decide(eff_strict: bool, inp: Dict[str, Any]) -> bool:
+    return (not eff_strict) and bool(inp.get("approved_reduction", False))
+
 def handle_decide(root: Path, key_path: Optional[Any], prev_tkt: TensorRSIStateTicket, state: Dict[str, Any], cell: PolicyCell, inp: Dict[str, Any], toctou_fn: Any, commit_fn: Any, *, tier_b_strict: bool = False) -> TensorRSIStepOutput:
     eff_strict = _assert_decide_tier_b_strict(tier_b_strict, inp, state)
     raw_base = state.get("baseline_snapshot")
@@ -306,7 +309,7 @@ def handle_decide(root: Path, key_path: Optional[Any], prev_tkt: TensorRSIStateT
     stg_sha = toctou_fn(root, prev_tkt, state)
     base_c = {"tests_total": base.tests_total, "assert_count": base.assert_count, "doc_link_count": base.doc_link_count, "skill_count": base.skill_count}
     curr_c = {"tests_total": cand.tests_total, "assert_count": cand.assert_count, "doc_link_count": cand.doc_link_count, "skill_count": cand.skill_count}
-    cons_ok, dropped = check_conservation_invariants(base_c, curr_c, approved_reduction=bool(inp.get("approved_reduction", False)))
+    cons_ok, dropped = check_conservation_invariants(base_c, curr_c, approved_reduction=_can_reduce_in_decide(eff_strict, inp))
     pareto = _apply_gate2_block(evaluate_pareto_decision(base, cand, cell.classified_track, workspace_root=root), state)
     if not cons_ok and pareto.accepted:
         pareto = ParetoDecisionResult(verdict="REJECT_TIER0_HARD_GATE", accepted=False, tier_stopped_at=0, directional_projection=0.0, min_effect=pareto.min_effect, delta_secondary=pareto.delta_secondary, band_violations=dropped, rationale=f"Violazione conservazione: {dropped}")

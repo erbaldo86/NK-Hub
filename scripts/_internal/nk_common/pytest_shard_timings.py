@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import math
 import os
 import re
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 
@@ -169,6 +171,62 @@ def partition_files_lpt(
     for weight, rel_path in ordered:
         idx = min(range(w_cnt), key=lambda i: (loads[i], i))
         shards[idx].append(rel_path)
+        loads[idx] += weight
+    return [shard for shard in shards if shard]
+
+
+def _extract_top_level_test_nodes(file_path: Path) -> List[str]:
+    """Estrae in ordine deterministico i nodi top-level test_* e Test* tramite AST."""
+    try:
+        tree = ast.parse(file_path.read_text(encoding="utf-8-sig"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return []
+    return [
+        n.name for n in tree.body
+        if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
+        or (isinstance(n, ast.ClassDef) and n.name.startswith("Test"))
+    ]
+
+
+def _expand_heavy_target(rel_path: str, weight_ms: int, mirror_dir: Path, target_ms: int) -> List[Tuple[int, List[str]]]:
+    """Suddivide un modulo test pesante (>=8s e oltre target_ms) in 2-3 sotto-target node-id."""
+    if weight_ms < 8000 or weight_ms <= target_ms:
+        return [(weight_ms, [rel_path])]
+    nodes = _extract_top_level_test_nodes(mirror_dir / rel_path)
+    if len(nodes) < 6 or sum(len(rel_path) + 3 + len(nm) for nm in nodes) > 12000:
+        return [(weight_ms, [rel_path])]
+    k = min(3, max(2, math.ceil(weight_ms / max(1, int(target_ms * 0.75)))))
+    chunk_w = max(1, weight_ms // k)
+    return [(chunk_w, [f"{rel_path}::{nm}" for nm in nodes[i::k]]) for i in range(k)]
+
+
+def partition_targets_lpt(
+    test_files: Sequence[str],
+    mirror_dir: Path,
+    workers: int,
+    profile: str = "default",
+    repo_key: Optional[str] = None,
+) -> List[List[str]]:
+    """Partiziona i file test con LPT espandendo i file pesanti in sotto-target AST bilanciati."""
+    if not test_files:
+        return []
+    w_cnt, timings = max(1, int(workers)), _load_timing_weights(profile, repo_key=repo_key)
+    weighted = [
+        (timings.get(str(f)) or (max(1, _file_weight(mirror_dir, str(f)) // 10) if timings else _file_weight(mirror_dir, str(f))), str(f))
+        for f in test_files
+    ]
+    target_ms = max(6000, sum(w for w, _ in weighted) // w_cnt)
+    expanded: List[Tuple[int, List[str]]] = []
+    for weight, rel_path in weighted:
+        if w_cnt >= 2 and rel_path in timings:
+            expanded.extend(_expand_heavy_target(rel_path, weight, mirror_dir, target_ms))
+        else:
+            expanded.append((weight, [rel_path]))
+    expanded.sort(key=lambda item: (item[0], item[1][0]), reverse=True)
+    loads, shards = [0] * w_cnt, [[] for _ in range(w_cnt)]
+    for weight, chunk_targets in expanded:
+        idx = min(range(w_cnt), key=lambda i: (loads[i], i))
+        shards[idx].extend(chunk_targets)
         loads[idx] += weight
     return [shard for shard in shards if shard]
 

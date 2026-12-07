@@ -10,7 +10,7 @@ standard: "ASD-STE100"
 
 ## 1. Identità, Problema e Visione `Generation-Native`
 
-`NK Hub Generation` attua un ambiente multi-agente deterministico per Windows e Drive FS (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+`NK Hub Generation` attua un ambiente multi-agente deterministico per Windows e Drive FS (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 Il profilo `generation` (alias `carbon`, `neon`, `pro`, `argon`) estende il contesto operativo (`flash`, `standard`).
 Il modello a `4` livelli (`TIER_A`, `TIER_B`, `TIER_C`, `TIER_REDLINE`) e il Genoma `3-Tier` isolano sicurezza, build e verifiche.
 La `Pentad Sovrana 4+1` separa i pilastri stabili (`Why`) dalla topologia `AST` (`What`).

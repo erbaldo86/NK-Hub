@@ -1,6 +1,6 @@
 # DOM-02: Specifica, Architettura e Confine GT-14 (`v1.0.0-Generation`)
 
-## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`)
+## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`)
 
 Il dominio `DOM-02` governa ideazione, architettura backend, UX/UI di specifica, mappa AST e controllo `GT-14`.
 La separazione netta tra lettura (`NK-Arch-Specifier`) e scrittura confinata (`NK-Specifier-Agent`) mantiene chiuso il difetto `CRIT-01`.

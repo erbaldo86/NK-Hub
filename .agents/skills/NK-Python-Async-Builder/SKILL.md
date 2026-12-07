@@ -7,7 +7,7 @@ sector: "BUILD_AND_HEAL"
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
 native_subagent: "NK-Builder-Agent"
 dashboard_node: "3"
-default_mode: "mode_c"
+default_mode: "mode_b"
 read_only: false
 routing_keywords: ["backend python", "fastapi", "pydantic", "asincrono", "async", "asyncio", "sqlite", "endpoint", "python"]
 priority_keywords: ["backend python", "fastapi", "pydantic", "asyncio"]

@@ -1913,12 +1913,18 @@ def test_g2_somega_mcp_ex06_stdlib_and_broker_worker_branches(
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"repo_root": str(repo), "conv_id": "cid_w2", "dry_run": True})))
         rc_main = mcp.main()
         capsys.readouterr()
+        (repo / "scripts" / "pkg" / "a.py").write_text("TAMPERED\n", encoding="utf-8")
+        rc_tamp = mcp._run_broker_worker(repo, repo / "scripts")
+        out_tamp = json.loads(capsys.readouterr().out.strip())
+        (repo / "scripts" / "nk_sovereign_mcp.py").write_text("X = 1\n", encoding="utf-8")
+        rc_req = mcp._run_broker_worker(repo, repo / "scripts")
+        out_req = json.loads(capsys.readouterr().out.strip())
     finally:
         sys.path[:] = orig_path
         sys.meta_path[:] = orig_meta
 
-    got = [mcp._is_cloud_mount_stdlib(Path("G:/Il mio Drive/Antigravity/NK_Hub")), mcp._is_cloud_mount_stdlib(Path("C:/Users/x/OneDrive - Org/p")), mcp._is_cloud_mount_stdlib(tmp_path), loaded == fmap, w_true, w_false, w_bad, rc_stg, out_stg["reason"], rc_bad, out_bad["status"], rc_ok, out_ok["status"], rc_main]
-    assert got == [True, True, False, True, True, False, False, 1, "worker_unsafe_path", 1, "ERROR", 0, "OK", 0]
+    got = [mcp._is_cloud_mount_stdlib(Path("G:/Il mio Drive/Antigravity/NK_Hub")), mcp._is_cloud_mount_stdlib(Path("C:/Users/x/OneDrive - Org/p")), mcp._is_cloud_mount_stdlib(tmp_path), loaded == fmap, w_true, w_false, w_bad, rc_stg, out_stg["reason"], rc_bad, out_bad["status"], rc_ok, out_ok["status"], rc_main, rc_tamp, out_tamp["status"], rc_req, out_req["status"]]
+    assert got == [True, True, False, True, True, False, False, 1, "worker_unsafe_path", 1, "ERROR", 0, "OK", 0, 1, "ERROR", 1, "ERROR"]
 
 
 def _collect_l2_redteam_vectors(repo: Path, tmp_path: Path, key_p: Path) -> list[bool]:

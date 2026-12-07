@@ -3,7 +3,7 @@
   "schema_version": 2,
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-02T20:26:14.184700",
+  "last_updated": "2026-12-07T17:04:30.000000",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
@@ -17,7 +17,7 @@
     "total_golden_tests": {
       "value": 684,
       "direction": "higher_is_better",
-      "description": "Totale Golden Tests certificato NK-GEN-9.1.0-CLEAN-CHECKPOINT (684 test su Grid-7 7/7 GREEN, 91/91 contratti, 0 failed, 0 skipped)"
+      "description": "Totale Golden Tests certificato NK-GEN-9.2.0-CLEAN-CHECKPOINT (684 test su Grid-7 7/7 GREEN, 91/91 contratti, 0 failed, 0 skipped)"
     },
     "unit_tests_total": {
       "value": 684,
@@ -50,18 +50,18 @@
       "description": "Full 684-test Grid-7 suite <= 28.0s (NVMe isolato, 10 worker)"
     },
     "statement_coverage_pct": {
-      "value": 91.05,
-      "threshold_min": 91.05,
+      "value": 91.28,
+      "threshold_min": 91.28,
       "direction": "higher_is_better"
     },
     "true_branch_coverage_pct": {
-      "value": 82.41,
-      "threshold_min": 82.41,
+      "value": 82.8,
+      "threshold_min": 82.8,
       "direction": "higher_is_better"
     },
     "combined_coverage_pct": {
-      "value": 88.6,
-      "threshold_min": 88.6,
+      "value": 88.87,
+      "threshold_min": 88.87,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
@@ -159,6 +159,27 @@
         "combined_coverage_pct": 88.6
       },
       "reason": "NK-GEN-9.1.0-CLEAN-CHECKPOINT-W3"
+    },
+    {
+      "timestamp": "2026-12-07T17:04:30.000000",
+      "milestone": "NK-GEN-9.2.0-CLEAN-CHECKPOINT",
+      "metrics": {
+        "total_golden_tests": 684,
+        "unit_tests_total": 684,
+        "unit_tests_passed": 684,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 27.79,
+        "pytest_coverage_duration_s": 30.6,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.28,
+        "true_branch_coverage_pct": 82.8,
+        "combined_coverage_pct": 88.87
+      },
+      "reason": "NK-GEN-9.2.0-CLEAN-CHECKPOINT: Waves 0-6 RSI & GT-14, 684/684 PASS (100.0%), stmt 91.28%, true_branch 82.80%, combined 88.87%, diff-aware mutation kill rate 93.87% (291/310)."
     }
   ]
 }

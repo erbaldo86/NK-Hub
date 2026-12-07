@@ -235,16 +235,17 @@ def _maybe_spawn_z2(roots: List[str], tp_path: str, conv_id: str, payload: Dict[
         _warn_stderr("z2_spawn_failed", f"conv_id={conv_id} reason={exc}")
 
 
-def _check_l0_gate_one_shot(tp_path: str, conv_id: str, hooks_dir: Optional[str], state: Dict[str, Any], epoch: int, root: Optional[str] = None) -> Optional[str]:
+def _check_l0_gate_one_shot(tp_path: str, conv_id: str, hooks_dir: Optional[str], state: Dict[str, Any], epoch: int, root: Optional[str] = None, *, last_prompt: Optional[str] = None) -> Optional[str]:
     """Verifica presenza HMAC L0 gate per l'ultimo prompt utente e gestisce grant L0 confermati."""
     l0m = _l0_mod()
-    if not hooks_dir or not tp_path or not (last_prompt := l0m._read_last_user_prompt(tp_path)):
+    eff_prompt = l0m._read_last_user_prompt(tp_path) if last_prompt is None else last_prompt
+    if not hooks_dir or not tp_path or not eff_prompt:
         return None
     eff_root = root or str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
-    if l0m._is_l0_exempt_fast(last_prompt):
-        _maybe_grant_on_confirm_turn(tp_path, hooks_dir, conv_id, eff_root, last_prompt, state)
+    if l0m._is_l0_exempt_fast(eff_prompt):
+        _maybe_grant_on_confirm_turn(tp_path, hooks_dir, conv_id, eff_root, eff_prompt, state)
         return None
-    prompt_sha = hashlib.sha256(" ".join(last_prompt.split()).encode("utf-8")).hexdigest()
+    prompt_sha = hashlib.sha256(" ".join(eff_prompt.split()).encode("utf-8")).hexdigest()
     if (gdata := _find_verified_l0_gate(hooks_dir, conv_id, prompt_sha, repo_root=eff_root)) is not None:
         _handle_verified_l0_gate(gdata, eff_root, conv_id, prompt_sha, state)
         return None

@@ -69,7 +69,6 @@ def _resolve_agents_rule_files(engine: Any, root: Path, cand_kw: Dict[str, Any])
     """Risolve i path effettivi delle regole AGENTS e Root Bridge."""
     collect_fn = _ev_attr("_collect_overlay_rule_names", _collect_overlay_rule_names)
     cands = [engine._resolve_candidate(root, f".agents/rules/{name}", **cand_kw) for name in collect_fn(engine, root, cand_kw)]
-    cands.append(engine._resolve_candidate(root, ".agents/plugins/nk-gate/rules/AGENTS.md", **cand_kw))
     if root.name == "NK_Hub":
         cands.append(root.parent / ".agents" / "AGENTS.md")
     return [p for p in cands if p.exists()]

@@ -208,12 +208,22 @@ def _pregate_stop_cid(args: Any, payload: Dict[str, Any]) -> tuple[str, bool]:
     return f"default_{hashlib.sha256(os.path.realpath(ws).lower().encode('utf-8')).hexdigest()[:10]}", True
 
 
+def _dir_has_any_entry(qdir: str) -> bool:
+    if not os.path.isdir(qdir):
+        return False
+    try:
+        with os.scandir(qdir) as it:
+            return next(it, None) is not None
+    except OSError:
+        return True
+
+
 def _stop_has_pending_queue_or_tp(conv_id: str, is_def: bool, term_reason: str, cont_active: bool, fully_idle: bool, payload: Dict[str, Any]) -> bool:
     if not is_def:
         if os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip():
             return True
         la = os.environ.get("LOCALAPPDATA", "").strip() or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-        if os.path.isdir(os.path.join(la, "nk_hub", "queues")):
+        if _dir_has_any_entry(os.path.join(la, "nk_hub", "queues")):
             return True
     if term_reason == "NO_TOOL_CALL" and fully_idle and not cont_active:
         if payload.get("transcriptPath") or payload.get("transcript_path"):

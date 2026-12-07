@@ -1,15 +1,15 @@
-# NK Hub Generation (v9.1.0)
+# NK Hub Generation (v9.2.0)
 ### L'Ambiente Multi-Agente Ordinato, Sicuro e Autonomo per Google Antigravity 2.0
 
-![Release](https://img.shields.io/badge/Release-v9.1.0-blue)
-![Milestone](https://img.shields.io/badge/Milestone-NK--GEN--9.1.0-indigo)
+![Release](https://img.shields.io/badge/Release-v9.2.0-blue)
+![Milestone](https://img.shields.io/badge/Milestone-NK--GEN--9.2.0-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
 ![Grid-7](https://img.shields.io/badge/Grid--7-684%2F684_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigazione:** **[Italiano](README.it.md)** · **[English](README.md)** · [90s](#quick-start-it) · [Salto](#upgrade-it) · [Setup](#setup-it) · [Deep-Dive](#deep-dive-it) · [Guida ZIP](GUIDA_INSTALLAZIONE.md) · [Mappa](00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](../nk_genome/PATCH_NOTES.md)
 >
-> **Download 1-Click (`v9.1.0`, `NK-GEN-9.1.0-CLEAN-CHECKPOINT`, Core ABI `1.0.0-Generation`):**  
+> **Download 1-Click (`v9.2.0`, `NK-GEN-9.2.0-CLEAN-CHECKPOINT`, Core ABI `1.0.0-Generation`):**  
 > **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**
 
 > [!TIP]
@@ -26,7 +26,7 @@ Creare software con l'IA parte veloce, ma sui progetti reali emergono tre proble
 2. **Modifiche rischiose dal vivo:** l'assistente sovrascrive file sani senza testarli in isolamento.
 3. **Dimenticanze e test addolciti:** nelle chat lunghe l'IA perde il filo delle regole o aggira i controlli.
 
-**`NK Hub Generation` (`v9.1.0`) risolve questi tre problemi alla radice.**  
+**`NK Hub Generation` (`v9.2.0`) risolve questi tre problemi alla radice.**  
 Separa progettazione, sviluppo in corsie isolate e verifiche read-only prima che il codice tocchi il progetto vero.
 
 ```text
@@ -45,7 +45,7 @@ NK Proget/Online/  -> Copie di riferimento protette in sola lettura (Online RO)
 
 ### I Benefici Immediati
 
-| Problema dell'IA Tradizionale | Soluzione `NK Hub Generation` (`v9.1.0`) |
+| Problema dell'IA Tradizionale | Soluzione `NK Hub Generation` (`v9.2.0`) |
 | :--- | :--- |
 | File di sistema mescolati alle app | **Spazi Separati:** motore in `NK_Hub/`, app in `NK Proget/Locale/`, `NK Proget/Online/` RO |
 | Partenza frettolosa su richieste vaghe | **Conferma Chiara a 1 Click:** riassume obiettivo e piano prima di creare o modificare file |
@@ -57,15 +57,15 @@ NK Proget/Online/  -> Copie di riferimento protette in sola lettura (Online RO)
 ---
 
 <a id="upgrade-it"></a>
-## 2. Salto Qualitativo: Da `v3.0.2-Generation` a `v9.1.0`
+## 2. Salto Qualitativo: Da `v3.0.2-Generation` a `v9.2.0`
 
-Da `v3.0.2-Generation` a `v9.1.0` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`), il sistema mantiene `Core ABI 1.0.0-Generation` consolidando **5 pilastri**:
+Da `v3.0.2-Generation` a `v9.2.0` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`), il sistema mantiene `Core ABI 1.0.0-Generation` consolidando **5 pilastri**:
 
 1. **Autonomia `4-Tier` (`S-OMEGA v2.0`):** `TIER_C` autonomo via `TIER_ALL` (`9` prove, canary strict un-overlaid, rollback) e `TIER_REDLINE` immutabile. Preserva `TIER_A` e `TIER_B` con CAS T0.
-2. **`9` Tool MCP & `nk_git_push`:** `nk-sovereign-mcp` espone `9` tool (`nk_git_push` con verifica `4` lock, circuit breaker e push ledger HMAC; `git push` shell attiva `TURBO_GIT_DENIED`).
+2. **`9` Tool MCP & `nk_git_push`:** `nk-sovereign-mcp` espone `9` tool (`nk_git_push` verifica `4` lock, circuit breaker e ledger HMAC). Il comando `git push` shell attiva `TURBO_GIT_DENIED`.
 3. **`5` Regimi `R0..R4` & Ripresa Compact:** `regime_selector.py` separa `/swarm` (`R3`) da `/teamwork` (`R4` `[skip-interview]`). `/compact -> procedi` usa `PAUSED_COMPACT`, `--compact-checkpoint` e lease `7200s`.
-4. **Single-SSOT `.agents/` (`62.1 KB`) & Fast-Path:** Unifica i `6` agenti in `.agents/plugins/nk-gate/agents/*.md`, snellisce skill e regole (`-28.5 KB`) e applica fast-path zero-import su hook.
-5. **`Grid-7` (`684/684 PASS` `<= 28.0s`) & `483` Moduli (`<= 350` LOC):** Copre `91/91` contratti (`91.05%+` statement, `82.41%+` branch, `88.60%+` combined) con `QD-INTERNAL-MAX-LOC` attivo.
+4. **Single-SSOT `.agents/` & Fast-Path:** Unifica `6` agenti in `.agents/plugins/nk-gate/agents/*.md`, allinea `11/11` skill e applica fast-path zero-import.
+5. **`Grid-7` (`684/684 PASS`) & `483` Moduli (`<= 350` LOC):** Copre `91/91` contratti (`91.28%` statement, `82.80%` branch, `88.87%` combined) su `29` pacchetti `_internal/`.
 
 > Per la cronologia completa consultare [`PATCH_NOTES.md`](../nk_genome/PATCH_NOTES.md).
 
@@ -113,14 +113,14 @@ flowchart LR
     TPC --> SCR["NK-Scribe-Agent (Handoff V2 + PAUSED_COMPACT)"]
 ```
 
-### 4.1 Pilastri `S-OMEGA v2.0` e `v9.1.0`
+### 4.1 Pilastri `S-OMEGA v2.0` e `v9.2.0`
 
-1. **Matrice `4-Tier` & Chiusura AST:** `TIER_A` usa fast-path e `TIER_B` usa `6` prove. `TIER_C` usa `TIER_ALL` (`9` prove, canary un-overlaid strict, rollback); `TIER_REDLINE` blocca.
+1. **Matrice `4-Tier` & Chiusura AST:** `TIER_A` usa fast-path e `TIER_B` usa `6` prove. `TIER_C` usa `TIER_ALL` (`9` prove, canary strict, rollback); `TIER_REDLINE` blocca.
 2. **`9` Tool MCP & `nk_git_push`:** Solo `DOM-01` invoca `scripts/nk_sovereign_mcp.py` (`python -I -S -B -u`); `git push` da shell attiva `TURBO_GIT_DENIED`.
 3. **`5` Regimi Operativi (`R0..R4`):** `regime_selector.py` instrada `R0..R4` con mutua esclusione `R3 <-> R4` (`/swarm` `R3` vs `/teamwork` `R4` `[skip-interview]`).
 4. **Ripresa Compact & Lease:** `/compact -> procedi` riprende via `PAUSED_COMPACT`, `--compact-checkpoint` e lease `7200s`.
-5. **Single-SSOT & `.agents/` (`62.1 KB`):** [`.agents/AGENTS.md`](../.agents/AGENTS.md) integra [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md) e [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md). `.agents/plugins.json` monta [hooks.json](../.agents/plugins/nk-gate/hooks.json).
-6. **Onestà Epistemica & `4` Lock `SHA-256`:** `ast_guard_validator.py` applica `QD-INTERNAL-MAX-LOC` (`<= 350` LOC) e chiusura `_probe_*` mentre `4` lock proteggono oracle, holdout, governance e `Tensor-RSI v4`.
+5. **Single-SSOT & `.agents/`:** [`.agents/AGENTS.md`](../.agents/AGENTS.md) integra [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md) e [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md). `.agents/plugins.json` monta [hooks.json](../.agents/plugins/nk-gate/hooks.json).
+6. **Onestà Epistemica & `4` Lock `SHA-256`:** `ast_guard_validator.py` applica `QD-INTERNAL-MAX-LOC` (`<= 350` LOC) e chiusura `_probe_*`. I `4` lock proteggono oracle, holdout, governance e `Tensor-RSI v4`.
 7. **`8` Profili Contesto & Memoria `3-Tier`:** Default `generation` (`1.200` token) con fallback `carbon`; capsula standard `<= 350` token; valori live in [`quality_baseline.json`](../nk_tracking/quality_baseline.json).
 
 ### 4.2 Modalità (`scripts/vibe_sprint_router.py`) e Regimi (`R0..R4`)
@@ -163,21 +163,22 @@ Tutti i `6` sub-agenti foglia mantengono `enable_subagent_tools: false` ed `enab
 
 ### 4.5 Inventario `scripts/` (`40` Facciate, `483` Moduli) & `Grid-7` (`684/684 PASS`)
 
-[`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) indicizza **`40` facciate** (`33` CLI + `7` schemi `L0`), affiancate dai pacchetti `_internal/*` (`483` file `.py` totali, `_internal <= 350` LOC, `0` cicli Tarjan):
+[`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) indicizza **`40` facciate** (`33` CLI e `7` schemi `L0`) su `29` pacchetti `_internal/*`. Contiene `483` file `.py` totali (`<= 350` LOC, `0` cicli):
 
 1. **`DOM-01` (`16` moduli: `10` CLI + `6` `L0`):** `nk_session_bootstrap`, `nk_registry_indexer`, `vibe_sprint_router`, `nk_hook_gate`, `nk_acs_fastguard`, `win32_2pc_engine`, `preflight_health_check`, `tensor_rsi`, `nk_sovereign_mcp`, `nk_mission_hub`. Schemi: `dual_ledgers`, `dual_ledgers_models`, `nk_catalog_contracts`, `nk_ipc_contracts`, `nk_sovereign_contracts`, `test_grid_contracts`.
 2. **`DOM-02` (`3` CLI):** `ast_repo_mapper`, `env_capability_probe`, `external_project_scaffolder`.
 3. **`DOM-03` (`7` CLI):** `auto_heal_pipeline`, `builder_mutation_gate`, `healing_snapshot_rollback`, `platform_runner`, `safe_cleanup_dev_servers`, `deterministic_api_cache`, `async_heartbeat_signaler`.
 4. **`DOM-04` (`8` CLI):** `ast_guard_validator`, `dast_sandbox_runner`, `oracle_evaluator_l3`, `sbfl_pytest_bridge`, `rsi_convergence_engine`, `nk_transcript_tools`, `test_grid_selector`, `test_grid_gardener`.
 5. **`DOM-05` (`6` moduli: `5` CLI + `1` `L0`):** `memory_3tier_engine`, `quality_baseline_manager`, `nk_context_sentry`, `nk_compliance_checker`, `nk_session_handoff`, `schemas/handoff_contracts.py`.
-6. **`Grid-7` (`7/7 GREEN`, `91/91` Contratti):** `22` file test (`18` `G0..G6` + `4` supporto), `684/684 PASS` (`<= 28.0s` NVMe, `91.05%+` stmt, `82.41%+` branch, `88.60%+` combined, `0` SAST critiche). CI in [ci.yml](../.github/workflows/ci.yml).
+6. **`Grid-7` (`7/7 GREEN`, `91/91` Contratti):** Comprende `22` file test (`18` `G0..G6` e `4` supporto) con `684/684 PASS`. Raggiunge `91.28%` stmt (`82.80%` branch, `88.87%` combined, `0` SAST critiche). CI in [ci.yml](../.github/workflows/ci.yml).
 
 ### 4.6 Sintesi Milestone Recenti
 
-* **`v9.1.0` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`, `2026-12-03`):** Hardening sicurezza `P0/P1`, hook fast-path zero-import, `QD-INTERNAL-MAX-LOC` (`483` moduli `<= 350` LOC), `.agents/` `62.1 KB`, `0` staging su shard e `Grid-7` `684/684 PASS` (`91` contratti, `<= 28.0s`).
+* **`v9.2.0` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`, `2026-12-07`):** Esegue audit completo, hardening `.git/` e holdout, fix `install.ps1`/`F-COVE` e sharding `AST`. Garantisce parità `11/11` e `684/684 PASS` (`91.28%` stmt, `82.80%` branch).
+* **`v9.1.0` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`, `2026-12-03`):** Applica hardening `P0/P1`, fast-path zero-import e `QD-INTERNAL-MAX-LOC` (`483` moduli `<= 350` LOC). Mantiene `0` staging su shard e `Grid-7` `684/684 PASS` (`91` contratti).
 * **`v9.0.0` (`NK-GEN-9.0.0-SOVEREIGN-AUTONOMY`, `2026-12-01`):** `S-OMEGA v2.0` (`4-Tier`, `TIER_C` autonomo via `TIER_ALL`, `9` tool MCP, `nk_git_push`, `/compact -> procedi`, `R0..R4`).
 * **`v8.1.0` (`NK-GEN-8.1.0-SELF-HEALING-RSI`, `2026-12-01`):** Self-healing RSI, isolamento `basetemp` NVMe, `stall_count` monotonico e `77` contratti `Grid-7`.
 * **Storico Completo:** note attive in **[PATCH_NOTES.md](../nk_genome/PATCH_NOTES.md)** e archivio pre-`5.0.0` in **[PATCH_NOTES_PRE_5_0_0.md](../nk_tracking/archive/PATCH_NOTES_PRE_5_0_0.md)**.
 
 ---
-*NK Hub Generation (`v9.1.0`) | Milestone `NK-GEN-9.1.0-CLEAN-CHECKPOINT` | Core ABI `1.0.0-Generation`*
+*NK Hub Generation (`v9.2.0`) | Milestone `NK-GEN-9.2.0-CLEAN-CHECKPOINT` | Core ABI `1.0.0-Generation`*

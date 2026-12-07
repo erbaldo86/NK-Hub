@@ -76,10 +76,19 @@ def _read_exact_body(buf: Any, length: int) -> Any:
         raise _RpcFramingError(str(exc), use_cl=True) from exc
 
 
+def _drain_oversized_line(buf: Any, line: bytes) -> None:
+    cur = line
+    while not cur.endswith(b"\n"):
+        cur = buf.readline(65536)
+        if not cur:
+            break
+
+
 def _read_rpc_message() -> Tuple[Optional[Any], bool]:
     buf = sys.stdin.buffer
     while line := buf.readline(_MAX_RPC_BODY_BYTES + 1):
         if len(line) > _MAX_RPC_BODY_BYTES:
+            _drain_oversized_line(buf, line)
             raise _RpcFramingError("Riga JSON-RPC supera il limite massimo.", use_cl=False)
         stripped = line.strip()
         if not stripped:

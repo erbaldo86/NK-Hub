@@ -8,11 +8,13 @@ from typing import Any, Dict, Optional
 
 from _internal.nk_hook_gate.core_env import is_leaf_subagent_payload
 from _internal.nk_hook_gate.orch_tree_state import (
+    decrement_swarm_worker,
     is_verified_teamwork_parent,  # noqa: F401
     is_z2_or_z3_active,
     load_orch_tree_state,
     release_orch_tree_mode,
-    update_orch_tree_state,
+    try_acquire_orch_mode,
+    update_orch_tree_state,  # noqa: F401
 )
 from _internal.nk_hook_gate.orchestration_helpers import (  # noqa: F401
     _CHILD_CID_KEYS,
@@ -98,14 +100,15 @@ def _check_hub_share_workspace(
 def _gate_teamwork_invoke(
     args: Dict[str, Any], project_root: Path, eff_cid: str
 ) -> Dict[str, Any]:
-    state = load_orch_tree_state(project_root)
-    if state.get("active_mode") == "R3_SWARM":
-        return _deny("ORCH_REGIME_CONFLICT", "Cannot invoke teamwork (R4_TEAMWORK) while R3_SWARM is active.")
     prompt_txt = str(args.get("Prompt") or args.get("prompt") or "")
     if "[skip-interview]" not in prompt_txt.lower():
         return _deny("TEAMWORK_SKIP_INTERVIEW_REQUIRED", "Teamwork invoke_subagent requires '[skip-interview]' in Prompt.")
     tw_cid = _extract_teamwork_child_cid(args, eff_cid=eff_cid)
-    update_orch_tree_state(project_root, active_mode="R4_TEAMWORK", owner_cid=eff_cid, teamwork_cid=tw_cid)
+    ok, err_code, _ = try_acquire_orch_mode(
+        project_root, target_mode="R4_TEAMWORK", owner_cid=eff_cid, teamwork_cid=tw_cid,
+    )
+    if not ok:
+        return _deny(err_code, "Cannot invoke teamwork (R4_TEAMWORK) while R3_SWARM is active.")
     return {}
 
 
@@ -121,28 +124,28 @@ def _gate_invoke_subagent(
 
 
 def _gate_swarm_kill(project_root: Path, args: Dict[str, Any], eff_cid: str = "") -> Dict[str, Any]:
-    state = load_orch_tree_state(project_root)
-    if state.get("active_mode") != "R3_SWARM":
-        return {}
     if _is_truthy_flag(args.get("all")):
         release_orch_tree_mode(project_root, expected_mode="R3_SWARM", owner_cid=eff_cid or None)
     else:
-        update_orch_tree_state(project_root, swarm_delta=-1)
+        decrement_swarm_worker(project_root, owner_cid=eff_cid)
     return {}
+
+
+def _format_swarm_add_deny(err_code: str, cur: Dict[str, Any], delta: int) -> Dict[str, Any]:
+    if err_code == "ORCH_REGIME_CONFLICT":
+        return _deny(err_code, "Cannot start R3_SWARM while R4_TEAMWORK is active.")
+    cur_workers = int(cur.get("active_swarm_workers") or 0)
+    return _deny(err_code, f"Active swarm workers cap exceeded ({cur_workers} + {delta} > 6).")
 
 
 def _gate_swarm_add(args: Dict[str, Any], project_root: Path, eff_cid: str) -> Dict[str, Any]:
-    state = load_orch_tree_state(project_root)
-    if state.get("active_mode") == "R4_TEAMWORK":
-        return _deny("ORCH_REGIME_CONFLICT", "Cannot start R3_SWARM while R4_TEAMWORK is active.")
     delta, fanout_err = _extract_swarm_add_delta(args)
     if fanout_err is not None:
         return fanout_err
-    cur_workers = int(state.get("active_swarm_workers") or 0)
-    if cur_workers + delta > 6:
-        return _deny("SWARM_ACTIVE_CAP_EXCEEDED", f"Active swarm workers cap exceeded ({cur_workers} + {delta} > 6).")
-    update_orch_tree_state(project_root, active_mode="R3_SWARM", owner_cid=eff_cid, swarm_delta=delta)
-    return {}
+    ok, err_code, cur = try_acquire_orch_mode(
+        project_root, target_mode="R3_SWARM", owner_cid=eff_cid, swarm_delta=delta, max_swarm_workers=6,
+    )
+    return {} if ok else _format_swarm_add_deny(err_code, cur, delta)
 
 
 def _gate_swarm_action(args: Dict[str, Any], project_root: Path, eff_cid: str) -> Dict[str, Any]:

@@ -1,6 +1,6 @@
-# Implementation Plan: `NK-GEN-9.1.0-CLEAN-CHECKPOINT`
+# Implementation Plan: `NK-GEN-9.2.0-CLEAN-CHECKPOINT`
 
-> **Milestone:** `NK-GEN-9.1.0-CLEAN-CHECKPOINT` (`IB-20261202-104DA3`) | **ABI:** `1.0.0-Generation` | **Standard:** `[RULE-STE100]`  
+> **Milestone:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT` (`IB-20261207-91F47C`) | **ABI:** `1.0.0-Generation` | **Standard:** `[RULE-STE100]`  
 > **Baseline Target:** `Grid-7 7/7 GREEN` (`684` test, `<= 28.0s` NVMe, `91/91` contratti), `483` moduli (`<= 350` LOC), `.agents/` `62.1 KB`
 
 ---

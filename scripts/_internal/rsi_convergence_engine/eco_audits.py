@@ -195,7 +195,9 @@ def audit_gt14_governance_impl(
     try:
         nri_cls = _load_nk_registry_indexer_cls(root, **build_lane_optional_kwargs(_load_nk_registry_indexer_cls, {}, lane_id=lane_id, staging_dir=staging_dir))
         if nri_cls is None:
-            return [], {"passed": True, "skipped": True, "reason": "registry_indexer_unavailable", "issues": []}
+            msg = "NKRegistryIndexer non disponibile per audit GT-14/CRIT-01."
+            violations.append(msg)
+            return [msg], {"passed": False, "skipped": False, "reason": "registry_indexer_unavailable", "issues": [msg]}
         gt14_res = instantiate_with_lane(nri_cls, root, lane_id=lane_id, staging_dir=staging_dir).verify_gt14_crit01_governance()
         gt14_issues = list(gt14_res.get("issues") or [])
         if not gt14_res.get("passed", False):

@@ -30,6 +30,8 @@ _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
 _PROTECTED_FORCE_BRANCHES = frozenset(("main", "master", "production"))
+_REF_NAMESPACE_PREFIXES = ("refs/", "heads/", "tags/", "remotes/")
+_PUSH_BOOL_FLAGS = ("dry_run", "set_upstream", "force", "push_tags")
 _PUSH_LEDGER_DOMAIN = b"nk-push-ledger-v1:"
 _GIT_ENV_EXACT = frozenset({
     "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP",
@@ -50,6 +52,16 @@ _MAX_PUSH_PER_MIN = 3
 def _build_git_env() -> Dict[str, str]:
     """Applica una allowlist stretta al subprocesso git eliminando variabili GIT_* iniettate."""
     return {k: v for k, v in os.environ.items() if k in _GIT_ENV_EXACT}
+
+
+def _parse_bool_flag(args: Mapping[str, Any], key: str) -> bool:
+    """Valida strict un flag booleano accettando solo None (False) o bool."""
+    val = args.get(key)
+    if val is None:
+        return False
+    if isinstance(val, bool):
+        return val
+    raise ValueError(f"Invalid boolean flag '{key}'")
 
 
 def _deny_push(repo_root: Path, cid: str, reason: str, *, details: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -81,23 +93,42 @@ def _resolve_current_branch(repo_root: Path, git_env: Dict[str, str]) -> Optiona
     return None if (not br or br == "HEAD") else br
 
 
+def _is_invalid_branch_name(branch: str) -> bool:
+    low = branch.lower()
+    return (
+        not branch or branch == "HEAD" or branch.startswith(("-", "/")) or branch.endswith("/")
+        or ".." in branch or "//" in branch or low.endswith(".lock")
+        or low.startswith(_REF_NAMESPACE_PREFIXES) or not _BRANCH_RE.fullmatch(branch)
+    )
+
+
 def _validate_remote_and_branch(args: Mapping[str, Any], repo_root: Path, git_env: Dict[str, str]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     remote = str(args.get("remote") or "origin").strip() or "origin"
     if remote.startswith("-") or not _REMOTE_RE.fullmatch(remote) or remote in (".", ".."):
         return None, None, "GIT_PUSH_INVALID_REMOTE"
     raw_branch = str(args.get("branch") or "").strip()
     branch = raw_branch if raw_branch else (_resolve_current_branch(repo_root, git_env) or "")
-    if (
-        not branch or branch == "HEAD" or branch.startswith(("-", "/")) or branch.endswith("/")
-        or ".." in branch or not _BRANCH_RE.fullmatch(branch)
-    ):
+    if _is_invalid_branch_name(branch):
         return None, None, "GIT_PUSH_INVALID_OR_DETACHED_BRANCH"
     return remote, branch, None
 
 
+def _normalize_force_branch(low: str) -> Optional[str]:
+    if low.startswith("refs/heads/"):
+        return low[len("refs/heads/"):]
+    if low.startswith("heads/"):
+        return low[len("heads/"):]
+    if low.startswith(("refs/tags/", "tags/", "refs/remotes/", "remotes/", "refs/")):
+        return None
+    return low
+
+
+def _is_protected_branch_norm(norm: Optional[str]) -> bool:
+    return norm is None or norm in _PROTECTED_FORCE_BRANCHES or norm.startswith("release/")
+
+
 def _is_force_protected_branch(branch: str) -> bool:
-    low = branch.lower()
-    return low in _PROTECTED_FORCE_BRANCHES or low.startswith("release/")
+    return _is_protected_branch_norm(_normalize_force_branch(branch.strip().lower()))
 
 
 def _verify_push_locks(repo_root: Path) -> Optional[str]:
@@ -173,14 +204,6 @@ def _write_push_ledger_unlocked(
         raise OSError(f"Scrittura push_ledger fallita: {err}")
 
 
-def _record_push_ledger_entry(
-    repo_h12: str, ledger_path: Path, key_bytes: bytes, entry: Dict[str, Any],
-) -> None:
-    with FailClosedNamedMutex(f"Local\\NK_PushLedger_{repo_h12}", wait_ms=5000):
-        pushes = _load_push_ledger_unlocked(ledger_path, repo_h12, key_bytes)
-        _write_push_ledger_unlocked(repo_h12, ledger_path, key_bytes, pushes, entry)
-
-
 def _reserve_push_ledger_slot(
     repo_h12: str, ledger_path: Path, key_bytes: bytes, entry: Dict[str, Any],
 ) -> Optional[str]:
@@ -195,13 +218,13 @@ def _reserve_push_ledger_slot(
 
 def _build_git_push_flags(args: Mapping[str, Any], force: bool) -> List[str]:
     flags: List[str] = []
-    if bool(args.get("dry_run", False)):
+    if _parse_bool_flag(args, "dry_run"):
         flags.append("--dry-run")
-    if bool(args.get("set_upstream", False)):
+    if _parse_bool_flag(args, "set_upstream"):
         flags.append("--set-upstream")
     if force:
         flags.append("--force-with-lease")
-    if bool(args.get("push_tags", False)):
+    if _parse_bool_flag(args, "push_tags"):
         flags.append("--tags")
     return flags
 
@@ -219,8 +242,8 @@ def _acquire_push_slot_or_check(
 def _validate_force_push_policy(
     args: Mapping[str, Any], repo_root: Path, cid: str, branch: str,
 ) -> Optional[Dict[str, Any]]:
-    force = bool(args.get("force", False))
-    if force and bool(args.get("push_tags", False)):
+    force = _parse_bool_flag(args, "force")
+    if force and _parse_bool_flag(args, "push_tags"):
         return _deny_push(repo_root, cid, "GIT_PUSH_FORCE_WITH_TAGS_DENIED", details={"branch": branch})
     if force and _is_force_protected_branch(branch):
         return _deny_push(repo_root, cid, "GIT_PUSH_FORCE_PROTECTED_BRANCH_DENIED", details={"branch": branch})
@@ -230,9 +253,9 @@ def _validate_force_push_policy(
 def _run_locked_git_push(
     args: Mapping[str, Any], repo_root: Path, cid: str, remote: str, branch: str, force: bool, git_env: Dict[str, str],
 ) -> Dict[str, Any]:
-    if force and bool(args.get("push_tags", False)):
+    if force and _parse_bool_flag(args, "push_tags"):
         return _deny_push(repo_root, cid, "GIT_PUSH_FORCE_WITH_TAGS_DENIED", details={"branch": branch})
-    dry_run = bool(args.get("dry_run", False))
+    dry_run = _parse_bool_flag(args, "dry_run")
     repo_h12 = repo_path_hash12(repo_root.resolve())
     with Win32NamedMutex(get_repo_batch_mutex_name(repo_root), timeout_ms=15000, is_path=False):
         if lock_err := _verify_push_locks(repo_root):
@@ -253,10 +276,21 @@ def _run_locked_git_push(
     )
 
 
+def _validate_push_bool_flags(args: Mapping[str, Any], repo_root: Path, cid: str) -> Optional[Dict[str, Any]]:
+    for k in _PUSH_BOOL_FLAGS:
+        try:
+            _parse_bool_flag(args, k)
+        except ValueError:
+            return _deny_push(repo_root, cid, "GIT_PUSH_INVALID_FLAG", details={"flag": k})
+    return None
+
+
 def execute_nk_git_push(args: Mapping[str, Any], repo_root: Path, cid: str) -> Dict[str, Any]:
     """Valida grant, branch, lock, circuit breaker ed esegue git push confinato sotto mutex."""
     if auth_den := _validate_push_auth(repo_root, cid):
         return auth_den
+    if flag_den := _validate_push_bool_flags(args, repo_root, cid):
+        return flag_den
     git_env = _build_git_env()
     remote, branch, rb_err = _validate_remote_and_branch(args, repo_root, git_env)
     if rb_err or not remote or not branch:
@@ -264,7 +298,7 @@ def execute_nk_git_push(args: Mapping[str, Any], repo_root: Path, cid: str) -> D
     if force_den := _validate_force_push_policy(args, repo_root, cid, branch):
         return force_den
     try:
-        return _run_locked_git_push(args, repo_root, cid, remote, branch, bool(args.get("force", False)), git_env)
+        return _run_locked_git_push(args, repo_root, cid, remote, branch, _parse_bool_flag(args, "force"), git_env)
     except (OSError, ValueError, TimeoutError) as exc:
         return build_signed_mcp_receipt(
             repo_root, tool_name="nk_git_push", status="ERROR", conv_id=cid,

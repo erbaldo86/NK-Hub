@@ -206,6 +206,8 @@ def _validate_verify_args(action: str, args: Mapping[str, Any]) -> Optional[str]
             return f"disallowed_grid_tier:{raw_gt}"
         if (pa_err := _validate_pytest_args(args.get("pytest_args"))) is not None:
             return pa_err
+    if _parse_clean_allowed_files(args.get("allowed_files")) is None:
+        return "invalid_allowed_files"
     return _validate_verify_profile_and_reports(action, args)
 
 
@@ -213,6 +215,35 @@ def _append_opt_flags(cmd: List[str], args: Mapping[str, Any], pairs: Tuple[Tupl
     for flag, key in pairs:
         if (val := args.get(key)) is not None and str(val) != "":
             cmd.extend([flag, str(val)])
+
+
+def _append_bool_flags(cmd: List[str], args: Mapping[str, Any], pairs: Tuple[Tuple[str, str], ...]) -> None:
+    for flag, key in pairs:
+        if bool(args.get(key)):
+            cmd.append(flag)
+
+
+def _parse_clean_allowed_files(raw: Any) -> Optional[str]:
+    if not raw or (isinstance(raw, str) and not raw.strip()):
+        return ""
+    if isinstance(raw, list):
+        items = [str(x).strip() for x in raw]
+    elif isinstance(raw, str):
+        items = [seg.strip() for seg in raw.split(",") if seg.strip()]
+    else:
+        return None
+    if not items or any(not item or "\x00" in item or item.startswith("-") for item in items):
+        return None
+    return ",".join(items)
+
+
+def _append_allowed_files(cmd: List[str], args: Mapping[str, Any]) -> None:
+    if allowed := args.get("allowed_files"):
+        clean_csv = _parse_clean_allowed_files(allowed)
+        if clean_csv is None:
+            raise ValueError("invalid_allowed_files")
+        if clean_csv:
+            cmd.extend(["--allowed-files", clean_csv])
 
 
 def _build_ast_base_cmd(args: Mapping[str, Any], repo_root: Path) -> List[str]:
@@ -229,8 +260,7 @@ def _cmd_ast_guard(args: Mapping[str, Any], repo_root: Path, lane: str) -> List[
         cmd.extend(["--overlay-staging", "--stage-dir", str(stg_path)])
     if lane:
         cmd.extend(["--lane-id", lane])
-    if allowed := args.get("allowed_files"):
-        cmd.extend(["--allowed-files", ",".join(allowed) if isinstance(allowed, list) else str(allowed)])
+    _append_allowed_files(cmd, args)
     return cmd
 
 
@@ -245,8 +275,7 @@ def _cmd_pytest_isolated(args: Mapping[str, Any], repo_root: Path, lane: str) ->
     elif bool(args.get("use_evidence_cache")):
         cmd.append("--use-evidence-cache")
     _append_opt_flags(cmd, args, (("--grid-tier", "grid_tier"), ("--pytest-args", "pytest_args")))
-    if bool(args.get("full_grid")):
-        cmd.append("--full-grid")
+    _append_bool_flags(cmd, args, (("--with-coverage", "with_coverage"), ("--full-grid", "full_grid")))
     if isinstance(targets := args.get("targets"), list) and targets:
         cmd.extend(["--targets", *(str(t).strip() for t in targets)])
     return cmd
@@ -267,7 +296,7 @@ def _cmd_dast_sandbox(args: Mapping[str, Any], repo_root: Path, lane: str) -> Li
     if lane:
         cmd.extend(["--lane-id", lane])
     _apply_dast_profile_flags(cmd, args)
-    raw_to = args.get("timeout") if args.get("timeout") is not None else args.get("timeout_sec")
+    raw_to = args.get("timeout_sec") if args.get("timeout_sec") is not None else args.get("timeout")
     if raw_to is not None:
         cmd.extend(["--timeout", str(float(raw_to))])
     return cmd
@@ -286,4 +315,5 @@ def _cmd_rsi_convergence(args: Mapping[str, Any], repo_root: Path, lane: str) ->
     if bool(args.get("diff_aware")):
         cmd.append("--diff-aware")
     _append_opt_flags(cmd, _effective_rsi_args(args), (("--profile", "profile"), *_REPORT_FLAG_KEYS))
+    _append_allowed_files(cmd, args)
     return cmd

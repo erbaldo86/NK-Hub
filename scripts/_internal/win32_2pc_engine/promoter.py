@@ -208,9 +208,9 @@ def _exec_preswap_phase(
         attested_tier_c=attested_tier_c, staging_dir=staging_dir,
     )
     batch_id, jf, jr, bd, active_manifest = _begin_promote_journal(root, journal_targets, use_multi=eff_multi, norm_lane=norm_lane, milestone=milestone or "")
-    _persist_tier_c_snapshot_if_needed(root, batch_id, active_manifest, bd, attested_tier_c=attested_tier_c)
     rollback_cb = _make_batch_rollback_cb(active_manifest, eff_multi, jf, jr, bd)
     try:
+        _persist_tier_c_snapshot_if_needed(root, batch_id, active_manifest, bd, attested_tier_c=attested_tier_c)
         flush_pending_batch_nonces()
     except Exception:
         rollback_cb()

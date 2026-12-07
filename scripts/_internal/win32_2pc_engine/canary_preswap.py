@@ -6,6 +6,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,10 +25,7 @@ _HOOK_CANARY_EXACT: frozenset[str] = frozenset({"scripts/nk_hook_gate.py", "scri
 _HOOK_CANARY_PREFIXES: Tuple[str, ...] = ("scripts/_internal/nk_hook_gate/", "scripts/_internal/nk_acs_fastguard/")
 _CORE_VERIFIER_ENTRYPOINTS: Tuple[str, ...] = ("scripts/nk_hook_gate.py", "scripts/nk_acs_fastguard.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py")
 _CANARY_ENV_KEYS: Tuple[str, ...] = ("SYSTEMROOT", "TEMP", "TMP", "WINDIR")
-_LIVE_CANARY_ENV_KEYS: Tuple[str, ...] = (
-    "SYSTEMROOT", "TEMP", "TMP", "WINDIR", "LOCALAPPDATA", "USERPROFILE",
-    "NK_GOVERNANCE_HMAC_KEY_PATH", "NK_COMMIT_TRAIN_DIR", "NK_COMMIT_TRAIN_HMAC_KEY_PATH",
-)
+_LIVE_CANARY_ENV_KEYS: Tuple[str, ...] = ("SYSTEMROOT", "TEMP", "TMP", "WINDIR", "LOCALAPPDATA", "USERPROFILE", "NK_GOVERNANCE_HMAC_KEY_PATH", "NK_COMMIT_TRAIN_DIR", "NK_COMMIT_TRAIN_HMAC_KEY_PATH")
 _CANARY_PROBE = (
     "import importlib, json, sys; from pathlib import Path; "
     "r = Path(sys.argv[1]); sys.path.insert(0, str(r / 'scripts')); "
@@ -103,7 +101,6 @@ def _normalize_canary_rel(raw_rel: Any) -> str:
         rel_s = rel_s[2:]
     return rel_s.lstrip("/").lower()
 
-
 def _entries_touch_hook(entries: Sequence[Tuple[Any, ...]], idx: int) -> bool:
     for entry in entries:
         rel_s = _normalize_canary_rel(entry[idx])
@@ -111,24 +108,56 @@ def _entries_touch_hook(entries: Sequence[Tuple[Any, ...]], idx: int) -> bool:
             return True
     return False
 
-
 def _touches_hook_surface(to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]] = ()) -> bool:
     return _entries_touch_hook(to_promote, 1) or _entries_touch_hook(validated_deletions, 0)
 
+def _has_valid_hook_tokens(low: List[str]) -> bool:
+    for i, tok in enumerate(low):
+        if tok == "--shadow" or tok.startswith("--shadow=") or ";" in tok or "|" in tok or "&" in tok:
+            return False
+        if tok == "--event" and (i + 1 >= len(low) or low[i + 1] != "pretooluse"):
+            return False
+        if tok.startswith("--event=") and tok.split("=", 1)[1] != "pretooluse":
+            return False
+    return True
+
+def _has_py_nk_hook_target(low: List[str]) -> bool:
+    stem = Path(low[0].replace("\\", "/")).name.removesuffix(".exe")
+    if stem not in {"python", "python3", "py"} and not (stem.startswith("python3.") and stem[8:].replace(".", "").isdigit()):
+        return False
+    idx = 1
+    while idx < len(low) and low[idx].startswith("-") and low[idx] != "--":
+        f = low[idx]
+        if f.startswith(("-c", "-m", "--command")) or (not f.startswith(("--", "-x", "-w")) and ("c" in f[1:] or "m" in f[1:])):
+            return False
+        idx += 1
+    idx += 1 if idx < len(low) and low[idx] == "--" else 0
+    return idx < len(low) and Path(low[idx].replace("\\", "/")).name == "nk_hook_gate.py"
+
+def _is_valid_pretooluse_cmd(cmd: Any) -> bool:
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    try:
+        low = [t.strip("\"'").lower() for t in shlex.split(cmd, posix=False) if t.strip("\"'")]
+    except ValueError:
+        return False
+    if not low or not _has_valid_hook_tokens(low):
+        return False
+    return Path(low[0].replace("\\", "/")).name == "nk_hook_gate.py" or _has_py_nk_hook_target(low)
+
+def _item_has_valid_pretooluse(item: Any) -> bool:
+    if not isinstance(item, dict) or item.get("enabled") is False:
+        return False
+    m = item["matcher"] if "matcher" in item else "*"
+    if not isinstance(m, str) or not m.strip() or not ("*" in m or "write_file" in m or "run_command" in m):
+        return False
+    if _is_valid_pretooluse_cmd(item.get("command")):
+        return True
+    hooks = item.get("hooks")
+    return isinstance(hooks, list) and any(isinstance(h, dict) and h.get("enabled") is not False and _is_valid_pretooluse_cmd(h.get("command")) for h in hooks)
 
 def _has_pretooluse_hook_gate(ptu_list: Any) -> bool:
-    if not isinstance(ptu_list, list) or not ptu_list:
-        return False
-    for item in ptu_list:
-        if not isinstance(item, dict):
-            continue
-        if "nk_hook_gate.py" in str(item.get("command") or "").lower():
-            return True
-        for hook in (item.get("hooks") if isinstance(item.get("hooks"), list) else ()):
-            if isinstance(hook, dict) and "nk_hook_gate.py" in str(hook.get("command") or "").lower():
-                return True
-    return False
-
+    return isinstance(ptu_list, list) and bool(ptu_list) and any(_item_has_valid_pretooluse(item) for item in ptu_list)
 
 def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]] = ()) -> None:
     """Rifiuta eliminazione di hooks.json o rimozione dell'hook PreToolUse su nk_hook_gate.py."""
@@ -146,11 +175,9 @@ def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]
         if not isinstance(gate_obj, dict) or gate_obj.get("enabled") is False or not _has_pretooluse_hook_gate(gate_obj.get("PreToolUse")):
             raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse su nk_hook_gate.py mancante o disabilitato.")
 
-
 def _assert_safe_canary_path(path_obj: Path) -> None:
     if path_obj.is_symlink() or is_reparse_entry(path_obj):
         raise TwoPhaseCommitError(f"Symlink o reparse point vietato nel canary Pre-Swap: {path_obj}")
-
 
 def _link_or_copy_file(src_child: Path, dst_child: Path) -> None:
     try:
@@ -158,12 +185,10 @@ def _link_or_copy_file(src_child: Path, dst_child: Path) -> None:
     except OSError:
         dst_child.write_bytes(src_child.read_bytes())
 
-
 def _write_clean_bytes(dst: Path, raw: bytes) -> None:
     if dst.exists() or dst.is_symlink():
         dst.unlink()
     dst.write_bytes(raw)
-
 
 def _is_scandir_reparse(entry: os.DirEntry[str], src_child: Path) -> bool:
     if entry.is_symlink():
@@ -174,7 +199,6 @@ def _is_scandir_reparse(entry: os.DirEntry[str], src_child: Path) -> bool:
         return bool(attrs & 0x400) if attrs is not None else is_reparse_entry(src_child)
     except OSError:
         return is_reparse_entry(src_child)
-
 
 def _copy_tree_no_reparse(src_dir: Path, dst_dir: Path) -> None:
     _assert_safe_canary_path(src_dir)
@@ -192,7 +216,6 @@ def _copy_tree_no_reparse(src_dir: Path, dst_dir: Path) -> None:
             elif entry.is_file(follow_symlinks=False):
                 _link_or_copy_file(src_child, dst_child)
 
-
 def _safe_rel_under_mir(mir: Path, raw_rel: Any) -> Path:
     rel_p = Path(str(raw_rel))
     if rel_p.is_absolute() or ".." in rel_p.parts:
@@ -203,13 +226,11 @@ def _safe_rel_under_mir(mir: Path, raw_rel: Any) -> Path:
         _assert_safe_canary_path(cur)
     return cur
 
-
 def _copy_hook_roots(root: Path, mir: Path) -> None:
     for rel_dir in ("scripts", ".agents"):
         src_d = root / rel_dir
         if src_d.is_dir() or src_d.is_symlink():
             _copy_tree_no_reparse(src_d, mir / rel_dir)
-
 
 def _write_staged_hook_files(mir: Path, to_promote: Sequence[Tuple[Any, ...]]) -> None:
     for entry in to_promote:
@@ -217,30 +238,23 @@ def _write_staged_hook_files(mir: Path, to_promote: Sequence[Tuple[Any, ...]]) -
         dst.parent.mkdir(parents=True, exist_ok=True)
         _write_clean_bytes(dst, entry[3])
 
-
 def _unlink_deleted_hook_files(mir: Path, validated_deletions: Sequence[Tuple[Any, ...]]) -> None:
     for del_entry in validated_deletions:
         del_dst = _safe_rel_under_mir(mir, del_entry[0])
         if del_dst.is_file():
             del_dst.unlink()
 
-
-def _materialize_minimal_hook_mirror(
-    root: Path, mir: Path, to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]] = (),
-) -> None:
+def _materialize_minimal_hook_mirror(root: Path, mir: Path, to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]] = ()) -> None:
     _copy_hook_roots(root, mir)
     _write_staged_hook_files(mir, to_promote)
     _unlink_deleted_hook_files(mir, validated_deletions)
 
-
 def _should_keep_canary_env_key(k: str, keys: Sequence[str], include_ct: bool) -> bool:
     return k in keys or (include_ct and k.startswith("NK_COMMIT_TRAIN_"))
-
 
 def _build_canary_env(keys: Sequence[str] = _CANARY_ENV_KEYS) -> Dict[str, str]:
     include_ct = "NK_COMMIT_TRAIN_HMAC_KEY_PATH" in keys or "NK_COMMIT_TRAIN_DIR" in keys
     return {k: v for k, v in os.environ.items() if _should_keep_canary_env_key(k, keys, include_ct)}
-
 
 def _compute_required_verifiers(root: Path) -> List[str]:
     req: List[str] = list(_CORE_VERIFIER_ENTRYPOINTS)
@@ -250,12 +264,10 @@ def _compute_required_verifiers(root: Path) -> List[str]:
             req.append(rel)
     return req
 
-
 def _should_run_hook_canary(root: Path, to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]]) -> bool:
     if not _touches_hook_surface(to_promote, validated_deletions):
         return False
     return (root / "scripts" / "nk_hook_gate.py").is_file() or any(_normalize_canary_rel(e[1]) == "scripts/nk_hook_gate.py" for e in to_promote)
-
 
 def _assert_canary_proc_ok(proc: subprocess.CompletedProcess[str]) -> None:
     if proc.returncode != 0:
@@ -264,12 +276,9 @@ def _assert_canary_proc_ok(proc: subprocess.CompletedProcess[str]) -> None:
     if parsed != {"ok": True}:
         raise TwoPhaseCommitError(f"Output Canary Pre-Swap non valido: {parsed!r}")
 
-
 def _run_canary_probe(target_dir: Path, probe_src: str, env_keys: Sequence[str], *, extra_args: Sequence[str] = ()) -> None:
-    proc = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", "-u", "-c", probe_src, str(target_dir), *extra_args],
-        cwd=str(target_dir), env=_build_canary_env(env_keys), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
-    )
+    proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", "-c", probe_src, str(target_dir), *extra_args],
+                          cwd=str(target_dir), env=_build_canary_env(env_keys), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     _assert_canary_proc_ok(proc)
 
 

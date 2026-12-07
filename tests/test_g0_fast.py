@@ -632,6 +632,45 @@ def test_c001_win32_proc_matches_ws_scan_and_target_branches(
     assert cc_chk == (True, True, False, True, True, False, {777}, ([8000, 8080], {222}, [111], [8080], [222]), 1)
 
 
+def _assert_g0_node_sharding_and_timeout(pp: Any, tmp_path: Path) -> None:
+    import subprocess, types
+    from _internal.nk_common import pytest_shard_timings as pst
+
+    sh_dir = tmp_path / "sh_node"
+    (sh_dir / "tests").mkdir(parents=True)
+    waits: list[float] = []
+    seen_cov: list[bool] = []
+    with pytest.MonkeyPatch.context() as mp_to:
+        mp_to.setenv("TEMP", str(tmp_path))
+        cache_p = pp._timings_cache_path()
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        cache_p.write_text(json.dumps({"rk_h:full": {"tests/test_heavy.py": 8000, "tests/test_7999.py": 7999, "tests/test_bad.py": 8100, "tests/test_few.py": 8100, "tests/test_light.py": 500}}), encoding="utf-8")
+        nodes_src = "".join(f"def test_n{i}():\n    assert True\n" for i in range(4)) + "async def test_a():\n    pass\nclass TestB:\n    pass\n"
+        for nm, txt in (("test_heavy.py", nodes_src), ("test_7999.py", nodes_src), ("test_bad.py", "def x(:\n"), ("test_few.py", "def test_f0():\n    pass\n"), ("test_light.py", "def test_l0():\n    pass\n")):
+            (sh_dir / "tests" / nm).write_text(txt, encoding="utf-8")
+        t_shards = pst.partition_targets_lpt(["tests/test_heavy.py", "tests/test_7999.py", "tests/test_bad.py", "tests/test_few.py", "tests/test_light.py"], sh_dir, 5, profile="full", repo_key="rk_h")
+        flat_t = [t for sh in t_shards for t in sh]
+        s_one = pst.partition_targets_lpt(["tests/test_heavy.py"], sh_dir, 1, profile="full", repo_key="rk_h")
+        def _raise_to(**_k: Any) -> Any:
+            raise subprocess.TimeoutExpired("p", 0.1)
+        def _fake_popen(_cmd: Any, **kw: Any) -> Any:
+            seen_cov.append("COVERAGE_FILE" in kw.get("env", {}))
+            if len(seen_cov) == 1:
+                return types.SimpleNamespace(pid=0, wait=_raise_to, kill=lambda: None)
+            return types.SimpleNamespace(pid=0, wait=lambda **wk: (waits.append(wk["timeout"]), 0)[1], kill=lambda: None)
+        mp_to.setattr(pp.subprocess, "Popen", _fake_popen)
+        to_res = pp._run_single_worker(0, ["tests/test_light.py"], sh_dir, sh_dir / "mr_to", {}, [], time.perf_counter() - 1.0, False, None, None, 0)
+        ok_res = pp._run_single_worker(1, ["tests/test_light.py"], sh_dir, sh_dir / "mr_ok", {}, [], time.perf_counter() + 2.0, True, sh_dir / "cp", None, 0)
+    got = (
+        len([t for t in flat_t if t.startswith("tests/test_heavy.py::")]),
+        "tests/test_7999.py" in flat_t and "tests/test_bad.py" in flat_t and "tests/test_few.py" in flat_t and "tests/test_light.py" in flat_t,
+        s_one, pst.partition_targets_lpt([], sh_dir, 2),
+        pp._execute_shards_with_budget(sh_dir, sh_dir, [], {}, [], time.perf_counter() + 5.0, False, None, 2, "full", "rk", None, True, None, 0),
+        to_res["timed_out"], to_res["rc"], ok_res["rc"], seen_cov, 0.0 < waits[0] <= 2.5,
+    )
+    assert got == (6, True, [["tests/test_heavy.py"]], [], ([], 0), True, -1, 0, [False, True], True)
+
+
 def test_c003_pytest_parallel_coverage_flags_and_async_detect(tmp_path: Path) -> None:
     """[C-003][C-009] Copre resolve_coverage_source, disqualifying args, _expand_single_target, strip_junitxml e async detect."""
     from _internal.nk_common import pytest_parallel as pp
@@ -644,10 +683,14 @@ def test_c003_pytest_parallel_coverage_flags_and_async_detect(tmp_path: Path) ->
     (hub / "scripts").mkdir(parents=True)
     assert pp.resolve_coverage_source(hub) == "scripts"
 
-    assert pp._has_disqualifying_shard_args(["tests/a.py::test_x"], [], {}) is True
-    assert pp._has_disqualifying_shard_args(["tests"], ["--maxfail=1"], {}) is True
-    assert pp._has_disqualifying_shard_args(["tests"], [], {"NK_PYTEST_WORKERS": "1"}) is True
-    assert pp.strip_junitxml_args(["-q", "--junitxml", "a.xml", "--junitxml=b.xml", "-x"]) == ["-q", "-x"]
+    chk_flags = (
+        pp._has_disqualifying_shard_args(["tests/a.py::test_x"], [], {}),
+        pp._has_disqualifying_shard_args(["tests"], ["--maxfail=1"], {}),
+        pp._has_disqualifying_shard_args(["tests"], [], {"NK_PYTEST_WORKERS": "1"}),
+        pp.strip_junitxml_args(["-q", "--junitxml", "a.xml", "--junitxml=b.xml", "-x"]),
+    )
+    assert chk_flags == (True, True, True, ["-q", "-x"])
+    _assert_g0_node_sharding_and_timeout(pp, tmp_path)
 
     (hub / "tests").mkdir()
     for idx in range(4):
@@ -756,6 +799,7 @@ def test_c004_platform_runner_grid_safe_run_and_cli_stub(
     assert pr._resolve_grid_isolated_targets(SimpleNamespace(full_grid=False, grid_tier=None, targets=["tests/t.py"]), tmp_path, ()) == (("tests/t.py",), None)
     with pytest.raises(ValueError, match="-k/--deselect"):
         pr._resolve_grid_isolated_targets(SimpleNamespace(full_grid=False, grid_tier="T1"), tmp_path, ("-k", "foo"))
+
 
     class _FakePopen:
         pid = 0
@@ -1603,6 +1647,7 @@ def test_g0_somega_command_ledger_chain_and_edge_failures(tmp_path: Path, monkey
     assert got_val == [True] * 8
 
 
+
 @pytest.mark.fast
 def test_g0_somega_autonomous_queue_lifecycle_flush_and_tamper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-072][S-OMEGA] Copre save/load, advance_queue_lane (max_retries=2), pause_queue_tier_c, flush e tamper."""
@@ -1804,6 +1849,26 @@ def test_g0_somega_evidence_cache_and_runner_cache_full(tmp_path: Path, monkeypa
     assert got_ec3 == [None, None, None, 3, False, True, False, False]
 
 
+def _assert_g0_scandir_reparse(nbc: Any, proj: Path, ignore_fn: Any, tmp_path: Path) -> None:
+    import stat, types
+    from _internal.nk_common import staging_manifest as sm
+
+    rep_sub = proj / "scripts" / "rep_sub"
+    _mk_reparse_dir(rep_sub, tmp_path / "outside_sub")
+    try:
+        idx_map: dict[str, tuple[Path, int, int]] = {}
+        nbc._walk_subdir_index(proj / "scripts", proj, ignore_fn, idx_map)
+        assert (
+            "scripts/a.py" in idx_map and not any("rep_sub" in k for k in idx_map),
+            sm.is_reparse_stat(types.SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)),
+            sm.is_reparse_stat(types.SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0x400)),
+            sm.is_reparse_stat(types.SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=0)),
+            sm.is_reparse_entry(tmp_path / "nonexistent_reparse_target"),
+        ) == (True, True, True, False, False)
+    finally:
+        _rm_reparse_dir(rep_sub)
+
+
 @pytest.mark.fast
 def test_g0_somega_nvme_base_cache_sync_prune_and_clone(tmp_path: Path) -> None:
     """[S-OMEGA] Copre sync_nvme_base_cache, racy-mtime hit, prune stale, clone e guardia reparse."""
@@ -1840,6 +1905,7 @@ def test_g0_somega_nvme_base_cache_sync_prune_and_clone(tmp_path: Path) -> None:
             nbc.clone_nvme_base_to_mirror(b1, rep_m, repo_root_hint=proj)
     finally:
         _rm_reparse_dir(rep_m)
+    _assert_g0_scandir_reparse(nbc, proj, ignore_fn, tmp_path)
 
 
 @pytest.mark.fast
@@ -2208,7 +2274,11 @@ def test_w0_gemini_ro_cross_conv_and_temp_write_deny(
     assert tpg.is_nk_hooks_write_target(tmp_dir / "nk_hooks" / "x.json") is True
     assert tpg.is_nk_hooks_write_target(tmp_dir / "nk_parallel" / "y.json") is True
     assert tpg.is_nk_hooks_write_target(tmp_dir / "nk_mission_hub" / "state.json") is True
+    assert tpg.is_nk_hooks_write_target(tmp_dir / "nk_mission_hub" / "scripts" / "x.py") is True
     assert tpg.is_nk_hooks_write_target(repo / ".staging" / "lanes" / "w2" / "scripts" / "_internal" / "nk_mission_hub" / "core.py") is False
+    assert tpg.is_sensitive_read_target("~/.gemini/config/plugins/google-maps/skills/SKILL.md", repo, conv_id="cid_a", allow_builtin_skills=True) is False
+    assert tpg.is_sensitive_read_target("~/.gemini/config/plugins/google-maps/skills/sub/ref.md", repo, conv_id="cid_a", allow_builtin_skills=True) is False
+    assert tpg.is_sensitive_read_target("~/.gemini/config/plugins/google-maps/skills/SKILL.md", repo, conv_id="cid_a", allow_builtin_skills=False) is True
     assert og.extract_manage_task_send_input_cmd("send_command_input", {"Input": "rm -rf /"}, "") == "rm -rf /"
 
     repo_se = tmp_path / "repo_se"
@@ -2246,6 +2316,7 @@ def test_w0_milestone_regression_rsi_f05(tmp_path: Path) -> None:
     os.utime(pn, (newer_ts, newer_ts))
     assert _read_anchor_meta([str(repo)], {}, default_turn=0)[0] == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
     assert _resolve_promotion_milestone(repo, None) == "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+
 
 
 @pytest.mark.fast
@@ -2548,6 +2619,27 @@ def _run_oracle_lock_mismatch_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     return empty_wr["error"], miss_v["passed"], corrupt_v["passed"], schema_v["passed"], empty_v["passed"], bad_ent_v["passed"]
 
 
+def _assert_facade_boot_eviction(tmp_path: Path) -> None:
+    """[F-27] Verifica eviction selettiva sottomoduli prod oscurati da .staging in _evict_shadowed_submodules."""
+    import types
+    from _internal.nk_common import facade_boot as fb
+
+    stg_d, prod_d = tmp_path / "fb_stg" / "pkg_x", tmp_path / "fb_prod" / "pkg_x"
+    stg_d.mkdir(parents=True)
+    prod_d.mkdir(parents=True)
+    (stg_d / "a.py").write_text("X = 2\n", encoding="utf-8")
+    (prod_d / "a.py").write_text("X = 1\n", encoding="utf-8")
+    (prod_d / "b.py").write_text("Y = 1\n", encoding="utf-8")
+    with pytest.MonkeyPatch.context() as mp_fb:
+        mp_fb.setitem(sys.modules, "pkg_x.a", types.SimpleNamespace(__file__=str(prod_d / "a.py")))
+        mp_fb.setitem(sys.modules, "pkg_x.b", types.SimpleNamespace(__file__=str(prod_d / "b.py")))
+        mp_fb.setitem(sys.modules, "pkg_x.virt", types.SimpleNamespace(__file__=None))
+        mp_fb.setitem(sys.modules, "pkg_x.already", types.SimpleNamespace(__file__=str(stg_d / "a.py")))
+        fb._evict_shadowed_submodules("pkg_x", str(stg_d))
+        res = ("pkg_x.a" not in sys.modules, "pkg_x.b" in sys.modules, "pkg_x.virt" in sys.modules, "pkg_x.already" in sys.modules, fb.__name__ in sys.modules)
+    assert res == (True, True, True, True, True)
+
+
 @pytest.mark.fast
 @pytest.mark.grid_g0
 def test_g0_somega_oracle_lock_hmac_and_error_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2556,6 +2648,7 @@ def test_g0_somega_oracle_lock_hmac_and_error_branches(tmp_path: Path, monkeypat
     m_res = _run_oracle_lock_mismatch_cases(tmp_path, monkeypatch)
     assert h_res == (True, (True, "ok"), (True, "absent"), (False, "invalid_hmac_format"), (False, "hmac_mismatch"), (False, "missing_hmac_key"), True)
     assert m_res == ("empty_files_map", False, False, False, False, False)
+    _assert_facade_boot_eviction(tmp_path)
 
 
 @pytest.mark.fast
@@ -2944,6 +3037,36 @@ def test_g0_w3_nvme_mirror_and_transcript_guards_branches(tmp_path: Path) -> Non
     ]
 
 
+def _assert_agv_sig_and_main_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Copre exclude_lanes in _attach_sast_signature e scan_root/CLI fail-closed in ast_guard_validator.main."""
+    import sys
+    import ast_guard_validator as agv
+    from _internal.nk_common import report_signing as rs, staging_manifest as sm
+
+    excl: List[bool] = []
+    seen_roots: List[Path] = []
+    sub_ws = tmp_path / "cwd_app"
+    (sub_ws / "scripts").mkdir(parents=True)
+    empty_cwd = tmp_path / "empty_cwd"
+    empty_cwd.mkdir()
+    with monkeypatch.context() as mp:
+        mp.setattr(sm, "compute_staging_manifest_sha256", lambda _d, exclude_lanes=False: (excl.append(exclude_lanes), "0" * 64)[1])
+        mp.setattr(rs, "sign_report_payload", lambda *_a, **_k: {"report_signature": {"hmac_sha256": "f" * 64}})
+        agv._attach_sast_signature({}, tmp_path, None, (tmp_path, tmp_path / ".staging", set()))
+        agv._attach_sast_signature({}, tmp_path, None, (tmp_path, tmp_path / ".staging" / "lanes" / "w0", set()))
+        mp.setattr(sys, "argv", ["ast_guard_validator.py", "--target", "all", "--json"])
+        mp.setattr(agv, "collect_cli_raw_targets_with_lane", lambda _a, sr, _l: (_ for _ in ()).throw(ValueError("bad_tgt")) if (seen_roots.append(sr) or True) else None)
+        mp.chdir(sub_ws)
+        rc_sub = agv.main()
+        capsys.readouterr()
+        mp.chdir(empty_cwd)
+        rc_empty = agv.main()
+        capsys.readouterr()
+    assert (excl, rc_sub, rc_empty, seen_roots) == ([True, False], 2, 2, [sub_ws.resolve(), Path(agv.resolve_facade_workspace_root(agv.__file__)).resolve()])
+
+
 def test_g0_w3_autonomous_queue_and_cleanup_cli_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -2981,4 +3104,4 @@ def test_g0_w3_autonomous_queue_and_cleanup_cli_branches(
         None, {5050}, {5050}, {99}, 0, 0,
         ["exclude_lane_id", "port_range", "port_set", "strict_scope", "workspace_root"],
     ]
-
+    _assert_agv_sig_and_main_branches(tmp_path, monkeypatch, capsys)

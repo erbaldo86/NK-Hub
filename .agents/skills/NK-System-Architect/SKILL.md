@@ -7,7 +7,7 @@ sector: "IDEATION_AND_ARCH"
 tools: ["read_file", "write_file", "edit_file", "send_message"]
 native_subagent: "NK-Specifier-Agent"
 dashboard_node: "1"
-default_mode: "mode_c"
+default_mode: "mode_b"
 read_only: false
 routing_keywords: ["ux/ui", "ux", "ui", "8px", "hsl", "palette", "generative_ui", "generative ui", "design system", "bounded context", "user journey", "canvas architetturale", "openapi", "architettura backend", "contratti dati", "dag di kahn", "kahn dag", "progetta pentad", "schema api", "api architecture", "schema design", "backend architecture", "modello dati"]
 priority_keywords: ["ux/ui", "openapi", "design system", "progetta pentad", "dag di kahn"]

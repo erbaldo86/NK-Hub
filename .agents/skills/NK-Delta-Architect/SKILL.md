@@ -7,7 +7,7 @@ sector: "BUILD_AND_HEAL"
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
 native_subagent: "NK-Builder-Agent"
 dashboard_node: "4"
-default_mode: "mode_c"
+default_mode: "mode_b"
 read_only: false
 routing_keywords: ["react", "typescript", "tailwind", "nextjs", "next.js", "html", "css", "fullstack", "full-stack", "refactoring", "refactor", "estrai modulo", "refactoring chirurgico", "chirurgico", "multi-file", "multifile", "multiple files", "frontend component", "surgical refactor", "delta brief"]
 priority_keywords: ["react", "typescript", "refactoring", "estrai modulo", "surgical refactor"]

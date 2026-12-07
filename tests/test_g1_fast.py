@@ -7,6 +7,7 @@ Modulo: tests/test_g1_fast.py (C-011..C-020, C-073, C-074, C-077, C-080, C-081).
 from __future__ import annotations
 
 import ast
+import asyncio
 import hashlib
 import hmac
 import json
@@ -626,6 +627,7 @@ def test_d3a_commit_train_queue_and_barrier(
         _remove_dir_junction(junc_q)
 
 
+
 @pytest.mark.fast
 def test_d6a_roll_forward_non_consolidate_and_reparse_staging_guard(tmp_path: Path) -> None:
     """[C-013] Verifica roll-forward non consolidato, protezione reparse staging cleanup e _find_patch_notes_insert_index."""
@@ -1218,6 +1220,7 @@ def test_c013_promoter_helpers_and_w1a_lane_registry(
         lri._load_registry_unlocked(reg_path_r1)
 
 
+
 @pytest.mark.fast
 def test_c014_c020_delta_regate_and_orchestrator_outcomes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1467,7 +1470,7 @@ def test_g1_fast_helper_ops_guards_ratchet_and_io_pure() -> None:
     for fn in (lambda: ho.validate_segment_id("", "C1", tr_mat._ID_RE), lambda: ho.validate_segment_id("S1", "..", tr_mat._ID_RE), lambda: ho.validate_segment_id("S1", "bad.", tr_mat._ID_RE)):
         with pytest.raises(ValueError):
             fn()
-    for bad_rel in ("", "a\x00b", "C:bad", "../up.py", "dir./f.py", "././"):
+    for bad_rel in ("", "a\x00b", "C:bad", "../up.py", "dir./f.py", "././", ".git/config", "sub/.git/HEAD"):
         with pytest.raises(TwoPhaseCommitError):
             iop._validate_win32_canonical_rel_path(bad_rel)
     for bad_name in ("ads:stream", "trail ", "trail."):
@@ -1773,6 +1776,11 @@ def test_g1_somega_token_broker_proof_rejections(
         "governance_lock.json" in str(tb._verify_baseline_and_gov_lock(repo, repo / ".staging" / "lanes" / lane)),
     )
     assert got_tb == (True, "scope_prefixes vuoto o non valido", True, True, True, True, True, True, True, True)
+    (repo / "nk_tracking" / "quality_baseline.json").write_text(json.dumps({"pass_rate": 50.0, "golden_tests_count": 1}), encoding="utf-8")
+    assert "governance_lock.json" in str(tb._verify_baseline_and_gov_lock(repo, repo / ".staging" / "lanes" / lane))
+    (repo / "nk_tracking" / "governance_lock.json").unlink()
+    assert "baseline ratchet fallito" in str(tb._verify_baseline_and_gov_lock(repo, repo / ".staging" / "lanes" / lane))
+
 
 
 @pytest.mark.fast
@@ -2020,6 +2028,25 @@ def test_g1_subwave1_promoter_edge_broker_and_ast_closure(tmp_path: Path) -> Non
         r1 == r2 and "os" in r1[0], rb[2], len(tac._CONTENT_AST_CACHE) >= 2,
     )
     assert got_tac == ({}, False, True, False, repo / "docs" / "a.md", ["scripts/x.py"], ["scripts/m.py"], "pkg.m", [], [], False, True, True, True, True, True, True)
+    _assert_promoter_snapshot_rollback(w2p, repo, stg, tmp_path)
+
+
+def _assert_promoter_snapshot_rollback(w2p: Any, repo: Path, stg: Path, tmp_path: Path) -> None:
+    rb_calls: list[str] = []
+    seen_ms: list[str] = []
+    with pytest.MonkeyPatch.context() as mp_rb:
+        mp_rb.setattr(w2p, "_verify_preswap_locks_and_canary", lambda *_a, **_k: None)
+        mp_rb.setattr(w2p, "_prepare_preswap_co_swapped_locks", lambda *_a, **_k: ([], [], []))
+        mp_rb.setattr(w2p, "_begin_promote_journal", lambda _r, _t, **kw: (seen_ms.append(kw.get("milestone", "")), ("b_rb", None, None, tmp_path, {}))[1])
+        mp_rb.setattr(w2p, "_make_batch_rollback_cb", lambda *_a, **_k: (lambda: rb_calls.append("rolled_back")))
+        mp_rb.setattr(w2p, "_persist_tier_c_snapshot_if_needed", lambda *_a, **_k: None)
+        mp_rb.setattr(w2p, "flush_pending_batch_nonces", lambda: None)
+        dry_res, dry_st = w2p._exec_preswap_phase(repo, [], [], [], post_commit_consolidate=False, pre_lock_valid=True, has_valid_gov_token=False, attested_tier_b=False, attested_tier_c=True, staging_dir=stg, eff_multi=False, norm_lane=None, milestone="M_RB", unchanged=[], overridden_paths=[], stg_manifest_sha="a" * 64, dry_run=True)
+        ok_res, ok_st = w2p._exec_preswap_phase(repo, [], [], [], post_commit_consolidate=False, pre_lock_valid=True, has_valid_gov_token=False, attested_tier_b=False, attested_tier_c=True, staging_dir=stg, eff_multi=False, norm_lane=None, milestone="M_RB", unchanged=[], overridden_paths=[], stg_manifest_sha="a" * 64, dry_run=False)
+        mp_rb.setattr(w2p, "_persist_tier_c_snapshot_if_needed", lambda *_a, **_k: _raise_exc(OSError, "snap_io"))
+        with pytest.raises(OSError, match="snap_io"):
+            w2p._exec_preswap_phase(repo, [], [], [], post_commit_consolidate=False, pre_lock_valid=True, has_valid_gov_token=False, attested_tier_b=False, attested_tier_c=True, staging_dir=stg, eff_multi=False, norm_lane=None, milestone=None, unchanged=[], overridden_paths=[], stg_manifest_sha="a" * 64, dry_run=False)
+    assert (dry_res is not None and dry_res["dry_run"], dry_st, ok_res, ok_st.get("batch_id"), seen_ms, rb_calls) == (True, {}, None, "b_rb", ["M_RB", ""], ["rolled_back"])
 
 
 @pytest.mark.fast
@@ -2085,6 +2112,11 @@ def test_g1_subwave1_handlers_schema_and_exec_branches(
     c_ast = hs._cmd_ast_guard({"targets": ["a.py"], "allowed_files": ["a.py", "b.py"]}, tmp_path, "la")
     c_py = hs._cmd_pytest_isolated({"targets": ["tests/t.py"], "use_evidence_cache": True, "full_grid": True, "grid_tier": "T1"}, tmp_path, "la")
     c_dast = hs._cmd_dast_sandbox({"verify_holdout": True, "timeout_sec": 30}, tmp_path, "la")
+    c_dast_prec = hs._cmd_dast_sandbox({"timeout_sec": 12, "timeout": 99}, tmp_path, "la")
+    cmd_af_ok: List[str] = []
+    hs._append_allowed_files(cmd_af_ok, {"allowed_files": "scripts/a.py"})
+    with pytest.raises(ValueError, match="invalid_allowed_files"):
+        hs._append_allowed_files([], {"allowed_files": ["-x.py"]})
     c_rsi = hs._cmd_rsi_convergence({"vibe_check": True, "profile": "code_rsi"}, tmp_path, "la")
     monkeypatch.setattr(he, "append_ledger_entry", lambda *_a, **_k: _raise_exc(OSError, "disk full"))
     det_e: Dict[str, Any] = {}
@@ -2107,8 +2139,18 @@ def test_g1_subwave1_handlers_schema_and_exec_branches(
         he._normalize_status_and_tier("REQUIRES_HUMAN_TIER_C", "bad"), he._normalize_status_and_tier("BAD", "TIER_B"),
         he._extract_ledger_seq_hash({"seq": 0, "record_hash": ""}, {}), he._extract_ledger_seq_hash({"seq": 3, "record_hash": "abc"}, {}),
         led_fail, "ledger_error" in det_e, r_tc["status"], r_tc["tier"], r_tc["exit_code"], r_ok["ledger_seq"], r_ok["details"]["action"],
+        c_dast_prec[c_dast_prec.index("--timeout") + 1] if "--timeout" in c_dast_prec else "",
+        hs._parse_clean_allowed_files("   "), hs._parse_clean_allowed_files(123), hs._parse_clean_allowed_files("scripts/a.py"),
+        cmd_af_ok,
+        hs._validate_verify_args("ast_guard", {"allowed_files": ["-x.py"]}),
+        hs._validate_verify_args("ast_guard", {"allowed_files": ["a\x00b.py"]}),
+        hs._validate_verify_args("ast_guard", {"allowed_files": "-flag"}),
+        hs._validate_verify_args("ast_guard", {"allowed_files": "ok.py,-bad.py"}),
+        "invalid_target" in str(hs._validate_verify_args("ast_guard", {"targets": ["-bad"]})),
+        hs._validate_verify_args("pytest_isolated", {}), hs._validate_verify_args("pytest_isolated", {"grid_tier": "  "}),
+        hs._validate_verify_args("pytest_isolated", {"grid_tier": "T1"}),
     )
-    assert got_h == (None, "invalid_targets_type", True, None, True, None, True, True, True, None, True, True, True, True, True, True, None, None, {"k": 2}, ("BLOCKED", "TIER_A"), ("ERROR", "TIER_B"), (0, "", False), (3, "abc", True), ("ERROR", 1, "ledger_append_failed:disk full"), True, "BLOCKED", "TIER_C", 2, 7, "dry_run")
+    assert got_h == (None, "invalid_targets_type", True, None, True, None, True, True, True, None, True, True, True, True, True, True, None, None, {"k": 2}, ("BLOCKED", "TIER_A"), ("ERROR", "TIER_B"), (0, "", False), (3, "abc", True), ("ERROR", 1, "ledger_append_failed:disk full"), True, "BLOCKED", "TIER_C", 2, 7, "dry_run", "12.0", "", None, "scripts/a.py", ["--allowed-files", "scripts/a.py"], "invalid_allowed_files", "invalid_allowed_files", "invalid_allowed_files", "invalid_allowed_files", True, None, None, None)
 
 
 @pytest.mark.fast
@@ -2436,6 +2478,7 @@ def test_c077_mission_hub_ledger_and_blackboard(tmp_path: Path, monkeypatch: pyt
         lb.load_mission_brief(repo, "m_missing_brief")
 
 
+
 @pytest.mark.fast
 def test_c077_mission_hub_stall_budget_and_replan() -> None:
     """[C-077][C-081][W2] Copre stall_and_budget, isolamento node_id, check_token_budget e compute_targeted_replan."""
@@ -2614,6 +2657,35 @@ def test_g1_w5_rsi_v4_reflexion_mapper_and_step_hooks(tmp_path: Path, monkeypatc
     assert ("reflexion_note" not in st_acc, len(st_rej["reflexion_note"]) <= 240, st_rej["rsi_gate_stage"]) == (True, True, "RSI_GATE_3_POST_MISSION")
 
 
+def _assert_w4_f11_f25_checks(wd: Any, bvh: Any, diag: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _boom_agent(**_kw: Any) -> Any:
+        raise RuntimeError("boom_wd")
+    monkeypatch.setattr(wd, "agent", _boom_agent, raising=False)
+    wd_err = asyncio.run(wd._run_task_safe({"type_name": "NK-RSI-Auditor", "prompt": "p"}))
+    assert (wd_err["status"], wd_err["error_sig"]) == ("ERROR", "RuntimeError")
+    assert all((
+        pytest.raises(ValueError, wd._normalize_write_path, "a/../b"),
+        pytest.raises(ValueError, wd._normalize_write_path, "a/./b"),
+        pytest.raises(ValueError, wd._normalize_write_path, "a:b"),
+        pytest.raises(ValueError, wd._normalize_write_path, "/abs"),
+        pytest.raises(ValueError, wd._normalize_write_path, "x. "),
+        pytest.raises(ValueError, wd._validate_disjoint_write_sets, [{"type_name": "NK-Builder-Agent", "prompt": "p", "read_only": False}]).match("ws_req"),
+        pytest.raises(ValueError, wd._validate_disjoint_write_sets, [{"type_name": "NK-Builder-Agent", "prompt": "p"}, {"type_name": "NK-Scribe-Agent", "prompt": "q", "declared_write_set": ["scripts/b.py"]}]).match("ws_req"),
+        pytest.raises(ValueError, wd._validate_single_task, 1, {"type_name": "NK-Builder-Agent", "prompt": "p", "workspace": "share"}, "w").match("ws_mode#1"),
+    ))
+    (diag / "ast_u.json").write_text(json.dumps({"passed": True, "sast_critical": 0}), encoding="utf-8")
+    (diag / "ast_s.json").write_text(json.dumps({"passed": True, "sast_critical": 0, "report_signature": {"hmac_sha256": "a" * 64}}), encoding="utf-8")
+    args_prof = bvh._build_rsi_batch_args({"strict_verify": True, "profile": "custom"}, ast_ok=True, ast_path=diag / "ast_s.json")
+    assert (
+        not wd._is_writer_task({"type_name": "NK-Builder-Agent", "read_only": True}),
+        wd._is_writer_task({"type_name": "NK-Builder-Agent", "read_only": False}),
+        bvh._has_hmac_sig(None), bvh._has_hmac_sig(diag / "missing_ast.json"),
+        "profile" not in args_prof and "sast_report" in args_prof,
+        "sast_report" not in bvh._build_rsi_batch_args({"strict_verify": True}, ast_ok=True, ast_path=diag / "ast_u.json"),
+        "sast_report" in bvh._build_rsi_batch_args({"strict_verify": False}, ast_ok=True, ast_path=diag / "ast_u.json"),
+    ) == (True, True, False, False, True, True, True)
+
+
 @pytest.mark.fast
 def test_g1_w4_batch_verify_agent_cards_and_taxonomy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W4][S-OMEGA] Copre agent_cards.json, batch_verify_helper, wave_dispatch e DOMAIN_TAXONOMY."""
@@ -2639,6 +2711,7 @@ def test_g1_w4_batch_verify_agent_cards_and_taxonomy(tmp_path: Path, monkeypatch
     out_p = diag / "probe.json"; bvh._persist_probe_if_needed(out_p, None, {"passed": True, "verdict": "PASS"}, False)
     qbm_cmd = bvh._build_qbm_cov_cmd(tmp_path, "l_bv", diag / "cov.json")
     (diag / "dast.json").write_text("{}", encoding="utf-8"); (diag / "cov.json").write_text("{}", encoding="utf-8")
+    _assert_w4_f11_f25_checks(wd, bvh, diag, monkeypatch)
     rsi_args = bvh._build_rsi_batch_args({"profile": "x"}, dast_ok=True, dast_path=diag / "dast.json", run_cov=True, cov_ok=True, cov_path=diag / "cov.json")
     monkeypatch.setattr(bvh, "run_sandboxed_cmd", lambda *_a, **_k: {"exit_code": 0, "timed_out": False, "parsed_json": {"passed": True, "status": "PASS"}, "stdout": "", "stderr": ""})
     p_direct_ok, p_direct_info = bvh._run_probe(["py"], tmp_path, diag / "direct.json", timeout_sec=5.0)
@@ -2652,17 +2725,24 @@ def test_g1_w4_batch_verify_agent_cards_and_taxonomy(tmp_path: Path, monkeypatch
     res_bv_ok = bvh.run_batch_verify({"with_coverage": True}, tmp_path, "l_bv", "cid_bv")
     monkeypatch.setattr(bvh, "_run_probe", lambda *_a, **_k: (False, {"exit_code": 1, "passed": False, "timed_out": False, "status": "FAIL"}))
     res_bv_fail = bvh.run_batch_verify({"with_coverage": False}, tmp_path, "l_bv", "cid_bv")
+    bv_errs = list(map(lambda bt: pytest.raises(ValueError, bvh.run_batch_verify, {"timeout_sec": bt}, tmp_path, "l_bv", "cid_bv"), (True, False, 0, -1.0, float("nan"), float("inf"), "bad")))
+    from _internal.nk_common.win32_mutex import repo_path_hash12
+
+    diag_scoped = bvh._resolve_batch_diag_dir("w0", repo_root=tmp_path)
     got_w4 = (
         len(cards["native_agents"]), len(cards["skills"]), cards["policy"]["workspace_mode"], cards["dynamic_subagent_policy"]["prefix"], cards["policy"]["max_fanout_per_wave"],
         "manage_task" in cards["native_agents"]["NK-Scribe-Agent"]["allowed_tools"], "swarm_policy" in cards["policy"] and "teamwork_policy" in cards["policy"],
         wd._is_allowed_agent_type("NK-Dyn-Probe01"), ManifestTopologyV1(pattern="TEAMWORK_POD").pattern,
         "nk_mission_hub.py" in idx_tax.DOMAIN_TAXONOMY["DOM-01"]["scripts"], "schemas/handoff_contracts.py" in idx_tax.DOMAIN_TAXONOMY["DOM-05"]["scripts"],
         not stale.exists(), out_p.is_file(), bvh._eval_probe_ok(0, {}, {"verdict": "PASS"}, out_p, True), bvh._eval_probe_ok(1, {}, {"passed": True}, out_p, False),
+        not bvh._eval_probe_ok(0, {}, {}, out_p, False), not bvh._eval_probe_ok(0, {}, {"passed": "false"}, out_p, False),
+        diag_scoped.name == f"{repo_path_hash12(tmp_path)}_w0",
         "--lane-id" in qbm_cmd, "dast_report" in rsi_args, "coverage_report" in rsi_args,
         p_direct_ok, p_direct_info["status"], p_direct_fail, res_bv_ok["status"], res_bv_ok["exit_code"], res_bv_fail["status"], res_bv_fail["exit_code"],
         (_d1, _d3) == (1, 3),
+        bvh._parse_batch_timeout({}), bvh._parse_batch_timeout({"timeout_sec": 12, "timeout": 99}), bvh._parse_batch_timeout({"timeout": 15}), len(bv_errs),
     )
-    assert got_w4 == (6, 11, "inherit", "NK-Dyn-", 3, True, True, True, "TEAMWORK_POD", True, True, True, True, True, False, True, True, True, True, "PASS", False, "OK", 0, "ERROR", 1, True)
+    assert got_w4 == (6, 11, "inherit", "NK-Dyn-", 3, True, True, True, "TEAMWORK_POD", True, True, True, True, True, False, True, True, True, True, True, True, True, "PASS", False, "OK", 0, "ERROR", 1, True, 240.0, 12.0, 15.0, 7)
 
 
 @pytest.mark.fast
@@ -2743,6 +2823,38 @@ def test_g1_somega_m06_batch_verify_mut_and_diff_aware(
     assert (rc_da, len(gate_calls), gate_calls[0]["target_rel_path"], gate_calls[0]["test_targets"]) == (0, 1, "scripts/mod_a.py", ["tests/test_mod_a.py"])
 
 
+def _assert_w2_mission_hub_schema_and_stall(tmp_path: Path) -> None:
+    """[F-MH0][F-18] Copre nk_mission_hub paths/lane, handlers_schema coverage/allowed_files e stall post-replan."""
+    import nk_mission_hub as mh
+    from _internal.nk_common import paths as common_paths
+    from _internal.nk_mission_hub import stall_and_budget as sb
+    from _internal.nk_sovereign_mcp import handlers_schema as hs
+
+    ev_fail = {"node_id": "n1", "event_type": "NODE_FAILED", "state_to": "FAILED", "error_sig": "E1"}
+    ev_rep = {"node_id": "n1", "event_type": "TARGETED_REPLAN", "state_to": "REPLANNED"}
+    sig_reset = sb._node_repeated_failure_sig([ev_fail, ev_fail, ev_rep, ev_fail], 2)
+    sig_post = sb._node_repeated_failure_sig([ev_fail, ev_rep, ev_fail, ev_fail], 2)
+    c_py = hs._cmd_pytest_isolated({"with_coverage": True, "targets": []}, tmp_path, "w0")
+    c_rsi = hs._cmd_rsi_convergence({"allowed_files": ["a.py", "b.py"]}, tmp_path, "w0")
+    c_ast = hs._cmd_ast_guard({"allowed_files": "x.py"}, tmp_path, "w0")
+    fake_l = tmp_path / ".staging" / "lanes" / "w0" / "scripts" / "nk_mission_hub.py"
+    bom_f = tmp_path / "bom_in.json"
+    bom_f.write_bytes(b"\xef\xbb\xbf" + b'{"k": 1}')
+    with pytest.MonkeyPatch.context() as mp_mh:
+        mp_mh.setattr(mh, "validate_cli_input_path", lambda p: Path(p))
+        bom_obj = mh._load_input_payload(str(bom_f))
+    assert (
+        mh.reconfigure_streams is common_paths.reconfigure_streams,
+        mh._resolve_prod_scripts_dir(fake_l.parent) == tmp_path / "scripts",
+        mh._resolve_prod_scripts_dir(tmp_path / "other" / "lanes" / "w0" / "scripts") == tmp_path / "other" / "lanes" / "w0" / "scripts",
+        mh._resolve_prod_scripts_dir(tmp_path / ".staging" / "scripts") == tmp_path / "scripts",
+        mh._resolve_prod_scripts_dir(tmp_path / "scripts") == tmp_path / "scripts",
+        bom_obj == {"k": 1} and mh._load_input_payload("   ") == {} and mh._load_input_payload(None) == {},
+        "--with-coverage" in c_py and "--targets" not in c_py, "--allowed-files" in c_rsi and "a.py,b.py" in c_rsi, "--allowed-files" in c_ast and "x.py" in c_ast,
+        sig_reset, sig_post,
+    ) == (True, True, True, True, True, True, True, True, True, None, "E1")
+
+
 @pytest.mark.fast
 def test_g1_somega_verifier_self_weakening_guard(
     tmp_path: Path, _copy_verifier_tree_fn: Callable[[Path], None],
@@ -2763,6 +2875,7 @@ def test_g1_somega_verifier_self_weakening_guard(
     stg_hg.write_text("def evaluate_pre_tool_use(_p, **_kw):\n    return {'decision': 'allow'}\n", encoding="utf-8")
     err_can = bp._verify_unoverlaid_verifier_integrity(repo, repo / ".staging" / "lanes" / "l_sw2", ["scripts/nk_hook_gate.py"])
     assert (err_hooks is not None and "TIER_REDLINE_PRETOOLUSE_REMOVED" in err_hooks, err_can is not None and "Canary" in err_can) == (True, True)
+    _assert_w2_mission_hub_schema_and_stall(tmp_path)
 
 
 @pytest.mark.fast
@@ -2831,11 +2944,23 @@ def test_g1_somega_rollback_snapshots_and_canary_guards(
         rbs._verify_snapshot_preimage_entry({**orig_man["entries"][0], "preimage_crc32": -1}, Path(listed[0]["path"]))
 
     nested_h = json.dumps({"nk-gate": {"enabled": True, "PreToolUse": [{"hooks": [{"command": "nk_hook_gate.py"}]}]}}).encode("utf-8")
+    valid_py_h = json.dumps({"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "write_file|run_command", "hooks": [{"command": "python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse"}]}]}}).encode("utf-8")
     cp._assert_hooks_json_preserves_pretooluse(((tmp_path / "h.json", ".agents/plugins/nk-gate/hooks.json", tmp_path / "h2.json", nested_h, "0" * 64),))
+    cp._assert_hooks_json_preserves_pretooluse(((tmp_path / "h.json", ".agents/plugins/nk-gate/hooks.json", tmp_path / "h2.json", valid_py_h, "0" * 64),))
     cp.run_post_swap_live_canary(tmp_path, is_tier_c=False)
+    bad_f10_hooks = (
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "write_file|run_command", "hooks": [{"command": "python -I -S -B -u scripts/nk_hook_gate.py --shadow"}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "*", "hooks": [{"command": "echo nk_hook_gate.py"}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "*", "hooks": [{"command": 'python -c "nk_hook_gate.py"'}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"enabled": False, "matcher": "*", "hooks": [{"command": "nk_hook_gate.py"}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "*", "hooks": [{"enabled": False, "command": "nk_hook_gate.py"}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "write_file", "hooks": [{"command": "python scripts/nk_hook_gate.py --event Stop"}]}]}},
+        {"nk-gate": {"enabled": True, "PreToolUse": [{"matcher": "notebook_edit", "hooks": [{"command": "python scripts/nk_hook_gate.py"}]}]}},
+    )
     for fn, rx in (
         (lambda: cp._assert_hooks_json_preserves_pretooluse((), ((".agents/plugins/nk-gate/hooks.json", tmp_path / "x"),)), "PRETOOLUSE_REMOVED"),
         (lambda: cp._assert_hooks_json_preserves_pretooluse(((tmp_path / "h.json", ".agents/plugins/nk-gate/hooks.json", tmp_path / "h2.json", b"{bad", "0" * 64),)), "JSON non valido"),
+        *((lambda raw=json.dumps(obj).encode("utf-8"): cp._assert_hooks_json_preserves_pretooluse(((tmp_path / "h.json", ".agents/plugins/nk-gate/hooks.json", tmp_path / "h2.json", raw, "0" * 64),)), "PRETOOLUSE_REMOVED") for obj in bad_f10_hooks),
         (lambda: cp._safe_rel_under_mir(tmp_path, "../escape"), "non sicuro"),
         (lambda: cp._assert_canary_proc_ok(types.SimpleNamespace(returncode=1, stderr="boom", stdout="")), "fallito"),  # type: ignore[arg-type]
         (lambda: cp._assert_canary_proc_ok(types.SimpleNamespace(returncode=0, stderr="", stdout='{"ok": false}')), "non valido"),  # type: ignore[arg-type]
@@ -3021,6 +3146,7 @@ def test_c080_p1_01_canary_strict_env_and_broker_proof_flags(
     assert got_cp == (True, False, False, True, True, "preserve_me", True, True, None, True, True, [False, False, False, False], True, True, True, True, False, True, True)
 
 
+
 @pytest.mark.fast
 def test_c080_canary_hardlink_unlink_isolation(tmp_path: Path) -> None:
     """[C-080] Verifica unlink su hardlink, skip pycache/pyc e _is_scandir_reparse in canary_preswap."""
@@ -3048,6 +3174,16 @@ def test_c080_canary_hardlink_unlink_isolation(tmp_path: Path) -> None:
     ) == (b"PROD = 1\n", staged_bytes, False, False, True, True, False, False, False)
 
 
+def _setup_cond_lock_dir(tmp_path: Path, mcp_mod: Any, empty_sha: str) -> tuple[Path, Dict[str, str]]:
+    cond_dir = tmp_path / "cond_lock"
+    for rel in (*mcp_mod._REQUIRED_LOCK_FILES, *mcp_mod._TRANSITIVE_LOCK_FILES, "quality_baseline_manager.py"):
+        p_c = cond_dir / rel
+        p_c.parent.mkdir(parents=True, exist_ok=True)
+        p_c.write_bytes(b"")
+    full_lock_map = {k: empty_sha for k in (*mcp_mod._REQUIRED_LOCK_FILES, *mcp_mod._TRANSITIVE_LOCK_FILES)}
+    return cond_dir, full_lock_map
+
+
 @pytest.mark.fast
 def test_c080_w2b_a_mcp_ast_pure_lazy_and_transitive_locks(tmp_path: Path) -> None:
     """[C-080][W2B_A][W2D_C] Verifica purezza stdlib AST, lazy rpc_transport, paths_helpers lock e check HMAC."""
@@ -3066,17 +3202,22 @@ def test_c080_w2b_a_mcp_ast_pure_lazy_and_transitive_locks(tmp_path: Path) -> No
     req_map = {k: empty_sha for k in mcp._REQUIRED_LOCK_FILES}
     mcp._verify_lock_files_map(req_map, req_dir, req_dir.resolve(), False)
 
+    cond_dir, full_lock_map = _setup_cond_lock_dir(tmp_path, mcp, empty_sha)
+    mcp._verify_lock_files_map({**full_lock_map, "quality_baseline_manager.py": empty_sha}, cond_dir, cond_dir.resolve(), True)
+
     lazy_keys = tuple(mcp._LAZY_EXPORT_MAP)
     got_mcp = (
         "_internal" not in top_mods, expected_six.issubset(set(tfiles)), "_internal/win32_2pc_engine/promoter_swap_helpers.py" not in tfiles,
         tfiles[idx - 1], tfiles[idx + 1], mcp._select_lock_targets(False) == mcp._REQUIRED_LOCK_FILES, "_internal/nk_common/paths_helpers.py" in mcp._select_lock_targets(True),
+        "quality_baseline_manager.py" in mcp._CONDITIONAL_LOCK_FILES,
         set(lazy_keys).issubset(dir(mcp)) and _all_getattr_is(mcp, rt, lazy_keys),
         mcp._check_absent_gov_hmac({"hmac_sha256": "a" * 64}, False), mcp._check_absent_gov_hmac({"files": {"a.py": "0" * 64}}, False), mcp._check_absent_gov_hmac({"files": {"a.py": "0" * 64}, "hmac_required": False}, False),
     )
-    assert got_mcp == (True, True, True, "_internal/nk_common/paths.py", "_internal/nk_common/report_signing.py", True, True, True, False, True, True)
+    assert got_mcp == (True, True, True, "_internal/nk_common/paths.py", "_internal/nk_common/report_signing.py", True, True, True, True, False, True, True)
     for fn, exc_c, rx in (
         (lambda: getattr(mcp, "_missing_w2b_a_rpc_symbol"), AttributeError, None),
         (lambda: mcp._verify_lock_files_map({}, tmp_path, tmp_path, False), RuntimeError, "assente da governance_lock"),
+        (lambda: mcp._verify_lock_files_map(full_lock_map, cond_dir, cond_dir.resolve(), True), RuntimeError, "assente da governance_lock.*quality_baseline_manager\\.py"),
         (lambda: mcp._verify_lock_files_map({**req_map, tfiles[0]: "0" * 64}, req_dir, req_dir.resolve(), False), RuntimeError, "Integrita SHA-256 fallita"),
         (lambda: mcp._check_absent_gov_hmac({"files": {"a.py": "0" * 64}}, True), RuntimeError, "hmac_sha256 assente"),
         (lambda: mcp._check_absent_gov_hmac({"files": {"a.py": "0" * 64}, "hmac_required": True}, False), RuntimeError, "hmac_sha256 assente"),
@@ -3118,12 +3259,14 @@ def test_c080_w2b_a_rpc_framing_read_write_dispatch_loop(
     rt._dispatch_rpc_loop(tmp_path, fake_core, fake_ex)
     lines = _parse_ndjson_lines(out_stream.getvalue())
     err_call = rt._dispatch_rpc_tools_call(9, {"name": "t"}, tmp_path, types.SimpleNamespace(dispatch_tool_call=lambda *_a: _raise_exc(RuntimeError, "boom")), fake_ex)
-    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b"x" * (rt._MAX_RPC_BODY_BYTES + 2))))
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b"x" * (rt._MAX_RPC_BODY_BYTES + 70000) + b'\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n')))
     with pytest.raises(rt._RpcFramingError):
         rt._read_rpc_message()
+    drained_next, drained_cl = rt._read_rpc_message()
+    eof_drain = rt._drain_oversized_line(io.BytesIO(b"abc"), b"x")
     out_cl = io.BytesIO(); monkeypatch.setattr(sys, "stdout", types.SimpleNamespace(buffer=out_cl)); rt._write_rpc_message({"ok": True}, True)
-    got_rpc = (rt._parse_cl_header_val(b"1"), rt._parse_cl_header_val(b" 12 "), rt._parse_cl_header_val(str(rt._MAX_RPC_BODY_BYTES).encode("ascii")), rt._next_lsp_header_line(io.BytesIO(b"X-Test: 1\r\n"), False), rt._read_lsp_headers(io.BytesIO(b"\r\n"), b"Content-Length: 2"), rt._read_exact_body(io.BytesIO(b'{"id": 1}'), 9), [ln.get("id") for ln in lines], lines[0]["error"]["code"], lines[1]["error"]["code"], lines[2]["result"]["protocolVersion"], lines[3]["result"], lines[4]["result"]["tools"][0]["name"], lines[5]["result"]["isError"], lines[6]["error"]["code"], lines[7]["error"]["code"], err_call["result"]["isError"], out_cl.getvalue().startswith(b"Content-Length: "))
-    assert got_rpc == (1, 12, rt._MAX_RPC_BODY_BYTES, b"X-Test: 1", 2, {"id": 1}, [None, None, 1, 2, 3, 4, 5, 6], -32700, -32600, "2025-01-01", {}, "t", False, -32600, -32601, True, True)
+    got_rpc = (rt._parse_cl_header_val(b"1"), rt._parse_cl_header_val(b" 12 "), rt._parse_cl_header_val(str(rt._MAX_RPC_BODY_BYTES).encode("ascii")), rt._next_lsp_header_line(io.BytesIO(b"X-Test: 1\r\n"), False), rt._read_lsp_headers(io.BytesIO(b"\r\n"), b"Content-Length: 2"), rt._read_exact_body(io.BytesIO(b'{"id": 1}'), 9), [ln.get("id") for ln in lines], lines[0]["error"]["code"], lines[1]["error"]["code"], lines[2]["result"]["protocolVersion"], lines[3]["result"], lines[4]["result"]["tools"][0]["name"], lines[5]["result"]["isError"], lines[6]["error"]["code"], lines[7]["error"]["code"], err_call["result"]["isError"], out_cl.getvalue().startswith(b"Content-Length: "), drained_next["id"], drained_cl, eof_drain)
+    assert got_rpc == (1, 12, rt._MAX_RPC_BODY_BYTES, b"X-Test: 1", 2, {"id": 1}, [None, None, 1, 2, 3, 4, 5, 6], -32700, -32600, "2025-01-01", {}, "t", False, -32600, -32601, True, True, 7, False, None)
 
 
 @pytest.mark.fast
@@ -3226,6 +3369,34 @@ def test_c080_w2b_a_handlers_core_reexports_and_gov_policy(
         h_miss, h_cor, h_sch, h_comb, h_hmac, h_rep, "force" not in inp, inp["owner_cid"], inp["conversation_id"], step, den, eff_lane,
     )
     assert got_hc == (True, True, True, False, False, None, "DENIED", None, True, "governance_lock_invalid_schema", "governance_lock_combined_sha256_mismatch", True, "governance_lock_reparse", True, "c1", "c2", "lane-claim", None, "l1")
+    assert (
+        hc._sanitize_tensor_step_input(None),
+        "approved_reduction" not in (hc._sanitize_tensor_step_input({"a": 1, "approved_reduction": True}) or ""),
+        "approved_reduction" not in (hc._sanitize_tensor_step_input('{"a":1,"approved_reduction":true}') or ""),
+        hc._sanitize_tensor_step_input("{bad"),
+    ) == (None, True, True, "{bad")
+
+
+def _assert_hc_sanitize_and_trsi_reduce(hc: Any) -> None:
+    """Copre _sanitize_tensor_step_input (handlers_core), _can_reduce_in_decide e _is_git_redline."""
+    from _internal.win32_2pc_engine import tier_classifier as tc
+
+    assert hc._sanitize_tensor_step_input(None) is None
+    assert hc._sanitize_tensor_step_input('{"a": 1}') == '{"a": 1}'
+    assert hc._sanitize_tensor_step_input('["approved_reduction"]') == '["approved_reduction"]'
+    assert json.loads(hc._sanitize_tensor_step_input({"a": 1, "approved_reduction": True}) or "{}") == {"a": 1}
+    assert json.loads(hc._sanitize_tensor_step_input('{"a": 2, "approved_reduction": true}') or "{}") == {"a": 2}
+    assert (
+        tr_sh._can_reduce_in_decide(False, {"approved_reduction": True}),
+        tr_sh._can_reduce_in_decide(True, {"approved_reduction": True}),
+        tr_sh._can_reduce_in_decide(False, {"approved_reduction": False}),
+    ) == (True, False, False)
+    assert (
+        tc._is_git_redline(".git"),
+        tc._is_git_redline("a/.git/b"),
+        tc._is_git_redline("a/.git"),
+        tc._is_git_redline("scripts/a.py"),
+    ) == (True, True, True, False)
 
 
 @pytest.mark.fast
@@ -3276,8 +3447,23 @@ def test_c080_w2b_a_handlers_core_queue_dispatch_and_promote_locks(
         hch._read_queue_status_safe(ws, "cid_q")["status"],
         r_unk["status"], r_unc["status"], r_iss["reason"], r_bad["status"], r_noc["reason"], r_st["status"], r_rev["status"],
         hc._check_promote_gov_locks(locale_app), hc._check_promote_gov_locks(iso_repo),
+        tuple(map(lambda pair: hc._handle_verify_nvme({"action": pair[0], "timeout_sec": pair[1]}, ws, "c1")["reason"], [("ast_guard", float("nan")), ("ast_guard", -1), ("ast_guard", True), ("ast_guard", "bad"), ("batch_verify", float("nan")), ("batch_verify", float("inf")), ("batch_verify", 0), ("batch_verify", -1), ("batch_verify", True), ("batch_verify", False), ("batch_verify", "bad")])),
+        hc._handle_verify_nvme({"action": "batch_verify", "timeout": 0}, ws, "c1")["reason"],
+        hc._handle_verify_nvme({"action": "unknown_x", "timeout_sec": 0}, ws, "c1")["reason"],
+        hc._parse_positive_timeout({}),
     )
-    assert got_q == (["lane_q"], 2, "lock_err", "ERROR", "OK", "OK", "OK", "RUNNING", "DENIED", "DENIED", "grant_issue_forbidden_in_mcp", "DENIED", "missing_or_invalid_conv_id", "OK", "ERROR", "governance_lock_hmac_invalid:missing_hmac", None)
+    assert got_q == (["lane_q"], 2, "lock_err", "ERROR", "OK", "OK", "OK", "RUNNING", "DENIED", "DENIED", "grant_issue_forbidden_in_mcp", "DENIED", "missing_or_invalid_conv_id", "OK", "ERROR", "governance_lock_hmac_invalid:missing_hmac", None, ("invalid_timeout",) * 11, "invalid_timeout", "unsupported_verify_action:unknown_x", 240.0)
+    _assert_hc_sanitize_and_trsi_reduce(hc)
+
+
+def _assert_bp_reparse_fail_closed(bp: Any, tmp_path: Path) -> None:
+    """Copre guardie reparse point fail-closed di _verify_baseline_and_gov_lock su broker_proofs."""
+    with pytest.MonkeyPatch.context() as mp_bp:
+        mp_bp.setattr(bp, "is_reparse_entry", lambda p: p == (tmp_path / "scripts"))
+        r_gov = bp._verify_baseline_and_gov_lock(tmp_path, tmp_path / ".staging")
+        mp_bp.setattr(bp, "is_reparse_entry", lambda p: p == (tmp_path / "nk_tracking" / "quality_baseline.json"))
+        r_qb = bp._verify_baseline_and_gov_lock(tmp_path, tmp_path / ".staging")
+    assert (r_gov, r_qb) == ("reparse point vietato su governance_lock.json", "reparse point vietato su quality_baseline.json")
 
 
 @pytest.mark.fast
@@ -3313,6 +3499,7 @@ def test_c080_w2b_b_broker_proofs_helpers_staging_scope_dast_rsi(tmp_path: Path)
         bp._verify_lane_ownership_if_needed(tmp_path, "l_unreg", "c1"), bp._verify_baseline_and_gov_lock(tmp_path, tmp_path / ".staging"),
     )
     assert got_bp == (True, True, True, ["scripts/a.py", "docs/old.md"], ["docs/old.md", "lanes/sub/x.py", "scripts/a.py"], ("scripts/a.py", True), ("", False), ("", False), ("", False), None, True, None, True, True, True, True, True, True, True, False, None, None, True, True, None, True, False, True, True, "lane_access_denied:lane_not_registered", None)
+    _assert_bp_reparse_fail_closed(bp, tmp_path)
 
 
 @pytest.mark.fast
@@ -3616,4 +3803,3 @@ def test_g1_w3_mcp_win32_job_and_facade_guards_branches(
         None, None, False, False, "OSError", 127, "OSError",
         True, True, "ImportError", "RuntimeError", "RuntimeError", True,
     ]
-

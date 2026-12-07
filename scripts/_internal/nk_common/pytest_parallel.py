@@ -32,6 +32,7 @@ from _internal.nk_common.pytest_shard_timings import (  # noqa: F401
     _update_timing_store_locked,
     merge_junit_xml_files,
     partition_files_lpt,
+    partition_targets_lpt,
     strip_junitxml_args,
 )
 from _internal.nk_common.staging_manifest import file_has_async_marker, filter_fast_marker_files
@@ -176,14 +177,11 @@ def _run_single_worker(
     try:
         with open(w_log, "w", encoding="utf-8", errors="replace") as log_fh:
             proc = subprocess.Popen(cmd, cwd=str(mirror_dir), env=w_env, stdin=subprocess.DEVNULL, stdout=log_fh, stderr=subprocess.STDOUT, creationflags=detached_flags, shell=False)
-            while (polled := proc.poll()) is None:
-                if time.perf_counter() >= deadline:
-                    timed_out, w_rc = True, -1
-                    _terminate_timed_out_proc(proc, kill_tree_fn)
-                    break
-                time.sleep(0.03)
-            else:
-                w_rc = int(polled)
+            try:
+                w_rc = int(proc.wait(timeout=max(0.0, deadline - time.perf_counter())))
+            except subprocess.TimeoutExpired:
+                timed_out, w_rc = True, -1
+                _terminate_timed_out_proc(proc, kill_tree_fn)
     except OSError as exc:
         w_rc = 1
         w_log.write_text(f"[WORKER_ERROR] {exc}\n", encoding="utf-8", errors="replace")
@@ -244,7 +242,7 @@ def _execute_shards_with_budget(
     """Acquisisce lo slot di budget globale ed esegue gli shard pytest in parallelo."""
     outcomes: List[Dict[str, Any]] = []
     with WorkerBudgetSlot(req_w) as budget:
-        shards = partition_files_lpt(test_files, mirror_dir, min(req_w, budget.workers), profile=prof, repo_key=repo_key)
+        shards = partition_targets_lpt(test_files, mirror_dir, min(req_w, budget.workers), profile=prof, repo_key=repo_key)
         if not shards:
             return outcomes, 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(shards)) as pool:

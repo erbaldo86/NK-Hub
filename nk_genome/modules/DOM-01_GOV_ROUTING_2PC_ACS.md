@@ -1,6 +1,6 @@
 # DOM-01: Governance, Routing, Win32 2PC e ACS (`v1.0.0-Generation`)
 
-## 1. Perimetro e Facciate `DOM-01` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`)
+## 1. Perimetro e Facciate `DOM-01` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`)
 
 Il dominio `DOM-01` governa routing `Single-Gate`, `16` shortcut, bootstrap, `Win32 2PC`, schemi IPC, `Tensor-RSI`, `nk-sovereign-mcp` e `ACS`.
 Tutti i `483` file `.py` (`_internal/` `<= 350` LOC) restano aciclici (`C_k = 0`) con `QD-INTERNAL-MAX-LOC` attivo.

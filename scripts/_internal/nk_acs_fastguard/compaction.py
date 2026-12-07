@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from _internal.nk_acs_fastguard.constants import (
     _CHUNK_SIZE,
@@ -110,6 +110,17 @@ def _apply_backscan_compaction(
             state["epoch_baseline_tokens"] = earliest_post_tokens
 
 
+def _inspect_backscan_line(stripped: bytes) -> Tuple[bool, Optional[int]]:
+    rec: Optional[Dict[str, Any]] = None
+    if _has_compaction_marker(stripped):
+        rec = _parse_json_bytes(stripped)
+        if rec is not None and _is_verified_compaction(rec):
+            return True, None
+    if rec is None:
+        rec = _parse_json_bytes(stripped)
+    return False, (_extract_tokens(rec) if rec is not None else None)
+
+
 def _cold_backscan_64kb(
     tp_path: str, file_size: int, state: Dict[str, Any], *, from_truncation: bool = False
 ) -> None:
@@ -169,14 +180,13 @@ def _cold_backscan_64kb(
                 stripped = raw_line.strip()
                 if not stripped or not stripped.startswith(b"{"):
                     continue
-                if _has_compaction_marker(stripped):
-                    rec = _parse_json_bytes(stripped)
-                    if rec is not None and _is_verified_compaction(rec):
-                        found_compaction = True
-                        comp_offset = line_end
-                        break
+                is_comp, tok = _inspect_backscan_line(stripped)
+                if is_comp:
+                    found_compaction = True
+                    comp_offset = line_end
+                    break
                 steps_post += 1
-                if (tok := _extract_tokens(rec) if (rec := _parse_json_bytes(stripped)) is not None else None) is not None:
+                if tok is not None:
                     if not found_tokens:
                         latest_tokens = tok
                         found_tokens = True

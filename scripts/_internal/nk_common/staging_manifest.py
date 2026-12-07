@@ -78,13 +78,17 @@ def filter_fast_marker_files(discovered: Sequence[str], profile: str, m_res: Pat
     return kept if len(kept) >= 4 else items
 
 
+def is_reparse_stat(st: os.stat_result) -> bool:
+    """Rileva symlink o reparse point Win32 da uno stat_result lstat gia acquisito."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
 def is_reparse_entry(p: Path) -> bool:
-    """Rileva symlink, junction o reparse point Win32 su file e directory."""
+    """Rileva symlink, junction o reparse point Win32 con una singola lstat."""
     try:
-        if p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)()):
-            return True
-        attrs = getattr(os.lstat(win_long_path(p)), "st_file_attributes", 0)
-        return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+        return is_reparse_stat(os.lstat(win_long_path(p)))
     except OSError:
         return False
 

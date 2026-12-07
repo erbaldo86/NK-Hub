@@ -38,13 +38,7 @@ _SAFE_CID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 def _default_orch_tree_state() -> Dict[str, Any]:
     """Restituisce lo stato iniziale sicuro dell'albero di orchestrazione."""
-    return {
-        "active_mode": "NONE",
-        "owner_cid": "",
-        "teamwork_cid": "",
-        "active_swarm_workers": 0,
-        "updated_at": 0.0,
-    }
+    return {"active_mode": "NONE", "owner_cid": "", "teamwork_cid": "", "active_swarm_workers": 0, "updated_at": 0.0}
 
 
 def _resolve_orch_ttl_sec() -> float:
@@ -177,13 +171,8 @@ def _apply_mode_and_ids(
 
 
 def _apply_orch_tree_updates(
-    cur: Dict[str, Any],
-    active_mode: Optional[str],
-    owner_cid: Optional[str],
-    teamwork_cid: Optional[str],
-    active_swarm_workers: Optional[int],
-    swarm_delta: int,
-    reset: bool,
+    cur: Dict[str, Any], active_mode: Optional[str], owner_cid: Optional[str],
+    teamwork_cid: Optional[str], active_swarm_workers: Optional[int], swarm_delta: int, reset: bool,
 ) -> Dict[str, Any]:
     nxt = _default_orch_tree_state() if reset else dict(cur)
     _apply_mode_and_ids(nxt, active_mode, owner_cid, teamwork_cid)
@@ -194,8 +183,7 @@ def _apply_orch_tree_updates(
     if swarm_delta:
         nxt["active_swarm_workers"] = max(0, int(nxt["active_swarm_workers"]) + int(swarm_delta))
     if nxt["active_mode"] == "R3_SWARM" and nxt["active_swarm_workers"] <= 0 and active_mode is None:
-        nxt["active_mode"] = "NONE"
-        nxt["owner_cid"] = ""
+        nxt["active_mode"], nxt["owner_cid"] = "NONE", ""
     if nxt["active_mode"] == "NONE":
         nxt["active_swarm_workers"] = 0
         nxt["owner_cid"] = "" if owner_cid is None else nxt["owner_cid"]
@@ -216,31 +204,71 @@ def _write_signed_orch_state(state_path: Path, repo_h12: str, nxt: Dict[str, Any
 
 
 def update_orch_tree_state(
-    project_root: Union[str, Path],
-    active_mode: Optional[str] = None,
-    owner_cid: Optional[str] = None,
-    teamwork_cid: Optional[str] = None,
-    active_swarm_workers: Optional[int] = None,
-    swarm_delta: int = 0,
-    reset: bool = False,
+    project_root: Union[str, Path], active_mode: Optional[str] = None, owner_cid: Optional[str] = None,
+    teamwork_cid: Optional[str] = None, active_swarm_workers: Optional[int] = None,
+    swarm_delta: int = 0, reset: bool = False,
 ) -> Dict[str, Any]:
     """Aggiorna atomicamente orch_tree_<repo_hash12>.json con firma HMAC-SHA256 obbligatoria."""
     hooks_dir, state_path, repo_h12 = _orch_tree_paths(project_root, create=True)
     with FailClosedNamedMutex(f"Local\\NK_OrchTree_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
         cur = _read_verified_state_unlocked(state_path, hooks_dir, repo_h12)
-        nxt = _apply_orch_tree_updates(
-            cur, active_mode, owner_cid, teamwork_cid, active_swarm_workers, swarm_delta, reset
-        )
+        nxt = _apply_orch_tree_updates(cur, active_mode, owner_cid, teamwork_cid, active_swarm_workers, swarm_delta, reset)
+        _write_signed_orch_state(state_path, repo_h12, nxt)
+        return nxt
+
+
+def try_acquire_orch_mode(
+    project_root: Union[str, Path], *, target_mode: str, owner_cid: str = "",
+    teamwork_cid: str = "", swarm_delta: int = 0, max_swarm_workers: int = 6,
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """Acquisisce R3_SWARM/R4_TEAMWORK atomicamente sotto singolo Named Mutex evitando race TOCTOU."""
+    hooks_dir, state_path, repo_h12 = _orch_tree_paths(project_root, create=True)
+    with FailClosedNamedMutex(f"Local\\NK_OrchTree_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
+        cur = _read_verified_state_unlocked(state_path, hooks_dir, repo_h12)
+        cur_mode = cur.get("active_mode", "NONE")
+        if target_mode == "R4_TEAMWORK" and cur_mode == "R3_SWARM":
+            return False, "ORCH_REGIME_CONFLICT", cur
+        if target_mode == "R3_SWARM":
+            if cur_mode == "R4_TEAMWORK":
+                return False, "ORCH_REGIME_CONFLICT", cur
+            if int(cur.get("active_swarm_workers") or 0) + int(swarm_delta) > max_swarm_workers:
+                return False, "SWARM_ACTIVE_CAP_EXCEEDED", cur
+        eff_tw = teamwork_cid or (str(cur.get("teamwork_cid") or "") if cur_mode == "R4_TEAMWORK" else "")
+        nxt = _apply_orch_tree_updates(cur, target_mode, owner_cid, eff_tw if target_mode == "R4_TEAMWORK" else None, None, swarm_delta, False)
+        _write_signed_orch_state(state_path, repo_h12, nxt)
+        return True, "", nxt
+
+
+def try_bind_teamwork_child(project_root: Union[str, Path], child_cid: str, parent_sender_cid: str) -> bool:
+    """Lega atomicamente child_cid a R4_TEAMWORK attivo verificando owner sotto singolo Named Mutex."""
+    hooks_dir, state_path, repo_h12 = _orch_tree_paths(project_root, create=True)
+    with FailClosedNamedMutex(f"Local\\NK_OrchTree_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
+        cur = _read_verified_state_unlocked(state_path, hooks_dir, repo_h12)
+        if cur.get("active_mode") != "R4_TEAMWORK" or str(cur.get("owner_cid") or "").strip() != parent_sender_cid:
+            return False
+        if existing := str(cur.get("teamwork_cid") or "").strip():
+            return existing == child_cid
+        nxt = _apply_orch_tree_updates(cur, None, None, child_cid, None, 0, False)
+        _write_signed_orch_state(state_path, repo_h12, nxt)
+        return True
+
+
+def decrement_swarm_worker(project_root: Union[str, Path], *, owner_cid: str = "") -> Dict[str, Any]:
+    """Decrementa active_swarm_workers sotto Named Mutex verificando owner_cid se impostato."""
+    hooks_dir, state_path, repo_h12 = _orch_tree_paths(project_root, create=True)
+    with FailClosedNamedMutex(f"Local\\NK_OrchTree_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
+        cur = _read_verified_state_unlocked(state_path, hooks_dir, repo_h12)
+        cur_owner, req_owner = str(cur.get("owner_cid") or "").strip(), str(owner_cid or "").strip()
+        if cur.get("active_mode") != "R3_SWARM" or (cur_owner and cur_owner != req_owner):
+            return cur
+        nxt = _apply_orch_tree_updates(cur, None, None, None, None, -1, False)
         _write_signed_orch_state(state_path, repo_h12, nxt)
         return nxt
 
 
 def release_orch_tree_mode(
-    project_root: Union[str, Path],
-    *,
-    expected_mode: Optional[str] = None,
-    owner_cid: Optional[str] = None,
-    force: bool = False,
+    project_root: Union[str, Path], *, expected_mode: Optional[str] = None,
+    owner_cid: Optional[str] = None, force: bool = False,
 ) -> Dict[str, Any]:
     """Rilascia in modo pulito e firmato il lock R3_SWARM/R4_TEAMWORK evitando deadlock permanenti."""
     hooks_dir, state_path, repo_h12 = _orch_tree_paths(project_root, create=True)
@@ -250,9 +278,8 @@ def release_orch_tree_mode(
             return cur
         if expected_mode is not None and cur.get("active_mode") != str(expected_mode).strip().upper():
             return cur
-        cur_owner = str(cur.get("owner_cid") or "").strip()
-        req_owner = str(owner_cid or "").strip()
-        if not force and req_owner and cur_owner and cur_owner != req_owner:
+        cur_owner, req_owner = str(cur.get("owner_cid") or "").strip(), str(owner_cid or "").strip()
+        if not force and cur_owner and cur_owner != req_owner:
             return cur
         nxt = _default_orch_tree_state()
         _write_signed_orch_state(state_path, repo_h12, nxt)
@@ -267,18 +294,13 @@ def _is_distinct_usable_pair(cid_a: str, cid_b: str) -> bool:
     return _is_usable_cid(cid_a) and _is_usable_cid(cid_b) and cid_a != cid_b
 
 
-def is_verified_teamwork_parent(
-    project_root: Union[str, Path], conv_id: str, owner_cid: str
-) -> bool:
+def is_verified_teamwork_parent(project_root: Union[str, Path], conv_id: str, owner_cid: str) -> bool:
     """Verifica senza wildcard che (conv_id, owner_cid) corrisponda al pod teamwork legato esplicitamente."""
-    clean_cid = str(conv_id or "").strip()
-    clean_owner = str(owner_cid or "").strip()
+    clean_cid, clean_owner = str(conv_id or "").strip(), str(owner_cid or "").strip()
     if not _is_distinct_usable_pair(clean_cid, clean_owner):
         return False
     state = load_orch_tree_state(project_root)
-    if state.get("active_mode") != "R4_TEAMWORK":
-        return False
-    if str(state.get("owner_cid") or "").strip() != clean_owner:
+    if state.get("active_mode") != "R4_TEAMWORK" or str(state.get("owner_cid") or "").strip() != clean_owner:
         return False
     tw_cid = str(state.get("teamwork_cid") or "").strip()
     return bool(tw_cid) and tw_cid == clean_cid
@@ -302,8 +324,4 @@ def is_z2_or_z3_active(conv_id: str, project_root: Optional[Union[str, Path]] = 
     epoch = fg.get("compaction_epoch")
     if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
         return False
-    z2_ep = fg.get("z2_pre_epoch")
-    z3_ep = fg.get("z3_pre_epoch")
-    return (isinstance(z2_ep, int) and not isinstance(z2_ep, bool) and z2_ep == epoch) or (
-        isinstance(z3_ep, int) and not isinstance(z3_ep, bool) and z3_ep == epoch
-    )
+    return any(isinstance((zv := fg.get(k)), int) and not isinstance(zv, bool) and zv == epoch for k in ("z2_pre_epoch", "z3_pre_epoch", "z3_post_epoch"))

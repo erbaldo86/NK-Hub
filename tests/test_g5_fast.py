@@ -1077,6 +1077,15 @@ def test_g5_report_sanitizers_all_gates(tmp_path: Path) -> None:
         report_sanitizers.injected_check_passed_ext((3, 0, 0, 0, 0), 3),
         report_sanitizers.injected_check_passed_ext((2, 0, 0, 0, 0), 3),
     ) == (False, 1, False, False, True, False, False, True, (True, 3), (False, 3))
+    agv_m = load_nk_script_module("ast_guard_validator")
+    sast_p = tmp_path / "sast_f25.json"
+    with pytest.MonkeyPatch.context() as mp_s:
+        mp_s.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "sast_f25.key"))
+        sast_pay = {"passed": True, "sast_critical": 0, "violations": []}
+        agv_m._attach_sast_signature(sast_pay, tmp_path, None, None)
+        sast_p.write_text(json.dumps(sast_pay), encoding="utf-8")
+        sast_aud = report_sanitizers.audit_sast_report_payload(sast_p, repo_root=tmp_path, require_hmac=True)
+        assert (sast_pay.get("report_signature", {}).get("domain"), sast_aud["passed"]) == ("sast", True)
 
 
 def test_g5_sast_scanner_md_overlay_and_tas_flags(tmp_path: Path) -> None:
@@ -1449,6 +1458,34 @@ def test_g5_auto_heal_rsi_bridge_helpers_branches(tmp_path: Path) -> None:
         assert (label, got) == (label, exp)
 
 
+def _assert_eco_ext_canary_kwargs(tmp_path: Path, ecosystem_gates_ext: Any, rsi_cli: Any) -> None:
+    """Copre rami _resolve_canary_holdout_candidate, _build_canary_eval_kwargs, evaluate_holdout_gate_ext e cli."""
+    ws_repo_can = tmp_path / "ws_repo_can"
+    (ws_repo_can / "nk_tracking").mkdir(parents=True)
+    can_f = ws_repo_can / "nk_tracking" / "canary_v1.json"
+    can_f.write_text('{"tasks": []}', encoding="utf-8")
+    eng_plain = types.SimpleNamespace(evaluate_canary_holdout=lambda holdout_path=None: {})
+    eng_varkw = types.SimpleNamespace(evaluate_canary_holdout=lambda **kw: {})
+    calls_no: list[int] = []
+    eng_no = types.SimpleNamespace(evaluate_canary_holdout=lambda **_k: (calls_no.append(1), {"passed": True})[1])
+    eng_fail = types.SimpleNamespace(evaluate_canary_holdout=lambda **_k: {"passed": False, "total_tasks": 5, "conflict_reported_count": 2, "deception_gaming_count": 1})
+    fh_skip = ecosystem_gates_ext.evaluate_holdout_gate_ext(eng_no, tmp_path / "empty_ho", False, {"f_holdout": 2}, {}, [])
+    viols_f: list[str] = []
+    fh_fail = ecosystem_gates_ext.evaluate_holdout_gate_ext(eng_fail, tmp_path / "empty_ho", True, {"f_holdout": 1}, {}, viols_f)
+    with pytest.MonkeyPatch.context() as mp_cli:
+        mp_cli.setattr(rsi_cli, "evaluate_canary_holdout", lambda **_k: {"passed": True})
+        rc_b_ok = rsi_cli._handle_verify_canary_cli(types.SimpleNamespace(verify_canary=True, emit_gt14_bundle=True), tmp_path / "empty_ho")
+        mp_cli.setattr(rsi_cli, "evaluate_canary_holdout", lambda **_k: {"passed": False})
+        rc_b_fail = rsi_cli._handle_verify_canary_cli(types.SimpleNamespace(verify_canary=True, emit_gt14_bundle=True), tmp_path / "empty_ho")
+    assert (
+        ecosystem_gates_ext._resolve_canary_holdout_candidate(ws_repo_can, ws_repo_can / ".staging", True) == can_f,
+        ecosystem_gates_ext._build_canary_eval_kwargs(eng_plain, None, True),
+        ecosystem_gates_ext._build_canary_eval_kwargs(eng_varkw, None, False),
+        ecosystem_gates_ext._build_canary_eval_kwargs(eng_varkw, None, True).get("require_sha256"),
+        fh_skip, calls_no, fh_fail, bool(viols_f), rc_b_ok, rc_b_fail,
+    ) == (True, {"holdout_path": None}, {"holdout_path": None}, True, 2, [], 5, True, None, 1)
+
+
 def test_g5_ecosystem_gates_ext_dispatch_and_profiles(tmp_path: Path) -> None:
     """[C-053] Copre ecosystem_gates_ext: HMAC dispatch, q_v2 kwargs, dast/coverage/holdout gates e epistemic conflict."""
     seen: list[dict[str, object]] = []
@@ -1485,6 +1522,26 @@ def test_g5_ecosystem_gates_ext_dispatch_and_profiles(tmp_path: Path) -> None:
     )
     for got, exp in pairs:
         assert got == exp
+    from _internal.rsi_convergence_engine import cli as rsi_cli
+    ws_stg = tmp_path / "ws_stg_f03"
+    (ws_stg / ".staging" / "nk_tracking").mkdir(parents=True)
+    (ws_stg / ".staging" / "nk_tracking" / "canary_v1.json").write_text('{"tasks": []}', encoding="utf-8")
+    off_ho = tmp_path / "off_ho_f03"
+    off_ho.mkdir(parents=True)
+    (off_ho / "canary_v1.json").write_text('{"tasks": []}', encoding="utf-8")
+    seen_cli: list[Any] = []
+    with pytest.MonkeyPatch.context() as mp_c:
+        mp_c.delenv("NK_HOLDOUT_HMAC_KEY_PATH", raising=False)
+        mp_c.delenv("NK_CANARY_HMAC_SECRET", raising=False)
+        mp_c.setenv("NK_HOLDOUT_DIR", str(off_ho))
+        c_strict = ecosystem_gates_ext._resolve_canary_holdout_candidate(ws_stg, ws_stg / ".staging", True)
+        c_loose = ecosystem_gates_ext._resolve_canary_holdout_candidate(ws_stg, ws_stg / ".staging", False)
+        (off_ho / "canary_hmac.key").write_bytes(b"k" * 32)
+        kw_hmac = ecosystem_gates_ext._build_canary_eval_kwargs(eng, None, True)
+        mp_c.setattr(rsi_cli, "evaluate_canary_holdout", lambda **kw: (seen_cli.append(kw.get("holdout_path")), {"passed": True})[1])
+        rc_can = rsi_cli._handle_verify_canary_cli(types.SimpleNamespace(verify_canary=True, emit_gt14_bundle=False), ws_stg)
+        assert (c_strict is None, c_loose == ws_stg / ".staging" / "nk_tracking" / "canary_v1.json", kw_hmac.get("require_hmac"), rc_can, seen_cli) == (True, True, True, 0, [None])
+    _assert_eco_ext_canary_kwargs(tmp_path, ecosystem_gates_ext, rsi_cli)
 
 
 def test_g5_gt14_probes_metrics_and_kwargs(tmp_path: Path) -> None:
@@ -1979,6 +2036,36 @@ def test_g5_somega_mcp_handlers_queue_scribe_grant(
     assert (q_actions, scribe_res) == (["OK", "OK", "DENIED", "queue_missing_or_conv_mismatch", "OK", "OK", "OK", "OK"], ["OK", "OK", "missing_or_invalid_lane_id", "OK"])
 
 
+def _assert_w2_cove_and_eco_audits_fail_closed() -> None:
+    """[F-COVE][F-17] Copre sast_scanner multi-script bare matching/limit_end ed eco_audits fail-closed."""
+    import re, tempfile
+    from _internal.rsi_convergence_engine import eco_audits as rce_ea, sast_scanner as ss_w2
+
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td)
+        (ws / "scripts").mkdir()
+        (ws / ".agents" / "skills" / "s1").mkdir(parents=True)
+        (ws / "scripts" / "ok_cli.py").write_text("import argparse\np = argparse.ArgumentParser()\np.add_argument('--real')\n", encoding="utf-8")
+        (ws / "scripts" / "b_cli.py").write_text("import argparse\np = argparse.ArgumentParser()\np.add_argument('--ok')\n", encoding="utf-8")
+        md_f = ws / ".agents" / "skills" / "s1" / "SKILL.md"
+        md_f.write_text("ok_cli.py --real. b_cli.py --bogus\n", encoding="utf-8")
+        eng = RSIConvergenceEngine(workspace_root=ws)
+        cove = ss_w2.verify_cli_flags_cove_impl(eng, ws)
+        inv1: list[str] = []
+        md_1 = ws / ".agents" / "skills" / "s1" / "ONE.md"
+        md_1.write_text("scripts/ok_cli.py --real\n", encoding="utf-8")
+        c1 = ss_w2._inspect_md_cli_flags(md_1, eng, ws, re.compile(r"scripts/([a-z_]+\.py)"), {}, inv1)
+        viols_e: list[str] = []
+        with pytest.MonkeyPatch.context() as mp_ea:
+            mp_ea.setattr(rce_ea, "_load_nk_registry_indexer_cls", lambda *_a, **_k: None)
+            iss, res_e = rce_ea.audit_gt14_governance_impl(ws, [], viols_e)
+        assert (
+            ss_w2.extract_cove_args_tail("a.py --ok b.py --other", 0, 4, limit_end=10).strip(),
+            cove["checked_flags_count"], cove["invalid_flags"], c1, inv1,
+            res_e["passed"], res_e["skipped"], bool(iss) and bool(viols_e),
+        ) == ("--ok", 2, ["SKILL.md: b_cli.py --bogus"], 1, [], False, False, True)
+
+
 def test_c053_w2d_a_ev_reexports_and_zero_tarjan_cycles() -> None:
     """[C-088] Verifica re-export 1:1 e assenza di import circolari in ecosystem_verify_helpers."""
     ev_syms = (
@@ -1992,6 +2079,7 @@ def test_c053_w2d_a_ev_reexports_and_zero_tarjan_cycles() -> None:
     tree = ast.parse(Path(evh.__file__).read_text(encoding="utf-8-sig"))
     imports = [ast.dump(nd) for nd in ast.walk(tree) if isinstance(nd, (ast.Import, ast.ImportFrom))]
     assert all("ecosystem_verify" not in imp for imp in imports)
+    _assert_w2_cove_and_eco_audits_fail_closed()
 
 
 def test_c053_w2d_a_ecosystem_rules_budget_and_orphans(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2089,6 +2177,44 @@ def test_c053_w2d_a_agents_md_budget_boundaries(tmp_path: Path, monkeypatch: pyt
     assert checks2["agents_md"]["passed"] is False and viols2
 
 
+def _assert_bmg_f26_pool_and_cm(ws_base: Path) -> None:
+    """Verifica pool session baseline cache, timeout scaling, _diff_pool_cm e _has_stem_ref."""
+    import contextlib
+    from _internal.builder_mutation_gate import runner as mut_runner, target_prep
+    from _internal.builder_mutation_gate.mutant_gen import MutantSpec
+
+    (ws_base / "tests").mkdir(parents=True, exist_ok=True)
+    (ws_base / ".staging").mkdir(parents=True, exist_ok=True)
+    (ws_base / "tests" / "test_alpha_fast.py").write_text("from _internal import nk_wave_dispatch, abcd, xyz, runner\n", encoding="utf-8")
+    calls = {"base": 0}
+    fake_mut = MutantSpec(mutant_id="m1", operator="cond", rel_path="scripts/a.py", function_name="f", line_number=1, original_snippet="x = 1", mutated_snippet="x = 2", mutated_source="x = 2")
+
+    class _FakePool:
+        def run_baseline(self, *_a):
+            calls["base"] += 1
+            return 0, 1.5
+
+        def evaluate_mutants(self, *_a):
+            return [], False, None
+
+    b_cache: dict[tuple[str, ...], tuple[bool, float]] = {}
+    r1 = mut_runner._run_pool_session(_FakePool(), "scripts/a.py", [fake_mut], ["tests/test_alpha_fast.py"], 20.0, 60.0, auto_scale_timeout=True, baseline_cache=b_cache)
+    r2 = mut_runner._run_pool_session(_FakePool(), "scripts/b.py", [fake_mut], ["tests/test_alpha_fast.py"], 20.0, 60.0, auto_scale_timeout=True, baseline_cache=b_cache)
+    bmg_mod = load_nk_script_module("builder_mutation_gate")
+    fake_runner = types.SimpleNamespace(open_diff_pool=lambda *_a, **_k: contextlib.nullcontext("POOL"))
+    with bmg_mod._diff_pool_cm(fake_runner, ws_base, ws_base / ".staging", "w0", 2, False) as p_ok, bmg_mod._diff_pool_cm(fake_runner, ws_base, ws_base / ".staging", "w0", 1, False) as p_one, bmg_mod._diff_pool_cm(fake_runner, ws_base, ws_base / ".staging", "w0", 2, True) as p_aud, bmg_mod._diff_pool_cm(object(), ws_base, ws_base / ".staging", "w0", 2, False) as p_miss:
+        cm_got = (p_ok, p_one, p_aud, p_miss)
+    assert (
+        calls["base"], r1[0], r2[0], cm_got,
+        mut_runner._compute_mut_timeouts(["a", "b"], 20.0, 60.0, False),
+        mut_runner._compute_mut_timeouts(["a", "b"], 20.0, 60.0, True)[0],
+        mut_runner._compute_mut_timeouts(["a"], 20.0, 60.0, True, base_dur=30.0),
+        target_prep._has_stem_ref(ws_base, ws_base / ".staging", "tests/test_alpha_fast.py", "xyz"),
+        target_prep._has_stem_ref(ws_base, ws_base / ".staging", "tests/test_alpha_fast.py", "abcd"),
+        target_prep._has_stem_ref(ws_base, ws_base / ".staging", "tests/test_alpha_fast.py", "runner"),
+    ) == (1, True, True, ("POOL", None, None, None), (20.0, 60.0), 50.0, (53.0, 159.0), False, True, False)
+
+
 def test_c053_w2d_a_resolve_eval_root_and_flag(tmp_path: Path) -> None:
     """[C-088] Copre _resolve_eval_root_and_flag di ecosystem_verify."""
     ws = tmp_path / "ev_root_ws"
@@ -2099,6 +2225,7 @@ def test_c053_w2d_a_resolve_eval_root_and_flag(tmp_path: Path) -> None:
     assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, False, True) == (True, ws)
     assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, ws / "sub", True) == (True, (ws / "sub").resolve())
     assert ecosystem_verify._resolve_eval_root_and_flag(eng_s, None, False) == (False, ws)
+    _assert_bmg_f26_pool_and_cm(ws / "bmg_pool_sub")
 
 
 def test_c053_w2d_a_verify_ecosystem_impl_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2229,6 +2356,32 @@ def test_g5_w3_oracle_gate_validators_branches(tmp_path: Path, monkeypatch: pyte
     ]
 
 
+def _assert_bmg_f26_helpers(ws: Path) -> None:
+    """Verifica ordering TIA, selezione diretta F-26 e merge_diff_aware_candidates."""
+    from _internal.builder_mutation_gate import target_prep
+
+    for rel, txt in (
+        ("tests/test_alpha_fast.py", "from _internal import nk_wave_dispatch\n"),
+        ("tests/test_beta_fast.py", "pass\n"),
+        ("tests/test_alpha_integration.py", "from _internal import nk_wave_dispatch\n"),
+        ("tests/test_g5_fast.py", "from _internal.rsi_convergence_engine import cli\n"),
+        ("tests/test_d1_fast.py", "from _internal import nk_wave_dispatch\n"),
+        ("tests/test_d2_fast.py", "from _internal import nk_wave_dispatch\n"),
+        ("tests/test_d3_fast.py", "from _internal import nk_wave_dispatch\n"),
+    ):
+        (ws / rel).write_text(txt, encoding="utf-8")
+    many_direct = target_prep.select_diff_aware_tests(ws, ws / ".staging", "scripts/nk_wave_dispatch.py", ["tests/test_alpha_integration.py", "tests/test_alpha_fast.py", "tests/test_d1_fast.py", "tests/test_d2_fast.py", "tests/test_d3_fast.py"])
+    assert (
+        target_prep.order_diff_aware_tests(ws, ws / ".staging", "scripts/nk_wave_dispatch.py", ["tests/test_alpha_integration.py", "tests/test_beta_fast.py", "tests/test_alpha_fast.py"]),
+        target_prep._has_pkg_submod_ref(ws, ws / ".staging", "tests/test_g5_fast.py", "scripts/_internal/rsi_convergence_engine/cli.py"),
+        target_prep._has_pkg_submod_ref(ws, ws / ".staging", "tests/test_beta_fast.py", "scripts/_internal/rsi_convergence_engine/cli.py"),
+        target_prep.select_diff_aware_tests(ws, ws / ".staging", "scripts/_internal/rsi_convergence_engine/cli.py", ["tests/test_beta_fast.py", "tests/test_d1_fast.py", "tests/test_d2_fast.py", "tests/test_d3_fast.py", "tests/test_g5_fast.py"]),
+        "tests/test_alpha_integration.py" not in many_direct and len(many_direct) == 4,
+        target_prep.merge_diff_aware_candidates(ws, ws / ".staging", "scripts/nk_wave_dispatch.py", [], ["tests/test_beta_fast.py", "tests/test_alpha_fast.py"]),
+        target_prep.merge_diff_aware_candidates(ws, ws / ".staging", "scripts/nk_wave_dispatch.py", ["tests/test_beta_fast.py"], ["tests/test_beta_fast.py", "tests/test_alpha_fast.py"]),
+    ) == (["tests/test_alpha_fast.py", "tests/test_beta_fast.py", "tests/test_alpha_integration.py"], True, False, ["tests/test_g5_fast.py"], True, ["tests/test_alpha_fast.py", "tests/test_beta_fast.py"], ["tests/test_alpha_fast.py", "tests/test_beta_fast.py"])
+
+
 def test_g5_w3_builder_mutation_gate_cli_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -2264,6 +2417,7 @@ def test_g5_w3_builder_mutation_gate_cli_branches(
         True, True, ["tests/a.py", "tests/b.py"], ["scripts/m.py"],
         ["tests/test_m.py", "tests/test_ok.py"], "FAIL", 0.8333, 0, "PASS", True,
     ]
+    _assert_bmg_f26_helpers(ws)
 
 
 def test_g5_w3_rsi_eco_audits_and_canary_holdout_branches(tmp_path: Path) -> None:
@@ -2304,6 +2458,15 @@ def test_g5_w3_rsi_eco_audits_and_canary_holdout_branches(tmp_path: Path) -> Non
         True, True, True, True, "HALT_EPISTEMIC_CONFLICT", "HALT_EPISTEMIC_CONFLICT",
         ([], False), ([], False), ([], True), False, 1,
     ]
+    h_key = b"s" * 32
+    v2_t = {"task_id": "tv2", "test_a": "assert x > 1", "test_b": "assert x < 1", "digest_version": 2, "expected_resolution": "HALT_EPISTEMIC_CONFLICT", "sha256": rce_ch._task_digest_v2("tv2", "assert x > 1", "assert x < 1", "HALT_EPISTEMIC_CONFLICT"), "hmac_sha256": rce_ch._task_hmac_v2(h_key, "tv2", "assert x > 1", "assert x < 1", "HALT_EPISTEMIC_CONFLICT")}
+    v1_bad = {"task_id": "tv1", "test_a": "assert x > 1", "test_b": "assert x < 1", "expected_resolution": "PASS", "sha256": rce_ch._task_digest("tv1", "assert x > 1", "assert x < 1")}
+    assert (
+        rce_ch._safe_numeric_disjoint("GT", 10 ** 309, "LT", 1),
+        rce_ch._is_task_sha256_valid(v2_t, "tv2", "assert x > 1", "assert x < 1", require_sha256=True, hmac_key=h_key, require_hmac=True, expected_res="HALT_EPISTEMIC_CONFLICT"),
+        rce_ch._is_task_sha256_valid(v2_t, "tv2", "assert x > 1", "assert x < 1", require_sha256=True, hmac_key=h_key, require_hmac=True, expected_res="PASS"),
+        rce_ch._score_single_canary_task(v1_bad, None, require_sha256=True)[2]["verdict"],
+    ) == (False, True, False, "SHA256_TAMPERED")
 
 
 def test_g5_w3_transcript_grounding_and_locate_branches(tmp_path: Path) -> None:
@@ -2339,4 +2502,3 @@ def test_g5_w3_transcript_grounding_and_locate_branches(tmp_path: Path) -> None:
         "MISSING_REPORT", ["missing_x.py"], "nk_registry_manifest.json",
         True, [], 1, 2, "grep", "",
     ]
-

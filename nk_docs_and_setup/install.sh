@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NK Hub Generation 1-Click Automated Installer (v1.0.0-Generation)
-set -euo pipefail
+set -eu
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUTF8=1
 export PYTHONIOENCODING=utf-8
@@ -15,6 +15,7 @@ case "$REQ_PROFILE" in
 esac
 
 if [ -n "${BASH_VERSION:-}" ]; then
+    set -o pipefail
     SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
 else
     echo "[WARN] Esecuzione rilevata senza Bash; attivo fallback POSIX \$0." >&2
@@ -54,9 +55,9 @@ if [ -d ".agents" ]; then
     echo "[OK] Cartella .agents/ rilevata (6 Sub-Agenti Nativi, 11 Skill Playbook, facciate CLI scripts/, sottopacchetti _internal/, 7 shard DOM-00..06, NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
 fi
 
-PY_CMD="python"
-if ! command -v python >/dev/null 2>&1; then
-    PY_CMD="python3"
+PY_CMD="python3"
+if ! command -v python3 >/dev/null 2>&1; then
+    PY_CMD="python"
 fi
 
 if [ -f ".agents/plugins/nk-gate/mcp_config.json" ]; then

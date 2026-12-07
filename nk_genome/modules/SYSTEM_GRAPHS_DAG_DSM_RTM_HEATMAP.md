@@ -2,7 +2,7 @@
 
 ## 1. Matrice DSM Aciclica (`scc_cycle_count == 0`)
 
-`NK Hub Generation` (`v1.0.0-Generation`, `NK-GEN-9.1.0-CLEAN-CHECKPOINT`) mantiene il grafo Python aciclico (`scc_cycle_count == 0`) su `483` moduli.
+`NK Hub Generation` (`v1.0.0-Generation`, `NK-GEN-9.2.0-CLEAN-CHECKPOINT`) mantiene il grafo Python aciclico (`scc_cycle_count == 0`) su `483` moduli.
 I moduli condividono i contratti tramite `scripts/schemas/` (`7` foglie `L0`) e `scripts/_internal/nk_common/`.
 Tutti i conteggi live di test e copertura risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 
@@ -30,7 +30,7 @@ flowchart TD
 | `L2` | `DOM-02..DOM-05`, `Pentad Sovrana 4+1`, `11` skill (`.agents/` `62.1 KB`), `6` foglie | Dipende da `L0..L1` |
 | `L3` | `platform_runner.py --pytest-isolated`, `rsi_convergence_engine.py`, `4` lock | Verifica finale aciclica |
 
-## 3. Heatmap Architetturale `NK Hub Generation` (`NK-GEN-9.1.0`)
+## 3. Heatmap Architetturale `NK Hub Generation` (`NK-GEN-9.2.0`)
 
 | ID | Area | Architettura `1.0.0-Generation` | Beneficio Chiave |
 | :--- | :--- | :--- | :--- |

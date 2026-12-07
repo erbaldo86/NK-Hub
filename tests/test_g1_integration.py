@@ -664,6 +664,7 @@ def test_w0_preswap_refreeze_external_tests_and_atomic_changelog_order(
     assert (frag.is_file(), (ord_repo / "nk_genome" / "PATCH_NOTES.md").read_text(encoding="utf-8") == pn_before) == (True, True)
 
 
+
 def _setup_dr_scripts_and_mirror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Dict[str, Path], Path, Path, Path]:
     keys = _setup_g1_env(tmp_path, monkeypatch)
     repo = _make_g1_repo(tmp_path, "dr_def_repo")
@@ -1142,6 +1143,25 @@ def test_g1_step_handlers_ro_diagnose_propose_voi_and_evaluate(
     gm.append_tensor_ledger_entry(ws, st4, t4, r_e.policy_cell, tr_sch.ParetoDecisionResult(verdict="REJECT_TIER2_NO_GAIN", accepted=False, tier_stopped_at=2, directional_projection=0.0, min_effect=0.005, delta_secondary=(0.0, 0.0, 0.0, 0.0), rationale="no gain"), base_s, base_s)
     entries, _tail = gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")
     (ws / "nk_tracking" / "tensor_rsi_ledger.jsonl").write_text(json.dumps({**entries[0], "prev_hash": "f" * 64}) + "\n", encoding="utf-8")
+
+    ws_f13 = _make_g1_repo(tmp_path, "f13_strict_ws")
+    (ws_f13 / ".staging" / "scripts").mkdir(parents=True, exist_ok=True)
+    (ws_f13 / ".staging" / "scripts" / "svc.py").write_text("X = 1\n", encoding="utf-8")
+    seen_cid: list[Any] = []
+    orig_bpc = tr_sh.build_policy_cell
+    monkeypatch.setattr(tr_sh, "build_policy_cell", lambda *a, **kw: (seen_cid.append(kw.get("conversation_id")), orig_bpc(*a, **kw))[1])
+    rf_in = tr_sh.handle_intake(ws_f13, None, {"classified_track": "IMPROVEMENT", "conv_id": "cid_f13_alias", "tokens": 10_000, "target_files": ["scripts/svc.py"]})
+    monkeypatch.setattr(tr_sh, "build_policy_cell", orig_bpc)
+    tf1, sf1 = tr_auth.load_verified_session_state(rf_in.ticket, ws_f13)
+    rf_d = tr_sh.handle_diagnose(ws_f13, None, tf1, sf1, rf_in.policy_cell, {"reasoning_frame": hyp})
+    tf2, sf2 = tr_auth.load_verified_session_state(rf_d.ticket, ws_f13)
+    rf_p = tr_sh.handle_propose(ws_f13, None, tf2, sf2, rf_d.policy_cell, {"grid_id": "G1", "tests_count": 50})
+    tf3, sf3 = tr_auth.load_verified_session_state(rf_p.ticket, ws_f13)
+    rf_e = tr_sh.handle_evaluate(ws_f13, None, tf3, sf3, rf_p.policy_cell, {"files_map": {"scripts/svc.py": "h_f13"}}, tier_b_strict=True)
+    tf4, sf4 = tr_auth.load_verified_session_state(rf_e.ticket, ws_f13)
+    sf4_cons = {**sf4, "baseline_snapshot": _mk_snap(tests_total=100, q_v2=80.0).model_dump(), "candidate_snapshot": _mk_snap(tests_total=50, k_mut=0.95, c_branch=0.95, q_v2=95.0, g_hard=1).model_dump()}
+    rf_dec = tr_sh.handle_decide(ws_f13, None, tf4, sf4_cons, rf_e.policy_cell, {"approved_reduction": True}, tr_co._verify_decide_staging_toctou, tr_co._commit_candidate_fail_closed, tier_b_strict=True)
+    assert (seen_cid, sf4.get("tier_b_strict"), rf_dec.pareto_decision.verdict) == (["cid_f13_alias"], True, "REJECT_TIER0_HARD_GATE")
     with pytest.raises(tr_co.TicketAuthError, match="LEDGER_CHAIN_CORRUPT"):
         gm.read_tensor_ledger_entries(ws, "CODE_TRACK", "default")
 
@@ -1366,6 +1386,7 @@ def test_g1_guards_ratchet_dict_dual_schema_and_scan_reparse(
     monkeypatch.setattr(iop.time, "sleep", lambda _s: None)
     iop._replace_with_retry(s_p, d_p, retries=2, delay_sec=0.0)
     assert d_p.read_text(encoding="utf-8") == "R1"
+
 
 
 @pytest.mark.integration
@@ -1906,6 +1927,8 @@ def test_c080_p1_03_hmac_fail_closed_redline_mcp_and_dast_strict(
     cls_rl = tc.classify_staging_tier(tmp_path, ["nk_tracking/commit_train/head.json", "nk_tracking/tensor_sessions/lanes/l1.json"])
     rl_got = ("nk_tracking/commit_train/" in tc.TIER_REDLINE_PREFIXES, "nk_tracking/tensor_sessions/" in tc.TIER_REDLINE_PREFIXES, cls_rl["effective_tier"], cls_rl["broker_eligible"], len(cls_rl["tier_redline_paths"]))
     assert rl_got == (True, True, "TIER_REDLINE", False, 2)
+    cls_git = tc.classify_staging_tier(tmp_path, [".git/config", "sub/.git/HEAD", "canary_v1.json", ".git"])
+    assert (cls_git["effective_tier"], cls_git["broker_eligible"], set(cls_git["tier_redline_paths"])) == ("TIER_REDLINE", False, {".git/config", "sub/.git/HEAD", "canary_v1.json", ".git"})
 
     mcp_mod = load_nk_script_module("nk_sovereign_mcp")
     assert {"_internal/win32_2pc_engine/canary_preswap.py", "_internal/win32_2pc_engine/lock_refreeze.py", "_internal/nk_common/nvme_mirror_helpers.py", "_internal/nk_common/nvme_base_cache.py", "_internal/nk_transcript_tools/oracle_and_grounding.py", "_internal/nk_transcript_tools/constants.py"}.issubset(set(mcp_mod._TRANSITIVE_LOCK_FILES))

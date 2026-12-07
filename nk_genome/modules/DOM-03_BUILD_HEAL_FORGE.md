@@ -1,6 +1,6 @@
 # DOM-03: Build, Fast-Healing, Runtime e Instruction Forge (`v1.0.0-Generation`)
 
-## 1. Perimetro e Asset `DOM-03` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`)
+## 1. Perimetro e Asset `DOM-03` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`)
 
 Il dominio `DOM-03` gestisce sviluppo in `.staging/lanes/<lane_id>/`, regole `L1`, runtime Windows e Fast-Healing.
 Solo `DOM-01 Orchestrator-Direct` delega media o built-in; `NK-Builder-Agent` opera confinato in `.staging/lanes/<lane_id>/` (`batch <= 3`).

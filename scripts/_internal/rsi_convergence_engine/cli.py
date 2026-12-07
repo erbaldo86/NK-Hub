@@ -150,7 +150,8 @@ def _run_cli_verify_cmd(engine: Any, root_path: Path, args: Any) -> int:
 def _handle_verify_canary_cli(args: Any, root_path: Path) -> Optional[int]:
     if not args.verify_canary:
         return None
-    canary_res = evaluate_canary_holdout(holdout_path=root_path / "nk_tracking" / "canary_v1.json", require_sha256=True)
+    in_repo = root_path / "nk_tracking" / "canary_v1.json"
+    canary_res = evaluate_canary_holdout(holdout_path=(in_repo if in_repo.is_file() else None), require_sha256=True)
     if not args.emit_gt14_bundle or not canary_res.get("passed"):
         print(json.dumps(canary_res, indent=2, ensure_ascii=False))
         return 0 if canary_res.get("passed") else 1

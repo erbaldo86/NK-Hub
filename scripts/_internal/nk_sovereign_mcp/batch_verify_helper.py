@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -11,13 +12,16 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
 from _internal.nk_common.staging_manifest import is_reparse_entry
+from _internal.nk_common.win32_mutex import repo_path_hash12
 from _internal.nk_sovereign_mcp.handlers_exec import build_signed_mcp_receipt, run_sandboxed_cmd
 from _internal.nk_sovereign_mcp.handlers_schema import _cmd_ast_guard, _cmd_dast_sandbox, _cmd_rsi_convergence, _py_cmd
 
 
-def _resolve_batch_diag_dir(lane: str) -> Path:
+def _resolve_batch_diag_dir(lane: str, repo_root: Optional[Path] = None) -> Path:
     base = Path(tempfile.gettempdir()).resolve() / "nk_diagnostics"
-    target = base / (validate_lane_id(lane) if lane else "global")
+    slug = validate_lane_id(lane) if lane else "global"
+    leaf = f"{repo_path_hash12(repo_root)}_{slug}" if repo_root is not None else slug
+    target = base / leaf
     if is_reparse_entry(base) or is_reparse_entry(target):
         raise OSError(f"Reparse point vietato in nk_diagnostics: {target}")
     target.mkdir(parents=True, exist_ok=True)
@@ -47,7 +51,7 @@ def _eval_probe_ok(
         return False
     if preserve_out_file:
         return out_path.is_file() and str(payload.get("verdict") or "").strip().upper() == "PASS"
-    return bool(payload.get("passed", True))
+    return payload.get("passed") is True
 
 
 def _run_probe(
@@ -95,6 +99,17 @@ def _is_vacuous_mut_pass(mut_path: Path) -> bool:
     return isinstance(data, dict) and data.get("status") == "PASS" and data.get("mutants_total") == 0
 
 
+def _has_hmac_sig(path: Optional[Path]) -> bool:
+    if path is None or not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    sig = data.get("report_signature") if isinstance(data, dict) else None
+    return isinstance(sig, dict) and bool(str(sig.get("hmac_sha256") or "").strip())
+
+
 def _attach_rsi_report_arg(rsi_args: Dict[str, Any], key: str, ok: bool, path: Optional[Path]) -> None:
     if not rsi_args.get(key) and ok and path is not None and path.is_file():
         rsi_args[key] = str(path)
@@ -105,6 +120,12 @@ def _resolve_eff_mut_ok(run_mut: Optional[bool], mut_ok: bool, mut_path: Optiona
     if eff and mut_path is not None and mut_path.is_file() and _is_vacuous_mut_pass(mut_path):
         return False
     return eff
+
+
+def _effective_sast_ok(ast_ok: bool, ast_path: Optional[Path], strict_verify: bool) -> bool:
+    if not ast_ok:
+        return False
+    return True if not strict_verify else _has_hmac_sig(ast_path)
 
 
 def _build_rsi_batch_args(
@@ -118,7 +139,8 @@ def _build_rsi_batch_args(
     if "diff_aware" not in rsi_args and repo_root is not None and lane and not _staging_has_python_files(repo_root, lane):
         rsi_args["diff_aware"] = True
     eff_mut_ok = _resolve_eff_mut_ok(run_mut, mut_ok, mut_path)
-    for k, ok, p in (("sast_report", ast_ok, ast_path), ("dast_report", dast_ok, dast_path), ("coverage_report", run_cov and cov_ok, cov_path), ("mutation_report", eff_mut_ok, mut_path)):
+    sast_ok = _effective_sast_ok(ast_ok, ast_path, rsi_args["strict_verify"])
+    for k, ok, p in (("sast_report", sast_ok, ast_path), ("dast_report", dast_ok, dast_path), ("coverage_report", run_cov and cov_ok, cov_path), ("mutation_report", eff_mut_ok, mut_path)):
         _attach_rsi_report_arg(rsi_args, k, ok, p)
     return rsi_args
 
@@ -149,10 +171,25 @@ def _run_optional_mut_gate(
     return True, mut_ok
 
 
+def _parse_batch_timeout(args: Mapping[str, Any]) -> float:
+    raw_to = args.get("timeout_sec") if args.get("timeout_sec") is not None else args.get("timeout")
+    if raw_to is None:
+        return 240.0
+    if isinstance(raw_to, bool):
+        raise ValueError("invalid_timeout")
+    try:
+        val = float(raw_to)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid_timeout") from exc
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError("invalid_timeout")
+    return val
+
+
 def run_batch_verify(args: Mapping[str, Any], repo_root: Path, lane: str, cid: str) -> Dict[str, Any]:
     """Esegue in sequenza 1-Job-per-sonda AST, DAST, Coverage QBM, Mutation opz. e RSI strict."""
-    diag_dir = _resolve_batch_diag_dir(lane)
-    eff_to = float(args.get("timeout_sec") or args.get("timeout") or 240.0)
+    diag_dir = _resolve_batch_diag_dir(lane, repo_root=repo_root)
+    eff_to = _parse_batch_timeout(args)
     ast_path, dast_path = diag_dir / "ast_guard.json", diag_dir / "dast.json"
     cov_path, mut_path, rsi_path = diag_dir / "cov.json", diag_dir / "mut.json", diag_dir / "rsi.json"
 

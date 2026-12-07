@@ -6,7 +6,7 @@ profile: "generation"
 standard: "ASD-STE100"
 ---
 
-# `Concept Map`: C4 `2-Tier`, `S-OMEGA v2.0` e `NK-GEN-9.1.0`
+# `Concept Map`: C4 `2-Tier`, `S-OMEGA v2.0` e `NK-GEN-9.2.0`
 
 ## 1. Architettura `C4` e Topologia `2-Tier Hub-and-Spoke`
 

@@ -9,6 +9,7 @@ if TYPE_CHECKING:
  def agent(**kwargs:Any)->Any:...
  def parallel(items:Any,fn:Any)->Any:...
 _ALLOWED_LEAF_AGENTS=frozenset(f"NK-{x}" for x in "Arch-Specifier Builder-Agent Specifier-Agent Security-DAST-Auditor RSI-Auditor Scribe-Agent".split())
+_WRITER_AGENTS=frozenset(("NK-Builder-Agent","NK-Scribe-Agent","NK-Specifier-Agent"))
 _DYN_AGENT_RE=re.compile(r"^NK-Dyn-[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 _ALLOWED_MODELS=frozenset("inherit flash_lite flash pro".split())
 _MAX_WAVE_TASKS=3
@@ -16,27 +17,50 @@ _S={"type":"string"}
 _DEFAULT_RECEIPT_SCHEMA={"type":"object","properties":{**{k:_S for k in ("mission_id","node_id","status","lane_id","error_sig","summary")},**{k:{"type":"array","items":_S} for k in ("files_touched","checks_passed","residual_risks")},"tokens_used":{"type":"integer"}},"required":["status","summary"]}
 def _chk(c,m):
  if not c:raise ValueError(m)
-def _normalize_write_path(raw:str)->str:
- return "/".join(p for p in re.sub(r"^(\./)+","",str(raw or "").strip().replace("\\","/")).split("/") if p)
+def _bad_write_path_root(s: str) -> bool:
+ return any(ch in s for ch in ("\x00", ":")) or s.startswith("/")
+def _bad_write_seg(p: str) -> bool:
+ return p in (".", "..") or len(p) != len(p.rstrip(". "))
+def _normalize_write_path(raw: str) -> str:
+ s = str(raw).strip().replace("\\", "/") if raw else ""
+ _chk(not _bad_write_path_root(s), f"path:{raw!r}")
+ segs = list(filter(None, re.sub(r"^(\./)+", "", s).split("/")))
+ _chk(not any(map(_bad_write_seg, segs)), f"path:{raw!r}")
+ return "/".join(segs)
 def _paths_overlap(path_a:str,path_b:str)->bool:
  a,b=path_a.casefold(),path_b.casefold()
  return a==b or a.startswith(b+"/") or b.startswith(a+"/")
-def _validate_disjoint_write_sets(tasks:List[Any])->None:
- claimed:List[Tuple[int,str]]=[]
- for i,it in enumerate(tasks,1):
-  if not isinstance(it,dict):continue
-  ws=it.get("declared_write_set")
-  if ws is None and isinstance(c:=it.get("capsule"),dict):ws=c.get("declared_write_set")
-  if ws is None:continue
-  _chk(isinstance(ws,list),f"ws#{i}")
-  for np in (p for r in ws if (p:=_normalize_write_path(str(r)))):
-   _chk(not any(pi!=i and _paths_overlap(np,pp) for pi,pp in claimed),f"Conflitto write_set #{i}")
-   claimed.append((i,np))
+def _is_writer_task(it:Dict[str,Any])->bool:
+ tn=str(it.get("type_name") or "").strip()
+ if it.get("read_only") is True:return False
+ return tn in _WRITER_AGENTS or bool(_DYN_AGENT_RE.fullmatch(tn))
+def _task_write_set(it:Dict[str,Any])->Any:
+ ws=it.get("declared_write_set")
+ return it["capsule"].get("declared_write_set") if ws is None and isinstance(it.get("capsule"),dict) else ws
+def _ws_required_missing(it: Dict[str, Any], any_ws: bool) -> bool:
+ return _is_writer_task(it) and (it.get("read_only") is False or any_ws or isinstance(it.get("capsule"), dict))
+def _claim_task_ws(i: int, it: Dict[str, Any], claimed: List[Tuple[int, str]], any_ws: bool) -> None:
+ ws = _task_write_set(it)
+ if ws is None:
+  _chk(not _ws_required_missing(it, any_ws), f"ws_req#{i}")
+  return
+ _chk(isinstance(ws, list), f"ws#{i}")
+ for np in filter(None, (_normalize_write_path(str(r)) for r in ws)):
+  _chk(not any(pi != i and _paths_overlap(np, pp) for pi, pp in claimed), f"Conflitto write_set #{i}")
+  claimed.append((i, np))
+def _validate_disjoint_write_sets(tasks: List[Any]) -> None:
+ claimed: List[Tuple[int, str]] = []
+ any_ws = any(_task_write_set(t) is not None for t in tasks if isinstance(t, dict))
+ for i, it in enumerate(tasks, 1):
+  if isinstance(it, dict):
+   _claim_task_ws(i, it, claimed, any_ws)
 def _is_allowed_agent_type(type_name:str)->bool:
  return type_name in _ALLOWED_LEAF_AGENTS or bool(_DYN_AGENT_RE.fullmatch(type_name))
 def _validate_single_task(idx:int,item:Any,wave_id:str)->Dict[str,Any]:
  """Valida task."""
  _chk(isinstance(item,dict),f"T#{idx}")
+ if "workspace" in item and item["workspace"] is not None:
+  _chk(str(item["workspace"]).strip().lower()=="inherit",f"ws_mode#{idx}")
  tn,pr,md=(str(item.get(k) or d).strip() for k,d in (("type_name",""),("prompt",""),("model","inherit")))
  _chk(_is_allowed_agent_type(tn) and bool(pr) and md in _ALLOWED_MODELS,f"T#{idx}")
  _chk((sc:=item.get("schema")) is None or isinstance(sc,dict),f"sc#{idx}")
@@ -48,10 +72,13 @@ def _validate_dispatch_args(raw_args:Dict[str,Any])->Tuple[str,str,List[Dict[str
  _chk(isinstance(tasks:=raw_args.get("tasks"),list) and 1<=len(tasks)<=_MAX_WAVE_TASKS,"tasks")
  _validate_disjoint_write_sets(tasks)
  return mid,wid,[_validate_single_task(i,it,wid) for i,it in enumerate(tasks,1)]
+async def _run_task_safe(t:Dict[str,Any])->Any:
+ try:return await agent(**t,workspace="inherit")
+ except Exception as exc:return {"status":"ERROR","summary":str(exc)[:240],"error_sig":type(exc).__name__}
 
 mission_id, wave_id, validated_tasks = _validate_dispatch_args(args if isinstance(args,dict) else {})
 phase(f"{mission_id}::{wave_id}")
 log(f"wave {mission_id}/{wave_id} n={len(validated_tasks)}")
-wave_results=await parallel(validated_tasks,lambda t:agent(**t,workspace="inherit"))
+wave_results=await parallel(validated_tasks,_run_task_safe)
 log(f"ok={len(wave_results)}")
 print(json.dumps({"mission_id":mission_id,"wave_id":wave_id,"results":wave_results},ensure_ascii=False))

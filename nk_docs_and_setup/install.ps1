@@ -5,8 +5,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$OutputEncoding = [System.Text.Encoding]::UTF8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = $Utf8NoBom
+[Console]::OutputEncoding = $Utf8NoBom
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
@@ -38,17 +39,16 @@ try {
         New-Item -ItemType Directory -Path $ParentAgentsDir -Force | Out-Null
     }
 
-    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $SkillsJsonPath = Join-Path $ParentAgentsDir "skills.json"
     $SkillsContent = "{`n  `"entries`": [`n    {`n      `"path`": `"NK_Hub/.agents/skills`"`n    }`n  ]`n}`n"
-    if (-not (Test-Path $SkillsJsonPath) -or ((Get-Content $SkillsJsonPath -Raw).Trim() -eq "{}")) {
+    if (-not (Test-Path $SkillsJsonPath) -or (([string](Get-Content $SkillsJsonPath -Raw -ErrorAction SilentlyContinue)).Trim() -in @("", "{}"))) {
         [System.IO.File]::WriteAllText($SkillsJsonPath, $SkillsContent, $Utf8NoBom)
         Write-Host "[OK] Configurato file manifesto ../.agents/skills.json." -ForegroundColor Green
     }
 
     $PluginsJsonPath = Join-Path $ParentAgentsDir "plugins.json"
     $PluginsContent = "{`n  `"entries`": [`n    {`n      `"path`": `"NK_Hub/.agents/plugins`"`n    }`n  ]`n}`n"
-    if (-not (Test-Path $PluginsJsonPath) -or ((Get-Content $PluginsJsonPath -Raw).Trim() -eq "{}")) {
+    if (-not (Test-Path $PluginsJsonPath) -or (([string](Get-Content $PluginsJsonPath -Raw -ErrorAction SilentlyContinue)).Trim() -in @("", "{}"))) {
         [System.IO.File]::WriteAllText($PluginsJsonPath, $PluginsContent, $Utf8NoBom)
         Write-Host "[OK] Configurato file manifesto ../.agents/plugins.json." -ForegroundColor Green
     }

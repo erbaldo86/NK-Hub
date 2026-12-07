@@ -1,7 +1,7 @@
 # MODE_GREENFIELD_ASYNC (`v1.0.0-Generation`)
 > Async in `.staging/lanes/<lane_id>/` Contract-First.
 ## 1. Contract-First
-1. Piano/target (read_file <= 800); BaseModel (ConfigDict(strict=True, extra="forbid")), <= 500 righe.
+1. Piano/target (read_file <= 800); BaseModel (ConfigDict(strict=True, extra="forbid")), <= 350 righe.
 2. WAL deterministic_api_cache.py, safe_cleanup_dev_servers.py --lane-id <id>, no MagicMock.
 ## 2. Statici/NVMe (`batch <= 3`)
 ```powershell

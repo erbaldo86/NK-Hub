@@ -9,6 +9,30 @@ import sys
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 
+def _is_shadowed_mod(
+    mod_k: str, mod_obj: Any, prefix: str, stg_dir: str, norm_stg_pref: str
+) -> bool:
+    if mod_k == __name__ or not mod_k.startswith(prefix):
+        return False
+    mod_file = getattr(mod_obj, "__file__", None)
+    if not mod_file or os.path.normcase(os.path.realpath(mod_file)).startswith(norm_stg_pref):
+        return False
+    rel_parts = mod_k[len(prefix):].split(".")
+    return any(
+        os.path.isfile(cand)
+        for cand in (os.path.join(stg_dir, *rel_parts) + ".py", os.path.join(stg_dir, *rel_parts, "__init__.py"))
+    )
+
+
+def _evict_shadowed_submodules(pkg_name: str, stg_dir: str) -> None:
+    """Rimuove da sys.modules i sottomoduli prod oscurati da stg_dir prima del reload."""
+    norm_stg_pref = os.path.normcase(os.path.realpath(stg_dir)) + os.sep
+    prefix = f"{pkg_name}."
+    for mod_k, mod_obj in list(sys.modules.items()):
+        if _is_shadowed_mod(mod_k, mod_obj, prefix, stg_dir, norm_stg_pref):
+            sys.modules.pop(mod_k, None)
+
+
 def _prepend_pkg_overlay(
     pkg_name: str, stg_dir: str, prod_dir: Optional[str] = None
 ) -> None:
@@ -27,6 +51,7 @@ def _prepend_pkg_overlay(
                 pkg_path.insert(0, stg_dir)
         else:
             pkg_path.insert(0, stg_dir)
+        _evict_shadowed_submodules(pkg_name, stg_dir)
         if prod_dir and os.path.isdir(prod_dir):
             norm_prod = os.path.normcase(os.path.realpath(prod_dir))
             has_prod = any(

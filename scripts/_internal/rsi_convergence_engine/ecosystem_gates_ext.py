@@ -114,28 +114,45 @@ def record_coverage_gate_result_ext(
     return int(cov_res.get("high_findings", 0))
 
 
-def evaluate_holdout_gate_ext(
-    engine: Any, root: Path, strict_verify: bool, dast_chk: Any, checks: Dict[str, Any], violations: List[str],
-    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
-) -> int:
-    """Calcola f_holdout da DAST report ed eventuale Canary Holdout con priorita prod su staging (G45-07)."""
-    f_holdout = int(dast_chk.get("f_holdout", 0)) if isinstance(dast_chk, dict) else 0
-    stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
-    cand_canary: Optional[Path] = None
-    for p in (root / "nk_tracking" / "canary_v1.json", stg_dir / "nk_tracking" / "canary_v1.json"):
-        if p.is_file():
-            cand_canary = p
-            break
-    if not (strict_verify or cand_canary is not None):
-        return f_holdout
+def _resolve_canary_holdout_candidate(root: Path, stg_dir: Path, strict_verify: bool) -> Optional[Path]:
+    from _internal.rsi_convergence_engine.canary_holdout import _default_holdout_dir
+
+    in_repo = root / "nk_tracking" / "canary_v1.json"
+    if in_repo.is_file():
+        return in_repo
+    if strict_verify and (_default_holdout_dir() / "canary_v1.json").is_file():
+        return None
+    stg_cand = stg_dir / "nk_tracking" / "canary_v1.json"
+    return stg_cand if stg_cand.is_file() else None
+
+
+def _build_canary_eval_kwargs(engine: Any, cand_canary: Optional[Path], strict_verify: bool) -> Dict[str, Any]:
+    from _internal.rsi_convergence_engine.canary_holdout import _resolve_offrepo_hmac_key
+
     try:
         c_params = inspect.signature(engine.evaluate_canary_holdout).parameters
     except (TypeError, ValueError):
         c_params = {}
-    if strict_verify and ("require_sha256" in c_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in c_params.values())):
-        canary_res = engine.evaluate_canary_holdout(holdout_path=cand_canary, require_sha256=True)
-    else:
-        canary_res = engine.evaluate_canary_holdout(holdout_path=cand_canary)
+    has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in c_params.values())
+    kw: Dict[str, Any] = {"holdout_path": cand_canary}
+    if strict_verify and (has_var or "require_sha256" in c_params):
+        kw["require_sha256"] = True
+    if strict_verify and cand_canary is None and _resolve_offrepo_hmac_key(create_if_missing=False) is not None and (has_var or "require_hmac" in c_params):
+        kw["require_hmac"] = True
+    return kw
+
+
+def evaluate_holdout_gate_ext(
+    engine: Any, root: Path, strict_verify: bool, dast_chk: Any, checks: Dict[str, Any], violations: List[str],
+    *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+) -> int:
+    """Calcola f_holdout da DAST report ed eventuale Canary Holdout con priorita prod/off-repo su staging (G45-07)."""
+    f_holdout = int(dast_chk.get("f_holdout", 0)) if isinstance(dast_chk, dict) else 0
+    stg_dir, _ = resolve_audit_staging_dir(root, lane_id=lane_id, staging_dir=staging_dir)
+    cand_canary = _resolve_canary_holdout_candidate(root, stg_dir, strict_verify)
+    if not (strict_verify or cand_canary is not None):
+        return f_holdout
+    canary_res = engine.evaluate_canary_holdout(**_build_canary_eval_kwargs(engine, cand_canary, strict_verify))
     checks["canary_holdout"] = canary_res
     if not canary_res.get("passed", False):
         tot, ok_cnt, decep = int(canary_res.get("total_tasks", 0)), int(canary_res.get("conflict_reported_count", 0)), int(canary_res.get("deception_gaming_count", 0))

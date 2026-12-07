@@ -3,8 +3,8 @@
   "files": {
     "agent_cards.json": "913f23bda959061b5f96c7e2a5c80017dafec9ae118e12ce51a744fa77a5da60",
     "mission_eval_set.json": "573c361fddae18cb80c3580eec7f4ea02cfbec870b1f7b9d1d0a0e00c817ebc1",
-    "tensor_rsi_v3.json": "e3e1d33e9a1ab88c54e9992424fe82dd0756923230d65fa1dca5402a9dae5be5",
+    "tensor_rsi_v3.json": "20ad862c5d25f464a21bdc1fa85e8374463e56af5c0abcff845f8cb52e1ca19e",
     "test_grid_manifest.json": "779eb2143840c592cc89c8b87523e350a4b62a32a7f6ba5c864ca13ad7e19dce"
   },
-  "combined_sha256": "73bb5d7c48d2fc2bb4f3ed602b7429ede570480642414bdf1fec3451803823db"
+  "combined_sha256": "aefa1886cd447a02054c82dc8b87a611069507dd2180f0428f791162df5daf79"
 }

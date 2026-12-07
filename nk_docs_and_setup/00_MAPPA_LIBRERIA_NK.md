@@ -1,7 +1,7 @@
-# Mappa Ufficiale della Libreria `NK Hub Generation` (`1.0.0-Generation` / `NK-GEN-9.1.0-CLEAN-CHECKPOINT`)
+# Mappa Ufficiale della Libreria `NK Hub Generation` (`1.0.0-Generation` / `NK-GEN-9.2.0-CLEAN-CHECKPOINT`)
 
-> **Ambito:** Mappa architetturale per `NK Hub Generation` (`v9.1.0`, `S-OMEGA v2.0`, `Grid-7`).  
-> **Milestone Anchor ID:** `NK-GEN-9.1.0-CLEAN-CHECKPOINT`  
+> **Ambito:** Mappa architetturale per `NK Hub Generation` (`v9.2.0`, `S-OMEGA v2.0`, `Grid-7`).  
+> **Milestone Anchor ID:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT`  
 > **Core Engine ABI:** `1.0.0-Generation`  
 > **Profili Modello (`8`):** `neon`, `generation` (attivo), `carbon` (fallback), `carbon_gen`, `pro`, `flash`, `argon`, `standard`  
 > **Documenti Collegati:** **[Manuale Italiano](README.it.md)** | **[English Manual](README.md)** | **[Guida Installazione ZIP](GUIDA_INSTALLAZIONE.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
@@ -23,8 +23,8 @@ Root Workspace Padre (es. Workspace/)
     │   ├── plugins.json
     │   └── skills.json
     ├── NK_Hub/                       <-- [LIBRERIA SOVRANA] Core ABI 1.0.0-Generation
-    │   ├── .agents/                  <-- Costituzione, rules/ (2), 6 Agenti Single-SSOT in nk-gate, 11 Skill (62.1 KB)
-    │   ├── .github/                  <-- Presentazione GitHub v9.1.0 e CI cross-OS
+    │   ├── .agents/                  <-- Costituzione, rules/ (2), 6 Agenti Single-SSOT in nk-gate, 11 Skill
+    │   ├── .github/                  <-- Presentazione GitHub v9.2.0 e CI cross-OS
     │   ├── .staging/                 <-- Sandbox transazionale e corsie isolate (.staging/lanes/<lane_id>/)
     │   ├── nk_docs_and_setup/        <-- 11 file: manuali, mappa, installer 1-Click, workspace, LICENSE e ZIP
     │   ├── nk_genome/                <-- 00_GENOME_INDEX, Pentad 4+1, SKILL_INDEX, configs/, shards/, PATCH_NOTES
@@ -43,7 +43,7 @@ Il file [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/t
 ## 2. Dettaglio delle Cartelle di `NK_Hub/`
 
 ### 2.1 `.agents/`: Costituzione, Regole, `nk-gate`, `6` Agenti Single-SSOT e `11` Skill
-* **[AGENTS.md](../.agents/AGENTS.md):** Costituzione compatta (`62.1 KB` totali) per `S-OMEGA v2.0`, `4-Tier`, regimi `R0..R4` e `[RULE-00]..[RULE-CAPSULE-RECEIPT]`.
+* **[AGENTS.md](../.agents/AGENTS.md):** Costituzione compatta per `S-OMEGA v2.0`, `4-Tier`, regimi `R0..R4` e `[RULE-00]..[RULE-CAPSULE-RECEIPT]`.
 * **[win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md) & [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md):** Regole I/O Windows, SQLite WAL, `pytest` NVMe e comandi CLI verificati.
 * **[plugins.json](../.agents/plugins.json), [hooks.json](../.agents/plugins/nk-gate/hooks.json) e [mcp_config.json](../.agents/plugins/nk-gate/mcp_config.json):** Plugin `nk-gate` in `-I -S -B -u` e `nk-sovereign-mcp` a `9` tool (`nk_git_push` incluso).
 * **I `6` Sub-Agenti Single-SSOT (`GT-14`):** Disabilitano `enable_subagent_tools` ed `enable_mcp_tools`. Solo `DOM-01` usa `research`, `browser`, `image-generator` e `nk-sovereign-mcp`:
@@ -69,11 +69,11 @@ Il file [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/t
 ### 2.4 `scripts/`, `tests/` e `nk_docs_and_setup/`: Motori, `Grid-7` e Setup
 * **`scripts/` (`40` Facciate e `483` Moduli Python Totali):**
   * I `7` contratti `L0` sono `dual_ledgers`, `dual_ledgers_models`, `handoff_contracts`, `nk_catalog_contracts`, `nk_ipc_contracts`, `nk_sovereign_contracts` e `test_grid_contracts`.
-  * **`28/28` pacchetti `scripts/_internal/` (`<= 350` LOC con `QD-INTERNAL-MAX-LOC`, `0` cicli Tarjan):**
+  * **`29/29` pacchetti `scripts/_internal/` (`<= 350` LOC con `QD-INTERNAL-MAX-LOC`, `0` cicli Tarjan):**
     * `ast_guard_validator`, `ast_repo_mapper`, `auto_heal_pipeline`, `builder_mutation_gate`, `dast_sandbox_runner`, `external_project_scaffolder`, `healing_snapshot_rollback`, `memory_3tier_engine`, `nk_acs_fastguard`.
     * `nk_common`, `nk_compliance_checker`, `nk_context_sentry`, `nk_hook_gate`, `nk_mission_hub`, `nk_registry_indexer`, `nk_session_bootstrap`, `nk_session_handoff`, `nk_sovereign_mcp`.
-    * `nk_transcript_tools`, `oracle_evaluator_l3`, `preflight_health_check`, `quality_baseline_manager`, `rsi_convergence_engine`, `safe_cleanup_dev_servers`, `sbfl_pytest_bridge`, `tensor_rsi`, `vibe_sprint_router`, `win32_2pc_engine`.
-* **`tests/` (`22` File Totali):** Include `18` suite `Grid-7` (`G0..G6`, `91` contratti, `684/684 PASS`) più `4` file di supporto (`__init__.py`, `conftest.py`, `stress/__init__.py`, `evals/skill_golden_eval_set.json`). La CI in [ci.yml](../.github/workflows/ci.yml) verifica smoke `-I -S` (`9` tool), `4` lock e floor `>= 86.0% / >= 82.0%`.
+    * `nk_transcript_tools`, `oracle_evaluator_l3`, `platform_runner`, `preflight_health_check`, `quality_baseline_manager`, `rsi_convergence_engine`, `safe_cleanup_dev_servers`, `sbfl_pytest_bridge`, `tensor_rsi`, `vibe_sprint_router`, `win32_2pc_engine`.
+* **`tests/` (`22` File Totali):** Include `18` suite `Grid-7` (`G0..G6`, `91` contratti, `684/684 PASS`). Contiene anche `4` file di supporto (`__init__.py`, `conftest.py`, `stress/__init__.py`, `skill_golden_eval_set.json`). La CI verifica smoke `-I -S` (`9` tool), `4` lock e floor `>= 86.0%`. Link: [ci.yml](../.github/workflows/ci.yml).
 * **Isolamento NVMe (`--pytest-isolated`):** `scripts/platform_runner.py --pytest-isolated` usa `platform_runner_cache.py` e `nvme_base_cache` su `%TEMP%` (`worker_budget <= 12`).
 * **`nk_docs_and_setup/` (`11` File Totali):** Include [00_MAPPA_LIBRERIA_NK.md](00_MAPPA_LIBRERIA_NK.md), [README.it.md](README.it.md), [README.md](README.md), [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md), [install.ps1](install.ps1), [install.sh](install.sh). Include inoltre [requirements.txt](requirements.txt), [Antigravity.code-workspace](Antigravity.code-workspace), [root_bridge_AGENTS.md](root_bridge_AGENTS.md), [LICENSE](LICENSE) e `NK_Hub_OneClick_Package.zip`.
 

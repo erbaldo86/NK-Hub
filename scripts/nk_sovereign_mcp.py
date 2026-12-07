@@ -22,33 +22,34 @@ _TRANSITIVE_LOCK_FILES = (
     "_internal/nk_sovereign_mcp/broker_proofs_helpers.py", "_internal/nk_sovereign_mcp/git_push_ops.py", "_internal/nk_sovereign_mcp/handlers_core_helpers.py",
     "_internal/nk_sovereign_mcp/handlers_schema.py", "_internal/nk_sovereign_mcp/rpc_transport.py", "_internal/nk_sovereign_mcp/token_broker_helpers.py",
     "_internal/nk_sovereign_mcp/win32_job.py", "_internal/nk_common/__init__.py", "_internal/nk_common/autonomous_queue.py",
-    "_internal/nk_common/command_ledger.py", "_internal/nk_common/commit_train_crypto.py", "_internal/nk_common/commit_train_io.py",
-    "_internal/nk_common/commit_train_store.py", "_internal/nk_common/constants.py", "_internal/nk_common/facade_boot.py",
-    "_internal/nk_common/gt14_envelope.py", "_internal/nk_common/io.py", "_internal/nk_common/lane_paths.py",
-    "_internal/nk_common/lane_registry.py", "_internal/nk_common/lane_registry_io.py", "_internal/nk_common/nvme_base_cache.py",
-    "_internal/nk_common/nvme_mirror_helpers.py", "_internal/nk_common/nvme_storage_guards.py", "_internal/nk_common/oracle_lock.py",
-    "_internal/nk_common/oracle_lock_helpers.py", "_internal/nk_common/paths.py", "_internal/nk_common/paths_helpers.py",
-    "_internal/nk_common/report_signing.py", "_internal/nk_common/session_grant_store.py", "_internal/nk_common/session_grant_validation.py",
-    "_internal/nk_common/staging_manifest.py", "_internal/nk_common/tas_ssot_io.py", "_internal/nk_common/win32_mutex.py",
-    "_internal/nk_transcript_tools/__init__.py", "_internal/nk_transcript_tools/constants.py", "_internal/nk_transcript_tools/oracle_and_grounding.py",
-    "_internal/win32_2pc_engine/__init__.py", "_internal/win32_2pc_engine/canary_preswap.py", "_internal/win32_2pc_engine/constants.py",
-    "_internal/win32_2pc_engine/governance_auth.py", "_internal/win32_2pc_engine/guards_ratchet.py", "_internal/win32_2pc_engine/guards_sandbox.py",
-    "_internal/win32_2pc_engine/io_and_paths.py", "_internal/win32_2pc_engine/ipc_fallback.py", "_internal/win32_2pc_engine/lock_refreeze.py",
-    "_internal/win32_2pc_engine/lock_refreeze_helpers.py", "_internal/win32_2pc_engine/mutex.py", "_internal/win32_2pc_engine/nonce_store.py",
-    "_internal/win32_2pc_engine/rollback_snapshots.py", "_internal/win32_2pc_engine/staging_guards.py", "_internal/win32_2pc_engine/tensor_session_guard.py",
-    "_internal/win32_2pc_engine/tensor_session_helpers.py", "_internal/win32_2pc_engine/tier_ast_closure.py", "_internal/win32_2pc_engine/tier_classifier.py",
+    "_internal/nk_common/command_ledger.py", "_internal/nk_common/commit_train_crypto.py", "_internal/nk_common/commit_train_io.py", "_internal/nk_common/commit_train_store.py",
+    "_internal/nk_common/constants.py", "_internal/nk_common/facade_boot.py", "_internal/nk_common/gt14_envelope.py", "_internal/nk_common/io.py",
+    "_internal/nk_common/lane_paths.py", "_internal/nk_common/lane_registry.py", "_internal/nk_common/lane_registry_io.py", "_internal/nk_common/nvme_base_cache.py",
+    "_internal/nk_common/nvme_mirror_helpers.py", "_internal/nk_common/nvme_storage_guards.py", "_internal/nk_common/oracle_lock.py", "_internal/nk_common/oracle_lock_helpers.py",
+    "_internal/nk_common/paths.py", "_internal/nk_common/paths_helpers.py", "_internal/nk_common/report_signing.py", "_internal/nk_common/session_grant_store.py",
+    "_internal/nk_common/session_grant_validation.py", "_internal/nk_common/staging_manifest.py", "_internal/nk_common/tas_ssot_io.py", "_internal/nk_common/transcript_guards.py",
+    "_internal/nk_common/win32_mutex.py", "_internal/nk_transcript_tools/__init__.py", "_internal/nk_transcript_tools/constants.py", "_internal/nk_transcript_tools/oracle_and_grounding.py",
+    "_internal/win32_2pc_engine/__init__.py", "_internal/win32_2pc_engine/canary_preswap.py", "_internal/win32_2pc_engine/constants.py", "_internal/win32_2pc_engine/governance_auth.py",
+    "_internal/win32_2pc_engine/guards_ratchet.py", "_internal/win32_2pc_engine/guards_sandbox.py", "_internal/win32_2pc_engine/io_and_paths.py", "_internal/win32_2pc_engine/ipc_fallback.py",
+    "_internal/win32_2pc_engine/lock_refreeze.py", "_internal/win32_2pc_engine/lock_refreeze_helpers.py", "_internal/win32_2pc_engine/mutex.py", "_internal/win32_2pc_engine/nonce_store.py",
+    "_internal/win32_2pc_engine/rollback_snapshots.py", "_internal/win32_2pc_engine/staging_guards.py", "_internal/win32_2pc_engine/tensor_session_guard.py", "_internal/win32_2pc_engine/tensor_session_helpers.py",
+    "_internal/win32_2pc_engine/tier_ast_closure.py", "_internal/win32_2pc_engine/tier_classifier.py",
+)
+_CONDITIONAL_LOCK_FILES = (
+    "quality_baseline_manager.py", "win32_2pc_engine.py", "_internal/quality_baseline_manager/__init__.py", "_internal/quality_baseline_manager/benchmark_helpers.py",
+    "_internal/quality_baseline_manager/benchmark_runner.py", "_internal/quality_baseline_manager/cas_guard.py", "_internal/quality_baseline_manager/cli.py", "_internal/quality_baseline_manager/constants.py",
+    "_internal/quality_baseline_manager/ratchet_core.py", "_internal/quality_baseline_manager/ratchet_helpers.py", "_internal/quality_baseline_manager/recalibrate_helpers.py",
+    "schemas/__init__.py", "schemas/dual_ledgers.py", "schemas/dual_ledgers_models.py", "schemas/handoff_contracts.py",
+    "schemas/nk_catalog_contracts.py", "schemas/nk_ipc_contracts.py", "schemas/nk_sovereign_contracts.py", "schemas/test_grid_contracts.py",
 )
 _HEX_64_CHARS = frozenset("0123456789abcdefABCDEF")
 _GOV_LOCK_HMAC_DOMAIN = b"nk-governance-lock-v1:"
 _CLOUD_SEGS_LOW = frozenset({"il mio drive", "my drive", "google drive", "googledrive", "onedrive", "dropbox", "icloud", "iclouddrive"})
 _LAZY_EXPORT_MAP: Dict[str, str] = {
-    "_MAX_RPC_BODY_BYTES": "_internal.nk_sovereign_mcp.rpc_transport", "_MAX_RPC_HDR_BYTES": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_MAX_RPC_HEADERS": "_internal.nk_sovereign_mcp.rpc_transport", "_RpcFramingError": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_parse_cl_header_val": "_internal.nk_sovereign_mcp.rpc_transport", "_next_lsp_header_line": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_read_lsp_headers": "_internal.nk_sovereign_mcp.rpc_transport", "_read_exact_body": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_read_rpc_message": "_internal.nk_sovereign_mcp.rpc_transport", "_write_rpc_message": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_dispatch_rpc_tools_call": "_internal.nk_sovereign_mcp.rpc_transport", "_handle_rpc_request": "_internal.nk_sovereign_mcp.rpc_transport",
-    "_dispatch_rpc_loop": "_internal.nk_sovereign_mcp.rpc_transport",
+    "_MAX_RPC_BODY_BYTES": "_internal.nk_sovereign_mcp.rpc_transport", "_MAX_RPC_HDR_BYTES": "_internal.nk_sovereign_mcp.rpc_transport", "_MAX_RPC_HEADERS": "_internal.nk_sovereign_mcp.rpc_transport",
+    "_RpcFramingError": "_internal.nk_sovereign_mcp.rpc_transport", "_parse_cl_header_val": "_internal.nk_sovereign_mcp.rpc_transport", "_next_lsp_header_line": "_internal.nk_sovereign_mcp.rpc_transport",
+    "_read_lsp_headers": "_internal.nk_sovereign_mcp.rpc_transport", "_read_exact_body": "_internal.nk_sovereign_mcp.rpc_transport", "_read_rpc_message": "_internal.nk_sovereign_mcp.rpc_transport",
+    "_write_rpc_message": "_internal.nk_sovereign_mcp.rpc_transport", "_dispatch_rpc_tools_call": "_internal.nk_sovereign_mcp.rpc_transport", "_handle_rpc_request": "_internal.nk_sovereign_mcp.rpc_transport", "_dispatch_rpc_loop": "_internal.nk_sovereign_mcp.rpc_transport",
 }
 
 def __getattr__(name: str) -> Any:
@@ -238,12 +239,15 @@ def _select_lock_targets(require_all: bool) -> tuple[str, ...]:
         return (*_REQUIRED_LOCK_FILES, *_TRANSITIVE_LOCK_FILES)
     return _REQUIRED_LOCK_FILES
 
+def _collect_cond_rels(files_map: Dict[str, Any], script_dir: Path, require_all: bool) -> Tuple[str, ...]:
+    return tuple(r for r in _CONDITIONAL_LOCK_FILES if r in files_map or (require_all and (script_dir / r).is_file()))
+
 def _verify_lock_files_map(files_map: Dict[str, Any], script_dir: Path, resolved_dir: Path, require_all_transitive: bool) -> None:
-    req_list = _select_lock_targets(require_all_transitive)
-    for req_rel in req_list:
+    cond_rels = _collect_cond_rels(files_map, script_dir, require_all_transitive)
+    for req_rel in (*_select_lock_targets(require_all_transitive), *cond_rels):
         if req_rel not in files_map:
             raise RuntimeError(f"File obbligatorio assente da governance_lock.json: {req_rel}")
-    for rel in (*_REQUIRED_LOCK_FILES, *(r for r in _TRANSITIVE_LOCK_FILES if r in files_map)):
+    for rel in (*_REQUIRED_LOCK_FILES, *(r for r in _TRANSITIVE_LOCK_FILES if r in files_map), *cond_rels):
         _verify_lock_entry(rel, script_dir, resolved_dir, str(files_map[rel]))
 
 def _run_with_seqlock_retry(repo_root: Path, fn: Callable[[], Any]) -> Any:
@@ -275,17 +279,40 @@ def _install_antistaging_imports(script_dir: Path) -> None:
     ]
     sys.meta_path[:] = [_AntiStagingFinder()] + [f for f in sys.meta_path if not isinstance(f, _AntiStagingFinder)]
 
-def _verify_worker_gov_lock_header(repo_root: Path) -> None:
-    lock_p = repo_root / "nk_tracking" / "governance_lock.json"
-    if lock_p.is_file() or (repo_root / ".agents" / "skills").is_dir():
-        _run_with_seqlock_retry(repo_root, lambda: _load_gov_lock_files(repo_root))
+def _has_gov_markers(root: Path) -> bool:
+    return (root / "nk_tracking" / "governance_lock.json").is_file() or (root / ".agents" / "skills").is_dir()
+
+def _resolve_worker_gov_ctx(repo_root: Path, script_dir: Optional[Path]) -> Optional[Tuple[Path, Optional[Path], bool]]:
+    s_parent = script_dir.parent if script_dir is not None else None
+    gov_root = s_parent if (s_parent is not None and _has_gov_markers(s_parent)) else repo_root
+    if not _has_gov_markers(gov_root):
+        return None
+    same = script_dir is not None and os.path.normcase(str((gov_root / "scripts").resolve())) == os.path.normcase(str(script_dir.resolve()))
+    same_dir = script_dir if same else None
+    return gov_root, same_dir, bool(same_dir is not None and (same_dir / "nk_sovereign_mcp.py").is_file())
+
+def _verify_worker_map_entries(gov_root: Path, same_dir: Optional[Path]) -> None:
+    files_map = _load_gov_lock_files(gov_root)
+    if same_dir is not None:
+        res_dir = same_dir.resolve()
+        for rel, sha in files_map.items():
+            _verify_lock_entry(str(rel), same_dir, res_dir, str(sha))
+
+def _verify_worker_gov_lock_header(repo_root: Path, script_dir: Optional[Path] = None) -> None:
+    if (ctx := _resolve_worker_gov_ctx(repo_root, script_dir)) is None:
+        return
+    gov_root, same_dir, is_self = ctx
+    if is_self and same_dir is not None:
+        _verify_self_integrity(gov_root, same_dir)
+        return
+    _run_with_seqlock_retry(gov_root, lambda: _verify_worker_map_entries(gov_root, same_dir))
 
 def _run_broker_worker(repo_root: Path, script_dir: Path) -> int:
     if any(_is_staging_path(p) or _has_reparse_chain(p) for p in (script_dir, repo_root)):
         sys.stdout.write(json.dumps({"status": "ERROR", "exit_code": 1, "reason": "worker_unsafe_path"}) + "\n")
         return 1
     try:
-        _verify_worker_gov_lock_header(repo_root)
+        _verify_worker_gov_lock_header(repo_root, script_dir)
         _install_antistaging_imports(script_dir)
         from _internal.nk_sovereign_mcp.rpc_transport import run_broker_worker_dispatch
 

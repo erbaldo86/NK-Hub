@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_hook_gate.core_env import _WORKSPACE_ROOT
 from _internal.nk_hook_gate.path_safety import (
@@ -23,7 +23,9 @@ _EXFIL_VERBS = frozenset((
     "start-bitstransfer", "certutil", "bitsadmin", "ssh", "scp",
     "gh", "nc", "ncat", "sftp", "ftp", "rsync", "rclone", "aws", "az", "gsutil", "nslookup",
 ))
-_GIT_VAL_FLAGS = frozenset(("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path"))
+_GIT_VAL_FLAGS = frozenset(("-c", "--config-env", "--attr-source", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path"))
+_GIT_BLOCKED_GLOBAL_FLAGS = frozenset(("--config-env", "--exec-path", "--upload-pack"))
+_GIT_BLOCKED_GLOBAL_PREFIXES = ("--config-env=", "--exec-path=", "--upload-pack=")
 _GIT_CFG_VAL_FLAGS = frozenset(("-f", "--file", "--blob", "--type", "--default"))
 _GIT_CFG_RO_FLAGS = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"))
 _GIT_CFG_MUT_FLAGS = frozenset(("--add", "--replace-all", "--unset", "--unset-all", "--remove-section", "--rename-section"))
@@ -88,25 +90,28 @@ def _is_dangerous_git_cfg_kv(cfg_val: str) -> bool:
     return False
 
 
+def _step_git_global_tok(rest: List[str], idx: int, n: int) -> Tuple[int, str, bool]:
+    tok = rest[idx]
+    tok_low = tok.lower()
+    if tok_low in _GIT_BLOCKED_GLOBAL_FLAGS or tok_low.startswith(_GIT_BLOCKED_GLOBAL_PREFIXES):
+        return n, "", True
+    if tok == "-c" and idx + 1 < n:
+        return idx + 2, rest[idx + 1].strip(), False
+    if tok.startswith("-c") and len(tok) > 2:
+        return idx + 1, tok[2:].strip(), False
+    if tok_low in _GIT_VAL_FLAGS and idx + 1 < n:
+        return idx + 2, "", False
+    return (idx + 1 if tok_low.startswith("-") else -1), "", False
+
+
 def _has_dangerous_git_config_override(rest: List[str]) -> bool:
     idx, n = 0, len(rest)
     while 0 <= idx < n:
-        tok_low = rest[idx].lower()
-        cfg_val = ""
-        if tok_low == "-c" and idx + 1 < n:
-            cfg_val = rest[idx + 1].strip()
-            idx += 2
-        elif tok_low.startswith("-c") and len(tok_low) > 2:
-            cfg_val = rest[idx][2:].strip()
-            idx += 1
-        elif tok_low in _GIT_VAL_FLAGS and idx + 1 < n:
-            idx += 2
-        elif tok_low.startswith("-"):
-            idx += 1
-        else:
-            break
-        if cfg_val and _is_dangerous_git_cfg_kv(cfg_val):
+        idx, cfg_val, blocked = _step_git_global_tok(rest, idx, n)
+        if blocked or (cfg_val and _is_dangerous_git_cfg_kv(cfg_val)):
             return True
+        if idx < 0:
+            break
     return False
 
 
@@ -134,6 +139,8 @@ def _is_blocked_git_branch(sub_flags: List[str], sub_flags_low: set[str]) -> boo
 
 
 def _is_blocked_git_update_ref(sub_rest: List[str], sub_flags: List[str], sub_flags_low: set[str]) -> bool:
+    if "--stdin" in sub_flags_low:
+        return True
     if "--delete" not in sub_flags_low and not _has_short_flag(sub_flags, "d"):
         return False
     return any(w.lower().startswith(("refs/heads/", "refs/tags/")) for w in sub_rest if not w.startswith("-"))
@@ -183,7 +190,7 @@ def _is_turbo_git_cmd(verb: str, rest: List[str]) -> bool:
     sub, sub_rest = _find_git_subcmd(rest)
     if not sub:
         return False
-    if sub == "push":
+    if sub in ("push", "send-pack"):
         return True
     sub_flags = [w for w in sub_rest if w.startswith("-")]
     return _is_turbo_git_sub(sub, sub_rest, sub_flags, {w.lower() for w in sub_flags})

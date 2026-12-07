@@ -8,7 +8,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from _internal.builder_mutation_gate.report_builders import (
     MutationGateReport,
@@ -27,6 +27,8 @@ try:
     from platform_runner import safe_subprocess_run
 except ImportError:
     from scripts.platform_runner import safe_subprocess_run
+
+_GENERIC_STEMS = frozenset({"__init__", "cli", "constants", "models", "helpers", "engine", "schemas", "utils", "runner", "evaluator"})
 
 
 def _strip_workspace_prefixes(raw: str, workspace_root: Path) -> str:
@@ -131,6 +133,68 @@ def _read_text_via_cache(file_path: Path) -> str:
 def _read_optional_text(file_path: Path) -> Optional[str]:
     """Legge un file UTF-8 se presente, restituendo None altrimenti."""
     return _read_text_via_cache(file_path) if file_path.is_file() else None
+
+
+def _has_stem_ref(ws_root: Path, stg_dir: Path, rel_test: str, stem: str) -> bool:
+    if not stem or stem in _GENERIC_STEMS or len(stem) < 4:
+        return False
+    cand = (stg_dir / rel_test) if (stg_dir / rel_test).is_file() else (ws_root / rel_test)
+    return stem in (_read_optional_text(cand) or "")
+
+
+def order_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str]) -> List[str]:
+    """Ordina i test TIA dando priorita ai file *_fast.py che referenziano il modulo target."""
+    stem = Path(target_rel).stem
+    dedup = list(dict.fromkeys(matched))
+
+    def _rank(rel_t: str) -> int:
+        is_fast = Path(rel_t).name.endswith("_fast.py")
+        if is_fast and _has_stem_ref(ws_root, stg_dir, rel_t, stem):
+            return 0
+        return 1 if is_fast else 2
+
+    return sorted(dedup, key=_rank)
+
+
+def _has_pkg_submod_ref(ws_root: Path, stg_dir: Path, rel_test: str, target_rel: str) -> bool:
+    """Verifica se il test referenzia il modulo specifico o il suo package genitore."""
+    if _has_stem_ref(ws_root, stg_dir, rel_test, Path(target_rel).stem):
+        return True
+    parent = Path(target_rel).parent.name
+    if len(parent) < 4 or parent in ("scripts", "_internal", "tests", ".", "nk_common"):
+        return False
+    cand = (stg_dir / rel_test) if (stg_dir / rel_test).is_file() else (ws_root / rel_test)
+    return parent in (_read_optional_text(cand) or "")
+
+
+def _pick_direct_pool(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str]) -> List[str]:
+    """Preferisce i test che citano direttamente target o package rispetto a fan-out TIA larghi."""
+    ordered = order_diff_aware_tests(ws_root, stg_dir, target_rel, matched)
+    direct = [t for t in ordered if _has_pkg_submod_ref(ws_root, stg_dir, t, target_rel)]
+    pool = direct or ordered
+    if len(ordered) <= 4:
+        return pool
+    fast_only = [t for t in pool if Path(t).name.endswith("_fast.py")]
+    return fast_only or pool
+
+
+def select_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str], *, max_tests: int = 4) -> List[str]:
+    """Restringe i test TIA ai target piu mirati per evitare fan-out dell'intera suite."""
+    dedup = list(dict.fromkeys(matched))
+    if len(dedup) <= max_tests:
+        return order_diff_aware_tests(ws_root, stg_dir, target_rel, dedup)
+    pool = _pick_direct_pool(ws_root, stg_dir, target_rel, dedup)
+    return pool[:max(1, max_tests)]
+
+
+def merge_diff_aware_candidates(
+    ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str], fallback: List[str],
+) -> List[str]:
+    """Unisce i test TIA ai riferimenti diretti di fallback e applica select_diff_aware_tests."""
+    if not matched:
+        return select_diff_aware_tests(ws_root, stg_dir, target_rel, fallback)
+    extra = [t for t in fallback if t not in matched and _has_pkg_submod_ref(ws_root, stg_dir, t, target_rel)]
+    return select_diff_aware_tests(ws_root, stg_dir, target_rel, [*matched, *extra])
 
 
 def _check_source_syntax(post_code: str) -> Optional[SyntaxError]:

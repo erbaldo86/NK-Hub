@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Consolidamento Auditor (`DOM-04`)
 
-Il dominio `DOM-04` esegue validazione SAST `L1..L3`, `QD-INTERNAL-MAX-LOC`, sandbox DAST sharded, SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-9.1.0-CLEAN-CHECKPOINT`).
+Il dominio `DOM-04` esegue validazione SAST `L1..L3`, `QD-INTERNAL-MAX-LOC`, sandbox DAST sharded, SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
 Tutti gli auditor lavorano in sola lettura con `enable_write_tools: false`, `enable_mcp_tools: false` ed `enable_subagent_tools: false`.
 Ogni skill `DOM-04` usa `SKILL.md` compatto e carica `references/mode_*.md` JIT (`retry_caps [0, 0, 0]`).
 

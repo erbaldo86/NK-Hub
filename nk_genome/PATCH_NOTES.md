@@ -1,7 +1,7 @@
 ---
 title: "NK Genome: Registro Ufficiale Patch Notes"
 version: "1.0.0-Generation"
-milestone_anchor_id: "NK-GEN-9.1.0-CLEAN-CHECKPOINT"
+milestone_anchor_id: "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
 rsi_profile: "ste100_rsi"
 ---
 
@@ -11,6 +11,14 @@ rsi_profile: "ste100_rsi"
 > **Standard:** Italiano Tecnico ASD-STE100 (`[RULE-STE100]`, frasi attive `<= 20` parole).
 
 ---
+
+## [9.2.0-Generation] (2026-12-07)
+
+* **Sicurezza `TIER_C` e Gate (`Wave 0..1`):** Protegge `.git/` su `tier_classifier.py`, `git_push_ops.py` e `nk-gate`. Corregge `install.ps1` senza BOM, `canary_holdout.py` e `nk_wave_dispatch.py`.
+* **Motori, `F-COVE` e `MCP` (`Wave 2..3`):** Evita cache stantie in `facade_boot.py` e resetta stall su replan. Estende `sast_scanner.py` su `291` flag con `0` errori e rimuove sonde obsolete.
+* **Prestazioni NVMe (`Wave 4`):** Introduce `os.scandir` in `nvme_base_cache.py` e single-`lstat` su `staging_manifest.py`. Aggiunge split `AST` pesante in `pytest_shard_timings.py` (`143` target, `0` duplicati) e `proc.wait`.
+* **Allineamento SSOT e Manuali (`Wave 5`):** Allinea `11/11` skill (`F-MODE`), `29` pacchetti `_internal/` e `AGENTS.md`. Aggiorna `.github/README.md`, `nk_docs_and_setup/*` e memoria `3-Tier`.
+* **Verifica Live (`Grid-7`):** Registra `684/684 PASS` (`91.28%` statement, `82.80%` true-branch, `88.87%` combined). Supera `ast_guard` (`505` file, `0` violazioni) e mutazione diff-aware `93.87%`.
 
 ## [9.1.0-Generation] (2026-12-03)
 

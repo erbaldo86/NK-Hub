@@ -1,7 +1,7 @@
 # Regolamento Sistema: Antigravity (`NK Hub Generation 1.0.0-Generation`)
 
 > **Versione:** `1.0.0-Generation` / `S-OMEGA v2.0` (`11` skill, `6` agenti Single-SSOT, `GT-14`).  
-> **Milestone:** `NK-GEN-9.1.0-CLEAN-CHECKPOINT` | **Regole:** `.agents/rules/` | **Standard:** `[RULE-STE100]`.
+> **Milestone:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT` | **Regole:** `.agents/rules/` | **Standard:** `[RULE-STE100]`.
 
 ## 0. Hard Gate, Progetti e Staging
 

@@ -36,7 +36,7 @@ def _group_events_by_node(events: Sequence[Dict[str, Any]]) -> Dict[str, List[Di
 def _slice_after_last_verified(events: Sequence[Dict[str, Any]]) -> Sequence[Dict[str, Any]]:
     last_verified_idx = -1
     for idx, ev in enumerate(events):
-        if ev["state_to"] == "VERIFIED_DONE" or ev["event_type"] == "NODE_VERIFIED":
+        if ev["state_to"] == "VERIFIED_DONE" or ev["event_type"] in ("NODE_VERIFIED", "TARGETED_REPLAN", "NODE_REPLANNED"):
             last_verified_idx = idx
     return events[last_verified_idx + 1:]
 

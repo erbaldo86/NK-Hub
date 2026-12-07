@@ -15,7 +15,9 @@ _READONLY_SEARCH_VAL_FLAGS = frozenset((
 ))
 _READONLY_SEARCH_CASE_VAL_FLAGS = frozenset(("-A", "-B", "-C"))
 _GIT_SAFE_INSPECT_SUBS = frozenset(("grep", "log", "show", "diff", "status", "ls-files"))
-_GIT_SAFE_GLOBAL_VAL_FLAGS = frozenset(("--git-dir", "--work-tree"))
+_GIT_SAFE_GLOBAL_VAL_FLAGS = frozenset(("--git-dir", "--work-tree", "--attr-source"))
+_GIT_BLOCKED_INSPECT_FLAGS = frozenset(("--config-env", "--exec-path", "--upload-pack"))
+_GIT_BLOCKED_INSPECT_PREFIXES = ("--config-env=", "--exec-path=", "--upload-pack=")
 
 
 def _is_readonly_search_val_flag(unq_t: str, tl: str) -> bool:
@@ -147,6 +149,26 @@ def _render_masked_tokens(tokens: list[tuple[str, str, bool]], mask_indices: Set
     return " ".join(pref_masks[i] if i in pref_masks else ("__SAFE_SEARCH_PAT__" if i in mask_indices else raw_t) for i, (raw_t, _, _) in enumerate(tokens))
 
 
+def _step_findstr_flag(i: int, n: int, v0: str, tl: str, mask_indices: Set[int], pref_masks: Dict[int, str]) -> Optional[Tuple[int, bool]]:
+    if v0 != "findstr":
+        return None
+    if tl.startswith("/c:"):
+        pref_masks[i] = '/c:"__SAFE_SEARCH_PAT__"'
+        return 1, True
+    if tl == "/c" and i + 1 < n:
+        mask_indices.add(i + 1)
+        return 2, True
+    if tl.startswith(("/g:", "/f:", "/d:")):
+        return 1, False
+    if tl in ("/g", "/f", "/d") and i + 1 < n:
+        return 2, False
+    return None
+
+
+def _is_blocked_git_inspect_flag(i: int, n: int, tl: str) -> bool:
+    return (tl == "-c" and i + 1 < n) or tl in _GIT_BLOCKED_INSPECT_FLAGS or tl.startswith(_GIT_BLOCKED_INSPECT_PREFIXES)
+
+
 def _step_ro_search_flag(i: int, n: int, v0: str, unq_t: str, tl: str, mask_indices: Set[int], pref_masks: Dict[int, str]) -> Optional[Tuple[int, bool]]:
     if tl in ("-e", "--regexp", "-pattern") and i + 1 < n:
         mask_indices.add(i + 1)
@@ -155,12 +177,8 @@ def _step_ro_search_flag(i: int, n: int, v0: str, unq_t: str, tl: str, mask_indi
         sep = "=" if "=" in unq_t else ":"
         pref_masks[i] = unq_t.split(sep, 1)[0] + sep + "__SAFE_SEARCH_PAT__"
         return 1, True
-    if v0 == "findstr" and tl.startswith("/c:"):
-        pref_masks[i] = '/c:"__SAFE_SEARCH_PAT__"'
-        return 1, True
-    if v0 == "findstr" and tl == "/c" and i + 1 < n:
-        mask_indices.add(i + 1)
-        return 2, True
+    if (fs_res := _step_findstr_flag(i, n, v0, tl, mask_indices, pref_masks)) is not None:
+        return fs_res
     if _is_readonly_search_val_flag(unq_t, tl):
         return 2, False
     if tl.startswith("-") or (v0 == "findstr" and len(tl) == 2 and tl.startswith("/")):
@@ -173,11 +191,11 @@ def _find_git_inspect_sub(tokens: list[tuple[str, str, bool]]) -> Tuple[Optional
     while 0 <= i < n:
         _, unq_t, _ = tokens[i]
         tl = unq_t.lower()
-        if (tl == "-c" and i + 1 < n) or tl in ("--exec-path", "--upload-pack") or tl.startswith(("--exec-path=", "--upload-pack=")):
+        if _is_blocked_git_inspect_flag(i, n, tl):
             return None, n
         if tl in _GIT_SAFE_GLOBAL_VAL_FLAGS or unq_t == "-C":
             i += 2
-        elif tl.startswith(("-c=", "-C", "--git-dir=", "--work-tree=", "-")):
+        elif tl.startswith(("-c=", "-C", "--git-dir=", "--work-tree=", "--attr-source=", "-")):
             i += 1
         else:
             return (tl if tl in _GIT_SAFE_INSPECT_SUBS else None), i + 1
@@ -185,7 +203,7 @@ def _find_git_inspect_sub(tokens: list[tuple[str, str, bool]]) -> Tuple[Optional
 
 
 def _step_git_log_diff_show(i: int, n: int, tl: str, unq_t: str, mask_indices: Set[int], pref_masks: Dict[int, str]) -> int:
-    if tl in ("-s", "-g", "--grep") and i + 1 < n:
+    if (unq_t in ("-S", "-G") or tl == "--grep") and i + 1 < n:
         mask_indices.add(i + 1)
         return 2
     if tl.startswith("--grep=") or (len(unq_t) > 2 and unq_t[:2] in ("-S", "-G")):

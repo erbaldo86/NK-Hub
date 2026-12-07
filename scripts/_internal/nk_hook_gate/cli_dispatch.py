@@ -184,6 +184,24 @@ def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[
     return 0
 
 
+def _maybe_release_orch_on_posttooluse(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> None:
+    if args.event != "PostToolUse" or not isinstance(payload, dict) or not payload:
+        return
+    tool_call, tool_name = _extract_tool_identity(payload)
+    if tool_name.strip().lower() != "invoke_subagent":
+        return
+    tool_args = _extract_args_dict(payload, tool_call)
+    t_type = str(tool_args.get("TypeName") or tool_args.get("type_name") or tool_args.get("typename") or "").strip().lower()
+    if t_type != "teamwork":
+        return
+    from _internal.nk_hook_gate.orch_tree_state import release_orch_tree_mode
+
+    try:
+        release_orch_tree_mode(_resolve_proj_root_path(args.project_root, payload), expected_mode="R4_TEAMWORK", owner_cid=conv_id or None)
+    except (OSError, ValueError):
+        return
+
+
 def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> int:
     if args.native_contract and args.event == "PreInvocation":
         streak_val = _read_fasttrack_streak(conv_id)
@@ -195,6 +213,7 @@ def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[
         else:
             print("{}")
         return 0
+    _maybe_release_orch_on_posttooluse(args, conv_id, payload)
     res = _update_fasttrack_streak(conv_id, payload)
     if args.native_contract and args.event == "PostToolUse":
         print("{}")

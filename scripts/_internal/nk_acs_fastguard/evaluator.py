@@ -40,14 +40,26 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _invoke_l0_gate(tp_path: str, conv_id: str, hooks_dir: Optional[str], state: Dict[str, Any], epoch: int, roots: List[str]) -> Optional[str]:
-    """Invoca _check_l0_gate_one_shot passando root con compatibilita per stub a 5 argomenti."""
-    l0_fn = _z2_fn("_check_l0_gate_one_shot")
+def _build_l0_gate_kwargs(l0_fn: Any, roots: List[str], last_prompt: Optional[str]) -> Dict[str, Any]:
     code = getattr(l0_fn, "__code__", None)
     total = getattr(code, "co_argcount", 0) + getattr(code, "co_kwonlyargcount", 0)
-    if code is None or "root" in getattr(code, "co_varnames", ())[:total] or bool(getattr(code, "co_flags", 0) & 0x08):
-        return l0_fn(tp_path, conv_id, hooks_dir, state, epoch, root=roots[0] if roots else None)
-    return l0_fn(tp_path, conv_id, hooks_dir, state, epoch)
+    varnames = getattr(code, "co_varnames", ())[:total]
+    has_kw = code is None or bool(getattr(code, "co_flags", 0) & 0x08)
+    kw: Dict[str, Any] = {}
+    if has_kw or "root" in varnames:
+        kw["root"] = roots[0] if roots else None
+    if last_prompt is not None and (has_kw or "last_prompt" in varnames):
+        kw["last_prompt"] = last_prompt
+    return kw
+
+
+def _invoke_l0_gate(
+    tp_path: str, conv_id: str, hooks_dir: Optional[str], state: Dict[str, Any],
+    epoch: int, roots: List[str], *, last_prompt: Optional[str] = None,
+) -> Optional[str]:
+    """Invoca _check_l0_gate_one_shot passando root e last_prompt con compatibilita stub."""
+    l0_fn = _z2_fn("_check_l0_gate_one_shot")
+    return l0_fn(tp_path, conv_id, hooks_dir, state, epoch, **_build_l0_gate_kwargs(l0_fn, roots, last_prompt))
 
 
 def _get_spawn_z2_fn() -> Any:
@@ -73,10 +85,13 @@ def _maybe_pause_compact_z3(roots: List[str], conv_id: str, state: Dict[str, Any
         return
 
 
-def _maybe_resume_compact_pre(roots: List[str], conv_id: str, tp_path: str, old_epoch: int, epoch: int, msgs: List[str]) -> None:
-    last_prompt = _read_last_prompt_safe(tp_path)
+def _maybe_resume_compact_pre(
+    roots: List[str], conv_id: str, tp_path: str, old_epoch: int, epoch: int,
+    msgs: List[str], *, last_prompt: Optional[str] = None,
+) -> None:
+    eff_prompt = _read_last_prompt_safe(tp_path) if last_prompt is None else last_prompt
     try:
-        resumed = bool(_z2_fn("maybe_resume_queue_and_lanes_on_compact")(roots, conv_id, last_prompt, epoch_advanced=(epoch > old_epoch)))
+        resumed = bool(_z2_fn("maybe_resume_queue_and_lanes_on_compact")(roots, conv_id, eff_prompt, epoch_advanced=(epoch > old_epoch)))
     except (AttributeError, ImportError, OSError, ValueError, TypeError, TimeoutError):
         return
     if resumed:
@@ -84,10 +99,15 @@ def _maybe_resume_compact_pre(roots: List[str], conv_id: str, tp_path: str, old_
 
 
 def _maybe_resume_if_safe(
-    roots: List[str], conv_id: str, tp_path: str, old_epoch: int, epoch: int, msgs: List[str], is_z3: bool,
+    roots: List[str], conv_id: str, tp_path: str, old_epoch: int, epoch: int,
+    msgs: List[str], is_z3: bool, *, last_prompt: Optional[str] = None,
 ) -> None:
     if not is_z3:
-        _maybe_resume_compact_pre(roots, conv_id, tp_path, old_epoch, epoch, msgs)
+        _maybe_resume_compact_pre(roots, conv_id, tp_path, old_epoch, epoch, msgs, last_prompt=last_prompt)
+
+
+def _read_cached_prompt(tp_path: str, is_z3: bool) -> Optional[str]:
+    return _read_last_prompt_safe(tp_path) if (tp_path and not is_z3) else None
 
 
 def _handle_preinvocation_eval(
@@ -98,13 +118,14 @@ def _handle_preinvocation_eval(
     is_z3, is_z2, is_z1 = flags
     cur_tokens, steps, old_epoch, epoch = metrics
     msgs: List[str] = []
-    if l0_msg := _invoke_l0_gate(tp_path, conv_id, hooks_dir, state, epoch, roots):
+    cached_prompt = _read_cached_prompt(tp_path, is_z3)
+    if l0_msg := _invoke_l0_gate(tp_path, conv_id, hooks_dir, state, epoch, roots, last_prompt=cached_prompt):
         msgs.append(l0_msg)
     cp_off = int(state.get("checkpoint_byte_offset", 0))
     if (cp_off > 0 and cp_off != int(state.get("reanchor_emitted_offset", -1))) or (epoch > int(state.get("reanchor_emitted_epoch", 0))):
         state["reanchor_emitted_offset"], state["reanchor_emitted_epoch"] = cp_off, epoch
         msgs.append("[RULE-REHYDRATE] Compaction rilevata: leggi nk_tracking/active_context.md prima di continuare.")
-    _maybe_resume_if_safe(roots, conv_id, tp_path, old_epoch, epoch, msgs, is_z3)
+    _maybe_resume_if_safe(roots, conv_id, tp_path, old_epoch, epoch, msgs, is_z3, last_prompt=cached_prompt)
     user_md: Optional[str] = None
     if is_z3:
         _spawn_z2_cfg(roots, tp_path, conv_id, payload, state, cfg)
@@ -114,6 +135,7 @@ def _handle_preinvocation_eval(
             msgs.append(f"[ACS-Z3 CRITICO] Contesto critico ({cur_tokens} token, {steps} step). Concludi il turno senza avviare task multi-file.")
             user_md = _build_z3_user_md(cur_tokens, steps)
     elif is_z2:
+        state["z2_pre_epoch"] = epoch
         _spawn_z2_cfg(roots, tp_path, conv_id, payload, state, cfg)
     elif is_z1 and int(state.get("z1_epoch", -1)) != epoch:
         state["z1_epoch"] = epoch
@@ -135,6 +157,7 @@ def _handle_postinvocation_eval(
             out = _format_hook_output("", _build_z3_user_md(cur_tokens, steps), native_contract)
         _spawn_z2_cfg(roots, tp_path, conv_id, payload, state, cfg)
     elif is_z2:
+        state["z2_pre_epoch"] = epoch
         _spawn_z2_cfg(roots, tp_path, conv_id, payload, state, cfg)
     return out
 

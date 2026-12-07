@@ -6,7 +6,7 @@
   "domains": {
     "01_Bug_Diagnostics": {
       "total_tokens": 85,
-      "context": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.\n[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
+      "context": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.\n[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
       "items": [
         {
           "key": "EP-GEN-BUG-001",
@@ -16,7 +16,7 @@
         },
         {
           "key": "EP-GEN-BUG-002",
-          "value": "Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.",
+          "value": "Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.",
           "priority": 4,
           "estimated_tokens": 51
         }
@@ -24,11 +24,11 @@
     },
     "02_Development_Patterns": {
       "total_tokens": 110,
-      "context": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.\n[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+      "context": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.\n[EP-GEN-DEV-001] NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
       "items": [
         {
           "key": "EP-GEN-DEV-001",
-          "value": "NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+          "value": "NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
           "priority": 3,
           "estimated_tokens": 68
         },
@@ -88,14 +88,14 @@
     {
       "domain": "01_Bug_Diagnostics",
       "key": "EP-GEN-BUG-002",
-      "lesson": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -S -B -u e fast-path zero-import.",
+      "lesson": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.",
       "priority": 4,
       "estimated_tokens": 51
     },
     {
       "domain": "02_Development_Patterns",
       "key": "EP-GEN-DEV-001",
-      "lesson": "[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+      "lesson": "[EP-GEN-DEV-001] NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
       "priority": 3,
       "estimated_tokens": 68
     },

@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.transcript_guards import extract_verified_parent_sender_cid
 from _internal.nk_hook_gate.core_env import _is_safe_conv_id
-from _internal.nk_hook_gate.orch_tree_state import load_orch_tree_state, update_orch_tree_state
+from _internal.nk_hook_gate.orch_tree_state import (
+    load_orch_tree_state,  # noqa: F401
+    try_bind_teamwork_child,
+    update_orch_tree_state,  # noqa: F401
+)
 from _internal.nk_hook_gate.path_safety import _canonical_path
 
 _DYN_NAME_RE = re.compile(r"^NK-Dyn-[A-Za-z0-9][A-Za-z0-9_-]{1,39}$")
@@ -118,21 +122,12 @@ def _is_valid_teamwork_bind_pair(clean_child: str, clean_parent: str) -> bool:
 def bind_teamwork_child_cid(
     project_root: Path, child_cid: str, parent_sender_cid: str = ""
 ) -> bool:
-    """Associa in modo esplicito child_cid al pod R4_TEAMWORK attivo previa verifica owner senza wildcard."""
+    """Associa atomicamente child_cid al pod R4_TEAMWORK attivo previa verifica owner senza wildcard."""
     clean_child = str(child_cid or "").strip()
     clean_parent = str(parent_sender_cid or "").strip()
     if not _is_valid_teamwork_bind_pair(clean_child, clean_parent):
         return False
-    state = load_orch_tree_state(project_root)
-    if state.get("active_mode") != "R4_TEAMWORK":
-        return False
-    if str(state.get("owner_cid") or "").strip() != clean_parent:
-        return False
-    existing_tw = str(state.get("teamwork_cid") or "").strip()
-    if existing_tw:
-        return existing_tw == clean_child
-    update_orch_tree_state(project_root, teamwork_cid=clean_child)
-    return True
+    return try_bind_teamwork_child(project_root, clean_child, clean_parent)
 
 
 def _try_bind_teamwork_from_transcript(

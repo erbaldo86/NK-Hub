@@ -6,11 +6,11 @@ Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
 - **Ruolo Ricevente:** `NK-Orchestrator` in modalità passiva `STANDBY`.
 - **Hub Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
 - **Project Root:** `G:/Il mio Drive/Antigravity/NK_Hub`.
-- **Milestone Anchor:** `NK-GEN-9.1.0-CLEAN-CHECKPOINT`.
+- **Milestone Anchor:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT`.
 
 ### 2. Stato Tecnico Verificato
 - **Baseline Test Certificati:** `684` test totali con pass rate `100.0%`.
-- **Workspace State SHA-256:** `b2a4be113a45799d08fa90e0d898415f3bfb68f879907e57a84f09ddd9312ba0`.
+- **Workspace State SHA-256:** `db5a79d2568b0cc71692265bd44a37bf31b5ec79858c9f55bf7c8ea6c9e17c25`.
 - **Modalità Iniziale Gate L0:** `BYPASSED` (`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).
 
 ### 3. Ultima Attività Conclusa
@@ -18,11 +18,11 @@ Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]
 
 ```json
 {
-  "milestone_anchor_id": "NK-GEN-9.1.0-CLEAN-CHECKPOINT",
-  "state_sha256": "b2a4be113a45799d08fa90e0d898415f3bfb68f879907e57a84f09ddd9312ba0",
+  "milestone_anchor_id": "NK-GEN-9.2.0-CLEAN-CHECKPOINT",
+  "state_sha256": "db5a79d2568b0cc71692265bd44a37bf31b5ec79858c9f55bf7c8ea6c9e17c25",
   "baseline_tests": 684,
   "baseline_pass_rate_pct": 100.0,
-  "capsule_lines_summarized": 9,
+  "capsule_lines_summarized": 10,
   "raw_transcript_included": false
 }
 ```

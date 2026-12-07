@@ -1,7 +1,7 @@
-# Guida Rapida all'Installazione 1-Click: NK Hub Generation (v9.1.0)
+# Guida Rapida all'Installazione 1-Click: NK Hub Generation (v9.2.0)
 
-> **Versione Pacchetto:** `v9.1.0` (`v9.1.0-Generation`)  
-> **Milestone Anchor ID:** `NK-GEN-9.1.0-CLEAN-CHECKPOINT` (`S-OMEGA v2.0`, `9` tool MCP e `Grid-7` `91` contratti)  
+> **Versione Pacchetto:** `v9.2.0` (`v9.2.0-Generation`)  
+> **Milestone Anchor ID:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT` (`S-OMEGA v2.0`, `9` tool MCP e `Grid-7` `91` contratti)  
 > **Core Engine ABI:** `1.0.0-Generation`  
 > **Profili Contesto (`8`):** `NK_MODEL_PROFILE=generation` (default), fallback `carbon`; supporta inoltre `carbon_gen`, `neon`, `pro`, `flash`, `argon`, `standard`  
 > **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
@@ -22,7 +22,7 @@
 ### Passo 1: Scarica ed Estrai il Pacchetto ZIP
 Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (es. `Antigravity/`).
 * `.agents/` contiene il bridge zero-discovery (`AGENTS.md`, `plugins.json`, `skills.json`).
-* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v2.0`, `11` skill e `6` agenti Single-SSOT in `nk-gate` (`.agents/` `62.1 KB`).
+* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v2.0`, `11` skill e `6` agenti Single-SSOT in `nk-gate`.
 * `NK Proget/Locale/` ospita le applicazioni locali. `NK Proget/Online/` resta mirror in sola lettura.
 
 ### Passo 2: Esegui lo Script di Installazione Automatica
@@ -42,11 +42,11 @@ bash ./nk_docs_and_setup/install.sh
 *(In alternativa esegui `chmod +x ./nk_docs_and_setup/install.sh && ./nk_docs_and_setup/install.sh`.)*
 
 Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (fallback `carbon`).
-L'installer accetta i `7` profili standard (`generation`, `carbon`, `neon`, `pro`, `flash`, `argon`, `standard`), mentre il motore runtime (`saturation_thresholds.json`) supporta `8` profili includendo `carbon_gen`.
-Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, sincronizza `../.agents/AGENTS.md` da [`root_bridge_AGENTS.md`](root_bridge_AGENTS.md), esegue smoke `== 9` tool MCP e lancia `--verify` e `--strict-verify`.
+L'installer accetta i `7` profili standard (`generation`, `carbon`, `neon`, `pro`, `flash`, `argon`, `standard`). Il runtime supporta `8` profili totali includendo `carbon_gen`.
+Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, sincronizza `../.agents/AGENTS.md`, esegue smoke `== 9` tool e lancia `--strict-verify`.
 
 ### Passo 3: Apri il Workspace e Avvia `NK Hub Generation`
-Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e scrivi in chat uno dei trigger consigliati: **`"avvia generation"`** oppure **`"avvia nk hub"`**.
+Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e scrivi uno dei trigger: **`"avvia generation"`** oppure **`"avvia nk hub"`**.
 
 <details>
 <summary>Tutti i 16 trigger di avvio riconosciuti (8 Generation + 8 Legacy)</summary>
@@ -62,7 +62,7 @@ In poche decine di millisecondi si apre la **Dashboard a `10` Nodi (`[0]`..`[9]`
 
 ## 3. Diagnostica Post-Installazione (`--strict-verify`, `4` Lock & `Grid-7`)
 
-Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP). Le metriche live certificate in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`684/684` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `<= 28.0s`), Statement `91.05%+`, True Branch `82.41%+`, Combined `88.60%+` e `0` SAST critiche su `22` file test (`18` suite `Grid-7` `G0..G6` su `91/91` contratti + `4` file di supporto).
+Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP). Le metriche live in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`684/684` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `<= 28.0s`). Riportano inoltre Statement `91.25%`, True Branch `82.75%`, Combined `88.84%` e `0` SAST critiche su `22` file test (`91/91` contratti).
 
 <details>
 <summary>Comandi diagnostici completi da eseguire in NK_Hub/ (12+ verifiche avanzate)</summary>
@@ -125,4 +125,4 @@ python -B -u scripts/platform_runner.py --pytest-isolated
   .\nk_docs_and_setup\install.ps1
   ```
 * **Python non trovato nel `PATH`:** verifica con `python --version` (`>= 3.11`). Su Windows installa Python da python.org spuntando **"Add python.exe to PATH"** e riapri il terminale.
-* **Crash `0xC000013A` o timeout su Drive FS (`G:\`):** non eseguire mai `pytest` diretto sulla cartella cloud sincronizzata. Lancia sempre `python -B -u scripts/platform_runner.py --pytest-isolated`, che clona in sicurezza su `%TEMP%` (NVMe locale) con `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
+* **Crash `0xC000013A` o timeout su Drive FS (`G:\`):** non eseguire mai `pytest` diretto sulla cartella cloud sincronizzata. Lancia sempre `python -B -u scripts/platform_runner.py --pytest-isolated`, che clona in sicurezza su `%TEMP%` con `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
