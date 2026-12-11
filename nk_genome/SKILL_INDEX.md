@@ -14,7 +14,7 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `18` script
 | ID | Nome | Skill Primaria | Skill | Script | Shard |
 | --- | --- | --- | --- | --- | --- |
 | DOM-01 | GOV_AND_ROUTING | NK-Orchestrator | 1 | 8 | `shards/DOM-01.json` |
-| DOM-02 | IDEATION_AND_ARCH | NK-Ideator | 1 | 0 | `shards/DOM-02.json` |
+| DOM-02 | IDEATION_AND_ARCH | NK-System-Architect | 1 | 0 | `shards/DOM-02.json` |
 | DOM-03 | BUILD_AND_HEAL | NK-Python-Async-Builder | 1 | 3 | `shards/DOM-03.json` |
 | DOM-04 | AUDIT_DAST_AND_RCA | NK-Security-Auditor | 2 | 4 | `shards/DOM-04.json` |
 | DOM-05 | MEMORY_TELEMETRY_AND_DOCS | NK-Scribe-Memory | 1 | 3 | `shards/DOM-05.json` |
@@ -32,6 +32,6 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `18` script
 
 ## 3. Script, Igiene e Lookup
 
-Igiene globale: `33` skill esterne attive su `39` totali.
+Igiene globale: `35` skill esterne attive su `41` totali.
 Dettagli CLI e SHA script risiedono in `shards/DOM-00.json`..`DOM-06.json`.
 Usa `nk_session_handoff.py --verify-registry` per controllo O(1).

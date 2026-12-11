@@ -2,13 +2,13 @@
 
 ## 1. Perimetro e Consolidamento Auditor (`DOM-04`)
 
-Il dominio `DOM-04` esegue validazione SAST `L1..L3`, `QD-INTERNAL-MAX-LOC`, sandbox DAST sharded, SBFL, `6` Gate CRV e `Q_v2` (`NK-GEN-10.0.0`).
+Il dominio `DOM-04` esegue SAST `L1..L3`, AppSec, `QD-INTERNAL-MAX-LOC` (`<= 600`) e `4` invarianti `G_hard` ADR. Gestisce anche sandbox DAST sharded, SBFL, `6` Gate CRV e `Q_v2` (`v10.0-Sovereign-Lean`).
 L'unico auditor nativo read-only (`NK-RSI-Auditor`) opera con `enable_write_tools: false`, `enable_mcp_tools: false` ed `enable_subagent_tools: false`.
 Ogni skill `DOM-04` usa `SKILL.md` compatto e carica `references/mode_*.md` JIT (`retry_caps [0, 0, 0]`).
 
 | ID | Asset `DOM-04` | Tipo | Perimetro (`retry_caps [0, 0, 0]`) |
 | :--- | :--- | :--- | :--- |
-| `S-01` | `NK-Security-Auditor` | Skill (`[2]`, `L0 + L2`, `Producer`) | SAST `L1..L3`, CoVe, DAST sandbox ed RCA Ochiai con [mode_sast_audit.md](../../.agents/skills/NK-Security-Auditor/references/mode_sast_audit.md) |
+| `S-01` | `NK-Security-Auditor` | Skill (`[2]`, `L0 + L2`, `Producer`) | SAST `L1..L3`, AppSec, CoVe, DAST sandbox ed RCA Ochiai con [mode_sast_audit.md](../../.agents/skills/NK-Security-Auditor/references/mode_sast_audit.md) |
 | `S-02` | `NK-Oracle-Evaluator` | Skill (`[3]`, `L0`, `Producer`) | `6` Gate CRV, `1:1`, `3` lock SHA-256 con [mode_oracle_gate.md](../../.agents/skills/NK-Oracle-Evaluator/references/mode_oracle_gate.md) |
 | `A-01` | `NK-RSI-Auditor` | Agente Nativo (`RO GT-14`) | Verificatore unificato SAST/DAST/SBFL, `6` Gate, `q_v2 >= 100.0`, `G_hard == 1` |
 
@@ -24,11 +24,11 @@ Ogni skill `DOM-04` usa `SKILL.md` compatto e carica `references/mode_*.md` JIT 
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Funzioni Critiche |
 | :--- | :--- | :--- | :--- |
-| `M-01` | `scripts/ast_guard_validator.py` | `_internal/ast_guard_validator/` | SAST AST (`0` violazioni), `QD-INTERNAL-MAX-LOC`, `--quality-diff`, `test_anti_megatest_rules` |
-| `M-02` | `scripts/rsi_convergence_engine.py` | `_internal/rsi_convergence_engine/` | `cli.py`, `engine.py`, `ecosystem_verify` (`q_v2 >= 100.0`), `report_signing` HMAC |
+| `M-01` | `scripts/ast_guard_validator.py` | `_internal/ast_guard_validator/` | SAST AST (`0` violazioni), `appsec_engine.py`, `QD-INTERNAL-MAX-LOC`, `--quality-diff` |
+| `M-02` | `scripts/rsi_convergence_engine.py` | `_internal/rsi_convergence_engine/` | `cli.py`, `engine.py`, `ecosystem_verify` (`q_v2 >= 100.0`, `909` test / `95` contratti), `report_signing` HMAC |
 | `M-03` | `scripts/dast_sandbox_runner.py` | `_internal/dast_sandbox_runner/` | Sharding parallelo (`PASS`), `e2e_and_audit`, `fe_shadow`, `staging_overlay_mirror` |
 | `M-05` | `scripts/rsi_convergence_engine.py --sbfl` | `_internal/sbfl_pytest_bridge/` | Spettri Ochiai `--collect-pass-coverage` e `--hybrid-fl` sotto `80` token |
-| `M-06` | `scripts/nk_transcript_tools.py` | `_internal/nk_transcript_tools/` | `lint-ste100`, `report-conflict`, grounding, `oracle-lock` e `transcript_scan.py` |
+| `M-06` | `scripts/nk_transcript_tools.py` | `_internal/nk_transcript_tools/` | `lint-ste100`, `report-conflict`, grounding, `oracle-lock` (`3` lock) e `transcript_scan.py` |
 
 1. L'Orchestratore esegue `scripts/rsi_convergence_engine.py --emit-gt14-bundle --with-dast` salvando in `nk_diagnostics/`.
 2. `NK-RSI-Auditor` legge il bundle via `read_file` ed emette verdetti sotto `1.800` caratteri.

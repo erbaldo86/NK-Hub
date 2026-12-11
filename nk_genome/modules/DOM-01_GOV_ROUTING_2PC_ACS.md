@@ -1,15 +1,15 @@
 # DOM-01: Governance, Routing, Win32 2PC e ACS (`v1.0.0-Generation`)
 
-## 1. Perimetro e Facciate `DOM-01` (`NK-GEN-10.0.0-W2C2-SESSION-ROUTING-DAST`)
+## 1. Perimetro e Facciate `DOM-01` (`v10.0-Sovereign-Lean`, `ADR-0002`)
 
-Il dominio `DOM-01` governa routing `Single-Gate`, `16` shortcut, bootstrap, `Win32 2PC`, schemi IPC, `Tensor-RSI`, `nk-sovereign-mcp` e `ACS`.
-I file Python di servizio rispettano aciclicità Tarjan (`C_k = 0`) e soglia `<= 600` LOC (`QD-INTERNAL-MAX-LOC`).
+Il dominio `DOM-01` governa routing `Single-Gate`, `3-Lane`, `Dual-Track ADR`, `16` shortcut, bootstrap, `Win32 2PC`, `Tensor-RSI`, `nk-sovereign-mcp` e `ACS` su `C:\Antigravity\`.
+I `172` file `.py` in `scripts/` rispettano aciclicità Tarjan (`C_k = 0`) e soglia `<= 600` LOC (`QD-INTERNAL-MAX-LOC`).
 
 | ID | Asset `DOM-01` | Tipo | Perimetro Reale |
 | :--- | :--- | :--- | :--- |
-| `G-01` | `NK-Orchestrator` | Skill (`Hub`) | Orchestrazione `2-Tier` (`11` skill, `6` foglie, `10` nodi), `call_mcp_tool` e `ACS` |
+| `G-01` | `NK-Orchestrator` | Skill (`Hub`) | Orchestrazione `2-Tier` (`6` skill, `4` foglie, `5` nodi), `3-Lane`, `call_mcp_tool` e `ACS` |
 | `G-02` | `scripts/vibe_sprint_router.py` | Facciata CLI | `_internal/vibe_sprint_router/`: `intent_track_classifier`, `prompt_linter`, `router_core` |
-| `G-03` | `scripts/nk_session_handoff.py` | Facciata CLI | `_internal/nk_session_handoff/`: `registry_core`, `ecosystem_scanner`, `registry_taxonomy` |
+| `G-03` | `scripts/adr_engine.py` | Motore `ADR` | Valida `DECISIONS.md` (`ADR-0001/0002`, catena `64-hex`), `4` invarianti `G_hard` e scudo PI 5-layer |
 | `G-04` | `scripts/nk_hook_gate.py` | Facciata Unica | `_internal/nk_hook_gate/`: `--ro-only` zero-import, `pre_invocation`, `cli_dispatch`, `write_gate`, `stop_evidence` |
 | `G-05` | `scripts/win32_2pc_engine.py` | Facciata CLI | `_internal/win32_2pc_engine/`: `promoter`, `canary_preswap`, `tier_classifier` |
 | `G-06` | `scripts/nk_session_bootstrap.py` | Facciata CLI | `_internal/nk_session_bootstrap/`: `preflight`, `preflight_ssot`, `wal_hygiene`, Fast-Stat `TTL 900s` |
@@ -25,9 +25,9 @@ I file Python di servizio rispettano aciclicità Tarjan (`C_k = 0`) e soglia `<=
 * **Legacy:** `avvia ambiente nk`, `avvia nk hub`, `avvia nk`, `avvia hub`, `start nk`, `start hub`, `attiva nk`, `attiva ambiente nk`.
 * **Generation:** `avvia generation`, `avvia nk generation`, `avvia nk hub generation`, `avvia ambiente generation`, `start generation`, `start nk generation`, `attiva generation`, `attiva ambiente generation`.
 
-La difesa Windows (`0xC000013A`) usa `mirror_workspace_to_nvme()`, `nvme_base_cache.py` (`CoW os.link` + `head.json`), `is_temp_workspace` e `PIDFileLock`.
+Su NTFS locale `C:\Antigravity\`, `mirror_workspace_to_nvme()`, `nvme_base_cache.py` (hardlink CoW `os.link` + `head.json`), `is_temp_workspace` e `PIDFileLock` eliminano crash `0xC000013A`.
 
-## 3. Hardening `ACS`, `S-OMEGA v2.0` e Hook Split
+## 3. Hardening `ACS`, `S-OMEGA v2.0`, `3-Lane` e `Dual-Track ADR`
 
 Sotto `python -I -S`, `scripts/nk_hook_gate.py pre-invocation` carica `nk_genome/configs/saturation_thresholds.json` (`250k/375k/480k` token, `150/200/250` step; `velocity_floor=375000`, `velocity_step_floor=185`, `velocity_jump=60000`).
 Il compilatore SSOT estrae `SKILL_ROUTING_RULES` e `DASHBOARD_NODE_MAP` via `nk_common.catalog`.
@@ -35,7 +35,7 @@ Il compilatore SSOT estrae `SKILL_ROUTING_RULES` e `DASHBOARD_NODE_MAP` via `nk_
 1. **Isolamento sessioni:** Salva checkpoint in `nk_tracking/sessions/<conversation_id>/fastguard_<conv_id>.json`.
 2. **Coerenza `Tensor-RSI`:** `cold_warm_bandit.py` e `oracle_bridge.py` usano [oracle_lock.json](../../nk_tracking/oracle_lock.json) (include `nk_genome/configs/tensor_rsi/*.json`) e `saturation_thresholds.json`.
 3. **Hardening `S-OMEGA v2.0`:** `token_broker.py` cattura `expected_head_seq` CAS T0 (`verify_hmac=True`); `canary_preswap` esegue canary un-overlaid e valida `PreToolUse` + `PreInvocation`.
-4. **Matrice `4-Tier` & `nk_git_push`:** `tier_classifier.py` separa `TIER_A`, `TIER_B`, `TIER_C` (`9` prove) e `TIER_REDLINE`; `nk_sovereign_mcp/__init__.py` verifica i lock.
+4. **Matrice `4-Tier`, `3-Lane` & `ADR`:** `tier_classifier.py` separa `TIER_A/B/C/REDLINE`; le lane `DIRECT_RO`/`FAST_LOCAL`/`ORCHESTRATED` attivano `ADR_NONE`, `ADR_LITE` o `ADR_COUNCIL` su `DECISIONS.md`.
 5. **Anchor e Lazy CLI:** `io.py` condivide `sha256` chunked; `win32_2pc_engine.py` e `nk_hook_gate.py` avviano senza import pesanti.
 6. **Foglie acicliche `L0`:** I `3` file in `scripts/schemas/` prevengono cicli Tarjan e rifiutano `NaN` o `Inf`.
 
