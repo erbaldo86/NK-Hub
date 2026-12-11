@@ -6,18 +6,34 @@ Inietta -u nei comandi Python, supporta pytest NVMe detached, Grid TIA e tree-ki
 
 from __future__ import annotations
 
-import json, os, re, shlex, sys  # noqa: F401
+import json, os, shlex, sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+
+def _prepend_pkg_overlay(pkg_obj: object, stg_p: str) -> None:
+    pkg_obj.__path__ = [stg_p] + [p for p in getattr(pkg_obj, "__path__", ()) if os.path.normcase(p) != os.path.normcase(stg_p)]
+
+
+def _evict_prod_nkc_cache(stg_nkc: str) -> None:
+    if not os.path.isfile(os.path.join(stg_nkc, "__init__.py")):
+        return
+    cached = sys.modules.get("_internal.nk_common")
+    c_file = os.path.normcase(os.path.realpath(getattr(cached, "__file__", "") or "")) if cached is not None else ""
+    if cached is not None and not c_file.startswith(os.path.normcase(os.path.realpath(stg_nkc)) + os.sep):
+        for mod_k in [k for k in list(sys.modules) if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")]:
+            sys.modules.pop(mod_k, None)
 
 
 def _prepend_stg_pkg_paths(script_dir: Path) -> None:
     """Prepone i path staged a __path__ di _internal e _internal.nk_common senza duplicati."""
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
-    for pkg_obj, rel in ((_stg_int, "_internal"), (_stg_nkc, "_internal/nk_common")):
-        stg_p = str(script_dir / rel)
-        cur_p = list(getattr(pkg_obj, "__path__", ()))
-        pkg_obj.__path__ = [stg_p] + [p for p in cur_p if os.path.normcase(p) != os.path.normcase(stg_p)]
+    import _internal as _stg_int
+
+    _prepend_pkg_overlay(_stg_int, str(script_dir / "_internal"))
+    _evict_prod_nkc_cache(str(script_dir / "_internal/nk_common"))
+    import _internal.nk_common as _stg_nkc
+
+    _prepend_pkg_overlay(_stg_nkc, str(script_dir / "_internal/nk_common"))
 
 
 def _resolve_prod_scripts_dir(script_dir: Path) -> Path:
@@ -42,14 +58,14 @@ def _ensure_nk_common_paths() -> None:
             sys.path.insert(0, cand_s)
     if script_dir != prod_scripts and (script_dir / "_internal" / "nk_common").is_dir():
         _prepend_stg_pkg_paths(script_dir)
-    from _internal.nk_common.facade_boot import init_nk_facade
+    from _internal.nk_common import init_nk_facade
 
     init_nk_facade(__file__, pkg="platform_runner")
 
 
 _ensure_nk_common_paths()
 
-from _internal.platform_runner.facade_helpers import (  # noqa: E402, F401
+from _internal.platform_runner import (  # noqa: E402, F401
     _BATCH_ARG_METACHARS,
     _UNQUOTED_SHELL_METACHARS,
     _build_cli_parser,
@@ -60,7 +76,42 @@ from _internal.platform_runner.facade_helpers import (  # noqa: E402, F401
     _prepare_argv_no_shell,
     _resolve_grid_isolated_targets,
     _tokenize_command_no_shell,
+    run_cleanup_dev_servers_cli,
+    run_grid_selector_cli,
 )
+
+__all__ = (
+    "_BATCH_ARG_METACHARS",
+    "_UNQUOTED_SHELL_METACHARS",
+    "_build_cli_parser",
+    "_build_shell_command_target",
+    "_build_subprocess_env",
+    "_decode_stream_output",
+    "_ensure_nk_common_paths",
+    "_kill_process_tree_sync",
+    "_normalize_python_command",
+    "_prepare_argv_no_shell",
+    "_prepend_stg_pkg_paths",
+    "_resolve_grid_isolated_targets",
+    "_resolve_prod_scripts_dir",
+    "_run_pytest_isolated_cli",
+    "_tokenize_command_no_shell",
+    "_win32_detached_flags",
+    "main",
+    "reconfigure_streams",
+    "run_cleanup_dev_servers_cli",
+    "run_grid_selector_cli",
+    "safe_subprocess_run",
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in ("load_manifest", "load_grid_manifest", "map_script_to_grid", "select_grid_targets", "audit_grid_caps"):
+        _ensure_nk_common_paths()
+        from _internal.nk_common import grid_tia as _gt
+
+        return _gt.load_grid_manifest if name == "load_manifest" else getattr(_gt, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _win32_detached_flags() -> int:
@@ -162,9 +213,9 @@ def safe_subprocess_run(
 def _run_pytest_isolated_cli(args: object) -> int:
     """Delega l'esecuzione pytest isolata su NVMe al runner detached con supporto Grid TIA e cache."""
     _ensure_nk_common_paths()
-    from _internal.nk_common.facade_boot import resolve_facade_workspace_root
+    from _internal.nk_common import resolve_facade_workspace_root
     from _internal.nk_common.isolated_test_runner import run_detached_pytest
-    from _internal.platform_runner_cache import run_pytest_isolated_with_cache
+    from _internal.platform_runner import run_pytest_isolated_with_cache
     default_ws = Path(resolve_facade_workspace_root(__file__))
     ws_arg = getattr(args, "workspace_root", None)
     ws_root = Path(ws_arg).resolve() if ws_arg else default_ws
@@ -188,13 +239,20 @@ def _run_pytest_isolated_cli(args: object) -> int:
     return int(res.get("exit_code", 1))
 
 
-def main() -> int:
-    """Interfaccia CLI per l'esecuzione protetta di comandi e pytest NVMe isolati."""
-    reconfigure_streams()
-    parser = _build_cli_parser()
-    args = parser.parse_args()
+def _dispatch_submode_cli(args: Any) -> Optional[int]:
     if args.pytest_isolated:
         return _run_pytest_isolated_cli(args)
+    if getattr(args, "cleanup_dev_servers", False) or getattr(args, "lease_op", None):
+        return run_cleanup_dev_servers_cli(args)
+    if getattr(args, "grid_select", False) or getattr(args, "check_grid_caps", False) or getattr(args, "from_staging", False) or (getattr(args, "changed", None) is not None and not args.cmd):
+        _ensure_nk_common_paths()
+        from _internal.nk_common import resolve_facade_workspace_root
+
+        return run_grid_selector_cli(args, Path(resolve_facade_workspace_root(__file__)))
+    return None
+
+
+def _run_command_cli(args: Any, parser: Any) -> int:
     if not args.cmd:
         parser.error("--cmd e' obbligatorio quando --pytest-isolated non e' attivo.")
     if args.overlay_staging:
@@ -216,6 +274,16 @@ def main() -> int:
         sys.stderr.write(stderr if stderr.endswith("\n") else stderr + "\n")
         sys.stderr.flush()
     return rc
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Interfaccia CLI per l'esecuzione protetta di comandi, pytest NVMe isolati, cleanup e Grid TIA."""
+    reconfigure_streams()
+    parser = _build_cli_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if (sub_rc := _dispatch_submode_cli(args)) is not None:
+        return sub_rc
+    return _run_command_cli(args, parser)
 
 
 if __name__ == "__main__":

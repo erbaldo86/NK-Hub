@@ -1,27 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Helper di sanitizzazione metriche, regressioni Ratchet e gate di aggiornamento per ratchet_core."""
+"""Helper di sanitizzazione metriche, regressioni Ratchet, gate e ricalibrazione per ratchet_core."""
 
 from __future__ import annotations
 
+import inspect
 import math
 import operator
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
-from _internal.quality_baseline_manager.constants import (
-    ALLOWED_GRID_IDS,
-    BOUNDED_COUNT_KEYS,
-    CONSTITUTIONAL_GOLDEN_FLOOR,
-    LOWER_IS_BETTER_KEYS,
-    MAX_P0_TESTS,
-    MAX_PYTEST_COVERAGE_DURATION_CEIL,
-    MAX_PYTEST_DURATION_CEIL,
-    MAX_TESTS_PER_GRID,
-    MAX_TOTAL_TESTS_CEIL,
-    REQUIRED_RATCHET_KEYS,
-    _extract_numeric_metric,
-    find_non_finite_metric_keys,
+from _internal.quality_baseline_manager import (
+    ALLOWED_GRID_IDS, BOUNDED_COUNT_KEYS, CONSTITUTIONAL_GOLDEN_FLOOR, INVENTORY_COUNT_KEYS, LOWER_IS_BETTER_KEYS,
+    MAX_P0_TESTS, MAX_PYTEST_COVERAGE_DURATION_CEIL, MAX_PYTEST_DURATION_CEIL, MAX_TESTS_PER_GRID, MAX_TOTAL_TESTS_CEIL,
+    MIN_COMBINED_COVERAGE_FLOOR, MIN_GOLDEN_TESTS_FLOOR, MIN_TRUE_BRANCH_COVERAGE_FLOOR, RECALIBRATED_COUNT_KEYS,
+    REQUIRED_RATCHET_KEYS, _extract_numeric_metric, _facade_attr, extract_baseline_metrics_v1_fallback,
+    find_non_finite_metric_keys, load_baseline, resolve_effective_floors,
 )
-from _internal.quality_baseline_manager.recalibrate_helpers import _allows_authorized_ratchet_down
 
 _DIRECTION_SPECS = {
     "lower_is_better": ("threshold_max", operator.gt, "peggiorata", "<="),
@@ -34,18 +27,23 @@ _COVERAGE_JITTER_KEYS: FrozenSet[str] = frozenset({
     "combined_coverage_pct",
     "branch_coverage_pct",
 })
+_RATCHET_DOWN_COVERAGE_KEYS = {
+    "combined_coverage_pct",
+    "statement_coverage_pct",
+    "true_branch_coverage_pct",
+    "branch_coverage_pct",
+}
 
 
 def _is_finite_num(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
 
 
+_is_finite_number = _is_finite_num
+
+
 def _non_finite_reg(metric_key: str, bound: Any, raw_val: Any, direction: str = "higher_is_better") -> Dict[str, Any]:
-    return {
-        "metric": metric_key, "baseline_value": bound, "current_value": repr(raw_val),
-        "direction": direction, "error_code": "NON_FINITE_METRIC",
-        "message": f"Metrica {metric_key} non finita (NaN/Inf): {raw_val!r}.",
-    }
+    return {"metric": metric_key, "baseline_value": bound, "current_value": repr(raw_val), "direction": direction, "error_code": "NON_FINITE_METRIC", "message": f"Metrica {metric_key} non finita (NaN/Inf): {raw_val!r}."}
 
 
 def _metric_bound(base_info: Any, bound_key: str, fallback: Any) -> Any:
@@ -60,11 +58,8 @@ def _mirror_pass_rate_aliases(clean: Dict[str, Any]) -> None:
 
 
 def _sanitize_and_expand_metrics(current_metrics: Any) -> Dict[str, Any]:
-    clean: Dict[str, Any] = {
-        k: v
-        for k, v in (current_metrics.items() if isinstance(current_metrics, dict) else [])
-        if k not in ("__recalibrate_authorized__", "_recalibrated")
-    }
+    pairs = current_metrics.items() if isinstance(current_metrics, dict) else ()
+    clean: Dict[str, Any] = {k: v for k, v in pairs if k not in ("__recalibrate_authorized__", "_recalibrated")}
     _mirror_pass_rate_aliases(clean)
     return clean
 
@@ -90,10 +85,7 @@ def _collect_missing_required_metrics(baseline_metrics: Dict[str, Any], effectiv
         if _is_key_applicable(req_key, baseline_metrics, effective_metrics) and _extract_numeric_metric(effective_metrics, req_key) is None:
             base_info = baseline_metrics.get(req_key)
             base_val = base_info.get("value") if isinstance(base_info, dict) else base_info
-            missing.append({
-                "metric": req_key, "baseline_value": base_val, "current_value": None,
-                "error_code": "MISSING_REQUIRED_METRIC", "message": f"MISSING_REQUIRED_METRIC: chiave obbligatoria '{req_key}' mancante.",
-            })
+            missing.append({"metric": req_key, "baseline_value": base_val, "current_value": None, "error_code": "MISSING_REQUIRED_METRIC", "message": f"MISSING_REQUIRED_METRIC: chiave obbligatoria '{req_key}' mancante."})
     return missing
 
 
@@ -101,11 +93,7 @@ def _eval_bounded_grid_count(metric_key: str, current_val: float, min_floor: int
     """Valida il conteggio test in modalita griglie chiuse [min_floor .. 1050]."""
     if min_floor <= current_val <= MAX_TOTAL_TESTS_CEIL:
         return None
-    return {
-        "metric": metric_key, "baseline_value": f"[{min_floor}..{MAX_TOTAL_TESTS_CEIL}]",
-        "current_value": current_val, "direction": "bounded_interval",
-        "message": f"Metrica {metric_key} fuori banda Grid-7 ({current_val} vs [{min_floor}..{MAX_TOTAL_TESTS_CEIL}]).",
-    }
+    return {"metric": metric_key, "baseline_value": f"[{min_floor}..{MAX_TOTAL_TESTS_CEIL}]", "current_value": current_val, "direction": "bounded_interval", "message": f"Metrica {metric_key} fuori banda Grid-7 ({current_val} vs [{min_floor}..{MAX_TOTAL_TESTS_CEIL}])."}
 
 
 def _has_valid_coverage_duration(effective_metrics: Dict[str, Any]) -> bool:
@@ -149,23 +137,32 @@ def _is_invalid_metric_val(metric_key: str, current_val: Any, baseline_metrics: 
     return False
 
 
+def _eval_v3_or_bounded_grid(
+    metric_key: str, current_val: Any, effective_metrics: Dict[str, Any],
+    grid_mode: bool, min_tests_floor: int, schema_v3_bounded: bool,
+) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    if schema_v3_bounded and metric_key in INVENTORY_COUNT_KEYS and float(current_val) >= 1.0 and _has_passing_rate_and_zeros(effective_metrics):
+        return True, None
+    if not (grid_mode and metric_key in BOUNDED_COUNT_KEYS):
+        return False, None
+    b_err = _eval_bounded_grid_count(metric_key, float(current_val), min_tests_floor)
+    if b_err is not None:
+        return True, b_err
+    return (True, None) if (schema_v3_bounded and _has_passing_rate_and_zeros(effective_metrics)) else (False, None)
+
+
 def _eval_ratchet_or_bounded_grid(
     metric_key: str, current_val: Any, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any],
     allow_ratchet_down: bool, grid_mode: bool, min_tests_floor: int, min_comb_floor: float, min_branch_floor: float,
+    *, schema_v3_bounded: bool = False,
 ) -> Tuple[bool, Optional[Dict[str, Any]]]:
     if _is_invalid_metric_val(metric_key, current_val, baseline_metrics):
         return True, _non_finite_reg(metric_key, "FINITE", current_val)
     if not _is_finite_num(current_val) or metric_key not in baseline_metrics:
         return True, None
-    if allow_ratchet_down and _allows_authorized_ratchet_down(
-        metric_key, float(current_val), effective_metrics,
-        min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
-    ):
+    if allow_ratchet_down and _allows_authorized_ratchet_down(metric_key, float(current_val), effective_metrics, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor):
         return True, None
-    if grid_mode and metric_key in BOUNDED_COUNT_KEYS:
-        b_err = _eval_bounded_grid_count(metric_key, float(current_val), min_tests_floor)
-        return (True, b_err) if b_err is not None else (False, None)
-    return False, None
+    return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded)
 
 
 def _resolve_reg_direction_and_bound(
@@ -190,13 +187,7 @@ def _is_bound_violation(
     metric_key: str, current_val: Any, bound: Any, spec: Tuple[Any, ...], direction: str,
     min_comb_floor: float, min_branch_floor: float, allow_coverage_jitter: bool = True,
 ) -> bool:
-    if (
-        allow_coverage_jitter
-        and direction == "higher_is_better"
-        and metric_key in _COVERAGE_JITTER_KEYS
-        and _is_finite_num(current_val)
-        and _is_finite_num(bound)
-    ):
+    if allow_coverage_jitter and direction == "higher_is_better" and metric_key in _COVERAGE_JITTER_KEYS and _is_finite_num(current_val) and _is_finite_num(bound):
         const_floor = min_branch_floor if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct") else min_comb_floor
         eff_bound = max(float(const_floor), round(float(bound) - COVERAGE_JITTER_TOLERANCE_PCT, 6))
         if float(current_val) >= eff_bound - 1e-9:
@@ -205,11 +196,11 @@ def _is_bound_violation(
 
 
 def _eval_grid_or_bound_regression(
-    metric_key: str, current_val: Any, base_val: Any, spec: Tuple[Any, ...], bound: Any,
-    direction: str, grid_mode: bool, allow_ratchet_down: bool,
-    *, min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
+    metric_key: str, current_val: Any, base_val: Any, spec: Tuple[Any, ...], bound: Any, direction: str,
+    grid_mode: bool, allow_ratchet_down: bool, *, min_comb_floor: float = 85.0, min_branch_floor: float = 75.0,
+    allow_coverage_jitter: bool = True, schema_v3_bounded: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    if grid_mode and metric_key in BOUNDED_COUNT_KEYS and not allow_ratchet_down and _is_finite_num(base_val) and float(current_val) < float(base_val):
+    if grid_mode and metric_key in BOUNDED_COUNT_KEYS and not allow_ratchet_down and not schema_v3_bounded and _is_finite_num(base_val) and float(current_val) < float(base_val):
         return {"metric": metric_key, "baseline_value": base_val, "current_value": current_val, "direction": direction, "message": f"Metrica {metric_key} {spec[2]}: {base_val} -> {current_val} (atteso >= {base_val})"}
     if not _is_bound_violation(metric_key, current_val, bound, spec, direction, min_comb_floor, min_branch_floor, allow_coverage_jitter=allow_coverage_jitter):
         return None
@@ -217,28 +208,19 @@ def _eval_grid_or_bound_regression(
 
 
 def _eval_single_regression(
-    metric_key: str, raw_curr: Any, baseline_metrics: Dict[str, Any],
-    effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
-    *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR,
-    min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
+    metric_key: str, raw_curr: Any, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
+    *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR, min_comb_floor: float = 85.0,
+    min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True, schema_v3_bounded: bool = False,
 ) -> Optional[Dict[str, Any]]:
     current_val = _metric_bound(raw_curr, "value", raw_curr)
-    handled, short_res = _eval_ratchet_or_bounded_grid(
-        metric_key, current_val, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode, min_tests_floor, min_comb_floor, min_branch_floor
-    )
+    handled, short_res = _eval_ratchet_or_bounded_grid(metric_key, current_val, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode, min_tests_floor, min_comb_floor, min_branch_floor, schema_v3_bounded=schema_v3_bounded)
     if handled:
         return short_res
-    base_val, spec, bound, bound_err = _resolve_reg_direction_and_bound(
-        metric_key, baseline_metrics[metric_key], current_val, effective_metrics
-    )
+    base_val, spec, bound, bound_err = _resolve_reg_direction_and_bound(metric_key, baseline_metrics[metric_key], current_val, effective_metrics)
     if bound_err is not None or spec is None:
         return bound_err
-    default_dir = "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better"
-    direction = _metric_bound(baseline_metrics[metric_key], "direction", default_dir)
-    return _eval_grid_or_bound_regression(
-        metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down,
-        min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter,
-    )
+    direction = _metric_bound(baseline_metrics[metric_key], "direction", "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better")
+    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded)
 
 
 def _validate_single_grid_count(gid: str, raw_cnt: Any) -> Optional[Dict[str, Any]]:
@@ -271,15 +253,11 @@ def _compare_metric_regressions(
     baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR,
     min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
+    schema_v3_bounded: bool = False,
 ) -> List[Dict[str, Any]]:
     regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics)
     for metric_key, raw_curr in effective_metrics.items():
-        if (reg := _eval_single_regression(
-            metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down,
-            grid_mode=grid_mode, min_tests_floor=min_tests_floor,
-            min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
-            allow_coverage_jitter=allow_coverage_jitter,
-        )) is not None:
+        if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded)) is not None:
             regressions.append(reg)
     regressions.extend(_eval_coverage_duration_bound(effective_metrics))
     if grid_mode or "per_grid_counts" in effective_metrics:
@@ -337,3 +315,227 @@ def _validate_legitimate_update_gate(metrics: dict, min_floor: int = CONSTITUTIO
     fail_val = _extract_numeric_metric(metrics, "failed_tests", "tests_failed")
     skip_val = _extract_numeric_metric(metrics, "tests_skipped", "skipped_tests")
     return _check_test_floor_and_rate(tot_val, pass_val, rate_val, min_floor=min_floor) or _check_zero_fail_and_skip(fail_val, skip_val)
+
+
+def _is_below_floor(effective_metrics: Dict[str, Any], floor: float, *keys: str) -> bool:
+    val = _extract_numeric_metric(effective_metrics, *keys)
+    return val is not None and val < floor
+
+
+def _has_passing_coverage_floors(
+    effective_metrics: Dict[str, Any],
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Verifica i floor costituzionali minimi di copertura se presenti nel payload."""
+    if _is_below_floor(effective_metrics, min_comb_floor, "combined_coverage_pct"):
+        return False
+    if _is_below_floor(effective_metrics, min_comb_floor, "statement_coverage_pct"):
+        return False
+    return not _is_below_floor(effective_metrics, min_branch_floor, "true_branch_coverage_pct", "branch_coverage_pct")
+
+
+def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any]) -> bool:
+    """Verifica pass_rate == 100%, zero failed_tests/tests_skipped e duration <= MAX_PYTEST_DURATION_CEIL."""
+    rate_val = _extract_numeric_metric(effective_metrics, "pass_rate_pct", "unit_tests_pass_pct")
+    if rate_val is not None and round(rate_val, 4) < 100.0:
+        return False
+    fail_val = _extract_numeric_metric(effective_metrics, "failed_tests", "tests_failed")
+    skip_val = _extract_numeric_metric(effective_metrics, "tests_skipped", "skipped_tests")
+    if (fail_val is not None and fail_val > 0) or (skip_val is not None and skip_val > 0):
+        return False
+    dur_val = _extract_numeric_metric(effective_metrics, "pytest_duration_s")
+    return not (dur_val is not None and dur_val > MAX_PYTEST_DURATION_CEIL)
+
+
+def _ratchet_allows_test_count_key(
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_tests_floor: int = MIN_GOLDEN_TESTS_FLOOR,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Verifica i floor costituzionali dei test prima di autorizzare allow_ratchet_down."""
+    if not _is_finite_number(current_val) or float(current_val) < min_tests_floor:
+        return False
+    tot_val = _extract_numeric_metric(effective_metrics, "total_golden_tests", "unit_tests_total")
+    pass_val = _extract_numeric_metric(effective_metrics, "unit_tests_passed")
+    if tot_val is not None and (tot_val < min_tests_floor or (pass_val is not None and pass_val != tot_val)):
+        return False
+    return _has_passing_rate_and_zeros(effective_metrics) and _has_passing_coverage_floors(
+        effective_metrics, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+    )
+
+
+def _ratchet_allows_coverage_key(
+    metric_key: str,
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Consente ricalibrazione coverage nel rispetto dei floor attivi."""
+    if not _is_finite_number(current_val):
+        return False
+    comb_val = _extract_numeric_metric(effective_metrics, "combined_coverage_pct")
+    if comb_val is not None and comb_val < min_comb_floor:
+        return False
+    if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct"):
+        return float(current_val) >= min_branch_floor
+    return float(current_val) >= min_comb_floor
+
+
+def _allows_authorized_ratchet_down(
+    metric_key: str,
+    current_val: float,
+    effective_metrics: Dict[str, Any],
+    *,
+    min_tests_floor: int = MIN_GOLDEN_TESTS_FLOOR,
+    min_comb_floor: float = MIN_COMBINED_COVERAGE_FLOOR,
+    min_branch_floor: float = MIN_TRUE_BRANCH_COVERAGE_FLOOR,
+) -> bool:
+    """Consente allow_ratchet_down solo nel rispetto dei floor costituzionali attivi."""
+    if not _is_finite_number(current_val):
+        return False
+    if metric_key == "skills_audited":
+        return float(current_val) > 0
+    if metric_key in RECALIBRATED_COUNT_KEYS:
+        return _ratchet_allows_test_count_key(
+            current_val, effective_metrics,
+            min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+        )
+    if metric_key == "pytest_duration_s":
+        return 0.0 <= float(current_val) <= MAX_PYTEST_DURATION_CEIL
+    if metric_key in _RATCHET_DOWN_COVERAGE_KEYS:
+        return _ratchet_allows_coverage_key(
+            metric_key, current_val, effective_metrics,
+            min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor,
+        )
+    return False
+
+
+def _load_existing_base_metrics(baseline_path: str) -> Dict[str, Any]:
+    load_fn = _facade_attr("load_baseline", load_baseline)
+    try:
+        baseline = load_fn(baseline_path)
+    except (OSError, ValueError):
+        return {}
+    return extract_baseline_metrics_v1_fallback(baseline) if isinstance(baseline, dict) else {}
+
+
+def _carry_clean_baseline_sast(base_metrics: Dict[str, Any], recal_metrics: Dict[str, Any]) -> None:
+    sast_val = _extract_numeric_metric(base_metrics, "sast_critical_violations")
+    if sast_val is not None and sast_val == 0:
+        recal_metrics["sast_critical_violations"] = 0
+
+
+def _check_single_cov_floor(cov_k: str, cov_v: Any, cov_fl: float) -> Optional[dict]:
+    if cov_v is None:
+        return None
+    if not _is_finite_number(cov_v) or float(cov_v) < cov_fl:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: {cov_k}={cov_v} (< {cov_fl} o non finito).", "regressions": []}
+    return None
+
+
+def _attach_optional_cov_metrics(
+    recal_metrics: Dict[str, Any],
+    base_metrics: Dict[str, Any],
+    combined_coverage_pct: Optional[float],
+    statement_coverage_pct: Optional[float],
+    true_branch_coverage_pct: Optional[float],
+    min_comb_floor: float,
+    min_branch_floor: float,
+) -> Optional[dict]:
+    errs = (
+        _check_single_cov_floor(cov_k, cov_v, cov_fl)
+        for cov_k, cov_v, cov_fl in (
+            ("combined_coverage_pct", combined_coverage_pct, min_comb_floor),
+            ("statement_coverage_pct", statement_coverage_pct, min_comb_floor),
+            ("true_branch_coverage_pct", true_branch_coverage_pct, min_branch_floor),
+        )
+    )
+    if (err := next(filter(None, errs), None)) is not None:
+        return err
+    if combined_coverage_pct is not None:
+        recal_metrics["combined_coverage_pct"] = float(combined_coverage_pct)
+    if statement_coverage_pct is not None and (not base_metrics or "statement_coverage_pct" in base_metrics):
+        recal_metrics["statement_coverage_pct"] = float(statement_coverage_pct)
+    if true_branch_coverage_pct is not None and (not base_metrics or "true_branch_coverage_pct" in base_metrics):
+        recal_metrics["true_branch_coverage_pct"] = float(true_branch_coverage_pct)
+    return None
+
+
+def _maybe_set_param(
+    upd_kw: Dict[str, Any], params: Any, has_var: bool, key: str, val: Any, cond: bool = True,
+) -> None:
+    if cond and (has_var or key in params):
+        upd_kw[key] = val
+
+
+def _resolve_recal_upd_kwargs(
+    upd_fn: Any,
+    allow_ratchet_down: bool,
+    reason: Optional[str],
+    governance_token: Optional[str] = None,
+    require_governance_auth: bool = False,
+    governance_already_authorized: bool = False,
+) -> Dict[str, Any]:
+    try:
+        params = inspect.signature(upd_fn).parameters
+        has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params, has_var = {}, False
+    upd_kw: Dict[str, Any] = {}
+    _maybe_set_param(upd_kw, params, has_var, "allow_ratchet_down", allow_ratchet_down)
+    _maybe_set_param(upd_kw, params, has_var, "reason", reason, bool(reason))
+    _maybe_set_param(upd_kw, params, has_var, "governance_token", governance_token, governance_token is not None)
+    _maybe_set_param(upd_kw, params, has_var, "require_governance_auth", True, require_governance_auth)
+    _maybe_set_param(upd_kw, params, has_var, "governance_already_authorized", True, governance_already_authorized)
+    return upd_kw
+
+
+def _build_and_apply_recalibration(
+    baseline_path: str,
+    target_golden_tests: int,
+    allow_ratchet_down: bool,
+    pytest_duration_s: Optional[float],
+    combined_coverage_pct: Optional[float],
+    update_fn: Optional[Callable[..., dict]] = None,
+    *,
+    statement_coverage_pct: Optional[float] = None,
+    true_branch_coverage_pct: Optional[float] = None,
+    reason: Optional[str] = None,
+    governance_token: Optional[str] = None,
+    require_governance_auth: bool = False,
+    governance_already_authorized: bool = False,
+) -> dict:
+    """Costruisce il payload di ricalibrazione Schema v2 completo (incluse stmt/branch) e aggiorna il baseline."""
+    if not _is_finite_number(target_golden_tests):
+        return {"status": "REJECTED", "verdict": "FAIL", "message": "Ricalibrazione rifiutata: target_golden_tests non finito.", "regressions": []}
+    if pytest_duration_s is not None and (not _is_finite_number(pytest_duration_s) or float(pytest_duration_s) > MAX_PYTEST_DURATION_CEIL):
+        return {"status": "REJECTED", "verdict": "FAIL", "message": f"Ricalibrazione rifiutata: pytest_duration_s={pytest_duration_s} (> {MAX_PYTEST_DURATION_CEIL}s o non finito).", "regressions": []}
+    _min_t, min_comb_floor, min_branch_floor, _grid = resolve_effective_floors(baseline_path)
+    base_metrics = _load_existing_base_metrics(baseline_path)
+    recal_metrics: Dict[str, Any] = {
+        "total_golden_tests": target_golden_tests, "unit_tests_total": target_golden_tests,
+        "unit_tests_passed": target_golden_tests, "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0, "failed_tests": 0, "tests_skipped": 0,
+    }
+    if (cov_err := _attach_optional_cov_metrics(
+        recal_metrics, base_metrics, combined_coverage_pct, statement_coverage_pct, true_branch_coverage_pct, min_comb_floor, min_branch_floor
+    )) is not None:
+        return cov_err
+    _carry_clean_baseline_sast(base_metrics, recal_metrics)
+    if pytest_duration_s is not None:
+        recal_metrics["pytest_duration_s"] = float(pytest_duration_s)
+    upd_fn = _facade_attr("update_baseline_metrics", update_fn)
+    if upd_fn is None:
+        return {"status": "REJECTED", "verdict": "FAIL", "message": "update_baseline_metrics non disponibile.", "regressions": []}
+    return upd_fn(
+        baseline_path, recal_metrics,
+        **_resolve_recal_upd_kwargs(
+            upd_fn, allow_ratchet_down, reason, governance_token, require_governance_auth, governance_already_authorized,
+        ),
+    )

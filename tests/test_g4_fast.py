@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Suite Fast Grid-G4 (C-041..C-045, C-047, C-049, C-086) per AST Guard, DAST FS e Oracle L3."""
+"""Suite Fast Grid-G4 (C-041..C-045, C-047, C-049, C-086) per AST Guard e DAST FS."""
 
 from __future__ import annotations
 
 import ast
 import asyncio
-import gc
+import ctypes
 import importlib
 import json
 import os
@@ -23,48 +23,125 @@ from tests.conftest import (
     load_script_by_relpath,
 )
 
+import _internal.ast_guard_validator as agv_models  # noqa: E402
+qd_chk = agv_models
 from _internal.ast_guard_validator import (  # noqa: E402
     cli_helpers as agv_cli,
-    frontend_static_checker as fe_chk,
-    models as agv_models,
-    overlay_helpers as ov_hlp,
-    quality_diff_checker as qd_chk,
+    cli_helpers as fe_chk,
     quality_diff_rules as qd_rules,
-    reexports as agv_reexp,
     sast_call_checks as sast_cc,
-    sast_call_helpers as sast_ch,
     sast_checker as sast_mod,
-    sast_eval,
     sast_expr_eval,
-    sast_node_checks as sast_nc,
-    sast_taint_helpers as sast_th,
-    scope_bindings as sc_bind,
-    scope_branch_helpers as sc_br,
     scope_checker as sc_chk,
     signature_collector as sig_col_mod,
-    structural_loc_rules as loc_rules,
-    test_anti_megatest_rules as am_rules,
     validator as agv_val,
-    validator_helpers as agv_vh,
 )
+sast_eval = sast_expr_eval
+import _internal.dast_sandbox_runner as dast_pkg  # noqa: E402
 from _internal.dast_sandbox_runner import (  # noqa: E402
-    cli as dast_cli,
-    constants as dast_const,
     e2e_and_audit as dast_ea,
     e2e_pytest_helpers as dast_ep,
-    fe_cmd_guard as dast_feg,
-    fuzzer as dast_fuzz,
-    holdout_assets_helpers as dast_hah,
     holdout_verify as dast_hv,
-    process_runner as dast_pr,
     sandbox_fs as dast_sfs,
     staging_overlay as dast_so,
+    staging_overlay as dast_fes,
     win32_job as dast_wj,
 )
-from _internal.nk_common import isolated_test_runner as iso_tr, nvme_mirror_helpers as nvme_mh, nvme_storage_guards as nvme_sg, tas_ssot_io  # noqa: E402
-from _internal.oracle_evaluator_l3 import models_and_dom as ora_dom  # noqa: E402
+from _internal.nk_common import isolated_test_runner as iso_tr, nvme_base_cache as nvme_mh, nvme_storage_guards as nvme_sg, tas_ssot_io  # noqa: E402
 
 pytestmark = [pytest.mark.fast, pytest.mark.grid_g4]
+
+
+def _fake_toolhelp_k32(rows: List[tuple[int, int]], closed: List[int]) -> Any:
+    """Costruisce un finto kernel32 Toolhelp32 per testare _collect_descendant_pids senza OS."""
+    idx = [0]
+
+    def _fill(pe_ptr: Any, row: tuple[int, int]) -> int:
+        pe_ref = ctypes.cast(pe_ptr, ctypes.POINTER(dast_pkg.PROCESSENTRY32)).contents
+        pe_ref.th32ProcessID, pe_ref.th32ParentProcessID = row
+        return 1
+
+    def _first(_snap: Any, pe_ptr: Any) -> int:
+        if not rows:
+            return 0
+        idx[0] = 1
+        return _fill(pe_ptr, rows[0])
+
+    def _next(_snap: Any, pe_ptr: Any) -> int:
+        if idx[0] >= len(rows):
+            return 0
+        cur = rows[idx[0]]
+        idx[0] += 1
+        return _fill(pe_ptr, cur)
+
+    return types.SimpleNamespace(
+        CreateToolhelp32Snapshot=lambda *_a: 123,
+        Process32First=_first,
+        Process32Next=_next,
+        CloseHandle=lambda h: closed.append(int(h.value or 0)) or 1,
+    )
+
+
+def test_g4_w2c2_sandbox_fs_cycle_and_copy_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2C2] Copre _is_sandbox_cycle_dir (nk_sandbox_, temp_res, parent/child) e _copy_tree_to_sandbox reparse."""
+    assert dast_sfs._is_sandbox_cycle_dir(Path("x/nk_sandbox_1")) is True
+    normal = tmp_path / "normal_dir"
+    sb_root = tmp_path / "sb_root"
+    child = sb_root / "sub"
+    sib = tmp_path / "sib"
+    for d in (normal, sb_root, child, sib):
+        d.mkdir(parents=True)
+    sb_res, tmp_res = sb_root.resolve(), tmp_path.resolve()
+    assert dast_sfs._is_sandbox_cycle_dir(normal) is False
+    assert dast_sfs._is_sandbox_cycle_dir(normal, temp_res=normal.resolve()) is True
+    assert dast_sfs._is_sandbox_cycle_dir(sb_root, sb_res, tmp_res) is True
+    assert dast_sfs._is_sandbox_cycle_dir(tmp_path, sb_res, tmp_res) is True
+    assert dast_sfs._is_sandbox_cycle_dir(child, sb_res, tmp_res) is True
+    assert dast_sfs._is_sandbox_cycle_dir(sib, sb_res, tmp_res) is False
+
+    src = tmp_path / "pkg_src"
+    (src / "ok_sub").mkdir(parents=True)
+    (src / "rep_sub").mkdir()
+    (src / "ok_sub" / "a.py").write_text("A = 1\n", encoding="utf-8")
+    (src / "rep_sub" / "b.py").write_text("B = 2\n", encoding="utf-8")
+    sb_dir = tmp_path / "sb_copy"
+    sb_dir.mkdir()
+    sb = types.SimpleNamespace(sandbox_dir=sb_dir)
+    monkeypatch.setattr(dast_sfs, "_is_reparse_entry", lambda p: p.name == "rep_sub")
+    copied = dast_sfs._copy_tree_to_sandbox(sb, src, "pkg")  # type: ignore[arg-type]
+    assert copied == 1
+    assert (sb_dir / "pkg" / "ok_sub" / "a.py").is_file()
+    assert not (sb_dir / "pkg" / "rep_sub").exists()
+
+
+def test_g4_w2c2_win32_job_snapshot_and_fallback() -> None:
+    """[W2C2] Copre _collect_descendant_pids (0/INVALID/chain) e _terminate_process_tree_fallback_impl."""
+    k32_zero = types.SimpleNamespace(CreateToolhelp32Snapshot=lambda *_a: 0)
+    k32_inv = types.SimpleNamespace(CreateToolhelp32Snapshot=lambda *_a: dast_pkg.INVALID_HANDLE_VALUE)
+    assert dast_wj._collect_descendant_pids(k32_zero, 10) == {10}
+    assert dast_wj._collect_descendant_pids(k32_inv, 10) == {10}
+
+    closed_tree: List[int] = []
+    k32_tree = _fake_toolhelp_k32([(999, 1), (30, 20), (20, 10)], closed_tree)
+    assert dast_wj._collect_descendant_pids(k32_tree, 10) == {10, 20, 30}
+    assert closed_tree == [123]
+    assert dast_wj._collect_descendant_pids(_fake_toolhelp_k32([(999, 1)], []), 10) == {10}
+
+    ticks = iter([1.0, 1.0, 1.01, 1.01])
+    sleeps: List[float] = []
+    killed: List[int] = []
+    fake_time = types.SimpleNamespace(perf_counter=lambda: next(ticks), sleep=lambda s: sleeps.append(s))
+    fake_os = types.SimpleNamespace(kill=lambda p, _s: killed.append(p))
+    fake_sys = types.SimpleNamespace(platform="win32")
+    k32_empty = _fake_toolhelp_k32([], [])
+    res = dast_wj._terminate_process_tree_fallback_impl(
+        10,
+        k32_empty,
+        facade_attr_fn=lambda n, d=None: {"sys": fake_sys, "_kernel32": k32_empty, "os": fake_os, "time": fake_time}.get(n, d),
+    )
+    assert res == 2
+    assert killed == [10, 10]
+    assert sleeps == [0.025]
 
 
 def _c042_scan(scope_cls: Any, code: str) -> str:
@@ -226,8 +303,8 @@ def test_c043_sast_evasion_matrix_alias_taint_and_sqli() -> None:
 
 def test_c044_quality_diff_ratchet_and_frontend_lexer(tmp_path: Path) -> None:
     """C-044: Verifica ratchet CC/nesting/except/allowed-files e lexer frontend."""
-    qd_mod = load_script_by_relpath("c044_qd", "scripts/_internal/ast_guard_validator/quality_diff_checker.py")
-    fe_mod = load_script_by_relpath("c044_fe", "scripts/_internal/ast_guard_validator/frontend_static_checker.py")
+    qd_mod = load_script_by_relpath("c044_qd", "scripts/_internal/ast_guard_validator/__init__.py")
+    fe_mod = load_script_by_relpath("c044_fe", "scripts/_internal/ast_guard_validator/cli_helpers.py")
     _check_c044_quality_ratchet(qd_mod)
     _check_c044_allowed_and_frontend(qd_mod, fe_mod, tmp_path)
     taut_v = qd_mod.check_python_quality_diff(
@@ -244,7 +321,7 @@ def test_c044_quality_diff_ratchet_and_frontend_lexer(tmp_path: Path) -> None:
 
 def test_c045_anti_megatest_six_rules_and_exemptions() -> None:
     """C-045: Verifica tutte e 6 le regole AST Anti-Megatest, parametrize/skip e esenzioni."""
-    am_mod = load_script_by_relpath("c045_am", "scripts/_internal/ast_guard_validator/test_anti_megatest_rules.py")
+    am_mod = load_script_by_relpath("c045_am", "scripts/_internal/ast_guard_validator/quality_diff_rules.py")
     assert am_mod.is_canonical_grid_test_path("tests/test_g4_fast.py") is True
     assert am_mod.is_canonical_grid_test_path("tests/test_misc.py") is False
     bad_src = _c045_megatest_sample()
@@ -304,48 +381,15 @@ def test_c047_sandbox_fs_env_sanitization_and_win32_job(isolated_nk_env: Path) -
         assert job_mod._get_process_memory_rss(os.getpid()) > 0
 
 
-def test_c049_oracle_evaluator_l3_dom_lfi_and_cli(isolated_nk_env: Path, tmp_path: Path) -> None:
-    """C-049: Verifica oracle_evaluator_l3 DOM HTML5, expectations JSON/MD e guardia anti-LFI."""
-    ora_mod = load_nk_script_module("oracle_evaluator_l3")
-    ev = ora_mod.DOMOracleEvaluator()
-    rep_ok = ev.evaluate_deltas(
-        "<div><p>First</p><p>Second</p><hr></div>",
-        "<div><p>First<p>Second<hr/></div>",
-    )
-    assert rep_ok.verdict == "PASS"
-    rep_fail = ev.evaluate_deltas("<div id='a'><span>ok</span></div>", "<div id='b'><p>no</p></div>")
-    assert rep_fail.verdict == "FAIL"
-    rep_json = ev.evaluate_deltas(
-        '{"required_tags":["main"],"required_ids":["app"],"required_texts":["Ready"]}',
-        "<main id='app'>Ready</main>",
-    )
-    assert rep_json.verdict == "PASS"
-    with pytest.raises(ValueError):
-        ora_mod.resolve_html_source("../secret.html")
-    with pytest.raises(ValueError):
-        ora_mod.resolve_html_source("\\\\server\\share\\x.html")
-    with pytest.raises(ValueError):
-        ora_mod.resolve_html_source(str(tmp_path / "secret.env"))
-    html_p, exp_p = tmp_path / "actual.html", tmp_path / "expected.html"
-    html_p.write_text("<main id='app'>Ready</main>", encoding="utf-8")
-    exp_p.write_text("<main id='app'>Ready</main>", encoding="utf-8")
-    rc_self, _, _ = call_script_main_captured(ora_mod, ["--html-file", str(html_p), "--json"])
-    assert rc_self == 2
-    rc_ok, out_ok, _ = call_script_main_captured(
-        ora_mod, ["--expected-file", str(exp_p), "--html-file", str(html_p), "--root", str(tmp_path), "--json"]
-    )
-    assert rc_ok == 0
-    assert '"verdict": "PASS"' in out_ok
-
-
 def _eval_ast_expr(expr: str) -> ast.AST:
     """Parsa una singola espressione AST per i test di sast_expr_eval."""
     return ast.parse(expr, mode="eval").body
 
 
 def test_g4_sast_expr_eval_and_reexports_branches(tmp_path: Path) -> None:
-    """Copre rami di sast_expr_eval.py (folding/truthy/falsy/traversal) e reexports.py."""
-    from _internal.ast_guard_validator import models, reexports, sast_checker, sast_expr_eval
+    """Copre rami di sast_expr_eval.py (folding/truthy/falsy/traversal) e signature_collector.py."""
+    import _internal.ast_guard_validator as models
+    from _internal.ast_guard_validator import sast_checker, sast_expr_eval, signature_collector
 
     chk = sast_checker.SASTConstructChecker()
     chk._const_str_vars, chk._const_truthy_vars, chk._const_falsy_vars = {"s": "ab"}, {"t": True}, {"f"}
@@ -366,9 +410,9 @@ def test_g4_sast_expr_eval_and_reexports_branches(tmp_path: Path) -> None:
     b_src = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from missing import X\nfrom a import Child as AliasC, fn\nfrom a import *\n_LAZY_EXPORT_MAP = {'Lz': ('a', 'Child')}\n"
     b_py.write_text(b_src, encoding="utf-8")
     sig_col = load_script_by_relpath("g4_sig_reexp", "scripts/_internal/ast_guard_validator/signature_collector.py").SignatureCollector()
-    roots, cur_dir = reexports._resolve_local_import_roots(str(b_py))
-    reexports._resolve_local_import_exports(ast.parse(b_src), sig_col, roots, cur_dir, False, {b_py.resolve()}, {})
-    cat_res = reexports.validate_pydantic_catalog_records([{"violation_type": models.ViolationType.SAST_VIOLATION, "message": "ok"}, {"bad": 1}], models.GuardViolation)
+    roots, cur_dir = models._resolve_local_import_roots(str(b_py))
+    signature_collector._resolve_local_import_exports(ast.parse(b_src), sig_col, roots, cur_dir, False, {b_py.resolve()}, {})
+    cat_res = signature_collector.validate_pydantic_catalog_records([{"violation_type": models.ViolationType.SAST_VIOLATION, "message": "ok"}, {"bad": 1}], models.GuardViolation)
     assert "AliasC" in sig_col.classes
     assert "Lz" in sig_col.classes
     assert cat_res["valid_records"] == 1
@@ -376,7 +420,8 @@ def test_g4_sast_expr_eval_and_reexports_branches(tmp_path: Path) -> None:
 
 def test_g4_dast_fuzzer_trace_and_pythonpath_branches(tmp_path: Path) -> None:
     """Copre rami di fuzzer.py (_parse_coverage_traces, _resolve_sandbox_pythonpath, kill_process_tree)."""
-    from _internal.dast_sandbox_runner import constants, fuzzer
+    import _internal.dast_sandbox_runner as constants
+    from _internal.dast_sandbox_runner import e2e_pytest_helpers as fuzzer
 
     assert fuzzer._parse_coverage_traces(tmp_path / "missing.json") == ([], [])
     bad_cov = tmp_path / "bad_cov.json"
@@ -402,7 +447,8 @@ def test_g4_dast_fuzzer_trace_and_pythonpath_branches(tmp_path: Path) -> None:
 
 def test_g4_dast_fe_shadow_and_cli_branches(isolated_nk_env: Path, tmp_path: Path) -> None:
     """Copre rami in-process di fe_shadow.py e cli.py senza sottoprocessi reali."""
-    from _internal.dast_sandbox_runner import cli, fe_shadow
+    import _internal.dast_sandbox_runner as cli
+    from _internal.dast_sandbox_runner import staging_overlay as fe_shadow
 
     fe_shadow.assert_no_node_modules_mutation_cmd("npm run test")
     for bad_cmd in ("npm install lodash", "yarn", "cmd /c pnpm add x"):
@@ -425,40 +471,19 @@ def test_g4_dast_fe_shadow_and_cli_branches(isolated_nk_env: Path, tmp_path: Pat
 
 
 def test_g4_sast_taint_helpers_context_and_sql_vectors() -> None:
-    """Copre rami di sast_taint_helpers.py (contesto target, SQL +/%, augassign e shadow)."""
-    from _internal.ast_guard_validator import sast_checker, sast_taint_helpers
+    """Copre rami di sast_expr_eval.py (contesto target, SQL +/%, augassign e shadow)."""
+    from _internal.ast_guard_validator import sast_checker, sast_expr_eval as sast_taint
 
-    assert sast_taint_helpers.classify_target_context("src_app/api.py", False)[3:] == (True, True)
-    assert sast_taint_helpers.classify_target_context("scripts/ast_guard_validator.py", False)[2] is True
-    assert sast_taint_helpers.classify_target_context("scripts/src_app/x.py", False)[3] is False
+    assert sast_taint.classify_target_context("src_app/api.py", False)[3:] == (True, True)
+    assert sast_taint.classify_target_context("scripts/ast_guard_validator.py", False)[2] is True
+    assert sast_taint.classify_target_context("scripts/src_app/x.py", False)[3] is False
     chk = sast_checker.SASTConstructChecker(target_file="src_app/db.py")
-    assert sast_taint_helpers.detect_sql_injection_kind(chk, _eval_ast_expr('"SELECT * FROM u WHERE id=%s" % uid')) == "%-formatting"
-    assert sast_taint_helpers.detect_sql_injection_kind(chk, _eval_ast_expr('"DELETE FROM u WHERE id={}".format(uid)')) == ".format()"
-    assert sast_taint_helpers.detect_sql_injection_kind(chk, _eval_ast_expr('"UPDATE u SET x=" + uid')) == "string concatenation"
-    assert sast_taint_helpers.detect_sql_injection_kind(chk, _eval_ast_expr('"SELECT " + "1"')) is None
+    assert sast_taint.detect_sql_injection_kind(chk, _eval_ast_expr('"SELECT * FROM u WHERE id=%s" % uid')) == "%-formatting"
+    assert sast_taint.detect_sql_injection_kind(chk, _eval_ast_expr('"DELETE FROM u WHERE id={}".format(uid)')) == ".format()"
+    assert sast_taint.detect_sql_injection_kind(chk, _eval_ast_expr('"UPDATE u SET x=" + uid')) == "string concatenation"
+    assert sast_taint.detect_sql_injection_kind(chk, _eval_ast_expr('"SELECT " + "1"')) is None
     assert "execute" in _c043_scan(sast_checker.SASTConstructChecker, 'def q(cur, uid):\n    sql = "SELECT * FROM u "\n    sql += uid\n    cur.execute(sql)\n')
     assert _c043_scan(sast_checker.SASTConstructChecker, 'def g(eval):\n    return eval("1")\n') == []
-
-
-def test_g4_oracle_l3_markdown_expectations_and_dom_diff(isolated_nk_env: Path) -> None:
-    """Copre rami di oracle_evaluator_l3 (Markdown fenced/structured, classi CSS e DOM diff)."""
-    ora_mod = load_nk_script_module("oracle_evaluator_l3")
-    ev = ora_mod.DOMOracleEvaluator()
-    md_pass = ev.evaluate_deltas('# Title\n- <main> #app "Ready"\n', '<main id="app"><h1>Title</h1>Ready</main>', expected_kind="md")
-    assert md_pass.verdict == "PASS"
-    md_fenced = ev.evaluate_deltas("```html\n<div><p>A</p></div>\n```\n", "<div><span>B</span></div>", expected_kind="md")
-    assert md_fenced.verdict == "FAIL"
-    json_fail = ev.evaluate_deltas('{"required_classes":[".btn"],"required_ids":["#miss"]}', '<div class="card">x</div>')
-    assert {d.change_type for d in json_fail.deltas} == {"ATTRIBUTE_MISMATCH"}
-    md_miss = ev.evaluate_deltas('# MissingH\n- <section> "Absent"\n', "<div>other</div>", expected_kind="md")
-    assert {d.change_type for d in md_miss.deltas} == {"TAG_MISMATCH", "REMOVED", "TEXT_MISMATCH"}
-    dom_diff = ev.evaluate_deltas(
-        "<div><p id='1'>a</p><span id='2'>b</span></div>",
-        "<div><p id='1'>x</p><b id='3'>c</b><em id='4'>d</em></div>",
-    )
-    assert {"TEXT_MISMATCH", "ADDED"}.issubset({d.change_type for d in dom_diff.deltas})
-    empty_json = ev.evaluate_deltas('{"note": "empty"}', "<div>ok</div>")
-    assert empty_json.verdict == "FAIL"
 
 
 def test_g4_e2e_and_audit_uses_prod_ast_guard_and_aborts_on_holdout_fail(
@@ -470,7 +495,7 @@ def test_g4_e2e_and_audit_uses_prod_ast_guard_and_aborts_on_holdout_fail(
     repo = tmp_path / "repo_ea"
     (repo / ".staging/scripts/_internal/ast_guard_validator").mkdir(parents=True)
     (repo / ".staging/scripts/ast_guard_validator.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
-    (repo / ".staging/scripts/_internal/ast_guard_validator/overlay_helpers.py").write_text("", encoding="utf-8")
+    (repo / ".staging/scripts/_internal/ast_guard_validator/cli_helpers.py").write_text("", encoding="utf-8")
     (repo / "scripts").mkdir(parents=True)
     (repo / "tests").mkdir(parents=True)
     (repo / "scripts/ok.py").write_text("X = 1\n", encoding="utf-8")
@@ -487,6 +512,9 @@ def test_g4_e2e_and_audit_uses_prod_ast_guard_and_aborts_on_holdout_fail(
         repo, staging_dir=repo / ".staging", profile="evaluator", verify_holdout=True, run_ast_guard=True, run_pytest=True,
     )
     assert (res["passed"], res["holdout_passed"], res["ast_guard"]["executed"], res["pytest"]["executed"], calls) == (False, False, False, False, [])
+    assert ea._single_proc_cov_args(repo, tmp_path, {}, True, None) == ((), {})
+    assert ea._single_proc_cov_args(repo, tmp_path, {}, False, tmp_path / "c.json") == ((), {})
+    assert bool(ea._single_proc_cov_args(repo, tmp_path, {}, True, tmp_path / "c.json")[0]) is True
 
 
 def test_g4_sast_expr_eval_const_collapse_and_traversal() -> None:
@@ -602,19 +630,19 @@ def test_g4_sast_eval_aliases_folding_and_namespace() -> None:
         assert sast_eval.eval_const_str_expr(chk, _eval_ast_expr(expr)) == exp
     assert sast_eval.has_reverse_slice_expr(chk, _eval_ast_expr("reversed('ab')")) is True
     for ns_expr in ("globals()", "getattr(obj, '__globals__')", "obj.__dict__", "d['__builtins__']"):
-        assert sast_eval.is_namespace_expr(chk, _eval_ast_expr(ns_expr)) is True
-    assert sast_eval.is_grant_or_snapshot_expr(chk, _eval_ast_expr("self.grants")) is True
-    assert sast_eval.is_grant_or_snapshot_expr(chk, _eval_ast_expr("items")) is False
+        assert sast_mod.is_namespace_expr(chk, _eval_ast_expr(ns_expr)) is True
+    assert sast_mod.is_grant_or_snapshot_expr(chk, _eval_ast_expr("self.grants")) is True
+    assert sast_mod.is_grant_or_snapshot_expr(chk, _eval_ast_expr("items")) is False
 
 
 def test_g4_scope_bindings_targets_patterns_and_locals() -> None:
     """[C-042] Copre extract_deleted_names, extract_target_names, pattern bindings e collect_func_local_bindings."""
     dels, tgts, pats = set(), set(), set()
-    sc_bind.extract_deleted_names(_eval_ast_expr("(x, [y])"), dels)
-    sc_bind.extract_target_names(_eval_ast_expr("(a, *rest)"), tgts)
+    sc_chk.extract_deleted_names(_eval_ast_expr("(x, [y])"), dels)
+    sc_chk.extract_target_names(_eval_ast_expr("(a, *rest)"), tgts)
     match_ast = ast.parse("match v:\n    case Point(x=px, y=py) as p:\n        pass\n    case [h, *t]:\n        pass\n    case {'k': kv, **mrest}:\n        pass\n").body[0]
     for c in match_ast.cases:  # type: ignore[attr-defined]
-        sc_bind.extract_pattern_bindings(c.pattern, pats)
+        sc_chk.extract_pattern_bindings(c.pattern, pats)
     assert dels == {"x", "y"}
     assert tgts == {"a", "rest"}
     assert {"px", "py", "p", "h", "t", "kv", "mrest"}.issubset(pats)
@@ -626,7 +654,7 @@ def test_g4_scope_bindings_targets_patterns_and_locals() -> None:
         "def nested():\n    hide = 1\n"
     )
     loc, shared, globs, nonlocs = set(), set(), set(), set()
-    sc_bind.collect_func_local_bindings(ast.parse(src).body, loc, shared, globs, nonlocs)
+    sc_chk.collect_func_local_bindings(ast.parse(src).body, loc, shared, globs, nonlocs)
     assert {"g1", "n1", "ps", "item", "w", "wal", "err", "nested"}.issubset(loc)
     assert "hide" not in loc
     assert globs == {"g1"}
@@ -637,12 +665,12 @@ def test_g4_scope_branch_helpers_and_terminates() -> None:
     """[C-042] Copre collect_module_global_bindings, bind_name_with_shared_decls, stmts_terminate, if_merge e type_alias."""
     tree = ast.parse("def f():\n    global gx\n    gx = 1\ndef h():\n    global miss\n")
     chk = sc_chk.ScopeIntegrityChecker(set())
-    sc_br.push_scope_frames(chk, set())
-    sc_br.push_scope_frames(chk, {"acc"}, is_class=False)
-    sc_br.push_scope_frames(chk, set(), is_class=True)
-    sc_br.push_scope_frames(chk, set(), nonlocal_decls={"acc"})
-    sc_br.bind_name_with_shared_decls(chk, "acc")
-    assert (sc_br.collect_module_global_bindings(tree), "acc" in chk.scope_stack[-1], "acc" in chk.scope_stack[2]) == ({"gx"}, True, True)
+    sc_chk.push_scope_frames(chk, set())
+    sc_chk.push_scope_frames(chk, {"acc"}, is_class=False)
+    sc_chk.push_scope_frames(chk, set(), is_class=True)
+    sc_chk.push_scope_frames(chk, set(), nonlocal_decls={"acc"})
+    sc_chk.bind_name_with_shared_decls(chk, "acc")
+    assert (sig_col_mod.collect_module_global_bindings(tree), "acc" in chk.scope_stack[-1], "acc" in chk.scope_stack[2]) == ({"gx"}, True, True)
     term_cases = (
         ("if c:\n    return 1\nelse:\n    raise ValueError()\n", True),
         ("try:\n    return 1\nexcept Exception:\n    return 2\n", True),
@@ -655,12 +683,12 @@ def test_g4_scope_branch_helpers_and_terminates() -> None:
         ("try:\n    a = 1\nexcept E:\n    return 2\nelse:\n    return 3\n", True),
     )
     for src, exp in term_cases:
-        assert sc_br.stmts_terminate(ast.parse(src).body) is exp
+        assert sc_chk.stmts_terminate(ast.parse(src).body) is exp
     chk_e = sc_chk.ScopeIntegrityChecker(set())
     chk_e.scope_stack.clear()
-    sc_br.visit_if_with_branch_merge(chk_e, ast.parse("if True:\n    pass\nelse:\n    1 + 2\n").body[0])  # type: ignore[arg-type]
+    sc_chk.visit_if_with_branch_merge(chk_e, ast.parse("if True:\n    pass\nelse:\n    1 + 2\n").body[0])  # type: ignore[arg-type]
     chk_ta = sc_chk.ScopeIntegrityChecker(set())
-    sc_br.visit_type_alias_impl(chk_ta, types.SimpleNamespace(name="StrAlias", type_params=[types.SimpleNamespace(name="TP")], value=ast.parse("int", mode="eval").body))
+    sc_chk.visit_type_alias_impl(chk_ta, types.SimpleNamespace(name="StrAlias", type_params=[types.SimpleNamespace(name="TP")], value=ast.parse("int", mode="eval").body))
     assert (
         _c042_scan(sc_chk.ScopeIntegrityChecker, "def f(flag):\n    if flag:\n        return 1\n    else:\n        x = 2\n    return x\n"),
         _c042_scan(sc_chk.ScopeIntegrityChecker, "def f(c):\n    if c:\n        x = 1\n    else:\n        raise ValueError()\n    return x\n"),
@@ -714,11 +742,11 @@ def test_g4_quality_diff_rules_all_checks() -> None:
         "    with ctx():\n        try:\n            pass\n        except Exception:\n            pass\n        finally:\n            pass\n"
         "    match x:\n        case 1:\n            return 1\n        case _:\n            return 0\n"
     )
-    from _internal.ast_guard_validator import quality_diff_rule_helpers as qd_hlp
+    from _internal.ast_guard_validator import quality_diff_rules as qd_hlp
 
     fn = ast.parse(src).body[0]
     fn_sil = ast.parse("def f():\n    try:\n        x = 1\n    except:\n        'doc'\n    try:\n        x = 2\n    except ValueError:\n        pass\n    try:\n        x = 3\n    except (ValueError, Exception):\n        ...\n").body[0]
-    assert (qd_rules.compute_cyclomatic_complexity(fn) >= 7, qd_rules.compute_max_nesting(fn), len(qd_rules.find_silent_except_handlers(fn_sil))) == (True, 2, 2)
+    assert (qd_chk.compute_cyclomatic_complexity(fn) >= 7, qd_rules.compute_max_nesting(fn), len(qd_chk.find_silent_except_handlers(fn_sil))) == (True, 2, 2)
     check_cases = (
         (qd_rules._eval_pure_const_node, _eval_ast_expr("5 // 2 == 2 and not False"), (True, True)),
         (qd_rules._eval_pure_const_node, _eval_ast_expr("1 // 0"), (False, None)),
@@ -750,7 +778,7 @@ def test_g4_quality_diff_rules_all_checks() -> None:
         "class Box:\n    @property\n    def v(self) -> int: return 1\n    @v.getter\n    def v(self) -> int: return 1\n    @v.setter\n    def v(self, val: int) -> None: pass\n    @v.deleter\n    def v(self) -> None: pass\n"
         "def dup(): return 1\ndef dup(): return 2\n"
     )
-    metrics = qd_rules.extract_function_metrics(ast.parse(src_m))
+    metrics = qd_chk.extract_function_metrics(ast.parse(src_m))
     assert (metrics["fn"]["cc"] >= 11, metrics["fn"]["nesting"], {"Box.v", "Box.v[getter]", "Box.v[setter]", "Box.v[deleter]", "dup"}.issubset(metrics.keys()), "dup@" in ",".join(metrics)) == (True, 2, True, True)
 
 
@@ -870,12 +898,12 @@ def test_g4_overlay_helpers_roots_deleted_and_merge(tmp_path: Path) -> None:
     ws = tmp_path / "ws_ov"
     (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
     (ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/old.py"]), encoding="utf-8")
-    assert ov_hlp.is_deleted_rel_path("scripts/old/sub.py", {"scripts/old"}) is True
-    assert ov_hlp.is_deleted_rel_path("", set()) is False
-    pr, sr = ov_hlp.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id="l1"), ws, [("all", False)])
+    assert agv_cli.is_deleted_rel_path("scripts/old/sub.py", {"scripts/old"}) is True
+    assert agv_cli.is_deleted_rel_path("", set()) is False
+    pr, sr = agv_cli.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id="l1"), ws, [("all", False)])
     assert pr == ws.resolve()
     assert sr.name == "l1"
-    assert "scripts/old.py" in ov_hlp.load_deleted_manifest_set(ws / ".staging")
+    assert "scripts/old.py" in agv_cli.load_deleted_manifest_set(ws / ".staging")
     ws_m = tmp_path / "ws_merge"
     (ws_m / "scripts").mkdir(parents=True)
     (ws_m / ".staging" / "scripts").mkdir(parents=True)
@@ -885,44 +913,12 @@ def test_g4_overlay_helpers_roots_deleted_and_merge(tmp_path: Path) -> None:
     (ws_m / ".staging" / "scripts" / "new.py").write_text("x=2\n", encoding="utf-8")
     (ws_m / ".staging" / "scripts" / "app.ts").write_text("const a = 1;\n", encoding="utf-8")
     (ws_m / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/del.py"]), encoding="utf-8")
-    py_f, tgts, pr_m, sr_m, dset, err = ov_hlp.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws_m)
-    fe_f = ov_hlp.collect_overlay_frontend_files(tgts, pr_m, sr_m, dset, [".tsx", ".ts"], ["node_modules"])
+    py_f, tgts, pr_m, sr_m, dset, err = agv_cli.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws_m)
+    fe_f = agv_cli.collect_overlay_frontend_files(tgts, pr_m, sr_m, dset, [".tsx", ".ts"], ["node_modules"])
     sub_f = ws_m / "scripts" / "keep.py"
-    pr_f, _sr_f = ov_hlp.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id=None), tmp_path / "no_stg_root", [(str(sub_f), False)])
+    pr_f, _sr_f = agv_cli.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id=None), tmp_path / "no_stg_root", [(str(sub_f), False)])
     assert (err is None, {p.name for p in py_f} == {"keep.py", "new.py"}, [p.name for p in fe_f] == ["app.ts"]) == (True, True, True)
-    assert (pr_f == ws_m.resolve(), ov_hlp._iter_py_entries(None), ov_hlp._iter_py_entries(sub_f), ov_hlp._iter_py_entries(ws_m / ".staging" / "scripts" / "app.ts")) == (True, [], [sub_f], [])
-
-
-def test_g4_oracle_dom_models_and_resolve(tmp_path: Path) -> None:
-    """[C-049] Copre chiusure implicite HTML5, _record_indexed_dom_node, Pydantic strict e resolve_expected_source."""
-    html = (
-        "<ul><li>A<li>B</ul><p>P1<div>D</div><dl><dt>T<dd>D</dl>"
-        "<select><optgroup><option>1<option>2<optgroup><option>3</select>"
-        "<table><tbody><tr><th>H<td>C<tr><td>D<tfoot><tr><td>F</table>"
-        "<script>ignored_js()</script><style>.x{}</style><br/>"
-    )
-    p = ora_dom._DOMBuilderParser()
-    p.feed(html)
-    p.close()
-    txt = ora_dom._extract_subtree_text(p.root)
-    assert "ignored_js" not in txt
-    assert "A" in txt
-    assert "F" in txt
-    node = ora_dom.DOMNode(tag="h1", attrs={"id": "t1", "class": "hero bold"}, text="Hello")
-    tags, ids, classes, texts, headings = set(), set(), set(), [], {}
-    ora_dom._record_indexed_dom_node(node, tags, ids, classes, texts, headings)
-    assert {"tag": "h1" in tags, "id": "t1" in ids, "cls": {"hero", "bold"}.issubset(classes), "h": headings["h1"]} == {"tag": True, "id": True, "cls": True, "h": ["Hello"]}
-    with pytest.raises(Exception):
-        ora_dom.DOMDeltaItem(change_type="ADDED", path="/", extra=1)  # type: ignore[call-arg]
-    ora_mod = load_nk_script_module("oracle_evaluator_l3")
-    assert ora_mod.resolve_html_source("<div>raw</div>") == "<div>raw</div>"
-    md_f = tmp_path / "exp.md"
-    md_f.write_text("# Header\n", encoding="utf-8")
-    txt_exp, kind = ora_mod.resolve_expected_source(str(md_f), allowed_roots=[tmp_path])
-    assert kind == "md"
-    assert "# Header" in txt_exp
-    with pytest.raises((ValueError, FileNotFoundError)):
-        ora_mod.resolve_html_source(str(tmp_path / "missing.html"), allowed_roots=[tmp_path])
+    assert (pr_f == ws_m.resolve(), agv_cli._iter_py_entries(None), agv_cli._iter_py_entries(sub_f), agv_cli._iter_py_entries(ws_m / ".staging" / "scripts" / "app.ts")) == (True, [], [sub_f], [])
 
 
 def test_g4_dast_sandbox_fs_paths_and_env(tmp_path: Path) -> None:
@@ -930,8 +926,8 @@ def test_g4_dast_sandbox_fs_paths_and_env(tmp_path: Path) -> None:
     for bad in ("", "a\x00b", "C:rel", "//server/share/x", "a/../b"):
         with pytest.raises(ValueError):
             dast_sfs._resolve_confined_sandbox_path(tmp_path, bad)
-    cfg = dast_const.SandboxConfig(timeout_sec=3.0, max_memory_mb=128, trace_coverage=True)
-    rep = dast_const.SandboxTelemetryReport(
+    cfg = dast_pkg.SandboxConfig(timeout_sec=3.0, max_memory_mb=128, trace_coverage=True)
+    rep = dast_pkg.SandboxTelemetryReport(
         sandbox_id="sb1", sandbox_dir=".", command=["py"], exit_code=0,
         duration_sec=0.1, peak_memory_bytes=0, timed_out=False, memory_exceeded=False,
         stdout="", stderr="", success=True,
@@ -943,20 +939,20 @@ def test_g4_dast_sandbox_fs_paths_and_env(tmp_path: Path) -> None:
         cfg.trace_coverage,
         rep.sandbox_id,
         dast_wj._resume_process_primary_thread(0),
-        isinstance(dast_const.win32_detached_flags(), int),
+        isinstance(dast_pkg.win32_detached_flags(), int),
     ) == (True, False, True, True, "sb1", False, True)
 
 
 def test_g4_dast_process_runner_paths_and_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-047] Copre resolve_dast_report_path, write_atomic_dast_report, _dir_exceeds_bytes e ignore."""
-    p_dir = dast_pr.resolve_dast_report_path(explicit_output=tmp_path)
-    p_slash = dast_pr.resolve_dast_report_path(explicit_output=f"{tmp_path}/")
-    p_lane = dast_pr.resolve_dast_report_path(tmp_path, lane_id="l_g4", repo_root=tmp_path)
-    ok_p = dast_pr.write_atomic_dast_report({"ok": True}, tmp_path, explicit_output=tmp_path / "out.json")
+    p_dir = dast_pkg.resolve_dast_report_path(explicit_output=tmp_path)
+    p_slash = dast_pkg.resolve_dast_report_path(explicit_output=f"{tmp_path}/")
+    p_lane = dast_pkg.resolve_dast_report_path(tmp_path, lane_id="l_g4", repo_root=tmp_path)
+    ok_p = dast_pkg.write_atomic_dast_report({"ok": True}, tmp_path, explicit_output=tmp_path / "out.json")
     assert (p_dir.name.startswith("dast_report_"), p_slash.name.startswith("dast_report_"), "l_g4" in p_lane.name, ok_p.is_file()) == (True, True, True, True)
-    monkeypatch.setattr(dast_pr, "atomic_write_json", lambda *_a, **_k: (False, "reparse blocked"))
+    monkeypatch.setattr(dast_pkg, "atomic_write_json", lambda *_a, **_k: (False, "reparse blocked"))
     with pytest.raises(OSError, match="reparse blocked"):
-        dast_pr.write_atomic_dast_report({"ok": False}, tmp_path, explicit_output=tmp_path / "fail.json")
+        dast_pkg.write_atomic_dast_report({"ok": False}, tmp_path, explicit_output=tmp_path / "fail.json")
     base = tmp_path / "base"
     (base / "data").mkdir(parents=True)
     (base / "data" / "big.bin").write_bytes(b"0" * 50)
@@ -1014,29 +1010,29 @@ def test_g4_dast_process_runner_job_isolation(tmp_path: Path, monkeypatch: pytes
         Popen=lambda *_a, **_k: _FakeJobProc(killed, timeout=True),
         run=_raise_os,
     )
-    monkeypatch.setattr(dast_pr, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=False))
+    monkeypatch.setattr(dast_wj, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=False))
     with pytest.raises(OSError, match="AssignProcessToJobObject"):
-        dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
+        dast_wj._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
     assert "kill" in killed
     killed.clear()
-    monkeypatch.setattr(dast_pr, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=True))
+    monkeypatch.setattr(dast_wj, "_facade_attr", _make_fake_job_facade(fake_sub, killed, allow_attach=True))
     with pytest.raises(subprocess.TimeoutExpired):
-        dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
+        dast_wj._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
     assert "kill" in killed and "_terminate_process_tree_fallback" in killed
 
-    assert dast_pr.build_traced_command(tmp_path, ["echo", "1"], None, False, {}, tmp_path / "c.json") == ["echo", "1"]
+    assert dast_ep.build_traced_command(tmp_path, ["echo", "1"], None, False, {}, tmp_path / "c.json") == ["echo", "1"]
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "helper_entry").write_text("x = 2\n", encoding="utf-8")
     env: dict[str, str] = {}
     cov_f = tmp_path / "cov.json"
-    cmd_abs = dast_pr.build_traced_command(tmp_path, [sys.executable, "-B", "-u", str(tmp_path / "app.py"), "--flag"], "app.py", True, env, cov_f)
-    cmd_empty = dast_pr.build_traced_command(tmp_path, [sys.executable], "app.py", True, env, cov_f)
-    cmd_match = dast_pr.build_traced_command(tmp_path, [sys.executable, "app.py", "--x"], "app.py", True, env, cov_f)
-    cmd_exist = dast_pr.build_traced_command(tmp_path, [sys.executable, "helper_entry", "--y"], "app.py", True, env, cov_f)
-    cmd_esc = dast_pr.build_traced_command(tmp_path, [sys.executable, "../escape", "--y"], "app.py", True, env, cov_f)
-    cmd_miss = dast_pr.build_traced_command(tmp_path, [sys.executable, "missing_entry", "--y"], "app.py", True, env, cov_f)
-    cmd_nonpy = dast_pr.build_traced_command(tmp_path, ["sub.py", "--z"], "app.py", True, env, cov_f)
-    cmd_m = dast_pr.build_traced_command(tmp_path, [sys.executable, "-m", "mod"], "app.py", True, env, cov_f)
+    cmd_abs = dast_ep.build_traced_command(tmp_path, [sys.executable, "-B", "-u", str(tmp_path / "app.py"), "--flag"], "app.py", True, env, cov_f)
+    cmd_empty = dast_ep.build_traced_command(tmp_path, [sys.executable], "app.py", True, env, cov_f)
+    cmd_match = dast_ep.build_traced_command(tmp_path, [sys.executable, "app.py", "--x"], "app.py", True, env, cov_f)
+    cmd_exist = dast_ep.build_traced_command(tmp_path, [sys.executable, "helper_entry", "--y"], "app.py", True, env, cov_f)
+    cmd_esc = dast_ep.build_traced_command(tmp_path, [sys.executable, "../escape", "--y"], "app.py", True, env, cov_f)
+    cmd_miss = dast_ep.build_traced_command(tmp_path, [sys.executable, "missing_entry", "--y"], "app.py", True, env, cov_f)
+    cmd_nonpy = dast_ep.build_traced_command(tmp_path, ["sub.py", "--z"], "app.py", True, env, cov_f)
+    cmd_m = dast_ep.build_traced_command(tmp_path, [sys.executable, "-m", "mod"], "app.py", True, env, cov_f)
     pairs = (
         ("_nk_trace_harness.py" in cmd_abs[2], True),
         ("--flag" in cmd_abs, True),
@@ -1047,7 +1043,7 @@ def test_g4_dast_process_runner_job_isolation(tmp_path: Path, monkeypatch: pytes
         ((Path(cmd_esc[4]).name, "../escape" in cmd_esc), ("app.py", True)),
         ((Path(cmd_miss[4]).name, "missing_entry" in cmd_miss), ("app.py", True)),
         ((Path(cmd_nonpy[4]).name, "--z" in cmd_nonpy), ("sub.py", True)),
-        (("-m" in cmd_m, ast.parse(dast_pr._generate_trace_harness_script()) is not None), (True, True)),
+        (("-m" in cmd_m, ast.parse(dast_ep._generate_trace_harness_script()) is not None), (True, True)),
     )
     for got, exp in pairs:
         assert got == exp
@@ -1065,7 +1061,7 @@ def test_g4_dast_holdout_verify_locks_and_manifest(tmp_path: Path) -> None:
     (sb / "tests").mkdir(parents=True)
     t_f = sb / "tests" / "t.py"
     t_f.write_text("ok\n", encoding="utf-8")
-    t_sha = dast_hah.compute_lf_sha256(t_f)
+    t_sha = dast_hv.compute_lf_sha256(t_f)
     assert dast_hv._check_single_locked_entry(sb, sb.resolve(), "t.py", t_sha, set(), set()) == (1, [], [])
     assert "missing_locked" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "abs.py", t_sha, set(), set())[2][0]
     assert "escaped_lock_path" in dast_hv._check_single_locked_entry(sb, sb.resolve(), "../../x.py", "a" * 64, set(), set())[2][0]
@@ -1097,20 +1093,20 @@ def test_g4_dast_holdout_verify_sandbox_and_assets(tmp_path: Path) -> None:
     res = dast_hv.verify_sandbox_holdouts(ws, sb, "evaluator", [], [])
     assert res["passed"] is False
     assert len(res["errors"]) >= 1
-    assert dast_hah._is_protected_holdout_path("tests/evals/x.json", False) is True
-    assert dast_hah._is_protected_holdout_path("tests/test_a.py", False) is False
-    assert dast_hah._is_protected_holdout_path("tests/test_a.py", True) is True
+    assert dast_hv._is_protected_holdout_path("tests/evals/x.json", False) is True
+    assert dast_hv._is_protected_holdout_path("tests/test_a.py", False) is False
+    assert dast_hv._is_protected_holdout_path("tests/test_a.py", True) is True
     suite_d = tmp_path / "suite"
     suite_d.mkdir()
-    assert len(dast_hah._validate_suite_dir(suite_d, False)) == 1
+    assert len(dast_hv._validate_suite_dir(suite_d, False)) == 1
     (suite_d / "bad.json").write_text("{", encoding="utf-8")
-    assert len(dast_hah._validate_suite_dir(suite_d, False)) == 1
+    assert len(dast_hv._validate_suite_dir(suite_d, False)) == 1
     p_oh, s_oh = tmp_path / "p_oh", tmp_path / "s_oh"
     p_oh.mkdir()
     s_oh.mkdir()
     (p_oh / "h.json").write_text('{"a": 1}', encoding="utf-8")
     (s_oh / "extra.json").write_text("{", encoding="utf-8")
-    assert len(dast_hah._collect_holdout_pair_errors(p_oh, s_oh, True)) >= 2
+    assert len(dast_hv._collect_holdout_pair_errors(p_oh, s_oh, True)) >= 2
 
 
 def test_g4_w3_nk_common_temp_ws_and_pytest_summary(tmp_path: Path) -> None:
@@ -1141,14 +1137,14 @@ def test_g4_ast_guard_sast_constants_and_taint() -> None:
     )
     chk = sast_mod.SASTConstructChecker()
     chk._scope_stack = [{"locals": {"a"}, "sql_taint": {"a"}}]
-    before_taint = sast_th.resolve_tainted_sql_name(chk, "a")
-    sast_th.update_sql_taint_for_name(chk, "a", _eval_ast_expr("'safe'"))
+    before_taint = sast_expr_eval.resolve_tainted_sql_name(chk, "a")
+    sast_expr_eval.update_sql_taint_for_name(chk, "a", _eval_ast_expr("'safe'"))
     assert (
         syn.is_valid,
         syn.violations[0].violation_type.value,
         "execute" in _c043_scan(sast_mod.SASTConstructChecker, src, target_file="src_app/q.py"),
         before_taint,
-        sast_th.resolve_tainted_sql_name(chk, "a"),
+        sast_expr_eval.resolve_tainted_sql_name(chk, "a"),
     ) == (False, "SYNTAX_ERROR", True, "tainted variable", None)
 
 
@@ -1156,8 +1152,8 @@ def test_wd1_dast_g45_dyn03_signing_and_job_limits(
     isolated_nk_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[W_D1] Verifica G45-08 reparse/ignore, DYN-03 args, npm dedupe, job limits e firma HMAC report DAST."""
-    from _internal.dast_sandbox_runner import fe_cmd_guard
-    from _internal.nk_common.report_signing import verify_report_payload
+    from _internal.dast_sandbox_runner import staging_overlay as fe_cmd_guard
+    from _internal.nk_common.command_ledger import verify_report_payload
 
     _ = isolated_nk_env
     assert dast_ep._build_sandbox_pytest_args("builder", ["tests/evals"]) == ("-q", "--tb=short", "--import-mode=importlib", "-k", "not test_skill_evals_golden_set")
@@ -1176,7 +1172,7 @@ def test_wd1_dast_g45_dyn03_signing_and_job_limits(
     captured: list[tuple[int, int]] = []
     fake_k32 = types.SimpleNamespace(SetInformationJobObject=lambda _h, _c, _p, _s: captured.append((_c, _s)) or True, CloseHandle=lambda _h: True)
     assert dast_wj._configure_kill_on_close_job(fake_k32, 11, max_memory_bytes=4096, max_active_processes=8) is True
-    assert captured and captured[0][0] == dast_const.JobObjectExtendedLimitInformation
+    assert captured and captured[0][0] == dast_pkg.JobObjectExtendedLimitInformation
 
     ws = tmp_path / "ws_sig"
     (ws / "scripts").mkdir(parents=True)
@@ -1189,11 +1185,12 @@ def test_wd1_dast_g45_dyn03_signing_and_job_limits(
 
 
 def test_wd1_heal_cache_and_memory_hardening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[W_D1] Verifica EX-11 Healing confinamento/orphan cleanup, hit_count/finalizer API Cache e Unicode/WAL Memory."""
-    from _internal.healing_snapshot_rollback.manager_and_cli import HealingSnapshotManager
-    from _internal.healing_snapshot_rollback.models_and_io import FileSnapshot, _restore_single_entry
-    from _internal.memory_3tier_engine import engine_core as mem_ec, search_bm25_dense as mem_bm
-    from deterministic_api_cache import DeterministicApiCache
+    """[W_D1] Verifica EX-11 Healing confinamento/orphan cleanup e Unicode/WAL Memory."""
+    _ = monkeypatch
+    from _internal.healing_snapshot_rollback import HealingSnapshotManager
+    from _internal.healing_snapshot_rollback import FileSnapshot, _restore_single_entry
+    from _internal import memory_3tier_engine as mem_bm
+    from _internal.memory_3tier_engine import engine_core as mem_ec
 
     repo = tmp_path / "heal_repo"
     repo.mkdir()
@@ -1205,18 +1202,6 @@ def test_wd1_heal_cache_and_memory_hardening(tmp_path: Path, monkeypatch: pytest
     orphan_d.mkdir()
     mgr.cleanup()
     assert not orphan_d.exists()
-
-    monkeypatch.delenv("NK_FORCE_NETWORK_REFRESH", raising=False)
-    cache = DeterministicApiCache(db_path=tmp_path / "api_wd1.db", ttl_seconds=60.0)
-    cache.set("https://api.test/v1", 200, "ok", headers={"X-Test": "1"})
-    hits_before = cache.get_stats()["total_hits"]
-    assert cache.get("https://api.test/v1") == (200, "ok", {"X-Test": "1"})
-    assert cache.get_stats()["total_hits"] == hits_before + 1
-    with cache._connection() as conn:
-        conn.execute("UPDATE api_cache SET response_headers = '{bad' WHERE endpoint = 'https://api.test/v1'")
-    assert cache.get("https://api.test/v1")[2] == {}  # type: ignore[index]
-    del cache
-    gc.collect()
 
     assert "perché" in mem_bm.PureBM25(["perché test"])._tokenize("perché perché")
     assert mem_bm._has_significant_overlap("perché", "perché si") is True
@@ -1239,23 +1224,23 @@ def test_g4_scope_branch_helpers_global_nonlocal_and_ann() -> None:
         "    g_ann: int = 1\n"
         "    def nested():\n        global g_skip\n        g_skip = 1\n"
     )
-    bound = sc_br.collect_module_global_bindings(ast.parse(src_g))
+    bound = sig_col_mod.collect_module_global_bindings(ast.parse(src_g))
     assert {"g_imp", "g_from", "g_fn", "g_for", "g_with", "g_exc", "g_ann"}.issubset(bound)
     chk = sc_chk.ScopeIntegrityChecker(set())
     chk.deleted_stack[0].add("gx")
-    sc_br.push_scope_frames(chk, {"acc"}, is_class=False)
-    sc_br.push_scope_frames(chk, set(), is_class=True)
-    sc_br.push_scope_frames(chk, set(), global_decls={"gx"}, nonlocal_decls={"acc"})
-    sc_br.bind_name_with_shared_decls(chk, "gx")
-    sc_br.bind_name_with_shared_decls(chk, "acc")
+    sc_chk.push_scope_frames(chk, {"acc"}, is_class=False)
+    sc_chk.push_scope_frames(chk, set(), is_class=True)
+    sc_chk.push_scope_frames(chk, set(), global_decls={"gx"}, nonlocal_decls={"acc"})
+    sc_chk.bind_name_with_shared_decls(chk, "gx")
+    sc_chk.bind_name_with_shared_decls(chk, "acc")
     assert "gx" in chk.scope_stack[0] and "gx" not in chk.deleted_stack[0]
     assert "acc" in chk.scope_stack[1] and "acc" not in chk.scope_stack[2]
     ann_fn = ast.parse("def h[T](a: int, *args: str, **kw: bytes) -> T:\n    return a\n").body[0]
     chk_ann = sc_chk.ScopeIntegrityChecker(set())
-    sc_br.visit_func_annotations_impl(chk_ann, ann_fn, {"T"})  # type: ignore[arg-type]
+    sc_chk.visit_func_annotations_impl(chk_ann, ann_fn, {"T"})  # type: ignore[arg-type]
     assert chk_ann.violations == []
     chk_ann._has_future_annotations = True
-    sc_br.visit_func_annotations_impl(chk_ann, ast.parse("def bad(x: MissingType) -> MissingRet: pass").body[0], set())  # type: ignore[arg-type]
+    sc_chk.visit_func_annotations_impl(chk_ann, ast.parse("def bad(x: MissingType) -> MissingRet: pass").body[0], set())  # type: ignore[arg-type]
     assert chk_ann.violations == []
 
 
@@ -1290,8 +1275,8 @@ def test_g4_sast_call_helpers_kwargs_and_yaml() -> None:
     pr_res = _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.run(['ok'], shell=effective_shell)\n", target_file="scripts/platform_runner.py")
     assert pr_res == []
 
-    assert sast_nc._is_standalone_dangerous_attr("os.execv") is True
-    assert sast_nc._is_standalone_dangerous_attr("os.path") is False
+    assert sast_mod._is_standalone_dangerous_attr("os.execv") is True
+    assert sast_mod._is_standalone_dangerous_attr("os.path") is False
     cases = (
         ("p = '..' / sub\n", "scripts/a.py", "Path.traversal"),
         ("k = 'PYTEST_' + 'CURRENT_TEST'\n", "scripts/a.py", "SAST-GAMING-D01"),
@@ -1329,15 +1314,15 @@ def test_g4_anti_megatest_rules_branches() -> None:
     )
     tree = ast.parse(src)
     fn_mix = tree.body[0]
-    assert am_rules.compute_test_control_cc(fn_mix) >= 6
-    assert am_rules.count_unpacked_logical_asserts(fn_mix) == 5
-    viols = am_rules.check_test_file_anti_megatest(tree, src, "tests/test_g4_fast.py")
+    assert qd_rules.compute_test_control_cc(fn_mix) >= 6
+    assert qd_rules.count_unpacked_logical_asserts(fn_mix) == 5
+    viols = qd_rules.check_test_file_anti_megatest(tree, src, "tests/test_g4_fast.py")
     rids = {v.rule_id for v in viols}
     fan_src = "from scripts import a, b, c, d\ndef test_big_fan():\n" + "".join(f"    assert {i} != 0\n" for i in range(16))
     nest_src = "def test_dn(x):\n    if x:\n        while x:\n            try:\n                assert x\n            except Exception:\n                pass\n"
-    rids_extra = {v.rule_id for v in am_rules.check_test_file_anti_megatest(ast.parse(fan_src + nest_src), fan_src + nest_src, "tests/test_g4_fast.py")}
+    rids_extra = {v.rule_id for v in qd_rules.check_test_file_anti_megatest(ast.parse(fan_src + nest_src), fan_src + nest_src, "tests/test_g4_fast.py")}
     assert ({"QD-TEST-CONTROL-CC", "QD-TEST-PARAM-LIMIT"}.issubset(rids), {"QD-TEST-ASSERT-BUDGET", "QD-TEST-NESTING"}.issubset(rids_extra)) == (True, True)
-    assert am_rules._is_test_exempt("NK_Hub/tests/test_g4_fast.py", "tests/test_g4_fast.py", "test_mix", ("no_colons", "other.py::test_mix", "test_g4_fast.py::test_mix")) is True
+    assert qd_rules._is_test_exempt("NK_Hub/tests/test_g4_fast.py", "tests/test_g4_fast.py", "test_mix", ("no_colons", "other.py::test_mix", "test_g4_fast.py::test_mix")) is True
 
 
 def test_g4_dast_win32_job_errors_and_rss(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1388,7 +1373,7 @@ def test_g4_dast_win32_job_errors_and_rss(monkeypatch: pytest.MonkeyPatch) -> No
         (dast_wj._create_kill_on_close_job(), None),
         (dast_wj._assign_pid_to_job(17, 123), False),
     ])
-    rss_st = dast_const._RSSMonitorState()
+    rss_st = dast_pkg._RSSMonitorState()
     rss_st.last_scan_ts = 100.0
     rss_st.rss_cache[99] = 4096
     p_child = types.SimpleNamespace(memory_info=lambda: types.SimpleNamespace(rss=200))
@@ -1432,20 +1417,20 @@ def test_g4_dast_cli_helpers_and_poc_classification(tmp_path: Path, capsys: pyte
         (1, "", "AssertionError: fail", False, False, "EXPLOIT_CONFIRMED"),
     )
     for rc, out, err, to, me, exp in poc_cases:
-        assert dast_cli.classify_poc_outcome(rc, out, err, to, me) == exp
+        assert dast_pkg.classify_poc_outcome(rc, out, err, to, me) == exp
     ns_no = types.SimpleNamespace(verify_holdout=False, overlay_staging=None, profile="builder", json=False)
-    assert dast_cli._prepare_verify_holdout_args(ns_no, sys) is None
+    assert dast_pkg._prepare_verify_holdout_args(ns_no, sys) is None
     ns_bad = types.SimpleNamespace(verify_holdout=True, overlay_staging=None, profile="builder", json=False)
-    assert dast_cli._prepare_verify_holdout_args(ns_bad, sys) == 1
+    assert dast_pkg._prepare_verify_holdout_args(ns_bad, sys) == 1
     assert "evaluator" in capsys.readouterr().err
     ns_ok = types.SimpleNamespace(verify_holdout=True, overlay_staging=None, profile="evaluator", json=False)
-    assert dast_cli._prepare_verify_holdout_args(ns_ok, sys) is None and ns_ok.overlay_staging is not None
-    kw = dast_cli._build_overlay_call_kwargs(types.SimpleNamespace(staging_dir=str(tmp_path), profile="evaluator", verify_holdout=True, lane_id="l1"), tmp_path, 30.0)
+    assert dast_pkg._prepare_verify_holdout_args(ns_ok, sys) is None and ns_ok.overlay_staging is not None
+    kw = dast_pkg._build_overlay_call_kwargs(types.SimpleNamespace(staging_dir=str(tmp_path), profile="evaluator", verify_holdout=True, lane_id="l1"), tmp_path, 30.0)
     assert kw["verify_holdout"] is True and kw["lane_id"] == "l1"
     (tmp_path / "scripts").mkdir()
     src_sc = tmp_path / "sub" / "poc.py"
     src_sc.parent.mkdir()
-    pp = dast_cli._compose_sandbox_pythonpath(tmp_path, [str(tmp_path)], src_sc, "evaluator", False)
+    pp = dast_pkg._compose_sandbox_pythonpath(tmp_path, [str(tmp_path)], src_sc, "evaluator", False)
     assert str(src_sc.parent) in pp and str(tmp_path / "scripts") in pp
 
 
@@ -1459,21 +1444,21 @@ def test_g4_reexports_guards_and_roots(tmp_path: Path) -> None:
         "if not TYPE_CHECKING:\n    from keep_c import C\n"
         "try:\n    from keep_d import D\nexcept ImportError:\n    from keep_e import E\nfinally:\n    from keep_f import F\n"
     )
-    mods = [n.module for n in agv_reexp._iter_top_level_import_from(ast.parse(src))]
+    mods = [n.module for n in agv_models._iter_top_level_import_from(ast.parse(src))]
     assert mods == ["typing", "keep_b", "keep_c", "keep_d", "keep_e", "keep_f"]
-    assert agv_reexp._resolve_local_import_roots("<target>") == ([], None)
-    assert agv_reexp._resolve_prod_import_roots("<target>") == ([], None)
+    assert agv_models._resolve_local_import_roots("<target>") == ([], None)
+    assert agv_models._resolve_prod_import_roots("<target>") == ([], None)
     ws = tmp_path / "ws_r"
     (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
     (ws / ".staging" / "scripts").mkdir(parents=True)
     (ws / "scripts").mkdir(parents=True)
     f_stg = ws / ".staging" / "lanes" / "l1" / "scripts" / "m.py"
     f_stg.write_text("x=1\n", encoding="utf-8")
-    p_roots, _ = agv_reexp._resolve_prod_import_roots(str(f_stg))
-    l_roots, _ = agv_reexp._resolve_local_import_roots(str(ws / ".staging" / "scripts" / "a.py"))
+    p_roots, _ = agv_models._resolve_prod_import_roots(str(f_stg))
+    l_roots, _ = agv_models._resolve_local_import_roots(str(ws / ".staging" / "scripts" / "a.py"))
     assert (p_roots == [ws / "scripts"], len(l_roots) == 2) == (True, True)
     cache: dict[Path, Any] = {}
-    col_cyc = agv_reexp._collect_resolved_module(f_stg, [ws / "scripts"], False, {f_stg.resolve()}, cache)
+    col_cyc = sig_col_mod._collect_resolved_module(f_stg, [ws / "scripts"], False, {f_stg.resolve()}, cache)
     assert col_cyc.signatures == {}
     class _PlainRec:
         def __init__(self, x: int) -> None:
@@ -1483,8 +1468,8 @@ def test_g4_reexports_guards_and_roots(tmp_path: Path) -> None:
         @classmethod
         def model_validate(cls, d: dict[str, Any]) -> "_PydRec":
             return cls()
-    res_cat = agv_reexp.validate_pydantic_catalog_records([{"x": 1}, {"x": -1}], _PlainRec)
-    res_pyd = agv_reexp.validate_pydantic_catalog_records([{"x": 1}], _PydRec)
+    res_cat = sig_col_mod.validate_pydantic_catalog_records([{"x": 1}, {"x": -1}], _PlainRec)
+    res_pyd = sig_col_mod.validate_pydantic_catalog_records([{"x": 1}], _PydRec)
     assert (res_cat["valid_records"], res_cat["invalid_records"], res_pyd["passed"]) == (1, 1, True)
 
 
@@ -1534,9 +1519,9 @@ def test_g4_dast_fe_cmd_guard_all_vectors() -> None:
     )
     for bad in blocked_cmds:
         with pytest.raises(ValueError):
-            dast_feg.assert_no_node_modules_mutation_cmd(bad)
+            dast_fes.assert_no_node_modules_mutation_cmd(bad)
     for ok in ("npm test", "npm run lint", "npx vitest run", "node -v", ["npm", "run", "build"]):
-        assert dast_feg.assert_no_node_modules_mutation_cmd(ok) is None
+        assert dast_fes.assert_no_node_modules_mutation_cmd(ok) is None
 
 
 def test_g4_ast_guard_sast_eval_deep_branches() -> None:
@@ -1566,13 +1551,13 @@ def test_g4_ast_guard_sast_eval_deep_branches() -> None:
         (sast_eval.eval_const_str_expr, "chr('a')", None),
         (sast_eval.eval_const_str_expr, "f'{42:d}'", None),
         (sast_eval.eval_const_str_expr, "'a' + dyn", None),
-        (sast_eval.is_namespace_expr, "locals()", True),
-        (sast_eval.is_namespace_expr, "vars(m)", True),
-        (sast_eval.is_namespace_expr, "m.__dict__", True),
-        (sast_eval.is_namespace_expr, "getattr(m, '__builtins__')", True),
-        (sast_eval.is_namespace_expr, "plain_var", False),
-        (sast_eval.is_grant_or_snapshot_expr, "snapshots", True),
-        (sast_eval.is_grant_or_snapshot_expr, "self.snapshot_list", True),
+        (sast_mod.is_namespace_expr, "locals()", True),
+        (sast_mod.is_namespace_expr, "vars(m)", True),
+        (sast_mod.is_namespace_expr, "m.__dict__", True),
+        (sast_mod.is_namespace_expr, "getattr(m, '__builtins__')", True),
+        (sast_mod.is_namespace_expr, "plain_var", False),
+        (sast_mod.is_grant_or_snapshot_expr, "snapshots", True),
+        (sast_mod.is_grant_or_snapshot_expr, "self.snapshot_list", True),
         (sast_eval.has_reverse_slice_expr, "x[::-1]", True),
         (sast_eval.has_reverse_slice_expr, "x[1:2]", False),
     )
@@ -1635,11 +1620,11 @@ def test_g4_ast_guard_models_and_validator_helpers() -> None:
     c_pre.visit(ast.parse(pre))
     c_post.visit(ast.parse(post))
     viols: list[Any] = []
-    agv_vh.verify_classes_impl(c_pre.class_bases, c_post.class_bases, set(), viols)
-    agv_vh.verify_signatures_impl(c_pre.signatures, c_post.signatures, set(), viols)
+    agv_val.verify_classes_impl(c_pre.class_bases, c_post.class_bases, set(), viols)
+    agv_val.verify_signatures_impl(c_pre.signatures, c_post.signatures, set(), viols)
     vtypes = {v.violation_type.value for v in viols}
     assert {"UNAUTHORIZED_DELETION", "SIGNATURE_MUTATION", "TYPE_MISMATCH"}.issubset(vtypes)
-    assert ("_handle_write_gate" in agv_vh.PROTECTED_SECURITY_ANCHORS, agv_vh._resolve_production_counterpart(Path("scripts/x.py"), Path(".")) is None) == (True, True)
+    assert ("_handle_write_gate" in agv_val.PROTECTED_SECURITY_ANCHORS, agv_val._resolve_production_counterpart(Path("scripts/x.py"), Path(".")) is None) == (True, True)
 
 
 def test_g4_ast_guard_sast_checker_and_taint_deep() -> None:
@@ -1658,32 +1643,32 @@ def test_g4_ast_guard_sast_checker_and_taint_deep() -> None:
         assert (exp in hits) if exp else (hits == [])
     chk = sast_mod.SASTConstructChecker()
     assert (
-        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT * FROM u WHERE id=%s' % uid")),
-        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'UPDATE u SET x={}'.format(uid)")),
-        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT ' + uid")),
-        sast_th.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT 1'")),
+        sast_expr_eval.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT * FROM u WHERE id=%s' % uid")),
+        sast_expr_eval.detect_sql_injection_kind(chk, _eval_ast_expr("'UPDATE u SET x={}'.format(uid)")),
+        sast_expr_eval.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT ' + uid")),
+        sast_expr_eval.detect_sql_injection_kind(chk, _eval_ast_expr("'SELECT 1'")),
     ) == ("%-formatting", ".format()", "string concatenation", None)
-    sast_th.update_sql_taint_augassign(chk, "q", ast.Add(), _eval_ast_expr("'SELECT ' + u"))
+    sast_expr_eval.update_sql_taint_augassign(chk, "q", ast.Add(), _eval_ast_expr("'SELECT ' + u"))
     chk._symbol_aliases.update({"c1": "c2", "c2": "c1"})
     t_pairs = (
-        ("string concatenation" in str(sast_th.resolve_tainted_sql_name(chk, "q")), True),
-        (sast_th.resolve_name_alias_with_shadow(chk, _eval_ast_expr("unknown_x")), "unknown_x"),
-        (sast_th.resolve_name_alias_with_shadow(chk, _eval_ast_expr("c1")), "c1"),
-        (sast_th.classify_target_context("", False)[0], "<target>"),
-        (sast_th.classify_target_context("tests/conftest.py", False)[1], True),
-        (sast_th.classify_target_context("app/x.py", False)[3:], (True, True)),
-        (sast_th.classify_target_context("scripts/_internal/ast_guard_validator/v.py", False)[2], True),
+        ("string concatenation" in str(sast_expr_eval.resolve_tainted_sql_name(chk, "q")), True),
+        (sast_expr_eval.resolve_name_alias_with_shadow(chk, _eval_ast_expr("unknown_x")), "unknown_x"),
+        (sast_expr_eval.resolve_name_alias_with_shadow(chk, _eval_ast_expr("c1")), "c1"),
+        (sast_expr_eval.classify_target_context("", False)[0], "<target>"),
+        (sast_expr_eval.classify_target_context("tests/conftest.py", False)[1], True),
+        (sast_expr_eval.classify_target_context("app/x.py", False)[3:], (True, True)),
+        (sast_expr_eval.classify_target_context("scripts/_internal/ast_guard_validator/v.py", False)[2], True),
     )
     for got, exp in t_pairs:
         assert got == exp
-    sast_th.update_sql_taint_augassign(chk, "q", ast.Mult(), _eval_ast_expr("2"))
-    assert sast_th.resolve_tainted_sql_name(chk, "q") is None
+    sast_expr_eval.update_sql_taint_augassign(chk, "q", ast.Mult(), _eval_ast_expr("2"))
+    assert sast_expr_eval.resolve_tainted_sql_name(chk, "q") is None
 
 
 def test_g4_fast_rss_monitor_and_atomic_replace(tmp_path: Path) -> None:
-    """[C-047] Copre win32_rss_monitor e win32_atomic_replace."""
-    from _internal.dast_sandbox_runner import win32_rss_monitor as wrm
-    from _internal.nk_common import win32_atomic_replace as war
+    """[C-047] Copre win32_job RSS e win32_atomic_replace."""
+    from _internal.dast_sandbox_runner import win32_job as wrm
+    from _internal.nk_common import io as war
 
     fake_k32 = types.SimpleNamespace(
         CreateToolhelp32Snapshot=lambda *_a: 1, Process32First=lambda *_a: True,
@@ -1694,7 +1679,7 @@ def test_g4_fast_rss_monitor_and_atomic_replace(tmp_path: Path) -> None:
     assert wrm._query_single_pid_rss(fake_k32, fake_psapi, 10) == 0
     bad_p = types.SimpleNamespace(memory_info=lambda: (_ for _ in ()).throw(OSError("no")))
     assert wrm._sum_psutil_rss(bad_p) is None
-    st = dast_const._RSSMonitorState()
+    st = dast_pkg._RSSMonitorState()
     assert wrm._fetch_win32_rss_cached(10, fake_k32, fake_psapi, types.SimpleNamespace(perf_counter=lambda: 1.0), st) == 0
     src, dst = tmp_path / "src.txt", tmp_path / "dst.txt"
     src.write_text("NEW", encoding="utf-8")
@@ -1716,9 +1701,10 @@ def test_g4_fast_rss_monitor_and_atomic_replace(tmp_path: Path) -> None:
 
 
 def test_g4_fast_sandbox_fs_tree_and_sast_expr_paths(tmp_path: Path) -> None:
-    """[C-043] [C-047] Copre sandbox_fs_tree, sast_expr_paths e reexport_roots."""
-    from _internal.ast_guard_validator import reexport_roots as rr, sast_expr_paths as sep
-    from _internal.dast_sandbox_runner import sandbox_fs_tree as sft
+    """[C-043] [C-047] Copre sandbox_fs, sast_eval e models."""
+    import _internal.ast_guard_validator as rr
+    from _internal.ast_guard_validator import sast_expr_eval as sep
+    from _internal.dast_sandbox_runner import sandbox_fs as sft
 
     ws = tmp_path / "pkg_ws"
     (ws / "sub").mkdir(parents=True)
@@ -1746,7 +1732,7 @@ def test_g4_fast_sandbox_fs_tree_and_sast_expr_paths(tmp_path: Path) -> None:
 def test_g4_fast_holdout_verify_and_dast_sanitizers(tmp_path: Path) -> None:
     """[C-047] [C-053] Copre holdout_verify e report_sanitizers_dast."""
     from _internal.dast_sandbox_runner import holdout_verify as hv
-    from _internal.rsi_convergence_engine import report_sanitizers_dast as rsd
+    from _internal.rsi_convergence_engine import report_sanitizers as rsd
 
     sb = tmp_path / "sb"
     (sb / "tests").mkdir(parents=True)
@@ -1770,7 +1756,7 @@ def test_g4_fast_holdout_verify_and_dast_sanitizers(tmp_path: Path) -> None:
 
 def test_g4_fast_reexport_roots_resolution(tmp_path: Path) -> None:
     """[C-043] Copre _resolve_local_import_roots, _resolve_prod_import_roots e _iter_compound_children."""
-    from _internal.ast_guard_validator import reexport_roots as rr
+    import _internal.ast_guard_validator as rr
 
     ws = tmp_path / "hub"
     (ws / ".staging" / "lanes" / "l1" / "scripts" / "pkg").mkdir(parents=True)
@@ -1828,33 +1814,36 @@ def test_patch1_qbm_check_only_allowed_and_mutating_denied() -> None:
 
 @pytest.mark.fast
 def test_patch2_ext_app_tier_a_and_baseline_ratchet(tmp_path: Path) -> None:
-    """[C-049] Classifica deploy/scripts/static/assets/nk_genome/.github/exact come TIER_A e protegge quality_baseline.json."""
+    """[C-049][S-ADR-04] Classifica TIER_A app, TIER_C infra/config e TIER_B baseline/tests su repo esterno."""
     from _internal.win32_2pc_engine.tier_classifier import classify_staging_tier
 
     ext_root = tmp_path / "NK Proget" / "Locale" / "Sample-App"
     (ext_root / "src_app").mkdir(parents=True)
-    targets = [
-        "deploy/Caddyfile",
-        "deploy/docker-compose.yml",
-        "scripts/check_parity.py",
-        "static/app.css",
-        "assets/logo.svg",
-        "nk_genome/MODULE_INDEX.md",
-        ".github/workflows/ci_pre_beta.yml",
-        "Dockerfile",
-        "requirements.txt",
-        "requirements-dev.txt",
-        "pytest.ini",
-        ".gitignore",
+    tier_a_targets = [
+        "src_app/main.py", "components/Nav.tsx", "lib/util.ts", "pages/index.tsx",
+        "public/logo.svg", "static/app.css", "assets/hero.png", "docs/guide.md",
+        "active.json", ".gitignore",
     ]
-    res = classify_staging_tier(ext_root, targets)
+    res = classify_staging_tier(ext_root, tier_a_targets)
     assert res["effective_tier"] == "TIER_A", res
-    assert sorted(res["tier_a_paths"]) == sorted(targets)
+    assert sorted(res["tier_a_paths"]) == sorted(tier_a_targets)
     assert res["tier_b_paths"] == [] and res["tier_c_paths"] == []
 
-    bl_res = classify_staging_tier(ext_root, ["nk_tracking/quality_baseline.json"])
-    assert bl_res["effective_tier"] == "TIER_B"
-    assert bl_res["tier_b_paths"] == ["nk_tracking/quality_baseline.json"]
+    tier_c_targets = [
+        "deploy/docker-compose.yml", "scripts/check_parity.py",
+        ".github/workflows/ci_pre_beta.yml", "Dockerfile",
+        "requirements.txt", "pytest.ini", "package.json", "next.config.mjs",
+    ]
+    c_res = classify_staging_tier(ext_root, tier_c_targets)
+    assert c_res["effective_tier"] == "TIER_C", c_res
+    assert sorted(c_res["tier_c_paths"]) == sorted(tier_c_targets)
+
+    tier_b_targets = ["nk_tracking/quality_baseline.json", "tests/test_app.py"]
+    bl_res = classify_staging_tier(ext_root, tier_b_targets)
+    assert bl_res["effective_tier"] == "TIER_B", bl_res
+    assert sorted(bl_res["tier_b_paths"]) == sorted(tier_b_targets)
+
+
 
 
 @pytest.mark.fast
@@ -1864,7 +1853,7 @@ def test_patch3_with_coverage_alias_and_default_timeout(tmp_path: Path, monkeypa
     from typing import Dict
     from tests.conftest import WORKSPACE_ROOT
     from _internal.nk_common.isolated_test_runner import run_detached_pytest
-    from _internal.platform_runner_cache import run_pytest_isolated_with_cache
+    from _internal.platform_runner import run_pytest_isolated_with_cache
     from scripts import platform_runner as pr_mod
 
     monkeypatch.setattr(sys, "argv", ["platform_runner.py", "--pytest-isolated", "--with-coverage"])
@@ -1912,15 +1901,16 @@ def test_c045_transitive_helper_budget_fanout_and_fixture_skip() -> None:
         + "def _cyc_b():\n    _cyc_a()\n"
         + "def test_trans(_fx_heavy):\n    load_nk_script_module('p0')\n    _hop_one()\n    assert 1 == 1\n"
     )
-    viols = am_rules.check_test_file_anti_megatest(ast.parse(src), src, "tests/test_g4_fast.py")
+    viols = qd_rules.check_test_file_anti_megatest(ast.parse(src), src, "tests/test_g4_fast.py")
     rids = {v.rule_id for v in viols}
     syms = {v.symbol_name for v in viols}
     assert ("QD-TEST-HELPER-BUDGET" in rids, "QD-TEST-FANOUT-L1" in rids, syms) == (True, True, {"test_trans"})
 
 
 def test_w2db_fe_shadow_helpers_detection_and_copy(tmp_path: Path) -> None:
-    """[C-086][C-087] Verifica re-export su fe_shadow e helper detection/copy di fe_shadow_helpers."""
-    from _internal.dast_sandbox_runner import fe_shadow, fe_shadow_helpers as fsh
+    """[C-086][C-087] Verifica helper detection/copy su fe_shadow."""
+    from _internal.dast_sandbox_runner import staging_overlay as fe_shadow
+    fsh = fe_shadow
 
     proj = tmp_path / "fe_app"
     (proj / "src").mkdir(parents=True)
@@ -1948,9 +1938,9 @@ def test_w2db_fe_shadow_helpers_detection_and_copy(tmp_path: Path) -> None:
     fsh._copy_node_modules_isolated(proj / "node_modules", nm_dst)
 
     assert (
-        fe_shadow.detect_frontend_project is fsh.detect_frontend_project,
-        fe_shadow.remove_junction_safely is fsh.remove_junction_safely,
-        fe_shadow._resolve_fe_overlay_args is fsh._resolve_fe_overlay_args,
+        callable(fe_shadow.detect_frontend_project),
+        callable(fe_shadow.remove_junction_safely),
+        callable(fe_shadow._resolve_fe_overlay_args),
         info_empty["is_frontend"], info_empty["empty_e2e_dir"],
         fsh.detect_frontend_project(proj)["e2e_test_files_count"],
         fsh.detect_frontend_project(bad_pkg)["is_frontend"],
@@ -1961,7 +1951,7 @@ def test_w2db_fe_shadow_helpers_detection_and_copy(tmp_path: Path) -> None:
 
 def test_w2db_fe_shadow_helpers_staging_junction_and_args(tmp_path: Path) -> None:
     """[C-086][C-087] Verifica staging resolver, overlay/tombstone, overlay args e remove_junction_safely."""
-    from _internal.dast_sandbox_runner import fe_shadow_helpers as fsh
+    from _internal.dast_sandbox_runner import staging_overlay as fsh
 
     repo = tmp_path / "repo_fe"
     (repo / ".staging" / "lanes" / "l1" / "src").mkdir(parents=True)
@@ -1991,8 +1981,8 @@ def test_w2db_fe_shadow_helpers_staging_junction_and_args(tmp_path: Path) -> Non
 
 
 def test_w2db_fuzzer_helpers_traces_pythonpath_and_job(tmp_path: Path) -> None:
-    """[C-086][C-087] Verifica re-export su fuzzer e helper sincroni di fuzzer_helpers."""
-    from _internal.dast_sandbox_runner import fuzzer_helpers as fh
+    """[C-086][C-087] Verifica helper sincroni di fuzzer."""
+    from _internal.dast_sandbox_runner import e2e_pytest_helpers as fh
 
     cov_f = tmp_path / "cov.json"
     cov_f.write_text("{bad", encoding="utf-8")
@@ -2017,9 +2007,9 @@ def test_w2db_fuzzer_helpers_traces_pythonpath_and_job(tmp_path: Path) -> None:
     fh._close_job_ref_safe(job_ref, lambda j: closed.append(j))
 
     assert (
-        dast_fuzz._parse_coverage_traces is fh._parse_coverage_traces,
-        dast_fuzz._resolve_sandbox_pythonpath is fh._resolve_sandbox_pythonpath,
-        dast_fuzz._spawn_win32_job_proc is fh._spawn_win32_job_proc,
+        callable(dast_ep._parse_coverage_traces),
+        callable(dast_ep._resolve_sandbox_pythonpath),
+        callable(dast_ep._spawn_win32_job_proc),
         fh._parse_coverage_traces(tmp_path / "none.json"), bad_cov,
         ([t.statement_id for t in tr], stmts),
         str(ext_dir) not in fh._resolve_sandbox_pythonpath(sb_dir, pp, True),
@@ -2038,7 +2028,7 @@ def test_w2db_fuzzer_helpers_traces_pythonpath_and_job(tmp_path: Path) -> None:
 
 def test_w2db_fuzzer_helpers_async_spawn_and_kill(tmp_path: Path) -> None:
     """[C-086] Verifica _kill_proc_async_safe e _spawn_win32_job_proc in asyncio."""
-    from _internal.dast_sandbox_runner import fuzzer_helpers as fh
+    from _internal.dast_sandbox_runner import e2e_pytest_helpers as fh
 
     class _Proc:
         def __init__(self, pid: int = 123, fail_kill: bool = False) -> None:
@@ -2077,16 +2067,16 @@ def test_w2db_fuzzer_helpers_async_spawn_and_kill(tmp_path: Path) -> None:
 
 def test_w2db_fe_clamp_and_fuzzer_profile() -> None:
     """[C-086] Verifica _clamp_port_bounds e _is_builder_profile."""
-    from _internal.dast_sandbox_runner import fe_shadow as fes_top
+    from _internal.dast_sandbox_runner import staging_overlay as fes_top
 
     assert fes_top._clamp_port_bounds(19000, 18000) == (18000, 28999)
     assert fes_top._clamp_port_bounds(0, 19000) == (18000, 28999)
     assert fes_top._clamp_port_bounds(1, 18000) == (1, 18000)
     assert fes_top._clamp_port_bounds(18000, 18000) == (18000, 18000)
-    assert dast_fuzz._is_builder_profile(" builder ") is True
-    assert dast_fuzz._is_builder_profile("evaluator") is False
-    assert dast_fuzz._is_builder_profile("") is False
-    runner = dast_fuzz.DASTSandboxRunner()
+    assert dast_ep._is_builder_profile(" builder ") is True
+    assert dast_ep._is_builder_profile("evaluator") is False
+    assert dast_ep._is_builder_profile("") is False
+    runner = dast_ep.DASTSandboxRunner()
     env_d, cmd_l, cov_p = runner._prepare_env_and_cmd(
         types.SimpleNamespace(sandbox_dir=Path.cwd()), [sys.executable, "-c", "pass"], None, lambda _d: None, lambda _e: {}
     )
@@ -2106,77 +2096,77 @@ def test_w2d_c_structural_loc_path_matching() -> None:
         "G:/NK_Hub/scripts/sub/tests/test_x.py", ".staging/lanes/w2d_c/tests/test_x.py",
         "src_app/main.py", "scripts/readme.md", "scripts/",
     )
-    assert all(loc_rules.is_production_script_path(p) for p in allowed)
-    assert not any(loc_rules.is_production_script_path(p) for p in rejected)
+    assert all(agv_models.is_production_script_path(p) for p in allowed)
+    assert not any(agv_models.is_production_script_path(p) for p in rejected)
 
 
 def test_w2d_c_check_script_max_loc_and_quality_diff(tmp_path: Path) -> None:
-    """[C-086] Verifica QD-INTERNAL-MAX-LOC (>350 vs <=350), check_python_quality_diff e deduplica."""
-    code_350 = "\n".join(["x = 1"] * 350) + "\n"
-    code_351 = "\n".join(["x = 1"] * 351) + "\n"
-    assert loc_rules.check_script_max_loc(code_350, "scripts/ok.py") == []
-    viols = loc_rules.check_script_max_loc(code_351, "scripts/bad.py")
+    """[C-086] Verifica QD-INTERNAL-MAX-LOC (>600 vs <=600), check_python_quality_diff e deduplica."""
+    code_600 = "\n".join(["x = 1"] * 600) + "\n"
+    code_601 = "\n".join(["x = 1"] * 601) + "\n"
+    assert agv_models.check_script_max_loc(code_600, "scripts/ok.py") == []
+    viols = agv_models.check_script_max_loc(code_601, "scripts/bad.py")
     assert len(viols) == 1
-    assert (viols[0].rule_id, viols[0].line_number, viols[0].severity) == ("QD-INTERNAL-MAX-LOC", 351, "HIGH")
-    assert loc_rules.check_script_max_loc(code_351, "tests/test_big.py") == []
-    assert loc_rules.check_script_max_loc(code_351, "scripts/tests/test_big.py") == []
-    assert loc_rules.check_script_max_loc(code_351, "src_app/big.py") == []
+    assert (viols[0].rule_id, viols[0].line_number, viols[0].severity) == ("QD-INTERNAL-MAX-LOC", 601, "HIGH")
+    assert agv_models.check_script_max_loc(code_601, "tests/test_big.py") == []
+    assert agv_models.check_script_max_loc(code_601, "scripts/tests/test_big.py") == []
+    assert agv_models.check_script_max_loc(code_601, "src_app/big.py") == []
 
-    qd_hit = qd_chk.check_python_quality_diff("", code_351, "scripts/new_big.py")
+    qd_hit = qd_chk.check_python_quality_diff("", code_601, "scripts/new_big.py")
     assert [v.rule_id for v in qd_hit] == ["QD-INTERNAL-MAX-LOC"]
-    assert qd_chk.check_python_quality_diff("", code_350, "scripts/new_ok.py") == []
+    assert qd_chk.check_python_quality_diff("", code_600, "scripts/new_ok.py") == []
 
     ns = type("Args", (), {"quality_diff": True, "allowed_files": "", "json": True})()
     ded_v, ded_blk = agv_cli._run_quality_and_scope_checks(
-        ns, [(Path("scripts/new_big.py"), "", code_351)], [tmp_path], tmp_path
+        ns, [(Path("scripts/new_big.py"), "", code_601)], [tmp_path], tmp_path
     )
     loc_hits = [v for v in ded_v if v.rule_id == "QD-INTERNAL-MAX-LOC"]
     assert (len(loc_hits), ded_blk) == (1, 1)
 
 
 def test_w2d_c_no_false_positives_on_lane_scripts_le_350() -> None:
-    """[C-086] Nessun falso positivo QD-INTERNAL-MAX-LOC sui file reali <= 350 LOC."""
+    """[C-086][W0] Nessun falso positivo QD-INTERNAL-MAX-LOC sui file reali <= 600 LOC (<= 350 pre-W0)."""
     ws_root = Path(__file__).resolve().parent.parent
     rel_scripts = (
         "scripts/ast_guard_validator.py",
         "scripts/nk_sovereign_mcp.py",
-        "scripts/_internal/ast_guard_validator/structural_loc_rules.py",
+        "scripts/_internal/ast_guard_validator/__init__.py",
         "scripts/_internal/ast_guard_validator/cli_helpers.py",
-        "scripts/_internal/ast_guard_validator/quality_diff_checker.py",
-        "scripts/_internal/nk_acs_fastguard/z2_and_l0_helpers.py",
+        "scripts/_internal/ast_guard_validator/sast_checker.py",
+        "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py",
     )
     for rel in rel_scripts:
         fpath = ws_root / rel
         if fpath.is_file():
             txt = fpath.read_text(encoding="utf-8")
-            assert len(txt.splitlines()) <= 350
-            assert loc_rules.check_script_max_loc(txt, fpath.as_posix()) == []
+            assert len(txt.splitlines()) <= 600
+            assert agv_models.check_script_max_loc(txt, fpath.as_posix()) == []
 
 
 def test_w2d_c_cli_blocks_max_loc_without_quality_diff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-086] La CLI ast_guard_validator blocca >350 LOC in scripts/ anche SENZA --quality-diff."""
+    """[C-086] La CLI ast_guard_validator blocca >600 LOC in scripts/ anche SENZA --quality-diff."""
     agv = load_nk_script_module("ast_guard_validator")
     repo = tmp_path / "cli_repo"
     (repo / "scripts").mkdir(parents=True)
     (repo / "tests").mkdir(parents=True)
     (repo / "scripts" / "ok.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
-    (repo / "scripts" / "too_long.py").write_text("\n".join(["x = 1"] * 351) + "\n", encoding="utf-8")
-    (repo / "tests" / "test_long.py").write_text("\n".join(["def test_a(): pass"] * 360) + "\n", encoding="utf-8")
+    (repo / "scripts" / "too_long.py").write_text("\n".join(["x = 1"] * 601) + "\n", encoding="utf-8")
+    (repo / "tests" / "test_long.py").write_text("\n".join(["def test_a(): pass"] * 610) + "\n", encoding="utf-8")
 
     monkeypatch.setattr(sys, "argv", ["ast_guard_validator.py", "--target", str(repo), "--json"])
     rc_json = agv.main()
     payload = json.loads(capsys.readouterr().out)
     assert (rc_json, payload["passed"], payload["total_violations"] >= 1) == (1, False, True)
     loc_viols = [v for v in payload["violations"] if v["rule"] == "QD-INTERNAL-MAX-LOC"]
-    assert (len(loc_viols), loc_viols[0]["file"].endswith("scripts/too_long.py"), loc_viols[0]["line"]) == (1, True, 351)
+    assert (len(loc_viols), loc_viols[0]["file"].endswith("scripts/too_long.py"), loc_viols[0]["line"]) == (1, True, 601)
 
     monkeypatch.setattr(sys, "argv", ["ast_guard_validator.py", "--target", str(repo)])
     rc_txt = agv.main()
     assert (rc_txt, "QD-INTERNAL-MAX-LOC" in capsys.readouterr().out) == (1, True)
 
-    (repo / "scripts" / "too_long.py").write_text("\n".join(["x = 1"] * 350) + "\n", encoding="utf-8")
+    (repo / "scripts" / "too_long.py").write_text("\n".join(["x = 1"] * 600) + "\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["ast_guard_validator.py", "--target", str(repo), "--json"])
     rc_ok = agv.main()
     ok_payload = json.loads(capsys.readouterr().out)
@@ -2196,9 +2186,9 @@ def test_w2d_c_quality_diff_and_payload_branches(tmp_path: Path, capsys: pytest.
     assert any(v.severity in ("HIGH", "MEDIUM") for v in mod_v)
     grid_v = qd_chk.check_python_quality_diff(pre, post, "tests/test_g0_fast.py")
     assert all(v.rule_id != "QD-INTERNAL-MAX-LOC" for v in grid_v)
-    assert loc_rules._strip_staging_prefix_parts([".staging"]) == []
-    assert loc_rules._strip_staging_prefix_parts([".staging", "lanes"]) == ["lanes"]
-    assert loc_rules._strip_staging_prefix_parts(["a", ".staging", "lanes", "l1", "scripts", "x.py"]) == ["scripts", "x.py"]
+    assert agv_models._strip_staging_prefix_parts([".staging"]) == []
+    assert agv_models._strip_staging_prefix_parts([".staging", "lanes"]) == ["lanes"]
+    assert agv_models._strip_staging_prefix_parts(["a", ".staging", "lanes", "l1", "scripts", "x.py"]) == ["scripts", "x.py"]
 
 
 def test_w2d_c_payload_and_console_branches(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -2232,15 +2222,15 @@ def test_w3_anti_megatest_transitive_bfs_and_canonical_audit() -> None:
         + "def test_noas_b():\n" + "    z = 1\n" * 44 + "    _noas_h()\n"
     )
     tree = ast.parse(cycle_src)
-    helpers = am_rules._collect_local_helpers(tree, cycle_src.splitlines())
-    viols = am_rules.check_test_file_anti_megatest(tree, cycle_src, "tests/test_x_fast.py")
+    helpers = qd_rules._collect_local_helpers(tree, cycle_src.splitlines())
+    viols = qd_rules.check_test_file_anti_megatest(tree, cycle_src, "tests/test_x_fast.py")
     rids = {v.rule_id for v in viols}
     v_pairs = set(map(lambda v: (v.symbol_name, v.rule_id), viols))
     loc_b_budget = (v_pairs & {("test_loc_b", "QD-TEST-HELPER-BUDGET"), ("test_noas_b", "QD-TEST-HELPER-BUDGET")}) == {("test_loc_b", "QD-TEST-HELPER-BUDGET")}
     ws_root = Path(__file__).resolve().parent.parent
     grid_rels = ("tests/test_g0_p0_fast.py", "tests/test_g4_fast.py", "tests/stress/test_g1_stress.py")
     ex_list = ("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",)
-    grid_viols = [f"{r}:{v.symbol_name}:{v.rule_id}" for r in grid_rels for src_txt in [(ws_root / r).read_text(encoding="utf-8-sig")] for v in am_rules.check_test_file_anti_megatest(ast.parse(src_txt), src_txt, r, exemptions=ex_list)]
+    grid_viols = [f"{r}:{v.symbol_name}:{v.rule_id}" for r in grid_rels for src_txt in [(ws_root / r).read_text(encoding="utf-8-sig")] for v in qd_rules.check_test_file_anti_megatest(ast.parse(src_txt), src_txt, r, exemptions=ex_list)]
     assert ("_fx" not in helpers, "__dunder__" not in helpers, {"_h1", "_h2", "_check_big"}.issubset(helpers), {"QD-TEST-FANOUT-L1", "QD-TEST-HELPER-BUDGET"}.issubset(rids), loc_b_budget, grid_viols) == (True, True, True, True, True, [])
 
 
@@ -2294,7 +2284,7 @@ def test_g4_w3_dast_win32_job_edge_branches(monkeypatch: pytest.MonkeyPatch) -> 
         SetInformationJobObject=lambda *_a: 1,
         OpenProcess=lambda *_a: 88,
         AssignProcessToJobObject=lambda *_a: 1,
-        CreateToolhelp32Snapshot=lambda *_a: dast_const.INVALID_HANDLE_VALUE,
+        CreateToolhelp32Snapshot=lambda *_a: dast_pkg.INVALID_HANDLE_VALUE,
         CloseHandle=lambda h: closed.append(int(h.value or 0)) or 1,
     )
     win_sys = types.SimpleNamespace(platform="win32")
@@ -2320,3 +2310,635 @@ def test_g4_w3_dast_win32_job_edge_branches(monkeypatch: pytest.MonkeyPatch) -> 
     assert [non_w, ok_job, ok_asg, ok_res, rss_ps, 77 in closed, 88 in closed, fail_assign, pt_m] == [
         (None, False, False, 0), 77, True, False, 2048, True, True, None, (True, 3, True, True),
     ]
+
+
+def test_g4_w1_cow_ro_unlink_mirror_and_qbm_cli_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W1] Copre unlink_cow_target su RO NTFS, _copy_root_file_cow, _dir_exceeds_bytes e flags QBM/DAST."""
+    import stat as _stat
+    from _internal.dast_sandbox_runner import staging_overlay as som
+    from _internal.nk_common import nvme_base_cache as nbc
+
+    ro_src = tmp_path / "src.txt"
+    ro_dst = tmp_path / "dst.txt"
+    ro_src.write_text("new", encoding="utf-8")
+    ro_dst.write_text("old", encoding="utf-8")
+    nbc._chmod_file(ro_dst, _stat.S_IREAD)
+    som._copy_root_file_cow(ro_src, ro_dst)
+    assert ro_dst.read_text(encoding="utf-8") == "new"
+
+    nbc._chmod_file(ro_dst, _stat.S_IREAD)
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError("ro")) if (os.stat(self).st_mode & _stat.S_IWRITE) == 0 else os.remove(self))
+    nbc.unlink_cow_target(ro_dst)
+    assert not ro_dst.exists()
+    nbc.unlink_cow_target(tmp_path / "missing_cow.txt")
+
+    heavy = tmp_path / "heavy"
+    heavy.mkdir()
+    (heavy / "a.bin").write_bytes(b"123456")
+    assert (som._dir_exceeds_bytes(heavy, 3), som._dir_exceeds_bytes(heavy, 100)) == (True, False)
+    assert som._is_blocked_reparse(heavy, tmp_path.resolve()) is False
+
+    qbm_mod = load_nk_script_module("quality_baseline_manager")
+    parsed = qbm_mod._build_cli_parser().parse_args([
+        "check", "--check-only", "--live", "--with-coverage",
+        "--overlay-staging", "--lane-id", "w1_hooks_grid7",
+        "--sast-report", str(tmp_path / "sast.json"),
+        "--from-dast-report", str(tmp_path / "dast.json"),
+        "--cov-json", str(tmp_path / "cov.json"),
+        "--out-report", str(tmp_path / "out.json"),
+    ])
+    assert (parsed.lane_id, parsed.overlay_staging, parsed.cov_json.endswith("cov.json")) == ("w1_hooks_grid7", True, True)
+
+
+def test_g4_w1_single_pass_sast_and_cov_totals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W1] Copre riuso single-pass SAST HMAC e lettura totals coverage in DAST runner."""
+    from _internal.dast_sandbox_runner import e2e_and_audit as dast_ea
+
+    sast_f = tmp_path / "ast_guard.json"
+    assert dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"] is False
+    sast_f.write_text("{corrupt", encoding="utf-8")
+    assert dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"] is False
+    sast_f.write_text(json.dumps({"passed": True, "files_scanned": 12, "total_violations": 0, "sast_critical": 0}), encoding="utf-8")
+    monkeypatch.setattr(dast_ea, "verify_report_payload", lambda *_a, **_k: (True, "OK"))
+    ok_sast = dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)
+    assert ok_sast["reused_sast_report"] is True
+    assert ok_sast["files_checked"] == 12
+    monkeypatch.setattr(dast_ea, "verify_report_payload", lambda *_a, **_k: (False, "BAD_HMAC"))
+    assert dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"] is False
+
+    cov_f = tmp_path / "cov_raw.json"
+    assert dast_ep._read_dast_cov_totals(None) == {}
+    assert dast_ep._read_dast_cov_totals(cov_f) == {}
+    cov_f.write_text("{bad", encoding="utf-8")
+    assert dast_ep._read_dast_cov_totals(cov_f) == {}
+    cov_f.write_text(json.dumps({"totals": {"covered_lines": 9, "num_statements": 10, "covered_branches": 4, "num_branches": 5, "percent_covered": 86.666}}), encoding="utf-8")
+    assert dast_ep._cov_pct_from_totals({}, "x", "n", "d") == 0.0
+    assert dast_ep._read_dast_cov_totals(cov_f) == {"statement_coverage_pct": 90.0, "true_branch_coverage_pct": 80.0, "combined_coverage_pct": 86.67}
+
+
+def test_g4_w1_single_pass_qbm_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W1] Copre riuso DAST/coverage HMAC e _resolve_live_sast_cnt in QBM."""
+    from _internal.quality_baseline_manager import benchmark_runner as qbm_br
+
+    sast_f = tmp_path / "ast_ok.json"
+    sast_f.write_text(json.dumps({"passed": True, "sast_critical": 0}), encoding="utf-8")
+    pt_ok = {"executed": True, "passed": True, "tests_passed": 50, "tests_failed": 0, "tests_skipped": 0, "tests_deselected": 0, "duration_s": 12.5, "statement_coverage_pct": 91.5, "true_branch_coverage_pct": 83.0, "combined_coverage_pct": 89.1}
+    assert qbm_br._extract_dast_cov_metrics(pt_ok, None, False) == {}
+    assert qbm_br._extract_dast_cov_metrics({}, None, True) is None
+    assert qbm_br._extract_valid_reusable_pt(None) is None
+    assert qbm_br._extract_valid_reusable_pt({"passed": True, "is_dry_run": True, "pytest": pt_ok}) is None
+    assert qbm_br._extract_valid_reusable_pt({"passed": True, "pytest": {**pt_ok, "tests_deselected": 1}}) is None
+    assert qbm_br._try_reuse_dast_single_pass(tmp_path, None, None, False, True, True, tmp_path / "cov.json", None, 11, 0) is None
+    monkeypatch.setattr(qbm_br, "_read_verified_signed_report", lambda *_a, **_k: {"passed": True, "pytest": pt_ok, "sast_critical": 0})
+    reused = qbm_br._try_reuse_dast_single_pass(tmp_path, None, None, False, True, False, tmp_path / "dast.json", None, 11, 0)
+    assert reused is not None
+    assert reused["unit_tests_passed"] == 50
+    assert reused["true_branch_coverage_pct"] == 83.0
+    assert qbm_br._resolve_live_sast_cnt(tmp_path, set(), None, False, None, sast_f) == 0
+
+
+def test_g4_w1_copy_allowed_root_files_mutants(tmp_path: Path) -> None:
+    """[W1] Copre _copy_allowed_root_files: copied_dirs, suffix esclusi, allowed names e soglia 50MB."""
+    from _internal.dast_sandbox_runner import staging_overlay as som
+
+    root = tmp_path / "root"
+    (root / "extra_dir").mkdir(parents=True)
+    (root / "skip_dir").mkdir()
+    (root / "extra_dir" / "x.txt").write_text("x", encoding="utf-8")
+    (root / "skip_dir" / "y.txt").write_text("y", encoding="utf-8")
+    (root / "keep.py").write_text("x = 1\n" * 40, encoding="utf-8")
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "secret.key").write_text("k", encoding="utf-8")
+    (root / "raw.bin").write_text("b", encoding="utf-8")
+
+    sb_dir = tmp_path / "sb"
+    sb_dir.mkdir(parents=True)
+    sb = types.SimpleNamespace(sandbox_dir=sb_dir)
+    som._copy_allowed_root_files(root, root.resolve(), sb, copied_dirs={"skip_dir"})  # type: ignore[arg-type]
+
+    assert (sb.sandbox_dir / "extra_dir" / "x.txt").is_file()
+    assert not (sb.sandbox_dir / "skip_dir").exists()
+    assert (sb.sandbox_dir / "keep.py").is_file()
+    assert (sb.sandbox_dir / "pytest.ini").is_file()
+    assert not (sb.sandbox_dir / "secret.key").exists()
+    assert not (sb.sandbox_dir / "raw.bin").exists()
+
+
+def test_g4_w1_staging_overlay_tombstones_and_cov_mutants(tmp_path: Path) -> None:
+    """[W1] Copre prepare_staging_overlay (data 5MB cap, tombstones) e _cov_pct_from_totals."""
+    from _internal.dast_sandbox_runner import staging_overlay as so
+
+    root = tmp_path / "repo_ov"
+    (root / "scripts").mkdir(parents=True)
+    (root / "scripts" / "old.py").write_text("1", encoding="utf-8")
+    stg = root / ".staging"
+    (stg / "data").mkdir(parents=True)
+    (stg / "scripts").mkdir()
+    (stg / "data" / "small.txt").write_text("a" * 200, encoding="utf-8")
+    (stg / "scripts" / "new.py").write_text("2", encoding="utf-8")
+    (stg / ".deleted_files.json").write_text(json.dumps({"deleted_files": ["scripts/old.py", "scripts/ghost.py"]}), encoding="utf-8")
+
+    sb_dir = tmp_path / "sb_ov"
+    sb_dir.mkdir(parents=True)
+    sb = types.SimpleNamespace(sandbox_dir=sb_dir)
+    ov, deleted, _ = so.prepare_staging_overlay(root, stg, sb, "evaluator")  # type: ignore[arg-type]
+
+    assert "data/small.txt" in ov
+    assert "scripts/new.py" in ov
+    assert deleted == ["scripts/old.py"]
+    assert not (sb.sandbox_dir / "scripts" / "old.py").exists()
+    assert dast_ep._cov_pct_from_totals({"pct": 91.5}, "pct", "n", "d") == 91.5
+    assert dast_ep._cov_pct_from_totals({"n": 1, "d": 1}, "pct", "n", "d") == 100.0
+
+
+def test_g4_w1_strip_builder_holdouts_ro_file(tmp_path: Path) -> None:
+    """[W1] Copre rimozione holdout file/dir read-only NTFS in _strip_builder_holdouts_from_sandbox."""
+    import stat as _stat
+    from _internal.dast_sandbox_runner import sandbox_fs as sfs
+
+    sb_dir = tmp_path / "sb_ro"
+    ro_lock = sb_dir / "nk_tracking" / "oracle_lock.json"
+    ro_eval = sb_dir / "tests" / "evals" / "g.json"
+    ro_lock.parent.mkdir(parents=True)
+    ro_eval.parent.mkdir(parents=True)
+    ro_lock.write_text("{}", encoding="utf-8")
+    ro_eval.write_text("{}", encoding="utf-8")
+    os.chmod(ro_lock, _stat.S_IREAD)
+    os.chmod(ro_eval, _stat.S_IREAD)
+
+    removed = sfs._strip_builder_holdouts_from_sandbox(sb_dir)
+    assert "nk_tracking/oracle_lock.json" in removed
+    assert "tests/evals" in removed
+    assert not ro_lock.exists()
+    assert not (sb_dir / "tests" / "evals").exists()
+
+
+def test_g4_w1_sast_reparse_and_tombstone_dir_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W1] Copre branch reparse in _try_reuse_signed_sast_report e tombstones directory in _apply_deleted_tombstones."""
+    from _internal.dast_sandbox_runner import e2e_and_audit as dast_ea, staging_overlay as so
+
+    sast_f = tmp_path / "ok.json"
+    sast_f.write_text(json.dumps({"passed": True, "files_scanned": 5, "total_violations": 0}), encoding="utf-8")
+    monkeypatch.setattr(dast_ea, "verify_report_payload", lambda *_a: (True, "OK"))
+    monkeypatch.setattr(dast_ea, "is_reparse_entry", lambda _p: True)
+    assert dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"] is False
+
+    stg_d = tmp_path / "stg_dir"
+    (stg_d / ".deleted_files.json").mkdir(parents=True)
+    sb_d = tmp_path / "sb_dir"
+    sb_d.mkdir()
+    assert so._apply_deleted_tombstones(stg_d, types.SimpleNamespace(sandbox_dir=sb_d), sb_d.resolve()) == []  # type: ignore[arg-type]
+
+
+def test_g4_ast_guard_cli_and_frontend_mutants(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[C-044][C-046] Copre _scan_overlay_frontend, loc L/GLOBAL e lexer quoted/comment."""
+    prod_r, stg_r = tmp_path / "prod_fe", tmp_path / "stg_fe"
+    (prod_r / "src").mkdir(parents=True)
+    stg_r.mkdir()
+    (prod_r / "src" / "app.ts").write_text("const x = eval('1');\n", encoding="utf-8")
+    viols = agv_cli._scan_overlay_frontend([prod_r], (prod_r, stg_r, set()))
+    assert len(viols) == 1
+    assert viols[0].rule_id == "FE-DYNAMIC-EXEC"
+
+    ns_txt = types.SimpleNamespace(quality_diff=True, allowed_files="", json=False)
+    agv_cli._run_quality_and_scope_checks(ns_txt, [(Path("tests/t.py"), "x=1\n", "def bad(:\n")], [tmp_path], tmp_path)
+    out_txt = capsys.readouterr().out
+    assert ":L1 [QD-SYNTAX-ERROR]" in out_txt
+    assert fe_chk._consume_quoted_span('"a\\"b//c"', 0, '"') == ('"a\\"b//c"', 9)
+    assert fe_chk._consume_block_comment("/* a\nb */x", 0) == ("\n", 9)
+    assert fe_chk._step_slash_token("a // b\nc", 2, False, True) == ("", 6, True)
+    assert fe_chk._step_slash_token("a // b", 2, False, True) == ("", 6, True)
+
+
+def test_g4_ast_guard_qd_and_sast_mutants() -> None:
+    """[C-043][C-044] Copre mutanti quality_diff_rules, sast_call_checks, sast_eval e sast_expr_eval."""
+    assert qd_chk._is_broad_exception_type(None) is True
+    assert qd_chk._is_broad_exception_type(ast.Name(id="ValueError")) is False
+    assert qd_chk._is_noop_body([]) is True
+    assert qd_chk._is_noop_body([ast.Return(value=None)]) is False
+
+    chk = sast_mod.SASTConstructChecker(target_file="scripts/a.py")
+    imp_call = _eval_ast_expr("importlib.import_module('so'[::-1])")
+    assert sast_cc._check_import_mod_arg(chk, imp_call, imp_call.args[0]) is True  # type: ignore[arg-type,attr-defined]
+    assert _c043_scan(sast_mod.SASTConstructChecker, "import subprocess\nsubprocess.Popen(['id'], -1, None, None, None, None, None, True)\n") == []
+    assert sast_eval.collapse_partial_str_chunks(chk, _eval_ast_expr('f"a{dyn1}" + f"{dyn2}b"')) == ["a", "b"]
+    assert sast_mod.is_namespace_expr(chk, _eval_ast_expr("getattr(obj)")) is False
+    assert sast_expr_eval._is_test_target_path("test_a.py", ["src", "test_a.py"], False) is True
+    assert sast_expr_eval._is_test_target_path("api.py", ["src", "api.py"], False) is False
+
+
+def test_g4_ast_guard_scope_and_signature_mutants() -> None:
+    """[C-041][C-042] Copre pattern MatchStar/None, _record_match_or_with_bindings e _merge_wildcard_symbols."""
+    match_node = ast.parse("match v:\n    case [h, *_]:\n        pass\n    case (a | b) as ab:\n        pass\n").body[0]
+    pat_set: set[str] = set()
+    sig_col_mod.extract_pattern_bindings(match_node.cases[0].pattern, pat_set)
+    assert pat_set == {"h"}
+    sc_scope: set[str] = set()
+    assert sig_col_mod._record_match_or_with_bindings(match_node, sc_scope) is True
+    assert sig_col_mod._record_match_or_with_bindings(ast.parse("x = 1\n").body[0], sc_scope) is False
+
+    src_c, dst_c = sig_col_mod.SignatureCollector(), sig_col_mod.SignatureCollector()
+    src_c.visit(ast.parse("class PubC:\n    def m(self): pass\nclass _PrivC:\n    def m(self): pass\ndef pub_f(): pass\ndef _priv_f(): pass\n"))
+    sig_col_mod._merge_wildcard_symbols(src_c, dst_c)
+    assert "PubC" in dst_c.classes
+    assert "_PrivC" not in dst_c.classes
+    assert "pub_f" in dst_c.signatures
+    assert "_priv_f" not in dst_c.signatures
+
+
+def test_g4_ast_guard_validator_mutants() -> None:
+    """[C-041] Copre _is_public_or_protected e _check_sig_pos_args (pre_req = pre_n - defaults_count)."""
+    assert agv_val._is_public_or_protected("pub", "pub") is True
+    assert agv_val._is_public_or_protected("_priv", "_priv") is False
+    assert agv_val._is_public_or_protected("__priv", "__priv") is False
+    assert agv_val._is_public_or_protected("__init__", "C.__init__") is True
+    assert agv_val._is_public_or_protected("_priv", "_handle_write_gate") is True
+    assert agv_val._is_public_or_protected("_handle_write_gate", "m._handle_write_gate") is True
+
+    pre_s = agv_models.FunctionSignatureSnapshot(name="f", is_async=False, pos_args=["a", "b"], defaults_count=1)
+    post_s = agv_models.FunctionSignatureSnapshot(name="f", is_async=False, pos_args=["a", "b", "c"], defaults_count=1)
+    pos_v: list[Any] = []
+    agv_val._check_sig_pos_args("f", pre_s, post_s, pos_v)
+    assert len(pos_v) == 1
+    assert pos_v[0].violation_type == agv_models.ViolationType.SIGNATURE_MUTATION
+
+
+def test_g4_w2c2_cli_main_all_four_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[W2C2] Copre tutti i 4 rami di dast_sandbox_runner.cli.main (--fe-cmd, --script, --overlay-staging, [])."""
+    from _internal.dast_sandbox_runner import staging_overlay as dast_fsh
+
+    monkeypatch.setattr(dast_fsh, "run_fe_shadow_cli_command", lambda *_a, **_k: 7)
+    rc_fe = dast_pkg.main(["--fe-cmd", "vitest", "--overlay-staging", str(tmp_path)])
+    assert type(rc_fe) is int
+    assert rc_fe == 7
+
+    rc_script = dast_pkg.main(["--script", str(tmp_path / "missing_poc.py")])
+    assert type(rc_script) is int
+    assert rc_script == 1
+
+    monkeypatch.setattr(
+        dast_pkg,
+        "_facade_attr",
+        lambda k, d=None: (lambda **_kw: {"status": "FAIL", "passed": False}) if k == "run_staging_shadow_verification" else d,
+    )
+    rc_ov = dast_pkg.main(["--overlay-staging", str(tmp_path), "--json"])
+    assert type(rc_ov) is int
+    assert rc_ov == 1
+
+    rc_empty = dast_pkg.main([])
+    capsys.readouterr()
+    assert type(rc_empty) is int
+    assert rc_empty == 0
+
+
+def test_g4_w2c2_e2e_pytest_helpers_traced_cmd(tmp_path: Path) -> None:
+    """[W2C2] Copre _resolve_traced_entry_arg (sb_root equality) e build_traced_command (flags/no-trace)."""
+    sb = tmp_path / "sb_ep"
+    (sb / "sub").mkdir(parents=True)
+    sub_entry = sb / "sub" / "e.py"
+    sub_entry.write_text("x = 1\n", encoding="utf-8")
+    (sb / "x.py").write_text("x = 1\n", encoding="utf-8")
+    (sb / "entry.py").write_text("y = 1\n", encoding="utf-8")
+    cov = tmp_path / "cov.json"
+
+    seen_args: List[str] = []
+    spy_res = lambda d, raw: seen_args.append(raw) or (d / raw)
+    dast_ep._resolve_traced_entry_arg(sb, str(sb), spy_res)
+    assert seen_args == [str(sb)]
+    dast_ep._resolve_traced_entry_arg(sb, str(sub_entry), spy_res)
+    assert seen_args[-1] == "sub/e.py"
+    with pytest.raises(ValueError):
+        dast_ep._resolve_traced_entry_arg(sb, str(sb), dast_sfs._resolve_confined_sandbox_path)
+
+    assert dast_ep.build_traced_command(sb, ["python", "x.py"], "x.py", False, {}, cov) == ["python", "x.py"]
+    assert dast_ep.build_traced_command(sb, ["python", "x.py"], None, True, {}, cov) == ["python", "x.py"]
+
+    env: Dict[str, str] = {}
+    cmd = dast_ep.build_traced_command(sb, ["python", "-u", "-B", "entry.py", "--arg"], "x.py", True, env, cov)
+    assert cmd[3] == str(cov)
+    assert Path(cmd[4]).resolve() == (sb / "entry.py").resolve()
+    assert cmd[5:] == ["--arg"]
+    assert (sb / "_nk_trace_harness.py").is_file()
+
+
+def test_g4_w2c2_holdout_verify_external_and_nonempty(tmp_path: Path) -> None:
+    """[W2C2] Copre _is_external_app_repo (con root Hub) e _has_nonempty_holdout_dir (dir vuota vs file)."""
+    sb_ext = tmp_path / "ext_sb"
+    (sb_ext / "src_app").mkdir(parents=True)
+    hub = tmp_path / "hub"
+    (hub / ".agents" / "skills").mkdir(parents=True)
+    clean_root = tmp_path / "clean_root"
+    clean_root.mkdir()
+    no_app = tmp_path / "no_app"
+    no_app.mkdir()
+
+    assert dast_hv._is_external_app_repo(sb_ext) is True
+    assert dast_hv._is_external_app_repo(sb_ext, clean_root) is True
+    assert dast_hv._is_external_app_repo(sb_ext, hub) is False
+    assert dast_hv._is_external_app_repo(no_app) is False
+    (sb_ext / "tests" / "evals").mkdir(parents=True)
+    assert dast_hv._is_external_app_repo(sb_ext) is False
+
+    oh = tmp_path / "oracle_holdout"
+    assert dast_hv._has_nonempty_holdout_dir(oh) is False
+    (oh / "nested").mkdir(parents=True)
+    assert dast_hv._has_nonempty_holdout_dir(oh) is False
+    (oh / "nested" / "h.json").write_text("{}", encoding="utf-8")
+    assert dast_hv._has_nonempty_holdout_dir(oh) is True
+
+
+def test_g4_w2c2_staging_overlay_reparse_and_walk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2C2] Copre _is_blocked_reparse (confined vs external symlink) e _iter_safe_walk_files."""
+    base = (tmp_path / "base").resolve()
+    base.mkdir()
+    inside = base / "sub" / "ok.py"
+    outside = tmp_path / "outside.py"
+    monkeypatch.setattr(dast_so, "_is_reparse_entry", lambda _p: True)
+    sym_in = types.SimpleNamespace(is_symlink=lambda: True, resolve=lambda: inside)
+    sym_out = types.SimpleNamespace(is_symlink=lambda: True, resolve=lambda: outside)
+    junc = types.SimpleNamespace(is_symlink=lambda: False, resolve=lambda: inside)
+    assert dast_so._is_blocked_reparse(sym_in, base) is False  # type: ignore[arg-type]
+    assert dast_so._is_blocked_reparse(sym_out, base) is True  # type: ignore[arg-type]
+    assert dast_so._is_blocked_reparse(junc, base) is True  # type: ignore[arg-type]
+
+    walk_d = tmp_path / "walk_d"
+    (walk_d / "rep_dir").mkdir(parents=True)
+    (walk_d / "keep.txt").write_text("ok", encoding="utf-8")
+    (walk_d / "rep_file.txt").write_text("skip", encoding="utf-8")
+    (walk_d / "rep_dir" / "inner.txt").write_text("skip", encoding="utf-8")
+    monkeypatch.setattr(dast_so, "_is_reparse_entry", lambda p: Path(p).name in ("rep_file.txt", "rep_dir"))
+    found = dast_so._iter_safe_walk_files(walk_d)
+    assert [p.name for p in found] == ["keep.txt"]
+
+
+@pytest.mark.fast
+def test_g4_w2d1_quality_diff_checker_mutants() -> None:
+    """[W2D1] Uccide mutanti su quality_diff_checker._is_test_path e _collect_new_silent_except_violations."""
+    assert (
+        qd_chk._is_test_path("scripts/app.py"),
+        qd_chk._is_test_path("tests/helper.py"),
+        qd_chk._collect_new_silent_except_violations("fn", [10], [10], "a.py"),
+    ) == (False, True, [])
+
+
+@pytest.mark.fast
+def test_g4_w2d3_agv_root_main_and_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """[W2D3] Copre _resolve_repo_map_root, main IO_ERROR e normalizzazioni agv_models."""
+    agv = load_nk_script_module("ast_guard_validator")
+    ws = tmp_path / "ws"
+    (ws / "NK_Hub" / "scripts").mkdir(parents=True)
+    monkeypatch.chdir(ws)
+    assert agv._resolve_repo_map_root(".") == (ws / "NK_Hub").resolve()
+    assert agv._resolve_repo_map_root(str(ws)) == ws.resolve()
+    (ws / "scripts").mkdir()
+    assert agv._resolve_repo_map_root(".") == ws.resolve()
+
+    (ws / "scripts" / "bad.py").write_bytes(b"\x80\x81")
+    monkeypatch.setattr(sys, "argv", ["ast_guard_validator.py", "--target", str(ws), "--json"])
+    rc = agv.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert (rc, payload["total_violations"], payload["violations"][0]["rule"]) == (1, 1, "IO_ERROR")
+
+    anns = ("Optional[int]", "list[int]", "mod.List", "typing.List", "   ", "int", None)
+    assert [agv_models._normalize_type_annotation(s) for s in anns] == [
+        "int | None", "list[int]", "mod.List", "list", "", "int", None,
+    ]
+    prefixes = ([".staging", "lanes"], [".staging", "lanes", "w2"], [".staging", "lanes", "w2", "scripts", "a.py"])
+    assert [agv_models._strip_staging_prefix_parts(p) for p in prefixes] == [
+        ["lanes"], [], ["scripts", "a.py"],
+    ]
+
+
+@pytest.mark.fast
+def test_g4_w2d3_qd_sast_checker_and_eval_mutants() -> None:
+    """[W2D3] Copre quality_diff_rules, sast_checker e sast_expr_eval."""
+    fn_ok = ast.parse("def test_ok(x):\n    assert x == 1\n").body[0]
+    fn_zero = ast.parse("def test_z():\n    x = 1\n").body[0]
+    if_nest = ast.parse("if a:\n    x = 1\nelif b:\n    if c:\n        y = 2\n").body[0]
+    if_flat = ast.parse("if a:\n    x = 1\n").body[0]
+    assert qd_rules.find_test_assert_issues(fn_ok, True) == []
+    assert qd_rules.find_test_assert_issues(fn_zero, True)[0][0] == "QD-ZERO-ASSERT-TEST"
+    assert qd_rules._if_chain_max_depth(if_nest, 0) == 2
+    assert qd_rules._if_chain_max_depth(if_flat, 0) == 1
+
+    chk = sast_mod.SASTConstructChecker(target_file="scripts/a.py")
+    chk.visit(ast.parse("import sys\nobj.__dict__['safe_key']\n"))
+    assert chk.violations == []
+    assert sast_mod._is_namespace_call(chk, _eval_ast_expr("sys.modules.get('os')")) is True
+    assert sast_mod._is_namespace_call(chk, _eval_ast_expr("sys.modules.get('json')")) is False
+    chk.visit(ast.parse("builtins.__dict__['safe_key']\n"))
+    assert len(chk.violations) == 1
+
+    assert [sast_eval.eval_const_mult_str(chk, _eval_ast_expr(e)) for e in ("'ab' * 1", "'ab' * 0", "'ab' * -1")] == ["ab", "", ""]
+    assert [sast_eval._is_truthy_unary(chk, _eval_ast_expr(e)) for e in ("-x", "~-1", "not []")] == [False, False, True]
+
+
+@pytest.mark.fast
+def test_g4_w2d3_scope_and_signature_mutants() -> None:
+    """[W2D3] Copre scope_checker e signature_collector."""
+    sc = sc_chk.ScopeIntegrityChecker(set())
+    sc.scope_global_decls[0].add("g")
+    sc_chk.bind_name_with_shared_decls(sc, "g")
+    assert "g" not in sc.scope_all_bindings[0]
+    sc_chk.push_scope_frames(sc, set(), global_decls={"g"})
+    sc_chk.bind_name_with_shared_decls(sc, "g")
+    sc_chk.bind_name_with_shared_decls(sc, "loc")
+    assert ("g" in sc.scope_stack[0], "g" in sc.scope_all_bindings[0], "loc" in sc.scope_stack[0]) == (True, True, False)
+
+    sc_if = sc_chk.ScopeIntegrityChecker(set())
+    sc_if.visit(ast.parse("def f(c):\n    if c:\n        x = 1\n        return\n    else:\n        y = 2\n    return x\n"))
+    assert [v.symbol_name for v in sc_if.violations] == ["x"]
+    sc_empty = sc_chk.ScopeIntegrityChecker(set())
+    sc_empty.scope_stack.clear()
+    sc_chk.visit_if_with_branch_merge(sc_empty, ast.parse("if True:\n    pass\n").body[0])
+    assert sc_empty.violations == []
+
+    w_set: set[str] = set()
+    assert sig_col_mod._record_match_or_with_bindings(ast.parse("with ctx() as w:\n    pass\n").body[0], w_set) is True
+    assert w_set == {"w"}
+    ann_only = ast.parse("x: int\n").body[0]
+    s_t, s_f, s_v = set(), set(), set()
+    sig_col_mod._record_stmt_binding(ann_only, s_t, check_ann_val=True)
+    sig_col_mod._record_stmt_binding(ann_only, s_f, check_ann_val=False)
+    sig_col_mod._record_stmt_binding(ast.parse("y: int = 1\n").body[0], s_v, check_ann_val=True)
+    assert (s_t, s_f, s_v) == (set(), {"x"}, {"y"})
+
+
+@pytest.mark.fast
+def test_g4_w2d3_dast_cli_and_shell_split_mutants() -> None:
+    """[W2D3] Copre _build_cli_parser, _split_shell_quote_aware e _check_shell_wrapper."""
+    dsr = load_nk_script_module("dast_sandbox_runner")
+    parser = dsr._build_cli_parser()
+    assert parser is not None
+    ns = parser.parse_args([])
+    assert (ns.profile, ns.timeout) == ("builder", 10.0)
+
+    assert dast_pkg._split_shell_quote_aware('"a\\" b" c') == ['a\\" b', "c"]
+    assert dast_pkg._split_shell_quote_aware("'x y' z") == ["x y", "z"]
+    assert dast_pkg._split_shell_quote_aware('"abc\\') == ["abc\\"]
+    dast_pkg._check_shell_wrapper(["-c", "echo"], "sh -c echo")
+    with pytest.raises(ValueError, match="NODE_MODULES_MUTATION_FORBIDDEN"):
+        dast_pkg._check_shell_wrapper(["-c", "npm", "install"], "sh -c npm install")
+    with pytest.raises(ValueError, match="NODE_MODULES_MUTATION_FORBIDDEN"):
+        dast_pkg._check_shell_wrapper(["-c", "rm", "node_modules"], "sh -c rm node_modules")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(dast_pkg, "main", lambda argv=None: 7)
+        assert dsr.main(["--profile", "builder"]) == 7
+
+
+@pytest.mark.fast
+def test_g4_w2d3_agv_init_cc_and_prod_path_mutants() -> None:
+    """[W2D3] Uccide mutanti residui su ast_guard_validator.__init__."""
+    assert (
+        agv_models.is_production_script_path(""),
+        agv_models.is_production_script_path("<stdin>"),
+        agv_models.is_production_script_path("scripts/a.py"),
+        agv_models.compute_cyclomatic_complexity(ast.parse("def f(a):\n    if a:\n        return 1\n    return 0\n").body[0]),
+        agv_models._normalize_subscript_type_node(ast.parse("Optional[int]", mode="eval").body),
+        agv_models._strip_staging_prefix_parts([".staging", "lanes"]),
+        agv_models._strip_staging_prefix_parts([".staging", "lanes", "w2"]),
+    ) == (False, False, True, 2, "int | None", ["lanes"], [])
+
+
+@pytest.mark.fast
+def test_g4_w2d3_staging_overlay_ignore_fn_mutants(tmp_path: Path) -> None:
+    """[W2D3] Uccide mutanti su _build_sandbox_ignore_fn._sandbox_ignore_heavy."""
+    (tmp_path / "nk_tracking" / "sub").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "big.bin").write_bytes(b"0" * 25)
+    ign = dast_so._build_sandbox_ignore_fn(tmp_path, 10)
+    assert (
+        ign(str(tmp_path / "nk_tracking"), ["sessions", "handoff", "ok.json"]),
+        ign(str(tmp_path / "nk_tracking" / "sub"), ["sessions", "ok.json"]),
+        ign(str(tmp_path / "scripts"), ["sessions", "a.py"]),
+        ign(str(tmp_path / "data"), ["big.bin", "ok.py"]),
+    ) == ({"sessions", "handoff"}, {"sessions"}, set(), {"big.bin"})
+
+
+@pytest.mark.fast
+def test_g4_w2d3_dast_e2e_and_win32_job_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D3] Copre _exec_sandbox_pytest_inner, _init_win32_handles, _configure_kill_on_close_job e fallback."""
+    sb_dir, bt_dir = tmp_path / "sb", tmp_path / "bt"
+    (sb_dir / "tests").mkdir(parents=True)
+    bt_dir.mkdir()
+    ticks = iter([10.0, 12.5, 1.0, 2.0, 3.0, 4.0])
+    fake_sub = lambda *_a, **_kw: types.SimpleNamespace(returncode=0, stdout="2 passed, 1 deselected", stderr="")
+    fake_sys = types.SimpleNamespace(executable=sys.executable)
+    fake_time = types.SimpleNamespace(perf_counter=lambda: next(ticks))
+    r_ok = dast_ea._exec_sandbox_pytest_inner(sb_dir, bt_dir, {}, 5.0, fake_sub, fake_sys, fake_time, None, norm_prof="builder", stripped_holdouts=["tests/evals"])
+    r_ev = dast_ea._exec_sandbox_pytest_inner(sb_dir, bt_dir, {}, 5.0, fake_sub, fake_sys, fake_time, None, norm_prof="evaluator", stripped_holdouts=["tests/evals"])
+    r_ot = dast_ea._exec_sandbox_pytest_inner(sb_dir, bt_dir, {}, 5.0, fake_sub, fake_sys, fake_time, None, norm_prof="builder", stripped_holdouts=["tests/other"])
+    assert (r_ok["passed"], r_ok["duration_s"], r_ev["passed"], r_ot["passed"]) == (True, 2.5, False, False)
+
+    monkeypatch.setattr(dast_wj.sys, "platform", "linux")
+    assert dast_wj._init_win32_handles() == (None, None)
+
+    seen_jobs: List[tuple[int, int]] = []
+    def _set_job(_h: Any, _c: Any, ptr: Any, _s: int) -> int:
+        st = ctypes.cast(ptr, ctypes.POINTER(dast_wj.JOBOBJECT_EXTENDED_LIMIT_INFORMATION)).contents
+        seen_jobs.append((int(st.BasicLimitInformation.LimitFlags), int(st.JobMemoryLimit)))
+        return 1
+    job_k32 = types.SimpleNamespace(SetInformationJobObject=_set_job, CloseHandle=lambda _h: 1)
+    assert dast_wj._configure_kill_on_close_job(job_k32, 10, max_memory_bytes=0) is True
+    assert dast_wj._configure_kill_on_close_job(job_k32, 10, max_memory_bytes=1) is True
+    assert (bool(seen_jobs[0][0] & dast_wj.JOB_OBJECT_LIMIT_JOB_MEMORY), seen_jobs[0][1]) == (False, 0)
+    assert (bool(seen_jobs[1][0] & dast_wj.JOB_OBJECT_LIMIT_JOB_MEMORY), seen_jobs[1][1]) == (True, 1)
+
+    sleeps: List[float] = []
+    fb_ticks = iter([0.0, 0.01, 0.02, 0.03])
+    fb_k32 = _fake_toolhelp_k32([(100, 1), (101, 100)], [])
+    fb_map = {"sys": types.SimpleNamespace(platform="win32"), "_kernel32": fb_k32, "os": types.SimpleNamespace(kill=lambda _p, _s: None), "time": types.SimpleNamespace(perf_counter=lambda: next(fb_ticks), sleep=sleeps.append)}
+    assert (dast_wj._terminate_process_tree_fallback_impl(100, fb_k32, facade_attr_fn=lambda k, d=None: fb_map.get(k, d)), sleeps) == (4, [0.025])
+
+
+@pytest.mark.fast
+def test_g4_w5a_qd_test_mock_spec_and_monkeypatch_cap() -> None:
+    """[C-045][C-086] Copre QD-TEST-MOCK-NO-SPEC e QD-TEST-MONKEYPATCH-CAP in quality_diff_rules."""
+    bad_mock_src = (
+        "def test_bad_mocks(monkeypatch):\n"
+        "    a = Mock()\n"
+        "    b = MagicMock()\n"
+        "    c = AsyncMock()\n"
+        "    d = patch('x.y')\n"
+        "    e = patch.object(a, 'm')\n"
+        "    assert (a, b, c, d, e) is not None\n"
+    )
+    bad_viols = qd_rules.check_test_file_anti_megatest(ast.parse(bad_mock_src), bad_mock_src, "tests/test_g4_fast.py")
+    assert [v.rule_id for v in bad_viols] == ["QD-TEST-MOCK-NO-SPEC"] * 5
+
+    ok_mock_src = (
+        "@patch('x.y', autospec=True)\n"
+        "def test_ok_mocks(mock_y):\n"
+        "    a = Mock(spec=dict)\n"
+        "    b = MagicMock(spec_set=list)\n"
+        "    c = AsyncMock(autospec=True)\n"
+        "    d = patch.object(a, 'get', autospec=True)\n"
+        "    e = obj.object(a, 'other')\n"
+        "    assert (mock_y, a, b, c, d, e) is not None\n"
+    )
+    assert qd_rules.check_test_file_anti_megatest(ast.parse(ok_mock_src), ok_mock_src, "tests/test_g4_fast.py") == []
+
+    mp_10 = "def test_mp_ok(monkeypatch):\n" + ("    monkeypatch.setattr(m, 'x', 1)\n" * 10) + "    assert m is not None\n"
+    mp_11 = "def test_mp_bad(monkeypatch):\n" + ("    monkeypatch.setattr(m, 'x', 1)\n" * 11) + "    assert m is not None\n"
+    assert qd_rules.check_test_file_anti_megatest(ast.parse(mp_10), mp_10, "tests/test_g4_fast.py") == []
+    mp_viols = qd_rules.check_test_file_anti_megatest(ast.parse(mp_11), mp_11, "tests/test_g4_fast.py")
+    assert [v.rule_id for v in mp_viols] == ["QD-TEST-MONKEYPATCH-CAP"]
+
+
+@pytest.mark.fast
+def test_g4_w5a_sovereign_fakes_contract_and_zero_mock(tmp_path: Path) -> None:
+    """[C-045][C-086] Verifica import e contratto pure-stdlib di fakes.sovereign_fakes (Zero-Mock)."""
+    from fakes import sovereign_fakes as sf
+
+    res = sf.FakeSubprocessResult(returncode=0, stdout="ok", args=("pytest", "-q"))
+    metrics = sf.make_qbm_12_metrics(tests=120, comb=92.5, stmt=91.0, branch=82.0, failed=2, skipped=1, skills=7)
+    runner_ok = sf.FakeQbmRunner(metrics)
+    runner_fail = sf.FakeQbmRunner(fail_mode=True)
+    got_ok = runner_ok(tmp_path, with_coverage=True, include_staging=True, lane_id="w4")
+    got_fail = runner_fail(tmp_path)
+
+    hub = sf.FakeWorkspaceBuilder.make_hub(tmp_path / "hub_ws")
+    ext = sf.FakeWorkspaceBuilder.make_external_app(tmp_path, name="DemoApp", tsconfig={"compilerOptions": {"strict": True}})
+    online = sf.FakeWorkspaceBuilder.make_online_ro(tmp_path, name="Rel2")
+
+    assert (res.returncode, res.stdout, res.args) == (0, "ok", ("pytest", "-q"))
+    assert (len(metrics), metrics["unit_tests_passed"], metrics["failed_tests"]) == (12, 117, 2)
+    assert (got_ok == metrics, got_fail["failed_tests"], runner_ok.calls[0]["lane_id"]) == (True, 1, "w4")
+    assert ((hub / "scripts" / "tensor_rsi.py").is_file(), (ext / "tsconfig.json").is_file(), (online / "src_app").is_dir()) == (True, True, True)
+
+
+@pytest.mark.fast
+def test_g4_w6_sandbox_fs_interactive_triple_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-047] Verifica triple-lock NK_E2E_INTERACTIVE_OPTIN (positivo e blocchi fail-closed) in sandbox_fs."""
+    from _internal.dast_sandbox_runner import sandbox_fs as sfs
+
+    monkeypatch.setenv("NK_E2E_INTERACTIVE_OPTIN", "1")
+    ok_grant = {"valid": True, "allowed_tier": "TIER_ALL", "auto_granted": False, "conv_id": "cid_ok"}
+    cfg = sfs.build_playwright_c6_launch_config(19100, conv_id="cid_ok", grant=ok_grant, port_lease_ok=True)
+    assert cfg["service_workers"] == "block" and cfg["allowed_origin"] == "http://127.0.0.1:19100"
+
+    bad_cases = (
+        {"conv_id": "cid_ok", "grant": {**ok_grant, "valid": False}, "port_lease_ok": True},
+        {"conv_id": "cid_ok", "grant": {**ok_grant, "allowed_tier": "TIER_B"}, "port_lease_ok": True},
+        {"conv_id": "cid_ok", "grant": {**ok_grant, "auto_granted": True}, "port_lease_ok": True},
+        {"conv_id": "cid_ok", "grant": {**ok_grant, "conv_id": "other"}, "port_lease_ok": True},
+        {"conv_id": "cid_ok", "grant": ok_grant, "port_lease_ok": False},
+        {"conv_id": "", "grant": ok_grant, "port_lease_ok": True},
+    )
+    for kw in bad_cases:
+        with pytest.raises(PermissionError, match="NK_E2E_INTERACTIVE_OPTIN_DENIED"):
+            sfs.build_playwright_c6_launch_config(19100, **kw)
+

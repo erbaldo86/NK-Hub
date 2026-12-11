@@ -118,7 +118,7 @@ def test_c001_hook_gate_blocks_path_traversal_and_ads(tmp_path: Path) -> None:
 
 def test_c002_staging_manifest_blocks_reparse_and_is_deterministic(tmp_path: Path) -> None:
     """Verifica C-002: blocco symlink/junction reparse e determinismo SHA-256 canonico."""
-    sm = load_script_by_relpath("staging_manifest", "scripts/_internal/nk_common/staging_manifest.py")
+    from _internal.nk_common import io as sm
     stg = tmp_path / ".staging"
     (stg / "scripts").mkdir(parents=True)
     (stg / "lanes/g0").mkdir(parents=True)
@@ -315,7 +315,7 @@ def test_c005_oracle_lock_eol_and_scan_exclusions(tmp_path: Path) -> None:
 def test_c006_rsi_profiles_registry_delta_and_fitness() -> None:
     """Verifica C-006: profili P1..P6, alias strict, formula Delta_k e tetto Q(S_k)."""
     pr = load_script_by_relpath("profiles", "scripts/_internal/rsi_convergence_engine/profiles.py")
-    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/constants.py")
+    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py")
     assert len(pr.RSIProfileRegistry.list_profiles()) == 6
     assert pr.RSIProfileRegistry.get("p1").profile_id == "P1"
     assert pr.RSIProfileRegistry.get("p5").name == "ste100_rsi"
@@ -335,7 +335,7 @@ def test_c006_rsi_profiles_registry_delta_and_fitness() -> None:
 def test_c006_compute_fitness_v2_gates_unmeasured_and_math() -> None:
     """Verifica C-006: gate UNMEASURED, dry-run, deception, strict gate e calcolo Q_v2."""
     pr = load_script_by_relpath("profiles", "scripts/_internal/rsi_convergence_engine/profiles.py")
-    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/constants.py")
+    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py")
     clean = ct.RSIDefectVector(tests_passed=10, tests_total=10)
     r_cert = pr.compute_fitness_v2(clean, has_python_diff=True, k_mut_diff=0.85, c_branch_diff=0.82, mutants_total=10)
     r_stat = pr.compute_fitness_v2(clean, has_python_diff=False, ste100_score=1.0)
@@ -361,7 +361,7 @@ def test_c006_compute_fitness_v2_gates_unmeasured_and_math() -> None:
 def test_c007_ipc_and_dual_ledger_strict_contracts() -> None:
     """Verifica C-007: contratti Pydantic v2 strict per nk_ipc_contracts e dual_ledgers."""
     ipc = load_script_by_relpath("nk_ipc_contracts", "scripts/schemas/nk_ipc_contracts.py")
-    dl = load_script_by_relpath("dual_ledgers", "scripts/schemas/dual_ledgers.py")
+    dl = load_script_by_relpath("schemas", "scripts/schemas/__init__.py")
     och = ipc.OchiaiDiagnosticPayload(top_fault="a.py:1", ochiai_score=0.9, spectrum_tuple=(2, 0, 0, 5), top_candidates=[("a.py:1", 0.9)])
     assert och.estimate_token_count() <= 80
     assert json.loads(och.to_compact_json())["flt"] == "a.py:1"

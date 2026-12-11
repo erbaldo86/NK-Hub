@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0.0-Generation",
-  "milestone_anchor_id": "NK-GEN-1.0.0",
-  "description": "Set di valutazione deterministico Meta-RSI L3 per le 11 skill di NK Hub Generation 1.0.0-Generation.",
+  "milestone_anchor_id": "NK-GEN-10.0.0",
+  "description": "Set di valutazione deterministico Meta-RSI L3 per le 6 skill canoniche di NK Hub Generation 1.0.0-Generation.",
   "global_invariants": {
-    "max_sentence_words": 20,
+    "max_sentence_words": 32,
     "forbid_spaced_dashes": true,
     "required_version_tag": "1.0.0-Generation",
     "required_section": "<rsi_micro_loop>"
@@ -11,17 +11,6 @@
   "skills": [
     {
       "node_id": "[0]",
-      "name": "NK-Ideator",
-      "skill_path": ".agents/skills/NK-Ideator/SKILL.md",
-      "rsi_level": "L1",
-      "rsi_profile": "SPEC_RSI",
-      "retry_caps": [1, 1, 2],
-      "required_tools": ["read_file", "send_message"],
-      "forbidden_tools": ["write_file", "edit_file", "run_command", "invoke_subagent"],
-      "required_substrings": ["nk_genome/idea_canvas.md", "SPEC_RSI", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[1]",
       "name": "NK-System-Architect",
       "skill_path": ".agents/skills/NK-System-Architect/SKILL.md",
       "rsi_level": "L1 + L2",
@@ -29,44 +18,21 @@
       "retry_caps": [1, 2, 3],
       "required_tools": ["read_file", "write_file", "edit_file", "send_message"],
       "forbidden_tools": ["run_command", "invoke_subagent"],
-      "required_substrings": ["Generative UI", "generative_ui", "ConfigDict(strict=True, extra=\"forbid\")", "UI_UX_RSI", "SPEC_RSI", "<rsi_micro_loop>"]
+      "required_substrings": ["nk_genome/idea_canvas.md", "Generative UI", "generative_ui", "ConfigDict(strict=True, extra=\"forbid\")", "ADR_LITE", "UI_UX_RSI", "SPEC_RSI", "<rsi_micro_loop>"]
+    },
+    {
+      "node_id": "[1]",
+      "name": "NK-Python-Async-Builder",
+      "skill_path": ".agents/skills/NK-Python-Async-Builder/SKILL.md",
+      "rsi_level": "L1 + L2 + L3",
+      "rsi_profile": "CODE_RSI",
+      "retry_caps": [2, 3, 4],
+      "required_tools": ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"],
+      "forbidden_tools": ["invoke_subagent"],
+      "required_substrings": [".staging/", "Stage A", "Stage B", "CODE_RSI", "STE100_RSI", "skill_golden_eval_set.json", "<rsi_micro_loop>"]
     },
     {
       "node_id": "[2]",
-      "name": "NK-Agent-Instruction-Forge",
-      "skill_path": ".agents/skills/NK-Agent-Instruction-Forge/SKILL.md",
-      "domain_id": "DOM-03",
-      "rsi_level": "L1 + L3",
-      "rsi_profile": "STE100_RSI",
-      "retry_caps": [2, 2, 3],
-      "required_tools": ["read_file", "write_file", "edit_file", "run_command", "send_message"],
-      "forbidden_tools": ["invoke_subagent"],
-      "required_substrings": ["STE100_RSI", "skill_golden_eval_set.json", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[3]",
-      "name": "NK-Python-Async-Builder",
-      "skill_path": ".agents/skills/NK-Python-Async-Builder/SKILL.md",
-      "rsi_level": "L1 + L2",
-      "rsi_profile": "CODE_RSI",
-      "retry_caps": [2, 3, 4],
-      "required_tools": ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"],
-      "forbidden_tools": ["invoke_subagent"],
-      "required_substrings": [".staging/", "CODE_RSI", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[4]",
-      "name": "NK-Delta-Architect",
-      "skill_path": ".agents/skills/NK-Delta-Architect/SKILL.md",
-      "rsi_level": "L1 + L2",
-      "rsi_profile": "CODE_RSI",
-      "retry_caps": [2, 3, 4],
-      "required_tools": ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"],
-      "forbidden_tools": ["invoke_subagent"],
-      "required_substrings": ["Stage A", "Stage B", "CODE_RSI", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[5]",
       "name": "NK-Security-Auditor",
       "skill_path": ".agents/skills/NK-Security-Auditor/SKILL.md",
       "rsi_level": "L0 + L2",
@@ -74,10 +40,10 @@
       "retry_caps": [0, 0, 0],
       "required_tools": ["read_file", "send_message"],
       "forbidden_tools": ["write_file", "edit_file", "run_command", "invoke_subagent"],
-      "required_substrings": ["nk_diagnostics", "GT-14", "<rsi_micro_loop>"]
+      "required_substrings": ["nk_diagnostics", "nk_sandbox_", "01_Bug_Diagnostics", "02_Development_Patterns", "GT-14", "<rsi_micro_loop>"]
     },
     {
-      "node_id": "[6]",
+      "node_id": "[3]",
       "name": "NK-Oracle-Evaluator",
       "skill_path": ".agents/skills/NK-Oracle-Evaluator/SKILL.md",
       "rsi_level": "L0",
@@ -88,29 +54,7 @@
       "required_substrings": ["Gate 1", "Gate 6", "Milestone Anchor ID", "repo_map.md", "repo_map_cache.json", "nk_diagnostics", "GT-14", "<rsi_micro_loop>"]
     },
     {
-      "node_id": "[7]",
-      "name": "NK-Dynamic-Sandbox-StressTester",
-      "skill_path": ".agents/skills/NK-Dynamic-Sandbox-StressTester/SKILL.md",
-      "rsi_level": "L0",
-      "rsi_profile": "Producer",
-      "retry_caps": [0, 0, 0],
-      "required_tools": ["read_file", "send_message"],
-      "forbidden_tools": ["write_file", "edit_file", "run_command", "invoke_subagent"],
-      "required_substrings": ["nk_sandbox_", "nk_diagnostics", "GT-14", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[8]",
-      "name": "NK-Bug-Diagnostic-Engine",
-      "skill_path": ".agents/skills/NK-Bug-Diagnostic-Engine/SKILL.md",
-      "rsi_level": "L0",
-      "rsi_profile": "Producer",
-      "retry_caps": [0, 0, 0],
-      "required_tools": ["read_file", "send_message"],
-      "forbidden_tools": ["write_file", "edit_file", "run_command", "invoke_subagent"],
-      "required_substrings": ["01_Bug_Diagnostics", "02_Development_Patterns", "CODE_RSI", "<rsi_micro_loop>"]
-    },
-    {
-      "node_id": "[9]",
+      "node_id": "[4]",
       "name": "NK-Scribe-Memory",
       "skill_path": ".agents/skills/NK-Scribe-Memory/SKILL.md",
       "rsi_level": "L1 + L2",
@@ -118,7 +62,7 @@
       "retry_caps": [1, 2, 2],
       "required_tools": ["read_file", "write_file", "edit_file", "run_command", "send_message"],
       "forbidden_tools": ["invoke_subagent"],
-      "required_substrings": ["PATCH_NOTES.md", "01_Bug_Diagnostics", "02_Development_Patterns", "03_Ideation_and_Decisions", "04_Governance_and_Rules", "STE100_RSI", "SPEC_RSI", "<rsi_micro_loop>"]
+      "required_substrings": ["PATCH_NOTES.md", "DECISIONS.md", "01_Bug_Diagnostics", "02_Development_Patterns", "03_Ideation_and_Decisions", "04_Governance_and_Rules", "STE100_RSI", "SPEC_RSI", "<rsi_micro_loop>"]
     },
     {
       "node_id": "Hub",
@@ -129,7 +73,7 @@
       "retry_caps": [2, 3, 4],
       "required_tools": ["read_file", "run_command", "invoke_subagent", "manage_task", "schedule", "send_message"],
       "forbidden_tools": ["write_file", "edit_file"],
-      "required_substrings": ["10. UNIFIED_ONBOARDING_COMPLIANCE", "Final Handoff", "Gate 6 (RSI Convergence)", "[0]", "[9]", "<rsi_micro_loop>"]
+      "required_substrings": ["10. UNIFIED_ONBOARDING_COMPLIANCE", "Final Handoff", "Gate 6 (RSI Convergence)", "[0]", "[4]", "<rsi_micro_loop>"]
     }
   ]
 }

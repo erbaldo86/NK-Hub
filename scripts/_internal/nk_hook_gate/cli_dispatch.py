@@ -1,77 +1,271 @@
-"""Dispatcher CLI lazy fast-path per HookGateV2 invocato da scripts/nk_hook_gate.py."""
+# -*- coding: utf-8 -*-
+"""Dispatcher CLI lazy fast-path, staging fast-path, root resolution, HMAC e shadow per HookGateV2."""
 
 from __future__ import annotations
 
 import importlib
 import json
 import os
+import sys
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from _internal.nk_hook_gate.cli_dispatch_helpers import (  # noqa: F401
-    _STAGING_CMD_KEYS,
-    _STAGING_FAST_TOOLS,
-    _STAGING_SENSITIVE_TOKENS,
-    _STAGING_TARGET_KEYS,
-    _chain_has_reparse,
-    _check_shadow_hard_deny_override,
-    _collect_proj_root_candidates,
-    _emit_json,
-    _emit_shadow_write_gate_resp,
-    _ensure_hmac_key_if_missing,
-    _extract_shadow_cmd_str,
-    _extract_single_staging_target,
-    _fast_staging_write_gate_resp,
-    _format_write_gate_output,
-    _init_session_hmac_keys_safe,
-    _is_unsafe_staging_raw_path,
-    _is_valid_hmac_key_file,
-    _match_candidate_hub_root,
-    _resolve_proj_root_path,
-    _resolve_verified_staging_lane,
-)
-from _internal.nk_hook_gate.core_env import _READ_ONLY_TOOLS_SET
+from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET, _WORKSPACE_ROOT
 from _internal.nk_hook_gate.json_io import (
-    _extract_args_dict,
-    _extract_tool_identity,
-    _has_unsafe_readonly_args,
-    _log_shadow_decision,
-    _read_fasttrack_streak,
-    _read_stdin_payload_ex,
-    _resolve_conv_id,
-    _update_fasttrack_streak,
-    _write_probe_record,
+    _extract_args_dict, _extract_tool_identity, _has_unsafe_readonly_args, _is_path_reparse_point,
+    _log_shadow_decision, _read_fasttrack_streak, _read_stdin_payload_ex, _resolve_conv_id,
+    _update_fasttrack_streak, _write_probe_record,
 )
 
 if TYPE_CHECKING:
     import argparse
+    from pathlib import Path
 else:
     from types import SimpleNamespace
 
     argparse = SimpleNamespace(Namespace=Any)
+    Path = Any
 
-_RO_FAST_PATH_KEYS = (
-    "TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path",
-    "file_path", "filePath", "SearchPath", "search_path", "searchPath",
-    "SearchDirectory", "search_directory", "searchDirectory",
-    "DirectoryPath", "directory_path", "directoryPath", "file", "target",
-    "Includes", "includes", "Pattern", "pattern", "Glob", "glob",
+_STAGING_FAST_TOOLS = frozenset(("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"))
+_STAGING_TARGET_KEYS = (
+    "TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path", "file_path", "filePath",
+    "NotebookPath", "notebook_path", "file", "target",
 )
-_RO_SENSITIVE_MARKERS = ("gemini", "holdout", "appdata", "nk_holdout", "nk_tracking", "~", "%", "$", "..", "oracle_lock")
+_STAGING_CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
+_STAGING_SENSITIVE_TOKENS = (
+    "nk_genome/plans", "patch_notes.md", "lock.json", "active.json",
+    "oracle_holdout", "holdout", "nk proget/online", ".deleted_files.json",
+    "nk_hooks", "nk_parallel", "nk_mission_hub",
+)
+_RO_FAST_PATH_KEYS = (
+    "TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path", "file_path", "filePath",
+    "SearchPath", "search_path", "searchPath", "SearchDirectory", "search_directory", "searchDirectory",
+    "DirectoryPath", "directory_path", "directoryPath", "file", "target", "Includes", "includes", "Pattern", "pattern", "Glob", "glob",
+)
+_RO_SENSITIVE_MARKERS = (
+    "gemini", "holdout", "appdata", "nk_holdout", "nk_tracking", "~", "%", "$", "..",
+    "oracle_lock", "governance_lock", "tensor_rsi_lock", "commit_train", "tensor_sessions",
+    ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".env", ".key", ".pem",
+)
 _RO_QUERY_HINTS = ("/", "\\", "~", "%", "$", "gemini", "holdout")
 _EX06_ENV_KEYS = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_GOVERNANCE_HMAC_KEY_PATH",
     "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH",
-    "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH",
-    "NK_COMMAND_LEDGER_PATH",
+    "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH",
 )
 
 
 def __getattr__(name: str) -> Any:
     if name == "_handle_stop_evidence_cli":
-        val = getattr(importlib.import_module("_internal.nk_hook_gate.stop_evidence_cli"), name)
+        val = getattr(importlib.import_module("_internal.nk_hook_gate.stop_evidence"), name)
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _emit_json(payload_obj: Any) -> None:
+    """Serializza su stdout un payload JSON ASCII in singola riga."""
+    print(json.dumps(payload_obj, ensure_ascii=True))
+
+
+def _match_candidate_hub_root(cand_p: Path) -> Optional[Path]:
+    """Seleziona cand_p o cand_p/NK_Hub privilegiando scripts/ prima di .staging/."""
+    nk_sub = cand_p / "NK_Hub"
+    for marker in ("scripts", ".staging"):
+        if (cand_p / marker).is_dir():
+            return cand_p
+        if (nk_sub / marker).is_dir():
+            return nk_sub.resolve()
+    return None
+
+
+def _collect_proj_root_candidates(payload: Dict[str, Any]) -> list[str]:
+    candidates: list[str] = []
+    ws_paths = payload.get("workspacePaths") or payload.get("workspace_paths")
+    if isinstance(ws_paths, (list, tuple)):
+        candidates.extend(item.strip() for item in ws_paths if isinstance(item, str) and item.strip())
+    for key in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd"):
+        if isinstance(val := payload.get(key), str) and val.strip():
+            candidates.append(val.strip())
+    return candidates
+
+
+def _resolve_proj_root_path(raw_root: Optional[str], payload: Optional[Dict[str, Any]] = None) -> Path:
+    """Risolve la root effettiva da CLI o da payload JSON (workspacePaths, projectRoot, cwd)."""
+    from pathlib import Path
+
+    if isinstance(raw_root, str) and raw_root.strip():
+        return Path(raw_root.strip()).resolve()
+    if isinstance(payload, dict):
+        existing_dirs: list[Path] = []
+        for raw_c in _collect_proj_root_candidates(payload):
+            try:
+                cand_p = Path(raw_c).resolve()
+            except OSError:
+                continue
+            if cand_p.is_dir():
+                existing_dirs.append(cand_p)
+                if (matched := _match_candidate_hub_root(cand_p)) is not None:
+                    return matched
+        if existing_dirs:
+            return existing_dirs[0]
+    return Path(_WORKSPACE_ROOT)
+
+
+def _format_write_gate_output(res: Dict[str, Any], native_contract: bool) -> Dict[str, Any]:
+    """Normalizza la risposta write-gate secondo il contratto nativo ProtoJSON."""
+    if not native_contract:
+        return res
+    if "decision" not in res:
+        return {"decision": "allow"}
+    return {"decision": str(res["decision"]), "reason": str(res["reason"])} if res.get("reason") else {"decision": str(res["decision"])}
+
+
+def _extract_single_staging_target(tool_args: Dict[str, Any]) -> Optional[str]:
+    if not isinstance(tool_args, dict) or any(isinstance(tool_args.get(k), str) and tool_args.get(k, "").strip() for k in _STAGING_CMD_KEYS):
+        return None
+    found: list[str] = []
+    for key in _STAGING_TARGET_KEYS:
+        if (val := tool_args.get(key)) is None:
+            continue
+        if not isinstance(val, str) or (val and val != val.strip()):
+            return None
+        if val:
+            found.append(val)
+    if len(set(found)) != 1:
+        return None
+    raw_path = found[0]
+    raw_low = raw_path.lower()
+    return raw_path if ("/.staging/lanes/" in raw_low or "\\.staging\\lanes\\" in raw_low) else None
+
+
+def _is_unsafe_staging_raw_path(raw_path: str) -> bool:
+    if not raw_path or "\x00" in raw_path or raw_path[0] in ("'", '"') or raw_path[-1] in ("'", '"') or raw_path.startswith(("~", "%", "$")):
+        return True
+    has_drive = len(raw_path) >= 2 and raw_path[0].isalpha() and raw_path[1] == ":"
+    if ":" in (raw_path[2:] if has_drive else raw_path):
+        return True
+    norm_low = raw_path.replace("\\", "/").lower()
+    parts = [p for p in norm_low.split("/") if p]
+    return ".." in parts or ".wal" in parts or any(tok in norm_low for tok in _STAGING_SENSITIVE_TOKENS)
+
+
+def _chain_has_reparse(path_str: str) -> bool:
+    cur = os.path.normpath(path_str)
+    for _ in range(len(cur) + 1):
+        if not cur:
+            break
+        if (os.path.exists(cur) or os.path.islink(cur)) and _is_path_reparse_point(cur):
+            return True
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return False
+
+
+def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
+    from _internal.nk_common.paths import extract_lane_id_from_path, validate_lane_id
+
+    if (raw_lane := extract_lane_id_from_path(cand)) is None:
+        return None
+    try:
+        lane_id = validate_lane_id(raw_lane)
+    except ValueError:
+        return None
+    lane_real = os.path.realpath(os.path.join(str(hub_root), ".staging", "lanes", lane_id))
+    cand_real = os.path.realpath(cand)
+    if _chain_has_reparse(cand) or (os.path.normcase(cand_real) != os.path.normcase(os.path.normpath(cand)) and _chain_has_reparse(cand_real)):
+        return None
+    if os.path.normcase(cand_real) == os.path.normcase(lane_real):
+        return None
+    try:
+        common = os.path.commonpath([lane_real, cand_real])
+    except ValueError:
+        return None
+    return lane_id if os.path.normcase(common) == os.path.normcase(lane_real) else None
+
+
+def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str = "") -> Optional[str]:
+    if args.shadow or args.target or args.command or args.content:
+        return None
+    tool_call, tool_name = _extract_tool_identity(payload)
+    if tool_name.lower() not in _STAGING_FAST_TOOLS:
+        return None
+    raw_path = _extract_single_staging_target(_extract_args_dict(payload, tool_call))
+    if raw_path is None or _is_unsafe_staging_raw_path(raw_path):
+        return None
+    hub_root = _resolve_proj_root_path(args.project_root, payload)
+    cand = raw_path if os.path.isabs(raw_path) else os.path.join(str(hub_root), raw_path)
+    if (lane_id := _resolve_verified_staging_lane(cand, hub_root)) is None:
+        return None
+    from _internal.nk_common.lane_registry import verify_lane_access
+
+    try:
+        ok, code = verify_lane_access(hub_root, lane_id, conv_id)
+    except (OSError, ValueError, TimeoutError) as exc:
+        ok, code = False, str(exc)
+    res: Dict[str, Any] = {} if ok else {"decision": "deny", "reason_code": "LANE_OWNERSHIP_DENIED", "reason": f"Accesso negato alla lane '.staging/lanes/{lane_id}/' per conversation_id={conv_id!r} ({code})."}
+    return json.dumps(_format_write_gate_output(res, args.native_contract), ensure_ascii=True)
+
+
+def _is_valid_hmac_key_file(key_path: Path, is_reparse_fn: Any) -> bool:
+    try:
+        return not is_reparse_fn(key_path) and key_path.is_file() and key_path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _ensure_hmac_key_if_missing(resolve_fn: Any, ensure_fn: Any, is_reparse_fn: Any) -> None:
+    if not _is_valid_hmac_key_file(resolve_fn(), is_reparse_fn):
+        ensure_fn()
+
+
+def _init_session_hmac_keys_safe() -> None:
+    try:
+        from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key, resolve_report_signing_hmac_key_path
+        from _internal.nk_common.io import is_reparse_entry
+        from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key, resolve_session_grant_hmac_key_path
+
+        _ensure_hmac_key_if_missing(resolve_session_grant_hmac_key_path, ensure_session_grant_hmac_key, is_reparse_entry)
+        _ensure_hmac_key_if_missing(resolve_report_signing_hmac_key_path, ensure_report_signing_hmac_key, is_reparse_entry)
+    except (ImportError, OSError, ValueError) as exc:
+        sys.stderr.write(f"[SESSION-START-KEY-WARN] {exc}\n")
+
+
+def _extract_shadow_cmd_str(args: argparse.Namespace, payload: Dict[str, Any]) -> str:
+    if args.command:
+        return str(args.command)
+    tool_call, tool_name = _extract_tool_identity(payload)
+    tool_args = _extract_args_dict(payload, tool_call)
+    for k in _STAGING_CMD_KEYS:
+        if isinstance(v := tool_args.get(k), str) and v.strip():
+            return v
+    if tool_name.lower() in ("send_command_input", "manage_task"):
+        if isinstance(v := tool_args.get("Input") or tool_args.get("input"), str) and v.strip():
+            return v
+    return ""
+
+
+def _check_shadow_hard_deny_override(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str) -> Optional[Dict[str, Any]]:
+    """Valuta gli hard-deny irreversibili (anche su wrapper o path critici) prima di applicare --shadow."""
+    if not (cmd_str := _extract_shadow_cmd_str(args, payload)).strip():
+        return None
+    from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
+    from _internal.nk_hook_gate.turbo_policy_guard import check_shell_confidentiality_and_turbo
+
+    proj_root = _resolve_proj_root_path(args.project_root, payload)
+    den = check_shell_confidentiality_and_turbo(_deobfuscate_ps_backticks(cmd_str), proj_root, conv_id=conv_id)
+    return den if (den is not None and den.get("hard_deny")) else None
+
+
+def _emit_shadow_write_gate_resp(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], res: Dict[str, Any]) -> int:
+    if (hard_override := _check_shadow_hard_deny_override(args, payload, conv_id)) is not None:
+        _emit_json(_format_write_gate_output(hard_override, args.native_contract))
+        return 0
+    if res.get("decision") in ("deny", "ask"):
+        _log_shadow_decision(conv_id, "write-gate", args.event, res)
+    _emit_json({"decision": "allow"} if args.native_contract else {})
+    return 0
 
 
 def _ro_exact_dirs() -> tuple[str, ...]:
@@ -85,23 +279,33 @@ def _ro_exact_dirs() -> tuple[str, ...]:
 
 
 def _low_path_hits_sensitive(low_s: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = ()) -> bool:
-    if any(mk in low_s for mk in _RO_SENSITIVE_MARKERS) or (bool(exact_dirs) and low_s.rstrip("/") in exact_dirs):
+    if any(mk in low_s for mk in _RO_SENSITIVE_MARKERS) or (bool(exact_dirs) and low_s.rstrip("/") in exact_dirs) or "appdata/local/nk_hub" in low_s or "local/nk_hub" in low_s:
         return True
     return bool(env_prefixes) and any(low_s == p or low_s.startswith(p + "/") for p in env_prefixes)
 
 
-def _ro_str_needs_deep_check(
-    raw_val: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = (), raw_root: Optional[str] = None,
-) -> bool:
+def _ro_subpath_hits_nk_hub(norm: str, raw_root: Optional[str]) -> bool:
+    if not raw_root:
+        return False
+    root_norm = raw_root.replace("\\", "/").lower().rstrip("/")
+    return norm.startswith(root_norm + "/") and "nk_hub" in norm[len(root_norm) + 1 :]
+
+
+def _ro_outside_root(norm: str, raw_root: Optional[str]) -> bool:
+    if not raw_root or not os.path.isabs(norm):
+        return False
+    norm_abs, root_abs = os.path.normpath(norm), os.path.normpath(raw_root.replace("\\", "/").lower())
+    return norm_abs != root_abs and not norm_abs.startswith(root_abs.rstrip("/\\") + os.sep)
+
+
+def _ro_str_needs_deep_check(raw_val: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = (), raw_root: Optional[str] = None) -> bool:
     norm = raw_val.strip().strip("\"'").replace("\\", "/").lower()
     if not norm:
         return False
-    if _low_path_hits_sensitive(norm, env_prefixes, exact_dirs):
+    if _low_path_hits_sensitive(norm, env_prefixes, exact_dirs) or _ro_subpath_hits_nk_hub(norm, raw_root):
         return True
-    cand = raw_val if os.path.isabs(raw_val) else (os.path.join(raw_root, raw_val) if raw_root else raw_val)
-    if os.path.exists(cand) or os.path.islink(cand):
-        return _low_path_hits_sensitive(os.path.realpath(cand).replace("\\", "/").lower(), env_prefixes, exact_dirs)
-    return False
+    drive_tail = norm[2:] if (len(norm) >= 2 and norm[0].isalpha() and norm[1] == ":") else norm
+    return (":" in drive_tail) or _ro_outside_root(norm, raw_root)
 
 
 def _ro_env_prefixes() -> tuple[str, ...]:
@@ -135,10 +339,10 @@ def _ro_needs_deep_confidentiality_check(ro_args: Dict[str, Any], raw_root: Opti
 
 
 def _eval_ro_deep_resp(tool_name: str, ro_args: Dict[str, Any], args: argparse.Namespace, payload: Dict[str, Any], conv_id: str) -> str:
-    if _ro_needs_deep_confidentiality_check(ro_args, args.project_root):
+    if _ro_needs_deep_confidentiality_check(ro_args, getattr(args, "project_root", None)):
         from _internal.nk_hook_gate.turbo_policy_guard import check_readonly_tool_confidentiality
 
-        if conf_den := check_readonly_tool_confidentiality(tool_name, ro_args, _resolve_proj_root_path(args.project_root, payload), conv_id=conv_id):
+        if conf_den := check_readonly_tool_confidentiality(tool_name, ro_args, _resolve_proj_root_path(getattr(args, "project_root", None), payload), conv_id=conv_id):
             return json.dumps(_format_write_gate_output(conf_den, args.native_contract), ensure_ascii=True)
     return json.dumps({"decision": "allow"} if args.native_contract else {}, ensure_ascii=True)
 
@@ -154,33 +358,51 @@ def _fast_readonly_write_gate_resp(args: argparse.Namespace, payload: Dict[str, 
     return _eval_ro_deep_resp(tool_name, ro_args, args, payload, conv_id)
 
 
+def _verify_session_governance_lock(proj_root: Path) -> tuple[bool, Optional[str]]:
+    """Verifica governance_lock.json + HMAC se presente sotto effective hub root."""
+    from _internal.nk_hook_gate.path_safety import _resolve_effective_hub_root
+
+    eff_root = _resolve_effective_hub_root(proj_root)
+    lock_path = eff_root / "nk_tracking" / "governance_lock.json"
+    if not lock_path.exists() and not lock_path.is_symlink():
+        return True, None
+    try:
+        import nk_sovereign_mcp as _sm
+
+        _sm._load_gov_lock_files(eff_root, require_hmac=bool(_sm._is_full_hub_ctx(eff_root, eff_root / "scripts")))
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _build_session_start_out(
+    native_contract: bool, int_ok: bool, gov_ok: bool, gov_err: Optional[str], int_status: str, cache_hit: bool, profile_low: str,
+) -> Dict[str, Any]:
+    if native_contract:
+        if int_ok and gov_ok:
+            return {}
+        reason = f"gov_lock={gov_err}" if not gov_ok else f"integrity={int_status}"
+        return {"injectSteps": [{"systemMessage": {"systemMessage": f"[NK-HUB] Integrity/Governance check warning ({reason}, profile={profile_low})."}}]}
+    out_obj: Dict[str, Any] = {
+        "status": "OK" if (int_ok and gov_ok) else "WARN", "profile": profile_low, "pythonutf8": "1",
+        "cache_hit": cache_hit, "integrity_status": int_status, "governance_lock_valid": gov_ok,
+        "fast_stat": {"status": int_status, "cache_hit": cache_hit, "profile": profile_low},
+    }
+    if gov_err:
+        out_obj["governance_lock_error"] = gov_err
+    return out_obj
+
+
 def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> int:
-    """Inizializza integrity anchor, chiavi HMAC S-OMEGA ed emette riepilogo session-start."""
+    """Inizializza integrity anchor, chiavi HMAC S-OMEGA e restituisce {} se governance_lock + integrity sono validi."""
     from _internal.nk_hook_gate.integrity_and_fasttrack import _handle_integrity
 
     _init_session_hmac_keys_safe()
-    fast_res, _fast_code = _handle_integrity(
-        conv_id, _resolve_proj_root_path(args.project_root, payload),
-        init_mode=True, check_mode=False, use_start_cache=True,
-    )
+    proj_root = _resolve_proj_root_path(args.project_root, payload)
+    fast_res, _ = _handle_integrity(conv_id, proj_root, init_mode=True, check_mode=False, use_start_cache=True)
+    gov_ok, gov_err = _verify_session_governance_lock(proj_root)
     raw_profile = os.environ.get("NK_MODEL_PROFILE", "generation").strip() or "generation"
-    profile_low = raw_profile.lower()
-    profile_label = profile_low.capitalize()
-    int_status = str(fast_res.get("status", "UNKNOWN"))
-    cache_hit = bool(fast_res.get("cache_hit", False))
-    if args.native_contract:
-        msg_txt = (
-            f"[NK-HUB] {profile_label} profile active "
-            f"(Fast-Stat: status={int_status}, cache_hit={cache_hit}, profile={profile_low}). "
-            "[RULE-00.6] Emit visible L0 Conceptual Mirror in content before ask_question (content_len > 0 mandatory)."
-        )
-        _emit_json({"injectSteps": [{"systemMessage": {"systemMessage": msg_txt}}]})
-    else:
-        _emit_json({
-            "status": "OK", "profile": profile_low, "pythonutf8": "1",
-            "cache_hit": cache_hit, "integrity_status": int_status,
-            "fast_stat": {"status": int_status, "cache_hit": cache_hit, "profile": profile_low},
-        })
+    _emit_json(_build_session_start_out(bool(args.native_contract), bool(fast_res.get("passed", False)), gov_ok, gov_err, str(fast_res.get("status", "UNKNOWN")), bool(fast_res.get("cache_hit", False)), raw_profile.lower()))
     return 0
 
 
@@ -205,8 +427,8 @@ def _maybe_release_orch_on_posttooluse(args: argparse.Namespace, conv_id: str, p
 def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> int:
     if args.native_contract and args.event == "PreInvocation":
         streak_val = _read_fasttrack_streak(conv_id)
-        if streak_val > 12:
-            warn_ft = f"[RULE-01] Fast-Track streak ({streak_val} > 12). Delegate work via invoke_subagent."
+        if streak_val > 32:
+            warn_ft = f"[RULE-01] Fast-Track streak ({streak_val} > 32). Delegate work via invoke_subagent."
             if args.shadow:
                 _log_shadow_decision(conv_id, "fasttrack", args.event, {"ephemeralMessage": warn_ft})
             _emit_json({"injectSteps": [{"ephemeralMessage": warn_ft}]})
@@ -226,8 +448,7 @@ def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[
 
 
 def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
-    malformed_pre = stdin_parse_error or (args.event == "PreToolUse" and not payload and not (args.target or args.command))
-    if malformed_pre:
+    if stdin_parse_error or (args.event == "PreToolUse" and not payload and not (args.target or args.command)):
         res: Dict[str, Any] = {"decision": "deny", "reason": "Malformed or empty JSON payload on PreToolUse hook (fail-closed)."}
     else:
         if (fast_ro := _fast_readonly_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
@@ -245,16 +466,24 @@ def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict
     return 0
 
 
-def dispatch_hook_cli(args: argparse.Namespace) -> int:
-    """Esegue il sottocomando CLI HookGateV2 con caricamento lazy per fast-path < 80ms."""
-    skip_stdin = args.subcommand == "integrity" or (
-        args.event == "Unknown" and bool(args.target or args.command or args.init or args.check)
-    )
-    payload, stdin_parse_error = ({}, False) if skip_stdin else _read_stdin_payload_ex()
-    conv_id = _resolve_conv_id(args.conversation_id, payload)
+def _handle_pre_invocation_cli(args: argparse.Namespace) -> int:
+    from _internal.nk_hook_gate.pre_invocation import main as _pre_inv_main
 
-    if args.subcommand == "probe" or os.environ.get("NK_HOOK_DEBUG", "0").strip().lower() in ("1", "true", "yes"):
-        _write_probe_record(conv_id, args.event, payload)
+    sub_argv: list[str] = []
+    if getattr(args, "event", "Unknown") in ("PreInvocation", "PostInvocation"):
+        sub_argv.extend(["--event", args.event])
+    if getattr(args, "native_contract", False):
+        sub_argv.append("--native-contract")
+    if getattr(args, "conversation_id", None):
+        sub_argv.extend(["--conversation-id", str(args.conversation_id)])
+    if getattr(args, "transcript", None):
+        sub_argv.extend(["--transcript", str(args.transcript)])
+    if getattr(args, "project_root", None):
+        sub_argv.extend(["--project-root", str(args.project_root)])
+    return _pre_inv_main(sub_argv)
+
+
+def _dispatch_payload_subcmd(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
     if args.subcommand == "probe":
         print("{}")
         return 0
@@ -271,8 +500,20 @@ def dispatch_hook_cli(args: argparse.Namespace) -> int:
         _emit_json(res)
         return code
     if args.subcommand == "stop-evidence":
-        from _internal.nk_hook_gate.stop_evidence_cli import _handle_stop_evidence_cli
+        from _internal.nk_hook_gate.stop_evidence import _handle_stop_evidence_cli
 
         return _handle_stop_evidence_cli(args, conv_id, payload, stdin_parse_error)
     print("{}")
     return 0
+
+
+def dispatch_hook_cli(args: argparse.Namespace) -> int:
+    """Esegue il sottocomando CLI HookGateV2 con caricamento lazy per fast-path < 80ms."""
+    if args.subcommand == "pre-invocation":
+        return _handle_pre_invocation_cli(args)
+    skip_stdin = args.subcommand == "integrity" or (args.event == "Unknown" and bool(args.target or args.command or args.init or args.check))
+    payload, stdin_parse_error = ({}, False) if skip_stdin else _read_stdin_payload_ex()
+    conv_id = _resolve_conv_id(args.conversation_id, payload)
+    if args.subcommand == "probe" or os.environ.get("NK_HOOK_DEBUG", "0").strip().lower() in ("1", "true", "yes"):
+        _write_probe_record(conv_id, args.event, payload)
+    return _dispatch_payload_subcmd(args, conv_id, payload, stdin_parse_error)

@@ -20,16 +20,6 @@
     }
   },
   "native_agents": {
-    "NK-Arch-Specifier": {
-      "domain_id": "DOM-02",
-      "read_only": true,
-      "role_scoped_parallel": false,
-      "max_parallel_instances": 1,
-      "allowed_tools": ["read_file", "send_message"],
-      "skills": ["NK-Ideator"],
-      "default_model": "inherit",
-      "escalation_model": "pro"
-    },
     "NK-Specifier-Agent": {
       "domain_id": "DOM-02",
       "read_only": false,
@@ -46,17 +36,7 @@
       "role_scoped_parallel": true,
       "max_parallel_instances": 3,
       "allowed_tools": ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"],
-      "skills": ["NK-Python-Async-Builder", "NK-Delta-Architect", "NK-Agent-Instruction-Forge"],
-      "default_model": "inherit",
-      "escalation_model": "pro"
-    },
-    "NK-Security-DAST-Auditor": {
-      "domain_id": "DOM-04",
-      "read_only": true,
-      "role_scoped_parallel": true,
-      "max_parallel_instances": 2,
-      "allowed_tools": ["read_file", "send_message"],
-      "skills": ["NK-Security-Auditor", "NK-Dynamic-Sandbox-StressTester", "NK-Bug-Diagnostic-Engine"],
+      "skills": ["NK-Python-Async-Builder"],
       "default_model": "inherit",
       "escalation_model": "pro"
     },
@@ -66,7 +46,7 @@
       "role_scoped_parallel": true,
       "max_parallel_instances": 2,
       "allowed_tools": ["read_file", "send_message"],
-      "skills": ["NK-Oracle-Evaluator"],
+      "skills": ["NK-Security-Auditor", "NK-Oracle-Evaluator"],
       "default_model": "inherit",
       "escalation_model": "pro"
     },
@@ -82,15 +62,10 @@
     }
   },
   "skills": {
-    "NK-Ideator": {"native_subagent": "NK-Arch-Specifier", "domain_id": "DOM-02", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": false},
     "NK-System-Architect": {"native_subagent": "NK-Specifier-Agent", "domain_id": "DOM-02", "read_only": false, "default_mode": "mode_b", "role_scoped_parallel": false},
-    "NK-Agent-Instruction-Forge": {"native_subagent": "NK-Builder-Agent", "domain_id": "DOM-03", "read_only": false, "default_mode": "mode_b", "role_scoped_parallel": true},
     "NK-Python-Async-Builder": {"native_subagent": "NK-Builder-Agent", "domain_id": "DOM-03", "read_only": false, "default_mode": "mode_b", "role_scoped_parallel": true},
-    "NK-Delta-Architect": {"native_subagent": "NK-Builder-Agent", "domain_id": "DOM-03", "read_only": false, "default_mode": "mode_b", "role_scoped_parallel": true},
-    "NK-Security-Auditor": {"native_subagent": "NK-Security-DAST-Auditor", "domain_id": "DOM-04", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": true},
+    "NK-Security-Auditor": {"native_subagent": "NK-RSI-Auditor", "domain_id": "DOM-04", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": true},
     "NK-Oracle-Evaluator": {"native_subagent": "NK-RSI-Auditor", "domain_id": "DOM-04", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": true},
-    "NK-Dynamic-Sandbox-StressTester": {"native_subagent": "NK-Security-DAST-Auditor", "domain_id": "DOM-04", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": true},
-    "NK-Bug-Diagnostic-Engine": {"native_subagent": "NK-Security-DAST-Auditor", "domain_id": "DOM-04", "read_only": true, "default_mode": "mode_d", "role_scoped_parallel": true},
     "NK-Scribe-Memory": {"native_subagent": "NK-Scribe-Agent", "domain_id": "DOM-05", "read_only": false, "default_mode": "mode_c", "role_scoped_parallel": false},
     "NK-Orchestrator": {"native_subagent": "Orchestrator-Direct", "domain_id": "DOM-01", "read_only": false, "default_mode": "mode_a", "role_scoped_parallel": false}
   },

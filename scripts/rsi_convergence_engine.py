@@ -3,7 +3,7 @@
 """
 Facciata CLI e API per il motore di convergenza RSI NK Hub Generation 1.0.0-Generation.
 Modulo: scripts/rsi_convergence_engine.py.
-Delega la logica ai 12 moduli consolidati _internal.rsi_convergence_engine.* via _LAZY_EXPORT_MAP.
+Delega la logica ai 9 moduli consolidati _internal.rsi_convergence_engine.* via _LAZY_EXPORT_MAP.
 """
 
 from __future__ import annotations
@@ -32,13 +32,14 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, resolve_facade_workspace_root  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, resolve_facade_workspace_root  # noqa: E402
 from _internal.nk_common.paths import reconfigure_streams as _nk_reconfigure_streams  # noqa: E402
 
 init_nk_facade(__file__, pkg="rsi_convergence_engine")
@@ -56,29 +57,29 @@ _EXPORTS_LOADED = False
 _HOOKS_REGISTERED = False
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "_CANARY_SPECS": ("_internal.rsi_convergence_engine.canary_holdout", "_CANARY_SPECS"),
-    "_detect_assertion_epistemic_conflict": ("_internal.rsi_convergence_engine.canary_holdout", "_detect_assertion_epistemic_conflict"),
-    "_extract_lhs_op_rhs": ("_internal.rsi_convergence_engine.canary_holdout", "_extract_lhs_op_rhs"),
-    "_literals_strictly_distinct": ("_internal.rsi_convergence_engine.canary_holdout", "_literals_strictly_distinct"),
-    "_numeric_bounds_disjoint": ("_internal.rsi_convergence_engine.canary_holdout", "_numeric_bounds_disjoint"),
-    "_parse_single_assertion_ast": ("_internal.rsi_convergence_engine.canary_holdout", "_parse_single_assertion_ast"),
-    "ensure_canary_holdout_file": ("_internal.rsi_convergence_engine.canary_holdout", "ensure_canary_holdout_file"),
-    "evaluate_canary_holdout": ("_internal.rsi_convergence_engine.canary_holdout", "evaluate_canary_holdout"),
-    "EXCLUDED_SCAN_DIRS": ("_internal.rsi_convergence_engine.constants", "EXCLUDED_SCAN_DIRS"),
-    "MODE_ITERATION_CAPS": ("_internal.rsi_convergence_engine.constants", "MODE_ITERATION_CAPS"),
-    "_FILE_AST_CACHE": ("_internal.rsi_convergence_engine.constants", "_FILE_AST_CACHE"),
-    "_TELEMETRY_LOCK": ("_internal.rsi_convergence_engine.constants", "_TELEMETRY_LOCK"),
-    "DefectVector": ("_internal.rsi_convergence_engine.constants", "DefectVector"),
-    "RSIDefectVector": ("_internal.rsi_convergence_engine.constants", "RSIDefectVector"),
-    "RSIIterationRecord": ("_internal.rsi_convergence_engine.constants", "RSIIterationRecord"),
-    "RSISessionReport": ("_internal.rsi_convergence_engine.constants", "RSISessionReport"),
-    "_collect_overlay_md_files": ("_internal.rsi_convergence_engine.constants", "_collect_overlay_md_files"),
-    "_get_cached_file_and_ast": ("_internal.rsi_convergence_engine.constants", "_get_cached_file_and_ast"),
-    "_is_excluded_rel_path": ("_internal.rsi_convergence_engine.constants", "_is_excluded_rel_path"),
+    "_CANARY_SPECS": ("_internal.rsi_convergence_engine.engine", "_CANARY_SPECS"),
+    "_detect_assertion_epistemic_conflict": ("_internal.rsi_convergence_engine", "_detect_assertion_epistemic_conflict"),
+    "_extract_lhs_op_rhs": ("_internal.rsi_convergence_engine", "_extract_lhs_op_rhs"),
+    "_literals_strictly_distinct": ("_internal.rsi_convergence_engine", "_literals_strictly_distinct"),
+    "_numeric_bounds_disjoint": ("_internal.rsi_convergence_engine", "_numeric_bounds_disjoint"),
+    "_parse_single_assertion_ast": ("_internal.rsi_convergence_engine", "_parse_single_assertion_ast"),
+    "ensure_canary_holdout_file": ("_internal.rsi_convergence_engine.engine", "ensure_canary_holdout_file"),
+    "evaluate_canary_holdout": ("_internal.rsi_convergence_engine.engine", "evaluate_canary_holdout"),
+    "EXCLUDED_SCAN_DIRS": ("_internal.rsi_convergence_engine", "EXCLUDED_SCAN_DIRS"),
+    "MODE_ITERATION_CAPS": ("_internal.rsi_convergence_engine", "MODE_ITERATION_CAPS"),
+    "_FILE_AST_CACHE": ("_internal.rsi_convergence_engine", "_FILE_AST_CACHE"),
+    "_TELEMETRY_LOCK": ("_internal.rsi_convergence_engine", "_TELEMETRY_LOCK"),
+    "DefectVector": ("_internal.rsi_convergence_engine", "DefectVector"),
+    "RSIDefectVector": ("_internal.rsi_convergence_engine", "RSIDefectVector"),
+    "RSIIterationRecord": ("_internal.rsi_convergence_engine", "RSIIterationRecord"),
+    "RSISessionReport": ("_internal.rsi_convergence_engine", "RSISessionReport"),
+    "_collect_overlay_md_files": ("_internal.rsi_convergence_engine", "_collect_overlay_md_files"),
+    "_get_cached_file_and_ast": ("_internal.rsi_convergence_engine", "_get_cached_file_and_ast"),
+    "_is_excluded_rel_path": ("_internal.rsi_convergence_engine", "_is_excluded_rel_path"),
     "RSIConvergenceEngine": ("_internal.rsi_convergence_engine.engine", "RSIConvergenceEngine"),
     "emit_gt14_bundle": ("_internal.rsi_convergence_engine.engine", "emit_gt14_bundle"),
     "run_rsi_cli": ("_internal.rsi_convergence_engine.engine", "run_rsi_cli"),
-    "register_lazy_hooks": ("_internal.rsi_convergence_engine.constants", "register_lazy_hooks"),
+    "register_lazy_hooks": ("_internal.rsi_convergence_engine", "register_lazy_hooks"),
     "RSIProfileConfig": ("_internal.rsi_convergence_engine.profiles", "RSIProfileConfig"),
     "RSIProfileRegistry": ("_internal.rsi_convergence_engine.profiles", "RSIProfileRegistry"),
     "_fallback_verify_ste100_compliance": ("_internal.rsi_convergence_engine.profiles", "_fallback_verify_ste100_compliance"),
@@ -87,8 +88,8 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "compute_fitness_v2": ("_internal.rsi_convergence_engine.profiles", "compute_fitness_v2"),
     "compute_candidate_sort_key": ("_internal.rsi_convergence_engine.profiles", "compute_candidate_sort_key"),
     "verify_ste100_compliance": ("_internal.rsi_convergence_engine.profiles", "verify_ste100_compliance"),
-    "audit_sast_report_payload": ("_internal.rsi_convergence_engine.vibe_report_helpers", "audit_sast_report_payload"),
-    "audit_coverage_report_payload": ("_internal.rsi_convergence_engine.vibe_report_helpers", "audit_coverage_report_payload"),
+    "audit_sast_report_payload": ("_internal.rsi_convergence_engine.report_sanitizers", "audit_sast_report_payload"),
+    "audit_coverage_report_payload": ("_internal.rsi_convergence_engine.report_sanitizers", "audit_coverage_report_payload"),
 }
 
 
@@ -101,27 +102,27 @@ def reconfigure_streams() -> None:
 
 
 def _get_healing_snapshot_manager_cls() -> Any:
-    c_mod = importlib.import_module("_internal.rsi_convergence_engine.constants")
+    c_mod = importlib.import_module("_internal.rsi_convergence_engine")
     return c_mod.facade_get_cached_attr(globals(), "_LAZY_HEALING_SNAPSHOT_LOADED", "_LAZY_HEALING_SNAPSHOT_CLS", c_mod._direct_load_hsm_cls)
 
 
 def _get_ast_guard_validator() -> Any:
-    c_mod = importlib.import_module("_internal.rsi_convergence_engine.constants")
+    c_mod = importlib.import_module("_internal.rsi_convergence_engine")
     return c_mod.facade_get_cached_attr(globals(), "_LAZY_AST_GUARD_LOADED", "_LAZY_AST_GUARD_CLS", c_mod._direct_load_agv_cls)
 
 
 def _get_ste100_validator() -> Callable[..., Dict[str, Any]]:
-    c_mod = importlib.import_module("_internal.rsi_convergence_engine.constants")
+    c_mod = importlib.import_module("_internal.rsi_convergence_engine")
     return c_mod.facade_get_cached_attr(globals(), "", "_LAZY_STE100_FN", c_mod._direct_load_ste100_fn)
 
 
 def _get_report_grounding_validator() -> Optional[Callable[..., Dict[str, Any]]]:
-    c_mod = importlib.import_module("_internal.rsi_convergence_engine.constants")
+    c_mod = importlib.import_module("_internal.rsi_convergence_engine")
     return c_mod.facade_get_cached_attr(globals(), "", "_LAZY_GROUNDING_FN", c_mod._direct_load_grounding_fn)
 
 
 def _ensure_exports_loaded() -> Dict[str, Any]:
-    return importlib.import_module("_internal.rsi_convergence_engine.constants").facade_ensure_exports_loaded(
+    return importlib.import_module("_internal.rsi_convergence_engine").facade_ensure_exports_loaded(
         globals(), _LAZY_EXPORT_MAP, reconfigure_fn=reconfigure_streams, hsm_fn=_get_healing_snapshot_manager_cls,
         agv_fn=_get_ast_guard_validator, ste100_fn=_get_ste100_validator, grounding_fn=_get_report_grounding_validator,
     )
@@ -141,6 +142,7 @@ _HELP_CLI_BOOL_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--persist-telemetry", "Salva telemetria JSONL"), ("--strict-profile", "Rifiuta profili sconosciuti"),
     ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"),
     ("--with-coverage", "Misura coverage branch in benchmark pytest NVMe"), ("--json", "Output JSON"),
+    ("--sbfl", "Attiva bridge SBFL Ochiai/Tarantula/DStar"), ("--hybrid-fl", "Emette slice AST/sorgente compatte (--sbfl)"),
 )
 _HELP_CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--bundle-output", "Output JSON GT-14"), ("--sast-report", "Path report JSON SAST"),
@@ -148,6 +150,9 @@ _HELP_CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
     ("--test-report", "Path report JSON test suite"), ("--coverage-report", "Path report JSON coverage"),
     ("--allowed-files", "CSV file consentiti in .staging/"), ("--profile", "Profilo Tensor-RSI (P1..P6)"),
     ("--lane-id", "ID lane di staging isolata"), ("--root", "Directory radice"),
+    ("--test-cmd", "Comando pytest per --sbfl"), ("--target-file", "File target da localizzare (--sbfl)"),
+    ("--cwd", "Directory lavoro (--sbfl)"), ("--stage-dir", "Cartella staging (--sbfl)"),
+    ("--records-file", "File JSON CoverageRecord (--sbfl)"),
 )
 
 
@@ -159,6 +164,7 @@ def _build_fast_help_parser() -> argparse.ArgumentParser:
         parser.add_argument(flag, type=str, default=None, help=hlp)
     parser.add_argument("--vibe-check", nargs="?", const=".", type=str, default=None, help="Micro-loop Vibe Check")
     parser.add_argument("--benchmark-suite", "--suite", dest="benchmark_suite", type=str, default=None, help="Target suite pytest")
+    parser.add_argument("--collect-pass-coverage", action=argparse.BooleanOptionalAction, default=True, help="Raccoglie copertura pass/fail (--sbfl)")
     return parser
 
 
@@ -168,9 +174,7 @@ def _run_main_cli(argv: Optional[Sequence[str]]) -> int:
         _build_fast_help_parser().parse_args(argv_list)
         return 0
     return importlib.import_module("_internal.rsi_convergence_engine.engine").run_rsi_cli(
-        argv=argv,
-        default_root=_workspace_root,
-        ensure_exports_fn=_ensure_exports_loaded,
+        argv=argv, default_root=_workspace_root, ensure_exports_fn=_ensure_exports_loaded,
     )
 
 

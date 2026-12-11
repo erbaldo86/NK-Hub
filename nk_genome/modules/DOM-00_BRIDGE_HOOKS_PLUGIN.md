@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Stato `DOM-00`
 
-Il dominio `DOM-00` governa bootstrap zero-discovery, plugin `nk-gate`, hook `hooks.json` e regole Windows (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`).
+Il dominio `DOM-00` governa bootstrap zero-discovery, plugin `nk-gate`, hook `hooks.json` e regole Windows (`NK-GEN-10.0.0-W1-HOOKS-GRID7`).
 I path operativi risiedono in `../00_GENOME_INDEX.md`, `../shards/DOM-00.json` e `../../.agents/plugins/nk-gate/`.
 La cura `S-OMEGA v2.0` consolida `6` agenti Single-SSOT, `9` tool MCP e `.agents/` compattata a `62.1 KB`.
 
@@ -14,35 +14,37 @@ La cura `S-OMEGA v2.0` consolida `6` agenti Single-SSOT, `9` tool MCP e `.agents
 | `B-04` | Regole Windows NVMe | `../../.agents/rules/win32_io_and_testing.md` | Regole I/O Windows, WAL e `[RULE-WIN32-ISOLATED-PYTEST]` |
 | `B-05` | Riferimento CLI | `../../.agents/rules/rsi_and_sovereign_cli.md` | Comandi verificati per `MCP`, `2PC`, `RSI` e `R0..R4` |
 | `B-06` | Agenti Single-SSOT | `../../.agents/plugins/nk-gate/agents/*.md` | `6/6` sub-agenti foglia senza duplicati e `mcp_config.json` `9` tool |
-| `B-07` | Hook Runtime | `../../.agents/plugins/nk-gate/hooks.json` | Esegue `4` hook (`SessionStart`, `PreToolUse`, `PreInvocation`, `Stop`) |
+| `B-07` | Hook Runtime | `../../.agents/plugins/nk-gate/hooks.json` | Esegue `4` hook (`SessionStart`, `PreToolUse` split `--ro-only`, `PreInvocation`, `Stop`) |
 
-## 2. Hardening Hook (`nk_hook_gate.py`, `nk_acs_fastguard.py`, `S-OMEGA v2.0`)
+## 2. Hardening Hook (`nk_hook_gate.py`, `--ro-only`, `pre-invocation`, `S-OMEGA v2.0`)
 
 Tutti gli hook in `.agents/plugins/nk-gate/hooks.json` usano `python -I -S -B -u` con fast-path zero-import.
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Garanzia Operativa |
 | :--- | :--- | :--- | :--- |
-| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 350` LOC) | `write_gate.py`, `stop_evidence_cli.py`, `turbo_policy_guard.py`, `orchestration_gate.py` |
+| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 420` LOC) | `write_gate.py`, `--ro-only`, `stop_evidence.py`, `turbo_policy_guard.py`, `orchestration_gate.py` |
 | `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia `pure stdlib -S` | Rileva alias AST, `ast_sink_guard`, `symtab` ed env tamper |
-| `H-03` | `scripts/_internal/nk_hook_gate/command_context.py` | Contesto lessicale `-S` | Rileva quote sbilanciate, ambiguità PowerShell o POSIX e `Select-String` |
+| `H-03` | `scripts/_internal/nk_hook_gate/shell_tokenize.py` | Contesto lessicale `-S` | Rileva quote sbilanciate, ambiguità PowerShell o POSIX e `Select-String` |
 | `H-04` | `scripts/_internal/nk_hook_gate/turbo_policy_guard.py` | Guardia shell e `git push` | Blocca `git push`, wrapper `env`/`bash`, `git config` ed `holdout` |
-| `H-05` | `scripts/nk_acs_fastguard.py` | `_internal/nk_acs_fastguard/` (`<= 350` LOC) | `compaction_epoch`, `z2_and_l0.py`, `l0_gate` HMAC e `PAUSED_COMPACT` |
+| `H-05` | `scripts/nk_hook_gate.py pre-invocation` | `_internal/nk_hook_gate/pre_invocation*.py` | `compaction_epoch`, `pre_invocation_l0.py`, `l0_gate` HMAC (`C7`) e `PAUSED_COMPACT` |
 
 Vincoli operativi attivi per `DOM-00`:
-1. **Guard `PreToolUse`:** `nk_hook_gate.py` blocca mutazioni fuori `.staging/` e `nk-sovereign-mcp` fuori da `DOM-01` (`9` tool).
-2. **Regimi `R0..R4` e Mutua Esclusione:** `regime_selector.py` separa `/swarm` (`R3`) da `/teamwork` (`R4` `[skip-interview]`) con `orchestration_gate.py`.
+1. **Guard `PreToolUse`:** `nk_hook_gate.py` separa `--ro-only` zero-import per `7` tool RO dal matcher write completo.
+   La guardia blocca inoltre `nk-sovereign-mcp` fuori da `DOM-01`.
+2. **Regimi `R0..R4` e Mutua Esclusione:** `intent_track_classifier.py` separa `/swarm` (`R3`) da `/teamwork` (`R4` `[skip-interview]`) con `orchestration_gate.py`.
 3. **Re-Trigger L0 e `l0_gate` Firmato:** `[RULE-00.6]` richiede `--meta-prompt-gate` e verifica HMAC su `l0_gate_<cid>.json`.
-4. **Compact e Ripresa (`S-OMEGA v2.0`):** `stop_evidence_cli.py` sospende in `PAUSED_COMPACT` e riprende con `/compact -> procedi`.
+   Per `C7`, gli esiti `ECHO` e `BYPASSED` non emettono grant.
+4. **Compact e Ripresa (`S-OMEGA v2.0`):** `stop_evidence.py` sospende in `PAUSED_COMPACT`, applica retry cap `1` (`[UNVERIFIED_CLAIM_STOP_CAP_REACHED]`) e riprende con `/compact -> procedi`.
 5. **Onboarding a `16` Shortcut:** `[RULE-00.5]` riconosce `8` trigger legacy e `8` trigger `Generation` in singolo passaggio.
 
 ## 3. Flusso Single-Gate e Criteri di Verifica
 
 ```text
-Prompt / Comando --> Hook (python -I -S -B -u) --> nk_acs_fastguard + nk_hook_gate
+Prompt / Comando --> Hook (python -I -S -B -u) --> nk_hook_gate.py (pre-invocation / write-gate --ro-only)
                  --> PreToolUse Guard          --> ast_alias_guard + turbo_policy_guard + orchestration_gate
-                 --> VibeSprintRouter          --> regime_selector (R0..R4) o 16 shortcut avvio
+                 --> VibeSprintRouter          --> intent_track_classifier (R0..R4) o 16 shortcut avvio
 ```
 
 1. Il plugin `nk-gate` espone `6/6` sub-agenti Single-SSOT in `.agents/plugins/nk-gate/agents/*.md`.
-2. Tutti gli hook girano sotto `python -I -S -B -u` con stdlib pura e sottomoduli `<= 350` LOC.
+2. Tutti gli hook girano sotto `python -I -S -B -u` con stdlib pura e facciata unica `nk_hook_gate.py`.
 3. Puntatore dati: [DOM-00.json](../shards/DOM-00.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

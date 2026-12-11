@@ -4,7 +4,7 @@
 Session Bootstrap Gate Fast-Stat per NK Hub Generation 1.0.0-Generation.
 Modulo: nk_session_bootstrap.py.
 @domain_id: DOM-01
-Implementa [RULE-00.4], [RULE-00.5], BOOT-01, mutex canonico 2PC, quarantena WAL e --handoff-verify.
+Implementa [RULE-00.4], [RULE-00.5], BOOT-01, mutex canonico 2PC, quarantena WAL, --handoff-verify e --preflight.
 """
 
 from __future__ import annotations
@@ -31,16 +31,14 @@ for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+    _stg_int.__path__ = pkgutil.extend_path([str(_SCRIPT_DIR / "_internal"), *getattr(_stg_int, "__path__", ())], "_internal")
+    import _internal.nk_common as _stg_nkc
+
     _stg_nkc_dir = str(_SCRIPT_DIR / "_internal" / "nk_common")
-    if isinstance(_stg_nkc.__path__, list):
-        if _stg_nkc_dir in _stg_nkc.__path__:
-            _stg_nkc.__path__.remove(_stg_nkc_dir)
-        _stg_nkc.__path__.insert(0, _stg_nkc_dir)
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+    _stg_nkc.__path__ = [_stg_nkc_dir] + [p for p in pkgutil.extend_path(getattr(_stg_nkc, "__path__", ()), "_internal.nk_common") if os.path.normcase(p) != os.path.normcase(_stg_nkc_dir)]
+from _internal.nk_common import init_nk_facade  # noqa: E402
 
 init_nk_facade(__file__, pkg="nk_session_bootstrap")
 
@@ -69,14 +67,21 @@ _register_facade_module(sys.modules.get(__name__))
 
 _B = "_internal.nk_session_bootstrap.bootstrap"
 _HV = "_internal.nk_session_bootstrap.handoff_verify"
-_CH = "_internal.nk_session_bootstrap.compaction_and_head"
 _C = "_internal.nk_session_bootstrap.constants"
 _RT = "_internal.nk_session_bootstrap.resilience_tail"
+_PF = "_internal.nk_session_bootstrap.preflight"
+_PFS = "_internal.nk_session_bootstrap.preflight_ssot"
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "NKSessionBootstrap": (_B, "NKSessionBootstrap"),
-    "_compute_fast_traffic_light": (_CH, "_compute_fast_traffic_light"),
-    "_is_compaction_record_dict": (_CH, "_is_compaction_record_dict"),
+    "PreflightHealthChecker": (_PF, "PreflightHealthChecker"),
+    "probe_environment": (_PF, "probe_environment"),
+    "check_module_availability": (_PFS, "check_module_availability"),
+    "format_human_readable": (_PFS, "format_human_readable"),
+    "safe_remove_dir": (_PF, "safe_remove_dir"),
+    "safe_remove_file": (_PF, "safe_remove_file"),
+    "_compute_fast_traffic_light": (_C, "_compute_fast_traffic_light"),
+    "_is_compaction_record_dict": (_C, "_is_compaction_record_dict"),
     "NKContextSentry": (_C, "NKContextSentry"),
     "_get_win32_k32": (_C, "_get_win32_k32"),
     "_k32": (_C, "_k32"),
@@ -177,7 +182,6 @@ def _read_hook_stdin_fields(
         raw_stdin = sys.stdin.read()
         hp = json.loads(raw_stdin) if raw_stdin.strip() else None
     except (OSError, ValueError):
-        # Ignora payload stdin non JSON in modalita hook mantenendo gli argomenti CLI.
         return conv_id, transcript_arg, prompt_arg
     if not isinstance(hp, dict):
         return conv_id, transcript_arg, prompt_arg
@@ -206,16 +210,13 @@ def _print_bootstrap_human_report(res: Dict[str, Any]) -> None:
     if res.get("staging_dirty_warning"):
         print("  - staging_dirty_warning: True (.staging contains pending files)")
     for issue in res.get("issues", []):
-        print(f"  ⚠️ [ALERT] {issue}")
+        print(f"  [ALERT] {issue}")
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """Punto di ingresso CLI per il Bootstrap Gate Fast-Stat di NK Hub Generation."""
+def _build_bootstrap_parser() -> Any:
+    """Costruisce il parser CLI per Bootstrap Gate Fast-Stat e --preflight."""
     import argparse
 
-    os.environ["PYTHONUTF8"] = "1"
-    os.environ["PYTHONIOENCODING"] = "utf-8"
-    reconfigure_streams()
     parser = argparse.ArgumentParser(description="NK Hub Generation Fast-Stat Session Bootstrap Gate 1.0.0-Generation")
     parser.add_argument("--force-full", action="store_true", help="Ignora la cache Fast-Stat ed esegue la scansione completa")
     parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
@@ -226,37 +227,95 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--project-root", type=str, default=None, help="Percorso radice del workspace o progetto da verificare")
     parser.add_argument("--handoff-verify", action="store_true", help="Verifica live integrita, staging e SHA-256 dell'handoff ricevuto")
     parser.add_argument("--handoff-file", type=str, default=None, help="Percorso opzionale del file handoff da verificare")
+    parser.add_argument("--preflight", choices=("check", "conflicts", "waves"), default=None, help="Esegue controllo preflight/conflicts/waves")
+    parser.add_argument("--check-only", action="store_true", help="Verifica preflight in sola lettura")
+    parser.add_argument("--root", type=str, default=None, help="Directory radice workspace per --preflight")
+    parser.add_argument("--plans-json", type=str, default=None, help="Path o JSON inline per conflicts/waves")
+    parser.add_argument("--probe-env", action="store_true", help="Esegue la sonda delle capacita ambiente Python/OS")
+    parser.add_argument("--check-module", type=str, default=None, metavar="NAME", help="Verifica disponibilita singolo modulo (--probe-env)")
+    parser.add_argument("--export", type=str, default=None, metavar="PATH", help="Esporta il report --probe-env in JSON")
+    parser.add_argument("--strict", action="store_true", help="Restituisce codice 1 se status --probe-env != PASS")
+    parser.add_argument("--scaffold-external", action="store_true", help="Crea/adegua un progetto esterno in isolamento")
+    parser.add_argument("--name", type=str, default=None, help="Nome del progetto esterno (--scaffold-external)")
+    parser.add_argument("--target", type=str, default=None, help="Percorso target esterno a NK-Hub (--scaffold-external)")
+    parser.add_argument("--retrofit", action="store_true", help="Adegua progetto esistente senza sovrascrivere (--scaffold-external)")
+    parser.add_argument("--dry-run", action="store_true", help="Simula senza scrivere su disco (--scaffold-external)")
+    parser.add_argument("--force", action="store_true", help="Forza sovrascrittura (--scaffold-external)")
+    return parser
 
-    args = parser.parse_args(argv)
-    conv_id, transcript_arg, prompt_arg = (
-        _read_hook_stdin_fields(args.conversation_id, args.transcript, args.prompt)
-        if args.hook
-        else (args.conversation_id, args.transcript, args.prompt)
+
+def _maybe_run_probe_env(args: Any) -> Optional[int]:
+    """Esegue --probe-env se richiesto, restituendo il codice di uscita."""
+    if not (getattr(args, "probe_env", False) or getattr(args, "check_module", None) or getattr(args, "export", None)):
+        return None
+    return int(importlib.import_module(_PF).run_probe_env_cli(
+        check_module=args.check_module, export_path=args.export, as_json=bool(args.json), strict=bool(args.strict),
+    ))
+
+
+def _maybe_run_scaffold_external(args: Any, parser: Any) -> Optional[int]:
+    """Delega --scaffold-external a _internal.external_project_scaffolder."""
+    if not getattr(args, "scaffold_external", False):
+        return None
+    if not getattr(args, "name", None):
+        parser.error("--name e' obbligatorio con --scaffold-external.")
+    sub_argv: List[str] = ["--name", str(args.name)]
+    if getattr(args, "target", None) is not None:
+        sub_argv.extend(["--target", str(args.target)])
+    for attr, flag in (("retrofit", "--retrofit"), ("dry_run", "--dry-run"), ("force", "--force"), ("json", "--json")):
+        if getattr(args, attr, False):
+            sub_argv.append(flag)
+    return int(importlib.import_module("_internal.external_project_scaffolder").main(sub_argv))
+
+
+def _maybe_run_preflight(args: Any) -> Optional[int]:
+    """Esegue la modalita --preflight se richiesta, restituendo il codice di uscita."""
+    if args.preflight is None:
+        return None
+    raw_root = args.root or args.project_root
+    pf_root = Path(raw_root).resolve() if raw_root else None
+    rc, pf_res = importlib.import_module(_PF).run_preflight_cli(
+        args.preflight, root=pf_root, check_only=bool(args.check_only), plans_json=args.plans_json,
     )
-    ws_root = Path(args.project_root).resolve() if args.project_root else None
-    tp_path = Path(transcript_arg).resolve() if transcript_arg else None
-    hf_path = Path(args.handoff_file).resolve() if args.handoff_file else None
-    bootstrap_cls = importlib.import_module(_B).NKSessionBootstrap
-    bootstrap = bootstrap_cls(
-        workspace_root=ws_root,
-        conversation_id=conv_id,
-        transcript_path=tp_path,
-        prompt=prompt_arg,
-        hook_mode=bool(args.hook),
-        handoff_verify=bool(args.handoff_verify),
-        handoff_file=hf_path,
-    )
-    res = bootstrap.run_bootstrap(
-        fast_stat=not args.force_full,
-        prompt=prompt_arg,
-        handoff_verify=bool(args.handoff_verify),
-        handoff_file=hf_path,
-    )
+    print(json.dumps(pf_res, indent=2))
+    return rc
+
+
+def _maybe_run_subcommands(args: Any, parser: argparse.ArgumentParser) -> Optional[int]:
+    for sub_rc in (_maybe_run_probe_env(args), _maybe_run_scaffold_external(args, parser), _maybe_run_preflight(args)):
+        if sub_rc is not None:
+            return sub_rc
+    return None
+
+
+def _emit_bootstrap_result(args: Any, res: Dict[str, Any]) -> int:
     if args.json or args.hook:
         print(json.dumps(res, indent=2))
     else:
         _print_bootstrap_human_report(res)
     return 0 if res["status"] == "PASS" else 1
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Punto di ingresso CLI per Bootstrap Gate Fast-Stat, --preflight, --probe-env e --scaffold-external."""
+    os.environ["PYTHONUTF8"] = "1"
+    os.environ["PYTHONIOENCODING"] = "utf-8"
+    reconfigure_streams()
+    parser = _build_bootstrap_parser()
+    args = parser.parse_args(argv)
+    if (sub_rc := _maybe_run_subcommands(args, parser)) is not None:
+        return sub_rc
+    conv_id, transcript_arg, prompt_arg = _read_hook_stdin_fields(args.conversation_id, args.transcript, args.prompt) if args.hook else (args.conversation_id, args.transcript, args.prompt)
+    raw_ws = args.project_root or args.root
+    ws_root = Path(raw_ws).resolve() if raw_ws else None
+    tp_path = Path(transcript_arg).resolve() if transcript_arg else None
+    hf_path = Path(args.handoff_file).resolve() if args.handoff_file else None
+    bootstrap = importlib.import_module(_B).NKSessionBootstrap(
+        workspace_root=ws_root, conversation_id=conv_id, transcript_path=tp_path, prompt=prompt_arg,
+        hook_mode=bool(args.hook), handoff_verify=bool(args.handoff_verify), handoff_file=hf_path,
+    )
+    res = bootstrap.run_bootstrap(fast_stat=not args.force_full, prompt=prompt_arg, handoff_verify=bool(args.handoff_verify), handoff_file=hf_path)
+    return _emit_bootstrap_result(args, res)
 
 
 if __name__ == "__main__":

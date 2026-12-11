@@ -73,7 +73,7 @@ try {
     if (Test-Path ".agents") {
         $agentsItem = Get-Item ".agents" -Force
         $agentsItem.Attributes = $agentsItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
-        Write-Host "[OK] Cartella .agents/ configurata (6 Sub-Agenti Nativi, 11 Skill Playbook, facciate CLI scripts/, sottopacchetti _internal/, 7 shard DOM-00..06)." -ForegroundColor Green
+        Write-Host "[OK] Cartella .agents/ configurata (4 Sub-Agenti Nativi, 6 Skill Playbook, 17 facciate CLI scripts/, 3 lock unificati, 7 shard DOM-00..06)." -ForegroundColor Green
     }
 
     if (Test-Path ".agents/AGENTS.md") {
@@ -108,8 +108,8 @@ try {
         [System.IO.File]::WriteAllText($AnchorFile, $AnchorInit, $Utf8NoBom)
         Write-Host "[OK] Inizializzato session_anchor.jsonl canonico." -ForegroundColor Green
     }
-    if ((Test-Path "scripts/_internal/nk_common/session_grant_store.py") -and (Test-Path "scripts/_internal/nk_common/report_signing.py")) {
-        python -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.report_signing import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
+    if ((Test-Path "scripts/_internal/nk_common/session_grant_store.py") -and (Test-Path "scripts/_internal/nk_common/command_ledger.py")) {
+        python -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
         if ($LASTEXITCODE -ne 0) { throw "Inizializzazione chiavi HMAC S-OMEGA fallita ($LASTEXITCODE)." }
     }
     if (Test-Path "scripts/rsi_convergence_engine.py") {
@@ -121,8 +121,8 @@ try {
         python -B -u scripts/nk_session_bootstrap.py
         if ($LASTEXITCODE -ne 0) { throw "Bootstrap di sessione fallito ($LASTEXITCODE)." }
     }
-    if (Test-Path "scripts/nk_registry_indexer.py") {
-        python -B -u scripts/nk_registry_indexer.py --verify
+    if (Test-Path "scripts/nk_session_handoff.py") {
+        python -B -u scripts/nk_session_handoff.py --verify-registry
         if ($LASTEXITCODE -ne 0) { throw "Verifica registro fallita ($LASTEXITCODE)." }
     }
     if (Test-Path "scripts/nk_sovereign_mcp.py") {

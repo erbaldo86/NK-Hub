@@ -6,12 +6,12 @@ profile: "generation"
 standard: "ASD-STE100"
 ---
 
-# `Concept Map`: C4 `2-Tier`, `S-OMEGA v2.0` e `NK-GEN-9.2.0`
+# `Concept Map`: C4 `2-Tier`, `S-OMEGA v2.0` e `NK-GEN-10.0.0`
 
 ## 1. Architettura `C4` e Topologia `2-Tier Hub-and-Spoke`
 
 Il solo coordinatore `DOM-01` orchestra `6` sub-agenti foglia (`enable_subagent_tools: false`, `enable_mcp_tools: false`).
-Il sistema espone `11` skill compatte (`.agents/` `62.1 KB`), `10` nodi `[0]..[9]` e `Grid-7` (`684` test, `91` contratti).
+Il sistema espone `11` skill compatte (`.agents/` `62.1 KB`), `10` nodi `[0]..[9]` e `Grid-7` (`687`+ test, `91` contratti).
 `GT-14` separa lettura, scrittura in `.staging/lanes/<lane_id>/` e audit su `4` lock `SHA-256`.
 
 ```mermaid
@@ -43,16 +43,16 @@ flowchart TD
 | BC-04 | DOM-04 | AUDIT_DAST_AND_RCA | Security e RSI | SAST `L1..L3`, `QD-INTERNAL-MAX-LOC`, DAST, `report_signing`, SBFL, `Q_v2` |
 | BC-05 | DOM-05 | MEMORY_TELEMETRY_AND_DOCS | NK-Scribe-Agent | Memoria `3-Tier` (`<= 350` tok std), `lane_isolation`, ACS, baseline, `nk_genome/` |
 
-Le app utente vivono in `NK Proget/Locale/<Nome>/` tramite `scripts/external_project_scaffolder.py`.
+Le app utente vivono in `NK Proget/Locale/<Nome>/` tramite `scripts/nk_session_bootstrap.py --scaffold-external`.
 `NK Proget/Online/<Nome>/` resta mirror in sola lettura bloccato da `nk_hook_gate.py` e `win32_2pc_engine.py`.
 
-## 3. Protocolli Operativi (`S-OMEGA v2.0`, `Grid-7`, `<= 350` LOC)
+## 3. Protocolli Operativi (`S-OMEGA v2.0`, `Grid-7`, `<= 600` LOC)
 
 1. **Autonomia `4-Tier` (`S-OMEGA v2.0`):** `tier_classifier.py` distingue `TIER_A` fast-path, `TIER_B` (`TokenBroker`), `TIER_C` (`9` prove + canary un-overlaid) e `TIER_REDLINE`.
    `nk_sovereign_mcp.py` espone `9` tool MCP inclusa `nk_git_push` al solo `DOM-01` con lock CAS e circuit breaker.
-2. **Hardening `nk-gate` e `FastGuard` (`-S`):** Fast-path zero-import, chiusura bypass (`env`, `bash`, `git config`, `Select-String`) e `orchestration_gate` sicuro.
-   `nk_session_handoff` e `nk_acs_fastguard` gestiscono `PAUSED_COMPACT`, `--compact-checkpoint` e epoch singolo per sessione.
-3. **Qualità AST (`<= 350` LOC) e `QD-INTERNAL-MAX-LOC`:** Tutti i `483` file Python (`_internal/` `<= 350` LOC) superano `ast_guard_validator.py --quality-diff` (`C_k = 0`).
+2. **Hardening `nk-gate` e `PreInvocation` (`-I -S`):** Il matcher split `--ro-only` zero-import protegge `7` tool RO.
+   Il comando `nk_hook_gate.py pre-invocation` gestisce `C7`, `A6`, `D4`, `D11`, `PAUSED_COMPACT` e compaction epoch.
+3. **Qualità AST (`<= 600` LOC) e `QD-INTERNAL-MAX-LOC`:** I file Python superano `ast_guard_validator.py --quality-diff` (`C_k = 0`) con `Single-Pass Verify` (`1x AST`, `1x NVMe+pytest+cov`).
 4. **Snellimento `.agents/` (`62.1 KB`) e `Single-SSOT`:** `11` skill, `6` agenti in `.agents/plugins/nk-gate/agents/`, `2` regole e `nk_wave_dispatch.py` compatti preservano `6/6` parità.
-5. **Suite Chiusa `Grid-7` (`7/7 GREEN`):** `test_grid_manifest.json` copre `91` contratti su `18` file suite (`684` test, `<= 28.0s` NVMe).
+5. **Suite Chiusa `Grid-7` (`7/7 GREEN`):** `test_grid_manifest.json` copre `91` contratti su `18` file suite con caching CoW `os.link` e `head.json` NVMe.
    I contatori live di test, copertura e tempi risiedono in [quality_baseline.json](../nk_tracking/quality_baseline.json).

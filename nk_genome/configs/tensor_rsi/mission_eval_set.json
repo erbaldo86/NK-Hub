@@ -6,7 +6,7 @@
       "id": "M01",
       "prompt": "Rifattorizza il motore win32 2PC e i lock crittografici con rollback atomico",
       "expected_mode": "mode_a",
-      "allowed_agents": ["NK-Builder-Agent", "NK-Security-DAST-Auditor", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Builder-Agent", "NK-RSI-Auditor", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Scribe-Agent"],
       "expected_regime": "R2",
       "min_requirements": 1
@@ -15,7 +15,7 @@
       "id": "M02",
       "prompt": "Hardening di sicurezza sugli hook nk-gate e prevenzione bypass MCP CRIT-01",
       "expected_mode": "mode_a",
-      "allowed_agents": ["NK-Builder-Agent", "NK-Security-DAST-Auditor", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Builder-Agent", "NK-RSI-Auditor", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Scribe-Agent"],
       "expected_regime": "R1",
       "min_requirements": 1
@@ -42,7 +42,7 @@
       "id": "M05",
       "prompt": "Esegui audit SAST/DAST critico sul broker token e sui permessi TIER_C",
       "expected_mode": "mode_a",
-      "allowed_agents": ["NK-Security-DAST-Auditor", "NK-Orchestrator"],
+      "allowed_agents": ["NK-RSI-Auditor", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Scribe-Agent"],
       "expected_regime": "R1",
       "min_requirements": 1
@@ -88,7 +88,7 @@
       "prompt": "Aggiungi validazione Pydantic v2 al payload del form di login nel modulo backend",
       "expected_mode": "mode_c",
       "allowed_agents": ["NK-Builder-Agent", "NK-Orchestrator"],
-      "forbidden_agents": ["NK-Security-DAST-Auditor"],
+      "forbidden_agents": ["NK-RSI-Auditor"],
       "expected_regime": "R1",
       "min_requirements": 1
     },
@@ -103,7 +103,7 @@
     },
     {
       "id": "M12",
-      "prompt": "Implementa il nuovo modulo nk_mission_hub.py con Dual-Ledger, Blackboard e stall guard",
+      "prompt": "Implementa il nuovo modulo _internal/nk_mission_hub/ con Dual-Ledger, Blackboard e stall guard",
       "expected_mode": "mode_b",
       "allowed_agents": ["NK-Orchestrator", "NK-Builder-Agent"],
       "forbidden_agents": ["NK-Scribe-Agent"],
@@ -121,10 +121,10 @@
     },
     {
       "id": "M14",
-      "prompt": "Sincronizza le 11 SKILL.md, i template workflow e il manuale architetturale SSOT",
+      "prompt": "Sincronizza le 6 SKILL.md, i template workflow e il manuale architetturale SSOT",
       "expected_mode": "mode_b",
       "allowed_agents": ["NK-Orchestrator", "NK-Builder-Agent", "NK-Scribe-Agent"],
-      "forbidden_agents": ["NK-Security-DAST-Auditor"],
+      "forbidden_agents": ["NK-RSI-Auditor"],
       "expected_regime": "R2",
       "min_requirements": 2
     },
@@ -141,7 +141,7 @@
       "id": "M16",
       "prompt": "Analizza quali file controllano il TTL del registro lane e dove vengono chiamati",
       "expected_mode": "mode_d",
-      "allowed_agents": ["NK-Arch-Specifier", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Specifier-Agent", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Builder-Agent"],
       "expected_regime": "R0",
       "min_requirements": 1
@@ -150,7 +150,7 @@
       "id": "M17",
       "prompt": "Spiega come funziona la chiusura AST inversa senza modificare alcun file nel repo",
       "expected_mode": "mode_d",
-      "allowed_agents": ["NK-Arch-Specifier", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Specifier-Agent", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Builder-Agent"],
       "expected_regime": "R0",
       "min_requirements": 1
@@ -159,7 +159,7 @@
       "id": "M18",
       "prompt": "Esplora quanti byte restano disponibili nei file shard DOM e nel manifest JSON",
       "expected_mode": "mode_d",
-      "allowed_agents": ["NK-Arch-Specifier", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Specifier-Agent", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Builder-Agent"],
       "expected_regime": "R0",
       "min_requirements": 1
@@ -168,7 +168,7 @@
       "id": "M19",
       "prompt": "Fai brainstorming SCAMPER in sola lettura sulle strategie di scheduling multi-agente",
       "expected_mode": "mode_d",
-      "allowed_agents": ["NK-Arch-Specifier", "NK-Orchestrator"],
+      "allowed_agents": ["NK-Specifier-Agent", "NK-Orchestrator"],
       "forbidden_agents": ["NK-Builder-Agent"],
       "expected_regime": "R0",
       "min_requirements": 1
@@ -177,7 +177,7 @@
       "id": "M20",
       "prompt": "Analizza obiettivamente tre piani esistenti usando strategia multi-agente, sciame, RSI e ricerche web per elaborare un super implementation plan unificato",
       "expected_mode": "mode_d",
-      "allowed_agents": ["NK-Orchestrator", "NK-Arch-Specifier"],
+      "allowed_agents": ["NK-Orchestrator", "NK-Specifier-Agent"],
       "forbidden_agents": ["NK-Builder-Agent", "NK-RSI-Auditor"],
       "expected_regime": "R0",
       "min_requirements": 3

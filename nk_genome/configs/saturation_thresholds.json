@@ -1,18 +1,19 @@
 {
   "_meta": {
     "version": "v1.0.0-Generation",
-    "source_note": "NK-Orchestrator Multi-Profile Saturation Thresholds aligned to nk_context_sentry.py (GT-01) and nk_acs_fastguard.py (ACS)"
+    "source_note": "NK-Orchestrator 2-Profile Saturation Thresholds (generation, standard + legacy aliases)"
   },
   "profile_aliases": {
     "carbon": "generation",
     "carbon_gen": "generation",
     "neon": "generation",
     "pro": "generation",
-    "argon": "generation"
+    "argon": "generation",
+    "flash": "standard"
   },
   "profiles": {
     "standard": {
-      "description": "Profilo baseline predefinito di classe per i Golden Tests GT-01 e GT-02",
+      "description": "Profilo baseline predefinito di classe per i Golden Tests GT-01 e GT-02 (alias flash)",
       "compaction_reset_marker": "<CONTEXT_SUMMARY>",
       "tier1_token_cap": 350,
       "context_sentry": {
@@ -62,38 +63,9 @@
         "z1_steps": 150,
         "z2_steps": 200,
         "z3_steps": 250,
-        "velocity_floor": 220000,
-        "velocity_step_floor": 120,
-        "velocity_jump": 35000,
-        "cooldown_s": 60
-      },
-      "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
-    },
-    "flash": {
-      "description": "Profilo a bassa latenza con slice cap 800 token e branching singolo",
-      "compaction_reset_marker": "<CONTEXT_SUMMARY>",
-      "tier1_token_cap": 800,
-      "context_sentry": {
-        "green_step_threshold": 90,
-        "red_step_threshold": 140,
-        "green_token_threshold": 100000,
-        "red_token_threshold": 160000,
-        "actual_warn_tokens": 100000,
-        "actual_red_tokens": 160000,
-        "include_thinking_tokens": false,
-        "swarm_msg_hard_cap_mtu": 2000,
-        "swarm_msg_safe_mss": 1800
-      },
-      "autonomous_context_shield": {
-        "z1_tokens": 100000,
-        "z2_tokens": 130000,
-        "z3_tokens": 160000,
-        "z1_steps": 90,
-        "z2_steps": 115,
-        "z3_steps": 140,
-        "velocity_floor": 90000,
-        "velocity_step_floor": 80,
-        "velocity_jump": 25000,
+        "velocity_floor": 375000,
+        "velocity_step_floor": 185,
+        "velocity_jump": 60000,
         "cooldown_s": 60
       },
       "recommended_action_on_caution": "Consiglia il comando /compact o esegui NK_Hub/scripts/nk_session_handoff.py"
@@ -113,9 +85,9 @@
       "z2": 200,
       "z3": 250
     },
-    "velocity_floor": 220000,
-    "velocity_step_floor": 120,
-    "velocity_jump": 35000,
+    "velocity_floor": 375000,
+    "velocity_step_floor": 185,
+    "velocity_jump": 60000,
     "cooldown_s": 60
   }
 }

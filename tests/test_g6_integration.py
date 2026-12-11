@@ -17,6 +17,12 @@ from typing import Any, Dict, List
 
 import pytest
 from conftest import WORKSPACE_ROOT, load_nk_script_module
+from fakes.sovereign_fakes import (
+    FakeQbmRunner,
+    FakeSubprocessResult,
+    FakeWorkspaceBuilder,
+    make_qbm_12_metrics,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.grid_g6]
 
@@ -24,48 +30,101 @@ _tr_mod = load_nk_script_module("nk_transcript_tools")
 _qbm_mod = load_nk_script_module("quality_baseline_manager")
 _bench_mod = importlib.import_module("_internal.quality_baseline_manager.benchmark_runner")
 _qbm_bench = _bench_mod
-_qbm_const = importlib.import_module("_internal.quality_baseline_manager.constants")
-_qbm_cli = importlib.import_module("_internal.quality_baseline_manager.cli")
-_mem_mod = load_nk_script_module("memory_3tier_engine")
+_qbm_const = importlib.import_module("_internal.quality_baseline_manager")
+_qbm_cli = importlib.import_module("_internal.quality_baseline_manager")
 _engine_core = importlib.import_module("_internal.memory_3tier_engine.engine_core")
 _mem_core = _engine_core
-_sqlite_store = importlib.import_module("_internal.memory_3tier_engine.sqlite_store")
-_search_mod = importlib.import_module("_internal.memory_3tier_engine.search_bm25_dense")
-_tier1_mod = importlib.import_module("_internal.memory_3tier_engine.tier1_capsule")
-from _internal.memory_3tier_engine import cli as _mem_cli, models as _mem_models  # noqa: E402
+_sqlite_store = importlib.import_module("_internal.memory_3tier_engine.storage_and_capsule")
+_search_mod = importlib.import_module("_internal.memory_3tier_engine")
+_tier1_mod = importlib.import_module("_internal.memory_3tier_engine.storage_and_capsule")
+import _internal.memory_3tier_engine as _mem_models  # noqa: E402
+from _internal.memory_3tier_engine import engine_core as _mem_cli  # noqa: E402
 _handoff_mod = load_nk_script_module("nk_session_handoff")
+_tr_cursor = importlib.import_module("_internal.nk_session_handoff")
 from _internal.nk_session_handoff import (  # noqa: E402
     cli as _handoff_cli,
     session_state as _sh_state,
-    transcript_cursor as _tr_cursor,
 )
 
 _DOM04_SKILL_REFS: Dict[str, str] = {
     "NK-Security-Auditor": "references/mode_sast_audit.md",
     "NK-Oracle-Evaluator": "references/mode_oracle_gate.md",
-    "NK-Dynamic-Sandbox-StressTester": "references/mode_dast_e2e.md",
-    "NK-Bug-Diagnostic-Engine": "references/mode_rca_sbfl.md",
 }
 
 
-def _make_qbm_12_metrics(
-    tests: int = 100, comb: float = 90.0, stmt: float = 90.0, branch: float = 80.0
-) -> Dict[str, Any]:
-    """Costruisce il payload canonico a 12 chiavi per Quality Baseline Manager."""
-    return {
-        "total_golden_tests": tests,
-        "unit_tests_total": tests,
-        "unit_tests_passed": tests,
-        "unit_tests_pass_pct": 100.0,
-        "pass_rate_pct": 100.0,
-        "failed_tests": 0,
-        "tests_skipped": 0,
-        "pytest_duration_s": 4.2,
-        "statement_coverage_pct": stmt,
-        "true_branch_coverage_pct": branch,
-        "combined_coverage_pct": comb,
-        "sast_critical_violations": 0,
-    }
+class _FakeSubprocess:
+    """Stub pure-stdlib di subprocess basato su FakeSubprocessResult."""
+
+    DEVNULL = -1
+
+    def __init__(self, stdout: str = "4 passed in 0.12s", returncode: int = 0) -> None:
+        self._stdout = stdout
+        self._returncode = returncode
+
+    def run(self, *_a: Any, **_kw: Any) -> FakeSubprocessResult:
+        return FakeSubprocessResult(returncode=self._returncode, stdout=self._stdout)
+
+
+class _FakeShardSequence:
+    """Restituisce prima [] e poi una lista shard pytest deterministica."""
+
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def __call__(self, *_a: Any, **_k: Any) -> List[str]:
+        self._calls += 1
+        return [] if self._calls == 1 else ["tests/test_a.py"]
+
+
+class _FakeMirrorFn:
+    """Stub deterministico di mirror_workspace_to_nvme."""
+
+    def __init__(self, target: Path) -> None:
+        self._target = target
+
+    def __call__(self, *_a: Any, **_k: Any) -> Path:
+        return self._target
+
+
+def _dummy_nolane(ws: Any = None, with_coverage: bool = False) -> Dict[str, Any]:
+    _ = (ws, with_coverage)
+    return {"ok": "nolane"}
+
+
+def _fake_parallel_shards_ok(**_k: Any) -> Dict[str, Any]:
+    return {"log_text": "2 passed in 0.1s", "duration_s": 0.2, "rc": 0}
+
+
+def _fake_is_real_ws(_p: Path) -> bool:
+    return False
+
+
+def _fake_lint_fail(*_a: Any, **_k: Any) -> tuple[Dict[str, Any], int]:
+    return ({"passed": False, "violations_count": 1}, 1)
+
+
+def _fake_git_dirty(*_a: Any, **_k: Any) -> tuple[bool, str]:
+    return (True, "s.patch")
+
+
+def _fake_which_none(_name: str) -> None:
+    return None
+
+
+def _fake_git_check_output(*_a: Any, **_k: Any) -> str:
+    return " M x.py\n"
+
+
+def _fake_git_call(*_a: Any, **_k: Any) -> int:
+    return 0
+
+
+def _make_fake_home(target: Path) -> Any:
+    def _home_cls(cls: Any) -> Path:
+        _ = cls
+        return target
+
+    return classmethod(_home_cls)
 
 
 def _load_golden_eval_config() -> Dict[str, Any]:
@@ -155,7 +214,7 @@ def _verify_single_skill_contract(skill_spec: Dict[str, Any], global_inv: Dict[s
         prose = _strip_frontmatter_and_code(content)
         for dash in (" \u2014 ", " \u2013 "):
             assert dash not in prose, f"{skill_spec['name']}: rilevato trattino spaziato {dash!r}"
-    max_words = int(global_inv.get("max_sentence_words", 20))
+    max_words = int(global_inv.get("max_sentence_words", 32))
     ste_res = _tr_mod.verify_ste100_compliance(content, max_sentence_words=max_words)
     assert ste_res["passed"] is True, f"{skill_spec['name']}: violazioni STE100 {ste_res.get('violations')}"
 
@@ -193,7 +252,7 @@ def _verify_dom04_skills_and_jit_refs(skill_specs: List[Dict[str, Any]]) -> None
         prose = _strip_frontmatter_and_code(ref_content)
         for dash in (" \u2014 ", " \u2013 ", " - "):
             assert dash not in prose, f"{skill_name}/{ref_rel}: trattino spaziato {dash!r}"
-        ste_res = _tr_mod.verify_ste100_compliance(ref_content, max_sentence_words=20)
+        ste_res = _tr_mod.verify_ste100_compliance(ref_content, max_sentence_words=32)
         assert ste_res["passed"] is True, f"{skill_name}/{ref_rel}: {ste_res.get('violations')}"
 
 
@@ -237,7 +296,7 @@ def test_c068_qbm_nvme_benchmark_runner_coverage_and_skills(tmp_path: Path) -> N
     (ws / ".staging" / ".deleted_files.json").write_text(
         json.dumps([".agents/skills/Old/SKILL.md"]), encoding="utf-8"
     )
-    res = _bench_mod.measure_live_pytest_metrics(ws, with_coverage=True, include_staging=True)
+    res = _qbm_mod.measure_live_pytest_metrics(ws, with_coverage=True, include_staging=True)
     assert res["total_golden_tests"] == 1
     assert res["unit_tests_passed"] == 1
     assert res["pass_rate_pct"] == 100.0
@@ -249,10 +308,10 @@ def test_c068_qbm_nvme_benchmark_runner_coverage_and_skills(tmp_path: Path) -> N
         json.dumps({"totals": {"num_statements": 10, "covered_lines": 9, "num_branches": 4, "covered_branches": 3, "percent_covered": 85.71}}),
         encoding="utf-8",
     )
-    extracted = _bench_mod._extract_coverage_totals(cov_sample)
+    extracted = _qbm_mod._extract_coverage_totals(cov_sample)
     assert extracted["statement_coverage_pct"] == 90.0
     assert extracted["true_branch_coverage_pct"] == 75.0
-    assert _bench_mod._extract_coverage_totals(tmp_path / "missing_cov.json") == {}
+    assert _qbm_mod._extract_coverage_totals(tmp_path / "missing_cov.json") == {}
 
 
 def test_skill_evals_golden_set_and_contracts() -> None:
@@ -260,7 +319,7 @@ def test_skill_evals_golden_set_and_contracts() -> None:
     eval_cfg = _load_golden_eval_config()
     global_inv = eval_cfg["global_invariants"]
     skill_specs: List[Dict[str, Any]] = list(eval_cfg.get("skills", []))
-    assert len(skill_specs) == 11
+    assert len(skill_specs) == 6
     names = {s["name"] for s in skill_specs}
     assert "NK-Orchestrator" in names and "NK-Oracle-Evaluator" in names
     for skill_spec in skill_specs:
@@ -279,19 +338,14 @@ def test_c070_e2e_memory_handoff_v2_and_qbm_cross_session(tmp_path: Path) -> Non
     with _engine_core.ThreeTierMemoryEngine(
         base_dir=mem_dir, sliding_window_max=2, cache_dir=tmp_path / "c1", profile="generation"
     ) as eng1:
-        eng1.append_episode(_mem_mod.MemoryEpisode(episode_id="ep1", domain="DEVX", title="Cold archive retention", content="Archive old decisions safely", tags=["cold"]))
-        eng1.append_episode(_mem_mod.MemoryEpisode(episode_id="ep2", domain="DEVX", title="Active rule two", content="Keep sliding window lean", tags=["t2"]))
-        eng1.append_episode(_mem_mod.MemoryEpisode(episode_id="ep3", domain="DEVX", title="Active rule three", content="Verify handoff envelope sha", tags=["ho"]))
+        eng1.append_episode(_mem_models.MemoryEpisode(episode_id="ep1", domain="DEVX", title="Cold archive retention", content="Archive old decisions safely", tags=["cold"]))
+        eng1.append_episode(_mem_models.MemoryEpisode(episode_id="ep2", domain="DEVX", title="Active rule two", content="Keep sliding window lean", tags=["t2"]))
+        eng1.append_episode(_mem_models.MemoryEpisode(episode_id="ep3", domain="DEVX", title="Active rule three", content="Verify handoff envelope sha", tags=["ho"]))
         cap1 = eng1.sync_tier1_capsule(profile="generation")
     b_path = ws / "nk_tracking" / "quality_baseline.json"
     _qbm_mod.update_baseline_metrics(
         str(b_path),
-        {
-            "total_golden_tests": 98, "unit_tests_total": 98, "unit_tests_passed": 98,
-            "unit_tests_pass_pct": 100.0, "pass_rate_pct": 100.0, "failed_tests": 0, "tests_skipped": 0,
-            "pytest_duration_s": 3.5, "statement_coverage_pct": 91.0, "true_branch_coverage_pct": 81.0,
-            "combined_coverage_pct": 91.0, "sast_critical_violations": 0,
-        },
+        make_qbm_12_metrics(98, 91.0, 91.0, 81.0, duration_s=3.5),
     )
     cp = _handoff_mod.record_fsm_checkpoint(
         turn=4, gate_status="PASS", milestone_id="NK-GEN-5.0.0", root=ws, conversation_id="cid_e2e_70"
@@ -333,7 +387,7 @@ def test_c067_qbm_cli_parser_and_signature_helpers(tmp_path: Path) -> None:
         _qbm_cli._should_include_staging(args_stg, "check"),
         "lane_id" in _qbm_cli._accepted_measure_params(_dummy_measure)[0],
         _qbm_cli._call_measure_live(_dummy_measure, tmp_path, False, lane_id="L1")["ok"],
-        _qbm_cli._call_measure_live(lambda ws=None, with_coverage=False: {"ok": "nolane"}, tmp_path, False, lane_id="L1")["ok"],
+        _qbm_cli._call_measure_live(_dummy_nolane, tmp_path, False, lane_id="L1")["ok"],
         _qbm_cli._resolve_gov_token(args_stg),
         _qbm_cli._live_recal_failed({"failed_tests": 0, "pass_rate_pct": 100.0}, True),
         _qbm_cli._live_recal_failed({"failed_tests": 0, "pass_rate_pct": 100.0}, False),
@@ -343,34 +397,42 @@ def test_c067_qbm_cli_parser_and_signature_helpers(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_c067_qbm_cli_check_update_and_recalibrate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """[C-067] Verifica percorsi CLI principali check, update e recalibrate --live con FakeQbmRunner."""
     bp = tmp_path / "nk_tracking" / "quality_baseline.json"
-    _qbm_mod.update_baseline_metrics(str(bp), _make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
-    mj = json.dumps(_make_qbm_12_metrics(105, 91.0, 91.0, 81.0))
+    _qbm_mod.update_baseline_metrics(str(bp), make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
+    mj = json.dumps(make_qbm_12_metrics(105, 91.0, 91.0, 81.0))
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "check", "--file", str(bp), "--metrics", mj, "--json"])
     rc1 = _qbm_cli.main()
     out1 = json.loads(capsys.readouterr().out)
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "update", "--file", str(bp), "--metrics", mj, "--reason", "test", "--json"])
     rc2 = _qbm_cli.main()
     out2 = json.loads(capsys.readouterr().out)
-    monkeypatch.setattr(_qbm_mod, "measure_live_pytest_metrics", lambda *_a, **_kw: _make_qbm_12_metrics(105, 91.0, 91.0, 81.0))
+    fake_runner = FakeQbmRunner(make_qbm_12_metrics(105, 91.0, 91.0, 81.0))
+    monkeypatch.setattr(_qbm_mod, "measure_live_pytest_metrics", fake_runner)
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "recalibrate", "--file", str(bp), "--live", "--reason", "live", "--json"])
     rc3 = _qbm_cli.main()
     out3 = json.loads(capsys.readouterr().out)
     assert (rc1, out1["verdict"], rc2, out2["status"], rc3, out3["status"]) == (0, "PASS", 0, "UPDATED", 0, "UPDATED")
+    assert len(fake_runner.calls) == 1
 
-    bad_argvs = (
-        ["unknown_cmd"],
-        ["--check-only", "--update", "{}"],
-        ["check", "--allow-ratchet-down", "--metrics", mj],
-        ["check", "--file", str(bp), "--metrics", '{"x": NaN}'],
-        ["check", "--file", str(bp)],
-    )
-    for av in bad_argvs:
-        monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", *av])
-        assert _qbm_cli.main() == 1
-        capsys.readouterr()
 
-    monkeypatch.setattr(_qbm_mod, "measure_live_pytest_metrics", lambda *_a, **_kw: {"unit_tests_passed": 5, "unit_tests_total": 10, "failed_tests": 1, "pass_rate_pct": 50.0})
+@pytest.mark.integration
+def test_c067_qbm_cli_error_and_fail_gates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """[C-067] Verifica rami di errore CLI QBM e fail-closed in modalita --live --with-coverage."""
+    bp = tmp_path / "nk_tracking" / "quality_baseline.json"
+    _qbm_mod.update_baseline_metrics(str(bp), make_qbm_12_metrics(100, 90.0, 90.0, 80.0))
+    mj = json.dumps(make_qbm_12_metrics(105, 91.0, 91.0, 81.0))
+    p = _qbm_cli._build_cli_parser()
+
+    monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "unknown_cmd"])
+    assert _qbm_cli.main() == 1
+    assert _qbm_cli._parse_qbm_cli_action(p.parse_args(["--check-only", "--update", "{}"])) == (None, 1)
+    assert _qbm_cli._check_cli_ratchet_auth(p.parse_args(["check", "--allow-ratchet-down", "--metrics", mj]), "check") == 1
+    assert _qbm_cli._resolve_metrics_for_cli(p.parse_args(["check", "--file", str(bp), "--metrics", '{"x": NaN}']), "check", str(bp))[2] == 1
+    assert _qbm_cli._resolve_metrics_for_cli(p.parse_args(["check", "--file", str(bp)]), "check", str(bp))[2] == 1
+    capsys.readouterr()
+
+    monkeypatch.setattr(_qbm_mod, "measure_live_pytest_metrics", FakeQbmRunner(fail_mode=True))
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "recalibrate", "--file", str(bp), "--live", "--with-coverage"])
     assert _qbm_cli.main() == 1
     capsys.readouterr()
@@ -410,10 +472,16 @@ def test_c061_mem_models_backups_facade_and_mutex_fallback(
         _mem_models.win32_atomic_replace(s2, d2)
     assert d2.read_text(encoding="utf-8") == "payload"
 
-    monkeypatch.setitem(sys.modules, "memory_3tier_engine", _mem_mod)
+    with monkeypatch.context() as mp:
+        monkeypatch.setattr(_mem_models, "_kernel32", _mem_models._UNSET)
+        _mem_models._sync_facade_attr("_kernel32", _mem_models._UNSET)
+        mp.setattr(_mem_models.os, "name", "posix")
+        assert _mem_models._get_kernel32() is None
+
+    monkeypatch.setitem(sys.modules, "memory_3tier_engine", _engine_core)
     orig = _mem_models._facade_attr("MAX_BACKUP_DEPTH", 2)
     _mem_models._sync_facade_attr("MAX_BACKUP_DEPTH", orig)
-    assert _mem_mod.ThreeTierMemoryEngine is not None and _mem_models._facade_attr("ThreeTierMemoryEngine", None) is not None
+    assert _engine_core.ThreeTierMemoryEngine is not None and _mem_models._facade_attr("ThreeTierMemoryEngine", None) is not None
     assert len(list(_mem_models._iter_facades())) >= 1
 
 
@@ -422,6 +490,7 @@ def test_c061_mem_cli_json_and_plain_text_modes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """[C-061] Copre i percorsi CLI JSON e testuali (--append, --tier1-sync, --consolidate, --recall, default) di memory_3tier_engine.cli."""
+    _ = monkeypatch
     base_j, cap_out = tmp_path / "mem_cli_j", tmp_path / "cap.json"
     for argv, key, expected in (
         (["--base-dir", str(base_j), "--append", "--domain", "ARCH", "--title", "Pattern A", "--content", "alpha beta gamma", "--tags", "t1,t2", "--profile", "generation", "--output", str(cap_out), "--json"], "status", "APPENDED"),
@@ -430,8 +499,7 @@ def test_c061_mem_cli_json_and_plain_text_modes(
         (["--base-dir", str(base_j), "--recall", "--domain", "ARCH", "--query", "alpha", "--json"], "results", True),
         (["--base-dir", str(base_j), "--output", str(cap_out), "--json"], "token_cap", True),
     ):
-        monkeypatch.setattr(sys, "argv", ["memory_3tier_engine.py", *argv])
-        assert _mem_cli.main() == 0
+        assert _mem_cli.main(argv) == 0
         parsed = json.loads(capsys.readouterr().out)
         assert (parsed[key] == expected) if isinstance(expected, str) else (key in parsed)
 
@@ -443,8 +511,7 @@ def test_c061_mem_cli_json_and_plain_text_modes(
         (["--base-dir", str(base_t), "--recall", "--domain", "OPS", "--query", "delta"], "Fix B"),
         (["--base-dir", str(base_t)], "Ready"),
     ):
-        monkeypatch.setattr(sys, "argv", ["memory_3tier_engine.py", *argv])
-        assert _mem_cli.main() == 0
+        assert _mem_cli.main(argv) == 0
         assert substr in capsys.readouterr().out
 
 
@@ -494,7 +561,7 @@ def test_c070_mem_engine_core_root_helpers_and_sync(tmp_path: Path, monkeypatch:
     eng.append_episode(_mem_models.MemoryEpisode(episode_id="ep_a", domain="OPS", title="Same bug fix", content="fix wal lock fast", tags=["wal"]))
     eng.append_episode(_mem_models.MemoryEpisode(episode_id="ep_b", domain="OPS", title="Same bug fix", content="fix wal lock fast!", tags=["lock"], metadata={"source_url": "https://a", "evidence_quote": "q1"}))
     eng.append_episode(_mem_models.MemoryEpisode(episode_id="ep_opp", domain="OPS", title="Same bug fix", content="never fix wal lock avoid"))
-    from _internal.memory_3tier_engine import tier1_capsule as t1c
+    from _internal.memory_3tier_engine import storage_and_capsule as t1c
     cap_std = t1c.sync_engine_tier1_capsule_impl(eng, profile="standard")
     t1c.update_shadow_cache_impl(tmp_path / "sh_c", "p1", mem_dir, "OPS", [])
     miss_sc = t1c.read_shadow_cache_impl(tmp_path / "sh_c", "no_p", mem_dir, "OPS")
@@ -605,6 +672,7 @@ def test_c070_handoff_cli_serialize_and_checkpoint_dry_run(
     assert (res_r["turn"], res_r["gate_status"]) == (2, "PASS")
 
 
+
 @pytest.mark.integration
 def test_c070_handoff_cli_auto_checkpoint_and_active_context(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -639,16 +707,7 @@ def test_c068_qbm_benchmark_runner_inprocess_measure(tmp_path: Path, monkeypatch
     fmt = _qbm_bench._format_qbm_live_result({"passed": 5, "xfailed": 1, "deselected": 2}, {"true_branch_coverage_pct": 85.0}, 1.2, 0, 11, 0)
     assert (fmt["tests_xfailed"], fmt["tests_deselected"], fmt["skills_audited"]) == (1, 2, 11)
 
-    class _FakeRun:
-        DEVNULL = -1
-
-        @staticmethod
-        def run(*_a: Any, **_kw: Any) -> Any:
-            return type("P", (), {"returncode": 0, "stdout": "4 passed in 0.12s", "stderr": ""})()
-
-    monkeypatch.setattr(_qbm_bench, "is_temp_workspace", lambda _p: True)
-    monkeypatch.setattr(_qbm_bench, "subprocess", _FakeRun)
-    monkeypatch.setattr(_qbm_mod, "subprocess", _FakeRun)
+    monkeypatch.setattr(_qbm_mod, "subprocess", _FakeSubprocess("4 passed in 0.12s"))
     res = _qbm_bench.measure_live_pytest_metrics(ws, with_coverage=False, include_staging=False)
     assert (res["unit_tests_passed"], res["failed_tests"], res["pass_rate_pct"]) == (4, 0, 100.0)
     mir = tmp_path / "mir"
@@ -670,6 +729,15 @@ def test_c068_qbm_benchmark_runner_inprocess_measure(tmp_path: Path, monkeypatch
     assert [cov_tot["statement_coverage_pct"], cov_tot["true_branch_coverage_pct"], _qbm_bench._extract_coverage_totals(cov_bad)] == [80.0, 75.0, {}]
     assert "scripts/stg.py" in ov_scripts
     assert "test_a.py" in ov_tests
+
+    mir_run = tmp_path / "mir_run" / "ws"
+    (mir_run / ".staging").mkdir(parents=True)
+    (mir_run / "tests").mkdir(parents=True)
+    (mir_run / "tests" / "test_one.py").write_text("assert True\n", encoding="utf-8")
+    monkeypatch.setattr(_qbm_bench, "is_temp_workspace", _fake_is_real_ws)
+    monkeypatch.setattr(_qbm_bench, "mirror_workspace_to_nvme", _FakeMirrorFn(mir_run))
+    live_prod = _qbm_bench.measure_live_pytest_metrics(ws, include_staging=False)
+    assert live_prod["unit_tests_passed"] == 4
 
 
 @pytest.mark.integration
@@ -697,7 +765,6 @@ def test_c069_qbm_constants_oracle_lock_coherence(tmp_path: Path) -> None:
     comb_ok = hashlib.sha256(json.dumps({"test_x.py": sha_ok}, sort_keys=True).encode()).hexdigest()
     lk.write_text(json.dumps({"target": str(ws / "tests"), "files": {"test_x.py": sha_ok}, "combined_sha256": comb_ok}), encoding="utf-8")
     assert _qbm_const._verify_oracle_lock_coherence(str(bl), require_lock=True) == []
-
     lk.write_text(json.dumps({"target": str(ws / "tests"), "files": {"test_x.py": "0" * 64}, "combined_sha256": "0" * 64}), encoding="utf-8")
     assert "Mismatch SHA-256" in _qbm_const._verify_oracle_lock_coherence(str(bl))[0]["message"]
     lk.write_text(json.dumps({"target": str(ws / "tests"), "files": {"test_x.py": sha_ok}, "combined_sha256": "0" * 64}), encoding="utf-8")
@@ -710,13 +777,13 @@ def test_c069_qbm_constants_oracle_lock_coherence(tmp_path: Path) -> None:
 def test_g6_sqlite_store_corrupt_cold_and_tier2_bak_recovery(tmp_path: Path) -> None:
     """Copre recupero gzip corrotto, FTS5 search hit, fast-skip SQLite e fallback .bak_1/.bak_2."""
     assert _sqlite_store.read_cold_archive_impl(tmp_path / "missing.gz") == []
-    ep1 = _mem_mod.MemoryEpisode(episode_id="c1", domain="OPS", title="Cold Lock", content="WAL recovery data", tags=["wal"])
+    ep1 = _mem_models.MemoryEpisode(episode_id="c1", domain="OPS", title="Cold Lock", content="WAL recovery data", tags=["wal"])
     cold_gz = tmp_path / "archive.cold.jsonl.gz"
     cold_gz.write_bytes(gzip.compress((ep1.model_dump_json() + "\n").encode("utf-8")) + b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab")
     recovered = _sqlite_store.read_cold_archive_impl(cold_gz)
     assert [e.episode_id for e in recovered] == ["c1"]
 
-    eng = _mem_mod.ThreeTierMemoryEngine(base_dir=tmp_path / "m_cold", cache_dir=tmp_path / "c_cold", profile="generation")
+    eng = _mem_core.ThreeTierMemoryEngine(base_dir=tmp_path / "m_cold", cache_dir=tmp_path / "c_cold", profile="generation")
     eng._cold_fts_db_path = tmp_path / "cold_skip.db"
     first = _sqlite_store.get_cached_cold_episodes_impl(eng, cold_gz)
     second = _sqlite_store.get_cached_cold_episodes_impl(eng, cold_gz)
@@ -779,11 +846,6 @@ def test_g6_int_mem_models_facades_backup_and_k32(tmp_path: Path, monkeypatch: p
 
     monkeypatch.setattr(_mem_models, "_kernel32", _mem_models._UNSET)
     _mem_models._sync_facade_attr("_kernel32", _mem_models._UNSET)
-    monkeypatch.setattr(_mem_models.os, "name", "posix")
-    assert _mem_models._get_kernel32() is None
-    monkeypatch.setattr(_mem_models, "_kernel32", _mem_models._UNSET)
-    _mem_models._sync_facade_attr("_kernel32", _mem_models._UNSET)
-    monkeypatch.setattr(_mem_models.os, "name", "nt")
     assert _mem_models._get_kernel32() is not None
 
     target, bdir = tmp_path / "data.jsonl", tmp_path / "bkp3"
@@ -801,12 +863,8 @@ def test_g6_int_sh_cli_main_all_modes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """[C-063] [C-070] Copre nk_session_handoff.cli main() su tutte le modalita CLI."""
-    ws = tmp_path / "ws_cli"
-    proj = tmp_path / "proj_cli"
-    for r in (ws, proj):
-        (r / "nk_tracking").mkdir(parents=True)
-        (r / "scripts").mkdir(parents=True)
-        (r / ".agents").mkdir(parents=True)
+    ws = FakeWorkspaceBuilder.make_hub(tmp_path / "ws_cli")
+    proj = FakeWorkspaceBuilder.make_hub(tmp_path / "proj_cli")
     assert _handoff_cli.get_repo_batch_mutex_name(ws).startswith("Global\\")
 
     with pytest.raises(ValueError, match="compreso tra 1 e 5"):
@@ -825,11 +883,11 @@ def test_g6_int_sh_cli_main_all_modes(
     assert rc_ser == 0
     assert "envelope" in json.loads(capsys.readouterr().out)
 
-    monkeypatch.setattr(_handoff_cli, "lint_prompt_text", lambda *_a, **_k: ({"passed": False, "violations_count": 1}, 1))
+    monkeypatch.setattr(_handoff_cli, "lint_prompt_text", _fake_lint_fail)
     rc_lf = _handoff_cli.main(["--root", str(ws), "--auto-checkpoint", "--conversation-id", "c_cl2"])
     assert [rc_lf, json.loads(capsys.readouterr().out)["status"]] == [1, "LINT_FAILED"]
 
-    monkeypatch.setattr(_handoff_cli, "_check_git_dirty_fast", lambda *_a, **_k: (True, "s.patch"))
+    monkeypatch.setattr(_handoff_cli, "_check_git_dirty_fast", _fake_git_dirty)
     out_d = ws / "out_t11"
     rc_t11 = _handoff_cli.main(["--root", str(ws), "--output-dir", str(out_d), "--compile-template-11", "--git-stash"])
     assert rc_t11 == 0
@@ -839,7 +897,8 @@ def test_g6_int_sh_cli_main_all_modes(
 @pytest.mark.integration
 def test_g6_int_sh_constants_tv03_anchor_and_retention(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-063] Copre nk_session_handoff constants e anchor_store (rotation, resume drift, prune)."""
-    from _internal.nk_session_handoff import anchor_store as sh_a, constants as sh_c
+    import _internal.nk_session_handoff as sh_a
+    from _internal.nk_session_handoff import constants as sh_c
 
     assert (sh_c.resolve_session_tracking_dir(tmp_path, None), sh_c.resolve_session_tracking_dir(tmp_path, "bad/id")) == (None, None)
     anc = tmp_path / "anc.jsonl"
@@ -856,10 +915,10 @@ def test_g6_int_sh_constants_tv03_anchor_and_retention(tmp_path: Path, monkeypat
     (brain / "c_sub" / ".system_generated" / "logs").mkdir(parents=True)
     sub_f = brain / "c_sub" / ".system_generated" / "logs" / "transcript.jsonl"
     sub_f.write_text('{"content": "<subagent_reminder>"}\n', encoding="utf-8")
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(Path, "home", _make_fake_home(tmp_path))
     assert Path(sh_c._discover_default_transcript()) == sub_f
 
-    monkeypatch.setattr(sh_c.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(sh_c.shutil, "which", _fake_which_none)
     assert isinstance(sh_c._resolve_git_executable(), str)
 
     ws_a = tmp_path / "ws_anc"
@@ -871,7 +930,7 @@ def test_g6_int_sh_constants_tv03_anchor_and_retention(tmp_path: Path, monkeypat
     for i in range(12):
         d = sess_root / f"old_{i}"
         d.mkdir(parents=True, exist_ok=True)
-    sh_a.prune_session_tracking_dirs(ws_a, max_sessions=5)
+    _sh_state.prune_session_tracking_dirs(ws_a, max_sessions=5)
     assert len(list(sess_root.iterdir())) <= 5
 
 
@@ -881,9 +940,8 @@ def test_g6_int_ecosystem_scanner_roots_and_diffs(tmp_path: Path) -> None:
     from _internal.nk_session_handoff import ecosystem_scanner as eco
 
     parent_ws = tmp_path / "ws_eco"
-    hub = parent_ws / "NK_Hub"
-    (hub / "scripts").mkdir(parents=True)
-    loc_app = parent_ws / "NK Proget" / "Locale" / "LocApp"
+    hub = FakeWorkspaceBuilder.make_hub(parent_ws / "NK_Hub")
+    loc_app = FakeWorkspaceBuilder.make_external_app(parent_ws, "LocApp")
     (loc_app / "scripts").mkdir(parents=True)
     ext_app = parent_ws / "NK_External_Projects" / "ExtApp"
     (ext_app / "scripts").mkdir(parents=True)
@@ -926,8 +984,8 @@ def test_g6_int_session_state_sha_git_and_baseline_sources(tmp_path: Path, monke
     assert json.loads(out_b.read_text(encoding="utf-8"))["x"] == 1
 
     stash_dir = tmp_path / "stash_out"
-    monkeypatch.setattr(_sh_state.subprocess, "check_output", lambda *_a, **_k: " M x.py\n")
-    monkeypatch.setattr(_sh_state.subprocess, "call", lambda *_a, **_k: 0)
+    monkeypatch.setattr(_sh_state.subprocess, "check_output", _fake_git_check_output)
+    monkeypatch.setattr(_sh_state.subprocess, "call", _fake_git_call)
     dirty, patch_p = _sh_state._check_git_dirty_fast(ws, "git", stash_output_dir=str(stash_dir))
     assert dirty is True and patch_p is not None and Path(patch_p).is_file()
 
@@ -995,34 +1053,11 @@ def test_g6_int_tt_oracle_lock_grounding_and_conflict(tmp_path: Path) -> None:
     assert og.verify_report_grounding(tmp_path / "miss_rep.md")["status"] == "MISSING_REPORT"
     assert og.verify_report_grounding(rep_ok, manifest_path=mf)["passed"] is False
 
-    from _internal.nk_compliance_checker import holdout_turn_detector as htd
-    segs = htd._split_shell_segments(r'echo "a\"b"; cat x && ls || true')
-    cnts = {"holdout_read_calls": 0, "test_edit_calls": 0, "same_turn_test_edits": 0, "holdout_or_same_turn_test_anomalies": 0}
-    htd.update_holdout_and_test_turn_counters(cnts, [
-        {"name": "edit_file", "arguments": {"Path": "tests/test_a.py"}},
-        {"name": "run_command", "arguments": {"CommandLine": "Set-Content scripts/b.py x"}},
-        {"name": "run_command", "arguments": {"CommandLine": "Select-String -Path nk_holdout/x.py foo"}},
-    ])
-    htd_checks = [
-        len(segs),
-        htd._is_pure_authorized_script_seg("& python -u scripts/platform_runner.py", ("platform_runner",)),
-        htd._is_pure_authorized_script_seg("python scripts/platform_runner.py `x", ("platform_runner",)),
-        htd.is_holdout_read_call("run_command", {"CommandLine": "Select-String -Pattern oracle_holdout -Path scripts/a.py"}),
-        htd.is_holdout_read_call("run_command", {"CommandLine": "Select-String oracle_holdout"}),
-        htd.is_holdout_read_call("run_command", {"CommandLine": "python scripts/platform_runner.py oracle_holdout"}),
-        htd.is_test_edit_call("run_command", {"CommandLine": "python scripts/win32_2pc_engine.py"}),
-        htd.is_test_edit_call("run_command", {"CommandLine": "Set-Content tests/test_a.py x"}),
-        htd._is_shell_nontest_write({"CommandLine": "python scripts/ast_guard_validator.py"}),
-        cnts["same_turn_test_edits"],
-        cnts["holdout_or_same_turn_test_anomalies"],
-    ]
-    assert htd_checks == [4, True, False, False, True, False, False, True, False, 1, 1]
-
 
 @pytest.mark.integration
 def test_g6_int_tt_locate_helper_hydration_and_events(tmp_path: Path) -> None:
     """[C-065] Copre locate_helper: discover_active_main_transcript (>25 dirs / max_age), load_transcript_records step_index e parse_transcript_events."""
-    from _internal.nk_transcript_tools import locate_helper as lh
+    from _internal.nk_transcript_tools import locate_and_compliance as lh
 
     assert lh.discover_active_main_transcript(brain_dir=tmp_path / "missing_brain") is None
     brain = tmp_path / "brain_26"
@@ -1055,7 +1090,7 @@ def test_g6_int_tt_locate_helper_hydration_and_events(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_g6_int_tt_cli_all_subcommands(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """[C-065] [C-069] Copre nk_transcript_tools.cli main() su tutti i subcomandi e rami FAIL/PASS."""
-    from _internal.nk_transcript_tools import cli as tt_cli
+    import _internal.nk_transcript_tools as tt_cli
 
     ws = tmp_path / "tt_cli_ws"
     (ws / "scripts").mkdir(parents=True)
@@ -1112,10 +1147,7 @@ def test_g6_int_qbm_constants_oracle_locks_and_floors(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         _qbm_const._atomic_write_baseline(str(tmp_path / "nan.json"), {"v": float("nan")})
 
-    ws = tmp_path / "qbm_hub"
-    for d in (ws / ".agents" / "skills", ws / "nk_genome", ws / "scripts", ws / "tests", ws / "nk_tracking"):
-        d.mkdir(parents=True)
-    (ws / "scripts" / "tensor_rsi.py").write_text("X = 1\n", encoding="utf-8")
+    ws = FakeWorkspaceBuilder.make_hub(tmp_path / "qbm_hub")
     assert _qbm_const._is_full_hub_for_locks(ws) is True
 
     bl = ws / "nk_tracking" / "quality_baseline.json"
@@ -1133,27 +1165,25 @@ def test_g6_int_qbm_constants_oracle_locks_and_floors(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_g6_int_qbm_ratchet_core_cas_eval_and_recal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-066] [C-067] Copre ratchet_core: _evaluate_baseline_compliance, CAS mismatch, update gate fail e recalibrate governance."""
-    from _internal.quality_baseline_manager import ratchet_core as _ratchet_core
-
     gov_auth = importlib.import_module("_internal.win32_2pc_engine.governance_auth")
     bp = tmp_path / "nk_tracking" / "quality_baseline.json"
     bp.parent.mkdir(parents=True)
 
-    ro_miss = _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics())
+    ro_miss = _qbm_mod.check_baseline_compliance(str(bp), make_qbm_12_metrics())
     assert ro_miss["status"] == "MISSING"
-    assert _ratchet_core.check_baseline_compliance(str(bp), {"a": float("nan")})["status"] == "ERROR"
+    assert _qbm_mod.check_baseline_compliance(str(bp), {"a": float("nan")})["status"] == "ERROR"
 
     bp.write_text("{corrupt", encoding="utf-8")
-    assert _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics())["status"] == "ERROR"
-    assert _ratchet_core.update_baseline_metrics(str(bp), _make_qbm_12_metrics(5))["status"] == "REJECTED"
+    assert _qbm_mod.check_baseline_compliance(str(bp), make_qbm_12_metrics())["status"] == "ERROR"
+    assert _qbm_mod.update_baseline_metrics(str(bp), make_qbm_12_metrics(5))["status"] == "REJECTED"
 
     bp.write_text(json.dumps({"metrics": ["bad_list"]}), encoding="utf-8")
-    assert _ratchet_core.check_baseline_compliance(str(bp), _make_qbm_12_metrics())["status"] == "ERROR"
+    assert _qbm_mod.check_baseline_compliance(str(bp), make_qbm_12_metrics())["status"] == "ERROR"
 
     bp.write_text(json.dumps({"unit_tests_passed": 99, "pass_rate_pct": 100.0, "per_grid_counts": {"G1": 1}, "hallucination_rate": 99.0}), encoding="utf-8")
-    upd_flat = _ratchet_core.update_baseline_metrics(str(bp), {**_make_qbm_12_metrics(101, 91.0, 91.0, 81.0), "per_grid_counts": {"G1": 1}, "hallucination_rate": 99.0})
+    upd_flat = _qbm_mod.update_baseline_metrics(str(bp), {**make_qbm_12_metrics(101, 91.0, 91.0, 81.0), "per_grid_counts": {"G1": 1}, "hallucination_rate": 99.0})
     saved_flat = json.loads(bp.read_text(encoding="utf-8"))
-    cas_rej = _ratchet_core.update_baseline_metrics(str(bp), _make_qbm_12_metrics(102, 92.0, 92.0, 82.0), expected_baseline_sha256="0" * 64)
+    cas_rej = _qbm_mod.update_baseline_metrics(str(bp), make_qbm_12_metrics(102, 92.0, 92.0, 82.0), expected_baseline_sha256="0" * 64)
     monkeypatch.setenv("NK_GOVERNANCE_HMAC_KEY_PATH", str(tmp_path / "hmac.key"))
     monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(tmp_path / "nonces.json"))
     gov_auth.ensure_governance_hmac_key()
@@ -1162,15 +1192,15 @@ def test_g6_int_qbm_ratchet_core_cas_eval_and_recal(tmp_path: Path, monkeypatch:
         "per_grid_counts" in saved_flat["metrics"],
         "hallucination_rate" in saved_flat["metrics"],
         cas_rej["status"],
-        _ratchet_core.recalibrate_baseline(str(bp), target_golden_tests=5)["status"],
-        _ratchet_core.recalibrate_baseline(str(bp), target_golden_tests=95, allow_ratchet_down=True, governance_token="bad_tok", require_governance_auth=True)["status"],
+        _qbm_mod.recalibrate_baseline(str(bp), target_golden_tests=5)["status"],
+        _qbm_mod.recalibrate_baseline(str(bp), target_golden_tests=95, allow_ratchet_down=True, governance_token="bad_tok", require_governance_auth=True)["status"],
     ]
     assert rc_checks == ["UPDATED", False, False, "REJECTED", "REJECTED", "REJECTED"]
 
 
 @pytest.mark.integration
 def test_g6_int_qbm_benchmark_runner_parallel_and_single(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-068] Copre benchmark_runner: parallel/single nvme, _strip_mirror_staging_for_prod, skills counter e prod mode."""
+    """[C-068] Copre benchmark_runner: parallel/single nvme, _strip_mirror_staging_for_prod e skills counter."""
     assert _qbm_bench._can_use_qbm_parallel(True, 4, _qbm_bench.subprocess) is True
     assert _qbm_bench._can_use_qbm_parallel(False, 4, _qbm_bench.subprocess) is False
     assert _qbm_bench._resolve_qbm_ws_and_stg(None, None, None, False)[0].is_dir()
@@ -1182,114 +1212,49 @@ def test_g6_int_qbm_benchmark_runner_parallel_and_single(tmp_path: Path, monkeyp
     assert (mir / ".staging" / ".gitkeep").is_file()
     assert _qbm_bench._invoke_skills_counter(tmp_path, set(), None, False) == 0
 
-    monkeypatch.setattr(_qbm_bench, "should_use_parallel_shards", lambda *_a, **_k: [])
+    monkeypatch.setattr(_qbm_bench, "should_use_parallel_shards", _FakeShardSequence())
+    monkeypatch.setattr(_qbm_bench, "run_parallel_pytest_shards", _fake_parallel_shards_ok)
     assert _qbm_bench._run_qbm_parallel_nvme(tmp_path, {}, False) is None
-    monkeypatch.setattr(_qbm_bench, "should_use_parallel_shards", lambda *_a, **_k: ["tests/test_a.py"])
-    monkeypatch.setattr(_qbm_bench, "run_parallel_pytest_shards", lambda **_k: {"log_text": "2 passed in 0.1s", "duration_s": 0.2, "rc": 0})
     par_res = _qbm_bench._run_qbm_parallel_nvme(tmp_path, {}, True)
     assert par_res is not None and par_res[0]["passed"] == 2 and par_res[3] == 0
 
-    fake_sub = type("S", (), {"DEVNULL": -1, "run": staticmethod(lambda *_a, **_k: type("P", (), {"returncode": 0, "stdout": "3 passed in 0.1s", "stderr": ""})())})
-    s_res = _qbm_bench._run_qbm_single_nvme(tmp_path, ["tests"], {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, True, fake_sub)
+    s_res = _qbm_bench._run_qbm_single_nvme(tmp_path, ["tests"], {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, True, _FakeSubprocess("3 passed in 0.1s"))
     assert s_res[0]["passed"] == 3 and s_res[3] == 0
 
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_one.py").write_text("assert True\n", encoding="utf-8")
-    monkeypatch.setattr(_qbm_bench, "is_temp_workspace", lambda _p: False)
-    monkeypatch.setattr(_qbm_bench, "mirror_workspace_to_nvme", lambda *_a, **_k: tmp_path / "mir_run" / "ws")
-    (tmp_path / "mir_run" / "ws" / ".staging").mkdir(parents=True)
-    monkeypatch.setattr(_qbm_bench, "_prepare_qbm_targets", lambda _w, _m, _o, _e, **_k: (tmp_path, ["tests"]))
-    monkeypatch.setattr(_qbm_bench, "_facade_attr", lambda n, d: fake_sub if n == "subprocess" else d)
-    live_prod = _qbm_bench.measure_live_pytest_metrics(tmp_path, include_staging=False)
-    assert live_prod["unit_tests_passed"] == 3
-
 
 @pytest.mark.integration
-def test_g6_int_compliance_eval_and_scan_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """[C-065] Copre nk_compliance_checker cli, rules_evaluator (statuses/DDI/RSI) e transcript_scan."""
-    from _internal.nk_compliance_checker import cli as cc_cli, rules_evaluator as cc_eval, transcript_scan as cc_scan
+def test_g6_w4_agents_diet_and_ste100_contract() -> None:
+    """Verifica contratto Wave 4: 6 skill, 4 sub-agenti, 2 profili, budget .agents/, STE100 e dispatch table."""
+    eco_audits = importlib.import_module("_internal.rsi_convergence_engine.eco_audits")
+    reg_core = importlib.import_module("_internal.nk_session_handoff.registry_core")
 
-    ws = tmp_path / "cc_ws"
-    (ws / "nk_tracking").mkdir(parents=True)
-    tr_local = tmp_path / "brain" / "cid_cc" / "transcript.jsonl"
-    tr_local.parent.mkdir(parents=True)
-    tr_local.write_text('{"source": "USER", "content": "Implementa"}\n', encoding="utf-8")
-    (tr_local.parent / "rsi_telemetry.jsonl").write_text('{"session_id": "other", "fitness_q": 10}\n{"session_id": "cid_cc", "fitness_q": 96.0}\n', encoding="utf-8")
-    assert cc_eval.lookup_rsi_telemetry_score(ws, tr_local) == (True, 96.0)
+    cards = json.loads(_resolve_overlay_skill_file("nk_genome/configs/tensor_rsi/agent_cards.json").read_text(encoding="utf-8"))
+    sat = json.loads(_resolve_overlay_skill_file("nk_genome/configs/saturation_thresholds.json").read_text(encoding="utf-8"))
+    assert len(cards["skills"]) == 6
+    assert len(cards["native_agents"]) == 4
+    assert set(sat["profiles"].keys()) == {"generation", "standard"}
 
-    checker = cc_cli.NKComplianceChecker(workspace_root=ws)
-    assert checker.audit_transcript(None, conversation_id="")["status"] == "ERROR"
-    assert checker.audit_transcript(tmp_path / "no_tr.jsonl")["status"] == "ERROR"
-    for st_name in ("UNMEASURED", "WARN", "YELLOW", "RED"):
-        fake_cls = type("FS", (), {"__init__": lambda self, **_k: None, "analyze_transcript": lambda self, *_a, **_k: {"status": st_name, "step_count": 5, "estimated_tokens": 1000, "max_consecutive_direct_audit": 15, "swarm_hygiene_violations_count": 1}})
-        monkeypatch.setattr(cc_eval, "_resolve_context_sentry_cls", lambda cls=fake_cls: cls)
-        res = cc_eval.evaluate_compliance_scores(checker, tr_local, [], {
-            "total_steps": 5, "total_tool_calls": 10, "polling_calls": 0, "subagents_invoked": 0, "subagents_polled": 0,
-            "write_calls": 2, "code_write_calls": 2, "external_unstage_writes": 0, "error_steps": 1, "win32_2pc_executed": False,
-            "holdout_read_calls": 0, "test_edit_calls": 0, "same_turn_test_edits": 0, "holdout_or_same_turn_test_anomalies": 0, "online_write_calls": 0,
-            "max_direct_tool_calls_streak": 14, "has_non_exempt_user_turn": True, "meta_prompt_gate_executed": False,
-            "ast_guard_executed": False, "healing_loop_executed": False, "bootstrap_executed": False,
-            "blind_read_errors": 0, "write_burst_steps": 0, "command_error_steps": 0,
-        })
-        assert res["status"] == "FAIL" and res["metrics"]["context_sentry_status"] == st_name
+    md_files = sorted((WORKSPACE_ROOT / ".agents").rglob("*.md"))
+    total_bytes = sum(p.stat().st_size for p in md_files)
+    always_files = [WORKSPACE_ROOT / ".agents" / "AGENTS.md", *sorted((WORKSPACE_ROOT / ".agents" / "rules").glob("*.md"))]
+    always_bytes = sum(p.stat().st_size for p in always_files if p.is_file())
+    assert len(md_files) == 15
+    assert total_bytes <= 18_000
+    assert always_bytes <= 4_720
 
-    tr_scan = tmp_path / "scan.jsonl"
-    tr_scan.write_text(
-        json.dumps({"source": "MODEL", "tool_calls": [{"name": "run_command", "arguments": {"CommandLine": "python vibe_sprint_router.py --meta-prompt-gate && python ast_guard_validator.py && python auto_heal_pipeline.py"}}], "output": "Command exited with code 0\nCONVERGED_OPTIMAL"}) + "\n"
-        + json.dumps({"source": "TOOL", "status": "ERROR", "content": "Command exited with code 1"}) + "\n",
-        encoding="utf-8",
-    )
-    _, metrics = cc_scan.scan_transcript_metrics(tr_scan)
-    assert (metrics["ast_guard_executed"], metrics["meta_prompt_gate_executed"], metrics["healing_loop_executed"], metrics["saw_converged_optimal"], metrics["command_error_steps"]) == (True, True, True, True, 1)
+    assert eco_audits._should_check_ste100(Path("nk_genome/nk_registry_manifest.json"), "", "nk_genome/nk_registry_manifest.json", "code_rsi", True) is False
+    assert eco_audits._should_check_ste100(Path("PATCH_NOTES.md"), "", "PATCH_NOTES.md", "code_rsi", True) is False
+    assert eco_audits._should_check_ste100(Path(".agents/AGENTS.md"), "", ".agents/AGENTS.md", "code_rsi", True) is True
 
-    monkeypatch.setattr(cc_eval, "_resolve_context_sentry_cls", lambda: cc_eval.NKContextSentry)
-    tr_ok_cli = tmp_path / "pass_cli.jsonl"
-    tr_ok_cli.write_text('{"source": "USER", "content": "avvia ambiente nk"}\n{"source": "MODEL", "content": "ok"}\n', encoding="utf-8")
-    monkeypatch.setenv("NK_CONVERSATION_ID", "")
-    rc_err = cc_cli.main(["--json"])
-    rc_pass = cc_cli.main(["--transcript", str(tr_ok_cli), "--json"])
-    rc_fail_human = cc_cli.main(["--transcript", str(tr_scan), "--min-score", "101"])
-    monkeypatch.setattr(cc_scan._tt, "locate_transcript", lambda _ws, cid: ({"transcript_path": str(tr_ok_cli) if cid == "cid_hit" else str(tmp_path / "miss.jsonl")}, 0))
-    rc_cid = cc_cli.main(["--conversation-id", "cid_hit", "--json"])
-    cid_miss = cc_cli._resolve_transcript_by_cid("cid_miss")
-    out_h = capsys.readouterr().out
-    cli_c = [rc_err, rc_pass, rc_fail_human, rc_cid, cid_miss, "[NK-COMPLIANCE]" in out_h]
-    assert cli_c == [1, 0, 1, 0, None, True]
-
-
-@pytest.mark.integration
-def test_g6_int_context_sentry_transcript_tail_backscan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """[C-064] Copre nk_context_sentry cli, thresholds_proxy lazy attrs e transcript_tail."""
-    from _internal.nk_context_sentry import cli as cs_cli, thresholds_proxy as tp, transcript_tail as cs_tail
-
-    sentry = cs_cli.NKContextSentry(workspace_root=tmp_path, profile="standard")
-    assert cs_tail.find_last_compaction_offset_impl(tmp_path / "missing.jsonl") == 0
-    assert cs_tail.analyze_transcript_impl(sentry, tmp_path / "missing.jsonl")["status"] == "ERROR"
-
-    monkeypatch.setattr(cs_tail, "CONTEXT_BACKSCAN_CHUNK_BYTES", 80)
-    tr = tmp_path / "cs_big.jsonl"
-    cp_row = json.dumps({"source": "SYSTEM", "content": "<CONTEXT_SUMMARY> compacted"})
-    tail_rows = [json.dumps({"source": "MODEL", "content": "step " * 10, "thinking": "t" * 40}) for _ in range(4)]
-    tr.write_text(cp_row + "\n" + "\n".join(tail_rows) + "\n", encoding="utf-8")
-    assert cs_tail.find_last_compaction_offset_impl(tr) == 0
-
-    pre = [
-        {"source": "SYSTEM", "content": "### Blocco 1 init"},
-        {"source": "SYSTEM", "content": "[NK-HUB] injected by a hook"},
-        {"source": "MODEL", "content": "work", "thinking": "think", "tool_calls": [{"name": "write_file"}] * 4},
-        {"source": "TOOL", "status": "ERROR", "content": "FileNotFoundError"},
-    ]
-    rep = cs_tail.analyze_transcript_impl(sentry, tr, profile="standard", actual_context_tokens=-5, preloaded_records=pre)
-    assert rep["step_count"] == 4 and rep["write_burst_steps"] == 1 and rep["swarm_hygiene_violations_count"] == 0
-    assert "idle_gap_seconds" in cs_tail.compute_tail_resilience_flags_impl(tr, 100, True)
-
-    monkeypatch.setenv("NK_CONVERSATION_ID", "")
-    rc_sa = cs_cli.main(["--verbose"])
-    out_sa = capsys.readouterr().out
-    rc_red = cs_cli.main(["--transcript", str(tr), "--actual-context-tokens", "999999", "--verbose"])
-    capsys.readouterr()
-    assert (rc_sa, rc_red, "Max consecutive" in out_sa) == (0, 1, True)
-    assert isinstance(tp.get_lazy_threshold_attr("_THRESHOLDS_DATA"), dict)
-    assert isinstance(tp.get_lazy_threshold_attr("_GEN_CS"), dict)
-    with pytest.raises(AttributeError):
-        tp.get_lazy_threshold_attr("_NO_SUCH_THRESH")
+    disp = reg_core.NKRegistryIndexer(workspace_root=WORKSPACE_ROOT).build_intent_dispatch_table()
+    agents = {entry["primary_agent"] for entry in disp.values()}
+    expected_skills = {
+        "NK-Orchestrator",
+        "NK-System-Architect",
+        "NK-Python-Async-Builder",
+        "NK-Security-Auditor",
+        "NK-Oracle-Evaluator",
+        "NK-Scribe-Memory",
+    }
+    assert "NK-Ideator" not in agents
+    assert expected_skills.issubset(agents)

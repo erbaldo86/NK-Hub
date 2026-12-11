@@ -28,14 +28,14 @@ Root Workspace Padre (es. Workspace/)
     │   ├── .staging/                 <-- Sandbox transazionale e corsie isolate (.staging/lanes/<lane_id>/)
     │   ├── nk_docs_and_setup/        <-- 11 file: manuali, mappa, installer 1-Click, workspace, LICENSE e ZIP
     │   ├── nk_genome/                <-- 00_GENOME_INDEX, Pentad 4+1, SKILL_INDEX, configs/, shards/, PATCH_NOTES
-    │   ├── nk_tracking/              <-- Baseline (684 test), 4 lock SHA-256, internal_integrity_index, 3-Tier, archive/
-    │   ├── scripts/                  <-- 40 facciate (scripts/ + schemas/), 483 moduli .py (_internal <= 350 LOC)
+    │   ├── nk_tracking/              <-- Baseline (684 test), 3 lock SHA-256, internal_integrity_index, 3-Tier, archive/
+    │   ├── scripts/                  <-- 37 facciate (scripts/ + schemas/), 478 moduli .py (_internal <= 350 LOC)
     │   └── tests/                    <-- 22 file totali: 18 suite Grid-7 (G0..G6, 91 contratti) + 4 file supporto
     └── NK_External_Projects/         <-- [COMPAT] Percorso legacy compatibile per app isolate
 ```
 
 `NK Proget/Locale/` ospita le app attive con corsie `.staging/lanes/<lane_id>/`.
-`NK Proget/Online/` funge da mirror read-only bloccato da `nk_hook_gate.py`, `win32_2pc_engine.py` e `external_project_scaffolder.py`.
+`NK Proget/Online/` funge da mirror read-only bloccato da `nk_hook_gate.py`, `win32_2pc_engine.py` e `nk_session_bootstrap.py --scaffold-external`.
 Il file [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/tensor_sessions/`.
 
 ---
@@ -56,25 +56,25 @@ Il file [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/t
 * **`skills/NK-*/SKILL.md` (`11` Playbook JIT):** [NK-Orchestrator](../.agents/skills/NK-Orchestrator/SKILL.md) e i `10` nodi `[0]`..`[9]` attivabili dai `16` trigger.
 
 ### 2.2 `nk_genome/`: Genoma Sovrano `3-Tier` e Indice `O(1)`
-* **[00_GENOME_INDEX.md](../nk_genome/00_GENOME_INDEX.md) (`Tier-0`):** Router `O(1)` (`<= 950` token) per `Pentad 4+1`, `PATCH_NOTES.md`, `configs/*` e `4` lock.
+* **[00_GENOME_INDEX.md](../nk_genome/00_GENOME_INDEX.md) (`Tier-0`):** Router `O(1)` (`<= 950` token) per `Pentad 4+1`, `PATCH_NOTES.md`, `configs/*` e `3` lock.
 * **`Pentad Sovrana 4+1` (`Tier-1` + `Tier-2`):** [idea_canvas.md](../nk_genome/idea_canvas.md), [concept_map.md](../nk_genome/concept_map.md), [structural_tree.md](../nk_genome/structural_tree.md), [implementation_plan.md](../nk_genome/implementation_plan.md) e [repo_map.md](../nk_genome/repo_map.md) con `8` moduli `nk_genome/modules/`.
 * **Registro, Config e Cronologia:** [nk_registry_manifest.json](../nk_genome/nk_registry_manifest.json), [SKILL_INDEX.md](../nk_genome/SKILL_INDEX.md), `shards/DOM-00..06.json` (`0` staging), [saturation_thresholds.json](../nk_genome/configs/saturation_thresholds.json), `configs/tensor_rsi/*` e [PATCH_NOTES.md](../nk_genome/PATCH_NOTES.md).
 
-### 2.3 `nk_tracking/`: `S-OMEGA v2.0`, `4-Tier`, `4` Lock `SHA-256` e Archivio
+### 2.3 `nk_tracking/`: `S-OMEGA v2.0`, `4-Tier`, `3` Lock `SHA-256` e Archivio
 * **Controllo e Baseline `Schema v2`:** `active_context.md`, `rsi_telemetry.jsonl`, [internal_integrity_index.json](../nk_tracking/internal_integrity_index.json) e [quality_baseline.json](../nk_tracking/quality_baseline.json) (`684` test `Grid-7`).
-* **`4` Sigilli `SHA-256` & `lock_refreeze`:** [oracle_lock.json](../nk_tracking/oracle_lock.json), [oracle_lock_holdout.json](../nk_tracking/oracle_lock_holdout.json), [governance_lock.json](../nk_tracking/governance_lock.json) e [tensor_rsi_lock.json](../nk_tracking/tensor_rsi_lock.json).
+* **`3` Sigilli `SHA-256` & `lock_refreeze`:** [oracle_lock.json](../nk_tracking/oracle_lock.json) (include `nk_genome/configs/tensor_rsi/*.json`), [oracle_lock_holdout.json](../nk_tracking/oracle_lock_holdout.json) e [governance_lock.json](../nk_tracking/governance_lock.json).
 * **Autonomia `S-OMEGA v2.0` (`4-Tier`):** `TIER_A`, `TIER_B` (`6` prove), `TIER_C` autonomo (`TIER_ALL`, `9` prove, canary strict, rollback) e `TIER_REDLINE` immutabile.
 * **Compact & Regimi:** `/compact -> procedi` gestisce `PAUSED_COMPACT`, `compaction_epoch` e lease `7200s`; `regime_selector.py` orchestra `R0..R4` (`/swarm`, `/teamwork`).
 
 ### 2.4 `scripts/`, `tests/` e `nk_docs_and_setup/`: Motori, `Grid-7` e Setup
-* **`scripts/` (`40` Facciate e `483` Moduli Python Totali):**
-  * I `7` contratti `L0` sono `dual_ledgers`, `dual_ledgers_models`, `handoff_contracts`, `nk_catalog_contracts`, `nk_ipc_contracts`, `nk_sovereign_contracts` e `test_grid_contracts`.
+* **`scripts/` (`37` Facciate e `478` Moduli Python Totali):**
+  * I `4` contratti foglia `L0` sono `dual_ledgers`, `handoff_contracts`, `nk_ipc_contracts` e `test_grid_contracts`.
   * **`29/29` pacchetti `scripts/_internal/` (`<= 350` LOC con `QD-INTERNAL-MAX-LOC`, `0` cicli Tarjan):**
     * `ast_guard_validator`, `ast_repo_mapper`, `auto_heal_pipeline`, `builder_mutation_gate`, `dast_sandbox_runner`, `external_project_scaffolder`, `healing_snapshot_rollback`, `memory_3tier_engine`, `nk_acs_fastguard`.
     * `nk_common`, `nk_compliance_checker`, `nk_context_sentry`, `nk_hook_gate`, `nk_mission_hub`, `nk_registry_indexer`, `nk_session_bootstrap`, `nk_session_handoff`, `nk_sovereign_mcp`.
     * `nk_transcript_tools`, `oracle_evaluator_l3`, `platform_runner`, `preflight_health_check`, `quality_baseline_manager`, `rsi_convergence_engine`, `safe_cleanup_dev_servers`, `sbfl_pytest_bridge`, `tensor_rsi`, `vibe_sprint_router`, `win32_2pc_engine`.
-* **`tests/` (`22` File Totali):** Include `18` suite `Grid-7` (`G0..G6`, `91` contratti, `684/684 PASS`). Contiene anche `4` file di supporto (`__init__.py`, `conftest.py`, `stress/__init__.py`, `skill_golden_eval_set.json`). La CI verifica smoke `-I -S` (`9` tool), `4` lock e floor `>= 86.0%`. Link: [ci.yml](../.github/workflows/ci.yml).
-* **Isolamento NVMe (`--pytest-isolated`):** `scripts/platform_runner.py --pytest-isolated` usa `platform_runner_cache.py` e `nvme_base_cache` su `%TEMP%` (`worker_budget <= 12`).
+* **`tests/` (`22` File Totali):** Include `18` suite `Grid-7` (`G0..G6`, `91` contratti, `684/684 PASS`). Contiene anche `4` file di supporto (`__init__.py`, `conftest.py`, `stress/__init__.py`, `skill_golden_eval_set.json`). La CI verifica smoke `-I -S` (`9` tool), `3` lock e floor `>= 86.0%`. Link: [ci.yml](../.github/workflows/ci.yml).
+* **Isolamento NVMe (`--pytest-isolated`):** `scripts/platform_runner.py --pytest-isolated` usa `_internal/platform_runner/` e `nvme_base_cache` su `%TEMP%` (`worker_budget <= 12`).
 * **`nk_docs_and_setup/` (`11` File Totali):** Include [00_MAPPA_LIBRERIA_NK.md](00_MAPPA_LIBRERIA_NK.md), [README.it.md](README.it.md), [README.md](README.md), [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md), [install.ps1](install.ps1), [install.sh](install.sh). Include inoltre [requirements.txt](requirements.txt), [Antigravity.code-workspace](Antigravity.code-workspace), [root_bridge_AGENTS.md](root_bridge_AGENTS.md), [LICENSE](LICENSE) e `NK_Hub_OneClick_Package.zip`.
 
 ---

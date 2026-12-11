@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Guardie NVMe Win32, rilevamento cloud-mount e Named Mutex fail-closed (pure stdlib)."""
+"""Guardie NVMe Win32, rilevamento cloud-mount, Named Mutex fail-closed e isolamento WAL."""
 
 from __future__ import annotations
 
@@ -11,15 +11,20 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from _internal.nk_common.staging_manifest import is_reparse_entry
-from _internal.nk_common.win32_mutex import create_or_open_named_mutex, release_win32_mutex
+from _internal.nk_common.io import is_reparse_entry
 
 try:
     import fcntl as _fcntl
 except ImportError:
     _fcntl = None
+
+WAIT_OBJECT_0 = 0x00000000
+WAIT_ABANDONED_0 = 0x00000080
+WAIT_TIMEOUT = 0x00000102
+ERROR_ACCESS_DENIED = 5
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 _CSIDL_LOCAL_APPDATA = 0x001C
 _DRIVE_REMOTE = 4
@@ -30,9 +35,250 @@ _CLOUD_VOL_MARKERS = ("google", "drivefs", "rclone", "webdav")
 
 _SHELL32_CACHE: Any = None
 _KERNEL32_CACHE: Any = None
+_DRIVE_K32_CACHE: Any = None
 _DRIVE_CLOUD_CACHE: Dict[str, bool] = {}
 _POSIX_LOCKS_GUARD = threading.Lock()
 _POSIX_LOCKS: Dict[str, Tuple[int, int, int]] = {}
+
+
+def clear_win32_last_error() -> None:
+    """Azzera il codice di errore Win32 thread-local su piattaforme supportate."""
+    if hasattr(ctypes, "set_last_error"):
+        ctypes.set_last_error(0)
+
+
+def get_win32_last_error() -> int:
+    """Legge l'ultimo codice di errore Win32 thread-local su piattaforme supportate."""
+    return int(ctypes.get_last_error()) if hasattr(ctypes, "get_last_error") else 0
+
+
+def canonical_mutex_path(target_path: Union[str, Path]) -> str:
+    """Normalizza il percorso canonico in lowercase Win32 per nomi Named Mutex deterministici."""
+    return os.path.realpath(str(target_path)).lower().replace("/", "\\").rstrip("\\")
+
+
+def repo_path_hash(target_path: Union[str, Path], *, chars: int = 16) -> str:
+    """Restituisce il prefisso hex SHA-256 del percorso canonico lowercase."""
+    return hashlib.sha256(canonical_mutex_path(target_path).encode("utf-8")).hexdigest()[: max(1, int(chars))]
+
+
+def repo_path_hash12(target_path: Union[str, Path]) -> str:
+    """Restituisce i primi 12 caratteri esadecimali SHA-256 del percorso canonico lowercase."""
+    return repo_path_hash(target_path, chars=12)
+
+
+def get_named_mutex_name(target_path: Union[str, Path], prefix: str, *, chars: int = 12) -> str:
+    """Restituisce un nome deterministico Win32NamedMutex per percorso e prefisso."""
+    return f"{prefix}_{repo_path_hash(target_path, chars=chars)}"
+
+
+def get_repo_batch_mutex_name(target_path: Union[str, Path]) -> str:
+    """Restituisce il nome canonico Global\\NK_RepoBatchLock_<sha16> condiviso per 2PC."""
+    return get_named_mutex_name(target_path, "Global\\NK_RepoBatchLock", chars=16)
+
+
+def get_tensor_active_mutex_name(root_path: Union[str, Path]) -> str:
+    """Restituisce il nome mutex condiviso per nk_tracking/tensor_sessions/ACTIVE.json."""
+    return get_named_mutex_name(root_path, "Local\\NK_TensorActive", chars=12)
+
+
+def get_kernel32() -> Any:
+    """Inizializza in modo lazy kernel32 tramite ctypes.WinDLL(..., use_last_error=True)."""
+    global _KERNEL32_CACHE
+    if sys.platform != "win32":
+        return None
+    if _KERNEL32_CACHE is not None:
+        return _KERNEL32_CACHE
+    dll = ctypes.WinDLL("kernel32", use_last_error=True)
+    dll.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+    dll.CreateMutexW.restype = ctypes.c_void_p
+    dll.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    dll.WaitForSingleObject.restype = ctypes.c_uint32
+    dll.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    dll.ReleaseMutex.restype = ctypes.c_bool
+    dll.CloseHandle.argtypes = [ctypes.c_void_p]
+    dll.CloseHandle.restype = ctypes.c_bool
+    dll.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_wchar_p]
+    dll.OpenMutexW.restype = ctypes.c_void_p
+    dll.GetLastError.argtypes = []
+    dll.GetLastError.restype = ctypes.c_uint32
+    dll.GetCurrentThreadId.argtypes = []
+    dll.GetCurrentThreadId.restype = ctypes.c_uint32
+    _KERNEL32_CACHE = dll
+    return _KERNEL32_CACHE
+
+
+def is_win32_handle_valid(handle: Optional[int]) -> bool:
+    """Verifica se l'handle Win32 e valido (su non-Win32 restituisce True per fallback)."""
+    if sys.platform != "win32":
+        return True
+    if handle is None or isinstance(handle, bool):
+        return False
+    try:
+        return int(handle) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _close_handle_quietly(active_k32: Any, handle_val: Any) -> None:
+    try:
+        active_k32.CloseHandle(ctypes.c_void_p(int(handle_val)))
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def create_or_open_named_mutex(
+    name: str, wait_ms: int = 0, *, k32: Any = None,
+) -> Tuple[Optional[int], bool, Optional[str]]:
+    """Crea/apre e attende un Named Mutex Win32 fail-closed restituendo (handle, acquired, error)."""
+    if sys.platform != "win32":
+        return None, False, "non_win32"
+    active_k32 = k32 if k32 is not None else get_kernel32()
+    if active_k32 is None:
+        return None, False, "kernel32_unavailable"
+    invalid_h = ctypes.c_void_p(-1).value
+    handle: Any = None
+    try:
+        clear_win32_last_error()
+        handle = active_k32.CreateMutexW(None, False, str(name))
+        err = get_win32_last_error()
+        if not handle or handle == invalid_h:
+            return None, False, f"create_mutex_failed:{err}"
+        h_int = int(handle)
+        if h_int <= 0:
+            return None, False, "invalid_mutex_handle"
+        clear_win32_last_error()
+        wait_rc = int(active_k32.WaitForSingleObject(ctypes.c_void_p(h_int), ctypes.c_uint32(max(0, int(wait_ms)))))
+        if wait_rc in (WAIT_OBJECT_0, WAIT_ABANDONED_0):
+            return h_int, True, None
+        wait_err = get_win32_last_error()
+        _close_handle_quietly(active_k32, h_int)
+        return (None, False, "timeout") if wait_rc == WAIT_TIMEOUT else (None, False, f"wait_failed:{wait_rc}:err={wait_err}")
+    except Exception as exc:
+        if handle and handle != invalid_h:
+            _close_handle_quietly(active_k32, handle)
+        return None, False, f"win32_mutex_error:{exc}"
+
+
+def try_acquire_mutex_nonblocking(name: str, *, k32: Any = None) -> Optional[int]:
+    """Tenta l'acquisizione non bloccante: handle (>0) se ok, None se busy, -1 se errore/non-Win32."""
+    if sys.platform != "win32":
+        return -1
+    handle, acquired, err = create_or_open_named_mutex(name, wait_ms=0, k32=k32)
+    if acquired and handle is not None and int(handle) > 0:
+        return int(handle)
+    return None if err == "timeout" else -1
+
+
+def _release_and_close_win32_handle(active_k32: Any, h_int: int) -> None:
+    """Rilascia il mutex Win32 e chiude sempre l'handle nel blocco finally."""
+    h_ptr = ctypes.c_void_p(h_int)
+    try:
+        active_k32.ReleaseMutex(h_ptr)
+    finally:
+        active_k32.CloseHandle(h_ptr)
+
+
+def release_win32_mutex(handle: Optional[int], *, k32: Any = None) -> None:
+    """Rilascia e chiude in sicurezza un handle mutex Win32 valido."""
+    if sys.platform != "win32" or handle is None or isinstance(handle, bool):
+        return
+    try:
+        h_int = int(handle)
+    except (TypeError, ValueError):
+        return
+    if h_int <= 0:
+        return
+    active_k32 = k32 if k32 is not None else get_kernel32()
+    if active_k32 is None:
+        return
+    try:
+        _release_and_close_win32_handle(active_k32, h_int)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _canon_wal_path(target: Union[str, Path]) -> str:
+    """Normalizza un percorso in formato canonico case-folded compatibile Win32/POSIX."""
+    try:
+        resolved = os.path.realpath(str(target))
+    except OSError:
+        resolved = os.path.abspath(str(target))
+    return resolved.lower().replace("/", "\\").rstrip("\\")
+
+
+def repo_wal_bucket_hash(root: Union[str, Path]) -> str:
+    """Calcola il bucket hash SHA-256 canonico a 12 char per la root del repository."""
+    return hashlib.sha256(_canon_wal_path(root).encode("utf-8")).hexdigest()[:12]
+
+
+def get_scoped_wal_dirs(roots: Sequence[Union[str, Path]], temp_root: Optional[Union[str, Path]] = None) -> List[Path]:
+    """Restituisce solo le cartelle WAL locali e temp-bucket delle root indicate."""
+    base_tmp = (
+        Path(temp_root)
+        if temp_root is not None
+        else Path(os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir())
+    )
+    temp_wal_base, scoped, seen = base_tmp / "nk_2pc_wal", [], set()
+    for raw_root in roots:
+        if not str(raw_root or "").strip():
+            continue
+        root_p = Path(raw_root)
+        cand_local = root_p / ".wal"
+        key_l = _canon_wal_path(cand_local)
+        if key_l not in seen:
+            seen.add(key_l)
+            scoped.append(cand_local)
+        try:
+            cand_tmp = temp_wal_base / repo_wal_bucket_hash(root_p)
+            key_t = _canon_wal_path(cand_tmp)
+            if key_t not in seen:
+                seen.add(key_t)
+                scoped.append(cand_tmp)
+        except OSError:
+            continue
+    return scoped
+
+
+def _is_safe_wal_dir(wal_dir: Path) -> bool:
+    """Verifica che wal_dir esista e non sia symlink o reparse point."""
+    try:
+        if not wal_dir.exists() or not wal_dir.is_dir() or wal_dir.is_symlink():
+            return False
+        st = os.lstat(str(wal_dir))
+        return (getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT) == 0
+    except OSError:
+        return False
+
+
+def _wal_dir_has_active_file(wal_dir: Path, cutoff: float) -> bool:
+    """True se wal_dir contiene almeno un file .wal recente e privo di reparse point."""
+    try:
+        with os.scandir(wal_dir) as it:
+            for entry in it:
+                if not entry.name.endswith(".wal") or entry.is_symlink():
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                is_reparse = (getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                if not is_reparse and st.st_mtime >= cutoff:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def has_scoped_active_wal(
+    roots: Sequence[Union[str, Path]], *, max_age_sec: float = 120.0, temp_root: Optional[Union[str, Path]] = None,
+) -> bool:
+    """True solo se almeno una directory WAL scoped contiene file .wal recenti non reparse."""
+    cutoff = time.time() - max(0.0, float(max_age_sec))
+    return any(
+        _is_safe_wal_dir(wal_dir) and _wal_dir_has_active_file(wal_dir, cutoff)
+        for wal_dir in get_scoped_wal_dirs(roots, temp_root=temp_root)
+    )
 
 
 def _get_shell32() -> Any:
@@ -43,13 +289,13 @@ def _get_shell32() -> Any:
 
 
 def _get_kernel32() -> Any:
-    global _KERNEL32_CACHE
-    if _KERNEL32_CACHE is None:
+    global _DRIVE_K32_CACHE
+    if _DRIVE_K32_CACHE is None:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
         k32.GetDriveTypeW.restype = ctypes.c_uint32
-        _KERNEL32_CACHE = k32
-    return _KERNEL32_CACHE
+        _DRIVE_K32_CACHE = k32
+    return _DRIVE_K32_CACHE
 
 
 def _win32_shell_local_appdata() -> Optional[Path]:
@@ -65,6 +311,7 @@ def _win32_shell_local_appdata() -> Optional[Path]:
 
 
 def resolve_local_appdata_dir() -> Path:
+    """Risolve LOCALAPPDATA reale (non cloud-mount) tramite SHGetFolderPathW o fallback TEMP."""
     if sys.platform == "win32":
         shell_dir = _win32_shell_local_appdata()
         if shell_dir is not None:
@@ -103,12 +350,13 @@ def _win32_drive_is_cloud(drive_root: str) -> bool:
 
 
 def is_cloud_mount_path(path: Union[str, Path]) -> bool:
+    """True se il percorso ricade su drive o cartella cloud-mount (Google Drive/OneDrive/ecc.)."""
     raw = str(path or "").strip()
     if not raw:
         return False
     try:
         parts_low = [p.lower().strip() for p in Path(raw).parts if p]
-    except Exception:
+    except (ValueError, TypeError):
         parts_low = []
     if any(seg in _CLOUD_MOUNT_SEGMENTS for seg in parts_low):
         return True
@@ -126,9 +374,7 @@ def is_temp_workspace(path: Path) -> bool:
     """Verifica se un percorso risiede dentro una cartella temporanea locale."""
     cand = Path(path).resolve()
     roots = [Path(tempfile.gettempdir()).resolve()] + [
-        Path(v).resolve()
-        for k in ("TEMP", "TMP", "TMPDIR")
-        if (v := os.environ.get(k, "").strip())
+        Path(v).resolve() for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())
     ]
     if la := os.environ.get("LOCALAPPDATA", "").strip():
         roots.append((Path(la) / "Temp").resolve())
@@ -145,19 +391,13 @@ def _finalize_nvme_target_dir(target: Path, create_dir: bool) -> Path:
     return target
 
 
-def ensure_nvme_local_dir(
-    preferred: Union[str, Path], fallback_subdir: str, *, create_dir: bool = True
-) -> Path:
+def ensure_nvme_local_dir(preferred: Union[str, Path], fallback_subdir: str, *, create_dir: bool = True) -> Path:
     """Verifica reparse prima di resolve() e redirige cloud-mount su LOCALAPPDATA/nk_hub."""
     raw_pref = Path(preferred).expanduser()
     if is_reparse_entry(raw_pref) or is_reparse_entry(raw_pref.parent):
         raise OSError(f"Reparse point vietato su directory NVMe: {raw_pref}")
     pref_path = raw_pref.resolve()
-    target = (
-        (resolve_local_appdata_dir() / "nk_hub" / fallback_subdir).resolve()
-        if is_cloud_mount_path(pref_path)
-        else pref_path
-    )
+    target = (resolve_local_appdata_dir() / "nk_hub" / fallback_subdir).resolve() if is_cloud_mount_path(pref_path) else pref_path
     return _finalize_nvme_target_dir(target, create_dir)
 
 
@@ -191,8 +431,7 @@ class FailClosedNamedMutex:
         if entry is None or entry[0] != tid:
             return False
         _POSIX_LOCKS[lock_path] = (tid, entry[1], entry[2] + 1)
-        self._posix_lock_path = lock_path
-        self._posix_fd = entry[1]
+        self._posix_lock_path, self._posix_fd = lock_path, entry[1]
         self._posix_depth += 1
         self._acquired = True
         return True
@@ -200,8 +439,7 @@ class FailClosedNamedMutex:
     def _try_open_posix_lock(self, lock_path: str, tid: int) -> bool:
         if is_reparse_entry(Path(lock_path)):
             raise OSError(f"Reparse point vietato su lock file POSIX: {lock_path}")
-        open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(lock_path, open_flags, 0o600)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             if _fcntl is not None:
                 _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
@@ -248,8 +486,7 @@ class FailClosedNamedMutex:
         lock_path = self._posix_lock_path
         self._posix_depth -= 1
         if self._posix_depth == 0:
-            self._posix_lock_path = None
-            self._posix_fd = None
+            self._posix_lock_path = self._posix_fd = None
             self._acquired = False
         fd_to_close: Optional[int] = None
         tid = threading.get_ident()
@@ -269,6 +506,7 @@ class FailClosedNamedMutex:
                 os.close(fd_to_close)
 
     def acquire(self) -> "FailClosedNamedMutex":
+        """Acquisisce il mutex Win32 o POSIX in modalita fail-closed."""
         if sys.platform != "win32":
             self._acquire_posix()
             return self
@@ -282,6 +520,7 @@ class FailClosedNamedMutex:
         raise OSError(f"Errore mutex Win32 {self.mutex_name}: {err or 'unknown'}")
 
     def release(self) -> None:
+        """Rilascia il mutex acquisito."""
         if sys.platform != "win32":
             self._release_posix()
             return

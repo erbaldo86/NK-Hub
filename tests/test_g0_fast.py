@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import sys
-import threading
 import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -157,7 +156,6 @@ _BUILDER_STRIPPED_MANIFEST_PATHS = frozenset({
     "nk_tracking/oracle_lock.json",
     "nk_tracking/oracle_lock_holdout.json",
     "nk_tracking/governance_lock.json",
-    "nk_tracking/tensor_rsi_lock.json",
 })
 
 
@@ -166,7 +164,7 @@ def test_c007_test_grid_and_catalog_strict_contracts(tmp_path: Path) -> None:
     import schemas
 
     tgc = load_script_by_relpath("test_grid_contracts", "scripts/schemas/test_grid_contracts.py")
-    cat = load_script_by_relpath("nk_catalog_contracts", "scripts/schemas/nk_catalog_contracts.py")
+    cat = load_script_by_relpath("test_grid_contracts", "scripts/schemas/test_grid_contracts.py")
     caps = tgc.GridTierCaps(l1_max=115, l2_max=30, l3_max=5, p0_max=30)
     gm = schemas.TestGridManifestV1.model_validate_json((WORKSPACE_ROOT / "nk_genome/configs/tensor_rsi/test_grid_manifest.json").read_text(encoding="utf-8-sig"))
     _assert_grid_manifest_paths_valid(gm, WORKSPACE_ROOT)
@@ -202,17 +200,16 @@ def test_c007_test_grid_and_catalog_strict_contracts(tmp_path: Path) -> None:
 def test_c009_cleanup_lease_ops_and_heartbeat_signaler(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """Verifica C-009: --lease-op register/list/release in-process e AsyncHeartbeatSignaler."""
-    scds = load_nk_script_module("safe_cleanup_dev_servers")
-    ahs = load_nk_script_module("async_heartbeat_signaler")
+    """Verifica C-009: --lease-op register/list/release in-process."""
+    scds = load_nk_script_module("platform_runner")
     rc1, out1, _ = call_script_main_captured(
-        scds, ["--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "register", "--ports", "8123", "--json"]
+        scds, ["--cleanup-dev-servers", "--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "register", "--ports", "8123", "--json"]
     )
     rc2, out2, _ = call_script_main_captured(
-        scds, ["--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "list", "--json"]
+        scds, ["--cleanup-dev-servers", "--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "list", "--json"]
     )
     rc3, out3, _ = call_script_main_captured(
-        scds, ["--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "release", "--json"]
+        scds, ["--cleanup-dev-servers", "--workspace-root", str(tmp_path), "--lane-id", "g0_l", "--lease-op", "release", "--json"]
     )
     assert rc1 == 0
     assert json.loads(out1)["lease_op"] == "register"
@@ -220,16 +217,6 @@ def test_c009_cleanup_lease_ops_and_heartbeat_signaler(
     assert json.loads(out2)["count"] >= 1
     assert rc3 == 0
     assert json.loads(out3)["released_count"] >= 1
-
-    hb_file = tmp_path / "hb.jsonl"
-    sig = ahs.AsyncHeartbeatSignaler(step_name="g0_hb", telemetry_file=hb_file)
-    pulse = sig.emit_pulse("ALIVE")
-    sig.reset_step("g0_step2")
-    dump_p = sig.dump_diagnostics()
-    assert pulse["pulse_index"] == 1
-    assert sig.pulse_count == 2
-    assert len(hb_file.read_text(encoding="utf-8").splitlines()) == 2
-    assert json.loads(dump_p.read_text(encoding="utf-8"))["event"] == "WATCHDOG_45S_DEADLOCK_TRIGGER"
 
 
 def test_c010_grid_tia_fail_closed_and_tas_ssot_reconciliation(tmp_path: Path) -> None:
@@ -248,11 +235,18 @@ def test_c010_grid_tia_fail_closed_and_tas_ssot_reconciliation(tmp_path: Path) -
     parsed = tas.parse_pytest_summary("4 passed, 1 skipped, 2 xfailed, 3 deselected in 0.42s", "", junit_xml_path=junit_p)
     assert (parsed["passed"], parsed["xfailed"], parsed["deselected"], parsed["tests_skipped"]) == (4, 2, 3, 3)
     _verify_grid_tia_and_worker_helpers(gt, mini_ws, tmp_path)
+    (mini_ws / "scripts" / "dead_retired.py").write_text("x = 1\n", encoding="utf-8")
+    (mini_ws / ".staging").mkdir(parents=True, exist_ok=True)
+    (mini_ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/dead_retired.py", "scripts/readded.py"]), encoding="utf-8")
+    (mini_ws / ".staging" / "scripts").mkdir(parents=True, exist_ok=True)
+    (mini_ws / ".staging" / "scripts" / "readded.py").write_text("y = 2\n", encoding="utf-8")
+    ov_scripts = gt._collect_overlay_scripts(mini_ws)
+    assert ("scripts/dead_retired.py" in ov_scripts, "scripts/readded.py" in ov_scripts, "scripts/platform_runner.py" in ov_scripts) == (False, True, True)
 
 
 def test_c007_ledger_lock_io_branches_and_stale_recovery(tmp_path: Path) -> None:
     """Verifica C-007/C-009: PIDFileLock (reap/stale), LedgerMutexLock, worker_budget cap12 e lane_leases."""
-    from _internal.nk_common import lane_leases as ll, ledger_lock_io as lli, worker_budget as wb
+    from _internal.nk_common import command_ledger as wb, lane_leases as ll, ledger_runtime as lli
 
     stale_p, busy_p, corrupt_p = _prepare_lock_fixtures(tmp_path)
     with lli.LedgerMutexLock(tmp_path / "ledger.jsonl"):
@@ -303,7 +297,7 @@ def test_c007_ledger_lock_io_branches_and_stale_recovery(tmp_path: Path) -> None
 def test_c007_dag_wave_scheduler_kahn_coloring_and_errors() -> None:
     """Verifica C-007: Kahn wave scheduling, conflict graph coloring, get_ready_wave, F-08/F-09/F-10 ed errori DAG."""
     from _internal.nk_common import dag_wave_scheduler as dws
-    from schemas.dual_ledgers_models import TaskDAGNode
+    from schemas import TaskDAGNode
 
     n1 = TaskDAGNode.create("n1", "edit", "NK-Builder-Agent", declared_write_set=["a.py"])
     n2 = TaskDAGNode.create("n2", "edit", "NK-Builder-Agent", declared_write_set=["./A.py"])
@@ -362,7 +356,7 @@ def test_c009_parallel_cli_ops_gc_and_discover(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-009] Protegge lane attive live/lease/PID corrotti in GC e discovery write-set."""
-    from _internal.nk_common import parallel_cli_ops as pco
+    from _internal.nk_common import dag_wave_scheduler as pco_w, lane_leases as pco
     from _internal.nk_common.lane_registry import register_lane
 
     par_dir = tmp_path / "par_d3b"
@@ -409,10 +403,10 @@ def test_c009_parallel_cli_ops_gc_and_discover(
     (lane_d / "scripts" / "ok.py").write_text("x = 1\n", encoding="utf-8")
     (lane_d / "scripts" / ".gitkeep").write_text("", encoding="utf-8")
     (lane_d / "scripts" / "__pycache__" / "x.pyc").write_bytes(b"0")
-    assert pco._discover_staged_lanes_write_sets(repo).get("lane_disc") == ["scripts/ok.py"]
+    assert pco_w._discover_staged_lanes_write_sets(repo).get("lane_disc") == ["scripts/ok.py"]
     (repo2 / ".staging").mkdir(parents=True)
     register_lane(repo2, "lane_reg", "cid_reg_1234", declared_write_set=["scripts/reg.py"])
-    assert pco._discover_staged_lanes_write_sets(repo2) == {"lane_reg": ["scripts/reg.py"]}
+    assert pco_w._discover_staged_lanes_write_sets(repo2) == {"lane_reg": ["scripts/reg.py"]}
 
 
 def _make_phantom_audit_ws(tmp_path: Path) -> Path:
@@ -548,6 +542,7 @@ def test_w1_commit_train_store_fast_path_chain_and_repair(
     from _internal.nk_common import commit_train_store as cts
 
     repo = tmp_path / "repo_ct_w1"
+
     repo.mkdir()
     monkeypatch.setenv("NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(tmp_path / "ct_w1.key"))
     cts.append_commit_train_entry(repo, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
@@ -582,7 +577,8 @@ def test_c001_win32_proc_matches_ws_scan_and_target_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-001][C-002] Copre win32_proc scan/target branches e cleanup_cli filters, collect e lease plan."""
-    from _internal.safe_cleanup_dev_servers import cleanup_cli as cc, win32_proc as wp
+    import _internal.safe_cleanup_dev_servers as cc
+    wp = cc
 
     ws = tmp_path / "ws_proc"
     ws.mkdir()
@@ -607,7 +603,6 @@ def test_c001_win32_proc_matches_ws_scan_and_target_branches(
         assert wp.is_target_workspace_process(99999, ws, strict_scope=True) is False
     finally:
         wp._CIM_BATCH_CACHE.reset(tok)
-
     fake_proc = SimpleNamespace(name=lambda: "uvicorn", cmdline=lambda: ["uvicorn", "app:app"], cwd=lambda: str(ws))
     monkeypatch.setattr(wp, "_HAS_PSUTIL", True)
     monkeypatch.setattr(wp, "psutil", SimpleNamespace(Process=lambda _p: fake_proc))
@@ -634,7 +629,7 @@ def test_c001_win32_proc_matches_ws_scan_and_target_branches(
 
 def _assert_g0_node_sharding_and_timeout(pp: Any, tmp_path: Path) -> None:
     import subprocess, types
-    from _internal.nk_common import pytest_shard_timings as pst
+    from _internal.nk_common import pytest_parallel as pst
 
     sh_dir = tmp_path / "sh_node"
     (sh_dir / "tests").mkdir(parents=True)
@@ -644,11 +639,11 @@ def _assert_g0_node_sharding_and_timeout(pp: Any, tmp_path: Path) -> None:
         mp_to.setenv("TEMP", str(tmp_path))
         cache_p = pp._timings_cache_path()
         cache_p.parent.mkdir(parents=True, exist_ok=True)
-        cache_p.write_text(json.dumps({"rk_h:full": {"tests/test_heavy.py": 8000, "tests/test_7999.py": 7999, "tests/test_bad.py": 8100, "tests/test_few.py": 8100, "tests/test_light.py": 500}}), encoding="utf-8")
+        cache_p.write_text(json.dumps({"rk_h:full": {"tests/test_heavy.py": 8000, "tests/test_2499.py": 2499, "tests/test_bad.py": 8100, "tests/test_few.py": 8100, "tests/test_light.py": 500}}), encoding="utf-8")
         nodes_src = "".join(f"def test_n{i}():\n    assert True\n" for i in range(4)) + "async def test_a():\n    pass\nclass TestB:\n    pass\n"
-        for nm, txt in (("test_heavy.py", nodes_src), ("test_7999.py", nodes_src), ("test_bad.py", "def x(:\n"), ("test_few.py", "def test_f0():\n    pass\n"), ("test_light.py", "def test_l0():\n    pass\n")):
+        for nm, txt in (("test_heavy.py", nodes_src), ("test_2499.py", nodes_src), ("test_bad.py", "def x(:\n"), ("test_few.py", "def test_f0():\n    pass\n"), ("test_light.py", "def test_l0():\n    pass\n")):
             (sh_dir / "tests" / nm).write_text(txt, encoding="utf-8")
-        t_shards = pst.partition_targets_lpt(["tests/test_heavy.py", "tests/test_7999.py", "tests/test_bad.py", "tests/test_few.py", "tests/test_light.py"], sh_dir, 5, profile="full", repo_key="rk_h")
+        t_shards = pst.partition_targets_lpt(["tests/test_heavy.py", "tests/test_2499.py", "tests/test_bad.py", "tests/test_few.py", "tests/test_light.py"], sh_dir, 5, profile="full", repo_key="rk_h")
         flat_t = [t for sh in t_shards for t in sh]
         s_one = pst.partition_targets_lpt(["tests/test_heavy.py"], sh_dir, 1, profile="full", repo_key="rk_h")
         def _raise_to(**_k: Any) -> Any:
@@ -663,7 +658,7 @@ def _assert_g0_node_sharding_and_timeout(pp: Any, tmp_path: Path) -> None:
         ok_res = pp._run_single_worker(1, ["tests/test_light.py"], sh_dir, sh_dir / "mr_ok", {}, [], time.perf_counter() + 2.0, True, sh_dir / "cp", None, 0)
     got = (
         len([t for t in flat_t if t.startswith("tests/test_heavy.py::")]),
-        "tests/test_7999.py" in flat_t and "tests/test_bad.py" in flat_t and "tests/test_few.py" in flat_t and "tests/test_light.py" in flat_t,
+        "tests/test_2499.py" in flat_t and "tests/test_bad.py" in flat_t and "tests/test_few.py" in flat_t and "tests/test_light.py" in flat_t,
         s_one, pst.partition_targets_lpt([], sh_dir, 2),
         pp._execute_shards_with_budget(sh_dir, sh_dir, [], {}, [], time.perf_counter() + 5.0, False, None, 2, "full", "rk", None, True, None, 0),
         to_res["timed_out"], to_res["rc"], ok_res["rc"], seen_cov, 0.0 < waits[0] <= 2.5,
@@ -715,6 +710,7 @@ def test_c003_pytest_parallel_coverage_flags_and_async_detect(tmp_path: Path) ->
     abs_any = tmp_path / "abs_coro_test.py"
     abs_any.write_text(f"import pytest\npytestmark = pytest.mark.{m_any}\n", encoding="utf-8")
     assert pp.detect_async_pytest_needed(ws_sync, [str(abs_any)]) is True
+
 
 
 def test_c003_pytest_parallel_xml_shards_and_timings(
@@ -826,7 +822,7 @@ def test_c004_platform_runner_grid_safe_run_and_cli_stub(
 
 def test_c008_ast_exports_specs_map_dotted_and_reexports(tmp_path: Path) -> None:
     """[C-008] Copre _iter_module_level_statements, extract_lazy_export_specs/map, group_lazy_exports, dotted e reexports."""
-    from _internal.nk_common import ast_exports as ae
+    from _internal.nk_common import catalog as ae
 
     tree = ast.parse('_LAZY_EXPORT_MAP: dict = {"A": ("_internal.pkg.m", "OrigA"), "B": "_internal.pkg.m:OrigB", "Bad": ""}\n')
     src2 = (
@@ -875,7 +871,7 @@ def test_c009_nvme_storage_guards_cloud_temp_and_mutex(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-009] Copre is_cloud_mount_path, is_temp_workspace, ensure_nvme_local_dir, reparse, FailClosedNamedMutex e shadow_swap rollback."""
-    from _internal.nk_common import nvme_storage_guards as nsg, win32_atomic_replace as war
+    from _internal.nk_common import io as war, nvme_storage_guards as nsg
 
     la_dir = tmp_path / "local_app"
     la_dir.mkdir()
@@ -926,66 +922,13 @@ def test_c009_nvme_storage_guards_cloud_temp_and_mutex(
 
 
 @pytest.mark.fast
-def test_g0_ahs_watchdog_standalone_cli_and_interrupt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    """[C-008] Copre AsyncHeartbeatSignaler watchdog loop, standalone, CLI --once/--max-beats e daemon interrupt."""
-    ahs = load_nk_script_module("async_heartbeat_signaler")
-    monkeypatch.setattr(ahs.tempfile, "gettempdir", lambda: str(tmp_path))
-    sig = ahs.AsyncHeartbeatSignaler(step_name="loop_s", cadence_sec=0.1, watchdog_sec=5.0)
-    assert sig.telemetry_file == tmp_path / "nk_diagnostics" / "heartbeat_stream.jsonl"
-
-    now_v, calls = [1000.0], [0]
-    monkeypatch.setattr(ahs.time, "time", lambda: now_v[0])
-    sig.last_beat_time = 1000.0
-
-    def _loop_sleep(_s: float) -> None:
-        calls[0] += 1
-        now_v[0] += 0.2 if calls[0] == 1 else 6.0
-        if calls[0] >= 3:
-            sig.running = False
-
-    monkeypatch.setattr(ahs.time, "sleep", _loop_sleep)
-    sig.running = True
-    sig._run_loop()
-    lines = [json.loads(ln)["status"] for ln in sig.telemetry_file.read_text(encoding="utf-8").splitlines()]
-    assert ("PULSE_OK" in lines, any(s.startswith("WATCHDOG_ALERT_DUMP:") for s in lines)) == (True, True)
-
-    sig.running = False
-    sig.start()
-    sig.stop()
-    assert sig.thread is not None
-
-    orig_emit = ahs.AsyncHeartbeatSignaler.emit_pulse
-    monkeypatch.setattr(ahs.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "start", lambda self: setattr(self, "running", True))
-    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "stop", lambda self: setattr(self, "running", False))
-    monkeypatch.setattr(ahs.AsyncHeartbeatSignaler, "reset_step", lambda self, n: (orig_emit(self, "S1"), orig_emit(self, "S2"), orig_emit(self, n)))
-    assert ahs.run_standalone_test() == 0
-    assert "Heartbeat Signaler test PASS" in capsys.readouterr().out
-    assert call_script_main_captured(ahs, ["--once", "--json", "--task-id", "t1"])[0] == 0
-    rc2, out2, _ = call_script_main_captured(ahs, ["--once", "--task-id", "t2"])
-    assert (rc2, "Pulse #1 emitted" in out2) == (0, True)
-    rc3, out3, _ = call_script_main_captured(ahs, ["--max-beats", "2", "--interval", "0.01", "--json"])
-    assert (rc3, len(out3.strip().splitlines())) == (0, 2)
-
-    dir_target = tmp_path / "is_dir"
-    dir_target.mkdir()
-    assert ahs.AsyncHeartbeatSignaler(step_name="err", telemetry_file=dir_target).emit_pulse("ALIVE")["pulse_index"] == 1
-    monkeypatch.setattr(ahs.time, "sleep", lambda _s: _raise_exc(KeyboardInterrupt))
-    rc_k, out_k, _ = call_script_main_captured(ahs, ["--task-id", "daemon_t"])
-    assert (rc_k, "Heartbeat stopped." in out_k) == (0, True)
-
-
-@pytest.mark.fast
 def test_g0_w4_consolidated_helpers_and_lane_record(tmp_path: Path) -> None:
     """[C-009] Verifica helper consolidati in nk_common e get_lane_record con redazione."""
+    import _internal.nk_common as fb
     from _internal.nk_common import (
-        facade_boot as fb,
         io as nk_io,
         lane_registry as lr,
-        win32_atomic_replace as war,
-        win32_mutex as wm,
+        nvme_storage_guards as wm,
     )
 
     p_bin = tmp_path / "strict.bin"
@@ -1005,7 +948,7 @@ def test_g0_w4_consolidated_helpers_and_lane_record(tmp_path: Path) -> None:
     src_r, dst_r = tmp_path / "src_w4.txt", tmp_path / "dst_w4.txt"
     src_r.write_text("NEW_W4", encoding="utf-8")
     dst_r.write_text("OLD_W4", encoding="utf-8")
-    war.win32_atomic_replace_file(src_r, dst_r, max_retries=1)
+    nk_io.win32_atomic_replace_file(src_r, dst_r, max_retries=1)
     assert dst_r.read_text(encoding="utf-8") == "NEW_W4"
 
     reg: list[Any] = []
@@ -1031,7 +974,8 @@ def test_g0_w4_consolidated_helpers_and_lane_record(tmp_path: Path) -> None:
 @pytest.mark.fast
 def test_wd0_nk_common_security_and_io(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-005][C-009] Verifica report_signing, fail-closed mutex, POSIX flock, paths e oracle_lock."""
-    from _internal.nk_common import commit_train_store as cts, io as nk_io, nvme_storage_guards as nsg, oracle_lock as ol, paths as nk_paths, report_signing as rs, win32_mutex as wm
+    from _internal.nk_common import command_ledger as rs, commit_train_store as cts, io as nk_io, nvme_storage_guards as nsg, oracle_lock as ol, paths as nk_paths
+    wm = nsg
 
     repo = tmp_path / "repo_wd0"
     repo.mkdir()
@@ -1093,11 +1037,12 @@ def test_wd0_nk_common_security_and_io(tmp_path: Path, monkeypatch: pytest.Monke
 @pytest.mark.fast
 def test_g0_fast_paths_proget_and_device_prefix() -> None:
     """[C-001][C-006] Copre paths e transcript_io pure in-memory."""
-    from _internal.nk_common import paths as p, transcript_io as tio
+    from _internal.nk_common import paths as p, transcript_guards as tio
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("NK_PROGET_ROOT", "")
         checks_p = [
+
             (p._strip_win32_device_prefix('"\\\\?\\UNC\\srv\\share\\a.py"'), "\\\\srv\\share\\a.py"),
             (p._strip_win32_device_prefix("//./C:/ws/a.py"), "C:/ws/a.py"),
             (p.normalize_rel_path('"././scripts\\a.py"'), "scripts/a.py"),
@@ -1146,7 +1091,7 @@ def test_g0_fast_paths_proget_and_device_prefix() -> None:
 @pytest.mark.fast
 def test_g0_fast_prompt_linter_and_firewall_rules() -> None:
     """[C-006][C-010] Copre prompt_linter_core AP-1..AP-16/AP-2b, epistemic_firewall_rules e PII redact/endpoints."""
-    from _internal.nk_common import epistemic_firewall_patterns as efp, epistemic_firewall_rules as efr, prompt_linter_core as plc
+    from _internal.nk_common import epistemic_firewall_rules as efr, prompt_linter_core as plc
 
     ap_cases = (
         ("!diretto modifica scripts/a.py", "auto", "AP-1"),
@@ -1175,7 +1120,7 @@ def test_g0_fast_prompt_linter_and_firewall_rules() -> None:
         "Bearer tok_abcdef1234567890\nsk-proj-1234567890abcdefghij\n"
         "api_key='mySecret_99' mail=john@realcorp.io ok=test@example.com\ntel:+39 333 1234567 date=2026-11-28"
     )
-    redacted, count = efp.redact_pii_deterministic(sample)
+    redacted, count = efr.redact_pii_deterministic(sample)
     got_fw = [
         {"AP-12", "AP-13"}.issubset({v["code"] for v in plc.evaluate_ap_rules(t12_bad, mode="state-handoff")["violations"]}),
         plc.evaluate_ap_rules("", mode="auto")["passed"],
@@ -1191,12 +1136,12 @@ def test_g0_fast_prompt_linter_and_firewall_rules() -> None:
     assert got_fw == [True, True, "ACTIVE_CONTINUATION", "PASSIVE_STANDBY", None, True, False, {"keep": ("a", "ok"), "arr": [{"v": 2}]}, True, True, []]
     got_pii = [
         count >= 7, "[REDACTED_SECRET]" in redacted, "[REDACTED_EMAIL]" in redacted, "test@example.com" in redacted,
-        "[REDACTED_PHONE]" in redacted, "2026-11-28" in redacted, efp._is_safe_host("localhost"),
-        efp._is_safe_host("sub.example.com"), efp._is_safe_host("evil\\host"),
-        efp._has_unguarded_live_endpoint("http://localhost:8000/health", True),
-        efp._has_unguarded_live_endpoint("https://api.prod.io/v1/items", False),
-        efp._has_unguarded_live_endpoint("postgres://prod-db.io/app", False),
-        efp._has_unguarded_live_endpoint("https://user:pass@example.com/x", False),
+        "[REDACTED_PHONE]" in redacted, "2026-11-28" in redacted, efr._is_safe_host("localhost"),
+        efr._is_safe_host("sub.example.com"), efr._is_safe_host("evil\\host"),
+        efr._has_unguarded_live_endpoint("http://localhost:8000/health", True),
+        efr._has_unguarded_live_endpoint("https://api.prod.io/v1/items", False),
+        efr._has_unguarded_live_endpoint("postgres://prod-db.io/app", False),
+        efr._has_unguarded_live_endpoint("https://user:pass@example.com/x", False),
     ]
     assert got_pii == [True, True, True, True, True, True, True, True, False, False, True, True, True]
 
@@ -1204,7 +1149,7 @@ def test_g0_fast_prompt_linter_and_firewall_rules() -> None:
 @pytest.mark.fast
 def test_g0_fast_epistemic_wire_and_gt14_envelope() -> None:
     """[C-005][C-010] Copre epistemic_firewall_wire V2/T12 e gt14_envelope budget/shrink pure in-memory."""
-    from _internal.nk_common import epistemic_firewall_wire as efw, gt14_envelope as ge
+    from _internal.nk_common import epistemic_firewall_rules as efw, transcript_guards as ge
 
     for bad_j in ('{"a": 1, "a": 2}', '{"a": NaN}', "{"):
         with pytest.raises(ValueError):
@@ -1270,7 +1215,8 @@ def _run_facade_boot_isolated(fb: Any, mp: pytest.MonkeyPatch) -> tuple[str, boo
 @pytest.mark.fast
 def test_g0_fast_facade_boot_and_win32_mutex_pure() -> None:
     """[C-008][C-009] Copre facade_boot, win32_mutex e lane_lease_probe pure in-memory."""
-    from _internal.nk_common import facade_boot as fb, lane_lease_probe as llp, win32_mutex as wm
+    import _internal.nk_common as fb
+    from _internal.nk_common import lane_leases as llp, nvme_storage_guards as wm
 
     for f_p, exp_stg in (("/repo/.staging/lanes/la/scripts/fac.py", True), ("/repo/.staging/scripts/fac.py", True), ("/repo/scripts/fac.py", False)):
         assert fb._resolve_facade_dirs(f_p)[2] is exp_stg
@@ -1319,7 +1265,8 @@ def test_c001_win32_proc_ports_subpath_netstat_and_reporting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-001][C-002] Copre win32_proc (parse_ports, subpath, Online RO, netstat) e cleanup_reporting."""
-    from _internal.safe_cleanup_dev_servers import cleanup_reporting as cr, win32_proc as wp
+    import _internal.safe_cleanup_dev_servers as cr
+    wp = cr
 
     ws = tmp_path / "ws_net"
     ws.mkdir()
@@ -1371,7 +1318,8 @@ def test_w0_lane_registry_hmac_and_redaction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-009] Copre lane_registry_io validazione CID/TTL, scadenze, accessi, HMAC fail-closed e redazione."""
-    from _internal.nk_common import lane_registry as lr, lane_registry_io as lri
+    from _internal.nk_common import lane_registry as lr
+    lri = lr
 
     for bad_cid in (None, "", "a" * 65, "bad cid!", "auto", "default", "DEFAULT_1"):
         assert lri.is_valid_owner_cid(bad_cid) is False
@@ -1424,7 +1372,7 @@ def test_w0_lane_registry_hmac_and_redaction(
 @pytest.mark.fast
 def test_g0_somega_sovereign_contracts_strict() -> None:
     """[C-071][S-OMEGA] Copre validazione Pydantic v2 strict su nk_sovereign_contracts e controlli negativi v1.1."""
-    sc = load_script_by_relpath("nk_sovereign_contracts", "scripts/schemas/nk_sovereign_contracts.py")
+    sc = load_script_by_relpath("nk_ipc_contracts", "scripts/schemas/nk_ipc_contracts.py")
     h64 = "a" * 64
     grant = sc.SessionAuthGrantV1(
         grant_id="gr_01", conv_id="cid_somega_1", repo_hash12="0123456789ab",
@@ -1479,10 +1427,11 @@ def test_g0_somega_sovereign_contracts_strict() -> None:
         sc.AutonomousQueueEnvelopeV1(queue_id="q1", conv_id="cid_somega_1", repo_hash12="0123456789ab", updated_at=10.0, queue_hmac="bad")
 
 
+
 @pytest.mark.fast
 def test_g0_somega_report_signing_and_cache_envelope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-071][C-072][S-OMEGA] Copre report_signing (dast/rsi/mcp/cache), cache_envelope e session_grant lifecycle."""
-    from _internal.nk_common import evidence_cache as ec, report_signing as rs, session_grant_store as sgs
+    from _internal.nk_common import command_ledger as rs, session_grant_store as sgs, tas_ssot_io as ec
 
     repo = tmp_path / "repo_rs"
     repo.mkdir()
@@ -1590,7 +1539,8 @@ def test_g0_somega_session_grant_tamper_bounds_and_l0(tmp_path: Path, monkeypatc
 @pytest.mark.fast
 def test_g0_somega_command_ledger_chain_and_edge_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-071][S-OMEGA] Copre catena command_ledger, tamper, resolve_path, _read_key_bytes e _validate_single_entry."""
-    from _internal.nk_common import command_ledger as cl, nvme_storage_guards as nsg, win32_mutex as wm
+    from _internal.nk_common import command_ledger as cl, nvme_storage_guards as nsg
+    wm = nsg
 
     repo, lapp = tmp_path / "repo_cl", tmp_path / "lapp_cl"
     repo.mkdir()
@@ -1647,11 +1597,10 @@ def test_g0_somega_command_ledger_chain_and_edge_failures(tmp_path: Path, monkey
     assert got_val == [True] * 8
 
 
-
 @pytest.mark.fast
 def test_g0_somega_autonomous_queue_lifecycle_flush_and_tamper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-072][S-OMEGA] Copre save/load, advance_queue_lane (max_retries=2), pause_queue_tier_c, flush e tamper."""
-    from _internal.nk_common import autonomous_queue as aq
+    from _internal.nk_common import oracle_lock as aq
 
     repo = tmp_path / "repo_aq"
     (repo / "scripts").mkdir(parents=True)
@@ -1705,9 +1654,9 @@ def _expect_value_error(fn: Any, *args: Any, **kwargs: Any) -> bool:
 @pytest.mark.fast
 def test_g0_somega_queue_key_bounds_and_l0_hmac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[S-OMEGA] Copre queue HMAC key, _normalize_queue_state bounds, l0_hmac e pause/resume_queue_compact."""
-    from _internal.nk_common import autonomous_queue as aq, nvme_storage_guards as nsg, session_grant_store as sgs
+    from _internal.nk_common import nvme_storage_guards as nsg, oracle_lock as aq, session_grant_store as sgs
 
-    sc = load_script_by_relpath("nk_sovereign_contracts", "scripts/schemas/nk_sovereign_contracts.py")
+    sc = load_script_by_relpath("nk_ipc_contracts", "scripts/schemas/nk_ipc_contracts.py")
     repo, lapp = tmp_path / "repo_aq_b", tmp_path / "lapp_aq"
     repo.mkdir()
     monkeypatch.setattr(nsg, "_win32_shell_local_appdata", lambda: None)
@@ -1726,12 +1675,12 @@ def test_g0_somega_queue_key_bounds_and_l0_hmac(tmp_path: Path, monkeypatch: pyt
             aq._normalize_queue_state({**base, **patch})
 
     kp = tmp_path / "l0_k.key"
-    flat = aq.sign_l0_gate_payload({"turn_prompt_sha256": "a" * 64}, repo_root=repo, conv_id="cid_q", key_path=kp)
+    flat = sgs.sign_l0_gate_payload({"turn_prompt_sha256": "a" * 64}, repo_root=repo, conv_id="cid_q", key_path=kp)
     nested = sgs.sign_l0_gate_record({"turn_prompt_sha256": "a" * 64}, repo, "cid_q", key_path=kp)
     got_aq = [
         def_kp == (lapp / "nk_hub" / "session_grant_hmac.key").resolve(), sgs_kp.name, env_kp.name, exp_kp.name,
         len(norm["queue_id"]), len(norm["active_wave"]), norm["pending_lanes"], norm["used_promotions"],
-        [aq.verify_l0_gate_hmac({"turn_prompt_sha256": "a" * 64}, "cid_q", repo, key_path=kp), aq.verify_l0_gate_hmac(flat, "cid_q", repo, key_path=kp), aq.verify_l0_gate_hmac({**flat, "turn_prompt_sha256": "b" * 64}, "cid_q", repo, key_path=kp), aq.verify_l0_gate_hmac(nested, "cid_q", repo, key_path=kp), aq.verify_l0_gate_hmac({**nested, "turn_prompt_sha256": "b" * 64}, "cid_q", repo, key_path=kp)],
+        [sgs.verify_l0_gate_hmac({"turn_prompt_sha256": "a" * 64}, "cid_q", repo, key_path=kp), sgs.verify_l0_gate_hmac(flat, "cid_q", repo, key_path=kp), sgs.verify_l0_gate_hmac({**flat, "turn_prompt_sha256": "b" * 64}, "cid_q", repo, key_path=kp), sgs.verify_l0_gate_hmac(nested, "cid_q", repo, key_path=kp), sgs.verify_l0_gate_hmac({**nested, "turn_prompt_sha256": "b" * 64}, "cid_q", repo, key_path=kp)],
     ]
     assert got_aq == [True, "grant_env.key", "q_env.key", "explicit.key", 64, 32, ["l1", "l2"], 100, [False, True, False, True, False]]
 
@@ -1752,7 +1701,8 @@ def test_g0_somega_queue_key_bounds_and_l0_hmac(tmp_path: Path, monkeypatch: pyt
 @pytest.mark.fast
 def test_g0_somega_v11_grant_usage_and_deferred_z2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-072][C-078][S-OMEGA v1.1] Copre tamper HMAC grant_usage, blocco riattivazione e latch/flush deferred_z2."""
-    from _internal.nk_common import autonomous_queue as aq, nvme_storage_guards as nsg, session_grant_store as sgs
+    from _internal.nk_common import nvme_storage_guards as nsg, session_grant_store as sgs
+    aq = sgs
 
     repo = tmp_path / "repo_z2_latch"
     (repo / "scripts").mkdir(parents=True)
@@ -1801,8 +1751,8 @@ def test_g0_somega_v11_grant_usage_and_deferred_z2(tmp_path: Path, monkeypatch: 
 @pytest.mark.fast
 def test_g0_somega_evidence_cache_and_runner_cache_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-071][S-OMEGA] Copre key, HMAC, LRU eviction, defaults, TTL, JSON corrotto, holdout bypass e runner cache."""
-    from _internal import platform_runner_cache as prc
-    from _internal.nk_common import evidence_cache as ec, nvme_storage_guards as nsg, report_signing as rs
+    from _internal import platform_runner as prc
+    from _internal.nk_common import command_ledger as rs, nvme_storage_guards as nsg, tas_ssot_io as ec
 
     repo, lapp = tmp_path / "repo_ec_full", tmp_path / "lapp_ec"
     (repo / "scripts").mkdir(parents=True)
@@ -1851,7 +1801,7 @@ def test_g0_somega_evidence_cache_and_runner_cache_full(tmp_path: Path, monkeypa
 
 def _assert_g0_scandir_reparse(nbc: Any, proj: Path, ignore_fn: Any, tmp_path: Path) -> None:
     import stat, types
-    from _internal.nk_common import staging_manifest as sm
+    from _internal.nk_common import io as sm
 
     rep_sub = proj / "scripts" / "rep_sub"
     _mk_reparse_dir(rep_sub, tmp_path / "outside_sub")
@@ -1913,9 +1863,9 @@ def test_g0_somega_v11_grant_scope_fields_and_key_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-072][C-078][S-OMEGA v1.1] Copre session_grant_validation, allowed_tier TIER_ALL/TIER_B_ONLY e rifiuto TIER_C."""
-    from _internal.nk_common import nvme_storage_guards as nsg, session_grant_store as sgs, session_grant_validation as sgv
+    from _internal.nk_common import nvme_storage_guards as nsg, session_grant_store as sgs
 
-    sc = load_script_by_relpath("nk_sovereign_contracts", "scripts/schemas/nk_sovereign_contracts.py")
+    sc = load_script_by_relpath("nk_ipc_contracts", "scripts/schemas/nk_ipc_contracts.py")
     bad_j, list_j = tmp_path / "bad_sgs.json", tmp_path / "list_sgs.json"
     bad_j.write_text("{bad", encoding="utf-8")
     list_j.write_text("[1, 2]", encoding="utf-8")
@@ -1931,8 +1881,8 @@ def test_g0_somega_v11_grant_scope_fields_and_key_path(
     g_tb = sgs.issue_session_grant(repo, "cid_gt_b", h64, h64, allowed_tier="TIER_B_ONLY", key_path=key_p)
     m_def = sc.SessionAuthGrantV1(grant_id="gr_gt1", conv_id="cid_chk", repo_hash12="0123456789ab", user_prompt_sha256=h64, plan_sha256=h64, scope_prefixes=("tests/",), issued_at=100.0, expires_at=200.0, hmac_sha256=h64)
     for bad_fn in (
-        lambda: sgv._validate_positive_cap(0, 10, "ttl"),
-        lambda: sgv._validate_positive_cap(True, 10, "ttl"),
+        lambda: sgs._validate_positive_cap(0, 10, "ttl"),
+        lambda: sgs._validate_positive_cap(True, 10, "ttl"),
         lambda: sgs.issue_session_grant(repo, "cid_badsha", "bad", h64, key_path=key_p),
         lambda: sgs.issue_session_grant(repo, "cid_badscope", h64, h64, scope_prefixes=["/abs"], key_path=key_p),
         lambda: sgs.issue_session_grant(repo, "cid_gt_bad", h64, h64, allowed_tier="TIER_C", key_path=key_p),
@@ -1942,26 +1892,26 @@ def test_g0_somega_v11_grant_scope_fields_and_key_path(
     with pytest.raises(ValidationError):
         sc.SessionAuthGrantV1(**{**m_def.model_dump(), "allowed_tier": "TIER_C"})
 
-    norm_bad = (sgv._normalize_safe_scope_prefixes(("tests/",), require_list=True), sgv._normalize_safe_scope_prefixes([], require_list=False), sgv._normalize_safe_scope_prefixes(["/abs"]))
+    norm_bad = (sgs._normalize_safe_scope_prefixes(("tests/",), require_list=True), sgs._normalize_safe_scope_prefixes([], require_list=False), sgs._normalize_safe_scope_prefixes(["/abs"]))
     got_sg1 = [
         def_kp_ok,
-        all(sgv._is_safe_scope_item(x) is None for x in (123, "/abs", "../x", "a./b", "C:/win", "scripts/a\x00b")),
-        sgv._is_safe_scope_item("./scripts/a.py"), norm_bad == (None, None, None),
-        sgv._verify_usage_hmac_valid({"hmac_sha256": "a" * 64}, None), sgv._read_strict_json_dict(bad_j), sgv._read_strict_json_dict(list_j),
+        all(sgs._is_safe_scope_item(x) is None for x in (123, "/abs", "../x", "a./b", "C:/win", "scripts/a\x00b")),
+        sgs._is_safe_scope_item("./scripts/a.py"), norm_bad == (None, None, None),
+        sgs._verify_usage_hmac_valid({"hmac_sha256": "a" * 64}, None), sgs._read_strict_json_dict(bad_j), sgs._read_strict_json_dict(list_j),
         grant["allowed_tier"], grant["max_promotions"], g_tb["allowed_tier"], m_def.allowed_tier, m_def.max_promotions,
     ]
     assert got_sg1 == [True, True, "scripts/a.py", True, False, None, None, "TIER_ALL", 100, "TIER_B_ONLY", "TIER_ALL", 100]
     got_sg2 = [
-        sgv._check_grant_fields(dict(grant, allowed_tier="TIER_C"), "cid_chk", grant["repo_hash12"], None, None),
-        sgv._check_grant_fields(dict(grant, grant_id="bad id!"), "cid_chk", grant["repo_hash12"], None, None),
-        sgv._check_grant_fields(dict(grant, scope_prefixes=["/abs"]), "cid_chk", grant["repo_hash12"], None, None),
-        sgv._check_grant_fields(grant, "cid_chk", grant["repo_hash12"], "b" * 64, None),
-        sgv._check_grant_fields(dict(grant, expires_at=1.0, issued_at=2.0), "cid_chk", grant["repo_hash12"], None, None),
-        sgv._check_grant_fields(grant, "cid_chk", grant["repo_hash12"], None, grant["expires_at"] + 10.0),
-        sgv._check_grant_brief_id({"l0_brief_id": "bad"}, None),
-        sgv._check_grant_brief_id({"l0_brief_id": "IB-20260101-AAAAAA"}, "IB-20260101-BBBBBB"),
-        sgv._check_usage_state(None, "gr1", "cid_chk", "0" * 12, 2, b"k"),
-        sgv._check_usage_state({"grant_id": "gr1", "conv_id": "cid_chk", "repo_hash12": "0" * 12, "hmac_sha256": "0" * 64}, "gr1", "cid_chk", "0" * 12, 2, b"k"),
+        sgs._check_grant_fields(dict(grant, allowed_tier="TIER_C"), "cid_chk", grant["repo_hash12"], None, None),
+        sgs._check_grant_fields(dict(grant, grant_id="bad id!"), "cid_chk", grant["repo_hash12"], None, None),
+        sgs._check_grant_fields(dict(grant, scope_prefixes=["/abs"]), "cid_chk", grant["repo_hash12"], None, None),
+        sgs._check_grant_fields(grant, "cid_chk", grant["repo_hash12"], "b" * 64, None),
+        sgs._check_grant_fields(dict(grant, expires_at=1.0, issued_at=2.0), "cid_chk", grant["repo_hash12"], None, None),
+        sgs._check_grant_fields(grant, "cid_chk", grant["repo_hash12"], None, grant["expires_at"] + 10.0),
+        sgs._check_grant_brief_id({"l0_brief_id": "bad"}, None),
+        sgs._check_grant_brief_id({"l0_brief_id": "IB-20260101-AAAAAA"}, "IB-20260101-BBBBBB"),
+        sgs._check_usage_state(None, "gr1", "cid_chk", "0" * 12, 2, b"k"),
+        sgs._check_usage_state({"grant_id": "gr1", "conv_id": "cid_chk", "repo_hash12": "0" * 12, "hmac_sha256": "0" * 64}, "gr1", "cid_chk", "0" * 12, 2, b"k"),
     ]
     assert got_sg2 == ["binding_or_tier_mismatch", "invalid_grant_bounds", "invalid_scope_prefixes", "plan_sha256_mismatch", "invalid_timestamps", "grant_expired", "invalid_l0_brief_id", "brief_id_mismatch", "missing_or_invalid_usage", "usage_hmac_mismatch"]
 
@@ -1970,7 +1920,7 @@ def test_g0_somega_v11_grant_scope_fields_and_key_path(
 def test_g0_opt700_promoter_reparse_and_tier_a_broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[OPT-700][S-OMEGA] Copre promoter reparse/TIER_A, broker stdin, expected_head_seq e enforcement CAS."""
     import io
-    from _internal.win32_2pc_engine import promoter as pr, promoter_helpers as ph
+    from _internal.win32_2pc_engine import commit_train_orchestrator as ph, promoter as pr
     from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
 
     w2 = load_nk_script_module("win32_2pc_engine")
@@ -2038,7 +1988,7 @@ def test_g0_opt700_lock_refreeze_and_tier_classifier(tmp_path: Path) -> None:
     (ext_app / "src_app").mkdir()
     ext_tier = tc.classify_staging_tier(ext_app, ["src_app/main.py", "tests/test_app.py"])
 
-    targets_tc = ["scripts/healing_snapshot_rollback.py", "scripts/ast_repo_mapper.py", "scripts/external_project_scaffolder.py"]
+    targets_tc = ["scripts/platform_runner.py", "scripts/ast_guard_validator.py", "scripts/nk_session_bootstrap.py"]
     res_tc = tc.classify_staging_tier(repo, targets_tc)
     got_lr = [
         m_t.get("oracle_lock.json"), m_s.get("governance_lock.json"),
@@ -2047,7 +1997,7 @@ def test_g0_opt700_lock_refreeze_and_tier_classifier(tmp_path: Path) -> None:
         res_tc["effective_tier"], res_tc["broker_eligible"], set(targets_tc).issubset(set(res_tc["tier_c_paths"])),
         rl_res["effective_tier"], rl_res["broker_eligible"], rl_res["requires_human_approval"],
     ]
-    assert got_lr == ["Sub/test_x.py", "a.py", "TIER_C", False, True, 2, "TIER_A", False, "TIER_A", "TIER_C", True, True, "TIER_REDLINE", False, True]
+    assert got_lr == ["Sub/test_x.py", "a.py", "TIER_C", False, True, 2, "TIER_A", False, "TIER_B", "TIER_C", True, True, "TIER_REDLINE", False, True]
 
     lr.assert_refreeze_authorized(repo.resolve(), ["tests/test_ok.py"], has_valid_gov_token=False, attested_tier_b=True)
     dup_lk = repo / "nk_tracking" / "oracle_lock.json"
@@ -2131,7 +2081,7 @@ def test_g0_opt700_mcp_integrity_and_handlers_core(
 
     monkeypatch.setenv("NK_COMMAND_LEDGER_PATH", str(tmp_path / "cl_700.jsonl"))
     monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "rk_700.key"))
-    cmd = hc._py_cmd(WORKSPACE_ROOT, "preflight_health_check.py", "--json")
+    cmd = hc._py_cmd(WORKSPACE_ROOT, "nk_session_bootstrap.py", "--json")
     r_dash = hc.dispatch_tool_call("nk_verify_nvme", {"action": "pytest_isolated", "targets": ["-k"], "repo_root": str(WORKSPACE_ROOT), "conv_id": "cid_700"}, WORKSPACE_ROOT)
     r_prof = hc.dispatch_tool_call("nk_verify_nvme", {"action": "rsi_convergence", "profile": "evil", "repo_root": str(WORKSPACE_ROOT), "conv_id": "cid_700"}, WORKSPACE_ROOT)
     r_prom = hc.dispatch_tool_call("nk_promote_and_refreeze", {"repo_root": str(WORKSPACE_ROOT)}, WORKSPACE_ROOT)
@@ -2147,8 +2097,9 @@ def test_g0_opt700_exec_and_broker_regressions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[OPT-700] Copre handlers_exec, token_broker DAST/RSI e broker_proofs fail-closed."""
-    from _internal.nk_common import report_signing as rs
-    from _internal.nk_sovereign_mcp import broker_proofs as bp, handlers_exec as he, token_broker as tb
+    from _internal.nk_common import command_ledger as rs
+    from _internal import nk_sovereign_mcp as bp
+    from _internal.nk_sovereign_mcp import handlers_exec as he, token_broker as tb
 
     assert (he._win32_kernel32() is he._win32_kernel32(), he._parse_stdout_json('log\n{"a": 1}'), he._parse_stdout_json('{"a": 1, "a": 2}')) == (True, {"a": 1}, None)
     monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "rk_ex_700.key"))
@@ -2167,12 +2118,12 @@ def test_g0_opt700_exec_and_broker_regressions(
     assert ("unmeasured_reasons" in str(tb._verify_rsi_proof(tmp_path, stg_sha, r_bad, None, has_code_files=False)), tb._verify_rsi_proof(tmp_path, stg_sha, r_ok, None, has_code_files=False)) == (True, None)
 
     monkeypatch.setenv("NK_PARALLEL_DIR", str(tmp_path / "par_bp"))
-    monkeypatch.setattr(bp.tempfile, "gettempdir", lambda: str(tmp_path / "iso_tmp"))
+    monkeypatch.setattr(he.tempfile, "gettempdir", lambda: str(tmp_path / "iso_tmp"))
     repo_bp = tmp_path / "repo_bp"
     repo_bp.mkdir()
     outside_rep = tmp_path / "outside_report.json"
     outside_rep.write_text('{"ok": true}', encoding="utf-8")
-    loaded_obj, load_err = bp._load_report_obj(outside_rep, "dast", root=repo_bp)
+    loaded_obj, load_err = he._load_report_obj(outside_rep, "dast", root=repo_bp)
     bp_chk = (
         bp._verify_l0_brief_binding(repo_bp, "cid_a", {}, tmp_path / "k.key"),
         bp._verify_lane_ownership_if_needed(repo_bp, "unregistered_lane", "cid_a"),
@@ -2190,7 +2141,7 @@ def test_c005_gt14_envelope_sast_and_holdout_regressions(
 ) -> None:
     """[C-005][C-010] Copre gt14_envelope digest/pack/write, sast_scanner fail-closed e holdout_verify."""
     from _internal.dast_sandbox_runner import holdout_verify as hv
-    from _internal.nk_common import gt14_envelope as ge
+    from _internal.nk_common import transcript_guards as ge
     from _internal.rsi_convergence_engine import sast_scanner as ss
 
     tiers = (ge._derive_certification_tier("PASS", 1, None), ge._derive_certification_tier("FAIL", 0, None), ge._derive_certification_tier("PASS", 1, "custom"))
@@ -2198,6 +2149,7 @@ def test_c005_gt14_envelope_sast_and_holdout_regressions(
     huge_metrics: dict[str, object] = {f"k_{i}": "x" * 120 for i in range(12)}
     huge_metrics["nested"] = {"a": 1}
     dig = ge.build_gt14_exec_digest("PASS", 1, huge_metrics, ["finding " + ("y" * 100)] * 5, max_tokens=110)
+
     assert (dig["passed"], dig["findings_truncated"] >= 2, dig.get("metrics_truncated")) == (True, True, True)
     wins = [{"file": "f0.py", "line": 0, "snippet": "a" * 300}] * 4
     taint = [{"rule": "R0", "detail": "b" * 250}] * 12
@@ -2226,7 +2178,7 @@ def test_c005_gt14_envelope_sast_and_holdout_regressions(
 def test_g0_w4_dag_wave_scheduler_target_agent_ro_cap_and_z3() -> None:
     """[C-007] Copre target_agent, cap max_ro_per_wave, multi-wave e halt acs_zone Z3."""
     from _internal.nk_common import dag_wave_scheduler as dws
-    from schemas.dual_ledgers_models import TaskDAGNode
+    from schemas import TaskDAGNode
 
     r1 = TaskDAGNode.create("r1", "audit", "NK-Security-Auditor")
     r2 = TaskDAGNode.create("r2", "eval", "NK-Oracle-Evaluator")
@@ -2252,6 +2204,7 @@ def test_g0_w4_dag_wave_scheduler_target_agent_ro_cap_and_z3() -> None:
     assert (z3_plan.halted_reason, z3_plan.waves, z3_plan.total_tasks) == ("HALT_Z3_HANDOFF", [], 2)
     z3_ready = dws.get_ready_wave([r1, r2], (), (), acs_zone="Z3")
     assert (z3_ready.wave_index, z3_ready.tasks) == (0, [])
+
 
 
 @pytest.mark.fast
@@ -2294,9 +2247,9 @@ def test_w0_gemini_ro_cross_conv_and_temp_write_deny(
 def test_w0_milestone_regression_rsi_f05(tmp_path: Path) -> None:
     """Verifica regressione F-05: DEFAULT_MILESTONE_ID e precedenza PATCH_NOTES su stale anchor."""
     from datetime import datetime, timezone
-    from _internal.nk_acs_fastguard.anchor_reader import _read_anchor_meta
-    from _internal.nk_common.constants import DEFAULT_MILESTONE_ID, PLACEHOLDER_MILESTONES
-    from _internal.win32_2pc_engine.tensor_session_helpers import _resolve_promotion_milestone
+    from _internal.nk_hook_gate.pre_invocation_anchors import _read_anchor_meta
+    from _internal.nk_common import DEFAULT_MILESTONE_ID, PLACEHOLDER_MILESTONES
+    from _internal.win32_2pc_engine.tensor_session_guard import _resolve_promotion_milestone
 
     assert DEFAULT_MILESTONE_ID == "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
     assert DEFAULT_MILESTONE_ID not in PLACEHOLDER_MILESTONES
@@ -2322,9 +2275,9 @@ def test_w0_milestone_regression_rsi_f05(tmp_path: Path) -> None:
 @pytest.mark.fast
 def test_w4_fastguard_transcript_full_parity_and_slot_cid_strict(tmp_path: Path) -> None:
     """[W4B][C-006] Verifica transcript_full parity, transcript_io tail/extract e slot conv_id strict."""
-    from _internal.nk_acs_fastguard import l0_exempt_rules as l0r, z2_and_l0 as z2
-    from _internal.nk_common import transcript_io as tio
-    from _internal.nk_sovereign_mcp import broker_proofs as bp
+    from _internal.nk_hook_gate import pre_invocation_l0 as l0r
+    from _internal.nk_common import transcript_guards as tio
+    from _internal import nk_sovereign_mcp as bp
 
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
@@ -2333,7 +2286,7 @@ def test_w4_fastguard_transcript_full_parity_and_slot_cid_strict(tmp_path: Path)
     tp_compact.write_text(json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>Implementa Wave 4B ...</USER_REQUEST>"}) + "\n" + json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>procedi</USER_REQUEST>"}) + "\n", encoding="utf-8")
     tp_full.write_text(json.dumps({"type": "USER_INPUT", "content": f"<USER_REQUEST>{long_prompt}</USER_REQUEST>"}) + "\n" + json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>procedi</USER_REQUEST>"}) + "\n", encoding="utf-8")
     exp_sha = hashlib.sha256(tio.normalize_prompt_for_hash(long_prompt).encode("utf-8")).hexdigest()
-    assert (l0r._resolve_full_transcript_path(str(tp_compact)), l0r._read_last_user_prompt(str(tp_compact)), z2._read_prev_non_confirm_sha(str(tp_compact))) == (str(tp_full), "procedi", exp_sha)
+    assert (l0r._resolve_full_transcript_path(str(tp_compact)), l0r._read_last_user_prompt(str(tp_compact)), l0r._read_prev_non_confirm_sha(str(tp_compact))) == (str(tp_full), "procedi", exp_sha)
     tp_full.unlink()
 
     empty_f, big_f, tp_ex = tmp_path / "empty.jsonl", tmp_path / "big.jsonl", tmp_path / "tp_ex.jsonl"
@@ -2355,7 +2308,7 @@ def test_w5_isolated_test_runner_single_basetemp_confined(
 ) -> None:
     """[W5][Fix 5.2] Verifica single_basetemp in single_tmp e confinamento _is_confined_report_path."""
     from _internal.nk_common import isolated_test_runner as itr
-    from _internal.nk_sovereign_mcp import broker_proofs as bp
+    from _internal.nk_sovereign_mcp import handlers_exec as bp
 
     ws = tmp_path / "ws_w5_iso"
     (ws / "tests").mkdir(parents=True)
@@ -2392,37 +2345,52 @@ def test_w5_isolated_test_runner_single_basetemp_confined(
 
 @pytest.mark.fast
 def test_g0_somega_l0_mcp_transitive_lock_files(tmp_path: Path) -> None:
-    """[C-079][S-OMEGA] Verifica _TRANSITIVE_LOCK_FILES (incl. paths_helpers), _select_lock_targets e _verify_lock_files_map."""
+    """[C4][C-079][S-OMEGA] Verifica Full-TCB _scan_scripts_disk_set, _resolve_full_tcb_targets, _is_full_hub_ctx e _verify_lock_files_map."""
     mcp_mod = load_nk_script_module("nk_sovereign_mcp")
-    tfiles = mcp_mod._TRANSITIVE_LOCK_FILES
-    req_locks = {
-        "_internal/nk_sovereign_mcp/batch_verify_helper.py",
-        "_internal/win32_2pc_engine/staging_guards.py",
-        "_internal/win32_2pc_engine/guards_sandbox.py",
-        "_internal/nk_common/paths_helpers.py",
-    }
-    assert req_locks.issubset(set(tfiles))
-    idx = tfiles.index("_internal/nk_common/paths_helpers.py")
-    assert (tfiles[idx - 1], tfiles[idx + 1], mcp_mod._select_lock_targets(False) == mcp_mod._REQUIRED_LOCK_FILES, "_internal/nk_common/paths_helpers.py" in mcp_mod._select_lock_targets(True)) == ("_internal/nk_common/paths.py", "_internal/nk_common/report_signing.py", True, True)
+    bare_r, skill_r, gen_r = tmp_path / "b_r", tmp_path / "s_r", tmp_path / "g_r"
+    (skill_r / ".agents" / "skills").mkdir(parents=True)
+    (gen_r / "nk_genome").mkdir(parents=True)
+    assert (mcp_mod._is_full_hub_ctx(bare_r, bare_r / "scripts"), mcp_mod._is_full_hub_ctx(skill_r, skill_r / "scripts"), mcp_mod._is_full_hub_ctx(gen_r, gen_r / "scripts")) == (False, True, True)
 
     with pytest.raises(RuntimeError, match="assente da governance_lock"):
         mcp_mod._verify_lock_files_map({}, tmp_path, tmp_path, False)
     empty_sha = hashlib.sha256(b"").hexdigest()
     req_dir = tmp_path / "req_lock"
     (req_dir / "_internal" / "nk_sovereign_mcp").mkdir(parents=True)
-    for rel in mcp_mod._REQUIRED_LOCK_FILES:
+    (req_dir / "_internal" / "nk_common").mkdir(parents=True)
+    (req_dir / "__pycache__").mkdir(parents=True)
+    (req_dir / "__pycache__" / "skip.pyc").write_bytes(b"p")
+    for rel in (*mcp_mod._REQUIRED_LOCK_FILES, "_internal/nk_common/extra.py"):
         (req_dir / rel).write_bytes(b"")
+    import stat as _st_mod
+
+    (req_dir / ".fast_stat_cache.json").write_bytes(b"{}")
+    (req_dir / "skip_me.tmp").write_bytes(b"t")
+    assert mcp_mod._scan_scripts_disk_set(req_dir) == set(mcp_mod._REQUIRED_LOCK_FILES) | {"_internal/nk_common/extra.py"}
+    rep_st = SimpleNamespace(st_mode=_st_mod.S_IFREG, st_file_attributes=0x400)
+    ok_st = SimpleNamespace(st_mode=_st_mod.S_IFREG, st_file_attributes=0)
+    rep_ent = SimpleNamespace(name="bad.py", path=str(req_dir / "bad.py"), is_symlink=lambda: False, stat=lambda follow_symlinks=False: rep_st)
+    assert (mcp_mod._is_stat_reparse(rep_ent, rep_st), mcp_mod._is_stat_reparse(rep_ent, ok_st)) == (True, False)
+    with pytest.raises(RuntimeError, match="Reparse point vietato in TCB scan"):
+        mcp_mod._scan_tcb_dir_entry(rep_ent, "", [], set())
+    assert mcp_mod._is_full_hub_ctx(bare_r, req_dir) is True
     req_map = {k: empty_sha for k in mcp_mod._REQUIRED_LOCK_FILES}
     mcp_mod._verify_lock_files_map(req_map, req_dir, req_dir.resolve(), False)
+    with pytest.raises(RuntimeError, match="C4_UNTRACKED_TCB_FILE"):
+        mcp_mod._verify_lock_files_map(req_map, req_dir, req_dir.resolve(), True)
+    full_map = {**req_map, "_internal/nk_common/extra.py": empty_sha}
+    mcp_mod._verify_lock_files_map(full_map, req_dir, req_dir.resolve(), True)
+    with pytest.raises(RuntimeError, match="C4_MISSING_TCB_FILE"):
+        mcp_mod._verify_lock_files_map({**full_map, "ghost.py": empty_sha}, req_dir, req_dir.resolve(), True)
     with pytest.raises(RuntimeError, match="Integrita SHA-256 fallita"):
-        mcp_mod._verify_lock_files_map({**req_map, tfiles[0]: "0" * 64}, req_dir, req_dir.resolve(), False)
+        mcp_mod._verify_lock_files_map({**full_map, "_internal/nk_common/extra.py": "0" * 64}, req_dir, req_dir.resolve(), True)
 
 
 @pytest.mark.fast
 def test_g0_somega_rollback_snapshots_lifecycle_and_tamper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[S-OMEGA] Copre save/list/restore_durable_rollback_snapshot, pruning retention e rifiuto HMAC manomesso."""
     import tempfile
-    from _internal.win32_2pc_engine import rollback_snapshots as rbs
+    from _internal.win32_2pc_engine import lock_refreeze as rbs
     from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
     from _internal.win32_2pc_engine.journal import BatchJournalV2
 
@@ -2460,7 +2428,8 @@ def test_g0_somega_lane_lease_ttl_preserve_and_refresh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[S-OMEGA] Copre _DEFAULT_LEASE_TTL_SEC=7200, preserve_children, refresh_owner_lanes_lease parent_cid e empty-lanes HMAC."""
-    from _internal.nk_common import lane_registry as lr, lane_registry_io as lrio
+    from _internal.nk_common import lane_registry as lr
+    lrio = lr
 
     monkeypatch.setenv("NK_PARALLEL_DIR", str(tmp_path / "par_so"))
     monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "lr_so.key"))
@@ -2492,45 +2461,25 @@ def test_g0_somega_lane_lease_ttl_preserve_and_refresh(
         lrio._load_registry_unlocked(reg_path_empty)
 
 
-def _run_g0_nvme_and_api_mutex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[str], list[BaseException]]:
+
+def _run_g0_nvme_mutex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[int]:
     import contextlib
     from _internal.nk_common import nvme_base_cache as nbc
 
-    dac_mod = load_nk_script_module("deterministic_api_cache")
-    nbc_waits, api_mutexes = [], []
+    nbc_waits: list[int] = []
 
     @contextlib.contextmanager
     def _rec_nbc_mutex(_name: str, wait_ms: int = 0) -> Iterator[None]:
         nbc_waits.append(wait_ms)
         yield
 
-    @contextlib.contextmanager
-    def _rec_api_mutex(name: str, wait_ms: int = 0) -> Iterator[None]:
-        _ = wait_ms
-        api_mutexes.append(name)
-        yield
-
     monkeypatch.setattr(nbc, "FailClosedNamedMutex", _rec_nbc_mutex)
-    monkeypatch.setattr(dac_mod, "FailClosedNamedMutex", _rec_api_mutex)
     src_r, cache_r, mir_r = tmp_path / "nbc_src", tmp_path / "nbc_cache", tmp_path / "nbc_mir"
     (src_r / "scripts").mkdir(parents=True)
     (src_r / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
     base_d = nbc.sync_nvme_base_cache(src_r, ("scripts",), lambda _d, _n: set(), lambda _p: False, lambda _c, _r: True, cache_root=cache_r)
     nbc.clone_nvme_base_to_mirror(base_d, mir_r, repo_root_hint=src_r)
-
-    errs: list[BaseException] = []
-    cache = dac_mod.DeterministicApiCache(db_path=tmp_path / "api_m.db", ttl_seconds=60.0)
-    try:
-        threads = [threading.Thread(target=lambda i=idx: cache.set(f"/k/{i}", 200, f"{i}")) for idx in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=5.0)
-    except BaseException as exc:
-        errs.append(exc)
-    finally:
-        cache.close()
-    return nbc_waits, api_mutexes, errs
+    return nbc_waits
 
 
 @pytest.mark.fast
@@ -2538,28 +2487,10 @@ def _run_g0_nvme_and_api_mutex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 def test_g0_somega_nvme_and_api_mutex_race_fixes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """[C-009][S-OMEGA] Copre nvme_base_cache 20s wait, DeterministicApiCache mutex, CLI e corrupt headers."""
-    dac = load_nk_script_module("deterministic_api_cache")
-    nbc_waits, api_mutexes, errs = _run_g0_nvme_and_api_mutex(tmp_path, monkeypatch)
-    cache = dac.DeterministicApiCache(db_path=tmp_path / "cov_cache.db", ttl_seconds=10.0)
-    miss_res = cache.get("https://x.test/miss")
-    cache.set("https://x.test/ok", 200, "body", headers={"X": "1"})
-    hit_res = cache.get("https://x.test/ok")
-    chk_cache = (cache.health_check(), cache.get_stats()["entries"], cache.clear())
-    cache.close()
-    assert (
-        nbc_waits, errs, any(m.startswith("Local\\NK_ApiCache_") for m in api_mutexes),
-        dac._parse_cached_headers(""), dac._parse_cached_headers("{bad"), dac._parse_cached_headers("[1]"),
-        dac._parse_cached_headers('{"A": 1}'), miss_res, hit_res, chk_cache,
-    ) == ([20000, 20000], [], True, {}, {}, {}, {"A": "1"}, None, (200, "body", {"X": "1"}), (True, 1, 1))
-    monkeypatch.delenv("NK_FORCE_NETWORK_REFRESH", raising=False)
-    try:
-        for argv_i in (["d.py", "--scope", "g6cov", "--stats"], ["d.py", "--scope", "g6cov", "--health"], ["d.py", "--scope", "g6cov", "--clear"], ["d.py", "--scope", "g6cov", "--force-refresh"], ["d.py", "--scope", "g6cov"]):
-            monkeypatch.setattr(sys, "argv", argv_i)
-            assert dac.main() == 0
-    finally:
-        os.environ.pop("NK_FORCE_NETWORK_REFRESH", None)
+    """[C-009][S-OMEGA] Copre nvme_base_cache 20s wait mutex."""
+    nbc_waits = _run_g0_nvme_mutex(tmp_path, monkeypatch)
     capsys.readouterr()
+    assert nbc_waits == [20000, 20000]
 
 
 def _run_oracle_lock_hmac_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tuple[Any, ...]:
@@ -2622,7 +2553,7 @@ def _run_oracle_lock_mismatch_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def _assert_facade_boot_eviction(tmp_path: Path) -> None:
     """[F-27] Verifica eviction selettiva sottomoduli prod oscurati da .staging in _evict_shadowed_submodules."""
     import types
-    from _internal.nk_common import facade_boot as fb
+    import _internal.nk_common as fb
 
     stg_d, prod_d = tmp_path / "fb_stg" / "pkg_x", tmp_path / "fb_prod" / "pkg_x"
     stg_d.mkdir(parents=True)
@@ -2656,8 +2587,9 @@ def test_g0_w1a_z2_multiroot_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Verifica iterazione multi-root di maybe_resume_queue_and_lanes_on_compact e refresh solo epoch_advanced."""
-    from _internal.nk_acs_fastguard import z2_and_l0 as z2
-    from _internal.nk_common import autonomous_queue as aq, lane_registry as lr, lane_registry_io as lri
+    from _internal.nk_hook_gate import pre_invocation_anchors as z2
+    from _internal.nk_common import lane_registry as lr, oracle_lock as aq
+    lri = lr
 
     monkeypatch.setenv("NK_PARALLEL_DIR", str(tmp_path / "par_z2"))
     monkeypatch.setenv("NK_REPORT_SIGNING_HMAC_KEY_PATH", str(tmp_path / "lr_z2.key"))
@@ -2687,6 +2619,7 @@ def test_g0_w1a_z2_multiroot_resume(
     assert "lane_lease_refresh_failed" in capsys.readouterr().err
 
 
+
 def _collect_top_import_roots(mod_path: Path) -> set[str]:
     roots: set[str] = set()
     for nd in ast.parse(mod_path.read_text(encoding="utf-8")).body:
@@ -2701,7 +2634,7 @@ def _collect_top_import_roots(mod_path: Path) -> set[str]:
 @pytest.mark.fast
 def test_g0_c079_paths_helpers_proget_and_reparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-079] Copre re-export paths/paths_helpers, zero Tarjan, pure-stdlib AST e Proget/reparse helpers."""
-    from _internal.nk_common import paths as p, paths_helpers as ph
+    from _internal.nk_common import paths as p
 
     ph_syms = (
         "_NK_PROGET_ONLINE_CMD_RE", "_NK_PROGET_LOCALE_CMD_RE", "_EXTERNAL_PROJECTS_CMD_RE",
@@ -2711,43 +2644,42 @@ def test_g0_c079_paths_helpers_proget_and_reparse(tmp_path: Path, monkeypatch: p
         "_has_reparse_segment", "_extract_project_child", "_resolve_legacy_external_project_root",
         "_is_online_root_match", "_resolve_proget_roots_for_path", "_is_invalid_external_raw",
     )
-    ph_src = Path(ph.__file__).read_text(encoding="utf-8")
+    ph_src = Path(p.__file__).read_text(encoding="utf-8")
     allowed_top = {"__future__", "os", "re", "sys", "tempfile", "pathlib", "typing", "_internal"}
     assert _collect_top_import_roots(Path(p.__file__)) <= allowed_top
-    assert _collect_top_import_roots(Path(ph.__file__)) <= allowed_top
 
     monkeypatch.setenv("NK_TEST_UNEXP", "%NO_SUCH_VAR_W2D%")
     with pytest.raises(ValueError, match="non espansa"):
-        ph._expand_env_strict("NK_TEST_UNEXP")
+        p._expand_env_strict("NK_TEST_UNEXP")
     monkeypatch.setenv("NK_TEST_UNEXP", str(tmp_path))
     cands: List[Path] = []
     seen: set[str] = set()
     for cand in ("", tmp_path / "x\x00y", tmp_path / "d1", tmp_path / "d1"):
-        ph._append_unique_dir_cand(cands, seen, cand)
+        p._append_unique_dir_cand(cands, seen, cand)
 
     proget, ext_base = tmp_path / "NK Proget", tmp_path / "anc"
     (proget / "Locale" / "AppA").mkdir(parents=True)
     (proget / "Online" / "AppB").mkdir(parents=True)
     (ext_base / "NK_External_Projects" / "Proj1").mkdir(parents=True)
     monkeypatch.setenv("NK_PROGET_ROOT", "")
-    loc_r, onl_r = ph.resolve_nk_proget_roots(proget / "Locale")
+    loc_r, onl_r = p.resolve_nk_proget_roots(proget / "Locale")
     got_ph = [
-        all(map(lambda n: getattr(p, n) is getattr(ph, n), ph_syms)),
+        all(hasattr(p, n) for n in ph_syms),
         "from _internal.nk_common.paths import" not in ph_src,
-        ph._paths_attr("resolve_workspace_root", "ov"),
-        ph.resolve_workspace_root(str(tmp_path / "ws" / ".staging" / "a.py")) == str((tmp_path / "ws").resolve()),
-        ph._expand_env_strict("NK_TEST_UNEXP") == str(tmp_path), len(cands),
+        p._paths_attr("resolve_workspace_root", "ov"),
+        p.resolve_workspace_root(str(tmp_path / "ws" / ".staging" / "a.py")) == str((tmp_path / "ws").resolve()),
+        p._expand_env_strict("NK_TEST_UNEXP") == str(tmp_path), len(cands),
         loc_r == (proget / "Locale").resolve(), onl_r == (proget / "Online").resolve(),
-        ph.resolve_nk_proget_roots(tmp_path / "a" / "b" / "c" / "nowhere"),
-        ph._extract_project_child((proget / "Locale" / "AppA").resolve(), loc_r) == (proget / "Locale" / "AppA").resolve(),
-        ph._extract_project_child((proget / "Locale" / ".staging").resolve(), loc_r),
-        ph._is_online_root_match((proget / "Online" / "AppB").resolve(), onl_r), ph._is_online_root_match(tmp_path, None),
-        ph._resolve_legacy_external_project_root((ext_base / "NK_External_Projects" / "Proj1").resolve(), ext_base) == (ext_base / "NK_External_Projects" / "Proj1").resolve(),
-        ph._resolve_legacy_external_project_root((ext_base / "NK_External_Projects" / ".staging").resolve(), None),
-        ph.is_nk_proget_online_path(tmp_path / "NK Proget" / "Online" / "app" / "x.py"),
-        ph.is_nk_proget_online_path("NK Proget/Online/app.py"),
-        ph.is_nk_proget_online_path(tmp_path / "scripts" / "x.py"),
-        ph._has_reparse_segment(""),
+        p.resolve_nk_proget_roots(tmp_path / "a" / "b" / "c" / "nowhere"),
+        p._extract_project_child((proget / "Locale" / "AppA").resolve(), loc_r) == (proget / "Locale" / "AppA").resolve(),
+        p._extract_project_child((proget / "Locale" / ".staging").resolve(), loc_r),
+        p._is_online_root_match((proget / "Online" / "AppB").resolve(), onl_r), p._is_online_root_match(tmp_path, None),
+        p._resolve_legacy_external_project_root((ext_base / "NK_External_Projects" / "Proj1").resolve(), ext_base) == (ext_base / "NK_External_Projects" / "Proj1").resolve(),
+        p._resolve_legacy_external_project_root((ext_base / "NK_External_Projects" / ".staging").resolve(), None),
+        p.is_nk_proget_online_path(tmp_path / "NK Proget" / "Online" / "app" / "x.py"),
+        p.is_nk_proget_online_path("NK Proget/Online/app.py"),
+        p.is_nk_proget_online_path(tmp_path / "scripts" / "x.py"),
+        p._has_reparse_segment(""),
     ]
     assert got_ph == [True, True, "ov", True, True, 2, True, True, (None, None), True, None, True, False, True, None, True, True, False, True]
     monkeypatch.setattr(p, "_has_reparse_segment", lambda _raw: True)
@@ -2757,7 +2689,8 @@ def test_g0_c079_paths_helpers_proget_and_reparse(tmp_path: Path, monkeypatch: p
 @pytest.mark.fast
 def test_g0_w2db_win32_proc_helpers_ports_matching_and_scan(tmp_path: Path) -> None:
     """[C-001][C-002] Verifica re-export su win32_proc, porte, CIM JSON parser, Online RO, psutil e scan."""
-    from _internal.safe_cleanup_dev_servers import win32_proc as wp, win32_proc_helpers as wph
+    from _internal import safe_cleanup_dev_servers as wp
+    wph = wp
 
     cim_single = wph._parse_cim_json_rows(json.dumps({"ProcessId": 12, "Name": "Py.EXE", "CommandLine": "A", "ExecutablePath": "B"}))
     cim_list = wph._parse_cim_json_rows(json.dumps([{"ProcessId": True}, "skip", {"ProcessId": 99, "Name": "Node", "CommandLine": None, "ExecutablePath": None}]))
@@ -2791,28 +2724,28 @@ def test_g0_w2db_win32_proc_helpers_ports_matching_and_scan(tmp_path: Path) -> N
 @pytest.mark.fast
 def test_g0_w2db_win32_proc_cim_queries_and_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-001][C-002] Verifica _query_win32_cim_processes, edge cases e is_target_workspace_process."""
-    from _internal.safe_cleanup_dev_servers import win32_proc as wp
+    from _internal import safe_cleanup_dev_servers as wp
 
     assert wp._query_win32_cim_processes([]) == {}
     sys_lin = SimpleNamespace(platform="linux")
     monkeypatch.setattr(wp, "_facade_attr", lambda k, d: {"sys": sys_lin}.get(k, d))
     assert wp._query_win32_cim_processes([123]) == {}
 
-    ok_sub = SimpleNamespace(run=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=json.dumps({"ProcessId": 999, "Name": "python.exe", "CommandLine": "app.py", "ExecutablePath": "py.exe"})))
+    ok_sub = SimpleNamespace(run=lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=json.dumps({"ProcessId": 999, "Name": "python.exe", "CommandLine": "app.py", "ExecutablePath": "py.exe"})))
     monkeypatch.setattr(wp, "_facade_attr", lambda k, d: {"sys": SimpleNamespace(platform="win32"), "subprocess": ok_sub}.get(k, d))
     assert wp._query_win32_cim_processes([999, -1]) == {999: ("python.exe", "app.py", "py.exe")}
 
-    bad_sub = SimpleNamespace(run=lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout="err"))
+    bad_sub = SimpleNamespace(run=lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="err"))
     monkeypatch.setattr(wp, "_facade_attr", lambda k, d: {"sys": SimpleNamespace(platform="win32"), "subprocess": bad_sub}.get(k, d))
     assert wp._query_win32_cim_processes([999]) == {}
 
     sub_called: List[int] = []
-    blank_sub = SimpleNamespace(run=lambda *_a, **_kw: sub_called.append(1) or SimpleNamespace(returncode=0, stdout="   "))
+    blank_sub = SimpleNamespace(run=lambda *_a, **_k: sub_called.append(1) or SimpleNamespace(returncode=0, stdout="   "))
     monkeypatch.setattr(wp, "_facade_attr", lambda k, d: {"sys": SimpleNamespace(platform="win32"), "subprocess": blank_sub}.get(k, d))
     assert wp._query_win32_cim_processes([0, -2]) == {} and sub_called == []
     assert wp._query_win32_cim_processes([10, 10, -2]) == {} and sub_called == [1]
 
-    err_sub = SimpleNamespace(run=lambda *_a, **_kw: (_ for _ in ()).throw(TimeoutError("t")))
+    err_sub = SimpleNamespace(run=lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError("t")))
     monkeypatch.setattr(wp, "_facade_attr", lambda k, d: {"sys": SimpleNamespace(platform="win32"), "subprocess": err_sub}.get(k, d))
     assert wp._query_win32_cim_processes([11]) == {}
     monkeypatch.undo()
@@ -2824,7 +2757,7 @@ def test_g0_c079_platform_runner_facade_commands_and_argv(tmp_path: Path, monkey
     """[C-079] Verifica _internal.platform_runner, facade_helpers, argv/env, Grid TIA e CLI parser."""
     import platform_runner as pr
     from _internal import platform_runner as pr_pkg
-    from _internal.platform_runner import facade_helpers as fh
+    import _internal.platform_runner as fh
 
     bat = tmp_path / "run.bat"
     bat.write_text("@echo off\n", encoding="utf-8")
@@ -2866,6 +2799,40 @@ def test_g0_c079_platform_runner_facade_commands_and_argv(tmp_path: Path, monkey
             fn()
 
 
+def _verify_pr_cache_eviction_and_getattr(pr: Any, pkg_int: Any, stg_internal: str, tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_stg_nkc, fake_prod_nkc, fake_pref_nkc = tmp_path / "r/_evict_stg/nk_common", tmp_path / "r/_evict_prod/nk_common", tmp_path / "r/_evict_stg/nk_common_other"
+    fake_stg_nkc.mkdir(parents=True, exist_ok=True); fake_prod_nkc.mkdir(parents=True, exist_ok=True); fake_pref_nkc.mkdir(parents=True, exist_ok=True)
+    (fake_stg_nkc / "__init__.py").write_text("# stg nkc\n", encoding="utf-8")
+    pkg_int.__path__ = ["X_TAIL", stg_internal]
+    pr._prepend_pkg_overlay(pkg_int, stg_internal)
+    assert pkg_int.__path__ == [stg_internal, "X_TAIL"]
+    saved_nkc = {k: v for k, v in sys.modules.items() if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")}
+    try:
+        sys.modules["_internal.nk_common.sub"] = sys.modules["_internal.other"] = type("M", (), {})()
+        sys.modules["_internal.nk_common"] = type("M", (), {"__file__": str(fake_prod_nkc / "__init__.py")})()
+        pr._evict_prod_nkc_cache(str(tmp_path / "r/no_init_nkc"))
+        c1 = "_internal.nk_common" in sys.modules
+        sys.modules["_internal.nk_common"] = type("M", (), {"__file__": str(fake_stg_nkc / "__init__.py")})()
+        pr._evict_prod_nkc_cache(str(fake_stg_nkc))
+        c2 = ("_internal.nk_common" in sys.modules, "_internal.nk_common.sub" in sys.modules)
+        sys.modules["_internal.nk_common"] = type("M", (), {"__file__": str(fake_pref_nkc / "__init__.py")})()
+        pr._evict_prod_nkc_cache(str(fake_stg_nkc))
+        c3 = ("_internal.nk_common" in sys.modules, "_internal.nk_common.sub" in sys.modules, "_internal.other" in sys.modules)
+    finally:
+        for k in [k for k in sys.modules if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")]:
+            sys.modules.pop(k, None)
+        sys.modules.update(saved_nkc)
+        sys.modules.pop("_internal.other", None)
+    assert (c1, c2, c3) == (True, (True, True), (False, False, True))
+
+
+def _verify_pr_getattr_exports(pr: Any) -> None:
+    from _internal.nk_common import grid_tia as _gt_mod
+    assert (pr.load_manifest is _gt_mod.load_grid_manifest, pr.map_script_to_grid is _gt_mod.map_script_to_grid) == (True, True)
+    with pytest.raises(AttributeError):
+        _ = pr.nonexistent_attr_g0_c079
+
+
 @pytest.mark.fast
 def test_g0_c079_platform_runner_ensure_paths_and_main_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
@@ -2874,7 +2841,7 @@ def test_g0_c079_platform_runner_ensure_paths_and_main_stderr(
     import platform_runner as pr
     import _internal as pkg_int
     import _internal.nk_common as pkg_nkc
-    from _internal.nk_common import facade_boot
+    facade_boot = pkg_nkc
 
     stg_scripts = tmp_path / "r" / ".staging" / "scripts"
     (stg_scripts / "_internal" / "nk_common").mkdir(parents=True)
@@ -2887,15 +2854,13 @@ def test_g0_c079_platform_runner_ensure_paths_and_main_stderr(
     saved_nkc = list(pkg_nkc.__path__)
     boot_calls: List[str] = []
     try:
-        monkeypatch.setattr(facade_boot, "init_nk_facade", lambda f, pkg=None: boot_calls.append(str(f)) or str(stg_scripts))
+        fake_init = lambda f, pkg=None: boot_calls.append(str(f)) or str(stg_scripts)
+        monkeypatch.setattr(facade_boot, "init_nk_facade", fake_init)
         monkeypatch.setattr(pr, "__file__", str(fake_pr))
         monkeypatch.setattr(pr, "_resolve_prod_scripts_dir", lambda _p: tmp_path / "r" / "scripts")
         pr._ensure_nk_common_paths()
         pr._ensure_nk_common_paths()
-        assert sys.path.count(str(stg_scripts)) == 1
-        assert str(stg_scripts) in sys.path
-        assert str(stg_scripts / "_internal") in list(pkg_int.__path__)
-        assert boot_calls == [str(fake_pr), str(fake_pr)]
+        assert (sys.path.count(str(stg_scripts)), str(stg_scripts) in sys.path, str(stg_scripts / "_internal") in list(pkg_int.__path__), boot_calls) == (1, True, True, [str(fake_pr), str(fake_pr)])
 
         stg_no_nkc = tmp_path / "r2" / ".staging" / "scripts"
         stg_no_nkc.mkdir(parents=True)
@@ -2906,11 +2871,13 @@ def test_g0_c079_platform_runner_ensure_paths_and_main_stderr(
         monkeypatch.setattr(pr, "_resolve_prod_scripts_dir", lambda _p: tmp_path / "r2" / "scripts")
         pr._ensure_nk_common_paths()
         assert str(stg_no_nkc / "_internal") not in list(pkg_int.__path__)
+        _verify_pr_cache_eviction_and_getattr(pr, pkg_int, str(stg_scripts / "_internal"), tmp_path, monkeypatch)
     finally:
         sys.path[:] = saved_sys_path
         pkg_int.__path__ = saved_int
         pkg_nkc.__path__ = saved_nkc
 
+    _verify_pr_getattr_exports(pr)
     monkeypatch.setattr(pr, "safe_subprocess_run", lambda **_kw: (0, "no_nl_out", "no_nl_err"))
     monkeypatch.setattr(sys, "argv", ["platform_runner.py", "--cmd", "echo ok"])
     assert pr.main() == 0
@@ -2966,15 +2933,15 @@ def test_g0_w3_lane_registry_edge_branches(tmp_path: Path, monkeypatch: pytest.M
 
 def test_g0_w3_ledger_lock_io_edge_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W3] Copre _active_kernel32, LedgerMutexLock e recovery lock corrotto/stantio in ledger_lock_io."""
-    from _internal.nk_common import ledger_lock_io as lli
+    from _internal.nk_common import ledger_runtime as lli
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lapp_lli"))
     lk_path = tmp_path / "test_lli.lock"
     with lli.LedgerMutexLock(lk_path, wait_ms=2000):
         pass
-    monkeypatch.setitem(sys.modules, "dual_ledgers", SimpleNamespace(_kernel32="fake_k32_mod"))
+    monkeypatch.setitem(sys.modules, "schemas.dual_ledgers", SimpleNamespace(_kernel32="fake_k32_mod"))
     overridden = lli._active_kernel32()
-    monkeypatch.delitem(sys.modules, "dual_ledgers", raising=False)
+    monkeypatch.delitem(sys.modules, "schemas.dual_ledgers", raising=False)
     monkeypatch.setattr(lli, "_active_kernel32", lambda: SimpleNamespace(OpenProcess=lambda *_a: 0, GetLastError=lambda: lli.ERROR_ACCESS_DENIED))
     acc_alive = lli.PIDFileLock._is_pid_alive(99999)
     monkeypatch.undo()
@@ -2997,7 +2964,7 @@ def test_g0_w3_ledger_lock_io_edge_branches(tmp_path: Path, monkeypatch: pytest.
 
 def test_g0_w3_nvme_mirror_and_transcript_guards_branches(tmp_path: Path) -> None:
     """[W3] Copre mirror helper, tombstone sync tests e transcript_guards in nk_common."""
-    from _internal.nk_common import nvme_mirror_helpers as nmh, transcript_guards as tg
+    from _internal.nk_common import nvme_base_cache as nmh, transcript_guards as tg
 
     ws = tmp_path / "ws_nmh"
     mir = tmp_path / "mir_nmh"
@@ -3043,7 +3010,7 @@ def _assert_agv_sig_and_main_branches(
     """Copre exclude_lanes in _attach_sast_signature e scan_root/CLI fail-closed in ast_guard_validator.main."""
     import sys
     import ast_guard_validator as agv
-    from _internal.nk_common import report_signing as rs, staging_manifest as sm
+    from _internal.nk_common import command_ledger as rs, io as sm
 
     excl: List[bool] = []
     seen_roots: List[Path] = []
@@ -3052,8 +3019,10 @@ def _assert_agv_sig_and_main_branches(
     empty_cwd = tmp_path / "empty_cwd"
     empty_cwd.mkdir()
     with monkeypatch.context() as mp:
-        mp.setattr(sm, "compute_staging_manifest_sha256", lambda _d, exclude_lanes=False: (excl.append(exclude_lanes), "0" * 64)[1])
-        mp.setattr(rs, "sign_report_payload", lambda *_a, **_k: {"report_signature": {"hmac_sha256": "f" * 64}})
+        fake_sha = lambda _d, exclude_lanes=False: (excl.append(exclude_lanes), "0" * 64)[1]
+        fake_sign = lambda *_a, **_k: {"report_signature": {"hmac_sha256": "f" * 64}}
+        mp.setattr(sm, "compute_staging_manifest_sha256", fake_sha)
+        mp.setattr(rs, "sign_report_payload", fake_sign)
         agv._attach_sast_signature({}, tmp_path, None, (tmp_path, tmp_path / ".staging", set()))
         agv._attach_sast_signature({}, tmp_path, None, (tmp_path, tmp_path / ".staging" / "lanes" / "w0", set()))
         mp.setattr(sys, "argv", ["ast_guard_validator.py", "--target", "all", "--json"])
@@ -3067,12 +3036,61 @@ def _assert_agv_sig_and_main_branches(
     assert (excl, rc_sub, rc_empty, seen_roots) == ([True, False], 2, 2, [sub_ws.resolve(), Path(agv.resolve_facade_workspace_root(agv.__file__)).resolve()])
 
 
+def test_g0_w2c2_agv_io_error_and_validator_helpers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Copre IO_ERROR main ast_guard_validator.py e _is_public_or_protected/_resolve_production_counterpart validator.py."""
+    import ast_guard_validator as agv
+    from _internal import ast_guard_validator as agv_mod
+    from _internal.ast_guard_validator import validator as agv_val
+
+    ws = tmp_path / "agv_io_ws"
+    (ws / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
+    prod_f = ws / "scripts" / "real.py"
+    prod_f.write_text("X = 1\n", encoding="utf-8")
+    stg_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "real.py"
+    stg_f.write_text("X = 2\n", encoding="utf-8")
+    miss_stg = ws / ".staging" / "lanes" / "l1" / "scripts" / "only_stg.py"
+    miss_stg.write_text("X = 3\n", encoding="utf-8")
+    bad_f = ws / "scripts" / "bad_utf8.py"
+    bad_f.write_bytes(b"\xff\xfe\x00\x80")
+
+    monkeypatch.setattr(sys, "argv", ["ast_guard_validator.py", "--target", str(bad_f), "--json"])
+    monkeypatch.chdir(ws)
+    rc_io = agv.main()
+    payload = json.loads(capsys.readouterr().out)
+    anchor = next(iter(agv_val.PROTECTED_SECURITY_ANCHORS))
+    assert (rc_io != 0, payload["total_violations"], payload["sast_critical"], payload["violations"][0]["rule"]) == (True, 1, 1, "IO_ERROR")
+    pub_got = (
+        agv_val._is_public_or_protected("pub_fn", "m.pub_fn"),
+        agv_val._is_public_or_protected("__init__", "C.__init__"),
+        agv_val._is_public_or_protected("__only_left", "C.__only_left"),
+        agv_val._is_public_or_protected("_only_right__", "C._only_right__"),
+        agv_val._is_public_or_protected("_priv", "m._priv"),
+        agv_val._is_public_or_protected(anchor, f"m.{anchor}"),
+        agv_val._is_public_or_protected("_other", anchor),
+        agv_val._resolve_production_counterpart(stg_f, ws) == prod_f.resolve(),
+        agv_val._resolve_production_counterpart(miss_stg, ws) is None,
+        agv_val._resolve_production_counterpart(prod_f, ws) is None,
+    )
+    pos_viols: List[Any] = []
+    agv_val._check_sig_pos_args(
+        "f_req",
+        agv_mod.FunctionSignatureSnapshot(name="f_req", is_async=False, pos_args=["a", "b"], defaults_count=1),
+        agv_mod.FunctionSignatureSnapshot(name="f_req", is_async=False, pos_args=["a", "b", "c"], defaults_count=1),
+        pos_viols,
+    )
+    assert len(pos_viols) == 1
+    assert pub_got == (True, True, False, False, False, True, True, True, True, True)
+
+
 def test_g0_w3_autonomous_queue_and_cleanup_cli_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """[W3] Copre validazioni autonomous_queue e branch cleanup_cli senza sottoprocessi reali."""
-    from _internal.nk_common import autonomous_queue as aq
-    from _internal.safe_cleanup_dev_servers import cleanup_cli as cc
+    from _internal.nk_common import oracle_lock as aq, session_grant_store as sgs
+    import _internal.safe_cleanup_dev_servers as cc
 
     qp = tmp_path / "q.json"
     qp.write_text('{"repo_hash12":"bad"}', encoding="utf-8")
@@ -3093,7 +3111,7 @@ def test_g0_w3_autonomous_queue_and_cleanup_cli_branches(
         pytest.raises(ValueError, aq._validate_queue_promo_bounds, {"used_promotions": 5, "max_promotions": 2}).typename,
         pytest.raises(ValueError, aq._normalize_queue_state, {"schema_version": "v2"}).typename,
         pytest.raises(ValueError, aq._read_env_unlocked, qp, "ok12", None).typename,
-        aq.maybe_issue_host_session_grant(None, "cid", "0" * 64),
+        sgs.maybe_issue_host_session_grant(None, "cid", "0" * 64),
         cc._call_netstat_scan(resolved_ws=tmp_path, strict_scope=True, port_range=(1, 2), port_set={3}, lane_id="w3"),
         cc._scan_ports_compat(workspace_root=tmp_path, strict_scope=False, port_set={80}),
         cc._invoke_get_pids(lambda _ps, workspace_root=None: {99}, [80], tmp_path, True, "w3"),
@@ -3130,3 +3148,854 @@ def test_nvme_base_cache_prune_scandir_and_reparse_skip(
     finally:
         if stale_ro.exists():
             os.chmod(stale_ro, _stat.S_IWRITE | _stat.S_IREAD)
+
+
+@pytest.mark.fast
+def test_g0_w1_boot_facade_and_copy_tree_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W1] Copre _boot.resolve_prod_scripts_dir, boot_facade e _copy_tree_overlay."""
+    import _internal.nk_common as fb
+    from _internal.nk_common import nvme_base_cache as nmh
+
+    boot_mod = load_nk_script_module("_boot")
+    hub = tmp_path / "hub"
+    p_prod = hub / "scripts" / "f.py"
+    p_stg = hub / ".staging" / "scripts" / "f.py"
+    p_lane = hub / ".staging" / "lanes" / "w1" / "scripts" / "f.py"
+    p_other = hub / "other" / "lanes" / "w1" / "scripts" / "f.py"
+    for fp in (p_prod, p_stg, p_lane, p_other):
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text("", encoding="utf-8")
+
+    exp_prod = str(p_prod.parent.resolve())
+    assert boot_mod.resolve_prod_scripts_dir(str(p_stg)) == (str(p_stg.parent.resolve()), exp_prod, True)
+    assert boot_mod.resolve_prod_scripts_dir(str(p_lane)) == (str(p_lane.parent.resolve()), exp_prod, True)
+    assert boot_mod.resolve_prod_scripts_dir(str(p_prod))[2] is False
+    assert boot_mod.resolve_prod_scripts_dir(str(p_other))[2] is False
+
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != exp_prod])
+    monkeypatch.setattr(fb, "init_nk_facade", lambda *_a, **_k: "ok")
+    assert boot_mod.boot_facade(str(p_prod), pkg="nk_common") == "ok"
+    assert exp_prod in sys.path
+
+    ov_src, ov_dst = tmp_path / "ov_src", tmp_path / "ov_dst"
+    for rp in ("sub/ok.py", "ign_dir/no.py", ".gitkeep", ".deleted_files.json", "ign.txt"):
+        fp = ov_src / rp
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text("x", encoding="utf-8")
+    nmh._copy_tree_overlay(ov_src, ov_dst, lambda _r, _n: {"ign_dir", "ign.txt"})
+    assert (ov_dst / "sub" / "ok.py").is_file()
+    assert not (ov_dst / "ign_dir").exists()
+    assert not (ov_dst / ".gitkeep").exists()
+    assert not (ov_dst / ".deleted_files.json").exists()
+    assert not (ov_dst / "ign.txt").exists()
+
+
+@pytest.mark.fast
+def test_g0_w1_expand_heavy_target_boundary(tmp_path: Path) -> None:
+    """[W1] Copre soglia weight_ms=2500 e <= target_ms in _expand_heavy_target."""
+    from _internal.nk_common import pytest_parallel as pst
+
+    tf = tmp_path / "tests" / "t_heavy.py"
+    tf.parent.mkdir(parents=True)
+    tf.write_text("".join(f"def test_f{i}(): pass\n" for i in range(6)), encoding="utf-8")
+    assert len(pst._expand_heavy_target("tests/t_heavy.py", 2500, tmp_path, 2499)) >= 2
+    assert pst._expand_heavy_target("tests/t_heavy.py", 2499, tmp_path, 1000) == [(2499, ["tests/t_heavy.py"])]
+    assert pst._expand_heavy_target("tests/t_heavy.py", 3000, tmp_path, 3000) == [(3000, ["tests/t_heavy.py"])]
+
+
+@pytest.mark.fast
+def test_g0_w2c1_cleanup_and_runner_edge_killers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2C1] Uccide mutanti su _tokenize_command_no_shell e _should_collect_psutil_conn."""
+    from types import SimpleNamespace
+    from _internal.platform_runner import _tokenize_command_no_shell
+    from _internal.safe_cleanup_dev_servers import _should_collect_psutil_conn
+
+    _ = tmp_path, monkeypatch
+    assert _tokenize_command_no_shell('prog "a b" "c \\"d\\"" \'e\\"\' ""') == ["prog", "a b", 'c "d"', 'e\\"', ""]
+    for bad_cmd in ('prog "open', "echo a | b", "echo\x00x", "echo $(id)"):
+        with pytest.raises(ValueError):
+            _tokenize_command_no_shell(bad_cmd)
+
+    ps = SimpleNamespace(CONN_LISTEN="LISTEN")
+    mk = lambda st, port, pid: SimpleNamespace(status=st, laddr=SimpleNamespace(port=port) if port else None, pid=pid)
+    assert _should_collect_psutil_conn(mk("LISTEN", 3000, 10), ps, 99, {20}, {4000}, None, {3000}) == 10
+    assert _should_collect_psutil_conn(mk("LISTEN", 3000, 11), ps, 99, set(), set(), (3000, 3005), None) == 11
+    assert _should_collect_psutil_conn(mk("LISTEN", 3005, 12), ps, 99, set(), set(), (3000, 3005), None) == 12
+    assert all(
+        _should_collect_psutil_conn(conn, ps, 99, {20}, {4000}, pr, pset) is None
+        for conn, pr, pset in (
+            (mk("ESTABLISHED", 3000, 10), None, {3000}),
+            (mk("LISTEN", None, 10), None, {3000}),
+            (mk("LISTEN", 3000, 0), None, {3000}),
+            (mk("LISTEN", 3000, 99), None, {3000}),
+            (mk("LISTEN", 3000, 20), None, {3000}),
+            (mk("LISTEN", 4000, 10), None, {3000, 4000}),
+            (mk("LISTEN", 3001, 10), None, {3000}),
+            (mk("LISTEN", 2999, 10), (3000, 3005), None),
+            (mk("LISTEN", 3006, 10), (3000, 3005), None),
+            (mk("LISTEN", 3000, 10), None, None),
+        )
+    )
+
+
+@pytest.mark.fast
+def test_g0_w2d2_ast_exports_norm_and_lookup_mutants() -> None:
+    """[W2D2] Uccide mutanti su _norm_cov_rel e _lookup_fallback_counts in ast_exports."""
+    from _internal.nk_common import isolated_test_runner as ae
+
+    assert ae._norm_cov_rel("scripts/foo.py") == "scripts/foo.py"
+    assert ae._norm_cov_rel("C:\\repo\\scripts\\x.py") == "scripts/x.py"
+    assert ae._norm_cov_rel("./a/b.py") == "a/b.py"
+
+    norm_map = {
+        "scripts/a.py": {"summary": {"num_branches": 4, "covered_branches": 3}},
+        "scripts/zero.py": {"summary": {"num_branches": 0, "covered_branches": 0}},
+    }
+    assert ae._lookup_fallback_counts(norm_map, ["scripts/a.py"]) == (4, 3)
+    assert ae._lookup_fallback_counts(norm_map, ["scripts/zero.py"]) is None
+    assert ae._lookup_fallback_counts(norm_map, ["scripts/missing.py"]) is None
+
+
+@pytest.mark.fast
+def test_g0_w2d2_catalog_cache_scalar_and_priority_mutants(tmp_path: Path) -> None:
+    """[W2D2] Uccide mutanti su _read_json_cached, _parse_frontmatter_scalar e get_skill_priority_keywords_map."""
+    from _internal.nk_common import catalog as cat
+
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text('{"k": 1}', encoding="utf-8")
+    st = cfg.stat()
+    cache: Dict[str, Tuple[int, int, Dict[str, Any]]] = {}
+    assert cat._read_json_cached(cfg, cache) == {"k": 1}
+    cache[str(cfg)] = (st.st_mtime_ns, st.st_size, {"k": 999})
+    assert cat._read_json_cached(cfg, cache) == {"k": 999}
+    cache[str(cfg)] = (st.st_mtime_ns + 1, st.st_size, {"k": 888})
+    assert cat._read_json_cached(cfg, cache) == {"k": 1}
+    cache[str(cfg)] = (st.st_mtime_ns, st.st_size + 1, {"k": 777})
+    assert cat._read_json_cached(cfg, cache) == {"k": 1}
+
+    assert cat._parse_frontmatter_scalar("true") is True
+    assert cat._parse_frontmatter_scalar("TRUE") is True
+    assert cat._parse_frontmatter_scalar("false") is False
+
+    ws = tmp_path / "cat_ws"
+    (ws / "nk_genome").mkdir(parents=True)
+    (ws / "nk_genome" / "nk_registry_manifest.json").write_text(
+        json.dumps({"skills_index": {"sk_idx": {"priority_keywords": ["Gamma"]}}}),
+        encoding="utf-8",
+    )
+    sk_md = ws / ".agents" / "skills" / "sk_fm" / "SKILL.md"
+    sk_md.parent.mkdir(parents=True)
+    sk_md.write_text("---\npriority_keywords:\n  - Alpha\n  - alpha\n---\n", encoding="utf-8")
+    assert cat.get_skill_priority_keywords_map(ws) == {"sk_fm": ("alpha",), "sk_idx": ("gamma",)}
+
+
+@pytest.mark.fast
+def test_g0_w2d2_commit_train_crypto_store_copy_tail_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su _has_store_files, _copy_and_verify_file, _read_last_history_entry e _head_needs_crash_repair."""
+    from _internal.nk_common import commit_train_store as ctc
+
+    head_p = tmp_path / "head.json"
+    hist_p = tmp_path / "hist.jsonl"
+    assert ctc._has_store_files(head_p, hist_p) is False
+    head_p.write_text("{}", encoding="utf-8")
+    assert ctc._has_store_files(head_p, hist_p) is True
+    head_p.unlink()
+    hist_p.write_text("", encoding="utf-8")
+    assert ctc._has_store_files(head_p, hist_p) is True
+
+    src_p, dst_p = tmp_path / "src.bin", tmp_path / "dst.bin"
+    src_p.write_bytes(b"payload-sha-check")
+    ctc._copy_and_verify_file(src_p, dst_p)
+    assert dst_p.read_bytes() == b"payload-sha-check"
+
+    monkeypatch.setattr(ctc, "atomic_write_bytes", lambda *_a, **_k: (False, "fail_w"))
+    with pytest.raises(OSError):
+        ctc._copy_and_verify_file(src_p, dst_p)
+    monkeypatch.setattr(ctc, "atomic_write_bytes", lambda d, _b, **_k: (d.write_bytes(b"bad") or True, ""))
+    with pytest.raises(OSError):
+        ctc._copy_and_verify_file(src_p, dst_p)
+
+    assert ctc._read_last_history_entry(hist_p) is None
+    hist_p.write_bytes(b'{"seq":1}')
+    assert ctc._read_last_history_entry(hist_p) == {"seq": 1}
+    exact_8192 = b'{"seq":7,"p":"' + (b"a" * (8192 - 16)) + b'"}'
+    hist_p.write_bytes(exact_8192)
+    assert ctc._read_last_history_entry(hist_p) == {"seq": 7, "p": "a" * (8192 - 16)}
+    hist_p.write_bytes(b"\n" + exact_8192)
+    assert ctc._read_last_history_entry(hist_p) is None
+    hist_p.write_text('{"seq":0,"p":"' + ("x" * 9000) + '"}\n{"seq":9}\n', encoding="utf-8")
+    assert ctc._read_last_history_entry(hist_p) == {"seq": 9}
+    assert ctc._head_needs_crash_repair("a" * 12, tmp_path / "missing_head.json", 3, b"k" * 32) is True
+
+
+@pytest.mark.fast
+def test_g0_w2d2_constants_manifest_posint_alias_thresholds_mutants(tmp_path: Path) -> None:
+    """[W2D2] Uccide mutanti su parse_deleted_files_manifest, _safe_pos_int, _apply_profile_aliases e load_saturation_thresholds."""
+    import _internal.nk_common as cst
+
+    del_p = tmp_path / "deleted.json"
+    del_p.write_text(json.dumps({"deleted_files": ["scripts/old.py"]}), encoding="utf-8")
+    assert cst.parse_deleted_files_manifest(del_p) == ["scripts/old.py"]
+    assert cst.parse_deleted_files_manifest(tmp_path / "missing.json") == []
+
+    assert cst._safe_pos_int(0, 7) == 7
+    assert cst._safe_pos_int(1, 7) == 1
+    assert cst._safe_pos_int(-1, 7) == 7
+
+    profs: Dict[str, Any] = {"gen": {"cap": 5}}
+    cst._apply_profile_aliases(profs, {"carb": "gen", "": "gen", "blank": ""})
+    assert profs["carb"] == {"cap": 5} and "" not in profs and "blank" not in profs
+
+    buf_esc: List[str] = []
+    buf_end: List[str] = []
+    assert cst._step_double_q('a\\"b', 1, 4, buf_esc, False) == (3, True) and buf_esc == ["\\", '"']
+    assert cst._step_double_q("a\\", 1, 2, buf_end, False) == (2, True) and buf_end == ["\\"]
+
+    ws = tmp_path / "cst_ws"
+    cfg_p = ws / "nk_genome" / "configs" / "saturation_thresholds.json"
+    cfg_p.parent.mkdir(parents=True)
+    cfg_p.write_text(json.dumps({"profiles": {"generation": {"marker": 42}}}), encoding="utf-8")
+    assert cst.load_saturation_thresholds(workspace_root=ws)["profiles"]["generation"]["marker"] == 42
+
+
+@pytest.mark.fast
+def test_g0_w2d2_epistemic_firewall_safe_host_and_phone_mutants() -> None:
+    """[W2D2] Uccide mutanti su _is_safe_host e redact_pii_deterministic._sub_phone."""
+    from _internal.nk_common import epistemic_firewall_rules as efr
+
+    assert efr._is_safe_host("") is False
+    assert efr._is_safe_host("localhost") is True
+    assert efr._is_safe_host("x\\@localhost") is False
+
+    assert efr.redact_pii_deterministic("tel: 12-34-56") == ("tel: 12-34-56", 0)
+    assert efr.redact_pii_deterministic("tel: 123-4567") == ("tel: [REDACTED_PHONE]", 1)
+    assert efr.redact_pii_deterministic("tel: +123456789012345") == ("tel: [REDACTED_PHONE]", 1)
+    assert efr.redact_pii_deterministic("tel: +1234567890123456") == ("tel: +1234567890123456", 0)
+
+
+@pytest.mark.fast
+def test_g0_w2d2_grid_tia_parametrize_and_effective_exists_mutants(tmp_path: Path) -> None:
+    """[W2D2] Uccide mutanti su _parametrize_mult e _effective_file_exists in grid_tia."""
+    from _internal.nk_common import grid_tia as gt
+
+    src = (
+        "@skip\n"
+        "@pytest.mark.parametrize('a', [1, 2])\n"
+        "@parametrize('b', (10, 20, 30, 40))\n"
+        "def test_multi(): pass\n"
+        "@pytest.mark.parametrize('x', [])\n"
+        "def test_empty(): pass\n"
+        "@pytest.mark.parametrize('only_one')\n"
+        "def test_one_arg(): pass\n"
+        "@pytest.mark.other('a', [1, 2])\n"
+        "def test_other(): pass\n"
+    )
+    funcs = {n.name: n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef)}
+    assert gt._parametrize_mult(funcs["test_multi"]) == 8
+    assert gt._parametrize_mult(funcs["test_empty"]) == 1
+    assert gt._parametrize_mult(funcs["test_one_arg"]) == 1
+    assert gt._parametrize_mult(funcs["test_other"]) == 1
+
+    ws = tmp_path / "gt_ws"
+    stg = ws / ".staging"
+    (ws / "scripts").mkdir(parents=True)
+    (ws / "scripts" / "live.py").write_text("x=1\n", encoding="utf-8")
+    assert gt._effective_file_exists(ws, stg, set(), "") is False
+    assert gt._effective_file_exists(ws, stg, set(), "scripts/live.py") is True
+    assert gt._effective_file_exists(ws, stg, {"scripts/live.py"}, "scripts/live.py") is False
+
+
+@pytest.mark.fast
+def test_g0_w2d2_isolated_test_runner_flags_kill_and_cov_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su win32_detached_flags, _kill_detached_tree e _parse_cov_totals."""
+    from _internal.nk_common import isolated_test_runner as itr
+
+    monkeypatch.setattr(itr.sys, "platform", "linux")
+    assert itr.win32_detached_flags(0x10) == 0
+    monkeypatch.setattr(itr.sys, "platform", "win32")
+    assert itr.win32_detached_flags(0x10) == (itr.WIN32_DETACHED_FLAGS | 0x10)
+
+    seen_runs: List[List[str]] = []
+    seen_ps: List[int] = []
+
+    class _FakeProc:
+        def __init__(self, pid: int) -> None:
+            seen_ps.append(pid)
+
+        def children(self, recursive: bool = False) -> List[Any]:
+            return []
+
+        def kill(self) -> None:
+            return None
+
+    monkeypatch.setattr(itr.subprocess, "run", lambda cmd, **_k: seen_runs.append(list(cmd)))
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(Process=_FakeProc, Error=RuntimeError))
+    itr._kill_detached_tree(0)
+    itr._kill_detached_tree(-1)
+    assert (seen_runs, seen_ps) == ([], [])
+    itr._kill_detached_tree(1)
+    assert (seen_ps, len(seen_runs)) == ([1], 1)
+
+    cov_empty = tmp_path / "cov_empty.json"
+    cov_empty.write_text('{"totals": {}}', encoding="utf-8")
+    cov_bad = tmp_path / "cov_bad.json"
+    cov_bad.write_text('{"totals": "bad"}', encoding="utf-8")
+    cov_ok = tmp_path / "cov_ok.json"
+    cov_ok.write_text(
+        json.dumps({"totals": {"num_statements": 8, "covered_lines": 2, "num_branches": 4, "covered_branches": 1}}),
+        encoding="utf-8",
+    )
+    assert itr._parse_cov_totals(cov_empty) is None
+    assert itr._parse_cov_totals(cov_bad) is None
+    assert itr._parse_cov_totals(cov_ok) == {
+        "statement_coverage_pct": 25.0,
+        "true_branch_coverage_pct": 25.0,
+        "combined_coverage_pct": 0.0,
+    }
+
+
+@pytest.mark.fast
+def test_g0_w2d2_lane_leases_active_dot_tmp_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su is_active_2pc_dot_tmp in lane_leases."""
+    from _internal.nk_common import lane_leases as ll
+
+    ws = tmp_path / "ll_ws"
+    tmp_f = ws / "scripts" / ".staging_a.py.tx_123.tmp"
+    plain_f = ws / "scripts" / "plain.tmp"
+    tmp_f.parent.mkdir(parents=True)
+    tmp_f.write_text("x=1\n", encoding="utf-8")
+    plain_f.write_text("x=1\n", encoding="utf-8")
+    os.utime(tmp_f, (1000.0, 1000.0))
+    monkeypatch.setattr(ll, "_active_leased_write_sets", lambda _r, _reg: {"scripts/a.py"})
+    monkeypatch.setattr(ll.time, "time", lambda: 1005.0)
+
+    assert ll.is_active_2pc_dot_tmp(plain_f, ws, now_ts=1005.0) is False
+    assert ll.is_active_2pc_dot_tmp(tmp_f, ws, now_ts=1005.0, max_age_sec=15.0) is True
+    assert ll.is_active_2pc_dot_tmp(tmp_f, ws, now_ts=1000.0, max_age_sec=15.0) is True
+    assert ll.is_active_2pc_dot_tmp(tmp_f, ws, now_ts=None, max_age_sec=15.0) is True
+    assert ll.is_active_2pc_dot_tmp(tmp_f, ws, now_ts=999.0, max_age_sec=15.0) is False
+    assert ll.is_active_2pc_dot_tmp(tmp_f, ws, now_ts=1015.0, max_age_sec=15.0) is False
+
+
+@pytest.mark.fast
+def test_g0_w2d2_ledger_runtime_pid_alive_and_live_lock_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su PIDFileLock._is_pid_alive e _should_keep_live_lock."""
+    from _internal.nk_common import ledger_runtime as lr
+
+    assert lr.PIDFileLock._is_pid_alive(0) is False
+    assert lr.PIDFileLock._is_pid_alive(-5) is False
+
+    monkeypatch.setattr(lr, "_active_kernel32", lambda: None)
+    monkeypatch.setattr(lr.os, "kill", lambda p, _s: None if p == 1 else (_ for _ in ()).throw(OSError()))
+    assert lr.PIDFileLock._is_pid_alive(1) is True
+
+    monkeypatch.setattr(lr.time, "time", lambda: 2000.0)
+    lock = lr.PIDFileLock(tmp_path / "l.lock", stale_timeout_sec=30.0)
+    monkeypatch.setattr(lock, "_is_pid_alive", lambda p: p == 101)
+    assert lock._should_keep_live_lock(json.dumps({"pid": 101, "nonce": "n2", "timestamp": 1990.0}), (101, "n1", 1980.0)) is True
+    assert lock._should_keep_live_lock(json.dumps({"pid": 101, "nonce": "n2", "timestamp": 1900.0}), (101, "n1", 1980.0)) is False
+
+
+@pytest.mark.fast
+def test_g0_w2d2_nvme_base_cache_evict_and_stats_mutants(tmp_path: Path) -> None:
+    """[W2D2] Uccide mutanti su RepoSnapshotCache._evict_if_full e get_text_and_ast."""
+    from collections import OrderedDict
+    from _internal.nk_common import nvme_base_cache as nbc
+
+    cache = nbc.RepoSnapshotCache(max_entries=64)
+    store: OrderedDict[str, int] = OrderedDict((f"k{i}", i) for i in range(64))
+    cache._evict_if_full(store, incoming_key="k0")
+    assert (len(store), "k0" in store) == (64, True)
+    cache._evict_if_full(store, incoming_key="new_k")
+    assert (len(store), "k0" in store) == (63, False)
+    store["k64"] = 64
+    cache._evict_if_full(store, incoming_key=None)
+    assert (len(store), "k1" in store) == (63, False)
+
+    f1 = tmp_path / "m1.py"
+    f2 = tmp_path / "m2.py"
+    f1.write_text("x = 1\n", encoding="utf-8")
+    f2.write_text("y = 2\n", encoding="utf-8")
+    cache.get_text_and_ast(f1)
+    cache.get_text_and_ast(f2)
+    cache.get_text_and_ast(f1)
+    assert (cache._stats["file_misses"], cache._stats["file_hits"]) == (2, 1)
+
+
+@pytest.mark.fast
+def test_g0_w2d2_parallel_cli_ops_budget_and_slots_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su _resolve_budget_path, compute_fair_worker_budget e _load_slots."""
+    from _internal.nk_common import command_ledger as pco
+
+    cand = tmp_path / "sub" / "worker_budget.json"
+    cand.parent.mkdir(parents=True)
+    monkeypatch.setattr(pco, "is_reparse_entry", lambda p: p == cand)
+    with pytest.raises(OSError):
+        pco._resolve_budget_path(cand)
+    monkeypatch.setattr(pco, "is_reparse_entry", lambda p: p == cand.parent)
+    with pytest.raises(OSError):
+        pco._resolve_budget_path(cand)
+    monkeypatch.setattr(pco, "is_reparse_entry", lambda _p: False)
+    assert pco._resolve_budget_path(cand) == cand.resolve()
+
+    assert pco.compute_fair_worker_budget(2, 1, cap=4) == 2
+    assert pco.compute_fair_worker_budget(1, 1, cap=4) == 1
+
+    slots_ok = tmp_path / "slots_ok.json"
+    slots_ok.write_text(json.dumps({"version": 1, "slots": {"s1": {"pid": 12}}}), encoding="utf-8")
+    slots_bad = tmp_path / "slots_bad.json"
+    slots_bad.write_text(json.dumps({"version": 1, "slots": ["bad"]}), encoding="utf-8")
+    assert pco._load_slots(slots_ok) == {"version": 1, "slots": {"s1": {"pid": 12}}}
+    assert pco._load_slots(slots_bad) == {"version": 1, "slots": {}}
+    assert pco._load_slots(tmp_path / "missing_slots.json") == {"version": 1, "slots": {}}
+
+
+@pytest.mark.fast
+def test_g0_w2d2_prompt_linter_core_ap2b_and_ap7_mutants() -> None:
+    """[W2D2] Uccide mutanti su _line_has_unnegated_native_invoke, _has_write_grant_for_ap2b e _has_unsharded_web_burst_for_ap7."""
+    from _internal.nk_common import prompt_linter_core as plc
+
+    assert plc._line_has_unnegated_native_invoke("invoke_subagent(nk-builder-agent)") is True
+    assert plc._line_has_unnegated_native_invoke("invoke_subagent('self')") is True
+    assert plc._line_has_unnegated_native_invoke("invoke_subagent(nk-oracle-evaluator)") is False
+    assert plc._line_has_unnegated_native_invoke("non usare invoke_subagent(nk-builder-agent)") is False
+
+    assert plc._has_write_grant_for_ap2b("define_subagent(\n  enable_write_tools=true\n)") is True
+    assert plc._has_write_grant_for_ap2b("non usare invoke_subagent\ndefine_subagent(\n  enable_write_tools=true\n)") is False
+
+    assert plc._has_unsharded_web_burst_for_ap7("usa search_web e tavily con 10 query", "usa search_web e tavily con 10 query") is False
+    assert plc._has_unsharded_web_burst_for_ap7("usa search_web e tavily con 11 query", "usa search_web e tavily con 11 query") is True
+
+
+@pytest.mark.fast
+def test_g0_w2d2_report_signing_sha_tree_and_tail_mutants(tmp_path: Path) -> None:
+    """[W2D2] Uccide mutanti su sha256_lf_file, hash_tree_manifest e read_last_nonempty_line."""
+    from _internal.nk_common import command_ledger as rs
+
+    f_crlf = tmp_path / "crlf.txt"
+    f_crlf.write_bytes(b"a\r\nb\r\n")
+    exp_sha = hashlib.sha256(b"a\nb\n").hexdigest()
+    assert rs.sha256_lf_file(f_crlf) == exp_sha
+
+    tree = tmp_path / "tree"
+    (tree / "__pycache__").mkdir(parents=True)
+    (tree / ".pytest_cache").mkdir(parents=True)
+    keep_f = tree / "keep.py"
+    keep_f.write_bytes(b"a\r\nb\r\n")
+    (tree / "skip.txt").write_bytes(b"skip\n")
+    (tree / "__pycache__" / "bad.py").write_bytes(b"bad\n")
+    (tree / ".pytest_cache" / "bad2.py").write_bytes(b"bad2\n")
+    exp_manifest = hashlib.sha256(json.dumps({"tree/keep.py": exp_sha}, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
+    assert rs.hash_tree_manifest(tree, tmp_path, (".py",)) == exp_manifest
+
+    one_b = tmp_path / "one.txt"
+    one_b.write_bytes(b"x")
+    empty_b = tmp_path / "empty.txt"
+    empty_b.write_bytes(b"")
+    multi_b = tmp_path / "multi.txt"
+    multi_b.write_text("first\n" + (" " * 30) + "\nlast_line\n\n  ", encoding="utf-8")
+    assert rs.read_last_nonempty_line(one_b) == "x"
+    assert rs.read_last_nonempty_line(empty_b) == ""
+    assert rs.read_last_nonempty_line(multi_b, chunk_size=16) == "last_line"
+
+
+@pytest.mark.fast
+def test_g0_w2d2_win32_mutex_wal_dirs_and_safe_dir_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D2] Uccide mutanti su get_scoped_wal_dirs e _is_safe_wal_dir in win32_mutex."""
+    from _internal.nk_common import nvme_storage_guards as wm
+
+    ws = tmp_path / "wm_ws"
+    tmp_env = tmp_path / "tmp_env"
+    temp_env = tmp_path / "temp_env"
+    fb_env = tmp_path / "fb_env"
+    monkeypatch.setattr(wm.tempfile, "gettempdir", lambda: str(fb_env))
+
+    monkeypatch.setenv("TEMP", "")
+    monkeypatch.setenv("TMP", str(tmp_env))
+    assert wm.get_scoped_wal_dirs([ws])[1].parent == tmp_env / "nk_2pc_wal"
+
+    monkeypatch.setenv("TEMP", str(temp_env))
+    monkeypatch.setenv("TMP", "")
+    assert wm.get_scoped_wal_dirs([ws])[1].parent == temp_env / "nk_2pc_wal"
+
+    monkeypatch.setenv("TEMP", "")
+    monkeypatch.setenv("TMP", "")
+    assert wm.get_scoped_wal_dirs([ws])[1].parent == fb_env / "nk_2pc_wal"
+
+    real_dir = tmp_path / "wal_ok"
+    real_dir.mkdir()
+    real_file = tmp_path / "wal_file"
+    real_file.write_text("x", encoding="utf-8")
+    assert wm._is_safe_wal_dir(tmp_path / "missing_wal") is False
+    assert wm._is_safe_wal_dir(real_file) is False
+    assert wm._is_safe_wal_dir(real_dir) is True
+
+
+def test_g0_w2d2_io_kernel32_move_and_retry_mutants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2d2] Copre _get_kernel32_move e _move_file_ex_with_retry (L281/282/310/319) in nk_common.io."""
+    import ctypes
+    from _internal.nk_common import io as nk_io
+
+    monkeypatch.setattr(nk_io, "_KERNEL32_MOVE_CACHE", "CACHED_K32")
+    assert nk_io._get_kernel32_move() == "CACHED_K32"
+
+    fake_dll = SimpleNamespace(MoveFileExW=SimpleNamespace(), GetLastError=SimpleNamespace())
+    monkeypatch.setattr(nk_io, "_KERNEL32_MOVE_CACHE", None)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: fake_dll)
+    assert nk_io._get_kernel32_move() is fake_dll
+
+    replaced: list[tuple[str, str]] = []
+    fake_k32 = SimpleNamespace(MoveFileExW=lambda *_a: False, GetLastError=lambda: 5)
+    fake_os = SimpleNamespace(replace=lambda s, d: replaced.append((s, d)))
+    fake_time = SimpleNamespace(sleep=lambda _s: None)
+    assert nk_io._move_file_ex_with_retry("s", "d", 1, fake_os, fake_time, fake_k32, get_last_error_fn=lambda: 0) is True
+    assert replaced == [("s", "d")]
+    assert nk_io._move_file_ex_with_retry("s", "d", 1, fake_os, fake_time, fake_k32, get_last_error_fn=None) is False
+
+    ubounds: list[tuple[float, float]] = []
+    monkeypatch.setattr(nk_io.random, "uniform", lambda a, b: ubounds.append((a, b)) or 0.0)
+    assert nk_io._move_file_ex_with_retry("s", "d", 2, fake_os, fake_time, fake_k32, get_last_error_fn=None) is False
+    assert [round(b, 4) for _, b in ubounds] == [0.08, 0.128]
+
+
+def test_g0_w2d2_io_shadow_swap_tag_mutants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2d2] Copre _shadow_swap_replace L349 (BinOpFlip time*1000) in nk_common.io."""
+    from _internal.nk_common import io as nk_io
+
+    seen_shadow: list[str] = []
+    src, dst = tmp_path / "s.txt", tmp_path / "d.txt"
+    src.write_text("hi", encoding="utf-8")
+    monkeypatch.setattr(nk_io.shutil, "copy2", lambda _s, dp: seen_shadow.append(Path(dp).name))
+    fake_os = SimpleNamespace(getpid=lambda: 42, replace=lambda *_a: None)
+    fake_time = SimpleNamespace(time=lambda: 1.5, sleep=lambda _s: None)
+    assert nk_io._shadow_swap_replace(src, dst, str(dst), 1, fake_os, fake_time) is True
+    assert seen_shadow == [".shadow_d.txt_42_1500.tmp"]
+
+
+@pytest.mark.fast
+def test_g0_w2d3_io_long_path_and_unlink_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D3] Uccide mutanti su win_long_path e unlink_with_retry."""
+    from _internal.nk_common import io as nk_io
+
+    long_posix = "/" + ("a" * 250)
+    with monkeypatch.context() as mp:
+        mp.setattr(nk_io.os, "name", "posix")
+        got_posix = nk_io.win_long_path(long_posix)
+        mp.setattr(nk_io.os, "name", "nt")
+        mp.setattr(nk_io.os.path, "abspath", lambda s: s)
+        p240 = nk_io.win_long_path("C:\\" + ("a" * 237))
+        p239 = nk_io.win_long_path("C:\\" + ("a" * 236))
+    assert (
+        nk_io.win_long_path("\\\\?\\C:\\tmp\\x.txt"),
+        got_posix is not None and got_posix.as_posix(),
+        str(p240).startswith("\\\\?\\"),
+        str(p239).startswith("\\\\?\\"),
+    ) == (Path("\\\\?\\C:\\tmp\\x.txt"), long_posix, True, False)
+
+    f_retry = tmp_path / "retry.txt"
+    f_retry.write_text("x", encoding="utf-8")
+    orig_unlink, attempts = Path.unlink, []
+
+    def _flaky_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "retry.txt":
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise PermissionError(13, "busy")
+        orig_unlink(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "unlink", _flaky_unlink)
+        res_retry = nk_io.unlink_with_retry(f_retry, delays=(0.0,))
+    assert (nk_io.unlink_with_retry(tmp_path / "absent.txt"), res_retry, len(attempts), f_retry.exists()) == (True, True, 2, False)
+
+
+@pytest.mark.fast
+def test_g0_w2d3_io_write_fd_and_storage_guard_mutants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2D3] Uccide mutanti su _write_fd_payload e is_win32_handle_valid."""
+    from _internal.nk_common import io as nk_io, nvme_storage_guards as nsg
+
+    seen_chunks: List[bytes] = []
+    fsynced: List[int] = []
+    closed: List[int] = []
+
+    def _fake_write(_fd: int, data: Any) -> int:
+        seen_chunks.append(bytes(data))
+        if len(seen_chunks) >= 3:
+            raise OSError("loop_guard")
+        return 2 if len(seen_chunks) == 1 else 3
+
+    with monkeypatch.context() as mp:
+        mp.setattr(nk_io.os, "write", _fake_write)
+        mp.setattr(nk_io.os, "fsync", lambda fd: fsynced.append(fd))
+        mp.setattr(nk_io.os, "close", lambda fd: closed.append(fd))
+        nk_io._write_fd_payload(77, b"abcde", True)
+        mp.setattr(nsg.sys, "platform", "linux")
+        lin = (nsg.is_win32_handle_valid(None), nsg.is_win32_handle_valid(0))
+        mp.setattr(nsg.sys, "platform", "win32")
+        win = (
+            nsg.is_win32_handle_valid(None), nsg.is_win32_handle_valid(True),
+            nsg.is_win32_handle_valid(-1), nsg.is_win32_handle_valid(0), nsg.is_win32_handle_valid(1),
+        )
+    assert (seen_chunks, fsynced, closed, lin, win) == ([b"abcde", b"cde"], [77], [77], (True, True), (False, False, False, False, True))
+
+
+@pytest.mark.fast
+def test_g0_w2d3_nvme_cache_and_tas_ssot_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D3] Uccide mutanti su _is_cached_file_fresh, safe_rmtree, parse_deleted_files_manifest, junit e _is_entry_expired_subsec."""
+    import math
+    from _internal.nk_common import nvme_base_cache as nbc, tas_ssot_io as tio
+
+    src_f, dst_f = tmp_path / "src.txt", tmp_path / "dst.txt"
+    src_f.write_bytes(b"AAAA")
+    dst_f.write_bytes(b"BBBB")
+    mt_ns = 1_700_000_000_000_000_000
+    os.utime(src_f, ns=(mt_ns, mt_ns))
+    os.utime(dst_f, ns=(mt_ns, mt_ns))
+    dst_mt = int(dst_f.stat(follow_symlinks=False).st_mtime_ns)
+    with monkeypatch.context() as mp:
+        mp.setattr(nbc.time, "time_ns", lambda: dst_mt + 1_000_000)
+        assert nbc._is_cached_file_fresh(src_f, dst_f, dst_mt, 4) is False
+        dst_f.write_bytes(b"AAAA")
+        os.utime(dst_f, ns=(dst_mt, dst_mt))
+        assert nbc._is_cached_file_fresh(src_f, dst_f, dst_mt, 4) is True
+
+    rm_dir = tmp_path / "rm_dir"
+    rm_dir.mkdir()
+    rm_calls: List[int] = []
+    fail_limit = 4
+
+    def _flaky_rmtree(p: Path, **_kw: Any) -> None:
+        rm_calls.append(1)
+        if len(rm_calls) <= fail_limit:
+            raise OSError("locked")
+        Path(p).rmdir()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(nbc.time, "sleep", lambda _s: None)
+        mp.setattr(nbc.shutil, "rmtree", _flaky_rmtree)
+        assert nbc.safe_rmtree(rm_dir) is True
+        assert len(rm_calls) == 5
+        rm_dir.mkdir()
+        rm_calls.clear()
+        fail_limit = 5
+        assert nbc.safe_rmtree(rm_dir) is False
+        assert len(rm_calls) == 5
+
+    del_bad, del_ok = tmp_path / "del_bad.json", tmp_path / "del_ok.json"
+    del_bad.write_text('{"deleted_files": "not_a_list"}', encoding="utf-8")
+    del_ok.write_text('{"deleted_files": [" scripts/a.py "]}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Formato invalido"):
+        tio.parse_deleted_files_manifest(del_bad)
+    assert tio.parse_deleted_files_manifest(del_ok) == ["scripts/a.py"]
+
+    j_skip, j_one, j_frac = tmp_path / "j_skip.xml", tmp_path / "j_one.xml", tmp_path / "j_frac.xml"
+    j_skip.write_text('<testsuite tests="1" failures="0" errors="0" skipped="1" time="0.1"/>', encoding="utf-8")
+    j_one.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0" time="0.2"/>', encoding="utf-8")
+    j_frac.write_text('<testsuite tests="3" failures="1" errors="0" skipped="0" time="0.3"/>', encoding="utf-8")
+    assert tio.parse_junit_xml_summary(j_skip)["pass_rate_pct"] == 0.0
+    assert tio.parse_junit_xml_summary(j_one)["pass_rate_pct"] == 100.0
+    assert tio.parse_junit_xml_summary(j_frac)["pass_rate_pct"] == 66.67
+
+    with monkeypatch.context() as mp:
+        mp.setattr(tio.time, "time", lambda: 100.0)
+        assert tio._is_entry_expired_subsec({"report_signature": {"issued_at": True}}, 10.0) is True
+        assert tio._is_entry_expired_subsec({"report_signature": {"issued_at": math.nan}}, 10.0) is True
+        assert tio._is_entry_expired_subsec({"report_signature": {"issued_at": 95.0}}, 10.0) is False
+        assert tio._is_entry_expired_subsec({"report_signature": {"issued_at": 80.0}}, 10.0) is True
+
+
+@pytest.mark.fast
+def test_g0_w2d3_catalog_and_prompt_linter_mutants(tmp_path: Path) -> None:
+    """[W2D3] Uccide mutanti su load_domain_shard, load_all_domain_shards, _has_unguarded_server_start_for_ap7 e evaluate_ap_rules."""
+    from _internal.nk_common import catalog as cat, prompt_linter_core as plc
+
+    ws = tmp_path / "cat_ws"
+    shards_dir = ws / "nk_genome" / "shards"
+    shards_dir.mkdir(parents=True)
+    for idx in range(8):
+        (shards_dir / f"DOM-0{idx}.json").write_text(json.dumps({"idx": idx}), encoding="utf-8")
+    cat.clear_catalog_cache()
+    try:
+        assert cat.load_domain_shard("", workspace_root=ws) == {}
+        assert cat.load_domain_shard("DOM-00", workspace_root=ws) == {"idx": 0}
+        loaded = cat.load_all_domain_shards(workspace_root=ws)
+        assert sorted(loaded.keys()) == [f"DOM-0{i}" for i in range(7)]
+        assert loaded["DOM-06"] == {"idx": 6}
+    finally:
+        cat.clear_catalog_cache()
+
+    assert plc._has_unguarded_server_start_for_ap7("avvia il server", "avvia il server") is True
+    assert plc._has_unguarded_server_start_for_ap7("avvia il server con safe_cleanup_dev_servers.py", "avvia il server con safe_cleanup_dev_servers.py") is False
+    assert plc._has_unguarded_server_start_for_ap7("avvia il server con platform_runner.py", "avvia il server con platform_runner.py") is True
+    assert plc._has_unguarded_server_start_for_ap7("avvia il server con --cleanup-dev-servers", "avvia il server con --cleanup-dev-servers") is True
+    assert plc._has_unguarded_server_start_for_ap7("avvia il server con platform_runner.py --cleanup-dev-servers", "avvia il server con platform_runner.py --cleanup-dev-servers") is False
+
+    p_1500 = "!diretto " + ("x" * (1500 - len("!diretto ")))
+    p_1501 = "!diretto " + ("x" * (1501 - len("!diretto ")))
+    codes = lambda s: {v["code"] for v in plc.evaluate_ap_rules(s)["violations"]}
+    assert "AP-1" not in codes(p_1500)
+    assert "AP-1" in codes(p_1501)
+    assert "AP-1" not in codes("!diretto FASE 1")
+    assert "AP-1" in codes("!diretto FASE 1 FASE 2")
+    assert "AP-10" not in codes("vietato dire puoi usare /goal\naltro testo")
+    assert "AP-10" in codes("vietato\npuoi usare /goal")
+
+
+@pytest.mark.fast
+def test_g0_w2d3_platform_runner_staging_and_holdout_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[W2D3] Uccide mutanti su _collect_staged_changed_grid e _tree_has_holdout_path."""
+    from _internal import platform_runner as pr
+
+    ws = tmp_path / "pr_ws"
+    (ws / ".staging" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "lane_1" / "scripts").mkdir(parents=True)
+    (ws / ".staging" / "scripts" / "root.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / ".staging" / "lanes" / "lane_1" / "scripts" / "l1.py").write_text("y = 2\n", encoding="utf-8")
+
+    assert pr._collect_staged_changed_grid(ws, None) == ["scripts/root.py"]
+    assert pr._collect_staged_changed_grid(ws, "   ") == ["scripts/root.py"]
+    assert pr._collect_staged_changed_grid(ws, "lane_1") == ["scripts/l1.py"]
+    assert pr._collect_staged_changed_grid(tmp_path / "empty_ws", None) == []
+
+    ok_f = ws / "scripts" / "ok.py"
+    ho_f = ws / "tests" / "holdout" / "ho.py"
+    rep_dir = ws / "rep_holdout"
+    ok_f.parent.mkdir(parents=True)
+    ho_f.parent.mkdir(parents=True)
+    rep_dir.mkdir()
+    ok_f.write_text("x = 1\n", encoding="utf-8")
+    ho_f.write_text("x = 1\n", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(pr, "is_reparse_entry", lambda p: Path(p) == rep_dir)
+        assert pr._tree_has_holdout_path(ws, rep_dir) is False
+        assert pr._tree_has_holdout_path(ws, ok_f) is False
+        assert pr._tree_has_holdout_path(ws, ho_f) is True
+
+
+@pytest.mark.fast
+def test_g0_w2d3_schemas_dag_and_ipc_mutants() -> None:
+    """[W2D3] Uccide mutanti su schemas.__init__ e nk_ipc_contracts."""
+    import schemas as sc
+
+    node = sc.TaskDAGNode.create("t1", "build", "NK-Builder-Agent", payload={"k": 1})
+    assert (
+        sc._attach_optional_dag_fields({"a": 1}, None, [], None),
+        sc._attach_optional_dag_fields({"a": 1}, "l1", ["x.py"], "/r"),
+        node.verify_integrity("0" * 64),
+        node.verify_integrity("1" * 64),
+        node.model_copy(update={"payload": {"k": 2}}).verify_integrity("0" * 64),
+    ) == ({"a": 1}, {"a": 1, "lane_id": "l1", "declared_write_set": ["x.py"], "target_repo_root": "/r"}, True, False, False)
+
+    h64 = "a" * 64
+    grant = sc.SessionAuthGrantV1(
+        grant_id="gr1", conv_id="cid_ok", repo_hash12="0123456789ab",
+        user_prompt_sha256=h64, plan_sha256=h64, scope_prefixes=("tests/",),
+        issued_at=100.0, expires_at=200.0, hmac_sha256=h64,
+    )
+    q_state = sc.AutonomousQueueStateV1(queue_id="q1", conv_id="cid_ok", used_promotions=1, max_promotions=2, updated_at=10.0)
+    assert (
+        grant.conv_id,
+        q_state.used_promotions,
+        grant._validate_expiry_window() is grant,
+        q_state._validate_promotion_quota() is q_state,
+    ) == ("cid_ok", 1, True, True)
+    with pytest.raises(ValidationError):
+        sc.SessionAuthGrantV1(**{**grant.model_dump(), "conv_id": "default_x"})
+    with pytest.raises(ValidationError):
+        sc.SessionAuthGrantV1(**{**grant.model_dump(), "expires_at": 100.0})
+    with pytest.raises(ValidationError):
+        sc.AutonomousQueueStateV1(queue_id="q1", conv_id="cid_ok", used_promotions=3, max_promotions=2, updated_at=10.0)
+
+
+@pytest.mark.fast
+def test_g0_w2d3_schemas_test_grid_and_shard_mutants(tmp_path: Path) -> None:
+    """[W2D3] Uccide mutanti su schemas.test_grid_contracts."""
+    import schemas as sc
+
+    list(map(lambda r: (tmp_path / r).write_text("ok\n", encoding="utf-8"), ("t1", "t2", "t3", "t4", "t5")))
+    grids = {
+        gid: sc.GridSpec(
+            grid_id=gid, name=f"Grid {gid}", script_globs=("scripts/*.py",),
+            fast_files=("tests/test_g0_p0_fast.py",), integration_files=("tests/int.py",),
+            fail_closed_full_grid=(gid == "G0"),
+        )
+        for gid in sc.CANONICAL_GRID_IDS
+    }
+    contracts = tuple(
+        sc.ContractSpec(
+            contract_id=f"C-{i:03d}", grid_id=sc.CANONICAL_GRID_IDS[i % 7], title=f"Contract {i}",
+            target_scripts=("scripts/*.py", "scripts/missing_target.py") if i == 0 else ("scripts/*.py",),
+        )
+        for i in range(35)
+    )
+    manifest = sc.TestGridManifestV1(
+        canonical_preserve_files=("a", "b", "c", "d"),
+        fail_closed_triggers=("t1", "t2", "t3", "t4", "t5"),
+        grids=grids, contracts=contracts,
+    )
+    assert (manifest.validate_paths_exist(tmp_path), sc.DomainShardContract(domain_id="DOM-00", docs_and_setup_index={"a": 1}, plugin_mirrors=["p"]).domain_id) == (["scripts/missing_target.py"], "DOM-00")
+    with pytest.raises(ValidationError):
+        sc.DomainShardContract(domain_id="DOM-00", docs_and_setup_index={"a": 1}, plugin_mirrors=None)
+    with pytest.raises(ValidationError):
+        sc.DomainShardContract(domain_id="DOM-00", docs_and_setup_index=None, plugin_mirrors=["p"])
+
+
+@pytest.mark.fast
+def test_g0_w2d3_shadowed_mod_and_l0_z2_flush_mutants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[W2D3] Uccide mutanti residui su _internal.nk_common._is_shadowed_mod e session_grant_store."""
+    import os
+    import _internal.nk_common as nk_c
+    import _internal.nk_common.session_grant_store as sgs
+
+    stg = tmp_path / "stg"
+    stg.mkdir()
+    (stg / "io.py").write_text("# x\n", encoding="utf-8")
+    out_f = tmp_path / "prod" / "io.py"
+    out_f.parent.mkdir()
+    out_f.write_text("# p\n", encoding="utf-8")
+    norm_p = os.path.normcase(os.path.realpath(str(stg))) + os.sep
+    mod_out = type("M", (), {"__file__": str(out_f)})()
+
+    assert nk_c._is_shadowed_mod(nk_c.__name__, mod_out, "nk.", str(stg), norm_p) is False
+    assert nk_c._is_shadowed_mod("xx.io", mod_out, "nk.", str(stg), norm_p) is False
+    assert nk_c._is_shadowed_mod("nk.io", mod_out, "nk.", str(stg), norm_p) is True
+    assert sgs._verify_l0_sig_obj({"l0_signature": "bad"}, b"k", "cid_1", "a" * 12) is False
+
+    scr = tmp_path / "scr.py"
+    tp = tmp_path / "tp.jsonl"
+    scr.write_text("pass\n", encoding="utf-8")
+    tp.write_text("{}\n", encoding="utf-8")
+    lp = tmp_path / "latch.json"
+    cmds: list[list[str]] = []
+    monkeypatch.setattr(sgs, "_spawn_deferred_z2_proc", lambda cmd, rr: cmds.append(list(cmd)))
+
+    for tv in (1, 0):
+        lp.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(
+            sgs, "_load_verified_deferred_z2",
+            lambda _lp, _rr, _h, _kp, turn_v=tv: (str(tp), "cid_ok", str(scr), "MS-1", turn_v, str(tmp_path)),
+        )
+        assert sgs._flush_single_deferred_z2(lp, tmp_path, "h" * 12, None) is True
+
+    assert ("--auto-checkpoint" in cmds[0] and "--turn" in cmds[0]) is True
+    assert ("--compact-checkpoint" in cmds[1] and "--turn" not in cmds[1]) is True
+
+

@@ -1,16 +1,65 @@
 # -*- coding: utf-8 -*-
-"""Gate Cold-to-Warm, CladeBandit Seeded HMAC, ParetoArchive<=12, NoveltyGate, VoI e Flaky."""
+"""Tensore Policy(Intent, ModelTier, ACSZone), CladeBandit HMAC, ParetoArchive, NoveltyGate e VoI."""
+
 from __future__ import annotations
-import ast, hashlib, math, random, xml.etree.ElementTree as ET
+
+import ast
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
+
+from _internal.nk_common.io import safe_finite_float
 from _internal.nk_common.isolated_test_runner import run_detached_pytest
-from _internal.nk_common.staging_manifest import safe_finite_float
-from _internal.tensor_rsi.config_loader import get_bandit_config
-from _internal.tensor_rsi.helper_ops import beta_quantile_bisect, pareto_add_node
-from _internal.tensor_rsi.rsi_v4_gates import compute_hgm_cmp_score
-from _internal.tensor_rsi.schemas import ACSZoneLiteral, ColdWarmDecision, MacroOperatorLiteral, StatisticalRegimeLiteral
-from _internal.tensor_rsi.ticket_auth import derive_hmac_seed_int
+from _internal.tensor_rsi import compute_hgm_cmp_score, derive_hmac_seed_int
+from _internal.tensor_rsi.schemas import (
+    ACSZoneLiteral,
+    ClassifiedTrackLiteral,
+    ColdWarmDecision,
+    IntentCategoryLiteral,
+    IntentTrackLiteral,
+    MacroOperatorLiteral,
+    ModelTierLiteral,
+    PolicyCell,
+    PytestModeLiteral,
+    StatisticalRegimeLiteral,
+    acs_spike_match,
+    beta_quantile_bisect,
+    get_bandit_config,
+    get_model_tier_maps,
+    load_tensor_v3_config,
+    pareto_add_node,
+    resolve_fg_numbers,
+    select_cell_ops,
+)
+from _internal.vibe_sprint_router.intent_track_classifier import resolve_intent_category
+
+_CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_DEFAULT_ACS: Dict[str, int] = {
+    "z1_tokens": 250_000, "z2_tokens": 375_000, "z3_tokens": 480_000,
+    "z1_steps": 150, "z2_steps": 200, "z3_steps": 250,
+    "velocity_floor": 220_000, "velocity_step_floor": 120, "velocity_jump": 35_000,
+}
+_DEFAULT_CELLS: Dict[Tuple[ACSZoneLiteral, ModelTierLiteral], Dict[str, Any]] = {
+    ("Z0", "NEON"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
+    ("Z0", "CARBON_GEN"): {"br": 3, "del": False, "fan": 3, "it_c": 4, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
+    ("Z0", "PRO"): {"br": 2, "del": False, "fan": 2, "it_c": 3, "it_m": 2, "pm": "GRID_SELECTIVE", "cmp": False, "hlt": False},
+    ("Z0", "FLASH"): {"br": 1, "del": True, "fan": 1, "it_c": 2, "it_m": 1, "pm": "FAST_MARK_ISOLATED", "cmp": False, "hlt": False},
+    ("Z0", "STANDARD"): {"br": 2, "del": False, "fan": 1, "it_c": 2, "it_m": 1, "pm": "FULL_ISOLATED_COV", "cmp": False, "hlt": False},
+    ("Z1", "NEON"): {"br": 1, "del": True, "fan": 2, "it_c": 2, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": False, "hlt": False},
+    ("Z1", "CARBON_GEN"): {"br": 1, "del": True, "fan": 2, "it_c": 2, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": False, "hlt": False},
+    ("Z1", "PRO"): {"br": 1, "del": True, "fan": 2, "it_c": 2, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": False, "hlt": False},
+    ("Z1", "FLASH"): {"br": 1, "del": True, "fan": 1, "it_c": 1, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": True, "hlt": False},
+    ("Z1", "STANDARD"): {"br": 1, "del": True, "fan": 1, "it_c": 1, "it_m": 1, "pm": "TARGETED_SLICE", "cmp": True, "hlt": False},
+}
+_Z2_ROW = {"br": 1, "del": True, "fan": 1, "it_c": 1, "it_m": 0, "pm": "TARGETED_SLICE", "cmp": True, "hlt": False}
+_Z3_ROW = {"br": 0, "del": False, "fan": 0, "it_c": 0, "it_m": 0, "pm": "SKIP_READONLY", "cmp": True, "hlt": True}
 
 _PRIOR_TABLES: Dict[str, Dict[MacroOperatorLiteral, float]] = {
     "sast_or_test_local": {"SURGICAL_LOCAL_PATCH": 0.85, "ISOLATED_SUBAGENT_SLICE": 0.70, "TEST_ORACLE_HARDENING": 0.55, "TEST_PORTFOLIO_OPTIMIZE": 0.0, "DECOMPOSITION_HELPER_EXTRACT": 0.45},
@@ -20,6 +69,198 @@ _PRIOR_TABLES: Dict[str, Dict[MacroOperatorLiteral, float]] = {
     "doc_track": {"OP_DOC_ALIGN": 0.90},
 }
 
+
+def resolve_model_tier(tier_hint: Optional[str] = None, workspace_root: Optional[Union[str, Path]] = None) -> ModelTierLiteral:
+    """Risolve deterministicamente ModelTier da config v3 o env profilo."""
+    profile_map, _ = get_model_tier_maps(workspace_root)
+    raw = str(tier_hint or os.environ.get("NK_MODEL_TIER", "") or os.environ.get("NK_MODEL_PROFILE", "") or "generation").strip().lower()
+    return profile_map.get(raw, "STANDARD")  # type: ignore[return-value]
+
+
+def _load_json_overlay(workspace_root: Path, rel_path: str, *, allow_staging_overlay: bool = False) -> Dict[str, Any]:
+    cands = (workspace_root / ".staging" / rel_path, workspace_root / rel_path) if allow_staging_overlay else (workspace_root / rel_path,)
+    for cand in cands:
+        if cand.is_file():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8-sig"))
+                if isinstance(data, dict):
+                    return data
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue
+    return {}
+
+
+def resolve_conversation_id(conversation_id: Optional[str], workspace_root: Optional[Union[str, Path]] = None) -> str:
+    """Valida e risolve conversation_id allineato a nk_acs_fastguard."""
+    if conversation_id is not None and str(conversation_id).strip():
+        cid = str(conversation_id).strip()
+        if not _CONV_ID_RE.fullmatch(cid):
+            raise ValueError(f"conversation_id non valido: {conversation_id!r}")
+        return cid
+    for env_k in ("NK_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID"):
+        env_v = os.environ.get(env_k, "").strip()
+        if env_v and _CONV_ID_RE.fullmatch(env_v):
+            return env_v
+    seed = str(Path(workspace_root).resolve()).lower() if workspace_root else "nk_default"
+    return f"default_{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:10]}"
+
+
+def _find_fastguard_state_path(conversation_id: Optional[str], workspace_root: Optional[Union[str, Path]] = None) -> Optional[Path]:
+    cid = resolve_conversation_id(conversation_id, workspace_root)
+    env_hooks = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
+    if env_hooks:
+        roots = [Path(env_hooks)]
+    else:
+        base = os.environ.get("TEMP", "").strip() or os.environ.get("TMP", "").strip() or tempfile.gettempdir()
+        roots = [Path(base), Path(tempfile.gettempdir())]
+    for d_root in roots:
+        cand = d_root / "nk_hooks" / f"fastguard_{cid}.json"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _read_fastguard_dict(conversation_id: Optional[str], workspace_root: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Carica il dizionario fastguard_<cid>.json se presente e valido."""
+    fg_path = _find_fastguard_state_path(conversation_id, workspace_root)
+    if fg_path is None:
+        return {}
+    try:
+        loaded = json.loads(fg_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+
+
+def _is_acs_velocity_spike(cur_tok: int, prev_tok: int, steps: int, acs: Dict[str, Any], fg_data: Dict[str, Any]) -> bool:
+    """Verifica lo spike Z3 via last_velocity_delta, delta diretto o epoca Z3."""
+    return acs_spike_match(cur_tok, prev_tok, steps, acs, fg_data)
+
+
+def _resolve_acs_zone(cur_tok: int, prev_tok: int, steps: int, acs: Dict[str, Any], fg_data: Dict[str, Any]) -> ACSZoneLiteral:
+    """Classifica la zona Z0..Z3 da token, step, velocity spike ed epoca Z3."""
+    if _is_acs_velocity_spike(cur_tok, prev_tok, steps, acs, fg_data):
+        return "Z3"
+    thresholds: Tuple[Tuple[ACSZoneLiteral, str, str], ...] = (("Z3", "z3_tokens", "z3_steps"), ("Z2", "z2_tokens", "z2_steps"), ("Z1", "z1_tokens", "z1_steps"))
+    for zone, tok_k, step_k in thresholds:
+        if cur_tok >= int(acs[tok_k]) or steps >= int(acs[step_k]):
+            return zone
+    return "Z0"
+
+
+def _load_opt_fg(conversation_id: Optional[str], tokens_override: Optional[int], workspace_root: Union[str, Path]) -> Dict[str, Any]:
+    return {} if (tokens_override is not None and conversation_id is None) else _read_fastguard_dict(conversation_id, workspace_root)
+
+
+def _select_acs_zone(
+    zone_override: Optional[ACSZoneLiteral], cur_tok: int, prev_tok: int, steps: int,
+    acs: Dict[str, Any], fg_data: Dict[str, Any], tokens_override: Optional[int],
+) -> ACSZoneLiteral:
+    if zone_override in ("Z0", "Z1", "Z2", "Z3"):
+        return zone_override  # type: ignore[return-value]
+    return _resolve_acs_zone(cur_tok, prev_tok, steps, acs, fg_data if tokens_override is None else {})
+
+
+def _merge_acs_profile(cfg_json: Dict[str, Any], active_profile: str) -> Dict[str, Any]:
+    """Fonde le soglie ACS top-level con il profilo attivo (supporta profile_aliases)."""
+    merged: Dict[str, Any] = {**_DEFAULT_ACS}
+    top_acs = cfg_json.get("autonomous_context_shield")
+    if isinstance(top_acs, dict):
+        merged.update(top_acs)
+    profiles_map, aliases = cfg_json.get("profiles"), cfg_json.get("profile_aliases")
+    eff_prof = str(aliases.get(active_profile, active_profile)).strip().lower() if isinstance(aliases, dict) else active_profile
+    prof_entry = (profiles_map.get(active_profile) or profiles_map.get(eff_prof)) if isinstance(profiles_map, dict) else None
+    if isinstance(prof_entry, dict) and isinstance(prof_entry.get("autonomous_context_shield"), dict):
+        merged.update(prof_entry["autonomous_context_shield"])
+    return merged
+
+
+def read_acs_state(
+    workspace_root: Union[str, Path], conversation_id: Optional[str] = None, *,
+    tokens_override: Optional[int] = None, steps_override: Optional[int] = None,
+    zone_override: Optional[ACSZoneLiteral] = None, allow_staging_overlay: bool = False,
+) -> Tuple[ACSZoneLiteral, int, int]:
+    """Legge fastguard_<cid>.json e soglie ACS per profilo restituendo (ACSZone, tokens, steps)."""
+    active_profile = (os.environ.get("NK_MODEL_PROFILE", "generation") or "generation").strip().lower() or "generation"
+    cfg_json = _load_json_overlay(Path(workspace_root), "nk_genome/configs/saturation_thresholds.json", allow_staging_overlay=allow_staging_overlay)
+    acs = _merge_acs_profile(cfg_json, active_profile)
+    fg_data = _load_opt_fg(conversation_id, tokens_override, workspace_root)
+    cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, fg_data)
+    zone = _select_acs_zone(zone_override, cur_tok, prev_tok, steps, acs, fg_data, tokens_override)
+    return zone, cur_tok, steps
+
+
+def _lookup_matrix_row(cfg_v3: Dict[str, Any], zone: ACSZoneLiteral, tier: ModelTierLiteral, tier_cap: int) -> Dict[str, Any]:
+    matrix = cfg_v3.get("policy_matrix")
+    if isinstance(matrix, dict) and isinstance(matrix.get(zone), dict):
+        entry = matrix[zone].get(tier) or matrix[zone].get("DEFAULT")
+        if isinstance(entry, dict):
+            return {
+                "br": int(entry.get("max_in_context_branches", 1)), "del": bool(entry.get("delegate_subagent_slices", True)),
+                "fan": int(entry.get("max_subagent_fanout", 1)), "cap": int(entry.get("subagent_slice_token_cap", tier_cap)),
+                "it_c": int(entry.get("max_rsi_iterations_code", 1)), "it_m": int(entry.get("max_rsi_iterations_micro", 0)),
+                "pm": str(entry.get("pytest_mode", "TARGETED_SLICE")), "cmp": bool(entry.get("recommend_compact", False)),
+                "hlt": bool(entry.get("halt_for_handoff", False)),
+            }
+    base = dict(_Z3_ROW) if zone == "Z3" else (dict(_Z2_ROW) if zone == "Z2" else dict(_DEFAULT_CELLS[(zone, tier)]))
+    base["cap"] = tier_cap
+    return base
+
+
+def build_policy_cell(
+    workspace_root: Union[str, Path], classified_track: ClassifiedTrackLiteral, *,
+    model_tier: Optional[str] = None, acs_zone: Optional[ACSZoneLiteral] = None,
+    conversation_id: Optional[str] = None, is_micro: bool = False,
+    tokens_override: Optional[int] = None, steps_override: Optional[int] = None, allow_staging_overlay: bool = False,
+) -> PolicyCell:
+    """Calcola la PolicyCell deterministica per (Intent, ModelTier, ACSZone)."""
+    root = Path(workspace_root)
+    cfg_v3 = load_tensor_v3_config(root, allow_staging_overlay=True) if allow_staging_overlay else load_tensor_v3_config(root)
+    _, tier_caps = get_model_tier_maps(root)
+    eff_tier = resolve_model_tier(model_tier, root)
+    eff_zone, _, _ = read_acs_state(root, conversation_id=conversation_id, tokens_override=tokens_override, steps_override=steps_override, zone_override=acs_zone, allow_staging_overlay=allow_staging_overlay)
+    ctw = cfg_v3.get("classified_track_weights", {}).get(classified_track, {})
+    intent_track: IntentTrackLiteral = str(ctw.get("intent_track", "DOC_TRACK" if classified_track == "DOC_SPEC" else "CODE_TRACK"))  # type: ignore[assignment]
+    intent_cat: IntentCategoryLiteral = resolve_intent_category(classified_track, is_micro=is_micro)
+    row = _lookup_matrix_row(cfg_v3, eff_zone, eff_tier, int(tier_caps.get(eff_tier, 1200)))
+    max_iter = row["it_m"] if intent_cat == "MICRO_VIBE" else row["it_c"]
+    max_br, del_slices, fanout = row["br"], bool(row["del"]), row["fan"]
+    pytest_mode: PytestModeLiteral = row["pm"]
+    if intent_cat == "AUDIT_RO":
+        max_iter, del_slices, fanout, pytest_mode, max_br = 0, False, 0, "SKIP_READONLY", (0 if eff_zone == "Z3" else min(1, max_br))
+    if eff_zone in ("Z1", "Z2"):
+        max_br = min(1, max_br)
+    if eff_zone == "Z3":
+        max_br, max_iter, fanout, del_slices, pytest_mode = 0, 0, 0, False, "SKIP_READONLY"
+    raw_fields: Dict[str, Any] = {
+        "intent": intent_cat, "intent_track": intent_track, "classified_track": classified_track,
+        "model_tier": eff_tier, "acs_zone": eff_zone, "max_rsi_iterations": max(0, min(4, max_iter)),
+        "max_in_context_branches": max(0, min(3, max_br)), "delegate_subagent_slices": del_slices,
+        "subagent_slice_token_cap": max(128, min(1200, int(row["cap"]))), "max_subagent_fanout": max(0, min(3, fanout)),
+        "pytest_mode": pytest_mode, "recommend_compact": bool(row["cmp"]), "halt_for_handoff": bool(eff_zone == "Z3" or row["hlt"]),
+    }
+    cell_hash = hashlib.sha256(json.dumps(raw_fields, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return PolicyCell(**raw_fields, policy_cell_hash=cell_hash)
+
+
+def _is_bandit_eligible_track_op(entry: Any, intent_track: IntentTrackLiteral) -> bool:
+    if not isinstance(entry, dict) or intent_track not in (entry.get("tracks") or ()):
+        return False
+    return entry.get("bandit_eligible") is not False
+
+
+def _track_ops_from_cfg(intent_track: IntentTrackLiteral, workspace_root: Optional[Union[str, Path]]) -> Tuple[str, ...]:
+    ops_cfg = load_tensor_v3_config(workspace_root).get("macro_operators", ())
+    return tuple(str(o["name"]) for o in ops_cfg if _is_bandit_eligible_track_op(o, intent_track))
+
+
+def allowed_operators_for_cell(
+    cell: PolicyCell, *, file_count: int = 1, workspace_root: Optional[Union[str, Path]] = None,
+) -> Tuple[MacroOperatorLiteral, ...]:
+    """Maschera i macro-operatori ammissibili rispetto alla PolicyCell e a macro_operators."""
+    return select_cell_ops(cell.acs_zone, cell.intent, cell.intent_track, file_count, _track_ops_from_cfg(cell.intent_track, workspace_root))  # type: ignore[return-value]
+
+
 def compute_structural_ast_hash(source: str, rel_path: str = "") -> str:
     """Calcola hash strutturale AST (<10ms) ignorando whitespace/commenti sui .py."""
     if rel_path.endswith(".py") or not rel_path:
@@ -28,6 +269,7 @@ def compute_structural_ast_hash(source: str, rel_path: str = "") -> str:
         except SyntaxError:
             pass
     return hashlib.sha256(source.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
 
 class NoveltyGate:
     """Filtro AST/hash sub-10ms che scarta patch duplicate prima della suite C1/C2."""
@@ -46,13 +288,16 @@ class NoveltyGate:
             self._seen.add(fp)
         return True, fp
 
+
 def _secondary_vals(sec: Any) -> Tuple[float, ...]:
     if isinstance(sec, dict):
         return tuple(safe_finite_float(v, 0.0) for _, v in sorted(sec.items()))
     return tuple(safe_finite_float(v, 0.0) for v in sec) if isinstance(sec, (list, tuple)) else (0.0,)
 
+
 def _dominates(va: Tuple[float, ...], vb: Tuple[float, ...]) -> bool:
     return len(va) == len(vb) and all(a >= b - 1e-12 for a, b in zip(va, vb)) and any(a > b + 1e-12 for a, b in zip(va, vb))
+
 
 class ParetoArchive:
     """Archivio Pareto non-dominato limitato per nicchia (footprint x delta_cc)."""
@@ -80,6 +325,7 @@ class ParetoArchive:
             self._evict_crowded()
         return True
 
+
 def wilson_lcb_95(successes: float, trials: float, z: float = 1.96) -> float:
     """Restituisce Wilson LCB onesto (0.0 quando trials <= 0 o non finito)."""
     s, n = safe_finite_float(successes, -1.0), safe_finite_float(trials, -1.0)
@@ -88,6 +334,7 @@ def wilson_lcb_95(successes: float, trials: float, z: float = 1.96) -> float:
     p_hat, z2 = max(0.0, min(1.0, s / n)), z * z
     rad = z * math.sqrt((p_hat * (1.0 - p_hat) / n) + (z2 / (4.0 * n * n)))
     return round(max(0.0, min(1.0, (p_hat + z2 / (2.0 * n) - rad) / (1.0 + z2 / n))), 6)
+
 
 def _betacf(a: float, b: float, x: float) -> float:
     qab, qap, qam = a + b, a + 1.0, a - 1.0
@@ -103,15 +350,18 @@ def _betacf(a: float, b: float, x: float) -> float:
                 return h
     return h
 
+
 def _betainc(a: float, b: float, x: float) -> float:
     if x <= 0.0 or x >= 1.0:
         return 0.0 if x <= 0.0 else 1.0
     bt = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x))
     return (bt * _betacf(a, b, x) / a) if x < (a + 1.0) / (a + b + 2.0) else (1.0 - bt * _betacf(b, a, 1.0 - x) / b)
 
+
 def jeffreys_lcb_90_stochastic(successes: float, trials: float) -> float:
     """Quantile esatto Beta(s+0.5, n-s+0.5) al 10% in stdlib (zero scipy)."""
     return beta_quantile_bisect(_betainc, successes, trials, safe_finite_float, 0.10)
+
 
 def select_prior_signature(
     *, sast_critical: int = 0, tests_failed: int = 0, cc_or_loc_issue: bool = False,
@@ -126,6 +376,7 @@ def select_prior_signature(
         return "sast_or_test_local"
     return "complexity_or_loc" if cc_or_loc_issue else ("coverage_or_mutation" if (k_mut < 0.85 or c_branch < 0.82) else "sast_or_test_local")
 
+
 def _compute_operator_posteriors(
     history: Sequence[Dict[str, Any]], allowed_ops: Sequence[MacroOperatorLiteral],
     prior_sig: str, gamma: float = 0.92, m0: float = 4.0,
@@ -135,7 +386,7 @@ def _compute_operator_posteriors(
     n_hist = len(history)
     for op in allowed_ops:
         p0 = float(prior_map.get(op, 0.5))
-        d_rew, d_acc, d_n, raw_s, raw_n = 0.0, 0.0, 0.0, 0.0, 0.0
+        d_rew = d_acc = d_n = raw_s = raw_n = 0.0
         for idx, rec in enumerate(history):
             if rec.get("operator") != op:
                 continue
@@ -146,6 +397,7 @@ def _compute_operator_posteriors(
         stats[op] = {"p0": p0, "alpha": m0 * p0 + d_rew, "beta": m0 * (1.0 - p0) + max(0.0, d_n - d_rew), "alpha_acc": m0 * p0 + d_acc, "beta_acc": m0 * (1.0 - p0) + max(0.0, d_n - d_acc), "raw_s": raw_s, "raw_n": raw_n}
     return stats
 
+
 def _compute_calibration_metrics(history: Sequence[Dict[str, Any]], brier_cap: float = 0.25, mae_cap: float = 0.35) -> Tuple[Optional[float], Optional[float], bool]:
     recent = [r for r in history[-50:] if r.get("predicted_accept_prob") is not None]
     if len(recent) < 12:
@@ -155,6 +407,7 @@ def _compute_calibration_metrics(history: Sequence[Dict[str, Any]], brier_cap: f
     brier = sum((p - y) ** 2 for p, y in zip(probs, ys)) / len(recent)
     mae = sum(abs(p - y) for p, y in zip(probs, ys)) / len(recent)
     return round(brier, 6), round(mae, 6), (brier > brier_cap or mae > mae_cap)
+
 
 def compute_voi_stop(
     *, n_samples: int, g_hard: int, iteration: int, q_star: float, expected_improvement_k: float,
@@ -168,11 +421,13 @@ def compute_voi_stop(
     delta_b = max(max(0.0, safe_finite_float(elapsed_s, 0.0)) / max(1.0, float(time_budget_s)), 1.0 / max(1, int(max_iters)))
     return round(voi_norm, 6), bool(voi_norm < delta_b)
 
+
 def _opt_cmp_fields(verified: Sequence[Dict[str, Any]], include_hgm_cmp: bool) -> Dict[str, Any]:
     if not include_hgm_cmp:
         return {}
     cmp_val, _succ, grad_ok = compute_hgm_cmp_score(verified)
     return {"clade_cmp_score": cmp_val, "graduation_eligible": grad_ok}
+
 
 def select_operator_cold_warm(
     history: Sequence[Dict[str, Any]], allowed_ops: Sequence[MacroOperatorLiteral], *,
@@ -212,16 +467,10 @@ def select_operator_cold_warm(
         calibration_degraded=cal_degraded, voi_ratio=voi_ratio, voi_should_stop=voi_stop, **_opt_cmp_fields(verified, include_hgm_cmp),
     )
 
+
 def select_test_portfolio_action(
-    grid_id: str,
-    tests_count: int,
-    contracts_count: int,
-    *,
-    cap_per_grid: int = 150,
-    green_max: int = 90,
-    amber_t4_trigger: int = 105,
-    red_audit_trigger: int = 120,
-    max_rho: float = 3.0,
+    grid_id: str, tests_count: int, contracts_count: int, *, cap_per_grid: int = 150,
+    green_max: int = 90, amber_t4_trigger: int = 105, red_audit_trigger: int = 120, max_rho: float = 3.0,
 ) -> Dict[str, Any]:
     """Governatore deterministico 3-Zone e vincolo rho_g <= max_rho per O3 TEST_PORTFOLIO_OPTIMIZE."""
     n, c = max(0, int(tests_count)), max(0, int(contracts_count))
@@ -240,6 +489,7 @@ def select_test_portfolio_action(
         "t4_set_cover_recommended": bool(n >= amber_t4_trigger or rho_exceeded),
     }
 
+
 def _conservation_keys_for_counts(base_counts: Dict[str, int], curr_counts: Dict[str, int]) -> Tuple[str, ...]:
     compaction_ok = (
         "contracts_covered" in curr_counts
@@ -247,6 +497,7 @@ def _conservation_keys_for_counts(base_counts: Dict[str, int], curr_counts: Dict
         and int(curr_counts.get("tests_total", 0)) >= 35
     )
     return ("doc_link_count", "skill_count") if compaction_ok else ("tests_total", "assert_count", "doc_link_count", "skill_count")
+
 
 def check_conservation_invariants(base_counts: Dict[str, int], curr_counts: Dict[str, int], *, approved_reduction: bool = False) -> Tuple[bool, Tuple[str, ...]]:
     """Verifica gli invarianti di conservazione (tests_total, assert_count, doc_link_count, skill_count)."""
@@ -256,11 +507,13 @@ def check_conservation_invariants(base_counts: Dict[str, int], curr_counts: Dict
     dropped = [f"{k}:{base_counts.get(k, 0)}->{curr_counts.get(k, 0)}" for k in keys if int(curr_counts.get(k, 0)) < int(base_counts.get(k, 0))]
     return (not dropped), tuple(dropped)
 
+
 def _format_junit_nodeid(cls_n: str, name: str) -> str:
     if not cls_n:
         return name
     parts = cls_n.split(".")
     return f"{'/'.join(parts[:-1])}.py::{parts[-1]}::{name}" if (len(parts) > 1 and parts[-1][:1].isupper()) else f"{'/'.join(parts)}.py::{name}"
+
 
 def extract_failed_nodeids_from_junit(xml_path: Path) -> List[str]:
     """Estrae i nodeid falliti da JUnit XML rifiutando <!ENTITY fail-closed."""
@@ -277,8 +530,9 @@ def extract_failed_nodeids_from_junit(xml_path: Path) -> List[str]:
                 failed.append(nodeid)
     return failed
 
+
 def classify_flaky_nodeids(
-    failed_nodeids: Sequence[str], rerun_fn: Optional[Callable[[str], bool]] = None, *, reruns: int = 0, cwd: Optional[Path] = None
+    failed_nodeids: Sequence[str], rerun_fn: Optional[Callable[[str], bool]] = None, *, reruns: int = 0, cwd: Optional[Path] = None,
 ) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
     """Riesegue in NVMe isolato i nodeid falliti; marca flaky se passes > 0."""
     eff_r = max(1, int(reruns if reruns > 0 else int(get_bandit_config(cwd).get("flaky_rerun_count", 3))))

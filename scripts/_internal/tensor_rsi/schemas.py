@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Contratti L0 Pydantic v2 strict per Tensor-RSI Control Plane (DOM-01)."""
+"""Contratti L0 Pydantic v2 strict, config loader v3 e pure helper ops per Tensor-RSI (DOM-01)."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, Literal, Optional, Tuple, TypeVar
+import copy, hmac, json, os, time
+import math as _math
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, TypeVar, Union
+
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 StrictFrozenCfg = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
+
 def _to_tuple(v: Any) -> Any:
     return tuple(v) if isinstance(v, list) else v
-
 
 T = TypeVar("T")
 StrictTuple = Annotated[Tuple[T, ...], BeforeValidator(_to_tuple)]
@@ -27,9 +32,8 @@ ACSZoneLiteral = Literal["Z0", "Z1", "Z2", "Z3"]
 PhaseLiteral = Literal["NONE", "INTAKE", "DIAGNOSE", "PROPOSE", "EVALUATE", "DECIDE", "RECORDED", "ABORTED"]
 StepLiteral = Literal["intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort"]
 MacroOperatorLiteral = Literal[
-    "SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT",
-    "TEST_ORACLE_HARDENING", "TEST_PORTFOLIO_OPTIMIZE",
-    "ISOLATED_SUBAGENT_SLICE", "OP_DOC_ALIGN",
+    "SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT", "TEST_ORACLE_HARDENING",
+    "TEST_PORTFOLIO_OPTIMIZE", "ISOLATED_SUBAGENT_SLICE", "OP_DOC_ALIGN",
 ]
 StatisticalRegimeLiteral = Literal["COLD", "WARM_BANDIT", "CALIBRATED_VOI"]
 PytestModeLiteral = Literal["FULL_ISOLATED_COV", "FAST_MARK_ISOLATED", "TARGETED_SLICE", "SKIP_READONLY", "GRID_SELECTIVE"]
@@ -43,9 +47,7 @@ GateNameLiteral = Literal[
     "GATE_4_PRESERVATION", "GATE_5_TRUTH_DAST", "GATE_6_RSI_CONVERGENCE", "ALL_PASSED",
 ]
 RSIGateStageLiteral = Literal["RSI_GATE_1_PRE_WAVE", "RSI_GATE_2_INTRA_WAVE", "RSI_GATE_3_POST_MISSION"]
-RSIV4ActionLiteral = Literal[
-    "PROCEED", "ESCALATE_PRO", "TARGETED_REPLAN", "HALT_Z3_HANDOFF", "GRADUATE_CLADE", "RECORD_REFLEXION",
-]
+RSIV4ActionLiteral = Literal["PROCEED", "ESCALATE_PRO", "TARGETED_REPLAN", "HALT_Z3_HANDOFF", "GRADUATE_CLADE", "RECORD_REFLEXION", "ADR_AMENDMENT_REQUIRED"]
 REJECT_DECISION_VERDICTS = frozenset({"REJECT_TIER0_HARD_GATE", "REJECT_TIER1_REGRESSION", "REJECT_TIER2_EPSILON_BAND", "REJECT_TIER2_NO_GAIN"})
 ACCEPT_DECISION_VERDICTS = frozenset({"ACCEPT_TIER1_DOMINANT", "ACCEPT_PARETO_STRICT", "ACCEPT_EPSILON_DIRECTIONAL", "CONVERGED_OPTIMAL"})
 ALLOWED_TRANSITIONS: Dict[Tuple[str, str], PhaseLiteral] = {
@@ -266,3 +268,273 @@ class TensorRSILedgerEntry(_StrictBase):
     rsi_gate_stage: Optional[RSIGateStageLiteral] = None
     clade_cmp_score: Optional[UnitFloat] = None
     reflexion_note: Optional[str] = Field(default=None, max_length=240)
+
+_CONFIG_REL = Path("nk_genome/configs/tensor_rsi/tensor_rsi_v3.json")
+_DEFAULT_V3_CONFIG: Dict[str, Any] = {
+    "profiles": {
+        "vibe_sprint_micro_rsi": {"profile_id": "P1", "intent_track": "CODE_TRACK", "intent_category": "MICRO_VIBE"},
+        "code_rsi": {"profile_id": "P2", "intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD"},
+        "spec_rsi": {"profile_id": "P3", "intent_track": "DOC_TRACK", "intent_category": "SPEC_DOC"},
+        "ui_ux_rsi": {"profile_id": "P4", "intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD"},
+        "ste100_rsi": {"profile_id": "P5", "intent_track": "DOC_TRACK", "intent_category": "SPEC_DOC"},
+        "refactor_rsi": {"profile_id": "P6", "intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD"},
+    },
+    "intent_tracks": {
+        "CODE_TRACK": {"secondary_epsilon": [0.015, 0.015, 0.04, 0.02], "min_effect": 0.005, "hard_floors": {"min_kill_rate": 0.8, "min_branch_coverage": 0.82, "min_diff_branch_coverage": 0.82, "min_global_branch_coverage": 0.82}},
+        "DOC_TRACK": {"secondary_epsilon": [0.01, 0.02, 0.03, 0.005], "min_effect": 0.005, "hard_floors": {"min_kill_rate": 0.0, "min_branch_coverage": 0.0, "min_diff_branch_coverage": 0.0, "min_global_branch_coverage": 0.0}},
+    },
+    "classified_track_weights": {
+        "IMPROVEMENT": {"intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD", "weights": [0.35, 0.35, 0.2, 0.1], "read_only": False},
+        "OPTIMIZATION": {"intent_track": "CODE_TRACK", "intent_category": "CODE_BUILD", "weights": [0.2, 0.3, 0.4, 0.1], "read_only": False},
+        "DOC_SPEC": {"intent_track": "DOC_TRACK", "intent_category": "SPEC_DOC", "weights": [0.15, 0.3, 0.15, 0.4], "read_only": False},
+        "CONTROL": {"intent_track": "CODE_TRACK", "intent_category": "AUDIT_RO", "weights": [0.35, 0.35, 0.2, 0.1], "read_only": True},
+    },
+    "model_tiers": {
+        "NEON": {"profiles": ["neon"], "tier1_token_cap": 1200, "high_capacity": True},
+        "CARBON_GEN": {"profiles": ["generation", "carbon", "argon", "carbon_gen"], "tier1_token_cap": 1200, "high_capacity": True},
+        "PRO": {"profiles": ["pro"], "tier1_token_cap": 1200, "high_capacity": True},
+        "FLASH": {"profiles": ["flash"], "tier1_token_cap": 800, "high_capacity": False},
+        "STANDARD": {"profiles": ["standard"], "tier1_token_cap": 350, "high_capacity": False},
+    },
+    "policy_matrix": {
+        "Z0": {
+            "NEON": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
+            "CARBON_GEN": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
+            "PRO": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 3, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
+            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FAST_MARK_ISOLATED", "recommend_compact": False, "halt_for_handoff": False},
+            "STANDARD": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
+        },
+        "Z1": {
+            "NEON": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
+            "CARBON_GEN": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
+            "PRO": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
+            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
+            "STANDARD": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
+        },
+        "Z2": {"DEFAULT": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 0, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False}},
+        "Z3": {"DEFAULT": {"max_in_context_branches": 0, "delegate_subagent_slices": False, "subagent_slice_token_cap": 350, "max_subagent_fanout": 0, "max_rsi_iterations_code": 0, "max_rsi_iterations_micro": 0, "pytest_mode": "SKIP_READONLY", "recommend_compact": True, "halt_for_handoff": True}},
+    },
+    "macro_operators": [
+        {"id": "O1", "name": "SURGICAL_LOCAL_PATCH", "tracks": ["CODE_TRACK"]},
+        {"id": "O2", "name": "DECOMPOSITION_HELPER_EXTRACT", "tracks": ["CODE_TRACK"]},
+        {"id": "O3", "name": "TEST_PORTFOLIO_OPTIMIZE", "tracks": ["CODE_TRACK"], "bandit_eligible": False, "rule_triggered": True},
+        {"id": "O4", "name": "ISOLATED_SUBAGENT_SLICE", "tracks": ["CODE_TRACK"]},
+        {"id": "OD", "name": "OP_DOC_ALIGN", "tracks": ["DOC_TRACK"]},
+    ],
+    "bandit": {"cold_max_n": 12, "warm_max_n": 30, "decay_gamma": 0.92, "prior_strength_m0": 4.0, "ucb_cold_c": 0.25, "brier_circuit_breaker": 0.25, "mae_circuit_breaker": 0.35, "pareto_archive_max": 12, "flaky_rerun_count": 3},
+    "gate_rules": {
+        "GATE_1_SCOPE": {"order": 1, "fail_closed": True}, "GATE_2_CODE_GROUNDING": {"order": 2, "fail_closed": True},
+        "GATE_3_BRIEF_GROUNDING": {"order": 3, "fail_closed": True}, "GATE_4_PRESERVATION": {"order": 4, "fail_closed": True},
+        "GATE_5_TRUTH_DAST": {"order": 5, "fail_closed": True}, "GATE_6_RSI_CONVERGENCE": {"order": 6, "fail_closed": True},
+    },
+}
+
+@lru_cache(maxsize=8)
+def _cached_read_v3(stg_str: str, stg_mtime: int, prod_str: str, prod_mtime: int, allow_staging_overlay: bool = False) -> Dict[str, Any]:
+    merged: Dict[str, Any] = copy.deepcopy(_DEFAULT_V3_CONFIG)
+    for p_str in ((prod_str, stg_str) if allow_staging_overlay else (prod_str,)):
+        if not p_str:
+            continue
+        p = Path(p_str)
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8-sig"))
+                if isinstance(raw, dict):
+                    merged.update(raw)
+            except (OSError, UnicodeDecodeError, ValueError):
+                pass
+    return merged
+
+def load_tensor_v3_config(workspace_root: Optional[Union[str, Path]] = None, *, allow_staging_overlay: bool = False) -> Dict[str, Any]:
+    """Carica con cache mtime tensor_rsi_v3.json (solo produzione di default per sicurezza policy)."""
+    if workspace_root is None:
+        return copy.deepcopy(_DEFAULT_V3_CONFIG)
+    root = Path(workspace_root).resolve()
+    prod = root / _CONFIG_REL
+    prod_m = int(prod.stat().st_mtime_ns) if prod.is_file() else -1
+    if allow_staging_overlay:
+        stg = root / ".staging" / _CONFIG_REL
+        stg_m = int(stg.stat().st_mtime_ns) if stg.is_file() else -1
+        return copy.deepcopy(_cached_read_v3(str(stg), stg_m, str(prod), prod_m, True))
+    return copy.deepcopy(_cached_read_v3("", -1, str(prod), prod_m, False))
+
+def resolve_profile_for_track(classified_track: str, workspace_root: Optional[Union[str, Path]] = None) -> str:
+    """Risolve il profilo RSI coerente con profiles e classified_track_weights."""
+    cfg = load_tensor_v3_config(workspace_root)
+    if classified_track == "OPTIMIZATION" and "refactor_rsi" in cfg.get("profiles", {}):
+        return "refactor_rsi"
+    spec = cfg.get("classified_track_weights", {}).get(classified_track, {})
+    target_track, target_cat = str(spec.get("intent_track", "CODE_TRACK")), str(spec.get("intent_category", "CODE_BUILD"))
+    if classified_track == "DOC_SPEC" and "spec_rsi" in cfg.get("profiles", {}):
+        return "spec_rsi"
+    for prof_name, p_spec in cfg.get("profiles", {}).items():
+        if p_spec.get("intent_track") == target_track and p_spec.get("intent_category") == target_cat and prof_name != "ui_ux_rsi":
+            return str(prof_name)
+    return "spec_rsi" if target_track == "DOC_TRACK" else "code_rsi"
+
+def get_model_tier_maps(workspace_root: Optional[Union[str, Path]] = None) -> Tuple[Dict[str, str], Dict[str, int]]:
+    tiers, p_map, caps = load_tensor_v3_config(workspace_root).get("model_tiers", {}), {}, {}
+    for tier_name, spec in tiers.items():
+        if isinstance(spec, dict):
+            caps[str(tier_name)] = int(spec.get("tier1_token_cap", 1200))
+            for prof in spec.get("profiles", ()):
+                p_map[str(prof).strip().lower()] = str(tier_name)
+    return p_map, caps
+
+def get_bandit_config(workspace_root: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    return dict(load_tensor_v3_config(workspace_root).get("bandit", _DEFAULT_V3_CONFIG["bandit"]))
+
+def pareto_add_node(
+    entries: List[Dict[str, Any]], entry: Dict[str, Any], max_size: int,
+    niche_fn: Callable[[int, int], Tuple[int, int]], sec_fn: Callable[[Any], Tuple[float, ...]],
+    dom_fn: Callable[[Tuple[float, ...], Tuple[float, ...]], bool], safe_float_fn: Callable[[Any, float], float],
+) -> Optional[List[Dict[str, Any]]]:
+    if int(entry.get("g_hard", 0)) != 1:
+        return None
+    fc, dcc = int(entry.get("file_count", 1)), int(entry.get("delta_cc", 0))
+    q_val, sec_t = safe_float_fn(entry.get("q_v2"), 0.0), sec_fn(entry.get("secondary"))
+    fp_key, obj_vec = (fc, dcc), (q_val, *sec_t)
+    node = {**entry, "niche": niche_fn(fc, dcc), "fp_key": fp_key, "obj_vec": obj_vec, "score": (q_val, sum(sec_t))}
+    kept = [e for e in entries if e.get("state_hash") != node.get("state_hash")]
+    if any(e.get("fp_key") == fp_key and dom_fn(tuple(e["obj_vec"]), obj_vec) for e in kept):
+        return None
+    return ([e for e in kept if not (e.get("fp_key") == fp_key and dom_fn(obj_vec, tuple(e["obj_vec"])))] + [node])[:max_size + 1]
+
+def beta_quantile_bisect(betainc_fn: Callable[[float, float, float], float], successes: float, trials: float, safe_float_fn: Any, q: float = 0.10) -> float:
+    s, n = safe_float_fn(successes, -1.0), safe_float_fn(trials, -1.0)
+    if n <= 0.0 or s < 0.0:
+        return 0.0
+    a, b, lo, hi = max(0.5, 0.5 + min(s, n)), max(0.5, 0.5 + max(0.0, n - s)), 0.0, 1.0
+    for _ in range(52):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if betainc_fn(a, b, mid) < q else (lo, mid)
+    return round(max(0.0, min(1.0, 0.5 * (lo + hi))), 6)
+
+def write_new_key_exclusive(resolved: Path, secret_bytes: bytes, atomic_fn: Any, exc_cls: Any) -> bytes:
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(str(resolved), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, secret_bytes)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return secret_bytes
+    except FileExistsError:
+        if not (raw := resolved.read_bytes().strip()):
+            raise exc_cls(f"Chiave HMAC Tensor-RSI vuota: {resolved}")
+        return raw
+    except OSError as exc:
+        ok, err = atomic_fn(resolved, secret_bytes, ensure_parent=True, fsync_data=True)
+        if not ok:
+            raise exc_cls(f"Impossibile creare chiave HMAC esterna ({resolved}): {err or exc}") from exc
+        return secret_bytes
+
+def check_state_cas(state_path: Path, step_seq: int, sid: str, expected_sha: Optional[str], strict_loads: Any, exc_cls: Any) -> None:
+    if expected_sha is not None:
+        if not state_path.is_file():
+            raise exc_cls(f"TICKET_CAS_CONFLICT: stato assente per {sid}.")
+        cur = strict_loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(cur, dict) or not hmac.compare_digest(str(cur.get("active_ticket_sha256", "")), str(expected_sha)):
+            raise exc_cls("TICKET_CAS_CONFLICT: stato sessione modificato concorrentemente.")
+    elif step_seq == 1 and state_path.is_file():
+        cur = strict_loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(cur, dict) and not cur.get("closed"):
+            raise exc_cls(f"ACTIVE_SESSION_CONFLICT: sessione {sid!r} gia attiva.")
+
+def validate_session_record(state_path: Path, ticket: Any, raw_sha: str, allow_closed: bool, allow_exp_closed: bool, eff_now: int, strict_loads: Any, exc_cls: Any) -> Dict[str, Any]:
+    if not state_path.is_file():
+        raise exc_cls(f"Stato sessione assente per {ticket.session_id}.")
+    state = strict_loads(state_path.read_text(encoding="utf-8"))
+    if not isinstance(state, dict) or (state.get("closed") and not allow_closed):
+        raise exc_cls("Sessione Tensor-RSI chiusa o stato corrotto.")
+    if allow_exp_closed and (eff_now - ticket.issued_at > ticket.ttl_seconds) and not state.get("closed"):
+        raise exc_cls("State-Ticket fuori finestra temporale (TTL).")
+    if int(state.get("active_step_seq", -1)) != ticket.step_seq or not hmac.compare_digest(str(state.get("active_ticket_sha256", "")), raw_sha):
+        raise exc_cls("TICKET_REPLAY_DETECTED: step_seq o ticket_sha256 non attivo.")
+    if state.get("baseline_state_sha256") != ticket.baseline_state_sha256 or state.get("policy_cell_hash") != ticket.policy_cell_hash:
+        raise exc_cls("Baseline SHA-256 o PolicyCell alterati tra i turni.")
+    return state
+
+def parse_verified_active_file(active_path: Path, key_path: Any, allow_expired: bool, verify_fn: Any, unlink_fn: Any, strict_loads: Any, exc_cls: Any) -> Optional[Dict[str, Any]]:
+    try:
+        payload = strict_loads(active_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise exc_cls(f"ACTIVE_SESSION_CONFLICT: ACTIVE.json illeggibile o corrotto ({exc}).") from exc
+    if not isinstance(payload, dict):
+        raise exc_cls("ACTIVE_SESSION_CONFLICT: ACTIVE.json deve contenere un oggetto JSON.")
+    verify_fn(payload, key_path)
+    if not allow_expired and int(time.time()) > int(payload["expires_at"]) and payload.get("accepted") is False:
+        unlink_fn(active_path, raise_on_error=False)
+        return None
+    return payload
+
+def next_ledger_prev_hash(ledger_p: Path, read_last_fn: Any, exc_cls: Any) -> str:
+    if not (ledger_p.is_file() and ledger_p.stat().st_size > 0):
+        return "0" * 64
+    last = read_last_fn(ledger_p)
+    if not isinstance(last, dict) or not str(last.get("record_hash", "")).strip():
+        raise exc_cls("LEDGER_CHAIN_CORRUPT: coda tensor_rsi_ledger.jsonl invalida.")
+    return str(last["record_hash"])
+
+def validate_segment_id(session_id: str, candidate_id: str, id_re: Any) -> Tuple[str, str]:
+    c_sid, c_cid = str(session_id or "").strip(), str(candidate_id or "").strip()
+    for seg in (c_sid, c_cid):
+        if seg in ("", ".", "..") or seg.endswith(".") or ".." in seg or not id_re.fullmatch(seg):
+            raise ValueError(f"Identificativo session/candidate non valido: {session_id!r}/{candidate_id!r}")
+    return c_sid, c_cid
+
+def _ensure_safe_subdir(sub: Path, dn: str, reparse_fn: Any) -> bool:
+    if reparse_fn(sub):
+        raise ValueError(f"Sottodirectory candidato symlink/reparse vietata: {sub}")
+    return dn != "__pycache__"
+
+def scan_cand_tree(cand_dir: Path, ignored_suffixes: Tuple[str, ...], reparse_fn: Any, val_rel_fn: Any) -> Dict[str, bytes]:
+    payloads: Dict[str, bytes] = {}
+    for dp, dns, fns in os.walk(cand_dir, followlinks=False):
+        dp_p = Path(dp)
+        if "__pycache__" in dp_p.parts:
+            dns[:] = []
+            continue
+        dns[:] = [dn for dn in sorted(dns) if _ensure_safe_subdir(dp_p / dn, dn, reparse_fn)]
+        for fn in sorted(fns):
+            fp = dp_p / fn
+            if reparse_fn(fp):
+                raise ValueError(f"File candidato symlink/reparse vietato: {fp}")
+            if fp.suffix.lower() not in ignored_suffixes:
+                payloads[val_rel_fn(fp.relative_to(cand_dir).as_posix())] = fp.read_bytes()
+    return payloads
+
+def acs_spike_match(cur_tok: int, prev_tok: int, steps: int, acs: Dict[str, Any], fg_data: Dict[str, Any]) -> bool:
+    epoch, z3_pre, z3_post = int(fg_data.get("compaction_epoch", 0)), int(fg_data.get("z3_pre_epoch", -1)), int(fg_data.get("z3_post_epoch", -1))
+    if (z3_pre >= 0 and z3_pre == epoch) or (z3_post >= 0 and z3_post == epoch):
+        return True
+    last_vel, direct_vel, jump = max(0, int(fg_data.get("last_velocity_delta", 0))), (max(0, cur_tok - prev_tok) if prev_tok > 0 else 0), int(acs["velocity_jump"])
+    return (cur_tok >= int(acs["velocity_floor"]) or steps >= int(acs["velocity_step_floor"])) and (last_vel >= jump or direct_vel >= jump)
+
+def resolve_fg_numbers(tok_ov: Optional[int], stp_ov: Optional[int], fg_data: Dict[str, Any]) -> Tuple[int, int, int]:
+    cur_tok = max(0, int(tok_ov if tok_ov is not None else fg_data.get("last_actual_tokens", 0)))
+    prev_tok = int(fg_data.get("prev_actual_tokens", 0)) if tok_ov is None else 0
+    steps = max(0, int(stp_ov if stp_ov is not None else (fg_data.get("steps") or fg_data.get("fallback_steps", 0))))
+    return cur_tok, prev_tok, steps
+
+def select_cell_ops(zone: str, intent: str, track: str, file_count: int, track_ops: Tuple[str, ...]) -> Tuple[str, ...]:
+    if zone == "Z3" or intent == "AUDIT_RO":
+        return ()
+    if track == "DOC_TRACK":
+        return ("OP_DOC_ALIGN",) if (not track_ops or "OP_DOC_ALIGN" in track_ops) else ()
+    if zone in ("Z1", "Z2") or file_count >= 3:
+        preferred = ("ISOLATED_SUBAGENT_SLICE", "SURGICAL_LOCAL_PATCH", "TEST_PORTFOLIO_OPTIMIZE")
+        return tuple(o for o in preferred if not track_ops or o in track_ops)
+    return track_ops or ("SURGICAL_LOCAL_PATCH", "DECOMPOSITION_HELPER_EXTRACT", "TEST_PORTFOLIO_OPTIMIZE", "ISOLATED_SUBAGENT_SLICE")
+
+def evaluate_tier1_pairs(base_pairs: Tuple[Tuple[str, float], ...], curr_pairs: Tuple[Tuple[str, float], ...]) -> Tuple[List[str], bool]:
+    regressions, improved = [], False
+    for (name, b_val), (_, c_val) in zip(base_pairs, curr_pairs):
+        if not (_math.isfinite(b_val) and _math.isfinite(c_val)):
+            regressions.append(f"{name}:non_finite")
+        elif c_val + 1e-12 < b_val:
+            regressions.append(f"{name}:{b_val:.4f}->{c_val:.4f}")
+        elif c_val > b_val + 1e-12:
+            improved = True
+    return regressions, improved

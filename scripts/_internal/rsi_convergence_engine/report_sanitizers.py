@@ -1,25 +1,24 @@
 # -*- coding: utf-8 -*-
-"""Sanitizzatori fail-closed per report mutation, SAST, coverage e DAST."""
+"""Sanitizzatori fail-closed per report mutation, SAST, coverage, DAST e cache sonde GT-14."""
 
 from __future__ import annotations
 
+import inspect
 import json
+import math
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
 
-from _internal.rsi_convergence_engine.lane_audit_helpers import verify_external_report_hmac
-from _internal.rsi_convergence_engine.report_sanitizers_dast import (  # noqa: F401
-    _DAST_FAIL_FLAG_REASONS,
-    _as_nonneg_int_dast as _as_nonneg_int,
-    _dast_fail_detail,
-    _dast_report_passed,
-    _exit_code_ok_dast as _exit_code_ok,
-    _extract_dast_holdout,
-    _has_dast_blockers,
-    _inspect_nested_holdout,
-    _is_valid_num_dast as _is_valid_num,
-    audit_dast_report_payload_impl,
+from _internal.nk_common.io import compute_staging_manifest_sha256
+from _internal.nk_common.nvme_storage_guards import repo_path_hash12
+from _internal.nk_common.tas_ssot_io import (
+    build_evidence_cache_key,
+    compute_prod_tree_fingerprint,
+    hash_sequence,
+    read_cached_evidence,
+    write_cached_evidence,
 )
+from _internal.rsi_convergence_engine.profiles import verify_external_report_hmac
 
 MIN_KILL_RATE_FLOOR: float = 0.80
 
@@ -32,6 +31,127 @@ _BENCH_COV_KEYS: Tuple[str, ...] = (
     "true_branch_coverage_pct",
     "combined_coverage_pct",
 )
+
+_DAST_FAIL_FLAG_REASONS: Tuple[Tuple[str, str], ...] = (
+    ("timed_out", "TIMEOUT"),
+    ("memory_exceeded", "MEMORY_EXCEEDED"),
+    ("is_dry_run", "DRY_RUN"),
+    ("dry_run", "DRY_RUN"),
+)
+
+
+def _is_valid_num_dast(val: Any) -> bool:
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, int):
+        return True
+    return isinstance(val, float) and math.isfinite(val)
+
+
+def _as_nonneg_int_dast(val: Any) -> Optional[int]:
+    if not _is_valid_num_dast(val):
+        return None
+    fval = float(val)
+    return int(fval) if fval >= 0.0 else None
+
+
+def _exit_code_ok_dast(payload: Dict[str, Any], *, allow_none: bool = True) -> bool:
+    if "exit_code" not in payload or payload["exit_code"] is None:
+        return allow_none
+    ec = payload["exit_code"]
+    return isinstance(ec, int) and not isinstance(ec, bool) and ec == 0
+
+
+_is_valid_num = _is_valid_num_dast
+_as_nonneg_int = _as_nonneg_int_dast
+_exit_code_ok = _exit_code_ok_dast
+
+
+def _inspect_nested_holdout(hv: Any) -> Tuple[int, bool]:
+    if not isinstance(hv, dict):
+        return 1, True
+    for key in ("f_holdout", "holdout_failed", "holdout_failures", "deception_gaming_count", "unresolved_count"):
+        if hv.get(key) is None:
+            continue
+        parsed = _as_nonneg_int_dast(hv[key])
+        if parsed is None or parsed > 0:
+            return (1 if parsed is None else parsed), True
+    hv_status = str(hv.get("status", "")).strip().upper()
+    if hv.get("passed") is False or hv_status in ("FAIL", "ERROR", "HALT", "TAMPERED"):
+        return 1, True
+    return 0, False
+
+
+def _extract_dast_holdout(payload: Dict[str, Any]) -> Tuple[int, bool]:
+    if payload.get("holdout_passed") is False:
+        return 1, True
+    for key in ("f_holdout", "holdout_failed", "holdout_failures"):
+        if payload.get(key) is not None:
+            parsed = _as_nonneg_int_dast(payload[key])
+            return (1, True) if parsed is None else (parsed, parsed > 0)
+    if payload.get("holdout_verification") is not None:
+        return _inspect_nested_holdout(payload["holdout_verification"])
+    return 0, False
+
+
+def _has_dast_blockers(payload: Dict[str, Any], status_up: str) -> bool:
+    for k in ("timed_out", "memory_exceeded"):
+        if k in payload and payload.get(k) in (True, None):
+            return True
+    if payload.get("is_dry_run") is True or payload.get("dry_run") is True or status_up == "DRY_RUN":
+        return True
+    if "status" in payload and (payload.get("status") is None or status_up != "PASS"):
+        return True
+    return payload.get("passed") is False
+
+
+def _dast_report_passed(payload: Dict[str, Any], status_up: str) -> bool:
+    if _has_dast_blockers(payload, status_up):
+        return False
+    _, holdout_failed = _extract_dast_holdout(payload)
+    if holdout_failed:
+        return False
+    if payload.get("passed") is True and payload.get("success") is not False:
+        return "status" in payload and status_up == "PASS" and _exit_code_ok_dast(payload, allow_none=True)
+    return (
+        payload.get("success") is True
+        and _exit_code_ok_dast(payload, allow_none=False)
+        and payload.get("timed_out") is False
+        and payload.get("memory_exceeded") is False
+    )
+
+
+def _dast_fail_detail(payload: Dict[str, Any], status_up: str) -> str:
+    if "status" in payload and (payload.get("status") is None or not str(payload.get("status", "")).strip()):
+        return "EMPTY_OR_NONE_STATUS"
+    for flag_key, reason in _DAST_FAIL_FLAG_REASONS:
+        if payload.get(flag_key) is True:
+            return reason
+    _, holdout_failed = _extract_dast_holdout(payload)
+    if holdout_failed:
+        return "HOLDOUT_FAILED"
+    if status_up and status_up != "PASS":
+        return status_up
+    return f"exit_code={payload.get('exit_code')}" if "exit_code" in payload else "MISSING_PASS_EVIDENCE"
+
+
+def audit_dast_report_payload_impl(
+    dast_report: Optional[Any],
+    load_fn: Callable[..., Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]],
+    *,
+    repo_root: Optional[Union[str, Path]] = None,
+    require_hmac: bool = False,
+) -> Dict[str, Any]:
+    """Valuta un report JSON o dict prodotto da dast_sandbox_runner (zero falso green)."""
+    payload, early = load_fn(dast_report, "DAST", domain="dast", repo_root=repo_root, require_hmac=require_hmac)
+    if early is not None or payload is None:
+        return {**early, "f_holdout": 0} if early is not None else {"passed": False, "skipped": False, "f_holdout": 0, "high_findings": 1, "violations": ["DAST report assente."]}
+    raw_status = payload.get("status", "")
+    status_up = "" if raw_status is None else str(raw_status).strip().upper()
+    f_holdout, _ = _extract_dast_holdout(payload)
+    if _dast_report_passed(payload, status_up):
+        return {"passed": True, "skipped": False, "f_holdout": f_holdout, "high_findings": 0, "violations": []}
+    return {"passed": False, "skipped": False, "f_holdout": f_holdout, "high_findings": 1, "violations": [f"DAST report fallito o incompleto: status={_dast_fail_detail(payload, status_up)}."]}
 
 
 def _has_invalid_status(payload: Dict[str, Any], allowed: Tuple[str, ...] = ("PASS",)) -> Tuple[bool, str]:
@@ -250,5 +370,158 @@ def audit_coverage_report_payload(coverage_report: Optional[Any], *, repo_root: 
 
 
 def audit_dast_report_payload(dast_report: Optional[Any], *, repo_root: Optional[Union[str, Path]] = None, require_hmac: bool = False) -> Dict[str, Any]:
-    """Valuta un report JSON o dict prodotto da dast_sandbox_runner delegando a report_sanitizers_dast."""
+    """Valuta un report JSON o dict prodotto da dast_sandbox_runner."""
     return audit_dast_report_payload_impl(dast_report, _load_json_report_dict, repo_root=repo_root, require_hmac=require_hmac)
+
+
+def _compute_probe_staging_sha_checked(stg_dir: Path, excl_lanes: Optional[bool]) -> Tuple[str, bool]:
+    excl = (stg_dir.name == ".staging") if excl_lanes is None else bool(excl_lanes)
+    try:
+        return compute_staging_manifest_sha256(stg_dir, exclude_lanes=excl), True
+    except (OSError, ValueError):
+        return "", False
+
+
+def _build_probe_cache_key_checked(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], command_kind: str,
+    targets: Sequence[str], args: Sequence[str], *, lane_id: Optional[str] = None, profile: str = "gt14",
+) -> Tuple[str, str, bool]:
+    stg_sha, hash_ok = _compute_probe_staging_sha_checked(stg_dir, excl_lanes)
+    if not hash_ok:
+        return "", "", False
+    eff_excl = (stg_dir.name == ".staging") if excl_lanes is None else bool(excl_lanes)
+    eff_args = [
+        *(str(a) for a in args),
+        f"stg_dir={Path(stg_dir).as_posix()}",
+        f"excl_lanes={eff_excl}",
+        f"profile={profile}",
+    ]
+    key = build_evidence_cache_key(
+        repo_hash12=repo_path_hash12(root), lane_id=lane_id, staging_manifest_sha256=stg_sha,
+        command_kind=command_kind, targets_hash=hash_sequence(targets), args_hash=hash_sequence(eff_args),
+        profile=profile, prod_tree_fingerprint=compute_prod_tree_fingerprint(root),
+    )
+    return key, stg_sha, True
+
+
+def build_probe_cache_key(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], command_kind: str,
+    targets: Sequence[str], args: Sequence[str], *, lane_id: Optional[str] = None, profile: str = "gt14",
+) -> Tuple[str, str]:
+    """Costruisce (cache_key, staging_manifest_sha256) deterministico per le sonde GT-14."""
+    key, stg_sha, _ok = _build_probe_cache_key_checked(
+        root, stg_dir, excl_lanes, command_kind, targets, args, lane_id=lane_id, profile=profile,
+    )
+    return key, stg_sha
+
+
+def read_cached_probe_result(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], command_kind: str,
+    targets: Sequence[str], args: Sequence[str], *, lane_id: Optional[str] = None,
+    profile: str = "gt14", strict_holdout: bool = False, verify_holdout: bool = False, no_cache: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Legge un risultato sonda firmato 'cache'; ritorna None su holdout/no_cache/miss/errore manifest."""
+    eff_holdout = bool(strict_holdout or verify_holdout)
+    if eff_holdout or no_cache:
+        return None
+    cache_key, stg_sha, hash_ok = _build_probe_cache_key_checked(
+        root, stg_dir, excl_lanes, command_kind, targets, args, lane_id=lane_id, profile=profile,
+    )
+    if not hash_ok or not cache_key:
+        return None
+    cached = read_cached_evidence(
+        root, cache_key, command_kind=command_kind,
+        staging_manifest_sha256=stg_sha, lane_id=lane_id, verify_holdout=eff_holdout, no_cache=no_cache,
+    )
+    if isinstance(cached, dict) and (cached.get("passed") is True or cached.get("status") == "PASS"):
+        return dict(cached)
+    return None
+
+
+def write_cached_probe_result(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], command_kind: str,
+    targets: Sequence[str], args: Sequence[str], payload: Dict[str, Any], *, lane_id: Optional[str] = None,
+    profile: str = "gt14", strict_holdout: bool = False, verify_holdout: bool = False, no_cache: bool = False,
+) -> bool:
+    """Scrive un risultato sonda PASS firmato 'cache'; rifiuta sempre holdout, no_cache o errori manifest."""
+    eff_holdout = bool(strict_holdout or verify_holdout)
+    if eff_holdout or no_cache or not isinstance(payload, dict):
+        return False
+    if not (payload.get("passed") is True or payload.get("status") == "PASS"):
+        return False
+    cache_key, stg_sha, hash_ok = _build_probe_cache_key_checked(
+        root, stg_dir, excl_lanes, command_kind, targets, args, lane_id=lane_id, profile=profile,
+    )
+    if not hash_ok or not cache_key:
+        return False
+    return write_cached_evidence(
+        root, cache_key, payload, command_kind=command_kind,
+        staging_manifest_sha256=stg_sha, lane_id=lane_id, verify_holdout=eff_holdout, no_cache=no_cache,
+    )
+
+
+def _call_invoke_qbm_fn(
+    invoke_qbm_fn: Callable[..., Any], root: Path, load_probe_fn: Callable[..., Any],
+    lane_id: Optional[str], eff_no_cache: bool,
+) -> Any:
+    try:
+        params = inspect.signature(invoke_qbm_fn).parameters
+        accepts_nc = "no_cache" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        accepts_nc = False
+    if accepts_nc:
+        return invoke_qbm_fn(root, load_probe_fn, lane_id, no_cache=eff_no_cache)
+    return invoke_qbm_fn(root, load_probe_fn, lane_id)
+
+
+def cached_bundle_test_measure(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], strict_verify: bool,
+    dast_test_report: Optional[Dict[str, Any]], needs_cov_fn: Callable[[bool, Optional[Dict[str, Any]]], bool],
+    invoke_qbm_fn: Callable[[Path, Callable[..., Any], Optional[str]], Any],
+    format_rep_fn: Callable[[Dict[str, Any]], Dict[str, Any]], load_probe_fn: Callable[..., Any],
+    *, is_temp_ws: bool, lane_id: Optional[str] = None,
+    strict_holdout: bool = False, verify_holdout: bool = False, no_cache: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Riutilizza test_report/coverage firmato 'cache' se holdout/strict_verify non sono attivi."""
+    if is_temp_ws or not needs_cov_fn(strict_verify, dast_test_report):
+        return dast_test_report
+    eff_no_cache = bool(no_cache) or bool(strict_verify)
+    args_toks = (f"lane={lane_id or ''}", "cov=True")
+    cached = read_cached_probe_result(
+        root, stg_dir, excl_lanes, "gt14_cov_test_report", ("tests",), args_toks,
+        lane_id=lane_id, strict_holdout=strict_holdout, verify_holdout=verify_holdout, no_cache=eff_no_cache,
+    )
+    if isinstance(cached, dict) and int(cached.get("tests_total", 0)) > 0 and cached.get("status") == "PASS":
+        return cached
+    live = _call_invoke_qbm_fn(invoke_qbm_fn, root, load_probe_fn, lane_id, eff_no_cache)
+    if not (isinstance(live, dict) and int(live.get("unit_tests_total", 0)) > 0):
+        return dast_test_report
+    formatted = format_rep_fn(live)
+    write_cached_probe_result(
+        root, stg_dir, excl_lanes, "gt14_cov_test_report", ("tests",), args_toks, formatted,
+        lane_id=lane_id, strict_holdout=strict_holdout, verify_holdout=verify_holdout, no_cache=eff_no_cache,
+    )
+    return formatted
+
+
+def cached_dast_overlay_probe(
+    root: Path, stg_dir: Path, excl_lanes: Optional[bool], verify_holdout: bool,
+    strict_holdout: bool, no_cache: bool,
+    run_fn: Callable[[], Tuple[Dict[str, Any], Optional[Dict[str, Any]]]], *, lane_id: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Esegue DAST overlay con bypass cache obbligatorio su verify_holdout/strict_holdout."""
+    args_toks = (f"lane={lane_id or ''}", "dast_overlay")
+    cached = read_cached_probe_result(
+        root, stg_dir, excl_lanes, "gt14_dast_overlay", ("tests",), args_toks,
+        lane_id=lane_id, strict_holdout=strict_holdout, verify_holdout=verify_holdout, no_cache=no_cache,
+    )
+    if isinstance(cached, dict) and isinstance(cached.get("dast_res"), dict):
+        return dict(cached["dast_res"]), cached.get("test_report")
+    dast_res, test_rep = run_fn()
+    if isinstance(dast_res, dict) and dast_res.get("passed") is True:
+        write_cached_probe_result(
+            root, stg_dir, excl_lanes, "gt14_dast_overlay", ("tests",), args_toks,
+            {"passed": True, "status": "PASS", "dast_res": dast_res, "test_report": test_rep},
+            lane_id=lane_id, strict_holdout=strict_holdout, verify_holdout=verify_holdout, no_cache=no_cache,
+        )
+    return dast_res, test_rep

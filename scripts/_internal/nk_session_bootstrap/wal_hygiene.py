@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Gestione mutex canonico 2PC e bonifica/quarantena file WAL."""
+"""Gestione mutex canonico 2PC, bonifica/quarantena WAL e integrita session_anchor.jsonl."""
 
 from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from ..nk_common import win32_mutex as _nk_mutex
-from ..nk_common.staging_manifest import is_reparse_entry
-from ..nk_common.transcript_io import wal_bucket_hash
+from ..nk_common import nvme_storage_guards as _nk_mutex
+from ..nk_common.io import atomic_write_text, is_reparse_entry
+from ..nk_common.nvme_base_cache import safe_rmtree
+from ..nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, get_repo_batch_mutex_name
+from ..nk_common.transcript_guards import wal_bucket_hash
 from . import constants as _consts
+
+_WAL_JSON_EXC = (OSError, json.JSONDecodeError, ValueError, TypeError)
 
 
 def _dir_has_wal_entries(scan_dir: Path) -> bool:
@@ -294,3 +299,236 @@ def purge_stale_wal_files(
     if quarantined_paths:
         res["quarantined_files"] = quarantined_paths
     return res
+
+
+def safe_remove_dir(dir_path: Path) -> bool:
+    """Rimuove un albero di directory scollegando prima junction e reparse point."""
+    return safe_rmtree(dir_path)
+
+
+def safe_remove_file(file_path: Path) -> bool:
+    """Rimuove un singolo file gestendo gli attributi readonly su Windows."""
+    if not file_path.exists():
+        return True
+    try:
+        os.chmod(file_path, stat.S_IWRITE)
+        file_path.unlink()
+        return True
+    except OSError:
+        return not file_path.exists()
+
+
+def canonical_wal_directories(workspace_root: Path) -> Tuple[Path, ...]:
+    """Restituisce l'elenco chiuso delle directory .wal canoniche."""
+    return (
+        workspace_root / ".wal",
+        workspace_root / "scripts" / ".wal",
+        workspace_root / "scripts" / "schemas" / ".wal",
+        workspace_root / "tests" / ".wal",
+        workspace_root / "nk_genome" / ".wal",
+        workspace_root / "nk_tracking" / ".wal",
+        workspace_root / ".agents" / ".wal",
+        workspace_root / ".staging" / ".wal",
+    )
+
+
+def is_wal_filename(fname: str) -> bool:
+    """True se il nome appartiene a un file WAL."""
+    return fname.endswith(".wal") or fname.endswith(".wal_2pc.jsonl") or ".wal_tmp" in fname
+
+
+def is_committed_wal(wal_file: Path) -> bool:
+    """True solo se l'ultimo record valido del file WAL e COMMITTED."""
+    try:
+        raw = wal_file.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    if not raw:
+        return False
+    try:
+        obj = json.loads(raw)
+        return isinstance(obj, dict) and str(obj.get("state", "")).strip().upper() == "COMMITTED"
+    except _WAL_JSON_EXC:
+        obj = None
+    for ln in reversed(raw.splitlines()):
+        if not (ln_s := ln.strip()):
+            continue
+        try:
+            rec = json.loads(ln_s)
+        except _WAL_JSON_EXC:
+            return False
+        return isinstance(rec, dict) and str(rec.get("state", "")).strip().upper() == "COMMITTED"
+    return False
+
+
+def _collect_dir_wal_files(
+    checker: Any, target_dir: Path, quarantine_dir: Optional[Path], seen: Set[Path], out: List[Path],
+) -> None:
+    try:
+        with os.scandir(target_dir) as it:
+            for entry in it:
+                fpath = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False) or not entry.is_file(follow_symlinks=False):
+                    continue
+                if not checker._is_wal_filename(entry.name) or is_reparse_entry(fpath):
+                    continue
+                if quarantine_dir is not None and fpath.parent.resolve() == quarantine_dir:
+                    continue
+                if fpath not in seen:
+                    seen.add(fpath)
+                    out.append(fpath)
+    except OSError:
+        return
+
+
+def scan_workspace_once(checker: Any) -> Tuple[List[Path], List[Path], List[Path]]:
+    """Scansiona con os.scandir piatto solo le directory .wal canoniche."""
+    if checker._cached_walk is not None:
+        return checker._cached_walk
+    wal_files: List[Path] = []
+    wal_dirs: List[Path] = []
+    seen: Set[Path] = set()
+    quarantine_dir = (checker.workspace_root / ".wal" / "quarantine").resolve()
+    for wdir in checker._canonical_wal_directories():
+        if wdir.exists() and wdir.is_dir() and not is_reparse_entry(wdir):
+            wal_dirs.append(wdir)
+            _collect_dir_wal_files(checker, wdir, quarantine_dir, seen, wal_files)
+    for shallow_dir in (checker.workspace_root, checker.workspace_root / ".staging", checker.tracking_dir):
+        if shallow_dir.exists() and shallow_dir.is_dir() and not is_reparse_entry(shallow_dir):
+            _collect_dir_wal_files(checker, shallow_dir, None, seen, wal_files)
+    checker._cached_walk = ([], wal_files, wal_dirs)
+    return checker._cached_walk
+
+
+def _is_stale_uncommitted_wal(checker: Any, f_path: Path, quarantine_dir: Path, now: float, ttl_seconds: float) -> bool:
+    try:
+        if is_reparse_entry(f_path) or f_path.parent.resolve() == quarantine_dir or not f_path.exists():
+            return False
+        return (now - f_path.stat().st_mtime) > ttl_seconds and not checker._is_committed_wal(f_path)
+    except OSError:
+        return False
+
+
+def _quarantine_or_remove_wal(wf: Path, quarantine_dir: Path, can_q: bool, stamp_ns: int, idx: int) -> Tuple[bool, bool]:
+    if can_q:
+        try:
+            dest = quarantine_dir / f"{wf.name}.{stamp_ns}_{idx}.quarantine"
+            while dest.exists():
+                idx += 1
+                dest = quarantine_dir / f"{wf.name}.{stamp_ns}_{idx}.quarantine"
+            os.replace(wf, dest)
+            return True, True
+        except OSError:
+            pass
+    return safe_remove_file(wf), False
+
+
+def _ensure_wal_quarantine(root_wal_dir: Path, quarantine_dir: Path, has_stale: bool) -> bool:
+    if not has_stale or is_reparse_entry(root_wal_dir) or is_reparse_entry(quarantine_dir):
+        return False
+    try:
+        quarantine_dir.mkdir(parents=True, exist_ok=True)
+        return quarantine_dir.is_dir() and not is_reparse_entry(quarantine_dir)
+    except OSError:
+        return False
+
+
+def _purge_stale_wal_batch(
+    checker: Any, root_wal_dir: Path, quarantine_dir: Path, stale: List[Path], stale_wal_dirs: List[Path],
+) -> Tuple[int, int]:
+    purged, quarantined = 0, 0
+    with FailClosedNamedMutex(get_repo_batch_mutex_name(checker.workspace_root), wait_ms=3000):
+        can_q = _ensure_wal_quarantine(root_wal_dir, quarantine_dir, bool(stale))
+        stamp_ns = time.time_ns()
+        for idx, wf in enumerate(stale):
+            ok, did_q = _quarantine_or_remove_wal(wf, quarantine_dir, can_q, stamp_ns, idx)
+            purged += int(ok)
+            quarantined += int(ok and did_q)
+        for wd in stale_wal_dirs:
+            try:
+                if not is_reparse_entry(wd) and wd.resolve() != root_wal_dir and wd.exists() and not any(wd.iterdir()):
+                    safe_remove_dir(wd)
+            except OSError:
+                continue
+    return purged, quarantined
+
+
+def check_and_purge_stale_wals(checker: Any, auto_fix: bool, ttl_seconds: float = 60.0) -> Dict[str, Any]:
+    """Scansiona le directory .wal canoniche e mette in quarantena i WAL scaduti sotto mutex L1."""
+    now = time.time()
+    root_wal_dir = (checker.workspace_root / ".wal").resolve()
+    quarantine_dir = (root_wal_dir / "quarantine").resolve()
+    _, wal_candidates, stale_wal_dirs = checker._scan_workspace_once()
+    stale = [fp for fp in wal_candidates if _is_stale_uncommitted_wal(checker, fp, quarantine_dir, now, ttl_seconds)]
+    purged, quarantined = (0, 0)
+    if auto_fix and (stale or stale_wal_dirs):
+        purged, quarantined = _purge_stale_wal_batch(checker, root_wal_dir, quarantine_dir, stale, stale_wal_dirs)
+    return {
+        "passed": True if auto_fix else (len(stale) == 0),
+        "ttl_seconds": ttl_seconds,
+        "stale_wals_detected": len(stale),
+        "purged_count": purged,
+        "quarantined_count": quarantined,
+    }
+
+
+def _write_anchor_atomic(anchor_path: Path, text: str, workspace_root: Path) -> None:
+    h_mtx = get_named_mutex_name(workspace_root.resolve(), "Global\\NK_HandoffState", chars=16)
+    f_mtx = get_named_mutex_name(anchor_path.resolve(), "Global\\NK_FileLock", chars=64)
+    with FailClosedNamedMutex(h_mtx, wait_ms=2000), FailClosedNamedMutex(f_mtx, wait_ms=2000):
+        ok, err = atomic_write_text(anchor_path, text)
+        if not ok:
+            raise OSError(err or f"Atomic write failed for {anchor_path}")
+
+
+def _validate_anchor_jsonl(checker: Any, auto_fix: bool) -> Tuple[bool, List[str]]:
+    valid: List[str] = []
+    seen: Set[str] = set()
+    had_invalid = False
+    try:
+        lines = checker.anchor_file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        return False, [f"Error reading session_anchor.jsonl: {exc}"]
+    for line in lines:
+        s = line.strip()
+        if not s or s in seen:
+            had_invalid = True
+            continue
+        try:
+            json.loads(s)
+            seen.add(s)
+            valid.append(s)
+        except json.JSONDecodeError:
+            had_invalid = True
+    if not had_invalid:
+        return True, []
+    if auto_fix and valid:
+        _write_anchor_atomic(checker.anchor_file, "\n".join(valid) + "\n", checker.workspace_root)
+        return True, ["Sanitized session_anchor.jsonl."]
+    msg = "session_anchor.jsonl contains corrupted JSONL." if not valid else "session_anchor.jsonl contains corrupted or duplicate JSONL entries."
+    return False, [msg]
+
+
+def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
+    """Verifica esistenza e validita JSONL di session_anchor.jsonl."""
+    passed, details = True, []
+    if not checker.anchor_file.exists():
+        if auto_fix:
+            checker.anchor_file.parent.mkdir(parents=True, exist_ok=True)
+            entry = {"event": "PREFLIGHT_HEALTH_CHECK_INITIALIZED", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "status": "INITIALIZED"}
+            _write_anchor_atomic(checker.anchor_file, json.dumps(entry) + "\n", checker.workspace_root)
+            details.append("Created canonical session_anchor.jsonl.")
+        else:
+            passed, details = False, ["Canonical session_anchor.jsonl is missing."]
+    else:
+        passed, d_lines = _validate_anchor_jsonl(checker, auto_fix)
+        details.extend(d_lines)
+    rogue = checker.workspace_root / "session_anchor.jsonl"
+    if rogue.exists():
+        if auto_fix:
+            safe_remove_file(rogue)
+            details.append("Removed duplicate session_anchor.jsonl from workspace root.")
+        else:
+            passed = False
+            details.append("Rogue session_anchor.jsonl found in workspace root.")
+    return {"passed": passed, "canonical_path": str(checker.anchor_file), "details": details}

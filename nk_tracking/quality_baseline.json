@@ -1,13 +1,13 @@
 {
   "_version": "1.0.0-Generation",
-  "schema_version": 2,
+  "schema_version": 3,
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-07T17:04:30.000000",
+  "last_updated": "2026-12-11T11:15:00.000000",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
-      "value": 11,
+      "value": 6,
       "direction": "higher_is_better"
     },
     "crv_macro_phases": {
@@ -15,16 +15,16 @@
       "direction": "higher_is_better"
     },
     "total_golden_tests": {
-      "value": 684,
+      "value": 909,
       "direction": "higher_is_better",
-      "description": "Totale Golden Tests certificato NK-GEN-9.2.0-CLEAN-CHECKPOINT (684 test su Grid-7 7/7 GREEN, 91/91 contratti, 0 failed, 0 skipped)"
+      "description": "Totale Golden Tests certificato NK-GEN-10.0.0-SOVEREIGN-LEAN (909 test su Grid-7 7/7 GREEN, 48/48 Red-Team, 0 failed, 0 skipped)"
     },
     "unit_tests_total": {
-      "value": 684,
+      "value": 909,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 684,
+      "value": 909,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
@@ -44,24 +44,24 @@
       "direction": "lower_is_better"
     },
     "pytest_duration_s": {
-      "value": 27.79,
+      "value": 27.26,
       "threshold_max": 28.0,
       "direction": "lower_is_better",
-      "description": "Full 684-test Grid-7 suite <= 28.0s (NVMe isolato, 10 worker)"
+      "description": "Full 909-test Grid-7 suite <= 28.0s (NVMe isolato, 10 worker)"
     },
     "statement_coverage_pct": {
-      "value": 91.28,
-      "threshold_min": 91.28,
+      "value": 92.16,
+      "threshold_min": 92.16,
       "direction": "higher_is_better"
     },
     "true_branch_coverage_pct": {
-      "value": 82.8,
-      "threshold_min": 82.8,
+      "value": 85.43,
+      "threshold_min": 85.43,
       "direction": "higher_is_better"
     },
     "combined_coverage_pct": {
-      "value": 88.87,
-      "threshold_min": 88.87,
+      "value": 90.22,
+      "threshold_min": 90.22,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
@@ -69,7 +69,7 @@
       "direction": "lower_is_better"
     },
     "pytest_coverage_duration_s": {
-      "value": 30.6,
+      "value": 36.86,
       "threshold_max": 60.0,
       "direction": "lower_is_better"
     }
@@ -180,6 +180,48 @@
         "combined_coverage_pct": 88.87
       },
       "reason": "NK-GEN-9.2.0-CLEAN-CHECKPOINT: Waves 0-6 RSI & GT-14, 684/684 PASS (100.0%), stmt 91.28%, true_branch 82.80%, combined 88.87%, diff-aware mutation kill rate 93.87% (291/310)."
+    },
+    {
+      "timestamp": "2026-12-08T00:00:00.000000",
+      "milestone": "NK-GEN-10.0.0-W0-FOUNDATION",
+      "metrics": {
+        "total_golden_tests": 687,
+        "unit_tests_total": 687,
+        "unit_tests_passed": 687,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 27.79,
+        "pytest_coverage_duration_s": 30.6,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.28,
+        "true_branch_coverage_pct": 82.81,
+        "combined_coverage_pct": 88.88
+      },
+      "reason": "NK-GEN-10.0.0-W0-FOUNDATION: 687/687 PASS (100.0%), stmt 91.28%, true_branch 82.81%, combined 88.88%; QBM Schema v3 (bounded Grid-7/inventory ratchet), Self-Brick Unlock 600 LOC, Fix D15 Z2/Z3, C4 Full-TCB governance_lock + HMAC, Blocker #3."
+    },
+    {
+      "timestamp": "2026-12-11T11:15:00.000000",
+      "milestone": "NK-GEN-10.0.0-SOVEREIGN-LEAN",
+      "metrics": {
+        "total_golden_tests": 909,
+        "unit_tests_total": 909,
+        "unit_tests_passed": 909,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 27.26,
+        "pytest_coverage_duration_s": 36.86,
+        "skills_audited": 6,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 92.16,
+        "true_branch_coverage_pct": 85.43,
+        "combined_coverage_pct": 90.22
+      },
+      "reason": "NK-GEN-10.0.0-SOVEREIGN-LEAN: Waves 0-6 complete (172 .py, 17 top-level scripts/_boot.py, 6 skills, 4 agents, 2 profiles, 3 unified locks, ADR-0001, 48/48 Red-Team T01..T48, 909/909 Grid-7 100.0%, stmt 92.16%, true_branch 85.43%, combined 90.22%)."
     }
   ]
 }

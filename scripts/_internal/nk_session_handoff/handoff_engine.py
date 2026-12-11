@@ -3,38 +3,245 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
+from _internal.nk_common import resolve_facade_attr
+from _internal.nk_common.commit_train_store import read_commit_train_head
 from _internal.nk_common.epistemic_firewall_rules import redact_pii_deterministic
-from _internal.nk_common.facade_boot import resolve_facade_attr
-from _internal.nk_session_handoff.anchor_store import (  # noqa: F401
-    ANCHOR_MAX_LINES, SESSION_RETENTION_LIMIT, Win32NamedMutex, _append_anchor_record, _build_and_append_anchor, _compute_workspace_state_sha256,
-    _eff_ws_root, _extract_2pc_promo_candidate, _is_consecutive_idle_duplicate, _parse_checkpoint_turn, _read_latest_2pc_promotion_milestone,
-    _resolve_anchor_file_path, _resolve_own_anchor_milestone, _resolve_own_anchor_milestone_with_ts, _scan_last_fsm_checkpoint,
-    _write_anchor_line_with_rotation, _write_single_anchor_target, get_repo_batch_mutex_name, prune_session_tracking_dirs,
-    record_fsm_checkpoint, record_idle_checkpoint_anchor, record_wave_dispatch_anchor, record_wave_dispatch_from_raw,
-    resume_from_anchor, write_bytes_via_2pc_locked,
+from _internal.nk_common.io import atomic_write_bytes, is_reparse_entry
+from _internal.nk_common.lane_registry import list_active_lanes
+from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name
+from _internal.nk_common.paths import iter_hooks_temp_dir_candidates
+from _internal.nk_session_handoff import (  # noqa: F401
+    ANCHOR_MAX_LINES, _append_anchor_record, _build_and_append_anchor,
+    _eff_ws_root, _parse_checkpoint_turn, _resolve_anchor_file_path, _scan_last_fsm_checkpoint,
+    _write_anchor_line_with_rotation, _write_single_anchor_target, extract_transcript_telemetry_v2,
+    record_fsm_checkpoint, record_idle_checkpoint_anchor, record_wave_dispatch_anchor,
+    record_wave_dispatch_from_raw, resume_from_anchor,
 )
 from _internal.nk_session_handoff.constants import (  # noqa: F401
     DEFAULT_MILESTONE_ID, HANDOFF_VERSION, _PLACEHOLDER_MILESTONES, _drift_response, _extract_patch_notes_milestone, _idle_anchor_state_key,
-    _is_fsm_checkpoint_rec, _is_meaningful_milestone, _iter_anchor_lines_reversed, _workspace_root, resolve_session_tracking_dir,
+    _is_fsm_checkpoint_rec, _is_meaningful_milestone, _iter_anchor_lines_reversed, _workspace_root, compile_envelope_v2_markdown,
+    resolve_session_tracking_dir,
 )
-from _internal.nk_session_handoff.ecosystem_helpers import _clean_str, _load_json_dict, _read_tail_lines, _scrub_handoff_free_text  # noqa: F401
-from _internal.nk_session_handoff.ecosystem_scanner import _scan_ecosystem_snapshots_detailed, build_staging_diffs_for_continuation  # noqa: F401
-from _internal.nk_session_handoff.lane_isolation import verify_anchor_commit_train_coherence  # noqa: F401
-from _internal.nk_session_handoff.session_state import _compute_staging_state_sha256, _parse_optional_turn, _parse_ts_ns_value, _read_baseline_pass_rate
-from _internal.nk_session_handoff.templates_compiler import compile_envelope_v2_markdown
-from _internal.nk_session_handoff.transcript_cursor import extract_transcript_telemetry_v2
+from _internal.nk_session_handoff.ecosystem_scanner import (  # noqa: F401
+    _clean_str, _load_json_dict, _read_tail_lines, _scan_ecosystem_snapshots_detailed, _scrub_handoff_free_text,
+    build_staging_diffs_for_continuation,
+)
+from _internal.nk_session_handoff.session_state import (  # noqa: F401
+    SESSION_RETENTION_LIMIT, Win32NamedMutex, _compute_staging_state_sha256, _compute_workspace_state_sha256,
+    _parse_optional_turn, _parse_ts_ns_value, _read_baseline_pass_rate,
+    get_repo_batch_mutex_name, prune_session_tracking_dirs, write_bytes_via_2pc_locked,
+)
 
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
+_FASTGUARD_PROTECT_TTL_SEC: float = 3600.0
 _VALID_RSI_STATUSES = frozenset(("CONVERGED_OPTIMAL", "REFINING", "ROLLED_BACK", "ABORTED_OSCILLATION"))
 _BRIEF_ID_V2_RE = re.compile(r"^IB-\d{8}-[A-Z0-9]{6}$")
 _FREE_TEXT_SCRUB_KEYS = frozenset(("first_section_title", "first_section_excerpt", "diff_patch", "last_summary"))
+
+
+def _extract_2pc_promo_candidate(raw_ln: str) -> Optional[Tuple[str, int]]:
+    rec = _load_json_dict(raw_ln)
+    if rec is None or _clean_str(rec.get("event") or rec.get("event_type")) != "2PC_ATOMIC_PROMOTION":
+        return None
+    ms = _clean_str(rec.get("milestone_id") or rec.get("milestone"))
+    if not _is_meaningful_milestone(ms):
+        return None
+    return ms, _parse_ts_ns_value(rec.get("timestamp") or rec.get("ts") or rec.get("timestamp_ns"))
+
+
+def _read_latest_2pc_promotion_milestone(target_root: Path) -> Tuple[str, int]:
+    """Estrae l'ultimo milestone 2PC_ATOMIC_PROMOTION dalla coda dell'ancora globale."""
+    anchor_file = Path(target_root).resolve() / "nk_tracking" / "anchor" / "session_anchor.jsonl"
+    best_ms, best_ts, seen_no_ts = "", 0, False
+    for raw_ln in reversed(_read_tail_lines(anchor_file, max_bytes=65536)):
+        if (cand := _extract_2pc_promo_candidate(raw_ln)) is None:
+            continue
+        ms, ts_ns = cand
+        if ts_ns > best_ts:
+            best_ms, best_ts = ms, ts_ns
+        elif ts_ns == 0 and not best_ms and not seen_no_ts:
+            best_ms, seen_no_ts = ms, True
+    return best_ms, best_ts
+
+
+def _resolve_own_anchor_milestone_with_ts(own_anchor: Optional[Path]) -> Tuple[str, int]:
+    """Estrae (milestone_id, timestamp_ns) dell'ultimo record significativo nell'ancora di sessione."""
+    if own_anchor is None or not own_anchor.is_file():
+        return "", 0
+    for raw_ln in reversed(_read_tail_lines(own_anchor, max_bytes=32768)):
+        if (rec := _load_json_dict(raw_ln)) is not None and _is_meaningful_milestone(cand_ms := (rec.get("milestone_id") or rec.get("milestone"))):
+            return str(cand_ms).strip(), _parse_ts_ns_value(rec.get("timestamp") or rec.get("ts") or rec.get("timestamp_ns"))
+    return "", 0
+
+
+def _resolve_own_anchor_milestone(own_anchor: Optional[Path]) -> str:
+    return _resolve_own_anchor_milestone_with_ts(own_anchor)[0]
+
+
+def _is_consecutive_idle_duplicate(dst: Path, record: Mapping[str, Any]) -> bool:
+    """Verifica se l'ultima riga valida di dst e' un auto_checkpoint_idle identico per stato/SHA."""
+    if _clean_str(record.get("event") or record.get("event_type")) != "auto_checkpoint_idle":
+        return False
+    if not (tail_lines := _read_tail_lines(dst, max_bytes=32768)):
+        return False
+    if (last_rec := _load_json_dict(tail_lines[-1])) is None or _clean_str(last_rec.get("event") or last_rec.get("event_type")) != "auto_checkpoint_idle":
+        return False
+    return _idle_anchor_state_key(last_rec) == _idle_anchor_state_key(record)
+
+
+def _entry_mtime_ns(item: os.DirEntry[str], default_ns: int = 0) -> int:
+    """Restituisce st_mtime_ns di una DirEntry gestendo errori OS in modo piatto."""
+    try:
+        return item.stat(follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return default_ns
+
+
+def _dir_latest_activity_ns(dir_path: Path, base_mtime_ns: int) -> int:
+    """Calcola il timestamp piu' recente tra la directory e i suoi artefatti diretti."""
+    best_ns = base_mtime_ns
+    try:
+        with os.scandir(dir_path) as it:
+            items = list(it)
+    except OSError:
+        return best_ns
+    for item in items:
+        best_ns = max(best_ns, _entry_mtime_ns(item, best_ns))
+    return best_ns
+
+
+def _scan_session_dir_candidate(entry: os.DirEntry[str], sessions_dir: Path) -> Optional[Tuple[int, str, Path]]:
+    """Valuta una singola directory in nk_tracking/sessions/ restituendo (mtime_ns, name, path)."""
+    try:
+        if not entry.is_dir(follow_symlinks=False):
+            return None
+        entry_res = Path(entry.path).resolve()
+        if not entry_res.is_relative_to(sessions_dir):
+            return None
+        act_ns = _dir_latest_activity_ns(entry_res, entry.stat(follow_symlinks=False).st_mtime_ns)
+        return (act_ns, entry.name, entry_res)
+    except OSError:
+        return None
+
+
+def _select_retained_session_names(
+    candidates: List[Tuple[int, str, Path]],
+    active_conversation_id: Optional[str],
+    max_sessions: int,
+) -> Set[str]:
+    """Seleziona fino a max_sessions nomi sessione da preservare inclusa quella attiva."""
+    keep_names: Set[str] = set()
+    active_clean = str(active_conversation_id or "").strip()
+    if active_clean and any(row[1] == active_clean for row in candidates):
+        keep_names.add(active_clean)
+    for _, name, _ in candidates:
+        if len(keep_names) >= max_sessions:
+            break
+        keep_names.add(name)
+    return keep_names
+
+
+def _atomic_write_checked(target: Path, payload_bytes: bytes, label: str) -> Path:
+    if is_reparse_entry(target) or is_reparse_entry(target.parent):
+        raise OSError(f"{label} ({target}): Reparse point vietato")
+    resolved = target.resolve()
+    ok, err = atomic_write_bytes(resolved, payload_bytes, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+    if not ok:
+        raise OSError(f"{label} ({resolved}): {err}")
+    return resolved
+
+
+def write_session_isolated_files(
+    root: Union[str, Path], sess_dir: Optional[Path], filename: str,
+    payload_bytes: bytes, latest_file: Optional[Path] = None,
+    *, already_locked: bool = False,
+) -> Optional[Path]:
+    """Scrive atomicamente in sessions/<cid>/<filename> e aggiorna latest_file sotto NK_HandoffState."""
+    mutex_name = get_named_mutex_name(Path(root).resolve(), "Global\\NK_HandoffState", chars=16)
+    sess_written: Optional[Path] = None
+    lock_ctx = contextlib.nullcontext() if already_locked else FailClosedNamedMutex(mutex_name, wait_ms=2000)
+    with lock_ctx:
+        if sess_dir is not None:
+            sess_written = _atomic_write_checked(Path(sess_dir) / filename, payload_bytes, "Scrittura isolata sessione fallita")
+        if latest_file is not None:
+            _atomic_write_checked(Path(latest_file), payload_bytes, "Scrittura puntatore handoff fallita")
+    return sess_written
+
+
+def _cid_in_lane_record(rec: Mapping[str, Any], clean_cid: str) -> bool:
+    """True se clean_cid possiede o e autorizzato sul record lane attivo."""
+    if rec.get("active") is not True:
+        return False
+    if clean_cid in (rec.get("owner_cid"), rec.get("parent_cid"), rec.get("claimed_by")):
+        return True
+    return clean_cid in (rec.get("authorized_cids") or ()) or clean_cid in (rec.get("child_cids") or ())
+
+
+def _has_active_lane_for_cid(root_res: Path, clean_cid: str) -> bool:
+    try:
+        lanes = list_active_lanes(root_res, redact_owner=False)
+    except (OSError, ValueError, TimeoutError):
+        return False
+    return any(isinstance(rec, dict) and _cid_in_lane_record(rec, clean_cid) for rec in lanes.values())
+
+
+def is_session_dir_protected(
+    root: Union[str, Path], cid: str, sess_path: Optional[Union[str, Path]] = None
+) -> bool:
+    """True se cid possiede/autorizzato su una lane attiva o ha fastguard_<cid>.json recente (<3600s)."""
+    _ = sess_path
+    clean_cid = str(cid or "").strip()
+    if not clean_cid or clean_cid.lower() == "auto" or clean_cid.startswith("default_"):
+        return False
+    if _has_active_lane_for_cid(Path(root).resolve(), clean_cid):
+        return True
+    now_ts = time.time()
+    for cand_dir in iter_hooks_temp_dir_candidates():
+        fg_file = cand_dir / f"fastguard_{clean_cid}.json"
+        try:
+            if fg_file.is_file() and (now_ts - fg_file.stat().st_mtime) < _FASTGUARD_PROTECT_TTL_SEC:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _has_anchor_commit_mismatch(rec: Mapping[str, Any], head_seq: int, head_hash: str) -> bool:
+    raw_seq = rec.get("commit_train_seq") if "commit_train_seq" in rec else rec.get("seq")
+    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) and raw_seq != head_seq:
+        return True
+    raw_hash = str(rec.get("commit_train_hash") or rec.get("last_record_hash") or "").strip()
+    return bool(raw_hash and head_hash and raw_hash.lower() != head_hash.lower())
+
+
+def verify_anchor_commit_train_coherence(
+    root: Union[str, Path], anchor_rec: Optional[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """Verifica coerenza tra record ancora e head.json di commit_train_store (verify_hmac=False)."""
+    try:
+        head = read_commit_train_head(Path(root).resolve(), verify_hmac=False)
+    except (OSError, ValueError) as exc:
+        return {"coherent": False, "status": "UNREADABLE", "head_seq": 0, "head_record_hash": "", "error": str(exc)}
+    head_seq = int(head.get("seq", 0) or 0)
+    head_hash = str(head.get("last_record_hash") or "").strip()
+    rec = anchor_rec if isinstance(anchor_rec, Mapping) else {}
+    coherent = not _has_anchor_commit_mismatch(rec, head_seq, head_hash)
+    status = "DRIFT" if not coherent else ("GENESIS" if head_seq == 0 else "COHERENT")
+    return {
+        "coherent": coherent, "status": status, "head_seq": head_seq, "head_record_hash": head_hash,
+        "last_batch_id": str(head.get("last_batch_id") or "").strip(),
+        "last_lane_id": str(head.get("last_lane_id") or "").strip(),
+    }
 
 
 def _is_nonneg_num(val: Any, *, int_only: bool = False) -> bool:
@@ -241,6 +448,7 @@ def _pick_pn_or_latest(proj_res: Path, pn_head: Mapping[str, Any], pn_ms: str, l
 def _should_use_pn_milestone(proj_res: Path, pn_head: Mapping[str, Any], pn_ms: str, promo_ms: str, promo_ts: int) -> bool:
     return bool(pn_ms) and (not promo_ms or promo_ts <= 0 or not _is_patch_notes_older(proj_res, pn_head, promo_ts))
 
+
 def _resolve_milestone_from_promo_or_pn(proj_res: Path, primary_snap: Mapping[str, Any], latest_data: Mapping[str, Any]) -> str:
     promo_ms, promo_ts = _read_latest_2pc_promotion_milestone(proj_res)
     pn_head = primary_snap.get("patch_notes_head") if isinstance(primary_snap.get("patch_notes_head"), Mapping) else {}
@@ -308,7 +516,7 @@ def _build_handoff_payload_and_manifest(hub_res: Path, proj_res: Path, cid: str,
 
 def serialize_handoff_v2(hub_root: Path, project_root: Path, mode: str = "PASSIVE_STANDBY", ecosystem_scan: bool = False, conversation_id: Optional[str] = None, transcript_path: Optional[Path] = None, active_brief_id: Optional[str] = None, target_repo_ids: Optional[Sequence[str]] = None, requirements: Optional[Sequence[Dict[str, str]]] = None, prompt_text: Optional[str] = None, milestone_id: Optional[str] = None, turn: Optional[int] = None) -> Dict[str, Any]:
     """Serializza e valida l'envelope HANDOFF_V2 con manifest v1, redazione PII e lint."""
-    from schemas.handoff_contracts import NKHandoffEnvelopeV2, compute_envelope_sha256
+    from schemas.test_grid_contracts import NKHandoffEnvelopeV2, compute_envelope_sha256
 
     if (norm_mode := str(mode or "PASSIVE_STANDBY").strip().upper()) not in ("PASSIVE_STANDBY", "ACTIVE_CONTINUATION"):
         raise ValueError(f"Mode handoff v2 non valido: {mode!r}")

@@ -1,6 +1,6 @@
 # DOM-02: Specifica, Architettura e Confine GT-14 (`v1.0.0-Generation`)
 
-## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-9.2.0-CLEAN-CHECKPOINT`)
+## 1. Perimetro e Obiettivo `DOM-02` (`NK-GEN-10.0.0-W2A-RETIRE-8PKGS`)
 
 Il dominio `DOM-02` governa ideazione, architettura backend, UX/UI di specifica, mappa AST e controllo `GT-14`.
 La separazione netta tra lettura (`NK-Arch-Specifier`) e scrittura confinata (`NK-Specifier-Agent`) mantiene chiuso il difetto `CRIT-01`.
@@ -15,7 +15,7 @@ La Wave 4 ottimizza le skill e i `6` profili agente preservando la parità `6/6`
 
 ## 2. Enforcement `GT-14`, `CRIT-01` e Isolamento `NK Proget`
 
-1. **`NK-Arch-Specifier` (`RO`):** Analizza architettura, contratti `L0`, report `preflight_health_check.py conflicts|waves` e DAG tramite `read_file` e `send_message`.
+1. **`NK-Arch-Specifier` (`RO`):** Analizza architettura, contratti `L0`, report `nk_session_bootstrap.py --preflight conflicts|waves` e DAG tramite `read_file` e `send_message`.
 2. **`NK-Specifier-Agent` (`Writer`):** Aggiorna `.staging/lanes/<lane_id>/nk_genome/` senza `run_command`, `search_web`, `generate_image` o `mcp_*`.
 3. **Chiusura `CRIT-01`:** Tutti i manifesti di dominio disabilitano `enable_mcp_tools: false` e `enable_subagent_tools: false`.
 4. **Bundle unico `GT-14`:** `scripts/rsi_convergence_engine.py --emit-gt14-bundle --with-dast` genera l'evidenza per gli auditor.
@@ -25,13 +25,13 @@ La Wave 4 ottimizza le skill e i `6` profili agente preservando la parità `6/6`
 
 | ID | Modulo Python | Funzione / `_internal/` | Ruolo Operativo |
 | :--- | :--- | :--- | :--- |
-| `P-01` | `scripts/ast_repo_mapper.py` | `_internal/ast_repo_mapper/` (`<= 350` LOC) | Genera `repo_map.md` completo (`scripts/`, `_internal/`, `schemas/`) STE100 |
-| `P-02` | `scripts/external_project_scaffolder.py` | `ExternalProjectScaffolder` (`<= 350` LOC) | Crea app in `NK Proget/Locale/<Nome>/` bloccando `NK Proget/Online/` |
-| `P-03` | `scripts/env_capability_probe.py` | `probe_environment` | Espone probe deterministico librerie e runtime |
+| `P-01` | `scripts/ast_guard_validator.py --repo-map` | `_internal/ast_repo_mapper/` (`<= 600` LOC) | Genera `repo_map.md` completo (`scripts/`, `_internal/`, `schemas/`) STE100 |
+| `P-02` | `scripts/nk_session_bootstrap.py --scaffold-external` | `ExternalProjectScaffolder` (`<= 600` LOC) | Crea app in `NK Proget/Locale/<Nome>/` bloccando `NK Proget/Online/` |
+| `P-03` | `scripts/nk_session_bootstrap.py --probe-env` | `probe_environment` | Espone probe deterministico librerie e runtime |
 
 ## 4. Criteri di Verifica `DOM-02`
 
 1. `NK-Arch-Specifier` mantiene permessi read-only e zero invocazioni shell o MCP.
-2. `ast_repo_mapper.py --snapshot-out` copre `scripts/`, `_internal/` e `schemas/` con zero violazioni STE100.
-3. `external_project_scaffolder.py` rifiuta ogni target sotto `NK Proget/Online/`.
+2. `ast_guard_validator.py --repo-map --snapshot-out` copre `scripts/`, `_internal/` e `schemas/` con zero violazioni STE100.
+3. `nk_session_bootstrap.py --scaffold-external` rifiuta ogni target sotto `NK Proget/Online/`.
 4. I dettagli completi di skill e moduli risiedono in [DOM-02.json](../shards/DOM-02.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

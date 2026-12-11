@@ -24,24 +24,21 @@ from tests.conftest import (
     load_script_by_relpath,
 )
 
+import _internal.ast_guard_validator as agv_models  # noqa: E402
 from _internal.ast_guard_validator import (  # noqa: E402
     cli_helpers as agv_cli,
-    frontend_static_checker as fe_chk,
-    overlay_helpers as ov_hlp,
-    reexports as agv_reexp,
+    cli_helpers as fe_chk,
     signature_collector as sig_col_mod,
 )
+import _internal.dast_sandbox_runner as dast_pkg  # noqa: E402
 from _internal.dast_sandbox_runner import (  # noqa: E402
-    cli as dast_cli,
-    constants as dast_const,
     e2e_and_audit as dast_ea,
-    fe_shadow as dast_fes,
-    fuzzer as dast_fuzz,
-    holdout_assets_helpers as dast_hah,
+    e2e_pytest_helpers as dast_ep,
     holdout_verify as dast_hv,
-    process_runner as dast_pr,
     sandbox_fs as dast_sfs,
+    staging_overlay as dast_fes,
     staging_overlay as dast_so,
+    win32_job as dast_wj,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.grid_g4]
@@ -104,7 +101,7 @@ def test_c046_overlay_cli_scan_and_allowed_files_scope_gate(tmp_path: Path) -> N
     """C-046: Verifica CLI ast_guard_validator --overlay-staging e --allowed-files scope gate."""
     ast_mod = load_nk_script_module("ast_guard_validator")
     ov_mod = load_script_by_relpath(
-        "c046_ov", "scripts/_internal/ast_guard_validator/overlay_helpers.py"
+        "c046_ov", "scripts/_internal/ast_guard_validator/cli_helpers.py"
     )
     ws, stg = _make_c046_workspace(tmp_path)
     args_ns = types.SimpleNamespace(stage_dir=str(stg), lane_id=None)
@@ -255,7 +252,7 @@ def test_g4_fe_shadow_blocks_evasion_and_copies_project(
     isolated_nk_env: Path, tmp_path: Path,
 ) -> None:
     """[C-047] Verifica blocco bypass wrapper/shell/node e copia file progetto in shadow_dir."""
-    from _internal.dast_sandbox_runner import fe_shadow
+    from _internal.dast_sandbox_runner import staging_overlay as fe_shadow
 
     for bad in (
         "npx -y npm install lodash", "npx --yes --silent -p foo npm i bar",
@@ -288,7 +285,7 @@ def test_g4_fe_shadow_port_28999_and_lease_release(
     isolated_nk_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-047] Verifica rilascio lease in finally e port_min <= port_max quando fe_port == 28999."""
-    from _internal.dast_sandbox_runner import fe_shadow
+    from _internal.dast_sandbox_runner import staging_overlay as fe_shadow
     from _internal.nk_common import lane_leases
 
     proj = tmp_path / "fe_lease"
@@ -312,7 +309,7 @@ def test_g4_fe_shadow_port_28999_and_lease_release(
 
 def test_g4_somega_m05_fe_shadow_staging_overlay(isolated_nk_env: Path, tmp_path: Path) -> None:
     """[S-OMEGA] [M-05] Verifica overlay staging/lane e tombstone .deleted_files.json in FrontendShadowSandbox."""
-    from _internal.dast_sandbox_runner import fe_shadow
+    from _internal.dast_sandbox_runner import staging_overlay as fe_shadow
 
     fe_proj = tmp_path / "fe_ov"
     (fe_proj / "src").mkdir(parents=True)
@@ -353,7 +350,7 @@ def test_g4_dast_sandbox_fs_copy_and_cleanup(tmp_path: Path) -> None:
         (tree_d / "empty_sub").mkdir()
         c_first = dast_sfs._copy_tree_to_sandbox(sb_cp, tree_d, "pkg_dst", overwrite=False, max_files=1)
         c_skip = dast_sfs._copy_tree_to_sandbox(sb_cp, tree_d, "pkg_dst", overwrite=False)
-        from _internal.dast_sandbox_runner import sandbox_fs_tree as sft
+        from _internal.dast_sandbox_runner import sandbox_fs as sft
 
         c_trail = sb_cp.copy_file(src_f, "trail_d/").parent.name
         c_exist = sb_cp.copy_file(src_f, "existing_d").parent.name
@@ -420,7 +417,7 @@ def test_g4_dast_staging_overlay_prepare_and_snapshot(tmp_path: Path) -> None:
 
 def test_g4_dast_cli_script_mount_and_pythonpath(tmp_path: Path) -> None:
     """[C-047] Copre _resolve_hub_repo_root, _mount_script_into_overlay e _compose_sandbox_pythonpath."""
-    assert dast_cli._resolve_hub_repo_root().is_dir()
+    assert dast_pkg._resolve_hub_repo_root().is_dir()
     ov_root, stg_dir = tmp_path / "ov", tmp_path / "ov" / ".staging"
     (stg_dir / "scripts").mkdir(parents=True)
     (ov_root / "tests" / "evals").mkdir(parents=True)
@@ -429,17 +426,17 @@ def test_g4_dast_cli_script_mount_and_pythonpath(tmp_path: Path) -> None:
     s1.write_text("x=1\n", encoding="utf-8")
     s2.write_text("x=1\n", encoding="utf-8")
     with dast_sfs.ShadowSandbox("sb_g4_mount") as sb:
-        rel1, roots1 = dast_cli._mount_script_into_overlay(sb, s1, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
+        rel1, roots1 = dast_pkg._mount_script_into_overlay(sb, s1, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_pkg._BUILDER_STRIP_PATHS)
         assert rel1 == "scripts/p.py" and len(roots1) == 2
         with pytest.raises(ValueError, match="holdout"):
-            dast_cli._mount_script_into_overlay(sb, s2, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
-        pp = dast_cli._compose_sandbox_pythonpath(sb.sandbox_dir, roots1, s1, "evaluator", False)
+            dast_pkg._mount_script_into_overlay(sb, s2, ov_root, stg_dir, "builder", dast_sfs.copy_script_package_context, dast_pkg._BUILDER_STRIP_PATHS)
+        pp = dast_pkg._compose_sandbox_pythonpath(sb.sandbox_dir, roots1, s1, "evaluator", False)
         assert str(sb.sandbox_dir) in pp
 
 
 def test_g4_dast_fuzzer_run_in_sandbox_stubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-047] Copre DASTSandboxRunner.run_in_sandbox stub asyncio e fe_cmd_guard edge vectors."""
-    from _internal.dast_sandbox_runner import fe_cmd_guard as dast_feg
+    from _internal.dast_sandbox_runner import staging_overlay as dast_feg
 
     async def _fake_exec(*_a: object, **_k: object) -> _FakeAsyncFuzzProc:
         return _FakeAsyncFuzzProc()
@@ -451,8 +448,8 @@ def test_g4_dast_fuzzer_run_in_sandbox_stubbed(tmp_path: Path, monkeypatch: pyte
         create_task=asyncio.create_task,
         create_subprocess_exec=_fake_exec,
     )
-    monkeypatch.setattr(dast_fuzz, "_facade_attr", _make_fake_aio_facade(fake_aio))
-    runner = dast_fuzz.DASTSandboxRunner(dast_const.SandboxConfig(timeout_sec=2.0, poll_interval_sec=0.01))
+    monkeypatch.setattr(dast_ep, "_facade_attr", _make_fake_aio_facade(fake_aio))
+    runner = dast_ep.DASTSandboxRunner(dast_pkg.SandboxConfig(timeout_sec=2.0, poll_interval_sec=0.01))
     with dast_sfs.ShadowSandbox("sb_g4_fuzz_stub") as sb:
         rep = asyncio.run(runner.run_in_sandbox(sb, [sys.executable, "-c", "pass"]))
     closed_jobs: list[object] = []
@@ -462,12 +459,12 @@ def test_g4_dast_fuzzer_run_in_sandbox_stubbed(tmp_path: Path, monkeypatch: pyte
         "_assign_pid_to_job": lambda *_a: False,
         "_close_job_handle_safe": lambda jh: closed_jobs.append(jh),
     }
-    monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: fail_assign_map.get(n, d))
+    monkeypatch.setattr(dast_ep, "_facade_attr", lambda n, d: fail_assign_map.get(n, d))
     with dast_sfs.ShadowSandbox("sb_g4_fuzz_fail_assign") as sb_fail:
         with pytest.raises(RuntimeError, match="AssignProcessToJobObject"):
             asyncio.run(runner.run_in_sandbox(sb_fail, [sys.executable, "-c", "pass"]))
     fail_create_map = {"asyncio": fake_aio, "_create_kill_on_close_job": lambda *_a: None}
-    monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: fail_create_map.get(n, d))
+    monkeypatch.setattr(dast_ep, "_facade_attr", lambda n, d: fail_create_map.get(n, d))
     with dast_sfs.ShadowSandbox("sb_g4_fuzz_fail_create") as sb_none:
         with pytest.raises(RuntimeError, match="Job Object"):
             asyncio.run(runner.run_in_sandbox(sb_none, [sys.executable, "-c", "pass"]))
@@ -515,15 +512,15 @@ def test_g4_overlay_helpers_edge_targets_and_errors(tmp_path: Path) -> None:
     (ws / ".staging" / "lanes" / "skip_l" / "scripts" / "ignored.ts").write_text("export const s = 1;\n", encoding="utf-8")
     (ws / ".staging" / ".deleted_files.json").write_text("{broken", encoding="utf-8")
     ns = types.SimpleNamespace(stage_dir=None, lane_id=None)
-    assert ov_hlp.resolve_overlay_scan_files([("all", False)], ns, ws)[5] is not None
+    assert agv_cli.resolve_overlay_scan_files([("all", False)], ns, ws)[5] is not None
     (ws / ".staging" / ".deleted_files.json").write_text(json.dumps(["scripts/del.ts"]), encoding="utf-8")
-    assert ov_hlp.resolve_overlay_scan_files([("", False)], ns, ws)[5] is not None
-    assert ov_hlp.resolve_overlay_scan_files([(str(ws / "missing"), True)], ns, ws)[5] is not None
-    assert ov_hlp.resolve_overlay_scan_files([(str(ws / ".staging" / "scripts" / "stg_only.py"), True)], ns, ws)[5] is not None
-    assert ov_hlp.resolve_overlay_scan_files([(str(ws / "scripts" / "no_such.py"), False)], ns, ws)[5] is not None
-    py_f, tgts, pr, sr, dset, err = ov_hlp.resolve_overlay_scan_files([(str(ws / "scripts" / "stg_only.py"), False)], ns, ws)
+    assert agv_cli.resolve_overlay_scan_files([("", False)], ns, ws)[5] is not None
+    assert agv_cli.resolve_overlay_scan_files([(str(ws / "missing"), True)], ns, ws)[5] is not None
+    assert agv_cli.resolve_overlay_scan_files([(str(ws / ".staging" / "scripts" / "stg_only.py"), True)], ns, ws)[5] is not None
+    assert agv_cli.resolve_overlay_scan_files([(str(ws / "scripts" / "no_such.py"), False)], ns, ws)[5] is not None
+    py_f, tgts, pr, sr, dset, err = agv_cli.resolve_overlay_scan_files([(str(ws / "scripts" / "stg_only.py"), False)], ns, ws)
     assert err is None and [p.name for p in py_f] == ["stg_only.py"]
-    fe_f = ov_hlp.collect_overlay_frontend_files([ws / "scripts"], pr, sr, dset, [".ts"], ["node_modules"])
+    fe_f = agv_cli.collect_overlay_frontend_files([ws / "scripts"], pr, sr, dset, [".ts"], ["node_modules"])
     assert [p.name for p in fe_f] == ["ok.ts"]
 
 
@@ -538,12 +535,12 @@ def test_g4_reexports_deep_chain_and_prod_roots(tmp_path: Path) -> None:
     (stg_pkg / "mid.py").write_text("from pkg.base import *\nfrom .broken import X\n_LAZY_EXPORT_MAP = {'LzCls': ('pkg.base', 'ProdCls')}\n", encoding="utf-8")
     (stg_pkg / "top.py").write_text("from .mid import ProdCls as AliasP, pub_fn, LzCls\n", encoding="utf-8")
     top_p = stg_pkg / "top.py"
-    roots, cur_d = agv_reexp._resolve_local_import_roots(str(top_p))
+    roots, cur_d = agv_models._resolve_local_import_roots(str(top_p))
     assert (ws / "scripts") in roots and cur_d == stg_pkg.resolve()
     col = sig_col_mod.SignatureCollector()
     tree = __import__("ast").parse(top_p.read_text(encoding="utf-8"))
     col.visit(tree)
-    agv_reexp._resolve_local_import_exports(tree, col, roots, cur_d, False, {top_p.resolve()}, {})
+    sig_col_mod._resolve_local_import_exports(tree, col, roots, cur_d, False, {top_p.resolve()}, {})
     assert {"AliasP", "LzCls"}.issubset(col.classes)
     assert "pub_fn" in col.signatures and "_PRIV" not in col.defined_globals
 
@@ -622,35 +619,35 @@ def test_g4_dast_cli_script_overlay_and_save_poc(
     ext_sc = tmp_path / "p_sc.py"
     ext_sc.write_text("print('ext')\n", encoding="utf-8")
     with dast_sfs.ShadowSandbox("sb_g4_cli_sc") as sb:
-        rel_p, _ = dast_cli._mount_script_into_overlay(sb, prod_sc, ws, ws / ".staging", "evaluator", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
+        rel_p, _ = dast_pkg._mount_script_into_overlay(sb, prod_sc, ws, ws / ".staging", "evaluator", dast_sfs.copy_script_package_context, dast_pkg._BUILDER_STRIP_PATHS)
         sb.write_file("p_sc.py", "existing")
-        rel_ext, _ = dast_cli._mount_script_into_overlay(sb, ext_sc, ws, ws / ".staging", "evaluator", dast_sfs.copy_script_package_context, dast_const._BUILDER_STRIP_PATHS)
+        rel_ext, _ = dast_pkg._mount_script_into_overlay(sb, ext_sc, ws, ws / ".staging", "evaluator", dast_sfs.copy_script_package_context, dast_pkg._BUILDER_STRIP_PATHS)
         assert (rel_p, rel_ext.startswith("_nk_poc_")) == ("scripts/p_sc.py", True)
 
     class _StubRunner:
         def __init__(self, _cfg: Any) -> None:
             pass
 
-        async def run_in_sandbox(self, sb: Any, _cmd: Any, **_k: Any) -> dast_const.SandboxTelemetryReport:
-            return dast_const.SandboxTelemetryReport(
+        async def run_in_sandbox(self, sb: Any, _cmd: Any, **_k: Any) -> dast_pkg.SandboxTelemetryReport:
+            return dast_pkg.SandboxTelemetryReport(
                 sandbox_id=sb.sandbox_id, sandbox_dir=str(sb.sandbox_dir), command=["py"],
                 exit_code=0, duration_sec=0.01, peak_memory_bytes=0, timed_out=False,
                 memory_exceeded=False, stdout="ok", stderr="", success=True,
             )
 
-    monkeypatch.setattr(dast_fuzz, "DASTSandboxRunner", _StubRunner)
+    monkeypatch.setattr(dast_ep, "DASTSandboxRunner", _StubRunner)
     out_rep = tmp_path / "poc_out.json"
-    rc = dast_cli.main(["--script", str(prod_sc), "--overlay-staging", str(ws), "--profile", "evaluator", "--output", str(out_rep)])
-    args_ov = dast_cli._build_cli_parser().parse_args(["--overlay-staging", str(ws), "--lane-id", "l1", "--report-to-tracking", "--json"])
-    rc_ov = dast_cli._run_overlay_cli(args_ov, lambda **_k: {"status": "PASS", "passed": True, "overlay_files_count": 1}, dast_pr.write_atomic_dast_report)
+    rc = dast_pkg.main(["--script", str(prod_sc), "--overlay-staging", str(ws), "--profile", "evaluator", "--output", str(out_rep)])
+    args_ov = dast_pkg._build_cli_parser().parse_args(["--overlay-staging", str(ws), "--lane-id", "l1", "--report-to-tracking", "--json"])
+    rc_ov = dast_pkg._run_overlay_cli(args_ov, lambda **_k: {"status": "PASS", "passed": True, "overlay_files_count": 1}, dast_pkg.write_atomic_dast_report)
     out_txt = capsys.readouterr().out
     assert (rc, out_rep.is_file(), "[DAST-SANDBOX]" in out_txt, rc_ov, "tracking_report_file" in out_txt) == (0, True, True, 0, True)
-    assert (dast_cli.main(["--script", str(tmp_path / "missing.py")]), dast_cli.main(["--script", str(prod_sc), "--overlay-staging", str(tmp_path / "no_ov"), "--json"]), dast_cli.main([]), dast_cli.main(["--profile", "builder", "--verify-holdout"])) == (1, 1, 0, 1)
-    monkeypatch.setattr(dast_cli, "_run_overlay_cli", lambda *_a: 0)
+    assert (dast_pkg.main(["--script", str(tmp_path / "missing.py")]), dast_pkg.main(["--script", str(prod_sc), "--overlay-staging", str(tmp_path / "no_ov"), "--json"]), dast_pkg.main([]), dast_pkg.main(["--profile", "builder", "--verify-holdout"])) == (1, 1, 0, 1)
+    monkeypatch.setattr(dast_pkg, "_run_overlay_cli", lambda *_a: 0)
     monkeypatch.setattr(dast_fes, "run_fe_shadow_cli_command", lambda *_a, **_k: 0)
-    monkeypatch.setattr(importlib.import_module(f"{dast_cli.__package__}.fe_shadow"), "run_fe_shadow_cli_command", lambda *_a, **_k: 0)
-    monkeypatch.setattr(dast_cli, "run_fe_shadow_cli_command", lambda *_a, **_k: 0, raising=False)
-    assert (dast_cli.main(["--verify-holdout", "--profile", "evaluator"]), dast_cli.main(["--fe-cmd", "npm test", "--overlay-staging", str(tmp_path), "--json"])) == (0, 0)
+    monkeypatch.setattr(importlib.import_module(f"{dast_pkg.__package__}.staging_overlay"), "run_fe_shadow_cli_command", lambda *_a, **_k: 0)
+    monkeypatch.setattr(dast_pkg, "run_fe_shadow_cli_command", lambda *_a, **_k: 0, raising=False)
+    assert (dast_pkg.main(["--verify-holdout", "--profile", "evaluator"]), dast_pkg.main(["--fe-cmd", "npm test", "--overlay-staging", str(tmp_path), "--json"])) == (0, 0)
 
 
 def test_g4_ast_guard_cli_quality_diff_and_lane(tmp_path: Path) -> None:
@@ -731,11 +728,11 @@ def test_g4_dast_fe_shadow_lifecycle_and_errors(tmp_path: Path, monkeypatch: pyt
 
 def test_g4_dast_process_runner_edge_and_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-047] Copre _resolve_explicit_report_path, _spawn_job_isolated_proc e _run_job_isolated_subprocess."""
-    assert dast_pr._resolve_explicit_report_path("   ") is None
-    assert dast_pr._resolve_explicit_report_path(tmp_path).name.startswith("dast_report_")  # type: ignore[union-attr]
-    assert dast_pr._resolve_explicit_report_path("out.json") == Path("out.json")
+    assert dast_pkg._resolve_explicit_report_path("   ") is None
+    assert dast_pkg._resolve_explicit_report_path(tmp_path).name.startswith("dast_report_")  # type: ignore[union-attr]
+    assert dast_pkg._resolve_explicit_report_path("out.json") == Path("out.json")
     with pytest.raises(OSError, match="fail-closed"):
-        dast_pr._spawn_job_isolated_proc(["py"], tmp_path, {}, [None], subprocess, subprocess.DEVNULL, lambda *_a: True, lambda *_a: True, lambda *_a: None, 0, 0, require_job=True)
+        dast_wj._spawn_job_isolated_proc(["py"], tmp_path, {}, [None], subprocess, subprocess.DEVNULL, lambda *_a: True, lambda *_a: True, lambda *_a: None, 0, 0, require_job=True)
     killed: list[str] = []
 
     class _Proc:
@@ -757,13 +754,13 @@ def test_g4_dast_process_runner_edge_and_timeout(tmp_path: Path, monkeypatch: py
 
     fake_sub = types.SimpleNamespace(PIPE=-1, DEVNULL=-3, TimeoutExpired=subprocess.TimeoutExpired, CompletedProcess=subprocess.CompletedProcess, SubprocessError=subprocess.SubprocessError, Popen=lambda *_a, **_k: _Proc(), run=lambda *_a, **_k: None)
     linux_map = {"sys": types.SimpleNamespace(platform="linux"), "subprocess": fake_sub}
-    monkeypatch.setattr(dast_pr, "_facade_attr", lambda n, d: linux_map.get(n, d))
-    cp = dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 2.0)
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: linux_map.get(n, d))
+    cp = dast_wj._run_job_isolated_subprocess(["py"], tmp_path, {}, 2.0)
     assert (cp.returncode, cp.stdout) == (0, "hello")
     resume_fail = {"sys": types.SimpleNamespace(platform="win32"), "subprocess": fake_sub, "_create_kill_on_close_job": lambda *_a: 9, "_assign_pid_to_job": lambda *_a: True, "_resume_process_primary_thread": lambda *_a: False, "_close_job_handle_safe": lambda *_a: None}
-    monkeypatch.setattr(dast_pr, "_facade_attr", lambda n, d: resume_fail.get(n, d))
+    monkeypatch.setattr(dast_wj, "_facade_attr", lambda n, d: resume_fail.get(n, d))
     with pytest.raises(OSError, match="ResumeThread"):
-        dast_pr._run_job_isolated_subprocess(["py"], tmp_path, {}, 2.0)
+        dast_wj._run_job_isolated_subprocess(["py"], tmp_path, {}, 2.0)
     assert "kill" in killed
 
 
@@ -771,14 +768,14 @@ def test_g4_dast_fuzzer_runner_and_watchdog(tmp_path: Path, monkeypatch: pytest.
     """[C-047] Copre DASTSandboxRunner.run_in_sandbox (timeout/oom/fallback/cov), _resolve_sandbox_pythonpath e kill_process_tree."""
     in_dir = tmp_path / "pkg_sub"
     in_dir.mkdir()
-    pp_b = dast_fuzz._resolve_sandbox_pythonpath(tmp_path, f"{in_dir}{os.pathsep}C:/outside_unconfined", True)
-    pp_e = dast_fuzz._resolve_sandbox_pythonpath(tmp_path, "C:/outside_unconfined", False)
+    pp_b = dast_ep._resolve_sandbox_pythonpath(tmp_path, f"{in_dir}{os.pathsep}C:/outside_unconfined", True)
+    pp_e = dast_ep._resolve_sandbox_pythonpath(tmp_path, "C:/outside_unconfined", False)
     assert (str(in_dir.resolve()) in pp_b, "outside_unconfined" in pp_b, "outside_unconfined" in pp_e) == (True, False, True)
     cov_f = tmp_path / "cov.json"
     cov_f.write_text('[{"file_name": "a.py", "line_number": 5, "execution_count": 2}]', encoding="utf-8")
-    tr, stmts = dast_fuzz._parse_coverage_traces(cov_f)
+    tr, stmts = dast_ep._parse_coverage_traces(cov_f)
     cov_f.write_text("{bad", encoding="utf-8")
-    assert (stmts, len(tr), dast_fuzz._parse_coverage_traces(cov_f)) == (["a.py:5"], 1, ([], []))
+    assert (stmts, len(tr), dast_ep._parse_coverage_traces(cov_f)) == (["a.py:5"], 1, ([], []))
 
     class _FakeAsyncProc:
         def __init__(self, mode: str) -> None:
@@ -794,7 +791,7 @@ def test_g4_dast_fuzzer_runner_and_watchdog(tmp_path: Path, monkeypatch: pytest.
         async def wait(self) -> int:
             return -9
 
-    async def _run_case(mode: str) -> dast_const.SandboxTelemetryReport:
+    async def _run_case(mode: str) -> dast_pkg.SandboxTelemetryReport:
         fake_sub = types.SimpleNamespace(PIPE=-1, DEVNULL=-3, run=lambda *_a, **_k: (_ for _ in ()).throw(OSError("no taskkill")))
         fake_aio = types.SimpleNamespace(subprocess=types.SimpleNamespace(PIPE=-1, DEVNULL=-3), create_subprocess_exec=lambda *_a, **_k: asyncio.sleep(0, result=_FakeAsyncProc(mode)), sleep=lambda _s: asyncio.sleep(0.005), create_task=asyncio.create_task, CancelledError=asyncio.CancelledError)
         rss_val = 500 * 1024 * 1024 if mode == "oom" else 1024
@@ -806,24 +803,24 @@ def test_g4_dast_fuzzer_runner_and_watchdog(tmp_path: Path, monkeypatch: pytest.
             "_get_process_memory_rss": lambda *_a, **_k: rss_val, "_terminate_process_tree_fallback": lambda *_a: 0,
             "time": types.SimpleNamespace(perf_counter=lambda: next(t_seq, 5.2)),
         }
-        monkeypatch.setattr(dast_fuzz, "_facade_attr", lambda n, d: f_map.get(n, d))
-        runner = dast_fuzz.DASTSandboxRunner(dast_const.SandboxConfig(timeout_sec=0.5, max_memory_mb=1, poll_interval_sec=0.005))
+        monkeypatch.setattr(dast_ep, "_facade_attr", lambda n, d: f_map.get(n, d))
+        runner = dast_ep.DASTSandboxRunner(dast_pkg.SandboxConfig(timeout_sec=0.5, max_memory_mb=1, poll_interval_sec=0.005))
         with dast_sfs.ShadowSandbox(f"sb_fuzz_{mode}") as sb:
             return await runner.run_in_sandbox(sb, ["py", "-c", "1"])
 
     rep_to = asyncio.run(_run_case("to"))
     rep_oom = asyncio.run(_run_case("oom"))
-    assert (rep_to.timed_out, rep_oom.memory_exceeded, dast_fuzz.DASTSandboxRunner().kill_process_tree(None)) == (True, True, True)
+    assert (rep_to.timed_out, rep_oom.memory_exceeded, dast_ep.DASTSandboxRunner().kill_process_tree(None)) == (True, True, True)
 
 
 def test_g4_dast_holdout_verify_and_assets_deep(tmp_path: Path) -> None:
-    """[C-048] Copre _check_prod_extra_entries, _verify_prod_extra_lock, _run_all_lock_verifications e holdout_assets_helpers."""
+    """[C-048] Copre _check_prod_extra_entries, _verify_prod_extra_lock, _run_all_lock_verifications e holdout_verify."""
     ws, sb = tmp_path / "ws_hvd", tmp_path / "sb_hvd"
     (ws / "nk_tracking" / "oracle_holdout").mkdir(parents=True)
     (sb / "nk_tracking" / "oracle_holdout").mkdir(parents=True)
     (ws / "scripts").mkdir(parents=True)
     (ws / "scripts" / "x.py").write_text("X = 1\n", encoding="utf-8")
-    exp_sha = dast_hah.compute_lf_sha256(ws / "scripts" / "x.py")
+    exp_sha = dast_hv.compute_lf_sha256(ws / "scripts" / "x.py")
     (ws / "nk_tracking" / "gov.json").write_text("{}", encoding="utf-8")
     comb_ok = dast_hv.compute_combined_sha256({"scripts/x.py": exp_sha})
     assert dast_hv._check_prod_extra_entries("gov.json", ws.resolve(), Path("."), {"scripts/x.py": exp_sha}, "0" * 64) is not None
@@ -835,7 +832,7 @@ def test_g4_dast_holdout_verify_and_assets_deep(tmp_path: Path) -> None:
     assert ("non autorizzato" in lk_txt, len(lk_errs) >= 1) == (True, True)
     (ws / "nk_tracking" / "oracle_holdout" / "a.json").write_text('{"a": 1}', encoding="utf-8")
     (sb / "nk_tracking" / "oracle_holdout" / "a.json").write_text('{"a": 2}', encoding="utf-8")
-    oh_txt = "|".join(dast_hah._check_oracle_holdout_assets(ws, sb) + dast_hah._check_overlay_and_tombstones({"nk_tracking/oracle_holdout/a.json"}, ["tests/test_a.py"]))
+    oh_txt = "|".join(dast_hv._check_oracle_holdout_assets(ws, sb) + dast_hv._check_overlay_and_tombstones({"nk_tracking/oracle_holdout/a.json"}, ["tests/test_a.py"]))
     assert ("alterato" in oh_txt, "sovrascrivere" in oh_txt, "tombstone" in oh_txt) == (True, True, True)
 
 
@@ -854,10 +851,10 @@ def test_g4_ast_guard_cli_helpers_and_reexports_deep(tmp_path: Path, capsys: pyt
     py_found = agv_cli.expand_py_files_from_targets([ws / ".staging"], exclude_lanes=True)
     ov_ctx = (ws.resolve(), (ws / ".staging").resolve(), set())
     qd_v, blocked = agv_cli._run_quality_and_scope_checks(ns, [(stg_py, "def a(): return 1\n", "def a(): return 2\n")], [ws / ".staging"], ws, overlay_ctx=ov_ctx)
-    fe_exp = ov_hlp.collect_overlay_frontend_files([ws / ".staging" / "scripts" / "ui.ts"], ws.resolve(), (ws / ".staging").resolve(), set(), [".ts"], ["node_modules"])
+    fe_exp = agv_cli.collect_overlay_frontend_files([ws / ".staging" / "scripts" / "ui.ts"], ws.resolve(), (ws / ".staging").resolve(), set(), [".ts"], ["node_modules"])
     bad_f = tmp_path / "syn.py"
     bad_f.write_text("def broken(:\n", encoding="utf-8")
-    col_bad = agv_reexp._collect_resolved_module(bad_f, [], False, set(), {})
+    col_bad = sig_col_mod._collect_resolved_module(bad_f, [], False, set(), {})
     agv_mod = load_nk_script_module("ast_guard_validator")
     all_py, all_t, all_err = agv_mod._collect_direct_targets_and_files([("all", False)], ws, exclude_lanes=True)
     _, _, empty_err = agv_mod._collect_direct_targets_and_files([("", False)], ws)

@@ -22,8 +22,10 @@ _CLI_FLAGS: Tuple[str, ...] = (
     "--allow-ratchet-down",
     "--check",
     "--check-only",
+    "--cov-json",
     "--expected-baseline-sha256",
     "--file",
+    "--from-dast-report",
     "--governance-token",
     "--json",
     "--lane-id",
@@ -34,6 +36,7 @@ _CLI_FLAGS: Tuple[str, ...] = (
     "--overlay-staging",
     "--reason",
     "--recalibrate",
+    "--sast-report",
     "--target-tests",
     "--update",
     "--with-coverage",
@@ -56,40 +59,41 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = _os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = _os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and _os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if _os.path.normcase(p) != _os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if _os.path.normcase(p) != _os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if _os.path.normcase(p) != _os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="quality_baseline_manager")
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "_scripts_dir": ("_internal.quality_baseline_manager.constants", "_scripts_dir"),
-    "BASELINE_FILENAME": ("_internal.quality_baseline_manager.constants", "BASELINE_FILENAME"),
-    "BASELINE_SCHEMA_VERSION": ("_internal.quality_baseline_manager.constants", "BASELINE_SCHEMA_VERSION"),
-    "DEFAULT_BASELINE_VERSION": ("_internal.quality_baseline_manager.constants", "DEFAULT_BASELINE_VERSION"),
-    "SCHEMA_VERSION_V2": ("_internal.quality_baseline_manager.constants", "SCHEMA_VERSION_V2"),
-    "MIN_GOLDEN_TESTS_FLOOR": ("_internal.quality_baseline_manager.constants", "MIN_GOLDEN_TESTS_FLOOR"),
-    "CONSTITUTIONAL_GOLDEN_FLOOR": ("_internal.quality_baseline_manager.constants", "CONSTITUTIONAL_GOLDEN_FLOOR"),
-    "MAX_PYTEST_DURATION_CEIL": ("_internal.quality_baseline_manager.constants", "MAX_PYTEST_DURATION_CEIL"),
-    "MAX_PYTEST_FAST_DURATION_CEIL": ("_internal.quality_baseline_manager.constants", "MAX_PYTEST_FAST_DURATION_CEIL"),
-    "REQUIRED_RATCHET_KEYS": ("_internal.quality_baseline_manager.constants", "REQUIRED_RATCHET_KEYS"),
-    "SCHEMA_V2_LIVE_KEYS": ("_internal.quality_baseline_manager.constants", "SCHEMA_V2_LIVE_KEYS"),
-    "PHANTOM_V1_METRIC_KEYS": ("_internal.quality_baseline_manager.constants", "PHANTOM_V1_METRIC_KEYS"),
-    "RECALIBRATED_COUNT_KEYS": ("_internal.quality_baseline_manager.constants", "RECALIBRATED_COUNT_KEYS"),
-    "LOWER_IS_BETTER_KEYS": ("_internal.quality_baseline_manager.constants", "LOWER_IS_BETTER_KEYS"),
-    "load_baseline": ("_internal.quality_baseline_manager.constants", "load_baseline"),
-    "create_default_baseline": ("_internal.quality_baseline_manager.constants", "create_default_baseline"),
-    "extract_baseline_metrics_v1_fallback": ("_internal.quality_baseline_manager.constants", "extract_baseline_metrics_v1_fallback"),
-    "_atomic_write_baseline": ("_internal.quality_baseline_manager.constants", "_atomic_write_baseline"),
-    "_extract_numeric_metric": ("_internal.quality_baseline_manager.constants", "_extract_numeric_metric"),
-    "_resolve_workspace_root_from_baseline": ("_internal.quality_baseline_manager.constants", "_resolve_workspace_root_from_baseline"),
-    "_resolve_default_baseline_path": ("_internal.quality_baseline_manager.constants", "_resolve_default_baseline_path"),
-    "_is_hex_sha256": ("_internal.quality_baseline_manager.constants", "_is_hex_sha256"),
-    "_verify_oracle_lock_coherence": ("_internal.quality_baseline_manager.constants", "_verify_oracle_lock_coherence"),
+    "_scripts_dir": ("_internal.quality_baseline_manager", "_scripts_dir"),
+    "BASELINE_FILENAME": ("_internal.quality_baseline_manager", "BASELINE_FILENAME"),
+    "BASELINE_SCHEMA_VERSION": ("_internal.quality_baseline_manager", "BASELINE_SCHEMA_VERSION"),
+    "DEFAULT_BASELINE_VERSION": ("_internal.quality_baseline_manager", "DEFAULT_BASELINE_VERSION"),
+    "SCHEMA_VERSION_V2": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V2"),
+    "MIN_GOLDEN_TESTS_FLOOR": ("_internal.quality_baseline_manager", "MIN_GOLDEN_TESTS_FLOOR"),
+    "CONSTITUTIONAL_GOLDEN_FLOOR": ("_internal.quality_baseline_manager", "CONSTITUTIONAL_GOLDEN_FLOOR"),
+    "MAX_PYTEST_DURATION_CEIL": ("_internal.quality_baseline_manager", "MAX_PYTEST_DURATION_CEIL"),
+    "MAX_PYTEST_FAST_DURATION_CEIL": ("_internal.quality_baseline_manager", "MAX_PYTEST_FAST_DURATION_CEIL"),
+    "REQUIRED_RATCHET_KEYS": ("_internal.quality_baseline_manager", "REQUIRED_RATCHET_KEYS"),
+    "SCHEMA_V2_LIVE_KEYS": ("_internal.quality_baseline_manager", "SCHEMA_V2_LIVE_KEYS"),
+    "PHANTOM_V1_METRIC_KEYS": ("_internal.quality_baseline_manager", "PHANTOM_V1_METRIC_KEYS"),
+    "RECALIBRATED_COUNT_KEYS": ("_internal.quality_baseline_manager", "RECALIBRATED_COUNT_KEYS"),
+    "LOWER_IS_BETTER_KEYS": ("_internal.quality_baseline_manager", "LOWER_IS_BETTER_KEYS"),
+    "load_baseline": ("_internal.quality_baseline_manager", "load_baseline"),
+    "create_default_baseline": ("_internal.quality_baseline_manager", "create_default_baseline"),
+    "extract_baseline_metrics_v1_fallback": ("_internal.quality_baseline_manager", "extract_baseline_metrics_v1_fallback"),
+    "_atomic_write_baseline": ("_internal.quality_baseline_manager", "_atomic_write_baseline"),
+    "_extract_numeric_metric": ("_internal.quality_baseline_manager", "_extract_numeric_metric"),
+    "_resolve_workspace_root_from_baseline": ("_internal.quality_baseline_manager", "_resolve_workspace_root_from_baseline"),
+    "_resolve_default_baseline_path": ("_internal.quality_baseline_manager", "_resolve_default_baseline_path"),
+    "_is_hex_sha256": ("_internal.quality_baseline_manager", "_is_hex_sha256"),
+    "_verify_oracle_lock_coherence": ("_internal.quality_baseline_manager.ratchet_core", "_verify_oracle_lock_coherence"),
     "_count_live_skills_overlay": ("_internal.quality_baseline_manager.benchmark_runner", "_count_live_skills_overlay"),
     "_extract_coverage_totals": ("_internal.quality_baseline_manager.benchmark_runner", "_extract_coverage_totals"),
     "measure_live_pytest_metrics": ("_internal.quality_baseline_manager.benchmark_runner", "measure_live_pytest_metrics"),
@@ -102,7 +106,7 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_validate_legitimate_update_gate": ("_internal.quality_baseline_manager.ratchet_core", "_validate_legitimate_update_gate"),
     "update_baseline_metrics": ("_internal.quality_baseline_manager.ratchet_core", "update_baseline_metrics"),
     "recalibrate_baseline": ("_internal.quality_baseline_manager.ratchet_core", "recalibrate_baseline"),
-    "_build_cli_parser": ("_internal.quality_baseline_manager.cli", "_build_cli_parser"),
+    "_build_cli_parser": ("_internal.quality_baseline_manager", "_build_cli_parser"),
     "atomic_write_json": ("_internal.nk_common.io", "atomic_write_json"),
     "load_registry_manifest": ("_internal.nk_common.catalog", "load_registry_manifest"),
 }
@@ -123,7 +127,7 @@ def __dir__() -> List[str]:
 def main() -> int:
     """Punto di ingresso CLI per il gestore del Ratchet di qualita."""
     init_nk_facade(__file__, pkg="quality_baseline_manager")
-    return importlib.import_module("_internal.quality_baseline_manager.cli").main()
+    return importlib.import_module("_internal.quality_baseline_manager").main()
 
 
 if __name__ == "__main__":

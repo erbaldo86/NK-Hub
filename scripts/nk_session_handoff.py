@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Generatore della capsula di handoff e compilatore Template 11, Template 12 e HANDOFF_V2 per NK Hub Generation.
+Generatore della capsula di handoff, compilatore Template 11/12, HANDOFF_V2 e Registry O(1) per NK Hub Generation.
 Modulo: scripts/nk_session_handoff.py.
 @domain_id: DOM-05
 """
@@ -30,33 +30,35 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="nk_session_handoff")
 
-from _internal.nk_session_handoff.constants import resolve_session_tracking_dir  # noqa: E402
-from _internal.nk_session_handoff.context_view import generate_active_context_view  # noqa: E402
-from _internal.nk_session_handoff.handoff_engine import record_fsm_checkpoint, resume_from_anchor  # noqa: E402
-from _internal.nk_session_handoff.session_state import select_auto_checkpoint_template  # noqa: E402
-from _internal.nk_session_handoff.templates_compiler import (  # noqa: E402
+from _internal.nk_session_handoff.cli_helpers import generate_active_context_view  # noqa: E402
+from _internal.nk_session_handoff.constants import (  # noqa: E402
     compile_template_11_prompt,
     compile_template_12_state_handoff,
     persist_intent_brief,
+    resolve_session_tracking_dir,
 )
+from _internal.nk_session_handoff.handoff_engine import record_fsm_checkpoint, resume_from_anchor  # noqa: E402
+from _internal.nk_session_handoff.session_state import select_auto_checkpoint_template  # noqa: E402
 
 _C = "_internal.nk_session_handoff.constants"
 _SS = "_internal.nk_session_handoff.session_state"
-_TC = "_internal.nk_session_handoff.transcript_cursor"
-_TM = "_internal.nk_session_handoff.templates_compiler"
+_TC = "_internal.nk_session_handoff"
 _HE = "_internal.nk_session_handoff.handoff_engine"
-_CV = "_internal.nk_session_handoff.context_view"
+_CH = "_internal.nk_session_handoff.cli_helpers"
 _ES = "_internal.nk_session_handoff.ecosystem_scanner"
+_RT = "_internal.nk_session_handoff.registry_taxonomy"
+_RC = "_internal.nk_session_handoff.registry_core"
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "HANDOFF_SCHEMA_VERSION": (_C, "HANDOFF_SCHEMA_VERSION"),
@@ -74,6 +76,7 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "_dynamic_code_fence": (_C, "_dynamic_code_fence"),
     "_resolve_git_executable": (_C, "_resolve_git_executable"),
     "_discover_default_transcript": (_C, "_discover_default_transcript"),
+    "compile_envelope_v2_markdown": (_C, "compile_envelope_v2_markdown"),
     "_read_baseline_data": (_SS, "_read_baseline_data"),
     "_read_baseline_tests_count": (_SS, "_read_baseline_tests_count"),
     "_read_baseline_pass_rate": (_SS, "_read_baseline_pass_rate"),
@@ -99,7 +102,6 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "_inspect_transcript_fast": (_TC, "_inspect_transcript_fast"),
     "_read_transcript_summary_fast": (_TC, "_read_transcript_summary_fast"),
     "extract_transcript_telemetry_v2": (_TC, "extract_transcript_telemetry_v2"),
-    "compile_envelope_v2_markdown": (_TM, "compile_envelope_v2_markdown"),
     "serialize_handoff_v2": (_HE, "serialize_handoff_v2"),
     "build_handoff_manifest_v1": (_HE, "build_handoff_manifest_v1"),
     "record_idle_checkpoint_anchor": (_HE, "record_idle_checkpoint_anchor"),
@@ -110,13 +112,18 @@ _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
     "walk_staging_entries_recursive": (_ES, "walk_staging_entries_recursive"),
     "extract_patch_notes_head": (_ES, "extract_patch_notes_head"),
     "scan_ecosystem_snapshots": (_ES, "scan_ecosystem_snapshots"),
-    "_collect_staging_relative_files": (_CV, "_collect_staging_relative_files"),
-    "_read_latest_handoff_state": (_CV, "_read_latest_handoff_state"),
-    "_format_handoff_list_field": (_CV, "_format_handoff_list_field"),
-    "_build_active_context_delta_lines": (_CV, "_build_active_context_delta_lines"),
+    "_collect_staging_relative_files": (_CH, "_collect_staging_relative_files"),
+    "_read_latest_handoff_state": (_CH, "_read_latest_handoff_state"),
+    "_format_handoff_list_field": (_CH, "_format_handoff_list_field"),
+    "_build_active_context_delta_lines": (_CH, "_build_active_context_delta_lines"),
     "subprocess": (_SS, "subprocess"),
     "locate_transcript": ("_internal.nk_session_handoff.cli", "locate_transcript"),
     "lint_prompt_text": ("_internal.nk_session_handoff.cli", "lint_prompt_text"),
+    "NKRegistryIndexer": (_RC, "NKRegistryIndexer"),
+    "CRIT01_FORBIDDEN_TOOLS": (_RT, "CRIT01_FORBIDDEN_TOOLS"),
+    "FORBIDDEN_PHANTOM_MCP_TOOLS": (_RT, "FORBIDDEN_PHANTOM_MCP_TOOLS"),
+    "DOMAIN_TAXONOMY": (_RT, "DOMAIN_TAXONOMY"),
+    "NATIVE_AGENT_DOMAIN_MAP": (_RT, "NATIVE_AGENT_DOMAIN_MAP"),
 }
 
 _lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)

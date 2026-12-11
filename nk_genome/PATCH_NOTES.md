@@ -1,7 +1,7 @@
 ---
 title: "NK Genome: Registro Ufficiale Patch Notes"
 version: "1.0.0-Generation"
-milestone_anchor_id: "NK-GEN-9.2.0-CLEAN-CHECKPOINT"
+milestone_anchor_id: "NK-GEN-10.0.0-SOVEREIGN-LEAN"
 rsi_profile: "ste100_rsi"
 ---
 
@@ -11,6 +11,14 @@ rsi_profile: "ste100_rsi"
 > **Standard:** Italiano Tecnico ASD-STE100 (`[RULE-STE100]`, frasi attive `<= 20` parole).
 
 ---
+
+## [10.0.0-Generation] (2026-12-11)
+
+* **Fondazione `W0..W1` (`D15`, `C4`, Hook e Speed):** Sblocca `600` LOC e corregge `D15`. Attiva `C4` su `governance_lock.json`, split `--ro-only` in `hooks.json` e `CoW` `os.link`.
+* **Compattazione `W2` (`172` moduli, `17` CLI, `3` Lock):** Ritira `9` package ridondanti e unifica `_boot.py`. Mantiene `17` facciate CLI e `3` lock (`oracle`, `holdout`, `governance`).
+* **Dual-Track `ADR`, `AppSec` e `Boundary` (`W3`):** Introduce `adr_engine.py`, `DECISIONS.md` (`ADR-0001`), scudo `5` strati e `host_adapter.py`. Aggiunge `appsec_engine.py`, `project_profile.py`, cache `nk_fe_cache/` e `RepoRole` `4-Tier`.
+* **Dieta `.agents/` (`W4`):** Riduce a `6` skill, `4` sub-agenti `Single-SSOT` e `2` profili (`generation`, `standard`). Taglia `.agents/*.md` a `4.464` token (`1.077,8` always-loaded).
+* **Red-Team `T01..T48`, `fakes/` e `Grid-7` (`W5..W6`):** Introduce `tests/fakes/`, cap `monkeypatch <= 10` e `48/48` Red-Team (`C-095`). Verifica `909/909 PASS` (`92.16%` statement, `85.43%` branch, `90.22%` combined).
 
 ## [9.2.0-Generation] (2026-12-07)
 

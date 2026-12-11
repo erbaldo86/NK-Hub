@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Modulo foglia pure-stdlib (-S, zero _internal) per alias AST, symtab e env tamper."""
+"""Modulo pure-stdlib (-S) per alias AST, symtab, env tamper e sink AST pericolosi."""
 
 from __future__ import annotations
 
 import ast
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
+from _internal.nk_hook_gate import expand_temp_env_vars  # noqa: F401
+
 _OS_DIRECT_MUT_NAMES = frozenset((
-    "replace", "remove", "unlink", "rename", "mkdir", "makedirs", "rmdir", "system", "open",
-    "symlink", "link", "chmod", "truncate", "spawnl", "spawnle", "spawnlp", "spawnlpe",
-    "spawnv", "spawnve", "spawnvp", "spawnvpe",
+    "replace", "remove", "unlink", "rename", "mkdir", "makedirs", "rmdir", "system", "open", "symlink", "link",
+    "chmod", "truncate", "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
 ))
 _SHUTIL_COPY_DST_FUNCS = frozenset(("copy", "copy2", "copyfile", "copytree"))
 _SHUTIL_DIRECT_MUT_NAMES = _SHUTIL_COPY_DST_FUNCS | frozenset(("move", "rmtree", "copyfileobj", "unpack_archive"))
@@ -23,13 +24,50 @@ _STR_RETURNING_CALLS = frozenset((
 _IO_MOD_NAMES = frozenset(("io", "_io", "codecs", "builtins"))
 _OPEN_FN_NAMES = frozenset(("open", "open_code", "fileio"))
 _ENV_VAR_NAMES = frozenset(("environ", "environb"))
-_GOV_ENV_HINT_EXACT = frozenset((
-    "nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root",
-    "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id",
-    "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix",
-    "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode",
-))
+_GOV_ENV_HINT_EXACT = frozenset(("nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root", "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id", "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix", "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode"))
 _GOV_ENV_HINT_PREFIXES = ("nk_governance_", "nk_tensor_", "nk_lane_", "nk_commit_train_")
+
+_SUBPROCESS_EXEC_FUNCS = frozenset(("run", "popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"))
+_DANGEROUS_BUILTINS = frozenset(("eval", "exec", "__import__", "compile"))
+_BLOCKED_DUNDER_ATTRS = frozenset(("__subclasses__", "__builtins__", "__globals__", "__mro__", "__bases__"))
+_IMPORTLIB_EXEC_FUNCS = frozenset(("import_module", "reload", "spec_from_file_location", "module_from_spec", "sourcefileloader", "sourcelessfileloader", "extensionfileloader", "pathfinder"))
+_LOGGING_HANDLER_CLSS = frozenset(("filehandler", "rotatingfilehandler", "timedrotatingfilehandler", "watchedfilehandler"))
+_CTYPES_EXEC_FUNCS = frozenset(("cdll", "windll", "oledll", "pydll", "cast", "memmove", "memset", "string_at", "wstring_at", "create_string_buffer", "cfunctype", "winfunctype"))
+_RUNPY_EXEC_FUNCS = frozenset(("run_path", "run_module"))
+_D11_READER_EXEC_FUNCS = frozenset(("getline", "getlines", "checkcache", "updatecache", "open", "input", "fileinput", "hook_compressed", "get_data", "walk_packages", "iter_modules", "find_loader", "mmap"))
+_NET_EXEC_FUNCS = frozenset(("urlopen", "urlretrieve", "request", "build_opener", "install_opener", "httpconnection", "httpsconnection", "httpserver", "threadinghttpserver", "simplehttprequesthandler", "basehttprequesthandler", "socket", "create_connection", "create_server", "getaddrinfo", "gethostbyname"))
+_ARCHIVE_READONLY_TAR_PREFIX = "r:"
+_MOD_IMPORT_KEYS = {
+    "builtins": "builtins", "subprocess": "sub_mods", "zipfile": "zip_mods", "tarfile": "tar_mods",
+    "importlib": "implib_mods", "importlib.util": "implib_mods", "importlib.machinery": "implib_mods",
+    "logging": "log_mods", "logging.handlers": "log_mods", "ctypes": "ctypes_mods", "ctypes.wintypes": "ctypes_mods",
+    "ctypes.util": "ctypes_mods", "runpy": "runpy_mods", "linecache": "d11_mods", "tokenize": "d11_tok_mods",
+    "fileinput": "d11_mods", "pkgutil": "d11_mods", "mmap": "d11_mods", "urllib": "net_mods",
+    "urllib.request": "net_mods", "urllib.error": "net_mods", "http": "net_mods", "http.client": "net_mods",
+    "http.server": "net_mods", "socket": "net_mods",
+}
+_IMPORT_FROM_SPECIAL_SUBMODS = {
+    ("os", "popen"): "os_popen", ("nt", "popen"): "os_popen", ("posix", "popen"): "os_popen",
+    ("os", "startfile"): "os_startfile", ("nt", "startfile"): "os_startfile", ("posix", "startfile"): "os_startfile",
+    ("importlib", "util"): "implib_mods", ("importlib", "machinery"): "implib_mods", ("logging", "handlers"): "log_mods",
+    ("urllib", "request"): "net_mods", ("http", "client"): "net_mods", ("http", "server"): "net_mods",
+}
+_SINK_IMPORT_FROM_RULES: Tuple[Tuple[str, FrozenSet[str], str], ...] = (
+    ("builtins", _DANGEROUS_BUILTINS, "dyn_exec"), ("subprocess", _SUBPROCESS_EXEC_FUNCS, "sub_fns"),
+    ("zipfile", frozenset(("zipfile",)), "zip_clss"), ("tarfile", frozenset(("open", "tarfile")), "tar_fns"),
+    ("importlib", frozenset(("import_module", "reload")), "implib_fns"),
+    ("importlib.util", frozenset(("spec_from_file_location", "module_from_spec")), "implib_fns"),
+    ("importlib.machinery", frozenset(("sourcefileloader", "sourcelessfileloader", "extensionfileloader", "pathfinder")), "implib_fns"),
+    ("logging", _LOGGING_HANDLER_CLSS, "log_clss"), ("logging.handlers", _LOGGING_HANDLER_CLSS, "log_clss"),
+    ("ctypes", _CTYPES_EXEC_FUNCS, "ctypes_fns"), ("runpy", _RUNPY_EXEC_FUNCS, "runpy_fns"),
+    ("linecache", frozenset(("getline", "getlines", "checkcache", "updatecache")), "d11_fns"),
+    ("tokenize", frozenset(("open",)), "d11_fns"), ("fileinput", frozenset(("input", "fileinput", "hook_compressed")), "d11_fns"),
+    ("pkgutil", frozenset(("get_data", "walk_packages", "iter_modules", "find_loader")), "d11_fns"), ("mmap", frozenset(("mmap",)), "d11_fns"),
+    ("urllib.request", frozenset(("urlopen", "urlretrieve", "request", "build_opener", "install_opener")), "net_fns"),
+    ("http.client", frozenset(("httpconnection", "httpsconnection")), "net_fns"),
+    ("http.server", frozenset(("httpserver", "threadinghttpserver", "simplehttprequesthandler", "basehttprequesthandler")), "net_fns"),
+    ("socket", frozenset(("socket", "create_connection", "create_server", "getaddrinfo", "gethostbyname")), "net_fns"),
+)
 
 
 def _lower_set(seq: Sequence[str] | Set[str] | FrozenSet[str], extra: Sequence[str] = ()) -> Set[str]:
@@ -43,22 +81,17 @@ def _get_call_name(node: ast.Call) -> Tuple[str, str]:
         return func.id, ""
     if isinstance(func, ast.Attribute):
         attr, val = func.attr, func.value
-        if isinstance(val, ast.Name):
-            return val.id, attr
-        return (val.attr, attr) if isinstance(val, ast.Attribute) else ("__expr__", attr)
+        return (val.id, attr) if isinstance(val, ast.Name) else ((val.attr, attr) if isinstance(val, ast.Attribute) else ("__expr__", attr))
     return "", ""
-
 
 def _is_readonly_mode_str(mode: str) -> bool:
     """True solo per modalita di apertura esclusivamente read-only (r/b/t/u)."""
     m = mode.strip().lower()
     return bool(m) and ("r" in m) and set(m).issubset({"r", "b", "t", "u"})
 
-
 def _collect_string_hints(node: ast.AST) -> List[str]:
     """Raccoglie stringhe e identificatori contenuti in un sottoalbero AST."""
     return [sub.value if isinstance(sub, ast.Constant) else (sub.id if isinstance(sub, ast.Name) else sub.attr) for sub in ast.walk(node) if (isinstance(sub, ast.Constant) and isinstance(sub.value, str)) or isinstance(sub, (ast.Name, ast.Attribute))]
-
 
 def _scan_import_stmt(node: ast.Import, os_al: Set[str], sh_al: Set[str]) -> None:
     for a in node.names:
@@ -67,7 +100,6 @@ def _scan_import_stmt(node: ast.Import, os_al: Set[str], sh_al: Set[str]) -> Non
             os_al.add(as_nm)
         elif mod == "shutil":
             sh_al.add(as_nm)
-
 
 def _scan_import_from_stmt(node: ast.ImportFrom, os_mut_al: Set[str], path_al: Set[str]) -> None:
     mod = (node.module or "").lower()
@@ -284,7 +316,7 @@ def resolve_call_mutation_targets_v4(
 
 def _is_gov_key_str(val: str) -> bool:
     h = val.strip().lower()
-    return h in _GOV_ENV_HINT_EXACT or h.startswith(_GOV_ENV_HINT_PREFIXES)
+    return (h.startswith("nk_") and h != "nk_model_profile") or h in _GOV_ENV_HINT_EXACT or h.startswith(_GOV_ENV_HINT_PREFIXES)
 
 
 def _node_has_gov_env_hint(node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any, visited: Optional[Set[str]] = None) -> bool:
@@ -323,11 +355,10 @@ def _is_gov_env_call(node: ast.Call, os_set: Set[str], env_set: Set[str], symtab
 
 
 def check_inline_env_tamper(
-    tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"),
-    symtab: Optional[Dict[str, List[ast.AST]]] = None, env_aliases: Sequence[str] = ("environ", "environb"),
-    resolve_lits_fn: Optional[Callable[[ast.AST, Dict[str, List[ast.AST]]], List[str]]] = None,
+    tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None,
+    env_aliases: Sequence[str] = ("environ", "environb"), resolve_lits_fn: Optional[Callable[[ast.AST, Dict[str, List[ast.AST]]], List[str]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Blocca manipolazioni os/nt/posix.environ su chiavi di governance tramite alias o concatenazioni."""
+    """Blocca manipolazioni os/nt/posix.environ su chiavi NK_* (eccetto NK_MODEL_PROFILE) o governance."""
     denial = {"decision": "deny", "reason_code": "UNAUTHORIZED_GOVERNANCE_OVERRIDE", "reason": "Python AST guard: inline governance os.environ tampering is forbidden ([RULE-00])."}
     os_set, env_set = _lower_set(os_aliases, ("os", "nt", "posix")), _lower_set(env_aliases, _ENV_VAR_NAMES)
     for node in ast.walk(tree):
@@ -338,3 +369,205 @@ def check_inline_env_tamper(
         elif isinstance(node, ast.Call) and _is_gov_env_call(node, os_set, env_set, symtab, resolve_lits_fn):
             return denial
     return None
+
+
+def _record_sink_import(node: ast.Import, ctx: Dict[str, Set[str]]) -> None:
+    for a in node.names:
+        if (ctx_key := _MOD_IMPORT_KEYS.get(a.name.lower())) is not None:
+            ctx[ctx_key].add((a.asname or a.name.split(".")[0]).lower())
+
+
+def _record_single_import_from_alias(mod: str, orig: str, as_nm: str, ctx: Dict[str, Set[str]], rules: Tuple[Tuple[str, FrozenSet[str], str], ...]) -> None:
+    if (special_key := _IMPORT_FROM_SPECIAL_SUBMODS.get((mod, orig))) is not None:
+        ctx[special_key].add(as_nm)
+        return
+    for r_mod, r_origs, r_key in rules:
+        if mod == r_mod and orig in r_origs:
+            ctx[r_key].add(as_nm)
+            return
+
+
+def _record_sink_import_from(node: ast.ImportFrom, ctx: Dict[str, Set[str]]) -> None:
+    mod = (node.module or "").lower()
+    for a in node.names:
+        _record_single_import_from_alias(mod, a.name.lower(), (a.asname or a.name).lower(), ctx, _SINK_IMPORT_FROM_RULES)
+
+
+def collect_sink_aliases(tree: ast.AST) -> Dict[str, Set[str]]:
+    """Indicizza alias AST di builtins, subprocess, os.popen/startfile, importlib, ctypes, runpy, D11 reader, net e archivi."""
+    ctx: Dict[str, Set[str]] = {
+        "builtins": {"builtins"}, "dyn_exec": {"eval", "exec", "__import__", "compile"}, "os_popen": set(), "os_startfile": set(),
+        "sub_mods": {"subprocess"}, "sub_fns": set(), "implib_mods": {"importlib"}, "implib_fns": set(), "zip_mods": {"zipfile"},
+        "zip_clss": set(), "tar_mods": {"tarfile"}, "tar_fns": set(), "log_mods": {"logging"}, "log_clss": set(_LOGGING_HANDLER_CLSS),
+        "ctypes_mods": {"ctypes"}, "ctypes_fns": set(), "runpy_mods": {"runpy"}, "runpy_fns": set(),
+        "d11_mods": {"linecache", "fileinput", "pkgutil", "mmap"}, "d11_tok_mods": {"tokenize"}, "d11_fns": set(),
+        "net_mods": {"urllib", "http", "socket"}, "net_fns": set(),
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            _record_sink_import(node, ctx)
+        elif isinstance(node, ast.ImportFrom):
+            _record_sink_import_from(node, ctx)
+    return ctx
+
+
+def build_with_symtab(tree: ast.AST, symtab: Dict[str, List[ast.AST]]) -> Dict[str, List[ast.AST]]:
+    """Estende symtab includendo i binding `with <expr> as <name>` per tracciare archive handle."""
+    merged = {k: list(v) for k, v in symtab.items()}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if isinstance(item.optional_vars, ast.Name):
+                    merged.setdefault(item.optional_vars.id, []).append(item.context_expr)
+    return merged
+
+
+def _expr_binds_fn(expr: ast.AST, symtab: Dict[str, List[ast.AST]], direct_fns: Set[str], mod_aliases: Set[str], mod_attrs: Set[str], visited: Optional[Set[str]] = None) -> bool:
+    """Verifica se expr risolve a una funzione diretta o attributo di modulo pericoloso."""
+    vis = visited if visited is not None else set()
+    if isinstance(expr, ast.Attribute):
+        return expr.attr.lower() in mod_attrs and _expr_references_alias(expr.value, symtab, mod_aliases, vis)
+    if isinstance(expr, ast.Name):
+        if expr.id.lower() in direct_fns:
+            return True
+        if expr.id in vis:
+            return False
+        nxt = vis | {expr.id}
+        return any(_expr_binds_fn(b, symtab, direct_fns, mod_aliases, mod_attrs, nxt) for b in symtab.get(expr.id, ()))
+    return False
+
+
+def _call_literal_str(node: Optional[ast.AST]) -> Optional[str]:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _extract_mode_kw_or_pos(node: ast.Call, mode_idx: int, default: str = "r") -> str:
+    if any(kw.arg is None for kw in node.keywords):
+        return "__dynamic__"
+    mode_nd = next((kw.value for kw in node.keywords if kw.arg == "mode"), node.args[mode_idx] if len(node.args) > mode_idx else None)
+    if mode_nd is None:
+        return default
+    lit = _call_literal_str(mode_nd)
+    return lit if lit is not None else "__dynamic__"
+
+def _extract_arg_or_kw(node: ast.Call, pos_idx: int, kw_names: Tuple[str, ...]) -> Optional[ast.AST]:
+    return node.args[pos_idx] if len(node.args) > pos_idx else next((kw.value for kw in node.keywords if kw.arg in kw_names), None)
+
+
+def _resolve_archive_ctor_call(expr: ast.AST, symtab: Dict[str, List[ast.AST]], ctx: Dict[str, Set[str]], visited: Optional[Set[str]] = None) -> Optional[Tuple[str, ast.Call]]:
+    """Identifica se expr e o risolve a una chiamata zipfile.ZipFile o tarfile.open/TarFile."""
+    vis = visited if visited is not None else set()
+    if isinstance(expr, ast.Call):
+        if _expr_binds_fn(expr.func, symtab, ctx["zip_clss"], ctx["zip_mods"], {"zipfile"}):
+            return "zip", expr
+        if _expr_binds_fn(expr.func, symtab, ctx["tar_fns"], ctx["tar_mods"], {"open", "tarfile"}):
+            return "tar", expr
+        return None
+    if isinstance(expr, ast.Name) and expr.id not in vis:
+        nxt = vis | {expr.id}
+        for b in symtab.get(expr.id, ()):
+            if (hit := _resolve_archive_ctor_call(b, symtab, ctx, nxt)) is not None:
+                return hit
+    return None
+
+
+def is_archive_ctor_call(node: ast.Call, symtab: Dict[str, List[ast.AST]], ctx: Dict[str, Set[str]]) -> bool:
+    """True se node chiama zipfile.ZipFile o tarfile.open/TarFile (anche tramite alias)."""
+    return _resolve_archive_ctor_call(node, symtab, ctx) is not None
+
+
+def _is_tar_readonly_mode(mode: str) -> bool:
+    m = mode.strip().lower()
+    return m == "r" or m.startswith(_ARCHIVE_READONLY_TAR_PREFIX)
+
+
+def _deny_sink(reason: str) -> Dict[str, Any]:
+    """Costruisce il payload canonico di blocco per sink Python AST pericolosi."""
+    return {"decision": "deny", "reason_code": "DANGEROUS_PYTHON_SINK", "reason": reason}
+
+
+def check_dunder_escape_attr(node: ast.AST) -> Optional[Dict[str, Any]]:
+    """Blocca accesso AST ad attributi dunder di escape (__subclasses__, __builtins__, __globals__, __mro__, __bases__)."""
+    if isinstance(node, ast.Attribute) and node.attr.lower() in _BLOCKED_DUNDER_ATTRS:
+        return _deny_sink(f"Python AST guard: reflective dunder attribute {node.attr} is forbidden (D11).")
+    return None
+
+
+def _check_archive_sink_call(node: ast.Call, func_low: str, attr_nm: str, symtab: Dict[str, List[ast.AST]], ctx: Dict[str, Set[str]], classify_target_fn: Callable[[ast.AST], Optional[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """Valida ZipFile/tarfile write/extract contro path protetti e target non-staged."""
+    ctor = _resolve_archive_ctor_call(node, symtab, ctx)
+    if ctor is not None:
+        kind, call_n = ctor
+        mode = _extract_mode_kw_or_pos(call_n, 1, "r")
+        is_ro = (mode.strip().lower() == "r") if kind == "zip" else _is_tar_readonly_mode(mode)
+        if not is_ro:
+            tgt = _extract_arg_or_kw(call_n, 0, ("file", "name"))
+            return classify_target_fn(tgt) if tgt is not None else _deny_sink(f"Python AST guard: {kind} write without resolvable path is forbidden.")
+        return None
+    if attr_nm and func_low == "extractall":
+        dest = _extract_arg_or_kw(node, 0, ("path",)) or ast.Constant(value=".")
+        return classify_target_fn(dest)
+    if attr_nm and func_low in ("extract", "write", "writestr", "add") and isinstance(node.func, ast.Attribute):
+        recv_ctor = _resolve_archive_ctor_call(node.func.value, symtab, ctx)
+        if recv_ctor is not None:
+            if func_low == "extract":
+                return classify_target_fn(_extract_arg_or_kw(node, 1, ("path",)) or ast.Constant(value="."))
+            arch_tgt = _extract_arg_or_kw(recv_ctor[1], 0, ("file", "name"))
+            if arch_tgt is not None:
+                return classify_target_fn(arch_tgt)
+    return None
+
+
+def _check_reflective_getattr_sink(node: ast.Call, func_low: str) -> Optional[Dict[str, Any]]:
+    if func_low == "getattr" and len(node.args) >= 2:
+        raw_attr = _call_literal_str(node.args[1])
+        if raw_attr is None:
+            return _deny_sink("Python AST guard: dynamic getattr(..., expr) is forbidden (D11).")
+        attr_lit = raw_attr.lower()
+        blocked_attrs = _DANGEROUS_BUILTINS | _BLOCKED_DUNDER_ATTRS | {"popen", "startfile"} | _SUBPROCESS_EXEC_FUNCS | _IMPORTLIB_EXEC_FUNCS | _LOGGING_HANDLER_CLSS | _RUNPY_EXEC_FUNCS | _D11_READER_EXEC_FUNCS | {"urlopen", "urlretrieve", "windll", "cdll"}
+        if attr_lit in blocked_attrs:
+            return _deny_sink(f"Python AST guard: reflective sink getattr(..., {attr_lit!r}) is forbidden.")
+    return None
+
+
+def _check_d11_and_net_sinks(node: ast.Call, label: str, symtab: Dict[str, List[ast.AST]], ctx: Dict[str, Set[str]]) -> Optional[Dict[str, Any]]:
+    if _expr_binds_fn(node.func, symtab, ctx["d11_fns"], ctx["d11_mods"], _D11_READER_EXEC_FUNCS):
+        return _deny_sink(f"Python AST guard: restricted reader/loader sink {label}() is forbidden (D11).")
+    if _expr_binds_fn(node.func, symtab, set(), ctx["d11_tok_mods"], {"open"}):
+        return _deny_sink(f"Python AST guard: restricted reader/loader sink {label}() is forbidden (D11).")
+    explicit_net = ctx["net_mods"] - {"urllib", "http", "socket"}
+    if _expr_binds_fn(node.func, symtab, ctx["net_fns"], ctx["net_mods"], _NET_EXEC_FUNCS):
+        return _deny_sink(f"Python AST guard: network sink {label}() is forbidden.")
+    if explicit_net and _expr_references_alias(node.func, symtab, explicit_net, set()):
+        return _deny_sink(f"Python AST guard: network sink {label}() is forbidden.")
+    return None
+
+
+def _check_extended_exec_sinks(node: ast.Call, base_nm: str, attr_nm: str, symtab: Dict[str, List[ast.AST]], os_set: Set[str], ctx: Dict[str, Set[str]]) -> Optional[Dict[str, Any]]:
+    label = attr_nm or base_nm
+    if _expr_binds_fn(node.func, symtab, ctx["implib_fns"], ctx["implib_mods"], _IMPORTLIB_EXEC_FUNCS):
+        return _deny_sink(f"Python AST guard: importlib.{label}() dynamic import is forbidden.")
+    if _expr_binds_fn(node.func, symtab, ctx["os_startfile"], os_set, {"startfile"}):
+        return _deny_sink("Python AST guard: os.startfile() execution is forbidden.")
+    if _expr_references_alias(node.func, symtab, ctx["ctypes_mods"] | ctx["ctypes_fns"], set()):
+        return _deny_sink(f"Python AST guard: ctypes FFI sink {label}() is forbidden.")
+    if _expr_binds_fn(node.func, symtab, ctx["runpy_fns"], ctx["runpy_mods"], _RUNPY_EXEC_FUNCS):
+        return _deny_sink(f"Python AST guard: runpy.{label}() execution is forbidden.")
+    return _check_d11_and_net_sinks(node, label, symtab, ctx)
+
+
+def check_dangerous_sink_call(node: ast.Call, base_nm: str, attr_nm: str, symtab: Dict[str, List[ast.AST]], os_aliases: Sequence[str], ctx: Dict[str, Set[str]], classify_target_fn: Callable[[ast.AST], Optional[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """Rileva sink pericolosi (eval/exec/compile, subprocess.*, os.popen/startfile, importlib, ctypes, runpy, linecache/tokenize.open/fileinput/pkgutil/mmap, net, FileHandler, ZipFile/tarfile)."""
+    func_low, os_set = (attr_nm or base_nm).lower(), _lower_set(os_aliases, ("os", "nt", "posix"))
+    if _expr_binds_fn(node.func, symtab, ctx["dyn_exec"], ctx["builtins"], _DANGEROUS_BUILTINS):
+        return _deny_sink(f"Python AST guard: dynamic execution sink {attr_nm or base_nm}() is forbidden.")
+    if _expr_binds_fn(node.func, symtab, ctx["os_popen"], os_set, {"popen"}):
+        return _deny_sink("Python AST guard: os.popen() shell execution is forbidden.")
+    if _expr_binds_fn(node.func, symtab, ctx["sub_fns"], ctx["sub_mods"], _SUBPROCESS_EXEC_FUNCS):
+        return _deny_sink(f"Python AST guard: subprocess.{attr_nm or base_nm}() execution is forbidden.")
+    if ext_den := _check_extended_exec_sinks(node, base_nm, attr_nm, symtab, os_set, ctx):
+        return ext_den
+    if _expr_binds_fn(node.func, symtab, ctx["log_clss"], ctx["log_mods"], _LOGGING_HANDLER_CLSS):
+        tgt = _extract_arg_or_kw(node, 0, ("filename",))
+        return classify_target_fn(tgt) if tgt is not None else _deny_sink("Python AST guard: FileHandler without resolvable filename is forbidden.")
+    return _check_reflective_getattr_sink(node, func_low) or _check_archive_sink_call(node, func_low, attr_nm, symtab, ctx, classify_target_fn)

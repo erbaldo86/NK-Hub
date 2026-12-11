@@ -61,9 +61,27 @@ def _prepend_pkg_path(
         pkg_path.insert(0, ov_str)
 
 
+def _has_staged_overlay_py(base_dir: Path) -> bool:
+    """Verifica rapida senza I/O profondo se esistono pacchetti o script .py in staging."""
+    if not base_dir.is_dir():
+        return False
+    try:
+        with os.scandir(base_dir) as it:
+            for entry in it:
+                if entry.name == "__pycache__" or entry.name.startswith("."):
+                    continue
+                if entry.is_file(follow_symlinks=False) and entry.name.endswith(".py"):
+                    return True
+                if entry.is_dir(follow_symlinks=False):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def _overlay_internal_packages() -> None:
     """Applica l'overlay .staging/ ai pacchetti _internal, _internal.* e scripts._internal.*."""
-    if not STAGING_INTERNAL_DIR.is_dir():
+    if not _has_staged_overlay_py(STAGING_INTERNAL_DIR):
         return
     if (PROD_INTERNAL_DIR / "__init__.py").is_file() or (
         STAGING_INTERNAL_DIR / "__init__.py"
@@ -107,47 +125,48 @@ def _overlay_internal_packages() -> None:
             _prepend_pkg_path(mod_obj, ov_target, pr_target)
 
 
-def _install_staging_import_overlay() -> None:
-    """Configura sys.path e __path__ per dare priorita a .staging/ su scripts, schemas e _internal."""
-    for cand in (
-        WORKSPACE_ROOT,
-        PROD_TESTS_DIR,
-        CURRENT_DIR,
-        SCRIPTS_DIR,
-        STAGING_ROOT,
-        STAGING_SCRIPTS_DIR,
-    ):
-        if cand.exists():
+def _prepend_overlay_sys_paths(has_stg_scripts: bool) -> None:
+    cands = (WORKSPACE_ROOT, PROD_TESTS_DIR, CURRENT_DIR, SCRIPTS_DIR, STAGING_ROOT if has_stg_scripts else None, STAGING_SCRIPTS_DIR if has_stg_scripts else None)
+    for cand in cands:
+        if cand is not None and cand.exists():
             cand_str = str(cand)
             if cand_str in sys.path:
                 sys.path.remove(cand_str)
             sys.path.insert(0, cand_str)
 
-    if STAGING_TESTS_DIR.exists() and (PROD_TESTS_DIR / "__init__.py").exists():
+
+def _overlay_schemas_packages() -> None:
+    if not (_has_staged_overlay_py(STAGING_SCHEMAS_DIR) and (SCRIPTS_DIR / "schemas" / "__init__.py").exists()):
+        return
+    import schemas as _schemas_pkg
+    import scripts.schemas as _scripts_schemas_pkg
+
+    prod_schemas = SCRIPTS_DIR / "schemas"
+    _prepend_pkg_path(_schemas_pkg, STAGING_SCHEMAS_DIR, prod_schemas)
+    _prepend_pkg_path(_scripts_schemas_pkg, STAGING_SCHEMAS_DIR, prod_schemas)
+
+
+def _install_staging_import_overlay() -> None:
+    """Configura sys.path e __path__ per dare priorita a .staging/ su scripts, schemas e _internal."""
+    has_stg_scripts = _has_staged_overlay_py(STAGING_SCRIPTS_DIR)
+    _prepend_overlay_sys_paths(has_stg_scripts)
+    if not has_stg_scripts and not _has_staged_overlay_py(STAGING_TESTS_DIR):
+        return
+    if _has_staged_overlay_py(STAGING_TESTS_DIR) and (PROD_TESTS_DIR / "__init__.py").exists():
         import tests as _tests_pkg
 
         _prepend_pkg_path(_tests_pkg, STAGING_TESTS_DIR, PROD_TESTS_DIR)
-
-    if STAGING_SCRIPTS_DIR.exists() and (SCRIPTS_DIR / "__init__.py").exists():
+    if has_stg_scripts and (SCRIPTS_DIR / "__init__.py").exists():
         import scripts as _scripts_pkg
 
         _prepend_pkg_path(_scripts_pkg, STAGING_SCRIPTS_DIR, SCRIPTS_DIR)
-
-    if STAGING_SCHEMAS_DIR.exists() and (SCRIPTS_DIR / "schemas" / "__init__.py").exists():
-        import schemas as _schemas_pkg
-        import scripts.schemas as _scripts_schemas_pkg
-
-        prod_schemas = SCRIPTS_DIR / "schemas"
-        _prepend_pkg_path(_schemas_pkg, STAGING_SCHEMAS_DIR, prod_schemas)
-        _prepend_pkg_path(_scripts_schemas_pkg, STAGING_SCHEMAS_DIR, prod_schemas)
-
+    _overlay_schemas_packages()
     _overlay_internal_packages()
 
 
 _install_staging_import_overlay()
 
-from _internal.nk_common.nvme_mirror_helpers import safe_rmtree as _shared_safe_rmtree  # noqa: E402
-
+_NSG_MOD: Any = None
 _GLOBAL_MODULE_CACHE: Dict[str, Any] = {}
 _CACHED_DEP_IDS: Set[int] = set()
 _TRANSIENT_RELOAD_KEYS: Set[str] = set()
@@ -176,7 +195,9 @@ _IMPORT_STATE_PKGS: Tuple[str, ...] = (
 
 
 def safe_rmtree(path: Path, retries: int = 5, delay: float = 0.025) -> bool:
-    """Rimuove ricorsivamente una directory delegando a nk_common.nvme_mirror_helpers.safe_rmtree."""
+    """Rimuove ricorsivamente una directory delegando in lazy import a nvme_base_cache.safe_rmtree."""
+    from _internal.nk_common.nvme_base_cache import safe_rmtree as _shared_safe_rmtree
+
     _ = (retries, delay)
     return _shared_safe_rmtree(Path(path))
 
@@ -491,23 +512,28 @@ def _nk_iso_session_root(tmp_path_factory: pytest.TempPathFactory):
     safe_rmtree(root)
 
 
+def _get_cached_nsg() -> Any:
+    global _NSG_MOD
+    if _NSG_MOD is None:
+        from _internal.nk_common import nvme_storage_guards as nsg
+
+        _NSG_MOD = nsg
+    return _NSG_MOD
+
+
 @pytest.fixture(autouse=True)
 def _isolate_nk_parallel_dir(
     _nk_iso_session_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Isola NK_PARALLEL_DIR, shell LOCALAPPDATA, ledger, cache, queue e chiavi HMAC per test."""
-    from _internal.nk_common import nvme_storage_guards as nsg
-
+    nsg = _get_cached_nsg()
     base = _nk_iso_session_root / f"t{next(_NK_ISO_COUNTER)}"
     parallel_dir = base / "p"
     commit_train_dir = base / "ct"
     report_key_dir = base / "rs"
     local_appdata_dir = base / "la"
-    os.mkdir(base)
-    os.mkdir(parallel_dir)
-    os.mkdir(commit_train_dir)
-    os.mkdir(report_key_dir)
-    os.mkdir(local_appdata_dir)
+    for d in (base, parallel_dir, commit_train_dir, report_key_dir, local_appdata_dir):
+        os.mkdir(d)
     orig_shell_fn = nsg._win32_shell_local_appdata
     orig_get_shell32 = nsg._get_shell32
 

@@ -1,4 +1,4 @@
-"""Confinamento filesystem, ambiente sanitizzato e classe ShadowSandbox."""
+"""Confinamento filesystem, ambiente sanitizzato, copia package, Browser C6 e ShadowSandbox."""
 
 from __future__ import annotations
 
@@ -11,28 +11,72 @@ import time
 import uuid
 import weakref
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.nk_common.isolated_test_runner import _is_reparse_entry
+from _internal.nk_common.nvme_base_cache import unlink_cow_target
 
-from .constants import (
+from _internal.dast_sandbox_runner import (
     DAST_MAX_OUTPUT_BYTES,
     _BLOCKED_ENV_KEYS,
     _BUILDER_STRIP_PATHS,
     _SENSITIVE_ENV_TOKENS,
     _facade_attr,
 )
-from .sandbox_fs_tree import (  # noqa: F401
-    _SKIP_TREE_DIRS,
-    _copy_flat_script_siblings,
-    _copy_tree_to_sandbox,
-    _find_enclosing_package_root,
-    _is_sandbox_cycle_dir,
-    _should_copy_child_pkg,
-    copy_script_package_context,
-)
+
+
+class SandboxConfig(BaseModel):
+    """Opzioni di configurazione per l'esecuzione nella Shadow Sandbox."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    timeout_sec: float = Field(default=10.0, gt=0.0, le=300.0)
+    poll_interval_sec: float = Field(default=0.025, gt=0.0, le=0.5)
+    max_memory_mb: float = Field(default=512.0, gt=0.0)
+    env_vars: Dict[str, str] = Field(default_factory=dict)
+    trace_coverage: bool = Field(default=True)
+    profile: str = Field(default="builder")
+
+
+class CoverageTraceItem(BaseModel):
+    """Singolo elemento di tracciamento dell'esecuzione per riga di codice."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    file_name: str
+    line_number: int = Field(ge=1)
+    execution_count: int = Field(ge=1)
+
+    @property
+    def statement_id(self) -> str:
+        """Restituisce l'identificatore canonico nel formato file:riga."""
+        return f"{self.file_name}:{self.line_number}"
+
+
+class SandboxTelemetryReport(BaseModel):
+    """Rapporto telemetrico deterministico per l'esecuzione DAST."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    sandbox_id: str
+    sandbox_dir: str
+    command: List[str]
+    exit_code: int
+    duration_sec: float = Field(ge=0.0)
+    peak_memory_bytes: int = Field(ge=0)
+    timed_out: bool
+    memory_exceeded: bool
+    stdout: str
+    stderr: str
+    executed_statements: List[str] = Field(default_factory=list)
+    statement_traces: List[CoverageTraceItem] = Field(default_factory=list)
+    success: bool
 
 _SANDBOX_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
+_SKIP_TREE_DIRS = frozenset({
+    "__pycache__", ".git", ".venv", "venv", "node_modules",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".staging", ".wal",
+})
 
 
 def _truncate_utf8_bytes(raw: bytes | str, max_bytes: int = DAST_MAX_OUTPUT_BYTES) -> str:
@@ -129,7 +173,7 @@ def _strip_builder_holdouts_from_sandbox(sandbox_dir: Path) -> List[str]:
             shutil_mod.rmtree(cand, onerror=_handle_remove_readonly)
             removed.append(rel_p)
         elif cand.exists():
-            cand.unlink(missing_ok=True)
+            unlink_cow_target(cand)
             removed.append(rel_p)
     return removed
 
@@ -276,3 +320,190 @@ class ShadowSandbox:
 
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.cleanup()
+
+
+def _is_sandbox_cycle_dir(
+    cand: Path, sb_res: Optional[Path] = None, temp_res: Optional[Path] = None
+) -> bool:
+    """Esclude directory sandbox, TEMP di sistema o antenati/discendenti ciclici."""
+    if cand.name.startswith("nk_sandbox_"):
+        return True
+    t_res = temp_res if temp_res is not None else Path(tempfile.gettempdir()).resolve()
+    try:
+        d_res = cand.resolve()
+    except OSError:
+        return True
+    if d_res == t_res:
+        return True
+    if sb_res is None:
+        return False
+    return d_res == sb_res or d_res in sb_res.parents or sb_res in d_res.parents
+
+
+def _copy_tree_to_sandbox(
+    sb: ShadowSandbox,
+    src_dir: Path,
+    dst_rel_dir: str,
+    overwrite: bool = True,
+    max_files: int = 2000,
+) -> int:
+    """Copia un albero package dentro la sandbox saltando cache e reparse point esterni."""
+    src_resolved, sb_res, temp_res = src_dir.resolve(), sb.sandbox_dir.resolve(), Path(tempfile.gettempdir()).resolve()
+    if _is_sandbox_cycle_dir(src_resolved, sb_res, temp_res):
+        return 0
+    copied = 0
+    for walk_root, dirs, files in os.walk(src_resolved, followlinks=False):
+        root_p = Path(walk_root)
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if d not in _SKIP_TREE_DIRS
+            and not _is_reparse_entry(root_p / d)
+            and not _is_sandbox_cycle_dir(root_p / d, sb_res, temp_res)
+        ]
+        rel_dir = root_p.relative_to(src_resolved)
+        for fname in sorted(files):
+            if fname.endswith((".pyc", ".pyo")):
+                continue
+            fpath = root_p / fname
+            if _is_reparse_entry(fpath) or not fpath.is_file():
+                continue
+            dst = _resolve_confined_sandbox_path(sb.sandbox_dir, (Path(dst_rel_dir) / rel_dir / fname).as_posix())
+            if not overwrite and dst.exists():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(fpath, dst)
+            copied += 1
+            if copied >= max_files:
+                return copied
+    return copied
+
+
+def _find_enclosing_package_root(script_dir: Path) -> Optional[Path]:
+    """Risale le directory con __init__.py per individuare la radice del pacchetto Python."""
+    pkg_root: Optional[Path] = None
+    cur = script_dir.resolve()
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    while cur != cur.parent and cur != temp_root and (cur / "__init__.py").is_file():
+        pkg_root = cur
+        cur = cur.parent
+    return pkg_root
+
+
+def _should_copy_child_pkg(sub: Path, sb_res: Optional[Path] = None) -> bool:
+    """Determina se una sottodirectory contiene un pacchetto Python o moduli importabili."""
+    if not sub.is_dir() or sub.name.startswith(".") or sub.name in _SKIP_TREE_DIRS:
+        return False
+    if sub.name in ("tests", "nk_tracking", "data") or _is_reparse_entry(sub) or _is_sandbox_cycle_dir(sub, sb_res):
+        return False
+    if (sub / "nk_tracking").exists() or (sub / ".staging").exists():
+        return False
+    if (sub / "__init__.py").is_file() or sub.name in ("_internal", "schemas", "scripts", "src", "src_app", "app"):
+        return True
+    return any(True for _ in sub.rglob("*.py"))
+
+
+def _copy_flat_script_siblings(
+    sb: ShadowSandbox, script_dir: Path, script_res: Path, overwrite: bool
+) -> None:
+    """Copia fino a 50 moduli Python fratelli non reparse dalla directory dello script."""
+    sibling_py = [
+        p for p in sorted(script_dir.glob("*.py"))
+        if p.is_file() and p.resolve() != script_res and not _is_reparse_entry(p)
+    ]
+    if len(sibling_py) > 50:
+        return
+    for sib in sibling_py:
+        sib_dst = _resolve_confined_sandbox_path(sb.sandbox_dir, sib.name)
+        if overwrite or not sib_dst.exists():
+            sb.copy_file(sib)
+
+
+def copy_script_package_context(
+    sb: ShadowSandbox,
+    src_script: Path,
+    overwrite: bool = True,
+) -> Tuple[str, List[str]]:
+    """Copia uno script con l'intero albero package nella sandbox e restituisce (rel_entry, py_roots)."""
+    script_res = src_script.resolve()
+    script_dir, sb_res, temp_res = script_res.parent, sb.sandbox_dir.resolve(), Path(tempfile.gettempdir()).resolve()
+    pkg_root = _find_enclosing_package_root(script_dir)
+    if pkg_root is not None and not _is_sandbox_cycle_dir(pkg_root, sb_res, temp_res):
+        _copy_tree_to_sandbox(sb, pkg_root, pkg_root.name, overwrite=overwrite)
+        target_rel = script_res.relative_to(pkg_root.parent).as_posix()
+        return target_rel, [str(sb.sandbox_dir), str((sb.sandbox_dir / target_rel).parent)]
+
+    target_dst = _resolve_confined_sandbox_path(sb.sandbox_dir, script_res.name)
+    if overwrite or not target_dst.exists():
+        sb.copy_file(script_res)
+    if script_dir != temp_res:
+        _copy_flat_script_siblings(sb, script_dir, script_res, overwrite)
+        for sub in sorted(script_dir.iterdir()):
+            if _should_copy_child_pkg(sub, sb_res):
+                _copy_tree_to_sandbox(sb, sub, sub.name, overwrite=overwrite)
+    return script_res.name, [str(sb.sandbox_dir)]
+
+
+def _assert_interactive_e2e_triple_lock(*, conv_id: str = "", grant: Any = None, port_lease_ok: bool = False) -> None:
+    if os.environ.get("NK_E2E_INTERACTIVE_OPTIN", "").strip().lower() not in ("1", "true", "yes"):
+        return
+    clean_cid = str(conv_id or "").strip()
+    is_human_grant = (
+        isinstance(grant, Mapping)
+        and grant.get("valid") is True
+        and str(grant.get("allowed_tier") or "") in ("TIER_C", "TIER_ALL")
+        and grant.get("auto_granted") is not True
+        and (not grant.get("conv_id") or str(grant.get("conv_id")) == clean_cid)
+    )
+    if not (clean_cid and port_lease_ok is True and is_human_grant):
+        raise PermissionError("NK_E2E_INTERACTIVE_OPTIN_DENIED: richiede triple-lock (env + grant umano non-auto + lease porta conv_id).")
+
+
+def build_playwright_c6_launch_config(
+    leased_port: int, *, conv_id: str = "", grant: Optional[Mapping[str, Any]] = None, port_lease_ok: bool = False,
+) -> Dict[str, Any]:
+    """Restituisce configurazione Playwright C6 con block ServiceWorker, loopback pinning e triple-lock opt-in."""
+    _assert_interactive_e2e_triple_lock(conv_id=conv_id, grant=grant, port_lease_ok=port_lease_ok)
+    if isinstance(leased_port, bool) or not isinstance(leased_port, int) or not (1 <= leased_port <= 65535):
+        raise ValueError(f"leased_port Playwright non valido: {leased_port!r}")
+    return {
+        "service_workers": "block",
+        "chromium_args": ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+        "allowed_origin": f"http://127.0.0.1:{leased_port}",
+        "allowed_ws_origin": f"ws://127.0.0.1:{leased_port}",
+    }
+
+
+def is_loopback_pinned_url(url: str, leased_port: int) -> bool:
+    """True SOLO per URL http/ws confinati su 127.0.0.1:<leased_port> senza userinfo."""
+    if isinstance(leased_port, bool) or not isinstance(leased_port, int) or not (1 <= leased_port <= 65535):
+        return False
+    try:
+        parsed = urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "ws") or parsed.username or parsed.password:
+        return False
+    return (parsed.hostname or "") == "127.0.0.1" and parsed.port == leased_port
+
+
+def _handle_c6_http_route(route: Any, leased_port: int) -> None:
+    req = getattr(route, "request", None)
+    url = getattr(req, "url", "") if req is not None else ""
+    route.continue_() if is_loopback_pinned_url(str(url), leased_port) else route.abort("blockedbyclient")
+
+
+def _handle_c6_ws_route(ws: Any, leased_port: int) -> None:
+    url = getattr(ws, "url", "")
+    if is_loopback_pinned_url(str(url), leased_port):
+        if callable(conn := getattr(ws, "connect_to_server", None)):
+            conn()
+    elif callable(close_fn := getattr(ws, "close", None)):
+        close_fn()
+
+
+def configure_playwright_c6_context(context: Any, leased_port: int) -> Dict[str, Any]:
+    """Applica route HTTP e WebSocket pinning su 127.0.0.1:<leased_port> per browser C6."""
+    cfg = build_playwright_c6_launch_config(leased_port)
+    context.route("**/*", lambda route: _handle_c6_http_route(route, leased_port))
+    context.route_web_socket("**/*", lambda ws: _handle_c6_ws_route(ws, leased_port))
+    return cfg

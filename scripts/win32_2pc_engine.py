@@ -20,15 +20,18 @@ def _add_cli_governance_args(parser: Any) -> None:
     parser.add_argument("--governance-token", type=str, default=None, help="Token HMAC governance per --allow-governance-override")
     parser.add_argument("--sandbox-report", type=str, default=None, help="Percorso al report DAST/Sandbox da validare prima del commit")
     parser.add_argument("--rollback-snapshot", type=str, default=None, help="Ripristina uno snapshot NVMe durevole per batch_id")
+    parser.add_argument("--healing-snapshot", action="store_true", help="Gestisce snapshot binari di staging e rollback fast-healing")
+    parser.add_argument("--create", nargs="+", default=None, help="Crea lo snapshot dei file specificati (--healing-snapshot)")
+    parser.add_argument("--rollback", type=str, default=None, help="Ripristina lo snapshot con l'ID specificato (--healing-snapshot)")
+    parser.add_argument("--cleanup", action="store_true", help="Rimuove gli snapshot della lane o snapshot_id (--healing-snapshot)")
+    parser.add_argument("--snapshot-id", type=str, default=None, help="Singolo snapshot ID da rimuovere con --cleanup")
 
 
 def _build_cli_parser() -> Any:
     """Costruisce il parser CLI senza caricare i sottomoduli 2PC su --help."""
     import argparse
 
-    parser = argparse.ArgumentParser(
-        description="Win32 Two-Phase Commit (2PC) & Staging Promotion Engine 1.0.0-Generation",
-    )
+    parser = argparse.ArgumentParser(description="Win32 Two-Phase Commit (2PC) & Staging Promotion Engine 1.0.0-Generation")
     parser.add_argument("--promote-staging", action="store_true", help="Promuove i file modificati da .staging alla produzione")
     parser.add_argument("--broker-promote-stdin", action="store_true", help="Promozione Tier B attestata leggendo token effimero v2-bound: da stdin")
     parser.add_argument("--dry-run", action="store_true", help="Esegue tutte le validazioni pre-swap senza scrivere in produzione")
@@ -70,50 +73,56 @@ for _p in (str(_PROD_SCRIPTS), str(_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, str(_SCRIPT_DIR / "_internal")), (_stg_nkc, str(_SCRIPT_DIR / "_internal" / "nk_common"))):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _int_d = str(_SCRIPT_DIR / "_internal")
+    _stg_int.__path__ = [_int_d] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_int_d)]
+    import _internal.nk_common as _stg_nkc
 
+    _nkc_d = str(_SCRIPT_DIR / "_internal" / "nk_common")
+    _stg_nkc.__path__ = [_nkc_d] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_nkc_d)]
+
+from _internal.nk_common import init_nk_facade  # noqa: E402
 from _internal.nk_common.commit_train_store import has_commit_train_store  # noqa: E402
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
-from _internal.nk_common.staging_manifest import no_dup_pairs_hook  # noqa: E402
+from _internal.nk_common.io import no_dup_pairs_hook  # noqa: E402
 from _internal.nk_common.tas_ssot_io import reconfigure_stdio_utf8  # noqa: E402
 
 init_nk_facade(__file__, pkg="win32_2pc_engine")
 
-from _internal.win32_2pc_engine.constants import (  # noqa: E402
+from _internal.win32_2pc_engine import TwoPhaseCommitEngine, WriteAheadLogManager, win32_atomic_replace  # noqa: E402, F401
+from _internal.win32_2pc_engine.canary_preswap import (  # noqa: E402, F401
+    _cleanup_promoted_staging,
+    _purge_production_bytecode,
+    validate_staging_json_files,
+)
+from _internal.win32_2pc_engine.constants import (  # noqa: E402, F401
     ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, FILE_ATTRIBUTE_REPARSE_POINT,
     IGNORED_STAGING_SUFFIXES, INFINITE, INVALID_FILE_ATTRIBUTES, INVALID_HANDLE_VALUE,
     MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     PROTECTED_GOVERNANCE_DENYLIST, PROTECTED_GOVERNANCE_PREFIXES, RETRY_ATTEMPTS_IO, RETRY_DELAY_SEC_IO,
     WAIT_ABANDONED_0, WAIT_OBJECT_0, WAIT_TIMEOUT, _IPC_LOAD_LOCK, _PATCH_NOTES_HEADER_RE,
     _POSIX_HELD_LOCKS, _UNSET, IPCPointerReturn, TwoPhaseCommitError, TwoPhaseCommitPrepare,
-    TwoPhaseCommitVerdict, Win32LockError, Win32LockTimeoutError, _ensure_ipc_contracts_loaded,
-    _fcntl, _get_win32_last_error, _kernel32, _register_facade_module, compute_crc32,
-    compute_sha256, is_protected_governance_path,
+    TwoPhaseCommitVerdict, Win32LockError, Win32LockTimeoutError, _assert_no_external_reparse,
+    _atomic_write_bytes, _ensure_ipc_contracts_loaded, _extract_patch_notes_headers, _fcntl,
+    _get_repo_hash16, _get_win32_last_error, _is_reparse_point, _kernel32, _register_facade_module,
+    _replace_with_retry, _resolve_repo_root, _unlink_with_retry, _validate_win32_canonical_rel_path,
+    _win_long_path, compute_crc32, compute_sha256, get_mutex_name_for_path,
+    get_repo_batch_mutex_name, is_protected_governance_path,
 )
-from _internal.win32_2pc_engine.engine import TwoPhaseCommitEngine, win32_atomic_replace  # noqa: E402
-from _internal.win32_2pc_engine.governance_auth import (  # noqa: E402
+from _internal.win32_2pc_engine.governance_auth import (  # noqa: E402, F401
     authorize_governance_override, ensure_governance_hmac_key, mint_governance_token,
+    record_governance_override_audit, record_session_anchor_commit,
     resolve_governance_hmac_key_path, verify_governance_token,
 )
-from _internal.win32_2pc_engine.io_and_paths import (  # noqa: E402
-    _assert_no_external_reparse, _atomic_write_bytes, _extract_patch_notes_headers, _get_repo_hash16,
-    _is_reparse_point, _replace_with_retry, _resolve_repo_root, _unlink_with_retry,
-    _validate_win32_canonical_rel_path, _win_long_path, get_mutex_name_for_path, get_repo_batch_mutex_name,
+from _internal.win32_2pc_engine.guards_ratchet import (  # noqa: E402, F401
+    _extract_dual_schema_baseline,
+    _scan_staging_canonical,
+    _verify_quality_baseline_ratchet,
+    validate_sandbox_report_not_dry_run,
 )
-from _internal.win32_2pc_engine.journal import BatchJournalV2  # noqa: E402
-from _internal.win32_2pc_engine.mutex import Win32NamedMutex  # noqa: E402
-from _internal.win32_2pc_engine.promoter import promote_staging_to_production  # noqa: E402
-from _internal.win32_2pc_engine.promoter_helpers import quarantine_staging  # noqa: F401, E402
-from _internal.win32_2pc_engine.staging_guards import (  # noqa: E402
-    _cleanup_promoted_staging, _extract_dual_schema_baseline, _purge_production_bytecode,
-    _scan_staging_canonical, _verify_quality_baseline_ratchet, record_governance_override_audit,
-    record_session_anchor_commit, validate_sandbox_report_not_dry_run, validate_staging_json_files,
-)
-from _internal.win32_2pc_engine.wal import WriteAheadLogManager  # noqa: E402
+from _internal.win32_2pc_engine.journal import BatchJournalV2  # noqa: E402, F401
+from _internal.win32_2pc_engine.mutex import Win32NamedMutex  # noqa: E402, F401
+from _internal.win32_2pc_engine.promoter import promote_staging_to_production, quarantine_staging  # noqa: E402, F401
 
 _register_facade_module(sys.modules.get(__name__))
 
@@ -140,9 +149,7 @@ def _has_valid_broker_sandbox_report(sandbox_rep: Any) -> bool:
     return isinstance(sandbox_rep, Path)
 
 
-def _validate_broker_stdin_fields(
-    tok: str, conv_id: Optional[str], sandbox_rep: Any, *, require_sandbox_report: bool = True,
-) -> Tuple[str, str]:
+def _validate_broker_stdin_fields(tok: str, conv_id: Optional[str], sandbox_rep: Any, *, require_sandbox_report: bool = True) -> Tuple[str, str]:
     if not tok.lower().startswith("v2-bound:"):
         raise TwoPhaseCommitError("Token letto da stdin deve iniziare con 'v2-bound:'.")
     if not conv_id:
@@ -168,9 +175,7 @@ def _resolve_broker_tier(parsed: Dict[str, Any]) -> str:
     return broker_tier
 
 
-def _extract_broker_json_fields(
-    raw_stdin: str, default_reason: str, default_sb_rep: Any,
-) -> Tuple[str, Optional[str], str, Any, bool, Optional[int], str]:
+def _extract_broker_json_fields(raw_stdin: str, default_reason: str, default_sb_rep: Any) -> Tuple[str, Optional[str], str, Any, bool, Optional[int], str]:
     parsed = json.loads(raw_stdin, object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=TwoPhaseCommitError))
     if not isinstance(parsed, dict):
         raise TwoPhaseCommitError("Payload stdin --broker-promote-stdin deve essere JSON object o token.")
@@ -179,9 +184,7 @@ def _extract_broker_json_fields(
     reason = str(parsed.get("reason") or default_reason).strip()
     sandbox_rep = parsed["sandbox_report"] if parsed.get("sandbox_report") is not None else default_sb_rep
     broker_tier = _resolve_broker_tier(parsed)
-    require_sb = broker_tier != "TIER_A"
-    exp_head_seq = _validate_broker_expected_head_seq(parsed.get("expected_head_seq"))
-    return tok, conv_id, reason, sandbox_rep, require_sb, exp_head_seq, broker_tier
+    return tok, conv_id, reason, sandbox_rep, (broker_tier != "TIER_A"), _validate_broker_expected_head_seq(parsed.get("expected_head_seq")), broker_tier
 
 
 def _parse_broker_stdin_payload(args: Any) -> Tuple[str, str, str, Any, Optional[int], str]:
@@ -204,15 +207,12 @@ def _run_commit_train_cli(args: Any) -> int:
     try:
         from _internal.win32_2pc_engine.commit_train_orchestrator import run_commit_train_promote
 
-        loaded_sigs = _load_base_signatures_file(getattr(args, "base_sigs", None))
-        eff_base_seq = -1 if args.base_seq is None else int(args.base_seq)
         ct_res = run_commit_train_promote(
-            repo_root=args.repo_root, lane_id=args.lane_id or "", base_seq=eff_base_seq,
-            milestone=args.milestone, base_signatures=loaded_sigs, git_sync=args.git_sync,
-            verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
-            allow_governance_override=bool(args.allow_governance_override),
-            governance_override_reason=args.override_reason, sandbox_report=args.sandbox_report,
-            governance_token=args.governance_token, barrier_wait_sec=30.0,
+            repo_root=args.repo_root, lane_id=args.lane_id or "", base_seq=(-1 if args.base_seq is None else int(args.base_seq)),
+            milestone=args.milestone, base_signatures=_load_base_signatures_file(getattr(args, "base_sigs", None)),
+            git_sync=args.git_sync, verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
+            allow_governance_override=bool(args.allow_governance_override), governance_override_reason=args.override_reason,
+            sandbox_report=args.sandbox_report, governance_token=args.governance_token, barrier_wait_sec=30.0,
         )
         print(ct_res.model_dump_json(indent=2))
         return 0 if ct_res.passed else 1
@@ -225,14 +225,12 @@ def _run_consolidate_sublanes_cli(args: Any) -> int:
     try:
         from _internal.win32_2pc_engine.sublane_consolidator import consolidate_sublanes_and_promote
 
-        eff_base_seq = -1 if args.base_seq is None else int(args.base_seq)
         res = consolidate_sublanes_and_promote(
             repo_root=args.repo_root, parent_lane=args.parent_lane or args.lane_id or "",
-            base_seq=eff_base_seq, milestone=args.milestone, use_commit_train=True,
+            base_seq=(-1 if args.base_seq is None else int(args.base_seq)), milestone=args.milestone, use_commit_train=True,
             allow_governance_override=bool(args.allow_governance_override), governance_override_reason=args.override_reason,
-            governance_token=args.governance_token, sandbox_report=args.sandbox_report,
-            git_sync=bool(args.git_sync), verify_baseline=bool(args.verify_baseline),
-            merge_only=bool(getattr(args, "merge_only", False)),
+            governance_token=args.governance_token, sandbox_report=args.sandbox_report, git_sync=bool(args.git_sync),
+            verify_baseline=bool(args.verify_baseline), merge_only=bool(getattr(args, "merge_only", False)),
         )
         print(json.dumps(res, indent=2))
         return 0 if res.get("passed") else 1
@@ -250,7 +248,7 @@ def _resolve_promote_cli_auth_opts(args: Any) -> Tuple[bool, Optional[str], Opti
 
 def _run_rollback_snapshot_cli(args: Any) -> int:
     try:
-        from _internal.win32_2pc_engine.rollback_snapshots import restore_durable_rollback_snapshot
+        from _internal.win32_2pc_engine.lock_refreeze import restore_durable_rollback_snapshot
 
         eff_root = _resolve_repo_root(args.repo_root)
         with Win32NamedMutex(get_repo_batch_mutex_name(eff_root), timeout_ms=15000, is_path=False):
@@ -267,24 +265,15 @@ def _run_promote_cli(args: Any) -> int:
         return _run_commit_train_cli(args)
     try:
         eff_root = _resolve_repo_root(args.repo_root)
-        auto_consolidate = (
-            bool(args.lane_id)
-            or (eff_root / "nk_tracking" / "oracle_lock.json").is_file()
-            or (eff_root / "nk_tracking" / "governance_lock.json").is_file()
-            or has_commit_train_store(eff_root)
-        )
+        auto_consolidate = bool(args.lane_id) or (eff_root / "nk_tracking" / "oracle_lock.json").is_file() or (eff_root / "nk_tracking" / "governance_lock.json").is_file() or has_commit_train_store(eff_root)
         allow_ovr, ovr_reason, gov_tok, sb_rep, attested_tb, broker_cid, broker_exp_seq, broker_tier = _resolve_promote_cli_auth_opts(args)
         cli_exp_seq = getattr(args, "expected_head_seq", None)
-        eff_exp_seq = cli_exp_seq if cli_exp_seq is not None else broker_exp_seq
         res = promote_staging_to_production(
-            repo_root=args.repo_root, milestone=args.milestone, staging_dirname=args.staging_dir,
-            git_sync=args.git_sync, verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging),
-            allow_governance_override=allow_ovr, governance_override_reason=ovr_reason,
-            sandbox_report=sb_rep, governance_token=gov_tok,
-            enforce_nonce_replay=True, lane_id=args.lane_id,
-            expected_head_seq=eff_exp_seq,
-            use_multi_journal=True, post_commit_consolidate=auto_consolidate,
-            dry_run=bool(getattr(args, "dry_run", False)),
+            repo_root=args.repo_root, milestone=args.milestone, staging_dirname=args.staging_dir, git_sync=args.git_sync,
+            verify_baseline=args.verify_baseline, cleanup_staging=not bool(args.keep_staging), allow_governance_override=allow_ovr,
+            governance_override_reason=ovr_reason, sandbox_report=sb_rep, governance_token=gov_tok, enforce_nonce_replay=True,
+            lane_id=args.lane_id, expected_head_seq=(cli_exp_seq if cli_exp_seq is not None else broker_exp_seq),
+            use_multi_journal=True, post_commit_consolidate=auto_consolidate, dry_run=bool(getattr(args, "dry_run", False)),
             attested_tier_b=attested_tb, attested_tier_c=(broker_tier == "TIER_C"), broker_conv_id=broker_cid,
         )
         print(json.dumps(res, indent=2))
@@ -294,12 +283,22 @@ def _run_promote_cli(args: Any) -> int:
         return 1
 
 
+def _run_healing_snapshot_cli(args: Any, parser: Any) -> int:
+    if not (args.create or args.rollback or args.cleanup):
+        parser.print_help()
+        return 0
+    import importlib
+
+    return int(importlib.import_module("_internal.healing_snapshot_rollback")._run_cli_args(args))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Punto di ingresso CLI per il motore Win32 Two-Phase Commit 1.0.0-Generation."""
     reconfigure_stdio_utf8()
     parser = _build_cli_parser()
     args = parser.parse_args(argv)
-
+    if getattr(args, "healing_snapshot", False):
+        return _run_healing_snapshot_cli(args, parser)
     if args.quarantine_staging:
         try:
             print(json.dumps(quarantine_staging(repo_root=args.repo_root, staging_dirname=args.staging_dir, lane_id=args.lane_id), indent=2))
@@ -307,16 +306,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             print(f"[!] Error during staging quarantine: {exc}", file=sys.stderr)
             return 1
-
     if getattr(args, "rollback_snapshot", None):
         return _run_rollback_snapshot_cli(args)
-
     if args.consolidate_sublanes:
         return _run_consolidate_sublanes_cli(args)
-
     if args.promote_staging or args.commit_train or getattr(args, "broker_promote_stdin", False):
         return _run_promote_cli(args)
-
     parser.print_help()
     return 0
 

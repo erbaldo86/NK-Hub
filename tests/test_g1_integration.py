@@ -21,37 +21,36 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
-from _internal.nk_common.lane_paths import resolve_staging_dir
+from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_common.lane_registry import register_lane
 from _internal.nk_common.oracle_lock import compute_lf_sha256, scan_directory_lf_hashes, write_oracle_lock_manifest
-from _internal.nk_common.preflight_conflict_predictor import predict_lane_conflicts
-from _internal.nk_common.staging_manifest import canonical_json_bytes, compute_staging_manifest_sha256
-from _internal.nk_common.win32_mutex import repo_path_hash12
+from _internal.nk_common.dag_wave_scheduler import predict_lane_conflicts
+from _internal.nk_common.io import canonical_json_bytes, compute_staging_manifest_sha256
+from _internal.nk_common.nvme_storage_guards import repo_path_hash12
+from _internal import tensor_rsi as tr_auth
 from _internal.tensor_rsi import (
     co_executor as tr_co,
     cold_warm_bandit as tr_cwb,
     materializer as tr_mat,
     oracle_bridge as tr_ora,
     oracle_bridge as tr_ob,
-    policy_tensor as tr_pol,
+    cold_warm_bandit as tr_pol,
     schemas as tr_sch,
-    step_handlers as tr_sh,
-    ticket_auth as tr_auth,
+    co_executor as tr_sh,
 )
 from _internal.win32_2pc_engine import (
+    canary_preswap as w2_sg,
     commit_train_orchestrator as w2_cto,
     delta_regate as w2_dr,
     governance_auth as gov_auth,
-    staging_guards as w2_sg,
     sublane_consolidator as w2_sub,
     tensor_session_guard as w2_tsg,
 )
 from _internal.win32_2pc_engine.commit_train_orchestrator import run_commit_train_promote
 from _internal.win32_2pc_engine.constants import TwoPhaseCommitError
-from _internal.win32_2pc_engine.delta_regate import _resolve_t2_regate_targets, build_seqlock_consistent_mirror, run_delta_regate
-from _internal.win32_2pc_engine.journal_multi import MultiBatchJournalV3
+from _internal.win32_2pc_engine.delta_regate import _resolve_t2_regate_targets, build_seqlock_consistent_mirror, capture_public_signatures_snapshot, run_delta_regate
+from _internal.win32_2pc_engine.journal import MultiBatchJournalV3
 from _internal.win32_2pc_engine.lock_refreeze import verify_impacted_locks_pre_swap
-from _internal.win32_2pc_engine.occ_and_ast_gate import capture_public_signatures_snapshot
 from _internal.win32_2pc_engine.promoter import promote_staging_to_production
 from _internal.win32_2pc_engine.sublane_consolidator import consolidate_sublanes_and_promote
 from tests.conftest import WORKSPACE_ROOT, load_nk_script_module
@@ -67,12 +66,12 @@ def _get_tier_c_scripts_template(include_hashes: bool = True) -> tuple[Path, Dic
     if tpl_root is None or not tpl_root.is_dir():
         src_sc = WORKSPACE_ROOT / "scripts"
         tpl_root = Path(tempfile.mkdtemp(prefix="nk_g1_tc_tpl_"))
-        for rel in ("__init__.py", "nk_hook_gate.py", "nk_acs_fastguard.py", "nk_sovereign_mcp.py", "win32_2pc_engine.py", "_internal/__init__.py"):
+        for rel in ("__init__.py", "_boot.py", "nk_hook_gate.py", "nk_sovereign_mcp.py", "win32_2pc_engine.py", "_internal/__init__.py"):
             if (src_f := src_sc / rel).is_file():
                 dst_f = tpl_root / rel
                 dst_f.parent.mkdir(parents=True, exist_ok=True)
                 _fast_link_or_copy(str(src_f), str(dst_f))
-        for sub in ("_internal/nk_common", "_internal/nk_hook_gate", "_internal/nk_acs_fastguard", "_internal/nk_sovereign_mcp", "_internal/nk_transcript_tools", "_internal/win32_2pc_engine"):
+        for sub in ("_internal/nk_common", "_internal/nk_hook_gate", "_internal/nk_sovereign_mcp", "_internal/nk_transcript_tools", "_internal/win32_2pc_engine"):
             if (src_sub := src_sc / sub).is_dir():
                 shutil.copytree(src_sub, tpl_root / sub, copy_function=_fast_link_or_copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"), dirs_exist_ok=True)
         _TIER_C_TEMPLATE_CACHE["dir"] = tpl_root
@@ -291,7 +290,7 @@ def _exercise_journal_v2_edge_branches(tmp_path: Path) -> None:
 
 
 def _exercise_step_handlers_branches(ws: Path, t_dec: Any, st_dec: Dict[str, Any], cell: Any) -> None:
-    from _internal.tensor_rsi import gate_mapper as gm
+    from _internal.tensor_rsi import materializer as gm
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(tr_sh, "_resolve_intake_baseline", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")))
@@ -315,7 +314,7 @@ def _exercise_step_handlers_branches(ws: Path, t_dec: Any, st_dec: Dict[str, Any
 
 
 def _exercise_engine_commit_and_shadow_branches(tmp_path: Path, eng: Any) -> None:
-    from _internal.win32_2pc_engine import engine as w2_eng
+    from _internal import win32_2pc_engine as w2_eng
 
     eng._cleanup_abandoned_temp_files(tmp_path / "no_such_dir")
     tgt = tmp_path / "eng_extra.txt"
@@ -565,15 +564,15 @@ def test_g1_c019_tensor_fsm_step_handlers_confine_and_z3(
         tr_sh.handle_record(c17_d, None, tkt_obj, {**st, "baseline_snapshot": None}, s1.policy_cell)
 
 
+
 @pytest.mark.integration
 def test_d2_record_baseline_and_train_idempotent_replay_vs_cas_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-013] Verifica replay idempotente post-crash baseline vs BASELINE_CAS_CONFLICT."""
     from _internal.nk_common.commit_train_store import ensure_commit_train_hmac_key, verify_commit_train_chain
-    from _internal.quality_baseline_manager.cas_guard import compute_baseline_file_sha256
-    from _internal.quality_baseline_manager.ratchet_core import update_baseline_metrics
-    from _internal.win32_2pc_engine.post_commit_consolidator import _record_baseline_and_train
+    from _internal.quality_baseline_manager.ratchet_core import compute_baseline_file_sha256, update_baseline_metrics
+    from _internal.win32_2pc_engine.tensor_session_guard import _record_baseline_and_train
 
     repo = tmp_path / "repo_d2"
     (repo / "nk_tracking").mkdir(parents=True)
@@ -647,7 +646,7 @@ def test_w0_preswap_refreeze_external_tests_and_atomic_changelog_order(
         verify_impacted_locks_pre_swap(hub_repo, ["tests/test_u.py"], has_valid_gov_token=False)
 
     from _internal.quality_baseline_manager.ratchet_core import update_baseline_metrics
-    from _internal.win32_2pc_engine.post_commit_consolidator import consolidate_post_commit
+    from _internal.win32_2pc_engine.tensor_session_guard import consolidate_post_commit
 
     ord_repo = _make_g1_repo(tmp_path, "ord_repo")
     bl_p = ord_repo / "nk_tracking" / "quality_baseline.json"
@@ -682,7 +681,7 @@ def test_c014_c016_delta_regate_targets_audit_and_seqlock_exhaustion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-014][C-016] Copre delta_regate targets/audit/default checks, seqlock retry e orchestrator rebase."""
-    from _internal.win32_2pc_engine import commit_train_queue as ctq
+    from _internal.win32_2pc_engine import commit_train_orchestrator as ctq
     import rsi_convergence_engine as rce_mod
 
     mir, stg_a, prod = tmp_path / "mir", tmp_path / ".staging", tmp_path / "prod"
@@ -739,7 +738,7 @@ def test_promoter_cas_subdirs_boolop_and_write_delete_e2e(
 ) -> None:
     """[C-013] Copre FileNotFoundError staging assente, CAS conflict, write+delete 2PC E2E e BoolOpFlip multi-journal."""
     from _internal.win32_2pc_engine import promoter as pr
-    from _internal.win32_2pc_engine.engine import TwoPhaseCommitEngine
+    from _internal.win32_2pc_engine import TwoPhaseCommitEngine
 
     repo = tmp_path / "repo_prom"
     with pytest.raises(FileNotFoundError):
@@ -798,8 +797,8 @@ def test_wd3_pure_stdlib_s_canary(
     scripts_dir = str((Path(__file__).resolve().parent.parent / "scripts").resolve())
     code = (
         f"import sys; sys.path.insert(0, {scripts_dir!r}); "
-        "import nk_hook_gate, _internal.nk_acs_fastguard; "
-        "from _internal.nk_common import commit_train_crypto, commit_train_store, report_signing, nvme_storage_guards, transcript_guards; "
+        "import nk_hook_gate, _internal.nk_hook_gate.pre_invocation; "
+        "from _internal.nk_common import commit_train_store, command_ledger, nvme_storage_guards, transcript_guards; "
         "assert 'pydantic' not in sys.modules"
     )
     proc = subprocess.run([sys.executable, "-S", "-B", "-u", "-c", code], capture_output=True, text=True, timeout=15)
@@ -832,8 +831,8 @@ def test_wd1_guards_sandbox_dry_run_and_sublane_single_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_nk_env: Path
 ) -> None:
     """[C-013][W_D1] Verifica guards_sandbox (holdout/HMAC/sub-report/ratchet override), --dry-run e gate singolo sublane."""
-    from _internal.nk_common.report_signing import sign_report_payload
-    from _internal.win32_2pc_engine import guards_sandbox as gs
+    from _internal.nk_common.command_ledger import sign_report_payload
+    from _internal.win32_2pc_engine import guards_ratchet as gs
     from tests.conftest import call_script_main_captured
 
     _ = isolated_nk_env
@@ -889,7 +888,7 @@ def test_g1_sublane_consolidator_errors_and_rollback_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-014][C-015] Copre sublane_consolidator errori/rollback e commit_train_queue FIFO/barrier/reap."""
-    from _internal.win32_2pc_engine import commit_train_queue as ctq, sublane_io as w2_sio
+    from _internal.win32_2pc_engine import commit_train_orchestrator as ctq, sublane_consolidator as w2_sio
     keys = _setup_g1_env(tmp_path, monkeypatch)
     repo = _make_g1_repo(tmp_path, "sub_err_repo")
 
@@ -941,7 +940,7 @@ def test_g1_journal_v2_preimage_sha_cleanup_and_orphans(
 ) -> None:
     """[C-011][C-013] Copre BatchJournalV2 e WriteAheadLogManager (bucket, purge, quarantine collision e recover)."""
     from _internal.win32_2pc_engine.journal import BatchJournalV2
-    from _internal.win32_2pc_engine import wal as w2_wal
+    from _internal import win32_2pc_engine as w2_wal
 
     _ = monkeypatch
     root = tmp_path / "jrn_edge"
@@ -984,7 +983,7 @@ def test_g1_oracle_bridge_counts_and_evaluate_ecosystem_ro(
 ) -> None:
     """[C-019] Copre oracle_bridge, canary_preswap (incluso hooks.json) e active_slot_io."""
     from types import SimpleNamespace
-    from _internal.tensor_rsi import active_slot_io as asi
+    from _internal import tensor_rsi as asi
     from _internal.win32_2pc_engine import canary_preswap as cp
 
     keys = _setup_g1_env(tmp_path, monkeypatch)
@@ -1014,7 +1013,6 @@ def test_g1_oracle_bridge_counts_and_evaluate_ecosystem_ro(
         "    return {'decision': 'allow' if '/.staging/' in tf else 'deny'}\n"
     )
     (ws / "scripts" / "nk_hook_gate.py").write_text(hook_src, encoding="utf-8")
-    (ws / "scripts" / "nk_acs_fastguard.py").write_text("OK = True\n", encoding="utf-8")
     hook_tp = [(ws, Path("scripts/nk_hook_gate.py"), ws / "scripts" / "nk_hook_gate.py", hook_src.encode("utf-8"), "0" * 64)]
     hooks_json_tp = [(ws, Path(".agents/plugins/nk-gate/hooks.json"), ws / ".agents" / "plugins" / "nk-gate" / "hooks.json", b'{"hooks":{}}', "0" * 64)]
     cp.run_hook_preswap_canary(ws, [(ws, Path("scripts/other.py"), ws / "scripts" / "other.py", b"X=1\n", "0" * 64)])
@@ -1048,7 +1046,7 @@ def test_g1_tensor_session_guard_hmac_ttl_and_payloads(
 ) -> None:
     """[C-012][C-016] Copre tensor_session_guard e active_slot_io (HMAC, TTL, anti-swap, strict_owner)."""
     from _internal.nk_common import nvme_storage_guards as nsg
-    from _internal.tensor_rsi import active_slot_io as asi
+    from _internal import tensor_rsi as asi
 
     keys = _setup_g1_env(tmp_path, monkeypatch)
     monkeypatch.setattr(nsg, "_win32_shell_local_appdata", lambda: None)
@@ -1100,7 +1098,7 @@ def test_g1_step_handlers_ro_diagnose_propose_voi_and_evaluate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-017][C-019] Copre step_handlers, gate_mapper ledger chain e co_executor lane/transition guards."""
-    from _internal.tensor_rsi import gate_mapper as gm
+    from _internal.tensor_rsi import materializer as gm
     _setup_g1_env(tmp_path, monkeypatch)
     ws = _make_g1_repo(tmp_path, "sh_e2e_ws")
     (ws / ".staging" / "scripts").mkdir(parents=True, exist_ok=True)
@@ -1172,7 +1170,7 @@ def test_g1_cold_warm_bandit_junit_flaky_and_pareto_evict(
 ) -> None:
     """[C-018] Copre cold_warm_bandit JUnit/flaky/Pareto e tensor_rsi.helper_ops CAS/session/active guards."""
     from types import SimpleNamespace
-    from _internal.tensor_rsi import helper_ops as ho
+    from _internal.tensor_rsi import schemas as ho
 
     monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "bnd_c18.key"))
     assert tr_cwb.extract_failed_nodeids_from_junit(tmp_path / "missing.xml") == []
@@ -1221,7 +1219,7 @@ def test_g1_materializer_nvme_eval_args_rollback_and_commit_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-018] Copre materializer (NVMe eval, rollback, commit) e helper_ops (write_new_key_exclusive, scan_cand_tree)."""
-    from _internal.tensor_rsi import helper_ops as ho
+    from _internal.tensor_rsi import schemas as ho
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lapp_mat"))
     ws = tmp_path / "ws_mat_e"
@@ -1274,7 +1272,8 @@ def test_g1_engine_win32_movefileex_backoff_and_atomic_write_abort(
 ) -> None:
     """[C-011] Copre TwoPhaseCommitEngine (MoveFileExW, shadow) e Win32NamedMutex (POSIX fallback, abandoned, timeout)."""
     import types
-    from _internal.win32_2pc_engine import engine as w2_eng, mutex as w2_mtx
+    from _internal import win32_2pc_engine as w2_eng
+    from _internal.win32_2pc_engine import mutex as w2_mtx
 
     eng = w2_eng.TwoPhaseCommitEngine()
     eng.MAX_RETRIES = 2
@@ -1329,7 +1328,7 @@ def test_g1_guards_ratchet_dict_dual_schema_and_scan_reparse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-013] Copre guards_ratchet allow_ratchet_down, dict workspace_root, _scan_staging_canonical e _replace_with_retry."""
-    from _internal.win32_2pc_engine import guards_ratchet as gr, io_and_paths as iop
+    from _internal.win32_2pc_engine import constants as iop, guards_ratchet as gr
 
     ws = tmp_path / "gr_ws"
     (ws / ".staging" / "lanes" / "lx").mkdir(parents=True)
@@ -1392,7 +1391,7 @@ def test_g1_guards_ratchet_dict_dual_schema_and_scan_reparse(
 @pytest.mark.integration
 def test_g1_staging_guards_residual_cleanup_and_full_bytecode_purge(tmp_path: Path) -> None:
     """[C-012][C-013] Copre staging_guards e promoter_helpers (quarantine, patch_notes, deletions, filter)."""
-    from _internal.win32_2pc_engine import nonce_store as w2_ns, promoter_helpers as ph
+    from _internal.win32_2pc_engine import governance_auth as w2_ns, promoter as ph
     ns_p = tmp_path / "nonces.json"
     ns_p.write_text('{"n1": NaN}', encoding="utf-8")
     with pytest.raises(TwoPhaseCommitError, match="Costante JSON"):
@@ -1457,7 +1456,7 @@ def test_g1_cli_and_journal_multi_hmac_transitions_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """[C-013][C-014][C-015][C-016] Copre CLI win32_2pc_engine, JournalV3, lock_refreeze e post_commit_consolidator."""
-    from _internal.win32_2pc_engine import lock_refreeze as lr, post_commit_consolidator as pcc
+    from _internal.win32_2pc_engine import lock_refreeze as lr, tensor_session_guard as pcc
     from tests.conftest import call_script_main_captured
 
     _ = capsys
@@ -1511,8 +1510,8 @@ def test_g1_cli_and_journal_multi_hmac_transitions_recovery(
 
 
 def _prepare_tier_b_broker_e2e_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, Any]:
-    from _internal.nk_common.autonomous_queue import record_deferred_z2_latch, sign_l0_gate_payload
-    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.nk_common.session_grant_store import record_deferred_z2_latch, sign_l0_gate_payload
+    from _internal.nk_common.command_ledger import sign_report_payload
     from _internal.nk_common.session_grant_store import issue_session_grant
     from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files
 
@@ -1571,9 +1570,10 @@ def test_g1_somega_tier_b_token_broker_promote_e2e_and_z2_flush(
 ) -> None:
     """[C-074][C-080][S-OMEGA] Verifica TokenBroker Tier-B E2E, dry_run, CAS/pre-promote guards e Z2 flush."""
     from _internal.nk_common.command_ledger import verify_command_ledger
-    from _internal.nk_common.report_signing import verify_report_payload
+    from _internal.nk_common.command_ledger import verify_report_payload
     from _internal.nk_common.session_grant_store import verify_session_grant
-    from _internal.nk_sovereign_mcp import token_broker as tb, token_broker_helpers as tbh
+    from _internal.nk_sovereign_mcp import token_broker as tb
+    tbh = tb
 
     ctx = _prepare_tier_b_broker_e2e_ctx(tmp_path, monkeypatch)
     repo, cid, stg_sha, keys, latch_p = ctx["repo"], ctx["cid"], ctx["stg_sha"], ctx["keys"], ctx["latch_p"]
@@ -1611,7 +1611,7 @@ def test_g1_somega_v11_h1_no_ratchet_down_and_h2_refreeze_security(
     """[S-OMEGA v1.1] H1: v2-bound/--broker-promote-stdin non consente ratchet-down; H2: attested_tier_b refreeze lock."""
     import io
     from types import SimpleNamespace
-    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.nk_common.command_ledger import sign_report_payload
     from _internal.win32_2pc_engine.lock_refreeze import refreeze_impacted_locks_atomic
 
     keys = _setup_g1_env(tmp_path, monkeypatch)
@@ -1670,13 +1670,13 @@ def _setup_tier_c_e2e_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name
     (repo / "scripts" / "mod_a.py").unlink(missing_ok=True)
     (repo / "scripts" / "mod_a.py").write_text("MOD_A = 1\n", encoding="utf-8")
     (repo / "tests" / "test_a.py").write_text("def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8")
-    (repo / "scripts" / "ast_repo_mapper.py").unlink(missing_ok=True)
-    (repo / "scripts" / "ast_repo_mapper.py").write_text("import mod_a\n", encoding="utf-8")
+    (repo / "scripts" / "ast_guard_validator.py").unlink(missing_ok=True)
+    (repo / "scripts" / "ast_guard_validator.py").write_text("import mod_a\n", encoding="utf-8")
     gov_hashes = {
         **base_hashes,
         "pkg/__init__.py": compute_lf_sha256(repo / "scripts" / "pkg" / "__init__.py"),
         "mod_a.py": compute_lf_sha256(repo / "scripts" / "mod_a.py"),
-        "ast_repo_mapper.py": compute_lf_sha256(repo / "scripts" / "ast_repo_mapper.py"),
+        "ast_guard_validator.py": compute_lf_sha256(repo / "scripts" / "ast_guard_validator.py"),
     }
     olock_p = repo / "nk_tracking" / "oracle_lock.json"
     write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", repo / "scripts", gov_hashes, sign_hmac=True, hmac_key_path=keys["gov"])
@@ -1687,8 +1687,8 @@ def _setup_tier_c_e2e_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name
 def _stage_and_sign_tier_c_lane(
     repo: Path, lane_id: str, cid: str, keys: Dict[str, Path], tmp_path: Path,
 ) -> Dict[str, Any]:
-    from _internal.nk_common.autonomous_queue import sign_l0_gate_payload
-    from _internal.nk_common.report_signing import sign_report_payload
+    from _internal.nk_common.session_grant_store import sign_l0_gate_payload
+    from _internal.nk_common.command_ledger import sign_report_payload
     from _internal.nk_common.session_grant_store import issue_session_grant
 
     stg_lane = repo / ".staging" / "lanes" / lane_id
@@ -1722,7 +1722,7 @@ def _assert_locks_zero_drift(repo: Path, gov_key: Path) -> None:
 
 @pytest.fixture
 def _tier_c_9proofs_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, Any]:
-    from _internal.nk_common import autonomous_queue as aq, report_signing as rs, session_grant_store as sgs
+    from _internal.nk_common import command_ledger as rs, session_grant_store as aq, session_grant_store as sgs
 
     repo = tmp_path / "repo_l_tc9"
     (repo / ".staging" / "lanes" / "l_tc9" / "tests").mkdir(parents=True)
@@ -1785,7 +1785,7 @@ def _setup_tier_c_rollback_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     repo = _make_g1_repo(tmp_path, name)
     (repo / "scripts" / "__init__.py").write_text("", encoding="utf-8")
     (repo / "scripts" / "mod_a.py").write_text("MOD_A = 1\n", encoding="utf-8")
-    (repo / "scripts" / "ast_repo_mapper.py").write_text("import mod_a\n", encoding="utf-8")
+    (repo / "scripts" / "ast_guard_validator.py").write_text("import mod_a\n", encoding="utf-8")
     (repo / "tests" / "test_a.py").write_text("def test_a() -> None:\n    assert 1 == 1\n", encoding="utf-8")
     olock_p = repo / "nk_tracking" / "oracle_lock.json"
     write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", repo / "scripts", scan_directory_lf_hashes(repo / "scripts"), sign_hmac=True, hmac_key_path=keys["gov"])
@@ -1834,9 +1834,9 @@ def test_c080_p1_02_coswap_continuous_mutex_and_seqlock_try_finally(
     """[C-080][P1-02] Verifica mutex continui nel co-swap e try/finally su _safe_reset_seqlock su eccezione rollback."""
     from _internal.nk_common import commit_train_store as cts, oracle_lock as ol
     from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
-    from _internal.nk_common.win32_mutex import get_named_mutex_name
+    from _internal.nk_common.nvme_storage_guards import get_named_mutex_name
     from _internal.win32_2pc_engine import lock_refreeze as w2_lr, promoter as w2_prom
-    from _internal.win32_2pc_engine.engine import TwoPhaseCommitEngine
+    from _internal.win32_2pc_engine import TwoPhaseCommitEngine
 
     repo = tmp_path / "repo_p102"
     (repo / "tests").mkdir(parents=True)
@@ -1890,12 +1890,13 @@ def _setup_mcp_startup_repo_w0b(tmp_path: Path, key_p: Path, mcp_mod: Any) -> Pa
 
     mcp_repo = tmp_path / "mcp_startup_repo"
     (mcp_repo / "nk_tracking").mkdir(parents=True)
-    hashes: Dict[str, str] = {}
-    for rel in (*mcp_mod._REQUIRED_LOCK_FILES, *mcp_mod._TRANSITIVE_LOCK_FILES):
-        dst_f = mcp_repo / "scripts" / rel
-        dst_f.parent.mkdir(parents=True, exist_ok=True)
-        _fast_link_or_copy(str(WORKSPACE_ROOT / "scripts" / rel), str(dst_f))
-        hashes[rel] = ol.compute_lf_sha256(dst_f)
+    for rel in ol.scan_directory_lf_hashes(WORKSPACE_ROOT / "scripts"):
+        src_f = WORKSPACE_ROOT / "scripts" / rel
+        if src_f.is_file():
+            dst_f = mcp_repo / "scripts" / rel
+            dst_f.parent.mkdir(parents=True, exist_ok=True)
+            _fast_link_or_copy(str(src_f), str(dst_f))
+    hashes = ol.scan_directory_lf_hashes(mcp_repo / "scripts")
     ol.write_oracle_lock_manifest(mcp_repo / "nk_tracking" / "governance_lock.json", mcp_repo / "scripts", hashes, sign_hmac=True, hmac_key_path=key_p)
     return mcp_repo
 
@@ -1904,9 +1905,9 @@ def _setup_mcp_startup_repo_w0b(tmp_path: Path, key_p: Path, mcp_mod: Any) -> Pa
 def test_c080_p1_03_hmac_fail_closed_redline_mcp_and_dast_strict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-080][P1-03] Verifica HMAC strict fail-closed, TIER_REDLINE, transitive lock MCP e campi DAST."""
+    """[C-080][P1-03][C4] Verifica HMAC strict fail-closed, TIER_REDLINE, Full-TCB dynamic lock MCP e campi DAST."""
     from _internal.nk_common import oracle_lock as ol
-    from _internal.nk_sovereign_mcp import broker_proofs as bp
+    from _internal.nk_sovereign_mcp import handlers_exec as bp
     from _internal.win32_2pc_engine import tier_classifier as tc
 
     key_p = tmp_path / "gov_hmac.key"
@@ -1931,7 +1932,7 @@ def test_c080_p1_03_hmac_fail_closed_redline_mcp_and_dast_strict(
     assert (cls_git["effective_tier"], cls_git["broker_eligible"], set(cls_git["tier_redline_paths"])) == ("TIER_REDLINE", False, {".git/config", "sub/.git/HEAD", "canary_v1.json", ".git"})
 
     mcp_mod = load_nk_script_module("nk_sovereign_mcp")
-    assert {"_internal/win32_2pc_engine/canary_preswap.py", "_internal/win32_2pc_engine/lock_refreeze.py", "_internal/nk_common/nvme_mirror_helpers.py", "_internal/nk_common/nvme_base_cache.py", "_internal/nk_transcript_tools/oracle_and_grounding.py", "_internal/nk_transcript_tools/constants.py"}.issubset(set(mcp_mod._TRANSITIVE_LOCK_FILES))
+    assert hasattr(mcp_mod, "_resolve_full_tcb_targets") and not hasattr(mcp_mod, "_TRANSITIVE_LOCK_FILES")
     mcp_repo = _setup_mcp_startup_repo_w0b(tmp_path, key_p, mcp_mod)
     gov_p = mcp_repo / "nk_tracking" / "governance_lock.json"
     orig_txt = gov_p.read_text(encoding="utf-8")
@@ -1950,8 +1951,9 @@ def test_c080_p1_03_hmac_fail_closed_redline_mcp_and_dast_strict(
     tamper_cp.unlink()
     tamper_cp.write_text("# tampered\n", encoding="utf-8")
     proc_tamper = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", str(mcp_repo / "scripts" / "nk_sovereign_mcp.py"), "--repo-root", str(mcp_repo)], input="", capture_output=True, text=True, encoding="utf-8", timeout=15)
-    mcp_got = (proc_mcp.returncode, proc_tamper.returncode, "canary_preswap.py" in proc_tamper.stderr)
-    assert mcp_got == (0, 1, True)
+    proc_diag = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", str(mcp_repo / "scripts" / "nk_sovereign_mcp.py"), "--repo-root", str(mcp_repo), "--diagnose-lock"], input="", capture_output=True, text=True, encoding="utf-8", timeout=15)
+    mcp_got = (proc_mcp.returncode, proc_tamper.returncode, "canary_preswap.py" in proc_tamper.stderr, proc_diag.returncode, json.loads(proc_diag.stdout)["status"])
+    assert mcp_got == (0, 1, True, 1, "DEGRADED_RECOVERY_MODE")
 
     base_d: Dict[str, Any] = {"status": "PASS", "passed": True, "dry_run": False, "is_dry_run": False, "f_holdout": 0, "profile": "evaluator", "sandbox_cleaned": True, "holdout_passed": True, "holdout_verification": {"executed": True, "passed": True}, "ast_guard": {"executed": True, "passed": True, "violations": 0}, "pytest": {"executed": True, "passed": True}}
     dast_got = (bp._validate_dast_claims(base_d), "dry-run" in str(bp._validate_dast_claims({**base_d, "ast_guard": {"executed": True, "passed": True, "dry_run": True}})), "dry-run" in str(bp._validate_dast_claims({**base_d, "holdout_verification": {"executed": True, "passed": True, "is_dry_run": True}})), "sotto-report ast_guard" in str(bp._validate_dast_claims({**base_d, "ast_guard": {"executed": True}})), "sotto-report pytest" in str(bp._validate_dast_claims({**base_d, "pytest": {}})), "sandbox_cleaned" in str(bp._validate_dast_claims({**base_d, "sandbox_cleaned": False})), "exit_code" in str(bp._validate_dast_claims({**base_d, "exit_code": 1})))
@@ -1980,7 +1982,6 @@ def _setup_git_push_repo_w0b(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     ol.write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", repo / "scripts", ol.scan_directory_lf_hashes(repo / "scripts"), sign_hmac=True, hmac_key_path=gov_k)
     ol.write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock.json", repo / "tests", ol.scan_directory_lf_hashes(repo / "tests"))
     ol.write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock_holdout.json", repo / "nk_tracking" / "oracle_holdout", ol.scan_directory_lf_hashes(repo / "nk_tracking" / "oracle_holdout"))
-    ol.write_oracle_lock_manifest(repo / "nk_tracking" / "tensor_rsi_lock.json", repo / "nk_genome" / "configs" / "tensor_rsi", ol.scan_directory_lf_hashes(repo / "nk_genome" / "configs" / "tensor_rsi"))
     sgs.issue_session_grant(repo, "cid_gp_w0b", "a" * 64, "b" * 64, key_path=grant_k)
     return repo, led_p
 
@@ -1989,9 +1990,9 @@ def _setup_git_push_repo_w0b(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 def test_c080_p1_04_git_push_hardening_locks_preregister_tags_and_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-080][P1-04] Verifica 4-lock fail-closed, pre-registrazione breaker, blocco force+--tags e allowlist env."""
+    """[C-080][P1-04] Verifica 3-lock fail-closed, pre-registrazione breaker, blocco force+--tags e allowlist env."""
     from _internal.nk_common import oracle_lock as ol
-    from _internal.nk_sovereign_mcp import git_push_ops as gpo
+    from _internal import nk_sovereign_mcp as gpo
 
     monkeypatch.setenv("GIT_SSH_COMMAND", "evil_cmd")
     monkeypatch.setenv("GIT_EXEC_PATH", "/evil")
@@ -2006,9 +2007,9 @@ def test_c080_p1_04_git_push_hardening_locks_preregister_tags_and_env(
     assert (res_ft["status"], res_ft["reason"]) == ("DENIED", "GIT_PUSH_FORCE_WITH_TAGS_DENIED")
 
     assert gpo._verify_push_locks(repo) is None
-    (repo / "nk_genome" / "configs" / "tensor_rsi" / "c.json").write_text('{"tampered":true}\n', encoding="utf-8")
+    (repo / "tests" / "test_s.py").write_text("assert False\n", encoding="utf-8")
     assert gpo._verify_push_locks(repo) == "GIT_PUSH_LOCK_DRIFT_DENIED"
-    ol.write_oracle_lock_manifest(repo / "nk_tracking" / "tensor_rsi_lock.json", repo / "nk_genome" / "configs" / "tensor_rsi", ol.scan_directory_lf_hashes(repo / "nk_genome" / "configs" / "tensor_rsi"))
+    ol.write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock.json", repo / "tests", ol.scan_directory_lf_hashes(repo / "tests"))
     (repo / "nk_tracking" / "oracle_lock_holdout.json").unlink()
     assert gpo._verify_push_locks(repo) == "GIT_PUSH_LOCK_DRIFT_DENIED"
     ol.write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock_holdout.json", repo / "nk_tracking" / "oracle_holdout", ol.scan_directory_lf_hashes(repo / "nk_tracking" / "oracle_holdout"))

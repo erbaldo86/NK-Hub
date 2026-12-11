@@ -22,9 +22,9 @@ I contatori live di test, copertura e durata risiedono in [quality_baseline.json
 | :--- | :--- | :--- | :--- | :--- |
 | `PIL-01` | Confinamento I/O | Corsie `.staging/lanes/` e `2PC` atomico | `scripts/win32_2pc_engine.py` | Named Mutex (`[RULE-00]`) |
 | `PIL-02` | Topologia `2-Tier` | Hub `DOM-01` e `6` foglie `Single-SSOT` | `scripts/vibe_sprint_router.py` | Zero sub-orchestratori |
-| `PIL-03` | Isolamento App | App in `NK Proget/Locale/` | `scripts/external_project_scaffolder.py` | Blocco `Online/` RO |
+| `PIL-03` | Isolamento App | App in `NK Proget/Locale/` | `scripts/nk_session_bootstrap.py --scaffold-external` | Blocco `Online/` RO |
 | `PIL-04` | Processi e Pytest | Runner UTF-8 su NVMe `%TEMP%` | `scripts/platform_runner.py` | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
-| `PIL-05` | Onestà Epistemica | `4` lock SHA-256 e `report-conflict` | `scripts/nk_transcript_tools.py` | Evidenza reale verificabile |
+| `PIL-05` | Onestà Epistemica | `3` lock SHA-256 e `report-conflict` | `scripts/nk_transcript_tools.py` | Evidenza reale verificabile |
 
 ## 3. Requisiti EARS Non Volatili (`v1.0.0-Generation`)
 
@@ -44,8 +44,8 @@ I contatori live di test, copertura e durata risiedono in [quality_baseline.json
 
 | ID | Ambito Target | Specifica `v1.0.0-Generation` | Verifica Deterministica |
 | :--- | :--- | :--- | :--- |
-| `SLA-01` | Budget Contesto | `Tier-0 <= 950`, `Tier-1 <= 1.100`, `.agents/` `62.1 KB` | `scripts/ast_repo_mapper.py` |
+| `SLA-01` | Budget Contesto | `Tier-0 <= 950`, `Tier-1 <= 1.100`, `.agents/` `62.1 KB` | `scripts/ast_guard_validator.py --repo-map` |
 | `SLA-02` | Topologia Moduli | Zero cicli (`C_k = 0`) e `_internal/ <= 350` LOC non opt-in | `scripts/ast_guard_validator.py` |
 | `SLA-03` | Griglie & CI | `Grid-7` `7/7 GREEN` (`684` test, `91` contratti, `<= 28.0s`) | `scripts/quality_baseline_manager.py` |
-| `SLA-04` | Quadruplo Sigillo | `oracle_lock`, holdout, governance e [tensor_rsi_lock.json](../nk_tracking/tensor_rsi_lock.json) | `scripts/nk_transcript_tools.py` |
+| `SLA-04` | Triplo Sigillo | [oracle_lock.json](../nk_tracking/oracle_lock.json) (include `configs/tensor_rsi/*.json`), holdout e governance | `scripts/nk_transcript_tools.py` |
 | `SLA-05` | Convergenza RSI | Stato `Delta_k = 0` con `G_hard == 1` e `Q_v2 == 100.0` | `scripts/rsi_convergence_engine.py` |

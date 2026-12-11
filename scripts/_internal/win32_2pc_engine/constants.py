@@ -1,38 +1,61 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Costanti Win32, eccezioni, lazy IPC contracts e risolutori mutex/hash."""
+"""Costanti Win32, eccezioni, contratti IPC stdlib (-I/-S), I/O long-path e sicurezza reparse."""
 
 from __future__ import annotations
 
 import ctypes
+from dataclasses import asdict, dataclass
 import hashlib
+import json
+import math
+import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple, Union
 
-from _internal.nk_common.constants import NK_LOCK_FILENAMES
-from _internal.nk_common.facade_boot import (
+from _internal.nk_common import (
+    NK_LOCK_FILENAMES,
     register_facade_ref,
     resolve_facade_attr,  # noqa: F401
     resolve_registered_facade_attr,
 )
-from _internal.nk_common.paths import resolve_scripts_dir
-from _internal.nk_common.win32_mutex import get_win32_last_error as _common_get_win32_last_error
-
-from .ipc_fallback import (  # noqa: F401
-    _StdlibIPCPointerReturn,
-    _StdlibTwoPhaseCommitPrepare,
-    _StdlibTwoPhaseCommitVerdict,
-    _assert_finite_float,
-    load_ipc_contract_classes_for_dir,
+from _internal.nk_common.io import (
+    atomic_write_bytes_strict as _common_atomic_write_bytes_strict,
+    unlink_with_retry as _common_unlink_with_retry,
+    win_long_path as _common_win_long_path,
 )
+from _internal.nk_common.nvme_storage_guards import (
+    get_repo_batch_mutex_name as _common_get_repo_batch_mutex_name,
+    get_win32_last_error as _common_get_win32_last_error,
+    repo_path_hash as _common_repo_path_hash,
+)
+from _internal.nk_common.paths import resolve_scripts_dir, resolve_workspace_root
 from .tier_classifier import (  # noqa: F401
-    TIER_C_BASENAMES,
-    TIER_C_EXACT,
-    TIER_C_PREFIXES,
-    VERIFIER_ENTRYPOINTS,
+    TIER_C_BASENAMES, TIER_C_EXACT, TIER_C_PREFIXES, VERIFIER_ENTRYPOINTS,
+)
+
+EXT_APP_TIER_A_PREFIXES: Tuple[str, ...] = (
+    "src/", "src_app/", "app/", "components/", "lib/", "pages/",
+    "public/", "docs/", "frontend/", "backend/", "static/", "assets/",
+)
+EXT_APP_TIER_A_EXACT: FrozenSet[str] = frozenset({
+    "active.json", "tsconfig.json", "readme.md", "changelog.md", "patch_notes.md", ".gitignore",
+})
+EXT_APP_TIER_C_PREFIXES: Tuple[str, ...] = (".agents/", "scripts/", "prisma/", ".github/", "deploy/")
+EXT_APP_TIER_C_EXACT: FrozenSet[str] = frozenset({
+    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb",
+    "conftest.py", "pytest.ini", "pyproject.toml", "dockerfile", ".npmrc", ".yarnrc", ".env",
+})
+EXT_APP_TIER_C_BASE_PREFIXES: Tuple[str, ...] = (
+    "requirements", "dockerfile", "docker-compose", "wrangler.", ".yarnrc", ".env",
+)
+EXT_APP_TIER_B_TEST_SUFFIXES: Tuple[str, ...] = (
+    ".test.ts", ".test.tsx", ".test.js", ".test.jsx",
+    ".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx",
 )
 
 try:
@@ -48,6 +71,100 @@ _IPC_LOAD_LOCK = threading.Lock()
 _FACADE_MODULES: List[Any] = []
 
 
+def _assert_finite_float(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+        raise ValueError(f"{name} non valido o non finito: {val!r}")
+    return float(val)
+
+
+@dataclass(frozen=True, slots=True)
+class _StdlibIPCPointerReturn:
+    """Fallback stdlib (-I/-S senza pydantic) per IPCPointerReturn."""
+
+    pointer_uri: str
+    sha256: str
+    crc32: int
+    byte_size: int
+    status: str = "OK"
+    mime_type: str = "application/octet-stream"
+
+    def __post_init__(self) -> None:
+        if self.status not in ("OK", "ERROR"):
+            raise ValueError(f"status non valido: {self.status!r}")
+
+    def model_dump(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    def model_dump_json(self, indent: Optional[int] = None) -> str:
+        return json.dumps(asdict(self), indent=indent)
+
+
+@dataclass(frozen=True, slots=True)
+class _StdlibTwoPhaseCommitPrepare:
+    """Fallback stdlib (-I/-S senza pydantic) per TwoPhaseCommitPrepare."""
+
+    transaction_id: str
+    target_path: str
+    staging_path: str
+    expected_sha256: str
+    crc32: int
+    timestamp_utc: float
+    timeout_ms: int = 5000
+
+    def __post_init__(self) -> None:
+        _assert_finite_float(self.timestamp_utc, "timestamp_utc")
+        if isinstance(self.timeout_ms, bool) or not isinstance(self.timeout_ms, int):
+            raise ValueError(f"timeout_ms non valido: {self.timeout_ms!r}")
+
+    def model_dump(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    def model_dump_json(self, indent: Optional[int] = None) -> str:
+        return json.dumps(asdict(self), indent=indent)
+
+
+@dataclass(frozen=True, slots=True)
+class _StdlibTwoPhaseCommitVerdict:
+    """Fallback stdlib (-I/-S senza pydantic) per TwoPhaseCommitVerdict."""
+
+    transaction_id: str
+    verdict: str
+    reason: Optional[str] = None
+    committed_path: Optional[str] = None
+    execution_time_ms: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.verdict not in ("COMMIT", "ABORT"):
+            raise ValueError(f"verdict non valido: {self.verdict!r}")
+        _assert_finite_float(self.execution_time_ms, "execution_time_ms")
+
+    def model_dump(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    def model_dump_json(self, indent: Optional[int] = None) -> str:
+        return json.dumps(asdict(self), indent=indent)
+
+
+def load_ipc_contract_classes_for_dir(scripts_dir: Path) -> Tuple[Any, Any, Any]:
+    """Carica i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib."""
+    try:
+        from schemas.nk_ipc_contracts import IPCPointerReturn as p1, TwoPhaseCommitPrepare as p2, TwoPhaseCommitVerdict as p3
+        return p1, p2, p3
+    except (ImportError, ModuleNotFoundError):
+        repo_parent = scripts_dir.parent
+        root_scripts = repo_parent.parent / "scripts" if repo_parent.name == ".staging" else scripts_dir
+        for cand in (scripts_dir, repo_parent, root_scripts, Path.cwd(), Path.cwd() / "scripts"):
+            if str(cand) not in sys.path and cand.exists():
+                sys.path.insert(0, str(cand))
+        for mod_name in ("schemas.nk_ipc_contracts", "scripts.schemas.nk_ipc_contracts"):
+            try:
+                mod = __import__(mod_name, fromlist=["IPCPointerReturn", "TwoPhaseCommitPrepare", "TwoPhaseCommitVerdict"])
+                return mod.IPCPointerReturn, mod.TwoPhaseCommitPrepare, mod.TwoPhaseCommitVerdict
+            except (ImportError, ModuleNotFoundError):
+                continue
+    return _StdlibIPCPointerReturn, _StdlibTwoPhaseCommitPrepare, _StdlibTwoPhaseCommitVerdict
+
+
 def _resolve_scripts_dir() -> Path:
     """Risale gli antenati fino alla directory canonicale scripts tramite nk_common.paths."""
     return Path(resolve_scripts_dir(__file__))
@@ -60,12 +177,7 @@ def _register_facade_module(mod: Any) -> None:
 
 def _get_facade_attr(name: str, default: Any = None) -> Any:
     """Risolve un attributo sul modulo facade registrato o tramite resolve_registered_facade_attr."""
-    return resolve_registered_facade_attr(
-        ("scripts.win32_2pc_engine", "win32_2pc_engine"),
-        name,
-        default,
-        registry=list(reversed(_FACADE_MODULES)),
-    )
+    return resolve_registered_facade_attr(("scripts.win32_2pc_engine", "win32_2pc_engine"), name, default, registry=list(reversed(_FACADE_MODULES)))
 
 
 def _load_ipc_contract_classes() -> Tuple[Any, Any, Any]:
@@ -104,27 +216,13 @@ RETRY_ATTEMPTS_IO, RETRY_DELAY_SEC_IO = 5, 0.025
 IGNORED_STAGING_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".tmp", ".bak")
 _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
 
-_LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
-    item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower())
-)
+_LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower()))
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
-_COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(
-    dict.fromkeys(
-        (
-            *_LOCK_DENY_ENTRIES,
-            "nk_tracking/quality_baseline.json",
-            "quality_baseline.json",
-            "nk_tracking/tensor_sessions/active.json",
-            "nk_tracking/tensor_sessions",
-            "nk_tracking/commit_train",
-            "active.json",
-            "hooks.json",
-            "mcp_config.json",
-            *TIER_C_EXACT,
-            *VERIFIER_ENTRYPOINTS,
-        )
-    )
-)
+_COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
+    *_LOCK_DENY_ENTRIES, "nk_tracking/quality_baseline.json", "quality_baseline.json",
+    "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
+    "active.json", "hooks.json", "mcp_config.json", *TIER_C_EXACT, *VERIFIER_ENTRYPOINTS,
+)))
 PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
 _COMMON_GOV_PREFIXES: Tuple[str, ...] = TIER_C_PREFIXES
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
@@ -136,18 +234,11 @@ def is_hub_repository_root(repo_root: Optional[Path]) -> bool:
         return True
     rp = Path(repo_root)
     parts_low = [p.lower() for p in rp.parts]
-    is_proget_path = "nk_external_projects" in parts_low or ("nk proget" in parts_low and "locale" in parts_low)
-    if is_proget_path:
+    if "nk_external_projects" in parts_low or ("nk proget" in parts_low and "locale" in parts_low):
         return False
-    has_hub_marker = (
-        ((rp / ".agents" / "skills").is_dir() and (rp / "scripts" / "tensor_rsi.py").is_file())
-        or (rp / "nk_tracking" / "oracle_holdout").is_dir()
-        or (rp / "tests" / "evals").is_dir()
-    )
-    if has_hub_marker:
+    if ((rp / ".agents" / "skills").is_dir() and (rp / "scripts" / "tensor_rsi.py").is_file()) or (rp / "nk_tracking" / "oracle_holdout").is_dir() or (rp / "tests" / "evals").is_dir():
         return True
-    has_app_dir = any((rp / d).is_dir() for d in ("src_app", "src", "app"))
-    return not has_app_dir
+    return not any((rp / d).is_dir() for d in ("src_app", "src", "app"))
 
 
 def _normalize_rel_gov_path(rel_norm: str) -> str:
@@ -160,16 +251,11 @@ def _normalize_rel_gov_path(rel_norm: str) -> str:
 
 def is_protected_governance_path(rel_norm: str, repo_root: Optional[Path] = None) -> bool:
     """Verifica se rel_norm appartiene a percorsi protetti distinguendo Hub vs app esterne."""
-    norm = _normalize_rel_gov_path(rel_norm)
-    base = Path(norm).name
+    norm, base = _normalize_rel_gov_path(rel_norm), Path(_normalize_rel_gov_path(rel_norm)).name
     hub_strict = is_hub_repository_root(repo_root)
     denylist = PROTECTED_GOVERNANCE_DENYLIST if hub_strict else _COMMON_GOV_DENYLIST
     prefixes = PROTECTED_GOVERNANCE_PREFIXES if hub_strict else _COMMON_GOV_PREFIXES
-    return (
-        norm in denylist
-        or norm.startswith(prefixes)
-        or base in (*_LOCK_BASES, "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json", "conftest.py")
-    )
+    return norm in denylist or norm.startswith(prefixes) or base in (*_LOCK_BASES, "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json", "conftest.py")
 
 
 if sys.platform == "win32":
@@ -199,16 +285,12 @@ _POSIX_HELD_LOCKS = threading.local()
 def _get_active_kernel32() -> Any:
     """Risolve dinamicamente _kernel32 supportando monkeypatch su qualsiasi modulo facade."""
     for mod in reversed(_FACADE_MODULES):
-        if mod is not None and hasattr(mod, "_kernel32"):
-            val = getattr(mod, "_kernel32")
-            if val is not _kernel32:
-                return val
+        if mod is not None and hasattr(mod, "_kernel32") and getattr(mod, "_kernel32") is not _kernel32:
+            return getattr(mod, "_kernel32")
     for mod_name in ("scripts.win32_2pc_engine", "win32_2pc_engine"):
         m = sys.modules.get(mod_name)
-        if m is not None and hasattr(m, "_kernel32"):
-            val = getattr(m, "_kernel32")
-            if val is not _kernel32:
-                return val
+        if m is not None and hasattr(m, "_kernel32") and getattr(m, "_kernel32") is not _kernel32:
+            return getattr(m, "_kernel32")
     return _kernel32
 
 
@@ -218,9 +300,7 @@ def _get_win32_last_error() -> int:
     if k32 is None:
         return 0
     err = _common_get_win32_last_error()
-    if err:
-        return int(err) & 0xFFFFFFFF
-    return int(k32.GetLastError()) & 0xFFFFFFFF
+    return int(err) & 0xFFFFFFFF if err else int(k32.GetLastError()) & 0xFFFFFFFF
 
 
 class Win32LockError(RuntimeError):
@@ -238,21 +318,145 @@ class TwoPhaseCommitError(RuntimeError):
 def validate_override_reason(reason: Optional[str], context_path: str) -> str:
     """Richiede una motivazione non vuota (>= 8 char) per ogni override di governance."""
     if not isinstance(reason, str) or len(reason.strip()) < 8:
-        raise TwoPhaseCommitError(
-            f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri)."
-        )
+        raise TwoPhaseCommitError(f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri).")
     return reason.strip()
 
 
 def compute_sha256(data: Union[bytes, str]) -> str:
     """Calcola il digest esadecimale SHA-256 deterministico."""
-    raw = data.encode("utf-8") if isinstance(data, str) else data
-    return hashlib.sha256(raw).hexdigest()
+    return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
 
 
 def compute_crc32(data: Union[bytes, str]) -> int:
     """Calcola il checksum CRC32 senza segno a 32 bit."""
     import zlib
 
-    raw = data.encode("utf-8") if isinstance(data, str) else data
-    return zlib.crc32(raw) & 0xFFFFFFFF
+    return zlib.crc32(data.encode("utf-8") if isinstance(data, str) else data) & 0xFFFFFFFF
+
+
+def _win_long_path(p: Union[str, Path]) -> Path:
+    """Applica il prefisso esteso Win32 \\\\?\\ tramite nk_common.io."""
+    return _common_win_long_path(p)
+
+
+def _replace_with_retry(src: Path, dst: Path, retries: int = RETRY_ATTEMPTS_IO, delay_sec: float = RETRY_DELAY_SEC_IO) -> None:
+    """Esegue os.replace con retry e backoff progressivo su errori WinError (5, 32, 33)."""
+    src_lp, dst_lp = _win_long_path(src), _win_long_path(dst)
+    last_exc: Optional[BaseException] = None
+    attempts, base_delay = max(1, int(retries)), max(0.0, float(delay_sec))
+    max_backoff = max(base_delay, 1.5)
+    for attempt in range(attempts):
+        try:
+            os.replace(src_lp, dst_lp)
+            return
+        except OSError as exc:
+            last_exc = exc
+            winerr = getattr(exc, "winerror", None)
+            is_retryable = (winerr in (5, 32, 33)) or (winerr is None and (isinstance(exc, PermissionError) or getattr(exc, "errno", None) in (11, 13, 16)))
+            if not is_retryable:
+                raise
+            if attempt + 1 < attempts:
+                time.sleep(min(max_backoff, base_delay * (2**attempt)))
+    if last_exc is not None:
+        raise last_exc
+
+
+def _unlink_with_retry(target: Path, retries: int = RETRY_ATTEMPTS_IO, delay_sec: float = RETRY_DELAY_SEC_IO) -> None:
+    """Elimina un file con retry deterministico delegando a nk_common.io."""
+    attempts = max(1, int(retries))
+    delays = [max(0.0, float(delay_sec))] * max(0, attempts - 1)
+    _common_unlink_with_retry(target, delays=delays, raise_on_error=True)
+
+
+def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
+    """Scrive atomicamente i byte sul target tramite nk_common.io.atomic_write_bytes_strict."""
+    _common_atomic_write_bytes_strict(target_path, data)
+
+
+def _get_repo_hash16(root: Union[str, Path]) -> str:
+    """Calcola il prefisso SHA-256 a 16 caratteri della root canonica delegando a win32_mutex."""
+    return _common_repo_path_hash(root, chars=16)
+
+
+def get_mutex_name_for_path(file_path: Union[str, Path]) -> str:
+    """Deriva il nome deterministico del mutex Win32 dal percorso file canonico."""
+    norm_path = os.path.realpath(str(file_path)).lower().replace("/", "\\")
+    return f"Global\\NK_FileLock_{hashlib.sha256(norm_path.encode('utf-8')).hexdigest()}"
+
+
+def get_repo_batch_mutex_name(root: Union[str, Path]) -> str:
+    """Deriva il nome deterministico del mutex batch di repository dalla root canonica."""
+    return _common_get_repo_batch_mutex_name(root)
+
+
+def _is_reparse_point(path_obj: Path) -> bool:
+    """Rileva symlink o Win32 junction/reparse point (FILE_ATTRIBUTE_REPARSE_POINT 0x400)."""
+    try:
+        if path_obj.is_symlink():
+            return True
+    except OSError:
+        pass
+    lp_str, k32 = str(_win_long_path(path_obj)), _get_active_kernel32()
+    if k32 is not None:
+        attrs = k32.GetFileAttributesW(lp_str)
+        if attrs != INVALID_FILE_ATTRIBUTES and (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+            return True
+    try:
+        if (getattr(os.lstat(lp_str), "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT) != 0:
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _assert_no_external_reparse(path_obj: Path, real_root: Path, stop_at: Optional[Path] = None) -> None:
+    """Rifiuta symlink o junction che puntino fuori dalla root canonica del repository."""
+    curr, stop_resolved, visited = Path(path_obj), (Path(stop_at) if stop_at is not None else real_root), set()
+    while True:
+        curr_key = str(curr)
+        if curr_key in visited:
+            break
+        visited.add(curr_key)
+        if _is_reparse_point(curr):
+            real_target = Path(os.path.realpath(str(curr)))
+            if real_target != real_root and real_root not in real_target.parents:
+                raise TwoPhaseCommitError(f"Reparse point o junction esterna a root rilevata ({curr} -> {real_target})")
+        if curr == stop_resolved or curr.parent == curr:
+            break
+        curr = curr.parent
+
+
+def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
+    """Rifiuta ADS (:), traversal (..), componenti .git e punti o spazi finali Win32."""
+    raw_str = str(rel_raw)
+    if not raw_str or "\x00" in raw_str:
+        raise TwoPhaseCommitError(f"Percorso relativo vuoto o null-byte rilevato: {rel_raw!r}")
+    if ":" in raw_str:
+        raise TwoPhaseCommitError(f"Alternate Data Stream (ADS) o ':' vietato nel percorso: {rel_raw!r}")
+    cleaned: List[str] = []
+    for comp in raw_str.replace("\\", "/").split("/"):
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            raise TwoPhaseCommitError(f"Path traversal '..' vietato nel percorso: {rel_raw!r}")
+        if comp.lower().rstrip(". ") == ".git":
+            raise TwoPhaseCommitError(f"Componente '.git' vietato nel percorso: {rel_raw!r}")
+        if comp != comp.rstrip(". "):
+            raise TwoPhaseCommitError(f"Componente percorso Win32 con punto o spazio finale vietato ({comp!r} in {rel_raw!r})")
+        cleaned.append(comp)
+    if not cleaned:
+        raise TwoPhaseCommitError(f"Percorso relativo privo di componenti validi: {rel_raw!r}")
+    return "/".join(cleaned)
+
+
+def _extract_patch_notes_headers(text: str) -> List[str]:
+    """Estrae tutte le intestazioni storiche ## [...] dal contenuto di PATCH_NOTES.md."""
+    return [m.strip() for m in _PATCH_NOTES_HEADER_RE.findall(text)]
+
+
+def _resolve_repo_root(repo_root: Optional[Union[str, Path]] = None) -> Path:
+    """Risolve in modo deterministico la radice del repository tramite nk_common.paths."""
+    return Path(repo_root).resolve() if repo_root else Path(resolve_workspace_root(__file__)).resolve()
+
+
+sys.modules.setdefault("_internal.win32_2pc_engine.io_and_paths", sys.modules[__name__])

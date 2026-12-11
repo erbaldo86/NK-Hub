@@ -1,14 +1,22 @@
-"""Analisi profondita AST, diff LOC, linter prompt e capsula Tier-1 pre-riscaldata."""
+"""Analisi profondita AST, diff LOC, linter prompt, capsula Tier-1 e risoluzione prompt/transcript CLI."""
 
 from __future__ import annotations
 
 import ast
 import difflib
 import json
+import os
+import stat
+import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.lane_paths import LANE_CONTAINER_DIRNAME, strip_staging_rel_parts
+from _internal.nk_common import resolve_facade_attr
+from _internal.nk_common.io import LANE_CONTAINER_DIRNAME
+from _internal.nk_common.paths import strip_staging_rel_parts
+from _internal.nk_common.transcript_guards import strip_antigravity_envelope
+from _internal.vibe_sprint_router.constants_core import _USER_TRANSCRIPT_ROLES
 from _internal.vibe_sprint_router.prompt_linter import lint_nk_prompt
 
 
@@ -132,15 +140,11 @@ def compute_ast_risk_score_impl(
 ) -> Dict[str, Any]:
     """Calcola il punteggio di rischio AST (0.0 .. 1.0) e la profondita max_depth."""
     if not filename.endswith(".py"):
-        lines = [
-            line.strip() for line in source_code.splitlines() if line.strip()
-        ]
+        lines = [line.strip() for line in source_code.splitlines() if line.strip()]
         loc = len(lines)
         risk = min(1.0, round(loc / 300.0, 2))
         eligible = risk <= 0.5 and loc <= self.MODE_C_MAX_LOC
-        recommended_mode = (
-            "mode_c" if eligible else ("mode_b" if loc <= 300 else "mode_a")
-        )
+        recommended_mode = "mode_c" if eligible else ("mode_b" if loc <= 300 else "mode_a")
         return {
             "risk_score": risk,
             "mode_eligible": eligible,
@@ -252,14 +256,8 @@ def load_prewarmed_capsule_impl(self, compact: bool = False) -> Dict[str, Any]:
     candidates = (
         self.staging_dir / "nk_tracking" / "memory" / "tier1_active_capsule.json",
         self.workspace_root / "nk_tracking" / "memory" / "tier1_active_capsule.json",
-        self.staging_dir
-        / "nk_tracking"
-        / "memory_3tier"
-        / "tier1_active_capsule.json",
-        self.workspace_root
-        / "nk_tracking"
-        / "memory_3tier"
-        / "tier1_active_capsule.json",
+        self.staging_dir / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json",
+        self.workspace_root / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json",
     )
     for cand in candidates:
         if cand.exists():
@@ -271,12 +269,9 @@ def load_prewarmed_capsule_impl(self, compact: bool = False) -> Dict[str, Any]:
                         compacted_domains: Dict[str, Any] = {}
                         for dom_k, dom_v in data["domains"].items():
                             if isinstance(dom_v, dict) and int(dom_v.get("total_tokens", 0)) > 0:
-                                dom_copy = {
-                                    k: v
-                                    for k, v in dom_v.items()
-                                    if k != "context"
+                                compacted_domains[dom_k] = {
+                                    k: v for k, v in dom_v.items() if k != "context"
                                 }
-                                compacted_domains[dom_k] = dom_copy
                         compacted["domains"] = compacted_domains
                         return compacted
                     return data
@@ -312,3 +307,209 @@ def format_compact_env_capsule_impl(self) -> str:
 def generate_env_capsule_impl(self) -> str:
     """Alias pubblico per formattare il blocco <env_capsule> anti-stallo."""
     return self.format_compact_env_capsule()
+
+
+def _facade_attr(name: str, default: Any) -> Any:
+    """Risolve un attributo facciata delegando a nk_common."""
+    return resolve_facade_attr(
+        ("vibe_sprint_router", "scripts.vibe_sprint_router"), name, default
+    )
+
+
+def _clean_user_text_candidate(raw_str: str) -> Optional[str]:
+    """Normalizza un candidato testuale di transcript scartando gli envelope di contesto."""
+    cleaned = strip_antigravity_envelope(raw_str.strip())
+    if not cleaned or cleaned.startswith("<CONTEXT_SUMMARY>"):
+        return None
+    return cleaned
+
+
+def _extract_text_from_list_val(val: List[Any]) -> Optional[str]:
+    """Estrae e concatena i segmenti testuali da un valore content di tipo lista."""
+    parts: List[str] = []
+    for item in val:
+        if isinstance(item, str) and item.strip():
+            parts.append(item.strip())
+        elif isinstance(item, dict):
+            t_val = item.get("text") or item.get("content") or item.get("user_input")
+            if isinstance(t_val, str) and t_val.strip():
+                parts.append(t_val.strip())
+    return _clean_user_text_candidate("\n".join(parts)) if parts else None
+
+
+def _extract_user_text_from_record(rec: Dict[str, Any]) -> Optional[str]:
+    """Estrae il testo utente da un record JSONL di transcript se appartiene a USER_INPUT."""
+    role_candidates = (
+        rec.get("type"), rec.get("event_type"), rec.get("source"), rec.get("role"), rec.get("kind"),
+    )
+    is_user_rec = ("user_input" in rec) or any(
+        str(rc).strip().lower() in _USER_TRANSCRIPT_ROLES for rc in role_candidates if rc
+    )
+    if not is_user_rec:
+        return None
+    for key in ("user_input", "content", "prompt", "text", "message", "input"):
+        val = rec.get(key)
+        if isinstance(val, str) and val.strip():
+            if cleaned := _clean_user_text_candidate(val):
+                return cleaned
+        elif isinstance(val, list):
+            if joined := _extract_text_from_list_val(val):
+                return joined
+    return None
+
+
+def _collect_env_transcript_candidates() -> List[Path]:
+    """Raccoglie eventuali path transcript espliciti dalle variabili ambiente."""
+    cands: List[Path] = []
+    for env_k in ("NK_TRANSCRIPT_PATH", "ANTIGRAVITY_TRANSCRIPT_PATH"):
+        if env_v := os.environ.get(env_k, "").strip():
+            cands.append(Path(env_v))
+    return cands
+
+
+def _prefer_full_transcript(logs_dir: Path) -> Path:
+    """Seleziona transcript_full.jsonl se file regolare non reparse, altrimenti transcript.jsonl."""
+    full_tp = logs_dir / "transcript_full.jsonl"
+    try:
+        st = os.lstat(full_tp)
+        if not (getattr(st, "st_file_attributes", 0) & 0x400) and stat.S_ISREG(st.st_mode):
+            return full_tp
+    except OSError:
+        pass
+    return logs_dir / "transcript.jsonl"
+
+
+def _collect_brain_transcript_candidates(
+    brain_dir: Path, conversation_id: Optional[str]
+) -> List[Path]:
+    """Risolve il transcript da CID esplicito o fails-closed su ambiguita multi-chat (BS-08)."""
+    if not brain_dir.is_dir():
+        return []
+    explicit_cid = (
+        (conversation_id or "").strip()
+        or os.environ.get("NK_CONVERSATION_ID", "").strip()
+        or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+    )
+    if explicit_cid:
+        return [_prefer_full_transcript(brain_dir / explicit_cid / ".system_generated" / "logs")]
+    now_ts = time.time()
+    recent_logs: List[Tuple[float, Path]] = []
+    try:
+        for conv_dir in brain_dir.iterdir():
+            if not conv_dir.is_dir():
+                continue
+            tp = _prefer_full_transcript(conv_dir / ".system_generated" / "logs")
+            if tp.is_file() and (now_ts - (st_mtime := tp.stat().st_mtime)) <= 1800.0:
+                recent_logs.append((st_mtime, tp))
+    except OSError:
+        return []
+    if not recent_logs:
+        return []
+    recent_logs.sort(key=lambda item: item[0], reverse=True)
+    if len(recent_logs) >= 2 and (recent_logs[0][0] - recent_logs[1][0]) < 15.0:
+        return []
+    return [recent_logs[0][1]]
+
+
+def _read_tail_user_input(tp: Path) -> Optional[str]:
+    """Estrae l'ultimo USER_INPUT dalla coda di un file transcript.jsonl."""
+    try:
+        if not tp.exists() or not tp.is_file() or (fsize := tp.stat().st_size) <= 0:
+            return None
+        with tp.open("rb") as fh:
+            if fsize > 131072:
+                fh.seek(fsize - 131072)
+            tail_bytes = fh.read()
+        for raw_line in reversed(tail_bytes.decode("utf-8", errors="replace").splitlines()):
+            line_s = raw_line.strip()
+            if not line_s or not line_s.startswith("{"):
+                continue
+            try:
+                rec = json.loads(line_s)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and (extracted := _extract_user_text_from_record(rec)):
+                return extracted
+    except OSError:
+        return None
+    return None
+
+
+def _read_latest_user_input_from_transcript(
+    transcript_arg: Optional[str] = None,
+    conversation_id: Optional[str] = None,
+) -> Optional[str]:
+    """Legge l'ultimo USER_INPUT dal transcript isolato per conversazione (BS-08)."""
+    brain_dir = Path.home() / ".gemini" / "antigravity" / "brain"
+    if transcript_arg:
+        cand_paths = [Path(transcript_arg)]
+    elif (conversation_id or "").strip():
+        cand_paths = _collect_brain_transcript_candidates(brain_dir, conversation_id)
+    else:
+        cand_paths = _collect_env_transcript_candidates()
+        cand_paths.extend(_collect_brain_transcript_candidates(brain_dir, None))
+    for tp in cand_paths:
+        if extracted := _read_tail_user_input(tp):
+            return extracted
+    return None
+
+
+def _invoke_transcript_reader(reader_fn: Any, args: Any) -> Optional[str]:
+    """Invoca il lettore transcript passando conversation_id solo se supportato."""
+    import inspect
+
+    tp_arg = getattr(args, "transcript", None)
+    cid_arg = getattr(args, "conversation_id", None)
+    try:
+        params = inspect.signature(reader_fn).parameters
+        has_cid = "conversation_id" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+    except (TypeError, ValueError):
+        has_cid = False
+    return reader_fn(tp_arg, conversation_id=cid_arg) if has_cid else reader_fn(tp_arg)
+
+
+def _read_cli_prompt_file(prompt_file_arg: str, workspace_root: Optional[Path]) -> str:
+    """Legge il file prompt CLI risolvendo percorsi relativi rispetto a workspace_root."""
+    pf = Path(prompt_file_arg)
+    if not pf.is_absolute() and not pf.exists() and workspace_root is not None:
+        cand_ws = workspace_root / pf
+        if cand_ws.exists():
+            pf = cand_ws
+    if not pf.exists() or not pf.is_file():
+        raise FileNotFoundError(f"Prompt file non trovato: {prompt_file_arg}")
+    return pf.read_text(encoding="utf-8", errors="replace")
+
+
+def _resolve_transcript_cli_prompt(args: Any) -> Optional[str]:
+    """Risolve il prompt dal transcript attivo se richiesto dai flag CLI."""
+    needs_tp = (
+        getattr(args, "meta_prompt_gate", False)
+        or getattr(args, "no_gate", False)
+        or getattr(args, "transcript", None) is not None
+    )
+    if not needs_tp:
+        return None
+    reader_fn = _facade_attr("_read_latest_user_input_from_transcript", _read_latest_user_input_from_transcript)
+    return _invoke_transcript_reader(reader_fn, args)
+
+
+def _resolve_effective_cli_prompt(
+    args: Any, workspace_root: Optional[Path] = None
+) -> str:
+    """Risolve il prompt CLI effettivo da file, stdin, argomenti o transcript attivo."""
+    if prompt_file_arg := getattr(args, "prompt_file", None):
+        return _read_cli_prompt_file(prompt_file_arg, workspace_root)
+    if getattr(args, "stdin", False):
+        return sys.stdin.read()
+    classify_arg = getattr(args, "classify_prompt", None)
+    if classify_arg is not None and classify_arg != "__USE_PROMPT__" and args.prompt == "Vibe Sprint Change":
+        return str(classify_arg)
+    if args.prompt == "Vibe Sprint Change":
+        pos_tokens = getattr(args, "positional_prompt", None) or []
+        if joined := " ".join(str(t) for t in pos_tokens if str(t).strip()).strip():
+            return joined
+        if from_transcript := _resolve_transcript_cli_prompt(args):
+            return from_transcript
+    return str(args.prompt)

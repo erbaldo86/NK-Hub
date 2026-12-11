@@ -1,7 +1,12 @@
-"""Logica SBFLPytestBridge per esecuzione pytest isolata su NVMe e localizzazione SBFL."""
+"""SBFLPytestBridge per esecuzione pytest su NVMe, parser traceback, localizzazione SBFL e CLI unificata SSOT."""
 
 from __future__ import annotations
 
+import argparse
+import importlib
+import inspect
+import json
+import os
 import re
 import shutil
 import sys
@@ -10,49 +15,255 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from _internal.sbfl_pytest_bridge import _ensure_staging_pkg
+from _internal.sbfl_pytest_bridge import (
+    CoverageRecord, OchiaiBridgeLocation, PytestRunSummary, SBFLScore, SpectrumCounts,  # noqa: F401
+    _ensure_staging_pkg, build_fallback_coverage_records, build_hybrid_fl_slices, calculate_ochiai,  # noqa: F401
+    compute_ochiai, is_monitoring_conflict_active, matches_rel_hint, normalize_rel_hint, split_stmt,  # noqa: F401
+)
 
 _ensure_staging_pkg(Path(__file__).resolve().parent)
 
-from _internal.nk_common.isolated_test_runner import is_temp_workspace, mirror_workspace_to_nvme, safe_rmtree
-from _internal.nk_common.lane_paths import resolve_staging_dir, validate_lane_id
-from _internal.nk_common.paths import reconfigure_streams
-from _internal.sbfl_pytest_bridge.frame_extractor import (
-    _TRACEBACK_FILE_RE, _classify_pytest_line, _lookup_frame_code, _lookup_passed_line_count,
-    _matches_target_hint, _parse_traceback_diagnostics, _read_source_line, build_hybrid_fl_slices,  # noqa: F401
+from _internal.nk_common.isolated_test_runner import is_temp_workspace, mirror_workspace_to_nvme, safe_rmtree  # noqa: E402
+from _internal.nk_common.paths import reconfigure_streams, resolve_staging_dir, validate_lane_id  # noqa: E402
+from _internal.sbfl_pytest_bridge.matrix_engine import (  # noqa: E402
+    CoverageMatrix, SBFLEngine, _append_unique, _classify_pytest_line, _extract_error_header,
+    _format_hint_filename, _is_frame_boundary, _run_plugin_pass_cov,
+    collect_coverage_records_batched, collect_passed_lines_batched, rank_bridge_coverage,
 )
-from _internal.sbfl_pytest_bridge.matrix_engine import rank_bridge_coverage
-from _internal.sbfl_pytest_bridge.models import (
-    CoverageRecord, OchiaiBridgeLocation, PytestRunSummary, SBFLScore, SpectrumCounts,  # noqa: F401
-    calculate_ochiai, compute_ochiai, is_monitoring_conflict_active,  # noqa: F401
-)
-from _internal.sbfl_pytest_bridge.pass_tracer import _collect_passed_lines_trace_fallback, collect_coverage_records_batched, collect_passed_lines_batched
-from _internal.sbfl_pytest_bridge.runner_and_cli import (
-    _append_pytest_iso_flags, _is_pytest_command, _normalize_mirror_output, _rewrite_cmd_for_mirror, _strip_quiet_and_add_verbose,
-)
-from _internal.sbfl_pytest_bridge.scoring_helpers import build_fallback_coverage_records, normalize_rel_hint, split_stmt
 
 try:
     from platform_runner import safe_subprocess_run
 except ImportError:
     from scripts.platform_runner import safe_subprocess_run
 
+_PYTEST_CMD_RE = re.compile(r"(?:^|\s)(?:[\"']?[^\s\"']*[/\\])?pytest(?:\.exe)?(?=$|\s)|(?:^|\s)-m\s+pytest(?=$|\s)", re.IGNORECASE)
+_QUIET_FLAG_RE = re.compile(r"^-q+$|^--quiet$")
+_VERBOSE_FLAG_RE = re.compile(r"^-v+$|^--verbose$")
+_TRACEBACK_FILE_RE = re.compile(r"((?:[A-Za-z]:[\\/])?[A-Za-z0-9_\-\./\\ ]+\.py):(\d+):")
+
+
+def _path_suffix_matches(norm_a: str, norm_b: str) -> bool:
+    """Confronta due percorsi POSIX normalizzati per uguaglianza o suffisso segment-aware."""
+    a_clean, b_clean = norm_a.lstrip("./"), norm_b.lstrip("./")
+    return a_clean == b_clean or a_clean.endswith(f"/{b_clean}") or b_clean.endswith(f"/{a_clean}")
+
+
+def _match_hinted_line_count(
+    passed_line_counts: Dict[Tuple[str, int], int], norm_full: str, norm_base: str, has_sep: bool, target_line: int,
+) -> int:
+    qualified_cnt, base_match = 0, 0
+    for (k_path, k_line), cnt in passed_line_counts.items():
+        if k_line != target_line:
+            continue
+        k_norm = k_path.replace("\\", "/").lower()
+        if k_norm == norm_full:
+            return cnt
+        if "/" in k_norm and has_sep and _path_suffix_matches(k_norm, norm_full):
+            qualified_cnt = max(qualified_cnt, cnt)
+        elif Path(k_norm).name == norm_base and ("/" not in k_norm or not has_sep):
+            base_match = max(base_match, cnt)
+    return qualified_cnt if qualified_cnt > 0 else base_match
+
+
+def _lookup_passed_line_count(passed_line_counts: Dict[Tuple[str, int], int], target_file: str, target_line: int) -> int:
+    """Cerca il conteggio n_ep privilegiando relpath esatto prima del fallback basename."""
+    if (exact := passed_line_counts.get((target_file, target_line))) is not None:
+        return exact
+    norm_full = target_file.replace("\\", "/").lower()
+    matched = _match_hinted_line_count(passed_line_counts, norm_full, Path(target_file).name.lower(), "/" in norm_full, target_line)
+    return matched if matched > 0 else passed_line_counts.get((Path(target_file).name, target_line), 0)
+
+
+def _matches_target_hint(fpath: str, norm_hint: Optional[str]) -> bool:
+    """Confronta il filename del traceback con norm_hint in modo relpath-aware su Windows."""
+    if norm_hint:
+        return matches_rel_hint(fpath, norm_hint)
+    low = Path(fpath).name.lower()
+    return low != "conftest.py" and "test_" not in low and not low.endswith("_test.py")
+
+
+def _parse_traceback_diagnostics(
+    lines: Sequence[str], norm_hint: Optional[str],
+) -> Tuple[str, str, List[Tuple[str, int]], Dict[Tuple[str, int], int], Dict[Tuple[str, int], str]]:
+    """Estrae errore, frequenza frame e codice '>' associato per singolo frame."""
+    error_type, error_msg = _extract_error_header(lines)
+    frame_counts, last_seen, frame_code_map = {}, {}, {}
+    pending_code, last_frame = "", None
+    for idx, raw_line in enumerate(lines):
+        line_str = raw_line.strip()
+        if _is_frame_boundary(line_str):
+            pending_code, last_frame = "", None
+            continue
+        if line_str.startswith(">"):
+            code_txt = line_str.lstrip("> ").strip()
+            if last_frame is not None and last_frame not in frame_code_map:
+                frame_code_map[last_frame] = code_txt
+            else:
+                pending_code = code_txt
+            continue
+        if not (match := _TRACEBACK_FILE_RE.search(line_str)):
+            continue
+        fkey = (match.group(1).strip().replace("\\", "/"), int(match.group(2)))
+        if pending_code and fkey not in frame_code_map:
+            frame_code_map[fkey] = pending_code
+        pending_code, last_frame = "", fkey
+        if _matches_target_hint(fkey[0], norm_hint):
+            frame_counts[fkey] = frame_counts.get(fkey, 0) + 1
+            last_seen[fkey] = idx
+    ordered = sorted(frame_counts.keys(), key=lambda k: (frame_counts[k], last_seen[k]), reverse=True)
+    return error_type, error_msg, ordered, frame_counts, frame_code_map
+
+
+def _frame_code_matches(fpath: str, norm_t: str, norm_base: str, has_sep: bool) -> Tuple[bool, bool]:
+    norm_f = fpath.replace("\\", "/").lower()
+    return (norm_f == norm_t or (has_sep and _path_suffix_matches(norm_f, norm_t))), ((not has_sep) and (Path(norm_f).name == norm_base))
+
+
+def _lookup_frame_code(frame_code_map: Dict[Tuple[str, int], str], target_file: str, target_line: int) -> str:
+    """Cerca il sorgente '>' estratto per il frame privilegiando match relpath rispetto al basename."""
+    if exact := frame_code_map.get((target_file, target_line)):
+        return exact
+    norm_t = target_file.replace("\\", "/").lower()
+    has_sep, norm_base, base_fallback = ("/" in norm_t), Path(norm_t).name.lower(), ""
+    for (fpath, lno), code_txt in frame_code_map.items():
+        if lno != target_line or not code_txt:
+            continue
+        is_exact, is_base = _frame_code_matches(fpath, norm_t, norm_base, has_sep)
+        if is_exact:
+            return code_txt
+        base_fallback = base_fallback or (code_txt if is_base else "")
+    return base_fallback
+
+
+def _read_source_line(mirror_dir: Optional[Path], cwd: Path, target_file: str, target_line: int) -> str:
+    """Legge la riga target da disco come fallback quando assente nel frame '>'."""
+    base_dir = mirror_dir or cwd
+    for cand in (base_dir / target_file, cwd / target_file, Path(target_file)):
+        try:
+            if cand.exists() and cand.is_file():
+                flines = cand.read_text(encoding="utf-8").splitlines()
+                if 1 <= target_line <= len(flines):
+                    return flines[target_line - 1].strip()
+        except OSError:
+            continue
+    return ""
+
+
+def _collect_passed_lines_trace_fallback(
+    passed_test_names: Sequence[str], exec_root: Path, self_cwd: Path, run_fn: Any, norm_hint: Optional[str], timeout_sec: float,
+) -> Dict[Tuple[str, int], int]:
+    """Fallback pulito via temp pytest plugin sys.settrace/sys.monitoring senza trace CLI."""
+    _ = self_cwd
+    selected = [t for t in passed_test_names if t and t.strip()]
+    if not selected:
+        return {}
+    return _run_plugin_pass_cov(selected, exec_root, run_fn, _format_hint_filename(norm_hint), timeout_sec, prefer_settrace=True) or {}
+
+
+def _is_pytest_command(cmd_str: str) -> bool:
+    return bool(_PYTEST_CMD_RE.search(cmd_str or ""))
+
+
+def _split_tokens_keep_quotes(cmd_str: str) -> List[str]:
+    tokens, buf, quote = [], [], None
+    for ch in cmd_str:
+        if quote is not None:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+        elif ch.isspace():
+            if buf:
+                tokens.append("".join(buf))
+                buf.clear()
+        else:
+            buf.append(ch)
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def _strip_quiet_and_add_verbose(cmd: Sequence[str] | str) -> Sequence[str] | str:
+    if isinstance(cmd, str):
+        tokens = [tok for tok in _split_tokens_keep_quotes(cmd) if not _QUIET_FLAG_RE.fullmatch(tok)]
+        if not any(_VERBOSE_FLAG_RE.fullmatch(tok) for tok in tokens):
+            tokens.append("-v")
+        return " ".join(tokens)
+    tokens_seq = [str(part) for part in cmd if not _QUIET_FLAG_RE.fullmatch(str(part))]
+    if not any(_VERBOSE_FLAG_RE.fullmatch(tok) for tok in tokens_seq):
+        tokens_seq.append("-v")
+    return tokens_seq
+
+
+def _append_pytest_iso_flags(cmd: Sequence[str] | str, basetemp_dir: Path) -> Sequence[str] | str:
+    bt_flag = f"--basetemp={basetemp_dir.as_posix()}"
+    if isinstance(cmd, str):
+        parts = [cmd]
+        if "no:cacheprovider" not in cmd:
+            parts.append("-p no:cacheprovider")
+        if "--basetemp" not in cmd:
+            parts.append(bt_flag)
+        return " ".join(parts)
+    out = [str(part) for part in cmd]
+    joined = " ".join(out)
+    if "no:cacheprovider" not in joined:
+        out.extend(["-p", "no:cacheprovider"])
+    if "--basetemp" not in joined:
+        out.append(bt_flag)
+    return out
+
+
+def _replace_path_variants(text: str, variants: Sequence[str], replacement: str) -> str:
+    """Sostituisce varianti di percorso gestendo match case-insensitive su Windows via normcase."""
+    if not text:
+        return text
+    ci = os.path.normcase("A") != "A"
+    out, norm_out = text, (os.path.normcase(text) if ci else text)
+    for v in variants:
+        if not v:
+            continue
+        if ci and os.path.normcase(v) in norm_out:
+            out = re.sub(re.escape(v), lambda _m, rep=replacement: rep, out, flags=re.IGNORECASE)
+            norm_out = os.path.normcase(out)
+        elif not ci and v in out:
+            out = out.replace(v, replacement)
+    return out
+
+
+def _rewrite_cmd_for_mirror(cmd: Sequence[str] | str, src_root: Path, mirror_dir: Path) -> Sequence[str] | str:
+    variants = tuple(dict.fromkeys((str(src_root), src_root.as_posix(), str(src_root).replace("/", "\\"))))
+    mirror_posix = mirror_dir.as_posix()
+    return _replace_path_variants(cmd, variants, mirror_posix) if isinstance(cmd, str) else [_replace_path_variants(str(part), variants, mirror_posix) for part in cmd]
+
+
+def _normalize_mirror_output(text: str, mirror_dir: Path) -> str:
+    if not text:
+        return text
+    return _replace_path_variants(text, (f"{mirror_dir.as_posix()}/", f"{str(mirror_dir)}\\", mirror_dir.as_posix(), str(mirror_dir)), "")
+
+
+def _is_sbfl_facade_mod(mod: Any, direct_ids: Set[int]) -> bool:
+    if id(mod) in direct_ids:
+        return True
+    mod_file = getattr(mod, "__file__", "") or ""
+    return mod_file.endswith(("rsi_convergence_engine.py", "rsi_convergence_engine.pyc", "sbfl_pytest_bridge.py", "sbfl_pytest_bridge.pyc"))
+
 
 def _resolve_bridge_facade_attr(attr_name: str, default_val: Any) -> Any:
-    mod_a, mod_b = sys.modules.get("sbfl_pytest_bridge"), sys.modules.get("scripts.sbfl_pytest_bridge")
-    for mod in (mod_a, mod_b, *reversed(list(sys.modules.values()))):
-        if mod is None:
+    facade_names = ("rsi_convergence_engine", "sbfl_pytest_bridge", "scripts.rsi_convergence_engine", "scripts.sbfl_pytest_bridge")
+    direct = [sys.modules[n] for n in facade_names if sys.modules.get(n) is not None]
+    direct_ids = {id(m) for m in direct}
+    for mod in (*direct, *reversed(list(sys.modules.values()))):
+        if mod is None or not _is_sbfl_facade_mod(mod, direct_ids):
             continue
-        mod_file = getattr(mod, "__file__", "") or ""
-        if mod is mod_a or mod is mod_b or mod_file.endswith(("sbfl_pytest_bridge.py", "sbfl_pytest_bridge.pyc")):
-            try:
-                mod_vars = vars(mod)
-            except TypeError:
-                continue
-            if attr_name in mod_vars:
-                val = getattr(mod, attr_name)
-                if val is not None and val is not default_val:
-                    return val
+        try:
+            mod_vars = vars(mod)
+        except TypeError:
+            continue
+        if attr_name in mod_vars and (val := getattr(mod, attr_name)) is not None and val is not default_val:
+            return val
     return default_val
 
 
@@ -60,9 +271,7 @@ def _resolve_safe_subprocess_run() -> Any:
     return _resolve_bridge_facade_attr("safe_subprocess_run", safe_subprocess_run)
 
 
-def _resolve_nvme_staging_arg(
-    ws_root: Path, stage_dir: Optional[Path], lane_id: Optional[str],
-) -> Tuple[Optional[Path], bool]:
+def _resolve_nvme_staging_arg(ws_root: Path, stage_dir: Optional[Path], lane_id: Optional[str]) -> Tuple[Optional[Path], bool]:
     if lane_id is not None or stage_dir is not None:
         eff_stg, _ = resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir)
         return eff_stg, bool(eff_stg.is_dir())
@@ -80,10 +289,8 @@ def _create_nvme_mirror(ws_root: Path, *, stage_dir: Optional[Path] = None, lane
     mirror_dir = mirror_workspace_to_nvme(ws_root, staging_dir=eff_stg, prefix="nk_sbfl_iso_", apply_overlay=apply_ov, mirror_siblings=False, lane_id=lane_id)
     if ws_root.is_dir():
         for entry in ws_root.iterdir():
-            if entry.is_file() and entry.suffix.lower() == ".py":
-                dst = mirror_dir / entry.name
-                if not dst.exists():
-                    shutil.copy2(entry, dst)
+            if entry.is_file() and entry.suffix.lower() == ".py" and not (mirror_dir / entry.name).exists():
+                shutil.copy2(entry, mirror_dir / entry.name)
     basetemp = mirror_dir.parent / "basetemp"
     basetemp.mkdir(parents=True, exist_ok=True)
     return mirror_dir, basetemp
@@ -112,37 +319,21 @@ class SBFLPytestBridge:
     def parse_pytest_output(self, stdout: str, stderr: str, exit_code: int, duration_sec: float = 0.0) -> PytestRunSummary:
         passed_tests, failed_tests, skipped_tests, xfailed_tests, error_tests = [], [], [], [], []
         for line in stdout.splitlines():
-            _classify_pytest_line(
-                line.strip(),
-                passed_tests,
-                failed_tests,
-                skipped_tests=skipped_tests,
-                xfailed_tests=xfailed_tests,
-                error_tests=error_tests,
-            )
+            _classify_pytest_line(line.strip(), passed_tests, failed_tests, skipped_tests=skipped_tests, xfailed_tests=xfailed_tests, error_tests=error_tests)
         failed_cnt, passed_cnt = len(failed_tests), len(passed_tests)
         if failed_cnt == 0 and passed_cnt == 0:
             passed_cnt = _extract_summary_count(stdout, "passed") + _extract_summary_count(stdout, "xpassed")
             failed_cnt = _extract_summary_count(stdout, "failed")
         skipped_cnt = len(skipped_tests) or _extract_summary_count(stdout, "skipped")
         xfailed_cnt = len(xfailed_tests) or _extract_summary_count(stdout, "xfailed")
-        sum_errs = _extract_summary_count(stdout, "errors?")
-        err_cnt = max(len(error_tests), sum_errs)
+        err_cnt = max(len(error_tests), _extract_summary_count(stdout, "errors?"))
         if err_cnt == 0 and exit_code != 0 and failed_cnt == 0:
             err_cnt = 1
         return PytestRunSummary(
             total_tests=failed_cnt + passed_cnt + skipped_cnt + xfailed_cnt,
-            passed_count=passed_cnt,
-            failed_count=failed_cnt,
-            error_count=err_cnt,
-            skipped_count=skipped_cnt,
-            xfailed_count=xfailed_cnt,
-            exit_code=exit_code,
-            duration_sec=duration_sec,
-            failed_test_names=failed_tests,
-            passed_test_names=passed_tests,
-            raw_stdout=stdout,
-            raw_stderr=stderr,
+            passed_count=passed_cnt, failed_count=failed_cnt, error_count=err_cnt, skipped_count=skipped_cnt,
+            xfailed_count=xfailed_cnt, exit_code=exit_code, duration_sec=duration_sec,
+            failed_test_names=failed_tests, passed_test_names=passed_tests, raw_stdout=stdout, raw_stderr=stderr,
         )
 
     def collect_passed_line_counts(
@@ -158,10 +349,8 @@ class SBFLPytestBridge:
             own_mirror_root = exec_root.parent
         norm_hint = normalize_rel_hint(target_file_hint)
         try:
-            if run_fn is safe_subprocess_run:
-                batched = collect_passed_lines_batched(passed_test_names, exec_root, run_fn, target_file_hint=norm_hint, timeout_sec=timeout_sec)
-                if batched is not None:
-                    return batched
+            if run_fn is safe_subprocess_run and (batched := collect_passed_lines_batched(passed_test_names, exec_root, run_fn, target_file_hint=norm_hint, timeout_sec=timeout_sec)) is not None:
+                return batched
             return _collect_passed_lines_trace_fallback(passed_test_names, exec_root, self.cwd, run_fn, norm_hint, timeout_sec)
         finally:
             if own_mirror_root is not None:
@@ -183,8 +372,7 @@ class SBFLPytestBridge:
     ) -> Optional[OchiaiBridgeLocation]:
         if summary.exit_code == 0:
             return None
-        lines = (summary.raw_stdout + "\n" + summary.raw_stderr).splitlines()
-        norm_hint = normalize_rel_hint(target_file_hint)
+        lines, norm_hint = (summary.raw_stdout + "\n" + summary.raw_stderr).splitlines(), normalize_rel_hint(target_file_hint)
         error_type, error_msg, ordered_locs, frame_counts, frame_code_map = _parse_traceback_diagnostics(lines, norm_hint)
         top_score: Optional[SBFLScore] = None
         if coverage_records:
@@ -210,9 +398,7 @@ class SBFLPytestBridge:
             tarantula=top_score.tarantula, dstar=top_score.dstar,  # type: ignore[union-attr]
         )
 
-    def _capture_hybrid_slices_if_needed(
-        self, loc: Optional[OchiaiBridgeLocation], mirror_dir: Optional[Path]
-    ) -> None:
+    def _capture_hybrid_slices_if_needed(self, loc: Optional[OchiaiBridgeLocation], mirror_dir: Optional[Path]) -> None:
         cands = [(*split_stmt(item.statement), float(item.ochiai)) for item in self.last_ranked_scores[:3]]
         if not cands and loc is not None:
             cands = [(str(loc.file_path), int(loc.line_number), float(loc.suspiciousness))]
@@ -241,8 +427,7 @@ class SBFLPytestBridge:
                 if is_pytest:
                     temp_bt = tempfile.TemporaryDirectory(prefix="nk_sbfl_bt_")
                     effective_cmd = _append_pytest_iso_flags(effective_cmd, Path(temp_bt.name))
-            deadline = time.monotonic() + timeout_sec
-            t0 = time.perf_counter()
+            deadline, t0 = time.monotonic() + timeout_sec, time.perf_counter()
             rc, stdout, stderr = run_fn(cmd=effective_cmd, cwd=str(exec_cwd), timeout=timeout_sec, env=run_env)
             duration = time.perf_counter() - t0
             if mirror_dir is not None:
@@ -250,8 +435,7 @@ class SBFLPytestBridge:
             summary = self.parse_pytest_output(stdout, stderr, rc, duration)
             eff_passed_counts, eff_records = passed_line_counts, None
             if eff_passed_counts is None and collect_pass_coverage and not has_cov_flag and summary.exit_code != 0:
-                rem_budget = max(1.0, deadline - time.monotonic())
-                eff_passed_counts, eff_records = self._collect_run_coverage(exec_cwd, run_fn, summary, target_file_hint, rem_budget)
+                eff_passed_counts, eff_records = self._collect_run_coverage(exec_cwd, run_fn, summary, target_file_hint, max(1.0, deadline - time.monotonic()))
             loc = self.extract_failure_location(summary, target_file_hint=target_file_hint, passed_line_counts=eff_passed_counts, coverage_records=eff_records)
             self._capture_hybrid_slices_if_needed(loc, mirror_dir)
             return summary, loc
@@ -261,3 +445,110 @@ class SBFLPytestBridge:
                 temp_bt.cleanup()
             if mirror_root is not None:
                 safe_rmtree(mirror_root)
+
+
+def _build_cli_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="NK Hub Generation 1.0.0-Generation SSOT Pytest-SBFL Ochiai Bridge & Engine")
+    parser.add_argument("--test-cmd", type=str, default=None, help="Comando pytest da eseguire in modalita bridge")
+    parser.add_argument("--target-file", type=str, default=None, help="File sorgente target da localizzare")
+    parser.add_argument("--cwd", type=str, default=None, help="Directory di lavoro")
+    parser.add_argument("--stage-dir", type=str, default=None, help="Cartella staging opzionale")
+    parser.add_argument("--lane-id", type=str, default=None, help="ID lane isolata in .staging/lanes/<id>/")
+    parser.add_argument("--collect-pass-coverage", action=argparse.BooleanOptionalAction, default=True, help="Raccoglie copertura pass/fail per calibrare spettro")
+    parser.add_argument("--records-file", type=str, default=None, help="File JSON contenente una lista di CoverageRecord")
+    parser.add_argument("--hybrid-fl", action="store_true", help="Emette al massimo 3 slice AST/sorgente compatte")
+    parser.add_argument("--json", action="store_true", help="Stampa il payload JSON compatto")
+    return parser
+
+
+def _compute_matrix_payload(records_file: Optional[str]) -> Tuple[Any, List[Any]]:
+    if records_file:
+        records = [CoverageRecord.model_validate(item) for item in json.loads(Path(records_file).read_text(encoding="utf-8-sig"))]
+    else:
+        records = [CoverageRecord(test_id="T1", passed=False, executed_statements=["module.py:10"]), CoverageRecord(test_id="T2", passed=True, executed_statements=["module.py:20"])]
+    engine = SBFLEngine()
+    ranked = engine.analyze(CoverageMatrix.from_records(records))
+    return engine.generate_diagnostic_payload(ranked), ranked
+
+
+def _run_matrix_cli(records_file: Optional[str]) -> int:
+    payload, _ = _compute_matrix_payload(records_file)
+    print(payload.to_compact_json())
+    return 0
+
+
+def _emit_hybrid_matrix_cli(records_file: Optional[str], cwd: Optional[str]) -> int:
+    payload, ranked = _compute_matrix_payload(records_file)
+    slices = build_hybrid_fl_slices([(*split_stmt(item.statement), float(item.ochiai)) for item in ranked[:3]], [Path(cwd).resolve() if cwd else Path.cwd()], max_blocks=3, max_tokens=80)
+    out = json.loads(payload.to_compact_json())
+    out["hybrid_slices"] = slices
+    print(json.dumps(out, separators=(",", ":"), ensure_ascii=False))
+    return 0
+
+
+def _emit_bridge_result(summary: Any, loc: Any, as_json: bool) -> int:
+    if as_json:
+        print(loc.render_payload_json() if loc else json.dumps({"status": "PASSED", "total_tests": summary.total_tests}, separators=(",", ":"), ensure_ascii=False))
+    elif loc:
+        tar, dst = float(getattr(loc, "tarantula", 0.0)), float(getattr(loc, "dstar", 0.0))
+        print(f"🔴 [SBFL-OCHIAI] Fault detected at {loc.file_path}:{loc.line_number} (Score: {loc.suspiciousness})")
+        print(f"   SBFL: Ochiai={loc.suspiciousness:.4f} Tarantula={tar:.4f} DStar={dst:.4f} Spectrum=(ef={int(getattr(loc, 'n_ef', 0))}, ep={int(getattr(loc, 'n_ep', 0))}, nf={int(getattr(loc, 'n_nf', 0))}, np={int(getattr(loc, 'n_np', 0))})")
+        print(f"   Error: {loc.error_type}: {loc.error_message}")
+        if loc.failing_line_content:
+            print(f"   Code:  {loc.failing_line_content}")
+        print(f"   Compact Payload: {loc.render_payload_json()}")
+    else:
+        print(f"🟢 [SBFL-OCHIAI] All {summary.total_tests} tests PASSED.")
+    return int(summary.exit_code)
+
+
+def _resolve_hybrid_slices_from_bridge(bridge: Any, loc: Any) -> List[Dict[str, Any]]:
+    if cached := getattr(bridge, "last_hybrid_slices", None):
+        return list(cached)
+    ranked = getattr(bridge, "last_ranked_scores", []) or []
+    cands: List[Tuple[str, int, float]] = [(*split_stmt(item.statement), float(item.ochiai)) for item in ranked[:3]]
+    if not cands and loc is not None:
+        cands = [(str(loc.file_path), int(loc.line_number), float(loc.suspiciousness))]
+    return build_hybrid_fl_slices(cands, [getattr(bridge, "_active_mirror_dir", None), getattr(bridge, "cwd", Path.cwd())], max_blocks=3, max_tokens=80)
+
+
+def _emit_hybrid_bridge_result(summary: Any, loc: Any, bridge: Any, as_json: bool) -> int:
+    slices = _resolve_hybrid_slices_from_bridge(bridge, loc)
+    if as_json:
+        base_obj = json.loads(loc.render_payload_json()) if loc else {"status": "PASSED", "total_tests": summary.total_tests}
+        base_obj["hybrid_slices"] = slices
+        print(json.dumps(base_obj, separators=(",", ":"), ensure_ascii=False))
+        return int(summary.exit_code)
+    rc = _emit_bridge_result(summary, loc, False)
+    for idx, sl in enumerate(slices, start=1):
+        print(f"   [HYBRID-FL #{idx} {sl['loc']} | {sl['tokens']} tok]\n{sl['slice']}")
+    return rc
+
+
+def _instantiate_sbfl_bridge(bridge_cls: Any, args: Any) -> Any:
+    kw: dict[str, Any] = {"cwd": Path(args.cwd) if args.cwd else None}
+    try:
+        params = inspect.signature(bridge_cls).parameters
+        has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        for k, v in (("lane_id", getattr(args, "lane_id", None)), ("stage_dir", Path(args.stage_dir) if getattr(args, "stage_dir", None) else None)):
+            if v is not None and (has_var or k in params):
+                kw[k] = v
+    except (TypeError, ValueError):
+        pass
+    return bridge_cls(**kw)
+
+
+def _dispatch_cli_args(args: Any) -> int:
+    if not args.test_cmd:
+        return _emit_hybrid_matrix_cli(args.records_file, args.cwd) if getattr(args, "hybrid_fl", False) else _run_matrix_cli(args.records_file)
+    bridge_cls = importlib.import_module("_internal.sbfl_pytest_bridge.bridge_core").SBFLPytestBridge
+    bridge = _instantiate_sbfl_bridge(bridge_cls, args)
+    summary, loc = bridge.run_and_diagnose(test_cmd=args.test_cmd, target_file_hint=args.target_file, collect_pass_coverage=bool(args.collect_pass_coverage))
+    if getattr(args, "hybrid_fl", False):
+        return _emit_hybrid_bridge_result(summary, loc, bridge, bool(args.json))
+    return _emit_bridge_result(summary, loc, bool(args.json))
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    reconfigure_streams()
+    return _dispatch_cli_args(_build_cli_parser().parse_args(argv))

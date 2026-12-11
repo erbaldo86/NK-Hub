@@ -26,9 +26,9 @@ except ImportError:
     from tests.conftest import _resolve_staged_or_prod
 
 from _internal.nk_common.commit_train_store import read_commit_train_head, verify_commit_train_chain
-from _internal.nk_common.lane_paths import resolve_staging_dir
-from _internal.nk_common.staging_manifest import canonical_json_bytes, compute_staging_manifest_sha256
-from _internal.nk_common.win32_mutex import repo_path_hash12
+from _internal.nk_common.paths import resolve_staging_dir
+from _internal.nk_common.io import canonical_json_bytes, compute_staging_manifest_sha256
+from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 
 pytestmark = [pytest.mark.stress, pytest.mark.grid_g1]
 
@@ -115,7 +115,7 @@ def test_g1_somega_tier_c_broker_coswap_and_snapshot_restore_e2e(
     """[S-OMEGA] E2E reale Tier-C TokenBroker: co-swap atomico 3-lock + HMAC EX-06 + restore snapshot NVMe."""
     from _internal.nk_common.session_grant_store import verify_session_grant
     from _internal.nk_sovereign_mcp.token_broker import TokenBroker
-    from _internal.win32_2pc_engine.rollback_snapshots import list_rollback_snapshots, restore_durable_rollback_snapshot
+    from _internal.win32_2pc_engine.lock_refreeze import list_rollback_snapshots, restore_durable_rollback_snapshot
     try:
         from test_g1_integration import _assert_locks_zero_drift, _setup_tier_c_e2e_repo, _stage_and_sign_tier_c_lane
     except ImportError:
@@ -137,4 +137,3 @@ def test_g1_somega_tier_c_broker_coswap_and_snapshot_restore_e2e(
     rb = restore_durable_rollback_snapshot(repo, snaps[0]["batch_id"], key_path=keys["gov"])
     assert (rb["restored"], (repo / "scripts" / "mod_a.py").read_text(encoding="utf-8"), "assert 1 == 1" in (repo / "tests" / "test_a.py").read_text(encoding="utf-8")) == (True, "MOD_A = 1\n", True)
     _assert_locks_zero_drift(repo, keys["gov"])
-

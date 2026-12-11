@@ -27,16 +27,43 @@ _STEP_CHOICES: Tuple[str, ...] = (
 )
 
 
+_ACTION_CHOICES: Tuple[str, ...] = ("validate", "dispatch", "record", "stall-check", "emit-workflow", "factory-spec")
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI DOM-01 prima degli import pesanti."""
     parser = argparse.ArgumentParser(
-        description="Tensor-RSI Co-Execution Control Plane (DOM-01)"
+        description="Tensor-RSI Co-Execution Control Plane & Mission Hub (DOM-01)"
     )
     parser.add_argument(
         "--step",
-        required=True,
+        required=False,
+        default=None,
         choices=_STEP_CHOICES,
         help="Fase FSM Tensor-RSI o operazione lane da eseguire",
+    )
+    parser.add_argument(
+        "--mission",
+        action="store_true",
+        help="Esegue l'orchestratore Mission Hub TIER_B (--action obbligatorio)",
+    )
+    parser.add_argument(
+        "--action",
+        default=None,
+        choices=_ACTION_CHOICES,
+        help="Operazione Mission Hub per --mission",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=str,
+        default=".",
+        help="Root del repository per --mission",
+    )
+    parser.add_argument(
+        "--mission-id",
+        type=str,
+        default="",
+        help="ID missione per --mission",
     )
     parser.add_argument(
         "--ticket",
@@ -94,13 +121,14 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr, resolve_facade_workspace_root  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, make_lazy_getattr, resolve_facade_workspace_root  # noqa: E402
 
 init_nk_facade(__file__, pkg="tensor_rsi")
 
@@ -122,7 +150,7 @@ def __dir__() -> List[str]:
 
 
 def _parse_lane_input_stdlib(raw_input: Optional[str]) -> Dict[str, Any]:
-    from _internal.nk_common.staging_manifest import no_dup_pairs_hook
+    from _internal.nk_common.io import no_dup_pairs_hook
 
     if not raw_input:
         return {}
@@ -135,7 +163,7 @@ def _parse_lane_input_stdlib(raw_input: Optional[str]) -> Dict[str, Any]:
 
 
 def _run_lane_cli_stdlib(args: argparse.Namespace) -> int:
-    from _internal.nk_common.parallel_cli_ops import run_tensor_lane_step
+    from _internal.nk_common.lane_leases import run_tensor_lane_step
     from _internal.nk_common.paths import reconfigure_streams
 
     reconfigure_streams()
@@ -153,16 +181,33 @@ def _run_lane_cli_stdlib(args: argparse.Namespace) -> int:
         return 2
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Punto di ingresso CLI per il Control Plane Tensor-RSI."""
-    parser = _build_cli_parser()
-    args = parser.parse_args(argv)
+def _run_mission_cli(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from _internal.nk_common.paths import reconfigure_streams
+
+    if not getattr(args, "action", None):
+        parser.error("--action e' obbligatorio con --mission.")
+    reconfigure_streams()
+    return int(importlib.import_module("_internal.nk_mission_hub").run_mission_cli_args(args))
+
+
+def _dispatch_tensor_cli(args: argparse.Namespace, parser: argparse.ArgumentParser, argv: Optional[Sequence[str]]) -> int:
+    if getattr(args, "mission", False) or (getattr(args, "action", None) and not getattr(args, "step", None)):
+        return _run_mission_cli(args, parser)
+    if not getattr(args, "step", None):
+        parser.error("--step e' obbligatorio quando --mission non e' attivo.")
     if args.step.startswith("lane-"):
         return _run_lane_cli_stdlib(args)
     return importlib.import_module("_internal.tensor_rsi.co_executor").run_tensor_cli(
         argv=argv,
         parser=parser,
     )
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Punto di ingresso CLI per il Control Plane Tensor-RSI e --mission."""
+    parser = _build_cli_parser()
+    args = parser.parse_args(argv)
+    return _dispatch_tensor_cli(args, parser, argv)
 
 
 if __name__ == "__main__":

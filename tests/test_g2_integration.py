@@ -77,10 +77,18 @@ def _make_min_repo(tmp_path: Path, name: str = "repo") -> Path:
     return repo
 
 
+def _resolve_hook_gate_script() -> Path:
+    here_root = Path(__file__).resolve().parent.parent
+    if here_root != WORKSPACE_ROOT.resolve() and (here_root / "scripts" / "nk_hook_gate.py").is_file():
+        return here_root / "scripts" / "nk_hook_gate.py"
+    stg_s = WORKSPACE_ROOT / ".staging" / "scripts" / "nk_hook_gate.py"
+    return stg_s if stg_s.is_file() else (WORKSPACE_ROOT / "scripts" / "nk_hook_gate.py")
+
+
 def _run_hook_cli(
     args: list[str], stdin_data: str, env: Dict[str, str], cwd: Path
 ) -> tuple[int, Dict[str, Any]]:
-    script = WORKSPACE_ROOT / "scripts" / "nk_hook_gate.py"
+    script = _resolve_hook_gate_script()
     proc = subprocess.run(
         [sys.executable, "-B", "-u", str(script), *args],
         input=stdin_data,
@@ -99,14 +107,13 @@ def test_g2_c024_integrity_anchor_sync_cache_and_chain(
 ) -> None:
     """C-024: Verify integrity_anchor_sync SessionStart HMAC cache hit/invalidation and Commit Train chain."""
     from _internal.nk_common.commit_train_store import append_commit_train_entry
-    from _internal.nk_hook_gate import integrity_anchor_sync as ias
     from _internal.nk_hook_gate import integrity_and_fasttrack as iaf
 
     key_p = tmp_path / "ct_hmac.key"
     monkeypatch.setenv("NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(key_p))
     repo = _make_integration_repo(tmp_path)
 
-    mtimes = ias.collect_watched_tree_mtimes(repo)
+    mtimes = iaf.collect_watched_tree_mtimes(repo)
     assert mtimes["scripts"][0] == 1 and mtimes["tests"][0] == 1
 
     def _compute() -> Dict[str, Any]:
@@ -119,16 +126,16 @@ def test_g2_c024_integrity_anchor_sync_cache_and_chain(
             "chain_anchor_sha256": anc,
         }
 
-    snap1, hit1 = ias.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1000.0)
-    snap2, hit2 = ias.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1005.0)
+    snap1, hit1 = iaf.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1000.0)
+    snap2, hit2 = iaf.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1005.0)
     assert (hit1, hit2, snap1["chain_anchor_sha256"] == snap2["chain_anchor_sha256"]) == (False, True, True)
 
     (repo / ".agents" / "hooks.json").write_text('{"version": 2}\n', encoding="utf-8")
-    snap3, hit3 = ias.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1010.0)
+    snap3, hit3 = iaf.compute_or_load_session_start_snapshot(repo, _compute, key_path=key_p, now_ts=1010.0)
     assert hit3 is False and snap3["hooks_json_sha256"] != snap1["hooks_json_sha256"]
 
     (repo / "scripts" / "app.py").write_text("VAL = 2\n", encoding="utf-8")
-    cur_snap = ias.attach_commit_train_anchor_fields(repo, _compute())
+    cur_snap = iaf.attach_commit_train_anchor_fields(repo, _compute())
     append_commit_train_entry(
         repo,
         batch_id="batch_1",
@@ -140,12 +147,12 @@ def test_g2_c024_integrity_anchor_sync_cache_and_chain(
         chain_anchor_sha256=cur_snap["chain_anchor_sha256"],
         key_path=key_p,
     )
-    ok_adv, status_adv, meta_adv = ias.verify_valid_advanced_anchor(
+    ok_adv, status_adv, meta_adv = iaf.verify_valid_advanced_anchor(
         repo, snap1, cur_snap, oracle_lock_violations=[], history_violations=[], key_path=key_p
     )
     assert (ok_adv, status_adv, meta_adv["advanced_to_seq"]) == (True, "VALID_ADVANCED", 1)
 
-    ok_fail, status_fail, _ = ias.verify_valid_advanced_anchor(
+    ok_fail, status_fail, _ = iaf.verify_valid_advanced_anchor(
         repo, snap1, cur_snap, oracle_lock_violations=["tampered"], history_violations=[], key_path=key_p
     )
     assert (ok_fail, status_fail) == (False, "VIOLATION")
@@ -190,8 +197,7 @@ def test_g2_c030_nk_hook_gate_cli_dispatch_e2e_and_fast_stat(tmp_path: Path, iso
         env,
         repo,
     )
-    sys_msg = out_ss["injectSteps"][0]["systemMessage"]["systemMessage"]
-    assert (rc_ss, "Generation profile active" in sys_msg) == (0, True)
+    assert (rc_ss, out_ss) == (0, {})
     assert (hooks_tmp / "nk_hooks" / "cid_30_integrity.json").is_file()
 
     bad_payload = json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": 'echo x > "NK Proget/Online/x.py"'}})
@@ -332,8 +338,8 @@ def _collect_swd_override_cases(sp: Any, swd: Any, repo: Path, monkeypatch: pyte
 
 def test_g2_swd_sap_governance_override_and_script_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-022][C-029] Copre shell_write_detector e shell_ast_paths (_find_invoked_script_index e temp scripts)."""
-    from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
-    from _internal.nk_hook_gate import shell_ast_paths as sap, shell_parser as sp, shell_write_detector as swd
+    from _internal.nk_common.io import compute_staging_manifest_sha256
+    from _internal.nk_hook_gate import shell_parser as sap, shell_parser as sp, shell_write_detector as swd
     from _internal.win32_2pc_engine.governance_auth import ensure_governance_hmac_key, mint_governance_token
 
     repo = _make_g2_repo(tmp_path)
@@ -369,30 +375,30 @@ def test_g2_swd_sap_governance_override_and_script_auth(tmp_path: Path, monkeypa
 
 def test_g2_vsr_transcript_cli_dispatch_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """[C-027] Copre dispatch_router_cli: --test, lint, gate, --files, --changed-lines, --capsule e ready."""
-    from _internal.vibe_sprint_router import transcript_and_cli as tc
+    from _internal.vibe_sprint_router import router_core as rc
 
     monkeypatch.delenv("NK_HOOKS_TEMP_DIR", raising=False)
     monkeypatch.setenv("TEMP", str(tmp_path / "vsr_t"))
     base = dict(test=False, lane_id=None, prompt_file=None, stdin=False, classify_prompt=None, prompt="Verifica lo stato in sola lettura.", positional_prompt=[], validate_generated_prompt=None, mode=None, json=False, meta_prompt_gate=False, no_gate=False, files=None, compact=False, force_gate=False, changed_lines=None, conversation_id="cid_cli", discovery_check=False, capsule=False, transcript=None)
 
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "test": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt_file": str(tmp_path / "nope.txt")})) == 1
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "__USE_PROMPT__", "json": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "!diretto modifica scripts/a.py"})) == 1
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "meta_prompt_gate": True, "compact": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "no_gate": True, "prompt": "modifica scripts/a.py"})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "files": ["scripts/nk_hook_gate.py", "missing_f.py"], "changed_lines": 200, "mode": "mode_c", "capsule": True, "json": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "files": ["missing_f.py"]})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "classify_prompt": "spiega architettura", "capsule": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "capsule": True})) == 0
-    assert tc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "conversation_id": None})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "test": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt_file": str(tmp_path / "nope.txt")})) == 1
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "__USE_PROMPT__", "json": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "!diretto modifica scripts/a.py"})) == 1
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "meta_prompt_gate": True, "compact": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "no_gate": True, "prompt": "modifica scripts/a.py"})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "files": ["scripts/nk_hook_gate.py", "missing_f.py"], "changed_lines": 200, "mode": "mode_c", "capsule": True, "json": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "files": ["missing_f.py"]})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "classify_prompt": "spiega architettura", "capsule": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "capsule": True})) == 0
+    assert rc.dispatch_router_cli(SimpleNamespace(**{**base, "prompt": "Vibe Sprint Change", "conversation_id": None})) == 0
     out = capsys.readouterr().out
     assert "[L0-COMPACT]" in out and "[META-PROMPT-GATE]" in out and "VibeSprintRouter CLI ready" in out and "NK-VIBE-SPRINT-SPEC" in out
 
 
 def _seed_wd2_active_session(repo: Path, key_path: Path) -> None:
     import hmac as _hmac
-    from _internal.nk_common.staging_manifest import canonical_json_bytes, compute_staging_manifest_sha256
+    from _internal.nk_common.io import canonical_json_bytes, compute_staging_manifest_sha256
 
     key_path.write_bytes(b"z" * 32)
     stg = repo / ".staging"
@@ -512,7 +518,8 @@ def test_g2_wd2_hook_gate_s_flag_and_v5_matrix(
     tmp_path: Path, isolated_nk_ws_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[W_D2] Esegue python -S -B -u su nk_hook_gate.py e matrice Hook Gate v5 CommandContext/EX-01..06/AST."""
-    from _internal.nk_hook_gate import ast_inline_guard as aig, command_context as cc, target_classifier as tc
+    import _internal.nk_hook_gate as cc
+    from _internal.nk_hook_gate import ast_inline_guard as aig, target_classifier as tc
 
     env, _hooks_tmp, _ = isolated_nk_ws_factory("wd2_sub_s")
     repo = _make_integration_repo(tmp_path, "wd2_repo_s")
@@ -523,7 +530,7 @@ def test_g2_wd2_hook_gate_s_flag_and_v5_matrix(
     env["NK_TENSOR_RSI_HMAC_KEY_PATH"] = str(tmp_path / "wd2_t.key")
     _seed_wd2_active_session(repo, tmp_path / "wd2_t.key")
 
-    hook_script = Path(__file__).resolve().parent.parent / "scripts" / "nk_hook_gate.py"
+    hook_script = _resolve_hook_gate_script()
     cases = (
         ({"tool_name": "run_command", "tool_input": {"CommandLine": 'python -c "import win32_2pc_engine"'}}, "deny"),
         ({"tool_name": "run_command", "tool_input": {"CommandLine": 'python -c "from pathlib import Path; (Path(\'.staging\')/\'/scripts/app.py\').write_text(\'x\')"'}}, "deny"),
@@ -556,7 +563,7 @@ def test_f2_w0_gate_temp_script_sinks_str_replace_mcp_and_anchor(
 ) -> None:
     """W0-P0: Verify %TEMP% script AST any-ext, dangerous sinks, fallback str.replace, and file:// unquote."""
     from _internal.nk_hook_gate import ast_inline_guard as aig
-    from _internal.nk_hook_gate import mcp_classifier as mc
+    from _internal.nk_hook_gate import orchestration_gate as mc
     from _internal.nk_hook_gate import target_classifier as tc
 
     repo = _make_g2_repo(tmp_path)
@@ -603,7 +610,7 @@ def test_f2_w0_gate_temp_script_sinks_str_replace_mcp_and_anchor(
 
 
 def _write_signed_sublane_session(repo: Path, sub_dir: Path, lane_name: str, key_path: Path) -> None:
-    from _internal.nk_common.staging_manifest import canonical_json_bytes, compute_staging_manifest_sha256
+    from _internal.nk_common.io import canonical_json_bytes, compute_staging_manifest_sha256
 
     key_path.write_bytes(b"k" * 32)
     body = {
@@ -615,26 +622,26 @@ def _write_signed_sublane_session(repo: Path, sub_dir: Path, lane_name: str, key
     (repo / "nk_tracking" / "tensor_sessions" / "lanes" / f"{lane_name}.json").write_text(json.dumps(body), encoding="utf-8")
 
 
-def _gh4_ps_and_quote_cases(gh4: Any) -> Tuple[list[Any], list[Any]]:
+def _gh4_ps_and_quote_cases(st: Any) -> Tuple[list[Any], list[Any]]:
     got = [
-        gh4.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8 = "1"'),
-        gh4.is_safe_ps_env_assignment_seg("${env:NK_MODEL_PROFILE}='generation'"),
-        gh4.is_safe_ps_env_assignment_seg("$env:PYTHONDONTWRITEBYTECODE=1"),
-        gh4.is_safe_ps_env_assignment_seg("$env:PYTHONPATH=1"),
-        gh4.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8="1"; rm x'),
-        gh4.is_safe_ps_env_assignment_seg("$env:PYTHONUTF8=$(whoami)"),
-        gh4.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8="1" extra'),
-        gh4.check_unbalanced_quotes_fail_closed(""),
-        gh4.check_unbalanced_quotes_fail_closed("echo 'ok'"),
-        (gh4.check_unbalanced_quotes_fail_closed("echo 'unclosed") or {}).get("reason_code"),
-        (gh4.check_unbalanced_quotes_fail_closed('echo ok; echo "bad') or {}).get("reason_code"),
+        st.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8 = "1"'),
+        st.is_safe_ps_env_assignment_seg("${env:NK_MODEL_PROFILE}='generation'"),
+        st.is_safe_ps_env_assignment_seg("$env:PYTHONDONTWRITEBYTECODE=1"),
+        st.is_safe_ps_env_assignment_seg("$env:PYTHONPATH=1"),
+        st.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8="1"; rm x'),
+        st.is_safe_ps_env_assignment_seg("$env:PYTHONUTF8=$(whoami)"),
+        st.is_safe_ps_env_assignment_seg('$env:PYTHONUTF8="1" extra'),
+        st.check_unbalanced_quotes_fail_closed(""),
+        st.check_unbalanced_quotes_fail_closed("echo 'ok'"),
+        (st.check_unbalanced_quotes_fail_closed("echo 'unclosed") or {}).get("reason_code"),
+        (st.check_unbalanced_quotes_fail_closed('echo ok; echo "bad') or {}).get("reason_code"),
     ]
     return got, [True, True, True, False, False, False, False, None, None, "MALFORMED_SHELL_QUOTES", "MALFORMED_SHELL_QUOTES"]
 
 
-def _gh4_ast_cases(gh4: Any, aig: Any) -> Tuple[list[Any], list[Any]]:
+def _gh4_ast_cases(aag: Any, aig: Any) -> Tuple[list[Any], list[Any]]:
     src = "import os as _o, shutil as _s, json as _j\nfrom os import replace as _r, path as _op\nfrom pathlib import Path as _P, PurePath as _PP\nfrom custom_mod import Path as _FP\n"
-    os_al, sh_al, os_mut, path_al = gh4.collect_ast_import_aliases(ast.parse(src))
+    os_al, sh_al, os_mut, path_al = aag.collect_ast_import_aliases(ast.parse(src))
     code = 'p = _P("scripts/a.py")\nq = p / "b"\nz = q.with_name("c")\nm = _o\nsh = _s\nfn = m.replace\nfn2 = fn\ns = "abc"\ns.replace("a", "b")\ns.replace("a", "b", 1)\ns.replace("a")\ns.replace("a", "b", count=1)\nz.replace("scripts/b.py")\nm.open("f", 1)\nm.replace("a", "b")\nfn2("a", "b")\n_r("a", "b")\nsh.rmtree("scripts")\nprint(1)\n'
     tree = ast.parse(code)
     sym = aig.build_ast_symtab(tree)
@@ -643,42 +650,42 @@ def _gh4_ast_cases(gh4: Any, aig: Any) -> Tuple[list[Any], list[Any]]:
     got = [
         "_o" in os_al and "_s" in sh_al and "_j" not in os_al,
         "_r" in os_mut and "_op" not in os_mut and "_p" in path_al and "_pp" in path_al and "_fp" not in path_al,
-        gh4.is_benign_str_replace_call(calls[0], "s", "replace", sym, os_al, sh_al, path_al),
-        gh4.is_benign_str_replace_call(calls[1], "s", "replace", sym, os_al, sh_al, path_al),
-        gh4.is_benign_str_replace_call(calls[2], "s", "replace", sym, os_al, sh_al, path_al),
-        gh4.is_benign_str_replace_call(calls[3], "s", "replace", sym, os_al, sh_al, path_al),
-        gh4.is_benign_str_replace_call(calls[4], "z", "replace", sym, os_al, sh_al, path_al),
-        gh4.resolve_call_mutation_targets_v4(calls[0], "s", "replace", sym, *v4_args),
-        len(gh4.resolve_call_mutation_targets_v4(calls[4], "z", "replace", sym, *v4_args) or ()),
-        len(gh4.resolve_call_mutation_targets_v4(calls[5], "m", "open", sym, *v4_args) or ()),
-        len(gh4.resolve_call_mutation_targets_v4(calls[6], "m", "replace", sym, *v4_args) or ()),
-        len(gh4.resolve_call_mutation_targets_v4(calls[7], "fn2", "", sym, *v4_args) or ()),
-        len(gh4.resolve_call_mutation_targets_v4(calls[8], "_r", "", sym, *v4_args) or ()),
-        len(gh4.resolve_call_mutation_targets_v4(calls[9], "sh", "rmtree", sym, *v4_args) or ()),
-        gh4.resolve_call_mutation_targets_v4(calls[10], "print", "", sym, *v4_args),
+        aag.is_benign_str_replace_call(calls[0], "s", "replace", sym, os_al, sh_al, path_al),
+        aag.is_benign_str_replace_call(calls[1], "s", "replace", sym, os_al, sh_al, path_al),
+        aag.is_benign_str_replace_call(calls[2], "s", "replace", sym, os_al, sh_al, path_al),
+        aag.is_benign_str_replace_call(calls[3], "s", "replace", sym, os_al, sh_al, path_al),
+        aag.is_benign_str_replace_call(calls[4], "z", "replace", sym, os_al, sh_al, path_al),
+        aag.resolve_call_mutation_targets_v4(calls[0], "s", "replace", sym, *v4_args),
+        len(aag.resolve_call_mutation_targets_v4(calls[4], "z", "replace", sym, *v4_args) or ()),
+        len(aag.resolve_call_mutation_targets_v4(calls[5], "m", "open", sym, *v4_args) or ()),
+        len(aag.resolve_call_mutation_targets_v4(calls[6], "m", "replace", sym, *v4_args) or ()),
+        len(aag.resolve_call_mutation_targets_v4(calls[7], "fn2", "", sym, *v4_args) or ()),
+        len(aag.resolve_call_mutation_targets_v4(calls[8], "_r", "", sym, *v4_args) or ()),
+        len(aag.resolve_call_mutation_targets_v4(calls[9], "sh", "rmtree", sym, *v4_args) or ()),
+        aag.resolve_call_mutation_targets_v4(calls[10], "print", "", sym, *v4_args),
     ]
     return got, [True, True, True, True, False, False, False, [], 2, 1, 2, 2, 2, 1, None]
 
 
-def _gh4_cli_cases(gh4: Any, repo: Path, ext: Any) -> Tuple[list[Any], list[Any]]:
-    flags = gh4._extract_cli_flag_vals(["--lane-id=lx", "--milestone", "M1", "--lane-id", "ly", "--lane-id"], ("--lane-id",))
-    scan = gh4._scan_2pc_cli_flags(["win32_2pc_engine.py", "--milestone", "M", "--lane-id=la", "--parent-lane", "pa", "--staging-dir=.staging", "--stage-dir", ".staging/lanes/la", "--consolidate-sublanes=1"])
-    non_2pc = gh4._scan_2pc_cli_flags(["other.py", "--promote-staging"])
+def _gh4_cli_cases(lwg: Any, repo: Path, ext: Any) -> Tuple[list[Any], list[Any]]:
+    flags = lwg._extract_cli_flag_vals(["--lane-id=lx", "--milestone", "M1", "--lane-id", "ly", "--lane-id"], ("--lane-id",))
+    scan = lwg._scan_2pc_cli_flags(["win32_2pc_engine.py", "--milestone", "M", "--lane-id=la", "--parent-lane", "pa", "--staging-dir=.staging", "--stage-dir", ".staging/lanes/la", "--consolidate-sublanes=1"])
+    non_2pc = lwg._scan_2pc_cli_flags(["other.py", "--promote-staging"])
     got = [
         flags, scan, non_2pc[0],
-        gh4.check_cli_conv_id_and_lane_ownership("", repo, "cid_a", ext),
-        gh4.check_cli_conv_id_and_lane_ownership('rg "win32_2pc_engine --conversation-id x"', repo, "cid_a", ext),
-        gh4.check_cli_conv_id_and_lane_ownership("echo 'unclosed", repo, "cid_a", ext),
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py 'unclosed", repo, "cid_a", ext)["reason_code"],
-        gh4.check_cli_conv_id_and_lane_ownership("& python scripts/win32_2pc_engine.py --conversation-id cid_b", repo, "cid_a", ext)["reason_code"],
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py --promote-staging --lane-id lane_b", repo, "cid_a", ext)["reason_code"],
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step status", repo, "cid_a", ext),
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-register --owner-cid cid_b", repo, "cid_a", ext)["reason_code"],
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-register --owner-cid cid_a", repo, "cid_a", ext),
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-claim --lane-id lane_b", repo, "cid_a", ext)["reason_code"],
-        gh4.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-claim --lane-id lane_b", repo, "cid_b", ext),
-        gh4._check_tensor_rsi_lane_cli(["echo", "ok"], repo, "cid_a", ext),
-        gh4._check_tensor_rsi_lane_cli(["python", "scripts/tensor_rsi.py", "--step", "lane-register", "--owner-cid", "cid_b"], repo, "", ext),
+        lwg.check_cli_conv_id_and_lane_ownership("", repo, "cid_a", ext),
+        lwg.check_cli_conv_id_and_lane_ownership('rg "win32_2pc_engine --conversation-id x"', repo, "cid_a", ext),
+        lwg.check_cli_conv_id_and_lane_ownership("echo 'unclosed", repo, "cid_a", ext),
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py 'unclosed", repo, "cid_a", ext)["reason_code"],
+        lwg.check_cli_conv_id_and_lane_ownership("& python scripts/win32_2pc_engine.py --conversation-id cid_b", repo, "cid_a", ext)["reason_code"],
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py --promote-staging --lane-id lane_b", repo, "cid_a", ext)["reason_code"],
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step status", repo, "cid_a", ext),
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-register --owner-cid cid_b", repo, "cid_a", ext)["reason_code"],
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-register --owner-cid cid_a", repo, "cid_a", ext),
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-claim --lane-id lane_b", repo, "cid_a", ext)["reason_code"],
+        lwg.check_cli_conv_id_and_lane_ownership("python scripts/tensor_rsi.py --step lane-claim --lane-id lane_b", repo, "cid_b", ext),
+        lwg._check_tensor_rsi_lane_cli(["echo", "ok"], repo, "cid_a", ext),
+        lwg._check_tensor_rsi_lane_cli(["python", "scripts/tensor_rsi.py", "--step", "lane-register", "--owner-cid", "cid_b"], repo, "", ext),
     ]
     exp = [["lx", "ly"], (True, True, ["la"], ["pa"], [".staging", ".staging/lanes/la"]), False, {}, {}, {}, "MALFORMED_SHELL_QUOTES", "CONVERSATION_ID_MISMATCH", "LANE_OWNERSHIP_DENIED", {}, "LANE_OWNERSHIP_DENIED", {}, "LANE_OWNERSHIP_DENIED", {}, {}, {}]
     return got, exp
@@ -690,7 +697,7 @@ def _collect_cli_dispatch_core(cd: Any, jio: Any, repo: Path, hooks_dir: Path, m
         cd.dispatch_hook_cli(_cli_ns(subcommand="probe", project_root=str(repo))),
         cd.dispatch_hook_cli(_cli_ns(subcommand="fasttrack", event="PreInvocation", native_contract=True, project_root=str(repo))),
     ]
-    jio._write_json_atomic_safe(hooks_dir / "fasttrack_cid_cd.json", {"streak": 15})
+    jio._write_json_atomic_safe(hooks_dir / "fasttrack_cid_cd.json", {"streak": 35})
     rcs.extend([
         cd.dispatch_hook_cli(_cli_ns(subcommand="fasttrack", event="PreInvocation", native_contract=True, shadow=True, project_root=str(repo))),
         cd.dispatch_hook_cli(_cli_ns(subcommand="fasttrack", event="PostToolUse", native_contract=True, project_root=str(repo))),
@@ -757,8 +764,12 @@ def test_g2_cli_dispatch_probe_fasttrack_write_gate_and_stop(
 def test_g2_acs_fastguard_deep_rmw_compaction_eval_and_cfg(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-026][C-028][C-083] Copre state_rmw RMW retry, compaction _advance_cursor e constants cache/merge."""
-    from _internal.nk_acs_fastguard import compaction as comp, constants as fg_c, state_rmw as srw, z2_and_l0 as zl
+    """[C-026][C-028][C-083] Copre pre_invocation_state RMW retry, compaction _advance_cursor e anchors cache/merge."""
+    from _internal.nk_hook_gate import (
+        pre_invocation as comp,
+        pre_invocation_anchors as fg_a,
+        pre_invocation_state as srw,
+    )
 
     monkeypatch.setattr(srw.time, "sleep", lambda _s: None)
     repo = _make_g2_repo(tmp_path)
@@ -791,14 +802,14 @@ def test_g2_acs_fastguard_deep_rmw_compaction_eval_and_cfg(
     comp._advance_cursor(str(tp), st)
 
     monkeypatch.setenv("NK_MILESTONE_ID", "M-ENV-Z2")
-    fg_c.register_facade_module("")
-    fg_c.register_facade_module("nk_acs_fastguard")
+    srw.register_facade_module("")
+    srw.register_facade_module("nk_hook_gate")
     cfg_f = tmp_path / "cfg_c" / "nk_genome" / "configs" / "saturation_thresholds.json"
     cfg_f.parent.mkdir(parents=True)
     doc = {"autonomous_context_shield": {"z1_tokens": 95_000, "cooldown_s": -1, "fallback_steps": {"z1": 10, "z2": 20, "z3": 30}}, "profiles": {"p1": {"autonomous_context_shield": {"z1_tokens": 120_000, "epoch_baseline_tokens": 0}}}}
     cfg_f.write_text(json.dumps(doc), encoding="utf-8")
-    d1, d2 = fg_c._load_parsed_thresholds_doc([str(tmp_path / "cfg_c")]), fg_c._load_parsed_thresholds_doc([str(tmp_path / "cfg_c")])
-    loaded = fg_c._load_acs_thresholds([str(tmp_path / "cfg_c")], profile="p1")
+    d1, d2 = fg_a._load_parsed_thresholds_doc([str(tmp_path / "cfg_c")]), fg_a._load_parsed_thresholds_doc([str(tmp_path / "cfg_c")])
+    loaded = fg_a._load_acs_thresholds([str(tmp_path / "cfg_c")], profile="p1")
 
     got = [
         Path(srw._resolve_eff_root({"projectRoot": str(repo)}, None)) == repo.resolve(),
@@ -808,17 +819,17 @@ def test_g2_acs_fastguard_deep_rmw_compaction_eval_and_cfg(
         srw._load_state_with_exists(str(bad_arr))[2],
         srw._save_state_atomic(str(tmp_path / "ok_retry.json"), srw._default_state()),
         tok_big, ep_big >= 1, st["last_actual_tokens"],
-        zl._read_anchor_meta([str(repo)], {}, conv_id="cid_v")[0],
+        fg_a._read_anchor_meta([str(repo)], {}, conv_id="cid_v")[0],
         d1 is d2, loaded["z1_tokens"], loaded["cooldown_s"], loaded["epoch_baseline_tokens"],
     ]
-    assert got == [True, True, True, True, True, (True, None), 777, True, 5, "M-ENV-Z2", True, 120_000, fg_c._Z2_COOLDOWN_SEC, 0]
+    assert got == [True, True, True, True, True, (True, None), 777, True, 5, "M-ENV-Z2", True, 120_000, srw._Z2_COOLDOWN_SEC, 0]
 
 
 def test_g2_acs_fastguard_evaluator_main_and_zones_deep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-026][C-028][C-083] Copre evaluator.main (L0/Z1/Z2/Z3/fallback/exception) in-process."""
-    from _internal.nk_acs_fastguard import evaluator as ev
+    """[C-026][C-028][C-083] Copre pre_invocation.main (L0/Z1/Z2/Z3/fallback/exception) in-process."""
+    from _internal.nk_hook_gate import pre_invocation as ev
 
     ev._safe_persist_state(None, {}, None)
     cfg_root = tmp_path / "cfg_r4"
@@ -865,7 +876,7 @@ def test_g2_acs_fastguard_evaluator_main_and_zones_deep(
     capsys.readouterr()
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
     rc_z1 = ev.main(["--event", "PreInvocation", "--conversation-id", "cid_v", "--project-root", str(repo), "--transcript", str(tp)])
-    _append_jsonl(tp, {"input_tokens": 300_000})
+    _append_jsonl(tp, {"input_tokens": 490_000})
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
     rc_z3 = ev.main(["--event", "PreInvocation", "--conversation-id", "cid_v", "--project-root", str(repo), "--transcript", str(tp)])
     ev_out = capsys.readouterr().out
@@ -890,6 +901,7 @@ def _seed_shard_manifest_repo(tmp_path: Path) -> Tuple[Path, Path]:
 
 
 def _collect_vsr_shards_and_handlers(ch: Any, dm: Any, tmp_path: Path) -> Tuple[list[Any], list[Any]]:
+    from _internal.vibe_sprint_router import router_core as _dm_rc
     brain = tmp_path / "br2"
     p1 = brain / "c1" / ".system_generated" / "logs" / "transcript.jsonl"
     p2 = brain / "c2" / ".system_generated" / "logs" / "transcript.jsonl"
@@ -914,13 +926,13 @@ def _collect_vsr_shards_and_handlers(ch: Any, dm: Any, tmp_path: Path) -> Tuple[
         ch._invoke_transcript_reader(lambda p, **kw: f"{p}:{kw.get('conversation_id')}", SimpleNamespace(transcript="t.jsonl", conversation_id="c9")),
         dm._resolve_shard_file_path(man.parent, "shards/missing.json"),
         m1 is m2 and "DOM-04" in m1["domains"],
-        dm.resolve_domain_from_manifest_impl(stub, "[1]")["dashboard_node"],
-        dm.resolve_domain_from_manifest_impl(stub, "ok")["domain_id"],
-        dm.resolve_domain_from_manifest_impl(stub, "DOM-04 controlla")["domain_id"],
-        dm.resolve_domain_from_manifest_impl(stub, "audit rca su win32_2pc_engine.py")["domain_id"],
-        dm.resolve_domain_from_manifest_impl(stub, "esegui solo_str adesso")["matched_triggers"],
-        dm.resolve_domain_from_manifest_impl(stub, "analisi scamper iniziale")["domain_id"],
-        dm.resolve_domain_from_manifest_impl(stub, "richiesta generica " + ("z " * 9000))["domain_id"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "[1]")["dashboard_node"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "ok")["domain_id"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "DOM-04 controlla")["domain_id"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "audit rca su win32_2pc_engine.py")["domain_id"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "esegui solo_str adesso")["matched_triggers"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "analisi scamper iniziale")["domain_id"],
+        _dm_rc.resolve_domain_from_manifest_impl(stub, "richiesta generica " + ("z " * 9000))["domain_id"],
     ]
     return got, [None, "uno\ndue", True, [], "only:t.jsonl", "t.jsonl:c9", None, True, 1, "DOM-03", "DOM-04", "DOM-04", ["solo_str"], "DOM-02", "DOM-03"]
 
@@ -928,25 +940,25 @@ def _collect_vsr_shards_and_handlers(ch: Any, dm: Any, tmp_path: Path) -> Tuple[
 def test_g2_vsr_cli_shards_and_prompt_linter_deep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-027] [C-028] [C-029] Copre transcript_and_cli, cli_handlers, domain_matcher shards e prompt_linter V2/T12."""
-    from _internal.nk_common.epistemic_firewall_patterns import HANDOFF_V2_END_PASSIVE, HANDOFF_V2_START_PASSIVE, T12_END, T12_START
-    from _internal.nk_common.epistemic_firewall_wire import compute_envelope_sha256_stdlib
-    from _internal.vibe_sprint_router import cli_handlers as ch, domain_matcher as dm, prompt_linter as pl, transcript_and_cli as tc
+    """[C-027] [C-028] [C-029] Copre router_core, ast_risk_and_capsule, domain_matcher shards e prompt_linter V2/T12."""
+    from _internal.nk_common.epistemic_firewall_rules import HANDOFF_V2_END_PASSIVE, HANDOFF_V2_START_PASSIVE, T12_END, T12_START
+    from _internal.nk_common.epistemic_firewall_rules import compute_envelope_sha256_stdlib
+    from _internal.vibe_sprint_router import ast_risk_and_capsule as arc, prompt_linter as pl, router_core as rc, stt_normalize as dm
 
     monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(tmp_path / "vsr_h" / "nk_hooks"))
     monkeypatch.delenv("NK_CONVERSATION_ID", raising=False)
     monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
-    assert tc.run_test() == 0
-    got_sd, exp_sd = _collect_vsr_shards_and_handlers(ch, dm, tmp_path)
+    assert rc.run_test() == 0
+    got_sd, exp_sd = _collect_vsr_shards_and_handlers(arc, dm, tmp_path)
     assert got_sd == exp_sd
 
     base = dict(test=False, lane_id="g2", prompt_file=None, stdin=False, classify_prompt=None, prompt="Verifica lo stato in sola lettura.", positional_prompt=[], validate_generated_prompt=None, mode=None, json=False, meta_prompt_gate=False, no_gate=False, files=None, compact=False, force_gate=False, changed_lines=None, conversation_id="cid_v2", discovery_check=False, capsule=False, transcript=None)
     cli_rcs = [
-        tc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "Verifica lo stato in sola lettura."})),
-        tc.dispatch_router_cli(SimpleNamespace(**{**base, "meta_prompt_gate": True})),
-        tc.dispatch_router_cli(SimpleNamespace(**{**base, "files": ["scripts/nk_hook_gate.py"], "mode": "mode_a", "changed_lines": 10})),
-        tc.dispatch_router_cli(SimpleNamespace(**{**base, "classify_prompt": "spiega architettura"})),
-        tc.dispatch_router_cli(SimpleNamespace(**{**base, "capsule": True, "compact": True})),
+        rc.dispatch_router_cli(SimpleNamespace(**{**base, "validate_generated_prompt": "Verifica lo stato in sola lettura."})),
+        rc.dispatch_router_cli(SimpleNamespace(**{**base, "meta_prompt_gate": True})),
+        rc.dispatch_router_cli(SimpleNamespace(**{**base, "files": ["scripts/nk_hook_gate.py"], "mode": "mode_a", "changed_lines": 10})),
+        rc.dispatch_router_cli(SimpleNamespace(**{**base, "classify_prompt": "spiega architettura"})),
+        rc.dispatch_router_cli(SimpleNamespace(**{**base, "capsule": True, "compact": True})),
     ]
     out = capsys.readouterr().out
     assert cli_rcs == [0] * 5 and "[NK-PROMPT-LINTER] Status: PASS" in out and "[META-PROMPT-GATE]" in out
@@ -964,21 +976,21 @@ def test_g2_vsr_cli_shards_and_prompt_linter_deep(
     assert pl.lint_nk_prompt("```python\nx = 1", mode="state-handoff")["passed"] is False
 
 
-def _collect_cr_and_lwg(cr: Any, lwg: Any, repo: Path) -> Tuple[list[Any], list[Any]]:
+def _collect_cr_and_lwg(cr: Any, ps: Any, wg: Any, lwg: Any, repo: Path) -> Tuple[list[Any], list[Any]]:
     (repo / ".staging" / "lanes" / "lane_x" / "scripts").mkdir(parents=True, exist_ok=True)
     (repo / "nk_tracking" / "tensor_sessions" / "lanes" / "lane_x.json").write_text('{"accepted": false}', encoding="utf-8")
     t_py = cr._check_inline_python_ast_blocks('python -c "open(\'scripts/x.py\',\'w\')"', 'python -c "open(\'scripts/x.py\',\'w\')"', repo)
     t_unb = cr._check_inline_python_ast_blocks("python 'unclosed", "python 'unclosed", repo)
     got = [
-        cr._looks_like_write_path_candidate("__staged_safe__"), cr._looks_like_write_path_candidate("scripts/pkg/a.py"),
-        (cr._classify_redirection_target_violation("__empty_redirect__", repo) or {}).get("decision"),
-        (cr._classify_redirection_target_violation("C:/tmp/a.txt:ads", repo) or {}).get("decision"),
-        (cr._classify_redirection_target_violation("PATCH_NOTES.md", repo) or {}).get("decision"),
-        (cr._classify_redirection_target_violation("quality_baseline.json", repo) or {}).get("decision"),
-        (cr._classify_redirection_target_violation("checkpoint_1.json", repo) or {}).get("decision"),
-        (cr._classify_redirection_target_violation("misc_root.txt", repo) or {}).get("decision"),
-        cr._classify_redirection_target_violation(".staging/ok.py", repo),
-        (cr._classify_non_redirection_write_targets("Set-Content -Path:scripts/pkg/a.py -Value x", repo) or {}).get("decision"),
+        wg._looks_like_write_path_candidate("__staged_safe__"), wg._looks_like_write_path_candidate("scripts/pkg/a.py"),
+        (ps._classify_redirection_target_violation("__empty_redirect__", repo) or {}).get("decision"),
+        (ps._classify_redirection_target_violation("C:/tmp/a.txt:ads", repo) or {}).get("decision"),
+        (ps._classify_redirection_target_violation("PATCH_NOTES.md", repo) or {}).get("decision"),
+        (ps._classify_redirection_target_violation("quality_baseline.json", repo) or {}).get("decision"),
+        (ps._classify_redirection_target_violation("checkpoint_1.json", repo) or {}).get("decision"),
+        (ps._classify_redirection_target_violation("misc_root.txt", repo) or {}).get("decision"),
+        ps._classify_redirection_target_violation(".staging/ok.py", repo),
+        (wg._classify_non_redirection_write_targets("Set-Content -Path:scripts/pkg/a.py -Value x", repo) or {}).get("decision"),
         ((t_py[0] or {}).get("decision"), t_py[1]), ((t_unb[0] or {}).get("reason_code"), t_unb[1]),
         lwg.verify_promote_targets_with_lanes("python scripts/win32_2pc_engine.py --promote-staging --lane-id lane_x", repo, False, lambda _w, r: [r], conv_id="").get("reason_code"),
         lwg.check_shell_lane_write_authorization("echo x > .staging/lanes/lane_b/a.py", repo, "cid_a").get("reason_code"),
@@ -992,13 +1004,13 @@ def _collect_cr_and_lwg(cr: Any, lwg: Any, repo: Path) -> Tuple[list[Any], list[
 def test_g2_c024_c025_redirections_stop_cli_and_gh4_lanes(
     tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """[C-076] C-024 C-025: Cover classifier_redirections, target_classifier, stop_evidence_cli, lane_write_guard and guard_helpers_v4."""
+    """[C-076] C-024 C-025: Cover target_classifier, path_safety, write_gate, stop_evidence, and lane_write_guard."""
     from _internal.nk_common.lane_registry import register_lane, release_lane
-    from _internal.nk_hook_gate import ast_inline_guard as aig, classifier_redirections as cr, guard_helpers_v4 as gh4, lane_write_guard as lwg, stop_evidence_cli as sec, target_classifier as tc
+    from _internal.nk_hook_gate import ast_alias_guard as aag, ast_inline_guard as aig, lane_write_guard as lwg, path_safety as ps, shell_tokenize as st, stop_evidence as sec, target_classifier as tc, write_gate as wg
 
     monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(tmp_path / "t.key"))
     repo = _make_g2_repo(tmp_path)
-    got, exp = _collect_cr_and_lwg(cr, lwg, repo)
+    got, exp = _collect_cr_and_lwg(tc, ps, wg, lwg, repo)
     loc_stg = tmp_path / "NK Proget" / "Locale" / "DemoApp" / ".staging" / "app.py"
     loc_prod = tmp_path / "NK Proget" / "Locale" / "DemoApp" / "scripts" / "app.py"
     loc_stg.parent.mkdir(parents=True)
@@ -1023,30 +1035,30 @@ def test_g2_c024_c025_redirections_stop_cli_and_gh4_lanes(
     args_enf = SimpleNamespace(project_root=str(repo), enforce_stop=True, shadow=False, native_contract=False, event="Stop")
     assert [sec._handle_stop_evidence_cli(args_enf, "cid_stop", p, f) for p, f in (({}, True), ({"content": "PASS", "verifiedExitZero": True}, False))] == [0, 0]
 
-    got_ps, exp_ps = _gh4_ps_and_quote_cases(gh4)
-    got_ast, exp_ast = _gh4_ast_cases(gh4, aig)
+    got_ps, exp_ps = _gh4_ps_and_quote_cases(st)
+    got_ast, exp_ast = _gh4_ast_cases(aag, aig)
     assert (got_ps, got_ast) == (exp_ps, exp_ast)
     ext = lambda _w, r: [r]
     register_lane(repo, "lane_b", "cid_b")
     try:
-        got_cli, exp_cli = _gh4_cli_cases(gh4, repo, ext)
+        got_cli, exp_cli = _gh4_cli_cases(lwg, repo, ext)
         assert got_cli == exp_cli
         sub_dir = repo / ".staging" / "lanes" / "lane_b_sub"
         (sub_dir / "scripts").mkdir(parents=True)
         (repo / ".staging" / "lanes" / "CON").mkdir(parents=True)
         (repo / "nk_tracking" / "tensor_sessions" / "lanes" / "lane_b_sub.json").write_text('{"accepted": false}', encoding="utf-8")
-        assert gh4._check_consolidate_sublanes_gate(repo, "CON", "cid_b")["reason_code"] == "LANE_OWNERSHIP_DENIED"
+        assert lwg._check_consolidate_sublanes_gate(repo, "CON", "cid_b")["reason_code"] == "LANE_OWNERSHIP_DENIED"
         register_lane(repo, "lane_b_sub", "cid_b")
         _write_signed_sublane_session(repo, sub_dir, "lane_b_sub", tmp_path / "t.key")
-        assert gh4.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py --consolidate-sublanes --parent-lane lane_b", repo, "cid_b", ext) == {}
+        assert lwg.check_cli_conv_id_and_lane_ownership("python scripts/win32_2pc_engine.py --consolidate-sublanes --parent-lane lane_b", repo, "cid_b", ext) == {}
     finally:
         release_lane(repo, "lane_b_sub", None, force=True)
         release_lane(repo, "lane_b", None, force=True)
 
 
 def _collect_w2_unified_profile_acs(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Tuple[list[Any], list[Any]]:
-    from _internal.nk_acs_fastguard import constants as fg_const
-    from _internal.tensor_rsi import policy_tensor as pol
+    from _internal.nk_hook_gate import pre_invocation_anchors as fg_const
+    from _internal.tensor_rsi import cold_warm_bandit as pol
 
     cfg_src = WORKSPACE_ROOT / "nk_genome" / "configs" / "saturation_thresholds.json"
     (repo / "nk_genome" / "configs" / "saturation_thresholds.json").write_text(cfg_src.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1058,7 +1070,7 @@ def _collect_w2_unified_profile_acs(repo: Path, monkeypatch: pytest.MonkeyPatch)
         z_g0 = pol.read_acs_state(repo, tokens_override=200_000, steps_override=10)[0]
         z_g1 = pol.read_acs_state(repo, tokens_override=260_000, steps_override=10)[0]
         mp.setenv("NK_MODEL_PROFILE", "flash")
-        z_f2 = pol.read_acs_state(repo, tokens_override=140_000, steps_override=10)[0]
+        z_f2 = pol.read_acs_state(repo, tokens_override=105_000, steps_override=10)[0]
         mp.setenv("NK_MODEL_PROFILE", "standard")
         z_s3 = pol.read_acs_state(repo, tokens_override=125_000, steps_override=10)[0]
     got = [
@@ -1067,28 +1079,28 @@ def _collect_w2_unified_profile_acs(repo: Path, monkeypatch: pytest.MonkeyPatch)
         (cfg_std["z1_tokens"], cfg_std["z2_tokens"], cfg_std["z3_tokens"]),
         cfg_flash["fallback_steps"], z_g0, z_g1, z_f2, z_s3,
     ]
-    return got, [(250_000, 375_000, 480_000), (100_000, 130_000, 160_000), (80_000, 100_000, 120_000), {"z1": 90, "z2": 115, "z3": 140}, "Z0", "Z1", "Z2", "Z3"]
+    return got, [(250_000, 375_000, 480_000), (80_000, 100_000, 120_000), (80_000, 100_000, 120_000), {"z1": 70, "z2": 85, "z3": 100}, "Z0", "Z1", "Z2", "Z3"]
 
 
 def test_g2_c026_acs_fastguard_z0_z3_and_compaction_reset(
     tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """C-026: Verify nk_acs_fastguard Z0..Z3 token tracking, compaction epoch reset, profiles, and anti-spoof."""
-    fg = load_nk_script_module("nk_acs_fastguard")
+    """C-026: Verify nk_hook_gate pre-invocation Z0..Z3 token tracking, compaction epoch reset, profiles, and anti-spoof."""
+    hg = load_nk_script_module("nk_hook_gate")
     repo = _make_g2_repo(tmp_path)
     got_w2, exp_w2 = _collect_w2_unified_profile_acs(repo, monkeypatch)
     assert got_w2 == exp_w2
     tp = tmp_path / "transcript.jsonl"
     _append_jsonl(tp, {"type": "USER_INPUT", "content": "si"}, {"type": "MODEL_RESPONSE", "input_tokens": 235000, "cache_read_tokens": 0})
-    rc0, out0, _ = call_script_main_captured(fg, ["--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
+    rc0, out0, _ = call_script_main_captured(hg, ["pre-invocation", "--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
     assert (rc0, json.loads(out0)) == (0, {})
 
     _append_jsonl(tp, {"type": "MODEL_RESPONSE", "usage": {"input_tokens": 180000, "cache_read_tokens": 75000}})
-    rc1, out1, _ = call_script_main_captured(fg, ["--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
+    rc1, out1, _ = call_script_main_captured(hg, ["pre-invocation", "--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
     assert (rc1, "[ACS-Z1 SOFT-FOLDING]" in json.loads(out1)["systemMessage"]) == (0, True)
 
     _append_jsonl(tp, {"type": "COMPACTION", "source": "USER"}, {"type": "COMPACTION", "source": "SYSTEM", "compacted": True}, {"type": "MODEL_RESPONSE", "input_tokens": 2000, "cache_read_tokens": 0})
-    rc2, out2, _ = call_script_main_captured(fg, ["--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
+    rc2, out2, _ = call_script_main_captured(hg, ["pre-invocation", "--event", "PreInvocation", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
     state = json.loads((isolated_nk_env / "nk_hooks_env" / "nk_hooks" / "fastguard_cid_c026.json").read_text(encoding="utf-8"))
     assert (rc2, state["compaction_epoch"], state["last_actual_tokens"], state["steps"]) == (0, 1, 2000, 1)
     assert "[RULE-REHYDRATE]" in json.loads(out2)["systemMessage"]
@@ -1096,7 +1108,7 @@ def test_g2_c026_acs_fastguard_z0_z3_and_compaction_reset(
     (repo / ".wal").mkdir(parents=True, exist_ok=True)
     (repo / ".wal" / "tx.wal").write_text("busy", encoding="utf-8")
     _append_jsonl(tp, {"type": "MODEL_RESPONSE", "input_tokens": 490000, "cache_read_tokens": 0})
-    rc3, out3, _ = call_script_main_captured(fg, ["--event", "PreInvocation", "--native-contract", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
+    rc3, out3, _ = call_script_main_captured(hg, ["pre-invocation", "--event", "PreInvocation", "--native-contract", "--conversation-id", "cid_c026", "--project-root", str(repo), "--transcript", str(tp)], "{}")
     assert (rc3, "[ACS-Z3 CRITICO]" in json.loads(out3)["injectSteps"][0]["systemMessage"]["systemMessage"]) == (0, True)
 
 
@@ -1134,8 +1146,8 @@ def _collect_r2_integrity_branches(iaf: Any, ias: Any, repo: Path) -> Tuple[list
 def test_g2_r2_hook_gate_cli_stop_and_integrity_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-024][C-025][C-030] Round 2: copre nk_hook_gate.py CLI, stop_evidence_cli e integrity."""
-    from _internal.nk_hook_gate import integrity_anchor_sync as ias, integrity_and_fasttrack as iaf, stop_evidence_cli as sec
+    """[C-024][C-025][C-030] Round 2: copre nk_hook_gate.py CLI, stop_evidence e integrity."""
+    from _internal.nk_hook_gate import integrity_and_fasttrack as iaf, stop_evidence as sec
 
     monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(tmp_path / "r2_h" / "nk_hooks"))
     hg = load_nk_script_module("nk_hook_gate")
@@ -1152,7 +1164,7 @@ def test_g2_r2_hook_gate_cli_stop_and_integrity_sync(
 
     repo = _make_g2_repo(tmp_path)
     (repo / "nk_tracking" / "rsi_telemetry.jsonl").write_text('{"seq":1}\n', encoding="utf-8")
-    got_i, exp_i = _collect_r2_integrity_branches(iaf, ias, repo)
+    got_i, exp_i = _collect_r2_integrity_branches(iaf, iaf, repo)
     assert got_i == exp_i
 
     retry_f = tmp_path / "r2_h" / "nk_hooks" / "stop_retry_c_r2.json"
@@ -1169,8 +1181,8 @@ def test_g2_r2_hook_gate_cli_stop_and_integrity_sync(
 
 
 def test_g2_r3_stop_cli_and_integrity_deep_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-024][C-025] Copre stop_evidence_cli shadow/unlink/root fallback e anchor_sync _scan_dir_fingerprint."""
-    from _internal.nk_hook_gate import integrity_anchor_sync as ias, integrity_and_fasttrack as iaf, stop_evidence_cli as sec
+    """[C-024][C-025] Copre stop_evidence shadow/unlink/root fallback e anchor_sync _scan_dir_fingerprint."""
+    from _internal.nk_hook_gate import integrity_and_fasttrack as iaf, stop_evidence as sec
 
     repo = _make_g2_repo(tmp_path, "repo_r3sc")
     d_scripts, d_plain = tmp_path / "r3_d_scripts", tmp_path / "r3_d_plain"
@@ -1210,9 +1222,9 @@ def test_g2_r3_stop_cli_and_integrity_deep_branches(tmp_path: Path, monkeypatch:
         sec._resolve_proj_root_path(None, None) is not None,
         unlink_fail, rc_sh, len(sh_calls), rc_bad_cnt, comb_v,
         iaf._read_last_telemetry_line(tmp_path / "missing_tel.jsonl"),
-        len(ias.resolve_hooks_config_sha256(r_sync)), ias._scan_dir_fingerprint(r_sync / "scripts")[0],
-        ias._scan_dir_fingerprint(r_sync / "missing"), ias._scan_dir_entries(str(r_sync / "missing"), []),
-        ias._cached_snapshot_matches({"cached_at": 0.0}, ("o", "h", {}, 0, "g"), 10.0, 999.0),
+        len(iaf.resolve_hooks_config_sha256(r_sync)), iaf._scan_dir_fingerprint(r_sync / "scripts")[0],
+        iaf._scan_dir_fingerprint(r_sync / "missing"), iaf._scan_dir_entries(str(r_sync / "missing"), []),
+        iaf._cached_snapshot_matches({"cached_at": 0.0}, ("o", "h", {}, 0, "g"), 10.0, 999.0),
     ]
     assert got == [True, None, d_plain.resolve(), True, False, 0, 1, 0, ["oracle_lock combined_sha256 mismatch"], "", 64, 1, [-1, -1, -1], (0, -1, 0), False]
 
@@ -1266,7 +1278,7 @@ def test_g2_r2_lane_write_guard_write_gate_and_vsr_capsule(tmp_path: Path, monke
 
 def _collect_r3_lwg_deep_and_dm(lwg: Any, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tuple[list[Any], list[Any]]:
     from _internal.nk_common.lane_registry import register_lane, release_lane
-    from _internal.vibe_sprint_router import domain_matcher as dm
+    from _internal.vibe_sprint_router import stt_normalize as dm
 
     try:
         lwg._collect_promote_target_pairs("python scripts/win32_2pc_engine.py 'unclosed", repo, False, lambda _w, r: [r])
@@ -1305,7 +1317,7 @@ def _collect_r3_lwg_deep_and_dm(lwg: Any, repo: Path, tmp_path: Path, monkeypatc
 
 def test_g2_r3_lwg_deep_domain_matcher_and_path_safety_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-024][C-025][C-027] Copre lane_write_guard error paths, domain_matcher shards e path_safety_helpers."""
-    from _internal.nk_hook_gate import lane_write_guard as lwg, path_safety_helpers as psh, write_gate as wg
+    from _internal.nk_hook_gate import lane_write_guard as lwg, path_safety as psh, write_gate as wg
 
     repo = _make_g2_repo(tmp_path)
     got_dm, exp_dm = _collect_r3_lwg_deep_and_dm(lwg, repo, tmp_path, monkeypatch)
@@ -1346,7 +1358,23 @@ def test_g2_r3_lwg_deep_domain_matcher_and_path_safety_helpers(tmp_path: Path, m
 
 
 _SOMEGA_OVERLAY_CACHE: Optional[Path] = None
-_SOMEGA_INTERNAL_PKGS = ("nk_common", "nk_hook_gate", "nk_sovereign_mcp", "nk_acs_fastguard", "win32_2pc_engine", "nk_transcript_tools")
+_SOMEGA_INTERNAL_PKGS = ("nk_common", "nk_hook_gate", "nk_sovereign_mcp", "win32_2pc_engine", "nk_transcript_tools")
+
+
+def _copy_overlay_from_scripts_root(src_scripts: Path, bundle: Path, ign: Any) -> None:
+    import shutil
+
+    init_f = src_scripts / "_internal" / "__init__.py"
+    if init_f.is_file():
+        shutil.copy2(init_f, bundle / "_internal" / "__init__.py")
+    for pkg in _SOMEGA_INTERNAL_PKGS:
+        pkg_dir = src_scripts / "_internal" / pkg
+        if pkg_dir.is_dir():
+            shutil.copytree(pkg_dir, bundle / "_internal" / pkg, ignore=ign, dirs_exist_ok=True)
+    for fname in ("_boot.py", "nk_sovereign_mcp.py", "nk_hook_gate.py"):
+        src_f = src_scripts / fname
+        if src_f.is_file():
+            shutil.copy2(src_f, bundle / fname)
 
 
 def _get_somega_overlay_bundle() -> Path:
@@ -1357,20 +1385,13 @@ def _get_somega_overlay_bundle() -> Path:
         return _SOMEGA_OVERLAY_CACHE
     bundle = Path(tempfile.mkdtemp(prefix="nk_somega_ov_"))
     atexit.register(lambda d=bundle: shutil.rmtree(d, ignore_errors=True))
-    src_hub = Path(__file__).resolve().parent.parent
     ign = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo")
     (bundle / "_internal").mkdir(parents=True, exist_ok=True)
-    init_f = src_hub / "scripts" / "_internal" / "__init__.py"
-    if init_f.is_file():
-        shutil.copy2(init_f, bundle / "_internal" / "__init__.py")
-    for pkg in _SOMEGA_INTERNAL_PKGS:
-        pkg_dir = src_hub / "scripts" / "_internal" / pkg
-        if pkg_dir.is_dir():
-            shutil.copytree(pkg_dir, bundle / "_internal" / pkg, ignore=ign, dirs_exist_ok=True)
-    for fname in ("nk_sovereign_mcp.py", "nk_hook_gate.py"):
-        src_f = src_hub / "scripts" / fname
-        if src_f.is_file():
-            shutil.copy2(src_f, bundle / fname)
+    seen: set[Path] = set()
+    for cand in (WORKSPACE_ROOT / "scripts", WORKSPACE_ROOT / ".staging" / "scripts", Path(__file__).resolve().parent.parent / "scripts"):
+        if cand.is_dir() and (res_c := cand.resolve()) not in seen:
+            seen.add(res_c)
+            _copy_overlay_from_scripts_root(cand, bundle, ign)
     _SOMEGA_OVERLAY_CACHE = bundle
     return bundle
 
@@ -1385,16 +1406,11 @@ def _copy_somega_overlay_scripts(dst_scripts: Path, overlay_bundle: Optional[Pat
 def _setup_somega_isolated_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overlay_bundle: Optional[Path] = None
 ) -> Tuple[Path, Dict[str, str], Path]:
-    from _internal.nk_common.oracle_lock import compute_lf_sha256, write_oracle_lock_manifest
+    from _internal.nk_common.oracle_lock import scan_directory_lf_hashes, write_oracle_lock_manifest
 
     repo = _make_g2_repo(tmp_path, "mcp_repo")
     scripts_root = repo / "scripts"
     _copy_somega_overlay_scripts(scripts_root, overlay_bundle=overlay_bundle)
-    mcp_mod = load_nk_script_module("nk_sovereign_mcp")
-    lock_rels = (*mcp_mod._REQUIRED_LOCK_FILES, *mcp_mod._TRANSITIVE_LOCK_FILES)
-    hashes = {rel: compute_lf_sha256(scripts_root / rel) for rel in lock_rels if (scripts_root / rel).is_file()}
-    write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", scripts_root, hashes)
-
     keys_dir, lapp_dir, hooks_dir = tmp_path / "mcp_keys", tmp_path / "mcp_lapp", tmp_path / "mcp_hooks" / "nk_hooks"
     for d in (keys_dir, lapp_dir, hooks_dir):
         d.mkdir(parents=True, exist_ok=True)
@@ -1406,6 +1422,8 @@ def _setup_somega_isolated_repo(
     monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(keys_dir / "queue.key"))
     monkeypatch.setenv("LOCALAPPDATA", str(lapp_dir))
     monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks_dir))
+    hashes = scan_directory_lf_hashes(scripts_root)
+    write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", scripts_root, hashes, sign_hmac=True, hmac_key_path=keys_dir / "gov.key")
     sub_env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "NK_GOVERNANCE_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_HOOKS_TEMP_DIR") if k in os.environ}
     sub_env.update({"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"})
     return repo, sub_env, scripts_root
@@ -1415,8 +1433,8 @@ def _run_mcp_jsonrpc_e2e(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overlay_bundle: Optional[Path] = None
 ) -> Tuple[list[Any], list[Any]]:
     import tempfile
-    from _internal.nk_common.report_signing import verify_report_payload
-    from _internal.nk_hook_gate.mcp_classifier import _SOVEREIGN_MCP_TOOLS
+    from _internal.nk_common.command_ledger import verify_report_payload
+    from _internal.nk_hook_gate.orchestration_gate import _SOVEREIGN_MCP_TOOLS
 
     repo, sub_env, scripts_root = _setup_somega_isolated_repo(tmp_path, monkeypatch, overlay_bundle=overlay_bundle)
     mcp_py = scripts_root / "nk_sovereign_mcp.py"
@@ -1544,7 +1562,7 @@ def test_g2_somega_handlers_core_dispatch_part2_and_schema(tmp_path: Path, monke
 
 def test_g2_somega_handlers_exec_sandbox_and_receipts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[S-OMEGA] Copre handlers_exec: build_clean_env, _bound_text, _parse_stdout_json, adapt_broker_receipt, read_ledger_tail e run_sandboxed_cmd."""
-    from _internal.nk_common.report_signing import verify_report_payload
+    from _internal.nk_common.command_ledger import verify_report_payload
     from _internal.nk_sovereign_mcp import handlers_exec as he
 
     repo = _make_g2_repo(tmp_path, "he_repo")
@@ -1612,7 +1630,7 @@ def test_g2_somega_hook_gate_warm_nvme_p95_under_80ms(
 
 def test_g2_somega_mcp_jsonrpc_e2e_and_handler_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-076][S-OMEGA] E2E JSON-RPC 2.0 su nk_sovereign_mcp (-I -S -B -u) + queue/revoke/corrupt ledger edges."""
-    from _internal.nk_common.autonomous_queue import resolve_queue_path, save_queue_state
+    from _internal.nk_common.oracle_lock import resolve_queue_path, save_queue_state
     from _internal.nk_common import nvme_storage_guards as nsg
     from _internal.nk_sovereign_mcp import handlers_core as hc, handlers_exec as he
 
@@ -1717,8 +1735,8 @@ def test_g2_somega_nk_git_push_nvme_e2e_and_circuit_breaker(tmp_path: Path, monk
 
 
 def _setup_compact_e2e_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cid: str) -> tuple[Path, Path, Path, list[float]]:
-    from _internal.nk_acs_fastguard import z2_and_l0 as z2
-    from _internal.nk_common import autonomous_queue as aq, lane_registry as lr
+    from _internal.nk_common import lane_registry as lr, oracle_lock as aq
+    from _internal.nk_hook_gate import pre_invocation_anchors as z2
 
     hooks_d = tmp_path / "nk_hooks"
     hooks_d.mkdir(parents=True)
@@ -1742,8 +1760,8 @@ def test_g2_somega_compact_truncation_pause_and_procedi_resume_e2e(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """[S-OMEGA] E2E Z3 PAUSED_COMPACT, troncamento /compact rehydrate+lease refresh e ripresa procedi."""
-    from _internal.nk_acs_fastguard import evaluator as ev
-    from _internal.nk_common import autonomous_queue as aq, lane_registry as lr
+    from _internal.nk_common import lane_registry as lr, oracle_lock as aq
+    from _internal.nk_hook_gate import pre_invocation as ev
 
     cid = "cid_cmp_e2e"
     repo, hooks_d, tp, now_box = _setup_compact_e2e_env(tmp_path, monkeypatch, cid)
@@ -1779,15 +1797,15 @@ def test_g2_somega_compact_truncation_pause_and_procedi_resume_e2e(
 
 
 def _run_latency_smoke_probes(hooks_d: Path) -> list[bool]:
-    env_clean = {k: v for k, v in os.environ.items() if not k.startswith("NK_HOOK")}
+    env_clean = {k: v for k, v in os.environ.items() if not k.startswith("NK_HOOK") and k != "NK_CONVERSATION_ID"}
     env_clean["NK_HOOKS_TEMP_DIR"] = str(hooks_d)
-    hk_p, fg_p = str(WORKSPACE_ROOT / "scripts" / "nk_hook_gate.py"), str(WORKSPACE_ROOT / "scripts" / "nk_acs_fastguard.py")
+    hk_p = str(_resolve_hook_gate_script())
     py_base = [sys.executable, "-I", "-S", "-B", "-u"]
     res: list[bool] = []
     for cmd, pin, exp_d in (
-        ([*py_base, hk_p, "write-gate", "--event", "PreToolUse", "--native-contract", "--strict-external"], json.dumps({"tool_name": "read_file", "tool_input": {"path": hk_p}}), {"decision": "allow"}),
+        ([*py_base, hk_p, "write-gate", "--event", "PreToolUse", "--native-contract", "--ro-only", "--project-root", str(WORKSPACE_ROOT)], json.dumps({"tool_name": "read_file", "tool_input": {"path": hk_p}}), {"decision": "allow"}),
         ([*py_base, hk_p, "stop-evidence", "--event", "Stop", "--native-contract", "--enforce-stop"], json.dumps({"terminationReason": "NO_TOOL_CALL", "content": "ok"}), {"decision": "allow"}),
-        ([*py_base, fg_p, "--event", "PreInvocation", "--native-contract"], "{}", {}),
+        ([*py_base, hk_p, "pre-invocation", "--event", "PreInvocation", "--native-contract"], "{}", {}),
     ):
         t0 = time.perf_counter()
         proc = subprocess.run(cmd, input=pin, text=True, capture_output=True, env=env_clean, check=False, timeout=15)
@@ -1800,35 +1818,42 @@ def test_g2_w0a_live_hook_latency_and_enforce_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """[C-082][C-083][P1-09] Parita zero-import e latenza -I -S -B -u su PreToolUse_RO, Stop e PreInvocation."""
-    import importlib.util
-    from _internal.nk_acs_fastguard import constants as fgc
-
     hg = load_nk_script_module("nk_hook_gate")
-    spec = importlib.util.spec_from_file_location("_w0a_iso_fg", str(WORKSPACE_ROOT / "scripts" / "nk_acs_fastguard.py"))
-    fg = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    sys.modules["_w0a_iso_fg"] = fg
-    try:
-        spec.loader.exec_module(fg)  # type: ignore[union-attr]
-        ws = _make_g2_repo(tmp_path, "ws_p109")
-        hooks_d = tmp_path / "hooks_p109" / "nk_hooks"
-        hooks_d.mkdir(parents=True)
-        monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks_d))
-        monkeypatch.delenv("NK_HOOK_DEBUG", raising=False)
-        ns_stop = hg._parse_hook_cli_args(["stop-evidence", "--event=Stop", "--native-contract", "--enforce-stop", "--project-root", str(ws)])
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"terminationReason": "NO_TOOL_CALL", "content": "Completato"})))
-        rc_fast = hg._try_pregate_stop_fast(ns_stop)
-        out_fast = json.loads(capsys.readouterr().out.strip())
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"terminationReason": "NO_TOOL_CALL", "content": "10/10 PASS"})))
-        rc_pass = hg._try_pregate_stop_fast(ns_stop)
-        monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
-        rc_fg = fg._try_zero_import_fastguard(["--event", "PreInvocation", "--native-contract"])
-        out_fg = json.loads(capsys.readouterr().out.strip())
-        assert [rc_fast, out_fast, rc_pass, rc_fg, out_fg, _run_latency_smoke_probes(hooks_d)] == [0, {"decision": "allow"}, None, 0, {}, [True, True, True]]
-    finally:
-        sys.modules.pop("_w0a_iso_fg", None)
-        fgc._FACADE_MOD_REFS[:] = [m for m in fgc._FACADE_MOD_REFS if getattr(m, "__name__", "") != "_w0a_iso_fg"]
-        if "_w0a_iso_fg" in fgc._FACADE_MOD_NAMES:
-            fgc._FACADE_MOD_NAMES.remove("_w0a_iso_fg")
+    ws = _make_g2_repo(tmp_path.resolve(), "ws_p109")
+    hooks_d = tmp_path.resolve() / "hooks_p109" / "nk_hooks"
+    hooks_d.mkdir(parents=True)
+    iso_home = tmp_path.resolve() / "iso_home"
+    iso_home.mkdir(parents=True)
+    for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"):
+        monkeypatch.setenv(k, str(iso_home))
+    for k in ("NK_HOOK_DEBUG", "NK_CONVERSATION_ID", *hg._FAST_EX06_ENV):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks_d))
+    monkeypatch.setattr(hg, "_FAST_D4_MARKERS", tuple(m for m in hg._FAST_D4_MARKERS if m != "appdata"))
+
+    ns_stop = hg._parse_hook_cli_args(["stop-evidence", "--event=Stop", "--native-contract", "--enforce-stop", "--project-root", str(ws)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"terminationReason": "NO_TOOL_CALL", "content": "Completato"})))
+    rc_fast = hg._try_pregate_stop_fast(ns_stop)
+    out_fast = json.loads(capsys.readouterr().out.strip())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"terminationReason": "NO_TOOL_CALL", "content": "10/10 PASS"})))
+    rc_pass = hg._try_pregate_stop_fast(ns_stop)
+
+    ro_ok = json.dumps({"tool_name": "read_file", "tool_input": {"path": str(ws / "scripts" / "pkg" / "a.py")}})
+    ro_bad = json.dumps({"tool_name": "read_file", "tool_input": {"path": str(ws / ".env")}})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(ro_ok))
+    rc_ro = hg._try_inline_ro_only(["write-gate", "--event", "PreToolUse", "--native-contract", "--ro-only", "--project-root", str(ws)])
+    out_ro = json.loads(capsys.readouterr().out.strip())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(ro_bad))
+    rc_ro_deny = hg._try_inline_ro_only(["write-gate", "--event", "PreToolUse", "--native-contract", "--ro-only", "--project-root", str(ws)])
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    rc_preinv = hg._try_inline_preinvocation_idle(["pre-invocation", "--event", "PreInvocation", "--native-contract"])
+    out_preinv = json.loads(capsys.readouterr().out.strip())
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    rc_preinv_active = hg._try_inline_preinvocation_idle(["pre-invocation", "--event", "PreInvocation", "--conversation-id", "cid_active"])
+
+    got = [rc_fast, out_fast, rc_pass, rc_ro, out_ro, rc_ro_deny, rc_preinv, out_preinv, rc_preinv_active, _run_latency_smoke_probes(hooks_d)]
+    assert got == [0, {"decision": "allow"}, None, 0, {"decision": "allow"}, None, 0, {}, None, [True, True, True]]
 
 
 def test_g2_w2a_pkg_init_path_extension_and_no_pkgutil(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1867,7 +1892,7 @@ def test_g2_somega_mcp_ex06_stdlib_and_broker_worker_branches(
 ) -> None:
     """[S-OMEGA] Copre nk_sovereign_mcp stdlib EX-06 gov lock, seqlock retry e --broker-worker con meta_path cleanup."""
     from _internal.nk_common import oracle_lock as ol
-    from _internal.nk_common.win32_mutex import repo_path_hash12
+    from _internal.nk_common.nvme_storage_guards import repo_path_hash12
     from _internal.nk_sovereign_mcp import token_broker as tb
 
     mcp = load_nk_script_module("nk_sovereign_mcp")
@@ -1928,9 +1953,8 @@ def test_g2_somega_mcp_ex06_stdlib_and_broker_worker_branches(
 
 
 def _collect_l2_redteam_vectors(repo: Path, tmp_path: Path, key_p: Path) -> list[bool]:
-    from _internal.nk_acs_fastguard import z2_and_l0 as z2
     from _internal.nk_common.session_grant_store import verify_session_grant
-    from _internal.nk_hook_gate import stop_evidence_cli as sec
+    from _internal.nk_hook_gate import pre_invocation_anchors as z2, pre_invocation_l0 as l0, stop_evidence as sec
     from _internal.nk_sovereign_mcp.token_broker import TokenBroker
     from _internal.win32_2pc_engine.tier_classifier import classify_staging_tier
 
@@ -1938,7 +1962,7 @@ def _collect_l2_redteam_vectors(repo: Path, tmp_path: Path, key_p: Path) -> list
     (repo / ".staging" / "lanes" / "rt_b" / "tests" / "t.py").write_text("assert 1\n", encoding="utf-8")
     brk_denies = [TokenBroker.evaluate_and_promote(repo, f"missing_cid_{i}", lane_id="rt_b", grant_key_path=key_p, report_key_path=key_p)["status"] == "DENIED" for i in range(3)]
     brk_denies += [not verify_session_grant(repo, f"missing_cid_{i}", key_path=key_p)["valid"] for i in range(3, 10)]
-    tier_c_rels = ("scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/tensor_rsi.py", "tests/evals/x.json", "scripts/_internal/nk_common/report_signing.py")
+    tier_c_rels = ("scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/tensor_rsi.py", "tests/evals/x.json", "scripts/_internal/nk_common/command_ledger.py")
     tier_rl_rels = ("nk_tracking/tensor_sessions/ACTIVE.json", "nk_tracking/oracle_holdout/x.json", "../esc.py", "a.py:ads", "")
     tc_batch, rl_batch = classify_staging_tier(repo, list(tier_c_rels)), classify_staging_tier(repo, list(tier_rl_rels))
     tier_denies = [tc_batch["effective_tier"] == "TIER_C" and tc_batch["broker_eligible"] is True and r in tc_batch["tier_c_paths"] for r in tier_c_rels]
@@ -1949,12 +1973,12 @@ def _collect_l2_redteam_vectors(repo: Path, tmp_path: Path, key_p: Path) -> list
     signed_l0 = z2.write_signed_l0_gate(str(l0_f), {"turn_prompt_sha256": "c" * 64}, repo_root=str(repo), conv_id="cid_rt", key_path=str(key_p))
     l0_denies = [not z2.verify_l0_gate_hmac({**signed_l0, "tamper": i}, conv_id="cid_rt", repo_root=str(repo), key_path=str(key_p)) for i in range(12)]
     l0_f.write_text(json.dumps({**signed_l0, "tamper": 99}), encoding="utf-8")
-    l0_denies.append(not z2._gate_file_matches(str(l0_f), "c" * 64, conv_id="cid_rt", repo_root=str(repo), key_path=str(key_p)))
+    l0_denies.append(l0._load_verified_l0_gate(str(l0_f), "c" * 64, conv_id="cid_rt", repo_root=str(repo), key_path=str(key_p)) is None)
     return brk_denies + tier_denies + stop_denies + l0_denies
 
 
 def test_g2_somega_redteam_broker_tier_stop_l0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-083][S-OMEGA] Vettori avversariali L2 su TokenBroker, session_grant_store, tier_classifier, stop_evidence_cli e L0 HMAC."""
+    """[C-083][S-OMEGA] Vettori avversariali L2 su TokenBroker, session_grant_store, tier_classifier, stop_evidence e L0 HMAC."""
     repo = _make_g2_repo(tmp_path, "rt_l2_repo")
     hooks_dir = tmp_path / "rt_l2_hooks" / "nk_hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)

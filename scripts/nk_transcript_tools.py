@@ -30,57 +30,55 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="nk_transcript_tools")
 
-from _internal.nk_transcript_tools.constants import (  # noqa: E402
-    classify_transcript_record, clean_tool_path, clean_tool_str, extract_command_exit_code,
-    extract_tool_args, extract_tool_name, is_read_file_output, is_user_turn_record, validate_intent_brief_id,
+from _internal.nk_transcript_tools import (  # noqa: E402
+    check_evidence, extract_command_exit_code, is_read_file_output,
+    lint_ears_requirements, lint_prompt_text,
 )
-from _internal.nk_transcript_tools.evidence_and_ears import check_evidence  # noqa: E402
 from _internal.nk_transcript_tools.locate_and_compliance import (  # noqa: E402
     analyze_compliance, count_transcript_steps, discover_active_main_transcript,
     is_subagent_transcript_file, load_transcript_records, locate_transcript, parse_transcript_events,
 )
 from _internal.nk_transcript_tools.oracle_and_grounding import (  # noqa: E402
-    handle_oracle_lock, handle_report_conflict, verify_report_grounding,
-)
-from _internal.nk_transcript_tools.prompt_and_ste100 import (  # noqa: E402
-    lint_ears_requirements, lint_prompt_text, verify_ste100_compliance,
+    classify_transcript_record, clean_tool_path, clean_tool_str, extract_tool_args, extract_tool_name,
+    handle_oracle_lock, handle_report_conflict, is_user_turn_record, validate_intent_brief_id,
+    verify_report_grounding, verify_ste100_compliance,
 )
 
-_C = "_internal.nk_transcript_tools.constants"
+_INIT = "_internal.nk_transcript_tools"
 _LC = "_internal.nk_transcript_tools.locate_and_compliance"
-_EV = "_internal.nk_transcript_tools.evidence_and_ears"
 _OG = "_internal.nk_transcript_tools.oracle_and_grounding"
 
 _LAZY_EXPORT_MAP: Dict[str, tuple[str, str]] = {
-    "DIRECT_TOOLS": (_C, "DIRECT_TOOLS"),
-    "_DIRECT_TOOLS": (_C, "_DIRECT_TOOLS"),
-    "DELEGATION_TOOLS": (_C, "DELEGATION_TOOLS"),
-    "_DELEGATION_TOOLS": (_C, "_DELEGATION_TOOLS"),
-    "WRITE_BURST_TOOLS": (_C, "WRITE_BURST_TOOLS"),
-    "_WRITE_BURST_TOOLS": (_C, "_WRITE_BURST_TOOLS"),
-    "READ_FILE_TOOLS": (_C, "READ_FILE_TOOLS"),
-    "_READ_FILE_TOOLS": (_C, "_READ_FILE_TOOLS"),
-    "CANONICAL_AP_TABLE": (_C, "CANONICAL_AP_TABLE"),
-    "EXIT_CODE_RE": (_C, "EXIT_CODE_RE"),
-    "INTENT_BRIEF_ID_RE": (_C, "INTENT_BRIEF_ID_RE"),
-    "HALLUCINATED_SCRIPT_DENYLIST": (_C, "HALLUCINATED_SCRIPT_DENYLIST"),
-    "_get_runtime_temp_markers": (_C, "_get_runtime_temp_markers"),
-    "_strip_claim_code_spans": (_C, "_strip_claim_code_spans"),
-    "_extract_call_id": (_C, "_extract_call_id"),
-    "_pop_correlated_tool_call": (_C, "_pop_correlated_tool_call"),
-    "_has_missing_path_error": (_C, "_has_missing_path_error"),
+    "DIRECT_TOOLS": (_LC, "DIRECT_TOOLS"),
+    "_DIRECT_TOOLS": (_LC, "_DIRECT_TOOLS"),
+    "DELEGATION_TOOLS": (_LC, "DELEGATION_TOOLS"),
+    "_DELEGATION_TOOLS": (_LC, "_DELEGATION_TOOLS"),
+    "WRITE_BURST_TOOLS": (_LC, "WRITE_BURST_TOOLS"),
+    "_WRITE_BURST_TOOLS": (_LC, "_WRITE_BURST_TOOLS"),
+    "READ_FILE_TOOLS": (_LC, "READ_FILE_TOOLS"),
+    "_READ_FILE_TOOLS": (_LC, "_READ_FILE_TOOLS"),
+    "CANONICAL_AP_TABLE": (_INIT, "CANONICAL_AP_TABLE"),
+    "EXIT_CODE_RE": (_INIT, "EXIT_CODE_RE"),
+    "INTENT_BRIEF_ID_RE": (_OG, "INTENT_BRIEF_ID_RE"),
+    "HALLUCINATED_SCRIPT_DENYLIST": (_INIT, "HALLUCINATED_SCRIPT_DENYLIST"),
+    "_get_runtime_temp_markers": (_LC, "_get_runtime_temp_markers"),
+    "_strip_claim_code_spans": (_INIT, "_strip_claim_code_spans"),
+    "_extract_call_id": (_OG, "_extract_call_id"),
+    "_pop_correlated_tool_call": (_OG, "_pop_correlated_tool_call"),
+    "_has_missing_path_error": (_LC, "_has_missing_path_error"),
     "_inspect_record_blind_reads_and_bursts": (_LC, "_inspect_record_blind_reads_and_bursts"),
-    "_classify_command_targets": (_EV, "_classify_command_targets"),
+    "_classify_command_targets": (_INIT, "_classify_command_targets"),
     "_hash_target_files": (_OG, "_hash_target_files"),
     "_sha256_eol_matches": (_OG, "sha256_eol_matches"),
     "_is_explicitly_negated_script_mention": (_OG, "_is_explicitly_negated_script_mention"),
@@ -100,8 +98,8 @@ def __dir__() -> List[str]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Punto di ingresso CLI delegato a _internal.nk_transcript_tools.cli."""
-    return importlib.import_module("_internal.nk_transcript_tools.cli").main(argv)
+    """Punto di ingresso CLI delegato a _internal.nk_transcript_tools."""
+    return importlib.import_module("_internal.nk_transcript_tools").main(argv)
 
 
 if __name__ == "__main__":

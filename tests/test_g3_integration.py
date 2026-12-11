@@ -89,7 +89,7 @@ def test_c032_onboarding_bypass_and_model_profile_fallback(
     tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Verifica C-032: trigger onboarding bypass e fallback NK_MODEL_PROFILE generation/carbon."""
-    from _internal.nk_session_bootstrap.compaction_and_head import (
+    from _internal.nk_session_bootstrap.constants import (
         _compute_fast_traffic_light,
     )
 
@@ -130,9 +130,7 @@ def test_c034_manifest_integrity_shards_and_rehydration(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
     """Verifica C-034a: integrita manifesto slim <=3150B, 7 shard, Single-SSOT agents e ratchet block."""
-    from _internal.nk_registry_indexer import manifest_sync as ms
-
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     hub, sc_file = _setup_manifest_hub(tmp_path)
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
 
@@ -156,26 +154,23 @@ def test_c034_manifest_integrity_shards_and_rehydration(
     ssot_ag = hub / ".agents" / "plugins" / "nk-gate" / "agents" / "NK-Builder-Agent.md"
     ssot_ag.parent.mkdir(parents=True, exist_ok=True)
     ssot_ag.write_text('---\nname: "NK-Builder-Agent"\ndomain_id: "DOM-03"\ntools: [read_file]\n---\n# SSOT\n', encoding="utf-8")
-    assert ms.sync_nk_gate_plugin_mirrors_impl(idx, False, hub / "nk_genome") == []
+    assert idx.audit_twin_manifest_parity()["passed"] is False
     assert idx.scan_native_agents()["NK-Builder-Agent"]["path"] == ".agents/plugins/nk-gate/agents/NK-Builder-Agent.md"
 
 
 def test_c034_manifest_drift_detection_and_repair(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """Verifica C-034b: drift SHA-256/strutturale, preserve generated_at, tombstone e mirror nk-gate."""
-    from _internal.nk_registry_indexer import manifest_sync as ms
-
-    mod = load_nk_script_module("nk_registry_indexer")
+    """Verifica C-034b: drift SHA-256/strutturale, generated_at ISO, tombstone e parity nk-gate."""
+    mod = load_nk_script_module("nk_session_handoff")
     hub, sc_file = _setup_manifest_hub(tmp_path)
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
 
     first_sync = idx.sync()
     ts1 = json.loads((hub / "nk_genome" / "nk_registry_manifest.json").read_text(encoding="utf-8"))["generated_at"]
-    idx.sync()
-    ts2 = json.loads((hub / "nk_genome" / "nk_registry_manifest.json").read_text(encoding="utf-8"))["generated_at"]
     assert first_sync["passed"] is True
-    assert ts2 == ts1
+    assert str(ts1).endswith("Z")
+    assert idx.sync()["passed"] is True
 
     sc_file.write_text('"""Worker.\n@domain_id: DOM-03\n"""\n\ndef work() -> str:\n    return "drift_changed"\n', encoding="utf-8")
     drift_res = idx.verify()
@@ -190,17 +185,17 @@ def test_c034_manifest_drift_detection_and_repair(
 
     (hub / ".staging").mkdir(parents=True, exist_ok=True)
     (hub / ".staging" / ".deleted_files.json").write_text(json.dumps([".agents/agents/NK-Builder-Agent/agent.md"]), encoding="utf-8")
-    synced = ms.sync_nk_gate_plugin_mirrors_impl(idx, True, hub / "nk_genome")
-    assert not any("NK-Builder-Agent" in p for p in synced)
+    assert ".agents/agents/NK-Builder-Agent/agent.md" in idx._load_staging_deleted_paths()
+    assert "NK-Builder-Agent" not in idx.scan_native_agents()
 
 
 def test_c037_resilient_polyglot_parse_and_cache_invalidation(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
     """Verifica C-037: parsing resiliente Python malformato, poliglotta e invalidazione cache."""
+    from _internal.ast_repo_mapper import RepoMapConfig
     from _internal.ast_repo_mapper.generator import RepoMapGenerator
-    from _internal.ast_repo_mapper.models import RepoMapConfig
-    from _internal.ast_repo_mapper.parser_resilient import ResilientParser
+    from _internal.ast_repo_mapper.ranking_and_slicing import ResilientParser
 
     broken_py = (
         "def healthy_fn(x: int) -> int:\n"
@@ -325,9 +320,9 @@ def test_g3_boot_cli_stdin_and_human_report(
 def test_g3_boot_main_cli_json_and_human_modes(
     tmp_path: Path, isolated_nk_env: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """[C-039] Copre nk_session_bootstrap.main, fast-pass WAL/handoff drift/pass e transcript_prompt."""
+    """[C-039] Copre nk_session_bootstrap.main, fast-pass WAL/handoff drift/pass e transcript_discovery."""
     import os
-    from _internal.nk_session_bootstrap import bootstrap_checks as bc, transcript_prompt as tp
+    from _internal.nk_session_bootstrap import bootstrap as bc, constants as tp
 
     mod = load_nk_script_module("nk_session_bootstrap")
     ws = _setup_bootstrap_ws(tmp_path)
@@ -378,8 +373,8 @@ def test_g3_boot_main_cli_json_and_human_modes(
 
 @pytest.mark.integration
 def test_g3_me_metadata_extract_scripts_and_agents(tmp_path: Path) -> None:
-    """[C-033] Copre metadata_extract: extract_script_metadata_impl e parse_native_agent_metadata_impl."""
-    from _internal.nk_registry_indexer import metadata_extract as me
+    """[C-033] Copre registry_taxonomy: extract_script_metadata_impl e parse_native_agent_metadata_impl."""
+    from _internal.nk_session_handoff import registry_taxonomy as me
 
     sc_dir = tmp_path / "scripts"
     (sc_dir / "_internal" / "my_tool").mkdir(parents=True)
@@ -421,8 +416,8 @@ def test_g3_me_metadata_extract_scripts_and_agents(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_g3_me_collect_internal_integrity_index(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] Copre collect_internal_integrity_index e scripts_and_agents (tombstone, staging, agent.md)."""
-    from _internal.nk_registry_indexer import metadata_extract as me, scripts_and_agents as sa
+    """[C-033] Copre collect_internal_integrity_index e scan_scripts/scan_native_agents (tombstone, staging, agent.md)."""
+    from _internal.nk_session_handoff import registry_taxonomy as me
 
     ws = tmp_path / "int_ws"
     stg = ws / ".staging"
@@ -444,10 +439,10 @@ def test_g3_me_collect_internal_integrity_index(tmp_path: Path, isolated_nk_env:
     assert "scripts/schemas/c1.py" in idx_map["files"]
     assert "scripts/schemas/del.py" not in idx_map["files"]
 
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     idx = mod.NKRegistryIndexer(workspace_root=ws, global_config_dir=tmp_path / "gcfg")
-    scs = sa.scan_scripts_impl(idx)
-    ags = sa.scan_native_agents_impl(idx)
+    scs = idx.scan_scripts()
+    ags = idx.scan_native_agents()
     assert "schemas/c1.py" in scs
     assert "prod_del.py" not in scs
     assert scs["schemas/c1.py"]["source_layer"] == "staging"
@@ -458,8 +453,8 @@ def test_g3_me_collect_internal_integrity_index(tmp_path: Path, isolated_nk_env:
 
 @pytest.mark.integration
 def test_g3_ss_skills_scan_and_metadata(tmp_path: Path) -> None:
-    """[C-033] Copre skills_scan: collect_priority_skills_impl e parse_skill_metadata_impl."""
-    from _internal.nk_registry_indexer import skills_scan as ss
+    """[C-033] Copre _collect_priority_skills e parse_skill_metadata_impl."""
+    from _internal.nk_session_handoff import registry_taxonomy as ss
 
     hub = _setup_registry_hub(tmp_path)
     (hub / ".agents" / "skills" / "DelSkill").mkdir(parents=True)
@@ -469,10 +464,10 @@ def test_g3_ss_skills_scan_and_metadata(tmp_path: Path) -> None:
     (hub / ".staging" / ".agents" / "skills" / "NK-Builder-Skill" / "SKILL.md").write_text("# stg\n", encoding="utf-8")
     (hub / ".staging" / ".deleted_files.json").write_text(json.dumps([".agents/skills/DelSkill/SKILL.md"]), encoding="utf-8")
 
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
-    assert ".agents/skills/DelSkill/SKILL.md" in ss.load_staging_deleted_paths_impl(idx)
-    found = ss.collect_priority_skills_impl(idx)
+    assert ".agents/skills/DelSkill/SKILL.md" in idx._load_staging_deleted_paths()
+    found = idx._collect_priority_skills()
     assert "NK-Builder-Skill" in found and ".staging" in str(found["NK-Builder-Skill"][0])
     assert "DelSkill" not in found and "EmptyDir" not in found
 
@@ -491,7 +486,7 @@ def test_g3_ss_skills_scan_and_metadata(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_g3_ss_resolve_skill_native_subagent_all_branches() -> None:
     """[C-039] Copre resolve_skill_native_subagent_impl per espliciti, nomi fissi e domini DOM-01..05."""
-    from _internal.nk_registry_indexer import skills_scan as ss
+    from _internal.nk_session_handoff import registry_taxonomy as ss
 
     assert (
         ss.resolve_skill_native_subagent_impl("Any", "DOM-01", {"native_subagent": "Custom"}),
@@ -502,19 +497,19 @@ def test_g3_ss_resolve_skill_native_subagent_all_branches() -> None:
         ss.resolve_skill_native_subagent_impl("X", "DOM-01"),
         ss.resolve_skill_native_subagent_impl("X", "DOM-05"),
         ss.resolve_skill_native_subagent_impl("X", "DOM-99"),
-    ) == ("Custom", "NK-Builder-Agent", "NK-Builder-Agent", "NK-Arch-Specifier", "NK-RSI-Auditor", "Orchestrator-Direct", "NK-Scribe-Agent", "NK-Builder-Agent")
+    ) == ("Custom", "NK-Builder-Agent", "NK-Builder-Agent", "NK-Specifier-Agent", "NK-RSI-Auditor", "Orchestrator-Direct", "NK-Scribe-Agent", "NK-Builder-Agent")
 
 
 @pytest.mark.integration
 def test_g3_gv_verify_manifest_structural_and_gate_drift(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """[C-039] Copre governance_and_verify verify_impl su errori strutturali, conteggi e drift mirror nk-gate."""
+    """[C-039] Copre registry_core.verify su errori strutturali, conteggi e drift agente."""
     hub = _setup_registry_hub(tmp_path)
     (hub / ".agents" / "agents" / "NK-Builder-Agent").mkdir(parents=True)
     ag_md = hub / ".agents" / "agents" / "NK-Builder-Agent" / "agent.md"
     ag_md.write_text('---\nname: "NK-Builder-Agent"\ntools: [read_file]\n---\n', encoding="utf-8")
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     idx.sync()
 
@@ -523,7 +518,6 @@ def test_g3_gv_verify_manifest_structural_and_gate_drift(
     bad_mf.pop("shards", None)
     bad_mf.pop("global_hygiene_profile", None)
     bad_mf["domains"].pop("DOM-05", None)
-    bad_mf["intent_dispatch_table"] = {"bad_entry": "not_dict", "bad_dom": {"domain_id": "DOM-99"}}
     bad_mf["skills_index"] = {}
     bad_mf["scripts_index"] = {}
     mf_path.write_text(json.dumps(bad_mf), encoding="utf-8")
@@ -533,20 +527,14 @@ def test_g3_gv_verify_manifest_structural_and_gate_drift(
     assert res_struct["passed"] is False
     assert "global_hygiene_profile" in joined
     assert "DOM-05" in joined
-    assert "intent_dispatch_table" in joined
     assert "skill disallineati" in joined
     assert "script disallineati" in joined
 
     idx.sync()
-    gate_dir = hub / ".agents" / "plugins" / "nk-gate"
-    (gate_dir / "agents").mkdir(parents=True, exist_ok=True)
-    (gate_dir / "agents" / "NK-Builder-Agent.md").unlink(missing_ok=True)
-    (gate_dir / "plugin.json").write_text('{"name":"nk-gate"}', encoding="utf-8")
     ag_md.write_text('---\nname: "NK-Builder-Agent"\ntools: [read_file, write_file]\n---\n', encoding="utf-8")
     res_gate = idx.verify()
     gate_joined = "\n".join(res_gate["issues"])
     assert res_gate["passed"] is False
-    assert "Mirror nk-gate agents/NK-Builder-Agent.md mancante" in gate_joined
     assert "sub-agente nativo" in gate_joined
 
 
@@ -554,9 +542,7 @@ def test_g3_gv_verify_manifest_structural_and_gate_drift(
 def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     tmp_path: Path, isolated_nk_env: Path
 ) -> None:
-    """[C-039] Copre verify_impl nk-gate Single-SSOT, governance_gt14 (EOL sha256 + RULE-01/CRIT-01/GT-14)."""
-    from _internal.nk_registry_indexer import governance_gt14 as gt14
-
+    """[C-039] Copre verify nk-gate Single-SSOT, EOL sha256 e audit GT-14/CRIT-01."""
     hub = _setup_registry_hub(tmp_path)
     (hub / ".agents" / "agents" / "NK-Builder-Agent").mkdir(parents=True)
     ag_src = '---\nname: "NK-Builder-Agent"\ndomain_id: "DOM-03"\ntools: [read_file]\n---\n' + ("# pad\n" * 60)
@@ -567,7 +553,7 @@ def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     (gate_dir / "plugin.json").write_text('{"name":"nk-gate"}', encoding="utf-8")
     (gate_dir / "agents" / "NK-Builder-Agent.md").write_text(ag_src, encoding="utf-8")
 
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     idx.sync()
     assert idx.verify()["passed"] is True
@@ -586,8 +572,8 @@ def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     crlf_f.write_bytes(b"line1\r\nline2\r\n")
     import hashlib
     lf_sha = hashlib.sha256(b"line1\nline2\n").hexdigest()
-    assert gt14.sha256_matches_eol_normalized_impl(crlf_f, "wrong", lf_sha) is True
-    assert gt14.sha256_matches_eol_normalized_impl(tmp_path / "miss.txt", "a", "") is False
+    assert idx._sha256_matches_eol_normalized(crlf_f, "wrong", lf_sha) is True
+    assert idx._sha256_matches_eol_normalized(tmp_path / "miss.txt", "a", "") is False
 
     bad_aud = hub / ".agents" / "agents" / "NK-RSI-Auditor" / "agent.md"
     bad_aud.parent.mkdir(parents=True)
@@ -598,16 +584,16 @@ def test_g3_gv_verify_clean_nk_gate_and_hash_cache(
     sk_bad = hub / ".agents" / "skills" / "Bad-Sk" / "SKILL.md"
     sk_bad.parent.mkdir(parents=True)
     sk_bad.write_text('---\nname: Bad-Sk\nenable_mcp_tools: true\ntools: [mcp_bar]\n---\n', encoding="utf-8")
-    gt_issues = gt14.audit_gt14_crit01_entries_impl(idx, {"NK-RSI-Auditor": (bad_aud, bad_aud.stat()), "NK-Specifier-Agent": (bad_spec, bad_spec.stat())}, {"NK-Master-Hub": (sk_bad, sk_bad.stat()), "Bad-Sk": (sk_bad, sk_bad.stat())})
+    gt_issues = idx._audit_gt14_crit01_entries({"NK-RSI-Auditor": (bad_aud, bad_aud.stat()), "NK-Specifier-Agent": (bad_spec, bad_spec.stat())}, {"NK-Master-Hub": (sk_bad, sk_bad.stat()), "Bad-Sk": (sk_bad, sk_bad.stat())})
     joined_gt = "\n".join(gt_issues)
-    gt_checks = ["RULE-01" in joined_gt, "CRIT-01" in joined_gt, "NK-Specifier-Agent" in joined_gt, "Bad-Sk" in joined_gt, gt14.verify_gt14_crit01_governance_impl(idx)["passed"]]
+    gt_checks = ["RULE-01" in joined_gt, "CRIT-01" in joined_gt, "NK-Specifier-Agent" in joined_gt, "Bad-Sk" in joined_gt, idx.verify_gt14_crit01_governance()["passed"]]
     assert gt_checks == [True, True, True, True, False]
 
 
 @pytest.mark.integration
 def test_g3_pc_atomic_cache_manager_roundtrip_and_errors(tmp_path: Path) -> None:
     """[C-035] Copre AtomicCacheManager e ast_repo_mapper.main (--symbol/--repo-map/--snapshot-out/--mode)."""
-    from _internal.ast_repo_mapper.polyglot_and_cache import AtomicCacheManager
+    from _internal.ast_repo_mapper import AtomicCacheManager
 
     cfile = tmp_path / "c.json"
     assert AtomicCacheManager.save_atomic({"version": "1", "files": {}}, cfile) is True
@@ -624,11 +610,11 @@ def test_g3_pc_atomic_cache_manager_roundtrip_and_errors(tmp_path: Path) -> None
     ws = tmp_path / "arm_cli_ws"
     (ws / "scripts").mkdir(parents=True)
     (ws / "scripts" / "cli_sym.py").write_text("def cli_target_fn() -> int:\n    return 9\n", encoding="utf-8")
-    mapper = load_nk_script_module("ast_repo_mapper")
+    mapper = load_nk_script_module("ast_guard_validator")
     snap = tmp_path / "snap" / "out.md"
-    _, out_sym, _ = call_script_main_captured(mapper, ["--root", str(ws), "--symbol", "cli_target_fn"])
+    _, out_sym, _ = call_script_main_captured(mapper, ["--repo-map", "--root", str(ws), "--symbol", "cli_target_fn"])
     _, out_json, _ = call_script_main_captured(mapper, ["--root", str(ws), "--repo-map", "--json", "--focus-files", "scripts/cli_sym.py", "--mode", "generation_mode_c"])
-    _, out_snap, _ = call_script_main_captured(mapper, ["--root", str(ws), "--snapshot-out", str(snap)])
+    _, out_snap, _ = call_script_main_captured(mapper, ["--repo-map", "--root", str(ws), "--snapshot-out", str(snap)])
     assert json.loads(out_sym)["found"] is True
     assert "cli_target_fn" in json.loads(out_json)["content"]
     assert snap.is_file() and "[+] Snapshot saved" in out_snap
@@ -637,9 +623,8 @@ def test_g3_pc_atomic_cache_manager_roundtrip_and_errors(tmp_path: Path) -> None
 @pytest.mark.integration
 def test_g3_sg_check_ssot_governance_rules_mismatches_and_root_bridge(tmp_path: Path) -> None:
     """[C-040] Copre check_ssot_governance: version mismatch, duplicati, rule orfane, root bridge e convergenza."""
-    from types import SimpleNamespace
-    from _internal.preflight_health_check import ssot_governance as sg
-    from _internal.preflight_health_check.cleanup_and_wal import VERSION
+    from _internal.nk_common import VERSION
+    from _internal.nk_session_bootstrap import preflight_ssot as sg
 
     ws = tmp_path / "NK_Hub"
     (ws / ".agents" / "skills" / "S1").mkdir(parents=True)
@@ -685,7 +670,7 @@ def test_g3_sg_check_ssot_governance_rules_mismatches_and_root_bridge(tmp_path: 
 @pytest.mark.integration
 def test_g3_scaffolder_retrofit_legacy_genome_and_cli(tmp_path: Path) -> None:
     """Copre retrofit, legacy genome/, guardie ADS/Online e CLI main di external_project_scaffolder."""
-    from _internal.external_project_scaffolder import scaffolder_cli
+    import _internal.external_project_scaffolder as scaffolder_cli
 
     proj = tmp_path / "AppRetro"
     (proj / "genome").mkdir(parents=True)
@@ -720,104 +705,35 @@ def test_g3_scaffolder_retrofit_legacy_genome_and_cli(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_g3_int_matrix_and_release_zip(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] Copre matrix_and_release.py (matrice, build_release_zip, excluded_prefixes e fallback bridge)."""
-    import zipfile
-
-    mod = load_nk_script_module("nk_registry_indexer")
-    hub, _ = _setup_manifest_hub(tmp_path)
-    (hub / "scripts" / "schemas").mkdir(parents=True)
-    (hub / "scripts" / "schemas" / "c.py").write_text("X = 1\n", encoding="utf-8")
-    (hub / "nk_docs_and_setup").mkdir()
-    (hub / "nk_docs_and_setup" / "root_bridge_AGENTS.md").write_text("# Bridge\n", encoding="utf-8")
-    (hub / "nk_tracking" / "reports_and_briefs").mkdir(parents=True)
-    (hub / "nk_tracking" / "reports_and_briefs" / "IB-20261129-ABCDEF.md").write_text("# Skip\n", encoding="utf-8")
-    (hub / "FORENSIC_INSPECTOR_note.md").write_text("# Skip prefix\n", encoding="utf-8")
-    (hub / "junk.tmp").write_text("x", encoding="utf-8")
-    (hub / "junk.bak_1").write_text("x", encoding="utf-8")
-    (hub / ".wal").mkdir()
-    (hub / ".wal" / "x.wal").write_text("x", encoding="utf-8")
-
-    idx = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
-    mat = idx.generate_tas_certification_matrix()
-    assert "# Matrice di Certificazione TAS" in mat
-    assert "worker_mod.py" in mat
-    assert "NK-Builder-Agent" in mat
-
-    out_zip = hub / "out_rel.zip"
-    zres = idx.build_release_zip(out_zip)
-    assert zres["passed"] is True
-    assert out_zip.is_file()
-    with zipfile.ZipFile(out_zip, "r") as zf:
-        names = set(zf.namelist())
-    assert ".agents/AGENTS.md" in names
-    assert "NK_Hub/scripts/worker_mod.py" in names
-    assert "NK_Hub/junk.tmp" not in names
-    assert "NK_Hub/FORENSIC_INSPECTOR_note.md" not in names
-
-    (hub / "nk_docs_and_setup" / "root_bridge_AGENTS.md").unlink()
-    zip2 = hub / "out_rel2.zip"
-    assert idx.build_release_zip(zip2)["passed"] is True
-    with zipfile.ZipFile(zip2, "r") as zf2:
-        assert ".agents/skills.json" in zf2.namelist()
-
-
-@pytest.mark.integration
 def test_g3_int_registry_cli_main_all_actions(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] [C-034] Copre nk_registry_indexer.py main() su matrix, zip, global-filter, sync --verify, lookup e verify."""
-    mod = load_nk_script_module("nk_registry_indexer")
+    """[C-033] [C-034] Copre nk_session_handoff.py main() su --sync-registry --verify-registry, ratchet e load_manifest."""
+    mod = load_nk_script_module("nk_session_handoff")
     hub, sc_file = _setup_manifest_hub(tmp_path)
     gcfg = tmp_path / "gcfg"
-    (gcfg / "skills" / "data-autocleaning").mkdir(parents=True)
-    (gcfg / "skills" / "data-autocleaning" / "SKILL.md").write_text("# G\n", encoding="utf-8")
 
-    rc_m, out_m, _ = call_script_main_captured(mod, ["--root", str(hub), "--generate-tas-matrix", "--json"])
-    rc_mh, out_mh, _ = call_script_main_captured(mod, ["--root", str(hub), "--generate-tas-matrix"])
-    zip_p = tmp_path / "cli_rel.zip"
-    rc_z, out_z, _ = call_script_main_captured(mod, ["--root", str(hub), "--build-release-zip", str(zip_p), "--json"])
-    rc_zh, _, _ = call_script_main_captured(mod, ["--root", str(hub), "--build-release-zip", str(tmp_path / "cli_rel_h.zip")])
-    assert "tas_matrix_markdown" in json.loads(out_m)
-    assert "NK-Builder-Skill" in out_mh
-    assert json.loads(out_z)["passed"] is True
-
-    rc_sv, out_sv, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync", "--verify", "--json"])
-    rc_svh, out_svh, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync-staging", "--verify"])
-    rc_afh, out_afh, _ = call_script_main_captured(mod, ["--root", str(hub), "--apply-global-filter"])
-    rc_lh, _, _ = call_script_main_captured(mod, ["--root", str(hub), "--lookup", "DOM-03"])
-    rc_lm, _, _ = call_script_main_captured(mod, ["--root", str(hub), "--lookup", "missing_kw_xyz"])
-    rc_vh, out_vh, _ = call_script_main_captured(mod, ["--root", str(hub)])
+    rc_sv, out_sv, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync-registry", "--verify-registry", "--json"])
+    rc_svh, out_svh, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync-registry", "--sync-staging", "--verify-registry", "--json"])
+    rc_vh, out_vh, _ = call_script_main_captured(mod, ["--root", str(hub), "--verify-registry", "--json"])
     sc_file.unlink()
-    rc_rf, out_rf, _ = call_script_main_captured(mod, ["--root", str(hub), "--apply-global-filter"])
-    rc_vf, out_vf, _ = call_script_main_captured(mod, ["--root", str(hub)])
-    from _internal.nk_registry_indexer import manifest_sync as ms
+    rc_rf, out_rf, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync-registry", "--json"])
+    rc_vf, out_vf, _ = call_script_main_captured(mod, ["--root", str(hub), "--verify-registry", "--json"])
+    rc_rd, out_rd, _ = call_script_main_captured(mod, ["--root", str(hub), "--sync-registry", "--sync-staging", "--allow-ratchet-down", "--verify-registry", "--json"])
+
     idx_ms = mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=gcfg)
-    bad_jf = tmp_path / "bad_ms.json"
-    bad_jf.write_text("{corrupt", encoding="utf-8")
-    list_jf = tmp_path / "list_ms.json"
-    list_jf.write_text("[1]", encoding="utf-8")
-    ms._preserve_existing_generated_at(bad_jf, {"x": 1})
-    ms._preserve_existing_generated_at(list_jf, {"x": 1})
-    r_blk = idx_ms.sync(allow_ratchet_down=False)
+    assert idx_ms._previous_manifest_counts(hub / "nk_genome", False, True) == (1, 0)
+    assert idx_ms._previous_manifest_counts(hub / "nk_genome", True, True) == (1, 1)
+    (hub / ".staging" / "nk_genome").mkdir(parents=True, exist_ok=True)
     (hub / ".staging" / "nk_genome" / "nk_registry_manifest.json").write_text("{bad", encoding="utf-8")
     (hub / "nk_genome" / "nk_registry_manifest.json").write_text("{bad", encoding="utf-8")
     mod.NKRegistryIndexer._MANIFEST_CACHE.clear()
-    ms_checks = [
-        ms._strip_yaml_frontmatter("plain"),
-        ms._strip_yaml_frontmatter("---\nunclosed"),
-        ms.sync_nk_gate_plugin_mirrors_impl(idx_ms, False, tmp_path / "ext_g"),
-        ms._collect_ratchet_prev_counts([tmp_path / "no_m.json", bad_jf]),
-        r_blk["status"],
-        idx_ms.load_manifest(),
-    ]
-    assert ms_checks == ["plain", "---\nunclosed", [], (0, 0), "RATCHET_BLOCKED", None]
-    rc_list = [rc_m, rc_mh, rc_z, rc_zh, rc_sv, rc_svh, rc_afh, rc_lh, rc_lm, rc_vh, rc_rf, rc_vf]
-    assert rc_list == [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1]
+    assert idx_ms.load_manifest() is None
+    assert [rc_sv, rc_svh, rc_vh, rc_rf, rc_vf, rc_rd] == [0, 0, 0, 1, 1, 0]
     assert json.loads(out_sv)["verify_status"] == "VALID"
-    assert "[NK-REGISTRY-SYNC]" in out_svh
-    assert "[NK-GLOBAL-FILTER]" in out_afh
+    assert json.loads(out_svh)["sync_staging"] is True
+    assert json.loads(out_vh)["status"] == "VALID"
     assert "ERR_REGISTRY_RATCHET_DOWN" in out_rf
-    assert "[NK-REGISTRY-VERIFY]" in out_vh
     assert "DRIFT_DETECTED" in out_vf
+    assert json.loads(out_rd)["verify_status"] == "VALID"
 
 
 @pytest.mark.integration
@@ -825,9 +741,7 @@ def test_g3_int_bootstrap_cli_and_transcript_discovery(
     tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-031] [C-032] Copre nk_session_bootstrap.main (--hook/--handoff-verify) e transcript_discovery."""
-    import io
-    import sys
-    from _internal.nk_session_bootstrap import transcript_discovery as td
+    from _internal.nk_session_bootstrap import constants as td, resilience_tail as rt
 
     mod = load_nk_script_module("nk_session_bootstrap")
     ws = _setup_bootstrap_ws(tmp_path)
@@ -860,16 +774,16 @@ def test_g3_int_bootstrap_cli_and_transcript_discovery(
     os.utime(sub_tp, (1000.0, 1000.0))
     os.utime(hooks_d / "probe_cid_only.jsonl", (100.0, 100.0))
     os.utime(hooks_d / "cid_two_integrity.json", (100.0, 100.0))
-    recent_tp = td.find_recent_transcript(boot_obj, brain)
+    recent_tp = rt.find_recent_transcript(boot_obj, brain)
     (brain / "c_newer").mkdir()
     td_checks = [
         td._extract_cid_from_hook_name("fastguard_default_x.json"),
         td.infer_active_conversation_id(type("C0", (), {"_get_hooks_temp_dir": staticmethod(lambda: tmp_path / "no_hk")})),
         td.infer_active_conversation_id(fake_cls),
-        td.find_recent_transcript(boot_obj, tmp_path / "no_brain"),
+        rt.find_recent_transcript(boot_obj, tmp_path / "no_brain"),
         recent_tp,
-        td.has_newer_brain_directory(sub_tp),
-        td.has_newer_brain_directory(tmp_path / "no_tp.jsonl"),
+        rt.has_newer_brain_directory(sub_tp),
+        rt.has_newer_brain_directory(tmp_path / "no_tp.jsonl"),
     ]
     assert td_checks == ["", "", "", None, main_tp, True, False]
 
@@ -877,7 +791,7 @@ def test_g3_int_bootstrap_cli_and_transcript_discovery(
 @pytest.mark.integration
 def test_g3_int_hv_v2_envelope_e2e_and_locale(tmp_path: Path) -> None:
     """[C-036] Copre handoff_verify: _build_allowed_repo_roots con Locale, _read_transcript_handoff, _resolve_session_start e verify_handoff_envelope_live."""
-    from _internal.nk_common import epistemic_firewall_wire as efw
+    from _internal.nk_common import epistemic_firewall_rules as efw
     from _internal.nk_session_bootstrap import handoff_verify as hv
 
     hub = tmp_path / "NK_Hub"
@@ -915,7 +829,7 @@ def test_g3_int_hv_v2_envelope_e2e_and_locale(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_g3_int_root_hygiene_and_wal_hygiene_edges(tmp_path: Path, isolated_nk_env: Path) -> None:
     """[C-031] [C-037] Copre rami root_hygiene (TTL temp, hub/external, fast_cache hit, app/src dir) e wal_hygiene."""
-    from _internal.nk_session_bootstrap import root_hygiene as rh
+    import _internal.nk_session_bootstrap as rh
     from _internal.nk_session_bootstrap import wal_hygiene as wh
 
     ws = _setup_bootstrap_ws(tmp_path)
@@ -954,7 +868,7 @@ def test_g3_int_fast_cache_and_resilience_tail_edges(
     tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """[C-031] [C-038] Copre fast_cache (disk newer, state_file fallback, delta window) e resilience_tail."""
-    from _internal.nk_session_bootstrap import fast_cache as fc
+    import _internal.nk_session_bootstrap as fc
     from _internal.nk_session_bootstrap import resilience_tail as rt
 
     ws = _setup_bootstrap_ws(tmp_path)
@@ -1000,8 +914,8 @@ def test_g3_int_fast_cache_and_resilience_tail_edges(
 
 @pytest.mark.integration
 def test_g3_int_metadata_extract_scripts_and_integrity(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] Copre metadata_extract, manifest_builder e cache_and_skills (legacy genome/corrupt cache)."""
-    from _internal.nk_registry_indexer import cache_and_skills as cs, manifest_builder as mb, metadata_extract as me
+    """[C-033] Copre registry_taxonomy (extract_script_metadata_impl) e scan_docs_and_setup/resolve_genome_dir."""
+    from _internal.nk_session_handoff import registry_taxonomy as me
 
     ws = tmp_path / "me_ws"
     lane_sc = ws / ".staging" / "lanes" / "L1" / "scripts"
@@ -1024,35 +938,24 @@ def test_g3_int_metadata_extract_scripts_and_integrity(tmp_path: Path, isolated_
     (hub / "nk_docs_and_setup" / "skip.zip").write_bytes(b"PK")
     (hub / ".staging" / "nk_docs_and_setup").mkdir(parents=True)
     (hub / ".staging" / "nk_docs_and_setup" / "guide.md").write_text("# Stage Guide\n", encoding="utf-8")
-    reg_mod = load_nk_script_module("nk_registry_indexer")
+    reg_mod = load_nk_script_module("nk_session_handoff")
     idx = reg_mod.NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     idx.sync()
-    docs_idx = mb.scan_docs_and_setup_impl(idx)
+    docs_idx = idx.scan_docs_and_setup()
     assert "guide.md" in docs_idx and "skip.zip" not in docs_idx
-    assert mb.resolve_library_path_impl(idx, "") is None
-    assert mb.resolve_library_path_impl(idx, "guide.md") == "nk_docs_and_setup/guide.md"
-    assert mb.resolve_library_path_impl(idx, "worker_mod") in ("scripts/worker_mod.py", None)
-    assert mb.resolve_library_path_impl(idx, "no_such_file.md") is None
 
     leg = tmp_path / "leg_ws"
     (leg / "genome").mkdir(parents=True)
-    (leg / "genome" / "concept_map.md").write_text("# Concept\n", encoding="utf-8")
-    tet = cs.resolve_tetralogy_files_impl(idx, leg)
-    assert tet["is_legacy_genome"] is True and "repo_map.md" in tet["missing_files"]
-    cf = cs.get_persistent_cache_file_impl(reg_mod.NKRegistryIndexer, hub)
-    cf.parent.mkdir(parents=True, exist_ok=True)
-    cf.write_text("[1, 2]", encoding="utf-8")
-    cs.load_persistent_hash_cache_impl(reg_mod.NKRegistryIndexer, hub)
-    cs.save_persistent_hash_cache_impl(reg_mod.NKRegistryIndexer, hub)
-    assert cf.is_file()
+    g_dir, is_leg = idx.resolve_genome_dir(leg)
+    assert (is_leg, g_dir) == (True, leg / "genome")
 
 
 @pytest.mark.integration
 def test_g3_int_governance_verify_and_shards_rehydrate(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-034] [C-039] Copre governance_and_verify (_verify_shards_budget, integrity, contracts) e shards_rehydrate."""
-    from _internal.nk_registry_indexer import governance_and_verify as gv, shards_rehydrate as sr
+    """[C-034] [C-039] Copre registry_core (_verify_shards_budget, integrity) e cli.rehydrate_manifest_from_shards."""
+    from _internal.nk_session_handoff import cli as sr
 
-    mod = load_nk_script_module("nk_registry_indexer")
+    mod = load_nk_script_module("nk_session_handoff")
     hub, _ = _setup_manifest_hub(tmp_path)
     (hub / "scripts" / "schemas").mkdir(parents=True)
     (hub / "scripts" / "_internal" / "demo").mkdir(parents=True)
@@ -1071,15 +974,7 @@ def test_g3_int_governance_verify_and_shards_rehydrate(tmp_path: Path, isolated_
     assert "DOM-00.json mancante" in joined
     assert "supera il limite" in joined
     assert "mancanti da internal_integrity_index.json" in joined or "Drift SHA-256" in joined
-    assert "nk_catalog_contracts.py mancante" in joined
-
-    iss_bad: list[str] = []
-    (hub / "nk_tracking" / "internal_integrity_index.json").write_text("{corrupt", encoding="utf-8")
-    gv._verify_shards_budget(idx, {"genome_dir": str(tmp_path / "no_genome")}, iss_bad)
-    assert gv._load_recorded_integrity_files(idx, iss_bad) is None
-    (hub / "nk_tracking" / "internal_integrity_index.json").write_text("[]", encoding="utf-8")
-    assert gv._load_recorded_integrity_files(idx, iss_bad) is None
-    assert "internal_integrity_index.json illeggibile" in iss_bad[0]
+    assert idx._verify_shards_budget(tmp_path / "no_genome") == []
 
     stg_mf = hub / ".staging" / "nk_genome" / "nk_registry_manifest.json"
     stg_mf.parent.mkdir(parents=True)
@@ -1096,15 +991,17 @@ def test_g3_int_governance_verify_and_shards_rehydrate(tmp_path: Path, isolated_
 
 @pytest.mark.integration
 def test_g3_int_skills_scan_staging_and_facade_resolver(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] [C-036] Copre skills_scan, facade_resolver e hygiene_filter/hygiene_paths."""
-    from _internal.ast_repo_mapper import facade_resolver as fr
-    from _internal.nk_registry_indexer import hygiene_filter as hf, hygiene_paths as hp, skills_scan as ss
+    """[C-033] [C-036] Copre _collect_priority_skills, generator e scan_global_hygiene_profile."""
+    from _internal.ast_repo_mapper import generator as fr
+    from _internal.nk_session_handoff import registry_core as rc
 
-    empty_idx = type("I", (), {"workspace_root": tmp_path / "no1", "stage_dir": tmp_path / "no2", "_load_staging_deleted_paths": lambda self: {".agents/skills/DelSk/SKILL.md"}})()
+    (tmp_path / "no1" / ".staging").mkdir(parents=True)
+    (tmp_path / "no1" / ".staging" / ".deleted_files.json").write_text(json.dumps([".agents/skills/DelSk/SKILL.md"]), encoding="utf-8")
     (tmp_path / "no1" / ".agents" / "skills" / "DelSk").mkdir(parents=True)
     (tmp_path / "no1" / ".agents" / "skills" / "DelSk" / "SKILL.md").write_text("---\nname: DelSk\n---\n", encoding="utf-8")
     (tmp_path / "no1" / ".agents" / "skills" / "NoMdSk").mkdir(parents=True)
-    assert ss.collect_priority_skills_impl(empty_idx) == {}
+    empty_idx = rc.NKRegistryIndexer(workspace_root=tmp_path / "no1", global_config_dir=tmp_path / "no_g")
+    assert empty_idx._collect_priority_skills() == {}
 
     ws = tmp_path / "fr_ws"
     pkg = ws / "scripts" / "_internal" / "pkg"
@@ -1125,32 +1022,23 @@ def test_g3_int_skills_scan_staging_and_facade_resolver(tmp_path: Path, isolated
     assert fr.is_file_stamp_valid(fac, "bad_int", 1, "a") is False  # type: ignore[arg-type]
     assert fr.is_file_stamp_valid(tmp_path / "no_stamp.py", 1, 1, "a") is False
 
-    gcfg = tmp_path / "hy_gcfg"
-    assert hp.apply_global_filter_impl(type("X", (), {"global_config_dir": gcfg / "missing", "workspace_root": ws})())["applied"] is False
-    (gcfg / "plugins" / "p_dis").mkdir(parents=True)
-    (gcfg / "plugins" / "p_dis" / "plugin.json").write_text('{"disabled": true}', encoding="utf-8")
-    (gcfg / "config.json").write_text('["not-a-dict"]', encoding="utf-8")
-    assert "p_dis" in hf._collect_disabled_plugins(gcfg, readonly_flag=True)
-    q_res = hp._update_global_config_json(gcfg / "config.json", ("p_dis",))
-    mod_ri = load_nk_script_module("nk_registry_indexer")
+    mod_ri = load_nk_script_module("nk_session_handoff")
     gws = ws / ".gemini"
     idx_ws = mod_ri.NKRegistryIndexer(workspace_root=ws, global_config_dir=gws)
     (gws / "skills" / idx_ws.GCP_DATA_SKILLS[0]).mkdir(parents=True)
     (gws / "skills" / idx_ws.GCP_DATA_SKILLS[0] / "SKILL.md").write_text("---\nname: g\n---\n", encoding="utf-8")
     (gws / "plugins" / "science").mkdir(parents=True)
     (gws / "plugins" / "science" / "plugin.json").write_text('{"name":"science"}', encoding="utf-8")
-    (gws / "config.json").write_text('["corrupt"]', encoding="utf-8")
-    ws_flt = hp.apply_global_filter_impl(idx_ws)
-    hp_checks = [q_res[0] and q_res[1] is not None, ws_flt["applied"], ws_flt["read_only"], ws_flt["moved_gcp_skills"] >= 1, ws_flt.get("config_corrupt", False)]
-    assert hp_checks == [True, True, False, True, True]
+    hyg = idx_ws.scan_global_hygiene_profile(1)
+    assert (hyg["config_exists"], hyg["external_skills_count"] >= 1, hyg["context_pollution_detected"]) == (True, True, True)
 
 
 @pytest.mark.integration
 def test_g3_int_polyglot_cache_and_script_facade_attrs(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033] [C-035] Copre __getattr__/__dir__, AtomicCacheManager e nk_registry_indexer.main CLI."""
-    from _internal.ast_repo_mapper.polyglot_and_cache import AtomicCacheManager
+    """[C-033] [C-035] Copre __getattr__/__dir__, AtomicCacheManager e nk_session_handoff.main CLI."""
+    from _internal.ast_repo_mapper import AtomicCacheManager
 
-    reg_mod = load_nk_script_module("nk_registry_indexer")
+    reg_mod = load_nk_script_module("nk_session_handoff")
     boot_mod = load_nk_script_module("nk_session_bootstrap")
 
     assert "NKRegistryIndexer" in reg_mod.__dir__() and reg_mod.DOMAIN_TAXONOMY is not None
@@ -1165,9 +1053,9 @@ def test_g3_int_polyglot_cache_and_script_facade_attrs(tmp_path: Path, isolated_
     assert AtomicCacheManager.load_safe(nested_c)["k"] == "v"
 
     hub, _ = _setup_manifest_hub(tmp_path)
-    rc_f, out_f, _ = call_script_main_captured(reg_mod, ["--root", str(hub), "--apply-global-filter", "--json"])
+    rc_f, out_f, _ = call_script_main_captured(reg_mod, ["--root", str(hub), "--sync-registry", "--verify-registry", "--json"])
 
-    from _internal.ast_repo_mapper.models import SymbolGraph, SymbolNode, SymbolType
+    from _internal.ast_repo_mapper import SymbolGraph, SymbolNode, SymbolType
     from _internal.ast_repo_mapper.ranking_and_slicing import KarpathySurgicalSlicer
     import io, sys as _sys
 
@@ -1198,29 +1086,35 @@ def test_g3_int_polyglot_cache_and_script_facade_attrs(tmp_path: Path, isolated_
 @pytest.mark.integration
 def test_g3_somega_m16_m17_and_single_ssot_agents(tmp_path: Path, isolated_nk_env: Path) -> None:
     """[S-OMEGA] Copre M-16 root_bridge parity, M-17 manifest <=3150B e Single-SSOT 6 agenti plugins/nk-gate/agents."""
-    from _internal.nk_common.constants import VERSION
-    from _internal.preflight_health_check import ssot_governance as sg
+    from _internal.nk_common.catalog import get_catalog_counts
+    from _internal.nk_common import VERSION
+    from _internal.nk_session_bootstrap import preflight_ssot as sg
 
-    hub = _setup_registry_hub(tmp_path)
+    hub = tmp_path / "NK_Hub"
+    sk_dir = hub / ".agents" / "skills" / "NK-Builder-Skill"
+    sk_dir.mkdir(parents=True)
+    (sk_dir / "SKILL.md").write_text('---\nname: "NK-Builder-Skill"\nversion: "1.0.0-Generation"\ndomain_id: "DOM-03"\ntools: [read_file]\nenable_mcp_tools: false\n---\n# Builder\n', encoding="utf-8")
+    (hub / "scripts").mkdir()
+    (hub / "scripts" / "sample_tool.py").write_text('"""Sample tool.\n@domain_id: DOM-03\n"""\n\ndef run() -> int:\n    return 1\n', encoding="utf-8")
+    (hub / "nk_genome").mkdir()
     ag_dir = hub / ".agents" / "plugins" / "nk-gate" / "agents"
     ag_dir.mkdir(parents=True)
     for idx_a in range(6):
         (ag_dir / f"NK-Agent-{idx_a}.md").write_text(f"---\nname: NK-Agent-{idx_a}\ntools: [read_file]\nenable_mcp_tools: false\n---\n", encoding="utf-8")
     (hub / "nk_docs_and_setup").mkdir()
-    cnt = sg.get_catalog_counts(hub)
+    cnt = get_catalog_counts(hub)
     doc_txt = f"Version `{VERSION}` | `{cnt['skills']}` `skill` | `{cnt['agents']}` `sub-agenti` | `{cnt['dashboard_nodes']}` `nodi`\n"
     (hub / "nk_docs_and_setup" / "root_bridge_AGENTS.md").write_text(doc_txt, encoding="utf-8")
-    rb_p = tmp_path / "root_AGENTS.md"
+    rb_p = tmp_path / ".agents" / "AGENTS.md"
+    rb_p.parent.mkdir(parents=True)
     rb_p.write_bytes(doc_txt.replace("\n", "\r\n").encode("utf-8"))
 
     chk = SimpleNamespace(workspace_root=hub, stage_dir=hub / ".staging", _resolve_overlay_file=lambda rel: sg.resolve_overlay_file(hub, rel))
-    miss_ok: list[str] = []
-    sg._check_root_bridge_parity(chk, rb_p, miss_ok)
+    _, miss_ok = sg._check_root_bridge_parity(chk)
     rb_p.write_text(doc_txt + "drift\n", encoding="utf-8")
-    miss_bad: list[str] = []
-    sg._check_root_bridge_parity(chk, rb_p, miss_bad)
+    _, miss_bad = sg._check_root_bridge_parity(chk)
 
-    idx = load_nk_script_module("nk_registry_indexer").NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
+    idx = load_nk_script_module("nk_session_handoff").NKRegistryIndexer(workspace_root=hub, global_config_dir=tmp_path / "gcfg")
     sync_res = idx.sync()
     mf_p = hub / "nk_genome" / "nk_registry_manifest.json"
     mf_data = json.loads(mf_p.read_text(encoding="utf-8"))

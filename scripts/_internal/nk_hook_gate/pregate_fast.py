@@ -1,4 +1,4 @@
-"""Pre-gate veloce pure-stdlib (PreToolUse RO e Stop pulito) per nk_hook_gate."""
+"""Pre-gate veloce, parser CLI e JSON pure-stdlib (PreToolUse RO e Stop pulito) per nk_hook_gate."""
 
 from __future__ import annotations
 
@@ -7,7 +7,20 @@ import sys
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any, Dict, Optional
+    from typing import Any, Dict, Optional, Sequence
+
+_VALID_SUBCOMMANDS = frozenset(("probe", "session-start", "write-gate", "fasttrack", "integrity", "stop-evidence", "pre-invocation"))
+_BOOL_FLAGS = {
+    "--shadow": "shadow", "--enforce-stop": "enforce_stop", "--native-contract": "native_contract",
+    "--strict-external": "strict_external", "--init": "init", "--check": "check", "--ro-only": "ro_only",
+}
+_VAL_FLAGS = {
+    "--event": "event", "--conversation-id": "conversation_id", "--project-root": "project_root",
+    "--target": "target", "--command": "command", "--content": "content", "--transcript": "transcript",
+}
+_JSON_WS = " \t\r\n"
+_FAST_JSON_LITS = {"t": ("true", True), "f": ("false", False), "n": ("null", None)}
+_FAST_JSON_ERR = object()
 
 _PREGATE_RO_TOOLS = frozenset(("read_file", "view_file", "view_file_outline", "view_code_item", "list_dir", "find_by_name", "grep_search"))
 _PREGATE_PATH_KEYS = (
@@ -24,13 +37,232 @@ _PREGATE_UNSAFE_KEYS = frozenset((
     "ToolName", "mcp_tool_name", "mcpToolName",
 ))
 _PREGATE_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "glob", "Query", "query")
-_PREGATE_SENSITIVE = (".gemini", "gemini", "holdout", "oracle_lock", "nk_tracking", "nk proget/online", "appdata", "nk_holdout", "%temp%", "~", "%", "$", "..", ".key", ".pem", ".env")
+_PREGATE_SENSITIVE = (
+    ".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock",
+    "nk_tracking", "commit_train", "tensor_sessions", "nk proget/online", "appdata",
+    "nk_holdout", "%temp%", "~", "%", "$", "..", ".ssh", ".aws", ".gnupg",
+    "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env",
+)
 _PREGATE_EX06_ENV = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_GOVERNANCE_HMAC_KEY_PATH",
     "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH",
     "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH",
 )
 _STOP_CERT_HINTS = ("converged_optimal", "pass", "verified", "fail", "exit")
+
+
+class _HookCliArgs:
+    """Contenitore leggero per argomenti CLI senza importare types o argparse."""
+
+    def __init__(self) -> None:
+        self.subcommand = "probe"
+        self.event = "Unknown"
+        self.conversation_id: Optional[str] = None
+        self.project_root: Optional[str] = None
+        self.transcript: Optional[str] = None
+        self.shadow = False
+        self.enforce_stop = False
+        self.native_contract = False
+        self.strict_external = False
+        self.ro_only = False
+        self.target = ""
+        self.command = ""
+        self.content = ""
+        self.init = False
+        self.check = False
+
+
+def _argparse_fallback_help(argv: Optional[Sequence[str]]) -> Any:
+    """Carica argparse solo per -h/--help o errori CLI preservando l'output standard."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="NK Hub Generation Fast Stdlib Hook Gate V2")
+    parser.add_argument("subcommand", nargs="?", default="probe", choices=("probe", "session-start", "write-gate", "fasttrack", "stop-evidence", "integrity", "pre-invocation"))
+    parser.add_argument("--event", type=str, default="Unknown")
+    parser.add_argument("--conversation-id", type=str, default=None)
+    parser.add_argument("--project-root", type=str, default=None)
+    parser.add_argument("--transcript", type=str, default=None)
+    parser.add_argument("--target", type=str, default="")
+    parser.add_argument("--command", type=str, default="")
+    parser.add_argument("--content", type=str, default="")
+    parser.add_argument("--init", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--strict-external", action="store_true")
+    parser.add_argument("--ro-only", action="store_true")
+    parser.add_argument("--native-contract", action="store_true")
+    parser.add_argument("--shadow", action="store_true")
+    parser.add_argument("--enforce-stop", action="store_true")
+    return parser.parse_args(argv)
+
+
+def _parse_hook_cli_args(argv: Optional[Sequence[str]]) -> Any:
+    """Analizza gli argomenti CLI senza importare argparse nei percorsi caldi su Python 3.14."""
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if "-h" in tokens or "--help" in tokens:
+        return _argparse_fallback_help(tokens)
+    parsed = _HookCliArgs()
+    seen_pos, i, n = False, 0, len(tokens)
+    while 0 <= i < n:
+        tok = tokens[i]
+        if tok in _BOOL_FLAGS:
+            setattr(parsed, _BOOL_FLAGS[tok], True)
+            i += 1
+            continue
+        key, eq, val = tok.partition("=")
+        if (attr := _VAL_FLAGS.get(key)) is not None:
+            if eq:
+                setattr(parsed, attr, val)
+                i += 1
+            elif i + 1 < n:
+                setattr(parsed, attr, tokens[i + 1])
+                i += 2
+            else:
+                return _argparse_fallback_help(tokens)
+            continue
+        if not seen_pos and tok in _VALID_SUBCOMMANDS:
+            parsed.subcommand, seen_pos = tok, True
+            i += 1
+            continue
+        return _argparse_fallback_help(tokens)
+    return parsed
+
+
+def _pregate_restore_stdin(raw_stdin: str) -> None:
+    """Ripristina sys.stdin per il fallback sul percorso lento."""
+    import io
+
+    sys.stdin = io.StringIO(raw_stdin)
+
+
+def _pregate_read_stdin_raw() -> Optional[str]:
+    """Legge stdin grezzo una sola volta senza fallire su pipe Windows."""
+    try:
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            raw_b = buf.read()
+            return raw_b.decode("utf-8", errors="replace") if isinstance(raw_b, (bytes, bytearray)) else str(raw_b or "")
+        return sys.stdin.read()
+    except OSError:
+        return None
+
+
+def _fast_json_skip_ws(s: str, i: int, n: int) -> int:
+    while 0 <= i < n and s[i] in _JSON_WS:
+        i += 1
+    return i
+
+
+def _fast_json_parse_obj(s: str, i: int, n: int, scan_fn: Any) -> tuple[dict[str, Any], int]:
+    obj: dict[str, Any] = {}
+    i = _fast_json_skip_ws(s, i + 1, n)
+    if i < n and s[i] == "}":
+        return obj, i + 1
+    while 0 <= i < n:
+        if s[i] != '"':
+            raise ValueError("expected key")
+        key, i = scan_fn(s, i + 1, True)
+        i = _fast_json_skip_ws(s, i, n)
+        if i >= n or s[i] != ":":
+            raise ValueError("expected :")
+        val, i = _fast_json_parse_val(s, _fast_json_skip_ws(s, i + 1, n), n, scan_fn)
+        obj[key] = val
+        i = _fast_json_skip_ws(s, i, n)
+        if i < n and s[i] == ",":
+            i = _fast_json_skip_ws(s, i + 1, n)
+            continue
+        if i < n and s[i] == "}":
+            return obj, i + 1
+        raise ValueError("expected , or }")
+    raise ValueError("unterminated object")
+
+
+def _fast_json_parse_arr(s: str, i: int, n: int, scan_fn: Any) -> tuple[list[Any], int]:
+    arr: list[Any] = []
+    i = _fast_json_skip_ws(s, i + 1, n)
+    if i < n and s[i] == "]":
+        return arr, i + 1
+    while 0 <= i < n:
+        val, i = _fast_json_parse_val(s, i, n, scan_fn)
+        arr.append(val)
+        i = _fast_json_skip_ws(s, i, n)
+        if i < n and s[i] == ",":
+            i = _fast_json_skip_ws(s, i + 1, n)
+            continue
+        if i < n and s[i] == "]":
+            return arr, i + 1
+        raise ValueError("expected , or ]")
+    raise ValueError("unterminated array")
+
+
+def _fast_json_parse_num(s: str, i: int, n: int) -> tuple[Any, int]:
+    j = i + 1
+    while 0 <= j < n and s[j] in "0123456789.eE+-":
+        j += 1
+    num_s = s[i:j]
+    return (float(num_s) if ("." in num_s or "e" in num_s or "E" in num_s) else int(num_s)), j
+
+
+def _fast_json_parse_val(s: str, i: int, n: int, scan_fn: Any) -> tuple[Any, int]:
+    if i >= n:
+        raise ValueError("unexpected eof")
+    ch = s[i]
+    if ch == '"':
+        return scan_fn(s, i + 1, True)
+    if ch == "{":
+        return _fast_json_parse_obj(s, i, n, scan_fn)
+    if ch == "[":
+        return _fast_json_parse_arr(s, i, n, scan_fn)
+    if ch in _FAST_JSON_LITS:
+        lit, val = _FAST_JSON_LITS[ch]
+        if s.startswith(lit, i):
+            return val, i + len(lit)
+    if ch == "-" or ("0" <= ch <= "9"):
+        return _fast_json_parse_num(s, i, n)
+    raise ValueError("invalid json")
+
+
+def _try_fast_json_dict(cleaned: str) -> Any:
+    try:
+        import _json
+
+        val, end_i = _fast_json_parse_val(cleaned, 0, len(cleaned), _json.scanstring)
+        if end_i == len(cleaned):
+            return val if isinstance(val, dict) else None
+    except (ValueError, IndexError, TypeError):
+        return _FAST_JSON_ERR
+    return _FAST_JSON_ERR
+
+
+def _pregate_parse_payload(raw_stdin: str) -> Optional[Dict[str, Any]]:
+    """Decodifica il payload JSON su dict evitando il caricamento di json sul percorso veloce."""
+    cleaned = raw_stdin.lstrip("\ufeff").strip()
+    if not cleaned:
+        return None
+    if cleaned == "{}":
+        return {}
+    fast_res = _try_fast_json_dict(cleaned)
+    if fast_res is not _FAST_JSON_ERR:
+        return fast_res
+    try:
+        import json
+
+        payload = json.loads(cleaned)
+        return payload if isinstance(payload, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _resolve_prod_scripts_dir() -> str:
+    """Risolve la directory scripts di produzione partendo dal percorso reale del modulo."""
+    script_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    parent_dir = os.path.dirname(script_dir)
+    grand_dir = os.path.dirname(parent_dir)
+    great_dir = os.path.dirname(grand_dir)
+    if os.path.basename(parent_dir) == ".staging":
+        return os.path.join(grand_dir, "scripts")
+    if os.path.basename(grand_dir) == "lanes" and os.path.basename(great_dir) == ".staging":
+        return os.path.join(os.path.dirname(great_dir), "scripts")
+    return script_dir
 
 
 def _active_sensitive_markers() -> tuple[str, ...]:
@@ -43,8 +275,6 @@ def _active_sensitive_markers() -> tuple[str, ...]:
 
 
 def _prod_scripts_dir_fallback() -> str:
-    from _internal.nk_hook_gate.pregate_json_cli import _resolve_prod_scripts_dir
-
     return _resolve_prod_scripts_dir()
 
 
@@ -58,16 +288,26 @@ def _pregate_is_reparse(path_str: str) -> bool:
         return False
 
 
-def _pregate_has_sensitive_text(text: str) -> bool:
+def _pregate_hits_env_prefix(low: str) -> bool:
+    for env_k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"):
+        ev = os.environ.get(env_k, "").strip()
+        if not ev:
+            continue
+        ev_low = os.path.realpath(ev).replace("\\", "/").lower().rstrip("/")
+        if ev_low and (low == ev_low or low.startswith(ev_low + "/")):
+            return True
+    return False
+
+
+def _pregate_has_sensitive_text(text: str, *, check_nk_hub: bool = False) -> bool:
     low = text.replace("\\", "/").lower()
     if any(mk in low for mk in _active_sensitive_markers()):
         return True
-    for env_k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"):
-        if ev := os.environ.get(env_k, "").strip():
-            ev_low = os.path.realpath(ev).replace("\\", "/").lower().rstrip("/")
-            if ev_low and (low == ev_low or low.startswith(ev_low + "/")):
-                return True
-    return False
+    if "appdata/local/nk_hub" in low or "local/nk_hub" in low:
+        return True
+    if check_nk_hub and "nk_hub" in low:
+        return True
+    return _pregate_hits_env_prefix(low)
 
 
 def _pregate_normalize_raw_path(raw_val: Any) -> Optional[str]:
@@ -100,11 +340,12 @@ def _pregate_is_safe_path(raw_val: Any, ws_norm: str, ws_real_nc: str) -> bool:
         return False
     abs_p = os.path.normpath(os.path.abspath(p if os.path.isabs(p) else os.path.join(ws_norm, p)))
     real_p = os.path.realpath(abs_p)
-    if os.path.normcase(real_p) != os.path.normcase(abs_p) or _pregate_has_sensitive_text(real_p):
-        return False
     real_nc = os.path.normcase(real_p)
     ws_pfx = ws_real_nc.rstrip(os.sep) + os.sep
     if real_nc != ws_real_nc and not real_nc.startswith(ws_pfx):
+        return False
+    rel_sub = real_nc[len(ws_pfx):] if real_nc.startswith(ws_pfx) else ""
+    if os.path.normcase(real_p) != os.path.normcase(abs_p) or _pregate_has_sensitive_text(rel_sub or real_p, check_nk_hub=bool(rel_sub)):
         return False
     return not _pregate_has_ancestor_reparse(abs_p, ws_real_nc)
 
@@ -171,14 +412,12 @@ def _try_pregate_ro_allow(args: Any) -> Optional[int]:
     """Zero-import fast pre-gate per read-only PreToolUse su path sicuri nel workspace."""
     if not _pregate_cli_eligible(args):
         return None
-    from _internal.nk_hook_gate import pregate_json_cli as _pjc
-
-    if (raw_stdin := _pjc._pregate_read_stdin_raw()) is None:
+    if (raw_stdin := _pregate_read_stdin_raw()) is None:
         return None
-    if (payload := _pjc._pregate_parse_payload(raw_stdin)) is not None and _pregate_allow_payload(args, payload):
-        print('{"decision": "allow"}' if args.native_contract else "{}")
+    if (payload := _pregate_parse_payload(raw_stdin)) is not None and _pregate_allow_payload(args, payload):
+        print('{"decision": "allow"}' if args.native_contract else '{"allowed": true}')
         return 0
-    _pjc._pregate_restore_stdin(raw_stdin)
+    _pregate_restore_stdin(raw_stdin)
     return None
 
 
@@ -287,21 +526,19 @@ def _try_pregate_stop_fast(args: Any) -> Optional[int]:
     """Zero-import fast pre-gate per Stop pulito privo di claim certificativi, retry o code attive."""
     if args.subcommand != "stop-evidence" or args.event != "Stop" or args.shadow or os.environ.get("NK_HOOK_DEBUG", "").strip():
         return None
-    from _internal.nk_hook_gate import pregate_json_cli as _pjc
-
-    if (raw_stdin := _pjc._pregate_read_stdin_raw()) is None:
+    if (raw_stdin := _pregate_read_stdin_raw()) is None:
         return None
-    if (payload := _pjc._pregate_parse_payload(raw_stdin)) is None or (hdir := _pregate_resolve_hooks_dir()) is None:
-        _pjc._pregate_restore_stdin(raw_stdin)
+    if (payload := _pregate_parse_payload(raw_stdin)) is None or (hdir := _pregate_resolve_hooks_dir()) is None:
+        _pregate_restore_stdin(raw_stdin)
         return None
     conv_id, is_def = _pregate_stop_cid(args, payload)
     if os.path.exists(os.path.join(hdir, f"stop_retry_{conv_id}.json")) or os.path.exists(os.path.join(hdir, f"queue_cont_{conv_id}.json")):
-        _pjc._pregate_restore_stdin(raw_stdin)
+        _pregate_restore_stdin(raw_stdin)
         return None
     term_reason, cont_active, fully_idle = _stop_extract_meta(payload)
     if _stop_is_early_allow(term_reason, cont_active):
         return _emit_stop_allow(args.native_contract)
     if _stop_needs_slow_path(conv_id, is_def, term_reason, cont_active, fully_idle, payload):
-        _pjc._pregate_restore_stdin(raw_stdin)
+        _pregate_restore_stdin(raw_stdin)
         return None
     return _emit_stop_allow(args.native_contract)

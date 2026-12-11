@@ -1,79 +1,345 @@
-"""Classificazione principale dei target protetti, CommandContext v5, Online/EX-06 e shell."""
+"""Classificazione principale dei target protetti, CommandContext v5, pytest isolato, Online/EX-06 e AST inline."""
 
 from __future__ import annotations
 
+import os
+import re
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_hook_gate.ast_sink_guard import expand_temp_env_vars
-from _internal.nk_hook_gate.classifier_redirections import (
-    _check_inline_python_ast_blocks,
-    _classify_non_redirection_write_targets,
-    _classify_redirection_target_violation,
-    _extract_candidate_write_targets,  # noqa: F401
-    _looks_like_write_path_candidate,  # noqa: F401
-)
-from _internal.nk_hook_gate.command_context import CommandContext, build_command_context
+from _internal.nk_common import NK_LOCK_FILENAMES
+from _internal.nk_hook_gate import CommandContext, build_command_context, expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
-    _DESTRUCTIVE_GIT_RE,
-    _DYNAMIC_PS_EXEC_RE,
-    _ENCODED_CMD_RE,
-    _FS_PATH_PREFIX_RE,
-    _PROTECTED_DIR_CMD_RE,
-    _PS_COMMAND_WRAPPER_RE,
-    _SHELL_CMD_START_RE,
-    _WORKSPACE_ROOT,
-    _strip_wrapping_quotes,
-    extract_cd_target,  # noqa: F401
+    _CD_SHELL_VERBS, _DESTRUCTIVE_GIT_RE, _DYNAMIC_PS_EXEC_RE, _ENCODED_CMD_RE, _FS_PATH_PREFIX_RE,
+    _PROTECTED_DIR_CMD_RE, _PS_COMMAND_WRAPPER_RE, _PYTEST_CLOUD_DRIVE_MARKERS,
+    _PYTEST_ISOLATED_SAFE_RUNNERS, _PYTEST_TEMP_SAFE_MARKERS, _SHELL_CMD_START_RE,
+    _UNSTAGE_CODE_DIR_CMD_RE, _WORKSPACE_ROOT, _strip_wrapping_quotes, extract_cd_target, has_stdin_shell_exec,
 )
-from _internal.nk_hook_gate.constants_patterns import has_stdin_shell_exec
-from _internal.nk_hook_gate.guard_helpers_v4 import check_unbalanced_quotes_fail_closed
 from _internal.nk_hook_gate.path_safety import (
-    _deny_local_appdata_nk,
-    _deny_online_readonly,
-    _has_ancestor_reparse_escape,
-    _has_ntfs_ads_stream,
-    _is_nk_proget_online_target,
-    _is_protected_local_appdata_nk_path,
-    _is_safe_redirection_target,
-    _is_valid_staging_path,
-    _is_whitelisted_outside_staging,
-    _resolve_target_path,
-    _sanitize_staged_tokens_in_cmd,
+    _canonical_path, _classify_redirection_target_violation, _cmd_mentions_nk_proget_online,
+    _cmd_mentions_protected_local_appdata, _deny_local_appdata_nk, _deny_online_readonly,
+    _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_nk_proget_online_target,
+    _is_protected_local_appdata_nk_path, _is_safe_redirection_target, _is_temp_root_path,
+    _is_valid_staging_path, _is_whitelisted_outside_staging, _resolve_effective_hub_root,
+    _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
-from _internal.nk_hook_gate.target_classifier_helpers import (  # noqa: F401
-    _CD_INLINE_PREFIXES,
-    _CD_SKIP_FLAGS,
-    _LOCK_NAMES,
-    _ONLINE_GIT_WRITE_RE,
-    _ONLINE_MUTATING_SCRIPT_RE,
-    _ONLINE_ORACLE_WRITE_RE,
-    _ORACLE_LOCK_FREEZE_RE,
-    _ORACLE_LOCK_VERIFY_RE,
-    _PLATFORM_CMD_PYTEST_RE,
-    _PYTEST_DIRECT_CMD_RE,
-    _check_cmd_online_mutation,
-    _classify_gov_target_artifact,
-    _classify_isolated_pytest_violation,
-    _classify_oracle_lock_cli_cmd,
-    _classify_oracle_lock_seg,
-    _classify_shell_gov_artifact_write,
-    _find_seg_python_script,
-    _has_online_mut_trigger,
-    _invoked_safe_runner_basename,
-    _is_safe_temp_git_segment,
-    _is_temp_root_path,
-    _pick_oracle_lock_verdict,
-    _segment_targets_temp_isolated,
-    _segments_cd_into_online,
-    _strip_invoked_python_script_path,
-    _strip_verified_inline_py_c,
-)
+from _internal.nk_hook_gate.shell_tokenize import check_unbalanced_quotes_fail_closed
 from _internal.nk_hook_gate.turbo_policy_guard import (
-    check_shell_confidentiality_and_turbo,
-    is_nk_hooks_write_target,
-    is_out_of_workspace_write_denied,
+    check_shell_confidentiality_and_turbo, is_nk_hooks_write_target, is_out_of_workspace_write_denied,
 )
+
+_PYTEST_DIRECT_CMD_RE = re.compile(
+    r"(?:^|[;&|(\n\r]\s*|&&\s*|\|\|\s*)(?:[\"']?[^\s\"';|&]*[/\\])?pytest(?:\.exe)?(?=$|\s)|(?:^|\s)-m\s+pytest(?=$|\s)",
+    re.IGNORECASE,
+)
+_PLATFORM_CMD_PYTEST_RE = re.compile(r"--cmd(?:=|\s+)[\"']?[^\n\"']*?\bpytest(?:\.exe)?(?=$|\s)", re.IGNORECASE)
+_ONLINE_MUTATING_SCRIPT_RE = re.compile(r"\b(?:win32_2pc_engine(?:\.py)?|nk_session_bootstrap(?:\.py)?[^\n;|&]*--scaffold-external|external_project_scaffolder(?:\.py)?)\b", re.IGNORECASE)
+_ONLINE_GIT_WRITE_RE = re.compile(r"\bgit(?:\.exe)?\b[^\n;|&]*\b(?:add|commit|rm|mv|checkout|restore|reset|clean|merge|rebase|apply|stash|cherry-pick|push|pull|fetch)\b", re.IGNORECASE)
+_ONLINE_ORACLE_WRITE_RE = re.compile(r"\boracle-lock\b[^\n;|&]*\b(?:freeze|create)\b", re.IGNORECASE)
+_ORACLE_LOCK_FREEZE_RE = re.compile(r"\boracle-lock\b[^\n;|&]*?\b(?:freeze|create)(?=$|\s)", re.IGNORECASE)
+_ORACLE_LOCK_VERIFY_RE = re.compile(r"\boracle-lock\b[^\n;|&]*?\bverify(?=$|\s)", re.IGNORECASE)
+_LOCK_NAMES = tuple(name.lower() for name in NK_LOCK_FILENAMES)
+_CD_SKIP_FLAGS = frozenset(("/d", "-path", "-literalpath", "-lp", "-p"))
+_CD_INLINE_PREFIXES = ("-path:", "-literalpath:", "-lp:", "-path=", "-literalpath=", "-lp=")
+_PY_VERBS_SET = ("python", "python3", "py", "pythonw", "pyw", "python3w")
+_WG_FORWARD_EXPORTS = frozenset(("_classify_non_redirection_write_targets", "_extract_candidate_write_targets", "_looks_like_write_path_candidate"))
+
+
+def __getattr__(name: str) -> Any:
+    if name in _WG_FORWARD_EXPORTS:
+        from _internal.nk_hook_gate import write_gate as _wg
+        return getattr(_wg, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _find_seg_python_script(seg: str) -> Optional[tuple[List[tuple[str, str, bool]], int, str]]:
+    """Individua token, indice e path normalizzato dello script Python invocato nel segmento."""
+    from _internal.nk_hook_gate.shell_parser import _find_invoked_script_index, _norm_cmd_verb, _tokenize_shell_tokens
+
+    if not (tokens := _tokenize_shell_tokens(seg)):
+        return None
+    words = [u for _, u, _ in tokens]
+    first_idx = 1 if words and words[0] == "&" else 0
+    v0 = _norm_cmd_verb(words[first_idx]) if first_idx < len(words) else ""
+    if v0 not in _PY_VERBS_SET:
+        return None
+    s_idx = _find_invoked_script_index(words, first_idx, v0)
+    return (tokens, s_idx, _strip_wrapping_quotes(words[s_idx]).replace("\\", "/").lower()) if (s_idx is not None and s_idx < len(tokens)) else None
+
+
+def _invoked_safe_runner_basename(seg: str) -> str:
+    """Restituisce il basename esatto dello script sicuro invocato, escludendo argomenti o path Temp."""
+    if (hit := _find_seg_python_script(seg)) is None:
+        return ""
+    _, _, sc_norm = hit
+    if not sc_norm.endswith(".py") or any(bad in sc_norm for bad in ("..", "scratch/", "%temp%", "%tmp%", "$env:temp", "$env:tmp", "/tmp/", "appdata/local/temp", "nk_sandbox_")):
+        return ""
+    return "" if ("/" in sc_norm and not (sc_norm.startswith("scripts/") or "/scripts/" in sc_norm)) else os.path.basename(sc_norm)
+
+
+def _strip_invoked_python_script_path(cmd_text: str) -> str:
+    """Esclude il path dello script Python invocato sotto scripts/ prima del controllo dir protette."""
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments
+
+    if not (segs := _split_shell_segments(cmd_text)):
+        return cmd_text
+    cleaned_segs: List[str] = []
+    for seg in segs:
+        hit = _find_seg_python_script(seg)
+        if hit is not None:
+            tokens, s_idx, sc_norm = hit
+            if sc_norm.endswith(".py") and ".." not in sc_norm and "scratch/" not in sc_norm and (sc_norm.startswith("scripts/") or "/scripts/" in sc_norm):
+                raw_toks = [raw for raw, _, _ in tokens]
+                raw_toks[s_idx] = "__invoked_py_script__"
+                cleaned_segs.append(" ".join(raw_toks))
+                continue
+        cleaned_segs.append(seg)
+    return " ; ".join(cleaned_segs)
+
+
+def _strip_verified_inline_py_c(seg: str) -> str:
+    """Sostituisce i token payload python -c gia verificati via AST prima della scansione dir protette."""
+    from _internal.nk_hook_gate import extract_python_inline_c_payloads
+    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
+
+    tokens = _tokenize_shell_tokens(seg)
+    if not tokens:
+        return seg
+    payloads, skip_c_indices = extract_python_inline_c_payloads(tokens)
+    if not payloads or not skip_c_indices:
+        return seg
+    return " ".join("__verified_py_c__" if idx in skip_c_indices else raw for idx, (raw, _, _) in enumerate(tokens))
+
+
+def _extract_git_c_dir(words: List[str], start_idx: int) -> str:
+    """Estrae l'argomento -C <dir> da una lista di token git."""
+    i = start_idx + 1
+    while i < len(words):
+        w = words[i]
+        if w == "-C" and i + 1 < len(words):
+            return words[i + 1]
+        if w.startswith("-C") and len(w) > 2:
+            return w[2:]
+        i += 1
+    return ""
+
+
+def _is_safe_temp_git_segment(seg: str, project_root: Path) -> bool:
+    """True per comandi git isolati su cloni in %TEMP% che non toccano directory protette Hub/Online/EX-06."""
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _tokenize_shell_tokens
+
+    if _DESTRUCTIVE_GIT_RE.search(seg) or ">" in seg or _cmd_mentions_nk_proget_online(seg) or _cmd_mentions_protected_local_appdata(seg):
+        return False
+    if not (toks := _tokenize_shell_tokens(seg)):
+        return False
+    words = [u for _, u, _ in toks]
+    idx = 1 if len(words) > 1 and words[0] == "&" else 0
+    if idx >= len(words) or _norm_cmd_verb(words[idx]) != "git" or not (git_c_dir := _extract_git_c_dir(words, idx)):
+        return False
+    if not _is_temp_root_path(_resolve_target_path(expand_temp_env_vars(git_c_dir), project_root)):
+        return False
+    return not _PROTECTED_DIR_CMD_RE.search(_sanitize_staged_tokens_in_cmd(seg.replace("\\", "/").lower()))
+
+
+def _is_non_temp_pytest_token(tok: str, prev_tok: Optional[str], markers: Tuple[str, ...]) -> Optional[bool]:
+    """Valuta un singolo token pytest: False=fuori temp, True=temp confermato, None=neutro."""
+    if tok.startswith("--rootdir="):
+        return any(m in tok.split("=", 1)[1].strip("\"'") for m in markers)
+    if tok.startswith("-") or tok in ("pytest", "pytest.exe", "python", "python.exe", "python3", "py"):
+        return None
+    if prev_tok in ("-m", "-p", "-o", "-k", "--basetemp", "--cov", "--cov-report") or tok.startswith("basetemp="):
+        return None
+    return any(m in tok for m in markers) if ("tests" in tok or tok.endswith(".py") or ".py::" in tok or "/" in tok) else None
+
+
+def _segment_targets_temp_isolated(seg_low: str, temp_sys: str) -> bool:
+    """Verifica che tutti i target di pytest nel segmento siano confinati in TEMP/sandbox."""
+    tokens = [tok.strip("\"'()[]{}") for tok in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', seg_low) if tok.strip("\"'()[]{}")]
+    markers = _PYTEST_TEMP_SAFE_MARKERS + ((temp_sys,) if len(temp_sys) > 3 else ())
+    has_temp_target = False
+    for idx, tok in enumerate(tokens):
+        verdict = _is_non_temp_pytest_token(tok, tokens[idx - 1] if idx > 0 else None, markers)
+        if verdict is False:
+            return False
+        if verdict is True:
+            has_temp_target = True
+    return has_temp_target
+
+
+def _is_seg_isolated_pytest_violation(cmd_str: str, seg: str, proj_is_temp: bool, proj_markers: set[str], temp_sys: str) -> bool:
+    """Valuta un singolo segmento shell contro [RULE-WIN32-ISOLATED-PYTEST]."""
+    from _internal.nk_hook_gate.shell_write_detector import _mask_balanced_prompt_payloads, _strip_readonly_search_patterns
+
+    seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_str, seg))
+    seg_low = seg_clean.replace("\\", "/").lower()
+    is_pr_cmd = "platform_runner.py" in seg_low and "--pytest-isolated" not in seg_low and bool(_PLATFORM_CMD_PYTEST_RE.search(seg_low))
+    if not (_PYTEST_DIRECT_CMD_RE.search(seg_low) or is_pr_cmd):
+        return False
+    invoked_runner = _invoked_safe_runner_basename(seg_clean)
+    if (invoked_runner == "platform_runner.py" and "--pytest-isolated" in seg_low.split()) or invoked_runner in _PYTEST_ISOLATED_SAFE_RUNNERS:
+        return False
+    return any(m in seg_low for m in _PYTEST_CLOUD_DRIVE_MARKERS) or ((not proj_is_temp) and any(pm in seg_low for pm in proj_markers)) or ((not proj_is_temp) and not _segment_targets_temp_isolated(seg_low, temp_sys))
+
+
+def _classify_isolated_pytest_violation(cmd_str: str, cmd_deobf: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    """Blocca pytest diretto su Drive FS o Hub fuori %TEMP% ([RULE-WIN32-ISOLATED-PYTEST])."""
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
+
+    proj_canon, eff_root = _canonical_path(project_root), _resolve_effective_hub_root(project_root)
+    proj_is_temp = _is_temp_root_path(proj_canon) and _is_temp_root_path(eff_root)
+    proj_markers = {proj_canon.as_posix().lower(), eff_root.as_posix().lower(), str(project_root).replace("\\", "/").lower()} - {"", "/"}
+    temp_sys = _canonical_path(tempfile.gettempdir()).as_posix().lower()
+    for cand in [cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)]:
+        for seg in _split_shell_segments(cand) or [cand]:
+            if _is_seg_isolated_pytest_violation(cmd_str, seg, proj_is_temp, proj_markers, temp_sys):
+                return {"decision": "deny", "reason": "[RULE-WIN32-ISOLATED-PYTEST] Direct pytest execution on Drive FS / Hub outside %TEMP% is blocked; use python -B -u scripts/platform_runner.py --pytest-isolated --targets ..."}
+    return None
+
+
+def _cd_enters_online(seg: str, cd_arg: str, cwd: Path) -> Tuple[Path, bool]:
+    new_cwd = _resolve_target_path(cd_arg, cwd)
+    return new_cwd, (_is_nk_proget_online_target(new_cwd) or _cmd_mentions_nk_proget_online(seg))
+
+
+def _segments_cd_into_online(cand: str, project_root: Path) -> bool:
+    """Traccia cd/cd/d/Set-Location nei segmenti per rilevare ingressi relativi in NK Proget/Online/."""
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens
+    cwd = project_root
+    for seg in _split_shell_segments(cand) or [cand]:
+        if (toks := _tokenize_shell_tokens(seg)) is None:
+            if "online" in seg.lower():
+                return True
+            continue
+        if toks and (cd_arg := extract_cd_target(toks, _norm_cmd_verb, _CD_SHELL_VERBS, _CD_SKIP_FLAGS, _CD_INLINE_PREFIXES)):
+            cwd, entered = _cd_enters_online(seg, cd_arg, cwd)
+            if entered:
+                return True
+    return False
+
+
+def _has_online_mut_trigger(cand_clean: str, has_mut: bool) -> bool:
+    """Verifica trigger di scrittura su Online per segmento gia ripulito."""
+    return has_mut or bool(_ONLINE_MUTATING_SCRIPT_RE.search(cand_clean) or _ONLINE_GIT_WRITE_RE.search(cand_clean) or _ONLINE_ORACLE_WRITE_RE.search(cand_clean))
+
+
+def _seg_mutates_online(cmd_str: str, seg: str, cd_online: bool) -> bool:
+    from _internal.nk_hook_gate.shell_parser import _extract_archive_targets, _extract_output_flag_targets, _extract_redirection_targets, _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens
+    from _internal.nk_hook_gate.shell_write_detector import _has_non_redirection_write_indicator, _mask_balanced_prompt_payloads, _strip_readonly_search_patterns
+
+    seg_rt = _extract_redirection_targets(seg) + _extract_output_flag_targets(seg) + _extract_archive_targets(seg)
+    has_non_null_redir = any(_strip_wrapping_quotes(rt).replace("\\", "/").lower() not in ("nul", "/dev/null", "$null") for rt in seg_rt)
+    seg_mut = _has_non_redirection_write_indicator(seg) or has_non_null_redir or has_stdin_shell_exec(seg, _split_shell_segments, _tokenize_shell_tokens, _norm_cmd_verb)
+    seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_str, seg))
+    return (_cmd_mentions_nk_proget_online(seg_clean) or cd_online) and _has_online_mut_trigger(seg_clean, seg_mut)
+
+
+def _check_cmd_online_mutation(cmd_str: str, cmd_deobf: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    """Blocca mutazioni shell per-segmento verso Online/ (senza falsi positivi cross-segmento)."""
+    from _internal.nk_hook_gate.shell_parser import _extract_archive_targets, _extract_output_flag_targets, _extract_redirection_targets, _split_shell_segments, _unwrap_shell_subcommands
+
+    cands = (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str))
+    for rt in (rt for cand in cands for rt in (_extract_redirection_targets(cand) + _extract_output_flag_targets(cand) + _extract_archive_targets(cand))):
+        if _cmd_mentions_nk_proget_online(rt) or _is_nk_proget_online_target(_resolve_target_path(rt, project_root)):
+            return _deny_online_readonly()
+    for cand in cands:
+        cd_online = _segments_cd_into_online(cand, project_root)
+        if any(_seg_mutates_online(cmd_str, seg, cd_online) for seg in (_split_shell_segments(cand) or [cand])):
+            return _deny_online_readonly()
+    return None
+
+
+def _classify_nk_tracking_gov_target(cand_parts_low: List[str], cand_name_low: str) -> Optional[Dict[str, Any]]:
+    if "nk_tracking" not in cand_parts_low:
+        return None
+    if "tensor_sessions" in cand_parts_low or cand_name_low == "active.json":
+        return {"decision": "deny", "reason": "Direct write to nk_tracking/tensor_sessions/ or ACTIVE.json outside .staging/ is forbidden."}
+    return {"decision": "deny", "reason": "Direct write to nk_tracking/commit_train/ outside .staging/ is forbidden."} if "commit_train" in cand_parts_low else None
+
+
+def _classify_gov_target_artifact(cand: Path, cand_parts_low: List[str], cand_name_low: str) -> Optional[Dict[str, Any]]:
+    """Blocca scritture dirette fuori .staging/ verso lock, EX-06, tensor_sessions, commit_train, baseline e checkpoint."""
+    if _is_protected_local_appdata_nk_path(cand):
+        return _deny_local_appdata_nk()
+    if cand_name_low in _LOCK_NAMES:
+        return {"decision": "deny", "reason": f"Direct write to {cand.name} outside .staging/ is forbidden ([RULE-ORACLE-LOCK])."}
+    if tracking_res := _classify_nk_tracking_gov_target(cand_parts_low, cand_name_low):
+        return tracking_res
+    if cand_name_low == "quality_baseline.json":
+        return {"decision": "deny", "reason": "Direct write to quality_baseline.json outside .staging/ is forbidden."}
+    if cand_name_low.startswith("checkpoint_") and cand_name_low.endswith(".json"):
+        return {"decision": "deny", "reason": "Direct write or creation of checkpoint_*.json outside .staging/ is forbidden (D-02)."}
+    return None
+
+
+def _classify_oracle_lock_seg(seg_low: str, seg_has_write_ind: bool) -> Optional[Dict[str, Any]]:
+    """Valuta un singolo segmento shell per nk_transcript_tools.py oracle-lock."""
+    if "nk_transcript_tools.py" not in seg_low or "oracle-lock" not in seg_low:
+        return None
+    if _ORACLE_LOCK_FREEZE_RE.search(seg_low):
+        if "holdout" in seg_low or "tests_holdout_lock" in seg_low:
+            return {"decision": "deny", "reason": "Mutating holdout oracle lock via CLI is forbidden ([RULE-ORACLE-LOCK])."}
+        return {"decision": "deny", "reason": "Re-freezing oracle_lock.json via CLI is forbidden; refreeze happens only inside 2PC L1 ([RULE-ORACLE-LOCK])."}
+    return ({} if not seg_has_write_ind else None) if _ORACLE_LOCK_VERIFY_RE.search(seg_low) else None
+
+
+def _pick_oracle_lock_verdict(results: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    for dec in ("deny", "ask"):
+        if (hit := next((r for r in results if r.get("decision") == dec), None)) is not None:
+            return hit
+    return {} if any(r == {} for r in results) else None
+
+
+def _classify_oracle_lock_cli_cmd(cmd_low: str, has_write_ind: bool) -> Optional[Dict[str, Any]]:
+    """Gestisce il gate CLI nk_transcript_tools.py oracle-lock (verify/freeze/create) per segmento."""
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments
+    return _pick_oracle_lock_verdict([res for seg in (_split_shell_segments(cmd_low) or [cmd_low]) if (res := _classify_oracle_lock_seg(seg, has_write_ind)) is not None])
+
+
+def _classify_shell_gov_artifact_write(sanitized_cmd: str) -> Optional[Dict[str, Any]]:
+    """Blocca scritture shell dirette su lock, EX-06, tensor_sessions, commit_train, quality_baseline e PATCH_NOTES."""
+    if _cmd_mentions_protected_local_appdata(sanitized_cmd):
+        return _deny_local_appdata_nk()
+    if any(lf in sanitized_cmd for lf in _LOCK_NAMES):
+        return {"decision": "deny", "reason": "Direct write to oracle_lock.json outside .staging/ is forbidden ([RULE-ORACLE-LOCK])."}
+    if "tensor_sessions" in sanitized_cmd or ("nk_tracking" in sanitized_cmd and "active.json" in sanitized_cmd):
+        return {"decision": "deny", "reason": "Direct write to nk_tracking/tensor_sessions/ or ACTIVE.json outside .staging/ is forbidden."}
+    if "commit_train" in sanitized_cmd:
+        return {"decision": "deny", "reason": "Direct write to nk_tracking/commit_train/ outside .staging/ is forbidden."}
+    if "quality_baseline.json" in sanitized_cmd:
+        return {"decision": "deny", "reason": "Direct shell write to quality_baseline.json outside .staging/ is forbidden."}
+    if "patch_notes.md" in sanitized_cmd:
+        return {"decision": "deny", "reason": "Destructive shell write to PATCH_NOTES.md is forbidden; use prepend-only edit_file."}
+    return None
+
+
+def _inspect_seg_python_c(seg: str, project_root: Path, conv_id: str, split_tok_fn: Any, extract_py_fn: Any, inspect_src_fn: Any) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Tokenizza un segmento e valida eventuali payload inline python -c."""
+    if (tokens := split_tok_fn(seg)) is None:
+        return {"decision": "deny", "reason_code": "MALFORMED_SHELL_QUOTES", "reason": "Malformed/unbalanced shell quotes are blocked fail-closed."}, False
+    if not tokens or not (payloads := extract_py_fn(tokens)[0]):
+        return None, False
+    for code_str in payloads:
+        if "\n" in code_str or "\r" in code_str:
+            return {"decision": "deny", "reason": "Multi-line python -c one-liner is forbidden ([RULE-01]); write a script in scratch/ or %TEMP%\\nk_diagnostics\\."}, True
+        if (denial := inspect_src_fn(code_str, project_root, conv_id=conv_id)) is not None:
+            return denial, True
+    return None, True
+
+
+def _check_inline_python_ast_blocks(cmd_str: str, cmd_deobf: str, project_root: Path, conv_id: str = "") -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Verifica con ast.parse gli inline python -c; restituisce (denial, saw_python_c)."""
+    from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads, inspect_python_source_mutations
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
+
+    saw_python_c = False
+    for raw_sub in (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)):
+        for seg in (_split_shell_segments(raw_sub) or [raw_sub]):
+            den, saw_seg = _inspect_seg_python_c(seg, project_root, conv_id, _tokenize_shell_tokens, extract_python_inline_c_payloads, inspect_python_source_mutations)
+            saw_python_c = saw_python_c or saw_seg
+            if den is not None:
+                return den, saw_python_c
+    return None, saw_python_c
 
 
 def _check_ctx_structural_denial(ctx: CommandContext) -> Optional[Dict[str, Any]]:
@@ -93,9 +359,7 @@ def _coerce_cmd_ctx_and_root(ctx_or_cmd: Any, arg2: Any, project_root: Optional[
     return build_command_context(str(ctx_or_cmd or "")), (project_root if project_root is not None else _WORKSPACE_ROOT)
 
 
-def _run_turbo_or_post_pytest(
-    ctx: CommandContext, eff_root: Path, conv_id: str,
-) -> Tuple[Optional[Dict[str, Any]], bool]:
+def _run_turbo_or_post_pytest(ctx: CommandContext, eff_root: Path, conv_id: str) -> Tuple[Optional[Dict[str, Any]], bool]:
     turbo_denial = check_shell_confidentiality_and_turbo(ctx.deobf, eff_root, conv_id=conv_id or None)
     if turbo_denial is not None and turbo_denial.get("hard_deny"):
         return turbo_denial, False
@@ -122,15 +386,10 @@ def _check_online_or_local_appdata_cand(cand: Path) -> Optional[Dict[str, Any]]:
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
-    if is_nk_hooks_write_target(cand):
-        return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Direct write to nk_hooks state directory is forbidden."}
-    return None
+    return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Direct write to nk_hooks state directory is forbidden."} if is_nk_hooks_write_target(cand) else None
 
 
-def _check_non_staged_file_target(
-    cand: Path, cand_parts_low: list[str], cand_name_low: str,
-    project_root: Path, strict_external: bool, conv_id: str,
-) -> Optional[Dict[str, Any]]:
+def _check_non_staged_file_target(cand: Path, cand_parts_low: list[str], cand_name_low: str, project_root: Path, strict_external: bool, conv_id: str) -> Optional[Dict[str, Any]]:
     if gov_res := _classify_gov_target_artifact(cand, cand_parts_low, cand_name_low):
         return gov_res
     if ext_den := is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external):
@@ -142,20 +401,14 @@ def _check_non_staged_file_target(
     return None
 
 
-def _classify_resolved_file_target(
-    cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "",
-) -> Optional[Dict[str, Any]]:
+def _classify_resolved_file_target(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "") -> Optional[Dict[str, Any]]:
     """Classifica un percorso risolto rispetto a Online lock, EX-06, nk_hooks, .wal, staging, lock e dir protette."""
     if (early := _check_online_or_local_appdata_cand(cand)) is not None:
         return early
-    cand_parts_low = [p.lower().rstrip(". ") for p in cand.parts]
-    cand_name_low = cand.name.lower().split(":", 1)[0].rstrip(". ")
-
+    cand_parts_low, cand_name_low = [p.lower().rstrip(". ") for p in cand.parts], cand.name.lower().split(":", 1)[0].rstrip(". ")
     if ".wal" in cand_parts_low:
         return {"decision": "deny", "reason": "Direct write to .wal/ transaction logs is forbidden."}
-    if _is_valid_staging_path(cand, project_root):
-        return {}
-    return _check_non_staged_file_target(cand, cand_parts_low, cand_name_low, project_root, strict_external, conv_id)
+    return {} if _is_valid_staging_path(cand, project_root) else _check_non_staged_file_target(cand, cand_parts_low, cand_name_low, project_root, strict_external, conv_id)
 
 
 def _classify_cmd_lock_and_gov_write(cmd_low: str, sanitized_cmd: str, has_write_ind: bool, saw_python_c: bool = False) -> Optional[Dict[str, Any]]:
@@ -166,40 +419,31 @@ def _classify_cmd_lock_and_gov_write(cmd_low: str, sanitized_cmd: str, has_write
     return _classify_shell_gov_artifact_write(sanitized_cmd) if has_write_ind else None
 
 
-def _eval_single_cmd_seg(
-    seg: str, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False,
-) -> Optional[Dict[str, Any]]:
+def _eval_single_cmd_seg(seg: str, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False) -> Optional[Dict[str, Any]]:
     """Valuta un singolo segmento shell escludendo cmdlet di ricerca RO puri privi di sink reali."""
-    from _internal.nk_hook_gate.shell_search_mask import _is_pure_ro_search_segment
-    from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _is_authorized_script_invocation
+    from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _is_authorized_script_invocation, _is_pure_ro_search_segment
+    from _internal.nk_hook_gate.write_gate import _classify_non_redirection_write_targets
 
     if _is_pure_ro_search_segment(seg) or _is_safe_temp_git_segment(seg, project_root):
         return None
     seg_low = seg.replace("\\", "/").lower()
     seg_has_write = _has_cmd_write_indicator(seg, project_root, conv_id=conv_id, check_temp_scripts=not temp_scripts_checked)
-    sanitized_seg = _sanitize_staged_tokens_in_cmd(seg_low)
-    if (cmd_gov_res := _classify_cmd_lock_and_gov_write(seg_low, sanitized_seg, seg_has_write, saw_python_c)) is not None:
-        if cmd_gov_res == {}:
-            return None
-        return cmd_gov_res
+    if (cmd_gov_res := _classify_cmd_lock_and_gov_write(seg_low, _sanitize_staged_tokens_in_cmd(seg_low), seg_has_write, saw_python_c)) is not None:
+        return None if cmd_gov_res == {} else cmd_gov_res
     if seg_has_write and not _is_authorized_script_invocation(seg, project_root):
         no_c_san = _sanitize_staged_tokens_in_cmd(_strip_verified_inline_py_c(seg).replace("\\", "/").lower())
-        protected_scan_seg = _strip_invoked_python_script_path(no_c_san)
-        if _PROTECTED_DIR_CMD_RE.search(protected_scan_seg):
+        if _PROTECTED_DIR_CMD_RE.search(_strip_invoked_python_script_path(no_c_san)):
             return {"decision": "deny", "reason": "Direct shell write to scripts/, .agents/, or nk_genome/ outside .staging/ is blocked; stage in .staging/ and promote via win32_2pc_engine.py."}
         if (b1_viol := _classify_non_redirection_write_targets(seg, project_root, strict_external=strict_external, conv_id=conv_id)) is not None:
             return b1_viol
     return None
 
 
-def _classify_cmd_segments(
-    ctx: CommandContext, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False,
-) -> Optional[Dict[str, Any]]:
+def _classify_cmd_segments(ctx: CommandContext, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False) -> Optional[Dict[str, Any]]:
     """Valuta indicatori di scrittura, governance e directory protette per singolo segmento shell."""
     pending_ask: Optional[Dict[str, Any]] = None
     for seg in ctx.top_segments or (ctx.deobf,):
-        res = _eval_single_cmd_seg(seg, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=temp_scripts_checked)
-        if res is None:
+        if (res := _eval_single_cmd_seg(seg, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=temp_scripts_checked)) is None:
             continue
         if res.get("decision") == "ask":
             pending_ask = pending_ask or res
@@ -213,29 +457,23 @@ def _maybe_promote_target_to_cmd(target: str, cmd: str) -> Tuple[str, str]:
     if not cmd and target_str:
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
         target_deobf = _deobfuscate_ps_backticks(target_str)
-        target_low = target_deobf.lower()
-        if "-encodedcommand" in target_low or _ENCODED_CMD_RE.search(target_deobf) or _PS_COMMAND_WRAPPER_RE.search(target_deobf) or (not _FS_PATH_PREFIX_RE.match(_strip_wrapping_quotes(target_str)) and _SHELL_CMD_START_RE.match(target_deobf)):
+        if "-encodedcommand" in target_deobf.lower() or _ENCODED_CMD_RE.search(target_deobf) or _PS_COMMAND_WRAPPER_RE.search(target_deobf) or (not _FS_PATH_PREFIX_RE.match(_strip_wrapping_quotes(target_str)) and _SHELL_CMD_START_RE.match(target_deobf)):
             return "", target
     return target, cmd
 
 
 def _check_single_ctx_redir(rt: str, project_root: Path, strict_external: bool, conv_id: str) -> Optional[Dict[str, Any]]:
-    if rt != "__empty_redirect__" and rt.strip().lower() not in ("nul", "/dev/null"):
+    if rt != "__empty_redirect__" and rt.strip().lower() not in ("nul", "/dev/null", "$null"):
         cand_rt = _resolve_target_path(expand_temp_env_vars(rt), project_root)
         if is_nk_hooks_write_target(cand_rt):
             return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Shell redirection to nk_hooks state directory is forbidden."}
         if strict_external and (ext_den := is_out_of_workspace_write_denied(cand_rt, project_root, conv_id, strict_external)):
             return ext_den
-    if not _is_safe_redirection_target(rt, project_root):
-        return _classify_redirection_target_violation(rt, project_root, strict_external=strict_external, conv_id=conv_id)
-    return None
+    return None if _is_safe_redirection_target(rt, project_root) else _classify_redirection_target_violation(rt, project_root, strict_external=strict_external, conv_id=conv_id)
 
 
-def _check_ctx_redirection_targets(
-    ctx: CommandContext, project_root: Path, *, strict_external: bool = False, conv_id: str = "",
-) -> Optional[Dict[str, Any]]:
+def _check_ctx_redirection_targets(ctx: CommandContext, project_root: Path, *, strict_external: bool = False, conv_id: str = "") -> Optional[Dict[str, Any]]:
     from _internal.nk_hook_gate.shell_parser import _extract_archive_targets, _extract_output_flag_targets, _extract_redirection_targets
-
     for rt in _extract_redirection_targets(ctx.raw) + _extract_output_flag_targets(ctx.raw) + _extract_archive_targets(ctx.raw):
         if (viol := _check_single_ctx_redir(rt, project_root, strict_external, conv_id)) is not None:
             return viol
@@ -245,9 +483,7 @@ def _check_ctx_redirection_targets(
 def _classify_protected_target(target: str, cmd: str = "", project_root: Path = _WORKSPACE_ROOT, strict_external: bool = False, conv_id: str = "") -> Dict[str, Any]:
     """Classifica i target protetti, CommandContext multi-view, flag override e comandi shell."""
     target, cmd = _maybe_promote_target_to_cmd(target, cmd)
-    cmd_str = str(cmd or "")
-    ctx: Optional[CommandContext] = None
-    saw_python_c = False
+    cmd_str, ctx, saw_python_c = str(cmd or ""), None, False
     if cmd_str:
         from _internal.nk_hook_gate.shell_parser import _has_unquoted_ps_backtick_obfuscation
         from _internal.nk_hook_gate.shell_write_detector import _check_governance_override_denial, _has_unstaged_temp_script_targeting_protected
@@ -280,10 +516,3 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
         if (seg_res := _classify_cmd_segments(ctx, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=True)) is not None:
             return seg_res
     return {}
-
-
-__all__ = [
-    "CommandContext", "_check_inline_python_ast_blocks", "_classify_isolated_pytest_violation",
-    "_classify_non_redirection_write_targets", "_classify_protected_target", "_classify_redirection_target_violation",
-    "_extract_candidate_write_targets", "_looks_like_write_path_candidate", "build_command_context",
-]

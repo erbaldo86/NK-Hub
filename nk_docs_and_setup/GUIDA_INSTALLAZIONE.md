@@ -60,33 +60,32 @@ In poche decine di millisecondi si apre la **Dashboard a `10` Nodi (`[0]`..`[9]`
 
 ---
 
-## 3. Diagnostica Post-Installazione (`--strict-verify`, `4` Lock & `Grid-7`)
+## 3. Diagnostica Post-Installazione (`--strict-verify`, `3` Lock & `Grid-7`)
 
 Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP). Le metriche live in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`684/684` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `<= 28.0s`). Riportano inoltre Statement `91.25%`, True Branch `82.75%`, Combined `88.84%` e `0` SAST critiche su `22` file test (`91/91` contratti).
 
 <details>
-<summary>Comandi diagnostici completi da eseguire in NK_Hub/ (12+ verifiche avanzate)</summary>
+<summary>Comandi diagnostici completi da eseguire in NK_Hub/ (11+ verifiche avanzate)</summary>
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE="1"
 $env:PYTHONUTF8="1"
 $env:NK_MODEL_PROFILE="generation"
-python -B -u scripts/preflight_health_check.py check --root . --json
-python -B -u scripts/preflight_health_check.py conflicts --json
+python -B -u scripts/nk_session_bootstrap.py --preflight check --root . --json
+python -B -u scripts/nk_session_bootstrap.py --preflight conflicts --json
 python -B -u scripts/nk_session_bootstrap.py
-python -B -u scripts/nk_registry_indexer.py --verify
+python -B -u scripts/nk_session_handoff.py --verify-registry
 python -B -u scripts/ast_guard_validator.py --target all
-python -B -u scripts/test_grid_selector.py --check-caps --json
+python -B -u scripts/platform_runner.py --check-grid-caps --json
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
-python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/tensor_rsi_lock.json --target nk_genome/configs/tensor_rsi
 python -B -u scripts/rsi_convergence_engine.py --root . --strict-verify --run-pytest --profile P6 --strict-profile --json
 python -B -u scripts/platform_runner.py --pytest-isolated
 ```
 
 * Nota Linux/macOS: usa `export CHIAVE="VALORE"` al posto di `$env:CHIAVE="VALORE"`.
-* `oracle_lock.json`, `governance_lock.json`, `tensor_rsi_lock.json` e `oracle_lock_holdout.json` proteggono l'integrità `SHA-256`.
+* `oracle_lock.json` (include `nk_genome/configs/tensor_rsi/*.json`), `governance_lock.json` e `oracle_lock_holdout.json` proteggono l'integrità `SHA-256`.
 
 </details>
 

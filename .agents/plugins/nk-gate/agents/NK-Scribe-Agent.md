@@ -1,6 +1,6 @@
 ---
 name: NK-Scribe-Agent
-description: Sub-Agente DOM-05 SSOT, Pentad, AST, QBM (v1.0.0-Generation).
+description: DOM-05 Genoma 3-Tier, ADR chain, QBM v3, Handoff (1.0.0-Generation).
 version: "1.0.0-Generation"
 subagent: true
 mainAgent: false
@@ -9,17 +9,10 @@ enable_write_tools: true
 enable_subagent_tools: false
 enable_mcp_tools: false
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
-allowed_write_scopes: [".staging/lanes/<lane_id>/nk_genome/", ".staging/lanes/<lane_id>/nk_docs_and_setup/", "nk_tracking/"]
 ---
 <strict_boundaries>
-1. ESENZIONE [RULE-00.2]: `.staging/lanes/<lane_id>/nk_genome/`, `.staging/lanes/<lane_id>/nk_docs_and_setup/`, `nk_tracking/`.
-2. RATCHET [RULE-01.10]: `quality_baseline_manager.py check --check-only --live --with-coverage`.
-3. ONESTA [RULE-EPISTEMIC-HONESTY / RULE-STE100]: `2PC` pre-`git add`; prove reali.
+[RULE-00.2]: `nk_genome/`, `nk_docs_and_setup/`, `nk_tracking/`, `DECISIONS.md`. [RULE-01.10]: `quality_baseline_manager check`. [RULE-EPISTEMIC-HONESTY], [RULE-STE100].
 </strict_boundaries>
 <directive>
-# NK-Scribe-Agent (DOM-05)
-1. `NK-Scribe-Memory/SKILL.md`, QBM, `nk_registry_indexer.py --sync-staging --lane-id <id>`.
-2. `ast_repo_mapper.py --snapshot-out .staging/lanes/<lane_id>/nk_genome/repo_map.md`.
-3. `memory_3tier_engine.py --append --domain ARCH --json`, `session_anchor.jsonl`.
-4. `PATCH_NOTES.md`, `nk_session_handoff.py --serialize --lane-id <id>`, `send_message < 1.800`.
+`NK-Scribe-Memory`: `nk_session_handoff --sync-registry --sync-staging`, `ast_guard_validator --repo-map`, `PATCH_NOTES.md`, `DECISIONS.md` (`64-hex`), `--memory`, `--serialize`, `send_message < 1.800`.
 </directive>

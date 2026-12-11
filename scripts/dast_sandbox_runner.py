@@ -29,13 +29,14 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in getattr(_stg_int, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade, make_lazy_getattr  # noqa: E402
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in getattr(_stg_nkc, "__path__", ()) if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import init_nk_facade, make_lazy_getattr  # noqa: E402
 
 init_nk_facade(__file__, pkg="dast_sandbox_runner")
 importlib.import_module("_internal.dast_sandbox_runner").register_facade_module(__name__)
@@ -43,7 +44,7 @@ importlib.import_module("_internal.dast_sandbox_runner").register_facade_module(
 
 def _build_cli_parser() -> Any:
     """Costruisce il parser CLI senza importare pydantic su --help."""
-    return importlib.import_module("_internal.dast_sandbox_runner.cli")._build_cli_parser()
+    return importlib.import_module("_internal.dast_sandbox_runner")._build_cli_parser()
 
 
 if __name__ == "__main__" and any(arg in ("-h", "--help") for arg in sys.argv[1:]):
@@ -51,31 +52,31 @@ if __name__ == "__main__" and any(arg in ("-h", "--help") for arg in sys.argv[1:
     raise SystemExit(0)
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "INVALID_HANDLE_VALUE": ("_internal.dast_sandbox_runner.constants", "INVALID_HANDLE_VALUE"),
-    "CREATE_SUSPENDED": ("_internal.dast_sandbox_runner.constants", "CREATE_SUSPENDED"),
-    "TH32CS_SNAPPROCESS": ("_internal.dast_sandbox_runner.constants", "TH32CS_SNAPPROCESS"),
-    "TH32CS_SNAPTHREAD": ("_internal.dast_sandbox_runner.constants", "TH32CS_SNAPTHREAD"),
-    "THREAD_SUSPEND_RESUME": ("_internal.dast_sandbox_runner.constants", "THREAD_SUSPEND_RESUME"),
-    "RESUME_THREAD_ERROR": ("_internal.dast_sandbox_runner.constants", "RESUME_THREAD_ERROR"),
-    "PROCESS_QUERY_INFORMATION": ("_internal.dast_sandbox_runner.constants", "PROCESS_QUERY_INFORMATION"),
-    "PROCESS_VM_READ": ("_internal.dast_sandbox_runner.constants", "PROCESS_VM_READ"),
-    "PROCESS_SET_QUOTA": ("_internal.dast_sandbox_runner.constants", "PROCESS_SET_QUOTA"),
-    "PROCESS_TERMINATE": ("_internal.dast_sandbox_runner.constants", "PROCESS_TERMINATE"),
-    "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE": ("_internal.dast_sandbox_runner.constants", "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"),
-    "JobObjectExtendedLimitInformation": ("_internal.dast_sandbox_runner.constants", "JobObjectExtendedLimitInformation"),
-    "_BUILDER_STRIP_PATHS": ("_internal.dast_sandbox_runner.constants", "_BUILDER_STRIP_PATHS"),
-    "_SENSITIVE_ENV_TOKENS": ("_internal.dast_sandbox_runner.constants", "_SENSITIVE_ENV_TOKENS"),
-    "_BLOCKED_ENV_KEYS": ("_internal.dast_sandbox_runner.constants", "_BLOCKED_ENV_KEYS"),
-    "IO_COUNTERS": ("_internal.dast_sandbox_runner.constants", "IO_COUNTERS"),
-    "JOBOBJECT_BASIC_LIMIT_INFORMATION": ("_internal.dast_sandbox_runner.constants", "JOBOBJECT_BASIC_LIMIT_INFORMATION"),
-    "JOBOBJECT_EXTENDED_LIMIT_INFORMATION": ("_internal.dast_sandbox_runner.constants", "JOBOBJECT_EXTENDED_LIMIT_INFORMATION"),
-    "PROCESSENTRY32": ("_internal.dast_sandbox_runner.constants", "PROCESSENTRY32"),
-    "THREADENTRY32": ("_internal.dast_sandbox_runner.constants", "THREADENTRY32"),
-    "PROCESS_MEMORY_COUNTERS": ("_internal.dast_sandbox_runner.constants", "PROCESS_MEMORY_COUNTERS"),
-    "_RSSMonitorState": ("_internal.dast_sandbox_runner.constants", "_RSSMonitorState"),
-    "SandboxConfig": ("_internal.dast_sandbox_runner.constants", "SandboxConfig"),
-    "CoverageTraceItem": ("_internal.dast_sandbox_runner.constants", "CoverageTraceItem"),
-    "SandboxTelemetryReport": ("_internal.dast_sandbox_runner.constants", "SandboxTelemetryReport"),
+    "INVALID_HANDLE_VALUE": ("_internal.dast_sandbox_runner", "INVALID_HANDLE_VALUE"),
+    "CREATE_SUSPENDED": ("_internal.dast_sandbox_runner", "CREATE_SUSPENDED"),
+    "TH32CS_SNAPPROCESS": ("_internal.dast_sandbox_runner", "TH32CS_SNAPPROCESS"),
+    "TH32CS_SNAPTHREAD": ("_internal.dast_sandbox_runner", "TH32CS_SNAPTHREAD"),
+    "THREAD_SUSPEND_RESUME": ("_internal.dast_sandbox_runner", "THREAD_SUSPEND_RESUME"),
+    "RESUME_THREAD_ERROR": ("_internal.dast_sandbox_runner", "RESUME_THREAD_ERROR"),
+    "PROCESS_QUERY_INFORMATION": ("_internal.dast_sandbox_runner", "PROCESS_QUERY_INFORMATION"),
+    "PROCESS_VM_READ": ("_internal.dast_sandbox_runner", "PROCESS_VM_READ"),
+    "PROCESS_SET_QUOTA": ("_internal.dast_sandbox_runner", "PROCESS_SET_QUOTA"),
+    "PROCESS_TERMINATE": ("_internal.dast_sandbox_runner", "PROCESS_TERMINATE"),
+    "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE": ("_internal.dast_sandbox_runner", "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE"),
+    "JobObjectExtendedLimitInformation": ("_internal.dast_sandbox_runner", "JobObjectExtendedLimitInformation"),
+    "_BUILDER_STRIP_PATHS": ("_internal.dast_sandbox_runner", "_BUILDER_STRIP_PATHS"),
+    "_SENSITIVE_ENV_TOKENS": ("_internal.dast_sandbox_runner", "_SENSITIVE_ENV_TOKENS"),
+    "_BLOCKED_ENV_KEYS": ("_internal.dast_sandbox_runner", "_BLOCKED_ENV_KEYS"),
+    "IO_COUNTERS": ("_internal.dast_sandbox_runner", "IO_COUNTERS"),
+    "JOBOBJECT_BASIC_LIMIT_INFORMATION": ("_internal.dast_sandbox_runner", "JOBOBJECT_BASIC_LIMIT_INFORMATION"),
+    "JOBOBJECT_EXTENDED_LIMIT_INFORMATION": ("_internal.dast_sandbox_runner", "JOBOBJECT_EXTENDED_LIMIT_INFORMATION"),
+    "PROCESSENTRY32": ("_internal.dast_sandbox_runner", "PROCESSENTRY32"),
+    "THREADENTRY32": ("_internal.dast_sandbox_runner", "THREADENTRY32"),
+    "PROCESS_MEMORY_COUNTERS": ("_internal.dast_sandbox_runner", "PROCESS_MEMORY_COUNTERS"),
+    "_RSSMonitorState": ("_internal.dast_sandbox_runner", "_RSSMonitorState"),
+    "SandboxConfig": ("_internal.dast_sandbox_runner", "SandboxConfig"),
+    "CoverageTraceItem": ("_internal.dast_sandbox_runner", "CoverageTraceItem"),
+    "SandboxTelemetryReport": ("_internal.dast_sandbox_runner", "SandboxTelemetryReport"),
     "_HAS_PSUTIL": ("_internal.dast_sandbox_runner.win32_job", "_HAS_PSUTIL"),
     "psutil": ("_internal.dast_sandbox_runner.win32_job", "psutil"),
     "_kernel32": ("_internal.dast_sandbox_runner.win32_job", "_kernel32"),
@@ -95,12 +96,12 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "copy_script_package_context": ("_internal.dast_sandbox_runner.sandbox_fs", "copy_script_package_context"),
     "prepare_staging_overlay": ("_internal.dast_sandbox_runner.staging_overlay", "prepare_staging_overlay"),
     "atomic_write_json": ("_internal.nk_common.io", "atomic_write_json"),
-    "resolve_dast_report_path": ("_internal.dast_sandbox_runner.process_runner", "resolve_dast_report_path"),
-    "write_atomic_dast_report": ("_internal.dast_sandbox_runner.process_runner", "write_atomic_dast_report"),
-    "_run_job_isolated_subprocess": ("_internal.dast_sandbox_runner.process_runner", "_run_job_isolated_subprocess"),
-    "_generate_trace_harness_script": ("_internal.dast_sandbox_runner.process_runner", "_generate_trace_harness_script"),
-    "DASTSandboxRunner": ("_internal.dast_sandbox_runner.fuzzer", "DASTSandboxRunner"),
-    "classify_poc_outcome": ("_internal.dast_sandbox_runner.cli", "classify_poc_outcome"),
+    "resolve_dast_report_path": ("_internal.dast_sandbox_runner", "resolve_dast_report_path"),
+    "write_atomic_dast_report": ("_internal.dast_sandbox_runner", "write_atomic_dast_report"),
+    "_run_job_isolated_subprocess": ("_internal.dast_sandbox_runner.win32_job", "_run_job_isolated_subprocess"),
+    "_generate_trace_harness_script": ("_internal.dast_sandbox_runner.e2e_pytest_helpers", "_generate_trace_harness_script"),
+    "DASTSandboxRunner": ("_internal.dast_sandbox_runner.e2e_pytest_helpers", "DASTSandboxRunner"),
+    "classify_poc_outcome": ("_internal.dast_sandbox_runner", "classify_poc_outcome"),
     "run_staging_shadow_verification": ("_internal.dast_sandbox_runner.e2e_and_audit", "run_staging_shadow_verification"),
     "verify_sandbox_holdouts": ("_internal.dast_sandbox_runner.holdout_verify", "verify_sandbox_holdouts"),
 }
@@ -118,7 +119,7 @@ def __getattr__(name: str) -> Any:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Interfaccia CLI per l'esecuzione isolata in Shadow Sandbox."""
-    return importlib.import_module("_internal.dast_sandbox_runner.cli").main(argv=argv)
+    return importlib.import_module("_internal.dast_sandbox_runner").main(argv=argv)
 
 
 if __name__ == "__main__":

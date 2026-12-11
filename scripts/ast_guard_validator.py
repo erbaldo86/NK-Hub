@@ -20,7 +20,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 _PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
@@ -39,13 +39,19 @@ for _cand_dir in _PATH_CANDS:
 _STG_INT_DIR = os.path.join(_SCRIPT_DIR, "_internal")
 _STG_NKC_DIR = os.path.join(_STG_INT_DIR, "nk_common")
 if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_STG_NKC_DIR):
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    for _pkg_obj, _stg_dir in ((_stg_int, _STG_INT_DIR), (_stg_nkc, _STG_NKC_DIR)):
-        _cur_p = list(getattr(_pkg_obj, "__path__", ()))
-        _pkg_obj.__path__ = [_stg_dir] + [p for p in _cur_p if os.path.normcase(p) != os.path.normcase(_stg_dir)]
+    _cur_int = list(getattr(_stg_int, "__path__", ()))
+    _stg_int.__path__ = [_STG_INT_DIR] + [p for p in _cur_int if os.path.normcase(p) != os.path.normcase(_STG_INT_DIR)]
+    if (_c_nkc := sys.modules.get("_internal.nk_common")) is not None and not os.path.normcase(os.path.realpath(getattr(_c_nkc, "__file__", "") or "")).startswith(os.path.normcase(os.path.realpath(_STG_NKC_DIR)) + os.sep):
+        for _k in [k for k in list(sys.modules) if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")]:
+            sys.modules.pop(_k, None)
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import (  # noqa: E402
+    _cur_nkc = list(getattr(_stg_nkc, "__path__", ()))
+    _stg_nkc.__path__ = [_STG_NKC_DIR] + [p for p in _cur_nkc if os.path.normcase(p) != os.path.normcase(_STG_NKC_DIR)]
+
+from _internal.nk_common import (  # noqa: E402
     init_nk_facade,
     make_lazy_getattr,
     resolve_facade_workspace_root,
@@ -61,42 +67,45 @@ from _internal.ast_guard_validator.cli_helpers import (  # noqa: E402
     collect_cli_raw_targets_with_lane,
     expand_py_files_from_targets,
     format_compact_violation,
+    resolve_overlay_scan_files,
 )
-from _internal.nk_common.lane_paths import resolve_staging_dir  # noqa: E402, F401
+from _internal.nk_common.paths import resolve_staging_dir  # noqa: E402, F401
+
+_DIRECT_ALL_ROOTS: Tuple[str, ...] = ("scripts", "src_app", "tests", "src", "app", "components", "lib", "pages")
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "PROTECTED_SECURITY_ANCHORS": ("_internal.ast_guard_validator.models", "PROTECTED_SECURITY_ANCHORS"),
-    "FunctionSignatureSnapshot": ("_internal.ast_guard_validator.models", "FunctionSignatureSnapshot"),
-    "GuardViolation": ("_internal.ast_guard_validator.models", "GuardViolation"),
-    "ValidationReport": ("_internal.ast_guard_validator.models", "ValidationReport"),
-    "ViolationType": ("_internal.ast_guard_validator.models", "ViolationType"),
+    "PROTECTED_SECURITY_ANCHORS": ("_internal.ast_guard_validator", "PROTECTED_SECURITY_ANCHORS"),
+    "FunctionSignatureSnapshot": ("_internal.ast_guard_validator", "FunctionSignatureSnapshot"),
+    "GuardViolation": ("_internal.ast_guard_validator", "GuardViolation"),
+    "ValidationReport": ("_internal.ast_guard_validator", "ValidationReport"),
+    "ViolationType": ("_internal.ast_guard_validator", "ViolationType"),
     "QualityDiffViolation": ("_internal.ast_guard_validator.quality_diff_rules", "QualityDiffViolation"),
-    "QualityDiffReport": ("_internal.ast_guard_validator.quality_diff_checker", "QualityDiffReport"),
-    "_PEP585_TYPE_ALIASES": ("_internal.ast_guard_validator.models", "_PEP585_TYPE_ALIASES"),
-    "_collect_union_parts": ("_internal.ast_guard_validator.models", "_collect_union_parts"),
-    "_format_canonical_union": ("_internal.ast_guard_validator.models", "_format_canonical_union"),
-    "_normalize_type_annotation": ("_internal.ast_guard_validator.models", "_normalize_type_annotation"),
-    "_normalize_type_ast_node": ("_internal.ast_guard_validator.models", "_normalize_type_ast_node"),
-    "_collect_resolved_module": ("_internal.ast_guard_validator.reexports", "_collect_resolved_module"),
-    "_iter_top_level_import_from": ("_internal.ast_guard_validator.reexports", "_iter_top_level_import_from"),
-    "_merge_symbol_from_collector": ("_internal.ast_guard_validator.reexports", "_merge_symbol_from_collector"),
-    "_resolve_import_from_module_file": ("_internal.ast_guard_validator.reexports", "_resolve_import_from_module_file"),
-    "_resolve_local_import_exports": ("_internal.ast_guard_validator.reexports", "_resolve_local_import_exports"),
-    "_resolve_local_import_roots": ("_internal.ast_guard_validator.reexports", "_resolve_local_import_roots"),
-    "_resolve_prod_import_roots": ("_internal.ast_guard_validator.reexports", "_resolve_prod_import_roots"),
-    "validate_pydantic_catalog_records": ("_internal.ast_guard_validator.reexports", "validate_pydantic_catalog_records"),
-    "check_python_quality_diff": ("_internal.ast_guard_validator.quality_diff_checker", "check_python_quality_diff"),
-    "compute_file_delta_cc": ("_internal.ast_guard_validator.quality_diff_checker", "compute_file_delta_cc"),
-    "check_allowed_files": ("_internal.ast_guard_validator.quality_diff_checker", "check_allowed_files"),
-    "scan_frontend_code": ("_internal.ast_guard_validator.frontend_static_checker", "scan_frontend_code"),
-    "scan_frontend_directory": ("_internal.ast_guard_validator.frontend_static_checker", "scan_frontend_directory"),
+    "QualityDiffReport": ("_internal.ast_guard_validator", "QualityDiffReport"),
+    "_PEP585_TYPE_ALIASES": ("_internal.ast_guard_validator", "_PEP585_TYPE_ALIASES"),
+    "_collect_union_parts": ("_internal.ast_guard_validator", "_collect_union_parts"),
+    "_format_canonical_union": ("_internal.ast_guard_validator", "_format_canonical_union"),
+    "_normalize_type_annotation": ("_internal.ast_guard_validator", "_normalize_type_annotation"),
+    "_normalize_type_ast_node": ("_internal.ast_guard_validator", "_normalize_type_ast_node"),
+    "_collect_resolved_module": ("_internal.ast_guard_validator.signature_collector", "_collect_resolved_module"),
+    "_iter_top_level_import_from": ("_internal.ast_guard_validator", "_iter_top_level_import_from"),
+    "_merge_symbol_from_collector": ("_internal.ast_guard_validator.signature_collector", "_merge_symbol_from_collector"),
+    "_resolve_import_from_module_file": ("_internal.ast_guard_validator.signature_collector", "_resolve_import_from_module_file"),
+    "_resolve_local_import_exports": ("_internal.ast_guard_validator.signature_collector", "_resolve_local_import_exports"),
+    "_resolve_local_import_roots": ("_internal.ast_guard_validator", "_resolve_local_import_roots"),
+    "_resolve_prod_import_roots": ("_internal.ast_guard_validator", "_resolve_prod_import_roots"),
+    "validate_pydantic_catalog_records": ("_internal.ast_guard_validator.signature_collector", "validate_pydantic_catalog_records"),
+    "check_python_quality_diff": ("_internal.ast_guard_validator", "check_python_quality_diff"),
+    "compute_file_delta_cc": ("_internal.ast_guard_validator", "compute_file_delta_cc"),
+    "check_allowed_files": ("_internal.ast_guard_validator", "check_allowed_files"),
+    "scan_frontend_code": ("_internal.ast_guard_validator.cli_helpers", "scan_frontend_code"),
+    "scan_frontend_directory": ("_internal.ast_guard_validator.cli_helpers", "scan_frontend_directory"),
     "SASTConstructChecker": ("_internal.ast_guard_validator.sast_checker", "SASTConstructChecker"),
     "MODULE_DUNDERS": ("_internal.ast_guard_validator.scope_checker", "MODULE_DUNDERS"),
     "ScopeIntegrityChecker": ("_internal.ast_guard_validator.scope_checker", "ScopeIntegrityChecker"),
     "SignatureCollector": ("_internal.ast_guard_validator.signature_collector", "SignatureCollector"),
     "ASTGuardValidator": ("_internal.ast_guard_validator.validator", "ASTGuardValidator"),
-    "_resolve_production_counterpart": ("_internal.ast_guard_validator.validator_helpers", "_resolve_production_counterpart"),
-    "_write_json_atomic": ("_internal.ast_guard_validator.validator_helpers", "_write_json_atomic"),
+    "_resolve_production_counterpart": ("_internal.ast_guard_validator.validator", "_resolve_production_counterpart"),
+    "_write_json_atomic": ("_internal.ast_guard_validator.validator", "_write_json_atomic"),
 }
 _lazy_getattr = make_lazy_getattr(_LAZY_EXPORT_MAP, globals(), __name__)
 
@@ -116,6 +125,16 @@ def _expand_py_files_from_targets(
     return expand_py_files_from_targets(targets_to_scan, exclude_lanes=exclude_lanes)
 
 
+def _append_direct_all_roots(scan_root: Path, targets_to_scan: List[Path]) -> Optional[str]:
+    added = 0
+    for candidate in _DIRECT_ALL_ROOTS:
+        cand_path = scan_root / candidate
+        if cand_path.is_dir():
+            targets_to_scan.append(cand_path)
+            added += 1
+    return "NO_SCAN_ROOTS: no scannable Python or Frontend root directories found." if added == 0 else None
+
+
 def _collect_direct_targets_and_files(
     raw_targets: List[Tuple[str, bool]],
     scan_root: Path,
@@ -124,10 +143,8 @@ def _collect_direct_targets_and_files(
     targets_to_scan: List[Path] = []
     for raw_target, require_dir in raw_targets:
         if not require_dir and raw_target.lower() == "all":
-            for candidate in ("scripts", "src_app", "tests"):
-                cand_path = scan_root / candidate
-                if cand_path.exists() and cand_path.is_dir():
-                    targets_to_scan.append(cand_path)
+            if (err := _append_direct_all_roots(scan_root, targets_to_scan)) is not None:
+                return [], [], err
             continue
         if not raw_target.strip():
             return [], [], "Empty target/stage-dir path provided."
@@ -146,8 +163,8 @@ def _attach_sast_signature(
     lane_id_arg: Optional[str],
     overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
 ) -> None:
-    from _internal.nk_common.report_signing import sign_report_payload
-    from _internal.nk_common.staging_manifest import compute_staging_manifest_sha256
+    from _internal.nk_common.command_ledger import sign_report_payload
+    from _internal.nk_common.io import compute_staging_manifest_sha256
 
     try:
         stg_dir = overlay_ctx[1] if overlay_ctx is not None else (resolve_staging_dir(effective_ws, lane_id=lane_id_arg)[0] if lane_id_arg else None)
@@ -157,11 +174,94 @@ def _attach_sast_signature(
         pass
 
 
-def main() -> int:
+def _resolve_repo_map_root(raw_root: str) -> Path:
+    root_path = Path(raw_root).resolve()
+    if raw_root == "." and not (root_path / "scripts").is_dir() and (root_path / "NK_Hub" / "scripts").is_dir():
+        return (root_path / "NK_Hub").resolve()
+    return root_path
+
+
+def _resolve_repo_map_tokens(args: Any, mode_val: str, snap_out: Any) -> int:
+    from _internal.ast_repo_mapper import GraduatedSkillAdapter
+
+    max_tok = getattr(args, "max_tokens", None)
+    if max_tok is not None:
+        return int(max_tok)
+    if snap_out and mode_val == "auto":
+        return 2400
+    if getattr(args, "repo_map", False) and mode_val == "auto":
+        return 1100
+    return GraduatedSkillAdapter.get_token_budget("NK-Orchestrator", mode_val)
+
+
+def _emit_repo_map_output(args: Any, result: Any, snap_out: Any) -> None:
+    if snap_out:
+        out_p = Path(snap_out).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(result.content, encoding="utf-8", newline="\n")
+        print(f"[+] Snapshot saved to: {out_p} ({result.token_count} tokens, {result.elapsed_ms}ms)")
+    if args.json:
+        print(json.dumps(result.model_dump(), indent=2))
+    elif getattr(args, "repo_map", False) or not snap_out:
+        enc = sys.stdout.encoding or "utf-8"
+        print(result.content.encode(enc, errors="replace").decode(enc))
+
+
+def _run_repo_map_cli(args: Any) -> int:
+    """Esegue la modalita consolidata --repo-map / --symbol / --snapshot-out delegando a _internal.ast_repo_mapper."""
+    from _internal.ast_repo_mapper import RepoMapConfig, query_symbol_subgraph
+    from _internal.ast_repo_mapper.generator import RepoMapGenerator
+    from _internal.nk_common.paths import reconfigure_streams
+
+    reconfigure_streams()
+    root_path = _resolve_repo_map_root(getattr(args, "root", None) or ".")
+    if getattr(args, "symbol", None):
+        print(json.dumps(query_symbol_subgraph(symbol_name=args.symbol, root=root_path), indent=2, ensure_ascii=False))
+        return 0
+    focals = [f.strip() for f in (getattr(args, "focus_files", None) or "").split(",") if f.strip()]
+    mode_val = getattr(args, "mode", None) or "auto"
+    snap_out = getattr(args, "snapshot_out", None)
+    eff_tokens = _resolve_repo_map_tokens(args, mode_val, snap_out)
+    result = RepoMapGenerator.generate(
+        root_dir=root_path,
+        config=RepoMapConfig(max_tokens=eff_tokens, mode=mode_val, focal_files=focals, polyglot=True),
+    )
+    _emit_repo_map_output(args, result, snap_out)
+    return 0
+
+
+def _maybe_run_repo_map_cli(args: Any) -> Optional[int]:
+    if getattr(args, "repo_map", False) or getattr(args, "symbol", None) or getattr(args, "snapshot_out", None):
+        return _run_repo_map_cli(args)
+    return None
+
+
+def _emit_ast_guard_cli_output(
+    args: Any, json_payload: Dict[str, Any], total_violations: int, num_files: int, write_json_fn: Any,
+) -> int:
+    if args.output_json:
+        write_json_fn(Path(args.output_json), json_payload)
+    if args.json:
+        print(json.dumps(json_payload))
+        return 0 if total_violations == 0 else 1
+    print("=" * 80)
+    if total_violations == 0:
+        print(f"[RESULT] ALL {num_files} FILES PASSED DETERMINISTIC AST GUARD VALIDATION.")
+        return 0
+    print(f"[RESULT] FAILED: {total_violations} total violations detected across {num_files} files.")
+    return 1
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = _build_cli_parser()
-    args = parser.parse_args()
-    from _internal.ast_guard_validator.validator import ASTGuardValidator
-    from _internal.ast_guard_validator.validator_helpers import _resolve_production_counterpart, _write_json_atomic
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if (rm_rc := _maybe_run_repo_map_cli(args)) is not None:
+        return rm_rc
+    from _internal.ast_guard_validator.validator import (
+        ASTGuardValidator,
+        _resolve_production_counterpart,
+        _write_json_atomic,
+    )
 
     workspace_root = Path(resolve_facade_workspace_root(__file__)).resolve()
     lane_id_arg = getattr(args, "lane_id", None)
@@ -188,7 +288,7 @@ def main() -> int:
     if (
         cwd_resolved != workspace_root
         and cwd_resolved != workspace_root.parent
-        and any((cwd_resolved / d).is_dir() for d in ("scripts", "src_app", "tests"))
+        and any((cwd_resolved / d).is_dir() for d in _DIRECT_ALL_ROOTS)
     ):
         scan_root = cwd_resolved
 
@@ -203,8 +303,6 @@ def main() -> int:
     overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None
     effective_ws = workspace_root
     if getattr(args, "overlay_staging", False):
-        from _internal.ast_guard_validator.overlay_helpers import resolve_overlay_scan_files
-
         py_files, targets_to_scan, prod_root, stage_root, deleted_norm, err_msg = resolve_overlay_scan_files(
             raw_targets, args, scan_root
         )
@@ -287,20 +385,7 @@ def main() -> int:
     }
     _append_quality_payload(json_payload, args, qd_blocking, qd_violations)
     _attach_sast_signature(json_payload, effective_ws, lane_id_arg, overlay_ctx)
-
-    if args.output_json:
-        _write_json_atomic(Path(args.output_json), json_payload)
-
-    if args.json:
-        print(json.dumps(json_payload))
-        return 0 if total_violations == 0 else 1
-
-    print("=" * 80)
-    if total_violations == 0:
-        print(f"[RESULT] ALL {len(py_files)} FILES PASSED DETERMINISTIC AST GUARD VALIDATION.")
-        return 0
-    print(f"[RESULT] FAILED: {total_violations} total violations detected across {len(py_files)} files.")
-    return 1
+    return _emit_ast_guard_cli_output(args, json_payload, total_violations, len(py_files), _write_json_atomic)
 
 
 if __name__ == "__main__":

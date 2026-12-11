@@ -1,121 +1,176 @@
 # -*- coding: utf-8 -*-
-"""Guardia pure-stdlib (-S) per confidenzialita EX-06/holdout/.gemini, nk_hooks e policy Turbo."""
+"""Guardia pure-stdlib (-S) per confidenzialita EX-06/holdout/.gemini, nk_hooks, provenienza brain e policy Turbo."""
 
 from __future__ import annotations
 
 import contextvars
-import json
 import os
-import re  # noqa: F401
-import tempfile  # noqa: F401
-import time
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_hook_gate.core_env import _RETRY_WINERRORS, _WORKSPACE_ROOT, _is_safe_conv_id  # noqa: F401
-from _internal.nk_hook_gate.gemini_ro_allowlist import (  # noqa: F401
-    _is_brain_subpath_allowed,
-    _is_teamwork_subpath_allowed,
-    is_allowed_gemini_ro_cand,
-    is_protected_temp_runtime_dir,
+from _internal.nk_hook_gate import _RETRY_WINERRORS, _WORKSPACE_ROOT, _is_safe_conv_id  # noqa: F401
+from _internal.nk_hook_gate.constants import (  # noqa: F401
+    _CMD_DELETE_VERBS, _CRITICAL_WS_DELETE_DIRS, _CRITICAL_WS_DELETE_FILES, _D4_LOCK_NAMES, _D4_SENSITIVE_PARTS,
+    _D4_SENSITIVE_PATH_RE, _DANGEROUS_GIT_CFG_KEYS, _DANGEROUS_GIT_CFG_PREFIXES, _DELETE_VERBS, _DEPLOY_VERBS,
+    _ENV_ASSIGN_RE, _ENV_EXPAND_RE, _ENV_WRAPPER_VAL_FLAGS, _EXFIL_VERBS, _FILTER_SENSITIVE_HINTS,
+    _GEMINI_CONFIG_RE, _GIT_BLOCKED_GLOBAL_FLAGS, _GIT_BLOCKED_GLOBAL_PREFIXES, _GIT_CFG_MUT_FLAGS,
+    _GIT_CFG_RO_FLAGS, _GIT_CFG_VAL_FLAGS, _GIT_VAL_FLAGS, _HOLDOUT_PATH_RE, _QUERY_PATH_HINT_RE,
+    _RO_BUILTIN_SKILL_TOOLS, _RO_FILTER_KEYS, _RO_PATH_KEYS, _RO_QUERY_KEYS, _SYSTEM_WIN_TOP_DIRS,
+    _expand_sensitive_path, _is_brain_subpath_allowed, _is_teamwork_subpath_allowed, _lookup_env_placeholder,
+    _lookup_home_or_la, _strip_quotes, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
     is_ro_gemini_allowlisted_str,
 )
-from _internal.nk_hook_gate.json_io import (  # noqa: F401
-    _get_hooks_temp_dir_str,
-    _is_path_reparse_point,
-    _is_path_reparse_str,
-    _log_shadow_decision,
-    _resolve_conv_id,
+from _internal.nk_hook_gate.integrity_and_fasttrack import _record_hard_deny_event  # noqa: F401
+from _internal.nk_hook_gate.json_io import _get_hooks_temp_dir_str, _is_path_reparse_point, _is_path_reparse_str, _log_shadow_decision, _resolve_conv_id  # noqa: F401
+from _internal.nk_hook_gate.orch_tree_state import (  # noqa: F401
+    _is_brain_logs_subpath, _is_valid_subagent_sender_line, _read_subagent_head_bytes, _verify_parent_brain_provenance,
 )
 from _internal.nk_hook_gate.path_safety import (  # noqa: F401
-    _canonical_path,
-    _cmd_mentions_protected_local_appdata,
-    _is_protected_local_appdata_nk_path,
-    _is_valid_staging_path,
-    _resolve_effective_hub_root,
-    _resolve_target_path,
-)
-from _internal.nk_hook_gate.turbo_policy_paths import (  # noqa: F401
-    _ENV_EXPAND_RE,
-    _FILTER_SENSITIVE_HINTS,
-    _GEMINI_CONFIG_RE,
-    _HOLDOUT_PATH_RE,
-    _QUERY_PATH_HINT_RE,
-    _RO_BUILTIN_SKILL_TOOLS,
-    _RO_FILTER_KEYS,
-    _RO_PATH_KEYS,
-    _RO_QUERY_KEYS,
-    _SYSTEM_WIN_TOP_DIRS,
-    _append_str_or_list,
-    _collect_ro_candidates,
-    _expand_sensitive_path,
-    _has_reparse_in_gemini_path,
-    _has_sensitive_read_text,
-    _home_brain_root,
-    _home_gemini_root,
-    _home_teamwork_root,
-    _is_active_conv_id,
-    _is_authorized_brain_rel_write,
-    _is_brain_logs_subpath,
-    _is_brain_subpath_denied,
-    _is_gemini_config_cand,
-    _is_holdout_cand_parts,
-    _is_sensitive_parent_dir,
-    _is_temp_or_workspace_path,
-    _is_valid_subagent_sender_line,
-    _lookup_env_placeholder,
-    _lookup_home_or_la,
-    _read_subagent_head_bytes,
-    _strip_quotes,
-    _verify_parent_brain_provenance,
-    check_readonly_tool_confidentiality,
-    is_nk_hooks_write_target,
-    is_sensitive_read_target,
-)
-from _internal.nk_hook_gate.turbo_policy_rules import (  # noqa: F401
-    _CMD_DELETE_VERBS,
-    _CRITICAL_WS_DELETE_DIRS,
-    _CRITICAL_WS_DELETE_FILES,
-    _DANGEROUS_GIT_CFG_KEYS,
-    _DANGEROUS_GIT_CFG_PREFIXES,
-    _DELETE_VERBS,
-    _DEPLOY_VERBS,
-    _ENV_ASSIGN_RE,
-    _ENV_WRAPPER_VAL_FLAGS,
-    _EXFIL_VERBS,
-    _GIT_CFG_MUT_FLAGS,
-    _GIT_CFG_RO_FLAGS,
-    _GIT_CFG_VAL_FLAGS,
-    _GIT_VAL_FLAGS,
-    _advance_env_wrapper_idx,
-    _check_hard_deny_irreversible_seg,
-    _check_turbo_seg_rules,
-    _extract_delete_target_from_tok,
-    _find_git_subcmd,
-    _has_dangerous_git_config_override,
-    _has_short_flag,
-    _has_unsafe_delete_raw_target,
-    _is_blocked_git_branch,
-    _is_blocked_git_config_sub,
-    _is_blocked_git_update_ref,
-    _is_critical_ws_delete,
-    _is_critical_ws_delete_target,
-    _is_dangerous_git_cfg_kv,
-    _is_extended_deploy_cmd,
-    _is_out_of_ws_delete,
-    _is_out_of_ws_recursive_delete,
-    _is_ps_recurse_flag,
-    _is_recursive_delete_cmd,
-    _is_turbo_deploy_cmd,
-    _is_turbo_git_cmd,
-    _is_turbo_git_sub,
-    _is_turbo_platform_cmd,
-    _is_unsafe_delete_target,
-    _split_ps_flag_kv,
-    _split_verb_rest,
+    _canonical_path, _cmd_mentions_protected_local_appdata, _is_protected_local_appdata_nk_path,
+    _is_valid_staging_path, _resolve_effective_hub_root, _resolve_target_path,
 )
 
 _HARD_DENY_CTX: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("nk_hard_deny_ctx", default=None)
+
+
+def _is_active_conv_id(conv_id: Optional[str]) -> bool:
+    return bool(conv_id and not conv_id.startswith("default_"))
+
+
+def _home_gemini_root() -> Path:
+    return _canonical_path(Path(_lookup_env_placeholder("HOME")) / ".gemini")
+
+
+def _home_brain_root() -> Path:
+    return _canonical_path(Path(_lookup_env_placeholder("HOME")) / ".gemini" / "antigravity" / "brain")
+
+
+def _home_teamwork_root() -> Path:
+    return _canonical_path(Path(_lookup_env_placeholder("HOME")) / ".gemini" / "antigravity" / "scratch" / "teamwork")
+
+
+def _has_reparse_in_gemini_path(cand: Path) -> bool:
+    """True se cand o un suo antenato sotto ~/.gemini/ (inclusa .gemini) e un symlink o reparse point."""
+    try:
+        parts_low = [p.lower().rstrip(". ") for p in cand.parts]
+    except Exception:
+        return True
+    if ".gemini" not in parts_low:
+        return False
+    cur = cand
+    for _ in range(len(parts_low) + 1):
+        if (cur.exists() or cur.is_symlink()) and _is_path_reparse_point(cur):
+            return True
+        if cur.name.lower().rstrip(". ") == ".gemini" or cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
+
+
+def _is_brain_subpath_denied(sub_parts: List[str], under_home: bool, conv_id: Optional[str]) -> bool:
+    return not _is_brain_subpath_allowed(sub_parts, under_home, conv_id)
+
+
+def _is_gemini_config_cand(cand: Path, conv_id: Optional[str] = None, *, allow_builtin_skills: bool = False) -> bool:
+    if _has_reparse_in_gemini_path(cand):
+        return True
+    cand_c, home_gem = _canonical_path(cand), _home_gemini_root()
+    parts_low = [p.lower().rstrip(". ") for p in cand_c.parts]
+    if ".gemini" not in parts_low:
+        return False
+    sub_parts = parts_low[parts_low.index(".gemini") + 1 :]
+    return not is_allowed_gemini_ro_cand(sub_parts, (cand_c == home_gem or home_gem in cand_c.parents), conv_id, allow_builtin_skills, cand_c)
+
+
+def _is_sensitive_parent_dir(cand: Path, parts_low: List[str]) -> bool:
+    if (parts_low and parts_low[-1] == "nk_tracking") or (len(parts_low) >= 2 and parts_low[-2:] == ["appdata", "local"]):
+        return True
+    return _canonical_path(cand) in (_canonical_path(_lookup_env_placeholder("HOME")), _canonical_path(_lookup_env_placeholder("LOCALAPPDATA")))
+
+
+def _is_d4_holdout_filename(name_low: str) -> bool:
+    return name_low in _D4_LOCK_NAMES or name_low.startswith(".env.") or name_low.endswith((".key", ".pem"))
+
+
+def _is_holdout_cand_parts(cand: Path, parts_low: List[str]) -> bool:
+    name_low = cand.name.lower().split(":", 1)[0].rstrip(". ")
+    if "oracle_holdout" in parts_low or _is_d4_holdout_filename(name_low) or _D4_SENSITIVE_PARTS.intersection(parts_low):
+        return True
+    return any(parts_low[i] == "tests" and parts_low[i + 1] == "holdout" for i in range(len(parts_low) - 1))
+
+
+def _has_sensitive_read_text(raw_s: str, *, allow_builtin_skills: bool = False) -> bool:
+    norm = raw_s.replace("\\", "/")
+    if _cmd_mentions_protected_local_appdata(raw_s) or _HOLDOUT_PATH_RE.search(norm) or _D4_SENSITIVE_PATH_RE.search(norm):
+        return True
+    return False if (allow_builtin_skills and is_ro_gemini_allowlisted_str(norm)) else bool(_GEMINI_CONFIG_RE.search(norm))
+
+
+def is_sensitive_read_target(raw_path: str, project_root: Path, conv_id: Optional[str] = None, *, allow_builtin_skills: bool = False) -> bool:
+    """True per EX-06, oracle_holdout/tests/holdout, dir padre sensibili, D4 o ~/.gemini fuori allowlist RO."""
+    if not (raw_s := _strip_quotes(str(raw_path or ""))):
+        return False
+    if _has_sensitive_read_text(raw_s, allow_builtin_skills=allow_builtin_skills):
+        return True
+    cand = _resolve_target_path(_expand_sensitive_path(raw_s), project_root)
+    if _D4_SENSITIVE_PATH_RE.search(cand.as_posix()) or _is_protected_local_appdata_nk_path(cand) or _is_gemini_config_cand(cand, conv_id=conv_id, allow_builtin_skills=allow_builtin_skills):
+        return True
+    parts_low = [p.lower().rstrip(". ") for p in cand.parts]
+    return _is_sensitive_parent_dir(cand, parts_low) or _is_holdout_cand_parts(cand, parts_low)
+
+
+def _append_str_or_list(args: Dict[str, Any], keys: tuple[str, ...], dest: List[str]) -> None:
+    for k in keys:
+        val = args.get(k)
+        if isinstance(val, str) and val.strip():
+            dest.append(val)
+        elif isinstance(val, list):
+            dest.extend(str(x) for x in val if isinstance(x, str) and x.strip())
+
+
+def _collect_ro_candidates(args: Dict[str, Any]) -> tuple[List[str], List[str]]:
+    cands, filters = [], []
+    _append_str_or_list(args, _RO_PATH_KEYS, cands)
+    _append_str_or_list(args, _RO_FILTER_KEYS, filters)
+    for k in _RO_QUERY_KEYS:
+        if isinstance(qval := args.get(k), str) and qval.strip() and _QUERY_PATH_HINT_RE.search(qval):
+            cands.append(qval)
+    return cands, filters
+
+
+def check_readonly_tool_confidentiality(tool_name: str, args: Dict[str, Any], project_root: Path, conv_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Blocca letture su target EX-06, holdout, dir padre, D4 o ~/.gemini fuori allowlist RO."""
+    if not isinstance(args, dict):
+        return None
+    allow_bs = str(tool_name or "").strip().lower() in _RO_BUILTIN_SKILL_TOOLS
+    cands, filters = _collect_ro_candidates(args)
+    if any(is_sensitive_read_target(item, project_root, conv_id=conv_id, allow_builtin_skills=allow_bs) for item in cands):
+        return {"decision": "deny", "reason_code": "EX06_READ_DENIED", "reason": "Read access to protected EX-06, holdout, or ~/.gemini config target is denied."}
+    for flt in filters:
+        flt_low = flt.replace("\\", "/").lower()
+        if any(h in flt_low for h in _FILTER_SENSITIVE_HINTS) or is_sensitive_read_target(flt, project_root, conv_id=conv_id):
+            return {"decision": "deny", "reason_code": "EX06_READ_DENIED", "reason": "Filter/pattern targeting protected EX-06, holdout, or ~/.gemini target is denied."}
+    return None
+
+
+def is_nk_hooks_write_target(cand: Path) -> bool:
+    """True se cand punta a nk_hooks, nk_parallel o nk_mission_hub in %TEMP%."""
+    return is_protected_temp_runtime_dir(_canonical_path(cand), cand.parts)
+
+
+def _is_authorized_brain_rel_write(brain_root: Path, conv_id: str, rel_parts: tuple[str, ...]) -> bool:
+    if not _is_active_conv_id(conv_id) or not rel_parts:
+        return False
+    if rel_parts[0].lower() == conv_id.lower():
+        return True
+    return len(rel_parts) >= 2 and rel_parts[1].lower() == "scratch" and _verify_parent_brain_provenance(brain_root, conv_id, rel_parts[0])
+
+
+def _is_temp_or_workspace_path(cand_c: Path, project_root: Path) -> bool:
+    from _internal.nk_hook_gate.path_safety import _is_temp_root_path
+    base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
+    return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or any(cand_c == br or br in cand_c.parents for br in base_roots)
 
 
 def _check_home_brain_write(cand_c: Path, conv_id: str) -> tuple[bool, Optional[Dict[str, Any]]]:
@@ -143,9 +198,7 @@ def _is_allowed_teamwork_write(cand_c: Path) -> bool:
 
 def _is_allowed_gemini_write_path(cand_c: Path, conv_id: str) -> bool:
     in_brain, brain_den = _check_home_brain_write(cand_c, str(conv_id or ""))
-    if in_brain:
-        return brain_den is None
-    return _is_allowed_teamwork_write(cand_c)
+    return (brain_den is None) if in_brain else _is_allowed_teamwork_write(cand_c)
 
 
 def _is_always_denied_external_path(cand_c: Path, conv_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -182,50 +235,12 @@ def is_out_of_workspace_write_denied(cand: Path, project_root: Path, conv_id: st
     return {"decision": "deny", "reason_code": "EXTERNAL_WRITE_DENIED", "reason": "Strict external write policy denies writes outside workspace, %TEMP%, brain/<conv_id>/, scratch/teamwork/<run_id>/, or Locale/*/.staging/."}
 
 
-def _record_hard_deny_event(conv_id: str, tool_name: str, reason: str, reason_code: str, cmd_snippet: str) -> None:
-    """Appende atomicamente un evento hard-deny in %TEMP%/nk_hooks/hard_denies_<conv_id>.jsonl."""
-    try:
-        safe_cid = _resolve_conv_id(conv_id, {})
-        hooks_dir = _get_hooks_temp_dir_str()
-        if not hooks_dir or _is_path_reparse_str(hooks_dir):
-            return
-        log_path = os.path.join(hooks_dir, f"hard_denies_{safe_cid}.jsonl")
-        if os.path.exists(log_path) and _is_path_reparse_str(log_path):
-            return
-        payload = {
-            "timestamp": time.time(),
-            "tool": str(tool_name or "run_command"),
-            "reason_code": str(reason_code),
-            "reason": str(reason),
-            "command_snippet": str(cmd_snippet or "")[:240],
-        }
-        line_bytes = (json.dumps(payload, ensure_ascii=True) + "\n").encode("utf-8")
-        for attempt, delay in enumerate((0.01, 0.02, 0.04, 0.08, 0.16)):
-            try:
-                fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-                try:
-                    os.write(fd, line_bytes)
-                finally:
-                    os.close(fd)
-                return
-            except OSError as exc:
-                if getattr(exc, "winerror", None) in _RETRY_WINERRORS and attempt < 4:
-                    time.sleep(delay)
-                    continue
-                return
-    except Exception:
-        return
-
-
 def _is_shell_ex06_target(seg_clean: str) -> bool:
     norm = seg_clean.replace("\\", "/")
     return bool(_cmd_mentions_protected_local_appdata(seg_clean) or _HOLDOUT_PATH_RE.search(norm) or _GEMINI_CONFIG_RE.search(norm))
 
 
-def _eval_shell_seg_policy(
-    seg_clean: str, project_root: Path, policy_mode: str, log_shadow_fn: Any, resolve_cid_fn: Any,
-    conv_id: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+def _eval_shell_seg_policy(seg_clean: str, project_root: Path, policy_mode: str, log_shadow_fn: Any, resolve_cid_fn: Any, conv_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if _is_shell_ex06_target(seg_clean):
         return {"decision": "deny", "reason_code": "EX06_READ_DENIED", "reason": "Shell access to EX-06, holdout, or ~/.gemini config target is denied.", "hard_deny": True}
     if hard_den := _check_hard_deny_irreversible_seg(seg_clean, project_root, conv_id=conv_id):
@@ -242,9 +257,7 @@ def _resolve_shell_policy_ctx(conv_id: Optional[str], tool_name: Optional[str]) 
     ctx_pair = _HARD_DENY_CTX.get()
     eff_cid = conv_id if conv_id is not None else (ctx_pair[0] if ctx_pair else None)
     eff_tool = tool_name if tool_name is not None else (ctx_pair[1] if ctx_pair else "run_command")
-    resolved_cid = _resolve_conv_id(eff_cid, {})
-    policy_mode = os.environ.get("NK_POLICY_MODE", "enforce").strip().lower() or "enforce"
-    return resolved_cid, eff_tool, policy_mode
+    return _resolve_conv_id(eff_cid, {}), eff_tool, (os.environ.get("NK_POLICY_MODE", "enforce").strip().lower() or "enforce")
 
 
 def _maybe_record_hard_deny(den: Dict[str, Any], resolved_cid: str, eff_tool: str, cmd_deobf: str) -> Dict[str, Any]:
@@ -253,15 +266,13 @@ def _maybe_record_hard_deny(den: Dict[str, Any], resolved_cid: str, eff_tool: st
     return den
 
 
-def check_shell_confidentiality_and_turbo(
-    cmd_deobf: str, project_root: Path, *, conv_id: Optional[str] = None, tool_name: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
+def check_shell_confidentiality_and_turbo(cmd_deobf: str, project_root: Path, *, conv_id: Optional[str] = None, tool_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Applica confidenzialita read/shell, hard-deny irreversibili (sempre attivi) e blocchi Turbo secondo NK_POLICY_MODE."""
     if not cmd_deobf or not cmd_deobf.strip():
         return None
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
     from _internal.nk_hook_gate.shell_redaction import _mask_balanced_prompt_payloads
-    from _internal.nk_hook_gate.shell_search_mask import _strip_readonly_search_patterns
+    from _internal.nk_hook_gate.shell_write_detector import _strip_readonly_search_patterns
 
     resolved_cid, eff_tool, policy_mode = _resolve_shell_policy_ctx(conv_id, tool_name)
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
@@ -269,4 +280,258 @@ def check_shell_confidentiality_and_turbo(
             seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_deobf, seg))
             if den := _eval_shell_seg_policy(seg_clean, project_root, policy_mode, _log_shadow_decision, _resolve_conv_id, conv_id=resolved_cid):
                 return _maybe_record_hard_deny(den, resolved_cid, eff_tool, cmd_deobf)
+    return None
+
+
+def _advance_env_wrapper_idx(words: List[str], idx: int, norm_fn: Any) -> int:
+    n = len(words)
+    while 0 <= idx < n and (words[idx] in ("&", "(") or norm_fn(words[idx]) == "env" or _ENV_ASSIGN_RE.match(words[idx])):
+        if norm_fn(words[idx]) == "env":
+            idx += 1
+            while 0 <= idx < n:
+                wl = words[idx].lower()
+                if wl == "--":
+                    idx += 1
+                    break
+                if wl in _ENV_WRAPPER_VAL_FLAGS:
+                    idx += 2
+                    continue
+                if wl.startswith("-") or _ENV_ASSIGN_RE.match(words[idx]):
+                    idx += 1
+                    continue
+                break
+            continue
+        idx += 1
+    return idx
+
+
+def _split_verb_rest(seg_clean: str) -> tuple[str, List[str]]:
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _tokenize_shell_tokens
+    words = [u for _, u, _ in (_tokenize_shell_tokens(seg_clean) or [])]
+    idx = _advance_env_wrapper_idx(words, 0, _norm_cmd_verb)
+    if idx >= len(words):
+        return "", []
+    verb = _norm_cmd_verb(words[idx])
+    return (verb[:-4] if verb.endswith((".cmd", ".bat")) else verb), words[idx + 1 :]
+
+
+def _is_dangerous_git_cfg_kv(cfg_val: str) -> bool:
+    key = cfg_val.split("=", 1)[0].strip().lower()
+    return key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(("fsmonitor.", "url.", "alias.")) or (key.startswith("merge.") and key.endswith(".driver"))
+
+
+def _step_git_global_tok(rest: List[str], idx: int, n: int) -> Tuple[int, str, bool]:
+    tok, tok_low = rest[idx], rest[idx].lower()
+    if tok_low in _GIT_BLOCKED_GLOBAL_FLAGS or tok_low.startswith(_GIT_BLOCKED_GLOBAL_PREFIXES):
+        return n, "", True
+    if tok == "-c" and idx + 1 < n:
+        return idx + 2, rest[idx + 1].strip(), False
+    if tok.startswith("-c") and len(tok) > 2:
+        return idx + 1, tok[2:].strip(), False
+    if tok_low in _GIT_VAL_FLAGS and idx + 1 < n:
+        return idx + 2, "", False
+    return (idx + 1 if tok_low.startswith("-") else -1), "", False
+
+
+def _has_dangerous_git_config_override(rest: List[str]) -> bool:
+    idx, n = 0, len(rest)
+    while 0 <= idx < n:
+        idx, cfg_val, blocked = _step_git_global_tok(rest, idx, n)
+        if blocked or (cfg_val and _is_dangerous_git_cfg_kv(cfg_val)):
+            return True
+        if idx < 0:
+            break
+    return False
+
+
+def _find_git_subcmd(rest: List[str]) -> tuple[str, List[str]]:
+    idx, n = 0, len(rest)
+    while 0 <= idx < n:
+        tok_low = rest[idx].lower()
+        if tok_low in _GIT_VAL_FLAGS and idx + 1 < n:
+            idx += 2
+        elif tok_low.startswith("-"):
+            idx += 1
+        else:
+            return tok_low, rest[idx + 1 :]
+    return "", []
+
+
+def _has_short_flag(sub_flags: List[str], ch: str) -> bool:
+    return any(not w.startswith("--") and ch in w[1:] for w in sub_flags)
+
+
+def _is_blocked_git_branch(sub_flags: List[str], sub_flags_low: set[str]) -> bool:
+    return _has_short_flag(sub_flags, "D") or (("--delete" in sub_flags_low or _has_short_flag(sub_flags, "d")) and ("--force" in sub_flags_low or _has_short_flag(sub_flags, "f")))
+
+
+def _is_blocked_git_update_ref(sub_rest: List[str], sub_flags: List[str], sub_flags_low: set[str]) -> bool:
+    if "--stdin" in sub_flags_low:
+        return True
+    if "--delete" not in sub_flags_low and not _has_short_flag(sub_flags, "d"):
+        return False
+    return any(w.lower().startswith(("refs/heads/", "refs/tags/")) for w in sub_rest if not w.startswith("-"))
+
+
+def _is_blocked_git_config_sub(sub_rest: List[str], sub_flags_low: set[str]) -> bool:
+    if "--global" in sub_flags_low or "--system" in sub_flags_low:
+        return True
+    is_mut = bool(sub_flags_low & _GIT_CFG_MUT_FLAGS)
+    if bool(sub_flags_low & _GIT_CFG_RO_FLAGS) and not is_mut:
+        return False
+    pos: List[str] = []
+    i, n = 0, len(sub_rest)
+    while 0 <= i < n:
+        wl = sub_rest[i].lower()
+        if wl in _GIT_CFG_VAL_FLAGS:
+            i += 2
+            continue
+        if not wl.startswith("-"):
+            pos.append(wl)
+        i += 1
+    if is_mut or len(pos) >= 2:
+        return True
+    return any(p in _DANGEROUS_GIT_CFG_KEYS or p.startswith(_DANGEROUS_GIT_CFG_PREFIXES) for p in pos) and "=" in "".join(pos)
+
+
+def _is_turbo_git_sub(sub: str, sub_rest: List[str], sub_flags: List[str], sub_flags_low: set[str]) -> bool:
+    if sub == "branch":
+        return _is_blocked_git_branch(sub_flags, sub_flags_low)
+    if sub == "tag":
+        return ("--delete" in sub_flags_low) or _has_short_flag(sub_flags, "d")
+    if sub == "update-ref":
+        return _is_blocked_git_update_ref(sub_rest, sub_flags, sub_flags_low)
+    if sub == "remote":
+        return next((w.lower() for w in sub_rest if not w.startswith("-")), "") in ("add", "set-url", "remove", "rm", "rename")
+    return _is_blocked_git_config_sub(sub_rest, sub_flags_low) if sub == "config" else False
+
+
+def _is_turbo_git_cmd(verb: str, rest: List[str]) -> bool:
+    if verb != "git":
+        return False
+    if _has_dangerous_git_config_override(rest):
+        return True
+    sub, sub_rest = _find_git_subcmd(rest)
+    if not sub:
+        return False
+    if sub in ("push", "send-pack"):
+        return True
+    sub_flags = [w for w in sub_rest if w.startswith("-")]
+    return _is_turbo_git_sub(sub, sub_rest, sub_flags, {w.lower() for w in sub_flags})
+
+
+def _is_extended_deploy_cmd(verb: str, first_arg: str, args_low: List[str]) -> bool:
+    if verb in ("npx", "pnpm", "bunx") and any(a in ("wrangler", "firebase") for a in args_low[:2]) and "deploy" in args_low[:4]:
+        return True
+    return (verb == "docker" and first_arg == "push") or ("twine" in (verb, first_arg) and "upload" in args_low[:4])
+
+
+def _is_turbo_deploy_cmd(verb: str, rest: List[str]) -> bool:
+    args_low = [w.lower() for w in rest if not w.startswith("-")]
+    first_arg = args_low[0] if args_low else ""
+    if verb in _DEPLOY_VERBS or (verb in ("firebase", "wrangler", "cf") and first_arg == "deploy") or (verb == "npm" and first_arg == "publish"):
+        return True
+    return _is_extended_deploy_cmd(verb, first_arg, args_low)
+
+
+def _is_turbo_platform_cmd(verb: str, rest: List[str]) -> bool:
+    is_runner = any((b := os.path.basename(w.replace("\\", "/")).lower()) in ("platform_runner.py", "platform_runner") or b.endswith(".platform_runner") for w in (verb, *rest))
+    return is_runner and any(wl == "--cmd" or wl.startswith("--cmd=") for wl in (r.lower() for r in rest))
+
+
+def _split_ps_flag_kv(w_low: str) -> tuple[str, str, str]:
+    sep = ":" if ":" in w_low else ("=" if "=" in w_low else "")
+    return w_low.partition(sep) if sep else (w_low, "", "")
+
+
+def _is_ps_recurse_flag(w_low: str) -> bool:
+    flag_nm, sep, flag_val = _split_ps_flag_kv(w_low)
+    if flag_nm == "-r" or (flag_nm.startswith("-rec") and "-recurse".startswith(flag_nm)):
+        return (flag_val not in ("$false", "false", "0")) if sep else True
+    return False
+
+
+def _is_recursive_delete_cmd(verb: str, rest_low: List[str]) -> bool:
+    if verb == "rm":
+        return any(w.startswith("-") and ("r" in w or w == "--recursive") for w in rest_low)
+    return any(_is_ps_recurse_flag(w) for w in rest_low) if verb in ("remove-item", "ri") else verb in _CMD_DELETE_VERBS
+
+
+def _extract_delete_target_from_tok(tok: str, verb: str) -> Optional[str]:
+    tl = tok.lower()
+    if tl.startswith(("-path:", "-path=", "-literalpath:", "-literalpath=")):
+        return tok.split(":", 1)[1] if ":" in tok and tl.startswith(("-path:", "-literalpath:")) else tok.split("=", 1)[1]
+    if tok.startswith("-") or (verb in _CMD_DELETE_VERBS and len(tok) >= 2 and tok.startswith("/") and tok[1:].split(":", 1)[0].isalpha() and len(tok) <= 4):
+        return None
+    return tok
+
+
+def _has_unsafe_delete_raw_target(tgt: str, expanded: str) -> bool:
+    if tgt in ("/", "~", "\\") or "%" in expanded or "$" in expanded:
+        return True
+    return ".." in expanded.replace("\\", "/").split("/") or _has_reparse_in_gemini_path(Path(expanded))
+
+
+def _is_unsafe_delete_target(tgt: str, project_root: Path, conv_id: Optional[str] = None) -> bool:
+    expanded = _expand_sensitive_path(tgt)
+    if _has_unsafe_delete_raw_target(tgt, expanded):
+        return True
+    cand_c = _resolve_target_path(expanded, project_root)
+    return _is_always_denied_external_path(cand_c, conv_id=conv_id) is not None or not _is_allowed_external_root_or_gemini(cand_c, project_root, str(conv_id or ""))
+
+
+def _is_critical_ws_delete_target(tgt: str, project_root: Path) -> bool:
+    cand_c = _canonical_path(_resolve_target_path(_expand_sensitive_path(tgt), project_root))
+    if _is_valid_staging_path(cand_c, project_root):
+        return False
+    for br in (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT)):
+        if cand_c == br:
+            return True
+        if br in cand_c.parents:
+            rel_low = [p.lower().rstrip(". ") for p in cand_c.relative_to(br).parts]
+            if any(p in _CRITICAL_WS_DELETE_DIRS for p in rel_low) or cand_c.name.lower().split(":", 1)[0].rstrip(". ") in _CRITICAL_WS_DELETE_FILES:
+                return True
+    return False
+
+
+def _is_out_of_ws_delete(seg_clean: str, project_root: Path, conv_id: Optional[str] = None) -> bool:
+    verb, rest = _split_verb_rest(seg_clean)
+    if not verb or verb not in _DELETE_VERBS:
+        return False
+    targets = [c.strip() for tok in rest if (c := _extract_delete_target_from_tok(tok, verb)) is not None and c.strip()]
+    return (not targets) or any(_is_unsafe_delete_target(tgt, project_root, conv_id=conv_id) for tgt in targets)
+
+
+def _is_critical_ws_delete(seg_clean: str, project_root: Path) -> bool:
+    verb, rest = _split_verb_rest(seg_clean)
+    if not verb or verb not in _DELETE_VERBS:
+        return False
+    targets = [c.strip() for tok in rest if (c := _extract_delete_target_from_tok(tok, verb)) is not None and c.strip()]
+    return any(_is_critical_ws_delete_target(tgt, project_root) for tgt in targets)
+
+
+def _is_out_of_ws_recursive_delete(seg_clean: str, project_root: Path, conv_id: Optional[str] = None) -> bool:
+    return _is_out_of_ws_delete(seg_clean, project_root, conv_id=conv_id)
+
+
+def _check_hard_deny_irreversible_seg(seg_clean: str, project_root: Path, conv_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Blocca comandi irreversibili (git push/config/remote/delete/alias, exfil, deploy, delete critici) prima di --shadow."""
+    verb, rest = _split_verb_rest(seg_clean)
+    if _is_turbo_git_cmd(verb, rest):
+        return {"decision": "deny", "reason_code": "TURBO_GIT_DENIED", "reason": "Hard-deny blocks git push, branch -D/--delete --force, tag -d, update-ref -d, -c/config tampering, and remote add/set-url.", "hard_deny": True}
+    if verb in _EXFIL_VERBS:
+        return {"decision": "deny", "reason_code": "TURBO_EXFIL_DENIED", "reason": "Hard-deny blocks outbound network/exfil tools (curl/wget/iwr/irm/certutil/bitsadmin/gh/nc/sftp/rsync/aws/az/gsutil/nslookup).", "hard_deny": True}
+    if _is_turbo_deploy_cmd(verb, rest):
+        return {"decision": "deny", "reason_code": "TURBO_DEPLOY_DENIED", "reason": "Hard-deny blocks cloud/package deploy commands.", "hard_deny": True}
+    if _is_out_of_ws_delete(seg_clean, project_root, conv_id=conv_id):
+        return {"decision": "deny", "reason_code": "TURBO_OOW_DELETE_DENIED", "reason": "Hard-deny blocks out-of-workspace/system delete.", "hard_deny": True}
+    if _is_critical_ws_delete(seg_clean, project_root):
+        return {"decision": "deny", "reason_code": "TURBO_WS_DELETE_DENIED", "reason": "Hard-deny blocks deletion of critical workspace paths (scripts/, .agents/, nk_genome/, nk_tracking/).", "hard_deny": True}
+    return None
+
+
+def _check_turbo_seg_rules(seg_clean: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    verb, rest = _split_verb_rest(seg_clean)
+    if _is_turbo_platform_cmd(verb, rest):
+        return {"decision": "deny", "reason_code": "TURBO_PLATFORM_CMD_DENIED", "reason": "Arbitrary platform_runner.py --cmd is blocked; use --pytest-isolated or --help."}
     return None

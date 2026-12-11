@@ -20,55 +20,50 @@ try:
 except ImportError:
     from tests.conftest import call_script_main_captured, load_nk_script_module
 
-from _internal.auto_heal_pipeline import (  # noqa: E402
-    diagnose_helper as heal_diag,
-    models_and_slice as heal_ms,
-    rsi_bridge_helpers as heal_rsi,
-    runner as heal_runner,
-    schemas as heal_schemas,
-)
+import _internal.builder_mutation_gate as hotspot_audit  # noqa: E402
 from _internal.builder_mutation_gate import (  # noqa: E402
     audit_mode,
-    mutant_gen,
-    report_builders as mut_rb,
-    runner as mut_runner,
-    target_prep,
+    audit_mode as mutant_gen,
+    value_matrix as mut_runner,
     value_matrix as vm,
 )
+mut_ops = hotspot_audit
+mut_rb = hotspot_audit
+target_prep = hotspot_audit
 from _internal.builder_mutation_gate.value_matrix import (  # noqa: E402
     build_grid_kill_matrix,
     extract_killing_nodeids_from_junit,
 )
-from _internal.healing_snapshot_rollback.manager_and_cli import HealingSnapshotManager  # noqa: E402
-from _internal.healing_snapshot_rollback.models_and_io import FitnessVerdict  # noqa: E402
+from _internal.healing_snapshot_rollback import HealingSnapshotManager  # noqa: E402
+from _internal.healing_snapshot_rollback import FitnessVerdict  # noqa: E402
+import _internal.rsi_convergence_engine as rsi_const  # noqa: E402
 from _internal.rsi_convergence_engine import (  # noqa: E402
-    constants as rsi_const,
     eco_audits,
     ecosystem_verify,
     engine as rsi_engine,
     gt14_probes,
-    lane_audit_helpers,
+    profiles as lane_audit_helpers,
     loop_and_cove as rsi_lc,
+    gt14_probes as vibe_report_helpers,
     sast_scanner,
-    vibe_report_helpers,
 )
-from _internal.rsi_convergence_engine.constants import RSIDefectVector, RSIIterationRecord  # noqa: E402
+from _internal.rsi_convergence_engine import RSIDefectVector, RSIIterationRecord  # noqa: E402
 from _internal.rsi_convergence_engine.engine import RSIConvergenceEngine  # noqa: E402
 from _internal.rsi_convergence_engine.loop_and_cove import check_hard_gate_regression_impl  # noqa: E402
+import _internal.sbfl_pytest_bridge as sbfl_models  # noqa: E402
 from _internal.sbfl_pytest_bridge import (  # noqa: E402
     bridge_core as sbfl_bridge,
-    models as sbfl_models,
-    pass_tracer as sbfl_pt,
-    runner_and_cli as sbfl_cli,
-    scoring_helpers as sbfl_sh,
+    matrix_engine as sbfl_pt,
+    bridge_core as sbfl_cli,
 )
+sbfl_sh = sbfl_models
 from _internal.tensor_rsi.cold_warm_bandit import select_test_portfolio_action  # noqa: E402
 from schemas.test_grid_contracts import CANONICAL_GRID_IDS  # noqa: E402
 
 _rsi_mod = load_nk_script_module("rsi_convergence_engine")
-_gard_mod = load_nk_script_module("test_grid_gardener")
-_heal_mod = load_nk_script_module("auto_heal_pipeline")
-_hb_mod = load_nk_script_module("async_heartbeat_signaler")
+_gard_mod = load_nk_script_module("builder_mutation_gate")
+from _internal.builder_mutation_gate import value_matrix as _gard_vm  # noqa: E402
+from _internal.nk_common import grid_tia as _gard_gt  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.grid_g5]
 
@@ -200,77 +195,34 @@ def test_c056_grid_gardener_three_zone_and_rho(tmp_path: Path) -> None:
     assert {"zone": amber["zone"], "rho_ex": amber["rho_exceeded"]} == {"zone": "AMBER", "rho_ex": False}
 
     ws_green = _build_synthetic_grid_ws(tmp_path / "green_case", g5_tests=5)
-    rc_ok, out_ok, _ = call_script_main_captured(_gard_mod, ["--audit-all-grids", "--workspace-root", str(ws_green), "--json"])
+    rc_ok, out_ok, _ = call_script_main_captured(_gard_mod, ["--grid-gardener", "--audit-all-grids", "--workspace-root", str(ws_green), "--json"])
     rep_ok = json.loads(out_ok)
     assert {"rc": rc_ok, "prop": rep_ok["proposal_only"], "passed": rep_ok["passed"]} == {"rc": 0, "prop": True, "passed": True}
     assert _all_green_rho1(rep_ok["grids"]) is True
 
     ws_red = _build_synthetic_grid_ws(tmp_path / "red_case", g5_tests=16)
-    rc_red, out_red, _ = call_script_main_captured(_gard_mod, ["--grid", "G5", "--analyze", "--workspace-root", str(ws_red), "--json"])
+    rc_red, out_red, _ = call_script_main_captured(_gard_mod, ["--grid-gardener", "--grid", "G5", "--analyze", "--workspace-root", str(ws_red), "--json"])
     rep_red = json.loads(out_red)
     g5_row = rep_red["grids"][0]
     assert {"rc": rc_red, "prop": rep_red["proposal_only"]} == {"rc": 1, "prop": True}
     assert {"zone": g5_row["zone"], "rho_ex": g5_row["rho_exceeded"], "blk": g5_row["cap_blocked"]} == {"zone": "RED", "rho_ex": True, "blk": True}
-    assert _gard_mod._has_grid_cap_violation(["GRID_TIER_CAP_EXCEEDED:G5:l2:31>30"], ["G5"]) is True
-    assert _gard_mod._has_grid_cap_violation(["GRID_TIER_CAP_EXCEEDED:G4:l2:31>30"], ["G5"]) is False
-    orig_agc = _gard_mod.audit_grid_caps
+    assert _gard_vm._has_grid_cap_violation(["GRID_TIER_CAP_EXCEEDED:G5:l2:31>30"], ["G5"]) is True
+    assert _gard_vm._has_grid_cap_violation(["GRID_TIER_CAP_EXCEEDED:G4:l2:31>30"], ["G5"]) is False
+    orig_agc = _gard_gt.audit_grid_caps
     try:
         from types import SimpleNamespace
-        fake_cap = SimpleNamespace(per_grid_counts={g: 1 for g in _gard_mod.CANONICAL_GRID_IDS}, total_tests=7, p0_count=0, contracts_covered=7, contracts_total=7, violations=["GRID_TIER_CAP_EXCEEDED:G5:l2:31>30"])
-        _gard_mod.audit_grid_caps = lambda *_a, **_kw: fake_cap
-        cap_fail = _gard_mod._evaluate_grid_rows(ws_green, None, "G5")
+        fake_cap = SimpleNamespace(per_grid_counts={g: 1 for g in CANONICAL_GRID_IDS}, total_tests=7, p0_count=0, contracts_covered=7, contracts_total=7, violations=["GRID_TIER_CAP_EXCEEDED:G5:l2:31>30"])
+        _gard_gt.audit_grid_caps = lambda *_a, **_kw: fake_cap
+        cap_fail = _gard_vm._evaluate_grid_rows(ws_green, None, "G5")
         assert cap_fail["passed"] is False and cap_fail["status"] == "FAIL"
     finally:
-        _gard_mod.audit_grid_caps = orig_agc
+        _gard_gt.audit_grid_caps = orig_agc
     with pytest.raises(FileNotFoundError):
-        call_script_main_captured(_gard_mod, ["--audit-all-grids", "--workspace-root", str(tmp_path / "missing_grid_ws"), "--json"])
-
-
-def test_c058_auto_heal_2strike_and_sbfl_repair(tmp_path: Path) -> None:
-    """C-058: Verifica circuit breaker 2-Strike con rollback e convergenza SBFL."""
-    ws = tmp_path / "ws_heal"
-    (ws / "scripts").mkdir(parents=True, exist_ok=True)
-    (ws / "tests").mkdir(parents=True, exist_ok=True)
-    (ws / "scripts" / "__init__.py").write_text("", encoding="utf-8")
-    (ws / "tests" / "__init__.py").write_text("", encoding="utf-8")
-    buggy_f = ws / "scripts" / "buggy_c058.py"
-    buggy_f.write_text("def calc(x: int) -> int:\n    return x - 1\n", encoding="utf-8")
-    (ws / "tests" / "test_buggy_c058.py").write_text("from scripts.buggy_c058 import calc\ndef test_calc_ok() -> None:\n    assert calc(2) == 3\n", encoding="utf-8")
-
-    fast_cmd = ["pytest", "-q", "--no-header", "-p", "no:cacheprovider", "tests/test_buggy_c058.py"]
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
-        pipe = _heal_mod.AutoHealPipeline(cwd=ws, max_cycles=3)
-        fail_sum = sbfl_models.PytestRunSummary(
-            total_tests=1, passed_count=0, failed_count=1, error_count=0,
-            exit_code=1, duration_sec=0.01,
-            failed_test_names=["tests/test_buggy_c058.py::test_calc_ok"],
-        )
-        fail_loc = sbfl_models.OchiaiBridgeLocation(
-            file_path="scripts/buggy_c058.py", line_number=2, suspiciousness=1.0,
-            error_type="AssertionError", error_message="assert 1 == 3",
-            failing_line_content="return x - 1",
-        )
-        with pytest.MonkeyPatch.context() as mp_fail:
-            mp_fail.setattr(pipe.bridge, "run_and_diagnose", lambda **_k: (fail_sum, fail_loc))
-            rep_fail = pipe.run_pipeline(fast_cmd, "scripts/buggy_c058.py", repair_callback=lambda _loc, _c: True)
-        assert {"ok": rep_fail.success, "esc": rep_fail.escalation_required, "cyc": rep_fail.cycles_used, "rb": rep_fail.rolled_back} == {"ok": False, "esc": True, "cyc": 2, "rb": True}
-        assert "2-Strike" in rep_fail.message
-
-        def _fix_cb(loc: object, _cycle: int) -> bool:
-            if "buggy_c058" in str(getattr(loc, "file_path", "")):
-                buggy_f.write_text("def calc(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
-                return True
-            return False
-
-        rep_ok = pipe.run_pipeline(fast_cmd, "scripts/buggy_c058.py", repair_callback=_fix_cb)
-        assert {"ok": rep_ok.success, "cyc": rep_ok.cycles_used, "fail": rep_ok.final_failed, "esc": rep_ok.escalation_required, "dk": rep_ok.rsi_delta} == {"ok": True, "cyc": 1, "fail": 0, "esc": False, "dk": 0}
+        call_script_main_captured(_gard_mod, ["--grid-gardener", "--audit-all-grids", "--workspace-root", str(tmp_path / "missing_grid_ws"), "--json"])
 
 
 def test_g5_healing_snapshot_rollback_paths(tmp_path: Path) -> None:
-    """Copre rollback_to_snapshot, cleanup e oracle_evaluator_l3 expectations/evaluator_core/models_and_dom."""
-    from _internal.oracle_evaluator_l3 import evaluator_core as ora_core, expectations as ora_exp
-
+    """Copre rollback_to_snapshot, cleanup e evaluate_fitness."""
     mgr = HealingSnapshotManager(base_temp_dir=tmp_path / "snaps", lane_id="g5_rb", repo_root=tmp_path)
     f1 = tmp_path / "a.txt"
     f1.write_text("v1", encoding="utf-8")
@@ -278,31 +230,12 @@ def test_g5_healing_snapshot_rollback_paths(tmp_path: Path) -> None:
     f1.write_text("v2", encoding="utf-8")
     res = mgr.rollback_to_snapshot(sid)
     mgr.cleanup(snapshot_id=sid)
-
-    md_raw = ora_exp._extract_markdown_expectations("<section><div>hi</div></section>")
-    md_st = ora_exp._extract_markdown_expectations("# Hero\n```\n# ignore\n```\n- #hero <main> \"ready\"\n")
-    ev = ora_core.DOMOracleEvaluator(ignored_attrs=["data-x"])
-    dom_ok = ev.parse_html('<main><h1 id="hero">Other</h1>ready</main>')
-    deltas_fail: list[Any] = []
-    c_fail = ora_exp.validate_structured_expectations_impl(
-        {"headings": [("h1", "Hero"), ("h2", "Sub")], "required_tags": ["<section>"], "required_ids": ["#miss"], "required_classes": [".cls"], "required_texts": ["Absent"]},
-        dom_ok, "root", deltas_fail,
-    )
-    deltas_emp: list[Any] = []
-    c_emp = ora_exp.validate_structured_expectations_impl({}, dom_ok, "root", deltas_emp)
-    r_ign = ev.evaluate_deltas('{"required_ids":["hero"]}', '<h1 id="hero" data-x="1">Other</h1>', expected_kind="json", actual_is_content=True)
-    pairs = (
-        ((bool(res), f1.read_text(encoding="utf-8"), sid not in mgr.active_snapshots), (True, "v1", True)),
-        (mgr.evaluate_fitness(6, 1, 5, 2, 1).verdict, FitnessVerdict.IMPROVED),
-        ((md_raw["mode"], md_st["mode"], "ready" in md_st["required_texts"]), ("html", "structured", True)),
-        ((c_fail, len(deltas_fail) >= 6, c_emp, deltas_emp[0].actual, r_ign.verdict), (6, True, 0, "empty", "PASS")),
-    )
-    for got, exp in pairs:
-        assert got == exp
+    assert (bool(res), f1.read_text(encoding="utf-8"), sid not in mgr.active_snapshots) == (True, "v1", True)
+    assert mgr.evaluate_fitness(6, 1, 5, 2, 1).verdict == FitnessVerdict.IMPROVED
 
 
 def test_g5_rsi_lane_audit_helpers(tmp_path: Path) -> None:
-    """[C-053] Copre lane_audit_helpers, rsi/constants, frame_extractor e async_heartbeat_signaler."""
+    """[C-053] Copre lane_audit_helpers, rsi/constants e frame_extractor."""
     ws = tmp_path / "ws_lah"
     (ws / ".staging" / "lanes" / "l1").mkdir(parents=True)
     p_leg = lane_audit_helpers.resolve_gt14_bundle_path(ws, None)
@@ -318,23 +251,17 @@ def test_g5_rsi_lane_audit_helpers(tmp_path: Path) -> None:
     deleted = rsi_const.load_staging_deleted_set_impl(ws_rc)
     mds = rsi_const._collect_overlay_md_files(ws_rc, "docs", recursive=True)
 
-    from _internal.sbfl_pytest_bridge import frame_extractor as sbfl_frame
+    sbfl_frame = sbfl_bridge
 
     p_f, f_f = [], []
     sbfl_frame._classify_pytest_line("tests/t.py::ok XPASS", p_f, f_f)
     sbfl_frame._classify_pytest_line("tests/t.py::ok XPASS", p_f, f_f)
     c_lkp = sbfl_frame._lookup_passed_line_count({("pkg/sub/a.py", 7): 3, ("b.py", 9): 2}, "root/pkg/sub/a.py", 7)
     c_base = sbfl_frame._lookup_passed_line_count({("b.py", 9): 2}, "other/b.py", 9)
-    sig_hb = _hb_mod.AsyncHeartbeatSignaler(step_name="init", telemetry_file=tmp_path / "hb2.jsonl")
-    sig_hb.stop()
-    sig_hb._start_unlocked()
-    sig_hb._start_unlocked()
-    sig_hb.stop()
     pairs = (
         ((p_leg.name.startswith("gt14_audit_bundle_"), p_lane.name.endswith("_l1.json"), raw_b["passed"]), (True, True, True)),
         (("docs/old.md" in deleted, [p.name for p in mds], rsi_const.normalize_rel_for_root(ws_rc, f"{ws_rc.name}/docs/new.md")), (True, ["new.md"], "docs/new.md")),
         ((len(p_f), c_lkp, c_base, sbfl_frame._matches_target_hint("tests/test_a.py", None), sbfl_frame._matches_target_hint("scripts/m.py", None)), (1, 3, 2, False, True)),
-        ((sig_hb.running, sig_hb.pulse_count >= 0), (False, True)),
     )
     for got, exp in pairs:
         assert got == exp
@@ -377,7 +304,7 @@ def test_c054_pass_tracer_parsers_batched_and_fallback(tmp_path: Path) -> None:
     assert (batched or {}).get(("x.py", 4)) == 2
     cnts, recs = sbfl_pt.collect_coverage_records_batched(["t.py::ok"], tmp_path, _fake_run, target_file_hint="scripts/x.py")
     assert (cnts is not None, len(recs) == 1) == (True, True)
-    fb = sbfl_pt._collect_passed_lines_trace_fallback(["t.py::ok"], tmp_path, tmp_path, _fake_run, "x", 10.0)
+    fb = sbfl_bridge._collect_passed_lines_trace_fallback(["t.py::ok"], tmp_path, tmp_path, _fake_run, "x", 10.0)
     assert fb[("x.py", 4)] == 2
 
 
@@ -415,43 +342,6 @@ def test_c053_rsi_engine_cli_dispatch_and_errors(tmp_path: Path, monkeypatch: py
     capsys.readouterr()
     assert rsi_engine.run_rsi_cli(["--verify", "--root", str(tmp_path), "--test-report", str(tmp_path / "no.json"), "--json"]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "FAIL"
-
-
-def test_c058_auto_heal_schemas_escalation_and_rsi_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-058] Copre schemas Pydantic, escalation 2-strike stubbed e rsi_bridge_helpers in auto_heal_pipeline."""
-    rep_s = heal_schemas.DiagnoseSliceReport(success=False, target_file="a.py", exit_code=1, tests_passed=0, tests_failed=1, failure_category="ASSERTION_ERROR", message="fail")
-    assert (rep_s.failure_category, rep_s.exit_code) == ("ASSERTION_ERROR", 1)
-    with pytest.raises(Exception):
-        heal_schemas.CodeSlice(start_line=1, end_line=1, target_line=1, content="x", extra_field=1)  # type: ignore[call-arg]
-
-    ws = tmp_path / "ws_heal"
-    (ws / "scripts").mkdir(parents=True)
-    (ws / ".staging" / "lanes" / "l1" / "scripts").mkdir(parents=True)
-    prod_f = ws / "scripts" / "m.py"
-    stg_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "m.py"
-    prod_f.write_text("X = 1\n", encoding="utf-8")
-    stg_f.write_text("X = 2\n", encoding="utf-8")
-    pipe = heal_runner.AutoHealPipeline(cwd=ws, max_cycles=3)
-    fail_sum = sbfl_models.PytestRunSummary(total_tests=1, passed_count=0, failed_count=1, error_count=0, exit_code=1, duration_sec=0.01)
-    loc = heal_ms.OchiaiBridgeLocation(file_path="scripts/m.py", line_number=2, suspiciousness=1.0, error_type="AssertionError", error_message="bad")
-    monkeypatch.setattr(pipe.bridge, "run_and_diagnose", lambda **_k: (fail_sum, loc))
-    rep_esc = pipe.run_pipeline(["pytest", "tests/t.py"], "scripts/m.py", repair_callback=lambda _l, _c: True)
-    assert {"ok": rep_esc.success, "esc": rep_esc.escalation_required, "cyc": rep_esc.cycles_used} == {"ok": False, "esc": True, "cyc": 2}
-
-    assert "X = 1" in heal_rsi._resolve_prod_baseline_code(stg_f)
-    assert "lanes" not in str(heal_rsi._resolve_telemetry_target(ws))
-    assert "nk_auto_heal_telemetry" in str(heal_rsi._resolve_telemetry_target(ws, lane_id="l1"))
-    viols = [
-        types.SimpleNamespace(rule_id="QD-CC-REGRESSION", symbol_name="ok_fn", severity="MEDIUM"),
-        types.SimpleNamespace(rule_id="QD-SCOPE-CREEP", symbol_name="s", severity="HIGH"),
-        types.SimpleNamespace(rule_id="OTHER-HI", symbol_name="s", severity="HIGH"),
-        types.SimpleNamespace(rule_id="OTHER-LO", symbol_name="s", severity="LOW"),
-    ]
-    assert heal_rsi._classify_qd_violations(viols, post_metrics={"ok_fn": {"cc": 5, "nesting": 1}}) == (1, 0, 1, 1)
-    assert heal_rsi._collect_quality_findings(ws / "a.txt", "a", "b") == (0, 0, 0, 0)
-    assert "AUTO-HEALED" in heal_rsi._format_patch_note(loc, 1)
-    assert "2-Strike" in heal_rsi._build_exhausted_message(True, True, heal_rsi._hypothesis_key(loc, prod_f))
-    heal_rsi._invoke_repair_cb(lambda _l, _c: (_ for _ in ()).throw(RuntimeError("boom")), loc, 1)
 
 
 class _PendingResultFut:
@@ -572,32 +462,6 @@ def test_c052_telemetry_chain_hard_gate_and_cycle_rollback(tmp_path: Path) -> No
     assert eng.verify_telemetry_chain()[0] is False
 
 
-def test_g5_heartbeat_signaler_lifecycle_and_dump(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-051] Copre AsyncHeartbeatSignaler (start/stop, watchdog dump, reset_step) e CLI main()."""
-    tel_f = tmp_path / "hb.jsonl"
-    orig_hb = _hb_mod.AsyncHeartbeatSignaler
-    sig = orig_hb(step_name="init", cadence_sec=0.01, watchdog_sec=0.5, telemetry_file=tel_f)
-    sig.diag_dir = tmp_path / "diag"
-    sig.diag_dir.mkdir(parents=True)
-    sig._tick_heartbeat()
-    sig.last_beat_time = time.time() - 5.0
-    sig._tick_heartbeat()
-    sig.reset_step("phase2")
-    sig.start()
-    sig.start()
-    sig.stop()
-    raw_txt = tel_f.read_text(encoding="utf-8")
-    assert (len(raw_txt.splitlines()) >= 3, "WATCHDOG_ALERT_DUMP" in raw_txt) == (True, True)
-    assert any(p.name.startswith("diag_dump_") for p in sig.diag_dir.iterdir())
-
-    monkeypatch.setattr(_hb_mod.time, "sleep", lambda _s: None)
-    rc_once, out_once, _ = call_script_main_captured(_hb_mod, ["--once", "--task-id", "g5_t", "--json"])
-    rc_max, out_max, _ = call_script_main_captured(_hb_mod, ["--max-beats", "2", "--interval", "0.01", "--json"])
-    assert (rc_once, rc_max, json.loads(out_once)["step"], out_max.count('"ALIVE"')) == (0, 0, "g5_t", 2)
-    monkeypatch.setattr(_hb_mod, "AsyncHeartbeatSignaler", lambda **_k: orig_hb(step_name="t", cadence_sec=0.01, watchdog_sec=1.0, telemetry_file=tel_f))
-    rc_txt, out_txt, _ = call_script_main_captured(_hb_mod, ["--once", "--task-id", "plain"])
-    assert (rc_txt, "Pulse #" in out_txt) == (0, True)
-
 
 def test_g5_builder_mutation_runner_sequential_parallel_and_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-055] Copre builder_mutation_gate/runner.py (sequential, parallel, timeout, abort, vacuous, full)."""
@@ -629,6 +493,13 @@ def test_g5_builder_mutation_runner_sequential_parallel_and_gate(tmp_path: Path,
     assert mut_runner._evaluate_mutants_in_sandbox(None, "scripts/m.py", "", [mut], ["t"], tmp_path, time.perf_counter() - 5.0, 1.0, 1.0) == ([], True)  # type: ignore[arg-type]
     rep_aud = mut_runner.run_mutation_gate(ws, "scripts/missing_aud.py", ["tests/test_m.py"], audit_full_module=True)
     assert rep_aud.passed is False
+    seen_cmds: List[List[str]] = []
+    monkeypatch.setattr(hotspot_audit, "safe_subprocess_run", lambda **kw: (seen_cmds.append(list(kw["cmd"])) or 0, "", ""))
+    hotspot_audit._run_pytest_fail_fast(ws, ["tests/test_g6_integration.py"], tmp_path / "bt_evals", 5.0)
+    assert "-k" in seen_cmds[-1] and "not test_skill_evals_golden_set_and_contracts" in seen_cmds[-1]
+    (ws / "tests" / "evals").mkdir(parents=True, exist_ok=True)
+    hotspot_audit._run_pytest_fail_fast(ws, ["tests/test_g6_integration.py"], tmp_path / "bt_evals2", 5.0)
+    assert "-k" not in seen_cmds[-1]
 
 
 def test_g5_sbfl_pass_tracer_plugin_invocation_and_limits(tmp_path: Path) -> None:
@@ -754,7 +625,7 @@ def test_g5_rsi_vibe_report_helpers_parallel_and_strict(tmp_path: Path, monkeypa
     assert err_res["executed"] is False and err_res["tests_failed"] == 1
     stub_eng = types.SimpleNamespace(run_benchmark_suite=lambda target, **_k: {"executed_pytest": False, "passed": False, "details": f"miss {target}"})
     v_fb: list[str] = []
-    fb_res = vibe_report_helpers._run_suite_with_strict_fallback(stub_eng, ws, "missing_suite", True, True, v_fb)
+    fb_res = rsi_const._run_suite_with_strict_fallback(stub_eng, ws, "missing_suite", True, True, v_fb)
     assert fb_res["strict_fallback_pytest"] is True and len(v_fb) == 1
 
 
@@ -772,7 +643,7 @@ def test_g5_rsi_gt14_probes_mutation_and_qbm_live(tmp_path: Path) -> None:
     specs = gt14_probes._build_bundle_mutation_specs(ws, stg, [p_sc, stg / "scripts" / "schemas" / "s.py"], fake_tgs)
     assert specs == [("scripts/rsi_convergence_engine.py", ["tests/test_g5_fast.py"])]
     fake_bmg = types.SimpleNamespace(run_multi_module_audit=lambda *_a, **_k: {"status": "PASS", "passed": True, "modules": [{"mutants_total": 4, "mutants_killed": 4}]})
-    mut_res = gt14_probes._run_bundle_mutation_audit(ws, stg, [p_sc], lambda _r, m, **_k: fake_tgs if m == "test_grid_selector" else fake_bmg, None)
+    mut_res = gt14_probes._run_bundle_mutation_audit(ws, stg, [p_sc], lambda _r, m, **_k: fake_tgs if m == "platform_runner" else fake_bmg, None)
     assert mut_res is not None and mut_res["kill_rate"] == 1.0
 
     (ws / "nk_tracking").mkdir(parents=True)
@@ -864,7 +735,7 @@ def test_g5_builder_audit_mode_pool_and_multi_module(tmp_path: Path, monkeypatch
     ))
     multi = audit_mode.run_multi_module_audit(ws, [("scripts/calc.py", ["tests/test_c.py"])])
     import xml.etree.ElementTree as _ET
-    from _internal.builder_mutation_gate import mutant_gen as bmg_mg, value_matrix as bmg_vm
+    from _internal.builder_mutation_gate import audit_mode as bmg_mg, value_matrix as bmg_vm
 
     doc_diff = bmg_mg.has_executable_python_diff("def f():\n    '''a'''\n    return 1\n", "def f():\n    '''b'''\n    return 1\n")
     only_doc = bmg_mg.has_executable_python_diff(None, "'''doc only'''\n")
@@ -913,28 +784,6 @@ def test_g5_builder_mutation_runner_and_target_prep_live(tmp_path: Path, monkeyp
     rep_bf = mut_runner.run_mutation_gate(ws, ".staging/scripts/m.py", ["tests/test_m.py"], max_mutants=1)
     assert (rep_bf.baseline_passed, rep_bf.passed) == (False, False)
     assert mut_runner._to_mutant_outcome(mutant_gen.MutantSpec(mutant_id="M1", operator="BinOpFlip", rel_path="a.py", function_name="f", line_number=1, original_snippet="a", mutated_snippet="b", mutated_source="c"), 124, 1.0).timed_out is True
-
-
-def test_g5_auto_heal_diagnose_and_runner_deep(tmp_path: Path) -> None:
-    """[C-058] Copre diagnose_helper (run_diagnose_slice, _resolve_target_path, _build_trimmed_slice) e runner edge branches."""
-    ws = tmp_path / "ws_diag"
-    (ws / "scripts").mkdir(parents=True)
-    f_py = ws / "scripts" / "calc.py"
-    f_py.write_text("def calc(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
-    assert (heal_diag._resolve_target_path(ws, f_py), heal_diag._resolve_target_path(ws, "scripts/calc.py")) == (f_py, f_py)
-    loc = heal_ms.OchiaiBridgeLocation(file_path="scripts/calc.py", line_number=2, suspiciousness=1.0, error_type="AssertionError", error_message="bad")
-    stub_pass = types.SimpleNamespace(run_and_diagnose=lambda **_k: (types.SimpleNamespace(passed_count=2, failed_count=0, exit_code=0, raw_stdout="2 passed", raw_stderr=""), None))
-    stub_fail = types.SimpleNamespace(run_and_diagnose=lambda test_cmd=None, target_file_hint="": (types.SimpleNamespace(passed_count=0, failed_count=1, exit_code=1, raw_stdout="AssertionError", raw_stderr=""), loc))
-    r_ok = heal_diag.run_diagnose_slice(ws, stub_pass, ["pytest"], "scripts/calc.py", lambda _p: "", lambda *_a: (0, 100.0))
-    r_fail = heal_diag.run_diagnose_slice(ws, stub_fail, "pytest", "scripts/calc.py", lambda _p: "", lambda *_a: (10, 50.0))
-    assert (r_ok.success, r_fail.success, r_fail.failure_category, r_fail.code_slice is not None) == (True, False, "ASSERTION_ERROR", True)
-
-    pipe = heal_runner.AutoHealPipeline(cwd=ws, max_cycles=1)
-    pipe.bridge = types.SimpleNamespace(run_and_diagnose=lambda **_k: (types.SimpleNamespace(passed_count=2, failed_count=0, exit_code=0), None))
-    green_ok = pipe.run_pipeline("pytest", "scripts/calc.py")
-    f_py.write_text("eval('1')\n", encoding="utf-8")
-    green_bad = pipe.run_pipeline("pytest", "scripts/calc.py")
-    assert (green_ok.success, green_bad.success, green_bad.rsi_delta > 0, heal_runner._is_partial_progress_accepted(True, FitnessVerdict.IMPROVED, 1, False), heal_runner._cycle_converged_ok(True, FitnessVerdict.REFACTOR_EQUIVALENT, 0, 0, True)) == (True, False, True, True, True)
 
 
 def test_g5_sbfl_runner_cli_and_pass_tracer_live(
@@ -1001,21 +850,8 @@ def test_g5_rsi_loop_telemetry_chain_and_vibe_run(tmp_path: Path, monkeypatch: p
 def test_g5_async_heartbeat_and_gt14_bundle_flow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """[C-053] Copre async_heartbeat_signaler.py (emit, reset, dump_diagnostics, CLI) e gt14_probes bundle."""
-    hb = load_nk_script_module("async_heartbeat_signaler")
-    t_f = tmp_path / "hb.jsonl"
-    sig = hb.AsyncHeartbeatSignaler(step_name="s1", cadence_sec=0.05, watchdog_sec=0.01, telemetry_file=t_f)
-    sig.diag_dir = tmp_path / "diag"
-    sig.diag_dir.mkdir()
-    sig.reset_step("s2")
-    sig.last_beat_time = time.time() - 5.0
-    sig._tick_heartbeat()
-    sig.last_beat_time = time.time()
-    sig._tick_heartbeat()
-    assert (sig.pulse_count, t_f.is_file(), len(list(sig.diag_dir.glob("diag_dump_*.json")))) == (3, True, 1)
-    monkeypatch.setattr(sys, "argv", ["hb.py", "--once", "--task-id", "t_g5", "--json"])
-    assert (hb.main(), '"ALIVE"' in capsys.readouterr().out) == (0, True)
-
+    """[C-053] Copre gt14_probes bundle."""
+    capsys.readouterr()
     ws_gp = tmp_path / "ws_gp_int"
     (ws_gp / ".staging" / "scripts").mkdir(parents=True)
     (ws_gp / "nk_tracking").mkdir(parents=True)

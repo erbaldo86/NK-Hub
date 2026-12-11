@@ -1,30 +1,17 @@
-"""Orchestratore della High-Density AST Repo-Map e collegamento cross-modulo."""
+"""Orchestratore della High-Density AST Repo-Map, risoluzione facade e collegamento cross-modulo."""
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from _internal.ast_repo_mapper.facade_resolver import (
-    extract_python_module_symbols,
-    internal_deps_still_valid,  # noqa: F401
-    is_file_stamp_valid,  # noqa: F401
-    read_and_stamp_file,
-)
-from _internal.ast_repo_mapper.graph_linker import (  # noqa: F401
-    _can_reuse_repo_map_cache,
-    _resolve_disk_cache_target,
-    link_cross_file_calls_impl,
-    link_cross_module_edges_impl,
-)
-from _internal.ast_repo_mapper.map_rendering import (
-    render_expanded_module_impl,  # noqa: F401
-    render_inline_compact_module_impl,  # noqa: F401
-    render_two_tier_map_impl,
-)
-from _internal.ast_repo_mapper.models import (
+from _internal.ast_repo_mapper import (
+    AtomicCacheManager,
     CACHE_SCHEMA_VERSION,
     DEFAULT_EXCLUDED_DIRS,
     EdgeType,  # noqa: F401
@@ -35,12 +22,323 @@ from _internal.ast_repo_mapper.models import (
     SymbolNode,
     SymbolType,
 )
-from _internal.ast_repo_mapper.polyglot_and_cache import (
-    AtomicCacheManager,
-    PolyglotExtractor,
+from _internal.ast_repo_mapper.ranking_and_slicing import (
+    PersonalizedPageRank,
+    ResilientParser,
+    _can_reuse_repo_map_cache,
+    _resolve_disk_cache_target,
+    link_cross_file_calls_impl,
+    link_cross_module_edges_impl,
+    render_expanded_module_impl,  # noqa: F401
+    render_inline_compact_module_impl,  # noqa: F401
+    render_two_tier_map_impl,
 )
-from _internal.ast_repo_mapper.ranking_and_slicing import PersonalizedPageRank
+from _internal.ast_repo_mapper.symbol_extractor import (
+    PolyglotExtractor,
+    SymbolExtractor,
+)
 from _internal.nk_common.nvme_storage_guards import is_temp_workspace  # noqa: F401
+
+try:
+    from _internal.nk_common.catalog import group_lazy_exports_by_module, resolve_dotted_module_file
+except ImportError:  # pragma: no cover
+    import _internal.nk_common as _nk_common_pkg
+
+    _stg_common_dir = str(Path(__file__).resolve().parent.parent / "nk_common")
+    if hasattr(_nk_common_pkg, "__path__") and _stg_common_dir not in _nk_common_pkg.__path__:
+        _nk_common_pkg.__path__.insert(0, _stg_common_dir)
+    from _internal.nk_common.catalog import group_lazy_exports_by_module, resolve_dotted_module_file
+
+RACY_MTIME_WINDOW_NS = 2_000_000_000
+
+
+def read_and_stamp_file(path: Path) -> Tuple[str, Tuple[int, int, str]]:
+    """Legge i byte una sola volta e restituisce (testo_utf8, (mtime_ns, size, sha256))."""
+    with path.open("rb") as fh:
+        raw = fh.read()
+        st = os.fstat(fh.fileno())
+    return raw.decode("utf-8", errors="replace"), (st.st_mtime_ns, st.st_size, hashlib.sha256(raw).hexdigest())
+
+
+def is_file_stamp_valid(
+    path: Path, mtime_ns: int, size: int, sha256: str, cached_at_ns: Optional[int] = None
+) -> bool:
+    """Valida uno stamp file con verifica SHA-256 nella finestra racy-mtime."""
+    if not isinstance(sha256, str) or not sha256 or type(mtime_ns) is not int or type(size) is not int:
+        return False
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_mtime_ns != mtime_ns or st.st_size != size:
+        return False
+    eff_cached = cached_at_ns if type(cached_at_ns) is int else None
+    needs_hash = (
+        eff_cached is None
+        or abs(eff_cached - st.st_mtime_ns) <= RACY_MTIME_WINDOW_NS
+        or abs(time.time_ns() - st.st_mtime_ns) <= RACY_MTIME_WINDOW_NS
+    )
+    if not needs_hash:
+        return True
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+    except OSError:
+        return False
+
+
+def _candidate_scripts_roots(file_path: Path, root_dir: Optional[Path]) -> List[Path]:
+    """Restituisce le radici candidate per risolvere package _internal."""
+    roots: List[Path] = []
+    seen: Set[Path] = set()
+    cands: List[Path] = []
+    if root_dir is not None:
+        cands.append(root_dir / ".staging" / "scripts")
+    cands.append(file_path.parent)
+    if root_dir is not None:
+        cands.append(root_dir / "scripts")
+    for cand in cands:
+        try:
+            res = cand.resolve()
+        except OSError:
+            res = cand
+        if res not in seen and cand.is_dir():
+            seen.add(res)
+            roots.append(cand)
+    return roots
+
+
+def _resolve_internal_file(
+    mod_name: str,
+    roots: List[Path],
+) -> Optional[Path]:
+    """Mappa un nome modulo _internal.* sul file .py corrispondente."""
+    clean = mod_name[len("scripts.") :] if mod_name.startswith("scripts.") else mod_name
+    if clean != "_internal" and not clean.startswith("_internal."):
+        return None
+    return resolve_dotted_module_file(clean, roots)
+
+
+def _resolve_relative_module(
+    current_mod: str,
+    node_mod: Optional[str],
+    level: int,
+    current_file: Path,
+) -> str:
+    """Risolve un import relativo rispetto al package corrente dentro _internal."""
+    if level <= 0:
+        return node_mod or ""
+    parts = current_mod.split(".")
+    pkg_parts = parts if current_file.name == "__init__.py" else parts[:-1]
+    trim = max(0, level - 1)
+    base_parts = pkg_parts[: len(pkg_parts) - trim] if trim <= len(pkg_parts) else []
+    if node_mod:
+        base_parts.extend(node_mod.split("."))
+    return ".".join(base_parts)
+
+
+def _is_internal_mod_name(mod_name: Optional[str]) -> bool:
+    """Verifica se il nome modulo appartiene al namespace interno _internal.*."""
+    return bool(mod_name and (mod_name.startswith("_internal.") or mod_name.startswith("scripts._internal.")))
+
+
+def _resolve_and_parse_internal_subfile(
+    mod_name: str, wanted_names: Optional[Set[str]], roots: List[Path], facade_rel_str: str,
+    visited: Set[Tuple[Path, Tuple[str, ...]]], dep_stamps: Dict[str, Tuple[int, int, str]],
+) -> Optional[Tuple[Path, ast.AST, List[str]]]:
+    """Risolve, marca e analizza in AST un sottomodulo _internal non ancora visitato."""
+    sub_file = _resolve_internal_file(mod_name, roots)
+    if sub_file is None:
+        return None
+    try:
+        resolved_sub = sub_file.resolve()
+        sub_content, stamp = read_and_stamp_file(sub_file)
+    except OSError:
+        return None
+    visit_key = (resolved_sub, tuple(sorted(wanted_names)) if wanted_names is not None else ("*",))
+    if visit_key in visited:
+        return None
+    visited.add(visit_key)
+    dep_stamps[str(sub_file)] = stamp
+    sub_tree, _ = ResilientParser.parse_safe(sub_content, filename=facade_rel_str)
+    return (sub_file, sub_tree, sub_content.splitlines(keepends=True)) if sub_tree else None
+
+
+def _collect_kept_symbol_ids(sub_ext: SymbolExtractor, wanted_names: Optional[Set[str]]) -> Tuple[Set[str], Set[str]]:
+    """Seleziona gli ID dei simboli top-level richiesti e i rispettivi discendenti."""
+    kept_ids: Set[str] = set()
+    kept_top_names: Set[str] = set()
+    for node in sub_ext.graph.nodes.values():
+        if node.symbol_type != SymbolType.IMPORT and node.parent_id is None:
+            if wanted_names is None or node.name in wanted_names:
+                kept_ids.add(node.id)
+                kept_top_names.add(node.name)
+    changed = True
+    while changed:
+        changed = False
+        for node in sub_ext.graph.nodes.values():
+            if node.id not in kept_ids and node.parent_id in kept_ids:
+                kept_ids.add(node.id)
+                changed = True
+    return kept_ids, kept_top_names
+
+
+def _merge_kept_sub_graph(
+    sub_ext: SymbolExtractor, kept_ids: Set[str], collected_nodes: Dict[str, SymbolNode],
+    collected_edges: List[SymbolEdge], collected_calls: Dict[str, Set[str]],
+) -> None:
+    """Unisce nodi, archi e chiamate filtrati nel grafo aggregato della facade."""
+    for nid in kept_ids:
+        collected_nodes.setdefault(nid, sub_ext.graph.nodes[nid])
+    for edge in sub_ext.graph.edges:
+        if edge.source_id in kept_ids and edge.target_id in kept_ids:
+            collected_edges.append(edge)
+    for sc_id, sc_vals in sub_ext.scope_calls.items():
+        if sc_id in kept_ids:
+            collected_calls.setdefault(sc_id, set()).update(sc_vals)
+
+
+def _pending_importfrom_targets(
+    sub_tree: ast.Module, mod_name: str, sub_file: Path, remaining: Optional[Set[str]],
+) -> List[Tuple[str, Set[str]]]:
+    """Estrae i re-export ImportFrom verso moduli _internal ancora da risolvere."""
+    pending: List[Tuple[str, Set[str]]] = []
+    for stmt in sub_tree.body:
+        if not isinstance(stmt, ast.ImportFrom):
+            continue
+        tgt_mod = _resolve_relative_module(mod_name, stmt.module, stmt.level, sub_file)
+        if not _is_internal_mod_name(tgt_mod):
+            continue
+        if any(a.name == "*" for a in stmt.names):
+            sub_wanted = remaining
+        else:
+            names = {a.name for a in stmt.names}
+            sub_wanted = names if remaining is None else (names & remaining)
+            if not sub_wanted:
+                continue
+        pending.append((tgt_mod, sub_wanted if sub_wanted is not None else set()))
+    return pending
+
+
+def _pending_lazy_targets(
+    sub_tree: ast.Module, mod_name: str, sub_file: Path, remaining: Optional[Set[str]],
+) -> List[Tuple[str, Set[str]]]:
+    """Estrae gli export lazy verso moduli _internal ancora da risolvere."""
+    pending: List[Tuple[str, Set[str]]] = []
+    for raw_lazy_mod, lazy_names in group_lazy_exports_by_module(sub_tree).items():
+        if raw_lazy_mod.startswith("."):
+            stripped = raw_lazy_mod.lstrip(".")
+            tgt_mod = _resolve_relative_module(mod_name, stripped or None, len(raw_lazy_mod) - len(stripped), sub_file)
+        else:
+            tgt_mod = raw_lazy_mod
+        if not _is_internal_mod_name(tgt_mod):
+            continue
+        sub_wanted_lazy = set(lazy_names) if remaining is None else (set(lazy_names) & remaining)
+        if sub_wanted_lazy:
+            pending.append((tgt_mod, sub_wanted_lazy))
+    return pending
+
+
+def _collect_from_internal_module(
+    mod_name: str, wanted_names: Optional[Set[str]], roots: List[Path], facade_rel_str: str,
+    visited: Set[Tuple[Path, Tuple[str, ...]]], collected_nodes: Dict[str, SymbolNode],
+    collected_edges: List[SymbolEdge], collected_calls: Dict[str, Set[str]],
+    dep_stamps: Dict[str, Tuple[int, int, str]],
+) -> None:
+    """Estrae simboli esportati da un modulo _internal mantenendo module_path della facade."""
+    parsed = _resolve_and_parse_internal_subfile(
+        mod_name, wanted_names, roots, facade_rel_str, visited, dep_stamps
+    )
+    if parsed is None:
+        return
+    sub_file, sub_tree, sub_lines = parsed
+    sub_ext = SymbolExtractor(module_path=facade_rel_str, source_lines=sub_lines)
+    sub_ext.visit(sub_tree)
+
+    kept_ids, kept_top_names = _collect_kept_symbol_ids(sub_ext, wanted_names)
+    _merge_kept_sub_graph(sub_ext, kept_ids, collected_nodes, collected_edges, collected_calls)
+
+    remaining = None if wanted_names is None else (wanted_names - kept_top_names)
+    if (remaining is None or remaining) and isinstance(sub_tree, ast.Module):
+        pending_targets = _pending_importfrom_targets(sub_tree, mod_name, sub_file, remaining)
+        pending_targets.extend(_pending_lazy_targets(sub_tree, mod_name, sub_file, remaining))
+        for tgt_mod, target_wanted in pending_targets:
+            _collect_from_internal_module(
+                mod_name=tgt_mod, wanted_names=target_wanted or remaining, roots=roots,
+                facade_rel_str=facade_rel_str, visited=visited, collected_nodes=collected_nodes,
+                collected_edges=collected_edges, collected_calls=collected_calls, dep_stamps=dep_stamps,
+            )
+
+
+def _collect_facade_reexports(
+    tree: ast.Module, file_path: Path, rel_str: str, root_dir: Optional[Path],
+    nodes_map: Dict[str, SymbolNode], edges_list: List[SymbolEdge],
+    scope_calls_map: Dict[str, Set[str]], dep_stamps: Dict[str, Tuple[int, int, str]],
+) -> None:
+    """Raccoglie i simboli re-esportati da _internal.* per uno script facade canonico."""
+    roots = _candidate_scripts_roots(file_path, root_dir)
+    visited: Set[Tuple[Path, Tuple[str, ...]]] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and _is_internal_mod_name(stmt.module):
+            wanted = None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
+            _collect_from_internal_module(
+                stmt.module or "", wanted, roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
+            )
+    for mod_name, lazy_names in group_lazy_exports_by_module(tree).items():
+        if _is_internal_mod_name(mod_name):
+            _collect_from_internal_module(
+                mod_name, set(lazy_names), roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
+            )
+
+
+def extract_python_module_symbols(
+    file_path: Path,
+    rel_str: str,
+    content: str,
+    root_dir: Optional[Path] = None,
+) -> Tuple[List[SymbolNode], List[SymbolEdge], Dict[str, Set[str]], List[List[Any]]]:
+    """Estrae nodi, archi e chiamate da un .py includendo re-export _internal e _LAZY_EXPORT_MAP."""
+    lines = content.splitlines(keepends=True)
+    tree, _ = ResilientParser.parse_safe(content, filename=rel_str)
+    extractor = SymbolExtractor(module_path=rel_str, source_lines=lines)
+    if tree:
+        extractor.visit(tree)
+
+    nodes_map: Dict[str, SymbolNode] = dict(extractor.graph.nodes)
+    edges_list: List[SymbolEdge] = list(extractor.graph.edges)
+    scope_calls_map: Dict[str, Set[str]] = {k: set(v) for k, v in extractor.scope_calls.items()}
+    dep_stamps: Dict[str, Tuple[int, int, str]] = {}
+
+    is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in ("scripts", "schemas")
+    if is_canonical_script and isinstance(tree, ast.Module):
+        _collect_facade_reexports(
+            tree, file_path, rel_str, root_dir, nodes_map, edges_list, scope_calls_map, dep_stamps
+        )
+
+    deps_meta = [[p, m, s, h] for p, (m, s, h) in sorted(dep_stamps.items())]
+    return list(nodes_map.values()), edges_list, scope_calls_map, deps_meta
+
+
+def are_internal_deps_fresh(deps: Any, cached_at_ns: Optional[int] = None) -> bool:
+    """Verifica freschezza delle dipendenze _internal con fail-closed sulle vecchie 3-tuple."""
+    if deps is None:
+        return True
+    if not isinstance(deps, (list, tuple)):
+        return False
+    for item in deps:
+        if not isinstance(item, (list, tuple)) or len(item) != 4:
+            return False
+        dep_path_str, dep_mtime_ns, dep_size, dep_sha256 = item
+        if not is_file_stamp_valid(
+            Path(str(dep_path_str)), dep_mtime_ns, dep_size, dep_sha256, cached_at_ns=cached_at_ns
+        ):
+            return False
+    return True
+
+
+def internal_deps_still_valid(c_entry: Dict[str, Any], cached_at_ns: Optional[int] = None) -> bool:
+    """Verifica se eventuali dipendenze _internal memorizzate in cache sono ancora valide."""
+    eff_cached = cached_at_ns if cached_at_ns is not None else c_entry.get("cached_at_ns")
+    return are_internal_deps_fresh(c_entry.get("internal_deps", ()), cached_at_ns=eff_cached)
 
 
 def generate_repo_map_impl(

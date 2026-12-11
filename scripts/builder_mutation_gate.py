@@ -40,6 +40,11 @@ _CLI_FLAGS: Tuple[str, ...] = (
     "--test-targets",
     "--total-budget",
     "--workspace-root",
+    "--grid-gardener",
+    "--audit-all-grids",
+    "--grid",
+    "--analyze",
+    "--kill-matrix",
 )
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -53,37 +58,53 @@ for _p in (_PROD_SCRIPTS, _SCRIPT_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "nk_common").is_dir():
-    import _internal as _stg_int, _internal.nk_common as _stg_nkc
+    import _internal as _stg_int
 
-    _stg_int.__path__ = pkgutil.extend_path(_stg_int.__path__, "_internal")
-    _stg_nkc.__path__ = pkgutil.extend_path(_stg_nkc.__path__, "_internal.nk_common")
+    _stg_int.__path__ = pkgutil.extend_path([str(_SCRIPT_DIR / "_internal"), *getattr(_stg_int, "__path__", ())], "_internal")
+    import _internal.nk_common as _stg_nkc
 
-from _internal.nk_common.facade_boot import init_nk_facade  # noqa: E402
+    _stg_nkc.__path__ = pkgutil.extend_path([str(_SCRIPT_DIR / "_internal" / "nk_common"), *getattr(_stg_nkc, "__path__", ())], "_internal.nk_common")
+
+from _internal.nk_common import init_nk_facade  # noqa: E402
 from _internal.nk_common.io import atomic_write_json  # noqa: E402
 from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 
 
-def _init_bmg_facade() -> None:
-    init_nk_facade(__file__, pkg="builder_mutation_gate")
-    if _SCRIPT_DIR != _PROD_SCRIPTS and (_SCRIPT_DIR / "_internal" / "builder_mutation_gate").is_dir():
-        for _mk in [k for k in list(sys.modules) if k.startswith("_internal.builder_mutation_gate.")]:
+_BMG_FACADE_BOOTED = False
+
+
+def _pop_staged_bmg_submodules() -> None:
+    stg_pkg = _SCRIPT_DIR / "_internal" / "builder_mutation_gate"
+    if _SCRIPT_DIR == _PROD_SCRIPTS or not stg_pkg.is_dir():
+        return
+    for _mk in [k for k in list(sys.modules) if k.startswith("_internal.builder_mutation_gate.")]:
+        if (stg_pkg / f"{_mk.rsplit('.', 1)[-1]}.py").is_file():
             sys.modules.pop(_mk, None)
+
+
+def _init_bmg_facade() -> None:
+    global _BMG_FACADE_BOOTED
+    if _BMG_FACADE_BOOTED:
+        return
+    _BMG_FACADE_BOOTED = True
+    init_nk_facade(__file__, pkg="builder_mutation_gate")
+    _pop_staged_bmg_submodules()
 
 
 _init_bmg_facade()
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
-    "MutantOutcome": ("_internal.builder_mutation_gate.runner", "MutantOutcome"),
-    "MutantSpec": ("_internal.builder_mutation_gate.mutant_gen", "MutantSpec"),
-    "MutationGateReport": ("_internal.builder_mutation_gate.runner", "MutationGateReport"),
+    "MutantOutcome": ("_internal.builder_mutation_gate.value_matrix", "MutantOutcome"),
+    "MutantSpec": ("_internal.builder_mutation_gate.audit_mode", "MutantSpec"),
+    "MutationGateReport": ("_internal.builder_mutation_gate.value_matrix", "MutationGateReport"),
     "SharedBaseNVMeWorkerPool": ("_internal.builder_mutation_gate.audit_mode", "SharedBaseNVMeWorkerPool"),
-    "find_touched_functions": ("_internal.builder_mutation_gate.mutant_gen", "find_touched_functions"),
-    "generate_audit_mutants": ("_internal.builder_mutation_gate.mutant_gen", "generate_audit_mutants"),
-    "generate_differential_mutants": ("_internal.builder_mutation_gate.mutant_gen", "generate_differential_mutants"),
+    "find_touched_functions": ("_internal.builder_mutation_gate.audit_mode", "find_touched_functions"),
+    "generate_audit_mutants": ("_internal.builder_mutation_gate.audit_mode", "generate_audit_mutants"),
+    "generate_differential_mutants": ("_internal.builder_mutation_gate.audit_mode", "generate_differential_mutants"),
     "run_full_module_audit": ("_internal.builder_mutation_gate.audit_mode", "run_full_module_audit"),
     "run_multi_module_audit": ("_internal.builder_mutation_gate.audit_mode", "run_multi_module_audit"),
-    "run_mutation_gate": ("_internal.builder_mutation_gate.runner", "run_mutation_gate"),
-    "select_hotspot_functions": ("_internal.builder_mutation_gate.hotspot_audit", "select_hotspot_functions"),
+    "run_mutation_gate": ("_internal.builder_mutation_gate.value_matrix", "run_mutation_gate"),
+    "select_hotspot_functions": ("_internal.builder_mutation_gate", "select_hotspot_functions"),
 }
 
 
@@ -119,6 +140,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--test-targets", nargs="+", default=None, help="Uno o piu file test pytest da eseguire sui mutanti")
     parser.add_argument("--total-budget", type=float, default=None, help="Budget massimo per singolo target (s)")
     parser.add_argument("--workspace-root", "--root", dest="workspace_root", type=str, default="NK_Hub", help="Root del repository target (default: NK_Hub)")
+    parser.add_argument("--grid-gardener", action="store_true", help="Attiva il Governatore 3-Zone Grid-7 e Kill-Matrix")
+    parser.add_argument("--audit-all-grids", action="store_true", help="Valuta tutte le griglie G0..G6 (--grid-gardener)")
+    parser.add_argument("--grid", type=str, default=None, choices=("G0", "G1", "G2", "G3", "G4", "G5", "G6"), help="Griglia singola da analizzare (--grid-gardener)")
+    parser.add_argument("--analyze", action="store_true", help="Produce proposte di razionalizzazione (--grid-gardener)")
+    parser.add_argument("--kill-matrix", action="store_true", help="Costruisce Kill-Matrix lazy per --grid senza -x (--grid-gardener)")
     return parser
 
 
@@ -174,7 +200,7 @@ def _run_gate_from_args(runner_mod: Any, args: argparse.Namespace, targets: List
 
 def _resolve_effective_stage_dir(ws_root: Path, lane_id: Optional[str], stage_dir: Optional[str]) -> Tuple[Path, Optional[str]]:
     if lane_id is not None or stage_dir is not None:
-        resolve_staging_dir = importlib.import_module("_internal.nk_common.lane_paths").resolve_staging_dir
+        resolve_staging_dir = importlib.import_module("_internal.nk_common.paths").resolve_staging_dir
         return resolve_staging_dir(ws_root, lane_id=lane_id, staging_dir=stage_dir)
     return (ws_root / ".staging").resolve(), None
 
@@ -215,7 +241,7 @@ def _discover_fallback_tests(ws_root: Path, stg_dir: Path) -> List[str]:
 
 
 def _discover_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, norm_lane: Optional[str]) -> List[str]:
-    merge_fn = importlib.import_module("_internal.builder_mutation_gate.target_prep").merge_diff_aware_candidates
+    merge_fn = importlib.import_module("_internal.builder_mutation_gate").merge_diff_aware_candidates
     try:
         plan = importlib.import_module("_internal.nk_common.grid_tia").select_grid_targets(ws_root, [target_rel], tier="T1", lane_id=norm_lane)
         matched = [t for t in plan.target_test_files if (stg_dir / t).is_file() or (ws_root / t).is_file()]
@@ -233,7 +259,7 @@ def _build_diff_status_report(
     ws_root: Path, stg_dir: Path, lane_id: Optional[str], *,
     status: str, passed: bool, target_file: str, min_kill_rate: float, t0: float, message: str,
 ) -> Any:
-    report_cls = importlib.import_module("_internal.builder_mutation_gate.report_builders").MutationGateReport
+    report_cls = importlib.import_module("_internal.builder_mutation_gate").MutationGateReport
     rep = report_cls(
         status=status, passed=passed, baseline_passed=passed, target_file=target_file,
         touched_functions=[], mutants_total=0, mutants_killed=0, mutants_survived=0,
@@ -244,13 +270,34 @@ def _build_diff_status_report(
     return _sign_diff_report(rep, ws_root, stg_dir, lane_id)
 
 
+def _is_const_only_unmeasured(report: Any) -> bool:
+    """True per report UNMEASURED su diff di sole costanti/import (0 funzioni toccate, baseline PASS)."""
+    return (
+        report.status == "UNMEASURED"
+        and bool(report.baseline_passed)
+        and report.mutants_total == 0
+        and not report.touched_functions
+    )
+
+
+def _evaluate_diff_aggregate_pass(
+    all_passed: bool, any_unm: bool, any_blocking_unm: bool, total: int, kill_rate: float, min_kill_rate: float,
+) -> Tuple[bool, str]:
+    """Valuta verdetto aggregato multi-file mantenendo fail-closed se total==0 o UNMEASURED su funzioni."""
+    if total > 0:
+        passed = all_passed and (not any_blocking_unm) and (kill_rate >= min_kill_rate)
+    else:
+        passed = all_passed and (not any_unm)
+    return passed, ("PASS" if passed else "FAIL")
+
+
 def _collect_aggregated_metrics(reports: List[Any], min_kill_rate: float) -> Dict[str, Any]:
     total = killed = survived = timed_out = crashed = 0
     touched: List[str] = []
     outcomes: List[Any] = []
     targets: List[str] = []
     all_passed = all_base = True
-    any_unmeasured = any_budget = False
+    any_unmeasured = any_blocking_unm = any_budget = False
     for r in reports:
         total += r.mutants_total
         killed += r.mutants_killed
@@ -260,13 +307,16 @@ def _collect_aggregated_metrics(reports: List[Any], min_kill_rate: float) -> Dic
         targets.append(r.target_file)
         touched.extend(r.touched_functions)
         outcomes.extend(r.outcomes)
-        all_passed = all_passed and r.passed
+        const_unm = _is_const_only_unmeasured(r)
+        all_passed = all_passed and (r.passed or const_unm)
         all_base = all_base and r.baseline_passed
         any_unmeasured = any_unmeasured or (r.status == "UNMEASURED")
+        any_blocking_unm = any_blocking_unm or (r.status == "UNMEASURED" and not const_unm)
         any_budget = any_budget or r.budget_exhausted
     kill_rate = round(killed / total, 4) if total > 0 else 0.0
-    passed = all_passed and (total == 0 or kill_rate >= min_kill_rate)
-    status = "FAIL" if not passed else ("UNMEASURED" if any_unmeasured else "PASS")
+    passed, status = _evaluate_diff_aggregate_pass(
+        all_passed, any_unmeasured, any_blocking_unm, total, kill_rate, min_kill_rate,
+    )
     return {
         "status": status, "passed": passed, "baseline_passed": all_base, "target_file": ",".join(targets),
         "touched_functions": touched, "mutants_total": total, "mutants_killed": killed, "mutants_survived": survived,
@@ -281,7 +331,7 @@ def _aggregate_diff_reports(
 ) -> Any:
     if len(reports) == 1:
         return reports[0]
-    report_cls = importlib.import_module("_internal.builder_mutation_gate.report_builders").MutationGateReport
+    report_cls = importlib.import_module("_internal.builder_mutation_gate").MutationGateReport
     metrics = _collect_aggregated_metrics(reports, min_kill_rate)
     rep = report_cls(**metrics, min_kill_rate=min_kill_rate, elapsed_sec=round(time.perf_counter() - t0, 4))
     return _sign_diff_report(rep, ws_root, stg_dir, lane_id)
@@ -327,7 +377,7 @@ def _dispatch_cli_gate(parser: argparse.ArgumentParser, args: argparse.Namespace
     if not (args.target_file and args.test_targets) and not getattr(args, "diff_aware", False):
         parser.error("--target-file and --test-targets are required unless --diff-aware is specified.")
     _init_bmg_facade()
-    runner_mod = importlib.import_module("_internal.builder_mutation_gate.runner")
+    runner_mod = importlib.import_module("_internal.builder_mutation_gate.value_matrix")
     if args.target_file and args.test_targets:
         return _run_gate_from_args(runner_mod, args, _expand_test_targets(args.test_targets))
     return _run_diff_aware_gate(runner_mod, args)
@@ -337,6 +387,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     reconfigure_streams()
     parser = _build_cli_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "grid_gardener", False):
+        from _internal.nk_common import resolve_facade_workspace_root
+
+        _init_bmg_facade()
+        runner_mod = importlib.import_module("_internal.builder_mutation_gate.value_matrix")
+        return int(runner_mod.run_grid_gardener_cli(args, Path(resolve_facade_workspace_root(__file__))))
     report = _dispatch_cli_gate(parser, args)
     _write_out_map(getattr(args, "out_map", None), report)
     if args.json:
