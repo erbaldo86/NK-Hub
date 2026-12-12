@@ -19,7 +19,7 @@ cli_scripts: ["rsi_convergence_engine.py"]
 <directive>
 # NK-Oracle-Evaluator (`v1.0.0-Generation`)
 1. Carica [`mode_oracle_gate.md`](references/mode_oracle_gate.md); allinea `Milestone Anchor ID`, `repo_map.md`, `repo_map_cache.json`.
-2. Valida `Gate 1`..`Gate 6` (`3` lock, `tasks_tas_v2.json`, `adr_engine`, `true_branch >= 82%`, `G_hard == 1`, `Q_v2 == 100.0`, `0 / 0 / 0`).
+2. Valida `Gate 1`..`Gate 6`, `[RULE-HYBRID-CERT]` (`blind_verifier_panel.py`), `3` lock, `tasks_tas_v2.json`, `adr_engine`, `true_branch >= 82%`, `G_hard == 1`, `Q_v2 == 100.0`, `0 / 0 / 0`.
 ## `<rsi_micro_loop>`
 * L0 (`CODE_RSI`, `SPEC_RSI`, `UI_UX_RSI`), `0 / 0 / 0`, `cmp_wilson_z`, `strip_l3_persuasive_narrative`, `ADR_AMENDMENT_REQUIRED`.
 </directive>

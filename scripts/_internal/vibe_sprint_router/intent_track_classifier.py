@@ -101,6 +101,8 @@ _MODE_B_CUES: Tuple[str, ...] = (
     "dual-ledger", "blackboard", "6 skill.md", "11 skill.md", "manuale architetturale", "7 wave", "multi-wave",
 )
 _PHASE_HEADER_TOKENS: Tuple[str, ...] = ("fase", "phase", "livello")
+_TIER_C_PATH_PREFIXES: Tuple[str, ...] = ("scripts/", ".agents/", "nk_genome/", "nk_tracking/oracle_holdout/", ".github/")
+_TIER_C_BASENAMES: FrozenSet[str] = frozenset({"decisions.md", "quality_baseline.json", "pytest.ini", "hooks.json", "mcp_config.json", "conftest.py", "oracle_lock.json", "governance_lock.json", "oracle_lock_holdout.json"})
 
 
 def _sanitize_tools_allowed(tools: Sequence[str]) -> List[str]:
@@ -150,7 +152,7 @@ def _build_passive_handoff_intent(prompt: str) -> Dict[str, Any]:
 
 
 def _build_dashboard_selector_intent(prompt: str, sel_idx: int, explicit_mode: Optional[str]) -> Dict[str, Any]:
-    """Costruisce l'intento per la selezione diretta di un nodo dashboard [0]..[9]."""
+    """Costruisce l'intento per la selezione diretta di un nodo dashboard [0]..[4]."""
     sk_name, dom_id, dom_name, subagent, is_ro = DASHBOARD_NODE_MAP[sel_idx]
     sel_mode = explicit_mode or ("mode_d" if is_ro else "mode_c")
     sel_ro = sel_mode == "mode_d"
@@ -304,6 +306,22 @@ def select_execution_regime(
     return _regime_result("R1", f"Single-leaf Mode C ({domain_id}, loc={loc})", "LOW")
 
 
+def _estimate_effective_tier(
+    files: Optional[Sequence[str]], *, rec_mode: str, read_only: bool, phase_count: int,
+) -> str:
+    """Stima in pure stdlib il Tier L0 (TIER_A/TIER_B/TIER_C) per routing 3-Lane e ADR."""
+    if read_only:
+        return "TIER_A"
+    if files:
+        norm_files = [str(f or "").strip().replace("\\", "/").lstrip("./").lower() for f in files if str(f or "").strip()]
+        if any(p.startswith(_TIER_C_PATH_PREFIXES) or p.rsplit("/", 1)[-1] in _TIER_C_BASENAMES for p in norm_files):
+            return "TIER_C"
+        if any(p.startswith("tests/") for p in norm_files):
+            return "TIER_B"
+        return "TIER_A"
+    return "TIER_B" if (rec_mode == "mode_a" or phase_count >= 2) else "TIER_A"
+
+
 def resolve_lane_and_adr_mode(
     recommended_regime: str, *, read_only: bool = False, file_count: int = 0, changed_lines: int = 0, effective_tier: str = "TIER_A",
 ) -> Dict[str, str]:
@@ -382,18 +400,21 @@ def _attach_regime_fields(
     intent: Dict[str, Any], prompt_text: str, *, files: Optional[List[str]] = None,
     changed_lines: Optional[int] = None, phase_count: int = 0,
 ) -> Dict[str, Any]:
-    """Calcola e allega recommended_regime, regime_rationale, quota_impact, execution_lane e adr_mode."""
+    """Calcola e allega recommended_regime, regime_rationale, quota_impact, effective_tier, execution_lane e adr_mode."""
     eff_loc = changed_lines if changed_lines is not None else intent.get("changed_lines")
+    rec_mode = str(intent.get("recommended_mode") or "mode_c")
+    is_ro = bool(intent.get("read_only", False))
     regime_info = select_execution_regime(
-        prompt_text, rec_mode=str(intent.get("recommended_mode") or "mode_c"),
-        read_only=bool(intent.get("read_only", False)), domain_id=str(intent.get("domain_id") or "DOM-03"),
+        prompt_text, rec_mode=rec_mode, read_only=is_ro, domain_id=str(intent.get("domain_id") or "DOM-03"),
         matched_skills=tuple(intent.get("matched_skills") or ()), files=files,
         changed_lines=eff_loc, phase_count=phase_count,
     )
+    eff_tier = _estimate_effective_tier(files, rec_mode=rec_mode, read_only=is_ro, phase_count=phase_count)
     intent.update(regime_info)
+    intent["effective_tier"] = eff_tier
     intent.update(resolve_lane_and_adr_mode(
-        regime_info["recommended_regime"], read_only=bool(intent.get("read_only", False)),
-        file_count=len(files or ()), changed_lines=max(0, int(eff_loc or 0)),
+        regime_info["recommended_regime"], read_only=is_ro,
+        file_count=len(files or ()), changed_lines=max(0, int(eff_loc or 0)), effective_tier=eff_tier,
     ))
     return intent
 

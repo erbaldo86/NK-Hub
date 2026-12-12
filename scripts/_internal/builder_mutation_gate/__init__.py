@@ -536,12 +536,14 @@ def _prepare_target_source(ws_root: Path, stg_dir: Path, target_rel_path: str, m
 
 def _run_sandbox_pytest_cmd(sandbox_dir: Path, test_targets: Sequence[str], basetemp_dir: Path, timeout_sec: float, flags: Sequence[str]) -> Tuple[int, float]:
     targets = [str(t).strip() for t in test_targets if str(t).strip()]
-    cmd = [sys.executable, "-B", "-m", "pytest", *targets, *flags, "--no-header", "-p", "no:cacheprovider", f"--basetemp={basetemp_dir.as_posix()}"]
+    hooks_iso, sys_tmp = basetemp_dir / "nk_hooks_iso", basetemp_dir / "sys_tmp"
+    pytest_bt = sys_tmp / "pytest_bt"
+    cmd = [sys.executable, "-B", "-m", "pytest", *targets, *flags, "--no-header", "-p", "no:cacheprovider", f"--basetemp={pytest_bt.as_posix()}"]
     if not (sandbox_dir / "tests" / "evals").is_dir() and any(t.replace("\\", "/").endswith("test_g6_integration.py") for t in targets):
         cmd.extend(["-k", "not test_skill_evals_golden_set_and_contracts"])
-    hooks_iso = basetemp_dir / "nk_hooks_iso"
     hooks_iso.mkdir(parents=True, exist_ok=True)
-    env = _build_sanitized_sandbox_env({"PYTHONPATH": str(sandbox_dir), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NK_HOOKS_TEMP_DIR": str(hooks_iso)})
+    sys_tmp.mkdir(parents=True, exist_ok=True)
+    env = _build_sanitized_sandbox_env({"PYTHONPATH": str(sandbox_dir), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NK_HOOKS_TEMP_DIR": str(hooks_iso), "TEMP": str(sys_tmp), "TMP": str(sys_tmp), "TMPDIR": str(sys_tmp)})
     t0 = time.perf_counter()
     rc, _, _ = safe_subprocess_run(cmd=cmd, cwd=str(sandbox_dir), timeout=timeout_sec, env=env, replace_env=True)
     return rc, round(time.perf_counter() - t0, 4)

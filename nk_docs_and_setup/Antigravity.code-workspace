@@ -9,8 +9,8 @@
       "path": "../../NK Proget/Locale"
     },
     {
-      "name": "NK_External_Projects (Compat)",
-      "path": "../../NK_External_Projects"
+      "name": "NK Proget/Online (RO)",
+      "path": "../../NK Proget/Online"
     }
   ],
   "settings": {
@@ -20,24 +20,21 @@
       "PYTHONUTF8": "1",
       "PYTHONIOENCODING": "utf-8",
       "PYTHONUNBUFFERED": "1",
-      "NK_MODEL_PROFILE": "generation",
-      "NK_MODEL_PROFILE_FALLBACK": "carbon"
+      "NK_MODEL_PROFILE": "generation"
     },
     "terminal.integrated.env.linux": {
       "PYTHONDONTWRITEBYTECODE": "1",
       "PYTHONUTF8": "1",
       "PYTHONIOENCODING": "utf-8",
       "PYTHONUNBUFFERED": "1",
-      "NK_MODEL_PROFILE": "generation",
-      "NK_MODEL_PROFILE_FALLBACK": "carbon"
+      "NK_MODEL_PROFILE": "generation"
     },
     "terminal.integrated.env.osx": {
       "PYTHONDONTWRITEBYTECODE": "1",
       "PYTHONUTF8": "1",
       "PYTHONIOENCODING": "utf-8",
       "PYTHONUNBUFFERED": "1",
-      "NK_MODEL_PROFILE": "generation",
-      "NK_MODEL_PROFILE_FALLBACK": "carbon"
+      "NK_MODEL_PROFILE": "generation"
     }
   }
 }

@@ -1,4 +1,4 @@
-# Bridge Root: Antigravity (`NK Hub Generation 1.0.0-Generation`)
+# Bridge Root: Antigravity (`NK Hub` / `1.0.0-Generation`)
 
 > **Costituzione:** `NK_Hub/.agents/AGENTS.md` | **Regole:** `NK_Hub/.agents/rules/` | **Standard:** `[RULE-STE100]`.
 

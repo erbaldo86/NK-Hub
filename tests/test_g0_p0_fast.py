@@ -375,3 +375,14 @@ def test_c007_ipc_and_dual_ledger_strict_contracts() -> None:
         dl.TaskDAGNode(task_id="T1", action="a", target_agent="ag", payload_hash="0" * 64, prev_hash="0" * 64, node_hash="0" * 64, unexpected=True)
     with pytest.raises(ValidationError):
         ipc.TwoPhaseCommitPrepare(transaction_id="tx1", target_path="a", staging_path="b", expected_sha256="0" * 64, crc32="not_int", timestamp_utc=1.0)
+
+
+def test_c007_catalog_routing_entry_mutants() -> None:
+    """Verifica rami validi e None di catalog._build_skill_routing_entry."""
+    from _internal.nk_common import catalog as _cat
+
+    assert _cat._build_skill_routing_entry("S1", {"native_subagent": "Ag", "routing_keywords": ["kw"]}, {}) == (
+        "S1", "DOM-03", "BUILD_AND_HEAL", "Ag", ("kw",),
+    )
+    assert _cat._build_skill_routing_entry("S1", {"native_subagent": "", "routing_keywords": ["kw"]}, {}) is None
+    assert _cat._build_skill_routing_entry("S1", {"native_subagent": "Ag"}, {}) is None

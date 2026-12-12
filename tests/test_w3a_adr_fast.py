@@ -244,3 +244,37 @@ def test_w3a_co_executor_intake_commit_and_rollback(tmp_path: Path) -> None:
     with pytest.raises(Exception):
         ce.handle_intake(tmp_path, None, {"prompt": "Fail"}, baseline_snapshot="invalid")
     assert not (tmp_path / "nk_tracking" / "tensor_sessions" / "active_session.json").is_file()
+
+
+def test_w3a_p1_adr_scan_bounds_and_worker_map_mutants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica skip_lanes, _parse_max_loc_bounds limit==1 vs 0 e _verify_worker_map_entries."""
+    from tests.conftest import load_nk_script_module
+
+    root = tmp_path / "scan_r"
+    (root / "lanes").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "lanes" / "sub.py").write_text("y = 2\n", encoding="utf-8")
+    (root / ".git" / "x.py").write_text("z = 3\n", encoding="utf-8")
+    files_skip: dict[str, tuple[Path, str | None]] = {}
+    files_keep: dict[str, tuple[Path, str | None]] = {}
+    adr_engine._scan_dir_into_map(root, set(), files_skip, skip_lanes=True)
+    adr_engine._scan_dir_into_map(root, set(), files_keep, skip_lanes=False)
+    assert sorted(files_skip) == ["ok.py"]
+    assert sorted(files_keep) == ["lanes/sub.py", "ok.py"]
+    assert adr_engine._parse_max_loc_bounds({"scope_glob": "scripts/*.py", "limit": 1}) == ("scripts/*.py", 1)
+    assert adr_engine._parse_max_loc_bounds({"scope_glob": "scripts/*.py", "limit": 0}) is None
+
+    mcp = load_nk_script_module("nk_sovereign_mcp")
+    seen: list[tuple[str, str]] = []
+    ctx_dirs: list[object] = []
+    monkeypatch.setattr(mcp, "_is_full_hub_ctx", lambda _r, s: (ctx_dirs.append(s), False)[1])
+    monkeypatch.setattr(mcp, "_load_gov_lock_files", lambda *_a, **_kw: {"a.py": "0" * 64})
+    monkeypatch.setattr(mcp, "_verify_lock_entry", lambda rel, _s, _r, sha: seen.append((rel, sha)))
+    mcp._verify_worker_map_entries(tmp_path, None)
+    assert seen == [] and ctx_dirs == [tmp_path / "scripts"]
+    custom_dir = tmp_path / "custom_scripts"
+    mcp._verify_worker_map_entries(tmp_path, custom_dir)
+    assert seen == [("a.py", "0" * 64)] and ctx_dirs == [tmp_path / "scripts", custom_dir]

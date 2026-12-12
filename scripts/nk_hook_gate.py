@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Gate runtime leggero HookGateV2 per gli hook del ciclo di vita di NK Hub Generation 1.0.0-Generation.
+Gate runtime leggero HookGateV2 per gli hook del ciclo di vita di NK Hub (Core ABI: 1.0.0-Generation).
 Modulo: scripts/nk_hook_gate.py.
 @domain_id: DOM-01
 Usa solo la libreria standard Python con lazy loading per avvio veloce e zero crash cp1252.
@@ -17,16 +17,21 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any, Dict, Optional, Sequence, Tuple
 
-_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
-_PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
-_GRAND_DIR = os.path.dirname(_PARENT_DIR)
-_GREAT_DIR = os.path.dirname(_GRAND_DIR)
-if os.path.basename(_PARENT_DIR) == ".staging":
-    _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
-elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
-    _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
-else:
-    _PROD_SCRIPTS_DIR = _SCRIPT_DIR
+try:
+    from _boot import resolve_prod_scripts_dir as _boot_resolve_prod_dir
+
+    _SCRIPT_DIR, _PROD_SCRIPTS_DIR, _ = _boot_resolve_prod_dir(__file__)
+except ImportError:
+    _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+    _PARENT_DIR = os.path.dirname(_SCRIPT_DIR)
+    _GRAND_DIR = os.path.dirname(_PARENT_DIR)
+    _GREAT_DIR = os.path.dirname(_GRAND_DIR)
+    if os.path.basename(_PARENT_DIR) == ".staging":
+        _PROD_SCRIPTS_DIR = os.path.join(_GRAND_DIR, "scripts")
+    elif os.path.basename(_GRAND_DIR) == "lanes" and os.path.basename(_GREAT_DIR) == ".staging":
+        _PROD_SCRIPTS_DIR = os.path.join(os.path.dirname(_GREAT_DIR), "scripts")
+    else:
+        _PROD_SCRIPTS_DIR = _SCRIPT_DIR
 for _cand_dir in ((_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)):
     if _cand_dir and _cand_dir not in sys.path and os.path.isdir(_cand_dir):
         sys.path.insert(0, _cand_dir)
@@ -47,8 +52,10 @@ _FAST_RO_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "g
 _FAST_D4_MARKERS = (
     ".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock",
     "nk_tracking", "commit_train", "tensor_sessions", "appdata",
-    "nk_holdout", "%temp%", "~", "%", "$", "..", ".ssh", ".aws", ".gnupg",
-    "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env",
+    "nk_holdout", "%temp%", "%tmp%", "%userprofile%", "%localappdata%", "%appdata%",
+    "%home%", "%homedrive%", "%homepath%", "%systemroot%", "%windir%", "%comspec%",
+    "~", "$env:", "${env:", "$home", "$(", "../", "..\\", "/..", "\\..",
+    ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env",
 )
 _FAST_EX06_ENV = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_GOVERNANCE_HMAC_KEY_PATH",
@@ -56,11 +63,6 @@ _FAST_EX06_ENV = (
     "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH",
 )
 _CID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-
-
-def _prepend_stg_path(pkg_obj: Any, stg_dir: str) -> None:
-    cur_p = list(getattr(pkg_obj, "__path__", ()))
-    pkg_obj.__path__ = [stg_dir] + [p for p in cur_p if os.path.normcase(p) != os.path.normcase(stg_dir)]
 
 
 def _evict_prod_nkc_mod(stg_nkc_dir: str) -> None:
@@ -74,19 +76,15 @@ def _evict_prod_nkc_mod(stg_nkc_dir: str) -> None:
 
 
 def _legacy_facade_boot() -> None:
-    """Fallback overlay legacy quando _boot non è importabile."""
+    """Fallback overlay legacy quando _boot non e importabile."""
+    from _internal.nk_common import _prepend_pkg_overlay, init_nk_facade
+
     _stg_int_dir = os.path.join(_SCRIPT_DIR, "_internal")
     _stg_nkc_dir = os.path.join(_stg_int_dir, "nk_common")
     if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and os.path.isdir(_stg_nkc_dir):
-        import _internal as _stg_int
-
-        _prepend_stg_path(_stg_int, _stg_int_dir)
+        _prepend_pkg_overlay("_internal", _stg_int_dir)
         _evict_prod_nkc_mod(_stg_nkc_dir)
-        import _internal.nk_common as _stg_nkc
-
-        _prepend_stg_path(_stg_nkc, _stg_nkc_dir)
-    from _internal.nk_common import init_nk_facade
-
+        _prepend_pkg_overlay("_internal.nk_common", _stg_nkc_dir)
     init_nk_facade(__file__, pkg="nk_hook_gate")
 
 

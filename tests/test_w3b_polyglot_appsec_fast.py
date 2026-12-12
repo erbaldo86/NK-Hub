@@ -231,3 +231,23 @@ def test_c093_dast_fe_only_dispatch_and_failure_tails(tmp_path: Path) -> None:
     (fe_only / "src" / "leak.py").write_text(f"SECRET = '{'sk-' + 'x' * 34}'\n", encoding="utf-8")
     sb_fail = dast_ea.run_staging_shadow_verification(fe_only, run_ast_guard=True, run_pytest=False, profile="builder", no_cache=True)
     assert (sb_fail["status"], sb_fail["passed"], sb_fail["appsec"]["passed"]) == ("FAIL", False, False)
+
+
+def test_agv_exempts_pytest_test_functions_only_inside_tests_dir() -> None:
+    """[C-041] Verifica esenzione UNAUTHORIZED_DELETION solo su test_*/Test* entro tests/."""
+    from _internal.ast_guard_validator.validator import ASTGuardValidator
+
+    pre_fn = "def test_old() -> None:\n    pass\n\ndef _priv() -> None:\n    pass\n"
+    pre_cls = "class TestSuite:\n    def run(self) -> None:\n        pass\n"
+    pre_pub = "def helper_api() -> int:\n    return 1\n"
+    post = "class KeepBox:\n    pass\n\ndef keep_api() -> int:\n    return 1\n"
+    rep_ok = ASTGuardValidator.validate_code_edit(pre_fn, post, target_file="tests/test_g2_fast.py")
+    assert (rep_ok.is_valid, rep_ok.pre_symbol_count, rep_ok.post_symbol_count) == (True, 2, 2)
+    assert ASTGuardValidator.validate_code_edit(pre_cls, post, target_file="tests/stress/test_g1_stress.py").is_valid is True
+    assert ASTGuardValidator.validate_code_edit(pre_fn, post, target_file="tests/foo_test.py").is_valid is True
+    assert ASTGuardValidator.validate_code_edit(pre_fn, post, target_file="test_root.py").violations[0].violation_type.value == "UNAUTHORIZED_DELETION"
+    assert ASTGuardValidator.validate_code_edit(pre_fn, post, target_file="tests/test_a.txt").violations[0].violation_type.value == "UNAUTHORIZED_DELETION"
+    assert ASTGuardValidator.validate_code_edit(pre_fn, post, target_file="scripts/test_fake.py").violations[0].violation_type.value == "UNAUTHORIZED_DELETION"
+    assert ASTGuardValidator.validate_code_edit(pre_pub, post, target_file="tests/test_g2_fast.py").violations[0].violation_type.value == "UNAUTHORIZED_DELETION"
+    assert ASTGuardValidator.validate_code_edit(pre_pub, post, target_file="tests/conftest.py").violations[0].violation_type.value == "UNAUTHORIZED_DELETION"
+    assert ASTGuardValidator.validate_code_edit("def gone() -> int:\n    return 1\n", post, allowed_mutations={"gone"}, target_file="scripts/x.py").is_valid is True

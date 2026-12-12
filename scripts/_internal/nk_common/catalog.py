@@ -219,8 +219,6 @@ def _pick_skill_meta(fm: Dict[str, Any], idx_meta: Dict[str, Any], key: str, def
 
 def _build_skill_routing_entry(sk_name: str, fm: Dict[str, Any], idx_raw: Any) -> Optional[Tuple[str, str, str, str, Tuple[str, ...]]]:
     idx_meta = idx_raw if isinstance(idx_raw, dict) else {}
-    if str(_pick_skill_meta(fm, idx_meta, "dashboard_node")) == "Hub":
-        return None
     dom_id = str(_pick_skill_meta(fm, idx_meta, "domain_id", "DOM-03"))
     sector = str(_pick_skill_meta(fm, idx_meta, "sector", _SECTOR_BY_DOMAIN.get(dom_id, "BUILD_AND_HEAL")))
     subagent = str(_pick_skill_meta(fm, idx_meta, "native_subagent"))

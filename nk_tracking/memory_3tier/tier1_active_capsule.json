@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0.0-Generation",
-  "updated_at": 1796278300.6428914,
+  "updated_at": 1797015381.7974093,
   "profile": "standard",
   "token_cap": 350,
   "domains": {
     "01_Bug_Diagnostics": {
-      "total_tokens": 85,
-      "context": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.\n[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
+      "total_tokens": 161,
+      "context": "[ep_1797015367_e68cc5] TEMP bloat e startup latency NK-GEN-10.0.2: Risolto blocco avvio NK Hub causato da accumulo directory orfane in TEMP (nk_nvme_pytest_*, nk_bmg_gate_*, pytest-of-*) e WAL stale. Aggiunto GC bounded-budget in wal_hygiene.py, basetemp isolato in builder_mutation_gate e cleanup canary_preswap.\n[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.\n[EP-GEN-BUG-001] Pytest isolato NVMe: Esegui pytest su mirror NVMe con platform_runner.py --pytest-isolated evitando 0xC000013A.",
       "items": [
         {
           "key": "EP-GEN-BUG-001",
@@ -18,17 +18,23 @@
           "key": "EP-GEN-BUG-002",
           "value": "Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.",
           "priority": 4,
-          "estimated_tokens": 51
+          "estimated_tokens": 53
+        },
+        {
+          "key": "ep_1797015367_e68cc5",
+          "value": "TEMP bloat e startup latency NK-GEN-10.0.2: Risolto blocco avvio NK Hub causato da accumulo directory orfane in TEMP (nk_nvme_pytest_*, nk_bmg_gate_*, pytest-of-*) e WAL stale. Aggiunto GC bounded-budget in wal_hygiene.py, basetemp isolato in builder_mutation_gate e cleanup canary_preswap.",
+          "priority": 5,
+          "estimated_tokens": 74
         }
       ]
     },
     "02_Development_Patterns": {
       "total_tokens": 110,
-      "context": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.\n[EP-GEN-DEV-001] NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+      "context": "[EP-GEN-DEV-002] Staging isolato e 2PC: Scrivi in .staging/lanes/<id>/, promuovi con win32_2pc_engine.py e .deleted_files.json.\n[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
       "items": [
         {
           "key": "EP-GEN-DEV-001",
-          "value": "NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+          "value": "NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
           "priority": 3,
           "estimated_tokens": 68
         },
@@ -41,8 +47,8 @@
       ]
     },
     "03_Ideation_and_Decisions": {
-      "total_tokens": 79,
-      "context": "[EP-GEN-IDEA-002] Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.\n[EP-GEN-IDEA-001] Profilo generation e 16 trigger: NK_MODEL_PROFILE=generation, ACS 250k/375k/480k token, 150/200/250 step, 16 trigger.",
+      "total_tokens": 185,
+      "context": "[ep_1797015372_8add2a] ADR-0003 Bounded-Budget TEMP GC e QBM 921: Adottato ADR-0003 (milestone NK-GEN-10.0.2-TEMP-GC-BUDGET) con budget O(1) per GC TEMP, zero-orphan su pytest/BMG/2PC canary, baseline QBM v3 a 921/921 test (100%, 92.18% stmt, 85.52% true branch, 27.26s) e sync Registry/Genoma.\n[EP-GEN-IDEA-002] Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.\n[EP-GEN-IDEA-001] Profilo generation e 16 trigger: NK_MODEL_PROFILE=generation, ACS 250k/375k/480k token, 150/200/250 step, 16 trigger.",
       "items": [
         {
           "key": "EP-GEN-IDEA-001",
@@ -55,6 +61,12 @@
           "value": "Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.",
           "priority": 4,
           "estimated_tokens": 37
+        },
+        {
+          "key": "ep_1797015372_8add2a",
+          "value": "ADR-0003 Bounded-Budget TEMP GC e QBM 921: Adottato ADR-0003 (milestone NK-GEN-10.0.2-TEMP-GC-BUDGET) con budget O(1) per GC TEMP, zero-orphan su pytest/BMG/2PC canary, baseline QBM v3 a 921/921 test (100%, 92.18% stmt, 85.52% true branch, 27.26s) e sync Registry/Genoma.",
+          "priority": 5,
+          "estimated_tokens": 106
         }
       ]
     },
@@ -90,12 +102,19 @@
       "key": "EP-GEN-BUG-002",
       "lesson": "[EP-GEN-BUG-002] Hook nk-gate unico: Centralizza hooks.json in .agents/plugins/nk-gate/ con python -I -S -B -u e fast-path zero-import.",
       "priority": 4,
-      "estimated_tokens": 51
+      "estimated_tokens": 53
+    },
+    {
+      "domain": "01_Bug_Diagnostics",
+      "key": "ep_1797015367_e68cc5",
+      "lesson": "[ep_1797015367_e68cc5] TEMP bloat e startup latency NK-GEN-10.0.2: Risolto blocco avvio NK Hub causato da accumulo directory orfane in TEMP (nk_nvme_pytest_*, nk_bmg_gate_*, pytest-of-*) e WAL stale. Aggiunto GC bounded-budget in wal_hygiene.py, basetemp isolato in builder_mutation_gate e cleanup canary_preswap.",
+      "priority": 5,
+      "estimated_tokens": 74
     },
     {
       "domain": "02_Development_Patterns",
       "key": "EP-GEN-DEV-001",
-      "lesson": "[EP-GEN-DEV-001] NK-GEN-9.2.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
+      "lesson": "[EP-GEN-DEV-001] NK-GEN-9.1.0 S-OMEGA v2.0: Grid-7 684/684 <=28s, 91 contratti, 4-Tier, 9 tool MCP, QD-INTERNAL-MAX-LOC <=350 su 483 moduli.",
       "priority": 3,
       "estimated_tokens": 68
     },
@@ -119,6 +138,13 @@
       "lesson": "[EP-GEN-IDEA-002] Dual-Execution GT-14 RO: Orchestrator emette bundle; Specifier, DAST-Auditor e RSI-Auditor operano RO.",
       "priority": 4,
       "estimated_tokens": 37
+    },
+    {
+      "domain": "03_Ideation_and_Decisions",
+      "key": "ep_1797015372_8add2a",
+      "lesson": "[ep_1797015372_8add2a] ADR-0003 Bounded-Budget TEMP GC e QBM 921: Adottato ADR-0003 (milestone NK-GEN-10.0.2-TEMP-GC-BUDGET) con budget O(1) per GC TEMP, zero-orphan su pytest/BMG/2PC canary, baseline QBM v3 a 921/921 test (100%, 92.18% stmt, 85.52% true branch, 27.26s) e sync Registry/Genoma.",
+      "priority": 5,
+      "estimated_tokens": 106
     },
     {
       "domain": "04_Governance_and_Rules",

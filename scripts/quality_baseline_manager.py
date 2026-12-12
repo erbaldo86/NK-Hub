@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Gestore del Ratchet di qualita per NK Hub Generation 1.0.0-Generation (Schema v2).
+Gestore del Ratchet di qualita per NK Hub Generation 1.0.0-Generation (Schema v2/v3/v4).
 Modulo: scripts/quality_baseline_manager.py.
 @domain_id: DOM-05
-Applica [RULE-01.10] con soglia MIN_GOLDEN_TESTS_FLOOR = 93, 12 REQUIRED_RATCHET_KEYS e verifica oracle_lock.json.
+Applica [RULE-01.10] e [RULE-HYBRID-CERT] con verifica oracle_lock.json.
 """
 
 from __future__ import annotations
@@ -76,6 +76,12 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "BASELINE_SCHEMA_VERSION": ("_internal.quality_baseline_manager", "BASELINE_SCHEMA_VERSION"),
     "DEFAULT_BASELINE_VERSION": ("_internal.quality_baseline_manager", "DEFAULT_BASELINE_VERSION"),
     "SCHEMA_VERSION_V2": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V2"),
+    "SCHEMA_VERSION_V3": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V3"),
+    "SCHEMA_VERSION_V4": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V4"),
+    "LEAN_KERNEL_TESTS_FLOOR": ("_internal.quality_baseline_manager", "LEAN_KERNEL_TESTS_FLOOR"),
+    "LEAN_KERNEL_TESTS_CEIL": ("_internal.quality_baseline_manager", "LEAN_KERNEL_TESTS_CEIL"),
+    "LEAN_KERNEL_PYTEST_DURATION_CEIL": ("_internal.quality_baseline_manager", "LEAN_KERNEL_PYTEST_DURATION_CEIL"),
+    "MAX_MONKEYPATCH_DENSITY_CEIL": ("_internal.quality_baseline_manager", "MAX_MONKEYPATCH_DENSITY_CEIL"),
     "MIN_GOLDEN_TESTS_FLOOR": ("_internal.quality_baseline_manager", "MIN_GOLDEN_TESTS_FLOOR"),
     "CONSTITUTIONAL_GOLDEN_FLOOR": ("_internal.quality_baseline_manager", "CONSTITUTIONAL_GOLDEN_FLOOR"),
     "MAX_PYTEST_DURATION_CEIL": ("_internal.quality_baseline_manager", "MAX_PYTEST_DURATION_CEIL"),

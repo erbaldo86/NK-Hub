@@ -14,13 +14,35 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..nk_common import nvme_storage_guards as _nk_mutex
-from ..nk_common.io import atomic_write_text, is_reparse_entry
+from ..nk_common.io import atomic_write_text, is_reparse_entry, is_reparse_stat
 from ..nk_common.nvme_base_cache import safe_rmtree
 from ..nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, get_repo_batch_mutex_name
 from ..nk_common.transcript_guards import wal_bucket_hash
 from . import constants as _consts
 
 _WAL_JSON_EXC = (OSError, json.JSONDecodeError, ValueError, TypeError)
+_MAX_TEMP_WAL_BUCKETS_SCAN: int = 256
+_MAX_TEMP_WAL_SCAN_SEC: float = 0.35
+_EMPTY_WAL_BUCKET_GRACE_SEC: float = 60.0
+
+
+def _entry_is_reparse_fast(entry: os.DirEntry[str]) -> bool:
+    """Rileva symlink/reparse da DirEntry.stat() senza una seconda lstat su path."""
+    try:
+        return is_reparse_stat(entry.stat(follow_symlinks=False))
+    except OSError:
+        return True
+
+
+def _try_prune_empty_bucket(bucket_path: str, mtime: float, now: float, grace_sec: float) -> bool:
+    """Rimuove un bucket WAL vuoto scaduto senza errori se occupato o non vuoto."""
+    if (now - mtime) <= grace_sec:
+        return False
+    try:
+        os.rmdir(bucket_path)
+        return True
+    except OSError:
+        return False
 
 
 def _dir_has_wal_entries(scan_dir: Path) -> bool:
@@ -158,35 +180,59 @@ def _wal_targets_workspace(wal_path: Path, ws_real: Path) -> bool:
         return False
 
 
+def _is_scannable_temp_bucket(sub_entry: os.DirEntry[str], skip: Set[str]) -> bool:
+    if not sub_entry.is_dir(follow_symlinks=False) or sub_entry.name.lower() == "quarantine":
+        return False
+    return sub_entry.name.lower() not in skip and not _entry_is_reparse_fast(sub_entry)
+
+
 def _collect_temp_bucket_wals(
-    temp_wal_base: Path, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
-) -> None:
+    temp_wal_base: Path, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
+    *, skip_names: Optional[Set[str]] = None, max_buckets: int = _MAX_TEMP_WAL_BUCKETS_SCAN, max_seconds: float = _MAX_TEMP_WAL_SCAN_SEC,
+) -> int:
     if not temp_wal_base.is_dir() or is_reparse_entry(temp_wal_base):
-        return
+        return 0
+    deadline, now, skip, scanned = time.perf_counter() + max(0.05, float(max_seconds)), time.time(), skip_names or set(), 0
     try:
         with os.scandir(temp_wal_base) as sub_it:
             for sub_entry in sub_it:
-                if not sub_entry.is_dir(follow_symlinks=False) or sub_entry.name.lower() == "quarantine" or is_reparse_entry(Path(sub_entry.path)):
+                if not _is_scannable_temp_bucket(sub_entry, skip):
                     continue
-                _scan_bucket_dir(sub_entry.path, ws_real, seen_wals, discovered_wals)
+                if scanned >= max_buckets or time.perf_counter() >= deadline:
+                    break
+                scanned += 1
+                b_mt = float(sub_entry.stat(follow_symlinks=False).st_mtime)
+                _scan_bucket_dir(sub_entry.path, ws_real, seen_wals, discovered_wals, bucket_mtime=b_mt, now=now)
     except OSError:
-        pass
+        return scanned
+    return scanned
+
+
+def _collect_bucket_wal_entry(
+    w_entry: os.DirEntry[str], ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
+) -> None:
+    if not w_entry.is_file(follow_symlinks=False) or not w_entry.name.endswith((".wal", ".wal_2pc.jsonl")):
+        return
+    wpath = Path(w_entry.path)
+    if not _entry_is_reparse_fast(w_entry) and wpath not in seen_wals and _wal_targets_workspace(wpath, ws_real):
+        seen_wals.add(wpath)
+        discovered_wals.append((wpath, w_entry.stat().st_mtime))
 
 
 def _scan_bucket_dir(
-    bucket_path: str, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
+    bucket_path: str, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
+    *, bucket_mtime: float = 0.0, now: float = 0.0,
 ) -> None:
+    had_entry = False
     try:
         with os.scandir(bucket_path) as w_it:
             for w_entry in w_it:
-                if not w_entry.is_file(follow_symlinks=False) or not w_entry.name.endswith((".wal", ".wal_2pc.jsonl")):
-                    continue
-                wpath = Path(w_entry.path)
-                if not is_reparse_entry(wpath) and wpath not in seen_wals and _wal_targets_workspace(wpath, ws_real):
-                    seen_wals.add(wpath)
-                    discovered_wals.append((wpath, w_entry.stat().st_mtime))
+                had_entry = True
+                _collect_bucket_wal_entry(w_entry, ws_real, seen_wals, discovered_wals)
     except OSError:
-        pass
+        return
+    if not had_entry and now > 0.0:
+        _try_prune_empty_bucket(bucket_path, bucket_mtime, now, _EMPTY_WAL_BUCKET_GRACE_SEC)
 
 
 def _scan_candidate_wal_dir(
@@ -211,6 +257,13 @@ def _scan_candidate_wal_dir(
         pass
 
 
+def _unlink_stale_wal_file(wal_file: Path, temp_wal_base: Path) -> int:
+    wal_file.unlink(missing_ok=True)
+    if temp_wal_base in wal_file.parents:
+        _try_prune_empty_bucket(str(wal_file.parent), 0.0, 1.0, 0.0)
+    return 1
+
+
 def purge_stale_wal_files(
     self_obj: Any, ttl_seconds: float = 60.0
 ) -> Dict[str, Any]:
@@ -219,6 +272,7 @@ def purge_stale_wal_files(
     ws_real = Path(os.path.realpath(str(ws_resolved)))
     temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
     quarantine_dir = ws_resolved / ".wal" / "quarantine"
+    ws_bucket, scripts_bucket = wal_bucket_hash(ws_resolved), wal_bucket_hash(ws_resolved / "scripts")
     candidate_dirs = (
         self_obj.workspace_root,
         self_obj.workspace_root / ".staging",
@@ -226,14 +280,14 @@ def purge_stale_wal_files(
         self_obj.workspace_root / "scripts" / ".wal",
         self_obj.workspace_root / "nk_tracking",
         self_obj.workspace_root / "nk_tracking" / ".wal",
-        temp_wal_base / wal_bucket_hash(ws_resolved),
-        temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"),
+        temp_wal_base / ws_bucket,
+        temp_wal_base / scripts_bucket,
     )
     discovered_wals: List[tuple[Path, float]] = []
     seen_wals: set[Path] = set()
     for cdir in candidate_dirs:
         _scan_candidate_wal_dir(cdir, quarantine_dir, seen_wals, discovered_wals)
-    _collect_temp_bucket_wals(temp_wal_base, ws_real, seen_wals, discovered_wals)
+    _collect_temp_bucket_wals(temp_wal_base, ws_real, seen_wals, discovered_wals, skip_names={ws_bucket.lower(), scripts_bucket.lower()})
 
     if not discovered_wals:
         return {
@@ -271,8 +325,7 @@ def purge_stale_wal_files(
             age = now - mtime
             if ".wal_tmp" in wal_file.name:
                 if age > ttl_seconds:
-                    wal_file.unlink(missing_ok=True)
-                    purged += 1
+                    purged += _unlink_stale_wal_file(wal_file, temp_wal_base)
                 continue
             w_state = self_obj._inspect_wal_state(wal_file)
             if w_state == "CORRUPTED":
@@ -283,8 +336,7 @@ def purge_stale_wal_files(
             elif w_state == "COMMITTED":
                 continue
             elif age > ttl_seconds:
-                wal_file.unlink(missing_ok=True)
-                purged += 1
+                purged += _unlink_stale_wal_file(wal_file, temp_wal_base)
     finally:
         self_obj._release_2pc_mutex(mutex_handle)
 

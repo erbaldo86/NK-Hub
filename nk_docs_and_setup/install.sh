@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NK Hub Generation 1-Click Automated Installer (v1.0.0-Generation)
+# NK Hub 1-Click Automated Installer (Core ABI: 1.0.0-Generation)
 set -eu
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUTF8=1
@@ -10,7 +10,11 @@ if [ -n "${1:-}" ]; then
 fi
 REQ_PROFILE="$(printf '%s' "${NK_MODEL_PROFILE:-generation}" | tr '[:upper:]' '[:lower:]')"
 case "$REQ_PROFILE" in
-    generation|carbon|carbon_gen|neon|pro|flash|argon|standard) export NK_MODEL_PROFILE="$REQ_PROFILE" ;;
+    generation|standard) export NK_MODEL_PROFILE="$REQ_PROFILE" ;;
+    carbon|carbon_gen|neon|pro|flash|argon)
+        echo "[WARN] Profilo legacy '$REQ_PROFILE' deprecato; uso profilo canonico 'generation'." >&2
+        export NK_MODEL_PROFILE="generation"
+        ;;
     *) export NK_MODEL_PROFILE="generation" ;;
 esac
 
@@ -29,8 +33,8 @@ else
 fi
 
 echo "========================================================="
-echo "Inizializzazione NK Hub Generation (v1.0.0-Generation)"
-echo "Profilo: NK_MODEL_PROFILE=$NK_MODEL_PROFILE (supporta generation|carbon|carbon_gen|neon|pro|flash|argon|standard; default generation, fallback carbon)"
+echo "Inizializzazione NK Hub (Core ABI: 1.0.0-Generation)"
+echo "Profilo: NK_MODEL_PROFILE=$NK_MODEL_PROFILE (supporta generation|standard; default generation)"
 echo "========================================================="
 
 mkdir -p "../.agents"
@@ -52,7 +56,7 @@ if [ -f "nk_docs_and_setup/root_bridge_AGENTS.md" ]; then
 fi
 
 if [ -d ".agents" ]; then
-    echo "[OK] Cartella .agents/ rilevata (6 Sub-Agenti Nativi, 11 Skill Playbook, facciate CLI scripts/, sottopacchetti _internal/, 7 shard DOM-00..06, NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
+    echo "[OK] Cartella .agents/ rilevata (4 Sub-Agenti Nativi, 6 Skill Playbook, 17 script in scripts/, 3 lock unificati, 5 nodi [0]..[4], NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
 fi
 
 PY_CMD="python3"
@@ -95,8 +99,8 @@ if [ ! -f "nk_tracking/anchor/session_anchor.jsonl" ]; then
     printf '{"event":"INSTALLER_INITIALIZED","timestamp":"%s","status":"INITIALIZED"}\n' "$INIT_UTC" > "nk_tracking/anchor/session_anchor.jsonl"
     echo "[OK] Inizializzato session_anchor.jsonl canonico."
 fi
-if [ -f "scripts/_internal/nk_common/session_grant_store.py" ] && [ -f "scripts/_internal/nk_common/report_signing.py" ]; then
-    "$PY_CMD" -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.report_signing import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
+if [ -f "scripts/_internal/nk_common/session_grant_store.py" ] && [ -f "scripts/_internal/nk_common/command_ledger.py" ]; then
+    "$PY_CMD" -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key; print('[HMAC-KEYS]', ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
 fi
 if [ -f "scripts/rsi_convergence_engine.py" ]; then
     "$PY_CMD" -B -u -c "import sys; sys.path.insert(0, 'scripts'); from rsi_convergence_engine import ensure_canary_holdout_file; print('[CANARY-INIT]', ensure_canary_holdout_file())"
@@ -105,8 +109,11 @@ fi
 if [ -f "scripts/nk_session_bootstrap.py" ]; then
     "$PY_CMD" -B -u scripts/nk_session_bootstrap.py
 fi
-if [ -f "scripts/nk_registry_indexer.py" ]; then
-    "$PY_CMD" -B -u scripts/nk_registry_indexer.py --verify
+if [ -f "scripts/nk_session_handoff.py" ]; then
+    "$PY_CMD" -B -u scripts/nk_session_handoff.py --verify-registry
+fi
+if [ -f "scripts/adr_engine.py" ]; then
+    "$PY_CMD" -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
 fi
 if [ -f "scripts/nk_sovereign_mcp.py" ]; then
     MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$PY_CMD" -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
@@ -122,4 +129,4 @@ elif [ -d "tests" ]; then
     echo "[INFO] Esecuzione verifica reale pytest (SSOT: nk_tracking/quality_baseline.json)..."
     "$PY_CMD" -B -u -m pytest tests -p no:cacheprovider -q
 fi
-echo "[OK] NK Hub Generation (v1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia generation' o 'avvia nk hub'"
+echo "[OK] NK Hub (Core ABI: 1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia nk hub' o 'avvia generation'"

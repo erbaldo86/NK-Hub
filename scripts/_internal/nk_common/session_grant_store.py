@@ -26,7 +26,9 @@ _BRIEF_ID_RE = re.compile(r"^IB-[0-9]{8}-[A-F0-9]{6}$")
 _DEFAULT_SCOPE_PREFIXES: Tuple[str, ...] = (
     "tests/", "nk_tracking/quality_baseline.json", "nk_tracking/internal_integrity_index.json",
     "scripts/", ".agents/", ".agents/skills/", "nk_genome/", "nk_tracking/",
-    "docs/", "nk_docs_and_setup/", "NK Proget/Locale/", "pytest.ini", "README.md", "PATCH_NOTES.md", "CHANGELOG.md",
+    "docs/", "nk_docs_and_setup/", ".github/workflows/", "NK Proget/Locale/",
+    "pytest.ini", "DECISIONS.md", "README.md", "README_IT.md",
+    "00_MAPPA_LIBRERIA_NK.md", "GUIDA_INSTALLAZIONE.md", "PATCH_NOTES.md", "CHANGELOG.md",
 )
 
 def _validate_id(val: Any, label: str, *, reject_default: bool = False) -> str:

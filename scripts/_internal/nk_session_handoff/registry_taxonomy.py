@@ -36,6 +36,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "governance", "routing", "router", "bootstrap", "2pc", "commit", "handoff",
             "session", "swarm", "plan", "index", "registry", "manifest", "orchestra",
             "schemas", "ledgers", "hook", "hooks", "tier_classifier", "3-tier", "s-omega", "mcp", "token_broker", "adr",
+            "avvia nk hub", "avvia hub", "avvia nk", "avvia generation", "start hub", "start nk", "hub", "dashboard",
         ],
     },
     "DOM-02": {
@@ -60,7 +61,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "description": "Esegue audit SAST/AppSec/DAST in sola lettura, diagnosi SBFL Ochiai e convergenza Tensor-RSI.",
         "primary_skill": "NK-Security-Auditor",
         "skills": ["NK-Security-Auditor", "NK-Oracle-Evaluator"],
-        "scripts": ["appsec_engine.py", "ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_convergence_engine.py", "nk_transcript_tools.py"],
+        "scripts": ["ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_convergence_engine.py", "nk_transcript_tools.py"],
         "keywords": ["audit", "security", "sicurezza", "sast", "dast", "appsec", "sandbox", "stress", "oracle", "valuta", "bug", "diagnosi", "rca", "sbfl", "ochiai", "rsi", "convergenza", "ast_guard", "exploit", "vulnerabilita", "test_grid", "grid-7", "gardener", "tia"],
     },
     "DOM-05": {
@@ -78,14 +79,14 @@ NATIVE_AGENT_DOMAIN_MAP: Dict[str, str] = {
     "NK-RSI-Auditor": "DOM-04", "NK-Scribe-Agent": "DOM-05",
 }
 SKILL_PRIMARY_SCRIPTS: Dict[str, Tuple[str, ...]] = {
-    "NK-Security-Auditor": ("ast_guard_validator.py", "dast_sandbox_runner.py", "appsec_engine.py"),
+    "NK-Security-Auditor": ("ast_guard_validator.py", "dast_sandbox_runner.py"),
     "NK-Oracle-Evaluator": ("rsi_convergence_engine.py", "nk_transcript_tools.py", "builder_mutation_gate.py", "platform_runner.py"),
 }
 SCRIPT_SKILL_MAP: Dict[str, str] = {
     "rsi_convergence_engine.py": "NK-Oracle-Evaluator", "nk_transcript_tools.py": "NK-Oracle-Evaluator",
     "builder_mutation_gate.py": "NK-Oracle-Evaluator", "platform_runner.py": "NK-Oracle-Evaluator",
     "dast_sandbox_runner.py": "NK-Security-Auditor",
-    "ast_guard_validator.py": "NK-Security-Auditor", "appsec_engine.py": "NK-Security-Auditor",
+    "ast_guard_validator.py": "NK-Security-Auditor",
 }
 FORBIDDEN_PHANTOM_MCP_TOOLS: Tuple[str, ...] = ("call_mcp_tool", "list_resources", "read_resource")
 CRIT01_FORBIDDEN_TOOLS: Tuple[str, ...] = ("search_web", "generate_image", "invoke_subagent", "schedule", *FORBIDDEN_PHANTOM_MCP_TOOLS)

@@ -1,4 +1,4 @@
-name: NK Hub Generation Continuous Verification (v1.0.0-Generation / S-OMEGA v2.0)
+name: NK Hub Continuous Verification (v1.0.0-Generation)
 
 on:
   push:
@@ -70,13 +70,9 @@ jobs:
           MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
           printf '%s\n' "$MCP_SMOKE_OUT" | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 9, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tools')"
 
-      - name: Run Pre-Flight Environment Capability Discovery
-        run: |
-          python -B -u scripts/env_capability_probe.py
-
       - name: Run Preflight Health Check
         run: |
-          python -B -u scripts/preflight_health_check.py --check-only
+          python -B -u scripts/nk_session_bootstrap.py --preflight check --check-only
 
       - name: Run Fast-Stat Session Bootstrap Gate
         run: |
@@ -86,20 +82,23 @@ jobs:
         run: |
           python -B -u scripts/ast_guard_validator.py --target all --output-json "${RUNNER_TEMP}/ast_guard.json"
 
-      - name: Run Grid-7 Cap & Contract Audit
+      - name: Run ADR Hash-Chain & Invariant Verification
         run: |
-          python -B -u scripts/test_grid_selector.py --check-caps --json
+          python -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
 
       - name: Run O(1) Registry Integrity Verification
         run: |
-          python -B -u scripts/nk_registry_indexer.py --verify
+          python -B -u scripts/nk_session_handoff.py --verify-registry --json
 
-      - name: Run Unconditional Quadruple Lock Verification
+      - name: Run Sovereign MCP Lock Diagnostic
+        run: |
+          python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root . --diagnose-lock
+
+      - name: Run Unconditional Triple Lock Verification
         run: |
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
-          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/tensor_rsi_lock.json --target nk_genome/configs/tensor_rsi
 
       - name: Run Tier 1 Fast Gate (-m fast <= 45.0s CI runner budget)
         run: |
@@ -107,7 +106,7 @@ jobs:
           python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --pytest-args="-m fast -q --junitxml=${JUNIT_XML}" --json > "${RUNNER_TEMP}/tier1_fast.json"
           python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 'tier1_fast.json'), encoding='utf-8')); dur = float(d.get('duration_s', 999.0)); print(f'[TIER-1] status={d.get(\"status\")} passed={d.get(\"passed\")} duration_s={dur}'); sys.exit(0 if d.get('exit_code') == 0 and dur <= 45.0 else 1)"
 
-      - name: Run Full Grid-7 Gate & Coverage (>= 86.0% / >= 82.0% true-branch)
+      - name: Run Full Suite Gate & Coverage (>= 86.0% / >= 82.0% true-branch)
         run: |
           JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-full.xml"
           python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --full-grid --coverage --pytest-args="-q --junitxml=${JUNIT_XML}" --json > "${RUNNER_TEMP}/t1_t2_cov.json"

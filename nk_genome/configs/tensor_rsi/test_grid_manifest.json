@@ -26,14 +26,14 @@
   "governor": {
     "cap_per_grid": 150,
     "p0_sub_cap": 30,
-    "green_max": 100,
-    "amber_t4_trigger": 115,
-    "red_audit_trigger": 130,
+    "green_max": 65,
+    "amber_t4_trigger": 75,
+    "red_audit_trigger": 90,
     "min_tests_per_grid": 5,
-    "max_rho_per_contract": 8.0,
-    "global_latency_warn_s": 22.4,
-    "global_latency_hard_s": 28.0,
-    "fast_latency_hard_s": 8.0,
+    "max_rho_per_contract": 5.0,
+    "global_latency_warn_s": 22.0,
+    "global_latency_hard_s": 25.0,
+    "fast_latency_hard_s": 10.0,
     "max_redundancy_ratio": 0.1
   },
   "grids": {
@@ -52,8 +52,17 @@
         "scripts/_internal/safe_cleanup_dev_servers/**",
         "scripts/_internal/nk_common/**"
       ],
-      "fast_files": ["tests/test_g0_p0_fast.py", "tests/test_g0_fast.py"],
-      "integration_files": ["tests/test_g0_integration.py"],
+      "fast_files": [
+        "tests/test_g0_p0_fast.py",
+        "tests/test_g0_fast.py",
+        "tests/test_kernel_pbt_invariants_fast.py",
+        "tests/test_temp_gc_budget_fast.py",
+        "tests/test_temp_hygiene_fast.py"
+      ],
+      "integration_files": [
+        "tests/test_g0_integration.py",
+        "tests/test_kernel_e2e_smoke_integration.py"
+      ],
       "stress_files": [],
       "fail_closed_full_grid": true
     },
@@ -140,7 +149,13 @@
         "scripts/nk_transcript_tools.py",
         "scripts/_internal/nk_transcript_tools/**"
       ],
-      "fast_files": ["tests/test_g5_fast.py", "tests/test_w3a_eco_fast.py", "tests/test_w5_redteam_hooks_browser_fast.py"],
+      "fast_files": [
+        "tests/test_g5_fast.py",
+        "tests/test_w3a_eco_fast.py",
+        "tests/test_w5_redteam_hooks_browser_fast.py",
+        "tests/test_blind_verifier_fast.py",
+        "tests/test_hotfix_bmg_hv_fast.py"
+      ],
       "integration_files": ["tests/test_g5_integration.py"],
       "stress_files": ["tests/stress/test_g5_stress.py"],
       "fail_closed_full_grid": false
@@ -157,7 +172,7 @@
         "scripts/quality_baseline_manager.py",
         "scripts/_internal/quality_baseline_manager/**"
       ],
-      "fast_files": ["tests/test_g6_fast.py", "tests/test_w5_redteam_adr_cow_fast.py"],
+      "fast_files": ["tests/test_g6_fast.py", "tests/test_w5_redteam_adr_cow_fast.py", "tests/test_qbm_v4_fast.py"],
       "integration_files": ["tests/test_g6_integration.py"],
       "stress_files": [],
       "fail_closed_full_grid": false

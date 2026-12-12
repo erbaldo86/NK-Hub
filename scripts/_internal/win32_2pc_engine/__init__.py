@@ -49,6 +49,19 @@ def wal_bucket_hash(workspace_root: Union[str, Path]) -> str:
     return repo_wal_bucket_hash(workspace_root)
 
 
+def _prune_empty_temp_wal_bucket(w_dir: Path, temp_wal_root: Path) -> bool:
+    """Rimuove un bucket WAL vuoto dentro nk_2pc_wal/ evitando di lasciare cartelle orfane."""
+    if w_dir == temp_wal_root or temp_wal_root not in w_dir.parents:
+        return False
+    try:
+        if w_dir.is_dir() and not any(w_dir.iterdir()):
+            w_dir.rmdir()
+            return True
+    except OSError:
+        return False
+    return False
+
+
 def _scan_dir_wal_buckets(cur_dir: Path, temp_wal_root: Path, wal_dirs: List[Path], stack: List[Path], seen_dirs: Set[str]) -> None:
     try:
         with os.scandir(cur_dir) as it:
@@ -77,19 +90,20 @@ class WriteAheadLogManager:
         self.custom_wal_dir = Path(wal_dir) if wal_dir else None
         self.repo_root = Path(repo_root).resolve() if repo_root else None
 
-    def _get_wal_dir(self, target_file: Path) -> Path:
+    def _get_wal_dir(self, target_file: Path, *, create: bool = True) -> Path:
         if self.custom_wal_dir is not None:
             wal_dir = self.custom_wal_dir
         elif os.environ.get("NK_WAL_IN_TEMP", "1") != "0":
             wal_dir = Path(tempfile.gettempdir()) / "nk_2pc_wal" / repo_wal_bucket_hash(self.repo_root if self.repo_root is not None else target_file.parent)
         else:
             wal_dir = target_file.parent / ".wal"
-        wal_dir.mkdir(parents=True, exist_ok=True)
+        if create or self.custom_wal_dir is not None:
+            wal_dir.mkdir(parents=True, exist_ok=True)
         return wal_dir
 
-    def get_wal_path(self, target_path: Union[str, Path], tx_id: str = "default") -> Path:
+    def get_wal_path(self, target_path: Union[str, Path], tx_id: str = "default", *, create: bool = True) -> Path:
         target = Path(target_path).resolve()
-        return self._get_wal_dir(target) / f"{target.name}.{tx_id}.wal"
+        return self._get_wal_dir(target, create=create) / f"{target.name}.{tx_id}.wal"
 
     _get_wal_path = get_wal_path
 
@@ -107,7 +121,7 @@ class WriteAheadLogManager:
 
     def update_wal_state(self, target_path: Union[str, Path], tx_id: str, state: str) -> None:
         """Aggiorna lo stato di un record WAL esistente."""
-        wal_path = self.get_wal_path(target_path, tx_id)
+        wal_path = self.get_wal_path(target_path, tx_id, create=False)
         if not _win_long_path(wal_path).exists():
             return
         with open(_win_long_path(wal_path), "r", encoding="utf-8-sig") as f:
@@ -122,7 +136,7 @@ class WriteAheadLogManager:
 
     def purge_wal(self, target_path: Union[str, Path], tx_id: str) -> None:
         """Elimina il file WAL completato e pulisce la cartella se vuota."""
-        wal_path = self.get_wal_path(target_path, tx_id)
+        wal_path = self.get_wal_path(target_path, tx_id, create=False)
         try:
             _unlink_with_retry(wal_path)
             if wal_path.parent.exists() and not any(wal_path.parent.iterdir()):
@@ -254,6 +268,14 @@ class WriteAheadLogManager:
             except Exception as exc:
                 recovered.append({"wal_file": str(wal_file), "error": str(exc), "action": "ERROR"})
 
+    def _recover_and_prune_dir(
+        self, w_dir: Path, real_root: Path, temp_wal_root: Path, seen_wals: Set[Path],
+        rolled_back_norms: Set[str], now: float, stale_age_sec: float, recovered: List[Dict[str, Any]],
+    ) -> None:
+        self._recover_wal_directory(w_dir, real_root, temp_wal_root, seen_wals, rolled_back_norms, now, stale_age_sec, recovered)
+        if self.custom_wal_dir != w_dir:
+            _prune_empty_temp_wal_bucket(w_dir, temp_wal_root)
+
     def recover(self, root_dir: Union[str, Path], stale_age_sec: float = 10.0, *, pre_rolled_back_norms: Optional[Set[str]] = None) -> List[Dict[str, Any]]:
         """Ripristina BatchJournalV3 PREPARED, BatchJournalV2 e file WAL scoped al repository."""
         root = Path(root_dir).resolve()
@@ -262,7 +284,7 @@ class WriteAheadLogManager:
             now, rolled_back_norms = time.time(), self._recover_batch_journals(root, pre_rolled_back_norms, recovered)
             temp_wal_root, seen_wals = Path(tempfile.gettempdir()) / "nk_2pc_wal", set()
             for w_dir in self._collect_repo_wal_dirs(root, real_root, temp_wal_root):
-                self._recover_wal_directory(w_dir, real_root, temp_wal_root, seen_wals, rolled_back_norms, now, stale_age_sec, recovered)
+                self._recover_and_prune_dir(w_dir, real_root, temp_wal_root, seen_wals, rolled_back_norms, now, stale_age_sec, recovered)
         return recovered
 
 

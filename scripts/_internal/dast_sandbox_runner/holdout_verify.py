@@ -27,7 +27,7 @@ _PROTECTED_EXACT = frozenset(
         "tests/evals/skill_golden_eval_set.json",
     }
 )
-_PROTECTED_PREFIXES = ("nk_tracking/benchmark_suite/", "nk_tracking/oracle_holdout/")
+_PROTECTED_PREFIXES = ("nk_tracking/benchmark_suite/", "nk_tracking/oracle_holdout/", "tests/holdout/")
 _HUB_MARKER_DIRS = (
     (".agents", "skills"),
     ("tests", "evals"),
@@ -241,9 +241,9 @@ def _resolve_lock_rel_target(lock_name: str, raw_target: Any, root: Path, sb_dir
     return Path("tests") if lock_name == "oracle_lock.json" else Path(".")
 
 
-def _overlaid_lock_result(cand_rel: str) -> Tuple[int, List[str], List[str]]:
+def _overlaid_lock_result(cand_rel: str, *, include_all_tests: bool = True) -> Tuple[int, List[str], List[str]]:
     """Valuta un file bloccato sovrascritto da staging permettendo i soli file non protetti."""
-    if _is_protected_holdout_path(cand_rel, include_all_tests=True):
+    if _is_protected_holdout_path(cand_rel, include_all_tests=include_all_tests):
         return 0, [cand_rel], [f"overlaid_locked_holdout:{cand_rel}"]
     return 0, [cand_rel], []
 
@@ -264,6 +264,7 @@ def _check_single_locked_entry(
     sb_dir: Path, sb_resolved: Path, rel_key: str, expected_sha: str,
     overlay_set: Set[str], deleted_set: Set[str], rel_target: Path = Path("tests"),
     *, ov_low: Optional[Set[str]] = None, del_low: Optional[Set[str]] = None,
+    include_all_tests_on_overlay: bool = True,
 ) -> Tuple[int, List[str], List[str]]:
     """Valuta un singolo file protetto nel manifest lock rispetto alla sandbox senza blind spot."""
     cand, path_err = _resolve_safe_sb_cand(sb_dir, sb_resolved, rel_target, rel_key)
@@ -274,7 +275,7 @@ def _check_single_locked_entry(
     if cand_rel_low in (del_low if del_low is not None else _norm_low_set(deleted_set)):
         return 0, [], [f"deleted_locked:{cand_rel}"]
     if cand_rel_low in (ov_low if ov_low is not None else _norm_low_set(overlay_set)):
-        return _overlaid_lock_result(cand_rel)
+        return _overlaid_lock_result(cand_rel, include_all_tests=include_all_tests_on_overlay)
     if not cand.is_file():
         return 0, [], [f"missing_locked:{cand_rel}"]
     return (1, [], []) if sha256_eol_matches(cand, expected_sha) else (0, [], [f"modified_locked:{cand_rel}"])
@@ -389,6 +390,7 @@ def _check_lock_pair_presence(
 def _verify_single_lock_manifest(
     lock_name: str, root: Path, sb_dir: Path, overlay_set: Set[str], deleted_set: Set[str],
     *, is_mandatory: bool = False, ov_low: Optional[Set[str]] = None, del_low: Optional[Set[str]] = None,
+    include_all_tests_on_overlay: bool = True,
 ) -> Tuple[int, List[str], List[str], List[str], bool]:
     """Verifica produzione + sandbox di un manifest lock su tutte le voci bloccate."""
     prod_lock, sb_lock = root / "nk_tracking" / lock_name, sb_dir / "nk_tracking" / lock_name
@@ -411,6 +413,7 @@ def _verify_single_lock_manifest(
         v, ov, mm = _check_single_locked_entry(
             sb_dir, sb_resolved, str(rel_key), str(expected_sha),
             overlay_set, deleted_set, rel_target=rel_target, ov_low=eff_ov, del_low=eff_del,
+            include_all_tests_on_overlay=include_all_tests_on_overlay,
         )
         verified_count += v
         overlaid.extend(ov)
@@ -455,7 +458,8 @@ def _is_full_hub_repo(root: Path) -> bool:
 
 
 def _run_all_lock_verifications(
-    root: Path, sb_dir: Path, overlay_set: Set[str], deleted_set: Set[str]
+    root: Path, sb_dir: Path, overlay_set: Set[str], deleted_set: Set[str],
+    *, include_all_tests_on_overlay: bool = True,
 ) -> Tuple[int, List[str], List[str], List[str], bool, List[str]]:
     """Esegue la verifica completa su tutti i manifest lock Hub obbligatori e opzionali presenti."""
     verified_count, overlaid_locked, mismatches, errors, checked_locks = 0, [], [], [], []
@@ -470,6 +474,7 @@ def _run_all_lock_verifications(
         vc, ov, mm, lk_errs, p_ok = _verify_single_lock_manifest(
             lock_name, root, sb_dir, overlay_set, deleted_set,
             is_mandatory=is_mandatory, ov_low=ov_low, del_low=del_low,
+            include_all_tests_on_overlay=include_all_tests_on_overlay,
         )
         verified_count += vc
         overlaid_locked.extend(ov)
@@ -497,7 +502,9 @@ def verify_sandbox_holdouts(
     overlay_set = {p.replace("\\", "/").lstrip("/").lower() for p in overlay_files}
     deleted_set = {p.replace("\\", "/").lstrip("/").lower() for p in deleted_applied}
     errors = _check_required_holdout_assets(sb_dir) + _check_overlay_and_tombstones(overlay_set, deleted_applied) + _check_oracle_holdout_assets(root, sb_dir)
-    vc, overlaid_locked, mismatches, lk_errs, prod_oracle_ok, checked_locks = _run_all_lock_verifications(root, sb_dir, overlay_set, deleted_set)
+    vc, overlaid_locked, mismatches, lk_errs, prod_oracle_ok, checked_locks = _run_all_lock_verifications(
+        root, sb_dir, overlay_set, deleted_set, include_all_tests_on_overlay=False,
+    )
     errors.extend(lk_errs)
     passed = (len(errors) == 0) and (len(mismatches) == 0)
     return {

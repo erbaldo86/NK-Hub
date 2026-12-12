@@ -40,8 +40,10 @@ _PREGATE_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "g
 _PREGATE_SENSITIVE = (
     ".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock",
     "nk_tracking", "commit_train", "tensor_sessions", "nk proget/online", "appdata",
-    "nk_holdout", "%temp%", "~", "%", "$", "..", ".ssh", ".aws", ".gnupg",
-    "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env",
+    "nk_holdout", "%temp%", "%tmp%", "%userprofile%", "%localappdata%", "%appdata%",
+    "%home%", "%homedrive%", "%homepath%", "%systemroot%", "%windir%", "%comspec%",
+    "~", "$env:", "${env:", "$home", "$(", "../", "..\\", "/..", "\\..",
+    ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env",
 )
 _PREGATE_EX06_ENV = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_GOVERNANCE_HMAC_KEY_PATH",
@@ -76,7 +78,7 @@ def _argparse_fallback_help(argv: Optional[Sequence[str]]) -> Any:
     """Carica argparse solo per -h/--help o errori CLI preservando l'output standard."""
     import argparse
 
-    parser = argparse.ArgumentParser(description="NK Hub Generation Fast Stdlib Hook Gate V2")
+    parser = argparse.ArgumentParser(description="NK Hub Fast Stdlib Hook Gate V2")
     parser.add_argument("subcommand", nargs="?", default="probe", choices=("probe", "session-start", "write-gate", "fasttrack", "stop-evidence", "integrity", "pre-invocation"))
     parser.add_argument("--event", type=str, default="Unknown")
     parser.add_argument("--conversation-id", type=str, default=None)

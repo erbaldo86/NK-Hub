@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Contratti IPC, S-OMEGA v1.1 (Grant, Tier, Broker, MCP, Coda) e schemi Pydantic v2 per NK Hub Generation 1.0.0-Generation.
+Contratti IPC, S-OMEGA v1.1 (Grant, Tier, Broker, MCP, Coda) e schemi Pydantic v2 per NK Hub (Core ABI: 1.0.0-Generation).
 Tutti i modelli applicano la validazione rigorosa e supportano Mode A, B, C e D.
 """
 
@@ -19,6 +19,9 @@ CONTRACTS_SCHEMA_VERSION: str = "1.0.0-Generation"
 ExecutionModeLiteral = Literal["mode_a", "mode_b", "mode_c", "mode_d", "verify"]
 MetaPromptFSMStateLiteral = Literal["IDLE", "REFINE", "AWAIT_CONFIRM", "CONFIRMED", "BYPASSED"]
 MetaPromptGateModeLiteral = Literal["CONFIRM", "ECHO", "OFF", "BYPASS", "SINGLE_GATE_MODE_D"]
+ExecutionLaneLiteral = Literal["DIRECT_RO", "FAST_LOCAL", "ORCHESTRATED"]
+ADRModeLiteral = Literal["ADR_NONE", "ADR_LITE", "ADR_COUNCIL"]
+EffectiveTierLiteral = Literal["TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"]
 
 
 class MetaPromptGateContract(BaseModel):
@@ -57,6 +60,9 @@ class MetaPromptGateContract(BaseModel):
     recommended_regime: Optional[Literal["R0", "R1", "R2", "R3", "R4"]] = None
     regime_rationale: Optional[str] = None
     quota_impact: Optional[Literal["LOW", "MEDIUM", "HIGH"]] = None
+    execution_lane: Optional[ExecutionLaneLiteral] = None
+    adr_mode: Optional[ADRModeLiteral] = None
+    effective_tier: Optional[EffectiveTierLiteral] = None
 
 
 class IPCPointerReturn(BaseModel):
@@ -209,6 +215,9 @@ class RoutingIntentContract(BaseModel):
     recommended_regime: Optional[Literal["R0", "R1", "R2", "R3", "R4"]] = None
     regime_rationale: Optional[str] = None
     quota_impact: Optional[Literal["LOW", "MEDIUM", "HIGH"]] = None
+    execution_lane: Optional[ExecutionLaneLiteral] = None
+    adr_mode: Optional[ADRModeLiteral] = None
+    effective_tier: Optional[EffectiveTierLiteral] = None
 
 
 class RSIDefectVector(BaseModel):

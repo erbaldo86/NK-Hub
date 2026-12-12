@@ -325,7 +325,7 @@ def _read_rsi_state_dict(hub_root: Path, project_root: Path) -> Dict[str, Any]:
     return {"iteration": 0, "delta_k": 0, "fitness_q": 0.0, "status": "REFINING"}
 
 
-def build_handoff_manifest_v1(hub_root: Path, project_root: Path, conversation_id: str = "", milestone_id: str = DEFAULT_MILESTONE_ID, handoff_type: str = "PASSIVE_STATE_HANDOFF", active_mode: str = "MODE_D_DISCOVERY", fsm_state: str = "BYPASSED", worker_role: str = "[4] NK-Delta-Architect") -> Dict[str, Any]:
+def build_handoff_manifest_v1(hub_root: Path, project_root: Path, conversation_id: str = "", milestone_id: str = DEFAULT_MILESTONE_ID, handoff_type: str = "PASSIVE_STATE_HANDOFF", active_mode: str = "MODE_D_DISCOVERY", fsm_state: str = "BYPASSED", worker_role: str = "[0] NK-System-Architect") -> Dict[str, Any]:
     """Costruisce il dizionario NKHandoffManifestV1 completo a 10 campi."""
     return {
         "manifest_version": HANDOFF_VERSION, "handoff_type": handoff_type, "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -506,7 +506,7 @@ def _build_handoff_payload_and_manifest(hub_res: Path, proj_res: Path, cid: str,
     failed_checks = [f"CONCURRENT_WRITER:{s['repo_id']}" for s in snaps if s.get("concurrent_writer_detected")] + [f"ANCHOR_WARNING:{s['repo_id']}" for s in snaps if s.get("anchor_tail_warning")]
     if norm_mode == "PASSIVE_STANDBY":
         payload: Dict[str, Any] = {"handoff_mode": "PASSIVE_STANDBY", "ecosystem_repos": snaps, "transcript_raw_jsonl_included": False, "ignored_non_nk_dirs": tuple(ignored_non_nk)}
-        manifest = build_handoff_manifest_v1(hub_res, proj_res, cid, milestone_val, "PASSIVE_STATE_HANDOFF", "MODE_D_DISCOVERY", "BYPASSED", "[4] NK-Delta-Architect")
+        manifest = build_handoff_manifest_v1(hub_res, proj_res, cid, milestone_val, "PASSIVE_STATE_HANDOFF", "MODE_D_DISCOVERY", "BYPASSED", "[0] NK-System-Architect")
         return payload, manifest, [], f"Handoff V2 PASSIVE_STANDBY serializzato su {len(snaps)} repository.", 0, failed_checks
     diffs, diff_redactions = build_staging_diffs_for_continuation(snaps)
     payload = {"handoff_mode": "ACTIVE_CONTINUATION", "active_brief_id": eff_brief_id, "target_repo_ids": eff_targets, "ecosystem_repos": snaps, "requirements": norm_reqs, "staging_diffs": diffs, "failed_reasoning_included": False}

@@ -1,7 +1,7 @@
 ---
-title: "NK Genome: Registro Ufficiale Patch Notes"
+title: "NK Hub: Registro Ufficiale Patch Notes"
 version: "1.0.0-Generation"
-milestone_anchor_id: "NK-GEN-10.0.0-SOVEREIGN-LEAN"
+milestone_anchor_id: "NK-HUB-1.0.0-UNIFIED-RELEASE"
 rsi_profile: "ste100_rsi"
 ---
 
@@ -11,6 +11,18 @@ rsi_profile: "ste100_rsi"
 > **Standard:** Italiano Tecnico ASD-STE100 (`[RULE-STE100]`, frasi attive `<= 20` parole).
 
 ---
+
+## [10.1.0-Unified] (2026-12-12)
+
+* **Remediation Audit Clean-Room (`NK-HUB-1.0.0-P1-P2A`, `ADR-0004`):** Rimuove codice morto in `_internal/`, corregge `mcp_startup` e riallinea `ci.yml` su `NK Hub`. Rafforza il perimetro anti-spoof, rimuove `.staging` duplicati e blocca regressioni di runtime.
+* **Certificazione Ibrida `Layer-1` + `Layer-2` (`NK-HUB-1.0.0-P2B-LEAN-KERNEL`, `ADR-0005`):** Compatta `Grid-7` a `335/335 PASS` su `95/95` contratti (`21.923s`, `93.37%` statement, `86.73%` branch, `91.46%` combined). Attiva `Schema v4`, cap `[80..350]`, `monkeypatch_density 0.2181 <= 0.50` e `blind_verifier_panel` (`k=2`).
+* **Release Unificata `NK Hub` (`NK-HUB-1.0.0-UNIFIED-RELEASE`, `ADR-0006`):** Consolida il nome `NK Hub` su manuali, mappa, `PATCH_NOTES`, indice genoma e `NK_Hub_OneClick_Package.zip`. Preserva `NK_Hub/`, trigger legacy, `1.0.0-Generation` e profili `generation`/`standard`.
+
+## [10.0.2-Generation] (2026-12-11)
+
+* **Igiene `TEMP` e `WAL` (`NK-GEN-10.0.1-TEMP-HYGIENE`, `ADR-0003`):** Isola `TEMP` in `builder_mutation_gate` e `canary_preswap`. Limita `wal_hygiene` a `256` bucket (`<= 250ms`) e aggiunge `6` test rapidi.
+* **Budget `GC` e Riparazione (`NK-GEN-10.0.2-TEMP-GC-BUDGET`):** Aggiunge `gc_orphaned_temp_dirs` (`<= 2.0s`) e fallback `stale`. Aggiunge `6` test in `test_temp_gc_budget_fast.py`.
+* **Verifica Live e `Scribe` (`DOM-05`):** Certifica `921/921 PASS` (`92.18%` statement, `85.52%` branch, `90.27%` combined). Riduce cold bootstrap a `630.39 ms` e preflight a `2052.96 ms`.
 
 ## [10.0.0-Generation] (2026-12-11)
 

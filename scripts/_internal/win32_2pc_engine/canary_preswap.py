@@ -336,6 +336,16 @@ def _build_canary_env(keys: Sequence[str] = _CANARY_ENV_KEYS) -> Dict[str, str]:
     return {k: v for k, v in os.environ.items() if _should_keep_canary_env_key(k, keys, include_ct)}
 
 
+def _build_isolated_canary_env(keys: Sequence[str], scratch_dir: Path) -> Dict[str, str]:
+    """Costruisce l'ambiente canary isolando NK_HOOKS_TEMP_DIR e TEMP/TMP/TMPDIR nella dir effimera."""
+    env = _build_canary_env(keys)
+    hooks_dir = scratch_dir / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    env["NK_HOOKS_TEMP_DIR"] = str(hooks_dir)
+    env["TEMP"] = env["TMP"] = env["TMPDIR"] = str(scratch_dir)
+    return env
+
+
 def _compute_required_verifiers(root: Path) -> List[str]:
     req, is_full_hub = list(_CORE_VERIFIER_ENTRYPOINTS), (root / ".agents" / "skills").is_dir()
     for rel in VERIFIER_ENTRYPOINTS:
@@ -364,7 +374,8 @@ def _assert_canary_proc_ok(proc: subprocess.CompletedProcess[str]) -> None:
 
 
 def _run_canary_probe(target_dir: Path, probe_src: str, env_keys: Sequence[str], *, extra_args: Sequence[str] = ()) -> None:
-    proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", "-c", probe_src, str(target_dir), *extra_args], cwd=str(target_dir), env=_build_canary_env(env_keys), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+    with tempfile.TemporaryDirectory(prefix="nk_cprobe_") as probe_tmp:
+        proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", "-c", probe_src, str(target_dir), *extra_args], cwd=str(target_dir), env=_build_isolated_canary_env(env_keys, Path(probe_tmp)), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     _assert_canary_proc_ok(proc)
 
 

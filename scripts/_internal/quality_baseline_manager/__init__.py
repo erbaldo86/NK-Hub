@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pacchetto interno QBM: costanti Schema v2/v3, resolver Grid-7, I/O baseline e CLI."""
+"""Pacchetto interno QBM: costanti Schema v2/v3/v4, resolver Grid-7, I/O baseline e CLI."""
 
 from __future__ import annotations
 
@@ -30,6 +30,11 @@ BASELINE_SCHEMA_VERSION = VERSION
 DEFAULT_BASELINE_VERSION = BASELINE_SCHEMA_VERSION
 SCHEMA_VERSION_V2 = 2
 SCHEMA_VERSION_V3 = 3
+SCHEMA_VERSION_V4 = 4
+LEAN_KERNEL_TESTS_FLOOR = 80
+LEAN_KERNEL_TESTS_CEIL = 350
+LEAN_KERNEL_PYTEST_DURATION_CEIL = 25.0
+MAX_MONKEYPATCH_DENSITY_CEIL = 0.5
 MIN_GOLDEN_TESTS_FLOOR = 93
 CONSTITUTIONAL_GOLDEN_FLOOR = MIN_GOLDEN_TESTS_FLOOR
 MIN_COMBINED_COVERAGE_FLOOR = 85.0
@@ -65,6 +70,7 @@ LOWER_IS_BETTER_KEYS = {
     "sast_critical", "sast_critical_violations", "rsi_residual_delta", "failed_tests",
     "tests_failed", "tests_skipped", "delta_k", "vulnerabilities", "errors",
     "harness_token_overhead_pct", "pytest_duration_s", "pytest_coverage_duration_s",
+    "monkeypatch_density",
 }
 
 _LAZY_SUB_MAP: Dict[str, str] = {
@@ -102,7 +108,7 @@ def _facade_attr(attr_name: str, default: Any) -> Any:
 
 
 def load_baseline(baseline_path: str) -> dict:
-    """Carica il baseline JSON (Schema v2/v3 o fallback v1) e restituisce None se assente."""
+    """Carica il baseline JSON (Schema v2/v3/v4 o fallback v1) e restituisce None se assente."""
     try:
         with open(baseline_path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
@@ -114,7 +120,7 @@ def load_baseline(baseline_path: str) -> dict:
 
 
 def extract_baseline_metrics_v1_fallback(baseline: Dict[str, Any]) -> Dict[str, Any]:
-    """Estrae la sezione metriche supportando Schema v2/v3 e fallback v1 flat/annidato."""
+    """Estrae la sezione metriche supportando Schema v2/v3/v4 e fallback v1 flat/annidato."""
     if "metrics" in baseline and isinstance(baseline["metrics"], dict):
         return dict(baseline["metrics"])
     return {
@@ -226,9 +232,14 @@ def _reject_nonfinite_json_constant(token: str) -> Any:
     raise ValueError(f"Costante JSON non finita rifiutata: {token}")
 
 
+def _resolve_lean_kernel_duration_ceil(schema_v4_lean: bool) -> float:
+    """Restituisce il tetto durata non-coverage attivo per Lean Kernel Schema v4 o v2/v3."""
+    return LEAN_KERNEL_PYTEST_DURATION_CEIL if schema_v4_lean else MAX_PYTEST_DURATION_CEIL
+
+
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI per il gestore del Ratchet di qualita."""
-    parser = argparse.ArgumentParser(description="Gestore Ratchet Qualita NK Hub Generation (Schema v2/v3)")
+    parser = argparse.ArgumentParser(description="Gestore Ratchet Qualita NK Hub (Schema v2/v3/v4)")
     parser.add_argument("action", nargs="?", default=None, help="Azione posizionale: check, update o recalibrate")
     parser.add_argument("pos_file", nargs="?", default=None, help="Percorso posizionale del file quality_baseline.json")
     parser.add_argument("pos_metrics", nargs="?", default=None, help="Stringa JSON delle metriche da verificare o aggiornare")

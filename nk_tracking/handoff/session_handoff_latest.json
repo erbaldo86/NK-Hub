@@ -1,41 +1,18 @@
 {
-  "version": "1.0.0-Generation",
-  "steps": 128,
-  "tokens": 264839,
-  "dirty_files": true,
-  "project_root": "G:\\Il mio Drive\\Antigravity\\NK_Hub",
-  "project_dirty_files": false,
-  "stash_patch": null,
-  "baseline_tests": 687,
-  "baseline_pass_rate_pct": 100.0,
-  "milestone": "NK-GEN-10.0.0-W2B-COMPACT-CORE",
-  "handoff_template": "Template 12",
-  "standby_mode": true,
-  "unverified_claims": [],
-  "actual_tokens": 264839,
-  "estimated_tokens": 141582,
-  "conversation_id": "0195db18-5536-4232-9a48-34fbc90c9ca1",
-  "state_sha256": "106c78e9e818397891b2297f247ebeee3e330fad048a3acb29dce10989917779",
-  "staging_state_sha256": "de6250d021ada9c6504a39e5206e6ff7e750ff562a24c2c57e163851cb1b702b",
-  "turn_phase": "IDLE_CHECKPOINT",
+  "schema_version": "2.0.0",
+  "handoff_id": "HO-20261211204234-47503213",
   "manifest": {
     "manifest_version": "1.0.0-Generation",
     "handoff_type": "PASSIVE_STATE_HANDOFF",
-    "timestamp": "2026-12-09T19:40:34.983842+00:00",
-    "source_conversation_id": "0195db18-5536-4232-9a48-34fbc90c9ca1",
-    "active_mode": "MODE_D_DISCOVERY",
-    "rsi_state": {
-      "iteration": 0,
-      "delta_k": 0,
-      "fitness_q": 100.0,
-      "status": "CONVERGED_OPTIMAL"
-    },
+    "timestamp": "2026-12-11T20:42:34.330099+00:00",
+    "source_conversation_id": "",
     "topology": {
       "pattern": "HUB_AND_SPOKE_2_TIER",
       "critic_role": "NK-Orchestrator",
-      "worker_role": "[4] NK-Delta-Architect"
+      "worker_role": "[0] NK-System-Architect"
     },
-    "milestone_anchor_id": "NK-GEN-10.0.0-W2B-COMPACT-CORE",
+    "active_mode": "MODE_D_DISCOVERY",
+    "milestone_anchor_id": "NK-HUB-1.0.0-P2A-HYBRID-ENGINE",
     "pentad_paths": {
       "concept_map": "nk_genome/concept_map.md",
       "structural_tree": "nk_genome/structural_tree.md",
@@ -43,18 +20,112 @@
       "repo_map": "nk_genome/repo_map.md",
       "modules_dir": "nk_genome/modules"
     },
+    "rsi_state": {
+      "iteration": 0,
+      "delta_k": 0,
+      "fitness_q": 100.0,
+      "status": "CONVERGED_OPTIMAL"
+    },
     "critic_state": {
       "fsm_state": "BYPASSED",
       "correction_attempts": 0,
       "last_cold_review_gate": "NONE"
     }
   },
-  "pending_actions": [],
-  "last_failed_checks": [],
-  "last_summary": "Auto-checkpoint Template 12 su NK-GEN-10.0.0-W2B-COMPACT-CORE.",
+  "payload": {
+    "handoff_mode": "PASSIVE_STANDBY",
+    "ecosystem_repos": [
+      {
+        "repo_id": "NK_Hub",
+        "repo_root": "C:\\Antigravity\\NK_Hub",
+        "is_external": false,
+        "state_sha256": "475032136aacfab271f817292e72d025ff46e8f2ee195f4ee2be2f88f95b8b7e",
+        "oracle_lock_status": "PRESENT",
+        "oracle_lock_sha256": "23ab6e4e15524fec1d07922bb70050ac76e644c5a7e8276fce487ddf220bcafe",
+        "staging_dirty": true,
+        "staging_entries": [
+          {
+            "rel_path": ".staging/lanes/lane_nkhub_p2b_kernel/tests/test_kernel_e2e_smoke_integration.py",
+            "sha256": "bf1bbbdd45ef0661180a86f997a874c5c979e05bd973408fd3b5e86fe6cf8b47",
+            "size_bytes": 3483,
+            "mtime_ns": 1797021742662230300,
+            "ownership": "EXTERNAL_CONCURRENT"
+          },
+          {
+            "rel_path": ".staging/lanes/lane_nkhub_p2b_kernel/tests/test_kernel_pbt_invariants_fast.py",
+            "sha256": "e7b832ae13f865196e2f4a057dc0d1d7a1e52a3dc4e3e303ab54e27bbe5bf99c",
+            "size_bytes": 3915,
+            "mtime_ns": 1797021742406386200,
+            "ownership": "EXTERNAL_CONCURRENT"
+          },
+          {
+            "rel_path": ".staging/lanes/lane_nkhub_p3_scope5/.github/workflows/ci.yml",
+            "sha256": "c92afcfe85142e5932742ba3f5b03bfb480f6bbb3c20563cc2fd0c894b4fa121",
+            "size_bytes": 8824,
+            "mtime_ns": 1797010929636917800,
+            "ownership": "EXTERNAL_CONCURRENT"
+          }
+        ],
+        "concurrent_writer_detected": true,
+        "concurrent_writer_cids": [
+          "40593e39-879c-4559-ad50-d885d49aa790",
+          "b5a0d18c-6d27-4dea-a46b-d1e27c56e7ec"
+        ],
+        "anchor_tail_warning": "CONCURRENT_ANCHOR_CID:b5a0d18c-6d27-4dea-a46b-d1e27c56e7ec,40593e39-879c-4559-ad50-d885d49aa790",
+        "tracking_drift_detected": true,
+        "tracking_last_conversation_id": "40593e39-879c-4559-ad50-d885d49aa790",
+        "tests_baseline_count": 88,
+        "tests_verified_in_session": true,
+        "verification_source": "LIVE_PYTEST_ARTIFACT",
+        "patch_notes_head": {
+          "present_on_disk": true,
+          "rel_path": "nk_genome/PATCH_NOTES.md",
+          "patch_notes_sha256": "c3a7af2959d6c8cc31a11a8fb2957e5ecda1c59263e1cbb661754e550f386fe0",
+          "first_section_title": "[10.0.2-Generation] (2026-12-11)",
+          "first_section_excerpt": "* **Igiene `TEMP` e `WAL` (`NK-GEN-10.0.1-TEMP-HYGIENE`, `ADR-0003`):** Isola `TEMP` in `builder_mutation_gate` e `canary_preswap`. Limita `wal_hygiene` a `256` bucket (`<= 250ms`) e aggiunge `6` test rapidi.\n* **Budget `GC` e Riparazione (`NK-GEN-10.0.2-TEMP-GC-BUDGET`):**..."
+        },
+        "action_policy_hint": "DO_NOT_TOUCH_OR_PROMOTE"
+      }
+    ],
+    "transcript_raw_jsonl_included": false,
+    "ignored_non_nk_dirs": []
+  },
+  "pii_redacted_count": 0,
+  "external_live_calls_prohibited": true,
+  "canonical_bootstrap_cmd": "python -B -u \"C:/Antigravity/NK_Hub/scripts/nk_session_bootstrap.py\" --handoff-verify --project-root \"C:/Antigravity/NK_Hub\" --handoff-file \"C:/Antigravity/NK_Hub/nk_tracking/handoff/next_session_prompt.md\"",
+  "envelope_sha256": "b846c2bc4e17b324d2f0abc8d5aab200a49a9b67f1f03398dd70d22f858d5644",
+  "version": "1.0.0-Generation",
+  "milestone": "NK-HUB-1.0.0-P2A-HYBRID-ENGINE",
+  "conversation_id": "",
+  "steps": 69,
+  "steps_tail_window": 10,
+  "tokens": 266892,
+  "actual_tokens": 266892,
+  "estimated_tokens": 51900,
+  "turn": 0,
+  "turn_phase": "IDLE_CHECKPOINT",
+  "handoff_template": "HANDOFF_V2",
+  "standby_mode": true,
+  "baseline_tests": 88,
+  "baseline_pass_rate_pct": 100.0,
   "prompt_lint": {
     "mode": "state-handoff",
     "passed": true,
     "violations_count": 0
-  }
+  },
+  "state_sha256": "475032136aacfab271f817292e72d025ff46e8f2ee195f4ee2be2f88f95b8b7e",
+  "staging_state_sha256": "3359ef7c8aa49b7193d32f3cb882401db3f66dba9b5d2e8a0fc1e4b9c1addae7",
+  "dirty_files": true,
+  "project_root": "C:\\Antigravity\\NK_Hub",
+  "project_dirty_files": false,
+  "stash_patch": null,
+  "unverified_claims": [],
+  "intent_brief_path": null,
+  "intent_brief_sha256": null,
+  "pending_actions": [],
+  "last_summary": "Handoff V2 PASSIVE_STANDBY serializzato su 1 repository.",
+  "last_failed_checks": [
+    "CONCURRENT_WRITER:NK_Hub",
+    "ANCHOR_WARNING:NK_Hub"
+  ]
 }

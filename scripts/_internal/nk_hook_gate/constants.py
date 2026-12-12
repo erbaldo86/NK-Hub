@@ -115,6 +115,7 @@ _CERT_RE = re.compile(
     re.IGNORECASE,
 )
 _FENCED_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
+_BLOCKQUOTE_LINE_RE = re.compile(r"(?m)^\s*>.*$")
 _INLINE_CODE_SPAN_RE = re.compile(r"(`{1,3})([^`\n]+?)\1")
 _OPEN_TOKEN_RE = re.compile(r"(?<![a-zA-Z0-9_])open\s*\(", re.IGNORECASE)
 _PATH_CTOR_TOKEN_RE = re.compile(r"\b(?:pathlib\.)?(?:pure)?(?:posix|windows)?path\s*\(", re.IGNORECASE)
@@ -222,8 +223,10 @@ _SHELL_SEP_TOKENS = frozenset(("&&", "||", "|", ";", "&"))
 
 
 def _strip_markdown_code_spans(text: str) -> str:
-    """Rimuove blocchi di codice fenced e span inline tra backtick prima della verifica claim."""
-    return _INLINE_CODE_SPAN_RE.sub(" ", _FENCED_CODE_BLOCK_RE.sub(" ", text or ""))
+    """Rimuove blocchi di codice fenced, blockquote e span inline tra backtick prima della verifica claim."""
+    no_blocks = _FENCED_CODE_BLOCK_RE.sub(" ", text or "")
+    no_quotes = _BLOCKQUOTE_LINE_RE.sub(" ", no_blocks)
+    return _INLINE_CODE_SPAN_RE.sub(" ", no_quotes)
 
 
 def _strip_wrapping_quotes(raw_str: str) -> str:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Valutazione conformita Ratchet Schema v2/v3, CAS baseline mutex, oracle_lock, check read-only e ricalibrazione."""
+"""Valutazione conformita Ratchet Schema v2/v3/v4, CAS baseline mutex, oracle_lock, check read-only e ricalibrazione."""
 
 from __future__ import annotations
 
@@ -20,12 +20,14 @@ from _internal.nk_common.oracle_lock import verify_oracle_lock_manifest
 from _internal.quality_baseline_manager import (
     CONSTITUTIONAL_GOLDEN_FLOOR,
     DEFAULT_BASELINE_VERSION,
+    LEAN_KERNEL_PYTEST_DURATION_CEIL,
     LOWER_IS_BETTER_KEYS,
     MAX_PYTEST_COVERAGE_DURATION_CEIL,
     MAX_PYTEST_DURATION_CEIL,
     PHANTOM_V1_METRIC_KEYS,
     SCHEMA_VERSION_V2,
     SCHEMA_VERSION_V3,
+    SCHEMA_VERSION_V4,
     _atomic_write_baseline,
     _facade_attr,
     _resolve_workspace_root_from_baseline,
@@ -320,12 +322,13 @@ def _evaluate_baseline_compliance(
     if "metrics" in baseline and not isinstance(baseline.get("metrics"), dict):
         return ({"status": "ERROR", "verdict": "FAIL", "message": "Sezione metrics non valida nel file baseline.", "regressions": [{"metric": "metrics", "message": "Formato metrics non valido"}]}, baseline)
     min_t, min_c, min_b, grid_on = resolve_effective_floors(baseline_path, effective_metrics)
-    is_v3 = _read_schema_version_int(baseline, 0) >= SCHEMA_VERSION_V3
+    sv = _read_schema_version_int(baseline, 0)
+    is_v3, is_v4 = sv >= SCHEMA_VERSION_V3, sv >= SCHEMA_VERSION_V4
     baseline_metrics = extract_baseline_metrics_v1_fallback(baseline)
     regressions = _compare_metric_regressions(
         baseline_metrics, effective_metrics, allow_ratchet_down,
         grid_mode=grid_on, min_tests_floor=min_t, min_comb_floor=min_c, min_branch_floor=min_b,
-        allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3,
+        allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3, schema_v4_lean=is_v4,
     )
     regressions.extend(lock_fn(baseline_path))
     verdict = "FAIL" if regressions else "PASS"
@@ -375,20 +378,27 @@ def _ratchet_up_threshold_min(entry: Dict[str, Any], metric_key: str, raw_val: A
         entry["threshold_min"] = float(raw_val) if isinstance(raw_val, float) else int(raw_val)
 
 
-def _sync_duration_threshold_max(entry: Dict[str, Any], metric_key: str) -> None:
-    """Imposta e preserva threshold_max >= 60.0 su pytest_coverage_duration_s e >= 28.0 su pytest_duration_s."""
+def _clamp_v4_duration_max(cur_t: float) -> float:
+    return min(cur_t, LEAN_KERNEL_PYTEST_DURATION_CEIL) if cur_t > 0.0 else LEAN_KERNEL_PYTEST_DURATION_CEIL
+
+
+def _read_finite_threshold_max(entry: Dict[str, Any]) -> float:
+    raw_t = entry.get("threshold_max")
+    return float(raw_t) if isinstance(raw_t, (int, float)) and not isinstance(raw_t, bool) and math.isfinite(float(raw_t)) else 0.0
+
+
+def _sync_duration_threshold_max(entry: Dict[str, Any], metric_key: str, *, schema_v4_lean: bool = False) -> None:
+    """Imposta e preserva threshold_max >= 60.0 su coverage e budget pytest_duration_s (28.0 v2/v3 o 10.0 v4)."""
     if metric_key == "pytest_coverage_duration_s":
-        raw_t = entry.get("threshold_max")
-        cur_t = float(raw_t) if isinstance(raw_t, (int, float)) and not isinstance(raw_t, bool) and math.isfinite(float(raw_t)) else 0.0
-        entry["threshold_max"] = max(cur_t, MAX_PYTEST_COVERAGE_DURATION_CEIL)
+        entry["threshold_max"] = max(_read_finite_threshold_max(entry), MAX_PYTEST_COVERAGE_DURATION_CEIL)
     elif metric_key == "pytest_duration_s" and "threshold_max" in entry:
-        raw_t = entry.get("threshold_max")
-        cur_t = float(raw_t) if isinstance(raw_t, (int, float)) and not isinstance(raw_t, bool) and math.isfinite(float(raw_t)) else 0.0
-        entry["threshold_max"] = max(cur_t, MAX_PYTEST_DURATION_CEIL)
+        cur_t = _read_finite_threshold_max(entry)
+        entry["threshold_max"] = _clamp_v4_duration_max(cur_t) if schema_v4_lean else max(cur_t, MAX_PYTEST_DURATION_CEIL)
 
 
 def _write_v2_metric_entry(
     baseline: dict, metrics_section: dict, k: str, raw_v: Any, allow_ratchet_down: bool, min_comb_floor: float, min_branch_floor: float,
+    *, schema_v4_lean: bool = False,
 ) -> None:
     v = raw_v.get("value") if isinstance(raw_v, dict) else raw_v
     if k in baseline and not isinstance(baseline[k], dict):
@@ -401,7 +411,7 @@ def _write_v2_metric_entry(
             _ratchet_up_threshold_min(metrics_section[k], k, v)
     else:
         metrics_section[k] = {"value": v, "direction": "lower_is_better" if k in LOWER_IS_BETTER_KEYS else "higher_is_better"}
-    _sync_duration_threshold_max(metrics_section[k], k)
+    _sync_duration_threshold_max(metrics_section[k], k, schema_v4_lean=schema_v4_lean)
 
 
 def _apply_v2_baseline_write(
@@ -414,6 +424,7 @@ def _apply_v2_baseline_write(
     }
     now_iso = datetime.now().isoformat()
     eff_sv = max(SCHEMA_VERSION_V2, _read_schema_version_int(baseline, SCHEMA_VERSION_V2))
+    is_v4 = eff_sv >= SCHEMA_VERSION_V4
     baseline["_version"] = DEFAULT_BASELINE_VERSION
     baseline["schema_version"] = eff_sv
     baseline["last_updated"] = now_iso
@@ -423,7 +434,7 @@ def _apply_v2_baseline_write(
         for p_key in [k for k in metrics_section if k in PHANTOM_V1_METRIC_KEYS]:
             metrics_section.pop(p_key, None)
         for k, raw_v in clean_metrics.items():
-            _write_v2_metric_entry(baseline, metrics_section, k, raw_v, allow_ratchet_down, min_comb_floor, min_branch_floor)
+            _write_v2_metric_entry(baseline, metrics_section, k, raw_v, allow_ratchet_down, min_comb_floor, min_branch_floor, schema_v4_lean=is_v4)
     hist_entry: Dict[str, Any] = {"timestamp": now_iso, "metrics": clean_metrics}
     if reason:
         hist_entry["reason"] = str(reason).strip()
@@ -459,7 +470,7 @@ def update_baseline_metrics(
     *, expected_baseline_sha256: Optional[str] = None, governance_token: Optional[str] = None,
     require_governance_auth: bool = False, governance_already_authorized: bool = False,
 ) -> dict:
-    """Verifica floor dinamico (legacy 93 / Grid-7 35), CAS SHA-256 sotto Win32NamedMutex, pass_rate 100% e Ratchet."""
+    """Verifica floor dinamico (legacy 93 / Grid-7 35 / v4 80..350), CAS SHA-256 sotto Win32NamedMutex e Ratchet."""
     load_fn = _facade_attr("load_baseline", load_baseline)
     write_fn = _facade_attr("_atomic_write_baseline", _atomic_write_baseline)
     eval_fn = _facade_attr("_evaluate_baseline_compliance", _evaluate_baseline_compliance)

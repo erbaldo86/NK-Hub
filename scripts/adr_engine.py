@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Motore Dual-Track ADR + RSI pure-stdlib (-I -S) per NK_Hub v10.0-Sovereign-Lean.
+Motore Dual-Track ADR + RSI pure-stdlib (-I -S) per NK Hub (Core ABI: 1.0.0-Generation).
 Modulo: scripts/adr_engine.py.
 @domain_id: DOM-01
 """
@@ -15,6 +15,7 @@ from fnmatch import fnmatch
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -39,6 +40,7 @@ _TAG_BLOCK_START = 0xE0000
 _TAG_BLOCK_END = 0xE007F
 _SKIP_PARTS = frozenset({"__pycache__", ".git", ".pytest_cache", ".staging", "node_modules", ".next"})
 _META_KEYS = ("status", "date", "supersedes", "invariants", "prev_event_sha256", "event_sha256")
+_AstCacheEntry = Tuple[Optional[ast.AST], Optional[SyntaxError]]
 
 
 def _norm_eol(text: str) -> str:
@@ -270,18 +272,36 @@ def _glob_match(rel_posix: str, pattern: str) -> bool:
     return fnmatch(norm_r, norm_p)
 
 
+def _scandir_sorted(cur_dir: Path) -> List[os.DirEntry[str]]:
+    try:
+        with os.scandir(cur_dir) as it:
+            return sorted(it, key=lambda e: e.name)
+    except OSError:
+        return []
+
+
+def _enqueue_or_collect_entry(
+    entry: os.DirEntry[str], prefix: str, deleted: set, skip_lanes: bool,
+    stack: List[Tuple[Path, str]], files: Dict[str, Tuple[Path, Optional[str]]],
+) -> None:
+    name = entry.name
+    if name in _SKIP_PARTS or (skip_lanes and name == "lanes") or entry.is_symlink():
+        return
+    rel = f"{prefix}{name}"
+    if entry.is_dir(follow_symlinks=False):
+        stack.append((Path(entry.path), f"{rel}/"))
+    elif entry.is_file(follow_symlinks=False) and rel.lower() not in deleted:
+        files[rel] = (Path(entry.path), None)
+
+
 def _scan_dir_into_map(base_dir: Path, deleted: set, files: Dict[str, Tuple[Path, Optional[str]]], *, skip_lanes: bool = False) -> None:
     if not base_dir.is_dir():
         return
-    base_res = base_dir.resolve()
-    for fp in sorted(base_res.rglob("*")):
-        if not fp.is_file():
-            continue
-        rel = fp.relative_to(base_res).as_posix()
-        parts = Path(rel).parts
-        if any(p in _SKIP_PARTS for p in parts) or (skip_lanes and "lanes" in parts) or rel.lower() in deleted:
-            continue
-        files[rel] = (fp, None)
+    stack: List[Tuple[Path, str]] = [(base_dir.resolve(), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        for entry in _scandir_sorted(cur_dir):
+            _enqueue_or_collect_entry(entry, prefix, deleted, skip_lanes, stack, files)
 
 
 def _collect_repo_files(
@@ -320,11 +340,19 @@ def _inv_err(adr_id: str, msg: str, *, file_path: str = "DECISIONS.md", line: in
     return {"rule_id": "ADR-INVARIANT", "file_path": file_path, "line_number": line, "severity": "HIGH", "message": f"{adr_id}: {msg}"}
 
 
-def _find_forbidden_import_line(code: str, rel: str, mod_name: str) -> Optional[int]:
+def _parse_py_entry(code: str, rel: str, ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> _AstCacheEntry:
+    if ast_cache is not None and rel in ast_cache:
+        return ast_cache[rel]
     try:
-        tree = ast.parse(code, filename=rel)
-    except SyntaxError:
-        return None
+        res: _AstCacheEntry = (ast.parse(code, filename=rel), None)
+    except SyntaxError as exc:
+        res = (None, exc)
+    if ast_cache is not None:
+        ast_cache[rel] = res
+    return res
+
+
+def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str) -> Optional[int]:
     for node in ast.walk(tree):
         names = [a.name for a in node.names] if isinstance(node, ast.Import) else ([node.module or ""] if isinstance(node, ast.ImportFrom) else [])
         if any(n == mod_name or n.startswith(f"{mod_name}.") for n in names):
@@ -332,21 +360,49 @@ def _find_forbidden_import_line(code: str, rel: str, mod_name: str) -> Optional[
     return None
 
 
-def _check_forbid_import(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str]) -> List[Dict[str, Any]]:
+def _find_forbidden_import_line(code: str, rel: str, mod_name: str) -> Optional[int]:
+    tree, _syn = _parse_py_entry(code, rel)
+    return _find_forbidden_import_in_tree(tree, mod_name) if tree is not None else None
+
+
+def _check_single_forbid_import(
+    adr_id: str, mod_name: str, rel: str, code: str, ast_cache: Optional[Dict[str, _AstCacheEntry]],
+) -> Optional[Dict[str, Any]]:
+    tree, syn_err = _parse_py_entry(code, rel, ast_cache)
+    if syn_err is not None:
+        return _inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import '{mod_name}': {syn_err.msg}", file_path=rel, line=int(getattr(syn_err, "lineno", None) or 1))
+    if tree is not None and (ln := _find_forbidden_import_in_tree(tree, mod_name)) is not None:
+        return _inv_err(adr_id, f"vieta import '{mod_name}'", file_path=rel, line=ln)
+    return None
+
+
+def _check_forbid_import(
+    adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None,
+) -> List[Dict[str, Any]]:
     mod_name, scope_glob = str(inv.get("module") or "").strip(), _safe_rel_posix(inv.get("scope_glob") or "scripts/**")
     if not mod_name or scope_glob is None:
         return [_inv_err(adr_id, "forbid_import invalido")]
-    viols: List[Dict[str, Any]] = []
-    for rel, code in sorted(py_texts.items()):
-        if _glob_match(rel, scope_glob) and (ln := _find_forbidden_import_line(code, rel, mod_name)) is not None:
-            viols.append(_inv_err(adr_id, f"vieta import '{mod_name}'", file_path=rel, line=ln))
-    return viols
+    return [
+        err for rel, code in sorted(py_texts.items())
+        if _glob_match(rel, scope_glob)
+        and (err := _check_single_forbid_import(adr_id, mod_name, rel, code, ast_cache)) is not None
+    ]
+
+
+def _parse_max_loc_bounds(inv: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
+    scope_g = _safe_rel_posix(inv.get("scope_glob") or inv.get("glob") or "scripts/**/*.py")
+    raw_limit = inv["limit"] if "limit" in inv else inv.get("max", 600)
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        return None
+    return (scope_g, limit) if (scope_g is not None and limit >= 1) else None
 
 
 def _check_max_loc(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str]) -> List[Dict[str, Any]]:
-    scope_g, limit = _safe_rel_posix(inv.get("scope_glob") or "scripts/**/*.py"), int(inv.get("limit", 600))
-    if scope_g is None or limit < 1:
+    if (bounds := _parse_max_loc_bounds(inv)) is None:
         return [_inv_err(adr_id, "max_loc invalido")]
+    scope_g, limit = bounds
     return [_inv_err(adr_id, f"limite max_loc={limit} superato ({loc})", file_path=rel, line=loc) for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_g) and (loc := len(code.splitlines())) > limit]
 
 
@@ -363,13 +419,14 @@ def _check_require_file(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str
 
 
 def _check_single_invariant(
-    adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str],
+    adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]],
+    py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None,
 ) -> List[Dict[str, Any]]:
     itype = str(inv.get("type") or "").strip()
     if itype not in _INV_TYPES:
         return [_inv_err(adr_id, f"invariante non supportato '{itype}'")]
     if itype == "forbid_import":
-        return _check_forbid_import(adr_id, inv, py_texts)
+        return _check_forbid_import(adr_id, inv, py_texts, ast_cache)
     if itype == "forbid_path":
         return _check_forbid_path(adr_id, inv, files_map)
     if itype == "require_file":
@@ -381,7 +438,7 @@ def evaluate_adr_invariants(
     repo_root: Union[str, Path], *, py_items: Optional[Sequence[Tuple[Path, str, str]]] = None,
     overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Valuta i 4 invarianti zero-exec su tutti gli ADR ACCEPTED non superseded."""
+    """Valuta i 4 invarianti zero-exec su tutti gli ADR ACCEPTED non superseded in Single-Pass AST."""
     dec_text, dec_rel = _read_effective_decisions(Path(repo_root), overlay_ctx=overlay_ctx)
     if dec_text is None:
         return []
@@ -394,10 +451,11 @@ def evaluate_adr_invariants(
         return []
     files_map = _collect_repo_files(Path(repo_root), overlay_ctx=overlay_ctx)
     py_texts = _build_py_map(Path(repo_root), files_map, py_items)
+    ast_cache: Dict[str, _AstCacheEntry] = {}
     out: List[Dict[str, Any]] = []
     for ent in active:
         for inv in ent["invariants"]:
-            out.extend(_check_single_invariant(ent["adr_id"], inv, files_map, py_texts))
+            out.extend(_check_single_invariant(ent["adr_id"], inv, files_map, py_texts, ast_cache))
     return out
 
 
@@ -425,7 +483,7 @@ def _parse_cli_invariants(raw_invs: Sequence[str]) -> List[Dict[str, Any]]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NK_Hub Dual-Track ADR Engine CLI")
+    p = argparse.ArgumentParser(description="NK Hub Dual-Track ADR Engine CLI")
     p.add_argument("--verify", action="store_true", help="Verifica hash-chain DECISIONS.md")
     p.add_argument("--check-invariants", action="store_true", help="Valuta i 4 invarianti G_hard ADR")
     p.add_argument("--epoch", action="store_true", help="Restituisce adr_epoch8 corrente")

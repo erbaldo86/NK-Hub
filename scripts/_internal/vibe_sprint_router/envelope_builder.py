@@ -230,6 +230,9 @@ _VALID_EXEC_MODES = frozenset(("mode_a", "mode_b", "mode_c", "mode_d", "verify")
 _VALID_TRACKS = frozenset(("IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"))
 _VALID_REGIMES = frozenset(("R0", "R1", "R2", "R3", "R4"))
 _VALID_QUOTA_IMPACTS = frozenset(("LOW", "MEDIUM", "HIGH"))
+_VALID_EXEC_LANES = frozenset(("DIRECT_RO", "FAST_LOCAL", "ORCHESTRATED"))
+_VALID_ADR_MODES = frozenset(("ADR_NONE", "ADR_LITE", "ADR_COUNCIL"))
+_VALID_TIERS = frozenset(("TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"))
 _CONTRACT_ALLOWED_KEYS = frozenset((
     "brief_id", "fsm_state", "gate_mode", "enabled", "bypassed", "bypass_reason", "bypass_scope",
     "auto_bypass_eligible", "standby_mode", "conceptual_mirror", "optimized_meta_prompt",
@@ -238,6 +241,7 @@ _CONTRACT_ALLOWED_KEYS = frozenset((
     "intrinsic_protocols", "autonomous_slash_equivalence", "intent_hash_sha256", "ttl_seconds",
     "classified_track", "intent_track", "rsi_profile", "mission_brief_pointer",
     "recommended_regime", "regime_rationale", "quota_impact",
+    "execution_lane", "adr_mode", "effective_tier",
 ))
 
 _CONTRACT_BOOL_FIELDS = ("enabled", "bypassed", "auto_bypass_eligible", "standby_mode")
@@ -271,11 +275,19 @@ def _validate_contract_scalar_and_list_fields(payload: Dict[str, Any]) -> None:
             raise ValueError(f"MetaPromptGateContract field {lk!r} must be list[str]")
 
 
+def _check_opt_enum(payload: Dict[str, Any], key: str, allowed: Any) -> None:
+    val = payload.get(key)
+    if val is not None and val not in allowed:
+        raise ValueError(f"MetaPromptGateContract field {key!r} invalid value")
+
+
 def _validate_regime_and_quota(payload: Dict[str, Any]) -> None:
-    if payload.get("recommended_regime") is not None and payload.get("recommended_regime") not in _VALID_REGIMES:
-        raise ValueError("MetaPromptGateContract field 'recommended_regime' invalid regime")
-    if payload.get("quota_impact") is not None and payload.get("quota_impact") not in _VALID_QUOTA_IMPACTS:
-        raise ValueError("MetaPromptGateContract field 'quota_impact' invalid quota impact")
+    opt_checks = (
+        ("recommended_regime", _VALID_REGIMES), ("quota_impact", _VALID_QUOTA_IMPACTS),
+        ("execution_lane", _VALID_EXEC_LANES), ("adr_mode", _VALID_ADR_MODES), ("effective_tier", _VALID_TIERS),
+    )
+    for opt_k, allowed in opt_checks:
+        _check_opt_enum(payload, opt_k, allowed)
 
 
 def _validate_optional_contract_fields(payload: Dict[str, Any]) -> None:
@@ -319,6 +331,7 @@ def _build_outbound_handoff_state(outbound_mode: str, conversation_id: Optional[
         "requirements_r_ids": [], "role_conflicts": [], "tools_allowed": ["run_command", "read_file"],
         "classified_track": "CONTROL", "intent_track": "CONTROL", "rsi_profile": "code_rsi",
         "recommended_regime": "R0", "regime_rationale": "Read-only outbound handoff serialization", "quota_impact": "LOW",
+        "execution_lane": "DIRECT_RO", "adr_mode": "ADR_NONE", "effective_tier": "TIER_A",
         "out_of_scope": ["Modifica codice applicativo o piano task (solo serializzazione handoff in sola lettura)"],
         "conceptual_mirror": f"{handoff_cmd} | EXECUTE_HANDOFF_SERIALIZE ({outbound_mode})",
         "optimized_meta_prompt": f"[META-PROMPT L0 | Mode: mode_d | Skill: NK-Scribe-Memory | BypassScope: EXECUTE_HANDOFF_SERIALIZE]\nComando: {handoff_cmd}\nProtocolli Intrinseci Auto-Attivati: NONE\nDirettiva: esegui subito il comando di serializzazione handoff e restituisci l'envelope verificato.",
@@ -334,6 +347,7 @@ def _build_standby_handoff_state() -> Dict[str, Any]:
         "requirements_r_ids": [], "role_conflicts": [], "tools_allowed": ["read_file"],
         "classified_track": "CONTROL", "intent_track": "CONTROL", "rsi_profile": "code_rsi",
         "recommended_regime": "R0", "regime_rationale": "Passive standby handoff read-only", "quota_impact": "LOW",
+        "execution_lane": "DIRECT_RO", "adr_mode": "ADR_NONE", "effective_tier": "TIER_A",
         "out_of_scope": [
             "Qualsiasi modifica ai file del repository (acquisizione stato 100% Read-Only)",
             "Attivazione autonoma di INTRINSIC_GOAL, INTRINSIC_PLAN, implementation_plan.md o ask_question prescrittivi",
@@ -453,6 +467,8 @@ def _build_standard_envelope_state(
         "classified_track": classified_track, "intent_track": intent.get("intent_track") or classified_track,
         "rsi_profile": intent.get("rsi_profile"), "recommended_regime": intent.get("recommended_regime"),
         "regime_rationale": intent.get("regime_rationale"), "quota_impact": intent.get("quota_impact"),
+        "execution_lane": intent.get("execution_lane"), "adr_mode": intent.get("adr_mode"),
+        "effective_tier": intent.get("effective_tier"),
     }, eff_mode
 
 
@@ -480,6 +496,8 @@ def _build_contract_payload(
         "mission_brief_pointer": state.get("mission_brief_pointer"),
         "recommended_regime": state.get("recommended_regime"), "regime_rationale": state.get("regime_rationale"),
         "quota_impact": state.get("quota_impact"),
+        "execution_lane": state.get("execution_lane"), "adr_mode": state.get("adr_mode"),
+        "effective_tier": state.get("effective_tier"),
     }
 
 

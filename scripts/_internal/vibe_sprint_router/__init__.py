@@ -8,16 +8,16 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, U
 
 _SKILL_ROUTING_RULES_CACHE: Any = None
 _NON_DOM04_PRIMARY_SKILLS: FrozenSet[str] = frozenset({
-    "NK-Orchestrator", "NK-System-Architect", "NK-Python-Async-Builder", "NK-Ideator", "NK-Delta-Architect",
+    "NK-Orchestrator", "NK-System-Architect", "NK-Python-Async-Builder",
 })
 _RSI_CONVERGENCE_AUDIT_RE = re.compile(
     r"\b(?:convergenz[ae]\s+rsi|rsi\s+convergence|audit\s+rsi|rsi\s+audit|cold\s+review\s+rsi|oracolo\s+rsi)\b",
     re.IGNORECASE,
 )
 _MatchTuple = Tuple[int, int, int, int, int, int, str, str, str, str, List[str]]
-_DOM03_BUILDER_SKILLS: Set[str] = {"NK-Python-Async-Builder", "NK-Delta-Architect"}
+_DOM03_BUILDER_SKILLS: Set[str] = {"NK-Python-Async-Builder"}
 _DOMAIN_AFFINITY_CUES: dict[str, Tuple[str, ...]] = {
-    "DOM-01": ("governance", "routing", "bootstrap", "2pc", "commit", "handoff", "session", "swarm"),
+    "DOM-01": ("governance", "routing", "bootstrap", "2pc", "commit", "handoff", "session", "swarm", "hub", "avvia"),
     "DOM-02": ("progetta", "specifica", "architettura", "schema", "design", "ui", "ux", "backend", "api", "modello", "ideazione", "openapi"),
     "DOM-03": ("implementa", "sviluppa", "codice", "modifica", "refactoring", "build", "fix", "correggi", "forgia", "crea", "endpoint", "async"),
     "DOM-04": ("audit", "verifica", "controlla", "sicurezza", "sast", "dast", "oracle", "oracolo", "sbfl", "rca", "valuta", "convergenza", "cold review", "delta_k"),
@@ -258,7 +258,7 @@ def build_shortcut_domain_match(
     raw_norm: str, dash_map: Tuple[Tuple[str, str, str, str, bool], ...],
     multi_space_re: Any, punct_norm_re: Any, short_confirmations: Any, parse_dashboard_fn: Any,
 ) -> Optional[Dict[str, Any]]:
-    """Gestisce selettori dashboard [0..9] e conferme brevi in O(1)."""
+    """Gestisce selettori dashboard [0..4] e conferme brevi in O(1)."""
     sel_idx = parse_dashboard_fn(raw_norm)
     if sel_idx is not None:
         sk_name, dom_id, dom_name, subagent, _is_ro = dash_map[sel_idx]

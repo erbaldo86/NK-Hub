@@ -59,6 +59,13 @@ def _finalize_bootstrap_duration(report: Dict[str, Any], start_time: float) -> N
     report["execution_time_ms"] = round(duration_ms, 2)
 
 
+def _maybe_run_cold_temp_gc(self_obj: Any) -> None:
+    """Esegue la manutenzione periodica %TEMP% solo su cold path con rate-limit 6h."""
+    from .preflight import maybe_run_periodic_temp_gc
+
+    maybe_run_periodic_temp_gc(self_obj.workspace_root, self_obj.temp_bootstrap_dir)
+
+
 def _record_fast_pass_state(
     self_obj: Any, report: Dict[str, Any], cached_state: Optional[Dict[str, Any]],
     wal_check: Dict[str, Any], context_check: Dict[str, Any],
@@ -163,6 +170,7 @@ def _run_bootstrap_impl(
 
     report["checks"]["wal_hygiene"] = self_obj._purge_stale_wal_files(ttl_seconds=60.0)
     cleanup_orphan_root_temp_files(self_obj, ttl_seconds=60.0)
+    _maybe_run_cold_temp_gc(self_obj)
 
     baseline_check = self_obj._verify_baseline(cached=None)
     report["checks"]["quality_baseline"] = baseline_check

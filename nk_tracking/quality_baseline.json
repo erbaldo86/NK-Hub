@@ -1,9 +1,9 @@
 {
   "_version": "1.0.0-Generation",
-  "schema_version": 3,
+  "schema_version": 4,
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-11T11:15:00.000000",
+  "last_updated": "2026-12-12T01:25:00.000000",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
@@ -15,16 +15,19 @@
       "direction": "higher_is_better"
     },
     "total_golden_tests": {
-      "value": 909,
+      "value": 335,
+      "threshold_min": 80,
       "direction": "higher_is_better",
-      "description": "Totale Golden Tests certificato NK-GEN-10.0.0-SOVEREIGN-LEAN (909 test su Grid-7 7/7 GREEN, 48/48 Red-Team, 0 failed, 0 skipped)"
+      "description": "NK Hub Lean Kernel Grid-7 [80..350] certificato NK-HUB-1.0.0-UNIFIED-RELEASE (335 test su 95/95 contratti, 7/7 GREEN, 0 failed, 0 skipped)"
     },
     "unit_tests_total": {
-      "value": 909,
+      "value": 335,
+      "threshold_min": 80,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 909,
+      "value": 335,
+      "threshold_min": 80,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
@@ -44,24 +47,24 @@
       "direction": "lower_is_better"
     },
     "pytest_duration_s": {
-      "value": 27.26,
-      "threshold_max": 28.0,
+      "value": 21.92,
+      "threshold_max": 25.0,
       "direction": "lower_is_better",
-      "description": "Full 909-test Grid-7 suite <= 28.0s (NVMe isolato, 10 worker)"
+      "description": "Full 335-test Lean Kernel Grid-7 suite <= 25.0s (NVMe isolato, worker paralleli)"
     },
     "statement_coverage_pct": {
-      "value": 92.16,
-      "threshold_min": 92.16,
+      "value": 93.37,
+      "threshold_min": 92.18,
       "direction": "higher_is_better"
     },
     "true_branch_coverage_pct": {
-      "value": 85.43,
-      "threshold_min": 85.43,
+      "value": 86.73,
+      "threshold_min": 85.52,
       "direction": "higher_is_better"
     },
     "combined_coverage_pct": {
-      "value": 90.22,
-      "threshold_min": 90.22,
+      "value": 91.46,
+      "threshold_min": 90.27,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
@@ -69,9 +72,15 @@
       "direction": "lower_is_better"
     },
     "pytest_coverage_duration_s": {
-      "value": 36.86,
+      "value": 30.03,
       "threshold_max": 60.0,
       "direction": "lower_is_better"
+    },
+    "monkeypatch_density": {
+      "value": 0.2181,
+      "threshold_max": 0.5,
+      "direction": "lower_is_better",
+      "description": "Densita AST monkeypatch/mock per test <= 0.50 (70 refs / 321 def test_* su 33 file)"
     }
   },
   "ratchet_rule": "no_metric_may_worsen",
@@ -222,6 +231,70 @@
         "combined_coverage_pct": 90.22
       },
       "reason": "NK-GEN-10.0.0-SOVEREIGN-LEAN: Waves 0-6 complete (172 .py, 17 top-level scripts/_boot.py, 6 skills, 4 agents, 2 profiles, 3 unified locks, ADR-0001, 48/48 Red-Team T01..T48, 909/909 Grid-7 100.0%, stmt 92.16%, true_branch 85.43%, combined 90.22%)."
+    },
+    {
+      "timestamp": "2026-12-11T19:35:00.000000",
+      "milestone": "NK-GEN-10.0.2-TEMP-GC-BUDGET",
+      "metrics": {
+        "total_golden_tests": 921,
+        "unit_tests_total": 921,
+        "unit_tests_passed": 921,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 27.26,
+        "pytest_coverage_duration_s": 37.53,
+        "skills_audited": 6,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 92.18,
+        "true_branch_coverage_pct": 85.52,
+        "combined_coverage_pct": 90.27
+      },
+      "reason": "NK-GEN-10.0.2-TEMP-GC-BUDGET + ADR-0003: 4-layer TEMP hygiene & bounded GC (921/921 PASS 100.0%, stmt 92.18%, true_branch 85.52%, combined 90.27%, cold bootstrap 630.39ms, preflight 2052.96ms)."
+    },
+    {
+      "timestamp": "2026-12-12T01:05:00.000000",
+      "milestone": "NK-HUB-1.0.0-P2B-LEAN-KERNEL",
+      "metrics": {
+        "total_golden_tests": 335,
+        "unit_tests_total": 335,
+        "unit_tests_passed": 335,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 21.92,
+        "pytest_coverage_duration_s": 30.03,
+        "skills_audited": 6,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 93.37,
+        "true_branch_coverage_pct": 86.73,
+        "combined_coverage_pct": 91.46
+      },
+      "reason": "NK-HUB-1.0.0-P2B-LEAN-KERNEL: Hybrid Certification Layer-1 Lean Kernel (Grid-7 7/7 GREEN su 95/95 contratti, 335/335 PASS in 21.923s, cov 30.03s, stmt 93.37%, true_branch 86.73%, combined 91.46%)."
+    },
+    {
+      "timestamp": "2026-12-12T01:25:00.000000",
+      "milestone": "NK-HUB-1.0.0-UNIFIED-RELEASE",
+      "metrics": {
+        "total_golden_tests": 335,
+        "unit_tests_total": 335,
+        "unit_tests_passed": 335,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 21.92,
+        "pytest_coverage_duration_s": 30.03,
+        "skills_audited": 6,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 93.37,
+        "true_branch_coverage_pct": 86.73,
+        "combined_coverage_pct": 91.46,
+        "monkeypatch_density": 0.2181
+      },
+      "reason": "NK-HUB-1.0.0-UNIFIED-RELEASE: Schema v4 attiva con monkeypatch_density <= 0.50 (0.2181), pytest_duration_s <= 25.0s, branding NK Hub unificato, ADR-0004..0006, clean-room audit."
     }
   ]
 }

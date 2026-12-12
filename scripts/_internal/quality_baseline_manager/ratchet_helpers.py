@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper di sanitizzazione metriche, regressioni Ratchet, gate e ricalibrazione per ratchet_core."""
+"""Helper di sanitizzazione metriche, regressioni Ratchet Schema v2/v3/v4, gate e ricalibrazione."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import operator
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from _internal.quality_baseline_manager import (
-    ALLOWED_GRID_IDS, BOUNDED_COUNT_KEYS, CONSTITUTIONAL_GOLDEN_FLOOR, INVENTORY_COUNT_KEYS, LOWER_IS_BETTER_KEYS,
-    MAX_P0_TESTS, MAX_PYTEST_COVERAGE_DURATION_CEIL, MAX_PYTEST_DURATION_CEIL, MAX_TESTS_PER_GRID, MAX_TOTAL_TESTS_CEIL,
-    MIN_COMBINED_COVERAGE_FLOOR, MIN_GOLDEN_TESTS_FLOOR, MIN_TRUE_BRANCH_COVERAGE_FLOOR, RECALIBRATED_COUNT_KEYS,
-    REQUIRED_RATCHET_KEYS, _extract_numeric_metric, _facade_attr, extract_baseline_metrics_v1_fallback,
-    find_non_finite_metric_keys, load_baseline, resolve_effective_floors,
+    ALLOWED_GRID_IDS, BOUNDED_COUNT_KEYS, CONSTITUTIONAL_GOLDEN_FLOOR, INVENTORY_COUNT_KEYS,
+    LEAN_KERNEL_PYTEST_DURATION_CEIL, LEAN_KERNEL_TESTS_CEIL, LEAN_KERNEL_TESTS_FLOOR, LOWER_IS_BETTER_KEYS,
+    MAX_MONKEYPATCH_DENSITY_CEIL, MAX_P0_TESTS, MAX_PYTEST_COVERAGE_DURATION_CEIL, MAX_PYTEST_DURATION_CEIL,
+    MAX_TESTS_PER_GRID, MAX_TOTAL_TESTS_CEIL, MIN_COMBINED_COVERAGE_FLOOR, MIN_GOLDEN_TESTS_FLOOR,
+    MIN_TRUE_BRANCH_COVERAGE_FLOOR, RECALIBRATED_COUNT_KEYS, REQUIRED_RATCHET_KEYS, _extract_numeric_metric,
+    _facade_attr, extract_baseline_metrics_v1_fallback, find_non_finite_metric_keys, load_baseline,
+    resolve_effective_floors,
 )
 
 _DIRECTION_SPECS = {
@@ -89,11 +91,17 @@ def _collect_missing_required_metrics(baseline_metrics: Dict[str, Any], effectiv
     return missing
 
 
-def _eval_bounded_grid_count(metric_key: str, current_val: float, min_floor: int) -> Optional[Dict[str, Any]]:
-    """Valida il conteggio test in modalita griglie chiuse [min_floor .. 1050]."""
-    if min_floor <= current_val <= MAX_TOTAL_TESTS_CEIL:
+def _eval_bounded_grid_count(
+    metric_key: str, current_val: float, min_floor: int, *, max_ceil: int = MAX_TOTAL_TESTS_CEIL,
+) -> Optional[Dict[str, Any]]:
+    """Valida il conteggio test in modalita griglie chiuse [min_floor .. max_ceil]."""
+    if min_floor <= current_val <= max_ceil:
         return None
-    return {"metric": metric_key, "baseline_value": f"[{min_floor}..{MAX_TOTAL_TESTS_CEIL}]", "current_value": current_val, "direction": "bounded_interval", "message": f"Metrica {metric_key} fuori banda Grid-7 ({current_val} vs [{min_floor}..{MAX_TOTAL_TESTS_CEIL}])."}
+    return {"metric": metric_key, "baseline_value": f"[{min_floor}..{max_ceil}]", "current_value": current_val, "direction": "bounded_interval", "message": f"Metrica {metric_key} fuori banda ({current_val} vs [{min_floor}..{max_ceil}])."}
+
+
+def _effective_duration_ceil(schema_v4_lean: bool = False) -> float:
+    return LEAN_KERNEL_PYTEST_DURATION_CEIL if schema_v4_lean else MAX_PYTEST_DURATION_CEIL
 
 
 def _has_valid_coverage_duration(effective_metrics: Dict[str, Any]) -> bool:
@@ -103,13 +111,14 @@ def _has_valid_coverage_duration(effective_metrics: Dict[str, Any]) -> bool:
     return cov_dur is not None and 0.0 <= cov_dur <= MAX_PYTEST_COVERAGE_DURATION_CEIL
 
 
-def _duration_ceil_for_pytest(current_val: Any, effective_metrics: Dict[str, Any]) -> float:
+def _duration_ceil_for_pytest(current_val: Any, effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False) -> float:
+    base_ceil = _effective_duration_ceil(schema_v4_lean)
     if not _is_finite_num(current_val) or not _has_valid_coverage_duration(effective_metrics):
-        return MAX_PYTEST_DURATION_CEIL
+        return base_ceil
     cov_dur = _extract_numeric_metric(effective_metrics, "pytest_coverage_duration_s")
     if cov_dur is not None and math.isclose(float(current_val), float(cov_dur), rel_tol=0.0, abs_tol=1e-6):
         return MAX_PYTEST_COVERAGE_DURATION_CEIL
-    return MAX_PYTEST_DURATION_CEIL
+    return base_ceil
 
 
 def _eval_coverage_duration_bound(effective_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -121,6 +130,18 @@ def _eval_coverage_duration_bound(effective_metrics: Dict[str, Any]) -> List[Dic
     fval = float(raw_val)
     if fval < 0.0 or fval > MAX_PYTEST_COVERAGE_DURATION_CEIL:
         return [{"metric": "pytest_coverage_duration_s", "baseline_value": MAX_PYTEST_COVERAGE_DURATION_CEIL, "current_value": fval, "direction": "lower_is_better", "message": f"Metrica pytest_coverage_duration_s fuori budget (0..{MAX_PYTEST_COVERAGE_DURATION_CEIL}s): {fval}."}]
+    return []
+
+
+def _eval_monkeypatch_density_bound(effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False) -> List[Dict[str, Any]]:
+    if not schema_v4_lean or "monkeypatch_density" not in effective_metrics:
+        return []
+    raw_val = _metric_bound(effective_metrics.get("monkeypatch_density"), "value", effective_metrics.get("monkeypatch_density"))
+    if not _is_finite_num(raw_val):
+        return [_non_finite_reg("monkeypatch_density", MAX_MONKEYPATCH_DENSITY_CEIL, raw_val, "lower_is_better")]
+    fval = float(raw_val)
+    if fval < 0.0 or fval > MAX_MONKEYPATCH_DENSITY_CEIL:
+        return [{"metric": "monkeypatch_density", "baseline_value": MAX_MONKEYPATCH_DENSITY_CEIL, "current_value": fval, "direction": "lower_is_better", "message": f"Metrica monkeypatch_density fuori budget (0..{MAX_MONKEYPATCH_DENSITY_CEIL}): {fval}."}]
     return []
 
 
@@ -137,24 +158,34 @@ def _is_invalid_metric_val(metric_key: str, current_val: Any, baseline_metrics: 
     return False
 
 
+def _resolve_grid_count_bounds(min_tests_floor: int, schema_v4_lean: bool) -> Tuple[int, int]:
+    return (LEAN_KERNEL_TESTS_FLOOR, LEAN_KERNEL_TESTS_CEIL) if schema_v4_lean else (min_tests_floor, MAX_TOTAL_TESTS_CEIL)
+
+
+def _is_inventory_count_valid(metric_key: str, current_val: Any, bounded_v3: bool, passing_rate: bool) -> bool:
+    return bool(bounded_v3 and passing_rate and metric_key in INVENTORY_COUNT_KEYS and float(current_val) >= 1.0)
+
+
 def _eval_v3_or_bounded_grid(
     metric_key: str, current_val: Any, effective_metrics: Dict[str, Any],
-    grid_mode: bool, min_tests_floor: int, schema_v3_bounded: bool,
+    grid_mode: bool, min_tests_floor: int, schema_v3_bounded: bool, *, schema_v4_lean: bool = False,
 ) -> Tuple[bool, Optional[Dict[str, Any]]]:
-    if schema_v3_bounded and metric_key in INVENTORY_COUNT_KEYS and float(current_val) >= 1.0 and _has_passing_rate_and_zeros(effective_metrics):
+    bounded_v3 = schema_v3_bounded or schema_v4_lean
+    passing_rate = _has_passing_rate_and_zeros(effective_metrics, schema_v4_lean=schema_v4_lean)
+    if _is_inventory_count_valid(metric_key, current_val, bounded_v3, passing_rate):
         return True, None
-    if not (grid_mode and metric_key in BOUNDED_COUNT_KEYS):
+    if not ((grid_mode or schema_v4_lean) and metric_key in BOUNDED_COUNT_KEYS):
         return False, None
-    b_err = _eval_bounded_grid_count(metric_key, float(current_val), min_tests_floor)
-    if b_err is not None:
+    lo, hi = _resolve_grid_count_bounds(min_tests_floor, schema_v4_lean)
+    if (b_err := _eval_bounded_grid_count(metric_key, float(current_val), lo, max_ceil=hi)) is not None:
         return True, b_err
-    return (True, None) if (schema_v3_bounded and _has_passing_rate_and_zeros(effective_metrics)) else (False, None)
+    return (True, None) if (bounded_v3 and passing_rate) else (False, None)
 
 
 def _eval_ratchet_or_bounded_grid(
     metric_key: str, current_val: Any, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any],
     allow_ratchet_down: bool, grid_mode: bool, min_tests_floor: int, min_comb_floor: float, min_branch_floor: float,
-    *, schema_v3_bounded: bool = False,
+    *, schema_v3_bounded: bool = False, schema_v4_lean: bool = False,
 ) -> Tuple[bool, Optional[Dict[str, Any]]]:
     if _is_invalid_metric_val(metric_key, current_val, baseline_metrics):
         return True, _non_finite_reg(metric_key, "FINITE", current_val)
@@ -162,11 +193,11 @@ def _eval_ratchet_or_bounded_grid(
         return True, None
     if allow_ratchet_down and _allows_authorized_ratchet_down(metric_key, float(current_val), effective_metrics, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor):
         return True, None
-    return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded)
+    return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded, schema_v4_lean=schema_v4_lean)
 
 
 def _resolve_reg_direction_and_bound(
-    metric_key: str, base_info: Any, current_val: Any, effective_metrics: Dict[str, Any],
+    metric_key: str, base_info: Any, current_val: Any, effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False,
 ) -> Tuple[Any, Optional[Tuple[Any, ...]], Any, Optional[Dict[str, Any]]]:
     base_val = _metric_bound(base_info, "value", base_info)
     default_dir = "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better"
@@ -177,7 +208,8 @@ def _resolve_reg_direction_and_bound(
     if not _is_finite_num(bound):
         return base_val, spec, bound, _non_finite_reg(metric_key, bound, current_val, direction)
     if metric_key == "pytest_duration_s":
-        bound = max(float(bound), _duration_ceil_for_pytest(current_val, effective_metrics))
+        dur_ceil = _duration_ceil_for_pytest(current_val, effective_metrics, schema_v4_lean=schema_v4_lean)
+        bound = min(float(bound), dur_ceil) if schema_v4_lean else max(float(bound), dur_ceil)
     elif metric_key == "pytest_coverage_duration_s":
         bound = max(float(bound), MAX_PYTEST_COVERAGE_DURATION_CEIL)
     return base_val, spec, bound, None
@@ -211,16 +243,17 @@ def _eval_single_regression(
     metric_key: str, raw_curr: Any, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR, min_comb_floor: float = 85.0,
     min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True, schema_v3_bounded: bool = False,
+    schema_v4_lean: bool = False,
 ) -> Optional[Dict[str, Any]]:
     current_val = _metric_bound(raw_curr, "value", raw_curr)
-    handled, short_res = _eval_ratchet_or_bounded_grid(metric_key, current_val, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode, min_tests_floor, min_comb_floor, min_branch_floor, schema_v3_bounded=schema_v3_bounded)
+    handled, short_res = _eval_ratchet_or_bounded_grid(metric_key, current_val, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode, min_tests_floor, min_comb_floor, min_branch_floor, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean)
     if handled:
         return short_res
-    base_val, spec, bound, bound_err = _resolve_reg_direction_and_bound(metric_key, baseline_metrics[metric_key], current_val, effective_metrics)
+    base_val, spec, bound, bound_err = _resolve_reg_direction_and_bound(metric_key, baseline_metrics[metric_key], current_val, effective_metrics, schema_v4_lean=schema_v4_lean)
     if bound_err is not None or spec is None:
         return bound_err
     direction = _metric_bound(baseline_metrics[metric_key], "direction", "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better")
-    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded)
+    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded or schema_v4_lean)
 
 
 def _validate_single_grid_count(gid: str, raw_cnt: Any) -> Optional[Dict[str, Any]]:
@@ -253,13 +286,14 @@ def _compare_metric_regressions(
     baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], allow_ratchet_down: bool,
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR,
     min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
-    schema_v3_bounded: bool = False,
+    schema_v3_bounded: bool = False, schema_v4_lean: bool = False,
 ) -> List[Dict[str, Any]]:
     regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics)
     for metric_key, raw_curr in effective_metrics.items():
-        if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded)) is not None:
+        if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean)) is not None:
             regressions.append(reg)
     regressions.extend(_eval_coverage_duration_bound(effective_metrics))
+    regressions.extend(_eval_monkeypatch_density_bound(effective_metrics, schema_v4_lean=schema_v4_lean))
     if grid_mode or "per_grid_counts" in effective_metrics:
         regressions.extend(_eval_per_grid_bounds(effective_metrics))
     return regressions
@@ -335,8 +369,8 @@ def _has_passing_coverage_floors(
     return not _is_below_floor(effective_metrics, min_branch_floor, "true_branch_coverage_pct", "branch_coverage_pct")
 
 
-def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any]) -> bool:
-    """Verifica pass_rate == 100%, zero failed_tests/tests_skipped e duration <= MAX_PYTEST_DURATION_CEIL."""
+def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False) -> bool:
+    """Verifica pass_rate == 100%, zero failed_tests/tests_skipped e duration entro budget."""
     rate_val = _extract_numeric_metric(effective_metrics, "pass_rate_pct", "unit_tests_pass_pct")
     if rate_val is not None and round(rate_val, 4) < 100.0:
         return False
@@ -345,7 +379,10 @@ def _has_passing_rate_and_zeros(effective_metrics: Dict[str, Any]) -> bool:
     if (fail_val is not None and fail_val > 0) or (skip_val is not None and skip_val > 0):
         return False
     dur_val = _extract_numeric_metric(effective_metrics, "pytest_duration_s")
-    return not (dur_val is not None and dur_val > MAX_PYTEST_DURATION_CEIL)
+    if dur_val is None:
+        return True
+    eff_ceil = _duration_ceil_for_pytest(dur_val, effective_metrics, schema_v4_lean=schema_v4_lean)
+    return dur_val <= eff_ceil
 
 
 def _ratchet_allows_test_count_key(

@@ -1,9 +1,8 @@
-# Guida Rapida all'Installazione 1-Click: NK Hub Generation (v9.2.0)
+# Guida Rapida all'Installazione 1-Click: NK Hub
 
-> **Versione Pacchetto:** `v9.2.0` (`v9.2.0-Generation`)  
-> **Milestone Anchor ID:** `NK-GEN-9.2.0-CLEAN-CHECKPOINT` (`S-OMEGA v2.0`, `9` tool MCP e `Grid-7` `91` contratti)  
-> **Core Engine ABI:** `1.0.0-Generation`  
-> **Profili Contesto (`8`):** `NK_MODEL_PROFILE=generation` (default), fallback `carbon`; supporta inoltre `carbon_gen`, `neon`, `pro`, `flash`, `argon`, `standard`  
+> **Release:** `NK Hub` (`NK-HUB-1.0.0-UNIFIED-RELEASE`)  
+> **Core Engine ABI:** `1.0.0-Generation` (retrocompatibile su `NK_Hub/`, trigger legacy e profili `generation`/`standard`)  
+> **Certificazione:** Hybrid `Layer-1` Lean Kernel (`Grid-7`, `335` test, `95/95` contratti) + `Layer-2` Blind Verifier Panel (`9` tool MCP)  
 > **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
 > **Manuali Collegati:** **[README Italiano](README.it.md)** | **[English README](README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
@@ -20,9 +19,9 @@
 ## 2. Installazione in 3 Passi
 
 ### Passo 1: Scarica ed Estrai il Pacchetto ZIP
-Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (es. `Antigravity/`).
+Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (es. `C:\Antigravity\`).
 * `.agents/` contiene il bridge zero-discovery (`AGENTS.md`, `plugins.json`, `skills.json`).
-* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v2.0`, `11` skill e `6` agenti Single-SSOT in `nk-gate`.
+* `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v2.0`, `6` skill e `4` agenti Single-SSOT in `nk-gate`.
 * `NK Proget/Locale/` ospita le applicazioni locali. `NK Proget/Online/` resta mirror in sola lettura.
 
 ### Passo 2: Esegui lo Script di Installazione Automatica
@@ -41,31 +40,30 @@ bash ./nk_docs_and_setup/install.sh
 ```
 *(In alternativa esegui `chmod +x ./nk_docs_and_setup/install.sh && ./nk_docs_and_setup/install.sh`.)*
 
-Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (fallback `carbon`).
-L'installer accetta i `7` profili standard (`generation`, `carbon`, `neon`, `pro`, `flash`, `argon`, `standard`). Il runtime supporta `8` profili totali includendo `carbon_gen`.
-Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, sincronizza `../.agents/AGENTS.md`, esegue smoke `== 9` tool e lancia `--strict-verify`.
+Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (supporta inoltre `standard` e gli alias legacy).
+Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, sincronizza `../.agents/AGENTS.md`, esegue smoke `== 9` tool e lancia la verifica integrità.
 
-### Passo 3: Apri il Workspace e Avvia `NK Hub Generation`
-Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e scrivi uno dei trigger: **`"avvia generation"`** oppure **`"avvia nk hub"`**.
+### Passo 3: Apri il Workspace e Avvia `NK Hub`
+Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e scrivi **`"avvia nk hub"`** (oppure il trigger legacy **`"avvia generation"`**).
 
 <details>
-<summary>Tutti i 16 trigger di avvio riconosciuti (8 Generation + 8 Legacy)</summary>
+<summary>Trigger di avvio riconosciuti (NK Hub + compatibilità Generation / Legacy)</summary>
 
+* **Principali & Legacy (`8`):** `"avvia nk hub"`, `"avvia ambiente nk"`, `"avvia nk"`, `"avvia hub"`, `"start nk"`, `"start hub"`, `"attiva nk"`, `"attiva ambiente nk"`.
 * **Generation (`8`):** `"avvia generation"`, `"avvia nk generation"`, `"avvia nk hub generation"`, `"avvia ambiente generation"`, `"start generation"`, `"start nk generation"`, `"attiva generation"`, `"attiva ambiente generation"`.
-* **Trigger Legacy (`8`):** `"avvia ambiente nk"`, `"avvia nk hub"`, `"avvia nk"`, `"avvia hub"`, `"start nk"`, `"start hub"`, `"attiva nk"`, `"attiva ambiente nk"`.
 
 </details>
 
-In poche decine di millisecondi si apre la **Dashboard a `10` Nodi (`[0]`..`[9]`)** pronta all'uso.
+In poche decine di millisecondi si apre la **Dashboard a `5` Nodi (`Hub` + `[0]..[4]`)** pronta all'uso.
 
 ---
 
 ## 3. Diagnostica Post-Installazione (`--strict-verify`, `3` Lock & `Grid-7`)
 
-Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP). Le metriche live in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`684/684` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `<= 28.0s`). Riportano inoltre Statement `91.25%`, True Branch `82.75%`, Combined `88.84%` e `0` SAST critiche su `22` file test (`91/91` contratti).
+Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP). Le metriche live in [`quality_baseline.json`](../nk_tracking/quality_baseline.json) registrano **`335/335` test `PASS`** (`100.0%`, `0` falliti, `0` skipped, `21.923s <= 25.0s`), Statement `93.37%`, True Branch `86.73%`, Combined `91.46%`, `monkeypatch_density 0.2181 <= 0.50` e `0` SAST critiche su `Grid-7` (`95/95` contratti).
 
 <details>
-<summary>Comandi diagnostici completi da eseguire in NK_Hub/ (11+ verifiche avanzate)</summary>
+<summary>Comandi diagnostici completi da eseguire in NK_Hub/</summary>
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE="1"
@@ -75,12 +73,13 @@ python -B -u scripts/nk_session_bootstrap.py --preflight check --root . --json
 python -B -u scripts/nk_session_bootstrap.py --preflight conflicts --json
 python -B -u scripts/nk_session_bootstrap.py
 python -B -u scripts/nk_session_handoff.py --verify-registry
+python -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
 python -B -u scripts/ast_guard_validator.py --target all
 python -B -u scripts/platform_runner.py --check-grid-caps --json
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
 python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
-python -B -u scripts/rsi_convergence_engine.py --root . --strict-verify --run-pytest --profile P6 --strict-profile --json
+python -B -u scripts/rsi_convergence_engine.py --root . --strict-verify --run-pytest --json
 python -B -u scripts/platform_runner.py --pytest-isolated
 ```
 

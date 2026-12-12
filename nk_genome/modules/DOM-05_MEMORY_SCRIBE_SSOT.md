@@ -3,7 +3,7 @@
 ## 1. Perimetro e Genoma a `3` Tier (`DOM-05`)
 
 Il dominio `DOM-05` gestisce memoria episodica `3-Tier`, catena ADR (`DECISIONS.md`), indicizzazione AST, telemetria, `NKHandoffEngine v2` e SSOT (`v10.0-Sovereign-Lean`).
-Tutti i contatori live di test (`909`), coverage e dimensioni risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
+Tutti i contatori live di test (`921`), coverage e dimensioni risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 
 | ID | Asset `DOM-05` | Ruolo | Funzione Target `v10.0-Sovereign-Lean` |
 | :--- | :--- | :--- | :--- |

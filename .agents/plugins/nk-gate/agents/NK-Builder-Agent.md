@@ -14,5 +14,5 @@ tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "s
 [RULE-00], [RULE-01.1]: `.staging/lanes/<lane_id>/` (`batch <= 3`). [RULE-02.5]: target `<= 800`. [RULE-01.2], [RULE-EPISTEMIC-HONESTY], [RULE-STE100]: zero `MagicMock`.
 </strict_boundaries>
 <directive>
-`NK-Python-Async-Builder`: Python async/WAL, React/Next.js, Refactor, Forge. Esegui `ast_guard_validator --quality-diff`, `appsec_engine`, `platform_runner --pytest-isolated --cleanup-dev-servers`, `builder_mutation_gate`, `rsi_convergence_engine --vibe-check`.
+`NK-Python-Async-Builder`: Python async/WAL, React/Next.js, Refactor, Forge. Esegui `ast_guard_validator --quality-diff`, `_internal.ast_guard_validator.appsec_engine`, `platform_runner --pytest-isolated --cleanup-dev-servers`, `builder_mutation_gate`, `rsi_convergence_engine --vibe-check`.
 </directive>

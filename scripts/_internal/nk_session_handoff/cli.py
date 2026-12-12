@@ -438,7 +438,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "SESSION_HANDOFF" if use_template_11 else "PASSIVE_STATE_HANDOFF",
             "MODE_A_SOVEREIGN" if use_template_11 else "MODE_D_DISCOVERY",
             turn_phase if use_template_11 else "BYPASSED",
-            "[3] NK-Python-Async-Builder" if use_template_11 else "[4] NK-Delta-Architect",
+            "[3] NK-Python-Async-Builder" if use_template_11 else "[0] NK-System-Architect",
         )
         metadata["pending_actions"], metadata["last_failed_checks"] = [], []
         metadata["last_summary"] = f"Auto-checkpoint {metadata['handoff_template']} su {effective_milestone}."

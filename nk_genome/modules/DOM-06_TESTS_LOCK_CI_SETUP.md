@@ -3,13 +3,13 @@
 ## 1. Perimetro Integrità e Baseline Schema `v3` (`DOM-06`)
 
 Il dominio `DOM-06` presidia integrità anti-manomissione, `Grid-7` Zero-Mock, sharding NVMe su `C:\Antigravity\` e governance CI (`v10.0-Sovereign-Lean`, `ADR-0002`).
-I conteggi live di test (`909`), copertura (`92.16%` stmt, `85.43%` true branch) e timing restano nei file SSOT. Vedi [quality_baseline.json](../../nk_tracking/quality_baseline.json) ed [oracle_lock.json](../../nk_tracking/oracle_lock.json).
+I conteggi live di test (`921`), copertura (`92.18%` stmt, `85.52%` true branch) e timing restano nei file SSOT. Vedi [quality_baseline.json](../../nk_tracking/quality_baseline.json) ed [oracle_lock.json](../../nk_tracking/oracle_lock.json).
 
 | ID | Asset Reale (`NK_Hub`) | Percorso Canonico | Funzione Operativa |
 | :--- | :--- | :--- | :--- |
 | `G-01` | Baseline Ratchet SSOT | [quality_baseline.json](../../nk_tracking/quality_baseline.json) | Schema `v3` con ratchet bounded (`GRID_GOLDEN_FLOOR=35`, `MIN_GOLDEN_TESTS_FLOOR=93`) |
 | `G-02` | `3` Sigilli SHA-256 | [oracle_lock.json](../../nk_tracking/oracle_lock.json), [oracle_lock_holdout.json](../../nk_tracking/oracle_lock_holdout.json), [governance_lock.json](../../nk_tracking/governance_lock.json) | Protegge `tests/`, `oracle_holdout/`, `scripts/`, `.agents/` e `nk_genome/` |
-| `G-03` | Suite Chiusa `Grid-7` | [test_grid_manifest.json](../configs/tensor_rsi/test_grid_manifest.json), `tests/test_*.py` | `7` griglie `G0..G6` (`7/7 GREEN`, `31` file `.py`, `909` test, `95/95` contratti) |
+| `G-03` | Suite Chiusa `Grid-7` | [test_grid_manifest.json](../configs/tensor_rsi/test_grid_manifest.json), `tests/test_*.py` | `7` griglie `G0..G6` (`7/7 GREEN`, `33` file `.py`, `921` test, `95/95` contratti) |
 | `G-04` | Eval Set e Holdout Reali | `tests/evals/skill_golden_eval_set.json`, `nk_tracking/oracle_holdout/` | Verifica `6` skill (`retry_caps [0, 0, 0]`), `tasks_tas_v2.json` e `tas_behavioral_v2.json` |
 | `G-05` | Sharding NVMe Parallelo | `scripts/_internal/nk_common/isolated_test_runner.py`, `nvme_base_cache.py`, `pytest_parallel.py` | Mirror `%TEMP%` con CoW hardlink NTFS (`worker_budget <= 12`) e `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
 | `G-06` | Workflow CI & `.gitignore` | [ci.yml](../../.github/workflows/ci.yml), `pytest.ini`, [`.gitignore`](../../.gitignore) | CI cross-OS (`== 9` tool, floor `>= 86.0% / >= 82.0%`), esclude `nk_diagnostics/` |
@@ -18,7 +18,7 @@ I conteggi live di test (`909`), copertura (`92.16%` stmt, `85.43%` true branch)
 
 La guardia `[RULE-WIN32-ISOLATED-PYTEST]` impone l'esecuzione di `pytest` su mirror isolato NVMe tramite `platform_runner.py --pytest-isolated`.
 
-1. **Topologia `7` Griglie (`7/7 GREEN`):** `test_grid_manifest.json` mappa `31` file `.py` (`909` test) e `95/95` contratti (`<= 28.0s` NVMe) con stato `7/7 GREEN`.
+1. **Topologia `7` Griglie (`7/7 GREEN`):** `test_grid_manifest.json` mappa `33` file `.py` (`921` test) e `95/95` contratti (`<= 28.0s` NVMe).
 2. **Piramide e `[FAST-GUARD]`:** `pytest.ini` separa `fast`, `integration` e `stress`. `tests/conftest.py` blocca sottoprocessi e `time.sleep > 0.05s` durante `-m fast`.
 3. **Hardening `value_matrix` e Firma Report:** `value_matrix.py` avvia `t_mut0` post-pool e blocca `PASS` su `0` mutanti. `report_signing.py` firma i report `dast`, `sast`, `cov` e `mut`.
 4. **Selettore AST `grid_tia.py`:** `scripts/platform_runner.py --grid-select` e `grid_tia.py` usano cache AST single-parse deterministica.
@@ -36,5 +36,5 @@ La guardia `[RULE-WIN32-ISOLATED-PYTEST]` impone l'esecuzione di `pytest` su mir
 
 1. **Ratchet Fail-Closed:** `check --check-only` vieta scritture; `--update` blocca sotto `threshold_min`; `guards_ratchet.py` rifiuta booleani, `None` o `NaN`.
 2. **Triplo Sigillo SHA-256:** `oracle_lock.json`, `oracle_lock_holdout.json` e `governance_lock.json` vengono riallineati via `lock_refreeze.py`.
-3. **Suite Bilanciata (`Grid-7`):** `Grid-7` copre `909` test e `95/95` contratti (`7/7 GREEN`). I dati live risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
+3. **Suite Bilanciata (`Grid-7`):** `Grid-7` copre `921` test e `95/95` contratti (`7/7 GREEN`). I dati live risiedono in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 4. **Riferimenti:** [DOM-06.json](../shards/DOM-06.json), [PATCH_NOTES.md](../PATCH_NOTES.md) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

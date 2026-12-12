@@ -1,6 +1,5 @@
-# NK Hub Generation 1-Click Automated Installer per Windows (v1.0.0-Generation)
+# NK Hub 1-Click Automated Installer per Windows (Core ABI: 1.0.0-Generation)
 param(
-    [ValidateSet("", "generation", "carbon", "carbon_gen", "neon", "pro", "flash", "argon", "standard")]
     [string]$Profile = ""
 )
 
@@ -20,8 +19,12 @@ if (-not [string]::IsNullOrWhiteSpace($Profile)) {
     $env:NK_MODEL_PROFILE = $env:NK_MODEL_PROFILE.Trim().ToLowerInvariant()
 }
 $ActiveProfile = $env:NK_MODEL_PROFILE
-if (@("generation", "carbon", "carbon_gen", "neon", "pro", "flash", "argon", "standard") -notcontains $ActiveProfile) {
-    Write-Host "[WARN] Profilo '$ActiveProfile' non supportato. Uso fallback su 'generation'." -ForegroundColor Yellow
+if (@("generation", "standard") -notcontains $ActiveProfile) {
+    if (@("carbon", "carbon_gen", "neon", "pro", "flash", "argon") -contains $ActiveProfile) {
+        Write-Host "[WARN] Profilo legacy '$ActiveProfile' deprecato. Uso profilo canonico 'generation'." -ForegroundColor Yellow
+    } else {
+        Write-Host "[WARN] Profilo '$ActiveProfile' non supportato. Uso fallback su 'generation'." -ForegroundColor Yellow
+    }
     $ActiveProfile = "generation"
     $env:NK_MODEL_PROFILE = $ActiveProfile
 }
@@ -30,8 +33,8 @@ $HubRoot = if (Test-Path "$PSScriptRoot\..\scripts") { (Resolve-Path "$PSScriptR
 Push-Location $HubRoot
 try {
     Write-Host "=========================================================" -ForegroundColor Cyan
-    Write-Host "Inizializzazione NK Hub Generation (v1.0.0-Generation)" -ForegroundColor Green
-    Write-Host "Profilo: NK_MODEL_PROFILE=$ActiveProfile (supporta generation|carbon|carbon_gen|neon|pro|flash|argon|standard; default generation, fallback carbon)" -ForegroundColor Cyan
+    Write-Host "Inizializzazione NK Hub (Core ABI: 1.0.0-Generation)" -ForegroundColor Green
+    Write-Host "Profilo: NK_MODEL_PROFILE=$ActiveProfile (supporta generation|standard; default generation)" -ForegroundColor Cyan
     Write-Host "=========================================================" -ForegroundColor Cyan
 
     $ParentAgentsDir = Join-Path $HubRoot "..\.agents"
@@ -73,7 +76,7 @@ try {
     if (Test-Path ".agents") {
         $agentsItem = Get-Item ".agents" -Force
         $agentsItem.Attributes = $agentsItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
-        Write-Host "[OK] Cartella .agents/ configurata (4 Sub-Agenti Nativi, 6 Skill Playbook, 17 facciate CLI scripts/, 3 lock unificati, 7 shard DOM-00..06)." -ForegroundColor Green
+        Write-Host "[OK] Cartella .agents/ configurata (4 Sub-Agenti Nativi, 6 Skill Playbook, 17 script in scripts/, 3 lock unificati, 5 nodi [0]..[4])." -ForegroundColor Green
     }
 
     if (Test-Path ".agents/AGENTS.md") {
@@ -125,6 +128,10 @@ try {
         python -B -u scripts/nk_session_handoff.py --verify-registry
         if ($LASTEXITCODE -ne 0) { throw "Verifica registro fallita ($LASTEXITCODE)." }
     }
+    if (Test-Path "scripts/adr_engine.py") {
+        python -B -u scripts/adr_engine.py --verify --check-invariants --root $HubRoot --json
+        if ($LASTEXITCODE -ne 0) { throw "Verifica Dual-Track ADR fallita ($LASTEXITCODE)." }
+    }
     if (Test-Path "scripts/nk_sovereign_mcp.py") {
         $McpSmokeReq = "{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"initialize`",`"params`":{`"protocolVersion`":`"2024-11-05`"}}`n{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"tools/list`",`"params`":{}}"
         $McpSmokeOut = $McpSmokeReq | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root $HubRoot
@@ -146,7 +153,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Suite pytest fallita ($LASTEXITCODE)." }
     }
 
-    Write-Host "[OK] NK Hub Generation (v1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia generation' o 'avvia nk hub'" -ForegroundColor Cyan
+    Write-Host "[OK] NK Hub (Core ABI: 1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia nk hub' o 'avvia generation'" -ForegroundColor Cyan
 } finally {
     Pop-Location
 }

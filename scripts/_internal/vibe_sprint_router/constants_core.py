@@ -181,31 +181,26 @@ _PLAN_CONFIRMATION_PREFIXES: Tuple[str, ...] = (
     "procedi alla creazione dell implementation plan", "procedi con il piano",
 )
 _ONBOARDING_TRIGGERS: Set[str] = set(ONBOARDING_TRIGGERS)
-_NODE_SELECTIONS: Set[str] = {f"[{i}]" for i in range(10)} | {str(i) for i in range(10)}
+_NODE_SELECTIONS: Set[str] = {f"[{i}]" for i in range(5)} | {str(i) for i in range(5)}
 DASHBOARD_NODE_MAP: Dict[int, Tuple[str, str, str, str, bool]] = {
     0: ("NK-System-Architect", "DOM-02", "IDEATION_AND_ARCH", "NK-Specifier-Agent", False),
     1: ("NK-Python-Async-Builder", "DOM-03", "BUILD_AND_HEAL", "NK-Builder-Agent", False),
     2: ("NK-Security-Auditor", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
     3: ("NK-Oracle-Evaluator", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
     4: ("NK-Scribe-Memory", "DOM-05", "MEMORY_TELEMETRY_AND_DOCS", "NK-Scribe-Agent", False),
-    5: ("NK-Security-Auditor", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
-    6: ("NK-Oracle-Evaluator", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
-    7: ("NK-Security-Auditor", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
-    8: ("NK-Security-Auditor", "DOM-04", "AUDIT_DAST_AND_RCA", "NK-RSI-Auditor", True),
-    9: ("NK-Scribe-Memory", "DOM-05", "MEMORY_TELEMETRY_AND_DOCS", "NK-Scribe-Agent", False),
 }
 _DASHBOARD_SELECTOR_RE = re.compile(r"^\s*(?:\[(\d{1,2})\]|(\d{1,2}))\s*$")
 
 
 def _parse_dashboard_selector(text: Optional[str]) -> Optional[int]:
-    """Risolve i selettori diretti 0..9 e [0]..[9] della dashboard NK-Orchestrator."""
+    """Risolve i selettori diretti 0..4 e [0]..[4] della dashboard NK-Orchestrator."""
     if not text or len(text) > 16:
         return None
     m = _DASHBOARD_SELECTOR_RE.match(text)
     if not m:
         return None
     val = int(m.group(1) if m.group(1) is not None else m.group(2))
-    return val if 0 <= val <= 9 else None
+    return val if 0 <= val <= 4 else None
 
 
 _DESTRUCTIVE_OR_WRITE_EXEMPT_BLOCKERS: Set[str] = {

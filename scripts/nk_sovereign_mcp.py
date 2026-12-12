@@ -349,7 +349,8 @@ def _resolve_worker_gov_ctx(repo_root: Path, script_dir: Optional[Path]) -> Opti
     return gov_root, same_dir, bool(same_dir is not None and (same_dir / "nk_sovereign_mcp.py").is_file())
 
 def _verify_worker_map_entries(gov_root: Path, same_dir: Optional[Path]) -> None:
-    files_map = _load_gov_lock_files(gov_root)
+    req_hmac = _is_full_hub_ctx(gov_root, same_dir or (gov_root / "scripts"))
+    files_map = _load_gov_lock_files(gov_root, require_hmac=req_hmac)
     if same_dir is not None:
         res_dir = same_dir.resolve()
         for rel, sha in files_map.items():

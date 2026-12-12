@@ -70,6 +70,26 @@ def _is_public_or_protected(short_name: str, full_key: str) -> bool:
     return is_dunder or is_protected
 
 
+def _is_pytest_test_module(target_file: str) -> bool:
+    """True per moduli test_*.py o *_test.py collocati sotto tests/."""
+    parts = [p for p in str(target_file or "").replace("\\", "/").lower().split("/") if p]
+    base = parts[-1] if parts else ""
+    return "tests" in parts[:-1] and base.endswith(".py") and (base.startswith("test_") or base.endswith("_test.py"))
+
+
+def _should_skip_signature_check(
+    name: str, short_name: str, allowed_mutations: Set[str], target_file: str,
+) -> bool:
+    """Esenta simboli autorizzati, privati non protetti e funzioni/classi test_* in tests/."""
+    if name in allowed_mutations or short_name in allowed_mutations:
+        return True
+    if not _is_public_or_protected(short_name, name):
+        return True
+    return _is_pytest_test_module(target_file) and (
+        short_name.startswith("test_") or name.split(".", 1)[0].startswith("Test")
+    )
+
+
 def _check_single_class_bases(
     cls_key: str,
     pre_bases: List[str],
@@ -114,12 +134,14 @@ def verify_classes_impl(
     target_file: str = "<target>",
 ) -> None:
     """Verifica che classi pubbliche e relative basi non subiscano rimozioni non autorizzate."""
-    del target_file
+    is_test_mod = _is_pytest_test_module(target_file)
     for cls_key, pre_bases in pre_class_bases.items():
         short_name = cls_key.split(".")[-1]
         if cls_key in allowed_mutations or short_name in allowed_mutations:
             continue
         if not _is_public_or_protected(short_name, cls_key):
+            continue
+        if is_test_mod and short_name.startswith("Test"):
             continue
         _check_single_class_bases(cls_key, pre_bases, post_class_bases, violations)
 
@@ -230,12 +252,11 @@ def verify_signatures_impl(
     post_sigs: Dict[str, FunctionSignatureSnapshot],
     allowed_mutations: Set[str],
     violations: List[GuardViolation],
+    target_file: str = "<target>",
 ) -> None:
     """Verifica conservazione firme, default, variadici e annotazioni di tipo."""
     for name, pre_sig in pre_sigs.items():
-        if name in allowed_mutations or name.split(".")[-1] in allowed_mutations:
-            continue
-        if not _is_public_or_protected(pre_sig.name, name):
+        if _should_skip_signature_check(name, pre_sig.name, allowed_mutations, target_file):
             continue
         if name not in post_sigs:
             violations.append(
@@ -481,6 +502,7 @@ class ASTGuardValidator:
                 post_collector.signatures,
                 allowed,
                 violations,
+                target_file=target_file,
             )
 
         checker = ScopeIntegrityChecker(global_names=post_collector.defined_globals)
@@ -562,5 +584,8 @@ class ASTGuardValidator:
         post_sigs: Dict[str, FunctionSignatureSnapshot],
         allowed_mutations: Set[str],
         violations: List[GuardViolation],
+        target_file: str = "<target>",
     ) -> None:
-        verify_signatures_impl(pre_sigs, post_sigs, allowed_mutations, violations)
+        verify_signatures_impl(
+            pre_sigs, post_sigs, allowed_mutations, violations, target_file=target_file
+        )

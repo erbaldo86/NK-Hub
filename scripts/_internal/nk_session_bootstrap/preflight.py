@@ -23,35 +23,51 @@ from _internal.nk_common.lane_registry import list_active_lanes
 from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 from _internal.nk_common.paths import reconfigure_streams, resolve_staging_dir
 from _internal.nk_session_bootstrap.preflight_ssot import (
-    CORE_HUB_MODULES,
-    DEFAULT_VERSION,
-    OPTIONAL_APP_MODULES,
-    STANDARD_MODULES_TO_PROBE,
-    THIRD_PARTY_MODULES_TO_PROBE,
-    check_baseline_alignment,
-    check_module_availability,
-    check_ssot_governance,
-    collect_agents_overlay,
-    format_human_readable,
-    get_expected_skills_count,
-    resolve_overlay_file,
+    CORE_HUB_MODULES, DEFAULT_VERSION, OPTIONAL_APP_MODULES, STANDARD_MODULES_TO_PROBE,
+    THIRD_PARTY_MODULES_TO_PROBE, check_baseline_alignment, check_module_availability,
+    check_ssot_governance, collect_agents_overlay, format_human_readable,
+    get_expected_skills_count, resolve_overlay_file,
 )
 from _internal.nk_session_bootstrap.wal_hygiene import (
-    canonical_wal_directories,
-    check_and_purge_stale_wals,
-    check_ssot_anchor,
-    is_committed_wal,
-    is_wal_filename,
-    safe_remove_dir,
-    safe_remove_file,
-    scan_workspace_once,
+    canonical_wal_directories, check_and_purge_stale_wals, check_ssot_anchor,
+    is_committed_wal, is_wal_filename, safe_remove_dir, safe_remove_file, scan_workspace_once,
 )
 
 _UUID_TAIL_RE = re.compile(r"_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", flags=re.IGNORECASE)
 _TEMP_PREFIX_REPORTS = ("FORENSIC_INSPECTOR_", "PROMPT_A_", "PROMPT_B_")
+_ORPHAN_TEMP_DIR_PREFIXES: Tuple[str, ...] = (
+    "nk_g1_fast_vtpl_", "nk_g1_tc_tpl_", "nk_somega_ov_", "nk_pytest_iso_",
+    "nk_cmd_iso_", "nk_audit_base_", "nk_audit_slots_", "nk_mut_bt_", "nk_mut_wbt_", "nk_sbfl_",
+)
+_HOOKS_GC_KEEP_PREFIXES: Tuple[str, ...] = ("l0_gate_", "session_start_cache_", "acs_thresholds_cache")
+_PERIODIC_TEMP_GC_INTERVAL_SEC: float = 21600.0
+_PERIODIC_TEMP_GC_STAMP: str = ".temp_gc_last_run.json"
 
+def _compute_deadline(time_budget_sec: Optional[float]) -> Optional[float]:
+    return None if time_budget_sec is None else time.perf_counter() + max(0.01, float(time_budget_sec))
 
-def _gc_diagnostics(tmp_root: Path, active_h12: str, cutoff_ts: float, keep_recent: int) -> List[str]:
+def _budget_exhausted(count: int, max_items: Optional[int], deadline: Optional[float]) -> bool:
+    return (max_items is not None and count >= max_items) or (deadline is not None and time.perf_counter() >= deadline)
+
+def _should_skip_prefix_entry(e: Any, prefix: str, skip_names: Set[str]) -> bool:
+    return bool((prefix and not e.name.startswith(prefix)) or e.name.lower() in skip_names)
+
+def _unlink_stale_diags(cands: List[Tuple[float, str, Path]], cutoff_ts: float, deadline: Optional[float]) -> List[str]:
+    removed: List[str] = []
+    for mtime, name, ep in cands:
+        if _budget_exhausted(0, None, deadline):
+            break
+        if mtime <= cutoff_ts:
+            try:
+                ep.unlink(missing_ok=True)
+                removed.append(name)
+            except OSError:
+                continue
+    return removed
+
+def _gc_diagnostics(
+    tmp_root: Path, active_h12: str, cutoff_ts: float, keep_recent: int, deadline: Optional[float] = None,
+) -> List[str]:
     diag_dir = tmp_root / "nk_diagnostics"
     if not diag_dir.is_dir() or is_reparse_entry(diag_dir):
         return []
@@ -69,15 +85,7 @@ def _gc_diagnostics(tmp_root: Path, active_h12: str, cutoff_ts: float, keep_rece
     except OSError:
         return []
     cands.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    removed: List[str] = []
-    for mtime, name, ep in cands[max(0, int(keep_recent)) :]:
-        if mtime <= cutoff_ts:
-            try:
-                ep.unlink(missing_ok=True)
-                removed.append(name)
-            except OSError:
-                continue
-    return removed
+    return _unlink_stale_diags(cands[max(0, int(keep_recent)) :], cutoff_ts, deadline)
 
 
 def _clean_empty_sentinel_children(dp: Path) -> List[Path]:
@@ -106,14 +114,19 @@ def _gc_single_prefix_dir(dp: Path, mtime: float, cutoff_ts: float, remove_empty
     return False
 
 
-def _gc_dir_prefixes(base_dir: Path, cutoff_ts: float, *, prefix: str = "", skip_names: Set[str] = frozenset(), remove_empty: bool = False) -> List[str]:
+def _gc_dir_prefixes(
+    base_dir: Path, cutoff_ts: float, *, prefix: str = "", skip_names: Set[str] = frozenset(),
+    remove_empty: bool = False, max_items: Optional[int] = None, deadline: Optional[float] = None,
+) -> List[str]:
     if not base_dir.is_dir() or is_reparse_entry(base_dir):
         return []
     removed: List[str] = []
     try:
         with os.scandir(base_dir) as it:
             for e in it:
-                if (prefix and not e.name.startswith(prefix)) or e.name.lower() in skip_names:
+                if _budget_exhausted(len(removed), max_items, deadline):
+                    break
+                if _should_skip_prefix_entry(e, prefix, skip_names):
                     continue
                 dp = Path(e.path)
                 if is_reparse_entry(dp) or not e.is_dir(follow_symlinks=False):
@@ -126,10 +139,112 @@ def _gc_dir_prefixes(base_dir: Path, cutoff_ts: float, *, prefix: str = "", skip
     return removed
 
 
-def gc_stale_temp_artifacts(workspace_root: Path, *, max_age_hours: float = 24.0, diag_keep_recent: int = 40) -> Dict[str, Any]:
+def _is_orphan_wal_file_safe_to_gc(wf: Path, cutoff_ts: float) -> bool:
+    try:
+        if float(wf.stat(follow_symlinks=False).st_mtime) > cutoff_ts:
+            return False
+        data = json.loads(wf.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if str(data.get("state", "")).strip().upper() in ("COMMITTED", "COMMITTED_FS", "ABORTED"):
+        return True
+    raw_tgt = str(data.get("target_path", "")).strip()
+    return bool(raw_tgt) and not Path(raw_tgt).exists()
+
+def _try_gc_single_wal_bucket(dp: Path, cutoff_ts: float) -> bool:
+    try:
+        with os.scandir(dp) as it:
+            entries = list(it)
+    except OSError:
+        return False
+    if not entries:
+        return _gc_single_prefix_dir(dp, 0.0, cutoff_ts, True)
+    return safe_remove_dir(dp) if all(e.is_file(follow_symlinks=False) and is_wal_filename(e.name) and _is_orphan_wal_file_safe_to_gc(Path(e.path), cutoff_ts) for e in entries) else False
+
+def _gc_stale_temp_wal_buckets(tmp_root: Path, cutoff_ts: float, protected: Set[str], max_items: int, deadline: Optional[float] = None) -> List[str]:
+    wal_base = tmp_root / "nk_2pc_wal"
+    if not wal_base.is_dir() or is_reparse_entry(wal_base):
+        return []
+    removed: List[str] = []
+    try:
+        with os.scandir(wal_base) as it:
+            for e in it:
+                if _budget_exhausted(len(removed), max_items, deadline):
+                    break
+                dp = Path(e.path)
+                if e.name.lower() != "quarantine" and e.name.lower() not in protected and e.is_dir(follow_symlinks=False) and not is_reparse_entry(dp) and float(e.stat(follow_symlinks=False).st_mtime) <= cutoff_ts and _try_gc_single_wal_bucket(dp, cutoff_ts):
+                    removed.append(e.name)
+    except OSError:
+        return removed
+    return removed
+
+def _gc_stale_flat_files(target_dir: Path, cutoff_ts: float, keep_prefixes: Tuple[str, ...], max_items: int, deadline: Optional[float] = None) -> List[str]:
+    if not target_dir.is_dir() or is_reparse_entry(target_dir):
+        return []
+    removed: List[str] = []
+    try:
+        with os.scandir(target_dir) as it:
+            for e in it:
+                if _budget_exhausted(len(removed), max_items, deadline):
+                    break
+                ep = Path(e.path)
+                if e.is_file(follow_symlinks=False) and not e.name.startswith(keep_prefixes) and not is_reparse_entry(ep) and float(e.stat(follow_symlinks=False).st_mtime) <= cutoff_ts and safe_remove_file(ep):
+                    removed.append(e.name)
+    except OSError:
+        return removed
+    return removed
+
+def _gc_extra_orphan_temp_dirs(tmp_root: Path, cutoff_ts: float, protected: Set[str], max_items: int, deadline: Optional[float] = None) -> List[str]:
+    removed: List[str] = []
+    for pfx in _ORPHAN_TEMP_DIR_PREFIXES:
+        if _budget_exhausted(len(removed), max_items, deadline):
+            break
+        removed.extend(_gc_dir_prefixes(tmp_root, cutoff_ts, prefix=pfx, max_items=max_items - len(removed), deadline=deadline))
+    for sub_name, skip in (("nk_tensor_rsi", protected), ("nk_canary_preswap", frozenset())):
+        if _budget_exhausted(len(removed), max_items, deadline):
+            break
+        removed.extend(f"{sub_name}/{n}" for n in _gc_dir_prefixes(tmp_root / sub_name, cutoff_ts, skip_names=skip, max_items=max_items - len(removed), deadline=deadline))
+    return removed
+
+def _gc_extended_temp_dirs(tmp_root: Path, active_h12: str, cutoff_ts: float, protected: Set[str], max_items: int, deadline: Optional[float] = None) -> Tuple[List[str], List[str], List[str], List[str]]:
+    if is_reparse_entry(tmp_root) or not tmp_root.is_dir():
+        return [], [], [], []
+    boot_keep = (f"session_bootstrap_state_{active_h12}", f".bootstrap_fast_cache_{active_h12}", _PERIODIC_TEMP_GC_STAMP)
+    return (
+        _gc_stale_temp_wal_buckets(tmp_root, cutoff_ts, protected, max_items, deadline=deadline),
+        _gc_stale_flat_files(tmp_root / "nk_hooks", cutoff_ts, _HOOKS_GC_KEEP_PREFIXES, max_items, deadline=deadline),
+        _gc_stale_flat_files(tmp_root / "nk_bootstrap", cutoff_ts, boot_keep, max_items, deadline=deadline),
+        _gc_extra_orphan_temp_dirs(tmp_root, cutoff_ts, protected, max_items, deadline=deadline),
+    )
+
+def maybe_run_periodic_temp_gc(
+    workspace_root: Path, stamp_dir: Path, *, interval_sec: float = _PERIODIC_TEMP_GC_INTERVAL_SEC,
+    max_age_hours: float = 24.0, max_items: int = 128, time_budget_sec: float = 0.25,
+) -> Optional[Dict[str, Any]]:
+    """Esegue la bonifica GC di %TEMP% al piu una volta per intervallo (default 6h)."""
+    stamp = Path(stamp_dir) / _PERIODIC_TEMP_GC_STAMP
+    try:
+        if stamp.is_file() and (time.time() - float(stamp.stat().st_mtime)) < interval_sec:
+            return None
+        ok, _err = atomic_write_json(stamp, {"ts": time.time()}, ensure_parent=True, fsync_data=False)
+        if not ok:
+            return None
+    except OSError:
+        return None
+    return gc_stale_temp_artifacts(workspace_root, max_age_hours=max_age_hours, max_items_per_category=max_items, time_budget_sec=time_budget_sec)
+
+
+def gc_stale_temp_artifacts(
+    workspace_root: Path, *, max_age_hours: float = 24.0, diag_keep_recent: int = 40,
+    max_items_per_category: int = 512, time_budget_sec: Optional[float] = None,
+) -> Dict[str, Any]:
     """Ripulisce artefatti temporanei stantii in TEMP e .staging/lanes/ in modo reparse-safe."""
     ws_res = Path(workspace_root).resolve()
     cutoff_ts = time.time() - max(0.0, float(max_age_hours)) * 3600.0
+    cap = max(1, int(max_items_per_category))
+    deadline = _compute_deadline(time_budget_sec)
     active_h12 = repo_path_hash12(ws_res)
     protected: Set[str] = {active_h12.lower()}
     try:
@@ -142,19 +257,21 @@ def gc_stale_temp_artifacts(workspace_root: Path, *, max_age_hours: float = 24.0
     if is_reparse_entry(tmp_root) or not tmp_root.is_dir():
         diag_rm, base_rm, jrn_rm, sb_rm = [], [], [], []
     else:
-        diag_rm = _gc_diagnostics(tmp_root, active_h12, cutoff_ts, diag_keep_recent)
-        base_rm = _gc_dir_prefixes(tmp_root / "nk_nvme_base_cache", cutoff_ts, skip_names=protected)
-        jrn_rm = _gc_dir_prefixes(tmp_root, cutoff_ts, prefix="nk_2pc_journal_", remove_empty=True)
-        sb_rm = _gc_dir_prefixes(tmp_root, cutoff_ts, prefix="nk_sandbox_")
+        diag_rm = _gc_diagnostics(tmp_root, active_h12, cutoff_ts, diag_keep_recent, deadline=deadline)
+        base_rm = _gc_dir_prefixes(tmp_root / "nk_nvme_base_cache", cutoff_ts, skip_names=protected, max_items=cap, deadline=deadline)
+        jrn_rm = _gc_dir_prefixes(tmp_root, cutoff_ts, prefix="nk_2pc_journal_", remove_empty=True, max_items=cap, deadline=deadline)
+        sb_rm = _gc_dir_prefixes(tmp_root, cutoff_ts, prefix="nk_sandbox_", max_items=cap, deadline=deadline)
+    wal_rm, hk_rm, boot_rm, extra_rm = _gc_extended_temp_dirs(tmp_root, active_h12, cutoff_ts, protected, cap, deadline=deadline)
     try:
         act_lanes = {k.lower() for k in list_active_lanes(ws_res, redact_owner=True).keys()}
     except OSError:
         act_lanes = set()
     lanes_rm = _gc_dir_prefixes(ws_res / ".staging" / "lanes", cutoff_ts + 10**9, skip_names=act_lanes, remove_empty=True)
+    tot = sum(len(x) for x in (diag_rm, base_rm, jrn_rm, sb_rm, lanes_rm, wal_rm, hk_rm, boot_rm, extra_rm))
     return {
-        "diagnostics_removed": diag_rm, "base_cache_removed": base_rm,
-        "journals_removed": jrn_rm, "sandboxes_removed": sb_rm,
-        "lanes_removed": lanes_rm, "total_removed": len(diag_rm) + len(base_rm) + len(jrn_rm) + len(sb_rm) + len(lanes_rm),
+        "diagnostics_removed": diag_rm, "base_cache_removed": base_rm, "journals_removed": jrn_rm,
+        "sandboxes_removed": sb_rm, "lanes_removed": lanes_rm, "wal_buckets_removed": wal_rm,
+        "hooks_files_removed": hk_rm, "bootstrap_files_removed": boot_rm, "orphan_temp_removed": extra_rm, "total_removed": tot,
     }
 
 
@@ -206,7 +323,7 @@ def check_staging_and_temp(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     return {
         "passed": passed, "cleaned_directories": cleaned,
         "parallel_gc": gc_stale_nk_parallel_dirs(max_age_hours=24.0) if auto_fix else None,
-        "temp_gc": gc_stale_temp_artifacts(checker.workspace_root) if auto_fix else None,
+        "temp_gc": gc_stale_temp_artifacts(checker.workspace_root, time_budget_sec=2.0) if auto_fix else None,
         "manifests_exists": checker.manifests_dir.exists(),
         "details": "Staging and stashes hygiene verified." if passed else f"Orphan items: {cleaned}",
     }
