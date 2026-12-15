@@ -24,7 +24,7 @@
     "../.agents/workflows/nk_wave_dispatch.py": "a2e8a17bb1ec9530a4e458173886f5dcf28d5b1f3cac20a35f406793ba9e9705",
     "../.github/ISSUE_TEMPLATE/bug_report.yml": "d5cef1317e5643536361017f51ec8db5f639da64b8212538a2256ad053cd6748",
     "../.github/ISSUE_TEMPLATE/feature_request.yml": "b750f02c3d149da24612846bd11e4fa419cde9d4c0f32b0bd002efd0d14bdedc",
-    "../.github/workflows/ci.yml": "77f0677800de13c46bad4da5526050d48fc22b8d4b77d51227b0d7cd3d41e694",
+    "../.github/workflows/ci.yml": "43625cf922b9bd34c83ba1c984a9e5399fdf2b5facdc925eada9972e0b7e10c2",
     "../nk_genome/00_GENOME_INDEX.md": "36bc22ca79f3066a720fd494913018de421dae688710b4ee8990f92dadb99e8d",
     "../nk_genome/configs/saturation_thresholds.json": "75d3505c99af5499976d3edf4f623a7afc575498e88829c1bfbf93b173f7ac80",
     "../nk_genome/configs/tensor_rsi/agent_cards.json": "371b939f663ce3968ee88096569a393cc8f99359fbbbb13274f61efc40c94fea",
@@ -99,7 +99,7 @@
     "../scripts/_internal/nk_common/lane_registry.py": "b42fea6055c57215c936197b5bb2da6b673ce704bb2a0e8946ccb4ca7104bb05",
     "../scripts/_internal/nk_common/ledger_runtime.py": "cb31d2bad68f2b3863103daa75c0f986ad9113b9229ed69064f8126534b6b83c",
     "../scripts/_internal/nk_common/nvme_base_cache.py": "93c7fd534831270844a2afe8585ca66989d9d50c777ff36ff213dc5a0a4512c5",
-    "../scripts/_internal/nk_common/nvme_storage_guards.py": "2635a21fcbe5bf11a80c2691415e25b32373460f64067dcef4c0d3efc780b4e7",
+    "../scripts/_internal/nk_common/nvme_storage_guards.py": "8d3f5e4e67fb5250c119b93746c542421d25c0ba66e43f79f96fe5c9dd71e389",
     "../scripts/_internal/nk_common/oracle_lock.py": "bb4341c314740a320e94ed818b1daae00041641cea431d8f0e94c7ad8cb0bc79",
     "../scripts/_internal/nk_common/oracle_policy.py": "b661a4831f381c0d50f0e09606d0a74493e039215cffae1a738d92462d96dd3f",
     "../scripts/_internal/nk_common/paths.py": "999d28125ebeedf201c638025436dd7fe38f43c9138d5693cf13483f43d7dfa2",
@@ -255,7 +255,7 @@
     "stress/test_g4_stress.py": "1676b6433ae9389b02242a80c9e739b5d96a83783c11d5aff8a1972084d4321d",
     "stress/test_g5_stress.py": "3280a0f7fa9df761f60a5d1c6dfde8b6efb158f64c99dc7cb317204b788106fc",
     "test_blind_verifier_fast.py": "ecb4c4fbc566b86acc61d9d3a1e6160ab0ff42854ca39d6c353f5b81bea6b5de",
-    "test_g0_fast.py": "f817fe592c366f79e562a7fb8e1457fcc8543fd9764d21d38a725b581ae8ae2e",
+    "test_g0_fast.py": "a5488caa01fa727b6a4a1a50bd2de653a501adc203f812e39972214ed2f022c7",
     "test_g0_integration.py": "27e56498276238458d438e627ed0278f64e01f3fde03a60089c3ac4f8da1e34a",
     "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6",
     "test_g1_fast.py": "49ba19f22b977aad7aaad17314d76e69cdccbc6f0a5b1361a026450bd72147a9",
@@ -266,7 +266,7 @@
     "test_g2_acs_mcp_fast.py": "c373005b20cfa996e89fde30d8441c79fb450bce1446c666e60229966e3e26e7",
     "test_g2_fast.py": "20426ea1e77a3889439e07ce76c09fcfb8b0e5e61795b92795e6f733a6d29ae1",
     "test_g2_hooks_gates_fast.py": "2d9dc520b6571b64f7a41756bc459f7732b0329098b8de30aad44353b95db4ff",
-    "test_g2_integration.py": "e6ad35c05d9170b167454d1b1c57f4eeabb75c5ea6328d0667ee2e598a713d08",
+    "test_g2_integration.py": "496c6738529b43e6c32d3c2ed9467e0f0911253dc480d263611e07c672b84399",
     "test_g2_somega_integration.py": "1090c48fb5f4590c4eb277c853b93114058d7db46e3e401e8850636ff2ed1130",
     "test_g3_fast.py": "d3164f91daf8e1aa92c6b01d652a038e4c7a6fcbe40c839f846116566edc13d7",
     "test_g3_integration.py": "0f393788a914a023037469dbe37c82f33f2e7a617f643196773f998aa2b0b265",
@@ -303,5 +303,5 @@
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "64dd5b20b5936db9587af739d1491d00c2008377b6a72171b25b4e651fa773e0"
+  "combined_sha256": "6fa9cf87d8f602f871c22f91cc3953eb0678a4080a158e8c0a03452ff84801f1"
 }

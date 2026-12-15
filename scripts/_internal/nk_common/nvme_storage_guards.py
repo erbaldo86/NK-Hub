@@ -313,6 +313,7 @@ def _win32_shell_local_appdata() -> Optional[Path]:
 
 
 _ORIG_WIN32_SHELL_APPDATA = _win32_shell_local_appdata
+_INITIAL_XDG_DATA_HOME: str = str(os.environ.get("XDG_DATA_HOME", "")).strip()
 
 def _posix_ex06_temp_roots(*, env: Optional[Mapping[str, str]] = None) -> Tuple[Path, ...]:
     src_env = env if env is not None else os.environ
@@ -352,7 +353,8 @@ def ensure_ex06_dir_permissions(dir_path: Path) -> None:
             os.chmod(p, 0o700)
 
 def _resolve_non_win32_appdata(src_env: Mapping[str, str], env: Any, platform_name: Any, shell_appdata_fn: Any) -> Path:
-    if env is None and platform_name is None and shell_appdata_fn is None and _win32_shell_local_appdata is not _ORIG_WIN32_SHELL_APPDATA and not str(src_env.get("XDG_DATA_HOME", "")).strip():
+    cur_xdg = str(src_env.get("XDG_DATA_HOME", "")).strip()
+    if env is None and platform_name is None and shell_appdata_fn is None and _win32_shell_local_appdata is not _ORIG_WIN32_SHELL_APPDATA and (not cur_xdg or cur_xdg == _INITIAL_XDG_DATA_HOME):
         if (patched := _win32_shell_local_appdata()) is not None:
             return patched
     return _resolve_posix_data_base(env=src_env)

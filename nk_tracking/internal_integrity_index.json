@@ -347,8 +347,8 @@
     "scripts/_internal/nk_common/nvme_storage_guards.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "2635a21fcbe5bf11a80c2691415e25b32373460f64067dcef4c0d3efc780b4e7",
-      "loc": 595
+      "sha256": "8d3f5e4e67fb5250c119b93746c542421d25c0ba66e43f79f96fe5c9dd71e389",
+      "loc": 597
     },
     "scripts/_internal/nk_common/oracle_lock.py": {
       "kind": "internal",

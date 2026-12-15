@@ -269,3 +269,13 @@ Certifies cross-OS CI remediation across all 4 Ubuntu/Windows GitHub Actions mat
 - event_sha256: c0708505f5e41d65a9d34ed879bf9a725ef08e400928c8ac0eb1d5db47082024
 
 Enforced fail-closed POSIX flock 2PC mutex in wal_hygiene.py, fail-closed Win32 handle validation on POSIX in nvme_storage_guards.py, resolved bound path in oracle_lock.py, normalized Windows backslashes in hooks_canary_validator.py, ValueError safety in nk_sovereign_mcp.py, WMI-free probe_environment in preflight.py, cold-start heavy-file LPT sharding in pytest_parallel.py, and cross-platform assertions across 6 test modules with zero skips and 97.56pct mutation kill rate.
+
+## ADR-0028: CI Round-3 Ambient XDG_DATA_HOME Isolation, LF Tail-Scan Parity, and Node-24 Actions
+- status: ACCEPTED
+- date: 2026-12-15
+- supersedes: none
+- invariants: []
+- prev_event_sha256: c0708505f5e41d65a9d34ed879bf9a725ef08e400928c8ac0eb1d5db47082024
+- event_sha256: 480c014fa58fdd67bee381e77932e6d5da4f36ac6cb987116cc7a93207c188d9
+
+Preserved conftest _win32_shell_local_appdata isolation on POSIX when ambient XDG_DATA_HOME is exported in nvme_storage_guards.py (_INITIAL_XDG_DATA_HOME), normalized LF line endings for deterministic 512 KB tail-scan line count (127) in test_g2_integration.py, added unset/ambient/explicit XDG_DATA_HOME coverage in test_g0_fast.py, and updated .github/workflows/ci.yml with Node-24 action SHAs (checkout v6.1.0, setup-python v6.3.0), Windows-only 120s coverage duration ceiling, canonical EX06_HOME without '..' segments, and failure-only clean-room POSIX diagnostics.

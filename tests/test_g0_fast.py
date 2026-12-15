@@ -1083,9 +1083,15 @@ def test_c002_c009_nvme_storage_guards_cloud_and_drive(tmp_path: Path, monkeypat
 
     with monkeypatch.context() as mp:
         mp.setattr(nsg.sys, "platform", "linux")
+        iso_dir = nsg._win32_shell_local_appdata()
         mp.delenv("XDG_DATA_HOME", raising=False)
-        px_guards = (nsg._get_shell32(), nsg._get_kernel32(), nsg._probe_win32_drive_cloud("C:\\"), nsg.resolve_local_appdata_dir().is_dir())
-    assert px_guards == (None, None, False, True)
+        empty_ok = nsg.resolve_local_appdata_dir() == iso_dir
+        mp.setattr(nsg, "_INITIAL_XDG_DATA_HOME", "/var/opt/amb_xdg")
+        mp.setenv("XDG_DATA_HOME", "/var/opt/amb_xdg")
+        amb_ok = nsg.resolve_local_appdata_dir() == iso_dir
+        mp.setenv("XDG_DATA_HOME", "/var/opt/ovr_xdg")
+        px_guards = (nsg._get_shell32(), nsg._get_kernel32(), nsg._probe_win32_drive_cloud("C:\\"), empty_ok, amb_ok, nsg.resolve_local_appdata_dir().name)
+    assert px_guards == (None, None, False, True, True, "ovr_xdg")
     monkeypatch.setattr(nsg, "_get_kernel32", lambda: SimpleNamespace(GetDriveTypeW=lambda d: {"X": 4}.get(str(d)[:1].upper(), 3), GetVolumeInformationW=lambda *_a: False))
     rem_drv, unc_cloud = nsg._probe_win32_drive_cloud("X:\\"), nsg.is_cloud_mount_path("\\\\server\\share\\x")
     nsg._DRIVE_CLOUD_CACHE.clear()

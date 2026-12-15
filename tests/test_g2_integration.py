@@ -299,7 +299,7 @@ def test_g2_int_stop_evidence_resumed_and_idle_guards(tmp_path: Path, monkeypatc
     _append_jsonl(tp, {"type": "COMPACTION", "source": "SYSTEM", "compacted": True}, {"actual_context_tokens": 900})
     res_adv = se._stop_read_tokens_and_epoch(tp, "cid_se")
     big_tp = tmp_path / "big_se.jsonl"
-    big_tp.write_text((json.dumps({"input_tokens": 42, "pad": "a" * 4096}) + "\n") * 140, encoding="utf-8")
+    big_tp.write_text((json.dumps({"input_tokens": 42, "pad": "a" * 4096}) + "\n") * 140, encoding="utf-8", newline="\n")
     res_big = se._stop_read_tokens_and_epoch(big_tp, "cid_big")
 
     fake_tp = tmp_path / "sub_tp.jsonl"
@@ -318,7 +318,7 @@ def test_g2_int_stop_evidence_resumed_and_idle_guards(tmp_path: Path, monkeypatc
     rc_sh = se._emit_stop_warn_or_retry(SimpleNamespace(shadow=True, enforce_stop=False, native_contract=True, event="Stop"), r_file, "h", "w", lambda p: json.loads(p.read_text(encoding="utf-8")), lambda *_a: None, lambda _p: False, lambda *a: sh_calls.append(a), "c_s")
     assert res_same == (500, 2, 1)
     assert res_adv == (900, 1, 2)
-    assert res_big == (42, 126, 0)
+    assert res_big == (42, 127, 0)
     assert (se._stop_is_batch_mutex_or_wal_busy([repo]), unlink_fail, rc_sh, len(sh_calls), not (hooks_dir / "stop_ckpt_cid_c.json").exists()) == (True, False, 0, 1, True)
 
 
