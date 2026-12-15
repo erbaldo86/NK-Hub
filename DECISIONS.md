@@ -1,0 +1,251 @@
+# Architectural Decision Records (NK Hub)
+
+## ADR-0001: NK_Hub v10.0-Sovereign-Lean Dual-Track ADR and RSI Architecture
+- status: ACCEPTED
+- date: 2026-12-11
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/adr_engine.py"},{"type":"require_file","path":"scripts/_boot.py"},{"type":"max_loc","glob":"scripts/*.py","max":600}]
+- prev_event_sha256: 0000000000000000000000000000000000000000000000000000000000000000
+- event_sha256: b1fe935a1cd43b08283dfd2149b2433fb66356b0ad5ef963527a04f394f67136
+
+Adopts v10.0-Sovereign-Lean: 3-lane governance, 17 top-level scripts with _boot.py, 6 skills / 4 native agents / 2 profiles / 3 unified locks, C4 full-TCB governance_lock HMAC, isolated FE shadow cache, RepoRole boundary security, Dual-Track ADR+RSI with 4 G_hard invariants and 5-layer PI shield.
+
+## ADR-0002: Unified Local NTFS Workspace Migration (C:\Antigravity) with DR and RSI Certification
+- status: ACCEPTED
+- date: 2026-12-11
+- supersedes: none
+- invariants: []
+- prev_event_sha256: b1fe935a1cd43b08283dfd2149b2433fb66356b0ad5ef963527a04f394f67136
+- event_sha256: cca6a03926e8845e1529e3671494bc0d617900d1d5c72c155f79e9a1c5a522dd
+
+Migrates the unified Antigravity workspace (NK_Hub, NK Proget/Locale, NK Proget/Online RO, NK_External_Projects, data, .agents) from virtual FAT32 Google Drive (G:\Il mio Drive\) to local NTFS C:\Antigravity\ without junctions or symlinks. Eliminates cloud-FS I/O bottlenecks, enables native NTFS CoW hardlinks for Grid-7, aligns NK Proget with Antigravity.code-workspace and tier_classifier, preserves G:\ untouched as cold Disaster Recovery backup, commits and pushes NK-GEN-10.0.0 to GitHub, and provides a 1-click Desktop shortcut.
+
+## ADR-0003: Permanent 4-Stratum TEMP Isolation, Bounded O(1) WAL Hygiene and Periodic Self-Healing GC
+- status: ACCEPTED
+- date: 2026-12-11
+- supersedes: none
+- invariants: []
+- prev_event_sha256: cca6a03926e8845e1529e3671494bc0d617900d1d5c72c155f79e9a1c5a522dd
+- event_sha256: 890fa51ea4ea9ea9f9131486a4794656d86a265d22f32a746fc6c47a77fabb42
+
+Adopt a 4-stratum permanent defense against Windows TEMP bloat and cold-bootstrap regression: (1) isolate TEMP, TMP, TMPDIR and NK_HOOKS_TEMP_DIR inside mutation-gate and 2PC pre-swap canary sandboxes, (2) prevent WriteAheadLogManager read/purge empty-bucket creation and prune emptied buckets on recover(), (3) bound wal_hygiene temp-bucket scans to <=256 buckets and <=0.35s with inline empty-bucket pruning, and (4) run rate-limited 6h self-healing GC across nk_2pc_wal, nk_hooks, nk_bootstrap and orphan nk_* directories on cold bootstrap while preserving warm Fast-Pass latency.
+
+## ADR-0004: Clean-Room Audit Remediation, Scope-5 Hardening & Zero-Staging Parity
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 890fa51ea4ea9ea9f9131486a4794656d86a265d22f32a746fc6c47a77fabb42
+- event_sha256: 70ba78de1257ca2fe4429beeead1e5ff2e44456a37258848457b76a2a063af8b
+
+Applies objective external audit findings across NK Hub core: removes dead legacy modules, hardens nk_sovereign_mcp self-integrity startup diagnostics, eliminates duplicate staging/registry drift, preserves G:\Il mio Drive\Antigravity read-only cold DR backup at 53ae9e7, and aligns CI and installers.
+
+## ADR-0005: Hybrid Certification Architecture Layer-1 Lean Kernel and Layer-2 Blind Verifier Panel
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 70ba78de1257ca2fe4429beeead1e5ff2e44456a37258848457b76a2a063af8b
+- event_sha256: b1b38fd83430d37924d151e1f2b99b39344fbe208239964150cc5a6f1ffdd006
+
+Replaces unbounded Golden test accumulation with a two-layer certification model. Layer-1 enforces deterministic invariants via a Lean Kernel Grid-7 portfolio (80..350 tests, currently 335/335 PASS in 21.923s covering 95/95 contracts, Schema v4 duration ceiling <= 25.0s, monkeypatch_density <= 0.50, and QBM coverage floors >= 92.18/85.52/90.27%). Layer-2 instantiates isolated read-only NK-RSI-Auditor verifier subagents with fresh context and prompt-injection neutralization (min_quorum >= 2).
+
+## ADR-0006: Unified NK Hub Release Branding and Backward-Compatible ABI
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: []
+- prev_event_sha256: b1b38fd83430d37924d151e1f2b99b39344fbe208239964150cc5a6f1ffdd006
+- event_sha256: 8e0d4de67bcb33218db5d8021250cb9067e7ff2e086858323e38df5463607261
+
+Consolidates product branding to NK Hub across documentation, PATCH_NOTES, genome index, CI workflow, and NK_Hub_OneClick_Package.zip while preserving technical backward compatibility for the NK_Hub directory, legacy trigger phrases, Core ABI 1.0.0-Generation, and model profiles generation/standard.
+
+## ADR-0007: WS-1 Off-Repo EX-06 Governance Seal (gov-seal-v1), Pure SHA-256 Manifest (gov-manifest-v2) & Release Packager
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_common/governance_seal.py"},{"type":"require_file","path":"scripts/_internal/nk_common/release_packager.py"}]
+- prev_event_sha256: 8e0d4de67bcb33218db5d8021250cb9067e7ff2e086858323e38df5463607261
+- event_sha256: 8dc56fb342771f6c9fa53aeb3d3a44960ad940c66dd8fbc550e15f76ba6e6832
+
+Adopts off-repo EX-06 sidecar seal gov-seal-v1 and pure SHA-256 gov-manifest-v2 (including ../.agents/plugins/nk-gate/hooks.json, forbidding inline HMAC fields), unifies require_hmac across all 11 call-sites, eliminates prev_dur duration spoofing in QBM and CI, hardens install.ps1/install.sh with clean-room CI verification, and adds deterministic --build-release-zip.
+
+## ADR-0008: WS-2 External SaaS & Polyglot E2E Support (TIER_C Canary, RepoRole Push, Scaffolder & AST Mapper)
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/win32_2pc_engine/external_tier_rules.py"},{"type":"require_file","path":"scripts/_internal/win32_2pc_engine/hooks_canary_validator.py"},{"type":"require_file","path":"scripts/_internal/nk_sovereign_mcp/git_push_ops.py"},{"type":"require_file","path":"scripts/_internal/external_project_scaffolder/templates.py"}]
+- prev_event_sha256: 8dc56fb342771f6c9fa53aeb3d3a44960ad940c66dd8fbc550e15f76ba6e6832
+- event_sha256: c33f65f0eee2b35f026045834ea8084410e335e704c131b943a97643111a2c89
+
+Enables native external-app TIER_C pre-swap/post-swap canary validation, RepoRole-aware nk_git_push with secret hygiene blocking .env/private keys, polyglot scaffolder (--template python|node-ts|fullstack emitting nk_project.json without empty scripts/), polyglot resolve_coverage_source + GT-14 probes, frontend staging cache (nk_fe_cache for frontend/pnpm/yarn/npm), and TypeScript/SQL/Prisma/lane support in ast_repo_mapper.
+
+## ADR-0009: WS-3 Work-Conserving Budgeted TEMP GC, Streaming Min-Heap & Adaptive Stamp (--preflight gc-drain)
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_session_bootstrap/temp_gc.py"}]
+- prev_event_sha256: c33f65f0eee2b35f026045834ea8084410e335e704c131b943a97643111a2c89
+- event_sha256: 3b1e12887682ebb88ebe15d255c807b77aa2b60ea27468bef1a41fb05b4960eb
+
+Replaces monolithic temp cleanup with deterministic budget-sliced temp_gc.py using O(K) streaming min-heap retention (dast_last/pytest_last K=10, repo_map/cov K=3), TTL expiration for l0_gate_*/session_start_cache_* (72h) and browser_loopback_* (600s), single-pass os.scandir, adaptive post-GC stamp (60s/21600s), fail-closed .staging/lanes scanning without synthetic offsets, and --preflight gc-drain CLI.
+
+## ADR-0010: WS-4 TCB Hardening (Verified Source Loader, No-Bytecode), Holdout AST Anti-Weakening & Grant Tightening
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/dast_sandbox_runner/holdout_verify.py"},{"type":"require_file","path":"scripts/_internal/nk_common/session_grant_store.py"}]
+- prev_event_sha256: 3b1e12887682ebb88ebe15d255c807b77aa2b60ea27468bef1a41fb05b4960eb
+- event_sha256: d713a9cfcfbfa97db16cacece245f8c5e4d4db5f9229bad97301af7b9cc3f518
+
+Closes 5 TCB flaws in nk_sovereign_mcp.py via _VerifiedSourceLoader anti-TOCTOU RAM loading, .pyc rejection, removal of NK_GOVERNANCE_HMAC_KEY_PATH, temp-confined NK_TEST_EX06_ROOT, POSIX ~/.local/share/nk_hub 0o700/0o600, and locked hooks.json. Hardens holdout_verify.py (NOT_APPLICABLE_EXTERNAL_APP, per-lock policies STRICT_IMMUTABLE/GOVERNANCE_STRICT/TESTS_AST_GUARDED, AST anti-weakening) and removes broad bypasses from session_grant_store.py.
+
+## ADR-0011: WS-5 Hook Latency <80ms, Stop Superset, 3-Lane FAST_LOCAL Wiring, Session-Isolated Auto-Checkpoint & ADR Hardening
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_hook_gate/pregate_fast.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/pregate_stop.py"}]
+- prev_event_sha256: d713a9cfcfbfa97db16cacece245f8c5e4d4db5f9229bad97301af7b9cc3f518
+- event_sha256: 4fe3393094efa71e4c8b5855ca822cb8c97b8358bc73bf7a73321d1c9fdca13a
+
+Adds Mode D Q&A PreInvocation allowlist, <80ms read-only fast-path on NK_Hub/, Stop superset + fastguard idle skip, end-to-end 3-Lane/FAST_LOCAL wiring preserving C7, sanitize_adr_for_prompt in router and handoff, session_only=True auto-checkpoint isolation for active_context.md, and 6 hardening fixes in adr_engine.py (segment-aware glob, NTFS junction 0x400, zero-ADR/invalid-status rejection, extended forbid_import, --lane-id).
+
+## ADR-0012: WS-6 Fail-Honest Polyglot AppSec, Browser Loopback HMAC Sandbox, Oracle Pentad Doc Policy & Playwright C6
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/ast_guard_validator/appsec_engine.py"},{"type":"require_file","path":"scripts/_internal/ast_guard_validator/polyglot_adapters.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/browser_loopback_state.py"},{"type":"require_file","path":"scripts/_internal/nk_common/oracle_policy.py"},{"type":"require_file","path":"scripts/_internal/dast_sandbox_runner/playwright_c6_runner.py"}]
+- prev_event_sha256: 4fe3393094efa71e4c8b5855ca822cb8c97b8358bc73bf7a73321d1c9fdca13a
+- event_sha256: 9932c1ddb7eebe81040b9107abe4d9ddc18eb01c7f5d64560fb72e3ae45b4fd9
+
+Wires honest 3-state AppSec and polyglot lint (--appsec, --polyglot-lint, --strict-appsec emitting UNVERIFIED/TOOL_MISSING, never silent fake passed: True), enforces HMAC-signed 600s browser loopback sessions in %TEMP%\nk_hooks blocking port 5387/CDP/DB/external origins, centralizes ORACLE_EXCLUDED_GENOME_DOCS unlocking the 4 Pentad docs in lock_refreeze.py and oracle_and_grounding.py, and wires playwright_c6_runner.py with honest UNVERIFIED status.
+
+## ADR-0013: WS-7 Anti-Goodhart AST Guard, Blind Verifier Panel Wiring, QBM Schema v4.1 ([120..500], <=25.0s) & Honest Test Decomposition
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: ADR-0005
+- invariants: [{"type":"require_file","path":"scripts/_internal/ast_guard_validator/anti_goodhart_rules.py"},{"type":"require_file","path":"scripts/_internal/rsi_convergence_engine/blind_verifier_panel.py"},{"type":"require_file","path":"scripts/_internal/quality_baseline_manager/profile_bounds.py"}]
+- prev_event_sha256: 9932c1ddb7eebe81040b9107abe4d9ddc18eb01c7f5d64560fb72e3ae45b4fd9
+- event_sha256: 45e061d126f8f88f99c45971082caa5e01733650c3bc9b8ce39fdad8001a5d13
+
+Enforces unconditional Anti-Goodhart AST checks (QD-TEST-HELPER-MAX-LOC=50, QD-TEST-ASSERT-WRAPPER, QD-TEST-PACKED-ASSERT, transitive QD-TEST-MONKEYPATCH-CAP including custom context managers) across tests/*.py, wires blind_verifier_panel.py into QBM, RSI CLI, Gate 6, GT-14 and CI, upgrades QBM to Schema 4.1 (hub_lean [120..500], external_app [1..100000], <= 25.0s, --duration-ceiling-s, mandatory monkeypatch_density <= 0.50), and decomposes tests/test_g0..g6_fast.py honestly to 495 tests with zero Goodhart debt.
+
+## ADR-0014: WS-8 Architectural De-Debt (host_adapter Wiring, _boot Facades, SBFL Tri-Pass, Registry & DI Sovereign Fakes)
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_common/host_adapter.py"},{"type":"require_file","path":"tests/fakes/sovereign_fakes.py"},{"type":"max_loc","scope_glob":"scripts/**/*.py","limit":600}]
+- prev_event_sha256: 45e061d126f8f88f99c45971082caa5e01733650c3bc9b8ce39fdad8001a5d13
+- event_sha256: c2a7276b96db34476916cf1de85bca64a8bfe36fcf32553f366eb6fccfdbc5f0
+
+Wires host_adapter.py across all 14 production callers, migrates remaining 12 facade scripts onto scripts/_boot.py, removes dead SBFL code and wires --tri-pass + AST def_use_weights, fixes registry_core.py (include_tests=False), standardizes DEFAULT_MILESTONE_ID="NK-HUB-1.0.0-UNIFIED-RELEASE", introduces DI seams with tests/fakes/sovereign_fakes.py, and locks the scripts/**/*.py <= 600 LOC architectural invariant.
+
+## ADR-0015: Unified External App Polyglot Layout (python, fullstack, node-ts), Windows Package-Manager Resolution & Nested TIER_C
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_common/project_layout.py"},{"type":"require_file","path":"scripts/_internal/win32_2pc_engine/external_tier_rules.py"}]
+- prev_event_sha256: c2a7276b96db34476916cf1de85bca64a8bfe36fcf32553f366eb6fccfdbc5f0
+- event_sha256: f600b6c6bad6d3bcd79c7f15a7f8aa59c7a795d9208f2c41b37fcd1608404de3
+
+Unifies external app discovery via nk_common/project_layout.py (nk_project.json + backend/frontend/web/client/src layout) across nvme_base_cache, gt14_probes, benchmark_runner, e2e_and_audit, holdout_verify and platform_runner; resolves npm/pnpm/yarn via shutil.which with shell=False on Windows, confines pnpm symlinks, removes fake unit_tests_total:1 seeding on node-ts/fullstack templates, excludes node_modules/.next/dist/build in scans/repo-map with lane-aware cache keys, and classifies nested config manifests as TIER_C.
+
+## ADR-0016: Permanent Anti-Bias LLM Routines (DEAD_NEW_CODE, Schema v4.2 [120..1050], Honest Tri-State & QD-SILENT-FAIL-OPEN)
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/ast_guard_validator/dead_code_guard.py"},{"type":"require_file","path":"scripts/_internal/ast_guard_validator/anti_goodhart_rules.py"},{"type":"require_file","path":"scripts/_internal/nk_common/prompt_routing_rules.py"}]
+- prev_event_sha256: f600b6c6bad6d3bcd79c7f15a7f8aa59c7a795d9208f2c41b37fcd1608404de3
+- event_sha256: 541245d43de0a82f6109eb85ada743ebd2a5162cbf0801cfdf9c2513d2b72900
+
+Embeds 3 permanent anti-bias LLM routines directly into existing guards: (1) diff-aware DEAD_NEW_CODE reachability check in dead_code_guard.py wired into ast_guard_validator; (2) QBM Schema v4.2 ([120..1050] preserving v4.1 <=500, 25.0s non-cov / 60.0s cov_pass ceiling, mandatory real monkeypatch_density <=0.50 closing @pytest.fixture and direct global mutations, QD-TEST-LAMBDA-TABLE/QD-TEST-FOR-ASSERT-PACK, dismantling mega-fixtures/lambda tables into 792 granular tests); (3) honest tri-state PASS|PASS_WITH_UNVERIFIED|UNVERIFIED|FAIL across DAST/AppSec/polyglot/ratchet plus QD-SILENT-FAIL-OPEN AST guard and shared Q&A/write-verb SSOT in prompt_routing_rules.py.
+
+## ADR-0017: Official Unified NK Hub Release (NK-HUB-1.0.0, Core ABI 1.0.0-Generation), Win32 Resilient Cache & Blind RSI Convergence
+- status: ACCEPTED
+- date: 2026-12-12
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_session_bootstrap/temp_gc_diag.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/stop_evidence.py"},{"type":"max_loc","scope_glob":"scripts/**/*.py","limit":600}]
+- prev_event_sha256: 541245d43de0a82f6109eb85ada743ebd2a5162cbf0801cfdf9c2513d2b72900
+- event_sha256: 5da66597a77ead31118cf157b0886a30ccde0f148651ee4111d2e31585591eb6
+
+Freezes the consolidated NK Hub 1.0.0 core preserving Core ABI 1.0.0-Generation, NK_Hub/ layout, generation/standard profiles and legacy triggers; ships recursive temp_gc_diag.py cleanup, wired stop_evidence/_can_skip_idle_ckpt, browser loopback/port hardening, external SAST repo_hash12 binding, Win32 retry on session cache read/replace with per-key Commit Train mutex, and blind RSI-1..RSI-3 convergence (17/17 CI, 3/3 external E2E templates, 0 P0, 0 P1, 100.0% integrity score).
+
+## ADR-0018: Vibe Coding 1.1.0 Foundation: Tri-State Alignment, Intake Catalog TCB & Presenter Split
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"require_file","path":"nk_genome/configs/vibe_intake_catalog.json"}]
+- prev_event_sha256: 5da66597a77ead31118cf157b0886a30ccde0f148651ee4111d2e31585591eb6
+- event_sha256: ed4bf4c30908170d1400c16485194758cebb73dcfbe0123e1754e1651a969f9d
+
+Establishes Vibe Coding 1.1.0 foundations on branch feat/nk-vibe-1.1.0: aligns honest PASS_WITH_UNVERIFIED tri-state across DAST, guards_ratchet, handlers_exec, report_sanitizers, and mcp_batch, hardens R4 utf-8-sig and multi-target external AST root detection, registers TCB catalog nk_genome/configs/vibe_intake_catalog.json across governance_seal and nk_sovereign_mcp, splits vibe_presenter.py from envelope_builder.py, and extends MetaPromptGateContract with ux_mode/mission_kind/intake preserving backward compatibility.
+
+## ADR-0019: Vibe Coding 1.1.0 Monotonic Polyglot Intake Compiler & Zero-Mock IDOR Templates
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/vibe_sprint_router/intake_compiler.py"}]
+- prev_event_sha256: ed4bf4c30908170d1400c16485194758cebb73dcfbe0123e1754e1651a969f9d
+- event_sha256: 31e18647019a740a0d4c273f04eceb54825548159b349a73534d6f6f82a647f9
+
+Adds monotonic polyglot intake_compiler.py (strictly using adr_engine 4 legal invariant types, M1 TIER_C vs M2 TIER_A dual-target routing, REFINE-A supersede guard, HMAC intake_seal) plus opt-in zero-mock IDOR guard/test templates in security_templates.py and nk_trace pytest markers.
+
+## ADR-0020: AppSec Doctor, Intake Traceability and Blind Panel Promises
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/nk_appsec_doctor.py"}]
+- prev_event_sha256: 31e18647019a740a0d4c273f04eceb54825548159b349a73534d6f6f82a647f9
+- event_sha256: 012eefba4108354554bfb808347607defc546d713ab8375c61dbc81fbb6062af
+
+Enables trace_enabled, adds RO intake_trace and monkeypatch_density audit in RSI/MCP/Blind Panel, adds Windows WSL Semgrep fallback to UNSUPPORTED_OS_WINDOWS, and adds RO+confirm-gated nk_appsec_doctor.py.
+
+## ADR-0021: Zero-Friction Onboarding, Exact STT nkab Alias and VSR Short-Circuit
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"max_loc","scope_glob":"scripts/vibe_sprint_router.py","limit":600},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/*.py","limit":600},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/intent_track_classifier.py","module":"adr_engine"}]
+- prev_event_sha256: 012eefba4108354554bfb808347607defc546d713ab8375c61dbc81fbb6062af
+- event_sha256: 54dd5b9549e0199e89deb64eee4fd923dbc33f500bf4dc6d09c6634a0be91613
+
+Preserves ONBOARDING_TRIGGERS (16) while adding ONBOARDING_ALIASES (nk hub, nk_hub, nkab) and ALL_ONBOARDING_TRIGGERS; normalizes nkab to nk hub strictly on exact whole-prompt match; short-circuits pure onboarding before DECISIONS.md/mission_intake; fixes 1-word _SHELL_META_TOKENS bypass and [0]..[4] dashboard selector; restores Zero-Discovery directives in .agents/.
+
+## ADR-0022: Bounded O(1) Cold Bootstrap, Dry-Run Temp GC and Live EX-06 Governance Seal
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_session_bootstrap/temp_gc_diag.py"},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py","module":"nk_sovereign_mcp"},{"type":"max_loc","scope_glob":"scripts/nk_session_bootstrap.py","limit":600}]
+- prev_event_sha256: 54dd5b9549e0199e89deb64eee4fd923dbc33f500bf4dc6d09c6634a0be91613
+- event_sha256: b2bdb10f9880e9bd8b51089a2ba115c4d7eb082966649ad457c82ebe43ba52e1
+
+Bounds latest_tree_mtime with deadline, max_entries=64 and max_depth=3 failing safe to time.time(); fixes gc-drain --check-only dry_run=True; applies exponential backoff (60s..21600s) on GC stamp; combines transcript tail scans into one 64KB backward pass; checks governance_lock.json EX-06 gov-seal-v1 live on every SessionStart via nk_common/governance_seal.py without importing nk_sovereign_mcp while excluding only volatile nk_tracking subdirs.
+
+## ADR-0023: Sub-80ms Hook Fast-Paths, Lazy write_gate and O(dir) Sovereign MCP TCB
+- status: ACCEPTED
+- date: 2026-12-13
+- supersedes: none
+- invariants: [{"type":"forbid_import","scope_glob":"scripts/nk_hook_gate.py","module":"difflib"},{"type":"max_loc","scope_glob":"scripts/nk_hook_gate.py","limit":600},{"type":"max_loc","scope_glob":"scripts/nk_sovereign_mcp.py","limit":600}]
+- prev_event_sha256: b2bdb10f9880e9bd8b51089a2ba115c4d7eb082966649ad457c82ebe43ba52e1
+- event_sha256: e415f72a198cca1a31d1992cd3c852b0c12352c1dc3efad4f0a2ed08763ba38c
+
+Replaces import json with fail-closed dup-key/depth<=32 _json.scanstring inline parser, restricts nk_tracking RO allowlist strictly to read_file/view_file on active_context.md/quality_baseline.json/reports_and_briefs, enables inline clean-idle Stop fast-allow synced to profile Z0 thresholds, defers heavy write_gate and nk_sovereign_mcp handler imports after full C4 RAM pinning, memoizes ancestor reparse per single _verify_self_integrity pass, and uses LF-first single-pass SHA-256.
+
+## ADR-0024: Audit Remediation Waves R3..R5, Honest QBM v4.2 and Grid G2 Rebalance
+- status: ACCEPTED
+- date: 2026-12-14
+- supersedes: none
+- invariants: []
+- prev_event_sha256: e415f72a198cca1a31d1992cd3c852b0c12352c1dc3efad4f0a2ed08763ba38c
+- event_sha256: b9314ce9aadabdd41a3cb187616b61e3418646ceb7ce99b610fba7c55c3883ca
+
+Certifies Waves R3..R5 remediation on fix/nk-hub-1.1.1-audit-remediation with honest QBM v4.2 60s ceiling, dead_code_guard eviction, Win32/POSIX flake isolation, T2 Grid-7 cap rebalance (G2->G4, 95/95 contracts), and Blind Panel full-diff snapshots.
+
+## ADR-0025: Full Ecosystem Audit Cleanup, Fail-Closed Parity and Grid-7 Coverage Hardening
+- status: ACCEPTED
+- date: 2026-12-14
+- supersedes: none
+- invariants: []
+- prev_event_sha256: b9314ce9aadabdd41a3cb187616b61e3418646ceb7ce99b610fba7c55c3883ca
+- event_sha256: b70088770140ccb48946db6f8dc267f09b090d6a22cee352a469a3e1dead104c
+
+Certifies full NK Hub W0..W2 audit cleanup on lane nkhub_rem: fail-closed tri-state test parity, snapshot repo_root resolution fix, MCP strict_ci passthrough fix, Bandit 18/19 triage, FLASH 350 token cap, cross-OS installer fixes, 894/894 Grid-7 suite (92.90% stmt, 86.54% true_branch, 91.05% combined), and Genome/setup doc alignment.

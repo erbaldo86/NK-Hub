@@ -1,0 +1,511 @@
+{
+  "archived_from": "nk_tracking/quality_baseline.json",
+  "checkpoint": "NK-GEN-9.1.0-CLEAN-CHECKPOINT",
+  "entries_count": 26,
+  "history": [
+    {
+      "timestamp": "2026-11-22T21:08:00.000000",
+      "milestone": "NK-GEN-2.0.0-W1",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 522,
+        "unit_tests_total": 522,
+        "unit_tests_passed": 522,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 70.43,
+        "statement_coverage_pct": 89.29,
+        "true_branch_coverage_pct": 80.09,
+        "combined_coverage_pct": 86.56,
+        "sast_critical_violations": 0
+      }
+    },
+    {
+      "timestamp": "2026-11-23T01:52:21.904562",
+      "metrics": {
+        "total_golden_tests": 274,
+        "unit_tests_total": 274,
+        "unit_tests_passed": 274,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 22.03,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.92,
+        "true_branch_coverage_pct": 82.94,
+        "combined_coverage_pct": 88.55
+      },
+      "reason": "NK-GEN-2.0.0-W2-SUBMODULAR-PYRAMID"
+    },
+    {
+      "timestamp": "2026-11-23T05:55:31.000000",
+      "milestone": "NK-GEN-2.0.0-W3",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 286,
+        "unit_tests_total": 286,
+        "unit_tests_passed": 286,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 20.95,
+        "statement_coverage_pct": 90.94,
+        "true_branch_coverage_pct": 83.0,
+        "combined_coverage_pct": 88.59,
+        "sast_critical_violations": 0
+      }
+    },
+    {
+      "timestamp": "2026-11-23T15:00:35.938824",
+      "metrics": {
+        "total_golden_tests": 319,
+        "unit_tests_total": 319,
+        "unit_tests_passed": 319,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 20.14,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.21,
+        "true_branch_coverage_pct": 83.38,
+        "combined_coverage_pct": 88.91
+      },
+      "reason": "NK-GEN-2.1.0-W6"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:50.197117",
+      "metrics": {
+        "total_golden_tests": 355,
+        "unit_tests_total": 355,
+        "unit_tests_passed": 355,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 17.3,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.41,
+        "true_branch_coverage_pct": 83.6,
+        "combined_coverage_pct": 89.14
+      }
+    },
+    {
+      "timestamp": "2026-11-24T12:38:39.649998",
+      "milestone": "NK-GEN-3.0.1-PROGET-MIGRATION",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 362,
+        "unit_tests_total": 362,
+        "unit_tests_passed": 362,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 26.445,
+        "statement_coverage_pct": 91.44,
+        "true_branch_coverage_pct": 83.69,
+        "combined_coverage_pct": 89.18,
+        "sast_critical_violations": 0
+      }
+    },
+    {
+      "timestamp": "2026-11-24T17:05:27.012804",
+      "metrics": {
+        "total_golden_tests": 380,
+        "unit_tests_total": 380,
+        "unit_tests_passed": 380,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 24.54,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.2,
+        "true_branch_coverage_pct": 83.29,
+        "combined_coverage_pct": 88.9
+      },
+      "reason": "NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN"
+    },
+    {
+      "timestamp": "2026-11-24T18:15:30.308078",
+      "metrics": {
+        "total_golden_tests": 383,
+        "unit_tests_total": 383,
+        "unit_tests_passed": 383,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 24.83,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.24,
+        "true_branch_coverage_pct": 83.4,
+        "combined_coverage_pct": 88.97
+      },
+      "reason": "NK-GEN-3.0.2-FORENSIC-HARDENING-CLEAN"
+    },
+    {
+      "timestamp": "2026-11-24T20:30:37.553815",
+      "metrics": {
+        "total_golden_tests": 384,
+        "unit_tests_total": 384,
+        "unit_tests_passed": 384,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 20.0,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.25,
+        "true_branch_coverage_pct": 83.43,
+        "combined_coverage_pct": 88.98
+      }
+    },
+    {
+      "timestamp": "2026-11-25T11:20:54.481917",
+      "metrics": {
+        "total_golden_tests": 403,
+        "unit_tests_total": 403,
+        "unit_tests_passed": 403,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.76,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.24,
+        "true_branch_coverage_pct": 83.46,
+        "combined_coverage_pct": 88.98
+      },
+      "reason": "NK-GEN-3.0.2-HOOK-GATE-R9-R10"
+    },
+    {
+      "timestamp": "2026-11-25T11:24:51.914275",
+      "metrics": {
+        "total_golden_tests": 385,
+        "unit_tests_total": 385,
+        "unit_tests_passed": 385,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 19.35,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.28,
+        "true_branch_coverage_pct": 83.5,
+        "combined_coverage_pct": 89.01
+      },
+      "reason": "Ripristino baseline produzione Round 10 (385 test) escludendo 18 test M1 non promossi in .staging/"
+    },
+    {
+      "timestamp": "2026-11-25T12:51:27.993803",
+      "metrics": {
+        "total_golden_tests": 403,
+        "unit_tests_total": 403,
+        "unit_tests_passed": 403,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 18.64,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.2,
+        "true_branch_coverage_pct": 83.44,
+        "combined_coverage_pct": 88.95
+      }
+    },
+    {
+      "timestamp": "2026-11-25T16:20:44.170596",
+      "metrics": {
+        "total_golden_tests": 426,
+        "unit_tests_total": 426,
+        "unit_tests_passed": 426,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 20.28,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.22,
+        "true_branch_coverage_pct": 83.47,
+        "combined_coverage_pct": 88.98
+      }
+    },
+    {
+      "timestamp": "2026-11-25T22:18:17.344564",
+      "metrics": {
+        "total_golden_tests": 461,
+        "unit_tests_total": 461,
+        "unit_tests_passed": 461,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 26.04,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.36,
+        "true_branch_coverage_pct": 83.71,
+        "combined_coverage_pct": 89.16
+      }
+    },
+    {
+      "timestamp": "2026-11-26T00:45:46.776325",
+      "metrics": {
+        "total_golden_tests": 505,
+        "unit_tests_total": 505,
+        "unit_tests_passed": 505,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 21.91,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.43,
+        "true_branch_coverage_pct": 83.89,
+        "combined_coverage_pct": 89.25
+      }
+    },
+    {
+      "timestamp": "2026-11-26T13:40:41.746479",
+      "metrics": {
+        "total_golden_tests": 545,
+        "unit_tests_total": 545,
+        "unit_tests_passed": 545,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 21.41,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 91.41,
+        "true_branch_coverage_pct": 84.04,
+        "combined_coverage_pct": 89.3
+      }
+    },
+    {
+      "timestamp": "2026-11-26T20:06:00.000000",
+      "milestone": "NK-GEN-5.0.0-GRID7",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 107,
+        "unit_tests_total": 107,
+        "unit_tests_passed": 107,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 12.38,
+        "statement_coverage_pct": 64.89,
+        "true_branch_coverage_pct": 47.1,
+        "combined_coverage_pct": 59.77,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.0.0 Grid-7 clean-slate recalibration, 4-worker latency optimization and SSOT docs sync"
+    },
+    {
+      "timestamp": "2026-11-26T22:00:00.000000",
+      "milestone": "NK-GEN-4.1.6-POST-V4-HARDENING",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 138,
+        "unit_tests_total": 138,
+        "unit_tests_passed": 138,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 14.88,
+        "statement_coverage_pct": 65.83,
+        "true_branch_coverage_pct": 48.46,
+        "combined_coverage_pct": 60.84,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-4.1.6-POST-V4-HARDENING: 14-script post-V4 hardening, ast_alias_guard.py and Grid-7 138-test sync"
+    },
+    {
+      "timestamp": "2026-11-27T00:08:00.000000",
+      "milestone": "NK-GEN-5.0.1-OPT-MERGED",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 161,
+        "unit_tests_total": 161,
+        "unit_tests_passed": 161,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 14.54,
+        "statement_coverage_pct": 67.72,
+        "true_branch_coverage_pct": 50.82,
+        "combined_coverage_pct": 62.86,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.0.1-OPT-MERGED: Grid-7 mutation hardening (5/5 targets), +23 fast tests (161 total) & coverage +2.36% branch"
+    },
+    {
+      "timestamp": "2026-11-28T17:50:17.758665",
+      "milestone": "NK-GEN-5.1.0-STRESS-HARDENING",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 586,
+        "unit_tests_total": 586,
+        "unit_tests_passed": 586,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 20.7,
+        "statement_coverage_pct": 82.63,
+        "true_branch_coverage_pct": 70.22,
+        "combined_coverage_pct": 79.08,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.1.0-STRESS-HARDENING (W0-W5): security P0 hardening, leak/TTL eradication, Dual-Track Grid-7 586 tests (+19.4% true_branch), modular LOC splits & SSOT sync"
+    },
+    {
+      "timestamp": "2026-11-29T06:40:00.000000",
+      "milestone": "NK-GEN-5.2.0-WD4",
+      "metrics": {
+        "skills_audited": 11,
+        "crv_macro_phases": 4,
+        "total_golden_tests": 525,
+        "unit_tests_total": 525,
+        "unit_tests_passed": 525,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 17.08,
+        "statement_coverage_pct": 90.68,
+        "true_branch_coverage_pct": 82.18,
+        "combined_coverage_pct": 88.25,
+        "sast_critical_violations": 0
+      },
+      "reason": "NK-GEN-5.2.0-WD4-SETCOVER-COMPACTION: Set-Cover Grid-7 525 tests (75/grid, 70/70 contracts, -m fast 7.187s), true_branch 82.18% (+11.96%), EX-07/EX-10/denylist seal & SSOT Pentad sync"
+    },
+    {
+      "timestamp": "2026-11-29T20:32:42.592305",
+      "metrics": {
+        "total_golden_tests": 579,
+        "unit_tests_total": 579,
+        "unit_tests_passed": 579,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 35.12,
+        "pytest_coverage_duration_s": 35.12,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.64,
+        "true_branch_coverage_pct": 82.08,
+        "combined_coverage_pct": 88.19
+      }
+    },
+    {
+      "timestamp": "2026-11-30T00:41:30.000000",
+      "milestone": "NK-GEN-6.1.0-SOVEREIGN-HARDENING",
+      "metrics": {
+        "total_golden_tests": 605,
+        "unit_tests_total": 605,
+        "unit_tests_passed": 605,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 31.63,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.74,
+        "true_branch_coverage_pct": 82.22,
+        "combined_coverage_pct": 88.31
+      },
+      "reason": "S-OMEGA v1.1 (NK-GEN-6.1.0-SOVEREIGN-HARDENING): 605 test Grid-7 100% PASS (23.086s, cov 31.63s), stmt 90.74%, branch 82.22%, combined 88.31%, refactor anti-megatest 0 violazioni AST."
+    },
+    {
+      "timestamp": "2026-11-30T13:37:49.953055",
+      "milestone": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT",
+      "metrics": {
+        "total_golden_tests": 577,
+        "unit_tests_total": 577,
+        "unit_tests_passed": 577,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 30.97,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.77,
+        "true_branch_coverage_pct": 82.33,
+        "combined_coverage_pct": 88.37
+      },
+      "reason": "NK-GEN-7.0.0-OPTIMIZED-CHECKPOINT: audit completo, hardening S-OMEGA v1.1, purge dead-code, split <=350 LOC, .agents -22.37% e Grid-7 7/7 GREEN"
+    },
+    {
+      "timestamp": "2026-11-30T15:55:52.106270",
+      "metrics": {
+        "total_golden_tests": 583,
+        "unit_tests_total": 583,
+        "unit_tests_passed": 583,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 34.48,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.74,
+        "true_branch_coverage_pct": 82.3,
+        "combined_coverage_pct": 88.33
+      }
+    },
+    {
+      "timestamp": "2026-11-30T23:23:28.245493",
+      "metrics": {
+        "total_golden_tests": 594,
+        "unit_tests_total": 594,
+        "unit_tests_passed": 594,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "pytest_duration_s": 23.09,
+        "pytest_coverage_duration_s": 36.28,
+        "skills_audited": 11,
+        "sast_critical_violations": 0,
+        "statement_coverage_pct": 90.75,
+        "true_branch_coverage_pct": 82.33,
+        "combined_coverage_pct": 88.35
+      }
+    }
+  ]
+}

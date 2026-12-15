@@ -1,0 +1,600 @@
+# -*- coding: utf-8 -*-
+"""Motore AppSec deterministico per app/deploy e npm audit offline-safe (A5)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from _internal.nk_common.io import is_reparse_entry
+
+_ORIG_SHUTIL_WHICH = shutil.which
+_PYTHON_USER_TOOLS = frozenset(("bandit", "pip-audit", "ruff", "mypy"))
+_BANDIT_TARGET_DIRS: Tuple[str, ...] = ("scripts", "src", "src_app", "app", "backend/src", "server", "lib")
+_EXCLUDE_PARTS: Tuple[str, ...] = ("tests", "backend/tests", ".venv", "venv", "node_modules", ".git", ".staging", ".wal", "build", "dist", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
+_BANDIT_EXCLUDES: str = ",".join(_EXCLUDE_PARTS)
+_PY_REQ_FILENAMES: Tuple[str, ...] = ("requirements.txt", "requirements-prod.txt", "requirements-dev.txt")
+_PY_PROJ_FILENAMES: Tuple[str, ...] = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile.lock", "poetry.lock", "uv.lock")
+
+_APP_ROOT_DIRS: Tuple[str, ...] = (
+    "src", "src_app", "app", "components", "lib", "pages",
+    "frontend", "backend", "packages", "apps", "server",
+)
+_JS_TS_EXTENSIONS = frozenset((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"))
+_APP_EXTENSIONS = _JS_TS_EXTENSIONS | frozenset((".py", ".env", ".yml", ".yaml", ".json"))
+_SKIP_VENDOR_DIRS = frozenset(("node_modules", ".next", "dist", "build", "__pycache__", ".git", ".staging", ".wal"))
+_SECRET_RE = re.compile(r"(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)")
+_JWT_NONE_RE = re.compile(r"algorithms\s*=\s*\[\s*[\"']none[\"']\s*\]|verify_signature[\"']?\s*:\s*False|jwt\.decode\([^)]*verify\s*=\s*False")
+_CORS_ORIG_RE = re.compile(r"(?:allow_origins\s*=\s*\[\s*[\"']\*[\"']\s*\]|Access-Control-Allow-Origin[\"':\s]+\*)")
+_CORS_CRED_RE = re.compile(r"(?:allow_credentials\s*=\s*True|Access-Control-Allow-Credentials[\"':\s]+true)", re.IGNORECASE)
+_DOCKER_PIPE_RE = re.compile(r"(?:(?:curl|wget)\b[^\n|]*\|\s*(?:sh|bash)\b|chmod\s+777\b)", re.IGNORECASE)
+_SQL_FSTRING_RE = re.compile(
+    r"""(?:f["'][^"']*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"']*\{[^}]+\}|`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^`]*\$\{[^}]+\}[^`]*`)""",
+    re.IGNORECASE,
+)
+_SQL_CONCAT_RE = re.compile(
+    r"""["'][^"']*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^"']*["']\s*(?:%|\.format\s*\(|\+\s*(?!["']))""",
+    re.IGNORECASE,
+)
+_SSRF_CALL_RE = re.compile(
+    r"""(?:requests\.(?:get|post|put|delete|patch|request)|httpx\.(?:get|post|put|delete|patch|request)|urllib\.request\.urlopen|(?<!\.)\bfetch)\s*\(([^)\n]+)"""
+)
+_SSRF_PURE_LIT_RE = re.compile(r"""^(?:["'][^"']*["']|`[^`$]*`)$""")
+_SSRF_HINT_RE = re.compile(r"""\b(?:allowlist|whitelist|validate|validated|safe_url|is_safe|trusted|allowed_host|sanitize)\w*\b""", re.IGNORECASE)
+_ROUTE_DEF_RE = re.compile(r"""(?:@|\b)(?:app|router)\.(?:post|put|patch|delete)\s*\(\s*["']([^"']+)["']""", re.IGNORECASE)
+_ROUTE_BOUNDARY_RE = re.compile(r"""^\s*(?:@(?:app|router)\.|(?:app|router)\.(?:get|post|put|patch|delete)\s*\()""", re.IGNORECASE)
+_ROUTE_EXEMPT_RE = re.compile(r"""/(?:health|healthz|ready|readyz|live|login|signin|auth|token|webhook|callback|ping|status)\b""", re.IGNORECASE)
+_ROUTE_AUTH_RE = re.compile(
+    r"""\b(?:Depends|Security|auth|current_user|get_current|require_auth|jwt|bearer|token|session|permission|role|guard|middleware|verify_signature|api_key|login_required|authenticated)\b""",
+    re.IGNORECASE,
+)
+_OFFLINE_ERR_TOKENS: Tuple[str, ...] = (
+    "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "ENETUNREACH", "ECONNRESET",
+    "audit endpoint returned an error", "ConnectionError", "ConnectTimeout",
+    "MaxRetryError", "NameResolutionError", "NewConnectionError", "SSLError",
+    "ProxyError", "Failed to establish a new connection",
+)
+_MAX_NPM_AUDIT_TIMEOUT = 15.0
+_EXTERNAL_SCANNERS: Tuple[str, ...] = ("bandit", "semgrep", "gitleaks", "pip-audit")
+_LOCK_PM_SPECS: Tuple[Tuple[str, str], ...] = (("package-lock.json", "npm"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
+_WSL_NO_DISTRO_TOKENS: Tuple[str, ...] = ("no installed distributions", "non ha distribuzioni")
+_WSL_SAFE_BIN_RE = re.compile(r"^/[A-Za-z0-9_./+-]+$")
+_NK_GITLEAKS_CONFIG_TOML = (
+    "[extend]\nuseDefault = true\n\n[[allowlists]]\n"
+    'description = "NK Hub public SHA-256 lock manifest entries (match-scoped, no file skip)"\n'
+    'regexTarget = "match"\nregexes = [\n  \'\'\'^[a-zA-Z0-9_./-]+\\.py":\\s*"[0-9a-f]{64}"$\'\'\',\n]\n\n[[allowlists]]\n'
+    'description = "NK Hub episodic capsule ID keys (match-scoped, no file skip)"\n'
+    'regexTarget = "match"\nregexes = [\n  \'\'\'^key":\\s*"ep_[0-9]{10}_[0-9a-f]{6}"$\'\'\',\n]\n'
+)
+
+
+def _walk_app_subdir(sub: Path, targets: List[Path], max_files: int) -> None:
+    if is_reparse_entry(sub):
+        return
+    for walk_root, dirs, files in os.walk(sub, followlinks=False):
+        wp = Path(walk_root)
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_VENDOR_DIRS and not is_reparse_entry(wp / d))
+        for fn in sorted(files):
+            fp = wp / fn
+            if not is_reparse_entry(fp) and fp.is_file() and fp.suffix.lower() in _APP_EXTENSIONS:
+                targets.append(fp)
+                if len(targets) >= max_files:
+                    return
+
+
+def _collect_root_docker_files(root_dir: Path, targets: List[Path], max_files: int) -> None:
+    if not root_dir.is_dir() or len(targets) >= max_files:
+        return
+    for item in sorted(root_dir.iterdir()):
+        if item.is_file() and not is_reparse_entry(item) and item.name.lower().startswith(("dockerfile", "docker-compose")):
+            targets.append(item)
+            if len(targets) >= max_files:
+                return
+
+
+def _collect_appsec_targets(root_dir: Path, max_files: int) -> List[Path]:
+    targets: List[Path] = []
+    for dname in _APP_ROOT_DIRS:
+        if len(targets) >= max_files:
+            break
+        _walk_app_subdir(root_dir / dname, targets, max_files)
+    _collect_root_docker_files(root_dir, targets, max_files)
+    return targets
+
+
+def _is_inline_comment_start(line: str, i: int, n: int, ch: str, is_js_ts: bool) -> bool:
+    return (ch == "#" and not is_js_ts) or (ch == "/" and i + 1 < n and line[i + 1] == "/")
+
+
+def _strip_inline_comment(line: str, is_js_ts: bool = False) -> str:
+    """Rimuove commenti inline # / // fuori da stringhe; in JS/TS ignora '#'."""
+    q_ch, esc, n = "", False, len(line)
+    for i, ch in enumerate(line):
+        if esc:
+            esc = False
+            continue
+        if q_ch:
+            if ch == "\\" and q_ch != "`":
+                esc = True
+            elif ch == q_ch:
+                q_ch = ""
+            continue
+        if ch in ('"', "'", "`"):
+            q_ch = ch
+        elif _is_inline_comment_start(line, i, n, ch, is_js_ts):
+            return line[:i]
+    return line
+
+
+def _collect_route_tail(lines: List[str], idx: int, end: int, is_js_ts: bool) -> List[str]:
+    out, in_dec_stack = [], (not is_js_ts)
+    for j in range(idx, end):
+        stripped = lines[j].lstrip()
+        if in_dec_stack and stripped.startswith("@"):
+            out.append(_strip_inline_comment(lines[j], is_js_ts))
+            continue
+        if stripped:
+            in_dec_stack = False
+        if not in_dec_stack and _ROUTE_BOUNDARY_RE.search(lines[j]):
+            break
+        out.append(_strip_inline_comment(lines[j], is_js_ts))
+    return out
+
+
+def _extract_route_window(lines: List[str], idx: int, is_js_ts: bool = False) -> str:
+    start, end = max(0, idx - 3), min(len(lines), idx + 6)
+    head = [_strip_inline_comment(ln, is_js_ts) for ln in lines[start:idx]]
+    return "\n".join([*head, *_collect_route_tail(lines, idx, end, is_js_ts)])
+
+
+def _scan_line_appsec_rules(
+    ln: str, idx: int, rel: str, lines: List[str], findings: List[Dict[str, Any]], is_js_ts: bool = False,
+) -> None:
+    if _SECRET_RE.search(ln):
+        findings.append({"rule_id": "APPSEC-HARDCODED-SECRET", "severity": "HIGH", "file_path": rel, "line": idx, "message": "Potential hardcoded secret or private key detected."})
+    if _JWT_NONE_RE.search(ln):
+        findings.append({"rule_id": "APPSEC-INSECURE-JWT", "severity": "HIGH", "file_path": rel, "line": idx, "message": "Insecure JWT signature bypass or 'none' algorithm detected."})
+    if _SQL_FSTRING_RE.search(ln) or _SQL_CONCAT_RE.search(ln):
+        findings.append({"rule_id": "APPSEC-SQL-INTERPOLATION", "severity": "HIGH", "file_path": rel, "line": idx, "message": "SQL interpolation or string concatenation detected."})
+    code_ln = _strip_inline_comment(ln, is_js_ts)
+    if (sm := _SSRF_CALL_RE.search(code_ln)) is not None:
+        first_arg = sm.group(1).split(",", 1)[0].strip()
+        if not _SSRF_PURE_LIT_RE.match(first_arg) and not _SSRF_HINT_RE.search(code_ln):
+            findings.append({"rule_id": "APPSEC-SSRF-UNVALIDATED-URL", "severity": "HIGH", "file_path": rel, "line": idx, "message": "Outbound HTTP request with non-literal URL without validation/allowlist."})
+    if (rm := _ROUTE_DEF_RE.search(code_ln)) is not None and not _ROUTE_EXEMPT_RE.search(rm.group(1)):
+        if not _ROUTE_AUTH_RE.search(_extract_route_window(lines, idx, is_js_ts=is_js_ts)):
+            findings.append({"rule_id": "APPSEC-UNPROTECTED-ROUTE", "severity": "MEDIUM", "file_path": rel, "line": idx, "message": "Mutating route handler lacks visible auth/Depends/middleware guard."})
+
+
+def _should_skip_app_line(ln: str, is_js_ts: bool) -> bool:
+    stripped = ln.strip()
+    return stripped.startswith("//") or (not is_js_ts and stripped.startswith("#"))
+
+
+def _scan_single_app_file(fp: Path, root_dir: Path) -> List[Dict[str, Any]]:
+    try:
+        text = fp.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    rel, findings, lines = fp.relative_to(root_dir).as_posix(), [], text.splitlines()
+    if fp.name.lower().startswith("dockerfile"):
+        for idx, ln in enumerate(lines, start=1):
+            if _DOCKER_PIPE_RE.search(ln):
+                findings.append({"rule_id": "APPSEC-DOCKER-ROOT", "severity": "MEDIUM", "file_path": rel, "line": idx, "message": "Unsafe remote pipe or chmod 777 in Dockerfile."})
+            if _SECRET_RE.search(ln):
+                findings.append({"rule_id": "APPSEC-HARDCODED-SECRET", "severity": "HIGH", "file_path": rel, "line": idx, "message": "Potential hardcoded secret or private key in Dockerfile."})
+        return findings
+    if _CORS_ORIG_RE.search(text) and _CORS_CRED_RE.search(text):
+        findings.append({"rule_id": "APPSEC-WILDCARD-CORS", "severity": "MEDIUM", "file_path": rel, "line": 1, "message": "Wildcard CORS origin combined with allow_credentials."})
+    is_js_ts = fp.suffix.lower() in _JS_TS_EXTENSIONS
+    for idx, ln in enumerate(lines, start=1):
+        if not _should_skip_app_line(ln, is_js_ts):
+            _scan_line_appsec_rules(ln, idx, rel, lines, findings, is_js_ts=is_js_ts)
+    return findings
+
+
+def scan_appsec_directory(root_dir: Path, *, max_files: int = 500) -> Dict[str, Any]:
+    """Scansiona file applicativi/deploy confinando ai root applicativi senza falsi positivi."""
+    root = Path(root_dir)
+    targets = _collect_appsec_targets(root, max(1, int(max_files))) if root.is_dir() else []
+    if not targets:
+        return {"executed": False, "status": "UNVERIFIED", "reason": "0_TARGETS", "passed": None, "files_scanned": 0, "findings": [], "high_or_critical_count": 0}
+    findings: List[Dict[str, Any]] = []
+    for fp in targets:
+        findings.extend(_scan_single_app_file(fp, root))
+    hc = sum(1 for f in findings if f["severity"] in ("HIGH", "CRITICAL"))
+    status = "PASS" if len(findings) == 0 else "FAIL"
+    return {"executed": True, "status": status, "passed": len(findings) == 0, "files_scanned": len(targets), "findings": findings, "high_or_critical_count": hc}
+
+
+def _default_audit_run(cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float) -> Any:
+    return subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout_sec, shell=False)
+
+
+def _resolve_fe_dir_safe(project_dir: Path) -> Path:
+    try:
+        from _internal.dast_sandbox_runner import project_profile as _pp
+        if callable(fn := getattr(_pp, "resolve_frontend_dir", None)) and (fe := fn(project_dir)) is not None:
+            return Path(fe)
+    except ImportError:
+        pass
+    return Path(project_dir)
+
+
+def _unverified_audit(reason: str, *, status: str = "UNVERIFIED", executed: bool = False) -> Dict[str, Any]:
+    return {"executed": executed, "status": status, "passed": None, "high_or_critical": 0, "reason": reason}
+
+
+def _extract_audit_vulns(stdout: str, pm: str) -> Optional[Dict[str, Any]]:
+    text = stdout.strip()
+    if pm == "yarn" and "\n" in text:
+        for ln in reversed(text.splitlines()):
+            try:
+                item = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and item.get("type") == "auditSummary":
+                if isinstance(vulns := (item.get("data") or {}).get("vulnerabilities"), dict):
+                    return vulns
+    try:
+        payload = json.loads(text) if text.startswith("{") else {}
+    except ValueError:
+        return None
+    if isinstance(payload.get("error"), dict) and any(tok in str(payload["error"]) for tok in _OFFLINE_ERR_TOKENS):
+        return {"__offline__": True}
+    vulns = (payload.get("metadata") or {}).get("vulnerabilities") if isinstance(payload, dict) else None
+    return vulns if isinstance(vulns, dict) else None
+
+
+def _parse_npm_audit_output(stdout: str, stderr: str, pm: str = "npm") -> Dict[str, Any]:
+    combined = f"{stdout}\n{stderr}"
+    if any(tok in combined for tok in _OFFLINE_ERR_TOKENS):
+        return _unverified_audit(f"{pm}_audit_offline")
+    vulns = _extract_audit_vulns(stdout, pm)
+    if vulns is None:
+        return _unverified_audit(f"{pm}_audit_missing_metadata")
+    if vulns.get("__offline__"):
+        return _unverified_audit(f"{pm}_audit_endpoint_offline")
+    hc = int(vulns.get("high", 0) or 0) + int(vulns.get("critical", 0) or 0)
+    return {"executed": True, "status": "PASS" if hc == 0 else "FAIL", "passed": hc == 0, "high_or_critical": hc}
+
+
+def run_npm_audit_safe(project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 15.0) -> Dict[str, Any]:
+    """Esegue npm/pnpm/yarn audit --json isolato con fail-honest 3-stati (PASS/UNVERIFIED/FAIL)."""
+    fe_dir = _resolve_fe_dir_safe(Path(project_dir))
+    lock_pm = next((pm for lf, pm in _LOCK_PM_SPECS if (fe_dir / lf).is_file()), "")
+    if not ((fe_dir / "package.json").is_file() and lock_pm):
+        return _unverified_audit("no_lockfile")
+    pm_bin = shutil.which(lock_pm)
+    if run_sub_fn is None and pm_bin is None:
+        return _unverified_audit(f"{lock_pm}_missing", status="TOOL_MISSING")
+    eff_timeout = min(max(1.0, float(timeout_sec)), _MAX_NPM_AUDIT_TIMEOUT)
+    run_fn = run_sub_fn or _default_audit_run
+    exe = (pm_bin or lock_pm) if run_sub_fn is None else lock_pm
+    with tempfile.TemporaryDirectory(prefix="nk_npm_audit_") as tmpd:
+        empty_rc = Path(tmpd) / ".empty_npmrc"
+        empty_rc.write_text("", encoding="ascii")
+        cmd = [exe, "audit", "--json", "--omit=dev", f"--userconfig={empty_rc}"] if lock_pm == "npm" else [exe, "audit", "--json"]
+        env = {**os.environ, "NPM_CONFIG_IGNORE_SCRIPTS": "true", "NPM_CONFIG_AUDIT_LEVEL": "high"}
+        try:
+            proc = run_fn(cmd, cwd=fe_dir, env=env, timeout_sec=eff_timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return _unverified_audit(type(exc).__name__)
+    return _parse_npm_audit_output(str(getattr(proc, "stdout", "") or ""), str(getattr(proc, "stderr", "") or ""), pm=lock_pm)
+
+
+def _user_scripts_fallback_dirs() -> Tuple[Path, ...]:
+    scheme = "nt_user" if os.name == "nt" else "posix_user"
+    dirs: List[Path] = []
+    if user_sc := sysconfig.get_path("scripts", scheme):
+        dirs.append(Path(user_sc))
+    dirs.append(Path(sys.executable).resolve().parent / ("Scripts" if os.name == "nt" else "bin"))
+    return tuple(dict.fromkeys(dirs))
+
+
+def _resolve_python_tool_bin(tool: str) -> Optional[str]:
+    if found := shutil.which(tool):
+        return found
+    if shutil.which is not _ORIG_SHUTIL_WHICH or tool not in _PYTHON_USER_TOOLS:
+        return None
+    if not any(Path(p).is_dir() for p in os.environ.get("PATH", "").split(os.pathsep) if p):
+        return None
+    names = (f"{tool}.exe", tool) if os.name == "nt" else (tool,)
+    for base in _user_scripts_fallback_dirs():
+        for nm in names:
+            cand = base / nm
+            if cand.is_file() and not is_reparse_entry(cand):
+                return str(cand)
+    return None
+
+
+def _resolve_bandit_targets(proj: Optional[Path]) -> List[str]:
+    if proj is None or not proj.is_dir():
+        return ["."]
+    found = [rel for rel in _BANDIT_TARGET_DIRS if (cand := proj / rel).is_dir() and not is_reparse_entry(cand)]
+    return found or ["."]
+
+
+def _resolve_python_manifest(proj: Path) -> Optional[Tuple[str, Path]]:
+    for cand_dir in (proj, proj / "backend"):
+        if not cand_dir.is_dir() or is_reparse_entry(cand_dir):
+            continue
+        for fn in _PY_REQ_FILENAMES:
+            fp = cand_dir / fn
+            if not is_reparse_entry(fp) and fp.is_file():
+                return ("req", fp)
+        for fn in _PY_PROJ_FILENAMES:
+            fp = cand_dir / fn
+            if not is_reparse_entry(fp) and fp.is_file():
+                return ("proj", cand_dir)
+    return None
+
+
+def _gitleaks_cmd(exe: str, gitleaks_cfg: Optional[Path]) -> List[str]:
+    cmd = [exe, "detect", "--no-git", "--source", ".", "--report-format", "json", "--report-path", "-"]
+    return [*cmd, "--config", str(gitleaks_cfg)] if gitleaks_cfg is not None else cmd
+
+
+def _pip_audit_cmd(exe: str, py_manifest: Optional[Tuple[str, Path]]) -> List[str]:
+    if py_manifest is None:
+        return [exe, "--format", "json"]
+    return [exe, "-r", str(py_manifest[1]), "--format", "json"] if py_manifest[0] == "req" else [exe, "--format", "json", str(py_manifest[1])]
+
+
+def _scanner_cmd(
+    tool: str, binary: Optional[str], proj: Optional[Path] = None,
+    *, py_manifest: Optional[Tuple[str, Path]] = None, gitleaks_cfg: Optional[Path] = None,
+) -> List[str]:
+    exe = binary or tool
+    if tool == "bandit":
+        return [exe, "-r", *_resolve_bandit_targets(proj), "-x", _BANDIT_EXCLUDES, "-ll", "-f", "json", "-q", "-s", "B101"]
+    if tool == "semgrep":
+        return [exe, "--config", "auto", "--json", "--quiet", "."]
+    return _gitleaks_cmd(exe, gitleaks_cfg) if tool == "gitleaks" else _pip_audit_cmd(exe, py_manifest)
+
+
+def _score_gitleaks_or_pip(tool: str, rc: int, parsed: Any) -> Optional[Tuple[int, bool]]:
+    if tool == "gitleaks" and isinstance(parsed, list):
+        return len(parsed), (len(parsed) == 0) and (rc == 0)
+    if tool == "gitleaks" and isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
+        return len(parsed["results"]), (len(parsed["results"]) == 0) and (rc == 0)
+    if tool == "pip-audit" and isinstance(parsed, dict) and isinstance(parsed.get("dependencies"), list):
+        cnt = sum(len(d.get("vulns", [])) for d in parsed["dependencies"] if isinstance(d, dict) and isinstance(d.get("vulns"), list))
+        return cnt, (cnt == 0) and (rc == 0)
+    return None
+
+def _score_parsed_scanner_payload(tool: str, rc: int, parsed: Any) -> Tuple[int, bool, Optional[str]]:
+    if tool in ("bandit", "semgrep") and isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
+        cnt = len(parsed["results"])
+        return cnt, (cnt == 0) and (tool != "semgrep" or rc == 0), None
+    if (res := _score_gitleaks_or_pip(tool, rc, parsed)) is not None:
+        return res[0], res[1], None
+    return 1, False, "invalid_or_empty_json"
+
+
+def _parse_single_scanner_result(tool: str, rc: int, stdout: str, stderr: str) -> Dict[str, Any]:
+    if any(tok in f"{stdout}\n{stderr}" for tok in _OFFLINE_ERR_TOKENS):
+        return {"tool": tool, "executed": False, "status": "UNVERIFIED", "passed": None, "findings_count": 0, "reason": f"{tool}_offline"}
+    text = stdout.strip()
+    try:
+        parsed = json.loads(text) if text.startswith(("{", "[")) else None
+    except ValueError:
+        parsed = None
+    cnt, ok, reason = _score_parsed_scanner_payload(tool, rc, parsed)
+    out: Dict[str, Any] = {"tool": tool, "executed": True, "status": "PASS" if ok else "FAIL", "passed": ok, "findings_count": cnt, "exit_code": rc}
+    if reason:
+        out["reason"] = reason
+    return out
+
+
+def _collect_appsec_unverified(
+    static_res: Dict[str, Any], audit_res: Dict[str, Any], scanners_res: Dict[str, Any],
+    run_npm_audit: bool, run_scanners: bool,
+) -> List[str]:
+    unverified_tools: List[str] = []
+    if static_res.get("status") in ("UNVERIFIED", "TOOL_MISSING"):
+        unverified_tools.append("static")
+    if run_npm_audit and audit_res.get("status") in ("UNVERIFIED", "TOOL_MISSING"):
+        unverified_tools.append("npm_audit")
+    if run_scanners:
+        unverified_tools.extend(scanners_res.get("unverified_tools", []))
+    return unverified_tools
+
+
+def _decode_wsl_bytes(raw: Any) -> Optional[str]:
+    if isinstance(raw, str):
+        return None if "\x00" in raw else raw
+    if not isinstance(raw, (bytes, bytearray)) or b"\x00" in raw:
+        return None
+    return bytes(raw).decode("utf-8")
+
+
+def _decode_wsl_list_output(raw: Any) -> str:
+    if isinstance(raw, str):
+        return raw.replace("\x00", "").lstrip("\ufeff")
+    if not isinstance(raw, (bytes, bytearray)):
+        return ""
+    data = bytes(raw)
+    enc = "utf-16-le" if b"\x00" in data else "utf-8"
+    return data.decode(enc, errors="ignore").replace("\x00", "").lstrip("\ufeff")
+
+
+def has_installed_wsl_distro(
+    wsl_bin: Optional[str] = None, *, run_fn: Any = subprocess.run, timeout_sec: float = 3.0,
+) -> bool:
+    """True solo se wsl.exe rileva almeno una distribuzione Linux installata."""
+    exe = wsl_bin or shutil.which("wsl")
+    if not exe:
+        return False
+    try:
+        proc = run_fn([exe, "-l", "-q"], capture_output=True, timeout=timeout_sec, shell=False)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    if int(getattr(proc, "returncode", 1)) != 0:
+        return False
+    text = _decode_wsl_list_output(getattr(proc, "stdout", b""))
+    low = text.lower()
+    if any(tok in low for tok in _WSL_NO_DISTRO_TOKENS):
+        return False
+    return any(ln.strip() for ln in text.splitlines())
+
+
+def _win_semgrep_unsupported() -> Dict[str, Any]:
+    return {"tool": "semgrep", "executed": False, "status": "TOOL_MISSING", "passed": None, "findings_count": 0, "reason": "UNSUPPORTED_OS_WINDOWS"}
+
+
+def _exec_wsl_semgrep(wsl_bin: str, proj: Path, eff_timeout: float) -> Dict[str, Any]:
+    probe = subprocess.run([wsl_bin, "-e", "sh", "-c", 'PATH="$HOME/.local/bin:$PATH" command -v semgrep'], cwd=str(proj), capture_output=True, timeout=min(3.0, eff_timeout), shell=False)
+    probe_out = _decode_wsl_bytes(getattr(probe, "stdout", b""))
+    if int(getattr(probe, "returncode", 1)) != 0 or not probe_out or not probe_out.strip():
+        return _win_semgrep_unsupported()
+    cand_bin = probe_out.strip().splitlines()[0].strip()
+    semgrep_exe = cand_bin if _WSL_SAFE_BIN_RE.fullmatch(cand_bin) else "semgrep"
+    scan = subprocess.run([wsl_bin, "-e", semgrep_exe, "--config", "auto", "--json", "--quiet", "."], cwd=str(proj), capture_output=True, timeout=eff_timeout, shell=False)
+    out_s = _decode_wsl_bytes(getattr(scan, "stdout", b""))
+    err_s = _decode_wsl_bytes(getattr(scan, "stderr", b"")) or ""
+    if out_s is None or not out_s.lstrip().startswith("{"):
+        return _win_semgrep_unsupported()
+    return _parse_single_scanner_result("semgrep", int(getattr(scan, "returncode", 1)), out_s, err_s)
+
+
+def _maybe_run_semgrep_wsl(proj: Path, eff_timeout: float) -> Dict[str, Any]:
+    wsl_bin = shutil.which("wsl")
+    if not wsl_bin or not has_installed_wsl_distro(wsl_bin, run_fn=subprocess.run, timeout_sec=min(3.0, eff_timeout)):
+        return _win_semgrep_unsupported()
+    try:
+        return _exec_wsl_semgrep(wsl_bin, proj, eff_timeout)
+    except (OSError, subprocess.TimeoutExpired, ValueError, UnicodeDecodeError):
+        return _win_semgrep_unsupported()
+
+
+def _missing_scanner_result(tool: str, proj: Path, eff_timeout: float) -> Dict[str, Any]:
+    if tool == "semgrep" and os.name == "nt":
+        return _maybe_run_semgrep_wsl(proj, eff_timeout)
+    return {"tool": tool, "executed": False, "status": "TOOL_MISSING", "passed": None, "findings_count": 0, "reason": "binary_missing"}
+
+
+def _should_use_nk_gitleaks_cfg(tool: str, proj: Path, run_sub_fn: Any) -> bool:
+    if tool != "gitleaks" or run_sub_fn is not None:
+        return False
+    return (proj / "nk_tracking").is_dir() and not (proj / ".gitleaks.toml").is_file()
+
+
+def _prepare_external_scanner(
+    tool: str, proj: Path, run_sub_fn: Any, eff_timeout: float,
+) -> Tuple[Optional[str], Optional[Tuple[str, Path]], bool, Optional[Dict[str, Any]]]:
+    binary = _resolve_python_tool_bin(tool)
+    if not binary and run_sub_fn is None:
+        return (None, None, False, _missing_scanner_result(tool, proj, eff_timeout))
+    py_manifest = _resolve_python_manifest(proj) if tool == "pip-audit" else None
+    if tool == "pip-audit" and run_sub_fn is None and py_manifest is None:
+        return (binary, None, False, {"tool": tool, "executed": False, "status": "SKIPPED", "passed": True, "findings_count": 0, "reason": "no_python_manifest"})
+    return (binary, py_manifest, _should_use_nk_gitleaks_cfg(tool, proj, run_sub_fn), None)
+
+
+def _exec_external_scanner_cmd(
+    tool: str, binary: Optional[str], proj: Path, run_fn: Any, eff_timeout: float,
+    py_manifest: Optional[Tuple[str, Path]], use_nk_gitleaks_cfg: bool,
+) -> Any:
+    if use_nk_gitleaks_cfg:
+        with tempfile.TemporaryDirectory(prefix="nk_gitleaks_") as tmpd:
+            cfg_p = Path(tmpd) / "gitleaks.toml"
+            cfg_p.write_text(_NK_GITLEAKS_CONFIG_TOML, encoding="utf-8", newline="\n")
+            return run_fn(_scanner_cmd(tool, binary, proj, gitleaks_cfg=cfg_p), cwd=proj, env=dict(os.environ), timeout_sec=eff_timeout)
+    return run_fn(_scanner_cmd(tool, binary, proj, py_manifest=py_manifest), cwd=proj, env=dict(os.environ), timeout_sec=eff_timeout)
+
+
+def _coerce_stream_text(raw: Any) -> str:
+    return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (str(raw) if raw is not None else "")
+
+def _run_single_external_scanner(tool: str, proj: Path, *, run_sub_fn: Any, run_fn: Any, eff_timeout: float) -> Dict[str, Any]:
+    binary, py_manifest, use_nk_gl, early = _prepare_external_scanner(tool, proj, run_sub_fn, eff_timeout)
+    if early is not None:
+        return early
+    try:
+        proc = _exec_external_scanner_cmd(tool, binary, proj, run_fn, eff_timeout, py_manifest, use_nk_gl)
+        return _parse_single_scanner_result(tool, int(getattr(proc, "returncode", 1)), _coerce_stream_text(getattr(proc, "stdout", "")), _coerce_stream_text(getattr(proc, "stderr", "")))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"tool": tool, "executed": False, "status": "UNVERIFIED", "passed": None, "findings_count": 0, "reason": type(exc).__name__}
+
+
+def _resolve_tool_missing_reason(tools_res: Dict[str, Dict[str, Any]], unverified: Sequence[str]) -> Optional[str]:
+    missing = [tools_res[t] for t in unverified if tools_res[t].get("status") == "TOOL_MISSING"]
+    if not missing:
+        return None
+    only_win = len(missing) == len(unverified) and all(m.get("reason") == "UNSUPPORTED_OS_WINDOWS" for m in missing)
+    return "UNSUPPORTED_OS_WINDOWS" if only_win else "TOOL_MISSING"
+
+
+def _maybe_set_tool_missing_reason(res: Dict[str, Any], tools_res: Optional[Dict[str, Dict[str, Any]]] = None, unverified: Sequence[str] = ()) -> Dict[str, Any]:
+    reason = _resolve_tool_missing_reason(tools_res, unverified) if (tools_res is not None and res.get("status") == "UNVERIFIED") else None
+    if reason:
+        res["reason"] = reason
+    return res
+
+
+def run_external_appsec_scanners(project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 90.0) -> Dict[str, Any]:
+    """Esegue bandit, semgrep, gitleaks e pip-audit con stato onesto TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
+    proj = Path(project_dir)
+    if not proj.is_dir():
+        return {"executed": False, "status": "UNVERIFIED", "passed": None, "tools": {}, "unverified_tools": list(_EXTERNAL_SCANNERS), "failed_tools": []}
+    eff_timeout, run_fn = min(max(1.0, float(timeout_sec)), 90.0), (run_sub_fn or _default_audit_run)
+    tools_res: Dict[str, Dict[str, Any]] = {t: _run_single_external_scanner(t, proj, run_sub_fn=run_sub_fn, run_fn=run_fn, eff_timeout=eff_timeout) for t in _EXTERNAL_SCANNERS}
+    unverified = [t for t, r in tools_res.items() if r["status"] in ("TOOL_MISSING", "UNVERIFIED")]
+    failed = [t for t, r in tools_res.items() if r["status"] == "FAIL"]
+    status, passed = ("FAIL", False) if failed else (("UNVERIFIED", None) if unverified else ("PASS", True))
+    res: Dict[str, Any] = {"executed": any(r["executed"] for r in tools_res.values()), "status": status, "passed": passed, "tools": tools_res, "unverified_tools": unverified, "failed_tools": failed}
+    return _maybe_set_tool_missing_reason(res, tools_res, unverified)
+
+
+def _resolve_appsec_unverified_reason(static_res: Dict[str, Any], audit_res: Dict[str, Any], scanners_res: Dict[str, Any], status: str) -> Optional[str]:
+    if status != "UNVERIFIED":
+        return None
+    if audit_res.get("status") == "TOOL_MISSING" or scanners_res.get("reason") == "TOOL_MISSING":
+        return "TOOL_MISSING"
+    if scanners_res.get("reason") == "UNSUPPORTED_OS_WINDOWS" and static_res.get("passed") is True and audit_res.get("status") not in ("UNVERIFIED", "TOOL_MISSING"):
+        return "UNSUPPORTED_OS_WINDOWS"
+    return "0_TARGETS" if static_res.get("reason") == "0_TARGETS" else None
+
+
+def _count_ext_scanner_findings(scanners_res: Dict[str, Any]) -> int:
+    total = 0
+    for info in (scanners_res.get("tools") or {}).values():
+        if isinstance(info, dict) and info.get("status") == "FAIL":
+            total += int(info.get("findings_count", 0) or 0)
+    return total
+
+
+def _build_appsec_scan_payload(static_res: Dict[str, Any], audit_res: Dict[str, Any], scanners_res: Dict[str, Any], status: str, passed: Optional[bool], unverified_tools: List[str]) -> Dict[str, Any]:
+    hc = int(static_res["high_or_critical_count"]) + int(audit_res.get("high_or_critical", 0) or 0) + _count_ext_scanner_findings(scanners_res)
+    out: Dict[str, Any] = {"executed": any(bool(r.get("executed")) for r in (static_res, audit_res, scanners_res)), "passed": passed, "status": status, "files_scanned": static_res["files_scanned"], "findings": static_res["findings"], "high_or_critical_count": hc, "npm_audit": audit_res, "external_scanners": scanners_res, "unverified_tools": unverified_tools}
+    if reason := _resolve_appsec_unverified_reason(static_res, audit_res, scanners_res, status):
+        out["reason"] = reason
+    return out
+
+
+def run_appsec_scan(
+    project_dir: Path, *, run_npm_audit: bool = True, run_scanners: bool = True,
+    strict: bool = False, run_sub_fn: Any = None, timeout_sec: float = 90.0,
+) -> Dict[str, Any]:
+    """Combina scan statico AppSec, audit dipendenze FE e scanner esterni con modello onesto a 3 stati."""
+    static_res = scan_appsec_directory(project_dir)
+    audit_res = run_npm_audit_safe(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) if run_npm_audit else {"executed": False, "status": "SKIPPED", "passed": True, "high_or_critical": 0}
+    scanners_res = run_external_appsec_scanners(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) if run_scanners else {"executed": False, "status": "SKIPPED", "passed": True, "tools": {}, "unverified_tools": [], "failed_tools": []}
+    unverified_tools = _collect_appsec_unverified(static_res, audit_res, scanners_res, run_npm_audit, run_scanners)
+    has_fail = (static_res.get("passed") is False) or (audit_res.get("passed") is False) or (scanners_res.get("passed") is False)
+    if has_fail:
+        status, passed = "FAIL", False
+    elif unverified_tools:
+        status, passed = ("FAIL", False) if strict else ("UNVERIFIED", None)
+    else:
+        status, passed = "PASS", True
+    return _build_appsec_scan_payload(static_res, audit_res, scanners_res, status, passed, unverified_tools)

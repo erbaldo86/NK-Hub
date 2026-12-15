@@ -1,0 +1,40 @@
+{
+  "folders": [
+    {
+      "name": "NK_Hub",
+      "path": ".."
+    },
+    {
+      "name": "NK Proget/Locale",
+      "path": "../../NK Proget/Locale"
+    },
+    {
+      "name": "NK Proget/Online (RO)",
+      "path": "../../NK Proget/Online"
+    }
+  ],
+  "settings": {
+    "python.defaultInterpreterPath": "python",
+    "terminal.integrated.env.windows": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONUTF8": "1",
+      "PYTHONIOENCODING": "utf-8",
+      "PYTHONUNBUFFERED": "1",
+      "NK_MODEL_PROFILE": "generation"
+    },
+    "terminal.integrated.env.linux": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONUTF8": "1",
+      "PYTHONIOENCODING": "utf-8",
+      "PYTHONUNBUFFERED": "1",
+      "NK_MODEL_PROFILE": "generation"
+    },
+    "terminal.integrated.env.osx": {
+      "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONUTF8": "1",
+      "PYTHONIOENCODING": "utf-8",
+      "PYTHONUNBUFFERED": "1",
+      "NK_MODEL_PROFILE": "generation"
+    }
+  }
+}
