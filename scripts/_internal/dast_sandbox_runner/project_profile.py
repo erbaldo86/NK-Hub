@@ -197,6 +197,17 @@ def _assert_not_vault_and_no_reparse(cand: Path) -> Path:
     return res
 
 
+def _default_fe_cache_base() -> Path:
+    if os.name != "nt":
+        try:
+            from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+            return resolve_local_appdata_dir()
+        except OSError:
+            pass
+    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
+
+
 def resolve_fe_cache_root(cache_root: Optional[Path] = None) -> Path:
     """Risolve la cache esterna FE (%LOCALAPPDATA%/nk_fe_cache o NK_FE_CACHE_DIR), mai in nk_hub."""
     if cache_root is not None:
@@ -204,8 +215,7 @@ def resolve_fe_cache_root(cache_root: Optional[Path] = None) -> Path:
     override = os.environ.get("NK_FE_CACHE_DIR", "").strip()
     if override:
         return _assert_not_vault_and_no_reparse(Path(override))
-    base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
-    return _assert_not_vault_and_no_reparse(base / "nk_fe_cache")
+    return _assert_not_vault_and_no_reparse(_default_fe_cache_base() / "nk_fe_cache")
 
 
 def compute_lockfile_sha32(project_dir: Path) -> str:

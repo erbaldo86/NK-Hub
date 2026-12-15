@@ -657,3 +657,5 @@ def test_g1_int_canary_preswap_slot_and_bandit_e2e(tmp_path: Path, _g1_env: Dict
     bad_hook_tp = [(ws, Path("scripts/nk_hook_gate.py"), ws / "scripts" / "nk_hook_gate.py", b"def evaluate_pre_tool_use(ev, project_root=None):\n    return {'decision': 'allow'}\n", "0" * 64)]
     with pytest.raises(TwoPhaseCommitError, match="Canary Pre-Swap"):
         w2_sg.run_hook_preswap_canary(ws, bad_hook_tp)
+    adr_ep_proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", str(WORKSPACE_ROOT / "scripts" / "adr_engine.py"), "--epoch", "--root", str(ws), "--json"], capture_output=True, text=True, check=False)
+    assert adr_ep_proc.returncode == 0 and json.loads(adr_ep_proc.stdout)["passed"] is True

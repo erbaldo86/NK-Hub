@@ -140,6 +140,7 @@ def test_w5_t47_evaluate_adr_invariants_reads_canonical_disk_ignoring_temp(tmp_p
     (fake_temp / "SECRET_OK.txt").write_text("decoy", encoding="utf-8")
     monkeypatch.setenv("TEMP", str(fake_temp))
     monkeypatch.setenv("TMP", str(fake_temp))
+    monkeypatch.setenv("TMPDIR", str(fake_temp))
     s1, _ = adr_engine.build_adr_entry_markdown(
         "", title="Req", decision="Need canonical file.", date="2026-12-11",
         invariants=[{"type": "require_file", "path": "SECRET_OK.txt"}],

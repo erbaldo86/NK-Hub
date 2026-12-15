@@ -256,11 +256,16 @@ def acs_junc_dir(tmp_path: Path) -> Iterator[Path]:
     if sys.platform == "win32":
         import _winapi
         _winapi.CreateJunction(str(tgt), str(junc))
+    else:
+        junc.symlink_to(tgt, target_is_directory=True)
     try:
         yield junc
     finally:
-        if junc.exists():
-            os.rmdir(str(junc))
+        if junc.is_symlink() or junc.exists():
+            if sys.platform == "win32":
+                os.rmdir(str(junc))
+            else:
+                junc.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="module")
@@ -436,12 +441,18 @@ def test_g2_fast_mcp_reparse_seal_and_cloud_mount(
     shutil.copy2(kp1, ex_kp)
     junc_t, junc_p = tmp_path / "rep_tgt", tmp_path / "reparse_probe"
     junc_t.mkdir()
-    import _winapi
-    _winapi.CreateJunction(str(junc_t), str(junc_p))
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(junc_t), str(junc_p))
+    else:
+        junc_p.symlink_to(junc_t, target_is_directory=True)
     try:
         rep_chain = mcp._has_reparse_chain(junc_p / "x.py")
     finally:
-        os.rmdir(str(junc_p))
+        if sys.platform == "win32":
+            os.rmdir(str(junc_p))
+        else:
+            junc_p.unlink(missing_ok=True)
 
     min_r = _make_g2_repo(tmp_path, "mcp_min_tcb")
     for req_rel in mcp._REQUIRED_LOCK_FILES:
@@ -678,7 +689,43 @@ def test_g2_fast_transcript_anti_spoofing_and_ears(tmp_path: Path) -> None:
     assert (not ee.lint_ears_requirements("1. QUANDO x, IL SISTEMA DEVE ok.\n2. Rotto.")["passed"], lc._is_unstage_external_cmd_write("Set-Content 'NK Proget/Online/x.py' a"), not lc._is_unstage_external_cmd_write("cat 'NK Proget/Online/x.py'"), og.clean_tool_str("'abc'")) == (True, True, True, "abc")
 
 
-def test_g2_fast_acs_state_win32_stdin_and_pipes(tmp_path: Path) -> None:
+def _probe_win32_stdin_di(pis: Any, monkeypatch: pytest.MonkeyPatch, fd: int) -> Tuple[bool, bool]:
+    with monkeypatch.context() as mp:
+        if sys.platform != "win32":
+            last_e = [0]
+            fk_ct = SimpleNamespace(set_last_error=lambda v: last_e.__setitem__(0, v), get_last_error=lambda: last_e[0], c_void_p=lambda x: x, c_uint32=lambda x=0: SimpleNamespace(value=x), byref=lambda x: x)
+            mp.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda h: h))
+            mp.setattr(pis, "_fg_attr", lambda n, fb=None: (lambda: (fk_ct, None)) if n == "_get_k32" else fb)
+            bad_ft = pis._win32_stdin_ready(fd, k32=SimpleNamespace(GetFileType=lambda _h: fk_ct.set_last_error(5) or 0, PeekNamedPipe=lambda *_a: 0))
+        else:
+            bad_ft = pis._win32_stdin_ready(fd, k32=SimpleNamespace(GetFileType=lambda _h: ctypes.set_last_error(5) or 0, PeekNamedPipe=lambda *_a: 0))
+        pipe_fail = pis._win32_stdin_ready(fd, k32=SimpleNamespace(GetFileType=lambda _h: pis._FILE_TYPE_PIPE, PeekNamedPipe=lambda *_a: 0))
+    return bad_ft, pipe_fail
+
+
+def _probe_win32_stdin_mutants(pis: Any, monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    peek_calls, sleeps = [0], []
+    fk_ct = SimpleNamespace(
+        set_last_error=lambda _v: None, get_last_error=lambda: 0,
+        c_void_p=lambda h: h, c_uint32=lambda v=0: SimpleNamespace(value=v), byref=lambda x: x,
+    )
+    fk_poll = SimpleNamespace(PeekNamedPipe=lambda *_a: peek_calls.__setitem__(0, peek_calls[0] + 1) or 1)
+    fk_pipe_fail = SimpleNamespace(GetFileType=lambda _h: pis._FILE_TYPE_PIPE, PeekNamedPipe=lambda *_a: 0)
+    with monkeypatch.context() as mp:
+        mp.setattr(pis.time, "sleep", sleeps.append)
+        poll_empty = pis._poll_win32_pipe_ready(fk_poll, fk_ct, 1)
+        mp.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda _fd: 123))
+        mp.setattr(pis.sys, "platform", "linux")
+        mp.setattr(pis, "_fg_attr", lambda n, fb=None: (lambda: (fk_ct, None)) if n == "_get_k32" else fb)
+        lin_with_k32 = pis._win32_stdin_ready(0, k32=fk_pipe_fail)
+        mp.setattr(pis.sys, "platform", "win32")
+        mp.setattr(pis, "_fg_attr", lambda n, fb=None: (lambda: (None, fk_pipe_fail)) if n == "_get_k32" else fb)
+        none_ctypes_ok = pis._win32_stdin_ready(0)
+    got = (poll_empty, peek_calls[0], len(sleeps), lin_with_k32, none_ctypes_ok)
+    return [] if got == (False, 6, 5, False, True) else [f"stdin_mut:{got!r}"]
+
+
+def test_g2_fast_acs_state_win32_stdin_and_pipes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-026][C-028][C-083] Verify pre_invocation_state Win32 stdin/pipe and reparse guards."""
     from _internal.nk_hook_gate import constants as hg_c, pre_invocation_state as pis
 
@@ -690,8 +737,7 @@ def test_g2_fast_acs_state_win32_stdin_and_pipes(tmp_path: Path) -> None:
     f_r3.write_text("x", encoding="utf-8")
     with open(f_r3, "r", encoding="utf-8") as fh:
         fd = fh.fileno()
-        bad_ft = pis._win32_stdin_ready(fd, k32=SimpleNamespace(GetFileType=lambda _h: ctypes.set_last_error(5) or 0, PeekNamedPipe=lambda *_a: 0))
-        pipe_fail = pis._win32_stdin_ready(fd, k32=SimpleNamespace(GetFileType=lambda _h: pis._FILE_TYPE_PIPE, PeekNamedPipe=lambda *_a: 0))
+        bad_ft, pipe_fail = _probe_win32_stdin_di(pis, monkeypatch, fd)
         reg_ok, fifo_res = pis._win32_stdin_ready(fd), pis._posix_fifo_ready(fd)
 
     def _tty_true() -> bool:
@@ -705,15 +751,18 @@ def test_g2_fast_acs_state_win32_stdin_and_pipes(tmp_path: Path) -> None:
     r_fd, w_fd = os.pipe()
     try:
         os.write(w_fd, b"x")
-        pipe_ok = pis._win32_stdin_ready(r_fd)
+        pipe_ok = (pis._win32_stdin_ready, pis._posix_fifo_ready)[sys.platform != "win32"](r_fd)
     finally:
         os.close(r_fd)
         os.close(w_fd)
-    res_pipes = [reg_ok, bad_ft, pipe_fail, pipe_ok]
+    with monkeypatch.context() as mp:
+        mp.setattr(pis.sys, "platform", "linux")
+        non_win_ok = pis._win32_stdin_ready(0)
+    res_pipes = [reg_ok, bad_ft, pipe_fail, pipe_ok, non_win_ok]
     assert (pis._safe_int_val(42, 10, min_val=5), pis._safe_int_val("42", 10, min_val=5), pis._safe_int_val(True, 10, min_val=1)) == (42, 10, 10)
     assert (pis._is_reparse_or_symlink(d), pis._is_safe_dir(str(d)), pis._is_safe_dir(str(tmp_path / "miss"))) == (False, True, False)
     assert (pis._stat_safe_file(str(f)) is not None, bool(pis._is_safe_file(str(f))), pis._is_safe_file(str(d)), pis._fg_attr("_missing_xyz", "fb")) == (True, True, None, "fb")
-    assert res_pipes == [True, False, False, True]
+    assert res_pipes == [True, False, False, True, True]
     assert (stdin_reads == ["", '{"k": 1}', ""], can_reads == [False, True], "nk_hooks" not in hg_c._SAFE_DIR_COMPONENTS, fifo_res) == (True, True, True, True)
 
 
@@ -749,6 +798,19 @@ def test_g2_fast_acs_roots_and_reparse_junc(
     assert pis._open_mutex_with_fallback(lambda _n, wait_ms=0: (None, False, "access denied"), "cid_fb")[0] is None
 
 
+def _probe_fastguard_mutex_pair(pis: Any, monkeypatch: pytest.MonkeyPatch) -> Tuple[Any, int, Any]:
+    with monkeypatch.context() as mp:
+        if sys.platform != "win32":
+            from _internal.nk_common import nvme_storage_guards as nsg
+            mp.setattr(pis.sys, "platform", "win32")
+            mp.setattr(nsg, "create_or_open_named_mutex", lambda *_a, **_kw: (101, True, None))
+            mp.setattr(nsg, "release_win32_mutex", lambda *_a, **_kw: None)
+        h1, l1, h2 = pis._acquire_fastguard_mutex("cid_m1"), len(sys.path), pis._acquire_fastguard_mutex("cid_m1")
+        pis._release_fastguard_mutex(h2)
+        pis._release_fastguard_mutex(h1)
+    return h1, l1, h2
+
+
 def test_g2_fast_acs_rmw_state_and_mutex(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -777,9 +839,7 @@ def test_g2_fast_acs_rmw_state_and_mutex(
         pis.register_facade_module("")
         pis.register_facade_module("json")
         fac_names = list(pis._FACADE_MOD_NAMES)
-        h1, l1, h2 = pis._acquire_fastguard_mutex("cid_m1"), len(sys.path), pis._acquire_fastguard_mutex("cid_m1")
-        pis._release_fastguard_mutex(h2)
-        pis._release_fastguard_mutex(h1)
+        h1, l1, h2 = _probe_fastguard_mutex_pair(pis, monkeypatch)
         mtx_chk = (type(h1) is int, h1 > 0, type(h2) is int, h2 > 0, os.path.join(str(ws_mtx), "scripts") in sys.path, "" not in sys.path, len(sys.path) == l1)
     finally:
         pis._FACADE_MOD_NAMES[:] = orig_names
@@ -811,14 +871,21 @@ def test_g2_fast_pis_roots_json_and_stdin(tmp_path: Path) -> None:
     assert pis._read_stdin_safe(stdin_stream=None) == ""
 
 
-def test_g2_fast_pis_state_reparse_and_mutex(tmp_path: Path) -> None:
+def test_g2_fast_pis_state_reparse_and_mutex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-026][C-083] Copre reparse DI, load_state recover, mutex fallback/acquire e safe_dir di pis."""
     from _internal.nk_hook_gate import pre_invocation_state as pis
 
     p_neg = tmp_path / "pis_neg.json"
     p_neg.write_text('{"version":1,"session_start_ns":-1}', encoding="utf-8")
     h_acq = pis._acquire_fastguard_mutex("c_acq_test")
-    assert (pis._is_reparse_or_symlink(tmp_path / "no_rep_pis"), pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=lambda _p: 0x0400)), pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=_boom_os))) == (False, True, False)
+    def _raise_perm(_p: Any) -> Any:
+        raise PermissionError("denied")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pis.sys, "platform", "win32")
+        mp.setattr(pis.os, "lstat", _raise_perm)
+        rep_di = (pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=lambda _p: 0x0400)), pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=_boom_os)))
+    assert (pis._is_reparse_or_symlink(tmp_path / "no_rep_pis"), *rep_di) == (False, True, False)
     assert pis._load_state_with_exists(str(p_neg))[0]["session_start_ns"] > 0
     assert (pis._save_state_atomic(str(tmp_path / "pis_ok_s.json"), {"k": 1}), pis._persist_state_or_warn(str(tmp_path / "no_dir_pis" / "x.json"), {"a": 1})) == ((True, None), None)
     assert pis._open_mutex_with_fallback(lambda n, wait_ms=0: (77, True, "") if "Local" in n else (None, False, "5 access"), "c_fb") == (77, "")
@@ -828,6 +895,7 @@ def test_g2_fast_pis_state_reparse_and_mutex(tmp_path: Path) -> None:
     assert (pis._stat_safe_file(str(tmp_path / "no_f")), pis._is_safe_file(str(tmp_path / "no_f"))) == (None, None)
     tp_r = pis._resolve_transcript_path(None, {}, "cid_valid_no_tp")
     assert tp_r is None or isinstance(tp_r, str)
+    assert _probe_win32_stdin_mutants(pis, monkeypatch) == []
 
 
 def test_g2_fast_acs_tokens_and_compaction_markers(tmp_path: Path) -> None:

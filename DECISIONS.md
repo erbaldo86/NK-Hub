@@ -249,3 +249,13 @@ Certifies Waves R3..R5 remediation on fix/nk-hub-1.1.1-audit-remediation with ho
 - event_sha256: b70088770140ccb48946db6f8dc267f09b090d6a22cee352a469a3e1dead104c
 
 Certifies full NK Hub W0..W2 audit cleanup on lane nkhub_rem: fail-closed tri-state test parity, snapshot repo_root resolution fix, MCP strict_ci passthrough fix, Bandit 18/19 triage, FLASH 350 token cap, cross-OS installer fixes, 894/894 Grid-7 suite (92.90% stmt, 86.54% true_branch, 91.05% combined), and Genome/setup doc alignment.
+
+## ADR-0026: Cross-OS CI Portability (Ubuntu/Windows, Python 3.12+) & Differential Mutation Hardening
+- status: ACCEPTED
+- date: 2026-12-15
+- supersedes: none
+- invariants: []
+- prev_event_sha256: b70088770140ccb48946db6f8dc267f09b090d6a22cee352a469a3e1dead104c
+- event_sha256: fd8399c7ffe4f4e1ae75b7d26a7a5a3255670e65c1d5a741e9903147d4e61d80
+
+Certifies cross-OS CI remediation across all 4 Ubuntu/Windows GitHub Actions matrix jobs on Python 3.12+ (lane nkhub_ci_crossos, seq=38): POSIX Win32 guard hardening, nvme_storage_guards conftest-compatible POSIX isolation without touching tests/conftest.py, TEMP priority parity, XDG_DATA_HOME/.local/share EX-06 coverage, 900/900 non-stress tests (0 skipped, 46.54s), 97.84% (136/139) diff-aware mutation kill rate, Blind Panel v2 2/2 PASS, and Tensor-RSI CONVERGED_OPTIMAL.

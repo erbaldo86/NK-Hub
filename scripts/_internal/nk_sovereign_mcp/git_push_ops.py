@@ -32,8 +32,8 @@ _REF_NAMESPACE_PREFIXES = ("refs/", "heads/", "tags/", "remotes/")
 _PUSH_BOOL_FLAGS = ("dry_run", "set_upstream", "force", "push_tags")
 _PUSH_LEDGER_DOMAIN = b"nk-push-ledger-v1:"
 _GIT_ENV_EXACT = frozenset({
-    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "USERPROFILE",
-    "HOME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "SYSTEMDRIVE", "PROGRAMDATA", "SSH_AUTH_SOCK",
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "TMPDIR", "LOCALAPPDATA", "USERPROFILE",
+    "HOME", "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "SYSTEMDRIVE", "PROGRAMDATA", "SSH_AUTH_SOCK",
 })
 _PUSH_MANDATORY_LOCKS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("oracle_lock.json", ("tests",)), ("oracle_lock_holdout.json", ("nk_tracking", "oracle_holdout")), ("governance_lock.json", ("scripts",)),

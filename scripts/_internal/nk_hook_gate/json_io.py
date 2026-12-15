@@ -83,6 +83,8 @@ def _wait_win_pipe_data(handle: int, winapi_mod: Any, deadline_ms: float) -> boo
 
 def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0) -> bool:
     """Verifica con PeekNamedPipe su finestra deadline >= 50ms (EX-14) se la pipe Win32 e vuota."""
+    if sys.platform != "win32":
+        return False
     import _winapi
     import msvcrt
 

@@ -314,7 +314,7 @@ def test_wv0_r3_reusable_sast_and_strict_ci_cache(tmp_path: Path) -> None:
     assert dast_ea._read_dast_cache(ws, k_soft, sha_s, False, False, lane_id="l1", strict_ci=True) is None
 
 
-def test_wv0_r4_utf8sig_lane_siblings_and_ext_root(tmp_path: Path) -> None:
+def test_wv0_r4_utf8sig_lane_siblings_and_ext_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W-V0][R4] Verifica utf-8-sig baseline, sibling staged DEAD_NEW_CODE con lane_id e commonpath ext root."""
     ws = tmp_path / "r4_ws"
     lane_s = ws / ".staging" / "lanes" / "lv0" / "scripts"
@@ -338,7 +338,12 @@ def test_wv0_r4_utf8sig_lane_siblings_and_ext_root(tmp_path: Path) -> None:
     (ext / "backend").mkdir(parents=True)
     (ext / "frontend").mkdir(parents=True)
     assert ast_mod._resolve_external_targets_root(ws, [ext / "backend", ext / "frontend"]) == ext.resolve()
-    assert ast_mod._resolve_external_targets_root(ws, [Path("C:/alpha/x.py"), Path("D:/beta/y.py")]) is None
+    def _raise_commonpath(_paths):
+        raise ValueError("Paths don't have the same drive")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os.path, "commonpath", _raise_commonpath)
+        assert ast_mod._resolve_external_targets_root(ws, [Path("C:/alpha/x.py"), Path("D:/beta/y.py")]) is None
 
 
 def test_wv0_r3_handlers_and_mcp_batch() -> None:
@@ -520,3 +525,81 @@ def test_r0_dast_hub_skip_appsec_g4(tmp_path: Path) -> None:
         dast_ea._should_run_appsec_probe(empty_ws, False, {"has_frontend": False}),
         dast_ea._should_run_appsec_probe(empty_ws, True, {"has_frontend": False}),
     ) == (False, True, False, True)
+
+
+def _verify_run_in_sandbox_posix_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tuple[int, Any, bool, int]:
+    import asyncio
+    from types import SimpleNamespace
+    from _internal.dast_sandbox_runner import e2e_pytest_helpers as eph
+
+    sb_dir = tmp_path / "sb_run"
+    sb_dir.mkdir()
+    created, spawn_kw = [0], []
+    fake_sb = SimpleNamespace(
+        sandbox_id="sb1", sandbox_dir=sb_dir, _is_active=False,
+        create=lambda: created.__setitem__(0, created[0] + 1),
+    )
+
+    async def _fake_comm() -> Tuple[bytes, bytes]:
+        return b"ok", b""
+
+    async def _fake_wait() -> int:
+        return 0
+
+    fake_proc = SimpleNamespace(pid=99, returncode=0, communicate=_fake_comm, kill=lambda: None, wait=_fake_wait)
+
+    async def _fake_exec(*_a: Any, **kw: Any) -> Any:
+        spawn_kw.append(kw)
+        return fake_proc
+
+    fake_aio = SimpleNamespace(
+        subprocess=asyncio.subprocess, create_subprocess_exec=_fake_exec,
+        create_task=asyncio.create_task, wait_for=asyncio.wait_for, sleep=asyncio.sleep,
+        CancelledError=asyncio.CancelledError, TimeoutError=asyncio.TimeoutError,
+    )
+    overrides = {
+        "sys": SimpleNamespace(platform="linux"), "asyncio": fake_aio,
+        "_HAS_PSUTIL": False, "psutil": None,
+        "_strip_builder_holdouts_from_sandbox": lambda *_a, **_k: None,
+        "_build_sanitized_sandbox_env": lambda *_a, **_k: {},
+    }
+    with monkeypatch.context() as mp:
+        mp.setattr(eph, "_facade_attr", lambda name, default=None: overrides.get(name, default))
+        rep = asyncio.run(eph.DASTSandboxRunner(eph.SandboxConfig(timeout_sec=5.0, trace_coverage=False)).run_in_sandbox(fake_sb, ["python", "-c", "pass"]))
+    return (created[0], spawn_kw[0].get("start_new_session") if spawn_kw else None, bool(rep is not None and rep.success), rep.exit_code if rep is not None else -1)
+
+
+def test_w3b_fast_crossos_semgrep_and_fe_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-093] Copre _is_windows_os, _missing_scanner_result e _default_fe_cache_base/resolve_fe_cache_root."""
+    import shutil, tempfile
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    with monkeypatch.context() as mp:
+        mp.setattr(shutil, "which", lambda *_a, **_kw: None)
+        mp.setattr(appsec_engine.os, "name", "nt")
+        win_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
+        mp.setattr(appsec_engine.os, "name", "posix")
+        px_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
+    assert (win_pair, px_pair) == ((True, "UNSUPPORTED_OS_WINDOWS"), (False, "binary_missing"))
+
+    la_fe, px_fe, calls = tmp_path / "la_fe", tmp_path / "px_fe", [0]
+
+    def _px_or_err() -> Path:
+        calls[0] += 1
+        if calls[0] > 1:
+            raise OSError("no xdg")
+        return px_fe
+
+    with monkeypatch.context() as mp:
+        mp.setenv("NK_FE_CACHE_DIR", "")
+        mp.setattr(project_profile.os, "name", "nt")
+        mp.setenv("LOCALAPPDATA", str(la_fe))
+        r_nt = (project_profile._default_fe_cache_base() == la_fe, project_profile.resolve_fe_cache_root() == (la_fe / "nk_fe_cache").resolve())
+        mp.setenv("LOCALAPPDATA", "")
+        r_tmp = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())
+        mp.setattr(project_profile.os, "name", "posix")
+        mp.setattr(nsg, "resolve_local_appdata_dir", _px_or_err)
+        r_px = project_profile._default_fe_cache_base() == px_fe
+        r_fb = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())
+    assert (r_nt, r_tmp, r_px, r_fb) == ((True, True), True, True, True)
+    assert _verify_run_in_sandbox_posix_contract(tmp_path, monkeypatch) == (1, True, True, 0)

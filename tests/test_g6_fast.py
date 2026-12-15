@@ -2153,7 +2153,7 @@ def test_wv4_appsec_engine_wsl_semgrep_tri_state(tmp_path: Path, monkeypatch: py
     (ws / "src").mkdir(parents=True)
     (ws / "src" / "ok.py").write_text("X = 1\n", encoding="utf-8")
     (ws / "requirements.txt").write_text("pytest==8.2.0\n", encoding="utf-8")
-    monkeypatch.setattr(ae.os, "name", "nt")
+    monkeypatch.setattr(ae, "_is_windows_os", lambda: True)
     core_bins = {"bandit": "C:\\bin\\bandit", "gitleaks": "C:\\bin\\gitleaks", "pip-audit": "C:\\bin\\pip-audit"}
     monkeypatch.setattr(ae.shutil, "which", core_bins.get)
     monkeypatch.setattr(ae.subprocess, "run", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, '{"results": [], "dependencies": []}', ""))

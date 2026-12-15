@@ -403,14 +403,18 @@ def _cap_diff_with_hash(diff_text: str, max_bytes: int) -> Tuple[str, str, int, 
     return diff_text, sha, total_b, False
 
 
-def _git_diff_snapshot(ws_root: Path, base_ref: str, max_bytes: int) -> Tuple[str, List[str], Dict[str, Any]]:
+def _run_git_diff(ws_root: Path, flag: str, clean_ref: str, run_sub_fn: Any) -> Any:
+    return (run_sub_fn or subprocess.run)(["git", "-C", str(ws_root), "diff", flag, f"{clean_ref}..HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, shell=False, check=False)
+
+
+def _git_diff_snapshot(ws_root: Path, base_ref: str, max_bytes: int, *, run_sub_fn: Any = None) -> Tuple[str, List[str], Dict[str, Any]]:
     clean_ref = str(base_ref or "").strip()
     if not clean_ref or clean_ref.startswith("-") or ".." in clean_ref or not _GIT_REF_RE.fullmatch(clean_ref):
         raise ValueError(f"git_base_ref non valido: {base_ref!r}")
-    diff_res = subprocess.run(["git", "-C", str(ws_root), "diff", "--no-ext-diff", f"{clean_ref}..HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, shell=False, check=False)
+    diff_res = _run_git_diff(ws_root, "--no-ext-diff", clean_ref, run_sub_fn)
     if diff_res.returncode != 0:
         raise ValueError(f"git diff fallito ({clean_ref}..HEAD): {(diff_res.stderr or '').strip()}")
-    names_res = subprocess.run(["git", "-C", str(ws_root), "diff", "--name-only", f"{clean_ref}..HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, shell=False, check=False)
+    names_res = _run_git_diff(ws_root, "--name-only", clean_ref, run_sub_fn)
     files = [ln.strip() for ln in (names_res.stdout or "").splitlines() if ln.strip()]
     capped, sha, total_b, trunc = _cap_diff_with_hash(diff_res.stdout or "", max_bytes)
     return capped, files, {"source": "git_diff", "base_ref": clean_ref, "diff_sha256": sha, "total_bytes": total_b, "truncated": trunc}

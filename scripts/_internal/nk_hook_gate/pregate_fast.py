@@ -377,8 +377,10 @@ def _pregate_is_reparse(path_str: str) -> bool:
 
 def _pregate_hits_env_prefix(low: str, env: Optional[Mapping[str, str]] = None) -> bool:
     eff_env = os.environ if env is None else env
-    for env_k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"):
-        ev = eff_env.get(env_k, "").strip()
+    cands = [eff_env.get(k, "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")]
+    if os.name != "nt":
+        cands.extend(("/tmp", "/var/tmp"))
+    for ev in cands:
         if not ev:
             continue
         ev_low = os.path.realpath(ev).replace("\\", "/").lower().rstrip("/")
@@ -455,9 +457,8 @@ def _strip_verified_hub_repo_rel(rel_sub: str, ws_norm: str) -> str:
     if not norm_rel.lower().startswith("nk_hub/"):
         return rel_sub
     ws_low = str(ws_norm or "").replace("\\", "/").rstrip("/").lower()
-    la_env = os.environ.get("LOCALAPPDATA", "").strip()
-    la_low = os.path.realpath(la_env).replace("\\", "/").lower().rstrip("/") if la_env else ""
-    if ws_low.endswith("/appdata/local") or (la_low and ws_low == la_low) or "appdata/local/nk_hub" in norm_rel.lower() or "local/nk_hub" in norm_rel.lower():
+    env_dirs = {os.path.realpath(v).replace("\\", "/").lower().rstrip("/") for k in ("LOCALAPPDATA", "XDG_DATA_HOME") if (v := os.environ.get(k, "").strip())}
+    if ws_low.endswith(("/appdata/local", "/.local/share")) or ws_low in env_dirs or "local/nk_hub" in norm_rel.lower():
         return rel_sub
     hub_dir = os.path.join(ws_norm, "NK_Hub")
     if not os.path.isdir(hub_dir):

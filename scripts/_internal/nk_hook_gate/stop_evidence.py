@@ -370,6 +370,11 @@ def _stop_is_batch_mutex_or_wal_busy(roots: Sequence[Path]) -> bool:
                     return True
                 if err == 5:
                     return True
+    else:
+        from _internal.nk_hook_gate.pre_invocation_anchors import is_posix_batch_mutex_busy
+
+        if is_posix_batch_mutex_busy(roots):
+            return True
     return has_scoped_active_wal(roots, max_age_sec=120.0)
 
 

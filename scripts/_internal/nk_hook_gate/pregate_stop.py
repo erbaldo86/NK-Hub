@@ -88,14 +88,21 @@ def _dir_has_any_entry(qdir: str) -> bool:
         return True
 
 
+def _resolve_queue_home_and_la(eff_env: Mapping[str, str]) -> tuple[str, str]:
+    home_dir = str(eff_env.get("HOME", "")).strip() or (os.path.expanduser("~") if eff_env is os.environ else "")
+    la = str(eff_env.get("LOCALAPPDATA", "")).strip() or (os.path.join(home_dir, "AppData", "Local") if home_dir else "")
+    return home_dir, la
+
+
 def _iter_queue_dirs(eff_env: Mapping[str, str]) -> list[str]:
-    la = str(eff_env.get("LOCALAPPDATA", "")).strip() or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    qdirs = [os.path.join(la, "nk_hub", "queues"), os.path.expanduser("~/.local/share/nk_hub/queues")]
-    if ex06 := str(eff_env.get("NK_TEST_EX06_ROOT", "")).strip():
-        qdirs.append(os.path.join(ex06, "queues"))
-    if xdg := str(eff_env.get("XDG_DATA_HOME", "")).strip():
-        qdirs.append(os.path.join(xdg, "nk_hub", "queues"))
-    return qdirs
+    home_dir, la = _resolve_queue_home_and_la(eff_env)
+    cands = (
+        (la, ("nk_hub", "queues")),
+        (home_dir, (".local", "share", "nk_hub", "queues")),
+        (str(eff_env.get("NK_TEST_EX06_ROOT", "")).strip(), ("queues",)),
+        (str(eff_env.get("XDG_DATA_HOME", "")).strip(), ("nk_hub", "queues")),
+    )
+    return [os.path.join(base, *parts) for base, parts in cands if base]
 
 
 def _read_json_dict_fast(path: str) -> Optional[Dict[str, Any]]:
@@ -182,7 +189,8 @@ def _resolve_stop_tp_cand(conv_id: str, is_def: bool, payload: Dict[str, Any]) -
 
 def _resolve_repo_h12(project_root: Optional[str]) -> str:
     if isinstance(project_root, str) and project_root.strip():
-        return hashlib.sha256(os.path.normcase(os.path.realpath(project_root)).encode("utf-8")).hexdigest()[:12]
+        norm = os.path.realpath(project_root).lower().replace("/", "\\").rstrip("\\")
+        return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
     return ""
 
 

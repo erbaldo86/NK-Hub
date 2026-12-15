@@ -148,6 +148,11 @@ def test_ws5_verified_hub_rel_strip_and_junction_reject(
         _remove_junction_or_symlink(junc_scripts)
 
 
+def _delenv_keys(monkeypatch: pytest.MonkeyPatch, keys: tuple[str, ...]) -> None:
+    for ex_k in keys:
+        monkeypatch.delenv(ex_k, raising=False)
+
+
 def test_ws5_fast_ro_abs_hub_skips_slow_path(
     ws5_hub_parent: tuple[Path, Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,8 +162,10 @@ def test_ws5_fast_ro_abs_hub_skips_slow_path(
 
     _ws, demo_py, ws_s, _ws_real_nc = ws5_hub_parent
     monkeypatch.setenv("TEMP", str(tmp_path / "env_other"))
+    monkeypatch.setenv("TMP", str(tmp_path / "env_other"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "env_other"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "env_other"))
-    monkeypatch.delenv("NK_TEST_EX06_ROOT", raising=False)
+    _delenv_keys(monkeypatch, cd._EX06_ENV_KEYS)
 
     args_cd = SimpleNamespace(project_root=ws_s, native_contract=True, shadow=False, target="", command="", content="")
     assert cd._ro_subpath_hits_nk_hub(str(demo_py).replace("\\", "/").lower(), ws_s) is False
@@ -556,3 +563,27 @@ def test_ws5_adr_root_fail_closed_and_bare_nk_hub_ro(
     if (WORKSPACE_ROOT.parent / "NK_Hub" / "scripts").is_dir() and not hg._inline_hits_d4(str(WORKSPACE_ROOT.parent)):
         ro_stdin = json.dumps({"tool_name": "list_dir", "tool_input": {"DirectoryPath": "NK_Hub"}})
         assert hg._inline_ro_payload_valid(ro_stdin, str(WORKSPACE_ROOT.parent)) is True
+
+
+def test_ws5_fast_posix_env_prefixes_and_appdata_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-024] Copre _inline_env_prefixes, _pregate_hits_env_prefix e _is_appdata_nk_hub_scope su POSIX/Win32."""
+    import nk_hook_gate as hg
+    from _internal.nk_hook_gate import pregate_fast as pf
+
+    tmp_norm = os.path.realpath("/tmp").replace("\\", "/").lower().rstrip("/")
+    with monkeypatch.context() as mp:
+        mp.setattr(hg.os, "name", "posix")
+        mp.setattr(pf.os, "name", "posix")
+        px_res = (tmp_norm in hg._inline_env_prefixes(), pf._pregate_hits_env_prefix(f"{tmp_norm}/x.txt", env={}))
+        mp.setattr(hg.os, "name", "nt")
+        mp.setattr(pf.os, "name", "nt")
+        _delenv_keys(mp, ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR"))
+        nt_res = (hg._inline_env_prefixes(), pf._pregate_hits_env_prefix("/tmp/x.txt", env={}))
+    assert (px_res, nt_res) == ((True, True), ((), False))
+
+    xdg_s = tmp_path / "xdg_s"
+    xdg_s.mkdir()
+    with monkeypatch.context() as mp:
+        mp.setenv("XDG_DATA_HOME", str(xdg_s))
+        sc_xdg = hg._is_appdata_nk_hub_scope(str(xdg_s), "nk_hub/k")
+    assert (hg._is_appdata_nk_hub_scope(str(tmp_path / "safe"), "scripts/a.py"), hg._is_appdata_nk_hub_scope("C:/u/.local/share", "nk_hub/k"), sc_xdg) == (False, True, True)

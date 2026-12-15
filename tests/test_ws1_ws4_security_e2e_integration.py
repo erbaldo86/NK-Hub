@@ -81,7 +81,7 @@ def clean_room_bundle(tmp_path: Path) -> SimpleNamespace:
     if out_zip.is_file():
         with zipfile.ZipFile(out_zip, "r") as zf:
             zf.extractall(clean_ws)
-    env_clean = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP")}
+    env_clean = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "TMPDIR", "HOME", "XDG_DATA_HOME")}
     env_clean.update({"LOCALAPPDATA": str(clean_ex06), "NK_TEST_EX06_ROOT": str(clean_ex06), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"})
     return SimpleNamespace(res_pkg=res_pkg, out_zip=out_zip, clean_hub=clean_ws / "NK_Hub", clean_ex06=clean_ex06, env_clean=env_clean)
 

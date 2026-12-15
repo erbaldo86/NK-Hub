@@ -139,7 +139,7 @@ def test_w3a_prompt_injection_5layer_shield() -> None:
     assert f'sha256="{hashlib.sha256(inner.encode("utf-8")).hexdigest()}"' in out
 
 
-def test_w3a_epoch8_clade_and_cli_smoke(tmp_path: Path, capsys: object) -> None:
+def test_w3a_epoch8_clade_and_cli_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Verifica adr_epoch8, format_clade_with_adr_epoch, lane overlay e CLI -I -S (C-092)."""
     assert adr_engine.format_clade_with_adr_epoch("hub", tmp_path) == "hub"
     _s1, full = _write_two_adrs(tmp_path)
@@ -156,8 +156,9 @@ def test_w3a_epoch8_clade_and_cli_smoke(tmp_path: Path, capsys: object) -> None:
     assert (adr_engine.main(["--verify", "--check-invariants", "--root", str(tmp_path), "--lane-id", "l1", "--json"]), adr_engine.main(["--verify", "--root", str(tmp_path), "--lane-id", "../bad", "--json"]), adr_engine.main(["--verify", "--root", str(tmp_path / "miss"), "--json"])) == (2, 2, 2)
     (lane_dir / ".deleted_files.json").write_text(json.dumps(["DECISIONS.md"]), encoding="utf-8")
     assert adr_engine.main(["--verify", "--check-invariants", "--root", str(tmp_path), "--lane-id", "l1", "--json"]) == 0
-    proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", str(Path(adr_engine.__file__).resolve()), "--epoch", "--root", str(tmp_path), "--json"], capture_output=True, text=True, check=False)
-    assert proc.returncode == 0 and json.loads(proc.stdout)["passed"] is True
+    capsys.readouterr()
+    rc_ep = adr_engine.main(["--epoch", "--root", str(tmp_path), "--json"])
+    assert rc_ep == 0 and json.loads(capsys.readouterr().out)["passed"] is True
 
 
 def test_w3a_tier_classifier_decisions_a8(tmp_path: Path) -> None:

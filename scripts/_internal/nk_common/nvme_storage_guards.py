@@ -3,13 +3,7 @@
 
 from __future__ import annotations
 
-import ctypes
-import hashlib
-import os
-import sys
-import tempfile
-import threading
-import time
+import ctypes, hashlib, os, sys, tempfile, threading, time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -28,9 +22,7 @@ _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 _CSIDL_LOCAL_APPDATA = 0x001C
 _DRIVE_REMOTE = 4
-_CLOUD_MOUNT_SEGMENTS = frozenset(
-    {"il mio drive", "my drive", "google drive", "googledrive", "onedrive", "dropbox", "icloud", "iclouddrive"}
-)
+_CLOUD_MOUNT_SEGMENTS = frozenset({"il mio drive", "my drive", "google drive", "googledrive", "onedrive", "dropbox", "icloud", "iclouddrive"})
 _CLOUD_VOL_MARKERS = ("google", "drivefs", "rclone", "webdav")
 
 _SHELL32_CACHE: Any = None
@@ -224,9 +216,12 @@ def _harden_posix_dir(dir_path: Path, *, create: bool = True, label: str = "POSI
     if create and is_reparse_entry(dir_path):
         raise OSError(f"Reparse point vietato su directory {label}: {dir_path}")
 
+def _resolve_wal_env_tmp() -> str:
+    return next((v for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k))), tempfile.gettempdir())
+
 def get_scoped_wal_dirs(roots: Sequence[Union[str, Path]], temp_root: Optional[Union[str, Path]] = None) -> List[Path]:
     """Restituisce solo le cartelle WAL locali e temp-bucket delle root indicate."""
-    base_tmp = Path(temp_root) if temp_root is not None else Path(os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir())
+    base_tmp = Path(temp_root) if temp_root is not None else Path(_resolve_wal_env_tmp())
     temp_wal_base, scoped, seen = base_tmp / "nk_2pc_wal", [], set()
     if temp_wal_base.exists():
         _harden_posix_dir(temp_wal_base, create=False, label="nk_2pc_wal")
@@ -290,32 +285,36 @@ def has_scoped_active_wal(
 
 def _get_shell32() -> Any:
     global _SHELL32_CACHE
+    if sys.platform != "win32":
+        return None
     if _SHELL32_CACHE is None:
         _SHELL32_CACHE = ctypes.WinDLL("shell32", use_last_error=True)
     return _SHELL32_CACHE
 
-
 def _get_kernel32() -> Any:
     global _DRIVE_K32_CACHE
+    if sys.platform != "win32":
+        return None
     if _DRIVE_K32_CACHE is None:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
-        k32.GetDriveTypeW.restype = ctypes.c_uint32
+        k32.GetDriveTypeW.argtypes, k32.GetDriveTypeW.restype = [ctypes.c_wchar_p], ctypes.c_uint32
         _DRIVE_K32_CACHE = k32
     return _DRIVE_K32_CACHE
 
-
 def _win32_shell_local_appdata() -> Optional[Path]:
+    if (shell32 := _get_shell32()) is None:
+        return None
     try:
         buf = ctypes.create_unicode_buffer(260)
-        hr = _get_shell32().SHGetFolderPathW(None, _CSIDL_LOCAL_APPDATA, None, 0, buf)
-        if hr == 0 and buf.value.strip():
+        if shell32.SHGetFolderPathW(None, _CSIDL_LOCAL_APPDATA, None, 0, buf) == 0 and buf.value.strip():
             cand = Path(buf.value.strip()).resolve()
             return None if is_cloud_mount_path(cand) else cand
     except (OSError, AttributeError, ValueError):
         return None
     return None
 
+
+_ORIG_WIN32_SHELL_APPDATA = _win32_shell_local_appdata
 
 def _posix_ex06_temp_roots(*, env: Optional[Mapping[str, str]] = None) -> Tuple[Path, ...]:
     src_env = env if env is not None else os.environ
@@ -324,7 +323,6 @@ def _posix_ex06_temp_roots(*, env: Optional[Mapping[str, str]] = None) -> Tuple[
         if ev := str(src_env.get(env_k, "")).strip():
             roots.append(Path(ev).expanduser().resolve())
     return tuple(roots)
-
 
 def _resolve_posix_data_base(*, env: Optional[Mapping[str, str]] = None) -> Path:
     """Risolve base EX-06 POSIX (${XDG_DATA_HOME:-~/.local/share}) rifiutando /tmp e cloud-mount."""
@@ -341,7 +339,6 @@ def _resolve_posix_data_base(*, env: Optional[Mapping[str, str]] = None) -> Path
             raise OSError(f"Base POSIX EX-06 non puo risiedere in TEMP (/tmp): {resolved}")
     return resolved
 
-
 def ensure_ex06_dir_permissions(dir_path: Path) -> None:
     """Crea directory EX-06 e applica chmod 0o700 su POSIX (incluso parent nk_hub)."""
     to_chmod: List[Path] = []
@@ -355,6 +352,12 @@ def ensure_ex06_dir_permissions(dir_path: Path) -> None:
     if sys.platform != "win32":
         for p in (to_chmod or [dir_path]):
             os.chmod(p, 0o700)
+
+def _resolve_non_win32_appdata(src_env: Mapping[str, str], env: Any, platform_name: Any, shell_appdata_fn: Any) -> Path:
+    if env is None and platform_name is None and shell_appdata_fn is None and _win32_shell_local_appdata is not _ORIG_WIN32_SHELL_APPDATA and not str(src_env.get("XDG_DATA_HOME", "")).strip():
+        if (patched := _win32_shell_local_appdata()) is not None:
+            return patched
+    return _resolve_posix_data_base(env=src_env)
 
 
 def resolve_local_appdata_dir(
@@ -376,11 +379,12 @@ def resolve_local_appdata_dir(
             if not is_cloud_mount_path(cand):
                 return cand
         return Path(tempfile.gettempdir()).resolve()
-    return _resolve_posix_data_base(env=src_env)
+    return _resolve_non_win32_appdata(src_env, env, platform_name, shell_appdata_fn)
 
 
 def _probe_win32_drive_cloud(drive_root: str) -> bool:
-    k32 = _get_kernel32()
+    if (k32 := _get_kernel32()) is None:
+        return False
     if int(k32.GetDriveTypeW(drive_root)) == _DRIVE_REMOTE:
         return True
     vol_name, fs_name = ctypes.create_unicode_buffer(261), ctypes.create_unicode_buffer(261)

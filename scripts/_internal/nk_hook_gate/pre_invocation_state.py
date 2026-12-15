@@ -134,8 +134,23 @@ def _warn_stderr(tag: str, detail: str) -> None:
         return
 
 
+def _poll_win32_pipe_ready(eff_k32: Any, ctypes_mod: Any, handle: int) -> bool:
+    avail = ctypes_mod.c_uint32(0)
+    h_ptr = ctypes_mod.c_void_p(handle)
+    for attempt in range(6):
+        if not eff_k32.PeekNamedPipe(h_ptr, None, 0, None, ctypes_mod.byref(avail), None):
+            return False
+        if avail.value > 0:
+            return True
+        if attempt < 5:
+            time.sleep(0.003)
+    return False
+
+
 def _win32_stdin_ready(fd: int, *, k32: Any = None) -> bool:
     """Verifica con PeekNamedPipe che fd Win32 abbia dati senza attese su EOF o errori."""
+    if sys.platform != "win32" and k32 is None:
+        return True
     import msvcrt
 
     handle = msvcrt.get_osfhandle(fd)
@@ -151,16 +166,7 @@ def _win32_stdin_ready(fd: int, *, k32: Any = None) -> bool:
         return False
     if file_type != _FILE_TYPE_PIPE:
         return True
-    avail = ctypes_mod.c_uint32(0)
-    h_ptr = ctypes_mod.c_void_p(handle)
-    for attempt in range(6):
-        if not eff_k32.PeekNamedPipe(h_ptr, None, 0, None, ctypes_mod.byref(avail), None):
-            return False
-        if avail.value > 0:
-            return True
-        if attempt < 5:
-            time.sleep(0.003)
-    return False
+    return _poll_win32_pipe_ready(eff_k32, ctypes_mod, handle)
 
 
 def _posix_fifo_ready(fd: int) -> bool:

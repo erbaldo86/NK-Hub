@@ -251,8 +251,8 @@ def _inline_is_reparse(path_str: str) -> bool:
         return getattr(exc, "errno", None) != errno.ENOENT
 
 def _inline_env_prefixes() -> Tuple[str, ...]:
-    evs = (os.environ.get(k, "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP"))
-    return tuple(p for ev in evs if ev and (p := os.path.realpath(ev).replace("\\", "/").lower().rstrip("/")))
+    evs = [os.environ.get(k, "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")] + (["/tmp", "/var/tmp"] if os.name != "nt" else [])
+    return tuple(dict.fromkeys(p for ev in evs if ev and (p := os.path.realpath(ev).replace("\\", "/").lower().rstrip("/"))))
 
 def _inline_hits_d4(text: str, *, check_nk_hub: bool = False, allow_nk_tracking: bool = False, env_prefixes: Optional[Tuple[str, ...]] = None) -> bool:
     low = text.replace("\\", "/").lower()
@@ -294,9 +294,8 @@ def _normalize_inline_candidate(raw_val: Any, *, allow_nk_tracking: bool = False
 def _is_appdata_nk_hub_scope(ws_norm: str, norm_low: str) -> bool:
     """True se il path ricade sotto AppData/Local o sotto cache local/nk_hub."""
     ws_low = str(ws_norm or "").replace("\\", "/").rstrip("/").lower()
-    la_env = os.environ.get("LOCALAPPDATA", "").strip()
-    la_low = os.path.realpath(la_env).replace("\\", "/").lower().rstrip("/") if la_env else ""
-    return ws_low.endswith("/appdata/local") or bool(la_low and ws_low == la_low) or "appdata/local/nk_hub" in norm_low or "local/nk_hub" in norm_low
+    env_dirs = {os.path.realpath(v).replace("\\", "/").lower().rstrip("/") for k in ("LOCALAPPDATA", "XDG_DATA_HOME") if (v := os.environ.get(k, "").strip())}
+    return ws_low.endswith(("/appdata/local", "/.local/share")) or ws_low in env_dirs or "local/nk_hub" in norm_low
 
 def _strip_verified_hub_repo_rel(rel_sub: str, ws_norm: str) -> str:
     """Rimuove prefisso nk_hub/ o nk_hub bare solo se NK_Hub/scripts e dir reale non-reparse sotto ws_norm."""

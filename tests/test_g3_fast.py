@@ -1613,7 +1613,8 @@ def test_c035_ast_repo_mapper_generator_abi_and_render(
     cmp_emp = gen.render_inline_compact_module_impl("src/empty.py", emp_n)
     cmp_con = gen.render_inline_compact_module_impl("src/const.py", con_n)
     built = gen.RepoMapGenerator.build_map(ws, am.RepoMapConfig(max_tokens=512, polyglot=False, cache_enabled=False))
-    assert (gen.EdgeType is EdgeType, gen.is_temp_workspace(tmp_path), gen.is_temp_workspace(Path("C:/__non_temp_g3__"))) == (True, True, False)
+    non_tmp_g3 = (Path("C:/__non_temp_g3__"), Path("/__non_temp_g3__"))[os.name != "nt"]
+    assert (gen.EdgeType is EdgeType, gen.is_temp_workspace(tmp_path), gen.is_temp_workspace(non_tmp_g3)) == (True, True, False)
     assert ("Cls0" in exp_cls, "C1" in exp_con, "class Cls0" in cmp_cls, "class EmptyCls" in cmp_emp, "symbols" in cmp_con, "bm_fn" in built.content) == (True, True, True, True, True, True)
 
 
@@ -2136,3 +2137,14 @@ def test_c034_adr_scan_skip_lanes_and_ext_canary_tsc_smoke(tmp_path: Path, monke
     )
     assert ("sub/a.py" in files_out, any(k.startswith("lanes") for k in files_out), ".deleted_files.json" in files_out) == (True, False, False)
     assert (cp_w._needs_ext_tsc_smoke([("tsconfig.json", b"")]), cp_w._needs_ext_tsc_smoke([("a.py", b"")]), calls) == (True, False, ["py", "tsc"])
+
+    from _internal.nk_session_bootstrap import temp_gc_diag as tgd
+
+    sent_d = tmp_path / "sent_gc"
+    (sent_d / "empty_sub").mkdir(parents=True)
+    (sent_d / "empty_sub" / ".gitkeep").write_text("", encoding="utf-8")
+    keep_f = sent_d / "keep.txt"
+    keep_f.write_text("ok", encoding="utf-8")
+    rem_ok = tgd.clean_empty_sentinel_children(sent_d)
+    rem_miss = tgd.clean_empty_sentinel_children(tmp_path / "missing_sent_gc")
+    assert (rem_ok, rem_miss, (sent_d / "empty_sub").exists()) == ([keep_f], [], False)

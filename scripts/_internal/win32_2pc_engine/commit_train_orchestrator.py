@@ -242,7 +242,7 @@ def _wait_for_priority_barrier_turn(root: Path, norm_lane: str, *, queue_path: O
     while not turn_ok:
         if (remaining := deadline - time.monotonic()) <= 0.0:
             break
-        time.sleep(min(0.25, remaining))
+        time.sleep(min(0.25, float(barrier_wait_sec), remaining))
         turn_ok, blocker = is_lane_turn(root, norm_lane, queue_path=queue_path)
     return turn_ok, blocker
 

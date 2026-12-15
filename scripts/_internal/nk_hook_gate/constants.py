@@ -579,5 +579,5 @@ def _expand_sensitive_path(raw_s: str) -> str:
     """Espande ~, %USERPROFILE%, %LOCALAPPDATA%, %WINDIR%, %PROGRAMFILES% e %TEMP%/%TMP%."""
     cleaned = _strip_quotes(raw_s)
     if cleaned == "~" or cleaned.startswith(("~/", "~\\")):
-        cleaned = os.path.expanduser("~") + cleaned[1:]
+        cleaned = _lookup_home_or_la("HOME") + cleaned[1:]
     return _ENV_EXPAND_RE.sub(lambda m: _lookup_env_placeholder((m.group(1) or m.group(2) or "HOME").upper()), cleaned)

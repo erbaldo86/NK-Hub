@@ -372,8 +372,46 @@ def maybe_resume_queue_and_lanes_on_compact(
     return False
 
 
+def _is_posix_flock_held(lp: str, fcntl_mod: Any) -> bool:
+    if fcntl_mod is None or not os.path.exists(lp) or os.path.islink(lp):
+        return False
+    fd = -1
+    try:
+        fd = os.open(lp, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        fcntl_mod.flock(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
+        fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def is_posix_batch_mutex_busy(roots: Sequence[Union[str, Path]]) -> bool:
+    """Verifica lock POSIX FailClosedNamedMutex (in-process o flock) per NK_RepoBatchLock_<hash16>."""
+    if sys.platform == "win32":
+        return False
+    from _internal.nk_common import nvme_storage_guards as nsg
+
+    fcntl_mod = getattr(nsg, "_fcntl", None)
+    seen: set[str] = set()
+    for root in roots:
+        h16 = hashlib.sha256(os.path.realpath(str(root)).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:16]
+        if h16 in seen:
+            continue
+        seen.add(h16)
+        for prefix in ("Global", "Local"):
+            lp = nsg.prepare_posix_lock_path(f"{prefix}\\NK_RepoBatchLock_{h16}")
+            if lp in nsg._POSIX_LOCKS or _is_posix_flock_held(lp, fcntl_mod):
+                return True
+    return False
+
+
 def _is_batch_mutex_busy(roots: List[str]) -> bool:
     """Controlla OpenMutexW su Global\\ e Local\\ NK_RepoBatchLock_<hash16>."""
+    if sys.platform != "win32":
+        return is_posix_batch_mutex_busy(roots)
     ctypes_mod, k32 = _fg_attr("_get_k32", _get_k32)()
     if k32 is None or ctypes_mod is None:
         return False

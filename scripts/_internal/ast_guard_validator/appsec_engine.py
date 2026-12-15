@@ -24,10 +24,7 @@ _BANDIT_EXCLUDES: str = ",".join(_EXCLUDE_PARTS)
 _PY_REQ_FILENAMES: Tuple[str, ...] = ("requirements.txt", "requirements-prod.txt", "requirements-dev.txt")
 _PY_PROJ_FILENAMES: Tuple[str, ...] = ("pyproject.toml", "setup.py", "setup.cfg", "Pipfile.lock", "poetry.lock", "uv.lock")
 
-_APP_ROOT_DIRS: Tuple[str, ...] = (
-    "src", "src_app", "app", "components", "lib", "pages",
-    "frontend", "backend", "packages", "apps", "server",
-)
+_APP_ROOT_DIRS: Tuple[str, ...] = ("src", "src_app", "app", "components", "lib", "pages", "frontend", "backend", "packages", "apps", "server")
 _JS_TS_EXTENSIONS = frozenset((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"))
 _APP_EXTENSIONS = _JS_TS_EXTENSIONS | frozenset((".py", ".env", ".yml", ".yaml", ".json"))
 _SKIP_VENDOR_DIRS = frozenset(("node_modules", ".next", "dist", "build", "__pycache__", ".git", ".staging", ".wal"))
@@ -57,10 +54,8 @@ _ROUTE_AUTH_RE = re.compile(
     re.IGNORECASE,
 )
 _OFFLINE_ERR_TOKENS: Tuple[str, ...] = (
-    "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "ENETUNREACH", "ECONNRESET",
-    "audit endpoint returned an error", "ConnectionError", "ConnectTimeout",
-    "MaxRetryError", "NameResolutionError", "NewConnectionError", "SSLError",
-    "ProxyError", "Failed to establish a new connection",
+    "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "ENETUNREACH", "ECONNRESET", "audit endpoint returned an error", "ConnectionError",
+    "ConnectTimeout", "MaxRetryError", "NameResolutionError", "NewConnectionError", "SSLError", "ProxyError", "Failed to establish a new connection",
 )
 _MAX_NPM_AUDIT_TIMEOUT = 15.0
 _EXTERNAL_SCANNERS: Tuple[str, ...] = ("bandit", "semgrep", "gitleaks", "pip-audit")
@@ -476,8 +471,12 @@ def _maybe_run_semgrep_wsl(proj: Path, eff_timeout: float) -> Dict[str, Any]:
         return _win_semgrep_unsupported()
 
 
+def _is_windows_os() -> bool:
+    return os.name == "nt"
+
+
 def _missing_scanner_result(tool: str, proj: Path, eff_timeout: float) -> Dict[str, Any]:
-    if tool == "semgrep" and os.name == "nt":
+    if tool == "semgrep" and _is_windows_os():
         return _maybe_run_semgrep_wsl(proj, eff_timeout)
     return {"tool": tool, "executed": False, "status": "TOOL_MISSING", "passed": None, "findings_count": 0, "reason": "binary_missing"}
 

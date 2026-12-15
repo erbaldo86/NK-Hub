@@ -412,6 +412,8 @@ class TwoPhaseCommitEngine:
         moved_to_old = False
         try:
             raw = src_lp.read_bytes()
+            if dst_lp.is_dir():
+                raise IsADirectoryError(f"Shadow swap destination is a directory: {dst_lp}")
             with open(shadow_lp, "wb") as sf:
                 sf.write(raw)
                 sf.flush()

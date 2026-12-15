@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 
 from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key
@@ -216,4 +217,39 @@ def test_blind_panel_prepare_auto_diff_staging_and_git_snapshot(tmp_path: Path, 
     with pytest.raises(ValueError, match="git_base_ref"):
         bvp._git_diff_snapshot(ws, "   ", 80)
     with pytest.raises(ValueError, match="git diff fallito"):
-        bvp._git_diff_snapshot(ws, "HEAD", 80)
+        bvp._git_diff_snapshot(ws, "HEAD", 80, run_sub_fn=lambda *_a, **_kw: SimpleNamespace(returncode=128, stdout="", stderr="fatal: not a git repository"))
+
+
+@pytest.mark.fast
+def test_blind_verifier_fast_holdout_fallback_and_git_diff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copre _fallback_holdout_dir Win32/POSIX e _git_diff_snapshot successo con run_sub_fn."""
+    import tempfile
+    from _internal.nk_common import nvme_storage_guards as nsg
+    from _internal.rsi_convergence_engine import engine as rsi_eng
+
+    la_ho, px_ho, fb_ho = tmp_path / "la_ho", tmp_path / "px_ho", tmp_path / "fb_ho"
+
+    def _raise_ho() -> Path:
+        raise OSError("no xdg")
+
+    with monkeypatch.context() as mp:
+        mp.delenv("NK_HOLDOUT_DIR", raising=False)
+        mp.setattr(rsi_eng.sys, "platform", "win32")
+        mp.setenv("LOCALAPPDATA", str(la_ho))
+        r_win = rsi_eng._default_holdout_dir() == (la_ho / "nk_holdout").resolve()
+        mp.setenv("LOCALAPPDATA", "")
+        r_tmp = rsi_eng._default_holdout_dir() == (Path(tempfile.gettempdir()) / "nk_holdout").resolve()
+        mp.setattr(rsi_eng.sys, "platform", "linux")
+        mp.setattr(nsg, "resolve_local_appdata_dir", lambda: px_ho)
+        r_px = rsi_eng._default_holdout_dir() == (px_ho / "nk_holdout").resolve()
+        mp.setattr(nsg, "resolve_local_appdata_dir", _raise_ho)
+        mp.setenv("LOCALAPPDATA", str(fb_ho))
+        r_fb = rsi_eng._default_holdout_dir() == (fb_ho / "nk_holdout").resolve()
+    assert (r_win, r_tmp, r_px, r_fb) == (True, True, True, True)
+
+    fake_res = (
+        SimpleNamespace(returncode=0, stdout="+a = 1\n", stderr=""),
+        SimpleNamespace(returncode=0, stdout="scripts/x.py\n", stderr=""),
+    )
+    snap, files, meta = bvp._git_diff_snapshot(tmp_path, "HEAD~1", 1024, run_sub_fn=lambda cmd, **_k: fake_res["--name-only" in cmd])
+    assert (snap, files, meta["base_ref"], meta["truncated"]) == ("+a = 1\n", ["scripts/x.py"], "HEAD~1", False)

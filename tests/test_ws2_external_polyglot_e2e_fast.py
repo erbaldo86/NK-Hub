@@ -283,11 +283,12 @@ def test_w2_pnpm_symlinks_lockless_and_mapper_lane_cache(tmp_path: Path) -> None
 
     pnpm_ws = tmp_path / "pnpm_sym"
     nm_root = pnpm_ws / "node_modules"
+    eslint_bin = "eslint.cmd" if os.name == "nt" else "eslint"
     real_pkg = nm_root / ".pnpm" / "eslint@9" / "node_modules" / "eslint" / "bin"
     real_pkg.mkdir(parents=True)
-    (real_pkg / "eslint.cmd").write_text("@echo off\n", encoding="utf-8")
+    (real_pkg / eslint_bin).write_text("@echo off\n", encoding="utf-8")
     (nm_root / ".bin").mkdir()
-    (nm_root / ".bin" / "eslint.cmd").write_text("@echo off\n", encoding="utf-8")
+    (nm_root / ".bin" / eslint_bin).write_text("@echo off\n", encoding="utf-8")
     link_dir = nm_root / "eslint-link"
     if os.name == "nt":
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link_dir), str(real_pkg.parent)], check=True, capture_output=True)
@@ -296,7 +297,7 @@ def test_w2_pnpm_symlinks_lockless_and_mapper_lane_cache(tmp_path: Path) -> None
     assert (len(dast_pp.compute_nm_manifest_sha256(nm_root)) == 64, bool(pa.resolve_adapter_binary("eslint", pnpm_ws))) == (True, True)
     dst_nm = tmp_path / "copied_nm"
     dast_so._copy_node_modules_isolated(nm_root, dst_nm)
-    assert (dst_nm / "eslint-link" / "bin" / "eslint.cmd").is_file()
+    assert (dst_nm / "eslint-link" / "bin" / eslint_bin).is_file()
 
     (tmp_path / "outside_dir").mkdir()
     (tmp_path / "outside_dir" / "evil.cmd").write_text("evil\n", encoding="utf-8")

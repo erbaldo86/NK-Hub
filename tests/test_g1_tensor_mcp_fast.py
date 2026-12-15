@@ -411,7 +411,8 @@ def test_g1_trsi_misc_schemas_and_mcp_cli_helpers(tmp_path: Path) -> None:
     assert (tr_sch.next_ledger_prev_hash(Path("no_such_ledger.jsonl"), lambda _p: None, RuntimeError), "profiles" in tr_sch._cached_read_v3("", -1, "", -1)) == ("0" * 64, True)
     assert (tr_sch.beta_quantile_bisect(tr_cwb._betainc, 0.0, 0.0, tr_cwb.safe_finite_float), bool(_cap_exc(tr_sch.check_state_cas, Path(__file__), 1, "S1", None, lambda _s: {"closed": False}, RuntimeError))) == (0.0, True)
     assert (tr_mat._prune_empty_parent_dirs(Path("no_such_mat_dir/sub/f.py"), Path("no_such_mat_dir")), tr_mat._cleanup_created_staging_targets(Path("no_such_mat_dir"), [], {}), tr_cwb._load_json_overlay(Path("no_such_cwb"), "x.json", allow_staging_overlay=True)) == (None, None, {})
-    assert (mcp_m_u._is_strict_tempdir_stdlib(Path("C:/Antigravity/NK_Hub")), len(mcp_m_u._repo_h12_stdlib(Path("C:/Antigravity/NK_Hub")))) == (False, 12)
+    probe_hub_p = Path("C:/Antigravity/NK_Hub") if sys.platform == "win32" else Path("/opt/NK_Hub")
+    assert (mcp_m_u._is_strict_tempdir_stdlib(probe_hub_p), len(mcp_m_u._repo_h12_stdlib(probe_hub_p))) == (False, 12)
     assert (mcp_m_u.main(["--repo-root", "no_such_mcp_repo"], out_stream=io.StringIO(), err_stream=io.StringIO()), mcp_m_u.main(["--diagnose-lock", "--repo-root", "no_such_mcp_repo"], out_stream=io.StringIO(), err_stream=io.StringIO())) == (1, 1)
     assert (mcp_m_u._run_broker_worker(Path("."), Path("scripts"), in_stream=io.StringIO("not_json"), out_stream=io.StringIO()), mcp_m_u._spec_hits_blocked_or_dir(None), mcp_m_u._spec_hits_blocked_or_dir(types.SimpleNamespace(origin=None))) == (1, False, False)
     old_sp, old_mp, old_dw, old_pp = list(sys.path), list(sys.meta_path), sys.dont_write_bytecode, sys.pycache_prefix
@@ -996,7 +997,8 @@ def test_g1_tcb_reparse_eol_and_combined_sha(tmp_path: Path) -> None:
     assert "Reparse" in pyc_rep_err
     assert (fnd_s.find_spec("scripts") is not None, fnd_s.find_spec("scripts.mod_x") is not None) == (True, True)
     assert (mcp_m._has_reparse_chain(Path("")), mcp_m._real_path_safe("\x00") is None or isinstance(mcp_m._real_path_safe("\x00"), Path)) == (True, True)
-    assert (mcp_m._is_bytecode_loc("foo.pyo"), mcp_m._is_strict_tempdir_stdlib(Path("C:/Windows")), mcp_m._is_cloud_mount_stdlib(Path("C:/Users/x/OneDrive/f"))) == (True, False, True)
+    non_tmp_sys_p = (Path("C:/Windows"), Path("/usr"))[sys.platform != "win32"]
+    assert (mcp_m._is_bytecode_loc("foo.pyo"), mcp_m._is_strict_tempdir_stdlib(non_tmp_sys_p), mcp_m._is_cloud_mount_stdlib(Path("C:/Users/x/OneDrive/f"))) == (True, False, True)
     assert (mcp_m._bytes_match_sha_eol(b"a\r\nb\r\n", hashlib.sha256(b"a\nb\n").hexdigest()), mcp_m._bytes_match_sha_eol(b"a", "bad")) == (True, False)
     assert (bool(_cap_exc(mcp_m._assert_valid_combined_sha, {"combined_sha256": "bad"}, {})), bool(_cap_exc(mcp_m._assert_valid_combined_sha, {"combined_sha256": "0" * 64}, {"a": "1"}))) == (True, True)
     fnd_no = mcp_m._VerifiedSourceFinder(tmp_path, {"mod_x.py": b"X=1"})
@@ -1008,7 +1010,7 @@ def test_g1_tcb_spawn_slot_lock_and_preflight(
 ) -> None:
     """[C-073][C-080] Copre _spawn_in_job, slot proof, gov_lock e _preflight_stg_paths_and_sha."""
     _ = isolated_nk_env
-    monkeypatch.setattr(mcp_he, "_popen_sandboxed", lambda *_a, **_k: types.SimpleNamespace(pid=42, stdin=None, stdout=None, stderr=None, kill=lambda: None, wait=lambda **_k: 0, communicate=lambda **_k: ("", ""), returncode=0))
+    monkeypatch.setattr(mcp_he, "_popen_sandboxed", lambda *_a, **_k: types.SimpleNamespace(pid=42, _handle=1, stdin=None, stdout=None, stderr=None, kill=lambda: None, wait=lambda **_k: 0, communicate=lambda **_k: ("", ""), returncode=0))
     env = _make_tcb_cov_repo(tmp_path, isolated_ex06_root, tcb_cov_tpl, with_seal=False)
     r, gk, lk = env.r, env.gk, env.lk
     from _internal.nk_common import oracle_lock as nkc_ol_c
@@ -1041,8 +1043,10 @@ def test_g1_tcb_spawn_slot_lock_and_preflight(
     gl_inv = mcp_hc._verify_gov_lock_header_if_present(r)
     empty_s = tmp_path / "empty_stg_tcb"
     empty_s.mkdir()
-    assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he1, 99))
-    assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he2, 99))
+    with monkeypatch.context() as mp:
+        mp.setattr(mcp_he.sys, "platform", "win32")
+        assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he1, 99))
+        assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he2, 99))
     assert (bool(sl_na), bool(sl_mm), bool(bl_lk_e), bool(tc_lk_e), bool(gl_inv)) == (True, True, True, True, True)
     assert mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, empty_s, True, None)[0]["reason"] == "empty_staging"
     assert bool(mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, r / "no_stg_d", True, None)[0])
@@ -1208,8 +1212,9 @@ def test_g1_mcp_rpc_transport_framing_and_reparse(tmp_path: Path) -> None:
     ) == (True, True, True, True, True)
 
 
-def test_g1_mcp_facade_tcb_lock_and_seqlock(tmp_path: Path) -> None:
+def test_g1_mcp_facade_tcb_lock_and_seqlock(tmp_path: Path, isolated_ex06_root: Path) -> None:
     """[C-074][C-080] Copre nk_sovereign_mcp C4 TCB lock, seal e seqlock."""
+    _ = isolated_ex06_root
     _, mcp_mod = _get_cli_mods()
     (tmp_path / "nk_tracking" / "commit_train").mkdir(parents=True, exist_ok=True)
     sl_miss = mcp_mod._is_ct_seqlock_writing_stdlib(tmp_path)

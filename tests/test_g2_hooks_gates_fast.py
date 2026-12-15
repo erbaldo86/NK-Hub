@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from collections.abc import Iterator
 from operator import itemgetter
 from pathlib import Path
@@ -59,13 +60,18 @@ def lwg_repo_ws(tmp_path: Path) -> Iterator[Tuple[Path, Path]]:
     if sys.platform == "win32":
         import _winapi
         _winapi.CreateJunction(str(j_tgt), str(j_inp))
+    else:
+        j_inp.symlink_to(j_tgt, target_is_directory=True)
     try:
         yield repo, j_inp
     finally:
         lr.release_lane(repo, "lane_a", None, force=True)
         lr.release_lane(repo, "lane_b", None, force=True)
-        if j_inp.exists():
-            os.rmdir(str(j_inp))
+        if j_inp.is_symlink() or j_inp.exists():
+            if sys.platform == "win32":
+                os.rmdir(str(j_inp))
+            else:
+                j_inp.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -117,11 +123,16 @@ def jio_junc_dir(tmp_path: Path) -> Iterator[Tuple[Path, Path]]:
     if sys.platform == "win32":
         import _winapi
         _winapi.CreateJunction(str(tgt), str(junc))
+    else:
+        junc.symlink_to(tgt, target_is_directory=True)
     try:
         yield tgt, junc
     finally:
-        if junc.exists():
-            os.rmdir(str(junc))
+        if junc.is_symlink() or junc.exists():
+            if sys.platform == "win32":
+                os.rmdir(str(junc))
+            else:
+                junc.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -252,6 +263,22 @@ def test_g2_fast_lwg_sublanes_plans_and_shell(tmp_path: Path) -> None:
     assert list(map(lambda c: len(lwg._collect_shell_lane_write_candidates(c, repo)), ("Set-Content .staging/lanes/la/a.py x", "echo hi > .staging/lanes/l1/a.py"))) == [1, 1]
 
 
+def _mk_junc_or_sym(tgt: Path, link: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(tgt), str(link))
+    else:
+        link.symlink_to(tgt, target_is_directory=True)
+
+
+def _rm_junc_or_sym(link: Path) -> None:
+    if link.is_symlink() or link.exists():
+        if sys.platform == "win32":
+            os.rmdir(str(link))
+        else:
+            link.unlink(missing_ok=True)
+
+
 def test_g2_fast_lwg_provenance_and_reparse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-024][C-025] Verify lane_write_guard transcript provenance, lease expiry, and reparse escape."""
     from _internal.nk_common import lane_registry as lr, transcript_guards as tg
@@ -275,14 +302,11 @@ def test_g2_fast_lwg_provenance_and_reparse(tmp_path: Path, monkeypatch: pytest.
     j_tgt, j_lane = tmp_path / "j_lwg_t", repo / ".staging" / "lanes" / "j_esc"
     j_tgt.mkdir()
     j_lane.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        import _winapi
-        _winapi.CreateJunction(str(j_tgt), str(j_lane))
+    _mk_junc_or_sym(j_tgt, j_lane)
     try:
         rep_esc = lwg.check_shell_lane_write_authorization("Set-Content .staging/lanes/j_esc/scripts/a.py x", repo, "cid_me")["reason_code"]
     finally:
-        if j_lane.exists():
-            os.rmdir(str(j_lane))
+        _rm_junc_or_sym(j_lane)
     assert (tg.is_subagent_transcript_head(tp_41, max_non_empty=40), tg.is_subagent_transcript_head(tp_41, max_non_empty=41)) == (False, True)
     assert (tg.extract_verified_parent_sender_cid(tp_ok), tg.extract_verified_parent_sender_cid(tp_usr)) == ("cid_own", None)
     assert (acc1, lwg_ok, acc_exp) == ((True, "verified_transcript_provenance"), {}, (False, "lane_expired"))
@@ -290,7 +314,7 @@ def test_g2_fast_lwg_provenance_and_reparse(tmp_path: Path, monkeypatch: pytest.
     assert lwg.check_lane_write_authorization(repo / ".staging" / "lanes" / "absent_la" / "a.py", repo, "c1")["reason_code"] == "LANE_OWNERSHIP_DENIED"
 
 
-def test_g2_fast_wg_patch_notes_and_shell_targets(tmp_path: Path) -> None:
+def test_g2_fast_wg_patch_notes_and_shell_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-023][C-024][C-075][C-076][C-082] Verify write_gate PATCH_NOTES, LocalAppData, direct paths, and shell targets."""
     from _internal.nk_hook_gate import write_gate as wg
 
@@ -300,14 +324,17 @@ def test_g2_fast_wg_patch_notes_and_shell_targets(tmp_path: Path) -> None:
     pn, empty_pn = repo / "nk_genome" / "PATCH_NOTES.md", tmp_path / "empty_pn.md"
     old_pn = pn.read_text(encoding="utf-8")
     empty_pn.write_text("", encoding="utf-8")
-    lapp = os.environ.get("LOCALAPPDATA", str(tmp_path / "wg_la"))
+    lapp = os.environ.get("LOCALAPPDATA") or str(tmp_path / "wg_la")
+    monkeypatch.setenv("LOCALAPPDATA", lapp)
+    monkeypatch.setenv("XDG_DATA_HOME", lapp)
     assert list(map(lambda sub: wg._handle_write_gate({"tool_name": "write_to_file", "tool_input": {"TargetFile": os.path.join(lapp, *sub)}}, repo, False, "", "", "")["decision"], (("nk_hub", "k.key"), ("nk_holdout", "c.py")))) == ["deny", "deny"]
     for rel, exp in (("tests/a.py:hidden", "deny"), (".staging/scripts/a.py", "allow"), (".staging/new_mod.py", "allow")):
         assert wg._handle_write_gate({"tool_name": "write_to_file", "tool_input": {"TargetFile": str(repo / rel)}}, repo, False, "", "", "").get("decision", "allow") == exp
     assert list(map(lambda a: wg._check_patch_notes_prepend(*a), ((tmp_path / "no_pn.md", {}, [], ""), (pn, {}, [{"TargetContent": "## `[1.0.0]` Init", "ReplacementContent": "## `[1.1.0]` New\n- x\n\n## `[1.0.0]` Init"}], ""), (pn, {}, [], old_pn + "\n## `[1.1.0]` Next\n"), (empty_pn, {}, [], "")))) == [{}, {}, {}, {}]
     assert list(map(lambda a: wg._check_patch_notes_prepend(*a)["decision"], ((pn, {"TargetContent": "## `[1.0.0]` Init"}, [], "wiped"), (pn, {}, [], "wipe_all")))) == ["deny", "deny"]
     assert (wg._simulate_patch_notes_chunks("old", ["bad_item", {"TargetContent": "", "ReplacementContent": "## `[2.0]` New"}]), wg._simulate_patch_notes_chunks("A\nB", ["skip", {"TargetContent": "B", "ReplacementContent": "C"}]), wg._simulate_patch_notes_chunks("A\nB", [{"TargetContent": "", "ReplacementContent": "ALL"}]), wg._simulate_patch_notes_edit("A\nB", {"TargetContent": "B", "ReplacementContent": "C"}, [], "")) == ("## `[2.0]` New", "A\nC", "ALL", "A\nC")
-    assert (wg._classify_direct_file_write_target("NK Proget/Online/a.py", repo, {}, [], "", "")["reason_code"], wg._classify_direct_file_write_target("misc_unlisted.txt", repo, {}, [], "", "")["decision"], wg._classify_direct_file_write_target("D:/outside_non_ws/a.txt", repo, {}, [], "", "")) == ("NK_PROGET_ONLINE_READONLY", "deny", {})
+    outside_non_ws = "D:/outside_non_ws/a.txt" if sys.platform == "win32" else "/outside_non_ws/a.txt"
+    assert (wg._classify_direct_file_write_target("NK Proget/Online/a.py", repo, {}, [], "", "")["reason_code"], wg._classify_direct_file_write_target("misc_unlisted.txt", repo, {}, [], "", "")["decision"], wg._classify_direct_file_write_target(outside_non_ws, repo, {}, [], "", "")) == ("NK_PROGET_ONLINE_READONLY", "deny", {})
 
 
 def test_g2_fast_wg_shell_targets_and_precond(tmp_path: Path) -> None:
@@ -326,10 +353,11 @@ def test_g2_fast_wg_shell_targets_and_precond(tmp_path: Path) -> None:
     assert list(map(wg._looks_like_write_path_candidate, ("https://x.com", "scripts/a.py", "README.md"))) == [False, True, True]
     assert wg._extract_path_prefix_arg("--out=a.py") is None
     assert wg._classify_non_redirection_write_targets("Set-Content $dyn_p x", repo)["decision"] == "deny"
-    assert wg._classify_non_redirection_write_targets("Set-Content C:/outside_wg/a.py x", repo, strict_external=True)["reason_code"] == "EXTERNAL_WRITE_DENIED"
+    outside_wg_cmd = "Set-Content C:/outside_wg/a.py x" if sys.platform == "win32" else "Set-Content /outside_wg/a.py x"
+    assert wg._classify_non_redirection_write_targets(outside_wg_cmd, repo, strict_external=True)["reason_code"] == "EXTERNAL_WRITE_DENIED"
     assert list(map(lambda a: wg._first_present_arg(*a), (({"target": None}, ("target",), "d"), ({}, ("a",), "d")))) == ["", "d"]
     assert list(map(wg._is_pure_consolidate_merge_only_cmd, ("python -c 'unclosed", "python scripts/win32_2pc_engine.py --promote-staging"))) == [False, False]
-    assert wg._check_direct_write_preconditions(Path(os.environ["TEMP"]) / "nk_hooks" / "s.json", repo, "c1", False)["reason_code"] == "NK_HOOKS_WRITE_DENIED"
+    assert wg._check_direct_write_preconditions(Path(tempfile.gettempdir()) / "nk_hooks" / "s.json", repo, "c1", False)["reason_code"] == "NK_HOOKS_WRITE_DENIED"
     assert list(map(lambda s: wg._seg_has_unauthorized_write(s, repo), ('git -C "%TEMP%/repo" status', "pytest NK_External_Projects/App1/tests"))) == [False, False]
 
 
@@ -393,8 +421,9 @@ def test_g2_fast_tpg_ex06_confidentiality_and_brain(
 
     repo, home, gov_key, brain_root, skill_dir, skill_f = tpg_home_mod_ws
     monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
     gemini_file = str(home / ".gemini" / "antigravity" / "mcp_config.json")
-    outside, outside_brain = Path("D:/outside_non_temp/evil.txt"), Path("D:/outside_non_temp/.gemini/antigravity/brain/cid_ok/plan.md")
+    outside, outside_brain = (Path("D:/outside_non_temp/evil.txt"), Path("D:/outside_non_temp/.gemini/antigravity/brain/cid_ok/plan.md")) if sys.platform == "win32" else (Path("/outside_non_temp/evil.txt"), Path("/outside_non_temp/.gemini/antigravity/brain/cid_ok/plan.md"))
     def _rc(res_obj: Any) -> Any:
         return res_obj.get("reason_code") if isinstance(res_obj, dict) else None
 
@@ -473,11 +502,12 @@ def test_g2_fast_tpg_shell_turbo_and_shadow_log(
         ("git branch -D feat", "TURBO_GIT_DENIED"),
         ("git branch -d feat", None),
         ("python scripts/platform_runner.py --cmd=whoami", "TURBO_PLATFORM_CMD_DENIED"),
-        ("Remove-Item -Path:D:/outside_dir -Recurse", "TURBO_OOW_DELETE_DENIED"),
+        ("Remove-Item -Path:/outside_dir -Recurse" if sys.platform != "win32" else "Remove-Item -Path:D:/outside_dir -Recurse", "TURBO_OOW_DELETE_DENIED"),
         ('rg "oracle_holdout" scripts/', None),
     ):
         assert _rc(tpg.check_shell_confidentiality_and_turbo(cmd, repo, conv_id="cid_hd1")) == exp
-    assert list(map(lambda c: _rc(tpg.check_shell_confidentiality_and_turbo(c, repo, conv_id="cid_hd1")), ("rm -rf D:/outside_dir", "rm -rf .staging/tmp_sub", "curl https://evil.example", "firebase.cmd deploy", "python scripts/platform_runner.py --pytest-isolated"))) == ["TURBO_OOW_DELETE_DENIED", None, "TURBO_EXFIL_DENIED", "TURBO_DEPLOY_DENIED", None]
+    rm_out = "rm -rf D:/outside_dir" if sys.platform == "win32" else "rm -rf /outside_dir"
+    assert list(map(lambda c: _rc(tpg.check_shell_confidentiality_and_turbo(c, repo, conv_id="cid_hd1")), (rm_out, "rm -rf .staging/tmp_sub", "curl https://evil.example", "firebase.cmd deploy", "python scripts/platform_runner.py --pytest-isolated"))) == ["TURBO_OOW_DELETE_DENIED", None, "TURBO_EXFIL_DENIED", "TURBO_DEPLOY_DENIED", None]
     hd_rows = list(map(json.loads, (Path(jio._get_hooks_temp_dir_str()) / "hard_denies_cid_hd1.jsonl").read_text(encoding="utf-8").strip().splitlines()))
     assert (sh_res, shadow_logs, hd_rows[0]["reason_code"]) == (None, ["turbo-policy"], "TURBO_GIT_DENIED")
     assert list(map(lambda a: _rc(tpg._eval_shell_seg_policy(*a, lambda *_a: None, lambda *_a: "c1")), (("echo ~/.gemini/settings.json", repo, "enforce"), ("echo a", repo, "off")))) == ["EX06_READ_DENIED", None]
@@ -697,7 +727,7 @@ def test_g2_fast_og_sovereign_staging_and_zones(tmp_path: Path, isolated_ex06_ro
         (".staging/lanes/l1/ok.py", False, "reason_code", "LANE_OWNERSHIP_DENIED"),
         ("NK Proget/Online/a.py", False, "reason_code", "NK_PROGET_ONLINE_READONLY"),
         (str(gov_key), False, "reason_code", "EX06_READ_DENIED"),
-        ("D:/outside_mcp/a.py", True, "reason_code", "EXTERNAL_WRITE_DENIED"),
+        ("D:/outside_mcp/a.py" if sys.platform == "win32" else "/outside_mcp/a.py", True, "reason_code", "EXTERNAL_WRITE_DENIED"),
     ):
         assert og._check_sovereign_mcp_path(cand_p, "nk_staging_and_scribe", repo, repo, repo, repo, "c1", strict_external=strict_e)[k] == exp
 
@@ -823,7 +853,7 @@ def test_g2_fast_jio_fasttrack_shadow_and_pipes(tmp_path: Path) -> None:
     assert list(map(lambda a: jio._extract_args_dict(*a), (({}, tc), ({"tool_input": '{"a": 1}'}, {}), ({"tool_input": "{bad"}, {}), ({}, {})))) == [{"path": "a.py"}, {"a": 1}, {"tool_input": "{bad"}, {}]
 
 
-def test_g2_fast_jio_ro_headers_pipes_and_ints(tmp_path: Path) -> None:
+def test_g2_fast_jio_ro_headers_pipes_and_ints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-023][C-025] Verify json_io RO args, PATCH_NOTES headers, Windows pipe polling, and int parsers."""
     from _internal.nk_hook_gate import json_io as jio, stop_evidence as sec
 
@@ -836,6 +866,15 @@ def test_g2_fast_jio_ro_headers_pipes_and_ints(tmp_path: Path) -> None:
     assert list(map(jio._extract_historical_headers, (pn, "# T\n## [1.0] A\n"))) == [["## [2.0] New", "## [1.0] Old"], ["## [1.0] A"]]
     assert list(map(lambda args: jio._wait_win_pipe_data(*args), ((1, SimpleNamespace(PeekNamedPipe=lambda _h, _n: (4, 4)), 50.0), (1, SimpleNamespace(PeekNamedPipe=lambda _h, _n: (0, 0)), 12.0)))) == [False, True]
     assert (jio._is_win_pipe_empty(-1), jio._sec_attr("_MAX_STOP_RETRIES", 99)) == (False, sec._MAX_STOP_RETRIES)
+    with monkeypatch.context() as mp:
+        mp.setattr(jio.sys, "platform", "win32")
+        mp.setitem(sys.modules, "_winapi", SimpleNamespace())
+        mp.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda _fd: 123))
+        mp.setattr(jio, "_wait_win_pipe_data", lambda _h, _w, _d: True)
+        win_empty = jio._is_win_pipe_empty(0)
+        mp.setattr(jio.sys, "platform", "linux")
+        lin_empty = jio._is_win_pipe_empty(-1)
+    assert (win_empty is True, lin_empty is False) == (True, True)
     assert list(map(lambda v: jio._pos_int(v, 99), (1, 0))) == [1, 99]
     assert list(map(jio._nonneg_int, (True, -1, 5))) == [0, 0, 5]
     assert (isinstance(jio._first_env_temp(), str), os.path.basename(jio._ensure_hooks_subdir(str(tmp_path / "nk_hooks"))), jio._resolve_conv_id(None, {}, env={}).startswith("default_")) == (True, "nk_hooks", True)
@@ -1033,6 +1072,18 @@ def test_g2_fast_se_tokens_metrics_and_anchors(
         assert fn(*args) == exp
 
 
+def _probe_stop_batch_mutex(nsg: Any, se: Any, monkeypatch: pytest.MonkeyPatch, repo: Path) -> Tuple[bool, bool]:
+    norm = os.path.realpath(str(repo)).lower().replace("/", "\\").rstrip("\\")
+    with nsg.FailClosedNamedMutex(f"Local\\NK_RepoBatchLock_{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]}", wait_ms=50) as b_mtx:
+        b_yes = bool(b_mtx._acquired and se._stop_is_batch_mutex_or_wal_busy([repo]))
+        px_busy = False
+        if sys.platform == "win32":
+            with monkeypatch.context() as mp:
+                mp.setattr(se.sys, "platform", "linux")
+                px_busy = se._stop_is_batch_mutex_or_wal_busy([repo])
+    return b_yes, px_busy
+
+
 def test_g2_fast_se_idle_checkpoint_and_z3_zones(
     stop_se_mut_ws: Tuple[Path, Path, Path, Path, Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1049,12 +1100,7 @@ def test_g2_fast_se_idle_checkpoint_and_z3_zones(
     line1 = '{"type":"USER_INPUT"}\n'
     tp_idle.write_text(line1 + json.dumps({"input_tokens": 120, "cache_read_tokens": 30}) + "\n", encoding="utf-8")
     (hooks_d / "fastguard_cid_se.json").write_text(json.dumps({"byte_offset": len(line1.encode("utf-8")), "last_actual_tokens": 10, "steps": 1, "compaction_epoch": 1}), encoding="utf-8")
-    norm = os.path.realpath(str(repo)).lower().replace("/", "\\").rstrip("\\")
-    hdl, acq, _ = nsg.create_or_open_named_mutex(f"Local\\NK_RepoBatchLock_{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]}", wait_ms=50)
-    try:
-        b_yes = bool(acq and se._stop_is_batch_mutex_or_wal_busy([repo]))
-    finally:
-        nsg.release_win32_mutex(hdl)
+    b_yes, px_busy = _probe_stop_batch_mutex(nsg, se, monkeypatch, repo)
     spawned: List[List[str]] = []
     monkeypatch.setattr(se, "_resolve_stop_handoff_script", lambda: repo / "scripts" / "nk_session_handoff.py")
     monkeypatch.setattr("subprocess.Popen", lambda cmd, **kw: spawned.append(list(cmd)) or SimpleNamespace(pid=1))
@@ -1070,7 +1116,7 @@ def test_g2_fast_se_idle_checkpoint_and_z3_zones(
     assert list(map(se._stop_load_idle_thresholds, (repo, tmp_path / "se_thr_d"))) == [(50, 10), (111, 22)]
     assert se._stop_load_idle_thresholds(tmp_path / "no_thr_se")[0] > 0
     assert list(map(lambda a: se._stop_read_anchor_meta(*a), (([repo], {}, "cid_se", 0), ([tmp_path / "no_r_se"], {}, "cid_none")))) == [("NK-GEN-6.0", 2), ("NK-ACS-AUTO", 1)]
-    assert b_yes is True
+    assert (b_yes, px_busy) == (True, False)
     assert list(map(lambda d: se._stop_is_batch_mutex_or_wal_busy([d]), (repo, tmp_path))) == [False, False]
     assert list(map(lambda p: se._is_fastguard_z3_active(tmp_path, p[0], p[1], repo), (("c0", lambda _p: None), ("c1", lambda _p: {"is_z3": True}), ("c2", lambda _p: {"compaction_epoch": 2, "z3_pre_epoch": 2}), ("c3", lambda _p: {"last_actual_tokens": 500_000}), ("c4", lambda _p: {"steps": 300}), ("c5", lambda _p: {"last_actual_tokens": 10, "steps": 2})))) == [False, True, True, True, True, False]
     assert list(map(se._stop_is_verified_compaction, ({"source": "SYSTEM", "type": "COMPACTION"}, {"source": "USER", "type": "COMPACTION"}))) == [True, False]
@@ -1228,7 +1274,8 @@ def test_g2_fast_cd_ro_deep_and_subpath_guards(
     (hub_wrap / "NK_Hub" / "scripts").mkdir(parents=True)
     assert list(map(lambda a: cd._strip_verified_hub_repo_rel(*a), (("NK_Hub/scripts/a.py", str(hub_wrap)), ("other/a.py", str(hub_wrap)), ("nk_hub/scripts/a.py", "C:/u/AppData/Local")))) == ["scripts/a.py", "other/a.py", "nk_hub/scripts/a.py"]
     assert list(map(lambda a: cd._ro_subpath_hits_nk_hub(*a), (((str(repo) + "/sub/nk_hub/f").replace("\\", "/").lower(), str(repo)), ("c:/r/a.py", None)))) == [True, False]
-    assert list(map(lambda a: cd._ro_outside_root(*a), (("c:/unrelated_cd_xyz/a.py", str(tmp_path)), ("rel/a.py", "c:/r")))) == [True, False]
+    out_cd_p = "c:/unrelated_cd_xyz/a.py" if sys.platform == "win32" else "/unrelated_cd_xyz/a.py"
+    assert list(map(lambda a: cd._ro_outside_root(*a), ((out_cd_p, str(tmp_path)), ("rel/a.py", "c:/r")))) == [True, False]
     assert list(map(lambda a: cd._low_path_hits_sensitive(*a), (("appdata/local/nk_hub/k", ()), ("p/sub", ("p",))))) == [True, True]
     assert (len(cd._ro_exact_dirs()) >= 1, cd._ro_env_prefixes() is not None) == (True, True)
     for fn, args, exp in (
@@ -1378,7 +1425,7 @@ def test_g2_fast_pf_ro_payload_path_safety_and_stdin(
     from _internal.nk_hook_gate import pregate_stop as ps
     (tmp_path / "la_q" / "nk_hub" / "queues").mkdir(parents=True)
     (tmp_path / "la_q" / "nk_hub" / "queues" / "q1.json").write_text("{}", encoding="utf-8")
-    repo_h12 = hashlib.sha256(os.path.normcase(os.path.realpath(str(repo))).encode("utf-8")).hexdigest()[:12]
+    repo_h12 = hashlib.sha256(os.path.realpath(str(repo)).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:12]
     scoped_no = ps._stop_has_pending_queue_or_tp("cid_q", False, "NO_TOOL_CALL", False, True, {}, hdir=str(tmp_path), env={"LOCALAPPDATA": str(tmp_path / "la_q")}, project_root=str(repo))
     (tmp_path / "la_q" / "nk_hub" / "queues" / repo_h12).mkdir(parents=True)
     (tmp_path / "la_q" / "nk_hub" / "queues" / repo_h12 / "q.json").write_text("{}", encoding="utf-8")
@@ -1396,7 +1443,8 @@ def test_g2_fast_pf_path_safety_and_stdin(
     tmp_nc = os.path.normcase(os.path.realpath(str(tmp_path)))
     assert (pf._pregate_has_sensitive_text("local/nk_hub/k.key", env={}), pf._pregate_has_sensitive_text("nk_hub/scripts/a.py", check_nk_hub=True, env={}), len(pf._active_sensitive_markers()) > 0) == (True, True, True)
     assert list(map(lambda s: pf._pregate_normalize_raw_path(s, env={}), ("a\x00b", "C:/a.py:ads", '"scripts/a.py"'))) == [None, None, "scripts/a.py"]
-    assert list(map(lambda p: pf._pregate_is_safe_path(p, str(tmp_path), tmp_nc, env={}), ("C:/outside_pf/a.py", "scripts/a.py"))) == [False, True]
+    out_pf_p = "C:/outside_pf/a.py" if sys.platform == "win32" else "/outside_pf/a.py"
+    assert list(map(lambda p: pf._pregate_is_safe_path(p, str(tmp_path), tmp_nc, env={}), (out_pf_p, "scripts/a.py"))) == [False, True]
     assert (pf._pregate_extract_ro_args({"tool_name": "write_file", "tool_input": {"path": "a"}}), pf._pregate_extract_ro_args({"toolCall": {"name": "read_file", "arguments": {"path": "a.py"}}})[0]) == (None, "read_file")
     assert list(map(lambda a: pf._pregate_filter_or_null_unsafe(a, env={}), ({"path": "a\x00b"}, {"Query": "~/.gemini/"}))) == [True, True]
     assert list(map(lambda a: pf._pregate_ro_args_clean(a, env={}), ({"CommandLine": "dir"}, {"path": "scripts/a.py"}))) == [False, True]
@@ -1442,7 +1490,7 @@ def test_g2_fast_ps_stop_bool_z0_and_idle_ckpt(
     (tmp_path / "la_q" / "nk_hub" / "queues" / "q1.json").write_text("{}", encoding="utf-8")
     for args, kw, exp in (
         (("cid_ok", False, "RUNNING", False, False, {}), {"env": FakeHostEnv({"NK_AUTONOMOUS_QUEUE_PATH": "q.json"})}, True),
-        (("cid_t", False, "NO_TOOL_CALL", False, True, {"transcript_path": str(tmp_path / "t.jsonl")}), {"env": {}}, True),
+        (("cid_t", False, "NO_TOOL_CALL", False, True, {"transcript_path": str(tmp_path / "t.jsonl")}), {"env": env_fake}, True),
         (("default_x", True, "NO_TOOL_CALL", False, True, {}), {"env": {"LOCALAPPDATA": str(tmp_path)}}, False),
         (("cid_q", False, "NO_TOOL_CALL", False, True, {}), {"hdir": str(tmp_path), "env": {"LOCALAPPDATA": str(tmp_path / "la_q")}}, True),
     ):
@@ -1458,7 +1506,7 @@ def test_g2_fast_ps_stop_bool_z0_and_idle_ckpt(
         (ps._try_pregate_stop_fast, (ns_pg,), {}, None),
         (ps._stop_extract_meta, ({"terminationReason": "NO_TOOL_CALL", "fullyIdle": "false"},), {}, ("NO_TOOL_CALL", False, False)),
         (ps._stop_needs_slow_path, ("cid_ps1", False, "NO_TOOL_CALL", False, True, {"content": "done"}), {"hdir": str(hooks_d), "env": env_fake}, False),
-        (ps._stop_needs_slow_path, ("cid_ps_w", False, "NO_TOOL_CALL", False, True, {"content": "PASSED!"}), {"hdir": str(tmp_path), "env": {}}, True),
+        (ps._stop_needs_slow_path, ("cid_ps_w", False, "NO_TOOL_CALL", False, True, {"content": "100% PASSED!"}), {"hdir": str(tmp_path), "env": env_fake}, True),
         (ps._try_pregate_stop_fast, (SimpleNamespace(subcommand="stop-evidence", event="Stop", shadow=False, native_contract=True, conversation_id="cid_ps_w"),), {"env": {"NK_HOOK_DEBUG": "1"}}, None),
     ):
         assert fn(*args, **kw) == exp
@@ -1534,7 +1582,7 @@ def test_g2_fast_hg_pkg_leaf_and_gemini_helpers(tmp_path: Path) -> None:
         (hg_init._is_brain_subpath_allowed, (["antigravity", "brain", "cid_1", "p.md"], True, "default_1"), False),
         (hg_init.is_allowed_gemini_ro_cand, (["config", "plugins", "cf", "skills", "cf", "SKILL.md"], True, "c1", True, Path("C:/u/.gemini/config/plugins/cf/skills/cf/SKILL.md")), True),
         (hg_init._has_exempt_before_hub, (("nk_mission_hub", "x"),), False),
-        (hg_init.is_protected_temp_runtime_dir, (Path(os.environ["TEMP"]) / "nk_parallel" / "a", ("nk_parallel", "a")), True),
+        (hg_init.is_protected_temp_runtime_dir, (Path(tempfile.gettempdir()) / "nk_parallel" / "a", ("nk_parallel", "a")), True),
     ):
         assert fn(*args) == exp
 
@@ -1592,4 +1640,106 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
     raw_ok = iaf._read_text_win32_retry(cache_file)
     cache_file.write_text("{corrupt", encoding="utf-8")
     miss_json = iaf._try_load_cached_snapshot(cache_file, key_bytes, 300.0, 1005.0, live_state)
-    assert (miss_os, len(non_retry_calls), miss_json, "snapshot" in raw_ok) == (None, 1, None, True)
+    CACHE_OK = miss_json
+    assert (miss_os, len(non_retry_calls), CACHE_OK, "snapshot" in raw_ok) == (None, 1, None, True)
+
+
+def test_g2_fast_posix_flock_and_batch_mutex_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-024][C-026] Copre _is_posix_flock_held, is_posix_batch_mutex_busy e _is_batch_mutex_busy Linux."""
+    from _internal.nk_common import nvme_storage_guards as nsg
+    from _internal.nk_hook_gate import pre_invocation_anchors as pia
+
+    lp = tmp_path / "batch.lock"
+    lp.write_text("x", encoding="utf-8")
+
+    def _raise_busy(*_a: Any) -> None:
+        raise OSError("busy")
+
+    fake_ok = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=lambda *_a: None)
+    fake_busy = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=_raise_busy)
+    assert (pia._is_posix_flock_held(str(lp), None), pia._is_posix_flock_held(str(tmp_path / "miss.lock"), fake_ok)) == (False, False)
+    assert (pia._is_posix_flock_held(str(lp), fake_ok), pia._is_posix_flock_held(str(lp), fake_busy)) == (False, True)
+    closed_fds: List[int] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(pia.os, "open", lambda *_a: 0)
+        mp.setattr(pia.os, "close", lambda fd: closed_fds.append(fd))
+        fd0_held = pia._is_posix_flock_held(str(lp), fake_ok)
+        mp.setattr(pia.os, "open", _raise_busy)
+        open_err_held = pia._is_posix_flock_held(str(lp), fake_ok)
+    assert (fd0_held, open_err_held, closed_fds) == (False, True, [0])
+
+    lp_key = nsg.prepare_posix_lock_path(f"Local\\NK_RepoBatchLock_{hashlib.sha256(os.path.realpath(str(tmp_path)).lower().replace('/', '\\\\').rstrip('\\\\').encode('utf-8')).hexdigest()[:16]}")
+    with monkeypatch.context() as mp:
+        mp.setattr(pia.sys, "platform", "linux")
+        mp.setitem(nsg._POSIX_LOCKS, lp_key, (1, 1, 1))
+        busy_in = (pia.is_posix_batch_mutex_busy([tmp_path]), pia._is_batch_mutex_busy([str(tmp_path)]))
+    nsg._POSIX_LOCKS.pop(lp_key, None)
+    with monkeypatch.context() as mp:
+        mp.setattr(pia.sys, "platform", "linux")
+        idle_out = (pia.is_posix_batch_mutex_busy([tmp_path]), pia._is_batch_mutex_busy([str(tmp_path)]))
+    assert (busy_in, idle_out) == ((True, True), (False, False))
+
+
+def _probe_stop_err5_busy(se: Any, monkeypatch: pytest.MonkeyPatch, clean_dir: Path) -> Tuple[bool, bool]:
+    err_code = [5]
+
+    def _open_mtx(*_a: Any) -> int:
+        return 0
+
+    def _close_h(*_a: Any) -> int:
+        return 1
+
+    fake_k32 = SimpleNamespace(OpenMutexW=_open_mtx, CloseHandle=_close_h)
+    fake_ct = SimpleNamespace(
+        WinDLL=lambda *_a, **_kw: fake_k32,
+        c_uint32=int, c_int=int, c_wchar_p=str, c_void_p=int,
+        set_last_error=lambda _v: None,
+        get_last_error=lambda: err_code[0],
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(se.sys, "platform", "win32")
+        mp.setitem(sys.modules, "ctypes", fake_ct)
+        err5 = se._stop_is_batch_mutex_or_wal_busy([clean_dir])
+        err_code[0] = 4
+        err4 = se._stop_is_batch_mutex_or_wal_busy([clean_dir])
+    return err5, err4
+
+
+def test_g2_fast_stop_busy_pipe_and_vault_prefixes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-024][C-026][C-083] Copre stop_evidence POSIX busy/WAL, _is_win_pipe_empty e cli_dispatch XDG prefixes."""
+    from _internal.nk_hook_gate import cli_dispatch as cd, json_io as jio, pre_invocation_anchors as pia, pregate_stop as ps, stop_evidence as se
+
+    assert se._stop_is_batch_mutex_or_wal_busy([]) is False
+    (tmp_path / ".wal").mkdir()
+    with monkeypatch.context() as mp:
+        mp.setattr(se.sys, "platform", "linux")
+        mp.setattr(jio.sys, "platform", "linux")
+        mp.setattr(pia, "is_posix_batch_mutex_busy", lambda _r: True)
+        b_mtx = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
+        mp.setattr(pia, "is_posix_batch_mutex_busy", lambda _r: False)
+        b_no_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
+        (tmp_path / ".wal" / "active.wal").write_text("w", encoding="utf-8")
+        b_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
+        pipe_lin = jio._is_win_pipe_empty(0)
+    assert (b_mtx, b_no_wal, b_wal, pipe_lin) == (True, False, True, False)
+
+    xdg_dir = tmp_path / "xdg_v"
+    xdg_dir.mkdir()
+    clean_se = tmp_path / "clean_se_err5"
+    clean_se.mkdir()
+    with monkeypatch.context() as mp:
+        mp.delenv("XDG_DATA_HOME", raising=False)
+        empty_pfx = cd._env_vault_prefixes("XDG_DATA_HOME")
+        mp.setenv("XDG_DATA_HOME", str(xdg_dir))
+        mp.setenv("LOCALAPPDATA", str(xdg_dir))
+        set_pfx = cd._env_vault_prefixes("XDG_DATA_HOME")
+        exact_dirs = cd._ro_exact_dirs()
+    norm_xdg = os.path.realpath(str(xdg_dir)).replace("\\", "/").lower().rstrip("/")
+    assert (empty_pfx, len(set_pfx), norm_xdg in exact_dirs, len(exact_dirs) == len(set(exact_dirs))) == ((), 3, True, True)
+    assert _probe_stop_err5_busy(se, monkeypatch, clean_se) == (True, False)
+    assert (
+        ps._resolve_queue_home_and_la({}),
+        ps._resolve_queue_home_and_la({"HOME": "/u/demo"}),
+        ps._resolve_repo_h12(None),
+        ps._resolve_repo_h12("  "),
+    ) == (("", ""), ("/u/demo", os.path.join("/u/demo", "AppData", "Local")), "", "")

@@ -292,9 +292,9 @@ def expand_temp_env_vars(raw_path: str) -> str:
 
 _RO_GEMINI_ALLOWED_EXTS = frozenset((".json", ".md", ".txt"))
 _TEAMWORK_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-_BUILTIN_SKILL_FILE_RE = re.compile(r"^(?:[a-z]:(?:/[^/\n\r;|&]+)*|/|~|%userprofile%|%home%|\$home)/\.gemini/antigravity/builtin/skills/[a-z0-9_.-]+/[^\s;|&\"']+$", re.IGNORECASE)
-_MCP_SCHEMA_FILE_RE = re.compile(r"^(?:[a-z]:(?:/[^/\n\r;|&]+)*|/|~|%userprofile%|%home%|\$home)/\.gemini/antigravity/mcp/[a-z0-9_.-]+/[^\s;|&\"']+\.(?:json|md)$", re.IGNORECASE)
-_PLUGIN_SKILL_FILE_RE = re.compile(r"^(?:[a-z]:(?:/[^/\n\r;|&]+)*|/|~|%userprofile%|%home%|\$home)/\.gemini/config/plugins/[a-z0-9_.-]+/skills/(?:[a-z0-9_.-]+/)*[^\s;|&\"']+\.(?:md|json|txt)$", re.IGNORECASE)
+_BUILTIN_SKILL_FILE_RE = re.compile(r"^(?:(?:[a-z]:)?(?:/[^/\n\r;|&]+)*|~|%userprofile%|%home%|\$home)/\.gemini/antigravity/builtin/skills/[a-z0-9_.-]+/[^\s;|&\"']+$", re.IGNORECASE)
+_MCP_SCHEMA_FILE_RE = re.compile(r"^(?:(?:[a-z]:)?(?:/[^/\n\r;|&]+)*|~|%userprofile%|%home%|\$home)/\.gemini/antigravity/mcp/[a-z0-9_.-]+/[^\s;|&\"']+\.(?:json|md)$", re.IGNORECASE)
+_PLUGIN_SKILL_FILE_RE = re.compile(r"^(?:(?:[a-z]:)?(?:/[^/\n\r;|&]+)*|~|%userprofile%|%home%|\$home)/\.gemini/config/plugins/[a-z0-9_.-]+/skills/(?:[a-z0-9_.-]+/)*[^\s;|&\"']+\.(?:md|json|txt)$", re.IGNORECASE)
 
 
 def is_safe_teamwork_run_id(run_id: str) -> bool:

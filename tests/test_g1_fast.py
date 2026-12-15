@@ -722,7 +722,7 @@ def test_g1_cov_mutex_win32_and_posix_branches(isolated_nk_env: Path) -> None:
     assert all((m_cm_e, m_to_e, m_fl_e, m_th1, m_th2, m_nf_e, m_pt_e, m_px_af)) is True
 
 
-def test_g1_cov_retry_shadow_and_ratchet_nan(g1_cov_ws: Path) -> None:
+def test_g1_cov_retry_shadow_and_ratchet_nan(g1_cov_ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-011][C-013] Copre _replace_with_retry, shadow swap dir fail e NaN/corrupt ratchet."""
     r = g1_cov_ws
     dr_s = r / ".staging" / "lanes" / "l_dr"
@@ -754,6 +754,7 @@ def test_g1_cov_retry_shadow_and_ratchet_nan(g1_cov_ws: Path) -> None:
     assert bool(_cap_exc(w2_const._replace_with_retry, r / "no_s.t", r / "no_d.t", retries=2, delay_sec=0.0, replace_fn=lambda *_a: _raise_exc(FileNotFoundError, "no"), sleep_fn=lambda _s: None)) is True
     assert w2_eng.TwoPhaseCommitEngine()._attempt_shadow_swap_once(sw_src, sw_dir, r / "sw_sh.tmp", r / "sw_old.tmp") is False
     assert all((b_nan1, b_nan2, b_reg, eb_no_ov, eb_bad_tk, eb_cor, _cap_exc(w2_gr._validate_entry_name, "bad."))) is True
+    assert _collect_g1_swap_rollback_errors(r, monkeypatch) == []
 
 
 def test_g1_cov_gov_auth_wal_cust_and_v3(g1_cov_ws: Path, tmp_path: Path) -> None:
@@ -1589,7 +1590,7 @@ def test_g1_commit_train_barrier_cas_and_delta_regate(
     assert "NK_PARALLEL_DIR" in _cap_exc(w2_cto.resolve_commit_train_queue_path, repo)
     assert "BASELINE_CAS_CONFLICT:" in _cap_exc(w2_cto._assert_pre_swap_cas_and_subdirs, repo, None, None, None, post_consolidate=True, bl_upd={"k": 1}, exp_bl_sha="0" * 64)
     assert ("scripts/w.py" in st_ws, len(dr_hits)) == (True, 1)
-    assert w2_cto._wait_for_priority_barrier_turn(repo, "l_other", queue_path=qp, barrier_wait_sec=0.05)[0] is False
+    assert w2_cto._wait_for_priority_barrier_turn(repo, "l_other", queue_path=qp, barrier_wait_sec=0.01)[0] is False
     assert "base_repo_seq" in _cap_exc(w2_cto._lookup_lane_seq_fail_closed, repo, "unreg_lane")
 
 
@@ -1784,7 +1785,96 @@ def test_g1_adr_engine_and_sublane_cov(tmp_path: Path) -> None:
     assert (adr_mod._extract_call_import_targets(t_imp.body[0].value), adr_mod._extract_call_import_targets(t_imp.body[1].value)) == (["os"], ["sys"])
 
 
-def test_g1_adr_engine_cli_subcommands(tmp_path: Path) -> None:
+def _collect_g1_crossos_guard_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    import subprocess
+    from types import SimpleNamespace
+    from _internal.nk_sovereign_mcp import handlers_exec as he
+    from _internal.win32_2pc_engine import commit_train_orchestrator as cto
+
+    errs: List[str] = []
+    turns = iter([(False, "b0"), (True, None), (False, "b1"), (False, "b1"), (True, None)])
+    t_now, mono_calls, sleeps, popen_kw = [0.0], [0], [], []
+
+    def _cap_sleep(sec: float) -> None:
+        if len(sleeps) >= 10:
+            raise RuntimeError("sleep_cap_exceeded")
+        sleeps.append(sec)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(cto, "is_lane_turn", lambda *_a, **_kw: next(turns, (False, "b1")))
+        mp.setattr(cto.time, "monotonic", lambda: mono_calls.__setitem__(0, mono_calls[0] + 1) or t_now.__setitem__(0, t_now[0] + 0.006) or t_now[0])
+        mp.setattr(cto.time, "sleep", _cap_sleep)
+        r_no_wait = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.0)
+        r_immediate = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.05)
+        early_mono = mono_calls[0]
+        r_ok = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.02)
+        mp.setattr(cto, "is_lane_turn", lambda *_a, **_kw: (False, "busy"))
+        t_now[0] = 0.0
+        r_timeout = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.01)
+    if (r_no_wait, r_immediate, early_mono, r_ok, r_timeout, len(sleeps)) != ((False, "b0"), (True, None), 0, (True, None), (False, "busy"), 3):
+        errs.append(f"barrier:{(r_no_wait, r_immediate, early_mono, r_ok, r_timeout, sleeps)!r}")
+
+    fake_proc = SimpleNamespace(pid=77)
+    with monkeypatch.context() as mp:
+        mp.setattr(he.subprocess, "Popen", lambda _cmd, **kw: popen_kw.append(kw) or fake_proc)
+        mp.setattr(he.sys, "platform", "win32")
+        p_win = he._popen_sandboxed(["py"], str(tmp_path), {}, 0x08000200, None)
+        mp.setattr(he.sys, "platform", "linux")
+        p_lin = he._popen_sandboxed(["py"], str(tmp_path), {}, 0x08000200, "hi")
+    if (p_win is fake_proc, p_lin is fake_proc, popen_kw[0]["creationflags"], popen_kw[0]["stdin"], popen_kw[1]["creationflags"], popen_kw[1]["stdin"]) != (True, True, 0x08000200, subprocess.DEVNULL, 0, subprocess.PIPE):
+        errs.append("popen")
+    return errs
+
+
+def _collect_g1_swap_rollback_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    from _internal.win32_2pc_engine import TwoPhaseCommitEngine
+
+    errs: List[str] = []
+    eng = TwoPhaseCommitEngine(tmp_path)
+    src_d, dst_d, sh_d, old_d = tmp_path / "swap_src.txt", tmp_path / "swap_dst_dir", tmp_path / "swap_sh.tmp", tmp_path / "swap_old.tmp"
+    src_d.write_text("x", encoding="utf-8")
+    dst_d.mkdir()
+    if eng._attempt_shadow_swap_once(src_d, dst_d, sh_d, old_d) is not False:
+        errs.append("swap_dir")
+
+    src_a, dst_a, sh_a, old_a = tmp_path / "rb_a_s", tmp_path / "rb_a_d", tmp_path / "rb_a_sh", tmp_path / "rb_a_old"
+    src_a.write_bytes(b"NEW")
+    dst_a.write_bytes(b"ORIG")
+    orig_rep, calls_a = os.replace, [0]
+
+    def _rep_a(s: Any, d: Any) -> None:
+        calls_a[0] += 1
+        if calls_a[0] == 2:
+            raise OSError("swap_fail")
+        orig_rep(s, d)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(w2_eng.os, "replace", _rep_a)
+        res_a = eng._attempt_shadow_swap_once(src_a, dst_a, sh_a, old_a)
+    if res_a is not False or not dst_a.is_file() or dst_a.read_bytes() != b"ORIG":
+        errs.append("swap_rollback_restore")
+
+    src_b, dst_b, sh_b, old_b = tmp_path / "rb_b_s", tmp_path / "rb_b_d", tmp_path / "rb_b_sh", tmp_path / "rb_b_old"
+    src_b.write_bytes(b"NEW")
+    dst_b.write_bytes(b"LIVE")
+    old_b.write_bytes(b"STALE")
+    calls_b = [0]
+
+    def _rep_b(s: Any, d: Any) -> None:
+        calls_b[0] += 1
+        if calls_b[0] == 1:
+            raise OSError("pre_move_fail")
+        orig_rep(s, d)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(w2_eng.os, "replace", _rep_b)
+        res_b = eng._attempt_shadow_swap_once(src_b, dst_b, sh_b, old_b)
+    if res_b is not False or not dst_b.is_file() or dst_b.read_bytes() != b"LIVE":
+        errs.append("swap_rollback_no_overwrite")
+    return errs
+
+
+def test_g1_adr_engine_cli_subcommands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-016][C-080] Copre CLI main adr_engine (--verify, --epoch, --sanitize, --append, --check-invariants)."""
     sec1, _ = adr_mod.build_adr_entry_markdown("", title="Init Lock", decision="Use 3 locks.", date="2026-12-01")
     ws = tmp_path / "adr_cli_ws"
@@ -1800,3 +1890,4 @@ def test_g1_adr_engine_cli_subcommands(tmp_path: Path) -> None:
     assert adr_mod.main(["--verify", "--root", str(ws), "--lane-id", "../bad"]) == 2
     assert adr_mod.main(["--verify", "--check-invariants", "--root", str(ws / "ws_inv")]) == 2
     assert bool(_cap_exc(adr_mod._load_lane_deleted, tmp_path / "bad_del_dir")) is False
+    assert _collect_g1_crossos_guard_errors(tmp_path, monkeypatch) == []

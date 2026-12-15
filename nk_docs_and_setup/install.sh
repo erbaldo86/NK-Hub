@@ -91,7 +91,7 @@ if [ -n "$REQ_FILE" ]; then
     IN_VENV="$("$PY_CMD" -S -B -u -c "import sys; print('1' if sys.prefix != getattr(sys, 'base_prefix', sys.prefix) else '0')")"
     IS_PEP668="$("$PY_CMD" -B -u -c "import pathlib, sysconfig; std = pathlib.Path(sysconfig.get_path('stdlib')); print('1' if ((std / 'EXTERNALLY-MANAGED').is_file() or (std.parent / 'EXTERNALLY-MANAGED').is_file()) else '0')")"
     if [ "$IN_VENV" = "0" ] && [ "$IS_PEP668" = "1" ]; then
-        if "$PY_CMD" -B -u -c "import pydantic, psutil, pytest, pytest_cov, pytest_asyncio" >/dev/null 2>&1; then
+        if "$PY_CMD" -B -u -c "import pydantic, psutil, pytest, pytest_cov, pytest_asyncio, fastapi, httpx" >/dev/null 2>&1; then
             echo "[OK] Ambiente PEP 668 rilevato; dipendenze core gia disponibili."
         else
             echo "[ERR] Ambiente Python gestito esternamente (PEP 668). Attiva un virtualenv prima di installare $REQ_FILE." >&2

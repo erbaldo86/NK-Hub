@@ -58,8 +58,10 @@ def _prepare_dual_lane_stress_repo(tmp_path: Path) -> tuple[Path, Dict[str, str]
     env["NK_HOOKS_TEMP_DIR"] = str(tmp_path / "hooks_tmp")
     env["NK_PARALLEL_DIR"] = str(tmp_path / "nk_parallel")
     env["LOCALAPPDATA"] = str(tmp_path / "lapp")
+    env["XDG_DATA_HOME"] = str(tmp_path / "lapp")
     env["TEMP"] = str(sys_tmp)
     env["TMP"] = str(sys_tmp)
+    env["TMPDIR"] = str(sys_tmp)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"

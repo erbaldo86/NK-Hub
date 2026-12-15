@@ -82,7 +82,7 @@ def somega_mcp_repo(tmp_path: Path, isolated_ex06_root: Path) -> Tuple[Path, Dic
         repo / "nk_tracking" / "governance_lock.json", scripts_root,
         scan_directory_lf_hashes(scripts_root), sign_hmac=True, hmac_key_path=isolated_ex06_root / "governance_hmac.key",  # gitleaks:allow
     )
-    sub_env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP") if k in os.environ}
+    sub_env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "TMPDIR", "HOME", "XDG_DATA_HOME") if k in os.environ}
     lapp_dir, hooks_dir = tmp_path / "rpc_la", tmp_path / "rpc_hk" / "nk_hooks"
     lapp_dir.mkdir(parents=True)
     hooks_dir.mkdir(parents=True)

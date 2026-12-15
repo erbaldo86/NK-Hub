@@ -49,9 +49,13 @@ def resolve_audit_staging_dir(
     return _resolve_explicit_audit_dir(root, norm_lane, staging_dir)
 
 
+def _pick_gt14_temp_dir() -> Path:
+    return Path(next((v for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k))), tempfile.gettempdir()))
+
+
 def resolve_gt14_bundle_path(root: Union[str, Path], lane_id: Optional[str] = None) -> Path:
     """Restituisce %TEMP%/nk_diagnostics/gt14_audit_bundle_<repo_hash12>[_<lane>].json."""
-    tmp_base = Path(os.environ.get("TEMP") or tempfile.gettempdir())
+    tmp_base = _pick_gt14_temp_dir()
     h12 = repo_path_hash12(Path(root).resolve())
     suffix = f"_{validate_lane_id(lane_id)}" if (lane_id is not None and str(lane_id).strip()) else ""
     return tmp_base / "nk_diagnostics" / f"gt14_audit_bundle_{h12}{suffix}.json"

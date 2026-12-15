@@ -10,6 +10,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from operator import itemgetter
@@ -67,11 +68,16 @@ def path_safety_junc_ws(tmp_path: Path) -> Iterator[Tuple[Path, Path]]:
     if sys.platform == "win32":
         import _winapi
         _winapi.CreateJunction(str(ext_dir), str(junc))
+    else:
+        junc.symlink_to(ext_dir, target_is_directory=True)
     try:
         yield repo_j, junc
     finally:
-        if junc.exists():
-            os.rmdir(str(junc))
+        if junc.is_symlink() or junc.exists():
+            if sys.platform == "win32":
+                os.rmdir(str(junc))
+            else:
+                junc.unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -1288,7 +1294,9 @@ def test_g2_fast_path_safety_canonical_and_reparse(
     assert list(map(lambda item: ps._is_reparse_escaping_target(*item), ((junc, repo_j.resolve(), repo_j.resolve(), (repo_j / ".staging").resolve(), False), (Path("C:/x"), Path("C:/x"), Path("C:/x"), Path("C:/x/.staging"), False)))) == [True, False]
     assert (all(map(san.__contains__, ("__staged_safe__", "__temp_safe__", "scripts/.staging/a.py"))), all(map(san2.__contains__, (".staging/../scripts/a.py", "appdata/local/nk_hub/k.key")))) == (True, True)
     assert ps._sanitize_staged_tokens_in_cmd("echo .staging/a.py .staging/../bad %temp%/x %temp%/../y") == "echo  __staged_safe__  .staging/../bad  __temp_safe__  %temp%/../y"
-    for p_in, exp_p in (("", None), ("\\\\?\\UNC\\srv\\sh\\f", Path("\\\\srv\\sh\\f")), ("\\\\?\\C:\\x\\a", Path("C:\\x\\a"))):
+    exp_unc = (Path("\\\\srv\\sh\\f"), Path("//srv/sh/f"))[sys.platform != "win32"]
+    exp_drv = (Path("C:\\x\\a"), repo / "C:/x/a")[sys.platform != "win32"]
+    for p_in, exp_p in (("", None), ("\\\\?\\UNC\\srv\\sh\\f", exp_unc), ("\\\\?\\C:\\x\\a", exp_drv)):
         assert ps._build_lexical_target_path(p_in, repo, repo) == exp_p
 
 
@@ -1324,7 +1332,8 @@ def test_g2_fast_path_safety_whitelists_and_gov_redir(isolated_nk_env: Path, tmp
     loc_rpt = tmp_path / "NK Proget" / "Locale" / "Demo" / "nk_tracking" / "reports_and_briefs" / "r.md"
     assert list(map(lambda p: ps._is_whitelisted_outside_staging(p, repo), (loc_rpt, repo / "nk_docs_and_setup" / "README.md", Path("C:/u/.gemini/antigravity/brain/b1/a.md")))) == [True, True, True]
     assert list(map(ps._is_protected_local_appdata_nk_path, ("C:/Users/u/AppData./Local /nk_hub/x", "C:/Users/u/AppData/Local/nk_holdout/x", "", "C:/u/.local/share/nk_hub/x"))) == [True, True, False, True]
-    assert (len(ps._iter_protected_local_appdata_roots()) >= 1, ps._is_temp_root_path(Path(os.environ["LOCALAPPDATA"]) / "nk_hub" / "x")) == (True, False)
+    la_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".local" / "share"))
+    assert (len(ps._iter_protected_local_appdata_roots()) >= 1, ps._is_temp_root_path(la_base / "nk_hub" / "x")) == (True, False)
     assert list(map(lambda item: ps._is_non_workspace_whitelisted(item[0], item[1]), ((Path("C:/u/.gemini/antigravity/brain/b1/a.md"), "c:/u/.gemini/antigravity/brain/b1/a.md"), (Path("C:/u/NK Proget/Locale/app/x.py"), "c:/u/nk proget/locale/app/x.py"), (Path(os.environ["TEMP"]) / "x.txt", (Path(os.environ["TEMP"]) / "x.txt").as_posix().lower())))) == [True, False, True]
     for sub, parts, leaf in ((repo / "nk_tracking" / "tensor_sessions" / "a.json", ["nk_tracking", "tensor_sessions"], "a.json"), (repo / "oracle_lock.json", ["oracle_lock.json"], "oracle_lock.json"), (repo / "nk_tracking" / "ACTIVE.json", ["nk_tracking", "active.json"], "active.json"), (repo / "quality_baseline.json", ["quality_baseline.json"], "quality_baseline.json"), (repo / "checkpoint_1.json", ["checkpoint_1.json"], "checkpoint_1.json")):
         assert ps._classify_gov_redir_artifact(sub, parts, leaf)["decision"] == "deny"
@@ -1365,8 +1374,8 @@ def test_g2_fast_target_classifier_oracle_gov_and_blocks(tmp_path: Path) -> None
     """[C-021][C-022][C-024][C-025] Verify target_classifier script finders, temp git, and oracle-lock segments."""
     from _internal.nk_hook_gate import target_classifier as tc
 
-    repo, tdir = _make_g2_repo(tmp_path, "repo_tc2"), Path(os.environ["TEMP"])
-    non_tmp_repo = Path("G:/Il mio Drive/Antigravity/NK_Hub")
+    repo, tdir = _make_g2_repo(tmp_path, "repo_tc2"), Path(tempfile.gettempdir())
+    non_tmp_repo = Path("G:/Il mio Drive/Antigravity/NK_Hub") if sys.platform == "win32" else Path("/opt/NK_Hub")
     (tmp_path / "NK Proget" / "Online" / "app").mkdir(parents=True)
     assert tc._find_seg_python_script("python -B -u NK_Hub/scripts/platform_runner.py --json")[2] == "nk_hub/scripts/platform_runner.py"
     assert tc._invoked_safe_runner_basename("python scripts/win32_2pc_engine.py --check") == "win32_2pc_engine.py"
@@ -1386,7 +1395,7 @@ def test_g2_fast_target_classifier_gov_artifacts_and_hard_denies(tmp_path: Path)
     """[C-021][C-022][C-024][C-025] Verify target_classifier gov artifacts, hard denies, and structural blocks."""
     from _internal.nk_hook_gate import target_classifier as tc
 
-    repo, tdir = _make_g2_repo(tmp_path, "repo_tc3"), Path(os.environ["TEMP"])
+    repo, tdir = _make_g2_repo(tmp_path, "repo_tc3"), Path(tempfile.gettempdir())
     assert tc._classify_nk_tracking_gov_target(["other"], "a.json") is None
     assert list(map(itemgetter("decision"), (tc._classify_nk_tracking_gov_target(["nk_tracking", "commit_train"], "head.json"), tc._classify_gov_target_artifact(repo / "checkpoint_9.json", ["checkpoint_9.json"], "checkpoint_9.json")))) == ["deny", "deny"]
     assert list(map(lambda seg: (tc._classify_oracle_lock_seg(seg, False) or {}).get("decision"), ("python scripts/nk_transcript_tools.py oracle-lock freeze --holdout", "python scripts/nk_transcript_tools.py oracle-lock freeze", "python scripts/nk_transcript_tools.py oracle-lock verify"))) == ["deny", "deny", None]
@@ -1407,7 +1416,7 @@ def test_g2_fast_hook_constants_ps_cd_and_markdown() -> None:
     """[C-021][C-022][C-082] Verify hook constants helpers for 2PC tokens, cd/pwsh payloads, teamwork, and markdown strips."""
     from _internal.nk_hook_gate import constants as hc
 
-    tdir = Path(os.environ["TEMP"])
+    tdir = Path(tempfile.gettempdir())
     low_fn, sp_fn, tk_fn = (lambda s: s.lower()), (lambda s: [s]), (lambda s: [(w, w, False) for w in s.split()])
     ok_tw = Path("/home/u/.gemini/antigravity/scratch/teamwork/run_1")
     assert list(map(hc.has_win32_2pc_promote_tokens, (["&", "python", "--milestone", "M1", "scripts/win32_2pc_engine.py", "--promote-staging"], ["rg", "win32_2pc_engine.py", "--promote-staging"]))) == [True, False]

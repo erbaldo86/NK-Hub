@@ -89,11 +89,20 @@ _CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
 )
 
 
+def _fallback_holdout_dir() -> Path:
+    if sys.platform != "win32":
+        try:
+            from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+            return (resolve_local_appdata_dir() / "nk_holdout").resolve()
+        except OSError:
+            pass
+    return (Path(os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()) / "nk_holdout").resolve()
+
+
 def _default_holdout_dir() -> Path:
     env_dir = os.environ.get("NK_HOLDOUT_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir).resolve()
-    return (Path(os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()) / "nk_holdout").resolve()
+    return Path(env_dir).resolve() if env_dir else _fallback_holdout_dir()
 
 
 def _resolve_offrepo_hmac_key(holdout_dir: Optional[Path] = None, *, create_if_missing: bool = False) -> Optional[bytes]:

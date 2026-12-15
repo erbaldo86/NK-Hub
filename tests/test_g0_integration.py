@@ -215,7 +215,8 @@ def test_c008_c002_isolated_test_runner_nvme_mirror_overlay_and_grid_tier(
 
     args_ok = SimpleNamespace(full_grid=False, grid_tier="T1", targets=None, changed=["scripts/vibe_sprint_router.py"], lane_id=None)
     targets_t1, plan = pr._resolve_grid_isolated_targets(args_ok, tia_ws, ("-q",))
-    assert (itr.is_temp_workspace(tmp_path), itr.is_temp_workspace(Path("C:/Windows")), res["success"], res["passed"], res["failed"]) == (True, False, True, 1, 0)
+    non_tmp_probe = Path("C:/Windows") if sys.platform == "win32" else Path("/usr")
+    assert (itr.is_temp_workspace(tmp_path), itr.is_temp_workspace(non_tmp_probe), res["success"], res["passed"], res["failed"]) == (True, False, True, 1, 0)
     assert (res["mirror_cleaned"], itr.is_temp_workspace(Path(res["mirror_dir"])), sib_ok) == (True, True, (True, True))
     assert ("tests/test_g0_p0_fast.py" in targets_t1, "tests/test_g2_fast.py" in targets_t1, plan is not None) == (True, True, True)
     with pytest.raises(ValueError):

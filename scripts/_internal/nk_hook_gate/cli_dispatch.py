@@ -90,23 +90,37 @@ def _collect_proj_root_candidates(payload: Dict[str, Any]) -> list[str]:
     return candidates
 
 
+def _clean_raw_root(raw_root: Optional[str]) -> Optional[str]:
+    cleaned = raw_root.strip() if isinstance(raw_root, str) else ""
+    return cleaned if (cleaned and "\x00" not in cleaned) else None
+
+
+def _resolve_existing_dir(raw_c: str) -> Optional[Path]:
+    from pathlib import Path
+
+    if "\x00" in raw_c:
+        return None
+    try:
+        cand_p = Path(raw_c).resolve()
+        return cand_p if cand_p.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
 def _resolve_proj_root_path(raw_root: Optional[str], payload: Optional[Dict[str, Any]] = None) -> Path:
     """Risolve la root effettiva da CLI o da payload JSON (workspacePaths, projectRoot, cwd)."""
     from pathlib import Path
 
-    if isinstance(raw_root, str) and raw_root.strip():
-        return Path(raw_root.strip()).resolve()
+    if (cleaned_raw := _clean_raw_root(raw_root)) is not None:
+        return Path(cleaned_raw).resolve()
     if isinstance(payload, dict):
         existing_dirs: list[Path] = []
         for raw_c in _collect_proj_root_candidates(payload):
-            try:
-                cand_p = Path(raw_c).resolve()
-            except OSError:
+            if (cand_p := _resolve_existing_dir(raw_c)) is None:
                 continue
-            if cand_p.is_dir():
-                existing_dirs.append(cand_p)
-                if (matched := _match_candidate_hub_root(cand_p)) is not None:
-                    return matched
+            existing_dirs.append(cand_p)
+            if (matched := _match_candidate_hub_root(cand_p)) is not None:
+                return matched
         if existing_dirs:
             return existing_dirs[0]
     return Path(_WORKSPACE_ROOT)
@@ -271,7 +285,7 @@ def _emit_shadow_write_gate_resp(args: argparse.Namespace, conv_id: str, payload
 
 def _ro_exact_dirs() -> tuple[str, ...]:
     out: list[str] = []
-    for k in ("HOME", "USERPROFILE", "LOCALAPPDATA"):
+    for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"):
         if val := os.environ.get(k, "").strip():
             for p in (val, os.path.realpath(val)):
                 if (norm := p.replace("\\", "/").lower().rstrip("/")) and norm not in out:
@@ -280,7 +294,7 @@ def _ro_exact_dirs() -> tuple[str, ...]:
 
 
 def _low_path_hits_sensitive(low_s: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = ()) -> bool:
-    if any(mk in low_s for mk in _RO_SENSITIVE_MARKERS) or (bool(exact_dirs) and low_s.rstrip("/") in exact_dirs) or "appdata/local/nk_hub" in low_s or "local/nk_hub" in low_s:
+    if any(mk in low_s for mk in _RO_SENSITIVE_MARKERS) or (bool(exact_dirs) and low_s.rstrip("/") in exact_dirs) or low_s.rstrip("/").endswith(("/appdata/local", "/.local/share")) or "local/nk_hub" in low_s:
         return True
     return bool(env_prefixes) and any(low_s == p or low_s.startswith(p + "/") for p in env_prefixes)
 
@@ -312,11 +326,15 @@ def _ro_str_needs_deep_check(raw_val: str, env_prefixes: tuple[str, ...], exact_
     return (":" in drive_tail) or _ro_outside_root(norm, raw_root)
 
 
-def _ro_env_prefixes() -> tuple[str, ...]:
-    if not (la := os.environ.get("LOCALAPPDATA", "").strip()):
+def _env_vault_prefixes(key: str, suffix: str = "") -> tuple[str, ...]:
+    if not (raw := os.environ.get(key, "").strip()):
         return ()
-    la_low = os.path.realpath(la).replace("\\", "/").lower().rstrip("/")
-    return (la_low, f"{la_low}/nk_hub", f"{la_low}/nk_holdout")
+    base = os.path.realpath(os.path.join(raw, suffix) if suffix else raw).replace("\\", "/").lower().rstrip("/")
+    return (base, f"{base}/nk_hub", f"{base}/nk_holdout")
+
+
+def _ro_env_prefixes() -> tuple[str, ...]:
+    return _env_vault_prefixes("LOCALAPPDATA") + _env_vault_prefixes("XDG_DATA_HOME") + _env_vault_prefixes("HOME", ".local/share")
 
 
 def _ro_val_needs_deep(val: Any, ep_tuple: tuple[str, ...], exact_dirs: tuple[str, ...] = (), raw_root: Optional[str] = None) -> bool:

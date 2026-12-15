@@ -32,6 +32,6 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `19` script
 
 ## 3. Script, Igiene e Lookup
 
-Igiene globale: `8` skill esterne attive su `14` totali.
+Profilo igiene globale: isolamento workspace O(1) portabile attivo.
 Dettagli CLI e SHA script risiedono in `shards/DOM-00.json`..`DOM-06.json`.
 Usa `nk_session_handoff.py --verify-registry` per controllo O(1).

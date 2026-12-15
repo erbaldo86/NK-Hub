@@ -275,6 +275,8 @@ def test_stop_idle_inline_fastpath_and_ex06_queues(
     hooks_dir = Path(os.environ["NK_HOOKS_TEMP_DIR"])
     monkeypatch.delenv("NK_AUTONOMOUS_QUEUE_PATH", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(la_clean))
+    monkeypatch.setenv("XDG_DATA_HOME", str(la_clean))
+    monkeypatch.setenv("HOME", str(la_clean))
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
 
     toks = ["stop-evidence", "--event=Stop", "--native-contract", "--conversation-id=cid_s8"]

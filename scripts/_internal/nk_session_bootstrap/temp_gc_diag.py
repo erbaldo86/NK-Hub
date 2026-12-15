@@ -131,15 +131,21 @@ def has_only_empty_or_sentinel_tree(dp: Path) -> bool:
 def clean_empty_sentinel_children(dp: Path) -> List[Path]:
     """Rimuove ricorsivamente .gitkeep e sottodirectory vuote annidate, preservando reparse/file reali."""
     remaining: List[Path] = []
-    for child in dp.iterdir():
+    try:
+        with os.scandir(dp) as it:
+            entries = list(it)
+    except OSError:
+        return remaining
+    for entry in entries:
+        child = Path(entry.path)
         if is_reparse_entry(child):
             remaining.append(child)
-        elif child.is_file(follow_symlinks=False):
-            if child.name == ".gitkeep":
+        elif entry.is_file(follow_symlinks=False):
+            if entry.name == ".gitkeep":
                 child.unlink(missing_ok=True)
             else:
                 remaining.append(child)
-        elif child.is_dir(follow_symlinks=False):
+        elif entry.is_dir(follow_symlinks=False):
             if not clean_empty_sentinel_children(child):
                 child.rmdir()
             else:

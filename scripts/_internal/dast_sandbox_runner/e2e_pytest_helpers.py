@@ -532,7 +532,7 @@ class DASTSandboxRunner:
             if is_win:
                 proc = await _spawn_win32_job_proc(asyncio_mod, actual_cmd, sandbox.sandbox_dir, env, suspended_flags, devnull_in, job_ref, create_job_fn, assign_job_fn, resume_fn)
             else:
-                proc = await asyncio_mod.create_subprocess_exec(*actual_cmd, cwd=str(sandbox.sandbox_dir), stdin=devnull_in, stdout=asyncio_mod.subprocess.PIPE, stderr=asyncio_mod.subprocess.PIPE, env=env, creationflags=detached_flags)
+                proc = await asyncio_mod.create_subprocess_exec(*actual_cmd, cwd=str(sandbox.sandbox_dir), stdin=devnull_in, stdout=asyncio_mod.subprocess.PIPE, stderr=asyncio_mod.subprocess.PIPE, env=env, start_new_session=True)
             stdout_bytes, stderr_bytes, timed_out, memory_exceeded = await self._communicate_with_watchdog(proc, start_time, rss_state, asyncio_mod, time_mod, has_psutil, psutil_mod, get_rss_fn)
         finally:
             _close_job_ref_safe(job_ref, close_job_fn)

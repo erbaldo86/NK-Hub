@@ -51,9 +51,9 @@ from .tier_classifier import VERIFIER_ENTRYPOINTS, classify_repo_role
 _HOOK_CANARY_EXACT: frozenset[str] = frozenset({"scripts/nk_hook_gate.py", "scripts/_boot.py", _HOOKS_JSON_REL})
 _HOOK_CANARY_PREFIXES: Tuple[str, ...] = ("scripts/_internal/nk_hook_gate/",)
 _CORE_VERIFIER_ENTRYPOINTS: Tuple[str, ...] = ("scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py")
-_CANARY_ENV_KEYS: Tuple[str, ...] = ("SYSTEMROOT", "TEMP", "TMP", "WINDIR")
+_CANARY_ENV_KEYS: Tuple[str, ...] = ("SYSTEMROOT", "TEMP", "TMP", "WINDIR", "HOME", "XDG_DATA_HOME")
 _LIVE_CANARY_ENV_KEYS: Tuple[str, ...] = (
-    "SYSTEMROOT", "TEMP", "TMP", "WINDIR", "LOCALAPPDATA", "USERPROFILE",
+    "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "WINDIR", "LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME",
     "NK_TEST_EX06_ROOT", "NK_COMMIT_TRAIN_DIR", "NK_COMMIT_TRAIN_HMAC_KEY_PATH",
 )
 _CANARY_PROBE = (

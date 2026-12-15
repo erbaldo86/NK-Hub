@@ -580,7 +580,7 @@ def test_c002_c009_io_atomic_replace_shadow_and_unlink(
     ok_rb = nk_io._shadow_swap_replace(src_rb, dst_rb, str(dst_rb), 1, rb_os, SimpleNamespace(sleep=lambda _s: None, time=time.time, perf_counter=time.perf_counter))
     mv_ok = nk_io._move_file_ex_with_retry("s", "d", 1, SimpleNamespace(replace=lambda *_a: None), SimpleNamespace(sleep=lambda _s: None), SimpleNamespace(MoveFileExW=lambda *_a: False, GetLastError=lambda: 5), get_last_error_fn=lambda: 0)
     mv_fail = nk_io._move_file_ex_with_retry("s", "d", 2, SimpleNamespace(replace=lambda *_a: _raise_exc(OSError, "err")), SimpleNamespace(sleep=lambda _s: None), SimpleNamespace(MoveFileExW=lambda *_a: False, GetLastError=lambda: 5), get_last_error_fn=None)
-    with pytest.raises(PermissionError):
+    with pytest.raises((PermissionError, IsADirectoryError)):
         nk_io.unlink_with_retry(dir_unlink, delays=(0.0,), raise_on_error=True)
     sh_s, sh_d = tmp_path / "sh_s.txt", tmp_path / "sh_d.txt"
     sh_s.write_text("S", encoding="utf-8")
@@ -598,7 +598,7 @@ def test_c002_c009_io_atomic_replace_shadow_and_unlink(
 
 
 def test_c002_c009_io_staging_sha_and_reparse(
-    io_staging_reparse_mod_env: Tuple[Path, Path, Path, Path, Path, Path], tmp_path: Path
+    io_staging_reparse_mod_env: Tuple[Path, Path, Path, Path, Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-002][C-009] Copre staging SHA, async marker, fast marker, win_long_path e reparse guards."""
     from _internal.nk_common import io as nk_io
@@ -613,12 +613,20 @@ def test_c002_c009_io_staging_sha_and_reparse(
     assert (nk_io.file_has_async_marker(async_f), nk_io.read_json_safe(p_arr, reparse_check=lambda _p: True)) == (True, None)
     assert nk_io.compute_staging_manifest_sha256(stg_d, reject_symlinks=False) == nk_io.compute_payloads_manifest_sha256({"ok.py": b"x=1\n"})
     assert (nk_io._is_fast_marker_file("evals/test_a.py", tmp_path), nk_io._is_fast_marker_file("ok.json", tmp_path), nk_io._is_fast_marker_file("ok.json", tmp_path / "miss.txt")) == (False, False, True)
-    assert str(nk_io.win_long_path("C:\\" + "a" * 260)).startswith("\\\\?\\")
+    is_posix = os.name != "nt"
+    with monkeypatch.context() as mp:
+        mp.setattr(nk_io.os, "name", "posix")
+        assert nk_io.win_long_path("C:\\" + "a" * 260) == Path("C:\\" + "a" * 260)
+        mp.setattr(nk_io.os, "name", "nt")
+        if is_posix:
+            mp.setattr(nk_io.os.path, "abspath", lambda s: s)
+        assert str(nk_io.win_long_path("C:\\" + "a" * 260)).startswith("\\\\?\\")
+    assert nk_io.is_reparse_entry(Path("a\x00bad")) is False
     assert nk_io.win_long_path("\\\\?\\C:\\tmp\\x.txt") == Path("\\\\?\\C:\\tmp\\x.txt")
     assert (nk_io.atomic_write_bytes(p_after / "a.bin", b"1", reparse_check=lambda p: p == p_after)[1], nk_io._alloc_tmp_fd(Path("a.bin"), tmp_path / "no_alloc_d", None)[1]) == ("reparse_guard", None)
 
 
-def test_c002_c009_io_finite_retry_and_markers() -> None:
+def test_c002_c009_io_finite_retry_and_markers(monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-002][C-009] Copre safe_finite_float, retryable OSError, fast marker filter e atomic error paths."""
     from _internal.nk_common import io as nk_io
 
@@ -626,7 +634,7 @@ def test_c002_c009_io_finite_retry_and_markers() -> None:
         assert nk_io.safe_finite_float(val, dflt) == exp
     for err, exp in ((PermissionError("busy"), True), (FileNotFoundError("x"), False), (OSError(), False), (PermissionError(13, "x", None, 32), True), (SimpleNamespace(winerror=999), False)):
         assert nk_io._is_retryable_os_error(err) is exp
-    assert nk_io._get_kernel32_move() is not None
+    assert (nk_io._get_kernel32_move() is not None) == (os.name == "nt")
     assert (nk_io.filter_fast_marker_files(["evals/t.py"], "fast", Path("C:/missing_nk")), nk_io.filter_fast_marker_files(["tests/a.py"], "standard", Path("C:/missing_nk")), nk_io.filter_fast_marker_files(["scripts/a.py"], "fast", Path("C:/no_ws_io"))) == (["evals/t.py"], ["tests/a.py"], ["scripts/a.py"])
     assert nk_io._alloc_tmp_fd(Path("a.txt"), Path("."), lambda _p: True) == (None, None, None, "reparse_guard")
     assert (nk_io.read_json_safe(Path("C:/missing_io.json")), nk_io.read_json_safe(Path("C:/no_json_dir_xyz"), reparse_check=lambda _p: True)) == (None, None)
@@ -692,16 +700,11 @@ def _collect_dast_mode_mismatches() -> List[str]:
     ok_ho = {"passed": True, "executed": True, "status": "PASS"}
     ok_br = {"status": "PASS", "passed": True, "profile": "evaluator", "sandbox_cleaned": True, "holdout_passed": True, "f_holdout": 0, "holdout_verification": ok_ho, "ast_guard": {"passed": True, "executed": True, "violations": 0}, "pytest": {"passed": True, "executed": True}}
     for mode, pay, strict_f, exp_ok in (
-        ("broker", [], False, False),
-        ("bogus", ok_br, False, False),
-        ("broker", {**ok_br, "exit_code": 1}, False, False),
-        ("broker", {**ok_br, "sandbox_cleaned": False}, False, False),
-        ("broker", {**ok_br, "dast_passed": False}, False, False),
-        ("broker", {**ok_br, "status": "PASS_WITH_UNVERIFIED", "frontend": {"status": "UNVERIFIED", "passed": None}}, False, True),
-        ("broker", {**ok_br, "status": "PASS_WITH_UNVERIFIED"}, True, False),
-        ("broker", ok_br, True, True),
-        ("sandbox_2pc", {"status": "PASS", "profile": "evil"}, False, False),
-        ("sandbox_2pc", {"outcome": "CLEAN"}, False, True),
+        ("broker", [], False, False), ("bogus", ok_br, False, False),
+        ("broker", {**ok_br, "exit_code": 1}, False, False), ("broker", {**ok_br, "sandbox_cleaned": False}, False, False),
+        ("broker", {**ok_br, "dast_passed": False}, False, False), ("broker", {**ok_br, "status": "PASS_WITH_UNVERIFIED", "frontend": {"status": "UNVERIFIED", "passed": None}}, False, True),
+        ("broker", {**ok_br, "status": "PASS_WITH_UNVERIFIED"}, True, False), ("broker", ok_br, True, True),
+        ("sandbox_2pc", {"status": "PASS", "profile": "evil"}, False, False), ("sandbox_2pc", {"outcome": "CLEAN"}, False, True),
         ("rsi_sanitizer", {"success": True, "timed_out": None, "memory_exceeded": False, "exit_code": 0}, False, False),
         ("rsi_sanitizer", {"success": True, "timed_out": False, "memory_exceeded": False, "exit_code": 0}, True, True),
         ("rsi_sanitizer", {"status": "PASS", "passed": True, "unverified_probes": ["appsec"]}, False, False),
@@ -715,7 +718,15 @@ def test_c002_c009_io_long_path_unc_and_fallbacks(monkeypatch: pytest.MonkeyPatc
     """[C-002][C-009] Copre win_long_path UNC, dast_contract SSOT, unlink/is_reparse/async miss e shadow miss."""
     from _internal.nk_common import io as nk_io
 
-    assert str(nk_io.win_long_path("\\\\srv\\share\\" + "a" * 240)).startswith("\\\\?\\UNC\\")
+    unc_p = "\\\\srv\\share\\" + "a" * 240
+    abspath_patch = (os.path.abspath, lambda s: s)[os.name != "nt"]
+    with monkeypatch.context() as mp:
+        mp.setattr(nk_io.os, "name", "posix")
+        posix_ok = (nk_io.win_long_path(unc_p) == Path(unc_p), nk_io._get_kernel32_move() is None)
+        mp.setattr(nk_io.os, "name", "nt")
+        mp.setattr(nk_io.os.path, "abspath", abspath_patch)
+        nt_unc = str(nk_io.win_long_path(unc_p)).startswith("\\\\?\\UNC\\")
+    assert (posix_ok, nt_unc) == ((True, True), True)
     assert str(nk_io.win_long_path("\\\\?\\C:\\" + "a" * 245)).startswith("\\\\?\\")
     assert (nk_io.unlink_with_retry(Path("C:/absent_unlink_xyz"), delays=()), nk_io.is_reparse_entry(Path("C:/no_such_rep_io_xyz")), nk_io.file_has_async_marker(Path("C:/no_such_async_io.py"))) == (True, False, False)
     assert nk_io._move_file_ex_with_retry("s", "d", 1, SimpleNamespace(), SimpleNamespace(sleep=lambda _s: None), SimpleNamespace(MoveFileExW=lambda *_a: True)) is True
@@ -908,7 +919,8 @@ def test_c004_c008_c079_platform_runner_commands_and_subproc(pr_staging_mod_ws: 
     with pytest.raises(ValueError):
         fh._prepare_argv_no_shell("   ", {})
     assert (pr._normalize_python_command(["python", "a.py"]), pr._normalize_python_command("python -u a.py")) == (["python", "-u", "a.py"], "python -u a.py")
-    assert (pr._tokenize_command_no_shell('py "a \\"b\\"" \'c d\''), fh._build_shell_command_target(["echo", "a b"]), fh._prepare_argv_no_shell([str(bat), "ok"], {})) == (["py", 'a "b"', "c d"], 'echo "a b"', [str(bat), "ok"])
+    exp_shell = 'echo "a b"' if os.name == "nt" else "echo 'a b'"
+    assert (pr._tokenize_command_no_shell('py "a \\"b\\"" \'c d\''), fh._build_shell_command_target(["echo", "a b"]), fh._prepare_argv_no_shell([str(bat), "ok"], {})) == (["py", 'a "b"', "c d"], exp_shell, [str(bat), "ok"])
     assert (rc_j, json.loads(out_j)["status"], rc1, json.loads(out1)["lease_op"]) == (0, "PASS", 0, "register")
     assert (sub_ok[0], sub_miss[0], sub_to[0]) == (0, 127, -1)
 
@@ -1025,7 +1037,7 @@ def test_c001_c002_cleanup_dev_servers_ports_and_netstat_edges(tmp_path: Path) -
     assert wp._matches_workspace_paths("python.exe", "python app.py", str(tmp_path), str(tmp_path / "py.exe"), tmp_path, strict_scope=True) is True
 
 
-def test_c002_c009_nvme_storage_guards_mutex_and_wal(tmp_path: Path) -> None:
+def test_c002_c009_nvme_storage_guards_mutex_and_wal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-002][C-009] Copre mutex Win32/POSIX, WAL dirs e ensure_nvme_local_dir reparse."""
     from _internal.nk_common import nvme_storage_guards as nsg
 
@@ -1046,9 +1058,11 @@ def test_c002_c009_nvme_storage_guards_mutex_and_wal(tmp_path: Path) -> None:
     closed: List[int] = []
     rel_ok = SimpleNamespace(CreateMutexW=lambda *_a: 77, WaitForSingleObject=lambda *_a: nsg.WAIT_OBJECT_0, ReleaseMutex=lambda _h: True, CloseHandle=lambda h: closed.append(int(h.value)))
     rel_to = SimpleNamespace(CreateMutexW=lambda *_a: 88, WaitForSingleObject=lambda *_a: nsg.WAIT_TIMEOUT, ReleaseMutex=lambda _h: True, CloseHandle=lambda h: closed.append(int(h.value)))
+    monkeypatch.setattr(nsg.sys, "platform", "win32")
     m_ops = (nsg.create_or_open_named_mutex("Local\\T", k32=rel_ok), nsg.try_acquire_mutex_nonblocking("Local\\T", k32=rel_to), nsg.try_acquire_mutex_nonblocking("Local\\T", k32=rel_ok))
     nsg.release_win32_mutex(77, k32=rel_ok)
     nsg.release_win32_mutex(88, k32=rel_to)
+    monkeypatch.undo()
     nvme_dir_ok = nsg.ensure_nvme_local_dir(tmp_path / "nvme_ok", "sub").is_dir()
     outside, junc = tmp_path / "out_nsg", tmp_path / "junc_nsg"
     _mk_reparse_dir(junc, outside)
@@ -1067,6 +1081,11 @@ def test_c002_c009_nvme_storage_guards_cloud_and_drive(tmp_path: Path, monkeypat
     """[C-002][C-009] Copre cloud mount detection, drive probe, resolve_local_appdata_dir e posix temp."""
     from _internal.nk_common import nvme_storage_guards as nsg
 
+    with monkeypatch.context() as mp:
+        mp.setattr(nsg.sys, "platform", "linux")
+        mp.delenv("XDG_DATA_HOME", raising=False)
+        px_guards = (nsg._get_shell32(), nsg._get_kernel32(), nsg._probe_win32_drive_cloud("C:\\"), nsg.resolve_local_appdata_dir().is_dir())
+    assert px_guards == (None, None, False, True)
     monkeypatch.setattr(nsg, "_get_kernel32", lambda: SimpleNamespace(GetDriveTypeW=lambda d: {"X": 4}.get(str(d)[:1].upper(), 3), GetVolumeInformationW=lambda *_a: False))
     rem_drv, unc_cloud = nsg._probe_win32_drive_cloud("X:\\"), nsg.is_cloud_mount_path("\\\\server\\share\\x")
     nsg._DRIVE_CLOUD_CACHE.clear()
@@ -1086,19 +1105,22 @@ def test_c002_c009_nvme_storage_guards_cloud_and_drive(tmp_path: Path, monkeypat
     assert nsg._is_safe_wal_dir(tmp_path / "miss") is False
 
 
-def test_c002_c009_nvme_guards_win32_mutex_and_handles() -> None:
+def test_c002_c009_nvme_guards_win32_mutex_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-002][C-009] Copre validazione handle Win32, release_win32_mutex, POSIX lock reentrancy e context manager."""
     from _internal.nk_common import nvme_storage_guards as nsg
 
     assert [nsg.is_win32_handle_valid(h) for h in (True, -1, 0, "bad")] == [False, False, False, False]
-    assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0))[2] == "create_mutex_failed:0"
-    assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: -2))[2] == "invalid_mutex_handle"
-    assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: 99, CloseHandle=lambda *_a: 1))[2].startswith("wait_failed:99")
-    assert nsg.create_or_open_named_mutex("Local\\T", k32=None, wait_ms=0)[0] is not None
-    assert nsg.try_acquire_mutex_nonblocking("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0)) == -1
+    with monkeypatch.context() as mp:
+        mp.setattr(nsg.sys, "platform", "win32")
+        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0))[2] == "create_mutex_failed:0"
+        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: -2))[2] == "invalid_mutex_handle"
+        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: 99, CloseHandle=lambda *_a: 1))[2].startswith("wait_failed:99")
+        assert nsg.try_acquire_mutex_nonblocking("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0)) == -1
+        assert nsg.release_win32_mutex(5, k32=SimpleNamespace(ReleaseMutex=lambda _h: _raise_exc(OSError, "r"), CloseHandle=lambda _h: 1)) is None
+    real_mtx = nsg.create_or_open_named_mutex("Local\\T", k32=None, wait_ms=0)
+    assert (real_mtx[0] is not None, real_mtx == (None, False, "non_win32"))[sys.platform != "win32"]
     for h in (None, True, "bad", -1):
         assert nsg.release_win32_mutex(h) is None
-    assert nsg.release_win32_mutex(5, k32=SimpleNamespace(ReleaseMutex=lambda _h: _raise_exc(OSError, "r"), CloseHandle=lambda _h: 1)) is None
     assert (nsg._close_handle_quietly(SimpleNamespace(CloseHandle=lambda _h: _raise_exc(OSError, "c")), 5), nsg.FailClosedNamedMutex("Local\\NK_Rel_None", wait_ms=10).release(), nsg.FailClosedNamedMutex("Local\\NK_Test_Posix_Rel0", wait_ms=5)._release_posix()) == (None, None, None)
     m_re = nsg.FailClosedNamedMutex("Local\\NK_Test_Px_Re_W6", wait_ms=50)
     m_re._acquire_posix()
@@ -1111,13 +1133,14 @@ def test_c002_c009_nvme_guards_win32_mutex_and_handles() -> None:
     assert (m_cm._acquired, nsg.get_tensor_active_mutex_name("C:/repo").startswith("Local\\NK_TensorActive")) == (False, True)
 
 
-def test_c002_c009_nvme_guards_cloud_and_appdata_dirs(tmp_path: Path) -> None:
+def test_c002_c009_nvme_guards_cloud_and_appdata_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-002][C-009] Copre is_cloud_mount_path, resolve_local_appdata_dir, WAL/mutex naming e POSIX temp roots."""
     from _internal.nk_common import nvme_storage_guards as nsg
 
     for p_val, exp in (("", False), ("C:/Users/u/google/drivefs/x", True), ("C:/Users/u/onedrive - co/x", True), ("C:/Users/u/iCloudDrive/x", True), (SimpleNamespace(__str__=lambda _s: "a\x00b"), False), ("C:/dev/local_project", False)):
         assert nsg.is_cloud_mount_path(p_val) is exp
-    assert (nsg._probe_win32_drive_cloud("C:\\"), nsg.is_temp_workspace(Path("C:/non_temp_root_xyz"))) == (False, False)
+    non_tmp_root = (Path("C:/non_temp_root_xyz"), Path("/non_temp_root_xyz"))[sys.platform != "win32"]
+    assert (nsg._probe_win32_drive_cloud("C:\\"), nsg.is_temp_workspace(non_tmp_root)) == (False, False)
     assert (nsg.resolve_local_appdata_dir(env={"XDG_DATA_HOME": "/home/u/.local/share"}, platform_name="linux").name, nsg.resolve_local_appdata_dir(env={"HOME": "/home/u"}, platform_name="linux").name, nsg.resolve_local_appdata_dir(env={}, platform_name="win32", shell_appdata_fn=lambda: Path("C:/Users/demo/AppData/Local")).name) == ("share", "share", "Local")
     assert (nsg.resolve_local_appdata_dir(env={"LOCALAPPDATA": ""}, platform_name="win32", shell_appdata_fn=lambda: None).exists(), nsg.resolve_local_appdata_dir(env={"LOCALAPPDATA": "C:/no_such_local_xyz"}, platform_name="win32", shell_appdata_fn=lambda: None).name) == (True, "no_such_local_xyz")
     assert (len(nsg._posix_ex06_temp_roots(env={"TMPDIR": "", "TEMP": "", "TMP": ""})) >= 2, len(nsg.get_scoped_wal_dirs(["C:/r1", "C:/r1"], temp_root=Path("C:/t")))) == (True, 2)
@@ -1351,7 +1374,8 @@ def test_c003_c009_pytest_parallel_args_and_env(tmp_path: Path) -> None:
         assert pp._has_disqualifying_shard_args(args_a, extra, {}) is exp
     assert (pp._normalize_timing_entries({"tests/a.py": 120, "": 5}), pp._classname_to_rel_path("tests.test_g0_fast"), pp._classname_to_rel_path("")) == ({"tests/a.py": 120, "": 5}, "tests/test_g0_fast.py", None)
     assert (pp._resolve_parallel_env({"A": "1"}, True).get("NK_DISABLE_ASYNC_PLUGINS"), pp._resolve_parallel_env({}, False).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"), pp._resolve_parallel_env({"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, True).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")) == (None, None, "1")
-    assert (pp._suite_int_attr(ET.fromstring('<testsuite tests="bad"/>'), "tests"), pp._testcase_seconds(ET.fromstring('<testcase time="bad"/>')), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "0"}), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "bad"})) == (0, 0.0, 1, 10)
+    exp_workers = min(10, max(2, os.cpu_count() or 4))
+    assert (pp._suite_int_attr(ET.fromstring('<testsuite tests="bad"/>'), "tests"), pp._testcase_seconds(ET.fromstring('<testcase time="bad"/>')), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "0"}), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "bad"})) == (0, 0.0, 1, exp_workers)
     assert (pp.should_use_parallel_shards(["tests/a.py"], ["-k", "x"], Path("."), {}), pp.should_use_parallel_shards(["tests/test_g0_fast.py", "tests/test_g0_p0_fast.py", "tests/test_g2_fast.py", "tests/test_g2_integration.py"], ["-q"], WORKSPACE_ROOT, {"NK_PYTEST_WORKERS": "2"}) != []) == ([], True)
 
 
@@ -1396,6 +1420,7 @@ def test_c007_c009_ledger_runtime_locks_and_task_dag(tmp_path: Path, monkeypatch
     stale_lk, corrupt_lk = lr.PIDFileLock(stale_p, stale_timeout_sec=1.0), lr.PIDFileLock(corrupt_p, stale_timeout_sec=1.0)
     st_acq, co_acq = stale_lk.acquire(timeout_sec=0.2), corrupt_lk.acquire(timeout_sec=0.2)
     stale_lk.release(); corrupt_lk.release()
+    monkeypatch.setattr(lr.os, "name", "nt")
     monkeypatch.setattr(lr, "_active_kernel32", lambda: SimpleNamespace(OpenProcess=lambda *_a: 0, GetLastError=lambda: lr.ERROR_ACCESS_DENIED))
     acc_alive = lr.PIDFileLock._is_pid_alive(99999)
     monkeypatch.undo()
@@ -1428,11 +1453,12 @@ def test_c007_c009_ledger_runtime_lock_probes_and_progress(tmp_path: Path) -> No
     (tmp_path / "emp_ev_d").mkdir()
     (tmp_path / "emp_ev_d" / "l.jsonl").write_text("\n", encoding="utf-8")
     (tmp_path / "stale_pr.json").write_text(json.dumps({"pid": 99999999, "nonce": "x", "timestamp": time.time() - 100.0}), encoding="utf-8")
-    assert (lr._active_kernel32() is not None, lr._resolve_physical_lock_path(Path("G:/Il mio Drive/Antigravity/x.lock")).parent.name, lr._resolve_physical_lock_path(tmp_path / "reg.lock") == (tmp_path / "reg.lock").resolve(), lr.PIDFileLock._is_pid_alive(os.getpid())) == (True, "ledger_locks", True, True)
+    assert (lr._active_kernel32() is not None) == (os.name == "nt")
+    assert (lr._resolve_physical_lock_path(Path("G:/Il mio Drive/Antigravity/x.lock")).parent.name, lr._resolve_physical_lock_path(tmp_path / "reg.lock") == (tmp_path / "reg.lock").resolve(), lr.PIDFileLock._is_pid_alive(os.getpid())) == ("ledger_locks", True, True)
     assert (lr.PIDFileLock(tmp_path / "no_rel.lock")._try_unlink_if_owned(), lr.PIDFileLock(tmp_path / "other_own.lock")._try_unlink_if_owned()) == (True, True)
     kp = tmp_path / "keep_l.json"
     assert (lr.PIDFileLock(kp)._should_keep_live_lock("{bad", ("x",)), lr.PIDFileLock(kp)._should_keep_live_lock(json.dumps({"pid": os.getpid(), "nonce": "n1", "timestamp": time.time()}), (os.getpid(), "n1", 0.0)), lr.PIDFileLock(tmp_path / "p_keep_f.json")._should_keep_live_lock(json.dumps({"pid": 99999999, "nonce": "n", "timestamp": time.time() - 100.0}), ("x",))) == (False, True, False)
-    assert (lr.TaskLedger(tmp_path / "emp_tl.jsonl").verify_dag()[0], lr.TaskLedger(Path("C:/__no_tl_lr__/miss_t_d.jsonl")).get_roots(), lr.TaskLedger(tmp_path / "miss_t_l.jsonl").get_leaves()) == (True, [], [])
+    assert (lr.TaskLedger(tmp_path / "emp_tl.jsonl").verify_dag()[0], lr.TaskLedger(tmp_path / "__no_tl_lr__" / "miss_t_d.jsonl").get_roots(), lr.TaskLedger(tmp_path / "miss_t_l.jsonl").get_leaves()) == (True, [], [])
     assert (lr.ProgressLedger(tmp_path / "no_prog.jsonl").read_events("t1"), lr.ProgressLedger(tmp_path / "emp_ev_d" / "l.jsonl").read_events("t1")) == ([], [])
     assert lr.PIDFileLock(tmp_path / "stale_pr.json", stale_timeout_sec=1.0)._probe_existing_lock_stale_key()[0][0] == 99999999
 
@@ -1784,12 +1810,15 @@ def test_c005_c072_oracle_lock_live_hash_and_corrupt(tmp_path: Path) -> None:
     assert (ol._verify_oracle_lock_unlocked(tmp_path / "cor_ol.json", tgt_d, None)["status"], ol._verify_oracle_lock_unlocked(tmp_path / "sch_ol.json", tgt_d, None)["status"], ol._verify_oracle_lock_unlocked(tmp_path / "emp_ol.json", tgt_d, None)["status"], ol.load_queue_state(repo, conv_id="wrong_cid")) == ("FAIL: oracle_lock corrupt", "FAIL: oracle_lock invalid", "FAIL: oracle_lock empty", None)
 
 
-def test_c005_c072_oracle_lock_seqlock_and_manifest_edges(tmp_path: Path) -> None:
+def test_c005_c072_oracle_lock_seqlock_and_manifest_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-005][C-072] Copre oracle_lock seqlock retry, mutex error paths, safe entry e governance manifest."""
     from _internal.nk_common import oracle_lock as ol
 
     assert (ol._norm_lanes(["L1", "l1", "l2"], "x"), ol._normalize_queue_state({"queue_id": "q1", "conv_id": "cid_q1", "pending_lanes": ["L1"], "status": "RUNNING"})["pending_lanes"], ol._check_int(5, 1, 10, "x"), ol._check_ts(1.5)) == (["L1", "l1", "l2"], ["L1"], 5, 1.5)
-    assert (len(ol._relative_oracle_target(Path("C:/repo/scripts"), Path("C:/repo/nk_tracking/oracle_lock.json"))) > 0, ol._relative_oracle_target(Path("D:/repo"), Path("C:/repo/oracle_lock.json")).startswith("D:"), ol._resolve_gov_repo_root(Path("C:/r/nk_tracking/governance_lock.json"), Path("C:/r/scripts")).name) == (True, True, "r")
+    with monkeypatch.context() as mp:
+        mp.setattr(ol.os.path, "relpath", lambda _a, _b: _raise_exc(ValueError, "cross-drive"))
+        cross_drv_rel = ol._relative_oracle_target(Path("D:/repo"), Path("C:/repo/oracle_lock.json"))
+    assert (len(ol._relative_oracle_target(Path("C:/repo/scripts"), Path("C:/repo/nk_tracking/oracle_lock.json"))) > 0, cross_drv_rel.startswith("D:"), ol._resolve_gov_repo_root(Path("C:/r/nk_tracking/governance_lock.json"), Path("C:/r/scripts")).name) == (True, True, "r")
     assert (ol._is_commit_train_seqlock_writing(Path("C:/missing_ct_repo")), ol._should_retry_seqlock(0, None, Path("C:/missing_ct_repo")), ol._run_under_oracle_mutex(Path("C:/missing_ol"), lambda: {"passed": True}, verify_mode=True)["passed"]) == (False, False, True)
     assert (ol.build_oracle_lock_payload_dict(Path("C:/repo/nk_tracking/governance_lock.json"), Path("C:/repo/scripts"), {"a.py": "a" * 64})["schema_version"] != "", ol.write_oracle_lock_manifest(Path("C:/repo/nk_tracking/governance_lock.json"), Path("C:/repo"), {}, sign_hmac=True)["error"]) == (True, "empty_files_map")
     assert (ol._verify_oracle_lock_with_seqlock_retry(Path("C:/missing_ol_dir/oracle_lock.json"), Path("C:/missing_ol_dir"), None)["passed"], ol._verify_oracle_lock_unlocked(Path("C:/no_ol_dir/oracle_lock.json"), Path("C:/no_ol_dir"), None)["status"]) == (False, "FAIL: oracle_lock missing")
@@ -2063,12 +2092,18 @@ def test_c009_lane_registry_hmac_and_redact() -> None:
     assert (lr._assert_no_active_foreign_owner({"active": True, "owner_cid": "cid_o", "expires_at": fut}, "cid_o", "l1"), lr._save_or_prune_registry(Path("C:/missing_prune_lr.json"), {"lanes": {}}), lr._verify_registry_hmac_if_needed({"version": 1, "lanes": {}, "registry_hmac": lr._compute_registry_hmac(1, {})})["version"]) == (None, None, 1)
 
 
-def test_c009_lane_leases_pid_probes() -> None:
+def test_c009_lane_leases_pid_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-009] Copre lane_leases PID probes Win32, queue item active, port finder e GC."""
     from _internal.nk_common import lane_leases as ll
 
-    assert (ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetProcessTimes=lambda *_a: True, CloseHandle=lambda _h: 1)) is not None, ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetProcessTimes=lambda *_a: False, CloseHandle=lambda _h: 1)), ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 0)), ll.get_process_create_time_epoch(os.getpid()) is not None) == (True, None, None, True)
-    assert (ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetExitCodeProcess=lambda _h, c: setattr(c._obj, "value", 259) or True, CloseHandle=lambda _h: 1)), ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetExitCodeProcess=lambda _h, c: False, CloseHandle=lambda _h: 1)), ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 0)), ll._is_pid_running_os(os.getpid())) == (True, False, False, True)
+    with monkeypatch.context() as mp:
+        mp.setattr(ll.sys, "platform", "linux")
+        assert ll._load_kernel32_proc() is None
+        mp.setattr(ll.sys, "platform", "win32")
+        c_di = (ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetProcessTimes=lambda *_a: True, CloseHandle=lambda _h: 1)) is not None, ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetProcessTimes=lambda *_a: False, CloseHandle=lambda _h: 1)), ll.get_process_create_time_epoch(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 0)))
+        r_di = (ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetExitCodeProcess=lambda _h, c: setattr(c._obj, "value", 259) or True, CloseHandle=lambda _h: 1)), ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 1, GetExitCodeProcess=lambda _h, c: False, CloseHandle=lambda _h: 1)), ll._is_pid_running_os(99, k32=SimpleNamespace(OpenProcess=lambda *_a: 0)))
+    assert (*c_di, ll.get_process_create_time_epoch(os.getpid()) is not None) == (True, None, None, True)
+    assert (*r_di, ll._is_pid_running_os(os.getpid())) == (True, False, False, True)
     for item, pids, exp in (({"pid": 0}, set(), False), ({"pid": True}, set(), True), ({"pid": "not_int"}, set(), True), ({"pid": 9999999}, {9999999}, True), ({"pid": 9999999}, set(), False)):
         assert ll._is_queue_item_active(item, pids) is exp
     assert (ll._find_free_loopback_port(18000, 18020, 0, 20, set()) > 0, ll.resolve_epistemic_conflict_paths(Path("."), None)[0].name, ll.resolve_epistemic_conflict_paths(Path("."), "l1")[0].name) == (True, "epistemic_conflict_report.json", "lane_l1.json")
@@ -2321,7 +2356,7 @@ def test_c007_c009_g0_cts_nsg_and_ol_raise_guards(tmp_path: Path) -> None:
             fn(*args)
 
 
-def test_c007_c009_g0_w12_edge_checks(tmp_path: Path) -> None:
+def test_c007_c009_g0_w12_edge_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-007][C-009] Copre boundary checks W12 su command_ledger e nvme_storage_guards."""
     from _internal.nk_common import command_ledger as cl, nvme_storage_guards as nsg
 
@@ -2336,8 +2371,12 @@ def test_c007_c009_g0_w12_edge_checks(tmp_path: Path) -> None:
     (tmp_path / "nsg_f_wal").mkdir(); (tmp_path / "nsg_f_wal" / "a.txt").write_text("x")
     (tmp_path / "ex06_w12").mkdir(parents=True); nsg.ensure_ex06_dir_permissions(tmp_path / "ex06_w12")
     k32_to = SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: nsg.WAIT_TIMEOUT, CloseHandle=lambda *_a: 1)
-    assert (nsg._wal_dir_has_active_file(tmp_path / "nsg_stale_wal", time.time()), nsg.try_acquire_mutex_nonblocking("Local\\NK_Busy_W12", k32=k32_to), nsg._is_safe_wal_dir(tmp_path / "nsg_f_wal" / "a.txt"), nsg.get_scoped_wal_dirs([])) == (False, None, False, [])
-    assert nsg.create_or_open_named_mutex("Local\\NK_TO_W12", k32=k32_to) == (None, False, "timeout")
+    with monkeypatch.context() as mp:
+        mp.setattr(nsg.sys, "platform", "win32")
+        nb_to = nsg.try_acquire_mutex_nonblocking("Local\\NK_Busy_W12", k32=k32_to)
+        op_to = nsg.create_or_open_named_mutex("Local\\NK_TO_W12", k32=k32_to)
+    assert (nsg._wal_dir_has_active_file(tmp_path / "nsg_stale_wal", time.time()), nb_to, nsg._is_safe_wal_dir(tmp_path / "nsg_f_wal" / "a.txt"), nsg.get_scoped_wal_dirs([])) == (False, None, False, [])
+    assert op_to == (None, False, "timeout")
     assert (nsg._posix_ex06_temp_roots(env={"TMPDIR": "", "TEMP": "", "TMP": ""})[0].is_dir(), nsg._posix_ex06_temp_roots(env={"TMPDIR": str(tmp_path)})[0].is_dir(), (tmp_path / "ex06_w12").is_dir(), nsg._probe_win32_drive_cloud("Z_NO_VOL:\\")) == (True, True, True, False)
 
 
@@ -2512,3 +2551,21 @@ def test_c010_c099_transcript_guards_user_lines_and_compaction_edges() -> None:
         assert tg._extract_user_text_from_line(line) == exp
     assert (tg._has_untrusted_compaction_origin("SYSTEM", "", "", "USER_INPUT"), tg.is_verified_compaction({"source": "OTHER", "type": "COMPACTION"}), tg.is_verified_compaction({"source": "SYSTEM", "type": "COMPACTION", "content": "<CONTEXT_SUMMARY> ok"})) == (True, False, True)
     assert (tg.build_gt14_exec_digest("FAIL", 0, {"k": 1}, [], max_tokens=20)["certification_tier"], tg._trim_metrics_to_budget({"metrics": "bad"}, 10)) == ("FAIL", None)
+
+
+def test_c002_c009_posix_kernel32_guards_strict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-002][C-009] Copre _get_kernel32_move e _load_kernel32_proc guard Win32/POSIX."""
+    from _internal.nk_common import io as nk_io, lane_leases as ll
+
+    with monkeypatch.context() as mp:
+        mp.setattr(nk_io.os, "name", "posix")
+        mv_px = nk_io._get_kernel32_move()
+        mp.setattr(ll.sys, "platform", "linux")
+        ll_px = ll._load_kernel32_proc()
+    assert (mv_px, ll_px) == (None, None)
+    if sys.platform == "win32":
+        with monkeypatch.context() as mp:
+            mp.setattr(nk_io, "_KERNEL32_MOVE_CACHE", None)
+            assert (nk_io._get_kernel32_move() is not None, ll._load_kernel32_proc() is not None) == (True, True)
+    else:
+        assert (nk_io._get_kernel32_move() is None, ll._load_kernel32_proc() is None) == (True, True)

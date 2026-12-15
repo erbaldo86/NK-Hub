@@ -242,6 +242,8 @@ def atomic_write_json(
 def _get_kernel32_move() -> Any:
     """Inizializza pigramente kernel32 con MoveFileExW e GetLastError su Windows."""
     global _KERNEL32_MOVE_CACHE
+    if os.name != "nt":
+        return None
     if _KERNEL32_MOVE_CACHE is not None:
         return _KERNEL32_MOVE_CACHE
     import ctypes
@@ -401,7 +403,7 @@ def is_reparse_entry(p: Path) -> bool:
     """Rileva symlink, junction o reparse point Win32 con una singola lstat."""
     try:
         return is_reparse_stat(os.lstat(win_long_path(p)))
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 

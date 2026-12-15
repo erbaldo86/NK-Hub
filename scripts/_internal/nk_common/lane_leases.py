@@ -65,6 +65,8 @@ def _canon_root(repo_root: Union[str, Path]) -> str:
 
 def _load_kernel32_proc() -> Any:
     global _KERNEL32_CACHE
+    if sys.platform != "win32":
+        return None
     if _KERNEL32_CACHE is not None:
         return _KERNEL32_CACHE
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)

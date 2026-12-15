@@ -28,10 +28,13 @@ _FAST_PROFILE_RE = re.compile(r"(?:^|\s)fast(?:\s|$)")
 _TEMP_REPO_PREFIXES = ("nk_sandbox_", "nk_pytest_iso_", "tmp")
 
 
+def _pick_temp_dir_env() -> str:
+    return next((v for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())), tempfile.gettempdir())
+
+
 def _timings_cache_path() -> Path:
     """Restituisce il path cache JSON dei tempi storici shard in TEMP."""
-    base = os.environ.get("TEMP", "").strip() or os.environ.get("TMP", "").strip() or tempfile.gettempdir()
-    return Path(base) / "nk_diagnostics" / "pytest_shard_timings.json"
+    return Path(_pick_temp_dir_env()) / "nk_diagnostics" / "pytest_shard_timings.json"
 
 
 def _timing_profile_key(extra_args: Sequence[str], coverage: bool) -> str:

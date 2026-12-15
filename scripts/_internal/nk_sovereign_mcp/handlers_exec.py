@@ -20,8 +20,8 @@ from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, is_tem
 _JOB_EXTENDED_LIMIT_INFO, _JOB_KILL_ON_CLOSE, _CREATE_SUSPENDED, _TH32CS_SNAPTHREAD, _THREAD_SUSPEND_RESUME = 9, 0x00002000, 0x00000004, 0x00000004, 0x0002
 _K32_LOCK, _K32_SINGLETON, _K32_INITIALIZED = threading.Lock(), None, False
 _CLEAN_ENV_KEEP_EXACT = (
-    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "LOCALAPPDATA", "USERPROFILE",
-    "HOMEDRIVE", "HOMEPATH", "APPDATA", "SYSTEMDRIVE", "PROGRAMDATA",
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "TMPDIR", "LOCALAPPDATA", "USERPROFILE",
+    "HOME", "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "SYSTEMDRIVE", "PROGRAMDATA",
     "NK_MODEL_PROFILE", "NK_HOOKS_TEMP_DIR", "NK_PARALLEL_DIR", "NK_EVIDENCE_CACHE_DIR", "NK_ROLLBACK_SNAPSHOTS_DIR",
 )
 _TEST_ONLY_ENV_EXACT = (
@@ -160,9 +160,10 @@ def _close_proc_pipes(proc: subprocess.Popen[str]) -> None:
 
 
 def _popen_sandboxed(cmd: Sequence[str], eff_cwd: str, env: Dict[str, str], cflags: int, stdin_text: Optional[str]) -> subprocess.Popen[str]:
+    eff_flags = cflags if sys.platform == "win32" else 0
     return subprocess.Popen(
         list(cmd), cwd=eff_cwd, env=env, stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", shell=False, creationflags=cflags,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", shell=False, creationflags=eff_flags,
     )
 
 
