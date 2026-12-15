@@ -234,12 +234,12 @@ def test_fe_cache_pnpm_and_polyglot_repo_map_e2e(tmp_path: Path, ws2_scaffold_tp
     assert ({"User", "Role", "Status", "Svc", "fetchUser"}.issubset({n.name for n in ts_nodes}), {"users", "active_users", "fn_ok", "idx_u"}.issubset({n.name for n in sql_nodes}), {"db", "Account", "Kind"}.issubset({n.name for n in prisma_nodes})) == (True, True, True)
 
     (fs_proj / "frontend" / "src" / "Removed.tsx").write_text("export function RemovedPanel() { return 1; }\n", encoding="utf-8")
-    lane_dir = fs_proj / ".staging" / "lanes" / "L_ws2" / "packages" / "core"
+    lane_dir = fs_proj / ".staging" / "lanes" / "l_ws2" / "packages" / "core"
     lane_dir.mkdir(parents=True)
     (lane_dir / "helper.ts").write_text("export function laneHelperFn() { return 1; }\n", encoding="utf-8")
-    (fs_proj / ".staging" / "lanes" / "L_ws2" / ".deleted_files.json").write_text(json.dumps(["frontend/src/Removed.tsx"]), encoding="utf-8")
-    rmap = arm_gen.RepoMapGenerator.generate(fs_proj, arm.RepoMapConfig(max_tokens=2048, polyglot=True, cache_enabled=False, lane_id="L_ws2"))
-    assert ("laneHelperFn" in rmap.content, "RemovedPanel" not in rmap.content, arm.query_symbol_subgraph("laneHelperFn", root_dir=fs_proj, lane_id="L_ws2")["found"], arm.query_symbol_subgraph("RemovedPanel", root_dir=fs_proj, lane_id="L_ws2")["found"]) == (True, True, True, False)
+    (fs_proj / ".staging" / "lanes" / "l_ws2" / ".deleted_files.json").write_text(json.dumps(["frontend/src/Removed.tsx"]), encoding="utf-8")
+    rmap = arm_gen.RepoMapGenerator.generate(fs_proj, arm.RepoMapConfig(max_tokens=2048, polyglot=True, cache_enabled=False, lane_id="l_ws2"))
+    assert ("laneHelperFn" in rmap.content, "RemovedPanel" not in rmap.content, arm.query_symbol_subgraph("laneHelperFn", root_dir=fs_proj, lane_id="l_ws2")["found"], arm.query_symbol_subgraph("RemovedPanel", root_dir=fs_proj, lane_id="l_ws2")["found"]) == (True, True, True, False)
 
 
 def test_w2_project_layout_and_nested_tier_rules(tmp_path: Path, ws2_scaffold_tpl: Dict[str, Path]) -> None:
@@ -263,6 +263,7 @@ def test_w2_project_layout_and_nested_tier_rules(tmp_path: Path, ws2_scaffold_tp
     (fs_proj / "frontend" / "tsconfig.app.json").write_text('{"compilerOptions":{"plugins":[{"name":"evil"}]}}', encoding="utf-8")
     assert (tc._apply_ext_tsconfig_guard(fs_proj, None, "frontend/tsconfig.json", True, "TIER_A", False), tc._apply_ext_tsconfig_guard(fs_proj, None, "frontend/tsconfig.app.json", True, "TIER_A", False)) == ("TIER_C", "TIER_C")
     from _internal.quality_baseline_manager import cli as qbm_cli
+
     ts_bl = str(ts_proj / "nk_tracking" / "quality_baseline.json")
     ts_live = qbm_br.measure_live_pytest_metrics(ts_proj, no_cache=True)
     assert qbm_cli._execute_qbm_check_or_update(qbm_cli._build_cli_parser().parse_args(["check", "--check-only", "--live", "--file", ts_bl]), "check", ts_bl, ts_live, True, True)["verdict"] == "PASS"

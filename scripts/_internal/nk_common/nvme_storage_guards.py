@@ -101,9 +101,7 @@ def get_kernel32() -> Any:
 
 
 def is_win32_handle_valid(handle: Optional[int]) -> bool:
-    """Verifica se l'handle Win32 e valido (su non-Win32 restituisce True per fallback)."""
-    if sys.platform != "win32":
-        return True
+    """Verifica se l'handle Win32 e un intero positivo valido (non None/bool)."""
     if handle is None or isinstance(handle, bool):
         return False
     try:

@@ -79,7 +79,7 @@ def _has_staging_part(p_val: Optional[Path]) -> bool:
 def _real_path_safe(raw_str: str) -> Optional[Path]:
     try:
         return Path(os.path.realpath(raw_str))
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 def _is_staging_path(raw: Any) -> bool:

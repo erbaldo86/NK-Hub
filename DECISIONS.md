@@ -259,3 +259,13 @@ Certifies full NK Hub W0..W2 audit cleanup on lane nkhub_rem: fail-closed tri-st
 - event_sha256: fd8399c7ffe4f4e1ae75b7d26a7a5a3255670e65c1d5a741e9903147d4e61d80
 
 Certifies cross-OS CI remediation across all 4 Ubuntu/Windows GitHub Actions matrix jobs on Python 3.12+ (lane nkhub_ci_crossos, seq=38): POSIX Win32 guard hardening, nvme_storage_guards conftest-compatible POSIX isolation without touching tests/conftest.py, TEMP priority parity, XDG_DATA_HOME/.local/share EX-06 coverage, 900/900 non-stress tests (0 skipped, 46.54s), 97.84% (136/139) diff-aware mutation kill rate, Blind Panel v2 2/2 PASS, and Tensor-RSI CONVERGED_OPTIMAL.
+
+## ADR-0027: CI Round-2 Linux/Windows Parity, POSIX Flock 2PC Mutex, and Cold-Start LPT Sharding
+- status: ACCEPTED
+- date: 2026-12-15
+- supersedes: none
+- invariants: []
+- prev_event_sha256: fd8399c7ffe4f4e1ae75b7d26a7a5a3255670e65c1d5a741e9903147d4e61d80
+- event_sha256: c0708505f5e41d65a9d34ed879bf9a725ef08e400928c8ac0eb1d5db47082024
+
+Enforced fail-closed POSIX flock 2PC mutex in wal_hygiene.py, fail-closed Win32 handle validation on POSIX in nvme_storage_guards.py, resolved bound path in oracle_lock.py, normalized Windows backslashes in hooks_canary_validator.py, ValueError safety in nk_sovereign_mcp.py, WMI-free probe_environment in preflight.py, cold-start heavy-file LPT sharding in pytest_parallel.py, and cross-platform assertions across 6 test modules with zero skips and 97.56pct mutation kill rate.

@@ -572,13 +572,14 @@ def _verify_run_in_sandbox_posix_contract(tmp_path: Path, monkeypatch: pytest.Mo
 def test_w3b_fast_crossos_semgrep_and_fe_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-093] Copre _is_windows_os, _missing_scanner_result e _default_fe_cache_base/resolve_fe_cache_root."""
     import shutil, tempfile
+    from types import SimpleNamespace
     from _internal.nk_common import nvme_storage_guards as nsg
 
     with monkeypatch.context() as mp:
         mp.setattr(shutil, "which", lambda *_a, **_kw: None)
-        mp.setattr(appsec_engine.os, "name", "nt")
+        mp.setattr(appsec_engine, "os", SimpleNamespace(name="nt", environ=os.environ, pathsep=os.pathsep, path=os.path))
         win_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
-        mp.setattr(appsec_engine.os, "name", "posix")
+        mp.setattr(appsec_engine, "os", SimpleNamespace(name="posix", environ=os.environ, pathsep=os.pathsep, path=os.path))
         px_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
     assert (win_pair, px_pair) == ((True, "UNSUPPORTED_OS_WINDOWS"), (False, "binary_missing"))
 
@@ -592,12 +593,12 @@ def test_w3b_fast_crossos_semgrep_and_fe_cache(tmp_path: Path, monkeypatch: pyte
 
     with monkeypatch.context() as mp:
         mp.setenv("NK_FE_CACHE_DIR", "")
-        mp.setattr(project_profile.os, "name", "nt")
+        mp.setattr(project_profile, "os", SimpleNamespace(name="nt", environ=os.environ))
         mp.setenv("LOCALAPPDATA", str(la_fe))
         r_nt = (project_profile._default_fe_cache_base() == la_fe, project_profile.resolve_fe_cache_root() == (la_fe / "nk_fe_cache").resolve())
         mp.setenv("LOCALAPPDATA", "")
         r_tmp = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())
-        mp.setattr(project_profile.os, "name", "posix")
+        mp.setattr(project_profile, "os", SimpleNamespace(name="posix", environ=os.environ))
         mp.setattr(nsg, "resolve_local_appdata_dir", _px_or_err)
         r_px = project_profile._default_fe_cache_base() == px_fe
         r_fb = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())

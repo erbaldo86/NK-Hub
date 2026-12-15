@@ -26,6 +26,11 @@ _COV_SOURCE_CANDIDATES = ("src_app", "backend", "backend/src", "src", "app", "sc
 _ASYNC_CFG_MARKERS = ("asyncio_mode", "pytest_asyncio", "anyio")
 _FAST_PROFILE_RE = re.compile(r"(?:^|\s)fast(?:\s|$)")
 _TEMP_REPO_PREFIXES = ("nk_sandbox_", "nk_pytest_iso_", "tmp")
+_TIMING_FALLBACKS: Dict[str, Tuple[str, ...]] = {
+    "cov": ("cov", "full", "t1_t2", "fast"),
+    "full": ("full", "t1_t2", "fast"),
+    "t1_t2": ("t1_t2", "full", "fast"),
+}
 
 
 def _pick_temp_dir_env() -> str:
@@ -63,14 +68,22 @@ def _read_timing_store() -> Dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _lookup_first_timing_dict(raw: Dict[str, Any], profile: str, repo_key: Optional[str]) -> Optional[Dict[str, int]]:
+    """Cerca i timing per repository/profilo lungo i fallback cross-profilo ammessi."""
+    fallbacks = _TIMING_FALLBACKS.get(profile, (profile,))
+    keys = ([f"{repo_key}:{c}" for c in fallbacks] + [fallbacks[0]]) if repo_key else list(fallbacks)
+    for key in keys:
+        if isinstance(scoped := raw.get(key), dict):
+            return _normalize_timing_entries(scoped)
+    return None
+
+
 def _load_timing_weights(profile: str = "default", repo_key: Optional[str] = None) -> Dict[str, int]:
-    """Carica i tempi storici in millisecondi isolati per repository e profilo."""
+    """Carica i tempi storici in millisecondi isolati per repository e profilo con fallback cross-profilo."""
     raw = _read_timing_store()
-    if repo_key and isinstance(scoped_repo := raw.get(f"{repo_key}:{profile}"), dict):
-        return _normalize_timing_entries(scoped_repo)
-    scoped = raw.get(profile)
-    if isinstance(scoped, dict):
-        return _normalize_timing_entries(scoped)
+    hit = _lookup_first_timing_dict(raw, profile, repo_key)
+    if hit is not None:
+        return hit
     return _normalize_timing_entries(raw) if profile == "default" else {}
 
 
@@ -156,27 +169,28 @@ def _file_weight(mirror_dir: Path, rel_path: str) -> int:
         return 1
 
 
+def _is_heavy_test_path(rel_path: str) -> bool:
+    return ("stress/" in rel_path) or rel_path.endswith(("_stress.py", "_integration.py"))
+
+
+def _cold_estimated_weight(mirror_dir: Path, rel_path: str, has_timings: bool) -> int:
+    """Stima il peso di un file test non ancora misurato dando priorita a integration/stress."""
+    sz = _file_weight(mirror_dir, rel_path)
+    if _is_heavy_test_path(rel_path):
+        return max(25000, sz) if has_timings else max(90000, sz * 8)
+    return max(1, sz // 10) if has_timings else sz
+
+
 def partition_files_lpt(
-    test_files: Sequence[str],
-    mirror_dir: Path,
-    workers: int,
-    profile: str = "default",
-    repo_key: Optional[str] = None,
+    test_files: Sequence[str], mirror_dir: Path, workers: int, profile: str = "default", repo_key: Optional[str] = None,
 ) -> List[List[str]]:
-    """Partiziona i file test con LPT pesato su timing storici per profilo o fallback st_size//10."""
+    """Partiziona i file test con LPT pesato su timing storici per profilo o euristica cold-start."""
     if not test_files:
         return []
     w_cnt, timings = max(1, int(workers)), _load_timing_weights(profile, repo_key=repo_key)
     ordered = sorted(
-        (
-            (
-                timings.get(str(f)) or (max(1, _file_weight(mirror_dir, str(f)) // 10) if timings else _file_weight(mirror_dir, str(f))),
-                str(f),
-            )
-            for f in test_files
-        ),
-        key=lambda item: (item[0], item[1]),
-        reverse=True,
+        ((timings.get(str(f)) or _cold_estimated_weight(mirror_dir, str(f), bool(timings)), str(f)) for f in test_files),
+        key=lambda item: (item[0], item[1]), reverse=True,
     )
     loads, shards = [0] * w_cnt, [[] for _ in range(w_cnt)]
     for weight, rel_path in ordered:
@@ -211,28 +225,28 @@ def _expand_heavy_target(rel_path: str, weight_ms: int, mirror_dir: Path, target
     return [(chunk_w, [f"{rel_path}::{nm}" for nm in nodes[i::k]]) for i in range(k)]
 
 
+def _expand_partition_item(
+    rel_path: str, weight: int, mirror_dir: Path, w_cnt: int, target_ms: int, in_timings: bool,
+) -> List[Tuple[int, List[str]]]:
+    """Espande un file test pesante o noto se il parallelismo ha almeno 2 worker."""
+    if w_cnt < 2 or not (in_timings or _is_heavy_test_path(rel_path)):
+        return [(weight, [rel_path])]
+    shard_cap = target_ms if in_timings else min(target_ms, 20000)
+    return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap)
+
+
 def partition_targets_lpt(
-    test_files: Sequence[str],
-    mirror_dir: Path,
-    workers: int,
-    profile: str = "default",
-    repo_key: Optional[str] = None,
+    test_files: Sequence[str], mirror_dir: Path, workers: int, profile: str = "default", repo_key: Optional[str] = None,
 ) -> List[List[str]]:
     """Partiziona i file test con LPT espandendo i file pesanti in sotto-target AST bilanciati."""
     if not test_files:
         return []
     w_cnt, timings = max(1, int(workers)), _load_timing_weights(profile, repo_key=repo_key)
-    weighted = [
-        (timings.get(str(f)) or (max(1, _file_weight(mirror_dir, str(f)) // 10) if timings else _file_weight(mirror_dir, str(f))), str(f))
-        for f in test_files
-    ]
+    weighted = [(timings.get(str(f)) or _cold_estimated_weight(mirror_dir, str(f), bool(timings)), str(f)) for f in test_files]
     target_ms = max(2500, sum(w for w, _ in weighted) // w_cnt)
     expanded: List[Tuple[int, List[str]]] = []
     for weight, rel_path in weighted:
-        if w_cnt >= 2 and rel_path in timings:
-            expanded.extend(_expand_heavy_target(rel_path, weight, mirror_dir, target_ms))
-        else:
-            expanded.append((weight, [rel_path]))
+        expanded.extend(_expand_partition_item(rel_path, weight, mirror_dir, w_cnt, target_ms, rel_path in timings))
     expanded.sort(key=lambda item: (item[0], item[1][0]), reverse=True)
     loads, shards = [0] * w_cnt, [[] for _ in range(w_cnt)]
     for weight, chunk_targets in expanded:
@@ -384,7 +398,7 @@ def resolve_worker_count(num_files: int, env: Optional[Mapping[str, str]] = None
             return max(1, min(12, num_files, int(raw)))
         except ValueError:
             raw = ""
-    return min(10, max(2, os.cpu_count() or 4), num_files)
+    return min(10, max(2, (os.cpu_count() or 4) * 2), num_files)
 
 
 def _has_disqualifying_shard_args(

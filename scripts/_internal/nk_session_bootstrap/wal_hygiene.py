@@ -4,12 +4,7 @@
 
 from __future__ import annotations
 
-import json
-import os
-import stat
-import sys
-import tempfile
-import time
+import json, os, stat, sys, tempfile, time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -68,36 +63,54 @@ def has_actionable_wal_entries(self_obj: Any) -> bool:
     """Verifica rapidamente se .wal o %TEMP%/nk_2pc_wal/{ws_hash,scripts_hash} hanno voci WAL."""
     ws_resolved = self_obj.workspace_root.resolve()
     temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
-    scan_dirs = (
-        self_obj.workspace_root / ".wal",
-        temp_wal_base / wal_bucket_hash(ws_resolved),
-        temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"),
-    )
+    scan_dirs = (self_obj.workspace_root / ".wal", temp_wal_base / wal_bucket_hash(ws_resolved), temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"))
     found = any(_dir_has_wal_entries(cand) for cand in scan_dirs)
     self_obj._wal_dir_exists = (self_obj.workspace_root / ".wal").is_dir()
     return found
 
 
+_POSIX_2PC_HANDLES: Dict[int, FailClosedNamedMutex] = {}
+
+def _acquire_posix_2pc_nonblocking(global_name: str) -> Optional[int]:
+    """Acquisisce in modo non bloccante il lock file POSIX canonico via FailClosedNamedMutex."""
+    if _nk_mutex._fcntl is None:
+        return -1
+    mtx = FailClosedNamedMutex(global_name, wait_ms=0)
+    try:
+        mtx.acquire()
+    except TimeoutError as exc:
+        return None if (exc.__cause__ is None or isinstance(exc.__cause__, BlockingIOError)) else -1
+    except OSError:
+        return -1
+    with _nk_mutex._POSIX_LOCKS_GUARD:
+        _POSIX_2PC_HANDLES[hid := id(mtx)] = mtx
+    return hid
+
+
+def _release_posix_2pc_handle(handle: int) -> None:
+    """Rilascia e chiude l'handle POSIX mappato da _acquire_posix_2pc_nonblocking."""
+    with _nk_mutex._POSIX_LOCKS_GUARD:
+        mtx = _POSIX_2PC_HANDLES.pop(handle, None)
+    if mtx is not None:
+        mtx.release()
+
+
 def try_acquire_2pc_mutex_nonblocking(root: Optional[Path] = None) -> Optional[int]:
     """Tenta l'acquisizione non bloccante del mutex canonico Global\\NK_RepoBatchLock_<sha256[:16]>."""
-    k32 = _consts._get_win32_k32()
-    if sys.platform != "win32" or k32 is None:
-        return -1
-
-    hub_root = _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT)
-    target_root = Path(root).resolve() if root is not None else hub_root
-    global_name = _consts.get_canonical_repo_batch_mutex_name(target_root)
-    return _nk_mutex.try_acquire_mutex_nonblocking(global_name, k32=k32)
+    global_name = _consts.get_canonical_repo_batch_mutex_name(Path(root).resolve() if root is not None else _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT))
+    if sys.platform != "win32":
+        return _acquire_posix_2pc_nonblocking(global_name)
+    return -1 if (k32 := _consts._get_win32_k32()) is None else _nk_mutex.try_acquire_mutex_nonblocking(global_name, k32=k32)
 
 
 def release_2pc_mutex(handle: Optional[int]) -> None:
-    """Rilascia e chiude l'handle del mutex Win32 2PC se acquisito."""
-    if handle is None or handle <= 0 or sys.platform != "win32":
+    """Rilascia e chiude l'handle del mutex 2PC Win32 o POSIX se acquisito."""
+    if handle is None or handle <= 0:
         return
-    k32 = _consts._get_win32_k32()
-    if k32 is None:
-        return
-    _nk_mutex.release_win32_mutex(handle, k32=k32)
+    if sys.platform != "win32":
+        return _release_posix_2pc_handle(handle)
+    if (k32 := _consts._get_win32_k32()) is not None:
+        _nk_mutex.release_win32_mutex(handle, k32=k32)
 
 
 def inspect_wal_state(wal_file: Path) -> str:

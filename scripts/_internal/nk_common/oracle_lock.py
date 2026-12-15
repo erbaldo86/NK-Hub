@@ -188,7 +188,7 @@ def _resolve_safe_entry_path(resolved_target: Path, parent_bound: Path, rel: Any
     rel_str = str(rel).replace("\\", "/")
     cand_raw = resolved_target / rel_str
     cand_path = cand_raw.resolve()
-    bound = parent_bound if rel_str.startswith("../") else resolved_target
+    bound = (parent_bound if rel_str.startswith("../") else resolved_target).resolve()
     if cand_path != bound and bound not in cand_path.parents:
         return None, f"escaped:{rel}"
     if is_reparse_entry(cand_raw) or is_reparse_entry(cand_path):

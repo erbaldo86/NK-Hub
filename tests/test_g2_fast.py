@@ -750,6 +750,7 @@ def test_g2_fast_vsr_router_cli_flags_and_l0(tmp_path: Path, monkeypatch: pytest
     assert (res_t2[3], _check_r2b_router_l0_and_seal_ok(rc, repo, tmp_path, monkeypatch)) == (2, "OK")
 
 
+
 def test_g2_fast_vsr_router_modes_and_envelopes(tmp_path: Path) -> None:
     """[C-027][C-029][C-083] Verify VibeSprintRouter run_test, Mode A..D envelopes, and ECHO/bypass."""
     from _internal.vibe_sprint_router import router_core as rc
@@ -1330,7 +1331,7 @@ def test_g2_fast_path_safety_whitelists_and_gov_redir(isolated_nk_env: Path, tmp
     repo = _make_g2_repo(isolated_nk_env, "NK_Hub_ps2")
     (tmp_path / "NK Proget" / "Locale" / "Demo").mkdir(parents=True)
     loc_rpt = tmp_path / "NK Proget" / "Locale" / "Demo" / "nk_tracking" / "reports_and_briefs" / "r.md"
-    assert list(map(lambda p: ps._is_whitelisted_outside_staging(p, repo), (loc_rpt, repo / "nk_docs_and_setup" / "README.md", Path("C:/u/.gemini/antigravity/brain/b1/a.md")))) == [True, True, True]
+    assert list(map(lambda p: ps._is_whitelisted_outside_staging(p, repo), (loc_rpt, repo / "nk_docs_and_setup" / "README.md", Path("C:/u/.gemini/antigravity/brain/b1/a.md") if sys.platform == "win32" else Path("/u/.gemini/antigravity/brain/b1/a.md")))) == [True, True, True]
     assert list(map(ps._is_protected_local_appdata_nk_path, ("C:/Users/u/AppData./Local /nk_hub/x", "C:/Users/u/AppData/Local/nk_holdout/x", "", "C:/u/.local/share/nk_hub/x"))) == [True, True, False, True]
     la_base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".local" / "share"))
     assert (len(ps._iter_protected_local_appdata_roots()) >= 1, ps._is_temp_root_path(la_base / "nk_hub" / "x")) == (True, False)

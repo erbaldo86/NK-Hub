@@ -1644,6 +1644,7 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
     assert (miss_os, len(non_retry_calls), CACHE_OK, "snapshot" in raw_ok) == (None, 1, None, True)
 
 
+
 def test_g2_fast_posix_flock_and_batch_mutex_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-024][C-026] Copre _is_posix_flock_held, is_posix_batch_mutex_busy e _is_batch_mutex_busy Linux."""
     from _internal.nk_common import nvme_storage_guards as nsg
@@ -1668,7 +1669,7 @@ def test_g2_fast_posix_flock_and_batch_mutex_busy(tmp_path: Path, monkeypatch: p
         open_err_held = pia._is_posix_flock_held(str(lp), fake_ok)
     assert (fd0_held, open_err_held, closed_fds) == (False, True, [0])
 
-    lp_key = nsg.prepare_posix_lock_path(f"Local\\NK_RepoBatchLock_{hashlib.sha256(os.path.realpath(str(tmp_path)).lower().replace('/', '\\\\').rstrip('\\\\').encode('utf-8')).hexdigest()[:16]}")
+    lp_key = nsg.prepare_posix_lock_path(f"Local\\NK_RepoBatchLock_{nsg.repo_path_hash(tmp_path, chars=16)}")
     with monkeypatch.context() as mp:
         mp.setattr(pia.sys, "platform", "linux")
         mp.setitem(nsg._POSIX_LOCKS, lp_key, (1, 1, 1))

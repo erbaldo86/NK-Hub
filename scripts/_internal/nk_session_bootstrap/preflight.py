@@ -328,7 +328,9 @@ def run_preflight_cli(
 def probe_environment() -> Dict[str, Any]:
     """Esegue la scansione completa dell'ambiente runtime e dei moduli installati."""
     reconfigure_streams()
-    sys_low = platform.system().lower()
+    os_sys, os_rel, os_ver, cpu_mach = platform.system(), platform.release(), platform.version(), platform.machine()
+    sys_low, is_64 = os_sys.lower(), sys.maxsize > (2**32)
+    arch_bits = ("32bit", "64bit")[is_64]
     std_map = {m: check_module_availability(m) for m in STANDARD_MODULES_TO_PROBE}
     tp_map = {m: check_module_availability(m) for m in THIRD_PARTY_MODULES_TO_PROBE}
     core_map = {m: tp_map.get(m, check_module_availability(m)) for m in CORE_HUB_MODULES}
@@ -344,11 +346,11 @@ def probe_environment() -> Dict[str, Any]:
             "version_minor": sys.version_info.minor, "version_micro": sys.version_info.micro,
             "releaselevel": sys.version_info.releaselevel, "serial": sys.version_info.serial,
             "implementation": platform.python_implementation(), "executable": sys.executable,
-            "prefix": sys.prefix, "base_prefix": sys.base_prefix, "is_64bit": sys.maxsize > (2**32),
+            "prefix": sys.prefix, "base_prefix": sys.base_prefix, "is_64bit": is_64,
         },
         "os": {
-            "system": platform.system(), "release": platform.release(), "version": platform.version(),
-            "platform": platform.platform(), "name": os.name,
+            "system": os_sys, "release": os_rel, "version": os_ver,
+            "platform": f"{os_sys}-{os_rel}-{cpu_mach}", "name": os.name,
             "is_windows": sys_low == "windows", "is_linux": sys_low == "linux", "is_darwin": sys_low == "darwin",
         },
         "encoding": {
@@ -358,7 +360,7 @@ def probe_environment() -> Dict[str, Any]:
             "stderr_encoding": getattr(sys.stderr, "encoding", None),
             "stdin_encoding": getattr(sys.stdin, "encoding", None),
         },
-        "cpu": {"count": os.cpu_count(), "machine": platform.machine(), "processor": platform.processor(), "architecture": platform.architecture()[0]},
+        "cpu": {"count": os.cpu_count(), "machine": cpu_mach, "processor": cpu_mach, "architecture": arch_bits},
         "standard_modules": std_map, "third_party_modules": tp_map, "core_hub_modules": core_map, "optional_app_modules": opt_map,
         "summary": {
             "total_probed": total_probed, "available_count": total_avail, "missing_count": total_probed - total_avail,

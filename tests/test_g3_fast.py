@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -616,6 +617,13 @@ def test_c031_bootstrap_isolation_wal_and_fast_stat(
     assert mod.NKSessionBootstrap._infer_active_conversation_id(60.0) == "cid_live"
 
 
+def _flock_ns(err: Any = None) -> SimpleNamespace:
+    def _flock(_fd: int, _op: int) -> None:
+        if err is not None:
+            raise err
+    return SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=_flock)
+
+
 def test_c031_bootstrap_bad_cache_and_fast_pass_edges(
     bootstrap_mod_ws: Path, tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -657,6 +665,19 @@ def test_c031_bootstrap_bad_cache_and_fast_pass_edges(
     os.utime(old_tp, (now - 5000.0, now - 5000.0))
     for p_arg, sz_ov in ((bootstrap_mod_ws / "miss.jsonl", 0), (tp, 9999), (tp, 0), (old_tp, 0)):
         assert fc._verify_tp_delta_window(p_arg, None, {**base_c, "last_transcript_size": sz_ov}, now, 60.0, 1000) is False
+    with monkeypatch.context() as mp:
+        mp.setattr(wh.sys, "platform", "linux")
+        mp.setattr(wh._nk_mutex.sys, "platform", "linux")
+        mp.setattr(wh._nk_mutex, "_fcntl", None)
+        assert wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws) == -1
+        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns())
+        h_px = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
+        wh.release_2pc_mutex(h_px)
+        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns(BlockingIOError("busy")))
+        h_busy = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
+        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns(PermissionError("denied")))
+        h_err = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
+    assert (wh._nk_mutex.is_win32_handle_valid(h_px), h_px not in wh._POSIX_2PC_HANDLES, h_busy, h_err) == (True, True, None, -1)
 
 
 def test_c031_bootstrap_fast_pass_report_and_compaction(
@@ -692,6 +713,20 @@ def test_c031_bootstrap_fast_pass_report_and_compaction(
     ((isolated_nk_env / "nk_hooks_env") / "probe_c1.jsonl").write_text("{}", encoding="utf-8")
     ((isolated_nk_env / "nk_hooks_env") / "probe_c2.jsonl").write_text("{}", encoding="utf-8")
     assert bs.NKSessionBootstrap._infer_active_conversation_id(60.0) == ""
+    with monkeypatch.context() as mp:
+        mp.setattr(wh.sys, "platform", "win32")
+        mp.setattr(wh._consts, "_get_win32_k32", lambda: None)
+        assert wh.try_acquire_2pc_mutex_nonblocking(hub) == -1
+        exp_hub = wh._consts._get_facade_attr("HUB_ROOT", wh._consts.HUB_ROOT)
+        exp_hub_mx = wh._consts.get_canonical_repo_batch_mutex_name(exp_hub)
+        mp.setattr(wh._consts, "_get_win32_k32", lambda: object())
+        mp.setattr(wh._nk_mutex, "try_acquire_mutex_nonblocking", lambda name, k32=None: 7 if name == exp_hub_mx else 9)
+        rel_seen: List[int] = []
+        mp.setattr(wh._nk_mutex, "release_win32_mutex", lambda h, k32=None: rel_seen.append(h))
+        assert (wh.try_acquire_2pc_mutex_nonblocking(None), wh.try_acquire_2pc_mutex_nonblocking(hub)) == (7, 9)
+        wh.release_2pc_mutex(0)
+        wh.release_2pc_mutex(1)
+        assert rel_seen == [1]
 
 
 def test_c031_bootstrap_bad_cache_non_finite_root_mtime(
@@ -708,6 +743,11 @@ def test_c031_bootstrap_bad_cache_non_finite_root_mtime(
         boot_imm._MEMORY_CACHE.pop(boot_imm._cache_mem_key, None)
         assert fc.is_cache_entry_valid(boot_imm, payload, ws_key, now=now) is False
         assert boot_imm._load_fast_cache() is None
+    rep_env = pf.probe_environment()
+    exp_64 = sys.maxsize > (2**32)
+    assert (bool(rep_env["os"]["platform"]), rep_env["cpu"]["processor"] == rep_env["cpu"]["machine"], rep_env["python"]["is_64bit"], rep_env["cpu"]["architecture"]) == (True, True, exp_64, ("32bit", "64bit")[exp_64])
+    assert (rep_env["os"]["is_windows"], rep_env["os"]["is_linux"], rep_env["os"]["is_darwin"]) == (sys.platform == "win32", sys.platform.startswith("linux"), sys.platform == "darwin")
+    assert (rep_env["summary"]["total_probed"], rep_env["summary"]["missing_count"]) == (len(rep_env["standard_modules"]) + len(rep_env["third_party_modules"]), rep_env["summary"]["total_probed"] - rep_env["summary"]["available_count"])
 
 
 def test_c031_root_hygiene_cleanup_and_verify_baseline(
@@ -1215,7 +1255,7 @@ def test_c031_c033_handoff_transcript_cursor_and_anchors(tmp_path: Path) -> None
     s2_hit = nsh_pkg._scan_transcript_core(str(tr))
     tr.write_bytes(tr.read_bytes() + b'\n{"compacted":true,"summary":"ok","type":"CONTEXT_SUMMARY"}\n')
     s3 = nsh_pkg._scan_transcript_core(str(tr))
-    for ts_in, exp_ts in ((True, ""), ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), (10**20, "")):
+    for ts_in, exp_ts in ((True, ""), ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), (10**25, "")):
         assert nsh_pkg._format_scalar_ts(ts_in) == exp_ts
     assert (s2[0], s2_hit == s2, s3[4] >= 1, nsh_pkg._read_transcript_summary_fast(str(tr))[0] >= 1) == (3, True, True, True)
 
@@ -1498,6 +1538,7 @@ def test_c035_c037_ast_mapper_cli_resilient_parser_and_memory_edges(
     mapper, scaff = load_nk_script_module("ast_guard_validator"), load_nk_script_module("nk_session_bootstrap")
 
     capsys.readouterr()
+
     snap_p = tmp_path / "out.md"
     mapper.main(["--root", str(tmp_path), "--repo-map", "--snapshot-out", str(snap_p), "--json"])
     out_j = capsys.readouterr().out

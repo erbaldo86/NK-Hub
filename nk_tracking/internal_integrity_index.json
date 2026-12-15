@@ -347,13 +347,13 @@
     "scripts/_internal/nk_common/nvme_storage_guards.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "45e91f2455f509099e0f7aff7569f2e82d3aa5393717b3625581373b9e003e66",
-      "loc": 597
+      "sha256": "2635a21fcbe5bf11a80c2691415e25b32373460f64067dcef4c0d3efc780b4e7",
+      "loc": 595
     },
     "scripts/_internal/nk_common/oracle_lock.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "bbba0685bad1cb9c4d23036cdc3a8f00771f6aeaeb07cf608cee324a1187c713",
+      "sha256": "bb4341c314740a320e94ed818b1daae00041641cea431d8f0e94c7ad8cb0bc79",
       "loc": 563
     },
     "scripts/_internal/nk_common/oracle_policy.py": {
@@ -389,8 +389,8 @@
     "scripts/_internal/nk_common/pytest_parallel.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "6be1213bf07453bbd2594720ee07a910301d18b0abd6707dd42715e3c8eac4de",
-      "loc": 580
+      "sha256": "5e126f122b3465a268a42da5d11aadf2e00c801fb4bb484eb157385823a6122d",
+      "loc": 594
     },
     "scripts/_internal/nk_common/release_packager.py": {
       "kind": "internal",
@@ -617,8 +617,8 @@
     "scripts/_internal/nk_session_bootstrap/preflight.py": {
       "kind": "internal",
       "package": "nk_session_bootstrap",
-      "sha256": "7cbdbe3119b2300da91ae8b5bc1549fe54daa831cd052f3d011fbb1ab29937fc",
-      "loc": 402
+      "sha256": "0551a64d51fbff1cf1ae11434fb2ea5f0c3a5847c6fa3f8bf929121f34f25717",
+      "loc": 404
     },
     "scripts/_internal/nk_session_bootstrap/preflight_ssot.py": {
       "kind": "internal",
@@ -647,8 +647,8 @@
     "scripts/_internal/nk_session_bootstrap/wal_hygiene.py": {
       "kind": "internal",
       "package": "nk_session_bootstrap",
-      "sha256": "62af64bcc72218faf767116a493e70944d414d7e7f92d144486cd978a9722436",
-      "loc": 586
+      "sha256": "1d9e4906577a5338f00f8d5654b6be17699d91e34fd2c8fe96314a106e00d7c5",
+      "loc": 599
     },
     "scripts/_internal/nk_session_handoff/__init__.py": {
       "kind": "internal",
@@ -1049,7 +1049,7 @@
     "scripts/_internal/win32_2pc_engine/hooks_canary_validator.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "b56bc07ae3f574bd6bd5deb3d14a145581be7c70bb5c118d21078ff6bb7cd15f",
+      "sha256": "8a976c3a3f866847dbd9db9837a9f1a3a81d463458704952d4aa3ab63bf9eddf",
       "loc": 285
     },
     "scripts/_internal/win32_2pc_engine/journal.py": {

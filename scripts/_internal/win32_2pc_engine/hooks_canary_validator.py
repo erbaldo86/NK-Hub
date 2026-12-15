@@ -26,7 +26,7 @@ _EXT_LIVE_PY_DIRS: Tuple[str, ...] = ("src", "src_app", "app", "backend", "tests
 
 
 def _normalize_canary_rel(raw_rel: Any) -> str:
-    rel_s = Path(raw_rel).as_posix()
+    rel_s = Path(str(raw_rel).replace("\\", "/")).as_posix()
     while rel_s.startswith("./"):
         rel_s = rel_s[2:]
     return rel_s.lstrip("/").lower()

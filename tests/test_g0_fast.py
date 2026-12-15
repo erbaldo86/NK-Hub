@@ -1345,6 +1345,7 @@ def test_c003_c009_pytest_parallel_shards_xml_and_timings(isolated_nk_env: Path,
     w_to = pp._run_single_worker(1, ["tests/test_s0.py"], hub, tmp_path / "wrun", {}, ["-q"], time.perf_counter() + 10.0, False, None, None, 0)
     w_err = pp._run_single_worker(2, ["tests/test_s0.py"], hub, tmp_path / "wrun", {}, ["-q"], time.perf_counter() + 10.0, False, None, None, 0)
     assert (w_ok["rc"], w_to["timed_out"], w_err["rc"], "WORKER_ERROR" in w_err["log"]) == (0, True, 1, True)
+    assert pp._cold_estimated_weight(hub, "tests/stress/test_s.py", True) == 25000
 
 
 def test_c003_c009_pytest_parallel_lpt_and_workers(isolated_nk_env: Path) -> None:
@@ -1355,14 +1356,18 @@ def test_c003_c009_pytest_parallel_lpt_and_workers(isolated_nk_env: Path) -> Non
     (hub / "tests").mkdir(parents=True)
     s6_body = "\n".join(f"def test_x{i}(): assert True" for i in range(6)) + "\n"
     (hub / "tests" / "test_s0.py").write_text(s6_body, encoding="utf-8")
+    (hub / "tests" / "test_h_integration.py").write_text(s6_body, encoding="utf-8")
     (tmp_path / "sample_test.py").write_text("def test_sync() -> None:\n    assert True\n", encoding="utf-8")
     spy = _SpyEnvMapping()
     pp._save_timing_weights([ET.fromstring('<testsuite><testcase classname="tests.test_a" time="0.25"/><testcase classname="tests.test_b" time="0.05"/></testsuite>')], profile="fast", repo_key="rk1")
     exp_heavy = pp._expand_heavy_target("tests/test_s0.py", 6000, hub, 2500)
+    cold_shards = pp.partition_targets_lpt(["tests/test_a.py", "tests/test_h_integration.py"], hub, 2, profile="full", repo_key="rk1")
     pp._terminate_timed_out_proc(SimpleNamespace(pid=0, kill=lambda: None, wait=lambda timeout=0: 0), None)
     assert (pp.resolve_worker_count(1, spy), spy.calls, pp.resolve_worker_count(12, {"NK_PYTEST_WORKERS": "5"})) == (1, 0, 5)
     assert (pp._timing_profile_key(["-m", "fast"], False), len(exp_heavy) >= 2, pp._aggregate_worker_outcomes([{"rc": 5, "timed_out": False}, {"rc": 0, "timed_out": False}])) == ("fast", True, (0, False))
-    assert (pp._load_timing_weights("fast", repo_key="rk1"), len(pp.partition_files_lpt(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], tmp_path, 2, profile="fast", repo_key="rk1")), pp._extract_top_level_test_nodes(tmp_path / "sample_test.py")) == ({"tests/test_a.py": 250, "tests/test_b.py": 50}, 2, ["test_sync"])
+    assert (pp._load_timing_weights("fast", repo_key="rk1"), pp._load_timing_weights("cov", repo_key="rk1"), len(pp.partition_files_lpt(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], tmp_path, 2, profile="fast", repo_key="rk1")), pp._extract_top_level_test_nodes(tmp_path / "sample_test.py")) == ({"tests/test_a.py": 250, "tests/test_b.py": 50}, {"tests/test_a.py": 250, "tests/test_b.py": 50}, 2, ["test_sync"])
+    assert (pp._cold_estimated_weight(hub, "tests/test_s0.py", True), pp._cold_estimated_weight(hub, "tests/test_s0.py", False), sum(len(s) for s in cold_shards) >= 3) == (max(1, pp._file_weight(hub, "tests/test_s0.py") // 10), pp._file_weight(hub, "tests/test_s0.py"), True)
+    assert pp._cold_estimated_weight(hub, "tests/test_h_integration.py", False) == 90000
     assert pp._build_worker_command(["tests/t.py"], tmp_path / "bt", tmp_path / "j.xml", ["-q"], True, {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, "scripts")[0] == sys.executable
 
 
@@ -1374,7 +1379,7 @@ def test_c003_c009_pytest_parallel_args_and_env(tmp_path: Path) -> None:
         assert pp._has_disqualifying_shard_args(args_a, extra, {}) is exp
     assert (pp._normalize_timing_entries({"tests/a.py": 120, "": 5}), pp._classname_to_rel_path("tests.test_g0_fast"), pp._classname_to_rel_path("")) == ({"tests/a.py": 120, "": 5}, "tests/test_g0_fast.py", None)
     assert (pp._resolve_parallel_env({"A": "1"}, True).get("NK_DISABLE_ASYNC_PLUGINS"), pp._resolve_parallel_env({}, False).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"), pp._resolve_parallel_env({"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, True).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")) == (None, None, "1")
-    exp_workers = min(10, max(2, os.cpu_count() or 4))
+    exp_workers = min(10, max(2, (os.cpu_count() or 4) * 2))
     assert (pp._suite_int_attr(ET.fromstring('<testsuite tests="bad"/>'), "tests"), pp._testcase_seconds(ET.fromstring('<testcase time="bad"/>')), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "0"}), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "bad"})) == (0, 0.0, 1, exp_workers)
     assert (pp.should_use_parallel_shards(["tests/a.py"], ["-k", "x"], Path("."), {}), pp.should_use_parallel_shards(["tests/test_g0_fast.py", "tests/test_g0_p0_fast.py", "tests/test_g2_fast.py", "tests/test_g2_integration.py"], ["-q"], WORKSPACE_ROOT, {"NK_PYTEST_WORKERS": "2"}) != []) == ([], True)
 
@@ -1398,6 +1403,7 @@ def test_c003_c009_pytest_parallel_store_and_outcomes() -> None:
 def test_c007_c009_ledger_runtime_locks_and_task_dag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-007][C-009] Copre TaskLedger DAG/tamper, ProgressLedger, PIDFileLock e LedgerMutexLock."""
     from _internal.nk_common import ledger_runtime as lr
+
 
     tl_path, busy_p, stale_p, corrupt_p = tmp_path / "task_ledger.jsonl", tmp_path / "busy.lock", tmp_path / "stale.lock", tmp_path / "corrupt.lock"
     tl = lr.TaskLedger(tl_path)
@@ -1829,13 +1835,21 @@ def test_c005_c072_oracle_lock_mutex_errors_and_gov_write(tmp_path: Path) -> Non
     from _internal.nk_common import oracle_lock as ol
 
     assert (len(ol.resolve_queue_hmac_key_path().name) > 0, len(ol._queue_ctx(Path("."))[1]) > 0, ol._check_gov_lock_hmac_mismatch(Path("C:/r/oracle_lock.json"), Path("C:/r/scripts"), {"files": {}}, [], require_hmac=False)) == (True, True, (False, "NOT_APPLICABLE"))
-    assert (ol._resolve_safe_entry_path(Path("C:/r/scripts"), Path("C:/r"), "../../evil.py"), ol._resolve_safe_entry_path(Path("C:/r/scripts"), Path("C:/r"), "a.py")[0].name) == ((None, "escaped:../../evil.py"), "a.py")
+    assert (ol._resolve_safe_entry_path(tmp_path / "r" / "scripts", tmp_path / "r", "../../evil.py"), ol._resolve_safe_entry_path(tmp_path / "r" / "scripts", tmp_path / "r", "a.py")[0].name, ol._resolve_safe_entry_path(Path("r_rel/scripts"), Path("r_rel"), "a.py")[0].name) == ((None, "escaped:../../evil.py"), "a.py", "a.py")
     assert (ol._run_under_oracle_mutex(Path("."), lambda: _raise_exc(TimeoutError, "t"), verify_mode=True)["passed"], ol._run_under_oracle_mutex(Path("."), lambda: _raise_exc(OSError, "o"), verify_mode=False)["error"].startswith("mutex_acquire_failed:")) == (False, True)
     gov_p2, s_d = tmp_path / "nk_tracking" / "governance_lock.json", tmp_path / "s_d"
     s_d.mkdir()
     (s_d / "a.py").write_text("A=1\n", encoding="utf-8")
     w_gov = ol.write_oracle_lock_manifest(gov_p2, s_d, ol.scan_directory_lf_hashes(s_d), sign_hmac=True, hmac_key_path=tmp_path / "g.key")
     assert (w_gov["passed"], w_gov.get("hmac_status"), ol.verify_oracle_lock_manifest(gov_p2, s_d, require_hmac=False)["passed"]) == (True, "VERIFIED", True)
+    rep_base = tmp_path / "ol_rep_base"
+    rep_tgt = rep_base / "real_sub"
+    rep_tgt.mkdir(parents=True)
+    _mk_reparse_dir(rep_base / "junc", rep_tgt)
+    try:
+        assert ol._resolve_safe_entry_path(rep_base, tmp_path, "junc") == (None, "reparse:junc")
+    finally:
+        _rm_reparse_dir(rep_base / "junc")
 
 
 def test_c005_c072_oracle_lock_lf_scan_exclusions(tmp_path: Path) -> None:
