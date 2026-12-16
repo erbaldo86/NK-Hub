@@ -380,3 +380,13 @@ Overlapped worker coverage pre-parsing in cov_combine.py and pytest_parallel.py,
 - event_sha256: 6394430126304d25a111cfa8c7c52ee12d9582dcc519deaef70e686dd24d1ca3
 
 Replaced cmd mklink /J subprocess spawns in test_c047_staging_cow_reparse_and_port_clamp and test_c048_e2e_audit_sast_reuse_and_pytest_inner (tests/test_g4_fast.py) with stdlib _winapi.CreateJunction(target, link) on win32 preserving POSIX os.symlink branches and cleanup, and set zero-delay delays=(0.0,) in _spy_aw inside test_c038_scaffolder_write_file_modes_and_fsync (tests/test_g3_fast.py) to eliminate the 0.08s retry sleep on Windows directory PermissionError while keeping the real os.replace OSError assertion. Post-promotion live solo verification confirmed Tier-1 -m fast 857/857 in 17.761s (45.0s budget), Full Non-Cov 938/938 in 26.916s, Full Cov 938/938 in 31.035s (93.44% stmt / 87.60% true_branch / 91.75% combined), and live QBM 15/15 PASS in 30.03s with monkeypatch_density 0.4984 and 0 regressions.
+
+## ADR-0039: CI Round 14 Windows Step 22 QBM Coverage Duration Alignment
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 6394430126304d25a111cfa8c7c52ee12d9582dcc519deaef70e686dd24d1ca3
+- event_sha256: 47977c3143ab1931b40aed48220653509c280e394737df174699e28496c41be9
+
+Updated .github/workflows/ci.yml line 136 (Option A, L0 IB-20261216-6F32E3) so Step 22 METRICS_JSON includes pytest_coverage_duration_s only when os.name != nt. Ubuntu remains unchanged at 14/14 strict QBM metrics (<= 60.0s), while Windows verifies 13/14 QBM metrics including real non-cov pytest_duration_s <= 60.0s, statement/true-branch/combined coverage ratchets, monkeypatch_density <= 0.50, and sast_critical_violations == 0, while Windows coverage wall-clock time stays bounded by Step 21 120.0s ceiling (ADR-0028). Eliminates the false CI failure in Run 14 where Windows passed 857/857 fast (32.703s), 938/938 non-cov (54.859s), and 938/938 cov (70.058s, 91.72% combined) but exceeded the Ubuntu-calibrated 60.0s QBM coverage duration threshold.
