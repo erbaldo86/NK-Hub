@@ -1362,8 +1362,9 @@ def test_c047_staging_cow_reparse_and_port_clamp(c047_ov_mod_tree: Tuple[Path, P
     ok_f, rep_tgt, bad_stg = base / "ok.py", tmp_path / "out_tgt", tmp_path / "bad_stg"
     ok_f.write_text("1", encoding="utf-8")
     rep_tgt.mkdir()
-    if os.name == "nt":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(bad_stg), str(rep_tgt)], check=True, capture_output=True)
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(rep_tgt), str(bad_stg))
     else:
         os.symlink(rep_tgt, bad_stg, target_is_directory=True)
     try:
@@ -1653,7 +1654,8 @@ def test_c048_e2e_audit_sast_reuse_and_pytest_inner(tmp_path: Path, monkeypatch:
     j_tgt.mkdir()
     try:
         if sys.platform == "win32":
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(j_sast), str(j_tgt)], check=True, capture_output=True)
+            import _winapi
+            _winapi.CreateJunction(str(j_tgt), str(j_sast))
         else:
             os.symlink(j_tgt, j_sast)
         sast_rep = dast_ea._try_reuse_signed_sast_report(j_sast, tmp_path, None, None)["passed"]

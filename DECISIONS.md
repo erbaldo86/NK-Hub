@@ -370,3 +370,13 @@ Canonicalized cand_c via os.path.realpath in is_protected_temp_runtime_dir (scri
 - event_sha256: 2efd2766993453fc8a6cced4e81717294a030af0cd0a39fec678b1f9c9c53616
 
 Overlapped worker coverage pre-parsing in cov_combine.py and pytest_parallel.py, fast lazy_export AST closure and dir snapshot caching in tier_classifier.py, lazy 2PC/MCP facade imports in win32_2pc_engine and nk_sovereign_mcp, and single-syscall NtResumeProcess in win32_job.py and handlers_exec.py cut Windows CI coverage wall-clock time below the 60.0s threshold; paired with Round 12e test-suite hardening across 5 fast test files replacing mocked reparse helpers with real temp junctions/symlinks and trimming redundant monkeypatches to bring monkeypatch_density from 0.5296 down to 0.4984 (<= 0.50). Post-promotion live full-grid checks confirmed 938/938 tests in 26.758s non-cov, 31.533s with coverage, and live QBM 15/15 PASS in 36.12s (93.44% stmt, 87.60% true_branch, 91.74% combined, 0 regressions).
+
+## ADR-0038: CI Round 13 Windows Tier-1 Fast Gate Junction and Retry-Spy Compliance
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 2efd2766993453fc8a6cced4e81717294a030af0cd0a39fec678b1f9c9c53616
+- event_sha256: 6394430126304d25a111cfa8c7c52ee12d9582dcc519deaef70e686dd24d1ca3
+
+Replaced cmd mklink /J subprocess spawns in test_c047_staging_cow_reparse_and_port_clamp and test_c048_e2e_audit_sast_reuse_and_pytest_inner (tests/test_g4_fast.py) with stdlib _winapi.CreateJunction(target, link) on win32 preserving POSIX os.symlink branches and cleanup, and set zero-delay delays=(0.0,) in _spy_aw inside test_c038_scaffolder_write_file_modes_and_fsync (tests/test_g3_fast.py) to eliminate the 0.08s retry sleep on Windows directory PermissionError while keeping the real os.replace OSError assertion. Post-promotion live solo verification confirmed Tier-1 -m fast 857/857 in 17.761s (45.0s budget), Full Non-Cov 938/938 in 26.916s, Full Cov 938/938 in 31.035s (93.44% stmt / 87.60% true_branch / 91.75% combined), and live QBM 15/15 PASS in 30.03s with monkeypatch_density 0.4984 and 0 regressions.

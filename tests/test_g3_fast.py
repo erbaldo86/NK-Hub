@@ -1751,6 +1751,7 @@ def test_c038_scaffolder_write_file_modes_and_fsync(
     fsync_seen, orig_aw = [], sc_mod.atomic_write_text
     def _spy_aw(p: Path, txt: str, **kw: Any) -> Any:
         fsync_seen.append(kw.get("fsync_data"))
+        kw.setdefault("delays", (0.0,))
         return orig_aw(p, txt, **kw)
     monkeypatch.setattr(sc_mod, "atomic_write_text", _spy_aw)
     cr1, sk1, sk2, cr2 = [], [], [], []
