@@ -299,3 +299,13 @@ Tolerated -1.0s Windows NTFS st_mtime clock skew in lane_leases.py#is_active_2pc
 - event_sha256: 9c14a44efe1e42d0d68cdc180884bd080a37a81226405071797a969550dcb0be
 
 Patched cc.psutil and cc._HAS_PSUTIL in test_g0_fast.py to prevent KeyError under conftest _isolate_transient_sys_modules on Linux, used unreachable PID 999999999 in test_c009_lane_leases_runtime_port_and_reparse, and added top-level import asyncio preload in test_g3_fast.py, test_ws6b_browser_loopback_oracle_policy_fast.py, test_temp_hygiene_fast.py, and test_w5_redteam_hooks_browser_fast.py for Windows PYTEST_DISABLE_PLUGIN_AUTOLOAD=1.
+
+## ADR-0031: CI Round-6 Facade Order Precedence, psutil KeyError Guard, RSI Fail Hints, and Cold-Start LPT Shard Balance
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 9c14a44efe1e42d0d68cdc180884bd080a37a81226405071797a969550dcb0be
+- event_sha256: d5aead1770153f3e10c39abd29466441dbd4da7c38e00d0aa771709ace667243
+
+Fixed _check_git_dirty_fast local subprocess override precedence over restored facades, caught evicted psutil KeyError in _scan_ports_compat, added concise fail_hint diagnostics in gt14_probes, balanced cold-start LPT shard weights and heavy-target min_nodes in pytest_parallel, and added Grid-7 aligned G0/G5/G6 fast tests (28/28 mutation kill rate, 932/932 tests in 28.56s non-cov / 40.69s cov).

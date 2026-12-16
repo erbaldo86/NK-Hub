@@ -419,7 +419,7 @@ def _scan_ports_compat(*, workspace_root: Optional[Path | str], strict_scope: bo
         ps_err, ps_acc = getattr(ps_mod, "Error", OSError), getattr(ps_mod, "AccessDenied", OSError)
         try:
             return _collect_psutil_pids(ps_mod, target_fn, resolved_ws, strict_scope, port_range, port_set, leased_pids=leased_pids, leased_ports=leased_ports)
-        except (OSError, RuntimeError, AttributeError, ps_acc, ps_err):
+        except (OSError, RuntimeError, AttributeError, KeyError, ps_acc, ps_err):
             pass
     return _call_netstat_scan(resolved_ws=resolved_ws, strict_scope=strict_scope, port_range=port_range, port_set=port_set, lane_id=lane_id, platform_name=platform_name, run_sub_fn=run_sub_fn, netstat_fn=netstat_fn)
 

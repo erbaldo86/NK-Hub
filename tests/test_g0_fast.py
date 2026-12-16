@@ -1291,7 +1291,6 @@ def test_c002_c008_isolated_test_runner_mirror_and_cov(tmp_path: Path, monkeypat
     assert itr._collect_staged_py_rel_paths(ws, None, None) == ["scripts/s.py"]
 
 
-
 def test_c002_c008_isolated_runner_cov_junit_and_targets(tmp_path: Path) -> None:
     """[C-002][C-008] Copre isolated_test_runner cov totals/metrics, junit flags, overlay staging e result assembly."""
     from _internal.nk_common import isolated_test_runner as itr
@@ -1377,6 +1376,36 @@ def test_c003_c009_pytest_parallel_lpt_and_workers(isolated_nk_env: Path) -> Non
     assert (pp._cold_estimated_weight(hub, "tests/test_s0.py", True), pp._cold_estimated_weight(hub, "tests/test_s0.py", False), sum(len(s) for s in cold_shards) >= 3) == (max(1, pp._file_weight(hub, "tests/test_s0.py") // 10), pp._file_weight(hub, "tests/test_s0.py"), True)
     assert pp._cold_estimated_weight(hub, "tests/test_h_integration.py", False) == 90000
     assert pp._build_worker_command(["tests/t.py"], tmp_path / "bt", tmp_path / "j.xml", ["-q"], True, {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, "scripts")[0] == sys.executable
+
+
+def test_c003_c009_pytest_parallel_effective_lpt_and_caps(isolated_nk_env: Path) -> None:
+    """[C-003][C-009] Copre _effective_lpt_weight, split heavy min_nodes=2 e shard_cap."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    hub = isolated_nk_env / "hub_lpt_caps"
+    (hub / "tests" / "stress").mkdir(parents=True)
+    s6_body = "\n".join(f"def test_x{i}(): assert True" for i in range(6)) + "\n"
+    s2_body = "\n".join(f"def test_y{i}(): assert True" for i in range(2)) + "\n"
+    (hub / "tests" / "test_s0.py").write_text(s6_body, encoding="utf-8")
+    (hub / "tests" / "test_h2_integration.py").write_text(s2_body, encoding="utf-8")
+    (hub / "tests" / "test_n2.py").write_text(s2_body, encoding="utf-8")
+    (hub / "tests" / "test_hbig_integration.py").write_text(s2_body + ("# pad\n" * 6000), encoding="utf-8")
+    exp_h2 = pp._expand_heavy_target("tests/test_h2_integration.py", 20000, hub, 4000)
+    assert (pp._effective_lpt_weight(hub, "tests/test_a.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/stress/test_s.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_h2_integration.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_hbig_integration.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_h2_integration.py", {})) == (250, 10000, 6000, 14000, 90000)
+    assert pp._effective_lpt_weight(hub, "tests/test_n2.py", {"tests/test_a.py": 250}) == max(1, pp._file_weight(hub, "tests/test_n2.py") // 10)
+    assert (len(exp_h2), min(len(ch[1]) for ch in exp_h2), len(pp._expand_heavy_target("tests/test_n2.py", 6000, hub, 4000))) == (2, 1, 1)
+    assert (len(pp._expand_partition_item("tests/test_s0.py", 6000, hub, 2, 20000, True)) >= 2, len(pp._expand_partition_item("tests/test_h2_integration.py", 5000, hub, 2, 20000, False))) == (True, 2)
+
+
+def test_c001_c009_cleanup_keyerror_and_psutil_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-001][C-009] Copre fallback KeyError e precedenza psutil_mod esplicito in _scan_ports_compat."""
+    import _internal.safe_cleanup_dev_servers as wp
+
+    assert wp._scan_ports_compat(workspace_root=tmp_path, strict_scope=False, port_set={8000}, psutil_mod=SimpleNamespace(net_connections=lambda **_k: _raise_exc(KeyError, "psutil")), platform_name="linux", run_sub_fn=lambda *_a, **_k: "") == set()
+    monkeypatch.setattr(wp, "_HAS_PSUTIL", False)
+    monkeypatch.setattr(wp, "is_target_workspace_process", lambda *_a, **_k: True)
+    ps_ok = SimpleNamespace(CONN_LISTEN="LISTEN", net_connections=lambda **_k: [SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(port=8000), pid=4242)])
+    assert wp._scan_ports_compat(workspace_root=tmp_path, strict_scope=False, port_set={8000}, psutil_mod=ps_ok, platform_name="linux", run_sub_fn=lambda *_a, **_k: _raise_exc(AssertionError, "netstat fallback")) == {4242}
 
 
 def test_c003_c009_pytest_parallel_args_and_env(tmp_path: Path) -> None:

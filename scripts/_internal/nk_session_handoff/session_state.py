@@ -37,6 +37,7 @@ _PARENT_MODS = ("_internal.nk_session_handoff.session_state", "scripts._internal
 _METRIC_TEST_KEYS = ("unit_tests_total", "total_golden_tests", "tests_total", "tests_passed")
 _FLAT_TEST_KEYS = ("total_tests", "golden_tests_count", "unit_tests_total", "tests_total", "passed_tests", "tests_passed")
 _ORIG_WORKSPACE_ROOT = _workspace_root
+_ORIG_SUBPROCESS = subprocess
 SESSION_RETENTION_LIMIT: int = 5
 _INACTIVE_TREE_STATUSES = frozenset(("DONE", "COMPLETED", "FAILED", "ABORTED", "CLOSED", "RELEASED", "CANCELLED"))
 _ORCH_CID_KEYS = frozenset(("cid", "conversation_id", "conv_id", "worker_cid", "child_cid", "parent_cid", "owner_cid", "orchestrator_cid", "root_cid"))
@@ -518,7 +519,7 @@ def _check_git_dirty_fast(repo_dir: Path, git_exe: str, stash_output_dir: Option
     if not (repo_dir / ".git").exists():
         return _has_dirty_staging_inprocess(repo_dir), None
     git_env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(repo_dir.parent)}
-    sp_mod = resolve_facade_attr(_FACADES, "subprocess", subprocess)
+    sp_mod = subprocess if subprocess is not _ORIG_SUBPROCESS else resolve_facade_attr(_FACADES, "subprocess", subprocess)
     try:
         status_out = sp_mod.check_output([git_exe, "-C", str(repo_dir), "status", "--porcelain", "--untracked-files=no"], universal_newlines=True, stderr=sp_mod.DEVNULL, env=git_env, timeout=15.0)
         if status_out.strip():

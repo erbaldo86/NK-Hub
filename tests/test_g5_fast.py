@@ -902,6 +902,18 @@ def test_c053_gt14_emit_bundle_hooks_and_mirror_map(tmp_path: Path) -> None:
     assert (m1 is m2, gt14_probes._load_probe_module(ws, "json") is json, gt14_probes._format_parsed_pytest_outcome({"passed": 0, "failed": 0}, 1, ws, 0.1)["passed"], gt14_probes._extract_cov_totals_simple(tmp_path / "no_c.json")) == (True, True, False, {})
 
 
+def test_c053_gt14_fail_hints_and_error_sum(tmp_path: Path) -> None:
+    """[C-053] Copre fail hints gt14_probes e somma errori + failure in _format_parsed_pytest_outcome."""
+    from _internal.rsi_convergence_engine import gt14_probes
+
+    assert gt14_probes._extract_fail_hint("ok\nFAILED a::t1\nERROR b::t2\nFAILED c::t3\nFAILED d::t4") == " | fails: FAILED a::t1; ERROR b::t2; FAILED c::t3"
+    assert (gt14_probes._extract_fail_hint(None), gt14_probes._extract_fail_hint("all good\n")) == ("", "")
+    assert (gt14_probes._append_fail_hint(1, " | fails: x"), gt14_probes._append_fail_hint(0, " | fails: x"), gt14_probes._append_fail_hint(-1, " | fails: x"), gt14_probes._append_fail_hint(1, "")) == (" | fails: x", "", "", "")
+    out_err = gt14_probes._format_parsed_pytest_outcome({"passed": 1, "failed": 0, "errors": 2}, 1, tmp_path, 0.2, fail_hint=" | fails: e")
+    assert (out_err["failed_count"], out_err["details"].endswith(" | fails: e")) == (2, True)
+    assert gt14_probes._build_pytest_outcome(types.SimpleNamespace(stdout="FAILED x::t\n1 failed in 0.1s\n", stderr="", returncode=1), tmp_path, 0.1)["details"].endswith(" | fails: FAILED x::t")
+
+
 def test_c053_blind_verifier_panel_and_monkeypatch_density(tmp_path: Path) -> None:
     """[C-053] Copre Clean-Room Blind Verifier Panel, density AST, prepare/aggregate CLI e audit."""
     diff_f = tmp_path / "diff.patch"

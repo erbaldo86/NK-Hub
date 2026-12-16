@@ -36,11 +36,9 @@ _TIMING_FALLBACKS: Dict[str, Tuple[str, ...]] = {
 def _pick_temp_dir_env() -> str:
     return next((v for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())), tempfile.gettempdir())
 
-
 def _timings_cache_path() -> Path:
     """Restituisce il path cache JSON dei tempi storici shard in TEMP."""
     return Path(_pick_temp_dir_env()) / "nk_diagnostics" / "pytest_shard_timings.json"
-
 
 def _timing_profile_key(extra_args: Sequence[str], coverage: bool) -> str:
     """Restituisce la chiave profilo isolata per la cache dei tempi shard."""
@@ -53,11 +51,9 @@ def _timing_profile_key(extra_args: Sequence[str], coverage: bool) -> str:
         return "fast"
     return next((m for m in ("integration", "stress") if m in joined), "full")
 
-
 def _normalize_timing_entries(entries: Mapping[Any, Any]) -> Dict[str, int]:
     """Filtra e converte una mappa di timing in millisecondi interi positivi."""
     return {str(k): max(1, int(v)) for k, v in entries.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-
 
 def _read_timing_store() -> Dict[str, Any]:
     """Legge il dizionario JSON dei profili timing fallendo vuoto se assente o corrotto."""
@@ -211,19 +207,17 @@ def _extract_top_level_test_nodes(file_path: Path) -> List[str]:
         if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
         or (isinstance(n, ast.ClassDef) and n.name.startswith("Test"))
     ]
-
-
 def _expand_heavy_target(rel_path: str, weight_ms: int, mirror_dir: Path, target_ms: int) -> List[Tuple[int, List[str]]]:
     """Suddivide un modulo test pesante (>=2.5s e oltre target_ms) in 2-5 sotto-target node-id."""
     if weight_ms < 2500 or weight_ms <= target_ms:
         return [(weight_ms, [rel_path])]
     nodes = _extract_top_level_test_nodes(mirror_dir / rel_path)
-    if len(nodes) < 6 or sum(len(rel_path) + 3 + len(nm) for nm in nodes) > 12000:
+    min_nodes = 2 if _is_heavy_test_path(rel_path) else 6
+    if len(nodes) < min_nodes or sum(len(rel_path) + 3 + len(nm) for nm in nodes) > 12000:
         return [(weight_ms, [rel_path])]
-    k = min(5, max(2, math.ceil(weight_ms / max(1, int(target_ms * 0.75)))))
+    k = min(5, len(nodes), max(2, math.ceil(weight_ms / max(1, int(target_ms * 0.75)))))
     chunk_w = max(1, weight_ms // k)
     return [(chunk_w, [f"{rel_path}::{nm}" for nm in nodes[i::k]]) for i in range(k)]
-
 
 def _expand_partition_item(
     rel_path: str, weight: int, mirror_dir: Path, w_cnt: int, target_ms: int, in_timings: bool,
@@ -231,9 +225,18 @@ def _expand_partition_item(
     """Espande un file test pesante o noto se il parallelismo ha almeno 2 worker."""
     if w_cnt < 2 or not (in_timings or _is_heavy_test_path(rel_path)):
         return [(weight, [rel_path])]
-    shard_cap = target_ms if in_timings else min(target_ms, 20000)
+    shard_cap = min(target_ms, 5000) if in_timings else min(target_ms, 4000)
     return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap)
 
+def _effective_lpt_weight(mirror_dir: Path, rel_path: str, timings: Mapping[str, int]) -> int:
+    """Scala i pesi dei moduli heavy non ancora misurati per ridurre lo squilibrio LPT cold-start."""
+    if rel_path in timings:
+        return timings[rel_path]
+    if timings and _is_heavy_test_path(rel_path):
+        if "stress/" in rel_path or rel_path.endswith("_stress.py"):
+            return 10000
+        return max(6000, min(14000, int(_file_weight(mirror_dir, rel_path) * 0.45)))
+    return _cold_estimated_weight(mirror_dir, rel_path, bool(timings))
 
 def partition_targets_lpt(
     test_files: Sequence[str], mirror_dir: Path, workers: int, profile: str = "default", repo_key: Optional[str] = None,
@@ -242,7 +245,7 @@ def partition_targets_lpt(
     if not test_files:
         return []
     w_cnt, timings = max(1, int(workers)), _load_timing_weights(profile, repo_key=repo_key)
-    weighted = [(timings.get(str(f)) or _cold_estimated_weight(mirror_dir, str(f), bool(timings)), str(f)) for f in test_files]
+    weighted = [(_effective_lpt_weight(mirror_dir, str(f), timings), str(f)) for f in test_files]
     target_ms = max(2500, sum(w for w, _ in weighted) // w_cnt)
     expanded: List[Tuple[int, List[str]]] = []
     for weight, rel_path in weighted:

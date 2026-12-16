@@ -134,8 +134,14 @@ def _extract_cov_totals_simple(cov_json: Optional[Path]) -> Dict[str, float]:
         raw_st = (float(totals.get("covered_lines", 0) or 0) / n_st) * 100.0 if n_st > 0 else 0.0
     return {"true_branch_coverage_pct": round(float(raw_br), 2), "statement_coverage_pct": round(float(raw_st), 2), "combined_coverage_pct": round(float(totals.get("percent_covered", raw_br)), 2)}
 
+def _extract_fail_hint(log_text: str) -> str:
+    hits = [ln.strip() for ln in str(log_text or "").splitlines() if ln.lstrip().startswith(("FAILED ", "ERROR "))]
+    return f" | fails: {'; '.join(hits[:3])}" if hits else ""
 
-def _format_parsed_pytest_outcome(parsed: Dict[str, Any], returncode: int, suite_path: Path, duration_s: float) -> Dict[str, Any]:
+def _append_fail_hint(t_fail: int, fail_hint: str) -> str:
+    return fail_hint if (t_fail > 0 and fail_hint) else ""
+
+def _format_parsed_pytest_outcome(parsed: Dict[str, Any], returncode: int, suite_path: Path, duration_s: float, *, fail_hint: str = "") -> Dict[str, Any]:
     """Compone l'esito normalizzato della benchmark suite dal riepilogo pytest."""
     t_pass, t_skip = int(parsed.get("passed", 0)), int(parsed.get("tests_skipped", parsed.get("skipped", 0)))
     t_xfail, t_desel = int(parsed.get("xfailed", 0)), int(parsed.get("deselected", 0))
@@ -145,12 +151,10 @@ def _format_parsed_pytest_outcome(parsed: Dict[str, Any], returncode: int, suite
     if (t_total := t_pass + t_fail + t_skip) == 0:
         return {"executed": True, "executed_pytest": True, "passed": False, "pass_rate_pct": 0.0, "total": 0, "passed_count": 0, "failed_count": 1, "skipped_count": 0, "tests_skipped": 0, "xfailed_count": t_xfail, "deselected_count": t_desel, "tests_failed": 1, "tests_passed": 0, "tests_total": 1, "duration_s": duration_s, "suite_path": str(suite_path), "details": "Benchmark pytest: 0 test raccolti (suite vuota rifiutata)."}
     suite_ok = t_fail == 0 and t_skip == 0 and t_xfail == 0 and t_desel == 0 and returncode == 0 and t_pass > 0
-    return {"executed": True, "executed_pytest": True, "passed": suite_ok, "pass_rate_pct": round((float(t_pass) / float(t_total)) * 100.0, 2), "total": t_total, "passed_count": t_pass, "failed_count": t_fail, "skipped_count": t_skip, "tests_skipped": t_skip, "xfailed_count": t_xfail, "deselected_count": t_desel, "tests_failed": t_fail, "tests_passed": t_pass, "tests_total": t_total, "duration_s": duration_s, "suite_path": str(suite_path), "details": f"Benchmark pytest: {t_pass} passed, {t_fail} failed, {t_skip} skipped, {t_xfail} xfailed, {t_desel} deselected."}
-
+    return {"executed": True, "executed_pytest": True, "passed": suite_ok, "pass_rate_pct": round((float(t_pass) / float(t_total)) * 100.0, 2), "total": t_total, "passed_count": t_pass, "failed_count": t_fail, "skipped_count": t_skip, "tests_skipped": t_skip, "xfailed_count": t_xfail, "deselected_count": t_desel, "tests_failed": t_fail, "tests_passed": t_pass, "tests_total": t_total, "duration_s": duration_s, "suite_path": str(suite_path), "details": f"Benchmark pytest: {t_pass} passed, {t_fail} failed, {t_skip} skipped, {t_xfail} xfailed, {t_desel} deselected.{_append_fail_hint(t_fail, fail_hint)}"}
 
 def _build_pytest_outcome(proc: Any, suite_path: Path, duration_s: float) -> Dict[str, Any]:
-    return _format_parsed_pytest_outcome(parse_pytest_summary(proc.stdout, proc.stderr), int(proc.returncode), suite_path, duration_s)
-
+    return _format_parsed_pytest_outcome(parse_pytest_summary(proc.stdout, proc.stderr), int(proc.returncode), suite_path, duration_s, fail_hint=_extract_fail_hint(f"{proc.stdout}\n{proc.stderr}"))
 
 def _normalize_mirror_rel_targets(mirror_dir: Path, run_targets: List[str]) -> List[str]:
     m_res = mirror_dir.resolve()
@@ -172,7 +176,7 @@ def _run_rsi_parallel_nvme(mirror_dir: Path, run_targets: List[str], env: Dict[s
     try:
         junit_xml, cov_json = par_tmp / "junit.xml", (par_tmp / "cov.json") if with_coverage else None
         par = run_parallel_pytest_shards(mirror_dir=mirror_dir, mirror_root=mirror_dir.parent, test_files=par_files, base_env=env, extra_args=("-q",), timeout_sec=(300.0 if with_coverage else 240.0), coverage=with_coverage, cov_json=cov_json, junit_xml_path=junit_xml, log_file=(par_tmp / "par.log"), kill_tree_fn=_kill_detached_tree, detached_flags=win32_detached_flags())
-        return _attach_cov_if_enabled(_format_parsed_pytest_outcome(parse_pytest_summary(par["log_text"], "", junit_xml_path=junit_xml), int(par["rc"]), suite_path, round(float(par["duration_s"]), 2)), cov_json)
+        return _attach_cov_if_enabled(_format_parsed_pytest_outcome(parse_pytest_summary(par["log_text"], "", junit_xml_path=junit_xml), int(par["rc"]), suite_path, round(float(par["duration_s"]), 2), fail_hint=_extract_fail_hint(par["log_text"])), cov_json)
     finally:
         safe_rmtree(par_tmp)
 
