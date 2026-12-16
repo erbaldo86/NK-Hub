@@ -1448,3 +1448,146 @@ def test_g2_fast_hook_constants_ps_cd_and_markdown() -> None:
     assert list(map(hc.is_safe_teamwork_run_id, ("", "a..b", "bad/id", "run_1-A.ok"))) == [False, False, False, True]
     assert (hc._is_teamwork_subpath_allowed(["antigravity", "scratch", "teamwork", "run_1"], True, ok_tw), "_AUTH_SCRIPT_RE" in dir(hc)) == (True, True)
     assert all(("x" in hc._strip_markdown_code_spans("ok `x` end"), "x" in hc._strip_markdown_code_spans("> x"), "x" not in hc._strip_markdown_code_spans("head\n```py\nx\n```\ntail"), hc._match_here_string_open("@'", 0) is None, hc._match_here_string_open("'@'", 1) is None, hc._match_here_string_open("x", 0) is None, hc._match_here_string_open("@", 0) is None, hc.has_py_stdin_flag_tokens([("echo", "echo", False)], low_fn) is False, hc._find_here_string_close("'@", 0, "'") == -1, hc._find_here_string_close("\n'@", 0, "'") == 3, hc._find_here_string_close("'@\n", 0, "'") == -1))
+
+
+def test_g2_fast_swd_search_masking_and_git_subcommands() -> None:
+    """[C-022] Verify shell_write_detector search masking, shell payload idx, and git subcommands."""
+    from _internal.nk_hook_gate import shell_write_detector as swd
+
+    assert swd._find_shell_payload_idx(swd._tokenize_shell_tokens('powershell -ExecutionPolicy Bypass -Command "rg foo"'), "powershell") == 4
+    assert swd._find_shell_payload_idx(swd._tokenize_shell_tokens("powershell -NoProfile"), "powershell") is None
+    assert swd._find_git_inspect_sub(swd._tokenize_shell_tokens("git --git-dir .git --no-pager log -n 5")) == ("log", 5)
+    assert swd._find_git_inspect_sub(swd._tokenize_shell_tokens("git -C repo_d")) == (None, 3)
+    assert swd._strip_readonly_search_patterns("git log -n 5") == "git log -n 5"
+    assert swd._strip_readonly_search_patterns('powershell -Command "echo hello"') == 'powershell -Command "echo hello"'
+    assert swd._strip_readonly_search_patterns("rg --pre=cat foo") == "rg --pre=cat foo"
+    assert swd._strip_single_readonly_search("rg 'unclosed") == "rg 'unclosed"
+    assert swd._strip_readonly_search_patterns("rg foo | 'unclosed") == "rg foo | 'unclosed"
+    assert swd._strip_readonly_search_patterns("rg foo | rm a.py") == "rg foo | rm a.py"
+
+
+def test_g2_fast_swd_write_indicators_and_gov_override(tmp_path: Path, isolated_nk_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-022] Verify shell_write_detector write indicators, archive sinks, RO segments, and HMAC override checks."""
+    from _internal.nk_common.io import compute_staging_manifest_sha256
+    from _internal.nk_hook_gate import shell_write_detector as swd
+    from _internal.win32_2pc_engine.governance_auth import mint_governance_token
+
+    del isolated_nk_env
+    repo = _make_g2_repo(tmp_path, "swd_ind")
+    (tmp_path / "ext_bad.py").write_text("open('scripts/pkg/a.py', 'w')\n", encoding="utf-8")
+    assert swd._segment_has_write_indicator("$env:FOO='bar'", "$env:FOO='bar'") is False
+    assert swd._segment_has_write_indicator("del a.py", "del a.py") is True
+    assert swd._has_non_redirection_write_indicator("") is False
+    assert swd._has_cmd_write_indicator("", repo) is False
+    assert swd._has_cmd_write_indicator(f'python "{tmp_path / "ext_bad.py"}"', repo) is True
+    assert swd._has_inline_governance_env_tampering("") is False
+    assert swd._stage_has_write_sink("tar -xf out.tar", "tar") is True
+    assert swd._is_pure_ro_search_segment("rg 'unclosed") is False
+    assert swd._is_pure_ro_search_segment("rg foo $(id)") is False
+    assert swd._is_pure_ro_search_segment("rg foo") is True
+    (repo / "scripts" / "win32_2pc_engine.py").write_text("# stub\n", encoding="utf-8")
+    (repo / ".staging" / "lanes" / "l1").mkdir(parents=True)
+    monkeypatch.setenv("NK_ALLOW_GOVERNANCE_OVERRIDE", "1")
+    bad_cmds = (
+        "NK_LANE_ID=x python scripts/win32_2pc_engine.py",
+        "python scripts/win32_2pc_engine.py; echo 1",
+        "python scripts/other.py",
+        "python scripts/platform_runner.py",
+        "python .staging/scripts/win32_2pc_engine.py",
+        "python scripts/win32_2pc_engine.py --override-reason short",
+        "python scripts/win32_2pc_engine.py --override-reason 'valid reason 123' --governance-token badtok",
+    )
+    assert list(map(lambda c: swd._is_authorized_governance_override_cmd(c, repo), bad_cmds)) == [False] * 7
+    assert swd._is_authorized_script_invocation(f"python scripts/platform_runner.py {_ALLOW_GOV_FLAG}", repo) is False
+    sha = compute_staging_manifest_sha256(repo / ".staging" / "lanes" / "l1", reject_symlinks=True, exclude_lanes=False)
+    tok = mint_governance_token("valid reason 123", token_version="v2", staging_manifest_sha256=sha, repo_root=repo)
+    cmd_ok = f'python scripts/win32_2pc_engine.py {_ALLOW_GOV_FLAG} --lane-id l1 --staging-dir .staging --override-reason "valid reason 123" --governance-token {tok}'
+    assert swd._check_governance_override_denial(cmd_ok, cmd_ok, repo) is None
+
+
+def test_g2_fast_aig_hints_literals_and_2pc(tmp_path: Path) -> None:
+    """[C-023] Verify ast_inline_guard literal hints, temp safety, denials, 2PC match, and lane ownership."""
+    from _internal.nk_common.lane_registry import register_lane
+    from _internal.nk_hook_gate import ast_inline_guard as aig
+
+    repo = _make_g2_repo(tmp_path, "aig_1")
+    assert [aig._literal_str_from_node(ast.parse(s, mode="eval").body) for s in ("Path('a.txt')", "foo('a.txt')")] == ["a.txt", None]
+    assert aig._is_non_staged_target_allowed(Path(tempfile.gettempdir()) / "ok.txt", f"{tempfile.gettempdir()}/ok.txt", repo) is True
+    online_ws = tmp_path / "NK Proget" / "Online" / "app"
+    online_ws.mkdir(parents=True)
+    assert aig._is_target_write_allowed("a.py", online_ws) is False
+    assert aig._has_protected_non_staged_hint(["../scripts/a.py"]) is True
+    assert aig._deny_dynamic_hint_rule([".staging/lanes/"], ".staging/lanes/")["reason_code"] == "LANE_OWNERSHIP_DENIED"
+    _, _, shad = aig._collect_tempfile_ctx(ast.parse("def gettempdir():\n    return '/x'\n"), {})
+    assert "gettempdir" in shad
+    assert aig._is_unshadowed_temp_call(ast.parse("os.environ['TEMP']", mode="eval").body, {"tempfile"}, {"gettempdir"}, set()) is True
+    sym = {"d": [ast.parse("tempfile.gettempdir()", mode="eval").body], "u": [ast.parse("unknown_var", mode="eval").body]}
+    assert [aig._has_real_staging_or_tempfile_expr(ast.parse(e, mode="eval").body, sym, None, set()) for e in ("d + '/x'", "u + '/x'")] == [True, False]
+    assert aig._deny_disallowed_ast_literal("NK Proget/Online/a.py", repo)["reason_code"] == "NK_PROGET_ONLINE_READONLY"
+    assert aig._deny_disallowed_ast_literal("%LOCALAPPDATA%/nk_hub/a.py", repo)["decision"] == "deny"
+    assert aig._resolve_ast_base_cand(ast.parse("'a.py'", mode="eval").body, None) == ["a.py"]
+    assert aig._check_inline_2pc_call(ast.parse("obj.atomic_write('x')", mode="eval").body, "obj", "atomic_write")["reason_code"] == "INLINE_2PC_FORBIDDEN"
+    register_lane(repo, "l_ok", "cid_owner", base_repo_seq=0)
+    assert aig._deny_ast_lits_lane_if_needed([".staging/lanes/l_ok/a.py"], repo, "cid_owner") is None
+
+
+def test_g2_fast_aig_path_io_ro_and_sinks(tmp_path: Path) -> None:
+    """[C-023] Verify ast_inline_guard Path.open, bound methods, strict I/O, and archive/2PC sinks."""
+    from _internal.nk_hook_gate import ast_inline_guard as aig
+
+    repo = _make_g2_repo(tmp_path, "aig_3")
+    assert len(aig._path_open_targets(ast.parse("Path.open('scripts/a.py', 'w')", mode="eval").body, {"path"}, {})) == 1
+    assert aig._resolve_bound_path_method_targets(ast.parse("w()", mode="eval").body, {}, {"path"}, {"w"}) is None
+    assert aig._resolve_bound_path_method_targets(ast.parse("w('r')", mode="eval").body, {"w": [ast.parse("p.read_text", mode="eval").body, ast.parse("p.open", mode="eval").body]}, {"path"}) is None
+    assert aig._is_strict_io_kind(ast.parse("1", mode="eval").body, {}, set()) is False
+    assert aig._extract_attr_fallback_targets(ast.parse("s.replace('a', 'b')", mode="eval").body, "s", "replace", {}, ("os",), ("shutil",), {"path"}) == []
+    assert len(aig._extract_sqlite_or_shutil_targets(ast.parse("copyfile('a', 'b')", mode="eval").body, "", "copyfile", "", (frozenset(), frozenset()))) == 2
+    assert aig._joined_hints_sensitive([".gemini/config/settings"], repo) is True
+    assert aig._check_readonly_ast_target(ast.parse("tempfile.gettempdir() + '/ok.txt'", mode="eval").body, repo, {}) is None
+    assert aig.inspect_python_source_mutations("win32_atomic_replace('a', 'b')", repo)["reason_code"] == "INLINE_2PC_FORBIDDEN"
+    assert aig.inspect_python_source_mutations("import zipfile\nzipfile.ZipFile('.staging/a.zip', 'r')", repo) is None
+    assert aig.inspect_python_source_mutations("   ", repo) is None
+
+
+def test_g2_fast_json_io_temp_pipe_and_reparse(path_safety_junc_ws: Tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-024] Verify json_io env temp fallback, PeekNamedPipe timeout, stdin=None, and reparse guard."""
+    from _internal.nk_hook_gate import json_io
+
+    _, junc = path_safety_junc_ws
+    for k in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(k, "")
+    assert json_io._first_env_temp() == ""
+    monkeypatch.delenv("NK_HOOKS_TEMP_DIR", raising=False)
+    monkeypatch.setenv("TEMP", str(tmp_path / "t_env"))
+    assert Path(json_io._get_hooks_temp_dir_str()).name == "nk_hooks"
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", "%NK_UNEXPANDED_XYZ_VAR%")
+    assert Path(json_io._get_hooks_temp_dir_str()).name == "nk_hooks"
+    calls = [0, 8]
+    fake_api = SimpleNamespace(PeekNamedPipe=lambda _h, _n: (calls.pop(0), 0))
+    assert json_io._wait_win_pipe_data(1, fake_api, 25.0) is False
+    monkeypatch.setattr(json_io.sys, "stdin", None)
+    assert json_io._read_stdin_payload_ex() == ({}, False)
+    assert json_io._is_path_reparse_str(str(junc)) is True
+    json_io._write_json_atomic_str(str(junc), {"a": 1})
+    assert junc.is_dir()
+
+
+def test_g2_fast_json_io_args_streak_and_queue(tmp_path: Path, isolated_nk_env: Path) -> None:
+    """[C-024] Verify json_io arg coercion, fasttrack streak recovery, ACS profile, and queue eval."""
+    from _internal.nk_hook_gate import json_io
+
+    assert json_io._extract_args_dict({"args": "[1, 2]"}, {}) == {"args": "[1, 2]"}
+    assert json_io._has_unsafe_readonly_args({"CommandLine": []}) is False
+    assert json_io._has_unsafe_readonly_args({"Content": 123}) is True
+    hooks_sub = isolated_nk_env / "nk_hooks_env" / "nk_hooks"
+    hooks_sub.mkdir(parents=True, exist_ok=True)
+    (hooks_sub / "fasttrack_cid_bad.json").write_text('{"streak": "bad"}', encoding="utf-8")
+    assert json_io._update_fasttrack_streak("cid_bad", {"toolName": "read_file"}) == {}
+    assert json_io._read_fasttrack_streak("cid_bad") == 0
+    (hooks_sub / "fasttrack_cid_bad2.json").write_text('{"streak": "bad"}', encoding="utf-8")
+    assert json_io._update_fasttrack_streak("cid_bad2", {"toolName": "write_to_file"}) == {}
+    assert json_io._read_fasttrack_streak("cid_bad2") == 1
+    assert json_io._pick_acs_profile_block({"autonomous_context_shield": {"z3_tokens": 5}, "profiles": {"generation": "bad"}}) == {"z3_tokens": 5}
+    assert json_io._resolve_stop_msg_and_tp(None, "", "cid_miss", lambda _p: False, lambda _p: "") == (None, "")
+    repo = _make_g2_repo(tmp_path, "jio_q")
+    assert json_io._eval_autonomous_queue_continuation(repo, "cid_no_q", isolated_nk_env / "nk_hooks_env", json_io._read_json_safe) is None

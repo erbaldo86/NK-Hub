@@ -279,3 +279,13 @@ Enforced fail-closed POSIX flock 2PC mutex in wal_hygiene.py, fail-closed Win32 
 - event_sha256: 480c014fa58fdd67bee381e77932e6d5da4f36ac6cb987116cc7a93207c188d9
 
 Preserved conftest _win32_shell_local_appdata isolation on POSIX when ambient XDG_DATA_HOME is exported in nvme_storage_guards.py (_INITIAL_XDG_DATA_HOME), normalized LF line endings for deterministic 512 KB tail-scan line count (127) in test_g2_integration.py, added unset/ambient/explicit XDG_DATA_HOME coverage in test_g0_fast.py, and updated .github/workflows/ci.yml with Node-24 action SHAs (checkout v6.1.0, setup-python v6.3.0), Windows-only 120s coverage duration ceiling, canonical EX06_HOME without '..' segments, and failure-only clean-room POSIX diagnostics.
+
+## ADR-0029: CI Round-4 NTFS Clock-Skew Guard, Watchdog Timer Stabilization, and Cross-OS Coverage Lift
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 480c014fa58fdd67bee381e77932e6d5da4f36ac6cb987116cc7a93207c188d9
+- event_sha256: 36d8a7a6c91f8b23284827591a0d64704c76906324dc15befcb25daa00e2b2b8
+
+Tolerated -1.0s Windows NTFS st_mtime clock skew in lane_leases.py#is_active_2pc_dot_tmp (8/8 mutation kill rate), stabilized Win32 async watchdog test timings in test_g4_integration.py, and added 29 cross-OS pure-Python tests across G0/G2/G3/G4/G5/G6 within Grid-7 T2 caps (929/929 tests, 0 skipped, 52.77s cov, 93.45% stmt / 87.61% true_branch / 91.75% combined, Blind Panel 2/2, Tensor-RSI CONVERGED_OPTIMAL).

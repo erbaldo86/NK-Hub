@@ -1985,3 +1985,118 @@ def test_c056_r1a_idle_anchor_session_only_isolation(tmp_path: Path) -> None:
     assert all((res["passed"], res["status"] == "RECORDED", sess_anc.is_file(), not glob_anc.exists() or res_glob["status"] == "RECORDED"))
     assert all((res["session_anchor_path"] == str(sess_anc), res_dup["status"] == "DEDUP_SKIPPED", res_dup["deduplicated"] is True))
     assert all((res_fsm["turn"] == 5, rc_lock == 0, (repo / "nk_tracking" / "handoff" / "session_handoff_latest.json").is_file(), not (repo / "nk_tracking" / "handoff" / "next_session_prompt.md").exists()))
+
+
+def test_c055_bmg_audit_ast_materialize_and_pyc_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-055] Verify builder_mutation_gate audit_mode AST traversal, materialize rejections, and pyc purge."""
+    nested_cls = ast.parse("class Outer:\n    class Inner:\n        def m(self):\n            def sub():\n                pass\n            return 1\n")
+    assert [n for n, _ in audit_mode._iter_func_nodes(nested_cls)] == ["Outer.Inner.m", "Outer.Inner.m.sub"]
+    assert audit_mode._iter_func_nodes(ast.Pass()) == []
+    assert audit_mode._dump_func_executable(ast.Pass()) == "Pass()"
+    assert audit_mode.find_touched_functions("def f(): pass", "def bad(:") == set()
+    assert len(audit_mode._iter_owned_body_nodes(ast.parse("def f():\n    def inner(): pass\n    return 1\n").body[0])) == 2
+    base_t = ast.parse("def f():\n    x = 1\n    return x\n")
+    assert audit_mode._materialize_mutant(base_t, "a.py", "", 1, "ReturnNoneFlip", "miss", 0, ast.Return()) is None
+    assert audit_mode._materialize_mutant(base_t, "a.py", "", 1, "ReturnNoneFlip", "f", 99, ast.Return()) is None
+    assert audit_mode._materialize_mutant(base_t, "a.py", "", 1, "UnknownOp", "f", 0, ast.parse("x = 1").body[0]) is None
+    assert audit_mode.generate_differential_mutants("a.py", None, "def f():\n    x = 1\n") == []
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"pyc")
+    assert audit_mode._purge_target_pyc(tmp_path / "mod.py") == 1
+    monkeypatch.setattr(audit_mode, "atomic_write_bytes", lambda *_a, **_k: (False, "denied"))
+    assert audit_mode._try_restore_once(tmp_path / "dir_tgt", b"x", "0" * 64) is not None
+
+
+def test_c055_bmg_audit_collect_futures_budget_and_timeout() -> None:
+    """[C-055] Verify _collect_audit_futures handles expired budget and _TimeoutFut cancellation."""
+    fut_p: concurrent.futures.Future[Any] = concurrent.futures.Future()
+    outs1, b_ex1, err1 = audit_mode._collect_audit_futures([fut_p], 0.0, time.perf_counter() - 1.0)
+    assert (outs1, b_ex1, err1, fut_p.cancelled()) == ([], True, None, True)
+    cancelled: List[bool] = []
+    outs2, b_ex2, err2 = audit_mode._collect_audit_futures([_TimeoutFut(cancelled)], 10.0, time.perf_counter())  # type: ignore[list-item]
+    assert (outs2, b_ex2, err2, cancelled) == ([], True, None, [True])
+
+
+def test_c055_bmg_nvme_pool_checkout_dirty_and_baseline_abort(tmp_path: Path) -> None:
+    """[C-055] Verify SharedBaseNVMeWorkerPool dirty slot replace, baseline abort, expired budget, and closed errors."""
+    mini_ws = tmp_path / "mini_bmg"
+    (mini_ws / "scripts").mkdir(parents=True)
+    (mini_ws / "tests").mkdir()
+    m_src = "def f(x):\n    if x == 1:\n        return True\n    if x == 2:\n        return True\n    if x == 3:\n        return True\n    return False\n"
+    (mini_ws / "scripts" / "m.py").write_text(m_src, encoding="utf-8")
+    (mini_ws / "tests" / "test_m.py").write_text("def test_m():\n    assert True\n", encoding="utf-8")
+    pool = audit_mode.SharedBaseNVMeWorkerPool(mini_ws, workers=1, overlay_staging=False)
+    try:
+        cm = pool._checkout_slot("d")
+        cm.__enter__()
+        cm.__exit__(ValueError, ValueError("dirty"), None)
+        rep_abort = audit_mode._execute_pool_audit(pool, mini_ws / ".staging", "scripts/m.py", ["f"], [], ["tests/test_m.py"], lambda *_a: (1, 0.01), 0.8, 1.0, 5.0, time.perf_counter())
+        assert rep_abort.passed is False and rep_abort.baseline_passed is False
+        mut = audit_mode.generate_audit_mutants("scripts/m.py", m_src)[0]
+        _, ex_e, _ = pool.evaluate_mutants("scripts/m.py", [mut], ["tests/test_m.py"], lambda *_a: (0, 0.01), 1.0, 0.0, time.perf_counter() - 1.0)
+        assert ex_e is True
+        _ = pool._slot_queue.get_nowait()
+        pool._slot_queue.put(audit_mode._WorkerSlot(-1, mini_ws, mini_ws))
+        with pytest.raises(RuntimeError):
+            pool._checkout_slot("u").__enter__()
+        pool._closed = True
+        pool._discard_and_replace_dirty_slot(audit_mode._WorkerSlot(0, mini_ws / "slot_dummy" / "ws", mini_ws))
+    finally:
+        pool._closed = False
+        pool.close()
+    with pytest.raises(RuntimeError):
+        pool._checkout_slot("c").__enter__()
+
+
+def test_c053_gt14_targets_kwargs_and_cov_totals(tmp_path: Path) -> None:
+    """[C-053] Verify gt14_probes target collection, mirror kwargs, env PYTHONPATH, and cov extraction."""
+    ws = tmp_path / "gt14_ws"
+    (ws / ".staging" / "tests" / "__pycache__").mkdir(parents=True)
+    (ws / ".staging" / "tests" / "test_s.py").write_text("def test_s(): assert True\n", encoding="utf-8")
+    (ws / ".staging" / "tests" / "__pycache__" / "test_c.py").write_text("", encoding="utf-8")
+    assert len(gt14_probes._collect_pytest_targets(ws / "tests", ws)) == 1
+    (ws / "tests" / "__pycache__").mkdir(parents=True)
+    (ws / "tests" / "test_del.py").write_text("", encoding="utf-8")
+    (ws / "tests" / "__pycache__" / "test_pc.py").write_text("", encoding="utf-8")
+    (ws / ".staging" / ".deleted_files.json").write_text('["tests/test_del.py"]', encoding="utf-8")
+    assert len(gt14_probes._collect_pytest_targets(ws / "tests", ws)) == 1
+    assert gt14_probes._collect_overlay_test_files(ws, ws / ".staging") == [ws / ".staging" / "tests" / "test_s.py"]
+    assert gt14_probes._build_nvme_mirror_kwargs(ws / ".staging", "l1", None)["lane_id"] == "l1"
+    assert "lane_id" not in gt14_probes._build_nvme_mirror_kwargs(ws / ".staging", None, None)
+    env_no_pp: Dict[str, str] = {}
+    _, _, _, _, bt_d = gt14_probes._prepare_pytest_execution(ws, ws / "tests", [], env_no_pp)
+    gt14_probes.safe_rmtree(bt_d)
+    assert "PYTHONPATH" in env_no_pp
+    bad_cov, emp_cov = tmp_path / "bad_c.json", tmp_path / "emp_c.json"
+    bad_cov.write_text("{", encoding="utf-8")
+    emp_cov.write_text('{"totals":{}}', encoding="utf-8")
+    assert gt14_probes._extract_cov_totals_simple(bad_cov) == {} and gt14_probes._extract_cov_totals_simple(emp_cov) == {}
+    assert gt14_probes._format_parsed_pytest_outcome({"passed": 0, "failed": 0, "skipped": 0}, 0, Path("tests"), 0.1)["passed"] is False
+
+
+def test_c053_gt14_subprocess_and_probe_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-053] Verify gt14_probes subprocess error fallbacks, QBM error handling, and skipped ast_guard metrics."""
+    ws = tmp_path / "gt14_run"
+    (ws / "tests").mkdir(parents=True)
+    (ws / "tests" / "test_x.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(benchmark_and_vibe, "subprocess", types.SimpleNamespace(run=lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom"))))
+    res_err = gt14_probes.run_benchmark_suite_impl(types.SimpleNamespace(workspace_root=ws), "tests", root_dir=ws)
+    assert res_err["executed"] is False and "boom" in res_err["details"]
+    assert gt14_probes._run_quality_baseline_probe(ws, ws / ".staging", {}, None, lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("qb_err")))["status"] == "ERROR"
+    assert gt14_probes._extract_probe_live_metrics(ws, ws / ".staging", {"ast_guard": {"skipped": True}, "rsi_verify": {"delta_k": 0, "fitness_q": 90.0}}, None, False)[0].get("monkeypatch_density") is None
+
+
+def test_c053_gt14_bundle_specs_qbm_and_rsi_dispatch(tmp_path: Path) -> None:
+    """[C-053] Verify gt14_probes bundle mutation spec exclusions, QBM dispatch, and RSI verify dispatch."""
+    ws, stg = tmp_path / "gt14_b", tmp_path / "gt14_b" / ".staging"
+    (stg / "docs").mkdir(parents=True)
+    (stg / "scripts" / "schemas").mkdir(parents=True)
+    (stg / "docs" / "d.py").write_text("x=1\n", encoding="utf-8")
+    (stg / "scripts" / "schemas" / "s.py").write_text("y=1\n", encoding="utf-8")
+    assert gt14_probes._build_bundle_mutation_specs(ws, stg, [stg / "docs" / "d.py", stg / "scripts" / "schemas" / "s.py"], types.SimpleNamespace(load_manifest=lambda _r: {})) == []
+    assert gt14_probes._run_bundle_mutation_audit(ws, stg, [stg / "docs" / "d.py"], lambda _r, n, **_k: types.SimpleNamespace(load_manifest=lambda _x: {}) if n == "platform_runner" else types.SimpleNamespace(), None) is None
+    assert gt14_probes._supports_no_cache_kwarg(123) is False
+    assert gt14_probes._invoke_qbm_live_measure(ws, lambda *_a, **_k: types.SimpleNamespace(), None) is None
+    assert gt14_probes._invoke_qbm_live_measure(ws, lambda *_a, **_k: types.SimpleNamespace(measure_live_pytest_metrics=lambda workspace_root, with_coverage: {"ok": 1}), None) == {"ok": 1}
+    assert gt14_probes._invoke_rsi_verify_for_bundle(types.SimpleNamespace(verify_ecosystem=lambda **_k: {"status": "OK"}), ws, False, None, None, None, None, False)["status"] == "OK"
+    assert gt14_probes._auto_resolve_bundle_diff_and_mut(ws, stg, True, True, False, None, None, lambda *_a, **_k: types.SimpleNamespace(), None) == (False, None)

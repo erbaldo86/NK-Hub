@@ -2402,3 +2402,72 @@ def test_r0_dast_hub_skip_appsec_and_mcp_allow_gov_overlay(tmp_path: Path) -> No
     cmd_on = rt._cmd_dast_sandbox({"verify_holdout": True, "allow_governance_overlay": True}, tmp_path, "lane_x")
     cmd_off = rt._cmd_dast_sandbox({"verify_holdout": True, "allow_governance_overlay": False}, tmp_path, "lane_x")
     assert ("allow_governance_overlay" in props, "--allow-governance-overlay" in cmd_on, "--allow-governance-overlay" in cmd_off) == (True, True, False)
+
+
+def test_c063_session_state_delegates_staging_and_baseline(tmp_path: Path) -> None:
+    """[C-063] Verify session_state baseline parsing, clean staging hash, coherence, and isolated writes."""
+    ws = tmp_path / "ss_1"
+    (ws / ".staging" / "__pycache__").mkdir(parents=True)
+    (ws / ".staging" / ".gitkeep").write_text("", encoding="utf-8")
+    (ws / ".staging" / "__pycache__" / "m.pyc").write_bytes(b"x")
+    assert _sh_state._extract_baseline_pair({"metrics": {"unit_tests_pass_pct": 92.5}, "total_tests": 4}) == (4, 92.5)
+    assert _sh_state._compute_staging_state_sha256(ws) == hashlib.sha256(b"CLEAN_STAGING").hexdigest()
+    assert _sh_state._has_dirty_staging_inprocess(ws) is True
+    (ws / ".staging" / "__pycache__" / "m.pyc").unlink()
+    assert _sh_state._has_dirty_staging_inprocess(ws) is False
+    assert _sh_state.verify_anchor_commit_train_coherence(ws, {"seq": 0})["status"] == "GENESIS"
+    assert _sh_state.classify_lane_staging_rel(ws, ".staging/lanes/l1/a.py", ["c1"]) == "EXTERNAL_CONCURRENT"
+    assert _sh_state.resolve_lane_prod_counterpart(ws, ".staging/lanes/l1/scripts/a.py") == (ws / "scripts" / "a.py").resolve()
+    sess_d = ws / "nk_tracking" / "sessions" / "c1"
+    assert _sh_state.write_session_isolated_files(ws, sess_d, "st.json", b"{}") == (sess_d / "st.json").resolve()
+
+
+def test_c063_session_state_orch_lanes_memo_and_prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-063] Verify session_state orch tree active CIDs, inactive lanes, prune empty, and SHA memo hit."""
+    import time
+
+    ws = tmp_path / "ss_2"
+    (ws / "nk_tracking").mkdir(parents=True)
+    (ws / "nk_tracking" / "orch_tree_bad.json").write_text("{bad", encoding="utf-8")
+    (ws / "nk_tracking" / "orch_tree_ok.json").write_text(json.dumps({"cid": "cid_other"}), encoding="utf-8")
+    la_dir = tmp_path / "la_dir"
+    (la_dir / "nk_hub").mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(la_dir))
+    monkeypatch.setenv("XDG_DATA_HOME", str(la_dir))
+    assert _sh_state._collect_orch_tree_active_cids(ws, filter_cids={"cid_want"}) == set()
+    (ws / ".staging" / "lanes").mkdir(parents=True)
+    (ws / ".staging" / "lanes" / "registry.json").write_text(json.dumps({"lanes": {"l1": {"active": False, "owner_cid": "c1"}}}), encoding="utf-8")
+    assert _sh_state._collect_active_lane_cids(ws) == set()
+    assert _sh_state.prune_session_tracking_dirs(ws, max_sessions=0) == []
+    bad_memo = tmp_path / "bad_memo.json"
+    bad_memo.write_text("{bad", encoding="utf-8")
+    assert _sh_state._read_handoff_memo_locked(bad_memo) == {}
+    (ws / "a.py").write_text("X = 1\n", encoding="utf-8")
+    old_t = time.time() - 10.0
+    os.utime(ws / "a.py", (old_t, old_t))
+    sha1 = _sh_state._compute_workspace_state_sha256(ws)
+    sha2 = _sh_state._compute_workspace_state_sha256(ws)
+    assert sha1 == sha2
+
+
+def test_c063_session_state_git_dirty_and_baseline_diag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-063] Verify _check_git_dirty_fast error paths and resolve_baseline_verification_source fallbacks."""
+    ws = tmp_path / "ss_3"
+    ws.mkdir()
+    assert _sh_state._check_git_dirty_fast(ws, "git") == (False, None)
+    (ws / ".git").mkdir()
+    fake_sp = SimpleNamespace(DEVNULL=-3, check_output=lambda *_a, **_k: (_ for _ in ()).throw(OSError("no git")))
+    monkeypatch.setattr(_handoff_mod, "subprocess", fake_sp)
+    monkeypatch.setattr(_sh_state, "subprocess", fake_sp)
+    assert _sh_state._check_git_dirty_fast(ws, "git") == (False, None)
+    diag_p = ws / "nk_tracking" / "diagnostics" / "pytest_iso_last.json"
+    diag_p.parent.mkdir(parents=True)
+    diag_p.write_text(json.dumps({"mirror_dir": "/tmp/other_repo_xyz", "exit_code": 0, "passed": 5, "success": True}), encoding="utf-8")
+    assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"
+    diag_p.write_text("{bad", encoding="utf-8")
+    assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"
+    bl_p = ws / "nk_tracking" / "quality_baseline.json"
+    bl_p.write_text("{bad", encoding="utf-8")
+    assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"
+    bl_p.write_text("{}", encoding="utf-8")
+    assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"

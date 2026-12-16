@@ -26,6 +26,7 @@ except ImportError:
 import _internal.ast_guard_validator as agv_models  # noqa: E402
 from _internal.ast_guard_validator import (  # noqa: E402
     cli_helpers as agv_cli,
+    quality_diff_rules as qd_rules,
     sast_checker as sast_mod,
     scope_checker as sc_chk,
     signature_collector as sig_col_mod,
@@ -34,6 +35,7 @@ import _internal.dast_sandbox_runner as dast_pkg  # noqa: E402
 from _internal.dast_sandbox_runner import (  # noqa: E402
     e2e_and_audit as dast_ea,
     e2e_pytest_helpers as dast_ep,
+    holdout_ast_guard as dast_hag,
     holdout_verify as dast_hv,
     sandbox_fs as dast_sfs,
     staging_overlay as dast_so,
@@ -92,7 +94,7 @@ class StubAsyncTimeoutProc:
 
     async def communicate(self) -> Tuple[bytes, bytes]:
         if self._mode != "ok":
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.25 if self._mode == "to" else 0.05)
         return b"ok_out", b""
 
     def kill(self) -> None:
@@ -505,7 +507,7 @@ def test_c047_win32_job_and_fuzzer_watchdog(tmp_path: Path, monkeypatch: pytest.
     for mode in ("ok", "fail_assign", "to", "oom"):
         t_seq = iter([0.0, 0.0, 0.02, 5.0, 5.1] if mode == "to" else [0.0, 0.0, 0.01, 0.02, 0.03])
         proc_obj = StubAsyncFuzzProc() if mode == "ok" else StubAsyncTimeoutProc(mode)
-        fake_aio = types.SimpleNamespace(subprocess=types.SimpleNamespace(PIPE=-1, DEVNULL=-3), create_subprocess_exec=lambda *_a, _p=proc_obj, **_k: asyncio.sleep(0, result=_p), sleep=lambda _s: asyncio.sleep(0.005), create_task=asyncio.create_task, CancelledError=asyncio.CancelledError)
+        fake_aio = types.SimpleNamespace(subprocess=types.SimpleNamespace(PIPE=-1, DEVNULL=-3), create_subprocess_exec=lambda *_a, _p=proc_obj, **_k: asyncio.sleep(0, result=_p), sleep=lambda _s: asyncio.sleep(0), create_task=asyncio.create_task, CancelledError=asyncio.CancelledError)
         ep_map = {
             "asyncio": fake_aio, "subprocess": fake_sub, "sys": types.SimpleNamespace(platform="win32"), "_HAS_PSUTIL": False,
             "_create_kill_on_close_job": lambda *_a: 11, "_assign_pid_to_job": lambda *_a, _ok=(mode != "fail_assign"): _ok,
@@ -535,3 +537,109 @@ def test_c048_dast_tri_state_strict_ci_and_port_subst(tmp_path: Path, monkeypatc
     rc_cli = dast_pkg.main(["--overlay-staging", str(ws), "--strict-ci", "--no-cache", "--json"])
     cli_out = json.loads(capsys.readouterr().out)
     assert (rc_cli, cli_out["strict_ci"], cli_out["status"]) == (1, True, "FAIL")
+
+
+def test_c048_hag_const_eval_and_alias_edges() -> None:
+    """[C-048] Verify holdout_ast_guard constant folding and pytest alias map edge cases."""
+    assert dast_hag._attr_chain(ast.parse("f().attr", mode="eval").body) == ""
+    assert dast_hag._resolve_aliased_chain(ast.parse("f().attr", mode="eval").body, {"f": "pytest"}) == ""
+    assert dast_hag._build_pytest_alias_map(ast.parse("import os\nfrom pytest import *\n")) == {}
+    assert dast_hag._eval_const_node(ast.parse("len(123)", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("not x", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("not True", mode="eval").body) == (True, False)
+    assert dast_hag._eval_const_node(ast.parse("[x]", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("{[1]}", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("{**d}", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("{1: x}", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("{[1]: 1}", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("1 + x", mode="eval").body) == (False, None)
+    assert dast_hag._eval_const_node(ast.parse("1 == 2 == 2", mode="eval").body) == (True, False)
+
+
+def test_c048_hag_tautology_empty_seq_and_except_swallow() -> None:
+    """[C-048] Verify tautological isinstance/len asserts, empty sequences, and exception swallowing checks."""
+    assert dast_hag._is_tautological_assert(ast.parse("assert isinstance(1, (int, str))").body[0]) is True
+    assert dast_hag._is_tautological_assert(ast.parse("assert isinstance(1, [int])").body[0]) is False
+    assert dast_hag._is_tautological_assert(ast.parse("assert len(1)").body[0]) is False
+    assert dast_hag._is_empty_const_seq(ast.parse("set()", mode="eval").body) is True
+    assert dast_hag._is_empty_const_seq(ast.parse("range(0)", mode="eval").body) is True
+    assert dast_hag._is_empty_const_seq(ast.parse("range(2)", mode="eval").body) is False
+    assert dast_hag._is_empty_const_seq(ast.parse("range(3, 1)", mode="eval").body) is True
+    assert dast_hag._is_empty_const_seq(ast.parse("range(1, 3)", mode="eval").body) is False
+    assert dast_hag._is_empty_const_seq(ast.parse("foo()", mode="eval").body) is False
+    assert dast_hag._exc_type_swallows(ast.parse("pkg.Exception", mode="eval").body) is True
+    assert dast_hag._exc_type_swallows(ast.parse("(ValueError, KeyError)", mode="eval").body) is False
+    assert dast_hag._exc_type_swallows(ast.parse("(ValueError, Exception)", mode="eval").body) is True
+    assert dast_hag._exc_type_swallows(ast.parse("get_exc()", mode="eval").body) is False
+
+
+def test_c048_hag_compound_blocks_for_while_with_match() -> None:
+    """[C-048] Verify holdout_ast_guard traversal across for, while, with, match, and early return."""
+    src1 = (
+        "def f1(x, ctx, v):\n"
+        "    for i in [1]:\n"
+        "        assert x == 1\n"
+        "    while True:\n"
+        "        assert x == 2\n"
+        "        break\n"
+        "    while False:\n"
+        "        assert x == 3\n"
+        "    with ctx():\n"
+        "        assert x == 4\n"
+        "    match v:\n"
+        "        case 1:\n"
+        "            assert x == 5\n"
+    )
+    src2 = "def f2(ctx):\n    with ctx():\n        return\n"
+    assert dast_hag._count_asserts_and_tautologies(ast.parse(src1).body[0])[0] == 4
+    assert dast_hag._count_asserts_and_tautologies(ast.parse(src2).body[0])[2] == 0
+
+
+def test_c048_hag_pytestmark_helpers_and_unchanged_markers() -> None:
+    """[C-048] Verify pytestmark list, empty_parametrize, and preserved test/helper decorators."""
+    prod_src = (
+        "import pytest\n"
+        "pytestmark = pytest.mark.skip\n"
+        "def _h_no_a():\n    return 1\n"
+        "@my_dec\ndef _h_ok(x):\n    assert x == 1\n"
+        "class TestA:\n"
+        "    def helper(self):\n        pass\n"
+        "    @pytest.mark.skip\n    @my_dec\n    def test_a(self):\n        assert 1 == x\n"
+    )
+    sb_src = (
+        "import pytest\n"
+        "pytestmark: list = [pytest.mark.skip, pytest.mark.other, pytest.mark.parametrize('a', argvalues=[])]\n"
+        "def _h_no_a():\n    return 1\n"
+        "@my_dec\ndef _h_ok(x):\n    assert x == 1\n"
+        "class TestA:\n"
+        "    def helper(self):\n        pass\n"
+        "    @pytest.mark.skip\n    @my_dec\n    @pytest.mark.parametrize('a', argvalues=[])\n    def test_a(self):\n        assert 1 == x\n"
+    )
+    viols = dast_hag.compare_test_file_anti_weakening(prod_src, sb_src, "tests/test_x.py")
+    assert any("pytestmark:empty_parametrize" in v for v in viols)
+    assert any("decorator:empty_parametrize" in v for v in viols)
+    assert not any("helper_weakened" in v for v in viols)
+
+
+def test_c045_qd_pure_eval_nesting_cc_and_asserts() -> None:
+    """[C-045] Verify quality_diff_rules pure constant folding, max nesting, control CC, and logical asserts."""
+    assert qd_rules._eval_pure_const_node(ast.parse("1 == x", mode="eval").body) == (False, None)
+    assert qd_rules._eval_pure_const_node(ast.parse("-1", mode="eval").body) == (True, -1)
+    assert qd_rules._eval_pure_const_node(ast.parse("~1", mode="eval").body) == (False, None)
+    fn_src = (
+        "@other_dec\n"
+        "@pytest.mark.parametrize('a', [1, 2])\n"
+        "def test_x(a, items):\n"
+        "    def inner():\n"
+        "        pass\n"
+        "    with open('f') as fh:\n"
+        "        y = [i for i in items if i]\n"
+        "    with pytest.raises(ValueError):\n"
+        "        raise ValueError()\n"
+        "    assert a and y\n"
+    )
+    fn = ast.parse(fn_src).body[0]
+    assert qd_rules.compute_max_nesting(fn) == 1
+    assert qd_rules.compute_test_control_cc(fn) == 5
+    assert qd_rules.count_unpacked_logical_asserts(fn) == 3
+    assert qd_rules._count_parametrize_cases(fn) == 2

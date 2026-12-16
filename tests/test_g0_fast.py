@@ -2153,6 +2153,24 @@ def test_c009_lane_leases_2pc_dot_tmp_and_guards(tmp_path: Path) -> None:
         ll._find_free_loopback_port(39500, 39501, 0, 2, {39500, 39501})
 
 
+def test_c009_lane_leases_dot_tmp_clock_skew(tmp_path: Path) -> None:
+    """[C-009] Verifica tolleranza skew negativo NTFS (-1.0s) su is_active_2pc_dot_tmp."""
+    from _internal.nk_common import lane_leases as ll, lane_registry as lr
+
+    repo_2pc, reg_2pc = tmp_path / "repo_skew", tmp_path / "reg_skew.json"
+    (repo_2pc / "scripts").mkdir(parents=True)
+    lr.register_lane(repo_2pc, "l_skew", "cid_o", declared_write_set=["scripts/a.py"], base_repo_seq=0)
+    ll.register_runtime_lease(repo_2pc, lane_id="l_skew", pid=os.getpid(), registry_path=reg_2pc)
+    dot_2pc = repo_2pc / "scripts" / ".staging_a.py.tx_abc.tmp"
+    dot_2pc.write_text("x=1\n", encoding="utf-8")
+    st_m = os.lstat(str(dot_2pc)).st_mtime
+    assert (
+        ll.is_active_2pc_dot_tmp(dot_2pc, repo_2pc, now_ts=st_m - 0.5, registry_path=reg_2pc),
+        ll.is_active_2pc_dot_tmp(dot_2pc, repo_2pc, now_ts=st_m - 1.0, registry_path=reg_2pc),
+        ll.is_active_2pc_dot_tmp(dot_2pc, repo_2pc, now_ts=st_m - 1.5, registry_path=reg_2pc),
+    ) == (True, True, False)
+
+
 def test_c009_lane_registry_claim_preconditions_and_permissions(tmp_path: Path) -> None:
     """[C-009] Copre lane_registry authorize_lane_child, refresh_lane_claim e _verify_claim_preconditions errors."""
     from _internal.nk_common import lane_registry as lr_m

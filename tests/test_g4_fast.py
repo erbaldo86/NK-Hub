@@ -1768,3 +1768,24 @@ def test_wv4_appsec_doctor_branch_edges_and_nothing_to_install() -> None:
     rep_posix = doc.check_appsec_environment(which_fn=lambda n: None if n == "gitleaks" else f"/usr/bin/{n}", os_name="posix")
     res_git_note = doc.install_appsec_tools(rep_posix, confirm_install=True, which_fn=lambda _n: None, isatty_fn=lambda: True)
     assert (res_git_note["status"], res_git_note["passed"], len(res_git_note["notes"])) == ("UNVERIFIED", None, 1)
+
+
+def test_c045_qd_transitive_helpers_exemptions_and_lazy_getattr() -> None:
+    """[C-045] Verify cyclic transitive helper resolution, anti-megatest exemptions, and lazy __getattr__."""
+    h_src = "def _h1():\n    return _h2() + _h3()\ndef _h2():\n    return _h3() + _h1()\ndef _h3():\n    return 1\n"
+    helpers = qd_rules._collect_local_helpers(ast.parse(h_src), h_src.splitlines())
+    assert qd_rules._collect_transitive_helpers({"_h1"}, helpers) == {"_h1", "_h2", "_h3"}
+    mod_src = (
+        "import pytest\n"
+        "@pytest.fixture\ndef fx():\n    return 1\n"
+        "def _bad_h(x):\n    assert x == 1\n"
+        "class TestA:\n    def test_m(self, fx):\n        _bad_h(fx)\n        assert fx == 1\n"
+    )
+    viols = qd_rules.check_test_file_anti_megatest(
+        ast.parse(mod_src), mod_src, ".staging/tests/test_x.py",
+        exemptions=["bad_no_colons", "tests/test_x.py::TestA::test_m", "tests/test_x.py::_bad_h"],
+    )
+    assert viols == []
+    assert callable(qd_rules.find_silent_except_handlers)
+    with pytest.raises(AttributeError):
+        getattr(qd_rules, "_NO_SUCH_QD_ATTR_XYZ")

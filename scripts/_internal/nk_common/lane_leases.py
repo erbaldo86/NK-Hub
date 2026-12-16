@@ -383,7 +383,7 @@ def is_active_2pc_dot_tmp(
     except OSError:
         return False
     age_s = (time.time() if now_ts is None else float(now_ts)) - float(st.st_mtime)
-    if age_s < 0.0 or age_s >= float(max_age_sec):
+    if age_s < -1.0 or age_s >= float(max_age_sec):
         return False
     try:
         rel_target = (fpath.parent / target_name).resolve().relative_to(Path(root).resolve()).as_posix()

@@ -2189,3 +2189,143 @@ def test_c034_adr_scan_skip_lanes_and_ext_canary_tsc_smoke(tmp_path: Path, monke
     rem_ok = tgd.clean_empty_sentinel_children(sent_d)
     rem_miss = tgd.clean_empty_sentinel_children(tmp_path / "missing_sent_gc")
     assert (rem_ok, rem_miss, (sent_d / "empty_sub").exists()) == ([keep_f], [], False)
+
+
+def test_g3_fast_sc_ports_parsers_and_ext_norms(tmp_path: Path) -> None:
+    """[C-035] Verify safe_cleanup_dev_servers port parsing, ext workspace norms, and netstat/ss line parsing."""
+    import _internal.safe_cleanup_dev_servers as sc_mod
+
+    assert sc_mod._append_valid_port([], 0) is False
+    assert sc_mod.parse_ports_arg([object(), 8000], strict=False) == [8000]
+    with pytest.raises(ValueError):
+        sc_mod.parse_ports_arg([99999], strict=True)
+    with pytest.raises(ValueError):
+        sc_mod.parse_ports_arg("   ", strict=True)
+    with pytest.raises(ValueError):
+        sc_mod.parse_ports_arg([], strict=True)
+    (tmp_path / "NK Proget" / "Locale").mkdir(parents=True)
+    (tmp_path / "NK_External_Projects").mkdir()
+    (tmp_path / "NK_Hub").mkdir()
+    assert len(sc_mod._iter_external_workspace_norms(tmp_path / "NK_Hub")) >= 2
+    assert sc_mod._parse_scan_line_pairs("TCP bad 0.0.0.0:0 LISTENING 123") == []
+    assert sc_mod._parse_scan_line_pairs("TCP 127.0.0.1:bad 0.0.0.0:0 LISTENING 123") == []
+    assert sc_mod._parse_scan_line_pairs("LISTEN 0 128") == []
+    assert sc_mod._parse_scan_line_pairs('LISTEN 0 128 127.0.0.1:bad users:(("py",pid=9,fd=3))') == []
+    assert sc_mod._parse_scan_line_pairs("OTHER LINE") == []
+
+
+def test_g3_fast_sc_proc_info_workspace_and_filters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-035] Verify proc info readers, workspace path matchers, and POSIX target process filters."""
+    import _internal.safe_cleanup_dev_servers as sc_mod
+
+    assert sc_mod._safe_psutil_proc_exe(SimpleNamespace(exe=lambda: (_ for _ in ()).throw(PermissionError("deny")))) == ""
+    self_info = sc_mod._read_linux_proc_info(os.getpid())
+    assert self_info is None or isinstance(self_info, tuple)
+    assert sc_mod._read_linux_proc_info(99999999) is None
+    assert sc_mod._call_target_fn(lambda pid, ws: pid == 5, 5, tmp_path, True) is True
+    assert sc_mod._matches_workspace_paths("sshd", "/usr/sbin/sshd", "", "", tmp_path) is False
+    ext_ws = tmp_path / "NK_External_Projects" / "demo"
+    ext_ws.mkdir(parents=True)
+    monkeypatch.setattr(sc_mod, "_workspace_root", tmp_path / "NK_Hub")
+    ext_real = os.path.realpath(str(ext_ws)).lower().replace("/", "\\")
+    assert sc_mod._matches_workspace_paths("python", f"python {ext_real}/app.py", ext_real, "", None, strict_scope=False) is True
+    assert sc_mod.is_target_workspace_process(0) is False
+    monkeypatch.setattr(sc_mod, "_HAS_PSUTIL", False)
+    monkeypatch.setattr(sc_mod.sys, "platform", "linux")
+    assert sc_mod.is_target_workspace_process(99999999) is False
+    assert sc_mod._query_win32_cim_processes([1234]) == {}
+
+
+def test_g3_fast_sc_scan_netstat_and_terminate(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-035] Verify netstat/ss listener filtering, terminate sleep pacing, and cleanup text rendering."""
+    import _internal.safe_cleanup_dev_servers as sc_mod
+
+    ws = tmp_path / "sc_ws"
+    ws.mkdir()
+    cur = os.getpid()
+    fake_ss = f'LISTEN 0 128 127.0.0.1:8000 users:(("py",pid={cur},fd=3))\nLISTEN 0 128 127.0.0.1:9999 users:(("py",pid=88888,fd=3))\n'
+    assert sc_mod._scan_netstat_listening_pids(port_set={8000}, workspace_root=ws, platform_name="linux", run_sub_fn=lambda *_a, **_k: fake_ss) == set()
+    monkeypatch.setattr(sc_mod.subprocess, "check_output", lambda *_a, **_k: "")
+    assert sc_mod._scan_netstat_listening_pids(port_set={8000}, workspace_root=ws, platform_name="linux") == set()
+    slept: List[float] = []
+    assert sc_mod._terminate_target_pids({10, 20}, False, lambda p: p == 10, SimpleNamespace(sleep=slept.append)) == [10]
+    assert slept == [0.3]
+    sc_mod._print_cleanup_text([8000], {10, 20}, [10], True)
+    sc_mod._print_cleanup_text([8000], {10, 20}, [10], False)
+    out = capsys.readouterr().out
+    assert "[DRY-RUN]" in out
+    assert "ERRORE" in out
+
+
+def test_g3_fast_sc_kill_tree_and_cli_ports(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-035] Verify kill_pid_tree POSIX fallback and CLI bad-port validation in JSON and text modes."""
+    import _internal.safe_cleanup_dev_servers as sc_mod
+
+    assert sc_mod._kill_single_child(SimpleNamespace()) is None
+    bad_ps = SimpleNamespace(Process=lambda _p: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert sc_mod._kill_psutil_tree(bad_ps, 99999999) is False
+    monkeypatch.setattr(sc_mod.os, "kill", lambda *_a: (_ for _ in ()).throw(ProcessLookupError()))
+    assert sc_mod.kill_pid_tree(99999999, psutil_mod=bad_ps, platform_name="linux") is False
+    assert sc_mod.main(["--ports", "bad_port", "--json"]) == 2
+    out_j = json.loads(capsys.readouterr().out)
+    assert out_j["status"] == "ERROR"
+    assert sc_mod.main(["--ports", "bad_port"]) == 2
+
+
+def test_g3_fast_hv_scope_metadata_and_faststat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-034] Verify handoff_verify overlay root resolution, metadata scan exclusions, and faststat fallback."""
+    import tempfile
+
+    assert hv._resolve_overlay_hub_root(tmp_path / ".staging" / "lanes" / "l1" / "scripts") == tmp_path
+    ws = tmp_path / "hv_ws"
+    (ws / "nk_tracking" / "anchor").mkdir(parents=True)
+    (ws / "nk_tracking" / "anchor" / "skip.txt").write_text("x", encoding="utf-8")
+    (ws / "nk_tracking" / "active_context.md").write_text("x", encoding="utf-8")
+    assert hv._scan_tracked_metadata(ws) == {}
+    assert hv._scan_tracked_metadata(tmp_path / "missing_ws") == {}
+    norm = os.path.realpath(str(ws)).lower().replace("/", "\\").rstrip("\\")
+    sha16 = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+    cache_path = Path(tempfile.gettempdir()) / "nk_diagnostics" / f"handoff_faststat_{sha16}.json"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text("{bad", encoding="utf-8")
+    try:
+        assert hv._resolve_live_state_sha256(ws, lambda _r: "a" * 64) == ("a" * 64, "COLD_DEEP_HASH")
+    finally:
+        cache_path.unlink(missing_ok=True)
+    assert hv._resolve_scope_candidate(tmp_path / "NK Proget" / "Online" / "app") is None
+    monkeypatch.setattr(hv, "Path", lambda _x: SimpleNamespace(resolve=lambda: (_ for _ in ()).throw(OSError("bad"))))
+    assert hv._resolve_scope_candidate("bad_path") is None
+    assert hv._is_under_external_root(tmp_path, [tmp_path]) is False
+
+
+def test_g3_fast_hv_anchor_tail_fallback_and_staging_sigs(tmp_path: Path) -> None:
+    """[C-034] Verify handoff_verify anchor tail parsing, fallback prompt lookup, and staging drift matching."""
+    emp, ws_only = tmp_path / "emp.jsonl", tmp_path / "ws_only.jsonl"
+    emp.write_text("", encoding="utf-8")
+    ws_only.write_text("   \n", encoding="utf-8")
+    assert hv._read_anchor_tail_cid(emp) is None
+    assert hv._read_anchor_tail_cid(ws_only) is None
+    assert hv._inspect_anchor_tail(tmp_path, "bad!cid") == (None, False)
+    proj, hub = tmp_path / "hv_p", tmp_path / "hv_h"
+    (hub / "nk_tracking" / "handoff").mkdir(parents=True)
+    fb = hub / "nk_tracking" / "handoff" / "next_session_prompt.md"
+    fb.write_text("ok", encoding="utf-8")
+    assert hv._find_fallback_prompt_file(proj, hub) == fb
+    assert hv._find_fallback_prompt_file(proj, proj) is None
+    assert hv._has_staging_drift([{"rel_path": ".staging/a.py", "sha256": "a" * 64}], {"staging_dirty": True, "staging_entries": [{"rel_path": ".staging/a.py", "sha256": "a" * 64}]}) is False
+    assert hv._has_staging_drift([".staging/a.py"], {"staging_dirty": True, "staging_entries": [".staging/a.py"]}) is False
+
+
+def test_g3_fast_hv_v2_firewall_drifts_and_pool(tmp_path: Path) -> None:
+    """[C-034] Verify handoff_verify anchor corruption drift, V2 firewall violations, and envelope checks."""
+    (tmp_path / "nk_tracking" / "anchor").mkdir(parents=True)
+    (tmp_path / "nk_tracking" / "anchor" / "session_anchor.jsonl").write_text("{bad\n", encoding="utf-8")
+    dr: List[str] = []
+    hv._check_anchor_cid_drift(tmp_path, {}, "c1", (), dr)
+    assert dr == ["ANCHOR_CORRUPTED"]
+    assert hv._read_handoff_input(tmp_path, None, None, None, hub_root=tmp_path) == (None, "EMPTY_OR_MISSING_HANDOFF")
+    assert hv._build_v2_repo_specs(tmp_path, {}, {"ecosystem_repos": ["not_dict"]}, {}) == []
+    assert hv._resolve_session_start(tmp_path, "cid1", "", "cid1", None, {}, SimpleNamespace(_read_fastguard_session_start_ns=lambda _r, _c: 999), lambda _x: 0, lambda *_a: 0) == 999
+    assert hv._check_v2_firewall(0.0, "x", "PASSIVE_STANDBY", "prompt", lambda *_a, **_k: ([{"code": "AP-14"}], {}), lambda *_: [])["reason"] == "FIREWALL_VIOLATION"
+    assert hv._check_v2_firewall(0.0, "x", "PASSIVE_STANDBY", "prompt", lambda *_a, **_k: ([], {"v2_verified": True, "v2_mode": "PASSIVE_STANDBY"}), lambda *_: [{"code": "AP-12"}])["reason"] == "V2_PASSIVE_CONTENT_VIOLATION"
+    assert hv._verify_v2_envelope(0.0, "x", {"payload": {}}, tmp_path, tmp_path, None, None, "prompt", lambda *_a, **_k: ([{"code": "AP-14"}], {}), lambda *_: [])["reason"] == "FIREWALL_VIOLATION"
