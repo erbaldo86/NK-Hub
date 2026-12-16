@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio  # noqa: F401
 import contextlib
 import hashlib
 import json

@@ -255,7 +255,7 @@
     "stress/test_g4_stress.py": "1676b6433ae9389b02242a80c9e739b5d96a83783c11d5aff8a1972084d4321d",
     "stress/test_g5_stress.py": "3280a0f7fa9df761f60a5d1c6dfde8b6efb158f64c99dc7cb317204b788106fc",
     "test_blind_verifier_fast.py": "ecb4c4fbc566b86acc61d9d3a1e6160ab0ff42854ca39d6c353f5b81bea6b5de",
-    "test_g0_fast.py": "390e56b9920fbb54ba259d7928e440c55bd1f951a7722ffd74bcea313bb3968d",
+    "test_g0_fast.py": "a11e028df9c7c25c27916ef9ab1ebae2c84966a7dda5ef66717b410b88b3c702",
     "test_g0_integration.py": "27e56498276238458d438e627ed0278f64e01f3fde03a60089c3ac4f8da1e34a",
     "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6",
     "test_g1_fast.py": "49ba19f22b977aad7aaad17314d76e69cdccbc6f0a5b1361a026450bd72147a9",
@@ -268,7 +268,7 @@
     "test_g2_hooks_gates_fast.py": "2d9dc520b6571b64f7a41756bc459f7732b0329098b8de30aad44353b95db4ff",
     "test_g2_integration.py": "496c6738529b43e6c32d3c2ed9467e0f0911253dc480d263611e07c672b84399",
     "test_g2_somega_integration.py": "1090c48fb5f4590c4eb277c853b93114058d7db46e3e401e8850636ff2ed1130",
-    "test_g3_fast.py": "749dd09840f32eaf834f4410592b8e18a06a7d815ec735e01d9f5db8d75f6215",
+    "test_g3_fast.py": "436e44f431ed2cc18de88f2021304175120dc859672bab8bf63d54aaa02a8bb6",
     "test_g3_integration.py": "0f393788a914a023037469dbe37c82f33f2e7a617f643196773f998aa2b0b265",
     "test_g4_fast.py": "cfd11d7d84a3fbf85c1bf92f71078268b1b690ae2f2f6aad13ef5a387e6a39c4",
     "test_g4_integration.py": "7ccb9c2b257040f94d4e371f124edf884e4c2d9e6e82f43a523cb19029a60c87",
@@ -282,7 +282,7 @@
     "test_qbm_v4_fast.py": "b2f31dd17a3bb46dfaa5049adf23ba365b736a7d73f3e3361a468c5b646530d0",
     "test_startup_optimization_fast.py": "0767d5d1ed89e443fd7c32ec6035c6f0aa3f622ff312fdcb781b3e8eb909df0c",
     "test_temp_gc_budget_fast.py": "41e96fdc45383191a8df2b796f602a47a766b45cf865f42e44106195a198dc33",
-    "test_temp_hygiene_fast.py": "d4bf67a118580c2e8b2c635489da0e368f562269adae4e5526f4404684a84d31",
+    "test_temp_hygiene_fast.py": "96008326e577add28128caf79edcb38e07787055ae6d80b5160fb28fb00ca16f",
     "test_vibe_eval_and_coverage_fast.py": "42bcfd3b63a7a75d45a8557d711acfa32e3fedd9501b5da30c7cb79b023a45c0",
     "test_w3a_adr_fast.py": "219ba4828c8262b832ea446f5e6f894186a34c4c74700f1335f967cfbb2ab25f",
     "test_w3a_eco_fast.py": "5d1820d344b5394f57db06c4cab967a6e1240c79ecee94bfcfa25df86b4ad9c2",
@@ -291,7 +291,7 @@
     "test_w3c_boundary_fast.py": "c28a60dcc06fe1a0253f39b4ca2c7ab8be4193bf3f32620bcedc8dda712c2417",
     "test_w5_redteam_adr_cow_fast.py": "c336ea184c4a3f3ce00c01a33d7d3f1b4467a0061cb51e611fb9a74a39dd3b11",
     "test_w5_redteam_boundary_fast.py": "322f150aa8b29da3e2c8ac947025fc32f2c18143bbd98ee9ca24c38d81b8dba8",
-    "test_w5_redteam_hooks_browser_fast.py": "1b0ef8de5d856e0bce24494f7a937724dc6ef03508c5cc3c8474f777e5365bfe",
+    "test_w5_redteam_hooks_browser_fast.py": "e5b191b99edc4f45ee7a14175ef8de194c34816688b4f9f3df30039a0334f0f3",
     "test_ws1_ws4_security_e2e_fast.py": "d9ac6db1192aa3a48cad909bc3d20861909d5d580f48a485b6caaa797f94b614",
     "test_ws1_ws4_security_e2e_integration.py": "06bcb9698b16d0fc6429e2cdf95382c54af81a02d7599ef815e6eb4c8aef59bb",
     "test_ws2_external_polyglot_e2e_fast.py": "4d5d78e053e56ac7fa28a054f6e97031dc0702c689cba3a1b75e5423f969f5ba",
@@ -299,9 +299,9 @@
     "test_ws3_temp_gc_e2e_fast.py": "8221e72b73b99f576860379ebdaa50773d63f2d28ea64cdcc6adf647c15932d1",
     "test_ws4b_ws6a_holdout_appsec_e2e_fast.py": "1ba5ae869f083020e4a2867abd752c1ac44060090d776a71ff61a50728547640",
     "test_ws5_hooks_3lane_adr_e2e_fast.py": "f9e535815315e62e760a64f310725e7251a6f4b90c327862b4fb50f61c6f8773",
-    "test_ws6b_browser_loopback_oracle_policy_fast.py": "592e1404bfa6457c0238ab752d7ce5bcc7530e26b7e9838a8a3873626ed07b52",
+    "test_ws6b_browser_loopback_oracle_policy_fast.py": "ea01f4ac0bfa6d2aec273898868fa3f492927b6277e52c370f4b064bd96ce262",
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "3e24c6e868090068874ccb1c6cda942b95213d528867089f48bfb818374901e9"
+  "combined_sha256": "08e033d858a4035898ea0e48ee99b7a3ac44dbd6380a265206eda539a751f180"
 }

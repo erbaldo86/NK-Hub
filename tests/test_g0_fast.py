@@ -1006,6 +1006,8 @@ def test_c009_cleanup_dev_servers_leases_kill_and_cli(tmp_path: Path, monkeypatc
     import _internal.safe_cleanup_dev_servers as cc
 
     ps_stub = FakePsutil(listen_conns=[(8000, 777), (8000, 888)])
+    monkeypatch.setattr(cc, "psutil", FakePsutil(listen_conns=[]))
+    monkeypatch.setattr(cc, "_HAS_PSUTIL", True)
     rep = json.loads(cc._format_cleanup_json(Path("C:/ws"), "la", True, True, [8000], {10}, [20], [8080], []))
     plan_res = cc._execute_cleanup_plan(tmp_path, "8000,8080", "la", True, True)
     calls: List[Dict[str, Any]] = []
@@ -2063,7 +2065,7 @@ def test_c009_lane_leases_runtime_port_and_reparse(tmp_path: Path) -> None:
     prot_pids = ll.get_protected_leased_pids(exclude_lane_id="other", exclude_repo_root=repo, registry_path=reg_a)
     assert ("cid_live" in active_ids, ll.release_runtime_lease(l_rec["lease_id"], registry_path=reg_a), 39200 <= port_l <= 39220, os.getpid() in prot_pids) == (True, True, True, True)
     assert (ll.is_active_2pc_dot_tmp(dot_tmp, repo, now_ts=1005.0, max_age_sec=15.0, registry_path=reg_a), ll.is_active_2pc_dot_tmp(dot_tmp, repo, now_ts=1020.0, max_age_sec=15.0, registry_path=reg_a)) == (False, False)
-    assert (ll.get_process_create_time_epoch(-1), ll.get_process_create_time_epoch(99, k32=fake_k32), ll._is_pid_running_os(-1), ll._is_queue_item_active("bad", set()), len(ll.get_active_leased_pids_and_ports(repo, registry_path=reg_a)[1]) >= 1) == (None, None, False, False, True)
+    assert (ll.get_process_create_time_epoch(-1), ll.get_process_create_time_epoch(999_999_999, k32=fake_k32), ll._is_pid_running_os(-1), ll._is_queue_item_active("bad", set()), len(ll.get_active_leased_pids_and_ports(repo, registry_path=reg_a)[1]) >= 1) == (None, None, False, False, True)
     outside, junc = tmp_path / "out_ll", tmp_path / "junc_ll"
     _mk_reparse_dir(junc, outside)
     try:

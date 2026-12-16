@@ -289,3 +289,13 @@ Preserved conftest _win32_shell_local_appdata isolation on POSIX when ambient XD
 - event_sha256: 36d8a7a6c91f8b23284827591a0d64704c76906324dc15befcb25daa00e2b2b8
 
 Tolerated -1.0s Windows NTFS st_mtime clock skew in lane_leases.py#is_active_2pc_dot_tmp (8/8 mutation kill rate), stabilized Win32 async watchdog test timings in test_g4_integration.py, and added 29 cross-OS pure-Python tests across G0/G2/G3/G4/G5/G6 within Grid-7 T2 caps (929/929 tests, 0 skipped, 52.77s cov, 93.45% stmt / 87.61% true_branch / 91.75% combined, Blind Panel 2/2, Tensor-RSI CONVERGED_OPTIMAL).
+
+## ADR-0030: CI Round-5 Ubuntu psutil Isolation, Deterministic POSIX PID, and Windows Asyncio Preload
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 36d8a7a6c91f8b23284827591a0d64704c76906324dc15befcb25daa00e2b2b8
+- event_sha256: 9c14a44efe1e42d0d68cdc180884bd080a37a81226405071797a969550dcb0be
+
+Patched cc.psutil and cc._HAS_PSUTIL in test_g0_fast.py to prevent KeyError under conftest _isolate_transient_sys_modules on Linux, used unreachable PID 999999999 in test_c009_lane_leases_runtime_port_and_reparse, and added top-level import asyncio preload in test_g3_fast.py, test_ws6b_browser_loopback_oracle_policy_fast.py, test_temp_hygiene_fast.py, and test_w5_redteam_hooks_browser_fast.py for Windows PYTEST_DISABLE_PLUGIN_AUTOLOAD=1.

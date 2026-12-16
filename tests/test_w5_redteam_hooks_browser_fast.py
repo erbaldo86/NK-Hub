@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio  # noqa: F401
 import io
 import json
 import sys
