@@ -309,3 +309,14 @@ Patched cc.psutil and cc._HAS_PSUTIL in test_g0_fast.py to prevent KeyError unde
 - event_sha256: d5aead1770153f3e10c39abd29466441dbd4da7c38e00d0aa771709ace667243
 
 Fixed _check_git_dirty_fast local subprocess override precedence over restored facades, caught evicted psutil KeyError in _scan_ports_compat, added concise fail_hint diagnostics in gt14_probes, balanced cold-start LPT shard weights and heavy-target min_nodes in pytest_parallel, and added Grid-7 aligned G0/G5/G6 fast tests (28/28 mutation kill rate, 932/932 tests in 28.56s non-cov / 40.69s cov).
+
+
+## ADR-0032: Windows CI Defender-Safe 7th-Attempt Retry in Session Cache Test
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: d5aead1770153f3e10c39abd29466441dbd4da7c38e00d0aa771709ace667243
+- event_sha256: b5bdd9672b4ade06451b87fe6525d09bb4dfd571703c55657cedee4c1fa2619a
+
+Preserved all 6 synthetic PermissionError(winerror=32) retries in test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed while wrapping attempt 7 in a real-disk retry loop on iaf._RETRY_WINERRORS with real time.sleep and scoped monkeypatch.context(), and added 3 _handle_integrity security edge checks in test_g2_fast_posix_flock_and_batch_mutex_busy (16/16 mutation kill rate, 932/932 tests in 33.44s DAST / 46.73s cov, Q_v2=100.0).

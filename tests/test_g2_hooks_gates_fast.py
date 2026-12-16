@@ -1605,6 +1605,7 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
     sn1, hit1 = iaf.compute_or_load_session_start_snapshot(repo, lambda: {"x": 1}, key_path=key_a, now_ts=1000.0)
     cache_file = jio._get_hooks_temp_dir() / f"session_start_cache_{iaf.repo_path_hash12(repo)}.json"
     orig_read_text = Path.read_text
+    orig_sleep = iaf.time.sleep
     calls: List[int] = []
 
     def _flaky_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
@@ -1614,11 +1615,19 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
                 err = PermissionError(13, "sharing violation", str(self))
                 err.winerror = 32  # type: ignore[attr-defined]
                 raise err
+            for real_delay in (0.02, 0.05, 0.1, 0.2, 0.4):
+                try:
+                    return orig_read_text(self, *args, **kwargs)
+                except OSError as real_exc:
+                    if getattr(real_exc, "winerror", None) not in iaf._RETRY_WINERRORS:
+                        raise
+                    orig_sleep(real_delay)
         return orig_read_text(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", _flaky_read_text)
-    monkeypatch.setattr(iaf.time, "sleep", lambda _d: None)
-    sn2, hit2 = iaf.compute_or_load_session_start_snapshot(repo, lambda: {"x": 2}, key_path=key_a, now_ts=1005.0)
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_text", _flaky_read_text)
+        mp.setattr(iaf.time, "sleep", lambda _d: None)
+        sn2, hit2 = iaf.compute_or_load_session_start_snapshot(repo, lambda: {"x": 2}, key_path=key_a, now_ts=1005.0)
     assert (res_a != res_b, res_a.is_file(), res_b.is_file()) == (True, True, True)
     assert (hit1, hit2, sn1["x"], sn2["x"], len(calls) == 7) == (False, True, 1, 1, True)
 
@@ -1634,9 +1643,9 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
             raise err
         return orig_read_text(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", _non_retry_read_text)
-    miss_os = iaf._try_load_cached_snapshot(cache_file, key_bytes, 300.0, 1005.0, live_state)
-    monkeypatch.setattr(Path, "read_text", orig_read_text)
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_text", _non_retry_read_text)
+        miss_os = iaf._try_load_cached_snapshot(cache_file, key_bytes, 300.0, 1005.0, live_state)
     raw_ok = iaf._read_text_win32_retry(cache_file)
     cache_file.write_text("{corrupt", encoding="utf-8")
     miss_json = iaf._try_load_cached_snapshot(cache_file, key_bytes, 300.0, 1005.0, live_state)
@@ -1679,6 +1688,18 @@ def test_g2_fast_posix_flock_and_batch_mutex_busy(tmp_path: Path, monkeypatch: p
         mp.setattr(pia.sys, "platform", "linux")
         idle_out = (pia.is_posix_batch_mutex_busy([tmp_path]), pia._is_batch_mutex_busy([str(tmp_path)]))
     assert (busy_in, idle_out) == ((True, True), (False, False))
+    from _internal.nk_hook_gate import integrity_and_fasttrack as iaf, json_io as jio
+
+    edge_r = _make_g2_repo(tmp_path, "iaf_edge_r")
+    iaf._handle_integrity("e_d3", edge_r, True, False)
+    e3_p = jio._get_hooks_temp_dir() / "e_d3_integrity.json"
+    e3_p.write_text(json.dumps({**json.loads(e3_p.read_text(encoding="utf-8")), "oracle_lock_sha256": "0" * 64}), encoding="utf-8")
+    e3_res, _ = iaf._handle_integrity("e_d3", edge_r, False, True)
+    iaf._handle_integrity("e_d2", edge_r, True, False)
+    (edge_r / "nk_genome" / "PATCH_NOTES.md").write_text("# Patch Notes\n\n## `[1.0.0]` Init\n- tampered\n", encoding="utf-8")
+    e2_res, _ = iaf._handle_integrity("e_d2", edge_r, False, True)
+    for got, exp in ((iaf._handle_integrity("e_both", edge_r, True, True)[0]["status"], "UNINITIALIZED"), ((e3_res["status"], "oracle_lock.json" in " ".join(e3_res["violations"])), ("VIOLATION", True)), ((e2_res["status"], "Destructive overwrite" in " ".join(e2_res["violations"])), ("VIOLATION", True))):
+        assert got == exp
 
 
 def _probe_stop_err5_busy(se: Any, monkeypatch: pytest.MonkeyPatch, clean_dir: Path) -> Tuple[bool, bool]:
