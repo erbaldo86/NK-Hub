@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -641,28 +642,35 @@ def test_appsec_pip_audit_manifest_resolution_and_skip(tmp_path: Path) -> None:
     assert ("-r" in cmd_req and str(req_f) in cmd_req, str(be_d / "backend") in cmd_proj, res_skip["status"] in ("SKIPPED", "TOOL_MISSING"), "-s" in bandit_cmd and "B101" in bandit_cmd) == (True, True, True, True)
 
 
+def _build_gitleaks_fixture_dirs(tmp_path: Path, sample_sha: str, fake_pat: str) -> List[Path]:
+    cap_txt = '{"key": "ep_1797015372_8add2a"}'
+    clean_lock_txt = f'{{"files":{{"token_broker.py":"{sample_sha}"}}}}'
+    dirs = [tmp_path / name for name in ("nk_clean", "nk_lock_leak", "nk_script_leak")]
+    for d in dirs:
+        (d / "nk_tracking" / "memory_3tier").mkdir(parents=True)
+        (d / "scripts").mkdir()
+        (d / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json").write_text(cap_txt, encoding="utf-8")  # gitleaks:allow
+        (d / "nk_tracking" / "governance_lock.json").write_text(clean_lock_txt, encoding="utf-8")
+    (dirs[1] / "nk_tracking" / "governance_lock.json").write_text(f'{{"files":{{"token_broker.py":"{sample_sha}","leaked.py":"{fake_pat}"}}}}', encoding="utf-8")
+    (dirs[2] / "scripts" / "leak.py").write_text(f'PAT = "{fake_pat}"\n', encoding="utf-8")
+    return dirs
+
+
 @pytest.mark.integration
 def test_appsec_gitleaks_nk_config_allowlist_and_real_secret_fail(tmp_path: Path) -> None:
     """Zero-Mock: verifica allowlist gitleaks solo su 64-hex lock / ep_ capsule NK mantenendo block su segreti reali anche nei lock."""
     from _internal.ast_guard_validator import appsec_engine as ae
 
     cfg_cmd = ae._scanner_cmd("gitleaks", "gitleaks", gitleaks_cfg=tmp_path / "g.toml")
-    nk_gl = tmp_path / "nk_gl"
-    (nk_gl / "nk_tracking" / "memory_3tier").mkdir(parents=True)
-    (nk_gl / "scripts").mkdir()
     sample_sha = "4e7562adf7a98be1eadc9b1cd83a0a52064672f0d58a27688eeed02745c5e0ef"
-    lock_f = nk_gl / "nk_tracking" / "governance_lock.json"
-    lock_f.write_text(f'{{"files":{{"token_broker.py":"{sample_sha}"}}}}', encoding="utf-8")
-    (nk_gl / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json").write_text('{"key": "ep_1797015372_8add2a"}', encoding="utf-8")  # gitleaks:allow
-    clean_res = ae._run_single_external_scanner("gitleaks", nk_gl, run_sub_fn=None, run_fn=ae._default_audit_run, eff_timeout=10.0)
     fake_pat = "ghp_" + "xK9mP2vQ8wZ3" + "nL7rT5yB1cF4" + "hJ6dN0sM9aW2"
-    lock_f.write_text(f'{{"files":{{"token_broker.py":"{sample_sha}","leaked.py":"{fake_pat}"}}}}', encoding="utf-8")
-    lock_leak_res = ae._run_single_external_scanner("gitleaks", nk_gl, run_sub_fn=None, run_fn=ae._default_audit_run, eff_timeout=10.0)
-    lock_f.write_text(f'{{"files":{{"token_broker.py":"{sample_sha}"}}}}', encoding="utf-8")
-    (nk_gl / "scripts" / "leak.py").write_text(f'PAT = "{fake_pat}"\n', encoding="utf-8")
-    leak_res = ae._run_single_external_scanner("gitleaks", nk_gl, run_sub_fn=None, run_fn=ae._default_audit_run, eff_timeout=10.0)
+    dirs = _build_gitleaks_fixture_dirs(tmp_path, sample_sha, fake_pat)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        clean_res, lock_leak_res, leak_res = list(pool.map(lambda d: ae._run_single_external_scanner("gitleaks", d, run_sub_fn=None, run_fn=ae._default_audit_run, eff_timeout=10.0), dirs))
     assert ("--config" in cfg_cmd, clean_res["status"] in ("PASS", "TOOL_MISSING")) == (True, True)
-    assert (clean_res["status"] == "TOOL_MISSING" or (lock_leak_res["passed"] is False and lock_leak_res["findings_count"] >= 1 and leak_res["passed"] is False and leak_res["findings_count"] >= 1)) is True
+    if clean_res["status"] != "TOOL_MISSING":
+        assert (lock_leak_res["passed"], lock_leak_res["findings_count"] >= 1, leak_res["passed"], leak_res["findings_count"] >= 1) == (False, True, False, True)
 
 
 @pytest.mark.integration
@@ -672,13 +680,10 @@ def test_preswap_canary_python_S_passes_without_userprofile() -> None:
     from _internal.nk_hook_gate import path_safety as ps
     from _internal.win32_2pc_engine import canary_preswap as cp
 
-    r_hook = cp._run_canary_probe(WORKSPACE_ROOT, cp._CANARY_PROBE, cp._CANARY_ENV_KEYS)
-    r_core = cp._run_canary_probe(
-        WORKSPACE_ROOT,
-        cp._GOLDEN_CORE_PROBE,
-        cp._LIVE_CANARY_ENV_KEYS,
-        extra_args=cp._compute_required_verifiers(WORKSPACE_ROOT),
-    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_hook = pool.submit(cp._run_canary_probe, WORKSPACE_ROOT, cp._CANARY_PROBE, cp._CANARY_ENV_KEYS)
+        f_core = pool.submit(cp._run_canary_probe, WORKSPACE_ROOT, cp._GOLDEN_CORE_PROBE, cp._LIVE_CANARY_ENV_KEYS, extra_args=cp._compute_required_verifiers(WORKSPACE_ROOT))
+        r_hook, r_core = f_hook.result(), f_core.result()
     assert (
         r_hook,
         r_core,

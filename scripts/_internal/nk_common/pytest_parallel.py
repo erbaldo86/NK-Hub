@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_common.command_ledger import WorkerBudgetSlot
+from _internal.nk_common.cov_combine import fast_combine_worker_coverage, resolve_coverage_source
 from _internal.nk_common.io import file_has_async_marker, filter_fast_marker_files, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 
 _SINGLE_PROC_FLAGS = frozenset({"--collect-only", "--lf", "--last-failed", "--ff", "--failed-first", "--pdb", "-x", "--exitfirst", "-s"})
-_COV_SOURCE_CANDIDATES = ("src_app", "backend", "backend/src", "src", "app", "scripts")
 _ASYNC_CFG_MARKERS = ("asyncio_mode", "pytest_asyncio", "anyio")
 _FAST_PROFILE_RE = re.compile(r"(?:^|\s)fast(?:\s|$)")
 _TEMP_REPO_PREFIXES = ("nk_sandbox_", "nk_pytest_iso_", "tmp")
@@ -36,9 +36,11 @@ _TIMING_FALLBACKS: Dict[str, Tuple[str, ...]] = {
 def _pick_temp_dir_env() -> str:
     return next((v for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())), tempfile.gettempdir())
 
+
 def _timings_cache_path() -> Path:
     """Restituisce il path cache JSON dei tempi storici shard in TEMP."""
     return Path(_pick_temp_dir_env()) / "nk_diagnostics" / "pytest_shard_timings.json"
+
 
 def _timing_profile_key(extra_args: Sequence[str], coverage: bool) -> str:
     """Restituisce la chiave profilo isolata per la cache dei tempi shard."""
@@ -51,9 +53,11 @@ def _timing_profile_key(extra_args: Sequence[str], coverage: bool) -> str:
         return "fast"
     return next((m for m in ("integration", "stress") if m in joined), "full")
 
+
 def _normalize_timing_entries(entries: Mapping[Any, Any]) -> Dict[str, int]:
     """Filtra e converte una mappa di timing in millisecondi interi positivi."""
     return {str(k): max(1, int(v)) for k, v in entries.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
 
 def _read_timing_store() -> Dict[str, Any]:
     """Legge il dizionario JSON dei profili timing fallendo vuoto se assente o corrotto."""
@@ -64,10 +68,12 @@ def _read_timing_store() -> Dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _lookup_first_timing_dict(raw: Dict[str, Any], profile: str, repo_key: Optional[str]) -> Optional[Dict[str, int]]:
+def _lookup_first_timing_dict(
+    raw: Dict[str, Any], profile: str, repo_key: Optional[str], *, suffix: str = "",
+) -> Optional[Dict[str, int]]:
     """Cerca i timing per repository/profilo lungo i fallback cross-profilo ammessi."""
     fallbacks = _TIMING_FALLBACKS.get(profile, (profile,))
-    keys = ([f"{repo_key}:{c}" for c in fallbacks] + [fallbacks[0]]) if repo_key else list(fallbacks)
+    keys = ([f"{repo_key}:{c}{suffix}" for c in fallbacks] + [f"{fallbacks[0]}{suffix}"]) if repo_key else [f"{c}{suffix}" for c in fallbacks]
     for key in keys:
         if isinstance(scoped := raw.get(key), dict):
             return _normalize_timing_entries(scoped)
@@ -78,9 +84,12 @@ def _load_timing_weights(profile: str = "default", repo_key: Optional[str] = Non
     """Carica i tempi storici in millisecondi isolati per repository e profilo con fallback cross-profilo."""
     raw = _read_timing_store()
     hit = _lookup_first_timing_dict(raw, profile, repo_key)
-    if hit is not None:
-        return hit
-    return _normalize_timing_entries(raw) if profile == "default" else {}
+    return hit if hit is not None else (_normalize_timing_entries(raw) if profile == "default" else {})
+
+
+def _load_node_timings(profile: str = "default", repo_key: Optional[str] = None) -> Dict[str, int]:
+    """Carica i tempi storici per nodo JUnit (rel::test_name) se disponibili."""
+    return _lookup_first_timing_dict(_read_timing_store(), profile, repo_key, suffix=":nodes") or {}
 
 
 def _classname_to_rel_path(classname: str) -> Optional[str]:
@@ -91,6 +100,15 @@ def _classname_to_rel_path(classname: str) -> Optional[str]:
             rel = "/".join(parts[: idx + 1]) + ".py"
             return rel if rel.startswith("tests/") else None
     return None
+
+
+def _node_id_from_testcase(tc: ET.Element, rel: str) -> str:
+    raw_nm = str(tc.attrib.get("name", "") or "").strip().split("[", 1)[0]
+    parts = [p for p in str(tc.attrib.get("classname", "")).strip().split(".") if p]
+    for idx, seg in enumerate(parts):
+        if seg.startswith("test_") and idx + 1 < len(parts):
+            return f"{rel}::{parts[idx + 1]}"
+    return f"{rel}::{raw_nm}" if raw_nm else ""
 
 
 def _testcase_seconds(tc: ET.Element) -> float:
@@ -111,20 +129,37 @@ def _collect_suite_timings_ms(suites: Sequence[ET.Element]) -> Dict[str, int]:
     return {rel: max(1, int(round(sec * 1000.0))) for rel, sec in totals_s.items()}
 
 
+def _collect_node_timings_ms(suites: Sequence[ET.Element]) -> Dict[str, int]:
+    """Accumula la durata storica in ms per ogni nodo top-level tests/...::test_*."""
+    totals_s: Dict[str, float] = {}
+    for suite in suites:
+        for tc in suite.iter("testcase"):
+            if (rel := _classname_to_rel_path(tc.attrib.get("classname", ""))) and (nid := _node_id_from_testcase(tc, rel)):
+                totals_s[nid] = totals_s.get(nid, 0.0) + _testcase_seconds(tc)
+    return {nid: max(1, int(round(sec * 1000.0))) for nid, sec in totals_s.items()}
+
+
 def _prune_and_merge_store(
     store: Dict[str, Any], store_key: str, measured: Dict[str, int], active_set: Optional[set[str]]
 ) -> None:
     """Rimuove chiavi legacy/sandbox e filtra i test morti prima di salvare measured."""
     for k in [k for k in store if isinstance(k, str) and (k.startswith("tests/") or k.startswith(_TEMP_REPO_PREFIXES))]:
         store.pop(k, None)
-    prev = store.get(store_key)
-    prev_d = prev if isinstance(prev, dict) else {}
-    merged = {k: v for k, v in prev_d.items() if k in active_set} if active_set else dict(prev_d)
+    prev_d = prev if isinstance(prev := store.get(store_key), dict) else {}
+    merged = {k: v for k, v in prev_d.items() if k.split("::", 1)[0] in active_set} if active_set else dict(prev_d)
     store[store_key] = {**merged, **measured}
 
 
+def _maybe_merge_node_timings(
+    store: Dict[str, Any], store_key: str, node_measured: Optional[Dict[str, int]], active_set: Optional[set[str]],
+) -> None:
+    if node_measured:
+        _prune_and_merge_store(store, f"{store_key}:nodes", node_measured, active_set)
+
+
 def _update_timing_store_locked(
-    store_key: str, measured: Dict[str, int], active_set: Optional[set[str]] = None
+    store_key: str, measured: Dict[str, int], active_set: Optional[set[str]] = None,
+    node_measured: Optional[Dict[str, int]] = None,
 ) -> None:
     """Aggiorna il file JSON dei tempi shard sotto Named Mutex potando chiavi morte."""
     cache_p = _timings_cache_path()
@@ -132,6 +167,7 @@ def _update_timing_store_locked(
     with FailClosedNamedMutex("Local\\NK_PytestShardTimings", wait_ms=2000):
         store = _read_timing_store()
         _prune_and_merge_store(store, store_key, measured, active_set)
+        _maybe_merge_node_timings(store, store_key, node_measured, active_set)
         cache_p.parent.mkdir(parents=True, exist_ok=True)
         tmp_p.write_text(json.dumps(store, sort_keys=True), encoding="utf-8")
         os.replace(tmp_p, cache_p)
@@ -147,12 +183,15 @@ def _save_timing_weights(
     repo_key: Optional[str] = None,
     active_files: Optional[Sequence[str]] = None,
 ) -> None:
-    """Aggiorna atomicamente il profilo timing in pytest_shard_timings.json sotto Named Mutex."""
+    """Aggiorna atomicamente il profilo timing e nodi in pytest_shard_timings.json sotto Named Mutex."""
     if (repo_key and str(repo_key).startswith(_TEMP_REPO_PREFIXES)) or not (measured := _collect_suite_timings_ms(suites)):
         return
     store_key = f"{repo_key}:{profile}" if repo_key else profile
     try:
-        _update_timing_store_locked(store_key, measured, active_set=_build_active_timing_set(active_files))
+        _update_timing_store_locked(
+            store_key, measured, active_set=_build_active_timing_set(active_files),
+            node_measured=_collect_node_timings_ms(suites),
+        )
     except (OSError, TimeoutError):
         return
 
@@ -207,26 +246,49 @@ def _extract_top_level_test_nodes(file_path: Path) -> List[str]:
         if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
         or (isinstance(n, ast.ClassDef) and n.name.startswith("Test"))
     ]
-def _expand_heavy_target(rel_path: str, weight_ms: int, mirror_dir: Path, target_ms: int) -> List[Tuple[int, List[str]]]:
+
+
+def _pack_nodes_lpt(
+    rel_path: str, nodes: Sequence[str], weight_ms: int, k: int, node_timings: Optional[Mapping[str, int]],
+) -> List[Tuple[int, List[str]]]:
+    if not node_timings or not any(f"{rel_path}::{nm}" in node_timings for nm in nodes):
+        chunk_w = max(1, weight_ms // k)
+        return [(chunk_w, [f"{rel_path}::{nm}" for nm in nodes[i::k]]) for i in range(k)]
+    fb_w = max(1, weight_ms // max(1, len(nodes)))
+    ordered = sorted(((node_timings.get(f"{rel_path}::{nm}", fb_w), f"{rel_path}::{nm}") for nm in nodes), reverse=True)
+    loads, chunks = [0] * k, [[] for _ in range(k)]
+    for w_ms, nid in ordered:
+        idx = min(range(k), key=lambda i: (loads[i], i))
+        chunks[idx].append(nid)
+        loads[idx] += w_ms
+    return [(loads[i], chunks[i]) for i in range(k) if chunks[i]]
+
+
+def _expand_heavy_target(
+    rel_path: str, weight_ms: int, mirror_dir: Path, target_ms: int,
+    node_timings: Optional[Mapping[str, int]] = None,
+) -> List[Tuple[int, List[str]]]:
     """Suddivide un modulo test pesante (>=2.5s e oltre target_ms) in 2-5 sotto-target node-id."""
     if weight_ms < 2500 or weight_ms <= target_ms:
         return [(weight_ms, [rel_path])]
     nodes = _extract_top_level_test_nodes(mirror_dir / rel_path)
-    min_nodes = 2 if _is_heavy_test_path(rel_path) else 6
-    if len(nodes) < min_nodes or sum(len(rel_path) + 3 + len(nm) for nm in nodes) > 12000:
+    is_heavy = _is_heavy_test_path(rel_path)
+    if len(nodes) < (2 if is_heavy else 6) or sum(len(rel_path) + 3 + len(nm) for nm in nodes) > 12000:
         return [(weight_ms, [rel_path])]
-    k = min(5, len(nodes), max(2, math.ceil(weight_ms / max(1, int(target_ms * 0.75)))))
-    chunk_w = max(1, weight_ms // k)
-    return [(chunk_w, [f"{rel_path}::{nm}" for nm in nodes[i::k]]) for i in range(k)]
+    k = len(nodes) if (is_heavy and len(nodes) <= 5) else min(5, len(nodes), max(2, math.ceil(weight_ms / max(1, int(target_ms * 0.75)))))
+    return _pack_nodes_lpt(rel_path, nodes, weight_ms, k, node_timings)
+
 
 def _expand_partition_item(
     rel_path: str, weight: int, mirror_dir: Path, w_cnt: int, target_ms: int, in_timings: bool,
+    node_timings: Optional[Mapping[str, int]] = None,
 ) -> List[Tuple[int, List[str]]]:
     """Espande un file test pesante o noto se il parallelismo ha almeno 2 worker."""
     if w_cnt < 2 or not (in_timings or _is_heavy_test_path(rel_path)):
         return [(weight, [rel_path])]
     shard_cap = min(target_ms, 5000) if in_timings else min(target_ms, 4000)
-    return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap)
+    return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap, node_timings=node_timings)
+
 
 def _effective_lpt_weight(mirror_dir: Path, rel_path: str, timings: Mapping[str, int]) -> int:
     """Scala i pesi dei moduli heavy non ancora misurati per ridurre lo squilibrio LPT cold-start."""
@@ -238,18 +300,20 @@ def _effective_lpt_weight(mirror_dir: Path, rel_path: str, timings: Mapping[str,
         return max(6000, min(14000, int(_file_weight(mirror_dir, rel_path) * 0.45)))
     return _cold_estimated_weight(mirror_dir, rel_path, bool(timings))
 
+
 def partition_targets_lpt(
     test_files: Sequence[str], mirror_dir: Path, workers: int, profile: str = "default", repo_key: Optional[str] = None,
 ) -> List[List[str]]:
     """Partiziona i file test con LPT espandendo i file pesanti in sotto-target AST bilanciati."""
     if not test_files:
         return []
-    w_cnt, timings = max(1, int(workers)), _load_timing_weights(profile, repo_key=repo_key)
+    w_cnt = max(1, int(workers))
+    timings, node_timings = _load_timing_weights(profile, repo_key=repo_key), _load_node_timings(profile, repo_key=repo_key)
     weighted = [(_effective_lpt_weight(mirror_dir, str(f), timings), str(f)) for f in test_files]
     target_ms = max(2500, sum(w for w, _ in weighted) // w_cnt)
     expanded: List[Tuple[int, List[str]]] = []
     for weight, rel_path in weighted:
-        expanded.extend(_expand_partition_item(rel_path, weight, mirror_dir, w_cnt, target_ms, rel_path in timings))
+        expanded.extend(_expand_partition_item(rel_path, weight, mirror_dir, w_cnt, target_ms, rel_path in timings, node_timings=node_timings))
     expanded.sort(key=lambda item: (item[0], item[1][0]), reverse=True)
     loads, shards = [0] * w_cnt, [[] for _ in range(w_cnt)]
     for weight, chunk_targets in expanded:
@@ -317,60 +381,6 @@ def merge_junit_xml_files(
     if record_timings:
         _save_timing_weights(suites, profile, repo_key=repo_key, active_files=active_files)
     return dest_xml
-
-
-def _dir_has_py_files(path: Path) -> bool:
-    """Restituisce True se path contiene almeno un file .py ignorando __pycache__ e reparse point."""
-    if not path.is_dir() or is_reparse_entry(path):
-        return False
-    for walk_root, dirs, files in os.walk(path, followlinks=False):
-        wp = Path(walk_root)
-        dirs[:] = [d for d in dirs if d != "__pycache__" and not is_reparse_entry(wp / d)]
-        for fn in files:
-            if fn.endswith(".py") and not is_reparse_entry(wp / fn):
-                return True
-    return False
-
-
-def _read_nk_project_backend_dir(ws: Path) -> Optional[str]:
-    cfg_p = ws / "nk_project.json"
-    if not cfg_p.is_file() or is_reparse_entry(cfg_p):
-        return None
-    try:
-        data = json.loads(cfg_p.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(raw_bd := data.get("backend_dir"), str):
-        return None
-    clean = raw_bd.strip().replace("\\", "/").strip("/")
-    if not clean or ":" in clean or "\x00" in clean or any(p in ("", ".", "..") for p in clean.split("/")):
-        return None
-    cur, ws_res = ws, ws.resolve()
-    for part in clean.split("/"):
-        cur = cur / part
-        if is_reparse_entry(cur):
-            return None
-    try:
-        if not cur.resolve().is_relative_to(ws_res):
-            return None
-    except OSError:
-        return None
-    return clean if _dir_has_py_files(cur) else None
-
-
-def resolve_coverage_source(workspace_root: Path) -> str:
-    """Risolve il pacchetto sorgente coverage distinguendo Hub, nk_project.json e app esterne."""
-    ws = Path(workspace_root)
-    if (bd := _read_nk_project_backend_dir(ws)) is not None:
-        return bd
-    skills_dir = ws / ".agents" / "skills"
-    if skills_dir.is_dir() and not is_reparse_entry(skills_dir):
-        if (ws / "scripts").is_dir() and not is_reparse_entry(ws / "scripts"):
-            return "scripts"
-    for cand in _COV_SOURCE_CANDIDATES:
-        if _dir_has_py_files(ws / cand):
-            return cand
-    return next((c for c in _COV_SOURCE_CANDIDATES if (ws / c).is_dir() and not is_reparse_entry(ws / c)), "scripts")
 
 
 def detect_async_pytest_needed(mirror_dir: Path, test_files: Sequence[str]) -> bool:
@@ -442,20 +452,7 @@ def combine_worker_coverage(
     cov_parts_dir: Path, mirror_dir: Path, cov_json: Path, cov_source: Optional[str] = None
 ) -> bool:
     """Combina i file .coverage.w* dei worker ed esporta cov_json."""
-    parts = sorted(p for p in cov_parts_dir.glob(".coverage.w*") if p.is_file()) if cov_parts_dir.is_dir() else []
-    if not parts:
-        return False
-    eff_source = cov_source or resolve_coverage_source(mirror_dir)
-    try:
-        import coverage
-
-        cov_json.parent.mkdir(parents=True, exist_ok=True)
-        cov = coverage.Coverage(data_file=str(cov_parts_dir / ".coverage"), source=[str(mirror_dir / eff_source)], branch=True)
-        cov.combine(data_paths=[str(p) for p in parts], strict=False, keep=False)
-        cov.json_report(outfile=str(cov_json))
-        return cov_json.is_file()
-    except Exception:
-        return False
+    return fast_combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=cov_source or resolve_coverage_source(mirror_dir))
 
 
 def _build_worker_command(

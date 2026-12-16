@@ -61,6 +61,7 @@ _MAX_NPM_AUDIT_TIMEOUT = 15.0
 _EXTERNAL_SCANNERS: Tuple[str, ...] = ("bandit", "semgrep", "gitleaks", "pip-audit")
 _LOCK_PM_SPECS: Tuple[Tuple[str, str], ...] = (("package-lock.json", "npm"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
 _WSL_NO_DISTRO_TOKENS: Tuple[str, ...] = ("no installed distributions", "non ha distribuzioni")
+_WSL_DISTRO_CACHE: Dict[str, bool] = {}
 _WSL_SAFE_BIN_RE = re.compile(r"^/[A-Za-z0-9_./+-]+$")
 _NK_GITLEAKS_CONFIG_TOML = (
     "[extend]\nuseDefault = true\n\n[[allowlists]]\n"
@@ -422,24 +423,27 @@ def _decode_wsl_list_output(raw: Any) -> str:
     return data.decode(enc, errors="ignore").replace("\x00", "").lstrip("\ufeff")
 
 
-def has_installed_wsl_distro(
-    wsl_bin: Optional[str] = None, *, run_fn: Any = subprocess.run, timeout_sec: float = 3.0,
-) -> bool:
-    """True solo se wsl.exe rileva almeno una distribuzione Linux installata."""
-    exe = wsl_bin or shutil.which("wsl")
-    if not exe:
-        return False
+def _probe_wsl_distro_uncached(exe: str, run_fn: Any, timeout_sec: float) -> bool:
     try:
         proc = run_fn([exe, "-l", "-q"], capture_output=True, timeout=timeout_sec, shell=False)
+        if int(getattr(proc, "returncode", 1)) != 0:
+            return False
+        text = _decode_wsl_list_output(getattr(proc, "stdout", b""))
+        return not any(tok in text.lower() for tok in _WSL_NO_DISTRO_TOKENS) and any(ln.strip() for ln in text.splitlines())
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
-    if int(getattr(proc, "returncode", 1)) != 0:
+
+
+def has_installed_wsl_distro(wsl_bin: Optional[str] = None, *, run_fn: Any = subprocess.run, timeout_sec: float = 3.0) -> bool:
+    """True solo se wsl.exe rileva almeno una distribuzione Linux installata."""
+    if not (exe := wsl_bin or shutil.which("wsl")):
         return False
-    text = _decode_wsl_list_output(getattr(proc, "stdout", b""))
-    low = text.lower()
-    if any(tok in low for tok in _WSL_NO_DISTRO_TOKENS):
-        return False
-    return any(ln.strip() for ln in text.splitlines())
+    if run_fn is subprocess.run and exe in _WSL_DISTRO_CACHE:
+        return _WSL_DISTRO_CACHE[exe]
+    res = _probe_wsl_distro_uncached(exe, run_fn, timeout_sec)
+    if run_fn is subprocess.run:
+        _WSL_DISTRO_CACHE[exe] = res
+    return res
 
 
 def _win_semgrep_unsupported() -> Dict[str, Any]:
@@ -487,9 +491,7 @@ def _should_use_nk_gitleaks_cfg(tool: str, proj: Path, run_sub_fn: Any) -> bool:
     return (proj / "nk_tracking").is_dir() and not (proj / ".gitleaks.toml").is_file()
 
 
-def _prepare_external_scanner(
-    tool: str, proj: Path, run_sub_fn: Any, eff_timeout: float,
-) -> Tuple[Optional[str], Optional[Tuple[str, Path]], bool, Optional[Dict[str, Any]]]:
+def _prepare_external_scanner(tool: str, proj: Path, run_sub_fn: Any, eff_timeout: float) -> Tuple[Optional[str], Optional[Tuple[str, Path]], bool, Optional[Dict[str, Any]]]:
     binary = _resolve_python_tool_bin(tool)
     if not binary and run_sub_fn is None:
         return (None, None, False, _missing_scanner_result(tool, proj, eff_timeout))
@@ -499,10 +501,7 @@ def _prepare_external_scanner(
     return (binary, py_manifest, _should_use_nk_gitleaks_cfg(tool, proj, run_sub_fn), None)
 
 
-def _exec_external_scanner_cmd(
-    tool: str, binary: Optional[str], proj: Path, run_fn: Any, eff_timeout: float,
-    py_manifest: Optional[Tuple[str, Path]], use_nk_gitleaks_cfg: bool,
-) -> Any:
+def _exec_external_scanner_cmd(tool: str, binary: Optional[str], proj: Path, run_fn: Any, eff_timeout: float, py_manifest: Optional[Tuple[str, Path]], use_nk_gitleaks_cfg: bool) -> Any:
     if use_nk_gitleaks_cfg:
         with tempfile.TemporaryDirectory(prefix="nk_gitleaks_") as tmpd:
             cfg_p = Path(tmpd) / "gitleaks.toml"
@@ -580,10 +579,7 @@ def _build_appsec_scan_payload(static_res: Dict[str, Any], audit_res: Dict[str, 
     return out
 
 
-def run_appsec_scan(
-    project_dir: Path, *, run_npm_audit: bool = True, run_scanners: bool = True,
-    strict: bool = False, run_sub_fn: Any = None, timeout_sec: float = 90.0,
-) -> Dict[str, Any]:
+def run_appsec_scan(project_dir: Path, *, run_npm_audit: bool = True, run_scanners: bool = True, strict: bool = False, run_sub_fn: Any = None, timeout_sec: float = 90.0) -> Dict[str, Any]:
     """Combina scan statico AppSec, audit dipendenze FE e scanner esterni con modello onesto a 3 stati."""
     static_res = scan_appsec_directory(project_dir)
     audit_res = run_npm_audit_safe(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) if run_npm_audit else {"executed": False, "status": "SKIPPED", "passed": True, "high_or_critical": 0}

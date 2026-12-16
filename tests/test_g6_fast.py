@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import collections
 import contextlib
+import functools
 import gzip
 import hashlib
 import importlib
@@ -75,16 +76,11 @@ from _internal.win32_2pc_engine import (  # noqa: E402
 )
 
 _hsr_mod = importlib.import_module("_internal.healing_snapshot_rollback")
-_tpc_facade = load_nk_script_module("win32_2pc_engine")
-_bmg_facade = load_nk_script_module("builder_mutation_gate")
-_agv_facade = load_nk_script_module("ast_guard_validator")
-_nhg_facade = load_nk_script_module("nk_hook_gate")
-_dast_facade = load_nk_script_module("dast_sandbox_runner")
-_boot_facade = load_nk_script_module("nk_session_bootstrap")
-_tensor_facade = load_nk_script_module("tensor_rsi")
-_adr_facade = load_nk_script_module("adr_engine")
-_rsi_facade = load_nk_script_module("rsi_convergence_engine")
-_vibe_facade = load_nk_script_module("vibe_sprint_router")
+
+
+@functools.lru_cache(maxsize=16)
+def _fac(name: str) -> Any:
+    return load_nk_script_module(name)
 
 
 def _call_exc_name(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
@@ -141,7 +137,7 @@ def _raise_os_err(*_a: Any, **_k: Any) -> Any:
 def _make_g6_adr_chain(count: int) -> str:
     raw = ""
     for idx in range(1, count + 1):
-        sec, _ = _adr_facade.build_adr_entry_markdown(
+        sec, _ = _fac("adr_engine").build_adr_entry_markdown(
             raw, title=f"Handoff ADR {idx}", invariants=[{"type": "require_file", "path": "DECISIONS.md"}], decision=f"Keep {idx} " + ("d" * 180), date="2026-12-13",
         )
         raw = f"{raw}\n{sec}".strip()
@@ -1384,13 +1380,13 @@ def test_c067_win32_2pc_facade_broker_and_rollback_edges(
     sigs_p.write_text('{"a.py": "h"}', encoding="utf-8")
     bad_sigs.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"token": "v2-bound:ok", "conv_id": "c1", "tier": "TIER_A", "expected_head_seq": 2})))
-    parse_ok = _tpc_facade._parse_broker_stdin_payload(SimpleNamespace(governance_token=None, override_reason=None, sandbox_report=None))
-    rc_help, rc_hs = _tpc_facade.main([]), _tpc_facade.main(["--healing-snapshot"])
+    parse_ok = _fac("win32_2pc_engine")._parse_broker_stdin_payload(SimpleNamespace(governance_token=None, override_reason=None, sandbox_report=None))
+    rc_help, rc_hs = _fac("win32_2pc_engine").main([]), _fac("win32_2pc_engine").main(["--healing-snapshot"])
     capsys.readouterr()
 
-    assert (_tpc_facade._load_base_signatures_file(None), _call_exc_name(_tpc_facade._load_base_signatures_file, str(bad_sigs)), _tpc_facade._load_base_signatures_file(str(sigs_p))) == (None, "ValueError", {"a.py": "h"})
-    assert (_tpc_facade._has_valid_broker_sandbox_report(None), _tpc_facade._has_valid_broker_sandbox_report("rep.json"), _tpc_facade._has_valid_broker_sandbox_report({"ok": True})) == (False, True, True)
-    assert (_call_exc_name(_tpc_facade._validate_broker_stdin_fields, "bad", "c1", "r"), _tpc_facade._validate_broker_stdin_fields("v2-bound:t", "c1", "r", require_sandbox_report=True), _tpc_facade._resolve_broker_tier({"tier": "TIER_A"})) == ("TwoPhaseCommitError", ("v2-bound:t", "c1"), "TIER_A")
+    assert (_fac("win32_2pc_engine")._load_base_signatures_file(None), _call_exc_name(_fac("win32_2pc_engine")._load_base_signatures_file, str(bad_sigs)), _fac("win32_2pc_engine")._load_base_signatures_file(str(sigs_p))) == (None, "ValueError", {"a.py": "h"})
+    assert (_fac("win32_2pc_engine")._has_valid_broker_sandbox_report(None), _fac("win32_2pc_engine")._has_valid_broker_sandbox_report("rep.json"), _fac("win32_2pc_engine")._has_valid_broker_sandbox_report({"ok": True})) == (False, True, True)
+    assert (_call_exc_name(_fac("win32_2pc_engine")._validate_broker_stdin_fields, "bad", "c1", "r"), _fac("win32_2pc_engine")._validate_broker_stdin_fields("v2-bound:t", "c1", "r", require_sandbox_report=True), _fac("win32_2pc_engine")._resolve_broker_tier({"tier": "TIER_A"})) == ("TwoPhaseCommitError", ("v2-bound:t", "c1"), "TIER_A")
     assert (parse_ok[:2] + parse_ok[4:], rc_help, rc_hs) == (("v2-bound:ok", "c1", 2, "TIER_A"), 0, 0)
 
 
@@ -1553,17 +1549,17 @@ def test_c064_facade_boot_dast_tensor_and_adr_edges(
 ) -> None:
     """[C-064] Copre facciate lazy boot, dast, tensor_rsi e adr_engine CLI."""
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"conversationId": "cid1", "prompt": "hi"}'))
-    boot_in = _boot_facade._read_hook_stdin_fields(None, None, None)
-    dast_rc = call_script_main_captured(_dast_facade, ["--help"])[0]
+    boot_in = _fac("nk_session_bootstrap")._read_hook_stdin_fields(None, None, None)
+    dast_rc = call_script_main_captured(_fac("dast_sandbox_runner"), ["--help"])[0]
     bad_in = tmp_path / "bad_ten_in.json"
     bad_in.write_text("[]", encoding="utf-8")
-    ten_bad_in = _call_exc_name(_tensor_facade._parse_lane_input_stdlib, str(bad_in))
-    ten_rc = _tensor_facade.main(["--root", str(tmp_path), "--step", "lane-list", "--json"])
+    ten_bad_in = _call_exc_name(_fac("tensor_rsi")._parse_lane_input_stdlib, str(bad_in))
+    ten_rc = _fac("tensor_rsi").main(["--root", str(tmp_path), "--step", "lane-list", "--json"])
 
     adr_ws = tmp_path / "adr_ws"
     adr_ws.mkdir()
-    rc_adr_san = _adr_facade.main(["--root", str(adr_ws), "--sanitize", "--json"])
-    rc_adr_err = _adr_facade.main(["--root", str(adr_ws), "--append", "--invariant", "[]"])
+    rc_adr_san = _fac("adr_engine").main(["--root", str(adr_ws), "--sanitize", "--json"])
+    rc_adr_err = _fac("adr_engine").main(["--root", str(adr_ws), "--append", "--invariant", "[]"])
     capsys.readouterr()
     (adr_ws / "DECISIONS.md").write_text("   \n", encoding="utf-8")
     adr_ws_empty = _sh_engine._build_handoff_adr_passive_context(adr_ws)
@@ -1576,9 +1572,9 @@ def test_c064_facade_boot_dast_tensor_and_adr_edges(
         adr_os = _sh_engine._build_handoff_adr_passive_context(adr_ws)
 
     assert {adr_ws_empty, adr_rep, adr_os} == {""}
-    assert ("NKSessionBootstrap" in dir(_boot_facade), "NK_RepoBatchLock_" in _boot_facade.get_canonical_repo_batch_mutex_name(tmp_path), boot_in) == (True, True, ("cid1", None, "hi"))
-    assert ("SandboxConfig" in dir(_dast_facade), dast_rc, "TensorRSICoExecutor" in dir(_tensor_facade), ten_bad_in, ten_rc in (0, 1, 2)) == (True, 0, True, "ValueError", True)
-    assert ("<adr_passive_data" in _adr_facade.sanitize_adr_for_prompt("<!-- x -->hi"), _adr_facade._parse_cli_invariants(['{"type": "max_loc"}']), _call_exc_name(_adr_facade._parse_cli_invariants, ["[]"]), rc_adr_san, rc_adr_err) == (True, [{"type": "max_loc"}], "ValueError", 0, 2)
+    assert ("NKSessionBootstrap" in dir(_fac("nk_session_bootstrap")), "NK_RepoBatchLock_" in _fac("nk_session_bootstrap").get_canonical_repo_batch_mutex_name(tmp_path), boot_in) == (True, True, ("cid1", None, "hi"))
+    assert ("SandboxConfig" in dir(_fac("dast_sandbox_runner")), dast_rc, "TensorRSICoExecutor" in dir(_fac("tensor_rsi")), ten_bad_in, ten_rc in (0, 1, 2)) == (True, 0, True, "ValueError", True)
+    assert ("<adr_passive_data" in _fac("adr_engine").sanitize_adr_for_prompt("<!-- x -->hi"), _fac("adr_engine")._parse_cli_invariants(['{"type": "max_loc"}']), _call_exc_name(_fac("adr_engine")._parse_cli_invariants, ["[]"]), rc_adr_san, rc_adr_err) == (True, [{"type": "max_loc"}], "ValueError", 0, 2)
 
 
 def test_c065_transcript_tools_compliance_and_locate(tmp_path: Path) -> None:
@@ -1627,22 +1623,22 @@ def test_c065_facade_agv_and_bmg_edges(tmp_path: Path, capsys: pytest.CaptureFix
     empty_r = tmp_path / "empty_agv"
     empty_r.mkdir()
 
-    rc_agv_ok = _agv_facade.main(["--target", str(hub_parent / "NK_Hub" / "scripts"), "--json"])
-    rc_agv_badlane = _agv_facade.main(["--target", "scripts", "--lane-id", "../bad", "--json"])
-    rc_agv_miss = _agv_facade.main(["--target", str(tmp_path / "missing_t"), "--json"])
+    rc_agv_ok = _fac("ast_guard_validator").main(["--target", str(hub_parent / "NK_Hub" / "scripts"), "--json"])
+    rc_agv_badlane = _fac("ast_guard_validator").main(["--target", "scripts", "--lane-id", "../bad", "--json"])
+    rc_agv_miss = _fac("ast_guard_validator").main(["--target", str(tmp_path / "missing_t"), "--json"])
 
     stub_runner = SimpleNamespace(run_mutation_gate=lambda **_k: SimpleNamespace(passed=True, message="ok", elapsed_sec=0.1, status="PASS", model_dump_json=lambda **_k2: "{}"))
     ns_bmg = SimpleNamespace(workspace_root=str(empty_r), stage_dir=None, min_kill_rate=0.8, lane_id=None, audit_full_module=True, max_audit_mutants=4, audit_workers=1, diff_aware=False, max_mutants=2)
-    rep_aud = _bmg_facade._run_gate_for_target(stub_runner, ns_bmg, "a.py", ["tests/t.py"])
+    rep_aud = _fac("builder_mutation_gate")._run_gate_for_target(stub_runner, ns_bmg, "a.py", ["tests/t.py"])
     ns_bmg.audit_full_module, ns_bmg.diff_aware = False, True
-    rep_dif = _bmg_facade._run_gate_for_target(stub_runner, ns_bmg, "a.py", ["tests/t.py"])
-    reps_pool, _ = _bmg_facade._collect_diff_target_reports(stub_runner, ns_bmg, empty_r, empty_r / ".staging", None, ["a.py"], ["tests/t.py"], object(), 0.0)
-    rc_bmg_empty = _bmg_facade.main(["--diff-aware", "--workspace-root", str(empty_r)])
+    rep_dif = _fac("builder_mutation_gate")._run_gate_for_target(stub_runner, ns_bmg, "a.py", ["tests/t.py"])
+    reps_pool, _ = _fac("builder_mutation_gate")._collect_diff_target_reports(stub_runner, ns_bmg, empty_r, empty_r / ".staging", None, ["a.py"], ["tests/t.py"], object(), 0.0)
+    rc_bmg_empty = _fac("builder_mutation_gate").main(["--diff-aware", "--workspace-root", str(empty_r)])
     capsys.readouterr()
 
-    assert ("ASTGuardValidator" in dir(_agv_facade), _call_exc_name(getattr, _agv_facade, "_missing_agv_attr"), _agv_facade._resolve_repo_map_tokens(SimpleNamespace(max_tokens=None, repo_map=True), "auto", None)) == (True, "AttributeError", 1100)
-    assert (rc_agv_ok, rc_agv_badlane, rc_agv_miss, _agv_facade._append_direct_all_roots(empty_r, []) is not None) == (0, 2, 2, True)
-    assert ("MutantOutcome" in dir(_bmg_facade), _call_exc_name(getattr, _bmg_facade, "_missing_bmg_attr"), rep_dif.status, _bmg_facade._aggregate_diff_reports([rep_aud], empty_r, empty_r / ".staging", None, 0.8, 0.0) is rep_aud, len(reps_pool), rc_bmg_empty) == (True, "AttributeError", "PASS", True, 1, 0)
+    assert ("ASTGuardValidator" in dir(_fac("ast_guard_validator")), _call_exc_name(getattr, _fac("ast_guard_validator"), "_missing_agv_attr"), _fac("ast_guard_validator")._resolve_repo_map_tokens(SimpleNamespace(max_tokens=None, repo_map=True), "auto", None)) == (True, "AttributeError", 1100)
+    assert (rc_agv_ok, rc_agv_badlane, rc_agv_miss, _fac("ast_guard_validator")._append_direct_all_roots(empty_r, []) is not None) == (0, 2, 2, True)
+    assert ("MutantOutcome" in dir(_fac("builder_mutation_gate")), _call_exc_name(getattr, _fac("builder_mutation_gate"), "_missing_bmg_attr"), rep_dif.status, _fac("builder_mutation_gate")._aggregate_diff_reports([rep_aud], empty_r, empty_r / ".staging", None, 0.8, 0.0) is rep_aud, len(reps_pool), rc_bmg_empty) == (True, "AttributeError", "PASS", True, 1, 0)
 
 
 def test_c065_facade_nhg_inline_ro_and_preinvocation(
@@ -1651,17 +1647,17 @@ def test_c065_facade_nhg_inline_ro_and_preinvocation(
 ) -> None:
     """[C-065] Copre facciata nk_hook_gate --ro-only inline, pre-invocation idle e facciate RSI/Vibe/Handoff."""
     monkeypatch.setattr(sys, "stdin", io.StringIO("plain"))
-    in_str = _nhg_facade._inline_read_stdin_raw()
+    in_str = _fac("nk_hook_gate")._inline_read_stdin_raw()
     ws = tmp_path / "nhg_ws"
     (ws / "scripts").mkdir(parents=True)
     (ws / "scripts" / "ok.py").write_text("x = 1\n", encoding="utf-8")
     ro_good = json.dumps({"tool_name": "read_file", "tool_input": {"Path": "scripts/ok.py"}})
     capsys.readouterr()
 
-    assert ("CommandContext" in dir(_nhg_facade), _call_exc_name(getattr, _nhg_facade, "_missing_nhg_attr"), in_str) == (True, "AttributeError", "plain")
-    assert (_nhg_facade._inline_hits_d4("appdata/nk_hub"), _nhg_facade._has_unsafe_inline_ro_fields({"a": "x\x00y"}), _nhg_facade._inline_ro_payload_valid("{bad", str(ws)), _nhg_facade._extract_inline_ro_args({"tool_name": "write_file", "tool_input": {"Path": "a.py"}})) == (True, True, False, None)
-    assert (_nhg_facade._inline_ro_payload_valid(ro_good, str(tmp_path / "missing_ws")), _nhg_facade._should_idle_exit_preinv("{bad", None, None, None), _nhg_facade._try_inline_ro_only(["--ro-only"]) is None) == (False, True, True)
-    assert (hasattr(_rsi_facade, "RSIConvergenceEngine") and call_script_main_captured(_rsi_facade, ["--help"])[0] == 0, "VibeSprintRouter" in dir(_vibe_facade), "NKRegistryIndexer" in dir(_handoff_mod) and call_script_main_captured(_handoff_mod, ["--help"])[0] == 0) == (True, True, True)
+    assert ("CommandContext" in dir(_fac("nk_hook_gate")), _call_exc_name(getattr, _fac("nk_hook_gate"), "_missing_nhg_attr"), in_str) == (True, "AttributeError", "plain")
+    assert (_fac("nk_hook_gate")._inline_hits_d4("appdata/nk_hub"), _fac("nk_hook_gate")._has_unsafe_inline_ro_fields({"a": "x\x00y"}), _fac("nk_hook_gate")._inline_ro_payload_valid("{bad", str(ws)), _fac("nk_hook_gate")._extract_inline_ro_args({"tool_name": "write_file", "tool_input": {"Path": "a.py"}})) == (True, True, False, None)
+    assert (_fac("nk_hook_gate")._inline_ro_payload_valid(ro_good, str(tmp_path / "missing_ws")), _fac("nk_hook_gate")._should_idle_exit_preinv("{bad", None, None, None), _fac("nk_hook_gate")._try_inline_ro_only(["--ro-only"]) is None) == (False, True, True)
+    assert (hasattr(_fac("rsi_convergence_engine"), "RSIConvergenceEngine") and call_script_main_captured(_fac("rsi_convergence_engine"), ["--help"])[0] == 0, "VibeSprintRouter" in dir(_fac("vibe_sprint_router")), "NKRegistryIndexer" in dir(_handoff_mod) and call_script_main_captured(_handoff_mod, ["--help"])[0] == 0) == (True, True, True)
 
 
 def test_wv0_vibe_presenter_catalog_and_contract_parity() -> None:
@@ -1849,7 +1845,7 @@ def test_wv2_cli_human_status_and_b64_fail_closed(capsys: pytest.CaptureFixture[
     import base64
     from _internal.vibe_sprint_router import mission_intake as mi
 
-    rc_hs = _vibe_facade.main(["--human-status", "--json"])
+    rc_hs = _fac("vibe_sprint_router").main(["--human-status", "--json"])
     hs_out = json.loads(capsys.readouterr().out)
     assert (rc_hs, "badge" in hs_out, "stage" in hs_out) == (0, True, True)
 
@@ -2029,7 +2025,7 @@ def test_wv3_scaffolder_pytest_ini_nk_trace_and_optin_idor(tmp_path: Path, capsy
     assert "src/auth/access_guard.py" not in res_std["created_files"]
     assert ("src/auth/access_guard.py" in res_sec["created_files"], "tests/test_idor_isolation.py" in res_sec["created_files"], sec_meta["data_isolation"], sec_meta["ux_mode"]) == (True, True, "multi_tenant", "vibe")
 
-    rc_boot = _boot_facade.main([
+    rc_boot = _fac("nk_session_bootstrap").main([
         "--scaffold-external", "--name", "demo_boot", "--target", str(tmp_path / "demo_boot"),
         "--template", "python", "--with-idor-guard", "--data-isolation", "multi_tenant", "--ux-mode", "pro", "--json",
     ])
@@ -2115,7 +2111,7 @@ def test_wv4_rsi_mcp_and_blind_panel_wiring(tmp_path: Path) -> None:
     from _internal.nk_sovereign_mcp import rpc_transport as rt
     from _internal.rsi_convergence_engine import blind_verifier_panel as bvp, ecosystem_verify as ev, engine as rsi_eng
 
-    assert callable(_rsi_facade.audit_intake_traceability)
+    assert callable(_fac("rsi_convergence_engine").audit_intake_traceability)
     cli_args = rsi_eng._build_rsi_parser().parse_args(["--verify", "--intake-trace", "--intake-spec", "nk_project.json"])
     opt_kw = rsi_eng._build_verify_opt_kwargs(cli_args)
     assert (opt_kw["intake_trace"], opt_kw["intake_spec"]) == (True, "nk_project.json")
@@ -2271,7 +2267,7 @@ def test_rsi1_vibe_router_cli_workspace_root_external_project(tmp_path: Path, mo
     hk_dir.mkdir()
     monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hk_dir))
 
-    rc = _vibe_facade.main(["--workspace-root", str(ext), "--conversation-id", "cid_ext_cli", "--meta-prompt-gate", "--json", "--prompt", "Crea una nuova piattaforma web"])
+    rc = _fac("vibe_sprint_router").main(["--workspace-root", str(ext), "--conversation-id", "cid_ext_cli", "--meta-prompt-gate", "--json", "--prompt", "Crea una nuova piattaforma web"])
     env_out = json.loads(capsys.readouterr().out)
     gate_d = json.loads((hk_dir / "l0_gate_cid_ext_cli.json").read_text(encoding="utf-8"))
     q_ids = [q["id"] for q in env_out["intake"]["questions"]]
@@ -2397,7 +2393,6 @@ def test_r0_dast_hub_skip_appsec_and_mcp_allow_gov_overlay(tmp_path: Path) -> No
 
     assert dast_ea._should_run_appsec_probe(hub_ws, True, {"has_frontend": False}) is False
     assert dast_ea._should_run_appsec_probe(app_ws, True, {"has_frontend": False}) is True
-
     props = next(t["inputSchema"]["properties"] for t in rt.TOOL_DEFINITIONS if t["name"] == "nk_verify_nvme")
     cmd_on = rt._cmd_dast_sandbox({"verify_holdout": True, "allow_governance_overlay": True}, tmp_path, "lane_x")
     cmd_off = rt._cmd_dast_sandbox({"verify_holdout": True, "allow_governance_overlay": False}, tmp_path, "lane_x")

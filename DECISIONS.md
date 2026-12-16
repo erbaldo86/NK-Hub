@@ -320,3 +320,13 @@ Fixed _check_git_dirty_fast local subprocess override precedence over restored f
 - event_sha256: b5bdd9672b4ade06451b87fe6525d09bb4dfd571703c55657cedee4c1fa2619a
 
 Preserved all 6 synthetic PermissionError(winerror=32) retries in test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed while wrapping attempt 7 in a real-disk retry loop on iaf._RETRY_WINERRORS with real time.sleep and scoped monkeypatch.context(), and added 3 _handle_integrity security edge checks in test_g2_fast_posix_flock_and_batch_mutex_busy (16/16 mutation kill rate, 932/932 tests in 33.44s DAST / 46.73s cov, Q_v2=100.0).
+
+## ADR-0033: CI Round 8 Wall-Time Optimization: Parallel Coverage Combine, Per-Node LPT and WSL Probe Cache
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: b5bdd9672b4ade06451b87fe6525d09bb4dfd571703c55657cedee4c1fa2619a
+- event_sha256: 4b7ce928e1386e9fe6501b9cb3a156d0ed33739c85b6c9b16211d6f2c646ac64
+
+Added scripts/_internal/nk_common/cov_combine.py (272 LOC) for in-memory parallel CoverageData merging with deterministic handle closure, refactored pytest_parallel.py (594 LOC) with per-node JUnit timing and LPT node-level splitting for heavy 2..5-node test files, memoized subprocess.run WSL distro checks in appsec_engine.py (_WSL_DISTRO_CACHE), converted test_g6_fast.py facade imports to lazy lru_cache loaders, parallelized multi-dir gitleaks and canary probes in test_startup_optimization_fast.py, added zero-mock WSL/cov_combine edge tests in test_g0_fast.py and test_w3b_polyglot_appsec_fast.py preserving Grid-7 caps (934 tests), and synced registry/integrity manifests. Post-promotion production full-grid timing improved to 40.701s non-cov and 51.307s cov (93.44% stmt, 87.63% branch, 91.75% combined).

@@ -942,7 +942,7 @@ def test_c004_c008_c079_platform_runner_staging_holdout_and_env(pr_staging_mod_w
 def test_c004_c008_c079_platform_runner_facade_and_backend_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-004][C-008][C-079] Copre facade helpers platform_runner, cache context, grid selector CLI e nk_project.json."""
     import _internal.platform_runner as fh
-    from _internal.nk_common import pytest_parallel as pp_m
+    from _internal.nk_common import cov_combine as cc_m, pytest_parallel as pp_m
     import subprocess
 
     pr = load_nk_script_module("platform_runner")
@@ -957,7 +957,7 @@ def test_c004_c008_c079_platform_runner_facade_and_backend_dir(tmp_path: Path, m
     (be_ws / "nk_project.json").write_text('{"backend_dir":"api"}', encoding="utf-8")
     assert pp_m.resolve_coverage_source(be_ws) == "api"
     (be_ws / "nk_project.json").write_text('{"backend_dir":"../bad"}', encoding="utf-8")
-    assert pp_m._read_nk_project_backend_dir(be_ws) is None
+    assert cc_m._read_nk_project_backend_dir(be_ws) is None
     assert (pr.safe_subprocess_run(["cmd_not_str_bad"], cwd=tmp_path / "no_cwd")[0] != 0, pr.main(["--cmd", f'"{sys.executable}" -S -c "print(123)"']) == 0) == (True, True)
     assert fh._resolve_grid_isolated_targets(SimpleNamespace(grid_tier="T1", grid=None, full_grid=False, targets=()), mini_ws, ())[1] is not None
     assert (fh._resolve_runner_cache_ctx(SimpleNamespace(no_cache=True, use_evidence_cache=True, overlay_staging=True, lane_id=None), mini_ws, ("tests/t.py",), ("-q",), True, True, None)[0], fh._resolve_runner_cache_ctx(SimpleNamespace(no_cache=False, use_evidence_cache=True, overlay_staging=True, lane_id=None), mini_ws, ("tests/t.py",), ("-q",), True, True, None)[0]) == (True, False)
@@ -1395,6 +1395,87 @@ def test_c003_c009_pytest_parallel_effective_lpt_and_caps(isolated_nk_env: Path)
     assert pp._effective_lpt_weight(hub, "tests/test_n2.py", {"tests/test_a.py": 250}) == max(1, pp._file_weight(hub, "tests/test_n2.py") // 10)
     assert (len(exp_h2), min(len(ch[1]) for ch in exp_h2), len(pp._expand_heavy_target("tests/test_n2.py", 6000, hub, 4000))) == (2, 1, 1)
     assert (len(pp._expand_partition_item("tests/test_s0.py", 6000, hub, 2, 20000, True)) >= 2, len(pp._expand_partition_item("tests/test_h2_integration.py", 5000, hub, 2, 20000, False))) == (True, 2)
+
+
+def test_c003_c009_cov_combine_exactness_and_node_lpt(isolated_nk_env: Path) -> None:
+    """[C-003][C-009] Verifica equivalenza bit-for-bit fast_combine_worker_coverage vs json_report e LPT per nodo."""
+    import coverage
+    from _internal.nk_common import cov_combine as cc, pytest_parallel as pp
+
+    ws = isolated_nk_env / "cov_exact_ws"
+    pkg, cov_dir = ws / "scripts" / "pkg", isolated_nk_env / "cov_parts_exact"
+    pkg.mkdir(parents=True)
+    cov_dir.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "mod_a.py").write_text("def pick(x: int) -> int:\n    if x > 0:\n        return x\n    return -x\n", encoding="utf-8")
+    (pkg / "mod_unused.py").write_text("def idle(v: int) -> int:\n    if v > 1:\n        return v\n    return 0\n", encoding="utf-8")
+    (pkg / "omit_me.py").write_text("def skip() -> int:\n    return 1\n", encoding="utf-8")
+    (ws / ".coveragerc").write_text("[report]\nomit = */omit_me.py\ninclude = */mod_*.py\n", encoding="utf-8")
+
+    mod_a_p, omit_p = str(pkg / "mod_a.py"), str(pkg / "omit_me.py")
+    cw0, cw1 = coverage.Coverage(data_file=str(cov_dir / ".coverage.w0"), branch=True), coverage.Coverage(data_file=str(cov_dir / ".coverage.w1"), branch=True)
+    cw0.get_data().add_arcs({mod_a_p: [(-1, 1), (1, 2), (2, 3), (3, -1)], omit_p: [(-1, 1), (1, 2), (2, -1)]})
+    cw1.get_data().add_arcs({mod_a_p: [(-1, 1), (1, 2), (2, 4), (4, -1)]})
+    cw0.save(); cw1.save()
+
+    ref_cov = coverage.Coverage(data_file=None, config_file=str(ws / ".coveragerc"), source=[str(ws / "scripts")], branch=True)
+    ref_cov.combine(data_paths=[str(cov_dir / ".coverage.w0"), str(cov_dir / ".coverage.w1")], strict=False, keep=True)
+    ref_cov.json_report(outfile=str(ws / "ref.json"))
+    ref_d = json.loads((ws / "ref.json").read_text(encoding="utf-8"))
+    cc._close_cov_handles(cw0, cw1, ref_cov)
+
+    shutil.copy2(cov_dir / ".coverage.w0", ws / ".coverage.w0")
+    shutil.copy2(cov_dir / ".coverage.w1", ws / ".coverage.w1")
+    ok_inline = cc.fast_combine_worker_coverage(cov_dir, ws, ws / "fast_in.json", cov_source="scripts", parallel_threshold=24)
+    in_d = json.loads((ws / "fast_in.json").read_text(encoding="utf-8"))
+
+    shutil.copy2(ws / ".coverage.w0", cov_dir / ".coverage.w0")
+    shutil.copy2(ws / ".coverage.w1", cov_dir / ".coverage.w1")
+    ok_par = cc.fast_combine_worker_coverage(cov_dir, ws, ws / "fast_par.json", cov_source="scripts", parallel_threshold=1)
+    par_d = json.loads((ws / "fast_par.json").read_text(encoding="utf-8"))
+
+    assert (ok_inline, ok_par, in_d["totals"] == ref_d["totals"], par_d["totals"] == ref_d["totals"]) == (True, True, True, True)
+    assert all(in_d["files"][rel]["summary"] == ref_d["files"][rel]["summary"] and par_d["files"][rel]["summary"] == ref_d["files"][rel]["summary"] for rel in ref_d["files"])
+
+    line_ws, line_parts = isolated_nk_env / "cov_line_ws", isolated_nk_env / "cov_line_parts"
+    (line_ws / "scripts").mkdir(parents=True)
+    (line_ws / "empty_src").mkdir(parents=True)
+    line_parts.mkdir(parents=True)
+    (line_ws / "scripts" / "a.py").write_text("X = 1\nY = 2\n", encoding="utf-8")
+    (line_ws / "scripts" / "b.py").write_text("Z = 3\n", encoding="utf-8")
+    cl0 = coverage.Coverage(data_file=str(line_parts / ".coverage.w0"), branch=False)
+    cl0.get_data().add_lines({str(line_ws / "scripts" / "a.py"): [1]})
+    cl0.save()
+    shutil.copy2(line_parts / ".coverage.w0", line_ws / ".coverage.w0")
+    ref_line = coverage.Coverage(data_file=None, config_file=False, source=[str(line_ws / "scripts")], branch=False)
+    ref_line.combine(data_paths=[str(line_ws / ".coverage.w0")], strict=False, keep=True)
+    ref_line.json_report(outfile=str(line_ws / "ref_l.json"))
+    ref_l_d = json.loads((line_ws / "ref_l.json").read_text(encoding="utf-8"))
+    cc._close_cov_handles(cl0, ref_line)
+    ok_line = cc.fast_combine_worker_coverage(line_parts, line_ws, line_ws / "fast_l.json", cov_source="scripts", parallel_threshold=1)
+    fast_l_d = json.loads((line_ws / "fast_l.json").read_text(encoding="utf-8"))
+    assert (ok_line, fast_l_d["totals"] == ref_l_d["totals"], cc.fast_combine_worker_coverage(line_parts, line_ws, line_ws / "emp.json", cov_source="empty_src")) == (True, True, False)
+
+    hub = isolated_nk_env / "hub_h3"
+    (hub / "tests").mkdir(parents=True)
+    (hub / "tests" / "test_h3_integration.py").write_text("def test_n0(): assert True\ndef test_n1(): assert True\ndef test_n2(): assert True\n", encoding="utf-8")
+    xml_n = '<testsuite><testcase classname="tests.test_h3_integration" name="test_n0" time="5.0"/><testcase classname="tests.test_h3_integration" name="test_n1" time="1.0"/><testcase classname="tests.test_h3_integration" name="test_n2" time="0.5"/></testsuite>'
+    pp._save_timing_weights([ET.fromstring(xml_n)], profile="full", repo_key="rk_nodes")
+    node_t = pp._load_node_timings("full", repo_key="rk_nodes")
+    exp_h3 = pp._expand_heavy_target("tests/test_h3_integration.py", 6500, hub, 2500, node_timings=node_t)
+    shards_h3 = pp.partition_targets_lpt(["tests/test_h3_integration.py"], hub, 2, profile="full", repo_key="rk_nodes")
+    assert pp._load_timing_weights("full", repo_key="rk_nodes") == {"tests/test_h3_integration.py": 6500}
+    assert (len(exp_h3), len(shards_h3), [s for s in shards_h3 if "tests/test_h3_integration.py::test_n0" in s][0], len(pp._expand_heavy_target("tests/test_h3_integration.py", 2500, hub, 1000, node_timings=node_t))) == (3, 2, ["tests/test_h3_integration.py::test_n0"], 3)
+
+
+def test_c003_c009_cov_dir_has_py_files_edge(tmp_path: Path) -> None:
+    """[C-003][C-009] Verifica _dir_has_py_files su file singoli e cartelle __pycache__-only."""
+    from _internal.nk_common import cov_combine as cc
+
+    (tmp_path / "f.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "only_cache" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "only_cache" / "__pycache__" / "c.py").write_text("X = 1\n", encoding="utf-8")
+    assert (cc._dir_has_py_files(tmp_path / "f.py"), cc._dir_has_py_files(tmp_path / "only_cache")) == (False, False)
 
 
 def test_c001_c009_cleanup_keyerror_and_psutil_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -444,7 +444,8 @@ def test_r0_appsec_engine_coverage_edges(tmp_path: Path) -> None:
     assert appsec_engine._decode_wsl_list_output(123) == ""
     assert appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda *_a, **_k: (_ for _ in ()).throw(OSError("no"))) is False
     assert appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda *_a, **_k: subprocess.CompletedProcess([], 1, b"", b"")) is False
-    assert appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda *_a, **_k: subprocess.CompletedProcess([], 0, b"Ubuntu\n", b"")) is True
+    assert appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"Ubuntu\n" if cmd[0] == "C:\\wsl.exe" else b"", b"")) is True
+    assert (appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda *_a, **_k: subprocess.CompletedProcess([], 0, b"Windows Subsystem for Linux has no installed distributions.\n", b"")), appsec_engine.has_installed_wsl_distro("C:\\wsl.exe", run_fn=lambda *_a, **_k: subprocess.CompletedProcess([], 0, b"   \n", b""))) == (False, False)
 
     appsec_engine._exec_external_scanner_cmd("gitleaks", "gitleaks", tmp_path, _cap_run, 5.0, None, True)
     assert ("--config" in captured["cmd"], "regexTarget" in captured["toml"], "[0-9a-f]{64}" in captured["toml"]) == (True, True, True)
