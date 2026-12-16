@@ -8,6 +8,7 @@ Modulo: tests/test_g6_fast.py.
 from __future__ import annotations
 
 import argparse
+import asyncio  # noqa: F401
 import collections
 import contextlib
 import functools

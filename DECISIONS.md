@@ -330,3 +330,13 @@ Preserved all 6 synthetic PermissionError(winerror=32) retries in test_g2_fast_i
 - event_sha256: 4b7ce928e1386e9fe6501b9cb3a156d0ed33739c85b6c9b16211d6f2c646ac64
 
 Added scripts/_internal/nk_common/cov_combine.py (272 LOC) for in-memory parallel CoverageData merging with deterministic handle closure, refactored pytest_parallel.py (594 LOC) with per-node JUnit timing and LPT node-level splitting for heavy 2..5-node test files, memoized subprocess.run WSL distro checks in appsec_engine.py (_WSL_DISTRO_CACHE), converted test_g6_fast.py facade imports to lazy lru_cache loaders, parallelized multi-dir gitleaks and canary probes in test_startup_optimization_fast.py, added zero-mock WSL/cov_combine edge tests in test_g0_fast.py and test_w3b_polyglot_appsec_fast.py preserving Grid-7 caps (934 tests), and synced registry/integrity manifests. Post-promotion production full-grid timing improved to 40.701s non-cov and 51.307s cov (93.44% stmt, 87.63% branch, 91.75% combined).
+
+## ADR-0034: CI Round 9 Windows Fast-Guard Asyncio Preload in test_g6_fast
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 4b7ce928e1386e9fe6501b9cb3a156d0ed33739c85b6c9b16211d6f2c646ac64
+- event_sha256: 2420e52b0f55203cf338e96addb7ace49c6a056f6e730a68383695f64ed6c820
+
+Preloaded top-level import asyncio (# noqa: F401) in tests/test_g6_fast.py after Round 8 converted facade imports to lazy _fac() loaders, preventing Windows Python 3.12+ asyncio.windows_utils.Popen inheritance TypeError when tests/conftest.py patches subprocess.Popen under -m fast with PYTEST_DISABLE_PLUGIN_AUTOLOAD=1.
