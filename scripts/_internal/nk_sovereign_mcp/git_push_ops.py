@@ -27,6 +27,7 @@ from _internal.win32_2pc_engine.tier_classifier import classify_repo_role
 _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
+_GIT_HASH_LINE_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _PROTECTED_FORCE_BRANCHES = frozenset(("main", "master", "production"))
 _REF_NAMESPACE_PREFIXES = ("refs/", "heads/", "tags/", "remotes/")
 _PUSH_BOOL_FLAGS = ("dry_run", "set_upstream", "force", "push_tags")
@@ -171,6 +172,22 @@ def _split_git_paths(raw: str) -> List[str]:
     return [s for seg in parts if (s := seg.strip())]
 
 
+def _split_git_log_paths(raw: str) -> List[str]:
+    out: List[str] = []
+    for seg in (raw.split("\x00") if "\x00" in raw else raw.splitlines()):
+        for line in seg.splitlines():
+            if (s := line.strip()) and not _GIT_HASH_LINE_RE.fullmatch(s):
+                out.append(s)
+    return out
+
+
+def _has_remote_tracking_ref(repo_root: Path, remote: str, branch: str) -> bool:
+    git_dir = repo_root / ".git"
+    if not git_dir.is_dir():
+        return True
+    return (git_dir / "refs" / "remotes" / remote / branch).is_file() or (git_dir / "packed-refs").is_file()
+
+
 def _bytes_contain_secret(raw: bytes) -> bool:
     return any(m in raw for m in _SECRET_MARKERS_BYTES) or bool(_SECRET_TOKEN_RE_BYTES.search(raw))
 
@@ -203,18 +220,9 @@ def _is_hub_patch_line_secret(patch_text: str) -> bool:
     return False
 
 
-def _scan_git_log_range(
-    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int,
-    range_args: Sequence[str], *, hub_filter: bool = False,
+def _scan_git_log_patches(
+    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int, range_args: Sequence[str], *, hub_filter: bool, block_code: str,
 ) -> Tuple[int, Optional[str]]:
-    block_code = "GIT_PUSH_HUB_SECRET_BLOCKED" if hub_filter else "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"
-    rc_u, to_u, u_names, _ = exec_fn(["git", "log", "-z", "--name-only", "--pretty=format:", *range_args], str(repo_root), git_env, flags, 30.0)
-    if to_u:
-        return rc_u, block_code
-    if rc_u != 0:
-        return rc_u, None
-    if any(_is_forbidden_secret_rel(ln) for ln in _split_git_paths(u_names)):
-        return rc_u, block_code
     rc_p, to_p, p_out, _ = exec_fn(["git", "log", "-p", *range_args], str(repo_root), git_env, flags, 30.0)
     if to_p or rc_p != 0:
         return rc_p, block_code
@@ -223,9 +231,35 @@ def _scan_git_log_range(
     return rc_p, None
 
 
+def _scan_git_log_range(
+    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int,
+    range_args: Sequence[str], *, hub_filter: bool = False,
+) -> Tuple[int, Optional[str]]:
+    block_code = "GIT_PUSH_HUB_SECRET_BLOCKED" if hub_filter else "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"
+    use_fast = exec_fn is exec_in_win32_job
+    rc_u, to_u, u_names, _ = exec_fn(["git", "log", "-z", "--name-only", "--pretty=format:%H" if use_fast else "--pretty=format:", *range_args], str(repo_root), git_env, flags, 30.0)
+    if to_u:
+        return rc_u, block_code
+    if rc_u != 0 or (use_fast and not u_names.strip()):
+        return rc_u, None
+    log_paths = _split_git_log_paths(u_names) if use_fast else _split_git_paths(u_names)
+    if any(_is_forbidden_secret_rel(ln) for ln in log_paths):
+        return rc_u, block_code
+    return _scan_git_log_patches(repo_root, git_env, exec_fn, flags, range_args, hub_filter=hub_filter, block_code=block_code)
+
+
 def _scan_git_range_fail_closed(repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int, range_args: List[str], *, hub_filter: bool, block_code: str) -> Optional[str]:
     rc_r, err_r = _scan_git_log_range(repo_root, git_env, exec_fn, flags, range_args, hub_filter=hub_filter)
     return (err_r or block_code) if (err_r or rc_r != 0) else None
+
+
+def _scan_primary_unpushed_range(
+    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int, remote: str, branch: str, hub_filter: bool,
+) -> Tuple[int, Optional[str]]:
+    if exec_fn is exec_in_win32_job and branch != "HEAD" and not _has_remote_tracking_ref(repo_root, remote, branch):
+        return 1, None
+    primary = [f"{remote}/{branch}..{branch}"] if branch and branch != "HEAD" else ["@{u}..HEAD"]
+    return _scan_git_log_range(repo_root, git_env, exec_fn, flags, primary, hub_filter=hub_filter)
 
 
 def _scan_unpushed_commits(
@@ -233,8 +267,7 @@ def _scan_unpushed_commits(
     remote: str = "origin", branch: str = "HEAD", push_tags: bool = False, hub_filter: bool = False,
 ) -> Optional[str]:
     block_code = "GIT_PUSH_HUB_SECRET_BLOCKED" if hub_filter else "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"
-    primary = [f"{remote}/{branch}..{branch}"] if branch and branch != "HEAD" else ["@{u}..HEAD"]
-    rc_1, err_1 = _scan_git_log_range(repo_root, git_env, exec_fn, flags, primary, hub_filter=hub_filter)
+    rc_1, err_1 = _scan_primary_unpushed_range(repo_root, git_env, exec_fn, flags, remote, branch, hub_filter)
     if err_1:
         return err_1
     if rc_1 != 0:
@@ -274,11 +307,27 @@ def _scan_external_tracked_and_diffs(
     return _scan_unpushed_commits(repo_root, git_env, exec_fn, flags, remote=remote, branch=branch, push_tags=push_tags, hub_filter=False)
 
 
+def _verify_hub_hygiene_concurrent(
+    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int, remote: str, branch: str, push_tags: bool,
+) -> Optional[str]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ls = pool.submit(exec_fn, ["git", "ls-files", "-z"], str(repo_root), git_env, flags, 30.0)
+        f_unp = pool.submit(_scan_unpushed_commits, repo_root, git_env, exec_fn, flags, remote=remote, branch=branch, push_tags=push_tags, hub_filter=True)
+        rc_ls, to_ls, ls_out, _ls_err = f_ls.result()
+        if to_ls or rc_ls != 0 or any(_is_forbidden_secret_rel(rel) for rel in _split_git_paths(ls_out)):
+            return "GIT_PUSH_HUB_SECRET_BLOCKED"
+        return f_unp.result()
+
+
 def _verify_hub_secret_hygiene(
     repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int, *,
     remote: str = "origin", branch: str = "HEAD", push_tags: bool = False,
 ) -> Optional[str]:
     """Scansiona file tracciati e commit non ancora pushati su HUB_SOVEREIGN."""
+    if exec_fn is exec_in_win32_job and (repo_root / ".git").exists():
+        return _verify_hub_hygiene_concurrent(repo_root, git_env, exec_fn, flags, remote, branch, push_tags)
     rc_ls, to_ls, ls_out, ls_err = exec_fn(["git", "ls-files", "-z"], str(repo_root), git_env, flags, 30.0)
     if to_ls:
         return "GIT_PUSH_HUB_SECRET_BLOCKED"
@@ -291,6 +340,36 @@ def _verify_hub_secret_hygiene(
     return _scan_unpushed_commits(repo_root, git_env, exec_fn, flags, remote=remote, branch=branch, push_tags=push_tags, hub_filter=True)
 
 
+def _check_ext_lock_drift(repo_root: Path, verify_locks_fn: Any) -> Optional[str]:
+    lk_path, target_sub = repo_root / "nk_tracking" / "oracle_lock.json", repo_root / "tests"
+    if not lk_path.is_file():
+        return None
+    if is_reparse_entry(lk_path.parent) or is_reparse_entry(lk_path) or is_reparse_entry(target_sub):
+        return "GIT_PUSH_LOCK_DRIFT_DENIED"
+    ver_fn = verify_locks_fn or _pkg_attr("verify_oracle_lock_manifest", verify_oracle_lock_manifest)
+    return None if ver_fn(lk_path, target_sub, require_hmac=False).get("passed") else "GIT_PUSH_LOCK_DRIFT_DENIED"
+
+
+def _verify_ext_hygiene_concurrent(
+    repo_root: Path, env: Dict[str, str], exec_fn: Any, flags: int, verify_locks_fn: Any, remote: str, branch: str, push_tags: bool,
+) -> Optional[str]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_st = pool.submit(exec_fn, ["git", "status", "--porcelain"], str(repo_root), env, flags, 30.0)
+        f_ls = pool.submit(exec_fn, ["git", "ls-files", "-z"], str(repo_root), env, flags, 30.0)
+        f_unp = pool.submit(_scan_unpushed_commits, repo_root, env, exec_fn, flags, remote=remote, branch=branch, push_tags=push_tags, hub_filter=False)
+        rc_st, to_st, st_out, _ = f_st.result()
+        if to_st or rc_st != 0 or bool(st_out.strip()):
+            return "GIT_PUSH_EXTERNAL_DIRTY_TREE"
+        rc_ls, to_ls, ls_out, _ = f_ls.result()
+        if to_ls or rc_ls != 0 or any(_tracked_file_has_secret(repo_root, rel) for rel in _split_git_paths(ls_out)):
+            return "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"
+        if unp_err := f_unp.result():
+            return unp_err
+    return _check_ext_lock_drift(repo_root, verify_locks_fn)
+
+
 def _verify_external_push_hygiene(
     repo_root: Path, git_env: Optional[Dict[str, str]] = None, *, run_sub_fn: Any = None, verify_locks_fn: Any = None,
     remote: str = "origin", branch: str = "HEAD", push_tags: bool = False,
@@ -299,19 +378,14 @@ def _verify_external_push_hygiene(
     env = git_env if git_env is not None else _build_git_env()
     exec_fn = run_sub_fn or _pkg_attr("exec_in_win32_job", exec_in_win32_job)
     flags = _WIN32_NO_WINDOW if sys.platform == "win32" else 0
+    if run_sub_fn is None and exec_fn is exec_in_win32_job:
+        return _verify_ext_hygiene_concurrent(repo_root, env, exec_fn, flags, verify_locks_fn, remote, branch, push_tags)
     rc_st, to_st, st_out, _ = exec_fn(["git", "status", "--porcelain"], str(repo_root), env, flags, 30.0)
     if to_st or rc_st != 0 or bool(st_out.strip()):
         return "GIT_PUSH_EXTERNAL_DIRTY_TREE"
     if sec_err := _scan_external_tracked_and_diffs(repo_root, env, exec_fn, flags, remote=remote, branch=branch, push_tags=push_tags):
         return sec_err
-    lk_path, target_sub = repo_root / "nk_tracking" / "oracle_lock.json", repo_root / "tests"
-    if lk_path.is_file():
-        if is_reparse_entry(lk_path.parent) or is_reparse_entry(lk_path) or is_reparse_entry(target_sub):
-            return "GIT_PUSH_LOCK_DRIFT_DENIED"
-        ver_fn = verify_locks_fn or _pkg_attr("verify_oracle_lock_manifest", verify_oracle_lock_manifest)
-        if not ver_fn(lk_path, target_sub, require_hmac=False).get("passed"):
-            return "GIT_PUSH_LOCK_DRIFT_DENIED"
-    return None
+    return _check_ext_lock_drift(repo_root, verify_locks_fn)
 
 
 def _resolve_push_ledger_path(repo_h12: str, *, repo_root: Optional[Union[str, Path]] = None) -> Path:

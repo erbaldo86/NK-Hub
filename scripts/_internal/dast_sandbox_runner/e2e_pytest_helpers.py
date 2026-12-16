@@ -571,3 +571,29 @@ class DASTSandboxRunner:
         except (ProcessLookupError, PermissionError, OSError):
             pass
         return True
+
+
+def _run_probes_concurrent(
+    ast_fn: Any, pt_fn: Optional[Any], appsec_fn: Optional[Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Esegue AST Guard, suite test e AppSec scan in parallelo quando non mockati."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = 1 + int(pt_fn is not None) + int(appsec_fn is not None)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        f_ast = pool.submit(ast_fn)
+        f_pt = pool.submit(pt_fn) if pt_fn is not None else None
+        f_ap = pool.submit(appsec_fn) if appsec_fn is not None else None
+        ast_res = f_ast.result()
+        pt_res = f_pt.result() if f_pt is not None else {"executed": False, "passed": True}
+        ap_res = f_ap.result() if f_ap is not None else None
+    return ast_res, pt_res, ap_res
+
+
+def _run_probes_concurrent_bridge(
+    ast_fn: Any, pt_fn: Optional[Any], appsec_fn: Optional[Any], extra_results: Optional[Dict[str, Any]],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    ast_res, pt_res, ap_res = _run_probes_concurrent(ast_fn, pt_fn, appsec_fn)
+    if ap_res is not None and extra_results is not None:
+        extra_results["appsec"] = ap_res
+    return ast_res, pt_res

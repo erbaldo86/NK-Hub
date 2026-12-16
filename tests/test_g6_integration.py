@@ -278,6 +278,7 @@ def test_c063_c091_handoff_cli_all_modes_integration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """[C-063][C-091] Copre tutte le modalita CLI di nk_session_handoff e Template 11/12."""
+    monkeypatch.setenv("NK_HOST_APP_DIR", str(tmp_path / "iso_host_app"))
     ws = FakeWorkspaceBuilder.make_hub(tmp_path / "ws_cli")
     proj = FakeWorkspaceBuilder.make_hub(tmp_path / "proj_cli")
     mutex_ok = _handoff_cli.get_repo_batch_mutex_name(ws).startswith("Global\\")

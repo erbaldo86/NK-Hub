@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect, json, os, sys, tempfile, time, uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -17,7 +18,7 @@ from _internal.nk_common.project_layout import resolve_project_layout
 from _internal.nk_common.pytest_parallel import resolve_coverage_source, run_parallel_pytest_shards, should_use_parallel_shards
 from _internal.nk_common.tas_ssot_io import build_evidence_cache_key, compute_prod_tree_fingerprint, hash_sequence, read_cached_evidence, write_cached_evidence
 from _internal.dast_sandbox_runner import DAST_MAX_OUTPUT_BYTES, _facade_attr, _is_reusable_sast_payload, resolve_dast_report_path, write_atomic_dast_report
-from .e2e_pytest_helpers import _build_parallel_pytest_metrics, _build_pytest_metrics, _build_sandbox_pytest_args, _count_dot_progress, _extract_re_int, parse_pytest_summary  # noqa: F401
+from .e2e_pytest_helpers import _build_parallel_pytest_metrics, _build_pytest_metrics, _build_sandbox_pytest_args, _count_dot_progress, _extract_re_int, _run_probes_concurrent, _run_probes_concurrent_bridge, parse_pytest_summary  # noqa: F401
 from .holdout_verify import _is_full_hub_repo, verify_sandbox_holdouts
 from .playwright_c6_runner import run_playwright_c6_probe
 from .project_profile import detect_project_profile
@@ -49,11 +50,7 @@ def _exec_sandbox_pytest_inner(
     eff_cov_out = cov_json_out if cov_json_out is not None else ((basetemp / "cov_raw.json") if with_coverage else None)
     if run_sub_fn is _run_job_isolated_subprocess and os.environ.get("NK_DAST_PARALLEL_PYTEST", "1").strip() != "0" and (par_files := should_use_parallel_shards([tests_rel], extra_args, sb_dir, env)):
         junit_p = basetemp / "junit.xml"
-        par = run_parallel_pytest_shards(
-            mirror_dir=sb_dir, mirror_root=basetemp, test_files=par_files, base_env=env, extra_args=extra_args,
-            timeout_sec=timeout_sec, coverage=bool(with_coverage), cov_json=eff_cov_out, junit_xml_path=junit_p,
-            log_file=basetemp / "dast_pytest.log", kill_tree_fn=_kill_detached_tree, detached_flags=win32_detached_flags(), repo_key=repo_name,
-        )
+        par = run_parallel_pytest_shards(mirror_dir=sb_dir, mirror_root=basetemp, test_files=par_files, base_env=env, extra_args=extra_args, timeout_sec=timeout_sec, coverage=bool(with_coverage), cov_json=eff_cov_out, junit_xml_path=junit_p, log_file=basetemp / "dast_pytest.log", kill_tree_fn=_kill_detached_tree, detached_flags=win32_detached_flags(), repo_key=repo_name)
         return _build_parallel_pytest_metrics(par, junit_p, max_allowed_deselected=max_desel, cov_json_path=eff_cov_out)
     pt_t0 = time_mod.perf_counter()
     cov_args, run_env = _single_proc_cov_args(sb_dir, basetemp, env, with_coverage, eff_cov_out)
@@ -267,11 +264,7 @@ def _build_shadow_probe_env(
     probe_tmp = Path(hooks_iso_dir) / "tmp"
     probe_tmp.mkdir(parents=True, exist_ok=True)
     sb_pp = os.pathsep.join([str(sb_dir / "backend"), str(sb_dir)] if (sb_dir / "backend").is_dir() else [str(sb_dir)])
-    env.update({
-        "TEMP": str(probe_tmp), "TMP": str(probe_tmp), "TMPDIR": str(probe_tmp),
-        "NK_HOOKS_TEMP_DIR": hooks_iso_dir, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": sb_pp,
-    })
+    env.update({"TEMP": str(probe_tmp), "TMP": str(probe_tmp), "TMPDIR": str(probe_tmp), "NK_HOOKS_TEMP_DIR": hooks_iso_dir, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": sb_pp})
     port_str = str(_allocate_tracked_dast_port(lane_id, repo_root, port_lease_id) if port_lease_id else allocate_dast_port(lane_id, repo_root=repo_root))
     env["NK_DAST_PORT"] = port_str
     if raw_url := str(env.get("NK_DAST_BROWSER_URL") or "").strip():
@@ -336,12 +329,17 @@ def _should_run_appsec_probe(sb_dir: Path, run_ast_guard: bool, prof: Dict[str, 
     return (not _is_full_hub_repo(sb_dir)) and bool(run_ast_guard or prof["has_frontend"] or (sb_dir / "src").is_dir() or (sb_dir / "app").is_dir())
 
 
-def _run_appsec_probe_if_needed(sb_dir: Path, run_ast_guard: bool, run_pytest: bool, extra_results: Optional[Dict[str, Any]]) -> None:
-    if extra_results is None or not (run_ast_guard or run_pytest):
-        return
+def _compute_appsec_probe_if_needed(sb_dir: Path, run_ast_guard: bool, run_pytest: bool, want_appsec: bool) -> Optional[Dict[str, Any]]:
+    if not want_appsec or not (run_ast_guard or run_pytest):
+        return None
     prof = detect_project_profile(sb_dir)
-    if _should_run_appsec_probe(sb_dir, run_ast_guard, prof):
-        extra_results["appsec"] = run_appsec_scan(sb_dir, run_npm_audit=bool(prof["has_frontend"]))
+    return run_appsec_scan(sb_dir, run_npm_audit=bool(prof["has_frontend"])) if _should_run_appsec_probe(sb_dir, run_ast_guard, prof) else None
+
+
+def _run_appsec_probe_if_needed(sb_dir: Path, run_ast_guard: bool, run_pytest: bool, extra_results: Optional[Dict[str, Any]]) -> None:
+    res = _compute_appsec_probe_if_needed(sb_dir, run_ast_guard, run_pytest, extra_results is not None)
+    if res is not None and extra_results is not None:
+        extra_results["appsec"] = res
 
 
 def _resolve_browser_target_url(env: Dict[str, str], raw_port: str) -> str:
@@ -360,6 +358,18 @@ def _run_browser_e2e_probe_if_needed(
     extra_results["browser_e2e"] = probe_fn(target_url=_resolve_browser_target_url(env, raw_port), leased_port=leased_port, repo_root=root)
 
 
+def _select_sequential_ast_res(
+    sb_dir: Path, root: Path, env: Dict[str, str], timeout_sec: float, run_ast_guard: bool,
+    run_sub_fn: Any, sys_mod: Any, norm_lane: Optional[str], snap_stg: Path,
+    sast_report: Optional[Path | str], orig_stg: Optional[Path], verify_report_fn: Any,
+) -> Dict[str, Any]:
+    if not run_ast_guard:
+        return {"executed": False, "passed": True}
+    if sast_report is not None:
+        return _try_reuse_signed_sast_report(sast_report, root, orig_stg or snap_stg, norm_lane, verify_report_fn=verify_report_fn)
+    return _run_ast_guard_on_sandbox(sb_dir, env, timeout_sec, run_sub_fn, sys_mod, repo_root=root, staging_dir=snap_stg)
+
+
 def _execute_sandbox_probes(
     sb_dir: Path, root: Path, env: Dict[str, str], timeout_sec: float, run_ast_guard: bool, run_pytest: bool,
     run_sub_fn: Any, sys_mod: Any, time_mod: Any, norm_lane: Optional[str], snap_stg: Path,
@@ -369,21 +379,15 @@ def _execute_sandbox_probes(
     run_browser_e2e: bool = False, verify_report_fn: Any = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Esegue AST Guard di produzione (o riusa report HMAC SAST), suite test, AppSec e Browser C6 nella sandbox."""
-    if not run_ast_guard:
-        ast_guard_res: Dict[str, Any] = {"executed": False, "passed": True}
-    elif sast_report is not None:
-        ast_guard_res = _try_reuse_signed_sast_report(sast_report, root, orig_stg or snap_stg, norm_lane, verify_report_fn=verify_report_fn)
+    pt_fn = partial(_run_sandbox_suite_dispatch, sb_dir, root, env, timeout_sec, run_sub_fn, sys_mod, time_mod, norm_lane, norm_prof=norm_prof, stripped_holdouts=stripped_holdouts, with_coverage=with_coverage, cov_json_out=cov_json_out, extra_results=extra_results) if run_pytest else None
+    if run_ast_guard and sast_report is None and run_sub_fn is _run_job_isolated_subprocess:
+        ast_fn = partial(_run_ast_guard_on_sandbox, sb_dir, env, timeout_sec, run_sub_fn, sys_mod, repo_root=root, staging_dir=snap_stg)
+        ap_fn = partial(_compute_appsec_probe_if_needed, sb_dir, True, run_pytest, True) if extra_results is not None else None
+        ast_guard_res, pytest_res = _run_probes_concurrent_bridge(ast_fn, pt_fn, ap_fn, extra_results)
     else:
-        ast_guard_res = _run_ast_guard_on_sandbox(sb_dir, env, timeout_sec, run_sub_fn, sys_mod, repo_root=root, staging_dir=snap_stg)
-    pytest_res: Dict[str, Any] = (
-        _run_sandbox_suite_dispatch(
-            sb_dir, root, env, timeout_sec, run_sub_fn, sys_mod, time_mod, norm_lane,
-            norm_prof=norm_prof, stripped_holdouts=stripped_holdouts, with_coverage=with_coverage,
-            cov_json_out=cov_json_out, extra_results=extra_results,
-        )
-        if run_pytest else {"executed": False, "passed": True}
-    )
-    _run_appsec_probe_if_needed(sb_dir, run_ast_guard, run_pytest, extra_results)
+        ast_guard_res = _select_sequential_ast_res(sb_dir, root, env, timeout_sec, run_ast_guard, run_sub_fn, sys_mod, norm_lane, snap_stg, sast_report, orig_stg, verify_report_fn)
+        pytest_res = pt_fn() if pt_fn is not None else {"executed": False, "passed": True}
+        _run_appsec_probe_if_needed(sb_dir, run_ast_guard, run_pytest, extra_results)
     _run_browser_e2e_probe_if_needed(run_browser_e2e, env, root, extra_results)
     return ast_guard_res, pytest_res
 
@@ -439,10 +443,7 @@ def _read_dast_cache(
 ) -> Optional[Dict[str, Any]]:
     if eff_no_cache or verify_holdout or not cache_key:
         return None
-    cached = read_cached_evidence(
-        root, cache_key, command_kind="dast_shadow_verify",
-        staging_manifest_sha256=stg_sha, lane_id=lane_id, verify_holdout=verify_holdout, no_cache=eff_no_cache,
-    )
+    cached = read_cached_evidence(root, cache_key, command_kind="dast_shadow_verify", staging_manifest_sha256=stg_sha, lane_id=lane_id, verify_holdout=verify_holdout, no_cache=eff_no_cache)
     return dict(cached) if (isinstance(cached, dict) and cached.get("passed") is True and cached.get("status") in (("PASS",) if strict_ci else ("PASS", "PASS_WITH_UNVERIFIED"))) else None
 
 
@@ -496,13 +497,7 @@ def _run_shadow_session_body(
                 holdout_res = holdout_fn(root, sb.sandbox_dir, norm_prof, overlay_files, deleted_applied, **holdout_kw)
             if not verify_holdout or bool(holdout_res.get("passed", False)):
                 env = _build_shadow_probe_env(env_fn, hooks_iso_dir, sb.sandbox_dir, lane_id=norm_lane, repo_root=root, port_lease_id=port_lease_id)
-                ast_guard_res, pytest_res = _execute_sandbox_probes(
-                    sb.sandbox_dir, root, env, timeout_sec, run_ast_guard, run_pytest,
-                    run_sub_fn, sys_mod, time_mod, norm_lane, snap_stg, norm_prof=norm_prof,
-                    stripped_holdouts=stripped_holdouts, sast_report=sast_report, orig_stg=stg,
-                    with_coverage=with_coverage, cov_json_out=cov_json_out, extra_results=extra_results,
-                    run_browser_e2e=run_browser_e2e, verify_report_fn=verify_report_fn,
-                )
+                ast_guard_res, pytest_res = _execute_sandbox_probes(sb.sandbox_dir, root, env, timeout_sec, run_ast_guard, run_pytest, run_sub_fn, sys_mod, time_mod, norm_lane, snap_stg, norm_prof=norm_prof, stripped_holdouts=stripped_holdouts, sast_report=sast_report, orig_stg=stg, with_coverage=with_coverage, cov_json_out=cov_json_out, extra_results=extra_results, run_browser_e2e=run_browser_e2e, verify_report_fn=verify_report_fn)
     finally:
         release_runtime_lease(port_lease_id)
     return sb_id, sb_dir_str, overlay_files, deleted_applied, stripped_holdouts, ast_guard_res, pytest_res, holdout_res
@@ -578,11 +573,7 @@ def run_staging_shadow_verification(
     if (cached_rep := _read_dast_cache(root, cache_key, stg_sha, verify_holdout, eff_no_cache, lane_id=norm_lane, strict_ci=strict_ci)) is not None:
         return _persist_cached_dast_report(cached_rep, write_rep_fn, root, stg, norm_lane)
     extra_results: Dict[str, Any] = {}
-    sb_id, sb_dir_str, overlay_files, deleted_applied, stripped_holdouts, ast_guard_res, pytest_res, holdout_res = _run_shadow_session_body(
-        root, stg, norm_prof, norm_lane, verify_holdout, run_ast_guard, run_pytest, timeout_sec, sandbox_cls, run_sub_fn, env_fn, sys_mod, time_mod,
-        sast_report=sast_report, with_coverage=eff_with_cov, cov_json_out=eff_cov_out, extra_results=extra_results,
-        run_browser_e2e=run_browser_e2e, verify_holdouts_fn=verify_holdouts_fn, verify_report_fn=verify_report_fn, allow_governance_overlay=allow_governance_overlay,
-    )
+    sb_id, sb_dir_str, overlay_files, deleted_applied, stripped_holdouts, ast_guard_res, pytest_res, holdout_res = _run_shadow_session_body(root, stg, norm_prof, norm_lane, verify_holdout, run_ast_guard, run_pytest, timeout_sec, sandbox_cls, run_sub_fn, env_fn, sys_mod, time_mod, sast_report=sast_report, with_coverage=eff_with_cov, cov_json_out=eff_cov_out, extra_results=extra_results, run_browser_e2e=run_browser_e2e, verify_holdouts_fn=verify_holdouts_fn, verify_report_fn=verify_report_fn, allow_governance_overlay=allow_governance_overlay)
     sandbox_cleaned = not Path(sb_dir_str).exists()
     report_payload: Dict[str, Any] = {"status": "PASS", "passed": True, "is_dry_run": False, "profile": norm_prof, "lane_id": norm_lane, "sandbox_id": sb_id, "sandbox_dir": sb_dir_str, "sandbox_cleaned": sandbox_cleaned, "repo_root": str(root), "staging_dir": str(stg), "overlay_files_count": len(overlay_files), "overlay_files": overlay_files, "deleted_files": deleted_applied, "stripped_holdouts": stripped_holdouts, "ast_guard": ast_guard_res, "pytest": pytest_res, "duration_sec": round(time_mod.perf_counter() - t0, 4)}
     overall_passed = _attach_extra_and_compute_overall(report_payload, extra_results, ast_guard_res, pytest_res, holdout_res, sandbox_cleaned, run_ast_guard=run_ast_guard, run_pytest=run_pytest)

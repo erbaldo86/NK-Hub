@@ -3,20 +3,14 @@
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import sysconfig
-import tempfile
+import json, os, re, shutil, subprocess, sys, sysconfig, tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.io import is_reparse_entry
 
 _ORIG_SHUTIL_WHICH = shutil.which
+_ORIG_SUBPROCESS_RUN = subprocess.run
 _PYTHON_USER_TOOLS = frozenset(("bandit", "pip-audit", "ruff", "mypy"))
 _BANDIT_TARGET_DIRS: Tuple[str, ...] = ("scripts", "src", "src_app", "app", "backend/src", "server", "lib")
 _EXCLUDE_PARTS: Tuple[str, ...] = ("tests", "backend/tests", ".venv", "venv", "node_modules", ".git", ".staging", ".wal", "build", "dist", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
@@ -367,6 +361,7 @@ def _score_gitleaks_or_pip(tool: str, rc: int, parsed: Any) -> Optional[Tuple[in
         return cnt, (cnt == 0) and (rc == 0)
     return None
 
+
 def _score_parsed_scanner_payload(tool: str, rc: int, parsed: Any) -> Tuple[int, bool, Optional[str]]:
     if tool in ("bandit", "semgrep") and isinstance(parsed, dict) and isinstance(parsed.get("results"), list):
         cnt = len(parsed["results"])
@@ -513,6 +508,7 @@ def _exec_external_scanner_cmd(tool: str, binary: Optional[str], proj: Path, run
 def _coerce_stream_text(raw: Any) -> str:
     return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (str(raw) if raw is not None else "")
 
+
 def _run_single_external_scanner(tool: str, proj: Path, *, run_sub_fn: Any, run_fn: Any, eff_timeout: float) -> Dict[str, Any]:
     binary, py_manifest, use_nk_gl, early = _prepare_external_scanner(tool, proj, run_sub_fn, eff_timeout)
     if early is not None:
@@ -539,13 +535,22 @@ def _maybe_set_tool_missing_reason(res: Dict[str, Any], tools_res: Optional[Dict
     return res
 
 
+def _exec_scanners_map(proj: Path, run_sub_fn: Any, run_fn: Any, eff_timeout: float) -> Dict[str, Dict[str, Any]]:
+    if run_sub_fn is None and subprocess.run is _ORIG_SUBPROCESS_RUN and shutil.which is _ORIG_SHUTIL_WHICH:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=len(_EXTERNAL_SCANNERS)) as pool:
+            return dict(zip(_EXTERNAL_SCANNERS, pool.map(lambda t: _run_single_external_scanner(t, proj, run_sub_fn=None, run_fn=run_fn, eff_timeout=eff_timeout), _EXTERNAL_SCANNERS)))
+    return {t: _run_single_external_scanner(t, proj, run_sub_fn=run_sub_fn, run_fn=run_fn, eff_timeout=eff_timeout) for t in _EXTERNAL_SCANNERS}
+
+
 def run_external_appsec_scanners(project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 90.0) -> Dict[str, Any]:
     """Esegue bandit, semgrep, gitleaks e pip-audit con stato onesto TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
     proj = Path(project_dir)
     if not proj.is_dir():
         return {"executed": False, "status": "UNVERIFIED", "passed": None, "tools": {}, "unverified_tools": list(_EXTERNAL_SCANNERS), "failed_tools": []}
     eff_timeout, run_fn = min(max(1.0, float(timeout_sec)), 90.0), (run_sub_fn or _default_audit_run)
-    tools_res: Dict[str, Dict[str, Any]] = {t: _run_single_external_scanner(t, proj, run_sub_fn=run_sub_fn, run_fn=run_fn, eff_timeout=eff_timeout) for t in _EXTERNAL_SCANNERS}
+    tools_res = _exec_scanners_map(proj, run_sub_fn, run_fn, eff_timeout)
     unverified = [t for t, r in tools_res.items() if r["status"] in ("TOOL_MISSING", "UNVERIFIED")]
     failed = [t for t, r in tools_res.items() if r["status"] == "FAIL"]
     status, passed = ("FAIL", False) if failed else (("UNVERIFIED", None) if unverified else ("PASS", True))
@@ -564,11 +569,7 @@ def _resolve_appsec_unverified_reason(static_res: Dict[str, Any], audit_res: Dic
 
 
 def _count_ext_scanner_findings(scanners_res: Dict[str, Any]) -> int:
-    total = 0
-    for info in (scanners_res.get("tools") or {}).values():
-        if isinstance(info, dict) and info.get("status") == "FAIL":
-            total += int(info.get("findings_count", 0) or 0)
-    return total
+    return sum(int(i.get("findings_count", 0) or 0) for i in (scanners_res.get("tools") or {}).values() if isinstance(i, dict) and i.get("status") == "FAIL")
 
 
 def _build_appsec_scan_payload(static_res: Dict[str, Any], audit_res: Dict[str, Any], scanners_res: Dict[str, Any], status: str, passed: Optional[bool], unverified_tools: List[str]) -> Dict[str, Any]:

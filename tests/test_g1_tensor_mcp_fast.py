@@ -1266,7 +1266,7 @@ def test_g1_mcp_rpc_validate_args_and_roots() -> None:
 
 
 def test_g1_mcp_rpc_cmd_builders(tmp_path: Path) -> None:
-    """[C-074][C-080] Copre builders CLI RPC _cmd_dast_sandbox, _cmd_rsi_convergence, _cmd_pytest_isolated e _cmd_ast_guard."""
+    """[C-074][C-080] Copre builders CLI RPC e helper tracking/drift git_push_ops."""
     assert mcp_rt._cmd_dast_sandbox({"verify_holdout": True, "timeout": 15}, Path("C:/Antigravity/NK_Hub"), "l1").count("--verify-holdout") == 1
     assert mcp_rt._cmd_dast_sandbox({"no_cache": True, "profile": "builder", "with_coverage": True}, Path("C:/Antigravity/NK_Hub"), "").count("--no-cache") == 1
     assert mcp_rt._cmd_rsi_convergence({"vibe_check": True, "diff_aware": True, "rsi_profile": "standard"}, Path("C:/Antigravity/NK_Hub"), "l1").count("--vibe-check") == 1
@@ -1276,6 +1276,13 @@ def test_g1_mcp_rpc_cmd_builders(tmp_path: Path) -> None:
     assert mcp_rt._cmd_ast_guard({"targets": ["scripts/a.py"], "allowed_files": "scripts/a.py"}, tmp_path, "l1")[0] == sys.executable
     assert "--overlay-staging" in mcp_rt._cmd_pytest_isolated({"grid_tier": "G1", "pytest_args": "-q"}, tmp_path, "l1")
     assert ("pycache_prefix=" in " ".join(mcp_rt._cmd_dast_sandbox({"verify_holdout": True}, Path("."), "l1")), "pycache_prefix=" in " ".join(mcp_tb._build_broker_engine_cmd(Path("w.py"), Path("."), "l1", "M1", False, False, False))) == (True, True)
+    h40 = "a" * 40
+    assert mcp_gpo._split_git_log_paths(f"{h40}\x00src/a.py\x00\n{h40}\x00tests/t.py\x00") == ["src/a.py", "tests/t.py"]
+    (tmp_path / ".git").mkdir()
+    assert not mcp_gpo._has_remote_tracking_ref(tmp_path, "origin", "main") and mcp_gpo._has_remote_tracking_ref(tmp_path / "no_git", "origin", "main")
+    (tmp_path / ".git" / "packed-refs").write_text(f"{h40} refs/remotes/origin/main\n", encoding="utf-8")
+    assert mcp_gpo._has_remote_tracking_ref(tmp_path, "origin", "main")
+    assert mcp_gpo._check_ext_lock_drift(tmp_path, None) is None
 
 
 def test_g1_mcp_rpc_dispatch_and_lsp_headers() -> None:
@@ -1406,13 +1413,15 @@ def test_g1_mcp_git_push_and_tcb_loaders(tmp_path: Path, isolated_nk_env: Path) 
     assert (rc_diag, rc_stg, rc_bw, json.loads(bw_out.getvalue())["reason"]) == (1, 1, 1, "worker_unsafe_path")
 
 
-def test_g1_mcp_git_push_branch_and_secret_rules() -> None:
-    """[C-074][C-080] Copre helper unitari git_push_ops (remote/branch/secret/flags/breaker)."""
+def test_g1_mcp_git_push_branch_and_secret_rules(tmp_path: Path) -> None:
+    """[C-074][C-080] Copre helper unitari git_push_ops e path concorrenti via DI."""
     assert (mcp_gpo._is_invalid_remote_name("-bad"), not mcp_gpo._is_invalid_remote_name("origin"), mcp_gpo._is_invalid_branch_name("HEAD"), not mcp_gpo._is_invalid_branch_name("feat/ok-1")) == (True, True, True, True)
     assert (mcp_gpo._is_force_protected_branch("refs/heads/main"), mcp_gpo._is_force_protected_branch("release/v1"), not mcp_gpo._is_force_protected_branch("feat/x")) == (True, True, True)
     assert (mcp_gpo._is_forbidden_secret_rel(".env.local"), not mcp_gpo._is_forbidden_secret_rel(".env.example"), mcp_gpo._is_forbidden_secret_rel("keys/dev.pem")) == (True, True, True)
     assert mcp_gpo._build_git_push_flags({"dry_run": True, "set_upstream": True, "push_tags": False}, True) == ["--dry-run", "--set-upstream", "--force-with-lease"]
     assert (mcp_gpo._is_breaker_tripped([{"ts": 1_000_000.0}] * 6, 1_000_005.0), not mcp_gpo._is_breaker_tripped([{"ts": 10.0}], 1_000_000.0)) == (True, True)
+    assert mcp_gpo._verify_hub_hygiene_concurrent(tmp_path, {}, lambda *_a: (0, False, "", ""), 0, "origin", "main", False) is None
+    assert mcp_gpo._verify_ext_hygiene_concurrent(tmp_path, {}, lambda *_a: (0, False, "", ""), 0, None, "origin", "main", False) is None
 
 
 def test_g1_mcp_git_push_diff_scan_and_force_norm(tmp_path: Path) -> None:

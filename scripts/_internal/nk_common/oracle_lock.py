@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import hashlib, hmac, json, math, os, re, sys, threading, time
+import hashlib, hmac, json, math, os, re, stat, sys, threading, time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -24,7 +24,7 @@ from _internal.nk_common.governance_seal import (  # noqa: F401
     write_governance_lock_seal,
 )
 from _internal.nk_common.io import (
-    atomic_write_json, atomic_write_text, canonical_json_bytes, is_reparse_entry,
+    atomic_write_json, atomic_write_text, canonical_json_bytes, is_reparse_entry, is_reparse_stat,
     is_valid_sha256_hex, no_dup_pairs_hook, win_long_path,
 )
 from _internal.nk_common.nvme_storage_guards import (  # noqa: F401
@@ -38,6 +38,7 @@ _SCAN_IGNORED_NAMES = frozenset({*NK_LOCK_FILENAMES, ".bootstrap_fast_cache.json
 _LF_SHA256_CACHE: Dict[Tuple[str, int, int], str] = {}
 _LF_SHA256_CACHE_LOCK = threading.Lock()
 _LF_SHA256_CACHE_MAX = 4096
+_ORIG_IS_REPARSE_ENTRY = is_reparse_entry
 
 _QUEUE_DOMAIN = b"nk-queue-v1:"
 _KEY_MUTEX, _WAIT_MS, _MAX_PROMO = "Local\\NK_SessionGrantHmacKey", 5000, 100
@@ -81,6 +82,17 @@ def compute_lf_sha256(file_path: Union[str, Path]) -> str:
     _store_lf_cache(cache_key, digest)
     return digest
 
+_ORIG_COMPUTE_LF_SHA256 = compute_lf_sha256
+
+def _compute_lf_sha256_from_stat(entry_path: str, st: os.stat_result) -> str:
+    key: Tuple[str, int, int] = (os.path.normcase(os.path.abspath(entry_path)), int(st.st_mtime_ns), int(st.st_size))
+    with _LF_SHA256_CACHE_LOCK:
+        if (cached := _LF_SHA256_CACHE.get(key)) is not None:
+            return cached
+    digest = compute_lf_sha256_bytes(Path(entry_path).read_bytes())
+    _store_lf_cache(key, digest)
+    return digest
+
 def sha256_eol_matches(file_path: Union[str, Path], expected_sha: str) -> bool:
     """Verifica la corrispondenza SHA-256 tollerando differenze CRLF e LF."""
     if not is_valid_sha256_hex(expected_sha):
@@ -110,22 +122,37 @@ def has_oracle_sibling_scope(ws_root: Union[str, Path]) -> bool:
     scripts_dir = Path(ws_root) / "scripts"
     return not is_reparse_entry(scripts_dir) and scripts_dir.is_dir()
 
+def _handle_scan_entry(entry: Any, prefix: str, hashes: Dict[str, str], stack: List[Tuple[str, str]], use_fast_rep: bool, use_fast_sha: bool) -> None:
+    name = entry.name
+    if name in _SCAN_IGNORED_PARTS:
+        return
+    rel, st = f"{prefix}{name}", entry.stat(follow_symlinks=False)
+    is_rep = (entry.is_symlink() or is_reparse_stat(st)) if use_fast_rep else is_reparse_entry(Path(entry.path))
+    if is_rep:
+        raise ValueError(f"Symlink o reparse point vietato in oracle_lock scan: {rel}")
+    if stat.S_ISDIR(st.st_mode):
+        stack.append((entry.path, f"{rel}/"))
+    elif stat.S_ISREG(st.st_mode) and name not in _SCAN_IGNORED_NAMES and os.path.splitext(name)[1].lower() not in _SCAN_IGNORED_SUFFIXES:
+        hashes[rel] = _compute_lf_sha256_from_stat(entry.path, st) if use_fast_sha else compute_lf_sha256(Path(entry.path))
+
+
+def _scan_dir_step(cur_dir: str, prefix: str, hashes: Dict[str, str], stack: List[Tuple[str, str]], use_fast_rep: bool, use_fast_sha: bool) -> None:
+    with os.scandir(win_long_path(cur_dir)) as it:
+        for entry in it:
+            _handle_scan_entry(entry, prefix, hashes, stack, use_fast_rep, use_fast_sha)
+
+
 def scan_directory_lf_hashes(target_dir: Path) -> Dict[str, str]:
-    """Scansiona deterministicamente una directory rifiutando symlink/reparse point."""
+    """Scansiona deterministicamente una directory via os.scandir rifiutando symlink/reparse point."""
     resolved_dir = _assert_non_reparse_dir(target_dir)
     if not resolved_dir.is_dir():
         return {}
     hashes: Dict[str, str] = {}
-    for item in sorted(resolved_dir.rglob("*")):
-        rel_obj = item.relative_to(resolved_dir)
-        if any(part in _SCAN_IGNORED_PARTS for part in rel_obj.parts):
-            continue
-        if is_reparse_entry(item):
-            raise ValueError(f"Symlink o reparse point vietato in oracle_lock scan: {rel_obj.as_posix()}")
-        if not item.is_file() or item.name in _SCAN_IGNORED_NAMES or item.suffix.lower() in _SCAN_IGNORED_SUFFIXES:
-            continue
-        hashes[rel_obj.as_posix()] = compute_lf_sha256(item)
-    return hashes
+    use_fast_rep, use_fast_sha = (is_reparse_entry is _ORIG_IS_REPARSE_ENTRY), (compute_lf_sha256 is _ORIG_COMPUTE_LF_SHA256)
+    stack: List[Tuple[str, str]] = [(str(resolved_dir), "")]
+    while stack:
+        _scan_dir_step(*stack.pop(), hashes, stack, use_fast_rep, use_fast_sha)
+    return dict(sorted(hashes.items()))
 
 def compute_combined_sha256(files_map: Dict[str, str]) -> str:
     """Calcola l'impronta combinata deterministica della mappa file."""

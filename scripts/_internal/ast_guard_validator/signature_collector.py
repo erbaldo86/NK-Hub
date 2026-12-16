@@ -449,7 +449,24 @@ def _is_dast_snapshot_root(parts: Tuple[str, ...], idx: int) -> bool:
     return snap_root.is_relative_to(Path(tempfile.gettempdir()).resolve()) and marker.is_file() and not is_reparse_entry(marker)
 
 
-def _resolve_explicit_overlay_roots(prod_root: Path, stage_arg: Optional[str], lane_arg: Optional[str]) -> Tuple[Path, Path]:
+def _infer_lane_prod_root(raw_targets: Sequence[Tuple[str, bool]], lane_arg: str) -> Optional[Path]:
+    for rt, _req_dir in raw_targets:
+        if rt.strip() and rt.lower() != "all":
+            rp = Path(rt).resolve()
+            idx, _rel, det_lane = strip_staging_rel_parts(rp.parts)
+            if idx > 0 and det_lane == lane_arg and not _is_dast_snapshot_root(rp.parts, idx):
+                return Path(*rp.parts[:idx]).resolve()
+    return None
+
+
+def _resolve_base_prod_root(prod_root: Path, stage_arg: Optional[str], lane_arg: Optional[str], raw_targets: Sequence[Tuple[str, bool]]) -> Path:
+    if lane_arg and not stage_arg and (inferred := _infer_lane_prod_root(raw_targets, lane_arg)) is not None:
+        return inferred
+    return prod_root
+
+
+def _resolve_explicit_overlay_roots(prod_root: Path, stage_arg: Optional[str], lane_arg: Optional[str], raw_targets: Sequence[Tuple[str, bool]] = ()) -> Tuple[Path, Path]:
+    prod_root = _resolve_base_prod_root(prod_root, stage_arg, lane_arg, raw_targets)
     stage_root, _lane = resolve_staging_dir(prod_root, lane_id=lane_arg, staging_dir=stage_arg)
     idx, _rel, _det_lane = strip_staging_rel_parts(stage_root.parts)
     if idx > 0 and not _is_dast_snapshot_root(stage_root.parts, idx):
@@ -462,7 +479,7 @@ def resolve_overlay_roots(args: Any, scan_root: Path, raw_targets: Sequence[Tupl
     prod_root = scan_root.resolve()
     stage_arg, lane_arg = getattr(args, "stage_dir", None), getattr(args, "lane_id", None)
     if stage_arg or lane_arg:
-        return _resolve_explicit_overlay_roots(prod_root, stage_arg, lane_arg)
+        return _resolve_explicit_overlay_roots(prod_root, stage_arg, lane_arg, raw_targets)
     stage_root = (prod_root / ".staging").resolve()
     if stage_root.is_dir():
         return prod_root, stage_root
@@ -537,10 +554,7 @@ def _merge_existing_overlay_target(p: Path, p_res: Path, prod_root: Path, stage_
         _add_prod_py_tree(p_res, p_res.parent, deleted_norm, overlay_map)
 
 
-def _resolve_single_overlay_target(
-    raw_target: str, require_dir: bool, has_explicit_non_stage: bool, prod_root: Path, stage_root: Path,
-    deleted_norm: Set[str], overlay_map: Dict[str, Path], targets_to_scan: List[Path],
-) -> Optional[str]:
+def _resolve_single_overlay_target(raw_target: str, require_dir: bool, has_explicit_non_stage: bool, prod_root: Path, stage_root: Path, deleted_norm: Set[str], overlay_map: Dict[str, Path], targets_to_scan: List[Path]) -> Optional[str]:
     if not require_dir and raw_target.lower() == "all":
         _collect_all_overlay(prod_root, stage_root, deleted_norm, overlay_map, targets_to_scan)
         return None
@@ -564,12 +578,8 @@ def _resolve_single_overlay_target(
     return None
 
 
-def _check_overlay_scan_roots(
-    raw_targets: Sequence[Tuple[str, bool]], targets_to_scan: Sequence[Path], overlay_map: Dict[str, Path],
-) -> Optional[str]:
-    if any(not req and rt.lower() == "all" for rt, req in raw_targets) and not targets_to_scan and not overlay_map:
-        return "NO_SCAN_ROOTS: no scannable Python or Frontend root directories found."
-    return None
+def _check_overlay_scan_roots(raw_targets: Sequence[Tuple[str, bool]], targets_to_scan: Sequence[Path], overlay_map: Dict[str, Path]) -> Optional[str]:
+    return "NO_SCAN_ROOTS: no scannable Python or Frontend root directories found." if (any(not req and rt.lower() == "all" for rt, req in raw_targets) and not targets_to_scan and not overlay_map) else None
 
 
 def resolve_overlay_scan_files(raw_targets: List[Tuple[str, bool]], args: Any, scan_root: Path) -> Tuple[List[Path], List[Path], Path, Path, Set[str], Optional[str]]:

@@ -340,3 +340,13 @@ Added scripts/_internal/nk_common/cov_combine.py (272 LOC) for in-memory paralle
 - event_sha256: 2420e52b0f55203cf338e96addb7ace49c6a056f6e730a68383695f64ed6c820
 
 Preloaded top-level import asyncio (# noqa: F401) in tests/test_g6_fast.py after Round 8 converted facade imports to lazy _fac() loaders, preventing Windows Python 3.12+ asyncio.windows_utils.Popen inheritance TypeError when tests/conftest.py patches subprocess.Popen under -m fast with PYTEST_DISABLE_PLUGIN_AUTOLOAD=1.
+
+## ADR-0035: CI Round 10 Windows Step 20 Throughput & G6 Transcript Isolation
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 2420e52b0f55203cf338e96addb7ace49c6a056f6e730a68383695f64ed6c820
+- event_sha256: 0fb1ab8f459de1e073fd64df38d46bab4c2501fd9fc657f2f3949e82252f329a
+
+Parallelize unmocked AppSec/DAST/git-push probes, optimize oracle_lock LF hashing via os.scandir, prefilter dead_code_guard, apply proportional LPT heavy-scale weighting, and isolate NK_HOST_APP_DIR in test_g6_integration.py.

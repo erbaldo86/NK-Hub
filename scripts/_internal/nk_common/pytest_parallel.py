@@ -3,16 +3,7 @@
 
 from __future__ import annotations
 
-import ast
-import concurrent.futures
-import json
-import math
-import os
-import re
-import subprocess
-import sys
-import tempfile
-import time
+import ast, concurrent.futures, json, math, os, re, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -290,14 +281,22 @@ def _expand_partition_item(
     return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap, node_timings=node_timings)
 
 
-def _effective_lpt_weight(mirror_dir: Path, rel_path: str, timings: Mapping[str, int]) -> int:
+def _estimate_heavy_scale(test_files: Sequence[str], timings: Mapping[str, int]) -> float:
+    measured = [timings[str(f)] for f in test_files if str(f) in timings]
+    if len(measured) < 8 or not any(str(f) not in timings and _is_heavy_test_path(str(f)) for f in test_files):
+        return 1.0
+    return max(1.0, min(4.0, (sum(measured) / len(measured)) / 2200.0))
+
+
+def _effective_lpt_weight(
+    mirror_dir: Path, rel_path: str, timings: Mapping[str, int], *, heavy_scale: float = 1.0,
+) -> int:
     """Scala i pesi dei moduli heavy non ancora misurati per ridurre lo squilibrio LPT cold-start."""
     if rel_path in timings:
         return timings[rel_path]
     if timings and _is_heavy_test_path(rel_path):
-        if "stress/" in rel_path or rel_path.endswith("_stress.py"):
-            return 10000
-        return max(6000, min(14000, int(_file_weight(mirror_dir, rel_path) * 0.45)))
+        base = 10000 if ("stress/" in rel_path or rel_path.endswith("_stress.py")) else max(6000, min(14000, int(_file_weight(mirror_dir, rel_path) * 0.45)))
+        return max(1, int(round(base * heavy_scale)))
     return _cold_estimated_weight(mirror_dir, rel_path, bool(timings))
 
 
@@ -309,7 +308,8 @@ def partition_targets_lpt(
         return []
     w_cnt = max(1, int(workers))
     timings, node_timings = _load_timing_weights(profile, repo_key=repo_key), _load_node_timings(profile, repo_key=repo_key)
-    weighted = [(_effective_lpt_weight(mirror_dir, str(f), timings), str(f)) for f in test_files]
+    h_scale = _estimate_heavy_scale(test_files, timings)
+    weighted = [(_effective_lpt_weight(mirror_dir, str(f), timings, heavy_scale=h_scale), str(f)) for f in test_files]
     target_ms = max(2500, sum(w for w, _ in weighted) // w_cnt)
     expanded: List[Tuple[int, List[str]]] = []
     for weight, rel_path in weighted:

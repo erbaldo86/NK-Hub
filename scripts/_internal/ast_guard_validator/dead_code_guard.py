@@ -277,12 +277,9 @@ def _collect_pkg_reexports(norm_rel: str, ref_index: Dict[str, Dict[str, Set[str
     return set(ref_index.get(init_rel, {}).get("reexports", ()))
 
 
-def _collect_dead_new_viols_for_defs(
-    post_tree: ast.AST, pre_tree: ast.AST, raw_p: str, norm_rel: str, ref_index: Dict[str, Dict[str, Set[str]]],
+def _collect_dead_new_viols_from_defs(
+    post_tree: ast.AST, new_defs: Dict[str, ast.stmt], raw_p: str, norm_rel: str, ref_index: Dict[str, Dict[str, Set[str]]],
 ) -> List[QualityDiffViolation]:
-    pre_syms, post_defs = _top_level_public_defs(pre_tree), _top_level_public_defs(post_tree)
-    if not (new_defs := {k: v for k, v in post_defs.items() if k not in pre_syms}):
-        return []
     file_all, mod_stem = _extract_file_all(post_tree), Path(norm_rel).stem
     pkg_reexports = _collect_pkg_reexports(norm_rel, ref_index)
     cross_used = {s for s in new_defs if _is_sym_cross_used(s, norm_rel, mod_stem, ref_index)}
@@ -294,18 +291,50 @@ def _collect_dead_new_viols_for_defs(
     ]
 
 
+def _collect_dead_new_viols_for_defs(
+    post_tree: ast.AST, pre_tree: ast.AST, raw_p: str, norm_rel: str, ref_index: Dict[str, Dict[str, Set[str]]],
+) -> List[QualityDiffViolation]:
+    pre_syms, post_defs = _top_level_public_defs(pre_tree), _top_level_public_defs(post_tree)
+    if not (new_defs := {k: v for k, v in post_defs.items() if k not in pre_syms}):
+        return []
+    return _collect_dead_new_viols_from_defs(post_tree, new_defs, raw_p, norm_rel, ref_index)
+
+
+def _extract_dead_new_entry(
+    py_file: Any, pre_code: str, code: str, workspace_root: Optional[Path], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
+) -> Optional[Tuple[str, str, ast.AST, Dict[str, ast.stmt]]]:
+    raw_p = py_file.as_posix() if hasattr(py_file, "as_posix") else str(py_file)
+    norm_rel = _norm_rel_path(raw_p, workspace_root, overlay_ctx)
+    if not _is_non_test_prod_script(norm_rel) or pre_code == code:
+        return None
+    if (post_tree := _parse_ast_safe(code, raw_p)) is None:
+        return None
+    pre_tree = _parse_ast_safe(pre_code, raw_p) if pre_code.strip() else ast.Module(body=[], type_ignores=[])
+    if pre_tree is None:
+        return None
+    pre_syms, post_defs = _top_level_public_defs(pre_tree), _top_level_public_defs(post_tree)
+    new_defs = {k: v for k, v in post_defs.items() if k not in pre_syms}
+    return (raw_p, norm_rel, post_tree, new_defs) if new_defs else None
+
+
 def _scan_single_dead_new(
     py_file: Any, pre_code: str, code: str, ref_index: Dict[str, Dict[str, Set[str]]],
     workspace_root: Optional[Path], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
 ) -> List[QualityDiffViolation]:
-    raw_p = py_file.as_posix() if hasattr(py_file, "as_posix") else str(py_file)
-    norm_rel = _norm_rel_path(raw_p, workspace_root, overlay_ctx)
-    if not _is_non_test_prod_script(norm_rel) or pre_code == code:
+    if (entry := _extract_dead_new_entry(py_file, pre_code, code, workspace_root, overlay_ctx)) is None:
         return []
-    if (post_tree := _parse_ast_safe(code, raw_p)) is None:
-        return []
-    pre_tree = _parse_ast_safe(pre_code, raw_p) if pre_code.strip() else ast.Module(body=[], type_ignores=[])
-    return _collect_dead_new_viols_for_defs(post_tree, pre_tree, raw_p, norm_rel, ref_index) if pre_tree is not None else []
+    raw_p, norm_rel, post_tree, new_defs = entry
+    return _collect_dead_new_viols_from_defs(post_tree, new_defs, raw_p, norm_rel, ref_index)
+
+
+def _collect_dead_new_candidates(
+    py_items: Sequence[Tuple[Any, str, str]], workspace_root: Optional[Path], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
+) -> List[Tuple[str, str, ast.Module, Dict[str, int]]]:
+    return [entry for py_file, pre_code, code in py_items if (entry := _extract_dead_new_entry(py_file, pre_code, code, workspace_root, overlay_ctx)) is not None]
+
+
+def _build_dead_new_ref_index(corpus: Dict[str, str]) -> Dict[str, Dict[str, Set[str]]]:
+    return {rel: _extract_file_refs(t, rel.endswith("/__init__.py") or rel == "__init__.py", rel=rel) for rel, src in corpus.items() if (t := _parse_ast_safe(src, rel)) is not None}
 
 
 def find_dead_new_code_violations(
@@ -313,9 +342,11 @@ def find_dead_new_code_violations(
     workspace_root: Optional[Path] = None, overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
 ) -> List[QualityDiffViolation]:
     """Rileva nuovi simboli pubblici in scripts/ o src/ privi di chiamanti/import non-test (DEAD_NEW_CODE)."""
-    corpus = _build_prod_corpus(py_items, prod_items, workspace_root, overlay_ctx)
-    ref_index = {rel: _extract_file_refs(t, rel.endswith("/__init__.py") or rel == "__init__.py", rel=rel) for rel, src in corpus.items() if (t := _parse_ast_safe(src, rel)) is not None}
-    return [v for py_file, pre_code, code in py_items for v in _scan_single_dead_new(py_file, pre_code, code, ref_index, workspace_root, overlay_ctx)]
+    candidates = _collect_dead_new_candidates(py_items, workspace_root, overlay_ctx)
+    if not candidates:
+        return []
+    ref_index = _build_dead_new_ref_index(_build_prod_corpus(py_items, prod_items, workspace_root, overlay_ctx))
+    return [v for raw_p, norm_rel, post_tree, new_defs in candidates for v in _collect_dead_new_viols_from_defs(post_tree, new_defs, raw_p, norm_rel, ref_index)]
 
 
 def _is_exempt_neg_pred(fn_name: str) -> bool:

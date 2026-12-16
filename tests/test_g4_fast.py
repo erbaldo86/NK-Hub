@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -1035,14 +1036,16 @@ def test_c045_anti_goodhart_rules_and_fakes(tmp_path: Path) -> None:
     assert (online / "src_app").is_dir()
 
 
-def test_c046_ast_guard_max_loc_and_overlay(c046_cli_repos: Tuple[Path, Path]) -> None:
-    """[C-046][C-086] Verifica QD-INTERNAL-MAX-LOC, overlay scan e frontend lint."""
+def test_c046_ast_guard_max_loc_and_overlay(c046_cli_repos: Tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-046][C-086] Verifica QD-INTERNAL-MAX-LOC, overlay scan, _infer_lane_prod_root e frontend lint."""
     ws, _ = c046_cli_repos
     code_600, code_601 = "\n".join(["x = 1"] * 600) + "\n", "\n".join(["x = 1"] * 601) + "\n"
     loc_v = agv_models.check_script_max_loc(code_601, "scripts/bad.py")
     py_f, tgts, pr_m, sr_m, dset, err = agv_cli.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws)
     fe_f = agv_cli.collect_overlay_frontend_files(tgts, pr_m, sr_m, dset, [".ts"], ["node_modules"])
     fe_viols = agv_cli._scan_overlay_frontend([ws / ".staging"], (ws.resolve(), (ws / ".staging").resolve(), set()))
+    lane_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "lane_mod.py"
+    lane_f.write_text("L = 1\n", encoding="utf-8")
     assert agv_models.is_production_script_path("scripts/foo.py") is True
     assert agv_models.check_script_max_loc(code_600, "scripts/ok.py") == []
     assert loc_v[0].rule_id == "QD-INTERNAL-MAX-LOC" and loc_v[0].line_number == 601
@@ -1051,6 +1054,15 @@ def test_c046_ast_guard_max_loc_and_overlay(c046_cli_repos: Tuple[Path, Path]) -
     assert [p.name for p in fe_f] == ["app.ts"]
     assert fe_viols[0].rule_id == "FE-DYNAMIC-EXEC"
     assert agv_cli.is_deleted_rel_path("scripts/old/sub.py", {"scripts/old"}) is True
+    assert sig_col_mod._infer_lane_prod_root([(str(lane_f), False)], "l1") == ws.resolve()
+    assert sig_col_mod._infer_lane_prod_root([("all", False)], "l1") is None
+    assert sig_col_mod.resolve_overlay_roots(types.SimpleNamespace(stage_dir=None, lane_id="l1"), Path.cwd(), [(str(lane_f), False)]) == (ws.resolve(), (ws / ".staging" / "lanes" / "l1").resolve())
+    assert sig_col_mod._infer_lane_prod_root([(str(lane_f), False)], "other") is None
+    (ws / ".nk_dast_snapshot_marker").write_text("1", encoding="utf-8")
+    assert sig_col_mod._infer_lane_prod_root([(str(lane_f), False)], "l1") is None
+    (ws / ".nk_dast_snapshot_marker").unlink()
+    monkeypatch.chdir(lane_f.parent)
+    assert sig_col_mod._infer_lane_prod_root([("", False)], "l1") is None
 
 
 def test_c046_ast_guard_cli_main_dispatch(c046_cli_repos: Tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1622,7 +1634,7 @@ def test_c048_e2e_audit_sast_reuse_and_pytest_inner(tmp_path: Path, monkeypatch:
 
 
 def test_c048_e2e_shadow_session_body_and_persist(tmp_path: Path) -> None:
-    """[C-048][C-047] Verifica _attach_holdout_verdict, _persist_cached_dast_report e _run_shadow_session_body."""
+    """[C-048][C-047] Verifica _attach_holdout_verdict, _persist_cached_dast_report, _run_shadow_session_body e probe concorrenti."""
     ho_p: Dict[str, Any] = {}
     dast_ea._attach_holdout_verdict(ho_p, {"passed": True}, True)
     rej_hp = dast_ea._reject_invalid_holdout_profile(tmp_path, "builder", 0.0, types.SimpleNamespace(perf_counter=lambda: 1.0))
@@ -1639,6 +1651,17 @@ def test_c048_e2e_shadow_session_body_and_persist(tmp_path: Path) -> None:
     (ws_sh / "tests" / "test_a.py").write_text("def test_a(): assert True\n", encoding="utf-8")
     sh_res = dast_ea._run_shadow_session_body(ws_sh, ws_sh / ".staging", "evaluator", None, True, False, True, 5.0, dast_sfs.ShadowSandbox, lambda *_a, **_kw: types.SimpleNamespace(returncode=0, stdout="2 passed in 0.1s", stderr=""), lambda: {}, types.SimpleNamespace(executable=sys.executable), types.SimpleNamespace(perf_counter=lambda: 1.0), verify_holdouts_fn=lambda *_a, **_k: {"executed": True, "passed": True})
     assert sh_res[6]["passed"] is True
+    b_pt, b_ap = threading.Barrier(2, timeout=2.0), threading.Barrier(2, timeout=2.0)
+    assert dast_ep._run_probes_concurrent(lambda: (b_pt.wait(), {"k": 1})[1], lambda: (b_pt.wait(), {"p": 1})[1], None) == ({"k": 1}, {"p": 1}, None)
+    assert dast_ep._run_probes_concurrent(lambda: (b_ap.wait(), {"k": 2})[1], None, lambda: (b_ap.wait(), {"s": "OK"})[1]) == ({"k": 2}, {"executed": False, "passed": True}, {"s": "OK"})
+    ex_conc, ex_empty = {}, {}
+    res_b1 = dast_ep._run_probes_concurrent_bridge(lambda: {"ok": 1}, lambda: {"ok": 2}, lambda: {"status": "PASS"}, ex_conc)
+    res_b2 = dast_ep._run_probes_concurrent_bridge(lambda: {"ok": 3}, None, None, ex_empty)
+    assert res_b1 == ({"ok": 1}, {"ok": 2}) and ex_conc["appsec"]["status"] == "PASS"
+    assert res_b2[1] == {"executed": False, "passed": True} and not ex_empty
+    assert dast_ea._compute_appsec_probe_if_needed(ws_sh, False, False, True) is None
+    assert dast_ea._compute_appsec_probe_if_needed(ws_sh, True, True, False) is None
+    assert dast_ea._select_sequential_ast_res(ws_sh, ws_sh, {}, 5.0, False, lambda *a, **k: None, sys, None, ws_sh, None, None, None) == {"executed": False, "passed": True}
 
 
 def test_c049_qbm_check_only_gate_and_mutating_denial() -> None:
@@ -1757,7 +1780,7 @@ def test_wv4_appsec_doctor_install_di_execution(capsys: pytest.CaptureFixture[st
     assert (rc_fail, "Installazione: FAIL" in txt_fail) == (1, True)
 
 
-def test_wv4_appsec_doctor_branch_edges_and_nothing_to_install() -> None:
+def test_wv4_appsec_doctor_branch_edges_and_nothing_to_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[W-V4] Copre branch POSIX gitleaks/semgrep, nothing_to_install e _default_is_interactive fail-closed."""
     doc = load_nk_script_module("nk_appsec_doctor")
     rep_all = doc.check_appsec_environment(which_fn=lambda n: f"/usr/bin/{n}", os_name="posix")
@@ -1768,10 +1791,24 @@ def test_wv4_appsec_doctor_branch_edges_and_nothing_to_install() -> None:
     rep_posix = doc.check_appsec_environment(which_fn=lambda n: None if n == "gitleaks" else f"/usr/bin/{n}", os_name="posix")
     res_git_note = doc.install_appsec_tools(rep_posix, confirm_install=True, which_fn=lambda _n: None, isatty_fn=lambda: True)
     assert (res_git_note["status"], res_git_note["passed"], len(res_git_note["notes"])) == ("UNVERIFIED", None, 1)
+    seen_t: List[bool] = []
+    def _rec_scan(*_a: Any, **_k: Any) -> Dict[str, Any]:
+        seen_t.append(threading.current_thread() is threading.main_thread())
+        return {"executed": False, "status": "PASS"}
+    with monkeypatch.context() as mp:
+        mp.setattr(agv_appsec, "_run_single_external_scanner", _rec_scan)
+        mp.setattr(agv_appsec.subprocess, "run", lambda *_a, **_k: None)
+        agv_appsec._exec_scanners_map(tmp_path, None, lambda *_a, **_k: None, 5.0)
+        mp.setattr(agv_appsec.subprocess, "run", agv_appsec._ORIG_SUBPROCESS_RUN)
+        mp.setattr(agv_appsec.shutil, "which", lambda _n: None)
+        agv_appsec._exec_scanners_map(tmp_path, None, lambda *_a, **_k: None, 5.0)
+    assert len(seen_t) == 2 * len(agv_appsec._EXTERNAL_SCANNERS) and all(seen_t)
 
 
 def test_c045_qd_transitive_helpers_exemptions_and_lazy_getattr() -> None:
-    """[C-045] Verify cyclic transitive helper resolution, anti-megatest exemptions, and lazy __getattr__."""
+    """[C-045] Verify cyclic transitive helper resolution, anti-megatest exemptions, lazy __getattr__ and dead_code_guard prefilter."""
+    from _internal.ast_guard_validator import dead_code_guard as agv_dcg
+
     h_src = "def _h1():\n    return _h2() + _h3()\ndef _h2():\n    return _h3() + _h1()\ndef _h3():\n    return 1\n"
     helpers = qd_rules._collect_local_helpers(ast.parse(h_src), h_src.splitlines())
     assert qd_rules._collect_transitive_helpers({"_h1"}, helpers) == {"_h1", "_h2", "_h3"}
@@ -1789,3 +1826,9 @@ def test_c045_qd_transitive_helpers_exemptions_and_lazy_getattr() -> None:
     assert callable(qd_rules.find_silent_except_handlers)
     with pytest.raises(AttributeError):
         getattr(qd_rules, "_NO_SUCH_QD_ATTR_XYZ")
+    assert agv_dcg.find_dead_new_code_violations([(Path("scripts/a.py"), "def f():\n    return 1\n", "def f():\n    return 2\n")]) == []
+    dead_v = agv_dcg.find_dead_new_code_violations([(Path("scripts/a.py"), "def f():\n    return 1\n", "def f():\n    return 1\ndef unused_pub():\n    return 2\n")])
+    assert len(dead_v) == 1 and dead_v[0].symbol_name == "unused_pub"
+    assert agv_dcg.find_dead_new_code_violations([(Path("tests/t.py"), "def f(): pass\n", "def g(): pass\n")]) == []
+    assert len(agv_dcg._collect_dead_new_viols_for_defs(ast.parse("def f(): pass\ndef g(): pass\n"), ast.parse("def f(): pass\n"), "scripts/a.py", "scripts/a.py", {})) == 1
+    assert agv_dcg._collect_dead_new_viols_for_defs(ast.parse("def f(): pass\n"), ast.parse("def f(): pass\n"), "scripts/a.py", "scripts/a.py", {}) == []

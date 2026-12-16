@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import math
+import os
 import random
+import sys
+from pathlib import Path
 import pytest
 
 from _internal.nk_common.paths import normalize_rel_posix, strip_staging_rel_parts
@@ -78,3 +81,62 @@ def test_pbt_blind_verifier_passive_diff_isolation() -> None:
         assert "<system>" not in wrapped and "<assistant>" not in wrapped
         prompt = build_blind_verifier_prompt(payload, f"Spec {slot}", [f"scripts/m_{slot}.py"], reviewer_slot=slot)
         assert f"Slot #{slot}" in prompt and prompt.count("</passive_diff_data>") == 1
+
+
+@pytest.mark.fast
+def test_c003_c009_pytest_parallel_heavy_scale_windows(tmp_path: Path) -> None:
+    """[C-003][C-009] Verifica scaling LPT cold-start per file heavy non misurati."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    fast_files = [f"tests/test_f{i}.py" for i in range(8)]
+    stress_rel = "tests/stress/test_s.py"
+    int_rel = "tests/test_x_integration.py"
+    (tmp_path / "tests" / "stress").mkdir(parents=True)
+    (tmp_path / stress_rel).write_text("assert True\n", encoding="utf-8")
+    (tmp_path / int_rel).write_text("X = 'a' * 100\n", encoding="utf-8")
+    timings = {rel: 4400 for rel in fast_files}
+    assert pp._estimate_heavy_scale(fast_files, timings) == 1.0
+    assert pp._estimate_heavy_scale([*fast_files[:7], stress_rel], timings) == 1.0
+    assert math.isclose(pp._estimate_heavy_scale([*fast_files, stress_rel], timings), 2.0, rel_tol=1e-6)
+    high_timings = {rel: 12000 for rel in fast_files}
+    assert pp._estimate_heavy_scale([*fast_files, stress_rel], high_timings) == 4.0
+    assert pp._effective_lpt_weight(tmp_path, stress_rel, timings, heavy_scale=2.0) == 20000
+    assert pp._effective_lpt_weight(tmp_path, int_rel, timings, heavy_scale=2.0) == 12000
+    assert pp._effective_lpt_weight(tmp_path, fast_files[0], timings, heavy_scale=2.0) == 4400
+    assert pp._effective_lpt_weight(tmp_path, "tests/test_unmeas.py", {}, heavy_scale=2.0) >= 1
+
+
+@pytest.mark.fast
+def test_c002_c009_oracle_lock_scandir_and_reparse(tmp_path: Path) -> None:
+    """[C-002][C-005] Verifica scan_directory_lf_hashes os.scandir, cache stat CRLF e blocco reparse."""
+    from _internal.nk_common import oracle_lock as ol
+
+    pkg = tmp_path / "pkg"
+    (pkg / "sub").mkdir(parents=True)
+    (pkg / "__pycache__").mkdir()
+    (pkg / "a.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+    (pkg / "sub" / "b.py").write_bytes(b"z = 3\n")
+    (pkg / "__pycache__" / "skip.pyc").write_bytes(b"0")
+    (pkg / "drop.tmp").write_text("tmp", encoding="utf-8")
+    hashes = ol.scan_directory_lf_hashes(pkg)
+    assert list(hashes) == ["a.py", "sub/b.py"]
+    assert hashes["a.py"] == ol.compute_lf_sha256(pkg / "a.py")
+    assert hashes["sub/b.py"] == ol.compute_lf_sha256(pkg / "sub" / "b.py")
+    assert ol.scan_directory_lf_hashes(tmp_path / "absent") == {}
+    rep_scan = tmp_path / "rep_scan"
+    (rep_scan).mkdir()
+    junc = rep_scan / "sub_lnk"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(pkg), str(junc))
+    else:
+        junc.symlink_to(pkg, target_is_directory=True)
+    try:
+        with pytest.raises(ValueError, match="reparse"):
+            ol.scan_directory_lf_hashes(rep_scan)
+    finally:
+        if sys.platform == "win32" and junc.exists():
+            os.rmdir(junc)
+        elif junc.is_symlink():
+            junc.unlink()
