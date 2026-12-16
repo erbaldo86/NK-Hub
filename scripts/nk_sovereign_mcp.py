@@ -32,9 +32,8 @@ def __dir__() -> list[str]:
 
 def _is_reparse(path: Path) -> bool:
     try:
-        if path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)()):
-            return True
-        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+        st = os.lstat(path)
+        return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
     except FileNotFoundError:
         return False
     except OSError as exc:
@@ -345,12 +344,21 @@ def _collect_verified_dirs(targets: Sequence[str], script_dir: Path, resolved_di
         verified.add(os.path.normcase(str(cand)))
     return frozenset(verified)
 
+def _resolve_tcb_cand(
+    rel: str, raw_cand: Path, resolved_dir: Path, verified_dirs: Optional[frozenset[str]], is_extra: bool,
+) -> Path:
+    """Risolve il path TCB evitando .resolve() quando la directory padre e pre-verificata."""
+    if not is_extra and _is_parent_verified(raw_cand, raw_cand.parts, verified_dirs) and ":" not in rel and not Path(rel).is_absolute():
+        return resolved_dir / rel
+    return raw_cand.resolve()
+
 def _resolve_tcb_entry_path(rel: str, script_dir: Path, resolved_dir: Path, resolved_repo: Path, verified_dirs: Optional[frozenset[str]] = None) -> Path:
     raw_cand = script_dir / rel
     if _has_reparse_chain(raw_cand, verified_dirs):
         raise RuntimeError(f"Reparse point vietato su: {rel}")
-    cand = raw_cand.resolve()
-    bound = resolved_repo if rel in _EXTRA_TCB_REPO_FILES else resolved_dir
+    is_extra = rel in _EXTRA_TCB_REPO_FILES
+    cand = _resolve_tcb_cand(rel, raw_cand, resolved_dir, verified_dirs, is_extra)
+    bound = resolved_repo if is_extra else resolved_dir
     if bound not in cand.parents:
         raise RuntimeError(f"Integrita SHA-256 fallita per: {rel}")
     return cand

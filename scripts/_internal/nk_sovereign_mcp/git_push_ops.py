@@ -28,6 +28,7 @@ _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
 _GIT_HASH_LINE_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_GIT_RAW_PATH_RE = re.compile(r"^:[0-7]{6} [0-7]{6} [0-9a-fA-F]{40,64} [0-9a-fA-F]{40,64} [A-Z][0-9]*\t(.+)$", re.MULTILINE)
 _PROTECTED_FORCE_BRANCHES = frozenset(("main", "master", "production"))
 _REF_NAMESPACE_PREFIXES = ("refs/", "heads/", "tags/", "remotes/")
 _PUSH_BOOL_FLAGS = ("dry_run", "set_upstream", "force", "push_tags")
@@ -231,19 +232,36 @@ def _scan_git_log_patches(
     return rc_p, None
 
 
+def _scan_git_log_combined_fast(
+    repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int,
+    range_args: Sequence[str], *, hub_filter: bool, block_code: str,
+) -> Tuple[int, Optional[str]]:
+    cmd = ["git", "-c", "core.quotepath=false", "log", "--raw", "--no-renames", "-p", *range_args]
+    rc_p, to_p, p_out, _ = exec_fn(cmd, str(repo_root), git_env, flags, 30.0)
+    if to_p:
+        return rc_p, block_code
+    if rc_p != 0 or not p_out:
+        return rc_p, None
+    if any(_is_forbidden_secret_rel(m.group(1).strip().strip('"')) for m in _GIT_RAW_PATH_RE.finditer(p_out)):
+        return rc_p, block_code
+    if _is_hub_patch_line_secret(p_out) if hub_filter else _text_contains_secret(p_out):
+        return rc_p, block_code
+    return rc_p, None
+
+
 def _scan_git_log_range(
     repo_root: Path, git_env: Dict[str, str], exec_fn: Any, flags: int,
     range_args: Sequence[str], *, hub_filter: bool = False,
 ) -> Tuple[int, Optional[str]]:
     block_code = "GIT_PUSH_HUB_SECRET_BLOCKED" if hub_filter else "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"
-    use_fast = exec_fn is exec_in_win32_job
-    rc_u, to_u, u_names, _ = exec_fn(["git", "log", "-z", "--name-only", "--pretty=format:%H" if use_fast else "--pretty=format:", *range_args], str(repo_root), git_env, flags, 30.0)
+    if exec_fn is exec_in_win32_job:
+        return _scan_git_log_combined_fast(repo_root, git_env, exec_fn, flags, range_args, hub_filter=hub_filter, block_code=block_code)
+    rc_u, to_u, u_names, _ = exec_fn(["git", "log", "-z", "--name-only", "--pretty=format:", *range_args], str(repo_root), git_env, flags, 30.0)
     if to_u:
         return rc_u, block_code
-    if rc_u != 0 or (use_fast and not u_names.strip()):
+    if rc_u != 0:
         return rc_u, None
-    log_paths = _split_git_log_paths(u_names) if use_fast else _split_git_paths(u_names)
-    if any(_is_forbidden_secret_rel(ln) for ln in log_paths):
+    if any(_is_forbidden_secret_rel(ln) for ln in _split_git_paths(u_names)):
         return rc_u, block_code
     return _scan_git_log_patches(repo_root, git_env, exec_fn, flags, range_args, hub_filter=hub_filter, block_code=block_code)
 

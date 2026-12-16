@@ -259,7 +259,7 @@ class ExternalProjectScaffolder:
             return
         if not is_dry_run:
             fpath.parent.mkdir(parents=True, exist_ok=True)
-            ok, err = atomic_write_text(fpath, content, reparse_check=skip_sym)
+            ok, err = atomic_write_text(fpath, content, reparse_check=skip_sym, fsync_data=False)
             if not ok:
                 raise OSError(err or f"Scrittura atomica fallita per {fpath}")
         created_files.append(rel_path)

@@ -654,11 +654,13 @@ def test_g1_mcp_tb_scope_prefixes_and_tier_c_grant() -> None:
     assert mcp_tb._verify_tier_c_grant_capability({"allowed_tier": "TIER_ALL"}, {"broker_eligible": False, "reason": "no"}) == "no"
     assert mcp_tb._verify_tier_c_grant_capability({"allowed_tier": "TIER_ALL"}, {"broker_eligible": True, "tier_redline_paths": ["x"]}) == "tier_redline_paths_present"
     assert mcp_tb._verify_tier_c_grant_capability({"allowed_tier": "TIER_ALL"}, {"broker_eligible": True}) is None
+    cmd_brk = mcp_tb._build_broker_engine_cmd(Path("w.py"), Path("r"), "l1", "M1", True, True, True)
+    assert ("-S" in cmd_brk, "-I" in cmd_brk) == (True, True)
     assert (mcp_tb._should_keep_broker_env("NK_AUTONOMOUS_QUEUE_PATH"), mcp_tb._should_keep_broker_env("RANDOM_SECRET_VAR")) == (True, False)
 
 
-def test_g1_mcp_pkg_rsi_conflict_and_cert_proofs() -> None:
-    """[C-073][C-080] Copre RSI conflict/penalty, cert_tier e RSI score proofs."""
+def test_g1_mcp_pkg_rsi_conflict_and_cert_proofs(tmp_path: Path) -> None:
+    """[C-073][C-080] Copre RSI conflict/penalty, cert_tier e pre-lock TIER_C proofs."""
     assert (mcp_pkg._check_rsi_conflict_and_penalty({"epistemic_conflict": True}), mcp_pkg._check_rsi_conflict_and_penalty({"unmeasured_components": ["x"]})) == ("rsi epistemic_conflict attivo", "rsi unmeasured_components non vuoto")
     assert ("gaming_penalty" in str(mcp_pkg._check_rsi_conflict_and_penalty({"gaming_penalty": 1})), mcp_pkg._check_cert_tier_value("STATIC_PASS", True), mcp_pkg._check_cert_tier_value("STATIC_PASS", False)) == (True, "rsi STATIC_PASS vietato su file di codice", None)
     assert ("status" in str(mcp_pkg._check_rsi_certification_fields({"certification_tier": "CERTIFIED_PASS", "status": "FAIL"}, True)), "g_hard" in str(mcp_pkg._check_rsi_scores({"g_hard": 0, "q_v2": 100.0})), "q_v2" in str(mcp_pkg._check_rsi_scores({"g_hard": 1, "q_v2": 90.0}))) == (True, True, True)
@@ -666,6 +668,30 @@ def test_g1_mcp_pkg_rsi_conflict_and_cert_proofs() -> None:
     assert mcp_hc._sanitize_tensor_step_input(None, conv_id="c_a", step="intake") == '{"conv_id": "c_a"}'
     assert mcp_hc._sanitize_tensor_step_input('{"conv_id": "c_k"}', conv_id="c_a", step="intake") == '{"conv_id": "c_k"}'
     assert mcp_hc._sanitize_tensor_step_input(None, conv_id="c_a", step="record") is None
+
+    r_tc = tmp_path / "tc_pre"
+    for d in ("scripts", ".staging/scripts", "tests", "nk_tracking"):
+        (r_tc / d).mkdir(parents=True)
+    (r_tc / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
+    (r_tc / ".staging" / "scripts" / "a.py").write_text("X = 2\n", encoding="utf-8")
+    ol_p = r_tc / "nk_tracking" / "oracle_lock.json"
+    nkc_ol.write_oracle_lock_manifest(ol_p, r_tc / "tests", {"../scripts/a.py": hashlib.sha256(b"X = 1\n").hexdigest()})
+    (r_tc / "nk_tracking" / "governance_lock.json").write_text('{"files":{"a.py":"' + ("0" * 64) + '"},"combined_sha256":"' + ("0" * 64) + '"}', encoding="utf-8")
+    err_with_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"])
+    err_skip_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"], skip_gov_lock=True)
+    ol_p.write_text("{}", encoding="utf-8")
+    err_bad_ol = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"], skip_gov_lock=True)
+    r_rep = tmp_path / "tc_rep"
+    for d in ("real_scripts", ".staging/scripts", "nk_tracking"):
+        (r_rep / d).mkdir(parents=True)
+    (r_rep / "nk_tracking" / "governance_lock.json").write_text("{}", encoding="utf-8")
+    _create_dir_junction(r_rep / "scripts", r_rep / "real_scripts")
+    try:
+        err_rep = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_rep, r_rep / ".staging", ["scripts/a.py"])
+    finally:
+        _remove_dir_junction(r_rep / "scripts")
+    assert "reparse" in str(err_rep)
+    assert ["governance_lock.json" in str(err_with_gov), err_skip_gov is None, "oracle_lock.json" in str(err_bad_ol)].count(True) == 3
 
 
 def test_g1_mcp_tb_broker_dispatch_and_locks(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -823,9 +849,12 @@ def test_g1_mcp_pkg_batch_verify_cov_mut_gates(tmp_path: Path, monkeypatch: pyte
     with pytest.raises(ValueError, match="invalid_timeout"):
         mcp_pkg.run_batch_verify({"timeout_sec": -1}, root, "c1", "l1")
     ev_ok = {"profile": "evaluator", "holdout_passed": True, "f_holdout": 0, "holdout_verification": {"executed": True, "passed": True}}
-    monkeypatch.setattr(mcp_he, "run_sandboxed_cmd", lambda *_a, **_k: {"exit_code": 0, "parsed_json": {"status": "PROMOTED"}, "stdout": "", "stderr": ""})
+    bw_seq = iter([
+        {"exit_code": 0, "parsed_json": {"status": "PROMOTED"}, "stdout": "", "stderr": ""},
+        {"exit_code": 0, "parsed_json": None, "stdout": "out_fail", "stderr": ""},
+    ])
+    monkeypatch.setattr(mcp_he, "run_sandboxed_cmd", lambda *_a, **_k: next(bw_seq))
     bw_ok = mcp_he.run_token_broker_worker(root, conv_id="c1")
-    monkeypatch.setattr(mcp_he, "run_sandboxed_cmd", lambda *_a, **_k: {"exit_code": 0, "parsed_json": None, "stdout": "out_fail", "stderr": ""})
     bw_out = mcp_he.run_token_broker_worker(root, conv_id="c1")
     assert "nk_nopyc_" in mcp_he.tcb_no_pyc_prefix()
     assert (mcp_he._has_dast_holdout_or_evaluator(ev_ok), mcp_he._has_dast_holdout_or_evaluator({"profile": "builder"})) == (True, False)
@@ -976,10 +1005,27 @@ def test_g1_tcb_mcp_main_posix_and_seqlock(
     finally:
         sys.platform = orig_plat
         _remove_dir_junction(j_rp_m)
+    def _raise_os(err_no: int) -> Any:
+        raise OSError(err_no, "err")
+    import errno
+    lstat_err = iter([errno.EACCES, errno.ENOENT])
+    monkeypatch.setattr(mcp_m.os, "lstat", lambda _p: _raise_os(next(lstat_err)))
+    rep_acc = mcp_m._is_reparse(r)
+    rep_eno = mcp_m._is_reparse(r)
+    monkeypatch.undo()
+    extra_f = r / "scripts" / mcp_m._EXTRA_TCB_REPO_FILES[0]
+    extra_f.parent.mkdir(parents=True, exist_ok=True)
+    extra_f.write_text("{}", encoding="utf-8")
+    ex_got = mcp_m._resolve_tcb_entry_path(mcp_m._EXTRA_TCB_REPO_FILES[0], r / "scripts", (r / "scripts").resolve(), r.resolve(), None)
+    vd_ex = frozenset({os.path.normcase(str(r))})
+    c_ok = mcp_m._resolve_tcb_cand("x.py", r / "x.py", (r / "d").resolve(), vd_ex, False) == (r / "d").resolve() / "x.py"
+    c_ext = mcp_m._resolve_tcb_cand("x.py", r / "x.py", (r / "d").resolve(), vd_ex, True) == (r / "x.py").resolve()
+    c_abs = mcp_m._resolve_tcb_cand("//srv/s/a.py", r / "x.py", (r / "d").resolve(), vd_ex, False) == (r / "x.py").resolve()
     assert "C4_UNTRACKED_TCB_FILE" in untracked_err
     assert (sl_ret, hc_bad_lk["status"], hc_bad_gp["status"]) == ("retried", "DENIED", "DENIED")
     assert (px_home.name, la_lin.name, la_win.is_dir(), rp_c, st_j) == ("share", "share", True, True, False)
     assert (rc_diag, rc_brk_rp, rc_j, rc_f) == (1, 1, 1, 1)
+    assert [rep_acc, ex_got == extra_f.resolve(), c_ok, c_ext, c_abs].count(True) == 5 and rep_eno is False
 
 
 def test_g1_tcb_reparse_eol_and_combined_sha(tmp_path: Path) -> None:
@@ -1039,18 +1085,26 @@ def test_g1_tcb_spawn_slot_lock_and_preflight(
     sl_mm = mcp_pkg._verify_slot_proof(r, None, "0" * 64, "c1")
     nkc_ol_c.write_oracle_lock_manifest(lk, r / "scripts", {"a.py": "0" * 64}, sign_hmac=True, hmac_key_path=gk)
     bl_lk_e, tc_lk_e = mcp_pkg._verify_baseline_and_gov_lock(r, r / ".staging"), mcp_tb._verify_tier_c_pre_locks_and_hooks(r, r / ".staging", ["scripts/a.py"])
+    tc_skip_e = mcp_tb._verify_tier_c_pre_locks_and_hooks(r, r / ".staging", ["scripts/a.py"], skip_gov_lock=True)
     lk.write_text('{"files": {}}', encoding="utf-8")
     gl_inv = mcp_hc._verify_gov_lock_header_if_present(r)
     empty_s = tmp_path / "empty_stg_tcb"
     empty_s.mkdir()
+    fk_snap0 = types.SimpleNamespace(CreateToolhelp32Snapshot=lambda *_a: 0)
+    nt_rc = iter([0, 1])
     with monkeypatch.context() as mp:
         mp.setattr(mcp_he.sys, "platform", "win32")
         assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he1, 99))
-        assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he2, 99))
-    assert (bool(sl_na), bool(sl_mm), bool(bl_lk_e), bool(tc_lk_e), bool(gl_inv)) == (True, True, True, True, True)
+        assert (bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he2, 99)), "fail-closed" in _cap_exc(mcp_he._spawn_in_job, ["py"], str(r), dict(os.environ), 0, None, None, 1), "fail-closed" in _cap_exc(mcp_he._spawn_in_job, ["py"], str(r), dict(os.environ), 0, None, fk_he1, 0)) == (True, True, True)
+        mp.setattr(mcp_he, "_K32_SINGLETON", fk_snap0); mp.setattr(mcp_he, "_K32_INITIALIZED", True); k32_init = mcp_he._win32_kernel32(); mp.setattr(mcp_he, "_NTDLL_RESUME", lambda _h: next(nt_rc))
+        nt_ok = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
+        nt_fb = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
+        mp.setattr(mcp_he, "_NTDLL_RESUME", None); nt_none = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
+        mp.setattr(mcp_he.sys, "platform", "linux"); k32_lin = mcp_he._win32_kernel32()
+    assert f"{int(nt_ok)}{int(nt_fb)}{int(nt_none)}:{int(k32_lin is None)}:{int(k32_init is fk_snap0)}" == "100:1:1"
+    assert (bool(sl_na), bool(sl_mm), bool(bl_lk_e), bool(tc_lk_e), tc_skip_e is None, bool(gl_inv)) == (True, True, True, True, True, True)
     assert mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, empty_s, True, None)[0]["reason"] == "empty_staging"
-    assert bool(mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, r / "no_stg_d", True, None)[0])
-    assert bool(mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", "lane_unowned", empty_s, True, None)[0])
+    assert min(len(mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, r / "no_stg_d", True, None)[0]), len(mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", "lane_unowned", empty_s, True, None)[0])) > 0
     assert (tr_auth.resolve_active_slot_path(r, "l1").name, "NK_TensorLane_" in tr_auth.resolve_active_slot_mutex_name(r, "l1")) == ("l1.json", True)
 
 
@@ -1470,6 +1524,13 @@ def test_g1_mcp_git_push_diff_scan_and_force_norm(tmp_path: Path) -> None:
     assert (mcp_gpo._normalize_force_branch("refs/tags/v1"), mcp_gpo._normalize_force_branch("heads/main")) == (None, "main")
     assert [mcp_gpo._scan_external_tracked_and_diffs(tmp_path, {}, _fake_ext_sub(rel, ""), 0) for rel in ("big.bin\x00", "tok.txt\x00")] == ["GIT_PUSH_EXTERNAL_SECRET_BLOCKED", "GIT_PUSH_EXTERNAL_SECRET_BLOCKED"]
     assert [mcp_gpo._verify_hub_secret_hygiene(tmp_path, {}, fn, 0) for fn in (_fake_ext_sub(".env\x00", ""), _hub_sub("+++ b/scripts/x.py\n+token=ghp_" + ("A" * 36) + "\n"), _hub_sub("+++ b/tests/t.py\n+token=ghp_" + ("A" * 36) + "\n"))] == ["GIT_PUSH_HUB_SECRET_BLOCKED", "GIT_PUSH_HUB_SECRET_BLOCKED", None]
+    h40 = "a" * 40
+    fast_cases = [
+        ((0, True, "", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"), ((1, False, "", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"), ((0, False, "", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"),
+        ((0, False, f":100644 000000 {h40} {'0'*40} A\t.env\ndiff", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"),
+        ((0, False, "+++ b/tests/t.py\n+BEGIN PRIVATE KEY\n", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"), ((0, False, "+++ b/scripts/a.py\n+BEGIN PRIVATE KEY\n", ""), True, "GIT_PUSH_HUB_SECRET_BLOCKED"),
+    ]
+    assert [f"{rc}:{bc}" for rc, bc in (mcp_gpo._scan_git_log_combined_fast(tmp_path, {}, (lambda res: (lambda *_a: res))(out), 0, ["HEAD"], hub_filter=hf, block_code=bc) for out, hf, bc in fast_cases)] == ["0:GIT_PUSH_HUB_SECRET_BLOCKED", "1:None", "0:None", "0:GIT_PUSH_HUB_SECRET_BLOCKED", "0:None", "0:GIT_PUSH_HUB_SECRET_BLOCKED"]
 
 
 def _fake_ext_sub(ls_out: str, diff_out: str) -> Callable[..., Tuple[int, bool, str, str]]:

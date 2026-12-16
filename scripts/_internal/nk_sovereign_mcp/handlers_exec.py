@@ -18,7 +18,7 @@ from _internal.nk_common.io import is_reparse_entry, is_valid_sha256_hex, no_dup
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, is_temp_workspace, repo_path_hash12  # noqa: F401
 
 _JOB_EXTENDED_LIMIT_INFO, _JOB_KILL_ON_CLOSE, _CREATE_SUSPENDED, _TH32CS_SNAPTHREAD, _THREAD_SUSPEND_RESUME = 9, 0x00002000, 0x00000004, 0x00000004, 0x0002
-_K32_LOCK, _K32_SINGLETON, _K32_INITIALIZED = threading.Lock(), None, False
+_K32_LOCK, _K32_SINGLETON, _K32_INITIALIZED, _NTDLL_RESUME = threading.Lock(), None, False, None
 _CLEAN_ENV_KEEP_EXACT = (
     "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "TEMP", "TMP", "TMPDIR", "LOCALAPPDATA", "USERPROFILE",
     "HOME", "XDG_DATA_HOME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "SYSTEMDRIVE", "PROGRAMDATA",
@@ -65,7 +65,7 @@ class _ThreadEntry32(ctypes.Structure):
 
 def _win32_kernel32() -> Any:
     """Restituisce il singleton ctypes kernel32 configurato su Win32 o None altrove."""
-    global _K32_SINGLETON, _K32_INITIALIZED
+    global _K32_SINGLETON, _K32_INITIALIZED, _NTDLL_RESUME
     if sys.platform != "win32":
         return None
     if _K32_INITIALIZED:
@@ -89,6 +89,12 @@ def _win32_kernel32() -> Any:
         for name, argt, rest in sigs:
             fn = getattr(k32, name)
             fn.argtypes, fn.restype = argt, rest
+        try:
+            nt_fn = getattr(ctypes.WinDLL("ntdll", use_last_error=True), "NtResumeProcess")
+            nt_fn.argtypes, nt_fn.restype = [ctypes.c_void_p], ctypes.c_long
+            _NTDLL_RESUME = nt_fn
+        except (OSError, AttributeError):
+            _NTDLL_RESUME = None
         _K32_SINGLETON, _K32_INITIALIZED = k32, True
         return _K32_SINGLETON
 
@@ -143,6 +149,13 @@ def _resume_process_threads(k32: Any, pid: int) -> bool:
     return resumed
 
 
+def _resume_spawned_process(k32: Any, proc: subprocess.Popen[str], proc_h: Any) -> bool:
+    """Riprende un processo sospeso con NtResumeProcess o Toolhelp32 fallback."""
+    if k32 is _K32_SINGLETON and proc_h and _NTDLL_RESUME is not None and _NTDLL_RESUME(ctypes.c_void_p(int(proc_h))) == 0:
+        return True
+    return _resume_process_threads(k32, proc.pid)
+
+
 def _safe_kill_proc(proc: subprocess.Popen[str]) -> None:
     try:
         proc.kill()
@@ -188,7 +201,7 @@ def _spawn_in_job(cmd: Sequence[str], eff_cwd: str, env: Dict[str, str], cflags:
     proc_h = getattr(proc, "_handle", None)
     if not (proc_h and k32.AssignProcessToJobObject(ctypes.c_void_p(h_job), ctypes.c_void_p(int(proc_h)))):
         _abort_unassigned_proc(proc, "AssignProcessToJobObject failed on suspended process (fail-closed).")
-    if _resume_process_threads(k32, proc.pid):
+    if _resume_spawned_process(k32, proc, proc_h):
         return proc
     try:
         _safe_kill_proc(proc)

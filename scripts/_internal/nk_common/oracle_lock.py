@@ -135,12 +135,10 @@ def _handle_scan_entry(entry: Any, prefix: str, hashes: Dict[str, str], stack: L
     elif stat.S_ISREG(st.st_mode) and name not in _SCAN_IGNORED_NAMES and os.path.splitext(name)[1].lower() not in _SCAN_IGNORED_SUFFIXES:
         hashes[rel] = _compute_lf_sha256_from_stat(entry.path, st) if use_fast_sha else compute_lf_sha256(Path(entry.path))
 
-
 def _scan_dir_step(cur_dir: str, prefix: str, hashes: Dict[str, str], stack: List[Tuple[str, str]], use_fast_rep: bool, use_fast_sha: bool) -> None:
     with os.scandir(win_long_path(cur_dir)) as it:
         for entry in it:
             _handle_scan_entry(entry, prefix, hashes, stack, use_fast_rep, use_fast_sha)
-
 
 def scan_directory_lf_hashes(target_dir: Path) -> Dict[str, str]:
     """Scansiona deterministicamente una directory via os.scandir rifiutando symlink/reparse point."""
@@ -158,10 +156,8 @@ def compute_combined_sha256(files_map: Dict[str, str]) -> str:
     """Calcola l'impronta combinata deterministica della mappa file."""
     return hashlib.sha256(json.dumps(files_map, sort_keys=True).encode("utf-8")).hexdigest()
 
-
 def _lock_mutex(target_root: Path) -> FailClosedNamedMutex:
     return FailClosedNamedMutex(get_named_mutex_name(target_root.resolve(), "Local\\NK_OracleLock", chars=12), wait_ms=5000)
-
 
 def _acquire_lock_mutex_state(target_root: Path) -> Tuple[Optional[int], bool, Optional[str]]:
     """Acquisisce il Named Mutex Win32 per oracle_lock.json (compatibilita nk_transcript_tools)."""
@@ -169,7 +165,6 @@ def _acquire_lock_mutex_state(target_root: Path) -> Tuple[Optional[int], bool, O
         return None, True, None
     handle, acquired, err = create_or_open_named_mutex(get_named_mutex_name(target_root.resolve(), "Local\\NK_OracleLock", chars=12), wait_ms=5000)
     return handle, bool(acquired), err
-
 
 def _collect_sibling_hashes(resolved_target: Path, saved_files: Dict[str, Any], live_map: Dict[str, str], *, is_governance_lock: bool = False) -> List[str]:
     escape_errors: List[str] = []
@@ -209,28 +204,27 @@ def _collect_live_hash_map(resolved_target: Path, saved_files: Dict[str, Any], c
         return {}, [str(exc)]
     return live_map, _collect_sibling_hashes(resolved_target, saved_files, live_map, is_governance_lock=is_governance_lock)
 
-def _resolve_safe_entry_path(resolved_target: Path, parent_bound: Path, rel: Any) -> Tuple[Optional[Path], Optional[str]]:
-    if resolved_target.is_file():
+def _is_safe_live_rel(rel: Any) -> bool:
+    return isinstance(rel, str) and bool(rel) and ":" not in rel and not (n := rel.replace("\\", "/")).startswith("/") and ".." not in n.split("/")
+
+def _resolve_safe_entry_path(resolved_target: Path, parent_bound: Path, rel: Any, *, target_is_file: Optional[bool] = None, pre_resolved: bool = False) -> Tuple[Optional[Path], Optional[str]]:
+    if resolved_target.is_file() if target_is_file is None else target_is_file:
         return resolved_target, None
     rel_str = str(rel).replace("\\", "/")
     cand_raw = resolved_target / rel_str
     cand_path = cand_raw.resolve()
-    bound = (parent_bound if rel_str.startswith("../") else resolved_target).resolve()
+    raw_b = parent_bound if rel_str.startswith("../") else resolved_target
+    bound = raw_b if pre_resolved else raw_b.resolve()
     if cand_path != bound and bound not in cand_path.parents:
         return None, f"escaped:{rel}"
     if is_reparse_entry(cand_raw) or is_reparse_entry(cand_path):
         return None, f"reparse:{rel}"
     return cand_path, None
 
-def _check_saved_oracle_entry(rel: Any, old_sha: Any, resolved_target: Path, parent_bound: Path, live_map: Dict[str, str], effective_map: Dict[str, str], mismatches: List[str]) -> None:
-    if not is_valid_sha256_hex(old_sha):
-        mismatches.append(f"invalid_digest:{rel}")
-        return
-    cand_path, err_tag = _resolve_safe_entry_path(resolved_target, parent_bound, rel)
-    if err_tag is not None or cand_path is None:
-        mismatches.append(err_tag or f"escaped:{rel}")
-        return
-    cur_sha = live_map.get(rel)
+def _is_fast_verified_match(live_verified: bool, cur_sha: Optional[str], old_sha: Any, rel: Any) -> bool:
+    return live_verified and cur_sha is not None and cur_sha.lower() == str(old_sha).lower() and _is_safe_live_rel(rel)
+
+def _record_oracle_sha_diff(rel: Any, cur_sha: Optional[str], old_sha: Any, cand_path: Path, effective_map: Dict[str, str], mismatches: List[str]) -> None:
     if cur_sha is None:
         mismatches.append(f"deleted:{rel}")
     elif cur_sha.lower() != str(old_sha).lower():
@@ -239,14 +233,28 @@ def _check_saved_oracle_entry(rel: Any, old_sha: Any, resolved_target: Path, par
         else:
             mismatches.append(f"modified:{rel}")
 
-def _validate_oracle_entries_and_combined(resolved_target: Path, saved: Dict[str, Any], saved_files: Dict[str, Any], live_map: Dict[str, str], mismatches: List[str]) -> bool:
+def _check_saved_oracle_entry(rel: Any, old_sha: Any, resolved_target: Path, parent_bound: Path, live_map: Dict[str, str], effective_map: Dict[str, str], mismatches: List[str], *, live_verified: bool = False, target_is_file: Optional[bool] = None, pre_resolved: bool = False) -> None:
+    if not is_valid_sha256_hex(old_sha):
+        mismatches.append(f"invalid_digest:{rel}")
+        return
+    cur_sha = live_map.get(rel)
+    if _is_fast_verified_match(live_verified, cur_sha, old_sha, rel):
+        return
+    cand_path, err_tag = _resolve_safe_entry_path(resolved_target, parent_bound, rel, target_is_file=target_is_file, pre_resolved=pre_resolved)
+    if err_tag is not None or cand_path is None:
+        mismatches.append(err_tag or f"escaped:{rel}")
+        return
+    _record_oracle_sha_diff(rel, cur_sha, old_sha, cand_path, effective_map, mismatches)
+
+def _validate_oracle_entries_and_combined(resolved_target: Path, saved: Dict[str, Any], saved_files: Dict[str, Any], live_map: Dict[str, str], mismatches: List[str], *, live_verified: bool = False) -> bool:
     """Confronta digest per ogni voce salvata, aggiunte inattese e combined_sha256."""
     effective_map, saved_combined = dict(live_map), saved.get("combined_sha256")
     if not is_valid_sha256_hex(saved_combined):
         mismatches.append("invalid_combined_sha256")
-    parent_bound = resolved_target.parent.resolve()
+    res_target = resolved_target.resolve()
+    parent_bound, target_is_file = res_target.parent.resolve(), res_target.is_file()
     for rel, old_sha in saved_files.items():
-        _check_saved_oracle_entry(rel, old_sha, resolved_target, parent_bound, live_map, effective_map, mismatches)
+        _check_saved_oracle_entry(rel, old_sha, res_target, parent_bound, live_map, effective_map, mismatches, live_verified=live_verified, target_is_file=target_is_file, pre_resolved=True)
     for rel in live_map:
         if rel not in saved_files:
             mismatches.append(f"added:{rel}")
@@ -282,7 +290,7 @@ def _verify_oracle_lock_unlocked(lock_path: Path, resolved_target: Path, current
         return {"status": "FAIL: oracle_lock empty", "passed": False, "mismatches": ["Empty oracle_lock files map"]}
     is_gov = lock_path.name.lower() == "governance_lock.json"
     live_map, mismatches = _collect_live_hash_map(resolved_target, saved_files, current_map, is_governance_lock=is_gov)
-    combined_mismatch = _validate_oracle_entries_and_combined(resolved_target, saved, saved_files, live_map, mismatches)
+    combined_mismatch = _validate_oracle_entries_and_combined(resolved_target, saved, saved_files, live_map, mismatches, live_verified=(current_map is None))
     seal_verified, hmac_status = _check_gov_lock_hmac_mismatch(lock_path, resolved_target, saved, mismatches, require_hmac=require_hmac)
     if mismatches or combined_mismatch:
         return {"status": "FAIL: oracle_lock mismatch", "passed": False, "hmac_status": hmac_status, "seal_verified": False, "mismatches": mismatches or ["combined_sha256_mismatch"]}

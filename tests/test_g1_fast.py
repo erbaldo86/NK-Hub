@@ -1264,8 +1264,11 @@ def test_g1_hooks_canary_validator_external_syntax_wiring(tmp_path: Path) -> Non
         w2_sg.run_external_tier_c_preswap_canary(tmp_path / "NK Proget" / "Online" / "RO", ())
 
 
-def test_g1_lock_mapping_paths() -> None:
-    """[C-016][C-080] Copre mapping 3-lock ed esclusioni su percorsi canonici e non canonici."""
+def test_g1_lock_mapping_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-016][C-080] Copre mapping 3-lock, skip re-hash governance_lock, cache hash e safe_rmtree."""
+    from _internal.nk_common import nvme_base_cache as nkc_bc
+    from _internal.win32_2pc_engine import journal as w2_j
+
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "tests/test_a.py") == {"oracle_lock.json": "test_a.py"}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "scripts/a.py") == {"oracle_lock.json": "../scripts/a.py", "governance_lock.json": "a.py"}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_genome/modules/m.md") == {"oracle_lock.json": "../nk_genome/modules/m.md"}
@@ -1274,6 +1277,19 @@ def test_g1_lock_mapping_paths() -> None:
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_tracking/oracle_lock_holdout.json") == {}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "scripts/__pycache__/a.pyc") == {}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "../escape.py") == {}
+
+    (tmp_path / "nk_tracking").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "nk_tracking" / "governance_lock.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "nk_tracking" / "oracle_lock.json").write_text("{}", encoding="utf-8")
+    seen_cmap: Dict[str, Any] = {}
+    def _spy_vol(lf: Any, _td: Any, current_map: Any = None, **_kw: Any) -> Dict[str, Any]:
+        seen_cmap[Path(lf).name] = current_map
+        return {"passed": True}
+    monkeypatch.setattr(w2_lr, "verify_oracle_lock_manifest", _spy_vol)
+    cmap_res = w2_lr.verify_impacted_locks_pre_swap(tmp_path, ["scripts/mod.py"])
+    fn1, fn2 = w2_lr._get_hash_target_files(), w2_lr._get_hash_target_files()
+    assert (cmap_res == {"oracle_lock.json": True, "governance_lock.json": True}, seen_cmap.get("governance_lock.json") is None, isinstance(seen_cmap.get("oracle_lock.json"), dict), fn1 is fn2, w2_j.safe_rmtree is nkc_bc.safe_rmtree) == (True, True, True, True, True)
 
 
 def test_g1_lock_refreeze_and_rollback_snapshots(tmp_path: Path, isolated_ex06_root: Path) -> None:
@@ -1353,7 +1369,8 @@ def test_g1_cto_sub_and_ext_tier_edges() -> None:
 
 def test_g1_tc_dynamic_imports_and_clean_rel() -> None:
     """[C-073] Copre dynamic import AST extractors, clean rel e tier summary."""
-    assert (w2_tc._compute_tier_summary([], [], [], has_closure_syn_err=True)[0], w2_tc._dotted_to_rel_candidates(Path("."), None, "...")) == ("TIER_C", [])
+    assert w2_tc._compute_tier_summary([], [], [], has_closure_syn_err=True)[0] == "TIER_C"
+    assert w2_tc._dotted_to_rel_candidates(Path("."), None, "...") == []
     assert w2_tc._extract_dynamic_import(ast.parse("importlib.import_module('.sub', 'pkg.mod')").body[0].value, "pkg/a.py") == "pkg.mod.sub"
     assert w2_tc._extract_dynamic_import(ast.parse("importlib.util.spec_from_file_location('pkg.x', 'a.py')").body[0].value, "a.py") == "pkg.x"
     assert w2_tc._extract_dynamic_file_paths(ast.parse("runpy.run_path('scripts/b.py')").body[0].value) == ["scripts/b.py"]
@@ -1364,13 +1381,40 @@ def test_g1_tc_dynamic_imports_and_clean_rel() -> None:
     assert (w2_tc._normalize_clean_rel("./scripts\\a.py"), w2_tc._normalize_clean_rel("/abs")) == (("scripts/a.py", True), ("/abs", False))
 
 
-def test_g1_lr_cto_dr_sg_missing_path_edges() -> None:
-    """[C-016] Copre ratchet, lock sibling/preimage, CTO fail outcome e staging JSON missing paths."""
+def test_g1_lr_cto_dr_sg_missing_path_edges(tmp_path: Path) -> None:
+    """[C-016][C-073] Copre ratchet, lock sibling/preimage, CTO fail outcome, staging JSON e cache AST."""
     assert bool(_cap_exc(w2_lr._assert_no_forbidden_sibling_keys, Path("no_such_sibling_repo"), "oracle_lock.json", {"../sib/a.py": "0" * 64}))
     assert (bool(_cap_exc(w2_gr._verify_quality_baseline_ratchet, {"metrics": {"unit_tests_pass_pct": 90.0}}, None)), bool(_cap_exc(w2_gr._verify_quality_baseline_ratchet, {"metrics": {}}, None))) == (True, True)
     assert (bool(_cap_exc(w2_lr._verify_snapshot_preimage_entry, {"existed_before": True, "preimage_rel": "missing.bin"}, Path("."))), w2_lr.list_rollback_snapshots(Path("no_such_lr_root"))) == (True, [])
     assert (w2_cto._fail_outcome("ERR", "l1", "msg").passed, w2_dr._collect_staged_changed_paths(Path("no_such_dr_stg"))) == (False, [])
     assert w2_sg.validate_staging_json_files(Path("."), [Path("a.txt"), Path("no_such.json")])[0] is False
+    f_hit = tmp_path / "hit_tc.py"
+    f_hit.write_text("import json\n", encoding="utf-8")
+    saved_file_cache = dict(w2_tc._FILE_AST_CACHE)
+    saved_content_cache = dict(w2_tc._CONTENT_AST_CACHE)
+    try:
+        w2_tc._FILE_AST_CACHE.clear()
+        w2_tc._CONTENT_AST_CACHE.clear()
+        r_first = w2_tc._parse_cached_file_refs(f_hit, "scripts/hit_tc.py")
+        r_fhit = w2_tc._parse_cached_file_refs(f_hit, "scripts/hit_tc.py")
+        c_len1 = len(w2_tc._FILE_AST_CACHE)
+        sha_h = hashlib.sha256(f_hit.read_bytes()).hexdigest()
+        w2_tc._CONTENT_AST_CACHE[("scripts/b_tc.py", sha_h)] = (("json",), (), False)
+        w2_tc._FILE_AST_CACHE.clear()
+        w2_tc._FILE_AST_CACHE.update(dict.fromkeys(range(511)))
+        w2_tc._parse_cached_file_refs(f_hit, "scripts/b_tc.py")
+        b511 = len(w2_tc._FILE_AST_CACHE)
+        w2_tc._FILE_AST_CACHE.clear()
+        w2_tc._FILE_AST_CACHE.update(dict.fromkeys(range(512)))
+        w2_tc._parse_cached_file_refs(f_hit, "scripts/b_tc.py")
+        b512 = len(w2_tc._FILE_AST_CACHE)
+    finally:
+        w2_tc._FILE_AST_CACHE.clear()
+        w2_tc._FILE_AST_CACHE.update(saved_file_cache)
+        w2_tc._CONTENT_AST_CACHE.clear()
+        w2_tc._CONTENT_AST_CACHE.update(saved_content_cache)
+    assert r_fhit is r_first and r_first[0] == ("json",)
+    assert (c_len1, b511, b512) == (1, 512, 512)
 
 
 def test_g1_lr_sub_cto_merge_and_deletion_gov() -> None:
@@ -1690,7 +1734,7 @@ def test_g1_tier_classifier_and_ast_closures(tmp_path: Path) -> None:
     assert w2_tc.classify_staging_tier(repo, ["nk_genome/PATCH_NOTES.md", "nk_docs_and_setup/install.sh"])["effective_tier"] == "TIER_A"
 
 
-def test_g1_tier_classifier_imports_stats_and_overlay(tmp_path: Path) -> None:
+def test_g1_tier_classifier_imports_stats_and_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-073] Copre estrazione moduli AST, cache stats, syntax error in closure e overlay paths."""
     repo = tmp_path / "hub_tc2"
     stg = repo / ".staging"
@@ -1709,6 +1753,24 @@ def test_g1_tier_classifier_imports_stats_and_overlay(tmp_path: Path) -> None:
     m_before = w2_tc._stats_still_match(snap0)
     f_st.write_text("a = 12345\n", encoding="utf-8")
     dyn_t = w2_tc._resolve_dynamic_relative_target("scripts/pkg/sub/mod.py", "..leaf", repo, stg)
+    f_static, f_dyn, f_utf = tmp_path / "tc_static.py", tmp_path / "tc_dyn.py", tmp_path / "tc_utf.py"
+    st_src = "import os\nif True:\n    from pathlib import Path\nelse:\n    import sys\ntry:\n    import json\nexcept Exception:\n    import re\nfinally:\n    import math\ndef f():\n    import time\n"
+    f_static.write_text(st_src, encoding="utf-8")
+    f_dyn.write_text("import importlib, runpy\nimportlib.import_module('pkg.dyn_m')\nrunpy.run_path('scripts/sub_d.py')\n", encoding="utf-8")
+    f_utf.write_text("# café\nimport os\n", encoding="utf-8")
+    st_tree = ast.parse(st_src)
+    r_fast = w2_tc._extract_import_modules_and_paths("scripts/a.py", st_tree, scan_calls=False)
+    r_full = w2_tc._extract_import_modules_and_paths("scripts/a.py", st_tree, scan_calls=True)
+    calls_dyn: List[bool] = []
+    orig_ext = w2_tc._extract_import_modules_and_paths
+    def _spy_ext(cur_r: str, tr: Any, scan_calls: bool = True) -> Any:
+        calls_dyn.append(scan_calls)
+        return orig_ext(cur_r, tr, scan_calls=scan_calls)
+    monkeypatch.setattr(w2_tc, "_extract_import_modules_and_paths", _spy_ext)
+    w2_tc._parse_cached_file_refs(f_utf, "scripts/u.py")
+    w2_tc._parse_cached_file_refs(f_static, "scripts/s2.py")
+    monkeypatch.undo()
+    assert ((sorted(r_fast[0]), sorted(r_fast[1])) == (sorted(r_full[0]), sorted(r_full[1])), "pkg.dyn_m" in w2_tc._parse_cached_file_refs(f_dyn, "scripts/d.py")[0], calls_dyn == [True, False]) == (True, True, True)
     assert ("pkg.sub.sib" in mods, "pkg.dyn" in mods, cl1 == cl2, "scripts/bad_syn.py" in syn1) == (True, True, True, True)
     assert (m_before, w2_tc._stats_still_match(snap0)) == (True, False)
     assert (len(w2_tc._build_safe_path_cands("scripts/pkg/a.py", "./sub/b.py")) >= 2, w2_tc._build_safe_path_cands("scripts/a.py", "/abs")) == (True, [])
@@ -1801,14 +1863,13 @@ def _collect_g1_crossos_guard_errors(tmp_path: Path, monkeypatch: pytest.MonkeyP
         sleeps.append(sec)
 
     with monkeypatch.context() as mp:
-        mp.setattr(cto, "is_lane_turn", lambda *_a, **_kw: next(turns, (False, "b1")))
+        mp.setattr(cto, "is_lane_turn", lambda *_a, **_kw: next(turns, (False, "busy")))
         mp.setattr(cto.time, "monotonic", lambda: mono_calls.__setitem__(0, mono_calls[0] + 1) or t_now.__setitem__(0, t_now[0] + 0.006) or t_now[0])
         mp.setattr(cto.time, "sleep", _cap_sleep)
         r_no_wait = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.0)
         r_immediate = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.05)
         early_mono = mono_calls[0]
         r_ok = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.02)
-        mp.setattr(cto, "is_lane_turn", lambda *_a, **_kw: (False, "busy"))
         t_now[0] = 0.0
         r_timeout = cto._wait_for_priority_barrier_turn(tmp_path, "l1", queue_path=None, barrier_wait_sec=0.01)
     if (r_no_wait, r_immediate, early_mono, r_ok, r_timeout, len(sleeps)) != ((False, "b0"), (True, None), 0, (True, None), (False, "busy"), 3):
@@ -1840,35 +1901,25 @@ def _collect_g1_swap_rollback_errors(tmp_path: Path, monkeypatch: pytest.MonkeyP
     src_a, dst_a, sh_a, old_a = tmp_path / "rb_a_s", tmp_path / "rb_a_d", tmp_path / "rb_a_sh", tmp_path / "rb_a_old"
     src_a.write_bytes(b"NEW")
     dst_a.write_bytes(b"ORIG")
-    orig_rep, calls_a = os.replace, [0]
+    orig_rep, calls, fail_on = os.replace, [0], [2]
 
-    def _rep_a(s: Any, d: Any) -> None:
-        calls_a[0] += 1
-        if calls_a[0] == 2:
+    def _rep_fail(s: Any, d: Any) -> None:
+        calls[0] += 1
+        if calls[0] == fail_on[0]:
             raise OSError("swap_fail")
         orig_rep(s, d)
 
     with monkeypatch.context() as mp:
-        mp.setattr(w2_eng.os, "replace", _rep_a)
+        mp.setattr(w2_eng.os, "replace", _rep_fail)
         res_a = eng._attempt_shadow_swap_once(src_a, dst_a, sh_a, old_a)
+        src_b, dst_b, sh_b, old_b = tmp_path / "rb_b_s", tmp_path / "rb_b_d", tmp_path / "rb_b_sh", tmp_path / "rb_b_old"
+        src_b.write_bytes(b"NEW")
+        dst_b.write_bytes(b"LIVE")
+        old_b.write_bytes(b"STALE")
+        calls[0], fail_on[0] = 0, 1
+        res_b = eng._attempt_shadow_swap_once(src_b, dst_b, sh_b, old_b)
     if res_a is not False or not dst_a.is_file() or dst_a.read_bytes() != b"ORIG":
         errs.append("swap_rollback_restore")
-
-    src_b, dst_b, sh_b, old_b = tmp_path / "rb_b_s", tmp_path / "rb_b_d", tmp_path / "rb_b_sh", tmp_path / "rb_b_old"
-    src_b.write_bytes(b"NEW")
-    dst_b.write_bytes(b"LIVE")
-    old_b.write_bytes(b"STALE")
-    calls_b = [0]
-
-    def _rep_b(s: Any, d: Any) -> None:
-        calls_b[0] += 1
-        if calls_b[0] == 1:
-            raise OSError("pre_move_fail")
-        orig_rep(s, d)
-
-    with monkeypatch.context() as mp:
-        mp.setattr(w2_eng.os, "replace", _rep_b)
-        res_b = eng._attempt_shadow_swap_once(src_b, dst_b, sh_b, old_b)
     if res_b is not False or not dst_b.is_file() or dst_b.read_bytes() != b"LIVE":
         errs.append("swap_rollback_no_overwrite")
     return errs

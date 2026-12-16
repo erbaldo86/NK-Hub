@@ -37,6 +37,8 @@ _FILE_AST_CACHE: Dict[Tuple[str, int, int], Tuple[Tuple[str, ...], Tuple[str, ..
 _CONTENT_AST_CACHE: Dict[Tuple[str, str], Tuple[Tuple[str, ...], Tuple[str, ...], bool]] = {}
 _CLOSURE_BATCH_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Tuple[str, int, int], ...], Tuple[Tuple[str, int, int], ...], FrozenSet[str], Tuple[str, ...]]] = {}
 _CACHE_LOCK = threading.Lock()
+_DYN_IMPORT_KWS: Tuple[str, ...] = ("import_module", "__import__", "run_module", "spec_from_file_location", "run_path")
+_DYN_PATH_SPECS: Dict[str, Tuple[int, Tuple[str, ...]]] = {"run_path": (0, ("path_name",)), "spec_from_file_location": (1, ("location",))}
 
 VERIFIER_ENTRYPOINTS: Tuple[str, ...] = (
     "scripts/nk_hook_gate.py", "scripts/win32_2pc_engine.py", "scripts/rsi_convergence_engine.py",
@@ -75,14 +77,12 @@ def _resolve_overlay_file(root: Path, stg: Optional[Path], rel_posix: str) -> Op
     prod_cand = root / rel_posix
     return prod_cand if prod_cand.is_file() else None
 
-
 def _iter_overlay_files(root: Path, stg: Optional[Path], rel_posix: str) -> List[Path]:
     prod_cand = root / rel_posix
     out: List[Path] = [prod_cand] if prod_cand.is_file() else []
     if stg is not None and (stg_cand := stg / rel_posix).is_file() and stg_cand != prod_cand:
         out.append(stg_cand)
     return out
-
 
 def _collect_top_names(base: Optional[Path]) -> FrozenSet[str]:
     if base is None or not base.is_dir():
@@ -93,13 +93,8 @@ def _collect_top_names(base: Optional[Path]) -> FrozenSet[str]:
     except OSError:
         return frozenset()
 
-
 def _build_top_filter(root: Path, stg: Optional[Path]) -> Dict[str, FrozenSet[str]]:
-    return {
-        "scripts/": _collect_top_names(root / "scripts") | _collect_top_names(stg / "scripts" if stg else None),
-        "": _collect_top_names(root) | _collect_top_names(stg),
-    }
-
+    return {"scripts/": _collect_top_names(root / "scripts") | _collect_top_names(stg / "scripts" if stg else None), "": _collect_top_names(root) | _collect_top_names(stg)}
 
 def _build_dotted_rel_candidates(base: str, parts: List[str]) -> List[str]:
     cands: List[str] = ["scripts/__init__.py"] if base == "scripts/" else []
@@ -107,7 +102,6 @@ def _build_dotted_rel_candidates(base: str, parts: List[str]) -> List[str]:
     stem = f"{base}{'/'.join(parts)}"
     cands.extend((f"{stem}.py", f"{stem}/__init__.py"))
     return cands
-
 
 def _dotted_to_rel_candidates(
     root: Path, stg: Optional[Path], dotted: str,
@@ -129,14 +123,12 @@ def _dotted_to_rel_candidates(
                 found.append(rel)
     return found
 
-
 def _resolve_relative_import_base(cur_rel: str, level: int) -> Optional[str]:
     parts = cur_rel.split("/")
     if parts and parts[0] == "scripts":
         parts = parts[1:]
     pkg_parts, ascend = parts[:-1], max(0, level - 1)
     return None if ascend > len(pkg_parts) else ".".join(pkg_parts[: len(pkg_parts) - ascend])
-
 
 def _extract_from_import(cur_rel: str, node: ast.ImportFrom) -> List[str]:
     base = _resolve_relative_import_base(cur_rel, node.level) if node.level > 0 else ""
@@ -149,7 +141,6 @@ def _extract_from_import(cur_rel: str, node: ast.ImportFrom) -> List[str]:
             out.append(f"{mod_name}.{alias.name}" if mod_name else alias.name)
     return out
 
-
 def _collect_top_level_str_consts(tree: ast.AST) -> Dict[str, str]:
     consts: Dict[str, str] = {}
     for stmt in getattr(tree, "body", ()):
@@ -160,7 +151,6 @@ def _collect_top_level_str_consts(tree: ast.AST) -> Dict[str, str]:
             if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 consts[stmt.target.id] = stmt.value.value
     return consts
-
 
 def _extract_str_ref(node: ast.AST, str_consts: Optional[Dict[str, str]] = None) -> Optional[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -212,7 +202,7 @@ def _extract_dynamic_import(node: ast.Call, cur_rel: str = "", str_consts: Optio
 
 
 def _extract_dynamic_file_paths(node: ast.Call, str_consts: Optional[Dict[str, str]] = None) -> List[str]:
-    spec = {"run_path": (0, ("path_name",)), "spec_from_file_location": (1, ("location",))}.get(_call_name(node))
+    spec = _DYN_PATH_SPECS.get(_call_name(node))
     return [raw_p] if (spec and (raw_p := _extract_call_arg_str(node, spec[0], spec[1], str_consts))) else []
 
 
@@ -234,23 +224,42 @@ def _extract_lazy_export_map_modules(tree: ast.AST) -> List[str]:
     return mods
 
 
-def _extract_import_modules_and_paths(cur_rel: str, tree: ast.AST) -> Tuple[List[str], List[str]]:
-    str_consts, modules, file_paths = _collect_top_level_str_consts(tree), _extract_lazy_export_map_modules(tree), []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.extend(alias.name for alias in node.names if alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            modules.extend(_extract_from_import(cur_rel, node))
-        elif isinstance(node, ast.Call):
-            if (dyn := _extract_dynamic_import(node, cur_rel, str_consts)):
-                modules.append(dyn)
-            file_paths.extend(_extract_dynamic_file_paths(node, str_consts))
-    return modules, file_paths
+def _iter_stmt_nodes(tree: ast.AST) -> List[ast.AST]:
+    out: List[ast.AST] = []
+    stack: List[ast.AST] = list(reversed(getattr(tree, "body", ())))
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        for attr in ("cases", "handlers", "finalbody", "orelse", "body"):
+            if sub := getattr(cur, attr, None):
+                stack.extend(reversed(sub))
+    return out
 
+
+def _walk_ref_nodes(tree: ast.AST, scan_calls: bool) -> Tuple[Dict[str, str], Any]:
+    return (_collect_top_level_str_consts(tree), ast.walk(tree)) if scan_calls else ({}, _iter_stmt_nodes(tree))
+
+def _visit_import_node(
+    node: ast.AST, cur_rel: str, scan_calls: bool, str_consts: Dict[str, str], modules: List[str], file_paths: List[str],
+) -> None:
+    if isinstance(node, ast.Import):
+        modules.extend(alias.name for alias in node.names if alias.name)
+    elif isinstance(node, ast.ImportFrom):
+        modules.extend(_extract_from_import(cur_rel, node))
+    elif scan_calls and isinstance(node, ast.Call):
+        if (dyn := _extract_dynamic_import(node, cur_rel, str_consts)):
+            modules.append(dyn)
+        file_paths.extend(_extract_dynamic_file_paths(node, str_consts))
+
+def _extract_import_modules_and_paths(cur_rel: str, tree: ast.AST, *, scan_calls: bool = True) -> Tuple[List[str], List[str]]:
+    modules, file_paths = _extract_lazy_export_map_modules(tree), []
+    str_consts, nodes = _walk_ref_nodes(tree, scan_calls)
+    for node in nodes:
+        _visit_import_node(node, cur_rel, scan_calls, str_consts, modules, file_paths)
+    return modules, file_paths
 
 def _extract_import_modules(cur_rel: str, tree: ast.AST) -> List[str]:
     return _extract_import_modules_and_paths(cur_rel, tree)[0]
-
 
 def _build_safe_path_cands(cur_rel: str, raw_path: str) -> List[str]:
     clean = str(raw_path or "").replace("\\", "/").strip()
@@ -267,10 +276,8 @@ def _build_safe_path_cands(cur_rel: str, raw_path: str) -> List[str]:
             out.append("/".join(parts))
     return out
 
-
 def _resolve_file_path_candidates(root: Path, stg: Optional[Path], cur_rel: str, raw_path: str) -> List[str]:
     return list(dict.fromkeys(n for n in _build_safe_path_cands(cur_rel, raw_path) if _resolve_overlay_file(root, stg, n) is not None))
-
 
 def _store_ast_cache_entry(key: Any, ckey: Tuple[str, str], res: Tuple[Tuple[str, ...], Tuple[str, ...], bool]) -> None:
     with _CACHE_LOCK:
@@ -282,6 +289,14 @@ def _store_ast_cache_entry(key: Any, ckey: Tuple[str, str], res: Tuple[Tuple[str
                 _FILE_AST_CACHE.clear()
             _FILE_AST_CACHE[key] = res
 
+def _parse_raw_file_refs(raw_bytes: bytes, cur: str) -> Tuple[Tuple[str, ...], Tuple[str, ...], bool]:
+    try:
+        src_text = raw_bytes.decode("utf-8-sig", errors="replace")
+        has_dyn = (not src_text.isascii()) or any(kw in src_text for kw in _DYN_IMPORT_KWS)
+        mods, fpaths = _extract_import_modules_and_paths(cur, ast.parse(src_text, filename=cur), scan_calls=has_dyn)
+        return (tuple(mods), tuple(fpaths), False)
+    except SyntaxError:
+        return ((), (), True)
 
 def _parse_cached_file_refs(fp: Path, cur: str) -> Tuple[Tuple[str, ...], Tuple[str, ...], bool]:
     try:
@@ -299,12 +314,7 @@ def _parse_cached_file_refs(fp: Path, cur: str) -> Tuple[Tuple[str, ...], Tuple[
             if key is not None and len(_FILE_AST_CACHE) < 512:
                 _FILE_AST_CACHE[key] = chit
             return chit
-    try:
-        tree = ast.parse(raw_bytes.decode("utf-8-sig", errors="replace"), filename=cur)
-        mods, fpaths = _extract_import_modules_and_paths(cur, tree)
-        res: Tuple[Tuple[str, ...], Tuple[str, ...], bool] = (tuple(mods), tuple(fpaths), False)
-    except SyntaxError:
-        res = ((), (), True)
+    res = _parse_raw_file_refs(raw_bytes, cur)
     _store_ast_cache_entry(key, ckey, res)
     return res
 
@@ -468,24 +478,30 @@ def compute_verifier_ast_closure(repo_root: Union[str, Path], *, staging_dir: Op
 def _matches_tier_c_table(low: str, base: str, is_hub: bool) -> bool:
     return (low in TIER_C_EXACT and (is_hub or low not in _EXT_SAFE_BASENAMES)) or (base in TIER_C_BASENAMES and (is_hub or base not in _EXT_SAFE_BASENAMES)) or low.startswith(TIER_C_PREFIXES)
 
+
 def _is_tier_c_match(low: str, base: str, in_closure: bool, has_syntax_err: bool, *, is_hub: bool = True) -> bool:
     return True if (has_syntax_err or in_closure) else (False if _ext_bypasses_tier_c(low, base, is_hub) else _matches_tier_c_table(low, base, is_hub))
 
+
 def _is_git_redline(low: str) -> bool:
     return low == ".git" or "/.git/" in low or low.endswith("/.git")
+
 
 def _is_tier_redline(low: str, base: str, *, is_hub: bool = True) -> bool:
     base_rl = base in TIER_REDLINE_BASENAMES and (is_hub or low != "active.json")
     return _is_git_redline(low) or low.startswith(("nk_tracking/commit_train/", "nk_tracking/tensor_sessions/")) or low.startswith(TIER_REDLINE_PREFIXES) or base_rl
 
+
 def _is_hub_tier_a(low: str) -> bool:
     return low.startswith(_TIER_A_PREFIXES) or low in _TIER_A_EXACT or (low.startswith("nk_tracking/") and low.endswith(".md"))
+
 
 def _resolve_adr_scripts_dir(root: Path, stg: Optional[Path] = None) -> Optional[Path]:
     """Risolve la directory scripts/ prod contenente adr_engine.py (root -> engine fallback)."""
     _ = stg
     cands = (root / "scripts", Path(__file__).resolve().parents[2])
     return next((c for c in cands if (c / "adr_engine.py").is_file()), None)
+
 
 def _classify_decisions_md_tier(root: Path, stg: Optional[Path]) -> str:
     """Anti-Bypass A8 (I11/I12): TIER_A solo per append ADR informativi (zero invarianti), else TIER_C."""
@@ -499,6 +515,7 @@ def _classify_decisions_md_tier(root: Path, stg: Optional[Path]) -> str:
     prod_txt = prod_dec.read_text(encoding="utf-8-sig", errors="replace") if prod_dec.is_file() else ""
     res = mod.verify_append_only_transition(prod_txt, stg_dec.read_text(encoding="utf-8-sig", errors="replace"))
     return "TIER_A" if res.get("tier_a_eligible") else "TIER_C"
+
 
 def _classify_single_path(clean_rel: str, is_safe: bool, closure_low: Set[str], *, is_hub: bool = True, has_syntax_err: bool = False) -> Tuple[str, bool]:
     if not is_safe:
@@ -517,6 +534,7 @@ def _classify_single_path(clean_rel: str, is_safe: bool, closure_low: Set[str], 
         return "TIER_B", False
     return ("TIER_A", False) if _is_hub_tier_a(low) else ("TIER_C", False)
 
+
 def _classify_staging_item(root: Path, stg: Optional[Path], raw: str, closure_low: Set[str], is_hub: bool) -> Tuple[str, str, bool]:
     clean_rel, is_safe = _normalize_clean_rel(raw)
     if is_safe and clean_rel.lower() == "decisions.md":
@@ -524,6 +542,7 @@ def _classify_staging_item(root: Path, stg: Optional[Path], raw: str, closure_lo
     syn_err = is_safe and _has_syntax_error_in_overlay(root, stg, clean_rel)
     tier, hit_closure = _classify_single_path(clean_rel, is_safe, closure_low, is_hub=is_hub, has_syntax_err=syn_err)
     return clean_rel, _apply_ext_tsconfig_guard(root, stg, clean_rel, is_safe, tier, is_hub), hit_closure
+
 
 def _compute_tier_summary(tier_redline: List[str], tier_c: List[str], tier_b: List[str], has_closure_syn_err: bool = False) -> Tuple[str, bool, bool, str]:
     if tier_redline:
@@ -535,6 +554,7 @@ def _compute_tier_summary(tier_redline: List[str], tier_c: List[str], tier_b: Li
     if tier_b:
         return "TIER_B", False, True, "tier_b_gate_rsi_eligible"
     return "TIER_A", False, True, "tier_a_autonomous"
+
 
 def _classify_batch_items(root: Path, stg: Optional[Path], rel_paths: Sequence[str], closure_low: Set[str], is_hub: bool, has_syn_err: bool) -> Tuple[List[str], List[str], List[str], List[str], List[str], List[str]]:
     targets, tier_redline, tier_c, tier_b, tier_a, closure_hits = [], [], [], [], [], []
@@ -548,6 +568,7 @@ def _classify_batch_items(root: Path, stg: Optional[Path], rel_paths: Sequence[s
         buckets[tier].append(clean_rel)
     return targets, tier_redline, tier_c, tier_b, tier_a, closure_hits
 
+
 def _all_paths_pure_redline(rel_paths: Sequence[str]) -> bool:
     if not rel_paths:
         return False
@@ -556,6 +577,7 @@ def _all_paths_pure_redline(rel_paths: Sequence[str]) -> bool:
         if is_safe and (clean_rel.lower().startswith("scripts/") or not _is_tier_redline(clean_rel.lower(), clean_rel.lower().rsplit("/", 1)[-1])):
             return False
     return True
+
 
 def classify_staging_tier(repo_root: Union[str, Path], rel_paths: Sequence[str], *, staging_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """Classifica i target staging in TIER_A/TIER_B/TIER_C/TIER_REDLINE con RepoRole (S-ADR-04) e chiusura AST."""

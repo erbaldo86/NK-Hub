@@ -27,7 +27,17 @@ from _internal.nk_common.oracle_lock import (
     write_oracle_lock_manifest,
 )
 from _internal.nk_common.oracle_policy import is_excluded_oracle_genome_key, is_genome_oracle_locked_rel
-from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files
+_hash_target_files: Any = None
+
+
+def _get_hash_target_files() -> Any:
+    global _hash_target_files
+    if _hash_target_files is not None:
+        return _hash_target_files
+    from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files as _fn
+
+    _hash_target_files = _fn
+    return _fn
 
 from .constants import (  # noqa: F401
     TwoPhaseCommitError,
@@ -307,7 +317,7 @@ def _verify_impacted_map_locked(res_root: Path, impacted: Dict[str, Path]) -> Di
             lock_file, target_dir = impacted[lock_name], _lock_target_dir(res_root, lock_name)
             if is_reparse_entry(lock_file) or is_reparse_entry(target_dir):
                 raise TwoPhaseCommitError(f"PRE_SWAP_ORACLE_LOCK_REPARSE: {lock_name}")
-            current_map = _hash_target_files(target_dir, exclude_paths={lock_file.resolve()})
+            current_map = None if lock_name == "governance_lock.json" else _get_hash_target_files()(target_dir, exclude_paths={lock_file.resolve()})
             if not verify_oracle_lock_manifest(lock_file, target_dir, current_map=current_map, require_hmac=(lock_name == "governance_lock.json")).get("passed"):
                 raise TwoPhaseCommitError(f"PRE_SWAP_ORACLE_LOCK_INVALID: {lock_name} non valido prima del commit")
             verified[lock_name] = True

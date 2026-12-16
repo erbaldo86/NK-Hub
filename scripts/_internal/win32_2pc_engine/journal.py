@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Un
 
 from _internal.nk_common.commit_train_store import read_commit_train_head, set_commit_train_seqlock
 from _internal.nk_common.io import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex
-from _internal.nk_common.isolated_test_runner import safe_rmtree
+from _internal.nk_common.nvme_base_cache import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir
 from _internal.nk_common.paths import extract_lane_id_from_path
 

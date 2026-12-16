@@ -947,7 +947,6 @@ def test_c004_c008_c079_platform_runner_facade_and_backend_dir(tmp_path: Path, m
 
     pr = load_nk_script_module("platform_runner")
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **_k: (_ for _ in ()).throw(FileNotFoundError(cmd[0])) if cmd[0] == "cmd_not_str_bad" else SimpleNamespace(pid=3, returncode=0, communicate=lambda timeout=None: ("123\n", ""), kill=lambda: None, wait=lambda: 0))
-    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0))
     pr._kill_process_tree_sync(-1)
     pr._evict_prod_nkc_cache(tmp_path / "no_nkc")
     mini_ws = _build_mini_tia_ws(tmp_path)
@@ -1394,7 +1393,7 @@ def test_c003_c009_pytest_parallel_effective_lpt_and_caps(isolated_nk_env: Path)
     assert (pp._effective_lpt_weight(hub, "tests/test_a.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/stress/test_s.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_h2_integration.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_hbig_integration.py", {"tests/test_a.py": 250}), pp._effective_lpt_weight(hub, "tests/test_h2_integration.py", {})) == (250, 10000, 6000, 14000, 90000)
     assert pp._effective_lpt_weight(hub, "tests/test_n2.py", {"tests/test_a.py": 250}) == max(1, pp._file_weight(hub, "tests/test_n2.py") // 10)
     assert (len(exp_h2), min(len(ch[1]) for ch in exp_h2), len(pp._expand_heavy_target("tests/test_n2.py", 6000, hub, 4000))) == (2, 1, 1)
-    assert (len(pp._expand_partition_item("tests/test_s0.py", 6000, hub, 2, 20000, True)) >= 2, len(pp._expand_partition_item("tests/test_h2_integration.py", 5000, hub, 2, 20000, False))) == (True, 2)
+    assert (len(pp._expand_partition_item("tests/test_s0.py", 6000, hub, 2, 20000, True)), len(pp._expand_partition_item("tests/test_s0.py", 12000, hub, 2, 20000, True)) >= 2, len(pp._expand_partition_item("tests/test_h2_integration.py", 5000, hub, 2, 20000, False)), len(pp._expand_partition_item("tests/test_h2_integration.py", 10000, hub, 2, 20000, False)), len(pp._expand_partition_item("tests/test_s0.py", 6000, hub, 2, 8000, True)) >= 2) == (1, True, 1, 2, True)
 
 
 def test_c003_c009_cov_combine_exactness_and_node_lpt(isolated_nk_env: Path) -> None:
@@ -1468,14 +1467,51 @@ def test_c003_c009_cov_combine_exactness_and_node_lpt(isolated_nk_env: Path) -> 
     assert (len(exp_h3), len(shards_h3), [s for s in shards_h3 if "tests/test_h3_integration.py::test_n0" in s][0], len(pp._expand_heavy_target("tests/test_h3_integration.py", 2500, hub, 1000, node_timings=node_t))) == (3, 2, ["tests/test_h3_integration.py::test_n0"], 3)
 
 
-def test_c003_c009_cov_dir_has_py_files_edge(tmp_path: Path) -> None:
-    """[C-003][C-009] Verifica _dir_has_py_files su file singoli e cartelle __pycache__-only."""
-    from _internal.nk_common import cov_combine as cc
+def test_c003_c009_cov_dir_has_py_files_edge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-003][C-009] Verifica _dir_has_py_files, preparse coverage, NotPython handling e chunked pool."""
+    import coverage
+    from coverage.exceptions import CoverageException, NotPython
+    from _internal.nk_common import cov_combine as cc, pytest_parallel as pp
 
     (tmp_path / "f.py").write_text("X = 1\n", encoding="utf-8")
     (tmp_path / "only_cache" / "__pycache__").mkdir(parents=True)
     (tmp_path / "only_cache" / "__pycache__" / "c.py").write_text("X = 1\n", encoding="utf-8")
+    ws, parts = tmp_path / "cc_ws", tmp_path / "cc_parts"
+    (ws / "scripts").mkdir(parents=True)
+    parts.mkdir()
+    mod_a, big_b = ws / "scripts" / "mod_a.py", ws / "scripts" / "big_b.py"
+    mod_a.write_text("def pick(x: int) -> int:\n    return x if x > 0 else -x\n", encoding="utf-8")
+    big_b.write_text("Z = 1\n" * 40, encoding="utf-8")
+    (ws / ".coveragerc").write_text("", encoding="utf-8")
+    cw0 = coverage.Coverage(data_file=str(ws / ".coverage.w0"), branch=True)
+    cw0.get_data().add_arcs({str(mod_a): [(-1, 1), (1, 2), (2, -1)]})
+    cw0.save()
+    cc._close_cov_handles(cw0)
+
+    shutil.copy2(ws / ".coverage.w0", parts / ".coverage.w0")
+    h_pre = cc.start_coverage_preparse(ws, cov_source="scripts", parallel_threshold=1)
+    ok_pre = cc.fast_combine_worker_coverage(parts, ws, ws / "pre.json", cov_source="scripts", parallel_threshold=1, preparsed=h_pre)
+    shutil.copy2(ws / ".coverage.w0", parts / ".coverage.w0")
+    h_mis = cc.start_coverage_preparse(ws, cov_source="scripts", parallel_threshold=1)
+    ok_mis = cc.fast_combine_worker_coverage(parts, ws, ws / "mis.json", cov_source="other_src", parallel_threshold=24, preparsed=h_mis)
+    shutil.copy2(ws / ".coverage.w0", parts / ".coverage.w0")
+    pp._invoke_combine_worker_coverage(parts, ws, ws / "pp_no.json", "scripts", None)
+    with monkeypatch.context() as mp:
+        mp.setenv("NK_COV_COMBINE_SERIAL", "1")
+        pre_ser = cc.start_coverage_preparse(ws, cov_source="scripts", parallel_threshold=1)
+    h_emp = cc.start_coverage_preparse(ws, cov_source="scripts", parallel_threshold=1)
+    ok_emp = cc.fast_combine_worker_coverage(tmp_path / "no_parts", ws, ws / "emp.json", cov_source="scripts", preparsed=h_emp)
+    cc.close_coverage_preparse(None)
+
+    bad_wc = SimpleNamespace(_get_file_reporter=lambda _f: SimpleNamespace(should_be_python=lambda: True), _analyze=lambda *_a, **_k: _raise_exc(NotPython, "bad"))
+    with pytest.raises(NotPython):
+        cc._analyze_single_cov_entry(bad_wc, "a.py", "a.py", False, NotPython, CoverageException)
+    r_ign = cc._analyze_single_cov_entry(bad_wc, "a.py", "a.py", True, NotPython, CoverageException)
+    r_nopy = cc._analyze_single_cov_entry(SimpleNamespace(), "a.py", "a.py", False, NotPython, CoverageException, cached_fr=SimpleNamespace(should_be_python=lambda: False), analysis_from_fr=lambda *_a: _raise_exc(NotPython, "np"))
+    chunk_r = cc._run_chunked_analysis([(str(mod_a), "m", []), (str(big_b), "b", [])], False, False, 1)
     assert (cc._dir_has_py_files(tmp_path / "f.py"), cc._dir_has_py_files(tmp_path / "only_cache")) == (False, False)
+    assert (ok_pre, h_pre["consumed"], ok_mis, pre_ser is None, ok_emp) == (True, True, True, True, False)
+    assert (r_ign is None, r_nopy is None, cc._entry_file_size((str(big_b), "b", [])) > 10, cc._entry_file_size((str(ws / "miss.py"), "z", [])), len(chunk_r), chunk_r[0][0] in ("m", "b")) == (True, True, True, 0, 2, True)
 
 
 def test_c001_c009_cleanup_keyerror_and_psutil_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1498,8 +1534,27 @@ def test_c003_c009_pytest_parallel_args_and_env(tmp_path: Path) -> None:
     assert (pp._normalize_timing_entries({"tests/a.py": 120, "": 5}), pp._classname_to_rel_path("tests.test_g0_fast"), pp._classname_to_rel_path("")) == ({"tests/a.py": 120, "": 5}, "tests/test_g0_fast.py", None)
     assert (pp._resolve_parallel_env({"A": "1"}, True).get("NK_DISABLE_ASYNC_PLUGINS"), pp._resolve_parallel_env({}, False).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"), pp._resolve_parallel_env({"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, True).get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")) == (None, None, "1")
     exp_workers = min(10, max(2, (os.cpu_count() or 4) * 2))
-    assert (pp._suite_int_attr(ET.fromstring('<testsuite tests="bad"/>'), "tests"), pp._testcase_seconds(ET.fromstring('<testcase time="bad"/>')), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "0"}), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "bad"})) == (0, 0.0, 1, exp_workers)
+    assert (pp._suite_int_attr(ET.fromstring('<testsuite tests="bad"/>'), "tests"), pp._testcase_seconds(ET.fromstring('<testcase time="bad"/>'))) == (0, 0.0)
+    assert (pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "0"}), pp.resolve_worker_count(10, {"NK_PYTEST_WORKERS": "bad"})) == (1, exp_workers)
     assert (pp.should_use_parallel_shards(["tests/a.py"], ["-k", "x"], Path("."), {}), pp.should_use_parallel_shards(["tests/test_g0_fast.py", "tests/test_g0_p0_fast.py", "tests/test_g2_fast.py", "tests/test_g2_integration.py"], ["-q"], WORKSPACE_ROOT, {"NK_PYTEST_WORKERS": "2"}) != []) == ([], True)
+
+
+def test_c003_c009_pytest_parallel_preparse_exc_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-003][C-009] Verifica cleanup deterministico close_coverage_preparse su eccezione _run_shard_pool."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    m_boom = tmp_path / "m_boom"
+    (m_boom / "scripts").mkdir(parents=True)
+    for i in range(25):
+        (m_boom / "scripts" / f"m{i}.py").write_text("X = 1\n", encoding="utf-8")
+    (m_boom / ".coveragerc").write_text("", encoding="utf-8")
+    closed_exc: List[bool] = []
+    orig_close = pp.close_coverage_preparse
+    monkeypatch.setattr(pp, "_run_single_worker", lambda *_a, **_k: _raise_exc(RuntimeError, "w_boom"))
+    monkeypatch.setattr(pp, "close_coverage_preparse", lambda h: (closed_exc.append(isinstance(h, dict) and not h.get("consumed")), orig_close(h))[1])
+    with pytest.raises(RuntimeError, match="w_boom"):
+        pp._execute_shards_with_budget(m_boom, tmp_path, ["tests/test_s0.py"], {}, ["-q"], time.perf_counter() + 5.0, True, tmp_path / "cp", 1, "fast", "rk_b", "scripts", True, None, 0, preparse_cov=True)
+    assert closed_exc == [True]
 
 
 def test_c003_c009_pytest_parallel_store_and_outcomes() -> None:
@@ -1912,7 +1967,7 @@ def test_c005_c072_oracle_lock_and_autonomous_queue(tmp_path: Path) -> None:
 
 
 def test_c005_c072_oracle_lock_live_hash_and_corrupt(tmp_path: Path) -> None:
-    """[C-005][C-072] Copre oracle_lock live hash collection, entry mismatch e file corrotti."""
+    """[C-005][C-072] Copre oracle_lock live hash collection, entry mismatch, live_verified, pre_resolved e file corrotti."""
     from _internal.nk_common import oracle_lock as ol
 
     repo = tmp_path / "repo_ol_cor"
@@ -1924,14 +1979,19 @@ def test_c005_c072_oracle_lock_live_hash_and_corrupt(tmp_path: Path) -> None:
     gov_p.parent.mkdir(parents=True)
     ol.write_oracle_lock_manifest(gov_p, tgt_d, {"mod.py": ol.compute_lf_sha256(f_py)}, sign_hmac=False)
     live_m, live_e = ol._collect_live_hash_map(tgt_d, {"../outside.py": "a" * 64}, None, is_governance_lock=False)
-    mism_e: List[str] = []
+    mism_e, err_live, err_sib, err_esc = [], [], [], []
     ol._check_saved_oracle_entry("../../escape.py", "a" * 64, tgt_d, repo, live_m, {}, mism_e)
     ol._check_saved_oracle_entry("gone.py", "a" * 64, tgt_d, repo, live_m, {}, mism_e)
     comb_b = ol._validate_oracle_entries_and_combined(tgt_d, {"combined_sha256": "bad"}, {}, {"extra.py": "a" * 64}, mism_e)
     for nm, body in (("cor_ol.json", "{bad"), ("sch_ol.json", '{"files": []}'), ("emp_ol.json", '{"files": {}}')):
         (tmp_path / nm).write_text(body, encoding="utf-8")
+    ol._check_saved_oracle_entry("live_ok.py", "a" * 64, tgt_d.resolve(), tgt_d.resolve(), {"live_ok.py": "a" * 64}, {}, err_live, live_verified=True)
+    ol._check_saved_oracle_entry("../live_ok.py", "a" * 64, tgt_d.resolve(), repo.resolve(), {"../live_ok.py": "a" * 64}, {}, err_sib, live_verified=True)
+    ol._check_saved_oracle_entry("../live_ok.py", "a" * 64, tgt_d.resolve(), tgt_d.resolve(), {"../live_ok.py": "a" * 64}, {}, err_esc, live_verified=True)
     assert ("mod.py" in live_m, live_e, len(mism_e) >= 4, ol.verify_oracle_lock_manifest(gov_p, tgt_d, require_hmac=True)["passed"], comb_b) == (True, [], True, False, True)
     assert (ol._verify_oracle_lock_unlocked(tmp_path / "cor_ol.json", tgt_d, None)["status"], ol._verify_oracle_lock_unlocked(tmp_path / "sch_ol.json", tgt_d, None)["status"], ol._verify_oracle_lock_unlocked(tmp_path / "emp_ol.json", tgt_d, None)["status"], ol.load_queue_state(repo, conv_id="wrong_cid")) == ("FAIL: oracle_lock corrupt", "FAIL: oracle_lock invalid", "FAIL: oracle_lock empty", None)
+    assert (err_live, err_sib, err_esc, ol._resolve_safe_entry_path(tgt_d, repo, "a.py", target_is_file=True, pre_resolved=True)[0].name) == ([], [], ["escaped:../live_ok.py"], "scripts")
+    assert [ol._is_safe_live_rel(x) for x in ("", "a:b", "/abs", "../x", "a/b.py")] == [False, False, False, False, True]
 
 
 def test_c005_c072_oracle_lock_seqlock_and_manifest_edges(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1959,7 +2019,8 @@ def test_c005_c072_oracle_lock_mutex_errors_and_gov_write(tmp_path: Path) -> Non
     s_d.mkdir()
     (s_d / "a.py").write_text("A=1\n", encoding="utf-8")
     w_gov = ol.write_oracle_lock_manifest(gov_p2, s_d, ol.scan_directory_lf_hashes(s_d), sign_hmac=True, hmac_key_path=tmp_path / "g.key")
-    assert (w_gov["passed"], w_gov.get("hmac_status"), ol.verify_oracle_lock_manifest(gov_p2, s_d, require_hmac=False)["passed"]) == (True, "VERIFIED", True)
+    assert (w_gov["passed"], w_gov.get("hmac_status")) == (True, "VERIFIED")
+    assert ol.verify_oracle_lock_manifest(gov_p2, s_d, require_hmac=False)["passed"] is True
     rep_base = tmp_path / "ol_rep_base"
     rep_tgt = rep_base / "real_sub"
     rep_tgt.mkdir(parents=True)

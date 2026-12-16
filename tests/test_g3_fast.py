@@ -618,10 +618,11 @@ def test_c031_bootstrap_isolation_wal_and_fast_stat(
     assert mod.NKSessionBootstrap._infer_active_conversation_id(60.0) == "cid_live"
 
 
-def _flock_ns(err: Any = None) -> SimpleNamespace:
+def _make_posix_flock_seq_ns() -> SimpleNamespace:
+    it = iter((None, None, BlockingIOError("busy"), PermissionError("denied")))
     def _flock(_fd: int, _op: int) -> None:
-        if err is not None:
-            raise err
+        if (item := next(it)) is not None:
+            raise item
     return SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=_flock)
 
 
@@ -668,15 +669,12 @@ def test_c031_bootstrap_bad_cache_and_fast_pass_edges(
         assert fc._verify_tp_delta_window(p_arg, None, {**base_c, "last_transcript_size": sz_ov}, now, 60.0, 1000) is False
     with monkeypatch.context() as mp:
         mp.setattr(wh.sys, "platform", "linux")
-        mp.setattr(wh._nk_mutex.sys, "platform", "linux")
         mp.setattr(wh._nk_mutex, "_fcntl", None)
         assert wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws) == -1
-        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns())
+        mp.setattr(wh._nk_mutex, "_fcntl", _make_posix_flock_seq_ns())
         h_px = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
         wh.release_2pc_mutex(h_px)
-        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns(BlockingIOError("busy")))
         h_busy = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
-        mp.setattr(wh._nk_mutex, "_fcntl", _flock_ns(PermissionError("denied")))
         h_err = wh.try_acquire_2pc_mutex_nonblocking(bootstrap_mod_ws)
     assert (wh._nk_mutex.is_win32_handle_valid(h_px), h_px not in wh._POSIX_2PC_HANDLES, h_busy, h_err) == (True, True, None, -1)
 
@@ -716,11 +714,11 @@ def test_c031_bootstrap_fast_pass_report_and_compaction(
     assert bs.NKSessionBootstrap._infer_active_conversation_id(60.0) == ""
     with monkeypatch.context() as mp:
         mp.setattr(wh.sys, "platform", "win32")
-        mp.setattr(wh._consts, "_get_win32_k32", lambda: None)
+        k32_seq = iter([None])
+        mp.setattr(wh._consts, "_get_win32_k32", lambda: next(k32_seq, object()))
         assert wh.try_acquire_2pc_mutex_nonblocking(hub) == -1
         exp_hub = wh._consts._get_facade_attr("HUB_ROOT", wh._consts.HUB_ROOT)
         exp_hub_mx = wh._consts.get_canonical_repo_batch_mutex_name(exp_hub)
-        mp.setattr(wh._consts, "_get_win32_k32", lambda: object())
         mp.setattr(wh._nk_mutex, "try_acquire_mutex_nonblocking", lambda name, k32=None: 7 if name == exp_hub_mx else 9)
         rel_seen: List[int] = []
         mp.setattr(wh._nk_mutex, "release_win32_mutex", lambda h, k32=None: rel_seen.append(h))
@@ -1739,7 +1737,32 @@ def test_c038_healing_snapshot_resolve_candidate_and_create(
     tgt.write_text("X = 99\n", encoding="utf-8")
     rb = mgr.rollback(sid)
     mgr.cleanup(sid)
-    assert (rb.get(str(tgt.resolve())), tgt.read_text(encoding="utf-8")) == (True, "X = 1\n")
+    assert rb.get(str(tgt.resolve())) is True
+    assert tgt.read_text(encoding="utf-8") == "X = 1\n"
+
+
+def test_c038_scaffolder_write_file_modes_and_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[C-038] Copre _write_scaffold_file edges, fsync_data=False e OSError su directory collision."""
+    import _internal.external_project_scaffolder as sc_mod
+
+    sc = sc_mod.ExternalProjectScaffolder("ScApp", tmp_path / "ScApp", dry_run=False)
+    fsync_seen, orig_aw = [], sc_mod.atomic_write_text
+    def _spy_aw(p: Path, txt: str, **kw: Any) -> Any:
+        fsync_seen.append(kw.get("fsync_data"))
+        return orig_aw(p, txt, **kw)
+    monkeypatch.setattr(sc_mod, "atomic_write_text", _spy_aw)
+    cr1, sk1, sk2, cr2 = [], [], [], []
+    noop_sym = lambda _p: False
+    sc._write_scaffold_file("a.txt", "v1", is_retrofit=False, is_dry_run=False, is_force=False, skip_sym=noop_sym, created_files=cr1, skipped_existing=[])
+    sc._write_scaffold_file("a.txt", "v2", is_retrofit=True, is_dry_run=False, is_force=True, skip_sym=noop_sym, created_files=[], skipped_existing=sk1)
+    sc._write_scaffold_file("a.txt", "v2", is_retrofit=False, is_dry_run=False, is_force=False, skip_sym=noop_sym, created_files=[], skipped_existing=sk2)
+    sc._write_scaffold_file("a.txt", "v2", is_retrofit=False, is_dry_run=False, is_force=True, skip_sym=noop_sym, created_files=cr2, skipped_existing=[])
+    assert (cr1, fsync_seen[0], sk1, sk2, cr2, (tmp_path / "ScApp" / "a.txt").read_text("utf-8")) == (["a.txt"], False, ["a.txt"], ["a.txt"], ["a.txt"], "v2")
+    (tmp_path / "ScApp" / "b.txt").mkdir(parents=True, exist_ok=True)
+    with pytest.raises(OSError):
+        sc._write_scaffold_file("b.txt", "x", is_retrofit=False, is_dry_run=False, is_force=True, skip_sym=noop_sym, created_files=[], skipped_existing=[])
 
 
 def test_c031_pre_invocation_l0_context_summary_and_confirm_fallback(

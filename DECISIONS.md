@@ -360,3 +360,13 @@ Parallelize unmocked AppSec/DAST/git-push probes, optimize oracle_lock LF hashin
 - event_sha256: a765055936211118f8d79391a5086ebd6ec1d201436e0afeabcb7a29ce65050e
 
 Canonicalized cand_c via os.path.realpath in is_protected_temp_runtime_dir (scripts/_internal/nk_hook_gate/__init__.py) and enforced _has_exempt_before_hub across raw_parts, cand_c.parts, and cand_r.parts to close Windows 8.3 short-path mismatches (e.g. RUNNER~1) and os.pardir bypasses; resolved mkdtemp basetemp with .resolve() in _run_pytest_on_sandbox (scripts/_internal/dast_sandbox_runner/e2e_and_audit.py); added Grid-7 compliant regression coverage in test_g2_fast.py and test_g4_fast.py (936 tests, 12/12 mutants killed).
+
+## ADR-0037: CI Round 12 Windows Coverage Throughput & Monkeypatch Density Ratchet
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: a765055936211118f8d79391a5086ebd6ec1d201436e0afeabcb7a29ce65050e
+- event_sha256: 2efd2766993453fc8a6cced4e81717294a030af0cd0a39fec678b1f9c9c53616
+
+Overlapped worker coverage pre-parsing in cov_combine.py and pytest_parallel.py, fast lazy_export AST closure and dir snapshot caching in tier_classifier.py, lazy 2PC/MCP facade imports in win32_2pc_engine and nk_sovereign_mcp, and single-syscall NtResumeProcess in win32_job.py and handlers_exec.py cut Windows CI coverage wall-clock time below the 60.0s threshold; paired with Round 12e test-suite hardening across 5 fast test files replacing mocked reparse helpers with real temp junctions/symlinks and trimming redundant monkeypatches to bring monkeypatch_density from 0.5296 down to 0.4984 (<= 0.50). Post-promotion live full-grid checks confirmed 938/938 tests in 26.758s non-cov, 31.533s with coverage, and live QBM 15/15 PASS in 36.12s (93.44% stmt, 87.60% true_branch, 91.74% combined, 0 regressions).

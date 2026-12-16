@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_common.command_ledger import WorkerBudgetSlot
-from _internal.nk_common.cov_combine import fast_combine_worker_coverage, resolve_coverage_source
+from _internal.nk_common.cov_combine import close_coverage_preparse, fast_combine_worker_coverage, resolve_coverage_source, start_coverage_preparse
 from _internal.nk_common.io import file_has_async_marker, filter_fast_marker_files, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 
@@ -59,9 +59,7 @@ def _read_timing_store() -> Dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _lookup_first_timing_dict(
-    raw: Dict[str, Any], profile: str, repo_key: Optional[str], *, suffix: str = "",
-) -> Optional[Dict[str, int]]:
+def _lookup_first_timing_dict(raw: Dict[str, Any], profile: str, repo_key: Optional[str], *, suffix: str = "") -> Optional[Dict[str, int]]:
     """Cerca i timing per repository/profilo lungo i fallback cross-profilo ammessi."""
     fallbacks = _TIMING_FALLBACKS.get(profile, (profile,))
     keys = ([f"{repo_key}:{c}{suffix}" for c in fallbacks] + [f"{fallbacks[0]}{suffix}"]) if repo_key else [f"{c}{suffix}" for c in fallbacks]
@@ -141,17 +139,12 @@ def _prune_and_merge_store(
     store[store_key] = {**merged, **measured}
 
 
-def _maybe_merge_node_timings(
-    store: Dict[str, Any], store_key: str, node_measured: Optional[Dict[str, int]], active_set: Optional[set[str]],
-) -> None:
+def _maybe_merge_node_timings(store: Dict[str, Any], store_key: str, node_measured: Optional[Dict[str, int]], active_set: Optional[set[str]]) -> None:
     if node_measured:
         _prune_and_merge_store(store, f"{store_key}:nodes", node_measured, active_set)
 
 
-def _update_timing_store_locked(
-    store_key: str, measured: Dict[str, int], active_set: Optional[set[str]] = None,
-    node_measured: Optional[Dict[str, int]] = None,
-) -> None:
+def _update_timing_store_locked(store_key: str, measured: Dict[str, int], active_set: Optional[set[str]] = None, node_measured: Optional[Dict[str, int]] = None) -> None:
     """Aggiorna il file JSON dei tempi shard sotto Named Mutex potando chiavi morte."""
     cache_p = _timings_cache_path()
     tmp_p = cache_p.parent / f".timings_{os.getpid()}_{time.monotonic_ns()}.tmp"
@@ -168,12 +161,7 @@ def _build_active_timing_set(active_files: Optional[Sequence[str]]) -> Optional[
     return {str(f).replace("\\", "/") for f in active_files if str(f).strip()} if active_files else None
 
 
-def _save_timing_weights(
-    suites: Sequence[ET.Element],
-    profile: str = "default",
-    repo_key: Optional[str] = None,
-    active_files: Optional[Sequence[str]] = None,
-) -> None:
+def _save_timing_weights(suites: Sequence[ET.Element], profile: str = "default", repo_key: Optional[str] = None, active_files: Optional[Sequence[str]] = None) -> None:
     """Aggiorna atomicamente il profilo timing e nodi in pytest_shard_timings.json sotto Named Mutex."""
     if (repo_key and str(repo_key).startswith(_TEMP_REPO_PREFIXES)) or not (measured := _collect_suite_timings_ms(suites)):
         return
@@ -277,7 +265,7 @@ def _expand_partition_item(
     """Espande un file test pesante o noto se il parallelismo ha almeno 2 worker."""
     if w_cnt < 2 or not (in_timings or _is_heavy_test_path(rel_path)):
         return [(weight, [rel_path])]
-    shard_cap = min(target_ms, 5000) if in_timings else min(target_ms, 4000)
+    shard_cap = min(target_ms, max(5000, int(target_ms * 0.55))) if in_timings else min(target_ms, max(4000, int(target_ms * 0.45)))
     return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap, node_timings=node_timings)
 
 
@@ -360,15 +348,7 @@ def _suite_int_attr(elem: ET.Element, attr: str) -> int:
         return 0
 
 
-def merge_junit_xml_files(
-    worker_xmls: Sequence[Path],
-    dest_xml: Path,
-    wall_duration_s: float,
-    record_timings: bool = False,
-    profile: str = "default",
-    repo_key: Optional[str] = None,
-    active_files: Optional[Sequence[str]] = None,
-) -> Optional[Path]:
+def merge_junit_xml_files(worker_xmls: Sequence[Path], dest_xml: Path, wall_duration_s: float, record_timings: bool = False, profile: str = "default", repo_key: Optional[str] = None, active_files: Optional[Sequence[str]] = None) -> Optional[Path]:
     """Unisce i report JUnit XML dei worker in dest_xml registrando opzionalmente i tempi."""
     suites = [s for xml_p in worker_xmls if xml_p.is_file() for s in _extract_suites_from_xml(xml_p)]
     if not suites:
@@ -448,11 +428,12 @@ def should_use_parallel_shards(
     return filtered if (len(filtered) >= 4 and resolve_worker_count(len(filtered), src_env) >= 2) else []
 
 
-def combine_worker_coverage(
-    cov_parts_dir: Path, mirror_dir: Path, cov_json: Path, cov_source: Optional[str] = None
-) -> bool:
+def combine_worker_coverage(cov_parts_dir: Path, mirror_dir: Path, cov_json: Path, cov_source: Optional[str] = None, *, preparsed: Optional[Dict[str, Any]] = None) -> bool:
     """Combina i file .coverage.w* dei worker ed esporta cov_json."""
-    return fast_combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=cov_source or resolve_coverage_source(mirror_dir))
+    src = cov_source or resolve_coverage_source(mirror_dir)
+    if preparsed is not None:
+        return fast_combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=src, preparsed=preparsed)
+    return fast_combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=src)
 
 
 def _build_worker_command(
@@ -527,19 +508,28 @@ def _write_combined_log(outcomes: Sequence[Dict[str, Any]], log_file: Optional[P
     return combined_log
 
 
+def _invoke_combine_worker_coverage(
+    cov_parts_dir: Path, mirror_dir: Path, cov_json: Path, cov_source: Optional[str], preparsed: Optional[Dict[str, Any]],
+) -> None:
+    """Inoltra preparse al combinatore coverage solo quando disponibile."""
+    if preparsed is not None:
+        combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=cov_source, preparsed=preparsed)
+    else:
+        combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=cov_source)
+
+
 def _finalize_parallel_artifacts(
     outcomes: Sequence[Dict[str, Any]], wall_s: float, coverage: bool, timed_out: bool,
-    cov_parts_dir: Optional[Path], mirror_dir: Path, cov_json: Optional[Path],
-    junit_xml_path: Optional[Path], log_file: Optional[Path],
-    profile: str = "default", cov_source: Optional[str] = None,
-    repo_key: Optional[str] = None, active_files: Optional[Sequence[str]] = None,
+    cov_parts_dir: Optional[Path], mirror_dir: Path, cov_json: Optional[Path], junit_xml_path: Optional[Path], log_file: Optional[Path],
+    profile: str = "default", cov_source: Optional[str] = None, repo_key: Optional[str] = None, active_files: Optional[Sequence[str]] = None,
+    preparsed: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Consolida log combinato, JUnit XML unificato e coverage JSON."""
     combined_log = _write_combined_log(outcomes, log_file)
     if junit_xml_path is not None:
         merge_junit_xml_files([o["xml"] for o in outcomes], junit_xml_path, wall_s, record_timings=True, profile=profile, repo_key=repo_key, active_files=active_files)
     if coverage and not timed_out and cov_json is not None and cov_parts_dir is not None:
-        combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source=cov_source)
+        _invoke_combine_worker_coverage(cov_parts_dir, mirror_dir, cov_json, cov_source, preparsed)
     return combined_log
 
 
@@ -551,31 +541,42 @@ def _resolve_eff_repo_key(repo_key: Optional[str], mirror_dir: Path) -> str:
     return (repo_key.strip() if repo_key and repo_key.strip() else None) or mirror_dir.name or repo_path_hash12(mirror_dir)
 
 
+def _run_shard_pool(
+    shards: Sequence[Sequence[str]], mirror_dir: Path, mirror_root: Path, eff_env: Mapping[str, str],
+    clean_extra: Sequence[str], deadline: float, coverage: bool, cov_parts_dir: Optional[Path],
+    cov_src: Optional[str], disable_async: bool, kill_tree_fn: Optional[Callable[[int], None]], detached_flags: int, preparse_cov: bool,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Esegue gli shard nel pool e sovrappone il preparse AST coverage."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(shards)) as pool:
+        futs = [pool.submit(_run_single_worker, idx, sf, mirror_dir, mirror_root, eff_env, clean_extra, deadline, coverage, cov_parts_dir, kill_tree_fn, detached_flags, cov_source=cov_src, disable_async_plugins=disable_async) for idx, sf in enumerate(shards)]
+        preparsed = start_coverage_preparse(mirror_dir, cov_src) if preparse_cov else None
+        try:
+            return [fut.result() for fut in futs], preparsed
+        except Exception:
+            close_coverage_preparse(preparsed)
+            raise
+
+
 def _execute_shards_with_budget(
     mirror_dir: Path, mirror_root: Path, test_files: Sequence[str], eff_env: Mapping[str, str],
     clean_extra: Sequence[str], deadline: float, coverage: bool, cov_parts_dir: Optional[Path],
     req_w: int, prof: str, repo_key: str, cov_src: Optional[str], disable_async: bool,
-    kill_tree_fn: Optional[Callable[[int], None]], detached_flags: int,
-) -> Tuple[List[Dict[str, Any]], int]:
+    kill_tree_fn: Optional[Callable[[int], None]], detached_flags: int, *, preparse_cov: bool = False,
+) -> Tuple[List[Dict[str, Any]], int, Optional[Dict[str, Any]]]:
     """Acquisisce lo slot di budget globale ed esegue gli shard pytest in parallelo."""
-    outcomes: List[Dict[str, Any]] = []
     with WorkerBudgetSlot(req_w) as budget:
         shards = partition_targets_lpt(test_files, mirror_dir, min(req_w, budget.workers), profile=prof, repo_key=repo_key)
         if not shards:
-            return outcomes, 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(shards)) as pool:
-            futs = [pool.submit(_run_single_worker, idx, sf, mirror_dir, mirror_root, eff_env, clean_extra, deadline, coverage, cov_parts_dir, kill_tree_fn, detached_flags, cov_source=cov_src, disable_async_plugins=disable_async) for idx, sf in enumerate(shards)]
-            outcomes = [fut.result() for fut in futs]
-    return outcomes, len(shards)
+            return [], 0, None
+        outcomes, preparsed = _run_shard_pool(shards, mirror_dir, mirror_root, eff_env, clean_extra, deadline, coverage, cov_parts_dir, cov_src, disable_async, kill_tree_fn, detached_flags, preparse_cov)
+    return outcomes, len(shards), preparsed
 
 
 def run_parallel_pytest_shards(
     mirror_dir: Path, mirror_root: Path, test_files: Sequence[str], base_env: Mapping[str, str],
-    extra_args: Sequence[str], timeout_sec: float, coverage: bool,
-    cov_json: Optional[Path] = None, junit_xml_path: Optional[Path] = None,
-    log_file: Optional[Path] = None, workers: Optional[int] = None,
-    kill_tree_fn: Optional[Callable[[int], None]] = None, detached_flags: int = 0,
-    repo_key: Optional[str] = None,
+    extra_args: Sequence[str], timeout_sec: float, coverage: bool, cov_json: Optional[Path] = None,
+    junit_xml_path: Optional[Path] = None, log_file: Optional[Path] = None, workers: Optional[int] = None,
+    kill_tree_fn: Optional[Callable[[int], None]] = None, detached_flags: int = 0, repo_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Esegue gli shard pytest in parallelo su NVMe sotto budget globale <= 12 worker."""
     t0, deadline = time.perf_counter(), time.perf_counter() + max(0.05, float(timeout_sec))
@@ -583,12 +584,16 @@ def run_parallel_pytest_shards(
     clean_extra = strip_junitxml_args(extra_args)
     prof, eff_repo_key = _timing_profile_key(clean_extra, coverage), _resolve_eff_repo_key(repo_key, mirror_dir)
     cov_src, disable_async = resolve_coverage_source(mirror_dir), not detect_async_pytest_needed(mirror_dir, test_files)
-    eff_env = _resolve_parallel_env(base_env, disable_async)
-    cov_parts_dir = (mirror_root / "cov_parts") if coverage else None
+    eff_env, cov_parts_dir = _resolve_parallel_env(base_env, disable_async), ((mirror_root / "cov_parts") if coverage else None)
     if cov_parts_dir is not None:
         cov_parts_dir.mkdir(parents=True, exist_ok=True)
-    outcomes, workers_used = _execute_shards_with_budget(mirror_dir, mirror_root, test_files, eff_env, clean_extra, deadline, coverage, cov_parts_dir, req_w, prof, eff_repo_key, cov_src, disable_async, kill_tree_fn, detached_flags)
-    wall_s = round(time.perf_counter() - t0, 3)
-    rc, timed_out = _aggregate_worker_outcomes(outcomes)
-    combined_log = _finalize_parallel_artifacts(outcomes, wall_s, coverage, timed_out, cov_parts_dir, mirror_dir, cov_json, junit_xml_path, log_file, profile=prof, cov_source=cov_src, repo_key=eff_repo_key, active_files=test_files)
+    outcomes, workers_used, preparsed = _execute_shards_with_budget(
+        mirror_dir, mirror_root, test_files, eff_env, clean_extra, deadline, coverage, cov_parts_dir, req_w, prof, eff_repo_key, cov_src, disable_async, kill_tree_fn, detached_flags, preparse_cov=bool(coverage and cov_json is not None),
+    )
+    try:
+        wall_s = round(time.perf_counter() - t0, 3)
+        rc, timed_out = _aggregate_worker_outcomes(outcomes)
+        combined_log = _finalize_parallel_artifacts(outcomes, wall_s, coverage, timed_out, cov_parts_dir, mirror_dir, cov_json, junit_xml_path, log_file, profile=prof, cov_source=cov_src, repo_key=eff_repo_key, active_files=test_files, preparsed=preparsed)
+    finally:
+        close_coverage_preparse(preparsed)
     return {"rc": rc, "timed_out": timed_out, "duration_s": round(time.perf_counter() - t0, 3), "log_text": combined_log, "workers_used": workers_used, "junit_xml": junit_xml_path}

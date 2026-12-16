@@ -111,11 +111,11 @@ def _build_staging_entries_and_deletions(root: Path, stg_dir: Path, rel_paths: S
     return entries, [(d, root / d) for d in deleted_rels]
 
 
-def _verify_tier_c_pre_locks_and_hooks(root: Path, stg_dir: Path, rel_paths: Sequence[str]) -> Optional[str]:
+def _verify_tier_c_pre_locks_and_hooks(root: Path, stg_dir: Path, rel_paths: Sequence[str], *, skip_gov_lock: bool = False) -> Optional[str]:
     """Prova 8: verifica pre-lock sui 2 lock refreezabili impattati e integrita PreToolUse in hooks.json."""
     try:
         for lk_name, lk_path in _collect_impacted_existing_locks(root, rel_paths).items():
-            if lk_name not in _TIER_C_LOCKS:
+            if lk_name not in _TIER_C_LOCKS or (skip_gov_lock and lk_name == "governance_lock.json"):
                 continue
             target_dir = _lock_target_dir(root, lk_name)
             if is_reparse_entry(lk_path) or is_reparse_entry(target_dir):
@@ -154,7 +154,7 @@ def _build_clean_subprocess_env(engine_scripts_dir: Path, root: Path) -> Dict[st
 
 
 def _build_broker_engine_cmd(local_engine: Path, root: Path, norm_lane: Optional[str], milestone: Optional[str], git_sync: bool, verify_baseline: bool, keep_staging: bool) -> List[str]:
-    cmd = [sys.executable, "-I", "-B", "-u", "-X", "utf8", "-X", f"pycache_prefix={tcb_no_pyc_prefix()}", str(local_engine), "--broker-promote-stdin", "--repo-root", str(root)]
+    cmd = [sys.executable, "-I", "-S", "-B", "-u", "-X", "utf8", "-X", f"pycache_prefix={tcb_no_pyc_prefix()}", str(local_engine), "--broker-promote-stdin", "--repo-root", str(root)]
     for flag, val in (("--lane-id", norm_lane), ("--milestone", milestone)):
         if val:
             cmd.extend([flag, val])
@@ -378,7 +378,7 @@ def _evaluate_tier_c_proofs(
     if early is not None:
         return early, {}
     lane_s, eff_cid = (norm_lane or ""), _norm_conv_id(conv_id)
-    err = _verify_tier_c_pre_locks_and_hooks(root, stg_dir, rel_paths)
+    err = _verify_tier_c_pre_locks_and_hooks(root, stg_dir, rel_paths, skip_gov_lock=True)
     if err is None and dry_run:
         err = _verify_unoverlaid_verifier_integrity(root, stg_dir, rel_paths)
     if err:

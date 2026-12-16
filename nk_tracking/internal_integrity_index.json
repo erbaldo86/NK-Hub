@@ -203,13 +203,13 @@
     "scripts/_internal/dast_sandbox_runner/win32_job.py": {
       "kind": "internal",
       "package": "dast_sandbox_runner",
-      "sha256": "766dda975906e0d8356147f301eeaa118fc6ff4bbd610e958bbeabf3b4b6339b",
-      "loc": 498
+      "sha256": "e31f9bc4360d2a17084c68ef6d5129ffc2e3dc6f85ac32828c3f2f712e971e3c",
+      "loc": 530
     },
     "scripts/_internal/external_project_scaffolder/__init__.py": {
       "kind": "internal",
       "package": "external_project_scaffolder",
-      "sha256": "5e293235b15a5ffda933b0b6c93caf11b0d855e34836bdac39172dfb98223fe9",
+      "sha256": "d66b44161da76c3ae8964e9896d1a997b79eeb5d3679b635eef0a38b14a5e436",
       "loc": 405
     },
     "scripts/_internal/external_project_scaffolder/security_templates.py": {
@@ -275,8 +275,8 @@
     "scripts/_internal/nk_common/cov_combine.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "1a50bc3f50bbffccae26d21a76d4d5fb884cb76630278e915701c818445a450f",
-      "loc": 272
+      "sha256": "cfefe6118061e88732c15a096e43ae8afe78bae56ff8f102f328546d76c6fa3e",
+      "loc": 405
     },
     "scripts/_internal/nk_common/dag_wave_scheduler.py": {
       "kind": "internal",
@@ -359,8 +359,8 @@
     "scripts/_internal/nk_common/oracle_lock.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "5d6c3d89bcf4babb0d79e43c56cd6b74d244efdd001c351b378879475f07a033",
-      "loc": 590
+      "sha256": "112bc7c2c76a59df57923ca1a74e03ced901a17adbaf4e87f6fc6f56eda1d89f",
+      "loc": 598
     },
     "scripts/_internal/nk_common/oracle_policy.py": {
       "kind": "internal",
@@ -395,8 +395,8 @@
     "scripts/_internal/nk_common/pytest_parallel.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "eab9d79195af63541fa76a9c218a022862b98754ff9b30c0e8f4ff1c63c31895",
-      "loc": 594
+      "sha256": "e2c11880451e419e7e2b9d328ea0bf5a97385c0d3f06ad42b3b766aac90d1bcd",
+      "loc": 599
     },
     "scripts/_internal/nk_common/release_packager.py": {
       "kind": "internal",
@@ -725,8 +725,8 @@
     "scripts/_internal/nk_sovereign_mcp/git_push_ops.py": {
       "kind": "internal",
       "package": "nk_sovereign_mcp",
-      "sha256": "8e93204593f6ee6d4961fa308096c6cb06443a65b8115f7b3f44aec021cf6cde",
-      "loc": 533
+      "sha256": "916c393f0dc9e4a89a0eab9c5635fc849df9b16c4571431b7b3cae92cf879297",
+      "loc": 551
     },
     "scripts/_internal/nk_sovereign_mcp/handlers_core.py": {
       "kind": "internal",
@@ -737,8 +737,8 @@
     "scripts/_internal/nk_sovereign_mcp/handlers_exec.py": {
       "kind": "internal",
       "package": "nk_sovereign_mcp",
-      "sha256": "840a27c09680ad894991aa87fe8aed377fc1731c5f37ef20db4845fa80aa3604",
-      "loc": 488
+      "sha256": "ae0a66d65be6426d6b3a0d6251920650772cf2bde74450a52780eb2eb2b77767",
+      "loc": 501
     },
     "scripts/_internal/nk_sovereign_mcp/rpc_transport.py": {
       "kind": "internal",
@@ -749,7 +749,7 @@
     "scripts/_internal/nk_sovereign_mcp/token_broker.py": {
       "kind": "internal",
       "package": "nk_sovereign_mcp",
-      "sha256": "4840cb5067b5e753fe8c04b6c843bab3eb7c63d62cb7193aae3c5f5f29944609",
+      "sha256": "503d40e93eb059e90fa02de83eb9c68c3706540d93af60da3bbeb91c0cefd4d4",
       "loc": 507
     },
     "scripts/_internal/nk_transcript_tools/__init__.py": {
@@ -1061,14 +1061,14 @@
     "scripts/_internal/win32_2pc_engine/journal.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "74520fcbe1523c62fb16a46e00c1a9ffbd8acde269a0878013418d4c72536cfc",
+      "sha256": "07ecc01ec4eda6f508e6317e9a06645176cd3d79db1f4052efcb2f293bcb068a",
       "loc": 490
     },
     "scripts/_internal/win32_2pc_engine/lock_refreeze.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "dbbbb4d7481e72513a9e46243e8c1b02d0fb1699bd838b85baeea3b5a6e752bd",
-      "loc": 580
+      "sha256": "ea623f75c7683e40fbd1207a72f07e4687b554cae8a3622ba6426ce07d11db84",
+      "loc": 590
     },
     "scripts/_internal/win32_2pc_engine/mutex.py": {
       "kind": "internal",
@@ -1097,8 +1097,8 @@
     "scripts/_internal/win32_2pc_engine/tier_classifier.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "a344670ca7b81f3138632baea411399bd2cfc657a144737cf960c12dacc82c57",
-      "loc": 570
+      "sha256": "a3029103ce129668d7073accc1d6b3d53c8f9306e751efbff1c484d9115ddff1",
+      "loc": 592
     },
     "scripts/schemas/__init__.py": {
       "kind": "schema",

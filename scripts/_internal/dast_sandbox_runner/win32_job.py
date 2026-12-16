@@ -81,7 +81,20 @@ def _init_win32_handles() -> tuple[Any, Any]:
     return k32, psapi_dll
 
 
+def _load_nt_resume_process(k32: Any) -> Any:
+    """Carica ntdll.NtResumeProcess su Win32 quando kernel32 e attivo."""
+    if k32 is None:
+        return None
+    try:
+        nt_fn = getattr(ctypes.WinDLL("ntdll", use_last_error=True), "NtResumeProcess")
+        nt_fn.argtypes, nt_fn.restype = [ctypes.c_void_p], ctypes.c_long
+        return nt_fn
+    except (OSError, AttributeError):
+        return None
+
+
 _kernel32, _psapi = _init_win32_handles()
+_nt_resume_process = _load_nt_resume_process(_kernel32)
 
 
 def _configure_kill_on_close_job(
@@ -144,14 +157,43 @@ def _assign_pid_to_job(
         return False
 
 
+def _try_nt_resume(k32: Any, kernel32: Any, proc_handle: Any) -> bool:
+    """Tenta resume atomico via ntdll.NtResumeProcess sul processo appena sospeso."""
+    return bool(
+        kernel32 is None and k32 is _kernel32 and proc_handle and _nt_resume_process is not None
+        and _nt_resume_process(ctypes.c_void_p(int(proc_handle))) == 0
+    )
+
+
+def _resume_single_thread(k32: Any, tid: int) -> bool:
+    """Apre il thread Win32 e decrementa il suspend count fino al riavvio."""
+    h_thread = k32.OpenThread(THREAD_SUSPEND_RESUME, False, tid)
+    if not h_thread or h_thread == INVALID_HANDLE_VALUE:
+        return False
+    resumed = False
+    try:
+        for _ in range(8):
+            prev_cnt = k32.ResumeThread(ctypes.c_void_p(h_thread))
+            if prev_cnt == RESUME_THREAD_ERROR:
+                break
+            resumed = True
+            if prev_cnt <= 1:
+                break
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(h_thread))
+    return resumed
+
+
 def _resume_process_primary_thread(
-    pid: int, *, kernel32: Any = None, platform_name: Optional[str] = None,
+    pid: int, *, kernel32: Any = None, platform_name: Optional[str] = None, proc_handle: Any = None,
 ) -> bool:
     """Riprende i thread sospesi del processo figlio creato con CREATE_SUSPENDED."""
     sys_mod, k32 = _facade_attr("sys", sys), kernel32 if kernel32 is not None else _facade_attr("_kernel32", _kernel32)
     plat = platform_name if platform_name is not None else sys_mod.platform
     if plat != "win32" or not pid or k32 is None:
         return False
+    if _try_nt_resume(k32, kernel32, proc_handle):
+        return True
     resumed_any = False
     try:
         snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
@@ -162,19 +204,8 @@ def _resume_process_primary_thread(
             te.dwSize = ctypes.sizeof(THREADENTRY32)
             if k32.Thread32First(ctypes.c_void_p(snap), ctypes.byref(te)):
                 while True:
-                    if int(te.th32OwnerProcessID) == int(pid):
-                        h_thread = k32.OpenThread(THREAD_SUSPEND_RESUME, False, te.th32ThreadID)
-                        if h_thread and h_thread != INVALID_HANDLE_VALUE:
-                            try:
-                                for _ in range(8):
-                                    prev_cnt = k32.ResumeThread(ctypes.c_void_p(h_thread))
-                                    if prev_cnt == RESUME_THREAD_ERROR:
-                                        break
-                                    resumed_any = True
-                                    if prev_cnt <= 1:
-                                        break
-                            finally:
-                                k32.CloseHandle(ctypes.c_void_p(h_thread))
+                    if int(te.th32OwnerProcessID) == int(pid) and _resume_single_thread(k32, te.th32ThreadID):
+                        resumed_any = True
                     if not k32.Thread32Next(ctypes.c_void_p(snap), ctypes.byref(te)):
                         break
         finally:
@@ -426,7 +457,8 @@ def _spawn_job_isolated_proc(
     try:
         if not (proc.pid and assign_job_fn(handle_ref[0], proc.pid)):
             raise OSError(f"AssignProcessToJobObject fallita su PID {proc.pid} (fail-closed)")
-        if not (proc.pid and resume_fn(proc.pid)):
+        resumed = resume_fn(proc.pid, proc_handle=getattr(proc, "_handle", None)) if resume_fn is _resume_process_primary_thread else resume_fn(proc.pid)
+        if not (proc.pid and resumed):
             raise OSError(f"ResumeThread fallito su PID {proc.pid} (fail-closed)")
     except Exception:
         _kill_and_reap_proc(proc)

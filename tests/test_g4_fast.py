@@ -1232,6 +1232,10 @@ def test_c047_win32_job_create_assign_and_boom() -> None:
     assert dast_wj._configure_kill_on_close_job(k32_boom, 18, max_memory_bytes=4096) is False
     assert dast_wj._create_kill_on_close_job(kernel32=k32_boom, platform_name="win32") is None
     assert dast_wj._assign_pid_to_job(1, 10, kernel32=k32_boom, platform_name="win32") is False
+    assert dast_wj._try_nt_resume(k32_boom, None, 0) is False
+    assert dast_wj._try_nt_resume(None, None, None) is False
+    assert dast_wj._load_nt_resume_process(None) is None
+    assert callable(dast_wj._load_nt_resume_process(object())) if sys.platform == "win32" else True
 
 
 def _mk_win32_job_fakes(killed: List[int], allow_attach: List[bool]) -> types.SimpleNamespace:
@@ -1272,10 +1276,14 @@ def test_c047_win32_job_rss_and_linux_fail_closed(monkeypatch: pytest.MonkeyPatc
     assert dast_wj._query_single_pid_rss(fk.k32_fail, None, 10) == 0
     assert dast_wj._sum_psutil_rss(types.SimpleNamespace(memory_info=lambda: _boom_os())) is None
     assert dast_wj._fetch_win32_rss_cached(10, fk.k32_rss, fk.psapi_ok, types.SimpleNamespace(perf_counter=lambda: 200.0), dast_pkg._RSSMonitorState()) == 0
+    fk_th0 = types.SimpleNamespace(OpenThread=lambda *_a: 0)
+    fk_th_inv = types.SimpleNamespace(OpenThread=lambda *_a: dast_wj.INVALID_HANDLE_VALUE)
+    fk_th_ok = types.SimpleNamespace(OpenThread=lambda *_a: 22, ResumeThread=lambda *_a: 1, CloseHandle=lambda *_a: 1)
+    assert (dast_wj._resume_single_thread(fk_th0, 1), dast_wj._resume_single_thread(fk_th_inv, 1), dast_wj._resume_single_thread(fk_th_ok, 1)) == (False, False, True)
 
 
 def test_c047_win32_job_isolated_proc_and_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-047] Verifica isolated subprocess fail-closed, AssignProcessToJobObject e timeout cleanup."""
+    """[C-047] Verifica isolated subprocess, AssignProcessToJobObject, timeout cleanup e NtResumeProcess."""
     killed: List[int] = []
     allow_attach = [False]
     fk = _mk_win32_job_fakes(killed, allow_attach)
@@ -1301,6 +1309,16 @@ def test_c047_win32_job_isolated_proc_and_timeout(tmp_path: Path, monkeypatch: p
         dast_wj._run_job_isolated_subprocess(["py"], tmp_path, {}, 1.0)
     assert 999 in killed
     assert isinstance(dast_pkg.win32_detached_flags(), int)
+    nt_rc = iter([0, 1])
+    with monkeypatch.context() as mp_nt:
+        mp_nt.setattr(dast_wj, "_kernel32", fk.k32_fail)
+        mp_nt.setattr(dast_wj, "_nt_resume_process", lambda _h: next(nt_rc))
+        nt_ok = dast_wj._resume_process_primary_thread(10, platform_name="win32", proc_handle=55)
+        nt_expl = dast_wj._resume_process_primary_thread(10, kernel32=fk.k32_fail, platform_name="win32", proc_handle=55)
+        nt_fb = dast_wj._resume_process_primary_thread(10, platform_name="win32", proc_handle=55)
+        mp_nt.setattr(dast_wj, "_nt_resume_process", None)
+        nt_none = dast_wj._resume_process_primary_thread(10, platform_name="win32", proc_handle=55)
+    assert (nt_ok, nt_expl, nt_fb, nt_none) == (True, False, False, False)
 
 
 def test_c047_staging_overlay_ignore_and_copy(c047_ov_mod_tree: Tuple[Path, Path, Path], tmp_path: Path) -> None:
@@ -1339,18 +1357,30 @@ def test_c047_staging_cow_reparse_and_port_clamp(c047_ov_mod_tree: Tuple[Path, P
     (tmp_path / "stg_tb" / ".deleted_files.json").mkdir(parents=True)
     tb_empty = dast_so._apply_deleted_tombstones(tmp_path / "stg_tb", sb_ns, sb_dir.resolve())  # type: ignore[arg-type]
     monkeypatch.setattr(dast_so, "_iter_safe_walk_files", lambda _p: _boom_os("walk err"))
-    monkeypatch.setattr(dast_so, "_is_reparse_entry", lambda p: getattr(p, "name", "") in ("rep_file.txt", "rep_dir", "bad_stg"))
     base = (tmp_path / "rep_base").resolve()
     base.mkdir()
-    assert dast_so._dir_exceeds_bytes(root / "data", 1000) is True
-    assert dast_so._is_blocked_reparse(types.SimpleNamespace(name="rep_file.txt", is_symlink=lambda: True, resolve=lambda: tmp_path / "out.py"), base) is True  # type: ignore[arg-type]
-    assert ro_dst.read_text(encoding="utf-8") == "new"
-    assert tb_empty == []
-    assert dast_so._is_blocked_reparse(types.SimpleNamespace(name="ok.py", is_symlink=lambda: False, resolve=lambda: base / "ok.py"), base) is False  # type: ignore[arg-type]
-    assert dast_so._clamp_port_bounds(19000, 18000) == (18000, 28999)
-    assert dast_so._clamp_port_bounds(0, 19000) == (18000, 28999)
-    with pytest.raises(ValueError, match="Symlink o junction"):
-        dast_so.snapshot_overlay_staging_to_nvme(tmp_path / "bad_stg", "l1")
+    ok_f, rep_tgt, bad_stg = base / "ok.py", tmp_path / "out_tgt", tmp_path / "bad_stg"
+    ok_f.write_text("1", encoding="utf-8")
+    rep_tgt.mkdir()
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(bad_stg), str(rep_tgt)], check=True, capture_output=True)
+    else:
+        os.symlink(rep_tgt, bad_stg, target_is_directory=True)
+    try:
+        assert dast_so._dir_exceeds_bytes(root / "data", 1000) is True
+        assert dast_so._is_blocked_reparse(bad_stg, base) is True
+        assert ro_dst.read_text(encoding="utf-8") == "new"
+        assert tb_empty == []
+        assert dast_so._is_blocked_reparse(ok_f, base) is False
+        assert dast_so._clamp_port_bounds(19000, 18000) == (18000, 28999)
+        assert dast_so._clamp_port_bounds(0, 19000) == (18000, 28999)
+        with pytest.raises(ValueError, match="Symlink o junction"):
+            dast_so.snapshot_overlay_staging_to_nvme(bad_stg, "l1")
+    finally:
+        if os.name == "nt":
+            os.rmdir(bad_stg)
+        else:
+            bad_stg.unlink(missing_ok=True)
 
 
 def test_c047_fe_cmd_guard_and_suite_eval(c047_fe_app_proj: Path, tmp_path: Path) -> None:
@@ -1619,8 +1649,16 @@ def test_c048_e2e_audit_sast_reuse_and_pytest_inner(tmp_path: Path, monkeypatch:
     sast_f.write_text(json.dumps({"passed": True, "files_scanned": 12, "total_violations": 0, "sast_critical": 0}), encoding="utf-8")
     sast_ok = dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None, verify_report_fn=lambda *_a, **_k: (True, "OK"))
     sast_bad = dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None, verify_report_fn=lambda *_a, **_k: (False, "BAD_HMAC"))["passed"]
-    monkeypatch.setattr(dast_ea, "is_reparse_entry", lambda _p: True)
-    sast_rep = dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"]
+    j_sast, j_tgt = tmp_path / "j_sast", tmp_path / "j_sast_tgt"
+    j_tgt.mkdir()
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(j_sast), str(j_tgt)], check=True, capture_output=True)
+        else:
+            os.symlink(j_tgt, j_sast)
+        sast_rep = dast_ea._try_reuse_signed_sast_report(j_sast, tmp_path, None, None)["passed"]
+    finally:
+        dast_so.remove_junction_safely(j_sast)
     assert (sast_miss, sast_corrupt, sast_ok["reused_sast_report"], sast_ok["files_checked"], sast_bad, sast_rep) == (False, False, True, 12, False, False)
     sb_pt, bt_dir = tmp_path / "sb_pt", tmp_path / "bt_pt"
     (sb_pt / "tests").mkdir(parents=True)
@@ -1816,9 +1854,9 @@ def test_wv4_appsec_doctor_branch_edges_and_nothing_to_install(tmp_path: Path, m
         return {"executed": False, "status": "PASS"}
     with monkeypatch.context() as mp:
         mp.setattr(agv_appsec, "_run_single_external_scanner", _rec_scan)
-        mp.setattr(agv_appsec.subprocess, "run", lambda *_a, **_k: None)
-        agv_appsec._exec_scanners_map(tmp_path, None, lambda *_a, **_k: None, 5.0)
-        mp.setattr(agv_appsec.subprocess, "run", agv_appsec._ORIG_SUBPROCESS_RUN)
+        with monkeypatch.context() as mp_sub:
+            mp_sub.setattr(agv_appsec.subprocess, "run", lambda *_a, **_k: None)
+            agv_appsec._exec_scanners_map(tmp_path, None, lambda *_a, **_k: None, 5.0)
         mp.setattr(agv_appsec.shutil, "which", lambda _n: None)
         agv_appsec._exec_scanners_map(tmp_path, None, lambda *_a, **_k: None, 5.0)
     assert len(seen_t) == 2 * len(agv_appsec._EXTERNAL_SCANNERS) and all(seen_t)
