@@ -1611,7 +1611,7 @@ def test_c048_holdout_assets_and_pair_errors(tmp_path: Path) -> None:
 
 
 def test_c048_e2e_audit_sast_reuse_and_pytest_inner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-048][C-047] Verifica SAST HMAC reuse e _exec_sandbox_pytest_inner."""
+    """[C-048][C-047] Verifica SAST HMAC reuse, _exec_sandbox_pytest_inner e _run_pytest_on_sandbox."""
     sast_f = tmp_path / "ast_guard.json"
     sast_miss = dast_ea._try_reuse_signed_sast_report(sast_f, tmp_path, None, None)["passed"]
     sast_f.write_text("{corrupt", encoding="utf-8")
@@ -1625,12 +1625,31 @@ def test_c048_e2e_audit_sast_reuse_and_pytest_inner(tmp_path: Path, monkeypatch:
     sb_pt, bt_dir = tmp_path / "sb_pt", tmp_path / "bt_pt"
     (sb_pt / "tests").mkdir(parents=True)
     bt_dir.mkdir()
-    ticks = iter([10.0, 12.5, 1.0, 2.0, 3.0, 4.0])
+    ticks = iter([10.0, 12.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    fake_sys, fake_tm = types.SimpleNamespace(executable=sys.executable), types.SimpleNamespace(perf_counter=lambda: next(ticks))
     def _fake_sub(*_a: Any, **_kw: Any) -> Any:
         return types.SimpleNamespace(returncode=0, stdout="2 passed, 1 deselected", stderr="")
-    r_ok = dast_ea._exec_sandbox_pytest_inner(sb_pt, bt_dir, {}, 5.0, _fake_sub, types.SimpleNamespace(executable=sys.executable), types.SimpleNamespace(perf_counter=lambda: next(ticks)), None, norm_prof="builder", stripped_holdouts=["tests/evals"])
-    r_ev = dast_ea._exec_sandbox_pytest_inner(sb_pt, bt_dir, {}, 5.0, _fake_sub, types.SimpleNamespace(executable=sys.executable), types.SimpleNamespace(perf_counter=lambda: next(ticks)), None, norm_prof="evaluator", stripped_holdouts=["tests/evals"])
+    r_ok = dast_ea._exec_sandbox_pytest_inner(sb_pt, bt_dir, {}, 5.0, _fake_sub, fake_sys, fake_tm, None, norm_prof="builder", stripped_holdouts=["tests/evals"])
+    r_ev = dast_ea._exec_sandbox_pytest_inner(sb_pt, bt_dir, {}, 5.0, _fake_sub, fake_sys, fake_tm, None, norm_prof="evaluator", stripped_holdouts=["tests/evals"])
     assert (r_ok["passed"], r_ok["duration_s"], r_ev["passed"]) == (True, 2.5, False)
+    sb_empty, raw_bt = tmp_path / "sb_empty", tmp_path / "bt_alias" / os.pardir / "nk_dast_pt_res"
+    sb_empty.mkdir()
+    (tmp_path / "bt_alias").mkdir()
+    (tmp_path / "nk_dast_pt_res").mkdir()
+    monkeypatch.setattr(dast_ea.tempfile, "mkdtemp", lambda prefix="": str(raw_bt))
+    miss = dast_ea._run_pytest_on_sandbox(sb_empty, {}, 10.0, _fake_sub, fake_sys, fake_tm)
+    seen_bt: List[Path] = []
+    def _cap_bt(cmd: List[str], **_k: Any) -> Any:
+        bt_arg = next(a for a in cmd if a.startswith("--basetemp="))
+        seen_bt.append(Path(bt_arg.split("=", 1)[1]))
+        return types.SimpleNamespace(returncode=0, stdout="1 passed in 0.01s\n", stderr="")
+    res_ok = dast_ea._run_pytest_on_sandbox(sb_pt, {}, 10.0, _cap_bt, fake_sys, fake_tm)
+    def _boom(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("sandbox_boom")
+    res_err = dast_ea._run_pytest_on_sandbox(sb_pt, {}, 10.0, _boom, fake_sys, fake_tm)
+    assert miss["exit_code"] == 5
+    assert (res_ok["passed"], seen_bt[0] == (tmp_path / "nk_dast_pt_res").resolve(), not (tmp_path / "nk_dast_pt_res").exists()) == (True, True, True)
+    assert res_err["exit_code"] == -1
 
 
 def test_c048_e2e_shadow_session_body_and_persist(tmp_path: Path) -> None:

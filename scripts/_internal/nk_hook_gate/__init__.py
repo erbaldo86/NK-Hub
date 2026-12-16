@@ -381,13 +381,14 @@ def _has_exempt_before_hub(parts: tuple[str, ...]) -> bool:
 
 def is_protected_temp_runtime_dir(cand_c: Path, raw_parts: tuple[str, ...]) -> bool:
     """True per directory di stato/registry runtime protette in %TEMP% (nk_hooks, nk_parallel, nk_mission_hub)."""
-    if _has_env_runtime_match(cand_c):
+    cand_r = Path(os.path.realpath(os.path.expanduser(str(cand_c))))
+    if _has_env_runtime_match(cand_r):
         return True
-    norm_parts = {p.lower().rstrip(". ") for p in (*raw_parts, *cand_c.parts)}
+    norm_parts = {p.lower().rstrip(". ") for p in (*raw_parts, *cand_c.parts, *cand_r.parts)}
     if norm_parts & {"nk_hooks", "nk_parallel"}:
         return True
-    if "nk_mission_hub" in norm_parts and not (_has_exempt_before_hub(raw_parts) and _has_exempt_before_hub(cand_c.parts)):
-        return any(cand_c == r or r in cand_c.parents for r in _temp_runtime_roots())
+    if "nk_mission_hub" in norm_parts and not (_has_exempt_before_hub(raw_parts) and _has_exempt_before_hub(cand_c.parts) and _has_exempt_before_hub(cand_r.parts)):
+        return any(cand_r == r or r in cand_r.parents for r in _temp_runtime_roots())
     return False
 
 

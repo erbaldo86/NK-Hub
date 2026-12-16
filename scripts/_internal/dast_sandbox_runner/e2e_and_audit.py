@@ -68,7 +68,7 @@ def _run_pytest_on_sandbox(
     """Esegue pytest isolato nella sandbox con basetemp dedicato e gate fail-closed."""
     if not (sb_dir / tests_rel).is_dir():
         return {"executed": True, "passed": False, "exit_code": 5, "no_tests_collected": True, "error": f"Cartella {tests_rel} mancante o rimossa (exit code 5)", "stdout": "", "stderr": ""}
-    basetemp = Path(tempfile.mkdtemp(prefix="nk_dast_pt_"))
+    basetemp = Path(tempfile.mkdtemp(prefix="nk_dast_pt_")).resolve()
     try:
         return _exec_sandbox_pytest_inner(sb_dir, basetemp, env, timeout_sec, run_sub_fn, sys_mod, time_mod, repo_name, norm_prof=norm_prof, stripped_holdouts=stripped_holdouts, with_coverage=with_coverage, cov_json_out=cov_json_out, tests_rel=tests_rel)
     except Exception as exc:

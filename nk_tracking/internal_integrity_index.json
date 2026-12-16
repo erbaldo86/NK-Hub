@@ -155,7 +155,7 @@
     "scripts/_internal/dast_sandbox_runner/e2e_and_audit.py": {
       "kind": "internal",
       "package": "dast_sandbox_runner",
-      "sha256": "45b128934d5247514843b09898f09916b4ba7b8c6666aef8f1ab5c81ec092e0e",
+      "sha256": "5dd10fbf0131c3a84b276577ed7c616132b3759ea541a660548c7d1b8448fc70",
       "loc": 588
     },
     "scripts/_internal/dast_sandbox_runner/e2e_pytest_helpers.py": {
@@ -425,8 +425,8 @@
     "scripts/_internal/nk_hook_gate/__init__.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "061a71a1c40a2d5515b488c73bdc2e34a277114b836a04be89b13505438683a4",
-      "loc": 496
+      "sha256": "21934384f438ba1e46ac8d2823d3e6bb762a45cd8d905a3ae7d3cc4288a063c2",
+      "loc": 497
     },
     "scripts/_internal/nk_hook_gate/ast_alias_guard.py": {
       "kind": "internal",

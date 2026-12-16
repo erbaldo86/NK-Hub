@@ -350,3 +350,13 @@ Preloaded top-level import asyncio (# noqa: F401) in tests/test_g6_fast.py after
 - event_sha256: 0fb1ab8f459de1e073fd64df38d46bab4c2501fd9fc657f2f3949e82252f329a
 
 Parallelize unmocked AppSec/DAST/git-push probes, optimize oracle_lock LF hashing via os.scandir, prefilter dead_code_guard, apply proportional LPT heavy-scale weighting, and isolate NK_HOST_APP_DIR in test_g6_integration.py.
+
+## ADR-0036: CI Round 11 Windows 8.3 Temp Path Canonicalization & Resolved DAST Basetemp
+- status: ACCEPTED
+- date: 2026-12-16
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 0fb1ab8f459de1e073fd64df38d46bab4c2501fd9fc657f2f3949e82252f329a
+- event_sha256: a765055936211118f8d79391a5086ebd6ec1d201436e0afeabcb7a29ce65050e
+
+Canonicalized cand_c via os.path.realpath in is_protected_temp_runtime_dir (scripts/_internal/nk_hook_gate/__init__.py) and enforced _has_exempt_before_hub across raw_parts, cand_c.parts, and cand_r.parts to close Windows 8.3 short-path mismatches (e.g. RUNNER~1) and os.pardir bypasses; resolved mkdtemp basetemp with .resolve() in _run_pytest_on_sandbox (scripts/_internal/dast_sandbox_runner/e2e_and_audit.py); added Grid-7 compliant regression coverage in test_g2_fast.py and test_g4_fast.py (936 tests, 12/12 mutants killed).

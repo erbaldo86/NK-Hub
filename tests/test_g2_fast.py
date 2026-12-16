@@ -1550,8 +1550,8 @@ def test_g2_fast_aig_path_io_ro_and_sinks(tmp_path: Path) -> None:
 
 
 def test_g2_fast_json_io_temp_pipe_and_reparse(path_safety_junc_ws: Tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-024] Verify json_io env temp fallback, PeekNamedPipe timeout, stdin=None, and reparse guard."""
-    from _internal.nk_hook_gate import json_io
+    """[C-024][C-021][C-022] Verify json_io env temp fallback, PeekNamedPipe timeout, stdin=None, reparse guard, and protected temp runtime canonicalization."""
+    from _internal.nk_hook_gate import constants as hc, json_io
 
     _, junc = path_safety_junc_ws
     for k in ("TEMP", "TMP", "TMPDIR"):
@@ -1570,6 +1570,26 @@ def test_g2_fast_json_io_temp_pipe_and_reparse(path_safety_junc_ws: Tuple[Path, 
     assert json_io._is_path_reparse_str(str(junc)) is True
     json_io._write_json_atomic_str(str(junc), {"a": 1})
     assert junc.is_dir()
+    ft, fa, env_hub = tmp_path / "t_env", tmp_path / "alias_dir", tmp_path / "custom_mh_env"
+    sc = ft / "scripts"
+    for d in (ft, fa, sc, env_hub):
+        d.mkdir(exist_ok=True)
+    monkeypatch.delenv("NK_MISSION_HUB_DIR", raising=False)
+    monkeypatch.delenv("NK_PARALLEL_DIR", raising=False)
+    exempt_p = sc / "_internal" / "nk_mission_hub" / "ok.py"
+    for cand, parts, exp in (
+        (fa / os.pardir / ft.name / "nk_mission_hub" / "scripts" / "x.py", ("nk_mission_hub", "scripts", "x.py"), True),
+        (sc / os.pardir / "nk_mission_hub" / "x.py", ("scripts", os.pardir, "nk_mission_hub", "x.py"), True),
+        (exempt_p, exempt_p.parts, False),
+        (exempt_p, ("nk_mission_hub", "ok.py"), True),
+        (ft / "nk_mission_hub" / "x.py", ("scripts", "nk_mission_hub", "x.py"), True),
+        (ft, ("nk_mission_hub",), True),
+    ):
+        assert hc.is_protected_temp_runtime_dir(cand, parts) is exp
+    assert hc.is_protected_temp_runtime_dir(ft / "safe_file.txt", ("safe_file.txt",)) is False
+    assert hc.is_protected_temp_runtime_dir(tmp_path / "outside_dir" / "nk_mission_hub" / "x.py", ("nk_mission_hub", "x.py")) is False
+    monkeypatch.setenv("NK_MISSION_HUB_DIR", str(env_hub))
+    assert hc.is_protected_temp_runtime_dir(fa / os.pardir / env_hub.name / "state.json", ("state.json",)) is True
 
 
 def test_g2_fast_json_io_args_streak_and_queue(tmp_path: Path, isolated_nk_env: Path) -> None:

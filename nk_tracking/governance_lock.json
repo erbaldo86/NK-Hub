@@ -31,7 +31,7 @@
     "_internal/builder_mutation_gate/audit_mode.py": "60f94fe700984e53c8d8e8fa2738f191bebacdb9610b4f0e3ff77a86a621085e",
     "_internal/builder_mutation_gate/value_matrix.py": "e8c19d20872f32978576782dfde7a4b325210f33648c91d1388e920f4b305483",
     "_internal/dast_sandbox_runner/__init__.py": "da641e3f1696cccbdc43ae4850d31388025d7b24c65e72bec5e73685de755547",
-    "_internal/dast_sandbox_runner/e2e_and_audit.py": "45b128934d5247514843b09898f09916b4ba7b8c6666aef8f1ab5c81ec092e0e",
+    "_internal/dast_sandbox_runner/e2e_and_audit.py": "5dd10fbf0131c3a84b276577ed7c616132b3759ea541a660548c7d1b8448fc70",
     "_internal/dast_sandbox_runner/e2e_pytest_helpers.py": "0d24190c618c29b730ac418c6e7b1bd99648a854ae0e341d7e699c53ded44eea",
     "_internal/dast_sandbox_runner/holdout_ast_guard.py": "7d527fcf57cef4632d715529c3989660fcdae520cd8137c3342d7b0c3a601733",
     "_internal/dast_sandbox_runner/holdout_verify.py": "18b18f22f26b96de52e7e62ce1d36081620696d453ace8eece7cbf9523d03abb",
@@ -76,7 +76,7 @@
     "_internal/nk_common/session_grant_store.py": "766fb5e208ce68720ee8145cc863c0ab672f72f55932be81deca61295b08899b",
     "_internal/nk_common/tas_ssot_io.py": "f4aeb71bebb6f848845abe4a27433cefc4e056a6be3027970ce352c4cc58b5c3",
     "_internal/nk_common/transcript_guards.py": "89dd70d1e85b94e625f6b1c8d06506ab6c0416a8cac44d8e839634ad98b8b357",
-    "_internal/nk_hook_gate/__init__.py": "061a71a1c40a2d5515b488c73bdc2e34a277114b836a04be89b13505438683a4",
+    "_internal/nk_hook_gate/__init__.py": "21934384f438ba1e46ac8d2823d3e6bb762a45cd8d905a3ae7d3cc4288a063c2",
     "_internal/nk_hook_gate/ast_alias_guard.py": "6deaea0fcd3e6cbcaf080a62376e1b524900e5d2165cf2af44ab15a420fd8f72",
     "_internal/nk_hook_gate/ast_inline_guard.py": "0664741b42195114201258e44af05fbd831102f0409a74218327a896b3871614",
     "_internal/nk_hook_gate/browser_loopback_state.py": "02f70b39b50eb9e8cf9a1401693ff54f1c38bbf5dd75c52da08e47c8aacda77a",
@@ -209,5 +209,5 @@
     "vibe_sprint_router.py": "84c7d1ee2c20f48c5141a39393606dea9656bf6e08e6b691669c330da11542ce",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "5fbe4ce39ebdda2418447fd7f7cbff3d79795fd5eebaec6e1210c7794defdce0"
+  "combined_sha256": "ef7697bc8f47e81138bc707aa01aa3a41b260065cb0eb4089b9698c0d606ec94"
 }

@@ -67,7 +67,7 @@
     "../scripts/_internal/builder_mutation_gate/audit_mode.py": "60f94fe700984e53c8d8e8fa2738f191bebacdb9610b4f0e3ff77a86a621085e",
     "../scripts/_internal/builder_mutation_gate/value_matrix.py": "e8c19d20872f32978576782dfde7a4b325210f33648c91d1388e920f4b305483",
     "../scripts/_internal/dast_sandbox_runner/__init__.py": "da641e3f1696cccbdc43ae4850d31388025d7b24c65e72bec5e73685de755547",
-    "../scripts/_internal/dast_sandbox_runner/e2e_and_audit.py": "45b128934d5247514843b09898f09916b4ba7b8c6666aef8f1ab5c81ec092e0e",
+    "../scripts/_internal/dast_sandbox_runner/e2e_and_audit.py": "5dd10fbf0131c3a84b276577ed7c616132b3759ea541a660548c7d1b8448fc70",
     "../scripts/_internal/dast_sandbox_runner/e2e_pytest_helpers.py": "0d24190c618c29b730ac418c6e7b1bd99648a854ae0e341d7e699c53ded44eea",
     "../scripts/_internal/dast_sandbox_runner/holdout_ast_guard.py": "7d527fcf57cef4632d715529c3989660fcdae520cd8137c3342d7b0c3a601733",
     "../scripts/_internal/dast_sandbox_runner/holdout_verify.py": "18b18f22f26b96de52e7e62ce1d36081620696d453ace8eece7cbf9523d03abb",
@@ -112,7 +112,7 @@
     "../scripts/_internal/nk_common/session_grant_store.py": "766fb5e208ce68720ee8145cc863c0ab672f72f55932be81deca61295b08899b",
     "../scripts/_internal/nk_common/tas_ssot_io.py": "f4aeb71bebb6f848845abe4a27433cefc4e056a6be3027970ce352c4cc58b5c3",
     "../scripts/_internal/nk_common/transcript_guards.py": "89dd70d1e85b94e625f6b1c8d06506ab6c0416a8cac44d8e839634ad98b8b357",
-    "../scripts/_internal/nk_hook_gate/__init__.py": "061a71a1c40a2d5515b488c73bdc2e34a277114b836a04be89b13505438683a4",
+    "../scripts/_internal/nk_hook_gate/__init__.py": "21934384f438ba1e46ac8d2823d3e6bb762a45cd8d905a3ae7d3cc4288a063c2",
     "../scripts/_internal/nk_hook_gate/ast_alias_guard.py": "6deaea0fcd3e6cbcaf080a62376e1b524900e5d2165cf2af44ab15a420fd8f72",
     "../scripts/_internal/nk_hook_gate/ast_inline_guard.py": "0664741b42195114201258e44af05fbd831102f0409a74218327a896b3871614",
     "../scripts/_internal/nk_hook_gate/browser_loopback_state.py": "02f70b39b50eb9e8cf9a1401693ff54f1c38bbf5dd75c52da08e47c8aacda77a",
@@ -265,13 +265,13 @@
     "test_g1_somega_mcp_integration.py": "e2b3b2a82dbc958e4e11e4a11acc3237e2f70a517f7f443c7b8d70d5425cab59",
     "test_g1_tensor_mcp_fast.py": "7057ed9b022712e20a31ee98b121805f9fd5e987688cf9b1299cb28cbdc37c7b",
     "test_g2_acs_mcp_fast.py": "c373005b20cfa996e89fde30d8441c79fb450bce1446c666e60229966e3e26e7",
-    "test_g2_fast.py": "aad0f9c1c1ceb6d79b4851c2d05a5d98769ce3a89b16ba23c8fc8c4183853d3e",
+    "test_g2_fast.py": "aebd8d50783225b162fe0fbf5a11e703965a0945a156bf538d501876c816b9bb",
     "test_g2_hooks_gates_fast.py": "9c5653dd11d507cb6d933396a7656889360ab580da947127ebb41eb11f03cf93",
     "test_g2_integration.py": "496c6738529b43e6c32d3c2ed9467e0f0911253dc480d263611e07c672b84399",
     "test_g2_somega_integration.py": "1090c48fb5f4590c4eb277c853b93114058d7db46e3e401e8850636ff2ed1130",
     "test_g3_fast.py": "436e44f431ed2cc18de88f2021304175120dc859672bab8bf63d54aaa02a8bb6",
     "test_g3_integration.py": "0f393788a914a023037469dbe37c82f33f2e7a617f643196773f998aa2b0b265",
-    "test_g4_fast.py": "9ec76a4aced2f5a0f5058ffdf954f433683b26068837d679968176755fec857c",
+    "test_g4_fast.py": "6cd125434f42c423aaecebca156dd419a7e3397402dff1a81e29f58bdd5394d3",
     "test_g4_integration.py": "7ccb9c2b257040f94d4e371f124edf884e4c2d9e6e82f43a523cb19029a60c87",
     "test_g5_fast.py": "8e48e4b7c8046408a1e77e232edb2a0b4a822f7e15190975bf0241e5a91b4ad6",
     "test_g5_integration.py": "4e22fb8b051a113b333fbd90f701697513c93c8078aca69f4c7652b415c24064",
@@ -304,5 +304,5 @@
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "970e3aa2006110c84b7885dd53e08725d7d5d6546eed99740bf6eaf7de326ec6"
+  "combined_sha256": "c6dbdb9993db73579112c0f4fda7195ee968876c1849beb2161609f251e667c7"
 }
