@@ -2,9 +2,9 @@
 ### Sviluppo assistito in Google Antigravity 2.0 con regia L0, corsie isolate e verifiche reali
 
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
-![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.2--AUDIT--CLEANUP-indigo)
+![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-894%2F894_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigazione:** **[Italiano (Attivo)](README.it.md)** · **[English](README.md)** · [Come Funziona](#quick-start-it) · [Esempio Pratico (L0)](#example-it) · [Perché Usarlo](#why-it) · [Setup in 3 Passi](#setup-it) · [Approfondimento Tecnico](#deep-dive-it) · [Guida ZIP](GUIDA_INSTALLAZIONE.md) · [Mappa](00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](../nk_genome/PATCH_NOTES.md)
@@ -59,7 +59,7 @@ Quando lavori con un assistente IA su un progetto reale, di solito finisci per f
 
 NK Hub sposta questo carico nell'ambiente locale. Grazie a **L0 e all'orchestrazione automatica**, descrivi il risultato che vuoi ottenere e l'ambiente seleziona flusso, specialisti e verifiche al posto tuo, lasciandoti comunque tra le mani software standard (`Python`, `Next.js/TypeScript`, repository Git ordinari) leggibile ed esportabile ovunque.
 
-| Senza Protezioni Strutturate | Con NK Hub (`1.1.2`) | Vantaggio Concreto |
+| Senza Protezioni Strutturate | Con NK Hub (`1.1.3`) | Vantaggio Concreto |
 | :--- | :--- | :--- |
 | Devi sapere tu quali prompt, agenti e controlli attivare ogni volta | **Regia `L0` + orchestrazione automatica** di corsie, specialisti e verifiche | Qualità ingegneristica costante anche senza configurare pipeline a mano |
 | L'assistente parte subito interpretando richieste vaghe o parlate | *Specchio Concettuale* iniziale con conferma chiara prima di scrivere | Niente lavoro sprecato nella direzione sbagliata |
@@ -93,7 +93,7 @@ flowchart LR
     SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Lock + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 prove)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0025 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 Autonomia `S-OMEGA v2.0`, TCB `nk-gate` e Sigillo `EX-06`
@@ -124,11 +124,11 @@ Tutti i `4` sub-agenti foglia mantengono `enable_subagent_tools: false` ed `enab
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](../.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` Gate `CRV 6.0`, `1:1`, `3` lock `SHA-256` & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](../.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | Genoma `3-Tier`, [`PATCH_NOTES.md`](../nk_genome/PATCH_NOTES.md), `Handoff V2`, memoria `RRF` |
 
-### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`894/894`) e `SSOT`
+### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`938/938`) e `SSOT`
 
-* **Inventario (`19` script indicizzati, `203` `.py <= 600` LOC):** `16` facciate CLI (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py` e `2` schemi `L0` in [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` cicli Tarjan).
-* **Certificazione `Grid-7` Schema `v4.2` (`894/894` test su `57` `.py`):** floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contratti, `7/7` cap `T2`, `30.6s` non-cov / `34.17s` cov `<= 60.0s`, `92.91%` stmt, `86.57%` branch, `91.07%` comb, `monkeypatch_density 0.3551 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0025` in [`DECISIONS.md`](../DECISIONS.md) e CI in [ci.yml](../.github/workflows/ci.yml).
+* **Inventario (`19` script indicizzati, `204` `.py <= 600` LOC):** `16` facciate CLI (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py` e `2` schemi `L0` in [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` cicli Tarjan).
+* **Certificazione `Grid-7` Schema `v4.2` (`938/938` test su `57` `.py`):** `857` fast + `81` integration su floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contratti, `7/7` cap `T2`, `17.76s` fast / `26.92s` non-cov / `31.04s` cov `<= 60.0s`, `93.44%` stmt, `87.60%` branch, `91.75%` comb, `monkeypatch_density 0.4984 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0039` in [`DECISIONS.md`](../DECISIONS.md) e CI `4/4` verde (`0` errori, `0` warning) in [ci.yml](../.github/workflows/ci.yml).
 * **Regole SSOT:** [`.agents/AGENTS.md`](../.agents/AGENTS.md), [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md), [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md) e profili `generation` (`1.200` tok) / `standard` (`350` tok) in [`tensor_rsi_v3.json`](../nk_genome/configs/tensor_rsi/tensor_rsi_v3.json).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.2-AUDIT-CLEANUP` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0025`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*

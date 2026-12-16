@@ -3,15 +3,15 @@
 ### Sviluppo assistito in Google Antigravity 2.0 con regia L0, corsie isolate e verifiche reali
 
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
-![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.2--AUDIT--CLEANUP-indigo)
+![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-894%2F894_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigazione:** [Come Funziona](#quick-start-it) · [Esempio Pratico (L0)](#example-it) · [Perché Usarlo](#why-it) · [Setup in 3 Passi](#setup-it) · [Approfondimento Tecnico](#deep-dive-it) · [English Version](#english-version)  
 > **Documentazione:** [Guida Installazione](nk_docs_and_setup/GUIDA_INSTALLAZIONE.md) · [Mappa Libreria](nk_docs_and_setup/00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](nk_genome/PATCH_NOTES.md) · [Decisioni (ADR)](DECISIONS.md)
 >
-> **DOWNLOAD DIRETTO (`NK Hub 1.1.2`, Core ABI `1.0.0-Generation`):**  
+> **DOWNLOAD DIRETTO (`NK Hub 1.1.3`, Core ABI `1.0.0-Generation`):**  
 > **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**
 
 Scrivere un primo script o una prima pagina con un assistente IA riesce quasi sempre al volo. I guai arrivano dopo: istruzioni dimenticate da una chat all'altra, modifiche scritte direttamente sui sorgenti già funzionanti e verifiche ammorbidite pur di chiudere la sessione. **NK Hub** organizza Google Antigravity 2.0 attorno a una regia iniziale (**L0**), corsie di lavoro isolate e revisori indipendenti che controllano il codice prima del salvataggio finale.
@@ -64,7 +64,7 @@ Quando lavori con un assistente IA su un progetto reale, di solito finisci per f
 
 NK Hub sposta questo carico nell'ambiente locale. Grazie a **L0 e all'orchestrazione automatica**, descrivi il risultato che vuoi ottenere e l'ambiente seleziona flusso, specialisti e verifiche al posto tuo, lasciandoti comunque tra le mani software standard (`Python`, `Next.js/TypeScript`, repository Git ordinari) leggibile ed esportabile ovunque.
 
-| Senza Protezioni Strutturate | Con NK Hub (`1.1.2`) | Vantaggio Concreto |
+| Senza Protezioni Strutturate | Con NK Hub (`1.1.3`) | Vantaggio Concreto |
 | :--- | :--- | :--- |
 | Devi sapere tu quali prompt, agenti e controlli attivare ogni volta | **Regia `L0` + orchestrazione automatica** di corsie, specialisti e verifiche | Qualità ingegneristica costante anche senza configurare pipeline a mano |
 | L'assistente parte subito interpretando richieste vaghe o parlate | *Specchio Concettuale* iniziale con conferma chiara prima di scrivere | Niente lavoro sprecato nella direzione sbagliata |
@@ -117,7 +117,7 @@ flowchart LR
     SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Lock + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 prove)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0025 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 Autonomia `S-OMEGA v2.0`, TCB `nk-gate` e Sigillo `EX-06`
@@ -149,22 +149,22 @@ Tutti i `4` sub-agenti foglia mantengono `enable_subagent_tools: false` ed `enab
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` Gate `CRV 6.0`, parità `1:1`, `3` lock `SHA-256` & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | Genoma `3-Tier`, [`PATCH_NOTES.md`](nk_genome/PATCH_NOTES.md), `Handoff V2`, memoria `RRF` |
 
-### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`894/894`) e `ADR-0001..ADR-0025`
+### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`938/938`) e `ADR-0001..ADR-0039`
 
-[`nk_registry_manifest.json`](nk_genome/nk_registry_manifest.json) indicizza **`19` script** (`16` facciate CLI + `_boot.py` + `2` schemi `L0`, per `18` top-level in `scripts/` con `__init__.py`) poggiati su `_internal/*` per **`203` moduli `.py`** (`<= 600` LOC, `0` cicli Tarjan):
+[`nk_registry_manifest.json`](nk_genome/nk_registry_manifest.json) indicizza **`19` script** (`16` facciate CLI + `_boot.py` + `2` schemi `L0`, per `18` top-level in `scripts/` con `__init__.py`) poggiati su `_internal/*` per **`204` moduli `.py`** (`<= 600` LOC, `0` cicli Tarjan):
 
 | Dominio | Facciate CLI e Moduli di Controllo in `scripts/` |
 | :--- | :--- |
 | **`DOM-01`** | `adr_engine.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_sovereign_mcp.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`, `schemas/test_grid_contracts.py` |
 | **`DOM-02`** | `ast_guard_validator.py --repo-map`, `nk_session_bootstrap.py --scaffold-external`, `nk_session_bootstrap.py --probe-env` |
-| **`DOM-03`** | `builder_mutation_gate.py`, `platform_runner.py` (`--pytest-isolated`, `--grid-select`, `--check-grid-caps`), `_boot.py` |
+| **`DOM-03`** | `builder_mutation_gate.py`, `platform_runner.py` (`--pytest-isolated`, `--grid-select`, `--check-grid-caps`), `_boot.py`, `_internal/nk_common/cov_combine.py` |
 | **`DOM-04`** | `ast_guard_validator.py` (`--audit-tests`, `--quality-diff`), `nk_appsec_doctor.py`, `dast_sandbox_runner.py`, `rsi_convergence_engine.py`, `nk_transcript_tools.py` |
 | **`DOM-05`** | `nk_session_handoff.py` (`--verify-registry`, `--build-release-zip`), `quality_baseline_manager.py`, `schemas/nk_ipc_contracts.py` |
 
-La suite **`Grid-7`** (Schema `v4.2` in [`quality_baseline.json`](nk_tracking/quality_baseline.json)) raccoglie `894` test distribuiti su `57` moduli `.py` (su floor `>= 874` nell'intervallo `[120..1050]`, `95/95` contratti `C-001..C-095`, `7/7` cap `T2`), completando l'esecuzione in `30.6s` senza coverage e `34.17s` con coverage (`<= 60.0s`). Le metriche live registrano `92.91%` di copertura statement, `86.57%` true-branch e `91.07%` combinata, densità `monkeypatch_density` pari a `0.3551` (`<= 0.50`), `0` violazioni AST/SAST critiche, `8/8` mutanti uccisi in `builder_mutation_gate.py`, `6/6` canary holdout, convergenza `Tensor-RSI v4` a `q_v2 = 100.0` (`CERTIFIED_PASS`), catena `ADR-0001..ADR-0025` integra in [`DECISIONS.md`](DECISIONS.md) e pipeline CI cross-OS su [ci.yml](.github/workflows/ci.yml).
+La suite **`Grid-7`** (Schema `v4.2` in [`quality_baseline.json`](nk_tracking/quality_baseline.json)) raccoglie `938` test (`857` fast + `81` integration) distribuiti su `57` moduli `.py` (su floor `>= 874` nell'intervallo `[120..1050]`, `95/95` contratti `C-001..C-095`, `7/7` cap `T2`), completando l'esecuzione locale in `17.76s` fast, `26.92s` senza coverage e `31.04s` con coverage (`<= 60.0s`). Le metriche live registrano `93.44%` di copertura statement, `87.60%` true-branch e `91.75%` combinata, densità `monkeypatch_density` pari a `0.4984` (`<= 0.50`), `0` violazioni AST/SAST critiche, `8/8` mutanti uccisi in `builder_mutation_gate.py`, `6/6` canary holdout, convergenza `Tensor-RSI v4` a `q_v2 = 100.0` (`CERTIFIED_PASS`), catena `ADR-0001..ADR-0039` integra in [`DECISIONS.md`](DECISIONS.md) e pipeline CI cross-OS `4/4` verde (`0` errori, `0` warning) su [ci.yml](.github/workflows/ci.yml).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.2-AUDIT-CLEANUP` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0025`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*
 
 ---
 
@@ -173,15 +173,15 @@ La suite **`Grid-7`** (Schema `v4.2` in [`quality_baseline.json`](nk_tracking/qu
 ### Guided AI Development in Google Antigravity 2.0 with L0 Intent Control, Isolated Lanes, and Real Checks
 
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
-![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.2--AUDIT--CLEANUP-indigo)
+![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-894%2F894_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigation:** [How It Works](#quick-start-en) · [Concrete Example (L0)](#example-en) · [Why Choose NK Hub](#why-en) · [3-Step Setup](#setup-en) · [Technical Deep-Dive](#deep-dive-en) · [Versione Italiana](#italian-version)  
 > **Resources:** [Installation Guide](nk_docs_and_setup/GUIDA_INSTALLAZIONE.md) · [Library Map](nk_docs_and_setup/00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](nk_genome/PATCH_NOTES.md) · [Decisions (ADR)](DECISIONS.md)
 >
-> **DIRECT DOWNLOAD (`NK Hub 1.1.2`, Core ABI `1.0.0-Generation`):**  
+> **DIRECT DOWNLOAD (`NK Hub 1.1.3`, Core ABI `1.0.0-Generation`):**  
 > **[Download NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**
 
 Getting a first script or web page running with an AI coding assistant usually feels effortless. Problems show up a few sessions later: rules slip out of context, edits land directly on healthy source files, and checks get loosened just to finish a long task. **NK Hub** organizes Google Antigravity 2.0 around an upfront routing layer (**L0**), isolated work lanes, and independent reviewers that inspect changes before production files move.
@@ -234,7 +234,7 @@ When building real software with an AI assistant, you often end up acting as pro
 
 NK Hub moves that discipline into the workspace itself. Thanks to **L0 and automatic orchestration**, you describe what needs to be built while the environment selects the workflow, specialists, and checks for you, leaving standard readable software (`Python`, `Next.js/TypeScript`, regular Git repos) in your hands with zero vendor lock-in.
 
-| Without Guardrails | Inside NK Hub (`1.1.2`) | Practical Advantage |
+| Without Guardrails | Inside NK Hub (`1.1.3`) | Practical Advantage |
 | :--- | :--- | :--- |
 | You have to know which prompts, agents, and checks to run manually | **L0 routing + automatic tool & agent orchestration** | Consistent engineering discipline without building custom pipelines |
 | Assistant rushes ahead on rough or spoken requests | Upfront *Conceptual Mirror* asking explicit confirmation before disk writes | Clear alignment on scope before files are created |
@@ -287,7 +287,7 @@ flowchart LR
     SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Locks + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 proofs)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0025 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 `S-OMEGA v2.0` Autonomy, `nk-gate` TCB & Off-Repo `EX-06` Seal
@@ -319,19 +319,19 @@ All `4` leaf sub-agents lock `enable_subagent_tools: false` and `enable_mcp_tool
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` `CRV 6.0` Gates, `1:1` parity, `3` `SHA-256` locks & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | `3-Tier` Genome, [`PATCH_NOTES.md`](nk_genome/PATCH_NOTES.md), `Handoff V2`, `RRF` memory |
 
-### 5.4 `scripts/` Inventory, `Grid-7` Certification (`894/894`) & `ADR-0001..ADR-0025`
+### 5.4 `scripts/` Inventory, `Grid-7` Certification (`938/938`) & `ADR-0001..ADR-0039`
 
-[`nk_registry_manifest.json`](nk_genome/nk_registry_manifest.json) indexes **`19` scripts** (`16` CLI facades + `_boot.py` + `2` `L0` schemas, `18` top-level files in `scripts/` including `__init__.py`) backed by `_internal/*` across **`203` `.py` modules** (`<= 600` LOC each, `0` Tarjan cycles):
+[`nk_registry_manifest.json`](nk_genome/nk_registry_manifest.json) indexes **`19` scripts** (`16` CLI facades + `_boot.py` + `2` `L0` schemas, `18` top-level files in `scripts/` including `__init__.py`) backed by `_internal/*` across **`204` `.py` modules** (`<= 600` LOC each, `0` Tarjan cycles):
 
 | Domain | Primary CLI Facades & Modules in `scripts/` |
 | :--- | :--- |
 | **`DOM-01`** | `adr_engine.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_sovereign_mcp.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`, `schemas/test_grid_contracts.py` |
 | **`DOM-02`** | `ast_guard_validator.py --repo-map`, `nk_session_bootstrap.py --scaffold-external`, `nk_session_bootstrap.py --probe-env` |
-| **`DOM-03`** | `builder_mutation_gate.py`, `platform_runner.py` (`--pytest-isolated`, `--grid-select`, `--check-grid-caps`), `_boot.py` |
+| **`DOM-03`** | `builder_mutation_gate.py`, `platform_runner.py` (`--pytest-isolated`, `--grid-select`, `--check-grid-caps`), `_boot.py`, `_internal/nk_common/cov_combine.py` |
 | **`DOM-04`** | `ast_guard_validator.py` (`--audit-tests`, `--quality-diff`), `nk_appsec_doctor.py`, `dast_sandbox_runner.py`, `rsi_convergence_engine.py`, `nk_transcript_tools.py` |
 | **`DOM-05`** | `nk_session_handoff.py` (`--verify-registry`, `--build-release-zip`), `quality_baseline_manager.py`, `schemas/nk_ipc_contracts.py` |
 
-The **`Grid-7`** suite (Schema `v4.2` tracked in [`quality_baseline.json`](nk_tracking/quality_baseline.json)) spans `57` `.py` test modules (`894/894` passing tests above the `>= 874` floor within `[120..1050]`, `95/95` contracts `C-001..C-095`, `7/7` `T2` caps), completing in `30.6s` non-cov and `34.17s` with coverage (`<= 60.0s`). Certified metrics hold at `92.91%` statement coverage, `86.57%` true-branch coverage, `91.07%` combined, `monkeypatch_density = 0.3551` (`<= 0.50`), `0` critical AST/SAST violations, `8/8` killed mutants in `builder_mutation_gate.py`, `6/6` canary holdout checks, `Tensor-RSI v4` convergence at `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0025` verified in [`DECISIONS.md`](DECISIONS.md), and cross-OS CI in [ci.yml](.github/workflows/ci.yml).
+The **`Grid-7`** suite (Schema `v4.2` tracked in [`quality_baseline.json`](nk_tracking/quality_baseline.json)) spans `57` `.py` test modules (`938/938` passing tests — `857` fast + `81` integration — above the `>= 874` floor within `[120..1050]`, `95/95` contracts `C-001..C-095`, `7/7` `T2` caps), completing locally in `17.76s` fast, `26.92s` non-cov, and `31.04s` with coverage (`<= 60.0s`). Certified metrics hold at `93.44%` statement coverage, `87.60%` true-branch coverage, `91.75%` combined, `monkeypatch_density = 0.4984` (`<= 0.50`), `0` critical AST/SAST violations, `8/8` killed mutants in `builder_mutation_gate.py`, `6/6` canary holdout checks, `Tensor-RSI v4` convergence at `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0039` verified in [`DECISIONS.md`](DECISIONS.md), and `4/4` green cross-OS CI (`0` errors, `0` warnings) in [ci.yml](.github/workflows/ci.yml).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.2-AUDIT-CLEANUP` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0025`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*

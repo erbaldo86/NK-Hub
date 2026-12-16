@@ -2,7 +2,7 @@
 
 > **Release:** `NK Hub` (`NK-HUB-1.0.0-UNIFIED-RELEASE`)  
 > **Core Engine ABI:** `1.0.0-Generation` (retrocompatibile su `NK_Hub/`, trigger legacy e profili `generation`/`standard`)  
-> **Certificazione:** Hybrid `Layer-1` Lean Kernel (`Grid-7` Schema `v4.2`, `894` test su floor `>= 874` in `[120..1050]`, `95/95` contratti) + `Layer-2` Blind Verifier Panel (`9` tool MCP, EX-06 `gov-seal-v1`)  
+> **Certificazione:** Hybrid `Layer-1` Lean Kernel (`Grid-7` Schema `v4.2`, `938` test [`857` fast + `81` integration] su floor `>= 874` in `[120..1050]`, `95/95` contratti) + `Layer-2` Blind Verifier Panel (`9` tool MCP, EX-06 `gov-seal-v1`)  
 > **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
 > **Manuali Collegati:** **[README Italiano](README.it.md)** | **[English README](README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
@@ -60,7 +60,7 @@ In poche decine di millisecondi si apre la **Dashboard a `5` Nodi (`Hub` + `[0].
 
 ## 3. Diagnostica Post-Installazione (`--strict-verify`, `3` Lock & `Grid-7`)
 
-Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP, sigillo EX-06 `gov-seal-v1`). Le metriche live certificate registrano **`894/894` test `PASS`** Schema `v4.2` (floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), range `[120..1050]`, `57` `.py` in `tests/`, `100.0%`, `0` falliti, `0` skipped, `38.44s <= 60.0s` NVMe non-cov, `47.34s` cov), `92.90%` stmt, `86.54%` true_branch, `91.05%` combined, `monkeypatch_density <= 0.50` e `0` SAST critiche su `Grid-7` (`95/95` contratti).
+Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP, sigillo EX-06 `gov-seal-v1`). Le metriche live certificate registrano **`938/938` test `PASS`** (`857` fast + `81` integration) Schema `v4.2` (floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), range `[120..1050]`, `57` `.py` in `tests/`, `100.0%`, `0` falliti, `0` skipped, `26.92s <= 60.0s` NVMe non-cov, `31.04s` cov), `93.44%` stmt, `87.60%` true_branch, `91.75%` combined, `monkeypatch_density 0.4984 <= 0.50`, `0` SAST critiche su `Grid-7` (`95/95` contratti) e catena `ADR-0001..ADR-0039`.
 
 <details>
 <summary>Comandi diagnostici completi da eseguire in NK_Hub/</summary>

@@ -2,9 +2,9 @@
 ### Guided AI Development in Google Antigravity 2.0 with L0 Intent Control, Isolated Lanes, and Real Checks
 
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
-![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.2--AUDIT--CLEANUP-indigo)
+![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-894%2F894_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigation:** **[English (Active)](README.md)** · **[Italiano](README.it.md)** · [How It Works](#quick-start-en) · [Concrete Example (L0)](#example-en) · [Why Choose NK Hub](#why-en) · [Setup](#setup-en) · [Technical Deep-Dive](#deep-dive-en) · [Install Guide](GUIDA_INSTALLAZIONE.md) · [Library Map](00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](../nk_genome/PATCH_NOTES.md)
@@ -59,7 +59,7 @@ When building real software with an AI assistant, you often end up acting as pro
 
 NK Hub moves that discipline into the workspace itself. Thanks to **L0 and automatic orchestration**, you describe what needs to be built while the environment selects the workflow, specialists, and checks for you, leaving standard readable software (`Python`, `Next.js/TypeScript`, regular Git repos) in your hands with zero vendor lock-in.
 
-| Without Guardrails | Inside NK Hub (`1.1.2`) | Practical Advantage |
+| Without Guardrails | Inside NK Hub (`1.1.3`) | Practical Advantage |
 | :--- | :--- | :--- |
 | You have to know which prompts, agents, and checks to run manually | **L0 routing + automatic tool & agent orchestration** | Consistent engineering discipline without building custom pipelines |
 | Assistant rushes ahead on rough or spoken requests | Upfront *Conceptual Mirror* asking explicit confirmation before disk writes | Clear alignment on scope before files are created |
@@ -93,7 +93,7 @@ flowchart LR
     SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Locks + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 proofs)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0025 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 `S-OMEGA v2.0` Autonomy, `nk-gate` TCB & Off-Repo `EX-06` Seal
@@ -124,11 +124,11 @@ All `4` leaf sub-agents lock `enable_subagent_tools: false` and `enable_mcp_tool
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](../.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` `CRV 6.0` Gates, `1:1` parity, `3` `SHA-256` locks & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](../.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | `3-Tier` Genome, [`PATCH_NOTES.md`](../nk_genome/PATCH_NOTES.md), `Handoff V2`, `RRF` memory |
 
-### 5.4 `scripts/` Inventory, `Grid-7` Certification (`894/894`) & `SSOT`
+### 5.4 `scripts/` Inventory, `Grid-7` Certification (`938/938`) & `SSOT`
 
-* **Inventory (`19` indexed scripts, `203` `.py <= 600` LOC):** `16` CLI facades (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py`, and `2` `L0` schemas inside [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` Tarjan cycles).
-* **`Grid-7` Schema `v4.2` Certification (`894/894` tests across `57` `.py` files):** floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contracts, `7/7` `T2` caps, `30.6s` non-cov / `34.17s` cov `<= 60.0s`, `92.91%` stmt, `86.57%` branch, `91.07%` comb, `monkeypatch_density 0.3551 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0025` in [`DECISIONS.md`](../DECISIONS.md), and cross-OS CI in [ci.yml](../.github/workflows/ci.yml).
+* **Inventory (`19` indexed scripts, `204` `.py <= 600` LOC):** `16` CLI facades (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py`, and `2` `L0` schemas inside [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` Tarjan cycles).
+* **`Grid-7` Schema `v4.2` Certification (`938/938` tests across `57` `.py` files):** `857` fast + `81` integration above the `>= 874` floor in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contracts, `7/7` `T2` caps, `17.76s` fast / `26.92s` non-cov / `31.04s` cov `<= 60.0s`, `93.44%` stmt, `87.60%` branch, `91.75%` comb, `monkeypatch_density 0.4984 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0039` in [`DECISIONS.md`](../DECISIONS.md), and `4/4` green cross-OS CI (`0` errors, `0` warnings) in [ci.yml](../.github/workflows/ci.yml).
 * **SSOT & Rules:** [`.agents/AGENTS.md`](../.agents/AGENTS.md), [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md), [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md), and `generation` (`1,200` tok) / `standard` (`350` tok) profiles in [`tensor_rsi_v3.json`](../nk_genome/configs/tensor_rsi/tensor_rsi_v3.json).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.2-AUDIT-CLEANUP` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0025`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*

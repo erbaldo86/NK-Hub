@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-1.1.3-CI-CrossOS-Parity] (2026-12-16)
+
+* **Parità Cross-OS & CI `4/4` (`ADR-0026..ADR-0039`):** Allinea `verify` e `clean-room-install` su Ubuntu e Windows (`0` errori, `0` warning). Aggiunge `flock` POSIX, guardie NTFS, path `8.3` e Node `24`.
+* **Throughput & `cov_combine.py`:** Introduce `cov_combine.py` parallelo, sharding `LPT`, import lazy e `_winapi.CreateJunction`. Riduce i tempi (`26.92s` non-cov, `31.04s` cov) e `monkeypatch_density` (`0.4984`).
+* **Certificazione `Grid-7` & Igiene:** Porta la suite a `938/938` test (`857` fast, `81` int, `204` `.py`, `93.44%`/`87.60%`/`91.75%`). Bonifica residui, handoff e ZIP `OneClick`.
+
 ## [NK-HUB-1.1.2-Audit-Cleanup] (2026-12-14)
 
 * **Waves `W0..W2` (`ADR-0025`, Sicurezza, Bug & Cleanup):** Ripara risoluzione relativa in `healing_snapshot_rollback/__init__.py` e passthrough `strict_ci` in `nk_sovereign_mcp/__init__.py`. Esegue triage Bandit (`18/19` idiomi benigni, `0` SAST critiche), riduce `FLASH` cap a `350` token in `tensor_rsi_v3.json` e aggiorna `install.ps1`/`install.sh`.
