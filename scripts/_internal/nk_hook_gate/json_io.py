@@ -549,6 +549,13 @@ def _prepare_stop_tp_msg(payload: Dict[str, Any], conv_id: str, ws_path: Path, s
 def _eval_autonomous_queue_continuation(proj_root: Path, conv_id: str, hooks_dir: Path, read_fn: Any) -> Optional[Tuple[str, Dict[str, Any]]]:
     if conv_id.startswith("default_"):
         return None
+    try:
+        from _internal.nk_common.oracle_lock import is_stop_queue_requested
+
+        if is_stop_queue_requested(proj_root):
+            return None
+    except (ImportError, OSError):
+        pass
     q_state = _read_queue_via_module(proj_root, conv_id)
     if not isinstance(q_state, dict):
         return None

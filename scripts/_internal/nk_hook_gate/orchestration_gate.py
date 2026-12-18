@@ -438,6 +438,10 @@ def check_orchestration_tool_gate(
     """Applica il gate PreToolUse su define_subagent, invoke_subagent, run_workflow e swarm."""
     _ = tool_name
     eff_cid = _resolve_eff_conv_id(conv_id, payload)
+    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
+
+    if night_den := check_night_pretooluse_hard_deny(tool_low, "", project_root, eff_cid):
+        return night_den
     if leaf_den := _check_leaf_nesting_gate(tool_low, args, project_root, payload, eff_cid):
         return leaf_den
     if freeze_den := _check_z2_z3_freeze(tool_low, args, project_root, eff_cid):
@@ -556,6 +560,10 @@ def _classify_sovereign_mcp_call(mcp_tool: str, raw_mcp_args: Any, project_root:
         if (den := _check_sovereign_mcp_path(cand_str, tool_low, project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external=strict_external)) is not None:
             return den
     args_dict = raw_mcp_args if isinstance(raw_mcp_args, dict) else {}
+    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
+
+    if night_den := check_night_pretooluse_hard_deny(tool_low, "", project_root, conv_id, mcp_tool=tool_low, mcp_args=args_dict):
+        return night_den
     if (lane_den := _check_sovereign_lane_and_conv(args_dict, tool_low, eff_root, conv_id)) is not None:
         return lane_den
     if tool_low == "nk_promote_and_refreeze":

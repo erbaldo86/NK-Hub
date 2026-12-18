@@ -263,12 +263,22 @@ def _extract_shadow_cmd_str(args: argparse.Namespace, payload: Dict[str, Any]) -
 
 def _check_shadow_hard_deny_override(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str) -> Optional[Dict[str, Any]]:
     """Valuta gli hard-deny irreversibili (anche su wrapper o path critici) prima di applicare --shadow."""
-    if not (cmd_str := _extract_shadow_cmd_str(args, payload)).strip():
+    cmd_str = _extract_shadow_cmd_str(args, payload)
+    proj_root = _resolve_proj_root_path(getattr(args, "project_root", None), payload)
+    tool_call, tool_name = _extract_tool_identity(payload)
+    tool_args = _extract_args_dict(payload, tool_call)
+    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
+
+    mcp_t = str(tool_args.get("ToolName") or tool_args.get("toolName") or tool_args.get("mcp_tool_name") or "").strip()
+    raw_mcp_a = tool_args.get("Arguments") or tool_args.get("arguments")
+    mcp_a = raw_mcp_a if isinstance(raw_mcp_a, dict) else {}
+    if night_den := check_night_pretooluse_hard_deny(tool_name.lower(), cmd_str, proj_root, conv_id, target=str(args.target or ""), mcp_tool=mcp_t, mcp_args=mcp_a):
+        return night_den
+    if not cmd_str.strip():
         return None
     from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
     from _internal.nk_hook_gate.turbo_policy_guard import check_shell_confidentiality_and_turbo
 
-    proj_root = _resolve_proj_root_path(args.project_root, payload)
     den = check_shell_confidentiality_and_turbo(_deobfuscate_ps_backticks(cmd_str), proj_root, conv_id=conv_id)
     return den if (den is not None and den.get("hard_deny")) else None
 

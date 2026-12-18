@@ -2551,7 +2551,7 @@ def test_c007_c009_g0_cts_nsg_and_ol_raise_guards(tmp_path: Path) -> None:
             fn(*args, **kw)
     for fn, args in (
         (ol._check_int, (True, 0, 5, "x")), (ol._check_ts, (True,)), (ol._norm_lanes, ("bad", "pending_lanes")), (ol._norm_lanes, ([""], "pending_lanes")),
-        (ol._normalize_queue_state, ({"schema_version": "v2", "queue_id": "q1", "conv_id": "cid_1"},)),
+        (ol._normalize_queue_state, ({"schema_version": "v99", "queue_id": "q1", "conv_id": "cid_1"},)),
         (ol._normalize_queue_state, ({"schema_version": "v1", "queue_id": "", "conv_id": "cid_1"},)),
     ):
         with pytest.raises(ValueError):

@@ -17,8 +17,9 @@ from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_p
 _GRANT_KEY_MUTEX, _MUTEX_WAIT_MS = "Local\\NK_SessionGrantHmacKey", 5000
 _MAX_TTL_SEC, _DEFAULT_TTL_SEC, _MAX_PROMOTIONS_CAP = 43200, 28800, 100
 _EXT_AUTO_MAX_TTL_SEC, _EXT_AUTO_MAX_PROMOTIONS = 900, 3
+_OVERNIGHT_MAX_TTL_SEC, _OVERNIGHT_MAX_PROMOTIONS = 50400, 50
 _MAX_FUTURE_SKEW_SEC, _ALLOWED_TIER = 30.0, "TIER_ALL"
-_ALLOWED_TIERS = frozenset(("TIER_B_ONLY", "TIER_B_AUTO_EXT", "TIER_ALL"))
+_ALLOWED_TIERS = frozenset(("TIER_B_ONLY", "TIER_B_AUTO_EXT", "TIER_B_OVERNIGHT", "TIER_ALL"))
 _GRANT_DOMAIN_PREFIX, _USAGE_DOMAIN_PREFIX, _L0_GATE_DOMAIN_PREFIX = b"nk-grant-v1:", b"nk-grant-usage-v1:", b"nk-l0-gate-v1:"
 _Z2_DOMAIN, _DETACHED = b"nk-deferred-z2-v1:", 0x00000008 | 0x08000000 | 0x00000200
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -54,7 +55,11 @@ def _validate_positive_cap(val: Any, cap: int, label: str) -> int:
     return int(val)
 
 def _resolve_tier_caps(eff_tier: str) -> Tuple[int, int]:
-    return (_EXT_AUTO_MAX_TTL_SEC, _EXT_AUTO_MAX_PROMOTIONS) if eff_tier == "TIER_B_AUTO_EXT" else (_MAX_TTL_SEC, _MAX_PROMOTIONS_CAP)
+    if eff_tier == "TIER_B_AUTO_EXT":
+        return _EXT_AUTO_MAX_TTL_SEC, _EXT_AUTO_MAX_PROMOTIONS
+    if eff_tier == "TIER_B_OVERNIGHT":
+        return _OVERNIGHT_MAX_TTL_SEC, _OVERNIGHT_MAX_PROMOTIONS
+    return _MAX_TTL_SEC, _MAX_PROMOTIONS_CAP
 
 def _is_safe_scope_item(raw: Any) -> Optional[str]:
     if not isinstance(raw, str):

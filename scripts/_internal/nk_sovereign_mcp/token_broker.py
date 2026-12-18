@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import hmac, json, os, sys, time, uuid
+import hmac, json, os, re, sys, time, uuid
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -11,8 +11,8 @@ from _internal.nk_common.command_ledger import append_ledger_entry, sign_report_
 from _internal.nk_common.commit_train_store import has_commit_train_store, read_commit_train_head
 from _internal.nk_common.io import compute_staging_manifest_sha256, is_lane_container_entry, is_reparse_entry, no_dup_pairs_hook  # noqa: F401
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, is_temp_workspace, repo_path_hash12
-from _internal.nk_common.oracle_lock import verify_oracle_lock_manifest
-from _internal.nk_common.paths import resolve_staging_dir  # noqa: F401
+from _internal.nk_common.oracle_lock import is_stop_queue_requested, verify_oracle_lock_manifest
+from _internal.nk_common.paths import is_nk_proget_online_path, resolve_staging_dir  # noqa: F401
 from _internal.nk_common.session_grant_store import consume_grant_promotion, verify_session_grant
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
 from _internal.nk_sovereign_mcp import (  # noqa: F401
@@ -42,6 +42,60 @@ _ORIG_GOLDEN_CANARY = run_golden_core_preswap_canary
 
 _TIER_C_LOCKS = frozenset(("oracle_lock.json", "governance_lock.json"))
 _WIN32_NO_WINDOW = 0x08000200
+_NIGHT_BRANCH_RE = re.compile(r"^night/[A-Za-z0-9_-]{1,64}$")
+
+
+def _read_git_head_branch(root: Path) -> Optional[str]:
+    git_entry = root / ".git"
+    head_p = git_entry / "HEAD" if git_entry.is_dir() else None
+    if git_entry.is_file():
+        try:
+            raw = git_entry.read_text(encoding="utf-8", errors="ignore").strip()
+            if raw.lower().startswith("gitdir:"):
+                gd = Path(raw.split(":", 1)[1].strip())
+                head_p = (gd if gd.is_absolute() else (root / gd)) / "HEAD"
+        except OSError:
+            return None
+    if head_p is None or not head_p.is_file() or is_reparse_entry(head_p):
+        return None
+    try:
+        head_txt = head_p.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return None
+    return head_txt[16:].strip() if head_txt.startswith("ref: refs/heads/") else None
+
+
+def _is_night_mode_env() -> bool:
+    return (
+        os.environ.get("NK_NIGHT_MODE", "").strip().lower() in ("1", "true", "yes")
+        or os.environ.get("NK_NIGHT_WORKER_ROLE", "").strip().lower() == "night_worker"
+    )
+
+
+def _check_overnight_grant_allowed(root: Path, grant_obj: Optional[Mapping[str, Any]], eff_tier: str) -> Optional[str]:
+    tier_s = str((grant_obj or {}).get("allowed_tier") or "")
+    if tier_s != "TIER_B_OVERNIGHT" and not _is_night_mode_env():
+        return None
+    if is_nk_proget_online_path(root) or classify_repo_role(root) == "ONLINE_READONLY":
+        return "tier_b_overnight_online_denied"
+    if is_stop_queue_requested(root):
+        return "tier_b_overnight_stop_queue_active"
+    if eff_tier in ("TIER_C", "TIER_REDLINE"):
+        return "tier_b_overnight_denied_for_tier_c"
+    branch = _read_git_head_branch(root)
+    if not branch or not _NIGHT_BRANCH_RE.fullmatch(branch):
+        return "tier_b_overnight_requires_night_branch"
+    return None
+
+
+def _check_ext_auto_grant_allowed(root: Path, grant_obj: Mapping[str, Any], eff_tier: str) -> Optional[str]:
+    if ov_err := _check_overnight_grant_allowed(root, grant_obj, eff_tier):
+        return ov_err
+    if str(grant_obj.get("allowed_tier") or "") != "TIER_B_AUTO_EXT":
+        return None
+    if _is_hub_repository_root(root):
+        return "tier_b_auto_ext_denied_on_hub"
+    return "tier_b_auto_ext_denied_for_tier_c" if eff_tier == "TIER_C" else None
 
 
 def _collect_staged_rel_paths(stg_dir: Path, excl_lanes: bool) -> List[str]:
@@ -386,7 +440,11 @@ def _evaluate_tier_c_proofs(
     return None, ctx
 
 
-def _evaluate_tier_a_proofs(root: Path, eff_cid: str, lane_s: str, stg_dir: Path, stg_sha: str, tier_res: Dict[str, Any], report_key_path: Any, *, excl_lanes: bool = False) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+def _evaluate_tier_a_proofs(root: Path, eff_cid: str, lane_s: str, stg_dir: Path, stg_sha: str, tier_res: Dict[str, Any], report_key_path: Any, *, excl_lanes: bool = False, grant_key_path: Any = None) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    gr = verify_session_grant(root, eff_cid, key_path=grant_key_path) if eff_cid and eff_cid != "mcp_anonymous" else {}
+    grant_obj = gr.get("grant") if isinstance(gr, Mapping) and gr.get("valid") else None
+    if ov_err := _check_overnight_grant_allowed(root, grant_obj, "TIER_A"):
+        return _signed_receipt(root, status="DENIED", conv_id=eff_cid, lane_id=lane_s, tier="TIER_A", exit_code=1, reason=ov_err, stg_sha=stg_sha, details={}, key_path=report_key_path), {}
     if bl_err := _verify_baseline_and_gov_lock(root, stg_dir):
         return _signed_receipt(root, status="DENIED", conv_id=eff_cid, lane_id=lane_s, tier="TIER_A", exit_code=1, reason=bl_err, stg_sha=stg_sha, details={}, key_path=report_key_path), {}
     return None, {"stg_sha": stg_sha, "stg_dir": stg_dir, "excl_lanes": excl_lanes, "grant_id": "", "eff_tier": "TIER_A", "tier_res": tier_res, "dast_d": None, "remaining_promotions": None}
@@ -413,7 +471,7 @@ def _route_tier_proofs(
 ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
     eff_tier = str(tier_res["effective_tier"])
     if eff_tier == "TIER_A":
-        return _evaluate_tier_a_proofs(root, eff_cid, norm_lane or "", stg_dir, stg_sha, tier_res, report_key_path, excl_lanes=excl_lanes)
+        return _evaluate_tier_a_proofs(root, eff_cid, norm_lane or "", stg_dir, stg_sha, tier_res, report_key_path, excl_lanes=excl_lanes, grant_key_path=grant_key_path)
     if eff_tier == "TIER_C":
         return _evaluate_tier_c_proofs(root, conv_id, norm_lane, stg_dir, stg_sha, rel_paths, tier_res, dast_report, rsi_report, grant_key_path, report_key_path, excl_lanes=excl_lanes, dry_run=dry_run)
     return _evaluate_tier_b_proofs(root, conv_id, norm_lane, stg_dir, stg_sha, rel_paths, tier_res, dast_report, rsi_report, grant_key_path, report_key_path, excl_lanes=excl_lanes)

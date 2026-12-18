@@ -76,14 +76,47 @@ def _pregate_stop_cid(args: Any, payload: Dict[str, Any]) -> tuple[str, bool]:
     return f"default_{hashlib.sha256(os.path.realpath(ws).lower().encode('utf-8')).hexdigest()[:10]}", True
 
 
-def _dir_has_any_entry(qdir: str) -> bool:
+_NON_ACTIVE_QUEUE_STATUSES = frozenset((
+    "COMPLETED", "FAILED", "REVOKED", "IDLE", "PAUSED_TIER_C", "PAUSED_LS_UNREACHABLE", "STOPPED",
+))
+_NON_QUEUE_META_ENTRIES = frozenset(("queue_archives", "STOP_QUEUE", "night_orchestrator.pid"))
+
+
+def _is_active_queue_json(path: str) -> bool:
+    doc = _read_json_dict_fast(path)
+    if doc is None:
+        return True
+    st = str(doc.get("status") or "").strip().upper()
+    if not st:
+        return True
+    return st not in _NON_ACTIVE_QUEUE_STATUSES
+
+
+def _dir_has_any_entry(qdir: str, conv_id: str = "", depth: int = 0) -> bool:
     if not os.path.lexists(qdir):
         return False
     if os.path.islink(qdir) or not os.path.isdir(qdir):
         return True
+    if conv_id and os.path.lexists(os.path.join(qdir, f"deferred_z2_{conv_id}.json")):
+        return True
+    if os.path.lexists(os.path.join(qdir, "STOP_QUEUE")):
+        return False
     try:
         with os.scandir(qdir) as it:
-            return next(it, None) is not None
+            for ent in it:
+                nm = ent.name
+                if nm in _NON_QUEUE_META_ENTRIES or nm.startswith("morning_report_"):
+                    continue
+                if ent.is_dir(follow_symlinks=False):
+                    if depth == 0 and _dir_has_any_entry(ent.path, conv_id, depth=1):
+                        return True
+                    continue
+                if nm.endswith(".json"):
+                    if _is_active_queue_json(ent.path):
+                        return True
+                    continue
+                return True
+        return False
     except OSError:
         return True
 
@@ -197,14 +230,19 @@ def _resolve_repo_h12(project_root: Optional[str]) -> str:
 def _has_pending_queue_or_deferred(
     conv_id: str, hdir: Optional[str], eff_env: Mapping[str, str], *, project_root: Optional[str] = None,
 ) -> bool:
-    if str(eff_env.get("NK_AUTONOMOUS_QUEUE_PATH", "")).strip():
-        return True
     if hdir and os.path.lexists(os.path.join(hdir, f"deferred_z2_{conv_id}.json")):
         return True
+    if project_root and os.path.lexists(os.path.join(project_root, "STOP_QUEUE")):
+        return False
+    if env_q := str(eff_env.get("NK_AUTONOMOUS_QUEUE_PATH", "")).strip():
+        qp = os.path.join(env_q, "active_queue.json") if os.path.isdir(env_q) else env_q
+        if os.path.lexists(os.path.join(os.path.dirname(qp), "STOP_QUEUE")):
+            return False
+        return _is_active_queue_json(qp) if os.path.lexists(qp) else True
     repo_h12 = _resolve_repo_h12(project_root)
     for qdir in _iter_queue_dirs(eff_env):
         q_chk = os.path.join(qdir, repo_h12) if repo_h12 else qdir
-        if _dir_has_any_entry(q_chk) or os.path.lexists(os.path.join(qdir, f"deferred_z2_{conv_id}.json")):
+        if os.path.lexists(os.path.join(qdir, f"deferred_z2_{conv_id}.json")) or _dir_has_any_entry(q_chk, conv_id):
             return True
     return False
 

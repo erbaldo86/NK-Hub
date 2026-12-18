@@ -172,7 +172,7 @@ _PROMPT_SHELL_HAZARD_RE = re.compile(
 )
 _AUTH_PY_TOK_RE = r'(?:"[^"\n\r;|&<>`]*?(?:python(?:3)?|py)(?:\.exe)?"|\'[^\'\n\r;|&<>`]*?(?:python(?:3)?|py)(?:\.exe)?\'|(?:[^\s"\';|&<>`]*?)(?:python(?:3)?|py)(?:\.exe)?)'
 _AUTH_SCRIPT_NAMES = (
-    r"(?:win32_2pc_engine|nk_session_handoff|ast_guard_validator|dast_sandbox_runner|"
+    r"(?:win32_2pc_engine|nk_session_handoff|nk_night_queue|ast_guard_validator|dast_sandbox_runner|"
     r"platform_runner|nk_transcript_tools|vibe_sprint_router|builder_mutation_gate|tensor_rsi|quality_baseline_manager)"
 )
 _AUTH_SCRIPT_TOK_RE = rf'(?:"(?:[^"\n\r;|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py"|\'(?:[^\'\n\r;|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py\'|(?:[^\s"\';|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py)'
@@ -510,7 +510,7 @@ _RO_BUILTIN_SKILL_TOOLS = frozenset(("read_file", "view_file"))
 _D4_LOCK_NAMES = frozenset({"tests_holdout_lock.json", "oracle_lock_holdout.json", "governance_lock.json", "tensor_rsi_lock.json", ".env", "id_rsa", "id_ed25519"})
 _D4_SENSITIVE_PARTS = frozenset({".ssh", ".aws", ".gnupg", "commit_train", "tensor_sessions", "nk_secret"})
 
-_DEPLOY_VERBS = frozenset(("gcloud",))
+_DEPLOY_VERBS = frozenset(("gcloud", "kubectl", "helm", "terraform"))
 _EXFIL_VERBS = frozenset(("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "start-bitstransfer", "certutil", "bitsadmin", "ssh", "scp", "gh", "nc", "ncat", "sftp", "ftp", "rsync", "rclone", "aws", "az", "gsutil", "nslookup"))
 _GIT_VAL_FLAGS = frozenset(("-c", "--config-env", "--attr-source", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path"))
 _GIT_BLOCKED_GLOBAL_FLAGS, _GIT_BLOCKED_GLOBAL_PREFIXES = frozenset(("--config-env", "--exec-path", "--upload-pack")), ("--config-env=", "--exec-path=", "--upload-pack=")

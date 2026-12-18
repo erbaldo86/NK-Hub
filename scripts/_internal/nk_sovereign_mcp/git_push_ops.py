@@ -93,7 +93,12 @@ def _validate_push_auth(repo_root: Path, cid: str) -> Optional[Dict[str, Any]]:
     gr = _pkg_attr("verify_session_grant", verify_session_grant)(repo_root, cid)
     if not gr.get("valid"):
         return _deny_push(repo_root, cid, f"grant_invalid:{gr.get('reason')}")
-    return _deny_push(repo_root, cid, "GIT_PUSH_TIER_B_AUTO_EXT_DENIED") if str(gr.get("allowed_tier") or "") == "TIER_B_AUTO_EXT" else None
+    tier_s = str(gr.get("allowed_tier") or "")
+    if tier_s == "TIER_B_AUTO_EXT":
+        return _deny_push(repo_root, cid, "GIT_PUSH_TIER_B_AUTO_EXT_DENIED")
+    if tier_s == "TIER_B_OVERNIGHT" or os.environ.get("NK_NIGHT_MODE", "").strip().lower() in ("1", "true", "yes"):
+        return _deny_push(repo_root, cid, "GIT_PUSH_TIER_B_OVERNIGHT_DENIED")
+    return None
 
 
 def _resolve_current_branch(

@@ -7,13 +7,13 @@ rsi_profile: "ste100_rsi"
 
 # Indice Skill O(1) (`SKILL_INDEX.md`)
 
-Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `20` script.
+Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `21` script.
 
 ## 1. Domini Funzionali (`DOM-01..DOM-05`)
 
 | ID | Nome | Skill Primaria | Skill | Script | Shard |
 | --- | --- | --- | --- | --- | --- |
-| DOM-01 | GOV_AND_ROUTING | NK-Orchestrator | 1 | 8 | `shards/DOM-01.json` |
+| DOM-01 | GOV_AND_ROUTING | NK-Orchestrator | 1 | 9 | `shards/DOM-01.json` |
 | DOM-02 | IDEATION_AND_ARCH | NK-System-Architect | 1 | 0 | `shards/DOM-02.json` |
 | DOM-03 | BUILD_AND_HEAL | NK-Python-Async-Builder | 1 | 3 | `shards/DOM-03.json` |
 | DOM-04 | AUDIT_DAST_AND_RCA | NK-Security-Auditor | 2 | 6 | `shards/DOM-04.json` |

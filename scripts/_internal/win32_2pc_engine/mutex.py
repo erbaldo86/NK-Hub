@@ -12,9 +12,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
 from _internal.nk_common.nvme_storage_guards import (
+    assert_lock_order_for_mutex,
     clear_win32_last_error as _common_clear_win32_last_error,
     is_win32_handle_valid,
     prepare_posix_lock_path,
+    register_held_mutex,
+    unregister_held_mutex,
 )
 
 from . import constants as _consts
@@ -107,6 +110,7 @@ class Win32NamedMutex:
 
     def acquire(self) -> None:
         """Acquisisce in modo rientrante l'handle e la proprieta del mutex con verifica thread."""
+        assert_lock_order_for_mutex(self.name)
         k32 = _consts._get_active_kernel32()
         if self.acquired:
             curr_tid = threading.get_ident() if k32 is None else k32.GetCurrentThreadId()
@@ -116,6 +120,7 @@ class Win32NamedMutex:
             return
         if k32 is None:
             self._acquire_posix()
+            register_held_mutex(self.name)
             return
         current_thread = k32.GetCurrentThreadId()
         _clear_win32_last_error()
@@ -131,6 +136,7 @@ class Win32NamedMutex:
             is_abandoned = wait_res == _consts.WAIT_ABANDONED_0
             self.acquired, self.abandoned, self.abandoned_recovered = True, is_abandoned, is_abandoned
             self._owning_thread_id, self._reentry_depth = current_thread, 1
+            register_held_mutex(self.name)
         elif wait_res == _consts.WAIT_TIMEOUT:
             self._cleanup_handle()
             raise Win32LockTimeoutError(f"Timed out after {self.timeout_ms}ms waiting for mutex '{self.name}'")
@@ -171,6 +177,7 @@ class Win32NamedMutex:
                     pass
         finally:
             self.acquired, self._reentry_depth, self._owning_thread_id, self.handle = False, 0, None, None
+            unregister_held_mutex(self.name)
 
     def release(self) -> None:
         """Rilascia il mutex verificando la profondita di rientranza e l'affinita del thread."""
@@ -194,6 +201,7 @@ class Win32NamedMutex:
         finally:
             self.acquired, self._reentry_depth, self._owning_thread_id = False, 0, None
             self._cleanup_handle()
+            unregister_held_mutex(self.name)
 
     def _cleanup_handle(self) -> None:
         """Chiude l'handle nativo del kernel."""

@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import hashlib, hmac, json, math, os, re, stat, sys, threading, time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common import NK_LOCK_FILENAMES
 from _internal.nk_common.command_ledger import _create_report_key_exclusive, _read_report_key_bytes
@@ -29,7 +30,7 @@ from _internal.nk_common.io import (
 )
 from _internal.nk_common.nvme_storage_guards import (  # noqa: F401
     FailClosedNamedMutex, create_or_open_named_mutex, get_named_mutex_name,
-    release_win32_mutex, repo_path_hash12, resolve_local_appdata_dir,
+    is_repo_batch_lock_held, release_win32_mutex, repo_path_hash12, resolve_local_appdata_dir,
 )
 
 _SCAN_IGNORED_PARTS = frozenset({"__pycache__", ".pytest_cache", ".git", ".staging", ".wal"})
@@ -42,9 +43,16 @@ _ORIG_IS_REPARSE_ENTRY = is_reparse_entry
 
 _QUEUE_DOMAIN = b"nk-queue-v1:"
 _KEY_MUTEX, _WAIT_MS, _MAX_PROMO = "Local\\NK_SessionGrantHmacKey", 5000, 100
-_STATUSES = frozenset(("IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "COMPLETED", "FAILED", "REVOKED"))
-_TERMINAL_STATUSES = frozenset(("COMPLETED", "FAILED", "REVOKED"))
+_STATUSES = frozenset(("IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "PAUSED_LS_UNREACHABLE", "COMPLETED", "FAILED", "REVOKED", "STOPPED"))
+_TERMINAL_STATUSES = frozenset(("COMPLETED", "FAILED", "REVOKED", "STOPPED"))
+_PAUSED_STATUSES = frozenset(("PAUSED_TIER_C", "PAUSED_COMPACT", "PAUSED_LS_UNREACHABLE"))
+_SCHEMA_VERSIONS = frozenset(("v1", "v2"))
+_JOB_STATUSES = frozenset(("PENDING", "RUNNING", "COMPLETED", "FAILED", "PAUSED_TIER_C", "SKIPPED"))
+_QUEUE_MODES = frozenset(("A", "B", "AUTO"))
+_DEFAULT_JOB_TIMEOUT_S = 900
+_MAX_BATCH_SPAWNS = 10
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_NIGHT_BRANCH_RE = re.compile(r"^night/[A-Za-z0-9_-]{1,64}$")
 
 def clear_lf_sha256_cache() -> None:
     """Svuota la cache memoizzata (path, mtime_ns, size) -> lf_sha256."""
@@ -449,19 +457,77 @@ def _validate_queue_promo_bounds(raw: Mapping[str, Any]) -> Tuple[int, int]:
         raise ValueError(f"used_promotions ({used_p}) > max_promotions ({max_p})")
     return used_p, max_p
 
+def _normalize_queued_job_v2(raw_job: Mapping[str, Any]) -> Dict[str, Any]:
+    if not isinstance(raw_job, Mapping):
+        raise ValueError("Ogni elemento jobs V2 deve essere un mapping")
+    jid = str(raw_job.get("job_id") or "").strip()
+    lid = str(raw_job.get("lane_id") or jid).strip()
+    if not _ID_RE.fullmatch(jid) or not _ID_RE.fullmatch(lid):
+        raise ValueError(f"job_id/lane_id V2 non validi: job_id={jid!r}, lane_id={lid!r}")
+    jst = str(raw_job.get("status") or "PENDING").strip().upper()
+    if jst not in _JOB_STATUSES:
+        raise ValueError(f"Stato job V2 non valido: {jst!r}")
+    to_s = _check_int(raw_job.get("job_timeout_s", _DEFAULT_JOB_TIMEOUT_S), 30, 3600, "job_timeout_s")
+    max_r = _check_int(raw_job.get("max_retries", 2), 0, 5, "max_retries")
+    return {
+        "job_id": jid, "lane_id": lid, "prompt": str(raw_job.get("prompt") or ""),
+        "repo_root": str(raw_job.get("repo_root") or ""), "target_branch": str(raw_job.get("target_branch") or ""),
+        "job_timeout_s": to_s, "max_retries": max_r, "status": jst,
+        "worker_cid": str(raw_job.get("worker_cid") or ""), "tier": str(raw_job.get("tier") or ""), "summary": str(raw_job.get("summary") or ""),
+    }
+
+def _normalize_jobs_list_v2(raw_jobs: Any) -> List[Dict[str, Any]]:
+    if raw_jobs is None:
+        return []
+    if not isinstance(raw_jobs, (list, tuple)):
+        raise ValueError("jobs V2 deve essere list/tuple")
+    seen_ids: set[str] = set()
+    out: List[Dict[str, Any]] = []
+    for item in raw_jobs:
+        norm_j = _normalize_queued_job_v2(item)
+        if norm_j["job_id"] in seen_ids:
+            raise ValueError(f"job_id V2 duplicato: {norm_j['job_id']!r}")
+        seen_ids.add(norm_j["job_id"])
+        out.append(norm_j)
+    return out
+
 def _normalize_queue_state(raw: Mapping[str, Any]) -> Dict[str, Any]:
-    if not isinstance(raw, Mapping) or str(raw.get("schema_version") or "v1") != "v1":
-        raise ValueError("schema_version coda deve essere 'v1'")
+    if not isinstance(raw, Mapping):
+        raise ValueError("Payload coda deve essere un mapping")
+    sv = str(raw.get("schema_version") or "v1").strip().lower()
+    if sv not in _SCHEMA_VERSIONS:
+        raise ValueError("schema_version coda deve essere 'v1' o 'v2'")
     qid, cid = str(raw.get("queue_id") or "").strip(), str(raw.get("conv_id") or "").strip()
     wave, status = str(raw.get("active_wave") or "W1").strip() or "W1", str(raw.get("status") or "IDLE").strip().upper()
     if not (1 <= len(qid) <= 64) or not _ID_RE.fullmatch(cid) or len(wave) > 32 or status not in _STATUSES:
         raise ValueError(f"Metadati coda non validi: qid={qid!r}, cid={cid!r}, status={status!r}")
     used_p, max_p = _validate_queue_promo_bounds(raw)
-    return {
-        "schema_version": "v1", "queue_id": qid, "conv_id": cid, "active_wave": wave, "status": status,
-        "pending_lanes": _norm_lanes(raw.get("pending_lanes"), "pending_lanes"), "completed_lanes": _norm_lanes(raw.get("completed_lanes"), "completed_lanes"),
+    v2_keys = ("jobs", "mode", "branch", "job_timeout_s", "spawn_count", "max_spawns_per_batch")
+    has_v2 = sv == "v2" or any(k in raw for k in v2_keys)
+    jobs = _normalize_jobs_list_v2(raw.get("jobs")) if has_v2 else []
+    pend = _norm_lanes(raw.get("pending_lanes"), "pending_lanes")
+    if has_v2 and not pend and "pending_lanes" not in raw and jobs:
+        pend = [j["lane_id"] for j in jobs if j["status"] in ("PENDING", "RUNNING", "PAUSED_TIER_C")]
+    out: Dict[str, Any] = {
+        "schema_version": sv, "queue_id": qid, "conv_id": cid, "active_wave": wave, "status": status,
+        "pending_lanes": pend, "completed_lanes": _norm_lanes(raw.get("completed_lanes"), "completed_lanes"),
         "failed_lanes": _norm_lanes(raw.get("failed_lanes"), "failed_lanes"), "used_promotions": used_p, "max_promotions": max_p, "updated_at": _check_ts(raw.get("updated_at")),
     }
+    if has_v2:
+        mode = str(raw.get("mode") or "AUTO").strip().upper()
+        if mode not in _QUEUE_MODES:
+            raise ValueError(f"Modalita coda non valida: {mode!r}")
+        branch = str(raw.get("branch") or "").strip()
+        if branch and not _NIGHT_BRANCH_RE.fullmatch(branch):
+            raise ValueError(f"Branch night non valido: {branch!r}")
+        out.update({
+            "mode": mode, "branch": branch,
+            "job_timeout_s": _check_int(raw.get("job_timeout_s", _DEFAULT_JOB_TIMEOUT_S), 30, 3600, "job_timeout_s"),
+            "spawn_count": _check_int(raw.get("spawn_count", 0), 0, _MAX_BATCH_SPAWNS, "spawn_count"),
+            "max_spawns_per_batch": _check_int(raw.get("max_spawns_per_batch", _MAX_BATCH_SPAWNS), 1, _MAX_BATCH_SPAWNS, "max_spawns_per_batch"),
+            "jobs": jobs,
+        })
+    return out
 
 def _queue_hmac(env: Mapping[str, Any], key_bytes: bytes) -> str:
     return hmac.new(key_bytes, _QUEUE_DOMAIN + canonical_json_bytes({k: v for k, v in env.items() if k != "queue_hmac"}), hashlib.sha256).hexdigest()
@@ -494,19 +560,60 @@ def _read_env_unlocked(qp: Path, h12: str, kp: Optional[Union[str, Path]], *, re
     retries = {str(k): int(v) for k, v in raw_ret.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
     return _normalize_queue_state(raw), retries, str(raw.get("pause_reason") or "")
 
+@contextmanager
+def _acquire_queue_lock(repo_root: Union[str, Path]) -> Iterator[Tuple[str, Path]]:
+    h12, m_name = _queue_ctx(repo_root)
+    if is_repo_batch_lock_held(repo_root):
+        raise RuntimeError("LOCK_ORDER_VIOLATION: NK_RepoBatchLock must be released before acquiring NK_QueueLock")
+    with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
+        yield h12, resolve_queue_path(repo_root)
+
+def resolve_stop_queue_sentinel_path(repo_root: Union[str, Path]) -> Path:
+    """Restituisce il percorso del file sentinella STOP_QUEUE sotto la directory coda."""
+    qp = resolve_queue_path(repo_root)
+    _assert_no_reparse((qp.parent, qp.parent / "STOP_QUEUE"))
+    return qp.parent / "STOP_QUEUE"
+
+def is_stop_queue_requested(repo_root: Union[str, Path]) -> bool:
+    """True se esiste il file sentinella STOP_QUEUE nella directory coda o nella root del repo."""
+    try:
+        sp = resolve_stop_queue_sentinel_path(repo_root)
+        if sp.is_file() and not is_reparse_entry(sp):
+            return True
+    except OSError:
+        return True
+    repo_sp = Path(repo_root).resolve() / "STOP_QUEUE"
+    return (repo_sp.exists() and not is_reparse_entry(repo_sp)) or is_reparse_entry(repo_sp)
+
+def write_stop_queue_sentinel(repo_root: Union[str, Path], reason: str = "user_stop") -> Path:
+    """Scrive atomicamente il file sentinella STOP_QUEUE per arrestare la coda notturna."""
+    sp = resolve_stop_queue_sentinel_path(repo_root)
+    payload = {"stop_queue": True, "reason": str(reason or "user_stop"), "requested_at": time.time()}
+    ok, err = atomic_write_json(sp, payload, sort_keys=True, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+    if not ok:
+        raise OSError(f"Scrittura STOP_QUEUE fallita: {err}")
+    return sp
+
+def clear_stop_queue_sentinel(repo_root: Union[str, Path]) -> bool:
+    """Rimuove il file sentinella STOP_QUEUE dalla directory coda se presente."""
+    removed = False
+    for cand in (resolve_stop_queue_sentinel_path(repo_root), Path(repo_root).resolve() / "STOP_QUEUE"):
+        if cand.exists() and not is_reparse_entry(cand):
+            cand.unlink(missing_ok=True)
+            removed = True
+    return removed
+
 def save_queue_state(repo_root: Union[str, Path], state: Mapping[str, Any], *, key_path: Optional[Union[str, Path]] = None, lane_retries: Optional[Mapping[str, int]] = None, pause_reason: str = "") -> Dict[str, Any]:
-    """Salva e firma HMAC-SHA256 lo stato AutonomousQueueStateV1 sotto Named Mutex."""
+    """Salva e firma HMAC-SHA256 lo stato AutonomousQueueStateV1/V2 sotto Named Mutex."""
     norm = _normalize_queue_state(state)
     retries = {str(k): int(v) for k, v in (lane_retries or {}).items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
-    h12, m_name = _queue_ctx(repo_root)
-    with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
-        return _write_env_unlocked(resolve_queue_path(repo_root), h12, norm, retries, pause_reason, key_path, repo_root=repo_root)
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        return _write_env_unlocked(qp, h12, norm, retries, pause_reason, key_path, repo_root=repo_root)
 
 def load_queue_state(repo_root: Union[str, Path], conv_id: Optional[str] = None, *, key_path: Optional[Union[str, Path]] = None) -> Optional[Dict[str, Any]]:
     """Carica e verifica HMAC active_queue.json (None se assente, ValueError se manomesso)."""
-    h12, m_name = _queue_ctx(repo_root)
-    with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
-        parsed = _read_env_unlocked(resolve_queue_path(repo_root), h12, key_path, repo_root=repo_root)
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        parsed = _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)
     if parsed is None or (conv_id is not None and parsed[0]["conv_id"] != str(conv_id).strip()):
         return None
     return parsed[0]
@@ -520,6 +627,11 @@ def _next_queue_status(pend: List[str], fail: List[str]) -> str:
         return "RUNNING"
     return "FAILED" if fail else "COMPLETED"
 
+def _sync_job_outcome(st: Dict[str, Any], lane: str, job_status: str) -> None:
+    for job in st.get("jobs") or ():
+        if isinstance(job, dict) and job.get("lane_id") == lane:
+            job["status"] = job_status
+
 def _apply_outcome(st: Dict[str, Any], retries: Dict[str, int], lane: str, out_s: str, max_ret: int, inc_p: bool) -> None:
     pend, comp, fail = list(st["pending_lanes"]), list(st["completed_lanes"]), list(st["failed_lanes"])
     if lane not in pend:
@@ -529,6 +641,7 @@ def _apply_outcome(st: Dict[str, Any], retries: Dict[str, int], lane: str, out_s
         if lane not in comp:
             comp.append(lane)
         retries.pop(lane, None)
+        _sync_job_outcome(st, lane, "COMPLETED")
         if inc_p:
             if int(st["used_promotions"]) >= int(st["max_promotions"]):
                 raise ValueError("Quota max_promotions esaurita")
@@ -540,19 +653,46 @@ def _apply_outcome(st: Dict[str, Any], retries: Dict[str, int], lane: str, out_s
             pend.remove(lane)
             if lane not in fail:
                 fail.append(lane)
+            _sync_job_outcome(st, lane, "FAILED")
         st["status"] = _next_queue_status(pend, fail)
     else:
         raise ValueError(f"Outcome non valido: {out_s!r}")
     st["pending_lanes"], st["completed_lanes"], st["failed_lanes"], st["updated_at"] = pend, comp, fail, time.time()
 
 def _with_verified_queue(repo_root: Union[str, Path], key_path: Optional[Union[str, Path]], fn: Callable[[Dict[str, Any], Dict[str, int], str], Tuple[Dict[str, Any], Dict[str, int], str]]) -> Dict[str, Any]:
-    h12, m_name, qp = *_queue_ctx(repo_root), resolve_queue_path(repo_root)
-    with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
+    with _acquire_queue_lock(repo_root) as (h12, qp):
         if (parsed := _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)) is None:
             raise ValueError("Coda autonoma assente")
         return _write_env_unlocked(qp, h12, *fn(*parsed), key_path, repo_root=repo_root)
 
-def advance_queue_lane(repo_root: Union[str, Path], lane_id: str, outcome: str = "completed", *, max_retries: int = 2, increment_promotion: bool = False, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+def _archive_unlocked(qp: Path, h12: str, st: Dict[str, Any], retries: Dict[str, int], reason: str, key_path: Optional[Union[str, Path]], repo_root: Union[str, Path]) -> Path:
+    arch_dir = qp.parent / "queue_archives"
+    _assert_no_reparse((qp.parent, arch_dir))
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    ts_i = int(time.time())
+    arch_path = arch_dir / f"{st['queue_id']}_{ts_i}.json"
+    if arch_path.exists():
+        arch_path = arch_dir / f"{st['queue_id']}_{time.time_ns()}.json"
+    kb = _read_report_key_bytes(_ensure_hmac_key(key_path, repo_root=repo_root))
+    env = {**st, "repo_hash12": h12, "lane_retries": dict(retries), "pause_reason": str(reason or ""), "archived_at": time.time()}
+    env["queue_hmac"] = _queue_hmac(env, kb)
+    ok, err = atomic_write_json(arch_path, env, sort_keys=True, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+    if not ok:
+        raise OSError(f"Archiviazione coda fallita: {err}")
+    qp.unlink(missing_ok=True)
+    return arch_path
+
+def archive_queue_state(repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
+    """Archivia in queue_archives/ la coda terminale firmata HMAC e rimuove active_queue.json."""
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        if (parsed := _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)) is None:
+            return None
+        st, ret, reason = parsed
+        if st["status"] not in _TERMINAL_STATUSES:
+            raise ValueError(f"Impossibile archiviare coda non terminale: {st['status']}")
+        return _archive_unlocked(qp, h12, st, ret, reason, key_path, repo_root)
+
+def advance_queue_lane(repo_root: Union[str, Path], lane_id: str, outcome: str = "completed", *, max_retries: int = 2, increment_promotion: bool = False, auto_archive: bool = False, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """Avanza o gestisce retry limitati (<=max_retries) su una lane della coda verificata."""
     if not (clean_lane := str(lane_id or "").strip()):
         raise ValueError("lane_id obbligatorio")
@@ -561,7 +701,10 @@ def advance_queue_lane(repo_root: Union[str, Path], lane_id: str, outcome: str =
             raise ValueError(f"Coda non avanzabile in stato {st['status']}")
         _apply_outcome(st, retries, clean_lane, str(outcome or "completed").strip().lower(), max_retries, increment_promotion)
         return st, retries, reason
-    return _with_verified_queue(repo_root, key_path, _step)
+    res = _with_verified_queue(repo_root, key_path, _step)
+    if auto_archive and res.get("status") in _TERMINAL_STATUSES:
+        archive_queue_state(repo_root, key_path=key_path)
+    return res
 
 def _pause_queue(repo_root: Union[str, Path], target_status: str, reason: str, default_reason: str, key_path: Optional[Union[str, Path]]) -> Dict[str, Any]:
     def _step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
@@ -578,6 +721,10 @@ def pause_queue_compact(repo_root: Union[str, Path], reason: str = "context_satu
     """Sospende la coda in PAUSED_COMPACT per compattazione contesto firmando atomicamente."""
     return _pause_queue(repo_root, "PAUSED_COMPACT", reason, "context_saturation_compact", key_path)
 
+def pause_queue_ls_unreachable(repo_root: Union[str, Path], reason: str = "ls_unreachable", *, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Sospende la coda in PAUSED_LS_UNREACHABLE in attesa di ripresa umana."""
+    return _pause_queue(repo_root, "PAUSED_LS_UNREACHABLE", reason, "ls_unreachable", key_path)
+
 def resume_queue_compact(repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """Riprende la coda solo da PAUSED_COMPACT a RUNNING o COMPLETED azzerando pause_reason."""
     def _resume_step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
@@ -586,10 +733,52 @@ def resume_queue_compact(repo_root: Union[str, Path], *, key_path: Optional[Unio
         return {**st, "status": "RUNNING" if st.get("pending_lanes") else "COMPLETED", "updated_at": time.time()}, ret, ""
     return _with_verified_queue(repo_root, key_path, _resume_step)
 
+def _skip_paused_lane(st: Dict[str, Any], lane_id: Optional[str]) -> Dict[str, Any]:
+    pend, fail = list(st["pending_lanes"]), list(st["failed_lanes"])
+    target = str(lane_id or "").strip() or (pend[0] if pend else "")
+    if target and target in pend:
+        pend.remove(target)
+        if target not in fail:
+            fail.append(target)
+        _sync_job_outcome(st, target, "SKIPPED")
+    next_st = _next_queue_status(pend, fail)
+    return {**st, "pending_lanes": pend, "failed_lanes": fail, "status": next_st, "updated_at": time.time()}
+
+def resume_queue_tier_c(repo_root: Union[str, Path], *, lane_id: Optional[str] = None, skip_lane: bool = False, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Riprende la coda da PAUSED_TIER_C (opzionalmente saltando la lane bloccata)."""
+    def _step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
+        if st["status"] != "PAUSED_TIER_C":
+            raise ValueError(f"Impossibile riprendere da stato {st['status']} (richiesto PAUSED_TIER_C)")
+        nxt = _skip_paused_lane(st, lane_id) if skip_lane else {**st, "status": _next_queue_status(list(st["pending_lanes"]), list(st["failed_lanes"])), "updated_at": time.time()}
+        return nxt, ret, ""
+    return _with_verified_queue(repo_root, key_path, _step)
+
+def resume_queue(repo_root: Union[str, Path], *, lane_id: Optional[str] = None, skip_lane: bool = False, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Riprende la coda da uno stato PAUSED_* verso RUNNING/COMPLETED azzerando pause_reason."""
+    def _step(st: Dict[str, Any], ret: Dict[str, int], _old: str) -> Tuple[Dict[str, Any], Dict[str, int], str]:
+        if st["status"] not in _PAUSED_STATUSES:
+            raise ValueError(f"Impossibile riprendere da stato {st['status']} (richiesto stato PAUSED_*)")
+        if skip_lane:
+            return _skip_paused_lane(st, lane_id), ret, ""
+        nxt = _next_queue_status(list(st["pending_lanes"]), list(st["failed_lanes"]))
+        return {**st, "status": nxt, "updated_at": time.time()}, ret, ""
+    return _with_verified_queue(repo_root, key_path, _step)
+
+def stop_queue(repo_root: Union[str, Path], reason: str = "stop_queue_sentinel", *, key_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Scrive STOP_QUEUE e marca l'eventuale coda attiva come STOPPED sotto mutex."""
+    sp = write_stop_queue_sentinel(repo_root, reason=reason)
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        if (parsed := _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)) is None:
+            return {"status": "STOPPED", "stop_queue_path": str(sp), "active_queue": False}
+        st, ret, _old = parsed
+        if st["status"] in _TERMINAL_STATUSES:
+            return {**st, "stop_queue_path": str(sp), "active_queue": True}
+        upd = {**st, "status": "STOPPED", "updated_at": time.time()}
+        return {**_write_env_unlocked(qp, h12, upd, ret, str(reason or "stop_queue_sentinel"), key_path, repo_root=repo_root), "stop_queue_path": str(sp)}
+
 def flush_queue_sync(repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None) -> bool:
     """Esegue swap atomico con fsync sincrono sullo stato coda corrente (<400ms)."""
-    h12, m_name, qp = *_queue_ctx(repo_root), resolve_queue_path(repo_root)
-    with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
+    with _acquire_queue_lock(repo_root) as (h12, qp):
         if (parsed := _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)) is None:
             return False
         _write_env_unlocked(qp, h12, *parsed, key_path, repo_root=repo_root)

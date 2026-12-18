@@ -422,11 +422,13 @@ class AutonomousQueueStateV1(BaseModel):
 
     model_config = _STRICT_CFG
 
-    schema_version: Literal["v1"] = "v1"
+    schema_version: Literal["v1", "v2"] = "v1"
     queue_id: str = Field(min_length=1, max_length=64)
     conv_id: _ConvIdStr
     active_wave: str = Field(default="W1", max_length=32)
-    status: Literal["IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "COMPLETED", "FAILED", "REVOKED"] = "IDLE"
+    status: Literal[
+        "IDLE", "RUNNING", "PAUSED_TIER_C", "PAUSED_COMPACT", "PAUSED_LS_UNREACHABLE", "COMPLETED", "FAILED", "REVOKED", "STOPPED"
+    ] = "IDLE"
     pending_lanes: _StrictTuple[str] = Field(default_factory=tuple)
     completed_lanes: _StrictTuple[str] = Field(default_factory=tuple)
     failed_lanes: _StrictTuple[str] = Field(default_factory=tuple)
@@ -439,6 +441,38 @@ class AutonomousQueueStateV1(BaseModel):
         if self.used_promotions > self.max_promotions:
             raise ValueError("used_promotions non puo superare max_promotions")
         return self
+
+
+class QueuedJobV2(BaseModel):
+    """Singolo job tipizzato per coda autonoma Night-Shift V2."""
+
+    model_config = _STRICT_CFG
+
+    job_id: str = Field(min_length=1, max_length=64)
+    lane_id: str = Field(min_length=1, max_length=64)
+    prompt: str = ""
+    repo_root: str = ""
+    target_branch: str = ""
+    job_timeout_s: int = Field(default=900, ge=30, le=3600)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    status: Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "PAUSED_TIER_C", "SKIPPED"] = "PENDING"
+    worker_cid: str = ""
+    tier: str = ""
+    summary: str = ""
+
+
+class AutonomousQueueStateV2(AutonomousQueueStateV1):
+    """Stato coda autonoma V2 con lista job tipizzata, timeout e cap spawn."""
+
+    model_config = _STRICT_CFG
+
+    schema_version: Literal["v1", "v2"] = "v2"
+    mode: Literal["A", "B", "AUTO"] = "AUTO"
+    branch: str = ""
+    job_timeout_s: int = Field(default=900, ge=30, le=3600)
+    spawn_count: int = Field(default=0, ge=0, le=10)
+    max_spawns_per_batch: int = Field(default=10, ge=1, le=10)
+    jobs: _StrictTuple[QueuedJobV2] = Field(default_factory=tuple)
 
 
 class AutonomousQueueEnvelopeV1(AutonomousQueueStateV1):

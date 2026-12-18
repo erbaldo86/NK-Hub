@@ -37,7 +37,7 @@ _FAST_RO_PATH_KEYS = ("TargetFile", "target_file", "Path", "path", "AbsolutePath
 _FAST_RO_UNSAFE_KEYS = ("CommandLine", "command_line", "command", "cmd", "Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "ReplacementChunks", "replacement_chunks", "new_string", "new_str", "ServerName", "server_name", "serverName", "ToolName", "mcp_tool_name", "mcpToolName")
 _FAST_RO_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "glob", "Query", "query")
 _FAST_D4_MARKERS = (".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock", "nk_tracking", "commit_train", "tensor_sessions", "appdata", "nk_holdout", "nk proget/online", "%temp%", "%tmp%", "%userprofile%", "%localappdata%", "%appdata%", "%home%", "%homedrive%", "%homepath%", "%systemroot%", "%windir%", "%comspec%", "~", "$env:", "${env:", "$home", "$(", "../", "..\\", "/..", "\\..", ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env")
-_FAST_EX06_ENV = ("NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT", "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH")
+_FAST_EX06_ENV = ("NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT", "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH", "NK_NIGHT_MODE", "NK_NIGHT_WORKER_ROLE")
 _CID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
 
 def _evict_prod_nkc_mod(stg_nkc_dir: str) -> None:

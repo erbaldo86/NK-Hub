@@ -488,7 +488,7 @@ def _has_verified_human_grant(project_root: Union[str, Path], conv_id: str) -> T
     res = verify_session_grant(project_root, conv_id)
     if res.get("valid") is not True:
         return False, str(res.get("reason") or "invalid_session_grant")
-    if res.get("allowed_tier") == "TIER_B_AUTO_EXT":
+    if res.get("allowed_tier") in ("TIER_B_AUTO_EXT", "TIER_B_OVERNIGHT"):
         return False, "auto_ext_grant_not_allowed"
     grant_obj = res.get("grant")
     if isinstance(grant_obj, Mapping) and grant_obj.get("auto_granted") is True:

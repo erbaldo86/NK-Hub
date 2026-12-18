@@ -28,7 +28,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "primary_skill": "NK-Orchestrator", "skills": ["NK-Orchestrator"],
         "scripts": [
             "adr_engine.py", "nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py",
-            "nk_hook_gate.py", "nk_sovereign_mcp.py", "tensor_rsi.py",
+            "nk_hook_gate.py", "nk_sovereign_mcp.py", "nk_night_queue.py", "tensor_rsi.py",
             "schemas/nk_ipc_contracts.py", "schemas/test_grid_contracts.py",
         ],
         "keywords": [

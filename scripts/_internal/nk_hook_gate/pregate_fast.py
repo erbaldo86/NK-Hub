@@ -56,6 +56,7 @@ _PREGATE_EX06_ENV = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT",
     "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH",
     "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH",
+    "NK_NIGHT_MODE", "NK_NIGHT_WORKER_ROLE",
 )
 
 
@@ -593,6 +594,25 @@ def _pregate_resolve_hooks_dir() -> Optional[str]:
 
 from _internal.nk_hook_gate.pregate_stop import (  # noqa: F401
     _STOP_CERT_FAST_RE, _STOP_CERT_HINTS, _dir_has_any_entry, _emit_stop_allow,
-    _parse_stop_bool, _pregate_stop_cid, _stop_extract_meta, _stop_extract_msg,
+    _has_pending_queue_or_deferred, _iter_queue_dirs, _parse_stop_bool, _pregate_stop_cid,
+    _resolve_repo_h12, _stop_extract_meta, _stop_extract_msg,
     _stop_has_pending_queue_or_tp, _stop_is_early_allow, _stop_needs_slow_path, _try_pregate_stop_fast,
 )
+
+
+def has_stop_queue_sentinel(
+    project_root: Optional[str] = None, env: Optional[Mapping[str, str]] = None,
+) -> bool:
+    """True se esiste il file sentinella STOP_QUEUE nel workspace o nelle directory coda."""
+    eff_env = os.environ if env is None else env
+    if project_root and os.path.lexists(os.path.join(project_root, "STOP_QUEUE")):
+        return True
+    if env_q := str(eff_env.get("NK_AUTONOMOUS_QUEUE_PATH", "")).strip():
+        q_parent = env_q if os.path.isdir(env_q) else os.path.dirname(env_q)
+        if q_parent and os.path.lexists(os.path.join(q_parent, "STOP_QUEUE")):
+            return True
+    repo_h12 = _resolve_repo_h12(project_root)
+    for qdir in _iter_queue_dirs(eff_env):
+        if os.path.lexists(os.path.join(qdir, repo_h12, "STOP_QUEUE") if repo_h12 else os.path.join(qdir, "STOP_QUEUE")):
+            return True
+    return False

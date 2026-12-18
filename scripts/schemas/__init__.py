@@ -164,9 +164,9 @@ def __dir__() -> List[str]:
 
 
 from .nk_ipc_contracts import (  # noqa: E402
-    AutonomousQueueEnvelopeV1, AutonomousQueueStateV1, BrokerPromotionRequestV1, ExecutionModeLiteral,
+    AutonomousQueueEnvelopeV1, AutonomousQueueStateV1, AutonomousQueueStateV2, BrokerPromotionRequestV1, ExecutionModeLiteral,
     FaultCandidate, IPCPointerReturn, MetaPromptFSMStateLiteral, MetaPromptGateContract,
-    MetaPromptGateModeLiteral, OchiaiDiagnosticPayload, ReportSignatureV1,
+    MetaPromptGateModeLiteral, OchiaiDiagnosticPayload, QueuedJobV2, ReportSignatureV1,
     RoutingIntentContract, RSIDefectVector, RSIIterationRecord, RSISessionReport, SessionAuthGrantV1,
     SovereignMCPReceiptV1, TierClassificationResultV1, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict,
 )
@@ -187,14 +187,14 @@ sys.modules.setdefault("scripts.schemas.dual_ledgers", sys.modules[__name__])
 
 __all__ = [
     "ActiveContinuationPayloadV2", "AutonomousQueueEnvelopeV1",
-    "AutonomousQueueStateV1", "BrokerPromotionRequestV1", "CANONICAL_GRID_IDS", "ContractSpec",
+    "AutonomousQueueStateV1", "AutonomousQueueStateV2", "BrokerPromotionRequestV1", "CANONICAL_GRID_IDS", "ContractSpec",
     "DomainShardContract", "EventType", "ExecutionModeLiteral", "FaultCandidate",
     "GovernorThresholds", "GridCapAuditReport", "GridIdLiteral", "GridSelectionPlan", "GridSpec", "GridTierCaps",
     "HandoffPayloadV2", "IPCPointerReturn", "ManifestCriticStateV1", "ManifestPentadPathsV1",
     "ManifestRSIStateV1", "ManifestTopologyV1", "MetaPromptFSMStateLiteral", "MetaPromptGateContract",
     "MetaPromptGateModeLiteral", "NKHandoffEnvelopeV2", "NKHandoffManifestV1",
     "OchiaiDiagnosticPayload", "PIDFileLock", "PassiveStandbyPayloadV2", "PatchNotesHeadV2", "ProgressEvent",
-    "ProgressLedger", "RegistryManifestContract", "RepoSnapshotV2", "ReportSignatureV1", "RequirementClauseV2",
+    "ProgressLedger", "QueuedJobV2", "RegistryManifestContract", "RepoSnapshotV2", "ReportSignatureV1", "RequirementClauseV2",
     "RoutingIntentContract", "RSIDefectVector", "RSIIterationRecord", "RSISessionReport",
     "RunTierLiteral", "SelectionModeLiteral", "SessionAuthGrantV1", "SkillFrontmatterContract",
     "SovereignMCPReceiptV1", "StagingEntryV2", "StagingFileDiffV2", "TaskDAGNode",

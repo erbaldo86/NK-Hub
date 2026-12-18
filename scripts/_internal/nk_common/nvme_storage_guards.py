@@ -31,6 +31,73 @@ _DRIVE_K32_CACHE: Any = None
 _DRIVE_CLOUD_CACHE: Dict[str, bool] = {}
 _POSIX_LOCKS_GUARD = threading.Lock()
 _POSIX_LOCKS: Dict[str, Tuple[int, int, int]] = {}
+_HELD_MUTEX_TL = threading.local()
+
+
+def _held_mutex_counts() -> Dict[str, int]:
+    counts = getattr(_HELD_MUTEX_TL, "counts", None)
+    if counts is None:
+        counts = {}
+        _HELD_MUTEX_TL.counts = counts
+    return counts
+
+
+def register_held_mutex(name: str) -> None:
+    """Registra l'acquisizione per-thread del mutex nominato."""
+    clean = str(name or "").strip()
+    if not clean:
+        return
+    counts = _held_mutex_counts()
+    counts[clean] = counts.get(clean, 0) + 1
+
+
+def unregister_held_mutex(name: str) -> None:
+    """Rimuove o decrementa il conteggio per-thread del mutex nominato."""
+    clean = str(name or "").strip()
+    if not clean:
+        return
+    counts = _held_mutex_counts()
+    cur = counts.get(clean, 0)
+    if cur <= 1:
+        counts.pop(clean, None)
+    else:
+        counts[clean] = cur - 1
+
+
+def get_held_mutex_names() -> Tuple[str, ...]:
+    """Restituisce i nomi dei mutex attualmente detenuti dal thread corrente."""
+    return tuple(_held_mutex_counts().keys())
+
+
+def _is_mutex_kind_held(marker: str, expected_name: Optional[str] = None) -> bool:
+    held = _held_mutex_counts()
+    if expected_name:
+        return held.get(expected_name, 0) > 0
+    return any(marker in k for k in held)
+
+
+def is_repo_batch_lock_held(repo_root: Optional[Union[str, Path]] = None) -> bool:
+    """True se il thread corrente detiene un lock NK_RepoBatchLock."""
+    exp = get_repo_batch_mutex_name(repo_root) if repo_root is not None else None
+    if exp and _is_mutex_kind_held("NK_RepoBatchLock_", exp):
+        return True
+    return _is_mutex_kind_held("NK_RepoBatchLock_")
+
+
+def is_queue_lock_held(repo_root: Optional[Union[str, Path]] = None) -> bool:
+    """True se il thread corrente detiene un lock NK_QueueLock."""
+    exp = f"Local\\NK_QueueLock_{repo_path_hash12(repo_root)}" if repo_root is not None else None
+    if exp and _is_mutex_kind_held("NK_QueueLock_", exp):
+        return True
+    return _is_mutex_kind_held("NK_QueueLock_")
+
+
+def assert_lock_order_for_mutex(mutex_name: str) -> None:
+    """Impone l'ordine gerarchico anti-deadlock Win32 tra NK_QueueLock e NK_RepoBatchLock."""
+    if "NK_QueueLock_" in mutex_name and is_repo_batch_lock_held():
+        raise RuntimeError("LOCK_ORDER_VIOLATION: NK_RepoBatchLock must be released before acquiring NK_QueueLock")
+    if "NK_RepoBatchLock_" in mutex_name and is_queue_lock_held():
+        raise RuntimeError("LOCK_ORDER_VIOLATION: NK_QueueLock must be released before acquiring NK_RepoBatchLock")
 
 
 def clear_win32_last_error() -> None:
@@ -568,13 +635,16 @@ class FailClosedNamedMutex:
 
     def acquire(self) -> "FailClosedNamedMutex":
         """Acquisisce il mutex Win32 o POSIX in modalita fail-closed."""
+        assert_lock_order_for_mutex(self.mutex_name)
         if sys.platform != "win32":
             self._acquire_posix()
+            register_held_mutex(self.mutex_name)
             return self
         handle, ok, err = create_or_open_named_mutex(self.mutex_name, wait_ms=self.wait_ms)
         if ok and handle is not None:
             self._handle = int(handle)
             self._acquired = True
+            register_held_mutex(self.mutex_name)
             return self
         if err == "timeout":
             raise TimeoutError(f"Timeout acquisizione mutex {self.mutex_name} ({self.wait_ms}ms)")
@@ -582,13 +652,22 @@ class FailClosedNamedMutex:
 
     def release(self) -> None:
         """Rilascia il mutex acquisito."""
+        was_acquired = self._acquired
         if sys.platform != "win32":
-            self._release_posix()
+            try:
+                self._release_posix()
+            finally:
+                if was_acquired:
+                    unregister_held_mutex(self.mutex_name)
             return
-        if self._handle is not None:
-            release_win32_mutex(self._handle)
-            self._handle = None
-        self._acquired = False
+        try:
+            if self._handle is not None:
+                release_win32_mutex(self._handle)
+                self._handle = None
+        finally:
+            self._acquired = False
+            if was_acquired:
+                unregister_held_mutex(self.mutex_name)
 
     def __enter__(self) -> "FailClosedNamedMutex":
         return self.acquire()

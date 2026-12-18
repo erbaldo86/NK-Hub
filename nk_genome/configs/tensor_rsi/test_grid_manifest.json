@@ -107,7 +107,7 @@
         "scripts/_internal/ast_repo_mapper/**",
         "scripts/_internal/external_project_scaffolder/**"
       ],
-      "fast_files": ["tests/test_g3_fast.py", "tests/test_w5_redteam_boundary_fast.py", "tests/test_ws2_external_polyglot_e2e_fast.py", "tests/test_startup_optimization_fast.py"],
+      "fast_files": ["tests/test_g3_fast.py", "tests/test_w5_redteam_boundary_fast.py", "tests/test_ws2_external_polyglot_e2e_fast.py", "tests/test_startup_optimization_fast.py", "tests/test_wave3_night_queue_fast.py"],
       "integration_files": ["tests/test_g3_integration.py", "tests/test_ws2_external_polyglot_e2e_integration.py"],
       "stress_files": [],
       "fail_closed_full_grid": false

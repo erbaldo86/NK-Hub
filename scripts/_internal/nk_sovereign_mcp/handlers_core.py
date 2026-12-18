@@ -139,9 +139,11 @@ def _validate_lane_ops_request(
 
 
 def _read_queue_status_safe(repo_root: Path, cid: str) -> Dict[str, Any]:
-    from _internal.nk_common.oracle_lock import read_queue_status
+    from _internal.nk_common.oracle_lock import is_stop_queue_requested, read_queue_status
     try:
-        return dict(read_queue_status(repo_root, cid or None))
+        st = dict(read_queue_status(repo_root, cid or None))
+        st["stop_queue_requested"] = is_stop_queue_requested(repo_root)
+        return st
     except (OSError, ValueError) as exc:
         return {"available": False, "status": "ERROR", "error": str(exc)}
 
@@ -159,24 +161,49 @@ def _resolve_clamped_max_promotions(args: Mapping[str, Any], gr: Mapping[str, An
 def _build_queue_init_state(args: Mapping[str, Any], cid: str, lane: str, gr: Mapping[str, Any]) -> Dict[str, Any]:
     raw_p = args.get("pending_lanes")
     pend = [str(x).strip() for x in raw_p if str(x).strip()] if isinstance(raw_p, list) else ([lane] if lane else [])
-    return {
-        "schema_version": "v1", "queue_id": str(args.get("queue_id") or f"q_{cid}_{int(time.time())}").strip(),
+    raw_jobs = args.get("jobs")
+    sv = str(args.get("schema_version") or ("v2" if raw_jobs else "v1")).strip().lower()
+    st: Dict[str, Any] = {
+        "schema_version": sv, "queue_id": str(args.get("queue_id") or f"q_{cid}_{int(time.time())}").strip(),
         "conv_id": cid, "active_wave": str(args.get("active_wave") or "W1").strip(), "status": "RUNNING",
         "pending_lanes": pend, "max_promotions": _resolve_clamped_max_promotions(args, gr), "updated_at": time.time(),
     }
+    if sv == "v2" or isinstance(raw_jobs, list):
+        st["mode"] = str(args.get("mode") or "AUTO").strip().upper()
+        st["job_timeout_s"] = int(args.get("job_timeout_s") or 900)
+        if args.get("branch"):
+            st["branch"] = str(args["branch"]).strip()
+        if isinstance(raw_jobs, list):
+            st["jobs"] = list(raw_jobs)
+            if not pend and "pending_lanes" not in args:
+                del st["pending_lanes"]
+    return st
 
 
 def _exec_existing_queue_step(action: str, args: Mapping[str, Any], repo_root: Path, lane: str) -> Dict[str, Any]:
     from _internal.nk_common.oracle_lock import (
-        advance_queue_lane, pause_queue_compact, pause_queue_tier_c, resume_queue_compact,
+        advance_queue_lane, archive_queue_state, pause_queue_compact, pause_queue_tier_c,
+        resume_queue, resume_queue_compact, stop_queue,
     )
 
     if action == "queue_advance":
-        return advance_queue_lane(repo_root, lane, str(args.get("outcome") or "completed"), max_retries=int(args.get("max_retries", 2)), increment_promotion=bool(args.get("increment_promotion", False)))
+        return advance_queue_lane(
+            repo_root, lane, str(args.get("outcome") or "completed"),
+            max_retries=int(args.get("max_retries", 2)),
+            increment_promotion=bool(args.get("increment_promotion", False)),
+            auto_archive=bool(args.get("auto_archive", False)),
+        )
     if action == "queue_pause_compact":
         return pause_queue_compact(repo_root, reason=str(args.get("reason") or "context_compact_pause"))
     if action == "queue_resume_compact":
         return resume_queue_compact(repo_root)
+    if action == "queue_resume":
+        return resume_queue(repo_root, lane_id=lane or None, skip_lane=bool(args.get("skip_lane", False)))
+    if action == "queue_stop":
+        return stop_queue(repo_root, reason=str(args.get("reason") or "stop_queue_mcp"))
+    if action == "queue_archive":
+        arch_p = archive_queue_state(repo_root)
+        return {"archived": arch_p is not None, "archive_path": str(arch_p) if arch_p else ""}
     return pause_queue_tier_c(repo_root, reason=str(args.get("reason") or "tier_c_approval_required"))
 
 
@@ -185,7 +212,7 @@ def _dispatch_queue_mutation_step(action: str, args: Mapping[str, Any], repo_roo
 
     if action == "queue_init":
         q_out = save_queue_state(repo_root, _build_queue_init_state(args, cid, lane, gr))
-    elif load_queue_state(repo_root, cid) is None:
+    elif action != "queue_stop" and load_queue_state(repo_root, cid) is None:
         return build_signed_mcp_receipt(repo_root, tool_name="nk_queue_and_handoff", status="ERROR", conv_id=cid, lane_id=lane, tier="TIER_B", exit_code=1, reason="queue_missing_or_conv_mismatch")
     else:
         q_out = _exec_existing_queue_step(action, args, repo_root, lane)
@@ -467,7 +494,10 @@ def _handle_queue_and_handoff(args: Mapping[str, Any], repo_root: Path, cid: str
             cmd.extend(["--lane-id", lane])
         _append_opt_flags(cmd, args, (("--milestone-id", "milestone"), ("--turn", "turn"), ("--gate-status", "gate_status")))
         return _cmd_receipt(repo_root, "nk_queue_and_handoff", cmd, cid, lane, action="handoff_checkpoint")
-    if action in ("queue_init", "queue_advance", "queue_pause", "queue_pause_compact", "queue_resume_compact"):
+    if action in (
+        "queue_init", "queue_advance", "queue_pause", "queue_pause_compact",
+        "queue_resume_compact", "queue_resume", "queue_stop", "queue_archive",
+    ):
         return _exec_queue_mutation(action, args, repo_root, cid, lane)
     return build_signed_mcp_receipt(repo_root, tool_name="nk_queue_and_handoff", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=f"unsupported_queue_action:{action}")
 

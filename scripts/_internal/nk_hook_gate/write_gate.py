@@ -529,6 +529,10 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
     if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
         return disp_res
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
+    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
+
+    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd, project_root, conv_id, target=target):
+        return night_den
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
