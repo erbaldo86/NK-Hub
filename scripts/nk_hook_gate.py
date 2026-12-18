@@ -176,8 +176,9 @@ def _inline_is_reparse(path_str: str) -> bool:
     except OSError as exc:
         return getattr(exc, "errno", None) != errno.ENOENT
 
-def _inline_env_prefixes() -> Tuple[str, ...]:
-    evs = [os.environ.get(k, "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")] + (["/tmp", "/var/tmp"] if os.name != "nt" else [])
+def _inline_env_prefixes(*, os_name: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> Tuple[str, ...]:
+    eff_env, eff_os = (os.environ if env is None else env), (os.name if os_name is None else os_name)
+    evs = [(eff_env.get(k) or "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")] + (["/tmp", "/var/tmp"] if eff_os != "nt" else [])
     return tuple(dict.fromkeys(p for ev in evs if ev and (p := os.path.realpath(ev).replace("\\", "/").lower().rstrip("/"))))
 
 def _inline_hits_d4(text: str, *, check_nk_hub: bool = False, allow_nk_tracking: bool = False, env_prefixes: Optional[Tuple[str, ...]] = None) -> bool:
@@ -217,10 +218,10 @@ def _normalize_inline_candidate(raw_val: Any, *, allow_nk_tracking: bool = False
     tail = p[2:] if (len(p) >= 2 and p[1] == ":" and p[0].isalpha()) else p
     return None if (not p or ":" in tail or _inline_hits_d4(p, allow_nk_tracking=allow_nk_tracking, env_prefixes=env_prefixes)) else p
 
-def _is_appdata_nk_hub_scope(ws_norm: str, norm_low: str) -> bool:
+def _is_appdata_nk_hub_scope(ws_norm: str, norm_low: str, *, env: Optional[Dict[str, str]] = None) -> bool:
     """True se il path ricade sotto AppData/Local o sotto cache local/nk_hub."""
-    ws_low = str(ws_norm or "").replace("\\", "/").rstrip("/").lower()
-    env_dirs = {os.path.realpath(v).replace("\\", "/").lower().rstrip("/") for k in ("LOCALAPPDATA", "XDG_DATA_HOME") if (v := os.environ.get(k, "").strip())}
+    ws_low, eff_env = str(ws_norm or "").replace("\\", "/").rstrip("/").lower(), (os.environ if env is None else env)
+    env_dirs = {os.path.realpath(v).replace("\\", "/").lower().rstrip("/") for k in ("LOCALAPPDATA", "XDG_DATA_HOME") if (v := (eff_env.get(k) or "").strip())}
     return ws_low.endswith(("/appdata/local", "/.local/share")) or ws_low in env_dirs or "local/nk_hub" in norm_low
 
 def _strip_verified_hub_repo_rel(rel_sub: str, ws_norm: str) -> str:
@@ -357,7 +358,7 @@ def _is_valid_inline_cid(raw: Any) -> bool:
     return isinstance(raw, str) and 1 <= len(raw) <= 64 and all(ch in _CID_CHARS for ch in raw)
 
 def _inline_env_cid() -> Optional[str]:
-    return os.environ.get("NK_CONVERSATION_ID") or (None if os.environ.get("PYTEST_CURRENT_TEST") else os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))
+    return os.environ.get("NK_CONVERSATION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
 
 def _should_idle_exit_preinv(raw_stdin: str, conv_id: Optional[str], transcript: Optional[str], event: Optional[str]) -> bool:
     if (p_dict := _parse_inline_json_dict(raw_stdin)) is None:

@@ -342,11 +342,13 @@ def _stop_read_tokens_and_epoch(tp_path: Path, conv_id: str) -> Tuple[int, int, 
         return 0, 0, 0
 
 
-def _stop_is_batch_mutex_or_wal_busy(roots: Sequence[Path]) -> bool:
+def _stop_is_batch_mutex_or_wal_busy(
+    roots: Sequence[Path], *, platform_name: Optional[str] = None, posix_busy_fn: Any = None,
+) -> bool:
     """Verifica OpenMutexW Global\\ / Local\\ NK_RepoBatchLock e file .wal scoped."""
     import hashlib
 
-    if sys.platform == "win32":
+    if (sys.platform if platform_name is None else platform_name) == "win32":
         import ctypes
 
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -371,9 +373,13 @@ def _stop_is_batch_mutex_or_wal_busy(roots: Sequence[Path]) -> bool:
                 if err == 5:
                     return True
     else:
-        from _internal.nk_hook_gate.pre_invocation_anchors import is_posix_batch_mutex_busy
+        if posix_busy_fn is None:
+            from _internal.nk_hook_gate.pre_invocation_anchors import is_posix_batch_mutex_busy as _pbm
 
-        if is_posix_batch_mutex_busy(roots):
+            busy = _pbm(roots)
+        else:
+            busy = bool(posix_busy_fn(roots))
+        if busy:
             return True
     return has_scoped_active_wal(roots, max_age_sec=120.0)
 

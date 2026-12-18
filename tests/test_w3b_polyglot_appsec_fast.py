@@ -451,7 +451,7 @@ def test_r0_appsec_engine_coverage_edges(tmp_path: Path) -> None:
     assert ("--config" in captured["cmd"], "regexTarget" in captured["toml"], "[0-9a-f]{64}" in captured["toml"]) == (True, True, True)
 
 
-def test_r0_appsec_python_tool_bin_and_wsl_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r0_appsec_python_tool_bin_and_wsl_fallback(tmp_path: Path) -> None:
     """[R0] Copre _resolve_python_tool_bin fallback user scripts e _maybe_run_semgrep_wsl non-JSON/no-distro."""
     scripts_dir = tmp_path / "bin_dir"
     scripts_dir.mkdir()
@@ -460,26 +460,21 @@ def test_r0_appsec_python_tool_bin_and_wsl_fallback(tmp_path: Path, monkeypatch:
     empty_path = tmp_path / "empty_path"
     empty_path.mkdir()
     fake_none_which = lambda _t: None
-    monkeypatch.setenv("PATH", str(empty_path))
-    monkeypatch.setattr(appsec_engine, "_ORIG_SHUTIL_WHICH", fake_none_which)
-    monkeypatch.setattr(appsec_engine.shutil, "which", fake_none_which)
-    monkeypatch.setattr(appsec_engine, "_user_scripts_fallback_dirs", lambda: (scripts_dir,))
 
-    assert appsec_engine.has_installed_wsl_distro() is False
+    assert appsec_engine.has_installed_wsl_distro(wsl_bin=None) is False if False else appsec_engine.has_installed_wsl_distro("missing_wsl_xyz", run_fn=lambda *_a, **_k: subprocess.CompletedProcess([], 1, b"", b"")) is False
     assert appsec_engine._resolve_bandit_targets(tmp_path / "missing") == ["."]
     assert "--format" in appsec_engine._pip_audit_cmd("pip-audit", ("proj", tmp_path))
     assert "-r" in appsec_engine._pip_audit_cmd("pip-audit", ("req", tmp_path / "requirements.txt"))
     assert appsec_engine.run_external_appsec_scanners(tmp_path / "nonexistent")["status"] == "UNVERIFIED"
-    assert appsec_engine._resolve_python_tool_bin("bandit") == str(scripts_dir / tool_name)
-    assert appsec_engine._resolve_python_tool_bin("ruff") is None
+    assert appsec_engine._resolve_python_tool_bin("bandit", which_fn=fake_none_which, env={"PATH": str(empty_path)}, fallback_dirs=(scripts_dir,)) == str(scripts_dir / tool_name)
+    assert appsec_engine._resolve_python_tool_bin("ruff", which_fn=fake_none_which, env={"PATH": str(empty_path)}, fallback_dirs=(scripts_dir,)) is None
 
-    monkeypatch.setattr(appsec_engine.shutil, "which", lambda t: "C:\\wsl.exe" if t == "wsl" else None)
-    monkeypatch.setattr(appsec_engine, "has_installed_wsl_distro", lambda *_a, **_k: False)
-    assert appsec_engine._maybe_run_semgrep_wsl(tmp_path, 3.0)["reason"] == "UNSUPPORTED_OS_WINDOWS"
-
-    monkeypatch.setattr(appsec_engine, "has_installed_wsl_distro", lambda *_a, **_k: True)
-    monkeypatch.setattr(appsec_engine.subprocess, "run", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"/usr/bin/semgrep\n" if "command -v" in str(cmd) else b"not-json", b""))
-    assert appsec_engine._maybe_run_semgrep_wsl(tmp_path, 3.0)["reason"] == "UNSUPPORTED_OS_WINDOWS"
+    wsl_which = lambda t: "C:\\wsl.exe" if t == "wsl" else None
+    assert appsec_engine._maybe_run_semgrep_wsl(tmp_path, 3.0, which_fn=wsl_which, has_distro_fn=lambda *_a, **_k: False)["reason"] == "UNSUPPORTED_OS_WINDOWS"
+    assert appsec_engine._maybe_run_semgrep_wsl(
+        tmp_path, 3.0, which_fn=wsl_which, has_distro_fn=lambda *_a, **_k: True,
+        run_sub_fn=lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"/usr/bin/semgrep\n" if "command -v" in str(cmd) else b"not-json", b""),
+    )["reason"] == "UNSUPPORTED_OS_WINDOWS"
 
 
 def test_r0_appsec_doctor_g4_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -572,16 +567,11 @@ def _verify_run_in_sandbox_posix_contract(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_w3b_fast_crossos_semgrep_and_fe_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-093] Copre _is_windows_os, _missing_scanner_result e _default_fe_cache_base/resolve_fe_cache_root."""
-    import shutil, tempfile
-    from types import SimpleNamespace
-    from _internal.nk_common import nvme_storage_guards as nsg
+    import tempfile
 
-    with monkeypatch.context() as mp:
-        mp.setattr(shutil, "which", lambda *_a, **_kw: None)
-        mp.setattr(appsec_engine, "os", SimpleNamespace(name="nt", environ=os.environ, pathsep=os.pathsep, path=os.path))
-        win_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
-        mp.setattr(appsec_engine, "os", SimpleNamespace(name="posix", environ=os.environ, pathsep=os.pathsep, path=os.path))
-        px_pair = (appsec_engine._is_windows_os(), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0)["reason"])
+    none_w = lambda *_a, **_kw: None
+    win_pair = (appsec_engine._is_windows_os("nt"), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0, os_name="nt", which_fn=none_w)["reason"])
+    px_pair = (appsec_engine._is_windows_os("posix"), appsec_engine._missing_scanner_result("semgrep", tmp_path, 2.0, os_name="posix", which_fn=none_w)["reason"])
     assert (win_pair, px_pair) == ((True, "UNSUPPORTED_OS_WINDOWS"), (False, "binary_missing"))
 
     la_fe, px_fe, calls = tmp_path / "la_fe", tmp_path / "px_fe", [0]
@@ -592,16 +582,9 @@ def test_w3b_fast_crossos_semgrep_and_fe_cache(tmp_path: Path, monkeypatch: pyte
             raise OSError("no xdg")
         return px_fe
 
-    with monkeypatch.context() as mp:
-        mp.setenv("NK_FE_CACHE_DIR", "")
-        mp.setattr(project_profile, "os", SimpleNamespace(name="nt", environ=os.environ))
-        mp.setenv("LOCALAPPDATA", str(la_fe))
-        r_nt = (project_profile._default_fe_cache_base() == la_fe, project_profile.resolve_fe_cache_root() == (la_fe / "nk_fe_cache").resolve())
-        mp.setenv("LOCALAPPDATA", "")
-        r_tmp = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())
-        mp.setattr(project_profile, "os", SimpleNamespace(name="posix", environ=os.environ))
-        mp.setattr(nsg, "resolve_local_appdata_dir", _px_or_err)
-        r_px = project_profile._default_fe_cache_base() == px_fe
-        r_fb = project_profile._default_fe_cache_base() == Path(tempfile.gettempdir())
+    r_nt = (project_profile._default_fe_cache_base(os_name="nt", env={"LOCALAPPDATA": str(la_fe)}) == la_fe, project_profile.resolve_fe_cache_root(os_name="nt", env={"LOCALAPPDATA": str(la_fe), "NK_FE_CACHE_DIR": ""}) == (la_fe / "nk_fe_cache").resolve())
+    r_tmp = project_profile._default_fe_cache_base(os_name="nt", env={"LOCALAPPDATA": ""}) == Path(tempfile.gettempdir())
+    r_px = project_profile._default_fe_cache_base(os_name="posix", env={}, appdata_fn=_px_or_err) == px_fe
+    r_fb = project_profile._default_fe_cache_base(os_name="posix", env={}, appdata_fn=_px_or_err) == Path(tempfile.gettempdir())
     assert (r_nt, r_tmp, r_px, r_fb) == ((True, True), True, True, True)
     assert _verify_run_in_sandbox_posix_contract(tmp_path, monkeypatch) == (1, True, True, 0)

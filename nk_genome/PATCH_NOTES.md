@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-2.0.0-Unified-Refactor] (2026-12-18)
+
+* **Night-Shift Queue (`ADR-0042`, `D09`):** Introduce `scripts/nk_night_queue.py` (`Mode A/B`) con `assert_not_night_worker`, `STOP_QUEUE`, pausa `TIER_C` e `Morning Report`.
+* **Janitor & Memoria (`ADR-0043`, `D10`, `D11`):** Attiva `scripts/nk_janitor.py` a `3` stadi, integra `cabina_sweep.py`, consolida `handoff_capsule.json` e ruota `session_anchor.jsonl`.
+* **CI, Oracle Lock & DI (`D12`):** Unifica CI a singola passata `--coverage`, limita `oracle_lock.json` a `tests/**` (`0` chiavi `../`) e riduce `monkeypatch_density <= 0.45`.
+
 ## [NK-HUB-1.2.0-Wave2-RSI-ADR] (2026-12-18)
 
 * **Workflow & STE-100 (`ADR-0041`, `D06`, `D08`):** Aggiunge `4` workflow on-demand (`/swarm`, `/teamwork`, `/adr`, `/rsi`), unifica `[RULE-PLAIN-IT]` a `25` parole e formatta `nk_wave_dispatch.py` PEP-8 (`QD-INDENT-GOLFING` = `0`).

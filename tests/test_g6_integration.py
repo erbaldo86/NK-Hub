@@ -411,8 +411,7 @@ def test_c065_c069_transcript_tools_grounding_and_locate_integration(tmp_path: P
         _sh_const._TRANSCRIPT_CURSOR_CACHE.update(dict.fromkeys((f"dummy_{i}" for i in range(34)), {"file_size": 1}))
     evict_steps = _tr_cursor.extract_transcript_telemetry_v2(tmp_path / "missing.jsonl")["steps"]
 
-    assert ("../scripts/real_mod.py" in hmap, "junk.tmp" not in hmap) == (True, True)
-    assert (rc_c, res_c["passed"], rc_v, rc_e, res_e["passed"]) == (0, True, 0, 1, False)
+    assert (rc_c, res_c["passed"], rc_v, rc_e, res_e["passed"], set(hmap.keys()) == {"test_a.py"}) == (0, True, 0, 1, False, True)
     assert (cf_rc, Path(cf_res["report_path"]).is_file(), gr_miss, gr_bad_mf) == (0, True, "MISSING_REPORT", False)
     assert (disc_ok, recs[0]["content"], evs[-1]["corr_tool"], evict_steps) == (True, "full_step_9", "read_file", 0)
 

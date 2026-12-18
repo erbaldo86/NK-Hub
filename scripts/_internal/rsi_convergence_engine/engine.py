@@ -12,7 +12,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common import DEFAULT_MILESTONE_ID, VERSION
 from _internal.rsi_convergence_engine import (
@@ -89,20 +89,31 @@ _CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _fallback_holdout_dir() -> Path:
-    if sys.platform != "win32":
+def _fallback_holdout_dir(
+    *, platform_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+) -> Path:
+    eff_plat = sys.platform if platform_name is None else platform_name
+    eff_env = os.environ if env is None else env
+    if eff_plat != "win32":
         try:
-            from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+            if appdata_fn is None:
+                from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir as _rla
 
-            return (resolve_local_appdata_dir() / "nk_holdout").resolve()
+                base_p = _rla()
+            else:
+                base_p = appdata_fn()
+            return (Path(base_p) / "nk_holdout").resolve()
         except OSError:
             pass
-    return (Path(os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()) / "nk_holdout").resolve()
+    return (Path((eff_env.get("LOCALAPPDATA") or "").strip() or tempfile.gettempdir()) / "nk_holdout").resolve()
 
 
-def _default_holdout_dir() -> Path:
-    env_dir = os.environ.get("NK_HOLDOUT_DIR", "").strip()
-    return Path(env_dir).resolve() if env_dir else _fallback_holdout_dir()
+def _default_holdout_dir(
+    *, platform_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+) -> Path:
+    eff_env = os.environ if env is None else env
+    env_dir = (eff_env.get("NK_HOLDOUT_DIR") or "").strip()
+    return Path(env_dir).resolve() if env_dir else _fallback_holdout_dir(platform_name=platform_name, env=eff_env, appdata_fn=appdata_fn)
 
 
 def _resolve_offrepo_hmac_key(holdout_dir: Optional[Path] = None, *, create_if_missing: bool = False) -> Optional[bytes]:

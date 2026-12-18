@@ -234,18 +234,17 @@ def test_ws6b_oracle_policy_and_lock_refreeze_pruning(tmp_path: Path) -> None:
 
     (repo / "tests" / "test_a.py").write_text("def test_a():\n    assert True\n", encoding="utf-8")
     fmap = og._hash_target_files(repo / "tests")
-    assert "../nk_genome/00_GENOME_INDEX.md" in fmap and "../nk_genome/modules/DOM-01.md" in fmap
-    assert "../nk_genome/configs/saturation_thresholds.json" in fmap
-    assert not any(k.endswith(("concept_map.md", "idea_canvas.md", "implementation_plan.md", "structural_tree.md")) for k in fmap)
+    assert fmap and "test_a.py" in fmap
+    assert not any(k.startswith("../") for k in fmap)
 
     lock_p = repo / "nk_tracking" / "oracle_lock.json"
-    stale_map: Dict[str, Any] = {**fmap, "../nk_genome/concept_map.md": "0" * 64, "../nk_genome/structural_tree.md": "1" * 64}
+    stale_map: Dict[str, Any] = {**fmap, "../nk_genome/concept_map.md": "0" * 64, "../scripts/other.py": "1" * 64}
     lock_p.write_text(json.dumps({"version": 1, "target_dir": "tests", "files": stale_map}), encoding="utf-8")
     lr._apply_single_lock_refreeze(repo, "oracle_lock.json", lock_p, ["tests/test_a.py"], [])
     refrozen_files = json.loads(lock_p.read_text(encoding="utf-8"))["files"]
     assert "../nk_genome/concept_map.md" not in refrozen_files
-    assert "../nk_genome/structural_tree.md" not in refrozen_files
-    assert "../nk_genome/00_GENOME_INDEX.md" in refrozen_files
+    assert "../scripts/other.py" not in refrozen_files
+    assert "test_a.py" in refrozen_files
 
 
 def test_ws6b_bare_host_exclusions_and_ro_mcp_session_req(tmp_path: Path) -> None:

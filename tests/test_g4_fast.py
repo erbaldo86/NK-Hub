@@ -1036,27 +1036,32 @@ def test_c045_anti_goodhart_rules_and_fakes(tmp_path: Path) -> None:
     assert (online / "src_app").is_dir()
 
 
-def test_c046_ast_guard_max_loc_and_overlay(c046_cli_repos: Tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    """[C-046][C-086] Verifica QD-INTERNAL-MAX-LOC, overlay scan, _infer_lane_prod_root e frontend lint."""
-    ws, _ = c046_cli_repos
+def test_c046_ast_guard_max_loc_limits() -> None:
+    """[C-046][C-086] Verifica QD-INTERNAL-MAX-LOC su scripts top-level (600) e _internal (800 warn / 1200 block)."""
     code_600, code_601 = "\n".join(["x = 1"] * 600) + "\n", "\n".join(["x = 1"] * 601) + "\n"
     loc_v = agv_models.check_script_max_loc(code_601, "scripts/bad.py")
+    v_int_warn = agv_models.check_script_max_loc("\n".join(["x = 1"] * 850) + "\n", "scripts/_internal/foo.py")
+    v_int_blk = agv_models.check_script_max_loc("\n".join(["x = 1"] * 1250) + "\n", "scripts/_internal/foo.py")
+    assert agv_models.is_production_script_path("scripts/foo.py") is True
+    assert (agv_models.check_script_max_loc(code_600, "scripts/ok.py"), loc_v[0].rule_id, loc_v[0].line_number) == ([], "QD-INTERNAL-MAX-LOC", 601)
+    assert agv_models.check_script_max_loc("\n".join(["x = 1"] * 750) + "\n", "scripts/_internal/foo.py") == []
+    assert (v_int_warn[0].severity, v_int_warn[0].line_number, v_int_blk[0].severity, v_int_blk[0].line_number) == ("LOW", 801, "HIGH", 1201)
+
+
+def test_c046_ast_guard_overlay_scan(c046_cli_repos: Tuple[Path, Path]) -> None:
+    """[C-046][C-086] Verifica overlay scan Python e frontend lint con exclusion list."""
+    ws, _ = c046_cli_repos
     py_f, tgts, pr_m, sr_m, dset, err = agv_cli.resolve_overlay_scan_files([("all", False)], types.SimpleNamespace(stage_dir=None, lane_id=None), ws)
     fe_f = agv_cli.collect_overlay_frontend_files(tgts, pr_m, sr_m, dset, [".ts"], ["node_modules"])
     fe_viols = agv_cli._scan_overlay_frontend([ws / ".staging"], (ws.resolve(), (ws / ".staging").resolve(), set()))
+    assert (err, set(map(os.path.basename, py_f)), list(map(os.path.basename, fe_f)), fe_viols[0].rule_id) == (None, {"keep.py", "new.py"}, ["app.ts"], "FE-DYNAMIC-EXEC")
+
+
+def test_c046_ast_guard_lane_root_and_deleted_rel(c046_cli_repos: Tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-046][C-086] Verifica _infer_lane_prod_root, resolve_overlay_roots e is_deleted_rel_path."""
+    ws, _ = c046_cli_repos
     lane_f = ws / ".staging" / "lanes" / "l1" / "scripts" / "lane_mod.py"
     lane_f.write_text("L = 1\n", encoding="utf-8")
-    assert agv_models.is_production_script_path("scripts/foo.py") is True
-    assert agv_models.check_script_max_loc(code_600, "scripts/ok.py") == []
-    assert loc_v[0].rule_id == "QD-INTERNAL-MAX-LOC" and loc_v[0].line_number == 601
-    assert agv_models.check_script_max_loc("\n".join(["x = 1"] * 750) + "\n", "scripts/_internal/foo.py") == []
-    v_int_warn = agv_models.check_script_max_loc("\n".join(["x = 1"] * 850) + "\n", "scripts/_internal/foo.py")
-    v_int_blk = agv_models.check_script_max_loc("\n".join(["x = 1"] * 1250) + "\n", "scripts/_internal/foo.py")
-    assert (v_int_warn[0].severity, v_int_warn[0].line_number, v_int_blk[0].severity, v_int_blk[0].line_number) == ("LOW", 801, "HIGH", 1201)
-    assert err is None
-    assert {p.name for p in py_f} == {"keep.py", "new.py"}
-    assert [p.name for p in fe_f] == ["app.ts"]
-    assert fe_viols[0].rule_id == "FE-DYNAMIC-EXEC"
     assert agv_cli.is_deleted_rel_path("scripts/old/sub.py", {"scripts/old"}) is True
     assert sig_col_mod._infer_lane_prod_root([(str(lane_f), False)], "l1") == ws.resolve()
     assert sig_col_mod._infer_lane_prod_root([("all", False)], "l1") is None

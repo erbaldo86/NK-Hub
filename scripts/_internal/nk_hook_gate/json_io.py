@@ -81,9 +81,9 @@ def _wait_win_pipe_data(handle: int, winapi_mod: Any, deadline_ms: float) -> boo
     return True
 
 
-def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0) -> bool:
+def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0, *, platform_name: Optional[str] = None) -> bool:
     """Verifica con PeekNamedPipe su finestra deadline >= 50ms (EX-14) se la pipe Win32 e vuota."""
-    if sys.platform != "win32":
+    if (sys.platform if platform_name is None else platform_name) != "win32":
         return False
     import _winapi
     import msvcrt
@@ -140,10 +140,7 @@ def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: An
 def _resolve_conv_id(cli_id: Optional[str], payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None) -> str:
     """Risolve l'identificativo di conversazione validato o fallback SHA-256."""
     eff_env = env if env is not None else os.environ
-    cands = [cli_id, payload.get("conversationId"), payload.get("conversation_id"), eff_env.get("NK_CONVERSATION_ID")]
-    if not eff_env.get("PYTEST_CURRENT_TEST"):
-        cands.append(eff_env.get("ANTIGRAVITY_CONVERSATION_ID"))
-    for raw in cands:
+    for raw in (cli_id, payload.get("conversationId"), payload.get("conversation_id"), eff_env.get("NK_CONVERSATION_ID"), eff_env.get("ANTIGRAVITY_CONVERSATION_ID")):
         if _is_safe_conv_id(raw):
             return str(raw)
     import hashlib

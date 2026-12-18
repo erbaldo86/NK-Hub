@@ -414,3 +414,31 @@ Opzioni: A) Keep 600-LOC _internal golfing and empty CI-log ADRs; B) Restore ADR
 Decision: Adopt Option B (MADR-Lite governance, TCB=7 with rsi_loop.py, _internal<=1200 LOC, 4-space PEP-8).
 Conseguenze: Non-TCB internal modules split cleanly, empty ACCEPTED ADRs fail verification, CI logs move to nk_genome/PATCH_NOTES.md.
 Revisit-If: Any _internal file exceeds 1200 LOC or active ADR invariants fail.
+
+## ADR-0042: Wave 3 Night-Shift Queue, Anti-Fork-Bomb Guardrails & Telemetry
+- status: ACCEPTED
+- date: 2026-12-18
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/nk_night_queue.py"},{"type":"require_file","path":"scripts/_internal/nk_night_queue/__init__.py"},{"type":"require_symbol","path":"scripts/_internal/nk_night_queue/__init__.py","symbol":"run_mode_b_batch"},{"type":"require_symbol","path":"scripts/_internal/nk_night_queue/__init__.py","symbol":"assert_not_night_worker"},{"type":"max_loc","scope_glob":"scripts/nk_night_queue.py","limit":600}]
+- prev_event_sha256: f1b5e4706b525635c98b9a507a878b8f37905cddb50f80ec275895f9e08e3b92
+- event_sha256: efc670e758a56656c6771d08e829b83095d3daafc7155ed4730251da17a94a63
+
+Context: Autonomous overnight batches required bounded Mode A/B scheduling, isolated ConversationService spawns, and read-only protection for NK Proget Online.
+Opzioni: A) Unbounded ad-hoc subagent cron loops without spawn caps; B) Deploy scripts/nk_night_queue.py and _internal/nk_night_queue with PID lock, assert_not_night_worker fork-bomb guard, STOP_QUEUE halt, TIER_C pause, Morning Report, and telemetry caps.
+Decision: Adopt Option B with run_mode_b_batch (max 10 spawns/batch, worker child spawns 0), explicit Morning Report output, and HMAC queue state locking.
+Conseguenze: Night batches remain deterministic, inspectable, and fail-closed against LS unavailability, STOP_QUEUE, or TIER_C.
+Revisit-If: Night-shift orchestration moves outside ConversationService Z0 or requires >10 spawns/batch.
+
+## ADR-0043: Wave 4 NK Janitor, Memory Consolidation, Single-Run CI & tests/**-Only oracle_lock
+- status: ACCEPTED
+- date: 2026-12-18
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/nk_janitor.py"},{"type":"require_file","path":"scripts/_internal/nk_janitor/__init__.py"},{"type":"require_file","path":"nk_tracking/handoff/handoff_capsule.json"},{"type":"require_symbol","path":"scripts/_internal/nk_janitor/__init__.py","symbol":"run_janitor_cycle"},{"type":"forbid_path","pattern":"nk_tracking/memory_3tier/tier1_active_capsule.json"},{"type":"max_loc","scope_glob":"scripts/nk_janitor.py","limit":600}]
+- prev_event_sha256: efc670e758a56656c6771d08e829b83095d3daafc7155ed4730251da17a94a63
+- event_sha256: 8b7a2bbd9a7abed893dcfa03de05369ae58bf5108998ea01ec683bb4122c2329
+
+Context: Legacy tracking archives, uncompressed integrity index, 250 sibling entries in oracle_lock.json, and redundant CI test passes bloated LOC and runtime.
+Opzioni: A) Keep dual pytest runs in CI, sibling paths in oracle_lock.json, and ad-hoc manual cleanup; B) Deploy 3-stage scripts/nk_janitor.py, consolidate handoff_capsule.json + 128KB anchor rotation, compact internal_integrity_index.json, run single-pass CI --coverage, and restrict oracle_lock.json to tests/**.
+Decision: Adopt Option B preserving governance_lock.json for sibling scripts TCB while scoping oracle_lock.json strictly to tests/**.
+Conseguenze: Zero stale capsule split-brain, bounded anchor growth, single-pass CI coverage gate, and zero ../ entries in oracle_lock.json.
+Revisit-If: Any ../ key re-enters oracle_lock.json or tier1_active_capsule.json reappears.

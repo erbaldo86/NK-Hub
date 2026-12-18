@@ -214,17 +214,19 @@ def _audit_agents_md_bundle() -> Dict[str, Any]:
 def test_wv5_agents_markdown_vibe_diet_and_drift() -> None:
     """[W-V5] Verifica 19 file .agents (4 workflow on-demand), budget, LF, STE-100 <= 25 parole e capability."""
     rep = _audit_agents_md_bundle()
+    assert (rep["count"], rep["wf_count"], rep["total_bytes"] <= 26_000, rep["always_bytes"] <= 6_500, rep["crlf"], rep["ste_fails"]) == (19, 4, True, True, [], [])
+    assert max(rep["dom04_lines"].values()) <= 40
+
+
+def test_wv5_agents_markdown_rule_tokens_and_scripts() -> None:
+    """[W-V5] Verifica token chiave dentro AGENTS.md, SKILL.md DOM-04, NK-Scribe-Agent e nk_appsec_doctor."""
     rsi_rule = (_REPO_ROOT / ".agents" / "rules" / "rsi_and_sovereign_cli.md").read_text(encoding="utf-8")
     scribe_ag = (_REPO_ROOT / ".agents" / "plugins" / "nk-gate" / "agents" / "NK-Scribe-Agent.md").read_text(encoding="utf-8")
     agents_md = (_REPO_ROOT / ".agents" / "AGENTS.md").read_text(encoding="utf-8")
     sec_md = (_REPO_ROOT / ".agents" / "skills" / "NK-Security-Auditor" / "SKILL.md").read_text(encoding="utf-8")
     ora_md = (_REPO_ROOT / ".agents" / "skills" / "NK-Oracle-Evaluator" / "SKILL.md").read_text(encoding="utf-8")
-
-    assert (rep["count"], rep["wf_count"], rep["total_bytes"] <= 26_000, rep["always_bytes"] <= 6_500, rep["crlf"], rep["ste_fails"]) == (19, 4, True, True, [], [])
-    assert max(rep["dom04_lines"].values()) <= 40
-    assert ("v4.2" in rsi_rule, "QBM v4.2" in scribe_ag) == (True, True)
+    assert ("v4.2" in rsi_rule, "QBM v4.2" in scribe_ag, "nk_appsec_doctor.py" in sec_md, "--intake-trace" in ora_md) == (True, True, True, True)
     assert all(tok in agents_md for tok in ("L0-REFINE", "[RULE-PLAIN-IT]", "/swarm", "/teamwork", "/adr", "/rsi"))
-    assert ("nk_appsec_doctor.py" in sec_md, "--intake-trace" in ora_md) == (True, True)
     assert load_nk_script_module("nk_appsec_doctor").__nk_domain__ == "DOM-04"
 
 

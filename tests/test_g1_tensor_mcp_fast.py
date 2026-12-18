@@ -429,8 +429,8 @@ def test_g1_tensor_rsi_oracle_hgm_cmp_and_ro(tmp_path: Path, monkeypatch: pytest
     assert (tr_ora._sanitize_cli_arg("-bad\x00cmd", 10), cnts[0] >= 1, cnts[1] >= 1) == ("r_-bad cmd", True, True)
 
 
-def test_g1_wave2_rsi_loop_ochiai_heal_and_blind_panel(tmp_path: Path) -> None:
-    """Verifica scripts/rsi_loop.py (--check-gate, --mode loop, panel) e run_ochiai_heal_step <= 3 retry."""
+def test_g1_wave2_rsi_loop_check_gate_and_ochiai_heal(tmp_path: Path) -> None:
+    """Verifica scripts/rsi_loop.py (--check-gate fail-closed/pass) e run_ochiai_heal_step <= 3 retry."""
     import rsi_loop as rl
     from _internal.healing_snapshot_rollback import HealingSnapshotManager, run_ochiai_heal_step
 
@@ -440,40 +440,40 @@ def test_g1_wave2_rsi_loop_ochiai_heal_and_blind_panel(tmp_path: Path) -> None:
     tgt.write_text("X = 1\n", encoding="utf-8")
 
     empty_g = rl.run_check_gate(ws, components_override=[])
-    assert empty_g["passed"] is False and empty_g["g_hard"] == 0 and "empty_measured_components" in empty_g["failed_components"]
-
     gate_ok = rl.run_check_gate(ws)
-    assert gate_ok["passed"] is True and gate_ok["g_hard"] == 1 and "adr_invariants" in gate_ok["measured_components"]
+    assert (empty_g["passed"], empty_g["g_hard"], "empty_measured_components" in empty_g["failed_components"]) == (False, 0, True)
+    assert (gate_ok["passed"], gate_ok["g_hard"], "adr_invariants" in gate_ok["measured_components"]) == (True, 1, True)
 
     mgr = HealingSnapshotManager(repo_root=ws)
     sid = mgr.create_snapshot([tgt])
     tgt.write_text("X = 999\n", encoding="utf-8")
-    recs = [
-        {"test_id": "t1", "passed": False, "executed_statements": ["mod_a.py:1", "mod_a.py:2"]},
-        {"test_id": "t2", "passed": True, "executed_statements": ["mod_a.py:1"]},
-    ]
+    recs = [{"test_id": "t1", "passed": False, "executed_statements": ["mod_a.py:1", "mod_a.py:2"]}, {"test_id": "t2", "passed": True, "executed_statements": ["mod_a.py:1"]}]
     attempts: Dict[str, int] = {}
     r1 = run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
-    assert not r1["halted"] and r1["top3_suspects"][0]["location"] == "mod_a.py:2" and len(r1["capsule"]) < 1800
-    for _ in range(3):
-        r_last = run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
-    assert r_last["halted"] is True and r_last["status"] == "CIRCUIT_OPEN" and r_last["rolled_back"] is True
-    assert tgt.read_text(encoding="utf-8") == "X = 1\n"
+    assert (r1["halted"], r1["top3_suspects"][0]["location"], len(r1["capsule"]) < 1800) == (False, "mod_a.py:2", True)
+    run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
+    run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
+    r_last = run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
+    assert (r_last["halted"], r_last["status"], r_last["rolled_back"], tgt.read_text(encoding="utf-8")) == (True, "CIRCUIT_OPEN", True, "X = 1\n")
 
-    bad_agg = rl.run_aggregate_panel(ws, [])
-    assert bad_agg["passed"] is False and not bad_agg["quorum_met"]
-    r1_p, r2_p = tmp_path / "rev1.json", tmp_path / "rev2.json"
-    ok_verdict = {"verdict": "PASS", "blocking_count": 0, "findings": [], "confidence": 0.9}
-    r1_p.write_text(json.dumps(ok_verdict), encoding="utf-8")
-    r2_p.write_text(json.dumps(ok_verdict), encoding="utf-8")
-    ok_agg = rl.run_aggregate_panel(ws, [str(r1_p), str(r2_p)])
-    assert ok_agg["passed"] is True and ok_agg["panel_verdict"] == "PASS"
 
+def test_g1_wave2_rsi_loop_panel_and_bounded_loop(tmp_path: Path) -> None:
+    """Verifica aggregate/prepare panel, record_telemetry e run_bounded_loop di rsi_loop."""
+    import rsi_loop as rl
+
+    ws = tmp_path / "ws_rsi_panel"
+    (ws / "scripts").mkdir(parents=True)
     (ws / ".git").mkdir()
+    (ws / "scripts" / "mod_a.py").write_text("X = 1\n", encoding="utf-8")
+    bad_agg = rl.run_aggregate_panel(ws, [])
+    r1_p, r2_p = tmp_path / "rev1.json", tmp_path / "rev2.json"
+    ok_verdict = json.dumps({"verdict": "PASS", "blocking_count": 0, "findings": [], "confidence": 0.9})
+    r1_p.write_text(ok_verdict, encoding="utf-8")
+    r2_p.write_text(ok_verdict, encoding="utf-8")
+    ok_agg = rl.run_aggregate_panel(ws, [str(r1_p), str(r2_p)])
     loop_res = rl.run_bounded_loop(ws, max_iters=2, target_files=["scripts/mod_a.py"], step_fn=lambda _i: {"tokens_used": 100})
-    assert loop_res["passed"] is True and loop_res["iterations"] == 1
-    assert rl.run_prepare_panel(ws)["quorum_required"] == 2
-    assert rl.run_record_telemetry(ws, verdict="PASS")["passed"] is True
+    assert (bad_agg["passed"], bad_agg["quorum_met"], ok_agg["passed"], ok_agg["panel_verdict"]) == (False, False, True, "PASS")
+    assert (loop_res["passed"], loop_res["iterations"], rl.run_prepare_panel(ws)["quorum_required"], rl.run_record_telemetry(ws, verdict="PASS")["passed"]) == (True, 1, 2, True)
 
 
 def test_g1_tensor_rsi_v4_gates_and_reflexion(tmp_path: Path) -> None:
@@ -699,13 +699,16 @@ def test_g1_mcp_pkg_rsi_conflict_and_cert_proofs(tmp_path: Path) -> None:
         (r_tc / d).mkdir(parents=True)
     (r_tc / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
     (r_tc / ".staging" / "scripts" / "a.py").write_text("X = 2\n", encoding="utf-8")
+    (r_tc / ".staging" / "tests").mkdir(parents=True)
+    (r_tc / "tests" / "test_a.py").write_text("assert True\n", encoding="utf-8")
+    (r_tc / ".staging" / "tests" / "test_a.py").write_text("assert True\n", encoding="utf-8")
     ol_p = r_tc / "nk_tracking" / "oracle_lock.json"
-    nkc_ol.write_oracle_lock_manifest(ol_p, r_tc / "tests", {"../scripts/a.py": hashlib.sha256(b"X = 1\n").hexdigest()})
+    nkc_ol.write_oracle_lock_manifest(ol_p, r_tc / "tests", {"test_a.py": hashlib.sha256(b"assert True\n").hexdigest()})
     (r_tc / "nk_tracking" / "governance_lock.json").write_text('{"files":{"a.py":"' + ("0" * 64) + '"},"combined_sha256":"' + ("0" * 64) + '"}', encoding="utf-8")
-    err_with_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"])
-    err_skip_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"], skip_gov_lock=True)
+    err_with_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py", "tests/test_a.py"])
+    err_skip_gov = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py", "tests/test_a.py"], skip_gov_lock=True)
     ol_p.write_text("{}", encoding="utf-8")
-    err_bad_ol = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py"], skip_gov_lock=True)
+    err_bad_ol = mcp_tb._verify_tier_c_pre_locks_and_hooks(r_tc, r_tc / ".staging", ["scripts/a.py", "tests/test_a.py"], skip_gov_lock=True)
     r_rep = tmp_path / "tc_rep"
     for d in ("real_scripts", ".staging/scripts", "nk_tracking"):
         (r_rep / d).mkdir(parents=True)

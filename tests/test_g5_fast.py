@@ -1760,9 +1760,7 @@ def test_c059_ntt_ora_grounding_and_conflict_paths() -> None:
     assert ntt_ora.validate_intent_brief_id("IB-20261210-abcdef")["valid"] is True
     assert ntt_ora._is_explicitly_negated_script_mention("script ghost.py inesistente", 7, 15, "ghost.py") is True
     assert ntt_ora._is_explicitly_negated_script_mention("real script scripts/a.py ok", 12, 24, "a.py") is False
-    assert ntt_ora._hash_benchmark_suite_dir(Path("missing_bs_xyz"), {}, lambda *_a: False) is None
-    assert ntt_ora._hash_genome_tensor_configs(Path("missing_gt_xyz"), Path("missing_gt_xyz"), lambda *_a: False, {}) is None
-    assert ntt_ora._hash_genome_tree(Path("missing_gt_xyz"), lambda *_a: False, {}) is None
+    assert not any(k.startswith("../") for k in ntt_ora._hash_target_files(Path("tests")))
     assert ntt_ora._is_ignored_oracle_file(Path("x.tmp"), {".tmp"}, set(), set()) is True
     assert ntt_ora._is_ignored_oracle_file(Path("a.py"), set(), set(), {Path("a.py").resolve()}) is True
     assert ntt_ora._hash_target_files(Path("missing_tgt_xyz")) == {}
@@ -1777,6 +1775,7 @@ def test_c059_ntt_ste100_ears_grounding_and_cli(tmp_path: Path) -> None:
     ws = tmp_path / "ws_ora"
     for d in ("tests", "scripts", ".agents", "nk_genome/modules", "nk_genome/configs/tensor_rsi", "nk_tracking/benchmark_suite"):
         (ws / d).mkdir(parents=True, exist_ok=True)
+    (ws / "tests" / "test_x.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
     (ws / "scripts" / "s.py").write_text("y = 2\n", encoding="utf-8")
     (ws / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (ws / "nk_tracking" / "benchmark_suite" / "b.json").write_text("{}", encoding="utf-8")
@@ -1813,7 +1812,7 @@ def test_c059_ntt_ste100_ears_grounding_and_cli(tmp_path: Path) -> None:
 
     assert (ntt_const.verify_ste100_compliance("\n\n---\ntitle: test\n...\nFrase breve uno. Frase breve due.\n")["checked_sentences"], _strip_ste100_html_comments("pre <!-- inline --> post", False)) == (2, ("pre   post", False))
     assert (ntt_const.verify_ste100_compliance("---\ntitle: t\n---\n<!-- c -->Testo — vietato.\n")["passed"], ntt_const.lint_ears_requirements("R1: QUANDO avviato IL SISTEMA DEVE rispondere.")["passed"], ntt_const.lint_prompt_text("!diretto " + ("x " * 900))[1]) == (False, True, 1)
-    assert {"../scripts/s.py", "../pytest.ini", "../nk_tracking/benchmark_suite/b.json", "../nk_genome/modules/m.md"}.issubset(hmap.keys())
+    assert "test_x.py" in hmap and not any(k.startswith("../") for k in hmap)
     assert (gr_ok["passed"], gr_ok["hallucinated_scripts"], gr_bad["passed"], rc_ev, json.loads(out_ev)["passed"]) == (True, [], False, 0, True)
     assert (rc_lc, rc_lv1, rc_lv2) == (0, 0, 1)
 
@@ -1828,6 +1827,7 @@ def test_c059_ntt_oracle_lock_grounding_and_compliance_edges(tmp_path: Path, cap
     (ws / "nk_genome" / "shards" / "s.json").write_text("{}", encoding="utf-8")
     (ws / "nk_genome" / "PATCH_NOTES.md").write_text("# PN\n", encoding="utf-8")
     (ws / "scripts" / "m.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / "tests" / "test_m.py").write_text("def test_m():\n    assert True\n", encoding="utf-8")
     gov_lk, single_f = ws / "nk_tracking" / "governance_lock.json", ws / "scripts" / "m.py"
     seal_err = ntt_ora.handle_oracle_lock("seal-local", ws / "scripts", ws / "nk_tracking" / "bad_seal.json")
     ntt_ora.handle_oracle_lock("create", ws / "scripts", gov_lk, manifest_only=True)

@@ -162,7 +162,7 @@
         "scripts/quality_baseline_manager.py",
         "scripts/_internal/quality_baseline_manager/**"
       ],
-      "fast_files": ["tests/test_g6_fast.py", "tests/test_w5_redteam_adr_cow_fast.py", "tests/test_qbm_v4_fast.py", "tests/test_vibe_eval_and_coverage_fast.py"],
+      "fast_files": ["tests/test_g6_fast.py", "tests/test_w5_redteam_adr_cow_fast.py", "tests/test_qbm_v4_fast.py", "tests/test_vibe_eval_and_coverage_fast.py", "tests/test_wave4_janitor_and_memory_fast.py"],
       "integration_files": ["tests/test_g6_integration.py"],
       "stress_files": [],
       "fail_closed_full_grid": false

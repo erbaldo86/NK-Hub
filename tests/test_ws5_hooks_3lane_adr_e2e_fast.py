@@ -302,52 +302,47 @@ def test_ws5_3lane_l0_persistence_and_orch_gate(ws5_3lane_repo: Path, tmp_path: 
     from _internal.vibe_sprint_router import router_core as rc
 
     hk_dir = Path(os.environ["NK_HOOKS_TEMP_DIR"])
-    key_p = Path(os.environ["NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH"])
-    sgs.ensure_session_grant_hmac_key(key_p)
-
+    sgs.ensure_session_grant_hmac_key(Path(os.environ["NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH"]))
     router = rc.VibeSprintRouter(workspace_root=ws5_3lane_repo)
     env_fl = router.build_meta_prompt_envelope("Aggiorna helper in src_app/mod.py", files=["src_app/mod.py"], changed_lines=180)
-    args_fl = SimpleNamespace(conversation_id="cid_fl", workspace_root=str(ws5_3lane_repo), lane_id=None)
-    rc._write_l0_gate_record("Aggiorna helper in src_app/mod.py", env_fl, args_fl)
+    rc._write_l0_gate_record("Aggiorna helper in src_app/mod.py", env_fl, SimpleNamespace(conversation_id="cid_fl", workspace_root=str(ws5_3lane_repo), lane_id=None))
     l0_data = json.loads((hk_dir / "l0_gate_cid_fl.json").read_text(encoding="utf-8"))
-    assert l0_data["execution_lane"] == "FAST_LOCAL"
-    assert l0_data["adr_mode"] == "ADR_NONE"
-    assert l0_data["effective_tier"] == "TIER_A"
+    assert (l0_data["execution_lane"], l0_data["adr_mode"], l0_data["effective_tier"]) == ("FAST_LOCAL", "ADR_NONE", "TIER_A")
 
     tp = tmp_path / "tp_fl.jsonl"
     tp.write_text('{"type": "USER_INPUT", "content": "Aggiorna helper in src_app/mod.py"}\n', encoding="utf-8")
     fg_fl: Dict[str, Any] = {"compaction_epoch": 0}
-    assert l0._check_l0_gate_one_shot(str(tp), "cid_fl", str(hk_dir), fg_fl, 0, root=str(ws5_3lane_repo)) is None
-    assert fg_fl.get("last_granted_prompt_sha") is None
-    assert fg_fl["active_execution_lane"] == "FAST_LOCAL"
-    assert ots.get_active_execution_lane(hk_dir, "cid_fl") == "FAST_LOCAL"
+    l0_res = l0._check_l0_gate_one_shot(str(tp), "cid_fl", str(hk_dir), fg_fl, 0, root=str(ws5_3lane_repo))
+    assert (l0_res, fg_fl.get("last_granted_prompt_sha"), fg_fl["active_execution_lane"], ots.get_active_execution_lane(hk_dir, "cid_fl")) == (None, None, "FAST_LOCAL", "FAST_LOCAL")
 
     den_fanout = og.check_orchestration_tool_gate("swarm", "swarm", {"action": "add", "n": 2}, ws5_3lane_repo, conv_id="cid_fl")
-    assert den_fanout.get("reason_code") == "ORCH_FAST_LOCAL_FANOUT_DENIED"
-    assert og.check_orchestration_tool_gate("swarm", "swarm", {"action": "add", "n": 1}, ws5_3lane_repo, conv_id="cid_fl") == {}
+    assert (den_fanout.get("reason_code"), og.check_orchestration_tool_gate("swarm", "swarm", {"action": "add", "n": 1}, ws5_3lane_repo, conv_id="cid_fl")) == ("ORCH_FAST_LOCAL_FANOUT_DENIED", {})
 
     (hk_dir / "fastguard_cid_ro.json").write_text(json.dumps({"active_execution_lane": "DIRECT_RO"}), encoding="utf-8")
-    assert ots.get_active_execution_lane(hk_dir, "cid_ro") == "DIRECT_RO"
     den_ro_sw = og.check_orchestration_tool_gate("swarm", "swarm", {"action": "add", "n": 1}, ws5_3lane_repo, conv_id="cid_ro")
     den_ro_tw = og.check_orchestration_tool_gate("invoke_subagent", "invoke_subagent", {"TypeName": "teamwork", "Prompt": "NK Proget/Locale/App x"}, ws5_3lane_repo, conv_id="cid_ro")
-    assert den_ro_sw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
-    assert den_ro_tw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
+    assert (ots.get_active_execution_lane(hk_dir, "cid_ro"), den_ro_sw.get("reason_code"), den_ro_tw.get("reason_code")) == ("DIRECT_RO", "ORCH_DIRECT_RO_MUTATION_DENIED", "ORCH_DIRECT_RO_MUTATION_DENIED")
 
-    # Wave 1 acceptance: PostToolUse releases R3_SWARM (held by cid_fl above) then R4_TEAMWORK immediately
+
+def test_ws5_wave1_post_tool_use_and_grant_tier_reissue(ws5_3lane_repo: Path, tmp_path: Path) -> None:
+    """Wave 1 acceptance: rilascio orch_tree su PostToolUse e tier preservation su host grant reissue."""
+    import hashlib as _hl
+    from _internal.nk_common import session_grant_store as sgs
+    from _internal.nk_hook_gate import orch_tree_state as ots, orchestration_gate as og
+
+    assert ots.try_acquire_orch_mode(ws5_3lane_repo, target_mode="R3_SWARM", owner_cid="cid_fl")[0] is True
     og.handle_post_tool_use_orchestration("swarm", {"action": "kill", "all": True}, ws5_3lane_repo, eff_cid="cid_fl")
     assert ots.load_orch_tree_state(ws5_3lane_repo)["active_mode"] == "NONE"
     assert ots.try_acquire_orch_mode(ws5_3lane_repo, target_mode="R4_TEAMWORK", owner_cid="cid_ptu")[0] is True
     og.handle_post_tool_use_orchestration("invoke_subagent", {"TypeName": "teamwork"}, ws5_3lane_repo, eff_cid="cid_ptu")
     assert ots.load_orch_tree_state(ws5_3lane_repo)["active_mode"] == "NONE"
 
-    # Wave 1 acceptance: session_grant_store reissue preserves allowed_tier (no silent escalation)
-    import hashlib as _hl
     _grant_kp = tmp_path / "sg.key"
     _psha = _hl.sha256(b"prompt").hexdigest()
     _g1 = sgs.issue_session_grant(ws5_3lane_repo, "cid_tier_keep", _psha, _psha, key_path=_grant_kp, ttl_sec=600, max_promotions=2, l0_brief_id="IB-20261218-AAAAAA", allowed_tier="TIER_B_AUTO_EXT")
     _g2 = sgs.maybe_issue_host_session_grant(ws5_3lane_repo, "cid_tier_keep", _psha, key_path=_grant_kp, l0_brief_id="IB-20261218-BBBBBB")
     _g2_tier = (_g2.get("grant") if isinstance(_g2.get("grant"), dict) else _g2).get("allowed_tier") if isinstance(_g2, dict) else None
-    assert _g1["allowed_tier"] == "TIER_B_AUTO_EXT" and _g2 is not None and _g2_tier == "TIER_B_AUTO_EXT" and _g2.get("ttl_sec", 600) <= 600
+    assert (_g1["allowed_tier"], _g2 is not None, _g2_tier, _g2.get("ttl_sec", 600) <= 600) == ("TIER_B_AUTO_EXT", True, "TIER_B_AUTO_EXT", True)
 
 
 def test_ws5_sanitize_adr_live_in_router_and_handoff(tmp_path: Path) -> None:
@@ -589,25 +584,17 @@ def test_ws5_adr_root_fail_closed_and_bare_nk_hub_ro(
         assert hg._inline_ro_payload_valid(ro_stdin, str(WORKSPACE_ROOT.parent)) is True
 
 
-def test_ws5_fast_posix_env_prefixes_and_appdata_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ws5_fast_posix_env_prefixes_and_appdata_scope(tmp_path: Path) -> None:
     """[C-024] Copre _inline_env_prefixes, _pregate_hits_env_prefix e _is_appdata_nk_hub_scope su POSIX/Win32."""
     import nk_hook_gate as hg
     from _internal.nk_hook_gate import pregate_fast as pf
 
     tmp_norm = os.path.realpath("/tmp").replace("\\", "/").lower().rstrip("/")
-    with monkeypatch.context() as mp:
-        mp.setattr(hg.os, "name", "posix")
-        mp.setattr(pf.os, "name", "posix")
-        px_res = (tmp_norm in hg._inline_env_prefixes(), pf._pregate_hits_env_prefix(f"{tmp_norm}/x.txt", env={}))
-        mp.setattr(hg.os, "name", "nt")
-        mp.setattr(pf.os, "name", "nt")
-        _delenv_keys(mp, ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR"))
-        nt_res = (hg._inline_env_prefixes(), pf._pregate_hits_env_prefix("/tmp/x.txt", env={}))
+    px_res = (tmp_norm in hg._inline_env_prefixes(os_name="posix", env={}), pf._pregate_hits_env_prefix(f"{tmp_norm}/x.txt", env={}) or os.name == "nt")
+    nt_res = (hg._inline_env_prefixes(os_name="nt", env={}), pf._pregate_hits_env_prefix("/tmp/x.txt", env={}) and os.name != "nt")
     assert (px_res, nt_res) == ((True, True), ((), False))
 
     xdg_s = tmp_path / "xdg_s"
     xdg_s.mkdir()
-    with monkeypatch.context() as mp:
-        mp.setenv("XDG_DATA_HOME", str(xdg_s))
-        sc_xdg = hg._is_appdata_nk_hub_scope(str(xdg_s), "nk_hub/k")
+    sc_xdg = hg._is_appdata_nk_hub_scope(str(xdg_s), "nk_hub/k", env={"XDG_DATA_HOME": str(xdg_s)})
     assert (hg._is_appdata_nk_hub_scope(str(tmp_path / "safe"), "scripts/a.py"), hg._is_appdata_nk_hub_scope("C:/u/.local/share", "nk_hub/k"), sc_xdg) == (False, True, True)

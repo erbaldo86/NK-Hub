@@ -17,7 +17,6 @@ from _internal.nk_common.oracle_lock import (
     sha256_eol_matches,  # noqa: F401
     verify_oracle_lock_manifest, write_governance_lock_seal, write_oracle_lock_manifest,
 )
-from _internal.nk_common.oracle_policy import is_genome_oracle_locked_rel
 from _internal.nk_common.paths import resolve_staging_dir, resolve_workspace_root, validate_lane_id
 
 INTENT_BRIEF_ID_RE = re.compile(r"\bIB-\d{8}-[0-9A-Fa-f]{6,8}\b")
@@ -259,15 +258,6 @@ def _expand_path_guard(raw_p: Path | str) -> Path:
     return Path(os.path.expandvars(str(raw_p)))
 
 
-def _hash_benchmark_suite_dir(ws_root: Path, files_map: Dict[str, str], skip_fn: Any) -> None:
-    bench_dir = ws_root / "nk_tracking" / "benchmark_suite"
-    if not bench_dir.is_dir() or is_reparse_entry(bench_dir):
-        return
-    for bf in sorted(bench_dir.rglob("*.json")):
-        if not skip_fn(bf, bench_dir):
-            files_map[f"../nk_tracking/benchmark_suite/{bf.relative_to(bench_dir).as_posix()}"] = compute_lf_sha256(bf)
-
-
 def _normalize_exclude_set(exclude_paths: Optional[Set[Path]]) -> Set[Path]:
     return {p.resolve() for p in exclude_paths} if exclude_paths else set()
 
@@ -284,34 +274,6 @@ def _collect_safe_dir_hashes(base_dir: Path, pattern: str, prefix: str, skip_fn:
     for entry_f in sorted(base_dir.rglob(pattern)):
         if not skip_fn(entry_f, base_dir):
             files_map[f"{prefix}{entry_f.relative_to(base_dir).as_posix()}"] = compute_lf_sha256(entry_f)
-
-
-def _hash_genome_tensor_configs(ws_root: Path, genome_dir: Path, skip_fn: Any, files_map: Dict[str, str]) -> None:
-    if (ws_root / "nk_tracking" / "tensor_rsi_lock.json").is_file():
-        return
-    tensor_dir = genome_dir / "configs" / "tensor_rsi"
-    if not tensor_dir.is_dir() or is_reparse_entry(tensor_dir):
-        return
-    for jf in sorted(tensor_dir.rglob("*.json")):
-        if not skip_fn(jf, genome_dir):
-            files_map[f"../nk_genome/configs/tensor_rsi/{jf.name}"] = compute_lf_sha256(jf)
-
-
-def _hash_genome_tree(ws_root: Path, skip_fn: Any, files_map: Dict[str, str]) -> None:
-    genome_dir = ws_root / "nk_genome"
-    if not genome_dir.is_dir() or is_reparse_entry(genome_dir):
-        return
-    for nf in sorted(genome_dir.rglob("*.md")):
-        if skip_fn(nf, genome_dir):
-            continue
-        rel_n = nf.relative_to(genome_dir).as_posix()
-        if not is_genome_oracle_locked_rel(f"nk_genome/{rel_n}"):
-            continue
-        files_map[f"../nk_genome/{rel_n}"] = compute_lf_sha256(nf)
-    sat_cfg = genome_dir / "configs" / "saturation_thresholds.json"
-    if sat_cfg.is_file() and not skip_fn(sat_cfg, genome_dir):
-        files_map["../nk_genome/configs/saturation_thresholds.json"] = compute_lf_sha256(sat_cfg)
-    _hash_genome_tensor_configs(ws_root, genome_dir, skip_fn, files_map)
 
 
 def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) -> Dict[str, str]:
@@ -340,16 +302,6 @@ def _hash_target_files(target: Path, exclude_paths: Optional[Set[Path]] = None) 
         _collect_safe_dir_hashes(resolved, "*", "", _skip_entry, files_map)
         if resolved.name == "scripts" and has_oracle_sibling_scope(resolved.parent):
             files_map.update(collect_extra_governance_tcb_hashes(resolved.parent))
-        if resolved.name == "tests" and has_oracle_sibling_scope(resolved.parent):
-            ws_root = resolved.parent
-            _collect_safe_dir_hashes(ws_root / "scripts", "*.py", "../scripts/", _skip_entry, files_map)
-            pytest_ini = ws_root / "pytest.ini"
-            if pytest_ini.is_file() and not is_reparse_entry(pytest_ini):
-                files_map["../pytest.ini"] = compute_lf_sha256(pytest_ini)
-            _hash_benchmark_suite_dir(ws_root, files_map, _skip_entry)
-            for sub_name in (".agents", ".github"):
-                _collect_safe_dir_hashes(ws_root / sub_name, "*", f"../{sub_name}/", _skip_entry, files_map)
-            _hash_genome_tree(ws_root, _skip_entry, files_map)
     return files_map
 
 

@@ -26,7 +26,7 @@ from _internal.nk_common.oracle_lock import (
     verify_oracle_lock_manifest,
     write_oracle_lock_manifest,
 )
-from _internal.nk_common.oracle_policy import is_excluded_oracle_genome_key, is_genome_oracle_locked_rel
+from _internal.nk_common.oracle_policy import is_excluded_oracle_genome_key
 _hash_target_files: Any = None
 
 
@@ -91,38 +91,12 @@ def _assert_no_reparse_rel_chain(res_root: Path, clean_rel: str) -> Path:
     return curr
 
 
-def _map_genome_oracle_key(clean_rel: str) -> Optional[str]:
-    return f"../{clean_rel}" if is_genome_oracle_locked_rel(clean_rel) else None
-
-
-def _is_tensor_rsi_locked_json(root: Path, low: str) -> bool:
-    return low.startswith("nk_genome/configs/tensor_rsi/") and low.endswith(".json") and (root / "nk_tracking" / "tensor_rsi_lock.json").is_file()
-
-
-def _is_sibling_prefix_match(root: Path, clean_rel: str, low: str) -> bool:
-    return (
-        (low.startswith("scripts/") and low.endswith(".py"))
-        or low == "pytest.ini"
-        or (low.startswith("nk_tracking/benchmark_suite/") and low.endswith(".json"))
-        or (low.startswith(".agents/") and not (root / "NK_Hub").is_dir())
-        or (low.startswith(".github/") and len(clean_rel) > 8)
-    )
-
-
-def _map_sibling_oracle_key(root: Path, clean_rel: str) -> Optional[str]:
-    low = clean_rel.lower()
-    if _is_sibling_prefix_match(root, clean_rel, low):
-        return f"../{clean_rel}"
-    if _is_tensor_rsi_locked_json(root, low):
-        return None
-    return _map_genome_oracle_key(clean_rel)
-
-
 def _map_oracle_lock_key(root: Path, clean_rel: str) -> Optional[str]:
+    _ = root
     low = clean_rel.lower()
     if low.startswith("tests/") and len(clean_rel) > 6:
         return clean_rel[6:]
-    return _map_sibling_oracle_key(root, clean_rel) if has_oracle_sibling_scope(root) else None
+    return None
 
 
 def _map_rel_to_lock_keys(root: Path, rel_posix: str) -> Dict[str, str]:
@@ -185,7 +159,8 @@ def _apply_staged_bytes_to_map(res_root: Path, lock_name: str, rel: str, stg_byt
 
 
 def _assert_no_forbidden_sibling_keys(res_root: Path, lock_name: str, files_map: Dict[str, str]) -> None:
-    if lock_name == "oracle_lock.json" and not has_oracle_sibling_scope(res_root) and any(str(k).replace("\\", "/").startswith("../") for k in files_map):
+    _ = res_root
+    if lock_name == "oracle_lock.json" and any(str(k).replace("\\", "/").startswith("../") for k in files_map):
         raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FORBIDDEN_SIBLING_KEY: {lock_name}")
 
 
@@ -197,7 +172,7 @@ def _read_existing_lock_files_map(lock_file: Path) -> Dict[str, str]:
 def _prune_excluded_oracle_keys(lock_name: str, files_map: Dict[str, str]) -> None:
     if lock_name != "oracle_lock.json":
         return
-    for stale_k in [k for k in files_map if is_excluded_oracle_genome_key(k)]:
+    for stale_k in [k for k in files_map if str(k).replace("\\", "/").startswith("../") or is_excluded_oracle_genome_key(k)]:
         files_map.pop(stale_k, None)
 
 

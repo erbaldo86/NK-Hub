@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry
 from _internal.nk_common.lane_leases import list_active_leases
@@ -37,7 +37,10 @@ _ORPHAN_TEMP_DIR_PREFIXES: Tuple[str, ...] = (
     "nk_r4a_verify_", "nk_r4_unified_", "nk_dast_stg_", "nk_pytest_run_",
     "nk_cprobe_", "nk_g1_", "nk_fe_shadow_", "nk_r5_auth_", "nk_2pc_journal_",
     "nk_v2_stills", "nk_meas_", "nk_post2pc_", "nk_pres_unpack",
+    "nk_2pc_posix_locks", "nk_cache", "nk_parallel", "nk_locks",
 )
+_ACTIVE_PROTECTED_TEMP_DIRS: FrozenSet[str] = frozenset({"nk_hooks", "nk_2pc_wal", "nk_bootstrap", "nk_diagnostics"})
+_ACTIVE_DIR_MIN_TTL_HOURS: float = 24.0
 _SORTED_ORPHAN_PREFIXES: Tuple[str, ...] = tuple(
     sorted((p for p in _ORPHAN_TEMP_DIR_PREFIXES if p != "nk_2pc_journal_"), key=len, reverse=True)
 )
@@ -111,24 +114,29 @@ def _gc_diagnostics(
     )
 
 
-def _gc_single_prefix_dir(
-    dp: Path, mtime: float, cutoff_ts: float, remove_empty: bool, *, dry_run: bool = False,
-) -> bool:
-    if dry_run:
-        return _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, remove_empty)
-    return _apply_prefix_dir_removal(dp, mtime, cutoff_ts, remove_empty)
-
-
-def _apply_prefix_dir_removal(dp: Path, mtime: float, cutoff_ts: float, remove_empty: bool) -> bool:
+def _apply_prefix_dir_removal(dp: Path, mtime: float, cutoff_ts: float, remove_empty: bool, skipped_locked: Optional[List[str]] = None) -> bool:
     try:
         if remove_empty and not _clean_empty_sentinel_children(dp):
             dp.rmdir()
             return True
         if mtime <= cutoff_ts:
-            return safe_remove_dir(dp)
-    except OSError:
+            if safe_remove_dir(dp):
+                return True
+            if skipped_locked is not None and dp.exists():
+                skipped_locked.append(dp.name)
+    except OSError as exc:
+        if skipped_locked is not None and (getattr(exc, "winerror", None) in (32, 33) or isinstance(exc, PermissionError)):
+            skipped_locked.append(dp.name)
         return False
     return False
+
+
+def _gc_single_prefix_dir(
+    dp: Path, mtime: float, cutoff_ts: float, remove_empty: bool, *, dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
+) -> bool:
+    if dry_run:
+        return _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, remove_empty)
+    return _apply_prefix_dir_removal(dp, mtime, cutoff_ts, remove_empty, skipped_locked=skipped_locked)
 
 
 def _is_dir_eligible_for_gc(dp: Path, mtime: float, cutoff_ts: float, remove_empty: bool) -> bool:
@@ -252,7 +260,7 @@ def _select_flat_remove_fn(dry_run: bool) -> Any:
 def _gc_stale_flat_files(
     target_dir: Path, cutoff_ts: float, keep_prefixes: Tuple[str, ...], max_items: int,
     deadline: Optional[float] = None, trunc_acc: Optional[List[int]] = None, predicate: Any = None,
-    dry_run: bool = False,
+    dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
 ) -> List[str]:
     if not target_dir.is_dir() or is_reparse_entry(target_dir):
         return []
@@ -278,6 +286,8 @@ def _gc_stale_flat_files(
                     break
                 if rm_fn(ep):
                     removed.append(e.name)
+                elif skipped_locked is not None and not dry_run:
+                    skipped_locked.append(e.name)
     except OSError:
         return removed
     return removed
@@ -333,7 +343,7 @@ def _scan_tmp_root_once(
                 if _budget_exhausted(0, None, deadline):
                     _mark_trunc(trunc_acc)
                     break
-                if not e.name.startswith("nk_"):
+                if not e.name.startswith("nk_") or e.name.lower() in _ACTIVE_PROTECTED_TEMP_DIRS:
                     continue
                 dp = Path(e.path)
                 if is_reparse_entry(dp) or not e.is_dir(follow_symlinks=False):
@@ -377,7 +387,7 @@ def _collect_sub_orphan_cands(
 
 def _round_robin_remove_cands(
     buckets: Iterable[List[Tuple[Path, str, float]]], cutoff_ts: float, max_items: int,
-    deadline: Optional[float], trunc_acc: Optional[List[int]] = None, dry_run: bool = False,
+    deadline: Optional[float], trunc_acc: Optional[List[int]] = None, dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
 ) -> List[str]:
     """Rimuove in round-robin work-conserving senza starvation tra prefissi."""
     queues, removed = [list(b) for b in buckets if b], []
@@ -388,7 +398,7 @@ def _round_robin_remove_cands(
                 _mark_trunc(trunc_acc, len(q) + sum(len(nq) for nq in next_queues) + sum(len(rq) for rq in queues[q_idx + 1 :]))
                 return removed
             dp, label, mtime = q.pop(0)
-            if _gc_single_prefix_dir(dp, mtime, cutoff_ts, False, dry_run=dry_run):
+            if _gc_single_prefix_dir(dp, mtime, cutoff_ts, False, dry_run=dry_run, skipped_locked=skipped_locked):
                 removed.append(label)
             if q:
                 next_queues.append(q)
@@ -397,14 +407,14 @@ def _round_robin_remove_cands(
 
 def _drain_cand_list(
     cands: List[Tuple[Path, str, float]], cutoff_ts: float, max_items: int,
-    deadline: Optional[float], remove_empty: bool = False, trunc_acc: Optional[List[int]] = None, dry_run: bool = False,
+    deadline: Optional[float], remove_empty: bool = False, trunc_acc: Optional[List[int]] = None, dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
 ) -> List[str]:
     removed: List[str] = []
     for idx, (dp, label, mtime) in enumerate(cands):
         if _budget_exhausted(len(removed), max_items, deadline):
             _mark_trunc(trunc_acc, len(cands) - idx)
             break
-        if _gc_single_prefix_dir(dp, mtime, cutoff_ts, remove_empty, dry_run=dry_run):
+        if _gc_single_prefix_dir(dp, mtime, cutoff_ts, remove_empty, dry_run=dry_run, skipped_locked=skipped_locked):
             removed.append(label)
     return removed
 
@@ -488,9 +498,11 @@ def maybe_run_periodic_temp_gc(
     if _read_periodic_stamp_elapsed(stamp, interval_sec) is not None:
         return None
     prev_data = _read_periodic_stamp_data(stamp)
+    eff_min = _ACTIVE_DIR_MIN_TTL_HOURS
     res = gc_stale_temp_artifacts(
         workspace_root, max_age_hours=max_age_hours, max_items_per_category=max_items,
         time_budget_sec=time_budget_sec, diag_cursor=_extract_nonneg_int(prev_data, "diag_cursor"), dry_run=dry_run,
+        active_min_age_hours=eff_min,
     )
     if dry_run:
         return res
@@ -523,24 +535,24 @@ def _build_bootstrap_keep(active_h12: str, protected: Set[str]) -> Tuple[str, ..
 
 def _run_orphan_categories(
     tmp_root: Path, cutoff_ts: float, protected: Set[str], cap: int, total_dl: Optional[float],
-    trunc_acc: List[int], dry_run: bool = False,
+    trunc_acc: List[int], dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
 ) -> Tuple[List[str], List[str], List[str]]:
     dl_4 = _slice_cat_deadline(total_dl, 5)
     jrn_cands, sb_cands, orphan_buckets = _scan_tmp_root_once(tmp_root, cutoff_ts, dl_4, trunc_acc)
-    jrn_rm = _drain_cand_list(jrn_cands, cutoff_ts, cap, dl_4, remove_empty=True, trunc_acc=trunc_acc, dry_run=dry_run)
-    sb_rm = _drain_cand_list(sb_cands, cutoff_ts, cap, dl_4, trunc_acc=trunc_acc, dry_run=dry_run)
+    jrn_rm = _drain_cand_list(jrn_cands, cutoff_ts, cap, dl_4, remove_empty=True, trunc_acc=trunc_acc, dry_run=dry_run, skipped_locked=skipped_locked)
+    sb_rm = _drain_cand_list(sb_cands, cutoff_ts, cap, dl_4, trunc_acc=trunc_acc, dry_run=dry_run, skipped_locked=skipped_locked)
     has_sub = (tmp_root / "nk_tensor_rsi").is_dir() or (tmp_root / "nk_canary_preswap").is_dir()
     top_quota = max(1, cap // 2) if (has_sub and cap > 1) else cap
     top_queues = [orphan_buckets[p] for p in _SORTED_ORPHAN_PREFIXES if p in orphan_buckets]
     top_acc = [0, 0]
-    extra_rm = _round_robin_remove_cands(top_queues, cutoff_ts, top_quota, dl_4, trunc_acc=top_acc, dry_run=dry_run)
+    extra_rm = _round_robin_remove_cands(top_queues, cutoff_ts, top_quota, dl_4, trunc_acc=top_acc, dry_run=dry_run, skipped_locked=skipped_locked)
     rm_set = set(extra_rm)
     rem_top = [q for q in ([item for item in pq if item[1] not in rm_set] for pq in top_queues) if q]
     dl_5 = _slice_cat_deadline(total_dl, 4)
     rsi_c = _collect_sub_orphan_cands(tmp_root / "nk_tensor_rsi", "nk_tensor_rsi", cutoff_ts, protected, dl_5, trunc_acc)
     can_c = _collect_sub_orphan_cands(tmp_root / "nk_canary_preswap", "nk_canary_preswap", cutoff_ts, set(), dl_5, trunc_acc)
     sub_queues = [q for q in (rsi_c, can_c) if q] + rem_top
-    extra_rm.extend(_round_robin_remove_cands(sub_queues, cutoff_ts, max(0, cap - len(extra_rm)), dl_5, trunc_acc=trunc_acc, dry_run=dry_run))
+    extra_rm.extend(_round_robin_remove_cands(sub_queues, cutoff_ts, max(0, cap - len(extra_rm)), dl_5, trunc_acc=trunc_acc, dry_run=dry_run, skipped_locked=skipped_locked))
     if top_acc[0] and not sub_queues:
         _mark_trunc(trunc_acc, top_acc[1])
     return jrn_rm, sb_rm, extra_rm
@@ -550,26 +562,28 @@ def gc_stale_temp_artifacts(
     workspace_root: Path, *, max_age_hours: float = 24.0, diag_keep_recent: int = 40,
     max_items_per_category: int = 512, time_budget_sec: Optional[float] = None,
     temp_root: Optional[Path] = None, lanes_fn: Any = None, diag_cursor: int = 0,
-    dry_run: bool = False,
+    dry_run: bool = False, active_min_age_hours: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Ripulisce artefatti temporanei stantii in TEMP e .staging/lanes/ con budget slicer work-conserving."""
     ws_res, now_ts = Path(workspace_root).resolve(), time.time()
     cutoff_ts = now_ts - max(0.0, float(max_age_hours)) * 3600.0
+    eff_active_h = max(float(max_age_hours), float(active_min_age_hours)) if active_min_age_hours is not None else float(max_age_hours)
+    active_cutoff_ts = now_ts - max(0.0, eff_active_h) * 3600.0
     cap, total_dl = max(1, int(max_items_per_category)), _compute_deadline(time_budget_sec)
     active_h12, protected = _collect_protected_hashes(ws_res, time_budget_sec=time_budget_sec)
     tf_mod = tempfile if tempfile is not _ORIG_TEMPFILE else getattr(_pf_mod(), "tempfile", tempfile)
     tmp_root = Path(temp_root) if temp_root is not None else Path(tf_mod.gettempdir())
-    acc, cursor_out = [0, 0], [0]
+    acc, cursor_out, skipped_locked = [0, 0], [0], []
 
     if is_reparse_entry(tmp_root) or not tmp_root.is_dir():
         diag_rm, hk_rm, wal_rm, jrn_rm, sb_rm, extra_rm, base_rm, boot_rm = [], [], [], [], [], [], [], []
     else:
-        diag_rm = _gc_diagnostics(tmp_root, active_h12, cutoff_ts, diag_keep_recent, deadline=_slice_cat_deadline(total_dl, 8), max_items=cap, trunc_acc=acc, diag_cursor=diag_cursor, cursor_out=cursor_out, dry_run=dry_run)
-        hk_rm = _gc_hooks_dir(tmp_root / "nk_hooks", now_ts, cutoff_ts, max_age_hours, cap, deadline=_slice_cat_deadline(total_dl, 7), trunc_acc=acc, dry_run=dry_run)
-        wal_rm = _gc_stale_temp_wal_buckets(tmp_root, cutoff_ts, protected, cap, deadline=_slice_cat_deadline(total_dl, 6), trunc_acc=acc, dry_run=dry_run)
-        jrn_rm, sb_rm, extra_rm = _run_orphan_categories(tmp_root, cutoff_ts, protected, cap, total_dl, acc, dry_run=dry_run)
+        diag_rm = _gc_diagnostics(tmp_root, active_h12, active_cutoff_ts, diag_keep_recent, deadline=_slice_cat_deadline(total_dl, 8), max_items=cap, trunc_acc=acc, diag_cursor=diag_cursor, cursor_out=cursor_out, dry_run=dry_run)
+        hk_rm = _gc_hooks_dir(tmp_root / "nk_hooks", now_ts, active_cutoff_ts, eff_active_h, cap, deadline=_slice_cat_deadline(total_dl, 7), trunc_acc=acc, dry_run=dry_run)
+        wal_rm = _gc_stale_temp_wal_buckets(tmp_root, active_cutoff_ts, protected, cap, deadline=_slice_cat_deadline(total_dl, 6), trunc_acc=acc, dry_run=dry_run)
+        jrn_rm, sb_rm, extra_rm = _run_orphan_categories(tmp_root, cutoff_ts, protected, cap, total_dl, acc, dry_run=dry_run, skipped_locked=skipped_locked)
         base_rm = _gc_dir_prefixes(tmp_root / "nk_nvme_base_cache", cutoff_ts, skip_names=protected, max_items=cap, deadline=_slice_cat_deadline(total_dl, 3), trunc_acc=acc, dry_run=dry_run)
-        boot_rm = _gc_stale_flat_files(tmp_root / "nk_bootstrap", cutoff_ts, _build_bootstrap_keep(active_h12, protected), cap, deadline=_slice_cat_deadline(total_dl, 2), trunc_acc=acc, dry_run=dry_run)
+        boot_rm = _gc_stale_flat_files(tmp_root / "nk_bootstrap", active_cutoff_ts, _build_bootstrap_keep(active_h12, protected), cap, deadline=_slice_cat_deadline(total_dl, 2), trunc_acc=acc, dry_run=dry_run, skipped_locked=skipped_locked)
 
     lanes_skipped: Optional[str] = None
     eff_lanes_fn = lanes_fn if lanes_fn is not None else (list_active_lanes if list_active_lanes is not _ORIG_LIST_ACTIVE_LANES else getattr(_pf_mod(), "list_active_lanes", list_active_lanes))
@@ -587,7 +601,7 @@ def gc_stale_temp_artifacts(
         "diag_cursor": cursor_out[0], "dry_run": bool(dry_run), "diagnostics_removed": diag_rm,
         "base_cache_removed": base_rm, "journals_removed": jrn_rm, "sandboxes_removed": sb_rm,
         "lanes_removed": lanes_rm, "wal_buckets_removed": wal_rm, "hooks_files_removed": hk_rm,
-        "bootstrap_files_removed": boot_rm, "orphan_temp_removed": extra_rm, "total_removed": tot,
+        "bootstrap_files_removed": boot_rm, "orphan_temp_removed": extra_rm, "total_removed": tot, "skipped_locked": skipped_locked,
     }
     if lanes_skipped:
         res["lanes_gc_skipped"] = lanes_skipped

@@ -24,6 +24,7 @@ from _internal.nk_common.transcript_guards import (
 
 _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
 ANCHOR_MAX_LINES: int = 200
+ANCHOR_MAX_BYTES: int = 131072
 _PROMO_DELEGATES = frozenset((
     "_extract_2pc_promo_candidate", "_is_consecutive_idle_duplicate",
     "_read_latest_2pc_promotion_milestone", "_resolve_own_anchor_milestone",
@@ -350,13 +351,27 @@ def _eff_ws_root() -> Path:
     return Path(resolve_facade_attr(_FACADES, "_workspace_root", _c()._workspace_root)).resolve()
 
 
-def _write_anchor_line_with_rotation(dst: Path, line_stripped: str, max_lines: int = ANCHOR_MAX_LINES) -> None:
-    """Appende line_stripped su dst ruotando atomicamente il file quando raggiunge max_lines."""
+def _write_anchor_line_with_rotation(
+    dst: Path, line_stripped: str, max_lines: int = ANCHOR_MAX_LINES, max_bytes: int = ANCHOR_MAX_BYTES,
+) -> None:
+    """Appende line_stripped su dst ruotando atomicamente su >= max_lines o > max_bytes."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.is_file():
-        existing = [ln for ln in dst.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-        if len(existing) >= max_lines:
-            _ss().write_bytes_via_2pc_locked(dst, ("\n".join(existing[-(max_lines - 1) :] + [line_stripped]) + "\n").encode("utf-8"))
+        raw_bytes = dst.read_bytes()
+        existing = [ln for ln in raw_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+        line_b = len(line_stripped.encode("utf-8")) + 1
+        if len(existing) >= max_lines or (len(raw_bytes) + line_b) > max_bytes:
+            kept: List[str] = []
+            used_b = line_b
+            for ln in reversed(existing[-(max_lines - 1) :]):
+                ln_b = len(ln.encode("utf-8")) + 1
+                if kept and (used_b + ln_b) > max_bytes:
+                    break
+                kept.append(ln)
+                used_b += ln_b
+            kept.reverse()
+            kept.append(line_stripped)
+            _ss().write_bytes_via_2pc_locked(dst, ("\n".join(kept) + "\n").encode("utf-8"))
             return
     with open(dst, "a", encoding="utf-8") as fh:
         fh.write(line_stripped + "\n")
@@ -369,7 +384,7 @@ def _write_single_anchor_target(dst: Path, record: Mapping[str, Any], line_strip
     with _ss().Win32NamedMutex(dst.resolve(), timeout_ms=2000, is_path=True):
         if _he()._is_consecutive_idle_duplicate(dst, record):
             return False
-        _write_anchor_line_with_rotation(dst, line_stripped, max_lines=ANCHOR_MAX_LINES)
+        _write_anchor_line_with_rotation(dst, line_stripped, max_lines=ANCHOR_MAX_LINES, max_bytes=ANCHOR_MAX_BYTES)
         return True
 
 

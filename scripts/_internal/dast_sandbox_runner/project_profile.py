@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from _internal.nk_common.io import atomic_write_bytes, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
@@ -197,25 +197,34 @@ def _assert_not_vault_and_no_reparse(cand: Path) -> Path:
     return res
 
 
-def _default_fe_cache_base() -> Path:
-    if os.name != "nt":
+def _default_fe_cache_base(
+    *, os_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+) -> Path:
+    eff_os = os.name if os_name is None else os_name
+    eff_env = os.environ if env is None else env
+    if eff_os != "nt":
         try:
-            from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+            if appdata_fn is None:
+                from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir as _rla
 
-            return resolve_local_appdata_dir()
+                return Path(_rla())
+            return Path(appdata_fn())
         except OSError:
             pass
-    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
+    return Path(eff_env.get("LOCALAPPDATA") or tempfile.gettempdir())
 
 
-def resolve_fe_cache_root(cache_root: Optional[Path] = None) -> Path:
+def resolve_fe_cache_root(
+    cache_root: Optional[Path] = None, *, os_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+) -> Path:
     """Risolve la cache esterna FE (%LOCALAPPDATA%/nk_fe_cache o NK_FE_CACHE_DIR), mai in nk_hub."""
     if cache_root is not None:
         return _assert_not_vault_and_no_reparse(Path(cache_root))
-    override = os.environ.get("NK_FE_CACHE_DIR", "").strip()
+    eff_env = os.environ if env is None else env
+    override = (eff_env.get("NK_FE_CACHE_DIR") or "").strip()
     if override:
         return _assert_not_vault_and_no_reparse(Path(override))
-    return _assert_not_vault_and_no_reparse(_default_fe_cache_base() / "nk_fe_cache")
+    return _assert_not_vault_and_no_reparse(_default_fe_cache_base(os_name=os_name, env=eff_env, appdata_fn=appdata_fn) / "nk_fe_cache")
 
 
 def compute_lockfile_sha32(project_dir: Path) -> str:

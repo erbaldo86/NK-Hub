@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json, os, re, shutil, subprocess, sys, sysconfig, tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_common.io import is_reparse_entry
 
@@ -290,15 +290,19 @@ def _user_scripts_fallback_dirs() -> Tuple[Path, ...]:
     return tuple(dict.fromkeys(dirs))
 
 
-def _resolve_python_tool_bin(tool: str) -> Optional[str]:
-    if found := shutil.which(tool):
+def _resolve_python_tool_bin(
+    tool: str, *, which_fn: Any = None, env: Optional[Mapping[str, str]] = None, fallback_dirs: Optional[Sequence[Path]] = None,
+) -> Optional[str]:
+    eff_which = which_fn or shutil.which
+    if found := eff_which(tool):
         return found
-    if shutil.which is not _ORIG_SHUTIL_WHICH or tool not in _PYTHON_USER_TOOLS:
+    if (which_fn is None and shutil.which is not _ORIG_SHUTIL_WHICH) or tool not in _PYTHON_USER_TOOLS:
         return None
-    if not any(Path(p).is_dir() for p in os.environ.get("PATH", "").split(os.pathsep) if p):
+    eff_env = os.environ if env is None else env
+    if not any(Path(p).is_dir() for p in eff_env.get("PATH", "").split(os.pathsep) if p):
         return None
     names = (f"{tool}.exe", tool) if os.name == "nt" else (tool,)
-    for base in _user_scripts_fallback_dirs():
+    for base in (fallback_dirs if fallback_dirs is not None else _user_scripts_fallback_dirs()):
         for nm in names:
             cand = base / nm
             if cand.is_file() and not is_reparse_entry(cand):
@@ -445,14 +449,15 @@ def _win_semgrep_unsupported() -> Dict[str, Any]:
     return {"tool": "semgrep", "executed": False, "status": "TOOL_MISSING", "passed": None, "findings_count": 0, "reason": "UNSUPPORTED_OS_WINDOWS"}
 
 
-def _exec_wsl_semgrep(wsl_bin: str, proj: Path, eff_timeout: float) -> Dict[str, Any]:
-    probe = subprocess.run([wsl_bin, "-e", "sh", "-c", 'PATH="$HOME/.local/bin:$PATH" command -v semgrep'], cwd=str(proj), capture_output=True, timeout=min(3.0, eff_timeout), shell=False)
+def _exec_wsl_semgrep(wsl_bin: str, proj: Path, eff_timeout: float, *, run_sub_fn: Any = None) -> Dict[str, Any]:
+    runner = run_sub_fn or subprocess.run
+    probe = runner([wsl_bin, "-e", "sh", "-c", 'PATH="$HOME/.local/bin:$PATH" command -v semgrep'], cwd=str(proj), capture_output=True, timeout=min(3.0, eff_timeout), shell=False)
     probe_out = _decode_wsl_bytes(getattr(probe, "stdout", b""))
     if int(getattr(probe, "returncode", 1)) != 0 or not probe_out or not probe_out.strip():
         return _win_semgrep_unsupported()
     cand_bin = probe_out.strip().splitlines()[0].strip()
     semgrep_exe = cand_bin if _WSL_SAFE_BIN_RE.fullmatch(cand_bin) else "semgrep"
-    scan = subprocess.run([wsl_bin, "-e", semgrep_exe, "--config", "auto", "--json", "--quiet", "."], cwd=str(proj), capture_output=True, timeout=eff_timeout, shell=False)
+    scan = runner([wsl_bin, "-e", semgrep_exe, "--config", "auto", "--json", "--quiet", "."], cwd=str(proj), capture_output=True, timeout=eff_timeout, shell=False)
     out_s = _decode_wsl_bytes(getattr(scan, "stdout", b""))
     err_s = _decode_wsl_bytes(getattr(scan, "stderr", b"")) or ""
     if out_s is None or not out_s.lstrip().startswith("{"):
@@ -460,23 +465,30 @@ def _exec_wsl_semgrep(wsl_bin: str, proj: Path, eff_timeout: float) -> Dict[str,
     return _parse_single_scanner_result("semgrep", int(getattr(scan, "returncode", 1)), out_s, err_s)
 
 
-def _maybe_run_semgrep_wsl(proj: Path, eff_timeout: float) -> Dict[str, Any]:
-    wsl_bin = shutil.which("wsl")
-    if not wsl_bin or not has_installed_wsl_distro(wsl_bin, run_fn=subprocess.run, timeout_sec=min(3.0, eff_timeout)):
+def _maybe_run_semgrep_wsl(
+    proj: Path, eff_timeout: float, *, which_fn: Any = None, has_distro_fn: Any = None, run_sub_fn: Any = None,
+) -> Dict[str, Any]:
+    wsl_bin = (which_fn or shutil.which)("wsl")
+    distro_ok = has_distro_fn(wsl_bin, run_fn=(run_sub_fn or subprocess.run), timeout_sec=min(3.0, eff_timeout)) if has_distro_fn else (
+        bool(wsl_bin) and has_installed_wsl_distro(wsl_bin, run_fn=(run_sub_fn or subprocess.run), timeout_sec=min(3.0, eff_timeout))
+    )
+    if not wsl_bin or not distro_ok:
         return _win_semgrep_unsupported()
     try:
-        return _exec_wsl_semgrep(wsl_bin, proj, eff_timeout)
+        return _exec_wsl_semgrep(wsl_bin, proj, eff_timeout, run_sub_fn=run_sub_fn)
     except (OSError, subprocess.TimeoutExpired, ValueError, UnicodeDecodeError):
         return _win_semgrep_unsupported()
 
 
-def _is_windows_os() -> bool:
-    return os.name == "nt"
+def _is_windows_os(os_name: Optional[str] = None) -> bool:
+    return (os.name if os_name is None else os_name) == "nt"
 
 
-def _missing_scanner_result(tool: str, proj: Path, eff_timeout: float) -> Dict[str, Any]:
-    if tool == "semgrep" and _is_windows_os():
-        return _maybe_run_semgrep_wsl(proj, eff_timeout)
+def _missing_scanner_result(
+    tool: str, proj: Path, eff_timeout: float, *, os_name: Optional[str] = None, which_fn: Any = None, has_distro_fn: Any = None, run_sub_fn: Any = None,
+) -> Dict[str, Any]:
+    if tool == "semgrep" and _is_windows_os(os_name):
+        return _maybe_run_semgrep_wsl(proj, eff_timeout, which_fn=which_fn, has_distro_fn=has_distro_fn, run_sub_fn=run_sub_fn)
     return {"tool": tool, "executed": False, "status": "TOOL_MISSING", "passed": None, "findings_count": 0, "reason": "binary_missing"}
 
 
@@ -486,10 +498,12 @@ def _should_use_nk_gitleaks_cfg(tool: str, proj: Path, run_sub_fn: Any) -> bool:
     return (proj / "nk_tracking").is_dir() and not (proj / ".gitleaks.toml").is_file()
 
 
-def _prepare_external_scanner(tool: str, proj: Path, run_sub_fn: Any, eff_timeout: float) -> Tuple[Optional[str], Optional[Tuple[str, Path]], bool, Optional[Dict[str, Any]]]:
-    binary = _resolve_python_tool_bin(tool)
-    if not binary and run_sub_fn is None:
-        return (None, None, False, _missing_scanner_result(tool, proj, eff_timeout))
+def _prepare_external_scanner(
+    tool: str, proj: Path, run_sub_fn: Any, eff_timeout: float, *, os_name: Optional[str] = None, which_fn: Any = None,
+) -> Tuple[Optional[str], Optional[Tuple[str, Path]], bool, Optional[Dict[str, Any]]]:
+    binary = _resolve_python_tool_bin(tool) if which_fn is None else _resolve_python_tool_bin(tool, which_fn=which_fn)
+    if not binary and (run_sub_fn is None or which_fn is not None):
+        return (None, None, False, _missing_scanner_result(tool, proj, eff_timeout, os_name=os_name, which_fn=which_fn, run_sub_fn=run_sub_fn))
     py_manifest = _resolve_python_manifest(proj) if tool == "pip-audit" else None
     if tool == "pip-audit" and run_sub_fn is None and py_manifest is None:
         return (binary, None, False, {"tool": tool, "executed": False, "status": "SKIPPED", "passed": True, "findings_count": 0, "reason": "no_python_manifest"})
@@ -509,8 +523,10 @@ def _coerce_stream_text(raw: Any) -> str:
     return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (str(raw) if raw is not None else "")
 
 
-def _run_single_external_scanner(tool: str, proj: Path, *, run_sub_fn: Any, run_fn: Any, eff_timeout: float) -> Dict[str, Any]:
-    binary, py_manifest, use_nk_gl, early = _prepare_external_scanner(tool, proj, run_sub_fn, eff_timeout)
+def _run_single_external_scanner(
+    tool: str, proj: Path, *, run_sub_fn: Any, run_fn: Any, eff_timeout: float, os_name: Optional[str] = None, which_fn: Any = None,
+) -> Dict[str, Any]:
+    binary, py_manifest, use_nk_gl, early = _prepare_external_scanner(tool, proj, run_sub_fn, eff_timeout, os_name=os_name, which_fn=which_fn)
     if early is not None:
         return early
     try:
@@ -535,22 +551,26 @@ def _maybe_set_tool_missing_reason(res: Dict[str, Any], tools_res: Optional[Dict
     return res
 
 
-def _exec_scanners_map(proj: Path, run_sub_fn: Any, run_fn: Any, eff_timeout: float) -> Dict[str, Dict[str, Any]]:
-    if run_sub_fn is None and subprocess.run is _ORIG_SUBPROCESS_RUN and shutil.which is _ORIG_SHUTIL_WHICH:
+def _exec_scanners_map(
+    proj: Path, run_sub_fn: Any, run_fn: Any, eff_timeout: float, *, os_name: Optional[str] = None, which_fn: Any = None,
+) -> Dict[str, Dict[str, Any]]:
+    if run_sub_fn is None and which_fn is None and subprocess.run is _ORIG_SUBPROCESS_RUN and shutil.which is _ORIG_SHUTIL_WHICH:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=len(_EXTERNAL_SCANNERS)) as pool:
-            return dict(zip(_EXTERNAL_SCANNERS, pool.map(lambda t: _run_single_external_scanner(t, proj, run_sub_fn=None, run_fn=run_fn, eff_timeout=eff_timeout), _EXTERNAL_SCANNERS)))
-    return {t: _run_single_external_scanner(t, proj, run_sub_fn=run_sub_fn, run_fn=run_fn, eff_timeout=eff_timeout) for t in _EXTERNAL_SCANNERS}
+            return dict(zip(_EXTERNAL_SCANNERS, pool.map(lambda t: _run_single_external_scanner(t, proj, run_sub_fn=None, run_fn=run_fn, eff_timeout=eff_timeout, os_name=os_name, which_fn=which_fn), _EXTERNAL_SCANNERS)))
+    return {t: _run_single_external_scanner(t, proj, run_sub_fn=run_sub_fn, run_fn=run_fn, eff_timeout=eff_timeout, os_name=os_name, which_fn=which_fn) for t in _EXTERNAL_SCANNERS}
 
 
-def run_external_appsec_scanners(project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 90.0) -> Dict[str, Any]:
+def run_external_appsec_scanners(
+    project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 90.0, os_name: Optional[str] = None, which_fn: Any = None,
+) -> Dict[str, Any]:
     """Esegue bandit, semgrep, gitleaks e pip-audit con stato onesto TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
     proj = Path(project_dir)
     if not proj.is_dir():
         return {"executed": False, "status": "UNVERIFIED", "passed": None, "tools": {}, "unverified_tools": list(_EXTERNAL_SCANNERS), "failed_tools": []}
     eff_timeout, run_fn = min(max(1.0, float(timeout_sec)), 90.0), (run_sub_fn or _default_audit_run)
-    tools_res = _exec_scanners_map(proj, run_sub_fn, run_fn, eff_timeout)
+    tools_res = _exec_scanners_map(proj, run_sub_fn, run_fn, eff_timeout, os_name=os_name, which_fn=which_fn)
     unverified = [t for t, r in tools_res.items() if r["status"] in ("TOOL_MISSING", "UNVERIFIED")]
     failed = [t for t, r in tools_res.items() if r["status"] == "FAIL"]
     status, passed = ("FAIL", False) if failed else (("UNVERIFIED", None) if unverified else ("PASS", True))
@@ -580,11 +600,14 @@ def _build_appsec_scan_payload(static_res: Dict[str, Any], audit_res: Dict[str, 
     return out
 
 
-def run_appsec_scan(project_dir: Path, *, run_npm_audit: bool = True, run_scanners: bool = True, strict: bool = False, run_sub_fn: Any = None, timeout_sec: float = 90.0) -> Dict[str, Any]:
+def run_appsec_scan(
+    project_dir: Path, *, run_npm_audit: bool = True, run_scanners: bool = True, strict: bool = False,
+    run_sub_fn: Any = None, timeout_sec: float = 90.0, os_name: Optional[str] = None, which_fn: Any = None,
+) -> Dict[str, Any]:
     """Combina scan statico AppSec, audit dipendenze FE e scanner esterni con modello onesto a 3 stati."""
     static_res = scan_appsec_directory(project_dir)
     audit_res = run_npm_audit_safe(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) if run_npm_audit else {"executed": False, "status": "SKIPPED", "passed": True, "high_or_critical": 0}
-    scanners_res = run_external_appsec_scanners(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) if run_scanners else {"executed": False, "status": "SKIPPED", "passed": True, "tools": {}, "unverified_tools": [], "failed_tools": []}
+    scanners_res = run_external_appsec_scanners(project_dir, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec, os_name=os_name, which_fn=which_fn) if run_scanners else {"executed": False, "status": "SKIPPED", "passed": True, "tools": {}, "unverified_tools": [], "failed_tools": []}
     unverified_tools = _collect_appsec_unverified(static_res, audit_res, scanners_res, run_npm_audit, run_scanners)
     has_fail = (static_res.get("passed") is False) or (audit_res.get("passed") is False) or (scanners_res.get("passed") is False)
     if has_fail:

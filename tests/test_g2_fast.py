@@ -208,24 +208,26 @@ def test_g2_fast_vsr_anti_loop_and_passive_handoff() -> None:
 
 def test_g2_fast_vsr_prompt_linter_ap_rules_and_cues() -> None:
     """[C-027][C-028][C-082] Verify prompt_linter AP rules, role conflicts, and negation windows."""
-    from _internal.vibe_sprint_router import constants_core as wi_cc, prompt_linter as pl
+    from _internal.vibe_sprint_router import prompt_linter as pl
 
     with pytest.raises(AttributeError):
         getattr(pl, "_NONEXISTENT_VSR_ATTR_XYZ")
     res_ap1 = pl.lint_nk_prompt("!diretto modifica subito scripts/a.py")
     res_fw = pl.lint_nk_prompt("```python\nx = 1", mode="auto")
     p_ok = "FASE 1: prepara .staging/\nFASE 2: implementa in src_app/ via .staging/ e win32_2pc_engine.py --promote-staging --repo-root .\nswarm(action='add', workspace='inherit')\nrun_workflow(ScriptPath='.agents/workflows/nk_wave_dispatch.py')\ninvoke_subagent(TypeName='teamwork', Prompt='NK Proget/Locale/Demo ok')\nSIA search_web SIA tavily per 20 query\n<env_capsule>shard</env_capsule>"
-    assert (res_ap1["passed"], "AP-1" in set(map(itemgetter("code"), res_ap1["violations"]))) == (False, True)
-    assert (res_fw["passed"], res_fw["violations_count"] >= 1) == (False, True)
-    assert pl.lint_nk_prompt("Verifica lo stato dei file di configurazione in sola lettura.")["passed"] is True
-    assert {"AP-2", "AP-2b", "AP-7", "AP-9"}.isdisjoint(set(map(itemgetter("code"), pl.lint_nk_prompt(p_ok)["violations"]))) is True
+    assert (res_ap1["passed"], "AP-1" in set(map(itemgetter("code"), res_ap1["violations"])), res_fw["passed"], res_fw["violations_count"] >= 1, pl.lint_nk_prompt("Verifica lo stato dei file di configurazione in sola lettura.")["passed"]) == (False, True, False, True, True)
+    assert {"AP-2", "AP-2b", "AP-7", "AP-9"}.isdisjoint(set(map(itemgetter("code"), pl.lint_nk_prompt(p_ok)["violations"])))
     assert "AP-10" in set(map(itemgetter("code"), pl.lint_nk_prompt("Puoi utilizzare anche il comando /goal")["violations"]))
     assert "AP-10" not in set(map(itemgetter("code"), pl.lint_nk_prompt("Puoi usare /swarm o /teamwork o /adr o /rsi")["violations"]))
+
+
+def test_g2_fast_vsr_prompt_linter_role_conflicts() -> None:
+    """[C-027][C-028][C-082] Verify prompt_linter role conflicts, shell heuristic, and helper utils."""
+    from _internal.vibe_sprint_router import constants_core as wi_cc, prompt_linter as pl
+
     assert (pl._strip_last_n_words(["a", ",", "b", "c"], 2), pl._make_lint_violation("AP-99", "ALTA", "msg", rule="RULE-X")["rule"], pl.strip_zero_width_chars("a\u200bb")) == (["a", ","], "RULE-X", "ab")
     assert list(map(wi_cc._has_destructive_shell_command, ("spiega la sintassi del comando del?", "rm -rf /tmp/x"))) == [False, True]
-    assert len(pl._detect_prompt_role_conflicts("Opera come NK-Oracle-Evaluator e NK-Orchestrator e modifica scripts/a.py")) >= 1
-    assert len(pl._detect_prompt_role_conflicts("NK-Ideator", has_write_override=True)) == 1
-    assert list(map(pl._detect_prompt_role_conflicts, ("", "Analizza il file senza modificare nulla"))) == [[], []]
+    assert (len(pl._detect_prompt_role_conflicts("Opera come NK-Oracle-Evaluator e NK-Orchestrator e modifica scripts/a.py")) >= 1, len(pl._detect_prompt_role_conflicts("NK-Ideator", has_write_override=True)), pl._detect_prompt_role_conflicts(""), pl._detect_prompt_role_conflicts("Analizza il file senza modificare nulla")) == (True, 1, [], [])
 
 
 def test_g2_fast_vsr_prompt_linter_negation_and_firewall() -> None:
@@ -657,13 +659,9 @@ def test_g2_fast_vsr_envelope_handoff_and_reqs(tmp_path: Path) -> None:
     (hk_scan / "fastguard_cid_recent.json").write_text("{}", encoding="utf-8")
     (hk_scan / "probe_default_bad.jsonl").write_text("", encoding="utf-8")
     stub_r = SimpleNamespace(workspace_root=repo, is_gate_exempt=lambda _p: True, normalize_voice_stt_input=lambda p: {"raw_prompt": p}, detect_outbound_handoff_intent=lambda _p: None)
-    assert eb._scan_hooks_dir_for_cid(hk_scan) == "cid_recent"
-    assert eb._scan_hooks_dir_for_cid(tmp_path / "no_hk_eb") == ""
-    assert len(eb._split_requirement_clauses(_LONG_REQ_STR)) == 64
-    assert len(eb._summarize_eval_text(("`code` " + "parola " * 45 + '"tail').strip())) > 20
+    assert (eb._scan_hooks_dir_for_cid(hk_scan), eb._scan_hooks_dir_for_cid(tmp_path / "no_hk_eb"), len(eb._split_requirement_clauses(_LONG_REQ_STR)), len(eb._summarize_eval_text(("`code` " + "parola " * 45 + '"tail').strip())) > 20) == ("cid_recent", "", 64, True)
     assert eb._extract_active_v2_requirements({"payload": {"requirements": [{"req_id": "R2", "text": "fix"}], "summary": "s"}}) == ["R2: fix"]
-    assert {eb._build_adr_context_passive(stub_r, "ADR_LITE"), eb._build_adr_context_passive(SimpleNamespace(workspace_root=None), "ADR_LITE")} == {""}
-    assert eb._build_adr_context_passive(stub_r, "NONE") == ""
+    assert ({eb._build_adr_context_passive(stub_r, "ADR_LITE"), eb._build_adr_context_passive(SimpleNamespace(workspace_root=None), "ADR_LITE")}, eb._build_adr_context_passive(stub_r, "NONE")) == ({""}, "")
     (repo / "DECISIONS.md").write_text("# ADR\n", encoding="utf-8")
     raw_dec = eb._build_adr_context_passive(stub_r, "ADR_LITE")
     c_txt = ""
@@ -672,14 +670,9 @@ def test_g2_fast_vsr_envelope_handoff_and_reqs(tmp_path: Path) -> None:
         c_txt = f"{c_txt}\n{sec}".strip()
     (repo / "DECISIONS.md").write_text(c_txt, encoding="utf-8")
     full_ctx = eb._build_adr_context_passive(stub_r, "ADR_LITE")
-    assert raw_dec != ""
-    assert full_ctx.index("ADR-0012:") < full_ctx.index("ADR-0008:") and "ADR-0001:" not in full_ctx
-    assert eb._first_nonempty_str({}, ("a",), "def") == "def"
-    assert eb._active_v2_fallback_text({"last_summary": "ls"}, {}, "d") == "ls"
-    assert eb._cid_from_hook_filename("cid_a_integrity.json") == "cid_a"
-    assert len(eb._split_single_clause_segment("- uno - due")) >= 1
-    assert eb._resolve_stt_and_outbound(stub_r, "p", "p", True, None)[0]["raw_prompt"] == "p"
-    assert eb._prepare_eval_text_and_reqs({"payload": {"requirements": ["R1: x"]}}, "c")[1] == ["R1: x"]
+    assert (bool(raw_dec), full_ctx.index("ADR-0012:") < full_ctx.index("ADR-0008:") and "ADR-0001:" not in full_ctx) == (True, True)
+    assert (eb._first_nonempty_str({}, ("a",), "def"), eb._active_v2_fallback_text({"last_summary": "ls"}, {}, "d"), eb._cid_from_hook_filename("cid_a_integrity.json")) == ("def", "ls", "cid_a")
+    assert (len(eb._split_single_clause_segment("- uno - due")) >= 1, eb._resolve_stt_and_outbound(stub_r, "p", "p", True, None)[0]["raw_prompt"], eb._prepare_eval_text_and_reqs({"payload": {"requirements": ["R1: x"]}}, "c")[1]) == (True, "p", ["R1: x"])
 
 
 def test_g2_fast_vsr_router_cli_dispatch(tmp_path: Path) -> None:

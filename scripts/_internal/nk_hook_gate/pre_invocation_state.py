@@ -213,17 +213,19 @@ def _read_stdin_safe(*, stdin_text: Optional[str] = None, stdin_stream: Any = No
         return ""
 
 
-def _is_reparse_or_symlink(path_obj: Any, *, k32: Any = None) -> bool:
+def _is_reparse_or_symlink(
+    path_obj: Any, *, k32: Any = None, platform_name: Optional[str] = None, lstat_fn: Any = None,
+) -> bool:
     """Rileva symlink o Win32 junction/reparse point in una singola syscall os.lstat."""
     p = os.fspath(path_obj)
     reparse_mask = int(_fg_attr("_FILE_ATTRIBUTE_REPARSE_POINT", _FILE_ATTRIBUTE_REPARSE_POINT))
     try:
-        st = os.lstat(p)
+        st = (lstat_fn or os.lstat)(p)
         return stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & reparse_mask) != 0
     except FileNotFoundError:
         return False
     except OSError:
-        if sys.platform != "win32":
+        if (sys.platform if platform_name is None else platform_name) != "win32":
             return False
         eff_k32 = k32 if k32 is not None else _fg_attr("_get_k32", _get_k32)()[1]
         if eff_k32 is not None:

@@ -881,10 +881,10 @@ def test_g2_fast_pis_state_reparse_and_mutex(tmp_path: Path, monkeypatch: pytest
     def _raise_perm(_p: Any) -> Any:
         raise PermissionError("denied")
 
-    with monkeypatch.context() as mp:
-        mp.setattr(pis.sys, "platform", "win32")
-        mp.setattr(pis.os, "lstat", _raise_perm)
-        rep_di = (pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=lambda _p: 0x0400)), pis._is_reparse_or_symlink("bad<path>?", k32=SimpleNamespace(GetFileAttributesW=_boom_os)))
+    rep_di = (
+        pis._is_reparse_or_symlink("bad<path>?", platform_name="win32", lstat_fn=_raise_perm, k32=SimpleNamespace(GetFileAttributesW=lambda _p: 0x0400)),
+        pis._is_reparse_or_symlink("bad<path>?", platform_name="win32", lstat_fn=_raise_perm, k32=SimpleNamespace(GetFileAttributesW=_boom_os)),
+    )
     assert (pis._is_reparse_or_symlink(tmp_path / "no_rep_pis"), *rep_di) == (False, True, False)
     assert pis._load_state_with_exists(str(p_neg))[0]["session_start_ns"] > 0
     assert (pis._save_state_atomic(str(tmp_path / "pis_ok_s.json"), {"k": 1}), pis._persist_state_or_warn(str(tmp_path / "no_dir_pis" / "x.json"), {"a": 1})) == ((True, None), None)
@@ -909,9 +909,9 @@ def test_g2_fast_acs_tokens_and_compaction_markers(tmp_path: Path) -> None:
         ({"usagemetadata": {"promptTokenCount": 500, "cachedContentTokenCount": 100}}, 500),
         ({"usagemetadata": {"promptTokenCount": 1200, "cachedContentTokenCount": 300}}, 1200),
         ({"token_usage": {"input_tokens": 1000, "cache_read_tokens": 500}}, 1500),
-        ({"token_usage": {"context_tokens": 3400}}, 3400),
     ):
         assert ev._extract_tokens(rec) == exp
+    assert ev._extract_tokens({"token_usage": {"context_tokens": 3400}}) == 3400
     for bad_rec in (
         {"usageMetadata": {"promptTokenCount": True}},
         {"usageMetadata": {"promptTokenCount": -1}},

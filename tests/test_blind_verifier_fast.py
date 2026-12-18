@@ -221,10 +221,9 @@ def test_blind_panel_prepare_auto_diff_staging_and_git_snapshot(tmp_path: Path, 
 
 
 @pytest.mark.fast
-def test_blind_verifier_fast_holdout_fallback_and_git_diff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_blind_verifier_fast_holdout_fallback_and_git_diff(tmp_path: Path) -> None:
     """Copre _fallback_holdout_dir Win32/POSIX e _git_diff_snapshot successo con run_sub_fn."""
     import tempfile
-    from _internal.nk_common import nvme_storage_guards as nsg
     from _internal.rsi_convergence_engine import engine as rsi_eng
 
     la_ho, px_ho, fb_ho = tmp_path / "la_ho", tmp_path / "px_ho", tmp_path / "fb_ho"
@@ -232,19 +231,10 @@ def test_blind_verifier_fast_holdout_fallback_and_git_diff(tmp_path: Path, monke
     def _raise_ho() -> Path:
         raise OSError("no xdg")
 
-    with monkeypatch.context() as mp:
-        mp.delenv("NK_HOLDOUT_DIR", raising=False)
-        mp.setattr(rsi_eng.sys, "platform", "win32")
-        mp.setenv("LOCALAPPDATA", str(la_ho))
-        r_win = rsi_eng._default_holdout_dir() == (la_ho / "nk_holdout").resolve()
-        mp.setenv("LOCALAPPDATA", "")
-        r_tmp = rsi_eng._default_holdout_dir() == (Path(tempfile.gettempdir()) / "nk_holdout").resolve()
-        mp.setattr(rsi_eng.sys, "platform", "linux")
-        mp.setattr(nsg, "resolve_local_appdata_dir", lambda: px_ho)
-        r_px = rsi_eng._default_holdout_dir() == (px_ho / "nk_holdout").resolve()
-        mp.setattr(nsg, "resolve_local_appdata_dir", _raise_ho)
-        mp.setenv("LOCALAPPDATA", str(fb_ho))
-        r_fb = rsi_eng._default_holdout_dir() == (fb_ho / "nk_holdout").resolve()
+    r_win = rsi_eng._default_holdout_dir(platform_name="win32", env={"LOCALAPPDATA": str(la_ho)}) == (la_ho / "nk_holdout").resolve()
+    r_tmp = rsi_eng._default_holdout_dir(platform_name="win32", env={"LOCALAPPDATA": ""}) == (Path(tempfile.gettempdir()) / "nk_holdout").resolve()
+    r_px = rsi_eng._default_holdout_dir(platform_name="linux", env={}, appdata_fn=lambda: px_ho) == (px_ho / "nk_holdout").resolve()
+    r_fb = rsi_eng._default_holdout_dir(platform_name="linux", env={"LOCALAPPDATA": str(fb_ho)}, appdata_fn=_raise_ho) == (fb_ho / "nk_holdout").resolve()
     assert (r_win, r_tmp, r_px, r_fb) == (True, True, True, True)
 
     fake_res = (

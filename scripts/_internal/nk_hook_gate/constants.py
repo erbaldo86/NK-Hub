@@ -172,7 +172,7 @@ _PROMPT_SHELL_HAZARD_RE = re.compile(
 )
 _AUTH_PY_TOK_RE = r'(?:"[^"\n\r;|&<>`]*?(?:python(?:3)?|py)(?:\.exe)?"|\'[^\'\n\r;|&<>`]*?(?:python(?:3)?|py)(?:\.exe)?\'|(?:[^\s"\';|&<>`]*?)(?:python(?:3)?|py)(?:\.exe)?)'
 _AUTH_SCRIPT_NAMES = (
-    r"(?:win32_2pc_engine|nk_session_handoff|nk_night_queue|ast_guard_validator|dast_sandbox_runner|"
+    r"(?:win32_2pc_engine|nk_session_handoff|nk_night_queue|nk_janitor|ast_guard_validator|dast_sandbox_runner|"
     r"platform_runner|nk_transcript_tools|vibe_sprint_router|builder_mutation_gate|tensor_rsi|quality_baseline_manager)"
 )
 _AUTH_SCRIPT_TOK_RE = rf'(?:"(?:[^"\n\r;|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py"|\'(?:[^\'\n\r;|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py\'|(?:[^\s"\';|&<>`]*?/)?(?:\.staging/)?scripts/{_AUTH_SCRIPT_NAMES}\.py)'

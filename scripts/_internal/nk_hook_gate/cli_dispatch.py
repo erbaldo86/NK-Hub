@@ -293,10 +293,11 @@ def _emit_shadow_write_gate_resp(args: argparse.Namespace, conv_id: str, payload
     return 0
 
 
-def _ro_exact_dirs() -> tuple[str, ...]:
+def _ro_exact_dirs(*, env: Optional[Mapping[str, str]] = None) -> tuple[str, ...]:
     out: list[str] = []
+    eff_env = os.environ if env is None else env
     for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"):
-        if val := os.environ.get(k, "").strip():
+        if val := (eff_env.get(k) or "").strip():
             for p in (val, os.path.realpath(val)):
                 if (norm := p.replace("\\", "/").lower().rstrip("/")) and norm not in out:
                     out.append(norm)
@@ -336,8 +337,9 @@ def _ro_str_needs_deep_check(raw_val: str, env_prefixes: tuple[str, ...], exact_
     return (":" in drive_tail) or _ro_outside_root(norm, raw_root)
 
 
-def _env_vault_prefixes(key: str, suffix: str = "") -> tuple[str, ...]:
-    if not (raw := os.environ.get(key, "").strip()):
+def _env_vault_prefixes(key: str, suffix: str = "", *, env: Optional[Mapping[str, str]] = None) -> tuple[str, ...]:
+    eff_env = os.environ if env is None else env
+    if not (raw := (eff_env.get(key) or "").strip()):
         return ()
     base = os.path.realpath(os.path.join(raw, suffix) if suffix else raw).replace("\\", "/").lower().rstrip("/")
     return (base, f"{base}/nk_hub", f"{base}/nk_holdout")
@@ -561,10 +563,7 @@ def _parse_stdin_text_payload(stdin_text: str) -> Tuple[Dict[str, Any], bool]:
 def _resolve_cli_conv_id(cli_id: Optional[str], payload: Dict[str, Any], env: Optional[Mapping[str, str]]) -> str:
     if env is None:
         return _resolve_conv_id(cli_id, payload)
-    cands = [cli_id, payload.get("conversationId"), payload.get("conversation_id"), env.get("NK_CONVERSATION_ID")]
-    if not env.get("PYTEST_CURRENT_TEST"):
-        cands.append(env.get("ANTIGRAVITY_CONVERSATION_ID"))
-    for raw in cands:
+    for raw in (cli_id, payload.get("conversationId"), payload.get("conversation_id"), env.get("NK_CONVERSATION_ID"), env.get("ANTIGRAVITY_CONVERSATION_ID")):
         if _is_safe_conv_id(raw):
             return str(raw)
     return _resolve_conv_id(None, {})

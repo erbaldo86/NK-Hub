@@ -68,7 +68,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "title": "3-Tier Memory, Runtime Telemetry, Hygiene & Documentation",
         "description": "Gestisce memoria episodica 3-Tier, sentinelle di contesto, igiene preflight e documentazione SSOT.",
         "primary_skill": "NK-Scribe-Memory", "skills": ["NK-Scribe-Memory"],
-        "scripts": ["nk_session_handoff.py", "quality_baseline_manager.py", "schemas/nk_ipc_contracts.py"],
+        "scripts": ["nk_session_handoff.py", "nk_janitor.py", "quality_baseline_manager.py", "schemas/nk_ipc_contracts.py"],
         "keywords": ["memory", "memoria", "episodic", "recall", "telemetry", "telemetria", "hud", "sentinel", "sentinella", "inning", "compliance", "sentry", "context", "preflight", "health", "baseline", "ratchet", "scribe", "documentazione", "changelog", "repo_map", "genoma", "genome", "indice", "structural_tree", "00_genome_index"],
     },
 }

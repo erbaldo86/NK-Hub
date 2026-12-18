@@ -408,7 +408,8 @@ class NKRegistryIndexer:
             self.workspace_root, self.stage_dir, self._load_staging_deleted_paths(), include_tests=False
         )
         idx_dst = (self.stage_dir if w_stg else self.workspace_root) / "nk_tracking" / "internal_integrity_index.json"
-        ok_idx, err_idx = atomic_write_json(idx_dst, idx_p)
+        compact_json = json.dumps(idx_p, separators=(",", ":"), ensure_ascii=False) + "\n"
+        ok_idx, err_idx = atomic_write_text(idx_dst, compact_json)
         if not ok_idx:
             raise OSError(err_idx or f"Scrittura internal_integrity_index.json fallita su {idx_dst}")
 

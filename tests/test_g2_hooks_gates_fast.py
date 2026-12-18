@@ -1729,33 +1729,25 @@ def _probe_stop_err5_busy(se: Any, monkeypatch: pytest.MonkeyPatch, clean_dir: P
 
 def test_g2_fast_stop_busy_pipe_and_vault_prefixes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """[C-024][C-026][C-083] Copre stop_evidence POSIX busy/WAL, _is_win_pipe_empty e cli_dispatch XDG prefixes."""
-    from _internal.nk_hook_gate import cli_dispatch as cd, json_io as jio, pre_invocation_anchors as pia, pregate_stop as ps, stop_evidence as se
+    from _internal.nk_hook_gate import cli_dispatch as cd, json_io as jio, pregate_stop as ps, stop_evidence as se
 
     assert se._stop_is_batch_mutex_or_wal_busy([]) is False
     (tmp_path / ".wal").mkdir()
-    with monkeypatch.context() as mp:
-        mp.setattr(se.sys, "platform", "linux")
-        mp.setattr(jio.sys, "platform", "linux")
-        mp.setattr(pia, "is_posix_batch_mutex_busy", lambda _r: True)
-        b_mtx = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
-        mp.setattr(pia, "is_posix_batch_mutex_busy", lambda _r: False)
-        b_no_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
-        (tmp_path / ".wal" / "active.wal").write_text("w", encoding="utf-8")
-        b_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path])
-        pipe_lin = jio._is_win_pipe_empty(0)
+    b_mtx = se._stop_is_batch_mutex_or_wal_busy([tmp_path], platform_name="linux", posix_busy_fn=lambda _r: True)
+    b_no_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path], platform_name="linux", posix_busy_fn=lambda _r: False)
+    (tmp_path / ".wal" / "active.wal").write_text("w", encoding="utf-8")
+    b_wal = se._stop_is_batch_mutex_or_wal_busy([tmp_path], platform_name="linux", posix_busy_fn=lambda _r: False)
+    pipe_lin = jio._is_win_pipe_empty(0, platform_name="linux")
     assert (b_mtx, b_no_wal, b_wal, pipe_lin) == (True, False, True, False)
 
     xdg_dir = tmp_path / "xdg_v"
     xdg_dir.mkdir()
     clean_se = tmp_path / "clean_se_err5"
     clean_se.mkdir()
-    with monkeypatch.context() as mp:
-        mp.delenv("XDG_DATA_HOME", raising=False)
-        empty_pfx = cd._env_vault_prefixes("XDG_DATA_HOME")
-        mp.setenv("XDG_DATA_HOME", str(xdg_dir))
-        mp.setenv("LOCALAPPDATA", str(xdg_dir))
-        set_pfx = cd._env_vault_prefixes("XDG_DATA_HOME")
-        exact_dirs = cd._ro_exact_dirs()
+    empty_pfx = cd._env_vault_prefixes("XDG_DATA_HOME", env={})
+    env_v = {"XDG_DATA_HOME": str(xdg_dir), "LOCALAPPDATA": str(xdg_dir)}
+    set_pfx = cd._env_vault_prefixes("XDG_DATA_HOME", env=env_v)
+    exact_dirs = cd._ro_exact_dirs(env=env_v)
     norm_xdg = os.path.realpath(str(xdg_dir)).replace("\\", "/").lower().rstrip("/")
     assert (empty_pfx, len(set_pfx), norm_xdg in exact_dirs, len(exact_dirs) == len(set(exact_dirs))) == ((), 3, True, True)
     assert _probe_stop_err5_busy(se, monkeypatch, clean_se) == (True, False)

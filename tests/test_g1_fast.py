@@ -1270,8 +1270,8 @@ def test_g1_lock_mapping_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     from _internal.win32_2pc_engine import journal as w2_j
 
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "tests/test_a.py") == {"oracle_lock.json": "test_a.py"}
-    assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "scripts/a.py") == {"oracle_lock.json": "../scripts/a.py", "governance_lock.json": "a.py"}
-    assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_genome/modules/m.md") == {"oracle_lock.json": "../nk_genome/modules/m.md"}
+    assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "scripts/a.py") == {"governance_lock.json": "a.py"}
+    assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_genome/modules/m.md") == {}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_genome/PATCH_NOTES.md") == {}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_genome/shards/DOM-00.json") == {}
     assert w2_lr._map_rel_to_lock_keys(WORKSPACE_ROOT, "nk_tracking/oracle_lock_holdout.json") == {}
@@ -1287,7 +1287,7 @@ def test_g1_lock_mapping_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         seen_cmap[Path(lf).name] = current_map
         return {"passed": True}
     monkeypatch.setattr(w2_lr, "verify_oracle_lock_manifest", _spy_vol)
-    cmap_res = w2_lr.verify_impacted_locks_pre_swap(tmp_path, ["scripts/mod.py"])
+    cmap_res = w2_lr.verify_impacted_locks_pre_swap(tmp_path, ["scripts/mod.py", "tests/test_u.py"])
     fn1, fn2 = w2_lr._get_hash_target_files(), w2_lr._get_hash_target_files()
     assert (cmap_res == {"oracle_lock.json": True, "governance_lock.json": True}, seen_cmap.get("governance_lock.json") is None, isinstance(seen_cmap.get("oracle_lock.json"), dict), fn1 is fn2, w2_j.safe_rmtree is nkc_bc.safe_rmtree) == (True, True, True, True, True)
 
@@ -1301,17 +1301,17 @@ def test_g1_lock_refreeze_and_rollback_snapshots(tmp_path: Path, isolated_ex06_r
     (repo / "scripts" / "mod.py").write_text("X = 1\n", encoding="utf-8")
     (repo / "nk_genome" / "configs" / "tensor_rsi" / "c.json").write_text("{}", encoding="utf-8")
     nkc_ol.ensure_governance_lock_hmac_key(isolated_ex06_root / "governance_hmac.key", repo_root=repo)
-    write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock.json", repo / "tests", {"test_u.py": compute_lf_sha256(repo / "tests" / "test_u.py"), "../scripts/mod.py": compute_lf_sha256(repo / "scripts" / "mod.py"), "../nk_genome/configs/tensor_rsi/c.json": compute_lf_sha256(repo / "nk_genome" / "configs" / "tensor_rsi" / "c.json")})
+    write_oracle_lock_manifest(repo / "nk_tracking" / "oracle_lock.json", repo / "tests", {"test_u.py": compute_lf_sha256(repo / "tests" / "test_u.py")})
     write_oracle_lock_manifest(repo / "nk_tracking" / "governance_lock.json", repo / "scripts", {"mod.py": compute_lf_sha256(repo / "scripts" / "mod.py")}, sign_hmac=True)
     pre_keys = sorted(w2_lr.verify_impacted_locks_pre_swap(repo, ["tests/test_u.py", "scripts/mod.py", "nk_genome/configs/tensor_rsi/c.json"]).keys())
     (repo / "scripts" / "mod.py").write_text("X = 2\n", encoding="utf-8")
     updated = w2_lr.refreeze_impacted_locks_atomic(repo, ["scripts/mod.py"], [], pre_lock_valid=True, has_valid_gov_token=True)
     assert (
-        pre_keys == updated,
         "governance_lock.json" in pre_keys,
-        w2_lr.verify_impacted_locks_pre_swap(repo, ["scripts/mod.py"]) == {"oracle_lock.json": True, "governance_lock.json": True},
-        w2_lr._map_sibling_oracle_key(repo, "nk_genome/configs/saturation_thresholds.json"),
-    ) == (True, True, True, "../nk_genome/configs/saturation_thresholds.json")
+        updated == ["governance_lock.json"],
+        w2_lr.verify_impacted_locks_pre_swap(repo, ["scripts/mod.py"]) == {"governance_lock.json": True},
+        w2_lr._map_oracle_lock_key(repo, "nk_genome/configs/saturation_thresholds.json"),
+    ) == (True, True, True, None)
 
     with w2_lr.acquire_impacted_oracle_mutexes(repo, ["docs/note.md"]) as empty_m, w2_lr.acquire_impacted_oracle_mutexes(repo, ["tests/test_u.py"]) as hit_m:
         assert (empty_m, hit_m) == ([], ["oracle_lock.json"])
@@ -1351,7 +1351,7 @@ def test_g1_lr_prom_and_dr_fast_invariants() -> None:
     ):
         assert w2_dr._eval_fast_mode_invariants(pm, p_ok, s_ok, st_c)[0] is False
     assert w2_dr._eval_fast_mode_invariants({"passed": 5, "failed": 0, "skipped": 0, "xfailed": 0, "deselected": 0}, True, True, 1)[0] is False
-    assert (w2_lr._normalize_rel("./scripts/a.py"), w2_lr._map_genome_oracle_key("nk_genome/other/x.md")) == ("scripts/a.py", None)
+    assert (w2_lr._normalize_rel("./scripts/a.py"), w2_lr._map_oracle_lock_key(Path("."), "nk_genome/other/x.md")) == ("scripts/a.py", None)
     assert (bool(_cap_exc(w2_lr._lock_target_dir, Path("."), "bad.json")), bool(_cap_exc(w2_lr._validate_batch_id, "../bad"))) == (True, True)
     assert (w2_lr._snapshot_sort_key(Path("no_such_snap_dir"))[0], w2_lr._verify_snapshot_preimage_entry({"existed_before": False}, Path("."))) == (0.0, None)
     assert (w2_prom._prom_attr("nonexistent_attr_xyz", 42), w2_dr._has_filter_flags(["-m", "fast"]), w2_dr._build_regate_metrics_dict({"total": 0, "passed": 0, "failed": 0, "skipped": 0, "duration_s": 0.1}, False, 0)["unit_tests_pass_pct"]) == (42, True, 0.0)

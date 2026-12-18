@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "enabled": false,
+  "schedule_cron": "0 3 * * 0",
+  "timezone": "Europe/Rome",
+  "command": "python scripts/nk_janitor.py --dry-run --json",
+  "quarantine_retention_days": 14,
+  "chat_max_age_days": 15,
+  "notes": "Template cron sidecar disabilitato di default; avvio effettivo su trigger >=72h o invocazione manuale."
+}

@@ -1,0 +1,68 @@
+{
+  "schema_version": "2.0.0",
+  "milestone": "NK-HUB-2.0.0-UNIFIED-REFACTOR",
+  "profile": "generation",
+  "token_cap": 350,
+  "domains": {
+    "01_Gov_Routing": {
+      "total_tokens": 68,
+      "items": [
+        {
+          "key": "G01",
+          "value": "7 TCB entrypoints in tier_classifier.py; inline nk_hook_gate (<50ms, Zero-RO default); 9 MCP tools.",
+          "priority": 5,
+          "estimated_tokens": 68
+        }
+      ]
+    },
+    "02_Build_RSI": {
+      "total_tokens": 58,
+      "items": [
+        {
+          "key": "B01",
+          "value": "Stage in .staging/lanes/<id>/, promote via win32_2pc_engine.py, check ast_guard_validator & rsi_loop.py.",
+          "priority": 5,
+          "estimated_tokens": 58
+        }
+      ]
+    },
+    "03_Night_Hygiene": {
+      "total_tokens": 62,
+      "items": [
+        {
+          "key": "H01",
+          "value": "nk_night_queue.py (Mode A/B Z0, night/<qid>); nk_janitor.py (quarantine 14d, UpdateConversation archive).",
+          "priority": 5,
+          "estimated_tokens": 62
+        }
+      ]
+    },
+    "04_Lock_CI": {
+      "total_tokens": 52,
+      "items": [
+        {
+          "key": "L01",
+          "value": "3 locks (oracle tests/** only, holdout, governance EX-06); Grid-7 95/95 contracts, single-run CI.",
+          "priority": 5,
+          "estimated_tokens": 52
+        }
+      ]
+    }
+  },
+  "lessons": [
+    {
+      "domain": "01_Gov_Routing",
+      "key": "G01",
+      "lesson": "[G01] 7 TCB entrypoints, inline PreToolUse Zero-RO default, 9 MCP tools, ADR-0041..0043.",
+      "priority": 5,
+      "estimated_tokens": 45
+    },
+    {
+      "domain": "03_Night_Hygiene",
+      "key": "H01",
+      "lesson": "[H01] Night-Shift Queue Mode A/B Z0; Janitor 3-stage quarantine & LS UpdateConversation archival.",
+      "priority": 5,
+      "estimated_tokens": 45
+    }
+  ]
+}

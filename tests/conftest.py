@@ -565,6 +565,8 @@ def _isolate_nk_parallel_dir(
         str(report_key_dir / "report_signing_hmac.key"),
     )
     monkeypatch.delenv("NK_TEST_EX06_ROOT", raising=False)
+    monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
+    monkeypatch.delenv("NK_CONVERSATION_ID", raising=False)
     yield parallel_dir
 
 

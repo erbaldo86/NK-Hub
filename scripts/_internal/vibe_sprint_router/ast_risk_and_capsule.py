@@ -274,8 +274,10 @@ def generate_inline_micro_spec_impl(
 
 
 def load_prewarmed_capsule_impl(self, compact: bool = False) -> Dict[str, Any]:
-    """Carica la capsula di memoria Tier-1 pre-riscaldata con fallback a memory_3tier."""
+    """Carica handoff_capsule.json (prioritario) con fallback legacy a tier1_active_capsule.json."""
     candidates = (
+        self.staging_dir / "nk_tracking" / "handoff" / "handoff_capsule.json",
+        self.workspace_root / "nk_tracking" / "handoff" / "handoff_capsule.json",
         self.staging_dir / "nk_tracking" / "memory" / "tier1_active_capsule.json",
         self.workspace_root / "nk_tracking" / "memory" / "tier1_active_capsule.json",
         self.staging_dir / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json",

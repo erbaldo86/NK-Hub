@@ -807,8 +807,8 @@ def test_c063_transcript_cursor_and_ecosystem_scanner(tmp_path: Path) -> None:
     assert (len(walk_r[0]), len(diffs_r[0]), r_res[0], r_cur_dir[0]) == (1, 2, 1, 1)
 
 
-def test_c063_handoff_anchor_store_and_engine_internals(tmp_path: Path) -> None:
-    """[C-063] Copre anchor_store (rotation, resume, idle dedup, wave raw) e handoff_engine (RSI, brief, turn)."""
+def test_c063_handoff_anchor_store_internals(tmp_path: Path) -> None:
+    """[C-063] Copre anchor_store (rotation, resume, idle dedup, wave raw)."""
     anc_dir = tmp_path / "nk_tracking" / "anchor"
     anc_dir.mkdir(parents=True)
     (anc_dir / "session_anchor.jsonl").write_text(
@@ -824,7 +824,22 @@ def test_c063_handoff_anchor_store_and_engine_internals(tmp_path: Path) -> None:
     res_dr = _sh_anchor.resume_from_anchor(root=tmp_path, conversation_id="ca", state_sha256_override="sha_b")
     dry = _sh_anchor.record_wave_dispatch_from_raw('{"wave_index": 2, "tasks": [{"id": "t1"}]}', root=tmp_path, dry_run=True)
     live = _sh_anchor.record_wave_dispatch_from_raw("1", milestone_id="M1", root=tmp_path, state_sha256_override="s1", conversation_id="cw")
+    _sh_anchor.record_idle_checkpoint_anchor("Template 12", root=tmp_path, conversation_id="ci")
+    idle_dup = _sh_anchor.record_idle_checkpoint_anchor("Template 12", root=tmp_path, conversation_id="ci")
+    cp5 = _sh_anchor.record_fsm_checkpoint(5, "PASS", milestone_id="M5", root=tmp_path, state_sha256_override="sha_5", conversation_id="c5", session_only=True)
+    cp_g = _sh_anchor.record_idle_checkpoint_anchor("PASS", milestone_id="MG", root=tmp_path, conversation_id=None, session_only=True)
+    wave_f = tmp_path / "wave_spec.json"
+    wave_f.write_text('[{"id": "tw1"}]', encoding="utf-8")
+    dry_f = _sh_anchor.record_wave_dispatch_from_raw(str(wave_f), root=tmp_path, dry_run=True)
+    own_ms = _sh_tm._resolve_own_anchor_milestone_with_ts(anc_dir / "session_anchor.jsonl")[0]
+    assert (_sh_anchor._read_latest_2pc_promotion_milestone(tmp_path), len(dst.read_text(encoding="utf-8").splitlines()), cp["turn"], res_ok["status"], res_dr["status"]) == (("M-NEW", 99_000_000_000), 3, 2, "RESUMED", "DRIFT_DETECTED")
+    assert (bool(own_ms), dry["dry_run"], dry_f["task_count"], live["wave_index"], idle_dup["status"], idle_dup["deduplicated"]) == (True, True, 1, 1, "DEDUP_SKIPPED", True)
+    assert (cp5["turn"], cp5["anchor_path"], cp_g["anchor_path"]) == (5, str(tmp_path / "nk_tracking" / "sessions" / "c5" / "session_anchor.jsonl"), str(anc_dir / "session_anchor.jsonl"))
 
+
+def test_c063_handoff_engine_internals(tmp_path: Path) -> None:
+    """[C-063] Copre handoff_engine internals (RSI state, brief id, ADR context passive e serialize_handoff_v2)."""
+    (tmp_path / "nk_tracking").mkdir(parents=True)
     (tmp_path / "nk_tracking" / "rsi_telemetry.jsonl").write_text('{"status": "CONVERGED_OPTIMAL", "verdict": "CONVERGED_OPTIMAL"}\n', encoding="utf-8")
     (tmp_path / "nk_tracking" / "reports").mkdir(parents=True)
     (tmp_path / "nk_tracking" / "reports" / "IB-20261128-ABC123.md").write_text("# Brief\n", encoding="utf-8")
@@ -837,20 +852,9 @@ def test_c063_handoff_anchor_store_and_engine_internals(tmp_path: Path) -> None:
     )
     (eng_ws / "DECISIONS.md").write_text("# ADR\n- Decision 1\n", encoding="utf-8")
     out = _sh_engine.serialize_handoff_v2(eng_ws, eng_ws, mode="ACTIVE_CONTINUATION", conversation_id="c-v2", requirements=[{"req_id": "R1", "text": "Req A"}])
-    _sh_anchor.record_idle_checkpoint_anchor("Template 12", root=tmp_path, conversation_id="ci")
-    idle_dup = _sh_anchor.record_idle_checkpoint_anchor("Template 12", root=tmp_path, conversation_id="ci")
-    cp5 = _sh_anchor.record_fsm_checkpoint(5, "PASS", milestone_id="M5", root=tmp_path, state_sha256_override="sha_5", conversation_id="c5", session_only=True)
-    cp_g = _sh_anchor.record_idle_checkpoint_anchor("PASS", milestone_id="MG", root=tmp_path, conversation_id=None, session_only=True)
     adr_ctx = _sh_engine._build_handoff_adr_passive_context(eng_ws)
     (eng_ws / "DECISIONS.md").write_text(_make_g6_adr_chain(12), encoding="utf-8")
     adr_ctx_full = _sh_engine._build_handoff_adr_passive_context(eng_ws)
-
-    wave_f = tmp_path / "wave_spec.json"
-    wave_f.write_text('[{"id": "tw1"}]', encoding="utf-8")
-    dry_f = _sh_anchor.record_wave_dispatch_from_raw(str(wave_f), root=tmp_path, dry_run=True)
-    own_ms = _sh_tm._resolve_own_anchor_milestone_with_ts(anc_dir / "session_anchor.jsonl")[0]
-    assert (_sh_anchor._read_latest_2pc_promotion_milestone(tmp_path), len(dst.read_text(encoding="utf-8").splitlines()), cp["turn"], res_ok["status"], res_dr["status"]) == (("M-NEW", 99_000_000_000), 3, 2, "RESUMED", "DRIFT_DETECTED")
-    assert all((bool(own_ms), dry_f["task_count"] == 1, live["wave_index"] == 1, idle_dup["status"] == "DEDUP_SKIPPED", idle_dup["deduplicated"] is True, cp5["turn"] == 5, cp5["anchor_path"] == str(tmp_path / "nk_tracking" / "sessions" / "c5" / "session_anchor.jsonl"), cp_g["anchor_path"] == str(anc_dir / "session_anchor.jsonl")))
     assert (_sh_engine._read_rsi_state_dict(tmp_path, tmp_path)["status"], _sh_engine._find_latest_brief_id(tmp_path / "nk_tracking" / "reports"), _call_exc_name(_sh_engine.serialize_handoff_v2, eng_ws, eng_ws, mode="BAD"), "ADR" in adr_ctx) == ("CONVERGED_OPTIMAL", "IB-20261128-ABC123", "ValueError", True)
     assert (_sh_engine._resolve_turn_and_milestone(eng_ws, "c1", "ACTIVE_FSM", "s1", {"patch_notes_head": {}}, {}, None, None)[:3], "NK-HANDOFF-V2" in out["compiled_markdown"]) == ((3, "TURN_3", "M-NEW"), True)
     assert ("ADR-0012:" in adr_ctx_full, "ADR-0008:" in adr_ctx_full, "ADR-0001:" not in adr_ctx_full, adr_ctx_full.index("ADR-0012:") < adr_ctx_full.index("ADR-0008:")) == (True, True, True, True)
@@ -2141,7 +2145,7 @@ def test_wv4_rsi_mcp_and_blind_panel_wiring(tmp_path: Path) -> None:
     assert (checks["intake_trace"]["passed"], checks["monkeypatch_density"]["passed"], viols) == (True, True, [])
 
 
-def test_wv4_appsec_engine_wsl_semgrep_tri_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wv4_appsec_engine_wsl_semgrep_tri_state(tmp_path: Path) -> None:
     """[W-V4] Verifica fallback WSL Semgrep su Windows, error/UTF-16LE -> UNSUPPORTED_OS_WINDOWS e TOOL_MISSING compat."""
     import subprocess
     from _internal.ast_guard_validator import appsec_engine as ae
@@ -2150,25 +2154,18 @@ def test_wv4_appsec_engine_wsl_semgrep_tri_state(tmp_path: Path, monkeypatch: py
     (ws / "src").mkdir(parents=True)
     (ws / "src" / "ok.py").write_text("X = 1\n", encoding="utf-8")
     (ws / "requirements.txt").write_text("pytest==8.2.0\n", encoding="utf-8")
-    monkeypatch.setattr(ae, "_is_windows_os", lambda: True)
     core_bins = {"bandit": "C:\\bin\\bandit", "gitleaks": "C:\\bin\\gitleaks", "pip-audit": "C:\\bin\\pip-audit"}
-    monkeypatch.setattr(ae.shutil, "which", core_bins.get)
-    monkeypatch.setattr(ae.subprocess, "run", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, '{"results": [], "dependencies": []}', ""))
-    only_sem = ae.run_appsec_scan(ws, run_npm_audit=False)
+    only_sem = ae.run_appsec_scan(ws, run_npm_audit=False, os_name="nt", which_fn=core_bins.get, run_sub_fn=lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, '{"results": [], "dependencies": []}', ""))
     assert (only_sem["status"], only_sem.get("reason"), only_sem["external_scanners"]["tools"]["semgrep"]["reason"]) == ("UNVERIFIED", "UNSUPPORTED_OS_WINDOWS", "UNSUPPORTED_OS_WINDOWS")
 
     wsl_bins = {**core_bins, "wsl": "C:\\Windows\\System32\\wsl.exe"}
-    monkeypatch.setattr(ae.shutil, "which", wsl_bins.get)
-    monkeypatch.setattr(ae.subprocess, "run", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"\xff\xfe/usr/bin/semgrep\x00", b""))
-    utf16_res = ae.run_external_appsec_scanners(ws)
+    utf16_res = ae.run_external_appsec_scanners(ws, os_name="nt", which_fn=wsl_bins.get, run_sub_fn=lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"\xff\xfe/usr/bin/semgrep\x00", b""))
     assert (utf16_res["tools"]["semgrep"]["status"], utf16_res["tools"]["semgrep"]["reason"]) == ("TOOL_MISSING", "UNSUPPORTED_OS_WINDOWS")
 
-    monkeypatch.setattr(ae.subprocess, "run", lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"/usr/local/bin/semgrep\n" if "command -v" in str(cmd) else b'{"results": [], "dependencies": []}', b""))
-    wsl_pass = ae.run_external_appsec_scanners(ws)
+    wsl_pass = ae.run_external_appsec_scanners(ws, os_name="nt", which_fn=wsl_bins.get, run_sub_fn=lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, b"/usr/local/bin/semgrep\n" if "command -v" in str(cmd) else b'{"results": [], "dependencies": []}', b""))
     assert (wsl_pass["status"], wsl_pass["passed"], wsl_pass["tools"]["semgrep"]["status"]) == ("PASS", True, "PASS")
 
-    monkeypatch.setattr(ae.subprocess, "run", lambda *_a, **_k: (_ for _ in ()).throw(subprocess.TimeoutExpired(["wsl"], 3.0)))
-    wsl_to = ae._maybe_run_semgrep_wsl(ws, 3.0)
+    wsl_to = ae._maybe_run_semgrep_wsl(ws, 3.0, which_fn=wsl_bins.get, run_sub_fn=lambda *_a, **_k: (_ for _ in ()).throw(subprocess.TimeoutExpired(["wsl"], 3.0)))
     assert (wsl_to["status"], wsl_to["reason"]) == ("TOOL_MISSING", "UNSUPPORTED_OS_WINDOWS")
 
 

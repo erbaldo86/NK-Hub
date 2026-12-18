@@ -106,18 +106,15 @@ def test_w3a_wave2_new_invariants_empty_reject_and_qd_indent_golfing(tmp_path: P
         {"type": "require_symbol", "path": "pkg/a.py", "symbol": "fn_ok"},
     ])
     (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
-    assert adr_engine.evaluate_adr_invariants(tmp_path) == []
-    assert adr_engine.main(["--append", "--id", "ADR-0041", "--title", "Empty", "--decision", "Opzioni: A vs B. Conseguenze: nessuna. Revisit-If: mai", "--root", str(tmp_path), "--json"]) == 2
-    assert adr_engine.main(["--verify", "--check-invariants", "--strict-invariants", "--root", str(tmp_path), "--json"]) == 0
+    assert (adr_engine.evaluate_adr_invariants(tmp_path), adr_engine.main(["--append", "--id", "ADR-0041", "--title", "Empty", "--decision", "Opzioni: A vs B. Conseguenze: nessuna. Revisit-If: mai", "--root", str(tmp_path), "--json"]), adr_engine.main(["--verify", "--check-invariants", "--strict-invariants", "--root", str(tmp_path), "--json"])) == ([], 2, 0)
     s_empty_41, _ = adr_engine.build_adr_entry_markdown("", title="Empty41", decision="Void", date="2026-12-18", adr_id="ADR-0041")
     (tmp_path / "DECISIONS.md").write_text(s_empty_41, encoding="utf-8")
-    assert any("invariants: []" in v["message"] for v in adr_engine.evaluate_adr_invariants(tmp_path, require_invariants_after_id=0)) or len(adr_engine.evaluate_adr_invariants(tmp_path)) == 1
+    assert len(adr_engine.evaluate_adr_invariants(tmp_path)) == 1
     (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
-    assert len(check_indent_golfing("def f():\n x = 1; y = 2\n", "a.py")) == 2
-    assert check_indent_golfing("def f():\n    s = 'x; y'\n    return s\n", "a.py") == []
+    assert (len(check_indent_golfing("def f():\n x = 1; y = 2\n", "a.py")), check_indent_golfing("def f():\n    s = 'x; y'\n    return s\n", "a.py")) == (2, [])
     ns = _build_cli_parser().parse_args(["--quality-diff", "--allow-expansion", "--json"])
     qvs, blk = _run_quality_and_scope_checks(ns, [(tmp_path / "pkg" / "b.py", "def f():\n    return 1\n", "def f(a,b,c):\n    if a and b:\n        if c:\n            return 1\n    return 0\n")], [tmp_path], tmp_path)
-    assert isinstance(qvs, list) and blk == 0 and any(v.rule_id == "QD-CC-REGRESSION" and v.severity == "LOW" for v in qvs)
+    assert (isinstance(qvs, list), blk, any(v.rule_id == "QD-CC-REGRESSION" and v.severity == "LOW" for v in qvs)) == (True, 0, True)
 
 
 def test_w3a_invariants_forbid_import_and_path(tmp_path: Path) -> None:
@@ -149,7 +146,7 @@ def test_w3a_invariants_forbid_import_and_path(tmp_path: Path) -> None:
 
 
 def test_w3a_invariants_require_file_max_loc_and_supersede(tmp_path: Path) -> None:
-    """Verifica require_file, max_loc, SUPERSEDES, tipi ignoti e passive summary non troncato (C-092)."""
+    """Verifica require_file, max_loc, SUPERSEDES e tipi ignoti (C-092)."""
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "big.py").write_text("\n".join("x = 1" for _ in range(12)), encoding="utf-8")
     invs = [{"type": "require_file", "path": "README.md"}, {"type": "max_loc", "scope_glob": "scripts/**/*.py", "limit": 5}]
@@ -162,11 +159,15 @@ def test_w3a_invariants_require_file_max_loc_and_supersede(tmp_path: Path) -> No
     s3, _ = adr_engine.build_adr_entry_markdown(s1 + "\n" + s2, title="Unk", decision="Unk.", date="2026-12-11", invariants=[{"type": "exec_shell"}])
     (tmp_path / "DECISIONS.md").write_text(s1 + "\n" + s2 + "\n" + s3, encoding="utf-8")
     assert len(adr_engine.evaluate_adr_invariants(tmp_path)) == 1
+
+
+def test_w3a_passive_summary_not_truncated() -> None:
+    """Verifica build_adr_passive_summary (recenti, max_recent=0, max_body_chars=0, DRAFT, _INV_TYPES) (C-092)."""
     summary = adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(15))
     prop_sec, _ = adr_engine.build_adr_entry_markdown("", title="Draft", status="PROPOSED", decision="Pending", date="2026-12-13")
+    full_summary = adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(15), max_recent=0)
     assert adr_engine.build_adr_passive_summary("") == ""
     assert (summary.index("ADR-0015:") < summary.index("ADR-0011:"), "ADR-0002:" in summary, "ADR-0009:" in summary) == (True, False, False)
-    full_summary = adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(15), max_recent=0)
     assert (full_summary.index("ADR-0015:") < full_summary.index("ADR-0009:") < full_summary.index("ADR-0001:"), "ADR-0002:" in full_summary) == (True, False)
     assert (" | " in adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(4), max_body_chars=0), adr_engine.build_adr_passive_summary("# ADR\nraw")) == (False, "# ADR\nraw")
     assert ("Draft" in adr_engine.build_adr_passive_summary(prop_sec), adr_engine.GENESIS_SHA256, "forbid_import" in adr_engine._INV_TYPES, "max_package_loc" in adr_engine._INV_TYPES, "nonexistent_attr" not in dir(adr_engine)) == (True, "0" * 64, True, True, True)

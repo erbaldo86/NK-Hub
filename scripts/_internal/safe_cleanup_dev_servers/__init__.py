@@ -30,14 +30,30 @@ __all__ = (
     "_run_lease_op_cli", "_safe_psutil_proc_exe", "_scan_netstat_listening_pids", "_scan_ports_compat",
     "_scripts_dir", "_should_collect_psutil_conn", "_terminate_target_pids", "_workspace_root",
     "get_pids_listening_on_ports", "is_target_workspace_process", "kill_pid_tree", "main", "os",
-    "parse_ports_arg", "psutil", "run_cleanup", "subprocess", "time",
+    "parse_ports_arg", "psutil", "run_cleanup", "subprocess", "time", "_load_cabina_ports",
 )
 
-TARGET_PORTS: List[int] = [8000, 8080, 5000, 3000, 8018, 8090]
-DEV_PROCESS_KEYWORDS: Tuple[str, ...] = ("python", "uvicorn", "fastapi", "flask", "node", "vite", "next", "gunicorn")
+
+def _load_cabina_ports(ws_root: Optional[Path] = None) -> Tuple[int, ...]:
+    """Legge le porte dev da sibling NK_Cabina/cabina.json con fallback fail-safe (8001, 8002, 8007)."""
+    base = Path(ws_root).resolve() if ws_root is not None else _workspace_root
+    cab_cfg = base.parent / "NK_Cabina" / "cabina.json"
+    if cab_cfg.is_file():
+        try:
+            repos = json.loads(cab_cfg.read_text(encoding="utf-8-sig")).get("repos", [])
+            ports = tuple(dict.fromkeys(int(r["port"]) for r in repos if isinstance(r, dict) and isinstance(r.get("port"), int) and 1 <= int(r["port"]) <= 65535))
+            if ports:
+                return ports
+        except (OSError, ValueError, TypeError):
+            pass
+    return (8001, 8002, 8007)
+
+
 _INTERNAL_PKG_DIR = Path(__file__).resolve().parent
 _scripts_dir = _INTERNAL_PKG_DIR.parent.parent
 _workspace_root = Path(resolve_facade_workspace_root(str(_scripts_dir / "__init__.py")))
+TARGET_PORTS: List[int] = list(dict.fromkeys([8000, 8080, 5000, 3000, 8018, 8090, *_load_cabina_ports(_workspace_root)]))
+DEV_PROCESS_KEYWORDS: Tuple[str, ...] = ("python", "uvicorn", "fastapi", "flask", "node", "vite", "next", "gunicorn")
 _FACADE_MOD_NAMES: Tuple[str, ...] = ("safe_cleanup_dev_servers", "scripts.safe_cleanup_dev_servers")
 
 try:

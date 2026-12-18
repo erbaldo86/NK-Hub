@@ -288,10 +288,10 @@ def test_w5_t17_diagnose_lock_ro_preserves_pretooluse_and_no_key_leak(tmp_path: 
     assert pre_den["decision"] == "deny"
 
 
-def test_w5_t18_overnight_dual_hard_deny_and_branch_guard(tmp_path: Path, isolated_ex06_root: Path) -> None:
-    """[C-095][T18] TIER_B_OVERNIGHT + dual hard-deny PreToolUse & MCP/CLI per Night-Shift."""
+def test_w5_t18_overnight_grant_and_branch_guard(tmp_path: Path, isolated_ex06_root: Path) -> None:
+    """[C-095][T18] TIER_B_OVERNIGHT grant, git push deny, deploy verbs e night/* branch guard."""
     from _internal.nk_common import session_grant_store as sgs
-    from _internal.nk_hook_gate import constants as hc, write_gate as wg
+    from _internal.nk_hook_gate import constants as hc
     from _internal.nk_sovereign_mcp import git_push_ops as gpo, token_broker as tb
 
     _ = isolated_ex06_root
@@ -301,37 +301,27 @@ def test_w5_t18_overnight_dual_hard_deny_and_branch_guard(tmp_path: Path, isolat
     key_p = Path(os.environ["NK_SESSION_GRANT_HMAC_KEY_PATH"])
 
     gr = sgs.issue_session_grant(repo, "cid_ov_1", "a" * 64, "b" * 64, ttl_sec=50400, max_promotions=50, key_path=key_p, allowed_tier="TIER_B_OVERNIGHT")
-    assert gr["allowed_tier"] == "TIER_B_OVERNIGHT" and sgs.verify_session_grant(repo, "cid_ov_1", key_path=key_p)["valid"]
     with pytest.raises(ValueError):
         sgs.issue_session_grant(repo, "cid_ov_bad", "a" * 64, "b" * 64, ttl_sec=50401, key_path=key_p, allowed_tier="TIER_B_OVERNIGHT")
     reissued = sgs.maybe_issue_host_session_grant(repo, "cid_ov_1", "c" * 64, key_path=key_p, l0_brief_id="IB-20261218-BBBBBB")
-    assert reissued is not None and reissued["allowed_tier"] == "TIER_B_OVERNIGHT"
-
+    assert (gr["allowed_tier"], sgs.verify_session_grant(repo, "cid_ov_1", key_path=key_p)["valid"], reissued["allowed_tier"]) == ("TIER_B_OVERNIGHT", True, "TIER_B_OVERNIGHT")
     assert gpo.execute_nk_git_push({"remote": "origin", "branch": "night/q1", "dry_run": True}, repo, "cid_ov_1")["reason"] == "GIT_PUSH_TIER_B_OVERNIGHT_DENIED"
-    for verb in ("gcloud", "kubectl", "helm", "terraform"):
-        assert verb in hc._DEPLOY_VERBS
+    assert {"gcloud", "kubectl", "helm", "terraform"}.issubset(hc._DEPLOY_VERBS)
+    assert (tb._check_overnight_grant_allowed(repo, gr, "TIER_B"), tb._check_overnight_grant_allowed(repo, gr, "TIER_C")) == ("tier_b_overnight_requires_night_branch", "tier_b_overnight_denied_for_tier_c")
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/night/q1\n", encoding="utf-8")
+    assert (tb._check_overnight_grant_allowed(repo, gr, "TIER_B"), tb._check_overnight_grant_allowed(repo, gr, "TIER_A"), tb._check_overnight_grant_allowed(repo, gr, "TIER_C")) == (None, None, "tier_b_overnight_denied_for_tier_c")
 
-    os_prev = {k: os.environ.get(k) for k in ("NK_NIGHT_MODE", "NK_NIGHT_WORKER_ROLE")}
-    try:
-        os.environ["NK_NIGHT_MODE"] = "1"
-        os.environ["NK_NIGHT_WORKER_ROLE"] = "night_worker"
-        assert tb._check_overnight_grant_allowed(repo, gr, "TIER_B") == "tier_b_overnight_requires_night_branch"
-        assert tb._check_overnight_grant_allowed(repo, gr, "TIER_C") == "tier_b_overnight_denied_for_tier_c"
-        (repo / ".git" / "HEAD").write_text("ref: refs/heads/night/q1\n", encoding="utf-8")
-        assert tb._check_overnight_grant_allowed(repo, gr, "TIER_B") is None
-        assert tb._check_overnight_grant_allowed(repo, gr, "TIER_A") is None
-        assert tb._check_overnight_grant_allowed(repo, gr, "TIER_C") == "tier_b_overnight_denied_for_tier_c"
 
-        for bad_cmd in ("terraform apply -auto-approve", "kubectl apply -f x.yaml", "helm upgrade app .", "python scripts/nk_janitor.py --purge", "git checkout main"):
-            res = wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}, project_root=repo, conv_id="cid_ov_1")
-            assert res["decision"] == "deny" and res.get("hard_deny") is True, bad_cmd
-        push_mcp = wg.evaluate_pre_tool_use({"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "nk-sovereign-mcp", "ToolName": "nk_git_push", "Arguments": {}}}, project_root=repo, conv_id="cid_ov_1")
-        assert push_mcp["decision"] == "deny" and push_mcp.get("reason_code") == "NIGHT_GIT_PUSH_DENIED"
-        fork_res = wg.evaluate_pre_tool_use({"tool_name": "invoke_subagent", "tool_input": {"TypeName": "self", "Prompt": "x"}}, project_root=repo, conv_id="cid_ov_1")
-        assert fork_res["decision"] == "deny" and fork_res.get("reason_code") == "NIGHT_WORKER_FORK_FORBIDDEN"
-    finally:
-        for k, v in os_prev.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+def test_w5_t18_overnight_pretooluse_dual_hard_deny(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[C-095][T18] Dual hard-deny PreToolUse in night_worker mode su CLI deploy, MCP push e fork."""
+    from _internal.nk_hook_gate import write_gate as wg
+
+    repo = FakeWorkspaceBuilder.make_hub(tmp_path / "hub_ov_wg")
+    monkeypatch.setenv("NK_NIGHT_MODE", "1")
+    monkeypatch.setenv("NK_NIGHT_WORKER_ROLE", "night_worker")
+    for bad_cmd in ("terraform apply -auto-approve", "kubectl apply -f x.yaml", "helm upgrade app .", "python scripts/nk_janitor.py --purge", "git checkout main"):
+        res = wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}, project_root=repo, conv_id="cid_ov_1")
+        assert (res["decision"], res.get("hard_deny")) == ("deny", True), bad_cmd
+    push_mcp = wg.evaluate_pre_tool_use({"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "nk-sovereign-mcp", "ToolName": "nk_git_push", "Arguments": {}}}, project_root=repo, conv_id="cid_ov_1")
+    fork_res = wg.evaluate_pre_tool_use({"tool_name": "invoke_subagent", "tool_input": {"TypeName": "self", "Prompt": "x"}}, project_root=repo, conv_id="cid_ov_1")
+    assert (push_mcp["decision"], push_mcp.get("reason_code"), fork_res["decision"], fork_res.get("reason_code")) == ("deny", "NIGHT_GIT_PUSH_DENIED", "deny", "NIGHT_WORKER_FORK_FORBIDDEN")
