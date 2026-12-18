@@ -87,10 +87,10 @@
     "_internal/nk_hook_gate/lane_write_guard.py": "2f7a50171b927e87af8e4da8f4dbeaa38785216fded61c23ff1f07f39e84c2ca",
     "_internal/nk_hook_gate/orch_tree_state.py": "880f10b0d94fb38e09819e96be7f5135cdf8ba6ec6987476fffd52b723a50bfa",
     "_internal/nk_hook_gate/orchestration_gate.py": "376dc51157d2bb245529f8e9fbb4f8047998cd2829fe500254606ec37414ed05",
-    "_internal/nk_hook_gate/path_safety.py": "f12f9b74101af923506a8b181b6e8fcecaa88ee54d21f9d98bdc44e577166b70",
+    "_internal/nk_hook_gate/path_safety.py": "134a1750b10df4271a0f38007512a485f6b2f1e32419594f56acbfa0e54fad76",
     "_internal/nk_hook_gate/pre_invocation.py": "bacb304d121a85e7acc27335356ef6131ff046f31f2858fa2d53007e27e27a62",
     "_internal/nk_hook_gate/pre_invocation_anchors.py": "8d9f29f6f1ba2668497e524a7f738bf5d9725165777b4fdef647dc6b4eef134b",
-    "_internal/nk_hook_gate/pre_invocation_l0.py": "40dbb7aa81ae51aba049250ccf7e7cd55907beebfd915375ee93a2c2550639c6",
+    "_internal/nk_hook_gate/pre_invocation_l0.py": "973cb5d1793ab3f68ff0d55f8b7e985f86c1ec62bae2fc848a7c4e92c5c71914",
     "_internal/nk_hook_gate/pre_invocation_state.py": "77b6147849d090560d6bb7776ff66cfaf176200ac763f8b785e33ea75025724b",
     "_internal/nk_hook_gate/pregate_fast.py": "0b4f557566c24821df2edecd051ba71a4c5027e3f2263051a8655a800d28385e",
     "_internal/nk_hook_gate/pregate_stop.py": "c60d14c352f323a0d0a0550d2654454b32436d2bbba0075903f2fba2334624d4",
@@ -101,7 +101,7 @@
     "_internal/nk_hook_gate/stop_evidence.py": "3b2661a194fb3640a71d3e61f39b643e10ac3a227a57a9b0553fd93c46297ece",
     "_internal/nk_hook_gate/target_classifier.py": "ef54aa01f7a964a1556d8725424015e3896e1dece878bc0200261f661e839682",
     "_internal/nk_hook_gate/turbo_policy_guard.py": "139c14b6c112d78abc00dcf3dc05e6137464e3ea84d987e1df11a42917ece815",
-    "_internal/nk_hook_gate/write_gate.py": "60f6cf65fa49882664429b6160980326c6ba3035f7b82909c2ea9e2106454353",
+    "_internal/nk_hook_gate/write_gate.py": "ef822c9bbc2c92813d2ad8683876c7f605537cd20b32869eb507a4aed0addcfc",
     "_internal/nk_mission_hub/__init__.py": "39eda797b5d69a2ab0112a2e73546b6ed13d7596166b4d104e3c693160c3c1d4",
     "_internal/nk_mission_hub/contracts.py": "b9fa9275c7329b3e7cd2e129b448cc56326ffb3a09d5d9332909061260fc117d",
     "_internal/nk_mission_hub/ledger_and_blackboard.py": "daad16290cbda360883170d5c8489e22afe2a8815b694a6c7cdc1c8362d9eac7",
@@ -112,7 +112,7 @@
     "_internal/nk_session_bootstrap/preflight.py": "0551a64d51fbff1cf1ae11434fb2ea5f0c3a5847c6fa3f8bf929121f34f25717",
     "_internal/nk_session_bootstrap/preflight_ssot.py": "daf4adac4bb63ba81f5d3b76dece8aae4786726626f5d954f412b3483c43735e",
     "_internal/nk_session_bootstrap/resilience_tail.py": "438a88a2b5cc8f9e18aa68cf61ffabcbef6c4d083015bf275a8a3973eed19dbd",
-    "_internal/nk_session_bootstrap/temp_gc.py": "73d99987b10c541be3e501c85dbb8a5d23ef210da9842f2d944de692637c3bae",
+    "_internal/nk_session_bootstrap/temp_gc.py": "3ed930fc411399ad075e0f6603f980dc8f5579f00e76a60f1a880845f4ff1bf0",
     "_internal/nk_session_bootstrap/temp_gc_diag.py": "47c368083b6011dcd45c1ffd088f78c410d7c1f521f388d44196b85787277f0a",
     "_internal/nk_session_bootstrap/wal_hygiene.py": "1d9e4906577a5338f00f8d5654b6be17699d91e34fd2c8fe96314a106e00d7c5",
     "_internal/nk_session_handoff/__init__.py": "4fd3f5d7bd54b0d4386f284b16471aea94452c17699b2560a7ab9df92147fd97",
@@ -123,7 +123,7 @@
     "_internal/nk_session_handoff/handoff_engine.py": "2a3a82477ce8faed5cf3093c298d858f2e3dc53127b203654dab5ec1ebaf36e5",
     "_internal/nk_session_handoff/registry_core.py": "c36a6d7903698c1ae7d2616c20c3e0339ef3226e6aaba65cdaa7882f557f88fa",
     "_internal/nk_session_handoff/registry_taxonomy.py": "f0bb35b9a17b1b54f1f3b5a5ac257622c3172a40e10cab863af86f5c462df9d3",
-    "_internal/nk_session_handoff/session_state.py": "9dc7f4203576edc7438b4443047ca0309241e0cd1e27df6bd50b27b9cd3b4166",
+    "_internal/nk_session_handoff/session_state.py": "ea0f79f5f2575c365786e701f178bc1ce5938866faac4a914c5d792a0b4b5d4b",
     "_internal/nk_session_handoff/turn_milestone.py": "ed9a289c1a1b8219bb816b381c686efa7a67fc69b501ed4eb91d39ff7825d6ae",
     "_internal/nk_sovereign_mcp/__init__.py": "55e9f78c432310a4f8cdc981ca908e95c4a31de8fadeb009964212a5b7edd81d",
     "_internal/nk_sovereign_mcp/git_push_ops.py": "916c393f0dc9e4a89a0eab9c5635fc849df9b16c4571431b7b3cae92cf879297",
@@ -209,5 +209,5 @@
     "vibe_sprint_router.py": "84c7d1ee2c20f48c5141a39393606dea9656bf6e08e6b691669c330da11542ce",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "985676c4e21b399f4bb6dcad3da8f95b7d5afb65598c7e1716ac649eacaf9e3f"
+  "combined_sha256": "e5a915d0fe75ee9eb04854e968394506a95fe053becc47175fc08182a54e5725"
 }

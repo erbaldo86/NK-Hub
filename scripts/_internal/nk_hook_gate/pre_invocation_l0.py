@@ -579,6 +579,9 @@ def _check_l0_gate_one_shot(tp_path: str, conv_id: str, hooks_dir: Optional[str]
     if not hooks_dir or not tp_path or not eff_prompt:
         return None
     eff_root = root or str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
+    cab_marker = Path(eff_root) / ".cabina_control_plane"
+    if cab_marker.is_file() and not is_reparse_entry(cab_marker):
+        return None
     if _is_l0_exempt_fast(eff_prompt):
         _maybe_grant_on_confirm_turn(tp_path, hooks_dir, conv_id, eff_root, eff_prompt, state)
         return None

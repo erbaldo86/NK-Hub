@@ -17,8 +17,8 @@ from _internal.nk_common.paths import (
     strip_staging_rel_parts,
 )
 from _internal.nk_hook_gate.constants import (
-    _PROD_DIR_PREFIXES, _PROTECTED_PROJECT_SEGMENTS, _SAFE_DIR_COMPONENTS, _SAFE_ROOT_FILENAMES,
-    _WORKSPACE_ROOT, _expand_sensitive_path, _strip_wrapping_quotes,
+    _PROD_DIR_PREFIXES, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _SAFE_DIR_COMPONENTS,
+    _SAFE_ROOT_FILENAMES, _WORKSPACE_ROOT, _expand_sensitive_path, _strip_wrapping_quotes,
 )
 from _internal.nk_hook_gate.json_io import _is_path_reparse_point
 
@@ -27,6 +27,9 @@ _SAFE_TEMP_MARKERS = ("appdata/local/temp/", ".gemini/antigravity/brain/")
 _PS_ENV_PREFIX_RE = re.compile(r"^(?:\$env:[A-Za-z0-9_]+|\$\{env:[^}:/\\]+\})(?=$|[/\\])", re.IGNORECASE)
 _LOCAL_APPDATA_NK_RE = re.compile(r"(?:%localappdata%|\$\{?env:localappdata\}?|appdata[/\\]+local|\.local[/\\]+share|\$\{?xdg_data_home\}?)[/\\]+nk_(?:hub|holdout)(?=$|[/\\;\"',\s)])", re.IGNORECASE)
 _LOCK_NAMES_LOW = frozenset(name.lower() for name in NK_LOCK_FILENAMES)
+_CABINA_MARKER = ".cabina_control_plane"
+_CABINA_DATA_DIRS = frozenset(("state", "lab", "triage"))
+_CABINA_EXEC_EXTS = (".py", ".ps1", ".bat", ".cmd", ".sh", ".exe", ".dll", ".vbs")
 
 _is_nk_proget_online_target = is_nk_proget_online_path
 _is_nk_proget_locale_target = is_nk_proget_locale_path
@@ -48,6 +51,23 @@ def _deny_online_readonly() -> Dict[str, Any]:
 def _deny_local_appdata_nk() -> Dict[str, Any]:
     """Restituisce il verdetto di blocco fail-closed EX-06 per %LOCALAPPDATA%/nk_hub|nk_holdout/."""
     return {"decision": "deny", "reason_code": "PROTECTED_LOCALAPPDATA_NK_STATE", "reason": "Direct write or mutation targeting %LOCALAPPDATA%/nk_hub/ or nk_holdout/ (Commit Train, HMAC keys, holdout) is forbidden ([RULE-00] / EX-06)."}
+
+
+def _is_cabina_workspace_root(project_root: Path) -> bool:
+    """True se project_root contiene il marker statico non-reparse .cabina_control_plane."""
+    root_c = _canonical_path(project_root)
+    marker = root_c / _CABINA_MARKER
+    return marker.is_file() and not _is_path_reparse_point(root_c) and not _is_path_reparse_point(marker)
+
+
+def _is_cabina_data_subpath(cand: Path, cabina_root: Path) -> bool:
+    """True se cand e un file dati non eseguibile sotto state/, lab/ o triage/ di cabina_root."""
+    cand_c, root_c = _canonical_path(cand), _canonical_path(cabina_root)
+    if root_c not in cand_c.parents:
+        return False
+    rel_low = [p.lower().rstrip(". ") for p in cand_c.relative_to(root_c).parts]
+    base = rel_low[-1].split(":", 1)[0]
+    return len(rel_low) >= 2 and rel_low[0] in _CABINA_DATA_DIRS and not base.endswith(_CABINA_EXEC_EXTS) and base not in _LOCK_NAMES_LOW and base not in _PROTECTED_ROOT_FILENAMES
 
 
 def _is_safe_temp_marker_path(norm_low: str) -> bool:
@@ -268,6 +288,15 @@ def _is_non_workspace_whitelisted(cand: Path, cand_norm_posix: str) -> bool:
     return cand == temp_root or temp_root in cand.parents
 
 
+def _is_safe_root_or_cabina_rel(rel_parts: List[str], first: str) -> bool:
+    """Valuta file radice sicuri, nk_docs_and_setup e sottopath non-lock di NK_Cabina."""
+    if first == "nk_cabina":
+        return rel_parts[-1].split(":", 1)[0] not in _LOCK_NAMES_LOW
+    if len(rel_parts) == 1:
+        return first in _SAFE_ROOT_FILENAMES
+    return len(rel_parts) == 2 and first == "nk_docs_and_setup" and rel_parts[1] in _SAFE_ROOT_FILENAMES
+
+
 def _is_rel_parts_whitelisted(raw_parts: Tuple[str, ...]) -> bool:
     """Valuta la whitelist sui segmenti relativi a una root canonica."""
     rel_parts = [p.lower().rstrip(". ") for p in raw_parts]
@@ -278,9 +307,7 @@ def _is_rel_parts_whitelisted(raw_parts: Tuple[str, ...]) -> bool:
         return True
     if len(rel_parts) >= 2 and rel_parts[:2] in (["nk_tracking", "reports_and_briefs"], ["nk_tracking", "anchor"], ["nk_tracking", "sessions"]):
         return True
-    if len(rel_parts) == 1 and first in _SAFE_ROOT_FILENAMES:
-        return True
-    return len(rel_parts) == 2 and first == "nk_docs_and_setup" and rel_parts[1] in _SAFE_ROOT_FILENAMES
+    return _is_safe_root_or_cabina_rel(rel_parts, first)
 
 
 def _is_valid_staging_path(cand: Path, project_root: Path) -> bool:
@@ -400,6 +427,8 @@ def _is_whitelisted_outside_staging(cand: Path, project_root: Path) -> bool:
     cand = _canonical_path(cand)
     if _is_blocked_outside_staging(cand):
         return False
+    if _is_cabina_workspace_root(project_root) and _is_cabina_data_subpath(cand, project_root):
+        return True
     ws_root, eff_root, proj_canon = _canonical_path(_WORKSPACE_ROOT), _resolve_effective_hub_root(project_root), _canonical_path(project_root)
     ext_root = resolve_external_project_root(cand) or resolve_external_project_root(cand, anchor_root=project_root)
     base_roots = (eff_root, proj_canon, ws_root) + ((_canonical_path(ext_root),) if ext_root is not None else ())
@@ -441,12 +470,24 @@ def _check_redir_lex_preconditions(redir_target: str, project_root: Path) -> Opt
     return None
 
 
+def _deny_cabina_control_plane_ro(cand: Path, project_root: Path) -> Optional[Dict[str, Any]]:
+    """Blocca scritture/redirezioni fuori da state/, lab/, triage/ o TEMP esterno nel workspace Cabina."""
+    if not _is_cabina_workspace_root(project_root) or _is_cabina_data_subpath(cand, project_root):
+        return None
+    cand_c, root_c = _canonical_path(cand), _canonical_path(project_root)
+    if cand_c != root_c and root_c not in cand_c.parents and _is_temp_root_path(cand):
+        return None
+    return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
+
+
 def _check_redir_base_blocks(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "") -> Optional[Dict[str, Any]]:
     from _internal.nk_hook_gate.turbo_policy_guard import is_out_of_workspace_write_denied
     if _is_nk_proget_online_target(cand):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
+    if cab_den := _deny_cabina_control_plane_ro(cand, project_root):
+        return cab_den
     return is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external)
 
 

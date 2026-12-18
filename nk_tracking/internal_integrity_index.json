@@ -491,8 +491,8 @@
     "scripts/_internal/nk_hook_gate/path_safety.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "f12f9b74101af923506a8b181b6e8fcecaa88ee54d21f9d98bdc44e577166b70",
-      "loc": 475
+      "sha256": "134a1750b10df4271a0f38007512a485f6b2f1e32419594f56acbfa0e54fad76",
+      "loc": 516
     },
     "scripts/_internal/nk_hook_gate/pre_invocation.py": {
       "kind": "internal",
@@ -509,8 +509,8 @@
     "scripts/_internal/nk_hook_gate/pre_invocation_l0.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "40dbb7aa81ae51aba049250ccf7e7cd55907beebfd915375ee93a2c2550639c6",
-      "loc": 589
+      "sha256": "973cb5d1793ab3f68ff0d55f8b7e985f86c1ec62bae2fc848a7c4e92c5c71914",
+      "loc": 592
     },
     "scripts/_internal/nk_hook_gate/pre_invocation_state.py": {
       "kind": "internal",
@@ -575,8 +575,8 @@
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "60f6cf65fa49882664429b6160980326c6ba3035f7b82909c2ea9e2106454353",
-      "loc": 559
+      "sha256": "ef822c9bbc2c92813d2ad8683876c7f605537cd20b32869eb507a4aed0addcfc",
+      "loc": 561
     },
     "scripts/_internal/nk_mission_hub/__init__.py": {
       "kind": "internal",
@@ -641,8 +641,8 @@
     "scripts/_internal/nk_session_bootstrap/temp_gc.py": {
       "kind": "internal",
       "package": "nk_session_bootstrap",
-      "sha256": "73d99987b10c541be3e501c85dbb8a5d23ef210da9842f2d944de692637c3bae",
-      "loc": 593
+      "sha256": "3ed930fc411399ad075e0f6603f980dc8f5579f00e76a60f1a880845f4ff1bf0",
+      "loc": 594
     },
     "scripts/_internal/nk_session_bootstrap/temp_gc_diag.py": {
       "kind": "internal",
@@ -707,8 +707,8 @@
     "scripts/_internal/nk_session_handoff/session_state.py": {
       "kind": "internal",
       "package": "nk_session_handoff",
-      "sha256": "9dc7f4203576edc7438b4443047ca0309241e0cd1e27df6bd50b27b9cd3b4166",
-      "loc": 573
+      "sha256": "ea0f79f5f2575c365786e701f178bc1ce5938866faac4a914c5d792a0b4b5d4b",
+      "loc": 594
     },
     "scripts/_internal/nk_session_handoff/turn_milestone.py": {
       "kind": "internal",

@@ -17,9 +17,9 @@ from _internal.nk_hook_gate.json_io import _extract_args_dict, _extract_first_se
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _classify_redirection_target_violation, _cmd_mentions_external_project,
     _cmd_mentions_protected_local_appdata, _deny_local_appdata_nk, _deny_online_readonly,
-    _is_nk_proget_locale_target, _is_nk_proget_online_target, _is_protected_local_appdata_nk_path,
-    _is_safe_redirection_target, _is_valid_staging_path, _is_whitelisted_outside_staging,
-    _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
+    _is_cabina_data_subpath, _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
+    _is_protected_local_appdata_nk_path, _is_safe_redirection_target, _is_valid_staging_path,
+    _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
 from _internal.nk_hook_gate.target_classifier import _classify_protected_target, _is_safe_temp_git_segment, _strip_verified_inline_py_c
 
@@ -440,6 +440,8 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
 
     if is_nk_hooks_write_target(cand):
         return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Direct write to nk_hooks/nk_parallel/nk_mission_hub state directory is forbidden."}
+    if _is_cabina_workspace_root(project_root) and not _is_cabina_data_subpath(cand, project_root):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
     if _is_valid_staging_path(cand, project_root):
         from _internal.nk_hook_gate.lane_write_guard import check_lane_write_authorization
 

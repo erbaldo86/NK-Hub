@@ -36,6 +36,7 @@ _ORPHAN_TEMP_DIR_PREFIXES: Tuple[str, ...] = (
     "nk_cmd_iso_", "nk_audit_base_", "nk_audit_slots_", "nk_mut_bt_", "nk_mut_wbt_", "nk_sbfl_",
     "nk_r4a_verify_", "nk_r4_unified_", "nk_dast_stg_", "nk_pytest_run_",
     "nk_cprobe_", "nk_g1_", "nk_fe_shadow_", "nk_r5_auth_", "nk_2pc_journal_",
+    "nk_v2_stills", "nk_meas_", "nk_post2pc_", "nk_pres_unpack",
 )
 _SORTED_ORPHAN_PREFIXES: Tuple[str, ...] = tuple(
     sorted((p for p in _ORPHAN_TEMP_DIR_PREFIXES if p != "nk_2pc_journal_"), key=len, reverse=True)

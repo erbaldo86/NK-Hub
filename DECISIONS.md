@@ -390,3 +390,13 @@ Replaced cmd mklink /J subprocess spawns in test_c047_staging_cow_reparse_and_po
 - event_sha256: 47977c3143ab1931b40aed48220653509c280e394737df174699e28496c41be9
 
 Updated .github/workflows/ci.yml line 136 (Option A, L0 IB-20261216-6F32E3) so Step 22 METRICS_JSON includes pytest_coverage_duration_s only when os.name != nt. Ubuntu remains unchanged at 14/14 strict QBM metrics (<= 60.0s), while Windows verifies 13/14 QBM metrics including real non-cov pytest_duration_s <= 60.0s, statement/true-branch/combined coverage ratchets, monkeypatch_density <= 0.50, and sast_critical_violations == 0, while Windows coverage wall-clock time stays bounded by Step 21 120.0s ceiling (ADR-0028). Eliminates the false CI failure in Run 14 where Windows passed 857/857 fast (32.703s), 938/938 non-cov (54.859s), and 938/938 cov (70.058s, 91.72% combined) but exceeded the Ubuntu-calibrated 60.0s QBM coverage duration threshold.
+
+## ADR-0040: Cabina v3.0 Spin-Off Hook Boundary, L0 Isolation and Extended Temp/Session GC
+- status: ACCEPTED
+- date: 2026-12-18
+- supersedes: none
+- invariants: []
+- prev_event_sha256: 47977c3143ab1931b40aed48220653509c280e394737df174699e28496c41be9
+- event_sha256: 6e9620154030830dbf26b15a5a75a73f3ac808cf9b166f6e4a106baea58b11f2
+
+Added static .cabina_control_plane boundary in path_safety.py, write_gate.py, and pre_invocation_l0.py isolating Control Plane writes to state/, lab/, triage/ data files while skipping [RULE-00.6-ENFORCE] noise and preserving Window-1 NK_Cabina maintenance; extended temp_gc.py orphan prefixes (nk_v2_stills, nk_meas_, nk_post2pc_, nk_pres_unpack) and prune_session_tracking_dirs max_age_days TTL support in session_state.py with zero-mock fast tests.

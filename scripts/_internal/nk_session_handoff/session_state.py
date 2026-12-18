@@ -368,9 +368,34 @@ def _is_session_dir_removable(resolved_root: Path, name: str, dir_path: Path, ke
     return name not in keep_names and not is_session_dir_protected(resolved_root, name, dir_path)
 
 
-def prune_session_tracking_dirs(target_root: Path, active_conversation_id: Optional[str] = None, max_sessions: int = SESSION_RETENTION_LIMIT) -> List[str]:
-    """Mantiene fino a max_sessions directory preservando sessione attiva, lease, lane e orch_tree."""
-    from _internal.nk_session_handoff.handoff_engine import _scan_session_dir_candidate, _select_retained_session_names
+def _resolve_session_retention_keep(
+    resolved_root: Path, candidates: List[Any], active_conversation_id: Optional[str], max_sessions: int, max_age_days: Optional[float],
+) -> Optional[set[str]]:
+    """Calcola i nomi sessione da preservare (retention count + TTL max_age_days + attive/lease/lane)."""
+    from _internal.nk_session_handoff.handoff_engine import _select_retained_session_names
+    has_ttl = max_age_days is not None and float(max_age_days) > 0.0
+    if not has_ttl and len(candidates) <= max_sessions:
+        return None
+    candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    cutoff_ns = int((time.time() - float(max_age_days) * 86400.0) * 1_000_000_000) if has_ttl else None  # type: ignore[arg-type]
+    retain_pool = [row for row in candidates if cutoff_ns is None or row[0] >= cutoff_ns]
+    keep_names = _select_retained_session_names(retain_pool, active_conversation_id, max_sessions)
+    if active_clean := str(active_conversation_id or "").strip():
+        keep_names.add(active_clean)
+    keep_names.update(get_active_leased_conversation_ids(resolved_root))
+    keep_names.update(_collect_active_lane_cids(resolved_root))
+    keep_names.update(_collect_orch_tree_active_cids(resolved_root))
+    return keep_names
+
+
+def prune_session_tracking_dirs(
+    target_root: Path,
+    active_conversation_id: Optional[str] = None,
+    max_sessions: int = SESSION_RETENTION_LIMIT,
+    max_age_days: Optional[float] = None,
+) -> List[str]:
+    """Mantiene fino a max_sessions directory recenti (entro max_age_days se impostato) preservando attive, lease, lane e orch_tree."""
+    from _internal.nk_session_handoff.handoff_engine import _scan_session_dir_candidate
     if max_sessions < 1:
         return []
     resolved_root = Path(target_root).resolve()
@@ -383,13 +408,9 @@ def prune_session_tracking_dirs(target_root: Path, active_conversation_id: Optio
     except OSError:
         return []
     candidates = [cand for entry in entries if (cand := _scan_session_dir_candidate(entry, sessions_dir)) is not None]
-    if len(candidates) <= max_sessions:
+    keep_names = _resolve_session_retention_keep(resolved_root, candidates, active_conversation_id, max_sessions, max_age_days)
+    if keep_names is None:
         return []
-    candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    keep_names = _select_retained_session_names(candidates, active_conversation_id, max_sessions)
-    keep_names.update(get_active_leased_conversation_ids(resolved_root))
-    keep_names.update(_collect_active_lane_cids(resolved_root))
-    keep_names.update(_collect_orch_tree_active_cids(resolved_root))
     removed: List[str] = []
     for _, name, dir_path in candidates:
         if _is_session_dir_removable(resolved_root, name, dir_path, keep_names):
