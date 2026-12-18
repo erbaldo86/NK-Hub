@@ -355,11 +355,11 @@ def test_nk_hook_gate_inline_json_parser() -> None:
 
     parsed = hg._parse_inline_json_dict('{"a": [1, -2.5, true, false, null], "b": {"x": 3}}')
     assert parsed == {"a": [1, -2.5, True, False, None], "b": {"x": 3}}
-    assert (hg._parse_inline_json_dict("   "), hg._parse_inline_json_dict("[]")) == ({}, {})
+    assert (hg._parse_inline_json_dict("   "), hg._parse_inline_json_dict("[]")) == ({}, None)
     assert (hg._parse_inline_json_dict('{"a":1} extra'), hg._parse_inline_json_dict('{"a": 1, "a": 2}')) == (None, None)
     assert hg._parse_inline_json_dict(('{"a":' * 34) + "1" + ("}" * 34)) is None
     assert (hg._parse_inline_json_dict("{invalid}"), hg._parse_inline_json_dict("[1, 2")) == (None, None)
-    assert (hg._inline_json_stdlib('{"ok": true}'), hg._inline_json_stdlib('{"k":1,"k":2}'), hg._inline_json_stdlib("[1]")) == ({"ok": True}, None, {})
+    assert (hg._inline_json_stdlib('{"ok": true}'), hg._inline_json_stdlib('{"k":1,"k":2}'), hg._inline_json_stdlib("[1]")) == ({"ok": True}, None, None)
 
 
 @pytest.mark.fast
@@ -421,7 +421,7 @@ def test_temp_gc_diag_bounds_and_resilience_tail_edges(tmp_path: Path) -> None:
     assert mt_ok > 0.0 and mt_exp >= mt_ok and tgd.latest_tree_mtime(tmp_path / "absent_tree") >= mt_ok
 
     tp_big = tmp_path / "big_tp.jsonl"
-    body = ('{"type":"assistant","text":"' + ("x" * 90) + '"}\n') * 700
+    body = ('{"type":"PLANNER_RESPONSE","text":"' + ("x" * 90) + '"}\n') * 700
     tp_big.write_text(body + '{bad_json\n{"type":"USER_INPUT","content":"NKab"}\n', encoding="utf-8")
     res_empty = rt.scan_transcript_tail_unified(tmp_path / "empty_tp.jsonl")
     res_big = rt.scan_transcript_tail_unified(tp_big, extract_prompt=True, need_steps=True, need_risks=True)
@@ -482,7 +482,7 @@ def test_nk_hook_gate_inline_ro_preinv_and_queue_helpers(tmp_path: Path) -> None
 
     assert (hg._inline_ro_payload_valid("", None), hg._inline_ro_payload_valid("{bad", None)) == (False, False)
     assert hg._inline_ro_payload_valid('{"tool_name": "write_file", "tool_input": {"path": "a.py"}}', str(tmp_path)) is False
-    assert (hg._should_idle_exit_preinv("{bad", None, None, None), hg._should_idle_exit_preinv("{}", None, None, "Stop")) == (True, True)
+    assert (hg._should_idle_exit_preinv("{bad", None, None, None), hg._should_idle_exit_preinv("{}", None, None, "Stop")) == (False, True)
     assert hg._should_idle_exit_preinv("{}", "cid_active_01", str(tmp_path / "tp.jsonl"), "PreInvocation") is False
 
     empty_q = tmp_path / "empty_q"

@@ -124,15 +124,22 @@ def _resolve_pytest_duration_bound(
     return max(bound, dur_ceil)
 
 
-def _eval_coverage_duration_bound(effective_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _eval_coverage_duration_bound(
+    effective_metrics: Dict[str, Any], *, duration_ceiling_s: Optional[float] = None,
+) -> List[Dict[str, Any]]:
     if "pytest_coverage_duration_s" not in effective_metrics:
         return []
+    eff_ceil = (
+        max(MAX_PYTEST_COVERAGE_DURATION_CEIL, float(duration_ceiling_s))
+        if duration_ceiling_s is not None
+        else MAX_PYTEST_COVERAGE_DURATION_CEIL
+    )
     raw_val = _metric_bound(effective_metrics.get("pytest_coverage_duration_s"), "value", effective_metrics.get("pytest_coverage_duration_s"))
     if not _is_finite_num(raw_val):
-        return [_non_finite_reg("pytest_coverage_duration_s", MAX_PYTEST_COVERAGE_DURATION_CEIL, raw_val, "lower_is_better")]
+        return [_non_finite_reg("pytest_coverage_duration_s", eff_ceil, raw_val, "lower_is_better")]
     fval = float(raw_val)
-    if fval < 0.0 or fval > MAX_PYTEST_COVERAGE_DURATION_CEIL:
-        return [{"metric": "pytest_coverage_duration_s", "baseline_value": MAX_PYTEST_COVERAGE_DURATION_CEIL, "current_value": fval, "direction": "lower_is_better", "message": f"Metrica pytest_coverage_duration_s fuori budget (0..{MAX_PYTEST_COVERAGE_DURATION_CEIL}s): {fval}."}]
+    if fval < 0.0 or fval > eff_ceil:
+        return [{"metric": "pytest_coverage_duration_s", "baseline_value": eff_ceil, "current_value": fval, "direction": "lower_is_better", "message": f"Metrica pytest_coverage_duration_s fuori budget (0..{eff_ceil}s): {fval}."}]
     return []
 
 
@@ -286,7 +293,7 @@ def _eval_single_regression(
     return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded or schema_v4_lean, min_stmt_floor=min_stmt_floor)
 
 
-def _validate_single_grid_count(gid: str, raw_cnt: Any) -> Optional[Dict[str, Any]]:
+def _validate_single_grid_count(gid: str, raw_cnt: Any, *, enforce_grid_cap: bool = True) -> Optional[Dict[str, Any]]:
     if gid not in ALLOWED_GRID_IDS:
         return {"metric": f"per_grid_counts.{gid}", "baseline_value": sorted(ALLOWED_GRID_IDS), "current_value": gid, "direction": "bounded_interval", "message": f"Grid ID sconosciuto in per_grid_counts: {gid!r}."}
     if not _is_finite_num(raw_cnt):
@@ -296,18 +303,19 @@ def _validate_single_grid_count(gid: str, raw_cnt: Any) -> Optional[Dict[str, An
     cnt = int(cnt_f)
     if gid == "G0_P0" and cnt > MAX_P0_TESTS:
         return {"metric": "per_grid_counts.G0_P0", "baseline_value": MAX_P0_TESTS, "current_value": cnt, "direction": "lower_is_better", "message": f"Sub-cap G0_P0 superato: {cnt} > {MAX_P0_TESTS}"}
-    if gid != "G0_P0" and cnt > MAX_TESTS_PER_GRID:
+    if enforce_grid_cap and gid != "G0_P0" and cnt > MAX_TESTS_PER_GRID:
         return {"metric": f"per_grid_counts.{gid}", "baseline_value": MAX_TESTS_PER_GRID, "current_value": cnt, "direction": "lower_is_better", "message": f"Cap griglia {gid} superato: {cnt} > {MAX_TESTS_PER_GRID}"}
     return None
 
 
-def _eval_per_grid_bounds(effective_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Verifica i tetti <= 150 per singola griglia, <= 30 per G0_P0, chiavi note e valori finiti >= 0."""
+def _eval_per_grid_bounds(effective_metrics: Dict[str, Any], *, schema_version: Any = 4) -> List[Dict[str, Any]]:
+    """Verifica i tetti <= 150 (solo < 4.3), <= 30 per G0_P0, chiavi note e valori finiti >= 0."""
     if (pgc := effective_metrics.get("per_grid_counts")) is None:
         return []
     if not isinstance(pgc, dict):
         return [{"metric": "per_grid_counts", "baseline_value": "DICT", "current_value": type(pgc).__name__, "direction": "bounded_interval", "message": "per_grid_counts deve essere un dizionario."}]
-    return list(filter(None, (_validate_single_grid_count(str(k), raw_cnt) for k, raw_cnt in pgc.items())))
+    enforce_grid_cap = parse_schema_version_tuple(schema_version, (4, 0)) < (4, 3)
+    return list(filter(None, (_validate_single_grid_count(str(k), raw_cnt, enforce_grid_cap=enforce_grid_cap) for k, raw_cnt in pgc.items())))
 
 
 def _append_unique_regressions(regressions: List[Dict[str, Any]], extra: List[Dict[str, Any]]) -> None:
@@ -332,10 +340,10 @@ def _compare_metric_regressions(
     for metric_key, raw_curr in effective_metrics.items():
         if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, min_stmt_floor=min_stmt_floor, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)) is not None:
             regressions.append(reg)
-    _append_unique_regressions(regressions, _eval_coverage_duration_bound(effective_metrics))
+    _append_unique_regressions(regressions, _eval_coverage_duration_bound(effective_metrics, duration_ceiling_s=duration_ceiling_s))
     _append_unique_regressions(regressions, _eval_monkeypatch_density_bound(effective_metrics, schema_v4_lean=schema_v4_lean, profile=profile))
     if grid_mode or "per_grid_counts" in effective_metrics:
-        regressions.extend(_eval_per_grid_bounds(effective_metrics))
+        regressions.extend(_eval_per_grid_bounds(effective_metrics, schema_version=schema_version))
     return regressions
 
 

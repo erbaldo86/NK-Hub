@@ -20,7 +20,7 @@ from _internal.nk_common.oracle_lock import verify_oracle_lock_manifest
 from _internal.quality_baseline_manager import (
     CONSTITUTIONAL_GOLDEN_FLOOR, DEFAULT_BASELINE_VERSION, EXTERNAL_APP_TESTS_FLOOR, LEAN_KERNEL_PYTEST_DURATION_CEIL,
     LOWER_IS_BETTER_KEYS, MAX_PYTEST_COVERAGE_DURATION_CEIL, MAX_PYTEST_DURATION_CEIL, PHANTOM_V1_METRIC_KEYS,
-    SCHEMA_VERSION_V2, SCHEMA_VERSION_V3, SCHEMA_VERSION_V4, SCHEMA_VERSION_V4_1, SCHEMA_VERSION_V4_2, V4_2_PYTEST_DURATION_CEIL, V4_2_TESTS_CEIL, _atomic_write_baseline,
+    SCHEMA_VERSION_V2, SCHEMA_VERSION_V3, SCHEMA_VERSION_V4, SCHEMA_VERSION_V4_1, SCHEMA_VERSION_V4_2, SCHEMA_VERSION_V4_3, V4_2_PYTEST_DURATION_CEIL, V4_2_TESTS_CEIL, _atomic_write_baseline,
     _facade_attr, _resolve_workspace_root_from_baseline, create_default_baseline, extract_baseline_metrics_v1_fallback,
     find_non_finite_metric_keys, get_profile_bounds, load_baseline, parse_schema_version_tuple,
     resolve_effective_floors, resolve_project_profile,
@@ -434,6 +434,8 @@ def _write_v2_metric_entry(
 
 
 def _resolve_write_schema_version(sv_tuple: Tuple[int, int]) -> Union[int, str]:
+    if sv_tuple >= (4, 3):
+        return SCHEMA_VERSION_V4_3
     if sv_tuple >= (4, 2):
         return SCHEMA_VERSION_V4_2
     return SCHEMA_VERSION_V4_1 if sv_tuple >= (4, 1) else sv_tuple[0]

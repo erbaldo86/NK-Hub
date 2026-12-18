@@ -97,7 +97,7 @@ def _get_tier_c_scripts_template(include_hashes: bool = True) -> tuple[Path, Dic
         src_sc = WORKSPACE_ROOT / "scripts"
         tpl_root = Path(tempfile.mkdtemp(prefix="nk_g1_tc_tpl_"))
         atexit.register(shutil.rmtree, tpl_root, True)
-        for rel in ("__init__.py", "_boot.py", "nk_hook_gate.py", "nk_sovereign_mcp.py", "win32_2pc_engine.py", "_internal/__init__.py"):
+        for rel in ("__init__.py", "_boot.py", "_hook_inline_helpers.py", "nk_hook_gate.py", "nk_sovereign_mcp.py", "win32_2pc_engine.py", "_internal/__init__.py"):
             if (src_f := src_sc / rel).is_file():
                 dst_f = tpl_root / rel
                 dst_f.parent.mkdir(parents=True, exist_ok=True)
@@ -649,3 +649,19 @@ def test_g1_int_canary_preswap_slot_and_bandit_e2e(tmp_path: Path, _g1_env: Dict
         w2_sg.run_hook_preswap_canary(ws, bad_hook_tp)
     adr_ep_proc = subprocess.run([sys.executable, "-I", "-S", "-B", "-u", str(WORKSPACE_ROOT / "scripts" / "adr_engine.py"), "--epoch", "--root", str(ws), "--json"], capture_output=True, text=True, check=False)
     assert adr_ep_proc.returncode == 0 and json.loads(adr_ep_proc.stdout)["passed"] is True
+
+
+@pytest.mark.integration
+def test_w55_int_rsi_loop_circuit_open_and_sbfl_pass_contrast(tmp_path: Path) -> None:
+    """[Wave-R5.5] rsi_loop max_iters=4 attiva CIRCUIT_OPEN prima di PLATEAU e raccoglie pass contrast SBFL."""
+    import rsi_loop as rl
+
+    ws_rsi = tmp_path / "ws_rsi_cb"
+    (ws_rsi / "scripts").mkdir(parents=True)
+    (ws_rsi / "tests").mkdir(parents=True)
+    (ws_rsi / "scripts" / "m.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+    (ws_rsi / "tests" / "test_fail_cb.py").write_text(
+        "def test_pass():\n    assert True\n\ndef test_always_fail():\n    assert False\n", encoding="utf-8",
+    )
+    res_cb = rl.run_bounded_loop(ws_rsi, max_iters=4, target_files=["scripts/m.py"], pytest_targets=["tests/test_fail_cb.py"])
+    assert (res_cb["passed"], res_cb["stop_reason"], res_cb["rolled_back"]) == (False, "CIRCUIT_OPEN", True)

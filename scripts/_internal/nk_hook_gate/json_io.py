@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -95,6 +96,52 @@ def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0, *, platform_name: Opt
         return False
 
 
+_MAX_HOOK_JSON_DEPTH = 32
+
+
+def _check_json_depth(obj: Any, depth: int = 0) -> None:
+    if depth > _MAX_HOOK_JSON_DEPTH:
+        raise ValueError("JSON nesting depth exceeded")
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _check_json_depth(v, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            _check_json_depth(v, depth + 1)
+
+
+def _strict_no_dup_pairs(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"Duplicate JSON key: {k!r}")
+        out[k] = v
+    return out
+
+
+def _strict_finite_float(raw: str) -> float:
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError("Non-finite float literal rejected")
+    return val
+
+
+def _strict_bad_constant(tok: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {tok!r}")
+
+
+def _loads_strict_hook_json(cleaned: str) -> Any:
+    """Decodifica JSON strict per hook rifiutando chiavi duplicate, NaN/Inf e depth > 32."""
+    parsed = json.loads(
+        cleaned,
+        object_pairs_hook=_strict_no_dup_pairs,
+        parse_float=_strict_finite_float,
+        parse_constant=_strict_bad_constant,
+    )
+    _check_json_depth(parsed)
+    return parsed
+
+
 def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: Any = None) -> Tuple[Dict[str, Any], bool]:
     """Legge JSON da stdin via buffer UTF-8 con fallback StringIO restituendo (payload, parse_error)."""
     try:
@@ -129,7 +176,7 @@ def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: An
         if not cleaned:
             return {}, False
         try:
-            parsed = json.loads(cleaned)
+            parsed = _loads_strict_hook_json(cleaned)
         except Exception:
             return {}, True
         return (parsed, False) if isinstance(parsed, dict) else ({}, True)
@@ -559,7 +606,17 @@ def _eval_autonomous_queue_continuation(proj_root: Path, conv_id: str, hooks_dir
     q_status, pending = str(q_state.get("status") or "").strip().upper(), q_state.get("pending_lanes")
     if q_status != "RUNNING" or not (isinstance(pending, list) and len(pending) > 0):
         return None
-    if not _has_valid_session_grant(proj_root, conv_id) or _is_fastguard_z3_active(hooks_dir, conv_id, read_fn, proj_root):
+    if str(q_state.get("mode") or "").strip().upper() == "B":
+        spawns = int(q_state.get("spawn_count") or 0)
+        max_sp = int(q_state.get("max_spawns_per_batch") or 10)
+        if spawns >= max_sp:
+            return None
+    if not _has_valid_session_grant(proj_root, conv_id):
+        if str(q_state.get("mode") or "AUTO").strip().upper() in ("A", "AUTO") and len(pending) <= 3:
+            wave_a = str(q_state.get("active_wave") or "S-OMEGA").strip() or "S-OMEGA"
+            return f"[S-OMEGA-QUEUE] Wave {wave_a} Mode A active (grant missing/expired; renew grant or escalate); pending_lanes={len(pending)}.", q_state
+        return None
+    if _is_fastguard_z3_active(hooks_dir, conv_id, read_fn, proj_root):
         return None
     wave = str(q_state.get("active_wave") or "S-OMEGA").strip() or "S-OMEGA"
     return f"[S-OMEGA-QUEUE] Wave {wave} active (status={q_status}, pending_lanes={len(pending)}); continue.", q_state

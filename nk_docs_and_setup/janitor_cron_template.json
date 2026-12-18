@@ -3,8 +3,8 @@
   "enabled": false,
   "schedule_cron": "0 3 * * 0",
   "timezone": "Europe/Rome",
-  "command": "python scripts/nk_janitor.py --dry-run --json",
+  "command": "python -B -u scripts/nk_janitor.py --quarantine --max-unlisted-probes 50 --chat-budget-sec 20 --json",
   "quarantine_retention_days": 14,
   "chat_max_age_days": 15,
-  "notes": "Template cron sidecar disabilitato di default; avvio effettivo su trigger >=72h o invocazione manuale."
+  "notes": "Template cron sidecar disabilitato di default (enabled=false); attivazione opt-in in ~/.gemini/config/config.json su trigger >=72h o invocazione manuale."
 }

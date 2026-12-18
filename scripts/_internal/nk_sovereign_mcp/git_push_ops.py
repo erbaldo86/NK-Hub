@@ -85,7 +85,8 @@ def _deny_push(repo_root: Path, cid: str, reason: str, *, details: Optional[Mapp
     return mk_rcpt(repo_root, tool_name="nk_git_push", status="DENIED", conv_id=cid or "mcp_anonymous", tier="TIER_B", exit_code=1, reason=reason, details=details)
 
 
-def _validate_push_auth(repo_root: Path, cid: str) -> Optional[Dict[str, Any]]:
+def _validate_push_auth(repo_root: Path, cid: str, *, env: Optional[Mapping[str, str]] = None) -> Optional[Dict[str, Any]]:
+    eff_env = os.environ if env is None else env
     if not cid or cid.lower().startswith("default_") or not _CONV_ID_RE.fullmatch(cid):
         return _deny_push(repo_root, cid, "missing_or_invalid_conv_id")
     if is_nk_proget_online_path(repo_root) or classify_repo_role(repo_root) == "ONLINE_READONLY":
@@ -96,7 +97,12 @@ def _validate_push_auth(repo_root: Path, cid: str) -> Optional[Dict[str, Any]]:
     tier_s = str(gr.get("allowed_tier") or "")
     if tier_s == "TIER_B_AUTO_EXT":
         return _deny_push(repo_root, cid, "GIT_PUSH_TIER_B_AUTO_EXT_DENIED")
-    if tier_s == "TIER_B_OVERNIGHT" or os.environ.get("NK_NIGHT_MODE", "").strip().lower() in ("1", "true", "yes"):
+    is_night_env = (
+        str(eff_env.get("NK_NIGHT_MODE") or "").strip().lower() in ("1", "true", "yes")
+        or str(eff_env.get("NK_NIGHT_WORKER_ROLE") or "").strip().lower() == "night_worker"
+        or str(eff_env.get("NK_NIGHT_MAX_CHILD_SPAWNS") or "").strip() == "0"
+    )
+    if tier_s == "TIER_B_OVERNIGHT" or is_night_env:
         return _deny_push(repo_root, cid, "GIT_PUSH_TIER_B_OVERNIGHT_DENIED")
     return None
 
@@ -533,7 +539,7 @@ def execute_nk_git_push(
     *, env: Optional[Mapping[str, str]] = None, run_sub_fn: Any = None, verify_locks_fn: Any = None,
 ) -> Dict[str, Any]:
     """Valida grant, branch, lock/hygiene, circuit breaker ed esegue git push confinato sotto mutex."""
-    if auth_den := _validate_push_auth(repo_root, cid):
+    if auth_den := _validate_push_auth(repo_root, cid, env=env):
         return auth_den
     for k in _PUSH_BOOL_FLAGS:
         try:

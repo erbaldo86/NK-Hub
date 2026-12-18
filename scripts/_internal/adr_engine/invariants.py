@@ -133,15 +133,59 @@ def _extract_call_import_targets(node: ast.Call) -> List[str]:
     return [arg0.value.strip()] if (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip()) else []
 
 
-def _iter_tree_imports(tree: ast.AST) -> List[Tuple[int, List[str]]]:
+def _resolve_import_from_names(node: ast.ImportFrom, rel: str) -> List[str]:
+    mod_parts = [p for p in (node.module or "").split(".") if p]
+    if node.level > 0:
+        stem = rel[:-3] if rel.endswith(".py") else rel
+        pkg_parts = [p for p in stem.split("/") if p][:-1]
+        up = node.level - 1
+        base_parts = pkg_parts[: len(pkg_parts) - up] if up <= len(pkg_parts) else []
+        full_parts = base_parts + mod_parts
+        base = ".".join(full_parts)
+    else:
+        base = node.module or ""
+    return ([base] if base else []) + [f"{base}.{a.name}" if base else a.name for a in node.names]
+
+
+def _is_type_checking_guard(test: ast.AST) -> bool:
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    if isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING":
+        return True
+    return False
+
+
+def _iter_cycle_ast_nodes(tree: ast.AST) -> List[ast.AST]:
+    out: List[ast.AST] = []
+    stack: List[ast.AST] = list(getattr(tree, "body", ()))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+            stack.extend(node.orelse)
+            continue
+        out.append(node)
+        if isinstance(node, ast.ClassDef):
+            stack.extend(node.body)
+        elif isinstance(node, (ast.If, ast.Try, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
+            for attr in ("body", "orelse", "finalbody"):
+                if sub := getattr(node, attr, None):
+                    stack.extend(sub)
+            for h in getattr(node, "handlers", ()) or ():
+                stack.extend(h.body)
+    return out
+
+
+def _iter_tree_imports(tree: ast.AST, *, rel: str = "", top_level_only: bool = False) -> List[Tuple[int, List[str]]]:
+    nodes = _iter_cycle_ast_nodes(tree) if top_level_only else list(ast.walk(tree))
     out: List[Tuple[int, List[str]]] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         names: List[str] = []
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            names = ([base] if base else []) + [f"{base}.{a.name}" if base else a.name for a in node.names]
+            names = _resolve_import_from_names(node, rel)
         elif isinstance(node, ast.Call):
             names = _extract_call_import_targets(node)
         if names:
@@ -207,9 +251,11 @@ def _check_max_package_loc(adr_id: str, inv: Mapping[str, Any], files_map: Dict[
         return [_inv_err(adr_id, "max_package_loc invalido")]
     scope_g, limit = bounds
     matched = [rel for rel in sorted(set(py_texts) | set(files_map)) if _glob_match(rel, scope_g)]
+    if not matched:
+        return [_inv_err(adr_id, f"max_package_loc='{scope_g}' non corrisponde ad alcun file", file_path="DECISIONS.md")]
     total = sum(_line_count_rel(rel, files_map, py_texts) for rel in matched)
     if total > limit:
-        return [_inv_err(adr_id, f"max_package_loc={limit} superato ({total} in '{scope_g}')", file_path=(matched[0] if matched else "DECISIONS.md"))]
+        return [_inv_err(adr_id, f"max_package_loc={limit} superato ({total} in '{scope_g}')", file_path=matched[0])]
     return []
 
 
@@ -251,11 +297,16 @@ def _check_forbid_import_cycle(adr_id: str, inv: Mapping[str, Any], py_texts: Di
     scoped = {rel: code for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_g)}
     mod_to_rel: Dict[str, str] = {m: rel for rel in scoped for m in _rel_to_mod_candidates(rel)}
     graph: Dict[str, Set[str]] = {rel: set() for rel in scoped}
+    syn_errs: List[Dict[str, Any]] = []
     for rel, code in scoped.items():
-        if (tree := _parse_py_entry(code, rel, ast_cache)[0]) is None:
+        tree, syn_err = _parse_py_entry(code, rel, ast_cache)
+        if syn_err is not None or tree is None:
+            syn_errs.append(_inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import_cycle: {syn_err.msg if syn_err else 'parse'}", file_path=rel, line=int(getattr(syn_err, "lineno", None) or 1)))
             continue
-        for _ln, names in _iter_tree_imports(tree):
+        for _ln, names in _iter_tree_imports(tree, rel=rel, top_level_only=True):
             graph[rel].update(tgt for n in names if (tgt := mod_to_rel.get(n)) and tgt != rel)
+    if syn_errs:
+        return syn_errs
     cyc = _has_import_cycle(graph)
     return [_inv_err(adr_id, f"ciclo import rilevato: {cyc}", file_path=cyc.split(" -> ", 1)[0])] if cyc else []
 
@@ -282,10 +333,23 @@ def _check_require_symbol(adr_id: str, inv: Mapping[str, Any], files_map: Dict[s
     for node in getattr(tree, "body", ()):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             found.add(node.name)
+        elif isinstance(node, ast.Import):
+            found.update(a.asname or a.name.split(".", 1)[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.update(a.asname or a.name for a in node.names if a.name != "*")
         elif isinstance(node, ast.Assign):
-            found.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            names_t = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            found.update(names_t)
+            if "_LAZY_EXPORT_MAP" in names_t and isinstance(node.value, ast.Dict):
+                found.update(k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+            if "__all__" in names_t and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                found.update(e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             found.add(node.target.id)
+            if node.target.id == "_LAZY_EXPORT_MAP" and isinstance(node.value, ast.Dict):
+                found.update(k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+            if node.target.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+                found.update(e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
     return [] if sym in found else [_inv_err(adr_id, f"simbolo '{sym}' mancante in '{req}'", file_path=req)]
 
 

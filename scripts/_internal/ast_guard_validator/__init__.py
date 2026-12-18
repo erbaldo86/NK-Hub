@@ -506,20 +506,76 @@ def _parse_delta_trees(pre_code: str, post_code: str) -> Optional[Tuple[ast.AST,
     return None if (pre_err is not None or post_err is not None or pre_tree is None or post_tree is None) else (pre_tree, post_tree)
 
 
+_CTRL_ONE_LINE_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.ExceptHandler)
+
+
+def _is_exempt_dup_def(node: ast.AST) -> bool:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Name) and dec.id == "overload":
+            return True
+        if isinstance(dec, ast.Attribute) and dec.attr in ("overload", "setter", "deleter"):
+            return True
+    return False
+
+
+def _collect_scope_dup_defs(stmts: Sequence[ast.stmt], target_file: str, cls_prefix: str, out: List[QualityDiffViolation]) -> None:
+    seen: Dict[str, int] = {}
+    for st in stmts:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if not _is_exempt_dup_def(st):
+                qual = f"{cls_prefix}{st.name}"
+                if st.name in seen:
+                    out.append(QualityDiffViolation(
+                        rule_id="AST-DUP-DEF", file_path=target_file, symbol_name=qual, line_number=int(st.lineno),
+                        severity="HIGH", message=f"Duplicate definition '{qual}' shadows earlier definition at line {seen[st.name]}.",
+                    ))
+                else:
+                    seen[st.name] = int(st.lineno)
+            if isinstance(st, ast.ClassDef):
+                _collect_scope_dup_defs(st.body, target_file, f"{cls_prefix}{st.name}.", out)
+
+
+def check_duplicate_defs(code: str, target_file: str = "<target>", tree: Optional[ast.AST] = None) -> List[QualityDiffViolation]:
+    """Rileva AST-DUP-DEF per definizioni duplicate nello stesso scope modulo o classe."""
+    from _internal.ast_guard_validator.validator import parse_ast_cached
+
+    if not code.strip() and tree is None:
+        return []
+    parsed = tree
+    if parsed is None:
+        parsed, syn_err = parse_ast_cached(code, filename=target_file)
+        if syn_err is not None or parsed is None:
+            return [QualityDiffViolation(
+                rule_id="AST-DUP-DEF", file_path=target_file, line_number=int(getattr(syn_err, "lineno", 1) or 1),
+                severity="HIGH", message=f"SyntaxError prevents duplicate-definition check: {getattr(syn_err, 'msg', syn_err)}.",
+            )]
+    out: List[QualityDiffViolation] = []
+    _collect_scope_dup_defs(getattr(parsed, "body", ()), target_file, "", out)
+    return out
+
+
 def check_indent_golfing(code: str, target_file: str = "<target>") -> List[QualityDiffViolation]:
-    """Segnala QD-INDENT-GOLFING per indentazione non multipla di 4 spazi o multi-statement con ';' su una riga."""
+    """Segnala QD-INDENT-GOLFING per tab, indentazione non x4, suite control-flow su 1 riga o ';'."""
     if not code.strip():
         return []
     try:
         toks = list(tokenize.generate_tokens(io.StringIO(code).readline))
-    except (tokenize.TokenError, IndentationError):
-        return []
+    except (tokenize.TokenError, IndentationError) as exc:
+        return [QualityDiffViolation(
+            rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=int(getattr(exc, "lineno", 1) or 1),
+            severity="MEDIUM", message=f"Indentation/token error prevents golfing audit: {exc}",
+        )]
     viols: List[QualityDiffViolation] = []
     seen: Set[Tuple[int, str]] = set()
     _skip = {tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.ENDMARKER, tokenize.DEDENT}
     for idx, tok in enumerate(toks):
         ln = tok.start[0]
         if tok.type == tokenize.INDENT:
+            if "\t" in tok.string and (ln, "tab") not in seen:
+                seen.add((ln, "tab"))
+                viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=ln, severity="MEDIUM", message="Tab indentation is forbidden (use 4 spaces)."))
             width = len(tok.string.replace("\t", "    "))
             if width % 4 != 0 and (ln, "indent") not in seen:
                 seen.add((ln, "indent"))
@@ -532,10 +588,20 @@ def check_indent_golfing(code: str, target_file: str = "<target>") -> List[Quali
                     seen.add((ln, "semi"))
                     viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=ln, severity="MEDIUM", message="Multiple statements packed with ';' on a single line."))
                     break
+    from _internal.ast_guard_validator.validator import parse_ast_cached
+    tree, _syn = parse_ast_cached(code, filename=target_file)
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, _CTRL_ONE_LINE_TYPES) and (sub := getattr(node, "body", None)):
+                if getattr(sub[0], "lineno", 0) == getattr(node, "lineno", -1) and (int(node.lineno), "suite") not in seen:
+                    seen.add((int(node.lineno), "suite"))
+                    viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=int(node.lineno), severity="MEDIUM", message=f"Single-line compound suite ({type(node).__name__}) is forbidden."))
     return viols
 
 
-def check_python_quality_diff(pre_code: str, post_code: str, target_file: str = "<target>") -> List[QualityDiffViolation]:
+def check_python_quality_diff(
+    pre_code: str, post_code: str, target_file: str = "<target>", *, external_app: bool = False,
+) -> List[QualityDiffViolation]:
     """Confronta le metriche AST pre/post applicando Anti-Megatest sui test canonici Grid-7 e QD-HOST-COUPLING."""
     if pre_code == post_code or (res := _parse_diff_trees_or_error(pre_code, post_code, target_file))[0] is None:
         return [] if pre_code == post_code else res[1]
@@ -547,10 +613,11 @@ def check_python_quality_diff(pre_code: str, post_code: str, target_file: str = 
     for qname, post_m in post_funcs.items():
         violations.extend(_check_modified_function(qname, pre_funcs[qname], post_m, target_file, skip_prod_cc=is_suite_file) if qname in pre_funcs else _check_added_function(qname, post_m, target_file, skip_prod_cc=is_suite_file))
     if is_suite_file:
-        violations.extend(check_test_file_anti_megatest(post_tree, post_code, target_file, exemptions=("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",)))
+        violations.extend(check_test_file_anti_megatest(post_tree, post_code, target_file, exemptions=("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",), external_app=external_app))
     violations.extend(find_host_coupling_violations(pre_code, post_code, target_file, pre_tree=pre_tree, post_tree=post_tree))
     violations.extend(check_script_max_loc(post_code, target_file))
     violations.extend(check_indent_golfing(post_code, target_file))
+    violations.extend(check_duplicate_defs(post_code, target_file, tree=post_tree))
     return violations
 
 
@@ -566,13 +633,17 @@ def _compile_segment_glob(norm_pat: str) -> re.Pattern[str]:
     parts, i, n = ["^"], 0, len(norm_pat)
     while i < n:
         if norm_pat.startswith("**/", i):
-            parts.append("(?:.*/)?"); i += 3
+            parts.append("(?:.*/)?")
+            i += 3
         elif norm_pat.startswith("**", i):
-            parts.append(".*"); i += 2
+            parts.append(".*")
+            i += 2
         elif norm_pat[i] in ("*", "?"):
-            parts.append("[^/]*" if norm_pat[i] == "*" else "[^/]"); i += 1
+            parts.append("[^/]*" if norm_pat[i] == "*" else "[^/]")
+            i += 1
         else:
-            parts.append(re.escape(norm_pat[i])); i += 1
+            parts.append(re.escape(norm_pat[i]))
+            i += 1
     parts.append("$")
     return re.compile("".join(parts))
 

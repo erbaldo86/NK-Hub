@@ -212,6 +212,22 @@ def _is_qa_readonly_exempt_fast(clean_prompt: str) -> bool:
     return not any(p.search(clean) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE))
 
 
+def _is_janitor_sidecar_exempt(clean: str, low: str) -> bool:
+    """Esenta il prompt schedulato reversibile nk-janitor-weekly senza shell chaining ne --purge."""
+    if len(clean) > 900 or any(tok in clean for tok in (";", "&&", "||", "|", "`", "$(", "\n", "\r")):
+        return False
+    req = (
+        "esegui la manutenzione settimanale reversibile di nk janitor su",
+        "scripts/nk_janitor.py --root",
+        "--quarantine --json",
+        "non eseguire mai --purge, deleteconversation o git push",
+    )
+    if not all(k in low for k in req):
+        return False
+    stripped = low.replace("non eseguire mai --purge, deleteconversation o git push", "")
+    return "--purge" not in stripped and "deleteconversation" not in stripped and "git push" not in stripped
+
+
 def _is_l0_exempt_fast(clean_prompt: str) -> bool:
     """Filtro rapido pure-stdlib per conferme pure, handoff verificati, Q&A read-only e capsule."""
     clean = strip_zero_width_chars(clean_prompt or "").strip()
@@ -224,6 +240,8 @@ def _is_l0_exempt_fast(clean_prompt: str) -> bool:
         return _is_env_capsule_exempt(clean, low)
     if _DIRETTO_CMD_RE.search(low):
         return _is_diretto_exempt(clean, low)
+    if _is_janitor_sidecar_exempt(clean, low):
+        return True
     if detect_outbound_handoff_intent_fast(clean) is not None or (
         bool(_COMPACT_CMD_RE.match(clean))
         and not any(p.search(low) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
@@ -422,7 +440,13 @@ def _should_skip_grant_reissue(
 
 def _invoke_grant_fn_compat(
     grant_fn: Any, eff_root: str, conv_id: str, prompt_sha: str, clean_bid: Optional[str], eff_extra: Optional[Tuple[str, ...]],
+    *, allow_expired_reissue: bool = False,
 ) -> Any:
+    if allow_expired_reissue:
+        try:
+            return grant_fn(eff_root, conv_id, prompt_sha, l0_brief_id=clean_bid, extra_scopes=eff_extra, allow_expired_reissue=True)
+        except TypeError:
+            pass
     if eff_extra:
         try:
             return grant_fn(eff_root, conv_id, prompt_sha, l0_brief_id=clean_bid, extra_scopes=eff_extra)
@@ -436,11 +460,12 @@ def _invoke_grant_fn_compat(
 
 def _call_issue_host_grant(
     eff_root: str, conv_id: str, prompt_sha: str, clean_bid: Optional[str], extra_scopes: Tuple[str, ...] = (),
+    *, allow_expired_reissue: bool = False,
 ) -> Optional[Dict[str, Any]]:
     default_grant = _z2_attr("maybe_issue_host_session_grant", None) or _aq_mod().maybe_issue_host_session_grant
     grant_fn = _fg_attr("maybe_issue_host_session_grant", default_grant)
     eff_extra = tuple(extra_scopes) if extra_scopes else None
-    res = _invoke_grant_fn_compat(grant_fn, eff_root, conv_id, prompt_sha, clean_bid, eff_extra)
+    res = _invoke_grant_fn_compat(grant_fn, eff_root, conv_id, prompt_sha, clean_bid, eff_extra, allow_expired_reissue=allow_expired_reissue)
     return res if isinstance(res, dict) else None
 
 
@@ -463,10 +488,16 @@ def _issue_grant_once(
     if not prompt_sha or (not force_reissue and _should_skip_grant_reissue(state, prompt_sha, clean_bid, extra_scopes)):
         return
     call_fn = _z2_attr("_call_issue_host_grant", _call_issue_host_grant)
-    try:
-        grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid, extra_scopes)
-    except TypeError:
-        grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid)
+    if force_reissue:
+        try:
+            grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid, extra_scopes, allow_expired_reissue=True)
+        except TypeError:
+            grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid, extra_scopes)
+    else:
+        try:
+            grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid, extra_scopes)
+        except TypeError:
+            grant_res = call_fn(eff_root, conv_id, prompt_sha, clean_bid)
     _record_issued_grant_state(state, prompt_sha, clean_bid, extra_scopes, grant_res)
 
 

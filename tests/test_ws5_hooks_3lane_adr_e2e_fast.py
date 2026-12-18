@@ -571,7 +571,10 @@ def test_ws5_adr_root_fail_closed_and_bare_nk_hub_ro(
     import adr_engine
     import nk_hook_gate as hg
 
-    assert adr_engine._build_parser().parse_args([]).root == "."
+    from _internal.adr_engine.cli import _resolve_default_root
+
+    assert adr_engine._build_parser().parse_args([]).root is None
+    assert _resolve_default_root(None) == WORKSPACE_ROOT.resolve()
     assert adr_engine.main(["--verify", "--root", str(tmp_path / "nonexistent_adr_dir"), "--json"]) == 2
     err_out = json.loads(capsys.readouterr().out)
     assert err_out["passed"] is False and "root_not_directory" in err_out["error"]
@@ -590,8 +593,14 @@ def test_ws5_fast_posix_env_prefixes_and_appdata_scope(tmp_path: Path) -> None:
     from _internal.nk_hook_gate import pregate_fast as pf
 
     tmp_norm = os.path.realpath("/tmp").replace("\\", "/").lower().rstrip("/")
-    px_res = (tmp_norm in hg._inline_env_prefixes(os_name="posix", env={}), pf._pregate_hits_env_prefix(f"{tmp_norm}/x.txt", env={}) or os.name == "nt")
-    nt_res = (hg._inline_env_prefixes(os_name="nt", env={}), pf._pregate_hits_env_prefix("/tmp/x.txt", env={}) and os.name != "nt")
+    px_res = (
+        tmp_norm in hg._inline_env_prefixes(os_name="posix", env={}),
+        pf._pregate_hits_env_prefix(f"{tmp_norm}/x.txt", env={}, os_name="posix"),
+    )
+    nt_res = (
+        hg._inline_env_prefixes(os_name="nt", env={}),
+        pf._pregate_hits_env_prefix("/tmp/x.txt", env={}, os_name="nt"),
+    )
     assert (px_res, nt_res) == ((True, True), ((), False))
 
     xdg_s = tmp_path / "xdg_s"

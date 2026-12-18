@@ -45,6 +45,8 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "SCHEMA_VERSION_V3": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V3"),
     "SCHEMA_VERSION_V4": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V4"),
     "SCHEMA_VERSION_V4_1": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V4_1"),
+    "SCHEMA_VERSION_V4_2": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V4_2"),
+    "SCHEMA_VERSION_V4_3": ("_internal.quality_baseline_manager", "SCHEMA_VERSION_V4_3"),
     "PROFILE_BOUNDS": ("_internal.quality_baseline_manager", "PROFILE_BOUNDS"),
     "parse_schema_version_tuple": ("_internal.quality_baseline_manager", "parse_schema_version_tuple"),
     "resolve_project_profile": ("_internal.quality_baseline_manager", "resolve_project_profile"),

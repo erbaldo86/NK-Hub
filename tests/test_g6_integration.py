@@ -146,6 +146,33 @@ def _strip_fm_and_code(content: str) -> str:
     return re.sub(r"`[^`\n]+`", "", re.sub(r"```.*?```", "", text, flags=re.DOTALL))
 
 
+_CAPABILITY_EVIDENCE_TOKENS: Dict[str, str] = {
+    "scamper_ideation": "scamper",
+    "generative_ui_contract": "generative_ui",
+    "madr_lite_adr": "madr-lite",
+    "spec_rsi_loop": "spec_rsi",
+    "karpathy_discipline": "karpathy",
+    "staging_lane_writes": ".staging/lanes/",
+    "ste100_forge": "ste100",
+    "code_rsi_loop": "code_rsi",
+    "readonly_sast_dast": "mode_sast_audit.md",
+    "appsec_doctor": "nk_appsec_doctor.py",
+    "ochiai_rca": "sbfl",
+    "zero_retry_auditor": "0 / 0 / 0",
+    "oracle_6_gate": "mode_oracle_gate.md",
+    "rsi_workflow_panel": "rsi_loop.py",
+    "intake_traceability": "--intake-trace",
+    "genome_memory_sync": "nk_registry_manifest.json",
+    "madr_decisions_log": "decisions.md",
+    "patch_notes_changelog": "patch_notes.md",
+    "handoff_serialize": "--serialize",
+    "dashboard_onboarding": "[0]",
+    "four_workflow_routing": "/swarm",
+    "handoff_gate_pack": "--serialize",
+    "rsi_gate_convergence": "rsi_loop.py",
+}
+
+
 def _check_skill_contract_errs(spec: Dict[str, Any], g_inv: Dict[str, Any]) -> List[str]:
     content = _resolve_overlay_path(spec["skill_path"]).read_text(encoding="utf-8")
     meta, errs = _parse_fm_meta(content), []
@@ -156,8 +183,13 @@ def _check_skill_contract_errs(spec: Dict[str, Any], g_inv: Dict[str, Any]) -> L
     if not set(spec.get("required_tools", ())).issubset(tools_set) or (set(spec.get("forbidden_tools", ())) & tools_set):
         errs.append(f"{spec['name']}: tools contract mismatch")
     caps = tuple(spec.get("required_capabilities", ()))
-    if len(caps) < 3:
-        errs.append(f"{spec['name']}: missing required_capabilities")
+    low_content = content.lower()
+    if len(caps) < 3 or any(tag not in content for tag in ("<strict_boundaries>", "</strict_boundaries>", "<directive>", "</directive>")) or spec["name"] not in content:
+        errs.append(f"{spec['name']}: missing required_capabilities or structure")
+    for cap in caps:
+        tok = _CAPABILITY_EVIDENCE_TOKENS.get(str(cap), str(cap).split("_", 1)[0].lower())
+        if tok not in low_content:
+            errs.append(f"{spec['name']}: missing capability evidence {cap}")
     if g_inv.get("forbid_spaced_dashes", True) and any(d in _strip_fm_and_code(content) for d in (" \u2014 ", " \u2013 ")):
         errs.append(f"{spec['name']}: spaced dash")
     ste = _tr_mod.verify_ste100_compliance(content, max_sentence_words=int(g_inv.get("max_sentence_words", 25)))

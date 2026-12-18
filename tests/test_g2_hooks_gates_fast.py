@@ -36,6 +36,12 @@ def _make_g2_repo(tmp_path: Path, name: str = "repo") -> Path:
     (repo / "scripts" / "pkg" / "a.py").write_text("X = 1\n", encoding="utf-8")
     (repo / "tests" / "test_ok.py").write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
     (repo / "nk_genome" / "PATCH_NOTES.md").write_text("# Patch Notes\n\n## `[1.0.0]` Init\n- ok\n", encoding="utf-8")
+    for w_root, w_dirs, w_files in os.walk(repo, topdown=False):
+        for w_fn in w_files:
+            os.utime(os.path.join(w_root, w_fn), (1_700_000_000.0, 1_700_000_000.0))
+        for w_dn in w_dirs:
+            os.utime(os.path.join(w_root, w_dn), (1_700_000_000.0, 1_700_000_000.0))
+    os.utime(repo, (1_700_000_000.0, 1_700_000_000.0))
     return repo
 
 
@@ -1045,7 +1051,7 @@ def test_g2_fast_se_tokens_metrics_and_anchors(
     (tmp_path / "se_tr.jsonl").write_text('{"usage":{"input_tokens":5}}\n', encoding="utf-8")
     (tmp_path / "se_sa_r" / "nk_tracking" / "sessions" / "cid_s_ok").mkdir(parents=True)
     (tmp_path / "se_sa_r" / "nk_tracking" / "sessions" / "cid_s_ok" / "session_anchor.jsonl").write_text('{"milestone_id":"NK-ACS-AUTO","turn":2,"timestamp":10}\n{"milestone_id":"M-REAL","turn":3,"timestamp":20}\n', encoding="utf-8")
-    for pay, exp in (({"usage": {"input_tokens": 100, "cache_read_tokens": 50}}, 150), ({"actual_context_tokens": 2000}, 2000), ({"promptTokenCount": 10, "cachedContentTokenCount": 5}, 15), ({}, None), ({"usage": {"input_tokens": 10, "cache_read_tokens": 5}}, 15)):
+    for pay, exp in (({"usage": {"input_tokens": 100, "cache_read_tokens": 50}}, 150), ({"actual_context_tokens": 2000}, 2000), ({"promptTokenCount": 10, "cachedContentTokenCount": 5}, 10), ({}, None), ({"usage": {"input_tokens": 10, "cache_read_tokens": 5}}, 15)):
         assert se._stop_extract_tokens(pay) == exp
     assert list(map(lambda a: se._stop_scan_lines_for_metrics(*a), ((b"no_newline", 1, 2, 3, False), (b"\n{bad\n[1]\n" + json.dumps({"source": "SYSTEM", "type": "COMPACTION"}).encode() + b"\n", 10, 5, 1, True)))) == [(1, 2, 3), (0, 0, 1)]
     assert list(map(se._stop_parse_iso_ns, ({"timestamp_ns": 1700000000000000000}, {"timestamp": 10.0}, {"timestamp": "bad_iso"}, {}))) == [1700000000000000000, 10_000_000_000, 0, 0]
@@ -1615,7 +1621,7 @@ def test_g2_fast_iaf_session_cache_win32_read_retry_and_fail_closed(
                 err = PermissionError(13, "sharing violation", str(self))
                 err.winerror = 32  # type: ignore[attr-defined]
                 raise err
-            for real_delay in (0.02, 0.05, 0.1, 0.2, 0.4):
+            for real_delay in (0.01, 0.02, 0.02, 0.02, 0.02):
                 try:
                     return orig_read_text(self, *args, **kwargs)
                 except OSError as real_exc:

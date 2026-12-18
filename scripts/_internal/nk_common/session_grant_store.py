@@ -219,20 +219,26 @@ def _assert_no_active_revocation_for_reissue(resolved_repo: Path, grant_path: Pa
         return
     ex_usage = _read_strict_json_dict(_resolve_usage_path(resolved_repo, str(existing["grant_id"])))
     if ex_usage is None:
-        return
+        raise ValueError("Stato grant usage mancante per grant esistente: impossibile riemettere senza allow_reissue_revoked=True")
     if ex_usage.get("revoked") is not False:
         raise ValueError("Grant gia revocato: impossibile riemettere senza allow_reissue_revoked=True")
     ex_sig = ex_usage.get("hmac_sha256")
     if not is_valid_sha256_hex(ex_sig) or not hmac.compare_digest(_compute_usage_hmac(ex_usage, key_bytes), str(ex_sig).lower()):
         raise ValueError("Stato grant usage corrotto o manomesso: impossibile sovrascrivere senza allow_reissue_revoked=True")
 
+def _write_grant_and_usage_unlocked(
+    resolved_repo: Path, clean_cid: str, grant_id: str, grant: Dict[str, Any], usage_init: Dict[str, Any], key_bytes: bytes, allow_reissue_revoked: bool,
+) -> None:
+    grant_path = resolve_grant_path(resolved_repo, clean_cid)
+    if not allow_reissue_revoked:
+        _assert_no_active_revocation_for_reissue(resolved_repo, grant_path, key_bytes)
+    _write_json_checked(grant_path, grant, "Scrittura session grant fallita")
+    _write_json_checked(_resolve_usage_path(resolved_repo, grant_id), usage_init, "Scrittura grant usage fallita")
+
+
 def _persist_grant_and_usage_locked(resolved_repo: Path, clean_cid: str, repo_h12: str, grant_id: str, grant: Dict[str, Any], usage_init: Dict[str, Any], key_bytes: bytes, allow_reissue_revoked: bool) -> None:
     with FailClosedNamedMutex(f"Local\\NK_GrantUsage_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
-        grant_path = resolve_grant_path(resolved_repo, clean_cid)
-        if not allow_reissue_revoked:
-            _assert_no_active_revocation_for_reissue(resolved_repo, grant_path, key_bytes)
-        _write_json_checked(grant_path, grant, "Scrittura session grant fallita")
-        _write_json_checked(_resolve_usage_path(resolved_repo, grant_id), usage_init, "Scrittura grant usage fallita")
+        _write_grant_and_usage_unlocked(resolved_repo, clean_cid, grant_id, grant, usage_init, key_bytes, allow_reissue_revoked)
 
 def _normalize_opt_brief_id(l0_brief_id: Optional[str]) -> Optional[str]:
     if l0_brief_id is None or not str(l0_brief_id).strip():
@@ -571,35 +577,118 @@ def _grant_covers_scopes(res: Mapping[str, Any], target_scopes: Sequence[str]) -
 def _clean_opt_brief_id(l0_brief_id: Optional[str]) -> Optional[str]:
     return l0_brief_id.strip() if isinstance(l0_brief_id, str) and l0_brief_id.strip() else None
 
+def _merge_scopes_preserving_existing(cur_raw: Any, extra_scopes: Optional[Sequence[str]]) -> Tuple[str, ...]:
+    cur_clean = _normalize_safe_scope_prefixes(cur_raw, require_list=True) or list(_DEFAULT_SCOPE_PREFIXES)
+    if not extra_scopes:
+        return tuple(cur_clean)
+    norm_ext = _normalize_safe_scope_prefixes(list(extra_scopes))
+    if norm_ext is None:
+        raise ValueError("extra_scopes non valido o non sicuro")
+    return tuple(dict.fromkeys((*cur_clean, *norm_ext)))
+
+
 def _build_reissue_kwargs(res: Mapping[str, Any], clean_bid: Optional[str], key_path: Optional[Union[str, Path]], extra_scopes: Optional[Sequence[str]], eff_scopes: Tuple[str, ...]) -> Dict[str, Any]:
     grant_d = res.get("grant") if isinstance(res.get("grant"), Mapping) else {}
     eff_tier = grant_d.get("allowed_tier") or res.get("allowed_tier") or _ALLOWED_TIER
     ttl_cap, max_cap = _resolve_tier_caps(str(eff_tier))
-    rem_cap, raw_ttl = res.get("remaining_promotions"), grant_d.get("ttl_sec")
+    rem_cap, raw_exp = res.get("remaining_promotions"), grant_d.get("expires_at")
     eff_max = min(max_cap, max(1, int(rem_cap))) if (isinstance(rem_cap, int) and not isinstance(rem_cap, bool) and rem_cap >= 1) else max_cap
-    eff_ttl = min(ttl_cap, max(1, int(raw_ttl))) if (isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl >= 1) else min(_DEFAULT_TTL_SEC, ttl_cap)
+    if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) and math.isfinite(float(raw_exp)):
+        rem_ttl = int(float(raw_exp) - time.time())
+        if rem_ttl <= 0:
+            raise ValueError("grant_expired")
+        eff_ttl = min(ttl_cap, rem_ttl)
+    else:
+        raw_ttl = grant_d.get("ttl_sec")
+        eff_ttl = min(ttl_cap, max(1, int(raw_ttl))) if (isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl >= 1) else min(_DEFAULT_TTL_SEC, ttl_cap)
     return {
         "max_promotions": eff_max, "ttl_sec": eff_ttl, "key_path": key_path, "l0_brief_id": clean_bid,
-        "allowed_tier": eff_tier, **({"scope_prefixes": eff_scopes} if extra_scopes else {}),
+        "allowed_tier": eff_tier, "scope_prefixes": eff_scopes,
     }
 
-def _resolve_valid_grant_or_reissue(repo_root: Union[str, Path], conv_id: str, prompt_sha: str, res: Dict[str, Any], clean_bid: Optional[str], key_path: Optional[Union[str, Path]], issue_fn: Any, extra_scopes: Optional[Sequence[str]] = None) -> Dict[str, Any]:
-    cur_bid = str((res.get("grant") or {}).get("l0_brief_id") or "").strip() or None
-    eff_scopes = _merge_extra_scopes(extra_scopes) if extra_scopes else _DEFAULT_SCOPE_PREFIXES
+
+def _issue_session_grant_unlocked(
+    resolved_repo: Path, clean_cid: str, repo_h12: str, user_prompt_sha256: str, plan_sha256: str, *,
+    scope_prefixes: Sequence[str] = _DEFAULT_SCOPE_PREFIXES, ttl_sec: int = _DEFAULT_TTL_SEC,
+    max_promotions: int = _MAX_PROMOTIONS_CAP, key_path: Optional[Union[str, Path]] = None,
+    allow_reissue_revoked: bool = False, l0_brief_id: Optional[str] = None, allowed_tier: str = _ALLOWED_TIER,
+) -> Dict[str, Any]:
+    eff_tier = _validate_allowed_tier(allowed_tier)
+    ttl_cap, max_cap = _resolve_tier_caps(eff_tier)
+    eff_ttl, eff_max = _validate_positive_cap(ttl_sec, ttl_cap, "ttl_sec"), _validate_positive_cap(max_promotions, max_cap, "max_promotions")
+    clean_scopes = _normalize_safe_scope_prefixes(scope_prefixes)
+    if clean_scopes is None:
+        raise ValueError("scope_prefixes non puo essere vuoto o non sicuro")
+    key_bytes = _read_report_key_bytes(ensure_session_grant_hmac_key(key_path, repo_root=resolved_repo))
+    grant_id, grant, usage_init = _build_signed_grant_and_usage(
+        clean_cid, repo_h12, user_prompt_sha256, plan_sha256, clean_scopes, eff_tier, eff_ttl, eff_max, _normalize_opt_brief_id(l0_brief_id), key_bytes,
+    )
+    _write_grant_and_usage_unlocked(resolved_repo, clean_cid, grant_id, grant, usage_init, key_bytes, allow_reissue_revoked)
+    return grant
+
+
+def _resolve_valid_grant_or_reissue(resolved_repo: Path, clean_cid: str, repo_h12: str, prompt_sha: str, res: Dict[str, Any], clean_bid: Optional[str], key_path: Optional[Union[str, Path]], extra_scopes: Optional[Sequence[str]] = None) -> Optional[Dict[str, Any]]:
+    grant_d = res.get("grant") if isinstance(res.get("grant"), Mapping) else {}
+    cur_bid = str(grant_d.get("l0_brief_id") or "").strip() or None
+    eff_scopes = _merge_scopes_preserving_existing(grant_d.get("scope_prefixes"), extra_scopes)
     if (clean_bid is None or cur_bid == clean_bid) and (not extra_scopes or _grant_covers_scopes(res, eff_scopes)):
         return res
-    return issue_fn(repo_root, conv_id, prompt_sha, prompt_sha, **_build_reissue_kwargs(res, clean_bid, key_path, extra_scopes, eff_scopes))
+    try:
+        kw = _build_reissue_kwargs(res, clean_bid if clean_bid is not None else cur_bid, key_path, extra_scopes, eff_scopes)
+    except ValueError:
+        return None
+    return _issue_session_grant_unlocked(resolved_repo, clean_cid, repo_h12, prompt_sha, prompt_sha, **kw)
 
-def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None, extra_scopes: Optional[Sequence[str]] = None) -> Optional[Dict[str, Any]]:
-    """Emette o aggiorna SessionAuthGrantV1 preservando quota residuo e scope su nuovo brief_id L0."""
+
+def _try_renew_expired_l0_grant(
+    resolved_repo: Path, clean_cid: str, repo_h12: str, prompt_sha: str,
+    clean_bid: Optional[str], key_path: Optional[Union[str, Path]], extra_scopes: Optional[Sequence[str]],
+) -> Optional[Dict[str, Any]]:
+    grant = _read_strict_json_dict(resolve_grant_path(resolved_repo, clean_cid))
+    if not isinstance(grant, dict) or grant.get("allowed_tier") != _ALLOWED_TIER:
+        return None
+    raw_iat = grant.get("issued_at")
+    if isinstance(raw_iat, bool) or not isinstance(raw_iat, (int, float)):
+        return None
+    if _check_grant_fields(grant, clean_cid, repo_h12, None, now_ts=float(raw_iat)) is not None:
+        return None
+    sig_res, _, _ = _verify_grant_sig_and_usage(resolved_repo, clean_cid, repo_h12, grant, key_path)
+    rem = sig_res.get("remaining_promotions")
+    if not sig_res.get("valid") or isinstance(rem, bool) or not isinstance(rem, int) or rem < 1:
+        return None
+    eff_scopes = _merge_scopes_preserving_existing(grant.get("scope_prefixes"), extra_scopes)
+    eff_bid = clean_bid if clean_bid is not None else (str(grant.get("l0_brief_id") or "").strip() or None)
+    return _issue_session_grant_unlocked(
+        resolved_repo, clean_cid, repo_h12, prompt_sha, prompt_sha,
+        scope_prefixes=eff_scopes, max_promotions=rem, key_path=key_path, l0_brief_id=eff_bid,
+    )
+
+
+def maybe_issue_host_session_grant(
+    repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *,
+    key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None,
+    extra_scopes: Optional[Sequence[str]] = None, allow_expired_reissue: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Emette o aggiorna SessionAuthGrantV1 sotto mutex, senza mai auto-promuovere grant ristretti scaduti o esauriti."""
     if not repo_root or not conv_id or conv_id.lower().startswith("default_") or not _ID_RE.fullmatch(conv_id) or not is_valid_sha256_hex(prompt_sha):
         return None
+    resolved_repo = Path(repo_root).resolve()
+    clean_cid, repo_h12, clean_bid = conv_id.strip(), repo_path_hash12(resolved_repo), _clean_opt_brief_id(l0_brief_id)
     try:
-        ensure_session_grant_hmac_key(key_path, repo_root=repo_root)
+        ensure_session_grant_hmac_key(key_path, repo_root=resolved_repo)
     except (OSError, ValueError):
         return None
-    res, clean_bid = verify_session_grant(repo_root, conv_id, key_path=key_path), _clean_opt_brief_id(l0_brief_id)
-    if res.get("valid"):
-        return _resolve_valid_grant_or_reissue(repo_root, conv_id, prompt_sha, res, clean_bid, key_path, issue_session_grant, extra_scopes=extra_scopes)
-    kw: Dict[str, Any] = {"key_path": key_path, "l0_brief_id": clean_bid, **({"scope_prefixes": _merge_extra_scopes(extra_scopes)} if extra_scopes else {})}
-    return None if res.get("reason") == "grant_revoked" else issue_session_grant(repo_root, conv_id, prompt_sha, prompt_sha, **kw)
+    with FailClosedNamedMutex(f"Local\\NK_GrantUsage_{repo_h12}", wait_ms=_MUTEX_WAIT_MS):
+        res, _, _ = _verify_grant_unlocked(resolved_repo, clean_cid, repo_h12, key_path=key_path)
+        if res.get("valid"):
+            return _resolve_valid_grant_or_reissue(resolved_repo, clean_cid, repo_h12, prompt_sha, res, clean_bid, key_path, extra_scopes=extra_scopes)
+        if allow_expired_reissue and res.get("reason") == "grant_expired":
+            return _try_renew_expired_l0_grant(resolved_repo, clean_cid, repo_h12, prompt_sha, clean_bid, key_path, extra_scopes)
+        try:
+            grant_exists = resolve_grant_path(resolved_repo, clean_cid).exists()
+        except OSError:
+            return None
+        if grant_exists or res.get("reason") != "missing_or_invalid_grant":
+            return None
+        eff_scopes = _merge_extra_scopes(extra_scopes)
+        return _issue_session_grant_unlocked(resolved_repo, clean_cid, repo_h12, prompt_sha, prompt_sha, scope_prefixes=eff_scopes, key_path=key_path, l0_brief_id=clean_bid)

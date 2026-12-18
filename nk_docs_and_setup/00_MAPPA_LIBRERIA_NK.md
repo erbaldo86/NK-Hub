@@ -4,13 +4,13 @@
 > **Milestone Anchor ID:** `NK-HUB-1.0.0-UNIFIED-RELEASE`  
 > **Core Engine ABI:** `1.0.0-Generation`  
 > **Profili Modello (`2`):** `generation` (attivo), `standard` (supportato/legacy)  
-> **Documenti Collegati:** **[Manuale Italiano](README.it.md)** | **[English Manual](README.md)** | **[Guida Installazione ZIP](GUIDA_INSTALLAZIONE.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
+> **Documenti Collegati:** **[Manuale Italiano](README.it.md)** | **[English Manual](README.md)** | **[Guida Installazione](GUIDA_INSTALLAZIONE.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
 ---
 
 ## 1. Isolamento Fisico Multi-Radice (`[RULE-PROJECT-ISOLATION]`)
 
-L'archivio [`NK_Hub_OneClick_Package.zip`](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip) e il workspace separano bridge, motore e applicazioni utente:
+Il repository e il workspace separano bridge, motore e applicazioni utente:
 
 ```text
 Root Workspace Padre (es. C:\Antigravity\)
@@ -22,11 +22,11 @@ Root Workspace Padre (es. C:\Antigravity\)
     ├── .agents/                      <-- Costituzione, rules/ (2), 4 Agenti Single-SSOT in nk-gate, 6 Skill
     ├── .github/                      <-- Presentazione GitHub e CI cross-OS
     ├── .staging/                     <-- Sandbox transazionale e corsie isolate (.staging/lanes/<id>/)
-    ├── nk_docs_and_setup/            <-- 11 file: manuali, mappa, installer 1-Click, workspace, LICENSE e ZIP
+    ├── nk_docs_and_setup/            <-- 12 file: manuali, mappa, installer, workspace, runbook, cron e LICENSE
     ├── nk_genome/                    <-- 00_GENOME_INDEX, Pentad 4+1, SKILL_INDEX, configs/, shards/, PATCH_NOTES
-    ├── nk_tracking/                  <-- Schema v4.2 (938 test), 3 lock SHA-256, internal_integrity_index, 3-Tier, archive/
-    ├── scripts/                      <-- 16 facciate CLI + _boot.py + __init__.py (18 top-level), 3 schemas/ + _internal/ (204 .py <= 600 LOC)
-    └── tests/                        <-- Suite Grid-7 Lean Kernel (57 .py, G0..G6, 938 test, 95 contratti) + stress/ + fakes/
+    ├── nk_tracking/                  <-- Schema v4.3 (995 test), 3 lock SHA-256, internal_integrity_index, 3-Tier, archive/
+    ├── scripts/                      <-- 23 moduli indicizzati (19 facciate + _hook_inline_helpers + _boot/_init + schemas + _internal <= 600/800 LOC)
+    └── tests/                        <-- Suite Grid-7 Lean Kernel (55 target test, G0..G6, 995 test PASS) + stress/ + fakes/
 ```
 
 `NK Proget/Locale/` ospita le app attive con corsie `.staging/lanes/<lane_id>/`.
@@ -54,17 +54,17 @@ Il file [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/t
 * **Registro, Config e Cronologia:** [nk_registry_manifest.json](../nk_genome/nk_registry_manifest.json), [SKILL_INDEX.md](../nk_genome/SKILL_INDEX.md), `shards/DOM-00..06.json` (`0` staging), [saturation_thresholds.json](../nk_genome/configs/saturation_thresholds.json), `configs/tensor_rsi/*` e [PATCH_NOTES.md](../nk_genome/PATCH_NOTES.md).
 
 ### 2.3 `nk_tracking/`: Schema v4, `S-OMEGA v2.0`, `3` Lock `SHA-256` e `DECISIONS.md`
-* **Controllo e Baseline `Schema v4.2`:** [active_context.md](../nk_tracking/active_context.md), [internal_integrity_index.json](../nk_tracking/internal_integrity_index.json), [quality_baseline.json](../nk_tracking/quality_baseline.json) (`938` test live su floor `>= 874`, `26.92s` non-cov / `31.04s` cov, `93.44%`/`87.60%`/`91.75%`, `monkeypatch_density 0.4984`) e [DECISIONS.md](../DECISIONS.md) (`ADR-0001..ADR-0039`).
-* **`3` Sigilli `SHA-256` & `lock_refreeze`:** [oracle_lock.json](../nk_tracking/oracle_lock.json) (include `nk_genome/configs/tensor_rsi/*.json`, esclude i `4` Pentad docs), [oracle_lock_holdout.json](../nk_tracking/oracle_lock_holdout.json) (`"target": "oracle_holdout"`) e [governance_lock.json](../nk_tracking/governance_lock.json) (`gov-manifest-v2` + EX-06 `gov-seal-v1`).
+* **Controllo e Baseline `Schema v4.3`:** [active_context.md](../nk_tracking/active_context.md), [internal_integrity_index.json](../nk_tracking/internal_integrity_index.json), [quality_baseline.json](../nk_tracking/quality_baseline.json) (`995/995` test live, `42.25s` NVMe full-grid + cov, `92.46%`/`86.22%`/`90.64%`, `monkeypatch_density 0.4332`) e [DECISIONS.md](../DECISIONS.md) (`ADR-0001..ADR-0044`).
+* **`3` Sigilli `SHA-256` & `lock_refreeze`:** [oracle_lock.json](../nk_tracking/oracle_lock.json) (solo `tests/**` per `ADR-0043`), [oracle_lock_holdout.json](../nk_tracking/oracle_lock_holdout.json) (`"target": "oracle_holdout"`) e [governance_lock.json](../nk_tracking/governance_lock.json) (`gov-manifest-v2` + EX-06 `gov-seal-v1`).
 * **Autonomia `S-OMEGA v2.0` (`4-Tier`):** `TIER_A`, `TIER_B` (`6` prove), `TIER_C` autonomo (`TIER_ALL`, `9` prove, canary strict/polyglot, rollback) e `TIER_REDLINE` immutabile.
 * **Compact & Regimi:** `/compact -> procedi` gestisce `PAUSED_COMPACT`, `compaction_epoch` e lease `7200s`; `vibe_sprint_router.py` orchestra `R0..R4` (`/swarm`, `/teamwork`).
 
 ### 2.4 `scripts/`, `tests/` e `nk_docs_and_setup/`: Motori, Lean Kernel e Setup
-* **`scripts/` (`16` Facciate CLI + `_boot.py` + `__init__.py` + `3` `schemas/` + `_internal/` `<= 600` LOC, `204` `.py` totali):**
-  * Top-level CLI (`16`): `adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py` (`+ _boot.py`, `__init__.py`, `schemas/*`, `_internal/nk_common/cov_combine.py`).
-* **`tests/` (Lean Kernel `Grid-7` `938/938 PASS`, `57` `.py` / `52` moduli):** `G0..G6` su `95/95` contratti (`test_g*_fast.py`, `test_g*_integration.py`, `tests/stress/`, `tests/fakes/sovereign_fakes.py`). CI cross-OS (`4/4` verde) in [ci.yml](../.github/workflows/ci.yml).
+* **`scripts/` (`23` Moduli Indicizzati, `212` `.py` su `scripts/` + `schemas/` + `_internal/`):**
+  * Top-level CLI (`19`): `adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_janitor.py`, `nk_night_queue.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `rsi_loop.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py` (`+ _hook_inline_helpers.py`, `_boot.py`, `__init__.py`, `schemas/*`).
+* **`tests/` (Lean Kernel `Grid-7` `995/995 PASS`):** `G0..G6` su `55` file di test target (`test_g*_fast.py`, `test_g*_integration.py`, `tests/stress/`, `tests/fakes/sovereign_fakes.py`). CI cross-OS single-run (`ubuntu-latest` + `windows-latest`) in [ci.yml](../.github/workflows/ci.yml).
 * **Isolamento NVMe e TEMP GC:** `platform_runner.py --pytest-isolated` usa `_internal/platform_runner/` su `%TEMP%`; `nk_session_bootstrap.py --preflight gc-drain` gestisce `TEMP` GC a budget.
-* **`nk_docs_and_setup/` (`11` File Totali):** Include [00_MAPPA_LIBRERIA_NK.md](00_MAPPA_LIBRERIA_NK.md), [README.it.md](README.it.md), [README.md](README.md), [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md), [install.ps1](install.ps1), [install.sh](install.sh), [requirements.txt](requirements.txt), [Antigravity.code-workspace](Antigravity.code-workspace), [root_bridge_AGENTS.md](root_bridge_AGENTS.md), [LICENSE](LICENSE) e `NK_Hub_OneClick_Package.zip`.
+* **`nk_docs_and_setup/` (`12` File Totali):** Include [00_MAPPA_LIBRERIA_NK.md](00_MAPPA_LIBRERIA_NK.md), [README.it.md](README.it.md), [README.md](README.md), [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md), [NIGHT_SHIFT_RUNBOOK.md](NIGHT_SHIFT_RUNBOOK.md), [janitor_cron_template.json](janitor_cron_template.json), [install.ps1](install.ps1), [install.sh](install.sh), [requirements.txt](requirements.txt), [Antigravity.code-workspace](Antigravity.code-workspace), [root_bridge_AGENTS.md](root_bridge_AGENTS.md) e [LICENSE](LICENSE).
 
 ---
 

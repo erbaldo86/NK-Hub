@@ -327,9 +327,9 @@ class SessionAuthGrantV1(BaseModel):
     user_prompt_sha256: _Sha256Hex
     plan_sha256: _Sha256Hex
     scope_prefixes: _StrictTuple[str] = Field(min_length=1)
-    allowed_tier: Literal["TIER_B_ONLY", "TIER_ALL"] = "TIER_ALL"
+    allowed_tier: Literal["TIER_B_ONLY", "TIER_B_AUTO_EXT", "TIER_B_OVERNIGHT", "TIER_ALL"] = "TIER_ALL"
     issued_at: float = Field(gt=0.0)
-    ttl_sec: int = Field(default=28800, ge=1, le=43200)
+    ttl_sec: int = Field(default=28800, ge=1, le=50400)
     expires_at: float = Field(gt=0.0)
     max_promotions: int = Field(default=100, ge=1, le=100)
     l0_brief_id: Optional[str] = Field(default=None, pattern=r"^IB-[0-9]{8}-[A-F0-9]{6}$")

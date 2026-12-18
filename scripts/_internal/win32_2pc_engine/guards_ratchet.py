@@ -202,9 +202,7 @@ def _classify_dir_entry(entry: os.DirEntry[str], entry_path: Path, real_root: Pa
     except OSError:
         is_rep = _is_reparse_point(entry_path)
     if is_rep:
-        real_target = Path(os.path.realpath(str(entry_path)))
-        if real_target != real_root and real_root not in real_target.parents:
-            raise TwoPhaseCommitError(f"Junction o reparse point in staging punta fuori da root: {entry_path} -> {real_target}")
+        raise TwoPhaseCommitError(f"Symlink o reparse point vietato in staging: {entry_path}")
     try:
         return entry.is_dir(follow_symlinks=False), entry.is_file(follow_symlinks=False)
     except OSError:

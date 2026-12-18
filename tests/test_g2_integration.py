@@ -45,6 +45,12 @@ def _make_g2_repo(tmp_path: Path, name: str = "repo") -> Path:
     (repo / "tests" / "test_ok.py").write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
     (repo / ".agents" / "hooks.json").write_text('{"version": 1}\n', encoding="utf-8")
     (repo / "nk_genome" / "PATCH_NOTES.md").write_text("# Patch Notes\n\n## `[1.0.0]` Init\n- ok\n", encoding="utf-8")
+    for w_root, w_dirs, w_files in os.walk(repo, topdown=False):
+        for w_fn in w_files:
+            os.utime(os.path.join(w_root, w_fn), (1_700_000_000.0, 1_700_000_000.0))
+        for w_dn in w_dirs:
+            os.utime(os.path.join(w_root, w_dn), (1_700_000_000.0, 1_700_000_000.0))
+    os.utime(repo, (1_700_000_000.0, 1_700_000_000.0))
     return repo
 
 

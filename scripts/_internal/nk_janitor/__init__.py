@@ -3,22 +3,41 @@
 
 from __future__ import annotations
 
-import ast, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request, uuid
+import ast
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry
+from _internal.nk_common.ls_url import build_loopback_ls_base_url
+from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 from _internal.nk_common.paths import is_nk_proget_online_path
 from _internal.nk_session_bootstrap.temp_gc import gc_stale_temp_artifacts
 
 DEFAULT_QUARANTINE_ROOT = Path(r"C:\Antigravity\.nk_quarantine")
 DEFAULT_ALLOWLIST: Tuple[str, ...] = ("benchmark_empirico_v7", "client_live_cache.json", "video/masters")
-DEFAULT_EXTERNAL_REPORT_PATHS: Tuple[Path, ...] = (Path(r"C:\Antigravity\data\studio_crm.db"), Path(r"C:\Antigravity\NK_External_Projects"))
+DEFAULT_EXTERNAL_REPORT_PATHS: Tuple[Path, ...] = (
+    Path(r"C:\Antigravity\data\studio_crm.db"),
+    Path(r"C:\Antigravity\NK_External_Projects"),
+    Path(r"C:\Antigravity\_Archivio_Progetti"),
+)
 HYGIENE_STAMP_REL = Path("nk_tracking") / "hygiene_stamp.json"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
-_LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1", "[::1]"))
+_PBTXT_ARCHIVED_RE = re.compile(r"\barchived\s*:\s*true\b", re.IGNORECASE)
 _SKIP_PARTS = frozenset((".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", ".staging", ".wal"))
+_PROTECTED_ARCHIVE_MARKERS = ("_archivio_progetti",)
 
 
 def _has_ntfs_ads(path_str: str) -> bool:
@@ -54,28 +73,41 @@ def _move_with_retry(src: Path, dst: Path, *, move_fn: Any = shutil.move) -> str
             return f"SKIPPED_OSERROR:{exc.__class__.__name__}"
 
 
+def _load_cabina_json_data(repo_root: Path, override_path: Optional[Path] = None) -> Tuple[Optional[Path], Dict[str, Any]]:
+    """Carica cabina.json sibling o override in modo fail-safe."""
+    cand = Path(override_path).resolve() if override_path else (repo_root.resolve().parent / "NK_Cabina" / "cabina.json")
+    if not cand.is_file() or is_reparse_entry(cand):
+        return None, {}
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8-sig"))
+        return cand, data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return cand, {}
+
+
 def load_cabina_allowlist(repo_root: Path, override_path: Optional[Path] = None) -> Tuple[str, ...]:
     """Carica sweep.false_positives_allowlist da sibling NK_Cabina/cabina.json."""
-    cand = override_path or (repo_root.resolve().parent / "NK_Cabina" / "cabina.json")
-    if cand.is_file():
-        try:
-            data = json.loads(cand.read_text(encoding="utf-8-sig"))
-            raw = data.get("sweep", {}).get("false_positives_allowlist", [])
-            items = tuple(str(x).strip().lower() for x in raw if str(x).strip())
-            if items:
-                return items
-        except (OSError, ValueError, TypeError):
-            pass
-    return DEFAULT_ALLOWLIST
+    _, data = _load_cabina_json_data(repo_root, override_path)
+    raw = (data.get("sweep") or {}).get("false_positives_allowlist", []) if isinstance(data, dict) else []
+    items = tuple(str(x).strip().lower() for x in raw if str(x).strip())
+    return items if items else DEFAULT_ALLOWLIST
+
+
+def _is_protected_archive_path(path: Path) -> bool:
+    norm = path.as_posix().lower()
+    return any(m in norm for m in _PROTECTED_ARCHIVE_MARKERS)
 
 
 def _is_allowlisted(path: Path, allowlist: Tuple[str, ...]) -> bool:
     norm = path.as_posix().lower()
-    return is_nk_proget_online_path(path) or any(a.lower() in norm for a in allowlist)
+    return is_nk_proget_online_path(path) or _is_protected_archive_path(path) or any(a.lower() in norm for a in allowlist)
 
 
-def _git_tracked_set(repo_dir: Path) -> Set[Path]:
+def _git_tracked_set(repo_dir: Path, run_git_fn: Optional[Any] = None) -> Set[Path]:
     if not (repo_dir / ".git").exists():
+        return set()
+    if run_git_fn is not None:
+        return set(run_git_fn(repo_dir))
         return set()
     try:
         res = subprocess.run(["git", "-C", str(repo_dir), "ls-files", "-z"], capture_output=True, timeout=8.0, check=False)
@@ -99,17 +131,7 @@ def _parse_ts(raw: Any) -> float:
 
 
 def _validate_loopback_ls(addr: str) -> str:
-    host = (addr or "").strip()
-    if host.startswith("http://"):
-        host = host[7:]
-    host = host.split("/", 1)[0]
-    h_name = host.rsplit(":", 1)[0] if (":" in host and not host.startswith("[")) else host.split("]", 1)[0] + ("]" if host.startswith("[") else "")
-    if h_name.lower() not in _LOOPBACK_HOSTS:
-        raise ValueError(f"Non-loopback LS address rejected: {addr!r}")
-    if h_name.lower() == "localhost":
-        port_part = host[len(h_name) :]
-        host = f"127.0.0.1{port_part}"
-    return f"http://{host}"
+    return build_loopback_ls_base_url(addr)
 
 
 def _ls_post(base_url: str, token: str, method: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -119,7 +141,7 @@ def _ls_post(base_url: str, token: str, method: str, body: Dict[str, Any]) -> Di
         headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": token},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=5.0) as resp:
+    with urllib.request.urlopen(req, timeout=10.0) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw.strip() else {}
 
@@ -182,9 +204,65 @@ def _chat_skip_reason(cid: str, conv: Dict[str, Any], cur_cid: str, root_cid: st
     return ("TOO_RECENT", ts) if ts > cutoff_ts else (None, ts)
 
 
+def _read_pbtxt_archived_cids(ag_dir: Path) -> Set[str]:
+    """Legge da annotations/*.pbtxt gli UUID gia archiviati localmente."""
+    out: Set[str] = set()
+    ann_dir = ag_dir / "annotations"
+    if not ann_dir.is_dir() or is_reparse_entry(ann_dir):
+        return out
+    for pb in ann_dir.glob("*.pbtxt"):
+        if not _UUID_RE.fullmatch(pb.stem) or is_reparse_entry(pb):
+            continue
+        try:
+            if pb.stat(follow_symlinks=False).st_size > 65536:
+                continue
+            txt = pb.read_text(encoding="utf-8", errors="ignore")
+            if _PBTXT_ARCHIVED_RE.search(txt):
+                out.add(pb.stem)
+        except OSError:
+            continue
+    return out
+
+
+def _resolve_archived_cache_path(
+    ag_dir: Optional[Path], eff_ag: Path, *, archived_cache_path: Optional[Path] = None, local_appdata_root: Optional[Path] = None,
+) -> Path:
+    if archived_cache_path is not None:
+        return Path(archived_cache_path)
+    if local_appdata_root is not None:
+        return Path(local_appdata_root) / "janitor_archived_cache.json"
+    if ag_dir is None:
+        la = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return la / "nk_hub" / "janitor_archived_cache.json"
+    return eff_ag / ".janitor_archived_cache.json"
+
+
+def _load_archived_cache(cache_path: Path) -> Set[str]:
+    if not cache_path.is_file() or is_reparse_entry(cache_path):
+        return set()
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8-sig"))
+        raw = data.get("archived_cids", []) if isinstance(data, dict) else []
+        return {str(c).strip() for c in raw if _UUID_RE.fullmatch(str(c).strip())}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _save_archived_cache(cache_path: Path, cids: Set[str]) -> None:
+    if is_reparse_entry(cache_path):
+        return
+    atomic_write_json(
+        cache_path,
+        {"schema_version": 1, "updated_utc": datetime.now(timezone.utc).isoformat(), "archived_cids": sorted(cids)},
+        ensure_parent=True,
+        fsync_data=False,
+    )
+
+
 def run_chat_archival(
     *, ag_dir: Optional[Path] = None, max_age_days: float = 15.0, apply_archive: bool = False,
-    max_unlisted_probes: int = 30, env: Optional[Dict[str, str]] = None,
+    max_unlisted_probes: int = 50, chat_budget_sec: float = 20.0, env: Optional[Dict[str, str]] = None,
+    archived_cache_path: Optional[Path] = None, local_appdata_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Scansiona LS ListConversations + disk .db/.brain e archivia via UpdateConversation (mai DeleteConversation)."""
     now_ts = time.time()
@@ -192,9 +270,16 @@ def run_chat_archival(
     eff_ag = Path(ag_dir) if ag_dir else (Path.home() / ".gemini" / "antigravity")
     eff_env = os.environ if env is None else env
     disk_cids, total_db, old_db = _scan_disk_chat_uuids(eff_ag, cutoff_ts)
+    pbtxt_archived = _read_pbtxt_archived_cids(eff_ag)
+    cache_p = _resolve_archived_cache_path(ag_dir, eff_ag, archived_cache_path=archived_cache_path, local_appdata_root=local_appdata_root)
+    cached_archived = _load_archived_cache(cache_p)
     addr, token = (eff_env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip(), (eff_env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
     cur_cid = (eff_env.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
-    base_res: Dict[str, Any] = {"disk_db_total": total_db, "disk_db_older": old_db, "max_age_days": max_age_days, "eligible": [], "archived": [], "skipped": {}}
+    base_res: Dict[str, Any] = {
+        "disk_db_total": total_db, "disk_db_older": old_db, "max_age_days": max_age_days,
+        "pbtxt_pre_filtered": len(pbtxt_archived), "cache_pre_filtered": len(cached_archived),
+        "eligible": [], "archived": [], "skipped": {},
+    }
     if not addr or not token:
         return {**base_res, "chat_status": "DEGRADED_LS_UNAVAILABLE", "reason": "missing_ls_env"}
     try:
@@ -204,12 +289,16 @@ def run_chat_archival(
         return {**base_res, "chat_status": "DEGRADED_LS_UNAVAILABLE", "reason": str(exc)[:160]}
     ls_map = {str(c.get("id") or c.get("conversationId") or ""): c for c in ls_convs if (c.get("id") or c.get("conversationId"))}
     root_cid = str((ls_map.get(cur_cid, {}).get("metadata") or {}).get("rootConversationId") or "") if cur_cid else ""
-    unlisted_old = [cid for cid, mt in disk_cids.items() if cid not in ls_map and mt <= cutoff_ts]
+    already_archived = pbtxt_archived | cached_archived | {
+        cid for cid, conv in ls_map.items() if isinstance(conv.get("annotations"), dict) and conv["annotations"].get("archived") is True
+    }
+    unlisted_old = [cid for cid, mt in disk_cids.items() if cid not in ls_map and cid not in already_archived and mt <= cutoff_ts]
     probe_unlisted = set(unlisted_old[:max_unlisted_probes] if max_unlisted_probes > 0 else unlisted_old)
-    candidates = sorted(set(ls_map) | probe_unlisted)
+    candidates = sorted((set(ls_map) - already_archived) | probe_unlisted)
     if len(unlisted_old) > len(probe_unlisted):
         base_res["disk_unlisted_older_deferred"] = len(unlisted_old) - len(probe_unlisted)
-    deadline = time.perf_counter() + 6.0
+    deadline = time.perf_counter() + max(0.5, float(chat_budget_sec))
+    newly_seen_archived: Set[str] = set()
     for cid in candidates:
         if time.perf_counter() >= deadline:
             base_res["skipped"][cid] = "TIME_BUDGET_DEFERRED"
@@ -225,30 +314,39 @@ def run_chat_archival(
         reason, ts = _chat_skip_reason(cid, conv, cur_cid, root_cid, now_ts, cutoff_ts, disk_cids.get(cid, now_ts))
         if reason is not None:
             base_res["skipped"][cid] = reason
+            if reason == "ALREADY_ARCHIVED":
+                newly_seen_archived.add(cid)
             continue
         base_res["eligible"].append({"conversation_id": cid, "age_days": round((now_ts - ts) / 86400.0, 1)})
         if apply_archive:
             try:
                 _ls_post(base_url, token, "UpdateConversation", {"conversationId": cid, "annotations": {"archived": True}})
                 base_res["archived"].append(cid)
+                newly_seen_archived.add(cid)
             except (OSError, ValueError, urllib.error.URLError, json.JSONDecodeError):
                 base_res["skipped"][cid] = "UPDATE_FAILED"
+    if apply_archive and newly_seen_archived:
+        _save_archived_cache(cache_p, cached_archived | pbtxt_archived | newly_seen_archived)
     base_res["chat_status"] = "OK"
     return base_res
 
 
 def _load_cabina_sweep_data(repo_root: Path, sweep_json_path: Optional[Path] = None) -> Dict[str, Any]:
-    if sweep_json_path is not None and sweep_json_path.is_file():
-        return json.loads(sweep_json_path.read_text(encoding="utf-8-sig"))
+    if sweep_json_path is not None:
+        try:
+            return json.loads(sweep_json_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, TypeError) as exc:
+            return {"l1_actions": [], "l2_proposals": [], "clean": False, "error": f"sweep_json_error:{exc}"}
     cab_sweep = repo_root.resolve().parent / "NK_Cabina" / "cabina_sweep.py"
     if cab_sweep.is_file():
         try:
             res = subprocess.run([sys.executable, "-B", str(cab_sweep), "--check-only", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=15.0, check=False)
             if res.returncode == 0 and res.stdout.strip():
                 return json.loads(res.stdout)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-    return {"l1_actions": [], "l2_proposals": [], "clean": True}
+            return {"l1_actions": [], "l2_proposals": [], "clean": False, "error": f"cabina_sweep_rc_{res.returncode}"}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            return {"l1_actions": [], "l2_proposals": [], "clean": False, "error": f"cabina_sweep_exc:{exc}"}
+    return {"l1_actions": [], "l2_proposals": [], "clean": True, "sweep_available": False}
 
 
 def _collect_static_import_stems(repo_dir: Path) -> Set[str]:
@@ -279,24 +377,43 @@ def _collect_log_refs_text(repo_dir: Path) -> str:
     return "\n".join(parts)
 
 
+def _collect_cabina_scan_roots(repo_root: Path, sweep_data: Dict[str, Any], cabina_json: Optional[Path]) -> List[Path]:
+    roots: List[Path] = []
+    seen: Set[Path] = set()
+    for p in sweep_data.get("l2_proposals", []):
+        if isinstance(p, dict) and p.get("repo_path"):
+            rp = Path(str(p["repo_path"])).resolve()
+            if rp.is_dir() and rp not in seen:
+                seen.add(rp)
+                roots.append(rp)
+    cab_path, cab_data = _load_cabina_json_data(repo_root, cabina_json)
+    if cab_path is not None:
+        cab_dir = cab_path.parent
+        for key in ("repos", "non_git_refs"):
+            for entry in cab_data.get(key, []) if isinstance(cab_data.get(key), list) else []:
+                raw_p = entry.get("path", "") if isinstance(entry, dict) else ""
+                if raw_p:
+                    rp = (cab_dir / str(raw_p)).resolve()
+                    if rp.is_dir() and rp not in seen:
+                        seen.add(rp)
+                        roots.append(rp)
+    return roots
+
+
 def scan_stale_app_artifacts(
-    repo_root: Path, *, sweep_data: Dict[str, Any], allowlist: Tuple[str, ...], max_age_days: float = 30.0, scan_dirs: Optional[Sequence[Path]] = None,
+    repo_root: Path, *, sweep_data: Dict[str, Any], allowlist: Tuple[str, ...], max_age_days: float = 30.0,
+    scan_dirs: Optional[Sequence[Path]] = None, cabina_json: Optional[Path] = None,
+    run_git_fn: Optional[Any] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
     """Individua candidati untracked >30g (zero import o log non referenziati) fuori allowlist/Online/."""
     cutoff_ts = time.time() - max(0.0, float(max_age_days)) * 86400.0
-    roots: List[Path] = list(scan_dirs) if scan_dirs is not None else []
-    if scan_dirs is None:
-        for p in sweep_data.get("l2_proposals", []):
-            if isinstance(p, dict) and p.get("repo_path"):
-                rp = Path(str(p["repo_path"]))
-                if rp.is_dir() and rp not in roots:
-                    roots.append(rp)
+    roots: List[Path] = list(scan_dirs) if scan_dirs is not None else _collect_cabina_scan_roots(repo_root, sweep_data, cabina_json)
     cands: List[Dict[str, Any]] = []
     skipped: List[Dict[str, str]] = []
     for r_dir in roots:
-        if is_reparse_entry(r_dir) or is_nk_proget_online_path(r_dir) or not r_dir.is_dir():
+        if is_reparse_entry(r_dir) or is_nk_proget_online_path(r_dir) or _is_protected_archive_path(r_dir) or not r_dir.is_dir():
             continue
-        tracked, imports, ref_txt = _git_tracked_set(r_dir), _collect_static_import_stems(r_dir), _collect_log_refs_text(r_dir)
+        tracked, imports, ref_txt = _git_tracked_set(r_dir, run_git_fn=run_git_fn), _collect_static_import_stems(r_dir), _collect_log_refs_text(r_dir)
         for cand in sorted(r_dir.rglob("*")):
             if any(pt in _SKIP_PARTS for pt in cand.parts):
                 continue
@@ -346,7 +463,144 @@ def is_hygiene_due(repo_root: Path, *, min_interval_hours: float = 72.0) -> Dict
     return {"due": age_h >= float(min_interval_hours), "age_hours": round(age_h, 2), "min_interval_hours": min_interval_hours, "stamp_path": str(stamp_p)}
 
 
-def _apply_quarantine(candidates: List[Dict[str, Any]], q_root: Path) -> Tuple[str, Optional[Path], List[Dict[str, Any]], List[Dict[str, str]]]:
+def _has_ancestor_reparse(path: Path) -> bool:
+    cur = path
+    while True:
+        if is_reparse_entry(cur):
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
+def _subtree_latest_mtime(dir_path: Path) -> float:
+    latest = float(dir_path.stat(follow_symlinks=False).st_mtime)
+    for root_d, _dirs, files in os.walk(dir_path, followlinks=False):
+        for fn in files:
+            try:
+                mt = float(os.lstat(os.path.join(root_d, fn)).st_mtime)
+                if mt > latest:
+                    latest = mt
+            except OSError:
+                return float("inf")
+    return latest
+
+
+def _has_running_queue_file(q_dir: Path) -> bool:
+    aq = q_dir / "active_queue.json"
+    if not aq.is_file() or is_reparse_entry(aq):
+        return False
+    try:
+        doc = json.loads(aq.read_text(encoding="utf-8-sig"))
+        return str((doc or {}).get("status") or "").strip().upper() == "RUNNING"
+    except (OSError, ValueError, TypeError):
+        return True
+
+
+def _prune_expired_grants(
+    grants_dir: Path, prot_hashes: Set[str], now_ts: float, cutoff_orphan: float, dry_run: bool, out: Dict[str, Any],
+) -> None:
+    if not grants_dir.is_dir() or is_reparse_entry(grants_dir):
+        return
+    exp_cutoff = now_ts - 86400.0
+    for sub in sorted(grants_dir.iterdir()):
+        if not sub.is_dir() or is_reparse_entry(sub) or sub.suffix.lower() == ".key":
+            continue
+        try:
+            if sub.name not in prot_hashes and _subtree_latest_mtime(sub) <= cutoff_orphan:
+                if not dry_run:
+                    shutil.rmtree(sub)
+                out["orphan_state_dirs_removed"].append(f"grants/{sub.name}")
+                continue
+            for jf in sorted(sub.glob("*.json")):
+                if is_reparse_entry(jf):
+                    continue
+                doc = json.loads(jf.read_text(encoding="utf-8-sig"))
+                exp = doc.get("expires_at") if isinstance(doc, dict) else None
+                if isinstance(exp, (int, float)) and not isinstance(exp, bool) and math.isfinite(float(exp)) and float(exp) < exp_cutoff:
+                    if not dry_run:
+                        jf.unlink()
+                    out["expired_grants_removed"].append(f"grants/{sub.name}/{jf.name}")
+        except (OSError, ValueError, TypeError):
+            out["skipped_locked"].append(str(sub))
+
+
+def _prune_orphan_state_dirs(
+    base: Path, prot_hashes: Set[str], cutoff_orphan: float, dry_run: bool, out: Dict[str, Any],
+) -> None:
+    for sub_name in ("ledgers", "commit_train", "queues"):
+        sub_root = base / sub_name
+        if not sub_root.is_dir() or is_reparse_entry(sub_root):
+            continue
+        for entry in sorted(sub_root.iterdir()):
+            if not entry.is_dir() or is_reparse_entry(entry) or entry.name in prot_hashes:
+                continue
+            try:
+                if sub_name == "queues" and _has_running_queue_file(entry):
+                    continue
+                if _subtree_latest_mtime(entry) > cutoff_orphan:
+                    continue
+                if not dry_run:
+                    shutil.rmtree(entry)
+                out["orphan_state_dirs_removed"].append(f"{sub_name}/{entry.name}")
+            except OSError:
+                out["skipped_locked"].append(str(entry))
+
+
+def gc_localappdata_nk_hub(
+    *, local_appdata_root: Optional[Path] = None, max_age_hours: float = 24.0, dry_run: bool = True,
+    protected_repo_hashes: Optional[Set[str]] = None, orphan_state_max_age_days: float = 7.0,
+) -> Dict[str, Any]:
+    """Pulisce m1_test_*, cache/rollback, grant scaduti >24h e dir orfane >7g in %LOCALAPPDATA%\\nk_hub."""
+    base = Path(local_appdata_root) if local_appdata_root else (
+        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "nk_hub"
+    )
+    out: Dict[str, Any] = {
+        "root": str(base), "dry_run": dry_run, "m1_test_removed": [], "cache_files_removed": [],
+        "expired_grants_removed": [], "orphan_state_dirs_removed": [], "skipped_locked": [],
+    }
+    if not base.is_dir() or is_reparse_entry(base):
+        return out
+    now_ts = time.time()
+    age_h = max(1.0, float(max_age_hours))
+    cutoff_m1 = now_ts - age_h * 3600.0
+    cutoff_cache = now_ts - age_h * 3600.0
+    cutoff_orphan = now_ts - max(1.0, float(orphan_state_max_age_days)) * 86400.0
+    prot = set(protected_repo_hashes or ())
+    for entry in sorted(base.iterdir()):
+        if not entry.is_dir() or is_reparse_entry(entry) or not entry.name.startswith("m1_test_"):
+            continue
+        try:
+            if float(entry.stat(follow_symlinks=False).st_mtime) > cutoff_m1:
+                continue
+            if not dry_run:
+                shutil.rmtree(entry)
+            out["m1_test_removed"].append(entry.name)
+        except OSError:
+            out["skipped_locked"].append(str(entry))
+    for sub_name in ("evidence_cache", "rollback_snapshots"):
+        sub_dir = base / sub_name
+        if not sub_dir.is_dir() or is_reparse_entry(sub_dir):
+            continue
+        for item in sorted(sub_dir.iterdir()):
+            if is_reparse_entry(item) or item.suffix.lower() == ".key":
+                continue
+            try:
+                if float(item.stat(follow_symlinks=False).st_mtime) > cutoff_cache:
+                    continue
+                if not dry_run:
+                    shutil.rmtree(item) if item.is_dir() else item.unlink()
+                out["cache_files_removed"].append(f"{sub_name}/{item.name}")
+            except OSError:
+                out["skipped_locked"].append(str(item))
+    _prune_expired_grants(base / "grants", prot, now_ts, cutoff_orphan, dry_run, out)
+    _prune_orphan_state_dirs(base, prot, cutoff_orphan, dry_run, out)
+    return out
+
+
+def _apply_quarantine(
+    candidates: List[Dict[str, Any]], q_root: Path, *, retention_days: float = 14.0,
+) -> Tuple[str, Optional[Path], List[Dict[str, Any]], List[Dict[str, str]]]:
     qid = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
     q_dir = q_root / qid
     moved: List[Dict[str, Any]] = []
@@ -356,7 +610,11 @@ def _apply_quarantine(candidates: List[Dict[str, Any]], q_root: Path) -> Tuple[s
         if is_reparse_entry(src) or not src.is_file():
             skipped.append({"path": str(src), "reason": "SKIPPED_MISSING_OR_REPARSE"})
             continue
-        sha = _sha256_file(src)
+        try:
+            sha = _sha256_file(src)
+        except OSError as exc:
+            skipped.append({"path": str(src), "reason": "SKIPPED_LOCKED" if _is_locked_oserror(exc) else f"SKIPPED_OSERROR:{exc.__class__.__name__}"})
+            continue
         dst = q_dir / "payload" / f"{idx:04d}_{src.name}"
         status = _move_with_retry(src, dst)
         if status != "OK":
@@ -366,29 +624,54 @@ def _apply_quarantine(candidates: List[Dict[str, Any]], q_root: Path) -> Tuple[s
     manifest_p: Optional[Path] = None
     if moved:
         manifest_p = q_dir / "restore_manifest.json"
-        atomic_write_json(manifest_p, {"id": qid, "created_utc": datetime.now(timezone.utc).isoformat(), "created_ts": time.time(), "retention_days": 14, "items": moved}, ensure_parent=True, fsync_data=False)
+        ok_m, err_m = atomic_write_json(
+            manifest_p,
+            {"id": qid, "created_utc": datetime.now(timezone.utc).isoformat(), "created_ts": time.time(), "retention_days": float(retention_days), "items": moved},
+            ensure_parent=True,
+            fsync_data=False,
+        )
+        if not ok_m:
+            raise OSError(err_m or f"Impossibile scrivere restore_manifest.json su {manifest_p}")
     return qid, manifest_p, moved, skipped
 
 
 def restore_quarantine(quarantine_id: str, quarantine_root: Path = DEFAULT_QUARANTINE_ROOT) -> Dict[str, Any]:
-    """Ripristina bit-a-bit un batch di quarantena validando reparse e SHA-256."""
-    if not quarantine_id or "/" in quarantine_id or "\\" in quarantine_id or ".." in quarantine_id:
+    """Ripristina bit-a-bit un batch di quarantena validando confinement, reparse e SHA-256."""
+    if not quarantine_id or "/" in quarantine_id or "\\" in quarantine_id or ".." in quarantine_id or _has_ntfs_ads(quarantine_id):
         raise ValueError(f"Invalid quarantine_id: {quarantine_id!r}")
-    q_dir = Path(quarantine_root).resolve() / quarantine_id
+    q_root = Path(quarantine_root).resolve()
+    q_dir = (q_root / quarantine_id).resolve()
+    if q_dir.parent != q_root:
+        raise ValueError(f"Quarantine path escape rejected: {quarantine_id!r}")
     man_p = q_dir / "restore_manifest.json"
-    if is_reparse_entry(q_dir) or is_reparse_entry(man_p) or not man_p.is_file():
+    if is_reparse_entry(q_root) or is_reparse_entry(q_dir) or is_reparse_entry(man_p) or not man_p.is_file():
         return {"status": "ERROR", "passed": False, "error": f"Manifest missing: {man_p}"}
     data = json.loads(man_p.read_text(encoding="utf-8-sig"))
     items = data.get("items") or []
+    payload_root = (q_dir / "payload").resolve()
+    verified_pairs: List[Tuple[Path, Path]] = []
     for it in items:
-        dst = Path(str(it["dst"]))
-        if is_reparse_entry(dst) or not dst.is_file() or _sha256_file(dst) != str(it["sha256"]).lower():
-            return {"status": "ERROR", "passed": False, "error": f"SHA-256 verification failed: {dst}"}
+        raw_src, raw_dst = str(it.get("src") or ""), str(it.get("dst") or "")
+        if _has_ntfs_ads(raw_src) or _has_ntfs_ads(raw_dst):
+            return {"status": "ERROR", "passed": False, "error": "NTFS ADS path rejected"}
+        dst = Path(raw_dst).resolve()
+        src = Path(raw_src).resolve()
+        if is_nk_proget_online_path(src) or _has_ancestor_reparse(src) or _has_ancestor_reparse(dst):
+            return {"status": "ERROR", "passed": False, "error": f"Forbidden or reparse restore path: {src}"}
+        if payload_root not in dst.parents or not dst.is_file():
+            return {"status": "ERROR", "passed": False, "error": f"Invalid quarantine item path: {dst}"}
+        try:
+            if _sha256_file(dst) != str(it.get("sha256", "")).lower():
+                return {"status": "ERROR", "passed": False, "error": f"SHA-256 verification failed: {dst}"}
+        except OSError as exc:
+            return {"status": "ERROR", "passed": False, "error": f"Read error during restore: {exc}"}
+        verified_pairs.append((src, dst))
     restored: List[str] = []
-    for it in items:
-        src, dst = Path(str(it["src"])), Path(str(it["dst"]))
+    for src, dst in verified_pairs:
         src.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(dst), str(src))
+        st_mv = _move_with_retry(dst, src)
+        if st_mv != "OK":
+            return {"status": "ERROR", "passed": False, "error": f"Restore move failed ({st_mv}): {src}"}
         restored.append(str(src))
     shutil.rmtree(q_dir, ignore_errors=True)
     return {"status": "RESTORED", "passed": True, "quarantine_id": quarantine_id, "restored_count": len(restored), "restored_files": restored}
@@ -399,7 +682,11 @@ def purge_quarantine(
 ) -> Tuple[Dict[str, Any], int]:
     """Elimina batch in quarantena > retention_days solo con --confirm e mai in NIGHT_MODE."""
     eff_env = os.environ if env is None else env
-    if eff_env.get("NK_NIGHT_MODE") == "1" or eff_env.get("NK_NIGHT_WORKER") == "1":
+    if (
+        str(eff_env.get("NK_NIGHT_MODE") or "").strip().lower() in ("1", "true", "yes")
+        or str(eff_env.get("NK_NIGHT_WORKER_ROLE") or "").strip().lower() == "night_worker"
+        or str(eff_env.get("NK_NIGHT_MAX_CHILD_SPAWNS") or "").strip() == "0"
+    ):
         return {"status": "DENIED", "passed": False, "reason_code": "NIGHT_PURGE_DENIED"}, 2
     if not confirm:
         return {"status": "DENIED", "passed": False, "reason_code": "PURGE_CONFIRM_REQUIRED"}, 2
@@ -431,7 +718,10 @@ def run_janitor_cycle(
     antigravity_dir: Optional[Path] = None, cabina_json: Optional[Path] = None,
     cabina_sweep_json: Optional[Path] = None, app_scan_dirs: Optional[Sequence[Path]] = None,
     external_paths: Optional[Sequence[Path]] = None, chat_max_age_days: float = 15.0,
-    app_max_age_days: float = 30.0, write_stamp: bool = False, temp_root: Optional[Path] = None,
+    app_max_age_days: float = 30.0, retention_days: float = 14.0,
+    max_unlisted_probes: int = 50, chat_budget_sec: float = 20.0,
+    write_stamp: bool = False, temp_root: Optional[Path] = None,
+    local_appdata_root: Optional[Path] = None, archived_cache_path: Optional[Path] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Esegue il ciclo completo di igiene NK Janitor (--dry-run o --quarantine)."""
@@ -442,20 +732,40 @@ def run_janitor_cycle(
     allowlist = load_cabina_allowlist(root, cabina_json)
     temp_res = gc_stale_temp_artifacts(root, max_age_hours=24.0, time_budget_sec=2.0, temp_root=temp_root, dry_run=dry_run)
     sweep_data = _load_cabina_sweep_data(root, cabina_sweep_json)
-    app_cands, app_skipped = scan_stale_app_artifacts(root, sweep_data=sweep_data, allowlist=allowlist, max_age_days=app_max_age_days, scan_dirs=app_scan_dirs)
-    chat_res = run_chat_archival(ag_dir=antigravity_dir, max_age_days=chat_max_age_days, apply_archive=(not dry_run), env=eff_env)
+    prot_roots = [root, *_collect_cabina_scan_roots(root, sweep_data, cabina_json)]
+    prot_hashes = {repo_path_hash12(p) for p in prot_roots}
+    test_isolated = local_appdata_root is None and (
+        temp_root is not None or app_scan_dirs is not None or antigravity_dir is not None or cabina_sweep_json is not None
+    )
+    la_dry = True if test_isolated else dry_run
+    localappdata_res = (
+        {"dry_run": True, "skipped": "ISOLATED_TEST_MODE"}
+        if test_isolated
+        else gc_localappdata_nk_hub(local_appdata_root=local_appdata_root, max_age_hours=24.0, dry_run=la_dry, protected_repo_hashes=prot_hashes)
+    )
+    app_cands, app_skipped = scan_stale_app_artifacts(
+        root, sweep_data=sweep_data, allowlist=allowlist, max_age_days=app_max_age_days, scan_dirs=app_scan_dirs, cabina_json=cabina_json,
+    )
+    chat_res = run_chat_archival(
+        ag_dir=antigravity_dir, max_age_days=chat_max_age_days, apply_archive=(not dry_run),
+        max_unlisted_probes=max_unlisted_probes, chat_budget_sec=chat_budget_sec, env=eff_env,
+        archived_cache_path=archived_cache_path, local_appdata_root=local_appdata_root,
+    )
     ext_report = inspect_external_assets_report_only(external_paths if external_paths is not None else DEFAULT_EXTERNAL_REPORT_PATHS)
     out: Dict[str, Any] = {
         "status": "DRY_RUN" if dry_run else "QUARANTINED", "passed": True, "dry_run": dry_run,
-        "allowlist": list(allowlist), "temp_gc": temp_res, "cabina_sweep_clean": bool(sweep_data.get("clean", True)),
+        "allowlist": list(allowlist), "temp_gc": temp_res, "localappdata_gc": localappdata_res,
+        "cabina_sweep_clean": bool(sweep_data.get("clean", False)),
         "quarantine_candidates": app_cands, "skipped_items": app_skipped, "chats": chat_res,
         "external_assets_report_only": ext_report, "quarantine_id": None, "manifest_path": None, "moved_count": 0,
     }
     if not dry_run:
-        qid, man_p, moved, q_skip = _apply_quarantine(app_cands, q_root)
+        qid, man_p, moved, q_skip = _apply_quarantine(app_cands, q_root, retention_days=retention_days)
         out.update({"quarantine_id": qid if moved else None, "manifest_path": str(man_p) if man_p else None, "moved_count": len(moved), "moved_items": moved, "skipped_items": app_skipped + q_skip})
     if not dry_run or write_stamp:
         stamp_p = root / HYGIENE_STAMP_REL
-        atomic_write_json(stamp_p, {"ts": time.time(), "utc": datetime.now(timezone.utc).isoformat(), "mode": mode, "moved_count": out["moved_count"]}, ensure_parent=True, fsync_data=False)
+        ok_s, err_s = atomic_write_json(stamp_p, {"ts": time.time(), "utc": datetime.now(timezone.utc).isoformat(), "mode": mode, "moved_count": out["moved_count"]}, ensure_parent=True, fsync_data=False)
+        if not ok_s:
+            raise OSError(err_s or f"Scrittura hygiene_stamp.json fallita su {stamp_p}")
         out["hygiene_stamp_path"] = str(stamp_p)
     return out

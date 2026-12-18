@@ -56,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ):
         p.add_argument(flg, action="store_true")
     for flg, kw in (
-        ("--root", {"default": "."}),
+        ("--root", {"default": None}),
         ("--lane-id", {"default": None}),
         ("--id", {"dest": "adr_id", "default": None}),
         ("--title", {"default": ""}),
@@ -88,6 +88,26 @@ def _handle_append_cli(args: argparse.Namespace, dec_text: str) -> Tuple[Dict[st
     return {"passed": True, "event_sha256": sha, "markdown": sec}, 0
 
 
+def _resolve_default_root(raw_root: Optional[str]) -> Path:
+    if raw_root is not None and str(raw_root).strip():
+        return Path(str(raw_root).strip()).resolve()
+    here = Path(__file__).resolve()
+    for anc in here.parents:
+        if anc.name == ".staging":
+            return anc.parent
+        if anc.name == "scripts" and anc.parent.name != ".staging":
+            if anc.parent.parent.name == "lanes" and anc.parent.parent.parent.name == ".staging":
+                return anc.parent.parent.parent.parent
+            return anc.parent
+    return here.parents[3] if len(here.parents) > 3 else here.parent
+
+
+def _decisions_deleted_in_overlay(overlay_ctx: Any) -> bool:
+    if not overlay_ctx or len(overlay_ctx) < 3:
+        return False
+    return any(str(x).replace("\\", "/").lstrip("./").lower() == "decisions.md" for x in overlay_ctx[2])
+
+
 def _dispatch_cli(args: argparse.Namespace, root: Path, overlay_ctx: Any) -> Tuple[Dict[str, Any], int]:
     dec_text, _ = _read_effective_decisions(root, overlay_ctx=overlay_ctx)
     if args.epoch:
@@ -97,7 +117,18 @@ def _dispatch_cli(args: argparse.Namespace, root: Path, overlay_ctx: Any) -> Tup
         return {"passed": True, "sanitized": sanitize_adr_for_prompt(dec_text or "")}, 0
     if args.append:
         return _handle_append_cli(args, dec_text or "")
-    chain = verify_decisions_chain(dec_text or "")
+    if dec_text is None or _decisions_deleted_in_overlay(overlay_ctx):
+        return {
+            "passed": False, "chain_valid": False, "count": 0,
+            "epoch8": "", "errors": ["DECISIONS.md mancante o marcato eliminato."], "violations": [],
+        }, 2
+    chain = verify_decisions_chain(dec_text)
+    if chain["count"] == 0:
+        errs = list(chain["errors"]) or ["DECISIONS.md vuoto (nessun ADR nella catena)."]
+        return {
+            "passed": False, "chain_valid": False, "count": 0,
+            "epoch8": chain["epoch8"], "errors": errs, "violations": [],
+        }, 2
     req_after = 0 if getattr(args, "strict_invariants", False) else 40
     viols = evaluate_adr_invariants(root, overlay_ctx=overlay_ctx, require_invariants_after_id=req_after) if args.check_invariants else []
     passed = bool(chain["valid"]) and (len(viols) == 0)
@@ -129,7 +160,7 @@ def _load_lane_deleted(lane_dir: Path) -> Tuple[str, ...]:
 
 def _run_cli_main(args: Any) -> Tuple[Dict[str, Any], int]:
     """Valida root/lane_id ed esegue il dispatch CLI ADR catturando errori di I/O o schema."""
-    root = Path(args.root).resolve()
+    root = _resolve_default_root(args.root)
     if not root.exists() or not root.is_dir():
         return {"passed": False, "error": f"root_not_directory: {root}"}, 2
     try:

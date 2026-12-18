@@ -456,10 +456,7 @@ def _restore_import_state_after_test():
 
 
 def _is_fast_guard_active(request: pytest.FixtureRequest) -> bool:
-    """Attiva la guardia 0-Subprocess / 0-Sleep solo con -m fast su test marcati fast."""
-    markexpr = str(getattr(request.config.option, "markexpr", "") or "").lower()
-    if "fast" not in markexpr or "not fast" in markexpr:
-        return False
+    """Attiva la guardia 0-Subprocess / 0-Sleep su ogni test @pytest.mark.fast (anche in --full-grid)."""
     node = request.node
     has_fast = node.get_closest_marker("fast") is not None
     has_heavy = (
@@ -467,6 +464,14 @@ def _is_fast_guard_active(request: pytest.FixtureRequest) -> bool:
         or node.get_closest_marker("stress") is not None
     )
     return has_fast and not has_heavy
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _prewarm_platform_uname_cache() -> None:
+    """Popola platform._uname_cache prima di [FAST-GUARD] evitando fallback WMI->subprocess su Py3.14."""
+    import platform
+
+    platform.uname()
 
 
 @pytest.fixture(autouse=True)

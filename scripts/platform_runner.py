@@ -6,7 +6,7 @@ Inietta -u nei comandi Python, supporta pytest NVMe detached, Grid TIA e tree-ki
 
 from __future__ import annotations
 
-import json, os, shlex, sys
+import contextlib, json, os, shlex, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -220,9 +220,15 @@ def _run_pytest_isolated_cli(args: object) -> int:
 
 
 def _dispatch_submode_cli(args: Any) -> Optional[int]:
+    has_cleanup = getattr(args, "cleanup_dev_servers", False) or getattr(args, "lease_op", None)
     if args.pytest_isolated:
-        return _run_pytest_isolated_cli(args)
-    if getattr(args, "cleanup_dev_servers", False) or getattr(args, "lease_op", None):
+        try:
+            return _run_pytest_isolated_cli(args)
+        finally:
+            if has_cleanup:
+                with contextlib.redirect_stdout(sys.stderr if getattr(args, "json", False) else sys.stdout):
+                    run_cleanup_dev_servers_cli(args)
+    if has_cleanup:
         return run_cleanup_dev_servers_cli(args)
     if getattr(args, "grid_select", False) or getattr(args, "check_grid_caps", False) or getattr(args, "from_staging", False) or (getattr(args, "changed", None) is not None and not args.cmd):
         _ensure_nk_common_paths()

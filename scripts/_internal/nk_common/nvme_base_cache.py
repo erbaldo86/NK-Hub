@@ -414,7 +414,8 @@ def _prepare_rmtree_target(target_dir: Path) -> bool:
         return True
     if _unlink_reparse_only(target_dir):
         return not target_dir.exists()
-    for w_root, dirs, files in os.walk(target_dir, topdown=True, followlinks=False):
+    walk_root = _win32_long_rmdir_path(target_dir)
+    for w_root, dirs, files in os.walk(walk_root, topdown=True, followlinks=False):
         w_p = Path(w_root)
         dirs[:] = [d for d in dirs if not _unlink_reparse_only(w_p / d)]
         for fn in files:
@@ -422,14 +423,24 @@ def _prepare_rmtree_target(target_dir: Path) -> bool:
     return False
 
 
+def _win32_long_rmdir_path(target_dir: Path) -> Union[Path, str]:
+    if sys.platform != "win32":
+        return target_dir
+    s = os.path.abspath(str(target_dir))
+    if s.startswith("\\\\?\\"):
+        return s
+    return ("\\\\?\\UNC\\" + s[2:]) if s.startswith("\\\\") else ("\\\\?\\" + s)
+
+
 def safe_rmtree(target_dir: Path) -> bool:
-    """Elimina ricorsivamente una cartella scollegando prima eventuali junction/reparse point."""
+    """Elimina ricorsivamente una cartella scollegando prima eventuali junction/reparse point (Win32 \\\\?\\)."""
     if _prepare_rmtree_target(target_dir):
         return True
     kw: Dict[str, Any] = {"onexc": _handle_rm_readonly} if sys.version_info >= (3, 12) else {"onerror": _handle_rm_readonly}
+    rm_target = _win32_long_rmdir_path(target_dir)
     for attempt in range(5):
         try:
-            shutil.rmtree(target_dir, **kw)
+            shutil.rmtree(rm_target, **kw)
             return True
         except OSError:
             time.sleep(0.04 * (attempt + 1))
@@ -463,7 +474,7 @@ def _is_mirror_ignored_name(name: str, src_p: Path, in_trk: bool) -> bool:
     low = name.lower()
     return (
         name in _IGNORED or low.endswith(_MIRROR_EXCLUDED_SUFFIXES) or low == ".env"
-        or low.startswith((".env.", ".coverage")) or (in_trk and name in ("sessions", "handoff"))
+        or low.startswith((".env.", ".coverage")) or (in_trk and name == "sessions")
         or _is_reparse_entry(src_p / name)
     )
 

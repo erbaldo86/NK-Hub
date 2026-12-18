@@ -152,15 +152,19 @@ def _split_shell_quote_aware(seg: str) -> List[str]:
         ch = seg[i]
         if quote is not None:
             if ch == "\\" and i + 1 < n and seg[i + 1] == quote:
-                buf.extend((ch, seg[i + 1])); i += 2; continue
+                buf.extend((ch, seg[i + 1]))
+                i += 2
+                continue
             if ch == quote:
                 quote = None
             buf.append(ch)
         elif ch in ('"', "'"):
-            quote = ch; buf.append(ch)
+            quote = ch
+            buf.append(ch)
         elif ch.isspace():
             if buf:
-                tokens.append("".join(buf)); buf.clear()
+                tokens.append("".join(buf))
+                buf.clear()
         else:
             buf.append(ch)
         i += 1
@@ -175,19 +179,27 @@ def _split_shell_chain_quote_aware(cmd: str) -> List[str]:
         ch = cmd[i]
         if quote is not None:
             if ch == "\\" and i + 1 < n and cmd[i + 1] == quote:
-                buf.extend((ch, cmd[i + 1])); i += 2; continue
+                buf.extend((ch, cmd[i + 1]))
+                i += 2
+                continue
             if ch == quote:
                 quote = None
-            buf.append(ch); i += 1; continue
+            buf.append(ch)
+            i += 1
+            continue
         if ch in ('"', "'"):
-            quote = ch; buf.append(ch); i += 1; continue
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
         if cmd[i : i + 2] in ("&&", "||") or ch in (";", "&", "|"):
             if seg := "".join(buf).strip():
                 segs.append(seg)
             buf.clear()
             i += 2 if cmd[i : i + 2] in ("&&", "||") else 1
             continue
-        buf.append(ch); i += 1
+        buf.append(ch)
+        i += 1
     if seg := "".join(buf).strip():
         segs.append(seg)
     return segs
@@ -198,7 +210,8 @@ def _split_cmd_sequence_ops(cmd: Sequence[str]) -> List[List[str]]:
     for tok in map(str, cmd):
         if tok.strip() in _SHELL_CHAIN_OPS:
             if cur:
-                segs.append(cur); cur = []
+                segs.append(cur)
+                cur = []
         else:
             cur.append(tok)
     return [*segs, cur] if cur else segs
@@ -221,7 +234,8 @@ def _collect_pkg_positionals(rest: Sequence[str]) -> List[str]:
     positionals, skip_next = [], False
     for raw in rest:
         if skip_next:
-            skip_next = False; continue
+            skip_next = False
+            continue
         low = raw.lower()
         if low == "--":
             break
@@ -240,7 +254,8 @@ def _skip_pkg_wrappers(toks: Sequence[str]) -> int:
         while idx < len(toks) and toks[idx].startswith("-"):
             raw_tok, flag = toks[idx], toks[idx].lower()
             if flag == "--":
-                idx += 1; break
+                idx += 1
+                break
             if "=" in flag:
                 fn, eq_v = raw_tok.split("=", 1)
                 if fn.lower() in _WRAPPER_EXEC_FLAGS:

@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 sys.dont_write_bytecode, sys.pycache_prefix = True, str(Path(tempfile.gettempdir()) / f"nk_nopyc_{os.urandom(8).hex()}")
 
 _REQUIRED_LOCK_FILES = ("nk_sovereign_mcp.py", "_internal/nk_sovereign_mcp/__init__.py", "_internal/nk_sovereign_mcp/handlers_core.py", "_internal/nk_sovereign_mcp/handlers_exec.py", "_internal/nk_sovereign_mcp/token_broker.py")
-_EXTRA_TCB_REPO_FILES = ("../.agents/plugins/nk-gate/hooks.json", "../nk_genome/configs/vibe_intake_catalog.json")
+_EXTRA_TCB_REPO_FILES = ("../.agents/AGENTS.md", "../.agents/plugins.json", "../.agents/skills.json", "../.agents/plugins/nk-gate/hooks.json", "../.agents/plugins/nk-gate/mcp_config.json", "../.agents/plugins/nk-gate/plugin.json", "../.agents/plugins/nk-gate/agents/NK-Builder-Agent.md", "../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md", "../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md", "../.agents/plugins/nk-gate/agents/NK-Specifier-Agent.md", "../.agents/rules/rsi_and_sovereign_cli.md", "../.agents/rules/win32_io_and_testing.md", "../.agents/workflows/nk_wave_dispatch.py", "../.github/workflows/ci.yml", "../nk_genome/configs/tensor_rsi/test_grid_manifest.json", "../nk_genome/configs/vibe_intake_catalog.json", "../pytest.ini")
 _FORBIDDEN_INLINE_HMAC = frozenset({"hmac_sha256", "hmac_required", "require_hmac"})
 _SCAN_IGNORED_PARTS = frozenset({"__pycache__", ".pytest_cache", ".git", ".staging", ".wal"})
 _SCAN_IGNORED_SUFFIXES = frozenset({".zip", ".tmp", ".bak"})
@@ -452,21 +452,26 @@ def _is_full_hub_ctx(repo_root: Path, script_dir: Path) -> bool:
 def _run_with_seqlock_retry(repo_root: Path, fn: Callable[[], Any]) -> Any:
     for attempt in range(4):
         if attempt < 3 and _is_ct_seqlock_writing_stdlib(repo_root):
-            time.sleep(0.05); continue
+            time.sleep(0.05)
+            continue
         try:
             return fn()
         except (OSError, ValueError, RuntimeError):
-            if attempt < 3 and _is_ct_seqlock_writing_stdlib(repo_root):
-                time.sleep(0.05); continue
-            raise
+            if attempt >= 3 or not _is_ct_seqlock_writing_stdlib(repo_root):
+                raise
+            time.sleep(0.05)
 
-def _verify_self_integrity(repo_root: Path, script_dir: Path) -> Dict[str, bytes]:
-    """Verifica fail-closed governance_lock.json + sigillo EX-06 e restituisce bytes .py verificati (anti-TOCTOU)."""
+def _validate_gov_diag_paths(script_dir: Path, repo_root: Path) -> tuple[Path, Path]:
     if any(_is_staging_path(p) or _has_reparse_chain(p) for p in (script_dir, repo_root)):
         raise RuntimeError("Percorso server o repo_root non sicuro (.staging o reparse).")
     resolved_dir, resolved_repo = script_dir.resolve(), repo_root.resolve()
     if os.path.normcase(str(resolved_dir)) != os.path.normcase(str((resolved_repo / "scripts").resolve())):
         raise RuntimeError(f"script_dir non corrisponde a repo_root/scripts: {resolved_dir}")
+    return resolved_dir, resolved_repo
+
+def _verify_self_integrity(repo_root: Path, script_dir: Path) -> Dict[str, bytes]:
+    """Verifica fail-closed governance_lock.json + sigillo EX-06 e restituisce bytes .py verificati (anti-TOCTOU)."""
+    resolved_dir, resolved_repo = _validate_gov_diag_paths(script_dir, repo_root)
     require_full = _is_full_hub_ctx(repo_root, script_dir)
     return _run_with_seqlock_retry(repo_root, lambda: _verify_lock_files_map(_load_gov_lock_files(repo_root, require_hmac=True), script_dir, resolved_dir, require_full, resolved_repo))
 
@@ -485,13 +490,6 @@ def _diagnose_mismatches(script_dir: Path, repo_root: Path, files_map: Dict[str,
     with ThreadPoolExecutor() as ex:
         ok_flags = list(ex.map(lambda r: _diagnose_entry_ok(r, script_dir, resolved_dir, resolved_repo, str(files_map[r]), require_full and r in disk_set, verified_dirs), keys_sorted))
     return [r for r, ok in zip(keys_sorted, ok_flags) if not ok]
-
-def _validate_gov_diag_paths(script_dir: Path, repo_root: Path) -> None:
-    if any(_is_staging_path(p) or _has_reparse_chain(p) for p in (script_dir, repo_root)):
-        raise RuntimeError("Percorso server o repo_root non sicuro (.staging o reparse).")
-    resolved_dir, resolved_repo = script_dir.resolve(), repo_root.resolve()
-    if os.path.normcase(str(resolved_dir)) != os.path.normcase(str((resolved_repo / "scripts").resolve())):
-        raise RuntimeError(f"script_dir non corrisponde a repo_root/scripts: {resolved_dir}")
 
 def _diagnose_gov_lock(repo_root: Path, script_dir: Path) -> tuple[int, Dict[str, Any]]:
     """Diagnostica sola lettura C4 + EX-06 gov-seal-v1 (DEGRADED_RECOVERY_MODE) senza scritture o RPC."""
@@ -529,8 +527,7 @@ def _resolve_worker_gov_ctx(repo_root: Path, script_dir: Optional[Path]) -> Opti
     gov_root = s_parent if (s_parent is not None and _has_gov_markers(s_parent)) else repo_root
     if not _has_gov_markers(gov_root):
         return None
-    same = script_dir is not None and os.path.normcase(str((gov_root / "scripts").resolve())) == os.path.normcase(str(script_dir.resolve()))
-    same_dir = script_dir if same else None
+    same_dir = script_dir if (script_dir is not None and os.path.normcase(str((gov_root / "scripts").resolve())) == os.path.normcase(str(script_dir.resolve()))) else None
     return gov_root, same_dir, bool(same_dir is not None and (same_dir / "nk_sovereign_mcp.py").is_file())
 
 def _verify_worker_map_entries(gov_root: Path, same_dir: Optional[Path]) -> Dict[str, bytes]:
@@ -555,23 +552,25 @@ def _verify_worker_gov_lock_header(repo_root: Path, script_dir: Optional[Path] =
         return _verify_self_integrity(gov_root, same_dir)
     return _run_with_seqlock_retry(gov_root, lambda: _verify_worker_map_entries(gov_root, same_dir))
 
+def _write_and_exit(stream: Any, payload: str, code: int = 1, *, flush: bool = False) -> int:
+    stream.write(payload)
+    if flush:
+        stream.flush()
+    return code
+
 def _run_broker_worker(repo_root: Path, script_dir: Path, *, in_stream: Any = None, out_stream: Any = None) -> int:
     out = out_stream or sys.stdout
     if any(_is_staging_path(p) or _has_reparse_chain(p) for p in (script_dir, repo_root)):
-        out.write(json.dumps({"status": "ERROR", "exit_code": 1, "reason": "worker_unsafe_path"}) + "\n")
-        return 1
+        return _write_and_exit(out, json.dumps({"status": "ERROR", "exit_code": 1, "reason": "worker_unsafe_path"}) + "\n")
     try:
-        verified_bytes = _verify_worker_gov_lock_header(repo_root, script_dir)
-        _install_antistaging_imports(script_dir, verified_bytes)
+        _install_antistaging_imports(script_dir, _verify_worker_gov_lock_header(repo_root, script_dir))
         from _internal.nk_sovereign_mcp.rpc_transport import run_broker_worker_dispatch
         return run_broker_worker_dispatch(in_stream=in_stream, out_stream=out)
     except Exception as exc:
-        out.write(json.dumps({"status": "ERROR", "exit_code": 1, "reason": f"broker_worker_error:{exc}"}, ensure_ascii=False) + "\n")
-        out.flush(); return 1
+        return _write_and_exit(out, json.dumps({"status": "ERROR", "exit_code": 1, "reason": f"broker_worker_error:{exc}"}, ensure_ascii=False) + "\n", flush=True)
 
 def main(argv: Optional[Sequence[str]] = None, *, in_stream: Any = None, out_stream: Any = None, err_stream: Any = None, env: Optional[Mapping[str, str]] = None) -> int:
-    out, err = out_stream or sys.stdout, err_stream or sys.stderr
-    eff_env = env if env is not None else os.environ
+    out, err, eff_env = out_stream or sys.stdout, err_stream or sys.stderr, (env if env is not None else os.environ)
     parser = argparse.ArgumentParser(description="nk-sovereign-mcp stdio JSON-RPC 2.0 server")
     parser.add_argument("--repo-root", type=str, default=None, help="Root del repository NK_Hub")
     parser.add_argument("--diagnose-lock", action="store_true", help="Diagnostica RO di governance_lock.json C4 + EX-06")
@@ -580,17 +579,17 @@ def main(argv: Optional[Sequence[str]] = None, *, in_stream: Any = None, out_str
     raw_script = Path(__file__)
     raw_repo = Path(args.repo_root or eff_env.get("NK_SOVEREIGN_REPO_ROOT") or str(raw_script.parent.parent))
     if _has_reparse_chain(raw_script) or _has_reparse_chain(raw_repo):
-        err.write("[NK-SOVEREIGN-MCP-INTEGRITY-FAIL] Reparse point vietato su script o repo_root.\n"); return 1
+        return _write_and_exit(err, "[NK-SOVEREIGN-MCP-INTEGRITY-FAIL] Reparse point vietato su script o repo_root.\n")
     script_dir, repo_root = raw_script.resolve().parent, raw_repo.resolve()
     if args.diagnose_lock:
         rc, diag = _diagnose_gov_lock(repo_root, script_dir)
-        out.write(json.dumps(diag, ensure_ascii=False) + "\n"); out.flush(); return rc
+        return _write_and_exit(out, json.dumps(diag, ensure_ascii=False) + "\n", code=rc, flush=True)
     if args.broker_worker:
         return _run_broker_worker(repo_root, script_dir, in_stream=in_stream, out_stream=out)
     try:
         verified_bytes = _verify_self_integrity(repo_root, script_dir)
     except (OSError, ValueError, RuntimeError) as exc:
-        err.write(f"[NK-SOVEREIGN-MCP-INTEGRITY-FAIL] {exc}\n"); return 1
+        return _write_and_exit(err, f"[NK-SOVEREIGN-MCP-INTEGRITY-FAIL] {exc}\n")
     _install_antistaging_imports(script_dir, verified_bytes)
     from _internal.nk_sovereign_mcp import rpc_transport
     rpc_transport._dispatch_rpc_loop(repo_root, None, None, in_stream=in_stream, out_stream=out)

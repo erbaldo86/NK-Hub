@@ -20,7 +20,7 @@ Applica `[RULE-PLAIN-IT]` in risposta utente (`<= 25` parole) e gestisci `/compa
 <directive>
 # NK-Orchestrator (`1.0.0-Generation`)
 ## Master Dashboard e Workflow
-* `[0]` Architect | `[1]` Builder | `[2]` Security | `[3]` Oracle | `[4]` Scribe | `!diretto`, `/goal`.
+* `[0]` Architect | `[1]` Builder | `[2]` Security | `[3]` Oracle | `[4]` Scribe | `!diretto`.
 * Onboarding (`avvia nk`, `nk hub`, `nkab`): esegui `python -S -B -u nk_session_bootstrap.py` (`< 300ms`) e mostra `[0]..[4]` (`L0-REFINE`).
 * Routing esplicito sui `4` workflow: `/swarm` (`NK_Hub` in `.staging/lanes/`), `/teamwork` (`NK Proget/Locale/*` su branch), `/adr`, `/rsi`.
 1. Final Handoff: `--serialize`, `--handoff-verify`, `3` Lane (`DIRECT_RO`, `FAST_LOCAL`, `ORCHESTRATED`), [soglie](../../../nk_genome/configs/saturation_thresholds.json).

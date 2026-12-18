@@ -442,3 +442,17 @@ Opzioni: A) Keep dual pytest runs in CI, sibling paths in oracle_lock.json, and 
 Decision: Adopt Option B preserving governance_lock.json for sibling scripts TCB while scoping oracle_lock.json strictly to tests/**.
 Conseguenze: Zero stale capsule split-brain, bounded anchor growth, single-pass CI coverage gate, and zero ../ entries in oracle_lock.json.
 Revisit-If: Any ../ key re-enters oracle_lock.json or tier1_active_capsule.json reappears.
+
+## ADR-0044: External Forensic Remediation (Waves R1-R5): RO Security, TCB Closure, AST-DUP-DEF, QBM 4.3 & Live Hygiene
+- status: ACCEPTED
+- date: 2026-12-18
+- supersedes: none
+- invariants: [{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/nk_janitor/**/*.py"},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/nk_night_queue/**/*.py"},{"type":"max_package_loc","scope_glob":"scripts/_internal/nk_janitor/**/*.py","limit":800},{"type":"require_symbol","path":"scripts/_internal/nk_common/ls_url.py","symbol":"build_loopback_ls_base_url"},{"type":"require_symbol","path":"scripts/_internal/ast_guard_validator/__init__.py","symbol":"check_duplicate_defs"},{"type":"require_symbol","path":"scripts/_internal/quality_baseline_manager/profile_bounds.py","symbol":"SCHEMA_VERSION_V4_3"}]
+- prev_event_sha256: 8b7a2bbd9a7abed893dcfa03de05369ae58bf5108998ea01ec683bb4122c2329
+- event_sha256: 84b3dc173fcffce72fbc5a12fb79e6503a2d835078865cb43912d6b4451a26c4
+
+Context: Forensic audit of Waves 0-5 identified 49 findings across inline RO confidence boundaries, TCB transitive closures, Night-Shift Mode B SSRF and policy bypasses, RSI/SBFL/AST validation, Janitor/temp_gc starvation, and CI/QBM gaming.
+Opzioni: A) Retain Zero-RO, compact integrity index, legacy 150/grid QBM cap regressions, and dry-run only hygiene; B) Execute balanced 5-wave remediation keeping RO inline (<60ms), closing transitive TCB=7 and triple locks, adding AST-DUP-DEF and hardened indent/SSR/ACS checks, restoring QBM Schema 4.3 with history[] and indent=2 index, unblocking /teamwork on Locale/*, and executing reversible host cleanup.
+Decision: Adopt Option B across Waves R1-R5 (Decisions 1-3 Option A), locking verifiable AST/symbol/cycle invariants.
+Conseguenze: Single-gate hook security, fail-closed CI strict RSI gate, [FAST-GUARD] active across all fast tests, and honest *.py delta_loc telemetry replace synthetic metrics.
+Revisit-If: Any _internal package exceeds 800/1200 LOC, circular imports appear, or any locked TCB invariant regresses.

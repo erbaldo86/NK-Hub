@@ -123,7 +123,8 @@ def test_ws6b_native_browser_tools_hooks_json_and_leaf_block(tmp_path: Path) -> 
     hooks_json = Path(__file__).resolve().parents[1] / ".agents" / "plugins" / "nk-gate" / "hooks.json"
     hooks_cfg = json.loads(hooks_json.read_text(encoding="utf-8"))["nk-gate"]
     ptu = hooks_cfg["PreToolUse"]
-    assert len(ptu) == 1
+    assert len(ptu) == 2
+    assert any("--ro-only" in h.get("hooks", [{}])[0].get("command", "") for h in ptu)
     assert "browser_subagent|open_browser_url" in ptu[0]["matcher"]
     assert any(h.get("matcher") == "invoke_subagent|swarm" for h in hooks_cfg.get("PostToolUse", ()))
 

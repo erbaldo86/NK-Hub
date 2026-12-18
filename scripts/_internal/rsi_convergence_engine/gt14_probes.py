@@ -398,8 +398,15 @@ def _run_quality_baseline_probe(
 
 
 def _load_probe_module(root: Path, mod_name: str, *, lane_id: Optional[str] = None) -> Any:
-    """Carica un modulo sonda privilegiando lane/.staging/ rispetto alla produzione."""
-    for d in collect_lane_script_dirs(root, _scripts_dir, _workspace_root, lane_id=lane_id):
+    """Carica un modulo sonda solo da directory prod fidate (mai da .staging/ nel processo TCB)."""
+    _ = lane_id
+    prod_dirs: List[Path] = []
+    for cand in ((root / "scripts").resolve(), Path(_scripts_dir).resolve(), (Path(_workspace_root) / "scripts").resolve()):
+        if any(part.lower() == ".staging" for part in cand.parts):
+            continue
+        if cand.is_dir() and cand not in prod_dirs:
+            prod_dirs.append(cand)
+    for d in prod_dirs:
         fpath = d / f"{mod_name}.py"
         if not fpath.is_file():
             continue

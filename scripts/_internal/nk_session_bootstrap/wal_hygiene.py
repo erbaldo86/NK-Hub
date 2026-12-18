@@ -70,6 +70,7 @@ def has_actionable_wal_entries(self_obj: Any) -> bool:
 
 
 _POSIX_2PC_HANDLES: Dict[int, FailClosedNamedMutex] = {}
+_WIN32_2PC_NAMES: Dict[int, str] = {}
 
 def _acquire_posix_2pc_nonblocking(global_name: str) -> Optional[int]:
     """Acquisisce in modo non bloccante il lock file POSIX canonico via FailClosedNamedMutex."""
@@ -100,7 +101,14 @@ def try_acquire_2pc_mutex_nonblocking(root: Optional[Path] = None) -> Optional[i
     global_name = _consts.get_canonical_repo_batch_mutex_name(Path(root).resolve() if root is not None else _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT))
     if sys.platform != "win32":
         return _acquire_posix_2pc_nonblocking(global_name)
-    return -1 if (k32 := _consts._get_win32_k32()) is None else _nk_mutex.try_acquire_mutex_nonblocking(global_name, k32=k32)
+    if (k32 := _consts._get_win32_k32()) is None:
+        return -1
+    hid = _nk_mutex.try_acquire_mutex_nonblocking(global_name, k32=k32)
+    if hid is not None and hid > 0:
+        _nk_mutex.register_held_mutex(global_name)
+        with _nk_mutex._POSIX_LOCKS_GUARD:
+            _WIN32_2PC_NAMES[hid] = global_name
+    return hid
 
 
 def release_2pc_mutex(handle: Optional[int]) -> None:
@@ -109,8 +117,12 @@ def release_2pc_mutex(handle: Optional[int]) -> None:
         return
     if sys.platform != "win32":
         return _release_posix_2pc_handle(handle)
+    with _nk_mutex._POSIX_LOCKS_GUARD:
+        m_name = _WIN32_2PC_NAMES.pop(handle, None)
     if (k32 := _consts._get_win32_k32()) is not None:
         _nk_mutex.release_win32_mutex(handle, k32=k32)
+    if m_name is not None:
+        _nk_mutex.unregister_held_mutex(m_name)
 
 
 def inspect_wal_state(wal_file: Path) -> str:

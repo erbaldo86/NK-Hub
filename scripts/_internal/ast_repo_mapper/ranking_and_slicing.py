@@ -323,13 +323,17 @@ def _build_tier1_section(
             continue
         syms = modules[mod]
         if (not _is_large_module(syms) or is_focal) and estimate_tokens(header + "\n".join([*tier1_blocks, exp_b := render_expanded_module_impl(mod, syms)])) <= tier1_budget:
-            tier1_blocks.append(exp_b); tier1_mods.add(mod); continue
+            tier1_blocks.append(exp_b)
+            tier1_mods.add(mod)
+            continue
         inline_b = render_inline_compact_module_impl(mod, syms)
         if estimate_tokens(header + "\n".join([*tier1_blocks, inline_b])) <= tier1_budget:
-            tier1_blocks.append(inline_b); tier1_mods.add(mod)
+            tier1_blocks.append(inline_b)
+            tier1_mods.add(mod)
         elif not tier1_blocks and (not prioritize_all_prod or tier1_budget >= 60):
             if (trimmed_b := _trim_first_inline_block(inline_b, header, tier1_blocks, tier1_budget)) is not None:
-                tier1_blocks.append(trimmed_b); tier1_mods.add(mod)
+                tier1_blocks.append(trimmed_b)
+                tier1_mods.add(mod)
     return tier1_blocks, tier1_mods
 
 

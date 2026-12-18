@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import re
 from pathlib import Path as _RuntimePath
@@ -523,16 +524,36 @@ def _check_mcp_or_orch_dispatch(tool_name: str, tool_low: str, args: Dict[str, A
     return None
 
 
+def _extract_mcp_night_info(tool_low: str, args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    raw_mcp_t = str(args.get("ToolName") or args.get("toolName") or args.get("mcp_tool_name") or "").strip()
+    if not raw_mcp_t and tool_low.startswith("mcp_"):
+        for known in ("nk_git_push", "nk_promote_and_refreeze", "nk_queue_and_handoff", "nk_session_grant_control", "nk_tensor_rsi_step"):
+            if tool_low == known or tool_low.endswith(f"_{known}"):
+                raw_mcp_t = known
+                break
+        if not raw_mcp_t:
+            raw_mcp_t = tool_low
+    raw_args = args.get("Arguments") if "Arguments" in args else args.get("arguments")
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args)
+            raw_args = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            raw_args = {}
+    return raw_mcp_t, (raw_args if isinstance(raw_args, dict) else {})
+
+
 def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any], payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str) -> Dict[str, Any]:
     if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
         return pre_den
-    if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
-        return disp_res
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
+    mcp_tool, mcp_args = _extract_mcp_night_info(tool_low, args)
     from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
 
-    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd, project_root, conv_id, target=target):
+    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd, project_root, conv_id, target=target, mcp_tool=mcp_tool, mcp_args=mcp_args):
         return night_den
+    if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
+        return disp_res
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks

@@ -4,9 +4,7 @@
 
 from __future__ import annotations
 
-import errno
 import os
-import stat
 import sys
 
 TYPE_CHECKING = False
@@ -38,7 +36,6 @@ _FAST_RO_UNSAFE_KEYS = ("CommandLine", "command_line", "command", "cmd", "Conten
 _FAST_RO_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "glob", "Query", "query")
 _FAST_D4_MARKERS = (".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock", "nk_tracking", "commit_train", "tensor_sessions", "appdata", "nk_holdout", "nk proget/online", "%temp%", "%tmp%", "%userprofile%", "%localappdata%", "%appdata%", "%home%", "%homedrive%", "%homepath%", "%systemroot%", "%windir%", "%comspec%", "~", "$env:", "${env:", "$home", "$(", "../", "..\\", "/..", "\\..", ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env")
 _FAST_EX06_ENV = ("NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT", "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH", "NK_NIGHT_MODE", "NK_NIGHT_WORKER_ROLE")
-_CID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
 
 def _evict_prod_nkc_mod(stg_nkc_dir: str) -> None:
     if not os.path.isfile(os.path.join(stg_nkc_dir, "__init__.py")):
@@ -107,74 +104,39 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
     return val
 
-def _inline_read_stdin_raw() -> Optional[str]:
-    try:
-        if (buf := getattr(sys.stdin, "buffer", None)) is not None:
-            raw_b = buf.read()
-            return raw_b.decode("utf-8", errors="replace") if isinstance(raw_b, (bytes, bytearray)) else str(raw_b or "")
-        return sys.stdin.read()
-    except OSError:
-        return None
+from _hook_inline_helpers import (  # noqa: E402
+    _inline_abort,
+    _inline_env_cid,
+    _inline_extract_checked_paths,
+    _inline_has_stop_queue_or_night,
+    _inline_is_reparse,
+    _inline_json_fast,
+    _inline_json_stdlib,
+    _inline_no_dup,
+    _inline_qdir_busy,
+    _inline_read_dict_file,
+    _inline_read_stdin_raw,
+    _inline_restore_stdin,
+    _inline_stg_target as _helper_stg_target,
+    _inline_stop_can_allow,
+    _inline_stop_cid as _helper_stop_cid,
+    _inline_stop_eligible,
+    _inline_stop_has_queues,
+    _inline_stop_hdir,
+    _inline_stop_idle_ok,
+    _inline_stop_is_clean_idle,
+    _inline_stop_is_early,
+    _inline_stop_term_reason,
+    _inline_stop_thresholds,
+    _inline_stop_tp,
+    _inline_stop_z0_ok,
+    _inline_verify_lane_hmac as _helper_verify_lane_hmac,
+    _is_valid_inline_cid,
+    _json_depth_ok,
+    _parse_inline_json_dict,
+    try_inline_stop_idle as _helper_try_inline_stop_idle,
+)
 
-def _inline_restore_stdin(raw_stdin: str) -> None:
-    import io
-    sys.stdin = io.StringIO(raw_stdin)
-
-def _inline_abort(raw_stdin: str) -> None:
-    _inline_restore_stdin(raw_stdin)
-    return None
-def _json_depth_ok(val: Any, limit: int = 32) -> bool:
-    stack: list[tuple[Any, int]] = [(val, 0)]
-    while stack:
-        cur, depth = stack.pop()
-        if depth > limit:
-            return False
-        if isinstance(cur, dict):
-            stack.extend((v, depth + 1) for v in cur.values())
-        elif isinstance(cur, list):
-            stack.extend((v, depth + 1) for v in cur)
-    return True
-def _inline_no_dup(pairs: list[tuple[str, Any]]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    for k, v in pairs:
-        if k in out:
-            raise ValueError("dup")
-        out[k] = v
-    return out
-def _inline_json_stdlib(cleaned: str) -> Optional[Dict[str, Any]]:
-    import json
-    def _bad_const(tok: str) -> Any:
-        raise ValueError(tok)
-    try:
-        payload = json.loads(cleaned, object_pairs_hook=_inline_no_dup, parse_constant=_bad_const)
-    except (ValueError, TypeError, OverflowError, RecursionError):
-        return None
-    return (payload if isinstance(payload, dict) else {}) if _json_depth_ok(payload, 32) else None
-def _inline_json_fast(cleaned: str) -> Optional[Dict[str, Any]]:
-    try:
-        import _json
-    except ImportError:
-        return _inline_json_stdlib(cleaned)
-    def _bad_const(tok: str) -> Any:
-        raise ValueError(tok)
-    ctx = type("_JCtx", (), {"object_hook": None, "parse_float": float, "parse_int": int, "parse_constant": staticmethod(_bad_const), "strict": True, "object_pairs_hook": staticmethod(_inline_no_dup)})()
-    try:
-        payload, end_i = _json.make_scanner(ctx)(cleaned, 0)
-    except Exception:
-        return None
-    if end_i != len(cleaned) or not _json_depth_ok(payload, 32):
-        return None
-    return payload if isinstance(payload, dict) else {}
-def _parse_inline_json_dict(raw_stdin: str) -> Optional[Dict[str, Any]]:
-    cleaned = raw_stdin.lstrip("\ufeff").strip()
-    return {} if (not cleaned or cleaned == "{}") else _inline_json_fast(cleaned)
-
-def _inline_is_reparse(path_str: str) -> bool:
-    try:
-        st = os.lstat(path_str)
-        return stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x0400) != 0
-    except OSError as exc:
-        return getattr(exc, "errno", None) != errno.ENOENT
 
 def _inline_env_prefixes(*, os_name: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> Tuple[str, ...]:
     eff_env, eff_os = (os.environ if env is None else env), (os.name if os_name is None else os_name)
@@ -284,11 +246,12 @@ def _scan_cli_flags(tokens: list[str], opt_keys: Tuple[str, ...], start: int = 0
     native, i, n = False, start, len(tokens)
     while i < n:
         tok = tokens[i]
+        flag_name = tok.split("=", 1)[0]
         if tok == "--native-contract":
             native = True
-        elif tok in ("--shadow", "--target", "--command", "--content"):
+        elif flag_name in ("--shadow", "--target", "--command", "--content"):
             return None
-        elif (k := tok.split("=", 1)[0]) in vals:
+        elif flag_name in vals:
             k, eq, v = tok.partition("=")
             vals[k] = v if eq else (tokens[i + 1] if i + 1 < n else None)
             i += 1 if eq else 2
@@ -334,7 +297,7 @@ def _inline_ro_payload_valid(raw_stdin: str, cli_root: Optional[str]) -> bool:
     if ro_args is None or ws is None:
         return False
     tool_low = _inline_ro_tool_name(payload)
-    paths = [ro_args[k] for k in _FAST_RO_PATH_KEYS if ro_args.get(k) not in (None, "")]
+    paths = _inline_extract_checked_paths(ro_args, _FAST_RO_PATH_KEYS, staging_mode=False)
     return bool(paths) and all(_inline_safe_ro_path(p, ws[0], ws[1], tool_name=tool_low, env_prefixes=env_pfx) for p in paths)
 
 def _try_inline_ro_only(tokens: list[str]) -> Optional[int]:
@@ -354,15 +317,9 @@ def _parse_preinv_idle_flags(tokens: list[str]) -> Tuple[Optional[str], Optional
     vals = res[0] if res is not None else {}
     return vals.get("--conversation-id"), vals.get("--transcript"), vals.get("--event")
 
-def _is_valid_inline_cid(raw: Any) -> bool:
-    return isinstance(raw, str) and 1 <= len(raw) <= 64 and all(ch in _CID_CHARS for ch in raw)
-
-def _inline_env_cid() -> Optional[str]:
-    return os.environ.get("NK_CONVERSATION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
-
 def _should_idle_exit_preinv(raw_stdin: str, conv_id: Optional[str], transcript: Optional[str], event: Optional[str]) -> bool:
     if (p_dict := _parse_inline_json_dict(raw_stdin)) is None:
-        return True
+        return False
     eff_ev = event or str(p_dict.get("hookEventName") or p_dict.get("hook_event_name") or "PreInvocation")
     exp_cid = next((str(c) for c in (conv_id, p_dict.get("conversationId"), p_dict.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), None)
     raw_tp = transcript or p_dict.get("transcriptPath") or p_dict.get("transcript_path")
@@ -371,173 +328,31 @@ def _should_idle_exit_preinv(raw_stdin: str, conv_id: Optional[str], transcript:
 
 def _try_inline_preinvocation_idle(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-exit idle per pre-invocation senza transcript ne conv_id attivo."""
-    if not tokens or tokens[0] != "pre-invocation" or "-h" in tokens or "--help" in tokens or (raw_stdin := _inline_read_stdin_raw()) is None:
+    if not tokens or tokens[0] != "pre-invocation" or "-h" in tokens or "--help" in tokens or os.environ.get("NK_HOOK_DEBUG", "").strip() or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
+    if _scan_cli_flags(tokens, ("--conversation-id", "--transcript", "--event"), start=1) is None:
+        return _inline_abort(raw_stdin)
     conv_id, transcript, event = _parse_preinv_idle_flags(tokens)
     if _should_idle_exit_preinv(raw_stdin, conv_id, transcript, event):
         print("{}")
         return 0
     return _inline_abort(raw_stdin)
-def _inline_stop_hdir() -> Optional[str]:
-    env_h = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
-    base = "" if "%" in env_h else (env_h or os.environ.get("TEMP", "").strip() or os.environ.get("TMP", "").strip() or os.environ.get("TMPDIR", "").strip())
-    if not base or _inline_is_reparse(base):
-        return None
-    hdir = os.path.normpath(base)
-    hdir = hdir if os.path.basename(hdir).lower() == "nk_hooks" else os.path.join(hdir, "nk_hooks")
-    return None if _inline_is_reparse(hdir) else hdir
-def _inline_qdir_busy(qd: str, cid: str) -> bool:
-    if os.path.islink(qd) or not os.path.isdir(qd) or os.path.lexists(os.path.join(qd, f"deferred_z2_{cid}.json")):
-        return True
-    try:
-        with os.scandir(qd) as it:
-            return next(it, None) is not None
-    except OSError:
-        return True
-def _inline_stop_has_queues(hdir: str, cid: str) -> bool:
-    if any(os.path.lexists(os.path.join(hdir, f"{p}_{cid}.json")) for p in ("stop_retry", "queue_cont", "deferred_z2")):
-        return True
-    la = os.environ.get("LOCALAPPDATA", "").strip() or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    qdirs = [os.path.join(la, "nk_hub", "queues"), os.path.expanduser("~/.local/share/nk_hub/queues")]
-    qdirs.extend(os.path.join(ev, *sub) for ek, sub in (("NK_TEST_EX06_ROOT", ("queues",)), ("XDG_DATA_HOME", ("nk_hub", "queues"))) if (ev := os.environ.get(ek, "").strip()))
-    return any(_inline_qdir_busy(qd, cid) for qd in qdirs if os.path.lexists(qd))
 
-def _inline_read_dict_file(path_str: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
-    if not os.path.lexists(path_str):
-        return False, None
-    if _inline_is_reparse(path_str) or not os.path.isfile(path_str):
-        return True, None
-    try:
-        with open(path_str, "r", encoding="utf-8") as fh:
-            return True, _parse_inline_json_dict(fh.read())
-    except OSError:
-        return True, None
-def _inline_pos_int(raw: Any, default: int) -> int:
-    return raw if (isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1) else default
-def _inline_acs_from_doc(doc: Any, prof: str, is_std: bool) -> Any:
-    if not isinstance(doc, dict):
-        return None
-    if isinstance(profs := doc.get("profiles"), dict):
-        blk = profs.get("standard" if is_std else prof) or (None if is_std else profs.get("generation"))
-        return blk.get("autonomous_context_shield") if isinstance(blk, dict) else None
-    return doc.get("autonomous_context_shield")
-def _inline_stop_thresholds(hdir: Optional[str]) -> Tuple[int, int]:
-    prof = os.environ.get("NK_MODEL_PROFILE", "generation").strip().lower() or "generation"
-    is_std = prof in ("standard", "flash")
-    def_tok, def_steps = (80_000, 85) if is_std else (250_000, 150)
-    c_res = _inline_read_dict_file(os.path.join(hdir, "acs_thresholds_cache.json")) if hdir else (False, None)
-    doc = c_res[1].get("doc") if isinstance(c_res[1], dict) else None
-    acs = _inline_acs_from_doc(doc, prof, is_std)
-    return (_inline_pos_int(acs.get("z1_tokens"), def_tok), _inline_pos_int(acs.get("z2_steps"), def_steps)) if isinstance(acs, dict) else (def_tok, def_steps)
-def _inline_stop_z0_ok(fg: Optional[Dict[str, Any]], hdir: Optional[str] = None) -> Tuple[bool, int]:
-    if fg is None or fg.get("is_z3") is True:
-        return False, -1
-    ep = fg.get("compaction_epoch")
-    if isinstance(ep, bool) or not isinstance(ep, int) or ep < 0 or any(fg.get(k) == ep for k in ("z2_pre_epoch", "z3_pre_epoch", "z3_post_epoch")):
-        return False, -1
-    max_tok, max_steps = _inline_stop_thresholds(hdir)
-    toks, steps = fg.get("last_actual_tokens", 0), fg.get("steps", 0)
-    ok_num = isinstance(toks, int) and not isinstance(toks, bool) and toks < max_tok and isinstance(steps, int) and not isinstance(steps, bool) and steps < max_steps
-    return (True, ep) if ok_num else (False, -1)
-def _inline_stop_tp(pay: Dict[str, Any], cid: str, is_def: bool) -> str:
-    if isinstance(raw_tp := pay.get("transcriptPath") or pay.get("transcript_path"), str) and raw_tp.strip():
-        return raw_tp.strip()
-    if is_def:
-        return ""
-    home = os.environ.get("USERPROFILE") or os.environ.get("HOME") or os.path.expanduser("~")
-    cand = os.path.join(os.path.realpath(os.path.expanduser(home)), ".gemini", "antigravity", "brain", cid, ".system_generated", "logs", "transcript.jsonl")
-    return cand if os.path.lexists(cand) else ""
-def _inline_stop_idle_ok(hdir: str, cid: str, is_def: bool, pay: Dict[str, Any]) -> bool:
-    fg_ex, fg_d = _inline_read_dict_file(os.path.join(hdir, f"fastguard_{cid}.json"))
-    if fg_ex and not _inline_stop_z0_ok(fg_d, hdir)[0]:
-        return False
-    if not (tp := _inline_stop_tp(pay, cid, is_def)):
-        return True
-    try:
-        st = os.lstat(tp)
-    except OSError:
-        return False
-    if stat.S_ISLNK(st.st_mode) or (getattr(st, "st_file_attributes", 0) & 0x400) != 0 or not stat.S_ISREG(st.st_mode):
-        return False
-    ck_ex, ck = _inline_read_dict_file(os.path.join(hdir, f"stop_ckpt_{cid}.json"))
-    z0_ok, ep = _inline_stop_z0_ok(fg_d, hdir)
-    if not z0_ok or not ck_ex or ck is None or ck.get("epoch") != ep or ck.get("size") != st.st_size or ck.get("mtime_ns") != st.st_mtime_ns:
-        return False
-    return ck.get("spawned") is not False or ck.get("z0_idle") is True
-
-def _inline_stop_cid(cid_arg: Optional[str], pay: Dict[str, Any]) -> Tuple[str, bool]:
-    cid = next((str(c) for c in (cid_arg, pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), None)
-    if cid is not None:
-        return cid, cid.startswith("default_")
-    import hashlib
-    return f"default_{hashlib.sha256(os.path.realpath(os.path.dirname(_PROD_SCRIPTS_DIR)).lower().encode('utf-8')).hexdigest()[:10]}", True
-def _inline_stop_term_reason(pay: Dict[str, Any]) -> str:
-    raw = pay.get("terminationReason") if "terminationReason" in pay else pay.get("termination_reason", "NO_TOOL_CALL")
-    return str(raw or "NO_TOOL_CALL").strip().upper() or "NO_TOOL_CALL"
-def _inline_stop_is_early(pay: Dict[str, Any]) -> bool:
-    cont = (pay.get("continuationActive") if "continuationActive" in pay else pay.get("continuation_active", False)) is True
-    tr = _inline_stop_term_reason(pay)
-    return cont or tr in ("ERROR", "USER_CANCELED", "INJECTED_RESPONSE") or tr.startswith(("MAX_", "TERMINAL_"))
-def _inline_stop_is_clean_idle(pay: Dict[str, Any]) -> bool:
-    if _inline_stop_term_reason(pay) != "NO_TOOL_CALL" or any(pay.get(k) for k in ("content", "message", "response", "last_assistant_message", "lastAssistantMessage")):
-        return False
-    raw_idle = pay.get("fullyIdle") if "fullyIdle" in pay else pay.get("fully_idle", True)
-    return (raw_idle.strip().lower() in ("true", "1", "yes", "on")) if isinstance(raw_idle, str) else (bool(raw_idle) if isinstance(raw_idle, (bool, int)) else True)
-def _inline_stop_can_allow(pay: Dict[str, Any], hdir: str, cid: str, is_def: bool) -> bool:
-    return True if _inline_stop_is_early(pay) else (_inline_stop_is_clean_idle(pay) and _inline_stop_idle_ok(hdir, cid, is_def, pay))
-def _inline_stop_eligible(tokens: list[str]) -> bool:
-    return bool(tokens) and tokens[0] == "stop-evidence" and not any(f in tokens for f in ("-h", "--help", "--shadow")) and not os.environ.get("NK_HOOK_DEBUG", "").strip() and not os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip()
 def _try_inline_stop_idle(tokens: list[str]) -> Optional[int]:
-    """Zero-import fast-allow inline per Stop pulito (early-allow o {} idle Z0)."""
-    if not _inline_stop_eligible(tokens) or (res := _scan_cli_flags(tokens, ("--event", "--conversation-id"), start=1)) is None:
-        return None
-    vals, native = res
-    if vals.get("--event") != "Stop" or (raw_stdin := _inline_read_stdin_raw()) is None:
-        return None
-    if (pay := _parse_inline_json_dict(raw_stdin)) is None or (hdir := _inline_stop_hdir()) is None:
-        return _inline_abort(raw_stdin)
-    cid, is_def = _inline_stop_cid(vals.get("--conversation-id"), pay)
-    if _inline_stop_has_queues(hdir, cid) or not _inline_stop_can_allow(pay, hdir, cid, is_def):
-        return _inline_abort(raw_stdin)
-    print('{"decision": "allow"}' if native else "{}")
-    return 0
+    return _helper_try_inline_stop_idle(tokens, _scan_cli_flags, _PROD_SCRIPTS_DIR)
+
+def _inline_stop_cid(cid_arg: Optional[str], pay: Dict[str, Any], prod_scripts_dir: Optional[str] = None) -> Tuple[str, bool]:
+    return _helper_stop_cid(cid_arg, pay, _PROD_SCRIPTS_DIR if prod_scripts_dir is None else prod_scripts_dir)
+
 def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
-    if any(isinstance(args.get(k), str) and args.get(k, "").strip() for k in ("CommandLine", "command_line", "command", "cmd")):
-        return None
-    found = [v for k in _INLINE_STG_TARGET_KEYS if isinstance(v := args.get(k), str) and v and v == v.strip()]
-    raw_p = found[0] if len(set(found)) == 1 else ""
-    norm = raw_p.replace("\\", "/").lower()
-    tail = norm[2:] if (len(norm) >= 2 and norm[0].isalpha() and norm[1] == ":") else norm
-    if "/.staging/lanes/" not in norm or "\x00" in raw_p or raw_p[0] in ("'", '"') or raw_p[-1] in ("'", '"') or raw_p.startswith(("~", "%", "$")) or ":" in tail:
-        return None
-    return None if (".." in norm.split("/") or ".wal" in norm.split("/") or any(tok in norm for tok in _INLINE_STG_SENSITIVE)) else raw_p
+    return _helper_stg_target(args, _INLINE_STG_TARGET_KEYS, _INLINE_STG_SENSITIVE)
+
 def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
-    import hashlib, hmac, json, tempfile, time
-    if not (_is_valid_inline_cid(cid) and not cid.lower().startswith("default_") and _is_valid_inline_cid(lane_id)):
-        return False
-    par_base = os.environ.get("NK_PARALLEL_DIR", "").strip() or os.path.join(tempfile.gettempdir(), "nk_parallel")
-    la_base = os.environ.get("LOCALAPPDATA", "").strip() or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    h12 = hashlib.sha256(os.path.realpath(ws_abs).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:12]
-    reg_p, key_p = os.path.join(par_base, h12, "lane_registry.json"), os.path.join(la_base, "nk_hub", "report_signing_hmac.key")
-    if any(_inline_is_reparse(p) for p in (par_base, os.path.dirname(reg_p), os.path.dirname(key_p), key_p)) or not os.path.isfile(key_p):
-        return False
-    reg_ex, data = _inline_read_dict_file(reg_p)
-    lanes = data.get("lanes") if (reg_ex and isinstance(data, dict)) else None
-    sig = str(data.get("registry_hmac") or "").lower() if isinstance(data, dict) else ""
-    try:
-        with open(key_p, "rb") as kfh:
-            kb = kfh.read().strip()
-        if not kb or not isinstance(lanes, dict) or len(sig) != 64:
-            return False
-        msg = b"nk-lane-registry-v1:" + json.dumps({"version": int(data.get("version") or 1), "lanes": lanes}, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-        rec = lanes.get(lane_id) if hmac.compare_digest(hmac.new(kb, msg, hashlib.sha256).hexdigest(), sig) else None
-        exp = rec.get("expires_at") if (isinstance(rec, dict) and rec.get("active") is True) else None
-        return exp is not None and not isinstance(exp, bool) and isinstance(exp, (int, float)) and float(exp) > time.time() and (cid == rec.get("owner_cid") or cid in (rec.get("authorized_cids") or ()))
-    except (OSError, ValueError, TypeError):
-        return False
+    return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
+
 def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""
-    if not tokens or tokens[0] != "write-gate" or any(f in tokens for f in ("--ro-only", "-h", "--help")) or os.environ.get("NK_HOOK_DEBUG", "").strip() or any(os.environ.get(k, "").strip() for k in _FAST_EX06_ENV):
+    if not tokens or tokens[0] != "write-gate" or any(f.split("=", 1)[0] in ("--ro-only", "-h", "--help") for f in tokens) or os.environ.get("NK_HOOK_DEBUG", "").strip() or any(os.environ.get(k, "").strip() for k in _FAST_EX06_ENV):
         return None
     if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") not in (None, "Unknown", "PreToolUse") or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
@@ -551,6 +366,8 @@ def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
     tail_segs = [s for s in cand_norm[cand_norm.lower().index(lanes_tok) + len(lanes_tok):].split("/") if s]
     lane_id = tail_segs[0] if len(tail_segs) >= 2 else ""
     cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
+    if _inline_has_stop_queue_or_night(ws[0], cid):
+        return _inline_abort(raw_stdin)
     lane_real, cand_real = (os.path.realpath(os.path.join(ws[0], ".staging", "lanes", lane_id)) if lane_id else ""), os.path.realpath(cand)
     try:
         in_lane = bool(lane_real) and os.path.normcase(cand_real) != os.path.normcase(lane_real) and os.path.normcase(os.path.commonpath([lane_real, cand_real])) == os.path.normcase(lane_real)
@@ -560,6 +377,7 @@ def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
         return _inline_abort(raw_stdin)
     print('{"decision": "allow"}' if native else '{"allowed": true}')
     return 0
+
 def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-exit per PostToolUse non-orchestrativo (< 40 ms)."""
     if not tokens or tokens[0] != "post-tool-use" or "-h" in tokens or "--help" in tokens or os.environ.get("NK_HOOK_DEBUG", "").strip():
@@ -568,7 +386,18 @@ def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
         return None
     if (pay := _parse_inline_json_dict(raw_stdin)) is None:
         return _inline_abort(raw_stdin)
-    tool_low, args = _inline_ro_tool_name(pay), _inline_extract_args_dict(pay) or {}
+    tool_low = _inline_ro_tool_name(pay)
+    args_d = _inline_extract_args_dict(pay)
+    if args_d is None:
+        tc = pay.get("tool_call") or pay.get("toolCall")
+        tc_d = tc if isinstance(tc, dict) else {}
+        for cand_raw in (pay.get("tool_input"), pay.get("toolInput"), pay.get("arguments"), pay.get("args"), tc_d.get("arguments"), tc_d.get("input")):
+            if isinstance(cand_raw, str):
+                args_d = _parse_inline_json_dict(cand_raw)
+                if args_d is None:
+                    return _inline_abort(raw_stdin)
+                break
+    args = args_d or {}
     t_type = str(args.get("TypeName") or args.get("type_name") or args.get("typename") or "").strip().lower()
     act = str(args.get("action") or args.get("Action") or "").strip().lower()
     if (tool_low == "invoke_subagent" and t_type == "teamwork") or (tool_low == "swarm" and act in ("kill", "add", "status")):

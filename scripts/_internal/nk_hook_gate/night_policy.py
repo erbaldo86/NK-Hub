@@ -14,9 +14,10 @@ from _internal.nk_common.session_grant_store import verify_session_grant
 from _internal.nk_hook_gate.pregate_fast import has_stop_queue_sentinel
 
 _NIGHT_BRANCH_RE = re.compile(r"^night/[A-Za-z0-9_-]{1,64}$")
-_PURGE_FLAG_RE = re.compile(r"(?:^|\s)--purge(?=$|\s|=)", re.IGNORECASE)
+_PURGE_FLAG_RE = re.compile(r"(?:^|[\s\"'(=,;])--purge(?=$|[\s\"')=,;])", re.IGNORECASE)
 _MAIN_BRANCH_CMD_RE = re.compile(
-    r"\bgit\s+(?:checkout|switch|merge|rebase|reset|push)\b[^\n;|&]*\b(?:main|master)\b",
+    r"(?:\bgit(?:\.exe)?\b[^\n;|&]*\b(?:checkout|switch|merge|rebase|reset|push)\b[^\n;|&]*\b(?:main|master)\b"
+    r"|\bgit(?:\.exe)?\b[^\n;|&]*\breset\s+--hard\b)",
     re.IGNORECASE,
 )
 _PROMOTE_CLI_RE = re.compile(
@@ -53,15 +54,47 @@ def _read_git_head_branch(root: Path) -> Optional[str]:
     return head_txt[16:].strip() if head_txt.startswith("ref: refs/heads/") else None
 
 
+def _normalize_night_cmd(cmd: str) -> str:
+    """Deoffusca backtick PowerShell, concatenazioni banali e quote ridondanti per match sicuri."""
+    from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
+
+    deobf = _deobfuscate_ps_backticks(cmd)
+    # Rimuove quote singolo/doppio che spezzano token CLI come "--purge" o git '-C'
+    return re.sub(r"[\"']", " ", deobf)
+
+
+def _load_night_worker_registry_hit(project_root: Path, conv_id: str) -> Tuple[bool, bool]:
+    """Verifica se conv_id appartiene ai worker registrati nell'envelope HMAC active_queue.json."""
+    if not conv_id or conv_id.lower().startswith("default_"):
+        return False, False
+    try:
+        from _internal.nk_common.oracle_lock import load_queue_state
+
+        q_st = load_queue_state(project_root)
+    except (ImportError, OSError, ValueError):
+        return False, False
+    if not isinstance(q_st, dict):
+        return False, False
+    workers = q_st.get("worker_cids") or {}
+    in_workers = isinstance(workers, dict) and conv_id in workers
+    night_active = bool(q_st.get("night_mode_active")) or in_workers
+    return (night_active and in_workers), in_workers
+
+
 def resolve_night_context(
     project_root: Path, conv_id: str, env: Optional[Mapping[str, str]] = None,
 ) -> Tuple[bool, bool, str]:
-    """Restituisce (is_night, is_worker, allowed_tier) da env e session grant."""
+    """Restituisce (is_night, is_worker, allowed_tier) da env, worker registry HMAC e session grant."""
     eff_env = os.environ if env is None else env
     role = str(eff_env.get("NK_NIGHT_WORKER_ROLE") or "").strip().lower()
     max_sp = str(eff_env.get("NK_NIGHT_MAX_CHILD_SPAWNS") or "").strip()
     is_worker = role == "night_worker" or max_sp == "0"
     is_night = is_worker or str(eff_env.get("NK_NIGHT_MODE") or "").strip().lower() in ("1", "true", "yes")
+    reg_night, reg_worker = _load_night_worker_registry_hit(project_root, conv_id)
+    if reg_worker:
+        is_worker = True
+    if reg_night:
+        is_night = True
     allowed_tier = ""
     if conv_id and not conv_id.lower().startswith("default_"):
         try:
@@ -99,14 +132,16 @@ def _check_promote_night_constraints(
 
 
 def _check_cmd_night_hard_deny(cmd: str, is_worker: bool, project_root: Path) -> Optional[Dict[str, Any]]:
-    if _PURGE_FLAG_RE.search(cmd):
-        return _deny_night("NIGHT_PURGE_FORBIDDEN", "Night-Shift --purge is forbidden in unattended mode.")
-    if is_worker and _WORKER_FORK_CMD_RE.search(cmd):
-        return _deny_night("NIGHT_WORKER_FORK_FORBIDDEN", "Night worker (max_child_spawns=0) cannot spawn child workers or start night orchestrator.")
-    if _MAIN_BRANCH_CMD_RE.search(cmd):
-        return _deny_night("NIGHT_MAIN_BRANCH_DENIED", "Night-Shift cannot operate on main/master; use branch night/<queue_id>.")
-    if _PROMOTE_CLI_RE.search(cmd):
-        return _check_promote_night_constraints(project_root, None, None)
+    norm_cmd = _normalize_night_cmd(cmd)
+    for cand in (cmd, norm_cmd):
+        if _PURGE_FLAG_RE.search(cand):
+            return _deny_night("NIGHT_PURGE_FORBIDDEN", "Night-Shift --purge is forbidden in unattended mode.")
+        if is_worker and _WORKER_FORK_CMD_RE.search(cand):
+            return _deny_night("NIGHT_WORKER_FORK_FORBIDDEN", "Night worker (max_child_spawns=0) cannot spawn child workers or start night orchestrator.")
+        if _MAIN_BRANCH_CMD_RE.search(cand):
+            return _deny_night("NIGHT_MAIN_BRANCH_DENIED", "Night-Shift cannot operate on main/master; use branch night/<queue_id>.")
+        if _PROMOTE_CLI_RE.search(cand):
+            return _check_promote_night_constraints(project_root, None, None)
     return None
 
 

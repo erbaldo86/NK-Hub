@@ -376,10 +376,13 @@ def _pregate_is_reparse(path_str: str) -> bool:
         return getattr(exc, "errno", None) != errno.ENOENT
 
 
-def _pregate_hits_env_prefix(low: str, env: Optional[Mapping[str, str]] = None) -> bool:
+def _pregate_hits_env_prefix(
+    low: str, env: Optional[Mapping[str, str]] = None, *, os_name: Optional[str] = None,
+) -> bool:
     eff_env = os.environ if env is None else env
+    eff_os = os.name if os_name is None else os_name
     cands = [eff_env.get(k, "").strip() for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")]
-    if os.name != "nt":
+    if eff_os != "nt":
         cands.extend(("/tmp", "/var/tmp"))
     for ev in cands:
         if not ev:

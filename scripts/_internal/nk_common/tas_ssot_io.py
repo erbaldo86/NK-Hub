@@ -73,17 +73,14 @@ def reconfigure_stdio_utf8() -> None:
                 pass
 
 
-def parse_deleted_files_manifest(manifest_path: Union[str, Path]) -> List[str]:
-    """Valida e carica .deleted_files.json in modalita strict fail-closed."""
-    p = Path(manifest_path)
-    if not p.exists():
-        return []
-    if not p.is_file():
-        raise ValueError(f"Percorso manifest .deleted_files.json non valido: {p}")
+def parse_deleted_files_manifest_bytes(
+    raw_bytes: bytes, *, manifest_label: Union[str, Path] = ".deleted_files.json",
+) -> List[str]:
+    """Valida e parsa i byte di .deleted_files.json in modalita strict fail-closed senza ri-leggere disco."""
     try:
-        raw = json.loads(p.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Errore parsing JSON .deleted_files.json ({p}): {exc}") from exc
+        raw = json.loads(bytes(raw_bytes).decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Errore parsing JSON .deleted_files.json ({manifest_label}): {exc}") from exc
     if isinstance(raw, list):
         items = raw
     elif isinstance(raw, dict) and isinstance(raw.get("deleted_files"), list):
@@ -97,6 +94,20 @@ def parse_deleted_files_manifest(manifest_path: Union[str, Path]) -> List[str]:
         if norm_item := item.strip():
             cleaned.append(norm_item)
     return cleaned
+
+
+def parse_deleted_files_manifest(manifest_path: Union[str, Path]) -> List[str]:
+    """Valida e carica .deleted_files.json in modalita strict fail-closed."""
+    p = Path(manifest_path)
+    if not p.exists():
+        return []
+    if not p.is_file():
+        raise ValueError(f"Percorso manifest .deleted_files.json non valido: {p}")
+    try:
+        raw_bytes = p.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Errore lettura .deleted_files.json ({p}): {exc}") from exc
+    return parse_deleted_files_manifest_bytes(raw_bytes, manifest_label=p)
 
 
 def _safe_int_attr(elem: ET.Element, attr: str) -> int:

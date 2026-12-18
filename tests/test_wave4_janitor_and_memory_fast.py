@@ -228,19 +228,19 @@ def test_w4_janitor_cli_safety_locks_ads_online_and_external(tmp_path: Path) -> 
 
 def test_w4_temp_gc_prefixes_cabina_ports_and_capsule(tmp_path: Path) -> None:
     """Copre temp_gc (+4 prefissi, skipped_locked), porte Cabina e priorita handoff_capsule."""
-    assert {"nk_2pc_posix_locks", "nk_cache", "nk_parallel", "nk_locks"}.issubset(set(tgc._ORPHAN_TEMP_DIR_PREFIXES))
-    assert {"nk_hooks", "nk_2pc_wal", "nk_bootstrap", "nk_diagnostics"}.issubset(tgc._ACTIVE_PROTECTED_TEMP_DIRS)
+    assert {"nk_mem_cache", "nk_heal_snapshots", "nk_2pc_staging_quarantine"}.issubset(set(tgc._ORPHAN_TEMP_DIR_PREFIXES))
+    assert {"nk_hooks", "nk_2pc_wal", "nk_bootstrap", "nk_diagnostics", "nk_2pc_posix_locks", "nk_cache", "nk_parallel"}.issubset(tgc._ACTIVE_PROTECTED_TEMP_DIRS)
 
     tmp_r, repo = tmp_path / "troot", tmp_path / "repo"
     (repo / ".staging" / "lanes").mkdir(parents=True)
-    cache_d, sb_d = tmp_r / "nk_cache", tmp_r / "nk_sandbox_w4"
+    cache_d, sb_d = tmp_r / "nk_mem_cache", tmp_r / "nk_sandbox_w4"
     cache_d.mkdir(parents=True)
     sb_d.mkdir(parents=True)
     old_ts = time.time() - 48.0 * 3600.0
     os.utime(cache_d, (old_ts, old_ts))
     os.utime(sb_d, (old_ts, old_ts))
     gc_res = tgc.gc_stale_temp_artifacts(repo, max_age_hours=24.0, temp_root=tmp_r, dry_run=True)
-    assert ("nk_cache" in gc_res["orphan_temp_removed"], "nk_sandbox_w4" in gc_res["sandboxes_removed"], isinstance(gc_res["skipped_locked"], list)) == (True, True, True)
+    assert ("nk_mem_cache" in gc_res["orphan_temp_removed"], "nk_sandbox_w4" in gc_res["sandboxes_removed"], isinstance(gc_res["skipped_locked"], list)) == (True, True, True)
     assert {8001, 8002, 8007}.issubset(set(TARGET_PORTS))
     assert {8001, 8002, 8007}.issubset(set(_load_cabina_ports(Path("."))))
 
@@ -314,12 +314,12 @@ def test_w4_temp_gc_periodic_ttl_clamp_and_skipped_locked(tmp_path: Path) -> Non
     f_hook.write_text("{}", encoding="utf-8")
     ten_h_ago = time.time() - 10.0 * 3600.0
     os.utime(f_hook, (ten_h_ago, ten_h_ago))
-    res = tgc.maybe_run_periodic_temp_gc(repo, stamp_d, max_age_hours=1.0, dry_run=True)
+    res = tgc.maybe_run_periodic_temp_gc(repo, stamp_d, max_age_hours=1.0, dry_run=True, temp_root=tmp_r)
     assert res is not None and f_hook.is_file()
     locked: List[str] = []
     tgc._apply_prefix_dir_removal(tmp_path / "no_dir", 0.0, 1.0, False, skipped_locked=locked)
     assert locked == []
-    assert tgc.maybe_run_periodic_temp_gc(repo, stamp_d, max_age_hours=24.0, dry_run=False) is not None
+    assert tgc.maybe_run_periodic_temp_gc(repo, stamp_d, max_age_hours=24.0, dry_run=False, temp_root=tmp_r) is not None
 
 
 def test_w4_janitor_move_retry_scan_git_corrupt_cabina_and_hygiene_due(tmp_path: Path) -> None:
@@ -341,7 +341,9 @@ def test_w4_janitor_move_retry_scan_git_corrupt_cabina_and_hygiene_due(tmp_path:
     bad_cab = tmp_path / "bad_cab.json"
     bad_cab.write_text("{corrupt", encoding="utf-8")
     assert jan.load_cabina_allowlist(tmp_path, bad_cab) == jan.DEFAULT_ALLOWLIST
-    assert jan._validate_loopback_ls("http://localhost:53604/rpc") == "http://127.0.0.1:53604"
+    assert jan._validate_loopback_ls("http://localhost:53604") == "http://localhost:53604"
+    with pytest.raises(ValueError):
+        jan._validate_loopback_ls("http://localhost:53604/rpc")
 
     app_r = tmp_path / "app_sweep"
     app_r.mkdir()
@@ -371,15 +373,17 @@ def test_w4_janitor_deferred_probes_git_skip_and_purge_corrupt(tmp_path: Path) -
     ag = _make_fake_ag_dir(tmp_path, [(str(uuid.uuid4()), old_ts), (str(uuid.uuid4()), old_ts)])
     store: Dict[str, Dict[str, Any]] = {}
     srv, addr, _ = _start_mock_ls(store, token="tok_def")
-    deg = jan.run_chat_archival(ag_dir=ag, max_age_days=15.0, max_unlisted_probes=1, env={"ANTIGRAVITY_LS_ADDRESS": addr, "ANTIGRAVITY_CSRF_TOKEN": "tok_def"})
-    srv.shutdown()
+    try:
+        deg = jan.run_chat_archival(ag_dir=ag, max_age_days=15.0, max_unlisted_probes=1, env={"ANTIGRAVITY_LS_ADDRESS": addr, "ANTIGRAVITY_CSRF_TOKEN": "tok_def"})
+    finally:
+        srv.shutdown()
     assert deg["disk_unlisted_older_deferred"] == 1
 
     git_app, q_c = tmp_path / "git_app", tmp_path / "q_corrupt"
     (git_app / ".git").mkdir(parents=True)
     (git_app / ".git" / "ignored.py").write_text("X = 1\n", encoding="utf-8")
     os.utime(git_app / ".git" / "ignored.py", (old_ts, old_ts))
-    assert jan.scan_stale_app_artifacts(tmp_path, sweep_data={}, allowlist=(), scan_dirs=[git_app])[0] == []
+    assert jan.scan_stale_app_artifacts(tmp_path, sweep_data={}, allowlist=(), scan_dirs=[git_app], run_git_fn=lambda _d: set())[0] == []
 
     bad_batch = q_c / "batch_bad"
     bad_batch.mkdir(parents=True)
@@ -464,4 +468,58 @@ def test_w4_night_queue_cli_subcommands_inproc(tmp_path: Path) -> None:
         nnq_cli.main([*base, "--archive"]),
     ]
     assert rcs == [1, 0, 0, 0, 0, 0, 0, 1, 0] and any(rep_d.glob("MORNING_REPORT_*.md"))
+
+
+def test_w55_janitor_restore_confinement_ttl_gc_and_combined_runner(tmp_path: Path) -> None:
+    """[Wave-R5.5] restore_quarantine blocca Online/, gc_localappdata pulisce grant scaduti, platform_runner combina cleanup."""
+    import platform_runner as pr
+    from types import SimpleNamespace
+
+    q_root = tmp_path / "q_online"
+    qid = "batch_onl"
+    pay_dir = q_root / qid / "payload"
+    pay_dir.mkdir(parents=True)
+    p_file = pay_dir / "0000_x.py"
+    p_file.write_text("X = 1\n", encoding="utf-8")
+    p_sha = hashlib.sha256(p_file.read_bytes()).hexdigest()
+    onl_dst = tmp_path / "NK Proget" / "Online" / "Site" / "x.py"
+    (q_root / qid / "restore_manifest.json").write_text(
+        json.dumps({"id": qid, "items": [{"src": str(onl_dst), "dst": str(p_file), "sha256": p_sha}]}), encoding="utf-8",
+    )
+    rst_err = jan.restore_quarantine(qid, q_root)
+    assert rst_err["passed"] is False and "Forbidden" in rst_err["error"]
+
+    la_sim = tmp_path / "la_sim" / "nk_hub"
+    (la_sim / "seals").mkdir(parents=True)
+    (la_sim / "seals" / "keep.seal").write_text("ok", encoding="utf-8")
+    (la_sim / "governance_hmac.key").write_bytes(b"k" * 32)
+    (la_sim / "grants" / "prot_h123456").mkdir(parents=True)
+    (la_sim / "grants" / "prot_h123456" / "exp.json").write_text(json.dumps({"expires_at": time.time() - 90000.0}), encoding="utf-8")
+    (la_sim / "grants" / "prot_h123456" / "live.json").write_text(json.dumps({"expires_at": time.time() + 3600.0}), encoding="utf-8")
+    (la_sim / "ledgers" / "orph_h123456").mkdir(parents=True)
+    (la_sim / "ledgers" / "orph_h123456" / "l.jsonl").write_text("{}\n", encoding="utf-8")
+    (la_sim / "queues" / "runn_h123456").mkdir(parents=True)
+    (la_sim / "queues" / "runn_h123456" / "active_queue.json").write_text(json.dumps({"status": "RUNNING"}), encoding="utf-8")
+    old_t = time.time() - 10 * 86400.0
+    os.utime(la_sim / "ledgers" / "orph_h123456" / "l.jsonl", (old_t, old_t))
+    os.utime(la_sim / "ledgers" / "orph_h123456", (old_t, old_t))
+    os.utime(la_sim / "queues" / "runn_h123456" / "active_queue.json", (old_t, old_t))
+    os.utime(la_sim / "queues" / "runn_h123456", (old_t, old_t))
+
+    gc_res = jan.gc_localappdata_nk_hub(local_appdata_root=la_sim, max_age_hours=24.0, dry_run=False, protected_repo_hashes={"prot_h123456"})
+    assert "grants/prot_h123456/exp.json" in gc_res["expired_grants_removed"]
+    assert "ledgers/orph_h123456" in gc_res["orphan_state_dirs_removed"]
+    assert (la_sim / "grants" / "prot_h123456" / "live.json").is_file()
+    assert (la_sim / "queues" / "runn_h123456" / "active_queue.json").is_file()
+    assert (la_sim / "seals" / "keep.seal").is_file() and (la_sim / "governance_hmac.key").is_file()
+
+    seen: List[str] = []
+    orig_iso, orig_cln = pr._run_pytest_isolated_cli, pr.run_cleanup_dev_servers_cli
+    try:
+        pr._run_pytest_isolated_cli = lambda _a: (seen.append("iso"), 0)[1]
+        pr.run_cleanup_dev_servers_cli = lambda _a: (seen.append("cln"), 0)[1]
+        rc_combo = pr._dispatch_submode_cli(SimpleNamespace(pytest_isolated=True, cleanup_dev_servers=True, lease_op=None, json=True))
+    finally:
+        pr._run_pytest_isolated_cli, pr.run_cleanup_dev_servers_cli = orig_iso, orig_cln
+    assert (rc_combo, seen) == (0, ["iso", "cln"])
 

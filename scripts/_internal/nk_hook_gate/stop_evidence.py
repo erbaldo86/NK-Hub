@@ -13,7 +13,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common import DEFAULT_MILESTONE_ID, PLACEHOLDER_MILESTONES
 from _internal.nk_common.nvme_storage_guards import has_scoped_active_wal
-from _internal.nk_common.transcript_guards import is_verified_compaction, wal_bucket_hash  # noqa: F401
+from _internal.nk_common.transcript_guards import (  # noqa: F401
+    extract_actual_tokens_from_record,
+    is_logical_step_record,
+    is_verified_compaction,
+    wal_bucket_hash,
+)
 from _internal.nk_hook_gate.cli_dispatch import _match_candidate_hub_root, _resolve_proj_root_path  # noqa: F401
 from _internal.nk_hook_gate.constants import _SAFE_CONV_ID_RE, _SCRIPT_DIR, _WORKSPACE_ROOT
 from _internal.nk_hook_gate.json_io import (  # noqa: F401
@@ -50,19 +55,8 @@ def _stop_extract_pair(mapping: Dict[str, Any], k_in: str, k_cr: str) -> Optiona
 
 
 def _stop_extract_tokens(rec: Dict[str, Any]) -> Optional[int]:
-    """Estrae input/prompt + cache_read/cached tokens con fallback sicuro e rifiuto bool."""
-    mappings: List[Dict[str, Any]] = [rec]
-    for sub_k in ("usage", "usageMetadata", "usage_metadata"):
-        if isinstance(sub := rec.get(sub_k), dict):
-            mappings.append(sub)
-    for mapping in mappings:
-        for k_in, k_cr in (("input_tokens", "cache_read_tokens"), ("promptTokenCount", "cachedContentTokenCount")):
-            if (pair_val := _stop_extract_pair(mapping, k_in, k_cr)) is not None:
-                return pair_val
-        for key in ("actual_context_tokens", "context_tokens", "prompt_tokens"):
-            if (val := _stop_vint(mapping.get(key))) is not None:
-                return val
-    return None
+    """Delega l'estrazione token transcript al parser canonico nk_common.transcript_guards (1x)."""
+    return extract_actual_tokens_from_record(rec)
 
 
 def _stop_scan_lines_for_metrics(
@@ -90,7 +84,8 @@ def _stop_scan_lines_for_metrics(
             steps = 0
             tokens = 0
             continue
-        steps += 1
+        if is_logical_step_record(rec):
+            steps += 1
         tok = _stop_extract_tokens(rec)
         if tok is not None:
             tokens = tok

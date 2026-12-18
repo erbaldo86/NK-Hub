@@ -43,9 +43,12 @@ from _internal.nk_common.oracle_lock import (  # noqa: E402
 from _internal.nk_night_queue import (  # noqa: E402
     DEFAULT_JOB_TIMEOUT_S,
     MAX_SPAWNS_PER_BATCH,
+    MODE_A_MAX_JOBS,
     LSUnreachableError,
     NightForkBombError,
     assert_not_night_worker,
+    authorize_overnight_grant,
+    ensure_night_branch_checkout,
     handle_mode_a_step,
     run_mode_b_batch,
     select_queue_mode,
@@ -77,10 +80,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true", help="Resume paused queue")
     p.add_argument("--stop", action="store_true", help="Write STOP_QUEUE sentinel and halt queue")
     p.add_argument("--clear-stop", action="store_true", help="Remove STOP_QUEUE sentinel")
+    p.add_argument("--authorize-overnight", action="store_true", help="Issue TIER_B_OVERNIGHT grant for session")
+    p.add_argument("--checkout-night-branch", action="store_true", help="Checkout night/<queue_id> branch")
     p.add_argument("--archive", action="store_true", help="Archive terminal queue to queue_archives/")
-    p.add_argument("--report", action="store_true", help="Write MORNING_REPORT_<YYYYMMDD>.md")
+    p.add_argument("--report", action="store_true", help="Write MORNING_REPORT_<YYYYMMDD>_<queue_id>.md")
     p.add_argument("--queue-id", type=str, default="")
     p.add_argument("--conv-id", type=str, default="")
+    p.add_argument("--project-id", type=str, default="")
+    p.add_argument("--environment-id", type=str, default="")
     p.add_argument("--jobs-json", type=str, default="[]")
     p.add_argument("--branch", type=str, default="")
     p.add_argument("--job-timeout-s", type=int, default=DEFAULT_JOB_TIMEOUT_S)
@@ -122,12 +129,19 @@ def _handle_run(args: argparse.Namespace, repo_root: Path, conv_id: str) -> Dict
     q_st = load_queue_state(repo_root, conv_id or None)
     if q_st is None:
         return {"status": "ERROR", "reason": "queue_missing"}
-    eff_mode = select_queue_mode(q_st, zone=args.zone)
+    zone_u = str(args.zone or "Z0").strip().upper()
+    cfg_mode = str(q_st.get("mode") or "AUTO").strip().upper()
+    pending = q_st.get("pending_lanes") or ()
+    eff_cid = conv_id or q_st["conv_id"]
+    if cfg_mode != "B" and len(pending) <= MODE_A_MAX_JOBS:
+        return handle_mode_a_step(repo_root, eff_cid, q_st, zone=zone_u)
+    eff_mode = select_queue_mode(q_st, zone=zone_u)
     if eff_mode == "A":
-        return handle_mode_a_step(repo_root, conv_id or q_st["conv_id"], q_st, zone=args.zone)
+        return handle_mode_a_step(repo_root, eff_cid, q_st, zone=zone_u)
     r_dir = Path(args.report_dir) if args.report_dir.strip() else None
     return run_mode_b_batch(
-        repo_root, conv_id or q_st["conv_id"], model=args.model, poll_interval_s=args.poll_interval_s, report_dir=r_dir,
+        repo_root, eff_cid, model=args.model, project_id=args.project_id, environment_id=args.environment_id,
+        poll_interval_s=args.poll_interval_s, report_dir=r_dir,
     )
 
 
@@ -145,6 +159,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             res = {"status": "STOPPED", "queue_state": stop_queue(repo_root, reason=args.reason or "cli_stop")}
         elif args.clear_stop:
             res = {"status": "OK", "cleared": clear_stop_queue_sentinel(repo_root)}
+        elif args.authorize_overnight:
+            if not conv_id:
+                raise ValueError("--conv-id obbligatorio per --authorize-overnight")
+            res = {"status": "OK", "grant": authorize_overnight_grant(repo_root, conv_id)}
+        elif args.checkout_night_branch:
+            q_st = load_queue_state(repo_root, conv_id or None)
+            target_br = args.branch.strip() or (q_st.get("branch") if q_st else "") or (f"night/{args.queue_id.strip()}" if args.queue_id.strip() else "")
+            res = {"status": "OK", "branch": ensure_night_branch_checkout(repo_root, target_br)}
         elif args.init:
             res = _handle_init(args, repo_root, conv_id)
         elif args.resume:

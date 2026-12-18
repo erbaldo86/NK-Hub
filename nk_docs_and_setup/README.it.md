@@ -4,7 +4,7 @@
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
 ![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-995%2F995_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigazione:** **[Italiano (Attivo)](README.it.md)** · **[English](README.md)** · [Come Funziona](#quick-start-it) · [Esempio Pratico (L0)](#example-it) · [Perché Usarlo](#why-it) · [Setup in 3 Passi](#setup-it) · [Approfondimento Tecnico](#deep-dive-it) · [Guida ZIP](GUIDA_INSTALLAZIONE.md) · [Mappa](00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](../nk_genome/PATCH_NOTES.md)
@@ -74,7 +74,7 @@ NK Hub sposta questo carico nell'ambiente locale. Grazie a **L0 e all'orchestraz
 <a id="setup-it"></a>
 ## 4. Installazione in 3 Passi
 
-1. **Scompatta [`NK_Hub_OneClick_Package.zip`](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** nella cartella `<workspace>/` desiderata (vedi [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md)).
+1. **Clona [`NK-Hub`](https://github.com/erbaldo86/NK-Hub)** nella cartella `<workspace>/NK_Hub` desiderata (vedi [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md)).
 2. **Avvia lo script di configurazione** da terminale dentro `NK_Hub/`: `.\nk_docs_and_setup\install.ps1` (Windows) oppure `bash ./nk_docs_and_setup/install.sh` (Linux/macOS).
 3. **Apri [`Antigravity.code-workspace`](Antigravity.code-workspace)** in Google Antigravity 2.0 e digita **`"avvia nk hub"`** (oppure **`"avvia generation"`**).
 
@@ -90,10 +90,10 @@ flowchart LR
     R -->|"R0 / DIRECT_RO"| RO["NK-Specifier-Agent / NK-RSI-Auditor RO"]
     R -->|"R1 / FAST_LOCAL"| FB["Corsia Isolata .staging/lanes/ (<= 250 LOC)"]
     R -->|"R2..R4 / ORCHESTRATED"| SW["4 Agenti Single-SSOT + 6 Skill Canoniche"]
-    SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Lock + EX-06"]
+    SW --> AU["Layer-1 Lean Kernel v4.3 + Layer-2 Blind Panel + 3 Lock + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 prove)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0044 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 Autonomia `S-OMEGA v2.0`, TCB `nk-gate` e Sigillo `EX-06`
@@ -124,11 +124,11 @@ Tutti i `4` sub-agenti foglia mantengono `enable_subagent_tools: false` ed `enab
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](../.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` Gate `CRV 6.0`, `1:1`, `3` lock `SHA-256` & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](../.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | Genoma `3-Tier`, [`PATCH_NOTES.md`](../nk_genome/PATCH_NOTES.md), `Handoff V2`, memoria `RRF` |
 
-### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`938/938`) e `SSOT`
+### 5.4 Inventario `scripts/`, Certificazione `Grid-7` (`995/995`) e `SSOT`
 
-* **Inventario (`19` script indicizzati, `204` `.py <= 600` LOC):** `16` facciate CLI (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py` e `2` schemi `L0` in [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` cicli Tarjan).
-* **Certificazione `Grid-7` Schema `v4.2` (`938/938` test su `57` `.py`):** `857` fast + `81` integration su floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contratti, `7/7` cap `T2`, `17.76s` fast / `26.92s` non-cov / `31.04s` cov `<= 60.0s`, `93.44%` stmt, `87.60%` branch, `91.75%` comb, `monkeypatch_density 0.4984 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0039` in [`DECISIONS.md`](../DECISIONS.md) e CI `4/4` verde (`0` errori, `0` warning) in [ci.yml](../.github/workflows/ci.yml).
+* **Inventario (`23` script indicizzati, `212` `.py` in `scripts/` `<= 600` LOC top-level):** [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` cicli Tarjan) con `19` facciate CLI (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_janitor.py`, `nk_night_queue.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `rsi_loop.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py`, `_hook_inline_helpers.py` e `2` schemi `L0`.
+* **Certificazione `Grid-7` Schema `v4.3` (`995/995` test su `55` file di test):** run isolato NVMe + coverage in `42.25s` (`<= 120.0s` Win / `<= 60.0s` Linux), `92.46%` stmt, `86.22%` true branch, `90.64%` combined, `monkeypatch_density 0.4332 <= 0.45`, `0` script non mappati, `q_v2 = 100.0`, `g_hard = 1`, `ADR-0001..ADR-0044` in [`DECISIONS.md`](../DECISIONS.md) e CI single-run cross-OS (`ubuntu-latest` + `windows-latest`) in [ci.yml](../.github/workflows/ci.yml).
 * **Regole SSOT:** [`.agents/AGENTS.md`](../.agents/AGENTS.md), [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md), [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md) e profili `generation` (`1.200` tok) / `standard` (`350` tok) in [`tensor_rsi_v3.json`](../nk_genome/configs/tensor_rsi/tensor_rsi_v3.json).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0044`*

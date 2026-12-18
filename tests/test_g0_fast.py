@@ -1924,7 +1924,7 @@ def test_c072_c078_sgs_l0_hmac_and_ttl_helpers() -> None:
     assert (sgs._extract_valid_grant_times({"issued_at": 10.0, "expires_at": 5.0}, 12.0), sgs._extract_valid_grant_times({"issued_at": 10.0, "expires_at": 20.0}, -1.0), sgs._check_grant_ttl({"issued_at": 10.0, "expires_at": 200.0}, 60, 100.0)) == (None, None, "grant_expired")
     assert sgs._check_grant_fields({**base_f, "l0_brief_id": None, "issued_at": 10.0, "expires_at": 50.0}, "c", "h", None, 20.0, expected_brief_id="IB-20261212-AAAAAA") == "brief_id_mismatch"
     assert sgs._check_grant_fields({**base_f, "plan_sha256": "a" * 64, "issued_at": 10.0, "expires_at": 50.0}, "c", "h", "a" * 64, 20.0) is None
-    assert sgs._resolve_valid_grant_or_reissue(Path("."), "c", "a" * 64, {"grant": {"l0_brief_id": "IB-1"}}, None, None, None)["grant"]["l0_brief_id"] == "IB-1"
+    assert sgs._resolve_valid_grant_or_reissue(Path("."), "c", "h" * 12, "a" * 64, {"grant": {"l0_brief_id": "IB-1"}}, None, None, None)["grant"]["l0_brief_id"] == "IB-1"
 
 
 def test_c005_c072_oracle_lock_and_autonomous_queue(tmp_path: Path) -> None:

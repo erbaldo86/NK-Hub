@@ -360,3 +360,42 @@ def test_ws1_release_packager_excludes_ex06_secrets_and_is_deterministic(tmp_pat
     for name in names:
         assert not name.endswith(".hmac.json") and not name.endswith(".key")
         assert "session_anchor.jsonl" not in name and "/sessions/" not in name
+
+
+def test_w55_tcb_closure_gov_lock_fail_closed_and_strict_json(tmp_path: Path) -> None:
+    """[Wave-R5.5] Chiusura TCB subpackage TIER_C, fail-closed gov_lock su HUB e JSON strict."""
+    import nk_hook_gate as hg
+    from _internal.nk_hook_gate import json_io as jio
+    from _internal.win32_2pc_engine.hooks_canary_validator import _item_has_valid_ro_pretooluse
+    from _internal.win32_2pc_engine.tier_classifier import classify_staging_tier
+
+    tcb_subs = [
+        "scripts/_internal/builder_mutation_gate/__init__.py",
+        "scripts/_internal/nk_session_handoff/registry_core.py",
+        "scripts/_internal/nk_session_bootstrap/bootstrap.py",
+        "scripts/_internal/vibe_sprint_router/router_core.py",
+        "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+        "scripts/_internal/nk_night_queue/__init__.py",
+        "scripts/_internal/nk_janitor/__init__.py",
+    ]
+    cls_res = classify_staging_tier(_HUB_ROOT, tcb_subs)
+    assert cls_res["effective_tier"] == "TIER_C" and len(cls_res["tier_c_paths"]) == len(tcb_subs) and not cls_res["tier_b_paths"]
+
+    hub_no_lock = FakeWorkspaceBuilder.make_hub(tmp_path / "hub_missing_lock")
+    (hub_no_lock / "scripts" / "nk_sovereign_mcp.py").write_text("# mcp\n", encoding="utf-8")
+    (hub_no_lock / ".agents" / "plugins" / "nk-gate").mkdir(parents=True, exist_ok=True)
+    (hub_no_lock / ".agents" / "plugins" / "nk-gate" / "hooks.json").write_text("{}", encoding="utf-8")
+    assert hg_cd._verify_session_governance_lock(hub_no_lock) == (False, "governance_lock_missing")
+
+    for bad_js in ('{"a": 1, "a": 2}', '{"x": NaN}', '{"x": Infinity}'):
+        with pytest.raises(ValueError):
+            jio._loads_strict_hook_json(bad_js)
+        assert hg_cd._parse_stdin_text_payload(bad_js)[1] is True
+
+    assert _item_has_valid_ro_pretooluse({"matcher": "fake_read_file|grep_search_x", "command": "python scripts/nk_hook_gate.py"}) is False
+    (hub_no_lock / ".staging" / "lanes" / "l_stop").mkdir(parents=True, exist_ok=True)
+    (hub_no_lock / "STOP_QUEUE").write_text("halt\n", encoding="utf-8")
+    assert hg._inline_has_stop_queue_or_night(str(hub_no_lock), "cid_stop_chk") is True
+
+    import nk_sovereign_mcp as smcp
+    assert set(smcp._EXTRA_TCB_REPO_FILES) == set(gs.GOV_LOCK_EXTRA_REPO_FILES)

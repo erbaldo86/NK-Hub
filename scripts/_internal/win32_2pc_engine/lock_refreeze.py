@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common import NK_LOCK_FILENAMES
-from _internal.nk_common.governance_seal import write_governance_lock_seal
+from _internal.nk_common.governance_seal import resolve_temp_only_env_override, write_governance_lock_seal
 from _internal.nk_common.io import atomic_write_json, canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex, no_dup_pairs_hook
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, repo_path_hash12, resolve_local_appdata_dir
 from _internal.nk_common.oracle_lock import (
@@ -99,6 +99,11 @@ def _map_oracle_lock_key(root: Path, clean_rel: str) -> Optional[str]:
     return None
 
 
+_GOV_EXTRA_MAP_NC: Dict[str, str] = {
+    (p.lower() if os.name == "nt" else p): p for p in GOV_LOCK_EXTRA_REPO_FILES
+}
+
+
 def _map_rel_to_lock_keys(root: Path, rel_posix: str) -> Dict[str, str]:
     clean = _normalize_rel(rel_posix)
     if not clean or _has_unsafe_rel_parts(clean) or _is_ignored_rel(clean):
@@ -106,8 +111,12 @@ def _map_rel_to_lock_keys(root: Path, rel_posix: str) -> Dict[str, str]:
     mapped: Dict[str, str] = {}
     if (o_key := _map_oracle_lock_key(root, clean)) is not None:
         mapped["oracle_lock.json"] = o_key
-    if (clean.lower().startswith("scripts/") and len(clean) > 8) or f"../{clean}" in GOV_LOCK_EXTRA_REPO_FILES:
-        mapped["governance_lock.json"] = f"../{clean}" if f"../{clean}" in GOV_LOCK_EXTRA_REPO_FILES else clean[8:]
+    extra_cand = f"../{clean}"
+    extra_lookup = extra_cand.lower() if os.name == "nt" else extra_cand
+    if canonical_extra := _GOV_EXTRA_MAP_NC.get(extra_lookup):
+        mapped["governance_lock.json"] = canonical_extra
+    elif clean.lower().startswith("scripts/") and len(clean) > 8:
+        mapped["governance_lock.json"] = clean[8:]
     return mapped
 
 
@@ -393,10 +402,11 @@ def _assert_no_reparse_snap(paths: Sequence[Path]) -> None:
 
 
 def _resolve_repo_snapshot_root(root: Union[str, Path]) -> Tuple[Path, str]:
-    env_dir = os.environ.get("NK_ROLLBACK_SNAPSHOTS_DIR", "").strip()
-    base = Path(env_dir).expanduser() if env_dir else (resolve_local_appdata_dir() / "nk_hub" / "rollback_snapshots")
+    res_root = Path(root).resolve()
+    env_p = resolve_temp_only_env_override("NK_ROLLBACK_SNAPSHOTS_DIR", repo_root=res_root)
+    base = env_p if env_p is not None else (resolve_local_appdata_dir() / "nk_hub" / "rollback_snapshots")
     _assert_no_reparse_snap((base.parent, base))
-    h12 = repo_path_hash12(Path(root).resolve())
+    h12 = repo_path_hash12(res_root)
     snap_root = base.resolve() / h12
     _assert_no_reparse_snap((snap_root.parent, snap_root))
     return snap_root, h12

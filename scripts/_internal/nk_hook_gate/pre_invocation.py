@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.transcript_guards import is_logical_step_record  # noqa: F401
 from _internal.nk_hook_gate.pre_invocation_anchors import _load_acs_thresholds
 from _internal.nk_hook_gate.pre_invocation_l0 import _check_l0_gate_one_shot, _read_last_user_prompt
 from _internal.nk_hook_gate.pre_invocation_state import (  # noqa: F401
@@ -61,38 +62,6 @@ def _apply_backscan_compaction(state: Dict[str, Any], comp_offset: int, committe
         state["compaction_epoch"] = max(1, int(state.get("compaction_epoch", 0)))
         if earliest_post_tokens > 0 and int(state.get("epoch_baseline_tokens", 0)) == 0:
             state["epoch_baseline_tokens"] = earliest_post_tokens
-
-
-_NON_STEP_TYPES = frozenset({
-    "GENERIC", "SYSTEM_MESSAGE", "TOOL_RESULT", "TOOL_OUTPUT", "TOOL_RESPONSE",
-    "THOUGHT", "PROGRESS", "HEARTBEAT", "METADATA", "CHECKPOINT", "COMPACTION",
-    "CONTEXT_COMPACTION", "CONTEXT_SUMMARY",
-})
-_NON_STEP_SOURCES = frozenset({"SYSTEM", "SYSTEM_SDK", "HOOK", "TOOL"})
-_LOGICAL_STEP_TYPES = frozenset({"PLANNER_RESPONSE", "USER_INPUT", "MODEL_RESPONSE", "USER_MESSAGE"})
-_LOGICAL_STEP_ROLES = frozenset({"user", "assistant", "model"})
-_LOGICAL_STEP_SOURCES = frozenset({"MODEL", "USER", "USER_EXPLICIT", "ASSISTANT"})
-_FALLBACK_STEP_KEYS = (
-    "input_tokens", "prompt_tokens", "promptTokenCount", "context_tokens",
-    "actual_context_tokens", "usage", "token_usage", "usageMetadata",
-    "usagemetadata", "usage_metadata", "content", "text", "tool_calls",
-)
-
-
-def is_logical_step_record(rec: Any) -> bool:
-    """True solo per record di turno logico utente/modello escludendo GENERIC/SYSTEM/CHECKPOINT."""
-    if not isinstance(rec, dict):
-        return False
-    typ = str(rec.get("type") or "").strip().upper()
-    src = str(rec.get("source") or "").strip().upper()
-    role = str(rec.get("role") or "").strip().lower()
-    if typ in _NON_STEP_TYPES or (not typ and src in _NON_STEP_SOURCES):
-        return False
-    if typ in _LOGICAL_STEP_TYPES or role in _LOGICAL_STEP_ROLES:
-        return True
-    if not typ:
-        return src in _LOGICAL_STEP_SOURCES or any(k in rec for k in _FALLBACK_STEP_KEYS)
-    return False
 
 
 def _inspect_backscan_line(stripped: bytes) -> Tuple[bool, Optional[int], bool]:

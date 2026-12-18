@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -13,7 +14,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from _internal.nk_common import DEFAULT_MILESTONE_ID, VERSION, load_deleted_files
 from _internal.nk_common.catalog import get_skill_mode_map, get_skill_routing_rules
 from _internal.nk_common.host_adapter import resolve_host_global_config_dir
-from _internal.nk_common.io import atomic_write_json, atomic_write_text
+from _internal.nk_common.io import atomic_write_json, atomic_write_text, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_session_handoff.cli import rehydrate_manifest_from_shards
@@ -408,7 +409,7 @@ class NKRegistryIndexer:
             self.workspace_root, self.stage_dir, self._load_staging_deleted_paths(), include_tests=False
         )
         idx_dst = (self.stage_dir if w_stg else self.workspace_root) / "nk_tracking" / "internal_integrity_index.json"
-        compact_json = json.dumps(idx_p, separators=(",", ":"), ensure_ascii=False) + "\n"
+        compact_json = json.dumps(idx_p, indent=2, ensure_ascii=False) + "\n"
         ok_idx, err_idx = atomic_write_text(idx_dst, compact_json)
         if not ok_idx:
             raise OSError(err_idx or f"Scrittura internal_integrity_index.json fallita su {idx_dst}")
@@ -426,7 +427,32 @@ class NKRegistryIndexer:
         if w_stg or not skp.exists() or skp.read_text(encoding="utf-8", errors="replace") != md_txt:
             atomic_write_text(skp, md_txt)
         self._write_internal_integrity_index(w_stg)
+        self._sync_genome_index_header(tgt_gen, w_stg, slim)
         return mp, skp
+
+    def _sync_genome_index_header(self, tgt_gen: Path, w_stg: bool, slim: Dict[str, Any]) -> None:
+        gidx = tgt_gen / "00_GENOME_INDEX.md"
+        if not gidx.is_file() or is_reparse_entry(gidx):
+            return
+        dec_p = self.workspace_root / "DECISIONS.md"
+        max_adr = ""
+        if dec_p.is_file():
+            adrs = re.findall(r"##\s+(ADR-\d{4})\b", dec_p.read_text(encoding="utf-8", errors="ignore"))
+            if adrs:
+                max_adr = adrs[-1]
+        sum_d = slim.get("summary") or {}
+        n_sk = int(sum_d.get("total_skills", 0) or len(slim.get("skills_index", {})))
+        n_sc = int(sum_d.get("total_scripts", 0) or len(slim.get("scripts_index", {})))
+        orig = gidx.read_text(encoding="utf-8", errors="replace")
+        upd = orig
+        if n_sk > 0 and n_sc > 0:
+            upd = re.sub(r"`\d+`\s+skill,\s+`\d+`\s+script", f"`{n_sk}` skill, `{n_sc}` script", upd)
+        if max_adr:
+            num_only = max_adr.split("-", 1)[1]
+            upd = re.sub(r"`ADR-0001\.\.(?:ADR-)?\d{4}`", lambda m: f"`ADR-0001..{max_adr}`" if "..ADR-" in m.group(0) else f"`ADR-0001..{num_only}`", upd)
+            upd = re.sub(r"`ADR-0001`\.\.`ADR-\d{4}`", f"`ADR-0001`..`{max_adr}`", upd)
+        if upd != orig and not w_stg:
+            atomic_write_text(gidx, upd)
 
     def sync(self, sync_staging: bool = False, allow_ratchet_down: bool = False) -> Dict[str, Any]:
         """Genera manifest, shard DOM-00..06, SKILL_INDEX.md e indice integrita sotto mutex."""

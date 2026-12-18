@@ -25,7 +25,25 @@ from _internal.nk_common.nvme_storage_guards import (
 GOV_MANIFEST_SCHEMA_VERSION = "gov-manifest-v2"
 GOV_SEAL_SCHEMA_VERSION = "gov-seal-v1"
 GOV_SEAL_HMAC_DOMAIN = b"nk-governance-seal-v1:"
-GOV_LOCK_EXTRA_REPO_FILES: Tuple[str, ...] = ("../.agents/plugins/nk-gate/hooks.json", "../nk_genome/configs/vibe_intake_catalog.json")
+GOV_LOCK_EXTRA_REPO_FILES: Tuple[str, ...] = (
+    "../.agents/AGENTS.md",
+    "../.agents/plugins.json",
+    "../.agents/skills.json",
+    "../.agents/plugins/nk-gate/hooks.json",
+    "../.agents/plugins/nk-gate/mcp_config.json",
+    "../.agents/plugins/nk-gate/plugin.json",
+    "../.agents/plugins/nk-gate/agents/NK-Builder-Agent.md",
+    "../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md",
+    "../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md",
+    "../.agents/plugins/nk-gate/agents/NK-Specifier-Agent.md",
+    "../.agents/rules/rsi_and_sovereign_cli.md",
+    "../.agents/rules/win32_io_and_testing.md",
+    "../.agents/workflows/nk_wave_dispatch.py",
+    "../.github/workflows/ci.yml",
+    "../nk_genome/configs/tensor_rsi/test_grid_manifest.json",
+    "../nk_genome/configs/vibe_intake_catalog.json",
+    "../pytest.ini",
+)
 FORBIDDEN_INLINE_HMAC_KEYS = frozenset({"hmac_sha256", "hmac_required", "require_hmac"})
 GOV_LOCK_KEY_MUTEX = "Local\\NK_GovernanceHmacKey"
 GOV_SEAL_MUTEX_PREFIX = "Local\\NK_GovernanceSeal"

@@ -29,6 +29,7 @@ for _cand in (_PROD_SD, _SD):
     if _cand and _cand not in sys.path and os.path.isdir(_cand):
         sys.path.insert(0, _cand)
 
+from _internal.nk_common import resolve_facade_workspace_root  # noqa: E402
 from _internal.nk_janitor import (  # noqa: E402
     DEFAULT_QUARANTINE_ROOT,
     is_hygiene_due,
@@ -40,7 +41,7 @@ from _internal.nk_janitor import (  # noqa: E402
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="NK Janitor: igiene ciclica 3-stadi e archiviazione chat")
-    p.add_argument("--root", type=str, default=".", help="Repository root NK_Hub")
+    p.add_argument("--root", type=str, default="", help="Repository root NK_Hub (default auto-resolved)")
     p.add_argument("--dry-run", action="store_true", help="Analisi in sola lettura (default)")
     p.add_argument("--quarantine", action="store_true", help="Sposta candidati in quarantena 14gg e archivia chat >15gg")
     p.add_argument("--restore", type=str, default="", help="Ripristina bit-a-bit un batch ID di quarantena")
@@ -55,6 +56,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chat-max-age-days", type=float, default=15.0)
     p.add_argument("--app-max-age-days", type=float, default=30.0)
     p.add_argument("--retention-days", type=float, default=14.0)
+    p.add_argument("--max-unlisted-probes", type=int, default=50, help="Limite probe GetConversation per chat unlisted")
+    p.add_argument("--chat-budget-sec", type=float, default=20.0, help="Budget massimo (s) per scansione chat LS")
     p.add_argument("--min-interval-hours", type=float, default=72.0)
     p.add_argument("--json", action="store_true", help="Output JSON compatto")
     return p
@@ -67,7 +70,7 @@ def _emit(payload: Dict[str, Any], as_json: bool) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entrypoint CLI NK Janitor (DOM-05)."""
     args = _build_parser().parse_args(list(argv) if argv is not None else None)
-    root = Path(args.root).resolve()
+    root = Path(args.root).resolve() if str(args.root or "").strip() else Path(resolve_facade_workspace_root(__file__)).resolve()
     q_root = Path(args.quarantine_root) if args.quarantine_root else Path(os.environ.get("NK_QUARANTINE_ROOT", "") or DEFAULT_QUARANTINE_ROOT)
     as_json = bool(args.json)
 
@@ -97,6 +100,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cabina_sweep_json=Path(args.cabina_sweep_json) if args.cabina_sweep_json else None,
         chat_max_age_days=args.chat_max_age_days,
         app_max_age_days=args.app_max_age_days,
+        retention_days=args.retention_days,
+        max_unlisted_probes=args.max_unlisted_probes,
+        chat_budget_sec=args.chat_budget_sec,
         write_stamp=bool(args.write_stamp),
     )
     _emit(res, as_json)

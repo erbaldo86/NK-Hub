@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..nk_common.host_adapter import HOST_TRANSCRIPT_FILENAME, resolve_host_brain_dir
 from ..nk_common.transcript_guards import (
     extract_actual_tokens_from_record as _shared_extract_actual_tokens,
+    is_logical_step_record as _is_logical_step_record,
     is_subagent_transcript_head as _is_tv03_subagent_transcript_head,
 )
 from . import constants as _consts
@@ -130,7 +131,7 @@ def _parse_tail_rec(stripped: bytes) -> Optional[Dict[str, Any]]:
 def _apply_tail_rec_to_state(state: _TailScanState, rec: Dict[str, Any]) -> None:
     if state.need_steps and not state.compaction_reached and _is_compaction_record_dict(rec):
         state.compaction_reached = True
-        state.compacted_steps = max(1, state.steps)
+        state.compacted_steps = state.steps
         state.compacted_post_bytes = min(state.f_size, max(1, state.post_bytes))
     if state.extract_prompt and not state.prompt_done:
         if (found_p := _consts.extract_user_prompt_from_rec(rec)) is not None:
@@ -144,10 +145,14 @@ def _consume_unified_line(state: _TailScanState, raw_ln: bytes) -> bool:
     if not (stripped := raw_ln.strip()):
         return False
     if state.need_steps and not state.compaction_reached:
-        state.steps += 1
         state.post_bytes += len(raw_ln) + 1
-    if _need_json_for_line(state, stripped) and (rec := _parse_tail_rec(stripped)) is not None:
+    need_json = _need_json_for_line(state, stripped) or (state.need_steps and not state.compaction_reached and stripped.startswith(b"{"))
+    if need_json and (rec := _parse_tail_rec(stripped)) is not None:
+        if state.need_steps and not state.compaction_reached and not _is_compaction_record_dict(rec) and _is_logical_step_record(rec):
+            state.steps += 1
         _apply_tail_rec_to_state(state, rec)
+    elif state.need_steps and not state.compaction_reached and not stripped.startswith(b"{"):
+        state.steps += 1
     return state.all_done()
 
 

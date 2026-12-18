@@ -516,7 +516,9 @@ def write_bytes_via_2pc_locked(dst: Path, raw_bytes: bytes) -> None:
     try:
         with tempfile.NamedTemporaryFile(mode="wb", dir=dst_resolved.parent, prefix=f".tmp_{dst_resolved.name}_", suffix=".tmp", delete=False) as tf:
             tmp_path = Path(tf.name)
-            tf.write(raw_bytes); tf.flush(); os.fsync(tf.fileno())
+            tf.write(raw_bytes)
+            tf.flush()
+            os.fsync(tf.fileno())
         if not TwoPhaseCommitEngine()._execute_atomic_commit(tmp_path, dst_resolved):
             raise OSError(f"Atomic commit fallito su {dst_resolved}")
     finally:

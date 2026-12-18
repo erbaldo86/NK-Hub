@@ -293,7 +293,7 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
         "NEON": {"profiles": ["neon"], "tier1_token_cap": 1200, "high_capacity": True},
         "CARBON_GEN": {"profiles": ["generation", "carbon", "argon", "carbon_gen"], "tier1_token_cap": 1200, "high_capacity": True},
         "PRO": {"profiles": ["pro"], "tier1_token_cap": 1200, "high_capacity": True},
-        "FLASH": {"profiles": ["flash"], "tier1_token_cap": 800, "high_capacity": False},
+        "FLASH": {"profiles": ["flash"], "tier1_token_cap": 350, "high_capacity": False},
         "STANDARD": {"profiles": ["standard"], "tier1_token_cap": 350, "high_capacity": False},
     },
     "policy_matrix": {
@@ -301,14 +301,14 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
             "NEON": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
             "CARBON_GEN": {"max_in_context_branches": 3, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 3, "max_rsi_iterations_code": 4, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
             "PRO": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 3, "max_rsi_iterations_micro": 2, "pytest_mode": "GRID_SELECTIVE", "recommend_compact": False, "halt_for_handoff": False},
-            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FAST_MARK_ISOLATED", "recommend_compact": False, "halt_for_handoff": False},
+            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FAST_MARK_ISOLATED", "recommend_compact": False, "halt_for_handoff": False},
             "STANDARD": {"max_in_context_branches": 2, "delegate_subagent_slices": False, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "FULL_ISOLATED_COV", "recommend_compact": False, "halt_for_handoff": False},
         },
         "Z1": {
             "NEON": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
             "CARBON_GEN": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
             "PRO": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 1200, "max_subagent_fanout": 2, "max_rsi_iterations_code": 2, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": False, "halt_for_handoff": False},
-            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 800, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
+            "FLASH": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
             "STANDARD": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 1, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False},
         },
         "Z2": {"DEFAULT": {"max_in_context_branches": 1, "delegate_subagent_slices": True, "subagent_slice_token_cap": 350, "max_subagent_fanout": 1, "max_rsi_iterations_code": 1, "max_rsi_iterations_micro": 0, "pytest_mode": "TARGETED_SLICE", "recommend_compact": True, "halt_for_handoff": False}},
@@ -544,13 +544,30 @@ def _load_ssot_acs(workspace_root: Path, allow_staging_overlay: bool = False) ->
     return _load_acs_thresholds([str(workspace_root)], allow_staging_overlay=allow_staging_overlay)
 
 
+def _read_fastguard_for_policy(conversation_id: Optional[str]) -> Dict[str, Any]:
+    from _internal.nk_common.io import is_reparse_entry
+    from _internal.nk_common.paths import get_hooks_temp_dir_common
+
+    raw_cid = str(conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or "").strip()
+    if not raw_cid or len(raw_cid) > 64 or not all(ch.isalnum() or ch in "_-" for ch in raw_cid):
+        return {}
+    fg_p = get_hooks_temp_dir_common(create=False) / f"fastguard_{raw_cid}.json"
+    if not fg_p.is_file() or is_reparse_entry(fg_p):
+        return {}
+    try:
+        parsed = json.loads(fg_p.read_text(encoding="utf-8-sig"))
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+
+
 def build_policy_cell(
     workspace_root: Union[str, Path], classified_track: ClassifiedTrackLiteral, *,
     model_tier: Optional[str] = None, acs_zone: Optional[ACSZoneLiteral] = None,
     conversation_id: Optional[str] = None, is_micro: bool = False,
     tokens_override: Optional[int] = None, steps_override: Optional[int] = None, allow_staging_overlay: bool = False,
 ) -> PolicyCell:
-    """Costruisce la PolicyCell deterministica dalla SSOT saturation_thresholds.json senza _DEFAULT_ACS."""
+    """Costruisce la PolicyCell deterministica dalla SSOT saturation_thresholds.json e fastguard_<cid>.json."""
     import hashlib
     from _internal.vibe_sprint_router.intent_track_classifier import resolve_intent_category
 
@@ -560,8 +577,10 @@ def build_policy_cell(
     raw_t = str(model_tier or os.environ.get("NK_MODEL_TIER", "") or os.environ.get("NK_MODEL_PROFILE", "") or "generation").strip().lower()
     eff_tier: ModelTierLiteral = profile_map.get(raw_t, "STANDARD")  # type: ignore[assignment]
     acs = _load_ssot_acs(root, allow_staging_overlay=allow_staging_overlay)
-    cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, {})
-    eff_zone: ACSZoneLiteral = acs_zone if acs_zone in ("Z0", "Z1", "Z2", "Z3") else ("Z3" if cur_tok >= int(acs["z3_tokens"]) or steps >= int(acs["z3_steps"]) else ("Z2" if cur_tok >= int(acs["z2_tokens"]) or steps >= int(acs["z2_steps"]) else ("Z1" if cur_tok >= int(acs["z1_tokens"]) or steps >= int(acs["z1_steps"]) else "Z0")))  # type: ignore[assignment]
+    fg_data = _read_fastguard_for_policy(conversation_id) if (tokens_override is None and steps_override is None) else {}
+    cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, fg_data)
+    spike_hit = bool(fg_data) and acs_spike_match(cur_tok, prev_tok, steps, acs, fg_data)
+    eff_zone: ACSZoneLiteral = acs_zone if acs_zone in ("Z0", "Z1", "Z2", "Z3") else ("Z3" if spike_hit or cur_tok >= int(acs["z3_tokens"]) or steps >= int(acs["z3_steps"]) else ("Z2" if cur_tok >= int(acs["z2_tokens"]) or steps >= int(acs["z2_steps"]) else ("Z1" if cur_tok >= int(acs["z1_tokens"]) or steps >= int(acs["z1_steps"]) else "Z0")))  # type: ignore[assignment]
     ctw = cfg_v3.get("classified_track_weights", {}).get(classified_track, {})
     intent_track: IntentTrackLiteral = str(ctw.get("intent_track", "DOC_TRACK" if classified_track == "DOC_SPEC" else "CODE_TRACK"))  # type: ignore[assignment]
     intent_cat = resolve_intent_category(classified_track, is_micro=is_micro)
@@ -601,6 +620,8 @@ def select_prior_signature(*, sast_critical: int = 0, tests_failed: int = 0, cc_
 def select_operator_cold_warm(history: Any, allowed_ops: Any, **kwargs: Any) -> ColdWarmDecision:
     _ = kwargs
     ops = tuple(allowed_ops)
+    if not ops:
+        raise ValueError("allowed_ops must not be empty")
     return ColdWarmDecision(
         regime="COLD", n_samples=len(history or ()), selected_operator=ops[0],
         allowed_operators=ops, predicted_accept_prob=0.5, wilson_lcb_95=0.0, ucb_score=0.5,

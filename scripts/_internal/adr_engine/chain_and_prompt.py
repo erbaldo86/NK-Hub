@@ -187,7 +187,9 @@ def verify_append_only_transition(prod_text: str, staged_text: str) -> Dict[str,
     touches_inv = _new_entries_touch_invariants(prod_res["entries"], new_entries)
     all_have_inv = bool(new_entries) and all(bool(e["invariants"]) for e in new_entries)
     valid = (len(errors) == 0) and stg_res["valid"]
-    tier_b_ok = bool(valid and append_only and all_have_inv and not _new_entries_touch_invariants(prod_res["entries"], []))
+    inv_ids = {e["adr_id"] for e in prod_res["entries"] if e["invariants"]}
+    supersedes_inv = any(sid in inv_ids for e in new_entries for sid in e["supersedes_list"])
+    tier_b_ok = bool(valid and append_only and all_have_inv and not supersedes_inv)
     return {
         "valid": valid, "append_only": append_only, "new_count": len(new_entries),
         "new_entries": new_entries, "prod_entries": prod_res["entries"],

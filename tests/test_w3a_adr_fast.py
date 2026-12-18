@@ -107,8 +107,8 @@ def test_w3a_wave2_new_invariants_empty_reject_and_qd_indent_golfing(tmp_path: P
     ])
     (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
     assert (adr_engine.evaluate_adr_invariants(tmp_path), adr_engine.main(["--append", "--id", "ADR-0041", "--title", "Empty", "--decision", "Opzioni: A vs B. Conseguenze: nessuna. Revisit-If: mai", "--root", str(tmp_path), "--json"]), adr_engine.main(["--verify", "--check-invariants", "--strict-invariants", "--root", str(tmp_path), "--json"])) == ([], 2, 0)
-    s_empty_41, _ = adr_engine.build_adr_entry_markdown("", title="Empty41", decision="Void", date="2026-12-18", adr_id="ADR-0041")
-    (tmp_path / "DECISIONS.md").write_text(s_empty_41, encoding="utf-8")
+    s_empty_99, _ = adr_engine.build_adr_entry_markdown("", title="Empty99", decision="Void", date="2026-12-18", adr_id="ADR-0099")
+    (tmp_path / "DECISIONS.md").write_text(s_empty_99, encoding="utf-8")
     assert len(adr_engine.evaluate_adr_invariants(tmp_path)) == 1
     (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
     assert (len(check_indent_golfing("def f():\n x = 1; y = 2\n", "a.py")), check_indent_golfing("def f():\n    s = 'x; y'\n    return s\n", "a.py")) == (2, [])
@@ -201,7 +201,7 @@ def test_w3a_epoch8_clade_and_cli_smoke(tmp_path: Path, capsys: pytest.CaptureFi
     (lane_dir / "DECISIONS.md").write_text(s_req, encoding="utf-8")
     assert (adr_engine.main(["--verify", "--check-invariants", "--root", str(tmp_path), "--lane-id", "l1", "--json"]), adr_engine.main(["--verify", "--root", str(tmp_path), "--lane-id", "../bad", "--json"]), adr_engine.main(["--verify", "--root", str(tmp_path / "miss"), "--json"])) == (2, 2, 2)
     (lane_dir / ".deleted_files.json").write_text(json.dumps(["DECISIONS.md"]), encoding="utf-8")
-    assert adr_engine.main(["--verify", "--check-invariants", "--root", str(tmp_path), "--lane-id", "l1", "--json"]) == 0
+    assert adr_engine.main(["--verify", "--check-invariants", "--root", str(tmp_path), "--lane-id", "l1", "--json"]) == 2
     capsys.readouterr()
     rc_ep = adr_engine.main(["--epoch", "--root", str(tmp_path), "--json"])
     assert rc_ep == 0 and json.loads(capsys.readouterr().out)["passed"] is True

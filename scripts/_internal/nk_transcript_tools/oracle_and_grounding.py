@@ -32,6 +32,7 @@ _STE100_URL_RE = re.compile(r"(?:https?://|file:///|conversation://)\S+", re.IGN
 _STE100_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$|^\s*\|[\s:\-\|]+\|\s*$")
 _STE100_HR_RE = re.compile(r"^\s*(?:-\s*-\s*-[-\s]*|\*\s*\*\s*\*[\*\s]*|_\s*_\s*_[_\s]*)$")
 _STE100_LIST_PREFIX_RE = re.compile(r"^\s*(?:>+\s*)*(?:[-*+]\s+|\d+\.\s+|#{1,6}\s+)*")
+_STE100_STRUCT_LINE_RE = re.compile(r"^\s*(?:[#>|]|[-*+]\s|\d+[.)]\s)")
 _STE100_SPACED_DASH_ALL_RE = re.compile(r" [\u2014\u2013-] ")
 _STE100_ABBREV_RE = re.compile(r"\b(es|fig|art|dott|prof|cap|sez|pag|ecc|vs|v|n|cfr)\.", re.IGNORECASE)
 _STE100_IDENTIFIER_DOT_RE = re.compile(r"(?<=\w)\.(?=\w)")
@@ -231,26 +232,54 @@ def _advance_ste100_block_state(
     return False, (seen_first, in_fm, in_card, fence_ch, fence_len)
 
 
+def _mask_ste100_text(raw_text: str) -> str:
+    no_bt = _STE100_EMPTY_BACKTICKS_RE.sub("", _STE100_INLINE_SPAN_RE.sub("CODETOKEN", raw_text))
+    return _STE100_URL_RE.sub("URLTOKEN", _STE100_MD_LINK_URL_RE.sub(r"\1", no_bt))
+
+
+def _flush_ste100_paragraph(
+    para_lines: List[str], para_start_line: int, max_sentence_words: int, violations: List[str],
+) -> int:
+    if not para_lines:
+        return 0
+    masked = _mask_ste100_text(" ".join(para_lines))
+    seg_v, seg_chk, _ = _check_ste100_segment(masked, para_start_line, max_sentence_words, False)
+    violations.extend(seg_v)
+    para_lines.clear()
+    return seg_chk
+
+
 def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[str, Any]:
-    """Valida in modo Code-Safe la conformita ASD-STE100 su Markdown."""
+    """Valida in modo Code-Safe la conformita ASD-STE100 su Markdown anche su paragrafi multi-riga."""
     violations: List[str] = []
     checked_sentences, in_html_comment, block_state = 0, False, (False, False, False, "", 0)
+    para_lines: List[str] = []
+    para_start_line = 0
     for line_idx, raw_line in enumerate((text or "").splitlines(), start=1):
         skip_line, block_state = _advance_ste100_block_state(raw_line, raw_line.strip(), block_state)
         if skip_line:
+            checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
             continue
         work_line, in_html_comment = _strip_ste100_html_comments(raw_line, in_html_comment)
         stripped_work = work_line.strip()
         if _is_ste100_skippable_line(stripped_work):
+            checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
             continue
-        masked = _STE100_URL_RE.sub("URLTOKEN", _STE100_MD_LINK_URL_RE.sub(r"\1", _STE100_EMPTY_BACKTICKS_RE.sub("", _STE100_INLINE_SPAN_RE.sub("CODETOKEN", work_line))))
+        masked = _mask_ste100_text(work_line)
         is_table = "|" in masked and (stripped_work.startswith("|") or stripped_work.endswith("|"))
-        dash_seen = False
-        for seg in (masked.split("|") if is_table else [masked]):
-            if seg.strip():
-                seg_v, seg_chk, dash_seen = _check_ste100_segment(seg, line_idx, max_sentence_words, dash_seen)
-                violations.extend(seg_v)
-                checked_sentences += seg_chk
+        if is_table or _STE100_STRUCT_LINE_RE.match(stripped_work):
+            checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
+            dash_seen = False
+            for seg in (masked.split("|") if is_table else [masked]):
+                if seg.strip():
+                    seg_v, seg_chk, dash_seen = _check_ste100_segment(seg, line_idx, max_sentence_words, dash_seen)
+                    violations.extend(seg_v)
+                    checked_sentences += seg_chk
+        else:
+            if not para_lines:
+                para_start_line = line_idx
+            para_lines.append(stripped_work)
+    checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
     return {"passed": not violations, "violations_count": len(violations), "violations": violations, "checked_sentences": checked_sentences}
 
 

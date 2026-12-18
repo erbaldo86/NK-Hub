@@ -18,6 +18,7 @@ __path__ = pkgutil.extend_path(__path__, __name__)
 from _internal.nk_common import resolve_facade_attr
 from _internal.nk_common.transcript_guards import (
     extract_actual_tokens_from_record,
+    is_logical_step_record,
     is_verified_compaction,
     valid_token_int,
 )
@@ -113,28 +114,29 @@ def _format_scalar_ts(raw_ts: Any) -> str:
     return str(raw_ts).strip()[:64] if isinstance(raw_ts, str) else ""
 
 
-def _eval_transcript_line_full(raw_bytes: bytes) -> Tuple[str, bool, Optional[int], str]:
-    """Decodifica una riga JSONL verificando checkpoint, tokens e timestamp utente."""
+def _eval_transcript_line_full(raw_bytes: bytes) -> Tuple[str, bool, Optional[int], str, bool]:
+    """Decodifica una riga JSONL verificando checkpoint, tokens, timestamp utente e passo logico 1x."""
     stripped = raw_bytes.decode("utf-8", errors="replace").strip()
     if not stripped:
-        return "", False, None, ""
+        return "", False, None, "", False
     if stripped.startswith("{"):
         try:
             parsed = json.loads(stripped)
             if isinstance(parsed, dict):
                 is_cp = _is_compaction_checkpoint_record(stripped, parsed)
+                is_step = False if is_cp else is_logical_step_record(parsed)
                 tok = _extract_actual_tokens_from_record(parsed)
                 src, typ, role = str(parsed.get("source") or "").strip().upper(), str(parsed.get("type") or "").strip().upper(), str(parsed.get("role") or "").strip().lower()
                 u_ts = _format_scalar_ts(parsed.get("timestamp_ns") or parsed.get("created_at_ns") or parsed.get("created_at") or parsed.get("timestamp") or parsed.get("ts")) if (src in ("USER", "USER_EXPLICIT") or typ == "USER_INPUT" or role == "user") else ""
-                return stripped, is_cp, tok, u_ts
+                return stripped, is_cp, tok, u_ts, is_step
         except (ValueError, TypeError):
             pass
-    return stripped, False, None, ""
+    return stripped, False, None, "", False
 
 
 def _eval_transcript_line(raw_bytes: bytes) -> Tuple[str, bool, Optional[int]]:
     """Decodifica una riga JSONL verificando compaction checkpoint e tokens."""
-    stripped, is_cp, tok, _ = _eval_transcript_line_full(raw_bytes)
+    stripped, is_cp, tok, _u_ts, _is_step = _eval_transcript_line_full(raw_bytes)
     return stripped, is_cp, tok
 
 
@@ -144,16 +146,17 @@ def _consume_resume_lines(
 ) -> Tuple[int, int, List[str], Optional[int], int, str]:
     for raw_ln in lines:
         c_bytes += len(raw_ln) + 1
-        stripped, is_cp, tok, u_ts = _eval_transcript_line_full(raw_ln)
+        stripped, is_cp, tok, u_ts, is_step = _eval_transcript_line_full(raw_ln)
         if not stripped:
             continue
         if u_ts:
             c_user_ts = u_ts
         if is_cp:
             c_comp += 1
-            c_steps, c_bytes, c_tail, c_tokens = 1, len(raw_ln) + 1, [stripped], tok
+            c_steps, c_bytes, c_tail, c_tokens = 0, 0, [stripped], None
         else:
-            c_steps += 1
+            if is_step or not stripped.startswith("{"):
+                c_steps += 1
             c_tail = (c_tail + [stripped])[-10:]
             if tok is not None:
                 c_tokens = tok
@@ -182,14 +185,15 @@ def _try_resume_transcript_cursor(
         )
     out_steps, out_bytes, out_tail, out_tokens, out_comp, out_user_ts = c_steps, c_bytes, list(c_tail), c_tokens, c_comp, c_user_ts
     if pending_part:
-        out_bytes += len(pending_part)
-        p_stripped, p_cp, p_tok, p_uts = _eval_transcript_line_full(pending_part)
+        p_stripped, p_cp, p_tok, p_uts, p_step = _eval_transcript_line_full(pending_part)
         if p_stripped:
             out_user_ts = p_uts or out_user_ts
             if p_cp:
-                out_comp, out_steps, out_bytes, out_tail, out_tokens = out_comp + 1, 1, len(pending_part), [p_stripped], p_tok
+                out_comp, out_steps, out_bytes, out_tail, out_tokens = out_comp + 1, 0, 0, [p_stripped], None
             else:
-                out_steps += 1
+                out_bytes += len(pending_part)
+                if p_step or not p_stripped.startswith("{"):
+                    out_steps += 1
                 out_tail = (out_tail + [p_stripped])[-10:]
                 out_tokens = p_tok if p_tok is not None else out_tokens
     res_full: Tuple[int, int, str, Optional[int], int, str] = (
@@ -207,23 +211,25 @@ def _try_resume_transcript_cursor(
 
 def _apply_backscan_line(raw_ln: bytes, st: Dict[str, Any], count_all: bool, *, add_nl: bool = True) -> bool:
     """Aggiorna stato backscan per una riga; True se occorre fermarsi sul checkpoint."""
-    if not st["hit_cp"]:
-        st["post_bytes"] += len(raw_ln) + (1 if add_nl else 0)
-    stripped, is_cp, tok, u_ts = _eval_transcript_line_full(raw_ln)
+    stripped, is_cp, tok, u_ts, is_step = _eval_transcript_line_full(raw_ln)
     if not stripped:
         return False
     st["last_uts"] = st["last_uts"] or u_ts
     st["comp_cnt"] += 1 if is_cp else 0
     if st["hit_cp"]:
         return False
-    if st["last_tok"] is None and tok is not None:
-        st["last_tok"] = tok
-    st["steps"] += 1
-    if len(st["rev"]) < 10:
-        st["rev"].appendleft(stripped)
     if is_cp:
+        if len(st["rev"]) < 10:
+            st["rev"].appendleft(stripped)
         st["hit_cp"] = True
         return not count_all
+    st["post_bytes"] += len(raw_ln) + (1 if add_nl else 0)
+    if st["last_tok"] is None and tok is not None:
+        st["last_tok"] = tok
+    if is_step or not stripped.startswith("{"):
+        st["steps"] += 1
+    if len(st["rev"]) < 10:
+        st["rev"].appendleft(stripped)
     return False
 
 
@@ -266,12 +272,13 @@ def _store_backscan_cursor_cache(
     else:
         bf.seek(committed_offset)
         frag_raw = bf.read(f_size - committed_offset)
-        f_stripped, f_cp, _, _ = _eval_transcript_line_full(frag_raw)
+        f_stripped, f_cp, _, _, f_step = _eval_transcript_line_full(frag_raw)
         c_comp_val = max(0, comp_count - (1 if f_cp else 0))
+        step_frag = 1 if (not f_cp and (f_step or not f_stripped.startswith("{"))) else 0
         if f_cp or not f_stripped or steps <= 0:
             c_steps_val, c_bytes_val, c_tail_val, c_tokens_val = steps, total_chars, tail_lines, last_actual_tokens
         else:
-            c_steps_val, c_bytes_val, c_tail_val, c_tokens_val = max(0, steps - 1), max(0, total_chars - len(frag_raw)), tail_lines[:-1], last_actual_tokens
+            c_steps_val, c_bytes_val, c_tail_val, c_tokens_val = max(0, steps - step_frag), max(0, total_chars - len(frag_raw)), tail_lines[:-1], last_actual_tokens
     with consts._CURSOR_LOCK:
         if len(consts._TRANSCRIPT_CURSOR_CACHE) > 32:
             consts._TRANSCRIPT_CURSOR_CACHE.clear()
@@ -355,25 +362,34 @@ def _write_anchor_line_with_rotation(
     dst: Path, line_stripped: str, max_lines: int = ANCHOR_MAX_LINES, max_bytes: int = ANCHOR_MAX_BYTES,
 ) -> None:
     """Appende line_stripped su dst ruotando atomicamente su >= max_lines o > max_bytes."""
+    eff_lines = max(1, int(max_lines))
+    eff_bytes = max(1, int(max_bytes))
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.is_file():
         raw_bytes = dst.read_bytes()
         existing = [ln for ln in raw_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
         line_b = len(line_stripped.encode("utf-8")) + 1
-        if len(existing) >= max_lines or (len(raw_bytes) + line_b) > max_bytes:
+        if len(existing) >= eff_lines or (len(raw_bytes) + line_b) > eff_bytes:
             kept: List[str] = []
             used_b = line_b
-            for ln in reversed(existing[-(max_lines - 1) :]):
+            tail_pool = existing[-(eff_lines - 1) :] if eff_lines > 1 else []
+            for ln in reversed(tail_pool):
                 ln_b = len(ln.encode("utf-8")) + 1
-                if kept and (used_b + ln_b) > max_bytes:
+                if (used_b + ln_b) > eff_bytes:
                     break
                 kept.append(ln)
                 used_b += ln_b
             kept.reverse()
+            evicted_cnt = len(existing) - len(kept)
+            if evicted_cnt > 0:
+                arch_p = dst.parent / "archive" / f"{dst.stem}_archive.jsonl"
+                arch_p.parent.mkdir(parents=True, exist_ok=True)
+                with open(arch_p, "a", encoding="utf-8", newline="\n") as afh:
+                    afh.write("\n".join(existing[:evicted_cnt]) + "\n")
             kept.append(line_stripped)
             _ss().write_bytes_via_2pc_locked(dst, ("\n".join(kept) + "\n").encode("utf-8"))
             return
-    with open(dst, "a", encoding="utf-8") as fh:
+    with open(dst, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(line_stripped + "\n")
         fh.flush()
         os.fsync(fh.fileno())

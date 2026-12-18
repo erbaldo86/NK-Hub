@@ -723,9 +723,11 @@ def test_c031_bootstrap_fast_pass_report_and_compaction(
         rel_seen: List[int] = []
         mp.setattr(wh._nk_mutex, "release_win32_mutex", lambda h, k32=None: rel_seen.append(h))
         assert (wh.try_acquire_2pc_mutex_nonblocking(None), wh.try_acquire_2pc_mutex_nonblocking(hub)) == (7, 9)
+        wh.release_2pc_mutex(7)
+        wh.release_2pc_mutex(9)
         wh.release_2pc_mutex(0)
         wh.release_2pc_mutex(1)
-        assert rel_seen == [1]
+        assert rel_seen == [7, 9, 1]
 
 
 def test_c031_bootstrap_bad_cache_non_finite_root_mtime(
@@ -913,7 +915,7 @@ def test_c031_c032_bootstrap_constants_compaction_and_profiles(tmp_path: Path) -
     tp, f_empty, big_tp = tmp_path / "lines.jsonl", tmp_path / "e.bin", tmp_path / "big.jsonl"
     tp.write_bytes(b"a\nb\nc\n")
     f_empty.write_bytes(b"")
-    big_tp.write_bytes((b'{"x":"' + (b"a" * 80) + b'"}\n') * 800)
+    big_tp.write_bytes((b'{"type":"USER_INPUT","content":"' + (b"a" * 80) + b'"}\n') * 800)
     assert (ch.count_lines_binary_64kb(tp, tp.stat().st_size), ch.count_post_compaction_binary(big_tp, big_tp.stat().st_size)[0] >= 800) == (3, True)
     for hk_name, exp_cid in _HOOK_CID_CASES:
         assert ch._extract_cid_from_hook_name(hk_name) == exp_cid
@@ -1256,7 +1258,7 @@ def test_c031_c033_handoff_transcript_cursor_and_anchors(tmp_path: Path) -> None
     s3 = nsh_pkg._scan_transcript_core(str(tr))
     for ts_in, exp_ts in ((True, ""), ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), (10**25, "")):
         assert nsh_pkg._format_scalar_ts(ts_in) == exp_ts
-    assert (s2[0], s2_hit == s2, s3[4] >= 1, nsh_pkg._read_transcript_summary_fast(str(tr))[0] >= 1) == (3, True, True, True)
+    assert (s2[0], s2_hit == s2, s3[4] >= 1, nsh_pkg._read_transcript_summary_fast(str(tr))[0] == 0) == (3, True, True, True)
 
     emp = tmp_path / "emp_v2.jsonl"
     emp.write_bytes(b"")

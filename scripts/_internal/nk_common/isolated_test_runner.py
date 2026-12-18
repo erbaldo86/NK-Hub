@@ -193,7 +193,7 @@ def _resolve_junit_flag_path(extra_args: Sequence[str], default_junit: Path) -> 
 
 
 def _prepare_detached_env(mirror_dir: Path, apply_overlay: bool) -> Dict[str, str]:
-    env = os.environ.copy()
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ANTIGRAVITY_")}
     env.update({"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
     for k in ("COV_CORE_SOURCE", "COV_CORE_CONFIG", "COV_CORE_DATAFILE", "COVERAGE_PROCESS_START"):
         env.pop(k, None)

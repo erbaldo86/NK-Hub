@@ -485,6 +485,8 @@ def _verify_baseline_and_gov_lock(root: Path, stg_dir: Path) -> Optional[str]:
         res = verify_oracle_lock_manifest(gov_lock, root / "scripts", require_hmac=True)
         if not res.get("passed"):
             return f"governance_lock.json corrotto o non allineato: {res.get('mismatches', ())[:3]}"
+    elif (root / ".agents" / "skills").is_dir() and (root / "nk_tracking" / "oracle_lock.json").is_file():
+        return "governance_lock.json obbligatorio mancante su HUB_SOVEREIGN"
     dst_bl, stg_bl = root / "nk_tracking" / "quality_baseline.json", stg_dir / "nk_tracking" / "quality_baseline.json"
     if is_reparse_entry(dst_bl) or is_reparse_entry(stg_bl):
         return "reparse point vietato su quality_baseline.json"

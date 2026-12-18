@@ -325,3 +325,57 @@ def test_w5_t18_overnight_pretooluse_dual_hard_deny(tmp_path: Path, monkeypatch:
     push_mcp = wg.evaluate_pre_tool_use({"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "nk-sovereign-mcp", "ToolName": "nk_git_push", "Arguments": {}}}, project_root=repo, conv_id="cid_ov_1")
     fork_res = wg.evaluate_pre_tool_use({"tool_name": "invoke_subagent", "tool_input": {"TypeName": "self", "Prompt": "x"}}, project_root=repo, conv_id="cid_ov_1")
     assert (push_mcp["decision"], push_mcp.get("reason_code"), fork_res["decision"], fork_res.get("reason_code")) == ("deny", "NIGHT_GIT_PUSH_DENIED", "deny", "NIGHT_WORKER_FORK_FORBIDDEN")
+
+
+def test_w5_r1_token_broker_enforces_overnight_guards(tmp_path: Path, isolated_ex06_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[CRIT-01] Verifica che TokenBroker non abbia duplicati e applichi i guard TIER_B_OVERNIGHT."""
+    import inspect
+    from _internal.nk_common import oracle_lock as ol, session_grant_store as sgs
+    from _internal.nk_sovereign_mcp import token_broker as tb
+
+    _ = isolated_ex06_root
+    src_chk = inspect.getsource(tb._check_ext_auto_grant_allowed)
+    assert "_check_overnight_grant_allowed" in src_chk
+
+    repo = FakeWorkspaceBuilder.make_hub(tmp_path / "hub_tb_ov")
+    (repo / ".git").mkdir(exist_ok=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    key_p = Path(os.environ["NK_SESSION_GRANT_HMAC_KEY_PATH"])
+    gr = sgs.issue_session_grant(repo, "cid_tb_ov", "a" * 64, "b" * 64, ttl_sec=50400, max_promotions=10, key_path=key_p, allowed_tier="TIER_B_OVERNIGHT")
+
+    assert tb._check_ext_auto_grant_allowed(repo, gr, "TIER_B") == "tier_b_overnight_requires_night_branch"
+    assert tb._check_ext_auto_grant_allowed(repo, gr, "TIER_C") == "tier_b_overnight_denied_for_tier_c"
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/night/q1\n", encoding="utf-8")
+    ol.write_stop_queue_sentinel(repo, reason="test")
+    assert tb._check_ext_auto_grant_allowed(repo, gr, "TIER_B") == "tier_b_overnight_stop_queue_active"
+
+
+def test_w5_r1_grant_store_blocks_upgrade_ttl_extension_and_scope_reset(tmp_path: Path, isolated_ex06_root: Path) -> None:
+    """[HIGH-01] Grant ristretti esauriti/scaduti non diventano TIER_ALL; TTL non si estende; scope preservati."""
+    from _internal.nk_common import session_grant_store as sgs
+
+    _ = isolated_ex06_root
+    repo = FakeWorkspaceBuilder.make_hub(tmp_path / "hub_h01")
+    key_p = Path(os.environ["NK_SESSION_GRANT_HMAC_KEY_PATH"])
+    p_sha = "a" * 64
+
+    gr = sgs.issue_session_grant(
+        repo, "cid_exh", p_sha, p_sha,
+        scope_prefixes=["src/"], ttl_sec=300, max_promotions=1, key_path=key_p, allowed_tier="TIER_B_OVERNIGHT",
+    )
+    re_same = sgs.maybe_issue_host_session_grant(repo, "cid_exh", p_sha, key_path=key_p, l0_brief_id="IB-20261218-AAAAAA")
+    assert re_same is not None
+    assert re_same["allowed_tier"] == "TIER_B_OVERNIGHT"
+    assert re_same["scope_prefixes"] == ["src/"]
+    assert 1 <= int(re_same["ttl_sec"]) <= 300
+
+    c_res = sgs.consume_grant_promotion(repo, "cid_exh", str(re_same["grant_id"]), batch_id="b1", key_path=key_p)
+    assert c_res["consumed"] is True
+    assert sgs.maybe_issue_host_session_grant(repo, "cid_exh", p_sha, key_path=key_p, l0_brief_id="IB-20261218-BBBBBB") is None
+
+    gr_tamp = sgs.issue_session_grant(
+        repo, "cid_del_usage", p_sha, p_sha,
+        scope_prefixes=["src/"], ttl_sec=300, max_promotions=2, key_path=key_p, allowed_tier="TIER_B_AUTO_EXT",
+    )
+    sgs._resolve_usage_path(repo, str(gr_tamp["grant_id"])).unlink()
+    assert sgs.maybe_issue_host_session_grant(repo, "cid_del_usage", p_sha, key_path=key_p) is None

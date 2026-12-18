@@ -296,10 +296,18 @@ def _gate_teamwork_invoke(args: Dict[str, Any], project_root: Path, eff_cid: str
 
 
 def _gate_invoke_subagent(args: Dict[str, Any], project_root: Path, eff_cid: str = "") -> Dict[str, Any]:
+    target_t = _extract_target_type(args)
     ws_mode = str(args.get("Workspace") or args.get("workspace") or "inherit").strip().lower()
+    prompt_txt = str(args.get("Prompt") or args.get("prompt") or "")
+    if target_t == "teamwork":
+        if ws_mode == "branch" and _targets_locale_workspace(project_root, prompt_txt):
+            return _gate_teamwork_invoke(args, project_root, eff_cid)
+        if share_den := _check_hub_share_workspace(ws_mode, project_root, "Workspace", " with isolated staging lanes"):
+            return share_den
+        return _gate_teamwork_invoke(args, project_root, eff_cid)
     if share_den := _check_hub_share_workspace(ws_mode, project_root, "Workspace", " with isolated staging lanes"):
         return share_den
-    return _gate_teamwork_invoke(args, project_root, eff_cid) if _extract_target_type(args) == "teamwork" else {}
+    return {}
 
 
 def _gate_swarm_kill(project_root: Path, args: Dict[str, Any], eff_cid: str = "") -> Dict[str, Any]:

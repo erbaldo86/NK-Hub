@@ -72,7 +72,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
      "inputSchema": _schema({
          "action": {"type": "string", "enum": [
              "queue_status", "handoff_checkpoint", "queue_init", "queue_advance", "queue_pause",
-             "queue_pause_compact", "queue_resume_compact", "queue_resume", "queue_stop", "queue_archive",
+             "queue_pause_compact", "queue_resume_compact", "queue_resume", "queue_stop", "queue_clear_stop", "queue_archive",
          ]},
          "lane_id": {"type": "string"}, "parent_lane": {"type": "string"}, "milestone": {"type": "string"},
          "turn": {"type": ["integer", "string"]}, "gate_status": {"type": "string"}, "queue_id": {"type": "string"},

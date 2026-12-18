@@ -472,6 +472,18 @@ def _is_ag_viol_exempt(
     return bool(callers) and callers.issubset(exempt_syms)
 
 
+def _evaluate_external_app_test_fn(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, symbol_label: Optional[str] = None,
+) -> List[QualityDiffViolation]:
+    ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
+    viols = _check_test_mock_and_monkeypatch(node, target_file, sym, ln)
+    for bad_ln, bad_name in _find_forbidden_constructs(node):
+        viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=sym, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
+    for a_rule, a_ln, a_msg in find_test_assert_issues(node, True):
+        viols.append(QualityDiffViolation(rule_id=a_rule, file_path=target_file, symbol_name=sym, line_number=a_ln, severity="MEDIUM", message=a_msg))
+    return viols
+
+
 def check_test_file_anti_megatest(
     tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = (), *, external_app: bool = False,
 ) -> List[QualityDiffViolation]:
@@ -485,11 +497,11 @@ def check_test_file_anti_megatest(
         sym for fn_node, sym_label in test_targets
         if _is_test_exempt(norm_t, short_t, sym := (sym_label if sym_label is not None else fn_node.name), exemptions)
     }
-    viols = [] if external_app else [
+    viols = [
         v
         for fn_node, sym_label in test_targets
         if (sym := sym_label if sym_label is not None else fn_node.name) not in exempt_syms
-        for v in _evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, patch_helpers, sym_label)
+        for v in (_evaluate_external_app_test_fn(fn_node, target_file, sym_label) if external_app else _evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, patch_helpers, sym_label))
     ]
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
     for ag in collect_anti_goodhart_violations(tree, filename=target_file, rel_path=target_file, source_code=source_code, external_app=external_app):

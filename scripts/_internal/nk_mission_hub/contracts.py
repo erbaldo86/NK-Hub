@@ -14,7 +14,7 @@ from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 
 SCHEMA_VERSION: str = "v1"
 EFFORT_REGIMES: FrozenSet[str] = frozenset({"R0", "R1", "R2", "R3", "R4"})
-EFFORT_LEVELS: FrozenSet[str] = frozenset({"inherit", "flash", "pro"})
+EFFORT_LEVELS: FrozenSet[str] = frozenset({"inherit", "flash_lite", "flash", "pro"})
 NODE_STATES: FrozenSet[str] = frozenset({"PENDING", "IN_PROGRESS", "VERIFIED_DONE", "FAILED", "REPLANNED"})
 RECEIPT_STATUSES: FrozenSet[str] = frozenset({"IN_PROGRESS", "VERIFIED_DONE", "FAILED"})
 EVENT_TYPES: FrozenSet[str] = frozenset({
@@ -139,10 +139,16 @@ def _req_map(raw: Any, name: str) -> Mapping[str, Any]:
 class MissionBudgetV1(_DictMixin):
     """Budget di esecuzione e limiti di fanout della missione."""
 
-    max_tokens: int = 200000; spent_tokens: int = 0; max_waves: int = 10; max_fanout: int = 3; warn_ratio: float = 0.80
+    max_tokens: int = 200000
+    spent_tokens: int = 0
+    max_waves: int = 10
+    max_fanout: int = 3
+    warn_ratio: float = 0.80
 
     def __post_init__(self) -> None:
-        _req_int(self.max_tokens, "max_tokens", min_val=1); _req_int(self.spent_tokens, "spent_tokens", min_val=0); _req_int(self.max_waves, "max_waves", min_val=1)
+        _req_int(self.max_tokens, "max_tokens", min_val=1)
+        _req_int(self.spent_tokens, "spent_tokens", min_val=0)
+        _req_int(self.max_waves, "max_waves", min_val=1)
         if _req_int(self.max_fanout, "max_fanout", min_val=1) > 3:
             raise ContractValidationError("max_fanout must be <= 3")
         if not (0.0 < _req_float(self.warn_ratio, "warn_ratio") < 1.0):
@@ -158,12 +164,21 @@ class MissionBudgetV1(_DictMixin):
 class DAGNodeV1(_DictMixin):
     """Nodo del grafo aciclico della missione."""
 
-    node_id: str; title: str; agent_role: str; skill: str
-    depends_on: Tuple[str, ...] = (); declared_write_set: Tuple[str, ...] = ()
-    read_only: bool = False; effort: str = "inherit"; acceptance_criteria: Tuple[str, ...] = (); summary: str = ""; lane_id: str = ""
+    node_id: str
+    title: str
+    agent_role: str
+    skill: str
+    depends_on: Tuple[str, ...] = ()
+    declared_write_set: Tuple[str, ...] = ()
+    read_only: bool = False
+    effort: str = "inherit"
+    acceptance_criteria: Tuple[str, ...] = ()
+    summary: str = ""
+    lane_id: str = ""
 
     def __post_init__(self) -> None:
-        _set(self, "node_id", _req_id(self.node_id, "node_id")); _req_bool(self.read_only, "read_only")
+        _set(self, "node_id", _req_id(self.node_id, "node_id"))
+        _req_bool(self.read_only, "read_only")
         for k in ("title", "agent_role", "skill"):
             _set(self, k, _req_str(getattr(self, k), k))
         for k in ("depends_on", "declared_write_set", "acceptance_criteria"):
@@ -171,7 +186,9 @@ class DAGNodeV1(_DictMixin):
         eff = _opt_str(self.effort, "inherit")
         if eff not in EFFORT_LEVELS:
             raise ContractValidationError(f"Invalid effort level: {eff!r}")
-        _set(self, "effort", eff); _set(self, "summary", _opt_str(self.summary, "")); _set(self, "lane_id", _opt_str(self.lane_id, ""))
+        _set(self, "effort", eff)
+        _set(self, "summary", _opt_str(self.summary, ""))
+        _set(self, "lane_id", _opt_str(self.lane_id, ""))
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "DAGNodeV1":
@@ -183,19 +200,27 @@ class DAGNodeV1(_DictMixin):
 class MissionBriefV1(_DictMixin):
     """Brief strutturato L0 di una missione multi-wave."""
 
-    mission_id: str; goal: str; nodes: Tuple[DAGNodeV1, ...]; effort_regime: str = "R2"
+    mission_id: str
+    goal: str
+    nodes: Tuple[DAGNodeV1, ...]
+    effort_regime: str = "R2"
     budget: MissionBudgetV1 = field(default_factory=MissionBudgetV1)
-    repo_root: str = ""; created_at: float = field(default_factory=time.time); schema_version: str = SCHEMA_VERSION
+    repo_root: str = ""
+    created_at: float = field(default_factory=time.time)
+    schema_version: str = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
-        _set(self, "mission_id", _req_id(self.mission_id, "mission_id")); _set(self, "goal", _req_str(self.goal, "goal"))
+        _set(self, "mission_id", _req_id(self.mission_id, "mission_id"))
+        _set(self, "goal", _req_str(self.goal, "goal"))
         if self.effort_regime not in EFFORT_REGIMES:
             raise ContractValidationError(f"Invalid effort_regime: {self.effort_regime!r}")
         if not self.nodes or not all(isinstance(n, DAGNodeV1) for n in self.nodes):
             raise ContractValidationError("nodes must be a non-empty tuple of DAGNodeV1")
         if not isinstance(self.budget, MissionBudgetV1):
             raise ContractValidationError("budget must be MissionBudgetV1")
-        _req_float(self.created_at, "created_at"); _set(self, "repo_root", _opt_str(self.repo_root, "")); _set(self, "schema_version", _req_str(self.schema_version, "schema_version"))
+        _req_float(self.created_at, "created_at")
+        _set(self, "repo_root", _opt_str(self.repo_root, ""))
+        _set(self, "schema_version", _req_str(self.schema_version, "schema_version"))
 
     def to_canonical_json(self) -> str:
         return canonical_json_str(self.to_dict())
@@ -218,13 +243,24 @@ class MissionBriefV1(_DictMixin):
 class TaskCapsuleV1(_DictMixin):
     """Capsula operativa isolata a singola skill (< 1800 char summary)."""
 
-    mission_id: str; node_id: str; wave_idx: int; agent_role: str; skill: str; lane_id: str
-    read_only: bool; declared_write_set: Tuple[str, ...]; effort: str; summary: str
-    acceptance_criteria: Tuple[str, ...] = (); budget_remaining: int = 0
+    mission_id: str
+    node_id: str
+    wave_idx: int
+    agent_role: str
+    skill: str
+    lane_id: str
+    read_only: bool
+    declared_write_set: Tuple[str, ...]
+    effort: str
+    summary: str
+    acceptance_criteria: Tuple[str, ...] = ()
+    budget_remaining: int = 0
 
     def __post_init__(self) -> None:
-        _req_id(self.mission_id, "mission_id"); _req_id(self.node_id, "node_id")
-        _req_int(self.wave_idx, "wave_idx", min_val=0); _req_bool(self.read_only, "read_only")
+        _req_id(self.mission_id, "mission_id")
+        _req_id(self.node_id, "node_id")
+        _req_int(self.wave_idx, "wave_idx", min_val=0)
+        _req_bool(self.read_only, "read_only")
         for k in ("agent_role", "skill", "lane_id"):
             _req_str(getattr(self, k), k)
         if self.effort not in EFFORT_LEVELS:
@@ -238,12 +274,20 @@ class TaskCapsuleV1(_DictMixin):
 class WorkerReceiptV1(_DictMixin):
     """Ricevuta strutturata restituita da un leaf agent al termine di un nodo."""
 
-    mission_id: str; node_id: str; status: str; lane_id: str = ""
-    files_touched: Tuple[str, ...] = (); checks_passed: Tuple[str, ...] = ()
-    residual_risks: Tuple[str, ...] = (); error_sig: str = ""; tokens_used: int = 0; summary: str = ""
+    mission_id: str
+    node_id: str
+    status: str
+    lane_id: str = ""
+    files_touched: Tuple[str, ...] = ()
+    checks_passed: Tuple[str, ...] = ()
+    residual_risks: Tuple[str, ...] = ()
+    error_sig: str = ""
+    tokens_used: int = 0
+    summary: str = ""
 
     def __post_init__(self) -> None:
-        _set(self, "mission_id", _req_id(self.mission_id, "mission_id")); _set(self, "node_id", _req_id(self.node_id, "node_id"))
+        _set(self, "mission_id", _req_id(self.mission_id, "mission_id"))
+        _set(self, "node_id", _req_id(self.node_id, "node_id"))
         if self.status not in RECEIPT_STATUSES:
             raise ContractValidationError(f"Invalid receipt status: {self.status!r}")
         _req_int(self.tokens_used, "tokens_used", min_val=0)
@@ -260,13 +304,25 @@ class WorkerReceiptV1(_DictMixin):
 class ProgressEventV1(_DictMixin):
     """Evento immutabile hash-chained e firmato HMAC del Dual-Ledger."""
 
-    seq: int; mission_id: str; node_id: str; event_type: str; state_from: str; state_to: str
-    error_sig: str = ""; tokens_delta: int = 0; detail: str = ""
-    ts: float = field(default_factory=time.time); prev_hash: str = ""; event_hash: str = ""; hmac_sig: str = ""
+    seq: int
+    mission_id: str
+    node_id: str
+    event_type: str
+    state_from: str
+    state_to: str
+    error_sig: str = ""
+    tokens_delta: int = 0
+    detail: str = ""
+    ts: float = field(default_factory=time.time)
+    prev_hash: str = ""
+    event_hash: str = ""
+    hmac_sig: str = ""
 
     def __post_init__(self) -> None:
-        _req_int(self.seq, "seq", min_val=1); _req_id(self.mission_id, "mission_id")
-        _req_int(self.tokens_delta, "tokens_delta", min_val=0); _req_float(self.ts, "ts")
+        _req_int(self.seq, "seq", min_val=1)
+        _req_id(self.mission_id, "mission_id")
+        _req_int(self.tokens_delta, "tokens_delta", min_val=0)
+        _req_float(self.ts, "ts")
         if self.event_type not in EVENT_TYPES or self.state_to not in NODE_STATES:
             raise ContractValidationError("Invalid event_type or state_to")
         if self.state_from and self.state_from not in NODE_STATES:
@@ -290,12 +346,21 @@ class ProgressEventV1(_DictMixin):
 class BlackboardEntryV1(_DictMixin):
     """Nota strutturata pub/sub hash-chained sulla Mission Blackboard."""
 
-    seq: int; mission_id: str; author: str; topic: str; message: str
-    refs: Tuple[str, ...] = (); ts: float = field(default_factory=time.time)
-    prev_hash: str = ""; entry_hash: str = ""; hmac_sig: str = ""
+    seq: int
+    mission_id: str
+    author: str
+    topic: str
+    message: str
+    refs: Tuple[str, ...] = ()
+    ts: float = field(default_factory=time.time)
+    prev_hash: str = ""
+    entry_hash: str = ""
+    hmac_sig: str = ""
 
     def __post_init__(self) -> None:
-        _req_int(self.seq, "seq", min_val=1); _req_id(self.mission_id, "mission_id"); _req_float(self.ts, "ts")
+        _req_int(self.seq, "seq", min_val=1)
+        _req_id(self.mission_id, "mission_id")
+        _req_float(self.ts, "ts")
         for k in ("author", "topic", "message"):
             _req_str(getattr(self, k), k)
 
@@ -316,14 +381,20 @@ class BlackboardEntryV1(_DictMixin):
 class DynamicAgentSpecV1(_DictMixin):
     """Specifica governata di agente dinamico temporaneo NK-Dyn-*."""
 
-    name: str; role_description: str; skill: str; tools: Tuple[str, ...] = ("read_file",)
-    EnableMCPTools: bool = False; EnableSubagentTools: bool = False
-    graduation_criteria: Tuple[str, ...] = ("zero_ast_violations",); min_successful_runs: int = 3
+    name: str
+    role_description: str
+    skill: str
+    tools: Tuple[str, ...] = ("read_file",)
+    EnableMCPTools: bool = False
+    EnableSubagentTools: bool = False
+    graduation_criteria: Tuple[str, ...] = ("zero_ast_violations",)
+    min_successful_runs: int = 3
 
     def __post_init__(self) -> None:
         for k in ("name", "role_description", "skill"):
             _set(self, k, _req_str(getattr(self, k), k))
-        _set(self, "tools", _str_tuple(self.tools, "tools")); _set(self, "graduation_criteria", _str_tuple(self.graduation_criteria, "graduation_criteria"))
+        _set(self, "tools", _str_tuple(self.tools, "tools"))
+        _set(self, "graduation_criteria", _str_tuple(self.graduation_criteria, "graduation_criteria"))
         if _req_bool(self.EnableMCPTools, "EnableMCPTools") is not False or _req_bool(self.EnableSubagentTools, "EnableSubagentTools") is not False:
             raise ContractValidationError("EnableMCPTools and EnableSubagentTools must be False")
         _req_int(self.min_successful_runs, "min_successful_runs", min_val=1)

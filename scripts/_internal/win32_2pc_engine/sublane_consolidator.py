@@ -102,12 +102,16 @@ def collect_validated_deletions(
     deleted_manifest: Path, root: Path, real_root: Path, allow_governance_override: bool,
     governance_override_reason: Optional[str] = None, overridden_out: Optional[List[str]] = None,
     governance_token: Optional[str] = None, staging_manifest_sha256: Optional[str] = None, conv_id: Optional[str] = None,
+    precomputed_deleted_rels: Optional[Sequence[str]] = None,
 ) -> List[Tuple[str, Path]]:
     """Valida il manifest .deleted_files.json contro denylist, Online read-only e reparse esterni."""
-    try:
-        deleted_rel_paths = parse_deleted_files_manifest(deleted_manifest)
-    except ValueError as exc:
-        raise TwoPhaseCommitError(str(exc)) from exc
+    if precomputed_deleted_rels is not None:
+        deleted_rel_paths = list(precomputed_deleted_rels)
+    else:
+        try:
+            deleted_rel_paths = parse_deleted_files_manifest(deleted_manifest)
+        except ValueError as exc:
+            raise TwoPhaseCommitError(str(exc)) from exc
     out: List[Tuple[str, Path]] = []
     for rel_del in deleted_rel_paths:
         clean_rel_del, del_target = _resolve_confined_repo_target(rel_del, root, real_root, check_rel_chain=True, op_label="Cancellazione")
@@ -230,16 +234,20 @@ def _prepare_batch_payloads_and_deletions(
     stg_manifest_sha: str, broker_conv_id: Optional[str],
     precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None,
     precomputed_tier_result: Optional[Dict[str, Any]] = None,
+    precomputed_deleted_rels: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Tuple[str, Path]], List[Tuple[Path, Path, Path, bytes, str]]]:
     if attested_tier_b or attested_tier_c:
-        try:
-            raw_del = parse_deleted_files_manifest(deleted_manifest)
-        except ValueError as exc:
-            raise TwoPhaseCommitError(str(exc)) from exc
+        if precomputed_deleted_rels is not None:
+            raw_del = list(precomputed_deleted_rels)
+        else:
+            try:
+                raw_del = parse_deleted_files_manifest(deleted_manifest)
+            except ValueError as exc:
+                raise TwoPhaseCommitError(str(exc)) from exc
         _verify_broker_tier_b_attestation_strict(root, staging_dir, staging_files, raw_del, governance_override_reason, governance_token, stg_manifest_sha, broker_conv_id, attested_tier_c=attested_tier_c, precomputed_tier_result=precomputed_tier_result)
         return _collect_tier_b_deletions(raw_del, root, real_root), _collect_tier_b_payloads(staging_files, staging_dir, root, real_root, precomputed_digests=precomputed_digests)
     return (
-        collect_validated_deletions(deleted_manifest, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id),
+        collect_validated_deletions(deleted_manifest, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id, precomputed_deleted_rels=precomputed_deleted_rels),
         collect_staged_payloads(staging_files, staging_dir, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id, precomputed_digests=precomputed_digests),
     )
 

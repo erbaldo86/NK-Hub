@@ -241,14 +241,6 @@ def _signed_receipt(
     return sign_report_payload("mcp", body, root, stg_sha, key_path=key_path)
 
 
-def _check_ext_auto_grant_allowed(root: Path, grant_obj: Mapping[str, Any], eff_tier: str) -> Optional[str]:
-    if str(grant_obj.get("allowed_tier") or "") != "TIER_B_AUTO_EXT":
-        return None
-    if _is_hub_repository_root(root):
-        return "tier_b_auto_ext_denied_on_hub"
-    return "tier_b_auto_ext_denied_for_tier_c" if eff_tier == "TIER_C" else None
-
-
 def _check_grant_scope_and_brief(root: Path, conv_id: str, grant_obj: Mapping[str, Any], rel_paths: Sequence[str], grant_key_path: Any, eff_tier: str = "") -> Optional[str]:
     return _check_ext_auto_grant_allowed(root, grant_obj, eff_tier) or _verify_l0_brief_binding(root, conv_id, grant_obj, grant_key_path) or _scope_covers_all_paths(grant_obj["scope_prefixes"], rel_paths)
 

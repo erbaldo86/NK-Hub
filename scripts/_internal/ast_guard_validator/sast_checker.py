@@ -279,7 +279,8 @@ class SASTConstructChecker(ast.NodeVisitor):
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         if not isinstance(node.target, ast.Name):
-            self.generic_visit(node); return
+            self.generic_visit(node)
+            return
         update_sql_taint_augassign(self, node.target.id, node.op, node.value)
         for m in (self._const_str_vars, self._const_truthy_vars, self._symbol_aliases):
             m.pop(node.target.id, None)
@@ -294,7 +295,8 @@ class SASTConstructChecker(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
-        self._bind_assignment_target(node.target, node.value); self.generic_visit(node)
+        self._bind_assignment_target(node.target, node.value)
+        self.generic_visit(node)
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         if not check_binop_node(self, node):
@@ -309,7 +311,8 @@ class SASTConstructChecker(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
-        check_constant_node(self, node); self.generic_visit(node)
+        check_constant_node(self, node)
+        self.generic_visit(node)
 
     def _check_bare_dangerous_name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, ast.Load) and id(node) not in self._direct_call_func_ids and node.id in _BARE_DANGEROUS_NAMES:
@@ -317,13 +320,16 @@ class SASTConstructChecker(ast.NodeVisitor):
                 self._emit_sast(node.id, node, f"Unsafe standalone reference to dangerous builtin '{node.id}' detected.")
 
     def visit_Name(self, node: ast.Name) -> None:
-        self._check_bare_dangerous_name(node); self.generic_visit(node)
+        self._check_bare_dangerous_name(node)
+        self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
-        self._visit_with_self_validator_off(check_subscript_node, node); self.generic_visit(node)
+        self._visit_with_self_validator_off(check_subscript_node, node)
+        self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        self._visit_with_self_validator_off(check_attribute_node, node); self.generic_visit(node)
+        self._visit_with_self_validator_off(check_attribute_node, node)
+        self.generic_visit(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         for expr in (*node.decorator_list, *node.bases, *node.keywords, *getattr(node, "type_params", ())):
@@ -346,13 +352,16 @@ class SASTConstructChecker(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None: self._visit_func_common(node)
 
     def visit_Compare(self, node: ast.Compare) -> None:
-        self._visit_with_self_validator_off(check_compare_node, node); self.generic_visit(node)
+        self._visit_with_self_validator_off(check_compare_node, node)
+        self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
-        check_import_node(self, node); self.generic_visit(node)
+        check_import_node(self, node)
+        self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        self._visit_with_self_validator_off(check_import_from_node, node); self.generic_visit(node)
+        self._visit_with_self_validator_off(check_import_from_node, node)
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func

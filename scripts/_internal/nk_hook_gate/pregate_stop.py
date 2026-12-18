@@ -105,7 +105,7 @@ def _dir_has_any_entry(qdir: str, conv_id: str = "", depth: int = 0) -> bool:
         with os.scandir(qdir) as it:
             for ent in it:
                 nm = ent.name
-                if nm in _NON_QUEUE_META_ENTRIES or nm.startswith("morning_report_"):
+                if nm in _NON_QUEUE_META_ENTRIES or nm.lower().startswith("morning_report_"):
                     continue
                 if ent.is_dir(follow_symlinks=False):
                     if depth == 0 and _dir_has_any_entry(ent.path, conv_id, depth=1):
@@ -232,24 +232,37 @@ def _has_pending_queue_or_deferred(
 ) -> bool:
     if hdir and os.path.lexists(os.path.join(hdir, f"deferred_z2_{conv_id}.json")):
         return True
+    repo_h12 = _resolve_repo_h12(project_root)
+    qdirs = _iter_queue_dirs(eff_env)
+    for qdir in qdirs:
+        if os.path.lexists(os.path.join(qdir, f"deferred_z2_{conv_id}.json")):
+            return True
     if project_root and os.path.lexists(os.path.join(project_root, "STOP_QUEUE")):
+        return False
+    if repo_h12 and any(os.path.lexists(os.path.join(qdir, repo_h12, "STOP_QUEUE")) for qdir in qdirs):
         return False
     if env_q := str(eff_env.get("NK_AUTONOMOUS_QUEUE_PATH", "")).strip():
         qp = os.path.join(env_q, "active_queue.json") if os.path.isdir(env_q) else env_q
         if os.path.lexists(os.path.join(os.path.dirname(qp), "STOP_QUEUE")):
             return False
         return _is_active_queue_json(qp) if os.path.lexists(qp) else True
-    repo_h12 = _resolve_repo_h12(project_root)
-    for qdir in _iter_queue_dirs(eff_env):
+    for qdir in qdirs:
         q_chk = os.path.join(qdir, repo_h12) if repo_h12 else qdir
-        if os.path.lexists(os.path.join(qdir, f"deferred_z2_{conv_id}.json")) or _dir_has_any_entry(q_chk, conv_id):
+        if _dir_has_any_entry(q_chk, conv_id):
             return True
     return False
 
 
 def _eff_stop_proj_root(payload: Dict[str, Any], project_root: Optional[str]) -> Optional[str]:
-    eff_proj = project_root or payload.get("project_root") or payload.get("projectRoot")
-    return eff_proj if isinstance(eff_proj, str) else None
+    eff_proj = project_root or payload.get("project_root") or payload.get("projectRoot") or payload.get("workspacePath") or payload.get("workspace_path") or payload.get("workspace_root") or payload.get("cwd")
+    if isinstance(eff_proj, str) and eff_proj.strip():
+        return eff_proj.strip()
+    ws_list = payload.get("workspacePaths") or payload.get("workspace_paths")
+    if isinstance(ws_list, list):
+        for item in ws_list:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    return None
 
 
 def _stop_has_pending_queue_or_tp(

@@ -770,10 +770,10 @@ def test_c063_transcript_cursor_and_ecosystem_scanner(tmp_path: Path) -> None:
     long_c = json.dumps({"source": "USER", "content": "a" * 180, "created_at": 1700000000})
     r160 = json.loads(_tr_cursor._format_safe_capsule_lines([json.dumps({"step": 1, "content": "A" * 160})], max_chars=500))
     tr_p = tmp_path / "cur_w3.jsonl"
-    tr_p.write_text(json.dumps({"step_index": 1, "timestamp_ns": 77}) + "\n" + '{"step_index":2', encoding="utf-8")
+    tr_p.write_text(json.dumps({"type": "USER_INPUT", "step_index": 1, "timestamp_ns": 77}) + "\n" + '{"step_index":2', encoding="utf-8")
     r_cur1 = _tr_cursor._scan_transcript_core(str(tr_p))
     with open(tr_p, "ab") as fh:
-        fh.write(b'}\n{"type":"COMPACTION","source":"SYSTEM"}\n{"step_index":4')
+        fh.write(b'}\n{"type":"COMPACTION","source":"SYSTEM"}\n{"type":"PLANNER_RESPONSE","step_index":3,"content":"ok"}\n{"step_index":4')
     r_cur2 = _tr_cursor._scan_transcript_core(str(tr_p))
     tr_res_p = tmp_path / "cur_res.jsonl"
     tr_res_p.write_text(json.dumps({"step_index": 1, "timestamp_ns": 10}) + "\n", encoding="utf-8")
@@ -802,9 +802,9 @@ def test_c063_transcript_cursor_and_ecosystem_scanner(tmp_path: Path) -> None:
     walk_r = _sh_eco.walk_staging_entries_recursive(hub, "cid-s", ["NK_Hub"], 0)
     diffs_r = _sh_eco.build_staging_diffs_for_continuation([{"repo_id": "NK_Hub", "repo_root": str(hub), "staging_entries": [{"rel_path": ".staging/s_f.py", "sha256": "a" * 64, "ownership": "OWN_SESSION"}, {"rel_path": ".staging/ext.py", "sha256": "b" * 64, "ownership": "EXTERNAL_CONCURRENT"}]}])
 
-    assert (r160["content"] == "A" * 160, r_cur1[0], r_cur2[4], _tr_cursor._read_transcript_summary_fast(str(tr_p))[0]) == (True, 2, 1, 2)
+    assert (r160["content"] == "A" * 160, r_cur1[0], r_cur2[4], _tr_cursor._read_transcript_summary_fast(str(tr_p))[0]) == (True, 1, 1, 1)
     assert (_sh_eco.resolve_hub_and_project_roots(hub.parent)[1].name, {"NK_Hub", "AppA", "AppB"}.issubset({p.name for p in repos}), "V1.0" in head["patch_notes_head"]["first_section_title"], len(snaps)) == ("NK_Hub", True, True, 1)
-    assert (len(walk_r[0]), len(diffs_r[0]), r_res[0], r_cur_dir[0]) == (1, 2, 1, 1)
+    assert (len(walk_r[0]), len(diffs_r[0]), r_res[0], r_cur_dir[0]) == (1, 2, 0, 0)
 
 
 def test_c063_handoff_anchor_store_internals(tmp_path: Path) -> None:
@@ -1661,7 +1661,7 @@ def test_c065_facade_nhg_inline_ro_and_preinvocation(
 
     assert ("CommandContext" in dir(_fac("nk_hook_gate")), _call_exc_name(getattr, _fac("nk_hook_gate"), "_missing_nhg_attr"), in_str) == (True, "AttributeError", "plain")
     assert (_fac("nk_hook_gate")._inline_hits_d4("appdata/nk_hub"), _fac("nk_hook_gate")._has_unsafe_inline_ro_fields({"a": "x\x00y"}), _fac("nk_hook_gate")._inline_ro_payload_valid("{bad", str(ws)), _fac("nk_hook_gate")._extract_inline_ro_args({"tool_name": "write_file", "tool_input": {"Path": "a.py"}})) == (True, True, False, None)
-    assert (_fac("nk_hook_gate")._inline_ro_payload_valid(ro_good, str(tmp_path / "missing_ws")), _fac("nk_hook_gate")._should_idle_exit_preinv("{bad", None, None, None), _fac("nk_hook_gate")._try_inline_ro_only(["--ro-only"]) is None) == (False, True, True)
+    assert (_fac("nk_hook_gate")._inline_ro_payload_valid(ro_good, str(tmp_path / "missing_ws")), _fac("nk_hook_gate")._should_idle_exit_preinv("{bad", None, None, None), _fac("nk_hook_gate")._try_inline_ro_only(["--ro-only"]) is None) == (False, False, True)
     assert (hasattr(_fac("rsi_convergence_engine"), "RSIConvergenceEngine") and call_script_main_captured(_fac("rsi_convergence_engine"), ["--help"])[0] == 0, "VibeSprintRouter" in dir(_fac("vibe_sprint_router")), "NKRegistryIndexer" in dir(_handoff_mod) and call_script_main_captured(_handoff_mod, ["--help"])[0] == 0) == (True, True, True)
 
 

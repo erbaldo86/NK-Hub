@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Any, Deque, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Deque, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.io import is_reparse_entry, no_dup_pairs_hook
 from _internal.nk_common.paths import is_nk_proget_online_path
@@ -35,7 +36,7 @@ from .external_tier_rules import (  # noqa: F401
 
 _FILE_AST_CACHE: Dict[Tuple[str, int, int], Tuple[Tuple[str, ...], Tuple[str, ...], bool]] = {}
 _CONTENT_AST_CACHE: Dict[Tuple[str, str], Tuple[Tuple[str, ...], Tuple[str, ...], bool]] = {}
-_CLOSURE_BATCH_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Tuple[str, int, int], ...], Tuple[Tuple[str, int, int], ...], FrozenSet[str], Tuple[str, ...]]] = {}
+_CLOSURE_BATCH_CACHE: Dict[Tuple[str, str, Tuple[str, ...]], Tuple[Tuple[Tuple[str, int, int], ...], Tuple[Tuple[str, int, int], ...], FrozenSet[str], Tuple[str, ...]]] = {}
 _CACHE_LOCK = threading.Lock()
 _DYN_IMPORT_KWS: Tuple[str, ...] = ("import_module", "__import__", "run_module", "spec_from_file_location", "run_path")
 _DYN_PATH_SPECS: Dict[str, Tuple[int, Tuple[str, ...]]] = {"run_path": (0, ("path_name",)), "spec_from_file_location": (1, ("location",))}
@@ -43,14 +44,17 @@ _DYN_PATH_SPECS: Dict[str, Tuple[int, Tuple[str, ...]]] = {"run_path": (0, ("pat
 VERIFIER_ENTRYPOINTS: Tuple[str, ...] = (
     "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py",
     "scripts/ast_guard_validator.py", "scripts/adr_engine.py", "scripts/rsi_loop.py",
-    "scripts/dast_sandbox_runner.py",
+    "scripts/dast_sandbox_runner.py", "scripts/tensor_rsi.py", "scripts/nk_session_handoff.py",
+    "scripts/nk_session_bootstrap.py", "scripts/builder_mutation_gate.py", "scripts/vibe_sprint_router.py",
+    "scripts/quality_baseline_manager.py", "scripts/nk_night_queue.py", "scripts/nk_janitor.py",
+    "scripts/nk_appsec_doctor.py",
 )
 TIER_REDLINE_PREFIXES: Tuple[str, ...] = ("nk_tracking/oracle_holdout/", "tests/holdout/", "nk proget/online/", "nk_tracking/commit_train/", "nk_tracking/tensor_sessions/", ".git/")
 TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock_holdout.json", "tests_holdout_lock.json", "oracle_lock.json", "governance_lock.json", "tensor_rsi_lock.json", "active.json", "canary_v1.json"})
 TIER_C_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock.json", "oracle_lock_holdout.json", "governance_lock.json", "tensor_rsi_lock.json", "tests_holdout_lock.json", "active.json", "hooks.json", "mcp_config.json", "conftest.py"})
 TIER_C_EXACT: FrozenSet[str] = frozenset({
     ".agents/agents.md", ".agents/plugins.json", ".agents/plugins/nk-gate/hooks.json", ".deleted_files.json", "pytest.ini",
-    "tests/evals/skill_golden_eval_set.json", "scripts/__init__.py", "scripts/_boot.py",
+    "tests/evals/skill_golden_eval_set.json", "scripts/__init__.py", "scripts/_boot.py", "scripts/_hook_inline_helpers.py",
     "scripts/_internal/nk_common/session_grant_store.py", "scripts/_internal/nk_common/command_ledger.py",
     "scripts/_internal/nk_common/oracle_lock.py", "scripts/_internal/nk_common/commit_train_store.py",
     "scripts/_internal/nk_common/lane_registry.py", "scripts/_internal/tensor_rsi/oracle_bridge.py", *VERIFIER_ENTRYPOINTS,
@@ -60,6 +64,9 @@ TIER_C_PREFIXES: Tuple[str, ...] = (
     "nk_tracking/commit_train/", "tests/evals/", "tests/holdout/", "nk_genome/configs/", "scripts/_internal/nk_hook_gate/",
     "scripts/_internal/win32_2pc_engine/", "scripts/_internal/nk_sovereign_mcp/", "scripts/_internal/dast_sandbox_runner/",
     "scripts/_internal/ast_guard_validator/", "scripts/_internal/tensor_rsi/", "scripts/schemas/", "scripts/_internal/nk_common/",
+    "scripts/_internal/builder_mutation_gate/", "scripts/_internal/nk_session_handoff/", "scripts/_internal/nk_session_bootstrap/",
+    "scripts/_internal/vibe_sprint_router/", "scripts/_internal/quality_baseline_manager/", "scripts/_internal/nk_night_queue/",
+    "scripts/_internal/nk_janitor/", "scripts/_internal/nk_mission_hub/",
 )
 _TIER_B_PREFIXES: Tuple[str, ...] = ("tests/", "scripts/", ".agents/skills/", "nk_genome/")
 _TIER_A_PREFIXES: Tuple[str, ...] = ("nk proget/locale/", "nk_external_projects/", "docs/", "nk_docs_and_setup/", "nk_tracking/reports/", "nk_tracking/reports_and_briefs/", "nk_tracking/anchor/")
@@ -201,21 +208,28 @@ def _extract_dynamic_file_paths(node: ast.Call, str_consts: Optional[Dict[str, s
     return [raw_p] if (spec and (raw_p := _extract_call_arg_str(node, spec[0], spec[1], str_consts))) else []
 
 
-def _extract_lazy_export_map_modules(tree: ast.AST) -> List[str]:
+def _extract_lazy_export_map_modules(tree: ast.AST, cur_rel: str = "") -> List[str]:
     str_consts = _collect_top_level_str_consts(tree)
     mods: List[str] = []
+    cur_parts = [p for p in str(cur_rel or "").replace("\\", "/").split("/") if p]
+    if cur_parts and cur_parts[0] == "scripts":
+        cur_parts = cur_parts[1:]
+    pkg_base = ".".join(cur_parts[:-1]) if cur_parts and cur_parts[-1] == "__init__.py" else ""
     for stmt in getattr(tree, "body", ()):
-        val_node: Optional[ast.expr] = None
-        if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_LAZY_EXPORT_MAP" for t in stmt.targets):
-            val_node = stmt.value
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "_LAZY_EXPORT_MAP":
-            val_node = stmt.value
+        target_name, val_node = "", None
+        for t in (stmt.targets if isinstance(stmt, ast.Assign) else ([stmt.target] if isinstance(stmt, ast.AnnAssign) else ())):
+            if isinstance(t, ast.Name) and t.id in ("_LAZY_EXPORT_MAP", "_LAZY_SUB_MAP"):
+                target_name, val_node = t.id, stmt.value
+                break
         if not isinstance(val_node, ast.Dict):
             continue
         for entry_val in val_node.values:
             target = entry_val.elts[0] if isinstance(entry_val, (ast.Tuple, ast.List)) and entry_val.elts else entry_val
-            if (mod_s := _extract_str_ref(target, str_consts)) and mod_s.strip():
-                mods.append(mod_s.strip())
+            if (mod_s := _extract_str_ref(target, str_consts)) and (clean_m := mod_s.strip()):
+                if target_name == "_LAZY_SUB_MAP" and pkg_base and "." not in clean_m:
+                    mods.append(f"{pkg_base}.{clean_m}")
+                else:
+                    mods.append(clean_m)
     return mods
 
 
@@ -247,7 +261,7 @@ def _visit_import_node(
         file_paths.extend(_extract_dynamic_file_paths(node, str_consts))
 
 def _extract_import_modules_and_paths(cur_rel: str, tree: ast.AST, *, scan_calls: bool = True) -> Tuple[List[str], List[str]]:
-    modules, file_paths = _extract_lazy_export_map_modules(tree), []
+    modules, file_paths = _extract_lazy_export_map_modules(tree, cur_rel=cur_rel), []
     str_consts, nodes = _walk_ref_nodes(tree, scan_calls)
     for node in nodes:
         _visit_import_node(node, cur_rel, scan_calls, str_consts, modules, file_paths)
@@ -376,7 +390,8 @@ def compute_verifier_ast_closure_with_status(
     """Calcola la chiusura AST BFS con deque, cache batch e tracking SyntaxError fail-closed."""
     root = Path(repo_root).resolve()
     stg = Path(staging_dir).resolve() if staging_dir is not None else None
-    batch_key, stg_snap = (str(root), str(stg) if stg is not None else ""), _snapshot_dir_py_stats(stg)
+    ep_key = tuple(entrypoints)
+    batch_key, stg_snap = (str(root), str(stg) if stg is not None else "", ep_key), _snapshot_dir_py_stats(stg)
     with _CACHE_LOCK:
         cached = _CLOSURE_BATCH_CACHE.get(batch_key)
     if cached is not None and cached[0] == stg_snap and _stats_still_match(cached[1]):
@@ -502,13 +517,20 @@ def _inv_touches_tcb(inv: Mapping[str, Any]) -> bool:
     itype = str(inv.get("type") or "").strip()
     if itype in ("max_loc", "forbid_import", "max_package_loc", "forbid_import_cycle") and not (inv.get("scope_glob") or inv.get("glob")):
         return True
+    tcb_targets = tuple(p.lower() for p in (*VERIFIER_ENTRYPOINTS, *TIER_C_EXACT))
+    tcb_prefixes = tuple(p.lower() for p in TIER_C_PREFIXES)
     for key in ("path", "pattern", "scope_glob", "glob", "from_glob"):
         raw = str(inv.get(key) or "").strip().lower().replace("\\", "/")
+        while raw.startswith("./"):
+            raw = raw[2:]
+        raw = raw.lstrip("/")
         if not raw:
             continue
-        if raw.startswith(("**", "scripts/*.py", "scripts/**/*.py", "scripts/**")) or any(
-            ep.lower().startswith(raw.rstrip("*")) or raw.startswith(ep.lower()) for ep in VERIFIER_ENTRYPOINTS
-        ) or any(raw.startswith(pfx.lower()) for pfx in TIER_C_PREFIXES):
+        if raw.startswith(("**", "scripts/*.py", "scripts/**/*.py", "scripts/**")):
+            return True
+        if any(ep.startswith(raw.rstrip("*?")) or raw.startswith(ep) or fnmatch.fnmatchcase(ep, raw) for ep in tcb_targets):
+            return True
+        if any(raw.startswith(pfx) or pfx.startswith(raw.rstrip("*?")) or fnmatch.fnmatchcase(pfx + "x.py", raw) for pfx in tcb_prefixes):
             return True
     return False
 

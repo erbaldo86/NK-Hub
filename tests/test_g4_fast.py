@@ -383,7 +383,7 @@ def c046_cli_repos(tmp_path: Path) -> Tuple[Path, Path]:
     (repo / "scripts").mkdir(parents=True)
     (repo / "tests").mkdir(parents=True)
     (repo / "scripts" / "too_long.py").write_text("\n".join(["x = 1"] * 601) + "\n", encoding="utf-8")
-    (repo / "tests" / "test_long.py").write_text("\n".join(["def test_a(): pass"] * 610) + "\n", encoding="utf-8")
+    (repo / "tests" / "test_long.py").write_text("\n".join([f"# pad line {i}" for i in range(610)]) + "\n", encoding="utf-8")
     return ws, repo
 
 
@@ -1334,7 +1334,7 @@ def test_c047_staging_overlay_ignore_and_copy(c047_ov_mod_tree: Tuple[Path, Path
     """[C-047][C-086][C-087] Verifica ignore heavy/secrets, copy allowed root e prepare_staging_overlay."""
     root, stg, _ = c047_ov_mod_tree
     ign = dast_so._build_sandbox_ignore_fn(root, max_heavy_bytes=10)
-    assert ign(str(root / "nk_tracking"), ["sessions", "handoff", "ok.json"]) == {"sessions", "handoff"}
+    assert ign(str(root / "nk_tracking"), ["sessions", "handoff", "ok.json"]) == {"sessions"}
     assert ign(str(root / "data"), ["big.bin", "ok.py"]) == {"big.bin"}
     assert ign(str(root / "scripts"), ["a.py", ".env", "k.pem", "x.key", "d.sqlite"]) == {".env", "k.pem", "x.key", "d.sqlite"}
     sb_dir = tmp_path / "sb_ov"

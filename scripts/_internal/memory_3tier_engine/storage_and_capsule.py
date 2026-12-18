@@ -431,7 +431,16 @@ def sync_engine_tier1_capsule_impl(
         "profile": active_profile, "token_cap": engine.tier1.token_cap,
         "domains": domains_payload, "lessons": lessons_list,
     }
-    target_file = Path(output_path).resolve() if output_path else (engine.base_dir / "tier1_active_capsule.json").resolve()
+    is_nk_t2 = output_path is None and engine.base_dir.name == "memory_3tier" and engine.base_dir.parent.name == "nk_tracking"
+    target_file = (
+        Path(output_path).resolve()
+        if output_path
+        else (
+            (engine.base_dir.parent / "handoff" / "handoff_capsule.json").resolve()
+            if is_nk_t2
+            else (engine.base_dir / "tier1_active_capsule.json").resolve()
+        )
+    )
     target_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_capsule = target_file.parent / f"tier1_capsule_{uuid.uuid4().hex[:8]}.tmp"
     rep_fn = _facade_attr("win32_atomic_replace", win32_atomic_replace)

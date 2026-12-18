@@ -109,6 +109,10 @@ jobs:
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
 
+      - name: Run Strict RSI Loop Gate
+        run: |
+          python -B -u scripts/rsi_loop.py --check-gate --strict --with-ecosystem --json
+
       - name: Verify Grid Caps & Contracts
         run: |
           python -B -u scripts/platform_runner.py --grid-select --check-grid-caps --tier T2 --workspace-root . --json
@@ -121,8 +125,9 @@ jobs:
 
       - name: Run Quality Baseline Check (Single-Run Coverage & Strict Ratchet)
         run: |
-          METRICS_JSON="$(python -B -c "import json, os, sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from _internal.rsi_convergence_engine.blind_verifier_panel import measure_monkeypatch_density; rt = os.environ['RUNNER_TEMP']; d = json.load(open(os.path.join(rt, 't1_t2_cov.json'), encoding='utf-8')); ag_p = os.path.join(rt, 'ast_guard.json'); ag = json.load(open(ag_p, encoding='utf-8')) if os.path.isfile(ag_p) else {}; c = d.get('coverage', {}); p = int(d.get('passed', 0)); f = int(d.get('failed', 0)) + int(d.get('errors', 0)); sk = int(d.get('skipped', 0)) + int(d.get('xfailed', 0)); des = int(d.get('deselected', 0)); tot = p + f + sk + des; rate = round((p / tot) * 100.0, 2) if tot > 0 else 0.0; cov_dur = float(d.get('duration_s', 999.0)); mp_d = float(measure_monkeypatch_density(Path('tests'))['monkeypatch_density']); m = {'total_golden_tests': tot, 'unit_tests_total': tot, 'unit_tests_passed': p, 'unit_tests_pass_pct': rate, 'pass_rate_pct': rate, 'failed_tests': f, 'tests_skipped': sk, 'pytest_duration_s': cov_dur, 'statement_coverage_pct': float(c.get('statement_coverage_pct', 0.0)), 'true_branch_coverage_pct': float(c.get('true_branch_coverage_pct', 0.0)), 'combined_coverage_pct': float(c.get('combined_coverage_pct', 0.0)), 'sast_critical_violations': int(ag.get('sast_critical', 0)), 'monkeypatch_density': mp_d}; m.update({'pytest_coverage_duration_s': cov_dur} if os.name != 'nt' else {}); print(json.dumps(m))")"
-          python -B -u scripts/quality_baseline_manager.py check --check-only --duration-ceiling-s 120.0 --metrics "${METRICS_JSON}" --json
+          METRICS_JSON="$(python -B -c "import json, os, sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from _internal.rsi_convergence_engine.blind_verifier_panel import measure_monkeypatch_density; rt = os.environ['RUNNER_TEMP']; d = json.load(open(os.path.join(rt, 't1_t2_cov.json'), encoding='utf-8')); ag_p = os.path.join(rt, 'ast_guard.json'); ag = json.load(open(ag_p, encoding='utf-8')) if os.path.isfile(ag_p) else {}; c = d.get('coverage', {}); p = int(d.get('passed', 0)); f = int(d.get('failed', 0)) + int(d.get('errors', 0)); sk = int(d.get('skipped', 0)) + int(d.get('xfailed', 0)); des = int(d.get('deselected', 0)); tot = p + f + sk + des; rate = round((p / tot) * 100.0, 2) if tot > 0 else 0.0; cov_dur = float(d.get('duration_s', 999.0)); mp_d = float(measure_monkeypatch_density(Path('tests'))['monkeypatch_density']); m = {'total_golden_tests': tot, 'unit_tests_total': tot, 'unit_tests_passed': p, 'unit_tests_pass_pct': rate, 'pass_rate_pct': rate, 'failed_tests': f, 'tests_skipped': sk, 'pytest_duration_s': cov_dur, 'pytest_coverage_duration_s': cov_dur, 'statement_coverage_pct': float(c.get('statement_coverage_pct', 0.0)), 'true_branch_coverage_pct': float(c.get('true_branch_coverage_pct', 0.0)), 'combined_coverage_pct': float(c.get('combined_coverage_pct', 0.0)), 'sast_critical_violations': int(ag.get('sast_critical', 0)), 'monkeypatch_density': mp_d}; print(json.dumps(m))")"
+          DUR_CEIL="$(python -B -c "import os; print('120.0' if os.name == 'nt' else '60.0')")"
+          python -B -u scripts/quality_baseline_manager.py check --check-only --duration-ceiling-s "${DUR_CEIL}" --metrics "${METRICS_JSON}" --json
 
       - name: Run DAST Evaluator Holdout Integrity Gate
         run: |

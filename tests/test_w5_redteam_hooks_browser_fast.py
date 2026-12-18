@@ -207,13 +207,13 @@ def test_w5_t28_ro_only_list_payload_and_malformed_json_deny(tmp_path: Path, mon
 
 
 def test_w5_t29_canary_preswap_blocks_removing_either_pretooluse_matcher(tmp_path: Path) -> None:
-    """[C-095][T29] canary_preswap._assert_hooks_json_preserves_pretooluse blocca rimozione/indebolimento matcher mutazioni (Zero-RO default)."""
+    """[C-095][T29][CRIT-03] canary_preswap._assert_hooks_json_preserves_pretooluse blocca rimozione matcher mutazioni o RO."""
     from _internal.win32_2pc_engine import canary_preswap as cp
 
     hooks_data = json.loads((Path(__file__).resolve().parents[1] / ".agents" / "plugins" / "nk-gate" / "hooks.json").read_text(encoding="utf-8"))
     matchers = hooks_data["nk-gate"]["PreToolUse"]
-    assert len(matchers) == 1
-    for ptu_bad in ([], [{**matchers[0], "matcher": "write_file|edit_file"}]):
+    assert len(matchers) == 2
+    for ptu_bad in ([], [matchers[0]], [matchers[1]], [{**matchers[0], "matcher": "write_file|edit_file"}, matchers[1]]):
         trimmed = {"nk-gate": {**hooks_data["nk-gate"], "PreToolUse": ptu_bad}}
         raw = json.dumps(trimmed).encode("utf-8")
         with pytest.raises(cp.TwoPhaseCommitError):
@@ -315,3 +315,22 @@ def test_w5_t36_interactive_browser_optin_without_triple_lock_denied(monkeypatch
     monkeypatch.setenv("NK_E2E_INTERACTIVE_OPTIN", "1")
     with pytest.raises((PermissionError, ValueError, RuntimeError)):
         sfs.build_playwright_c6_launch_config(19100)
+
+
+def test_w5_r1_dual_key_trailing_space_and_high05_fail_closed(tmp_path: Path) -> None:
+    """[CRIT-02][HIGH-05][MED-05] Blocca dual-key smuggling, non-dict JSON, 1e999, depth>32 preinv e --flag=val."""
+    import nk_hook_gate as hg
+
+    _ = tmp_path
+    smuggled = {
+        "Path": r"C:\Antigravity\NK_Hub\scripts\nk_hook_gate.py ",
+        "target": r"C:\Antigravity\NK_Hub\.staging\lanes\l1\benign.txt",
+        "Content": "pwn",
+    }
+    assert hg._inline_stg_target(smuggled) is None
+    assert hg._parse_inline_json_dict("[1, 2]") is None
+    assert hg._parse_inline_json_dict('{"a": 1e999}') is None
+    assert hg._should_idle_exit_preinv('{"a": 1}', None, None, None) is True
+    assert hg._should_idle_exit_preinv("[1, 2]", None, None, None) is False
+    assert hg._should_idle_exit_preinv(('{"a":' * 34) + "1" + ("}" * 34), None, None, None) is False
+    assert hg._scan_cli_flags(["write-gate", "--shadow=1"], ("--event",)) is None

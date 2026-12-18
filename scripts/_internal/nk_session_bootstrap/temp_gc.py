@@ -37,9 +37,12 @@ _ORPHAN_TEMP_DIR_PREFIXES: Tuple[str, ...] = (
     "nk_r4a_verify_", "nk_r4_unified_", "nk_dast_stg_", "nk_pytest_run_",
     "nk_cprobe_", "nk_g1_", "nk_fe_shadow_", "nk_r5_auth_", "nk_2pc_journal_",
     "nk_v2_stills", "nk_meas_", "nk_post2pc_", "nk_pres_unpack",
-    "nk_2pc_posix_locks", "nk_cache", "nk_parallel", "nk_locks",
+    "nk_mem_cache", "nk_heal_snapshots", "nk_2pc_staging_quarantine",
 )
-_ACTIVE_PROTECTED_TEMP_DIRS: FrozenSet[str] = frozenset({"nk_hooks", "nk_2pc_wal", "nk_bootstrap", "nk_diagnostics"})
+_ACTIVE_PROTECTED_TEMP_DIRS: FrozenSet[str] = frozenset({
+    "nk_hooks", "nk_2pc_wal", "nk_bootstrap", "nk_diagnostics",
+    "nk_2pc_posix_locks", "nk_cache", "nk_parallel",
+})
 _ACTIVE_DIR_MIN_TTL_HOURS: float = 24.0
 _SORTED_ORPHAN_PREFIXES: Tuple[str, ...] = tuple(
     sorted((p for p in _ORPHAN_TEMP_DIR_PREFIXES if p != "nk_2pc_journal_"), key=len, reverse=True)
@@ -492,6 +495,7 @@ def _build_periodic_gc_stamp_payload(res: Dict[str, Any], interval_sec: float, p
 def maybe_run_periodic_temp_gc(
     workspace_root: Path, stamp_dir: Path, *, interval_sec: float = _PERIODIC_TEMP_GC_INTERVAL_SEC,
     max_age_hours: float = 24.0, max_items: int = 128, time_budget_sec: float = 0.40, dry_run: bool = False,
+    temp_root: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """Esegue la bonifica GC di %TEMP% con stamp adattivo post-GC (backoff esponenziale su PARTIAL_BACKLOG, 6h su DRAINED)."""
     stamp = Path(stamp_dir) / _PERIODIC_TEMP_GC_STAMP
@@ -501,7 +505,8 @@ def maybe_run_periodic_temp_gc(
     eff_min = _ACTIVE_DIR_MIN_TTL_HOURS
     res = gc_stale_temp_artifacts(
         workspace_root, max_age_hours=max_age_hours, max_items_per_category=max_items,
-        time_budget_sec=time_budget_sec, diag_cursor=_extract_nonneg_int(prev_data, "diag_cursor"), dry_run=dry_run,
+        time_budget_sec=time_budget_sec, temp_root=temp_root,
+        diag_cursor=_extract_nonneg_int(prev_data, "diag_cursor"), dry_run=dry_run,
         active_min_age_hours=eff_min,
     )
     if dry_run:
@@ -514,11 +519,11 @@ def maybe_run_periodic_temp_gc(
     except OSError:
         return None
 
-def _collect_protected_hashes(ws_res: Path, time_budget_sec: Optional[float] = None) -> Tuple[str, Set[str]]:
+def _collect_protected_hashes(ws_res: Path, time_budget_sec: Optional[float] = None, *, dry_run: bool = False) -> Tuple[str, Set[str]]:
     active_h12 = repo_path_hash12(ws_res)
     protected: Set[str] = {active_h12.lower()}
     leases_fn = list_active_leases if list_active_leases is not _ORIG_LIST_ACTIVE_LEASES else getattr(_pf_mod(), "list_active_leases", list_active_leases)
-    prune_dead = not (time_budget_sec is not None and float(time_budget_sec) <= 0.15)
+    prune_dead = (not dry_run) and not (time_budget_sec is not None and float(time_budget_sec) <= 0.15)
     try:
         for lease in leases_fn(prune_dead=prune_dead):
             if isinstance(lease, dict) and lease.get("repo_root"):
@@ -570,7 +575,7 @@ def gc_stale_temp_artifacts(
     eff_active_h = max(float(max_age_hours), float(active_min_age_hours)) if active_min_age_hours is not None else float(max_age_hours)
     active_cutoff_ts = now_ts - max(0.0, eff_active_h) * 3600.0
     cap, total_dl = max(1, int(max_items_per_category)), _compute_deadline(time_budget_sec)
-    active_h12, protected = _collect_protected_hashes(ws_res, time_budget_sec=time_budget_sec)
+    active_h12, protected = _collect_protected_hashes(ws_res, time_budget_sec=time_budget_sec, dry_run=dry_run)
     tf_mod = tempfile if tempfile is not _ORIG_TEMPFILE else getattr(_pf_mod(), "tempfile", tempfile)
     tmp_root = Path(temp_root) if temp_root is not None else Path(tf_mod.gettempdir())
     acc, cursor_out, skipped_locked = [0, 0], [0], []

@@ -332,10 +332,14 @@ def _try_direct_indexer_cls() -> Optional[Any]:
 
 
 def _load_nk_registry_indexer_cls(root: Path, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None) -> Optional[Any]:
-    """Carica la classe canonica NKRegistryIndexer da _internal/scripts o lane/staging locale."""
-    if lane_id is None and staging_dir is None and (direct := _try_direct_indexer_cls()) is not None:
+    """Carica la classe canonica NKRegistryIndexer esclusivamente dalle directory scripts/ di produzione."""
+    if (direct := _try_direct_indexer_cls()) is not None:
         return direct
-    return load_indexer_cls_from_dirs(collect_lane_script_dirs(root, _scripts_dir, _workspace_root, lane_id=lane_id, staging_dir=staging_dir))
+    prod_dirs: List[Path] = []
+    for cand in (root / "scripts", _scripts_dir, _workspace_root / "scripts"):
+        if cand not in prod_dirs:
+            prod_dirs.append(cand)
+    return load_indexer_cls_from_dirs(prod_dirs)
 
 
 def audit_gt14_governance_impl(

@@ -182,8 +182,8 @@ def _build_queue_init_state(args: Mapping[str, Any], cid: str, lane: str, gr: Ma
 
 def _exec_existing_queue_step(action: str, args: Mapping[str, Any], repo_root: Path, lane: str) -> Dict[str, Any]:
     from _internal.nk_common.oracle_lock import (
-        advance_queue_lane, archive_queue_state, pause_queue_compact, pause_queue_tier_c,
-        resume_queue, resume_queue_compact, stop_queue,
+        advance_queue_lane, archive_queue_state, clear_stop_queue_sentinel, pause_queue_compact,
+        pause_queue_tier_c, resume_queue, resume_queue_compact, stop_queue,
     )
 
     if action == "queue_advance":
@@ -201,6 +201,8 @@ def _exec_existing_queue_step(action: str, args: Mapping[str, Any], repo_root: P
         return resume_queue(repo_root, lane_id=lane or None, skip_lane=bool(args.get("skip_lane", False)))
     if action == "queue_stop":
         return stop_queue(repo_root, reason=str(args.get("reason") or "stop_queue_mcp"))
+    if action == "queue_clear_stop":
+        return {"cleared": clear_stop_queue_sentinel(repo_root)}
     if action == "queue_archive":
         arch_p = archive_queue_state(repo_root)
         return {"archived": arch_p is not None, "archive_path": str(arch_p) if arch_p else ""}
@@ -212,7 +214,7 @@ def _dispatch_queue_mutation_step(action: str, args: Mapping[str, Any], repo_roo
 
     if action == "queue_init":
         q_out = save_queue_state(repo_root, _build_queue_init_state(args, cid, lane, gr))
-    elif action != "queue_stop" and load_queue_state(repo_root, cid) is None:
+    elif action not in ("queue_stop", "queue_clear_stop") and load_queue_state(repo_root, cid) is None:
         return build_signed_mcp_receipt(repo_root, tool_name="nk_queue_and_handoff", status="ERROR", conv_id=cid, lane_id=lane, tier="TIER_B", exit_code=1, reason="queue_missing_or_conv_mismatch")
     else:
         q_out = _exec_existing_queue_step(action, args, repo_root, lane)
@@ -496,7 +498,7 @@ def _handle_queue_and_handoff(args: Mapping[str, Any], repo_root: Path, cid: str
         return _cmd_receipt(repo_root, "nk_queue_and_handoff", cmd, cid, lane, action="handoff_checkpoint")
     if action in (
         "queue_init", "queue_advance", "queue_pause", "queue_pause_compact",
-        "queue_resume_compact", "queue_resume", "queue_stop", "queue_archive",
+        "queue_resume_compact", "queue_resume", "queue_stop", "queue_clear_stop", "queue_archive",
     ):
         return _exec_queue_mutation(action, args, repo_root, cid, lane)
     return build_signed_mcp_receipt(repo_root, tool_name="nk_queue_and_handoff", status="DENIED", conv_id=cid, lane_id=lane, exit_code=1, reason=f"unsupported_queue_action:{action}")

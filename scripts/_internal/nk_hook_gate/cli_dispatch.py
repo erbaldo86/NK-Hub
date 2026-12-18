@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Tuple
 from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET, _WORKSPACE_ROOT, _is_safe_conv_id
 from _internal.nk_hook_gate.json_io import (
     _extract_args_dict, _extract_tool_identity, _has_unsafe_readonly_args, _is_path_reparse_point,
-    _log_shadow_decision, _read_fasttrack_streak, _read_stdin_payload_ex, _resolve_conv_id,
-    _update_fasttrack_streak, _write_probe_record,
+    _loads_strict_hook_json, _log_shadow_decision, _read_fasttrack_streak, _read_stdin_payload_ex,
+    _resolve_conv_id, _update_fasttrack_streak, _write_probe_record,
 )
 from _internal.nk_hook_gate.pregate_fast import _strip_verified_hub_repo_rel
 
@@ -210,6 +210,12 @@ def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, A
     if raw_path is None or _is_unsafe_staging_raw_path(raw_path):
         return None
     hub_root = _resolve_proj_root_path(args.project_root, payload)
+    from _internal.nk_hook_gate.night_policy import resolve_night_context
+    from _internal.nk_hook_gate.pregate_fast import has_stop_queue_sentinel
+
+    is_night, _, _ = resolve_night_context(hub_root, conv_id)
+    if is_night and has_stop_queue_sentinel(str(hub_root)):
+        return None
     cand = raw_path if os.path.isabs(raw_path) else os.path.join(str(hub_root), raw_path)
     if (lane_id := _resolve_verified_staging_lane(cand, hub_root)) is None:
         return None
@@ -266,13 +272,19 @@ def _check_shadow_hard_deny_override(args: argparse.Namespace, payload: Dict[str
     cmd_str = _extract_shadow_cmd_str(args, payload)
     proj_root = _resolve_proj_root_path(getattr(args, "project_root", None), payload)
     tool_call, tool_name = _extract_tool_identity(payload)
+    tool_low = tool_name.lower()
     tool_args = _extract_args_dict(payload, tool_call)
     from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
+    from _internal.nk_hook_gate.write_gate import _extract_mcp_night_info
 
-    mcp_t = str(tool_args.get("ToolName") or tool_args.get("toolName") or tool_args.get("mcp_tool_name") or "").strip()
-    raw_mcp_a = tool_args.get("Arguments") or tool_args.get("arguments")
-    mcp_a = raw_mcp_a if isinstance(raw_mcp_a, dict) else {}
-    if night_den := check_night_pretooluse_hard_deny(tool_name.lower(), cmd_str, proj_root, conv_id, target=str(args.target or ""), mcp_tool=mcp_t, mcp_args=mcp_a):
+    mcp_t, mcp_a = _extract_mcp_night_info(tool_low, tool_args)
+    eff_target = str(args.target or "")
+    if not eff_target:
+        for tk in _STAGING_TARGET_KEYS:
+            if isinstance(tv := tool_args.get(tk), str) and tv.strip():
+                eff_target = tv.strip()
+                break
+    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd_str, proj_root, conv_id, target=eff_target, mcp_tool=mcp_t, mcp_args=mcp_a):
         return night_den
     if not cmd_str.strip():
         return None
@@ -396,14 +408,15 @@ def _fast_readonly_write_gate_resp(args: argparse.Namespace, payload: Dict[str, 
 
 
 def _verify_session_governance_lock(proj_root: Path) -> tuple[bool, Optional[str]]:
-    """Verifica governance_lock.json + HMAC se presente sotto effective hub root."""
+    """Verifica governance_lock.json + HMAC sotto effective hub root (fail-closed su HUB_SOVEREIGN)."""
     from _internal.nk_common.governance_seal import load_verified_governance_lock_files
     from _internal.nk_hook_gate.path_safety import _resolve_effective_hub_root
 
     eff_root = _resolve_effective_hub_root(proj_root)
     lock_path = eff_root / "nk_tracking" / "governance_lock.json"
     if not lock_path.exists() and not lock_path.is_symlink() and not _is_path_reparse_point(lock_path.parent):
-        return True, None
+        is_sovereign_hub = (eff_root / "scripts" / "nk_sovereign_mcp.py").is_file() and (eff_root / ".agents" / "plugins" / "nk-gate" / "hooks.json").is_file()
+        return (False, "governance_lock_missing") if is_sovereign_hub else (True, None)
     ok, reason, _ = load_verified_governance_lock_files(eff_root)
     return (True, None) if ok else (False, reason)
 
@@ -554,7 +567,7 @@ def _parse_stdin_text_payload(stdin_text: str) -> Tuple[Dict[str, Any], bool]:
     if not cleaned:
         return {}, False
     try:
-        parsed = json.loads(cleaned)
+        parsed = _loads_strict_hook_json(cleaned)
     except (ValueError, TypeError):
         return {}, True
     return (parsed, False) if isinstance(parsed, dict) else ({}, True)

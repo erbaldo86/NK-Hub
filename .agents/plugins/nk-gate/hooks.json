@@ -18,6 +18,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "read_file|view_file|view_file_outline|view_code_item|grep_search|find_by_name|list_dir|read_resource",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S -B -u ../../../scripts/nk_hook_gate.py write-gate --event PreToolUse --native-contract --ro-only",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [

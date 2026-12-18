@@ -2,8 +2,8 @@
 
 > **Release:** `NK Hub` (`NK-HUB-1.0.0-UNIFIED-RELEASE`)  
 > **Core Engine ABI:** `1.0.0-Generation` (retrocompatibile su `NK_Hub/`, trigger legacy e profili `generation`/`standard`)  
-> **Certificazione:** Hybrid `Layer-1` Lean Kernel (`Grid-7` Schema `v4.2`, `938` test [`857` fast + `81` integration] su floor `>= 874` in `[120..1050]`, `95/95` contratti) + `Layer-2` Blind Verifier Panel (`9` tool MCP, EX-06 `gov-seal-v1`)  
-> **Download Diretto ZIP:** **[Scarica NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)**  
+> **Certificazione:** Hybrid `Layer-1` Lean Kernel (`Grid-7` Schema `v4.3`, `995/995` test `PASS`, `95/95` contratti) + `Layer-2` Blind Verifier Panel (`9` tool MCP, EX-06 `gov-seal-v1`)  
+> **Repository Ufficiale:** **[github.com/erbaldo86/NK-Hub](https://github.com/erbaldo86/NK-Hub)**  
 > **Manuali Collegati:** **[README Italiano](README.it.md)** | **[English README](README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
 ---
@@ -18,8 +18,8 @@
 
 ## 2. Installazione in 3 Passi
 
-### Passo 1: Scarica ed Estrai il Pacchetto ZIP
-Scarica **[NK_Hub_OneClick_Package.zip](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** ed estrailo nella cartella di lavoro (es. `C:\Antigravity\`).
+### Passo 1: Clona il Repository nella Cartella di Lavoro
+Clona `https://github.com/erbaldo86/NK-Hub.git` dentro la cartella di lavoro `C:\Antigravity\NK_Hub` (insieme al bridge root `.agents/` configurato dagli installer):
 * `.agents/` contiene il bridge zero-discovery (`AGENTS.md`, `plugins.json`, `skills.json`).
 * `NK_Hub/` ospita `Core Engine ABI 1.0.0-Generation` con `Pentad 4+1`, `S-OMEGA v2.0`, `6` skill e `4` agenti Single-SSOT in `nk-gate`.
 * `NK Proget/Locale/` ospita le applicazioni locali. `NK Proget/Online/` resta mirror in sola lettura.
@@ -60,7 +60,7 @@ In poche decine di millisecondi si apre la **Dashboard a `5` Nodi (`Hub` + `[0].
 
 ## 3. Diagnostica Post-Installazione (`--strict-verify`, `3` Lock & `Grid-7`)
 
-Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP, sigillo EX-06 `gov-seal-v1`). Le metriche live certificate registrano **`938/938` test `PASS`** (`857` fast + `81` integration) Schema `v4.2` (floor `>= 874` in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), range `[120..1050]`, `57` `.py` in `tests/`, `100.0%`, `0` falliti, `0` skipped, `26.92s <= 60.0s` NVMe non-cov, `31.04s` cov), `93.44%` stmt, `87.60%` true_branch, `91.75%` combined, `monkeypatch_density 0.4984 <= 0.50`, `0` SAST critiche su `Grid-7` (`95/95` contratti) e catena `ADR-0001..ADR-0039`.
+Il motore esegue i controlli essenziali in automatico tramite l'installer (`== 9` tool MCP, sigillo EX-06 `gov-seal-v1`). Le metriche live certificate registrano **`995/995` test `PASS`** Schema `v4.3` ([`quality_baseline.json`](../nk_tracking/quality_baseline.json), `55` file di test target, `100.0%`, `0` falliti, `0` skipped, `42.25s` NVMe full-grid + coverage), `92.46%` stmt, `86.22%` true_branch, `90.64%` combined, `monkeypatch_density 0.4332 <= 0.45`, `0` SAST critiche su `Grid-7` e catena `ADR-0001..ADR-0044`.
 
 <details>
 <summary>Comandi diagnostici completi da eseguire in NK_Hub/</summary>

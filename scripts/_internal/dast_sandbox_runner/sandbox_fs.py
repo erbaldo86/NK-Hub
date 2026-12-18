@@ -188,7 +188,7 @@ def _strip_builder_holdouts_from_sandbox(sandbox_dir: Path) -> List[str]:
 def _is_sensitive_or_blocked_env_key(key: str) -> bool:
     """Verifica se una chiave ambiente viola i token sensibili o il blocco governance."""
     k_up = str(key).upper()
-    return k_up in _BLOCKED_ENV_KEYS or any(tok in k_up for tok in _SENSITIVE_ENV_TOKENS)
+    return k_up in _BLOCKED_ENV_KEYS or k_up.startswith("ANTIGRAVITY_") or any(tok in k_up for tok in _SENSITIVE_ENV_TOKENS)
 
 
 def _build_sanitized_sandbox_env(extra_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:

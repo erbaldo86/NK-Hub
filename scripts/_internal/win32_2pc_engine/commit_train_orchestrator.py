@@ -255,8 +255,9 @@ def _execute_l1_cas_promote(
     with Win32NamedMutex(get_repo_batch_mutex_name(root), timeout_ms=15000, is_path=False):
         if int(read_commit_train_head(root, key_path=key_path).get("seq", 0)) != validated_seq:
             return True, None
-        res = promote_staging_to_production(repo_root=root, lane_id=norm_lane, expected_head_seq=validated_seq, use_multi_journal=True, post_commit_consolidate=True, commit_train_key_path=key_path, **promote_kw)
-        return False, res
+        res = promote_staging_to_production(repo_root=root, lane_id=norm_lane, expected_head_seq=validated_seq, use_multi_journal=True, post_commit_consolidate=True, commit_train_key_path=key_path, flush_deferred=False, **promote_kw)
+    _best_effort_flush_deferred_z2(root)
+    return False, res
 
 
 def _build_success_outcome(norm_lane: str, res: Dict[str, Any], rebases: int, barrier_used: bool) -> CommitTrainOutcomeV1:
@@ -323,10 +324,13 @@ def _filter_to_promote_entries(staged_payloads: List[Tuple[Path, Path, Path, byt
 
 
 def _verify_in_memory_tensor_payloads(
-    root: Path, staged_payloads: List[Tuple[Path, Path, Path, bytes, str]], deleted_manifest: Path, *, lane_id: Optional[str] = None, staging_dir: Optional[Path] = None,
+    root: Path, staged_payloads: List[Tuple[Path, Path, Path, bytes, str]], deleted_manifest: Path, *,
+    lane_id: Optional[str] = None, staging_dir: Optional[Path] = None, precomputed_deleted_bytes: Optional[bytes] = None,
 ) -> None:
     in_mem_payloads: Dict[str, bytes] = {rel_path.as_posix(): stg_bytes for _, rel_path, _, stg_bytes, _ in staged_payloads}
-    if deleted_manifest.exists() and deleted_manifest.is_file():
+    if precomputed_deleted_bytes is not None:
+        in_mem_payloads[".deleted_files.json"] = precomputed_deleted_bytes
+    elif deleted_manifest.exists() and deleted_manifest.is_file():
         in_mem_payloads[".deleted_files.json"] = _win_long_path(deleted_manifest).read_bytes()
     verify_staged_payloads_tensor_session(root, in_mem_payloads, lane_id=lane_id, staging_dir=staging_dir)
 
@@ -382,7 +386,11 @@ def _best_effort_flush_deferred_z2(root: Path) -> bool:
         from _internal.nk_common.session_grant_store import flush_deferred_z2
 
         return bool(flush_deferred_z2(root))
-    except (ImportError, OSError, ValueError, RuntimeError):
+    except RuntimeError as exc:
+        if "LOCK_ORDER_VIOLATION" in str(exc):
+            raise
+        return False
+    except (ImportError, OSError, ValueError):
         return False
 
 

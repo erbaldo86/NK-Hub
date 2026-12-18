@@ -288,7 +288,7 @@ def _verify_oracle_lock_unlocked(lock_path: Path, resolved_target: Path, current
     if is_reparse_entry(lock_path) or not lock_path.is_file():
         return {"status": "FAIL: oracle_lock missing", "passed": False, "mismatches": ["Lock file not found"]}
     try:
-        saved = json.loads(lock_path.read_text(encoding="utf-8-sig"))
+        saved = json.loads(lock_path.read_text(encoding="utf-8-sig"), object_pairs_hook=no_dup_pairs_hook)
     except Exception as exc:
         return {"status": "FAIL: oracle_lock corrupt", "passed": False, "mismatches": [f"Corrupt lock file: {exc}"]}
     if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
@@ -502,7 +502,7 @@ def _normalize_queue_state(raw: Mapping[str, Any]) -> Dict[str, Any]:
     if not (1 <= len(qid) <= 64) or not _ID_RE.fullmatch(cid) or len(wave) > 32 or status not in _STATUSES:
         raise ValueError(f"Metadati coda non validi: qid={qid!r}, cid={cid!r}, status={status!r}")
     used_p, max_p = _validate_queue_promo_bounds(raw)
-    v2_keys = ("jobs", "mode", "branch", "job_timeout_s", "spawn_count", "max_spawns_per_batch")
+    v2_keys = ("jobs", "mode", "branch", "job_timeout_s", "spawn_count", "max_spawns_per_batch", "worker_cids", "night_mode_active")
     has_v2 = sv == "v2" or any(k in raw for k in v2_keys)
     jobs = _normalize_jobs_list_v2(raw.get("jobs")) if has_v2 else []
     pend = _norm_lanes(raw.get("pending_lanes"), "pending_lanes")
@@ -520,11 +520,20 @@ def _normalize_queue_state(raw: Mapping[str, Any]) -> Dict[str, Any]:
         branch = str(raw.get("branch") or "").strip()
         if branch and not _NIGHT_BRANCH_RE.fullmatch(branch):
             raise ValueError(f"Branch night non valido: {branch!r}")
+        raw_wmap = raw.get("worker_cids")
+        w_map: Dict[str, Any] = {}
+        if isinstance(raw_wmap, Mapping):
+            for wk, wv in raw_wmap.items():
+                wk_s = str(wk or "").strip()
+                if wk_s and _ID_RE.fullmatch(wk_s):
+                    w_map[wk_s] = dict(wv) if isinstance(wv, Mapping) else str(wv or "")
         out.update({
             "mode": mode, "branch": branch,
             "job_timeout_s": _check_int(raw.get("job_timeout_s", _DEFAULT_JOB_TIMEOUT_S), 30, 3600, "job_timeout_s"),
             "spawn_count": _check_int(raw.get("spawn_count", 0), 0, _MAX_BATCH_SPAWNS, "spawn_count"),
             "max_spawns_per_batch": _check_int(raw.get("max_spawns_per_batch", _MAX_BATCH_SPAWNS), 1, _MAX_BATCH_SPAWNS, "max_spawns_per_batch"),
+            "night_mode_active": bool(raw.get("night_mode_active", False)),
+            "worker_cids": w_map,
             "jobs": jobs,
         })
     return out

@@ -18,8 +18,9 @@ from _internal.nk_common.governance_seal import (
     backup_governance_seal, cleanup_governance_seal_backup, restore_governance_seal_backup, write_governance_lock_seal,
 )
 from _internal.nk_common.io import canonical_json_bytes, is_lane_container_entry
+from _internal.nk_common.nvme_storage_guards import is_repo_batch_lock_held
 from _internal.nk_common.paths import is_nk_proget_online_path, resolve_staging_dir
-from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
+from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest, parse_deleted_files_manifest_bytes
 
 from _internal.win32_2pc_engine import TwoPhaseCommitEngine
 from . import canary_preswap as _canary_mod
@@ -412,8 +413,21 @@ def _resolve_eff_sandbox_required(
     return bool(attested_tier_b)
 
 
+def _read_deleted_manifest_once(deleted_manifest: Path) -> Tuple[Optional[bytes], List[str], Optional[str]]:
+    """Legge .deleted_files.json una sola volta in RAM evitando TOCTOU pre-swap."""
+    if not deleted_manifest.exists() or _is_reparse_point(deleted_manifest) or not deleted_manifest.is_file():
+        return None, [], None
+    raw_bytes = _win_long_path(deleted_manifest).read_bytes()
+    try:
+        parsed_rels = parse_deleted_files_manifest_bytes(raw_bytes, manifest_label=deleted_manifest)
+        return raw_bytes, parsed_rels, None
+    except ValueError as exc:
+        return raw_bytes, [], str(exc)
+
+
 def _compute_batch_digests_and_manifest_sha(
     staging_dir: Path, staging_files: Sequence[Path], deleted_manifest: Path, subdirs: Optional[List[str]], excl_lanes: bool,
+    *, deleted_raw_bytes: Optional[bytes] = None,
 ) -> Tuple[Dict[str, Tuple[bytes, str]], str]:
     """Legge e calcola SHA-256 una sola volta per ogni file in staging riusandolo sia per manifest che per 2PC."""
     precomputed: Dict[str, Tuple[bytes, str]] = {}
@@ -423,15 +437,19 @@ def _compute_batch_digests_and_manifest_sha(
     if subdirs or compute_staging_manifest_sha256 is not _consts._get_facade_attr("compute_staging_manifest_sha256", compute_staging_manifest_sha256):
         return precomputed, compute_staging_manifest_sha256(staging_dir, exclude_lanes=excl_lanes)
     manifest: Dict[str, str] = {rel_k: pair[1] for rel_k, pair in precomputed.items()}
-    if deleted_manifest.exists() and not _is_reparse_point(deleted_manifest) and deleted_manifest.is_file():
+    if deleted_raw_bytes is not None:
+        manifest[".deleted_files.json"] = compute_sha256(deleted_raw_bytes)
+    elif deleted_manifest.exists() and not _is_reparse_point(deleted_manifest) and deleted_manifest.is_file():
         manifest[".deleted_files.json"] = compute_sha256(_win_long_path(deleted_manifest).read_bytes())
     ordered_manifest = {k: manifest[k] for k in sorted(manifest)}
     return precomputed, compute_sha256(canonical_json_bytes(ordered_manifest))
 
 
-def _collect_pre_lock_rels(staging_files: Sequence[Path], staging_dir: Path, deleted_manifest: Path) -> List[str]:
+def _collect_pre_lock_rels(staging_files: Sequence[Path], staging_dir: Path, deleted_manifest: Path, precomputed_deleted_rels: Optional[Sequence[str]] = None) -> List[str]:
     rels = [p.relative_to(staging_dir).as_posix() for p in staging_files]
-    if deleted_manifest.is_file():
+    if precomputed_deleted_rels is not None:
+        rels.extend(precomputed_deleted_rels)
+    elif deleted_manifest.is_file():
         try:
             rels.extend(parse_deleted_files_manifest(deleted_manifest))
         except ValueError:
@@ -487,11 +505,12 @@ def _execute_locked_promote_pipeline(
     post_commit_consolidate: bool, baseline_metrics_update: Optional[Dict[str, Any]], expected_baseline_sha256: Optional[str],
     enforce_replay: bool, eff_multi: bool, milestone: Optional[str], unchanged: List[str], dry_run: bool, cleanup_staging: bool,
     precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None, precomputed_tier_result: Optional[Dict[str, Any]] = None,
+    precomputed_deleted_rels: Optional[Sequence[str]] = None, precomputed_deleted_bytes: Optional[bytes] = None,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], List[str], Dict[str, Any], Dict[str, Any]]:
     with governance_batch_nonce_scope(enforce=enforce_replay, defer_commit=True):
         _ratchet_guards._enforce_batch_baseline_ratchet(root, staging_dir, staging_files, verify_baseline, eff_allow_override, governance_override_reason, overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha)
-        validated_deletions, staged_payloads = _prepare_batch_payloads_and_deletions(root, real_root, staging_dir, staging_files, deleted_manifest, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, allow_governance_override=eff_allow_override, governance_override_reason=governance_override_reason, overridden_paths=overridden_paths, governance_token=governance_token, stg_manifest_sha=stg_manifest_sha, broker_conv_id=broker_conv_id, precomputed_digests=precomputed_digests, precomputed_tier_result=precomputed_tier_result)
-        _verify_in_memory_tensor_payloads(root, staged_payloads, deleted_manifest, lane_id=norm_lane, staging_dir=staging_dir)
+        validated_deletions, staged_payloads = _prepare_batch_payloads_and_deletions(root, real_root, staging_dir, staging_files, deleted_manifest, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, allow_governance_override=eff_allow_override, governance_override_reason=governance_override_reason, overridden_paths=overridden_paths, governance_token=governance_token, stg_manifest_sha=stg_manifest_sha, broker_conv_id=broker_conv_id, precomputed_digests=precomputed_digests, precomputed_tier_result=precomputed_tier_result, precomputed_deleted_rels=precomputed_deleted_rels)
+        _verify_in_memory_tensor_payloads(root, staged_payloads, deleted_manifest, lane_id=norm_lane, staging_dir=staging_dir, precomputed_deleted_bytes=precomputed_deleted_bytes)
         _assert_pre_swap_cas_and_subdirs(root, norm_lane, expected_head_seq, commit_train_key_path, post_consolidate=post_commit_consolidate, bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256)
         to_promote = _filter_to_promote_entries(staged_payloads, unchanged)
         batch_targets: List[Tuple[str, Path]] = [(str(rp), pf) for _, rp, pf, _, _ in to_promote] + list(validated_deletions)
@@ -522,7 +541,7 @@ def promote_staging_to_production(
     use_multi_journal: bool = False, post_commit_consolidate: bool = False, commit_train_key_path: Optional[Union[str, Path]] = None,
     baseline_metrics_update: Optional[Dict[str, Any]] = None, expected_baseline_sha256: Optional[str] = None,
     dry_run: bool = False, attested_tier_b: bool = False, broker_conv_id: Optional[str] = None, attested_tier_c: bool = False,
-    commit_train_dir: Optional[Union[str, Path]] = None, key_path: Optional[Union[str, Path]] = None,
+    commit_train_dir: Optional[Union[str, Path]] = None, key_path: Optional[Union[str, Path]] = None, flush_deferred: bool = True,
 ) -> Dict[str, Any]:
     """Promuove in modo atomico i file da .staging/[lanes/<id>/] con Goldilocks Nonce e JournalV3."""
     eff_ct_key = commit_train_key_path if commit_train_key_path is not None else (key_path if key_path is not None else (Path(commit_train_dir) / "commit_train_hmac.key" if commit_train_dir is not None else None))
@@ -532,10 +551,13 @@ def promote_staging_to_production(
     with Win32NamedMutex(get_repo_batch_mutex_name(root), timeout_ms=15000, is_path=False):
         _assert_subdirs_and_staging_ready(root, norm_lane, subdirs, staging_dir)
         engine, staging_files, deleted_manifest = _recover_and_scan_staging(root, real_root, staging_dir, subdirs, eff_ct_key, dry_run)
-        precomputed_digests, stg_manifest_sha = _compute_batch_digests_and_manifest_sha(staging_dir, staging_files, deleted_manifest, subdirs, excl_lanes)
-        pre_lock_rels = _collect_pre_lock_rels(staging_files, staging_dir, deleted_manifest)
+        deleted_raw_bytes, deleted_rels, del_parse_err = _read_deleted_manifest_once(deleted_manifest)
+        precomputed_digests, stg_manifest_sha = _compute_batch_digests_and_manifest_sha(staging_dir, staging_files, deleted_manifest, subdirs, excl_lanes, deleted_raw_bytes=deleted_raw_bytes)
+        pre_lock_rels = _collect_pre_lock_rels(staging_files, staging_dir, deleted_manifest, precomputed_deleted_rels=deleted_rels)
         precomputed_tier = classify_staging_tier(root, pre_lock_rels, staging_dir=staging_dir) if (broker_attested and pre_lock_rels and not _is_reparse_point(deleted_manifest)) else None
         _invoke_sandbox_evidence_gate(sandbox_report, staging_files, staging_dir, root, stg_manifest_sha, attested_tier_b=_resolve_eff_sandbox_required(root, staging_dir, staging_files, deleted_manifest, sandbox_report, broker_attested, precomputed_tier_result=precomputed_tier))
+        if del_parse_err is not None:
+            raise TwoPhaseCommitError(del_parse_err)
         enforce_replay = _resolve_tensor_nonce_enforce(root, staging_dir, enforce_nonce_replay, lane_id=norm_lane)
         with (acquire_impacted_oracle_mutexes(root, pre_lock_rels) if (post_commit_consolidate and pre_lock_rels) else contextlib.nullcontext()):
             dry_res, committed, deleted, cons_res, st = _execute_locked_promote_pipeline(
@@ -547,10 +569,12 @@ def promote_staging_to_production(
                 baseline_metrics_update=baseline_metrics_update, expected_baseline_sha256=expected_baseline_sha256,
                 enforce_replay=enforce_replay, eff_multi=eff_multi, milestone=milestone, unchanged=unchanged, dry_run=dry_run, cleanup_staging=cleanup_staging,
                 precomputed_digests=precomputed_digests, precomputed_tier_result=precomputed_tier,
+                precomputed_deleted_rels=deleted_rels, precomputed_deleted_bytes=deleted_raw_bytes,
             )
             if dry_res is not None:
                 return dry_res
         effective_git_sync = _finalize_promotion_records(root, milestone, committed, deleted, overridden_paths, governance_override_reason, git_sync)
         _cleanup_staging_and_close_journal(cleanup_staging, staging_dir, staging_files, deleted_manifest, use_multi=eff_multi, jf=st["jf"], jr=st["jr"], bd=st["bd"])
-    _best_effort_flush_deferred_z2(root)
+    if flush_deferred and not is_repo_batch_lock_held(root):
+        _best_effort_flush_deferred_z2(root)
     return _build_promote_result(milestone, st["batch_id"], committed, unchanged, deleted, effective_git_sync, overridden_paths, norm_lane, cons_res)

@@ -302,7 +302,16 @@ def flush_deferred_z2(repo_root: Union[str, Path], conv_id: Optional[str] = None
     return _aq_mod().flush_deferred_z2(repo_root, conv_id, key_path=key_path)
 
 
-def maybe_issue_host_session_grant(repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *, key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None, extra_scopes: Optional[Sequence[str]] = None) -> Optional[Dict[str, Any]]:
+def maybe_issue_host_session_grant(
+    repo_root: Optional[Union[str, Path]], conv_id: str, prompt_sha: str, *,
+    key_path: Optional[Union[str, Path]] = None, l0_brief_id: Optional[str] = None,
+    extra_scopes: Optional[Sequence[str]] = None, allow_expired_reissue: bool = False,
+) -> Optional[Dict[str, Any]]:
+    if allow_expired_reissue:
+        try:
+            return _aq_mod().maybe_issue_host_session_grant(repo_root, conv_id, prompt_sha, key_path=key_path, l0_brief_id=l0_brief_id, extra_scopes=extra_scopes, allow_expired_reissue=True)
+        except TypeError:
+            pass
     return _aq_mod().maybe_issue_host_session_grant(repo_root, conv_id, prompt_sha, key_path=key_path, l0_brief_id=l0_brief_id, extra_scopes=extra_scopes)
 
 

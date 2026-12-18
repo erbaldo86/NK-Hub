@@ -386,7 +386,8 @@ def _collapse_joined_str_chunks(checker: Any, node: ast.JoinedStr) -> List[str]:
             acc.append(part_s)
         else:
             if acc:
-                chunks.append("".join(acc)); acc.clear()
+                chunks.append("".join(acc))
+                acc.clear()
             chunks.append("")
     if acc:
         chunks.append("".join(acc))

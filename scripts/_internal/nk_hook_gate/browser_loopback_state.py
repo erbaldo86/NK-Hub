@@ -542,7 +542,7 @@ def handle_browser_loopback_cli(
 ) -> int:
     """Gestisce il sottocomando CLI browser-loopback (status, revoke, grant)."""
     eff_env = os.environ if env is None else env
-    raw_cid = getattr(args, "conversation_id", None) or eff_env.get("NK_CONVERSATION_ID") or ""
+    raw_cid = getattr(args, "conversation_id", None) or eff_env.get("NK_CONVERSATION_ID") or eff_env.get("ANTIGRAVITY_CONVERSATION_ID") or ""
     try:
         conv_id = _validate_clean_cid(str(raw_cid).strip())
     except ValueError as exc:

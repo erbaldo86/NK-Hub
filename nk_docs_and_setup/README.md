@@ -4,7 +4,7 @@
 ![Release](https://img.shields.io/badge/Release-NK_Hub-blue)
 ![Milestone](https://img.shields.io/badge/Milestone-NK--HUB--1.1.3--CI--CROSS--OS--PARITY-indigo)
 ![Core ABI](https://img.shields.io/badge/Core_ABI-1.0.0--Generation-teal)
-![Grid-7](https://img.shields.io/badge/Grid--7-938%2F938_PASS-brightgreen)
+![Grid-7](https://img.shields.io/badge/Grid--7-995%2F995_PASS-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-yellow)
 
 > **Navigation:** **[English (Active)](README.md)** · **[Italiano](README.it.md)** · [How It Works](#quick-start-en) · [Concrete Example (L0)](#example-en) · [Why Choose NK Hub](#why-en) · [Setup](#setup-en) · [Technical Deep-Dive](#deep-dive-en) · [Install Guide](GUIDA_INSTALLAZIONE.md) · [Library Map](00_MAPPA_LIBRERIA_NK.md) · [Patch Notes](../nk_genome/PATCH_NOTES.md)
@@ -74,7 +74,7 @@ NK Hub moves that discipline into the workspace itself. Thanks to **L0 and autom
 <a id="setup-en"></a>
 ## 4. 3-Step Setup
 
-1. **Extract [`NK_Hub_OneClick_Package.zip`](https://github.com/erbaldo86/NK-Hub/raw/main/nk_docs_and_setup/NK_Hub_OneClick_Package.zip)** into your chosen `<workspace>/` folder (see [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md)).
+1. **Clone [`NK-Hub`](https://github.com/erbaldo86/NK-Hub)** into your chosen `<workspace>/NK_Hub` folder (see [GUIDA_INSTALLAZIONE.md](GUIDA_INSTALLAZIONE.md)).
 2. **Run the installer** from a terminal inside `NK_Hub/`: `.\nk_docs_and_setup\install.ps1` (Windows) or `bash ./nk_docs_and_setup/install.sh` (Linux/macOS).
 3. **Open [`Antigravity.code-workspace`](Antigravity.code-workspace)** in Google Antigravity 2.0 and type **`"avvia nk hub"`** (or **`"avvia generation"`**).
 
@@ -90,10 +90,10 @@ flowchart LR
     R -->|"R0 / DIRECT_RO"| RO["NK-Specifier-Agent / NK-RSI-Auditor RO"]
     R -->|"R1 / FAST_LOCAL"| FB["Isolated Lane .staging/lanes/ (<= 250 LOC)"]
     R -->|"R2..R4 / ORCHESTRATED"| SW["4 Single-SSOT Agents + 6 Canonical Skills"]
-    SW --> AU["Layer-1 Lean Kernel v4.2 + Layer-2 Blind Panel + 3 Locks + EX-06"]
+    SW --> AU["Layer-1 Lean Kernel v4.3 + Layer-2 Blind Panel + 3 Locks + EX-06"]
     FB --> TPC["Win32 2PC Commit Train + TokenBroker (6/9 proofs)"]
     AU --> TPC
-    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0039 + PAUSED_COMPACT)"]
+    TPC --> SCR["NK-Scribe-Agent (Handoff V2 + ADR-0001..0044 + PAUSED_COMPACT)"]
 ```
 
 ### 5.1 `S-OMEGA v2.0` Autonomy, `nk-gate` TCB & Off-Repo `EX-06` Seal
@@ -124,11 +124,11 @@ All `4` leaf sub-agents lock `enable_subagent_tools: false` and `enable_mcp_tool
 | **`[3]` (`DOM-04`)** | [NK-Oracle-Evaluator](../.agents/skills/NK-Oracle-Evaluator/SKILL.md) | [NK-RSI-Auditor](../.agents/plugins/nk-gate/agents/NK-RSI-Auditor.md) | **`write: false`** | `6` `CRV 6.0` Gates, `1:1` parity, `3` `SHA-256` locks & `EX-06` |
 | **`[4]` (`DOM-05`)** | [NK-Scribe-Memory](../.agents/skills/NK-Scribe-Memory/SKILL.md) | [NK-Scribe-Agent](../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md) | `write: true` | `3-Tier` Genome, [`PATCH_NOTES.md`](../nk_genome/PATCH_NOTES.md), `Handoff V2`, `RRF` memory |
 
-### 5.4 `scripts/` Inventory, `Grid-7` Certification (`938/938`) & `SSOT`
+### 5.4 `scripts/` Inventory, `Grid-7` Certification (`995/995`) & `SSOT`
 
-* **Inventory (`19` indexed scripts, `204` `.py <= 600` LOC):** `16` CLI facades (`adr_engine.py`, `ast_guard_validator.py`, `builder_mutation_gate.py`, `dast_sandbox_runner.py`, `nk_appsec_doctor.py`, `nk_hook_gate.py`, `nk_session_bootstrap.py`, `nk_session_handoff.py`, `nk_sovereign_mcp.py`, `nk_transcript_tools.py`, `platform_runner.py`, `quality_baseline_manager.py`, `rsi_convergence_engine.py`, `tensor_rsi.py`, `vibe_sprint_router.py`, `win32_2pc_engine.py`), `_boot.py`, and `2` `L0` schemas inside [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` Tarjan cycles).
-* **`Grid-7` Schema `v4.2` Certification (`938/938` tests across `57` `.py` files):** `857` fast + `81` integration above the `>= 874` floor in [`quality_baseline.json`](../nk_tracking/quality_baseline.json), `95/95` contracts, `7/7` `T2` caps, `17.76s` fast / `26.92s` non-cov / `31.04s` cov `<= 60.0s`, `93.44%` stmt, `87.60%` branch, `91.75%` comb, `monkeypatch_density 0.4984 <= 0.50`, `builder_mutation_gate.py` `8/8`, `canary_holdout 6/6`, `q_v2 = 100.0` (`CERTIFIED_PASS`), `ADR-0001..ADR-0039` in [`DECISIONS.md`](../DECISIONS.md), and `4/4` green cross-OS CI (`0` errors, `0` warnings) in [ci.yml](../.github/workflows/ci.yml).
+* **Inventory (`23` indexed scripts, `212` `.py` files under `scripts/` `<= 600` LOC top-level):** [`nk_registry_manifest.json`](../nk_genome/nk_registry_manifest.json) (`0` Tarjan cycles), covering [`adr_engine.py`](../scripts/adr_engine.py), [`ast_guard_validator.py`](../scripts/ast_guard_validator.py), [`builder_mutation_gate.py`](../scripts/builder_mutation_gate.py), [`dast_sandbox_runner.py`](../scripts/dast_sandbox_runner.py), [`nk_appsec_doctor.py`](../scripts/nk_appsec_doctor.py), [`nk_hook_gate.py`](../scripts/nk_hook_gate.py), [`nk_janitor.py`](../scripts/nk_janitor.py), [`nk_night_queue.py`](../scripts/nk_night_queue.py), [`nk_session_bootstrap.py`](../scripts/nk_session_bootstrap.py), [`nk_session_handoff.py`](../scripts/nk_session_handoff.py), [`nk_sovereign_mcp.py`](../scripts/nk_sovereign_mcp.py), [`nk_transcript_tools.py`](../scripts/nk_transcript_tools.py), [`platform_runner.py`](../scripts/platform_runner.py), [`quality_baseline_manager.py`](../scripts/quality_baseline_manager.py), [`rsi_convergence_engine.py`](../scripts/rsi_convergence_engine.py), [`rsi_loop.py`](../scripts/rsi_loop.py), [`tensor_rsi.py`](../scripts/tensor_rsi.py), [`vibe_sprint_router.py`](../scripts/vibe_sprint_router.py), [`win32_2pc_engine.py`](../scripts/win32_2pc_engine.py), `_boot.py`, `_hook_inline_helpers.py`, and `2` `L0` schemas.
+* **`Grid-7` Schema `v4.3` Certification (`995/995` tests across `55` test files):** full isolated NVMe + coverage run in `42.25s` (`<= 120.0s` Win / `<= 60.0s` Linux), `92.46%` stmt, `86.22%` true branch, `90.64%` combined, `monkeypatch_density 0.4332 <= 0.45`, `0` unmapped scripts, `q_v2 = 100.0`, `g_hard = 1`, `ADR-0001..ADR-0044` in [`DECISIONS.md`](../DECISIONS.md), and single-run cross-OS CI (`ubuntu-latest` + `windows-latest`) in [ci.yml](../.github/workflows/ci.yml).
 * **SSOT & Rules:** [`.agents/AGENTS.md`](../.agents/AGENTS.md), [win32_io_and_testing.md](../.agents/rules/win32_io_and_testing.md), [rsi_and_sovereign_cli.md](../.agents/rules/rsi_and_sovereign_cli.md), and `generation` (`1,200` tok) / `standard` (`350` tok) profiles in [`tensor_rsi_v3.json`](../nk_genome/configs/tensor_rsi/tensor_rsi_v3.json).
 
 ---
-*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0039`*
+*NK Hub | Milestone `NK-HUB-1.1.3-CI-CROSS-OS-PARITY` | Core ABI `1.0.0-Generation` | `ADR-0001..ADR-0044`*

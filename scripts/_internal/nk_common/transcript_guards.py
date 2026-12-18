@@ -37,6 +37,38 @@ _SNIPPET_CHAR_CAP: int = 256
 _PASS_STATUSES = ("PASS", "CONVERGED_OPTIMAL", "CERTIFIED_PASS", "STATIC_PASS")
 
 
+_NON_STEP_TYPES = frozenset({
+    "GENERIC", "SYSTEM_MESSAGE", "TOOL_CALL", "TOOL_RESULT", "TOOL_OUTPUT", "TOOL_RESPONSE",
+    "THOUGHT", "PROGRESS", "HEARTBEAT", "METADATA", "CHECKPOINT", "COMPACTION",
+    "CONTEXT_COMPACTION", "CONTEXT_SUMMARY",
+})
+_NON_STEP_SOURCES = frozenset({"SYSTEM", "SYSTEM_SDK", "HOOK", "TOOL"})
+_LOGICAL_STEP_TYPES = frozenset({"PLANNER_RESPONSE", "USER_INPUT", "MODEL_RESPONSE", "USER_MESSAGE"})
+_LOGICAL_STEP_ROLES = frozenset({"user", "assistant", "model"})
+_LOGICAL_STEP_SOURCES = frozenset({"MODEL", "USER", "USER_EXPLICIT", "ASSISTANT"})
+_FALLBACK_STEP_KEYS = (
+    "input_tokens", "prompt_tokens", "promptTokenCount", "context_tokens",
+    "actual_context_tokens", "usage", "token_usage", "usageMetadata",
+    "usagemetadata", "usage_metadata", "content", "text", "tool_calls",
+)
+
+
+def is_logical_step_record(rec: Any) -> bool:
+    """True solo per record di turno logico utente/modello escludendo GENERIC/SYSTEM/CHECKPOINT."""
+    if not isinstance(rec, dict):
+        return False
+    typ = str(rec.get("type") or "").strip().upper()
+    src = str(rec.get("source") or "").strip().upper()
+    role = str(rec.get("role") or "").strip().lower()
+    if typ in _NON_STEP_TYPES or (not typ and src in _NON_STEP_SOURCES):
+        return False
+    if typ in _LOGICAL_STEP_TYPES or role in _LOGICAL_STEP_ROLES:
+        return True
+    if not typ:
+        return src in _LOGICAL_STEP_SOURCES or any(k in rec for k in _FALLBACK_STEP_KEYS)
+    return False
+
+
 def valid_token_int(val: Any) -> Optional[int]:
     """Convalida un conteggio token intero >= 0 rifiutando i booleani."""
     return val if (not isinstance(val, bool) and isinstance(val, int) and val >= 0) else None

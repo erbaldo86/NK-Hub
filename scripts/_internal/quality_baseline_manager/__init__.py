@@ -27,6 +27,7 @@ from _internal.quality_baseline_manager.profile_bounds import (
     PROFILE_BOUNDS,
     SCHEMA_VERSION_V4_1,
     SCHEMA_VERSION_V4_2,
+    SCHEMA_VERSION_V4_3,
     V41_MIN_STATEMENT_COVERAGE_FLOOR,
     V41_MIN_TRUE_BRANCH_COVERAGE_FLOOR,
     V4_2_PYTEST_DURATION_CEIL,

@@ -78,6 +78,8 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_resolve_prod_import_roots": ("_internal.ast_guard_validator", "_resolve_prod_import_roots"),
     "validate_pydantic_catalog_records": ("_internal.ast_guard_validator.signature_collector", "validate_pydantic_catalog_records"),
     "check_python_quality_diff": ("_internal.ast_guard_validator", "check_python_quality_diff"),
+    "check_duplicate_defs": ("_internal.ast_guard_validator", "check_duplicate_defs"),
+    "check_indent_golfing": ("_internal.ast_guard_validator", "check_indent_golfing"),
     "collect_test_audit_violations": ("_internal.ast_guard_validator", "collect_test_audit_violations"),
     "collect_anti_goodhart_violations": ("_internal.ast_guard_validator.anti_goodhart_rules", "collect_anti_goodhart_violations"),
     "count_transitive_patch_ops": ("_internal.ast_guard_validator.anti_goodhart_rules", "count_transitive_patch_ops"),

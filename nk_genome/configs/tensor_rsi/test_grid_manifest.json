@@ -88,6 +88,7 @@
       "grid_id": "G2",
       "name": "Hook Gate, PreInvocation ACS, Vibe Router & Online RO",
       "script_globs": [
+        "scripts/_hook_inline_helpers.py",
         "scripts/nk_hook_gate.py",
         "scripts/_internal/nk_hook_gate/**",
         "scripts/vibe_sprint_router.py",
@@ -104,6 +105,8 @@
       "script_globs": [
         "scripts/nk_session_bootstrap.py",
         "scripts/_internal/nk_session_bootstrap/**",
+        "scripts/nk_night_queue.py",
+        "scripts/_internal/nk_night_queue/**",
         "scripts/_internal/ast_repo_mapper/**",
         "scripts/_internal/external_project_scaffolder/**"
       ],
@@ -131,6 +134,7 @@
       "grid_id": "G5",
       "name": "RSI Engine, SBFL Ochiai, Mutation Gate, Gardener & Transcripts",
       "script_globs": [
+        "scripts/rsi_loop.py",
         "scripts/rsi_convergence_engine.py",
         "scripts/_internal/rsi_convergence_engine/**",
         "scripts/_internal/sbfl_pytest_bridge/**",
@@ -159,6 +163,8 @@
         "scripts/_internal/memory_3tier_engine/**",
         "scripts/nk_session_handoff.py",
         "scripts/_internal/nk_session_handoff/**",
+        "scripts/nk_janitor.py",
+        "scripts/_internal/nk_janitor/**",
         "scripts/quality_baseline_manager.py",
         "scripts/_internal/quality_baseline_manager/**"
       ],

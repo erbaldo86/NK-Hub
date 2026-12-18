@@ -41,7 +41,16 @@ def _load_cabina_ports(ws_root: Optional[Path] = None) -> Tuple[int, ...]:
     if cab_cfg.is_file():
         try:
             repos = json.loads(cab_cfg.read_text(encoding="utf-8-sig")).get("repos", [])
-            ports = tuple(dict.fromkeys(int(r["port"]) for r in repos if isinstance(r, dict) and isinstance(r.get("port"), int) and 1 <= int(r["port"]) <= 65535))
+            ports = tuple(
+                dict.fromkeys(
+                    int(r["port"])
+                    for r in repos
+                    if isinstance(r, dict)
+                    and not isinstance(r.get("port"), bool)
+                    and isinstance(r.get("port"), int)
+                    and 1024 <= int(r["port"]) <= 65535
+                )
+            )
             if ports:
                 return ports
         except (OSError, ValueError, TypeError):
@@ -80,7 +89,9 @@ def _append_valid_port(parsed: List[int], val: int) -> bool:
     return True
 
 def _coerce_port_item(item: Any, strict: bool) -> Optional[int]:
-    if isinstance(item, str):
+    if isinstance(item, bool):
+        val = None
+    elif isinstance(item, str):
         tok = item.strip()
         val = int(tok) if tok.isdigit() else None
     else:
@@ -88,7 +99,7 @@ def _coerce_port_item(item: Any, strict: bool) -> Optional[int]:
             val = int(item)
         except (TypeError, ValueError):
             val = None
-    if val is not None and 1 <= val <= 65535:
+    if val is not None and 1024 <= val <= 65535:
         return val
     if strict:
         raise ValueError(f"Porta non valida in --ports: {item!r}")
@@ -143,13 +154,14 @@ def _parse_cim_json_rows(raw_stdout: str) -> Dict[int, Tuple[str, str, str]]:
     return info_map
 
 
-def _iter_external_workspace_norms(effective_ws: Path) -> List[str]:
-    """Normalizza le root esterne (NK_External_Projects e NK Proget/Locale) escludendo Online."""
+def _iter_external_workspace_norms(effective_ws: Path, *, include_locale: bool = True) -> List[str]:
+    """Normalizza le root esterne (NK_External_Projects e opzionale NK Proget/Locale) escludendo Online."""
     ext_cand = effective_ws / "NK_External_Projects" if (effective_ws / "NK_External_Projects").exists() else effective_ws.parent / "NK_External_Projects"
     raw_roots: List[Path] = [ext_cand]
-    locale_root, _ = resolve_nk_proget_roots(effective_ws)
-    if locale_root is not None:
-        raw_roots.append(locale_root)
+    if include_locale:
+        locale_root, _ = resolve_nk_proget_roots(effective_ws)
+        if locale_root is not None:
+            raw_roots.append(locale_root)
     return [os.path.realpath(str(c)).lower().replace("/", "\\").rstrip("\\") for c in raw_roots if not is_nk_proget_online_path(c)]
 
 
@@ -233,8 +245,11 @@ def _query_win32_cim_processes(pids: Sequence[int]) -> Dict[int, Tuple[str, str,
     except Exception:
         return {}
 
-def _matches_workspace_paths(proc_name: str, cmdline_str: str, proc_cwd: str, proc_exe: str, workspace_root: Optional[Path | str], *, strict_scope: bool = False) -> bool:
-    """Applica il filtro fail-closed su binario dev e percorso workspace target."""
+def _matches_workspace_paths(
+    proc_name: str, cmdline_str: str, proc_cwd: str, proc_exe: str, workspace_root: Optional[Path | str],
+    *, strict_scope: bool = False, include_external_locale: bool = False,
+) -> bool:
+    """Applica il filtro fail-closed su binario dev e percorso workspace target (Locale esclusa di default)."""
     if not any(kw in proc_name or kw in cmdline_str for kw in DEV_PROCESS_KEYWORDS):
         return False
     default_ws = Path(_facade_attr("_workspace_root", _workspace_root))
@@ -244,7 +259,8 @@ def _matches_workspace_paths(proc_name: str, cmdline_str: str, proc_cwd: str, pr
     if _matches_any_norm_root(proc_cwd, exe_norm, cmdline_str.replace("/", "\\"), (ws_norm,)):
         return True
     if not strict_scope and (workspace_root is None or effective_ws == default_ws.resolve()):
-        return _matches_any_norm_root(proc_cwd, exe_norm, cmdline_str.replace("/", "\\"), _iter_external_workspace_norms(effective_ws))
+        ext_norms = _iter_external_workspace_norms(effective_ws, include_locale=include_external_locale)
+        return _matches_any_norm_root(proc_cwd, exe_norm, cmdline_str.replace("/", "\\"), ext_norms)
     return False
 
 

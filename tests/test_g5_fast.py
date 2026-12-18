@@ -852,9 +852,9 @@ def test_c053_gt14_emit_bundle_hooks_and_mirror_map(tmp_path: Path) -> None:
     ws = tmp_path / "gt14_deep"
     (ws / "tests" / "sub").mkdir(parents=True)
     (ws / ".staging" / "tests").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "schemas").mkdir(parents=True)
-    (ws / ".staging" / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
-    (ws / ".staging" / "scripts" / "dummy_probe_g5.py").write_text("VAL = 77\n", encoding="utf-8")
+    (ws / "scripts" / "schemas").mkdir(parents=True)
+    (ws / "scripts" / "ok.py").write_text("X = 1\n", encoding="utf-8")
+    (ws / "scripts" / "dummy_probe_g5.py").write_text("VAL = 77\n", encoding="utf-8")
     (ws / "tests" / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8")
     (ws / "tests" / "sub" / "test_s.py").write_text("def test_s(): pass\n", encoding="utf-8")
     (ws / ".staging" / "tests" / "test_g5_fast.py").write_text("def test_b(): pass\n", encoding="utf-8")

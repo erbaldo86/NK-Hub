@@ -347,7 +347,8 @@ def _collect_quality_diff_violations(
         return []
     from _internal.ast_guard_validator import check_python_quality_diff
 
-    return [v for py_file, qd_pre, code in py_items for v in check_python_quality_diff(qd_pre, code, py_file.as_posix())]
+    ext_app = bool(getattr(args, "external_app", False))
+    return [v for py_file, qd_pre, code in py_items for v in check_python_quality_diff(qd_pre, code, py_file.as_posix(), external_app=ext_app)]
 
 
 def _is_active_staged_file(f: Path, stage_base: Path, excl_lanes: bool) -> bool:
@@ -474,7 +475,7 @@ def _run_quality_and_scope_checks(
     workspace_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
 ) -> Tuple[List[Any], int]:
     from _internal.ast_guard_validator import (
-        _collect_structural_loc_violations, collect_test_audit_violations,
+        _collect_structural_loc_violations, check_duplicate_defs, collect_test_audit_violations,
         find_dead_new_code_violations, find_silent_fail_open_violations,
     )
 
@@ -482,6 +483,8 @@ def _run_quality_and_scope_checks(
     qd_violations.extend(_collect_frontend_diff_violations(targets_to_scan, overlay_ctx))
     qd_violations.extend(_collect_allowed_file_violations(args, workspace_root))
     qd_violations.extend(_collect_structural_loc_violations(py_items))
+    for py_f, _pre, code in py_items:
+        qd_violations.extend(check_duplicate_defs(code, py_f.as_posix()))
     if getattr(args, "audit_tests", False):
         qd_violations.extend(collect_test_audit_violations(py_items, external_app=bool(getattr(args, "external_app", False))))
     if _should_run_dead_and_failopen(args):

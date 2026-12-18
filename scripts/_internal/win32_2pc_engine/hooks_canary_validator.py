@@ -115,7 +115,8 @@ def _item_has_valid_pretooluse(item: Any) -> bool:
     if not isinstance(m, str) or not m.strip():
         return False
     _assert_item_no_ro_write_abuse(item, m)
-    if "*" not in m and not all(t in m for t in ("write_file", "edit_file", "run_command")):
+    toks = {t.strip() for t in m.split("|") if t.strip()}
+    if "*" not in toks and not {"write_file", "edit_file", "run_command"} <= toks:
         return False
     return _has_valid_item_cmd(item)
 
@@ -128,7 +129,8 @@ def _item_has_valid_ro_pretooluse(item: Any) -> bool:
         return False
     if m.strip() == "*":
         return _has_valid_item_cmd(item)
-    return "read_file" in m and "grep_search" in m and (_item_has_ro_only_cmd(item) or _has_valid_item_cmd(item))
+    toks = {t.strip() for t in m.split("|") if t.strip()}
+    return {"read_file", "grep_search"} <= toks and (_item_has_ro_only_cmd(item) or _has_valid_item_cmd(item))
 
 
 def _item_is_catchall_star(item: Any) -> bool:
@@ -177,8 +179,9 @@ def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]
         except (UnicodeDecodeError, ValueError, TypeError) as exc:
             raise TwoPhaseCommitError(f"TIER_REDLINE_PRETOOLUSE_REMOVED: hooks.json JSON non valido: {exc}") from exc
         gate_obj = data.get("nk-gate") if isinstance(data, dict) and isinstance(data.get("nk-gate"), dict) else data
-        if not isinstance(gate_obj, dict) or gate_obj.get("enabled") is False or not _has_pretooluse_hook_gate(gate_obj.get("PreToolUse")):
-            raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse su nk_hook_gate.py mancante o disabilitato.")
+        ptu = gate_obj.get("PreToolUse") if isinstance(gate_obj, dict) else None
+        if not isinstance(gate_obj, dict) or gate_obj.get("enabled") is False or not _has_pretooluse_hook_gate(ptu) or not _has_ro_or_catchall_matcher(ptu):
+            raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse (mutazioni e RO) su nk_hook_gate.py mancante o disabilitato.")
         _assert_preinvocation_valid(gate_obj.get("PreInvocation"))
 
 

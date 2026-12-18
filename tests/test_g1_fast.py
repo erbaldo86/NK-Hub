@@ -1085,7 +1085,7 @@ def test_g1_guards_ratchet_and_staging_validation(tmp_path: Path, isolated_ex06_
     assert bool(_cap_exc(w2_gr._coerce_finite_pass_rate, float("nan"))) is True
     assert bool(_cap_exc(w2_gr._verify_quality_baseline_ratchet, repo_rat / "nk_tracking" / "low.json", None)) is True
     assert bool(_cap_exc(w2_gr._verify_quality_baseline_ratchet, repo_rat / "nk_tracking" / "empty_m.json", None)) is True
-    assert "fuori" in j_err
+    assert "fuori" in j_err or "reparse point vietato" in j_err.lower()
 
 
 def test_g1_guards_ratchet_dual_schema_and_names() -> None:
