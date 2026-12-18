@@ -12,6 +12,7 @@ from _internal.nk_common.project_layout import resolve_project_layout
 
 SCHEMA_VERSION_V4_1: str = "4.1"
 SCHEMA_VERSION_V4_2: str = "4.2"
+SCHEMA_VERSION_V4_3: str = "4.3"
 LEAN_KERNEL_TESTS_FLOOR: int = 120
 LEAN_KERNEL_TESTS_CEIL: int = 500
 V4_2_TESTS_CEIL: int = 1050
@@ -153,7 +154,13 @@ def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Di
     sv_tuple = parse_schema_version_tuple(schema_version, (4, 0))
     is_v4_1 = sv_tuple >= (4, 1)
     is_v4_2 = sv_tuple >= (4, 2)
-    tests_ceil = V4_2_TESTS_CEIL if (norm == "hub_lean" and is_v4_2) else int(base["tests_ceil"])
+    is_v4_3 = sv_tuple >= (4, 3)
+    if norm == "hub_lean" and is_v4_3:
+        tests_ceil = EXTERNAL_APP_TESTS_CEIL
+    elif norm == "hub_lean" and is_v4_2:
+        tests_ceil = V4_2_TESTS_CEIL
+    else:
+        tests_ceil = int(base["tests_ceil"])
     dur_ceil = V4_2_PYTEST_DURATION_CEIL if (norm == "hub_lean" and is_v4_2) else float(base["duration_ceil_s"])
     stmt_floor = base["v41_statement_coverage_floor"] if is_v4_1 else base["statement_coverage_floor"]
     branch_floor = base["v41_branch_coverage_floor"] if is_v4_1 else base["branch_coverage_floor"]

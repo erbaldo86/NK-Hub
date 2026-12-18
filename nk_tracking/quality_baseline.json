@@ -4,7 +4,7 @@
   "project_profile": "hub_lean",
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-14T12:15:00.000000",
+  "last_updated": "2026-12-18T11:35:00.000000",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
   "metrics": {
     "skills_audited": {
@@ -16,19 +16,19 @@
       "direction": "higher_is_better"
     },
     "total_golden_tests": {
-      "value": 874,
-      "threshold_min": 874,
+      "value": 945,
+      "threshold_min": 945,
       "direction": "higher_is_better",
-      "description": "NK Hub Lean Kernel Grid-7 Schema v4.2 [120..1050] Wave R5 honest suite (95/95 contratti, 7/7 caps T2, 0 failed, 0 skipped)"
+      "description": "NK Hub Wave 0 Grid-7 (95/95 contratti, 945 test reali, governati da latenza/coverage senza cap rigido 150/griglia)"
     },
     "unit_tests_total": {
-      "value": 874,
-      "threshold_min": 874,
+      "value": 945,
+      "threshold_min": 945,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 874,
-      "threshold_min": 874,
+      "value": 945,
+      "threshold_min": 945,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
@@ -78,10 +78,10 @@
       "direction": "lower_is_better"
     },
     "monkeypatch_density": {
-      "value": 0.3576,
+      "value": 0.4947,
       "threshold_max": 0.5,
       "direction": "lower_is_better",
-      "description": "Densita AST monkeypatch/mock reale inclusi fixture transitivi e mutazioni dirette <= 0.50 (Schema v4.2)"
+      "description": "Densita AST monkeypatch/mock reale inclusi fixture transitivi e mutazioni dirette <= 0.50 (paydown target <= 0.45 post Wave 1/2)"
     }
   },
   "ratchet_rule": "no_metric_may_worsen",

@@ -25,7 +25,6 @@
     "tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts"
   ],
   "governor": {
-    "cap_per_grid": 150,
     "p0_sub_cap": 30,
     "green_max": 80,
     "amber_t4_trigger": 95,
@@ -41,8 +40,6 @@
     "G0": {
       "grid_id": "G0",
       "name": "Kernel, Schemas, Platform IO & Always-On P0",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 135, "l2_max": 13, "l3_max": 2, "p0_max": 30},
       "script_globs": [
         "scripts/__init__.py",
         "scripts/_boot.py",
@@ -71,8 +68,6 @@
     "G1": {
       "grid_id": "G1",
       "name": "Win32 2PC Engine, Lanes, Mission Hub & Tensor-RSI",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 132, "l2_max": 15, "l3_max": 3},
       "script_globs": [
         "scripts/adr_engine.py",
         "scripts/_internal/adr_engine/**",
@@ -92,15 +87,13 @@
     "G2": {
       "grid_id": "G2",
       "name": "Hook Gate, PreInvocation ACS, Vibe Router & Online RO",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 139, "l2_max": 10, "l3_max": 1},
       "script_globs": [
         "scripts/nk_hook_gate.py",
         "scripts/_internal/nk_hook_gate/**",
         "scripts/vibe_sprint_router.py",
         "scripts/_internal/vibe_sprint_router/**"
       ],
-      "fast_files": ["tests/test_g2_fast.py", "tests/test_g2_hooks_gates_fast.py", "tests/test_g2_acs_mcp_fast.py", "tests/test_ws5_hooks_3lane_adr_e2e_fast.py"],
+      "fast_files": ["tests/test_g2_fast.py", "tests/test_g2_hooks_gates_fast.py", "tests/test_g2_acs_mcp_fast.py", "tests/test_ws5_hooks_3lane_adr_e2e_fast.py", "tests/test_cabina_v3_boundary_and_gc_fast.py"],
       "integration_files": ["tests/test_g2_integration.py", "tests/test_g2_somega_integration.py"],
       "stress_files": [],
       "fail_closed_full_grid": false
@@ -108,8 +101,6 @@
     "G3": {
       "grid_id": "G3",
       "name": "Bootstrap, Preflight, Registry, Repo-Map AST & Scaffolder",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 115, "l2_max": 30, "l3_max": 5},
       "script_globs": [
         "scripts/nk_session_bootstrap.py",
         "scripts/_internal/nk_session_bootstrap/**",
@@ -124,8 +115,6 @@
     "G4": {
       "grid_id": "G4",
       "name": "AST Guard, DAST Sandbox & Holdout Locks",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 115, "l2_max": 30, "l3_max": 5},
       "script_globs": [
         "scripts/ast_guard_validator.py",
         "scripts/_internal/ast_guard_validator/**",
@@ -141,8 +130,6 @@
     "G5": {
       "grid_id": "G5",
       "name": "RSI Engine, SBFL Ochiai, Mutation Gate, Gardener & Transcripts",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 115, "l2_max": 30, "l3_max": 5},
       "script_globs": [
         "scripts/rsi_convergence_engine.py",
         "scripts/_internal/rsi_convergence_engine/**",
@@ -168,8 +155,6 @@
     "G6": {
       "grid_id": "G6",
       "name": "Memory 3-Tier, Handoff V2, Registry & QBM",
-      "cap_per_grid": 150,
-      "tier_caps": {"l1_max": 115, "l2_max": 30, "l3_max": 5},
       "script_globs": [
         "scripts/_internal/memory_3tier_engine/**",
         "scripts/nk_session_handoff.py",

@@ -65,14 +65,16 @@ if [ -d ".agents" ]; then
     echo "[OK] Cartella .agents/ rilevata (4 Sub-Agenti Nativi, 6 Skill Playbook, 16 script in scripts/, 3 lock unificati, 5 nodi [0]..[4], NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
 fi
 
-PY_CMD="python3"
-if ! command -v python3 >/dev/null 2>&1; then
-    if command -v python >/dev/null 2>&1; then
-        PY_CMD="python"
-    else
-        echo "[WARN] Python 3.11+ non trovato nel PATH (python3/python assenti); installa Python >= 3.11." >&2
-        exit 1
+PY_CMD=""
+for _cand in python python3; do
+    if command -v "$_cand" >/dev/null 2>&1 && "$_cand" -S -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >/dev/null 2>&1; then
+        PY_CMD="$_cand"
+        break
     fi
+done
+if [ -z "$PY_CMD" ]; then
+    echo "[WARN] Python 3.11+ non trovato nel PATH (python/python3 assenti o < 3.11); installa Python >= 3.11." >&2
+    exit 1
 fi
 
 if [ -f ".agents/plugins/nk-gate/mcp_config.json" ]; then

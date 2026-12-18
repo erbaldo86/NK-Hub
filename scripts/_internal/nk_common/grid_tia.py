@@ -93,11 +93,13 @@ def _audit_single_grid(
         else:
             g_l3 += n
     viols: List[str] = []
-    if cnt > sp.cap_per_grid:
-        viols.append(f"GRID_CAP_EXCEEDED:{gid}:{cnt}>{sp.cap_per_grid}")
+    cap = getattr(sp, "cap_per_grid", None)
+    if cap is not None and cnt > cap:
+        viols.append(f"GRID_CAP_EXCEEDED:{gid}:{cnt}>{cap}")
     if cnt < min_tests_per_grid:
         viols.append(f"GRID_BELOW_MIN:{gid}:{cnt}<{min_tests_per_grid}")
-    if g_l1 > sp.tier_caps.l1_max or g_l2 > sp.tier_caps.l2_max or g_l3 > sp.tier_caps.l3_max:
+    tcaps = getattr(sp, "tier_caps", None)
+    if tcaps is not None and (g_l1 > tcaps.l1_max or g_l2 > tcaps.l2_max or g_l3 > tcaps.l3_max):
         viols.append(f"GRID_TIER_CAP_EXCEEDED:{gid}:({g_l1},{g_l2},{g_l3})")
     return cnt, p0_cnt, viols
 

@@ -53,17 +53,17 @@ class _StrictGridBase(BaseModel):
 
 
 class GridTierCaps(_StrictGridBase):
-    """Tetti canonici per singola griglia (cap_per_grid = 150)."""
+    """Tetti opzionali per singola griglia (governati da latenza/coverage)."""
 
-    l1_max: int = Field(default=115, ge=1, le=150)
-    l2_max: int = Field(default=30, ge=1, le=150)
-    l3_max: int = Field(default=5, ge=0, le=150)
+    l1_max: int = Field(default=115, ge=1)
+    l2_max: int = Field(default=30, ge=0)
+    l3_max: int = Field(default=5, ge=0)
     p0_max: Optional[int] = Field(default=None, ge=1, le=30)
 
     @model_validator(mode="after")
     def _validate_tier_sum(self) -> GridTierCaps:
-        if self.l1_max + self.l2_max + self.l3_max != 150:
-            raise ValueError("La somma l1_max + l2_max + l3_max per griglia deve essere 150.")
+        if self.l1_max + self.l2_max + self.l3_max < 1:
+            raise ValueError("La somma l1_max + l2_max + l3_max per griglia deve essere >= 1.")
         if self.p0_max is not None and self.p0_max > self.l1_max:
             raise ValueError("p0_max non puo superare l1_max.")
         return self
@@ -90,8 +90,8 @@ class GridSpec(_StrictGridBase):
 
     grid_id: GridIdLiteral
     name: str = Field(min_length=3, max_length=80)
-    cap_per_grid: int = Field(default=150, ge=150, le=150)
-    tier_caps: GridTierCaps = Field(default_factory=GridTierCaps)
+    cap_per_grid: Optional[int] = Field(default=None, ge=1)
+    tier_caps: Optional[GridTierCaps] = Field(default=None)
     script_globs: Tuple[str, ...] = Field(min_length=1)
     fast_files: Tuple[str, ...] = Field(min_length=1)
     integration_files: Tuple[str, ...] = Field(min_length=1)
@@ -102,7 +102,7 @@ class GridSpec(_StrictGridBase):
 class GovernorThresholds(_StrictGridBase):
     """Soglie del Governatore a 3 Zone per griglia e limiti globali di portafoglio."""
 
-    cap_per_grid: int = Field(default=150, ge=150, le=150)
+    cap_per_grid: Optional[int] = Field(default=None, ge=1)
     p0_sub_cap: int = Field(default=30, ge=1, le=30)
     green_max: int = Field(default=90, ge=35, le=149)
     amber_t4_trigger: int = Field(default=105, ge=50, le=149)

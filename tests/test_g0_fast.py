@@ -312,7 +312,7 @@ def pr_staging_mod_ws(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Tupl
 def test_c007_schemas_grid_manifest_and_dag_strict(grid_schemas_env: Tuple[Any, ...], tmp_path: Path) -> None:
     """[C-007] Validazione Pydantic v2 strict per schemas, test_grid_contracts, shards e TaskDAGNode."""
     schemas, tgc, caps, gm, reg_man, shard_ids, node, syn_man = grid_schemas_env
-    for kw in ({"l1_max": 100, "l2_max": 30, "l3_max": 5}, {"l1_max": 115, "l2_max": 30, "l3_max": 5, "p0_max": 31}):
+    for kw in ({"l1_max": 0, "l2_max": 30, "l3_max": 5}, {"l1_max": 115, "l2_max": 30, "l3_max": 5, "p0_max": 31}):
         with pytest.raises(ValidationError):
             tgc.GridTierCaps(**kw)
     for kw in ({"contract_id": "C-001", "grid_id": "G0", "title": "Valid title", "target_scripts": ("a.py",), "extra_k": 1}, {"contract_id": "C-099", "grid_id": "G0", "title": "Traversal", "target_scripts": ("../evil.py",)}):
