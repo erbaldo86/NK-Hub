@@ -173,9 +173,9 @@ def _is_authorized_brain_rel_write(brain_root: Path, conv_id: str, rel_parts: tu
 
 
 def _is_temp_or_workspace_path(cand_c: Path, project_root: Path) -> bool:
-    from _internal.nk_hook_gate.path_safety import _is_temp_root_path
+    from _internal.nk_hook_gate.path_safety import _is_hub_sibling_cabina_target, _is_temp_root_path
     base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
-    return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or any(cand_c == br or br in cand_c.parents for br in base_roots)
+    return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or _is_hub_sibling_cabina_target(cand_c, project_root) or any(cand_c == br or br in cand_c.parents for br in base_roots)
 
 
 def _check_home_brain_write(cand_c: Path, conv_id: str) -> tuple[bool, Optional[Dict[str, Any]]]:

@@ -14,6 +14,7 @@ from _internal.nk_hook_gate.path_safety import (
     _classify_redirection_target_violation,
     _is_cabina_data_subpath,
     _is_cabina_workspace_root,
+    _is_hub_sibling_cabina_target,
 )
 from _internal.nk_session_bootstrap import temp_gc as tgc
 from _internal.nk_session_handoff.session_state import prune_session_tracking_dirs
@@ -68,13 +69,19 @@ def test_cabina_boundary_subpaths_and_redirection_guards(tmp_path: Path) -> None
 
 @pytest.mark.fast
 def test_hub_window_can_maintain_nk_cabina_except_lock_files(tmp_path: Path) -> None:
-    """Dalla root padre (senza .cabina_control_plane) NK Hub puo scrivere NK_Cabina/* ma mai lock files."""
+    """Dalla finestra NK Hub (strict_external=True) NK_Cabina/* e scrivibile ma mai lock o altri sibling."""
+    hub = tmp_path / "NK_Hub"
     cab = tmp_path / "NK_Cabina"
+    hub.mkdir(parents=True, exist_ok=True)
     cab.mkdir(parents=True, exist_ok=True)
-    res_cli = wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "cabina.py")}}, project_root=tmp_path)
-    res_lock = wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "oracle_lock.json")}}, project_root=tmp_path)
-    assert res_cli["decision"] == "allow"
-    assert res_lock["decision"] == "deny"
+    assert _is_hub_sibling_cabina_target(cab / "cabina.py", hub) is True
+    assert _is_hub_sibling_cabina_target(cab, hub) is True
+    assert _is_hub_sibling_cabina_target(cab / "oracle_lock.json", hub) is False
+    assert _is_hub_sibling_cabina_target(tmp_path / "Other" / "x.py", hub) is False
+    assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "cabina.py")}}, project_root=hub, strict_external=True)["decision"] == "allow"
+    assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "oracle_lock.json")}}, project_root=hub, strict_external=True)["decision"] == "deny"
+    assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": "C:/outside_ws_other_cabina_test/x.py"}}, project_root=hub, strict_external=True)["decision"] == "deny"
+    assert _is_hub_sibling_cabina_target(cab / "cabina.py", _make_cabina_ws(tmp_path / "w2")) is False
 
 
 @pytest.mark.fast

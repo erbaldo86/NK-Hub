@@ -491,8 +491,8 @@
     "scripts/_internal/nk_hook_gate/path_safety.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "134a1750b10df4271a0f38007512a485f6b2f1e32419594f56acbfa0e54fad76",
-      "loc": 516
+      "sha256": "99ae0e98b318e8ea04de0038819652fadcf10635eb4bbdc97b78ec754ef7840f",
+      "loc": 534
     },
     "scripts/_internal/nk_hook_gate/pre_invocation.py": {
       "kind": "internal",
@@ -569,7 +569,7 @@
     "scripts/_internal/nk_hook_gate/turbo_policy_guard.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "139c14b6c112d78abc00dcf3dc05e6137464e3ea84d987e1df11a42917ece815",
+      "sha256": "e726445d916822524e81e090a1411842ae5f12e6b39df46062cbcf9f071aa430",
       "loc": 538
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {

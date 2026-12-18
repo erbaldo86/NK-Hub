@@ -422,12 +422,30 @@ def _matches_base_roots_whitelist(cand: Path, base_roots: Tuple[Path, ...]) -> b
     return False
 
 
+def _is_hub_sibling_cabina_target(cand_c: Path, project_root: Path) -> bool:
+    """True se cand_c e un target non-lock sotto <parent_hub>/NK_Cabina dalla finestra NK Hub."""
+    if _is_cabina_workspace_root(project_root):
+        return False
+    eff_hub = _resolve_effective_hub_root(project_root)
+    cab_dir = _canonical_path((eff_hub.parent if eff_hub.name.lower() == "nk_hub" else eff_hub) / "NK_Cabina")
+    if cand_c != cab_dir and cab_dir not in cand_c.parents:
+        return False
+    return cand_c.name.lower().split(":", 1)[0].rstrip(". ") not in _LOCK_NAMES_LOW
+
+
+def _is_cabina_whitelisted_target(cand: Path, project_root: Path) -> bool:
+    """True se cand e ammesso fuori staging nel control plane Cabina o dalla finestra NK Hub."""
+    if _is_cabina_workspace_root(project_root):
+        return _is_cabina_data_subpath(cand, project_root)
+    return _is_hub_sibling_cabina_target(cand, project_root)
+
+
 def _is_whitelisted_outside_staging(cand: Path, project_root: Path) -> bool:
     """Verifica se un target fuori da .staging/ appartiene alla whitelist esplicita e sicura (escludendo EX-06)."""
     cand = _canonical_path(cand)
     if _is_blocked_outside_staging(cand):
         return False
-    if _is_cabina_workspace_root(project_root) and _is_cabina_data_subpath(cand, project_root):
+    if _is_cabina_whitelisted_target(cand, project_root):
         return True
     ws_root, eff_root, proj_canon = _canonical_path(_WORKSPACE_ROOT), _resolve_effective_hub_root(project_root), _canonical_path(project_root)
     ext_root = resolve_external_project_root(cand) or resolve_external_project_root(cand, anchor_root=project_root)
