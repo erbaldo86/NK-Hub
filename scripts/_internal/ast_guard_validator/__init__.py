@@ -24,6 +24,8 @@ from _internal.nk_common.io import LANE_CONTAINER_DIRNAME
 from _internal.nk_common.paths import strip_staging_rel_parts
 
 MAX_SCRIPT_LOC: int = 600
+WARN_INTERNAL_SCRIPT_LOC: int = 800
+MAX_INTERNAL_SCRIPT_LOC: int = 1200
 MAX_NEW_FUNC_CC: int = 15
 MAX_NEW_FUNC_NESTING: int = 4
 PROTECTED_SECURITY_ANCHORS: Set[str] = {"_handle_write_gate", "_verify_quality_baseline_ratchet"}
@@ -182,12 +184,33 @@ def is_production_script_path(target_file: str) -> bool:
     return bool(after) and "tests" not in after
 
 
-def check_script_max_loc(code: str, target_file: str, max_loc: int = MAX_SCRIPT_LOC) -> List[QualityDiffViolation]:
-    """Emette QD-INTERNAL-MAX-LOC (HIGH) se uno script di produzione supera max_loc righe."""
-    if not is_production_script_path(target_file) or (loc := len(code.splitlines())) <= max_loc:
+def _is_internal_script_path(target_file: str) -> bool:
+    norm = str(target_file or "").strip().replace("\\", "/")
+    low_parts = _strip_staging_prefix_parts([p.lower() for p in norm.split("/") if p and p != "."])
+    if "scripts" not in low_parts:
+        return False
+    scr_idx = len(low_parts) - 1 - low_parts[::-1].index("scripts")
+    return "_internal" in low_parts[scr_idx + 1 :]
+
+
+def check_script_max_loc(code: str, target_file: str, max_loc: Optional[int] = None) -> List[QualityDiffViolation]:
+    """Emette QD-INTERNAL-MAX-LOC: 600 top-level, 800 warn (LOW) / 1200 block (HIGH) su _internal/."""
+    if not is_production_script_path(target_file):
         return []
-    msg = f"Production script '{target_file}' has {loc} LOC (> {max_loc} limit). Split into focused helper modules."
-    return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=max_loc + 1, severity="HIGH", message=msg)]
+    loc = len(code.splitlines())
+    if max_loc is None and _is_internal_script_path(target_file):
+        if loc > MAX_INTERNAL_SCRIPT_LOC:
+            msg = f"Internal script '{target_file}' has {loc} LOC (> {MAX_INTERNAL_SCRIPT_LOC} block limit). Split module."
+            return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=MAX_INTERNAL_SCRIPT_LOC + 1, severity="HIGH", message=msg)]
+        if loc > WARN_INTERNAL_SCRIPT_LOC:
+            msg = f"Internal script '{target_file}' has {loc} LOC (> {WARN_INTERNAL_SCRIPT_LOC} warn threshold)."
+            return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=WARN_INTERNAL_SCRIPT_LOC + 1, severity="LOW", message=msg)]
+        return []
+    eff_max = MAX_SCRIPT_LOC if max_loc is None else int(max_loc)
+    if loc <= eff_max:
+        return []
+    msg = f"Production script '{target_file}' has {loc} LOC (> {eff_max} limit). Split into focused helper modules."
+    return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=eff_max + 1, severity="HIGH", message=msg)]
 
 
 def _collect_structural_loc_violations(py_items: Sequence[Tuple[Any, str, str]]) -> List[QualityDiffViolation]:

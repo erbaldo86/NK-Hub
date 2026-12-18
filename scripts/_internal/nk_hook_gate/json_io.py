@@ -140,7 +140,10 @@ def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: An
 def _resolve_conv_id(cli_id: Optional[str], payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None) -> str:
     """Risolve l'identificativo di conversazione validato o fallback SHA-256."""
     eff_env = env if env is not None else os.environ
-    for raw in (cli_id, payload.get("conversationId"), payload.get("conversation_id"), eff_env.get("NK_CONVERSATION_ID")):
+    cands = [cli_id, payload.get("conversationId"), payload.get("conversation_id"), eff_env.get("NK_CONVERSATION_ID")]
+    if not eff_env.get("PYTEST_CURRENT_TEST"):
+        cands.append(eff_env.get("ANTIGRAVITY_CONVERSATION_ID"))
+    for raw in cands:
         if _is_safe_conv_id(raw):
             return str(raw)
     import hashlib

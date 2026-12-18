@@ -392,9 +392,19 @@ def _has_prompt_write_block(prompt_text: str) -> bool:
     return _has_ssot_write_verb(low_p, _analyze_write_intent(low_p)[1]) if low_p else False
 
 
-def _is_fast_local_lane(eff_ro: bool, tier: str, file_count: int, changed_lines: int, reg: str) -> bool:
+def _infer_prompt_file_count(files: Optional[Sequence[str]], prompt_text: str) -> int:
+    """Conta i file target espliciti oppure i path distinti inferiti dal prompt."""
+    explicit = [n for f in (files or ()) if (n := _normalize_tier_path(f))]
+    if explicit:
+        return len(dict.fromkeys(explicit))
+    inferred = [n for m in _PROMPT_PATH_CAND_RE.findall(prompt_text or "") if (n := _normalize_tier_path(m))]
+    return len(dict.fromkeys(inferred))
+
+
+def _is_fast_local_lane(eff_ro: bool, tier: str, file_count: int, changed_lines: int, reg: str, prompt_text: str = "") -> bool:
     """True se il task soddisfa i limiti della lane FAST_LOCAL."""
-    return not eff_ro and tier == "TIER_A" and 0 < int(file_count) <= 3 and int(changed_lines) <= 250 and not _is_r2_regime(reg)
+    eff_count = int(file_count) if int(file_count) > 0 else _infer_prompt_file_count(None, prompt_text)
+    return not eff_ro and tier == "TIER_A" and 0 < eff_count <= 3 and int(changed_lines) <= 250 and not _is_r2_regime(reg)
 
 
 def resolve_lane_and_adr_mode(
@@ -409,7 +419,7 @@ def resolve_lane_and_adr_mode(
         return {"execution_lane": "DIRECT_RO", "adr_mode": "ADR_NONE"}
     if tier == "TIER_C" or reg in ("R3", "R4"):
         return {"execution_lane": "ORCHESTRATED", "adr_mode": "ADR_COUNCIL"}
-    if _is_fast_local_lane(eff_ro, tier, file_count, changed_lines, reg):
+    if _is_fast_local_lane(eff_ro, tier, file_count, changed_lines, reg, prompt_text=prompt_text):
         return {"execution_lane": "FAST_LOCAL", "adr_mode": "ADR_NONE"}
     return {"execution_lane": "ORCHESTRATED", "adr_mode": "ADR_LITE"}
 
@@ -493,7 +503,7 @@ def _attach_regime_fields(
     intent["effective_tier"] = eff_tier
     intent.update(resolve_lane_and_adr_mode(
         regime_info["recommended_regime"], read_only=is_ro,
-        file_count=len(files or ()), changed_lines=max(0, int(eff_loc or 0)),
+        file_count=_infer_prompt_file_count(files, prompt_text), changed_lines=max(0, int(eff_loc or 0)),
         effective_tier=eff_tier, prompt_text=prompt_text,
     ))
     return intent

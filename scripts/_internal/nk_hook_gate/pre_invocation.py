@@ -63,15 +63,49 @@ def _apply_backscan_compaction(state: Dict[str, Any], comp_offset: int, committe
             state["epoch_baseline_tokens"] = earliest_post_tokens
 
 
-def _inspect_backscan_line(stripped: bytes) -> Tuple[bool, Optional[int]]:
+_NON_STEP_TYPES = frozenset({
+    "GENERIC", "SYSTEM_MESSAGE", "TOOL_RESULT", "TOOL_OUTPUT", "TOOL_RESPONSE",
+    "THOUGHT", "PROGRESS", "HEARTBEAT", "METADATA", "CHECKPOINT", "COMPACTION",
+    "CONTEXT_COMPACTION", "CONTEXT_SUMMARY",
+})
+_NON_STEP_SOURCES = frozenset({"SYSTEM", "SYSTEM_SDK", "HOOK", "TOOL"})
+_LOGICAL_STEP_TYPES = frozenset({"PLANNER_RESPONSE", "USER_INPUT", "MODEL_RESPONSE", "USER_MESSAGE"})
+_LOGICAL_STEP_ROLES = frozenset({"user", "assistant", "model"})
+_LOGICAL_STEP_SOURCES = frozenset({"MODEL", "USER", "USER_EXPLICIT", "ASSISTANT"})
+_FALLBACK_STEP_KEYS = (
+    "input_tokens", "prompt_tokens", "promptTokenCount", "context_tokens",
+    "actual_context_tokens", "usage", "token_usage", "usageMetadata",
+    "usagemetadata", "usage_metadata", "content", "text", "tool_calls",
+)
+
+
+def is_logical_step_record(rec: Any) -> bool:
+    """True solo per record di turno logico utente/modello escludendo GENERIC/SYSTEM/CHECKPOINT."""
+    if not isinstance(rec, dict):
+        return False
+    typ = str(rec.get("type") or "").strip().upper()
+    src = str(rec.get("source") or "").strip().upper()
+    role = str(rec.get("role") or "").strip().lower()
+    if typ in _NON_STEP_TYPES or (not typ and src in _NON_STEP_SOURCES):
+        return False
+    if typ in _LOGICAL_STEP_TYPES or role in _LOGICAL_STEP_ROLES:
+        return True
+    if not typ:
+        return src in _LOGICAL_STEP_SOURCES or any(k in rec for k in _FALLBACK_STEP_KEYS)
+    return False
+
+
+def _inspect_backscan_line(stripped: bytes) -> Tuple[bool, Optional[int], bool]:
     rec: Optional[Dict[str, Any]] = None
     if _has_compaction_marker(stripped):
         rec = _parse_json_bytes(stripped)
         if rec is not None and _is_verified_compaction(rec):
-            return True, None
+            return True, None, False
     if rec is None:
         rec = _parse_json_bytes(stripped)
-    return False, (_extract_tokens(rec) if rec is not None else None)
+    if rec is None:
+        return False, None, False
+    return False, _extract_tokens(rec), is_logical_step_record(rec)
 
 
 def _split_backscan_buf(buf: bytes, buf_base: int, read_start: int, min_pos: int, committed_end: int) -> Tuple[int, bytes, Optional[bytes], int]:
@@ -100,11 +134,12 @@ def _scan_backscan_slice(complete_slice: bytes, slice_base: int, acc: Dict[str, 
         stripped = raw_line.strip()
         if not stripped or not stripped.startswith(b"{"):
             continue
-        is_comp, tok = _inspect_backscan_line(stripped)
+        is_comp, tok, is_step = _inspect_backscan_line(stripped)
         if is_comp:
             acc["found_compaction"], acc["comp_offset"] = True, line_end
             return
-        acc["steps_post"] += 1
+        if is_step:
+            acc["steps_post"] += 1
         if tok is None:
             continue
         if not acc["found_tokens"]:
@@ -146,7 +181,8 @@ def _process_delta_lines(delta: bytes, byte_offset: int, last_nl: int, state: Di
                 new_epoch = int(state.get("compaction_epoch", 0)) + 1
             _reset_state_on_compaction(state, cur_off, new_epoch=new_epoch)
             continue
-        state["steps"] = int(state.get("steps", 0)) + 1
+        if is_logical_step_record(rec):
+            state["steps"] = int(state.get("steps", 0)) + 1
         if (tok := _extract_tokens(rec)) is not None:
             state["last_actual_tokens"] = tok
             if int(state.get("compaction_epoch", 0)) > 0 and int(state.get("epoch_baseline_tokens", 0)) == 0 and tok > 0:

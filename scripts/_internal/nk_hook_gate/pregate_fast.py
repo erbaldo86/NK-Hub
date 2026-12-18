@@ -11,7 +11,7 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any, Dict, Mapping, Optional, Sequence
 
-_VALID_SUBCOMMANDS = frozenset(("probe", "session-start", "write-gate", "fasttrack", "integrity", "stop-evidence", "pre-invocation", "browser-loopback"))
+_VALID_SUBCOMMANDS = frozenset(("probe", "session-start", "write-gate", "post-tool-use", "fasttrack", "integrity", "stop-evidence", "pre-invocation", "browser-loopback"))
 _BOOL_FLAGS = {
     "--shadow": "shadow", "--enforce-stop": "enforce_stop", "--native-contract": "native_contract",
     "--strict-external": "strict_external", "--init": "init", "--check": "check", "--ro-only": "ro_only",
@@ -93,7 +93,7 @@ def _argparse_fallback_help(argv: Optional[Sequence[str]]) -> Any:
     import argparse
 
     parser = argparse.ArgumentParser(description="NK Hub Fast Stdlib Hook Gate V2")
-    parser.add_argument("subcommand", nargs="?", default="probe", choices=("probe", "session-start", "write-gate", "fasttrack", "stop-evidence", "integrity", "pre-invocation", "browser-loopback"))
+    parser.add_argument("subcommand", nargs="?", default="probe", choices=("probe", "session-start", "write-gate", "post-tool-use", "fasttrack", "stop-evidence", "integrity", "pre-invocation", "browser-loopback"))
     parser.add_argument("--event", type=str, default="Unknown")
     parser.add_argument("--conversation-id", type=str, default=None)
     parser.add_argument("--project-root", type=str, default=None)

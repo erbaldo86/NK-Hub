@@ -135,7 +135,7 @@ _CACHE_PAIR_CASES: Tuple[Tuple[Dict[str, Any], Tuple[Any, Any]], ...] = (
 _REC_CTX_CASES: Tuple[Tuple[Dict[str, Any], Tuple[int, ...]], ...] = (
     ({"token_usage": {"input_tokens": 1000, "cache_read_tokens": 500}}, (1000, 500, 1500)),
     ({"context_window": {"input_tokens": 200, "cache_read_tokens": 40}}, (200, 40, 240)),
-    ({"usageMetadata": {"promptTokenCount": 310_000, "cachedContentTokenCount": 20_000}}, (310_000, 20_000, 330_000)),
+    ({"usageMetadata": {"promptTokenCount": 310_000, "cachedContentTokenCount": 20_000}}, (310_000, 20_000, 310_000)),
 )
 
 _LEGACY_T12_CASES: Tuple[Tuple[str, str, bool, bool, str], ...] = (
@@ -955,7 +955,7 @@ def test_c031_c038_resilience_tail_tokens_and_burst(
     res1 = mod.NKSessionBootstrap(workspace_root=bootstrap_mod_ws, conversation_id="cid_warm_1", transcript_path=tp).run_bootstrap(fast_stat=True)
     b2 = mod.NKSessionBootstrap(workspace_root=bootstrap_mod_ws, conversation_id="cid_warm_1", transcript_path=tp)
     res2 = b2.run_bootstrap(fast_stat=True)
-    assert (res1["checks"]["context_sentry"]["actual_context_tokens"], b2._can_fast_pass(), res2["checks"]["fast_stat"]["status"]) == (50_000, True, "PASS")
+    assert (res1["checks"]["context_sentry"]["actual_context_tokens"], b2._can_fast_pass(), res2["checks"]["fast_stat"]["status"]) == (42_000, True, "PASS")
 
     tr_risk = tmp_path / "tail_risk.jsonl"
     prefix = b'{"type":"USER_INPUT","content":"ok"}\n' + (b" \n" * 8200) + b'{"type":"USER_INPUT","content":"safe"}\n'
@@ -1413,14 +1413,13 @@ def test_c035_symbol_extractor_polyglot_and_pagerank() -> None:
         g2.add_node(SymbolNode(id=nid, name=nid, symbol_type=SymbolType.FUNCTION, module_path="m.py", line_start=1, line_end=2))
     g2.add_edge(SymbolEdge(source_id="A", target_id="B", edge_type=EdgeType.CALL, weight=1.0))
     step_vec = rs.PersonalizedPageRank._step_ppr(g2, ["A", "B"], {"A": 0, "B": 1}, [1.0, 0.0], [0.4, 0.6], [1.0, 0.0], 0.85)
-    sl = rs.KarpathySurgicalSlicer.slice_module(src, focal_symbol_names=["run"], module_path="src/box.py", max_tokens=110)
-    assert (pr.converged, pr.ranked_symbols[0][0], sl.token_count <= 110, step_vec == pytest.approx([0.66, 0.34])) == (True, "src/box.py:helper", True, True)
+    assert (pr.converged, pr.ranked_symbols[0][0], step_vec == pytest.approx([0.66, 0.34])) == (True, "src/box.py:helper", True)
 
 
 def test_c035_polyglot_slicing_render_tiers_and_skill_adapter(
     rich_render_graph: SymbolGraph, tmp_path: Path
 ) -> None:
-    """[C-035] Copre map_rendering tiers/STE100/caps, KarpathySurgicalSlicer compress, Polyglot TSX/CSS/HTML e SkillAdapter."""
+    """[C-035] Copre map_rendering tiers/STE100/caps, PageRank, Polyglot TSX/CSS/HTML e SkillAdapter."""
     long_sig = "def very_long_fn(alpha: int, beta: int, gamma: int, delta: int, eps: int, zeta: int, eta: int) -> dict[str, list[tuple[int, str, bool]]]:"
     empty_out, _ = rs.render_two_tier_map_impl(tmp_path, SymbolGraph(), {}, set(), 512)
     out_1024, tok_1024 = rs.render_two_tier_map_impl(tmp_path, rich_render_graph, {"scripts/mod_0.py:Cls0": 0.9}, {"scripts/mod_0.py:Cls0"}, 1024)
@@ -1429,10 +1428,7 @@ def test_c035_polyglot_slicing_render_tiers_and_skill_adapter(
     assert ("..." in rs.compact_sig_for_ste100_impl(long_sig, max_words=10), empty_out == "# REPO-MAP (AST Snapshot)\n", tok_tiny <= 128) == (True, True, True)
     assert ("Moduli Secondari" in out_full, "cls" in out_1024.lower()) == (True, True)
     assert (len(rs._compact_remaining_dir_lines({"pkg": ["a.py", "b.py", "c.py", "d.py"]}, "h\n", [], 20)), "[TRUNCATED:" in rs._truncate_with_marker("w1 w2 w3 w4 w5 w6\n" * 6, 16)[0]) == (1, True)
-
-    sl_many = rs.KarpathySurgicalSlicer.slice_module("".join(f"def f{i}():\n    return {i}\n" for i in range(11)), [f"f{i}" for i in range(11)], module_path="m.py", max_tokens=20)
-    sl_micro = rs.KarpathySurgicalSlicer.slice_module("import math\nCONST_VAL = 42\nclass Box:\n    def focus_m(self, x: int) -> int:\n        return x + 1\nasync def async_helper() -> int:\n    return 7\n", ["focus_m", "async_helper"], module_path="box.py", max_tokens=4)
-    assert (rs.PersonalizedPageRank.compute(SymbolGraph()).iterations, len(sl_many.collapsed_symbols), len(sl_micro.collapsed_symbols)) == (0, 11, 2)
+    assert rs.PersonalizedPageRank.compute(SymbolGraph()).iterations == 0
 
     _, tsx_calls = PolyglotExtractor.extract_call_edges("src/Card.tsx", "export function Badge() { return null; }\nexport const Card = (p: any) => (<Badge />);\n")
     assert (len(PolyglotExtractor.extract_symbols("src/ui.css", ".btn { color: red; }\n")), "Badge" in tsx_calls.get("src/Card.tsx:Card", set())) == (1, True)

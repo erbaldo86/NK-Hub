@@ -903,10 +903,11 @@ def test_g2_fast_acs_tokens_and_compaction_markers(tmp_path: Path) -> None:
     from _internal.nk_hook_gate import pre_invocation as ev
 
     for rec, exp in (
-        ({"usageMetadata": {"promptTokenCount": 42000, "cachedContentTokenCount": 8000}}, 50000),
+        ({"usageMetadata": {"promptTokenCount": 42000, "cachedContentTokenCount": 8000}}, 42000),
+        ({"usageMetadata": {"promptTokenCount": 100000, "cachedContentTokenCount": 80000}}, 100000),
         ({"usageMetadata": {"promptTokenCount": 12000}}, 12000),
-        ({"usagemetadata": {"promptTokenCount": 500, "cachedContentTokenCount": 100}}, 600),
-        ({"usagemetadata": {"promptTokenCount": 1200, "cachedContentTokenCount": 300}}, 1500),
+        ({"usagemetadata": {"promptTokenCount": 500, "cachedContentTokenCount": 100}}, 500),
+        ({"usagemetadata": {"promptTokenCount": 1200, "cachedContentTokenCount": 300}}, 1200),
         ({"token_usage": {"input_tokens": 1000, "cache_read_tokens": 500}}, 1500),
         ({"token_usage": {"context_tokens": 3400}}, 3400),
     ):
@@ -985,10 +986,27 @@ def test_g2_fast_acs_backscan_and_hydration(tmp_path: Path) -> None:
     from _internal.nk_hook_gate import pre_invocation as ev
 
     acc = {"found_tokens": False, "found_compaction": False, "steps_post": 0, "latest_tokens": 0, "earliest_post_tokens": 0, "comp_offset": 0}
-    ev._scan_backscan_slice(b'not_json\n{"source":"SYSTEM","type":"COMPACTION"}\n{"type":"USER_INPUT","input_tokens":50}\n', 0, acc)
+    ev._scan_backscan_slice(
+        b'not_json\n{"source":"SYSTEM","type":"COMPACTION"}\n'
+        b'{"type":"PLANNER_RESPONSE","input_tokens":50}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"tool"}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"thought"}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"out"}\n'
+        b'{"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"sys"}\n',
+        0,
+        acc,
+    )
     st_bc, st_dl, st_hyd = {"checkpoint_byte_offset": 100, "compaction_epoch": 1, "epoch_baseline_tokens": 0}, {"compaction_epoch": 2}, {}
     ev._apply_backscan_compaction(st_bc, 50, 100, 500, False)
-    ev._process_delta_lines(b'{bad\n{"source":"SYSTEM","type":"COMPACTION"}\n{"input_tokens":77}\n', 0, 62, st_dl, consume_truncation_epoch=True)
+    delta_bytes = (
+        b'{bad\n{"source":"SYSTEM","type":"COMPACTION"}\n'
+        b'{"type":"PLANNER_RESPONSE","input_tokens":77}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"t1"}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"t2"}\n'
+        b'{"type":"GENERIC","source":"MODEL","content":"t3"}\n'
+        b'{"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"sys"}\n'
+    )
+    ev._process_delta_lines(delta_bytes, 0, len(delta_bytes) - 1, st_dl, consume_truncation_epoch=True)
     p_list, p_hyd, p_bad = tmp_path / "ev_list.json", tmp_path / "ev_hyd.json", tmp_path / "ev_bad_h.json"
     p_list.write_text("[1]", encoding="utf-8")
     p_hyd.write_text('{"last_prompt_sha":"abc","is_z3":true}', encoding="utf-8")
@@ -1007,7 +1025,7 @@ def test_g2_fast_acs_backscan_and_hydration(tmp_path: Path) -> None:
         assert ev._hydrate_extra_state(p_h, {}) is None
     for p_c, st_c in ((str(f_adv), {"byte_offset": 99}), (str(f_adv), {"byte_offset": 3}), (str(f_big), {"byte_offset": 0})):
         assert ev._advance_cursor(p_c, st_c) is None
-    assert (st_bc["epoch_baseline_tokens"], acc["found_compaction"], acc["steps_post"], acc["latest_tokens"], st_dl["compaction_epoch"]) == (500, True, 1, 50, 2)
+    assert (st_bc["epoch_baseline_tokens"], acc["found_compaction"], acc["steps_post"], acc["latest_tokens"], st_dl["compaction_epoch"], st_dl["steps"]) == (500, True, 1, 50, 2, 1)
     assert (st_hyd["is_z3"], ev._has_same_epoch_z3_latch({"is_z3": True}, 1, 0)) == (True, False)
     assert (ev._init_fg_state_for_eval(str(tmp_path / "no_fg_ev.json"), {"epoch_baseline_tokens": 99})[0]["epoch_baseline_tokens"], ev._read_last_prompt_safe(str(tmp_path / "no_pr_ev.jsonl"))) == (99, "")
 

@@ -23,7 +23,7 @@ _UNTRUSTED_COMPACTION_SOURCES: FrozenSet[str] = SPOOF_SOURCES | frozenset(("USER
 _UNTRUSTED_COMPACTION_TYPES: FrozenSet[str] = SPOOF_TYPES | frozenset(("MODEL_RESPONSE", "TOOL_RESPONSE", "USER_MESSAGE"))
 _COMPACTION_TYPES: FrozenSet[str] = frozenset(("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY"))
 _COMPACTION_ALLOWED_TYPES: FrozenSet[str] = frozenset(("", "SYSTEM_MESSAGE", "COMPACTION", "CHECKPOINT", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY"))
-_NESTED_TOKEN_KEYS = ("usage", "token_usage", "usageMetadata", "usage_metadata", "message", "metadata", "context_window")
+_NESTED_TOKEN_KEYS = ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata", "message", "metadata", "context_window")
 _FALLBACK_TOKEN_KEYS = ("actual_context_tokens", "context_tokens", "prompt_tokens", "total_tokens")
 _SAFE_CID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SENDER_TOKEN_RE = re.compile(r"(?:^|[\s\]])sender=([^\s,;\]<>\"']+)")
@@ -50,7 +50,7 @@ def _first_valid_token(mapping: Dict[str, Any], keys: tuple[str, ...]) -> Option
 
 
 def _append_sub_usage(nested: Dict[str, Any], candidates: List[Dict[str, Any]]) -> None:
-    for sub_key in ("usage", "token_usage", "usageMetadata", "usage_metadata"):
+    for sub_key in ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata"):
         if isinstance(sub_usage := nested.get(sub_key), dict):
             candidates.append(sub_usage)
 
@@ -65,13 +65,19 @@ def _collect_token_candidates(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def extract_actual_tokens_from_record(parsed: Dict[str, Any]) -> Optional[int]:
-    """Estrae input + cache_read o chiavi di contesto fallback dai record JSONL senza bool."""
+    """Estrae token prompt con max() su Gemini usageMetadata e somma su chiavi Anthropic/Antigravity."""
     if not isinstance(parsed, dict):
         return None
     candidates, saw_zero_pair = _collect_token_candidates(parsed), False
     for cand in candidates:
-        in_tok = _first_valid_token(cand, ("input_tokens", "prompt_tokens", "promptTokenCount"))
-        cache_tok = _first_valid_token(cand, ("cache_read_tokens", "cache_read_input_tokens", "cachedContentTokenCount"))
+        gem_in = valid_token_int(cand.get("promptTokenCount"))
+        gem_cache = valid_token_int(cand.get("cachedContentTokenCount"))
+        if gem_in is not None or gem_cache is not None:
+            if (gem_val := max(gem_in or 0, gem_cache or 0)) > 0:
+                return gem_val
+            saw_zero_pair = True
+        in_tok = _first_valid_token(cand, ("input_tokens", "prompt_tokens"))
+        cache_tok = _first_valid_token(cand, ("cache_read_tokens", "cache_read_input_tokens"))
         if in_tok is not None or cache_tok is not None:
             if (pair_sum := (in_tok or 0) + (cache_tok or 0)) > 0:
                 return pair_sum

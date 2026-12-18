@@ -145,11 +145,10 @@ def vsr_ast_mod_ws(tmp_path_factory: pytest.TempPathFactory) -> Tuple[Path, Any,
 
 @pytest.fixture(scope="module")
 def mission_eval_cfg() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Carica mission_eval_set e agent_cards da configs tensor_rsi per test VSR."""
+    """Carica mission_eval_set da configs tensor_rsi per test VSR."""
     cfg_dir = WORKSPACE_ROOT / "nk_genome" / "configs" / "tensor_rsi"
     samples = json.loads((cfg_dir / "mission_eval_set.json").read_text(encoding="utf-8"))["samples"]
-    cards = json.loads((cfg_dir / "agent_cards.json").read_text(encoding="utf-8"))
-    return samples, cards
+    return samples, {}
 
 
 def test_g2_fast_vsr_write_intent_analysis() -> None:
@@ -782,7 +781,7 @@ def test_g2_fast_vsr_mission_eval_and_track_fallback(
 
     vsr = load_nk_script_module("vibe_sprint_router")
     repo = _make_g2_repo(tmp_path, "vsr_eval_m")
-    samples, cards = mission_eval_cfg
+    samples, _cards = mission_eval_cfg
     mode_hits = sum(map(lambda s: vsr.classify_prompt_intent(s["prompt"])["recommended_mode"] == s["expected_mode"], samples))
     regime_hits = sum(map(lambda s: vsr.classify_prompt_intent(s["prompt"])["recommended_regime"] == s["expected_regime"], samples))
     f9 = [f"f{i}.py" for i in range(9)]
@@ -790,7 +789,6 @@ def test_g2_fast_vsr_mission_eval_and_track_fallback(
     assert vsr.normalize_voice_stt_input("disworm openApi readOnly useState useEffect")["cleaned_prompt"] == "swarm openApi readOnly useState useEffect"
     assert (len(samples), mode_hits / len(samples) >= 0.90, regime_hits / len(samples) >= 0.90) == (20, True, True)
     assert (itc.select_execution_regime("esegui teamwork verticale", files=f9[:8])["recommended_regime"], itc.select_execution_regime("esegui teamwork verticale", files=f9)["recommended_regime"]) == ("R4", "R3")
-    assert (cards["skills"]["NK-Python-Async-Builder"]["default_mode"], len(cards["native_agents"]), len(cards["skills"])) == ("mode_b", 4, 6)
     assert (rc._resolve_fallback_track({"recommended_mode": "mode_d", "bypassed": True}, "ciao"), rc._resolve_fallback_track({"recommended_mode": "mode_c", "bypassed": False}, "implementa modulo"), rc._attach_intent_track_metadata({"classified_track": "CONTROL"}, "audit")["rsi_profile"]) == ("CONTROL", "IMPROVEMENT", "code_rsi")
     assert (rc._should_skip_bypass_overwrite(repo / "no_l0.json", {"fsm_state": "BYPASSED", "bypass_reason": "READONLY_MODE_D_BYPASS"}), rc._should_skip_bypass_overwrite(repo / "no_l0.json", {"fsm_state": "AWAIT_CONFIRM"})) == (False, False)
 

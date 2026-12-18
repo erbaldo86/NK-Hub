@@ -56,7 +56,7 @@ sbfl_sh = sbfl_models
 
 _rsi_mod = load_nk_script_module("rsi_convergence_engine")
 _gard_mod = load_nk_script_module("builder_mutation_gate")
-from _internal.tensor_rsi.cold_warm_bandit import select_test_portfolio_action  # noqa: E402
+from _internal.builder_mutation_gate.value_matrix import select_test_portfolio_action  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.grid_g5]
 

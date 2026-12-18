@@ -1049,6 +1049,10 @@ def test_c046_ast_guard_max_loc_and_overlay(c046_cli_repos: Tuple[Path, Path], m
     assert agv_models.is_production_script_path("scripts/foo.py") is True
     assert agv_models.check_script_max_loc(code_600, "scripts/ok.py") == []
     assert loc_v[0].rule_id == "QD-INTERNAL-MAX-LOC" and loc_v[0].line_number == 601
+    assert agv_models.check_script_max_loc("\n".join(["x = 1"] * 750) + "\n", "scripts/_internal/foo.py") == []
+    v_int_warn = agv_models.check_script_max_loc("\n".join(["x = 1"] * 850) + "\n", "scripts/_internal/foo.py")
+    v_int_blk = agv_models.check_script_max_loc("\n".join(["x = 1"] * 1250) + "\n", "scripts/_internal/foo.py")
+    assert (v_int_warn[0].severity, v_int_warn[0].line_number, v_int_blk[0].severity, v_int_blk[0].line_number) == ("LOW", 801, "HIGH", 1201)
     assert err is None
     assert {p.name for p in py_f} == {"keep.py", "new.py"}
     assert [p.name for p in fe_f] == ["app.ts"]

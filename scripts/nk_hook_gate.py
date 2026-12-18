@@ -28,6 +28,9 @@ for _cand_dir in ((_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else 
 
 _FACADE_INITIALIZED = False
 _FAST_RO_TOOLS = ("read_file", "view_file", "view_file_outline", "view_code_item", "list_dir", "find_by_name", "grep_search")
+_INLINE_STG_TOOLS = ("write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content")
+_INLINE_STG_TARGET_KEYS = ("TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path", "file_path", "filePath", "NotebookPath", "notebook_path", "file", "target")
+_INLINE_STG_SENSITIVE = ("nk_genome/plans", "patch_notes.md", "lock.json", "active.json", "oracle_holdout", "holdout", "nk proget/online", ".deleted_files.json", "nk_hooks", "nk_parallel", "nk_mission_hub")
 _INLINE_NKT_TOOLS = ("read_file", "view_file")
 _INLINE_NKT_EXACT = ("nk_tracking/active_context.md", "nk_tracking/quality_baseline.json")
 _FAST_RO_PATH_KEYS = ("TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path", "file_path", "filePath", "SearchPath", "search_path", "searchPath", "SearchDirectory", "search_directory", "searchDirectory", "DirectoryPath", "directory_path", "directoryPath", "file", "target")
@@ -36,8 +39,6 @@ _FAST_RO_FILTER_KEYS = ("Includes", "includes", "Pattern", "pattern", "Glob", "g
 _FAST_D4_MARKERS = (".gemini", "gemini", "holdout", "oracle_lock", "governance_lock", "tensor_rsi_lock", "nk_tracking", "commit_train", "tensor_sessions", "appdata", "nk_holdout", "nk proget/online", "%temp%", "%tmp%", "%userprofile%", "%localappdata%", "%appdata%", "%home%", "%homedrive%", "%homepath%", "%systemroot%", "%windir%", "%comspec%", "~", "$env:", "${env:", "$home", "$(", "../", "..\\", "/..", "\\..", ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".key", ".pem", ".env")
 _FAST_EX06_ENV = ("NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT", "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH", "NK_REPORT_SIGNING_HMAC_KEY_PATH", "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", "NK_COMMAND_LEDGER_PATH")
 _CID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
-_JSON_WS = " \t\r\n"
-_JSON_LITS = {"t": ("true", True), "f": ("false", False), "n": ("null", None)}
 
 def _evict_prod_nkc_mod(stg_nkc_dir: str) -> None:
     if not os.path.isfile(os.path.join(stg_nkc_dir, "__init__.py")):
@@ -119,129 +120,54 @@ def _inline_restore_stdin(raw_stdin: str) -> None:
     import io
     sys.stdin = io.StringIO(raw_stdin)
 
-def _ij_skip(s: str, i: int, n: int) -> int:
-    while 0 <= i < n and s[i] in _JSON_WS:
-        i += 1
-    return i
-
-def _ij_next(s: str, i: int, n: int, end_ch: str) -> Tuple[bool, int]:
-    i = _ij_skip(s, i, n)
-    if i < n and s[i] == end_ch:
-        return True, i + 1
-    if i >= n or s[i] != ",":
-        raise ValueError(end_ch)
-    return False, _ij_skip(s, i + 1, n)
-
-def _ij_obj(s: str, i: int, n: int, scan: Any, depth: int) -> Tuple[Dict[str, Any], int]:
-    obj: Dict[str, Any] = {}
-    i = _ij_skip(s, i + 1, n)
-    if i < n and s[i] == "}":
-        return obj, i + 1
-    while 0 <= i < n:
-        if s[i] != '"':
-            raise ValueError("k")
-        k, i = scan(s, i + 1, True)
-        i = _ij_skip(s, i, n)
-        if k in obj or i >= n or s[i] != ":":
-            raise ValueError("k:")
-        obj[k], i = _ij_val(s, _ij_skip(s, i + 1, n), n, scan, depth + 1)
-        done, i = _ij_next(s, i, n, "}")
-        if done:
-            return obj, i
-    raise ValueError("eof")
-
-def _ij_arr(s: str, i: int, n: int, scan: Any, depth: int) -> Tuple[list[Any], int]:
-    arr: list[Any] = []
-    i = _ij_skip(s, i + 1, n)
-    if i < n and s[i] == "]":
-        return arr, i + 1
-    while 0 <= i < n:
-        val, i = _ij_val(s, i, n, scan, depth + 1)
-        arr.append(val)
-        done, i = _ij_next(s, i, n, "]")
-        if done:
-            return arr, i
-    raise ValueError("eof")
-
-def _ij_digits(s: str, j: int, n: int) -> int:
-    while j < n and ("0" <= s[j] <= "9"):
-        j += 1
-    return j
-
-def _ij_num_frac_exp(s: str, j: int, n: int) -> Tuple[int, bool]:
-    is_flt = j < n and s[j] == "."
-    if is_flt:
-        if j + 1 >= n or not ("0" <= s[j + 1] <= "9"):
-            raise ValueError("num")
-        j = _ij_digits(s, j + 2, n)
-    if j < n and s[j] in "eE":
-        is_flt, j = True, j + (2 if j + 1 < n and s[j + 1] in "+-" else 1)
-        if j >= n or not ("0" <= s[j] <= "9"):
-            raise ValueError("num")
-        j = _ij_digits(s, j + 1, n)
-    return j, is_flt
-
-def _ij_parse_num_tok(raw: str, is_flt: bool) -> Any:
-    val = float(raw) if is_flt else int(raw)
-    if is_flt and (val != val or abs(val) == float("inf")):
-        raise ValueError("num")
-    return val
-
-def _ij_num(s: str, i: int, n: int) -> Tuple[Any, int]:
-    j = i + 1 if s[i] == "-" else i
-    if j >= n or not ("0" <= s[j] <= "9"):
-        raise ValueError("num")
-    j, is_flt = _ij_num_frac_exp(s, (j + 1) if s[j] == "0" else _ij_digits(s, j + 1, n), n)
-    if (j < n and s[j] in "0123456789.eE+-") or (j - i > 64):
-        raise ValueError("num")
-    return _ij_parse_num_tok(s[i:j], is_flt), j
-
-def _ij_val(s: str, i: int, n: int, scan: Any, depth: int) -> Tuple[Any, int]:
-    if depth > 32 or i >= n:
-        raise ValueError("json")
-    ch = s[i]
-    if ch == '"':
-        return scan(s, i + 1, True)
-    if ch == "{":
-        return _ij_obj(s, i, n, scan, depth)
-    if ch == "[":
-        return _ij_arr(s, i, n, scan, depth)
-    if ch in _JSON_LITS and s.startswith(_JSON_LITS[ch][0], i):
-        return _JSON_LITS[ch][1], i + len(_JSON_LITS[ch][0])
-    if ch == "-" or ("0" <= ch <= "9"):
-        return _ij_num(s, i, n)
-    raise ValueError("val")
-
+def _inline_abort(raw_stdin: str) -> None:
+    _inline_restore_stdin(raw_stdin)
+    return None
+def _json_depth_ok(val: Any, limit: int = 32) -> bool:
+    stack: list[tuple[Any, int]] = [(val, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if depth > limit:
+            return False
+        if isinstance(cur, dict):
+            stack.extend((v, depth + 1) for v in cur.values())
+        elif isinstance(cur, list):
+            stack.extend((v, depth + 1) for v in cur)
+    return True
+def _inline_no_dup(pairs: list[tuple[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("dup")
+        out[k] = v
+    return out
 def _inline_json_stdlib(cleaned: str) -> Optional[Dict[str, Any]]:
     import json
-    def _no_dup(pairs: list[tuple[str, Any]]) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        for k, v in pairs:
-            if k in out:
-                raise ValueError("dup")
-            out[k] = v
-        return out
+    def _bad_const(tok: str) -> Any:
+        raise ValueError(tok)
     try:
-        payload = json.loads(cleaned, object_pairs_hook=_no_dup)
-        return payload if isinstance(payload, dict) else {}
+        payload = json.loads(cleaned, object_pairs_hook=_inline_no_dup, parse_constant=_bad_const)
     except (ValueError, TypeError, OverflowError, RecursionError):
         return None
-
-def _inline_json_fast_or_stdlib(cleaned: str) -> Optional[Dict[str, Any]]:
+    return (payload if isinstance(payload, dict) else {}) if _json_depth_ok(payload, 32) else None
+def _inline_json_fast(cleaned: str) -> Optional[Dict[str, Any]]:
     try:
         import _json
-        val, end_i = _ij_val(cleaned, 0, len(cleaned), _json.scanstring, 0)
-        return None if end_i != len(cleaned) else (val if isinstance(val, dict) else {})
     except ImportError:
         return _inline_json_stdlib(cleaned)
-    except (ValueError, IndexError, TypeError, OverflowError, RecursionError):
+    def _bad_const(tok: str) -> Any:
+        raise ValueError(tok)
+    ctx = type("_JCtx", (), {"object_hook": None, "parse_float": float, "parse_int": int, "parse_constant": staticmethod(_bad_const), "strict": True, "object_pairs_hook": staticmethod(_inline_no_dup)})()
+    try:
+        payload, end_i = _json.make_scanner(ctx)(cleaned, 0)
+    except Exception:
         return None
-
+    if end_i != len(cleaned) or not _json_depth_ok(payload, 32):
+        return None
+    return payload if isinstance(payload, dict) else {}
 def _parse_inline_json_dict(raw_stdin: str) -> Optional[Dict[str, Any]]:
     cleaned = raw_stdin.lstrip("\ufeff").strip()
-    if not cleaned or cleaned == "{}":
-        return {}
-    return _inline_json_fast_or_stdlib(cleaned)
+    return {} if (not cleaned or cleaned == "{}") else _inline_json_fast(cleaned)
 
 def _inline_is_reparse(path_str: str) -> bool:
     try:
@@ -387,13 +313,15 @@ def _inline_ro_tool_name(payload: Dict[str, Any]) -> str:
     t_raw = payload.get("tool_name") or payload.get("toolName") or (tc.get("name") if isinstance(tc, dict) else None)
     return t_raw.strip().lower() if isinstance(t_raw, str) else ""
 
-def _extract_inline_ro_args(payload: Dict[str, Any], env_prefixes: Optional[Tuple[str, ...]] = None) -> Optional[Dict[str, Any]]:
-    tc = payload.get("tool_call") or payload.get("toolCall")
+def _inline_extract_args_dict(pay: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    tc = pay.get("tool_call") or pay.get("toolCall")
     tc_d = tc if isinstance(tc, dict) else {}
+    return next((c for c in (pay.get("tool_input"), pay.get("toolInput"), pay.get("arguments"), pay.get("args"), tc_d.get("arguments"), tc_d.get("input")) if isinstance(c, dict)), None)
+
+def _extract_inline_ro_args(payload: Dict[str, Any], env_prefixes: Optional[Tuple[str, ...]] = None) -> Optional[Dict[str, Any]]:
     if _inline_ro_tool_name(payload) not in _FAST_RO_TOOLS:
         return None
-    cands = (payload.get("tool_input"), payload.get("toolInput"), payload.get("arguments"), payload.get("args"), tc_d.get("arguments"), tc_d.get("input"))
-    ro_args = next((c for c in cands if isinstance(c, dict)), None)
+    ro_args = _inline_extract_args_dict(payload)
     return None if (ro_args is None or _has_unsafe_inline_ro_fields(ro_args, env_prefixes=env_prefixes)) else ro_args
 
 def _inline_ro_payload_valid(raw_stdin: str, cli_root: Optional[str]) -> bool:
@@ -416,8 +344,7 @@ def _try_inline_ro_only(tokens: list[str]) -> Optional[int]:
     if cli_meta is None or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
     if not _inline_ro_payload_valid(raw_stdin, cli_meta[2]):
-        _inline_restore_stdin(raw_stdin)
-        return None
+        return _inline_abort(raw_stdin)
     print('{"decision": "allow"}' if cli_meta[0] else '{"allowed": true}')
     return 0
 
@@ -429,11 +356,14 @@ def _parse_preinv_idle_flags(tokens: list[str]) -> Tuple[Optional[str], Optional
 def _is_valid_inline_cid(raw: Any) -> bool:
     return isinstance(raw, str) and 1 <= len(raw) <= 64 and all(ch in _CID_CHARS for ch in raw)
 
+def _inline_env_cid() -> Optional[str]:
+    return os.environ.get("NK_CONVERSATION_ID") or (None if os.environ.get("PYTEST_CURRENT_TEST") else os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))
+
 def _should_idle_exit_preinv(raw_stdin: str, conv_id: Optional[str], transcript: Optional[str], event: Optional[str]) -> bool:
     if (p_dict := _parse_inline_json_dict(raw_stdin)) is None:
         return True
     eff_ev = event or str(p_dict.get("hookEventName") or p_dict.get("hook_event_name") or "PreInvocation")
-    exp_cid = next((str(c) for c in (conv_id, p_dict.get("conversationId"), p_dict.get("conversation_id"), os.environ.get("NK_CONVERSATION_ID")) if _is_valid_inline_cid(c)), None)
+    exp_cid = next((str(c) for c in (conv_id, p_dict.get("conversationId"), p_dict.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), None)
     raw_tp = transcript or p_dict.get("transcriptPath") or p_dict.get("transcript_path")
     has_tp = isinstance(raw_tp, str) and bool(raw_tp.strip())
     return eff_ev not in ("PreInvocation", "PostInvocation") or (not has_tp and (exp_cid is None or exp_cid.startswith("default_")))
@@ -446,9 +376,7 @@ def _try_inline_preinvocation_idle(tokens: list[str]) -> Optional[int]:
     if _should_idle_exit_preinv(raw_stdin, conv_id, transcript, event):
         print("{}")
         return 0
-    _inline_restore_stdin(raw_stdin)
-    return None
-
+    return _inline_abort(raw_stdin)
 def _inline_stop_hdir() -> Optional[str]:
     env_h = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
     base = "" if "%" in env_h else (env_h or os.environ.get("TEMP", "").strip() or os.environ.get("TMP", "").strip() or os.environ.get("TMPDIR", "").strip())
@@ -457,7 +385,6 @@ def _inline_stop_hdir() -> Optional[str]:
     hdir = os.path.normpath(base)
     hdir = hdir if os.path.basename(hdir).lower() == "nk_hooks" else os.path.join(hdir, "nk_hooks")
     return None if _inline_is_reparse(hdir) else hdir
-
 def _inline_qdir_busy(qd: str, cid: str) -> bool:
     if os.path.islink(qd) or not os.path.isdir(qd) or os.path.lexists(os.path.join(qd, f"deferred_z2_{cid}.json")):
         return True
@@ -466,7 +393,6 @@ def _inline_qdir_busy(qd: str, cid: str) -> bool:
             return next(it, None) is not None
     except OSError:
         return True
-
 def _inline_stop_has_queues(hdir: str, cid: str) -> bool:
     if any(os.path.lexists(os.path.join(hdir, f"{p}_{cid}.json")) for p in ("stop_retry", "queue_cont", "deferred_z2")):
         return True
@@ -539,7 +465,7 @@ def _inline_stop_idle_ok(hdir: str, cid: str, is_def: bool, pay: Dict[str, Any])
     return ck.get("spawned") is not False or ck.get("z0_idle") is True
 
 def _inline_stop_cid(cid_arg: Optional[str], pay: Dict[str, Any]) -> Tuple[str, bool]:
-    cid = next((str(c) for c in (cid_arg, pay.get("conversationId"), pay.get("conversation_id"), os.environ.get("NK_CONVERSATION_ID")) if _is_valid_inline_cid(c)), None)
+    cid = next((str(c) for c in (cid_arg, pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), None)
     if cid is not None:
         return cid, cid.startswith("default_")
     import hashlib
@@ -568,16 +494,89 @@ def _try_inline_stop_idle(tokens: list[str]) -> Optional[int]:
     if vals.get("--event") != "Stop" or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
     if (pay := _parse_inline_json_dict(raw_stdin)) is None or (hdir := _inline_stop_hdir()) is None:
-        _inline_restore_stdin(raw_stdin)
-        return None
+        return _inline_abort(raw_stdin)
     cid, is_def = _inline_stop_cid(vals.get("--conversation-id"), pay)
     if _inline_stop_has_queues(hdir, cid) or not _inline_stop_can_allow(pay, hdir, cid, is_def):
-        _inline_restore_stdin(raw_stdin)
-        return None
+        return _inline_abort(raw_stdin)
     print('{"decision": "allow"}' if native else "{}")
     return 0
+def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
+    if any(isinstance(args.get(k), str) and args.get(k, "").strip() for k in ("CommandLine", "command_line", "command", "cmd")):
+        return None
+    found = [v for k in _INLINE_STG_TARGET_KEYS if isinstance(v := args.get(k), str) and v and v == v.strip()]
+    raw_p = found[0] if len(set(found)) == 1 else ""
+    norm = raw_p.replace("\\", "/").lower()
+    tail = norm[2:] if (len(norm) >= 2 and norm[0].isalpha() and norm[1] == ":") else norm
+    if "/.staging/lanes/" not in norm or "\x00" in raw_p or raw_p[0] in ("'", '"') or raw_p[-1] in ("'", '"') or raw_p.startswith(("~", "%", "$")) or ":" in tail:
+        return None
+    return None if (".." in norm.split("/") or ".wal" in norm.split("/") or any(tok in norm for tok in _INLINE_STG_SENSITIVE)) else raw_p
+def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
+    import hashlib, hmac, json, tempfile, time
+    if not (_is_valid_inline_cid(cid) and not cid.lower().startswith("default_") and _is_valid_inline_cid(lane_id)):
+        return False
+    par_base = os.environ.get("NK_PARALLEL_DIR", "").strip() or os.path.join(tempfile.gettempdir(), "nk_parallel")
+    la_base = os.environ.get("LOCALAPPDATA", "").strip() or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    h12 = hashlib.sha256(os.path.realpath(ws_abs).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:12]
+    reg_p, key_p = os.path.join(par_base, h12, "lane_registry.json"), os.path.join(la_base, "nk_hub", "report_signing_hmac.key")
+    if any(_inline_is_reparse(p) for p in (par_base, os.path.dirname(reg_p), os.path.dirname(key_p), key_p)) or not os.path.isfile(key_p):
+        return False
+    reg_ex, data = _inline_read_dict_file(reg_p)
+    lanes = data.get("lanes") if (reg_ex and isinstance(data, dict)) else None
+    sig = str(data.get("registry_hmac") or "").lower() if isinstance(data, dict) else ""
+    try:
+        with open(key_p, "rb") as kfh:
+            kb = kfh.read().strip()
+        if not kb or not isinstance(lanes, dict) or len(sig) != 64:
+            return False
+        msg = b"nk-lane-registry-v1:" + json.dumps({"version": int(data.get("version") or 1), "lanes": lanes}, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        rec = lanes.get(lane_id) if hmac.compare_digest(hmac.new(kb, msg, hashlib.sha256).hexdigest(), sig) else None
+        exp = rec.get("expires_at") if (isinstance(rec, dict) and rec.get("active") is True) else None
+        return exp is not None and not isinstance(exp, bool) and isinstance(exp, (int, float)) and float(exp) > time.time() and (cid == rec.get("owner_cid") or cid in (rec.get("authorized_cids") or ()))
+    except (OSError, ValueError, TypeError):
+        return False
+def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
+    """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""
+    if not tokens or tokens[0] != "write-gate" or any(f in tokens for f in ("--ro-only", "-h", "--help")) or os.environ.get("NK_HOOK_DEBUG", "").strip() or any(os.environ.get(k, "").strip() for k in _FAST_EX06_ENV):
+        return None
+    if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") not in (None, "Unknown", "PreToolUse") or (raw_stdin := _inline_read_stdin_raw()) is None:
+        return None
+    vals, native = res
+    if not isinstance(pay := _parse_inline_json_dict(raw_stdin), dict) or not pay or _inline_ro_tool_name(pay) not in _INLINE_STG_TOOLS or (args := _inline_extract_args_dict(pay)) is None or (raw_p := _inline_stg_target(args)) is None or (ws := _inline_safe_ws(vals.get("--project-root"), pay)) is None:
+        return _inline_abort(raw_stdin)
+    cand = os.path.normpath(raw_p if os.path.isabs(raw_p) else os.path.join(ws[0], raw_p))
+    cand_norm, lanes_tok = cand.replace("\\", "/"), "/.staging/lanes/"
+    if lanes_tok not in cand_norm.lower() or _inline_has_ancestor_reparse(cand, ws[1]):
+        return _inline_abort(raw_stdin)
+    tail_segs = [s for s in cand_norm[cand_norm.lower().index(lanes_tok) + len(lanes_tok):].split("/") if s]
+    lane_id = tail_segs[0] if len(tail_segs) >= 2 else ""
+    cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
+    lane_real, cand_real = (os.path.realpath(os.path.join(ws[0], ".staging", "lanes", lane_id)) if lane_id else ""), os.path.realpath(cand)
+    try:
+        in_lane = bool(lane_real) and os.path.normcase(cand_real) != os.path.normcase(lane_real) and os.path.normcase(os.path.commonpath([lane_real, cand_real])) == os.path.normcase(lane_real)
+    except ValueError:
+        in_lane = False
+    if not in_lane or not _inline_verify_lane_hmac(ws[0], lane_id, cid):
+        return _inline_abort(raw_stdin)
+    print('{"decision": "allow"}' if native else '{"allowed": true}')
+    return 0
+def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
+    """Zero-import fast-exit per PostToolUse non-orchestrativo (< 40 ms)."""
+    if not tokens or tokens[0] != "post-tool-use" or "-h" in tokens or "--help" in tokens or os.environ.get("NK_HOOK_DEBUG", "").strip():
+        return None
+    if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") != "PostToolUse" or (raw_stdin := _inline_read_stdin_raw()) is None:
+        return None
+    if (pay := _parse_inline_json_dict(raw_stdin)) is None:
+        return _inline_abort(raw_stdin)
+    tool_low, args = _inline_ro_tool_name(pay), _inline_extract_args_dict(pay) or {}
+    t_type = str(args.get("TypeName") or args.get("type_name") or args.get("typename") or "").strip().lower()
+    act = str(args.get("action") or args.get("Action") or "").strip().lower()
+    if (tool_low == "invoke_subagent" and t_type == "teamwork") or (tool_low == "swarm" and act in ("kill", "add", "status")):
+        return _inline_abort(raw_stdin)
+    print("{}")
+    return 0
+
 def _try_inline_entrypoint(tokens: list[str]) -> Optional[int]:
-    return next((rc for fn in (_try_inline_ro_only, _try_inline_preinvocation_idle, _try_inline_stop_idle) if (rc := fn(tokens)) is not None), None)
+    return next((rc for fn in (_try_inline_ro_only, _try_inline_staging_write, _try_inline_post_tool_use, _try_inline_preinvocation_idle, _try_inline_stop_idle) if (rc := fn(tokens)) is not None), None)
 def _run_post_inline_cli(tokens: list[str]) -> int:
     _ensure_facade_init()
     from _internal.nk_hook_gate.pregate_fast import _parse_hook_cli_args, _try_pregate_ro_allow, _try_pregate_stop_fast

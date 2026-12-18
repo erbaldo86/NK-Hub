@@ -17,7 +17,7 @@ from _internal.nk_common.commit_train_store import read_commit_train_head, set_c
 from _internal.nk_common.governance_seal import (
     backup_governance_seal, cleanup_governance_seal_backup, restore_governance_seal_backup, write_governance_lock_seal,
 )
-from _internal.nk_common.io import is_lane_container_entry
+from _internal.nk_common.io import canonical_json_bytes, is_lane_container_entry
 from _internal.nk_common.paths import is_nk_proget_online_path, resolve_staging_dir
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
 
@@ -393,10 +393,40 @@ def quarantine_staging(repo_root: Optional[Union[str, Path]] = None, staging_dir
     return {"status": "SUCCESS", "passed": True, "lane_id": norm_lane, "quarantine_dir": str(quarantine_root) if moved_files else None, "quarantined_count": len(moved_files), "quarantined_files": moved_files}
 
 
-def _resolve_eff_sandbox_required(root: Path, staging_dir: Path, staging_files: List[Path], deleted_manifest: Path, sandbox_report: Any, attested_tier_b: bool) -> bool:
-    if attested_tier_b and sandbox_report is None and _is_broker_tier_a_only_batch(root, staging_dir, staging_files, deleted_manifest):
-        return False
+def _resolve_eff_sandbox_required(
+    root: Path, staging_dir: Path, staging_files: List[Path], deleted_manifest: Path, sandbox_report: Any, attested_tier_b: bool,
+    precomputed_tier_result: Optional[Dict[str, Any]] = None,
+) -> bool:
+    if attested_tier_b and sandbox_report is None:
+        if precomputed_tier_result is not None:
+            is_tier_a_only = (
+                not _is_reparse_point(deleted_manifest)
+                and precomputed_tier_result.get("effective_tier") == "TIER_A"
+                and not precomputed_tier_result.get("tier_b_paths")
+                and not precomputed_tier_result.get("tier_c_paths")
+                and not precomputed_tier_result.get("tier_redline_paths")
+            )
+            return not is_tier_a_only
+        if _is_broker_tier_a_only_batch(root, staging_dir, staging_files, deleted_manifest):
+            return False
     return bool(attested_tier_b)
+
+
+def _compute_batch_digests_and_manifest_sha(
+    staging_dir: Path, staging_files: Sequence[Path], deleted_manifest: Path, subdirs: Optional[List[str]], excl_lanes: bool,
+) -> Tuple[Dict[str, Tuple[bytes, str]], str]:
+    """Legge e calcola SHA-256 una sola volta per ogni file in staging riusandolo sia per manifest che per 2PC."""
+    precomputed: Dict[str, Tuple[bytes, str]] = {}
+    for stg_file in staging_files:
+        raw_b = _win_long_path(stg_file).read_bytes()
+        precomputed[stg_file.relative_to(staging_dir).as_posix()] = (raw_b, compute_sha256(raw_b))
+    if subdirs or compute_staging_manifest_sha256 is not _consts._get_facade_attr("compute_staging_manifest_sha256", compute_staging_manifest_sha256):
+        return precomputed, compute_staging_manifest_sha256(staging_dir, exclude_lanes=excl_lanes)
+    manifest: Dict[str, str] = {rel_k: pair[1] for rel_k, pair in precomputed.items()}
+    if deleted_manifest.exists() and not _is_reparse_point(deleted_manifest) and deleted_manifest.is_file():
+        manifest[".deleted_files.json"] = compute_sha256(_win_long_path(deleted_manifest).read_bytes())
+    ordered_manifest = {k: manifest[k] for k in sorted(manifest)}
+    return precomputed, compute_sha256(canonical_json_bytes(ordered_manifest))
 
 
 def _collect_pre_lock_rels(staging_files: Sequence[Path], staging_dir: Path, deleted_manifest: Path) -> List[str]:
@@ -456,10 +486,11 @@ def _execute_locked_promote_pipeline(
     broker_conv_id: Optional[str], expected_head_seq: Optional[int], commit_train_key_path: Optional[Union[str, Path]],
     post_commit_consolidate: bool, baseline_metrics_update: Optional[Dict[str, Any]], expected_baseline_sha256: Optional[str],
     enforce_replay: bool, eff_multi: bool, milestone: Optional[str], unchanged: List[str], dry_run: bool, cleanup_staging: bool,
+    precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None, precomputed_tier_result: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], List[str], Dict[str, Any], Dict[str, Any]]:
     with governance_batch_nonce_scope(enforce=enforce_replay, defer_commit=True):
         _ratchet_guards._enforce_batch_baseline_ratchet(root, staging_dir, staging_files, verify_baseline, eff_allow_override, governance_override_reason, overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha)
-        validated_deletions, staged_payloads = _prepare_batch_payloads_and_deletions(root, real_root, staging_dir, staging_files, deleted_manifest, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, allow_governance_override=eff_allow_override, governance_override_reason=governance_override_reason, overridden_paths=overridden_paths, governance_token=governance_token, stg_manifest_sha=stg_manifest_sha, broker_conv_id=broker_conv_id)
+        validated_deletions, staged_payloads = _prepare_batch_payloads_and_deletions(root, real_root, staging_dir, staging_files, deleted_manifest, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, allow_governance_override=eff_allow_override, governance_override_reason=governance_override_reason, overridden_paths=overridden_paths, governance_token=governance_token, stg_manifest_sha=stg_manifest_sha, broker_conv_id=broker_conv_id, precomputed_digests=precomputed_digests, precomputed_tier_result=precomputed_tier_result)
         _verify_in_memory_tensor_payloads(root, staged_payloads, deleted_manifest, lane_id=norm_lane, staging_dir=staging_dir)
         _assert_pre_swap_cas_and_subdirs(root, norm_lane, expected_head_seq, commit_train_key_path, post_consolidate=post_commit_consolidate, bl_upd=baseline_metrics_update, exp_bl_sha=expected_baseline_sha256)
         to_promote = _filter_to_promote_entries(staged_payloads, unchanged)
@@ -501,10 +532,11 @@ def promote_staging_to_production(
     with Win32NamedMutex(get_repo_batch_mutex_name(root), timeout_ms=15000, is_path=False):
         _assert_subdirs_and_staging_ready(root, norm_lane, subdirs, staging_dir)
         engine, staging_files, deleted_manifest = _recover_and_scan_staging(root, real_root, staging_dir, subdirs, eff_ct_key, dry_run)
-        stg_manifest_sha = compute_staging_manifest_sha256(staging_dir, exclude_lanes=excl_lanes)
-        _invoke_sandbox_evidence_gate(sandbox_report, staging_files, staging_dir, root, stg_manifest_sha, attested_tier_b=_resolve_eff_sandbox_required(root, staging_dir, staging_files, deleted_manifest, sandbox_report, broker_attested))
-        enforce_replay = _resolve_tensor_nonce_enforce(root, staging_dir, enforce_nonce_replay, lane_id=norm_lane)
+        precomputed_digests, stg_manifest_sha = _compute_batch_digests_and_manifest_sha(staging_dir, staging_files, deleted_manifest, subdirs, excl_lanes)
         pre_lock_rels = _collect_pre_lock_rels(staging_files, staging_dir, deleted_manifest)
+        precomputed_tier = classify_staging_tier(root, pre_lock_rels, staging_dir=staging_dir) if (broker_attested and pre_lock_rels and not _is_reparse_point(deleted_manifest)) else None
+        _invoke_sandbox_evidence_gate(sandbox_report, staging_files, staging_dir, root, stg_manifest_sha, attested_tier_b=_resolve_eff_sandbox_required(root, staging_dir, staging_files, deleted_manifest, sandbox_report, broker_attested, precomputed_tier_result=precomputed_tier))
+        enforce_replay = _resolve_tensor_nonce_enforce(root, staging_dir, enforce_nonce_replay, lane_id=norm_lane)
         with (acquire_impacted_oracle_mutexes(root, pre_lock_rels) if (post_commit_consolidate and pre_lock_rels) else contextlib.nullcontext()):
             dry_res, committed, deleted, cons_res, st = _execute_locked_promote_pipeline(
                 engine, root, real_root, staging_dir, staging_files, deleted_manifest, norm_lane,
@@ -514,6 +546,7 @@ def promote_staging_to_production(
                 expected_head_seq=expected_head_seq, commit_train_key_path=eff_ct_key, post_commit_consolidate=post_commit_consolidate,
                 baseline_metrics_update=baseline_metrics_update, expected_baseline_sha256=expected_baseline_sha256,
                 enforce_replay=enforce_replay, eff_multi=eff_multi, milestone=milestone, unchanged=unchanged, dry_run=dry_run, cleanup_staging=cleanup_staging,
+                precomputed_digests=precomputed_digests, precomputed_tier_result=precomputed_tier,
             )
             if dry_res is not None:
                 return dry_res

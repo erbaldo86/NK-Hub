@@ -207,14 +207,14 @@ def test_w5_t28_ro_only_list_payload_and_malformed_json_deny(tmp_path: Path, mon
 
 
 def test_w5_t29_canary_preswap_blocks_removing_either_pretooluse_matcher(tmp_path: Path) -> None:
-    """[C-095][T29] canary_preswap._assert_hooks_json_preserves_pretooluse blocca rimozione di uno dei 2 matcher."""
+    """[C-095][T29] canary_preswap._assert_hooks_json_preserves_pretooluse blocca rimozione/indebolimento matcher mutazioni (Zero-RO default)."""
     from _internal.win32_2pc_engine import canary_preswap as cp
 
     hooks_data = json.loads((Path(__file__).resolve().parents[1] / ".agents" / "plugins" / "nk-gate" / "hooks.json").read_text(encoding="utf-8"))
     matchers = hooks_data["nk-gate"]["PreToolUse"]
-    assert len(matchers) == 2
-    for idx in (0, 1):
-        trimmed = {"nk-gate": {**hooks_data["nk-gate"], "PreToolUse": [matchers[1 - idx]]}}
+    assert len(matchers) == 1
+    for ptu_bad in ([], [{**matchers[0], "matcher": "write_file|edit_file"}]):
+        trimmed = {"nk-gate": {**hooks_data["nk-gate"], "PreToolUse": ptu_bad}}
         raw = json.dumps(trimmed).encode("utf-8")
         with pytest.raises(cp.TwoPhaseCommitError):
             cp._assert_hooks_json_preserves_pretooluse(((tmp_path / "h.json", ".agents/plugins/nk-gate/hooks.json", tmp_path / "h2.json", raw, "0" * 64),))

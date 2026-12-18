@@ -39,9 +39,9 @@ from _internal.nk_sovereign_mcp import (
     rpc_transport as mcp_rt,
     token_broker as mcp_tb,
 )
+from _internal.builder_mutation_gate import value_matrix as bmg_vm
 from _internal.tensor_rsi import (
     co_executor as tr_ce,
-    cold_warm_bandit as tr_cwb,
     materializer as tr_mat,
     oracle_bridge as tr_ora,
     schemas as tr_sch,
@@ -198,34 +198,21 @@ def broker_ctx(tmp_path: Path, isolated_ex06_root: Path, isolated_nk_env: Path) 
 def test_g1_tensor_rsi_policy_cell_and_acs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_nk_env: Path,
 ) -> None:
-    """[C-017] Copre PolicyCell Z0..Z3, CONTROL, ACS spike, overlay config, matrix lookup e cell ops."""
+    """[C-017] Copre PolicyCell Z0..Z3, CONTROL, SSOT saturation_thresholds e overlay config."""
     ws = tmp_path / "trsi_ws"
     (ws / ".staging" / "scripts").mkdir(parents=True)
-    cid_arg = tr_cwb.resolve_conversation_id("cid_arg", ws)
     monkeypatch.setenv("NK_CONVERSATION_ID", "cid_env_1")
-    c0 = tr_cwb.build_policy_cell(ws, "IMPROVEMENT", model_tier="neon", tokens_override=50_000, steps_override=10)
-    c1 = tr_cwb.build_policy_cell(ws, "OPTIMIZATION", model_tier="pro", tokens_override=260_000, steps_override=10)
-    c2 = tr_cwb.build_policy_cell(ws, "IMPROVEMENT", model_tier="flash", tokens_override=380_000, steps_override=10)
-    c3 = tr_cwb.build_policy_cell(ws, "IMPROVEMENT", model_tier="carbon", tokens_override=490_000, steps_override=10)
-    c_ctrl = tr_cwb.build_policy_cell(ws, "CONTROL", acs_zone="Z0")
-    cid_env = tr_cwb.resolve_conversation_id(None, ws)
-    fg_p = Path(os.environ["NK_HOOKS_TEMP_DIR"]) / "nk_hooks" / f"fastguard_{cid_env}.json"
-    fg_p.parent.mkdir(parents=True, exist_ok=True)
-    fg_p.write_text(json.dumps({"last_actual_tokens": 230_000, "last_velocity_delta": 50_000}), encoding="utf-8")
-    z_spike = tr_cwb.read_acs_state(ws, conversation_id=cid_env)
+    c0 = tr_sch.build_policy_cell(ws, "IMPROVEMENT", model_tier="neon", tokens_override=50_000, steps_override=10)
+    c1 = tr_sch.build_policy_cell(ws, "OPTIMIZATION", model_tier="pro", tokens_override=260_000, steps_override=10)
+    c2 = tr_sch.build_policy_cell(ws, "IMPROVEMENT", model_tier="flash", tokens_override=380_000, steps_override=10)
+    c3 = tr_sch.build_policy_cell(ws, "IMPROVEMENT", model_tier="carbon", tokens_override=490_000, steps_override=10)
+    c_ctrl = tr_sch.build_policy_cell(ws, "CONTROL", acs_zone="Z0")
     (ws / ".staging" / "nk_genome" / "configs" / "tensor_rsi").mkdir(parents=True, exist_ok=True)
     (ws / ".staging" / "nk_genome" / "configs" / "tensor_rsi" / "tensor_rsi_v3.json").write_text('{"bandit":{"cold_max_n":99}}', encoding="utf-8")
     (ws / ".staging" / "bad_ov.json").write_text("{bad", encoding="utf-8")
-    fg_p.write_text("{bad", encoding="utf-8")
     assert (c0.acs_zone, c1.acs_zone, c2.acs_zone) == ("Z0", "Z1", "Z2")
-    assert (c3.halt_for_handoff, tr_cwb.allowed_operators_for_cell(c3), c_ctrl.pytest_mode) == (True, (), "SKIP_READONLY")
-    assert (cid_arg, cid_env, z_spike[0]) == ("cid_arg", "cid_env_1", "Z3")
-    assert tr_cwb.read_acs_state(ws, conversation_id=cid_env)[0] == "Z0"
-    assert tr_cwb.load_tensor_v3_config(ws, allow_staging_overlay=True)["bandit"]["cold_max_n"] == 99
-    assert tr_cwb._merge_acs_profile({"autonomous_context_shield": {"z1_tokens": 100}, "profiles": {"generation": {"autonomous_context_shield": {"z2_tokens": 200}}}}, "generation")["z2_tokens"] == 200
-    assert "z1_tokens" in tr_cwb._merge_acs_profile({}, "standard")
-    with pytest.raises(ValueError):
-        tr_cwb.resolve_conversation_id("bad cid!")
+    assert (c3.halt_for_handoff, tr_sch.allowed_operators_for_cell(c3), c_ctrl.pytest_mode) == (True, (), "SKIP_READONLY")
+    assert tr_sch.load_tensor_v3_config(ws, allow_staging_overlay=True)["bandit"]["cold_max_n"] == 99
 
 
 def test_g1_tensor_rsi_ticket_auth_replay_and_overlay(tmp_path: Path) -> None:
@@ -233,7 +220,7 @@ def test_g1_tensor_rsi_ticket_auth_replay_and_overlay(tmp_path: Path) -> None:
     ws = tmp_path / "cov_pt_ws"
     (ws / ".staging" / "scripts").mkdir(parents=True)
     trsi_k, now = tmp_path / "trsi.key", 1_750_000_000
-    c0 = tr_cwb.build_policy_cell(ws, "IMPROVEMENT", model_tier="neon", tokens_override=50_000, steps_override=10)
+    c0 = tr_sch.build_policy_cell(ws, "IMPROVEMENT", model_tier="neon", tokens_override=50_000, steps_override=10)
     tkt1 = tr_sch.TensorRSIStateTicket(session_id="TRSI_G1_01", step_seq=1, iteration=0, phase="INTAKE", intent_track="CODE_TRACK", classified_track="IMPROVEMENT", policy_cell_hash=c0.policy_cell_hash, baseline_state_sha256="a" * 64, prev_ticket_sha256="0" * 64, issued_at=now, ttl_seconds=1800, nonce_hex="0123456789abcdef0123456789abcdef")
     raw1, _ = tr_auth.commit_session_ticket(ws, tkt1, {"step": 1}, key_path=trsi_k)
     sid1 = tr_auth.verify_ticket_signature(raw1, key_path=trsi_k, now_ts=now + 10).session_id
@@ -267,7 +254,6 @@ def test_g1_trsi_ticket_and_cell_matrix_guards(tmp_path: Path) -> None:
     st_cl.write_text(json.dumps({"closed": True}), encoding="utf-8")
     st_bad.write_text(json.dumps({"closed": False, "active_step_seq": 9, "active_ticket_sha256": "0" * 64}), encoding="utf-8")
     tkt1 = tr_sch.TensorRSIStateTicket(session_id="TRSI_G1_T1", step_seq=1, iteration=0, phase="INTAKE", intent_track="CODE_TRACK", classified_track="IMPROVEMENT", policy_cell_hash="b" * 64, baseline_state_sha256="a" * 64, prev_ticket_sha256="0" * 64, issued_at=1_750_000_000, ttl_seconds=1800, nonce_hex="0" * 32)
-    assert (tr_cwb._lookup_matrix_row({}, "Z3", "STANDARD", 500)["hlt"], bool(tr_cwb._lookup_matrix_row({}, "Z1", "STANDARD", 10))) == (True, True)
     assert tr_sch.acs_spike_match(10, 0, 1, {"velocity_floor": 100, "velocity_step_floor": 10, "velocity_jump": 50}, {"compaction_epoch": 2, "z3_pre_epoch": 2}) is True
     assert (bool(tr_sch.select_cell_ops("Z0", "CODE_BUILD", "CODE_TRACK", 1, ())), tr_sch.select_cell_ops("Z3", "CODE_BUILD", "CODE_TRACK", 1, ())) == (True, ())
     assert (len(tr_sch.select_cell_ops("Z2", "OPTIMIZATION", "DOC_TRACK", 1, ())) >= 0, not tr_auth._has_active_staged_py(None)) == (True, True)
@@ -300,13 +286,13 @@ def test_g1_tensor_rsi_pareto_verdicts(tmp_path: Path) -> None:
 
 
 def test_g1_tensor_rsi_bandit_novelty_voi_and_tier0(tmp_path: Path) -> None:
-    """[C-018] Copre Bandit O3, conservazione, NoveltyGate, ParetoArchive, VOI, Tier0 e ledger/cand_scan schemas."""
-    arc = tr_cwb.ParetoArchive(max_size=2, workspace_root=tmp_path)
-    for i in range(3):
-        arc.add_feasible({"state_hash": f"s{i}", "g_hard": 1, "file_count": 1, "delta_cc": 0, "q_v2": 80.0 + i, "secondary": [0.8 - i * 0.1]})
-    hist = [{"operator": "SURGICAL_LOCAL_PATCH", "accepted": True, "reward": 0.9, "predicted_accept_prob": 0.1}] * 32
-    dec = tr_cwb.select_operator_cold_warm(hist, ("SURGICAL_LOCAL_PATCH", "TEST_ORACLE_HARDENING"), prior_sig="sast_or_test_local", session_id="S_CAL", step_seq=2, iteration=2, ledger_tail_hash="0" * 64, q_star=98.0, expected_improvement_k=0.1, elapsed_s=100.0, workspace_root=tmp_path)
-    ng = tr_cwb.NoveltyGate()
+    """[C-018] Copre Portfolio O3, conservazione, NoveltyGate, Tier0 e ledger/cand_scan schemas."""
+    ws_ssot = tmp_path / "ws_ssot"
+    (ws_ssot / "nk_genome" / "configs" / "tensor_rsi").mkdir(parents=True)
+    shutil.copy2(Path("nk_genome/configs/saturation_thresholds.json"), ws_ssot / "nk_genome" / "configs" / "saturation_thresholds.json")
+    hist = [{"operator": "SURGICAL_LOCAL_PATCH", "accepted": True, "reward": 0.9}]
+    dec = tr_sch.select_operator_cold_warm(hist, ("SURGICAL_LOCAL_PATCH", "TEST_ORACLE_HARDENING"))
+    ng = tr_sch.NoveltyGate()
     base_c = {"tests_total": 50, "assert_count": 100, "doc_link_count": 4, "skill_count": 11, "contracts_covered": 10}
     ws_lane = tmp_path / "ws_lane_only"
     (ws_lane / ".staging" / "lanes" / "la" / "scripts").mkdir(parents=True)
@@ -320,11 +306,11 @@ def test_g1_tensor_rsi_bandit_novelty_voi_and_tier0(tmp_path: Path) -> None:
     (cand_d / "ok.py").write_text("Y = 2\n", encoding="utf-8")
     t0_doc = tr_auth.evaluate_tier0_hard_gates(_mk_snap(intent_track="DOC_TRACK", g_hard=0, broken_links=1, tests_total=1, failed_tests=1, certification_tier="UNMEASURED"))
     t0_nan = tr_auth.evaluate_tier0_hard_gates(_mk_snap().model_copy(update={"q_v2": float("nan")}))
-    assert (tr_cwb.select_test_portfolio_action("G1", 80, 30)["zone"], tr_cwb.select_test_portfolio_action("G1", 125, 20)["zone"]) == ("GREEN", "RED")
-    assert (len(arc.entries), dec.regime, dec.voi_should_stop) == (2, "CALIBRATED_VOI", True)
+    assert (bmg_vm.select_test_portfolio_action("G1", 80, 30)["zone"], bmg_vm.select_test_portfolio_action("G1", 125, 20)["zone"]) == ("GREEN", "RED")
+    assert (dec.regime, dec.selected_operator, dec.thompson_seed_digest) == ("COLD", "SURGICAL_LOCAL_PATCH", None)
     assert (ng.is_novel({"a.py": "def f():\n  return 1\n"})[0], ng.is_novel({"a.py": "def f():  # c\n    return 1\n"})[0]) == (True, False)
-    assert tr_cwb.check_conservation_invariants(base_c, {**base_c, "tests_total": 35, "assert_count": 80})[0] is True
-    assert tr_cwb.check_conservation_invariants(base_c, {**base_c, "tests_total": 34, "assert_count": 80})[0] is False
+    assert tr_sch.check_conservation_invariants(base_c, {**base_c, "tests_total": 35, "assert_count": 80})[0] is True
+    assert tr_sch.check_conservation_invariants(base_c, {**base_c, "tests_total": 34, "assert_count": 80})[0] is False
     assert (t0_lane_ok[0], t0_root_blk[0]) == (1, 0)
     assert round(tr_auth.compute_secondary_vector(medium_findings=1, low_findings=1, dirty_orphans=1, doc_drift=1, semantic_drift=1, duration_s=12.5, loc_delta=375, ste100_warnings=3).v_eff, 4) == 0.5
     assert list(tr_sch.scan_cand_tree(cand_d, (".pyc",), w2_const._is_reparse_point, lambda r: r)) == ["ok.py"]
@@ -332,27 +318,19 @@ def test_g1_tensor_rsi_bandit_novelty_voi_and_tier0(tmp_path: Path) -> None:
 
 
 def test_g1_trsi_misc_cwb_betainc_and_priors() -> None:
-    """[C-018][C-019] Copre betainc, _secondary_vals, _format_junit_nodeid e select_prior_signature."""
-    for args_p, exp_p in ((0.0, 0.0), (1.0, 1.0)):
-        assert tr_cwb._betainc(1.0, 1.0, args_p) == exp_p
-    assert (round(tr_cwb._betainc(2.0, 2.0, 0.25), 4), round(tr_cwb._betainc(2.0, 2.0, 0.8), 4)) == (0.1563, 0.896)
-    assert (tr_cwb._secondary_vals({"b": 0.2, "a": 0.8}), tr_cwb._format_junit_nodeid("pkg.Cls", "test_x"), tr_cwb._format_junit_nodeid("", "test_p")) == ((0.8, 0.2), "pkg.py::Cls::test_x", "test_p")
-    assert (tr_cwb.select_prior_signature(is_doc_track=True), tr_cwb.select_prior_signature(acs_zone="Z1"), tr_cwb.select_prior_signature(tests_failed=1)) == ("doc_track", "high_context_or_multifile", "sast_or_test_local")
-    assert (tr_cwb.select_prior_signature(acs_zone="Z3"), tr_cwb.select_prior_signature(cc_or_loc_issue=True), tr_cwb.select_prior_signature(k_mut=0.5)) == ("sast_or_test_local", "complexity_or_loc", "coverage_or_mutation")
+    """[C-018][C-019] Copre select_prior_signature deterministico in schemas."""
+    assert (tr_sch.select_prior_signature(is_doc_track=True), tr_sch.select_prior_signature(acs_zone="Z1"), tr_sch.select_prior_signature(tests_failed=1)) == ("doc_track", "high_context_or_multifile", "sast_or_test_local")
+    assert (tr_sch.select_prior_signature(acs_zone="Z3"), tr_sch.select_prior_signature(cc_or_loc_issue=True), tr_sch.select_prior_signature(k_mut=0.5)) == ("sast_or_test_local", "complexity_or_loc", "coverage_or_mutation")
 
 
 def test_g1_trsi_misc_calibration_nvme_and_oracle() -> None:
-    """[C-018][C-019] Copre calibration, opt_cmp, ParetoArchive, materializer nvme e oracle branch cov."""
+    """[C-018][C-019] Copre materializer nvme e oracle branch cov."""
     def _nvme_name(staging_dir: Path) -> str:
         return staging_dir.name
 
     def _nvme_zero() -> str:
         return "zero"
 
-    assert tr_cwb._compute_calibration_metrics([{"predicted_accept_prob": 0.5, "accepted": True}] * 3) == (None, None, False)
-    assert tr_cwb._compute_calibration_metrics([{"predicted_accept_prob": 0.5, "accepted": True}] * 12) == (0.25, 0.5, True)
-    assert (tr_cwb._opt_cmp_fields([], False), "clade_cmp_score" in tr_cwb._opt_cmp_fields([{"accepted": True, "reward": 1.0}], True)) == ({}, True)
-    assert (tr_cwb.ParetoArchive(max_size=2).add_feasible({"state_hash": "x", "g_hard": 0}), tr_cwb.extract_failed_nodeids_from_junit(Path("no_such_junit.xml"))) == (False, [])
     assert (len(tr_mat._ordered_gate_names(Path("no_ws_dir"))), tr_mat._invoke_nvme_eval_fn(_nvme_name, Path("stg_a")), tr_mat._invoke_nvme_eval_fn(_nvme_zero, Path("stg_a"))) == (6, "stg_a", "zero")
     assert (tr_ora._safe_int("bad", 5), tr_ora._resolve_raw_branch_cov({}, {"passed": True, "true_branch_coverage_pct": 88.0}), tr_ora._resolve_global_branch_cov({}, {"passed": True, "true_branch_coverage_pct": 88.0})) == (5, 88.0, 0.88)
 
@@ -409,8 +387,8 @@ def test_g1_trsi_misc_schemas_and_mcp_cli_helpers(tmp_path: Path) -> None:
     """[C-018][C-074] Copre schemas/mat/cwb helpers e CLI/worker stdlib nk_sovereign_mcp."""
     _, mcp_m_u = _get_cli_mods()
     assert (tr_sch.next_ledger_prev_hash(Path("no_such_ledger.jsonl"), lambda _p: None, RuntimeError), "profiles" in tr_sch._cached_read_v3("", -1, "", -1)) == ("0" * 64, True)
-    assert (tr_sch.beta_quantile_bisect(tr_cwb._betainc, 0.0, 0.0, tr_cwb.safe_finite_float), bool(_cap_exc(tr_sch.check_state_cas, Path(__file__), 1, "S1", None, lambda _s: {"closed": False}, RuntimeError))) == (0.0, True)
-    assert (tr_mat._prune_empty_parent_dirs(Path("no_such_mat_dir/sub/f.py"), Path("no_such_mat_dir")), tr_mat._cleanup_created_staging_targets(Path("no_such_mat_dir"), [], {}), tr_cwb._load_json_overlay(Path("no_such_cwb"), "x.json", allow_staging_overlay=True)) == (None, None, {})
+    assert (bool(_cap_exc(tr_sch.check_state_cas, Path(__file__), 1, "S1", None, lambda _s: {"closed": False}, RuntimeError)), tr_sch.beta_quantile_bisect(lambda _a, _b, x: x, 0.0, 0.0, tr_auth.safe_finite_float)) == (True, 0.0)
+    assert (tr_mat._prune_empty_parent_dirs(Path("no_such_mat_dir/sub/f.py"), Path("no_such_mat_dir")), tr_mat._cleanup_created_staging_targets(Path("no_such_mat_dir"), [], {})) == (None, None)
     probe_hub_p = Path("C:/Antigravity/NK_Hub") if sys.platform == "win32" else Path("/opt/NK_Hub")
     assert (mcp_m_u._is_strict_tempdir_stdlib(probe_hub_p), len(mcp_m_u._repo_h12_stdlib(probe_hub_p))) == (False, 12)
     assert (mcp_m_u.main(["--repo-root", "no_such_mcp_repo"], out_stream=io.StringIO(), err_stream=io.StringIO()), mcp_m_u.main(["--diagnose-lock", "--repo-root", "no_such_mcp_repo"], out_stream=io.StringIO(), err_stream=io.StringIO())) == (1, 1)
@@ -562,7 +540,7 @@ def test_g1_tensor_rsi_co_executor_reject_loop_and_abort(tmp_path: Path, monkeyp
     assert bool(_cap_exc(tr_ce._commit_candidate_fail_closed, ws, r_in.ticket, {"candidate_id": "no_cand", "lane_id": None}, "0" * 64)) is True
     assert bool(_cap_exc(tr_ce.TensorRSICoExecutor(workspace_root=ws, lane_id="other_l").execute_step, "status", ticket=r_in.ticket))
     assert bool(_cap_exc(ex.execute_step, "evaluate", ticket=r_p2.ticket, input_data={"files_map": {"a.py": "X = 1\n"}}, candidate_snapshot=_mk_snap(q_v2=100.0)))
-    assert (r_c_rej.status, r_c_opt.status, tr_ce._eval_ro_from_input(ws, tr_cwb.build_policy_cell(ws, "IMPROVEMENT", tokens_override=10_000, steps_override=5), {})[1]) == ("REJECT", "CONVERGED_OPTIMAL", False)
+    assert (r_c_rej.status, r_c_opt.status, tr_ce._eval_ro_from_input(ws, tr_sch.build_policy_cell(ws, "IMPROVEMENT", tokens_override=10_000, steps_override=5), {})[1]) == ("REJECT", "CONVERGED_OPTIMAL", False)
     assert bool(_cap_exc(ex.execute_step, "diagnose", ticket=r_c_opt.ticket, input_data={"reasoning_frame": hyp}))
     assert ex.execute_step("status", ticket=r_ab.ticket).phase == "ABORTED"
     assert bool(_cap_exc(tr_ce._verify_decide_staging_toctou, ws, tr_auth.verify_ticket_signature(r_in.ticket), {"candidate_id": "c1", "materializer_info": {"pre_staging_sha256": "0" * 64}}))
@@ -579,7 +557,7 @@ def test_g1_tensor_rsi_co_executor_strict_guards_and_cli(tmp_path: Path) -> None
     (ws / ".staging" / "scripts").mkdir(parents=True)
     ex = tr_ce.TensorRSICoExecutor(workspace_root=ws)
     base_s = _mk_snap(q_v2=88.0, tests_total=10)
-    cell = tr_cwb.build_policy_cell(ws, "IMPROVEMENT", tokens_override=10_000, steps_override=5)
+    cell = tr_sch.build_policy_cell(ws, "IMPROVEMENT", tokens_override=10_000, steps_override=5)
     r_ab2 = ex.execute_step("abort", ticket=ex.execute_step("intake", input_data={"classified_track": "IMPROVEMENT", "tokens": 10_000}, baseline_snapshot=base_s).ticket, input_data={"reason": "stop"})
     tr_facade, _ = _get_cli_mods()
     ws_ctrl = tmp_path / "ws_ctrl"
@@ -956,18 +934,14 @@ def test_g1_tcb_seal_ledger_and_cand(
     led_p.write_text("[]\n", encoding="utf-8")
     slot_p.parent.mkdir(parents=True, exist_ok=True)
     slot_p.write_text("{}", encoding="utf-8")
-    j_cor, j_ok, ov_j = tmp_path / "cor_ju.xml", tmp_path / "ok_ju.xml", r / "ov.json"
+    j_cor, j_ok = tmp_path / "cor_ju.xml", tmp_path / "ok_ju.xml"
     j_cor.write_text("<bad", encoding="utf-8")
     j_ok.write_text('<testsuite><testcase classname="tests.t" name="test_p"/></testsuite>', encoding="utf-8")
-    ov_j.write_text("{bad", encoding="utf-8")
-    ov_bad = tr_cwb._load_json_overlay(r, "ov.json")
-    ov_j.write_text('{"a": 1}', encoding="utf-8")
     assert (bool(_cap_exc(mcp_m._verify_lock_entry_scanned, "a.py", r / "scripts", (r / "scripts").resolve(), r.resolve(), "0" * 64)), bool(_cap_exc(mcp_gpo._load_push_ledger_unlocked, pl_p, h12, b"k" * 32))) == (True, True)
     assert mcp_gpo._scan_external_tracked_and_diffs(r, {}, lambda cmd, *_a: (0, False, "scripts/a.py\n" if "ls-files" in cmd else "", ""), 0) is None
     assert (rb_eval_ok, bool(_cap_exc(tr_mat.commit_accepted_candidate, r, "S_M2", "C_RB", "0" * 64, snapshot_base_dir=tmp_path / "sn_rb"))) == (True, True)
     assert (bool(_cap_exc(tr_mat._verify_and_read_ledger_unlocked, led_p, "CODE_TRACK", "default")), bool(_cap_exc(mh_lb.load_mission_brief, r, "no_m")), bool(mcp_pkg._verify_slot_proof(r, None, "0" * 64, "c1"))) == (True, True, True)
-    assert (bool(_cap_exc(tr_cwb.extract_failed_nodeids_from_junit, j_cor)), tr_cwb.extract_failed_nodeids_from_junit(j_ok), "scripts/new_m.py" in tr_mat.collect_candidate_payloads(cd)) == (True, [], True)
-    assert (ov_bad, tr_cwb._load_json_overlay(r, "ov.json")) == ({}, {"a": 1})
+    assert ("scripts/new_m.py" in tr_mat.collect_candidate_payloads(cd)) is True
     assert mh_lb._collect_downstream_nodes({"a": {"depends_on": []}, "b": {"depends_on": ["a"]}, "c": {"depends_on": ["a"]}, "d": {"depends_on": ["b", "c"]}}, "a") == {"a", "b", "c", "d"}
 
 

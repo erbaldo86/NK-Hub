@@ -134,17 +134,6 @@ class PageRankResult(BaseModel):
     converged: bool = Field(description="Indica se la convergenza sotto epsilon risulta raggiunta")
 
 
-class SliceResult(BaseModel):
-    model_config = ConfigDict(strict=True, frozen=True)
-
-    sliced_code: str = Field(description="Codice sorgente ridotto chirurgicamente")
-    token_count: int = Field(description="Stima dei token")
-    focal_symbols: List[str] = Field(description="ID dei simboli focali preservati per intero")
-    collapsed_symbols: List[str] = Field(description="ID dei simboli compressi in firme scheletro")
-    omitted_symbols: List[str] = Field(description="ID dei simboli a bassa rilevanza omessi")
-    compression_ratio: float = Field(description="Rapporto tra caratteri ridotti e originali")
-
-
 class RepoMapConfig(BaseModel):
     model_config = ConfigDict(strict=True)
 

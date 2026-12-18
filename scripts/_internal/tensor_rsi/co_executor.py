@@ -16,10 +16,7 @@ from _internal.tensor_rsi import (
     evaluate_rsi_gate_3_post_mission, load_verified_session_state, repo_hash12,
     resolve_tensor_state_path, strict_json_loads, tensor_named_mutex,
 )
-from _internal.tensor_rsi.cold_warm_bandit import (
-    NoveltyGate, allowed_operators_for_cell, build_policy_cell, check_conservation_invariants,
-    select_operator_cold_warm, select_prior_signature, select_test_portfolio_action,
-)
+from _internal.builder_mutation_gate.value_matrix import select_test_portfolio_action
 from _internal.tensor_rsi.materializer import (
     append_tensor_ledger_entry, claim_active_session_slot, close_active_session,
     commit_accepted_candidate, compute_staging_manifest_sha256, map_gates,
@@ -32,8 +29,10 @@ from _internal.tensor_rsi.oracle_bridge import (
 )
 from _internal.tensor_rsi.schemas import (
     ALLOWED_TRANSITIONS, DecisionVerdictLiteral, MacroOperatorLiteral, MetricSnapshot,
-    ParetoDecisionResult, PhaseLiteral, PolicyCell, REJECT_DECISION_VERDICTS,
-    RSIReasoningFrame, StepLiteral, TensorRSIStateTicket, TensorRSIStepOutput, resolve_profile_for_track,
+    NoveltyGate, ParetoDecisionResult, PhaseLiteral, PolicyCell, REJECT_DECISION_VERDICTS,
+    RSIReasoningFrame, StepLiteral, TensorRSIStateTicket, TensorRSIStepOutput,
+    allowed_operators_for_cell, build_policy_cell, check_conservation_invariants,
+    resolve_profile_for_track, select_operator_cold_warm, select_prior_signature,
 )
 from _internal.vibe_sprint_router.intent_track_classifier import classify_intent_track
 from rsi_convergence_engine import RSIConvergenceEngine

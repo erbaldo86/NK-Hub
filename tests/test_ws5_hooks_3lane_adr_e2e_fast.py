@@ -234,6 +234,7 @@ def test_ws5_stop_fast_superset_no_false_positive_and_idle_skip(
     )
     ns_stop = pf._parse_hook_cli_args(["stop-evidence", "--event", "Stop", "--native-contract", "--conversation-id", "cid_idle"])
     stop_in = json.dumps({"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "content": "Analisi completata.", "transcriptPath": str(tp)})
+    monkeypatch.setattr(sys, "stdin", sys.stdin)
     monkeypatch.setattr(pf, "_pregate_read_stdin_raw", lambda: stop_in)
     rc_allow = pf._try_pregate_stop_fast(ns_stop, env=stop_env)
     assert rc_allow == 0
@@ -286,6 +287,13 @@ def test_ws5_3lane_routing_envelope_and_tier_c(ws5_3lane_repo: Path) -> None:
     assert env_mixed["effective_tier"] == "TIER_C"
     assert env_mixed["adr_mode"] == "ADR_COUNCIL"
 
+    # Wave 1 acceptance: FAST_LOCAL via prompt-inferred <= 3 TIER_A files when --files is omitted
+    env_inferred = router.build_meta_prompt_envelope(
+        "Aggiorna helper in src_app/mod.py", files=None, changed_lines=40,
+    )
+    assert env_inferred["execution_lane"] == "FAST_LOCAL"
+    assert env_inferred["effective_tier"] == "TIER_A"
+
 
 def test_ws5_3lane_l0_persistence_and_orch_gate(ws5_3lane_repo: Path, tmp_path: Path) -> None:
     """Verifica persistenza L0 FAST_LOCAL, idratazione fastguard e orchestration_gate per lane."""
@@ -324,6 +332,22 @@ def test_ws5_3lane_l0_persistence_and_orch_gate(ws5_3lane_repo: Path, tmp_path: 
     den_ro_tw = og.check_orchestration_tool_gate("invoke_subagent", "invoke_subagent", {"TypeName": "teamwork", "Prompt": "[skip-interview] x"}, ws5_3lane_repo, conv_id="cid_ro")
     assert den_ro_sw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
     assert den_ro_tw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
+
+    # Wave 1 acceptance: PostToolUse releases R3_SWARM (held by cid_fl above) then R4_TEAMWORK immediately
+    og.handle_post_tool_use_orchestration("swarm", {"action": "kill", "all": True}, ws5_3lane_repo, eff_cid="cid_fl")
+    assert ots.load_orch_tree_state(ws5_3lane_repo)["active_mode"] == "NONE"
+    assert ots.try_acquire_orch_mode(ws5_3lane_repo, target_mode="R4_TEAMWORK", owner_cid="cid_ptu")[0] is True
+    og.handle_post_tool_use_orchestration("invoke_subagent", {"TypeName": "teamwork"}, ws5_3lane_repo, eff_cid="cid_ptu")
+    assert ots.load_orch_tree_state(ws5_3lane_repo)["active_mode"] == "NONE"
+
+    # Wave 1 acceptance: session_grant_store reissue preserves allowed_tier (no silent escalation)
+    import hashlib as _hl
+    _grant_kp = tmp_path / "sg.key"
+    _psha = _hl.sha256(b"prompt").hexdigest()
+    _g1 = sgs.issue_session_grant(ws5_3lane_repo, "cid_tier_keep", _psha, _psha, key_path=_grant_kp, ttl_sec=600, max_promotions=2, l0_brief_id="IB-20261218-AAAAAA", allowed_tier="TIER_B_AUTO_EXT")
+    _g2 = sgs.maybe_issue_host_session_grant(ws5_3lane_repo, "cid_tier_keep", _psha, key_path=_grant_kp, l0_brief_id="IB-20261218-BBBBBB")
+    _g2_tier = (_g2.get("grant") if isinstance(_g2.get("grant"), dict) else _g2).get("allowed_tier") if isinstance(_g2, dict) else None
+    assert _g1["allowed_tier"] == "TIER_B_AUTO_EXT" and _g2 is not None and _g2_tier == "TIER_B_AUTO_EXT" and _g2.get("ttl_sec", 600) <= 600
 
 
 def test_ws5_sanitize_adr_live_in_router_and_handoff(tmp_path: Path) -> None:

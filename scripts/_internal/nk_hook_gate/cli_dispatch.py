@@ -432,16 +432,14 @@ def _maybe_release_orch_on_posttooluse(args: argparse.Namespace, conv_id: str, p
     if args.event != "PostToolUse" or not isinstance(payload, dict) or not payload:
         return
     tool_call, tool_name = _extract_tool_identity(payload)
-    if tool_name.strip().lower() != "invoke_subagent":
+    tool_low = tool_name.strip().lower()
+    if tool_low not in ("invoke_subagent", "swarm"):
         return
     tool_args = _extract_args_dict(payload, tool_call)
-    t_type = str(tool_args.get("TypeName") or tool_args.get("type_name") or tool_args.get("typename") or "").strip().lower()
-    if t_type != "teamwork":
-        return
-    from _internal.nk_hook_gate.orch_tree_state import release_orch_tree_mode
+    from _internal.nk_hook_gate.orchestration_gate import handle_post_tool_use_orchestration
 
     try:
-        release_orch_tree_mode(_resolve_proj_root_path(args.project_root, payload), expected_mode="R4_TEAMWORK", owner_cid=conv_id or None)
+        handle_post_tool_use_orchestration(tool_low, tool_args, _resolve_proj_root_path(args.project_root, payload), eff_cid=conv_id or "", payload=payload)
     except (OSError, ValueError):
         return
 
@@ -511,6 +509,10 @@ def _dispatch_payload_subcmd(
     if args.subcommand == "probe":
         print("{}")
         return 0
+    if args.subcommand == "post-tool-use":
+        _maybe_release_orch_on_posttooluse(args, conv_id, payload)
+        print("{}")
+        return 0
     if args.subcommand == "fasttrack":
         return _handle_fasttrack_cli(args, conv_id, payload)
     if args.subcommand == "write-gate":
@@ -549,7 +551,10 @@ def _parse_stdin_text_payload(stdin_text: str) -> Tuple[Dict[str, Any], bool]:
 def _resolve_cli_conv_id(cli_id: Optional[str], payload: Dict[str, Any], env: Optional[Mapping[str, str]]) -> str:
     if env is None:
         return _resolve_conv_id(cli_id, payload)
-    for raw in (cli_id, payload.get("conversationId"), payload.get("conversation_id"), env.get("NK_CONVERSATION_ID")):
+    cands = [cli_id, payload.get("conversationId"), payload.get("conversation_id"), env.get("NK_CONVERSATION_ID")]
+    if not env.get("PYTEST_CURRENT_TEST"):
+        cands.append(env.get("ANTIGRAVITY_CONVERSATION_ID"))
+    for raw in cands:
         if _is_safe_conv_id(raw):
             return str(raw)
     return _resolve_conv_id(None, {})

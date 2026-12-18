@@ -492,9 +492,31 @@ def _has_grid_cap_violation(violations: Sequence[str], target_grids: Sequence[st
     return False
 
 
+def select_test_portfolio_action(
+    grid_id: str, tests_count: int, contracts_count: int, *, cap_per_grid: Optional[int] = None,
+    green_max: int = 90, amber_t4_trigger: int = 105, red_audit_trigger: int = 120, max_rho: float = 3.0,
+) -> Dict[str, Any]:
+    """Governatore deterministico 3-Zone e vincolo rho_g <= max_rho per O3 TEST_PORTFOLIO_OPTIMIZE."""
+    n, c = max(0, int(tests_count)), max(0, int(contracts_count))
+    rho = round((float(n) / float(c)) if c > 0 else (float("inf") if n > 0 else 0.0), 4)
+    rho_exceeded = rho > float(max_rho)
+    cap_hit = cap_per_grid is not None and n >= cap_per_grid
+    if n >= red_audit_trigger or cap_hit or rho_exceeded:
+        zone, sub_op = "RED", "O3c_SET_COVER_COMPACT"
+    elif n > green_max:
+        zone, sub_op = "AMBER", ("O3b_REPLACE_DOMINATED" if n < amber_t4_trigger else "O3c_SET_COVER_COMPACT")
+    else:
+        zone, sub_op = "GREEN", "O3a_STRENGTHEN"
+    return {
+        "grid_id": str(grid_id), "operator": "TEST_PORTFOLIO_OPTIMIZE", "sub_operator": sub_op,
+        "zone": zone, "tests_count": n, "contracts_count": c, "rho_g": rho,
+        "rho_exceeded": rho_exceeded, "cap_blocked": bool(cap_hit or rho_exceeded),
+        "t4_set_cover_recommended": bool(n >= amber_t4_trigger or rho_exceeded),
+    }
+
+
 def _evaluate_grid_rows(ws_root: Path, lane_id: Optional[str], grid_filter: Optional[str]) -> Dict[str, Any]:
     from _internal.nk_common.grid_tia import audit_grid_caps, load_grid_manifest
-    from _internal.tensor_rsi.cold_warm_bandit import select_test_portfolio_action
     from schemas.test_grid_contracts import CANONICAL_GRID_IDS
 
     manifest, cap_rep = load_grid_manifest(ws_root, lane_id=lane_id), audit_grid_caps(ws_root, lane_id=lane_id)

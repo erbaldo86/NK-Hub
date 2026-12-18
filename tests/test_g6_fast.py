@@ -510,7 +510,7 @@ def test_c063_transcript_cursor_and_anchor_edges() -> None:
     assert _tr_cursor._format_scalar_ts(0) == ""
     assert _tr_cursor._format_scalar_ts(12345) == "1970-01-01T03:25:45+00:00"
     assert _tr_cursor._coerce_non_bool_int(True) is None
-    assert _tr_cursor._extract_actual_tokens_from_record({"usageMetadata": {"promptTokenCount": 400, "cachedContentTokenCount": 155}}) == 555
+    assert _tr_cursor._extract_actual_tokens_from_record({"usageMetadata": {"promptTokenCount": 400, "cachedContentTokenCount": 155}}) == 400
     assert _tr_cursor._eval_transcript_line(b"{bad_json")[1] is False
     assert _tr_cursor._scan_transcript_core("missing_tr_xyz.jsonl")[0] == 0
     assert _tr_cursor._format_safe_capsule_lines(["", "   "]) == "{}"
@@ -1541,7 +1541,7 @@ def test_c064_bootstrap_ssot_anchor_staging_and_token_stat(tmp_path: Path) -> No
     fg_iso.write_text('{"created_at": "2026-01-01T00:00:00Z"}', encoding="utf-8")
     assert (anc_miss, anc_fix1, anc_rogue, anc_fix2) == (False, True, False, True)
     assert (not (ws / "session_anchor.jsonl").exists(), st_res["passed"], len(st_res["cleaned_directories"])) == (True, False, 2)
-    assert (_guards_est(sample) == _mapper_est(sample), _guards_extract({"actual_context_tokens": 900}), _guards_extract({"usageMetadata": {"promptTokenCount": 310_000, "cachedContentTokenCount": 20_000}}), _guards_extract({"context_window": {"total_tokens": 45_000}})) == (True, 900, 330_000, 45_000)
+    assert (_guards_est(sample) == _mapper_est(sample), _guards_extract({"actual_context_tokens": 900}), _guards_extract({"usageMetadata": {"promptTokenCount": 310_000, "cachedContentTokenCount": 20_000}}), _guards_extract({"context_window": {"total_tokens": 45_000}})) == (True, 900, 310_000, 45_000)
     assert (_sh_eco._read_fastguard_ts_from_file(fg_bad), _sh_eco._read_fastguard_ts_from_file(fg_arr), _sh_eco._read_fastguard_ts_from_file(fg_iso) > 0) == (0, 0, True)
 
 

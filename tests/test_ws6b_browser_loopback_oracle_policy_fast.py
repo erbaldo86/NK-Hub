@@ -121,9 +121,11 @@ def test_ws6b_native_browser_tools_hooks_json_and_leaf_block(tmp_path: Path) -> 
 
     repo, _ = _setup_loopback_env(tmp_path)
     hooks_json = Path(__file__).resolve().parents[1] / ".agents" / "plugins" / "nk-gate" / "hooks.json"
-    ptu = json.loads(hooks_json.read_text(encoding="utf-8"))["nk-gate"]["PreToolUse"]
-    assert len(ptu) == 2
-    assert "browser_subagent|open_browser_url" in ptu[1]["matcher"]
+    hooks_cfg = json.loads(hooks_json.read_text(encoding="utf-8"))["nk-gate"]
+    ptu = hooks_cfg["PreToolUse"]
+    assert len(ptu) == 1
+    assert "browser_subagent|open_browser_url" in ptu[0]["matcher"]
+    assert any(h.get("matcher") == "invoke_subagent|swarm" for h in hooks_cfg.get("PostToolUse", ()))
 
     assert wg.evaluate_pre_tool_use({"tool_name": "open_browser_url", "tool_input": {"Url": "http://127.0.0.1:18000/"}}, repo, conv_id="cid_nat")["decision"] == "deny"
     bls.grant_browser_loopback_session(repo, "cid_nat", [18000])

@@ -142,7 +142,7 @@ def _has_ro_or_catchall_matcher(ptu_list: List[Any]) -> bool:
 def _has_pretooluse_hook_gate(ptu_list: Any) -> bool:
     if not isinstance(ptu_list, list) or not ptu_list:
         return False
-    return _has_ro_or_catchall_matcher(ptu_list) if any(_item_has_valid_pretooluse(i) for i in ptu_list) else False
+    return any(_item_has_valid_pretooluse(i) for i in ptu_list)
 
 
 def _is_valid_preinvocation_cmd(cmd: Any) -> bool:

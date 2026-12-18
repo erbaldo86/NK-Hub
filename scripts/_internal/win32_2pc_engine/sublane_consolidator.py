@@ -143,15 +143,21 @@ def collect_staged_payloads(
     staging_files: List[Path], staging_dir: Path, root: Path, real_root: Path, allow_governance_override: bool,
     governance_override_reason: Optional[str] = None, overridden_out: Optional[List[str]] = None,
     governance_token: Optional[str] = None, staging_manifest_sha256: Optional[str] = None, conv_id: Optional[str] = None,
+    precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None,
 ) -> List[Tuple[Path, Path, Path, bytes, str]]:
     """Valida e carica in memoria i payload di staging verificando governance lock, Online e PATCH_NOTES."""
     out: List[Tuple[Path, Path, Path, bytes, str]] = []
     for stg_file in staging_files:
         rel_path = stg_file.relative_to(staging_dir)
+        rel_posix = rel_path.as_posix()
         clean_rel, prod_file = _resolve_confined_repo_target(rel_path, root, real_root, check_rel_chain=True, op_label="Promozione")
-        stg_bytes = _win_long_path(stg_file).read_bytes()
+        if precomputed_digests is not None and rel_posix in precomputed_digests:
+            stg_bytes, stg_sha = precomputed_digests[rel_posix]
+        else:
+            stg_bytes = _win_long_path(stg_file).read_bytes()
+            stg_sha = compute_sha256(stg_bytes)
         _enforce_staged_payload_governance(rel_path, clean_rel, clean_rel.lower(), prod_file, stg_bytes, allow_governance_override, governance_override_reason, overridden_out, governance_token=governance_token, staging_manifest_sha256=staging_manifest_sha256, repo_root=root, conv_id=conv_id)
-        out.append((stg_file, rel_path, prod_file, stg_bytes, compute_sha256(stg_bytes)))
+        out.append((stg_file, rel_path, prod_file, stg_bytes, stg_sha))
     return out
 
 
@@ -180,25 +186,34 @@ def _collect_tier_b_deletions(deleted_rel_paths: Sequence[str], root: Path, real
     return out
 
 
-def _collect_tier_b_payloads(staging_files: Sequence[Path], staging_dir: Path, root: Path, real_root: Path) -> List[Tuple[Path, Path, Path, bytes, str]]:
+def _collect_tier_b_payloads(
+    staging_files: Sequence[Path], staging_dir: Path, root: Path, real_root: Path,
+    precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None,
+) -> List[Tuple[Path, Path, Path, bytes, str]]:
     out: List[Tuple[Path, Path, Path, bytes, str]] = []
     for stg_file in staging_files:
         rel_path = stg_file.relative_to(staging_dir)
+        rel_posix = rel_path.as_posix()
         clean_rel, prod_file = _resolve_confined_repo_target(rel_path, root, real_root, check_rel_chain=True, op_label="Promozione")
-        stg_bytes = _win_long_path(stg_file).read_bytes()
+        if precomputed_digests is not None and rel_posix in precomputed_digests:
+            stg_bytes, stg_sha = precomputed_digests[rel_posix]
+        else:
+            stg_bytes = _win_long_path(stg_file).read_bytes()
+            stg_sha = compute_sha256(stg_bytes)
         _assert_not_tier_b_forbidden_mutation(clean_rel.lower(), prod_file, is_delete=False, stg_bytes=stg_bytes)
-        out.append((stg_file, rel_path, prod_file, stg_bytes, compute_sha256(stg_bytes)))
+        out.append((stg_file, rel_path, prod_file, stg_bytes, stg_sha))
     return out
 
 
 def _verify_broker_tier_b_attestation_strict(
     root: Path, staging_dir: Path, staging_files: Sequence[Path], deleted_rel_paths: Sequence[str],
-    reason: Optional[str], governance_token: Optional[str], stg_manifest_sha: str, broker_conv_id: Optional[str], *, attested_tier_c: bool = False,
+    reason: Optional[str], governance_token: Optional[str], stg_manifest_sha: str, broker_conv_id: Optional[str], *,
+    attested_tier_c: bool = False, precomputed_tier_result: Optional[Dict[str, Any]] = None,
 ) -> None:
     tok_s = str(governance_token or "").strip()
     if not tok_s.lower().startswith("v2-bound:"):
         raise TwoPhaseCommitError("Promozione Broker Tier B richiede token effimero v2-bound: valido.")
-    tr = classify_staging_tier(root, [p.relative_to(staging_dir).as_posix() for p in staging_files] + list(deleted_rel_paths), staging_dir=staging_dir)
+    tr = precomputed_tier_result if precomputed_tier_result is not None else classify_staging_tier(root, [p.relative_to(staging_dir).as_posix() for p in staging_files] + list(deleted_rel_paths), staging_dir=staging_dir)
     if tr.get("effective_tier") == "TIER_REDLINE" or tr.get("tier_redline_paths"):
         raise TwoPhaseCommitError(f"TIER_REDLINE_PROMOTION_BLOCKED: percorsi TIER_REDLINE non consentiti: {tr.get('tier_redline_paths')}")
     if (tr.get("effective_tier") == "TIER_C" or tr.get("tier_c_paths")) and not attested_tier_c:
@@ -213,17 +228,19 @@ def _prepare_batch_payloads_and_deletions(
     attested_tier_b: bool, attested_tier_c: bool = False, allow_governance_override: bool,
     governance_override_reason: Optional[str], overridden_paths: List[str], governance_token: Optional[str],
     stg_manifest_sha: str, broker_conv_id: Optional[str],
+    precomputed_digests: Optional[Dict[str, Tuple[bytes, str]]] = None,
+    precomputed_tier_result: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Tuple[str, Path]], List[Tuple[Path, Path, Path, bytes, str]]]:
     if attested_tier_b or attested_tier_c:
         try:
             raw_del = parse_deleted_files_manifest(deleted_manifest)
         except ValueError as exc:
             raise TwoPhaseCommitError(str(exc)) from exc
-        _verify_broker_tier_b_attestation_strict(root, staging_dir, staging_files, raw_del, governance_override_reason, governance_token, stg_manifest_sha, broker_conv_id, attested_tier_c=attested_tier_c)
-        return _collect_tier_b_deletions(raw_del, root, real_root), _collect_tier_b_payloads(staging_files, staging_dir, root, real_root)
+        _verify_broker_tier_b_attestation_strict(root, staging_dir, staging_files, raw_del, governance_override_reason, governance_token, stg_manifest_sha, broker_conv_id, attested_tier_c=attested_tier_c, precomputed_tier_result=precomputed_tier_result)
+        return _collect_tier_b_deletions(raw_del, root, real_root), _collect_tier_b_payloads(staging_files, staging_dir, root, real_root, precomputed_digests=precomputed_digests)
     return (
         collect_validated_deletions(deleted_manifest, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id),
-        collect_staged_payloads(staging_files, staging_dir, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id),
+        collect_staged_payloads(staging_files, staging_dir, root, real_root, bool(allow_governance_override), governance_override_reason=governance_override_reason, overridden_out=overridden_paths, governance_token=governance_token, staging_manifest_sha256=stg_manifest_sha, conv_id=broker_conv_id, precomputed_digests=precomputed_digests),
     )
 
 

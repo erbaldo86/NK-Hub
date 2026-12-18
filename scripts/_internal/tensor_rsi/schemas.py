@@ -539,3 +539,109 @@ def evaluate_tier1_pairs(base_pairs: Tuple[Tuple[str, float], ...], curr_pairs: 
         elif c_val > b_val + 1e-12:
             improved = True
     return regressions, improved
+
+
+class NoveltyGate:
+    """Filtro hash strutturale AST per evitare iterazioni duplicate in RSI."""
+
+    def __init__(self, initial_hashes: Optional[Any] = None) -> None:
+        self._seen: set[str] = set(initial_hashes or ())
+
+    def fingerprint(self, files_map: Dict[str, str]) -> str:
+        import ast, hashlib
+
+        parts = []
+        for k, txt in sorted(files_map.items()):
+            try:
+                digest = hashlib.sha256(ast.dump(ast.parse(txt), include_attributes=False).encode("utf-8")).hexdigest() if (k.endswith(".py") or not k) else hashlib.sha256(txt.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+            except SyntaxError:
+                digest = hashlib.sha256(txt.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+            parts.append(f"{k}:{digest}")
+        return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+    def is_novel(self, files_map: Dict[str, str], *, register: bool = True) -> Tuple[bool, str]:
+        fp = self.fingerprint(files_map)
+        if fp in self._seen:
+            return False, fp
+        if register:
+            self._seen.add(fp)
+        return True, fp
+
+
+def _load_ssot_acs(workspace_root: Path, allow_staging_overlay: bool = False) -> Dict[str, Any]:
+    from _internal.nk_hook_gate.pre_invocation_anchors import _load_acs_thresholds
+
+    return _load_acs_thresholds([str(workspace_root)], allow_staging_overlay=allow_staging_overlay)
+
+
+def build_policy_cell(
+    workspace_root: Union[str, Path], classified_track: ClassifiedTrackLiteral, *,
+    model_tier: Optional[str] = None, acs_zone: Optional[ACSZoneLiteral] = None,
+    conversation_id: Optional[str] = None, is_micro: bool = False,
+    tokens_override: Optional[int] = None, steps_override: Optional[int] = None, allow_staging_overlay: bool = False,
+) -> PolicyCell:
+    """Costruisce la PolicyCell deterministica dalla SSOT saturation_thresholds.json senza _DEFAULT_ACS."""
+    import hashlib
+    from _internal.vibe_sprint_router.intent_track_classifier import resolve_intent_category
+
+    root = Path(workspace_root)
+    cfg_v3 = load_tensor_v3_config(root, allow_staging_overlay=allow_staging_overlay)
+    profile_map, tier_caps = get_model_tier_maps(root)
+    raw_t = str(model_tier or os.environ.get("NK_MODEL_TIER", "") or os.environ.get("NK_MODEL_PROFILE", "") or "generation").strip().lower()
+    eff_tier: ModelTierLiteral = profile_map.get(raw_t, "STANDARD")  # type: ignore[assignment]
+    acs = _load_ssot_acs(root, allow_staging_overlay=allow_staging_overlay)
+    cur_tok, prev_tok, steps = resolve_fg_numbers(tokens_override, steps_override, {})
+    eff_zone: ACSZoneLiteral = acs_zone if acs_zone in ("Z0", "Z1", "Z2", "Z3") else ("Z3" if cur_tok >= int(acs["z3_tokens"]) or steps >= int(acs["z3_steps"]) else ("Z2" if cur_tok >= int(acs["z2_tokens"]) or steps >= int(acs["z2_steps"]) else ("Z1" if cur_tok >= int(acs["z1_tokens"]) or steps >= int(acs["z1_steps"]) else "Z0")))  # type: ignore[assignment]
+    ctw = cfg_v3.get("classified_track_weights", {}).get(classified_track, {})
+    intent_track: IntentTrackLiteral = str(ctw.get("intent_track", "DOC_TRACK" if classified_track == "DOC_SPEC" else "CODE_TRACK"))  # type: ignore[assignment]
+    intent_cat = resolve_intent_category(classified_track, is_micro=is_micro)
+    z_row = (cfg_v3.get("policy_matrix") or {}).get(eff_zone, {}).get(eff_tier) or (cfg_v3.get("policy_matrix") or {}).get(eff_zone, {}).get("DEFAULT") or {}
+    is_ro_or_z3 = eff_zone == "Z3" or intent_cat == "AUDIT_RO"
+    raw_fields: Dict[str, Any] = {
+        "intent": intent_cat, "intent_track": intent_track, "classified_track": classified_track,
+        "model_tier": eff_tier, "acs_zone": eff_zone,
+        "max_rsi_iterations": 0 if is_ro_or_z3 else max(0, min(4, int(z_row.get("max_rsi_iterations_micro" if intent_cat == "MICRO_VIBE" else "max_rsi_iterations_code", 2 if eff_zone == "Z0" else 1)))),
+        "max_in_context_branches": 0 if eff_zone == "Z3" else (min(1, int(z_row.get("max_in_context_branches", 1))) if (intent_cat == "AUDIT_RO" or eff_zone in ("Z1", "Z2")) else max(0, min(3, int(z_row.get("max_in_context_branches", 2))))),
+        "delegate_subagent_slices": False if is_ro_or_z3 else bool(z_row.get("delegate_subagent_slices", True)),
+        "subagent_slice_token_cap": max(128, min(1200, int(z_row.get("subagent_slice_token_cap", tier_caps.get(eff_tier, 1200))))),
+        "max_subagent_fanout": 0 if is_ro_or_z3 else max(0, min(3, int(z_row.get("max_subagent_fanout", 2)))),
+        "pytest_mode": "SKIP_READONLY" if is_ro_or_z3 else str(z_row.get("pytest_mode", "TARGETED_SLICE")),
+        "recommend_compact": bool(z_row.get("recommend_compact", eff_zone in ("Z2", "Z3"))),
+        "halt_for_handoff": bool(eff_zone == "Z3" or z_row.get("halt_for_handoff", False)),
+    }
+    return PolicyCell(**raw_fields, policy_cell_hash=hashlib.sha256(json.dumps(raw_fields, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+
+
+def allowed_operators_for_cell(cell: PolicyCell, *, file_count: int = 1, workspace_root: Optional[Union[str, Path]] = None) -> Tuple[MacroOperatorLiteral, ...]:
+    ops_cfg = load_tensor_v3_config(workspace_root).get("macro_operators", ())
+    t_ops = tuple(str(o["name"]) for o in ops_cfg if isinstance(o, dict) and cell.intent_track in (o.get("tracks") or ()) and o.get("bandit_eligible") is not False)
+    return select_cell_ops(cell.acs_zone, cell.intent, cell.intent_track, file_count, t_ops)  # type: ignore[return-value]
+
+
+def select_prior_signature(*, sast_critical: int = 0, tests_failed: int = 0, cc_or_loc_issue: bool = False, k_mut: float = 1.0, c_branch: float = 1.0, acs_zone: ACSZoneLiteral = "Z0", file_count: int = 1, is_doc_track: bool = False) -> str:
+    if is_doc_track:
+        return "doc_track"
+    if acs_zone in ("Z1", "Z2") or file_count >= 3:
+        return "high_context_or_multifile"
+    if sast_critical > 0 or tests_failed > 0:
+        return "sast_or_test_local"
+    return "complexity_or_loc" if cc_or_loc_issue else ("coverage_or_mutation" if (k_mut < 0.85 or c_branch < 0.82) else "sast_or_test_local")
+
+
+def select_operator_cold_warm(history: Any, allowed_ops: Any, **kwargs: Any) -> ColdWarmDecision:
+    _ = kwargs
+    ops = tuple(allowed_ops)
+    return ColdWarmDecision(
+        regime="COLD", n_samples=len(history or ()), selected_operator=ops[0],
+        allowed_operators=ops, predicted_accept_prob=0.5, wilson_lcb_95=0.0, ucb_score=0.5,
+        thompson_seed_digest=None, calibration_degraded=False, voi_ratio=None, voi_should_stop=False,
+    )
+
+
+def check_conservation_invariants(base_counts: Dict[str, int], curr_counts: Dict[str, int], *, approved_reduction: bool = False) -> Tuple[bool, Tuple[str, ...]]:
+    if approved_reduction:
+        return True, ()
+    comp_ok = "contracts_covered" in curr_counts and int(curr_counts.get("contracts_covered", 0)) >= int(base_counts.get("contracts_covered", 0)) and int(curr_counts.get("tests_total", 0)) >= 35
+    keys: Tuple[str, ...] = ("doc_link_count", "skill_count") if comp_ok else ("tests_total", "assert_count", "doc_link_count", "skill_count")
+    dropped = [f"{k}:{base_counts.get(k, 0)}->{curr_counts.get(k, 0)}" for k in keys if int(curr_counts.get(k, 0)) < int(base_counts.get(k, 0))]
+    return (not dropped), tuple(dropped)

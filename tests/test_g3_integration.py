@@ -473,9 +473,8 @@ def test_g3_int_ast_repo_mapper_polyglot_cache_and_cli(tmp_path: Path, isolated_
 
 
 def test_g3_int_ast_repo_mapper_facade_slicer_and_lazy_exports(tmp_path: Path, isolated_nk_env: Path) -> None:
-    """[C-033][C-035][C-036] Copre facade resolver, KarpathySurgicalSlicer._render_slice_nodes e lazy exports."""
-    from _internal.ast_repo_mapper import SymbolGraph, SymbolNode, SymbolType, generator as fr
-    from _internal.ast_repo_mapper.ranking_and_slicing import KarpathySurgicalSlicer
+    """[C-033][C-035][C-036] Copre facade resolver e lazy exports."""
+    from _internal.ast_repo_mapper import generator as fr
 
     _ = isolated_nk_env
     ws_fr = tmp_path / "fr_ws"
@@ -497,12 +496,3 @@ def test_g3_int_ast_repo_mapper_facade_slicer_and_lazy_exports(tmp_path: Path, i
     with pytest.raises(AttributeError):
         getattr(boot_mod, "NON_EXISTENT_G3")
     assert ("NKRegistryIndexer" in reg_mod.__dir__(), boot_mod._parse_iso_epoch("2026-01-01T00:00:00Z") > 0, lazy_ok) == (True, True, True)
-
-    g = SymbolGraph()
-    g.add_node(SymbolNode(id="c1", name="Box", symbol_type=SymbolType.CLASS, module_path="m.py", line_start=1, line_end=10, signature="class Box:"))
-    g.add_node(SymbolNode(id="m_foc", name="f", symbol_type=SymbolType.METHOD, parent_id="c1", module_path="m.py", line_start=2, line_end=3, raw_source="def f(self): return 1"))
-    g.add_node(SymbolNode(id="m_ret", name="r", symbol_type=SymbolType.METHOD, parent_id="c1", module_path="m.py", line_start=4, line_end=5, signature="def r(self):", docstring="RDoc"))
-    g.add_node(SymbolNode(id="fn1", name="fn", symbol_type=SymbolType.FUNCTION, module_path="m.py", line_start=13, line_end=14, docstring="FDoc"))
-    g.add_node(SymbolNode(id="const1", name="K", symbol_type=SymbolType.CONSTANT, module_path="m.py", line_start=15, line_end=15, signature="K = 1"))
-    sl_out, sl_col, _ = KarpathySurgicalSlicer._render_slice_nodes([], g, {"c1", "m_foc"}, {"m_ret", "fn1", "const1"}, True)
-    assert ("RDoc" in sl_out, "FDoc" in sl_out, "K = 1" in sl_out, "m_ret" in sl_col) == (True, True, True, True)

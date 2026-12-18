@@ -567,9 +567,16 @@ def _clean_opt_brief_id(l0_brief_id: Optional[str]) -> Optional[str]:
     return l0_brief_id.strip() if isinstance(l0_brief_id, str) and l0_brief_id.strip() else None
 
 def _build_reissue_kwargs(res: Mapping[str, Any], clean_bid: Optional[str], key_path: Optional[Union[str, Path]], extra_scopes: Optional[Sequence[str]], eff_scopes: Tuple[str, ...]) -> Dict[str, Any]:
-    rem_cap = res.get("remaining_promotions")
-    eff_max = max(1, int(rem_cap)) if isinstance(rem_cap, int) and rem_cap >= 1 else _MAX_PROMOTIONS_CAP
-    return {"max_promotions": eff_max, "key_path": key_path, "l0_brief_id": clean_bid, **({"scope_prefixes": eff_scopes} if extra_scopes else {})}
+    grant_d = res.get("grant") if isinstance(res.get("grant"), Mapping) else {}
+    eff_tier = grant_d.get("allowed_tier") or res.get("allowed_tier") or _ALLOWED_TIER
+    ttl_cap, max_cap = _resolve_tier_caps(str(eff_tier))
+    rem_cap, raw_ttl = res.get("remaining_promotions"), grant_d.get("ttl_sec")
+    eff_max = min(max_cap, max(1, int(rem_cap))) if (isinstance(rem_cap, int) and not isinstance(rem_cap, bool) and rem_cap >= 1) else max_cap
+    eff_ttl = min(ttl_cap, max(1, int(raw_ttl))) if (isinstance(raw_ttl, int) and not isinstance(raw_ttl, bool) and raw_ttl >= 1) else min(_DEFAULT_TTL_SEC, ttl_cap)
+    return {
+        "max_promotions": eff_max, "ttl_sec": eff_ttl, "key_path": key_path, "l0_brief_id": clean_bid,
+        "allowed_tier": eff_tier, **({"scope_prefixes": eff_scopes} if extra_scopes else {}),
+    }
 
 def _resolve_valid_grant_or_reissue(repo_root: Union[str, Path], conv_id: str, prompt_sha: str, res: Dict[str, Any], clean_bid: Optional[str], key_path: Optional[Union[str, Path]], issue_fn: Any, extra_scopes: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     cur_bid = str((res.get("grant") or {}).get("l0_brief_id") or "").strip() or None

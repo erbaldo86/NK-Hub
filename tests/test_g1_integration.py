@@ -57,7 +57,6 @@ from _internal import nk_sovereign_mcp as gpo, tensor_rsi as tr_auth, win32_2pc_
 from _internal.quality_baseline_manager.ratchet_core import update_baseline_metrics
 from _internal.tensor_rsi import (
     co_executor as tr_co,
-    cold_warm_bandit as tr_cwb,
     materializer as tr_mat,
     oracle_bridge as tr_ora,
     schemas as tr_sch,
@@ -641,18 +640,9 @@ def test_g1_int_canary_preswap_slot_and_bandit_e2e(tmp_path: Path, _g1_env: Dict
     loaded = tr_auth.read_active_slot(ws, lane_id="la", key_path=_g1_env["ts"])
     tr_auth.close_active_slot(ws, "S_AS", lane_id="la", key_path=_g1_env["ts"])
 
-    junit_p = tmp_path / "junit.xml"
-    junit_p.write_text('<testsuite><testcase classname="tests.test_a" name="test_1"><failure/></testcase><testcase classname="tests.test_a" name="test_2"><error/></testcase></testsuite>', encoding="utf-8")
-    nids = tr_cwb.extract_failed_nodeids_from_junit(junit_p)
-    flaky_n, perm_n = tr_cwb.classify_flaky_nodeids(nids, rerun_fn=lambda nid: nid.endswith("test_1"), reruns=2)
-    arc = tr_cwb.ParetoArchive(max_size=2, workspace_root=ws)
-    for idx in range(4):
-        arc.add_feasible({"state_hash": f"s{idx}", "g_hard": 1, "file_count": 1, "delta_cc": 0, "q_v2": 85.0 + idx, "secondary": [0.9 - idx * 0.1]})
-
     assert tr_ora._derive_repo_counts(ws) == (1, 2, 2)
     assert (tr_ora._derive_repo_counts(ws, lane_id="la"), w2_sg._touches_hook_surface(hook_tp)) == ((1, 0, 1), True)
     assert (loaded["base_repo_seq"], tr_auth.read_active_slot(ws, lane_id="la", key_path=_g1_env["ts"])) == (2, None)
-    assert (nids, flaky_n, perm_n, len(arc.entries)) == (["tests/test_a.py::test_1", "tests/test_a.py::test_2"], ("tests/test_a.py::test_1",), ("tests/test_a.py::test_2",), 2)
 
     bad_hook_tp = [(ws, Path("scripts/nk_hook_gate.py"), ws / "scripts" / "nk_hook_gate.py", b"def evaluate_pre_tool_use(ev, project_root=None):\n    return {'decision': 'allow'}\n", "0" * 64)]
     with pytest.raises(TwoPhaseCommitError, match="Canary Pre-Swap"):

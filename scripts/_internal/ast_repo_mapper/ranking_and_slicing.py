@@ -1,14 +1,13 @@
-"""Linking cross-modulo, Personalized PageRank, KarpathySurgicalSlicer e rendering STE100 per AST Repo-Map."""
+"""Linking cross-modulo, Personalized PageRank e rendering STE100 per AST Repo-Map."""
 
 from __future__ import annotations
 
 import re
-import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.ast_repo_mapper import (
-    AtomicCacheManager, EdgeType, PageRankResult, RepoMapConfig, SliceResult,
+    AtomicCacheManager, EdgeType, PageRankResult, RepoMapConfig,
     SymbolEdge, SymbolGraph, SymbolNode, SymbolType, estimate_tokens,
 )
 from _internal.ast_repo_mapper.symbol_extractor import ResilientParser, SymbolExtractor
@@ -124,126 +123,6 @@ class PersonalizedPageRank:
             p = [x / total_p for x in p]
         scores = {nodes[i]: p[i] for i in range(len(nodes))}
         return PageRankResult(scores=scores, ranked_symbols=sorted(scores.items(), key=lambda item: item[1], reverse=True), iterations=iteration, converged=converged)
-
-
-class KarpathySurgicalSlicer:
-    """Esegue lo slicing chirurgico Karpathy con ricerca binaria semantica."""
-
-    TOKEN_BUDGET: int = 780
-
-    @classmethod
-    def slice_module(cls, source_code: str, focal_symbol_names: List[str], module_path: str = "module.py", max_tokens: int = TOKEN_BUDGET) -> SliceResult:
-        source_lines = source_code.splitlines(keepends=True)
-        tree, _ = ResilientParser.parse_safe(source_code, filename=module_path)
-        extractor = SymbolExtractor(module_path=module_path, source_lines=source_lines)
-        if tree:
-            extractor.visit(tree)
-        graph, focal_ids = extractor.graph, set()
-        for focal_name in focal_symbol_names:
-            if focal_name in extractor.symbol_name_to_ids:
-                focal_ids.update(extractor.symbol_name_to_ids[focal_name])
-            elif focal_name in graph.nodes:
-                focal_ids.add(focal_name)
-            else:
-                focal_ids.update(sid for sid in graph.nodes if focal_name in sid)
-        pr_result = PersonalizedPageRank.compute(graph, target_symbol_ids=focal_ids)
-        non_focal_ranked = [(sid, score) for sid, score in pr_result.ranked_symbols if sid not in focal_ids and graph.nodes[sid].symbol_type != SymbolType.IMPORT]
-        best_slice, best_tokens, best_collapsed, best_omitted = None, 0, [], []
-        for include_docs in (True, False):
-            low, high = 0, len(non_focal_ranked)
-            while low <= high:
-                mid = (low + high) // 2
-                candidate_text, collapsed, omitted = cls._render_slice_nodes(source_lines, graph, focal_ids, focal_ids | {sid for sid, _ in non_focal_ranked[:mid]}, include_docs)
-                t_count = estimate_tokens(candidate_text)
-                if t_count < max_tokens:
-                    if best_slice is None or t_count > best_tokens or (mid > 0 and not best_collapsed):
-                        best_slice, best_tokens, best_collapsed, best_omitted = candidate_text, t_count, collapsed, omitted
-                    low = mid + 1
-                else:
-                    high = mid - 1
-            if best_slice is not None and best_tokens < max_tokens:
-                break
-        if best_slice is None:
-            best_slice, best_collapsed, best_omitted = cls._multi_focal_compress(graph, focal_ids, max_tokens)
-            best_tokens = estimate_tokens(best_slice)
-        return SliceResult(sliced_code=best_slice, token_count=best_tokens, focal_symbols=list(focal_ids), collapsed_symbols=best_collapsed, omitted_symbols=best_omitted, compression_ratio=round(len(best_slice) / max(len(source_code), 1), 4))
-
-    @classmethod
-    def _multi_focal_compress(cls, graph: SymbolGraph, focal_ids: Set[str], max_tokens: int) -> Tuple[str, List[str], List[str]]:
-        rendered_parts, collapsed = [], []
-        for fid in sorted(focal_ids):
-            if node := graph.nodes.get(fid):
-                fallback_sig = f"class {node.name}:" if node.symbol_type == SymbolType.CLASS else f"def {node.name}(): ..."
-                rendered_parts.append(f"{node.signature or fallback_sig}\n    ...")
-                collapsed.append(fid)
-        text = "\n\n".join(rendered_parts) + "\n"
-        if estimate_tokens(text) > max_tokens:
-            text = "\n".join([f"# {graph.nodes[f].name}" for f in focal_ids if f in graph.nodes][:10]) + "\n"
-        return text, collapsed, []
-
-    @classmethod
-    def _render_slice_nodes(cls, source_lines: List[str], graph: SymbolGraph, focal_ids: Set[str], retained_ids: Set[str], include_docs: bool) -> Tuple[str, List[str], List[str]]:
-        _ = source_lines
-        collapsed, omitted = [], []
-        header_lines = [n.raw_source.rstrip() for n in graph.nodes.values() if n.symbol_type == SymbolType.IMPORT and n.raw_source]
-        rendered_blocks: List[str] = ["\n".join(sorted(set(header_lines)))] if header_lines else []
-        top_level_nodes = sorted([n for n in graph.nodes.values() if n.parent_id is None and n.symbol_type not in (SymbolType.IMPORT, SymbolType.MODULE)], key=lambda n: n.line_start)
-        for t_node in top_level_nodes:
-            children = [n for n in graph.nodes.values() if n.parent_id == t_node.id]
-            if t_node.id in focal_ids and not children:
-                rendered_blocks.append((t_node.raw_source or "").rstrip())
-            elif (t_node.id in focal_ids and children) or t_node.id in retained_ids or any(c.id in focal_ids or c.id in retained_ids for c in children):
-                if skeleton := cls._render_node_skeleton(t_node, graph, focal_ids, retained_ids, include_docs, collapsed, omitted):
-                    rendered_blocks.append(skeleton)
-            else:
-                omitted.append(t_node.id)
-        return "\n\n".join(rendered_blocks) + "\n", collapsed, omitted
-
-    @staticmethod
-    def _dedent_and_indent_member(child_src: str) -> str:
-        dedented = textwrap.dedent(child_src).rstrip()
-        return "\n".join("    " + ln if ln.strip() else "" for ln in dedented.splitlines())
-
-    @classmethod
-    def _render_class_children_lines(
-        cls, node: SymbolNode, graph: SymbolGraph, focal_ids: Set[str], retained_ids: Set[str],
-        include_docs: bool, collapsed_acc: List[str], omitted_acc: List[str],
-    ) -> List[str]:
-        body_lines: List[str] = []
-        children = sorted([n for n in graph.nodes.values() if n.parent_id == node.id], key=lambda n: n.line_start)
-        for child in children:
-            if child.id in focal_ids:
-                child_src = child.raw_source or (f"class {child.name}:\n    ..." if child.symbol_type == SymbolType.CLASS else f"def {child.name}(): ...")
-                body_lines.append(cls._dedent_and_indent_member(child_src))
-            elif child.id in retained_ids:
-                collapsed_acc.append(child.id)
-                fallback = f"class {child.name}:" if child.symbol_type == SymbolType.CLASS else f"def {child.name}():"
-                body_lines.append(f"    {child.signature or fallback}")
-                if include_docs and child.docstring:
-                    body_lines.append(f'        """{child.docstring.strip()}"""')
-                body_lines.append("        ...")
-            else:
-                omitted_acc.append(child.id)
-        if not body_lines:
-            body_lines.append("    ...")
-        return body_lines
-
-    @classmethod
-    def _render_node_skeleton(cls, node: SymbolNode, graph: SymbolGraph, focal_ids: Set[str], retained_ids: Set[str], include_docs: bool, collapsed_acc: List[str], omitted_acc: List[str]) -> str:
-        if node.symbol_type == SymbolType.CLASS:
-            lines: List[str] = [node.signature or f"class {node.name}:"]
-            if include_docs and node.docstring:
-                lines.append(f'    """{node.docstring.strip()}"""')
-            lines.extend(cls._render_class_children_lines(node, graph, focal_ids, retained_ids, include_docs, collapsed_acc, omitted_acc))
-            return "\n".join(lines)
-        if node.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION):
-            collapsed_acc.append(node.id)
-            lines = [node.signature or f"def {node.name}():"]
-            if include_docs and node.docstring:
-                lines.append(f'    """{node.docstring.strip()}"""')
-            lines.append("    ...")
-            return "\n".join(lines)
-        return (node.signature or f"{node.name} = ...") if node.symbol_type == SymbolType.CONSTANT else ""
 
 
 def compact_sig_for_ste100_impl(sig: str, max_words: int = 16) -> str:

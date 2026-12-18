@@ -329,6 +329,45 @@ def _gate_swarm(args: Dict[str, Any], project_root: Path, eff_cid: str = "") -> 
     return _gate_swarm_action(args, project_root, eff_cid)
 
 
+def _posttooluse_is_error(payload: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("is_error") is True or payload.get("isError") is True or payload.get("error"):
+        return True
+    tr = payload.get("tool_response") or payload.get("toolResponse") or payload.get("tool_result") or payload.get("toolResult")
+    return isinstance(tr, dict) and bool(tr.get("is_error") is True or tr.get("isError") is True or tr.get("error"))
+
+
+def _posttooluse_zero_workers(payload: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    for blk in (payload, payload.get("tool_response"), payload.get("toolResponse"), payload.get("tool_result"), payload.get("toolResult")):
+        if isinstance(blk, dict) and "active_workers" in blk and blk.get("active_workers") == 0:
+            return True
+    return False
+
+
+def handle_post_tool_use_orchestration(
+    tool_low: str, tool_args: Dict[str, Any], project_root: Path, eff_cid: str = "", payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Rilascia R4_TEAMWORK o riconcilia active_swarm_workers immediatamente su PostToolUse."""
+    if tool_low == "invoke_subagent" and _extract_target_type(tool_args) == "teamwork":
+        release_orch_tree_mode(project_root, expected_mode="R4_TEAMWORK", owner_cid=eff_cid or None)
+        return {}
+    if tool_low != "swarm":
+        return {}
+    action = str(tool_args.get("action") or tool_args.get("Action") or "").strip().lower()
+    if action == "kill":
+        return _gate_swarm_kill(project_root, tool_args, eff_cid=eff_cid)
+    if action == "add" and _posttooluse_is_error(payload):
+        delta, _err = _extract_swarm_add_delta(tool_args)
+        if delta > 0:
+            update_orch_tree_state(project_root, swarm_delta=-delta)
+    elif action == "status" and _posttooluse_zero_workers(payload):
+        release_orch_tree_mode(project_root, expected_mode="R3_SWARM", owner_cid=eff_cid or None)
+    return {}
+
+
 def _extract_workflow_script_path(args: Dict[str, Any]) -> str:
     for k in _WORKFLOW_PATH_KEYS:
         if val := args.get(k):
