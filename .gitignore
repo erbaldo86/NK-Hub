@@ -31,6 +31,7 @@ nk_tracking/sessions/
 nk_tracking/commit_train/
 nk_tracking/session_bootstrap_state.json
 nk_tracking/dast_last_report.json
+nk_tracking/hygiene_stamp.json
 .coverage
 .coverage.*
 coverage.xml
