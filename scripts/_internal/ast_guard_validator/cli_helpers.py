@@ -483,13 +483,19 @@ def _run_quality_and_scope_checks(
     qd_violations.extend(_collect_allowed_file_violations(args, workspace_root))
     qd_violations.extend(_collect_structural_loc_violations(py_items))
     if getattr(args, "audit_tests", False):
-        qd_violations.extend(collect_test_audit_violations(py_items))
+        qd_violations.extend(collect_test_audit_violations(py_items, external_app=bool(getattr(args, "external_app", False))))
     if _should_run_dead_and_failopen(args):
         sibling_items = _collect_staged_sibling_prod_items(args, workspace_root, overlay_ctx=overlay_ctx)
         qd_violations.extend(find_dead_new_code_violations(py_items, prod_items=sibling_items, workspace_root=workspace_root, overlay_ctx=overlay_ctx))
         qd_violations.extend(find_silent_fail_open_violations(py_items))
     qd_violations.extend(_collect_adr_invariant_violations(workspace_root, py_items, overlay_ctx))
     qd_violations = _dedupe_quality_violations(qd_violations)
+    if getattr(args, "allow_expansion", False):
+        _exp_rules = {"QD-CC-REGRESSION", "QD-NESTING-REGRESSION", "QD-CC-LIMIT", "QD-NESTING-LIMIT"}
+        qd_violations = [
+            v.model_copy(update={"severity": "LOW"}) if (v.rule_id in _exp_rules or (v.rule_id == "QD-INTERNAL-MAX-LOC" and v.severity != "HIGH")) else v
+            for v in qd_violations
+        ]
     blocking_count = sum(1 for v in qd_violations if v.severity in ("HIGH", "MEDIUM", "CRITICAL"))
     if not args.json:
         for v in qd_violations:
@@ -528,7 +534,9 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overlay-staging", action="store_true", help="Sovrappone i file in .staging/ sulla produzione escludendo i path in .deleted_files.json")
     parser.add_argument("--allowed-mutations", type=str, default="", help="Simboli separati da virgola autorizzati a mutare firma")
     parser.add_argument("--quality-diff", action="store_true", help="Abilita controlli differenziali di complessita, nesting, except, test e frontend")
+    parser.add_argument("--allow-expansion", action="store_true", help="Rende non bloccanti gli avvisi di espansione CC/nesting/LOC in --quality-diff")
     parser.add_argument("--audit-tests", action="store_true", help="Esegue audit incondizionato Anti-Goodhart/Anti-Megatest su tests/**/test_*.py")
+    parser.add_argument("--external-app", action="store_true", help="Modalita app esterna per --audit-tests (salta regole Grid-7 Hub)")
     parser.add_argument("--allowed-files", type=str, default="", help="Elenco separato da virgola di pattern consentiti in .staging/")
     parser.add_argument("--json", action="store_true", help="Stampa il report in JSON")
     parser.add_argument("--output-json", type=str, default=None, help="Salva atomicamente il report JSON sul percorso specificato")

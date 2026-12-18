@@ -416,7 +416,7 @@ def analyze_compliance(transcript_path: Path) -> Dict[str, Any]:
         elif step_direct > 0:
             cur_streak += step_direct
             max_streak = max(max_streak, cur_streak)
-    ste_final = verify_ste100_compliance(last_model_text, max_sentence_words=32)
+    ste_final = verify_ste100_compliance(last_model_text, max_sentence_words=25)
     return {
         "passed": max_streak <= 12 and ext_writes == 0 and oversized_swarm_messages == 0 and polling_list_calls == 0,
         "max_consecutive_direct_tools": max_streak, "subagent_delegations": delegations,

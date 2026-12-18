@@ -89,7 +89,7 @@ def test_ws5_qa_mode_d_exempt_and_write_verb_blocked(tmp_path: Path) -> None:
     st_lane: Dict[str, Any] = {"compaction_epoch": 0}
     assert l0._check_l0_gate_one_shot(str(tp), "cid_l1", str(hooks_dir), st_lane, 0, root=str(repo), last_prompt=prompt_txt) is None
     assert st_lane["active_execution_lane"] == "FAST_LOCAL"
-    assert st_lane["active_adr_mode"] == "ADR_NONE"
+    assert "active_adr_mode" not in st_lane
     assert st_lane["active_effective_tier"] == "TIER_A"
 
     fg_file = hooks_dir / "fastguard_cid_l1.json"
@@ -97,7 +97,7 @@ def test_ws5_qa_mode_d_exempt_and_write_verb_blocked(tmp_path: Path) -> None:
     hydrated: Dict[str, Any] = {}
     pi._hydrate_extra_state(str(fg_file), hydrated)
     assert hydrated["active_execution_lane"] == "FAST_LOCAL"
-    assert hydrated["active_adr_mode"] == "ADR_NONE"
+    assert "active_adr_mode" not in hydrated
     assert hydrated["active_effective_tier"] == "TIER_A"
 
 
@@ -329,7 +329,7 @@ def test_ws5_3lane_l0_persistence_and_orch_gate(ws5_3lane_repo: Path, tmp_path: 
     (hk_dir / "fastguard_cid_ro.json").write_text(json.dumps({"active_execution_lane": "DIRECT_RO"}), encoding="utf-8")
     assert ots.get_active_execution_lane(hk_dir, "cid_ro") == "DIRECT_RO"
     den_ro_sw = og.check_orchestration_tool_gate("swarm", "swarm", {"action": "add", "n": 1}, ws5_3lane_repo, conv_id="cid_ro")
-    den_ro_tw = og.check_orchestration_tool_gate("invoke_subagent", "invoke_subagent", {"TypeName": "teamwork", "Prompt": "[skip-interview] x"}, ws5_3lane_repo, conv_id="cid_ro")
+    den_ro_tw = og.check_orchestration_tool_gate("invoke_subagent", "invoke_subagent", {"TypeName": "teamwork", "Prompt": "NK Proget/Locale/App x"}, ws5_3lane_repo, conv_id="cid_ro")
     assert den_ro_sw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
     assert den_ro_tw.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
 

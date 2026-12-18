@@ -1,30 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Valutatore invarianti zero-exec ADR (forbid_import, forbid_path, require_file, max_loc) e CLI pure-stdlib (-I -S)."""
+"""Valutatore 8 invarianti zero-exec ADR (pure stdlib -I -S, <= 350 LOC)."""
 
 from __future__ import annotations
 
-import argparse
 import ast
 from fnmatch import fnmatch
-import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from _internal.adr_engine.chain_and_prompt import (
+    _adr_numeric_id,
     _is_reparse_or_link,
-    _parse_supersedes,
     _read_effective_decisions,
     _safe_rel_posix,
-    adr_epoch8,
-    build_adr_entry_markdown,
-    sanitize_adr_for_prompt,
     verify_decisions_chain,
 )
 
-_INV_TYPES = frozenset({"forbid_import", "forbid_path", "require_file", "max_loc"})
-_LANE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_INV_TYPES = frozenset({
+    "forbid_import", "forbid_path", "require_file", "max_loc",
+    "max_package_loc", "forbid_import_cycle", "forbid_layer_dep", "require_symbol",
+})
 _GLOB_TOK_RE = re.compile(r"\*\*/|\*\*|\*|\?")
 _GLOB_TOK_MAP = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
 _SKIP_PARTS = frozenset({"__pycache__", ".git", ".pytest_cache", ".staging", "node_modules", ".next"})
@@ -57,37 +54,21 @@ def _is_deleted_rel(rel: str, deleted: set) -> bool:
     return rl in deleted or any(rl.startswith(f"{d}/") for d in deleted)
 
 
-def _should_skip_scan_entry(
-    entry: os.DirEntry[str], prefix: str, skip_lanes: bool, is_staging: bool,
-) -> bool:
-    name = entry.name
-    return (
-        name in _SKIP_PARTS
-        or (skip_lanes and prefix == "" and name == "lanes")
-        or (is_staging and name == ".deleted_files.json")
-        or _is_reparse_or_link(entry)
-    )
-
-
 def _enqueue_or_collect_entry(
     entry: os.DirEntry[str], prefix: str, deleted: set, skip_lanes: bool,
-    stack: List[Tuple[Path, str]], files: Dict[str, Tuple[Path, Optional[str]]],
-    is_staging: bool = False,
+    stack: List[Tuple[Path, str]], files: Dict[str, Tuple[Path, Optional[str]]], is_staging: bool = False,
 ) -> None:
-    if _should_skip_scan_entry(entry, prefix, skip_lanes, is_staging):
+    name = entry.name
+    if name in _SKIP_PARTS or (skip_lanes and prefix == "" and name == "lanes") or (is_staging and name == ".deleted_files.json") or _is_reparse_or_link(entry):
         return
-    rel = f"{prefix}{entry.name}"
-    if entry.is_dir(follow_symlinks=False):
-        if not _is_deleted_rel(rel, deleted):
-            stack.append((Path(entry.path), f"{rel}/"))
+    rel = f"{prefix}{name}"
+    if entry.is_dir(follow_symlinks=False) and not _is_deleted_rel(rel, deleted):
+        stack.append((Path(entry.path), f"{rel}/"))
     elif entry.is_file(follow_symlinks=False) and not _is_deleted_rel(rel, deleted):
         files[rel] = (Path(entry.path), None)
 
 
-def _scan_dir_into_map(
-    base_dir: Path, deleted: set, files: Dict[str, Tuple[Path, Optional[str]]],
-    *, skip_lanes: bool = False, is_staging: bool = False,
-) -> None:
+def _scan_dir_into_map(base_dir: Path, deleted: set, files: Dict[str, Tuple[Path, Optional[str]]], *, skip_lanes: bool = False, is_staging: bool = False) -> None:
     if not base_dir.is_dir() or _is_reparse_or_link(base_dir):
         return
     stack: List[Tuple[Path, str]] = [(base_dir.resolve(), "")]
@@ -97,9 +78,7 @@ def _scan_dir_into_map(
             _enqueue_or_collect_entry(entry, prefix, deleted, skip_lanes, stack, files, is_staging=is_staging)
 
 
-def _collect_repo_files(
-    repo_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None,
-) -> Dict[str, Tuple[Path, Optional[str]]]:
+def _collect_repo_files(repo_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None) -> Dict[str, Tuple[Path, Optional[str]]]:
     root = overlay_ctx[0].resolve() if overlay_ctx else Path(repo_root).resolve()
     stg = overlay_ctx[1].resolve() if overlay_ctx else None
     deleted = {n.lower() for x in (overlay_ctx[2] if overlay_ctx else ()) if (n := _safe_rel_posix(x))}
@@ -110,10 +89,7 @@ def _collect_repo_files(
     return files
 
 
-def _build_py_map(
-    repo_root: Path, files_map: Dict[str, Tuple[Path, Optional[str]]],
-    py_items: Optional[Sequence[Tuple[Path, str, str]]],
-) -> Dict[str, str]:
+def _build_py_map(repo_root: Path, files_map: Dict[str, Tuple[Path, Optional[str]]], py_items: Optional[Sequence[Tuple[Path, str, str]]]) -> Dict[str, str]:
     py_texts: Dict[str, str] = {}
     if py_items is not None:
         root_res = Path(repo_root).resolve()
@@ -157,7 +133,8 @@ def _extract_call_import_targets(node: ast.Call) -> List[str]:
     return [arg0.value.strip()] if (isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip()) else []
 
 
-def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str) -> Optional[int]:
+def _iter_tree_imports(tree: ast.AST) -> List[Tuple[int, List[str]]]:
+    out: List[Tuple[int, List[str]]] = []
     for node in ast.walk(tree):
         names: List[str] = []
         if isinstance(node, ast.Import):
@@ -167,8 +144,15 @@ def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str) -> Optional[int
             names = ([base] if base else []) + [f"{base}.{a.name}" if base else a.name for a in node.names]
         elif isinstance(node, ast.Call):
             names = _extract_call_import_targets(node)
+        if names:
+            out.append((int(getattr(node, "lineno", 1)), names))
+    return out
+
+
+def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str) -> Optional[int]:
+    for ln, names in _iter_tree_imports(tree):
         if any(fnmatch(n, mod_name) or n.startswith(f"{mod_name}.") for n in names if n):
-            return int(getattr(node, "lineno", 1))
+            return ln
     return None
 
 
@@ -177,9 +161,7 @@ def _find_forbidden_import_line(code: str, rel: str, mod_name: str) -> Optional[
     return _find_forbidden_import_in_tree(tree, mod_name) if tree is not None else None
 
 
-def _check_single_forbid_import(
-    adr_id: str, mod_name: str, rel: str, code: str, ast_cache: Optional[Dict[str, _AstCacheEntry]],
-) -> Optional[Dict[str, Any]]:
+def _check_single_forbid_import(adr_id: str, mod_name: str, rel: str, code: str, ast_cache: Optional[Dict[str, _AstCacheEntry]]) -> Optional[Dict[str, Any]]:
     tree, syn_err = _parse_py_entry(code, rel, ast_cache)
     if syn_err is not None:
         return _inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import '{mod_name}': {syn_err.msg}", file_path=rel, line=int(getattr(syn_err, "lineno", None) or 1))
@@ -188,41 +170,123 @@ def _check_single_forbid_import(
     return None
 
 
-def _check_forbid_import(
-    adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None,
-) -> List[Dict[str, Any]]:
+def _check_forbid_import(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
     mod_name, scope_glob = str(inv.get("module") or "").strip(), _safe_rel_posix(inv.get("scope_glob") or "scripts/**")
     if not mod_name or scope_glob is None:
         return [_inv_err(adr_id, "forbid_import invalido")]
-    return [
-        err for rel, code in sorted(py_texts.items())
-        if _glob_match(rel, scope_glob)
-        and (err := _check_single_forbid_import(adr_id, mod_name, rel, code, ast_cache)) is not None
-    ]
+    return [err for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_glob) and (err := _check_single_forbid_import(adr_id, mod_name, rel, code, ast_cache)) is not None]
 
 
 def _parse_max_loc_bounds(inv: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
     scope_g = _safe_rel_posix(inv.get("scope_glob") or inv.get("glob") or "scripts/**/*.py")
-    raw_limit = inv["limit"] if "limit" in inv else inv.get("max", 600)
     try:
-        limit = int(raw_limit)
+        limit = int(inv["limit"] if "limit" in inv else inv.get("max", 600))
     except (TypeError, ValueError):
         return None
     return (scope_g, limit) if (scope_g is not None and limit >= 1) else None
 
 
-def _check_max_loc(
-    adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str],
-) -> List[Dict[str, Any]]:
+def _line_count_rel(rel: str, files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str]) -> int:
+    txt = py_texts[rel] if rel in py_texts else files_map[rel][0].read_text(encoding="utf-8-sig", errors="replace")
+    return len(txt.splitlines())
+
+
+def _check_max_loc(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str]) -> List[Dict[str, Any]]:
     if (bounds := _parse_max_loc_bounds(inv)) is None:
         return [_inv_err(adr_id, "max_loc invalido")]
     scope_g, limit = bounds
     return [
         _inv_err(adr_id, f"limite max_loc={limit} superato ({loc})", file_path=rel, line=loc)
         for rel in sorted(set(py_texts) | set(files_map))
-        if _glob_match(rel, scope_g)
-        and (loc := len((py_texts[rel] if rel in py_texts else files_map[rel][0].read_text(encoding="utf-8-sig", errors="replace")).splitlines())) > limit
+        if _glob_match(rel, scope_g) and (loc := _line_count_rel(rel, files_map, py_texts)) > limit
     ]
+
+
+def _check_max_package_loc(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str]) -> List[Dict[str, Any]]:
+    if (bounds := _parse_max_loc_bounds(inv)) is None:
+        return [_inv_err(adr_id, "max_package_loc invalido")]
+    scope_g, limit = bounds
+    matched = [rel for rel in sorted(set(py_texts) | set(files_map)) if _glob_match(rel, scope_g)]
+    total = sum(_line_count_rel(rel, files_map, py_texts) for rel in matched)
+    if total > limit:
+        return [_inv_err(adr_id, f"max_package_loc={limit} superato ({total} in '{scope_g}')", file_path=(matched[0] if matched else "DECISIONS.md"))]
+    return []
+
+
+def _rel_to_mod_candidates(rel: str) -> List[str]:
+    stem = rel[:-3] if rel.endswith(".py") else rel
+    parts = [p for p in stem.split("/") if p]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    cands = {".".join(parts)} if parts else set()
+    if parts and parts[0] == "scripts" and len(parts) > 1:
+        cands.add(".".join(parts[1:]))
+    return sorted(cands)
+
+
+def _has_import_cycle(graph: Dict[str, Set[str]]) -> Optional[str]:
+    color: Dict[str, int] = {}
+    for start in sorted(graph):
+        if color.get(start, 0) != 0:
+            continue
+        stack: List[Tuple[str, bool]] = [(start, False)]
+        while stack:
+            u, done = stack.pop()
+            if done:
+                color[u] = 2
+            elif color.get(u, 0) == 0:
+                color[u] = 1
+                stack.append((u, True))
+                for v in sorted(graph[u]):
+                    if color.get(v, 0) == 1:
+                        return f"{u} -> {v}"
+                    if color.get(v, 0) == 0:
+                        stack.append((v, False))
+    return None
+
+
+def _check_forbid_import_cycle(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
+    if (scope_g := _safe_rel_posix(inv.get("scope_glob") or "scripts/**")) is None:
+        return [_inv_err(adr_id, "forbid_import_cycle invalido")]
+    scoped = {rel: code for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_g)}
+    mod_to_rel: Dict[str, str] = {m: rel for rel in scoped for m in _rel_to_mod_candidates(rel)}
+    graph: Dict[str, Set[str]] = {rel: set() for rel in scoped}
+    for rel, code in scoped.items():
+        if (tree := _parse_py_entry(code, rel, ast_cache)[0]) is None:
+            continue
+        for _ln, names in _iter_tree_imports(tree):
+            graph[rel].update(tgt for n in names if (tgt := mod_to_rel.get(n)) and tgt != rel)
+    cyc = _has_import_cycle(graph)
+    return [_inv_err(adr_id, f"ciclo import rilevato: {cyc}", file_path=cyc.split(" -> ", 1)[0])] if cyc else []
+
+
+def _check_forbid_layer_dep(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
+    from_g = _safe_rel_posix(inv.get("from_glob") or inv.get("scope_glob") or "")
+    to_mod = str(inv.get("to_module") or inv.get("module") or "").strip()
+    if not from_g or not to_mod:
+        return [_inv_err(adr_id, "forbid_layer_dep invalido")]
+    return _check_forbid_import(adr_id, {"module": to_mod, "scope_glob": from_g}, py_texts, ast_cache)
+
+
+def _check_require_symbol(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
+    req, sym = _safe_rel_posix(inv.get("path")), str(inv.get("symbol") or "").strip()
+    if req is None or not sym:
+        return [_inv_err(adr_id, "require_symbol invalido")]
+    if req not in py_texts and req not in files_map:
+        return [_inv_err(adr_id, f"file mancante per require_symbol '{sym}'", file_path=req)]
+    code = py_texts[req] if req in py_texts else files_map[req][0].read_text(encoding="utf-8-sig", errors="replace")
+    tree, syn_err = _parse_py_entry(code, req, ast_cache)
+    if syn_err is not None or tree is None:
+        return [_inv_err(adr_id, f"SyntaxError in require_symbol '{sym}'", file_path=req)]
+    found: Set[str] = set()
+    for node in getattr(tree, "body", ()):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found.add(node.name)
+        elif isinstance(node, ast.Assign):
+            found.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            found.add(node.target.id)
+    return [] if sym in found else [_inv_err(adr_id, f"simbolo '{sym}' mancante in '{req}'", file_path=req)]
 
 
 def _check_forbid_path(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]]) -> List[Dict[str, Any]]:
@@ -241,23 +305,25 @@ def _check_single_invariant(
     adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]],
     py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None,
 ) -> List[Dict[str, Any]]:
+    handlers = {
+        "forbid_import": lambda: _check_forbid_import(adr_id, inv, py_texts, ast_cache),
+        "forbid_path": lambda: _check_forbid_path(adr_id, inv, files_map),
+        "require_file": lambda: _check_require_file(adr_id, inv, files_map),
+        "max_package_loc": lambda: _check_max_package_loc(adr_id, inv, files_map, py_texts),
+        "forbid_import_cycle": lambda: _check_forbid_import_cycle(adr_id, inv, py_texts, ast_cache),
+        "forbid_layer_dep": lambda: _check_forbid_layer_dep(adr_id, inv, py_texts, ast_cache),
+        "require_symbol": lambda: _check_require_symbol(adr_id, inv, files_map, py_texts, ast_cache),
+        "max_loc": lambda: _check_max_loc(adr_id, inv, files_map, py_texts),
+    }
     itype = str(inv.get("type") or "").strip()
-    if itype not in _INV_TYPES:
-        return [_inv_err(adr_id, f"invariante non supportato '{itype}'")]
-    if itype == "forbid_import":
-        return _check_forbid_import(adr_id, inv, py_texts, ast_cache)
-    if itype == "forbid_path":
-        return _check_forbid_path(adr_id, inv, files_map)
-    if itype == "require_file":
-        return _check_require_file(adr_id, inv, files_map)
-    return _check_max_loc(adr_id, inv, files_map, py_texts)
+    return handlers[itype]() if itype in handlers else [_inv_err(adr_id, f"invariante non supportato '{itype}'")]
 
 
 def evaluate_adr_invariants(
     repo_root: Union[str, Path], *, py_items: Optional[Sequence[Tuple[Path, str, str]]] = None,
-    overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None,
+    overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None, require_invariants_after_id: int = 40,
 ) -> List[Dict[str, Any]]:
-    """Valuta i 4 invarianti zero-exec su tutti gli ADR ACCEPTED non superseded in Single-Pass AST."""
+    """Valuta gli 8 invarianti zero-exec su tutti gli ADR ACCEPTED non superseded."""
     dec_text, dec_rel = _read_effective_decisions(Path(repo_root), overlay_ctx=overlay_ctx)
     if dec_text is None:
         return []
@@ -265,93 +331,19 @@ def evaluate_adr_invariants(
     if not chain["valid"]:
         return [{"rule_id": "ADR-CHAIN-INVALID", "file_path": dec_rel, "line_number": 1, "severity": "HIGH", "message": err} for err in chain["errors"]]
     superseded = {sid for e in chain["entries"] if e["status"] == "ACCEPTED" for sid in e["supersedes_list"]}
-    active = [e for e in chain["entries"] if e["status"] == "ACCEPTED" and e["adr_id"] not in superseded and e["invariants"]]
-    if not active:
+    accepted = [e for e in chain["entries"] if e["status"] == "ACCEPTED" and e["adr_id"] not in superseded]
+    empty_new = [_inv_err(e["adr_id"], "ADR ACCEPTED con invariants: [] non consentito; sposta note in nk_genome/PATCH_NOTES.md", line=e["start_line"]) for e in accepted if not e["invariants"] and _adr_numeric_id(e["adr_id"]) > require_invariants_after_id]
+    active = [e for e in accepted if e["invariants"]]
+    if not active and not empty_new:
         return []
     files_map = _collect_repo_files(Path(repo_root), overlay_ctx=overlay_ctx)
     py_texts = _build_py_map(Path(repo_root), files_map, py_items)
     ast_cache: Dict[str, _AstCacheEntry] = {}
-    out: List[Dict[str, Any]] = []
-    for ent in active:
-        for inv in ent["invariants"]:
-            out.extend(_check_single_invariant(ent["adr_id"], inv, files_map, py_texts, ast_cache))
-    return out
+    return list(empty_new) + [err for ent in active for inv in ent["invariants"] for err in _check_single_invariant(ent["adr_id"], inv, files_map, py_texts, ast_cache)]
 
 
-def _parse_cli_invariants(raw_invs: Sequence[str]) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    for raw in raw_invs:
-        obj = json.loads(raw)
-        if not isinstance(obj, dict):
-            raise ValueError("--invariant deve essere un oggetto JSON.")
-        out.append(obj)
-    return out
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NK Hub Dual-Track ADR Engine CLI")
-    for flg in ("--verify", "--check-invariants", "--epoch", "--sanitize", "--append", "--json"):
-        p.add_argument(flg, action="store_true")
-    for flg, kw in (("--root", {"default": "."}), ("--lane-id", {"default": None}), ("--id", {"dest": "adr_id", "default": None}), ("--title", {"default": ""}), ("--status", {"default": "ACCEPTED"}), ("--decision", {"default": ""}), ("--supersedes", {"default": ""}), ("--invariant", {"action": "append", "default": []})):
-        p.add_argument(flg, **kw)
-    return p
-
-
-def _dispatch_cli(args: argparse.Namespace, root: Path, overlay_ctx: Any) -> Tuple[Dict[str, Any], int]:
-    dec_text, _ = _read_effective_decisions(root, overlay_ctx=overlay_ctx)
-    if args.epoch:
-        res_ep = adr_epoch8(root, decisions_text=dec_text or "")
-        return {"passed": True, "epoch8": res_ep, "has_decisions": dec_text is not None}, 0
-    if args.sanitize:
-        return {"passed": True, "sanitized": sanitize_adr_for_prompt(dec_text or "")}, 0
-    if args.append:
-        invs = _parse_cli_invariants(args.invariant)
-        sec, sha = build_adr_entry_markdown(dec_text or "", title=args.title or "Decision", decision=args.decision or "Accepted.", status=args.status, supersedes=_parse_supersedes(args.supersedes), invariants=invs, adr_id=args.adr_id)
-        return {"passed": True, "event_sha256": sha, "markdown": sec}, 0
-    chain = verify_decisions_chain(dec_text or "")
-    viols = evaluate_adr_invariants(root, overlay_ctx=overlay_ctx) if args.check_invariants else []
-    passed = bool(chain["valid"]) and (len(viols) == 0)
-    return {"passed": passed, "chain_valid": chain["valid"], "count": chain["count"], "epoch8": chain["epoch8"], "errors": chain["errors"], "violations": viols}, (0 if passed else 2)
-
-
-def _validate_adr_lane_id(raw_lane: str) -> str:
-    clean = str(raw_lane or "").strip()
-    if not clean or ".." in clean or "/" in clean or "\\" in clean or ":" in clean or not _LANE_ID_RE.fullmatch(clean):
-        raise ValueError(f"lane_id non valido: {raw_lane!r}")
-    return clean
-
-
-def _load_lane_deleted(lane_dir: Path) -> Tuple[str, ...]:
-    tomb = lane_dir / ".deleted_files.json"
-    if not tomb.exists():
-        return ()
-    if _is_reparse_or_link(tomb) or not tomb.is_file():
-        raise ValueError(f"Manifest .deleted_files.json non valido: {tomb}")
-    raw = json.loads(tomb.read_text(encoding="utf-8-sig"))
-    items = raw if isinstance(raw, list) else (raw.get("deleted_files") if isinstance(raw, dict) and isinstance(raw.get("deleted_files"), list) else None)
-    if items is None or not all(isinstance(x, str) for x in items):
-        raise ValueError("Formato .deleted_files.json non valido")
-    return tuple(n for x in items if (n := _safe_rel_posix(x)))
-
-
-def _run_cli_main(args: Any) -> Tuple[Dict[str, Any], int]:
-    """Valida root/lane_id ed esegue il dispatch CLI ADR catturando errori di I/O o schema."""
-    root = Path(args.root).resolve()
-    if not root.exists() or not root.is_dir():
-        return {"passed": False, "error": f"root_not_directory: {root}"}, 2
-    try:
-        overlay_ctx = None
-        if args.lane_id is not None:
-            lane_dir = root / ".staging" / "lanes" / _validate_adr_lane_id(args.lane_id)
-            overlay_ctx = (root, lane_dir, _load_lane_deleted(lane_dir))
-        return _dispatch_cli(args, root, overlay_ctx)
-    except (ValueError, json.JSONDecodeError, OSError) as exc:
-        return {"passed": False, "error": str(exc)}, 2
-
-
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Entrypoint CLI pure-stdlib per Dual-Track ADR Engine."""
-    args = _build_parser().parse_args(argv)
-    payload, rc = _run_cli_main(args)
-    print(json.dumps(payload, indent=(2 if args.json else None), ensure_ascii=False))
-    return rc
+def __getattr__(name: str) -> Any:
+    if name in ("_build_parser", "_dispatch_cli", "_load_lane_deleted", "_parse_cli_invariants", "_run_cli_main", "_validate_adr_lane_id", "main"):
+        from _internal.adr_engine import cli as _cli
+        return getattr(_cli, name)
+    raise AttributeError(name)

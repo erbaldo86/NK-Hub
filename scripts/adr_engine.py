@@ -60,9 +60,9 @@ _LAZY_EXPORT_MAP: Dict[str, str] = {
     "_GLOB_TOK_MAP": "_internal.adr_engine.invariants",
     "_GLOB_TOK_RE": "_internal.adr_engine.invariants",
     "_INV_TYPES": "_internal.adr_engine.invariants",
-    "_LANE_ID_RE": "_internal.adr_engine.invariants",
+    "_LANE_ID_RE": "_internal.adr_engine.cli",
     "_SKIP_PARTS": "_internal.adr_engine.invariants",
-    "_build_parser": "_internal.adr_engine.invariants",
+    "_build_parser": "_internal.adr_engine.cli",
     "_build_py_map": "_internal.adr_engine.invariants",
     "_check_forbid_import": "_internal.adr_engine.invariants",
     "_check_forbid_path": "_internal.adr_engine.invariants",
@@ -71,7 +71,7 @@ _LAZY_EXPORT_MAP: Dict[str, str] = {
     "_check_single_forbid_import": "_internal.adr_engine.invariants",
     "_check_single_invariant": "_internal.adr_engine.invariants",
     "_collect_repo_files": "_internal.adr_engine.invariants",
-    "_dispatch_cli": "_internal.adr_engine.invariants",
+    "_dispatch_cli": "_internal.adr_engine.cli",
     "_enqueue_or_collect_entry": "_internal.adr_engine.invariants",
     "_extract_call_import_targets": "_internal.adr_engine.invariants",
     "_find_forbidden_import_in_tree": "_internal.adr_engine.invariants",
@@ -79,14 +79,14 @@ _LAZY_EXPORT_MAP: Dict[str, str] = {
     "_glob_match": "_internal.adr_engine.invariants",
     "_inv_err": "_internal.adr_engine.invariants",
     "_is_deleted_rel": "_internal.adr_engine.invariants",
-    "_load_lane_deleted": "_internal.adr_engine.invariants",
-    "_parse_cli_invariants": "_internal.adr_engine.invariants",
+    "_load_lane_deleted": "_internal.adr_engine.cli",
+    "_parse_cli_invariants": "_internal.adr_engine.cli",
     "_parse_max_loc_bounds": "_internal.adr_engine.invariants",
     "_parse_py_entry": "_internal.adr_engine.invariants",
-    "_run_cli_main": "_internal.adr_engine.invariants",
+    "_run_cli_main": "_internal.adr_engine.cli",
     "_scan_dir_into_map": "_internal.adr_engine.invariants",
     "_scandir_sorted": "_internal.adr_engine.invariants",
-    "_validate_adr_lane_id": "_internal.adr_engine.invariants",
+    "_validate_adr_lane_id": "_internal.adr_engine.cli",
     "evaluate_adr_invariants": "_internal.adr_engine.invariants",
 }
 
@@ -104,7 +104,7 @@ def __getattr__(name: str) -> Any:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entrypoint CLI pure-stdlib per Dual-Track ADR Engine."""
-    from _internal.adr_engine.invariants import main as _main_impl
+    from _internal.adr_engine.cli import main as _main_impl
 
     return _main_impl(argv)
 

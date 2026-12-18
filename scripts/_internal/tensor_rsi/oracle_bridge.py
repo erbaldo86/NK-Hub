@@ -48,36 +48,13 @@ def load_rsi_v4_config(workspace_root: Optional[Union[str, Path]] = None) -> Dic
     return out
 
 
-def _wilson_lcb(successes: float, trials: float, z: float = 1.96) -> float:
-    if trials <= 0.0 or successes < 0.0:
-        return 0.0
-    p_hat, z2 = max(0.0, min(1.0, successes / trials)), z * z
-    rad = z * math.sqrt((p_hat * (1.0 - p_hat) / trials) + (z2 / (4.0 * trials * trials)))
-    return max(0.0, min(1.0, (p_hat + z2 / (2.0 * trials) - rad) / (1.0 + z2 / trials)))
-
-
-def _verified_entries(history: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
-    return [r for r in history if int(bool(r.get("dry_run", 0))) == 0 and int(r.get("deception_gaming_count", r.get("gaming", 0))) == 0]
-
-
-def compute_hgm_cmp_score(
-    history: Sequence[Mapping[str, Any]], *, decay_alpha: float = 0.7, min_cmp_graduation: float = 0.85, min_graduation_successes: int = 3, wilson_z: float = 1.0,
-) -> Tuple[float, int, bool]:
-    """Calcola HGM Metaproductivity (CMP) recency-weighted con Wilson LCB e soglia graduazione."""
-    if not (verified := _verified_entries(history)):
+def _deterministic_pass_rate(history: Sequence[Mapping[str, Any]], *, min_graduation_successes: int = 3) -> Tuple[float, int, bool]:
+    verified = [r for r in history if int(bool(r.get("dry_run", 0))) == 0 and int(r.get("deception_gaming_count", r.get("gaming", 0))) == 0]
+    if not verified:
         return 0.0, 0, False
-    alpha, eff_z = max(0.05, min(0.99, safe_finite_float(decay_alpha, 0.7))), max(0.5, min(3.0, safe_finite_float(wilson_z, 1.0)))
-    w_sum = w_rew = 0.0
-    successes, n_ver = 0, len(verified)
-    for idx, rec in enumerate(verified):
-        acc = bool(rec.get("accepted"))
-        successes += int(acc)
-        rew = max(0.0, min(1.0, safe_finite_float(rec.get("reward"), 1.0 if acc else 0.0)))
-        w = alpha ** max(0, (n_ver - 1) - idx)
-        w_sum, w_rew = w_sum + w, w_rew + w * rew
-    weighted_r = (w_rew / w_sum) if w_sum > 0.0 else 0.0
-    cmp_val = round(max(0.0, min(1.0, 0.6 * weighted_r + 0.4 * _wilson_lcb(float(successes), float(n_ver), z=eff_z))), 6)
-    return cmp_val, successes, (successes >= max(1, int(min_graduation_successes)) and cmp_val >= float(min_cmp_graduation))
+    successes = sum(1 for rec in verified if bool(rec.get("accepted")))
+    rate = round(float(successes) / float(len(verified)), 6)
+    return rate, successes, (successes >= max(1, int(min_graduation_successes)) and rate >= 0.85)
 
 
 def evaluate_rsi_gate_1_pre_wave(
@@ -122,19 +99,16 @@ def evaluate_rsi_gate_2_intra_wave(
 def evaluate_rsi_gate_3_post_mission(
     history: Sequence[Mapping[str, Any]], *, accepted: bool, workspace_root: Optional[Union[str, Path]] = None,
 ) -> RSIV4GateVerdict:
-    """Gate 3 Post-Missione HGM CMP: graduazione clade o attivazione Reflexion."""
+    """Gate 3 Post-Missione deterministico: verifica esito o attivazione Reflexion."""
     cfg = load_rsi_v4_config(workspace_root)["gate_3_post_mission_hgm"]
     if not bool(cfg.get("enabled", True)):
         return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=bool(accepted), action="PROCEED", rationale="Gate 3 disabilitato da config.")
-    cmp_val, successes, grad_ok = compute_hgm_cmp_score(
-        history, decay_alpha=float(cfg.get("cmp_decay_alpha", 0.7)), min_cmp_graduation=float(cfg.get("min_cmp_graduation", 0.85)),
-        min_graduation_successes=int(cfg.get("min_graduation_successes", 3)), wilson_z=float(cfg.get("cmp_wilson_z", 1.0)),
-    )
+    rate, successes, grad_ok = _deterministic_pass_rate(history, min_graduation_successes=int(cfg.get("min_graduation_successes", 3)))
     if not accepted:
-        return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=False, action="RECORD_REFLEXION", cmp_score=cmp_val, rationale=f"Episodio respinto (CMP={cmp_val}): registra Reflexion.")
+        return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=False, action="RECORD_REFLEXION", cmp_score=rate, rationale=f"Episodio respinto (rate={rate}): registra Reflexion.")
     if grad_ok:
-        return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=True, action="GRADUATE_CLADE", cmp_score=cmp_val, rationale=f"Clade idonea alla graduazione (CMP={cmp_val}, ok={successes}).")
-    return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=True, action="PROCEED", cmp_score=cmp_val, rationale=f"Post-Mission Gate 3 superato (CMP={cmp_val}, ok={successes}).")
+        return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=True, action="GRADUATE_CLADE", cmp_score=rate, rationale=f"Soglia superata (rate={rate}, ok={successes}).")
+    return RSIV4GateVerdict(stage="RSI_GATE_3_POST_MISSION", passed=True, action="PROCEED", cmp_score=rate, rationale=f"Post-Mission Gate 3 superato (rate={rate}, ok={successes}).")
 
 
 def _sanitize_cli_arg(value: str, max_len: int) -> str:

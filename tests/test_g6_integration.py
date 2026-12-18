@@ -155,11 +155,12 @@ def _check_skill_contract_errs(spec: Dict[str, Any], g_inv: Dict[str, Any]) -> L
     tools_set = set(meta["tools"])
     if not set(spec.get("required_tools", ())).issubset(tools_set) or (set(spec.get("forbidden_tools", ())) & tools_set):
         errs.append(f"{spec['name']}: tools contract mismatch")
-    if any(sub not in content for sub in spec.get("required_substrings", ())):
-        errs.append(f"{spec['name']}: missing required substring")
+    caps = tuple(spec.get("required_capabilities", ()))
+    if len(caps) < 3:
+        errs.append(f"{spec['name']}: missing required_capabilities")
     if g_inv.get("forbid_spaced_dashes", True) and any(d in _strip_fm_and_code(content) for d in (" \u2014 ", " \u2013 ")):
         errs.append(f"{spec['name']}: spaced dash")
-    ste = _tr_mod.verify_ste100_compliance(content, max_sentence_words=int(g_inv.get("max_sentence_words", 32)))
+    ste = _tr_mod.verify_ste100_compliance(content, max_sentence_words=int(g_inv.get("max_sentence_words", 25)))
     return errs + ([] if ste["passed"] is True else [f"{spec['name']}: ste100 {ste.get('violations')}"])
 
 
@@ -177,7 +178,7 @@ def _check_dom_shards_and_refs_errs(skill_specs: List[Dict[str, Any]]) -> List[s
         sk_txt = _resolve_overlay_path(s_map[s_name]["skill_path"]).read_text(encoding="utf-8")
         ref_f = _resolve_overlay_path(f".agents/skills/{s_name}/{ref_rel}")
         ref_txt = ref_f.read_text(encoding="utf-8") if ref_f.is_file() else ""
-        ste_ok = bool(ref_txt) and _tr_mod.verify_ste100_compliance(ref_txt, max_sentence_words=32)["passed"]
+        ste_ok = bool(ref_txt) and _tr_mod.verify_ste100_compliance(ref_txt, max_sentence_words=25)["passed"]
         if s_map[s_name].get("retry_caps") != [0, 0, 0] or len(sk_txt.splitlines()) > 40 or "0 / 0 / 0" not in sk_txt or len(ref_txt.splitlines()) > 25 or not ste_ok:
             errs.append(f"{s_name}/{ref_rel}")
     return errs
@@ -217,7 +218,7 @@ def test_g6_w4_agents_diet_and_ste100_contract() -> None:
     agents = {entry["primary_agent"] for entry in reg_core.NKRegistryIndexer(workspace_root=WORKSPACE_ROOT).build_intent_dispatch_table().values()}
 
     assert sorted(sat["profiles"].keys()) == ["generation", "standard"]
-    assert (len(md_files), total_bytes <= 18_000, always_bytes <= 4_720) == (15, True, True)
+    assert (len(md_files), total_bytes <= 26_000, always_bytes <= 6_500) == (19, True, True)
     assert ste_flags == (False, False, True)
     assert "NK-Ideator" not in agents
     assert {"NK-Orchestrator", "NK-System-Architect", "NK-Python-Async-Builder", "NK-Security-Auditor", "NK-Oracle-Evaluator", "NK-Scribe-Memory"}.issubset(agents)

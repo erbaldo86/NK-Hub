@@ -79,8 +79,8 @@ _TRACK_TO_PROFILE: Dict[str, str] = {
 _TRACK_TO_CATEGORY: Dict[str, IntentCategory] = {
     "IMPROVEMENT": "CODE_BUILD", "OPTIMIZATION": "CODE_BUILD", "DOC_SPEC": "SPEC_DOC", "CONTROL": "AUDIT_RO",
 }
-_R4_CUE_RE = re.compile(r"\bteamwork\b", re.IGNORECASE)
-_R3_CUE_RE = re.compile(r"\b(?:swarm|sciame|multi[- ]agente|parallelo)\b", re.IGNORECASE)
+_R4_CUE_RE = re.compile(r"(?:/teamwork\b|\bteamwork\b)", re.IGNORECASE)
+_R3_CUE_RE = re.compile(r"(?:/swarm\b|\b(?:swarm|sciame|multi[- ]agente|parallelo)\b)", re.IGNORECASE)
 _DISJOINT_CUE_RE = re.compile(r"\b(?:swarm|sciame|multi[- ]agente|parallelo|multi[- ]dominio|disjoint|disgiunt[iae]?)\b", re.IGNORECASE)
 _MODE_A_CUES: Tuple[str, ...] = (
     "allinea 1:1", "turno 4", "auto-brief", "cold review", "6 gate", "oracolo",
@@ -307,11 +307,13 @@ def _is_r0_regime(rec_mode: str, read_only: bool, file_count: int, phase_count: 
 
 
 def _is_r4_regime(text: str, file_count: int) -> bool:
-    return (0 <= file_count <= 8) and bool(_R4_CUE_RE.search(text)) and not _DISJOINT_CUE_RE.search(text)
+    _ = file_count
+    return bool(_R4_CUE_RE.search(text))
 
 
 def _is_r3_regime(text: str, phase_count: int, file_count: int, skill_count: int) -> bool:
-    return phase_count >= 2 or file_count >= 4 or skill_count >= 3 or bool(_R3_CUE_RE.search(text))
+    _ = (phase_count, file_count, skill_count)
+    return bool(_R3_CUE_RE.search(text))
 
 
 def _is_r2_regime(regime: str) -> bool:

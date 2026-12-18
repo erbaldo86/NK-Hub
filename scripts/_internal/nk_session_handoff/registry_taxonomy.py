@@ -60,7 +60,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "description": "Esegue audit SAST/AppSec/DAST in sola lettura, diagnosi SBFL Ochiai e convergenza Tensor-RSI.",
         "primary_skill": "NK-Security-Auditor",
         "skills": ["NK-Security-Auditor", "NK-Oracle-Evaluator"],
-        "scripts": ["ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_convergence_engine.py", "nk_transcript_tools.py", "nk_appsec_doctor.py"],
+        "scripts": ["ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_loop.py", "rsi_convergence_engine.py", "nk_transcript_tools.py", "nk_appsec_doctor.py"],
         "keywords": ["audit", "security", "sicurezza", "sast", "dast", "appsec", "sandbox", "stress", "oracle", "valuta", "bug", "diagnosi", "rca", "sbfl", "ochiai", "rsi", "convergenza", "ast_guard", "exploit", "vulnerabilita", "test_grid", "grid-7", "gardener", "tia"],
     },
     "DOM-05": {

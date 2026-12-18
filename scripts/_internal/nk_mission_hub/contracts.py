@@ -22,16 +22,14 @@ EVENT_TYPES: FrozenSet[str] = frozenset({
     "NODE_REPLANNED", "STALL_DETECTED", "TARGETED_REPLAN", "ESCALATE_MODEL_PRO", "BUDGET_WARN", "BUDGET_HALT",
 })
 ALLOWLISTED_ROLES: FrozenSet[str] = frozenset({
-    "NK-Builder-Agent", "NK-Specifier-Agent", "NK-Arch-Specifier",
-    "NK-Security-DAST-Auditor", "NK-RSI-Auditor", "NK-Scribe-Agent", "Orchestrator-Direct", "teamwork",
+    "NK-Builder-Agent", "NK-Specifier-Agent", "NK-RSI-Auditor", "NK-Scribe-Agent", "Orchestrator-Direct", "teamwork",
 })
 WORKFLOW_LEAF_AGENTS: FrozenSet[str] = frozenset({
-    "NK-Builder-Agent", "NK-Specifier-Agent", "NK-Arch-Specifier", "NK-Security-DAST-Auditor", "NK-RSI-Auditor", "NK-Scribe-Agent",
+    "NK-Builder-Agent", "NK-Specifier-Agent", "NK-RSI-Auditor", "NK-Scribe-Agent",
 })
 ALLOWLISTED_SKILLS: FrozenSet[str] = frozenset({
-    "NK-Orchestrator", "NK-Ideator", "NK-System-Architect", "NK-Python-Async-Builder",
-    "NK-Delta-Architect", "NK-Security-Auditor", "NK-Oracle-Evaluator",
-    "NK-Dynamic-Sandbox-StressTester", "NK-Bug-Diagnostic-Engine", "NK-Scribe-Memory", "NK-Agent-Instruction-Forge",
+    "NK-Orchestrator", "NK-System-Architect", "NK-Python-Async-Builder",
+    "NK-Security-Auditor", "NK-Oracle-Evaluator", "NK-Scribe-Memory",
 })
 FORBIDDEN_DYNAMIC_TOOLS: FrozenSet[str] = frozenset({
     "invoke_subagent", "define_subagent", "swarm", "call_mcp_tool", "mcp", "run_workflow",

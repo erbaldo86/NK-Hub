@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -218,7 +220,7 @@ def _collect_structural_loc_violations(py_items: Sequence[Tuple[Any, str, str]])
     return [v for py_file, _pre, code in py_items for v in check_script_max_loc(code, py_file.as_posix() if hasattr(py_file, "as_posix") else str(py_file))]
 
 
-def collect_test_audit_violations(py_items: Sequence[Tuple[Any, str, str]]) -> List[QualityDiffViolation]:
+def collect_test_audit_violations(py_items: Sequence[Tuple[Any, str, str]], *, external_app: bool = False) -> List[QualityDiffViolation]:
     """Esegue audit Anti-Goodhart/Anti-Megatest incondizionato su tutti i file tests/**/test_*.py."""
     from _internal.ast_guard_validator.validator import parse_ast_cached
 
@@ -231,7 +233,7 @@ def collect_test_audit_violations(py_items: Sequence[Tuple[Any, str, str]]) -> L
         if err is not None or tree is None:
             out.append(_syntax_error_violation(rel, err, "SyntaxError"))
             continue
-        out.extend(check_test_file_anti_megatest(tree, code, rel))
+        out.extend(check_test_file_anti_megatest(tree, code, rel, external_app=external_app))
     return out
 
 
@@ -504,6 +506,35 @@ def _parse_delta_trees(pre_code: str, post_code: str) -> Optional[Tuple[ast.AST,
     return None if (pre_err is not None or post_err is not None or pre_tree is None or post_tree is None) else (pre_tree, post_tree)
 
 
+def check_indent_golfing(code: str, target_file: str = "<target>") -> List[QualityDiffViolation]:
+    """Segnala QD-INDENT-GOLFING per indentazione non multipla di 4 spazi o multi-statement con ';' su una riga."""
+    if not code.strip():
+        return []
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except (tokenize.TokenError, IndentationError):
+        return []
+    viols: List[QualityDiffViolation] = []
+    seen: Set[Tuple[int, str]] = set()
+    _skip = {tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.ENDMARKER, tokenize.DEDENT}
+    for idx, tok in enumerate(toks):
+        ln = tok.start[0]
+        if tok.type == tokenize.INDENT:
+            width = len(tok.string.replace("\t", "    "))
+            if width % 4 != 0 and (ln, "indent") not in seen:
+                seen.add((ln, "indent"))
+                viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=ln, severity="MEDIUM", message=f"Non-PEP8 indentation ({width} spaces, must be multiple of 4)."))
+        elif tok.type == tokenize.OP and tok.string == ";":
+            for nxt in toks[idx + 1 :]:
+                if nxt.start[0] != ln or nxt.type in (tokenize.NEWLINE, tokenize.NL, tokenize.ENDMARKER):
+                    break
+                if nxt.type not in _skip and (ln, "semi") not in seen:
+                    seen.add((ln, "semi"))
+                    viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=ln, severity="MEDIUM", message="Multiple statements packed with ';' on a single line."))
+                    break
+    return viols
+
+
 def check_python_quality_diff(pre_code: str, post_code: str, target_file: str = "<target>") -> List[QualityDiffViolation]:
     """Confronta le metriche AST pre/post applicando Anti-Megatest sui test canonici Grid-7 e QD-HOST-COUPLING."""
     if pre_code == post_code or (res := _parse_diff_trees_or_error(pre_code, post_code, target_file))[0] is None:
@@ -519,6 +550,7 @@ def check_python_quality_diff(pre_code: str, post_code: str, target_file: str = 
         violations.extend(check_test_file_anti_megatest(post_tree, post_code, target_file, exemptions=("tests/test_g6_integration.py::test_skill_evals_golden_set_and_contracts",)))
     violations.extend(find_host_coupling_violations(pre_code, post_code, target_file, pre_tree=pre_tree, post_tree=post_tree))
     violations.extend(check_script_max_loc(post_code, target_file))
+    violations.extend(check_indent_golfing(post_code, target_file))
     return violations
 
 

@@ -387,7 +387,7 @@ def test_g1_trsi_misc_schemas_and_mcp_cli_helpers(tmp_path: Path) -> None:
     """[C-018][C-074] Copre schemas/mat/cwb helpers e CLI/worker stdlib nk_sovereign_mcp."""
     _, mcp_m_u = _get_cli_mods()
     assert (tr_sch.next_ledger_prev_hash(Path("no_such_ledger.jsonl"), lambda _p: None, RuntimeError), "profiles" in tr_sch._cached_read_v3("", -1, "", -1)) == ("0" * 64, True)
-    assert (bool(_cap_exc(tr_sch.check_state_cas, Path(__file__), 1, "S1", None, lambda _s: {"closed": False}, RuntimeError)), tr_sch.beta_quantile_bisect(lambda _a, _b, x: x, 0.0, 0.0, tr_auth.safe_finite_float)) == (True, 0.0)
+    assert bool(_cap_exc(tr_sch.check_state_cas, Path(__file__), 1, "S1", None, lambda _s: {"closed": False}, RuntimeError))
     assert (tr_mat._prune_empty_parent_dirs(Path("no_such_mat_dir/sub/f.py"), Path("no_such_mat_dir")), tr_mat._cleanup_created_staging_targets(Path("no_such_mat_dir"), [], {})) == (None, None)
     probe_hub_p = Path("C:/Antigravity/NK_Hub") if sys.platform == "win32" else Path("/opt/NK_Hub")
     assert (mcp_m_u._is_strict_tempdir_stdlib(probe_hub_p), len(mcp_m_u._repo_h12_stdlib(probe_hub_p))) == (False, 12)
@@ -425,8 +425,55 @@ def test_g1_tensor_rsi_oracle_hgm_cmp_and_ro(tmp_path: Path, monkeypatch: pytest
     cnts = tr_ora._derive_repo_counts(ws)
     assert (snap.g_hard, snap.f_holdout >= 3, snap.twin_parity_ok) == (0, True, False)
     assert math.isclose(snap_skip.secondary.v_eff, 0.5, rel_tol=1e-6)
-    assert (tr_ora.compute_hgm_cmp_score(grad_h)[2], tr_ora.compute_hgm_cmp_score([{"accepted": False, "reward": 0.1}])[2]) == (True, False)
-    assert (tr_ora._sanitize_cli_arg("-bad\x00cmd", 10), tr_ora._wilson_lcb(0, 0), cnts[0] >= 1, cnts[1] >= 1) == ("r_-bad cmd", 0.0, True, True)
+    assert (tr_ora._deterministic_pass_rate(grad_h)[2], tr_ora._deterministic_pass_rate([{"accepted": False, "reward": 0.1}])[2]) == (True, False)
+    assert (tr_ora._sanitize_cli_arg("-bad\x00cmd", 10), cnts[0] >= 1, cnts[1] >= 1) == ("r_-bad cmd", True, True)
+
+
+def test_g1_wave2_rsi_loop_ochiai_heal_and_blind_panel(tmp_path: Path) -> None:
+    """Verifica scripts/rsi_loop.py (--check-gate, --mode loop, panel) e run_ochiai_heal_step <= 3 retry."""
+    import rsi_loop as rl
+    from _internal.healing_snapshot_rollback import HealingSnapshotManager, run_ochiai_heal_step
+
+    ws = tmp_path / "ws_rsi_loop"
+    (ws / "scripts").mkdir(parents=True)
+    tgt = ws / "scripts" / "mod_a.py"
+    tgt.write_text("X = 1\n", encoding="utf-8")
+
+    empty_g = rl.run_check_gate(ws, components_override=[])
+    assert empty_g["passed"] is False and empty_g["g_hard"] == 0 and "empty_measured_components" in empty_g["failed_components"]
+
+    gate_ok = rl.run_check_gate(ws)
+    assert gate_ok["passed"] is True and gate_ok["g_hard"] == 1 and "adr_invariants" in gate_ok["measured_components"]
+
+    mgr = HealingSnapshotManager(repo_root=ws)
+    sid = mgr.create_snapshot([tgt])
+    tgt.write_text("X = 999\n", encoding="utf-8")
+    recs = [
+        {"test_id": "t1", "passed": False, "executed_statements": ["mod_a.py:1", "mod_a.py:2"]},
+        {"test_id": "t2", "passed": True, "executed_statements": ["mod_a.py:1"]},
+    ]
+    attempts: Dict[str, int] = {}
+    r1 = run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
+    assert not r1["halted"] and r1["top3_suspects"][0]["location"] == "mod_a.py:2" and len(r1["capsule"]) < 1800
+    for _ in range(3):
+        r_last = run_ochiai_heal_step(ws, ["t1"], recs, error_signature="AssertionError: x", attempt_counts=attempts, max_retries=3, snapshot_mgr=mgr, snapshot_id=sid)
+    assert r_last["halted"] is True and r_last["status"] == "CIRCUIT_OPEN" and r_last["rolled_back"] is True
+    assert tgt.read_text(encoding="utf-8") == "X = 1\n"
+
+    bad_agg = rl.run_aggregate_panel(ws, [])
+    assert bad_agg["passed"] is False and not bad_agg["quorum_met"]
+    r1_p, r2_p = tmp_path / "rev1.json", tmp_path / "rev2.json"
+    ok_verdict = {"verdict": "PASS", "blocking_count": 0, "findings": [], "confidence": 0.9}
+    r1_p.write_text(json.dumps(ok_verdict), encoding="utf-8")
+    r2_p.write_text(json.dumps(ok_verdict), encoding="utf-8")
+    ok_agg = rl.run_aggregate_panel(ws, [str(r1_p), str(r2_p)])
+    assert ok_agg["passed"] is True and ok_agg["panel_verdict"] == "PASS"
+
+    (ws / ".git").mkdir()
+    loop_res = rl.run_bounded_loop(ws, max_iters=2, target_files=["scripts/mod_a.py"], step_fn=lambda _i: {"tokens_used": 100})
+    assert loop_res["passed"] is True and loop_res["iterations"] == 1
+    assert rl.run_prepare_panel(ws)["quorum_required"] == 2
+    assert rl.run_record_telemetry(ws, verdict="PASS")["passed"] is True
 
 
 def test_g1_tensor_rsi_v4_gates_and_reflexion(tmp_path: Path) -> None:
@@ -1355,7 +1402,7 @@ def test_g1_mission_hub_contracts_ledger_and_cli(
         ("record", ["--mission-id", "m_g1_mh", "--input", json.dumps({"node_id": "n1", "status": "FAILED", "error_sig": "E1", "tokens_used": 10, "summary": "fail"}), "--json"]),
         ("stall-check", ["--mission-id", "m_g1_mh", "--input", json.dumps({"failed_node_id": "n1", "persist": True}), "--json"]),
         ("emit-workflow", ["--mission-id", "m_g1_mh", "--json"]),
-        ("factory-spec", ["--input", json.dumps({"name": "NK-Dyn-W", "role_description": "d", "skill": "NK-Delta-Architect", "tools": ["read_file"], "graduation_criteria": ["ok"]}), "--json"]),
+        ("factory-spec", ["--input", json.dumps({"name": "NK-Dyn-W", "role_description": "d", "skill": "NK-Python-Async-Builder", "tools": ["read_file"], "graduation_criteria": ["ok"]}), "--json"]),
     )]
     capsys.readouterr()
     assert (mh_init.validate_mission_brief(brief)["valid"], j_flag) == (True, True)

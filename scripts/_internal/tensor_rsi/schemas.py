@@ -322,7 +322,6 @@ _DEFAULT_V3_CONFIG: Dict[str, Any] = {
         {"id": "O4", "name": "ISOLATED_SUBAGENT_SLICE", "tracks": ["CODE_TRACK"]},
         {"id": "OD", "name": "OP_DOC_ALIGN", "tracks": ["DOC_TRACK"]},
     ],
-    "bandit": {"cold_max_n": 12, "warm_max_n": 30, "decay_gamma": 0.92, "prior_strength_m0": 4.0, "ucb_cold_c": 0.25, "brier_circuit_breaker": 0.25, "mae_circuit_breaker": 0.35, "pareto_archive_max": 12, "flaky_rerun_count": 3},
     "gate_rules": {
         "GATE_1_SCOPE": {"order": 1, "fail_closed": True}, "GATE_2_CODE_GROUNDING": {"order": 2, "fail_closed": True},
         "GATE_3_BRIEF_GROUNDING": {"order": 3, "fail_closed": True}, "GATE_4_PRESERVATION": {"order": 4, "fail_closed": True},
@@ -381,35 +380,6 @@ def get_model_tier_maps(workspace_root: Optional[Union[str, Path]] = None) -> Tu
             for prof in spec.get("profiles", ()):
                 p_map[str(prof).strip().lower()] = str(tier_name)
     return p_map, caps
-
-def get_bandit_config(workspace_root: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
-    return dict(load_tensor_v3_config(workspace_root).get("bandit", _DEFAULT_V3_CONFIG["bandit"]))
-
-def pareto_add_node(
-    entries: List[Dict[str, Any]], entry: Dict[str, Any], max_size: int,
-    niche_fn: Callable[[int, int], Tuple[int, int]], sec_fn: Callable[[Any], Tuple[float, ...]],
-    dom_fn: Callable[[Tuple[float, ...], Tuple[float, ...]], bool], safe_float_fn: Callable[[Any, float], float],
-) -> Optional[List[Dict[str, Any]]]:
-    if int(entry.get("g_hard", 0)) != 1:
-        return None
-    fc, dcc = int(entry.get("file_count", 1)), int(entry.get("delta_cc", 0))
-    q_val, sec_t = safe_float_fn(entry.get("q_v2"), 0.0), sec_fn(entry.get("secondary"))
-    fp_key, obj_vec = (fc, dcc), (q_val, *sec_t)
-    node = {**entry, "niche": niche_fn(fc, dcc), "fp_key": fp_key, "obj_vec": obj_vec, "score": (q_val, sum(sec_t))}
-    kept = [e for e in entries if e.get("state_hash") != node.get("state_hash")]
-    if any(e.get("fp_key") == fp_key and dom_fn(tuple(e["obj_vec"]), obj_vec) for e in kept):
-        return None
-    return ([e for e in kept if not (e.get("fp_key") == fp_key and dom_fn(obj_vec, tuple(e["obj_vec"])))] + [node])[:max_size + 1]
-
-def beta_quantile_bisect(betainc_fn: Callable[[float, float, float], float], successes: float, trials: float, safe_float_fn: Any, q: float = 0.10) -> float:
-    s, n = safe_float_fn(successes, -1.0), safe_float_fn(trials, -1.0)
-    if n <= 0.0 or s < 0.0:
-        return 0.0
-    a, b, lo, hi = max(0.5, 0.5 + min(s, n)), max(0.5, 0.5 + max(0.0, n - s)), 0.0, 1.0
-    for _ in range(52):
-        mid = 0.5 * (lo + hi)
-        lo, hi = (mid, hi) if betainc_fn(a, b, mid) < q else (lo, mid)
-    return round(max(0.0, min(1.0, 0.5 * (lo + hi))), 6)
 
 def write_new_key_exclusive(resolved: Path, secret_bytes: bytes, atomic_fn: Any, exc_cls: Any) -> bytes:
     resolved.parent.mkdir(parents=True, exist_ok=True)

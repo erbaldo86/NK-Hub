@@ -511,6 +511,6 @@ def compute_fitness(defects: RSIDefectVector, delta_k: Optional[int] = None, pro
     return round(min(q_val, 49.9) if defects.unmeasured_components else q_val, 4)
 
 
-def verify_ste100_compliance(text: str, max_sentence_words: int = 32) -> Dict[str, Any]:
+def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[str, Any]:
     """Verifica la conformita ASD-STE100 delegando al modulo SSOT nk_transcript_tools."""
     return get_ste100_validator()(text, max_sentence_words=max_sentence_words)

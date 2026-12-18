@@ -62,19 +62,62 @@ def test_w3a_append_only_transition_and_tier_a8(tmp_path: Path) -> None:
     s1, _ = _write_two_adrs(tmp_path, invs=({"type": "require_file", "path": "README.md"},))
     info_s2, _ = adr_engine.build_adr_entry_markdown(s1, title="Note", decision="Info only.", date="2026-12-11")
     tr_ok = adr_engine.verify_append_only_transition(s1, s1 + "\n" + info_s2)
-    assert (tr_ok["valid"], tr_ok["append_only"], tr_ok["tier_a_eligible"]) == (True, True, True)
+    assert (tr_ok["valid"], tr_ok["append_only"], tr_ok["tier_a_eligible"], tr_ok["tier_b_eligible"]) == (True, True, False, False)
     tr_edit = adr_engine.verify_append_only_transition(s1, s1.replace("Base Policy", "Edited") + "\n" + info_s2)
-    assert (tr_edit["append_only"], tr_edit["tier_a_eligible"]) == (False, False)
+    assert (tr_edit["append_only"], tr_edit["tier_a_eligible"], tr_edit["tier_b_eligible"]) == (False, False, False)
     inv_s2, _ = adr_engine.build_adr_entry_markdown(
         s1, title="New Inv", decision="Lock.", date="2026-12-11", invariants=[{"type": "max_loc", "limit": 500}],
     )
     tr_inv = adr_engine.verify_append_only_transition(s1, s1 + "\n" + inv_s2)
-    assert (tr_inv["valid"], tr_inv["touches_invariants"], tr_inv["tier_a_eligible"]) == (True, True, False)
+    assert (tr_inv["valid"], tr_inv["touches_invariants"], tr_inv["tier_a_eligible"], tr_inv["tier_b_eligible"]) == (True, True, False, True)
     sup_s2, _ = adr_engine.build_adr_entry_markdown(
         s1, title="Drop Inv", decision="Supersede.", date="2026-12-11", supersedes=["ADR-0001"],
     )
     tr_sup = adr_engine.verify_append_only_transition(s1, s1 + "\n" + sup_s2)
-    assert (tr_sup["valid"], tr_sup["touches_invariants"], tr_sup["tier_a_eligible"]) == (True, True, False)
+    assert (tr_sup["valid"], tr_sup["touches_invariants"], tr_sup["tier_a_eligible"], tr_sup["tier_b_eligible"]) == (True, True, False, False)
+
+
+def test_w3a_wave2_new_invariants_empty_reject_and_qd_indent_golfing(tmp_path: Path) -> None:
+    """Verifica 4 nuovi invarianti ADR, reject invariants:[] >40, MADR-Lite e QD-INDENT-GOLFING."""
+    from _internal.ast_guard_validator import check_indent_golfing
+    from _internal.ast_guard_validator.cli_helpers import _build_cli_parser, _run_quality_and_scope_checks
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("import pkg.b\ndef fn_ok():\n    return 1\n", encoding="utf-8")
+    (tmp_path / "pkg" / "b.py").write_text("import pkg.a\n", encoding="utf-8")
+    (tmp_path / "cab").mkdir()
+    (tmp_path / "cab" / "c.py").write_text("import _internal.x\n", encoding="utf-8")
+    invs = [
+        {"type": "max_package_loc", "scope_glob": "pkg/**/*.py", "limit": 2},
+        {"type": "forbid_import_cycle", "scope_glob": "pkg/**/*.py"},
+        {"type": "forbid_layer_dep", "from_glob": "cab/**", "to_module": "_internal"},
+        {"type": "require_symbol", "path": "pkg/a.py", "symbol": "missing_sym"},
+    ]
+    s1, _ = adr_engine.build_adr_entry_markdown("", title="New4", decision="Enforce 4 invariants.", date="2026-12-18", invariants=invs)
+    (tmp_path / "DECISIONS.md").write_text(s1, encoding="utf-8")
+    viols = adr_engine.evaluate_adr_invariants(tmp_path)
+    assert len(viols) == 4
+    (tmp_path / "pkg" / "b.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "cab" / "c.py").write_text("X = 2\n", encoding="utf-8")
+    s_ok, _ = adr_engine.build_adr_entry_markdown("", title="Pass4", decision="OK.", date="2026-12-18", invariants=[
+        {"type": "max_package_loc", "scope_glob": "pkg/**/*.py", "limit": 20},
+        {"type": "forbid_import_cycle", "scope_glob": "pkg/**/*.py"},
+        {"type": "forbid_layer_dep", "from_glob": "cab/**", "to_module": "_internal"},
+        {"type": "require_symbol", "path": "pkg/a.py", "symbol": "fn_ok"},
+    ])
+    (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
+    assert adr_engine.evaluate_adr_invariants(tmp_path) == []
+    assert adr_engine.main(["--append", "--id", "ADR-0041", "--title", "Empty", "--decision", "Opzioni: A vs B. Conseguenze: nessuna. Revisit-If: mai", "--root", str(tmp_path), "--json"]) == 2
+    assert adr_engine.main(["--verify", "--check-invariants", "--strict-invariants", "--root", str(tmp_path), "--json"]) == 0
+    s_empty_41, _ = adr_engine.build_adr_entry_markdown("", title="Empty41", decision="Void", date="2026-12-18", adr_id="ADR-0041")
+    (tmp_path / "DECISIONS.md").write_text(s_empty_41, encoding="utf-8")
+    assert any("invariants: []" in v["message"] for v in adr_engine.evaluate_adr_invariants(tmp_path, require_invariants_after_id=0)) or len(adr_engine.evaluate_adr_invariants(tmp_path)) == 1
+    (tmp_path / "DECISIONS.md").write_text(s_ok, encoding="utf-8")
+    assert len(check_indent_golfing("def f():\n x = 1; y = 2\n", "a.py")) == 2
+    assert check_indent_golfing("def f():\n    s = 'x; y'\n    return s\n", "a.py") == []
+    ns = _build_cli_parser().parse_args(["--quality-diff", "--allow-expansion", "--json"])
+    qvs, blk = _run_quality_and_scope_checks(ns, [(tmp_path / "pkg" / "b.py", "def f():\n    return 1\n", "def f(a,b,c):\n    if a and b:\n        if c:\n            return 1\n    return 0\n")], [tmp_path], tmp_path)
+    assert isinstance(qvs, list) and blk == 0 and any(v.rule_id == "QD-CC-REGRESSION" and v.severity == "LOW" for v in qvs)
 
 
 def test_w3a_invariants_forbid_import_and_path(tmp_path: Path) -> None:
@@ -122,9 +165,11 @@ def test_w3a_invariants_require_file_max_loc_and_supersede(tmp_path: Path) -> No
     summary = adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(15))
     prop_sec, _ = adr_engine.build_adr_entry_markdown("", title="Draft", status="PROPOSED", decision="Pending", date="2026-12-13")
     assert adr_engine.build_adr_passive_summary("") == ""
-    assert (summary.index("ADR-0015:") < summary.index("ADR-0009:") < summary.index("ADR-0001:"), "ADR-0002:" in summary) == (True, False)
+    assert (summary.index("ADR-0015:") < summary.index("ADR-0011:"), "ADR-0002:" in summary, "ADR-0009:" in summary) == (True, False, False)
+    full_summary = adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(15), max_recent=0)
+    assert (full_summary.index("ADR-0015:") < full_summary.index("ADR-0009:") < full_summary.index("ADR-0001:"), "ADR-0002:" in full_summary) == (True, False)
     assert (" | " in adr_engine.build_adr_passive_summary(_make_w3a_passive_chain(4), max_body_chars=0), adr_engine.build_adr_passive_summary("# ADR\nraw")) == (False, "# ADR\nraw")
-    assert ("Draft" in adr_engine.build_adr_passive_summary(prop_sec), adr_engine.GENESIS_SHA256, "forbid_import" in adr_engine._INV_TYPES, "nonexistent_attr" not in dir(adr_engine)) == (True, "0" * 64, True, True)
+    assert ("Draft" in adr_engine.build_adr_passive_summary(prop_sec), adr_engine.GENESIS_SHA256, "forbid_import" in adr_engine._INV_TYPES, "max_package_loc" in adr_engine._INV_TYPES, "nonexistent_attr" not in dir(adr_engine)) == (True, "0" * 64, True, True, True)
 
 
 def test_w3a_prompt_injection_5layer_shield() -> None:
@@ -169,13 +214,14 @@ def test_w3a_tier_classifier_decisions_a8(tmp_path: Path) -> None:
     stg.mkdir(parents=True)
     s1, _ = adr_engine.build_adr_entry_markdown("", title="Init", decision="Info.", date="2026-12-11")
     (stg / "DECISIONS.md").write_text(s1, encoding="utf-8")
-    res_a = tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)
-    assert res_a["effective_tier"] == "TIER_A"
+    assert tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)["effective_tier"] == "TIER_C"
     (tmp_path / "DECISIONS.md").write_text(s1, encoding="utf-8")
+    s2_nontcb, _ = adr_engine.build_adr_entry_markdown(s1, title="Docs Inv", decision="Lock docs.", date="2026-12-11", invariants=[{"type": "require_file", "path": "nk_genome/PATCH_NOTES.md"}])
+    (stg / "DECISIONS.md").write_text(s1 + "\n" + s2_nontcb, encoding="utf-8")
+    assert tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)["effective_tier"] == "TIER_B"
     s2_inv, _ = adr_engine.build_adr_entry_markdown(s1, title="Inv", decision="Lock.", date="2026-12-11", invariants=[{"type": "max_loc", "limit": 600}])
     (stg / "DECISIONS.md").write_text(s1 + "\n" + s2_inv, encoding="utf-8")
-    res_c = tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)
-    assert res_c["effective_tier"] == "TIER_C"
+    assert tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)["effective_tier"] == "TIER_C"
     (stg / "DECISIONS.md").write_text(s1.replace("Info.", "Hacked"), encoding="utf-8")
     assert tc.classify_staging_tier(tmp_path, ["DECISIONS.md"], staging_dir=stg)["effective_tier"] == "TIER_C"
     assert tc.classify_staging_tier(tmp_path, ["DECISIONS.md"])["effective_tier"] == "TIER_C"

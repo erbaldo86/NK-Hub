@@ -489,7 +489,7 @@ def _is_confirm_grant_expired(eff_root: str, conv_id: str, state: Dict[str, Any]
 
 
 def _sync_lane_fields_to_state(gdata: Dict[str, Any], state: Dict[str, Any]) -> None:
-    pairs = (("execution_lane", "active_execution_lane"), ("adr_mode", "active_adr_mode"), ("effective_tier", "active_effective_tier"), ("mission_kind", "active_mission_kind"), ("ux_mode", "active_ux_mode"))
+    pairs = (("execution_lane", "active_execution_lane"), ("effective_tier", "active_effective_tier"), ("mission_kind", "active_mission_kind"), ("ux_mode", "active_ux_mode"))
     for src_k, dst_k in pairs:
         if isinstance(val := gdata.get(src_k), str) and val.strip():
             state[dst_k] = val.strip()

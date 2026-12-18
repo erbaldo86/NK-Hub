@@ -171,6 +171,13 @@ def finalize_ecosystem_verify_ext(
     violations: List[str], ste100_warnings: List[str], record_cls: Any, ts_now: int, *, lane_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Persiste la telemetria opzionale e costruisce il payload finale verify_ecosystem."""
+    if not measured_components:
+        status_str, passed = "FAIL", False
+        if "empty_measured_components" not in violations:
+            violations.append("empty_measured_components")
+    elif unmeasured_components:
+        status_str = "UNMEASURED" if status_str == "CONVERGED_OPTIMAL" else status_str
+        passed = False
     if persist_telemetry:
         engine.append_telemetry_record(record_cls(
             session_id=f"VERIFY-{ts_now}", iteration=0, mode="mode_a", defects=defects, delta_k=delta_k,
@@ -354,8 +361,12 @@ def _compute_ecosystem_q_v2(
     return _ev_attr("compute_fitness_v2", compute_fitness_v2)(defects, **kw)
 
 
-def _resolve_ecosystem_status_and_pass(unmeasured_components: List[str], violations: List[str], delta_k: int, fitness_q: float, checks: Dict[str, Any], q_v2_res: Dict[str, Any]) -> Tuple[str, bool]:
+def _resolve_ecosystem_status_and_pass(unmeasured_components: List[str], violations: List[str], delta_k: int, fitness_q: float, checks: Dict[str, Any], q_v2_res: Dict[str, Any], measured_components: Optional[List[str]] = None) -> Tuple[str, bool]:
     """Determina stato finale e booleano passed da G6 legacy e Q_v2."""
+    if measured_components is not None and not measured_components:
+        if "empty_measured_components" not in violations:
+            violations.append("empty_measured_components")
+        return "FAIL", False
     if unmeasured_components:
         return "UNMEASURED", False
     if violations or delta_k != 0 or fitness_q < 100.0 or not bool(checks["workspace_clean_hygiene"]["passed"]):
@@ -563,7 +574,7 @@ def verify_ecosystem_impl(
     )
     delta_k, fitness_q, real_state_hash = engine.compute_delta(defects, profile=canonical_profile), engine.compute_fitness(defects, profile=canonical_profile), engine.compute_files_state_hash(verified_files)
     q_v2_res = _compute_ecosystem_q_v2(root, canonical_profile, defects, checks, unmeasured_components, ste100_warnings, strict_verify=strict_verify, strict_unmeasured_gate=strict_unmeasured_gate, diff_aware=diff_aware, allowed_files=allowed_files, f_holdout=f_holdout, scope_creep_override=builder_defects.get("scope_creep"), lane_id=lane_id, staging_dir=staging_dir)
-    status_str, passed = _resolve_ecosystem_status_and_pass(unmeasured_components, violations, delta_k, fitness_q, checks, q_v2_res)
+    status_str, passed = _resolve_ecosystem_status_and_pass(unmeasured_components, violations, delta_k, fitness_q, checks, q_v2_res, measured_components=measured_components)
     out = finalize_ecosystem_verify_ext(engine, root, canonical_profile, defects, delta_k, fitness_q, real_state_hash, q_v2_res, status_str, passed, persist_telemetry, measured_components, unmeasured_components, checks, violations, ste100_warnings, RSIIterationRecord, int(time.time()), lane_id=lane_id)
     if lane_id is not None:
         out["lane_id"] = lane_id

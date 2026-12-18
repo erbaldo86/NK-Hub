@@ -473,7 +473,7 @@ def _is_ag_viol_exempt(
 
 
 def check_test_file_anti_megatest(
-    tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = ()
+    tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = (), *, external_app: bool = False,
 ) -> List[QualityDiffViolation]:
     """Applica le regole AST Anti-Megatest e Anti-Goodhart su funzioni test_* e classi Test*."""
     norm_t = str(target_file).replace("\\", "/")
@@ -485,14 +485,14 @@ def check_test_file_anti_megatest(
         sym for fn_node, sym_label in test_targets
         if _is_test_exempt(norm_t, short_t, sym := (sym_label if sym_label is not None else fn_node.name), exemptions)
     }
-    viols = [
+    viols = [] if external_app else [
         v
         for fn_node, sym_label in test_targets
         if (sym := sym_label if sym_label is not None else fn_node.name) not in exempt_syms
         for v in _evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, patch_helpers, sym_label)
     ]
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
-    for ag in collect_anti_goodhart_violations(tree, filename=target_file, rel_path=target_file, source_code=source_code):
+    for ag in collect_anti_goodhart_violations(tree, filename=target_file, rel_path=target_file, source_code=source_code, external_app=external_app):
         sym = str(ag.get("symbol_name") or "")
         if not (exemptions and _is_ag_viol_exempt(sym, norm_t, short_t, exemptions, exempt_syms, helper_callers)):
             viols.append(QualityDiffViolation(**ag))

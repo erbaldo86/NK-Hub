@@ -1,10 +1,10 @@
 ---
 trigger: glob
 globs: "**/*.py, **/tests/**"
-description: "Regole Win32 I/O, WAL, boundary, fe_shadow e pytest NVMe."
+description: "Regole Win32 I/O, WAL, boundary e pytest isolato su NVMe."
 ---
 # Windows, Boundary e Test NVMe
-* `[RULE-WIN32-ISOLATED-PYTEST]`: `pytest` su NVMe via `platform_runner.py --pytest-isolated` e `--cleanup-dev-servers`.
-* Usa `-B -u`, `reconfigure_streams()`, `batch <= 3`, SQLite WAL retry, `schedule()` (`[RULE-REACTIVE-SILENCE]`).
-* `tier_classifier.py` impone `RepoRole` (`TIER_A/B/C`); `fe_shadow` usa `%LOCALAPPDATA%/nk_fe_cache/`.
-* `TIER_A` salta Broker; `TIER_B` (`6` prove); `TIER_C` (`TIER_ALL`, `9` prove, `[RULE-ORACLE-LOCK]`).
+* Esegui sempre i test su NVMe con `platform_runner.py --pytest-isolated` (oppure `--external-app`) e pulisci i processi con `--cleanup-dev-servers`.
+* Su Windows usa `python -B -u`, `PYTHONUTF8=1`, `reconfigure_streams()`, `batch <= 3`, SQLite WAL retry e `schedule()` senza polling.
+* `tier_classifier.py` applica il ruolo repository (`TIER_A`, `TIER_B`, `TIER_C`). `fe_shadow` usa `%LOCALAPPDATA%/nk_fe_cache/`.
+* `TIER_A` salta il broker, `TIER_B` richiede `6` prove e `TIER_C` (`TIER_ALL`) richiede `9` prove con i `3` lock.

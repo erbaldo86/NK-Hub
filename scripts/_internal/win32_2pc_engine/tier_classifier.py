@@ -42,7 +42,7 @@ _DYN_PATH_SPECS: Dict[str, Tuple[int, Tuple[str, ...]]] = {"run_path": (0, ("pat
 
 VERIFIER_ENTRYPOINTS: Tuple[str, ...] = (
     "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py",
-    "scripts/ast_guard_validator.py", "scripts/adr_engine.py", "scripts/tensor_rsi.py",
+    "scripts/ast_guard_validator.py", "scripts/adr_engine.py", "scripts/rsi_loop.py",
     "scripts/dast_sandbox_runner.py",
 )
 TIER_REDLINE_PREFIXES: Tuple[str, ...] = ("nk_tracking/oracle_holdout/", "tests/holdout/", "nk proget/online/", "nk_tracking/commit_train/", "nk_tracking/tensor_sessions/", ".git/")
@@ -498,8 +498,23 @@ def _resolve_adr_scripts_dir(root: Path, stg: Optional[Path] = None) -> Optional
     return next((c for c in cands if (c / "adr_engine.py").is_file()), None)
 
 
+def _inv_touches_tcb(inv: Mapping[str, Any]) -> bool:
+    itype = str(inv.get("type") or "").strip()
+    if itype in ("max_loc", "forbid_import", "max_package_loc", "forbid_import_cycle") and not (inv.get("scope_glob") or inv.get("glob")):
+        return True
+    for key in ("path", "pattern", "scope_glob", "glob", "from_glob"):
+        raw = str(inv.get(key) or "").strip().lower().replace("\\", "/")
+        if not raw:
+            continue
+        if raw.startswith(("**", "scripts/*.py", "scripts/**/*.py", "scripts/**")) or any(
+            ep.lower().startswith(raw.rstrip("*")) or raw.startswith(ep.lower()) for ep in VERIFIER_ENTRYPOINTS
+        ) or any(raw.startswith(pfx.lower()) for pfx in TIER_C_PREFIXES):
+            return True
+    return False
+
+
 def _classify_decisions_md_tier(root: Path, stg: Optional[Path]) -> str:
-    """Anti-Bypass A8 (I11/I12): TIER_A solo per append ADR informativi (zero invarianti), else TIER_C."""
+    """Anti-Bypass A8 (I11/I12): TIER_B solo per append validi con invarianti su file non-TCB, mai TIER_A, else TIER_C."""
     if stg is None or not (stg_dec := stg / "DECISIONS.md").is_file() or (s_dir := _resolve_adr_scripts_dir(root, stg)) is None:
         return "TIER_C"
     if str(s_dir) not in sys.path:
@@ -509,7 +524,16 @@ def _classify_decisions_md_tier(root: Path, stg: Optional[Path]) -> str:
     prod_dec = root / "DECISIONS.md"
     prod_txt = prod_dec.read_text(encoding="utf-8-sig", errors="replace") if prod_dec.is_file() else ""
     res = mod.verify_append_only_transition(prod_txt, stg_dec.read_text(encoding="utf-8-sig", errors="replace"))
-    return "TIER_A" if res.get("tier_a_eligible") else "TIER_C"
+    if not res.get("valid") or not res.get("append_only"):
+        return "TIER_C"
+    new_entries = res.get("new_entries") or []
+    if not new_entries or any(not e.get("invariants") for e in new_entries):
+        return "TIER_C"
+    if res.get("touches_invariants") and any(e.get("supersedes_list") for e in new_entries):
+        return "TIER_C"
+    if any(_inv_touches_tcb(inv) for e in new_entries for inv in (e.get("invariants") or ())):
+        return "TIER_C"
+    return "TIER_B"
 
 
 def _classify_single_path(clean_rel: str, is_safe: bool, closure_low: Set[str], *, is_hub: bool = True, has_syntax_err: bool = False) -> Tuple[str, bool]:

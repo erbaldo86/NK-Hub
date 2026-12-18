@@ -24,6 +24,13 @@ _TAG_BLOCK_END = 0xE007F
 _META_KEYS = ("status", "date", "supersedes", "invariants", "prev_event_sha256", "event_sha256")
 
 
+def _adr_numeric_id(adr_id: str) -> int:
+    try:
+        return int(str(adr_id).rsplit("-", 1)[-1])
+    except (TypeError, ValueError):
+        return 0
+
+
 def _norm_eol(text: str) -> str:
     return (text or "").replace("\r\n", "\n").replace("\r", "\n")
 
@@ -178,11 +185,13 @@ def verify_append_only_transition(prod_text: str, staged_text: str) -> Dict[str,
         errors.append("Prefisso append-only di DECISIONS.md modificato o troncato")
     new_entries = stg_res["entries"][len(prod_res["entries"]):] if append_only else []
     touches_inv = _new_entries_touch_invariants(prod_res["entries"], new_entries)
+    all_have_inv = bool(new_entries) and all(bool(e["invariants"]) for e in new_entries)
     valid = (len(errors) == 0) and stg_res["valid"]
-    tier_a_ok = bool(valid and append_only and len(new_entries) >= 1 and not touches_inv)
+    tier_b_ok = bool(valid and append_only and all_have_inv and not _new_entries_touch_invariants(prod_res["entries"], []))
     return {
         "valid": valid, "append_only": append_only, "new_count": len(new_entries),
-        "touches_invariants": touches_inv, "tier_a_eligible": tier_a_ok,
+        "new_entries": new_entries, "prod_entries": prod_res["entries"],
+        "touches_invariants": touches_inv, "tier_a_eligible": False, "tier_b_eligible": tier_b_ok,
         "head_sha256": stg_res["head_sha256"], "errors": errors,
     }
 
@@ -259,8 +268,8 @@ def _format_active_adr_index_line(entry: Mapping[str, Any], max_body_chars: int)
     return f"{entry['adr_id']}: {title} | {snippet}" if snippet else f"{entry['adr_id']}: {title}"
 
 
-def build_adr_passive_summary(raw_dec: str, *, max_body_chars: int = 90) -> str:
-    """Costruisce un indice compatto newest-first di tutti gli ADR ACCEPTED attivi senza troncamento."""
+def build_adr_passive_summary(raw_dec: str, *, max_body_chars: int = 90, max_recent: int = 5) -> str:
+    """Costruisce un indice compatto newest-first degli ADR ACCEPTED attivi (max_recent=5 default)."""
     norm = _norm_eol(raw_dec).strip()
     if not norm:
         return ""
@@ -269,7 +278,11 @@ def build_adr_passive_summary(raw_dec: str, *, max_body_chars: int = 90) -> str:
         superseded = {sid for e in chain["entries"] if e["status"] == "ACCEPTED" for sid in e["supersedes_list"]}
         active = [e for e in reversed(chain["entries"]) if e["status"] == "ACCEPTED" and e["adr_id"] not in superseded]
         if active:
-            return "\n".join(_format_active_adr_index_line(e, max_body_chars) for e in active)
+            kept = active[:max_recent] if max_recent > 0 else active
+            lines = [_format_active_adr_index_line(e, max_body_chars) for e in kept]
+            if max_recent > 0 and len(active) > max_recent:
+                lines.append(f"... (+{len(active) - max_recent} active ADRs)")
+            return "\n".join(lines)
     return norm[:1500]
 
 

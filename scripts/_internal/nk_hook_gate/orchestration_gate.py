@@ -7,7 +7,6 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _internal.nk_common.host_adapter import HOST_SKIP_INTERVIEW_MARKER
 from _internal.nk_common.transcript_guards import extract_verified_parent_sender_cid
 from _internal.nk_hook_gate import _is_safe_conv_id, is_leaf_subagent_payload
 from _internal.nk_hook_gate.browser_loopback_state import (  # noqa: F401
@@ -278,10 +277,19 @@ def _check_hub_share_workspace(ws_mode: Optional[str], project_root: Path, prefi
     return None
 
 
+def _targets_locale_workspace(project_root: Path, prompt_txt: str) -> bool:
+    parts_low = [p.lower() for p in project_root.resolve().parts]
+    for i in range(len(parts_low) - 1):
+        if parts_low[i] == "nk proget" and parts_low[i + 1] == "locale":
+            return True
+    norm_p = prompt_txt.replace("\\", "/").lower()
+    return "nk proget/locale/" in norm_p
+
+
 def _gate_teamwork_invoke(args: Dict[str, Any], project_root: Path, eff_cid: str) -> Dict[str, Any]:
     prompt_txt = str(args.get("Prompt") or args.get("prompt") or "")
-    if HOST_SKIP_INTERVIEW_MARKER not in prompt_txt.lower():
-        return _deny("TEAMWORK_SKIP_INTERVIEW_REQUIRED", "Teamwork invoke_subagent requires '[skip-interview]' in Prompt.")
+    if _is_hub_repo(project_root) and not _targets_locale_workspace(project_root, prompt_txt):
+        return _deny("TEAMWORK_HUB_FORBIDDEN", "Teamwork is restricted to NK Proget/Locale/*; use /swarm on NK_Hub.")
     tw_cid = _extract_teamwork_child_cid(args, eff_cid=eff_cid)
     ok, err_code, _ = try_acquire_orch_mode(project_root, target_mode="R4_TEAMWORK", owner_cid=eff_cid, teamwork_cid=tw_cid)
     return {} if ok else _deny(err_code, "Cannot invoke teamwork (R4_TEAMWORK) while R3_SWARM is active.")

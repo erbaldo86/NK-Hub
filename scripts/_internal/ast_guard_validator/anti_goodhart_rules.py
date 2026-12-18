@@ -563,6 +563,7 @@ def _collect_for_assert_pack_viols(
 
 def collect_anti_goodhart_violations(
     tree: ast.AST, *, filename: str = "<target>", rel_path: str = "<target>", source_code: Optional[str] = None,
+    external_app: bool = False,
 ) -> List[Dict[str, Any]]:
     """Raccoglie violazioni Anti-Goodhart su helper, fixture, lambda-table, for-assert-pack e monkeypatch."""
     eff_path = rel_path if rel_path != "<target>" else filename
@@ -570,9 +571,10 @@ def collect_anti_goodhart_violations(
     viols, helper_ret_lens = _collect_helper_goodhart_viols(helpers, lines, eff_path)
     viols.extend(_collect_fixture_goodhart_viols(fixtures, lines, eff_path))
     viols.extend(_collect_packed_assert_viols(tree, eff_path, helper_ret_lens))
-    viols.extend(_collect_lambda_table_viols(tree, eff_path))
-    viols.extend(_collect_for_assert_pack_viols(tree, eff_path, helpers, fixtures))
-    for item in count_transitive_patch_ops(tree)["per_test_details"]:
-        if item["total"] > MAX_TEST_MONKEYPATCH_SETATTR:
-            viols.append(_make_viol("QD-TEST-MONKEYPATCH-CAP", eff_path, item["symbol"], item["lineno"], "MEDIUM", f"Test '{item['symbol']}' transitive patch ops {item['total']} > {MAX_TEST_MONKEYPATCH_SETATTR}."))
+    if not external_app:
+        viols.extend(_collect_lambda_table_viols(tree, eff_path))
+        viols.extend(_collect_for_assert_pack_viols(tree, eff_path, helpers, fixtures))
+        for item in count_transitive_patch_ops(tree)["per_test_details"]:
+            if item["total"] > MAX_TEST_MONKEYPATCH_SETATTR:
+                viols.append(_make_viol("QD-TEST-MONKEYPATCH-CAP", eff_path, item["symbol"], item["lineno"], "MEDIUM", f"Test '{item['symbol']}' transitive patch ops {item['total']} > {MAX_TEST_MONKEYPATCH_SETATTR}."))
     return viols

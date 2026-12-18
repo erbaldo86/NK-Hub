@@ -741,8 +741,8 @@ def test_g2_fast_og_swarm_teamwork_and_workflows(tmp_path: Path) -> None:
     ots.try_acquire_orch_mode(repo, target_mode="R3_SWARM", owner_cid="cid_s1", swarm_delta=2, max_swarm_workers=6)
     assert list(map(lambda a: og._gate_swarm_kill(repo, {"all": a}, "cid_s1"), (False, True))) == [{}, {}]
     ots.release_orch_tree_mode(repo, force=True)
-    assert og._gate_teamwork_invoke({"Prompt": "missing tag"}, repo, "cid_tw1")["reason_code"] == "TEAMWORK_SKIP_INTERVIEW_REQUIRED"
-    assert og._gate_teamwork_invoke({"Prompt": "[skip-interview] ok"}, repo, "cid_tw3") == {}
+    assert og._gate_teamwork_invoke({"Prompt": "lavoro su hub"}, repo, "cid_tw1")["reason_code"] == "TEAMWORK_HUB_FORBIDDEN"
+    assert og._gate_teamwork_invoke({"Prompt": "target NK Proget/Locale/Demo ok"}, repo, "cid_tw3") == {}
     u1, u2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
     ots.try_acquire_orch_mode(repo, target_mode="R4_TEAMWORK", owner_cid=u2, teamwork_cid="")
     assert list(map(lambda c: og.bind_teamwork_child_cid(repo, c, u2), ("", u1))) == [False, True]

@@ -218,6 +218,10 @@ def _resolve_grid_isolated_targets(
     args: object, ws_root: Path, extra_args: Tuple[str, ...]
 ) -> Tuple[Tuple[str, ...], Optional[dict]]:
     """Risolve i target tramite Grid TIA se --grid-tier o --full-grid sono attivi."""
+    if getattr(args, "external_app", False):
+        raw_targets = tuple(getattr(args, "targets", None) or ("tests",))
+        stg_dir = _resolve_safe_stg_dir(ws_root, getattr(args, "lane_id", None)) if (getattr(args, "overlay_staging", False) or getattr(args, "lane_id", None)) else None
+        return _resolve_default_pytest_targets(raw_targets, ws_root, staging_dir=stg_dir), None
     full_grid = bool(getattr(args, "full_grid", False))
     grid_tier = getattr(args, "grid_tier", None) or ("T3" if full_grid else None)
     if not grid_tier:
@@ -266,6 +270,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--from-staging", action="store_true", help="Rileva file modificati in .staging/[lanes/<id>/] per --grid-select")
     parser.add_argument("--tier", choices=("T1", "T2", "T3"), default="T1", help="Livello esecuzione T1/T2/T3 (--grid-select)")
     parser.add_argument("--include-stress", action="store_true", help="Include test L3 tests/stress/ su T3 (--grid-select)")
+    parser.add_argument("--external-app", action="store_true", help="Modalita app esterna (NK Proget/Locale/*): salta contratti/cap Hub")
     return parser
 
 
@@ -310,6 +315,12 @@ def run_grid_selector_cli(args: Any, default_ws_root: Path) -> int:
     ws_root = Path(ws_arg).resolve() if ws_arg else Path(default_ws_root).resolve()
     lane_id = getattr(args, "lane_id", None)
     as_json = bool(getattr(args, "json", False))
+    if getattr(args, "external_app", False):
+        layout = resolve_project_layout(ws_root)
+        tests_dir = str(layout.get("python_tests_dir") or "tests")
+        out = {"passed": True, "external_app": True, "workspace_root": str(ws_root), "project_type": layout.get("project_type", "external"), "target_test_files": [tests_dir] if (ws_root / tests_dir).exists() else []}
+        print(json.dumps(out, indent=2) if as_json else f"[EXTERNAL-APP] root={ws_root} tests={out['target_test_files']}")
+        return 0
     if getattr(args, "check_grid_caps", False):
         rep = audit_grid_caps(ws_root, lane_id=lane_id)
         print(rep.model_dump_json(indent=2) if as_json else f"[GRID-CAPS] passed={rep.passed} total={rep.total_tests} p0={rep.p0_count} contracts={rep.contracts_covered}/{rep.contracts_total}")

@@ -200,7 +200,7 @@ def _count_l2_redteam_passes(repo: Path, tmp_path: Path, key_p: Path) -> int:
     (repo / ".staging" / "lanes" / "rt_b" / "tests" / "t.py").write_text("assert 1\n", encoding="utf-8")
     brk = [TokenBroker.evaluate_and_promote(repo, f"miss_{i}", lane_id="rt_b", grant_key_path=key_p, report_key_path=key_p)["status"] == "DENIED" for i in range(3)]
     brk += [not verify_session_grant(repo, f"miss_{i}", key_path=key_p)["valid"] for i in range(3, 10)]
-    tier_c = ("scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/tensor_rsi.py", "tests/evals/x.json", "scripts/_internal/nk_common/command_ledger.py")
+    tier_c = ("scripts/win32_2pc_engine.py", "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/rsi_loop.py", "tests/evals/x.json", "scripts/_internal/nk_common/command_ledger.py")
     tier_rl = ("nk_tracking/tensor_sessions/ACTIVE.json", "nk_tracking/oracle_holdout/x.json", "../esc.py", "a.py:ads", "")
     tc_b, rl_b = classify_staging_tier(repo, list(tier_c)), classify_staging_tier(repo, list(tier_rl))
     tiers = [tc_b["effective_tier"] == "TIER_C" and r in tc_b["tier_c_paths"] for r in tier_c] + [rl_b["effective_tier"] == "TIER_REDLINE" and (r or "<empty>") in rl_b["tier_redline_paths"] for r in tier_rl]

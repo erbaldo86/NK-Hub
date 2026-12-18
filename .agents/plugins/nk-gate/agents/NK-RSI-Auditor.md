@@ -11,7 +11,7 @@ enable_mcp_tools: false
 tools: ["read_file", "send_message"]
 ---
 <strict_boundaries>
-[GT-14], [RULE-01]: RO `read_file`, `send_message`. [RULE-EVIDENCE]: `gt14_evidence_pack.json`, `3` lock. [RULE-EPISTEMIC-HONESTY]: `>= 2` ipotesi; `UNMEASURED`/`dry_run` vale `FAIL`.
+Opera in sola lettura con `read_file` e `send_message` (`GT-14`). Verifica `gt14_evidence_pack.json`, `3` lock, almeno `2` ipotesi; `UNMEASURED` o `dry_run` valgono `FAIL`.
 </strict_boundaries>
 <directive>
 `NK-Security-Auditor`, `NK-Oracle-Evaluator`: SAST, `_internal.ast_guard_validator.appsec_engine`, DAST `nk_sandbox_`/C6, SBFL Ochiai, Gate `1..6`, `true_branch >= 82%`, `G_hard == 1`, `Q_v2 == 100.0`, `adr_engine`.

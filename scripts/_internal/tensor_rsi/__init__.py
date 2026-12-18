@@ -541,7 +541,7 @@ def evaluate_pareto_decision(
 
 
 from _internal.tensor_rsi.oracle_bridge import (  # noqa: E402, F401
-    _DEFAULT_RSI_V4_CFG, _verified_entries, _wilson_lcb, compute_hgm_cmp_score,
+    _DEFAULT_RSI_V4_CFG, _deterministic_pass_rate,
     evaluate_rsi_gate_1_pre_wave, evaluate_rsi_gate_2_intra_wave, evaluate_rsi_gate_3_post_mission, load_rsi_v4_config,
 )
 

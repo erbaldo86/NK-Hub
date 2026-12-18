@@ -232,7 +232,7 @@ def _advance_ste100_block_state(
     return False, (seen_first, in_fm, in_card, fence_ch, fence_len)
 
 
-def verify_ste100_compliance(text: str, max_sentence_words: int = 32) -> Dict[str, Any]:
+def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[str, Any]:
     """Valida in modo Code-Safe la conformita ASD-STE100 su Markdown."""
     violations: List[str] = []
     checked_sentences, in_html_comment, block_state = 0, False, (False, False, False, "", 0)

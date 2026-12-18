@@ -46,7 +46,8 @@ _AP10_PASSIVE_SLASH_RE = re.compile(
     r"|esegui\s+manualmente(?:\s+il\s+comando)?"
     r"|usa(?:\s+manualmente)?(?:\s+il\s+comando)?"
     r"|consigli[oa]\s+di\s+(?:utilizzare|usare|attivare|digitare|invocare|eseguire)"
-    r"|ti\s+suggerisco\s+di\s+(?:utilizzare|usare|digitare|lanciare|invocare))\s+[^\n]{0,60}/(?:goal|boost|plan|implementation|swarm|teamwork)\b"
+    r"|ti\s+suggerisco\s+di\s+(?:utilizzare|usare|digitare|lanciare|invocare))\s+[^\n]{0,60}/(?:goal|boost|plan|implementation)\b"
+    r"|(?:digita|esegui)\s+manualmente(?:\s+il\s+comando)?\s+[^\n]{0,40}/(?:swarm|teamwork|adr|rsi)\b"
     r"|(?:in un unico passaggio|senza fermarti mai|non usare subagent)",
     re.IGNORECASE,
 )

@@ -1158,14 +1158,14 @@ def test_g1_canary_preswap_hooks_and_hardlink_guards(tmp_path: Path, isolated_nk
     nh_repo = tmp_path / "nh_repo"
     (nh_repo / "scripts").mkdir(parents=True)
     (nh_repo / "scripts" / "nk_hook_gate.py").write_text("X = 1\n", encoding="utf-8")
-    (nh_repo / "scripts" / "tensor_rsi.py").write_text("X = 1\n", encoding="utf-8")
+    (nh_repo / "scripts" / "rsi_loop.py").write_text("X = 1\n", encoding="utf-8")
     tp_hk = [(orig_f, "scripts/nk_hook_gate.py", nh_repo / "scripts" / "nk_hook_gate.py", b"X = 2\n", "0" * 64)]
     w2_sg.run_hook_preswap_canary(nh_repo, tp_hk, probe_fn=lambda mir, prb, _ek: probe_calls.append((mir, prb)))
     w2_sg.run_golden_core_preswap_canary(nh_repo, tp_hk, is_tier_c=True, probe_fn=lambda mir, prb, _ek, **_kw: probe_calls.append((mir, prb)))
     w2_sg.run_post_swap_live_canary(nh_repo, is_tier_c=True, probe_fn=lambda rt, prb, _ek, **_kw: probe_calls.append((rt, prb)))
     assert w2_sg._is_scandir_reparse(e_rep, orig_f) is True and w2_sg._is_scandir_reparse(e_err, orig_f) is False
     assert w2_sg._format_probe_err(types.SimpleNamespace(stderr="b" * 301, stdout="")) == f"{'b' * 90} ... {'b' * 210}"
-    assert len(probe_calls) == 4 and "scripts/tensor_rsi.py" in w2_sg._compute_required_verifiers(nh_repo)
+    assert len(probe_calls) == 4 and "scripts/rsi_loop.py" in w2_sg._compute_required_verifiers(nh_repo)
     assert "Output Canary" in _cap_exc(w2_sg._assert_canary_proc_ok, types.SimpleNamespace(returncode=0, stdout='{"ok": false}', stderr=""))
     with pytest.raises(TwoPhaseCommitError, match="Canary"):
         w2_sg.run_hook_preswap_canary(nh_repo, tp_hk, probe_fn=lambda *_a: _raise_exc(OSError, "probe_err"))

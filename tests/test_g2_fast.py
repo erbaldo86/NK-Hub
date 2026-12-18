@@ -214,12 +214,13 @@ def test_g2_fast_vsr_prompt_linter_ap_rules_and_cues() -> None:
         getattr(pl, "_NONEXISTENT_VSR_ATTR_XYZ")
     res_ap1 = pl.lint_nk_prompt("!diretto modifica subito scripts/a.py")
     res_fw = pl.lint_nk_prompt("```python\nx = 1", mode="auto")
-    p_ok = "FASE 1: prepara .staging/\nFASE 2: implementa in src_app/ via .staging/ e win32_2pc_engine.py --promote-staging --repo-root .\nswarm(action='add', workspace='inherit')\nrun_workflow(ScriptPath='.agents/workflows/nk_wave_dispatch.py')\ninvoke_subagent(TypeName='teamwork', Prompt='[skip-interview] ok')\nSIA search_web SIA tavily per 20 query\n<env_capsule>shard</env_capsule>"
+    p_ok = "FASE 1: prepara .staging/\nFASE 2: implementa in src_app/ via .staging/ e win32_2pc_engine.py --promote-staging --repo-root .\nswarm(action='add', workspace='inherit')\nrun_workflow(ScriptPath='.agents/workflows/nk_wave_dispatch.py')\ninvoke_subagent(TypeName='teamwork', Prompt='NK Proget/Locale/Demo ok')\nSIA search_web SIA tavily per 20 query\n<env_capsule>shard</env_capsule>"
     assert (res_ap1["passed"], "AP-1" in set(map(itemgetter("code"), res_ap1["violations"]))) == (False, True)
     assert (res_fw["passed"], res_fw["violations_count"] >= 1) == (False, True)
     assert pl.lint_nk_prompt("Verifica lo stato dei file di configurazione in sola lettura.")["passed"] is True
     assert {"AP-2", "AP-2b", "AP-7", "AP-9"}.isdisjoint(set(map(itemgetter("code"), pl.lint_nk_prompt(p_ok)["violations"]))) is True
-    assert "AP-10" in set(map(itemgetter("code"), pl.lint_nk_prompt("Puoi utilizzare anche il comando /swarm")["violations"]))
+    assert "AP-10" in set(map(itemgetter("code"), pl.lint_nk_prompt("Puoi utilizzare anche il comando /goal")["violations"]))
+    assert "AP-10" not in set(map(itemgetter("code"), pl.lint_nk_prompt("Puoi usare /swarm o /teamwork o /adr o /rsi")["violations"]))
     assert (pl._strip_last_n_words(["a", ",", "b", "c"], 2), pl._make_lint_violation("AP-99", "ALTA", "msg", rule="RULE-X")["rule"], pl.strip_zero_width_chars("a\u200bb")) == (["a", ","], "RULE-X", "ab")
     assert list(map(wi_cc._has_destructive_shell_command, ("spiega la sintassi del comando del?", "rm -rf /tmp/x"))) == [False, True]
     assert len(pl._detect_prompt_role_conflicts("Opera come NK-Oracle-Evaluator e NK-Orchestrator e modifica scripts/a.py")) >= 1
@@ -672,7 +673,7 @@ def test_g2_fast_vsr_envelope_handoff_and_reqs(tmp_path: Path) -> None:
     (repo / "DECISIONS.md").write_text(c_txt, encoding="utf-8")
     full_ctx = eb._build_adr_context_passive(stub_r, "ADR_LITE")
     assert raw_dec != ""
-    assert full_ctx.index("ADR-0012:") < full_ctx.index("ADR-0001:")
+    assert full_ctx.index("ADR-0012:") < full_ctx.index("ADR-0008:") and "ADR-0001:" not in full_ctx
     assert eb._first_nonempty_str({}, ("a",), "def") == "def"
     assert eb._active_v2_fallback_text({"last_summary": "ls"}, {}, "d") == "ls"
     assert eb._cid_from_hook_filename("cid_a_integrity.json") == "cid_a"
@@ -788,7 +789,8 @@ def test_g2_fast_vsr_mission_eval_and_track_fallback(
     assert list(map(lambda p: vsr.build_meta_prompt_envelope(p)["rsi_profile"], ("Ottimizza latenza e refactoring parser", "Aggiorna documentazione SKILL.md"))) == ["refactor_rsi", "spec_rsi"]
     assert vsr.normalize_voice_stt_input("disworm openApi readOnly useState useEffect")["cleaned_prompt"] == "swarm openApi readOnly useState useEffect"
     assert (len(samples), mode_hits / len(samples) >= 0.90, regime_hits / len(samples) >= 0.90) == (20, True, True)
-    assert (itc.select_execution_regime("esegui teamwork verticale", files=f9[:8])["recommended_regime"], itc.select_execution_regime("esegui teamwork verticale", files=f9)["recommended_regime"]) == ("R4", "R3")
+    assert (itc.select_execution_regime("esegui teamwork verticale", files=f9[:8])["recommended_regime"], itc.select_execution_regime("esegui teamwork verticale", files=f9)["recommended_regime"]) == ("R4", "R4")
+    assert itc.select_execution_regime("esegui /swarm su 2 file", files=f9[:2])["recommended_regime"] == "R3"
     assert (rc._resolve_fallback_track({"recommended_mode": "mode_d", "bypassed": True}, "ciao"), rc._resolve_fallback_track({"recommended_mode": "mode_c", "bypassed": False}, "implementa modulo"), rc._attach_intent_track_metadata({"classified_track": "CONTROL"}, "audit")["rsi_profile"]) == ("CONTROL", "IMPROVEMENT", "code_rsi")
     assert (rc._should_skip_bypass_overwrite(repo / "no_l0.json", {"fsm_state": "BYPASSED", "bypass_reason": "READONLY_MODE_D_BYPASS"}), rc._should_skip_bypass_overwrite(repo / "no_l0.json", {"fsm_state": "AWAIT_CONFIRM"})) == (False, False)
 

@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -411,3 +411,73 @@ def _run_cli_args(args: Any) -> int:
     if args.cleanup:
         return _cleanup_from_args(mgr, args)
     return 0
+
+
+def _norm_cov_rec(rec: Any) -> Tuple[bool, Sequence[str]]:
+    if isinstance(rec, dict):
+        return bool(rec.get("passed", False)), list(rec.get("executed_statements") or ())
+    return bool(getattr(rec, "passed", False)), list(getattr(rec, "executed_statements", ()) or ())
+
+
+def run_ochiai_heal_step(
+    repo_root: Path,
+    failing_tests: Sequence[str],
+    coverage_records: Sequence[Any],
+    *,
+    error_signature: str,
+    attempt_counts: Optional[Dict[str, int]] = None,
+    max_retries: int = 3,
+    snapshot_mgr: Optional[HealingSnapshotManager] = None,
+    snapshot_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """AR-Heal deterministico: top-3 sospetti Ochiai SBFL, circuit breaker <= 3 retry e rollback SHA-256."""
+    from _internal.sbfl_pytest_bridge import compute_ochiai
+
+    _ = Path(repo_root)
+    err_sig = hashlib.sha256((error_signature or "unknown").encode("utf-8")).hexdigest()[:16]
+    counts = attempt_counts if attempt_counts is not None else {}
+    attempt = int(counts.get(err_sig, 0)) + 1
+    counts[err_sig] = attempt
+
+    norm_recs = [_norm_cov_rec(r) for r in coverage_records]
+    total_failed = sum(1 for ok, _ in norm_recs if not ok) or len(failing_tests)
+    total_passed = sum(1 for ok, _ in norm_recs if ok)
+    stats: Dict[str, List[int]] = {}
+    for ok, stmts in norm_recs:
+        for stmt in set(stmts):
+            pair = stats.setdefault(str(stmt), [0, 0])
+            pair[1 if ok else 0] += 1
+    ranked = sorted(
+        (
+            {"location": loc, "ochiai": compute_ochiai(ef, ep, total_failed, total_passed), "n_ef": ef, "n_ep": ep}
+            for loc, (ef, ep) in stats.items()
+        ),
+        key=lambda x: (-float(x["ochiai"]), str(x["location"])),
+    )
+    top3 = ranked[:3]
+
+    halted = attempt > max(1, int(max_retries))
+    rolled_back = False
+    if halted and snapshot_mgr is not None and snapshot_id:
+        rb = snapshot_mgr.rollback(snapshot_id)
+        rolled_back = bool(rb) and all(rb.values())
+
+    susp_lines = [f"{s['location']} ({s['ochiai']:.3f})" for s in top3] or ["(none)"]
+    capsule_raw = (
+        f"[AR-HEAL sig={err_sig} attempt={attempt}/{max_retries} status={'CIRCUIT_OPEN' if halted else 'DIAGNOSED'}]\n"
+        f"fail={', '.join(list(failing_tests)[:5]) or 'none'}\n"
+        f"ochiai_top3={'; '.join(susp_lines)}\n"
+        f"err={str(error_signature)[:400]}"
+    )
+    capsule = capsule_raw[:1790]
+    return {
+        "status": "CIRCUIT_OPEN" if halted else "DIAGNOSED",
+        "halted": halted,
+        "rolled_back": rolled_back,
+        "attempt": attempt,
+        "max_retries": int(max_retries),
+        "error_sig": err_sig,
+        "top3_suspects": top3,
+        "failing_tests": list(failing_tests),
+        "capsule": capsule,
+    }

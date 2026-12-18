@@ -125,8 +125,8 @@ class PersonalizedPageRank:
         return PageRankResult(scores=scores, ranked_symbols=sorted(scores.items(), key=lambda item: item[1], reverse=True), iterations=iteration, converged=converged)
 
 
-def compact_sig_for_ste100_impl(sig: str, max_words: int = 16) -> str:
-    """Garantisce che ogni firma renderizzata rispetti il limite di 20 parole STE100."""
+def compact_sig_for_ste100_impl(sig: str, max_words: int = 25) -> str:
+    """Garantisce che ogni firma renderizzata rispetti il limite di 25 parole STE100."""
     if len([w for w in sig.split() if any(ch.isalpha() for ch in w)]) <= max_words:
         return sig
     if m := re.match(r"^((?:async\s+)?def\s+[a-zA-Z0-9_]+)\((.*)\)(.*)$", sig):

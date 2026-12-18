@@ -53,7 +53,7 @@ _TOK_GUARD_KEYS = ("input_tokens", "prompt_tokens", "promptTokenCount", "cache_r
 _NESTED_TOK_BLOCKS = ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata", "message", "metadata", "context_window")
 _TRUNCATION_PRESERVE_KEYS = (
     "l0_pending_confirm_sha", "last_granted_prompt_sha", "verified_l0_prompt_sha", "grant_issued_prompt_sha",
-    "last_granted_brief_id", "active_execution_lane", "active_adr_mode", "active_effective_tier",
+    "last_granted_brief_id", "active_execution_lane", "active_effective_tier",
     "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256", "last_granted_extra_scopes",
     "enforced_prompt_sha256", "enforced_epoch", "session_start_ns",
 )

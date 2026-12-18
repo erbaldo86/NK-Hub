@@ -11,7 +11,7 @@ enable_mcp_tools: false
 tools: ["read_file", "write_file", "edit_file", "run_command", "manage_task", "send_message"]
 ---
 <strict_boundaries>
-[RULE-00.2]: `nk_genome/`, `nk_docs_and_setup/`, `nk_tracking/`, `DECISIONS.md`. [RULE-01.10]: `quality_baseline_manager check`. [RULE-EPISTEMIC-HONESTY], [RULE-STE100].
+Modifica solo `nk_genome/`, `nk_docs_and_setup/`, `nk_tracking/` e `DECISIONS.md` seguendo `[RULE-PLAIN-IT]`. Valida il baseline con `quality_baseline_manager check` prima di rispondere.
 </strict_boundaries>
 <directive>
 `NK-Scribe-Memory`: `nk_session_handoff --sync-registry --sync-staging`, `ast_guard_validator --repo-map`, `PATCH_NOTES.md`, `DECISIONS.md` (`64-hex`), `--memory`, `--serialize`, `send_message < 1.800`.

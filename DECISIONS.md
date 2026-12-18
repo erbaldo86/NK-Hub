@@ -400,3 +400,17 @@ Updated .github/workflows/ci.yml line 136 (Option A, L0 IB-20261216-6F32E3) so S
 - event_sha256: 6e9620154030830dbf26b15a5a75a73f3ac808cf9b166f6e4a106baea58b11f2
 
 Added static .cabina_control_plane boundary in path_safety.py, write_gate.py, and pre_invocation_l0.py isolating Control Plane writes to state/, lab/, triage/ data files while skipping [RULE-00.6-ENFORCE] noise and preserving Window-1 NK_Cabina maintenance; extended temp_gc.py orphan prefixes (nk_v2_stills, nk_meas_, nk_post2pc_, nk_pres_unpack) and prune_session_tracking_dirs max_age_days TTL support in session_state.py with zero-mock fast tests.
+
+## ADR-0041: Wave 2 MADR-Lite ADR Consolidation, _internal 1200-LOC Cap & Deterministic rsi_loop
+- status: ACCEPTED
+- date: 2026-12-18
+- supersedes: ADR-0013, ADR-0014, ADR-0017, ADR-0026, ADR-0027, ADR-0028, ADR-0029, ADR-0030, ADR-0031, ADR-0032, ADR-0033, ADR-0034, ADR-0035, ADR-0036, ADR-0037, ADR-0038, ADR-0039
+- invariants: [{"type":"require_file","path":"scripts/rsi_loop.py"},{"type":"require_file","path":"scripts/_internal/nk_common/host_adapter.py"},{"type":"require_file","path":"scripts/_internal/ast_guard_validator/anti_goodhart_rules.py"},{"type":"require_file","path":"scripts/_internal/quality_baseline_manager/profile_bounds.py"},{"type":"forbid_path","pattern":"scripts/_internal/tensor_rsi/cold_warm_bandit.py"},{"type":"max_loc","scope_glob":"scripts/*.py","limit":600},{"type":"max_loc","scope_glob":"scripts/_internal/**/*.py","limit":1200},{"type":"require_symbol","path":"scripts/_internal/healing_snapshot_rollback/__init__.py","symbol":"run_ochiai_heal_step"},{"type":"max_package_loc","scope_glob":"scripts/_internal/adr_engine/**/*.py","limit":1200}]
+- prev_event_sha256: 6e9620154030830dbf26b15a5a75a73f3ac808cf9b166f6e4a106baea58b11f2
+- event_sha256: f1b5e4706b525635c98b9a507a878b8f37905cddb50f80ec275895f9e08e3b92
+
+Context: Legacy ADR-0014/0017 enforced a 600-LOC cap on _internal modules causing indent-golfing, while ADR-0026..0039 recorded CI changelogs with empty invariants and ADR-0013 hardcoded numeric caps.
+Opzioni: A) Keep 600-LOC _internal golfing and empty CI-log ADRs; B) Restore ADR-0005 principles without static count caps, deprecate CI logs ADR-0026..0039 into PATCH_NOTES.md, raise _internal limit to 1200 (800 warn), adopt MADR-Lite with 8 AST invariants, and deploy scripts/rsi_loop.py with run_ochiai_heal_step.
+Decision: Adopt Option B (MADR-Lite governance, TCB=7 with rsi_loop.py, _internal<=1200 LOC, 4-space PEP-8).
+Conseguenze: Non-TCB internal modules split cleanly, empty ACCEPTED ADRs fail verification, CI logs move to nk_genome/PATCH_NOTES.md.
+Revisit-If: Any _internal file exceeds 1200 LOC or active ADR invariants fail.

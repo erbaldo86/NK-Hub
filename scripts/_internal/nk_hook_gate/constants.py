@@ -63,7 +63,7 @@ _MCP_PATH_KEY_SUBSTRINGS = ("path", "file", "target", "output", "dest", "dir", "
 _STOP_SPOOF_SOURCES = frozenset(("USER", "USER_EXPLICIT", "MODEL", "ASSISTANT", "TOOL", "GENERIC"))
 _STOP_SPOOF_TYPES = frozenset(("USER_INPUT", "PLANNER_RESPONSE", "TOOL_RESULT", "TOOL_OUTPUT", "GENERIC"))
 _STOP_SPOOF_ROLES = frozenset(("user", "model", "assistant", "tool"))
-_PYTEST_ISOLATED_SAFE_RUNNERS = ("dast_sandbox_runner.py", "quality_baseline_manager.py", "rsi_convergence_engine.py")
+_PYTEST_ISOLATED_SAFE_RUNNERS = ("dast_sandbox_runner.py", "quality_baseline_manager.py", "rsi_loop.py", "rsi_convergence_engine.py")
 _PYTEST_CLOUD_DRIVE_MARKERS = ("g:/", "il mio drive", "google drive")
 _PYTEST_TEMP_SAFE_MARKERS = ("%temp%", "%tmp%", "$env:temp", "$env:tmp", "${env:temp}", "${env:tmp}", "/tmp/", "appdata/local/temp", "nk_pytest_iso_", "nk_sandbox_")
 

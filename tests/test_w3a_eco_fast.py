@@ -86,3 +86,18 @@ def test_wv0_report_sanitizers_sast_unverified_and_strict_ci() -> None:
     assert res_miss["passed"] is None and res_miss["status"] == "TOOL_MISSING"
     assert rs.audit_sast_report_payload(sast_miss, strict_ci=True)["passed"] is False
     assert rs.audit_sast_report_payload({**sast_unv, "total_violations": 2}, strict_ci=False)["passed"] is False
+
+
+def test_wave2_ecosystem_verify_hard_fails_empty_measured_components(tmp_path: Path) -> None:
+    """Verifica hard-fail in ecosystem_verify quando measured_components == []."""
+    from _internal.rsi_convergence_engine import RSIDefectVector, RSIIterationRecord, ecosystem_verify as ev
+
+    assert ev._resolve_ecosystem_status_and_pass([], [], 0, 100.0, {"workspace_clean_hygiene": {"passed": True}}, {"g_hard": 1, "q_v2": 100.0, "certification_tier": "CERTIFIED_PASS"}, measured_components=[]) == ("FAIL", False)
+    viols: list[str] = []
+    out = ev.finalize_ecosystem_verify_ext(
+        type("_E", (), {"append_telemetry_record": lambda *_a: None})(),
+        tmp_path, "code_rsi", RSIDefectVector(), 0, 100.0, "a" * 64,
+        {"q_v2": 100.0, "g_hard": 1, "delta_hard": 0, "gaming_penalty": 0.0, "certification_tier": "CERTIFIED_PASS", "sort_key": [1], "has_python_diff": False},
+        "CONVERGED_OPTIMAL", True, False, [], [], {}, viols, [], RSIIterationRecord, 1,
+    )
+    assert out["passed"] is False and out["status"] == "FAIL" and "empty_measured_components" in out["violations"]

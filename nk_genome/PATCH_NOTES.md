@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-1.2.0-Wave2-RSI-ADR] (2026-12-18)
+
+* **Workflow & STE-100 (`ADR-0041`, `D06`, `D08`):** Aggiunge `4` workflow on-demand (`/swarm`, `/teamwork`, `/adr`, `/rsi`), unifica `[RULE-PLAIN-IT]` a `25` parole e formatta `nk_wave_dispatch.py` PEP-8 (`QD-INDENT-GOLFING` = `0`).
+* **ADR MADR-Lite & Deprecazione Log CI (`ADR-0026..ADR-0039`):** Emenda `ADR-0013` ripristinando i principi `ADR-0005` senza cap numerici rigidi; sposta i log CI `ADR-0026..0039` da `DECISIONS.md` a questo registro e alza il limite `_internal/` a `800/1200` LOC.
+* **Convergenza & `AR-Heal` (`D03`, `D04`):** Introduce `scripts/rsi_loop.py` (`<= 450` LOC) nel TCB al posto di `tensor_rsi.py`, hard-fail su `measured_components` vuoto e `run_ochiai_heal_step` in `healing_snapshot_rollback`.
+
 ## [NK-HUB-1.1.3-CI-CrossOS-Parity] (2026-12-16)
 
 * **Parità Cross-OS & CI `4/4` (`ADR-0026..ADR-0039`):** Allinea `verify` e `clean-room-install` su Ubuntu e Windows (`0` errori, `0` warning). Aggiunge `flock` POSIX, guardie NTFS, path `8.3` e Node `24`.

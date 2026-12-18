@@ -853,7 +853,7 @@ def test_c063_handoff_anchor_store_and_engine_internals(tmp_path: Path) -> None:
     assert all((bool(own_ms), dry_f["task_count"] == 1, live["wave_index"] == 1, idle_dup["status"] == "DEDUP_SKIPPED", idle_dup["deduplicated"] is True, cp5["turn"] == 5, cp5["anchor_path"] == str(tmp_path / "nk_tracking" / "sessions" / "c5" / "session_anchor.jsonl"), cp_g["anchor_path"] == str(anc_dir / "session_anchor.jsonl")))
     assert (_sh_engine._read_rsi_state_dict(tmp_path, tmp_path)["status"], _sh_engine._find_latest_brief_id(tmp_path / "nk_tracking" / "reports"), _call_exc_name(_sh_engine.serialize_handoff_v2, eng_ws, eng_ws, mode="BAD"), "ADR" in adr_ctx) == ("CONVERGED_OPTIMAL", "IB-20261128-ABC123", "ValueError", True)
     assert (_sh_engine._resolve_turn_and_milestone(eng_ws, "c1", "ACTIVE_FSM", "s1", {"patch_notes_head": {}}, {}, None, None)[:3], "NK-HANDOFF-V2" in out["compiled_markdown"]) == ((3, "TURN_3", "M-NEW"), True)
-    assert ("ADR-0012:" in adr_ctx_full, "ADR-0001:" in adr_ctx_full, adr_ctx_full.index("ADR-0012:") < adr_ctx_full.index("ADR-0001:")) == (True, True, True)
+    assert ("ADR-0012:" in adr_ctx_full, "ADR-0008:" in adr_ctx_full, "ADR-0001:" not in adr_ctx_full, adr_ctx_full.index("ADR-0012:") < adr_ctx_full.index("ADR-0008:")) == (True, True, True, True)
 
 
 def test_c063_handoff_turn_milestone_cli_e2e_persistence(
