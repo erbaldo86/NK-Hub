@@ -38,7 +38,7 @@
     "test_hotfix_bmg_hv_fast.py": "3999fdb7f3d436936f2b27597b9e16945d4cdc8fc286e78c821e8ec6b38187d6",
     "test_kernel_e2e_smoke_integration.py": "166bfb357fabb7269f20eedb3bb03f5d37624ce4d986adf39000826fbf08630d",
     "test_kernel_pbt_invariants_fast.py": "bff1fb05039cfc8f3bd9a608c51ac3ebe30aa921f2e946b662822a9053c1e45f",
-    "test_qbm_v4_fast.py": "fd028d73a32f5a36d5f2b8bc93780d93c3804123f7bc5045ee74a6b0635c0b11",
+    "test_qbm_v4_fast.py": "57ad11c599f271ce6691fdcf7714187e5f2d891024f1044a4db6e57bd2e8ad60",
     "test_startup_optimization_fast.py": "bdcd220cf52f93067ddb98e7d786dfd52950d05def0b529880f3e53e8266ff1e",
     "test_temp_gc_budget_fast.py": "41e96fdc45383191a8df2b796f602a47a766b45cf865f42e44106195a198dc33",
     "test_temp_hygiene_fast.py": "96008326e577add28128caf79edcb38e07787055ae6d80b5160fb28fb00ca16f",
@@ -64,5 +64,5 @@
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "b1c78dbd697545e45356e922a7afe8ca7e02510aff906ff2a297900b031a818d"
+  "combined_sha256": "16d4bc4090651b3d052d55194921f31a9989c08f8384664404d2bcd4f6f59f6b"
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import pytest
@@ -268,3 +269,50 @@ def test_qbm_cli_duration_ceiling_s_readonly_only(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "check", "--check-only", "--file", str(b_path), "--duration-ceiling-s", "nan", "--metrics", payload, "--json"])
     assert qbm_cli.main() == 1
     assert json.loads(capsys.readouterr().out)["status"] == "REJECTED"
+
+
+@pytest.mark.fast
+def test_qbm_cross_os_jitter_helper_and_floors() -> None:
+    """Helper jitter cross-OS 0.50% e floor costituzionali v4.1 (stmt >= 92.0%, branch >= 85.0%)."""
+    assert rh._effective_coverage_jitter_pct("nt", current_os="posix") == 0.50
+    assert rh._effective_coverage_jitter_pct("posix", current_os="nt") == 0.50
+    assert rh._effective_coverage_jitter_pct("nt", current_os="nt") == 0.05
+    assert rh._effective_coverage_jitter_pct(None, current_os="posix") == 0.05
+    assert rh._effective_coverage_jitter_pct("", current_os="posix") == 0.05
+    assert rh._effective_coverage_jitter_pct("nt", current_os="") == 0.05
+
+    spec = rh._DIRECTION_SPECS["higher_is_better"]
+    assert rh._is_bound_violation("statement_coverage_pct", 92.09, 92.46, spec, "higher_is_better", 85.0, 85.0, True, min_stmt_floor=92.0, coverage_jitter_pct=0.50) is False
+    assert rh._is_bound_violation("statement_coverage_pct", 91.99, 92.46, spec, "higher_is_better", 85.0, 85.0, True, min_stmt_floor=92.0, coverage_jitter_pct=0.50) is True
+    assert rh._is_bound_violation("true_branch_coverage_pct", 85.72, 86.22, spec, "higher_is_better", 85.0, 85.0, True, min_stmt_floor=92.0, coverage_jitter_pct=0.50) is False
+    assert rh._is_bound_violation("true_branch_coverage_pct", 85.71, 86.22, spec, "higher_is_better", 85.0, 85.0, True, min_stmt_floor=92.0, coverage_jitter_pct=0.50) is True
+
+
+@pytest.mark.fast
+def test_qbm_cross_os_coverage_jitter_preserves_floors(tmp_path: Path) -> None:
+    """Tolleranza cross-OS 0.50% solo in read-only check preservando floor v4.1 e update stretto."""
+    other_os = "posix" if os.name == "nt" else "nt"
+    def _make_cov_bl(subdir: str, b_os: str | None) -> Path:
+        d = tmp_path / subdir
+        d.mkdir()
+        bp = _make_v4_baseline(d, schema_version="4.3", pytest_tmax=60.0, profile="hub_lean")
+        doc = json.loads(bp.read_text(encoding="utf-8"))
+        if b_os is not None:
+            doc["baseline_os"] = b_os
+        doc["metrics"]["statement_coverage_pct"].update({"value": 92.46, "threshold_min": 92.46})
+        doc["metrics"]["true_branch_coverage_pct"].update({"value": 86.22, "threshold_min": 86.22})
+        doc["metrics"]["combined_coverage_pct"].update({"value": 90.64, "threshold_min": 90.64})
+        bp.write_text(json.dumps(doc), encoding="utf-8")
+        return bp
+
+    bp_cross = str(_make_cov_bl("cross", other_os))
+    assert rc.check_baseline_compliance(bp_cross, _v4_metrics(statement_coverage_pct=92.09, true_branch_coverage_pct=85.90, combined_coverage_pct=90.29))["verdict"] == "PASS"
+    assert rc.check_baseline_compliance(bp_cross, _v4_metrics(statement_coverage_pct=92.09, true_branch_coverage_pct=85.71, combined_coverage_pct=90.29))["verdict"] == "FAIL"
+    assert rc.check_baseline_compliance(bp_cross, _v4_metrics(statement_coverage_pct=91.99, true_branch_coverage_pct=85.90, combined_coverage_pct=90.29))["verdict"] == "FAIL"
+    assert rc.update_baseline_metrics(bp_cross, _v4_metrics(statement_coverage_pct=92.09, true_branch_coverage_pct=85.90, combined_coverage_pct=90.29))["status"] == "REJECTED"
+
+    bp_same = str(_make_cov_bl("same", os.name))
+    bp_none = str(_make_cov_bl("none", None))
+    for bp_strict in (bp_same, bp_none):
+        assert rc.check_baseline_compliance(bp_strict, _v4_metrics(statement_coverage_pct=92.41, true_branch_coverage_pct=86.17, combined_coverage_pct=90.59))["verdict"] == "PASS"
+        assert rc.check_baseline_compliance(bp_strict, _v4_metrics(statement_coverage_pct=92.40, true_branch_coverage_pct=86.16, combined_coverage_pct=90.58))["verdict"] == "FAIL"

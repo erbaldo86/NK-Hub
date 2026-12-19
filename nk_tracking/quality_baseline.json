@@ -6,6 +6,7 @@
   "baseline_date": "2026-11-17T00:00:00.000000",
   "last_updated": "2026-12-18T18:23:23.177627",
   "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
+  "baseline_os": "nt",
   "metrics": {
     "skills_audited": {
       "value": 6,

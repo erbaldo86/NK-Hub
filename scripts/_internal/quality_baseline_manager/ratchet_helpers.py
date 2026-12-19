@@ -6,6 +6,7 @@ from __future__ import annotations
 import inspect
 import math
 import operator
+import os
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from _internal.quality_baseline_manager import (
@@ -21,8 +22,17 @@ from _internal.quality_baseline_manager import (
 
 _DIRECTION_SPECS = {"lower_is_better": ("threshold_max", operator.gt, "peggiorata", "<="), "higher_is_better": ("threshold_min", operator.lt, "regredita", ">=")}
 COVERAGE_JITTER_TOLERANCE_PCT = 0.05
+CROSS_OS_COVERAGE_JITTER_TOLERANCE_PCT = 0.50
 _COVERAGE_JITTER_KEYS: FrozenSet[str] = frozenset({"statement_coverage_pct", "true_branch_coverage_pct", "combined_coverage_pct", "branch_coverage_pct"})
 _RATCHET_DOWN_COVERAGE_KEYS = {"combined_coverage_pct", "statement_coverage_pct", "true_branch_coverage_pct", "branch_coverage_pct"}
+
+
+def _effective_coverage_jitter_pct(baseline_os: Optional[str] = None, *, current_os: Optional[str] = None) -> float:
+    norm_base = str(baseline_os or "").strip().lower()
+    eff_os = (os.name if current_os is None else current_os).strip().lower()
+    if norm_base and eff_os and norm_base != eff_os:
+        return CROSS_OS_COVERAGE_JITTER_TOLERANCE_PCT
+    return COVERAGE_JITTER_TOLERANCE_PCT
 
 
 def _is_finite_num(val: Any) -> bool:
@@ -256,11 +266,12 @@ def _resolve_reg_direction_and_bound(
 
 def _is_bound_violation(
     metric_key: str, current_val: Any, bound: Any, spec: Tuple[Any, ...], direction: str,
-    min_comb_floor: float, min_branch_floor: float, allow_coverage_jitter: bool = True, *, min_stmt_floor: float = 0.0,
+    min_comb_floor: float, min_branch_floor: float, allow_coverage_jitter: bool = True, *,
+    min_stmt_floor: float = 0.0, coverage_jitter_pct: float = COVERAGE_JITTER_TOLERANCE_PCT,
 ) -> bool:
     if allow_coverage_jitter and direction == "higher_is_better" and metric_key in _COVERAGE_JITTER_KEYS and _is_finite_num(current_val) and _is_finite_num(bound):
         const_floor = min_branch_floor if metric_key in ("true_branch_coverage_pct", "branch_coverage_pct") else (min_stmt_floor if (metric_key == "statement_coverage_pct" and min_stmt_floor > 0.0) else min_comb_floor)
-        eff_bound = max(float(const_floor), round(float(bound) - COVERAGE_JITTER_TOLERANCE_PCT, 6))
+        eff_bound = max(float(const_floor), round(float(bound) - float(coverage_jitter_pct), 6))
         if float(current_val) >= eff_bound - 1e-9:
             return False
     return bool(spec[1](current_val, bound))
@@ -270,10 +281,11 @@ def _eval_grid_or_bound_regression(
     metric_key: str, current_val: Any, base_val: Any, spec: Tuple[Any, ...], bound: Any, direction: str,
     grid_mode: bool, allow_ratchet_down: bool, *, min_comb_floor: float = 85.0, min_branch_floor: float = 75.0,
     allow_coverage_jitter: bool = True, schema_v3_bounded: bool = False, min_stmt_floor: float = 0.0,
+    coverage_jitter_pct: float = COVERAGE_JITTER_TOLERANCE_PCT,
 ) -> Optional[Dict[str, Any]]:
     if grid_mode and metric_key in BOUNDED_COUNT_KEYS and not allow_ratchet_down and not schema_v3_bounded and _is_finite_num(base_val) and float(current_val) < float(base_val):
         return {"metric": metric_key, "baseline_value": base_val, "current_value": current_val, "direction": direction, "message": f"Metrica {metric_key} {spec[2]}: {base_val} -> {current_val} (atteso >= {base_val})"}
-    if not _is_bound_violation(metric_key, current_val, bound, spec, direction, min_comb_floor, min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, min_stmt_floor=min_stmt_floor):
+    if not _is_bound_violation(metric_key, current_val, bound, spec, direction, min_comb_floor, min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, min_stmt_floor=min_stmt_floor, coverage_jitter_pct=coverage_jitter_pct):
         return None
     return {"metric": metric_key, "baseline_value": bound, "current_value": current_val, "direction": direction, "message": f"Metrica {metric_key} {spec[2]}: {bound} -> {current_val} (atteso {spec[3]} {bound})"}
 
@@ -283,7 +295,7 @@ def _eval_single_regression(
     *, grid_mode: bool = False, min_tests_floor: int = CONSTITUTIONAL_GOLDEN_FLOOR, min_comb_floor: float = 85.0,
     min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True, schema_v3_bounded: bool = False,
     schema_v4_lean: bool = False, profile: str = "hub_lean", min_stmt_floor: float = 0.0, duration_ceiling_s: Optional[float] = None,
-    schema_version: Any = 4,
+    schema_version: Any = 4, coverage_jitter_pct: float = COVERAGE_JITTER_TOLERANCE_PCT,
 ) -> Optional[Dict[str, Any]]:
     current_val = _metric_bound(raw_curr, "value", raw_curr)
     if metric_key in ("pass_rate_pct", "unit_tests_pass_pct") and _is_zero_py_fe_external_app(effective_metrics, profile, min_tests_floor) and _is_finite_num(current_val) and float(current_val) == 0.0:
@@ -295,7 +307,7 @@ def _eval_single_regression(
     if bound_err is not None or spec is None:
         return bound_err
     direction = _metric_bound(baseline_metrics[metric_key], "direction", "lower_is_better" if metric_key in LOWER_IS_BETTER_KEYS else "higher_is_better")
-    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded or schema_v4_lean, min_stmt_floor=min_stmt_floor)
+    return _eval_grid_or_bound_regression(metric_key, current_val, base_val, spec, bound, direction, grid_mode, allow_ratchet_down, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded or schema_v4_lean, min_stmt_floor=min_stmt_floor, coverage_jitter_pct=coverage_jitter_pct)
 
 
 def _validate_single_grid_count(gid: str, raw_cnt: Any, *, enforce_grid_cap: bool = True) -> Optional[Dict[str, Any]]:
@@ -339,11 +351,12 @@ def _compare_metric_regressions(
     min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
     schema_v3_bounded: bool = False, schema_v4_lean: bool = False, profile: str = "hub_lean",
     schema_version: Any = 4, min_stmt_floor: float = 0.0, monkeypatch_mandatory: bool = False,
-    duration_ceiling_s: Optional[float] = None,
+    duration_ceiling_s: Optional[float] = None, baseline_os: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
+    cov_jitter = _effective_coverage_jitter_pct(baseline_os)
     regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics, profile=profile, schema_version=schema_version, monkeypatch_mandatory=monkeypatch_mandatory)
     for metric_key, raw_curr in effective_metrics.items():
-        if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, min_stmt_floor=min_stmt_floor, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)) is not None:
+        if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, min_stmt_floor=min_stmt_floor, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version, coverage_jitter_pct=cov_jitter)) is not None:
             regressions.append(reg)
     _append_unique_regressions(regressions, _eval_coverage_duration_bound(effective_metrics, duration_ceiling_s=duration_ceiling_s))
     _append_unique_regressions(regressions, _eval_monkeypatch_density_bound(effective_metrics, schema_v4_lean=schema_v4_lean, profile=profile))

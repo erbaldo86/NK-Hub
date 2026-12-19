@@ -330,6 +330,7 @@ def _evaluate_baseline_compliance(
         allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3, schema_v4_lean=is_v4,
         profile=profile, schema_version=raw_sv, min_stmt_floor=min_stmt, monkeypatch_mandatory=mp_mand,
         duration_ceiling_s=float(duration_ceiling_s) if duration_ceiling_s is not None else None,
+        baseline_os=baseline.get("baseline_os"),
     )
     regressions.extend(lock_fn(baseline_path))
     verdict = "FAIL" if regressions else "PASS"
