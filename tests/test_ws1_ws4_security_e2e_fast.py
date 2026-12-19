@@ -332,11 +332,16 @@ def test_ws1_release_packager_excludes_ex06_secrets_and_is_deterministic(tmp_pat
     (repo / "nk_docs_and_setup" / "root_bridge_AGENTS.md").write_text("# Root Bridge\n", encoding="utf-8")
     (repo / "scripts" / "ok.py").write_text("OK = 1\n", encoding="utf-8")
     (repo / ".env").write_text("SECRET=123\n", encoding="utf-8")
+    (repo / ".env.local").write_text("LOCAL=1\n", encoding="utf-8")
+    (repo / "nk_docs_and_setup" / "nk_hub_oneclick_package.zip").write_bytes(b"zip")
     (repo / "nk_tracking" / "governance_lock_abcd12345678.hmac.json").write_text("{}", encoding="utf-8")
     (repo / "nk_tracking" / "anchor").mkdir(parents=True, exist_ok=True)
     (repo / "nk_tracking" / "anchor" / "session_anchor.jsonl").write_text('{"x":1}\n', encoding="utf-8")
     (repo / "nk_tracking" / "sessions" / "c1").mkdir(parents=True, exist_ok=True)
     (repo / "nk_tracking" / "sessions" / "c1" / "secret.json").write_text("{}", encoding="utf-8")
+    (repo / "nk_tracking" / "handoff").mkdir(parents=True, exist_ok=True)
+    (repo / "nk_tracking" / "handoff" / "handoff_capsule.json").write_text('{"schema_version":"2.0.0"}\n', encoding="utf-8")
+    (repo / "nk_tracking" / "handoff" / "next_session_prompt.md").write_text("ephemeral\n", encoding="utf-8")
 
     lock_p = repo / "nk_tracking" / "governance_lock.json"
     fmap = ol.scan_directory_lf_hashes(repo / "scripts")
@@ -356,7 +361,14 @@ def test_ws1_release_packager_excludes_ex06_secrets_and_is_deterministic(tmp_pat
     assert ".agents/plugins.json" in names
     assert "NK Proget/Locale/.gitkeep" in names
     assert "NK_Hub/nk_tracking/governance_lock.json" in names
-    assert "NK_Hub/.env" not in names
+    forbidden_entries = {
+        "NK_Hub/.env",
+        "NK_Hub/.env.local",
+        "NK_Hub/nk_docs_and_setup/nk_hub_oneclick_package.zip",
+        "NK_Hub/nk_tracking/handoff/next_session_prompt.md",
+    }
+    assert forbidden_entries.isdisjoint(names)
+    assert "NK_Hub/nk_tracking/handoff/handoff_capsule.json" in names
     for name in names:
         assert not name.endswith(".hmac.json") and not name.endswith(".key")
         assert "session_anchor.jsonl" not in name and "/sessions/" not in name

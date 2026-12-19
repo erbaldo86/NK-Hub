@@ -188,6 +188,16 @@ def test_qbm_v4_update_sync_duration_and_v3_compat(tmp_path: Path) -> None:
     res_v3 = rc.update_baseline_metrics(str(v3_path), _v4_metrics(total_golden_tests=400, unit_tests_total=400, unit_tests_passed=400, pytest_duration_s=15.0))
     assert res_v3["verdict"] == "PASS" and "Schema v3" in res_v3["message"]
     assert json.loads(v3_path.read_text(encoding="utf-8"))["metrics"]["pytest_duration_s"]["threshold_max"] == 25.0
+    br_res = rh._resolve_reg_direction_and_bound("true_branch_coverage_pct", {"value": 80.0}, 81.0, {}, min_branch_floor=85.0)
+    cb_res = rh._resolve_reg_direction_and_bound("combined_coverage_pct", {"value": 80.0}, 81.0, {}, min_branch_floor=95.0, min_comb_floor=85.0)
+    assert (
+        rh._resolve_cov_duration_bound(40.0, 120.0),
+        rh._resolve_cov_duration_bound(40.0, 45.0),
+        rh._resolve_cov_duration_bound(40.0, None),
+        br_res[1][0],
+        br_res[2],
+        cb_res[2],
+    ) == (120.0, 60.0, 60.0, "threshold_min", 85.0, 85.0)
 
 
 @pytest.mark.fast
@@ -245,6 +255,11 @@ def test_qbm_cli_duration_ceiling_s_readonly_only(tmp_path: Path, monkeypatch: p
     assert qbm_cli.main() == 0
     assert json.loads(capsys.readouterr().out)["verdict"] == "PASS"
     assert b_path.read_text(encoding="utf-8") == before
+    assert (
+        rc.check_baseline_compliance(str(b_path), _v4_metrics(pytest_duration_s=75.0, pytest_coverage_duration_s=75.0), duration_ceiling_s=120.0)["verdict"],
+        rc.check_baseline_compliance(str(b_path), _v4_metrics(pytest_duration_s=75.0, pytest_coverage_duration_s=120.1), duration_ceiling_s=120.0)["verdict"],
+        rc.check_baseline_compliance(str(b_path), _v4_metrics(pytest_duration_s=24.0, pytest_coverage_duration_s=60.1))["verdict"],
+    ) == ("PASS", "FAIL", "FAIL")
 
     monkeypatch.setattr(sys, "argv", ["quality_baseline_manager.py", "update", "--file", str(b_path), "--duration-ceiling-s", "45.0", "--metrics", payload, "--json"])
     assert qbm_cli.main() == 1

@@ -80,7 +80,8 @@ def test_hub_window_can_maintain_nk_cabina_except_lock_files(tmp_path: Path) -> 
     assert _is_hub_sibling_cabina_target(tmp_path / "Other" / "x.py", hub) is False
     assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "cabina.py")}}, project_root=hub, strict_external=True)["decision"] == "allow"
     assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": str(cab / "oracle_lock.json")}}, project_root=hub, strict_external=True)["decision"] == "deny"
-    assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": "C:/outside_ws_other_cabina_test/x.py"}}, project_root=hub, strict_external=True)["decision"] == "deny"
+    oow_cab = "C:/outside_ws_other_cabina_test/x.py" if os.name == "nt" else "/outside_ws_other_cabina_test/x.py"
+    assert wg.evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"Path": oow_cab}}, project_root=hub, strict_external=True)["decision"] == "deny"
     assert _is_hub_sibling_cabina_target(cab / "cabina.py", _make_cabina_ws(tmp_path / "w2")) is False
 
 
@@ -158,7 +159,8 @@ def test_write_gate_ex06_reason_code_and_session_min_limit(tmp_path: Path) -> No
     res_ex06 = wg._check_direct_write_preconditions(la_root / "nk_hub" / "commit_train.json", tmp_path, "", False)
     assert res_ex06 is not None
     assert res_ex06["reason_code"] == "PROTECTED_LOCALAPPDATA_NK_STATE"
-    res_oow = wg._check_direct_write_preconditions(Path("C:/outside_ws_cabina_test/evil.txt"), tmp_path, "", True)
+    oow_path = Path("C:/outside_ws_cabina_test/evil.txt") if os.name == "nt" else Path("/outside_ws_cabina_test/evil.txt")
+    res_oow = wg._check_direct_write_preconditions(oow_path, tmp_path, "", True)
     assert res_oow is not None
     assert res_oow["reason_code"] == "EXTERNAL_WRITE_DENIED"
     sess_root = tmp_path / "nk_tracking" / "sessions"

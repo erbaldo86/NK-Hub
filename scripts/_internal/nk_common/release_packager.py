@@ -19,6 +19,7 @@ _EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo", ".tmp", ".bak", ".key", ".pem", 
 _EXCLUDED_EXACT = frozenset({"nk_docs_and_setup/nk_hub_oneclick_package.zip"})
 _EXCLUDED_TRACKING_PREFIXES = ("nk_tracking/sessions/", "nk_tracking/handoff/", "nk_tracking/epistemic_conflicts/")
 _EXCLUDED_TRACKING_FILES = frozenset({"nk_tracking/anchor/session_anchor.jsonl"})
+_INCLUDED_TRACKING_FILES = frozenset({"nk_tracking/handoff/handoff_capsule.json"})
 _FIXED_ZIP_DT = (2026, 1, 1, 0, 0, 0)
 
 
@@ -42,6 +43,8 @@ def _assert_clean_packaging_preconditions(hub_root: Path) -> None:
 
 def _is_excluded_hub_rel(rel_posix: str) -> bool:
     low = rel_posix.lower()
+    if low in _INCLUDED_TRACKING_FILES:
+        return False
     parts = low.split("/")
     if any(p in _EXCLUDED_DIRS for p in parts):
         return True

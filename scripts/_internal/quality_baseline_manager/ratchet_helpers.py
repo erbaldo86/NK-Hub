@@ -224,6 +224,11 @@ def _eval_ratchet_or_bounded_grid(
     return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)
 
 
+def _resolve_cov_duration_bound(bound: float, duration_ceiling_s: Optional[float]) -> float:
+    eff_ceil = max(MAX_PYTEST_COVERAGE_DURATION_CEIL, float(duration_ceiling_s)) if duration_ceiling_s is not None else MAX_PYTEST_COVERAGE_DURATION_CEIL
+    return max(bound, eff_ceil)
+
+
 def _resolve_reg_direction_and_bound(
     metric_key: str, base_info: Any, current_val: Any, effective_metrics: Dict[str, Any], *,
     schema_v4_lean: bool = False, min_stmt_floor: float = 0.0, min_branch_floor: float = 0.0,
@@ -239,7 +244,7 @@ def _resolve_reg_direction_and_bound(
     if metric_key == "pytest_duration_s":
         bound = _resolve_pytest_duration_bound(float(bound), current_val, effective_metrics, schema_v4_lean=schema_v4_lean, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)
     elif metric_key == "pytest_coverage_duration_s":
-        bound = max(float(bound), MAX_PYTEST_COVERAGE_DURATION_CEIL)
+        bound = _resolve_cov_duration_bound(float(bound), duration_ceiling_s)
     elif metric_key == "statement_coverage_pct" and min_stmt_floor > 0.0:
         bound = max(float(bound), float(min_stmt_floor))
     elif metric_key in ("true_branch_coverage_pct", "branch_coverage_pct") and min_branch_floor > 0.0:

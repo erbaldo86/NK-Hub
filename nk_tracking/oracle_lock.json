@@ -13,7 +13,7 @@
     "stress/test_g4_stress.py": "1676b6433ae9389b02242a80c9e739b5d96a83783c11d5aff8a1972084d4321d",
     "stress/test_g5_stress.py": "3280a0f7fa9df761f60a5d1c6dfde8b6efb158f64c99dc7cb317204b788106fc",
     "test_blind_verifier_fast.py": "c1c95784b6034c3c5753f2bb8ec1a8e49125d82eeae288b926fc9cd60f9e2ad6",
-    "test_cabina_v3_boundary_and_gc_fast.py": "9b77b94e9502c3efb96e4c261c541fd03d91b8edd5395ebec5645647b6a943c1",
+    "test_cabina_v3_boundary_and_gc_fast.py": "503401d31de6d6d625659a9ff98867f14957985328640604f975b94ebba20a7e",
     "test_g0_fast.py": "4dad015f30afd6ba574e1a1482fe63c37db1a0339323e14cbdbaf326ed70c152",
     "test_g0_integration.py": "27e56498276238458d438e627ed0278f64e01f3fde03a60089c3ac4f8da1e34a",
     "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6",
@@ -37,8 +37,8 @@
     "test_g6_integration.py": "22794a675cc61446ed40800ae5fa221beba30b2a29286e43ba81f772219597e8",
     "test_hotfix_bmg_hv_fast.py": "3999fdb7f3d436936f2b27597b9e16945d4cdc8fc286e78c821e8ec6b38187d6",
     "test_kernel_e2e_smoke_integration.py": "166bfb357fabb7269f20eedb3bb03f5d37624ce4d986adf39000826fbf08630d",
-    "test_kernel_pbt_invariants_fast.py": "d7302fcd34f16342af47cca5861993c0d673a59349bfcdd17e795b663200239d",
-    "test_qbm_v4_fast.py": "b2f31dd17a3bb46dfaa5049adf23ba365b736a7d73f3e3361a468c5b646530d0",
+    "test_kernel_pbt_invariants_fast.py": "bff1fb05039cfc8f3bd9a608c51ac3ebe30aa921f2e946b662822a9053c1e45f",
+    "test_qbm_v4_fast.py": "fd028d73a32f5a36d5f2b8bc93780d93c3804123f7bc5045ee74a6b0635c0b11",
     "test_startup_optimization_fast.py": "bdcd220cf52f93067ddb98e7d786dfd52950d05def0b529880f3e53e8266ff1e",
     "test_temp_gc_budget_fast.py": "41e96fdc45383191a8df2b796f602a47a766b45cf865f42e44106195a198dc33",
     "test_temp_hygiene_fast.py": "96008326e577add28128caf79edcb38e07787055ae6d80b5160fb28fb00ca16f",
@@ -52,8 +52,8 @@
     "test_w5_redteam_boundary_fast.py": "62400b8304da18d431e8acc8465cc079222a8ccae4f2d45c25e36b4b1089b567",
     "test_w5_redteam_hooks_browser_fast.py": "db4cf0eead9d12258711786ef4fdc61826f5f7055cfaf5deb9adf73939984788",
     "test_wave3_night_queue_fast.py": "3cb6ff55ee4adb3e5f0db5a48936c5f448b38e43b95107b8caaf9c6ec9be735d",
-    "test_wave4_janitor_and_memory_fast.py": "88b91d4111c865860eabb1c36eda56372c7be6f1abd9976894541b485a5696ec",
-    "test_ws1_ws4_security_e2e_fast.py": "24d47aaf1f490253f54663d09bf94d6ae737d58f58a405c330d7747c80e88911",
+    "test_wave4_janitor_and_memory_fast.py": "76bceedf12af376bcf839d71976f5dc7818ab0582a1e9ab27c2e2e55ff68f184",
+    "test_ws1_ws4_security_e2e_fast.py": "5701936e5428cf7a0828a89bda91c2ae728e45625f12a0c1600148d382436baf",
     "test_ws1_ws4_security_e2e_integration.py": "06bcb9698b16d0fc6429e2cdf95382c54af81a02d7599ef815e6eb4c8aef59bb",
     "test_ws2_external_polyglot_e2e_fast.py": "4d5d78e053e56ac7fa28a054f6e97031dc0702c689cba3a1b75e5423f969f5ba",
     "test_ws2_external_polyglot_e2e_integration.py": "1345657d18e73389aa4dab95c9368da7187a393817b5a318ac84350a8bee1fbd",
@@ -64,5 +64,5 @@
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "dd81ee966c1f1ab87d4ad1ca25b3570de0eeafa667d81353d0b81d8c39feb1b7"
+  "combined_sha256": "b1c78dbd697545e45356e922a7afe8ca7e02510aff906ff2a297900b031a818d"
 }

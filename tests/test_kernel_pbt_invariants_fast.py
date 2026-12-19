@@ -140,3 +140,19 @@ def test_c002_c009_oracle_lock_scandir_and_reparse(tmp_path: Path) -> None:
             os.rmdir(junc)
         elif junc.is_symlink():
             junc.unlink()
+
+
+@pytest.mark.fast
+def test_c005_release_packager_tracking_and_env_exclusions() -> None:
+    """[C-005] Verifica identita bool esatta per esclusioni tracking, zip release, .env e whitelist handoff_capsule."""
+    from _internal.nk_common import release_packager as rp
+
+    for rel_p, exp_ex in (
+        (".env.local", True),
+        ("scripts/a.py", False),
+        ("nk_docs_and_setup/nk_hub_oneclick_package.zip", True),
+        ("nk_tracking/anchor/session_anchor.jsonl", True),
+        ("nk_tracking/handoff/handoff_capsule.json", False),
+        ("nk_tracking/handoff/next_session_prompt.md", True),
+    ):
+        assert rp._is_excluded_hub_rel(rel_p) is exp_ex

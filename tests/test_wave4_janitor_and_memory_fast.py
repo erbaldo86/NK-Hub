@@ -266,12 +266,10 @@ def test_w4_oracle_lock_tests_only() -> None:
 
 
 def test_w4_ci_single_run_coverage() -> None:
-    """Verifica CI single-run con platform_runner --coverage."""
-    import yaml
-
-    wf = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    runs = list(map(lambda s: str(s.get("run", "")), wf["jobs"]["verify"]["steps"]))
-    pytest_runs = list(filter(lambda r: "platform_runner.py --pytest-isolated" in r, runs))
+    """Verifica CI single-run con platform_runner --coverage (pure stdlib, senza PyYAML)."""
+    txt = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    verify_block = txt.split("\n  verify:", 1)[1].split("\n  clean-room-install:", 1)[0]
+    pytest_runs = [ln.strip() for ln in verify_block.splitlines() if "platform_runner.py --pytest-isolated" in ln]
     assert (len(pytest_runs), "--coverage" in pytest_runs[0]) == (1, True)
 
 
@@ -522,4 +520,3 @@ def test_w55_janitor_restore_confinement_ttl_gc_and_combined_runner(tmp_path: Pa
     finally:
         pr._run_pytest_isolated_cli, pr.run_cleanup_dev_servers_cli = orig_iso, orig_cln
     assert (rc_combo, seen) == (0, ["iso", "cln"])
-
