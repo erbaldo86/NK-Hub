@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common import register_facade_ref, resolve_registered_facade_attr
 from _internal.nk_common.host_adapter import resolve_host_transcript_path
+from _internal.nk_common.io import no_dup_pairs_hook
 from _internal.nk_common.paths import get_hooks_temp_dir_common
 from _internal.nk_common.transcript_guards import (
     extract_actual_tokens_from_record,
@@ -55,7 +56,8 @@ _TRUNCATION_PRESERVE_KEYS = (
     "l0_pending_confirm_sha", "last_granted_prompt_sha", "verified_l0_prompt_sha", "grant_issued_prompt_sha",
     "last_granted_brief_id", "active_execution_lane", "active_effective_tier",
     "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256", "last_granted_extra_scopes",
-    "enforced_prompt_sha256", "enforced_epoch", "session_start_ns", "cabina_l0_nudge_epoch",
+    "enforced_prompt_sha256", "enforced_epoch", "session_start_ns",
+    "cabina_l0_nudge_epoch", "validator_cleanroom_nudge_epoch",
 )
 
 _SYNCHRONIZE, _ERROR_ACCESS_DENIED, _INVALID_FILE_ATTRIBUTES, _FILE_ATTRIBUTE_REPARSE_POINT, _FILE_TYPE_PIPE = 0x00100000, 5, 0xFFFFFFFF, 0x400, 3
@@ -416,6 +418,7 @@ def _default_state() -> Dict[str, Any]:
         "z1_epoch": -1, "z2_pre_epoch": -1, "z3_pre_epoch": -1, "z3_post_epoch": -1,
         "z2_last_spawn_ts": 0.0, "z2_last_spawn_epoch": -1,
         "enforced_prompt_sha256": "", "enforced_epoch": -1, "session_start_ns": 0,
+        "validator_cleanroom_nudge_epoch": "",
     }
 
 
@@ -435,7 +438,7 @@ def _load_state_with_exists(state_path: Optional[str]) -> Tuple[Dict[str, Any], 
         return state, False, False
     try:
         with open(state_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            data = json.load(f, object_pairs_hook=no_dup_pairs_hook)
         if isinstance(data, dict):
             for k, default_v in state.items():
                 v = data.get(k, default_v)

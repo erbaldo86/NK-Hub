@@ -1942,3 +1942,29 @@ def test_g1_adr_engine_cli_subcommands(tmp_path: Path, monkeypatch: pytest.Monke
     assert adr_mod.main(["--verify", "--check-invariants", "--root", str(ws / "ws_inv")]) == 2
     assert bool(_cap_exc(adr_mod._load_lane_deleted, tmp_path / "bad_del_dir")) is False
     assert _collect_g1_crossos_guard_errors(tmp_path, monkeypatch) == []
+
+
+def test_g1_hardening_r2_hooks_canary_shell_and_canonical_paths(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2 su metacaratteri shell, path canonici e _safe_rel_under_mir."""
+    for bad_cmd in (
+        "python scripts/nk_hook_gate.py `whoami`",
+        "python scripts/nk_hook_gate.py $(whoami)",
+        "python scripts/nk_hook_gate.py < in.txt",
+        "python scripts/nk_hook_gate.py > out.txt",
+        "python scripts/nk_hook_gate.py\nwhoami",
+        "python scripts/nk_hook_gate.py\rwhoami",
+        "python scripts/nk_hook_gate.py --^shadow",
+        "python scripts/nk_hook_gate.py\x00--shadow",
+        "python C:/evil/nk_hook_gate.py",
+        "python /tmp/nk_hook_gate.py",
+        "python ../other/nk_hook_gate.py",
+        "python scripts/nk_hook_gate.py:ads",
+    ):
+        assert w2_hcv._is_valid_pretooluse_cmd(bad_cmd) is False
+        assert w2_hcv._is_valid_preinvocation_cmd(bad_cmd + " pre-invocation") is False
+    assert w2_hcv._is_valid_pretooluse_cmd("python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse") is True
+    assert w2_hcv._is_valid_pretooluse_cmd("python -I -S -B -u ../../../scripts/nk_hook_gate.py write-gate --event PreToolUse") is True
+    assert w2_hcv._is_valid_preinvocation_cmd("python -I -S -B -u ../../../scripts/nk_hook_gate.py pre-invocation --event PreInvocation") is True
+    for bad_rel in ("", ".", "C:foo.py", "\\foo.py", "a.py:ads", "bad\x00name.py", "../esc.py"):
+        assert bool(_cap_exc(w2_sg._safe_rel_under_mir, tmp_path, bad_rel)) is True
+    assert w2_sg._safe_rel_under_mir(tmp_path, "scripts/ok.py") == tmp_path / "scripts" / "ok.py"

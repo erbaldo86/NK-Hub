@@ -23,6 +23,21 @@ _PRISMA_DECL_RE = re.compile(r"^\s*(?:model|datasource|generator|enum)\s+[A-Za-z
 _EXT_BINARY_ASSET_SUFFIXES: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".eot"})
 _EXT_POST_SWAP_CONFIGS: Tuple[str, ...] = ("nk_project.json", "package.json", "tsconfig.json", "pyproject.toml", "alembic.ini", "pytest.ini", "frontend/package.json", "frontend/tsconfig.json")
 _EXT_LIVE_PY_DIRS: Tuple[str, ...] = ("src", "src_app", "app", "backend", "tests")
+_FORBIDDEN_HOOK_SHELL_TOKENS: Tuple[str, ...] = (";", "|", "&", "`", "$(", "<", ">", "^", "\x00", "\n", "\r")
+_CANONICAL_NK_HOOK_GATE_PATHS: frozenset[str] = frozenset((
+    "scripts/nk_hook_gate.py", "./scripts/nk_hook_gate.py", "../../../scripts/nk_hook_gate.py",
+))
+
+
+def _has_forbidden_hook_shell_chars(cmd: str) -> bool:
+    return any(tok in cmd for tok in _FORBIDDEN_HOOK_SHELL_TOKENS) or any(ord(ch) < 0x20 for ch in cmd)
+
+
+def _is_canonical_nk_hook_gate_path(raw_tok: str) -> bool:
+    norm = raw_tok.strip("\"'").replace("\\", "/").lower()
+    if ":" in norm or "\x00" in norm:
+        return False
+    return norm in _CANONICAL_NK_HOOK_GATE_PATHS
 
 
 def _normalize_canary_rel(raw_rel: Any) -> str:
@@ -34,7 +49,7 @@ def _normalize_canary_rel(raw_rel: Any) -> str:
 
 def _tok_is_valid_hook_step(i: int, low: List[str], expected_event: str, forbid_ro_only: bool) -> bool:
     tok = low[i]
-    if tok == "--shadow" or tok.startswith("--shadow=") or any(ch in tok for ch in (";", "|", "&")):
+    if tok == "--shadow" or tok.startswith("--shadow=") or _has_forbidden_hook_shell_chars(tok):
         return False
     if forbid_ro_only and tok == "--ro-only":
         return False
@@ -60,11 +75,11 @@ def _has_py_nk_hook_target(low: List[str]) -> bool:
             return False
         idx += 1
     idx += 1 if idx < len(low) and low[idx] == "--" else 0
-    return idx < len(low) and Path(low[idx].replace("\\", "/")).name == "nk_hook_gate.py"
+    return idx < len(low) and _is_canonical_nk_hook_gate_path(low[idx])
 
 
 def _is_valid_pretooluse_cmd(cmd: Any, *, allow_ro_only: bool = False) -> bool:
-    if not isinstance(cmd, str) or not cmd.strip():
+    if not isinstance(cmd, str) or not cmd.strip() or _has_forbidden_hook_shell_chars(cmd):
         return False
     try:
         low = [t.strip("\"'").lower() for t in shlex.split(cmd, posix=False) if t.strip("\"'")]
@@ -72,7 +87,7 @@ def _is_valid_pretooluse_cmd(cmd: Any, *, allow_ro_only: bool = False) -> bool:
         return False
     if not low or not _has_valid_hook_tokens(low, "pretooluse", forbid_ro_only=not allow_ro_only):
         return False
-    return Path(low[0].replace("\\", "/")).name == "nk_hook_gate.py" or _has_py_nk_hook_target(low)
+    return _is_canonical_nk_hook_gate_path(low[0]) or _has_py_nk_hook_target(low)
 
 
 def _cmd_has_ro_only(cmd: Any) -> bool:
@@ -148,13 +163,13 @@ def _has_pretooluse_hook_gate(ptu_list: Any) -> bool:
 
 
 def _is_valid_preinvocation_cmd(cmd: Any) -> bool:
-    if not isinstance(cmd, str) or not cmd.strip() or "nk_acs_fastguard" in cmd.lower():
+    if not isinstance(cmd, str) or not cmd.strip() or "nk_acs_fastguard" in cmd.lower() or _has_forbidden_hook_shell_chars(cmd):
         return False
     try:
         low = [t.strip("\"'").lower() for t in shlex.split(cmd, posix=False) if t.strip("\"'")]
     except ValueError:
         return False
-    return bool(low) and _has_valid_hook_tokens(low, "preinvocation") and ("pre-invocation" in low) and (Path(low[0].replace("\\", "/")).name == "nk_hook_gate.py" or _has_py_nk_hook_target(low))
+    return bool(low) and _has_valid_hook_tokens(low, "preinvocation") and ("pre-invocation" in low) and (_is_canonical_nk_hook_gate_path(low[0]) or _has_py_nk_hook_target(low))
 
 
 def _assert_preinvocation_valid(preinv_list: Any) -> None:

@@ -161,13 +161,20 @@ def _copy_tree_no_reparse(src_dir: Path, dst_dir: Path) -> None:
 
 
 def _safe_rel_under_mir(mir: Path, raw_rel: Any) -> Path:
-    rel_p = Path(str(raw_rel))
-    if rel_p.is_absolute() or ".." in rel_p.parts:
+    raw_s = str(raw_rel or "")
+    if not raw_s.strip() or "\x00" in raw_s or ":" in raw_s:
+        raise TwoPhaseCommitError(f"Percorso canary non sicuro: {raw_rel}")
+    rel_p = Path(raw_s)
+    if not rel_p.parts or rel_p.is_absolute() or rel_p.drive or rel_p.root or ".." in rel_p.parts:
         raise TwoPhaseCommitError(f"Percorso canary non sicuro: {raw_rel}")
     cur = mir
     for part in rel_p.parts:
         cur = cur / part
         _assert_safe_canary_path(cur)
+    mir_res = mir.resolve()
+    cur_res = cur.resolve(strict=False)
+    if mir_res not in cur_res.parents:
+        raise TwoPhaseCommitError(f"Percorso canary fuori mirror: {raw_rel}")
     return cur
 
 

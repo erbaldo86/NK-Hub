@@ -212,8 +212,10 @@ rules:
       category: security
       subcategory: xss
     pattern-either:
-      - pattern: "dangerouslySetInnerHTML={{ __html: $X }}"
-      - pattern: "dangerouslySetInnerHTML={$X}"
+      - pattern: "<$EL ... dangerouslySetInnerHTML={{ __html: $X }} ... />"
+      - pattern: "<$EL ... dangerouslySetInnerHTML={{ __html: $X }} ...>...</$EL>"
+      - pattern: "<$EL ... dangerouslySetInnerHTML={$X} ... />"
+      - pattern: "<$EL ... dangerouslySetInnerHTML={$X} ...>...</$EL>"
 
   - id: nk-jsts-inner-html-assign
     languages: [javascript, typescript]

@@ -200,13 +200,18 @@ def write_audit_bundle(project_root: Path, *, audit_id: str, sarif_doc: Mapping[
     if not _is_valid_audit_id(clean_id):
         raise ValueError(f"audit_id non valido: {audit_id!r}.")
     raw_root = Path(project_root)
+    if ".." in raw_root.parts:
+        raise ValueError(f"Percorso audit con '..' vietato: {raw_root}")
+    for anc in (raw_root, *raw_root.parents):
+        if anc.is_symlink() or is_reparse_entry(anc):
+            raise ValueError(f"Percorso audit reparse/symlink vietato: {anc}")
     abs_raw = Path(os.path.abspath(str(raw_root)))
     for anc in (abs_raw, *abs_raw.parents):
-        if anc.exists() and (anc.is_symlink() or is_reparse_entry(anc)):
+        if anc.is_symlink() or is_reparse_entry(anc):
             raise ValueError(f"Percorso audit reparse/symlink vietato: {anc}")
     for rel_sub in (("nk_tracking",), ("nk_tracking", "reports_and_briefs"), ("nk_tracking", "reports_and_briefs", "audits"), ("nk_tracking", "reports_and_briefs", "audits", clean_id)):
         cand = raw_root.joinpath(*rel_sub)
-        if cand.exists() and (cand.is_symlink() or is_reparse_entry(cand)):
+        if cand.is_symlink() or is_reparse_entry(cand):
             raise ValueError(f"Percorso audit reparse/symlink vietato: {cand}")
     root = raw_root.resolve()
     for fname in ("audit_sarif.json", "audit_report.md", "fix_handoff.json"):

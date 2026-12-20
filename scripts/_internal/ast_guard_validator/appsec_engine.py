@@ -14,9 +14,34 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from _internal.ast_guard_validator.npm_audit_runner import (  # noqa: F401
+    _LOCK_PM_SPECS,
+    _MAX_NPM_AUDIT_TIMEOUT,
+    _OFFLINE_ERR_TOKENS,
+    _extract_audit_vulns,
+    _parse_npm_audit_output,
+    _resolve_fe_dir_safe,
+    _unverified_audit,
+    run_npm_audit_safe,
+)
+from _internal.ast_guard_validator.opengrep_runner import (  # noqa: F401
+    _OG_SECRET_ENV,
+    _OPENGREP_INSTALL_HINT,
+    _OPENGREP_RULES_REL,
+    _ORIG_SHUTIL_WHICH,
+    _coerce_stream_text,
+    _default_audit_run,
+    _is_safe_bin_entry,
+    _normalize_opengrep_findings,
+    _opengrep_base_payload,
+    _parse_opengrep_output,
+    _resolve_opengrep_bin,
+    _resolve_opengrep_rules,
+    _sanitized_scanner_env,
+    run_opengrep_scan,
+)
 from _internal.nk_common.io import is_reparse_entry
 
-_ORIG_SHUTIL_WHICH = shutil.which
 _ORIG_SUBPROCESS_RUN = subprocess.run
 _PYTHON_USER_TOOLS = frozenset(("bandit", "pip-audit", "ruff", "mypy"))
 _BANDIT_TARGET_DIRS: Tuple[str, ...] = ("scripts", "src", "src_app", "app", "backend/src", "server", "lib")
@@ -60,13 +85,8 @@ _ROUTE_AUTH_RE = re.compile(
     r"""\b(?:Depends|Security|current_user|get_current_user|require_auth|verify_signature|api_key|login_required|authenticated|require_permission|check_auth)\b""",
     re.IGNORECASE,
 )
-_OFFLINE_ERR_TOKENS: Tuple[str, ...] = (
-    "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "ENETUNREACH", "ECONNRESET", "audit endpoint returned an error", "ConnectionError",
-    "ConnectTimeout", "MaxRetryError", "NameResolutionError", "NewConnectionError", "SSLError", "ProxyError", "Failed to establish a new connection",
-)
-_MAX_NPM_AUDIT_TIMEOUT = 15.0
+_MAX_SCAN_TIMEOUT_SEC = 90.0
 _EXTERNAL_SCANNERS: Tuple[str, ...] = ("bandit", "semgrep", "gitleaks", "pip-audit")
-_LOCK_PM_SPECS: Tuple[Tuple[str, str], ...] = (("package-lock.json", "npm"), ("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"))
 _WSL_NO_DISTRO_TOKENS: Tuple[str, ...] = ("no installed distributions", "non ha distribuzioni")
 _WSL_DISTRO_CACHE: Dict[str, bool] = {}
 _WSL_SAFE_BIN_RE = re.compile(r"^/[A-Za-z0-9_./+-]+$")
@@ -272,81 +292,6 @@ def scan_appsec_directory(root_dir: Path, *, max_files: int = 500, files: Option
     return {"executed": True, "status": status, "passed": len(findings) == 0, "files_scanned": len(targets), "findings": findings, "high_or_critical_count": hc}
 
 
-def _default_audit_run(cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float) -> Any:
-    return subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout_sec, shell=False)
-
-
-def _resolve_fe_dir_safe(project_dir: Path) -> Path:
-    try:
-        from _internal.dast_sandbox_runner import project_profile as _pp
-        if callable(fn := getattr(_pp, "resolve_frontend_dir", None)) and (fe := fn(project_dir)) is not None:
-            return Path(fe)
-    except ImportError:
-        pass
-    return Path(project_dir)
-
-
-def _unverified_audit(reason: str, *, status: str = "UNVERIFIED", executed: bool = False) -> Dict[str, Any]:
-    return {"executed": executed, "status": status, "passed": None, "high_or_critical": 0, "reason": reason}
-
-
-def _extract_audit_vulns(stdout: str, pm: str) -> Optional[Dict[str, Any]]:
-    text = stdout.strip()
-    if pm == "yarn" and "\n" in text:
-        for ln in reversed(text.splitlines()):
-            try:
-                item = json.loads(ln)
-            except ValueError:
-                continue
-            if isinstance(item, dict) and item.get("type") == "auditSummary":
-                if isinstance(vulns := (item.get("data") or {}).get("vulnerabilities"), dict):
-                    return vulns
-    try:
-        payload = json.loads(text) if text.startswith("{") else {}
-    except ValueError:
-        return None
-    if isinstance(payload.get("error"), dict) and any(tok in str(payload["error"]) for tok in _OFFLINE_ERR_TOKENS):
-        return {"__offline__": True}
-    vulns = (payload.get("metadata") or {}).get("vulnerabilities") if isinstance(payload, dict) else None
-    return vulns if isinstance(vulns, dict) else None
-
-
-def _parse_npm_audit_output(stdout: str, stderr: str, pm: str = "npm") -> Dict[str, Any]:
-    vulns = _extract_audit_vulns(stdout, pm)
-    if vulns is not None:
-        if vulns.get("__offline__"):
-            return _unverified_audit(f"{pm}_audit_endpoint_offline")
-        hc = int(vulns.get("high", 0) or 0) + int(vulns.get("critical", 0) or 0)
-        return {"executed": True, "status": "PASS" if hc == 0 else "FAIL", "passed": hc == 0, "high_or_critical": hc}
-    if any(tok in stderr for tok in _OFFLINE_ERR_TOKENS) or any(tok in stdout for tok in _OFFLINE_ERR_TOKENS):
-        return _unverified_audit(f"{pm}_audit_offline")
-    return _unverified_audit(f"{pm}_audit_missing_metadata")
-
-
-def run_npm_audit_safe(project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 15.0) -> Dict[str, Any]:
-    """Esegue npm/pnpm/yarn audit --json isolato con fail-honest 3-stati (PASS/UNVERIFIED/FAIL)."""
-    fe_dir = _resolve_fe_dir_safe(Path(project_dir))
-    lock_pm = next((pm for lf, pm in _LOCK_PM_SPECS if (fe_dir / lf).is_file()), "")
-    if not ((fe_dir / "package.json").is_file() and lock_pm):
-        return _unverified_audit("no_lockfile")
-    pm_bin = shutil.which(lock_pm)
-    if run_sub_fn is None and pm_bin is None:
-        return _unverified_audit(f"{lock_pm}_missing", status="TOOL_MISSING")
-    eff_timeout = min(max(1.0, float(timeout_sec)), _MAX_NPM_AUDIT_TIMEOUT)
-    run_fn = run_sub_fn or _default_audit_run
-    exe = (pm_bin or lock_pm) if run_sub_fn is None else lock_pm
-    with tempfile.TemporaryDirectory(prefix="nk_npm_audit_") as tmpd:
-        empty_rc = Path(tmpd) / ".empty_npmrc"
-        empty_rc.write_text("", encoding="ascii")
-        cmd = [exe, "audit", "--json", "--omit=dev", f"--userconfig={empty_rc}"] if lock_pm == "npm" else [exe, "audit", "--json"]
-        env = _sanitized_scanner_env({"NPM_CONFIG_IGNORE_SCRIPTS": "true", "NPM_CONFIG_AUDIT_LEVEL": "high"})
-        try:
-            proc = run_fn(cmd, cwd=fe_dir, env=env, timeout_sec=eff_timeout)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return _unverified_audit(type(exc).__name__)
-    return _parse_npm_audit_output(str(getattr(proc, "stdout", "") or ""), str(getattr(proc, "stderr", "") or ""), pm=lock_pm)
-
-
 def _user_scripts_fallback_dirs() -> Tuple[Path, ...]:
     scheme = "nt_user" if os.name == "nt" else "posix_user"
     dirs: List[Path] = []
@@ -354,13 +299,6 @@ def _user_scripts_fallback_dirs() -> Tuple[Path, ...]:
         dirs.append(Path(user_sc))
     dirs.append(Path(sys.executable).resolve().parent / ("Scripts" if os.name == "nt" else "bin"))
     return tuple(dict.fromkeys(dirs))
-
-
-def _is_safe_bin_entry(cand: Path) -> bool:
-    if not cand.is_file() or is_reparse_entry(cand):
-        return False
-    par = cand.parent
-    return not is_reparse_entry(par) and not is_reparse_entry(par.parent)
 
 
 def _resolve_python_tool_bin(
@@ -661,10 +599,6 @@ def _exec_external_scanner_cmd(tool: str, binary: Optional[str], proj: Path, run
     return run_fn(_scanner_cmd(tool, binary, proj, py_manifest=py_manifest), cwd=proj, env=safe_env, timeout_sec=eff_timeout)
 
 
-def _coerce_stream_text(raw: Any) -> str:
-    return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (str(raw) if raw is not None else "")
-
-
 def _run_single_external_scanner(
     tool: str, proj: Path, *, run_sub_fn: Any, run_fn: Any, eff_timeout: float, os_name: Optional[str] = None, which_fn: Any = None,
 ) -> Dict[str, Any]:
@@ -711,7 +645,7 @@ def run_external_appsec_scanners(
     proj = Path(project_dir)
     if not proj.is_dir():
         return {"executed": False, "status": "UNVERIFIED", "passed": None, "tools": {}, "unverified_tools": list(_EXTERNAL_SCANNERS), "failed_tools": []}
-    eff_timeout, run_fn = min(max(1.0, float(timeout_sec)), 90.0), (run_sub_fn or _default_audit_run)
+    eff_timeout, run_fn = min(max(1.0, float(timeout_sec)), _MAX_SCAN_TIMEOUT_SEC), (run_sub_fn or _default_audit_run)
     tools_res = _exec_scanners_map(proj, run_sub_fn, run_fn, eff_timeout, os_name=os_name, which_fn=which_fn)
     unverified = [t for t, r in tools_res.items() if r["status"] in ("TOOL_MISSING", "UNVERIFIED")]
     failed = [t for t, r in tools_res.items() if r["status"] == "FAIL"]
@@ -772,152 +706,3 @@ def run_appsec_scan(
     else:
         status, passed = "PASS", True
     return _build_appsec_scan_payload(static_res, audit_res, scanners_res, status, passed, unverified_tools)
-
-
-_OPENGREP_INSTALL_HINT = r"Installa opengrep.exe v2.2.0 in %LOCALAPPDATA%\Programs\opengrep\opengrep.exe"
-_OPENGREP_RULES_REL = Path("nk_genome") / "configs" / "opengrep_rules" / "nk_core_security.yml"
-_OG_SECRET_ENV = (
-    "KEY", "SECRET", "TOKEN", "PASS", "CREDENTIAL", "AUTH", "DATABASE_URL", "DSN",
-    "COOKIE", "SESSION", "PRIVATE", "CERT", "NK_", "WEBHOOK", "REDIS", "JWT", "BEARER",
-    "WSLENV", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "SMTP_",
-)
-
-
-def _sanitized_scanner_env(extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
-    safe = {k: v for k, v in os.environ.items() if not (k.upper().startswith("ANTIGRAVITY_") or any(t in k.upper() for t in _OG_SECRET_ENV))}
-    if extra:
-        safe.update(extra)
-    return safe
-
-
-def _resolve_opengrep_bin(which_fn: Any = None) -> Optional[str]:
-    """Risolve opengrep su PATH o nella cartella locale Windows."""
-    eff_which = which_fn or shutil.which
-    if found := eff_which("opengrep"):
-        return str(found)
-    if eff_which is not _ORIG_SHUTIL_WHICH:
-        return None
-    candidates: List[Path] = []
-    if local_app := os.environ.get("LOCALAPPDATA", "").strip():
-        candidates.append(Path(local_app) / "Programs" / "opengrep" / "opengrep.exe")
-    candidates.append(Path.home() / "AppData" / "Local" / "Programs" / "opengrep" / "opengrep.exe")
-    for cand in candidates:
-        if _is_safe_bin_entry(cand):
-            return str(cand)
-    return None
-
-
-def _resolve_opengrep_rules(_proj: Path, rules_path: Optional[Path]) -> Optional[Path]:
-    if rules_path is not None:
-        cand = Path(rules_path)
-        return cand if (not is_reparse_entry(cand) and cand.is_file()) else None
-    hub_rules = Path(__file__).resolve().parents[3] / _OPENGREP_RULES_REL
-    return hub_rules if (not is_reparse_entry(hub_rules) and hub_rules.is_file()) else None
-
-
-def _opengrep_base_payload(
-    status: str, *, executed: bool, passed: Optional[bool], findings: List[Dict[str, Any]],
-    reason: Optional[str] = None, exit_code: Optional[int] = None, install_hint: Optional[str] = None,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
-        "tool": "opengrep", "executed": executed, "status": status, "passed": passed,
-        "findings_count": len(findings), "findings": findings,
-    }
-    if reason is not None:
-        out["reason"] = reason
-    if exit_code is not None:
-        out["exit_code"] = exit_code
-    if install_hint is not None:
-        out["install_hint"] = install_hint
-    return out
-
-
-def _normalize_opengrep_findings(raw_results: List[Any]) -> List[Dict[str, Any]]:
-    findings: List[Dict[str, Any]] = []
-    for item in raw_results:
-        if not isinstance(item, dict):
-            continue
-        start = item.get("start")
-        extra = item.get("extra")
-        findings.append({
-            "rule_id": str(item.get("check_id") or ""),
-            "file": str(item.get("path") or ""),
-            "line": int(start.get("line", 0) or 0) if isinstance(start, dict) else 0,
-            "severity": str(extra.get("severity") or "WARNING") if isinstance(extra, dict) else "WARNING",
-            "message": str(extra.get("message") or "") if isinstance(extra, dict) else "",
-            "tool": "opengrep",
-        })
-    return findings
-
-
-def _parse_opengrep_output(rc: int, stdout: str) -> Dict[str, Any]:
-    if rc < 0 or rc >= 2:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason=f"exit_{rc}", exit_code=rc)
-    text = stdout.strip()
-    try:
-        parsed = json.loads(text) if text.startswith("{") else None
-    except ValueError:
-        parsed = None
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("results"), list):
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="parse_error", exit_code=rc)
-    findings = _normalize_opengrep_findings(parsed["results"])
-    if isinstance(parsed.get("errors"), list) and parsed["errors"] and not findings:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="opengrep_errors", exit_code=rc)
-    if rc != 0 and not findings:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason=f"exit_{rc}_empty", exit_code=rc)
-    ok = len(findings) == 0
-    return _opengrep_base_payload("PASS" if ok else "FAIL", executed=True, passed=ok, findings=findings, exit_code=rc)
-
-
-def run_opengrep_scan(
-    project_dir: Path, *, rules_path: Optional[Path] = None, files: Optional[Sequence[Path]] = None,
-    run_sub_fn: Any = None, which_fn: Any = None, timeout_sec: float = 60.0,
-) -> Dict[str, Any]:
-    """Esegue opengrep offline con regole locali e stato onesto TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
-    binary = _resolve_opengrep_bin(which_fn)
-    if not binary:
-        return _opengrep_base_payload(
-            "TOOL_MISSING", executed=False, passed=None, findings=[],
-            reason="binary_missing", install_hint=_OPENGREP_INSTALL_HINT,
-        )
-    proj = Path(project_dir)
-    rules_p = _resolve_opengrep_rules(proj, rules_path)
-    if rules_p is None:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="rules_missing")
-    if files is not None and not files:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="0_TARGETS")
-    targets = [str(f) for f in files] if files is not None else ["."]
-    eff_timeout = min(max(1.0, float(timeout_sec)), 90.0)
-    run_fn = run_sub_fn or _default_audit_run
-    base_cmd = [binary, "scan", "--metrics=off", "--config", str(rules_p), "--json", "--quiet", "--"]
-    batches: List[List[str]] = []
-    cur: List[str] = []
-    cur_len = sum(len(x) + 3 for x in base_cmd)
-    for tgt in targets:
-        if cur and cur_len + len(tgt) + 3 > 24000:
-            batches.append(cur)
-            cur, cur_len = [], sum(len(x) + 3 for x in base_cmd)
-        cur.append(tgt)
-        cur_len += len(tgt) + 3
-    if cur:
-        batches.append(cur)
-    all_findings: List[Dict[str, Any]] = []
-    statuses: List[str] = []
-    last_rc, last_reason = 0, ""
-    for chunk in batches:
-        try:
-            proc = run_fn([*base_cmd, *chunk], cwd=proj, env=_sanitized_scanner_env(), timeout_sec=eff_timeout)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            if "FAIL" in statuses:
-                return _opengrep_base_payload("FAIL", executed=True, passed=False, findings=all_findings, exit_code=last_rc, reason=type(exc).__name__)
-            return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=all_findings, reason=type(exc).__name__)
-        last_rc = int(getattr(proc, "returncode", 1))
-        parsed_res = _parse_opengrep_output(last_rc, _coerce_stream_text(getattr(proc, "stdout", "")))
-        statuses.append(str(parsed_res.get("status") or "UNVERIFIED"))
-        last_reason = str(parsed_res.get("reason") or last_reason)
-        all_findings.extend(parsed_res.get("findings") or [])
-    if "FAIL" in statuses:
-        return _opengrep_base_payload("FAIL", executed=True, passed=False, findings=all_findings, exit_code=last_rc)
-    if "UNVERIFIED" in statuses:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=all_findings, exit_code=last_rc, reason=last_reason or None)
-    return _opengrep_base_payload("PASS", executed=True, passed=True, findings=all_findings, exit_code=last_rc)

@@ -601,8 +601,9 @@ def test_blind_panel_r5_convergence_fixes(tmp_path: Path) -> None:
     c_sub = lens_panel.filter_and_score_findings([{"id": "3", "severity": "P0", "file": "scripts/x.py", "title": "subprocess.run([user_bin], shell=False) argument injection", "confidence": 95}], memories_text=mem_md)
     assert (len(c_sk["verified_findings"]), len(c_ep["verified_findings"]), len(c_sub["verified_findings"]), lens_panel._strip_tags("</candidate_<candidate_findings>findings>")) == (1, 1, 1, "")
     seen_og: List[str] = []
-    appsec_engine.run_opengrep_scan(tmp_path, which_fn=lambda _n: "opengrep", run_sub_fn=lambda cmd, **_kw: (seen_og.extend(cmd), _fake_proc(0, json.dumps({"results": []})))[1])
-    assert (appsec_engine._parse_opengrep_output(1, '{"results": []}')["status"], "--metrics=off" in seen_og) == ("UNVERIFIED", True)
+    seen_og_env: Dict[str, str] = {}
+    appsec_engine.run_opengrep_scan(tmp_path, which_fn=lambda _n: "opengrep", run_sub_fn=lambda cmd, **kw: (seen_og.extend(cmd), seen_og_env.update(kw.get("env") or {}), _fake_proc(0, json.dumps({"results": []})))[2])
+    assert (appsec_engine._parse_opengrep_output(1, '{"results": []}')["status"], "--metrics=off" in seen_og, "--" in seen_og, seen_og_env.get("SEMGREP_SEND_METRICS")) == ("UNVERIFIED", False, True, "off")
     with pytest.raises(ValueError, match="base_ref"):
         nk_verify_engine.main(["--run-deterministic", "--root", str(tmp_path), "--base-ref=--output=evil"])
 
@@ -1042,3 +1043,57 @@ def test_cert_p7_prover_stdlib_shadow_and_handoff_ancestors(tmp_path: Path) -> N
             os.rmdir(str(junc))
         else:
             os.unlink(str(junc))
+
+
+def test_hardening_r2_dangling_junction_and_appsec_split(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2: junction interrotte in handoff_contract e split/re-export appsec_engine."""
+    import os
+    import sys
+    from _internal.ast_guard_validator import npm_audit_runner, opengrep_runner
+
+    assert appsec_engine._ORIG_SHUTIL_WHICH is opengrep_runner._ORIG_SHUTIL_WHICH
+    assert appsec_engine.run_opengrep_scan is opengrep_runner.run_opengrep_scan
+    assert appsec_engine.run_npm_audit_safe is npm_audit_runner.run_npm_audit_safe
+    assert appsec_engine._resolve_opengrep_bin is opengrep_runner._resolve_opengrep_bin
+    assert appsec_engine._parse_npm_audit_output is npm_audit_runner._parse_npm_audit_output
+
+    rules_f = tmp_path / "r2_og.yml"
+    rules_f.write_text("rules: []\n", encoding="utf-8")
+    batch_files = [tmp_path / f"{'a' * 150}_{i}.py" for i in range(180)]
+    og_calls = [0]
+
+    def _og_multi(_cmd: List[str], **_kw: Any) -> Any:
+        og_calls[0] += 1
+        return _fake_proc(2, "") if og_calls[0] == 1 else _fake_proc(0, json.dumps({"results": []}))
+
+    og_mb = opengrep_runner.run_opengrep_scan(tmp_path, rules_path=rules_f, files=batch_files, which_fn=lambda _n: "opengrep", run_sub_fn=_og_multi)
+    assert og_calls[0] >= 2 and og_mb["status"] == "UNVERIFIED" and og_mb["exit_code"] == 2
+
+    dead_tgt = tmp_path / "dead_target"
+    dead_tgt.mkdir()
+    junc_anc = tmp_path / "dangling_anc"
+    proj_child = tmp_path / "proj_child"
+    (proj_child / "nk_tracking" / "reports_and_briefs").mkdir(parents=True)
+    junc_child = proj_child / "nk_tracking" / "reports_and_briefs" / "audits"
+    created_juncs: List[Path] = []
+    try:
+        for jp in (junc_anc, junc_child):
+            if sys.platform == "win32":
+                import _winapi
+                _winapi.CreateJunction(str(dead_tgt), str(jp))
+            else:
+                os.symlink(str(dead_tgt), str(jp))
+            created_juncs.append(jp)
+        dead_tgt.rmdir()
+        with pytest.raises(ValueError, match="reparse"):
+            handoff_contract.write_audit_bundle(junc_anc / "proj", audit_id="r2_dead_anc", sarif_doc={}, metrics={}, verdict="PASS", findings=[])
+        with pytest.raises(ValueError, match=r"\.\."):
+            handoff_contract.write_audit_bundle(Path(os.path.join(str(junc_anc), os.pardir, "proj")), audit_id="r2_dotdot_anc", sarif_doc={}, metrics={}, verdict="PASS", findings=[])
+        with pytest.raises(ValueError, match="reparse"):
+            handoff_contract.write_audit_bundle(proj_child, audit_id="r2_dead_child", sarif_doc={}, metrics={}, verdict="PASS", findings=[])
+    finally:
+        for jp in created_juncs:
+            if sys.platform == "win32":
+                os.rmdir(str(jp))
+            else:
+                os.unlink(str(jp))

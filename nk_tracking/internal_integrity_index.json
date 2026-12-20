@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0-Generation",
-  "total_files": 203,
+  "total_files": 205,
   "files": {
     "scripts/_internal/__init__.py": {
       "kind": "internal",
@@ -47,8 +47,8 @@
     "scripts/_internal/ast_guard_validator/appsec_engine.py": {
       "kind": "internal",
       "package": "ast_guard_validator",
-      "sha256": "ca3357f0677fc38776b513f9ab6a1cba4ba5f88e937b07540cb16b77567a0df2",
-      "loc": 923
+      "sha256": "ab18c0fc2b158b7e646d8c421e5d5447cc0ea7dd4445dbccba52fe2474e6c753",
+      "loc": 708
     },
     "scripts/_internal/ast_guard_validator/cli_helpers.py": {
       "kind": "internal",
@@ -61,6 +61,18 @@
       "package": "ast_guard_validator",
       "sha256": "95a2aa3ee0a61b6b8701b9adb6f2e018871674f96522d94483925e7be3915372",
       "loc": 418
+    },
+    "scripts/_internal/ast_guard_validator/npm_audit_runner.py": {
+      "kind": "internal",
+      "package": "ast_guard_validator",
+      "sha256": "ac3ec34ecec258f453e39198e21d521a02f85d08df9a8a9f7d5e66dd0433443a",
+      "loc": 94
+    },
+    "scripts/_internal/ast_guard_validator/opengrep_runner.py": {
+      "kind": "internal",
+      "package": "ast_guard_validator",
+      "sha256": "5c0e5005b3af3d016e065a0f8f1181f1939c278a43a0b260ac5daf307046a191",
+      "loc": 185
     },
     "scripts/_internal/ast_guard_validator/polyglot_adapters.py": {
       "kind": "internal",
@@ -521,14 +533,14 @@
     "scripts/_internal/nk_hook_gate/path_safety.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "4b043882d6a75fdf85954af2f9798c3837103c7f5d5b251fec6ac81d1c8a2cb6",
-      "loc": 666
+      "sha256": "710b261222899ee805ce3c201036a3e8b17c54025ea831faa06a410da841314c",
+      "loc": 757
     },
     "scripts/_internal/nk_hook_gate/pre_invocation.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "513c516d0a5c200fd77be98c040d8c055832fa085c6f43bd914bb6a0991ac762",
-      "loc": 568
+      "sha256": "f41d5399febf1a342424bd581efdea1f8534650f18e97440531ae91097cf90af",
+      "loc": 597
     },
     "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py": {
       "kind": "internal",
@@ -545,8 +557,8 @@
     "scripts/_internal/nk_hook_gate/pre_invocation_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "1f8360a8db0e11317568a5fefa6feaef6ac859010dfb8cdadf3319c1478a7845",
-      "loc": 620
+      "sha256": "9f4db1ac8533c2eaafc2327bd67361cd185df0eaf318f424dcef1fbf8ffe3c01",
+      "loc": 623
     },
     "scripts/_internal/nk_hook_gate/pregate_fast.py": {
       "kind": "internal",
@@ -851,8 +863,8 @@
     "scripts/_internal/nk_verify_engine/handoff_contract.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "404c9ef79db3a6eba88f58b5908e9a2532eb54d3b2a8421115c205c6d52baaaf",
-      "loc": 243
+      "sha256": "cac4b7d269a4740585d701c1100d864d138402da1aa8d650878761af90ff5bec",
+      "loc": 248
     },
     "scripts/_internal/nk_verify_engine/lens_panel.py": {
       "kind": "internal",
@@ -1115,8 +1127,8 @@
     "scripts/_internal/win32_2pc_engine/canary_preswap.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "1a69861c0ed09bb436529fd014fb79d90a42cabc8a375a4e4f1f181dd42278e8",
-      "loc": 562
+      "sha256": "1b6bd236387c3d5c0bbd085c541262d6a13048b2f8a018d0a047ea5863e033ee",
+      "loc": 569
     },
     "scripts/_internal/win32_2pc_engine/commit_train_orchestrator.py": {
       "kind": "internal",
@@ -1157,8 +1169,8 @@
     "scripts/_internal/win32_2pc_engine/hooks_canary_validator.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "7e63ac540de4a7214062cc0b8b6450d7e126253b082d8d633e4249aebc3526f5",
-      "loc": 288
+      "sha256": "bf3a569e4240abbe50d5718889b5567d3873116a3751c5f75f2dc8666715b638",
+      "loc": 303
     },
     "scripts/_internal/win32_2pc_engine/journal.py": {
       "kind": "internal",

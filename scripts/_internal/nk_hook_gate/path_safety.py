@@ -30,6 +30,13 @@ _LOCK_NAMES_LOW = frozenset(name.lower() for name in NK_LOCK_FILENAMES)
 _CABINA_MARKER = ".cabina_control_plane"
 _CABINA_DATA_DIRS = frozenset(("state", "lab", "triage"))
 _CABINA_DATA_EXTS = frozenset((".md", ".json", ".jsonl", ".ndjson", ".txt", ".csv", ".tsv", ".yaml", ".yml", ".log"))
+_CABINA_BIN_DENY_EXTS = (
+    ".exe", ".dll", ".msi", ".com", ".scr", ".reg", ".cpl", ".hta", ".sct", ".lnk", ".pyd",
+    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".pyz", ".pyzw", ".psd1", ".ps1xml",
+)
+_UNSAFE_SANITIZE_SUBSTRS = ("$(", "`", ";", "|", "&", "\n", "\r")
+_TEMP_ENV_BASE_TOKENS = ("%temp%", "%tmp%", "$env:temp", "$env:tmp", "${env:temp}", "${env:tmp}", "/tmp")
+_TEMP_ENV_SLASH_PREFIXES = tuple(f"{tok}/" for tok in _TEMP_ENV_BASE_TOKENS[:-1])
 _CABINA_EXEC_EXTS = (
     ".py", ".ps1", ".bat", ".cmd", ".sh", ".exe", ".dll", ".vbs", ".js", ".mjs", ".cjs",
     ".ts", ".mts", ".cts", ".jsx", ".tsx", ".psm1", ".wsf",
@@ -49,12 +56,33 @@ _TEMP_SANITIZE_RX = re.compile(
 )
 
 
+def _is_ascii_drive_prefix(rest: str) -> bool:
+    return len(rest) >= 3 and ("a" <= rest[0].lower() <= "z") and rest[1] == ":" and rest[2] in ("\\", "/")
+
+
+def _is_nt_device_namespace(raw_s: str) -> bool:
+    """True per namespace NT/device (\\\\.\\, GLOBALROOT, \\\\?\\Device/Volume/Pipe) o NUL byte."""
+    raw = str(raw_s or "")
+    if "\x00" in raw:
+        return True
+    s = _strip_wrapping_quotes(raw).strip().replace("\\", "/")
+    low = s.lower()
+    if low.startswith("//./") or "globalroot" in low.split("/"):
+        return True
+    if low.startswith(("//?/", "/??/")):
+        rest = low[4:]
+        return not (rest.startswith("unc/") or _is_ascii_drive_prefix(rest))
+    return False
+
+
 def _strip_nt_prefix(raw_s: str) -> str:
     low = raw_s.lower()
-    if low.startswith(("\\\\?\\unc\\", "//?/unc/", "\\\\.\\unc\\", "//./unc/", "\\??\\unc\\", "/??/unc/")):
+    if low.startswith(("\\\\?\\unc\\", "//?/unc/", "\\??\\unc\\", "/??/unc/")):
         return "\\\\" + raw_s[8:]
-    if raw_s.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./", "\\??\\", "/??/")):
-        return raw_s[4:]
+    if raw_s.startswith(("\\\\?\\", "//?/", "\\??\\", "/??/")):
+        rest = raw_s[4:]
+        if _is_ascii_drive_prefix(rest):
+            return rest
     return raw_s
 
 
@@ -142,11 +170,14 @@ def _is_safe_temp_marker_path(norm_low: str) -> bool:
 
 def _canonical_path(p: Path | str) -> Path:
     """Normalizza il percorso verificando realpath anche sul primo antenato esistente."""
-    raw_s = _strip_nt_prefix(str(p).strip())
+    raw_orig = str(p).strip()
+    if "\x00" in raw_orig or _is_nt_device_namespace(raw_orig):
+        return Path(raw_orig)
+    raw_s = _strip_nt_prefix(raw_orig)
     norm_s = os.path.normpath(raw_s.replace("/", os.sep).replace("\\", os.sep))
     try:
         return Path(os.path.normpath(os.path.realpath(norm_s)))
-    except Exception:
+    except OSError:
         return Path(norm_s).resolve(strict=False)
 
 
@@ -354,8 +385,8 @@ def _has_dynamic_redir_chars(raw_target: str) -> bool:
 
 
 def _has_forbidden_redir_prefix(cleaned: str, raw_target: str, low: str) -> bool:
-    """Verifica blocchi preliminari su target di redirezione (vuoto, backtick/$(/newline, ADS, .., .wal, Online, EX-06)."""
-    if not cleaned or cleaned == "__empty_redirect__" or _has_dynamic_redir_chars(raw_target) or _has_ntfs_ads_stream(cleaned) or ".." in low or ".wal" in low:
+    """Verifica blocchi preliminari su target di redirezione (vuoto, NUL, NT device, backtick/$(/newline, ADS, .., .wal, Online, EX-06)."""
+    if not cleaned or cleaned == "__empty_redirect__" or "\x00" in raw_target or "\x00" in cleaned or _is_nt_device_namespace(cleaned) or _is_nt_device_namespace(raw_target) or _has_dynamic_redir_chars(raw_target) or _has_ntfs_ads_stream(cleaned) or ".." in low or ".wal" in low:
         return True
     return cmd_mentions_nk_proget_online(low) or _cmd_mentions_protected_local_appdata(low)
 
@@ -397,6 +428,8 @@ def _is_rel_parts_whitelisted(raw_parts: Tuple[str, ...]) -> bool:
 
 def _is_valid_staging_path(cand: Path, project_root: Path) -> bool:
     """Verifica che il percorso canonico risieda realmente sotto .staging/ di Hub, bridge o Locale."""
+    if _is_nt_device_namespace(str(cand)):
+        return False
     stg_idx, _rel, _lane = strip_staging_rel_parts(cand.parts)
     if stg_idx >= 0 and not is_valid_lane_subpath_no_reparse(cand, Path(*cand.parts[: stg_idx + 1])):
         return False
@@ -416,6 +449,47 @@ def _is_valid_staging_path(cand: Path, project_root: Path) -> bool:
     return _is_valid_external_staging_path(cand_res)
 
 
+def _expand_temp_env_prefix(cleaned: str) -> Optional[Path]:
+    slash = cleaned.replace("\\", "/")
+    low = slash.lower()
+    for pfx in _TEMP_ENV_SLASH_PREFIXES:
+        if low.startswith(pfx):
+            tail = slash[len(pfx):].lstrip("/")
+            return Path(os.path.normpath(os.path.join(tempfile.gettempdir(), tail)))
+    return None
+
+
+def _temp_brain_stop_roots(lex_p: Path) -> set[Path]:
+    del lex_p
+    temp_raw = Path(os.path.abspath(tempfile.gettempdir()))
+    stops = {temp_raw, _canonical_path(temp_raw)}
+    try:
+        home_raw = Path(os.path.abspath(str(Path.home())))
+        stops.update((home_raw, _canonical_path(home_raw)))
+    except RuntimeError:
+        pass
+    return stops
+
+
+def _has_reparse_inside_temp_or_brain(cleaned: str) -> bool:
+    lex_p = _expand_temp_env_prefix(cleaned)
+    if lex_p is None:
+        slash_low = cleaned.replace("\\", "/").lower()
+        if slash_low.startswith(("%", "$")):
+            return True
+        raw_s = _strip_nt_prefix(cleaned)
+        if not os.path.isabs(raw_s):
+            return False
+        lex_p = Path(os.path.abspath(raw_s))
+    stop_keys = {str(s).lower() for s in _temp_brain_stop_roots(lex_p)}
+    for node in (lex_p, *lex_p.parents):
+        if str(node).lower() in stop_keys or node.parent == node:
+            break
+        if _is_path_reparse_point(node):
+            return True
+    return False
+
+
 def _is_safe_diagnostics_redir(low: str, cleaned: str, project_root: Path) -> Optional[bool]:
     if low.startswith(("nk_diagnostics/", "./nk_diagnostics/")):
         return not _has_ancestor_reparse_escape(cleaned, project_root)
@@ -423,8 +497,8 @@ def _is_safe_diagnostics_redir(low: str, cleaned: str, project_root: Path) -> Op
         prefix = low.split("/nk_diagnostics/", 1)[0]
         if any(bad in (prefix + "/") for bad in _PROD_DIR_PREFIXES):
             return False
-        if prefix.startswith(("%temp%", "%tmp%", "$env:temp", "$env:tmp", "${env:temp}", "${env:tmp}", "/tmp")):
-            return True
+        if prefix in _TEMP_ENV_BASE_TOKENS or prefix.startswith((*_TEMP_ENV_SLASH_PREFIXES, "/tmp/")):
+            return not _has_reparse_inside_temp_or_brain(cleaned)
     return None
 
 
@@ -445,8 +519,10 @@ def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
         return False
     if _is_cabina_workspace_root(project_root):
         return low in ("nul", "/dev/null", "$null")
-    if low in ("nul", "/dev/null", "$null") or _is_safe_temp_marker_path(low):
+    if low in ("nul", "/dev/null", "$null"):
         return True
+    if _is_safe_temp_marker_path(low):
+        return not _has_reparse_inside_temp_or_brain(cleaned) and not _has_ancestor_reparse_escape(cleaned, project_root)
     if (diag_safe := _is_safe_diagnostics_redir(low, cleaned, project_root)) is not None:
         return diag_safe
     if low.startswith(("%", "$")) or _has_ancestor_reparse_escape(cleaned, project_root):
@@ -459,7 +535,7 @@ def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
     eff_root, proj_canon, ws_root = _resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT)
     if not any(cand == br or br in cand.parents for br in (eff_root, proj_canon, ws_root)):
         temp_root = _canonical_path(tempfile.gettempdir())
-        return (cand == temp_root or temp_root in cand.parents) or ("nk_diagnostics" in [p.lower().rstrip(". ") for p in cand.parts])
+        return (cand == temp_root or temp_root in cand.parents) and not _has_reparse_inside_temp_or_brain(cleaned)
     return _is_root_diagnostics_path(cand, (eff_root, proj_canon))
 
 
@@ -467,20 +543,24 @@ def _sanitize_staged_tokens_in_cmd(cmd_low: str) -> str:
     """Rimuove dal comando shell i soli token che puntano legittimamente a .staging/ o %TEMP%/%TMP%."""
     def _repl(match: re.Match[str]) -> str:
         tok = match.group(0)
-        if _is_unsafe_staged_token(tok) or any(bad in tok.split(".staging/", 1)[0] for bad in _PROD_DIR_PREFIXES):
+        if _is_nt_device_namespace(tok) or any(s in tok for s in _UNSAFE_SANITIZE_SUBSTRS) or _is_unsafe_staged_token(tok) or _cmd_mentions_protected_local_appdata(tok) or any(bad in tok.split(".staging/", 1)[0] for bad in _PROD_DIR_PREFIXES):
             return tok
         return " __staged_safe__ "
 
     def _repl_temp(match: re.Match[str]) -> str:
         tok = match.group(0)
-        if ".." in tok or _cmd_mentions_protected_local_appdata(tok):
+        if _is_nt_device_namespace(tok) or ".." in tok or any(s in tok for s in _UNSAFE_SANITIZE_SUBSTRS) or _cmd_mentions_protected_local_appdata(tok) or cmd_mentions_nk_proget_online(tok):
             return tok
-        norm_tok = tok.lstrip("./\"'")
+        norm_tok = tok.lstrip("\"'")
+        if norm_tok.startswith("./"):
+            norm_tok = norm_tok[2:]
         if norm_tok.startswith(_SAFE_TEMP_PREFIXES):
             return " __temp_safe__ "
-        for marker in ("appdata/local/temp", ".gemini/antigravity/brain/"):
-            if marker in norm_tok and not any(bad in norm_tok.split(marker, 1)[0] for bad in _PROD_DIR_PREFIXES):
-                return " __temp_safe__ "
+        for marker in _SAFE_TEMP_MARKERS:
+            if marker in norm_tok:
+                before = norm_tok.split(marker, 1)[0]
+                if (not before or before.endswith("/")) and not any(bad in before for bad in _PROD_DIR_PREFIXES):
+                    return " __temp_safe__ "
         return tok
 
     norm_cmd = cmd_low.replace("\\", "/")
@@ -494,8 +574,8 @@ def _sanitize_staged_tokens_in_cmd(cmd_low: str) -> str:
 
 
 def _is_blocked_outside_staging(cand: Path) -> bool:
-    """Esclude Online read-only e LocalAppData/AppData protetti dalla whitelist."""
-    return is_nk_proget_online_path(cand) or _is_protected_local_appdata_nk_path(cand)
+    """Esclude Online read-only, namespace NT/device e LocalAppData/AppData protetti dalla whitelist."""
+    return _is_nt_device_namespace(str(cand)) or is_nk_proget_online_path(cand) or _is_protected_local_appdata_nk_path(cand)
 
 
 def _matches_base_roots_whitelist(cand: Path, base_roots: Tuple[Path, ...]) -> bool:
@@ -548,8 +628,10 @@ def _has_sibling_cabina_reparse(
 
 
 def _is_hub_sibling_cabina_target(cand_c: Path, project_root: Path, *, raw_cand: Optional[Path] = None, raw_target: str = "") -> bool:
-    """True se cand_c e un target non-lock sotto <parent_hub>/NK_Cabina dalla finestra NK Hub reale."""
+    """True se cand_c e un target sicuro sotto <parent_hub>/NK_Cabina dalla finestra NK Hub reale."""
     if _is_cabina_workspace_root(project_root):
+        return False
+    if _has_ntfs_ads_stream(raw_target) or _has_ntfs_ads_stream(str(raw_cand or cand_c)):
         return False
     eff_hub = _resolve_effective_hub_root(project_root)
     if not _is_real_hub_root(eff_hub):
@@ -560,11 +642,18 @@ def _is_hub_sibling_cabina_target(cand_c: Path, project_root: Path, *, raw_cand:
     cab_dir = _canonical_path(raw_cab)
     if (cand_c != cab_dir and cab_dir not in cand_c.parents) or _has_sibling_cabina_reparse(cand_c, cab_dir, raw_cab, project_root, raw_cand, raw_target):
         return False
+    if _has_hardlink(cand_c):
+        return False
+    rel_parts = [p.lower().rstrip(". ") for p in cand_c.relative_to(cab_dir).parts]
+    if ".git" in rel_parts or (rel_parts and rel_parts[-1].endswith(_CABINA_BIN_DENY_EXTS)):
+        return False
     return cand_c.name.lower().split(":", 1)[0].rstrip(". ") not in (_LOCK_NAMES_LOW | {_CABINA_MARKER})
 
 
 def _is_whitelisted_outside_staging(cand: Path, project_root: Path, *, raw_target: str = "") -> bool:
     """Verifica se un target fuori da .staging/ appartiene alla whitelist esplicita e sicura (escludendo EX-06)."""
+    if _is_nt_device_namespace(raw_target) or _is_nt_device_namespace(str(cand)):
+        return False
     raw_cand = cand
     cand = _canonical_path(cand)
     if _is_blocked_outside_staging(cand):
@@ -609,6 +698,8 @@ def _check_redir_lex_preconditions(redir_target: str, project_root: Path) -> Opt
     """Esegue i controlli lessicali preliminari (vuoto, ADS, EX-06, reparse) su redir_target."""
     if redir_target == "__empty_redirect__":
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Malformed or empty shell redirection target is forbidden in Cabina Control Plane workspace."} if _is_cabina_workspace_root(project_root) else {"decision": "deny", "reason": "Malformed or empty shell redirection target is forbidden."}
+    if "\x00" in redir_target or _is_nt_device_namespace(redir_target):
+        return {"decision": "deny", "reason": "NT device namespace paths (\\\\.\\, GLOBALROOT, \\\\?\\Device) or NUL bytes are forbidden in redirection targets."}
     if _has_dynamic_redir_chars(redir_target):
         return _deny_dynamic_redir(project_root)
     if _has_ntfs_ads_stream(redir_target):

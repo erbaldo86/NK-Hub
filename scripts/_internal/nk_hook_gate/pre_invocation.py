@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.io import no_dup_pairs_hook
 from _internal.nk_common.transcript_guards import is_logical_step_record  # noqa: F401
 from _internal.nk_hook_gate.cabina_l0_nudge import is_cabina_root
 from _internal.nk_hook_gate.pre_invocation_anchors import _load_acs_thresholds
@@ -26,7 +27,8 @@ _THRESH_REL_CANDS = (("nk_genome", "configs", "saturation_thresholds.json"),)
 _EXTRA_L0_STR_KEYS = (
     "l0_pending_confirm_sha", "last_granted_prompt_sha", "verified_l0_prompt_sha", "grant_issued_prompt_sha",
     "last_granted_brief_id", "active_execution_lane", "active_effective_tier",
-    "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256", "cabina_l0_nudge_epoch",
+    "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256",
+    "cabina_l0_nudge_epoch", "validator_cleanroom_nudge_epoch",
 )
 _ARG_OPT_MAP = {"--event": "event", "--conversation-id": "conv_id", "--transcript": "transcript", "--project-root": "project_root"}
 _Z2_EXPORTS = frozenset(("_check_l0_gate_one_shot", "_has_active_wal", "_is_batch_mutex_busy", "_is_l0_exempt_fast", "_maybe_spawn_z2", "_read_anchor_meta", "_strip_xml_wrapper_fast", "maybe_pause_queue_for_compact", "maybe_resume_queue_and_lanes_on_compact"))
@@ -252,7 +254,7 @@ def _warm_thresholds_disk_cache(cache_path: Optional[str], cand: str, st_meta: T
         return False
     try:
         with open(cache_path, "r", encoding="utf-8") as cf:
-            entry = json.load(cf)
+            entry = json.load(cf, object_pairs_hook=no_dup_pairs_hook)
         if isinstance(entry, dict) and entry.get("path") == cand and entry.get("mtime_ns") == st_meta[0] and entry.get("size") == st_meta[1] and isinstance(doc := entry.get("doc"), dict):
             _ACS_PARSED_JSON_CACHE[cand] = (st_meta[0], st_meta[1], doc)
             return True
@@ -302,7 +304,7 @@ def _hydrate_extra_state(state_path: Optional[str], state: Dict[str, Any], state
         return
     try:
         with open(state_path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
+            raw = json.load(f, object_pairs_hook=no_dup_pairs_hook)
     except Exception:
         return
     if isinstance(raw, dict):
@@ -315,14 +317,19 @@ def _call_eval_fallback(eval_fb: Any, roots: List[str], state: Dict[str, Any], f
     return eval_fb(state, fb_steps, fb_cfg, epoch, native_contract)
 
 
+def _reject_nonfinite_const(tok: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant rejected: {tok}")
+
+
 def _evaluate_fallback_no_transcript(roots: List[str], explicit_conv_id: Optional[str], event: str, native_contract: bool, payload: Optional[Dict[str, Any]] = None) -> int:
     if explicit_conv_id is None or explicit_conv_id.startswith("default_"):
         print("{}")
         return 0
-    hooks_dir = _get_hooks_temp_dir()
-    state_path = os.path.join(hooks_dir, f"fastguard_{explicit_conv_id}.json") if hooks_dir is not None else None
-    fg_mutex: Optional[int] = _acquire_fastguard_mutex(explicit_conv_id)
+    fg_mutex: Optional[int] = None
     try:
+        hooks_dir = _get_hooks_temp_dir()
+        state_path = os.path.join(hooks_dir, f"fastguard_{explicit_conv_id}.json") if hooks_dir is not None else None
+        fg_mutex = _acquire_fastguard_mutex(explicit_conv_id)
         state = _load_state(state_path)
         _ev_attr("_hydrate_extra_state", _hydrate_extra_state)(state_path, state)
         cfg = _ev_attr("_load_cfg_for_payload", _load_cfg_for_payload)(roots, payload or {})
@@ -334,6 +341,12 @@ def _evaluate_fallback_no_transcript(roots: List[str], explicit_conv_id: Optiona
         out_fb = _call_eval_fallback(eval_fb, roots, state, fb_steps, cfg["fallback_steps"], int(state.get("compaction_epoch", 0)), native_contract) if event == "PreInvocation" else {}
         _ev_attr("_safe_persist_state", _safe_persist_state)(state_path, state, fg_mutex)
         print(json.dumps(out_fb, ensure_ascii=True))
+    except Exception as exc:
+        _warn_stderr("fallback_unexpected_error", f"event={event} reason={exc}")
+        if event == "PreInvocation":
+            _emit_fail_closed_preinv("L0-FAIL-CLOSED", native_contract)
+        else:
+            print("{}")
     finally:
         _release_fastguard_mutex(fg_mutex)
     return 0
@@ -398,7 +411,7 @@ def _invoke_l0_gate(tp_path: str, conv_id: str, hooks_dir: Optional[str], state:
     has_kw = code is None or bool(getattr(code, "co_flags", 0) & 0x08)
     kw: Dict[str, Any] = {}
     if has_kw or "root" in varnames:
-        kw["root"] = roots[0] if roots else None
+        kw["root"] = next((r for r in roots if is_cabina_root(r)), roots[0] if roots else None)
     if last_prompt is not None and (has_kw or "last_prompt" in varnames):
         kw["last_prompt"] = last_prompt
     return l0_fn(tp_path, conv_id, hooks_dir, state, epoch, **kw)
@@ -498,13 +511,22 @@ def _handle_postinvocation_eval(roots: List[str], tp_path: str, conv_id: str, pa
     return out
 
 
+def _emit_fail_closed_preinv(tag: str, native_contract: bool) -> None:
+    msg = (
+        f"[RULE-00.6-ENFORCE][{tag}] Verifica L0 PreInvocation interrotta da errore o payload non valido: "
+        "esegui vibe_sprint_router.py --meta-prompt-gate prima di agire."
+    )
+    print(json.dumps(_format_hook_output(msg, None, native_contract), ensure_ascii=True))
+
+
 def _evaluate_transcript_event(roots: List[str], tp_path: str, explicit_conv_id: Optional[str], arg_conv_id: Optional[str], eff_root: str, event: str, native_contract: bool, payload: Dict[str, Any]) -> int:
-    cfg = _load_cfg_for_payload(roots, payload)
-    conv_id = explicit_conv_id if explicit_conv_id is not None else _resolve_conv_id(arg_conv_id, payload, eff_root)
-    hooks_dir = _get_hooks_temp_dir()
-    state_path = os.path.join(hooks_dir, f"fastguard_{conv_id}.json") if hooks_dir is not None else None
-    fg_mutex: Optional[int] = _acquire_fastguard_mutex(conv_id)
+    fg_mutex: Optional[int] = None
     try:
+        cfg = _load_cfg_for_payload(roots, payload)
+        conv_id = explicit_conv_id if explicit_conv_id is not None else _resolve_conv_id(arg_conv_id, payload, eff_root)
+        hooks_dir = _get_hooks_temp_dir()
+        state_path = os.path.join(hooks_dir, f"fastguard_{conv_id}.json") if hooks_dir is not None else None
+        fg_mutex = _acquire_fastguard_mutex(conv_id)
         state, state_exists, state_recovered, state_before = _init_fg_state_for_eval(state_path, cfg)
         prev_actual, old_epoch = int(state.get("prev_actual_tokens", 0)), int(state.get("compaction_epoch", 0))
         _advance_cursor(tp_path, state)
@@ -520,23 +542,30 @@ def _evaluate_transcript_event(roots: List[str], tp_path: str, explicit_conv_id:
         print(json.dumps(out, ensure_ascii=True))
     except Exception as exc:
         _warn_stderr("main_unexpected_error", f"event={event} reason={exc}")
-        print("{}")
+        if event == "PreInvocation":
+            _emit_fail_closed_preinv("L0-FAIL-CLOSED", native_contract)
+        else:
+            print("{}")
     finally:
         _release_fastguard_mutex(fg_mutex)
     return 0
 
 
-def _read_stdin_payload() -> Tuple[Dict[str, Any], bool]:
+def _read_stdin_payload(*, native_contract: bool = False, fail_closed_event: str = "PreInvocation") -> Tuple[Dict[str, Any], bool]:
     payload: Dict[str, Any] = {}
     try:
         if cleaned_stdin := _read_stdin_safe().lstrip("\ufeff").strip():
-            loaded = json.loads(cleaned_stdin)
-            if isinstance(loaded, dict):
-                payload = loaded
+            loaded = json.loads(cleaned_stdin, object_pairs_hook=no_dup_pairs_hook, parse_constant=_reject_nonfinite_const)
+            if not isinstance(loaded, dict):
+                raise ValueError("stdin payload must be a JSON object")
+            payload = loaded
         return payload, True
     except Exception as exc:
         _warn_stderr("stdin_parse_failed", f"reason={exc}")
-        print("{}")
+        if fail_closed_event == "PostInvocation":
+            print("{}")
+        else:
+            _emit_fail_closed_preinv("STDIN-FAIL-CLOSED", native_contract)
         return payload, False
 
 
@@ -544,7 +573,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Entry point rapido per PreInvocation e PostInvocation in nk_hook_gate (pure stdlib)."""
     _reconfigure_streams()
     arg_event, native_contract, arg_conv_id, arg_transcript, arg_project_root = _parse_fastguard_args(argv)
-    payload, ok_stdin = _read_stdin_payload()
+    payload, ok_stdin = _read_stdin_payload(native_contract=native_contract, fail_closed_event=arg_event or "PreInvocation")
     if not ok_stdin:
         return 0
     event = arg_event or str(payload.get("hookEventName") or payload.get("hook_event_name") or "PreInvocation")

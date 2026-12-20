@@ -2080,3 +2080,170 @@ def test_cabina_r53_mutation_kill_fallback_and_inline_staging(tmp_path: Path) ->
     spec.loader.exec_module(mod)
     assert mod._inline_extract_lane_id("C:/workspace_dir/.staging/lanes/lane_r53/a.py") == "lane_r53"
     assert mod._inline_extract_lane_id("C:/workspace_dir/.staging/lanes/lane_r53") == ""
+
+
+@pytest.mark.fast
+def test_hardening_r2_path_safety_b04_b40_b41_b42(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2 su B-04, B-40, B-41 e B-42 in path_safety."""
+    import tempfile
+    from _internal.nk_hook_gate import path_safety as ps
+
+    hub = tmp_path / "NK_Hub"
+    (hub / "scripts").mkdir(parents=True, exist_ok=True)
+    (hub / "scripts" / "nk_hook_gate.py").write_text("# gate\n", encoding="utf-8")
+    (hub / "scripts" / "nk_sovereign_mcp.py").write_text("# mcp\n", encoding="utf-8")
+    cab = tmp_path / "NK_Cabina"
+    (cab / ".git").mkdir(parents=True, exist_ok=True)
+    hl_target = cab / "hl_gate.py"
+    os.link(hub / "scripts" / "nk_hook_gate.py", hl_target)
+    assert _is_hub_sibling_cabina_target(cab / "cabina.py", hub) is True
+    assert _is_hub_sibling_cabina_target(hl_target, hub) is False
+    assert _is_hub_sibling_cabina_target(cab / "cabina.py", hub, raw_target=str(cab / "cabina.py:ads")) is False
+    assert _is_hub_sibling_cabina_target(cab / ".git" / "config", hub) is False
+    for bad_bin in ("drop.exe", "evil.dll", "payload.hta", "x.vbs", "link.lnk", "x.jse", "x.pyz"):
+        assert _is_hub_sibling_cabina_target(cab / bad_bin, hub) is False
+
+    san_cmd = ps._sanitize_staged_tokens_in_cmd('echo "%temp%/$(whoami)" ".staging/`id`" "%temp%/NK Proget/Online/x"')
+    assert "$(whoami)" in san_cmd and "`id`" in san_cmd and "nk proget/online" in san_cmd.lower()
+    san_pfx = ps._sanitize_staged_tokens_in_cmd("echo fooappdata/local/temp/x.log appdata/local/temp_evil/x.log appdata/local/temp/b.log")
+    assert "fooappdata/local/temp/x.log" in san_pfx and "appdata/local/temp_evil/x.log" in san_pfx and "__temp_safe__" in san_pfx
+    san_dev = ps._sanitize_staged_tokens_in_cmd("//?/globalroot/device/x/appdata/local/temp/a.log //./foo/.staging/bar")
+    assert "globalroot" in san_dev and "//./foo/.staging/bar" in san_dev
+
+    ext_diag = "C:/Windows/nk_diagnostics/out.txt" if os.name == "nt" else "/etc/nk_diagnostics/out.txt"
+    assert _is_safe_redirection_target(ext_diag, hub) is False
+    assert ps._is_safe_diagnostics_redir("%temp%_evil/nk_diagnostics/out.txt", "%temp%_evil/nk_diagnostics/out.txt", hub) is None
+    assert ps._is_safe_diagnostics_redir("/tmp_evil/nk_diagnostics/out.txt", "/tmp_evil/nk_diagnostics/out.txt", hub) is None
+    assert _is_safe_redirection_target("%temp%_evil/nk_diagnostics/out.txt", hub) is False
+    assert _is_safe_redirection_target("/tmp_evil/nk_diagnostics/out.txt", hub) is False
+    assert ps._has_reparse_inside_temp_or_brain("%TEMP%_evil/nk_diagnostics/out.txt") is True
+    sys_tmp = Path(tempfile.gettempdir())
+    junc_tmp = sys_tmp / f"nk_r2_junc_{os.getpid()}_{time.time_ns()}"
+    fake_gem_brain = tmp_path / "fake_home" / ".gemini" / "antigravity" / "brain"
+    fake_gem_brain.parent.mkdir(parents=True, exist_ok=True)
+    real_brain_under = tmp_path / "real_target_pa02"
+    (real_brain_under / ".gemini" / "antigravity" / "brain").mkdir(parents=True, exist_ok=True)
+    junc_above = tmp_path / "junc_above_brain"
+    _make_junction_or_symlink(junc_tmp, hub / "scripts")
+    _make_junction_or_symlink(fake_gem_brain, hub / "scripts")
+    _make_junction_or_symlink(junc_above, real_brain_under)
+    try:
+        assert _is_safe_redirection_target(str(junc_tmp / "evil.py"), hub) is False
+        assert _is_safe_redirection_target(f"%TEMP%/{junc_tmp.name}/nk_diagnostics/evil.py", hub) is False
+        assert ps._has_reparse_inside_temp_or_brain(str(fake_gem_brain / "evil.py")) is True
+        assert _is_safe_redirection_target(str(junc_above / ".gemini" / "antigravity" / "brain" / "evil.dll"), hub) is False
+    finally:
+        if os.name == "nt":
+            os.rmdir(str(junc_tmp))
+            os.rmdir(str(fake_gem_brain))
+            os.rmdir(str(junc_above))
+        else:
+            os.unlink(str(junc_tmp))
+            os.unlink(str(fake_gem_brain))
+            os.unlink(str(junc_above))
+
+    for dev_p in (r"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows\x", r"\\.\PhysicalDrive0", r"\??\Device\Foo", "bad\x00path"):
+        assert ps._is_nt_device_namespace(dev_p) is True
+        assert ps._strip_nt_prefix(dev_p) == dev_p
+        assert _is_safe_redirection_target(dev_p, hub) is False
+        den = _classify_redirection_target_violation(dev_p, hub)
+        assert den is not None and den["decision"] == "deny"
+        assert ps._is_blocked_outside_staging(Path(dev_p)) is True
+    assert ps._strip_nt_prefix(r"\\?\UNC\srv\sh\f") == r"\\srv\sh\f"
+    assert ps._strip_nt_prefix(r"\\?\C:\x\a") == r"C:\x\a"
+    assert ps._is_nt_device_namespace(r"\\?\C:\x\a") is False
+    assert ps._is_nt_device_namespace(r"\\?\é:\x\a") is True
+
+
+@pytest.mark.fast
+def test_hardening_r2_pre_invocation_b43_b44(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2 su B-43 (no_dup/fail-closed) e B-44 (epoch & eff_root)."""
+    import contextlib
+    import io
+    from _internal.nk_hook_gate import pre_invocation_state as pis
+
+    cache_p = tmp_path / "dup_cache.json"
+    cache_p.write_text('{"path":"x","mtime_ns":1,"size":2,"doc":{"a":1},"path":"y"}', encoding="utf-8")
+    assert pi._warm_thresholds_disk_cache(str(cache_p), "y", (1, 2)) is False
+
+    st_dup = tmp_path / "dup_state.json"
+    st_dup.write_text('{"validator_cleanroom_nudge_epoch":"2","validator_cleanroom_nudge_epoch":"9"}', encoding="utf-8")
+    hyd_dup: dict[str, object] = {}
+    pi._hydrate_extra_state(str(st_dup), hyd_dup)
+    assert "validator_cleanroom_nudge_epoch" not in hyd_dup
+    loaded_st, existed, recovered = pis._load_state_with_exists(str(st_dup))
+    assert (existed, recovered, loaded_st["validator_cleanroom_nudge_epoch"]) == (True, True, "")
+
+    buf_err = io.StringIO()
+    old_hooks_dir = os.environ.get("NK_HOOKS_TEMP_DIR")
+    iso_hooks = tmp_path / "iso_hooks"
+    iso_hooks.mkdir(parents=True, exist_ok=True)
+    os.environ["NK_HOOKS_TEMP_DIR"] = str(iso_hooks)
+    orig_read = pi._read_stdin_safe
+    try:
+        pi._read_stdin_safe = lambda **_kw: '{"hookEventName":"PreInvocation","hookEventName":"PostInvocation"}'
+        with contextlib.redirect_stdout(buf_err):
+            payload, ok = pi._read_stdin_payload(native_contract=True, fail_closed_event="PreInvocation")
+        assert (payload, ok) == ({}, False)
+        out_j = json.loads(buf_err.getvalue().strip())
+        assert "RULE-00.6-ENFORCE" in out_j["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+        buf_list = io.StringIO()
+        pi._read_stdin_safe = lambda **_kw: "[1,2,3]"
+        with contextlib.redirect_stdout(buf_list):
+            _, ok_list = pi._read_stdin_payload(native_contract=False, fail_closed_event="PreInvocation")
+        assert ok_list is False and "STDIN-FAIL-CLOSED" in json.loads(buf_list.getvalue().strip())["systemMessage"]
+
+        buf_nan = io.StringIO()
+        pi._read_stdin_safe = lambda **_kw: '{"tokens": NaN}'
+        with contextlib.redirect_stdout(buf_nan):
+            _, ok_nan = pi._read_stdin_payload(native_contract=False, fail_closed_event="PreInvocation")
+        assert ok_nan is False and "STDIN-FAIL-CLOSED" in json.loads(buf_nan.getvalue().strip())["systemMessage"]
+
+        buf_exc = io.StringIO()
+        orig_cfg = pi._load_cfg_for_payload
+        try:
+            pi._load_cfg_for_payload = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom_cfg"))
+            with contextlib.redirect_stdout(buf_exc):
+                pi._evaluate_transcript_event([str(tmp_path)], str(tmp_path / "tp.jsonl"), "cid_r2_err", None, str(tmp_path), "PreInvocation", False, {})
+            assert "L0-FAIL-CLOSED" in json.loads(buf_exc.getvalue().strip())["systemMessage"]
+        finally:
+            pi._load_cfg_for_payload = orig_cfg
+
+        buf_fb = io.StringIO()
+        orig_hd = pi._get_hooks_temp_dir
+        try:
+            pi._get_hooks_temp_dir = lambda: (_ for _ in ()).throw(RuntimeError("boom_fb"))
+            with contextlib.redirect_stdout(buf_fb):
+                pi._evaluate_fallback_no_transcript([str(tmp_path)], "cid_r2_fb", "PreInvocation", False, {})
+            assert "L0-FAIL-CLOSED" in json.loads(buf_fb.getvalue().strip())["systemMessage"]
+        finally:
+            pi._get_hooks_temp_dir = orig_hd
+    finally:
+        pi._read_stdin_safe = orig_read
+        if old_hooks_dir is not None:
+            os.environ["NK_HOOKS_TEMP_DIR"] = old_hooks_dir
+        else:
+            os.environ.pop("NK_HOOKS_TEMP_DIR", None)
+
+    assert "validator_cleanroom_nudge_epoch" in pi._EXTRA_L0_STR_KEYS
+    assert "validator_cleanroom_nudge_epoch" in pis._TRUNCATION_PRESERVE_KEYS
+    assert pis._default_state()["validator_cleanroom_nudge_epoch"] == ""
+    st_ok = tmp_path / "ok_state.json"
+    st_ok.write_text('{"validator_cleanroom_nudge_epoch":"7"}', encoding="utf-8")
+    hyd_ok: dict[str, object] = {}
+    pi._hydrate_extra_state(str(st_ok), hyd_ok)
+    assert hyd_ok["validator_cleanroom_nudge_epoch"] == "7"
+    st_trunc = {"compaction_epoch": 1, "validator_cleanroom_nudge_epoch": "7"}
+    pis._reset_state_on_truncation(st_trunc)
+    assert st_trunc["validator_cleanroom_nudge_epoch"] == "7"
+
+    cab = _make_cabina_ws(tmp_path)
+    seen_roots: list[object] = []
+    orig_l0 = pi._check_l0_gate_one_shot
+    try:
+        pi._check_l0_gate_one_shot = lambda _tp, _cid, _hd, _st, _ep, root=None, last_prompt=None: (seen_roots.append(root), None)[1]
+        pi._invoke_l0_gate("", "cid_cab_align", None, {}, 0, [str(tmp_path), str(cab)])
+    finally:
+        pi._check_l0_gate_one_shot = orig_l0
+    assert seen_roots == [str(cab)]
