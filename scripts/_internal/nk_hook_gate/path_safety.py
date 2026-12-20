@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -112,7 +113,8 @@ def _has_hardlink(cand_c: Path) -> bool:
     from _internal.nk_common.io import win_long_path
 
     try:
-        return os.lstat(str(win_long_path(cand_c))).st_nlink > 1
+        st = os.lstat(str(win_long_path(cand_c)))
+        return (not stat.S_ISDIR(st.st_mode)) and st.st_nlink > 1
     except FileNotFoundError:
         return False
     except OSError:

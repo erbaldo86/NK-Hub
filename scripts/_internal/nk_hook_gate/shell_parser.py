@@ -14,7 +14,7 @@ from _internal.nk_hook_gate.constants import (
     _ENCODED_CMD_RE, _HUB_ROOT, _OUTPUT_FLAG_NAMES, _PROD_DIR_PREFIXES, _PROTECTED_DIR_CMD_RE,
     _PROTECTED_FILE_EXTS, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _PS_COMMAND_WRAPPER_RE,
     _PS_FLAGS_WITH_ARG, _PY_CM_FLAG_RE, _UNSTAGE_CODE_DIR_CMD_RE, _WORKSPACE_ROOT,
-    _consume_here_string_raw, _is_ps_value_flag, _strip_wrapping_quotes,
+    _consume_here_string_raw, _is_cmd_switch_tok, _is_ps_flag_tok, _is_ps_value_flag, _strip_wrapping_quotes,
 )
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata,
@@ -577,7 +577,7 @@ def _is_ps_cmd_or_enc_flag(wl: str) -> bool:
 def _find_ps_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
     while i < n:
         wl = words[i].lower()
-        if _is_ps_cmd_or_enc_flag(wl):
+        if wl == "-" or _is_ps_cmd_or_enc_flag(wl):
             return None
         if _extract_ps_inline_file_tok(words[i]) is not None:
             return i
@@ -585,7 +585,7 @@ def _find_ps_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
             return i + 1 if i + 1 < n else None
         if _is_ps_value_flag(wl):
             i += 2
-        elif wl.startswith(("-", "/")):
+        elif _is_ps_flag_tok(wl):
             i += 1
         else:
             return i
@@ -594,7 +594,7 @@ def _find_ps_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
 
 def _find_cmd_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
     while i < n:
-        if words[i].lower().startswith("/"):
+        if _is_cmd_switch_tok(words[i].lower()):
             i += 1
         else:
             return i

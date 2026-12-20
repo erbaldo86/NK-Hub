@@ -493,6 +493,24 @@ def _format_ps_payload_tokens(arg_toks: list[tuple[str, str, bool]], prefix_arg:
     return (joined[1:-1].strip() if joined.startswith("{") and joined.endswith("}") else joined), True
 
 
+def _is_ps_flag_tok(low_tok: str) -> bool:
+    if len(low_tok) < 2:
+        return False
+    if low_tok[0] == "-":
+        return True
+    if low_tok[0] != "/" or "/" in low_tok[1:] or "\\" in low_tok[1:]:
+        return False
+    head = low_tok[1:].split(":", 1)[0].split("=", 1)[0]
+    return bool(head) and (head.isalpha() or head == "?")
+
+
+def _is_cmd_switch_tok(low_tok: str) -> bool:
+    if len(low_tok) < 2 or low_tok[0] != "/" or "/" in low_tok[1:] or "\\" in low_tok[1:] or "." in low_tok[1:]:
+        return False
+    head = low_tok[1:].split(":", 1)[0]
+    return len(head) == 1 and (head.isalpha() or head == "?")
+
+
 def _advance_ps_payload_start(tokens: list[tuple[str, str, bool]], start_idx: int) -> tuple[int, str, bool]:
     """Avanza oltre i flag powershell/pwsh e restituisce (indice_arg, prefix_col, ok)."""
     i = start_idx
@@ -502,7 +520,7 @@ def _advance_ps_payload_start(tokens: list[tuple[str, str, bool]], start_idx: in
         if not raw_t.startswith(('"', "'")) and _PS_COLON_CMD_RE.match(low_t):
             val = unq_t.split(":", 1)[1].strip()
             return (0, "", False) if val == "-" else (i + 1, val.strip("\"'"), True)
-        if was_q or not low_t.startswith(("-", "/")):
+        if was_q or (low_t != "-" and not _is_ps_flag_tok(low_t)):
             return i, "", True
         if low_t == "--" or _PS_CMD_FLAG_RE.match(low_t):
             return i + 1, "", True
@@ -544,7 +562,7 @@ def has_ps_stdin_flag_tokens(tokens: list[tuple[str, str, bool]], norm_verb_fn: 
             return True
         if _PS_CMD_FLAG_RE.match(low_t) or _PS_FILE_FLAG_RE.match(low_t):
             return i + 1 < len(tokens) and tokens[i + 1][1].rstrip(")}") == "-"
-        if was_q or not low_t.startswith(("-", "/")) or low_t == "--":
+        if was_q or not _is_ps_flag_tok(low_t) or low_t == "--":
             return False
         i += 2 if _is_ps_value_flag(low_t) else 1
     return False

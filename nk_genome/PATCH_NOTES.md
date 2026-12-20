@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-CI-FIX-R3] (2026-12-20)
+
+* **Sicurezza Cross-OS POSIX (`ADR-0052`):** Esclude le directory dal controllo hardlink in `path_safety._has_hardlink`. Aggiunge `_is_ps_flag_tok` e `_is_cmd_switch_tok` per proteggere i percorsi assoluti `/tmp/...` nei sei parser shell.
+* **Traversal & Percorsi Esteri:** Normalizza i backslash in `canary_preswap._safe_rel_under_mir` e `calibration._norm_rel_calib_path`. Blocca in fail-closed i percorsi assoluti di sistemi estranei in `validator_routing._is_rooted_outside_ws`.
+* **AST Guard & Test:** Suddivide i cinque test monolitici in test atomici con `monkeypatch` azzerando le sedici violazioni. Riduce `monkeypatch_density` e corregge il lookup `bin` su POSIX in `appsec_engine` e `nk_appsec_doctor`.
+
 ## [NK-HUB-2.0.2-Cabina-Forensic-Remediation] (2026-12-19)
 
 * **Hardening `NK_Cabina` (post-`ADR-0045`):** Introduce allowlist `_CABINA_DATA_EXTS`, blocco hardlink NTFS e asimmetria fail-closed sulle junction. Chiude bypass su shell, `git`, archivi, interpreti, AST, MCP e dual-key.

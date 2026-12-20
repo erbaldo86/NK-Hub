@@ -84,10 +84,16 @@ def _finding_rule_and_text(finding: Mapping[str, Any]) -> Tuple[str, str]:
     return rid, f"{rid} {msg_txt} {extra}".lower()
 
 
-def _safe_case_path(base_dir: Path, filename: str) -> Path:
-    rel = Path(str(filename or "sample.py"))
-    if rel.is_absolute() or ".." in rel.parts:
+def _norm_rel_calib_path(filename: str) -> Path:
+    norm = str(filename or "sample.py").replace("\\", "/")
+    rel = Path(norm)
+    if not norm.strip() or "\x00" in norm or ":" in norm or norm.startswith("/") or rel.is_absolute() or ".." in rel.parts:
         raise ValueError(f"filename non valido nel manifest di calibrazione: {filename!r}")
+    return rel
+
+
+def _safe_case_path(base_dir: Path, filename: str) -> Path:
+    rel = _norm_rel_calib_path(filename)
     target = (base_dir / rel).resolve()
     target.relative_to(base_dir.resolve())
     return target
@@ -125,9 +131,7 @@ def _case_result_row(cid: str, case: Mapping[str, Any], findings: Sequence[Mappi
 
 
 def _batch_rel_name(cid: str, filename: str) -> str:
-    rel = Path(str(filename or "sample.py"))
-    if rel.is_absolute() or ".." in rel.parts:
-        raise ValueError(f"filename non valido nel manifest di calibrazione: {filename!r}")
+    rel = _norm_rel_calib_path(filename)
     base_id = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in cid) or "case"
     cid_hash = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:8]
     safe_id = f"{base_id}_{cid_hash}"

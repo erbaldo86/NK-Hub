@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
@@ -26,6 +28,21 @@ _SAMPLE_DIFF = "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/sr
 
 def _fake_proc(rc: int = 0, stdout: Any = "", stderr: Any = "") -> SimpleNamespace:
     return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
+
+
+def _create_dir_reparse(target: Path, link_p: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link_p))
+    else:
+        os.symlink(str(target), str(link_p))
+
+
+def _remove_dir_reparse(link_p: Path) -> None:
+    if sys.platform == "win32":
+        os.rmdir(str(link_p))
+    else:
+        os.unlink(str(link_p))
 
 
 def _make_fake_runner(responses: Dict[str, Any]) -> Any:
@@ -589,7 +606,7 @@ def test_blind_panel_r4_security_hardening(tmp_path: Path) -> None:
     assert (rich["status"], rich["evidence"], p_err["status"]) == ("CONFIRMED_EXEC", "ev", "PROVER_ERROR")
 
 
-def test_blind_panel_r5_convergence_fixes(tmp_path: Path) -> None:
+def test_blind_panel_r5_prover_proxy_routing_and_lens_memories(tmp_path: Path) -> None:
     p_env: Dict[str, str] = {}
     p_ok = prover_sandbox.execute_repro_test_in_sandbox(tmp_path, "def test_x(): assert False\n", run_fn=lambda _cmd, **kw: (p_env.update(kw.get("env") or {}), _fake_proc(1, "E   AssertionError"))[1])
     assert (p_env["NO_PROXY"] + p_env["no_proxy"], p_env["HTTP_PROXY"], p_env["ALL_PROXY"], bool(p_ok["evidence"])) == ("", "http://127.0.0.1:0", "http://127.0.0.1:0", True)
@@ -600,6 +617,9 @@ def test_blind_panel_r5_convergence_fixes(tmp_path: Path) -> None:
     c_ep = lens_panel.filter_and_score_findings([{"id": "2", "severity": "P1", "file": "nk_tracking/memory_3tier/a.py", "title": "keep_secret leaked", "confidence": 95}], memories_text=mem_md)
     c_sub = lens_panel.filter_and_score_findings([{"id": "3", "severity": "P0", "file": "scripts/x.py", "title": "subprocess.run([user_bin], shell=False) argument injection", "confidence": 95}], memories_text=mem_md)
     assert (len(c_sk["verified_findings"]), len(c_ep["verified_findings"]), len(c_sub["verified_findings"]), lens_panel._strip_tags("</candidate_<candidate_findings>findings>")) == (1, 1, 1, "")
+
+
+def test_blind_panel_r5_opengrep_metrics_and_base_ref_guard(tmp_path: Path) -> None:
     seen_og: List[str] = []
     seen_og_env: Dict[str, str] = {}
     appsec_engine.run_opengrep_scan(tmp_path, which_fn=lambda _n: "opengrep", run_sub_fn=lambda cmd, **kw: (seen_og.extend(cmd), seen_og_env.update(kw.get("env") or {}), _fake_proc(0, json.dumps({"results": []})))[2])
@@ -719,6 +739,7 @@ def test_cert_r1_prover_pep578_escape_and_env_allowlist(tmp_path: Path) -> None:
             f"    except PermissionError as exc:\n        blocked_c = 'NK_PROVER_SANDBOX_FS_BLOCKED:os.chdir' in str(exc)\n"
             f"    assert blocked_w and blocked_c\n",
         )
+        (_sb.sandbox_dir / "home").mkdir(parents=True, exist_ok=True)
         _env = prover_sandbox._build_prover_env(_sb.sandbox_dir / "home")
         _cmd = prover_sandbox._build_boot_cmd(_boot, _repro, _sb.sandbox_dir / "home", _sb.sandbox_dir / "workspace", _site.getusersitepackages())
         _proc = subprocess.run(_cmd, cwd=str(_sb.sandbox_dir), env=_env, capture_output=True, text=True, timeout=30, check=False)
@@ -1045,10 +1066,8 @@ def test_cert_p7_prover_stdlib_shadow_and_handoff_ancestors(tmp_path: Path) -> N
             os.unlink(str(junc))
 
 
-def test_hardening_r2_dangling_junction_and_appsec_split(tmp_path: Path) -> None:
-    """Regressioni zero-mock hardening R2: junction interrotte in handoff_contract e split/re-export appsec_engine."""
-    import os
-    import sys
+def test_hardening_r2_appsec_engine_reexports_and_opengrep_multibatch(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2: split/re-export appsec_engine e opengrep multibatch."""
     from _internal.ast_guard_validator import npm_audit_runner, opengrep_runner
 
     assert appsec_engine._ORIG_SHUTIL_WHICH is opengrep_runner._ORIG_SHUTIL_WHICH
@@ -1067,8 +1086,13 @@ def test_hardening_r2_dangling_junction_and_appsec_split(tmp_path: Path) -> None
         return _fake_proc(2, "") if og_calls[0] == 1 else _fake_proc(0, json.dumps({"results": []}))
 
     og_mb = opengrep_runner.run_opengrep_scan(tmp_path, rules_path=rules_f, files=batch_files, which_fn=lambda _n: "opengrep", run_sub_fn=_og_multi)
-    assert og_calls[0] >= 2 and og_mb["status"] == "UNVERIFIED" and og_mb["exit_code"] == 2
+    assert og_calls[0] >= 2
+    assert og_mb["status"] == "UNVERIFIED"
+    assert og_mb["exit_code"] == 2
 
+
+def test_hardening_r2_handoff_blocks_dangling_junction_and_dotdot(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2: junction interrotte e '..' in handoff_contract."""
     dead_tgt = tmp_path / "dead_target"
     dead_tgt.mkdir()
     junc_anc = tmp_path / "dangling_anc"
@@ -1077,13 +1101,10 @@ def test_hardening_r2_dangling_junction_and_appsec_split(tmp_path: Path) -> None
     junc_child = proj_child / "nk_tracking" / "reports_and_briefs" / "audits"
     created_juncs: List[Path] = []
     try:
-        for jp in (junc_anc, junc_child):
-            if sys.platform == "win32":
-                import _winapi
-                _winapi.CreateJunction(str(dead_tgt), str(jp))
-            else:
-                os.symlink(str(dead_tgt), str(jp))
-            created_juncs.append(jp)
+        _create_dir_reparse(dead_tgt, junc_anc)
+        created_juncs.append(junc_anc)
+        _create_dir_reparse(dead_tgt, junc_child)
+        created_juncs.append(junc_child)
         dead_tgt.rmdir()
         with pytest.raises(ValueError, match="reparse"):
             handoff_contract.write_audit_bundle(junc_anc / "proj", audit_id="r2_dead_anc", sarif_doc={}, metrics={}, verdict="PASS", findings=[])
@@ -1093,7 +1114,19 @@ def test_hardening_r2_dangling_junction_and_appsec_split(tmp_path: Path) -> None
             handoff_contract.write_audit_bundle(proj_child, audit_id="r2_dead_child", sarif_doc={}, metrics={}, verdict="PASS", findings=[])
     finally:
         for jp in created_juncs:
-            if sys.platform == "win32":
-                os.rmdir(str(jp))
-            else:
-                os.unlink(str(jp))
+            _remove_dir_reparse(jp)
+
+
+@pytest.mark.parametrize("bad_name", ["\\foo.py", "..\\esc.py", "/abs.py", "C:foo.py", "bad\x00.py"])
+def test_crossos_calibration_path_blocks_backslash_and_abs(tmp_path: Path, bad_name: str) -> None:
+    """Regressione cross-OS: calibration blocca backslash, path assoluti, drive e NUL su POSIX/Win."""
+    with pytest.raises(ValueError):
+        calibration._safe_case_path(tmp_path, bad_name)
+    with pytest.raises(ValueError):
+        calibration._batch_rel_name("c1", bad_name)
+
+
+def test_crossos_calibration_path_allows_valid_relative(tmp_path: Path) -> None:
+    """Verifica caso valido relativo in calibration._safe_case_path e _batch_rel_name."""
+    assert calibration._safe_case_path(tmp_path, "sub/ok.py") == (tmp_path / "sub" / "ok.py").resolve()
+    assert calibration._batch_rel_name("c1", "sub/ok.py").endswith("/ok.py")

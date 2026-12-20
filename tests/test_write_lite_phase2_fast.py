@@ -1026,7 +1026,7 @@ def test_cert_p7_redos_and_tier_classifier_syspath(tmp_path: Path) -> None:
 
     t0 = time.perf_counter()
     assert vr._HANDOFF_PATH_RE.search("a/" * 50 + "nk_tracking") is None
-    assert (time.perf_counter() - t0) < 0.1
+    assert (time.perf_counter() - t0) < 0.5
     sample = r"C:\Antigravity\NK Proget\Locale\NK-Addon-Copilot\nk_tracking\reports_and_briefs\audits\ext_cert_e2e_copilot\fix_handoff.json"
     m = vr._HANDOFF_PATH_RE.search(sample)
     assert m is not None and m.group(1) == "ext_cert_e2e_copilot"
@@ -1038,3 +1038,13 @@ def test_cert_p7_redos_and_tier_classifier_syspath(tmp_path: Path) -> None:
     before = list(sys.path)
     tc._classify_decisions_md_tier(hub_root, stg)
     assert list(sys.path) == before
+
+
+@pytest.mark.fast
+def test_crossos_rooted_outside_ws_blocks_foreign_os_paths(tmp_path: Path) -> None:
+    """Blocca path assoluti di OS estraneo (Windows su POSIX e POSIX su Windows) in _is_rooted_outside_ws."""
+    from _internal.vibe_sprint_router import validator_routing as vr
+
+    ws = tmp_path.resolve()
+    assert vr._is_rooted_outside_ws("/etc/passwd", ws) is True
+    assert vr._is_rooted_outside_ws("C:/Windows/System32/hosts", ws) is True

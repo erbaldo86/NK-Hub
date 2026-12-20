@@ -14,7 +14,7 @@ from _internal.nk_hook_gate.constants import (
     _HUB_ROOT, _PIPE_WRITE_OR_EXEC_VERBS, _PS_CALL_WRITE_RE, _PS_FLAGS_WITH_ARG, _PS_MUTATING_VAR_CMDLETS,
     _PS_RO_SEARCH_VERBS, _QBM_MUTATING_VERBS, _QBM_READONLY_FLAGS, _QBM_VALUE_FLAGS,
     _READONLY_SEARCH_CASE_VAL_FLAGS, _READONLY_SEARCH_VAL_FLAGS, _READONLY_SEARCH_VERBS, _SAFE_PS_VAR_MARKERS,
-    _WIN_ENV_PERSIST_RE, _WORKSPACE_ROOT, _strip_wrapping_quotes,
+    _WIN_ENV_PERSIST_RE, _WORKSPACE_ROOT, _is_cmd_switch_tok, _strip_wrapping_quotes,
 )
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _is_safe_redirection_target, _resolve_effective_hub_root, _resolve_target_path,
@@ -51,7 +51,7 @@ def _find_shell_payload_idx(tokens: list[tuple[str, str, bool]], v0: str) -> int
         if v0 in ("powershell", "pwsh") and tl in _PS_FLAGS_WITH_ARG:
             i += 2
             continue
-        if tl.startswith("-") or (v0 == "cmd" and tl.startswith("/")):
+        if tl.startswith("-") or (v0 == "cmd" and _is_cmd_switch_tok(tl)):
             i += 1
             continue
         return None

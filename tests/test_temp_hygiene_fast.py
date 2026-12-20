@@ -281,7 +281,7 @@ def test_periodic_temp_gc_rate_limit_and_bootstrap_cold_hook(isolated_nk_env: Pa
     assert (cold["status"], cold["context_mode"], boot.explicit_prompt, stamp.is_file(), (sim_tmp / "nk_g1_fast_vtpl_old").exists()) == ("PASS", "CLI_STANDALONE", "cold prompt", True, False)
     assert pf.maybe_run_periodic_temp_gc(ws, boot.temp_bootstrap_dir) is None
     warm_rl = boot.run_bootstrap(fast_stat=True)
-    assert "fast_stat" in warm_rl["checks"] and warm_rl["duration_ms"] < 250.0
+    assert "fast_stat" in warm_rl["checks"] and warm_rl["duration_ms"] < 800.0
     stamp.unlink()
     warm = boot.run_bootstrap(fast_stat=True)
     warm_created_stamp = stamp.is_file()

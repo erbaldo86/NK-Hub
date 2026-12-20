@@ -1944,9 +1944,9 @@ def test_g1_adr_engine_cli_subcommands(tmp_path: Path, monkeypatch: pytest.Monke
     assert _collect_g1_crossos_guard_errors(tmp_path, monkeypatch) == []
 
 
-def test_g1_hardening_r2_hooks_canary_shell_and_canonical_paths(tmp_path: Path) -> None:
-    """Regressioni zero-mock hardening R2 su metacaratteri shell, path canonici e _safe_rel_under_mir."""
-    for bad_cmd in (
+@pytest.mark.parametrize(
+    "bad_cmd",
+    [
         "python scripts/nk_hook_gate.py `whoami`",
         "python scripts/nk_hook_gate.py $(whoami)",
         "python scripts/nk_hook_gate.py < in.txt",
@@ -1955,6 +1955,17 @@ def test_g1_hardening_r2_hooks_canary_shell_and_canonical_paths(tmp_path: Path) 
         "python scripts/nk_hook_gate.py\rwhoami",
         "python scripts/nk_hook_gate.py --^shadow",
         "python scripts/nk_hook_gate.py\x00--shadow",
+    ],
+)
+def test_g1_hardening_r2_hooks_canary_rejects_shell_metachars(bad_cmd: str) -> None:
+    """Regressioni zero-mock hardening R2 su metacaratteri shell nei comandi hook canary."""
+    assert w2_hcv._is_valid_pretooluse_cmd(bad_cmd) is False
+    assert w2_hcv._is_valid_preinvocation_cmd(bad_cmd + " pre-invocation") is False
+
+
+def test_g1_hardening_r2_hooks_canary_canonical_paths_and_safe_rel(tmp_path: Path) -> None:
+    """Regressioni zero-mock hardening R2 su path canonici hook canary e caso valido _safe_rel_under_mir."""
+    for bad_cmd in (
         "python C:/evil/nk_hook_gate.py",
         "python /tmp/nk_hook_gate.py",
         "python ../other/nk_hook_gate.py",
@@ -1965,6 +1976,10 @@ def test_g1_hardening_r2_hooks_canary_shell_and_canonical_paths(tmp_path: Path) 
     assert w2_hcv._is_valid_pretooluse_cmd("python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse") is True
     assert w2_hcv._is_valid_pretooluse_cmd("python -I -S -B -u ../../../scripts/nk_hook_gate.py write-gate --event PreToolUse") is True
     assert w2_hcv._is_valid_preinvocation_cmd("python -I -S -B -u ../../../scripts/nk_hook_gate.py pre-invocation --event PreInvocation") is True
-    for bad_rel in ("", ".", "C:foo.py", "\\foo.py", "a.py:ads", "bad\x00name.py", "../esc.py"):
-        assert bool(_cap_exc(w2_sg._safe_rel_under_mir, tmp_path, bad_rel)) is True
     assert w2_sg._safe_rel_under_mir(tmp_path, "scripts/ok.py") == tmp_path / "scripts" / "ok.py"
+
+
+@pytest.mark.parametrize("bad_rel", ["", ".", "C:foo.py", "\\foo.py", "a.py:ads", "bad\x00name.py", "../esc.py", "..\\esc.py"])
+def test_g1_hardening_r2_safe_rel_under_mir_rejects_invalid(tmp_path: Path, bad_rel: str) -> None:
+    """Regressione zero-mock cross-OS: _safe_rel_under_mir rifiuta path assoluti, ADS, NUL e traversal."""
+    assert bool(_cap_exc(w2_sg._safe_rel_under_mir, tmp_path, bad_rel)) is True

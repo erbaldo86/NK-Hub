@@ -297,7 +297,8 @@ def _user_scripts_fallback_dirs() -> Tuple[Path, ...]:
     dirs: List[Path] = []
     if user_sc := sysconfig.get_path("scripts", scheme):
         dirs.append(Path(user_sc))
-    dirs.append(Path(sys.executable).resolve().parent / ("Scripts" if os.name == "nt" else "bin"))
+    exe_dir = Path(sys.executable).resolve().parent
+    dirs.append(exe_dir / "Scripts" if os.name == "nt" else exe_dir)
     return tuple(dict.fromkeys(dirs))
 
 

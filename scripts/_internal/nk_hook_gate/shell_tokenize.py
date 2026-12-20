@@ -18,6 +18,7 @@ from _internal.nk_hook_gate.constants import (
     _consume_here_string_raw,
     _env_flag_takes_value,
     _find_here_string_close,
+    _is_cmd_switch_tok,
     _match_here_string_open,
     _strip_wrapping_quotes,  # noqa: F401
     extract_ps_command_payload,
@@ -413,7 +414,7 @@ def _extract_cmd_c_quote_aware(chunk: str) -> str:
             if len(tail) == 1:
                 return _clean_wrapped_inner(tail[0][0])
             return " ".join(t[1] for t in tail).strip()
-        if low_t.startswith("/"):
+        if _is_cmd_switch_tok(low_t):
             j += 1
             continue
         return ""

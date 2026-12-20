@@ -257,6 +257,8 @@ def _is_rooted_outside_ws(raw: str, ws_res: Optional[Path]) -> bool:
         return True
     try:
         cand = Path(s)
+        if not cand.is_absolute():
+            return True
         return (not cand.resolve().is_relative_to(ws_res)) or _has_ancestor_reparse(cand)
     except OSError:
         return True

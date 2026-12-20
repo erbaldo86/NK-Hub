@@ -76,7 +76,8 @@ def _find_user_script_bin(tool: str, eff_os: str) -> Optional[str]:
         return None
     scheme = "nt_user" if eff_os == "nt" else "posix_user"
     names = (f"{tool}.exe", tool) if eff_os == "nt" else (tool,)
-    candidates = [sysconfig.get_path("scripts", scheme), str(Path(sys.executable).resolve().parent / ("Scripts" if eff_os == "nt" else "bin"))]
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates = [sysconfig.get_path("scripts", scheme), str(exe_dir / "Scripts" if eff_os == "nt" else exe_dir)]
     for raw_dir in candidates:
         if hit := _find_valid_tool_in_dir(raw_dir, names):
             return hit
