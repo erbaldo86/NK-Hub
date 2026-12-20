@@ -1,0 +1,81 @@
+{
+  "status": "SUCCESS",
+  "verdict": "FAIL",
+  "baseline_date": "2026-11-17T00:00:00.000000",
+  "metrics_checked": 14,
+  "regressions": [
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "4dad015f30afd6ba574e1a1482fe63c37db1a0339323e14cbdbaf326ed70c152",
+      "current_value": "8af88ca812d252143a04abebd8b92c25ae335fe3bc1a63861ce6d6739b622821",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_g0_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "a612f7ef0115b15a2789186186132f9fb454b3c9edbfcdbb21015e071e37a248",
+      "current_value": "c257e7315fac5dbaf34cf78f7a1b7518e74b76e3914e485ab5c976960fde2125",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_g2_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "95a9198f496b405b104618575837d09e9a259982af38a92336c45e65fdf48b8a",
+      "current_value": "2c66c9d869f5a9de3ba0f528f2871261f2044ea91622610c4de5dc78f55d9f43",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_g3_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "3adcb1b0b73bd44c8a6f88e1e8e591b44408dd7dfee6f56dbb113bab53245f18",
+      "current_value": "3504568421c65d36ba95cb93a2ca7ba23be867169a0bb58e382ec395c5e4e467",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_g6_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "de1e9c09c7294d4b68c2428e16e6a348968b85ca0a562ac32d9d97951912ebef",
+      "current_value": "392d5138a5ad4814553a37872abb0b4e307a5ebe520f0adb3483bbcf3c370c33",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_nk_verify_cleanroom_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "bdcd220cf52f93067ddb98e7d786dfd52950d05def0b529880f3e53e8266ff1e",
+      "current_value": "820d95ad5f648f73b7a36eeefb15e94959db3478161c573c39f021c90169b18e",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_startup_optimization_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "982234c814c6a6a31f57b49d49a5992312b05ab59ebac7a7ce5beb35c2a99f49",
+      "current_value": "9453ede322f6a01130267f260534c92db2d42ba8099423b5ec3ea4242128cbc2",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_vibe_eval_and_coverage_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "105f56d224088c2b5ec5e2a106f9d13a9a65c971262b0f8849b7d4fff351fce7",
+      "current_value": "96efe63cd103f48c10a2e7f93f40d3529cb4930d91069540d94074575ec470b8",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_write_lite_phase2_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "5701936e5428cf7a0828a89bda91c2ae728e45625f12a0c1600148d382436baf",
+      "current_value": "85ea83d9e84231bf57b5cdc0717095609fa997b60f1b952d56d3a8dc6ce37e7c",
+      "direction": "higher_is_better",
+      "message": "Mismatch SHA-256 in oracle_lock.json per test_ws1_ws4_security_e2e_fast.py"
+    },
+    {
+      "metric": "oracle_lock_integrity",
+      "baseline_value": "VERIFIED",
+      "current_value": "FAIL: oracle_lock mismatch",
+      "direction": "higher_is_better",
+      "message": "Integrita governance_lock.json fallita: modified:../.agents/AGENTS.md; modified:../.agents/plugins/nk-gate/agents/NK-Builder-Agent.md; modified:../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md; modified:../.agents/rules/rsi_and_sovereign_cli.md; modified:../nk_genome/configs/tensor_rsi/test_grid_manifest.json",
+      "field": "governance_lock.json"
+    }
+  ],
+  "details": "Mismatch SHA-256 in oracle_lock.json per test_g0_fast.py; Mismatch SHA-256 in oracle_lock.json per test_g2_fast.py; Mismatch SHA-256 in oracle_lock.json per test_g3_fast.py; Mismatch SHA-256 in oracle_lock.json per test_g6_fast.py; Mismatch SHA-256 in oracle_lock.json per test_nk_verify_cleanroom_fast.py; Mismatch SHA-256 in oracle_lock.json per test_startup_optimization_fast.py; Mismatch SHA-256 in oracle_lock.json per test_vibe_eval_and_coverage_fast.py; Mismatch SHA-256 in oracle_lock.json per test_write_lite_phase2_fast.py; Mismatch SHA-256 in oracle_lock.json per test_ws1_ws4_security_e2e_fast.py; Integrita governance_lock.json fallita: modified:../.agents/AGENTS.md; modified:../.agents/plugins/nk-gate/agents/NK-Builder-Agent.md; modified:../.agents/plugins/nk-gate/agents/NK-Scribe-Agent.md; modified:../.agents/rules/rsi_and_sovereign_cli.md; modified:../nk_genome/configs/tensor_rsi/test_grid_manifest.json",
+  "coverage_report_file": "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\07_qbm_cov_metrics.json"
+}

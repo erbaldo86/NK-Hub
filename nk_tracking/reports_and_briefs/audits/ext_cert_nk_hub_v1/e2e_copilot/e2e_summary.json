@@ -1,0 +1,42 @@
+{
+  "stages_rc": {
+    "01": 0,
+    "02": 1,
+    "03": 0,
+    "04": 0,
+    "05": 0,
+    "06": 1
+  },
+  "bundle_files": {
+    "audit_sarif.json": true,
+    "audit_report.md": true,
+    "fix_handoff.json": true
+  },
+  "fix_handoff_sha256_valid": true,
+  "fix_handoff_verdict": "FAIL",
+  "fix_handoff_payload_sha256": "9748e5731217f570daceddc00d210e94873274fd4daec62cec535b052731ef41",
+  "deterministic_statuses": {
+    "opengrep": "TOOL_MISSING",
+    "appsec_static": "PASS",
+    "npm_audit": "SKIPPED",
+    "ast_guard": "PASS",
+    "ruff": "FAIL",
+    "mypy": "FAIL",
+    "bandit": "FAIL",
+    "gitleaks": "PASS",
+    "pip-audit": "FAIL",
+    "eslint": "SKIPPED",
+    "tsc": "SKIPPED"
+  },
+  "deterministic_findings_count": 136,
+  "prover_summary": {
+    "executable_proof_rate": 0.5,
+    "confirmed": 1,
+    "total_attempted": 2,
+    "counts": {
+      "CONFIRMED_EXEC": 1,
+      "NOT_REPRODUCED": 1,
+      "PROVER_ERROR": 0
+    }
+  }
+}

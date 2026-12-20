@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import re
 import stat
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common import resolve_facade_attr
-from _internal.nk_common.io import LANE_CONTAINER_DIRNAME
+from _internal.nk_common.io import LANE_CONTAINER_DIRNAME, is_reparse_entry, no_dup_pairs_hook
 from _internal.nk_common.paths import strip_staging_rel_parts
 from _internal.nk_common.host_adapter import (
     HOST_COMPACTION_PREFIXES,
@@ -24,6 +25,23 @@ from _internal.nk_common.host_adapter import (
 from _internal.vibe_sprint_router.constants_core import _USER_TRANSCRIPT_ROLES
 
 _SAFE_BRAIN_CID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_MAX_CAPSULE_BYTES = 262_144
+_LOG = logging.getLogger(__name__)
+
+
+def _has_reparse_within(base: Path, target: Path) -> bool:
+    if base.is_symlink() or is_reparse_entry(base):
+        return True
+    try:
+        rel_parts = target.relative_to(base).parts
+    except ValueError:
+        return target.is_symlink() or is_reparse_entry(target)
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink() or is_reparse_entry(cur):
+            return True
+    return False
 
 
 def strip_antigravity_envelope(text: str) -> str:
@@ -87,11 +105,23 @@ def _resolve_staged_and_prod_pair(
 ) -> Tuple[Optional[Path], Optional[Path], Optional[int]]:
     """Risolve (staged_p, prod_p, direct_loc_if_external) gestendo .staging/lanes/<id>/."""
     p = Path(file_arg)
+    if any(part.rstrip(". ") == ".." for part in p.parts):
+        return None, None, 0
     if not p.is_absolute():
         idx, rel_parts, raw_lane = strip_staging_rel_parts(p.parts)
         rel_path = Path(*rel_parts) if rel_parts else p
         eff_stg = (ws_resolved / ".staging" / LANE_CONTAINER_DIRNAME / raw_lane) if raw_lane else stg_resolved
-        return eff_stg / rel_path, ws_resolved / rel_path, None
+        stg_cand, prod_cand = eff_stg / rel_path, ws_resolved / rel_path
+        if _has_reparse_within(ws_resolved, stg_cand) or _has_reparse_within(ws_resolved, prod_cand):
+            return None, None, 0
+        try:
+            if not prod_cand.resolve().is_relative_to(ws_resolved):
+                return None, None, 0
+        except OSError:
+            return None, None, 0
+        return stg_cand, prod_cand, None
+    if p.is_symlink() or is_reparse_entry(p):
+        return None, None, 0
     p_res = p.resolve()
     idx, rel_parts, _raw_lane = strip_staging_rel_parts(p_res.parts)
     if idx >= 0:
@@ -101,7 +131,7 @@ def _resolve_staged_and_prod_pair(
         rel_to_ws = p_res.relative_to(ws_resolved)
         return stg_resolved / rel_to_ws, p_res, None
     except ValueError:
-        if p_res.exists() and p_res.is_file():
+        if p_res.exists() and p_res.is_file() and not is_reparse_entry(p_res):
             return None, None, len(p_res.read_text(encoding="utf-8", errors="replace").splitlines())
         return None, None, 0
 
@@ -144,14 +174,21 @@ def validate_generated_prompt_impl(
 
     raw_arg = (file_or_text or "").strip()
     text = raw_arg
-    if raw_arg and len(raw_arg) < 512 and "\n" not in raw_arg:
+    if raw_arg and len(raw_arg) < 512 and "\n" not in raw_arg and "\x00" not in raw_arg:
         cand = Path(raw_arg)
+        ws_res = self.workspace_root.resolve()
         if not cand.is_absolute():
-            cand_ws = self.workspace_root / raw_arg
-            if cand_ws.exists() and cand_ws.is_file():
-                cand = cand_ws
-        if cand.exists() and cand.is_file():
-            text = cand.read_text(encoding="utf-8", errors="replace")
+            cand = self.workspace_root / raw_arg
+        try:
+            if not _has_reparse_within(self.workspace_root, cand) and not cand.is_symlink() and not is_reparse_entry(cand):
+                cand_res = cand.resolve()
+                if cand_res.is_relative_to(ws_res) and cand_res.is_file():
+                    with cand_res.open("rb") as fh:
+                        raw_bytes = fh.read(_MAX_CAPSULE_BYTES + 1)
+                    if len(raw_bytes) <= _MAX_CAPSULE_BYTES:
+                        text = raw_bytes.decode("utf-8", errors="replace")
+        except OSError as exc:
+            _LOG.warning("validate_generated_prompt read skipped for %s: %s", raw_arg, exc)
     return lint_nk_prompt(text, mode=mode)
 
 
@@ -161,7 +198,7 @@ def compute_ast_risk_score_impl(
     filename: str = "snippet.py",
 ) -> Dict[str, Any]:
     """Calcola il punteggio di rischio AST (0.0 .. 1.0) e la profondita max_depth."""
-    if not filename.endswith(".py"):
+    if not filename.lower().endswith(".py"):
         lines = [line.strip() for line in source_code.splitlines() if line.strip()]
         loc = len(lines)
         risk = min(1.0, round(loc / 300.0, 2))
@@ -273,34 +310,42 @@ def generate_inline_micro_spec_impl(
     return "\n".join(spec)
 
 
+def _compact_capsule_data(data: Dict[str, Any], compact: bool) -> Dict[str, Any]:
+    if not (compact and isinstance(data.get("domains"), dict)):
+        return data
+    compacted = dict(data)
+    compacted_domains: Dict[str, Any] = {}
+    for dom_k, dom_v in data["domains"].items():
+        if isinstance(dom_v, dict) and int(dom_v.get("total_tokens", 0)) > 0:
+            compacted_domains[dom_k] = {k: v for k, v in dom_v.items() if k != "context"}
+    compacted["domains"] = compacted_domains
+    return compacted
+
+
 def load_prewarmed_capsule_impl(self, compact: bool = False) -> Dict[str, Any]:
     """Carica handoff_capsule.json (prioritario) con fallback legacy a tier1_active_capsule.json."""
     candidates = (
-        self.staging_dir / "nk_tracking" / "handoff" / "handoff_capsule.json",
-        self.workspace_root / "nk_tracking" / "handoff" / "handoff_capsule.json",
-        self.staging_dir / "nk_tracking" / "memory" / "tier1_active_capsule.json",
-        self.workspace_root / "nk_tracking" / "memory" / "tier1_active_capsule.json",
-        self.staging_dir / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json",
-        self.workspace_root / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json",
+        (self.staging_dir, self.staging_dir / "nk_tracking" / "handoff" / "handoff_capsule.json"),
+        (self.workspace_root, self.workspace_root / "nk_tracking" / "handoff" / "handoff_capsule.json"),
+        (self.staging_dir, self.staging_dir / "nk_tracking" / "memory" / "tier1_active_capsule.json"),
+        (self.workspace_root, self.workspace_root / "nk_tracking" / "memory" / "tier1_active_capsule.json"),
+        (self.staging_dir, self.staging_dir / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json"),
+        (self.workspace_root, self.workspace_root / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json"),
     )
-    for cand in candidates:
-        if cand.exists():
-            try:
-                data = json.loads(cand.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    if compact and isinstance(data.get("domains"), dict):
-                        compacted = dict(data)
-                        compacted_domains: Dict[str, Any] = {}
-                        for dom_k, dom_v in data["domains"].items():
-                            if isinstance(dom_v, dict) and int(dom_v.get("total_tokens", 0)) > 0:
-                                compacted_domains[dom_k] = {
-                                    k: v for k, v in dom_v.items() if k != "context"
-                                }
-                        compacted["domains"] = compacted_domains
-                        return compacted
-                    return data
-            except Exception:
-                pass
+    for base, cand in candidates:
+        try:
+            if _has_reparse_within(base, cand) or not cand.is_file():
+                continue
+            with cand.open("rb") as fh:
+                raw = fh.read(_MAX_CAPSULE_BYTES + 1)
+            if len(raw) > _MAX_CAPSULE_BYTES:
+                _LOG.warning("Capsule exceeded %d byte cap: %s", _MAX_CAPSULE_BYTES, cand)
+                continue
+            data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=no_dup_pairs_hook)
+            if isinstance(data, dict):
+                return _compact_capsule_data(data, compact)
+        except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
+            _LOG.warning("Failed loading capsule %s: %s", cand, exc)
     return {
         "status": "EMPTY",
         "capsule_text": "",
@@ -389,7 +434,9 @@ def _collect_env_transcript_candidates() -> List[Path]:
     cands: List[Path] = []
     for env_k in ("NK_TRANSCRIPT_PATH", "ANTIGRAVITY_TRANSCRIPT_PATH"):
         if env_v := os.environ.get(env_k, "").strip():
-            cands.append(Path(env_v))
+            ep = Path(env_v)
+            if not ep.is_symlink() and not is_reparse_entry(ep):
+                cands.append(ep)
     return cands
 
 
@@ -413,7 +460,7 @@ def _collect_brain_transcript_candidates(
     brain_dir: Path, conversation_id: Optional[str]
 ) -> List[Path]:
     """Risolve il transcript da CID esplicito o fails-closed su ambiguita multi-chat (BS-08)."""
-    if not brain_dir.is_dir():
+    if not brain_dir.is_dir() or brain_dir.is_symlink() or is_reparse_entry(brain_dir):
         return []
     explicit_cid = (
         (conversation_id or "").strip()
@@ -426,10 +473,10 @@ def _collect_brain_transcript_candidates(
     recent_logs: List[Tuple[float, Path]] = []
     try:
         for conv_dir in brain_dir.iterdir():
-            if not conv_dir.is_dir():
+            if not conv_dir.is_dir() or conv_dir.is_symlink() or is_reparse_entry(conv_dir):
                 continue
             tp = _prefer_full_transcript(conv_dir / ".system_generated" / "logs")
-            if tp.is_file() and (now_ts - (st_mtime := tp.stat().st_mtime)) <= 1800.0:
+            if not tp.is_symlink() and not is_reparse_entry(tp) and tp.is_file() and (now_ts - (st_mtime := tp.stat().st_mtime)) <= 1800.0:
                 recent_logs.append((st_mtime, tp))
     except OSError:
         return []
@@ -441,28 +488,48 @@ def _collect_brain_transcript_candidates(
     return [recent_logs[0][1]]
 
 
+def _scan_tail_chunk_for_user(tail_bytes: bytes) -> Optional[str]:
+    for raw_line in reversed(tail_bytes.decode("utf-8", errors="replace").splitlines()):
+        line_s = raw_line.strip()
+        if not line_s or not line_s.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line_s)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and (extracted := _extract_user_text_from_record(rec)):
+            return extracted
+    return None
+
+
+def _read_tail_window_user(fh: Any, fsize: int, tail_sz: int) -> Optional[str]:
+    start = max(0, fsize - tail_sz)
+    fh.seek(start)
+    tail_bytes = fh.read(fsize - start)
+    if start > 0:
+        nl = tail_bytes.find(b"\n")
+        tail_bytes = tail_bytes[nl + 1 :] if nl != -1 else b""
+    return _scan_tail_chunk_for_user(tail_bytes)
+
+
+def _scan_tail_windows_fh(fh: Any, fsize: int) -> Optional[str]:
+    for tail_sz in (131072, 524288, 2097152):
+        if found := _read_tail_window_user(fh, fsize, tail_sz):
+            return found
+        if fsize <= tail_sz:
+            break
+    return None
+
+
 def _read_tail_user_input(tp: Path) -> Optional[str]:
     """Estrae l'ultimo USER_INPUT dalla coda di un file transcript.jsonl."""
     try:
-        if not tp.exists() or not tp.is_file() or (fsize := tp.stat().st_size) <= 0:
+        if tp.is_symlink() or is_reparse_entry(tp) or not tp.exists() or not tp.is_file() or (fsize := tp.stat().st_size) <= 0:
             return None
         with tp.open("rb") as fh:
-            if fsize > 131072:
-                fh.seek(fsize - 131072)
-            tail_bytes = fh.read()
-        for raw_line in reversed(tail_bytes.decode("utf-8", errors="replace").splitlines()):
-            line_s = raw_line.strip()
-            if not line_s or not line_s.startswith("{"):
-                continue
-            try:
-                rec = json.loads(line_s)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and (extracted := _extract_user_text_from_record(rec)):
-                return extracted
+            return _scan_tail_windows_fh(fh, fsize)
     except OSError:
         return None
-    return None
 
 
 def _read_latest_user_input_from_transcript(
@@ -472,7 +539,8 @@ def _read_latest_user_input_from_transcript(
     """Legge l'ultimo USER_INPUT dal transcript isolato per conversazione (BS-08)."""
     brain_dir = resolve_host_brain_dir()
     if transcript_arg:
-        cand_paths = [Path(transcript_arg)]
+        tp_arg = Path(transcript_arg)
+        cand_paths = [] if (tp_arg.is_symlink() or is_reparse_entry(tp_arg)) else [tp_arg]
     elif (conversation_id or "").strip():
         cand_paths = _collect_brain_transcript_candidates(brain_dir, conversation_id)
     else:
@@ -507,7 +575,7 @@ def _read_cli_prompt_file(prompt_file_arg: str, workspace_root: Optional[Path]) 
         cand_ws = workspace_root / pf
         if cand_ws.exists():
             pf = cand_ws
-    if not pf.exists() or not pf.is_file():
+    if pf.is_symlink() or is_reparse_entry(pf) or not pf.exists() or not pf.is_file():
         raise FileNotFoundError(f"Prompt file non trovato: {prompt_file_arg}")
     return pf.read_text(encoding="utf-8", errors="replace")
 

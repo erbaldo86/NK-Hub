@@ -328,13 +328,13 @@ def test_g2_fast_vsr_constants_core_and_clauses() -> None:
 
 
 def test_g2_fast_vsr_intent_track_and_tier() -> None:
-    """[C-027][C-029][C-083] Verify IntentTrack classification, effective tier estimation, and execution regime selection."""
+    """[C-027][C-029][C-083][C-096] Verify IntentTrack classification, effective tier estimation, and execution regime selection."""
     from _internal.vibe_sprint_router import intent_track_classifier as itc
 
     for txt, exp in (("audit read-only su scripts/", "CONTROL"), ("aggiorna documentazione SKILL.md in STE100", "DOC_SPEC"), ("ottimizza la query", "OPTIMIZATION"), ("come funziona?", "CONTROL"), ("", "CONTROL")):
         assert itc.classify_intent_track(txt) == exp
     for files, rmode, ro, ph, exp in (
-        (["scripts/nk_hook_gate.py"], "mode_a", True, 3, "TIER_A"),
+        (["scripts/nk_hook_gate.py"], "mode_a", True, 3, "TIER_C"),
         (["scripts/nk_hook_gate.py"], "mode_c", False, 1, "TIER_C"),
         (["tests/test_g2_fast.py"], "mode_c", False, 1, "TIER_B"),
         (["README.md"], "mode_c", False, 1, "TIER_A"),
@@ -591,7 +591,8 @@ def _check_r2b_router_l0_and_seal_ok(rc: Any, repo: Path, tmp_path: Path, monkey
     p_rnd: Dict[str, Any] = {}
     rc._attach_intake_l0_fields(p_rnd, {"fsm_state": "AWAIT_CONFIRM", "ux_mode": "vibe"}, "a" * 64, 3, intake_sealed=False)
     ws_mono, hk_m = tmp_path / "r2b_mono_ws", tmp_path / "r2b_mono_hk"
-    ws_mono.mkdir(exist_ok=True); hk_m.mkdir(exist_ok=True)
+    ws_mono.mkdir(exist_ok=True)
+    hk_m.mkdir(exist_ok=True)
     (ws_mono / "nk_project.json").write_text(json.dumps({"intake_spec": {"requirements": [{"id": "R-SEC-IDOR", "mandatory": True}]}}), encoding="utf-8")
     err_hit = False
     try:
@@ -687,10 +688,12 @@ def test_g2_fast_vsr_router_cli_dispatch(tmp_path: Path) -> None:
     cli_outs, buf_o = [], io.StringIO()
     with contextlib.redirect_stdout(buf_o), contextlib.redirect_stderr(io.StringIO()):
         for ov in ({"test": True}, {"validate_generated_prompt": "```python\nx = 1", "json": False}, {"meta_prompt_gate": True, "classify_prompt": "Analizza stato", "compact": True}, {"meta_prompt_gate": True, "classify_prompt": "Analizza stato", "compact": False}, {"files": ["scripts/pkg/a.py"], "changed_lines": 200, "capsule": True, "json": True}, {"files": ["scripts/pkg/a.py"], "changed_lines": 10, "mode": "mode_c", "json": False}):
-            buf_o.seek(0); buf_o.truncate(0)
+            buf_o.seek(0)
+            buf_o.truncate(0)
             cli_outs.append((rc.dispatch_router_cli(SimpleNamespace(**{**ns_base, **ov})), buf_o.getvalue()))
         for ov in ({"prompt_file": str(tmp_path / "missing_prompt.txt")}, {"capsule": True}, {}):
-            buf_o.seek(0); buf_o.truncate(0)
+            buf_o.seek(0)
+            buf_o.truncate(0)
             cli_outs.append((rc.dispatch_router_cli(SimpleNamespace(**{**ns_base, **ov})), buf_o.getvalue()))
     rc_list = list(map(itemgetter(0), cli_outs))
     assert rc_list[:5] == [0, 1, 0, 0, 0]

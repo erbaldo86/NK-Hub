@@ -1,0 +1,120 @@
+{
+  "round": 5,
+  "sync": {
+    "lane_files": 46,
+    "cabina_files": 30,
+    "overlap": [],
+    "copied": 5,
+    "sync_rc": 0
+  },
+  "adr": {
+    "rc": 0,
+    "passed": true,
+    "count": 49,
+    "violations": 0,
+    "errors": 0
+  },
+  "rsi_gate": {
+    "rc": 0,
+    "passed": true,
+    "g_hard": 1,
+    "q_v2": 100.0,
+    "failed": []
+  },
+  "ast_guard": {
+    "rc": 1,
+    "passed": false,
+    "sast_critical": 0,
+    "total_violations": 8,
+    "by_rule": {
+      "UNDEFINED_NAME": 2,
+      "ADR-INVARIANT": 6
+    }
+  },
+  "linters": {
+    "ruff_rc": 0,
+    "mypy_rc": 0,
+    "bandit_rc": 0
+  },
+  "pytest": {
+    "rc": 1,
+    "dt": 37.04,
+    "passed": 1096,
+    "failed": 1,
+    "errors": 0,
+    "skipped": 0
+  },
+  "verify_deep": {
+    "rc": 0,
+    "dt": 75.84,
+    "score": 0.0,
+    "findings_count": 45,
+    "executed_tools": [
+      "appsec_static",
+      "ast_guard",
+      "bandit",
+      "gitleaks",
+      "ruff"
+    ],
+    "unverified_tools": [
+      "mypy",
+      "opengrep"
+    ],
+    "failed_tools": [
+      "bandit",
+      "ruff"
+    ],
+    "dynamic_probes": {
+      "m1_diff_coverage": "UNVERIFIED",
+      "diff_coverage_pct": null,
+      "m2_mutation": "UNVERIFIED",
+      "diff_mutation_kill_rate": null,
+      "pbt": "AVAILABLE",
+      "changed_files": [
+        "scripts/_internal/adr_engine/invariants.py",
+        "scripts/_internal/ast_guard_validator/appsec_engine.py",
+        "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+        "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+        "scripts/_internal/nk_session_handoff/registry_taxonomy.py",
+        "scripts/_internal/nk_verify_engine/__init__.py",
+        "scripts/_internal/nk_verify_engine/blast_radius.py",
+        "scripts/_internal/nk_verify_engine/calibration.py",
+        "scripts/_internal/nk_verify_engine/dynamic_probes.py",
+        "scripts/_internal/nk_verify_engine/handoff_contract.py",
+        "scripts/_internal/nk_verify_engine/lens_panel.py",
+        "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+        "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+        "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+        "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+        "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+        "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+        "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+        "scripts/_internal/vibe_sprint_router/validator_routing.py",
+        "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+        "scripts/nk_appsec_doctor.py",
+        "scripts/nk_verify_engine.py"
+      ],
+      "added_line_files": []
+    }
+  },
+  "calibrate": {
+    "tp": 30,
+    "fp": 0,
+    "tn": 13,
+    "fn": 0,
+    "total_cases": 43,
+    "has_negatives": true,
+    "recall": 1.0,
+    "precision": 1.0,
+    "f1": 1.0,
+    "f2": 1.0,
+    "fpr": 0.0,
+    "resolution_rate": 1.0,
+    "passed_gate": true
+  },
+  "diff": {
+    "files": 46,
+    "diff_bytes": 370383
+  }
+}

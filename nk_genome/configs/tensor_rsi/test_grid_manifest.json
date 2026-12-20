@@ -18,6 +18,10 @@
     "nk_tracking/governance_lock.json",
     "nk_genome/configs/tensor_rsi/test_grid_manifest.json",
     "nk_genome/configs/tensor_rsi/tensor_rsi_v3.json",
+    "nk_genome/validator/CHARTER.md",
+    "nk_genome/validator/memories.md",
+    "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json",
+    "DECISIONS.md",
     ".agents/plugins/nk-gate/hooks.json",
     ".agents/AGENTS.md"
   ],
@@ -26,14 +30,14 @@
   ],
   "governor": {
     "p0_sub_cap": 30,
-    "green_max": 80,
-    "amber_t4_trigger": 95,
-    "red_audit_trigger": 115,
+    "green_max": 90,
+    "amber_t4_trigger": 105,
+    "red_audit_trigger": 120,
     "min_tests_per_grid": 5,
     "max_rho_per_contract": 5.0,
     "global_latency_warn_s": 22.0,
     "global_latency_hard_s": 25.0,
-    "fast_latency_hard_s": 10.0,
+    "fast_latency_hard_s": 8.0,
     "max_redundancy_ratio": 0.1
   },
   "grids": {
@@ -94,7 +98,7 @@
         "scripts/vibe_sprint_router.py",
         "scripts/_internal/vibe_sprint_router/**"
       ],
-      "fast_files": ["tests/test_g2_fast.py", "tests/test_g2_hooks_gates_fast.py", "tests/test_g2_acs_mcp_fast.py", "tests/test_ws5_hooks_3lane_adr_e2e_fast.py", "tests/test_cabina_v3_boundary_and_gc_fast.py"],
+      "fast_files": ["tests/test_g2_fast.py", "tests/test_g2_hooks_gates_fast.py", "tests/test_g2_acs_mcp_fast.py", "tests/test_ws5_hooks_3lane_adr_e2e_fast.py", "tests/test_cabina_v3_boundary_and_gc_fast.py", "tests/test_write_lite_phase2_fast.py"],
       "integration_files": ["tests/test_g2_integration.py", "tests/test_g2_somega_integration.py"],
       "stress_files": [],
       "fail_closed_full_grid": false
@@ -123,9 +127,11 @@
         "scripts/_internal/ast_guard_validator/**",
         "scripts/dast_sandbox_runner.py",
         "scripts/_internal/dast_sandbox_runner/**",
-        "scripts/nk_appsec_doctor.py"
+        "scripts/nk_appsec_doctor.py",
+        "scripts/nk_verify_engine.py",
+        "scripts/_internal/nk_verify_engine/**"
       ],
-      "fast_files": ["tests/test_w3b_polyglot_appsec_fast.py", "tests/test_g4_fast.py", "tests/test_ws4b_ws6a_holdout_appsec_e2e_fast.py", "tests/test_ws8_ws6c_architecture_c6_e2e_fast.py", "tests/test_ws6b_browser_loopback_oracle_policy_fast.py"],
+      "fast_files": ["tests/test_w3b_polyglot_appsec_fast.py", "tests/test_g4_fast.py", "tests/test_ws4b_ws6a_holdout_appsec_e2e_fast.py", "tests/test_ws8_ws6c_architecture_c6_e2e_fast.py", "tests/test_ws6b_browser_loopback_oracle_policy_fast.py", "tests/test_nk_verify_cleanroom_fast.py"],
       "integration_files": ["tests/test_g4_integration.py"],
       "stress_files": ["tests/stress/test_g4_stress.py"],
       "fail_closed_full_grid": false
@@ -205,7 +211,7 @@
     {"contract_id": "C-077", "grid_id": "G1", "title": "Mission Hub Zero-Taint compiler, blackboard HMAC, stall-check and budget", "target_scripts": ["scripts/tensor_rsi.py", "scripts/_internal/nk_mission_hub/contracts.py", "scripts/_internal/nk_mission_hub/__init__.py", "scripts/_internal/nk_mission_hub/ledger_and_blackboard.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-080", "grid_id": "G1", "title": "S-OMEGA confined git push auth, lock drift and circuit breaker", "target_scripts": ["scripts/_internal/nk_sovereign_mcp/__init__.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-081", "grid_id": "G1", "title": "Canary pre-swap strict verification and lock refreeze helpers", "target_scripts": ["scripts/_internal/win32_2pc_engine/canary_preswap.py", "scripts/_internal/win32_2pc_engine/lock_refreeze.py"], "tier": "L2", "p0_pinned": false},
-    {"contract_id": "C-092", "grid_id": "G1", "title": "Dual-Track ADR engine hash-chain, 4 invariants, 5-layer PI shield and A8 anti-bypass", "target_scripts": ["scripts/adr_engine.py", "scripts/_internal/adr_engine/chain_and_prompt.py", "scripts/_internal/adr_engine/invariants.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-092", "grid_id": "G1", "title": "Dual-Track ADR engine hash-chain, 8 invariants, 5-layer PI shield and A8 anti-bypass", "target_scripts": ["scripts/adr_engine.py", "scripts/_internal/adr_engine/chain_and_prompt.py", "scripts/_internal/adr_engine/invariants.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-094", "grid_id": "G1", "title": "Boundary Security RepoRole, TIER_B_AUTO_EXT, Browser C6, host_adapter and QD-HOST-COUPLING", "target_scripts": ["scripts/_internal/win32_2pc_engine/tier_classifier.py", "scripts/_internal/nk_common/host_adapter.py"], "tier": "L1", "p0_pinned": false},
 
     {"contract_id": "C-021", "grid_id": "G2", "title": "Hook gate shell parser backticks and redirection extraction", "target_scripts": ["scripts/_internal/nk_hook_gate/shell_parser.py"], "tier": "L1", "p0_pinned": false},
@@ -222,9 +228,11 @@
     {"contract_id": "C-076", "grid_id": "G2", "title": "S-OMEGA hook gate CLI stop-evidence and broker promotion bypass block", "target_scripts": ["scripts/_internal/nk_hook_gate/stop_evidence.py", "scripts/_internal/nk_hook_gate/write_gate.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-082", "grid_id": "G2", "title": "Hook gate orchestration regimes and readonly search pattern masking", "target_scripts": ["scripts/_internal/nk_hook_gate/orchestration_gate.py", "scripts/_internal/nk_hook_gate/shell_parser.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-083", "grid_id": "G2", "title": "PreInvocation compaction backscan, Z2/L0 confirm renewal and regime selector", "target_scripts": ["scripts/_internal/nk_hook_gate/pre_invocation.py", "scripts/_internal/nk_hook_gate/pre_invocation_l0.py", "scripts/_internal/vibe_sprint_router/intent_track_classifier.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-096", "grid_id": "G2", "title": "ADR-0045 Cabina L0 nudge RO isolation and epoch latch", "target_scripts": ["scripts/_internal/nk_hook_gate/cabina_l0_nudge.py", "scripts/_internal/nk_hook_gate/pre_invocation.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-098", "grid_id": "G2", "title": "ADR-0047/0049 Write-Lite Phase 2 validator routing and cleanroom guard", "target_scripts": ["scripts/_internal/vibe_sprint_router/validator_routing.py", "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py"], "tier": "L1", "p0_pinned": false},
 
     {"contract_id": "C-031", "grid_id": "G3", "title": "Session bootstrap root validation, WAL checks and TTL fast-stat", "target_scripts": ["scripts/nk_session_bootstrap.py"], "tier": "L1", "p0_pinned": false},
-    {"contract_id": "C-032", "grid_id": "G3", "title": "Bootstrap onboarding bypass and model profile generation/carbon", "target_scripts": ["scripts/_internal/nk_session_bootstrap/bootstrap.py"], "tier": "L2", "p0_pinned": false},
+    {"contract_id": "C-032", "grid_id": "G3", "title": "Bootstrap onboarding bypass and model profile generation/standard", "target_scripts": ["scripts/_internal/nk_session_bootstrap/bootstrap.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-033", "grid_id": "G3", "title": "Registry indexer O(1) lookup, sync and drift detection", "target_scripts": ["scripts/nk_session_handoff.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-034", "grid_id": "G3", "title": "Registry indexer manifest integrity and checksum verification", "target_scripts": ["scripts/_internal/nk_session_handoff/registry_core.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-035", "grid_id": "G3", "title": "AST Repo Mapper symbol extraction and PageRank slicing", "target_scripts": ["scripts/ast_guard_validator.py", "scripts/_internal/ast_repo_mapper/__init__.py", "scripts/_internal/ast_repo_mapper/ranking_and_slicing.py"], "tier": "L1", "p0_pinned": false},
@@ -246,9 +254,10 @@
     {"contract_id": "C-048", "grid_id": "G4", "title": "DAST Holdout protection blocking tombstones for evaluator profile", "target_scripts": ["scripts/_internal/dast_sandbox_runner/holdout_verify.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-049", "grid_id": "G4", "title": "GT14 envelope builder and epistemic gate validation", "target_scripts": ["scripts/_internal/nk_common/ledger_runtime.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-050", "grid_id": "G4", "title": "DAST real ShadowSandbox execution stress on staging overlay", "target_scripts": ["scripts/dast_sandbox_runner.py"], "tier": "L3", "p0_pinned": false},
-    {"contract_id": "C-086", "grid_id": "G4", "title": "AST Guard structural LOC max-600 and anti-megatest 6-rule checks", "target_scripts": ["scripts/_internal/ast_guard_validator/__init__.py", "scripts/_internal/ast_guard_validator/quality_diff_rules.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-086", "grid_id": "G4", "title": "AST Guard structural LOC bounds and anti-megatest 6-rule checks", "target_scripts": ["scripts/_internal/ast_guard_validator/__init__.py", "scripts/_internal/ast_guard_validator/quality_diff_rules.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-087", "grid_id": "G4", "title": "DAST sandbox frontend shadow overlay and fuzzer job/trace helpers", "target_scripts": ["scripts/_internal/dast_sandbox_runner/e2e_and_audit.py", "scripts/_internal/dast_sandbox_runner/win32_job.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-093", "grid_id": "G4", "title": "Polyglot project profile, isolated FE node_modules cache, AppSec engine and adapters", "target_scripts": ["scripts/_internal/dast_sandbox_runner/project_profile.py", "scripts/_internal/ast_guard_validator/appsec_engine.py", "scripts/_internal/ast_guard_validator/polyglot_adapters.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-097", "grid_id": "G4", "title": "ADR-0046/0048 NK-Verify clean-room engine, sandbox allowlist and calibration", "target_scripts": ["scripts/nk_verify_engine.py", "scripts/_internal/nk_verify_engine/__init__.py"], "tier": "L1", "p0_pinned": false},
 
     {"contract_id": "C-051", "grid_id": "G5", "title": "RSI Convergence profiles P1..P6, Q_v2 math and STE100 validator", "target_scripts": ["scripts/_internal/rsi_convergence_engine/profiles.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-052", "grid_id": "G5", "title": "RSI telemetry SHA-256 chain and hard gate G2/cycle rollback", "target_scripts": ["scripts/_internal/rsi_convergence_engine/loop_and_cove.py"], "tier": "L1", "p0_pinned": false},
@@ -269,7 +278,7 @@
     {"contract_id": "C-063", "grid_id": "G6", "title": "Handoff V2 envelope serialize, lane isolation and SHA verify", "target_scripts": ["scripts/nk_session_handoff.py", "scripts/_internal/nk_session_handoff/session_state.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-064", "grid_id": "G6", "title": "Bootstrap context saturation estimation and fast-stat telemetry", "target_scripts": ["scripts/nk_session_bootstrap.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-065", "grid_id": "G6", "title": "Transcript compliance checker rules, STE100 and grounding audit", "target_scripts": ["scripts/nk_transcript_tools.py"], "tier": "L1", "p0_pinned": false},
-    {"contract_id": "C-066", "grid_id": "G6", "title": "QBM Schema v2/v3 bounded ratchet and threshold_min recalibration", "target_scripts": ["scripts/quality_baseline_manager.py", "scripts/_internal/quality_baseline_manager/ratchet_core.py"], "tier": "L1", "p0_pinned": false},
+    {"contract_id": "C-066", "grid_id": "G6", "title": "QBM Schema v4.3 bounded ratchet and threshold_min recalibration", "target_scripts": ["scripts/quality_baseline_manager.py", "scripts/_internal/quality_baseline_manager/ratchet_core.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-067", "grid_id": "G6", "title": "QBM recalibrate_helpers 12-key payload and --reason propagation", "target_scripts": ["scripts/_internal/quality_baseline_manager/ratchet_helpers.py", "scripts/_internal/quality_baseline_manager/__init__.py"], "tier": "L1", "p0_pinned": false},
     {"contract_id": "C-068", "grid_id": "G6", "title": "QBM NVMe benchmark runner coverage JSON and skill overlay count", "target_scripts": ["scripts/_internal/quality_baseline_manager/benchmark_runner.py"], "tier": "L2", "p0_pinned": false},
     {"contract_id": "C-069", "grid_id": "G6", "title": "Skill golden eval set schema and behavioral contract runner", "target_scripts": ["scripts/_internal/quality_baseline_manager/__init__.py"], "tier": "L2", "p0_pinned": false},

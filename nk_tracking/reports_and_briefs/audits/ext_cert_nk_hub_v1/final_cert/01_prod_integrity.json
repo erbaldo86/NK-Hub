@@ -1,0 +1,67 @@
+{
+  "timestamp": "2026-12-20T05:30:05+01:00",
+  "repo_root": "C:\\Antigravity\\NK_Hub",
+  "branch": "main",
+  "head": "0a31392",
+  "git_modified_count": 30,
+  "git_untracked_original_count": 39,
+  "git_untracked_audit_count": 161,
+  "git_other_status": [],
+  "git_untracked_original_sample": [
+    ".agents/skills/NK-Security-Auditor/references/mode_validate_cleanroom.md",
+    ".agents/workflows/validate.md",
+    "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+    "nk_genome/validator/CHARTER.md",
+    "nk_genome/validator/memories.md",
+    "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json",
+    "nk_tracking/reports_and_briefs/audits/rsi_panel_nk_verify_v7/.gitkeep",
+    "nk_tracking/reports_and_briefs/audits/rsi_panel_nk_verify_v7/prep.json",
+    "nk_tracking/reports_and_briefs/audits/rsi_panel_nk_verify_v7/prep_r10.json",
+    "nk_tracking/reports_and_briefs/audits/rsi_panel_nk_verify_v7/prep_r11.json"
+  ],
+  "lane_id": "nk_cert_audit_r1",
+  "lane_file_count": 46,
+  "cabina_file_count": 30,
+  "cabina_overlap": [],
+  "lane_junk_files": [],
+  "staging_manifest_sha256": "f25caf1a4a9c414733036d2bde5a9e1db50f3ba210d522b3f72306da09fd7b65",
+  "staging_manifest_sha256_include_lanes_false": "f25caf1a4a9c414733036d2bde5a9e1db50f3ba210d522b3f72306da09fd7b65",
+  "production_locks": {
+    "oracle_lock.json": {
+      "status": "VERIFIED",
+      "passed": true,
+      "files_count": 64,
+      "mismatches": [],
+      "resolved_target": "C:\\Antigravity\\NK_Hub\\tests",
+      "manifest_file_count": 64
+    },
+    "oracle_lock_holdout.json": {
+      "status": "VERIFIED",
+      "passed": true,
+      "files_count": 2,
+      "mismatches": [],
+      "resolved_target": "C:\\Antigravity\\NK_Hub\\nk_tracking\\oracle_holdout",
+      "manifest_file_count": 2
+    },
+    "governance_lock.json": {
+      "status": "VERIFIED",
+      "passed": true,
+      "files_count": 241,
+      "mismatches": [],
+      "hmac_status": "VERIFIED",
+      "seal_verified": true,
+      "resolved_target": "C:\\Antigravity\\NK_Hub\\scripts",
+      "manifest_file_count": 241
+    }
+  },
+  "all_locks_ok": true,
+  "copilot_git_status": [
+    "?? nk_tracking/reports_and_briefs/"
+  ],
+  "mirror_diffs_before_sync": [
+    "tests/test_nk_verify_cleanroom_fast.py"
+  ],
+  "mirror_synced_count": 1,
+  "mirror_sync_registry_rc": 0,
+  "mirror_quality_baseline_byte_equal": true
+}

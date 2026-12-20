@@ -170,6 +170,7 @@ def is_known_ro_or_delegation_tool(name: str) -> bool:
 
 
 _SHELL_HAZARD_CHARS = (";", "|", "&", "<", ">", "`", "$", "(", ")", "{", "}", "\n", "\r")
+_QUOTE_HAZARD_TRIGGERS = (";", "|", "&", ">", "<", "$(", "(", ")", "`", "\n", "\r", "{", "}")
 
 
 def _is_escaped_dquote_at(text: str, i: int, n: int) -> bool:
@@ -207,7 +208,105 @@ def _has_ps_posix_dquote_hazard(text: str) -> bool:
         diverged = diverged or step_div
     if ps_in_d != px_in_d:
         return True
-    return diverged and any(h in text for h in (";", "|", "&", ">", "<", "$(", "`"))
+    return diverged and any(h in text for h in _QUOTE_HAZARD_TRIGGERS)
+
+
+def _scan_ansic_esc_squote(text: str, start: int, n: int) -> Tuple[int, bool]:
+    j, saw_esc_sq = start, False
+    while j < n:
+        ch = text[j]
+        if ch == "\\" and j + 1 < n:
+            is_ctrl = text[j + 1] == "c" and j + 2 < n
+            saw_esc_sq |= text[j + (2 if is_ctrl else 1)] == "'"
+            j += 3 if is_ctrl else 2
+            continue
+        if ch == "'":
+            return j + 1, saw_esc_sq
+        j += 1
+    return n, True
+
+
+def _has_ps_posix_ansic_squote_hazard(text: str) -> bool:
+    """Rileva $'...' contenente \\' o \\c' (divergenza POSIX ANSI-C vs single-quote PS) fuori da quote."""
+    if "$'" not in text or ("\\'" not in text and "\\c'" not in text):
+        return False
+    in_q, i, n = "", 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_q:
+            i, in_q = _step_quoted_haz_char(text, i, n, ch, in_q)
+            continue
+        if ch == "\\" and i + 1 < n and text[i + 1] in ("\\", "'", '"'):
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "'":
+            i, hit = _scan_ansic_esc_squote(text, i + 2, n)
+            if hit:
+                return True
+            continue
+        if ch in ("'", '"'):
+            in_q = ch
+        i += 1
+    return False
+
+
+def _step_squote_hazard_diverged(text: str, i: int, n: int, ps_in_s: bool, px_in_s: bool) -> Tuple[int, bool, bool, bool]:
+    ch = text[i]
+    if ch == "'" and i + 1 < n and text[i + 1] == "'" and ps_in_s:
+        return i + 2, ps_in_s, px_in_s, False
+    if ch == "\\" and i + 1 < n and text[i + 1] in ("\\", "'"):
+        if text[i + 1] == "'":
+            return i + 2, (not ps_in_s), False, (not ps_in_s or px_in_s)
+        return i + 2, ps_in_s, px_in_s, False
+    if ch == "'":
+        return i + 1, (not ps_in_s), (not px_in_s), False
+    return i + 1, ps_in_s, px_in_s, (ch in _SHELL_HAZARD_CHARS)
+
+
+def _step_squote_hazard(text: str, i: int, n: int, in_d: bool, ps_in_s: bool, px_in_s: bool) -> Tuple[int, bool, bool, bool, bool]:
+    ch = text[i]
+    if in_d:
+        if (ch == "\\" and i + 1 < n and text[i + 1] in ('"', "\\")) or (ch == "`" and i + 1 < n):
+            return i + 2, True, ps_in_s, px_in_s, False
+        return i + 1, (ch != '"'), ps_in_s, px_in_s, False
+    if ps_in_s and px_in_s:
+        nxt_i, nxt_s = _step_single_q_dquote(text, i, n)
+        return nxt_i, False, nxt_s, nxt_s, False
+    if ps_in_s != px_in_s:
+        nxt_i, nxt_ps, nxt_px, div = _step_squote_hazard_diverged(text, i, n, ps_in_s, px_in_s)
+        return nxt_i, False, nxt_ps, nxt_px, div
+    if ch == "\\" and i + 1 < n and text[i + 1] in ("\\", "'"):
+        return i + 2, False, (text[i + 1] == "'"), False, False
+    if ch == "'":
+        return i + 1, False, True, True, False
+    if ch == '"':
+        return i + 1, True, False, False, False
+    return i + 1, False, False, False, False
+
+
+def _has_ps_posix_squote_hazard(text: str) -> bool:
+    """Rileva \\' non quotato dove la lettura POSIX e PowerShell divergono su operatori shell."""
+    if "\\'" not in text:
+        return False
+    in_d, ps_in_s, px_in_s, i, n, diverged = False, False, False, 0, len(text), False
+    while i < n:
+        i, in_d, ps_in_s, px_in_s, step_div = _step_squote_hazard(text, i, n, in_d, ps_in_s, px_in_s)
+        diverged = diverged or step_div
+    if ps_in_s != px_in_s:
+        return True
+    return diverged and any(h in text for h in _QUOTE_HAZARD_TRIGGERS)
+
+
+def _has_any_ps_posix_quote_hazard(text: str) -> bool:
+    return _has_ps_posix_dquote_hazard(text) or _has_ps_posix_ansic_squote_hazard(text) or _has_ps_posix_squote_hazard(text)
+
+
+def _step_quoted_haz_char(text: str, i: int, n: int, ch: str, in_q: str) -> Tuple[int, str]:
+    if in_q == '"' and ((ch == "\\" and i + 1 < n and text[i + 1] in ('"', "\\")) or (ch == "`" and i + 1 < n)):
+        return i + 2, in_q
+    if in_q == "'" and ch == "'" and i + 1 < n and text[i + 1] == "'":
+        return i + 2, in_q
+    return i + 1, ("" if ch == in_q else in_q)
 
 
 def _view_has_unbalanced_quotes(view: str) -> bool:
@@ -219,7 +318,15 @@ def _view_has_unbalanced_quotes(view: str) -> bool:
     segs = _split_shell_segments(view)
     if not segs or any(seg.strip() and _tokenize_shell_tokens(seg) is None for seg in segs):
         return True
-    return _has_ps_posix_dquote_hazard(view)
+    return _has_any_ps_posix_quote_hazard(view)
+
+
+def _any_ctx_unbalanced_quotes(
+    primary_views: Tuple[str, ...], all_views: Tuple[str, ...], all_segments: Tuple[str, ...], tok_fn: Any,
+) -> bool:
+    if any(_view_has_unbalanced_quotes(v) for v in primary_views):
+        return True
+    return any(_has_any_ps_posix_quote_hazard(v) for v in all_views) or any(tok_fn(seg) is None for seg in all_segments)
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,12 +343,35 @@ class CommandContext:
     unwrap_depth_exceeded: bool
 
 
+def _is_balanced_synthetic_view(view: str, split_fn: Any, tok_fn: Any) -> bool:
+    segs = split_fn(view)
+    return bool(segs) and all(tok_fn(s) is not None for s in segs if s.strip())
+
+
+def _collect_ps_comment_views(raw: str) -> List[str]:
+    if "#" not in raw:
+        return []
+    from _internal.nk_hook_gate.shell_tokenize import (
+        _deobfuscate_ps_backticks, _split_shell_segments, _strip_ps_comments_pass, _tokenize_shell_tokens,
+    )
+
+    extra: List[str] = []
+    for agg in (False, True):
+        stripped = _strip_ps_comments_pass(raw, agg)
+        if stripped == raw or not _is_balanced_synthetic_view(stripped, _split_shell_segments, _tokenize_shell_tokens):
+            continue
+        for cand in (stripped, _deobfuscate_ps_backticks(stripped)):
+            if cand and cand not in extra:
+                extra.append(cand)
+    return extra
+
+
 def _collect_views_and_segments(raw: str, deobf: str, unwrapped: Tuple[str, ...]) -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
     """Costruisce tuple deduplicate di viste e segmenti shell per CommandContext."""
     from _internal.nk_hook_gate.shell_tokenize import _split_shell_segments
 
     views_list: List[str] = [raw]
-    for cand in (deobf, *unwrapped):
+    for cand in (deobf, *unwrapped, *_collect_ps_comment_views(raw)):
         if cand not in views_list:
             views_list.append(cand)
     all_views = tuple(views_list)
@@ -265,7 +395,8 @@ def build_command_context(raw_cmd: str, max_depth: int = 4) -> CommandContext:
     unwrapped_list, depth_exceeded = _unwrap_shell_subcommands_ex(raw, max_depth=max_depth)
     unwrapped = tuple(unwrapped_list)
     all_views, top_segs, all_segments = _collect_views_and_segments(raw, deobf, unwrapped)
-    any_unbal = any(_view_has_unbalanced_quotes(v) for v in all_views) or any(_tokenize_shell_tokens(seg) is None for seg in all_segments)
+    primary_views = (raw, deobf, *unwrapped)
+    any_unbal = _any_ctx_unbalanced_quotes(primary_views, all_views, all_segments, _tokenize_shell_tokens)
     return CommandContext(raw=raw, deobf=deobf, unwrapped=unwrapped, all_views=all_views, top_segments=top_segs, all_segments=all_segments, any_unbalanced_quotes=any_unbal, unwrap_depth_exceeded=depth_exceeded)
 
 
@@ -454,10 +585,8 @@ _PY_C_FLAG_RE = re.compile(r"^-[bdeiopqrsuvx]*c(.*)$", re.IGNORECASE)
 
 def _norm_py_verb(tok: str) -> str:
     """Normalizza il nome dell'eseguibile Python rimuovendo &, parentesi, percorso e .exe."""
-    s = str(tok or "").strip()
-    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
-        s = s[1:-1].strip()
-    base = os.path.basename(s.lstrip("&({").rstrip(")}").strip("\"'").replace("\\", "/")).lower()
+    s = _strip_quotes(str(tok or ""))
+    base = os.path.basename(s.lstrip("&({$@").rstrip(")}").strip("\"'").replace("\\", "/")).lower()
     return base[:-4] if base.endswith(".exe") else base
 
 
@@ -474,14 +603,75 @@ def _consume_py_c_flag(words: List[str], idx: int, payloads: List[str], skip_ind
     return True
 
 
+_PY_VER_VERB_RE = re.compile(r"^python(?:w)?[23](?:\.\d+t?)?w?$")
+_ENV_VAL_LONG_FLAGS = ("--unset", "--chdir", "--argv0", "--split-string")
+_ENV_VAL_SHORT_CHARS = frozenset(("u", "c", "a", "s"))
+_ENV_KV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=", re.DOTALL)
+
+
+def _is_env_assign_tok(tok: str) -> bool:
+    return bool(_ENV_KV_RE.match(tok.lstrip("&({$@")))
+
+
+def _is_shell_meta_tok(tok: str) -> bool:
+    return bool(tok) and all(ch in "&({$@" for ch in tok)
+
+
+def _norm_wrap_verb(tok: str) -> str:
+    v = _norm_py_verb(tok)
+    return v[:-4] if v.endswith((".cmd", ".bat")) else v
+
+
+def _is_py_inline_verb(tok: str) -> bool:
+    v = _norm_wrap_verb(tok)
+    return v in _PY_VERBS or bool(_PY_VER_VERB_RE.match(v))
+
+
+def _env_flag_takes_value(wl: str) -> bool:
+    if wl.startswith("--"):
+        return len(wl) >= 3 and "=" not in wl and any(f.startswith(wl) for f in _ENV_VAL_LONG_FLAGS)
+    if wl.startswith("-") and len(wl) >= 2:
+        for pos, ch in enumerate(wl[1:], 1):
+            if ch in _ENV_VAL_SHORT_CHARS:
+                return pos == len(wl) - 1
+    return False
+
+
+def _skip_inline_env_flags(words: List[str], idx: int) -> int:
+    n = len(words)
+    while idx < n:
+        wl = words[idx].lower()
+        if wl == "--":
+            return idx + 1
+        if _env_flag_takes_value(wl):
+            idx += 2
+        elif wl.startswith("-") or _is_env_assign_tok(words[idx]):
+            idx += 1
+        else:
+            return idx
+    return idx
+
+
+def _advance_inline_py_idx(words: List[str]) -> int:
+    idx, n = 0, len(words)
+    while idx < n:
+        w = words[idx]
+        if _norm_wrap_verb(w) == "env":
+            idx = _skip_inline_env_flags(words, idx + 1)
+        elif _is_shell_meta_tok(w) or _is_env_assign_tok(w):
+            idx += 1
+        else:
+            break
+    return idx
+
+
 def extract_python_inline_c_payloads(tokens: Sequence[Tuple[str, str, bool]]) -> Tuple[List[str], Set[int]]:
-    """Isola gli argomenti inline di python/py/pythonw/pyw -c/-Bc/-Pc ignorando powershell -Command."""
+    """Isola gli argomenti inline di python/python3.x/py -c/-Bc/-Pc anche dietro wrapper env/VAR=val."""
     if not tokens:
         return [], set()
-    words, first_idx = [u for _, u, _ in tokens], 0
-    while first_idx < len(words) and words[first_idx] in ("&", "(", "{", "$(", "@("):
-        first_idx += 1
-    if first_idx >= len(words) or _norm_py_verb(words[first_idx]) not in _PY_VERBS:
+    words = [u for _, u, _ in tokens]
+    first_idx = _advance_inline_py_idx(words)
+    if first_idx >= len(words) or not _is_py_inline_verb(words[first_idx]):
         return [], set()
     payloads, skip_indices, i, n = [], set(), first_idx + 1, len(words)
     while i < n:
@@ -495,3 +685,35 @@ def extract_python_inline_c_payloads(tokens: Sequence[Tuple[str, str, bool]]) ->
             break
         i += 1
     return payloads, skip_indices
+
+
+_ENV_EXPAND_RE = re.compile(r"%(USERPROFILE|LOCALAPPDATA|TEMP|TMP|WINDIR|SYSTEMROOT|PROGRAMFILES(?:\(X86\))?)%|\$\{?env:(USERPROFILE|LOCALAPPDATA|TEMP|TMP|WINDIR|SYSTEMROOT|PROGRAMFILES(?:\(X86\))?)\}?|\$HOME\b", re.IGNORECASE)
+
+
+def _strip_quotes(raw_s: str) -> str:
+    s = raw_s.strip()
+    return s[1:-1].strip() if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"') else s
+
+
+def _lookup_home_or_la(key: str) -> str:
+    if key == "LOCALAPPDATA":
+        return os.environ.get("LOCALAPPDATA") or str(Path(os.path.expanduser("~")) / "AppData" / "Local")
+    return os.environ.get("USERPROFILE") or os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def _lookup_env_placeholder(key: str) -> str:
+    if key in ("USERPROFILE", "HOME", "LOCALAPPDATA"):
+        return _lookup_home_or_la(key)
+    if key in ("WINDIR", "SYSTEMROOT"):
+        return os.environ.get(key) or os.environ.get("SystemRoot") or r"C:\Windows"
+    if key.startswith("PROGRAMFILES"):
+        return os.environ.get(key) or (r"C:\Program Files (x86)" if "X86" in key else r"C:\Program Files")
+    return os.environ.get(key) or tempfile.gettempdir()
+
+
+def _expand_sensitive_path(raw_s: str) -> str:
+    """Espande ~, %USERPROFILE%, %LOCALAPPDATA%, %WINDIR%, %PROGRAMFILES% e %TEMP%/%TMP%."""
+    cleaned = _strip_quotes(raw_s)
+    if cleaned == "~" or cleaned.startswith(("~/", "~\\")):
+        cleaned = _lookup_home_or_la("HOME") + cleaned[1:]
+    return _ENV_EXPAND_RE.sub(lambda m: _lookup_env_placeholder((m.group(1) or m.group(2) or "HOME").upper()), cleaned)

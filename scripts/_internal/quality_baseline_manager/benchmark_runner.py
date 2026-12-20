@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import math
 import os  # noqa: F401 - preservato per compatibilita export facciata
 import re
 import shutil  # noqa: F401 - preservato per compatibilita export facciata
@@ -150,16 +149,16 @@ def _measure_live_sast_violations(
     if src_rel != "scripts" and not py_map:
         return None
     try:
-        from ast_guard_validator import ASTGuardValidator
+        from ast_guard_validator import ASTGuardValidator as _agv
     except ImportError:
         try:
-            from scripts.ast_guard_validator import ASTGuardValidator
+            from scripts.ast_guard_validator import ASTGuardValidator as _agv  # type: ignore[no-redef]
         except ImportError:
             return 1
     sast_cnt = 0
     for pf in py_map.values():
         try:
-            sast_cnt += len(ASTGuardValidator.check_sast_constructs(pf.read_text(encoding="utf-8-sig", errors="replace"), target_file=pf.as_posix()))
+            sast_cnt += len(_agv.check_sast_constructs(pf.read_text(encoding="utf-8-sig", errors="replace"), target_file=pf.as_posix()))
         except OSError:
             sast_cnt += 1
     return sast_cnt
@@ -267,7 +266,7 @@ def _compute_qbm_counts(parsed: Dict[str, Any], rc: int) -> Tuple[int, int, int,
 
 
 def _format_qbm_live_result(
-    parsed: Dict[str, Any], cov_metrics: Dict[str, float], duration_s: float, rc: int,
+    parsed: Dict[str, Any], cov_metrics: Dict[str, float], duration_s: Optional[float], rc: int,
     skills_cnt: int, sast_cnt: Optional[int], *, cov_duration_s: Optional[float] = None,
     base_duration_source: str = "measured", monkeypatch_density: Optional[float] = None,
 ) -> Dict[str, Any]:
@@ -276,9 +275,10 @@ def _format_qbm_live_result(
     result: Dict[str, Any] = {
         "total_golden_tests": total, "unit_tests_total": total, "unit_tests_passed": passed,
         "unit_tests_pass_pct": pass_rate, "pass_rate_pct": pass_rate,
-        "failed_tests": failed, "tests_skipped": skipped, "pytest_duration_s": duration_s,
-        "base_duration_source": base_duration_source,
+        "failed_tests": failed, "tests_skipped": skipped, "base_duration_source": base_duration_source,
     }
+    if duration_s is not None:
+        result["pytest_duration_s"] = duration_s
     if cov_duration_s is not None:
         result["pytest_coverage_duration_s"] = cov_duration_s
     if xfailed > 0:
@@ -491,7 +491,8 @@ def _try_reuse_dast_single_pass(
     parsed = {"passed": int(pt.get("tests_passed", 0)), "failed": 0, "errors": 0, "skipped": 0, "xfailed": 0, "deselected": 0}
     dur_s = round(float(pt.get("duration_s", 0.0) or 0.0), 2)
     dur_src = "coverage_pass" if with_coverage else "non_coverage_pass"
-    return _format_qbm_live_result(parsed, cov_metrics, dur_s, 0, skills_cnt, sast_cnt, cov_duration_s=dur_s if with_coverage else None, base_duration_source=dur_src, monkeypatch_density=monkeypatch_density)
+    base_dur_s: Optional[float] = None if with_coverage else dur_s
+    return _format_qbm_live_result(parsed, cov_metrics, base_dur_s, 0, skills_cnt, sast_cnt, cov_duration_s=dur_s if with_coverage else None, base_duration_source=dur_src, monkeypatch_density=monkeypatch_density)
 
 
 def _measure_fe_sast_violations(ws_root: Path, layout: Mapping[str, Any], eff_stg: Optional[Path], deleted_rel: set[str]) -> Optional[int]:
@@ -589,7 +590,7 @@ def measure_live_pytest_metrics(
         ws_root, stg_dir, norm_lane, include_staging, with_coverage, measure_base_duration, overlay_tests,
         is_temp_fn=is_temp_fn, env_override=env,
     )
-    base_dur_s = base_pass_dur if base_pass_dur is not None else duration_s
+    base_dur_s: Optional[float] = base_pass_dur if base_pass_dur is not None else (None if with_coverage else duration_s)
     dur_src = "non_coverage_pass" if (not with_coverage or base_pass_dur is not None) else "coverage_pass"
     result = _format_qbm_live_result(parsed, cov_metrics, base_dur_s, rc, skills_cnt, sast_cnt, cov_duration_s=duration_s if with_coverage else None, base_duration_source=dur_src, monkeypatch_density=mp_density)
     _write_qbm_cached_metrics(ws_root, cache_key, stg_sha, norm_lane, rc, result, no_cache)

@@ -1424,7 +1424,11 @@ def test_c068_c090_qbm_benchmark_runner_env_and_dual_pass(
     assert (int(env_def["NK_PYTEST_WORKERS"]) >= 2, "COV_CORE_SOURCE" not in env_def, env_def["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]) == (True, True, "1")
     assert (_qbm_bench._count_live_skills_overlay(ws, set()), _qbm_bench._count_live_skills_overlay(ws, {".agents/skills/sk1/SKILL.md"}, include_staging=False), _qbm_bench._measure_live_sast_violations(ws, set(), include_staging=False)) == (2, 0, 1)
     assert (_qbm_bench._extract_coverage_totals(cov)["statement_coverage_pct"], _qbm_bench._extract_coverage_totals(cov_one)["statement_coverage_pct"], _qbm_bench._extract_junit_wall_s(jx, 9.0)) == (81.2, 100.0, 1.23)
-    assert (calls, dual["pytest_duration_s"], dual["pytest_coverage_duration_s"], single["pytest_duration_s"]) == ([True, False, True], 3.2, 14.5, 14.5)
+    assert calls == [True, False, True]
+    assert dual["pytest_duration_s"] == 3.2
+    assert dual["pytest_coverage_duration_s"] == 14.5
+    assert "pytest_duration_s" not in single
+    assert single["pytest_coverage_duration_s"] == 14.5
 
 
 def test_c068_c090_qbm_benchmark_dast_reuse_and_sast_edges(tmp_path: Path) -> None:

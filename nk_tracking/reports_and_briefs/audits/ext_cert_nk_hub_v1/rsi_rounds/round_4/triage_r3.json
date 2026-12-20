@@ -1,0 +1,23 @@
+{
+  "round": 3,
+  "panel_v1_total": 10,
+  "panel_v2_total": 6,
+  "fixed_in_round_4": [
+    "R3-A-V01/B-V03/P1: validator_routing Hub TIER_A allowlist restricted to .md, excludes anchor/ and sensitive subdirs before allowlist",
+    "R3-A-V02/P1: prover_sandbox._strip_sandbox_secrets uses is_reparse_entry() to strip NTFS directory junctions safely",
+    "R3-A-V03/P1: tier_classifier._resolve_adr_scripts_dir only allows root_scripts when real_rp == hub_engine.parent.resolve()",
+    "R3-A-V04/P1: intent_track_classifier._is_tier_b_path forwards is_hub=is_hub",
+    "R3-A-V05/P1: appsec_engine.run_opengrep_scan preserves FAIL precedence on later-chunk OSError/Timeout and propagates reason",
+    "R3-A-V06/B-V01/P1: lens_panel._apply_disprover_decision checks candidate confidence >= threshold on low-conf DISPROVED",
+    "R3-B-V02/P1: calibration._finding_file_norm percent-decodes SARIF artifactLocation.uri via urllib.parse.unquote",
+    "R3-B-V05/P2: lens_panel M6 counts disprover_confirmed_fp when high-conf DISPROVED matches memories.md",
+    "R3-B-V06/P2: test_nk_verify_cleanroom_fast stub calibration test asserts tp >= 5 and recall >= 5/30",
+    "R3-A-V09/P2: nk_verify_engine._exit_code_for_mode returns 1 for --run-deterministic on UNVERIFIED / empty executed_tools",
+    "R3-A-V10/P2: validator_cleanroom_guard adds English mutation verbs copy/move/reset/clean/promote/chown/robocopy/xcopy/mklink",
+    "R3-REG: restored tsconfig.json -> TIER_C; updated test_round9/16 bundle paths to src/a.py; updated L577 invalid_disprover_status assertion"
+  ],
+  "deferred_low_risk_notes": [
+    "R3-A-V08/P2 (untracked diff text synthesis in _resolve_changes): deferred to preserve nk_verify_engine.py 399/400 LOC ADR-0048 cap; untracked files are still scanned in full by SARIF audit",
+    "R3-B-V04/P2 (generic regex compilation in lens_panel memories.md matcher): deferred to preserve nk_verify_engine/**/*.py <= 2400 LOC ADR-0048 cap; sarif_normalizer._is_fp001_gitleaks enforces strict anchored regex"
+  ]
+}

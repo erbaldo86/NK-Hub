@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Valutatore 8 invarianti zero-exec ADR (pure stdlib -I -S, <= 350 LOC)."""
+"""Valutatore 8 invarianti zero-exec ADR (pure stdlib -I -S)."""
 
 from __future__ import annotations
 
@@ -223,8 +223,11 @@ def _check_forbid_import(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str
 
 def _parse_max_loc_bounds(inv: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
     scope_g = _safe_rel_posix(inv.get("scope_glob") or inv.get("glob") or "scripts/**/*.py")
+    raw_limit = inv["limit"] if "limit" in inv else inv.get("max", 600)
+    if isinstance(raw_limit, bool):
+        return None
     try:
-        limit = int(inv["limit"] if "limit" in inv else inv.get("max", 600))
+        limit = int(raw_limit)
     except (TypeError, ValueError):
         return None
     return (scope_g, limit) if (scope_g is not None and limit >= 1) else None
@@ -388,8 +391,17 @@ def evaluate_adr_invariants(
     overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None, require_invariants_after_id: int = 40,
 ) -> List[Dict[str, Any]]:
     """Valuta gli 8 invarianti zero-exec su tutti gli ADR ACCEPTED non superseded."""
-    dec_text, dec_rel = _read_effective_decisions(Path(repo_root), overlay_ctx=overlay_ctx)
+    root_p = Path(repo_root)
+    dec_text, dec_rel = _read_effective_decisions(root_p, overlay_ctx=overlay_ctx)
     if dec_text is None:
+        deleted_norm = {n.lower() for x in (overlay_ctx[2] if overlay_ctx else ()) if (n := _safe_rel_posix(x))}
+        prod_dec = root_p / "DECISIONS.md"
+        stg_dec = (overlay_ctx[1] / "DECISIONS.md") if overlay_ctx else None
+        is_reparse = (os.path.lexists(prod_dec) and _is_reparse_or_link(prod_dec)) or (stg_dec is not None and os.path.lexists(stg_dec) and _is_reparse_or_link(stg_dec))
+        is_hub_sovereign = (root_p / ".agents" / "skills").is_dir() and (root_p / "scripts" / "adr_engine.py").is_file()
+        if "decisions.md" in deleted_norm or is_reparse or is_hub_sovereign:
+            reason = "reparse/symlink" if is_reparse else ("cancellato nel manifest" if "decisions.md" in deleted_norm else "mancante su HUB_SOVEREIGN")
+            return [{"rule_id": "ADR-CHAIN-MISSING", "file_path": dec_rel, "line_number": 1, "severity": "HIGH", "message": f"DECISIONS.md {reason}."}]
         return []
     chain = verify_decisions_chain(dec_text)
     if not chain["valid"]:

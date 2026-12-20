@@ -1,0 +1,32 @@
+=== FILES (23) ===
+_internal/adr_engine/invariants.py
+_internal/ast_guard_validator/appsec_engine.py
+_internal/nk_hook_gate/pre_invocation_l0.py
+_internal/nk_hook_gate/validator_cleanroom_guard.py
+_internal/nk_session_handoff/registry_taxonomy.py
+_internal/nk_verify_engine/__init__.py
+_internal/nk_verify_engine/blast_radius.py
+_internal/nk_verify_engine/calibration.py
+_internal/nk_verify_engine/dynamic_probes.py
+_internal/nk_verify_engine/handoff_contract.py
+_internal/nk_verify_engine/lens_panel.py
+_internal/nk_verify_engine/prover_sandbox.py
+_internal/nk_verify_engine/sarif_normalizer.py
+_internal/quality_baseline_manager/benchmark_runner.py
+_internal/quality_baseline_manager/ratchet_core.py
+_internal/quality_baseline_manager/ratchet_helpers.py
+_internal/vibe_sprint_router/ast_risk_and_capsule.py
+_internal/vibe_sprint_router/envelope_builder.py
+_internal/vibe_sprint_router/intent_track_classifier.py
+_internal/vibe_sprint_router/validator_routing.py
+_internal/win32_2pc_engine/tier_classifier.py
+nk_appsec_doctor.py
+nk_verify_engine.py
+
+=== RUFF rc=0 ===
+All checks passed!
+
+=== MYPY rc=0 ===
+
+=== BANDIT rc=0 ===
+

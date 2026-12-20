@@ -15,7 +15,7 @@ from _internal.nk_hook_gate import (  # noqa: F401
     extract_python_inline_c_payloads,
 )
 from _internal.nk_hook_gate.ast_alias_guard import (
-    _PATH_CLS_NAMES, _collect_string_hints, _get_call_name, _is_readonly_mode_str, _lower_set, build_with_symtab,
+    _PATH_CLS_NAMES, _collect_string_hints, _get_call_name, _is_gov_key_str, _is_readonly_mode_str, _lower_set, build_with_symtab,
     check_dangerous_sink_call, check_dunder_escape_attr, check_inline_env_tamper,  # noqa: F401
     collect_ast_extra_aliases, collect_ast_import_aliases, collect_sink_aliases, collect_sqlite_aliases,
     is_archive_ctor_call, is_benign_str_replace_call, resolve_call_mutation_targets_v4, symtab_binds_open_fn,
@@ -25,8 +25,9 @@ from _internal.nk_hook_gate.constants import (
 )
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata, _deny_local_appdata_nk,
-    _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_nk_proget_locale_target,
-    _is_nk_proget_online_target, _is_protected_local_appdata_nk_path, _is_safe_temp_marker_path, _is_valid_staging_path,
+    _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_cabina_data_subpath,
+    _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
+    _is_protected_local_appdata_nk_path, _is_safe_temp_marker_path, _is_valid_staging_path,
     _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path,
 )
 from _internal.nk_hook_gate.shell_redaction import (
@@ -34,22 +35,43 @@ from _internal.nk_hook_gate.shell_redaction import (
 )
 from _internal.nk_hook_gate.turbo_policy_guard import is_sensitive_read_target
 
-_OS_MUTATION_FUNCS = frozenset((
-    "remove", "unlink", "rmdir", "mkdir", "makedirs", "rename", "replace", "system", "popen",
-    "symlink", "link", "chmod", "truncate", "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
-))
-_SHUTIL_MUTATION_FUNCS = frozenset(("copy", "copy2", "copyfile", "copyfileobj", "copytree", "move", "rmtree", "unpack_archive"))
-_PATH_MUTATION_METHODS = frozenset(("write_text", "write_bytes", "replace", "rename", "unlink", "rmdir", "mkdir", "touch", "chmod", "symlink_to", "hardlink_to", "link_to"))
-_PATH_TARGET_ARG_METHODS = frozenset(("replace", "rename", "symlink_to", "hardlink_to", "link_to"))
+from _internal.nk_hook_gate.ast_inline_escape import (  # noqa: F401
+    _BLOCKED_IMPORT_NAMES, _BLOCKED_REFLECT_ATTRS, _BLOCKED_REFLECT_NAMES, _BLOCKED_SHARED_ATTRS, _CHDIR_FUNCS,
+    _OS_MUTATION_FUNCS, _PATH_MUTATION_METHODS, _SAFE_WILDCARD_MODULES, _SENSITIVE_CALLABLE_ATTRS,
+    _SHUTIL_MUTATION_FUNCS, _check_indirect_callable_escape, _check_inline_chdir_or_reflect_tree,
+    _check_inline_post_ast, _collect_class_scope_assign_vals, _collect_sens_alias_names, _direct_usage_node_ids,
+    _is_private_attr_or_import, _iter_class_scope_nodes, _node_is_indirect_callable_escape,
+    _node_violates_chdir_or_reflect, _node_violates_inline_escape, _propagate_name_aliases,
+)
+
+_PATH_TARGET_ARG_METHODS = frozenset(("replace", "rename", "symlink_to", "hardlink_to", "link_to", "copy", "copy_into", "move", "move_into"))
 _PROTECTED_HINTS = tuple(_PROTECTED_PROJECT_SEGMENTS) + ("nk_tracking", "oracle_lock", "quality_baseline", "patch_notes", ".wal", "nk_external_projects", "nk proget", "nk_hub", "nk_holdout")
 _INLINE_2PC_FUNCS = frozenset((
     "promote_staging_to_production", "win32_atomic_replace", "quarantine_staging", "twophasecommitengine",
-    "run_commit_train_promote", "append_commit_train_entry", "consolidate_post_commit", "close_active_tensor_session_post_commit",
-    "materialize_changelog_fragments", "release_lane", "update_baseline_metrics", "mint_governance_token",
-    "ensure_governance_hmac_key", "sign_report_payload", "verify_governance_token", "authorize_governance_override",
-    "issue_session_grant", "sign_l0_gate_record", "mint_bound_ephemeral_token", "tokenbroker",
+    "run_commit_train_promote", "append_commit_train_entry", "consolidate_post_commit",
+    "close_active_tensor_session_post_commit", "materialize_changelog_fragments", "release_lane",
+    "update_baseline_metrics", "mint_governance_token", "ensure_governance_hmac_key", "sign_report_payload",
+    "verify_governance_token", "authorize_governance_override", "issue_session_grant", "sign_l0_gate_record",
+    "mint_bound_ephemeral_token", "tokenbroker",
 ))
-_RESTRICTED_INLINE_MODULES = ("_internal", "scripts", "win32_2pc_engine", "tensor_rsi", "nk_transcript_tools", "nk_hook_gate", "nk_sovereign_mcp")
+_RESTRICTED_INLINE_MODULES = (
+    "_internal", "scripts", "win32_2pc_engine", "tensor_rsi", "nk_transcript_tools", "nk_hook_gate", "nk_sovereign_mcp",
+    "_winapi", "_ctypes", "_posixsubprocess", "_operator", "_inspect", "_signal", "msvcrt", "asyncio", "code", "codeop",
+    "timeit", "cprofile", "profile", "_frozen_importlib", "_frozen_importlib_external", "_imp", "pty", "_socket",
+    "pdb", "bdb", "trace", "doctest", "multiprocessing", "webbrowser", "pickle", "_pickle", "marshal", "shelve", "pydoc",
+    "dill", "cloudpickle", "ensurepip", "pip", "venv", "xmlrpc", "ftplib", "smtplib", "poplib", "imaplib", "telnetlib",
+    "importlib", "pkgutil", "zipimport", "modulefinder", "gzip", "bz2", "lzma", "_bz2", "_lzma", "dbm", "_dbm", "_gdbm",
+    "_sqlite3", "codecs", "fileinput", "tarfile", "mailbox", "wave", "compileall", "py_compile", "winreg", "_winreg",
+    "distutils", "setuptools", "pkg_resources",
+)
+_ALLOWED_INLINE_MODULES = frozenset((
+    "__future__", "abc", "ast", "base64", "binascii", "bisect", "calendar", "cmath", "collections", "collections.abc",
+    "csv", "dataclasses", "datetime", "decimal", "difflib", "enum", "fnmatch", "fractions", "hashlib", "hmac", "html",
+    "ipaddress", "itertools", "json", "math", "numbers", "pprint", "random", "re", "secrets", "statistics", "string",
+    "struct", "textwrap", "time", "tomllib", "typing", "unicodedata", "zlib", "os", "os.path", "ntpath", "posixpath",
+    "nt", "posix", "sys", "pathlib", "io", "shutil", "tempfile", "zipfile", "builtins",
+))
+_BLOCKED_EXEC_INLINE_MODS = frozenset(("sqlite3", "ctypes", "subprocess", "operator", "inspect"))
 _RESTRICTED_INLINE_PREFIXES = ("_internal", "scripts", "nk_")
 _MAX_SCRIPT_AST_BYTES = 524_288
 
@@ -87,8 +109,14 @@ def _is_non_staged_target_allowed(cand: Path, cleaned: str, project_root: Path) 
     return False
 
 
+def _is_cabina_or_allowed_write(cand: Path, cleaned: str, project_root: Path) -> bool:
+    if _is_cabina_workspace_root(project_root):
+        return _is_cabina_data_subpath(cand, project_root, raw_target=cleaned)
+    return True if (_is_valid_staging_path(cand, project_root) or _is_whitelisted_outside_staging(cand, project_root, raw_target=cleaned)) else _is_non_staged_target_allowed(cand, cleaned, project_root)
+
+
 def _is_target_write_allowed(target_str: str, project_root: Path) -> bool:
-    """Verifica se il percorso target ricade in .staging/, scratch/ o tempdir sicuri."""
+    """Verifica se il percorso target ricade in .staging/, scratch/, tempdir sicuri o dati Cabina."""
     if not (cleaned := _strip_wrapping_quotes(target_str).strip()):
         return True
     if _has_ntfs_ads_stream(cleaned) or _has_ancestor_reparse_escape(cleaned, project_root) or _cmd_mentions_nk_proget_online(cleaned) or _cmd_mentions_protected_local_appdata(cleaned):
@@ -96,7 +124,7 @@ def _is_target_write_allowed(target_str: str, project_root: Path) -> bool:
     cand = _resolve_target_path(cleaned, project_root)
     if _is_nk_proget_online_target(cand) or _is_protected_local_appdata_nk_path(cand):
         return False
-    return True if (_is_valid_staging_path(cand, project_root) or _is_whitelisted_outside_staging(cand, project_root)) else _is_non_staged_target_allowed(cand, cleaned, project_root)
+    return _is_cabina_or_allowed_write(cand, cleaned, project_root)
 
 
 def _is_anchored_staging_hint(hn: str) -> bool:
@@ -185,11 +213,13 @@ def _has_real_staging_or_tempfile_expr(node: ast.AST, symtab: Optional[Dict[str,
     return False
 
 
-def _classify_dynamic_ast_hints(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None) -> Optional[Dict[str, Any]]:
+def _classify_dynamic_ast_hints(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None, *, project_root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     _ = conv_id
     raw_hints = collect_resolved_ast_hints(tgt, symtab) if symtab is not None else _collect_string_hints(tgt)
     if (rule_denial := _deny_dynamic_hint_rule(raw_hints, " ".join(h.replace("\\", "/").lower() for h in raw_hints))) is not None:
         return rule_denial
+    if project_root is not None and _is_cabina_workspace_root(project_root):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Python AST guard: dynamic write target is forbidden in Cabina Control Plane workspace."}
     if not has_unsafe_dynamic_ast(tgt, symtab) and _has_real_staging_or_tempfile_expr(tgt, symtab, temp_ctx, set()):
         return None
     return {"decision": "deny", "reason": "Python AST guard: unresolved dynamic write target is forbidden outside .staging/."}
@@ -201,6 +231,8 @@ def _deny_disallowed_ast_literal(lit: str, project_root: Path) -> Dict[str, Any]
         return _deny_online_readonly()
     if _cmd_mentions_protected_local_appdata(lit) or _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
+    if _is_cabina_workspace_root(project_root):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": f"Python AST guard: direct write outside Cabina state/lab/triage data is forbidden ({lit})."}
     return {"decision": "deny", "reason": f"Python AST guard: direct write/mutation outside .staging/ is forbidden ({lit})."}
 
 
@@ -231,10 +263,10 @@ def _resolve_ast_base_cand(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST
 
 
 def _classify_ast_target_node(tgt: ast.AST, project_root: Path, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None) -> Optional[Dict[str, Any]]:
-    """Valuta un nodo AST target letterale, risolto o dinamico contro Online lock, EX-06, staging e lane."""
+    """Valuta un nodo AST target letterale, risolto o dinamico contro Online lock, EX-06, Cabina RO, staging e lane."""
     lits = _resolve_ast_base_cand(tgt, symtab)
     if not lits:
-        return _classify_dynamic_ast_hints(tgt, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx)
+        return _classify_dynamic_ast_hints(tgt, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx, project_root=project_root)
     bad_lit = next((x for x in lits if not _is_target_write_allowed(x, project_root)), None)
     return _deny_disallowed_ast_literal(bad_lit, project_root) if bad_lit is not None else _deny_ast_lits_lane_if_needed(lits, project_root, conv_id)
 
@@ -262,47 +294,135 @@ def _has_restricted_ns_prefix(raw: str) -> bool:
     return raw in ("_internal", "scripts") or raw.startswith(("nk_", "_internal.", "scripts."))
 
 
+def _is_explicitly_restricted_mod(raw: str) -> bool:
+    return _has_restricted_ns_prefix(raw) or any(raw == r or raw.startswith(r + ".") for r in _RESTRICTED_INLINE_MODULES)
+
+
 def _is_restricted_module_name(mod_name: str) -> bool:
     raw = (mod_name or "").strip().lower()
-    if not raw or _has_restricted_ns_prefix(raw):
-        return bool(raw)
-    return any(raw == r or raw.startswith(r + ".") for r in _RESTRICTED_INLINE_MODULES)
+    if not raw:
+        return False
+    return _is_explicitly_restricted_mod(raw) or raw not in _ALLOWED_INLINE_MODULES
 
 
-def _check_import_node_restricted(n: ast.Import) -> Optional[Dict[str, Any]]:
+def _import_denial(mod_raw: str, is_cabina: bool, detail: str) -> Dict[str, Any]:
+    root_m = (mod_raw or "").strip().split(".", 1)[0].lower()
+    code = "CABINA_CONTROL_PLANE_RO" if (is_cabina and root_m in _BLOCKED_EXEC_INLINE_MODS) else "INLINE_2PC_FORBIDDEN"
+    return {"decision": "deny", "reason_code": code, "reason": detail}
+
+
+def _check_import_node_restricted(n: ast.Import, *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
     for a in n.names:
         if _is_restricted_module_name(a.name):
-            return {"decision": "deny", "reason_code": "INLINE_2PC_FORBIDDEN", "reason": f"Python AST guard: restricted module import {a.name!r} is forbidden in python -c/Temp (EX-01/D11)."}
+            return _import_denial(a.name, is_cabina, f"Python AST guard: restricted module import {a.name!r} is forbidden in python -c/Temp (EX-01/D11).")
     return None
 
 
-def _check_import_from_node_restricted(n: ast.ImportFrom) -> Optional[Dict[str, Any]]:
+def _check_import_from_node_restricted(n: ast.ImportFrom, *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
     mod_nm = n.module or ""
-    if _is_restricted_module_name(mod_nm):
-        return {"decision": "deny", "reason_code": "INLINE_2PC_FORBIDDEN", "reason": f"Python AST guard: restricted module import from {mod_nm!r} is forbidden in python -c/Temp (EX-01/D11)."}
+    if n.level > 0 or not mod_nm or _is_restricted_module_name(mod_nm):
+        return _import_denial(mod_nm, is_cabina, f"Python AST guard: restricted module import from {mod_nm!r} is forbidden in python -c/Temp (EX-01/D11).")
     for a in n.names:
         full = f"{mod_nm}.{a.name}".strip(".") if mod_nm else a.name
-        if a.name.lower() in _INLINE_2PC_FUNCS or _is_restricted_module_name(full):
+        if a.name.lower() in _INLINE_2PC_FUNCS or _is_explicitly_restricted_mod(full.lower()):
             return {"decision": "deny", "reason_code": "INLINE_2PC_FORBIDDEN", "reason": f"Python AST guard: inline 2PC/governance import {a.name} is forbidden (EX-01/D11)."}
     return None
 
 
-def _walk_restricted_inline_imports(tree: ast.AST) -> Optional[Dict[str, Any]]:
+def _walk_restricted_inline_imports(tree: ast.AST, *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
     for n in ast.walk(tree):
-        if isinstance(n, ast.Import) and (den := _check_import_node_restricted(n)) is not None:
+        if isinstance(n, ast.Import) and (den := _check_import_node_restricted(n, is_cabina=is_cabina)) is not None:
             return den
-        if isinstance(n, ast.ImportFrom) and (den := _check_import_from_node_restricted(n)) is not None:
+        if isinstance(n, ast.ImportFrom) and (den := _check_import_from_node_restricted(n, is_cabina=is_cabina)) is not None:
             return den
     return None
 
 
-def _check_inline_2pc_import(tree: ast.AST) -> Optional[Dict[str, Any]]:
-    """Blocca importazioni inline verso moduli _internal*, scripts*, nk_* e 2PC/governance (EX-01/D11)."""
-    return _walk_restricted_inline_imports(tree)
+def _check_inline_2pc_import(tree: ast.AST, *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
+    """Blocca importazioni inline verso moduli _internal*, scripts*, nk_*, 2PC/governance e class-scope (EX-01/D11)."""
+    if _has_class_scope_import(tree):
+        code = "CABINA_CONTROL_PLANE_RO" if is_cabina else "INLINE_2PC_FORBIDDEN"
+        return {"decision": "deny", "reason_code": code, "reason": "Python AST guard: class-scoped import is forbidden in inline/Temp Python (EX-01/D11)."}
+    return _walk_restricted_inline_imports(tree, is_cabina=is_cabina)
 
 
-def _check_inline_pre_ast(tree: ast.AST, os_al: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None, env_al: Sequence[str] = ("environ", "environb")) -> Optional[Dict[str, Any]]:
-    return _check_inline_env_tamper(tree, os_al, symtab=symtab, env_aliases=env_al) or _check_inline_2pc_import(tree)
+_ENV_MUT_ATTRS = frozenset(("update", "setdefault", "pop", "popitem", "clear", "refresh", "encodekey", "encodevalue", "decodekey", "decodevalue"))
+
+
+def _is_blocked_env_key(val: str, is_cabina: bool) -> bool:
+    return _is_gov_key_str(val) or (is_cabina and val.strip().lower().startswith("git_"))
+
+
+def _has_class_scope_import(tree: ast.AST) -> bool:
+    return any(isinstance(cur, (ast.Import, ast.ImportFrom)) for cur in _iter_class_scope_nodes(tree))
+
+
+def _is_env_target_expr(expr: ast.AST, os_set: Set[str], env_names: Set[str]) -> bool:
+    if isinstance(expr, ast.Name):
+        return expr.id.lower() in env_names
+    return isinstance(expr, ast.Attribute) and expr.attr.lower() in ("environ", "environb") and isinstance(expr.value, ast.Name) and expr.value.id.lower() in os_set
+
+
+def _collect_os_and_env_aliases(tree: ast.AST, os_al: Sequence[str], env_al: Sequence[str], cls_vals: Set[int]) -> Tuple[Set[str], Set[str]]:
+    name_edges: Dict[str, List[str]] = {}
+    env_attr_assigns: List[Tuple[str, str]] = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and id(n.value) not in cls_vals:
+            tgt = n.targets[0].id.lower()
+            if isinstance(n.value, ast.Name):
+                name_edges.setdefault(n.value.id.lower(), []).append(tgt)
+            elif isinstance(n.value, ast.Attribute) and n.value.attr.lower() in ("environ", "environb") and isinstance(n.value.value, ast.Name):
+                env_attr_assigns.append((n.value.value.id.lower(), tgt))
+    os_set = _propagate_name_aliases(name_edges, _lower_set(os_al, ("os", "nt", "posix")))
+    env_seeds = _lower_set(env_al, ("environ", "environb")) | {tgt for owner, tgt in env_attr_assigns if owner in os_set}
+    return os_set, _propagate_name_aliases(name_edges, env_seeds)
+
+
+def _is_env_write_stmt_violation(n: ast.AST, os_set: Set[str], env_names: Set[str], *, is_cabina: bool = False) -> bool:
+    if isinstance(n, ast.AugAssign):
+        return _is_env_target_expr(n.target, os_set, env_names) or (isinstance(n.target, ast.Subscript) and _is_env_target_expr(n.target.value, os_set, env_names))
+    if isinstance(n, ast.AnnAssign):
+        return isinstance(n.target, ast.Subscript) and _is_env_target_expr(n.target.value, os_set, env_names)
+    if isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del)) and _is_env_target_expr(n.value, os_set, env_names):
+        return not (isinstance(n.slice, ast.Constant) and isinstance(n.slice.value, str)) or _is_blocked_env_key(n.slice.value, is_cabina)
+    return False
+
+
+def _node_violates_env_alias(n: ast.AST, os_set: Set[str], env_names: Set[str], ok_env_ids: Set[int], *, is_cabina: bool = False) -> bool:
+    if _is_env_write_stmt_violation(n, os_set, env_names, is_cabina=is_cabina):
+        return True
+    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id.lower() in env_names:
+        return id(n) not in ok_env_ids
+    if not isinstance(n, ast.Attribute):
+        return False
+    al = n.attr.lower()
+    if (al in _ENV_MUT_ATTRS or isinstance(n.ctx, (ast.Store, ast.Del))) and _is_env_target_expr(n.value, os_set, env_names):
+        return True
+    return al in ("environ", "environb") and isinstance(n.value, ast.Name) and n.value.id.lower() in os_set and id(n) not in ok_env_ids
+
+
+def _check_env_method_alias_or_clear(tree: ast.AST, os_al: Sequence[str], env_al: Sequence[str], *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
+    cls_vals = _collect_class_scope_assign_vals(tree)
+    os_set, env_names = _collect_os_and_env_aliases(tree, os_al, env_al, cls_vals)
+    _, attr_ids, assign_ids = _direct_usage_node_ids(tree, cls_vals)
+    cmp_ids = {
+        id(c)
+        for cmp_n in ast.walk(tree)
+        if isinstance(cmp_n, ast.Compare)
+        and len(cmp_n.ops) == 1
+        and isinstance(cmp_n.ops[0], (ast.In, ast.NotIn))
+        and isinstance(cmp_n.left, ast.Constant)
+        and isinstance(cmp_n.left.value, (str, bytes))
+        for c in cmp_n.comparators
+    }
+    ok_env_ids = attr_ids | {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Subscript)} | assign_ids | cmp_ids
+    if not any(_node_violates_env_alias(n, os_set, env_names, ok_env_ids, is_cabina=is_cabina) for n in ast.walk(tree)):
+        return None
+    return {"decision": "deny", "reason_code": "UNAUTHORIZED_GOVERNANCE_OVERRIDE", "reason": "Python AST guard: inline os.environ mutator alias, clear/popitem, or escape is forbidden ([RULE-00])."}
+
+
+def _check_inline_pre_ast(tree: ast.AST, os_al: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None, env_al: Sequence[str] = ("environ", "environb"), *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
+    return _check_inline_env_tamper(tree, os_al, symtab=symtab, env_aliases=env_al) or _check_env_method_alias_or_clear(tree, os_al, env_al, is_cabina=is_cabina) or _check_inline_2pc_import(tree, is_cabina=is_cabina)
 
 
 def _call_path_args(node: ast.Call, pos_limit: int, kw_names: Tuple[str, ...]) -> List[ast.AST]:
@@ -348,7 +468,7 @@ def _path_open_targets(node: ast.Call, path_set: Optional[Set[str]] = None, symt
 
 
 def _unbound_path_method_targets(node: ast.Call, func_low: str) -> List[ast.AST]:
-    args = _call_path_args(node, 2, ("target", "src", "dst")) if func_low in _PATH_TARGET_ARG_METHODS else _call_path_args(node, 1, ("self", "path"))
+    args = _call_path_args(node, 2, ("target", "target_dir", "src", "dst")) if func_low in _PATH_TARGET_ARG_METHODS else _call_path_args(node, 1, ("self", "path"))
     return args or ([node.func.value] if isinstance(node.func, ast.Attribute) else [])
 
 
@@ -356,23 +476,40 @@ def _path_method_targets(node: ast.Call, func_low: str, path_set: Optional[Set[s
     if _is_unbound_path_call(node, path_set, symtab):
         return _unbound_path_method_targets(node, func_low)
     owner = [node.func.value] if isinstance(node.func, ast.Attribute) else []
-    return owner + (_call_path_args(node, 1, ("target",)) if func_low in _PATH_TARGET_ARG_METHODS else [])
+    return owner + (_call_path_args(node, 1, ("target", "target_dir")) if func_low in _PATH_TARGET_ARG_METHODS else [])
+
+
+def _bound_path_attr_targets(b: ast.Attribute, node: ast.Call, symtab: Dict[str, List[ast.AST]], path_set: Set[str]) -> Optional[List[ast.AST]]:
+    al = b.attr.lower()
+    is_unb = _is_unbound_path_cls(b.value, symtab, path_set, set())
+    if _is_path_mut_or_arg_copy(node, al):
+        if is_unb:
+            return _call_path_args(node, 2, ("target", "target_dir", "src", "dst")) if al in _PATH_TARGET_ARG_METHODS else _call_path_args(node, 1, ("self", "path"))
+        return [b.value] + (_call_path_args(node, 1, ("target", "target_dir")) if al in _PATH_TARGET_ARG_METHODS else [])
+    if al == "open" and not _is_readonly_mode_str(_open_mode_from_call(node, 1 if is_unb else 0)):
+        return _call_path_args(node, 1, ("file", "self")) if is_unb else [b.value]
+    return None
+
+
+def _match_bound_path_binding(b: ast.AST, node: ast.Call, symtab: Dict[str, List[ast.AST]], path_set: Set[str], nxt_vis: Set[str]) -> Optional[List[ast.AST]]:
+    if isinstance(b, ast.Attribute):
+        return _bound_path_attr_targets(b, node, symtab, path_set)
+    if isinstance(b, ast.Name):
+        return _resolve_bound_path_method_targets(ast.Call(func=b, args=node.args, keywords=node.keywords), symtab, path_set, nxt_vis)
+    return None
 
 
 def _resolve_bound_path_method_targets(node: ast.Call, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], visited: Optional[Set[str]] = None) -> Optional[List[ast.AST]]:
-    """Risolve alias di metodo Path del tipo w = p.write_text; w('...')."""
+    """Risolve alias di metodo Path (inclusi copy, unbound e transitivi) del tipo w = p.write_text; w('...')."""
     if not (isinstance(node.func, ast.Name) and symtab):
         return None
     vis = visited if visited is not None else set()
     if node.func.id in vis:
         return None
+    nxt_vis = vis | {node.func.id}
     for b in symtab.get(node.func.id, ()):
-        if isinstance(b, ast.Attribute):
-            al = b.attr.lower()
-            if al in _PATH_MUTATION_METHODS:
-                return [b.value] + (_call_path_args(node, 1, ("target",)) if al in _PATH_TARGET_ARG_METHODS else [])
-            if al == "open" and not _is_readonly_mode_str(_open_mode_from_call(node, 0)):
-                return [b.value]
+        if (hit := _match_bound_path_binding(b, node, symtab, path_set, nxt_vis)) is not None:
+            return hit
     return None
 
 
@@ -390,14 +527,23 @@ def _resolve_open_io_targets(node: ast.Call, symtab: Optional[Dict[str, List[ast
     return _call_path_args(node, 1, ("file", "filename", "path"))
 
 
+def _is_path_mut_or_arg_copy(node: ast.Call, func_low: str) -> bool:
+    return func_low in _PATH_MUTATION_METHODS or (func_low == "copy" and bool(node.args or node.keywords))
+
+
+def _normalize_sqlite_connect_args(node: ast.Call) -> List[ast.AST]:
+    sq_args = _call_path_args(node, 1, ("database", "file"))
+    if not sq_args:
+        return [ast.Constant(value="__sqlite_empty__")]
+    return [ast.Constant(value="__sqlite_empty__") if ((lit := _literal_str_from_node(a)) is not None and not lit.strip()) else a for a in sq_args]
+
+
 def _extract_attr_fallback_targets(node: ast.Call, base_low: str, func_low: str, symtab: Optional[Dict[str, List[ast.AST]]], os_aliases: Sequence[str], shutil_aliases: Sequence[str], path_set: Set[str]) -> Optional[List[ast.AST]]:
     if func_low == "open" and base_low not in _lower_set(os_aliases, ("os", "nt", "posix", "tarfile")):
         return _path_open_targets(node, path_set, symtab)
     if func_low == "replace" and is_benign_str_replace_call(node, base_low, func_low, symtab, _lower_set(os_aliases, ("os", "nt", "posix")), _lower_set(shutil_aliases, ("shutil",)), path_set):
         return []
-    if func_low in _PATH_MUTATION_METHODS:
-        return _path_method_targets(node, func_low, path_set, symtab)
-    return None
+    return _path_method_targets(node, func_low, path_set, symtab) if _is_path_mut_or_arg_copy(node, func_low) else None
 
 
 def _extract_sqlite_or_shutil_targets(node: ast.Call, base_low: str, func_low: str, attr_nm: str, sqlite_aliases: Tuple[FrozenSet[str], FrozenSet[str]]) -> List[ast.AST]:
@@ -405,7 +551,7 @@ def _extract_sqlite_or_shutil_targets(node: ast.Call, base_low: str, func_low: s
         return _call_path_args(node, 2, ("src", "dst", "path", "filename", "extract_dir"))
     sq_mods, sq_conns = sqlite_aliases
     is_sq = (attr_nm and func_low == "connect" and base_low in sq_mods) or (not attr_nm and base_low in sq_conns)
-    return _call_path_args(node, 1, ("database", "file")) if is_sq else []
+    return _normalize_sqlite_connect_args(node) if is_sq else []
 
 
 def _extract_fallback_mutation_targets(node: ast.Call, base_low: str, func_low: str, attr_nm: str, symtab: Optional[Dict[str, List[ast.AST]]], os_aliases: Sequence[str], path_set: Set[str], shutil_aliases: Sequence[str] = ("shutil",), sqlite_aliases: Tuple[FrozenSet[str], FrozenSet[str]] = (frozenset(("sqlite3",)), frozenset())) -> List[ast.AST]:
@@ -514,13 +660,13 @@ def inspect_python_source_mutations(source_code: str, project_root: Path, conv_i
         return None
     try:
         tree = ast.parse(source_code)
-    except (SyntaxError, ValueError) as exc:
+    except (SyntaxError, ValueError, RecursionError) as exc:
         return {"decision": "deny", "reason_code": "PYTHON_AST_SYNTAX_ERROR", "reason": f"Python AST guard: unparseable inline/Temp Python source is blocked fail-closed ({exc})."}
     os_al, sh_al, os_mut_al, path_al = collect_ast_import_aliases(tree)
     io_al, open_al, env_al = collect_ast_extra_aliases(tree)
     sq_al = collect_sqlite_aliases(tree)
     symtab = build_ast_symtab(tree)
-    if (env_denial := _check_inline_pre_ast(tree, os_al, symtab=symtab, env_al=env_al)) is not None:
+    if (env_denial := _check_inline_pre_ast(tree, os_al, symtab=symtab, env_al=env_al, is_cabina=_is_cabina_workspace_root(project_root))) is not None:
         return env_denial
     temp_ctx, sink_ctx, with_sym = _collect_tempfile_ctx(tree, symtab), collect_sink_aliases(tree), build_with_symtab(tree, symtab)
     classify_fn = lambda tgt: _classify_ast_target_node(tgt, project_root, symtab=with_sym, conv_id=conv_id, temp_ctx=temp_ctx)
@@ -530,7 +676,7 @@ def inspect_python_source_mutations(source_code: str, project_root: Path, conv_i
             return dunder_den
         if isinstance(node, ast.Call) and (den := _inspect_single_call_node(node, project_root, conv_id, symtab, with_sym, aliases, temp_ctx, sink_ctx, classify_fn)) is not None:
             return den
-    return None
+    return _check_inline_post_ast(tree, aliases, project_root)
 
 
 def _read_script_source_guarded(cand: Path, is_staged: bool) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:

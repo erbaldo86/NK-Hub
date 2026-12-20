@@ -9,6 +9,7 @@ Modulo: scripts/nk_appsec_doctor.py.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -35,7 +36,11 @@ from _boot import boot_facade  # noqa: E402
 
 boot_facade(__file__, pkg=None)
 
-from _internal.ast_guard_validator.appsec_engine import has_installed_wsl_distro  # noqa: E402
+from _internal.ast_guard_validator.appsec_engine import (  # noqa: E402
+    _OPENGREP_INSTALL_HINT,
+    _resolve_opengrep_bin,
+    has_installed_wsl_distro,
+)
 from _internal.nk_common.io import is_reparse_entry  # noqa: E402
 from _internal.nk_common.paths import reconfigure_streams as _nk_reconfigure_streams  # noqa: E402
 
@@ -151,9 +156,25 @@ def _collect_path_warnings(core: Dict[str, Any], polyglot: Dict[str, Any]) -> Li
     return sorted(out)
 
 
+def _probe_verify_v7(which_fn: Callable[[str], Optional[str]]) -> Dict[str, Any]:
+    if og_path := _resolve_opengrep_bin(which_fn):
+        og_info: Dict[str, Any] = {"tool": "opengrep", "status": "OK", "available": True, "path": og_path, "reason": "ok"}
+    else:
+        og_info = {
+            "tool": "opengrep", "status": "TOOL_MISSING", "available": False, "path": None,
+            "reason": "binary_missing", "install_hint": _OPENGREP_INSTALL_HINT,
+        }
+    hyp_spec = importlib.util.find_spec("hypothesis")
+    if hyp_spec is not None:
+        hyp_info: Dict[str, Any] = {"tool": "hypothesis", "status": "OK", "available": True, "path": getattr(hyp_spec, "origin", None), "reason": "ok"}
+    else:
+        hyp_info = {"tool": "hypothesis", "status": "TOOL_MISSING", "available": False, "path": None, "reason": "module_missing"}
+    return {"opengrep": og_info, "hypothesis": hyp_info}
+
+
 def _build_env_report_payload(
     eff_os: str, wsl_available: bool, winget_path: Optional[str],
-    core: Dict[str, Any], polyglot: Dict[str, Any],
+    core: Dict[str, Any], polyglot: Dict[str, Any], verify_v7: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     missing_core = [t for t in _CORE_TOOLS if not core[t]["available"]]
     path_warnings = _collect_path_warnings(core, polyglot)
@@ -172,6 +193,8 @@ def _build_env_report_payload(
             else f"Scanner core mancanti ({len(missing_core)}): {', '.join(missing_core)}."
         ),
     }
+    if verify_v7 is not None:
+        payload["verify_v7"] = verify_v7
     if path_warnings:
         payload["path_warnings"] = path_warnings
     return payload
@@ -197,7 +220,14 @@ def check_appsec_environment(
     probe_run = _probe_run_fn(which_fn, wsl_distro_check_fn, run_fn)
     core = {t: _probe_single_tool(t, which_fn, eff_os, wsl_bin, wsl_available, probe_run) for t in _CORE_TOOLS}
     polyglot = {t: _probe_single_tool(t, which_fn, eff_os, wsl_bin, wsl_available, probe_run) for t in _POLYGLOT_TOOLS}
-    return _build_env_report_payload(eff_os, wsl_available, winget_path, core, polyglot)
+    verify_v7 = _probe_verify_v7(which_fn)
+    return _build_env_report_payload(eff_os, wsl_available, winget_path, core, polyglot, verify_v7=verify_v7)
+
+
+def _append_group_table_rows(lines: List[str], grp: str, block: Any) -> None:
+    if isinstance(block, dict):
+        for tool, info in block.items():
+            lines.append(f"{tool:<15} | {grp:<8} | {info['status']:<12} | {info.get('path') or info.get('reason', '-')}")
 
 
 def format_doctor_table(report: Dict[str, Any]) -> str:
@@ -210,11 +240,15 @@ def format_doctor_table(report: Dict[str, Any]) -> str:
         "Tool            | Gruppo   | Stato        | Dettaglio",
         "----------------+----------+--------------+-----------------------------",
     ]
-    for grp, key in (("core", "core"), ("polyglot", "polyglot")):
-        for tool, info in report[key].items():
-            detail = info.get("path") or info.get("reason", "-")
-            lines.append(f"{tool:<15} | {grp:<8} | {info['status']:<12} | {detail}")
+    _append_group_table_rows(lines, "core", report.get("core"))
+    _append_group_table_rows(lines, "polyglot", report.get("polyglot"))
+    _append_group_table_rows(lines, "v7", report.get("verify_v7"))
     return "\n".join(lines)
+
+
+def _pip_install_cmd(python_exe: str, pkgs: Sequence[str]) -> List[str]:
+    in_venv = sys.prefix != sys.base_prefix
+    return [python_exe, "-m", "pip", "install", *([] if in_venv else ["--user"]), *pkgs]
 
 
 def _plan_install_actions(
@@ -225,10 +259,12 @@ def _plan_install_actions(
     missing = set(report.get("missing_core", ()))
     pip_pkgs = [t for t in ("bandit", "pip-audit") if t in missing]
     if pip_pkgs:
-        actions.append({"tool": ",".join(pip_pkgs), "cmd": [python_exe, "-m", "pip", "install", "--user", *pip_pkgs]})
+        actions.append({"tool": ",".join(pip_pkgs), "cmd": _pip_install_cmd(python_exe, pip_pkgs)})
     if "gitleaks" in missing:
-        if wg := which_fn("winget"):
+        if report.get("os") == "nt" and (wg := which_fn("winget")):
             actions.append({"tool": "gitleaks", "cmd": [wg, "install", "--id", "Gitleaks.Gitleaks", "-e", "--accept-source-agreements", "--accept-package-agreements"]})
+        elif report.get("os") != "nt":
+            notes.append("gitleaks mancante: installa via brew/apt o binary ufficiale da release.")
         else:
             notes.append("gitleaks mancante e winget non disponibile: installa gitleaks manualmente.")
     if "semgrep" in missing:
@@ -236,7 +272,7 @@ def _plan_install_actions(
             hint = report["core"]["semgrep"].get("install_hint") or "pip install semgrep (in WSL)"
             notes.append(f"semgrep su Windows richiede WSL ({'disponibile' if report.get('wsl_available') else 'nessuna distro'}): {hint}")
         else:
-            actions.append({"tool": "semgrep", "cmd": [python_exe, "-m", "pip", "install", "--user", "semgrep"]})
+            actions.append({"tool": "semgrep", "cmd": _pip_install_cmd(python_exe, ["semgrep"])})
     return actions, notes
 
 
@@ -272,12 +308,19 @@ def _run_planned_install_actions(actions: List[Dict[str, Any]], run_fn: Callable
 
 def _resolve_install_outcome(
     actions: List[Dict[str, Any]], notes: List[str], missing_core: Sequence[str], any_fail: bool,
+    *, which_fn: Optional[Callable[[str], Optional[str]]] = None, eff_os: Optional[str] = None,
 ) -> Tuple[str, Optional[bool], int]:
     if any_fail:
         return "FAIL", False, 1
     installed = {t for a in actions for t in str(a["tool"]).split(",") if t}
     if notes or any(m not in installed for m in missing_core):
         return "UNVERIFIED", None, 0
+    if which_fn is _ORIG_SHUTIL_WHICH:
+        os_key = str(eff_os or os.name)
+        still_missing = [t for t in installed if not (which_fn(t) or _find_user_script_bin(t, os_key))]
+        if still_missing:
+            notes.append(f"Installazione completata ma binari non ancora nel PATH: {', '.join(sorted(still_missing))}.")
+            return "UNVERIFIED", None, 0
     return "PASS", True, 0
 
 
@@ -288,11 +331,11 @@ def install_appsec_tools(
     isatty_fn: Optional[Callable[[], bool]] = None,
     python_exe: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Esegue --install SOLO con TTY interattivo reale e --confirm-install (fail-closed exit 2 altrimenti)."""
+    """Esegue --install SOLO con TTY interattivo reale e --confirm-install (--dry-run consentito anche headless)."""
     interactive_fn = isatty_fn or _default_is_interactive
-    if not interactive_fn() or not confirm_install:
+    if not dry_run and (not interactive_fn() or not confirm_install):
         return {
-            "status": "BLOCKED", "passed": False, "exit_code": 2, "dry_run": bool(dry_run),
+            "status": "BLOCKED", "passed": False, "exit_code": 2, "dry_run": False,
             "executed": [], "planned_commands": [], "notes": [],
             "reason": "Installazione bloccata fail-closed: richiede terminale TTY interattivo e flag --confirm-install.",
         }
@@ -303,7 +346,7 @@ def install_appsec_tools(
     if dry_run or not actions:
         return _build_noop_install_result(bool(dry_run), missing_core, planned, notes)
     executed, any_fail = _run_planned_install_actions(actions, run_fn)
-    st, ok, exit_rc = _resolve_install_outcome(actions, notes, missing_core, any_fail)
+    st, ok, exit_rc = _resolve_install_outcome(actions, notes, missing_core, any_fail, which_fn=which_fn, eff_os=report.get("os"))
     return {
         "status": st, "passed": ok, "exit_code": exit_rc,
         "dry_run": False, "executed": executed, "planned_commands": planned, "notes": notes,

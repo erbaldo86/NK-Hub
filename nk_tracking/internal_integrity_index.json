@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0-Generation",
-  "total_files": 190,
+  "total_files": 203,
   "files": {
     "scripts/_internal/__init__.py": {
       "kind": "internal",
@@ -29,8 +29,8 @@
     "scripts/_internal/adr_engine/invariants.py": {
       "kind": "internal",
       "package": "adr_engine",
-      "sha256": "2d6707cf34dcb01d22c10d820b9a9c7f31f5e08073815d0b367cb859e6099c88",
-      "loc": 413
+      "sha256": "d28185fddab32deb7ba41ff78e09a7153b3ade4dc8a019f93b7f2434761e2e6d",
+      "loc": 425
     },
     "scripts/_internal/ast_guard_validator/__init__.py": {
       "kind": "internal",
@@ -47,8 +47,8 @@
     "scripts/_internal/ast_guard_validator/appsec_engine.py": {
       "kind": "internal",
       "package": "ast_guard_validator",
-      "sha256": "5c809187f80a81c1a62a6c5a685af51abbf7b3c203f4e32842da935d2c8bec61",
-      "loc": 619
+      "sha256": "ca3357f0677fc38776b513f9ab6a1cba4ba5f88e937b07540cb16b77567a0df2",
+      "loc": 923
     },
     "scripts/_internal/ast_guard_validator/cli_helpers.py": {
       "kind": "internal",
@@ -437,8 +437,8 @@
     "scripts/_internal/nk_hook_gate/__init__.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "21934384f438ba1e46ac8d2823d3e6bb762a45cd8d905a3ae7d3cc4288a063c2",
-      "loc": 497
+      "sha256": "b7c2279573502a1cc90f1d367b5aa32f8a2ad774762f22203ca63c07f9a8bd8b",
+      "loc": 719
     },
     "scripts/_internal/nk_hook_gate/ast_alias_guard.py": {
       "kind": "internal",
@@ -446,11 +446,17 @@
       "sha256": "6deaea0fcd3e6cbcaf080a62376e1b524900e5d2165cf2af44ab15a420fd8f72",
       "loc": 573
     },
+    "scripts/_internal/nk_hook_gate/ast_inline_escape.py": {
+      "kind": "internal",
+      "package": "nk_hook_gate",
+      "sha256": "47a472e325165e647a26abc999b075b79e420f31e90c9714b77b37b968815961",
+      "loc": 177
+    },
     "scripts/_internal/nk_hook_gate/ast_inline_guard.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "0664741b42195114201258e44af05fbd831102f0409a74218327a896b3871614",
-      "loc": 559
+      "sha256": "073a9ae7d4b15ea183b17f201d015e9ed4bcb8fb4c7b2cbe809ad53e9e049dc0",
+      "loc": 705
     },
     "scripts/_internal/nk_hook_gate/browser_loopback_state.py": {
       "kind": "internal",
@@ -458,17 +464,23 @@
       "sha256": "5386f4f69ef07b12ac6e4c4e3bd75ce2f89e0935a82cc679c84f8dc115dac805",
       "loc": 563
     },
+    "scripts/_internal/nk_hook_gate/cabina_l0_nudge.py": {
+      "kind": "internal",
+      "package": "nk_hook_gate",
+      "sha256": "93667d74a688beb9d8f4cd7ed2040455ee33f9ce12b6ecc5a629e9bf95660900",
+      "loc": 115
+    },
     "scripts/_internal/nk_hook_gate/cli_dispatch.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "f6a0e27d693fb2aa4e7445d8ab3fec79dedebefb74030a3af84ce830b509c97f",
-      "loc": 602
+      "sha256": "b9423bfe10f83db9d0ef5f273260d41ec2fc2f053e38f4062b3a9208d00cc44a",
+      "loc": 670
     },
     "scripts/_internal/nk_hook_gate/constants.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "faaf6b97727124c07b3b9d1ef427cb36f8c1919dd1683d82a480b9eda9dc3629",
-      "loc": 583
+      "sha256": "5209e2f7bc2a19f65ed8f9239f4094671797e0774f3b5465a9a678f98a1d953e",
+      "loc": 776
     },
     "scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py": {
       "kind": "internal",
@@ -503,20 +515,20 @@
     "scripts/_internal/nk_hook_gate/orchestration_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "734163d8a9a94d88d9953125bdabf127ab447d6e6abae6a201cd0ccd2cf24f69",
-      "loc": 626
+      "sha256": "7da9573c013152f62bf2e7ddfab3cd208a303bdd95a5030aaa89fdccea16a9a0",
+      "loc": 632
     },
     "scripts/_internal/nk_hook_gate/path_safety.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "99ae0e98b318e8ea04de0038819652fadcf10635eb4bbdc97b78ec754ef7840f",
-      "loc": 534
+      "sha256": "4b043882d6a75fdf85954af2f9798c3837103c7f5d5b251fec6ac81d1c8a2cb6",
+      "loc": 666
     },
     "scripts/_internal/nk_hook_gate/pre_invocation.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "1112fcd6fe6b7ffc589ab9a78cc6511fba566f9dbab9471187cc21fa2896fbad",
-      "loc": 534
+      "sha256": "513c516d0a5c200fd77be98c040d8c055832fa085c6f43bd914bb6a0991ac762",
+      "loc": 568
     },
     "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py": {
       "kind": "internal",
@@ -527,14 +539,14 @@
     "scripts/_internal/nk_hook_gate/pre_invocation_l0.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "cf758e171e97da31d33ff33c77a2f3a6ec8ef7b6da1d18665d12408c23d9cc32",
-      "loc": 623
+      "sha256": "b33bebcc4fe3941208ecd36cac752a17f21bbca1bc6a995e069141889ba37bda",
+      "loc": 651
     },
     "scripts/_internal/nk_hook_gate/pre_invocation_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "82bb1bc0f42c5f097fe3fd1f7adc93ff75f7f8eddd1fa542af512d707f014be2",
-      "loc": 577
+      "sha256": "1f8360a8db0e11317568a5fefa6feaef6ac859010dfb8cdadf3319c1478a7845",
+      "loc": 620
     },
     "scripts/_internal/nk_hook_gate/pregate_fast.py": {
       "kind": "internal",
@@ -551,8 +563,14 @@
     "scripts/_internal/nk_hook_gate/shell_parser.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "04fc86153934108e1b2cf63ca747b086b39c2eb05b74a8916c5c77f9b05f7309",
-      "loc": 541
+      "sha256": "abec5c79780e1548e8868ab56093e2d2e562e5d79891b670086ec076d8199d70",
+      "loc": 755
+    },
+    "scripts/_internal/nk_hook_gate/shell_ps_posix.py": {
+      "kind": "internal",
+      "package": "nk_hook_gate",
+      "sha256": "8011a4b355da8c86724ea836f18e963c5ada58e00b582b6c164009a39f98a280",
+      "loc": 581
     },
     "scripts/_internal/nk_hook_gate/shell_redaction.py": {
       "kind": "internal",
@@ -563,8 +581,8 @@
     "scripts/_internal/nk_hook_gate/shell_tokenize.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "b49aacb6eb35de7afdcfcdb950e79f5e4be8e274798c816f9153c3cec3170d7e",
-      "loc": 508
+      "sha256": "753e45fb614a4365ad0a0ad37767691dbcd485663732e48fbaf5f76610f99346",
+      "loc": 599
     },
     "scripts/_internal/nk_hook_gate/shell_write_detector.py": {
       "kind": "internal",
@@ -575,26 +593,32 @@
     "scripts/_internal/nk_hook_gate/stop_evidence.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "6d610a4a4044ce164aeb49141f88bace2cc75856cfff8acf789c8500e3d46ce5",
-      "loc": 598
+      "sha256": "60f46b615200e26480a5368809da4a62e5b2584241f20c2df208e8bcb5f7732b",
+      "loc": 619
     },
     "scripts/_internal/nk_hook_gate/target_classifier.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "ef54aa01f7a964a1556d8725424015e3896e1dece878bc0200261f661e839682",
-      "loc": 520
+      "sha256": "9113b4895111a038bdaa78c14a96ccf64407309b2a0c65ebd10cf23420b40b01",
+      "loc": 772
     },
     "scripts/_internal/nk_hook_gate/turbo_policy_guard.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "e726445d916822524e81e090a1411842ae5f12e6b39df46062cbcf9f071aa430",
-      "loc": 538
+      "sha256": "b21a4644fde119d7bf5869bf585a26c082abaab0afcc6993f716181da7ed32cd",
+      "loc": 565
+    },
+    "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py": {
+      "kind": "internal",
+      "package": "nk_hook_gate",
+      "sha256": "138c8dcccd96f96c3967cbbcdbf6a3ae1d097c18eb9204002b32744697e07795",
+      "loc": 140
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "bdaeb47b7894799bae069bd57f478a1ff00b5ac9d9c388eee9cf0d51946ee523",
-      "loc": 586
+      "sha256": "07ccd0b8404b718e67737e920f50b19526e20a92340dcf23c0ffddb85752cdde",
+      "loc": 793
     },
     "scripts/_internal/nk_janitor/__init__.py": {
       "kind": "internal",
@@ -731,8 +755,8 @@
     "scripts/_internal/nk_session_handoff/registry_taxonomy.py": {
       "kind": "internal",
       "package": "nk_session_handoff",
-      "sha256": "bd2988c4b287c843142d91862f73503c7b1a7feb8aaf020d62a9f782611763e2",
-      "loc": 599
+      "sha256": "78e690d3003146e81e414642d00c6e96b946a827543f8c7ac20c17a6bcc3c1b7",
+      "loc": 600
     },
     "scripts/_internal/nk_session_handoff/session_state.py": {
       "kind": "internal",
@@ -800,6 +824,54 @@
       "sha256": "ab0e4234a26af7be03734c3e9e1b14b44dc688ea979bc58bcd2679add21ff6d1",
       "loc": 549
     },
+    "scripts/_internal/nk_verify_engine/__init__.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "5eb8eccc9b1ab65bd3b152ef9dba84bae494c769b5c1ac60959fdec4004fdbea",
+      "loc": 20
+    },
+    "scripts/_internal/nk_verify_engine/blast_radius.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "b79c8d3594598c13457708e309f43e5f30b45b21c8d3c808415a94fd96625c6e",
+      "loc": 280
+    },
+    "scripts/_internal/nk_verify_engine/calibration.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "f4d2cdff011d4395d7f39c90abaa8c586c907840a5a4cd76b20d46a0818c7694",
+      "loc": 187
+    },
+    "scripts/_internal/nk_verify_engine/dynamic_probes.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "9d0e0775aca0d1f6e714cf2cdf4284af57fd4862b6600439740fb92e213be6d6",
+      "loc": 338
+    },
+    "scripts/_internal/nk_verify_engine/handoff_contract.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "404c9ef79db3a6eba88f58b5908e9a2532eb54d3b2a8421115c205c6d52baaaf",
+      "loc": 243
+    },
+    "scripts/_internal/nk_verify_engine/lens_panel.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "ab4c318f02b646b1d127459ba2e42edec3a44a3de3cd3ea9cc99fd0a3e0d3d48",
+      "loc": 437
+    },
+    "scripts/_internal/nk_verify_engine/prover_sandbox.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "36f1098226bc11d1bedf33ed97ef1c311233456d4353459698496ee559ad9797",
+      "loc": 336
+    },
+    "scripts/_internal/nk_verify_engine/sarif_normalizer.py": {
+      "kind": "internal",
+      "package": "nk_verify_engine",
+      "sha256": "720e222c2d9303d2e8f2608ece00d041861df37149267165feaa14456d2261d3",
+      "loc": 542
+    },
     "scripts/_internal/platform_runner/__init__.py": {
       "kind": "internal",
       "package": "platform_runner",
@@ -815,8 +887,8 @@
     "scripts/_internal/quality_baseline_manager/benchmark_runner.py": {
       "kind": "internal",
       "package": "quality_baseline_manager",
-      "sha256": "c1017d92062f0b7099922ece451550c9ee26d38c7e55009e27d78c12bd7814e3",
-      "loc": 596
+      "sha256": "85f02fff9a130a9b036d1b18ab4d6711993e458c02c7686aa7d0cab5bb81da76",
+      "loc": 597
     },
     "scripts/_internal/quality_baseline_manager/cli.py": {
       "kind": "internal",
@@ -833,14 +905,14 @@
     "scripts/_internal/quality_baseline_manager/ratchet_core.py": {
       "kind": "internal",
       "package": "quality_baseline_manager",
-      "sha256": "97d26ca8002dc7d6510a655e4d1f6dba84efddeb79681db2154cea5c45260570",
-      "loc": 555
+      "sha256": "68a32757b9b453653cfc90435574fdb8245eb4015e7b513ceb43f9924cda944b",
+      "loc": 568
     },
     "scripts/_internal/quality_baseline_manager/ratchet_helpers.py": {
       "kind": "internal",
       "package": "quality_baseline_manager",
-      "sha256": "985b7341cde4cac84d9b5211d3dd9ae7312ac06ba2b481eecb094ec4c5ceabc4",
-      "loc": 598
+      "sha256": "b1f94b0b89ce48824ded90dd77bc8838ccb318f9c2b46da2f335d8506cf5b9e5",
+      "loc": 600
     },
     "scripts/_internal/rsi_convergence_engine/__init__.py": {
       "kind": "internal",
@@ -971,8 +1043,8 @@
     "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py": {
       "kind": "internal",
       "package": "vibe_sprint_router",
-      "sha256": "a2ab45e725b51b67918b3a406dcbac4a4c5929fb09eee410a8f720bb490c790d",
-      "loc": 545
+      "sha256": "b52895137533486d7f99e21c6214a99a5ccda08e44a5600fff72de8e25bf5740",
+      "loc": 613
     },
     "scripts/_internal/vibe_sprint_router/constants_core.py": {
       "kind": "internal",
@@ -983,8 +1055,8 @@
     "scripts/_internal/vibe_sprint_router/envelope_builder.py": {
       "kind": "internal",
       "package": "vibe_sprint_router",
-      "sha256": "cf28952a734f50b9512535d967693b40e301244dddefc1ad607c7dec539ced11",
-      "loc": 599
+      "sha256": "1aa4a271bb9fa6e89ea0f51d60d88e84dccaadd4fe6097ab3dccef9a9aed22c0",
+      "loc": 628
     },
     "scripts/_internal/vibe_sprint_router/intake_compiler.py": {
       "kind": "internal",
@@ -995,8 +1067,8 @@
     "scripts/_internal/vibe_sprint_router/intent_track_classifier.py": {
       "kind": "internal",
       "package": "vibe_sprint_router",
-      "sha256": "150419ef2c38ae67fb19d37768f92f0986efdb4818a3d0610d0fc28489209fd9",
-      "loc": 600
+      "sha256": "f1a51ccc18f8ff3e0bd73fe15ca6e72a11d4749ccfa54dbb8996216463ebc45e",
+      "loc": 621
     },
     "scripts/_internal/vibe_sprint_router/mission_intake.py": {
       "kind": "internal",
@@ -1021,6 +1093,12 @@
       "package": "vibe_sprint_router",
       "sha256": "250e4aaf9fd2927615fb3dea80291ab52e76ea5cd5356d1bbf066675c885fab6",
       "loc": 599
+    },
+    "scripts/_internal/vibe_sprint_router/validator_routing.py": {
+      "kind": "internal",
+      "package": "vibe_sprint_router",
+      "sha256": "fc6efcf34420dab75e6a14d45faa159e0d4dca95644674f6806c5f75e00d0202",
+      "loc": 537
     },
     "scripts/_internal/vibe_sprint_router/vibe_presenter.py": {
       "kind": "internal",
@@ -1121,8 +1199,8 @@
     "scripts/_internal/win32_2pc_engine/tier_classifier.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "bab9cacfb8d9143e4b8b50b42050629c911ed75bf5b73b709d7c9140598e2629",
-      "loc": 633
+      "sha256": "c42ad1de4ee1bd23782c2905b7cf7de6ba139d4b2d6980bed9c9f4703927cdcc",
+      "loc": 677
     },
     "scripts/schemas/__init__.py": {
       "kind": "schema",

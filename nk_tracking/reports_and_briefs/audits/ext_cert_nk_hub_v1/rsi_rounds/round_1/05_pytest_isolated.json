@@ -1,0 +1,23 @@
+{
+  "run_id": "affe660875",
+  "status": "FAIL",
+  "success": false,
+  "exit_code": 1,
+  "timed_out": false,
+  "passed": 1089,
+  "failed": 3,
+  "errors": 0,
+  "skipped": 0,
+  "xfailed": 0,
+  "deselected": 0,
+  "duration_s": 30.402,
+  "targets": [
+    "tests"
+  ],
+  "mirror_dir": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_pytest_iso_yga6xi7t\\mirror_nk_cert_r1",
+  "mirror_cleaned": true,
+  "log_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_affe660875.log",
+  "status_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_affe660875_status.json",
+  "report_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_last_57f37b568efc.json",
+  "tail": "103 passed in 27.92s\n..............................................FFF....................... [ 79%]\n...................                                                      [100%]\n================================== FAILURES ===================================\n___________________ test_cert_p5_calibration_edge_branches ____________________\ntests\\test_nk_verify_cleanroom_fast.py:824: in test_cert_p5_calibration_edge_branches\n    with pytest.raises(ValueError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValueError\n________________ test_cert_p5_prover_and_handoff_edge_branches ________________\ntests\\test_nk_verify_cleanroom_fast.py:838: in test_cert_p5_prover_and_handoff_edge_branches\n    assert prover_sandbox.execute_repro_test_in_sandbox(tmp_path, \"import os\\ndef test_o(): pass\\n\")[\"status\"] == \"BLOCKED_UNSAFE\"\nE   AssertionError: assert 'PROVER_ERROR' == 'BLOCKED_UNSAFE'\nE     \nE     - BLOCKED_UNSAFE\nE     + PROVER_ERROR\n_________________ test_cert_p5_dynamic_probes_and_blast_edges _________________\ntests\\test_nk_verify_cleanroom_fast.py:853: in test_cert_p5_dynamic_probes_and_blast_edges\n    assert dynamic_probes.compute_diff_coverage(\"\", {})[\"status\"] == \"UNVERIFIED\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nscripts\\_internal\\nk_verify_engine\\dynamic_probes.py:140: in compute_diff_coverage\n    norm_added = _norm_added_map(added_lines)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nscripts\\_internal\\nk_verify_engine\\dynamic_probes.py:131: in _norm_added_map\n    for p, ls in added_lines.items():\n                 ^^^^^^^^^^^^^^^^^\nE   AttributeError: 'str' object has no attribute 'items'\n=========================== short test summary info ===========================\nFAILED tests/test_nk_verify_cleanroom_fast.py::test_cert_p5_calibration_edge_branches\nFAILED tests/test_nk_verify_cleanroom_fast.py::test_cert_p5_prover_and_handoff_edge_branches\nFAILED tests/test_nk_verify_cleanroom_fast.py::test_cert_p5_dynamic_probes_and_blast_edges\n3 failed, 88 passed in 28.33s\n........................................................................ [ 54%]\n............................................................             [100%]\n132 passed in 27.73s\n............................................................             [100%]\n60 passed in 25.96s\n........................................................................ [ 82%]\n...............                                                          [100%]\n87 passed in 27.59s"
+}

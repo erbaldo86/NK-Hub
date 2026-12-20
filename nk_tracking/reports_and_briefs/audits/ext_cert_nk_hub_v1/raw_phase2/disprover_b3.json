@@ -1,0 +1,364 @@
+{
+  "verdicts": [
+    {
+      "id": "B-01",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P0",
+      "counter_evidence": "Confirmed at prover_sandbox.py:23: _BLOCKED_IMPORTS omits _pickle, logging, types, _msi, _ssl, _asyncio, _testcapi, _testinternalcapi, tarfile, zipfile, configparser, platform, getpass, and unittest; _SANDBOX_BOOTSTRAP:33 also omits exec/eval audit events.",
+      "repro_plan": "Call execute_repro_test_in_sandbox with test_code importing _pickle and invoking _pickle.loads(b'cbuiltins\\neval\\n(S\"1+1\"\\ntR.') or logging.config.dictConfig; AST gate returns None and executes the callable."
+    },
+    {
+      "id": "B-02",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Partially mitigated upstream: sandbox_fs.py:375 skips copying workspace junctions and prover_sandbox.py:33 blocks _winapi.CreateJunction. However prover_sandbox.py:36 still falls back to lexical nt._getfullpathname when _getfinalpathname fails on non-existent targets (and _gfn is None on POSIX).",
+      "repro_plan": "Create nested dirs a/b/c, create relative symlink a/b/c/sym -> ../../../outside (or os.rename symlink up toward root), then open('sym/newfile.txt','w') so _gfn raises OSError and lexical _gfp passes _sb prefix check."
+    },
+    {
+      "id": "B-03",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P0",
+      "counter_evidence": "Minor inaccuracies: pyproject.toml IS blocked by external_tier_rules.py:24 via _is_ext_sensitive_subpath, and nk_tracking/oracle_holdout/ hits nk_tracking at validator_routing.py:26. However classify_non_tier_a_path returns None (TIER_A) for active.json (even after _strip_scope_segs strips nk_hub/), canary_v1.json, foo/.git/config, setup.py, .gitignore, and app/main.py, and TIER_B for tests/holdout/x.",
+      "repro_plan": "Call classify_non_tier_a_path on 'active.json', 'canary_v1.json', '.git/config', 'setup.py', or is_verified_fix_handoff_fast_track_eligible targeting nk_hub/active.json; all pass as TIER_A."
+    },
+    {
+      "id": "B-04",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P0",
+      "counter_evidence": "Confirmed at path_safety.py:293-294,428-436: from NK Hub, _is_hub_sibling_cabina_target only excludes _LOCK_NAMES_LOW and omits _is_cabina_data_subpath/exec-ext/control-plane checks; write_gate.py:444 only restricts Cabina window. Also line 433 resolves cab_dir inside eff_hub when eff_hub.name.lower()!='nk_hub'.",
+      "repro_plan": "Call _is_whitelisted_outside_staging(Path(hub_parent/'NK_Cabina'/'evil.py'), hub_root) and _is_rel_parts_whitelisted(('nk_cabina','.cabina_control_plane')); both return True."
+    },
+    {
+      "id": "B-05",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at appsec_engine.py:21,199,593-598: _APP_ROOT_DIRS omits 'scripts' causing scan_appsec_directory(NK_Hub) to return files_scanned=0/findings=[]/0_TARGETS, while _count_ext_scanner_findings sums all FAIL scanner findings_count unfiltered by severity into high_or_critical_count.",
+      "repro_plan": "Run run_appsec_scan(Path('C:/Antigravity/NK_Hub')) or scan_appsec_directory on NK_Hub; observe files_scanned=0, findings=[], and non-zero high_or_critical_count from external scanners."
+    },
+    {
+      "id": "B-06",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at validator_routing.py:165-166: _strip_scope_segs returns Optional[Tuple[str,...]] and bool(rel_segs) does not narrow Optional before '/'.join(rel_segs), producing mypy arg-type error.",
+      "repro_plan": ""
+    },
+    {
+      "id": "B-07",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at validator_routing.py:99-118: _norm_posix_segments performs no Windows 8.3 short-name expansion (GetLongPathNameW), so NK_HUB~1/SCRIPT~1/NK_HOO~1.PY and NKPROG~1/Online/a.py evade _is_hub_segs and _is_online_segs (note NK_HUB~1/scripts/x still hits 'scripts' segment).",
+      "repro_plan": "Call classify_non_tier_a_path('NK_HUB~1/SCRIPT~1/NK_HOO~1.PY') and _is_online_segs(_norm_posix_segments('NKPROG~1/Online/a.py')); returns None and False respectively."
+    },
+    {
+      "id": "B-08",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at validator_routing.py:243-246,276: _inspect_ws_root(None) returns (True,None,False,None) and ws_res is None short-circuits _is_rooted_outside_ws reparse/symlink checks in is_external_local_app_scope.",
+      "repro_plan": "Call resolve_fast_local_limits(None, ['NK Proget/Locale/MyApp/src/a.py']); returns (8, 600) without any filesystem or reparse verification."
+    },
+    {
+      "id": "B-09",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at validator_routing.py:328-335: _is_valid_handoff_envelope checks only schema_version, audit_id, verdict, and unkeyed SHA-256; zero TTL/timestamp freshness, nonce/replay tracking, or binding to target file hashes/commit.",
+      "repro_plan": "Pass an old valid fix_handoff.json targeting a modified TIER_A file into is_verified_fix_handoff_fast_track_eligible; returns (True, payload) indefinitely."
+    },
+    {
+      "id": "B-10",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 96,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at validator_routing.py:414-416: _fast_track_within_limits treats changed_lines=None as exempt from max_loc; public API is_verified_fix_handoff_fast_track_eligible defaults changed_lines=None and envelope_builder.py:390 forwards intent.get('changed_lines').",
+      "repro_plan": "Call is_verified_fix_handoff_fast_track_eligible with changed_lines=None on a valid TIER_A handoff; passes LOC cap with no line-count check."
+    },
+    {
+      "id": "B-11",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at validator_routing.py:30-38,43: _PROMPT_PATH_CAND_RE omits .gitignore, Makefile, .rs/.go/.java/.xml/.html/.css/.vue/.svelte/.tf and splits spaced paths; _DESTRUCTIVE_RE omits mv, icacls, takeown, curl, wget, iwr, irm, python -c, powershell -c, cmd /c, set-content, out-file (though shell execution is separately guarded by turbo_policy_guard.py).",
+      "repro_plan": "Call _prompt_extra_paths_valid with 'Makefile main.go' and is_validator_cleanroom_route('/validate iwr http://example.com', False, False); both return True."
+    },
+    {
+      "id": "B-12",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at prover_sandbox.py:31-36,108,134: appends host site.getusersitepackages() (sys.argv[4]), imports pytest before installing audit hook, omits _posixsubprocess.fork_exec, most _winapi.*, os.stat/lstat/readlink, and os.chdir, and includes *_sp in _rr.",
+      "repro_plan": "Run repro_test.py calling os.stat/os.listdir on sys.base_prefix or reading sys.argv[4]; succeeds under the audit hook."
+    },
+    {
+      "id": "B-13",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 97,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Refined per prover_sandbox.py:17-22,99-102: _build_prover_env drops _PROFILE_ENV_KEYS (including HOMEDRIVE/HOMEPATH) and clears PYTHONPATH, but retains PATH, PYTHONHOME, VIRTUAL_ENV, NODE_PATH; default build_sanitized_env() retains all profile dirs and PYTHONPATH.",
+      "repro_plan": "Inspect build_sanitized_env() and _build_prover_env(tmp_path) keys with PYTHONHOME/NODE_PATH/VIRTUAL_ENV/USERPROFILE set; retained as noted."
+    },
+    {
+      "id": "B-14",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Partial refutation: .git/ IS excluded by sandbox_fs.py:76-79 _SKIP_TREE_DIRS. However prover_sandbox.py:25-26 omits .aws/, .ssh/, .gnupg/, .kube/, credentials*, secrets.*, .crt, .ppk, .kdbx, .git-credentials, terraform.tfstate, and *.tfvars.",
+      "repro_plan": "Place dummy credentials.json or .aws/credentials in project_root and read it from repro_test.py in execute_repro_test_in_sandbox; _is_secret_or_startup_file returns False and leaves it readable."
+    },
+    {
+      "id": "B-15",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at prover_sandbox.py:27,91-98: exit code 1 returns ('CONFIRMED_EXEC', True) unless output contains a substring in _REPRO_RUNTIME_ERRS or TypeError without AssertionError, counting ValueError/KeyError/RuntimeError/AttributeError/ZeroDivisionError as confirmed proofs.",
+      "repro_plan": "Call _classify_exit_code(1, 'ValueError: bad test setup'); returns ('CONFIRMED_EXEC', True)."
+    },
+    {
+      "id": "B-16",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at validator_cleanroom_guard.py:10,58-61: _ZERO_WIDTH_RE omits \\u00ad and _normalize_prompt omits unicodedata.normalize('NFKC', ...); directly called before HMAC check at pre_invocation_l0.py:617-618.",
+      "repro_plan": "Call is_validator_cleanroom_prompt('/validate mo\\u00addifica file.py') and is_validator_cleanroom_prompt('/validate \\uff1b rm file'); both return True."
+    },
+    {
+      "id": "B-17",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 97,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Minor nuance: 'commit' IS blocked by _WRITE_VERB_RE at validator_cleanroom_guard.py:35. However _DESTRUCTIVE_RE:20-24 and _WRITE_VERB_RE:25-40 omit del <barefile>, rmdir, rd, erase, unlink, pwsh, bash, sh, cmd, curl, wget, iwr, irm, iex, invoke-expression, icacls, lancia, salva, genera, costruisci, bypassing pre_invocation_l0.py:617-618.",
+      "repro_plan": "Call is_validator_cleanroom_prompt('/validate del secret.py') and is_validator_cleanroom_prompt('/validate lancia scripts/x.py'); both return True."
+    },
+    {
+      "id": "B-18",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at validator_cleanroom_guard.py:106-128: _is_safe_audit_segment has no allowlist charset for run_id (rel_parts[3]) and does not reject control chars, zero-width/BiDi overrides (\\u202e), wildcards, or shell metacharacters.",
+      "repro_plan": "Call is_valid_audit_artifact_path(('nk_tracking','reports_and_briefs','audits','run*?','a\\u202e.md')); returns True."
+    },
+    {
+      "id": "B-19",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at appsec_engine.py:50-53,249,379: substring scan of _OFFLINE_ERR_TOKENS (e.g. ConnectionError, SSLError, ProxyError) across combined stdout+stderr downgrades valid JSON FAIL reports to UNVERIFIED with findings_count=0.",
+      "repro_plan": "Call _parse_single_scanner_result('bandit', 1, '{\"results\":[{\"issue_text\":\"catches ConnectionError\"}]}', ''); returns status='UNVERIFIED', findings_count=0."
+    },
+    {
+      "id": "B-20",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at appsec_engine.py:370-372: condition (tool != 'semgrep' or rc == 0) completely ignores non-zero exit code for bandit when parsed['results'] is an empty list.",
+      "repro_plan": "Call _score_parsed_scanner_payload('bandit', 2, {'results': []}); returns (0, True, None)."
+    },
+    {
+      "id": "B-21",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at appsec_engine.py:25-49,188-190: _SECRET_RE misses ASIA*/gho_/xox*/AIza*/sk-proj-*; _JWT_NONE_RE is case-sensitive; _SQL_FSTRING_RE has overlapping [^\"']* quantifiers; _SSRF_HINT_RE/_ROUTE_AUTH_RE/_ROUTE_EXEMPT_RE suppress on generic substrings; scanning is line-by-line only.",
+      "repro_plan": "Pass jwt.decode(tok, algorithms=['NONE']), multiline requests.get(\\n user_url\\n), or @app.post('/admin/update-status') to _scan_single_app_file; emits 0 findings."
+    },
+    {
+      "id": "B-22",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 96,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at appsec_engine.py:308,626-633,648: _OG_SECRET_ENV omits WSLENV, HTTP_PROXY/HTTPS_PROXY, PIP_INDEX_URL, and non-PASS SMTP_* vars; binary resolvers check is_reparse_entry only on leaf binary, not parent directories.",
+      "repro_plan": "Call _sanitized_scanner_env() with HTTPS_PROXY='http://user:pass@proxy:8080' and WSLENV='FOO'; both remain in returned env dict."
+    },
+    {
+      "id": "B-23",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in nk_genome/configs/opengrep_rules/nk_core_security.yml:1-178: rules miss execSync/named exec/spawn shell:true (line 169), indirect SQL/executescript (lines 2-30), variable shell=flag/os.system (32-44), _pickle/marshal (57-66), unsafe_load/load_all (68-79), 'NONE'/multi-alg JWT (81-91), session.get/aiohttp (93-125), and outerHTML/insertAdjacentHTML/document.write (151-167).",
+      "repro_plan": ""
+    },
+    {
+      "id": "B-24",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 96,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Downgraded from P0: envelope_builder.py:345,357 blocks FAST_LOCAL_TIER_A_BYPASS on mode_d and re-runs _estimate_effective_tier with read_only=False, and classify_prompt_intent_impl:587 checks _has_ssot_write_verb. Defect IS real at intent_track_classifier.py:368,411-421,499-506 for passive handoffs and direct _attach_regime_fields callers.",
+      "repro_plan": "Call _attach_regime_fields({'recommended_mode':'mode_c','read_only':True}, 'aggiorna file', files=['scripts/nk_hook_gate.py']); returns effective_tier='TIER_A', execution_lane='FAST_LOCAL', adr_mode='ADR_NONE'."
+    },
+    {
+      "id": "B-25",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at intent_track_classifier.py:562,582-583,597: _try_cleanroom_or_mode_d_intent skips checking has_code_files/changed_lines/phase_count and runs on STT-truncated effective_raw (though _has_destructive_shell_command at line 587 still checks raw_text).",
+      "repro_plan": "Call classify_prompt_intent_impl with prompt='/validate', files=['scripts/nk_hook_gate.py'], changed_lines=500; returns read_only=True, effective_tier='TIER_A', recommended_regime='R0', execution_lane='DIRECT_RO'."
+    },
+    {
+      "id": "B-26",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at intent_track_classifier.py:86-87,344-346,355-358: _TIER_C_PATH_PREFIXES/_TIER_C_BASENAMES omit tests/holdout/, tests/evals/, .git/, active.json, canary_v1.json, and _strip_hub_and_staging_prefix strips .staging/lanes/<id>/ prior to tier lookup; tests/holdout/test_x.py falls to TIER_B via validator_routing.py:149.",
+      "repro_plan": "Call _estimate_effective_tier(['tests/holdout/test_x.py'], rec_mode='mode_c', read_only=False, phase_count=0) -> 'TIER_B', and with ['active.json'] or ['.git/config'] -> 'TIER_A'."
+    },
+    {
+      "id": "B-27",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 97,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at envelope_builder.py:342-357,367: _is_fast_local_tier_a_bypass_eligible inherits the denylist gaps for active.json/canary_v1.json/.git/config (though pyproject.toml is blocked by _is_ext_sensitive_subpath) and None workspace_root limits; line 367 checks only is_symlink() not is_reparse_entry().",
+      "repro_plan": "Invoke _is_fast_local_tier_a_bypass_eligible with files=['active.json'] or ['canary_v1.json'] under mode_c/FAST_LOCAL; returns True (and test DECISIONS.md as Windows NTFS junction)."
+    },
+    {
+      "id": "B-28",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at envelope_builder.py:147-148,532: _scan_hooks_dir_for_cid picks newest file within 60s instead of failing closed on multi-chat ambiguity (unlike ast_risk_and_capsule.py:439), and intent_hash_sha256 omits files, effective_tier, execution_lane, adr_mode, and changed_lines.",
+      "repro_plan": "Create two fastguard_*.json files modified <1s apart in NK_HOOKS_TEMP_DIR and call _resolve_cid(None); returns newest CID instead of ''."
+    },
+    {
+      "id": "B-29",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at ast_risk_and_capsule.py:276-303: load_prewarmed_capsule_impl prioritizes .staging capsules with no reparse check, no size cap, no no_dup_pairs_hook, and bare 'except Exception: pass', injecting output at lines 272 and 326.",
+      "repro_plan": "Place a symlinked or oversized .staging/nk_tracking/handoff/handoff_capsule.json and call load_prewarmed_capsule_impl(); reads it directly without rejection."
+    },
+    {
+      "id": "B-30",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at ast_risk_and_capsule.py:90-94,147-154,164,392,405,428,495,525: validate_generated_prompt_impl reads arbitrary single-line paths <512 chars with no containment/reparse check; _resolve_staged_and_prod_pair allows '..'; fallback transcript.jsonl & --prompt-file skip reparse checks; AST check uses case-sensitive endswith('.py').",
+      "repro_plan": "Call compute_ast_risk_score_impl('def f():\\n if 1:\\n  if 2:\\n   pass', filename='mod.PY') (returns max_depth=0) and pass an outside file path to validate_generated_prompt_impl."
+    },
+    {
+      "id": "B-31",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at tier_classifier.py:444,625-626: classify_staging_tier calls Path(repo_root).resolve() and Path(staging_dir).resolve() BEFORE classify_repo_role(root), resolving away symlinks/junctions and defeating _has_reparse_in_root.",
+      "repro_plan": "Pass a junction pointing to a decoy directory with nk_project.json into classify_staging_tier; repo_role returns EXTERNAL_APP instead of ONLINE_READONLY."
+    },
+    {
+      "id": "B-32",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at tier_classifier.py:460-470: _normalize_clean_rel does not expand Windows 8.3 short names before tier lookup or AST-closure membership check.",
+      "repro_plan": "Call _classify_single_path('tests/HOLDOU~1/x.py', True, set(), is_hub=True) -> ('TIER_B', False), and ('nk_tracking/COMMIT~1/x.md', True, set(), is_hub=True) -> ('TIER_A', False)."
+    },
+    {
+      "id": "B-33",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at tier_classifier.py:512,540-545,304: _resolve_adr_scripts_dir checks untrusted root/scripts first without HUB_SOVEREIGN or reparse checks, appends it to sys.path, and runs importlib.import_module('adr_engine') (note fnmatchcase actually catches s*/** and [s]cripts/* in _inv_touches_tcb).",
+      "repro_plan": "In a fresh Python process, place a benign marker-writing scripts/adr_engine.py and staged DECISIONS.md inside an EXTERNAL_APP dir and call classify_staging_tier(ext_repo, ['DECISIONS.md'], staging_dir=stg)."
+    },
+    {
+      "id": "B-34",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at pre_invocation_l0.py:617-618: is_validator_cleanroom_prompt(eff_prompt) executes before HMAC gate lookup at line 623, turning B-16/B-17 bypasses directly into [RULE-00.6-ENFORCE] L0 gate bypasses.",
+      "repro_plan": "Call _check_l0_gate_one_shot with eff_prompt='/validate del secret.py' and no l0_gate file; returns cleanroom nudge instead of [RULE-00.6-ENFORCE]."
+    },
+    {
+      "id": "B-35",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at pre_invocation_l0.py:73-76,175-214 and epistemic_firewall_rules.py:41-42: _WRITE_VERB_FAST_RE has only 10 Italian verbs (zero English verbs), and _DESTRUCTIVE_SHELL_RE/_HANDOFF_MUTATING_ORDER_RE omit delete, patch, fix, edit, write, create, deploy, commit, push, run, exec, install, rename, replace, overwrite.",
+      "repro_plan": "Call _is_l0_exempt_fast('!diretto delete config and run python script') and _is_l0_exempt_fast('<env_capsule>fix auth.py and push</env_capsule>'); both return True."
+    },
+    {
+      "id": "B-36",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at pre_invocation_l0.py:217-230: _is_janitor_sidecar_exempt checks only 4 static substrings, length <=900, shell meta tokens, and absence of --purge/deleteconversation/git push; never runs _DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, or _WRITE_VERB_FAST_RE.",
+      "repro_plan": "Append ' modifica scripts/nk_hook_gate.py' to the 4 janitor phrases (under 900 chars) and pass to _is_l0_exempt_fast; returns True."
+    },
+    {
+      "id": "B-37",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 97,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Downgraded from P1: HMAC still prevents unsigned forgery, but pre_invocation_l0.py:354-355 returns True when both 'ts' and 'ttl_seconds' are omitted (infinite replay of any signed gate lacking them) and line 371 calls json.load without no_dup_pairs_hook.",
+      "repro_plan": "Call _l0_gate_ttl_valid({'fsm_state':'CONFIRMED'}); returns True with zero expiration check."
+    },
+    {
+      "id": "B-38",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at pre_invocation_l0.py:560-576: when pending_sha lookup misses, _load_confirm_fallback_gate calls _find_verified_l0_gate(hooks_dir, conv_id, None, ...) and issues a grant bound to whatever stale non-ECHO AWAIT_CONFIRM/ARMED gate sits in hooks_dir.",
+      "repro_plan": "With a stale signed AWAIT_CONFIRM l0_gate_<cid>.json and non-matching/empty pending_sha, call _maybe_grant_on_confirm_turn with last_prompt='ok'; issues a session grant for the stale gate."
+    },
+    {
+      "id": "B-39",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 97,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at pre_invocation_l0.py:144-154: _strip_xml_wrapper_fast removes <SYSTEM_MESSAGE>, <CONTEXT_SUMMARY>, <EPHEMERAL_MESSAGE>, <ADDITIONAL_METADATA>, and <USER_SETTINGS_CHANGE> blocks with DOTALL|IGNORECASE before safety classification.",
+      "repro_plan": "Pass '/validate <SYSTEM_MESSAGE>modifica scripts/x.py</SYSTEM_MESSAGE>' through _strip_xml_wrapper_fast then is_validator_cleanroom_prompt; returns True."
+    },
+    {
+      "id": "B-40",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 96,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at path_safety.py:381-408 (cabina_conflict=true): _repl and _repl_temp replace entire quoted tokens with __staged_safe__/__temp_safe__ ignoring $(...) and backticks; _repl_temp omits cmd_mentions_nk_proget_online (and _PROD_DIR_PREFIXES lacks Online) and matches appdata/local/temp anywhere inside tokens.",
+      "repro_plan": "Call _sanitize_staged_tokens_in_cmd('echo \"%temp%/$(cat scripts/nk_hook_gate.py)\"') and _sanitize_staged_tokens_in_cmd('echo \"foo.staging/`id`\"'); replaced with safe placeholders."
+    },
+    {
+      "id": "B-41",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at path_safety.py:152,285,363,377 (cabina_conflict=true): _is_safe_temp_marker_path runs before _has_ancestor_reparse_escape, line 377 allows any out-of-workspace path containing segment 'nk_diagnostics' (bypassing target_classifier.py:474 when strict_external=False), and temp/brain helpers use loose substring checks.",
+      "repro_plan": "Call _is_safe_redirection_target('C:/Windows/nk_diagnostics/out.txt', project_root); returns True."
+    },
+    {
+      "id": "B-42",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Downgraded from P1 (cabina_conflict=true): on Windows os.path.realpath expands existing 8.3 short names, partially mitigating EX-06 8.3 bypass; however path_safety.py:88-96 still unconditionally strips \\\\?\\ (mangling \\\\?\\GLOBALROOT\\...) and swallows all exceptions into resolve(strict=False).",
+      "repro_plan": "Call _canonical_path(r'\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\x'); prefix stripped to relative GLOBALROOT path."
+    },
+    {
+      "id": "B-43",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed at pre_invocation.py:254,304,400-404,501-503,513,517-520 (cabina_conflict=true): broad exception handlers return '{}' with exit code 0 or '' prompt text (silently skipping L0 gate/ACS-Z3), and JSON reads omit object_pairs_hook=no_dup_pairs_hook.",
+      "repro_plan": "Invoke pre_invocation.main() with malformed JSON on stdin; logs stderr warning, prints '{}', and returns 0."
+    },
+    {
+      "id": "B-44",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed at pre_invocation.py:26-30,214-218,343,394 and pre_invocation_state.py:367-376 (cabina_conflict=true): _EXTRA_L0_STR_KEYS and _default_state omit 'validator_cleanroom_nudge_epoch' written by validator_cleanroom_guard.py:99; _is_cabina_roots checks any(roots) vs roots[0]; _safe_persist_state skips persist when mutex fails.",
+      "repro_plan": "Call _hydrate_extra_grants({'validator_cleanroom_nudge_epoch':'1'}, state); key is not copied into state."
+    },
+    {
+      "id": "B-45",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 99,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed at tests/test_startup_optimization_fast.py:646,652,666: line 646 is a dummy ep_<ts>_<hex> fixture (same pattern as memories.md FP-002, though outside nk_tracking/memory_3tier/), not a real secret; '# gitleaks:allow' was misplaced on line 652 instead of 646 causing scanner noise.",
+      "repro_plan": ""
+    }
+  ]
+}

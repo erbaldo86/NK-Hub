@@ -1,0 +1,79 @@
+{
+  "status": "SUCCESS",
+  "verdict": "FAIL",
+  "baseline_date": "2026-11-17T00:00:00.000000",
+  "metrics_checked": 15,
+  "regressions": [
+    {
+      "metric": "total_golden_tests",
+      "baseline_value": "[120..1050]",
+      "current_value": 1094.0,
+      "direction": "bounded_interval",
+      "message": "Metrica total_golden_tests fuori banda (1094.0 vs [120..1050])."
+    },
+    {
+      "metric": "unit_tests_total",
+      "baseline_value": "[120..1050]",
+      "current_value": 1094.0,
+      "direction": "bounded_interval",
+      "message": "Metrica unit_tests_total fuori banda (1094.0 vs [120..1050])."
+    },
+    {
+      "metric": "unit_tests_passed",
+      "baseline_value": "[120..1050]",
+      "current_value": 1090.0,
+      "direction": "bounded_interval",
+      "message": "Metrica unit_tests_passed fuori banda (1090.0 vs [120..1050])."
+    },
+    {
+      "metric": "unit_tests_pass_pct",
+      "baseline_value": 100.0,
+      "current_value": 99.63,
+      "direction": "higher_is_better",
+      "message": "Metrica unit_tests_pass_pct regredita: 100.0 -> 99.63 (atteso >= 100.0)"
+    },
+    {
+      "metric": "pass_rate_pct",
+      "baseline_value": 100.0,
+      "current_value": 99.63,
+      "direction": "higher_is_better",
+      "message": "Metrica pass_rate_pct regredita: 100.0 -> 99.63 (atteso >= 100.0)"
+    },
+    {
+      "metric": "failed_tests",
+      "baseline_value": 0,
+      "current_value": 4,
+      "direction": "lower_is_better",
+      "message": "Metrica failed_tests peggiorata: 0 -> 4 (atteso <= 0)"
+    },
+    {
+      "metric": "pytest_duration_s",
+      "baseline_value": 60.0,
+      "current_value": 145.42,
+      "direction": "lower_is_better",
+      "message": "Metrica pytest_duration_s peggiorata: 60.0 -> 145.42 (atteso <= 60.0)"
+    },
+    {
+      "metric": "pytest_coverage_duration_s",
+      "baseline_value": 60.0,
+      "current_value": 145.42,
+      "direction": "lower_is_better",
+      "message": "Metrica pytest_coverage_duration_s peggiorata: 60.0 -> 145.42 (atteso <= 60.0)"
+    },
+    {
+      "metric": "statement_coverage_pct",
+      "baseline_value": 92.46,
+      "current_value": 92.39,
+      "direction": "higher_is_better",
+      "message": "Metrica statement_coverage_pct regredita: 92.46 -> 92.39 (atteso >= 92.46)"
+    },
+    {
+      "metric": "combined_coverage_pct",
+      "baseline_value": 90.64,
+      "current_value": 90.58,
+      "direction": "higher_is_better",
+      "message": "Metrica combined_coverage_pct regredita: 90.64 -> 90.58 (atteso >= 90.64)"
+    }
+  ],
+  "details": "Metrica total_golden_tests fuori banda (1094.0 vs [120..1050]).; Metrica unit_tests_total fuori banda (1094.0 vs [120..1050]).; Metrica unit_tests_passed fuori banda (1090.0 vs [120..1050]).; Metrica unit_tests_pass_pct regredita: 100.0 -> 99.63 (atteso >= 100.0); Metrica pass_rate_pct regredita: 100.0 -> 99.63 (atteso >= 100.0); Metrica failed_tests peggiorata: 0 -> 4 (atteso <= 0); Metrica pytest_duration_s peggiorata: 60.0 -> 145.42 (atteso <= 60.0); Metrica pytest_coverage_duration_s peggiorata: 60.0 -> 145.42 (atteso <= 60.0); Metrica statement_coverage_pct regredita: 92.46 -> 92.39 (atteso >= 92.46); Metrica combined_coverage_pct regredita: 90.64 -> 90.58 (atteso >= 90.64)"
+}

@@ -1,0 +1,40 @@
+{
+  "total_parsed": 49,
+  "checks": {
+    "ADR-0048": {
+      "parsed_ok": true,
+      "word_count": 157,
+      "word_count_ok": true,
+      "missing_sections": [],
+      "supersedes_list": [
+        "ADR-0046"
+      ],
+      "supersedes_ok": true,
+      "invariant_count": 11,
+      "bad_inv_types": [],
+      "neutrality_hits": [],
+      "sha_match": true,
+      "prev_event_sha256": "fa4c09c57189568d07c3cef8703c687572554fcbc4fd37f3cc75f4a8a4bbc0bb",
+      "event_sha256": "72e5bd6bfe1f9f19593aa282a1b98e2a8b85fa23ac457c951e50905414011030",
+      "markdown": "## ADR-0048: Hardened NK-Verify Clean-Room Engine, Sandbox Allowlist & Cleanroom Guard\n- status: ACCEPTED\n- date: 2026-12-20\n- supersedes: ADR-0046\n- invariants: [{\"type\":\"require_file\",\"path\":\"scripts/nk_verify_engine.py\"},{\"type\":\"require_file\",\"path\":\"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py\"},{\"type\":\"require_file\",\"path\":\"nk_genome/validator/CHARTER.md\"},{\"type\":\"require_file\",\"path\":\".agents/workflows/validate.md\"},{\"type\":\"require_symbol\",\"path\":\"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py\",\"symbol\":\"build_validator_cleanroom_nudge\"},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/nk_verify_engine.py\",\"limit\":400},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py\",\"limit\":220},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py\",\"module\":\"*vibe_sprint_router*\"},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py\",\"module\":\"*nk_sovereign_mcp*\"},{\"type\":\"forbid_import_cycle\",\"scope_glob\":\"scripts/_internal/nk_verify_engine/**/*.py\"},{\"type\":\"max_package_loc\",\"scope_glob\":\"scripts/_internal/nk_verify_engine/**/*.py\",\"limit\":2400}]\n- prev_event_sha256: fa4c09c57189568d07c3cef8703c687572554fcbc4fd37f3cc75f4a8a4bbc0bb\n- event_sha256: 72e5bd6bfe1f9f19593aa282a1b98e2a8b85fa23ac457c951e50905414011030\n\nContext: External Clean-Room audit found P0/P1 defects in prover_sandbox.py (unsafe import blocklist, lexical write fallback), nk_verify_engine.py (untracked diff gap, missing M1/M2 CLI wiring, 22k scanner noise, DISPROVED fall-through, calibration skew), and validator_cleanroom_guard.py (NFKC and verb gaps), while ADR-0046 LOC caps sit at 1599/1600.\nOpzioni: A) Patch blocklists inside existing 1600 LOC cap; B) Rewrite engine as external container wrapper; C) Adopt strict sandbox import allowlist, fail-closed pre-import audit hooks, scoped SARIF/calibration parity, and hardened cleanroom guard with bounded LOC headroom.\nDecision: Adopt Option C, raising nk_verify_engine.py to 400 LOC, validator_cleanroom_guard.py to 220 LOC, and nk_verify_engine package to 2400 LOC while keeping format/format_map blocked and preserving every ADR-0046 symbol, import, and cycle invariant.\nConseguenze: Closes sandbox escape and validation bias with zero new dependencies and neutral execution honoring the user-selected engine. Existing unit assertions on legacy defects update in lockstep.\nRevisit-If: Any nk_verify_engine import cycle appears, package LOC exceeds 2400, nk_verify_engine.py exceeds 400, or cleanroom guard exceeds 220.\n"
+    },
+    "ADR-0049": {
+      "parsed_ok": true,
+      "word_count": 165,
+      "word_count_ok": true,
+      "missing_sections": [],
+      "supersedes_list": [
+        "ADR-0021",
+        "ADR-0047"
+      ],
+      "supersedes_ok": true,
+      "invariant_count": 15,
+      "bad_inv_types": [],
+      "neutrality_hits": [],
+      "sha_match": true,
+      "prev_event_sha256": "72e5bd6bfe1f9f19593aa282a1b98e2a8b85fa23ac457c951e50905414011030",
+      "event_sha256": "bf26f0b32ea25b352d5874ac11884105fa4de15d79bdedd85807e9ff211d72a4",
+      "markdown": "## ADR-0049: Fail-Closed Write-Lite Phase 2 Routing, Allowlist Security & Router Cycle Invariant\n- status: ACCEPTED\n- date: 2026-12-20\n- supersedes: ADR-0021, ADR-0047\n- invariants: [{\"type\":\"require_file\",\"path\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\"},{\"type\":\"require_file\",\"path\":\"tests/test_write_lite_phase2_fast.py\"},{\"type\":\"require_symbol\",\"path\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"symbol\":\"is_external_local_app_scope\"},{\"type\":\"require_symbol\",\"path\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"symbol\":\"resolve_fast_local_limits\"},{\"type\":\"require_symbol\",\"path\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"symbol\":\"is_verified_fix_handoff_fast_track_eligible\"},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/vibe_sprint_router.py\",\"limit\":600},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"limit\":580},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/intent_track_classifier.py\",\"limit\":680},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/envelope_builder.py\",\"limit\":680},{\"type\":\"max_loc\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py\",\"limit\":650},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/intent_track_classifier.py\",\"module\":\"adr_engine\"},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"module\":\"*intent_track_classifier*\"},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"module\":\"*envelope_builder*\"},{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/validator_routing.py\",\"module\":\"*nk_sovereign_mcp*\"},{\"type\":\"forbid_import_cycle\",\"scope_glob\":\"scripts/_internal/vibe_sprint_router/**/*.py\"}]\n- prev_event_sha256: 72e5bd6bfe1f9f19593aa282a1b98e2a8b85fa23ac457c951e50905414011030\n- event_sha256: bf26f0b32ea25b352d5874ac11884105fa4de15d79bdedd85807e9ff211d72a4\n\nContext: External Clean-Room audit found P0 denylist downgrade in validator_routing.py (active.json, canary_v1.json, .git/config treated as TIER_A), 8.3 and missing-root bypasses, tier downgrades on read_only/holdout paths, and missing router cycle check, while ADR-0021 and ADR-0047 cap modules at 450/600 LOC (currently 446 and 599).\nOpzioni: A) Append missing names to the denylist under 600 LOC; B) Revert Write-Lite Phase 2 external thresholds; C) Convert routing classification to a fail-closed TIER_A allowlist, enforce Win32 8.3/reparse guards, stateless handoff TTL, and router cycle invariant with targeted LOC headroom.\nDecision: Adopt Option C superseding ADR-0021 and ADR-0047, preserving vibe_sprint_router.py at 600 LOC and forbidding adr_engine imports in intent_track_classifier.py, adding forbid_import_cycle on vibe_sprint_router, and capping validator_routing (580), intent_track_classifier (680), envelope_builder (680), and ast_risk_and_capsule (650).\nConseguenze: Unknown Hub paths default fail-closed to TIER_C while verified external local TIER_A edits remain low-friction. Cleanroom prompts remain pre-HMAC passive nudges after NFKC and verb hardening.\nRevisit-If: Any vibe_sprint_router cycle appears, any capped module exceeds its limit, or any non-TIER_A or stale handoff enters fast-track.\n"
+    }
+  }
+}

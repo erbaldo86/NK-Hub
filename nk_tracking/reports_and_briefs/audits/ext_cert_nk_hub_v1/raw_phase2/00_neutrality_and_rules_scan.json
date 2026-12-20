@@ -1,0 +1,113 @@
+{
+  "targets_scanned": 50,
+  "neutrality_hits_count": 7,
+  "neutrality_hits": [
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 26,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "_SAFE_TEMP_MARKERS = (\"appdata/local/temp/\", \".gemini/antigravity/brain/\")"
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 40,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "r'\"[^\"\\n\\r;|&]*?(?:%temp%|%tmp%|\\$env:temp|\\$env:tmp|\\$\\{env:temp\\}|\\$\\{env:tmp\\}|/tmp/|appdata/local/temp|\\.gemini/antigravity/brain/)[^\"\\n\\r;|&]*\"'"
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 41,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "r\"|'[^'\\n\\r;|&]*?(?:%temp%|%tmp%|\\$env:temp|\\$env:tmp|\\$\\{env:temp\\}|\\$\\{env:tmp\\}|/tmp/|appdata/local/temp|\\.gemini/antigravity/brain/)[^'\\n\\r;|&]*'\""
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 42,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "r\"|(?:^|(?<=[\\s\\\"'=,(\\[]))[^\\s\\\"';|&,)\\]]*?(?:%temp%|%tmp%|\\$env:temp|\\$env:tmp|\\$\\{env:temp\\}|\\$\\{env:tmp\\}|/tmp/|appdata/local/temp|\\.gemini/antigravity/brain"
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 285,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "if \".gemini/antigravity/brain/\" in cand_norm_posix:"
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 396,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "for marker in (\"appdata/local/temp\", \".gemini/antigravity/brain/\"):"
+    },
+    {
+      "file": "scripts/_internal/nk_hook_gate/path_safety.py",
+      "line": 513,
+      "matches": [
+        "gemini"
+      ],
+      "snippet": "\"\"\"Blocca redirezioni o target di scrittura diretti verso file protetti, Online, nk_hooks, ~/.gemini config o EX-06.\"\"\""
+    }
+  ],
+  "plain_it_issues_count": 0,
+  "plain_it_issues": [],
+  "registry_top_keys": [
+    "version",
+    "generated_at",
+    "shards",
+    "summary",
+    "domains",
+    "skills_index",
+    "scripts_index",
+    "intent_dispatch_table",
+    "global_hygiene_profile"
+  ],
+  "shards_summary": {
+    "DOM-03.json": {
+      "keys": [
+        "domain_id",
+        "domain",
+        "skills_index",
+        "scripts_index",
+        "native_agents_index",
+        "intent_dispatch_table"
+      ],
+      "size_bytes": 3019
+    },
+    "DOM-04.json": {
+      "keys": [
+        "domain_id",
+        "domain",
+        "skills_index",
+        "scripts_index",
+        "native_agents_index",
+        "intent_dispatch_table"
+      ],
+      "size_bytes": 3299
+    },
+    "DOM-06.json": {
+      "keys": [
+        "domain_id",
+        "name",
+        "version",
+        "release_version",
+        "milestone_anchor_id",
+        "summary",
+        "test_suites",
+        "artifacts"
+      ],
+      "size_bytes": 2507
+    }
+  },
+  "diff_small_tests": "diff --git a/tests/test_g6_integration.py b/tests/test_g6_integration.py\nindex d4c4d6a..766ed09 100644\n--- a/tests/test_g6_integration.py\n+++ b/tests/test_g6_integration.py\n@@ -250,7 +250,7 @@ def test_g6_w4_agents_diet_and_ste100_contract() -> None:\n     agents = {entry[\"primary_agent\"] for entry in reg_core.NKRegistryIndexer(workspace_root=WORKSPACE_ROOT).build_intent_dispatch_table().values()}\n \n     assert sorted(sat[\"profiles\"].keys()) == [\"generation\", \"standard\"]\n-    assert (len(md_files), total_bytes <= 26_000, always_bytes <= 6_500) == (19, True, True)\n+    assert (len(md_files), total_bytes <= 26_000, always_bytes <= 6_500) == (21, True, True)\n     assert ste_flags == (False, False, True)\n     assert \"NK-Ideator\" not in agents\n     assert {\"NK-Orchestrator\", \"NK-System-Architect\", \"NK-Python-Async-Builder\", \"NK-Security-Auditor\", \"NK-Oracle-Evaluator\", \"NK-Scribe-Memory\"}.issubset(agents)\ndiff --git a/tests/test_vibe_eval_and_coverage_fast.py b/tests/test_vibe_eval_and_coverage_fast.py\nindex ea9ba20..5138832 100644\n--- a/tests/test_vibe_eval_and_coverage_fast.py\n+++ b/tests/test_vibe_eval_and_coverage_fast.py\n@@ -212,9 +212,9 @@ def _audit_agents_md_bundle() -> Dict[str, Any]:\n \n \n def test_wv5_agents_markdown_vibe_diet_and_drift() -> None:\n-    \"\"\"[W-V5] Verifica 19 file .agents (4 workflow on-demand), budget, LF, STE-100 <= 25 parole e capability.\"\"\"\n+    \"\"\"[W-V5] Verifica 21 file .agents (5 workflow on-demand), budget, LF, STE-100 <= 25 parole e capability.\"\"\"\n     rep = _audit_agents_md_bundle()\n-    assert (rep[\"count\"], rep[\"wf_count\"], rep[\"total_bytes\"] <= 26_000, rep[\"always_bytes\"] <= 6_500, rep[\"crlf\"], rep[\"ste_fails\"]) == (19, 4, True, True, [], [])\n+    assert (rep[\"count\"], rep[\"wf_count\"], rep[\"total_bytes\"] <= 26_000, rep[\"always_bytes\"] <= 6_500, rep[\"crlf\"], rep[\"ste_fails\"]) == (21, 5, True, True, [], [])\n     assert max(rep[\"dom04_lines\"].values()) <= 40\n \n \n"
+}

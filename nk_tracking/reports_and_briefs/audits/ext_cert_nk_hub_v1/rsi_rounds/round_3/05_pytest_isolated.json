@@ -1,0 +1,23 @@
+{
+  "run_id": "c10c43b656",
+  "status": "FAIL",
+  "success": false,
+  "exit_code": 1,
+  "timed_out": false,
+  "passed": 1090,
+  "failed": 6,
+  "errors": 0,
+  "skipped": 0,
+  "xfailed": 0,
+  "deselected": 0,
+  "duration_s": 36.014,
+  "targets": [
+    "tests"
+  ],
+  "mirror_dir": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_pytest_iso_vwpr_4ry\\mirror_nk_cert_r1",
+  "mirror_cleaned": true,
+  "log_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_c10c43b656.log",
+  "status_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_c10c43b656_status.json",
+  "report_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_last_57f37b568efc.json",
+  "tail": "    assert (env_pos[\"fsm_state\"], env_pos[\"bypass_reason\"]) == (\"BYPASSED\", \"VERIFIED_FIX_HANDOFF_FAST_TRACK\")\nE   AssertionError: assert ('AWAIT_CONFIRM', None) == ('BYPASSED', ...F_FAST_TRACK')\nE     \nE     At index 0 diff: 'AWAIT_CONFIRM' != 'BYPASSED'\nE     Use -v to get more diff\n_______ test_round16_soft_hyphen_bidi_digit_ads_del_dot_and_multispace ________\ntests\\test_write_lite_phase2_fast.py:760: in test_round16_soft_hyphen_bidi_digit_ads_del_dot_and_multispace\n    assert (env_zw_hp[\"fsm_state\"], env_zw_hp[\"bypass_reason\"]) == (\"BYPASSED\", \"VERIFIED_FIX_HANDOFF_FAST_TRACK\")\nE   AssertionError: assert ('AWAIT_CONFIRM', None) == ('BYPASSED', ...F_FAST_TRACK')\nE     \nE     At index 0 diff: 'AWAIT_CONFIRM' != 'BYPASSED'\nE     Use -v to get more diff\n=========================== short test summary info ===========================\nFAILED tests/test_write_lite_phase2_fast.py::test_external_sensitive_paths_hub_finding_and_drive_nt_blocks\nFAILED tests/test_write_lite_phase2_fast.py::test_round4_prompt_inferred_trailing_dots_delimiters_and_global_nt\nFAILED tests/test_write_lite_phase2_fast.py::test_round9_rooted_dotfiles_and_drive_relative_fix_handoff\nFAILED tests/test_write_lite_phase2_fast.py::test_round16_soft_hyphen_bidi_digit_ads_del_dot_and_multispace\n4 failed, 114 passed in 33.78s\n.................................                                        [100%]\n33 passed in 32.49s\n........................................................................ [ 82%]\n...............                                                          [100%]\n87 passed in 33.26s\n..........F...................F......................................... [ 72%]\n...........................                                              [100%]\n================================== FAILURES ===================================\n______________ test_opengrep_scan_pass_fail_errors_and_doctor_v7 ______________\ntests\\test_nk_verify_cleanroom_fast.py:150: in test_opengrep_scan_pass_fail_errors_and_doctor_v7\n    assert appsec_engine.run_opengrep_scan(tmp_path, rules_path=rules_file, which_fn=has_og, run_sub_fn=_make_fake_runner({\"opengrep\": _fake_proc(2, \"{}\")}))[\"reason\"] == \"exit_2\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   KeyError: 'reason'\n___________________ test_blind_panel_r4_security_hardening ____________________\ntests\\test_nk_verify_cleanroom_fast.py:577: in test_blind_panel_r4_security_hardening\n    assert (len(nan_res[\"verified_findings\"]), bad_dv[\"rejected_findings\"][0][\"reject_reason\"]) == (0, \"invalid_disprover_status\")\n                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   IndexError: list index out of range\n=========================== short test summary info ===========================\nFAILED tests/test_nk_verify_cleanroom_fast.py::test_opengrep_scan_pass_fail_errors_and_doctor_v7\nFAILED tests/test_nk_verify_cleanroom_fast.py::test_blind_panel_r4_security_hardening\n2 failed, 97 passed in 34.19s"
+}

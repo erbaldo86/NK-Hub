@@ -1,0 +1,211 @@
+{
+  "total_pocs": 34,
+  "reproduced_count": 24,
+  "not_reproduced_count": 10,
+  "results": [
+    {
+      "id": "B-01",
+      "reproduced": true,
+      "error": null,
+      "evidence": "ast_pickle=None, ast_logging=None, real_rc=None, real_status=NOT_REPRODUCED, tail="
+    },
+    {
+      "id": "B-02",
+      "reproduced": true,
+      "error": null,
+      "evidence": "has_lexical_fallback=True"
+    },
+    {
+      "id": "B-03",
+      "reproduced": true,
+      "error": null,
+      "evidence": "{'active.json': None, 'canary_v1.json': None, 'foo/.git/config': None, 'setup.py': None, '.gitignore': None, 'app/main.py': None}"
+    },
+    {
+      "id": "B-04",
+      "reproduced": true,
+      "error": null,
+      "evidence": "outside_staging=True, rel_evil=True, rel_cp=True"
+    },
+    {
+      "id": "B-05",
+      "reproduced": true,
+      "error": null,
+      "evidence": "status=UNVERIFIED, reason=0_TARGETS, files_scanned=0"
+    },
+    {
+      "id": "B-07",
+      "reproduced": true,
+      "error": null,
+      "evidence": "short_hub_tier=None, short_online=False"
+    },
+    {
+      "id": "B-08",
+      "reproduced": true,
+      "error": null,
+      "evidence": "limits=(8, 600)"
+    },
+    {
+      "id": "B-09",
+      "reproduced": false,
+      "error": null,
+      "evidence": "eligible=False, reason=None"
+    },
+    {
+      "id": "B-10",
+      "reproduced": false,
+      "error": "TypeError: 'int' object is not iterable",
+      "evidence": ""
+    },
+    {
+      "id": "B-11",
+      "reproduced": false,
+      "error": "AttributeError: 'set' object has no attribute 'start'",
+      "evidence": ""
+    },
+    {
+      "id": "B-13",
+      "reproduced": true,
+      "error": null,
+      "evidence": "sanitized_has={'PYTHONPATH':True,'PYTHONHOME':True,'NODE_PATH':True,'USERPROFILE':True}, prover_has_path=True"
+    },
+    {
+      "id": "B-14",
+      "reproduced": false,
+      "error": "AttributeError: 'WindowsPath' object has no attribute 'lower'",
+      "evidence": ""
+    },
+    {
+      "id": "A-18/B-15",
+      "reproduced": true,
+      "error": null,
+      "evidence": "ValueError=('CONFIRMED_EXEC', True), KeyError=('CONFIRMED_EXEC', True), UnboundLocalError=('PROVER_ERROR', False)"
+    },
+    {
+      "id": "A-19",
+      "reproduced": true,
+      "error": null,
+      "evidence": "ast_error=blocked attribute: replace"
+    },
+    {
+      "id": "B-16/B-17/B-34",
+      "reproduced": false,
+      "error": null,
+      "evidence": "soft_hyphen=True, fullwidth_semi=False, del_bare=True, lancia=True"
+    },
+    {
+      "id": "B-18",
+      "reproduced": true,
+      "error": null,
+      "evidence": "accepted_bidi_wildcard=True"
+    },
+    {
+      "id": "B-19/B-20",
+      "reproduced": true,
+      "error": null,
+      "evidence": "b19={'tool': 'bandit', 'executed': False, 'status': 'UNVERIFIED', 'passed': None, 'findings_count': 0, 'reason': 'bandit_offline'}, b20=(0, True, None)"
+    },
+    {
+      "id": "B-24/B-25/B-26",
+      "reproduced": false,
+      "error": "TypeError: classify_prompt_intent_impl() missing 1 required positional argument: 'prompt'",
+      "evidence": ""
+    },
+    {
+      "id": "B-31",
+      "reproduced": true,
+      "error": null,
+      "evidence": "direct_role=ONLINE_READONLY, via_classify_staging_tier=EXTERNAL_APP"
+    },
+    {
+      "id": "B-32",
+      "reproduced": true,
+      "error": null,
+      "evidence": "holdout_83=('TIER_B', False), commit_train_83=('TIER_A', False)"
+    },
+    {
+      "id": "B-33",
+      "reproduced": false,
+      "error": null,
+      "evidence": "untrusted_adr_engine_executed=False, rc=0, out=TIER_C"
+    },
+    {
+      "id": "B-35/B-36/B-37",
+      "reproduced": true,
+      "error": null,
+      "evidence": "b35_diretto_en=True, b36_janitor=False, b37_no_ttl=True"
+    },
+    {
+      "id": "B-40/B-41/B-42",
+      "reproduced": true,
+      "error": null,
+      "evidence": "b40='echo  __temp_safe__ ', b41=True, b42='C:\\\\Users\\\\erbal\\\\.gemini\\\\antigravity\\\\brain\\\\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\\\\scratch\\\\GLOBALROOT\\\\Device\\\\HarddiskVolume1\\\\x'"
+    },
+    {
+      "id": "B-44",
+      "reproduced": true,
+      "error": null,
+      "evidence": "hydrated={'cabina_l0_nudge_epoch': '3'}"
+    },
+    {
+      "id": "A-06",
+      "reproduced": true,
+      "error": null,
+      "evidence": "gitleaks=('FAIL', []), pip=('FAIL', []), eslint=('FAIL', [])"
+    },
+    {
+      "id": "A-26",
+      "reproduced": false,
+      "error": null,
+      "evidence": "parsed={'app.py': [1, 2]}"
+    },
+    {
+      "id": "A-31/A-32/A-33",
+      "reproduced": true,
+      "error": null,
+      "evidence": "a31_verified=1, a32_m6=0.9, a33=(1.0,100.0)"
+    },
+    {
+      "id": "A-41",
+      "reproduced": false,
+      "error": "TypeError: _case_result_row() missing 1 required positional argument: 'findings'",
+      "evidence": ""
+    },
+    {
+      "id": "A-45",
+      "reproduced": true,
+      "error": null,
+      "evidence": "verify_unkeyed=True, con_allowed=True"
+    },
+    {
+      "id": "A-48",
+      "reproduced": true,
+      "error": null,
+      "evidence": "clock_risk=CRITICAL, sensitive_touches=['clock.py']"
+    },
+    {
+      "id": "A-52/A-53",
+      "reproduced": true,
+      "error": null,
+      "evidence": "verdict_masked=PASS_WITH_WARNINGS"
+    },
+    {
+      "id": "C-21",
+      "reproduced": true,
+      "error": null,
+      "evidence": "missing_decisions_violations=[]"
+    },
+    {
+      "id": "C-24",
+      "reproduced": true,
+      "error": null,
+      "evidence": "dry_run_nontty=BLOCKED, reason=Installazione bloccata fail-closed: richiede terminale TTY interattivo e flag --confirm-install."
+    },
+    {
+      "id": "C-31",
+      "reproduced": false,
+      "error": "TypeError: expected string or bytes-like object, got 'WindowsPath'",
+      "evidence": ""
+    }
+  ]
+}

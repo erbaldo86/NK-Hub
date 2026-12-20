@@ -1,0 +1,142 @@
+{
+  "verifier": "Blind Verifier A (Security & Logic Lens, forward file order)",
+  "files_reviewed": 29,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P0",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "line": 457,
+      "category": "security",
+      "description": "Untrusted repository without external marker dirs defaults to HUB_SOVEREIGN, allowing _resolve_adr_scripts_dir (lines 524-528) and _classify_decisions_md_tier (lines 560-563) to add root/scripts to sys.path and import root/scripts/adr_engine.py (arbitrary code execution during DECISIONS.md tier classification).",
+      "evidence": "tier_classifier.py:457 returns 'HUB_SOVEREIGN' when no _EXT_ROLE_MARKER_DIRS exist; line 524 checks classify_repo_role(root) == 'HUB_SOVEREIGN' (not _has_hub_markers(real_rp)) and prioritizes root_scripts before hub_engine; lines 560-563 execute sys.path.append(str(s_dir)); importlib.import_module('adr_engine')."
+    },
+    {
+      "id": "V-02",
+      "severity": "P0",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 145,
+      "category": "security",
+      "description": "_copy_filtered_workspace invokes shutil.copytree with symlinks=False, which follows symlinks and junctions inside project_root and copies external host files directly into the sandbox workspace (inside read-allowed root _rr). _strip_sandbox_secrets only removes names matching secret lists, leaking all other symlinked host files into the sandbox.",
+      "evidence": "prover_sandbox.py:145: shutil.copytree(root, ws_dir, symlinks=False, ignore=_ignore_copy_entries, dirs_exist_ok=True); line 152 walks ws_dir after copying and only filters _SKIP_COPY_DIRS, _SECRET_FILE_NAMES, and _SECRET_FILE_EXTS."
+    },
+    {
+      "id": "V-03",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 197,
+      "category": "security",
+      "description": "_check_import_from only blocks '*' and names in _BLOCKED_SYMBOLS, omitting unsafe module names (os, sys, subprocess, importlib, builtins, ctypes, socket, shutil, pathlib, io). A repro test can bypass _ALLOWED_SAFE_IMPORTS via 'from <ws_mod> import os, sys, builtins'. Additionally, on non-Windows (_gfn is None, lines 62 and 103-106), the PEP 578 hook falls back to lexical os.path.abspath without resolving symlinks.",
+      "evidence": "prover_sandbox.py:197: bad = next((a.name for a in node.names if a.name == '*' or a.name in _BLOCKED_SYMBOLS), ''); _BLOCKED_SYMBOLS (line 33) omits module names like os/sys/subprocess/ctypes/builtins/importlib."
+    },
+    {
+      "id": "V-04",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+      "line": 373,
+      "category": "security",
+      "description": "_is_hub_ws_scope(workspace_root) returns False when workspace_root is None or lacks 'nk_hub' lexically. _estimate_effective_tier passes is_hub=False to classify_non_tier_a_path, bypassing ADR-0049's fail-closed Hub TIER_A allowlist so unknown paths (e.g. app/main.py) downgrade to TIER_A, including in envelope_builder._is_fast_local_tier_a_bypass_eligible which permits workspace_root=None.",
+      "evidence": "intent_track_classifier.py:373-377 returns False if workspace_root is None; lines 387-389 call _is_tier_c_path(p, is_hub=is_hub). envelope_builder.py:360 allows workspace_root=None and line 374 relies on _estimate_effective_tier(...) == 'TIER_A' for FAST_LOCAL_TIER_A_BYPASS."
+    },
+    {
+      "id": "V-05",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+      "line": 27,
+      "category": "security",
+      "description": "Inconsistent interpreter/shell blocking between cleanroom guard and validator routing leaves bypasses on both sides: validator_cleanroom_guard._DESTRUCTIVE_RE omits python, node, perl, ruby, php (allowing '/validate python -c ...' and '/validate node -e ...'), while validator_routing._DESTRUCTIVE_RE (line 51) omits pwsh, bash, sh, iex, invoke-expression, python -m, and node -e.",
+      "evidence": "validator_cleanroom_guard.py:27 blocks pwsh|powershell|bash|sh|cmd but lacks python|node|perl|ruby|php (and '(', quotes are not in _SHELL_META_TOKENS line 20). validator_routing.py:51 only matches python -c, powershell -(c|command|enc|encodedcommand), and cmd /c."
+    },
+    {
+      "id": "V-06",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 359,
+      "category": "logic",
+      "description": "_apply_disprover_decision unconditionally rejects findings whenever disprover status == 'DISPROVED', even when confidence < threshold (e.g. 10 or 30), using reject_reason='disprover_low_confidence'. Line 326 likewise lets low-confidence DISPROVED verdicts trigger memories.md exclusion. This fails open by discarding uncertain real P0/P1 findings and contradicts .agents/workflows/validate.md:29.",
+      "evidence": "lens_panel.py:359-362: if dstat == 'DISPROVED': reason = 'disprover_falsified' if dconf >= threshold else 'disprover_low_confidence'; ... return False, it. Validate workflow line 29 specifies 'rilievi confutati (confidence >= 80)'."
+    },
+    {
+      "id": "V-07",
+      "severity": "P1",
+      "file": "scripts/nk_verify_engine.py",
+      "line": 276,
+      "category": "logic",
+      "description": "_sarif_to_candidates sets id solely from rule_id when id is absent, with no file/line disambiguation. When multiple findings share a rule_id (e.g. two S608 SQLi hits), lens_panel.filter_and_score_findings keys vmap and pmap by that shared cid (lines 337, 398-404), so one DISPROVED verdict or NOT_REPRODUCED prover result suppresses all findings with that rule_id.",
+      "evidence": "nk_verify_engine.py:276: 'id': str(f.get('id') or f.get('rule_id') or ''). lens_panel.py:337 uses cid = str(it.get('id') or it.get('rule_id') or '') to look up pmap/vmap; line 403 drops duplicate verdict IDs."
+    },
+    {
+      "id": "V-08",
+      "severity": "P1",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 265,
+      "category": "logic",
+      "description": "scan_appsec_directory(root_dir, files=...) passes unresolved root = Path(root_dir) to _scan_single_app_file while _collect_scoped_appsec_targets returns resolved Paths. When root_dir is relative (e.g. Path('.')), symlinked, or an 8.3 short path, fp.relative_to(root_dir) at line 210 raises an unhandled ValueError.",
+      "evidence": "appsec_engine.py:253 sets root = Path(root_dir); line 238 appends cand.resolve(); line 265 calls _scan_single_app_file(fp, root); line 210 executes fp.relative_to(root_dir).as_posix()."
+    },
+    {
+      "id": "V-09",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 239,
+      "category": "logic",
+      "description": "_classify_exit_code promotes exit code 1 to CONFIRMED_EXEC whenever ' failed' appears in output and no string from _HARD_REPRO_ERRS/_SOFT_REPRO_ERRS matches. Common non-assertion crashes (RecursionError, OverflowError, OSError, MemoryError, NotImplementedError, JSONDecodeError, UnicodeDecodeError, bare Exception) trigger pytest's '1 failed' summary and are falsely promoted to CONFIRMED_EXEC.",
+      "evidence": "prover_sandbox.py:239-240: if has_assert or ' failed' in out_text: return 'CONFIRMED_EXEC', True. _SOFT_REPRO_ERRS (line 38) only lists 8 exception names."
+    },
+    {
+      "id": "V-10",
+      "severity": "P1",
+      "file": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+      "line": 46,
+      "category": "regression",
+      "description": "nk-py-subprocess-shell-true changed shell=True to shell=$FLAG with no exclusion for shell=False, flagging every safe subprocess call with shell=False as ERROR command injection. Separately, nk-py-ssrf-unvalidated (lines 140-146) added generic $SESSION.get($URL, ...) without restricting receiver type or literals, matching ubiquitous dict.get()/environ.get() calls.",
+      "evidence": "nk_core_security.yml:46-50 match subprocess.run/Popen/call/check_call/check_output(..., shell=$FLAG, ...) with no pattern-not for shell=False; lines 140-146 match $SESSION.get/post/put/delete/patch/head/options($URL, ...) without type constraint."
+    },
+    {
+      "id": "V-11",
+      "severity": "P1",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 838,
+      "category": "regression",
+      "description": "Newly added test_cert_p5_* tests contain multiple assertions that fail directly against the staged implementation: line 838 expects 'BLOCKED_UNSAFE' (code returns 'PROVER_ERROR'); line 846 accesses bundle['files']['sarif'] (key is 'audit_sarif'); line 853 passes str '' to compute_diff_coverage (expects Mapping); line 857 asserts probe_hypothesis_pbt status in ('SKIPPED','UNVERIFIED','PASS') (returns 'AVAILABLE'/'UNAVAILABLE'); line 864 omits required 'default' arg to _read_json; lines 865-866 expect ValueError when --repro-file is omitted (returns empty dict with rc 0).",
+      "evidence": "prover_sandbox.py:227,285 returns 'PROVER_ERROR'; handoff_contract.py:236 sets key 'audit_sarif'; dynamic_probes.py:131 calls added_lines.items(); dynamic_probes.py:232 returns 'AVAILABLE'|'UNAVAILABLE'; nk_verify_engine.py:74 def _read_json(path_str, default); line 237 sets tests = [] when args.repro_file is None."
+    },
+    {
+      "id": "V-12",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 210,
+      "category": "security",
+      "description": "_is_fp001_gitleaks suppresses any 64-hex value under _FP001_RULE_ALLOW inside _FP001_LOCK_FILES without checking the JSON key name (files/combined_sha256/event_sha256) required by memories.md:11, so a real 256-bit hex secret in a lock file is dropped. Separately, _run_cli_tool (lines 371-374) converts FAIL to PASS whenever allowed_rel_filter empties items and rc != 0, without verifying rc == 1 rather than a tool error code.",
+      "evidence": "sarif_normalizer.py:210-218 only checks file path, rule_id, and 64-hex shape; lines 371-374: if st == 'FAIL' and not items and rc != 0: st = 'PASS'."
+    },
+    {
+      "id": "V-13",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 299,
+      "category": "logic",
+      "description": "memories.md:12 updated FP-002 from 'ep_<ts>_<hex>' to regex '^ep_[0-9]+_[0-9a-f]{6,}$' and added a 6th 'Revisione / Scadenza' expiration column. _pattern_matches still checks 'ep_<' so FP-002 never matches episodic keys (falls back to literal token '0-9a-f'), and parse_memories_exclusions (lines 227-228) ignores column 6 so expired exclusions never expire.",
+      "evidence": "lens_panel.py:299: if 'ep_<' in pat_norm:; memories.md:12 has '^ep_[0-9]+_[0-9a-f]{6,}$' and expiry '2027-06-19'. lens_panel.py:228 only stores id, pattern, scope, reason, date (cells[0..4])."
+    },
+    {
+      "id": "V-14",
+      "severity": "P2",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 466,
+      "category": "logic",
+      "description": "_estimate_disk_loc fails open by returning 0 when root is None and silently skipping (adding 0 LOC) missing/non-file targets, reparse chains, and OSError reads. When changed_lines is None, _fast_track_within_limits compares that understated total against max_loc.",
+      "evidence": "validator_routing.py:468-469 return 0 on root is None; lines 478-486 continue on _has_reparse_in_chain, not cand.is_file(), or OSError; lines 493-494 compare eff_loc <= max_loc."
+    },
+    {
+      "id": "V-15",
+      "severity": "P2",
+      "file": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+      "line": 331,
+      "category": "regression",
+      "description": "cov_only_pass checks only key presence ('pytest_coverage_duration_s' in effective_metrics) without verifying a finite numeric value. Passing {'base_duration_source': 'coverage_pass', 'pytest_coverage_duration_s': None} skips the required pytest_duration_s check in ratchet_helpers._is_key_applicable (line 76) without failing on pytest_coverage_duration_s either.",
+      "evidence": "ratchet_core.py:327-332 sets cov_only_pass True when 'pytest_coverage_duration_s' in effective_metrics; ratchet_helpers.py:76 returns False for pytest_duration_s when cov_only_pass is True and key is present."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

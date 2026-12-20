@@ -1,0 +1,72 @@
+{
+  "total": 11,
+  "reproduced": 6,
+  "results": [
+    {
+      "id": "B-01-REAL",
+      "reproduced": true,
+      "error": null,
+      "evidence": "pickle_exec=NOT_REPRODUCED/, logging_exec=CONFIRMED_EXEC/F                                                                        [100%]\n"
+    },
+    {
+      "id": "B-09",
+      "reproduced": false,
+      "error": null,
+      "evidence": "sig=(prompt_text: 'str', *, workspace_root: 'Any' = None, files: 'Optional[Sequence[str]]' = None, changed_lines: 'Optional[int]' = None, rec_mode: 'str' = 'mode_c', role_conflicts: 'Sequence[str]' = (), has_destructive: 'bool' = False) -> 'Tuple[bool, Optional[Dict[str, Any]]]', ok1=False/None, ok2=False/None"
+    },
+    {
+      "id": "B-10",
+      "reproduced": false,
+      "error": "TypeError: _fast_track_within_limits() takes 4 positional arguments but 5 were given",
+      "evidence": ""
+    },
+    {
+      "id": "B-11",
+      "reproduced": false,
+      "error": "TypeError: _prompt_extra_paths_valid() missing 1 required positional argument: 'finding_keys'",
+      "evidence": ""
+    },
+    {
+      "id": "B-14",
+      "reproduced": true,
+      "error": null,
+      "evidence": "keep_aws_creds=True, keep_credentials_json=True"
+    },
+    {
+      "id": "B-24/B-25/B-26",
+      "reproduced": false,
+      "error": "TypeError: classify_prompt_intent_impl() missing 1 required positional argument: 'self'",
+      "evidence": ""
+    },
+    {
+      "id": "B-33",
+      "reproduced": false,
+      "error": null,
+      "evidence": "executed=False, rc=0, out=TIER_C, err="
+    },
+    {
+      "id": "A-26",
+      "reproduced": true,
+      "error": null,
+      "evidence": "parsed={}"
+    },
+    {
+      "id": "A-41",
+      "reproduced": true,
+      "error": null,
+      "evidence": "sig=(cid: 'str', case: 'Mapping[str, Any]', findings: 'Sequence[Mapping[str, Any]]') -> 'Dict[str, Any]', row={'id': 'POS-X', 'category': 'general', 'expected_bug': True, 'detected': True, 'rule_matched': False, 'expected_rule_hint': 'B608', 'findings_count': 1, 'matched_rules': ['I001'], 'classification': 'TP'}"
+    },
+    {
+      "id": "C-31",
+      "reproduced": true,
+      "error": null,
+      "evidence": "meta={'name': '', 'description': '', 'domain_id': '', 'enable_write_tools': True, 'enable_subagent_tools': False, 'enable_mcp_tools': False, 'tools': []}"
+    },
+    {
+      "id": "CLI-PROVER-SANDBOX",
+      "reproduced": true,
+      "error": null,
+      "evidence": "rc=0, by_id={'P_PASS': 'NOT_REPRODUCED', 'P_FAIL_BUG': 'CONFIRMED_EXEC', 'P_REPLACE_BLOCKED': 'PROVER_ERROR', 'P_KEYERR_FP': 'CONFIRMED_EXEC'}, summary={'executable_proof_rate': 0.5, 'confirmed': 2, 'total_attempted': 4, 'counts': {'CONFIRMED_EXEC': 2, 'NOT_REPRODUCED': 1, 'PROVER_ERROR': 1}}"
+    }
+  ]
+}

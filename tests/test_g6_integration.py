@@ -250,7 +250,7 @@ def test_g6_w4_agents_diet_and_ste100_contract() -> None:
     agents = {entry["primary_agent"] for entry in reg_core.NKRegistryIndexer(workspace_root=WORKSPACE_ROOT).build_intent_dispatch_table().values()}
 
     assert sorted(sat["profiles"].keys()) == ["generation", "standard"]
-    assert (len(md_files), total_bytes <= 26_000, always_bytes <= 6_500) == (19, True, True)
+    assert (len(md_files), total_bytes <= 26_000, always_bytes <= 6_500) == (21, True, True)
     assert ste_flags == (False, False, True)
     assert "NK-Ideator" not in agents
     assert {"NK-Orchestrator", "NK-System-Architect", "NK-Python-Async-Builder", "NK-Security-Auditor", "NK-Oracle-Evaluator", "NK-Scribe-Memory"}.issubset(agents)

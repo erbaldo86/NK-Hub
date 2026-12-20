@@ -1,0 +1,83 @@
+{
+  "reviewer": "Final Certifier A (Security, Architecture & 2PC)",
+  "score_10": 8.5,
+  "verdict": "CONDITIONAL_PASS",
+  "checked_evidence": [
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/01_prod_integrity.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/02_adr_verify.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/03_rsi_gate.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/04_ast_guard.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/04b_ast_guard_mirror.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/05_linters.txt",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/06_pytest_isolated.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/07_qbm_live_cov.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/08_calibrate.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/final_lane_manifest.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/final_consolidated_lane.diff",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/E2E_TEAMWORK_REPORT.md",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/CABINA_HANDOFF.md",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/e2e_copilot/consumer_matrix.json",
+    "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/e2e_copilot/redteam_2pc_matrix.json",
+    ".staging/lanes/nk_cert_audit_r1/DECISIONS.md",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/win32_2pc_engine/tier_classifier.py",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/nk_verify_engine/prover_sandbox.py",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/vibe_sprint_router/validator_routing.py",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/nk_verify_engine/handoff_contract.py",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/ast_guard_validator/appsec_engine.py",
+    ".staging/lanes/nk_cert_audit_r1/scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py"
+  ],
+  "security_checks": {
+    "prod_sovereignty_intact": true,
+    "cabina_disjoint_intact": true,
+    "locks_3_of_3_verified": true,
+    "copilot_ro_verified": true,
+    "sandbox_hardening_verified": true,
+    "routing_fail_closed_verified": true,
+    "tier_classifier_shadow_fix_verified": true
+  },
+  "residual_notes": [
+    "Prod integrity verified: 30 M, 39 original U, 0 git_other_status, 46 lane files matching manifest sha256 9c769b571d9aca8c84f9ac326ed6c5cd47d6f324cebb179b07dee046d1463746, junk=[], overlap=[] with cabina_remed_r1, 3/3 locks VERIFIED (oracle 64, holdout 2, governance 241 with hmac_status=VERIFIED and seal_verified=true), external target git status limited to untracked nk_tracking/reports_and_briefs/.",
+    "04_ast_guard.json ran against prod DECISIONS.md (prior to ADR-0048/0049 promotion) and reports 6 ADR-INVARIANT + 6 LOW quality_diff violations; 04b_ast_guard_mirror.json on the full mirror with 49 ADRs (epoch8=bf26f0b3) passes with 0 violations and 0 quality_diff_violations (appsec_engine.py 923 LOC warn > 800 remains).",
+    "03_rsi_gate.json PASS (g_hard=1, q_v2=100.0), 05_linters.txt ruff=0/mypy=0/bandit=0 (unused nosec B105 warnings on lens_panel.py:18-23), 06_pytest_isolated.json PASS 1098/1098, 08_calibrate.json F2=1.0 (30 TP, 13 TN, 0 FP, 0 FN).",
+    "redteam_2pc_matrix.json on disk still records hooks_json_validation.passed=false and all_boundaries_passed=false due to wrong harness arg shape (documented in E2E_TEAMWORK_REPORT.md:36).",
+    "CABINA_HANDOFF.md:7 lists 28 NO-TOUCH files while 01_prod_integrity.json reports cabina_file_count=30 (overlap remains empty).",
+    "Out-of-lane files (hooks_canary_validator.py, canary_preswap.py) remain outside nk_cert_audit_r1 and are documented for follow-up hardening."
+  ],
+  "findings": [
+    {
+      "id": "FC-A-01",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py:39",
+      "issue": "Catastrophic backtracking (ReDoS, O(2^N)) in _HANDOFF_PATH_RE: the negated character class [^\\s\\\"'`<>|*?]+ does not exclude '/' or '\\\\', and (?:\\s+Proget)? is optional, so (?:[^\\s\\\"'`<>|*?]+(?:\\s+Proget)?[/\\\\])* backtracks exponentially on inputs with ~28+ slashes that do not contain nk_tracking/.../fix_handoff.json (e.g., 61 chars, well below _MAX_FAST_TRACK_PROMPT_LEN=4000). Fix: exclude / and \\ from the class ([^\\s\\\"'`<>|*?/\\\\]+).",
+      "blocking": true
+    },
+    {
+      "id": "FC-A-02",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py:33,174-188",
+      "issue": "Defense-in-depth AST allowlist gap: _discover_workspace_modules only filters _BLOCKED_WS_NAMES and does not exclude _BLOCKED_SYMBOLS or stdlib module names. If an audited repo contains a top-level file named sys.py or os.py, repro_test.py can pass _check_repro_ast_safety with 'from sys import modules as m' or 'import os as x' and receive the real pre-loaded module from sys.modules. PEP 578 audit hook, -I -S -B, sanitized env, and Win32 Job Object still contain OS/fs/net/process escapes.",
+      "blocking": false
+    },
+    {
+      "id": "FC-A-03",
+      "severity": "P2",
+      "file": "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/07_qbm_live_cov.json:3,22-26",
+      "issue": "QBM live coverage check reports verdict=FAIL with failed_tests=1 (unit_tests_pass_pct=99.91, pass_rate_pct=99.91), contradicting 06_pytest_isolated.json (1098 passed, 0 failed) with no root-cause note or re-run green 07_qbm_live_cov.json attached in final_cert/.",
+      "blocking": false
+    },
+    {
+      "id": "FC-A-04",
+      "severity": "P3",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py:538,564-565",
+      "issue": "_classify_decisions_md_tier permanently mutates sys.path via insert(0, str(s_dir)) without try/finally restoration (shadowing itself is properly blocked fail-closed by the mod.__file__ parent check at line 569); _inv_touches_tcb:538 omits empty from_glob check for forbid_layer_dep invariants.",
+      "blocking": false
+    },
+    {
+      "id": "FC-A-05",
+      "severity": "P3",
+      "file": "scripts/_internal/nk_verify_engine/handoff_contract.py:202-209",
+      "issue": "write_audit_bundle checks is_reparse_entry on raw_root and subdirectories under it, but does not check ancestor directories above raw_root (unlike validator_routing._has_ancestor_reparse).",
+      "blocking": false
+    }
+  ]
+}

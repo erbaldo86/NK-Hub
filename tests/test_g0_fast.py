@@ -11,6 +11,7 @@ import shutil
 import stat
 import sys
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Mapping
 from operator import attrgetter
@@ -28,6 +29,10 @@ pytestmark = [pytest.mark.fast, pytest.mark.grid_g0]
 
 
 _G0_KEY_BYTES: bytes = b"g0_fast_secret_hmac_key_material_01234567"
+
+
+def _uniq_mtx(tag: str) -> str:
+    return f"Local\\NK_{tag}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
 
 
 def _seed_g0_keys(*paths: Path) -> None:
@@ -1047,20 +1052,22 @@ def test_c002_c009_nvme_storage_guards_mutex_and_wal(tmp_path: Path, monkeypatch
     (wal_d / ".wal" / "active.wal").write_text("w", encoding="utf-8")
     real_dir.mkdir()
     real_file.write_text("x", encoding="utf-8")
-    with nsg.FailClosedNamedMutex("Local\\NK_Test_G0_NSG", wait_ms=1000) as m_win:
+    with nsg.FailClosedNamedMutex(_uniq_mtx("G0_NSG"), wait_ms=1000) as m_win:
         win_acq = m_win._acquired
-    m_px = nsg.FailClosedNamedMutex("Local\\NK_Test_Posix_Sim", wait_ms=50)
+    px_sim_name = _uniq_mtx("Posix_Sim")
+    m_px = nsg.FailClosedNamedMutex(px_sim_name, wait_ms=50)
     m_px._acquire_posix()
     m_px._acquire_posix()
-    px2_busy = nsg.FailClosedNamedMutex("Local\\NK_Test_Posix_Sim", wait_ms=50)._try_acquire_posix_once(nsg._prepare_posix_lock_path(m_px.mutex_name), 999999, time.monotonic() + 0.02)
+    px2_busy = nsg.FailClosedNamedMutex(px_sim_name, wait_ms=50)._try_acquire_posix_once(nsg._prepare_posix_lock_path(m_px.mutex_name), 999999, time.monotonic() + 0.02)
     px_depth = m_px._posix_depth
     m_px._release_posix()
     m_px._release_posix()
     closed: List[int] = []
     rel_ok = SimpleNamespace(CreateMutexW=lambda *_a: 77, WaitForSingleObject=lambda *_a: nsg.WAIT_OBJECT_0, ReleaseMutex=lambda _h: True, CloseHandle=lambda h: closed.append(int(h.value)))
     rel_to = SimpleNamespace(CreateMutexW=lambda *_a: 88, WaitForSingleObject=lambda *_a: nsg.WAIT_TIMEOUT, ReleaseMutex=lambda _h: True, CloseHandle=lambda h: closed.append(int(h.value)))
+    t_mtx = _uniq_mtx("T")
     monkeypatch.setattr(nsg.sys, "platform", "win32")
-    m_ops = (nsg.create_or_open_named_mutex("Local\\T", k32=rel_ok), nsg.try_acquire_mutex_nonblocking("Local\\T", k32=rel_to), nsg.try_acquire_mutex_nonblocking("Local\\T", k32=rel_ok))
+    m_ops = (nsg.create_or_open_named_mutex(t_mtx, k32=rel_ok), nsg.try_acquire_mutex_nonblocking(t_mtx, k32=rel_to), nsg.try_acquire_mutex_nonblocking(t_mtx, k32=rel_ok))
     nsg.release_win32_mutex(77, k32=rel_ok)
     nsg.release_win32_mutex(88, k32=rel_to)
     monkeypatch.undo()
@@ -1075,7 +1082,7 @@ def test_c002_c009_nvme_storage_guards_mutex_and_wal(tmp_path: Path, monkeypatch
     assert (win_acq, nsg.has_scoped_active_wal(["", str(wal_d)], temp_root=tmp_path), nsg._is_safe_wal_dir(real_file), nsg._is_safe_wal_dir(real_dir)) == (True, True, False, True)
     assert m_ops == ((77, True, None), None, 77)
     assert (closed == [88, 77, 88], nsg.is_win32_handle_valid(None), nsg.is_win32_handle_valid(1), nvme_dir_ok) == (True, False, True, True)
-    assert (px_depth, px2_busy, m_px._acquired, nsg._wal_dir_has_active_file(wal_d / ".wal", time.time() - 10.0), nsg.FailClosedNamedMutex("Local\\NK_Acq_Test", wait_ms=10).acquire()._acquired) == (2, False, False, True, True)
+    assert (px_depth, px2_busy, m_px._acquired, nsg._wal_dir_has_active_file(wal_d / ".wal", time.time() - 10.0), nsg.FailClosedNamedMutex(_uniq_mtx("Acq_Test"), wait_ms=100).acquire()._acquired) == (2, False, False, True, True)
 
 
 def test_c002_c009_nvme_storage_guards_cloud_and_drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1102,11 +1109,12 @@ def test_c002_c009_nvme_storage_guards_cloud_and_drive(tmp_path: Path, monkeypat
     assert (nsg.is_cloud_mount_path("G:/Il mio Drive/Antigravity/NK_Hub"), nsg.is_cloud_mount_path("C:/Users/demo/OneDrive/x"), nsg.is_cloud_mount_path("C:/Users/demo/Dropbox/x"), nsg.is_temp_workspace(tmp_path), rem_drv, unc_cloud) == (True, True, True, True, True, False)
     assert nsg.resolve_local_appdata_dir(env=FakeHostEnv({"LOCALAPPDATA": str(tmp_path / "la_custom")}), platform_name="win32", shell_appdata_fn=lambda: None) == (tmp_path / "la_custom").resolve()
     nsg.ensure_ex06_dir_permissions(tmp_path / "ex06_perm")
-    px_stale_p = Path(nsg._prepare_posix_lock_path("Local\\NK_Stale_Posix_Test"))
+    px_stale_name = _uniq_mtx("Stale_Posix")
+    px_stale_p = Path(nsg._prepare_posix_lock_path(px_stale_name))
     px_stale_p.parent.mkdir(parents=True, exist_ok=True)
     px_stale_p.write_text('{"pid": 99999999, "ts": 1.0}', encoding="utf-8")
     os.utime(px_stale_p, (1.0, 1.0))
-    m_st = nsg.FailClosedNamedMutex("Local\\NK_Stale_Posix_Test", wait_ms=50)
+    m_st = nsg.FailClosedNamedMutex(px_stale_name, wait_ms=50)
     m_st._acquire_posix()
     m_st._release_posix()
     assert nsg._is_safe_wal_dir(tmp_path / "miss") is False
@@ -1117,24 +1125,25 @@ def test_c002_c009_nvme_guards_win32_mutex_and_handles(monkeypatch: pytest.Monke
     from _internal.nk_common import nvme_storage_guards as nsg
 
     assert [nsg.is_win32_handle_valid(h) for h in (True, -1, 0, "bad")] == [False, False, False, False]
+    t_mtx = _uniq_mtx("T")
     with monkeypatch.context() as mp:
         mp.setattr(nsg.sys, "platform", "win32")
-        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0))[2] == "create_mutex_failed:0"
-        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: -2))[2] == "invalid_mutex_handle"
-        assert nsg.create_or_open_named_mutex("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: 99, CloseHandle=lambda *_a: 1))[2].startswith("wait_failed:99")
-        assert nsg.try_acquire_mutex_nonblocking("Local\\T", k32=SimpleNamespace(CreateMutexW=lambda *_a: 0)) == -1
+        assert nsg.create_or_open_named_mutex(t_mtx, k32=SimpleNamespace(CreateMutexW=lambda *_a: 0))[2] == "create_mutex_failed:0"
+        assert nsg.create_or_open_named_mutex(t_mtx, k32=SimpleNamespace(CreateMutexW=lambda *_a: -2))[2] == "invalid_mutex_handle"
+        assert nsg.create_or_open_named_mutex(t_mtx, k32=SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: 99, CloseHandle=lambda *_a: 1))[2].startswith("wait_failed:99")
+        assert nsg.try_acquire_mutex_nonblocking(t_mtx, k32=SimpleNamespace(CreateMutexW=lambda *_a: 0)) == -1
         assert nsg.release_win32_mutex(5, k32=SimpleNamespace(ReleaseMutex=lambda _h: _raise_exc(OSError, "r"), CloseHandle=lambda _h: 1)) is None
-    real_mtx = nsg.create_or_open_named_mutex("Local\\T", k32=None, wait_ms=0)
+    real_mtx = nsg.create_or_open_named_mutex(t_mtx, k32=None, wait_ms=0)
     assert (real_mtx[0] is not None, real_mtx == (None, False, "non_win32"))[sys.platform != "win32"]
     for h in (None, True, "bad", -1):
         assert nsg.release_win32_mutex(h) is None
-    assert (nsg._close_handle_quietly(SimpleNamespace(CloseHandle=lambda _h: _raise_exc(OSError, "c")), 5), nsg.FailClosedNamedMutex("Local\\NK_Rel_None", wait_ms=10).release(), nsg.FailClosedNamedMutex("Local\\NK_Test_Posix_Rel0", wait_ms=5)._release_posix()) == (None, None, None)
-    m_re = nsg.FailClosedNamedMutex("Local\\NK_Test_Px_Re_W6", wait_ms=50)
+    assert (nsg._close_handle_quietly(SimpleNamespace(CloseHandle=lambda _h: _raise_exc(OSError, "c")), 5), nsg.FailClosedNamedMutex(_uniq_mtx("Rel_None"), wait_ms=10).release(), nsg.FailClosedNamedMutex(_uniq_mtx("Posix_Rel0"), wait_ms=5)._release_posix()) == (None, None, None)
+    m_re = nsg.FailClosedNamedMutex(_uniq_mtx("Px_Re_W6"), wait_ms=50)
     m_re._acquire_posix()
     assert m_re._try_reenter_posix(m_re._posix_lock_path, __import__("threading").get_ident()) is True
     m_re._release_posix()
     m_re._release_posix()
-    m_cm = nsg.FailClosedNamedMutex("Local\\NK_CM_Test_W7", wait_ms=20)
+    m_cm = nsg.FailClosedNamedMutex(_uniq_mtx("CM_W7"), wait_ms=20)
     with m_cm as entered:
         assert entered._acquired is True
     assert (m_cm._acquired, nsg.get_tensor_active_mutex_name("C:/repo").startswith("Local\\NK_TensorActive")) == (False, True)
@@ -1152,7 +1161,7 @@ def test_c002_c009_nvme_guards_cloud_and_appdata_dirs(tmp_path: Path, monkeypatc
     assert (nsg.resolve_local_appdata_dir(env={"LOCALAPPDATA": ""}, platform_name="win32", shell_appdata_fn=lambda: None).exists(), nsg.resolve_local_appdata_dir(env={"LOCALAPPDATA": "C:/no_such_local_xyz"}, platform_name="win32", shell_appdata_fn=lambda: None).name) == (True, "no_such_local_xyz")
     assert (len(nsg._posix_ex06_temp_roots(env={"TMPDIR": "", "TEMP": "", "TMP": ""})) >= 2, len(nsg.get_scoped_wal_dirs(["C:/r1", "C:/r1"], temp_root=Path("C:/t")))) == (True, 2)
     assert nsg.get_repo_batch_mutex_name("C:/repo/scripts").startswith("Global\\NK_")
-    assert (nsg._win32_shell_local_appdata() is not None, nsg._wal_dir_has_active_file(Path("C:/missing_wal_d"), 0.0), nsg.FailClosedNamedMutex("Local\\NK_Reenter_Miss", wait_ms=0)._try_reenter_posix("missing_p", 1), nsg._finalize_nvme_target_dir(tmp_path / "nk_nsg_nofinal_xyz", create_dir=False).name) == (True, False, False, "nk_nsg_nofinal_xyz")
+    assert (nsg._win32_shell_local_appdata() is not None, nsg._wal_dir_has_active_file(Path("C:/missing_wal_d"), 0.0), nsg.FailClosedNamedMutex(_uniq_mtx("Reenter_Miss"), wait_ms=0)._try_reenter_posix("missing_p", 1), nsg._finalize_nvme_target_dir(tmp_path / "nk_nsg_nofinal_xyz", create_dir=False).name) == (True, False, False, "nk_nsg_nofinal_xyz")
 
 
 def test_c002_c003_nvme_base_cache_sync_prune_and_clone(tmp_path: Path) -> None:
@@ -1326,7 +1335,8 @@ def test_c003_c009_pytest_parallel_shards_xml_and_timings(isolated_nk_env: Path,
     s6_body = "\n".join(f"def test_x{i}(): assert True" for i in range(6)) + "\n"
     (hub / "tests" / "test_s0.py").write_text(s6_body, encoding="utf-8")
     ws_sync, ws_ini = tmp_path / "ws_sync", tmp_path / "ws_ini"
-    ws_sync.mkdir(); ws_ini.mkdir()
+    ws_sync.mkdir()
+    ws_ini.mkdir()
     (ws_sync / "pytest.ini").write_text("[pytest]\nmarkers = fast\n", encoding="utf-8")
     (ws_sync / "coro_test.py").write_text("import pytest\n@pytest.mark.asyncio\nasync def test_a() -> None:\n    assert True\n", encoding="utf-8")
     (ws_ini / "pytest.ini").write_text("[pytest]\nASYNCIO_MODE = auto\n", encoding="utf-8")
@@ -1415,7 +1425,8 @@ def test_c003_c009_cov_combine_exactness_and_node_lpt(isolated_nk_env: Path) -> 
     cw0, cw1 = coverage.Coverage(data_file=str(cov_dir / ".coverage.w0"), branch=True), coverage.Coverage(data_file=str(cov_dir / ".coverage.w1"), branch=True)
     cw0.get_data().add_arcs({mod_a_p: [(-1, 1), (1, 2), (2, 3), (3, -1)], omit_p: [(-1, 1), (1, 2), (2, -1)]})
     cw1.get_data().add_arcs({mod_a_p: [(-1, 1), (1, 2), (2, 4), (4, -1)]})
-    cw0.save(); cw1.save()
+    cw0.save()
+    cw1.save()
 
     ref_cov = coverage.Coverage(data_file=None, config_file=str(ws / ".coveragerc"), source=[str(ws / "scripts")], branch=True)
     ref_cov.combine(data_paths=[str(cov_dir / ".coverage.w0"), str(cov_dir / ".coverage.w1")], strict=False, keep=True)
@@ -1598,7 +1609,8 @@ def test_c007_c009_ledger_runtime_locks_and_task_dag(tmp_path: Path, monkeypatch
     busy_acq = lr.PIDFileLock(busy_p, stale_timeout_sec=30.0).acquire(timeout_sec=0.0)
     stale_lk, corrupt_lk = lr.PIDFileLock(stale_p, stale_timeout_sec=1.0), lr.PIDFileLock(corrupt_p, stale_timeout_sec=1.0)
     st_acq, co_acq = stale_lk.acquire(timeout_sec=0.2), corrupt_lk.acquire(timeout_sec=0.2)
-    stale_lk.release(); corrupt_lk.release()
+    stale_lk.release()
+    corrupt_lk.release()
     monkeypatch.setattr(lr.os, "name", "nt")
     monkeypatch.setattr(lr, "_active_kernel32", lambda: SimpleNamespace(OpenProcess=lambda *_a: 0, GetLastError=lambda: lr.ERROR_ACCESS_DENIED))
     acc_alive = lr.PIDFileLock._is_pid_alive(99999)
@@ -1795,9 +1807,11 @@ def test_c010_c071_tas_ssot_junit_summary_and_ttl_edges(tmp_path: Path) -> None:
     lru_d.mkdir()
     (lru_d / "e0.json").write_text('{"k":1}', encoding="utf-8")
     (lru_d / "e1.json").write_text('{"k":1}', encoding="utf-8")
-    os.utime(lru_d / "e0.json", (10.0, 10.0)); os.utime(lru_d / "e1.json", (11.0, 11.0))
+    os.utime(lru_d / "e0.json", (10.0, 10.0))
+    os.utime(lru_d / "e1.json", (11.0, 11.0))
     ec._evict_lru_entries(lru_d, 1)
-    good_l.write_text('{"k": 2}\n', encoding="utf-8"); empty_f.write_text("", encoding="utf-8")
+    good_l.write_text('{"k": 2}\n', encoding="utf-8")
+    empty_f.write_text("", encoding="utf-8")
     assert (len(list(lru_d.glob("*.json"))), ec.read_last_jsonl_entry(empty_f), ec.read_last_jsonl_entry(good_l)) == (1, None, {"k": 2})
     assert (ec._match_pytest_summary_line(""), ec._match_pytest_summary_line("2 passed extra garbage")) == (None, None)
     assert (ec._match_pytest_summary_line("no tests ran in 0.10s")["total"], ec._match_pytest_summary_line("===== 3 passed =====")["passed"], ec._match_pytest_summary_line("1 failed, 2 errors in 0.50s")["errors"]) == (0, 3, 2)
@@ -1821,10 +1835,12 @@ def test_c010_tas_ssot_xml_errors_and_cache_hmac(tmp_path: Path, monkeypatch: py
     from _internal.nk_common import command_ledger as cl, tas_ssot_io as ec
 
     bad_d_j, lst_d_j = tmp_path / "bad_del.json", tmp_path / "lst_del.json"
-    bad_d_j.write_text("{bad", encoding="utf-8"); lst_d_j.write_text('["a.py", " "]', encoding="utf-8")
+    bad_d_j.write_text("{bad", encoding="utf-8")
+    lst_d_j.write_text('["a.py", " "]', encoding="utf-8")
     ent_x, bad_r_x, bad_i_x = tmp_path / "ent_x.xml", tmp_path / "bad_r.xml", tmp_path / "bad_i.xml"
     ent_x.write_text('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>', encoding="utf-8")
-    bad_r_x.write_text("<bad/>", encoding="utf-8"); bad_i_x.write_text('<testsuite tests="bad"/>', encoding="utf-8")
+    bad_r_x.write_text("<bad/>", encoding="utf-8")
+    bad_i_x.write_text('<testsuite tests="bad"/>', encoding="utf-8")
     for p_x in (ent_x, bad_r_x, bad_i_x):
         with pytest.raises(ValueError):
             ec.parse_junit_xml_summary(p_x)
@@ -1862,7 +1878,8 @@ def test_c072_c078_session_grant_store_l0_and_deferred_z2(tmp_path: Path, monkey
     l0 = sgs.sign_l0_gate_record({"turn_prompt_sha256": h64}, repo, "cid_s1", key_path=key_p)
     l0_flat = sgs.sign_l0_gate_payload({"turn_prompt_sha256": h64}, repo_root=repo, conv_id="cid_s1", key_path=key_p)
     tp_f, rogue_scr = tmp_path / "tp.jsonl", tmp_path / "evil_handoff.py"
-    tp_f.write_text('{"type": "USER_INPUT"}\n', encoding="utf-8"); rogue_scr.write_text("pass\n", encoding="utf-8")
+    tp_f.write_text('{"type": "USER_INPUT"}\n', encoding="utf-8")
+    rogue_scr.write_text("pass\n", encoding="utf-8")
     spawned: List[List[str]] = []
     monkeypatch.setattr(sgs.subprocess, "Popen", lambda cmd, **_kw: spawned.append(list(cmd)) or SimpleNamespace(pid=1))
     latch = sgs.record_deferred_z2_latch(repo, str(tp_f), "cid_z", "MS", 2, str(rogue_scr), key_path=kp_aq)
@@ -2042,9 +2059,11 @@ def test_c005_c072_oracle_lock_lf_scan_exclusions(tmp_path: Path) -> None:
     assert (ol._next_queue_status(["l1"], ["f1"]), ol._next_queue_status([], ["f1"]), ol._next_queue_status([], [])) == ("RUNNING", "FAILED", "COMPLETED")
     (tmp_path / "ol_scan_ign" / "__pycache__").mkdir(parents=True)
     (tmp_path / "ol_scan_ign" / "__pycache__" / "c.py").write_text("C=1\n", encoding="utf-8")
-    (tmp_path / "ol_scan_ign" / "x.py").write_text("X=1\n", encoding="utf-8"); (tmp_path / "ol_scan_ign" / "x.tmp").write_bytes(b"0")
+    (tmp_path / "ol_scan_ign" / "x.py").write_text("X=1\n", encoding="utf-8")
+    (tmp_path / "ol_scan_ign" / "x.tmp").write_bytes(b"0")
     (tmp_path / "ol_skip_git" / ".git").mkdir(parents=True)
-    (tmp_path / "ol_skip_git" / ".git" / "x.py").write_text("X=1\n", encoding="utf-8"); (tmp_path / "ol_skip_git" / "ok.py").write_text("Y=1\n", encoding="utf-8")
+    (tmp_path / "ol_skip_git" / ".git" / "x.py").write_text("X=1\n", encoding="utf-8")
+    (tmp_path / "ol_skip_git" / "ok.py").write_text("Y=1\n", encoding="utf-8")
     assert (len(ol.scan_directory_lf_hashes(tmp_path / "ol_scan_ign")), len(ol.scan_directory_lf_hashes(tmp_path / "ol_skip_git"))) == (1, 1)
     r_qt = tmp_path / "ol_q_tierc"
     r_qt.mkdir()
@@ -2058,7 +2077,8 @@ def test_c005_c072_oracle_lock_verify_tamper_and_gov(tmp_path: Path) -> None:
     from _internal.nk_common import oracle_lock as ol
 
     d_ok = tmp_path / "ol_std_ok"
-    d_ok.mkdir(); (d_ok / "a.py").write_text("A=1\n", encoding="utf-8")
+    d_ok.mkdir()
+    (d_ok / "a.py").write_text("A=1\n", encoding="utf-8")
     ol.write_oracle_lock_manifest(d_ok / "oracle_lock.json", d_ok, {"a.py": ol.compute_lf_sha256(d_ok / "a.py")}, sign_hmac=False)
     assert (ol.verify_oracle_lock_manifest(d_ok / "oracle_lock.json", d_ok)["passed"], ol.resolve_queue_path(d_ok).name) == (True, "active_queue.json")
     d_ok.joinpath("a.py").write_bytes(b"A=1\r\n")
@@ -2066,7 +2086,9 @@ def test_c005_c072_oracle_lock_verify_tamper_and_gov(tmp_path: Path) -> None:
     d_ok.joinpath("a.py").write_text("A=999\n", encoding="utf-8")
     assert (ol.verify_oracle_lock_manifest(d_ok / "oracle_lock.json", d_ok)["passed"], ol.verify_oracle_lock_manifest(d_ok / "oracle_lock.json", d_ok, current_map={"a.py": "0" * 64})["passed"]) == (False, False)
     d_gov = tmp_path / "ol_gov_ok"
-    (d_gov / "nk_tracking").mkdir(parents=True); (d_gov / "scripts").mkdir(parents=True); (d_gov / "scripts" / "a.py").write_text("A=1\n", encoding="utf-8")
+    (d_gov / "nk_tracking").mkdir(parents=True)
+    (d_gov / "scripts").mkdir(parents=True)
+    (d_gov / "scripts" / "a.py").write_text("A=1\n", encoding="utf-8")
     assert ol.write_oracle_lock_manifest(d_gov / "nk_tracking" / "governance_lock.json", d_gov / "scripts", {"a.py": ol.compute_lf_sha256(d_gov / "scripts" / "a.py")}, sign_hmac=False)["passed"] is True
     assert ol.verify_oracle_lock_manifest(d_gov / "nk_tracking" / "governance_lock.json", d_gov / "scripts", require_hmac=False)["passed"] is True
     err_list: List[str] = []
@@ -2080,7 +2102,8 @@ def test_c005_governance_seal_backup_restore_and_guards(tmp_path: Path) -> None:
     from _internal.nk_common import governance_seal as gs, oracle_lock as ol
 
     repo, ex06_d = tmp_path / "repo_gs", tmp_path / "ex06_gs"
-    (repo / "scripts").mkdir(parents=True); (repo / "nk_tracking").mkdir(parents=True)
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "nk_tracking").mkdir(parents=True)
     (repo / ".agents" / "plugins" / "nk-gate").mkdir(parents=True)
     (repo / ".agents" / "plugins" / "nk-gate" / "hooks.json").write_text('{"v":1}\n', encoding="utf-8")
     (repo / "scripts" / "a.py").write_text("X = 1\n", encoding="utf-8")
@@ -2230,7 +2253,9 @@ def test_c009_lane_leases_runtime_port_and_reparse(tmp_path: Path) -> None:
     l_rec = ll.register_runtime_lease(repo, lane_id="l_so", pid=os.getpid(), ports=[8199], conversation_id="cid_live", registry_path=reg_a)
     active_ids = ll.get_active_leased_conversation_ids(repo, registry_path=reg_a)
     dot_tmp = repo / "scripts" / ".staging_a.py.tx_123.tmp"
-    dot_tmp.parent.mkdir(parents=True, exist_ok=True); dot_tmp.write_text("x=1\n", encoding="utf-8"); os.utime(dot_tmp, (1000.0, 1000.0))
+    dot_tmp.parent.mkdir(parents=True, exist_ok=True)
+    dot_tmp.write_text("x=1\n", encoding="utf-8")
+    os.utime(dot_tmp, (1000.0, 1000.0))
     fake_k32 = SimpleNamespace(OpenProcess=lambda *_a: 1, GetExitCodeProcess=lambda *_a: 0, GetProcessTimes=lambda *_a: 0, CloseHandle=lambda _h: 1)
     port_l = ll.allocate_lane_loopback_port("l_port", port_min=39200, port_max=39220, repo_root=repo, registry_path=reg_a, pid_alive_fn=lambda _p, _c: True)
     prot_pids = ll.get_protected_leased_pids(exclude_lane_id="other", exclude_repo_root=repo, registry_path=reg_a)
@@ -2385,10 +2410,13 @@ def test_c007_c009_commit_train_store_and_dag_scheduler(tmp_path: Path) -> None:
     torn_chk = (cts.read_commit_train_head(repo)["seq"], cts.verify_commit_train_chain(repo)[0])
     leg_repo = tmp_path / "repo_cts_leg"
     leg_d, leg_hd, leg_hist = cts.resolve_legacy_commit_train_paths(leg_repo)
-    leg_d.mkdir(parents=True, exist_ok=True); leg_hist.write_text('{"seq": 1}\n', encoding="utf-8"); leg_hd.write_text('{"seq": 1}', encoding="utf-8")
+    leg_d.mkdir(parents=True, exist_ok=True)
+    leg_hist.write_text('{"seq": 1}\n', encoding="utf-8")
+    leg_hd.write_text('{"seq": 1}', encoding="utf-8")
     _, mig_hd, mig_hist = cts._migrate_legacy_to_nvme_unlocked(leg_repo.resolve())
     bad_chain = cts._validate_chain_entries([{"seq": 9, "repo_hash12": "000000000000", "prev_hash": "x", "record_hash": "y"}], b"k", expected_repo_hash12="111111111111")
-    cts.set_commit_train_seqlock(repo, writing=True); cts.set_commit_train_seqlock(repo, writing=False)
+    cts.set_commit_train_seqlock(repo, writing=True)
+    cts.set_commit_train_seqlock(repo, writing=False)
     assert (fast_seq, torn_chk, cts.casefold_win32_rel("././Scripts\\A.py"), chg_s) == (2, (2, False), "scripts/a.py", {"a.py", "b.py"})
     assert (mig_hd.is_file(), mig_hist.is_file(), len(bad_chain) >= 4) == (True, True, True)
 
@@ -2458,7 +2486,8 @@ def test_c007_commit_train_store_fast_read_and_legacy(tmp_path: Path) -> None:
     (tmp_path / "torn_h.jsonl").write_text('{"seq": 1}\n{"seq": 2, "x": "bad', encoding="utf-8")
     assert (cts._maybe_repair_head_unlocked("h", tmp_path / "no_h.json", [], b"k"), len(cts._load_history_entries_unlocked(tmp_path / "torn_h.jsonl", allow_torn_tail=True))) == (None, 1)
     r_cp = tmp_path / "cts_cp_r"
-    r_cp.mkdir(); cts.append_commit_train_entry(r_cp, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
+    r_cp.mkdir()
+    cts.append_commit_train_entry(r_cp, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
     cts._copy_and_verify_file(cts.resolve_commit_train_paths(r_cp)[1], tmp_path / "copied_head.json")
     rh_cp = cts.repo_path_hash12(r_cp)
     td_c, hp_c, hist_c = cts.resolve_commit_train_paths(r_cp)
@@ -2470,10 +2499,14 @@ def test_c007_commit_train_store_fast_read_and_legacy(tmp_path: Path) -> None:
     hp_c.unlink()
     assert cts.read_commit_train_head(r_cp)["seq"] == 1
     r_leg = tmp_path / "cts_leg_m"
-    r_leg.mkdir(); cts.append_commit_train_entry(r_leg, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
+    r_leg.mkdir()
+    cts.append_commit_train_entry(r_leg, batch_id="b1", lane_id="l1", milestone="W1", committed_files=["a.py"], deleted_files=[], staging_manifest_sha256="a" * 64)
     td_l, hp_l, hist_l = cts.resolve_commit_train_paths(r_leg)
     ld, lh, lhist = cts.resolve_legacy_commit_train_paths(r_leg)
-    ld.mkdir(parents=True); shutil.copy2(hp_l, lh); shutil.copy2(hist_l, lhist); shutil.rmtree(td_l)
+    ld.mkdir(parents=True)
+    shutil.copy2(hp_l, lh)
+    shutil.copy2(hist_l, lhist)
+    shutil.rmtree(td_l)
     (tmp_path / "no_mig_cts").mkdir()
     assert (cts.read_commit_train_head(r_leg)["seq"], len(cts._migrate_legacy_to_nvme_unlocked(tmp_path / "no_mig_cts"))) == (1, 3)
 
@@ -2489,10 +2522,12 @@ def test_c007_c010_dag_wave_scheduler_waves_and_ast(tmp_path: Path) -> None:
     assert len(dws.compute_parallel_waves([TaskDAGNode.create("r1", "read", "NK-Oracle-Evaluator"), TaskDAGNode.create("r2", "read", "NK-Oracle-Evaluator")], max_ro_per_wave=1).waves) == 2
     assert dws.run_preflight_conflicts_or_waves("waves", ".", plans_json=json.dumps([{"task_id": "x1"}]))["mode"] == "waves"
     assert dws.extract_python_imported_targets("from . import sub\n")["parse_error"] == ""
-    (tmp_path / "dws_bads").mkdir(); (tmp_path / "dws_bads" / "bad_s.py").write_text("def (:\n", encoding="utf-8")
+    (tmp_path / "dws_bads").mkdir()
+    (tmp_path / "dws_bads" / "bad_s.py").write_text("def (:\n", encoding="utf-8")
     assert dws._inspect_py_ast(tmp_path / "dws_bads" / "bad_s.py", "bad_s.py")["imported_modules"] == []
     kp_cts = tmp_path / "cts_k_ex" / "c.key"
-    cts._create_key_exclusive_unlocked(kp_cts); cts._create_key_exclusive_unlocked(kp_cts)
+    cts._create_key_exclusive_unlocked(kp_cts)
+    cts._create_key_exclusive_unlocked(kp_cts)
     (tmp_path / "cts_last_ok.jsonl").write_text('{"seq": 1}\n{"seq": 2}\n', encoding="utf-8")
     assert kp_cts.is_file() and cts._read_last_history_entry(tmp_path / "cts_last_ok.jsonl")["seq"] == 2
 
@@ -2572,20 +2607,26 @@ def test_c007_c009_g0_w12_edge_checks(tmp_path: Path, monkeypatch: pytest.Monkey
     from _internal.nk_common import command_ledger as cl, nvme_storage_guards as nsg
 
     kp_cl = tmp_path / "cl_k_dir" / "c.key"
-    cl._create_report_key_exclusive(kp_cl); cl._create_report_key_exclusive(kp_cl)
+    cl._create_report_key_exclusive(kp_cl)
+    cl._create_report_key_exclusive(kp_cl)
     (tmp_path / "cl_ws_tail.jsonl").write_text("hi\n" + (" " * 100), encoding="utf-8")
     (tmp_path / "cl_only_ws.jsonl").write_text("   \n\t", encoding="utf-8")
     (tmp_path / "bad_slots.json").write_text("{bad", encoding="utf-8")
     assert (kp_cl.is_file(), cl.read_last_nonempty_line(tmp_path / "cl_ws_tail.jsonl", chunk_size=16), cl.read_last_nonempty_line(tmp_path / "no_cl_ln.jsonl"), cl.read_last_nonempty_line(tmp_path / "cl_only_ws.jsonl", chunk_size=2), cl._resolve_global_cap() >= 2) == (True, "hi", "", "", True)
     assert cl._load_slots(tmp_path / "bad_slots.json") == {"version": 1, "slots": {}}
-    (tmp_path / "nsg_stale_wal").mkdir(); (tmp_path / "nsg_stale_wal" / "x.txt").write_text("a"); (tmp_path / "nsg_stale_wal" / "old.wal").write_text("o"); os.utime(tmp_path / "nsg_stale_wal" / "old.wal", (1.0, 1.0))
-    (tmp_path / "nsg_f_wal").mkdir(); (tmp_path / "nsg_f_wal" / "a.txt").write_text("x")
-    (tmp_path / "ex06_w12").mkdir(parents=True); nsg.ensure_ex06_dir_permissions(tmp_path / "ex06_w12")
+    (tmp_path / "nsg_stale_wal").mkdir()
+    (tmp_path / "nsg_stale_wal" / "x.txt").write_text("a")
+    (tmp_path / "nsg_stale_wal" / "old.wal").write_text("o")
+    os.utime(tmp_path / "nsg_stale_wal" / "old.wal", (1.0, 1.0))
+    (tmp_path / "nsg_f_wal").mkdir()
+    (tmp_path / "nsg_f_wal" / "a.txt").write_text("x")
+    (tmp_path / "ex06_w12").mkdir(parents=True)
+    nsg.ensure_ex06_dir_permissions(tmp_path / "ex06_w12")
     k32_to = SimpleNamespace(CreateMutexW=lambda *_a: 5, WaitForSingleObject=lambda *_a: nsg.WAIT_TIMEOUT, CloseHandle=lambda *_a: 1)
     with monkeypatch.context() as mp:
         mp.setattr(nsg.sys, "platform", "win32")
-        nb_to = nsg.try_acquire_mutex_nonblocking("Local\\NK_Busy_W12", k32=k32_to)
-        op_to = nsg.create_or_open_named_mutex("Local\\NK_TO_W12", k32=k32_to)
+        nb_to = nsg.try_acquire_mutex_nonblocking(_uniq_mtx("Busy_W12"), k32=k32_to)
+        op_to = nsg.create_or_open_named_mutex(_uniq_mtx("TO_W12"), k32=k32_to)
     assert (nsg._wal_dir_has_active_file(tmp_path / "nsg_stale_wal", time.time()), nb_to, nsg._is_safe_wal_dir(tmp_path / "nsg_f_wal" / "a.txt"), nsg.get_scoped_wal_dirs([])) == (False, None, False, [])
     assert op_to == (None, False, "timeout")
     assert (nsg._posix_ex06_temp_roots(env={"TMPDIR": "", "TEMP": "", "TMP": ""})[0].is_dir(), nsg._posix_ex06_temp_roots(env={"TMPDIR": str(tmp_path)})[0].is_dir(), (tmp_path / "ex06_w12").is_dir(), nsg._probe_win32_drive_cloud("Z_NO_VOL:\\")) == (True, True, True, False)

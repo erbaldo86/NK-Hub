@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper di sanitizzazione metriche, regressioni Ratchet Schema v2/v3/v4/v4.1/v4.2, gate e ricalibrazione."""
+"""Helper di sanitizzazione metriche, regressioni Ratchet Schema v2/v3/v4/v4.1/v4.2/v4.3, gate e ricalibrazione."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import inspect
 import math
 import operator
 import os
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from _internal.quality_baseline_manager import (
     ALLOWED_GRID_IDS, BOUNDED_COUNT_KEYS, CONSTITUTIONAL_GOLDEN_FLOOR, EXTERNAL_APP_TESTS_CEIL,
@@ -72,20 +72,20 @@ def _required_keys_for_eval(baseline_metrics: Dict[str, Any], effective_metrics:
     return keys
 
 
-def _is_key_applicable(req_key: str, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], *, monkeypatch_mandatory: bool = False) -> bool:
+def _is_key_applicable(req_key: str, baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], *, monkeypatch_mandatory: bool = False, cov_only_pass: bool = False) -> bool:
+    if cov_only_pass and req_key == "pytest_duration_s" and "pytest_coverage_duration_s" in effective_metrics:
+        return False
     if req_key in baseline_metrics:
         return True
-    if req_key == "diff_mutation_kill_rate" and effective_metrics.get("mutation_active") is True:
-        return True
-    return req_key == "monkeypatch_density" and monkeypatch_mandatory
+    return (req_key == "diff_mutation_kill_rate" and effective_metrics.get("mutation_active") is True) or (req_key == "monkeypatch_density" and monkeypatch_mandatory)
 
 
 def _collect_missing_required_metrics(
-    baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], *, profile: str = "hub_lean", schema_version: Any = 4, monkeypatch_mandatory: bool = False,
+    baseline_metrics: Dict[str, Any], effective_metrics: Dict[str, Any], *, profile: str = "hub_lean", schema_version: Any = 4, monkeypatch_mandatory: bool = False, cov_only_pass: bool = False,
 ) -> List[Dict[str, Any]]:
     missing: List[Dict[str, Any]] = []
     for req_key in _required_keys_for_eval(baseline_metrics, effective_metrics, profile=profile, schema_version=schema_version):
-        if _is_key_applicable(req_key, baseline_metrics, effective_metrics, monkeypatch_mandatory=monkeypatch_mandatory) and _extract_numeric_metric(effective_metrics, req_key) is None:
+        if _is_key_applicable(req_key, baseline_metrics, effective_metrics, monkeypatch_mandatory=monkeypatch_mandatory, cov_only_pass=cov_only_pass) and _extract_numeric_metric(effective_metrics, req_key) is None:
             base_info = baseline_metrics.get(req_key)
             base_val = base_info.get("value") if isinstance(base_info, dict) else base_info
             missing.append({"metric": req_key, "baseline_value": base_val, "current_value": None, "error_code": "MISSING_REQUIRED_METRIC", "message": f"MISSING_REQUIRED_METRIC: chiave obbligatoria '{req_key}' mancante."})
@@ -182,7 +182,8 @@ def _resolve_grid_count_bounds(min_tests_floor: int, schema_v4_lean: bool, *, pr
     if profile == "external_app":
         return (0 if min_tests_floor == 0 else EXTERNAL_APP_TESTS_FLOOR), EXTERNAL_APP_TESTS_CEIL
     if schema_v4_lean:
-        ceil = V4_2_TESTS_CEIL if parse_schema_version_tuple(schema_version, (4, 0)) >= (4, 2) else LEAN_KERNEL_TESTS_CEIL
+        sv_t = parse_schema_version_tuple(schema_version, (4, 0))
+        ceil = EXTERNAL_APP_TESTS_CEIL if sv_t >= (4, 3) else (V4_2_TESTS_CEIL if sv_t >= (4, 2) else LEAN_KERNEL_TESTS_CEIL)
         return LEAN_KERNEL_TESTS_FLOOR, ceil
     return min_tests_floor, MAX_TOTAL_TESTS_CEIL
 
@@ -351,10 +352,10 @@ def _compare_metric_regressions(
     min_comb_floor: float = 85.0, min_branch_floor: float = 75.0, allow_coverage_jitter: bool = True,
     schema_v3_bounded: bool = False, schema_v4_lean: bool = False, profile: str = "hub_lean",
     schema_version: Any = 4, min_stmt_floor: float = 0.0, monkeypatch_mandatory: bool = False,
-    duration_ceiling_s: Optional[float] = None, baseline_os: Optional[str] = None,
+    duration_ceiling_s: Optional[float] = None, baseline_os: Optional[str] = None, cov_only_pass: bool = False,
 ) -> List[Dict[str, Any]]:
     cov_jitter = _effective_coverage_jitter_pct(baseline_os)
-    regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics, profile=profile, schema_version=schema_version, monkeypatch_mandatory=monkeypatch_mandatory)
+    regressions = _collect_missing_required_metrics(baseline_metrics, effective_metrics, profile=profile, schema_version=schema_version, monkeypatch_mandatory=monkeypatch_mandatory, cov_only_pass=cov_only_pass)
     for metric_key, raw_curr in effective_metrics.items():
         if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, min_stmt_floor=min_stmt_floor, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version, coverage_jitter_pct=cov_jitter)) is not None:
             regressions.append(reg)
@@ -546,11 +547,12 @@ def _resolve_recal_upd_kwargs(
     upd_fn: Any, allow_ratchet_down: bool, reason: Optional[str], governance_token: Optional[str] = None,
     require_governance_auth: bool = False, governance_already_authorized: bool = False,
 ) -> Dict[str, Any]:
+    params: Mapping[str, Any] = {}
     try:
         params = inspect.signature(upd_fn).parameters
         has_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
-        params, has_var = {}, False
+        has_var = False
     cand = (("allow_ratchet_down", allow_ratchet_down, True), ("reason", reason, bool(reason)), ("governance_token", governance_token, governance_token is not None), ("require_governance_auth", True, require_governance_auth), ("governance_already_authorized", True, governance_already_authorized))
     return {k: v for k, v, cond in cand if cond and (has_var or k in params)}
 

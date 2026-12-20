@@ -75,75 +75,181 @@ _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replaceme
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
 _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
 _CALL_PATH_TOKEN_RE = re.compile(
-    r"(?:\b(?:open|fileio|streamwriter|filestream|fileinfo|writealltext|writeallbytes|appendalltext|"
+    r"(?:\b(?:open|fileio|streamwriter|filestream|fileinfo|writealltext|writeallbytes|writealllines|appendalltext|appendalllines|"
+    r"create|createtext|appendtext|delete|createsymboliclink|createhardlink|setattributes|openwrite|createdirectory|invoke|"
     r"copyfile|copyfileobj|copy2|copytree|copy|move|rmtree|unpack_archive|extractall|unlink|remove|rmdir|makedirs|mkdir|rename|replace|connect|join)|"
     r"\b(?:pure)?(?:posix|windows)?path)\s*\(",
     re.IGNORECASE,
 )
 _QUOTED_NOSPACE_LITERAL_RE = re.compile(r"""(['"])([^'"\n\r]{1,300})\1""")
 _ASSIGNED_LITERAL_RE = re.compile(r"""=\s*(['"])([^'"\n\r]{1,300})\1""")
-_VALUE_NEXT_FLAGS = frozenset(("-value", "--value", "--content", "--message", "--reason", "--prompt", "--prompt-text", "-pattern"))
-_PATH_PREFIX_FLAGS = ("-path:", "-path=", "--path=", "-literalpath:", "-literalpath=", "-filepath:", "-filepath=")
+_VALUE_NEXT_FLAGS = frozenset(("-value", "--value", "--content", "--message", "--reason", "--prompt", "--prompt-text", "-pattern", "-itemtype", "-encoding", "-type", "-format"))
+_PATH_PREFIX_FLAG_NAMES = frozenset((
+    "p", "pa", "pat", "path", "lp", "lit", "literalpath", "filepath", "fp",
+    "destination", "destinationpath", "dest", "target", "targetpath", "name",
+    "newname", "infile", "in-file", "outfile", "out-file",
+))
+_PATH_FLAG_MIN_PREFIXES: Tuple[Tuple[str, int], ...] = (
+    ("path", 1), ("literalpath", 1), ("filepath", 4), ("destinationpath", 2),
+    ("targetpath", 2), ("name", 2), ("newname", 3), ("infile", 3), ("in-file", 3), ("outfile", 4), ("out-file", 4),
+)
+_CABINA_SAFE_SWITCH_FLAGS = frozenset(("force", "nonewline", "passthru"))
+_NESTED_WRITE_LIST_KEYS = frozenset(("edits", "files", "targets", "changes", "operations", "patches", "replacementchunks"))
+
+
+def _is_path_flag_name(flag_name: str) -> bool:
+    fn = flag_name.lower()
+    if fn in _PATH_PREFIX_FLAG_NAMES:
+        return True
+    return any(len(fn) >= min_len and full.startswith(fn) for full, min_len in _PATH_FLAG_MIN_PREFIXES)
+
+
+_PS_FLAG_KV_RE = re.compile(r"^--?([a-z][a-z0-9_-]*)[:=](.+)$", re.IGNORECASE)
+_REDIR_OP_TOKENS = frozenset((">", ">>", "1>", "1>>", "2>", "2>>", "*>", "2>&1", "1>&2", ">&2", "|"))
+_SC_AC_VERBS = frozenset(("set-content", "add-content", "sc", "ac"))
 _BARE_PROTECTED_NAMES = frozenset(("scripts", ".agents", "tests", "nk_genome", "nk_tracking", "schemas", ".wal", "src_app", "src", "app", "core"))
 _PS_COPY_LIKE_SHUTIL = ("copy", "copy2", "copyfile", "copytree")
 
 
-def _looks_like_write_path_candidate(tok: str) -> bool:
+def _is_bare_write_target(base: str, strict_cabina: bool) -> bool:
+    stem = base.split(":", 1)[0].rstrip("]. ")
+    if stem in _PROTECTED_ROOT_FILENAMES or stem in _BARE_PROTECTED_NAMES or os.path.splitext(stem)[1] in _PROTECTED_FILE_EXTS:
+        return True
+    return strict_cabina and not base.startswith("-")
+
+
+_DOTNET_IO_TYPE_NAMES = frozenset((
+    "system.io.file", "io.file", "system.io.directory", "io.directory",
+    "system.io.streamwriter", "io.streamwriter", "system.io.filestream", "io.filestream",
+    "system.io.fileinfo", "io.fileinfo", "system.io.directoryinfo", "io.directoryinfo",
+    "system.io.binarywriter", "io.binarywriter", "system.environment", "environment",
+    "system.management.automation.scriptblock", "scriptblock", "type",
+))
+_DOTNET_SHORT_TYPES = frozenset(("file", "directory", "streamwriter", "filestream", "fileinfo", "directoryinfo", "binarywriter"))
+_DOTNET_SHORT_MEMBERS = frozenset(("new", "create", "createtext", "writealltext", "writeallbytes", "writealllines", "appendalltext", "appendalllines", "appendtext", "openwrite", "copy", "move", "delete", "replace", "createdirectory"))
+
+
+def _is_non_path_write_tok(low: str, norm: str) -> bool:
+    if low.startswith(("http://", "https://")):
+        return True
+    head = low.split("(", 1)[0]
+    if "/" in head or os.path.splitext(head)[1] in _PROTECTED_FILE_EXTS:
+        return False
+    if "]::" in head:
+        left, right = head.split("]::", 1)
+        return right in _DOTNET_SHORT_MEMBERS and ((left[1:].strip() in _DOTNET_IO_TYPE_NAMES) if left.startswith("[") else (left in _DOTNET_SHORT_TYPES))
+    return head.startswith("[") and head.endswith("]") and head[1:-1].strip() in _DOTNET_IO_TYPE_NAMES
+
+
+def _looks_like_write_path_candidate(tok: str, *, strict_cabina: bool = False) -> bool:
     """Determina se un token rappresenta un path o nome file rilevante per controllo B1."""
     cleaned = _strip_wrapping_quotes(tok).strip()
     if cleaned in ("", "__staged_safe__", "__temp_safe__", "__safe_si__", "__safe_prompt__", "__safe_search_pat__"):
         return False
+    if cleaned in _REDIR_OP_TOKENS:
+        return False
     norm = cleaned.replace("\\", "/")
     low = norm.lower()
-    if low.startswith(("http://", "https://", "[", "system.")) or "::" in low:
+    if _is_non_path_write_tok(low, norm):
         return False
     if _cmd_mentions_protected_local_appdata(low) or "/" in norm:
         return True
-    base = low.rstrip("/")
-    return True if (base in _PROTECTED_ROOT_FILENAMES or base in _BARE_PROTECTED_NAMES) else (os.path.splitext(base)[1] in _PROTECTED_FILE_EXTS)
+    return _is_bare_write_target(low.rstrip("/"), strict_cabina)
+
+
+_CABINA_SAFE_KV_SKIP_FLAGS = frozenset(("value", "encoding", "nonewline", "force", "passthru"))
 
 
 def _allowed_py_script_idx(tokens: List[Tuple[str, str, bool]], project_root: Path) -> Optional[int]:
     """Restituisce l'indice dello script Python invocato solo se risiede in scripts/ produzione."""
-    from _internal.nk_hook_gate.shell_parser import _find_invoked_script_index, _norm_cmd_verb
+    from _internal.nk_hook_gate.shell_parser import _advance_shell_wrapper_idx, _find_invoked_script_index, _is_python_verb, _norm_exec_verb
     from _internal.nk_hook_gate.shell_write_detector import _is_allowed_script_parent
 
     words = [u for _, u, _ in tokens]
-    first_idx = 1 if words and words[0] == "&" else 0
-    if first_idx >= len(words) or _norm_cmd_verb(words[first_idx]) not in ("python", "python3", "py", "pythonw", "pyw", "python3w"):
+    first_idx = _advance_shell_wrapper_idx(words, 0)
+    if first_idx >= len(words):
         return None
-    s_idx = _find_invoked_script_index(words, first_idx, _norm_cmd_verb(words[first_idx]))
+    v0 = _norm_exec_verb(words[first_idx])
+    if not _is_python_verb(v0):
+        return None
+    s_idx = _find_invoked_script_index(words, first_idx, v0)
     return s_idx if (s_idx is not None and s_idx < len(words) and _is_allowed_script_parent(words[s_idx], project_root)) else None
 
 
 def _extract_path_prefix_arg(unq_t: str) -> Optional[str]:
-    low_t = unq_t.lower()
-    for pref in _PATH_PREFIX_FLAGS:
-        if low_t.startswith(pref):
-            return unq_t[len(pref) :]
-    return None
+    m = _PS_FLAG_KV_RE.match(unq_t)
+    if not m or not _is_path_flag_name(m.group(1)):
+        return None
+    return m.group(2)
 
 
-def _iter_safe_non_inline_tokens(tokens: List[Tuple[str, str, bool]], skip_c_indices: set[int], project_root: Path, add_fn: Any) -> None:
-    """Estrae argomenti target dai token non-inline saltando lo script Python in scripts/."""
-    allowed_script_idx, skip_next = _allowed_py_script_idx(tokens, project_root), False
+def _is_bare_cmd_verb_tok(idx_t: int, unq_t: str) -> bool:
+    return idx_t == 0 and not unq_t.startswith("-") and "/" not in unq_t and "\\" not in unq_t
+
+
+def _should_skip_sc_ac_val(strict_cabina: bool, verb_low: str, pos_seen: int, saw_unknown_flag: bool = False) -> bool:
+    return strict_cabina and (not saw_unknown_flag) and verb_low in _SC_AC_VERBS and pos_seen >= 1
+
+
+def _is_bare_path_flag(unq_t: str, was_q: bool) -> bool:
+    return not was_q and unq_t.startswith("-") and _is_path_flag_name(unq_t.lstrip("-"))
+
+
+def _extract_effective_kv_target(unq_t: str, strict_cabina: bool) -> Optional[str]:
+    if (pref_val := _extract_path_prefix_arg(unq_t)) is not None:
+        return pref_val
+    if not strict_cabina:
+        return None
+    m = _PS_FLAG_KV_RE.match(unq_t)
+    return m.group(2) if (m and m.group(1).lower() not in _CABINA_SAFE_KV_SKIP_FLAGS) else None
+
+
+def _handle_non_inline_flag(unq_t: str, was_q: bool, strict_cabina: bool, state: List[Any], add_fn: Any) -> bool:
+    if unq_t.lower() in _VALUE_NEXT_FLAGS:
+        state[0] = True
+        return True
+    if _is_bare_path_flag(unq_t, was_q):
+        state[1] = True
+        return True
+    if (kv_val := _extract_effective_kv_target(unq_t, strict_cabina)) is not None:
+        state[2] += 1
+        add_fn(kv_val)
+        return True
+    if not was_q and unq_t.startswith("-") and unq_t.lstrip("-").lower() in _CABINA_SAFE_SWITCH_FLAGS:
+        return True
+    if unq_t.startswith("-") and not was_q:
+        state[3] = True
+        return True
+    return False
+
+
+def _step_non_inline_tok(unq_t: str, was_q: bool, verb_low: str, strict_cabina: bool, state: List[Any], add_fn: Any) -> None:
+    if state[0]:
+        state[0] = False
+        if was_q or not unq_t.startswith("-"):
+            return
+    if state[1]:
+        state[1], state[2] = False, state[2] + 1
+        add_fn(unq_t)
+        return
+    if _handle_non_inline_flag(unq_t, was_q, strict_cabina, state, add_fn):
+        return
+    if not _should_skip_sc_ac_val(strict_cabina, verb_low, state[2], state[3]):
+        state[2] += 1
+        add_fn(unq_t)
+
+
+def _iter_safe_non_inline_tokens(tokens: List[Tuple[str, str, bool]], skip_c_indices: set[int], project_root: Path, add_fn: Any, *, strict_cabina: bool = False) -> None:
+    """Estrae argomenti target dai token non-inline saltando script autorizzati e valori sc/ac."""
+    allowed_script_idx = _allowed_py_script_idx(tokens, project_root)
+    verb_low, state = (tokens[0][1].lower() if tokens else ""), [False, False, 0, False]
     for idx_t, (_, unq_t, was_q) in enumerate(tokens):
         if idx_t in skip_c_indices or idx_t == allowed_script_idx:
-            skip_next = False
+            state[0], state[1] = False, False
             continue
-        if idx_t == 0 and not unq_t.startswith("-") and "/" not in unq_t and "\\" not in unq_t:
+        if _is_bare_cmd_verb_tok(idx_t, unq_t):
             continue
-        if skip_next:
-            skip_next = False
-            continue
-        if unq_t.lower() in _VALUE_NEXT_FLAGS:
-            skip_next = True
-            continue
-        if (pref_val := _extract_path_prefix_arg(unq_t)) is not None:
-            add_fn(pref_val)
-            continue
-        if not (unq_t.startswith("-") and not was_q):
-            add_fn(unq_t)
+        _step_non_inline_tok(unq_t, was_q, verb_low, strict_cabina, state, add_fn)
 
 
 def _collect_call_expr_targets(seg: str, _add: Any, _extract_balanced_parens: Any, _split_top_level_args: Any) -> None:
@@ -171,6 +277,30 @@ def _seg_has_non_ro_write_activity(cmd_str: str, seg: str, seg_has_fn: Any, redi
     return False if _is_pure_ro_search_segment(seg) else (seg_has_fn(cmd_str, seg) or bool(redir_fn(seg)) or bool(out_fn(seg)) or bool(arch_fn(seg)))
 
 
+def _seg_strict_cabina(is_cab: bool, cmd_str: str, seg: str, seg_has_fn: Any, out_fn: Any, arch_fn: Any) -> bool:
+    return is_cab and (seg_has_fn(cmd_str, seg) or bool(out_fn(seg)) or bool(arch_fn(seg)))
+
+
+def _collect_seg_write_targets(seg: str, project_root: Path, strict_c: bool, add_raw: Any, extract_py_fn: Any, tok_fn: Any, bal_fn: Any, split_fn: Any) -> None:
+    matched = False
+
+    def _add_seg(val: str) -> None:
+        nonlocal matched
+        if add_raw(val, strict_c):
+            matched = True
+
+    tokens = tok_fn(seg)
+    c_payloads, skip_c_indices = extract_py_fn(tokens) if tokens else ([], set())
+    if not c_payloads:
+        _collect_call_expr_targets(seg, _add_seg, bal_fn, split_fn)
+        for m_ass in _ASSIGNED_LITERAL_RE.finditer(seg):
+            _add_seg(m_ass.group(2))
+    if tokens:
+        _iter_safe_non_inline_tokens(tokens, skip_c_indices, project_root, _add_seg, strict_cabina=strict_c)
+    if strict_c and not c_payloads and not matched:
+        add_raw("__unresolved_cabina_write__", True)
+
+
 def _extract_candidate_write_targets(cmd_str: str, project_root: Path = _WORKSPACE_ROOT) -> List[str]:
     """Estrae i token candidati di path dai segmenti mutanti escludendo cmdlet di ricerca RO puri."""
     from _internal.nk_hook_gate import extract_python_inline_c_payloads
@@ -181,26 +311,24 @@ def _extract_candidate_write_targets(cmd_str: str, project_root: Path = _WORKSPA
     )
     from _internal.nk_hook_gate.shell_write_detector import _segment_has_write_indicator
 
+    is_cab = _is_cabina_workspace_root(project_root)
     out, seen = [], set()
 
-    def _add(val: str) -> None:
+    def _add(val: str, strict_flag: bool = False) -> bool:
         v = _strip_wrapping_quotes(val).strip()
-        if v and v not in seen and _looks_like_write_path_candidate(v):
+        if not v or not _looks_like_write_path_candidate(v, strict_cabina=strict_flag):
+            return False
+        if v not in seen:
             seen.add(v)
             out.append(v)
+        return True
 
     for raw_sub in (cmd_str, _deobfuscate_ps_backticks(cmd_str), *_unwrap_shell_subcommands(cmd_str)):
         for seg in (_split_shell_segments(raw_sub) or [raw_sub]):
             if not _seg_has_non_ro_write_activity(cmd_str, seg, _segment_has_write_indicator, _extract_redirection_targets_single, _extract_output_flag_targets_segment, _extract_archive_targets_segment):
                 continue
-            tokens = _tokenize_shell_tokens(seg)
-            c_payloads, skip_c_indices = extract_python_inline_c_payloads(tokens) if tokens else ([], set())
-            if not c_payloads:
-                _collect_call_expr_targets(seg, _add, _extract_balanced_parens, _split_top_level_args)
-                for m_ass in _ASSIGNED_LITERAL_RE.finditer(seg):
-                    _add(m_ass.group(2))
-            if tokens:
-                _iter_safe_non_inline_tokens(tokens, skip_c_indices, project_root, _add)
+            strict_c = _seg_strict_cabina(is_cab, cmd_str, seg, _segment_has_write_indicator, _extract_output_flag_targets_segment, _extract_archive_targets_segment)
+            _collect_seg_write_targets(seg, project_root, strict_c, _add, extract_python_inline_c_payloads, _tokenize_shell_tokens, _extract_balanced_parens, _split_top_level_args)
     return out
 
 
@@ -373,6 +501,82 @@ def _resolve_write_cmd(args: Dict[str, Any], cli_cmd: str, tool_low: str) -> str
     return ""
 
 
+_TARGET_KEY_NORMS = frozenset(("targetfile", "path", "filepath", "absolutepath", "notebookpath", "file"))
+
+
+def _is_top_target_key(key: Any) -> bool:
+    if not isinstance(key, str):
+        return False
+    s = key.strip()
+    return s == "target" or s.lower().replace("_", "").replace("-", "") in _TARGET_KEY_NORMS
+
+
+def _collect_dict_write_targets(mapping: Dict[str, Any]) -> Tuple[List[str], bool]:
+    vals: List[str] = []
+    bad_type = False
+    for k, v in mapping.items():
+        if not _is_top_target_key(k) or v is None:
+            continue
+        if not isinstance(v, str):
+            bad_type = True
+        elif v.strip():
+            vals.append(v.strip())
+    return vals, bad_type
+
+
+def _walk_nested_dict(mapping: Dict[str, Any], depth: int) -> Tuple[List[str], bool]:
+    vals, bad = _collect_dict_write_targets(mapping)
+    for sub_v in mapping.values():
+        if isinstance(sub_v, (dict, list, tuple)):
+            s_vals, s_bad = _walk_nested_write_value(sub_v, depth + 1)
+            vals.extend(s_vals)
+            bad = bad or s_bad
+    return vals, bad
+
+
+def _walk_nested_write_value(val: Any, depth: int = 0) -> Tuple[List[str], bool]:
+    if depth > 8:
+        return [], True
+    if isinstance(val, dict):
+        return _walk_nested_dict(val, depth)
+    if not isinstance(val, (list, tuple)):
+        return [], False
+    vals, bad = [], False
+    for item in val:
+        s_vals, s_bad = _walk_nested_write_value(item, depth + 1)
+        vals.extend(s_vals)
+        bad = bad or s_bad
+    return vals, bad
+
+
+def _iter_nested_write_targets(raw_list: Any) -> Tuple[List[str], bool]:
+    if raw_list is None:
+        return [], False
+    if not isinstance(raw_list, list):
+        vals, _ = _walk_nested_write_value(raw_list, 1)
+        return vals, True
+    return _walk_nested_write_value(raw_list, 0)
+
+
+def _collect_top_write_targets(args: Dict[str, Any], cli_target: str) -> Tuple[List[str], bool]:
+    top_vals, bad_type = _collect_dict_write_targets(args)
+    if cli_target and cli_target.strip():
+        top_vals.insert(0, cli_target.strip())
+    return top_vals, bad_type
+
+
+def _extract_all_write_targets(args: Dict[str, Any], cli_target: str) -> Tuple[List[str], bool]:
+    top_vals, bad_type = _collect_top_write_targets(args, cli_target)
+    conflict = bad_type or len(set(top_vals)) > 1
+    out = list(dict.fromkeys(top_vals))
+    for list_k, list_v in args.items():
+        if isinstance(list_k, str) and list_k.strip().lower().replace("_", "").replace("-", "") in _NESTED_WRITE_LIST_KEYS:
+            n_vals, n_bad = _iter_nested_write_targets(list_v)
+            out.extend(n_vals)
+            conflict = conflict or n_bad
+    return list(dict.fromkeys(out)), conflict
+
+
 def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, cli_content: str, tool_low: str = "") -> Tuple[str, str, List[Any], str]:
     target = str(cli_target or _first_nonempty_str(args, _TARGET_KEYS))
     cmd = _resolve_write_cmd(args, cli_cmd, tool_low)
@@ -432,7 +636,7 @@ def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str,
     return check_shell_lane_write_authorization(cmd_deobf or cmd, project_root, conv_id)
 
 
-def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool) -> Optional[Dict[str, Any]]:
+def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool, *, raw_target: str = "") -> Optional[Dict[str, Any]]:
     if _is_nk_proget_online_target(cand):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand):
@@ -441,7 +645,7 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
 
     if is_nk_hooks_write_target(cand):
         return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Direct write to nk_hooks/nk_parallel/nk_mission_hub state directory is forbidden."}
-    if _is_cabina_workspace_root(project_root) and not _is_cabina_data_subpath(cand, project_root):
+    if _is_cabina_workspace_root(project_root) and not _is_cabina_data_subpath(cand, project_root, raw_target=raw_target):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
     if _is_valid_staging_path(cand, project_root):
         from _internal.nk_hook_gate.lane_write_guard import check_lane_write_authorization
@@ -452,7 +656,7 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
 
 def _classify_direct_file_write_target(target: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool = False) -> Dict[str, Any]:
     cand = _resolve_target_path(target, project_root)
-    if (pre_den := _check_direct_write_preconditions(cand, project_root, conv_id, strict_external)) is not None:
+    if (pre_den := _check_direct_write_preconditions(cand, project_root, conv_id, strict_external, raw_target=target)) is not None:
         return pre_den
     cand_parts_low, cand_name_low = [p.lower().rstrip(". ") for p in cand.parts], cand.name.lower().split(":", 1)[0].rstrip(". ")
     base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
@@ -486,10 +690,13 @@ def _check_readonly_fast_gate(tool_name: str, tool_low: str, args: Dict[str, Any
 
 
 def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool) -> Dict[str, Any]:
-    if target.strip():
-        if prot_t := _classify_protected_target(target, "", project_root, strict_external=strict_external, conv_id=conv_id):
+    all_targets, has_conflict = _extract_all_write_targets(args, target)
+    if has_conflict:
+        return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
+    for t_item in all_targets:
+        if prot_t := _classify_protected_target(t_item, "", project_root, strict_external=strict_external, conv_id=conv_id):
             return prot_t
-        if tgt_res := _classify_direct_file_write_target(target, project_root, args, chunks, new_content, conv_id, strict_external=strict_external):
+        if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external):
             return tgt_res
     if cmd_low:
         if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id):
@@ -581,6 +788,6 @@ def evaluate_pre_tool_use(payload: Dict[str, Any], project_root: Optional[Path] 
     """Valuta un payload PreToolUse restituendo un dict normalizzato con chiave decision."""
     if not isinstance(payload, dict):
         return {"decision": "deny", "reason": "Invalid PreToolUse payload."}
-    eff_root = _RuntimePath(project_root).resolve() if project_root is not None else _RuntimePath.cwd().resolve()
+    eff_root = _RuntimePath(project_root) if project_root is not None else _RuntimePath.cwd()
     res = _handle_write_gate(payload, eff_root, strict_external, "", "", "", conv_id=conv_id)
     return res if "decision" in res else {"decision": "allow"}

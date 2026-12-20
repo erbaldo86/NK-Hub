@@ -1,0 +1,22 @@
+=== RUFF rc=1 ===
+scripts\_internal\quality_baseline_manager\ratchet_helpers.py:550:13: F821 Undefined name `Mapping`
+Found 1 error.
+
+=== MYPY rc=1 ===
+_internal\quality_baseline_manager\ratchet_helpers.py:550: error: Name "Mapping" is not defined  [name-defined]
+_internal\vibe_sprint_router\envelope_builder.py:396: error: Name "_adr_eng" already defined on line 392  [no-redef]
+_internal\quality_baseline_manager\benchmark_runner.py:155: error: Name "_agv" already defined (possibly by an import)  [no-redef]
+
+=== BANDIT rc=0 ===
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:18
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:18
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:23
+

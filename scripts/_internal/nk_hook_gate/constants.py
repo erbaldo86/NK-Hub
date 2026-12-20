@@ -11,10 +11,10 @@ from typing import Any, Dict, Optional
 from _internal.nk_common import HALLUCINATED_SCRIPT_DENYLIST, NK_LOCK_FILENAMES
 from _internal.nk_common.paths import resolve_scripts_dir  # noqa: F401
 from _internal.nk_hook_gate import (  # noqa: F401
-    _DELEGATION_TOOLS, _HUB_ROOT as _CORE_HUB_ROOT, _IS_WIN, _READ_ONLY_TOOLS, _REPARSE_ATTR_MASK,
+    _DELEGATION_TOOLS, _ENV_EXPAND_RE, _HUB_ROOT as _CORE_HUB_ROOT, _IS_WIN, _READ_ONLY_TOOLS, _REPARSE_ATTR_MASK,
     _RETRY_WINERRORS, _SCRIPT_DIR as _CORE_SCRIPT_DIR, _WORKSPACE_ROOT as _CORE_WORKSPACE_ROOT,
-    _has_exempt_before_hub, _is_brain_subpath_allowed, _is_plugin_skill_ro, _is_safe_conv_id,
-    _is_teamwork_subpath_allowed, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
+    _env_flag_takes_value, _expand_sensitive_path, _has_exempt_before_hub, _is_brain_subpath_allowed, _is_env_assign_tok, _is_plugin_skill_ro, _is_safe_conv_id, _is_shell_meta_tok,
+    _is_teamwork_subpath_allowed, _lookup_env_placeholder, _lookup_home_or_la, _strip_quotes, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
     is_ro_gemini_allowlisted_str, is_safe_teamwork_run_id,
 )
 
@@ -45,13 +45,21 @@ _SAFE_DIR_COMPONENTS = ("scratch", "nk_diagnostics")
 _SAFE_ROOT_FILENAMES = ("readme.md", "readme.it.md", "guida_installazione.md")
 _PROTECTED_ROOT_FILENAMES = frozenset((
     "pytest.ini", "pyproject.toml", "setup.cfg", "setup.py", "agents.md", "gemini.md", "claude.md",
-    "quality_baseline.json", "patch_notes.md", "active.json", ".gitignore", ".env", *(name.lower() for name in NK_LOCK_FILENAMES),
+    "quality_baseline.json", "patch_notes.md", "active.json", ".gitignore", ".env",
+    ".cabina_control_plane", "cabina.json", *(name.lower() for name in NK_LOCK_FILENAMES),
 ))
-_PROTECTED_FILE_EXTS = frozenset((".py", ".ps1", ".json", ".jsonl", ".md", ".ini", ".toml", ".yaml", ".yml", ".cfg", ".sh", ".bat", ".cmd", ".db", ".sqlite", ".sqlite3", ".wal"))
+_PROTECTED_FILE_EXTS = frozenset((
+    ".py", ".ps1", ".json", ".jsonl", ".md", ".ini", ".toml", ".yaml", ".yml", ".cfg",
+    ".sh", ".bat", ".cmd", ".db", ".sqlite", ".sqlite3", ".wal",
+    ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".psm1", ".wsf",
+    ".exe", ".dll", ".vbs", ".pyw", ".psd1", ".hta", ".vbe", ".jse",
+))
 _OUTPUT_FLAG_NAMES = frozenset(("--snapshot-out", "--output", "--output-json", "--out", "--bundle-output", "--export", "--outfile", "-outfile", "-out-file", "-destinationpath", "-destination", "-output"))
 _CMD_WRITE_INDICATORS = (
-    "set-content", "add-content", "out-file", "-outfile", "set-item", "remove-item", "copy-item", "move-item", "new-item", "clear-content", "rename-item", "tee-object", "export-csv", "export-clixml", "set-itemproperty", "new-itemproperty", "remove-itemproperty", "copy-itemproperty", "move-itemproperty", "rename-itemproperty", "clear-itemproperty", "clear-item", "start-process", "start-transcript",
-    "[system.io.file]::", "[io.file]::", "[system.io.streamwriter]", "[io.streamwriter]", "[system.io.filestream]", "[io.filestream]", "[system.io.fileinfo]", "[io.fileinfo]", "streamwriter]::new", "filestream]::new", "fileinfo]::new", "streamwriter(", "[system.io.binarywriter]", "[system.io.directory]::", "[scriptblock]::create",
+    "set-content", "add-content", "out-file", "-outfile", "set-item", "remove-item", "copy-item", "move-item", "new-item", "clear-content", "rename-item", "tee-object", "export-csv", "export-clixml", "set-itemproperty", "new-itemproperty", "remove-itemproperty", "copy-itemproperty", "move-itemproperty", "rename-itemproperty", "clear-itemproperty", "clear-item", "start-process", "start-transcript", "compress-archive", "fsutil",
+    "[system.io.file]::", "[io.file]::", "[system.io.streamwriter]", "[io.streamwriter]", "[system.io.filestream]", "[io.filestream]", "[system.io.fileinfo]", "[io.fileinfo]", "streamwriter]::new", "filestream]::new", "fileinfo]::new", "streamwriter(", "[system.io.binarywriter]", "[system.io.directory]::", "[io.directory]::", "[scriptblock]::create",
+    "system.io.streamwriter", "io.streamwriter", "system.io.filestream", "io.filestream", "system.io.fileinfo", "io.fileinfo", "system.io.directoryinfo", "io.directoryinfo", "system.io.binarywriter", "io.binarywriter", ".getmethod(",
+    "system.io.file", "io.file", "system.io.directory", "io.directory",
     "robocopy", "xcopy", "mklink", "write_text", "write_bytes", "shutil.", "io.fileio", "fileio(", "extractall(", "sqlite3.connect(", "b64decode(", "os.open(", "o_wronly", "o_creat", "o_rdwr", "os.rename(", "os.replace", "os.remove", "os.unlink", "os.rmdir", "os.makedirs", "os.mkdir", "os.system(", "unlink(", "__import__(", "importlib.", "import_module(", "getattr(", "__getattribute__(", "setattr(", "copyfile", "copy2(", "copytree(", "rmtree(", "expand-archive", "unpack_archive",
 )
 _PROTECTED_PROJECT_SEGMENTS = ("scripts", ".agents", "tests", "nk_genome", "src_app", "src", "app", "core", "schemas")
@@ -79,11 +87,11 @@ _DYN_IMPORT_REFLECT_RE = re.compile(
     re.IGNORECASE,
 )
 _CMD_WORD_WRITE_RE = re.compile(
-    r"(?:^|[\s;|&,({])(?:(?<![>&])&(?!&)\s*)?[\"']?(?:del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start-transcript)[\"']?(?=$|\s)"
-    r"|(?:^|[;&|(\n\r]\s*|&&\s*|\|\|\s*)(?:(?<![>&])&(?!&)\s*)?[\"']?start[\"']?(?=\s)"
-    r"|(?:^|[\s;|&,({\"'\\/:])(?:cmd(?:\.exe)?|%comspec%)[\"']?(?:\s+|(?=/))(?:/[a-z](?::[a-z0-9]+)?\s*)*/[ckr]\s*[\"']?(?:copy|move|ren|rename|del|erase|mkdir|md|rmdir|rd|mklink)\b"
+    r"(?:^|[\s;|&,({])(?:(?<![>&])&(?!&)\s*)?[\"']?(?:del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|epcsv|fsutil|cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start-transcript|compress-archive)[\"']?(?=$|\s)"
+    r"|(?:^|[;&|({\n\r]\s*|&&\s*|\|\|\s*)(?:(?<![>&])&(?!&)\s*)?[\"']?(?:start|cli|sp|rp|clp|cpp|mp|rnp)[\"']?(?=\s)"
+    r"|(?:^|[\s;|&,({\"'\\/:])(?:cmd(?:\.exe)?|%comspec%)[\"']?(?:\s+|(?=/))(?:/[a-z](?::[a-z0-9]+)?\s*)*/[ckr]\s*[\"']?(?:copy|move|ren|rename|del|erase|mkdir|md|rmdir|rd|mklink|fsutil)\b"
     r"|\btar(?:\.exe)?\b(?:\s+x[vzfjc]*(?=\s)|[^\n;|&]*?(?:\s-[a-z]*x|\s--extract\b))"
-    r"|\bexpand-archive\b|\bunpack_archive\b|\bunzip(?:\.exe)?\b(?![^\n;|&]*\s-[a-z]*(?:l|t)\b)|\b7za?(?:\.exe)?\b\s+[xe]\b",
+    r"|\bexpand-archive\b|\bcompress-archive\b|\bunpack_archive\b|\bunzip(?:\.exe)?\b(?![^\n;|&]*\s-[a-z]*(?:l|t)\b)|\b7za?(?:\.exe)?\b\s+[xe]\b",
     re.IGNORECASE,
 )
 _CERT_RE = re.compile(
@@ -127,8 +135,8 @@ _DYNAMIC_PS_EXEC_RE = re.compile(
 )
 _PS_CALL_WRITE_RE = re.compile(
     r"(?:^|[\s;|({])(?<![>&])&(?!&)\s*[\"']?"
-    r"(?:set-content|add-content|out-file|set-item|remove-item|copy-item|move-item|new-item|clear-content|rename-item|tee-object|"
-    r"start-process|start-transcript|robocopy|xcopy|mklink|del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start)[\"']?(?=$|[\s\"';|&)])",
+    r"(?:set-content|add-content|out-file|set-item|remove-item|copy-item|move-item|new-item|clear-content|rename-item|tee-object|compress-archive|"
+    r"start-process|start-transcript|robocopy|xcopy|mklink|fsutil|del|rm|erase|cp|mv|ren|rename|rmdir|rd|sc|ac|ni|ri|si|cli|sp|rp|clp|cpp|mp|rnp|epcsv|cpi|mi|rni|clc|tee|mkdir|md|copy|move|saps|start)[\"']?(?=$|[\s\"';|&)])",
     re.IGNORECASE,
 )
 _DESTRUCTIVE_GIT_RE = re.compile(
@@ -189,6 +197,26 @@ _PROMOTE_ACTION_FLAGS = frozenset(("--promote-staging", "--commit-train", "--con
 _PROMOTE_ACTION_EQ = ("--promote-staging=", "--commit-train=", "--consolidate-sublanes=", "--broker-promote-stdin=")
 _PROMOTE_IGNORED_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep", "select-string", "echo", "write-output", "printf"))
 _PS_VALUE_FLAGS = frozenset(("-executionpolicy", "-ep", "-ex", "/executionpolicy", "/ep", "-windowstyle", "-w", "-win", "/windowstyle", "/w", "-inputformat", "-if", "-inp", "-outputformat", "-of", "-out", "-workingdirectory", "-wd", "-configurationname", "-config", "-settingsfile", "-custompipename", "-psconsolefile", "-version", "-v"))
+_PS_VALUE_FLAG_PREFIXES: tuple[tuple[str, int], ...] = (
+    ("executionpolicy", 2), ("windowstyle", 1), ("workingdirectory", 2),
+    ("inputformat", 3), ("outputformat", 1), ("configurationname", 4),
+    ("configurationfile", 4), ("settingsfile", 2), ("custompipename", 2),
+    ("psconsolefile", 2), ("version", 1), ("encodedarguments", 8),
+)
+_PS_VALUE_FLAG_ALIASES = frozenset(("ep", "wd", "if", "of", "ea"))
+
+
+def _is_ps_value_flag(low_tok: str) -> bool:
+    if not low_tok or low_tok[0] not in ("-", "/"):
+        return False
+    name = low_tok[1:]
+    if not name:
+        return False
+    if name in _PS_VALUE_FLAG_ALIASES:
+        return True
+    return any(len(name) >= min_len and full.startswith(name) for full, min_len in _PS_VALUE_FLAG_PREFIXES)
+
+
 _PS_CMD_FLAG_RE = re.compile(r"^[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$", re.IGNORECASE)
 _PS_CMD_STDIN_RE = re.compile(r"^[-/](?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|f(?:i(?:l(?:e)?)?)?)[:=]-$", re.IGNORECASE)
 _PS_FILE_FLAG_RE = re.compile(r"^[-/]f(?:i(?:l(?:e)?)?)?$", re.IGNORECASE)
@@ -197,7 +225,7 @@ _PY_STDIN_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "pytho
 _PY_STDIN_VALUE_FLAGS = frozenset(("-w", "-x", "--check-hash-based-pycs"))
 _PY_STDIN_CM_FLAG_RE = re.compile(r"^-[bdeiopqrsuvx]*(?:c|m)", re.IGNORECASE)
 _STDIN_SHELL_VERBS = _PY_STDIN_VERBS | frozenset(("powershell", "pwsh", "cmd", "%comspec%", "node", "bash", "sh", "zsh", "wsl"))
-_HERE_STRING_START_RE = re.compile(r"^@(['\"])[ \t]*\r?\n")
+_HERE_STRING_START_RE = re.compile(r"@(['\"])[ \t]*(?:\r\n|\r|\n)")
 _CD_SHELL_VERBS = frozenset(("cd", "chdir", "pushd", "push-location", "set-location", "sl"))
 _SHELL_SEP_TOKENS = frozenset(("&&", "||", "|", ";", "&"))
 
@@ -206,32 +234,122 @@ def _match_here_string_open(text: str, idx: int) -> Optional[tuple[int, str]]:
     """Se idx apre una here-string PowerShell @' o @\", restituisce (body_start, quote_char)."""
     if idx + 2 >= len(text) or text[idx] != "@" or text[idx + 1] not in ("'", '"'):
         return None
-    m = _HERE_STRING_START_RE.match(text[idx:])
-    return (idx + len(m.group(0)), m.group(1)) if m else None
+    m = _HERE_STRING_START_RE.match(text, idx)
+    return (m.end(), m.group(1)) if m else None
 
 
-def _find_here_string_close(text: str, body_start: int, q_char: str) -> int:
-    """Restituisce l'indice dopo '@ o \"@ di chiusura here-string, oppure -1 se non chiusa."""
-    marker, n, pos = f"{q_char}@", len(text), body_start
+_PS_HS_COMMENT_PREV = " \t;|({)}]'\"@\r\n"
+
+
+def _find_sq_here_string_close(text: str, body_start: int) -> int:
+    n, pos = len(text), body_start
     while pos < n:
-        hit = text.find(marker, pos)
+        hit = text.find("'@", pos)
         if hit == -1:
             return -1
-        if hit > 0 and text[hit - 1] == "\n":
-            after = hit + 2
-            if after >= n or text[after] in (" ", "\t", "\r", "\n", ";", "|", "&", ")", "}", ">", "<"):
-                return after
+        if hit > 0 and text[hit - 1] in ("\n", "\r"):
+            return hit + 2
         pos = hit + 1
     return -1
 
 
-def _consume_here_string_raw(cmd_str: str, idx: int, n: int) -> Optional[int]:
+def _skip_ps_hs_comment(text: str, idx: int, n: int, aggressive_hash: bool = False) -> Optional[int]:
+    if not (aggressive_hash or idx == 0 or text[idx - 1] in _PS_HS_COMMENT_PREV):
+        return None
+    if text.startswith("<#", idx):
+        end = text.find("#>", idx + 2)
+        return (end + 2) if end != -1 else n
+    if text[idx] == "#":
+        j = idx + 1
+        while j < n and text[j] not in ("\n", "\r"):
+            j += 1
+        return (j + 1) if j < n else n
+    return None
+
+
+def _advance_hs_single_q(text: str, open_idx: int, n: int) -> int:
+    j = open_idx + 1
+    while j < n:
+        if text[j] == "'":
+            if j + 1 < n and text[j + 1] == "'":
+                j += 2
+                continue
+            return j + 1
+        j += 1
+    return n
+
+
+def _is_dq_hs_close(text: str, j: int, n: int, top: str) -> bool:
+    return top == '@"' and text[j] == '"' and j + 1 < n and text[j + 1] == "@" and j > 0 and text[j - 1] in ("\n", "\r")
+
+
+def _step_dq_hs_str(text: str, j: int, n: int, stack: list[str]) -> int:
+    ch, top = text[j], stack[-1]
+    if _is_dq_hs_close(text, j, n, top):
+        stack.pop()
+        return j + 2
+    if ch == "`" and j + 1 < n and (top != '@"' or text[j + 1] not in ("\n", "\r")):
+        return j + 2
+    if top == '"' and ch == '"' and j + 1 < n and text[j + 1] == '"':
+        return j + 2
+    if ch == "$" and j + 1 < n and text[j + 1] == "(":
+        stack.append("(")
+        return j + 2
+    if top == '"' and ch == '"':
+        stack.pop()
+    return j + 1
+
+
+def _step_dq_hs_nested_open(text: str, j: int, stack: list[str]) -> Optional[int]:
+    if (hs := _match_here_string_open(text, j)) is None:
+        return None
+    if hs[1] == '"':
+        stack.append('@"')
+        return hs[0]
+    return _find_sq_here_string_close(text, hs[0])
+
+
+def _step_dq_hs_paren(text: str, j: int, n: int, stack: list[str], aggressive_hash: bool) -> int:
+    if (cmt_end := _skip_ps_hs_comment(text, j, n, aggressive_hash)) is not None:
+        return cmt_end
+    ch = text[j]
+    if ch == "`" and j + 1 < n:
+        return j + 2
+    if ch == "@" and (hs_nxt := _step_dq_hs_nested_open(text, j, stack)) is not None:
+        return hs_nxt
+    if ch == "'":
+        return _advance_hs_single_q(text, j, n)
+    if ch in ('"', "("):
+        stack.append(ch)
+    elif ch == ")":
+        stack.pop()
+    return j + 1
+
+
+def _find_dq_here_string_close(text: str, body_start: int, aggressive_hash: bool = False) -> int:
+    stack, j, n = ['@"'], body_start, len(text)
+    while j < n and stack:
+        nxt = _step_dq_hs_str(text, j, n, stack) if stack[-1] in ('@"', '"') else _step_dq_hs_paren(text, j, n, stack, aggressive_hash)
+        if nxt < 0:
+            return -1
+        j = nxt
+    return j if not stack else -1
+
+
+def _find_here_string_close(text: str, body_start: int, q_char: str, aggressive_hash: bool = False) -> int:
+    """Restituisce l'indice dopo '@ o \"@ di chiusura here-string (nesting-aware su @\"...\"@), oppure -1."""
+    if q_char == '"':
+        return _find_dq_here_string_close(text, body_start, aggressive_hash)
+    return _find_sq_here_string_close(text, body_start)
+
+
+def _consume_here_string_raw(cmd_str: str, idx: int, n: int, aggressive_hash: bool = False) -> Optional[int]:
     if cmd_str[idx] != "@":
         return None
     hs = _match_here_string_open(cmd_str, idx)
     if hs is None:
         return None
-    close_i = _find_here_string_close(cmd_str, hs[0], hs[1])
+    close_i = _find_here_string_close(cmd_str, hs[0], hs[1], aggressive_hash)
     return close_i if close_i != -1 else n
 
 
@@ -249,11 +367,11 @@ def _strip_wrapping_quotes(raw_str: str) -> str:
 def _cd_verb_start_and_inline(tokens: list[tuple[str, str, bool]], norm_verb_fn: Any, cd_verbs: Any) -> tuple[int, str, bool]:
     """Individua l'indice comando cd/chdir/Set-Location e l'eventuale path incollato (cd/d, chdir..)."""
     idx = 0
-    while idx < len(tokens) and tokens[idx][1] in ("&", "(", "{", "$(", "@("):
+    while idx < len(tokens) and _is_shell_meta_tok(tokens[idx][1]):
         idx += 1
     if idx >= len(tokens):
         return -1, "", False
-    raw_t0 = tokens[idx][1].lstrip("&({")
+    raw_t0 = tokens[idx][1].lstrip("&({$@")
     low_r = raw_t0.lower()
     if low_r.startswith(("cd/d", "chdir/d")):
         return idx, _strip_wrapping_quotes(raw_t0[4 if low_r.startswith("cd/d") else 7 :].rstrip(")}")), True
@@ -307,14 +425,41 @@ def has_win32_2pc_promote_tokens(words: list[str]) -> bool:
     return saw_eng and saw_prom
 
 
+def _skip_env_tok_prefix(tokens: list[tuple[str, str, bool]], idx: int) -> int:
+    n = len(tokens)
+    while idx < n:
+        u = tokens[idx][1]
+        ul = u.lower()
+        if ul == "--":
+            return idx + 1
+        if _env_flag_takes_value(ul):
+            idx += 2
+        elif ul.startswith("-") or _is_env_assign_tok(u):
+            idx += 1
+        else:
+            return idx
+    return idx
+
+
+def _skip_shell_verb_prefixes(tokens: list[tuple[str, str, bool]], norm_verb_fn: Any) -> int:
+    idx, n = 0, len(tokens)
+    while idx < n:
+        u = tokens[idx][1]
+        if _is_shell_meta_tok(u) or _is_env_assign_tok(u):
+            idx += 1
+        elif (v := norm_verb_fn(u.lstrip("&({$@").rstrip(")}").strip("\"'"))) and (v[:-4] if v.endswith((".cmd", ".bat")) else v) == "env":
+            idx = _skip_env_tok_prefix(tokens, idx + 1)
+        else:
+            break
+    return idx
+
+
 def _shell_verb_from_tokens(tokens: list[tuple[str, str, bool]], norm_verb_fn: Any) -> tuple[int, str]:
-    """Restituisce indice e nome normalizzato del comando (gestendo &, (, {, &"cmd" e %comspec%)."""
-    idx = 0
-    while idx < len(tokens) and tokens[idx][1] in ("&", "(", "{", "$(", "@("):
-        idx += 1
+    """Restituisce indice e nome normalizzato del comando (gestendo &, (, {, VAR=val, env e %comspec%)."""
+    idx = _skip_shell_verb_prefixes(tokens, norm_verb_fn)
     if idx >= len(tokens):
         return -1, ""
-    raw_verb = tokens[idx][1].lstrip("&({").rstrip(")}").strip("\"'")
+    raw_verb = tokens[idx][1].lstrip("&({$@").rstrip(")}").strip("\"'")
     return (idx, "%comspec%") if raw_verb.lower() == "%comspec%" else (idx, norm_verb_fn(raw_verb))
 
 
@@ -363,7 +508,7 @@ def _advance_ps_payload_start(tokens: list[tuple[str, str, bool]], start_idx: in
             return i + 1, "", True
         if _is_explicit_ps_cmd_or_file(low_t):
             return 0, "", False
-        i += 2 if low_t in _PS_VALUE_FLAGS else 1
+        i += 2 if _is_ps_value_flag(low_t) else 1
     return i, "", True
 
 
@@ -401,7 +546,7 @@ def has_ps_stdin_flag_tokens(tokens: list[tuple[str, str, bool]], norm_verb_fn: 
             return i + 1 < len(tokens) and tokens[i + 1][1].rstrip(")}") == "-"
         if was_q or not low_t.startswith(("-", "/")) or low_t == "--":
             return False
-        i += 2 if low_t in _PS_VALUE_FLAGS else 1
+        i += 2 if _is_ps_value_flag(low_t) else 1
     return False
 
 
@@ -431,11 +576,16 @@ def _step_quoted_scan(text: str, idx: int, n: int, in_q: str) -> tuple[int, str]
     return idx + 1, "" if ch == in_q else in_q
 
 
-def _step_unquoted_scan(text: str, idx: int, n: int, in_q: str, target_ch: str, positions: list[int]) -> tuple[int, str]:
+def _step_unquoted_scan(
+    text: str, idx: int, n: int, in_q: str, target_ch: str, positions: list[int],
+    aggressive_hash: bool = False, *, skip_ps_comments: bool = False,
+) -> tuple[int, str]:
     if in_q:
         return _step_quoted_scan(text, idx, n, in_q)
+    if skip_ps_comments and (cmt_end := _skip_ps_hs_comment(text, idx, n, aggressive_hash)) is not None:
+        return cmt_end, in_q
     ch = text[idx]
-    if ch == "@" and (hs_end := _consume_here_string_raw(text, idx, n)) is not None:
+    if ch == "@" and (hs_end := _consume_here_string_raw(text, idx, n, aggressive_hash)) is not None:
         return hs_end, in_q
     if ch in ('"', "'"):
         return idx + 1, ch
@@ -444,12 +594,62 @@ def _step_unquoted_scan(text: str, idx: int, n: int, in_q: str, target_ch: str, 
     return idx + 1, in_q
 
 
-def _iter_unquoted_char_positions(text: str, target_ch: str) -> list[int]:
-    """Trova le posizioni non quotate di un carattere operatore (| o <) rispettando quote e here-string."""
+def _iter_unquoted_char_positions_single(
+    text: str, target_ch: str, aggressive_hash: bool = False, *, skip_ps_comments: bool = False,
+) -> list[int]:
     positions, in_q, idx, n = [], "", 0, len(text)
     while idx < n:
-        idx, in_q = _step_unquoted_scan(text, idx, n, in_q, target_ch, positions)
+        idx, in_q = _step_unquoted_scan(text, idx, n, in_q, target_ch, positions, aggressive_hash, skip_ps_comments=skip_ps_comments)
     return positions
+
+
+def _iter_unquoted_char_positions(text: str, target_ch: str) -> list[int]:
+    """Trova le posizioni non quotate di un carattere operatore (| o <) rispettando quote, here-string e commenti PS."""
+    pos = _iter_unquoted_char_positions_single(text, target_ch, False, skip_ps_comments=False)
+    if "#" not in text:
+        return pos
+    merged = set(pos)
+    for agg in (False, True):
+        merged.update(_iter_unquoted_char_positions_single(text, target_ch, agg, skip_ps_comments=True))
+    return sorted(merged)
+
+
+def _strip_ps_comments_raw(text: str, aggressive_hash: bool = False) -> str:
+    out, in_q, idx, n = [], "", 0, len(text)
+    while idx < n:
+        if in_q:
+            nxt, in_q = _step_quoted_scan(text, idx, n, in_q)
+            out.append(text[idx:nxt])
+            idx = nxt
+            continue
+        if (cmt_end := _skip_ps_hs_comment(text, idx, n, aggressive_hash)) is not None:
+            keep_nl = text[cmt_end - 1] if (text[idx] == "#" and cmt_end > idx and text[cmt_end - 1] in ("\n", "\r")) else " "
+            out.append(keep_nl)
+            idx = cmt_end
+            continue
+        if text[idx] == "@" and (hs_end := _consume_here_string_raw(text, idx, n, aggressive_hash)) is not None:
+            out.append(text[idx:hs_end])
+            idx = hs_end
+            continue
+        if text[idx] in ('"', "'"):
+            in_q = text[idx]
+        out.append(text[idx])
+        idx += 1
+    return "".join(out)
+
+
+def _rhs_triggers_stdin_verb(rhs: str, split_fn: Any, tokenize_fn: Any, norm_verb_fn: Any) -> bool:
+    cands = [rhs]
+    if "#" in rhs:
+        for agg in (False, True):
+            s = _strip_ps_comments_raw(rhs, agg)
+            if s not in cands:
+                cands.append(s)
+    for cand in cands:
+        toks = tokenize_fn((split_fn(cand) or [cand])[0])
+        if toks and _shell_verb_from_tokens(toks, norm_verb_fn)[1] in _STDIN_SHELL_VERBS:
+            return True
+    return False
 
 
 def _iter_unquoted_pipe_rhs(text: str) -> list[str]:
@@ -470,10 +670,8 @@ def _seg_has_stdin_exec(seg: str, tokenize_fn: Any, norm_verb_fn: Any) -> bool:
 
 def has_stdin_shell_exec(cmd_text: str, split_fn: Any, tokenize_fn: Any, norm_verb_fn: Any) -> bool:
     """Rileva pipe verso shell/interprete interattiva, redirezione < o flag stdin (-)."""
-    for rhs in _iter_unquoted_pipe_rhs(cmd_text):
-        toks = tokenize_fn((split_fn(rhs) or [rhs])[0])
-        if toks and _shell_verb_from_tokens(toks, norm_verb_fn)[1] in _STDIN_SHELL_VERBS:
-            return True
+    if any(_rhs_triggers_stdin_verb(rhs, split_fn, tokenize_fn, norm_verb_fn) for rhs in _iter_unquoted_pipe_rhs(cmd_text)):
+        return True
     return any(_seg_has_stdin_exec(seg, tokenize_fn, norm_verb_fn) for seg in (split_fn(cmd_text) or [cmd_text]))
 
 
@@ -503,7 +701,6 @@ _GEMINI_CONFIG_RE = re.compile(
 )
 _HOLDOUT_PATH_RE = re.compile(r"(?:^|[\s\"'/\\,;()\[\]=])(?:oracle_holdout|tests[/\\]+holdout|tests_holdout_lock\.json|oracle_lock_holdout\.json)(?:$|[\s\"'/\\,;()\[\]])", re.IGNORECASE)
 _D4_SENSITIVE_PATH_RE = re.compile(r"(?:^|[/\\])(?:\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519|governance_lock\.json|tensor_rsi_lock\.json|nk_secret|credentials|\.env(?:\.[^/\\]+)?)(?:$|[/\\])|nk_tracking[/\\]+(?:commit_train|tensor_sessions)(?:$|[/\\])|\.(?:key|pem)$", re.IGNORECASE)
-_ENV_EXPAND_RE = re.compile(r"%(USERPROFILE|LOCALAPPDATA|TEMP|TMP|WINDIR|SYSTEMROOT|PROGRAMFILES(?:\(X86\))?)%|\$\{?env:(USERPROFILE|LOCALAPPDATA|TEMP|TMP|WINDIR|SYSTEMROOT|PROGRAMFILES(?:\(X86\))?)\}?|\$HOME\b", re.IGNORECASE)
 _SYSTEM_WIN_TOP_DIRS = frozenset(("windows", "program files", "program files (x86)"))
 _FILTER_SENSITIVE_HINTS = ("oracle_holdout", "tests/holdout", "holdout", ".gemini", "nk_holdout", "appdata/local/nk_hub", "localappdata/nk_hub", "localappdata", "tests_holdout_lock", "oracle_lock_holdout", ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "governance_lock", "tensor_rsi_lock", "commit_train", "tensor_sessions", ".env", ".key", ".pem", "credentials", "nk_secret")
 _RO_BUILTIN_SKILL_TOOLS = frozenset(("read_file", "view_file"))
@@ -516,12 +713,26 @@ _GIT_VAL_FLAGS = frozenset(("-c", "--config-env", "--attr-source", "--git-dir", 
 _GIT_BLOCKED_GLOBAL_FLAGS, _GIT_BLOCKED_GLOBAL_PREFIXES = frozenset(("--config-env", "--exec-path", "--upload-pack")), ("--config-env=", "--exec-path=", "--upload-pack=")
 _GIT_CFG_VAL_FLAGS, _GIT_CFG_RO_FLAGS = frozenset(("-f", "--file", "--blob", "--type", "--default")), frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"))
 _GIT_CFG_MUT_FLAGS = frozenset(("--add", "--replace-all", "--unset", "--unset-all", "--remove-section", "--rename-section"))
-_DANGEROUS_GIT_CFG_KEYS = frozenset(("core.fsmonitor", "core.hookspath", "core.sshcommand", "core.askpass", "core.pager", "core.editor", "credential.helper", "uploadpack.packobjectshook", "diff.external", "safe.directory"))
-_DANGEROUS_GIT_CFG_PREFIXES = ("alias.", "fsmonitor.", "remote.", "url.", "http.", "submodule.")
+_DANGEROUS_GIT_CFG_KEYS = frozenset((
+    "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.askpass", "core.pager",
+    "core.editor", "core.worktree", "core.gitproxy", "core.alternaterefscommand", "core.attributesfile",
+    "credential.helper", "uploadpack.packobjectshook", "diff.external", "safe.directory",
+    "include.path", "gpg.program", "gpg.ssh.program", "gpg.x509.program", "interactive.difffilter",
+    "sendemail.sendmailcmd", "sequence.editor", "svn.editor", "web.browser",
+))
+_DANGEROUS_GIT_CFG_PREFIXES = (
+    "alias.", "fsmonitor.", "remote.", "url.", "http.", "submodule.",
+    "pager.", "include.", "includeif.", "filter.",
+    "credential.", "difftool.", "mergetool.", "gpg.",
+)
 _CMD_DELETE_VERBS = frozenset(("del", "erase", "rd", "rmdir"))
 _DELETE_VERBS = _CMD_DELETE_VERBS | frozenset(("rm", "remove-item", "ri"))
 _CRITICAL_WS_DELETE_DIRS = frozenset(("scripts", ".agents", "nk_genome", "nk_tracking", "schemas", "tests", "oracle_holdout", "benchmark_suite", ".wal"))
-_CRITICAL_WS_DELETE_FILES = frozenset(("agents.md", "gemini.md", "claude.md", "pytest.ini", "pyproject.toml", "oracle_lock.json", "tests_holdout_lock.json", "oracle_lock_holdout.json", "quality_baseline.json", "active.json", "patch_notes.md", ".gitignore", ".env"))
+_CRITICAL_WS_DELETE_FILES = frozenset((
+    "agents.md", "gemini.md", "claude.md", "pytest.ini", "pyproject.toml", "oracle_lock.json",
+    "tests_holdout_lock.json", "oracle_lock_holdout.json", "quality_baseline.json", "active.json",
+    "patch_notes.md", ".gitignore", ".env", ".cabina_control_plane", "cabina.json",
+))
 _ENV_WRAPPER_VAL_FLAGS = frozenset(("-u", "--unset", "-c", "--chdir", "-a", "--argv0", "-s", "--split-string"))
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -534,50 +745,32 @@ _PIPE_WRITE_OR_EXEC_VERBS = frozenset((
     "out-file", "set-content", "add-content", "tee-object", "tee", "set-item", "remove-item", "copy-item", "move-item", "new-item", "clear-content", "rename-item", "export-csv", "export-clixml", "start-process", "start-transcript", "saps", "si", "ri", "ni", "cli", "cpi", "mi", "rni", "sc", "ac", "rm", "del", "erase", "rd", "rmdir",
     "cp", "mv", "copy", "move", "ren", "rename", "mkdir", "md", "robocopy", "xcopy", "mklink", "powershell", "pwsh", "cmd", "%comspec%", "bash", "sh", "zsh", "dash", "ksh", "python", "python3", "py", "pythonw", "pyw", "env", "iex", "icm", "invoke-expression", "invoke-command", "foreach-object", "foreach", "%", "curl", "wget", "iwr", "irm", "tar", "unzip", "7z", "7za", "expand-archive",
 ))
-_PS_FLAGS_WITH_ARG = frozenset(("-executionpolicy", "-ep", "-windowstyle", "-inputformat", "-outputformat"))
+_PS_FLAGS_WITH_ARG = _PS_VALUE_FLAGS
 _QBM_READONLY_FLAGS = frozenset(("--check-only", "--check", "--file", "--json", "--live", "--lane-id", "--overlay-staging", "--with-coverage", "--duration-ceiling-s", "--help", "-h"))
 _QBM_VALUE_FLAGS, _QBM_MUTATING_VERBS = frozenset(("--file", "--lane-id", "--duration-ceiling-s")), frozenset(("update", "recalibrate"))
 _GOV_ENV_VAR_PAT = r"(?:(?!NK_MODEL_PROFILE\b)NK_[A-Z0-9_]+|(?:NK_)?PROGET_ROOT|ANTIGRAVITY_CONVERSATION_ID|LOCALAPPDATA|TEMP|TMP|PYTHONPATH|PYTHONSTARTUP|PYTHONPYCACHEPREFIX)"
+_PS_ENV_PROV_PAT = r"(?:(?<!\$)(?<!\$\{)\bEnv:|(?:Microsoft\.PowerShell\.Core[\\/])?Environment::)"
+_PS_ENV_PSDRIVE_PAT = r"\b(?:new-psdrive|ndrive|mount|remove-psdrive|rdr)\b[^\n\r;|&}]*(?:microsoft\.powershell\.core[\\/])?\benvironment\b"
+_PS_ENV_MUT_CMDLETS = r"(?:(?:Set|New|Clear|Remove|Copy|Move|Rename)-Item(?:Property)?|(?:Set|Add|Clear)-Content|Out-File)"
+_PS_ENV_MUT_ALIASES = r"(?:si|ni|ri|cli|cpi|mi|rni|sp|rp|clp|cpp|mp|rnp|sc|ac|clc|del|rm|erase|cp|mv|ren|copy|move|rename)"
+_PS_ENV_ALIAS_START_PAT = (
+    rf"(?:(?:^|[;&|({{\n\r=])\s*|\s[?:]\s+|\bcmd(?:\.exe)?\b(?:[ \t]+/[a-z](?::(?:on|off))?)*[ \t]+/[ck]\s+)"
+    rf"(?:\b(?:return|throw|exit)\s+)?(?:[1-6*]?>&(?:\d+(?![0-9>])|-)[ \t]*|[1-6*]?>>?[ \t]*(?:(?:\"(?:`[^\n\r]|\"\"|[^\"`\n\r])*\"|'(?:''|[^'\n\r])*')[ \t]*|[^\s;|&\"'<>)}}]+[ \t]+))*"
+    rf"(?:(?<![>&])&(?!&)\s*|\.(?:\s+|(?=['\"])))?['\"]?{_PS_ENV_MUT_ALIASES}\b(?!-)['\"]?"
+)
+_PS_ENV_ORDER_LA = rf"(?=[^\n\r;|&}}]*\b{_GOV_ENV_VAR_PAT}\b)(?=[^\n\r;|&}}]*{_PS_ENV_PROV_PAT})"
 _GOV_ENV_TAMPER_RE = re.compile(
-    rf"(?:\$\{{?env:{_GOV_ENV_VAR_PAT}\}}?\s*=|^\s*(?:[\"']?[A-Za-z_]*\benv\s+)?{_GOV_ENV_VAR_PAT}=\S*"
-    rf"|\b(?:set(?:\s+/[ap])?|export)\s+[\"']?{_GOV_ENV_VAR_PAT}\s*="
-    rf"|\b(?:Set|New|Clear|Remove)-Item\b[^\n;|&]*\bEnv:[\\/]?{_GOV_ENV_VAR_PAT}\b"
-    rf"|(?:^|[;&|(\n\r]\s*|\bcmd(?:\.exe)?\b[^\n;|&]*/[ck]\s+)(?:si|ni|ri|cli)\b[^\n;|&]*\bEnv:[\\/]?{_GOV_ENV_VAR_PAT}\b"
-    rf"|\[(?:System\.)?Environment\]::SetEnvironmentVariable\s*\([^\n)]*{_GOV_ENV_VAR_PAT}"
-    rf"|os\.environ\s*\[[^\n\]]*{_GOV_ENV_VAR_PAT}[^\n\]]*\]\s*=|(?:del\s+os\.environ\s*\[[^\n\]]*{_GOV_ENV_VAR_PAT})"
-    rf"|os\.environ\.(?:update|setdefault|pop)\s*\([^\n]*{_GOV_ENV_VAR_PAT}|os\.(?:putenv|unsetenv)\s*\([^\n]*{_GOV_ENV_VAR_PAT})",
+    rf"(?:\$\{{?env:{_GOV_ENV_VAR_PAT}\}}?\s*=|(?:^|[\s;|&({{\"']){_GOV_ENV_VAR_PAT}=\S*"
+    rf"|\b(?:set(?![-])(?:\s+/[ap])?|export)\b[^\n\r;|&]*?(?:^|[\s\"']){_GOV_ENV_VAR_PAT}\s*="
+    rf"|\b{_PS_ENV_MUT_CMDLETS}\b{_PS_ENV_ORDER_LA}"
+    rf"|{_PS_ENV_ALIAS_START_PAT}{_PS_ENV_ORDER_LA}"
+    rf"|\b(?:cd|chdir|sl|set-location|pushd|push-location)\b[^\n\r;|&}}]*{_PS_ENV_PROV_PAT}"
+    rf"|{_PS_ENV_PSDRIVE_PAT}"
+    rf"|\bSetEnvironmentVariable\s*\([^\n\r;]*{_GOV_ENV_VAR_PAT}"
+    rf"|os\.environ\s*\[[^\n\r\]]*{_GOV_ENV_VAR_PAT}[^\n\r\]]*\]\s*=|(?:del\s+os\.environ\s*\[[^\n\r\]]*{_GOV_ENV_VAR_PAT})"
+    rf"|os\.environ\.(?:update|setdefault|pop)\s*\([^\n\r]*{_GOV_ENV_VAR_PAT}|os\.(?:putenv|unsetenv)\s*\([^\n\r]*{_GOV_ENV_VAR_PAT})",
     re.IGNORECASE,
 )
-_WIN_ENV_PERSIST_RE = re.compile(r"(?:^|[;&|(\n\r]\s*)\bsetx(?:\.exe)?\b|\breg(?:\.exe)?\s+(?:add|delete|copy|import|restore)\b[^\n;|&]*\bEnvironment\b", re.IGNORECASE)
+_WIN_ENV_PERSIST_RE = re.compile(r"(?:^|[;&|(\n\r]\s*)\bsetx(?:\.exe)?\b|\breg(?:\.exe)?\s+(?:add|delete|copy|import|restore)\b[^\n\r;|&]*\bEnvironment\b", re.IGNORECASE)
 _PS_MUTATING_VAR_CMDLETS = frozenset(("set-content", "add-content", "out-file", "set-item", "remove-item", "copy-item", "move-item", "new-item", "clear-content", "rename-item", "tee-object", "start-transcript", "saps", "start", "si", "ri", "ni", "cli", "cpi", "mi", "rni", "sc", "ac"))
 _SAFE_PS_VAR_MARKERS = ("$null", "$true", "$false", "$env:temp", "$env:tmp", "${env:temp}", "${env:tmp}")
-
-
-def _strip_quotes(raw_s: str) -> str:
-    s = raw_s.strip()
-    return s[1:-1].strip() if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"') else s
-
-
-def _lookup_home_or_la(key: str) -> str:
-    if key == "LOCALAPPDATA":
-        return os.environ.get("LOCALAPPDATA") or str(Path(os.path.expanduser("~")) / "AppData" / "Local")
-    return os.environ.get("USERPROFILE") or os.environ.get("HOME") or os.path.expanduser("~")
-
-
-def _lookup_env_placeholder(key: str) -> str:
-    if key in ("USERPROFILE", "HOME", "LOCALAPPDATA"):
-        return _lookup_home_or_la(key)
-    if key in ("WINDIR", "SYSTEMROOT"):
-        return os.environ.get(key) or os.environ.get("SystemRoot") or r"C:\Windows"
-    if key.startswith("PROGRAMFILES"):
-        return os.environ.get(key) or (r"C:\Program Files (x86)" if "X86" in key else r"C:\Program Files")
-    import tempfile
-    return os.environ.get(key) or tempfile.gettempdir()
-
-
-def _expand_sensitive_path(raw_s: str) -> str:
-    """Espande ~, %USERPROFILE%, %LOCALAPPDATA%, %WINDIR%, %PROGRAMFILES% e %TEMP%/%TMP%."""
-    cleaned = _strip_quotes(raw_s)
-    if cleaned == "~" or cleaned.startswith(("~/", "~\\")):
-        cleaned = _lookup_home_or_la("HOME") + cleaned[1:]
-    return _ENV_EXPAND_RE.sub(lambda m: _lookup_env_placeholder((m.group(1) or m.group(2) or "HOME").upper()), cleaned)

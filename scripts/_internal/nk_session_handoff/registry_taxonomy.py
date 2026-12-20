@@ -60,7 +60,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "description": "Esegue audit SAST/AppSec/DAST in sola lettura, diagnosi SBFL Ochiai e convergenza Tensor-RSI.",
         "primary_skill": "NK-Security-Auditor",
         "skills": ["NK-Security-Auditor", "NK-Oracle-Evaluator"],
-        "scripts": ["ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_loop.py", "rsi_convergence_engine.py", "nk_transcript_tools.py", "nk_appsec_doctor.py"],
+        "scripts": ["ast_guard_validator.py", "dast_sandbox_runner.py", "rsi_loop.py", "rsi_convergence_engine.py", "nk_transcript_tools.py", "nk_appsec_doctor.py", "nk_verify_engine.py"],
         "keywords": ["audit", "security", "sicurezza", "sast", "dast", "appsec", "sandbox", "stress", "oracle", "valuta", "bug", "diagnosi", "rca", "sbfl", "ochiai", "rsi", "convergenza", "ast_guard", "exploit", "vulnerabilita", "test_grid", "grid-7", "gardener", "tia"],
     },
     "DOM-05": {
@@ -68,7 +68,7 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "title": "3-Tier Memory, Runtime Telemetry, Hygiene & Documentation",
         "description": "Gestisce memoria episodica 3-Tier, sentinelle di contesto, igiene preflight e documentazione SSOT.",
         "primary_skill": "NK-Scribe-Memory", "skills": ["NK-Scribe-Memory"],
-        "scripts": ["nk_session_handoff.py", "nk_janitor.py", "quality_baseline_manager.py", "schemas/nk_ipc_contracts.py"],
+        "scripts": ["nk_session_handoff.py", "nk_janitor.py", "quality_baseline_manager.py"],
         "keywords": ["memory", "memoria", "episodic", "recall", "telemetry", "telemetria", "hud", "sentinel", "sentinella", "inning", "compliance", "sentry", "context", "preflight", "health", "baseline", "ratchet", "scribe", "documentazione", "changelog", "repo_map", "genoma", "genome", "indice", "structural_tree", "00_genome_index"],
     },
 }
@@ -78,15 +78,15 @@ NATIVE_AGENT_DOMAIN_MAP: Dict[str, str] = {
     "NK-RSI-Auditor": "DOM-04", "NK-Scribe-Agent": "DOM-05",
 }
 SKILL_PRIMARY_SCRIPTS: Dict[str, Tuple[str, ...]] = {
-    "NK-Security-Auditor": ("ast_guard_validator.py", "dast_sandbox_runner.py"),
+    "NK-Security-Auditor": ("ast_guard_validator.py", "dast_sandbox_runner.py", "nk_verify_engine.py"),
     "NK-Oracle-Evaluator": ("rsi_convergence_engine.py", "nk_transcript_tools.py", "builder_mutation_gate.py", "platform_runner.py"),
 }
 FORBIDDEN_PHANTOM_MCP_TOOLS: Tuple[str, ...] = ("call_mcp_tool", "list_resources", "read_resource")
-CRIT01_FORBIDDEN_TOOLS: Tuple[str, ...] = ("search_web", "generate_image", "invoke_subagent", "schedule", *FORBIDDEN_PHANTOM_MCP_TOOLS)
+CRIT01_FORBIDDEN_TOOLS: Tuple[str, ...] = ("search_web", "generate_image", "invoke_subagent", "define_subagent", "schedule", *FORBIDDEN_PHANTOM_MCP_TOOLS)
 _EXCLUDED_SUBPROCESS_FLAGS: Set[str] = {"--porcelain", "--tb=short", "--version", "--quiet", "--short"}
 
 _CLI_FLAG_RE = re.compile(r"^--[a-zA-Z0-9][a-zA-Z0-9_-]*$")
-_WRITE_CAPABLE_AGENT_TOOLS = {"write_file", "edit_file", "run_command", "write_to_file", "replace_file_content"}
+_WRITE_CAPABLE_AGENT_TOOLS = {"write_file", "edit_file", "run_command", "write_to_file", "replace_file_content", "multi_replace_file_content", "apply_patch", "delete_file", "bash", "powershell"}
 _SUBAGENT_CAPABLE_AGENT_TOOLS = {"invoke_subagent", "define_subagent"}
 _SKILL_STR_KEYS = ("name", "description", "version", "thinking_level", "nk_tas_audit", "domain_id", "sector", "role_identity", "native_subagent", "dashboard_node", "default_mode")
 _SKILL_BOOL_KEYS = ("enable_mcp_tools", "read_only", "repo_map_budget_exempt")
@@ -194,8 +194,9 @@ def parse_native_agent_metadata_impl(content: str) -> Dict[str, Any]:
         "name": "", "description": "", "domain_id": "", "enable_write_tools": False,
         "enable_subagent_tools": False, "enable_mcp_tools": False, "tools": [],
     }
-    fm_m = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", content, re.DOTALL)
-    block = fm_m.group(1) if fm_m else content[:800]
+    if not (fm_m := re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", content, re.DOTALL)):
+        return meta
+    block = fm_m.group(1)
     _parse_agent_yaml_lines(block, meta)
     if not meta["tools"] and (tm := re.search(r"(?ms)^\s*tools\s*:\s*\[([^\]]*)\]", block)):
         meta["tools"] = _parse_inline_list(f"[{tm.group(1)}]")
@@ -284,7 +285,7 @@ def _collect_internal_script_flags(tree: ast.AST, script_path: Path) -> Set[str]
 def _extract_script_ast_info(tree: ast.AST, script_path: Path) -> Tuple[str, str, Set[str], List[str]]:
     desc, dom_id = f"Modulo operativo {script_path.name}.", ""
     classes = collect_exported_class_names(tree, script_path)
-    if (doc := ast.get_docstring(tree)):
+    if isinstance(tree, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef, ast.Module)) and (doc := ast.get_docstring(tree)):
         if (dm := _DOMAIN_DOC_RE.search(doc)):
             dom_id = dm.group(1).upper()
         for dl in doc.splitlines():
@@ -312,7 +313,7 @@ def extract_script_metadata_impl(
     raw_bytes = script_path.read_bytes().replace(b"\r\n", b"\n")
     _hcache[ckey] = hashlib.sha256(raw_bytes).hexdigest()
     source = raw_bytes.decode("utf-8", errors="replace")
-    desc, dom_id, flags, classes = f"Modulo operativo {script_path.name}.", "", set(), []
+    desc, dom_id, flags, classes = f"Modulo operativo {script_path.name}.", "", set(), []  # type: str, str, Set[str], List[str]
     try:
         tree = ast.parse(source, filename=script_path.name)
         desc, dom_id, flags, classes = _extract_script_ast_info(tree, script_path)

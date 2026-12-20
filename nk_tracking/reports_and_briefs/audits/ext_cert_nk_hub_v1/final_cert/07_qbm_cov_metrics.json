@@ -1,0 +1,20 @@
+{
+  "status": "FAIL",
+  "passed": false,
+  "dry_run": false,
+  "lane_id": "",
+  "true_branch_coverage_pct": 86.21,
+  "statement_coverage_pct": 92.41,
+  "combined_coverage_pct": 90.62,
+  "unit_tests_total": 1100,
+  "unit_tests_passed": 1100,
+  "failed_tests": 0,
+  "report_signature": {
+    "version": "v1",
+    "domain": "cov",
+    "repo_hash12": "57f37b568efc",
+    "staging_manifest_sha256": "",
+    "issued_at": 1797741164.3526137,
+    "hmac_sha256": "725827d4024ad6f3a0e296bfc674c1ecddaab91df013885bc374e6070f3c3e5d"
+  }
+}

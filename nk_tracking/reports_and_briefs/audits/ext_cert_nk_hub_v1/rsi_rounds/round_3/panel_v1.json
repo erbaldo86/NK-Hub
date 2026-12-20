@@ -1,0 +1,97 @@
+{
+  "verifier": "Round 3 Blind Verifier A (Security & Edge-Case Lens, forward order)",
+  "files_reviewed": 15,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 180,
+      "category": "security",
+      "description": "classify_non_tier_a_path(is_hub=True) returns None (TIER_A) for _is_hub_tier_a_rel(p) before checking _TIER_NON_A_DIR_SEGS (line 182), letting sensitive segments like scripts, .agents, .git, holdout, evals, auth, prisma, migrations, deploy, security, rbac, or middleware inside docs/, nk_docs_and_setup/, nk_tracking/reports/, or nk_tracking/anchor/ downgrade to TIER_A and pass fast-track eligibility. Additionally, line 33 puts nk_tracking/anchor/ in _HUB_TIER_A_PREFIXES while intent_track_classifier.py:87 classifies nk_tracking/anchor/ as TIER_C.",
+      "evidence": "validator_routing.py:33 `_HUB_TIER_A_PREFIXES = (\"docs/\", \"nk_docs_and_setup/\", \"nk_tracking/reports/\", \"nk_tracking/anchor/\")`; line 180 `if is_hub and _is_hub_tier_a_rel(p) and not any(s in (\"oracle_holdout\", \"commit_train\", \"tensor_sessions\", \"benchmark_suite\", \"audits\") for s in segs): return None` precedes line 182 `if any(s in _TIER_NON_A_DIR_SEGS for s in segs): return \"TIER_C\"`."
+    },
+    {
+      "id": "V-02",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 145,
+      "category": "security",
+      "description": "On Windows, _copy_filtered_workspace uses shutil.copytree(..., symlinks=True) and _strip_sandbox_secrets (lines 153, 160) only checks Path.is_symlink(), without calling is_reparse_entry(). Python's is_symlink()/os.path.islink() returns False for NTFS directory junctions (IO_REPARSE_TAG_MOUNT_POINT), so a junction inside project_root pointing to an external directory is recursively copied into the sandbox workspace and missed during secret stripping.",
+      "evidence": "prover_sandbox.py:145 `shutil.copytree(root, ws_dir, symlinks=True, ignore=_ignore_copy_entries, dirs_exist_ok=True)`; line 153 `d.lower() in _SKIP_COPY_DIRS or (Path(dp) / d).is_symlink()`; line 160 `_is_secret_or_startup_file(fn) or (Path(dp) / fn).is_symlink()`."
+    },
+    {
+      "id": "V-03",
+      "severity": "P1",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "line": 524,
+      "category": "security",
+      "description": "_resolve_adr_scripts_dir prioritizes root/scripts over the trusted hub_engine directory whenever _has_hub_markers(real_rp) returns True (which triggers on any repo containing an empty tests/evals/ or nk_tracking/oracle_holdout/ directory, line 427). _classify_decisions_md_tier (lines 564-567) then imports adr_engine from that directory, allowing an untrusted repo with a marker dir and scripts/adr_engine.py to execute arbitrary code during tier classification.",
+      "evidence": "tier_classifier.py:524-532 appends `root_scripts` before `hub_engine` if `_has_hub_markers(real_rp)` passes; line 564-567 runs `sys.path.append(str(s_dir))` and `importlib.import_module(\"adr_engine\")`."
+    },
+    {
+      "id": "V-04",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+      "line": 367,
+      "category": "logic",
+      "description": "_is_tier_b_path(p) calls classify_non_tier_a_path(p) without forwarding is_hub=is_hub. Combined with V-01, a Hub path such as nk_tracking/reports/tests/test_x.py gets None from _is_tier_c_path(..., is_hub=True) and \"TIER_C\" (not \"TIER_B\") from classify_non_tier_a_path(..., is_hub=False) because \"nk_tracking\" is in _TIER_NON_A_DIR_SEGS, so _is_tier_b_path returns False and _estimate_effective_tier downgrades it to TIER_A.",
+      "evidence": "intent_track_classifier.py:367 `return p.startswith(\"tests/\") or classify_non_tier_a_path(p) == \"TIER_B\"` vs line 365 `classify_non_tier_a_path(p, is_hub=is_hub) == \"TIER_C\"`."
+    },
+    {
+      "id": "V-05",
+      "severity": "P1",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 911,
+      "category": "logic",
+      "description": "In run_opengrep_scan, if an earlier chunk returns FAIL with findings and a subsequent chunk raises OSError or subprocess.TimeoutExpired, line 911 returns status=\"UNVERIFIED\", executed=False, passed=None instead of FAIL, discarding the blocking FAIL precedence enforced at lines 916-917.",
+      "evidence": "appsec_engine.py:910-911 `except (OSError, subprocess.TimeoutExpired) as exc: return _opengrep_base_payload(\"UNVERIFIED\", executed=False, passed=None, findings=all_findings, reason=type(exc).__name__)` contradicts lines 916-917 `if \"FAIL\" in statuses: return _opengrep_base_payload(\"FAIL\", ...)`."
+    },
+    {
+      "id": "V-06",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 372,
+      "category": "logic",
+      "description": "In _apply_disprover_decision, a DISPROVED verdict with confidence below threshold unconditionally promotes the candidate to VERIFIED_STATIC without checking whether the candidate's own confidence meets threshold. In contrast, invalid disprover status (line 380) and missing disprover verdict (line 385) both reject candidates whose confidence is below threshold.",
+      "evidence": "lens_panel.py:368-373 `if dstat == \"DISPROVED\": if dconf >= threshold: ... return False, it; it.update(status=\"VERIFIED_STATIC\", disprover_confidence=dconf, disprover_note=\"low_confidence_disprover\"); return True, it`."
+    },
+    {
+      "id": "V-07",
+      "severity": "P2",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 521,
+      "category": "logic",
+      "description": "In is_verified_fix_handoff_fast_track_eligible, ws_is_locale is computed as `ws_ok and ws_app is not None`, which makes `is_hub=(ws_is_locale is False)` evaluate to True on line 210 for any workspace root that is neither Hub nor under NK Proget/Locale/<app>/ (e.g. a generic external directory or empty workspace_root). Hub-only paths like nk_tracking/reports/*.md and nk_genome/patch_notes.md are thus treated as TIER_A outside Hub.",
+      "evidence": "validator_routing.py:520-521 `ws_ok, ws_app, _, ws_res = _inspect_ws_root(workspace_root); ws_is_locale = ws_ok and ws_app is not None` passed into line 210 `classify_non_tier_a_path(rel_p, is_hub=(ws_is_locale is False))`."
+    },
+    {
+      "id": "V-08",
+      "severity": "P2",
+      "file": "scripts/nk_verify_engine.py",
+      "line": 116,
+      "category": "logic",
+      "description": "When --base-ref is used without --diff-file, _resolve_changes now includes untracked files in `files` (lines 107-113), but `diff_text` still comes solely from `git diff --no-ext-diff --no-textconv <ref> --`, omitting all untracked files from M1 diff coverage and lens diff prompts.",
+      "evidence": "nk_verify_engine.py:107 `untracked = _git_out(root, (\"-c\", \"core.quotepath=false\", \"ls-files\", \"--others\", \"--exclude-standard\"))` vs line 116 `diff_text = _git_out(root, (\"-c\", \"core.quotepath=false\", \"diff\", \"--no-ext-diff\", \"--no-textconv\", ref, \"--\"))`."
+    },
+    {
+      "id": "V-09",
+      "severity": "P2",
+      "file": "scripts/nk_verify_engine.py",
+      "line": 367,
+      "category": "logic",
+      "description": "_exit_code_for_mode returns 0 for --run-deterministic even when scope_coverage is \"UNVERIFIED\", executed_tools is empty (e.g. nonexistent --root), or sarif_verified_density is 0.0, as long as critical_count/high_count are 0 and truncated is False. By contrast, --finalize returns exit code 1 on UNVERIFIED.",
+      "evidence": "nk_verify_engine.py:363-367 `return 1 if (int(sarif.get(\"critical_count\", 0) or 0) > 0 or int(sarif.get(\"high_count\", 0) or 0) > 0 or bool(sarif.get(\"truncated\"))) else 0`."
+    },
+    {
+      "id": "V-10",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+      "line": 44,
+      "category": "security",
+      "description": "_WRITE_VERB_RE lists Italian mutation verbs (copia, sposta, resetta, pulisci) and PowerShell cmdlets (copy-item, move-item, clear-content) plus mv/cp, but omits common English mutation verbs/tools (copy, move, reset, clean, promote, chown, robocopy, xcopy, mklink), letting prompts such as \"/validate and promote staging\" or \"/validate and move files\" pass is_validator_cleanroom_prompt.",
+      "evidence": "validator_cleanroom_guard.py:44-47 includes `write|edit|fix|patch|delete|create|update|remove|...|mv|cp|touch|chmod|truncate|...` without `copy|move|reset|clean|promote|chown|robocopy|xcopy|mklink`."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

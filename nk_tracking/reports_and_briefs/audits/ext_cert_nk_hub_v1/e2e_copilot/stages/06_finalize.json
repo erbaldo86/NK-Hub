@@ -1,0 +1,1272 @@
+{
+  "audit_id": "ext_cert_e2e_copilot",
+  "audit_dir": "C:\\Antigravity\\NK Proget\\Locale\\NK-Addon-Copilot\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_e2e_copilot",
+  "files": {
+    "audit_sarif": "C:\\Antigravity\\NK Proget\\Locale\\NK-Addon-Copilot\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_e2e_copilot\\audit_sarif.json",
+    "audit_report": "C:\\Antigravity\\NK Proget\\Locale\\NK-Addon-Copilot\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_e2e_copilot\\audit_report.md",
+    "fix_handoff": "C:\\Antigravity\\NK Proget\\Locale\\NK-Addon-Copilot\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_e2e_copilot\\fix_handoff.json"
+  },
+  "payload_sha256": "9748e5731217f570daceddc00d210e94873274fd4daec62cec535b052731ef41",
+  "handoff": {
+    "schema_version": "nk_verify_handoff.v1",
+    "audit_id": "ext_cert_e2e_copilot",
+    "verdict": "FAIL",
+    "generated_at": "2026-12-20T04:12:32.578666Z",
+    "verified_findings": [
+      {
+        "id": "arg-type",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "src_app/bandi_ai_router.py",
+        "line": 107,
+        "title": "Argument 1 to \"settle_quota\" of \"GatewayQuotaClient\" has incompatible type \"BandiAiAuthContext\"; expected \"Slot5AuthContext\"",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4025",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "anyio: ### Impact Services using internationalized (non-ASCII) domain names are potentially vulnerable to TLS connections made from AnyIO's `connect_tcp()` or directly via `TLSStream.wrap()` where the connection has (through other means) be",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4024",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "anyio: ### Impact AnyIO starts process-pool workers with stderr connected to a pipe but never drains that pipe. The worker redirects stdin and stdout to /dev/null to protect its protocol, but does not redirect stderr even though the documen",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4320",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "certifi: Certifi versions before 2026.10.18 include the `emSign ECC Root CA - G3` root certificate in their bundled CA store. Eight eMudhra intermediate CA certificates that chain to this root have compromised private keys and the CA has re",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3554",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "cryptography: ### Summary If an intermediate constrained CA permits the DNS name `foo.example.com`, and the leaf certificate has a wildcard in its DNS SAN of `*.example.com`, python-cryptography's verifier accepts which allows escaping outs",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3552",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "cryptography: ### Summary  `pkcs7_decrypt_der`, `pkcs7_decrypt_pem`, and `pkcs7_decrypt_smime` reported the outcome of decrypting a `RecipientInfo`'s `encryptedKey` in several distinguishable ways, one of which disclosed the exact length re",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3553",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "cryptography: ### Summary When resolving invalid certificate chains that include duplicate copies of self-signed certificates, the processing recursively invokes the same candidate, leading to an exponential blowup. Although the limitation ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3444",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "httplib2: httplib2 is a comprehensive HTTP client library for Python. Prior to 0.32.0, httplib2 performs unbounded decompression of HTTP response bodies encoded with Content-Encoding: gzip or deflate in _decompressContent in httplib2/init.p",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3483",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, the deprecated WebSocket server transport (`mcp.server.websocket.websocket_server`) accepted the WebSocket handshake without applying any `Host` or `Origin` header validation. The `TransportSecuritySet",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-59951",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, a Streamable HTTP server in stateful mode (the default) never reclaimed session state:  - sessions did not expire; - a client `DELETE` ended the session but left its entry registered; - a session whose",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-116685",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, the SDK's Streamable HTTP and SSE client transports followed HTTP redirects to any host. If the configured MCP endpoint answered with a redirect to a different origin:  - custom headers set on the clie",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-116684",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, the SDK's server-side bearer authentication had no way to check that a token was issued for your server (its audience). Where one authorization server issues tokens for several services, a valid token ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-116686",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, when a connected MCP server declared an `outputSchema` for a tool, the SDK's client validated each `call_tool` result with `jsonschema`'s default resolver, which fetches any `$ref` it cannot resolve lo",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-115563",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "mcp: ### Summary In affected versions, the SDK's OAuth client support (`mcp.client.auth`) let the MCP server a client connected to decide where the client's OAuth credentials were sent:  - the authorization server metadata `issuer` was not ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4114",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "oauthlib: ## Summary  A timing side-channel vulnerability exists in the PKCE (RFC 7636) implementation  of the Authorization Code Grant flow. The `code_challenge_method_plain` function  uses Python's standard `==` operator for string compar",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-49272",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "oauthlib: ### Summary A call to the token endpoint with a grant type of `\"urn:ietf:params:oauth:grant-type:device_code\"` and a bogus `device_code` is able to get a bearer token as long as they know a valid client ID enabled for the device w",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4327",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's P;2L and P;4L raw decoders can read past the end of an input buffer. ImagingRawDecode calculates a packed-pixel row size, while the unpackers read separately padded bit p",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4328",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. From 11.3.0 until 13.0.0, Pillow has a heap use-after-free when libtiff rejects a tag while encoding TIFF data to an in-memory buffer. When an application saves attacker-influenced TIFF tags to By",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4326",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's rank-based filters can dereference invalid image storage for a zero-size image. ImagingExpand() allocates a non-empty output and then faults while replicating edges by re",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4339",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. From 11.0.0 until 13.0.0, multi-frame loaders can retain an ImagingCore allocation created for a narrow frame mode while a later frame of the same dimensions changes the logical mode and decoder t",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4340",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, PILfont text-width accumulation in src/_imaging.c checks positive glyph advances against INT_MAX but does not check negative advances against INT_MIN. Repeating a signed 16-bit ad",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4343",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0 on Windows, src/PIL/WmfImagePlugin.py passes unchecked 32-bit WMF or EMF dimensions to the native drawwmf handler in src/display.c. The handler sizes a DIB allocation from 16-bit-t",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4334",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's TIFF encoder can read beyond a ColorMap buffer when retained TIFF metadata has a plane size inconsistent with BitsPerSample. A small TIFF can be opened normally and then ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4337",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, MpoImageFile.seek() and DcxImageFile.seek() reparse later MPO or DCX frames and replace self._size without rerunning Image._decompression_bomb_check(). A crafted multi-frame image",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4341",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, the TarIO initializer in src/PIL/TarIO.py accepts a negative octal member size and computes a backward seek that returns to the same 512-byte header. When the requested member nam",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4330",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's FlashPix JPEG-tile decoder can write decoded scanlines beyond the allocated tile buffer. FlashPix (FPX) JPEG decoding selects raw mode LA with two bytes per pixel, while ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4338",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, SpiderImageFile.seek() in src/PIL/SpiderImagePlugin.py reparses a later SPIDER stack frame and replaces self._size without rerunning Image._decompression_bomb_check(). A tiny file",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4335",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's XBM header parser is vulnerable to regular-expression denial of service. In XbmImageFile._open, when an application calls Image.open() on a small crafted XBM file, XbmIma",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4336",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. From 11.2.1 until 13.0.0, Arrow export assumes that an image's rows are tightly contiguous and exports from im->blocks[0].ptr even when PILLOW_ALIGNMENT makes aligned_linesize include row padding ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4331",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow can double free image memory when ImagingScaleAffine encounters a selective allocation failure. The affected fast path handles Transform.EXTENT or pure scale-and-translate ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4332",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's JPEG decoder can write a full-width scanline into a buffer sized for a requested draft scale. ImagingJpegDecode does not verify libjpeg's actual output width and componen",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4329",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's ImageMorph.MorphOp.apply() can access memory before a row buffer for a zero-width image. PPM and PGM input can create an image with width zero, and the native morphology ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4333",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. From 12.0.0 until 13.0.0, Pillow's Image.merge() can dereference a null image8 plane. Validation skips the first input band, allowing a 32-bit integer or floating-point image backed by image32 sto",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4342",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. From 11.0.0 until 13.0.0, Exif.load() in src/PIL/Image.py repeatedly slices the remaining EXIF data while it begins with the six-byte Exif header. src/PIL/PngImagePlugin.py accepts an uncapped PNG",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4363",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: Pillow is a Python imaging library. In versions through 12.3.0, the libtiff TIFF encoder can pass arguments to  TIFFSetField()  that do not match libtiff’s definition of the corresponding tag. When an application saves attacker-cont",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112895",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary When an application appends to an existing PDF with `Image.save(..., format=\"PDF\", append=True)`, Pillow parses that file with `PdfParser`. Two recursive parsers have no effective bound. `linearize_page_tree` follows `/K",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112400",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ GIF seek keeps rejected size after DecompressionBombError, allowing DoS Location: src/PIL/GifImagePlugin.py:293  in GifImageFile._seek() Commit:   a707",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112897",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ TiffDecode returns uninitialized memory as pixels for short JPEG strips Location: src/libImaging/TiffDecode.c:554  in _decodeStrip() Commit:   a707c6b2",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112395",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary  Pillow's libImaging `_decodeTile` decoder, used to decode tiled TIFF images, allocates a per-tile buffer using `realloc(state->buffer, TIFFTileSize(tiff))`. After each `TIFFReadTile` it then iterates `tile_y` from 0 up ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112404",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ OOB read in TiffDecode.c tile and RGBA paths leaks heap memory into pixels Location: src/libImaging/TiffDecode.c:483  in _decodeTile() Commit:   a707c6",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112899",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ EPS load(scale) lets Ghostscript render past the decompression bomb limit Location: src/PIL/EpsImagePlugin.py:92  in Ghostscript() Commit:   a707c6b21c",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112900",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary `PIL.EpsImagePlugin.Ghostscript()` builds the Ghostscript command line using the input file path (`fp.name`) **without sanitization**, placing it at `-f <infile>`. A filename beginning with `-` is interpreted by Ghostscr",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112893",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary When text is drawn with a non-zero stroke width, Pillow creates a FreeType stroker and then loads each glyph. If `FT_Load_Glyph` fails for a glyph, the cleanup path calls `FT_Done_Glyph` on the `glyph` variable. That var",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112891",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: On Pillow 12.3.0 and upstream `main` (`ad277e2761b489681e71b51e91367d46b0ceabb9`), a GIF with a long comment makes `_get_global_header()` copy portions of the comment repeatedly when saving, including comments carried over from untr",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112390",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Infinite loop in MIC n_frames when the embedded TIFF has 3+ IFDs Location: src/PIL/MicImagePlugin.py:86  in MicImageFile.tell() Commit:   a707c6b21c313",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112401",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Quadratic GIF comment concatenation allows DoS in Image.open() Location: src/PIL/GifImagePlugin.py:266  in GifImageFile._seek() Commit:   a707c6b21c313",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112391",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary `PdfParser`'s `get_value()` can recurse without any limit and crash with an uncaught `RecursionError`. It is reachable through `Image.save(im, fp=<pdf>, format=\"PDF\", append=True)` when the existing PDF file is attacker-",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112894",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Quadratic-time DoS in PDF save_all (PdfParser.next_object_id) Location: src/PIL/PdfParser.py:629  in next_object_id() Commit:   a707c6b21c313880d0771e5",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112406",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Infinite loop in PdfParser.rewrite_pages on page tree Parent cycle Location: src/PIL/PdfParser.py:505  in PdfParser.rewrite_pages() Commit:   a707c6b21",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112399",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ APNG background disposal allocates full canvas before decompression bomb check Location: src/PIL/PngImagePlugin.py:1000  in PngImageFile._seek() Commit",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112892",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary The MSP RLE decoder expands run-length data into an in-memory buffer with no cap tied to the declared image size. A small file that passes the pixel-count check can force hundreds of megabytes or more of allocation when ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-112393",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Heap buffer overflow in _tiffWriteProc when saving TIFF to BytesIO Location: src/libImaging/TiffDecode.c:94  in _tiffWriteProc() Commit:   a707c6b21c31",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-96638",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ## Summary BmpRleDecoder can be forced to allocate gigabytes of memory from a kilobyte-sized crafted BMP file via unbounded growth in the delta escape and absolute mode branches.  ## Affected versions All versions up to and includin",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-96640",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary Pillow's documented PDF append path can spend disproportionate CPU time on a compact malformed PDF page tree.  An attacker who can supply an existing PDF to an application that appends an image with `Image.save(..., form",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-96778",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ Heap buffer overflow writing JPEG comment after ICC profile fills buffer Location: src/libImaging/JpegEncode.c:330  in ImagingJpegEncode() Commit:   a7",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "GHSA-78g4-xqwv-q3g8",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ### Summary  Every Pillow wheel from 11.1.0 onward bundles a libopenjp2 containing a heap-buffer-overflow **write** that is fixed upstream on master but has never appeared in an OpenJPEG release. See https://osv.dev/vulnerability/OS",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-128067",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ ANT-2026-CS7N494P  [high]  CWE-787  memory-safety Heap buffer overflow saving TIFF with libtiff when tags override image size Location: src/libImaging/",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-128066",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pillow: ``` ============================================================================ ANT-2026-D7STJUWL  [medium]  CWE-770  dos Memory DoS in TIFF and EXIF IFD parsing via overlapping tag data Location: src/PIL/TiffImagePlugin.py:927  in",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-196",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pip: pip would treat console_scripts and gui_scripts as paths instead of file names without sanitizing the resolved absolute path to the installation directory, leading to entry points being installed outside the installation directory.",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3721",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pip: pip would incorrectly handle doubly-encoded package URLs from indexes allowing for files to be installed to arbitrary locations on disk even when installing wheels.     This vulnerability requires downloading or installing a package fr",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3456",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ### Impact The BER/CER/DER decoders process OBJECT IDENTIFIER and RELATIVE-OID values in quadratic time relative to the number of arcs. A small crafted payload (tens of kilobytes) containing an OID with many arcs consumes seconds of",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3457",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ### Impact The univ.Real type converted its (mantissa, base, exponent) value to a Python float using exact big-integer exponentiation. A BER/CER/DER-encoded REAL value only a few bytes long can carry a very large exponent, causing t",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3455",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: pyasn1 is a generic ASN.1 library for Python. Prior to 0.6.4, the BER decoder shared by the CER and DER codecs parses long-form tags by accumulating continuation octets without an upper bound on the tag ID size, allowing a crafted i",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119196",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ## Summary  In pyasn1 through 0.6.4, decoding a constructed BIT STRING with many fragments repeatedly shifts and copies the entire value accumulated so far. For fixed-size fragments, CPU time grows quadratically with the encoded inp",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119194",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ### Summary  When an application decodes attacker-controlled BER, CER, or DER data without an ASN.1 schema, a container with many distinct long tag IDs can cause quadratic CPU use. Repeated inputs can exhaust CPU and reduce service ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119197",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ## Summary  In pyasn1 0.6.4 and earlier, decoding a binary-encoded ASN.1 REAL with a large mantissa can consume CPU time quadratic in the mantissa length. The BER, CER, and DER decoders all use the affected `RealPayloadDecoder`. An ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119195",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyasn1: ## Summary  In pyasn1 0.6.4 and earlier, decoding a constructed OCTET STRING or character string made of many fragments can spend disproportionate CPU time repeatedly copying the accumulated value. A separate indefinite-length `ANY`",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-58203",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pydantic-settings: ### Summary  `NestedSecretsSettingsSource` reads secret values from files in a configured `secrets_dir`. When `secrets_nested_subdir=True`, a directory entry inside `secrets_dir` that is a symbolic link pointing **outside",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4145",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: **Prerequisites** (both conditions must hold; both are deployment properties, not attacker-controlled at request time):  - The `jwt.decode` allow-list mixes an HMAC algorithm with an asymmetric one, e.g. `algorithms=[\"ES256\", \"HS256\"",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4146",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  `PyJWT.decode()`/`decode_complete()` mutates a caller-supplied `options` dict in place whenever `verify_signature` is falsy, adding `verify_exp`/`verify_nbf`/`verify_iat`/`verify_aud`/`verify_iss`/`verify_sub`/`verify_jt",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4149",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  `HMACAlgorithm.prepare_key` blocks asymmetric keys from being used as HMAC secrets by searching for text markers only. It looks for `-----BEGIN` and for an `ssh-` prefix. The same key in DER form is binary ASN.1 and has ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4152",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ## Summary  A malformed RSA JWK inside a JWK Set aborts parsing of the entire set instead of being skipped, because `RSAAlgorithm.from_jwk` can raise a plain `ValueError` that isn't caught by `PyJWKSet`'s per-key error-skipping logic",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4144",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  PyJWT 2.13.0 `PyJWKClient` followed HTTP redirects while fetching a JWKS, without validating the redirect destination. A configured trusted endpoint could therefore redirect the client to a different host.  ### Impact  W",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4143",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  A service that verifies HS256 tokens using an empty oct JWK through PyJWK, including a PyJWK obtained from PyJWKSet, can therefore accept attacker-generated tokens as authenticated.  PyJWT 2.13.0 rejects an empty HMAC ke",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4148",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary There is a Re-DoS vulnerability in the `is_pem_format` function which results in a intesive CPU usage if an attacker is been able to provide a custom certificate.   ### Details The problem is that the lazy quantifier `.+?",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4140",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: Summary CVE-2026-48524 (GHSA-fhv5-28vv-h8m8, \"PyJWKClient unbounded JWKS endpoint requests via attacker-controlled kid values (DoS)\") was fixed in 2.13.0 by stopping fetch_data() from clearing the cache on a fetch error. That closed ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4141",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ## Summary  `PyJWKClient.get_signing_key_from_jwt(token)` — the first step of the JWKS verification flow documented in `docs/usage.rst` — must decode a token's payload before its signature can be checked, via `jwt.api_jwt.decode_comp",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4147",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ## Summary  PyJWT 2.13.0 accepts compact JWS signature segments containing characters that are not in the Base64URL alphabet. Appending `!!!!` to a valid signature does not change the decoded signature bytes or authenticated claims, ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4151",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  PyJWT 2.13.0 contains an incomplete defense against algorithm confusion when an application mixes symmetric and asymmetric algorithms in one verification path. A public RSA, EC, or OKP JWK can be accepted as an HMAC secr",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4150",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ## Affected Package  - **Package**: PyJWT (`pyjwt` on PyPI) - **Repository**: https://www.google.com/url?q=https://github.com/jpadilla/pyjwt&source=gmail&ust=1781794518474000&sa=E - **Affected version**: 2.13.0 - **Vulnerability clas",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4142",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ## Package  pyjwt (PyPI)  ## Affected versions  tested & verified on: 2.13.0. Every version whose `PyJWS._load()` translates only `ValueError` is affected  ## Description  `PyJWS._looad()` (`jwt/api_jws.py:337`) splits the compact to",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4183",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: PyJWT is a Python implementation of JSON Web Token standards. From 2.1.0 until 2.15.0, PyJWT OKPAlgorithm.from_jwk in  jwt/algorithms.py is affected because private-JWK import path does not compare the public key derived from d with ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "GHSA-pxh4-856f-4h89",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pyjwt: ### Summary  `HMACAlgorithm.from_jwk` accepts a symmetric (`kty=oct`) JWK whose `k` value is the empty string and returns a zero-length key without raising. When a token is then verified with that key object (a `PyJWK`, or a `PyJWK` ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3656",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires parsing the font width entries of a font with unusually large values, for example during tex",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3655",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/ToUnicode` entry of a font with unusually large values, for example during text extraction.  ###",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3912",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires a call to `read_until_whitespace` with an input which does not have whitespace for a long time.  ### Patches This has been",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3910",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires accessing the outlines of a document with either lots of entries or nested outlines with lon",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3911",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires extracting the text of a page with lots of XForm objects, where some of them might be re-use",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-3913",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires a (usually writing) code path where `TreeObject.insert_child` is involved.  ### Patches  This has been fixed in [pypdf",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4153",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires reading a PDF document with long indirect object headers, not terminated by whitespace.  ### Patches  This has been fixed",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4154",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/ToUnicode` entry of a font with unusually large values, for example during text extraction.  ###",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4160",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing the page labels of a document with large alphabetical labels.  ### Patches  This has been fixed in [",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4159",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires accessing the embedded files through the dictionary-based API.  ### Patches  This has been fixed in [pypdf==6.19.0](https",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4156",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires a partially malformed `/FlateDecode` stream, where the byte-by-byte decompression is used.  ### Patches  This has been fi",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4155",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/Widths` entry of a TrueType or Type1 fonts with unusually large values, for example during text ",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4158",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing the page labels of a document with large Roman numerals.  ### Patches  This has been fixed in [pypdf",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4157",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires updating form field values with flattening enabled, which triggers appearance stream generation.  ### Patches  This has b",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113792",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires calling `find_outline_item` on a `PdfWriter`.  ### Patches  This has been fixed in [pypdf==6.20.1](https://github.com/",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113795",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing any stream with a large amount of filters or multiple filters which pass around large amounts of dat",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113793",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires removing an object from a tree, for example an outline item.  ### Patches  This has been fixed in [pypdf==6.20.1](http",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113794",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires an incomplete file which ends inside the xref table.  ### Patches  This has been fixed in [pypdf==6.20.0](https://gith",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113786",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to arbitrary image parsers being called. This requires loading an image which claims to use the `/DCTDecode` filter (JPEG data).  Users which do not have",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113791",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing content streams with many small operations.  ### Patches  This has been fixed in [pypdf==6.21.0](https://git",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113790",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing arrays and/or dictionaries with lots of elements.  ### Patches  This has been fixed in [pypdf==6.21.0](https",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-113789",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage and/or long runtimes. This requires retrieving the form fields of a document.  ### Patches  This has been fixed in [pypdf==6.21.0](",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-115572",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires loading relevant parts of a file (like their pages) where the same, but non-existent indirect object is referenced multip",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-115585",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires cross-reference streams with repeated malformed cross-reference streams.  ### Patches  This has been fixed in [pypdf==6.2",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-115580",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires opening a file with large/wrong upper limits in the xref table.  ### Patches  This has been fixed in [pypdf==6.21.2](http",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119208",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large runtimes/memory usage. This requires accessing the page count of an encrypted PDF file, which itself declares a wrong `/Count` value.  ### Patch",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119206",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large runtimes. This requires retrieving the page labels of a file.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com/py-pdf/pyp",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119209",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires opening a file with cross-reference streams.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119207",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires loading an invalid dictionary.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com/py-pdf/pypdf/",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119203",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires opening an incomplete file without a `trailer`.  ### Patches  This has been fixed in [pypdf==6.21.4](https://github.co",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119205",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires cloning/duplicating a `DictionaryObject`.  ### Patches  This has been fixed in [pypdf==6.21.4](https://github.com/py-p",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-119204",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing the page tree with many shared resources.  ### Patches  This has been fixed in [pypdf==6.21.4](https://githu",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-126192",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "soupsieve: ## Summary  Matching a selector that puts a general-sibling combinator inside `:has()`, such as `div:has(a ~ b)`, against untrusted HTML runs in O(n²) time in the number of sibling elements. A single small document with a few tho",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-126190",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "soupsieve: ## Summary  Matching a selector that uses the descendant combinator (`a b`) takes time that grows polynomially with how deeply the document is nested, and each extra descendant combinator in the selector raises the degree by one.",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-126193",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "soupsieve: ## Summary  The Soup Sieve CSS selector parser recurses once per level of nested pseudo-class selector (`:is()`, `:not()`, `:where()`, `:has()`) without any limit on nesting depth. An unauthenticated attacker who can supply a CSS",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "CVE-2026-126191",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "soupsieve: ### Summary The IDENTIFIER/CSS_ESCAPES regex (css_parser.py:119-124) exhibits exponential backtracking on a run of ambiguous digit-escapes (`\\9`) in an attribute-name or tag position of an otherwise well-formed selector. It fires",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-249",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "starlette: ### Summary `request.form()` accepts `max_fields` and `max_part_size` to bound resource consumption while parsing form data. These limits are enforced for `multipart/form-data`, but silently ignored for `application/x-www-form-ur",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-248",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "starlette: ### Summary  In affected versions, the HTTP request path is not validated before being used to reconstruct `request.url`. Because `request.url` is rebuilt by concatenating `{scheme}://{host}{path}` and re-parsing the result, a pa",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4177",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "urllib3: ## Impact  urllib3's [streaming API](https://urllib3.readthedocs.io/en/2.7.0/advanced-usage.html#streaming-and-i-o) is designed for efficiently handling large HTTP responses by reading the content in chunks, rather than loading the",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4176",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "urllib3: ### Impact  urllib3's streaming API is designed for the efficient handling of large HTTP responses by reading content in chunks instead of loading the entire response body into memory at once.  urllib3 can decompress response bodie",
+        "evidence": "",
+        "repro_hint": ""
+      },
+      {
+        "id": "PYSEC-2026-4175",
+        "severity": "P1",
+        "status": "VERIFIED_STATIC",
+        "file": "requirements.txt",
+        "line": 1,
+        "title": "urllib3: ## Impact  urllib3 supports configuring TLS independently for an HTTPS proxy and the target server.  `proxy_ssl_context`, `proxy_assert_hostname`, and `proxy_assert_fingerprint` configure the TLS connection to the proxy. `ssl_conte",
+        "evidence": "",
+        "repro_hint": ""
+      }
+    ],
+    "metrics": {
+      "diff_coverage_pct": null,
+      "diff_mutation_kill_rate": null,
+      "blast_radius_risk": "CRITICAL",
+      "sarif_verified_density": 0.875,
+      "deterministic_score_10": 0.0,
+      "executable_proof_rate": 0.5,
+      "disprover_fp_rejection_rate": 0.137,
+      "calibration_f2_score": null,
+      "audit_score_10": 0.0,
+      "findings_count": 124
+    },
+    "write_prompt_snippet": "Applica correzioni minime per l'audit ext_cert_e2e_copilot (esito FAIL).\nTratta solo i rilievi confermati elencati sotto.\n- [P1/VERIFIED_STATIC] arg-type (src_app/bandi_ai_router.py:107): Argument 1 to \"settle_quota\" of \"GatewayQuotaClient\" has incompatible type \"BandiAiAuthContext\"; expected \"Slot5AuthContext\"\n- [P1/VERIFIED_STATIC] PYSEC-2026-4025 (requirements.txt:1): anyio: ### Impact Services using internationalized (non-ASCII) domain names are potentially vulnerable to TLS connections made from AnyIO's `connect_tcp()` or directly via `TLSStream.wrap()` where the connection has (through other means) be\n- [P1/VERIFIED_STATIC] PYSEC-2026-4024 (requirements.txt:1): anyio: ### Impact AnyIO starts process-pool workers with stderr connected to a pipe but never drains that pipe. The worker redirects stdin and stdout to /dev/null to protect its protocol, but does not redirect stderr even though the documen\n- [P1/VERIFIED_STATIC] PYSEC-2026-4320 (requirements.txt:1): certifi: Certifi versions before 2026.10.18 include the `emSign ECC Root CA - G3` root certificate in their bundled CA store. Eight eMudhra intermediate CA certificates that chain to this root have compromised private keys and the CA has re\n- [P1/VERIFIED_STATIC] PYSEC-2026-3554 (requirements.txt:1): cryptography: ### Summary If an intermediate constrained CA permits the DNS name `foo.example.com`, and the leaf certificate has a wildcard in its DNS SAN of `*.example.com`, python-cryptography's verifier accepts which allows escaping outs\n- [P1/VERIFIED_STATIC] PYSEC-2026-3552 (requirements.txt:1): cryptography: ### Summary  `pkcs7_decrypt_der`, `pkcs7_decrypt_pem`, and `pkcs7_decrypt_smime` reported the outcome of decrypting a `RecipientInfo`'s `encryptedKey` in several distinguishable ways, one of which disclosed the exact length re\n- [P1/VERIFIED_STATIC] PYSEC-2026-3553 (requirements.txt:1): cryptography: ### Summary When resolving invalid certificate chains that include duplicate copies of self-signed certificates, the processing recursively invokes the same candidate, leading to an exponential blowup. Although the limitation \n- [P1/VERIFIED_STATIC] PYSEC-2026-3444 (requirements.txt:1): httplib2: httplib2 is a comprehensive HTTP client library for Python. Prior to 0.32.0, httplib2 performs unbounded decompression of HTTP response bodies encoded with Content-Encoding: gzip or deflate in _decompressContent in httplib2/init.p\n- [P1/VERIFIED_STATIC] PYSEC-2026-3483 (requirements.txt:1): mcp: ### Summary In affected versions, the deprecated WebSocket server transport (`mcp.server.websocket.websocket_server`) accepted the WebSocket handshake without applying any `Host` or `Origin` header validation. The `TransportSecuritySet\n- [P1/VERIFIED_STATIC] CVE-2026-59951 (requirements.txt:1): mcp: ### Summary In affected versions, a Streamable HTTP server in stateful mode (the default) never reclaimed session state:  - sessions did not expire; - a client `DELETE` ended the session but left its entry registered; - a session whose\n- [P1/VERIFIED_STATIC] CVE-2026-116685 (requirements.txt:1): mcp: ### Summary In affected versions, the SDK's Streamable HTTP and SSE client transports followed HTTP redirects to any host. If the configured MCP endpoint answered with a redirect to a different origin:  - custom headers set on the clie\n- [P1/VERIFIED_STATIC] CVE-2026-116684 (requirements.txt:1): mcp: ### Summary In affected versions, the SDK's server-side bearer authentication had no way to check that a token was issued for your server (its audience). Where one authorization server issues tokens for several services, a valid token \n- [P1/VERIFIED_STATIC] CVE-2026-116686 (requirements.txt:1): mcp: ### Summary In affected versions, when a connected MCP server declared an `outputSchema` for a tool, the SDK's client validated each `call_tool` result with `jsonschema`'s default resolver, which fetches any `$ref` it cannot resolve lo\n- [P1/VERIFIED_STATIC] CVE-2026-115563 (requirements.txt:1): mcp: ### Summary In affected versions, the SDK's OAuth client support (`mcp.client.auth`) let the MCP server a client connected to decide where the client's OAuth credentials were sent:  - the authorization server metadata `issuer` was not \n- [P1/VERIFIED_STATIC] PYSEC-2026-4114 (requirements.txt:1): oauthlib: ## Summary  A timing side-channel vulnerability exists in the PKCE (RFC 7636) implementation  of the Authorization Code Grant flow. The `code_challenge_method_plain` function  uses Python's standard `==` operator for string compar\n- [P1/VERIFIED_STATIC] CVE-2026-49272 (requirements.txt:1): oauthlib: ### Summary A call to the token endpoint with a grant type of `\"urn:ietf:params:oauth:grant-type:device_code\"` and a bogus `device_code` is able to get a bearer token as long as they know a valid client ID enabled for the device w\n- [P1/VERIFIED_STATIC] PYSEC-2026-4327 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's P;2L and P;4L raw decoders can read past the end of an input buffer. ImagingRawDecode calculates a packed-pixel row size, while the unpackers read separately padded bit p\n- [P1/VERIFIED_STATIC] PYSEC-2026-4328 (requirements.txt:1): pillow: Pillow is a Python imaging library. From 11.3.0 until 13.0.0, Pillow has a heap use-after-free when libtiff rejects a tag while encoding TIFF data to an in-memory buffer. When an application saves attacker-influenced TIFF tags to By\n- [P1/VERIFIED_STATIC] PYSEC-2026-4326 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's rank-based filters can dereference invalid image storage for a zero-size image. ImagingExpand() allocates a non-empty output and then faults while replicating edges by re\n- [P1/VERIFIED_STATIC] PYSEC-2026-4339 (requirements.txt:1): pillow: Pillow is a Python imaging library. From 11.0.0 until 13.0.0, multi-frame loaders can retain an ImagingCore allocation created for a narrow frame mode while a later frame of the same dimensions changes the logical mode and decoder t\n- [P1/VERIFIED_STATIC] PYSEC-2026-4340 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, PILfont text-width accumulation in src/_imaging.c checks positive glyph advances against INT_MAX but does not check negative advances against INT_MIN. Repeating a signed 16-bit ad\n- [P1/VERIFIED_STATIC] PYSEC-2026-4343 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0 on Windows, src/PIL/WmfImagePlugin.py passes unchecked 32-bit WMF or EMF dimensions to the native drawwmf handler in src/display.c. The handler sizes a DIB allocation from 16-bit-t\n- [P1/VERIFIED_STATIC] PYSEC-2026-4334 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's TIFF encoder can read beyond a ColorMap buffer when retained TIFF metadata has a plane size inconsistent with BitsPerSample. A small TIFF can be opened normally and then \n- [P1/VERIFIED_STATIC] PYSEC-2026-4337 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, MpoImageFile.seek() and DcxImageFile.seek() reparse later MPO or DCX frames and replace self._size without rerunning Image._decompression_bomb_check(). A crafted multi-frame image\n- [P1/VERIFIED_STATIC] PYSEC-2026-4341 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, the TarIO initializer in src/PIL/TarIO.py accepts a negative octal member size and computes a backward seek that returns to the same 512-byte header. When the requested member nam\n- [P1/VERIFIED_STATIC] PYSEC-2026-4330 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's FlashPix JPEG-tile decoder can write decoded scanlines beyond the allocated tile buffer. FlashPix (FPX) JPEG decoding selects raw mode LA with two bytes per pixel, while \n- [P1/VERIFIED_STATIC] PYSEC-2026-4338 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, SpiderImageFile.seek() in src/PIL/SpiderImagePlugin.py reparses a later SPIDER stack frame and replaces self._size without rerunning Image._decompression_bomb_check(). A tiny file\n- [P1/VERIFIED_STATIC] PYSEC-2026-4335 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's XBM header parser is vulnerable to regular-expression denial of service. In XbmImageFile._open, when an application calls Image.open() on a small crafted XBM file, XbmIma\n- [P1/VERIFIED_STATIC] PYSEC-2026-4336 (requirements.txt:1): pillow: Pillow is a Python imaging library. From 11.2.1 until 13.0.0, Arrow export assumes that an image's rows are tightly contiguous and exports from im->blocks[0].ptr even when PILLOW_ALIGNMENT makes aligned_linesize include row padding \n- [P1/VERIFIED_STATIC] PYSEC-2026-4331 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow can double free image memory when ImagingScaleAffine encounters a selective allocation failure. The affected fast path handles Transform.EXTENT or pure scale-and-translate \n- [P1/VERIFIED_STATIC] PYSEC-2026-4332 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's JPEG decoder can write a full-width scanline into a buffer sized for a requested draft scale. ImagingJpegDecode does not verify libjpeg's actual output width and componen\n- [P1/VERIFIED_STATIC] PYSEC-2026-4329 (requirements.txt:1): pillow: Pillow is a Python imaging library. Prior to 13.0.0, Pillow's ImageMorph.MorphOp.apply() can access memory before a row buffer for a zero-width image. PPM and PGM input can create an image with width zero, and the native morphology \n- [P1/VERIFIED_STATIC] PYSEC-2026-4333 (requirements.txt:1): pillow: Pillow is a Python imaging library. From 12.0.0 until 13.0.0, Pillow's Image.merge() can dereference a null image8 plane. Validation skips the first input band, allowing a 32-bit integer or floating-point image backed by image32 sto\n- [P1/VERIFIED_STATIC] PYSEC-2026-4342 (requirements.txt:1): pillow: Pillow is a Python imaging library. From 11.0.0 until 13.0.0, Exif.load() in src/PIL/Image.py repeatedly slices the remaining EXIF data while it begins with the six-byte Exif header. src/PIL/PngImagePlugin.py accepts an uncapped PNG\n- [P1/VERIFIED_STATIC] PYSEC-2026-4363 (requirements.txt:1): pillow: Pillow is a Python imaging library. In versions through 12.3.0, the libtiff TIFF encoder can pass arguments to  TIFFSetField()  that do not match libtiff’s definition of the corresponding tag. When an application saves attacker-cont\n- [P1/VERIFIED_STATIC] CVE-2026-112895 (requirements.txt:1): pillow: ### Summary When an application appends to an existing PDF with `Image.save(..., format=\"PDF\", append=True)`, Pillow parses that file with `PdfParser`. Two recursive parsers have no effective bound. `linearize_page_tree` follows `/K\n- [P1/VERIFIED_STATIC] CVE-2026-112400 (requirements.txt:1): pillow: ``` ============================================================================ GIF seek keeps rejected size after DecompressionBombError, allowing DoS Location: src/PIL/GifImagePlugin.py:293  in GifImageFile._seek() Commit:   a707\n- [P1/VERIFIED_STATIC] CVE-2026-112897 (requirements.txt:1): pillow: ``` ============================================================================ TiffDecode returns uninitialized memory as pixels for short JPEG strips Location: src/libImaging/TiffDecode.c:554  in _decodeStrip() Commit:   a707c6b2\n- [P1/VERIFIED_STATIC] CVE-2026-112395 (requirements.txt:1): pillow: ### Summary  Pillow's libImaging `_decodeTile` decoder, used to decode tiled TIFF images, allocates a per-tile buffer using `realloc(state->buffer, TIFFTileSize(tiff))`. After each `TIFFReadTile` it then iterates `tile_y` from 0 up \n- [P1/VERIFIED_STATIC] CVE-2026-112404 (requirements.txt:1): pillow: ``` ============================================================================ OOB read in TiffDecode.c tile and RGBA paths leaks heap memory into pixels Location: src/libImaging/TiffDecode.c:483  in _decodeTile() Commit:   a707c6\n- [P1/VERIFIED_STATIC] CVE-2026-112899 (requirements.txt:1): pillow: ``` ============================================================================ EPS load(scale) lets Ghostscript render past the decompression bomb limit Location: src/PIL/EpsImagePlugin.py:92  in Ghostscript() Commit:   a707c6b21c\n- [P1/VERIFIED_STATIC] CVE-2026-112900 (requirements.txt:1): pillow: ### Summary `PIL.EpsImagePlugin.Ghostscript()` builds the Ghostscript command line using the input file path (`fp.name`) **without sanitization**, placing it at `-f <infile>`. A filename beginning with `-` is interpreted by Ghostscr\n- [P1/VERIFIED_STATIC] CVE-2026-112893 (requirements.txt:1): pillow: ### Summary When text is drawn with a non-zero stroke width, Pillow creates a FreeType stroker and then loads each glyph. If `FT_Load_Glyph` fails for a glyph, the cleanup path calls `FT_Done_Glyph` on the `glyph` variable. That var\n- [P1/VERIFIED_STATIC] CVE-2026-112891 (requirements.txt:1): pillow: On Pillow 12.3.0 and upstream `main` (`ad277e2761b489681e71b51e91367d46b0ceabb9`), a GIF with a long comment makes `_get_global_header()` copy portions of the comment repeatedly when saving, including comments carried over from untr\n- [P1/VERIFIED_STATIC] CVE-2026-112390 (requirements.txt:1): pillow: ``` ============================================================================ Infinite loop in MIC n_frames when the embedded TIFF has 3+ IFDs Location: src/PIL/MicImagePlugin.py:86  in MicImageFile.tell() Commit:   a707c6b21c313\n- [P1/VERIFIED_STATIC] CVE-2026-112401 (requirements.txt:1): pillow: ``` ============================================================================ Quadratic GIF comment concatenation allows DoS in Image.open() Location: src/PIL/GifImagePlugin.py:266  in GifImageFile._seek() Commit:   a707c6b21c313\n- [P1/VERIFIED_STATIC] CVE-2026-112391 (requirements.txt:1): pillow: ### Summary `PdfParser`'s `get_value()` can recurse without any limit and crash with an uncaught `RecursionError`. It is reachable through `Image.save(im, fp=<pdf>, format=\"PDF\", append=True)` when the existing PDF file is attacker-\n- [P1/VERIFIED_STATIC] CVE-2026-112894 (requirements.txt:1): pillow: ``` ============================================================================ Quadratic-time DoS in PDF save_all (PdfParser.next_object_id) Location: src/PIL/PdfParser.py:629  in next_object_id() Commit:   a707c6b21c313880d0771e5\n- [P1/VERIFIED_STATIC] CVE-2026-112406 (requirements.txt:1): pillow: ``` ============================================================================ Infinite loop in PdfParser.rewrite_pages on page tree Parent cycle Location: src/PIL/PdfParser.py:505  in PdfParser.rewrite_pages() Commit:   a707c6b21\n- [P1/VERIFIED_STATIC] CVE-2026-112399 (requirements.txt:1): pillow: ``` ============================================================================ APNG background disposal allocates full canvas before decompression bomb check Location: src/PIL/PngImagePlugin.py:1000  in PngImageFile._seek() Commit\n- [P1/VERIFIED_STATIC] CVE-2026-112892 (requirements.txt:1): pillow: ### Summary The MSP RLE decoder expands run-length data into an in-memory buffer with no cap tied to the declared image size. A small file that passes the pixel-count check can force hundreds of megabytes or more of allocation when \n- [P1/VERIFIED_STATIC] CVE-2026-112393 (requirements.txt:1): pillow: ``` ============================================================================ Heap buffer overflow in _tiffWriteProc when saving TIFF to BytesIO Location: src/libImaging/TiffDecode.c:94  in _tiffWriteProc() Commit:   a707c6b21c31\n- [P1/VERIFIED_STATIC] CVE-2026-96638 (requirements.txt:1): pillow: ## Summary BmpRleDecoder can be forced to allocate gigabytes of memory from a kilobyte-sized crafted BMP file via unbounded growth in the delta escape and absolute mode branches.  ## Affected versions All versions up to and includin\n- [P1/VERIFIED_STATIC] CVE-2026-96640 (requirements.txt:1): pillow: ### Summary Pillow's documented PDF append path can spend disproportionate CPU time on a compact malformed PDF page tree.  An attacker who can supply an existing PDF to an application that appends an image with `Image.save(..., form\n- [P1/VERIFIED_STATIC] CVE-2026-96778 (requirements.txt:1): pillow: ``` ============================================================================ Heap buffer overflow writing JPEG comment after ICC profile fills buffer Location: src/libImaging/JpegEncode.c:330  in ImagingJpegEncode() Commit:   a7\n- [P1/VERIFIED_STATIC] GHSA-78g4-xqwv-q3g8 (requirements.txt:1): pillow: ### Summary  Every Pillow wheel from 11.1.0 onward bundles a libopenjp2 containing a heap-buffer-overflow **write** that is fixed upstream on master but has never appeared in an OpenJPEG release. See https://osv.dev/vulnerability/OS\n- [P1/VERIFIED_STATIC] CVE-2026-128067 (requirements.txt:1): pillow: ``` ============================================================================ ANT-2026-CS7N494P  [high]  CWE-787  memory-safety Heap buffer overflow saving TIFF with libtiff when tags override image size Location: src/libImaging/\n- [P1/VERIFIED_STATIC] CVE-2026-128066 (requirements.txt:1): pillow: ``` ============================================================================ ANT-2026-D7STJUWL  [medium]  CWE-770  dos Memory DoS in TIFF and EXIF IFD parsing via overlapping tag data Location: src/PIL/TiffImagePlugin.py:927  in\n- [P1/VERIFIED_STATIC] PYSEC-2026-196 (requirements.txt:1): pip: pip would treat console_scripts and gui_scripts as paths instead of file names without sanitizing the resolved absolute path to the installation directory, leading to entry points being installed outside the installation directory.\n- [P1/VERIFIED_STATIC] PYSEC-2026-3721 (requirements.txt:1): pip: pip would incorrectly handle doubly-encoded package URLs from indexes allowing for files to be installed to arbitrary locations on disk even when installing wheels.     This vulnerability requires downloading or installing a package fr\n- [P1/VERIFIED_STATIC] PYSEC-2026-3456 (requirements.txt:1): pyasn1: ### Impact The BER/CER/DER decoders process OBJECT IDENTIFIER and RELATIVE-OID values in quadratic time relative to the number of arcs. A small crafted payload (tens of kilobytes) containing an OID with many arcs consumes seconds of\n- [P1/VERIFIED_STATIC] PYSEC-2026-3457 (requirements.txt:1): pyasn1: ### Impact The univ.Real type converted its (mantissa, base, exponent) value to a Python float using exact big-integer exponentiation. A BER/CER/DER-encoded REAL value only a few bytes long can carry a very large exponent, causing t\n- [P1/VERIFIED_STATIC] PYSEC-2026-3455 (requirements.txt:1): pyasn1: pyasn1 is a generic ASN.1 library for Python. Prior to 0.6.4, the BER decoder shared by the CER and DER codecs parses long-form tags by accumulating continuation octets without an upper bound on the tag ID size, allowing a crafted i\n- [P1/VERIFIED_STATIC] CVE-2026-119196 (requirements.txt:1): pyasn1: ## Summary  In pyasn1 through 0.6.4, decoding a constructed BIT STRING with many fragments repeatedly shifts and copies the entire value accumulated so far. For fixed-size fragments, CPU time grows quadratically with the encoded inp\n- [P1/VERIFIED_STATIC] CVE-2026-119194 (requirements.txt:1): pyasn1: ### Summary  When an application decodes attacker-controlled BER, CER, or DER data without an ASN.1 schema, a container with many distinct long tag IDs can cause quadratic CPU use. Repeated inputs can exhaust CPU and reduce service \n- [P1/VERIFIED_STATIC] CVE-2026-119197 (requirements.txt:1): pyasn1: ## Summary  In pyasn1 0.6.4 and earlier, decoding a binary-encoded ASN.1 REAL with a large mantissa can consume CPU time quadratic in the mantissa length. The BER, CER, and DER decoders all use the affected `RealPayloadDecoder`. An \n- [P1/VERIFIED_STATIC] CVE-2026-119195 (requirements.txt:1): pyasn1: ## Summary  In pyasn1 0.6.4 and earlier, decoding a constructed OCTET STRING or character string made of many fragments can spend disproportionate CPU time repeatedly copying the accumulated value. A separate indefinite-length `ANY`\n- [P1/VERIFIED_STATIC] CVE-2026-58203 (requirements.txt:1): pydantic-settings: ### Summary  `NestedSecretsSettingsSource` reads secret values from files in a configured `secrets_dir`. When `secrets_nested_subdir=True`, a directory entry inside `secrets_dir` that is a symbolic link pointing **outside\n- [P1/VERIFIED_STATIC] PYSEC-2026-4145 (requirements.txt:1): pyjwt: **Prerequisites** (both conditions must hold; both are deployment properties, not attacker-controlled at request time):  - The `jwt.decode` allow-list mixes an HMAC algorithm with an asymmetric one, e.g. `algorithms=[\"ES256\", \"HS256\"\n- [P1/VERIFIED_STATIC] PYSEC-2026-4146 (requirements.txt:1): pyjwt: ### Summary  `PyJWT.decode()`/`decode_complete()` mutates a caller-supplied `options` dict in place whenever `verify_signature` is falsy, adding `verify_exp`/`verify_nbf`/`verify_iat`/`verify_aud`/`verify_iss`/`verify_sub`/`verify_jt\n- [P1/VERIFIED_STATIC] PYSEC-2026-4149 (requirements.txt:1): pyjwt: ### Summary  `HMACAlgorithm.prepare_key` blocks asymmetric keys from being used as HMAC secrets by searching for text markers only. It looks for `-----BEGIN` and for an `ssh-` prefix. The same key in DER form is binary ASN.1 and has \n- [P1/VERIFIED_STATIC] PYSEC-2026-4152 (requirements.txt:1): pyjwt: ## Summary  A malformed RSA JWK inside a JWK Set aborts parsing of the entire set instead of being skipped, because `RSAAlgorithm.from_jwk` can raise a plain `ValueError` that isn't caught by `PyJWKSet`'s per-key error-skipping logic\n- [P1/VERIFIED_STATIC] PYSEC-2026-4144 (requirements.txt:1): pyjwt: ### Summary  PyJWT 2.13.0 `PyJWKClient` followed HTTP redirects while fetching a JWKS, without validating the redirect destination. A configured trusted endpoint could therefore redirect the client to a different host.  ### Impact  W\n- [P1/VERIFIED_STATIC] PYSEC-2026-4143 (requirements.txt:1): pyjwt: ### Summary  A service that verifies HS256 tokens using an empty oct JWK through PyJWK, including a PyJWK obtained from PyJWKSet, can therefore accept attacker-generated tokens as authenticated.  PyJWT 2.13.0 rejects an empty HMAC ke\n- [P1/VERIFIED_STATIC] PYSEC-2026-4148 (requirements.txt:1): pyjwt: ### Summary There is a Re-DoS vulnerability in the `is_pem_format` function which results in a intesive CPU usage if an attacker is been able to provide a custom certificate.   ### Details The problem is that the lazy quantifier `.+?\n- [P1/VERIFIED_STATIC] PYSEC-2026-4140 (requirements.txt:1): pyjwt: Summary CVE-2026-48524 (GHSA-fhv5-28vv-h8m8, \"PyJWKClient unbounded JWKS endpoint requests via attacker-controlled kid values (DoS)\") was fixed in 2.13.0 by stopping fetch_data() from clearing the cache on a fetch error. That closed \n- [P1/VERIFIED_STATIC] PYSEC-2026-4141 (requirements.txt:1): pyjwt: ## Summary  `PyJWKClient.get_signing_key_from_jwt(token)` — the first step of the JWKS verification flow documented in `docs/usage.rst` — must decode a token's payload before its signature can be checked, via `jwt.api_jwt.decode_comp\n- [P1/VERIFIED_STATIC] PYSEC-2026-4147 (requirements.txt:1): pyjwt: ## Summary  PyJWT 2.13.0 accepts compact JWS signature segments containing characters that are not in the Base64URL alphabet. Appending `!!!!` to a valid signature does not change the decoded signature bytes or authenticated claims, \n- [P1/VERIFIED_STATIC] PYSEC-2026-4151 (requirements.txt:1): pyjwt: ### Summary  PyJWT 2.13.0 contains an incomplete defense against algorithm confusion when an application mixes symmetric and asymmetric algorithms in one verification path. A public RSA, EC, or OKP JWK can be accepted as an HMAC secr\n- [P1/VERIFIED_STATIC] PYSEC-2026-4150 (requirements.txt:1): pyjwt: ## Affected Package  - **Package**: PyJWT (`pyjwt` on PyPI) - **Repository**: https://www.google.com/url?q=https://github.com/jpadilla/pyjwt&source=gmail&ust=1781794518474000&sa=E - **Affected version**: 2.13.0 - **Vulnerability clas\n- [P1/VERIFIED_STATIC] PYSEC-2026-4142 (requirements.txt:1): pyjwt: ## Package  pyjwt (PyPI)  ## Affected versions  tested & verified on: 2.13.0. Every version whose `PyJWS._load()` translates only `ValueError` is affected  ## Description  `PyJWS._looad()` (`jwt/api_jws.py:337`) splits the compact to\n- [P1/VERIFIED_STATIC] PYSEC-2026-4183 (requirements.txt:1): pyjwt: PyJWT is a Python implementation of JSON Web Token standards. From 2.1.0 until 2.15.0, PyJWT OKPAlgorithm.from_jwk in  jwt/algorithms.py is affected because private-JWK import path does not compare the public key derived from d with \n- [P1/VERIFIED_STATIC] GHSA-pxh4-856f-4h89 (requirements.txt:1): pyjwt: ### Summary  `HMACAlgorithm.from_jwk` accepts a symmetric (`kty=oct`) JWK whose `k` value is the empty string and returns a zero-length key without raising. When a token is then verified with that key object (a `PyJWK`, or a `PyJWK` \n- [P1/VERIFIED_STATIC] PYSEC-2026-3656 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires parsing the font width entries of a font with unusually large values, for example during tex\n- [P1/VERIFIED_STATIC] PYSEC-2026-3655 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/ToUnicode` entry of a font with unusually large values, for example during text extraction.  ###\n- [P1/VERIFIED_STATIC] PYSEC-2026-3912 (requirements.txt:1): pypdf: ### Impact An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires a call to `read_until_whitespace` with an input which does not have whitespace for a long time.  ### Patches This has been\n- [P1/VERIFIED_STATIC] PYSEC-2026-3910 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires accessing the outlines of a document with either lots of entries or nested outlines with lon\n- [P1/VERIFIED_STATIC] PYSEC-2026-3911 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes and large memory consumption. This requires extracting the text of a page with lots of XForm objects, where some of them might be re-use\n- [P1/VERIFIED_STATIC] PYSEC-2026-3913 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires a (usually writing) code path where `TreeObject.insert_child` is involved.  ### Patches  This has been fixed in [pypdf\n- [P1/VERIFIED_STATIC] PYSEC-2026-4153 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires reading a PDF document with long indirect object headers, not terminated by whitespace.  ### Patches  This has been fixed\n- [P1/VERIFIED_STATIC] PYSEC-2026-4154 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/ToUnicode` entry of a font with unusually large values, for example during text extraction.  ###\n- [P1/VERIFIED_STATIC] PYSEC-2026-4160 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing the page labels of a document with large alphabetical labels.  ### Patches  This has been fixed in [\n- [P1/VERIFIED_STATIC] PYSEC-2026-4159 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires accessing the embedded files through the dictionary-based API.  ### Patches  This has been fixed in [pypdf==6.19.0](https\n- [P1/VERIFIED_STATIC] PYSEC-2026-4156 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires a partially malformed `/FlateDecode` stream, where the byte-by-byte decompression is used.  ### Patches  This has been fi\n- [P1/VERIFIED_STATIC] PYSEC-2026-4155 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires parsing the `/Widths` entry of a TrueType or Type1 fonts with unusually large values, for example during text \n- [P1/VERIFIED_STATIC] PYSEC-2026-4158 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing the page labels of a document with large Roman numerals.  ### Patches  This has been fixed in [pypdf\n- [P1/VERIFIED_STATIC] PYSEC-2026-4157 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires updating form field values with flattening enabled, which triggers appearance stream generation.  ### Patches  This has b\n- [P1/VERIFIED_STATIC] CVE-2026-113792 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires calling `find_outline_item` on a `PdfWriter`.  ### Patches  This has been fixed in [pypdf==6.20.1](https://github.com/\n- [P1/VERIFIED_STATIC] CVE-2026-113795 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory consumption. This requires accessing any stream with a large amount of filters or multiple filters which pass around large amounts of dat\n- [P1/VERIFIED_STATIC] CVE-2026-113793 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires removing an object from a tree, for example an outline item.  ### Patches  This has been fixed in [pypdf==6.20.1](http\n- [P1/VERIFIED_STATIC] CVE-2026-113794 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires an incomplete file which ends inside the xref table.  ### Patches  This has been fixed in [pypdf==6.20.0](https://gith\n- [P1/VERIFIED_STATIC] CVE-2026-113786 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to arbitrary image parsers being called. This requires loading an image which claims to use the `/DCTDecode` filter (JPEG data).  Users which do not have\n- [P1/VERIFIED_STATIC] CVE-2026-113791 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing content streams with many small operations.  ### Patches  This has been fixed in [pypdf==6.21.0](https://git\n- [P1/VERIFIED_STATIC] CVE-2026-113790 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing arrays and/or dictionaries with lots of elements.  ### Patches  This has been fixed in [pypdf==6.21.0](https\n- [P1/VERIFIED_STATIC] CVE-2026-113789 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage and/or long runtimes. This requires retrieving the form fields of a document.  ### Patches  This has been fixed in [pypdf==6.21.0](\n- [P1/VERIFIED_STATIC] CVE-2026-115572 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires loading relevant parts of a file (like their pages) where the same, but non-existent indirect object is referenced multip\n- [P1/VERIFIED_STATIC] CVE-2026-115585 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires cross-reference streams with repeated malformed cross-reference streams.  ### Patches  This has been fixed in [pypdf==6.2\n- [P1/VERIFIED_STATIC] CVE-2026-115580 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to long runtimes. This requires opening a file with large/wrong upper limits in the xref table.  ### Patches  This has been fixed in [pypdf==6.21.2](http\n- [P1/VERIFIED_STATIC] CVE-2026-119208 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large runtimes/memory usage. This requires accessing the page count of an encrypted PDF file, which itself declares a wrong `/Count` value.  ### Patch\n- [P1/VERIFIED_STATIC] CVE-2026-119206 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large runtimes. This requires retrieving the page labels of a file.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com/py-pdf/pyp\n- [P1/VERIFIED_STATIC] CVE-2026-119209 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires opening a file with cross-reference streams.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com\n- [P1/VERIFIED_STATIC] CVE-2026-119207 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires loading an invalid dictionary.  ### Patches  This has been fixed in [pypdf==6.21.3](https://github.com/py-pdf/pypdf/\n- [P1/VERIFIED_STATIC] CVE-2026-119203 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires opening an incomplete file without a `trailer`.  ### Patches  This has been fixed in [pypdf==6.21.4](https://github.co\n- [P1/VERIFIED_STATIC] CVE-2026-119205 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to an infinite loop. This requires cloning/duplicating a `DictionaryObject`.  ### Patches  This has been fixed in [pypdf==6.21.4](https://github.com/py-p\n- [P1/VERIFIED_STATIC] CVE-2026-119204 (requirements.txt:1): pypdf: ### Impact  An attacker who uses this vulnerability can craft a PDF which leads to large memory usage. This requires parsing the page tree with many shared resources.  ### Patches  This has been fixed in [pypdf==6.21.4](https://githu\n- [P1/VERIFIED_STATIC] CVE-2026-126192 (requirements.txt:1): soupsieve: ## Summary  Matching a selector that puts a general-sibling combinator inside `:has()`, such as `div:has(a ~ b)`, against untrusted HTML runs in O(n²) time in the number of sibling elements. A single small document with a few tho\n- [P1/VERIFIED_STATIC] CVE-2026-126190 (requirements.txt:1): soupsieve: ## Summary  Matching a selector that uses the descendant combinator (`a b`) takes time that grows polynomially with how deeply the document is nested, and each extra descendant combinator in the selector raises the degree by one.\n- [P1/VERIFIED_STATIC] CVE-2026-126193 (requirements.txt:1): soupsieve: ## Summary  The Soup Sieve CSS selector parser recurses once per level of nested pseudo-class selector (`:is()`, `:not()`, `:where()`, `:has()`) without any limit on nesting depth. An unauthenticated attacker who can supply a CSS\n- [P1/VERIFIED_STATIC] CVE-2026-126191 (requirements.txt:1): soupsieve: ### Summary The IDENTIFIER/CSS_ESCAPES regex (css_parser.py:119-124) exhibits exponential backtracking on a run of ambiguous digit-escapes (`\\9`) in an attribute-name or tag position of an otherwise well-formed selector. It fires\n- [P1/VERIFIED_STATIC] PYSEC-2026-249 (requirements.txt:1): starlette: ### Summary `request.form()` accepts `max_fields` and `max_part_size` to bound resource consumption while parsing form data. These limits are enforced for `multipart/form-data`, but silently ignored for `application/x-www-form-ur\n- [P1/VERIFIED_STATIC] PYSEC-2026-248 (requirements.txt:1): starlette: ### Summary  In affected versions, the HTTP request path is not validated before being used to reconstruct `request.url`. Because `request.url` is rebuilt by concatenating `{scheme}://{host}{path}` and re-parsing the result, a pa\n- [P1/VERIFIED_STATIC] PYSEC-2026-4177 (requirements.txt:1): urllib3: ## Impact  urllib3's [streaming API](https://urllib3.readthedocs.io/en/2.7.0/advanced-usage.html#streaming-and-i-o) is designed for efficiently handling large HTTP responses by reading the content in chunks, rather than loading the\n- [P1/VERIFIED_STATIC] PYSEC-2026-4176 (requirements.txt:1): urllib3: ### Impact  urllib3's streaming API is designed for the efficient handling of large HTTP responses by reading content in chunks instead of loading the entire response body into memory at once.  urllib3 can decompress response bodie\n- [P1/VERIFIED_STATIC] PYSEC-2026-4175 (requirements.txt:1): urllib3: ## Impact  urllib3 supports configuring TLS independently for an HTTPS proxy and the target server.  `proxy_ssl_context`, `proxy_assert_hostname`, and `proxy_assert_fingerprint` configure the TLS connection to the proxy. `ssl_conte\nRiesegui i test isolati e poi avvia una nuova validazione.",
+    "payload_sha256": "9748e5731217f570daceddc00d210e94873274fd4daec62cec535b052731ef41"
+  }
+}

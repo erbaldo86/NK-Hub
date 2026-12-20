@@ -1,0 +1,18 @@
+=== RUFF rc=0 ===
+All checks passed!
+
+=== MYPY rc=0 ===
+
+=== BANDIT rc=0 ===
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:18
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:18
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file C:\Users\erbal\.gemini\antigravity\brain\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\scratch\mirror_nk_cert_r1\scripts\_internal\nk_verify_engine\lens_panel.py:23
+

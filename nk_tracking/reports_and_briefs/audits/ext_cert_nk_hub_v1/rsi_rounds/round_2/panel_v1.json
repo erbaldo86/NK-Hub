@@ -1,0 +1,115 @@
+{
+  "verifier": "Blind Verifier A (Security, Sandbox & Tier Enforcement Lens)",
+  "files_reviewed": 19,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 170,
+      "category": "security",
+      "description": "Denylist downgrade on EXTERNAL_APP paths diverges from external_tier_rules allowlist, letting TIER_C external files enter FAST_LOCAL_TIER_A_BYPASS and VERIFIED_FIX_HANDOFF_FAST_TRACK.",
+      "evidence": "classify_non_tier_a_path(raw_path, is_hub=False) returns None (TIER_A) at line 184 for any file not explicitly denylisted (e.g., Makefile, vercel.json, fly.toml, nginx.conf, infra/main.tf, .gitlab-ci.yml, setup.cfg, manage.py, ci/build.sh), whereas external_tier_rules.py:72-81 defaults unknown external paths fail-closed to TIER_C."
+    },
+    {
+      "id": "V-02",
+      "severity": "P1",
+      "file": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+      "line": 373,
+      "category": "security",
+      "description": "_is_hub_ws_scope checks raw string substrings instead of resolved root role, downgrading unknown Hub files from TIER_C to TIER_A when workspace_root is relative (e.g., '.').",
+      "evidence": "Line 377: `return \"/nk_hub\" in low or low.endswith(\"nk_hub\") or (\"nk proget\" in low and \"online\" in low)`. When cwd is NK_Hub and workspace_root='.', _inspect_ws_root('.') returns ws_is_hub=True so has_unsafe_or_cross_scope_tier_paths passes, but _is_hub_ws_scope('.') returns False. _estimate_effective_tier(['custom_root.py'], ..., workspace_root='.') returns 'TIER_A', allowing FAST_LOCAL_TIER_A_BYPASS in envelope_builder.py:353-374."
+    },
+    {
+      "id": "V-03",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 160,
+      "category": "security",
+      "description": "_strip_sandbox_secrets follows symlinks during os.chmod (mutating host target permissions) and does not strip symlinked directories outside _SKIP_COPY_DIRS.",
+      "evidence": "After shutil.copytree(..., symlinks=True) at line 145, line 162-163 executes `if fp.exists(): os.chmod(fp, stat.S_IWRITE | stat.S_IREAD)` before unlink(); exists() and chmod() both follow symlinks, modifying external targets. Meanwhile os.walk(..., followlinks=False) places symlinked directories in dns, and line 153 only removes dns matching _SKIP_COPY_DIRS."
+    },
+    {
+      "id": "V-04",
+      "severity": "P1",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "line": 553,
+      "category": "security",
+      "description": "_inv_touches_tcb can be bypassed with wildcard globs matching real TCB modules, downgrading DECISIONS.md edits from TIER_C to TIER_B.",
+      "evidence": "Line 553 tests `fnmatch.fnmatchcase(pfx + \"x.py\", raw)` against synthetic `x.py` instead of actual filenames. An appended invariant like `{\"type\":\"forbid_import\",\"scope_glob\":\"scripts/_internal/*/tier_classifier.py\",\"module\":\"re\"}` matches real TCB files under adr_engine/invariants.py:_glob_match, yet _inv_touches_tcb returns False and _classify_decisions_md_tier returns 'TIER_B'."
+    },
+    {
+      "id": "V-05",
+      "severity": "P1",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "line": 412,
+      "category": "security",
+      "description": "_has_reparse_in_root does not absolutize relative paths before walking ancestors, missing symlink/junction ancestors above cwd.",
+      "evidence": "Lines 413-419 walk `cur = rp` until `cur.parent == cur`. When classify_staging_tier (line 652) or classify_repo_role (line 449) receives a relative path such as Path('.') or Path('sub'), traversal stops at '.' without checking ancestors above cwd (unlike validator_routing.py:270 which calls os.path.abspath)."
+    },
+    {
+      "id": "V-06",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 376,
+      "category": "logic",
+      "description": "_apply_disprover_decision fails open by rejecting findings as DISPROVED when disprover returns an unrecognized, malformed, or empty status.",
+      "evidence": "Lines 376-377: `it.update(status=\"DISPROVED\", reject_reason=\"invalid_disprover_status\"); return False, it`. Any unexpected status string silently suppresses even P0/P1 findings (including deterministic SARIF findings seeded with confidence=100 at nk_verify_engine.py:282) instead of failing closed."
+    },
+    {
+      "id": "V-07",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 257,
+      "category": "logic",
+      "description": "_norm_conf promotes integer 1 (1% confidence) to 100.0 (100%), allowing low-confidence DISPROVED verdicts to suppress real findings.",
+      "evidence": "`return min(100.0, fv * 100.0 if 0.0 < fv <= 1.0 else fv)` does not distinguish float ratios from int percentages, so `{\"status\":\"DISPROVED\",\"confidence\":1}` exceeds confidence_threshold=80 and drops the finding."
+    },
+    {
+      "id": "V-08",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 221,
+      "category": "security",
+      "description": "_is_fp001_gitleaks fails open when Match is empty and uses substring matching on 'files', potentially suppressing real 64-hex secrets in lock JSONs.",
+      "evidence": "Line 221: `return (not m_low) or any(k in m_low for k in (\"files\", \"combined_sha256\", \"event_sha256\", \".py\\\":\"))`. Missing Match text or an unrelated occurrence of 'files' suppresses generic-api-key/generic-secret/secret 64-hex hits rather than enforcing exact field anchors from memories.md FP-001."
+    },
+    {
+      "id": "V-09",
+      "severity": "P2",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 51,
+      "category": "security",
+      "description": "_DESTRUCTIVE_RE misses flagless interpreter executions and several write/shell verbs blocked by validator_cleanroom_guard.py.",
+      "evidence": "Line 51 requires `(?:-[A-Za-z]+|/c)\\b` after python/node/bash/sh/pwsh/cmd, allowing flagless forms (e.g., `python script.py`, `bash run.sh`, `node fix.js`) and verbs like cp, touch, new-item, move-item, copy-item, add-content, clear-content to pass is_unsafe_fast_local_prompt and is_validator_cleanroom_route when has_write_intent is False."
+    },
+    {
+      "id": "V-10",
+      "severity": "P2",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 31,
+      "category": "logic",
+      "description": "_TIER_NON_A_DIR_SEGS contains 'nk_tracking' and 'nk_genome' and is checked before _is_hub_tier_a_rel, rendering Hub TIER_A allowlist entries dead code.",
+      "evidence": "Line 31 includes 'nk_tracking' and 'nk_genome' in _TIER_NON_A_DIR_SEGS; line 176 returns 'TIER_C' on any segment match before line 182 checks _is_hub_tier_a_rel(p). Thus _HUB_TIER_A_PREFIXES (nk_tracking/reports/, nk_tracking/reports_and_briefs/, nk_tracking/anchor/) and nk_genome/patch_notes.md are unreachable and always return TIER_C, diverging from tier_classifier.py:73-74."
+    },
+    {
+      "id": "V-11",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 264,
+      "category": "logic",
+      "description": "_scope_matches uses .lstrip('./') which strips arbitrary leading dots and slashes, corrupting dotfile memory exclusion scopes.",
+      "evidence": "Lines 264 and 266 call `.lstrip(\"./\")` instead of prefix stripping (`while s.startswith(\"./\"):`), turning '.agents/hooks.json' into 'agents/hooks.json' and '.env' into 'env', allowing unintended matches across dotfile and non-dotfile paths."
+    },
+    {
+      "id": "V-12",
+      "severity": "P2",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 884,
+      "category": "regression",
+      "description": "run_opengrep_scan passes all target paths in a single unbatched command, risking Win32 command-line overflow (UNVERIFIED) on large scoped runs.",
+      "evidence": "Line 884: `cmd = [binary, \"scan\", \"--metrics=off\", \"--config\", str(rules_p), \"--json\", \"--quiet\", \"--\", *targets]`. Unlike sarif_normalizer.py:324-360 (_batch_target_args), no chunking is applied, so large file lists hit OSError/WinError 206 on Windows and return UNVERIFIED."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

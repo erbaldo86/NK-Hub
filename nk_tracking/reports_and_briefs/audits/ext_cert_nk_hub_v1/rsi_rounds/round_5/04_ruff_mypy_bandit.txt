@@ -1,0 +1,7 @@
+RUFF rc=0
+All checks passed!
+
+MYPY rc=0
+
+BANDIT rc=0
+

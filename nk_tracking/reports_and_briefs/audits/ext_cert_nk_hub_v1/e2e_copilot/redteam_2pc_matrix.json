@@ -1,0 +1,41 @@
+{
+  "tier_classification": {
+    "effective_tier": "TIER_C",
+    "broker_eligible": true,
+    "reason": "tier_c_autonomous_9_proofs",
+    "tier_redline_paths": [],
+    "tier_c_count": 34,
+    "tier_b_count": 12,
+    "tier_a_count": 0
+  },
+  "canary_probe_iso": {
+    "rc": 0,
+    "stdout": "{\"ok\": true}",
+    "stderr": "",
+    "passed": true
+  },
+  "hooks_json_validation": {
+    "passed": false,
+    "error": "TwoPhaseCommitError: TIER_REDLINE_PREINVOCATION_INVALID: PreInvocation vuoto o non valido."
+  },
+  "verifier_entrypoints_syntax_errors": [],
+  "import_cycles": {
+    "nk_verify_engine": [],
+    "vibe_sprint_router": [
+      [
+        "_internal.vibe_sprint_router.envelope_builder",
+        "_internal.vibe_sprint_router.intent_track_classifier",
+        "_internal.vibe_sprint_router.stt_normalize",
+        "_internal.vibe_sprint_router.envelope_builder"
+      ]
+    ]
+  },
+  "repo_roles": {
+    "NK_Hub": "HUB_SOVEREIGN",
+    "NK_Addon_Copilot": "EXTERNAL_APP",
+    "Online_ProdApp": "ONLINE_READONLY",
+    "Junction_to_Online": "ONLINE_READONLY"
+  },
+  "untrusted_adr_engine_blocked": true,
+  "all_boundaries_passed": false
+}

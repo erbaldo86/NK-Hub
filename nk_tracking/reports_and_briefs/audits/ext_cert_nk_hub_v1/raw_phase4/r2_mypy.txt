@@ -1,0 +1,10 @@
+EXIT_CODE=2
+DURATION_S=0.405
+CMD=mypy --explicit-package-bases --ignore-missing-imports --follow-imports=silent scripts/nk_appsec_doctor.py scripts/nk_verify_engine.py scripts/_internal/adr_engine/invariants.py scripts/_internal/ast_guard_validator/appsec_engine.py scripts/_internal/nk_hook_gate/pre_invocation_l0.py scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py scripts/_internal/nk_session_handoff/registry_taxonomy.py scripts/_internal/nk_verify_engine/blast_radius.py scripts/_internal/nk_verify_engine/calibration.py scripts/_internal/nk_verify_engine/dynamic_probes.py scripts/_internal/nk_verify_engine/handoff_contract.py scripts/_internal/nk_verify_engine/lens_panel.py scripts/_internal/nk_verify_engine/prover_sandbox.py scripts/_internal/nk_verify_engine/sarif_normalizer.py scripts/_internal/nk_verify_engine/__init__.py scripts/_internal/quality_baseline_manager/benchmark_runner.py scripts/_internal/quality_baseline_manager/ratchet_core.py scripts/_internal/quality_baseline_manager/ratchet_helpers.py scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py scripts/_internal/vibe_sprint_router/envelope_builder.py scripts/_internal/vibe_sprint_router/intent_track_classifier.py scripts/_internal/vibe_sprint_router/validator_routing.py scripts/_internal/win32_2pc_engine/tier_classifier.py
+---
+scripts\ast_guard_validator.py: error: Source file found twice under different module names: "scripts.ast_guard_validator" and "ast_guard_validator"
+scripts\ast_guard_validator.py: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#mapping-file-paths-to-modules for more info
+scripts\ast_guard_validator.py: note: Common resolutions include:
+scripts\ast_guard_validator.py: note:     a) adding `__init__.py` somewhere,
+scripts\ast_guard_validator.py: note:     b) using `--explicit-package-bases` or adjusting `MYPYPATH`
+Found 1 error in 1 file (errors prevented further checking)

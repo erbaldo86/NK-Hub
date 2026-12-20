@@ -1,0 +1,28 @@
+{
+  "round": 2,
+  "panel_v1_total": 12,
+  "panel_v2_total": 12,
+  "fixed_in_round_3": [
+    "A-V01/P1: validator_routing external app fail-closed allowlist aligned with external_tier_rules",
+    "A-V02/P1: intent_track_classifier._is_hub_ws_scope uses os.path.abspath before substring check",
+    "A-V03/P1: prover_sandbox._strip_sandbox_secrets unlinks symlinks/symlinked dirs without exists()/chmod()/rmtree()",
+    "A-V04/P1: tier_classifier._inv_touches_tcb checks wildcard globs against real TCB modules & prefixes",
+    "A-V05/P1: tier_classifier._has_reparse_in_root absolutizes relative paths via os.path.abspath",
+    "A-V06/P1: lens_panel._apply_disprover_decision fails closed on unrecognized disprover status",
+    "A-V07/P2: lens_panel._norm_conf only scales float in (0.0, 1.0], keeping int 1 as 1.0",
+    "A-V08/B-V02/P1-P2: sarif_normalizer._is_fp001_gitleaks rejects empty Match and requires anchored key regex",
+    "A-V09/P2: validator_routing._DESTRUCTIVE_RE blocks flagless interpreters and cp/touch/new-item/move-item/copy-item/add-content/clear-content",
+    "A-V10/B-V10/P2: validator_routing checks _is_hub_tier_a_rel before _TIER_NON_A_DIR_SEGS for Hub paths (excluding audits/)",
+    "A-V11/P2: lens_panel._scope_matches strips ./ prefix without stripping leading dots from dotfiles",
+    "A-V12/P2: appsec_engine.run_opengrep_scan batches target paths for Win32 command-line safety",
+    "B-V01/P1: test_nk_verify_cleanroom_fast L530 updated to match CHARTER.md & lens_panel low-confidence DISPROVED behavior",
+    "B-V03/P1: appsec_engine SSRF check inspects 2nd arg for requests.request/httpx.request",
+    "B-V04/P1: appsec_engine _score_gitleaks_or_pip & _score_parsed_scanner_payload return UNVERIFIED on empty rc!=0 / invalid JSON",
+    "B-V05/P2: appsec_engine SQL interpolation runs after comment stripping, handles uppercase F-string, requires SQL clause",
+    "B-V06/P2: appsec_engine XSS regex ignores ==/===; Dockerfile scanner skips # comment lines",
+    "B-V07/B-V08/P2: nk_core_security.yml literal exclusions for requests.request/httpx.request; sqlalchemy.text scoping + executescript/sqlalchemy %/.format",
+    "B-V09/P2: calibration stub test asserts recall > 0 and tp >= 1",
+    "B-V11/P2: lens_panel preserves original confidence when rejecting low-confidence DISPROVED",
+    "B-V12/P3: ratchet_core unwraps dict-wrapped pytest_coverage_duration_s via _metric_bound + docstring mentions v4.3"
+  ]
+}

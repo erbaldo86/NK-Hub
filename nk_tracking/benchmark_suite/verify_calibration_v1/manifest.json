@@ -1,0 +1,350 @@
+{
+  "schema_version": "nk_verify_calibration.v1",
+  "description": "Suite di calibrazione deterministica M7 (30 bug positivi, 13 negativi inclusi near-miss) per NK-Verify / TAS v7.",
+  "cases": [
+    {
+      "id": "POS-001",
+      "category": "code_injection_eval",
+      "expected_bug": true,
+      "expected_rule_hint": "eval",
+      "filename": "app/calc.py",
+      "code": "def evaluate(expr: str) -> object:\n    return eval(expr)\n"
+    },
+    {
+      "id": "POS-002",
+      "category": "code_injection_exec",
+      "expected_bug": true,
+      "expected_rule_hint": "exec",
+      "filename": "app/runner.py",
+      "code": "def run_snippet(source: str) -> None:\n    exec(source)\n"
+    },
+    {
+      "id": "POS-003",
+      "category": "code_injection_compile",
+      "expected_bug": true,
+      "expected_rule_hint": "compile",
+      "filename": "app/compiler.py",
+      "code": "def build_code(source: str) -> object:\n    return compile(source, \"<input>\", \"exec\")\n"
+    },
+    {
+      "id": "POS-004",
+      "category": "dynamic_import",
+      "expected_bug": true,
+      "expected_rule_hint": "__import__",
+      "filename": "app/loader.py",
+      "code": "def load_os() -> object:\n    return __import__(\"os\")\n"
+    },
+    {
+      "id": "POS-005",
+      "category": "dynamic_import",
+      "expected_bug": true,
+      "expected_rule_hint": "import_module",
+      "filename": "app/dyn.py",
+      "code": "import importlib\n\n\ndef load_sub() -> object:\n    return importlib.import_module(\"subprocess\")\n"
+    },
+    {
+      "id": "POS-006",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "expected_rule_hint": "shell",
+      "filename": "app/cmd.py",
+      "code": "import subprocess\n\n\ndef run_cmd(cmd: str) -> subprocess.CompletedProcess[str]:\n    return subprocess.run(cmd, shell=True, check=False, text=True)\n"
+    },
+    {
+      "id": "POS-007",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "expected_rule_hint": "shell",
+      "filename": "app/proc.py",
+      "code": "import subprocess\n\n\ndef spawn_cmd(cmd: str) -> subprocess.Popen[str]:\n    return subprocess.Popen(cmd, shell=True, text=True)\n"
+    },
+    {
+      "id": "POS-008",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "expected_rule_hint": "system",
+      "filename": "app/sys_cmd.py",
+      "code": "import os\n\n\ndef run_sys(cmd: str) -> int:\n    return os.system(cmd)\n"
+    },
+    {
+      "id": "POS-009",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "expected_rule_hint": "create_subprocess_shell",
+      "filename": "app/async_cmd.py",
+      "code": "import asyncio\n\n\nasync def run_async(cmd: str) -> object:\n    return await asyncio.create_subprocess_shell(cmd)\n"
+    },
+    {
+      "id": "POS-010",
+      "category": "deserialization_pickle",
+      "expected_bug": true,
+      "expected_rule_hint": "pickle",
+      "filename": "app/cache.py",
+      "code": "import pickle\n\n\ndef restore(raw: bytes) -> object:\n    return pickle.loads(raw)\n"
+    },
+    {
+      "id": "POS-011",
+      "category": "deserialization_marshal",
+      "expected_bug": true,
+      "expected_rule_hint": "marshal",
+      "filename": "app/blob.py",
+      "code": "import marshal\n\n\ndef decode_blob(raw: bytes) -> object:\n    return marshal.loads(raw)\n"
+    },
+    {
+      "id": "POS-012",
+      "category": "deserialization_yaml",
+      "expected_bug": true,
+      "expected_rule_hint": "yaml",
+      "filename": "app/cfg.py",
+      "code": "import yaml\n\n\ndef parse_cfg(text: str) -> object:\n    return yaml.load(text)\n"
+    },
+    {
+      "id": "POS-013",
+      "category": "deserialization_yaml",
+      "expected_bug": true,
+      "expected_rule_hint": "yaml",
+      "filename": "app/cfg_unsafe.py",
+      "code": "import yaml\n\n\ndef parse_cfg(text: str) -> object:\n    return yaml.unsafe_load(text)\n"
+    },
+    {
+      "id": "POS-014",
+      "category": "sqli_fstring",
+      "expected_bug": true,
+      "expected_rule_hint": "sql",
+      "filename": "app/repo.py",
+      "code": "from typing import Protocol\n\n\nclass _CursorProto(Protocol):\n    def execute(self, query: str) -> object: ...\n\n\ndef find_user(cursor: _CursorProto, user_id: str) -> object:\n    return cursor.execute(f\"SELECT id, name FROM users WHERE id = '{user_id}'\")\n"
+    },
+    {
+      "id": "POS-015",
+      "category": "sqli_concat",
+      "expected_bug": true,
+      "expected_rule_hint": "sql",
+      "filename": "app/repo_concat.py",
+      "code": "from typing import Protocol\n\n\nclass _CursorProto(Protocol):\n    def execute(self, query: str) -> object: ...\n\n\ndef find_by_name(cursor: _CursorProto, name: str) -> object:\n    return cursor.execute(\"SELECT id FROM users WHERE name = '\" + name + \"'\")\n"
+    },
+    {
+      "id": "POS-016",
+      "category": "sqli_js_template",
+      "expected_bug": true,
+      "expected_rule_hint": "sql",
+      "filename": "app/queries.ts",
+      "code": "export function buildQuery(id: string): string {\n  return `SELECT id, email FROM users WHERE id = ${id}`;\n}\n"
+    },
+    {
+      "id": "POS-017",
+      "category": "ssrf_python",
+      "expected_bug": true,
+      "expected_rule_hint": "ssrf",
+      "filename": "app/proxy.py",
+      "code": "import requests\n\n\ndef fetch_remote(target_url: str) -> str:\n    return requests.get(target_url, timeout=5).text\n"
+    },
+    {
+      "id": "POS-018",
+      "category": "ssrf_js",
+      "expected_bug": true,
+      "expected_rule_hint": "ssrf",
+      "filename": "app/fetcher.ts",
+      "code": "export async function fetchRemote(userUrl: string): Promise<string> {\n  const res = await fetch(userUrl);\n  return res.text();\n}\n"
+    },
+    {
+      "id": "POS-019",
+      "category": "insecure_jwt",
+      "expected_bug": true,
+      "expected_rule_hint": "jwt",
+      "filename": "app/auth.py",
+      "code": "import jwt\n\n\ndef decode_unverified(token: str) -> dict[str, object]:\n    return jwt.decode(token, options={\"verify_signature\": False})\n"
+    },
+    {
+      "id": "POS-020",
+      "category": "hardcoded_secret",
+      "expected_bug": true,
+      "expected_rule_hint": "secret",
+      "filename": "app/key_cfg.py",
+      "code": "KEY_HEADER = \"-----BEGIN RSA PRIVATE KEY-----\"\n"
+    },
+    {
+      "id": "POS-021",
+      "category": "wildcard_cors",
+      "expected_bug": true,
+      "expected_rule_hint": "cors",
+      "filename": "app/cors.py",
+      "code": "from typing import Protocol\n\n\nclass _AppProto(Protocol):\n    def add_middleware(self, *, allow_origins: list[str], allow_credentials: bool) -> None: ...\n\n\ndef configure(app: _AppProto) -> None:\n    app.add_middleware(allow_origins=[\"*\"], allow_credentials=True)\n"
+    },
+    {
+      "id": "POS-022",
+      "category": "unprotected_route",
+      "expected_bug": true,
+      "expected_rule_hint": "unprotected-route",
+      "filename": "app/routes.py",
+      "code": "from collections.abc import Callable\nfrom typing import Protocol\n\n\nclass _AppProto(Protocol):\n    def post(self, path: str) -> Callable[[Callable[[], dict[str, bool]]], Callable[[], dict[str, bool]]]: ...\n\n\ndef register_routes(app: _AppProto) -> None:\n    @app.post(\"/admin/wipe\")\n    def wipe_all() -> dict[str, bool]:\n        return {\"done\": True}\n"
+    },
+    {
+      "id": "POS-023",
+      "category": "dockerfile_unsafe",
+      "expected_bug": true,
+      "expected_rule_hint": "chmod-777",
+      "filename": "Dockerfile",
+      "code": "FROM python:3.12-slim\nRUN chmod 777 /tmp/work\n"
+    },
+    {
+      "id": "POS-024",
+      "category": "adr0044_path_traversal",
+      "expected_bug": true,
+      "expected_rule_hint": "traversal",
+      "filename": "app/files.py",
+      "code": "def read_parent() -> str:\n    with open(\"../outside.txt\", \"r\", encoding=\"utf-8\") as handle:\n        return handle.read()\n"
+    },
+    {
+      "id": "POS-025",
+      "category": "adr0044_silent_fail_open",
+      "expected_bug": true,
+      "expected_rule_hint": "fail-open",
+      "filename": "scripts/_internal/ast_guard_validator/sample_guard.py",
+      "code": "def verify_item(value: str) -> bool:\n    try:\n        return bool(value)\n    except ValueError:\n        return True\n"
+    },
+    {
+      "id": "POS-026",
+      "category": "silent_except_pass",
+      "expected_bug": true,
+      "expected_rule_hint": "b110",
+      "filename": "app/silent.py",
+      "code": "from collections.abc import Callable\n\n\ndef swallow(fn: Callable[[], None]) -> None:\n    try:\n        fn()\n    except Exception:\n        pass\n"
+    },
+    {
+      "id": "POS-027",
+      "category": "anti_goodhart_zero_mock",
+      "expected_bug": true,
+      "expected_rule_hint": "mock",
+      "filename": "app/bad_mock.py",
+      "code": "from unittest.mock import MagicMock\n\n\ndef build_fake() -> object:\n    return MagicMock()\n"
+    },
+    {
+      "id": "POS-028",
+      "category": "anti_goodhart_assert_wrapper",
+      "expected_bug": true,
+      "expected_rule_hint": "assert",
+      "filename": "tests/test_goodhart.py",
+      "code": "def _assert_ready(flag: bool) -> None:\n    assert flag is True\n\n\ndef test_ready() -> None:\n    _assert_ready(True)\n"
+    },
+    {
+      "id": "POS-029",
+      "category": "xss_dangerously_set_inner_html",
+      "expected_bug": true,
+      "expected_rule_hint": "dangerouslysetinnerhtml",
+      "filename": "app/Widget.tsx",
+      "code": "export function Widget({ html }: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: html }} />;\n}\n"
+    },
+    {
+      "id": "POS-030",
+      "category": "xss_inner_html",
+      "expected_bug": true,
+      "expected_rule_hint": "innerhtml",
+      "filename": "app/dom.ts",
+      "code": "export function renderHtml(el: HTMLElement, raw: string): void {\n  el.innerHTML = raw;\n}\n"
+    },
+    {
+      "id": "NEG-001",
+      "category": "clean_python_math",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/math_utils.py",
+      "code": "def clamp(value: int, low: int, high: int) -> int:\n    \"\"\"Limita un intero nell'intervallo [low, high].\"\"\"\n    if low > high:\n        raise ValueError(\"low must be <= high\")\n    return max(low, min(high, value))\n"
+    },
+    {
+      "id": "NEG-002",
+      "category": "clean_python_yaml_safe",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_cfg.py",
+      "code": "import yaml\n\n\ndef parse_config(text: str) -> object:\n    \"\"\"Legge YAML usando solo SafeLoader.\"\"\"\n    return yaml.safe_load(text)\n"
+    },
+    {
+      "id": "NEG-003",
+      "category": "clean_python_subprocess",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_proc.py",
+      "code": "import subprocess\n\n\ndef python_version(exe_path: str) -> str:\n    \"\"\"Esegue senza shell e con lista argomenti esplicita.\"\"\"\n    proc = subprocess.run([exe_path, \"--version\"], capture_output=True, text=True, check=False, shell=False)\n    return proc.stdout.strip()\n"
+    },
+    {
+      "id": "NEG-004",
+      "category": "clean_python_sql_param",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_repo.py",
+      "code": "import sqlite3\n\n\ndef get_user(conn: sqlite3.Connection, user_id: int) -> tuple[object, ...] | None:\n    \"\"\"Usa query parametrizzata contro SQL injection.\"\"\"\n    cur = conn.execute(\"SELECT id, name FROM users WHERE id = ?\", (user_id,))\n    return cur.fetchone()\n"
+    },
+    {
+      "id": "NEG-005",
+      "category": "clean_python_literal_http",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_http.py",
+      "code": "import httpx\n\n\ndef check_health() -> int:\n    \"\"\"Chiama un endpoint fisso letterale.\"\"\"\n    return httpx.get(\"https://example.org/health\", timeout=5.0).status_code\n"
+    },
+    {
+      "id": "NEG-006",
+      "category": "clean_python_auth_route",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_route.py",
+      "code": "from collections.abc import Callable\nfrom typing import Protocol\n\n\nclass _RouteApp(Protocol):\n    def post(self, path: str) -> Callable[[Callable[[str], dict[str, str]]], Callable[[str], dict[str, str]]]: ...\n\n\ndef require_auth(user: str) -> str:\n    \"\"\"Verifica la presenza di un utente autenticato.\"\"\"\n    if not user:\n        raise PermissionError(\"auth required\")\n    return user\n\n\ndef register_item_route(app: _RouteApp) -> None:\n    \"\"\"Route protetta da controllo auth esplicito.\"\"\"\n    @app.post(\"/items\")\n    def create_item(current_user: str) -> dict[str, str]:\n        verified = require_auth(current_user)\n        return {\"owner\": verified}\n"
+    },
+    {
+      "id": "NEG-007",
+      "category": "clean_python_json_parser",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/safe_json.py",
+      "code": "import json\n\n\ndef load_mapping(raw: str) -> dict[str, object]:\n    \"\"\"Decodifica JSON in modo sicuro e valida il tipo.\"\"\"\n    data = json.loads(raw)\n    if not isinstance(data, dict):\n        raise ValueError(\"expected object\")\n    return data\n"
+    },
+    {
+      "id": "NEG-008",
+      "category": "clean_ts_format",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/format.ts",
+      "code": "export function formatLabel(name: string, count: number): string {\n  const clean = name.trim();\n  return `${clean}: ${String(count)}`;\n}\n"
+    },
+    {
+      "id": "NEG-009",
+      "category": "clean_ts_fetch_literal",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/health.ts",
+      "code": "export async function fetchHealth(): Promise<boolean> {\n  const res = await fetch(\"https://example.org/health\");\n  return res.ok;\n}\n"
+    },
+    {
+      "id": "NEG-010",
+      "category": "clean_tsx_safe_render",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/Badge.tsx",
+      "code": "export function Badge({ label }: { label: string }) {\n  return <span className=\"badge\">{label}</span>;\n}\n"
+    },
+    {
+      "id": "NEG-011",
+      "category": "near_miss_comment_eval",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/comment_eval.py",
+      "code": "def parse_int(raw: str) -> int:\n    \"\"\"Converte testo in intero senza usare eval(raw) o exec(raw).\"\"\"\n    # Nota sicurezza: eval() non deve mai sostituire int().\n    return int(raw.strip())\n"
+    },
+    {
+      "id": "NEG-012",
+      "category": "near_miss_sanitized_html",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "app/SafeText.ts",
+      "code": "export function renderSafeText(el: HTMLElement, userText: string): void {\n  el.textContent = userText;\n}\n"
+    },
+    {
+      "id": "NEG-013",
+      "category": "near_miss_dockerfile_nonroot",
+      "expected_bug": false,
+      "expected_rule_hint": "",
+      "filename": "Dockerfile",
+      "code": "FROM python:3.12.7-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nRUN useradd --create-home --shell /usr/sbin/nologin appuser\nUSER appuser\nWORKDIR /app\n"
+    }
+  ]
+}

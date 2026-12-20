@@ -1,0 +1,43 @@
+{
+  "verifier": "Round 4 Blind Verifier A (Security & Edge-Case Lens)",
+  "files_reviewed": 15,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "line": 141,
+      "category": "security",
+      "description": "Workspace copy ignores reparse points/NTFS junctions before recursing, allowing external directory contents to be copied into ShadowSandbox as regular files.",
+      "evidence": "Lines 141-146: `_ignore_copy_entries(_cur_dir, names)` ignores `_cur_dir` and does not call `is_reparse_entry(Path(_cur_dir) / n)`, and `_copy_filtered_workspace` calls `shutil.copytree(root, ws_dir, symlinks=True, ignore=_ignore_copy_entries, dirs_exist_ok=True)`. On Windows, `os.path.islink()` is False for NTFS directory junctions, so `copytree(..., symlinks=True)` follows junctions inside `project_root` and copies external files into `ws_dir` as normal files/dirs. When `_strip_sandbox_secrets(ws_dir)` runs afterward (line 298), `is_reparse_entry` returns False on those copied entries, leaving non-blocklisted external files readable inside the sandbox."
+    },
+    {
+      "id": "V-02",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 469,
+      "category": "security",
+      "description": "Staging-lane and tests exclusions in _build_cli_specs check only relative strings in `files`, not `root` or resolved `py_files`, causing silent Bandit/Ruff skips (false-negative PASS) when auditing a staging lane root.",
+      "evidence": "Lines 465 & 469-474: `py_tgts = [str(f) for f in py_files]`, `has_stg_tgt = bool(files and any('.staging' in f.replace('\\\\', '/').lower() for f in files))`, `has_tst_tgt = bool(files and any('tests/' in f.replace('\\\\', '/').lower() for f in files))`. When invoked with `--root <repo>/.staging/lanes/<id>` and relative `--files scripts/x.py` (or `files=None`), `has_stg_tgt` is False, so `ruff_excl` and `bandit_excl` include `.staging`. Because `py_tgts` are absolute paths containing `/.staging/lanes/<id>/`, `bandit -r -x .staging` (and `ruff --exclude .staging` when matched) silently exclude the targets and report 0 findings / PASS. Same flaw affects `has_tst_tgt` when `root` is under `tests/` or `files` has bare `test_*.py` names."
+    },
+    {
+      "id": "V-03",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 475,
+      "category": "logic",
+      "description": "Empty or fully out-of-scope `files` still runs full-repo gitleaks and reports PASS (executed tool) with empty allowed_rel_filter; missing JS filenames also trigger empty eslint invocation.",
+      "evidence": "Lines 475-488 & 374-377: When `files=[]` or every entry fails confinement (`confined == []`), `len(confined) == 1` is False, so `gl_src = '.'` and `allowed_set = set()`. gitleaks scans the entire repo, `_run_cli_tool` filters out all findings against `allowed_rel_filter = set()`, and lines 376-377 convert `st = 'FAIL'` (`rc == 1`) into `st = 'PASS'`, yielding a false green (`executed_tools: ['gitleaks']`, `sarif_verified_density: 1.0`) for zero in-scope files. Likewise `_has_js_files(root, files)` (line 314) checks only suffixes in raw `files`, so deleted/escaped JS paths leave `batches['eslint'] = []` while `specs['eslint']` is non-None."
+    },
+    {
+      "id": "V-04",
+      "severity": "P2",
+      "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "line": 73,
+      "category": "governance",
+      "description": "Tier classification inconsistency for `nk_tracking/reports_and_briefs/audits/`: tier_classifier allows autonomous TIER_A promotion while validator_routing treats `audits` as TIER_C.",
+      "evidence": "In `tier_classifier.py:73,514,598`, `_TIER_A_PREFIXES` contains `'nk_tracking/reports_and_briefs/'` and neither `TIER_C_PREFIXES` nor `TIER_REDLINE_PREFIXES` covers `audits/`, so writing/overwriting `nk_tracking/reports_and_briefs/audits/<id>/fix_handoff.json` (which uses a non-keyed SHA-256 digest) classifies as `TIER_A` (`broker_eligible: True`, `tier_a_autonomous`). By contrast, `validator_routing.py:169-170,185-188` explicitly excludes `'audits'` from `_is_hub_tier_a_rel` so it classifies as `TIER_C`."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

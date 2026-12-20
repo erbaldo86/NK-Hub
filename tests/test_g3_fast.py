@@ -164,9 +164,9 @@ _MAP_RSI_CASES: Tuple[Tuple[str, str], ...] = (
 
 _AGENT_META_CASES: Tuple[Tuple[str, Tuple[bool, bool, bool, List[str]]], ...] = (
     ("---\nname: A1\ndomain_id: DOM-01\nenable_write_tools: false\nenable_mcp_tools: 1\ntools:\n  - read_file\n  - edit_file\n---\n", (True, False, True, ["read_file", "edit_file"])),
-    ("name: A2\ntools: [\n  read_file,\n  define_subagent\n]\n", (False, True, False, ["read_file", "define_subagent"])),
+    ("---\nname: A2\ntools: [\n  read_file,\n  define_subagent\n]\n---\n", (False, True, False, ["read_file", "define_subagent"])),
     ("---\nname: A3\nenable_write_tools: true\ntools: read_file, run_command\n---\n", (True, False, False, ["read_file", "run_command"])),
-    ("name: A4\ntools:\n", (False, False, False, [])),
+    ("---\nname: A4\ntools:\n---\n", (False, False, False, [])),
 )
 
 _SUBAGENT_RESOLVE_CASES: Tuple[Tuple[str, str, Any, str], ...] = (

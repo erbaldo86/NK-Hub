@@ -12,6 +12,18 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-2.0.2-Cabina-Forensic-Remediation] (2026-12-19)
+
+* **Hardening `NK_Cabina` (post-`ADR-0045`):** Introduce allowlist `_CABINA_DATA_EXTS`, blocco hardlink NTFS e asimmetria fail-closed sulle junction. Chiude bypass su shell, `git`, archivi, interpreti, AST, MCP e dual-key.
+* **Isolamento Hook & Fast-Path:** Aborta il fast-path inline staging su workspace Cabina e preserva `cabina_l0_nudge_epoch` su troncamento. Disattiva spawn `Z2`/`Z3`, pausa/ripresa coda e checkpoint idle `Stop` nei workspace Cabina.
+* **Governance & Test Zero-Mock:** Divide i moduli `shell_tokenize.py` (`shell_ps_posix.py`) e `ast_inline_guard.py` (`ast_inline_escape.py`). Porta tutti i moduli `_internal/nk_hook_gate/*.py` sotto `800` LOC. Aggiunge `50` test atomici Zero-Mock (`64` totali) in `test_cabina_v3_boundary_and_gc_fast.py`.
+
+## [NK-HUB-2.0.1-Cabina-L0-Unified] (2026-12-19)
+
+* **Nudge L0 & Reanchor Cabina (`ADR-0045`):** Introduce `cabina_l0_nudge.py` opt-in (`<= 120` LOC, cache O(1), latch `1-shot/epoch`). Reindirizza il reanchor post-compattazione verso `CHARTER.md`, `GLOSSARY_L0.md` e `state/ECOSYSTEM_STATE.md`.
+* **Hardening Confine `NK_Cabina`:** Estende `_CABINA_EXEC_EXTS` a `18` estensioni (`.js/.ts/.psm1/.wsf`) e rimuove il bypass shell `%TEMP%`.
+* **Verifica Zero-Mock:** Estende `test_cabina_v3_boundary_and_gc_fast.py` senza toccare `test_grid_manifest.json` né i marker plain-text legacy.
+
 ## [NK-HUB-2.0.0-Unified-Refactor] (2026-12-18)
 
 * **Night-Shift Queue (`ADR-0042`, `D09`):** Introduce `scripts/nk_night_queue.py` (`Mode A/B`) con `assert_not_night_worker`, `STOP_QUEUE`, pausa `TIER_C` e `Morning Report`.

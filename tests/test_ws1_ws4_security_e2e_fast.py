@@ -287,7 +287,7 @@ def test_ws1_posix_ex06_rejects_tmp_and_qbm_has_no_prev_dur_spoofing(tmp_path: P
     fake_dast = tmp_path / "dast_rep.json"
     monkeypatch.setattr(br, "_read_verified_signed_report", lambda *_a, **_k: {"passed": True, "pytest": {"executed": True, "passed": True, "tests_passed": 5, "duration_s": 42.5, "true_branch_coverage_pct": 90.0}})
     reused = br._try_reuse_dast_single_pass(ws, None, None, False, True, False, fake_dast, None, 6, 0)
-    assert (reused is not None, reused["pytest_duration_s"], reused["base_duration_source"]) == (True, 42.5, "coverage_pass")
+    assert (reused is not None, "pytest_duration_s" not in reused, reused["pytest_coverage_duration_s"], reused["base_duration_source"]) == (True, True, 42.5, "coverage_pass")
 
     monkeypatch.setattr(nsg.sys, "platform", "linux")
     monkeypatch.setenv("XDG_DATA_HOME", "/tmp/bad_ex06")

@@ -55,7 +55,7 @@ _TRUNCATION_PRESERVE_KEYS = (
     "l0_pending_confirm_sha", "last_granted_prompt_sha", "verified_l0_prompt_sha", "grant_issued_prompt_sha",
     "last_granted_brief_id", "active_execution_lane", "active_effective_tier",
     "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256", "last_granted_extra_scopes",
-    "enforced_prompt_sha256", "enforced_epoch", "session_start_ns",
+    "enforced_prompt_sha256", "enforced_epoch", "session_start_ns", "cabina_l0_nudge_epoch",
 )
 
 _SYNCHRONIZE, _ERROR_ACCESS_DENIED, _INVALID_FILE_ATTRIBUTES, _FILE_ATTRIBUTE_REPARSE_POINT, _FILE_TYPE_PIPE = 0x00100000, 5, 0xFFFFFFFF, 0x400, 3
@@ -238,6 +238,17 @@ def _is_reparse_or_symlink(
         return False
 
 
+def _has_ancestor_reparse(path_str: str) -> bool:
+    cur = os.path.normpath(os.path.abspath(path_str))
+    while True:
+        if _is_reparse_or_symlink(cur):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
 def _is_safe_dir(path_str: str) -> bool:
     """Verifica directory esistente priva di symlink/reparse con una singola os.lstat."""
     try:
@@ -271,28 +282,60 @@ def _safe_int_val(val: Any, default: int, min_val: int = 1) -> int:
     return val if isinstance(val, int) and not isinstance(val, bool) and val >= min_val else default
 
 
+def _collect_ws_list(payload: Dict[str, Any]) -> Tuple[str, ...]:
+    out: List[str] = []
+    for k in ("workspacePaths", "workspace_paths"):
+        val = payload.get(k)
+        if isinstance(val, (list, tuple)):
+            out.extend(x for x in val if isinstance(x, str) and x.strip())
+    return tuple(out)
+
+
 def _iter_eff_root_candidates(payload: Dict[str, Any], cli_root: Optional[str]) -> Tuple[Any, ...]:
-    ws_paths = payload.get("workspacePaths")
-    first_ws = ws_paths[0] if (isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str)) else None
-    return (cli_root, payload.get("projectRoot"), payload.get("workspacePath"), payload.get("workspace_root"), first_ws, os.environ.get("NK_PROJECT_ROOT"), payload.get("cwd"))
+    ws_all = _collect_ws_list(payload)
+    first_ws = ws_all[0] if ws_all else None
+    return (
+        cli_root, payload.get("projectRoot"), payload.get("workspacePath"), payload.get("workspace_root"),
+        first_ws, os.environ.get("NK_PROJECT_ROOT"), payload.get("cwd"),
+        payload.get("project_root"), payload.get("workspace_path"), *ws_all[1:],
+    )
+
+
+def _is_safe_nonreparse_dir(cand: str) -> bool:
+    return _is_safe_dir(cand) and not _has_ancestor_reparse(cand)
+
+
+def _find_safe_cabina_root(cands: Tuple[Any, ...]) -> Optional[str]:
+    for raw in cands:
+        if isinstance(raw, str) and (cand := raw.strip()) and _is_safe_nonreparse_dir(cand):
+            if _stat_safe_file(os.path.join(cand, ".cabina_control_plane")) is not None:
+                return os.path.realpath(cand)
+    return None
+
+
+def _resolve_safe_root_cand(cand: str) -> str:
+    if not _is_safe_dir(os.path.join(cand, "scripts")):
+        nk_sub = os.path.join(cand, "NK_Hub")
+        if _is_safe_dir(nk_sub) and _is_safe_dir(os.path.join(nk_sub, "scripts")):
+            return os.path.realpath(nk_sub)
+    return os.path.realpath(cand)
 
 
 def _resolve_eff_root(payload: Dict[str, Any], cli_root: Optional[str]) -> str:
-    """Risolve la root effettiva del workspace evitando symlink/reparse."""
-    for raw in _iter_eff_root_candidates(payload, cli_root):
-        if isinstance(raw, str) and (cand := raw.strip()) and _is_safe_dir(cand):
-            if not _is_safe_dir(os.path.join(cand, "scripts")):
-                nk_sub = os.path.join(cand, "NK_Hub")
-                if _is_safe_dir(nk_sub) and _is_safe_dir(os.path.join(nk_sub, "scripts")):
-                    return os.path.realpath(nk_sub)
-            return os.path.realpath(cand)
+    """Risolve la root effettiva del workspace evitando symlink/reparse su tutta la catena."""
+    cands = _iter_eff_root_candidates(payload, cli_root)
+    if (cab_root := _find_safe_cabina_root(cands)) is not None:
+        return cab_root
+    for raw in cands:
+        if isinstance(raw, str) and (cand := raw.strip()) and _is_safe_nonreparse_dir(cand):
+            return _resolve_safe_root_cand(cand)
     return str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
 
 
 def _resolve_hub_and_project_roots(payload: Dict[str, Any], cli_root: Optional[str] = None) -> Tuple[str, str]:
     project_root = _resolve_eff_root(payload, cli_root)
     base_ws = os.path.realpath(str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT)))
-    if os.path.basename(project_root) == "NK_Hub" and _is_safe_dir(os.path.join(project_root, "scripts")):
+    if os.path.basename(project_root).lower() == "nk_hub" and _is_safe_dir(os.path.join(project_root, "scripts")):
         return project_root, project_root
     sib_hub = os.path.join(os.path.dirname(os.path.dirname(project_root)), "NK_Hub")
     if _is_safe_dir(sib_hub) and _is_safe_dir(os.path.join(sib_hub, "scripts")):

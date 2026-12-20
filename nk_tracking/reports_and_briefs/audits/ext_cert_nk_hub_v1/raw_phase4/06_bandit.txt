@@ -1,0 +1,32 @@
+EXIT_CODE=0
+DURATION_S=1.931
+CMD=bandit -ll -q scripts/nk_appsec_doctor.py scripts/nk_verify_engine.py scripts/_internal/adr_engine/invariants.py scripts/_internal/ast_guard_validator/appsec_engine.py scripts/_internal/nk_hook_gate/pre_invocation_l0.py scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py scripts/_internal/nk_session_handoff/registry_taxonomy.py scripts/_internal/nk_verify_engine/blast_radius.py scripts/_internal/nk_verify_engine/calibration.py scripts/_internal/nk_verify_engine/dynamic_probes.py scripts/_internal/nk_verify_engine/handoff_contract.py scripts/_internal/nk_verify_engine/lens_panel.py scripts/_internal/nk_verify_engine/prover_sandbox.py scripts/_internal/nk_verify_engine/sarif_normalizer.py scripts/_internal/nk_verify_engine/__init__.py scripts/_internal/quality_baseline_manager/benchmark_runner.py scripts/_internal/quality_baseline_manager/ratchet_core.py scripts/_internal/quality_baseline_manager/ratchet_helpers.py scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py scripts/_internal/vibe_sprint_router/envelope_builder.py scripts/_internal/vibe_sprint_router/intent_track_classifier.py scripts/_internal/vibe_sprint_router/validator_routing.py scripts/_internal/win32_2pc_engine/tier_classifier.py
+---
+bandit.exe : [tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:18
+In riga:7 car:12
++     $out = & $exe @cmdArgs 2>&1 | Out-String
++            ~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([tester]	WARNIN...ens_panel.py:18:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:18
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:19
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:20
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:21
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:22
+[tester]	WARNING	nosec encountered (B105), but no failed test on file 
+.\scripts/_internal/nk_verify_engine/lens_panel.py:23

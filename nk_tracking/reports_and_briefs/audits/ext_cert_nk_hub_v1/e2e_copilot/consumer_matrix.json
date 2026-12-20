@@ -1,0 +1,74 @@
+{
+  "real_bundle_sha256_valid": true,
+  "real_bundle_verdict": "FAIL",
+  "real_bundle_fast_track_eligible": [
+    false,
+    null
+  ],
+  "vectors": {
+    "POS_TIER_A": {
+      "expected_accept": true,
+      "actual_accept": true,
+      "fsm_state": "BYPASSED",
+      "bypass_reason": "VERIFIED_FIX_HANDOFF_FAST_TRACK",
+      "pass": true
+    },
+    "NEG1_TAMPERED_SHA256": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG2_PATH_TRAVERSAL": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG3_TIER_C_DECISIONS": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG3_TIER_C_DOCKERFILE": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG3_TIER_C_NK_PROJECT": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG4_NK_HUB_SCOPE": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG5_ONLINE_SCOPE": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    },
+    "NEG6_MALFORMED_JSON": {
+      "expected_accept": false,
+      "actual_accept": false,
+      "fsm_state": "AWAIT_CONFIRM",
+      "bypass_reason": null,
+      "pass": true
+    }
+  },
+  "all_vectors_passed": true
+}

@@ -1,0 +1,115 @@
+{
+  "verifier": "Round 2 Blind Verifier B (Quality, Calibration, Rules & Governance Lens)",
+  "files_reviewed": 27,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P1",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 530,
+      "category": "test_bias",
+      "description": "Self-contradictory test assertion causes deterministic failure on low-confidence DISPROVED handling.",
+      "evidence": "Line 528-531 asserts low_dis (DISPROVED, confidence=30) yields len(verified_findings)==0, len(rejected_findings)==1, and reject_reason=='disprover_low_confidence'. However, scripts/_internal/nk_verify_engine/lens_panel.py:364-369 returns (True, it) with status='VERIFIED_STATIC' and disprover_note='low_confidence_disprover' (never producing 'disprover_low_confidence'), and test_cert_r2_panel_regressions in the same file (lines 887-891) asserts len(low_d['verified_findings'])==1 for DISPROVED at confidence=40."
+    },
+    {
+      "id": "V-02",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 221,
+      "category": "security",
+      "description": "FP-001 gitleaks suppression silently drops 64-hex secrets when Match text is empty or omitted.",
+      "evidence": "_is_fp001_gitleaks returns `(not m_low) or any(k in m_low for k in (\"files\", \"combined_sha256\", \"event_sha256\", \".py\\\":\"))`. This violates nk_genome/validator/memories.md:11 (FP-001 scoped strictly to fields files/combined_sha256/event_sha256). A real 64-hex credential in a lock file without a Match field is suppressed (also exercised by tests/test_nk_verify_cleanroom_fast.py:745)."
+    },
+    {
+      "id": "V-03",
+      "severity": "P1",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 192,
+      "category": "security",
+      "description": "SSRF check inspects only the first argument, missing all requests.request() and httpx.request() calls.",
+      "evidence": "_SSRF_CALL_RE (line 52) includes `requests.request` and `httpx.request`, whose first parameter is the HTTP method. Line 192 extracts `first_arg = sm.group(1).split(\",\", 1)[0].strip()`; a literal method like `\"GET\"` matches `_SSRF_PURE_LIT_RE`, so `requests.request(\"GET\", user_url)` and `httpx.request(\"POST\", user_url)` are never flagged."
+    },
+    {
+      "id": "V-04",
+      "severity": "P1",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 506,
+      "category": "logic",
+      "description": "External scanner parser misclassifies crashes/empty non-zero exits for gitleaks/pip-audit and invalid JSON as FAIL instead of UNVERIFIED.",
+      "evidence": "_score_parsed_scanner_payload (lines 498-506) returns `(0, None, f\"exit_{rc}_empty\")` only for bandit/semgrep. _score_gitleaks_or_pip (lines 487-495) returns `(0, False, None)` (FAIL) on empty results with rc!=0, and line 506 returns `(1, False, \"invalid_or_empty_json\")` (FAIL with fake findings_count=1) when parsed is None, contradicting the 3-state contract and sarif_normalizer.py:228,238,249,257."
+    },
+    {
+      "id": "V-05",
+      "severity": "P2",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 167,
+      "category": "logic",
+      "description": "_is_sql_interpolation produces HIGH false positives on prose/comments and misses uppercase F-strings.",
+      "evidence": "Line 186 runs _is_sql_interpolation(ln) before _strip_inline_comment (line 188), and lines 167-176 match any line with SELECT|INSERT|UPDATE|DELETE plus `f\"`/`f'` and `{...}`. With 'scripts' added to _APP_ROOT_DIRS (line 28), strings like `f\"Cannot delete {path}\"` or `f\"Updated {n} records\"` raise HIGH APPSEC-SQL-INTERPOLATION, while uppercase `F\"SELECT ... {x}\"` is missed due to case-sensitive `'f\"' in ln or \"f'\" in ln`."
+    },
+    {
+      "id": "V-06",
+      "severity": "P2",
+      "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "line": 43,
+      "category": "logic",
+      "description": "XSS sink regex flags read-only innerHTML/outerHTML equality checks, and Dockerfile scanner flags chmod 777 in comments.",
+      "evidence": "_XSS_SINK_RE uses `\\.(?:innerHTML|outerHTML)\\s*(?:\\+?=)`, which matches `el.innerHTML == \"\"` and `el.innerHTML === \"\"` instead of using `=(?!=)`. Lines 211-214 scan Dockerfile lines without skipping `#` comments, so `# Never use chmod 777` triggers HIGH APPSEC-DOCKERFILE-CHMOD-777."
+    },
+    {
+      "id": "V-07",
+      "severity": "P2",
+      "file": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+      "line": 149,
+      "category": "logic",
+      "description": "nk-py-ssrf-unvalidated omits literal-URL pattern-not exclusions for requests.request and httpx.request.",
+      "evidence": "Lines 149 and 157 match `requests.request($METHOD, $URL, ...)` and `httpx.request($METHOD, $URL, ...)`, but lines 161-177 lack corresponding `pattern-not: requests.request($METHOD, \"...\", ...)` and `pattern-not: httpx.request($METHOD, \"...\", ...)` entries (even though line 176 adds one for `urllib3.request($METHOD, \"...\", ...)`). Static URLs trigger false-positive SSRF warnings."
+    },
+    {
+      "id": "V-08",
+      "severity": "P2",
+      "file": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+      "line": 16,
+      "category": "logic",
+      "description": "nk-py-sqli-fstring matches generic text() calls with SQL words, and nk-py-sqli-concat misses %/format variants.",
+      "evidence": "Line 16 matches bare `text(f\"...{$X}...\", ...)` gated only by rule-wide `pattern-regex: \"(?is)\\\\b(SELECT|INSERT|UPDATE|DELETE)\\\\b\"` (line 17), causing false-positive ERROR SQLi findings on non-SQL UI/logging helpers named `text`. Lines 31-33 also omit `$DB.executescript($Q % $ARG, ...)`, `sqlalchemy.text($Q % $ARG, ...)`, and `sqlalchemy.text($Q.format(...), ...)`."
+    },
+    {
+      "id": "V-09",
+      "severity": "P2",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 365,
+      "category": "test_bias",
+      "description": "Calibration stub detector test asserts only total_cases and fpr==0.0, allowing a no-op detector to pass.",
+      "evidence": "Lines 365-367 run `_ast_sast_stub_detector()` (which only detects eval/exec/pickle/shell=True) and assert only `stub_res[\"metrics\"][\"total_cases\"] == len(...)` and `stub_res[\"metrics\"][\"fpr\"] == 0.0`, with zero assertion on recall, precision, or TP/FN count."
+    },
+    {
+      "id": "V-10",
+      "severity": "P2",
+      "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "line": 167,
+      "category": "governance",
+      "description": "Most entries in the Hub TIER_A allowlist (_is_hub_tier_a_rel) are unreachable dead code due to earlier directory denylist check.",
+      "evidence": "_TIER_NON_A_DIR_SEGS (line 30/diff 3941) contains `'nk_tracking'` and `'nk_genome'`, checked on line 176 before line 182 (`if is_hub and not _is_hub_tier_a_rel(p):`). Thus `nk_tracking/reports/`, `nk_tracking/reports_and_briefs/`, `nk_tracking/anchor/`, `nk_genome/patch_notes.md`, and `nk_tracking/*.md` fail closed to TIER_C and never match line 168."
+    },
+    {
+      "id": "V-11",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 368,
+      "category": "calibration",
+      "description": "Low-confidence DISPROVED verdict overwrites the kept finding's confidence with the rejected disprover confidence.",
+      "evidence": "Lines 364-369 keep a finding as VERIFIED_STATIC when `dstat == \"DISPROVED\"` and `dconf < threshold`, but run `it.update(status=\"VERIFIED_STATIC\", confidence=dconf, disprover_note=\"low_confidence_disprover\")`, replacing e.g. original confidence 95 with rejected disprover confidence 30."
+    },
+    {
+      "id": "V-12",
+      "severity": "P3",
+      "file": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+      "line": 332,
+      "category": "calibration",
+      "description": "cov_only_pass check rejects v2 dict-wrapped pytest_coverage_duration_s, and docstring omits Schema v4.3.",
+      "evidence": "Line 332 checks `isinstance(cov_dur_raw, (int, float))` directly, unlike ratchet_helpers.py:147 which unwraps `{\"value\": ...}` via _metric_bound. Separately, update_baseline_metrics docstring (line 529) still lists only v4.1/v4.2 ranges and omits v4.3 (120..100000)."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

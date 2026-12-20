@@ -12,19 +12,20 @@ from _internal.nk_common import NK_LOCK_FILENAMES
 from _internal.nk_hook_gate import CommandContext, build_command_context, expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
     _CD_SHELL_VERBS, _DESTRUCTIVE_GIT_RE, _DYNAMIC_PS_EXEC_RE, _ENCODED_CMD_RE, _FS_PATH_PREFIX_RE,
-    _PROTECTED_DIR_CMD_RE, _PS_COMMAND_WRAPPER_RE, _PYTEST_CLOUD_DRIVE_MARKERS,
+    _GOV_ENV_VAR_PAT, _PROTECTED_DIR_CMD_RE, _PS_COMMAND_WRAPPER_RE, _PS_ENV_ALIAS_START_PAT,
+    _PS_ENV_MUT_CMDLETS, _PS_ENV_PROV_PAT, _PS_ENV_PSDRIVE_PAT, _PYTEST_CLOUD_DRIVE_MARKERS,
     _PYTEST_ISOLATED_SAFE_RUNNERS, _PYTEST_TEMP_SAFE_MARKERS, _SHELL_CMD_START_RE,
     _UNSTAGE_CODE_DIR_CMD_RE, _WORKSPACE_ROOT, _strip_wrapping_quotes, extract_cd_target, has_stdin_shell_exec,
 )
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _classify_redirection_target_violation, _cmd_mentions_nk_proget_online,
-    _cmd_mentions_protected_local_appdata, _deny_local_appdata_nk, _deny_online_readonly,
-    _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_nk_proget_online_target,
-    _is_protected_local_appdata_nk_path, _is_safe_redirection_target, _is_temp_root_path,
-    _is_valid_staging_path, _is_whitelisted_outside_staging, _resolve_effective_hub_root,
-    _resolve_target_path, _sanitize_staged_tokens_in_cmd,
+    _cmd_mentions_protected_local_appdata, _deny_cabina_control_plane_ro, _deny_local_appdata_nk,
+    _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_cabina_workspace_root,
+    _is_nk_proget_online_target, _is_protected_local_appdata_nk_path, _is_safe_redirection_target,
+    _is_temp_root_path, _is_valid_staging_path, _is_whitelisted_outside_staging,
+    _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
-from _internal.nk_hook_gate.shell_tokenize import check_unbalanced_quotes_fail_closed
+from _internal.nk_hook_gate.shell_tokenize import _short_env_split_pos, _split_ps_statements_and_pipes, _strip_ps_redirections, check_unbalanced_quotes_fail_closed
 from _internal.nk_hook_gate.turbo_policy_guard import (
     check_shell_confidentiality_and_turbo, is_nk_hooks_write_target, is_out_of_workspace_write_denied,
 )
@@ -43,6 +44,41 @@ _LOCK_NAMES = tuple(name.lower() for name in NK_LOCK_FILENAMES)
 _CD_SKIP_FLAGS = frozenset(("/d", "-path", "-literalpath", "-lp", "-p"))
 _CD_INLINE_PREFIXES = ("-path:", "-literalpath:", "-lp:", "-path=", "-literalpath=", "-lp=")
 _PY_VERBS_SET = ("python", "python3", "py", "pythonw", "pyw", "python3w")
+_CABINA_RO_GIT_SUBS = frozenset(("status", "log", "diff", "show", "ls-files", "grep", "rev-parse", "branch"))
+_CABINA_GIT_RO_BRANCH_FLAGS = frozenset((
+    "-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose",
+    "--show-current", "--merged", "--no-merged", "--contains", "--no-contains",
+    "--points-at", "--sort", "--format", "--color", "--no-color", "--abbrev",
+    "--no-abbrev", "-q", "--quiet", "--column", "--no-column",
+))
+_CABINA_GIT_UNSAFE_RO_LONG_FLAGS = ("--output", "--open-files-in-pager", "--ext-diff", "--textconv")
+_CABINA_BLOCKED_ARCHIVE_VERBS = frozenset(("tar", "unzip", "7z", "7za", "expand-archive", "compress-archive"))
+_CABINA_BLOCKED_EXT_VERBS = frozenset((
+    "node", "bun", "deno", "bash", "sh", "zsh", "dash", "ksh", "ash",
+    "perl", "ruby", "php", "lua", "awk", "gawk", "sed",
+    "wsl", "cscript", "wscript", "mshta", "rundll32", "regsvr32",
+    "ln", "mklink", "fsutil", ".",
+))
+_CABINA_SAFE_NEW_ITEM_TYPES = frozenset(("file", "directory"))
+_CABINA_GIT_VAR_PAT = r"git_[a-z0-9_]+"
+_CABINA_PS_ENV_ORDER_LA = rf"(?=[^\n\r;|&}}]*\b{_CABINA_GIT_VAR_PAT}\b)(?=[^\n\r;|&}}]*{_PS_ENV_PROV_PAT})"
+_CABINA_GIT_ENV_RE = re.compile(
+    rf"(?:\$\{{?env:\s*{_CABINA_GIT_VAR_PAT}\b|\b(?:set(?![-])(?:\s+/[ap])?|export)\b[^\n\r;|&]*?(?:^|[\s\"']){_CABINA_GIT_VAR_PAT}\b"
+    rf"|\b{_PS_ENV_MUT_CMDLETS}\b{_CABINA_PS_ENV_ORDER_LA}"
+    rf"|{_PS_ENV_ALIAS_START_PAT}{_CABINA_PS_ENV_ORDER_LA}"
+    rf"|\b(?:cd|chdir|sl|set-location|pushd|push-location)\b[^\n\r;|&}}]*{_PS_ENV_PROV_PAT}"
+    rf"|{_PS_ENV_PSDRIVE_PAT})"
+    r"|::\s*(?:setenvironmentvariable|currentdirectory|setcurrentdirectory)\b"
+    r"|\bgetmethod\s*\([^\n\r)]*(?:setenvironmentvariable|currentdirectory|setcurrentdirectory)",
+    re.IGNORECASE,
+)
+_PS_ENV_PROV_RE = re.compile(_PS_ENV_PROV_PAT, re.IGNORECASE)
+_GOV_ENV_VAR_RE = re.compile(rf"(?:{_PS_ENV_PROV_PAT}[^\s\"';|&}}]*?\b{_GOV_ENV_VAR_PAT}\b|(?<![/\\.])(?<!\$env:)(?<!\$\{{env:)\b{_GOV_ENV_VAR_PAT}\b(?![/\\.]))", re.IGNORECASE)
+_CABINA_GIT_VAR_RE = re.compile(rf"(?:{_PS_ENV_PROV_PAT}[^\s\"';|&}}]*?\b{_CABINA_GIT_VAR_PAT}\b|(?<![/\\.])(?<!\$env:)(?<!\$\{{env:)\b{_CABINA_GIT_VAR_PAT}\b(?![/\\.]))", re.IGNORECASE)
+_PS_ENV_MUT_SEG_RE = re.compile(
+    rf"(?:\b{_PS_ENV_MUT_CMDLETS}\b|{_PS_ENV_ALIAS_START_PAT})",
+    re.IGNORECASE,
+)
 _WG_FORWARD_EXPORTS = frozenset(("_classify_non_redirection_write_targets", "_extract_candidate_write_targets", "_looks_like_write_path_candidate"))
 
 
@@ -140,6 +176,143 @@ def _is_safe_temp_git_segment(seg: str, project_root: Path) -> bool:
     if not _is_temp_root_path(_resolve_target_path(expand_temp_env_vars(git_c_dir), project_root)):
         return False
     return not _PROTECTED_DIR_CMD_RE.search(_sanitize_staged_tokens_in_cmd(seg.replace("\\", "/").lower()))
+
+
+def _is_unsafe_cabina_git_flag(w: str) -> bool:
+    head = w.split("=", 1)[0].lower()
+    if w.startswith("-") and not w.startswith("--") and "O" in w[1:]:
+        return True
+    return head.startswith("--") and len(head) >= 3 and any(flag.startswith(head) for flag in _CABINA_GIT_UNSAFE_RO_LONG_FLAGS)
+
+
+def _has_env_split_string(words: List[str], stop_idx: int) -> bool:
+    for w in words[:stop_idx]:
+        low = w.lower()
+        head = low.split("=", 1)[0]
+        if _short_env_split_pos(low) != -1 or (head.startswith("--s") and "--split-string".startswith(head)):
+            return True
+    return False
+
+
+def _is_unsafe_cabina_git_global(tok: str) -> bool:
+    tl = tok.lower()
+    return tok.startswith("-C") or tl in ("--git-dir", "--work-tree") or tl.startswith(("--git-dir=", "--work-tree="))
+
+
+def _is_cabina_ro_git_seg(words: List[str], first_idx: int) -> bool:
+    from _internal.nk_hook_gate.turbo_policy_guard import _find_git_subcmd
+
+    rest = words[first_idx + 1 :]
+    sub, sub_rest = _find_git_subcmd(rest)
+    global_toks = rest[: len(rest) - len(sub_rest) - (1 if sub else 0)]
+    if sub not in _CABINA_RO_GIT_SUBS or any(_is_unsafe_cabina_git_global(w) for w in global_toks) or any(_is_unsafe_cabina_git_flag(w) for w in sub_rest):
+        return False
+    if sub == "branch":
+        return all(w.startswith("-") and w.split("=", 1)[0] in _CABINA_GIT_RO_BRANCH_FLAGS for w in sub_rest)
+    return True
+
+
+def _has_short_env_chdir(low: str) -> bool:
+    if low.startswith("--") or not low.startswith("-"):
+        return False
+    for ch in low[1:]:
+        if ch == "c":
+            return True
+        if ch in ("u", "a", "s"):
+            return False
+    return False
+
+
+def _has_cabina_unsafe_env_prefix(words: List[str], stop_idx: int) -> bool:
+    for w in words[:stop_idx]:
+        w_clean = w.lstrip("&({$@")
+        low = w_clean.lower()
+        head = low.split("=", 1)[0]
+        if (w_clean.upper().startswith("GIT_") and "=" in w_clean) or _has_short_env_chdir(low) or (head.startswith("--c") and "--chdir".startswith(head)):
+            return True
+    return False
+
+
+def _is_ps_itemtype_flag(head: str) -> bool:
+    if not head.startswith(("-", "/")):
+        return False
+    name = head[1:]
+    return (len(name) >= 1 and "itemtype".startswith(name)) or (len(name) >= 2 and "type".startswith(name))
+
+
+def _itemtype_val_at(args: List[str], i: int) -> Optional[str]:
+    w = args[i]
+    if ":" in w or "=" in w:
+        sep = ":" if ":" in w else "="
+        head, val = w.split(sep, 1)
+        return val if _is_ps_itemtype_flag(head.lower()) else None
+    if _is_ps_itemtype_flag(w.lower()):
+        return args[i + 1] if i + 1 < len(args) else ""
+    return None
+
+
+def _is_cabina_new_item_link(v0: str, words: List[str], first_idx: int) -> bool:
+    if v0 not in ("new-item", "ni"):
+        return False
+    args = words[first_idx + 1 :]
+    for i in range(len(args)):
+        it_val = _itemtype_val_at(args, i)
+        if it_val is not None and it_val.strip(" \t\"'(){}$@").lower() not in _CABINA_SAFE_NEW_ITEM_TYPES:
+            return True
+    return False
+
+
+def _has_cabina_ps_wd_flag(v0: str, words: List[str], first_idx: int) -> bool:
+    if v0 not in ("powershell", "pwsh"):
+        return False
+    for w in words[first_idx + 1 :]:
+        head = w.split(":", 1)[0].split("=", 1)[0].lower()
+        if head in ("-c", "-co", "-com", "-comm", "-comma", "-comman", "-command", "/c", "/command"):
+            break
+        if len(head) >= 3 and head[0] in ("-", "/") and (head[1:] == "wd" or "workingdirectory".startswith(head[1:])):
+            return True
+    return False
+
+
+def _is_cabina_dir_change(v0: str, toks: List[Tuple[str, str, bool]], words: List[str], first_idx: int) -> bool:
+    if v0 in _CD_SHELL_VERBS or _has_cabina_ps_wd_flag(v0, words, first_idx):
+        return True
+    from _internal.nk_hook_gate.shell_parser import _norm_exec_verb
+
+    return bool(extract_cd_target(toks, _norm_exec_verb, _CD_SHELL_VERBS, _CD_SKIP_FLAGS, _CD_INLINE_PREFIXES))
+
+
+def _matches_cabina_git_env(seg: str) -> bool:
+    if _CABINA_GIT_ENV_RE.search(seg):
+        return True
+    return ">" in seg and any(_CABINA_GIT_ENV_RE.search(_strip_ps_redirections(seg, aggressive_hash=agg)) for agg in ((False, True) if "#" in seg else (False,)))
+
+
+def _deny_cabina_unsafe_cmd_seg(seg: str, project_root: Path) -> Optional[Dict[str, Any]]:
+    from _internal.nk_hook_gate.shell_parser import _advance_shell_wrapper_idx, _norm_exec_verb, _tokenize_shell_tokens
+
+    if not _is_cabina_workspace_root(project_root):
+        return None
+    if not (toks := _tokenize_shell_tokens(seg)):
+        return None
+    words = [u for _, u, _ in toks]
+    first_idx = _advance_shell_wrapper_idx(words, 0)
+    if _has_env_split_string(words, first_idx) or _has_cabina_unsafe_env_prefix(words, first_idx) or _matches_cabina_git_env(seg):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "env -S/-C or GIT_* override is blocked in Cabina Control Plane workspace."}
+    v0 = _norm_exec_verb(words[first_idx]) if first_idx < len(words) else ""
+    if _is_cabina_dir_change(v0, toks, words, first_idx):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Directory change command is blocked in Cabina Control Plane workspace."}
+    if v0 in _CABINA_BLOCKED_ARCHIVE_VERBS or v0 in _CABINA_BLOCKED_EXT_VERBS or _is_cabina_new_item_link(v0, words, first_idx):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": f"Command '{v0}' is blocked in Cabina Control Plane workspace."}
+    if v0 == "git" and not _is_cabina_ro_git_seg(words, first_idx):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Mutating git command is blocked in Cabina Control Plane workspace."}
+    return None
+
+
+def _deny_unstaged_script(project_root: Path) -> Dict[str, Any]:
+    if _is_cabina_workspace_root(project_root):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Unsafe interpreter or unstaged script execution is blocked in Cabina Control Plane workspace."}
+    return {"decision": "deny", "reason": "Execution of unstaged Temp/scratch script targeting protected paths outside .staging/ is blocked."}
 
 
 def _is_non_temp_pytest_token(tok: str, prev_tok: Optional[str], markers: Tuple[str, ...]) -> Optional[bool]:
@@ -329,13 +502,13 @@ def _inspect_seg_python_c(seg: str, project_root: Path, conv_id: str, split_tok_
     return None, True
 
 
-def _check_inline_python_ast_blocks(cmd_str: str, cmd_deobf: str, project_root: Path, conv_id: str = "") -> Tuple[Optional[Dict[str, Any]], bool]:
+def _check_inline_python_ast_blocks(cmd_str: str, cmd_deobf: str, project_root: Path, conv_id: str = "", extra_views: Tuple[str, ...] = ()) -> Tuple[Optional[Dict[str, Any]], bool]:
     """Verifica con ast.parse gli inline python -c; restituisce (denial, saw_python_c)."""
     from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads, inspect_python_source_mutations
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
 
     saw_python_c = False
-    for raw_sub in (cmd_str, cmd_deobf, *_unwrap_shell_subcommands(cmd_str)):
+    for raw_sub in dict.fromkeys((cmd_str, cmd_deobf, *extra_views, *_unwrap_shell_subcommands(cmd_str))):
         for seg in (_split_shell_segments(raw_sub) or [raw_sub]):
             den, saw_seg = _inspect_seg_python_c(seg, project_root, conv_id, _tokenize_shell_tokens, extract_python_inline_c_payloads, inspect_python_source_mutations)
             saw_python_c = saw_python_c or saw_seg
@@ -361,11 +534,23 @@ def _coerce_cmd_ctx_and_root(ctx_or_cmd: Any, arg2: Any, project_root: Optional[
     return build_command_context(str(ctx_or_cmd or "")), (project_root if project_root is not None else _WORKSPACE_ROOT)
 
 
+def _check_turbo_all_views(ctx: CommandContext, eff_root: Path, conv_id: str) -> Optional[Dict[str, Any]]:
+    soft_denial: Optional[Dict[str, Any]] = None
+    for view in ctx.all_views or (ctx.deobf,):
+        den = check_shell_confidentiality_and_turbo(view, eff_root, conv_id=conv_id or None)
+        if den is None:
+            continue
+        if den.get("hard_deny"):
+            return den
+        soft_denial = soft_denial or den
+    return soft_denial
+
+
 def _run_turbo_or_post_pytest(ctx: CommandContext, eff_root: Path, conv_id: str) -> Tuple[Optional[Dict[str, Any]], bool]:
-    turbo_denial = check_shell_confidentiality_and_turbo(ctx.deobf, eff_root, conv_id=conv_id or None)
+    turbo_denial = _check_turbo_all_views(ctx, eff_root, conv_id)
     if turbo_denial is not None and turbo_denial.get("hard_deny"):
         return turbo_denial, False
-    inline_py_denial, saw_python_c = _check_inline_python_ast_blocks(ctx.raw, ctx.deobf, eff_root, conv_id=conv_id)
+    inline_py_denial, saw_python_c = _check_inline_python_ast_blocks(ctx.raw, ctx.deobf, eff_root, conv_id=conv_id, extra_views=ctx.all_views)
     if inline_py_denial is not None:
         return inline_py_denial, saw_python_c
     if (iso_denial := _classify_isolated_pytest_violation(ctx.raw, ctx.deobf, eff_root)) is not None:
@@ -403,10 +588,12 @@ def _check_non_staged_file_target(cand: Path, cand_parts_low: list[str], cand_na
     return None
 
 
-def _classify_resolved_file_target(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "") -> Optional[Dict[str, Any]]:
-    """Classifica un percorso risolto rispetto a Online lock, EX-06, nk_hooks, .wal, staging, lock e dir protette."""
+def _classify_resolved_file_target(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "", raw_target: str = "") -> Optional[Dict[str, Any]]:
+    """Classifica un percorso risolto rispetto a Online lock, EX-06, nk_hooks, Cabina RO, .wal, staging, lock e dir protette."""
     if (early := _check_online_or_local_appdata_cand(cand)) is not None:
         return early
+    if (cab_den := _deny_cabina_control_plane_ro(cand, project_root, raw_target=raw_target)) is not None:
+        return cab_den
     cand_parts_low, cand_name_low = [p.lower().rstrip(". ") for p in cand.parts], cand.name.lower().split(":", 1)[0].rstrip(". ")
     if ".wal" in cand_parts_low:
         return {"decision": "deny", "reason": "Direct write to .wal/ transaction logs is forbidden."}
@@ -426,6 +613,8 @@ def _eval_single_cmd_seg(seg: str, project_root: Path, saw_python_c: bool, *, st
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _is_authorized_script_invocation, _is_pure_ro_search_segment
     from _internal.nk_hook_gate.write_gate import _classify_non_redirection_write_targets
 
+    if (cab_cmd_den := _deny_cabina_unsafe_cmd_seg(seg, project_root)) is not None:
+        return cab_cmd_den
     if _is_pure_ro_search_segment(seg) or _is_safe_temp_git_segment(seg, project_root):
         return None
     seg_low = seg.replace("\\", "/").lower()
@@ -444,7 +633,7 @@ def _eval_single_cmd_seg(seg: str, project_root: Path, saw_python_c: bool, *, st
 def _classify_cmd_segments(ctx: CommandContext, project_root: Path, saw_python_c: bool, *, strict_external: bool = False, conv_id: str = "", temp_scripts_checked: bool = False) -> Optional[Dict[str, Any]]:
     """Valuta indicatori di scrittura, governance e directory protette per singolo segmento shell."""
     pending_ask: Optional[Dict[str, Any]] = None
-    for seg in ctx.top_segments or (ctx.deobf,):
+    for seg in ctx.all_segments or (ctx.deobf,):
         if (res := _eval_single_cmd_seg(seg, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=temp_scripts_checked)) is None:
             continue
         if res.get("decision") == "ask":
@@ -469,7 +658,7 @@ def _check_single_ctx_redir(rt: str, project_root: Path, strict_external: bool, 
         cand_rt = _resolve_target_path(expand_temp_env_vars(rt), project_root)
         if is_nk_hooks_write_target(cand_rt):
             return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Shell redirection to nk_hooks state directory is forbidden."}
-        if strict_external and (ext_den := is_out_of_workspace_write_denied(cand_rt, project_root, conv_id, strict_external)):
+        if strict_external and not _is_cabina_workspace_root(project_root) and (ext_den := is_out_of_workspace_write_denied(cand_rt, project_root, conv_id, strict_external)):
             return ext_den
     return None if _is_safe_redirection_target(rt, project_root) else _classify_redirection_target_violation(rt, project_root, strict_external=strict_external, conv_id=conv_id)
 
@@ -482,18 +671,81 @@ def _check_ctx_redirection_targets(ctx: CommandContext, project_root: Path, *, s
     return None
 
 
+def _seg_cleaned_for_env_scan(raw_cmd: str, seg: str, aggressive_hash: bool = False) -> str:
+    from _internal.nk_hook_gate.shell_write_detector import _mask_balanced_prompt_payloads, _strip_readonly_search_patterns
+
+    return _strip_ps_redirections(_strip_readonly_search_patterns(_mask_balanced_prompt_payloads(raw_cmd, seg)), aggressive_hash=aggressive_hash)
+
+
+def _pipe_has_env_tamper(raw_cmd: str, stages: List[str], var_re: re.Pattern[str], aggressive_hash: bool = False) -> bool:
+    clean = [_seg_cleaned_for_env_scan(raw_cmd, s, aggressive_hash=aggressive_hash) for s in stages]
+    seen_prov, seen_var_since_prov = False, False
+    for seg_c in clean:
+        has_var = bool(var_re.search(seg_c))
+        if seen_prov and (seen_var_since_prov or has_var) and _PS_ENV_MUT_SEG_RE.search(seg_c):
+            return True
+        if _PS_ENV_PROV_RE.search(seg_c):
+            seen_prov = True
+            seen_var_since_prov = seen_var_since_prov or has_var
+        elif seen_prov and has_var:
+            seen_var_since_prov = True
+    return False
+
+
+def _has_cross_seg_ps_env_tamper(ctx: CommandContext, var_re: re.Pattern[str]) -> bool:
+    return any(
+        _pipe_has_env_tamper(ctx.raw, pipe, var_re, aggressive_hash=agg)
+        for v in (ctx.all_views or (ctx.deobf,))
+        for agg in ((False, True) if "#" in v else (False,))
+        for pipe in _split_ps_statements_and_pipes(v, aggressive_hash=agg)
+    )
+
+
+def _check_stripped_gov_override(ctx: CommandContext, project_root: Path, check_fn: Any) -> Optional[Dict[str, Any]]:
+    for v in (ctx.all_views or (ctx.deobf,)):
+        if v not in (ctx.raw, ctx.deobf) and (den := check_fn(v, v, project_root)) is not None:
+            return den
+        if ">" not in v:
+            continue
+        for agg in ((False, True) if "#" in v else (False,)):
+            if (vs := _strip_ps_redirections(v, aggressive_hash=agg)) != v and (den := check_fn(vs, vs, project_root)) is not None:
+                return den
+    return None
+
+
+def _check_gov_and_env_override_denial(ctx: CommandContext, project_root: Path) -> Optional[Dict[str, Any]]:
+    from _internal.nk_hook_gate.shell_write_detector import _check_governance_override_denial
+
+    if (gov_denial := _check_governance_override_denial(ctx.raw, ctx.deobf, project_root)) is not None:
+        return gov_denial
+    if (gov_s := _check_stripped_gov_override(ctx, project_root, _check_governance_override_denial)) is not None:
+        return gov_s
+    if _has_cross_seg_ps_env_tamper(ctx, _GOV_ENV_VAR_RE):
+        return {"decision": "deny", "reason_code": "UNAUTHORIZED_GOVERNANCE_OVERRIDE", "reason": "Inline governance environment tampering is forbidden ([RULE-00])."}
+    if _is_cabina_workspace_root(project_root) and (
+        _has_cross_seg_ps_env_tamper(ctx, _CABINA_GIT_VAR_RE)
+        or any(_matches_cabina_git_env(v) for v in (ctx.all_views or (ctx.deobf,)))
+    ):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace forbids mutating Git environment variables."}
+    return None
+
+
+def _any_unquoted_ps_backtick_obf(views: Tuple[str, ...], check_fn: Any) -> bool:
+    return any(check_fn(v) for v in views)
+
+
 def _classify_protected_target(target: str, cmd: str = "", project_root: Path = _WORKSPACE_ROOT, strict_external: bool = False, conv_id: str = "") -> Dict[str, Any]:
     """Classifica i target protetti, CommandContext multi-view, flag override e comandi shell."""
     target, cmd = _maybe_promote_target_to_cmd(target, cmd)
     cmd_str, ctx, saw_python_c = str(cmd or ""), None, False
     if cmd_str:
         from _internal.nk_hook_gate.shell_parser import _has_unquoted_ps_backtick_obfuscation
-        from _internal.nk_hook_gate.shell_write_detector import _check_governance_override_denial, _has_unstaged_temp_script_targeting_protected
+        from _internal.nk_hook_gate.shell_write_detector import _has_unstaged_temp_script_targeting_protected
 
         ctx = build_command_context(cmd_str)
-        if (gov_denial := _check_governance_override_denial(ctx.raw, ctx.deobf, project_root)) is not None:
+        if (gov_denial := _check_gov_and_env_override_denial(ctx, project_root)) is not None:
             return gov_denial
-        if _has_unquoted_ps_backtick_obfuscation(ctx.raw):
+        if _any_unquoted_ps_backtick_obf(ctx.all_views, _has_unquoted_ps_backtick_obfuscation):
             return {"decision": "deny", "reason": "Obfuscated PowerShell backtick command execution is forbidden in run_command.", "hard_deny": True}
         for candidate_cmd in ctx.all_views:
             if _ENCODED_CMD_RE.search(candidate_cmd) or _DYNAMIC_PS_EXEC_RE.search(candidate_cmd):
@@ -508,13 +760,13 @@ def _classify_protected_target(target: str, cmd: str = "", project_root: Path = 
             return {"decision": "deny", "reason": "NTFS Alternate Data Streams (:) are forbidden in file targets."}
         if _has_ancestor_reparse_escape(target, project_root):
             return {"decision": "deny", "reason": "Symlink or reparse point escape on target or ancestor path is forbidden (anti-TOCTOU)."}
-        if (target_res := _classify_resolved_file_target(_resolve_target_path(target, project_root), project_root, strict_external=strict_external, conv_id=conv_id)) is not None:
+        if (target_res := _classify_resolved_file_target(_resolve_target_path(target, project_root), project_root, strict_external=strict_external, conv_id=conv_id, raw_target=target)) is not None:
             return target_res
     if ctx is not None:
         if (redir_viol := _check_ctx_redirection_targets(ctx, project_root, strict_external=strict_external, conv_id=conv_id)) is not None:
             return redir_viol
         if _has_unstaged_temp_script_targeting_protected(ctx.raw, project_root, conv_id=conv_id):
-            return {"decision": "deny", "reason": "Execution of unstaged Temp/scratch script targeting protected paths outside .staging/ is blocked."}
+            return _deny_unstaged_script(project_root)
         if (seg_res := _classify_cmd_segments(ctx, project_root, saw_python_c, strict_external=strict_external, conv_id=conv_id, temp_scripts_checked=True)) is not None:
             return seg_res
     return {}

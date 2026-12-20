@@ -643,13 +643,13 @@ def test_appsec_pip_audit_manifest_resolution_and_skip(tmp_path: Path) -> None:
 
 
 def _build_gitleaks_fixture_dirs(tmp_path: Path, sample_sha: str, fake_pat: str) -> List[Path]:
-    cap_txt = '{"key": "ep_1797015372_8add2a"}'
+    cap_txt = '{"key": "ep_1797015372_8add2a"}'  # gitleaks:allow
     clean_lock_txt = f'{{"files":{{"token_broker.py":"{sample_sha}"}}}}'
     dirs = [tmp_path / name for name in ("nk_clean", "nk_lock_leak", "nk_script_leak")]
     for d in dirs:
         (d / "nk_tracking" / "memory_3tier").mkdir(parents=True)
         (d / "scripts").mkdir()
-        (d / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json").write_text(cap_txt, encoding="utf-8")  # gitleaks:allow
+        (d / "nk_tracking" / "memory_3tier" / "tier1_active_capsule.json").write_text(cap_txt, encoding="utf-8")
         (d / "nk_tracking" / "governance_lock.json").write_text(clean_lock_txt, encoding="utf-8")
     (dirs[1] / "nk_tracking" / "governance_lock.json").write_text(f'{{"files":{{"token_broker.py":"{sample_sha}","leaked.py":"{fake_pat}"}}}}', encoding="utf-8")
     (dirs[2] / "scripts" / "leak.py").write_text(f'PAT = "{fake_pat}"\n', encoding="utf-8")

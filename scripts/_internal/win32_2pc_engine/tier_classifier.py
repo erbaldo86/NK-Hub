@@ -8,6 +8,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 from collections import deque
@@ -47,7 +48,7 @@ VERIFIER_ENTRYPOINTS: Tuple[str, ...] = (
     "scripts/dast_sandbox_runner.py", "scripts/tensor_rsi.py", "scripts/nk_session_handoff.py",
     "scripts/nk_session_bootstrap.py", "scripts/builder_mutation_gate.py", "scripts/vibe_sprint_router.py",
     "scripts/quality_baseline_manager.py", "scripts/nk_night_queue.py", "scripts/nk_janitor.py",
-    "scripts/nk_appsec_doctor.py",
+    "scripts/nk_appsec_doctor.py", "scripts/nk_verify_engine.py",
 )
 TIER_REDLINE_PREFIXES: Tuple[str, ...] = ("nk_tracking/oracle_holdout/", "tests/holdout/", "nk proget/online/", "nk_tracking/commit_train/", "nk_tracking/tensor_sessions/", ".git/")
 TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock_holdout.json", "tests_holdout_lock.json", "oracle_lock.json", "governance_lock.json", "tensor_rsi_lock.json", "active.json", "canary_v1.json"})
@@ -66,7 +67,7 @@ TIER_C_PREFIXES: Tuple[str, ...] = (
     "scripts/_internal/ast_guard_validator/", "scripts/_internal/tensor_rsi/", "scripts/schemas/", "scripts/_internal/nk_common/",
     "scripts/_internal/builder_mutation_gate/", "scripts/_internal/nk_session_handoff/", "scripts/_internal/nk_session_bootstrap/",
     "scripts/_internal/vibe_sprint_router/", "scripts/_internal/quality_baseline_manager/", "scripts/_internal/nk_night_queue/",
-    "scripts/_internal/nk_janitor/", "scripts/_internal/nk_mission_hub/",
+    "scripts/_internal/nk_janitor/", "scripts/_internal/nk_mission_hub/", "scripts/_internal/nk_verify_engine/", "nk_genome/validator/", "nk_tracking/reports_and_briefs/audits/",
 )
 _TIER_B_PREFIXES: Tuple[str, ...] = ("tests/", "scripts/", ".agents/skills/", "nk_genome/")
 _TIER_A_PREFIXES: Tuple[str, ...] = ("nk proget/locale/", "nk_external_projects/", "docs/", "nk_docs_and_setup/", "nk_tracking/reports/", "nk_tracking/reports_and_briefs/", "nk_tracking/anchor/")
@@ -261,7 +262,7 @@ def _visit_import_node(
         file_paths.extend(_extract_dynamic_file_paths(node, str_consts))
 
 def _extract_import_modules_and_paths(cur_rel: str, tree: ast.AST, *, scan_calls: bool = True) -> Tuple[List[str], List[str]]:
-    modules, file_paths = _extract_lazy_export_map_modules(tree, cur_rel=cur_rel), []
+    modules, file_paths = _extract_lazy_export_map_modules(tree, cur_rel=cur_rel), []  # type: List[str], List[str]
     str_consts, nodes = _walk_ref_nodes(tree, scan_calls)
     for node in nodes:
         _visit_import_node(node, cur_rel, scan_calls, str_consts, modules, file_paths)
@@ -369,8 +370,12 @@ def _enqueue_refs(
 
 def _run_closure_bfs(root: Path, stg: Optional[Path], entrypoints: Sequence[str]) -> Tuple[FrozenSet[str], Tuple[str, ...], Tuple[Tuple[str, int, int], ...]]:
     queue: Deque[str] = deque(ep for ep in entrypoints if _resolve_overlay_file(root, stg, ep) is not None)
-    visited, seen_mods, exist_cache, top_filter = {}, set(), {}, _build_top_filter(root, stg)
-    dep_stats, syn_errors = [], []
+    visited: Dict[str, str] = {}
+    seen_mods: Set[str] = set()
+    exist_cache: Dict[str, bool] = {}
+    top_filter = _build_top_filter(root, stg)
+    dep_stats: List[Tuple[str, int, int]] = []
+    syn_errors: List[str] = []
     while queue:
         cur = queue.popleft()
         files = _iter_overlay_files(root, stg, cur)
@@ -405,7 +410,7 @@ def compute_verifier_ast_closure_with_status(
 
 
 def _has_reparse_in_root(rp: Path) -> bool:
-    cur = rp
+    cur = Path(os.path.abspath(str(rp)))
     while True:
         if is_reparse_entry(cur):
             return True
@@ -457,15 +462,18 @@ def _is_hub_repository_root(repo_root: Optional[Path]) -> bool:
     return classify_repo_role(repo_root) != "EXTERNAL_APP"
 
 
+_WIN_SHORT_SEG_RE = re.compile(r"~[0-9]+(?:\.[A-Za-z0-9_~]{0,3})?$")
+
+
 def _normalize_clean_rel(raw_path: str) -> Tuple[str, bool]:
-    """Normalizza un percorso relativo POSIX verificando assenza traversal/ADS/caratteri invalidi."""
+    """Normalizza un percorso relativo POSIX verificando assenza traversal/ADS/8.3/caratteri invalidi."""
     text = str(raw_path or "").replace("\\", "/").strip()
     while text.startswith("./"):
         text = text[2:]
     if not text or text.startswith("/") or ":" in text or "\x00" in text:
         return text or "<empty>", False
     parts = text.split("/")
-    if any(not p or p in (".", "..") or p.endswith((".", " ")) for p in parts):
+    if any(not p or p in (".", "..") or p.endswith((".", " ")) or _WIN_SHORT_SEG_RE.search(p) for p in parts):
         return text, False
     return "/".join(parts), True
 
@@ -507,15 +515,29 @@ def _is_hub_tier_a(low: str) -> bool:
 
 
 def _resolve_adr_scripts_dir(root: Path, stg: Optional[Path] = None) -> Optional[Path]:
-    """Risolve la directory scripts/ prod contenente adr_engine.py (root -> engine fallback)."""
+    """Risolve la directory scripts/ fidata contenente adr_engine.py (HUB_SOVEREIGN non-reparse -> engine fallback)."""
     _ = stg
-    cands = (root / "scripts", Path(__file__).resolve().parents[2])
+    hub_engine = Path(__file__).resolve().parents[2]
+    cands: List[Path] = []
+    root_scripts = root / "scripts"
+    real_rp = Path(os.path.realpath(str(root)))
+    if (
+        real_rp == hub_engine.parent.resolve()
+        and not _has_reparse_in_root(root)
+        and not _has_reparse_in_root(root_scripts)
+        and not is_reparse_entry(root_scripts / "adr_engine.py")
+    ):
+        cands.append(root_scripts)
+    if not _has_reparse_in_root(hub_engine) and not is_reparse_entry(hub_engine / "adr_engine.py"):
+        cands.append(hub_engine)
     return next((c for c in cands if (c / "adr_engine.py").is_file()), None)
 
 
 def _inv_touches_tcb(inv: Mapping[str, Any]) -> bool:
     itype = str(inv.get("type") or "").strip()
     if itype in ("max_loc", "forbid_import", "max_package_loc", "forbid_import_cycle") and not (inv.get("scope_glob") or inv.get("glob")):
+        return True
+    if itype == "forbid_layer_dep" and not (inv.get("from_glob") or inv.get("scope_glob") or inv.get("glob")):
         return True
     tcb_targets = tuple(p.lower() for p in (*VERIFIER_ENTRYPOINTS, *TIER_C_EXACT))
     tcb_prefixes = tuple(p.lower() for p in TIER_C_PREFIXES)
@@ -530,6 +552,8 @@ def _inv_touches_tcb(inv: Mapping[str, Any]) -> bool:
             return True
         if any(ep.startswith(raw.rstrip("*?")) or raw.startswith(ep) or fnmatch.fnmatchcase(ep, raw) for ep in tcb_targets):
             return True
+        if any(c in raw for c in "*?") and raw.startswith(("scripts/_internal/", ".agents/", "nk_genome/", "nk_tracking/")):
+            return True
         if any(raw.startswith(pfx) or pfx.startswith(raw.rstrip("*?")) or fnmatch.fnmatchcase(pfx + "x.py", raw) for pfx in tcb_prefixes):
             return True
     return False
@@ -539,10 +563,19 @@ def _classify_decisions_md_tier(root: Path, stg: Optional[Path]) -> str:
     """Anti-Bypass A8 (I11/I12): TIER_B solo per append validi con invarianti su file non-TCB, mai TIER_A, else TIER_C."""
     if stg is None or not (stg_dec := stg / "DECISIONS.md").is_file() or (s_dir := _resolve_adr_scripts_dir(root, stg)) is None:
         return "TIER_C"
-    if str(s_dir) not in sys.path:
-        sys.path.append(str(s_dir))
-    import importlib
-    mod = importlib.import_module("adr_engine")
+    s_str = str(s_dir)
+    added = s_str not in sys.path
+    if added:
+        sys.path.insert(0, s_str)
+    try:
+        import importlib
+        mod = importlib.import_module("adr_engine")
+        mod_file = getattr(mod, "__file__", None)
+        if not mod_file or Path(mod_file).resolve().parent != s_dir.resolve():
+            return "TIER_C"
+    finally:
+        if added and s_str in sys.path:
+            sys.path.remove(s_str)
     prod_dec = root / "DECISIONS.md"
     prod_txt = prod_dec.read_text(encoding="utf-8-sig", errors="replace") if prod_dec.is_file() else ""
     res = mod.verify_append_only_transition(prod_txt, stg_dec.read_text(encoding="utf-8-sig", errors="replace"))
@@ -598,7 +631,12 @@ def _compute_tier_summary(tier_redline: List[str], tier_c: List[str], tier_b: Li
 
 
 def _classify_batch_items(root: Path, stg: Optional[Path], rel_paths: Sequence[str], closure_low: Set[str], is_hub: bool, has_syn_err: bool) -> Tuple[List[str], List[str], List[str], List[str], List[str], List[str]]:
-    targets, tier_redline, tier_c, tier_b, tier_a, closure_hits = [], [], [], [], [], []
+    targets: List[str] = []
+    tier_redline: List[str] = []
+    tier_c: List[str] = []
+    tier_b: List[str] = []
+    tier_a: List[str] = []
+    closure_hits: List[str] = []
     buckets = {"TIER_REDLINE": tier_redline, "TIER_C": tier_c, "TIER_B": tier_b, "TIER_A": tier_a}
     for raw in rel_paths:
         clean_rel, tier, hit_closure = _classify_staging_item(root, stg, raw, closure_low, is_hub)
@@ -622,7 +660,13 @@ def _all_paths_pure_redline(rel_paths: Sequence[str]) -> bool:
 
 def classify_staging_tier(repo_root: Union[str, Path], rel_paths: Sequence[str], *, staging_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     """Classifica i target staging in TIER_A/TIER_B/TIER_C/TIER_REDLINE con RepoRole (S-ADR-04) e chiusura AST."""
-    root, stg = Path(repo_root).resolve(), (Path(staging_dir).resolve() if staging_dir is not None else None)
+    raw_root = Path(repo_root)
+    raw_stg = Path(staging_dir) if staging_dir is not None else None
+    pre_reparse = _has_reparse_in_root(raw_root) or (raw_stg is not None and _has_reparse_in_root(raw_stg))
+    if pre_reparse:
+        clean_t = [_normalize_clean_rel(r)[0] for r in rel_paths]
+        return {"schema_version": "v1", "repo_role": "ONLINE_READONLY", "effective_tier": "TIER_REDLINE", "target_paths": clean_t, "tier_redline_paths": clean_t, "tier_c_paths": [], "tier_b_paths": [], "tier_a_paths": [], "reverse_closure_hits": [], "requires_human_approval": True, "broker_eligible": False, "reason": "tier_redline_reparse_entry"}
+    root, stg = raw_root.resolve(), (raw_stg.resolve() if raw_stg is not None else None)
     repo_role = classify_repo_role(root)
     if repo_role == "ONLINE_READONLY":
         clean_t = [_normalize_clean_rel(r)[0] for r in rel_paths]

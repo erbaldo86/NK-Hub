@@ -1,0 +1,27 @@
+{
+  "B-10": {
+    "reproduced": true
+  },
+  "B-11": {
+    "reproduced": true,
+    "iwr_route": true,
+    "extra_makefile_go": true
+  },
+  "B-09": {
+    "reproduced": false,
+    "res": "(False, None)"
+  },
+  "B-24": {
+    "reproduced": true,
+    "effective_tier": "TIER_A"
+  },
+  "B-26": {
+    "reproduced": true,
+    "holdout": "TIER_B",
+    "active": "TIER_A"
+  },
+  "B-33": {
+    "reproduced": true,
+    "resolved_dir": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_poc_b33c_wasm6g9e\\fake_repo\\scripts"
+  }
+}

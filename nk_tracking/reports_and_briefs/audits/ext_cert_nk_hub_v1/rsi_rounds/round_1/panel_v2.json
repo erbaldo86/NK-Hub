@@ -1,0 +1,142 @@
+{
+  "verifier": "Blind Verifier B (Tests, Calibration & Governance Lens)",
+  "files_reviewed": 46,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P1",
+      "file": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+      "line": 46,
+      "category": "regression",
+      "description": "Rule nk-py-subprocess-shell-true broadened shell=True to shell=$FLAG without pattern-not for shell=False, flagging every safe shell=False subprocess call as ERROR (including calibration case NEG-003 and memories.md FP-003).",
+      "evidence": "lines 46-50: '- pattern: subprocess.run(..., shell=$FLAG, ...)' (and Popen/call/check_call/check_output) with no pattern-not for shell=False."
+    },
+    {
+      "id": "V-02",
+      "severity": "P1",
+      "file": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+      "line": 140,
+      "category": "regression",
+      "description": "Rule nk-py-ssrf-unvalidated matches unconstrained $SESSION.get($URL, ...) and other HTTP verb methods with no type restriction or literal-URL exclusion, causing false positives on every Python dict.get()/Mapping.get() call; literal-URL pattern-not exclusions are also missing for urllib3.request and aiohttp.ClientSession(...).get.",
+      "evidence": "lines 140-146: '- pattern: $SESSION.get($URL, ...)' ... '- pattern: $SESSION.options($URL, ...)'; lines 158-172 only exclude requests.*/httpx.*/urllib.request.urlopen literals."
+    },
+    {
+      "id": "V-03",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 359,
+      "category": "logic",
+      "description": "_apply_disprover_decision rejects findings marked DISPROVED even when confidence < threshold (disprover_low_confidence), and _apply_memory_or_disprover (line 326) allows low-confidence DISPROVED to trigger memory exclusions, contradicting CHARTER.md:36 and validate.md:29 (confidence >= 80 required to discard).",
+      "evidence": "lines 359-362: 'if dstat == \"DISPROVED\": reason = \"disprover_falsified\" if dconf >= threshold else \"disprover_low_confidence\"; ... return False, it'; line 326: 'if (dv is None or dstat == \"DISPROVED\") and (mem_id := _match_memory(it, excls, dmem)):'."
+    },
+    {
+      "id": "V-04",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 252,
+      "category": "regression",
+      "description": "_norm_conf narrowed float [0,1] scaling from <= 1.0 to strictly < 1.0, so a normalized maximum-certainty confidence of 1.0 is treated as 1% and fails the >= 80 threshold, silently dropping valid P0/P1 findings.",
+      "evidence": "line 252: 'return min(100.0, fv * 100.0 if 0.0 < fv < 1.0 else fv)'."
+    },
+    {
+      "id": "V-05",
+      "severity": "P1",
+      "file": "scripts/nk_verify_engine.py",
+      "line": 276,
+      "category": "logic",
+      "description": "_sarif_to_candidates assigns id from rule_id when id is absent, so multiple findings of the same rule across different files collide in lens_panel.py vmap/pmap (keyed only by id); one DISPROVED verdict or NOT_REPRODUCED prover entry suppresses real findings in other files.",
+      "evidence": "nk_verify_engine.py:276 '\"id\": str(f.get(\"id\") or f.get(\"rule_id\") or \"\")'; lens_panel.py:340,353,399-404 key pmap and vmap solely on id/cid."
+    },
+    {
+      "id": "V-06",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "line": 299,
+      "category": "regression",
+      "description": "memories.md:12 updated FP-002 from ep_<ts>_<hex> to regex ^ep_[0-9]+_[0-9a-f]{6,}$, breaking _pattern_matches which still gates on 'ep_<' in pat_norm; parse_memories_exclusions (line 228) also ignores the new 6th expiration column (Revisione / Scadenza).",
+      "evidence": "memories.md:12 '^ep_[0-9]+_[0-9a-f]{6,}$'; lens_panel.py:299 'if \"ep_<\" in pat_norm:'; lens_panel.py:228 reads only cells[0..4]."
+    },
+    {
+      "id": "V-07",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 465,
+      "category": "logic",
+      "description": "_build_cli_specs excludes .staging in ruff and tests/.staging in bandit, so auditing files inside .staging/lanes/<id>/ or security regressions under tests/ silently skips those files.",
+      "evidence": "line 465: '--exclude', '.git,.venv,venv,node_modules,.staging,...'; line 466: '-x', 'tests,.venv,.staging,node_modules,venv,.git'."
+    },
+    {
+      "id": "V-08",
+      "severity": "P1",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 373,
+      "category": "logic",
+      "description": "When allowed_rel_filter removes all gitleaks findings, status is flipped from FAIL to PASS for any rc != 0 instead of only rc == 1; similarly line 417 forces appsec_st='PASS' when files is set and st_f is empty after filtering despite st['status']=='FAIL', masking non-file-scoped failures.",
+      "evidence": "lines 373-374: 'if st == \"FAIL\" and not items and rc != 0: st = \"PASS\"'; line 417: '\"PASS\" if files is not None and st.get(\"status\") == \"FAIL\" else ...'."
+    },
+    {
+      "id": "V-09",
+      "severity": "P1",
+      "file": "scripts/nk_verify_engine.py",
+      "line": 359,
+      "category": "logic",
+      "description": "_exit_code_for_mode returns 0 for --finalize on UNVERIFIED verdict (only FAIL exits 1) and returns 0 for --run-deterministic on HIGH/truncated results (only critical_count > 0 exits 1); _resolve_final_verdict (line 259) checks sarif_verified_density < 0.5 instead of the >= 0.80 contract in handoff_contract.py:32.",
+      "evidence": "line 359: 'return 1 if ... == \"FAIL\" else 0'; line 362: 'int(sarif.get(\"critical_count\", 0) or 0) > 0'; line 259: 'float(sarif_res.get(\"sarif_verified_density\", 0.0) or 0.0) < 0.5'."
+    },
+    {
+      "id": "V-10",
+      "severity": "P2",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 365,
+      "category": "test_bias",
+      "description": "test_calibration_metrics_and_suite_with_real_manifest asserts only total_cases and fpr==0.0 on _ast_sast_stub_detector() (no recall/tp/fn/f2 assertion), and runs the real manifest with which_fn=lambda _t: None, disabling all external scanners and masking the nk_core_security.yml shell=$FLAG regression on NEG-003.",
+      "evidence": "lines 365-369: stub_res asserts only total_cases and fpr==0.0; real_res passes which_fn=lambda _t: None."
+    },
+    {
+      "id": "V-11",
+      "severity": "P2",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 414,
+      "category": "test_bias",
+      "description": "test_model_agnostic_sovereignty_invariance scans only 4 markdown files and scripts/_internal/nk_verify_engine/*.py, omitting scripts/nk_verify_engine.py, DECISIONS.md, and other .agents/*.md files; line 857 also uses a weak assertion accepting SKIPPED, UNVERIFIED, or PASS.",
+      "evidence": "line 415 target list excludes scripts/nk_verify_engine.py and other .agents/*.md; line 857: 'assert pbt_empty[\"status\"] in (\"SKIPPED\", \"UNVERIFIED\", \"PASS\")'."
+    },
+    {
+      "id": "V-12",
+      "severity": "P2",
+      "file": "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json",
+      "line": 179,
+      "category": "calibration",
+      "description": "Calibration cases POS-022/023/029 were reshaped with Protocol wrappers and exact internal rule hints (unprotected-route, chmod-777, dangerouslysetinnerhtml) matching built-in appsec_engine rules so M7 passes with all external scanners disabled (which_fn=lambda _t: None), risking overfitting to internal regexes.",
+      "evidence": "lines 177-179 (POS-022 hint 'unprotected-route'), line 185 (POS-023 hint 'chmod-777'), line 233 (POS-029 hint 'dangerouslysetinnerhtml')."
+    },
+    {
+      "id": "V-13",
+      "severity": "P2",
+      "file": "nk_genome/validator/CHARTER.md",
+      "line": 21,
+      "category": "governance",
+      "description": "CHARTER.md defines M4 sarif_verified_density as verified findings divided by total deterministic results, whereas sarif_normalizer.py:529 computes tool execution coverage (executed / (executed + unverified)); CHARTER.md:52, .agents/AGENTS.md:14, and mode_validate_cleanroom.md:20 still label fix_handoff.json as signed ('firma SHA-256') while handoff_contract.py:42 defines it as an unkeyed integrity digest.",
+      "evidence": "CHARTER.md:21 vs sarif_normalizer.py:529 'len(executed) / denom'; CHARTER.md:52 'con firma SHA-256' vs handoff_contract.py:42 '(non-keyed)'."
+    },
+    {
+      "id": "V-14",
+      "severity": "P2",
+      "file": "DECISIONS.md",
+      "line": 519,
+      "category": "governance",
+      "description": "ADR-0049 supersedes ADR-0021, dropping the package-wide 600-LOC invariant on scripts/_internal/vibe_sprint_router/*.py (DECISIONS.md:207) and replacing it with explicit caps on only 4 files; other modules in that package fall back to the 1200-LOC cap in ADR-0041.",
+      "evidence": "DECISIONS.md:207 'scope_glob\":\"scripts/_internal/vibe_sprint_router/*.py\",\"limit\":600' vs DECISIONS.md:519-520 explicit per-file max_loc on only 4 modules."
+    },
+    {
+      "id": "V-15",
+      "severity": "P2",
+      "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "line": 210,
+      "category": "security",
+      "description": "_is_fp001_gitleaks and lens_panel._match_sha_fp suppress 64-hex values in lock files under generic secret rules without verifying that the matched JSON field is one of files/combined_sha256/event_sha256 as required by memories.md:11.",
+      "evidence": "sarif_normalizer.py:210-218 checks only file path, rule_id allowlist, and 64-hex length; memories.md:11 scopes FP-001 to 'campi files/combined_sha256/event_sha256'."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

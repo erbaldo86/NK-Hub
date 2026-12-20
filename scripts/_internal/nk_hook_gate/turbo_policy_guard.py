@@ -14,7 +14,7 @@ from _internal.nk_common.host_adapter import (
     resolve_host_config_root,
     resolve_host_teamwork_dir,
 )
-from _internal.nk_hook_gate import _RETRY_WINERRORS, _WORKSPACE_ROOT, _is_safe_conv_id  # noqa: F401
+from _internal.nk_hook_gate import _RETRY_WINERRORS, _WORKSPACE_ROOT, _env_flag_takes_value, _is_env_assign_tok, _is_safe_conv_id, _is_shell_meta_tok  # noqa: F401
 from _internal.nk_hook_gate.constants import (  # noqa: F401
     _CMD_DELETE_VERBS, _CRITICAL_WS_DELETE_DIRS, _CRITICAL_WS_DELETE_FILES, _D4_LOCK_NAMES, _D4_SENSITIVE_PARTS,
     _D4_SENSITIVE_PATH_RE, _DANGEROUS_GIT_CFG_KEYS, _DANGEROUS_GIT_CFG_PREFIXES, _DELETE_VERBS, _DEPLOY_VERBS,
@@ -172,10 +172,10 @@ def _is_authorized_brain_rel_write(brain_root: Path, conv_id: str, rel_parts: tu
     return len(rel_parts) >= 2 and rel_parts[1].lower() == "scratch" and _verify_parent_brain_provenance(brain_root, conv_id, rel_parts[0])
 
 
-def _is_temp_or_workspace_path(cand_c: Path, project_root: Path) -> bool:
+def _is_temp_or_workspace_path(cand_c: Path, project_root: Path, *, raw_cand: Optional[Path] = None) -> bool:
     from _internal.nk_hook_gate.path_safety import _is_hub_sibling_cabina_target, _is_temp_root_path
     base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
-    return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or _is_hub_sibling_cabina_target(cand_c, project_root) or any(cand_c == br or br in cand_c.parents for br in base_roots)
+    return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or _is_hub_sibling_cabina_target(cand_c, project_root, raw_cand=raw_cand) or any(cand_c == br or br in cand_c.parents for br in base_roots)
 
 
 def _check_home_brain_write(cand_c: Path, conv_id: str) -> tuple[bool, Optional[Dict[str, Any]]]:
@@ -226,8 +226,8 @@ def _check_external_write_always_denied(cand: Path, cand_c: Path, conv_id: str) 
     return _is_always_denied_external_path(cand_c, conv_id=conv_id)
 
 
-def _is_allowed_external_root_or_gemini(cand_c: Path, project_root: Path, conv_id: str) -> bool:
-    return _is_temp_or_workspace_path(cand_c, project_root) or _is_allowed_gemini_write_path(cand_c, conv_id)
+def _is_allowed_external_root_or_gemini(cand_c: Path, project_root: Path, conv_id: str, *, raw_cand: Optional[Path] = None) -> bool:
+    return _is_temp_or_workspace_path(cand_c, project_root, raw_cand=raw_cand) or _is_allowed_gemini_write_path(cand_c, conv_id)
 
 
 def is_out_of_workspace_write_denied(cand: Path, project_root: Path, conv_id: str, strict_external: bool) -> Optional[Dict[str, Any]]:
@@ -235,7 +235,7 @@ def is_out_of_workspace_write_denied(cand: Path, project_root: Path, conv_id: st
     cand_c = _canonical_path(cand)
     if always_den := _check_external_write_always_denied(cand, cand_c, conv_id):
         return always_den
-    if not strict_external or _is_allowed_external_root_or_gemini(cand_c, project_root, conv_id):
+    if not strict_external or _is_allowed_external_root_or_gemini(cand_c, project_root, conv_id, raw_cand=cand):
         return None
     return {"decision": "deny", "reason_code": "EXTERNAL_WRITE_DENIED", "reason": "Strict external write policy denies writes outside workspace, %TEMP%, brain/<conv_id>/, scratch/teamwork/<run_id>/, or Locale/*/.staging/."}
 
@@ -288,20 +288,25 @@ def check_shell_confidentiality_and_turbo(cmd_deobf: str, project_root: Path, *,
     return None
 
 
+def _is_env_wrap_verb(tok: str, norm_fn: Any) -> bool:
+    v = norm_fn(tok)
+    return (v[:-4] if v.endswith((".cmd", ".bat")) else v) == "env"
+
+
 def _advance_env_wrapper_idx(words: List[str], idx: int, norm_fn: Any) -> int:
     n = len(words)
-    while 0 <= idx < n and (words[idx] in ("&", "(") or norm_fn(words[idx]) == "env" or _ENV_ASSIGN_RE.match(words[idx])):
-        if norm_fn(words[idx]) == "env":
+    while 0 <= idx < n and (_is_shell_meta_tok(words[idx]) or _is_env_wrap_verb(words[idx], norm_fn) or _is_env_assign_tok(words[idx])):
+        if _is_env_wrap_verb(words[idx], norm_fn):
             idx += 1
             while 0 <= idx < n:
                 wl = words[idx].lower()
                 if wl == "--":
                     idx += 1
                     break
-                if wl in _ENV_WRAPPER_VAL_FLAGS:
+                if _env_flag_takes_value(wl):
                     idx += 2
                     continue
-                if wl.startswith("-") or _ENV_ASSIGN_RE.match(words[idx]):
+                if wl.startswith("-") or _is_env_assign_tok(words[idx]):
                     idx += 1
                     continue
                 break
@@ -320,9 +325,14 @@ def _split_verb_rest(seg_clean: str) -> tuple[str, List[str]]:
     return (verb[:-4] if verb.endswith((".cmd", ".bat")) else verb), words[idx + 1 :]
 
 
+_DANGEROUS_GIT_CFG_KEY_SUFFIXES = (("merge.", (".driver",)), ("diff.", (".command", ".textconv")), ("man.", (".cmd", ".path")), ("browser.", (".cmd",)))
+
+
 def _is_dangerous_git_cfg_kv(cfg_val: str) -> bool:
     key = cfg_val.split("=", 1)[0].strip().lower()
-    return key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(("fsmonitor.", "url.", "alias.")) or (key.startswith("merge.") and key.endswith(".driver"))
+    if key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(_DANGEROUS_GIT_CFG_PREFIXES):
+        return True
+    return any(key.startswith(pfx) and key.endswith(sfxs) for pfx, sfxs in _DANGEROUS_GIT_CFG_KEY_SUFFIXES)
 
 
 def _step_git_global_tok(rest: List[str], idx: int, n: int) -> Tuple[int, str, bool]:
@@ -353,12 +363,12 @@ def _find_git_subcmd(rest: List[str]) -> tuple[str, List[str]]:
     idx, n = 0, len(rest)
     while 0 <= idx < n:
         tok_low = rest[idx].lower()
-        if tok_low in _GIT_VAL_FLAGS and idx + 1 < n:
+        if tok_low in _GIT_VAL_FLAGS:
             idx += 2
         elif tok_low.startswith("-"):
             idx += 1
         else:
-            return tok_low, rest[idx + 1 :]
+            return tok_low.rstrip(")}"), rest[idx + 1 :]
     return "", []
 
 
@@ -445,8 +455,11 @@ def _is_turbo_platform_cmd(verb: str, rest: List[str]) -> bool:
 
 
 def _split_ps_flag_kv(w_low: str) -> tuple[str, str, str]:
-    sep = ":" if ":" in w_low else ("=" if "=" in w_low else "")
-    return w_low.partition(sep) if sep else (w_low, "", "")
+    colon, eq = w_low.find(":"), w_low.find("=")
+    if colon == -1 and eq == -1:
+        return w_low, "", ""
+    sep = ":" if (colon != -1 and (eq == -1 or colon < eq)) else "="
+    return w_low.partition(sep)
 
 
 def _is_ps_recurse_flag(w_low: str) -> bool:
@@ -454,6 +467,10 @@ def _is_ps_recurse_flag(w_low: str) -> bool:
     if flag_nm == "-r" or (flag_nm.startswith("-rec") and "-recurse".startswith(flag_nm)):
         return (flag_val not in ("$false", "false", "0")) if sep else True
     return False
+
+
+def _is_ps_del_path_flag(flag_nm: str) -> bool:
+    return flag_nm in ("-p", "-lp") or (flag_nm.startswith("-p") and "-path".startswith(flag_nm)) or (flag_nm.startswith("-l") and "-literalpath".startswith(flag_nm))
 
 
 def _is_recursive_delete_cmd(verb: str, rest_low: List[str]) -> bool:
@@ -464,8 +481,9 @@ def _is_recursive_delete_cmd(verb: str, rest_low: List[str]) -> bool:
 
 def _extract_delete_target_from_tok(tok: str, verb: str) -> Optional[str]:
     tl = tok.lower()
-    if tl.startswith(("-path:", "-path=", "-literalpath:", "-literalpath=")):
-        return tok.split(":", 1)[1] if ":" in tok and tl.startswith(("-path:", "-literalpath:")) else tok.split("=", 1)[1]
+    flag_nm, sep, _ = _split_ps_flag_kv(tl)
+    if sep and _is_ps_del_path_flag(flag_nm):
+        return tok.partition(sep)[2]
     if tok.startswith("-") or (verb in _CMD_DELETE_VERBS and len(tok) >= 2 and tok.startswith("/") and tok[1:].split(":", 1)[0].isalpha() and len(tok) <= 4):
         return None
     return tok
@@ -499,11 +517,20 @@ def _is_critical_ws_delete_target(tgt: str, project_root: Path) -> bool:
     return False
 
 
+def _expand_delete_targets(rest: List[str], verb: str) -> List[str]:
+    out: List[str] = []
+    for tok in rest:
+        if (c := _extract_delete_target_from_tok(tok, verb)) is not None and c.strip():
+            parts = [p.strip() for p in c.split(",") if p.strip()] if (verb in ("remove-item", "ri") and "," in c) else [c.strip()]
+            out.extend(parts)
+    return out
+
+
 def _is_out_of_ws_delete(seg_clean: str, project_root: Path, conv_id: Optional[str] = None) -> bool:
     verb, rest = _split_verb_rest(seg_clean)
     if not verb or verb not in _DELETE_VERBS:
         return False
-    targets = [c.strip() for tok in rest if (c := _extract_delete_target_from_tok(tok, verb)) is not None and c.strip()]
+    targets = _expand_delete_targets(rest, verb)
     return (not targets) or any(_is_unsafe_delete_target(tgt, project_root, conv_id=conv_id) for tgt in targets)
 
 
@@ -511,7 +538,7 @@ def _is_critical_ws_delete(seg_clean: str, project_root: Path) -> bool:
     verb, rest = _split_verb_rest(seg_clean)
     if not verb or verb not in _DELETE_VERBS:
         return False
-    targets = [c.strip() for tok in rest if (c := _extract_delete_target_from_tok(tok, verb)) is not None and c.strip()]
+    targets = _expand_delete_targets(rest, verb)
     return any(_is_critical_ws_delete_target(tgt, project_root) for tgt in targets)
 
 

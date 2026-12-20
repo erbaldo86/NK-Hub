@@ -29,7 +29,13 @@ _LOCAL_APPDATA_NK_RE = re.compile(r"(?:%localappdata%|\$\{?env:localappdata\}?|a
 _LOCK_NAMES_LOW = frozenset(name.lower() for name in NK_LOCK_FILENAMES)
 _CABINA_MARKER = ".cabina_control_plane"
 _CABINA_DATA_DIRS = frozenset(("state", "lab", "triage"))
-_CABINA_EXEC_EXTS = (".py", ".ps1", ".bat", ".cmd", ".sh", ".exe", ".dll", ".vbs")
+_CABINA_DATA_EXTS = frozenset((".md", ".json", ".jsonl", ".ndjson", ".txt", ".csv", ".tsv", ".yaml", ".yml", ".log"))
+_CABINA_EXEC_EXTS = (
+    ".py", ".ps1", ".bat", ".cmd", ".sh", ".exe", ".dll", ".vbs", ".js", ".mjs", ".cjs",
+    ".ts", ".mts", ".cts", ".jsx", ".tsx", ".psm1", ".wsf",
+    ".pyw", ".pyz", ".pyzw", ".pyd", ".psd1", ".ps1xml", ".vbe", ".jse", ".wsh", ".hta",
+    ".sct", ".com", ".scr", ".msi", ".lnk", ".reg", ".cpl",
+)
 
 _is_nk_proget_online_target = is_nk_proget_online_path
 _is_nk_proget_locale_target = is_nk_proget_locale_path
@@ -43,6 +49,15 @@ _TEMP_SANITIZE_RX = re.compile(
 )
 
 
+def _strip_nt_prefix(raw_s: str) -> str:
+    low = raw_s.lower()
+    if low.startswith(("\\\\?\\unc\\", "//?/unc/", "\\\\.\\unc\\", "//./unc/", "\\??\\unc\\", "/??/unc/")):
+        return "\\\\" + raw_s[8:]
+    if raw_s.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./", "\\??\\", "/??/")):
+        return raw_s[4:]
+    return raw_s
+
+
 def _deny_online_readonly() -> Dict[str, Any]:
     """Restituisce il verdetto di blocco fail-closed per target o comandi in NK Proget/Online/."""
     return {"decision": "deny", "reason_code": "NK_PROGET_ONLINE_READONLY", "reason": "Direct write, mutation, or staging inside NK Proget/Online/ is forbidden (read-only production release mirror)."}
@@ -53,21 +68,64 @@ def _deny_local_appdata_nk() -> Dict[str, Any]:
     return {"decision": "deny", "reason_code": "PROTECTED_LOCALAPPDATA_NK_STATE", "reason": "Direct write or mutation targeting %LOCALAPPDATA%/nk_hub/ or nk_holdout/ (Commit Train, HMAC keys, holdout) is forbidden ([RULE-00] / EX-06)."}
 
 
+def _has_cabina_marker_at(root_p: Path) -> bool:
+    marker = root_p / _CABINA_MARKER
+    return marker.is_file() and not _is_path_reparse_point(marker)
+
+
 def _is_cabina_workspace_root(project_root: Path) -> bool:
-    """True se project_root contiene il marker statico non-reparse .cabina_control_plane."""
+    """True fail-closed se project_root (lessicale o canonico) punta a un control plane Cabina."""
+    abs_p = Path(os.path.abspath(_strip_nt_prefix(str(project_root))))
     root_c = _canonical_path(project_root)
-    marker = root_c / _CABINA_MARKER
-    return marker.is_file() and not _is_path_reparse_point(root_c) and not _is_path_reparse_point(marker)
+    return _has_cabina_marker_at(root_c) or (not _is_path_reparse_point(abs_p) and _has_cabina_marker_at(abs_p))
 
 
-def _is_cabina_data_subpath(cand: Path, cabina_root: Path) -> bool:
-    """True se cand e un file dati non eseguibile sotto state/, lab/ o triage/ di cabina_root."""
+def _has_hardlink(cand_c: Path) -> bool:
+    from _internal.nk_common.io import win_long_path
+
+    try:
+        return os.lstat(str(win_long_path(cand_c))).st_nlink > 1
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _has_cabina_subpath_link_or_hardlink(cand: Path, cand_c: Path, root_c: Path, raw_target: str = "") -> bool:
+    if raw_target and ".." in _strip_wrapping_quotes(raw_target).replace("\\", "/").split("/"):
+        return True
+    raw_s = _strip_nt_prefix(str(cand))
+    if not raw_target and _has_unnorm_reparse_before_dotdot(raw_s, root_c):
+        return True
+    lex = _build_lexical_target_path(raw_target, root_c, root_c) if raw_target else (None if os.path.isabs(raw_s) else _build_lexical_target_path(raw_s, root_c, root_c))
+    start = lex if lex is not None else Path(os.path.abspath(raw_s))
+    for node in (start, *start.parents):
+        if node == root_c or node.parent == node:
+            break
+        if _is_path_reparse_point(node):
+            return True
+    return _has_hardlink(cand_c)
+
+
+def _is_allowed_cabina_rel(rel_low: List[str]) -> bool:
+    if len(rel_low) < 2 or rel_low[0] not in _CABINA_DATA_DIRS:
+        return False
+    base = rel_low[-1].split(":", 1)[0]
+    if os.path.splitext(base)[1] not in _CABINA_DATA_EXTS:
+        return False
+    return not (base.endswith(_CABINA_EXEC_EXTS) or base in _LOCK_NAMES_LOW or base in _PROTECTED_ROOT_FILENAMES)
+
+
+def _is_cabina_data_subpath(cand: Path, cabina_root: Path, *, raw_target: str = "") -> bool:
+    """True se cand e un file dati allowlisted sotto state/, lab/ o triage/ senza link o hardlink."""
+    if "," in raw_target or "," in str(cand):
+        return False
     cand_c, root_c = _canonical_path(cand), _canonical_path(cabina_root)
     if root_c not in cand_c.parents:
         return False
-    rel_low = [p.lower().rstrip(". ") for p in cand_c.relative_to(root_c).parts]
-    base = rel_low[-1].split(":", 1)[0]
-    return len(rel_low) >= 2 and rel_low[0] in _CABINA_DATA_DIRS and not base.endswith(_CABINA_EXEC_EXTS) and base not in _LOCK_NAMES_LOW and base not in _PROTECTED_ROOT_FILENAMES
+    if not _is_allowed_cabina_rel([p.lower().rstrip(". ") for p in cand_c.relative_to(root_c).parts]):
+        return False
+    return not _has_cabina_subpath_link_or_hardlink(cand, cand_c, root_c, raw_target=raw_target)
 
 
 def _is_safe_temp_marker_path(norm_low: str) -> bool:
@@ -84,11 +142,7 @@ def _is_safe_temp_marker_path(norm_low: str) -> bool:
 
 def _canonical_path(p: Path | str) -> Path:
     """Normalizza il percorso verificando realpath anche sul primo antenato esistente."""
-    raw_s = str(p).strip()
-    if raw_s.startswith(("\\\\?\\UNC\\", "//?/UNC/")):
-        raw_s = "\\\\" + raw_s[8:]
-    elif raw_s.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
-        raw_s = raw_s[4:]
+    raw_s = _strip_nt_prefix(str(p).strip())
     norm_s = os.path.normpath(raw_s.replace("/", os.sep).replace("\\", os.sep))
     try:
         return Path(os.path.normpath(os.path.realpath(norm_s)))
@@ -165,11 +219,7 @@ def _cmd_mentions_protected_local_appdata(raw: str) -> bool:
 
 def _has_ntfs_ads_stream(raw_target: str) -> bool:
     """Rileva NTFS Alternate Data Streams (:) ignorando drive Windows e prefissi PowerShell $env:."""
-    s = _strip_wrapping_quotes(raw_target)
-    if s.startswith(("\\\\?\\UNC\\", "//?/UNC/")):
-        s = s[8:]
-    elif s.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
-        s = s[4:]
+    s = _strip_nt_prefix(_strip_wrapping_quotes(raw_target))
     s = _PS_ENV_PREFIX_RE.sub("", s, count=1)
     if len(s) >= 2 and s[0].isalpha() and s[1] == ":":
         s = s[2:]
@@ -202,13 +252,9 @@ def _is_reparse_escaping_target(curr: Path, eff_root: Path, proj_canon: Path, st
 
 def _build_lexical_target_path(target_str: str, eff_root: Path, proj_canon: Path) -> Path | None:
     """Normalizza i prefissi UNC e risolve lessicalmente target_str rispetto alla root."""
-    cleaned = _strip_wrapping_quotes(target_str)
+    cleaned = _strip_nt_prefix(_strip_wrapping_quotes(target_str))
     if not cleaned:
         return None
-    if cleaned.startswith(("\\\\?\\UNC\\", "//?/UNC/")):
-        cleaned = "\\\\" + cleaned[8:]
-    elif cleaned.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
-        cleaned = cleaned[4:]
     raw_p = Path(os.path.normpath(cleaned.replace("/", os.sep).replace("\\", os.sep)))
     if raw_p.is_absolute():
         return raw_p
@@ -218,14 +264,39 @@ def _build_lexical_target_path(target_str: str, eff_root: Path, proj_canon: Path
     return Path(os.path.normpath(str(eff_root / raw_p)))
 
 
-def _has_ancestor_reparse_escape(target_str: str, project_root: Path) -> bool:
-    """Verifica symlink o reparse point sugli antenati esistenti contro evasioni TOCTOU."""
-    proj_canon = _canonical_path(project_root)
-    eff_root = _resolve_effective_hub_root(proj_canon)
-    if (lex_p := _build_lexical_target_path(target_str, eff_root, proj_canon)) is None:
+def _reparse_walk_base(parts: Tuple[str, ...], base_root: Path) -> Path:
+    if parts and parts[0].lower() == "nk_hub" and base_root.name.lower() == "nk_hub":
+        return base_root.parent
+    return base_root
+
+
+def _step_reparse_walk_part(cur: Path, part: str, idx: int, base_root: Path) -> Path:
+    if idx == 0 and (Path(part).is_absolute() or part in ("\\", "/")):
+        return Path(base_root.drive + part) if (base_root.drive and part in ("\\", "/")) else Path(part)
+    return cur / part
+
+
+def _has_unnorm_reparse_before_dotdot(raw_target: str, base_root: Path) -> bool:
+    cleaned = _strip_nt_prefix(_strip_wrapping_quotes(raw_target)).replace("\\", "/")
+    if ".." not in cleaned.split("/"):
         return False
-    in_lexical_staging = ".staging" in [pt.lower().rstrip(". ") for pt in lex_p.parts]
-    staging_canon = _canonical_path(eff_root / ".staging")
+    parts = Path(cleaned).parts
+    cur = _reparse_walk_base(parts, base_root)
+    for idx, part in enumerate(parts):
+        if part == "..":
+            cur = cur.parent
+            continue
+        cur = _step_reparse_walk_part(cur, part, idx, base_root)
+        if (cur.exists() or cur.is_symlink()) and _is_path_reparse_point(cur):
+            return True
+    return False
+
+
+def _check_dotdot_reparse_if_non_cabina(target_str: str, project_root: Path, eff_root: Path) -> bool:
+    return (not _is_cabina_workspace_root(project_root)) and _has_unnorm_reparse_before_dotdot(target_str, eff_root)
+
+
+def _walk_reparse_ancestors(lex_p: Path, eff_root: Path, proj_canon: Path, staging_canon: Path, in_lexical_staging: bool) -> bool:
     curr, visited = lex_p, set()
     while True:
         key = str(curr).lower()
@@ -238,13 +309,21 @@ def _has_ancestor_reparse_escape(target_str: str, project_root: Path) -> bool:
     return False
 
 
+def _has_ancestor_reparse_escape(target_str: str, project_root: Path) -> bool:
+    """Verifica symlink o reparse point sugli antenati esistenti contro evasioni TOCTOU."""
+    proj_canon = _canonical_path(project_root)
+    eff_root = _resolve_effective_hub_root(proj_canon)
+    if _check_dotdot_reparse_if_non_cabina(target_str, project_root, eff_root):
+        return True
+    if (lex_p := _build_lexical_target_path(target_str, eff_root, proj_canon)) is None:
+        return False
+    in_lexical_staging = ".staging" in [pt.lower().rstrip(". ") for pt in lex_p.parts]
+    return _walk_reparse_ancestors(lex_p, eff_root, proj_canon, _canonical_path(eff_root / ".staging"), in_lexical_staging)
+
+
 def _resolve_target_path(target_str: str, project_root: Path) -> Path:
     """Risolve e normalizza i segmenti '..' e i prefissi UNC di un target rispetto a project_root."""
-    cleaned = _strip_wrapping_quotes(target_str)
-    if cleaned.startswith(("\\\\?\\UNC\\", "//?/UNC/")):
-        cleaned = "\\\\" + cleaned[8:]
-    elif cleaned.startswith(("\\\\?\\", "//?/", "\\\\.\\", "//./")):
-        cleaned = cleaned[4:]
+    cleaned = _strip_nt_prefix(_strip_wrapping_quotes(target_str))
     raw_p = Path(os.path.normpath(cleaned.replace("/", os.sep).replace("\\", os.sep)))
     if raw_p.is_absolute():
         return _canonical_path(raw_p)
@@ -266,9 +345,17 @@ def _is_forbidden_staged_subpath(tok: str) -> bool:
     return cmd_mentions_nk_proget_online(tok) or is_unsafe_lane_staged_token(tok)
 
 
+_DYNAMIC_REDIR_TOKENS = ("`", "$(", "\n", "\r", ";", "|", "&", ">", "<", '"')
+
+
+def _has_dynamic_redir_chars(raw_target: str) -> bool:
+    inner = _strip_wrapping_quotes(raw_target)
+    return any(tok in raw_target for tok in ("`", "$(", "\n", "\r")) or any(tok in inner for tok in _DYNAMIC_REDIR_TOKENS)
+
+
 def _has_forbidden_redir_prefix(cleaned: str, raw_target: str, low: str) -> bool:
-    """Verifica blocchi preliminari su target di redirezione (vuoto, backtick, ADS, .., .wal, Online, EX-06)."""
-    if not cleaned or cleaned == "__empty_redirect__" or "`" in raw_target or _has_ntfs_ads_stream(cleaned) or ".." in low or ".wal" in low:
+    """Verifica blocchi preliminari su target di redirezione (vuoto, backtick/$(/newline, ADS, .., .wal, Online, EX-06)."""
+    if not cleaned or cleaned == "__empty_redirect__" or _has_dynamic_redir_chars(raw_target) or _has_ntfs_ads_stream(cleaned) or ".." in low or ".wal" in low:
         return True
     return cmd_mentions_nk_proget_online(low) or _cmd_mentions_protected_local_appdata(low)
 
@@ -289,9 +376,7 @@ def _is_non_workspace_whitelisted(cand: Path, cand_norm_posix: str) -> bool:
 
 
 def _is_safe_root_or_cabina_rel(rel_parts: List[str], first: str) -> bool:
-    """Valuta file radice sicuri, nk_docs_and_setup e sottopath non-lock di NK_Cabina."""
-    if first == "nk_cabina":
-        return rel_parts[-1].split(":", 1)[0] not in _LOCK_NAMES_LOW
+    """Valuta file radice sicuri e sottodirectory nk_docs_and_setup."""
     if len(rel_parts) == 1:
         return first in _SAFE_ROOT_FILENAMES
     return len(rel_parts) == 2 and first == "nk_docs_and_setup" and rel_parts[1] in _SAFE_ROOT_FILENAMES
@@ -343,12 +428,23 @@ def _is_safe_diagnostics_redir(low: str, cleaned: str, project_root: Path) -> Op
     return None
 
 
+def _is_root_diagnostics_path(cand: Path, base_roots: Tuple[Path, ...]) -> bool:
+    for base_r in base_roots:
+        if cand.is_relative_to(base_r):
+            rel_parts = [p.lower().rstrip(". ") for p in cand.relative_to(base_r).parts]
+            if rel_parts and rel_parts[0] == "nk_diagnostics":
+                return True
+    return False
+
+
 def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
     """Verifica se una destinazione di redirezione o output punta a un path temporaneo, nullo o staged sicuro."""
     cleaned = _strip_wrapping_quotes(raw_target)
     low = cleaned.replace("\\", "/").lower()
     if _has_forbidden_redir_prefix(cleaned, raw_target, low):
         return False
+    if _is_cabina_workspace_root(project_root):
+        return low in ("nul", "/dev/null", "$null")
     if low in ("nul", "/dev/null", "$null") or _is_safe_temp_marker_path(low):
         return True
     if (diag_safe := _is_safe_diagnostics_redir(low, cleaned, project_root)) is not None:
@@ -364,15 +460,7 @@ def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
     if not any(cand == br or br in cand.parents for br in (eff_root, proj_canon, ws_root)):
         temp_root = _canonical_path(tempfile.gettempdir())
         return (cand == temp_root or temp_root in cand.parents) or ("nk_diagnostics" in [p.lower().rstrip(". ") for p in cand.parts])
-    for base_r in (eff_root, proj_canon):
-        if cand == base_r or base_r in cand.parents:
-            try:
-                rel_parts = [p.lower().rstrip(". ") for p in cand.relative_to(base_r).parts]
-                if rel_parts and rel_parts[0] == "nk_diagnostics":
-                    return True
-            except ValueError:
-                continue
-    return False
+    return _is_root_diagnostics_path(cand, (eff_root, proj_canon))
 
 
 def _sanitize_staged_tokens_in_cmd(cmd_low: str) -> str:
@@ -422,30 +510,68 @@ def _matches_base_roots_whitelist(cand: Path, base_roots: Tuple[Path, ...]) -> b
     return False
 
 
-def _is_hub_sibling_cabina_target(cand_c: Path, project_root: Path) -> bool:
-    """True se cand_c e un target non-lock sotto <parent_hub>/NK_Cabina dalla finestra NK Hub."""
+def _is_real_hub_root(eff_hub: Path) -> bool:
+    return eff_hub.name.lower() == "nk_hub" or (eff_hub / "scripts" / "nk_sovereign_mcp.py").is_file()
+
+
+def _has_reparse_between(cand_c: Path, cab_dir: Path) -> bool:
+    for node in (cand_c, *cand_c.parents):
+        if node == cab_dir or node.parent == node:
+            break
+        if _is_path_reparse_point(node):
+            return True
+    return False
+
+
+def _lex_targets_for_raw(raw_s: str, eff_root: Path, root_c: Path) -> List[Path]:
+    if os.path.isabs(raw_s):
+        return [Path(os.path.abspath(raw_s))]
+    paths = [p for p in (_build_lexical_target_path(raw_s, eff_root, root_c),) if p is not None]
+    if eff_root != root_c and (alt := _build_lexical_target_path(raw_s, root_c, root_c)) is not None and alt not in paths:
+        paths.append(alt)
+    return paths
+
+
+def _has_sibling_cabina_reparse(
+    cand_c: Path, cab_dir: Path, raw_cab: Path, project_root: Path, raw_cand: Optional[Path], raw_target: str,
+) -> bool:
+    if _has_reparse_between(cand_c, cab_dir):
+        return True
+    root_c = _canonical_path(project_root)
+    eff_root = _resolve_effective_hub_root(root_c)
+    raw_s = raw_target if raw_target else (_strip_nt_prefix(str(raw_cand)) if raw_cand is not None else "")
+    if not raw_s:
+        return False
+    if _has_unnorm_reparse_before_dotdot(raw_s, root_c) or (eff_root != root_c and _has_unnorm_reparse_before_dotdot(raw_s, eff_root)):
+        return True
+    return any(_has_reparse_between(lp, raw_cab) or _has_reparse_between(lp, cab_dir) for lp in _lex_targets_for_raw(raw_s, eff_root, root_c))
+
+
+def _is_hub_sibling_cabina_target(cand_c: Path, project_root: Path, *, raw_cand: Optional[Path] = None, raw_target: str = "") -> bool:
+    """True se cand_c e un target non-lock sotto <parent_hub>/NK_Cabina dalla finestra NK Hub reale."""
     if _is_cabina_workspace_root(project_root):
         return False
     eff_hub = _resolve_effective_hub_root(project_root)
-    cab_dir = _canonical_path((eff_hub.parent if eff_hub.name.lower() == "nk_hub" else eff_hub) / "NK_Cabina")
-    if cand_c != cab_dir and cab_dir not in cand_c.parents:
+    if not _is_real_hub_root(eff_hub):
         return False
-    return cand_c.name.lower().split(":", 1)[0].rstrip(". ") not in _LOCK_NAMES_LOW
+    raw_cab = eff_hub.parent / "NK_Cabina"
+    if _is_path_reparse_point(raw_cab):
+        return False
+    cab_dir = _canonical_path(raw_cab)
+    if (cand_c != cab_dir and cab_dir not in cand_c.parents) or _has_sibling_cabina_reparse(cand_c, cab_dir, raw_cab, project_root, raw_cand, raw_target):
+        return False
+    return cand_c.name.lower().split(":", 1)[0].rstrip(". ") not in (_LOCK_NAMES_LOW | {_CABINA_MARKER})
 
 
-def _is_cabina_whitelisted_target(cand: Path, project_root: Path) -> bool:
-    """True se cand e ammesso fuori staging nel control plane Cabina o dalla finestra NK Hub."""
-    if _is_cabina_workspace_root(project_root):
-        return _is_cabina_data_subpath(cand, project_root)
-    return _is_hub_sibling_cabina_target(cand, project_root)
-
-
-def _is_whitelisted_outside_staging(cand: Path, project_root: Path) -> bool:
+def _is_whitelisted_outside_staging(cand: Path, project_root: Path, *, raw_target: str = "") -> bool:
     """Verifica se un target fuori da .staging/ appartiene alla whitelist esplicita e sicura (escludendo EX-06)."""
+    raw_cand = cand
     cand = _canonical_path(cand)
     if _is_blocked_outside_staging(cand):
         return False
-    if _is_cabina_whitelisted_target(cand, project_root):
+    if _is_cabina_workspace_root(project_root):
+        return _is_cabina_data_subpath(raw_cand, project_root, raw_target=raw_target)
+    if _is_hub_sibling_cabina_target(cand, project_root, raw_cand=raw_cand, raw_target=raw_target):
         return True
     ws_root, eff_root, proj_canon = _canonical_path(_WORKSPACE_ROOT), _resolve_effective_hub_root(project_root), _canonical_path(project_root)
     ext_root = resolve_external_project_root(cand) or resolve_external_project_root(cand, anchor_root=project_root)
@@ -473,10 +599,18 @@ def _classify_gov_redir_artifact(cand: Path, cand_parts_low: List[str], cand_nam
     return None
 
 
+def _deny_dynamic_redir(project_root: Path) -> Dict[str, Any]:
+    if _is_cabina_workspace_root(project_root):
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Dynamic or multiline shell redirection target is forbidden in Cabina Control Plane workspace."}
+    return {"decision": "deny", "reason": "Dynamic or multiline shell redirection target is forbidden."}
+
+
 def _check_redir_lex_preconditions(redir_target: str, project_root: Path) -> Optional[Dict[str, Any]]:
     """Esegue i controlli lessicali preliminari (vuoto, ADS, EX-06, reparse) su redir_target."""
     if redir_target == "__empty_redirect__":
-        return {"decision": "deny", "reason": "Malformed or empty shell redirection target is forbidden."}
+        return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Malformed or empty shell redirection target is forbidden in Cabina Control Plane workspace."} if _is_cabina_workspace_root(project_root) else {"decision": "deny", "reason": "Malformed or empty shell redirection target is forbidden."}
+    if _has_dynamic_redir_chars(redir_target):
+        return _deny_dynamic_redir(project_root)
     if _has_ntfs_ads_stream(redir_target):
         return {"decision": "deny", "reason": "NTFS Alternate Data Streams (:) are forbidden in redirection targets."}
     if _cmd_mentions_protected_local_appdata(redir_target):
@@ -488,23 +622,20 @@ def _check_redir_lex_preconditions(redir_target: str, project_root: Path) -> Opt
     return None
 
 
-def _deny_cabina_control_plane_ro(cand: Path, project_root: Path) -> Optional[Dict[str, Any]]:
-    """Blocca scritture/redirezioni fuori da state/, lab/, triage/ o TEMP esterno nel workspace Cabina."""
-    if not _is_cabina_workspace_root(project_root) or _is_cabina_data_subpath(cand, project_root):
-        return None
-    cand_c, root_c = _canonical_path(cand), _canonical_path(project_root)
-    if cand_c != root_c and root_c not in cand_c.parents and _is_temp_root_path(cand):
+def _deny_cabina_control_plane_ro(cand: Path, project_root: Path, *, raw_target: str = "") -> Optional[Dict[str, Any]]:
+    """Blocca scritture/redirezioni fuori da state/, lab/, triage/ nel workspace Cabina."""
+    if not _is_cabina_workspace_root(project_root) or _is_cabina_data_subpath(cand, project_root, raw_target=raw_target):
         return None
     return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
 
 
-def _check_redir_base_blocks(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "") -> Optional[Dict[str, Any]]:
+def _check_redir_base_blocks(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "", raw_target: str = "") -> Optional[Dict[str, Any]]:
     from _internal.nk_hook_gate.turbo_policy_guard import is_out_of_workspace_write_denied
     if _is_nk_proget_online_target(cand):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
-    if cab_den := _deny_cabina_control_plane_ro(cand, project_root):
+    if cab_den := _deny_cabina_control_plane_ro(cand, project_root, raw_target=raw_target):
         return cab_den
     return is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external)
 
@@ -513,8 +644,9 @@ def _classify_redirection_target_violation(redir_target: str, project_root: Path
     """Blocca redirezioni o target di scrittura diretti verso file protetti, Online, nk_hooks, ~/.gemini config o EX-06."""
     if lex_denial := _check_redir_lex_preconditions(redir_target, project_root):
         return lex_denial
-    cand = _resolve_target_path(_expand_sensitive_path(redir_target), project_root)
-    if base_den := _check_redir_base_blocks(cand, project_root, strict_external=strict_external, conv_id=conv_id):
+    expanded_target = _expand_sensitive_path(redir_target)
+    cand = _resolve_target_path(expanded_target, project_root)
+    if base_den := _check_redir_base_blocks(cand, project_root, strict_external=strict_external, conv_id=conv_id, raw_target=expanded_target):
         return base_den
     if _is_valid_staging_path(cand, project_root):
         return None
@@ -524,7 +656,7 @@ def _classify_redirection_target_violation(redir_target: str, project_root: Path
         return {"decision": "deny", "reason": "Destructive shell write to PATCH_NOTES.md is forbidden; use prepend-only edit_file."}
     if gov_res := _classify_gov_redir_artifact(cand, cand_parts_low, cand_name_low):
         return gov_res
-    if _is_whitelisted_outside_staging(cand, project_root):
+    if _is_whitelisted_outside_staging(cand, project_root, raw_target=expanded_target):
         return None
     if _is_protected_redir_path(cand, cand_parts_low):
         return {"decision": "deny", "reason": "Shell redirection to protected directories outside .staging/ is blocked; use win32_2pc_engine.py."}

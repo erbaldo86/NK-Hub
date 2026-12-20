@@ -20,7 +20,7 @@ from _internal.nk_common.oracle_lock import verify_oracle_lock_manifest
 from _internal.quality_baseline_manager import (
     CONSTITUTIONAL_GOLDEN_FLOOR, DEFAULT_BASELINE_VERSION, EXTERNAL_APP_TESTS_FLOOR, LEAN_KERNEL_PYTEST_DURATION_CEIL,
     LOWER_IS_BETTER_KEYS, MAX_PYTEST_COVERAGE_DURATION_CEIL, MAX_PYTEST_DURATION_CEIL, PHANTOM_V1_METRIC_KEYS,
-    SCHEMA_VERSION_V2, SCHEMA_VERSION_V3, SCHEMA_VERSION_V4, SCHEMA_VERSION_V4_1, SCHEMA_VERSION_V4_2, SCHEMA_VERSION_V4_3, V4_2_PYTEST_DURATION_CEIL, V4_2_TESTS_CEIL, _atomic_write_baseline,
+    SCHEMA_VERSION_V2, SCHEMA_VERSION_V4_1, SCHEMA_VERSION_V4_2, SCHEMA_VERSION_V4_3, V4_2_PYTEST_DURATION_CEIL, _atomic_write_baseline,
     _facade_attr, _resolve_workspace_root_from_baseline, create_default_baseline, extract_baseline_metrics_v1_fallback,
     find_non_finite_metric_keys, get_profile_bounds, load_baseline, parse_schema_version_tuple,
     resolve_effective_floors, resolve_project_profile,
@@ -324,13 +324,22 @@ def _evaluate_baseline_compliance(
     sv_tuple = parse_schema_version_tuple(raw_sv, (0, 0))
     is_v3, is_v4 = sv_tuple >= (3, 0), sv_tuple >= (4, 0)
     baseline_metrics = extract_baseline_metrics_v1_fallback(baseline)
+    cov_dur_raw = _metric_bound(effective_metrics.get("pytest_coverage_duration_s"), "value", effective_metrics.get("pytest_coverage_duration_s"))
+    cov_only_pass = (
+        isinstance(current_metrics, dict)
+        and current_metrics.get("base_duration_source") == "coverage_pass"
+        and current_metrics.get("pytest_duration_s") is None
+        and isinstance(cov_dur_raw, (int, float))
+        and not isinstance(cov_dur_raw, bool)
+        and math.isfinite(float(cov_dur_raw))
+    )
     regressions = _compare_metric_regressions(
         baseline_metrics, effective_metrics, allow_ratchet_down,
         grid_mode=grid_on, min_tests_floor=min_t, min_comb_floor=min_c, min_branch_floor=min_b,
         allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3, schema_v4_lean=is_v4,
         profile=profile, schema_version=raw_sv, min_stmt_floor=min_stmt, monkeypatch_mandatory=mp_mand,
         duration_ceiling_s=float(duration_ceiling_s) if duration_ceiling_s is not None else None,
-        baseline_os=baseline.get("baseline_os"),
+        baseline_os=baseline.get("baseline_os"), cov_only_pass=cov_only_pass,
     )
     regressions.extend(lock_fn(baseline_path))
     verdict = "FAIL" if regressions else "PASS"
@@ -460,6 +469,8 @@ def _apply_v2_baseline_write(
     baseline["schema_version"] = eff_sv
     baseline["last_updated"] = now_iso
     baseline.pop("_recalibrated", None)
+    if (bds := new_metrics.get("base_duration_source")) is not None:
+        baseline["base_duration_source"] = str(bds)
     metrics_section = baseline.setdefault("metrics", {})
     if isinstance(metrics_section, dict):
         metrics_section.pop("base_duration_source", None)
@@ -468,6 +479,8 @@ def _apply_v2_baseline_write(
         for k, raw_v in clean_metrics.items():
             _write_v2_metric_entry(baseline, metrics_section, k, raw_v, allow_ratchet_down, min_comb_floor, min_branch_floor, schema_v4_lean=is_v4, schema_version=eff_sv)
     hist_entry: Dict[str, Any] = {"timestamp": now_iso, "metrics": clean_metrics}
+    if (bds_h := new_metrics.get("base_duration_source")) is not None:
+        hist_entry["base_duration_source"] = str(bds_h)
     if reason:
         hist_entry["reason"] = str(reason).strip()
     baseline.setdefault("history", []).append(hist_entry)
@@ -513,7 +526,7 @@ def update_baseline_metrics(
     *, expected_baseline_sha256: Optional[str] = None, governance_token: Optional[str] = None,
     require_governance_auth: bool = False, governance_already_authorized: bool = False,
 ) -> dict:
-    """Verifica floor dinamico (legacy 93 / Grid-7 35 / v4.1 120..500 / v4.2 120..1050 / external_app 1..100000), CAS SHA-256 e Ratchet."""
+    """Verifica floor dinamico (legacy 93 / Grid-7 35 / v4.1 120..500 / v4.2 120..1050 / v4.3 120..100000 / external_app 1..100000), CAS SHA-256 e Ratchet."""
     load_fn = _facade_attr("load_baseline", load_baseline)
     write_fn = _facade_attr("_atomic_write_baseline", _atomic_write_baseline)
     eval_fn = _facade_attr("_evaluate_baseline_compliance", _evaluate_baseline_compliance)

@@ -1,0 +1,88 @@
+{
+  "reviewer": "Final Certifier B (Quality, Calibration, Governance & Neutrality)",
+  "score_10": 9.0,
+  "verdict": "CONDITIONAL_PASS",
+  "checked_evidence": [
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\.agents\\AGENTS.md",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\.agents\\workflows\\validate.md",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\.agents\\rules\\rsi_and_sovereign_cli.md",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\nk_genome\\validator\\CHARTER.md",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\nk_genome\\validator\\memories.md",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\DECISIONS.md",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\rsi_rounds\\RSI_HARDENING_SUMMARY.md",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\REMEDIATION_LOG.md",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\rsi_rounds\\round_5\\06_qbm_live_cov.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\08_calibrate.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\07_qbm_live_cov.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\06_pytest_isolated.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\05_linters.txt",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\04b_ast_guard_mirror.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\04_ast_guard.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\03_rsi_gate.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\02_adr_verify.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\01_prod_integrity.json",
+    "C:\\Antigravity\\NK_Hub\\nk_tracking\\reports_and_briefs\\audits\\ext_cert_nk_hub_v1\\final_cert\\final_lane_manifest.json",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\nk_tracking\\benchmark_suite\\verify_calibration_v1\\manifest.json",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\scripts\\_internal\\nk_verify_engine\\calibration.py",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\scripts\\_internal\\nk_verify_engine\\lens_panel.py",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\tests\\test_nk_verify_cleanroom_fast.py",
+    "C:\\Antigravity\\NK_Hub\\.staging\\lanes\\nk_cert_audit_r1\\tests\\test_write_lite_phase2_fast.py"
+  ],
+  "quality_checks": {
+    "adr_49_verified": true,
+    "rsi_gate_100_verified": true,
+    "pytest_isolated_1098_verified": true,
+    "calibrate_30_of_30_legit": true,
+    "qbm_flake_transparently_explained": true,
+    "model_agnostic_neutral": true,
+    "linters_zero_errors": true,
+    "tests_non_tautological": true
+  },
+  "residual_notes": [
+    "All 6 HIGH violations in final_cert/04_ast_guard.json are strictly ADR-INVARIANT checks against unpromoted prod DECISIONS.md (ADR-0021, ADR-0046, ADR-0047); final_cert/04b_ast_guard_mirror.json reports 0 violations, 0 sast_critical, and 0 quality_diff_violations against the promoted mirror.",
+    "ADR-0048 (~175 words, supersedes ADR-0046) and ADR-0049 (~180 words, supersedes ADR-0021 and ADR-0047) are well under the 250-word MADR-Lite limit; 02_adr_verify.json confirms chain_valid=true, count=49, epoch8=bf26f0b3, errors=[], violations=[].",
+    "Calibration suite (30 TP, 0 FP, 13 TN, 0 FN, F2=1.0, fpr=0.0) uses real rule evaluation with zero hardcoded case IDs; note that it tests synthetic single-file canonical snippets (and POS-025 targets a guard-scoped path), so F2=1.0 reflects canonical regression readiness rather than guaranteed zero misses on complex real-world diffs.",
+    "Zero vendor or engine names appear in .agents/AGENTS.md, .agents/workflows/validate.md, .agents/rules/rsi_and_sovereign_cli.md, CHARTER.md, memories.md, ADR-0048, or ADR-0049; [RULE-PLAIN-IT] is followed (no spaced hyphens in .agents/, concise active Italian, backticked code tokens).",
+    "final_lane_manifest.json contains 46 entries; 01_prod_integrity.json confirms staging_manifest_sha256 matches 9c769b571d9aca8c84f9ac326ed6c5cd47d6f324cebb179b07dee046d1463746, all_locks_ok=true, and zero overlap with cabina_remed_r1.",
+    "Both spot-checked test files (test_nk_verify_cleanroom_fast.py, test_write_lite_phase2_fast.py) use real assertions, real junction/symlink tests, and real isolated subprocess sandbox verification without tautologies or mock abuse. Note that test_model_agnostic_sovereignty_invariance covers CHARTER/memories/validate/engine modules but omits .agents/AGENTS.md and DECISIONS.md (checked manually here and clean).",
+    "REMEDIATION_LOG.md resides one level up from rsi_rounds/ (ext_cert_nk_hub_v1/REMEDIATION_LOG.md) and reflects Phase 4 snapshot metrics rather than final Phase 5 numbers.",
+    "Condition for unconditional green post-promotion: re-run live QBM with coverage after 2PC promotion and confirm 0 failed tests (and capture failing node ID if any parallel-shard flake recurs)."
+  ],
+  "findings": [
+    {
+      "id": "FC-B-01",
+      "severity": "P2",
+      "file": "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/07_qbm_live_cov.json",
+      "issue": "QBM live coverage artifact reports verdict='FAIL' with 3 coupled regressions from 1 failed test (unit_tests_pass_pct 100.0->99.91, pass_rate_pct 100.0->99.91, failed_tests 0->1), consistent with 1097/1098, and no coverage/duration/lock regressions among 14 checked metrics; however, the JSON omits the failing test node ID and raw coverage/duration floats, so the parallel-shard flake root cause is not independently auditable from this artifact alone. Isolated pytest (06_pytest_isolated.json) passes 1098/1098 in 31.198s.",
+      "blocking": false
+    },
+    {
+      "id": "FC-B-02",
+      "severity": "P3",
+      "file": "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/rsi_rounds/RSI_HARDENING_SUMMARY.md",
+      "issue": "Minor documentation drift against final_cert artifacts: reports nk_verify_engine package LOC as 2377/2400 (actual 2380/2400 per 04_ast_guard.json and sum of final_lane_manifest.json, leaving 20 LOC headroom), isolated pytest duration 31.058s (06_pytest_isolated.json shows 31.198s), and REMEDIATION_LOG.md remains at Phase 4 counts (1073 tests, 29/30 TP, appsec_engine.py 818 LOC vs 923 LOC).",
+      "blocking": false
+    },
+    {
+      "id": "FC-B-03",
+      "severity": "P3",
+      "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "issue": "Stale '# nosec B105' comment on line 23 emits 11 non-failing Bandit warnings across lines 18-23 in final_cert/05_linters.txt (ruff/mypy/bandit all exit 0).",
+      "blocking": false
+    },
+    {
+      "id": "FC-B-04",
+      "severity": "P3",
+      "file": "DECISIONS.md",
+      "issue": "ADR-0049 supersedes ADR-0021 and replaces the wildcard max_loc=600 invariant on scripts/_internal/vibe_sprint_router/*.py with explicit per-file caps (580/680/680/650); future sibling modules in that package revert to ADR-0041's 1200-LOC _internal cap (800 warn).",
+      "blocking": false
+    },
+    {
+      "id": "FC-B-05",
+      "severity": "P3",
+      "file": "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/final_cert/04_ast_guard.json",
+      "issue": "Non-blocking LOW quality-diff advisories remain: appsec_engine.py at 923 LOC (>800 warn, <1200 hard cap), new helper _exit_code_for_mode at CC=18 (>15) in nk_verify_engine.py:357, and several QD-CC-REGRESSION LOW notes (e.g., evaluate_adr_invariants 20->34, run_opengrep_scan 9->23, _build_cli_specs 13->37).",
+      "blocking": false
+    }
+  ]
+}

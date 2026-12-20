@@ -1,0 +1,232 @@
+[
+  {
+    "path": ".agents/AGENTS.md",
+    "loc": 26,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/plugins/nk-gate/agents/NK-Builder-Agent.md",
+    "loc": 22,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/plugins/nk-gate/agents/NK-Scribe-Agent.md",
+    "loc": 18,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/rules/rsi_and_sovereign_cli.md",
+    "loc": 11,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/skills/NK-Python-Async-Builder/SKILL.md",
+    "loc": 27,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/skills/NK-Security-Auditor/references/mode_validate_cleanroom.md",
+    "loc": 26,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/skills/NK-Security-Auditor/SKILL.md",
+    "loc": 26,
+    "existed_in_prod": true
+  },
+  {
+    "path": ".agents/workflows/validate.md",
+    "loc": 35,
+    "existed_in_prod": true
+  },
+  {
+    "path": "DECISIONS.md",
+    "loc": 528,
+    "existed_in_prod": true
+  },
+  {
+    "path": "nk_genome/configs/opengrep_rules/nk_core_security.yml",
+    "loc": 253,
+    "existed_in_prod": true
+  },
+  {
+    "path": "nk_genome/configs/tensor_rsi/test_grid_manifest.json",
+    "loc": 289,
+    "existed_in_prod": true
+  },
+  {
+    "path": "nk_genome/validator/CHARTER.md",
+    "loc": 52,
+    "existed_in_prod": true
+  },
+  {
+    "path": "nk_genome/validator/memories.md",
+    "loc": 13,
+    "existed_in_prod": true
+  },
+  {
+    "path": "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json",
+    "loc": 350,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/adr_engine/invariants.py",
+    "loc": 425,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+    "loc": 923,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+    "loc": 651,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+    "loc": 140,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_session_handoff/registry_taxonomy.py",
+    "loc": 600,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/__init__.py",
+    "loc": 20,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/blast_radius.py",
+    "loc": 280,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/calibration.py",
+    "loc": 187,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/dynamic_probes.py",
+    "loc": 338,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/handoff_contract.py",
+    "loc": 239,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/lens_panel.py",
+    "loc": 437,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+    "loc": 335,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+    "loc": 542,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+    "loc": 597,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+    "loc": 568,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+    "loc": 600,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+    "loc": 613,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+    "loc": 628,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+    "loc": 621,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+    "loc": 537,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+    "loc": 666,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/nk_appsec_doctor.py",
+    "loc": 411,
+    "existed_in_prod": true
+  },
+  {
+    "path": "scripts/nk_verify_engine.py",
+    "loc": 399,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_g0_fast.py",
+    "loc": 2823,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_g2_fast.py",
+    "loc": 1609,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_g3_fast.py",
+    "loc": 2354,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_g6_fast.py",
+    "loc": 2478,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_nk_verify_cleanroom_fast.py",
+    "loc": 973,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_startup_optimization_fast.py",
+    "loc": 712,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_vibe_eval_and_coverage_fast.py",
+    "loc": 248,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_write_lite_phase2_fast.py",
+    "loc": 1016,
+    "existed_in_prod": true
+  },
+  {
+    "path": "tests/test_ws1_ws4_security_e2e_fast.py",
+    "loc": 413,
+    "existed_in_prod": true
+  }
+]

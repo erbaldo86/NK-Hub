@@ -456,3 +456,83 @@ Opzioni: A) Retain Zero-RO, compact integrity index, legacy 150/grid QBM cap reg
 Decision: Adopt Option B across Waves R1-R5 (Decisions 1-3 Option A), locking verifiable AST/symbol/cycle invariants.
 Conseguenze: Single-gate hook security, fail-closed CI strict RSI gate, [FAST-GUARD] active across all fast tests, and honest *.py delta_loc telemetry replace synthetic metrics.
 Revisit-If: Any _internal package exceeds 800/1200 LOC, circular imports appear, or any locked TCB invariant regresses.
+
+## ADR-0045: Cabina Bidirectional L0 Contract, Passive PreInvocation Nudge & Hook Boundary Hardening
+- status: ACCEPTED
+- date: 2026-12-19
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py"},{"type":"require_file","path":"tests/test_cabina_v3_boundary_and_gc_fast.py"},{"type":"require_symbol","path":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","symbol":"build_cabina_l0_nudge"},{"type":"max_loc","scope_glob":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","limit":120},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","module":"*vibe_sprint_router*"},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","module":"*nk_sovereign_mcp*"},{"type":"forbid_layer_dep","from_glob":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","to_module":"*pre_invocation*"}]
+- prev_event_sha256: 84b3dc173fcffce72fbc5a12fb79e6503a2d835078865cb43912d6b4451a26c4
+- event_sha256: f58f5ccbff2c28b6605f411ee026e9af50d17abb8709dad607f95e01676b0af5
+
+Context: ADR-0040 isolated NK_Cabina from RULE-00.6, leaving raw technical tables and Hub-only post-compact reanchor, while Hub L0 router failed OOS validation.
+Opzioni: A) Keep status quo without Cabina L0 or JS/TS exec guards; B) Re-enable vibe_sprint_router in NK_Cabina (OOS NO-GO); C) Ship Wave 1 pure-stdlib Cabina L0 contract/glossary/view+lint plus Wave 2 opt-in passive PreInvocation nudge (max 120 LOC, O(1) cache, 1-shot/epoch, fail-open on plain-text markers), Cabina reanchor, and extended _CABINA_EXEC_EXTS (.js/.mjs/.cjs/.ts/.tsx/.jsx/.mts/.cts/.psm1/.wsf).
+Decision: Adopt Option C preserving ADR-0040 RO isolation and zero-router coupling via cabina_l0_nudge.py (build_cabina_l0_nudge), epoch latch in pre_invocation.py, and zero-mock fast tests.
+Conseguenze: Concise two-band Plain-IT output with lossless safety signals and sub-1ms overhead; plain-text marker tests stay green; l0.enabled=false disables nudges.
+Revisit-If: OOS fidelity drops below 95%, any critical signal is lost, cabina_l0_nudge.py exceeds 120 LOC, or hook latency exceeds 80ms.
+
+## ADR-0046: NK-Verify / TAS v7 Clean-Room Post-Write Validator & Write-Lite Phase 1
+- status: ACCEPTED
+- date: 2026-12-19
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/nk_verify_engine.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py"},{"type":"require_file","path":"nk_genome/validator/CHARTER.md"},{"type":"require_file","path":".agents/workflows/validate.md"},{"type":"require_symbol","path":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","symbol":"build_validator_cleanroom_nudge"},{"type":"max_loc","scope_glob":"scripts/nk_verify_engine.py","limit":300},{"type":"max_loc","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","limit":150},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","module":"*vibe_sprint_router*"},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","module":"*nk_sovereign_mcp*"},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/nk_verify_engine/**/*.py"},{"type":"max_package_loc","scope_glob":"scripts/_internal/nk_verify_engine/**/*.py","limit":1600}]
+- prev_event_sha256: f58f5ccbff2c28b6605f411ee026e9af50d17abb8709dad607f95e01676b0af5
+- event_sha256: b0a1e2b17f0ee2fa0d099c9a8af93f4c825b6c4e28b8452fce6fca97cca41d79
+
+Context: Post-write validation ran inside the authoring context alongside heavy Blind Panel and mutation checks, adding friction and confirmation bias during active coding.
+Opzioni: A) Keep combined write-and-audit loops in one session; B) Add an external model-pinned reviewer; C) Decouple fast Write-Lite Phase 1 (batch <= 3 on NK_Hub kernel, relaxed on NK Proget/Locale/*) from an independent, model-agnostic, read-only Clean-Room /validate workflow backed by nk_verify_engine.py, SARIF 2.1.0 output, CHARTER.md, memories.md, and passive validator_cleanroom_guard.py nudges.
+Decision: Adopt Option C keeping validator execution neutral to the user-selected engine, enforcing RO sandbox verification via nk_sandbox_, and locking verifiable AST, LOC, symbol, and cycle invariants.
+Conseguenze: Authoring stays fast and minimal while /validate emits signed audit_sarif.json, audit_report.md, and fix_handoff.json with SHA-256 digests and zero coupling between validator_cleanroom_guard.py and router or MCP modules.
+Revisit-If: Any _internal/nk_verify_engine cycle appears, package LOC exceeds 1600, nk_verify_engine.py exceeds 300 LOC, or validator_cleanroom_guard.py exceeds 150 LOC.
+
+## ADR-0047: Write-Lite Phase 2: External Locale FAST_LOCAL Thresholds & Verified SHA-256 fix_handoff Fast-Track
+- status: ACCEPTED
+- date: 2026-12-20
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/vibe_sprint_router/validator_routing.py"},{"type":"require_file","path":"tests/test_write_lite_phase2_fast.py"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"is_external_local_app_scope"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"resolve_fast_local_limits"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"is_verified_fix_handoff_fast_track_eligible"},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","limit":450},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/intent_track_classifier.py","limit":600},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/envelope_builder.py","limit":600},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*intent_track_classifier*"},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*envelope_builder*"},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*nk_sovereign_mcp*"}]
+- prev_event_sha256: b0a1e2b17f0ee2fa0d099c9a8af93f4c825b6c4e28b8452fce6fca97cca41d79
+- event_sha256: fa4c09c57189568d07c3cef8703c687572554fcbc4fd37f3cc75f4a8a4bbc0bb
+
+Context: Following Wave 4 calibration and Wave 5 end-to-end validation on NK Proget/Locale/NK-Addon-Copilot, authoring on external local apps still hit NK_Hub kernel FAST_LOCAL caps (<=3 files, <=250 LOC) and re-prompted after signed fix_handoff.json audits.
+Opzioni: A) Keep global 3-file/250-LOC caps everywhere; B) Relax caps globally including NK_Hub; C) Extend FAST_LOCAL strictly for NK Proget/Locale/<app>/ TIER_A scopes (<=8 files, <=600 LOC) while keeping NK_Hub at <=3/<=250, and add fail-closed SHA-256 verified fix_handoff.json fast-track for TIER_A findings only.
+Decision: Adopt Option C via validator_routing.py, minimal wiring in intent_track_classifier.py and envelope_builder.py, zero import cycles, and zero-mock tests in tests/test_write_lite_phase2_fast.py.
+Conseguenze: External local app edits and signed audit-driven TIER_A fixes flow with low friction while NK_Hub governance, TIER_C files, NK Proget/Online, traversal paths, and tampered handoffs remain strictly gated.
+Revisit-If: Any validator_routing.py cycle appears, module LOC caps are exceeded, or any non-TIER_A or tampered payload enters fast-track.
+
+## ADR-0048: Cabina Forensic Remediation, Hook Gate Modular Split (<800 LOC) & Zero-Mock Coverage
+- status: ACCEPTED
+- date: 2026-12-20
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_hook_gate/shell_ps_posix.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/ast_inline_escape.py"},{"type":"require_symbol","path":"scripts/nk_hook_gate.py","symbol":"_inline_extract_lane_id"},{"type":"max_loc","scope_glob":"scripts/_internal/nk_hook_gate/*.py","limit":800},{"type":"max_loc","scope_glob":"scripts/_internal/nk_hook_gate/cabina_l0_nudge.py","limit":120},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/nk_hook_gate/**/*.py"}]
+- prev_event_sha256: fa4c09c57189568d07c3cef8703c687572554fcbc4fd37f3cc75f4a8a4bbc0bb
+- event_sha256: 39cb5cbf571adf0b2f16a78ebd1d7bb0b5adef26f2b84051c22f665498ae7ba0
+
+Context: External forensic audit of Upgrade Cabina found hook gate parser/security gaps, monolith modules above 800 LOC (shell_tokenize.py, ast_inline_guard.py, constants.py), inline staging mutation gaps, and Cabina LOC/OOS hygiene issues. Opzioni: A) Apply inline hotfixes leaving monoliths >800 LOC and legacy tests; B) Split nk_hook_gate into shell_ps_posix.py and ast_inline_escape.py, extract pure _inline_extract_lane_id in scripts/nk_hook_gate.py, keep cabina_l0_nudge.py <=120 LOC (ADR-0045), add 50 zero-mock tests (64 total) in tests/test_cabina_v3_boundary_and_gc_fast.py, and refactor NK_Cabina modules under LOC caps. Decision: Adopt Option B across Stage 1 (NK_Cabina) and Stage 2 (NK_Hub lane cabina_remed_r1), locking verifiable AST file, symbol, LOC, and cycle invariants while preserving ADR-0040/ADR-0045 isolation. Conseguenze: Every _internal/nk_hook_gate/*.py stays strictly <800 LOC, differential mutation reaches 133/144 (92.36%), full DAST plus holdout passes (1117/1117), and Blind Panel k=2 plus Tensor-RSI converge cleanly. Revisit-If: Any _internal/nk_hook_gate/*.py module reaches >=800 LOC, cabina_l0_nudge.py exceeds 120 LOC, or _inline_extract_lane_id is removed or bypassed.
+
+## ADR-0049: Hardened NK-Verify Clean-Room Engine, Sandbox Allowlist & Cleanroom Guard
+- status: ACCEPTED
+- date: 2026-12-20
+- supersedes: ADR-0046
+- invariants: [{"type":"require_file","path":"scripts/nk_verify_engine.py"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py"},{"type":"require_file","path":"nk_genome/validator/CHARTER.md"},{"type":"require_file","path":".agents/workflows/validate.md"},{"type":"require_symbol","path":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","symbol":"build_validator_cleanroom_nudge"},{"type":"max_loc","scope_glob":"scripts/nk_verify_engine.py","limit":400},{"type":"max_loc","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","limit":220},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","module":"*vibe_sprint_router*"},{"type":"forbid_import","scope_glob":"scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py","module":"*nk_sovereign_mcp*"},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/nk_verify_engine/**/*.py"},{"type":"max_package_loc","scope_glob":"scripts/_internal/nk_verify_engine/**/*.py","limit":2400}]
+- prev_event_sha256: 39cb5cbf571adf0b2f16a78ebd1d7bb0b5adef26f2b84051c22f665498ae7ba0
+- event_sha256: 0fe898d95c9e21c018c9b759e9696c515cc81bb12e86f109c7b0072ef8cebb9e
+
+Context: External Clean-Room audit found P0/P1 defects in prover_sandbox.py (unsafe import blocklist, lexical write fallback), nk_verify_engine.py (untracked diff gap, missing M1/M2 CLI wiring, 22k scanner noise, DISPROVED fall-through, calibration skew), and validator_cleanroom_guard.py (NFKC and verb gaps), while ADR-0046 LOC caps sit at 1599/1600.
+Opzioni: A) Patch blocklists inside existing 1600 LOC cap; B) Rewrite engine as external container wrapper; C) Adopt strict sandbox import allowlist, fail-closed pre-import audit hooks, scoped SARIF/calibration parity, and hardened cleanroom guard with bounded LOC headroom.
+Decision: Adopt Option C, raising nk_verify_engine.py to 400 LOC, validator_cleanroom_guard.py to 220 LOC, and nk_verify_engine package to 2400 LOC while keeping format/format_map blocked and preserving every ADR-0046 symbol, import, and cycle invariant.
+Conseguenze: Closes sandbox escape and validation bias with zero new dependencies and neutral execution honoring the user-selected engine. Existing unit assertions on legacy defects update in lockstep.
+Revisit-If: Any nk_verify_engine import cycle appears, package LOC exceeds 2400, nk_verify_engine.py exceeds 400, or cleanroom guard exceeds 220.
+
+## ADR-0050: Fail-Closed Write-Lite Phase 2 Routing, Allowlist Security & Router Cycle Invariant
+- status: ACCEPTED
+- date: 2026-12-20
+- supersedes: ADR-0021, ADR-0047
+- invariants: [{"type":"require_file","path":"scripts/_internal/vibe_sprint_router/validator_routing.py"},{"type":"require_file","path":"tests/test_write_lite_phase2_fast.py"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"is_external_local_app_scope"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"resolve_fast_local_limits"},{"type":"require_symbol","path":"scripts/_internal/vibe_sprint_router/validator_routing.py","symbol":"is_verified_fix_handoff_fast_track_eligible"},{"type":"max_loc","scope_glob":"scripts/vibe_sprint_router.py","limit":600},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","limit":580},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/intent_track_classifier.py","limit":680},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/envelope_builder.py","limit":680},{"type":"max_loc","scope_glob":"scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py","limit":650},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/intent_track_classifier.py","module":"adr_engine"},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*intent_track_classifier*"},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*envelope_builder*"},{"type":"forbid_import","scope_glob":"scripts/_internal/vibe_sprint_router/validator_routing.py","module":"*nk_sovereign_mcp*"},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/vibe_sprint_router/**/*.py"}]
+- prev_event_sha256: 0fe898d95c9e21c018c9b759e9696c515cc81bb12e86f109c7b0072ef8cebb9e
+- event_sha256: 859eb71b9233bee07be8af837f755d052465ce5e8815d36583e2417e40470561
+
+Context: External Clean-Room audit found P0 denylist downgrade in validator_routing.py (active.json, canary_v1.json, .git/config treated as TIER_A), 8.3 and missing-root bypasses, tier downgrades on read_only/holdout paths, and missing router cycle check, while ADR-0021 and ADR-0047 cap modules at 450/600 LOC (currently 446 and 599).
+Opzioni: A) Append missing names to the denylist under 600 LOC; B) Revert Write-Lite Phase 2 external thresholds; C) Convert routing classification to a fail-closed TIER_A allowlist, enforce Win32 8.3/reparse guards, stateless handoff TTL, and router cycle invariant with targeted LOC headroom.
+Decision: Adopt Option C superseding ADR-0021 and ADR-0047, preserving vibe_sprint_router.py at 600 LOC and forbidding adr_engine imports in intent_track_classifier.py, adding forbid_import_cycle on vibe_sprint_router, and capping validator_routing (580), intent_track_classifier (680), envelope_builder (680), and ast_risk_and_capsule (650).
+Conseguenze: Unknown Hub paths default fail-closed to TIER_C while verified external local TIER_A edits remain low-friction. Cleanroom prompts remain pre-HMAC passive nudges after NFKC and verb hardening.
+Revisit-If: Any vibe_sprint_router cycle appears, any capped module exceeds its limit, or any non-TIER_A or stale handoff enters fast-track.

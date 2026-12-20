@@ -10,19 +10,21 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from _internal.nk_common.io import is_reparse_entry
 from _internal.vibe_sprint_router import constants_core as _cc
 from _internal.vibe_sprint_router.constants_core import (
     _get_ipc_contracts, _has_destructive_shell_command, _normalize_explicit_mode,
-    _normalize_input_text, _strip_zero_width_chars,
+    _strip_zero_width_chars,
 )
 from _internal.vibe_sprint_router.prompt_linter import (
     _CLAUSE_SPLIT_RE, _detect_prompt_role_conflicts, _has_imperative_write_keyword,
     _is_anti_loop_confirmation, is_passive_state_handoff as _pl_is_passive_state_handoff,
 )
 from _internal.vibe_sprint_router.stt_normalize import (
-    _try_onboarding_state, build_onboarding_state, detect_active_continuation_handoff_impl,
-    detect_outbound_handoff_intent_impl, is_pure_onboarding_request,
+    _try_onboarding_state, build_onboarding_state, detect_active_continuation_handoff_impl,  # noqa: F401
+    detect_outbound_handoff_intent_impl, is_pure_onboarding_request,  # noqa: F401
 )
+from _internal.vibe_sprint_router.validator_routing import normalize_safe_text
 from _internal.vibe_sprint_router.vibe_presenter import (  # noqa: F401
     _render_standard_envelope_texts, _safe_truncate_slice, _summarize_eval_text, load_vibe_intake_catalog, resolve_ux_mode,
 )
@@ -37,7 +39,6 @@ _BULLET_LIST_DETECT_RE = re.compile(r"(?:^|\s)[-*]\s+\S")
 _BULLET_PREFIX_RE = re.compile(r"^[-*]\s+")
 _REQ_PREFIX_RE = re.compile(r"^R\d+\s*:\s*", re.IGNORECASE)
 _VALID_CID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-
 
 def strip_zero_width_chars(text: str) -> str:
     """Delega pigramente senza importare epistemic_firewall_rules."""
@@ -98,7 +99,8 @@ def _active_v2_fallback_text(envelope_or_payload: Dict[str, Any], inner: Dict[st
 
 
 def _extract_active_v2_requirements(envelope_or_payload: Dict[str, Any]) -> List[str]:
-    inner = envelope_or_payload.get("payload") if isinstance(envelope_or_payload.get("payload"), dict) else envelope_or_payload
+    raw_p = envelope_or_payload.get("payload")
+    inner: Dict[str, Any] = raw_p if isinstance(raw_p, dict) else envelope_or_payload
     raw_reqs = inner.get("requirements") or envelope_or_payload.get("requirements") or []
     out: List[str] = []
     if isinstance(raw_reqs, list):
@@ -126,7 +128,7 @@ def _cid_from_hook_filename(fname: str) -> str:
 
 def _entry_cid_if_recent(entry: Any, now: float) -> Tuple[float, str]:
     try:
-        if not entry.is_file(follow_symlinks=False):
+        if not entry.is_file(follow_symlinks=False) or is_reparse_entry(Path(entry.path)):
             return -1.0, ""
         cid_tok = _valid_cid_token(_cid_from_hook_filename(entry.name))
         mt = entry.stat().st_mtime if cid_tok else -1.0
@@ -136,7 +138,10 @@ def _entry_cid_if_recent(entry: Any, now: float) -> Tuple[float, str]:
 
 
 def _scan_hooks_dir_for_cid(hooks_dir: Path) -> str:
-    now, best_cid, best_mtime = time.time(), "", -1.0
+    if is_reparse_entry(hooks_dir):
+        return ""
+    now = time.time()
+    by_cid: Dict[str, float] = {}
     try:
         with os.scandir(hooks_dir) as it:
             entries = list(it)
@@ -144,9 +149,14 @@ def _scan_hooks_dir_for_cid(hooks_dir: Path) -> str:
         return ""
     for entry in entries:
         mt, cid_tok = _entry_cid_if_recent(entry, now)
-        if cid_tok and mt > best_mtime:
-            best_mtime, best_cid = mt, cid_tok
-    return best_cid
+        if cid_tok and mt > by_cid.get(cid_tok, -1.0):
+            by_cid[cid_tok] = mt
+    if not by_cid:
+        return ""
+    ranked = sorted(by_cid.items(), key=lambda kv: kv[1], reverse=True)
+    if len(ranked) >= 2 and (ranked[0][1] - ranked[1][1]) < 15.0:
+        return ""
+    return ranked[0][0]
 
 
 def _resolve_cid(conversation_id: Optional[str]) -> str:
@@ -159,18 +169,13 @@ def _resolve_cid(conversation_id: Optional[str]) -> str:
 
 
 _SLASH_NONE: Dict[str, bool] = {"goal": False, "boost": False, "plan": False, "implementation": False}
-_VALID_FSM = frozenset(("IDLE", "REFINE", "AWAIT_CONFIRM", "CONFIRMED", "BYPASSED"))
-_VALID_GATE_MODES = frozenset(("CONFIRM", "ECHO", "OFF", "BYPASS", "SINGLE_GATE_MODE_D"))
-_VALID_SCOPES = frozenset(("NONE", "L0_GATE_ONLY", "STATE_HANDOFF_STANDBY", "EXECUTE_HANDOFF_SERIALIZE"))
-_VALID_EXEC_MODES = frozenset(("mode_a", "mode_b", "mode_c", "mode_d", "verify"))
+_VALID_FSM, _VALID_GATE_MODES = frozenset(("IDLE", "REFINE", "AWAIT_CONFIRM", "CONFIRMED", "BYPASSED")), frozenset(("CONFIRM", "ECHO", "OFF", "BYPASS", "SINGLE_GATE_MODE_D"))
+_VALID_SCOPES, _VALID_EXEC_MODES = frozenset(("NONE", "L0_GATE_ONLY", "STATE_HANDOFF_STANDBY", "EXECUTE_HANDOFF_SERIALIZE")), frozenset(("mode_a", "mode_b", "mode_c", "mode_d", "verify"))
 _VALID_TRACKS = frozenset(("IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"))
 _VALID_REGIMES = frozenset(("R0", "R1", "R2", "R3", "R4"))
 _VALID_QUOTA_IMPACTS = frozenset(("LOW", "MEDIUM", "HIGH"))
-_VALID_EXEC_LANES = frozenset(("DIRECT_RO", "FAST_LOCAL", "ORCHESTRATED"))
-_VALID_ADR_MODES = frozenset(("ADR_NONE", "ADR_LITE", "ADR_COUNCIL"))
-_VALID_TIERS = frozenset(("TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"))
-_VALID_UX_MODES = frozenset(("vibe", "pro"))
-_VALID_MISSION_KINDS = frozenset(("M1_NEW_APP", "M2_ADD_FEATURE", "M3_FIX_BUG", "M4_AUDIT_PRE_GO_LIVE", "M5_RESUME", "M6_EXPLAIN_RO", "UNKNOWN"))
+_VALID_EXEC_LANES, _VALID_ADR_MODES, _VALID_TIERS = frozenset(("DIRECT_RO", "FAST_LOCAL", "ORCHESTRATED")), frozenset(("ADR_NONE", "ADR_LITE", "ADR_COUNCIL")), frozenset(("TIER_A", "TIER_B", "TIER_C", "TIER_REDLINE"))
+_VALID_UX_MODES, _VALID_MISSION_KINDS = frozenset(("vibe", "pro")), frozenset(("M1_NEW_APP", "M2_ADD_FEATURE", "M3_FIX_BUG", "M4_AUDIT_PRE_GO_LIVE", "M5_RESUME", "M6_EXPLAIN_RO", "UNKNOWN"))
 _INTAKE_ALLOWED_KEYS = frozenset(("schema_version", "mission_kind", "status", "data_isolation", "questions", "answers", "missing_slots", "derived_invariants", "extra_scopes"))
 _CONTRACT_ALLOWED_KEYS = frozenset((
     "brief_id", "fsm_state", "gate_mode", "enabled", "bypassed", "bypass_reason", "bypass_scope",
@@ -184,15 +189,9 @@ _CONTRACT_ALLOWED_KEYS = frozenset((
     "ux_mode", "mission_kind", "intake",
 ))
 
-_CONTRACT_BOOL_FIELDS = ("enabled", "bypassed", "auto_bypass_eligible", "standby_mode")
-_CONTRACT_STR_FIELDS = ("brief_id", "conceptual_mirror", "optimized_meta_prompt", "primary_agent", "native_subagent", "intent_hash_sha256")
+_CONTRACT_BOOL_FIELDS, _CONTRACT_STR_FIELDS = ("enabled", "bypassed", "auto_bypass_eligible", "standby_mode"), ("brief_id", "conceptual_mirror", "optimized_meta_prompt", "primary_agent", "native_subagent", "intent_hash_sha256")
 _CONTRACT_LIST_STR_FIELDS = ("requirements_r_ids", "voice_corrections_applied", "out_of_scope", "ambiguities", "tools_allowed", "intrinsic_protocols")
-_CONTRACT_ENUM_RULES = (
-    ("fsm_state", _VALID_FSM),
-    ("gate_mode", _VALID_GATE_MODES),
-    ("bypass_scope", _VALID_SCOPES),
-    ("recommended_mode", _VALID_EXEC_MODES),
-)
+_CONTRACT_ENUM_RULES = (("fsm_state", _VALID_FSM), ("gate_mode", _VALID_GATE_MODES), ("bypass_scope", _VALID_SCOPES), ("recommended_mode", _VALID_EXEC_MODES))
 
 
 def _is_str_list(val: Any) -> bool:
@@ -323,7 +322,8 @@ def _prepare_eval_text_and_reqs(active_v2_payload: Optional[Dict[str, Any]], cle
         raw_clauses = _split_requirement_clauses(cleaned_prompt)
         return False, [f"R{idx}: {clause}" for idx, clause in enumerate(raw_clauses, start=1)], cleaned_prompt
     requirements_r_ids = _extract_active_v2_requirements(active_v2_payload)
-    inner_v2 = active_v2_payload.get("payload") if isinstance(active_v2_payload.get("payload"), dict) else active_v2_payload
+    raw_p = active_v2_payload.get("payload")
+    inner_v2: Dict[str, Any] = raw_p if isinstance(raw_p, dict) else active_v2_payload
     has_reqs = bool(inner_v2.get("requirements") or active_v2_payload.get("requirements"))
     reqs_joined = "; ".join(requirements_r_ids).strip()
     eval_text = reqs_joined if (has_reqs and reqs_joined) else _active_v2_fallback_text(active_v2_payload, inner_v2, reqs_joined)
@@ -337,7 +337,6 @@ def _is_prompt_gate_exempt_for_envelope(self: Any, norm_prompt: str, cleaned_pro
         return False
     return bool(self.is_gate_exempt(f"!diretto {cleaned_prompt}"))
 
-
 def _is_auto_bypass_eligible(classified_mode: str, rec_mode: str, intent: Dict[str, Any], files: Optional[List[str]], changed_lines: Optional[int], eval_text: str) -> bool:
     if classified_mode != "mode_d" or rec_mode != "mode_d":
         return False
@@ -345,23 +344,34 @@ def _is_auto_bypass_eligible(classified_mode: str, rec_mode: str, intent: Dict[s
         return False
     return not _has_imperative_write_keyword(eval_text) and not _has_destructive_shell_command(eval_text)
 
-
+def _fast_local_limits(ws: Any, files: Optional[List[str]], eval_text: str, norm_prompt: str = "") -> Tuple[int, int]:
+    from _internal.vibe_sprint_router.validator_routing import _PROMPT_PATH_CAND_RE, resolve_fast_local_limits
+    return resolve_fast_local_limits(ws, [*(files or ()), *_PROMPT_PATH_CAND_RE.findall(normalize_safe_text(f"{eval_text or ''} {norm_prompt or ''}"))])
+def _has_unsafe_bypass_prompt(eval_text: str, norm_prompt: str) -> bool:
+    from _internal.vibe_sprint_router.validator_routing import is_unsafe_fast_local_prompt
+    return _has_destructive_shell_command(eval_text) or _has_destructive_shell_command(norm_prompt) or is_unsafe_fast_local_prompt(norm_prompt) or is_unsafe_fast_local_prompt(eval_text) or bool(_detect_prompt_role_conflicts(norm_prompt))
 def _is_fast_local_tier_a_bypass_eligible(
-    rec_mode: str, intent: Dict[str, Any], files: Optional[List[str]], changed_lines: Optional[int], eval_text: str,
+    rec_mode: str, intent: Dict[str, Any], files: Optional[List[str]], changed_lines: Optional[int], eval_text: str, workspace_root: Any = None, norm_prompt: str = "",
 ) -> bool:
     if rec_mode != "mode_c" or intent.get("execution_lane") != "FAST_LOCAL" or intent.get("effective_tier") != "TIER_A":
         return False
+    from _internal.vibe_sprint_router.validator_routing import _inspect_ws_root
+    ws_ok, _ws_app, _ws_hub, ws_res = _inspect_ws_root(workspace_root)
+    if not ws_ok or (workspace_root is not None and str(workspace_root).strip() and ws_res is None):
+        return False
+    max_f, max_l = _fast_local_limits(workspace_root, files, eval_text, norm_prompt)
+    if ws_res is None and (max_f > 3 or max_l > 250):
+        return False
     explicit = [str(f).strip() for f in (files or ()) if str(f or "").strip()]
-    if not (1 <= len(explicit) <= 3):
+    if not (1 <= len(explicit) <= max_f):
         return False
     eff_loc = changed_lines if changed_lines is not None else intent.get("changed_lines", 0)
-    if isinstance(eff_loc, bool) or not isinstance(eff_loc, int) or not (0 <= eff_loc <= 250):
+    if isinstance(eff_loc, bool) or not isinstance(eff_loc, int) or not (0 <= eff_loc <= max_l):
         return False
-    if intent.get("role_conflicts") or _has_destructive_shell_command(eval_text):
+    if intent.get("role_conflicts") or _has_unsafe_bypass_prompt(eval_text, norm_prompt):
         return False
     from _internal.vibe_sprint_router.intent_track_classifier import _estimate_effective_tier
-    return all(_estimate_effective_tier([fp], rec_mode="mode_c", read_only=False, phase_count=0) == "TIER_A" for fp in explicit)
-
+    return all(_estimate_effective_tier([fp], rec_mode="mode_c", read_only=False, phase_count=0, prompt_text=f"{eval_text} {norm_prompt}", workspace_root=workspace_root) == "TIER_A" for fp in explicit)
 
 def _build_adr_context_passive(self: Any, adr_mode: Optional[str]) -> str:
     """Legge DECISIONS.md senza troncamento e lo sanitizza tramite adr_engine (caller #1)."""
@@ -371,7 +381,7 @@ def _build_adr_context_passive(self: Any, adr_mode: Optional[str]) -> str:
     if not ws_root:
         return ""
     dec_file = Path(ws_root) / "DECISIONS.md"
-    if not dec_file.is_file() or dec_file.is_symlink():
+    if not dec_file.is_file() or dec_file.is_symlink() or is_reparse_entry(dec_file):
         return ""
     try:
         raw_dec = dec_file.read_text(encoding="utf-8-sig", errors="replace")
@@ -379,29 +389,38 @@ def _build_adr_context_passive(self: Any, adr_mode: Optional[str]) -> str:
         return ""
     if not raw_dec.strip():
         return ""
+    _adr_eng: Any
     try:
         import adr_engine as _adr_eng
     except ImportError:
-        from scripts import adr_engine as _adr_eng
+        from scripts import adr_engine as _adr_eng  # type: ignore[no-redef]
     return _adr_eng.sanitize_adr_for_prompt(_adr_eng.build_adr_passive_summary(raw_dec))
-
+def _resolve_confirm_auto_bypass(auto_bp: bool, eff_mode: str, rec_mode: str, intent: Dict[str, Any], files: Optional[List[str]], changed_lines: Optional[int], eval_text: str, norm_prompt: str, ws_root: Any) -> Optional[Tuple[str, bool, str, str]]:
+    if auto_bp:
+        return ("BYPASSED", True, "READONLY_MODE_D_BYPASS", "SINGLE_GATE_MODE_D")
+    if eff_mode != "CONFIRM":
+        return None
+    if "fix_handoff.json" not in normalize_safe_text(norm_prompt).lower() and _is_fast_local_tier_a_bypass_eligible(rec_mode, intent, files, changed_lines, eval_text, workspace_root=ws_root, norm_prompt=norm_prompt):
+        return ("BYPASSED", True, "FAST_LOCAL_TIER_A_BYPASS", "BYPASS")
+    if intent.get("recommended_regime", "R1") != "R1":
+        return None
+    from _internal.vibe_sprint_router.validator_routing import is_unsafe_fast_local_prompt, is_verified_fix_handoff_fast_track_eligible
+    eff_loc = changed_lines if changed_lines is not None else intent.get("changed_lines")
+    conflicts = list(intent.get("role_conflicts") or ()) + _detect_prompt_role_conflicts(norm_prompt)
+    ok, _ = is_verified_fix_handoff_fast_track_eligible(norm_prompt, workspace_root=ws_root, files=files, changed_lines=eff_loc, rec_mode=rec_mode, role_conflicts=conflicts, has_destructive=(_has_destructive_shell_command(norm_prompt) or _has_destructive_shell_command(eval_text) or is_unsafe_fast_local_prompt(eval_text)))
+    return ("BYPASSED", True, "VERIFIED_FIX_HANDOFF_FAST_TRACK", "BYPASS") if ok else None
 
 def _resolve_standard_gate_state(
     self: Any, norm_prompt: str, cleaned_prompt: str, stt_info: Dict[str, Any], gate_enabled: bool,
     effective_mode: str, auto_bypass_readonly: bool, classified_mode: str, rec_mode: str,
     intent: Dict[str, Any], eval_text: str, files: Optional[List[str]], changed_lines: Optional[int],
 ) -> Tuple[bool, str, Optional[str], str, bool, List[str]]:
-    exempt = _is_prompt_gate_exempt_for_envelope(self, norm_prompt, cleaned_prompt, stt_info)
-    bypassed = bool(exempt or (not gate_enabled) or effective_mode in ("OFF", "BYPASS"))
-    fsm_state = "BYPASSED" if bypassed else "AWAIT_CONFIRM"
-    bypass_reason: Optional[str] = None
-    auto_bypass_eligible = _is_auto_bypass_eligible(classified_mode, rec_mode, intent, files, changed_lines, eval_text)
-    if auto_bypass_readonly and fsm_state == "AWAIT_CONFIRM":
-        if auto_bypass_eligible:
-            fsm_state, bypassed, bypass_reason, effective_mode = "BYPASSED", True, "READONLY_MODE_D_BYPASS", "SINGLE_GATE_MODE_D"
-        elif effective_mode == "CONFIRM" and _is_fast_local_tier_a_bypass_eligible(rec_mode, intent, files, changed_lines, eval_text):
-            fsm_state, bypassed, bypass_reason, effective_mode = "BYPASSED", True, "FAST_LOCAL_TIER_A_BYPASS", "BYPASS"
-    return bypassed, fsm_state, bypass_reason, effective_mode, auto_bypass_eligible, list(map(str, intent.get("tools_allowed") or ()))
+    bypassed = bool(_is_prompt_gate_exempt_for_envelope(self, norm_prompt, cleaned_prompt, stt_info) or (not gate_enabled) or effective_mode in ("OFF", "BYPASS"))
+    fsm_state, bypass_reason, auto_bp = ("BYPASSED" if bypassed else "AWAIT_CONFIRM"), None, _is_auto_bypass_eligible(classified_mode, rec_mode, intent, files, changed_lines, eval_text)
+    hit = _resolve_confirm_auto_bypass(auto_bp, effective_mode, rec_mode, intent, files, changed_lines, eval_text, norm_prompt, getattr(self, "workspace_root", None)) if (auto_bypass_readonly and fsm_state == "AWAIT_CONFIRM") else None
+    if hit is not None:
+        fsm_state, bypassed, bypass_reason, effective_mode = hit
+    return bypassed, fsm_state, bypass_reason, effective_mode, auto_bp, list(map(str, intent.get("tools_allowed") or ()))
 
 
 def _resolve_matched_skills(intent: Dict[str, Any], primary_ag: str) -> List[str]:
@@ -521,6 +540,8 @@ def _build_standard_envelope_state(
     )
     for k in ("effective_tier", "ux_mode", "mission_kind", "intake"):
         state[k] = intake_seed.get(k)
+    state["_intent_files"] = list(files or ())
+    state["_intent_changed_lines"] = changed_lines if changed_lines is not None else intent.get("changed_lines")
     return state, eff_mode
 
 
@@ -528,7 +549,16 @@ def _build_contract_payload(
     state: Dict[str, Any], stt_info: Dict[str, Any], gate_enabled: bool, effective_mode: str,
 ) -> Dict[str, Any]:
     reqs, opt_prompt = state["requirements_r_ids"], state["optimized_meta_prompt"]
-    intent_hash = hashlib.sha256(f"{opt_prompt}|{'|'.join(reqs)}".encode("utf-8")).hexdigest()
+    hash_parts = (
+        opt_prompt,
+        "|".join(reqs),
+        str(state.get("effective_tier") or ""),
+        str(state.get("execution_lane") or ""),
+        str(state.get("adr_mode") or ""),
+        ",".join(str(f) for f in (state.get("_intent_files") or ())),
+        str(state.get("_intent_changed_lines") if state.get("_intent_changed_lines") is not None else ""),
+    )
+    intent_hash = hashlib.sha256("|".join(hash_parts).encode("utf-8")).hexdigest()
     brief_id = f"IB-{time.strftime('%Y%m%d')}-{intent_hash[:6].upper()}"
     bypass_scope = state["bypass_reason"] if state["bypass_reason"] == "EXECUTE_HANDOFF_SERIALIZE" else ("STATE_HANDOFF_STANDBY" if state["standby_mode"] else ("L0_GATE_ONLY" if (state["bypassed"] or state["fsm_state"] == "BYPASSED") else "NONE"))
     return {
@@ -576,13 +606,12 @@ def build_meta_prompt_envelope_impl(
     mode: Optional[str] = None, changed_lines: Optional[int] = None, conversation_id: Optional[str] = None,
     ux_mode: Optional[str] = None, intake_answers: Optional[Dict[str, Any]] = None, refine_round: int = 0,
 ) -> Dict[str, Any]:
-    norm_prompt = _strip_zero_width_chars(_normalize_input_text(prompt))
+    norm_prompt = normalize_safe_text(prompt)
     explicit_mode = _normalize_explicit_mode(mode)
     raw_gm = (gate_mode or "CONFIRM").strip().upper()
     effective_mode = raw_gm if raw_gm in ("CONFIRM", "ECHO", "OFF", "BYPASS") else "CONFIRM"
     if not gate_enabled:
         effective_mode = "OFF"
-
     is_handoff_standby = is_passive_state_handoff(norm_prompt)
     active_v2_payload = None if is_handoff_standby else detect_active_continuation_handoff_impl(norm_prompt)
     stt_info, cleaned_prompt, outbound_mode = _resolve_stt_and_outbound(self, prompt, norm_prompt, is_handoff_standby, active_v2_payload)

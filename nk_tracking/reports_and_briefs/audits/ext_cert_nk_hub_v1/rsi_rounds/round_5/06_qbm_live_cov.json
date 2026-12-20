@@ -1,0 +1,30 @@
+{
+  "status": "SUCCESS",
+  "verdict": "FAIL",
+  "baseline_date": "2026-11-17T00:00:00.000000",
+  "metrics_checked": 14,
+  "regressions": [
+    {
+      "metric": "unit_tests_pass_pct",
+      "baseline_value": 100.0,
+      "current_value": 99.91,
+      "direction": "higher_is_better",
+      "message": "Metrica unit_tests_pass_pct regredita: 100.0 -> 99.91 (atteso >= 100.0)"
+    },
+    {
+      "metric": "pass_rate_pct",
+      "baseline_value": 100.0,
+      "current_value": 99.91,
+      "direction": "higher_is_better",
+      "message": "Metrica pass_rate_pct regredita: 100.0 -> 99.91 (atteso >= 100.0)"
+    },
+    {
+      "metric": "failed_tests",
+      "baseline_value": 0,
+      "current_value": 1,
+      "direction": "lower_is_better",
+      "message": "Metrica failed_tests peggiorata: 0 -> 1 (atteso <= 0)"
+    }
+  ],
+  "details": "Metrica unit_tests_pass_pct regredita: 100.0 -> 99.91 (atteso >= 100.0); Metrica pass_rate_pct regredita: 100.0 -> 99.91 (atteso >= 100.0); Metrica failed_tests peggiorata: 0 -> 1 (atteso <= 0)"
+}

@@ -53,10 +53,12 @@ from _internal.nk_hook_gate.orch_tree_state import (  # noqa: F401
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path,
     _cmd_mentions_protected_local_appdata,
+    _deny_cabina_control_plane_ro,
     _deny_local_appdata_nk,
     _deny_online_readonly,
     _has_ancestor_reparse_escape,
     _has_ntfs_ads_stream,
+    _is_cabina_workspace_root,
     _is_nk_proget_locale_target,
     _is_nk_proget_online_target,
     _is_protected_local_appdata_nk_path,
@@ -502,24 +504,26 @@ def _check_mcp_post_staging(cand_path: Path, project_root: Path, eff_root: Path,
     return None
 
 
-def _check_mcp_resolved_target(cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool = False) -> Optional[Dict[str, Any]]:
+def _check_mcp_resolved_target(cand_path: Path, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str, strict_external: bool = False, *, raw_target: str = "") -> Optional[Dict[str, Any]]:
     if _is_nk_proget_online_target(cand_path):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand_path):
         return _deny_local_appdata_nk()
     if is_nk_hooks_write_target(cand_path):
         return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Blocked call_mcp_tool targeting nk_hooks state directory."}
+    if (cab_den := _deny_cabina_control_plane_ro(cand_path, project_root, raw_target=raw_target)) is not None:
+        return cab_den
     handled, lane_res = _check_mcp_staging_or_plan(cand_path, project_root, conv_id)
     return lane_res if handled else _check_mcp_post_staging(cand_path, project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external)
 
 
 def _check_mcp_candidate_path(cand_str: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str = "", strict_external: bool = False) -> Optional[Dict[str, Any]]:
-    """Valida un singolo percorso estratto da argomenti MCP contro ADS, EX-06, Online, nk_hooks e .staging/."""
+    """Valida un singolo percorso estratto da argomenti MCP contro ADS, EX-06, Online, nk_hooks, Cabina RO e .staging/."""
     if (esc_denial := _check_mcp_lex_escapes(cand_str, project_root)) is not None:
         return esc_denial
     if is_sensitive_read_target(cand_str, project_root, conv_id=conv_id):
         return {"decision": "deny", "reason_code": "EX06_READ_DENIED", "reason": "Blocked call_mcp_tool sensitive EX-06/holdout/.gemini path target."}
-    return _check_mcp_resolved_target(_resolve_target_path(cand_str, project_root), project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external=strict_external)
+    return _check_mcp_resolved_target(_resolve_target_path(cand_str, project_root), project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external=strict_external, raw_target=cand_str)
 
 
 def _check_sovereign_staging_subpath(cand_path: Path, tool_low: str, project_root: Path, eff_root: Path, proj_canon: Path, ws_hub: Path, conv_id: str) -> Optional[Dict[str, Any]]:
@@ -564,6 +568,8 @@ def _classify_sovereign_mcp_call(mcp_tool: str, raw_mcp_args: Any, project_root:
     tool_low = mcp_tool.lower()
     if tool_low not in _SOVEREIGN_MCP_TOOLS:
         return {"decision": "deny", "reason_code": "MCP_SOVEREIGN_UNKNOWN_TOOL", "reason": f"Blocked unrecognized nk-sovereign-mcp tool: {mcp_tool}"}
+    if _is_cabina_workspace_root(project_root) and tool_low != "nk_preflight_status":
+        return _deny("CABINA_CONTROL_PLANE_RO", f"Blocked sovereign MCP tool '{mcp_tool}' from Cabina Control Plane workspace.")
     for cand_str in _extract_mcp_candidate_paths(raw_mcp_args):
         if (den := _check_sovereign_mcp_path(cand_str, tool_low, project_root, eff_root, proj_canon, ws_hub, conv_id, strict_external=strict_external)) is not None:
             return den

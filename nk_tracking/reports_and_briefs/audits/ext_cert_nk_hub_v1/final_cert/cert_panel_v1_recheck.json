@@ -1,0 +1,21 @@
+{
+  "reviewer": "Final Certifier A (Security, Architecture & 2PC) — Recheck",
+  "score_10": 9.6,
+  "verdict": "CERTIFIED_PASS",
+  "fixes_verified": {
+    "FC-A-01_redos_fixed": true,
+    "FC-A-02_stdlib_shadow_fixed": true,
+    "FC-A-04_syspath_and_forbid_layer_dep_fixed": true,
+    "FC-A-05_ancestor_reparse_fixed": true
+  },
+  "residual_notes": [
+    "FC-A-01 verified fixed in validator_routing.py:39: '/' and '\\\\' are excluded from [^\\s\\\"'`<>|*?/\\\\]+, making segment, optional '\\s+Proget', and separator strictly disjoint (zero exponential backtracking), covered by test_cert_p7_redos_and_tier_classifier_syspath.",
+    "FC-A-02 verified fixed in prover_sandbox.py:178-189: _discover_workspace_modules excludes _BLOCKED_WS_NAMES, lowercased _BLOCKED_SYMBOLS, and sys.stdlib_module_names, covered by test_cert_p7_prover_stdlib_shadow_and_handoff_ancestors.",
+    "FC-A-04 verified fixed in tier_classifier.py:540-541,566-578: forbid_layer_dep without from_glob/scope_glob/glob fails closed to TCB, and sys.path insertion is restored in try/finally.",
+    "FC-A-05 verified fixed in handoff_contract.py:203-206: ancestor reparse check covers abs_raw and all parents, tested with a real NTFS junction via _winapi.CreateJunction. Minor non-blocking note: omitting anc.exists() would also reject broken symlink/junction ancestors earlier.",
+    "Receipts verified for manifest sha256 f25caf1a4a9c414733036d2bde5a9e1db50f3ba210d522b3f72306da09fd7b65: 01_prod_integrity.json (30 M, 39 original U, 46 lane files, 0 overlap with cabina_remed_r1, junk=[], all_locks_ok=true with governance hmac_status=VERIFIED and seal_verified=true, mirror_quality_baseline_byte_equal=true), 02_adr_verify.json (49/49 PASS, epoch8=bf26f0b3), 03_rsi_gate.json (PASS, g_hard=1, q_v2=100.0), 04b_ast_guard_mirror.json (0 violations, 0 quality_diff_violations, appsec_engine.py 923 LOC LOW warn), 05_linters.txt (ruff/mypy/bandit 0/0/0, 0 warnings), 06_pytest_isolated.json (1100/1100 PASS), 08_calibrate.json (30/30 TP, 13/13 TN, F2=1.0).",
+    "FC-A-03 root cause verified in 07_qbm_root_cause_note.json, 07_qbm_cov_metrics.json (1100/1100, failed_tests=0, stmt 92.41%, branch 86.21%, combined 90.62%), and 07_qbm_live_cov.json (all 10 FAIL entries are strictly pre-promotion mirror oracle_lock_integrity mismatches; 0 non-lock regressions). Re-run quality_baseline_manager.py check --live --with-coverage after live 2PC promotion and --sync-registry.",
+    "Out-of-lane follow-ups (hooks_canary_validator.py, canary_preswap.py) remain outside nk_cert_audit_r1 and non-blocking for this lane."
+  ],
+  "findings": []
+}

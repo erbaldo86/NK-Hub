@@ -15,23 +15,17 @@ except ImportError:  # pragma: no cover
 from _internal.nk_common.prompt_routing_rules import QA_WRITE_BLOCK_RE, is_pure_qa_readonly_prompt
 from _internal.vibe_sprint_router import _has_audit_forensic_intent, _resolve_native_subagent
 from _internal.vibe_sprint_router.constants_core import (
-    DASHBOARD_NODE_MAP, MODE_D_LABEL, _extract_primary_stt_clause, _has_destructive_shell_command,
-    _normalize_explicit_mode, _normalize_input_text, _parse_dashboard_selector,
-    _sanitize_tetralogia_filenames, has_agent_manifest_cue,
+    DASHBOARD_NODE_MAP, MODE_D_LABEL, _extract_primary_stt_clause, _has_destructive_shell_command, _normalize_explicit_mode, _parse_dashboard_selector, _sanitize_tetralogia_filenames, has_agent_manifest_cue,
 )
-from _internal.vibe_sprint_router.prompt_linter import (
-    _BRIEF_HEADER_PHASE_RE, _DOM04_TECHNICAL_AUDIT_KEYWORDS, _analyze_write_intent,
-    _detect_prompt_role_conflicts, _matches_kw_boundary, is_passive_state_handoff,
-)
+from _internal.vibe_sprint_router.prompt_linter import _BRIEF_HEADER_PHASE_RE, _DOM04_TECHNICAL_AUDIT_KEYWORDS, _analyze_write_intent, _detect_prompt_role_conflicts, _matches_kw_boundary, is_passive_state_handoff
 from _internal.vibe_sprint_router.stt_normalize import is_pure_onboarding_request
+from _internal.vibe_sprint_router.validator_routing import _PROMPT_PATH_CAND_RE, build_validator_cleanroom_intent, classify_non_tier_a_path, has_unsafe_or_cross_scope_tier_paths, is_external_local_app_scope, is_validator_cleanroom_route, normalize_safe_text, resolve_fast_local_limits, strip_locale_app_prefix
 
 IntentTrack = Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]
 IntentCategory = Literal["CODE_BUILD", "MICRO_VIBE", "SPEC_DOC", "AUDIT_RO"]
 
 _MODE_D_READONLY_TOOLS: Tuple[str, ...] = ("read_file", "send_message")
-_GOV_RO_AUDIT_TARGETS: Tuple[str, ...] = (
-    "ste100", "asd-ste100", "skill.md", "agent.md", "plugins/nk-gate/agents/", "skill_golden_eval_set",
-)
+_GOV_RO_AUDIT_TARGETS: Tuple[str, ...] = ("ste100", "asd-ste100", "skill.md", "agent.md", "plugins/nk-gate/agents/", "skill_golden_eval_set")
 _GOV_RO_AUDIT_VERBS: Tuple[str, ...] = ("verifica", "controlla", "valida", "ispeziona", "audit")
 _FORBIDDEN_TOOLS_SET: FrozenSet[str] = frozenset((*CRIT01_FORBIDDEN_TOOLS, *FORBIDDEN_PHANTOM_MCP_TOOLS, "read_url_content"))
 
@@ -73,12 +67,8 @@ _CODE_TARGET_ACTION_RE = re.compile(
     r"(?:la\s+|il\s+|lo\s+|i\s+|un\w*\s+)?(?:[a-z]+\s+){0,2}"
     r"(?:funzione|classe|modulo|script|parser|gate|bandit|endpoint|[^\s,;]+\.(?:py|ts|tsx|js|jsx|css))\b", re.IGNORECASE,
 )
-_TRACK_TO_PROFILE: Dict[str, str] = {
-    "IMPROVEMENT": "code_rsi", "OPTIMIZATION": "refactor_rsi", "DOC_SPEC": "spec_rsi", "CONTROL": "code_rsi",
-}
-_TRACK_TO_CATEGORY: Dict[str, IntentCategory] = {
-    "IMPROVEMENT": "CODE_BUILD", "OPTIMIZATION": "CODE_BUILD", "DOC_SPEC": "SPEC_DOC", "CONTROL": "AUDIT_RO",
-}
+_TRACK_TO_PROFILE: Dict[str, str] = {"IMPROVEMENT": "code_rsi", "OPTIMIZATION": "refactor_rsi", "DOC_SPEC": "spec_rsi", "CONTROL": "code_rsi"}
+_TRACK_TO_CATEGORY: Dict[str, IntentCategory] = {"IMPROVEMENT": "CODE_BUILD", "OPTIMIZATION": "CODE_BUILD", "DOC_SPEC": "SPEC_DOC", "CONTROL": "AUDIT_RO"}
 _R4_CUE_RE = re.compile(r"(?:/teamwork\b|\bteamwork\b)", re.IGNORECASE)
 _R3_CUE_RE = re.compile(r"(?:/swarm\b|\b(?:swarm|sciame|multi[- ]agente|parallelo)\b)", re.IGNORECASE)
 _DISJOINT_CUE_RE = re.compile(r"\b(?:swarm|sciame|multi[- ]agente|parallelo|multi[- ]dominio|disjoint|disgiunt[iae]?)\b", re.IGNORECASE)
@@ -93,15 +83,17 @@ _MODE_B_CUES: Tuple[str, ...] = (
     "dual-ledger", "blackboard", "6 skill.md", "11 skill.md", "manuale architetturale", "7 wave", "multi-wave",
 )
 _PHASE_HEADER_TOKENS: Tuple[str, ...] = ("fase", "phase", "livello")
-_TIER_C_PATH_PREFIXES: Tuple[str, ...] = ("scripts/", ".agents/", "nk_genome/", "nk_tracking/oracle_holdout/", "nk_tracking/anchor/", "schemas/", ".github/")
-_TIER_C_BASENAMES: FrozenSet[str] = frozenset({
-    "decisions.md", "quality_baseline.json", "pytest.ini", "hooks.json", "mcp_config.json", "conftest.py",
-    "oracle_lock.json", "governance_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "test_grid_manifest.json",
-})
-_PROMPT_PATH_CAND_RE = re.compile(
-    r"[A-Za-z0-9_.\-\\/:]+(?:/|\\)[A-Za-z0-9_.\-\\/]+|\b[A-Za-z0-9_.-]+\.(?:py|md|json|ini|toml|yaml|yml|ps1|sh)\b",
-    re.IGNORECASE,
+_TIER_C_PATH_PREFIXES: Tuple[str, ...] = (
+    "scripts/", ".agents/", "nk_genome/", "nk_tracking/oracle_holdout/", "nk_tracking/anchor/",
+    "nk_tracking/commit_train/", "nk_tracking/tensor_sessions/", "nk_tracking/benchmark_suite/",
+    "tests/holdout/", "tests/evals/", ".git/", "schemas/", ".github/",
 )
+_TIER_C_BASENAMES: FrozenSet[str] = frozenset({
+    "decisions.md", "quality_baseline.json", "pytest.ini", "hooks.json", "mcp_config.json",
+    "conftest.py", "oracle_lock.json", "governance_lock.json", "oracle_lock_holdout.json",
+    "tensor_rsi_lock.json", "test_grid_manifest.json", "tests_holdout_lock.json",
+    "active.json", "canary_v1.json", "setup.py", ".gitignore",
+})
 
 
 def _sanitize_tools_allowed(tools: Sequence[str]) -> List[str]:
@@ -273,7 +265,7 @@ def _has_ssot_write_verb(low: str, has_negated_write: bool) -> bool:
 
 def classify_intent_track(prompt: str) -> IntentTrack:
     """Classifica ortogonalmente il prompt in IMPROVEMENT, OPTIMIZATION, CONTROL o DOC_SPEC."""
-    raw = _normalize_input_text(prompt).strip()
+    raw = normalize_safe_text(prompt).strip()
     if not raw or is_pure_onboarding_request(raw):
         return "CONTROL"
     low = raw.lower()
@@ -320,14 +312,14 @@ def _is_r2_regime(regime: str) -> bool:
     return str(regime or "").strip().upper() == "R2"
 
 
-def _matches_r2_criteria(rec_mode: str, loc: int) -> bool:
-    return rec_mode in ("mode_a", "mode_b") or loc > 250
+def _matches_r2_criteria(rec_mode: str, loc: int, max_loc: int = 250) -> bool:
+    return rec_mode in ("mode_a", "mode_b") or loc > max_loc
 
 
 def select_execution_regime(
     prompt_text: str, *, rec_mode: str = "mode_c", read_only: bool = False, domain_id: str = "DOM-03",
     matched_skills: Sequence[str] = (), files: Optional[Sequence[str]] = None,
-    changed_lines: Optional[int] = None, phase_count: int = 0,
+    changed_lines: Optional[int] = None, phase_count: int = 0, max_fast_loc: int = 250,
 ) -> Dict[str, str]:
     """Seleziona il regime operativo R0..R4 e l'impatto quota senza dipendenze esterne."""
     text, file_count, skill_count, loc = prompt_text or "", len(files or ()), len(matched_skills or ()), max(0, int(changed_lines or 0))
@@ -337,53 +329,69 @@ def select_execution_regime(
         return _regime_result("R4", f"Vertical/Teamwork pod ({domain_id}, files={file_count})", "HIGH")
     if _is_r3_regime(text, phase_count, file_count, skill_count):
         return _regime_result("R3", f"Multi-wave/Swarm ({domain_id}, phases={phase_count}, files={file_count})", "HIGH")
-    if _matches_r2_criteria(rec_mode, loc):
+    if _matches_r2_criteria(rec_mode, loc, max_fast_loc):
         return _regime_result("R2", f"Structured sprint ({domain_id}, mode={rec_mode}, files={file_count}, loc={loc})", "MEDIUM")
     return _regime_result("R1", f"Single-leaf Mode C ({domain_id}, loc={loc})", "LOW")
 
 
 def _collapse_posix_dot_segments(path_str: str) -> str:
-    """Normalizza segmenti '.' e '..' su un path POSIX relativo."""
+    """Normalizza segmenti '.' e '..' (inclusi dot/space finali Win32) su un path POSIX relativo."""
     segs: List[str] = []
-    for seg in path_str.split("/"):
-        if seg == ".." and segs:
-            segs.pop()
-        elif seg not in ("", ".", ".."):
+    for raw_seg in path_str.replace("\\", "/").split("/"):
+        s = raw_seg.strip()
+        if s == "..":
+            segs = segs[:-1]
+        elif s not in ("", ".") and (seg := s.rstrip(". ")):
             segs.append(seg)
     return "/".join(segs)
 
-
 def _strip_hub_and_staging_prefix(p: str) -> str:
-    """Rimuove prefissi nk_hub/ e .staging/[lanes/<id>/] da un path normalizzato."""
+    """Rimuove prefissi locale app, nk_hub/ e .staging/lanes/<id>/ da un path normalizzato."""
+    p = strip_locale_app_prefix(p)
     if p.startswith("nk_hub/"):
         p = p[7:]
     if p.startswith(".staging/lanes/"):
         parts = p.split("/", 3)
         return parts[3] if len(parts) == 4 else p
-    return p[len(".staging/"):] if p.startswith(".staging/") else p
-
+    return p
 
 def _normalize_tier_path(raw: Any) -> str:
-    p = str(raw or "").strip().strip("\"'`()[]{}").replace("\\", "/").lower()
+    p = normalize_safe_text(raw).strip().strip("\"'`()[]{}").replace("\\", "/").lower()
     if len(p) >= 2 and p[1] == ":" and p[0].isalpha():
         p = p[2:]
     return _strip_hub_and_staging_prefix(_collapse_posix_dot_segments(p))
 
-
+def _is_tier_c_path(p: str, *, is_hub: bool = False) -> bool:
+    return p.startswith(_TIER_C_PATH_PREFIXES) or p.rsplit("/", 1)[-1] in _TIER_C_BASENAMES or classify_non_tier_a_path(p, is_hub=is_hub) == "TIER_C"
+def _is_tier_b_path(p: str, *, is_hub: bool = False) -> bool:
+    return p.startswith("tests/") or classify_non_tier_a_path(p, is_hub=is_hub) == "TIER_B"
+def _has_unsafe_tier_path(raw_paths: Sequence[str], workspace_root: Any = None) -> bool:
+    return has_unsafe_or_cross_scope_tier_paths(raw_paths, workspace_root) or any(not _normalize_tier_path(r) for r in raw_paths)
+def _collect_raw_tier_paths(files: Optional[Sequence[str]], prompt_text: str) -> Tuple[List[str], List[str]]:
+    raw_exp = [str(f).strip() for f in (files or ()) if f is not None and str(f).strip()]
+    return raw_exp, raw_exp + [m for m in _PROMPT_PATH_CAND_RE.findall(normalize_safe_text(prompt_text)) if str(m).strip()]
+def _is_hub_ws_scope(workspace_root: Any) -> bool:
+    if workspace_root is None or not str(workspace_root).strip():
+        return True
+    import os as _os
+    low = _os.path.abspath(str(workspace_root)).replace("\\", "/").lower()
+    return "/nk_hub" in low or low.endswith("nk_hub") or ("nk proget" in low and "online" in low)
 def _estimate_effective_tier(
-    files: Optional[Sequence[str]], *, rec_mode: str, read_only: bool, phase_count: int, prompt_text: str = "",
+    files: Optional[Sequence[str]], *, rec_mode: str, read_only: bool, phase_count: int, prompt_text: str = "", workspace_root: Any = None,
 ) -> str:
     """Stima in pure stdlib il Tier L0 (TIER_A/TIER_B/TIER_C) normalizzando path espliciti e candidati dal prompt."""
-    if read_only:
+    raw_exp, raw_all = _collect_raw_tier_paths(files, prompt_text)
+    if read_only and not raw_all:
         return "TIER_A"
-    explicit = [n for f in (files or ()) if (n := _normalize_tier_path(f))]
-    prompt_cands = [n for m in _PROMPT_PATH_CAND_RE.findall(prompt_text or "") if (n := _normalize_tier_path(m))]
-    all_paths = explicit + prompt_cands
-    if any(p.startswith(_TIER_C_PATH_PREFIXES) or p.rsplit("/", 1)[-1] in _TIER_C_BASENAMES for p in all_paths):
+    if _has_unsafe_tier_path(raw_all, workspace_root=workspace_root):
         return "TIER_C"
-    if any(p.startswith("tests/") for p in all_paths):
+    is_hub = _is_hub_ws_scope(workspace_root)
+    all_paths = [_normalize_tier_path(r) for r in raw_all]
+    if any(_is_tier_c_path(p, is_hub=is_hub) for p in all_paths):
+        return "TIER_C"
+    if any(_is_tier_b_path(p, is_hub=is_hub) for p in all_paths):
         return "TIER_B"
-    if explicit:
+    if raw_exp or read_only:
         return "TIER_A"
     return "TIER_B" if (rec_mode == "mode_a" or phase_count >= 2) else "TIER_A"
 
@@ -399,19 +407,21 @@ def _infer_prompt_file_count(files: Optional[Sequence[str]], prompt_text: str) -
     explicit = [n for f in (files or ()) if (n := _normalize_tier_path(f))]
     if explicit:
         return len(dict.fromkeys(explicit))
-    inferred = [n for m in _PROMPT_PATH_CAND_RE.findall(prompt_text or "") if (n := _normalize_tier_path(m))]
+    inferred = [n for m in _PROMPT_PATH_CAND_RE.findall(normalize_safe_text(prompt_text)) if (n := _normalize_tier_path(m))]
     return len(dict.fromkeys(inferred))
 
 
-def _is_fast_local_lane(eff_ro: bool, tier: str, file_count: int, changed_lines: int, reg: str, prompt_text: str = "") -> bool:
+def _is_fast_local_lane(eff_ro: bool, tier: str, file_count: int, changed_lines: int, reg: str, prompt_text: str = "", *, max_files: int = 3, max_loc: int = 250) -> bool:
     """True se il task soddisfa i limiti della lane FAST_LOCAL."""
     eff_count = int(file_count) if int(file_count) > 0 else _infer_prompt_file_count(None, prompt_text)
-    return not eff_ro and tier == "TIER_A" and 0 < eff_count <= 3 and int(changed_lines) <= 250 and not _is_r2_regime(reg)
+    return not eff_ro and tier == "TIER_A" and 0 < eff_count <= max_files and int(changed_lines) <= max_loc and not _is_r2_regime(reg)
 
 
+def _resolve_limits(ws: Any, files: Optional[Sequence[str]], prompt_text: str) -> Tuple[int, int]:
+    return resolve_fast_local_limits(ws, [*list(files or ()), *_PROMPT_PATH_CAND_RE.findall(normalize_safe_text(prompt_text))])
 def resolve_lane_and_adr_mode(
     recommended_regime: str, *, read_only: bool = False, file_count: int = 0, changed_lines: int = 0,
-    effective_tier: str = "TIER_A", prompt_text: str = "",
+    effective_tier: str = "TIER_A", prompt_text: str = "", workspace_root: Any = None, files: Optional[Sequence[str]] = None,
 ) -> Dict[str, str]:
     """Risolve la lane operativa S-ADR-01 (DIRECT_RO/FAST_LOCAL/ORCHESTRATED) e la modalita ADR."""
     reg, tier = str(recommended_regime or "R1").strip().upper(), str(effective_tier or "TIER_A").strip().upper()
@@ -421,7 +431,8 @@ def resolve_lane_and_adr_mode(
         return {"execution_lane": "DIRECT_RO", "adr_mode": "ADR_NONE"}
     if tier == "TIER_C" or reg in ("R3", "R4"):
         return {"execution_lane": "ORCHESTRATED", "adr_mode": "ADR_COUNCIL"}
-    if _is_fast_local_lane(eff_ro, tier, file_count, changed_lines, reg, prompt_text=prompt_text):
+    max_f, max_l = _resolve_limits(workspace_root, files, prompt_text)
+    if _is_fast_local_lane(eff_ro, tier, file_count, changed_lines, reg, prompt_text=prompt_text, max_files=max_f, max_loc=max_l):
         return {"execution_lane": "FAST_LOCAL", "adr_mode": "ADR_NONE"}
     return {"execution_lane": "ORCHESTRATED", "adr_mode": "ADR_LITE"}
 
@@ -489,37 +500,38 @@ def _compute_intent_eligibility(
 
 def _attach_regime_fields(
     intent: Dict[str, Any], prompt_text: str, *, files: Optional[List[str]] = None,
-    changed_lines: Optional[int] = None, phase_count: int = 0,
+    changed_lines: Optional[int] = None, phase_count: int = 0, workspace_root: Any = None,
 ) -> Dict[str, Any]:
     """Calcola e allega recommended_regime, regime_rationale, quota_impact, effective_tier, execution_lane e adr_mode."""
     eff_loc = changed_lines if changed_lines is not None else intent.get("changed_lines")
     rec_mode = str(intent.get("recommended_mode") or "mode_c")
     is_ro = bool(intent.get("read_only", False))
+    _, max_l = _resolve_limits(workspace_root, files, prompt_text)
     regime_info = select_execution_regime(
         prompt_text, rec_mode=rec_mode, read_only=is_ro, domain_id=str(intent.get("domain_id") or "DOM-03"),
         matched_skills=tuple(intent.get("matched_skills") or ()), files=files,
-        changed_lines=eff_loc, phase_count=phase_count,
+        changed_lines=eff_loc, phase_count=phase_count, max_fast_loc=max_l,
     )
-    eff_tier = _estimate_effective_tier(files, rec_mode=rec_mode, read_only=is_ro, phase_count=phase_count, prompt_text=prompt_text)
+    eff_tier = _estimate_effective_tier(files, rec_mode=rec_mode, read_only=is_ro, phase_count=phase_count, prompt_text=prompt_text, workspace_root=workspace_root)
     intent.update(regime_info)
     intent["effective_tier"] = eff_tier
     intent.update(resolve_lane_and_adr_mode(
         regime_info["recommended_regime"], read_only=is_ro,
         file_count=_infer_prompt_file_count(files, prompt_text), changed_lines=max(0, int(eff_loc or 0)),
-        effective_tier=eff_tier, prompt_text=prompt_text,
+        effective_tier=eff_tier, prompt_text=prompt_text, workspace_root=workspace_root, files=files,
     ))
     return intent
 
 
 def _attach_track_fields(
     intent: Dict[str, Any], prompt_text: str, *, files: Optional[List[str]] = None,
-    changed_lines: Optional[int] = None, phase_count: int = 0,
+    changed_lines: Optional[int] = None, phase_count: int = 0, workspace_root: Any = None,
 ) -> Dict[str, Any]:
     track = "CONTROL" if intent.get("read_only") else classify_intent_track(prompt_text)
     intent["classified_track"] = track
     intent["intent_track"] = track
     intent["rsi_profile"] = resolve_intent_track_profile(track)
-    return _attach_regime_fields(intent, prompt_text, files=files, changed_lines=changed_lines, phase_count=phase_count)
+    return _attach_regime_fields(intent, prompt_text, files=files, changed_lines=changed_lines, phase_count=phase_count, workspace_root=workspace_root)
 
 
 def _append_readonly_cue_if_safe(matched: List[str], text_lower: str, has_code_files: bool, has_write_intent: bool) -> None:
@@ -528,12 +540,15 @@ def _append_readonly_cue_if_safe(matched: List[str], text_lower: str, has_code_f
         matched.append("sola lettura")
 
 
+def _resolve_eff_max_loc(ws_r: Any, files: Optional[List[str]], eff_files: List[str], effective_raw: str, default_loc: int) -> int:
+    ok_ext = is_external_local_app_scope(ws_r, eff_files) and _estimate_effective_tier(files, rec_mode="mode_c", read_only=False, phase_count=0, prompt_text=effective_raw, workspace_root=ws_r) == "TIER_A"
+    return resolve_fast_local_limits(ws_r, eff_files)[1] if ok_ext else default_loc
 def _build_routed_standard_intent(
     self: Any, prompt: str, effective_raw: str, text_lower: str, raw_text: str,
     domain_info: Dict[str, Any], matched: List[str], has_write_intent: bool,
     has_code_files: bool, changed_lines: Optional[int], phase_count: int,
     role_conflicts: List[str], total_loc: int, explicit_mode: Optional[str],
-    is_gov_ro_audit: bool, has_gov_ro_verb: bool,
+    is_gov_ro_audit: bool, has_gov_ro_verb: bool, files: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     primary_ag = domain_info.get("primary_skill", "NK-Python-Async-Builder")
     matched_sk = domain_info.get("matched_skills", [primary_ag])
@@ -541,25 +556,42 @@ def _build_routed_standard_intent(
     primary_ag, matched_sk, native_sub, dom_id_out, dom_name_out = _normalize_gov_ro_domain(
         is_gov_ro_audit, has_gov_ro_verb, has_write_intent, primary_ag, matched_sk, native_sub, domain_info
     )
+    eff_files = [*list(files or ()), *_PROMPT_PATH_CAND_RE.findall(normalize_safe_text(effective_raw))]
+    eff_max_loc = _resolve_eff_max_loc(getattr(self, "workspace_root", None), files, eff_files, effective_raw, self.MODE_C_MAX_LOC)
     rec_mode = _resolve_escalation_mode(
         explicit_mode, phase_count, len(raw_text), has_write_intent, matched, text_lower,
-        total_loc, self.MODE_C_MAX_LOC, self.MODE_C_MAX_PROMPT_CHARS,
+        total_loc, eff_max_loc, self.MODE_C_MAX_PROMPT_CHARS,
     )
     is_ro_mode, fast_bypass_eligible = _compute_intent_eligibility(
         rec_mode, has_write_intent, has_code_files, changed_lines, total_loc,
-        self.MODE_C_MAX_LOC, len(raw_text), self.MODE_C_MAX_PROMPT_CHARS, phase_count, role_conflicts,
+        eff_max_loc, len(raw_text), self.MODE_C_MAX_PROMPT_CHARS, phase_count, role_conflicts,
     )
     return _build_standard_intent(
         prompt, rec_mode, explicit_mode, is_ro_mode, fast_bypass_eligible, matched,
         primary_ag, matched_sk, native_sub, total_loc, phase_count, role_conflicts, dom_id_out, dom_name_out,
     )
 
+def _try_cleanroom_or_mode_d_intent(
+    prompt: str, text_lower: str, domain_info: Dict[str, Any], matched: List[str], has_write_intent: bool, has_negated_write: bool,
+    has_code_files: bool, phase_count: int, changed_lines: Optional[int], explicit_mode: Optional[str], total_loc: int, role_conflicts: List[str], is_pure_qa: bool, is_gov_ro_audit: bool, has_gov_ro_verb: bool,
+    *, raw_text: str = "",
+) -> Optional[Dict[str, Any]]:
+    clean_full = (raw_text or prompt).lower()
+    if (
+        explicit_mode in (None, "mode_d") and not role_conflicts
+        and not has_code_files and changed_lines in (None, 0) and phase_count < 2
+        and is_validator_cleanroom_route(clean_full, has_write_intent, has_negated_write)
+    ):
+        return build_validator_cleanroom_intent(prompt, total_loc)
+    if _is_mode_d_discovery_candidate(matched, has_negated_write, has_gov_ro_verb, has_code_files, has_write_intent, phase_count, changed_lines, explicit_mode, is_pure_qa=is_pure_qa):
+        return _build_mode_d_discovery_intent(prompt, domain_info, _is_dom04_tech_audit(domain_info, text_lower), is_gov_ro_audit, matched, has_gov_ro_verb, total_loc, role_conflicts)
+    return None
 
 def classify_prompt_intent_impl(
     self: Any, prompt: str, files: Optional[List[str]] = None, changed_lines: Optional[int] = None, mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Classifica il prompt, attiva Mode D su discovery pura e risolve skill e sub-agente."""
-    raw_text = _normalize_input_text(prompt).strip()
+    raw_text = normalize_safe_text(prompt).strip()
     explicit_mode = _normalize_explicit_mode(mode)
     if is_passive_state_handoff(raw_text):
         return _attach_track_fields(_build_passive_handoff_intent(prompt), raw_text)
@@ -581,20 +613,9 @@ def classify_prompt_intent_impl(
     role_conflicts = _detect_prompt_role_conflicts(effective_raw, text_lower=text_lower, has_write_override=has_write_intent)
     total_loc = self._estimate_changed_loc(files=files, changed_lines=changed_lines)
     is_gov_ro_audit, has_gov_ro_verb = _detect_gov_ro_audit(text_lower)
-    if _is_mode_d_discovery_candidate(matched, has_negated_write, has_gov_ro_verb, has_code_files, has_write_intent, phase_count, changed_lines, explicit_mode, is_pure_qa=is_pure_qa):
-        intent = _build_mode_d_discovery_intent(
-            prompt, domain_info, _is_dom04_tech_audit(domain_info, text_lower),
-            is_gov_ro_audit, matched, has_gov_ro_verb, total_loc, role_conflicts,
-        )
-        return _attach_track_fields(intent, effective_raw, files=files, changed_lines=changed_lines, phase_count=phase_count)
-    intent = _build_routed_standard_intent(
-        self, prompt, effective_raw, text_lower, raw_text, domain_info, matched, has_write_intent,
-        has_code_files, changed_lines, phase_count, role_conflicts, total_loc, explicit_mode, is_gov_ro_audit, has_gov_ro_verb,
-    )
-    return _attach_track_fields(intent, effective_raw, files=files, changed_lines=changed_lines, phase_count=phase_count)
+    intent = _try_cleanroom_or_mode_d_intent(prompt, text_lower, domain_info, matched, has_write_intent, has_negated_write, has_code_files, phase_count, changed_lines, explicit_mode, total_loc, role_conflicts, is_pure_qa, is_gov_ro_audit, has_gov_ro_verb, raw_text=raw_text)
+    if intent is None:
+        intent = _build_routed_standard_intent(self, prompt, effective_raw, text_lower, raw_text, domain_info, matched, has_write_intent, has_code_files, changed_lines, phase_count, role_conflicts, total_loc, explicit_mode, is_gov_ro_audit, has_gov_ro_verb, files=files)
+    return _attach_track_fields(intent, raw_text, files=files, changed_lines=changed_lines, phase_count=phase_count, workspace_root=getattr(self, "workspace_root", None))
 
-
-__all__ = [
-    "IntentCategory", "IntentTrack", "classify_intent_track", "classify_prompt_intent_impl",
-    "resolve_intent_category", "resolve_intent_track_profile", "resolve_lane_and_adr_mode", "select_execution_regime",
-]
+__all__ = ["IntentCategory", "IntentTrack", "classify_intent_track", "classify_prompt_intent_impl", "resolve_intent_category", "resolve_intent_track_profile", "resolve_lane_and_adr_mode", "select_execution_regime"]

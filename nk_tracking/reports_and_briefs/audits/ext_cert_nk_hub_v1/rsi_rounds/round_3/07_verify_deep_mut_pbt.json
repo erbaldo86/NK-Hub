@@ -1,0 +1,2938 @@
+{
+  "sarif_audit": {
+    "tool_statuses": {
+      "opengrep": "TOOL_MISSING",
+      "appsec_static": "PASS",
+      "npm_audit": "SKIPPED",
+      "ast_guard": "PASS",
+      "ruff": "FAIL",
+      "mypy": "UNVERIFIED",
+      "bandit": "FAIL",
+      "gitleaks": "PASS",
+      "pip-audit": "SKIPPED",
+      "eslint": "SKIPPED",
+      "tsc": "SKIPPED"
+    },
+    "tool_diagnostics": {},
+    "executed_tools": [
+      "appsec_static",
+      "ast_guard",
+      "bandit",
+      "gitleaks",
+      "ruff"
+    ],
+    "unverified_tools": [
+      "mypy",
+      "opengrep"
+    ],
+    "failed_tools": [
+      "bandit",
+      "ruff"
+    ],
+    "skipped_tools": [
+      "eslint",
+      "npm_audit",
+      "pip-audit",
+      "tsc"
+    ],
+    "sarif_verified_density": 0.7143,
+    "critical_count": 0,
+    "high_count": 0,
+    "medium_count": 31,
+    "low_count": 13,
+    "findings": [
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/adr_engine/invariants.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+        "line": 3,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+        "line": 22,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+        "line": 535,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_verify_engine/calibration.py",
+        "line": 183,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_verify_engine/handoff_contract.py",
+        "line": 3,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_verify_engine/lens_panel.py",
+        "line": 3,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+        "line": 7,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+        "line": 442,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+        "line": 198,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+        "line": 507,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+        "line": 241,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+        "line": 243,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+        "line": 3,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+        "line": 49,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "line": 3,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "line": 348,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "line": 351,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "line": 373,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+        "line": 407,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+        "line": 10,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+        "line": 15,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/vibe_sprint_router/validator_routing.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+        "line": 4,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 175,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 189,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 222,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "ruff",
+        "rule_id": "I001",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 289,
+        "severity": "MEDIUM",
+        "message": "Import block is un-sorted or un-formatted"
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+        "line": 10,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B603",
+        "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+        "line": 276,
+        "severity": "LOW",
+        "message": "subprocess call - check for execution of untrusted input."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+        "line": 15,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+        "line": 11,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B603",
+        "file": "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+        "line": 43,
+        "severity": "LOW",
+        "message": "subprocess call - check for execution of untrusted input."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+        "line": 11,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B105",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+        "line": 586,
+        "severity": "LOW",
+        "message": "Possible hardcoded password: '100.0'"
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B105",
+        "file": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+        "line": 587,
+        "severity": "LOW",
+        "message": "Possible hardcoded password: '100.0'"
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B105",
+        "file": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+        "line": 352,
+        "severity": "LOW",
+        "message": "Possible hardcoded password: '0'"
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B105",
+        "file": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+        "line": 353,
+        "severity": "LOW",
+        "message": "Possible hardcoded password: '350'"
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/nk_appsec_doctor.py",
+        "line": 16,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B404",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 12,
+        "severity": "LOW",
+        "message": "Consider possible security implications associated with the subprocess module."
+      },
+      {
+        "tool": "bandit",
+        "rule_id": "B603",
+        "file": "scripts/nk_verify_engine.py",
+        "line": 93,
+        "severity": "LOW",
+        "message": "subprocess call - check for execution of untrusted input."
+      }
+    ],
+    "sarif": {
+      "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+      "version": "2.1.0",
+      "runs": [
+        {
+          "tool": {
+            "driver": {
+              "name": "nk-verify-v7",
+              "version": "nk-verify-v7.1",
+              "rules": [
+                {
+                  "id": "I001",
+                  "name": "I001",
+                  "shortDescription": {
+                    "text": "Import block is un-sorted or un-formatted"
+                  },
+                  "defaultConfiguration": {
+                    "level": "warning"
+                  }
+                },
+                {
+                  "id": "B404",
+                  "name": "B404",
+                  "shortDescription": {
+                    "text": "Consider possible security implications associated with the subprocess module."
+                  },
+                  "defaultConfiguration": {
+                    "level": "note"
+                  }
+                },
+                {
+                  "id": "B603",
+                  "name": "B603",
+                  "shortDescription": {
+                    "text": "subprocess call - check for execution of untrusted input."
+                  },
+                  "defaultConfiguration": {
+                    "level": "note"
+                  }
+                },
+                {
+                  "id": "B105",
+                  "name": "B105",
+                  "shortDescription": {
+                    "text": "Possible hardcoded password: '100.0'"
+                  },
+                  "defaultConfiguration": {
+                    "level": "note"
+                  }
+                }
+              ]
+            }
+          },
+          "results": [
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/adr_engine/invariants.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py"
+                    },
+                    "region": {
+                      "startLine": 3
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py"
+                    },
+                    "region": {
+                      "startLine": 22
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_hook_gate/pre_invocation_l0.py"
+                    },
+                    "region": {
+                      "startLine": 535
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/calibration.py"
+                    },
+                    "region": {
+                      "startLine": 183
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/handoff_contract.py"
+                    },
+                    "region": {
+                      "startLine": 3
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/lens_panel.py"
+                    },
+                    "region": {
+                      "startLine": 3
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/prover_sandbox.py"
+                    },
+                    "region": {
+                      "startLine": 7
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/sarif_normalizer.py"
+                    },
+                    "region": {
+                      "startLine": 442
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/benchmark_runner.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/benchmark_runner.py"
+                    },
+                    "region": {
+                      "startLine": 198
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/benchmark_runner.py"
+                    },
+                    "region": {
+                      "startLine": 507
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_core.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_core.py"
+                    },
+                    "region": {
+                      "startLine": 241
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_core.py"
+                    },
+                    "region": {
+                      "startLine": 243
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py"
+                    },
+                    "region": {
+                      "startLine": 3
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py"
+                    },
+                    "region": {
+                      "startLine": 49
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/envelope_builder.py"
+                    },
+                    "region": {
+                      "startLine": 3
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/envelope_builder.py"
+                    },
+                    "region": {
+                      "startLine": 348
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/envelope_builder.py"
+                    },
+                    "region": {
+                      "startLine": 351
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/envelope_builder.py"
+                    },
+                    "region": {
+                      "startLine": 373
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/envelope_builder.py"
+                    },
+                    "region": {
+                      "startLine": 407
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py"
+                    },
+                    "region": {
+                      "startLine": 10
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/intent_track_classifier.py"
+                    },
+                    "region": {
+                      "startLine": 15
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/validator_routing.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/win32_2pc_engine/tier_classifier.py"
+                    },
+                    "region": {
+                      "startLine": 4
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 175
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 189
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 222
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "I001",
+              "level": "warning",
+              "message": {
+                "text": "Import block is un-sorted or un-formatted"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 289
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "ruff",
+                "nkSeverity": "MEDIUM"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/ast_guard_validator/appsec_engine.py"
+                    },
+                    "region": {
+                      "startLine": 10
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B603",
+              "level": "note",
+              "message": {
+                "text": "subprocess call - check for execution of untrusted input."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/ast_guard_validator/appsec_engine.py"
+                    },
+                    "region": {
+                      "startLine": 276
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/prover_sandbox.py"
+                    },
+                    "region": {
+                      "startLine": 15
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/sarif_normalizer.py"
+                    },
+                    "region": {
+                      "startLine": 11
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B603",
+              "level": "note",
+              "message": {
+                "text": "subprocess call - check for execution of untrusted input."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/nk_verify_engine/sarif_normalizer.py"
+                    },
+                    "region": {
+                      "startLine": 43
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/benchmark_runner.py"
+                    },
+                    "region": {
+                      "startLine": 11
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B105",
+              "level": "note",
+              "message": {
+                "text": "Possible hardcoded password: '100.0'"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py"
+                    },
+                    "region": {
+                      "startLine": 586
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B105",
+              "level": "note",
+              "message": {
+                "text": "Possible hardcoded password: '100.0'"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/quality_baseline_manager/ratchet_helpers.py"
+                    },
+                    "region": {
+                      "startLine": 587
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B105",
+              "level": "note",
+              "message": {
+                "text": "Possible hardcoded password: '0'"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py"
+                    },
+                    "region": {
+                      "startLine": 352
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B105",
+              "level": "note",
+              "message": {
+                "text": "Possible hardcoded password: '350'"
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py"
+                    },
+                    "region": {
+                      "startLine": 353
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_appsec_doctor.py"
+                    },
+                    "region": {
+                      "startLine": 16
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B404",
+              "level": "note",
+              "message": {
+                "text": "Consider possible security implications associated with the subprocess module."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 12
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            },
+            {
+              "ruleId": "B603",
+              "level": "note",
+              "message": {
+                "text": "subprocess call - check for execution of untrusted input."
+              },
+              "locations": [
+                {
+                  "physicalLocation": {
+                    "artifactLocation": {
+                      "uri": "scripts/nk_verify_engine.py"
+                    },
+                    "region": {
+                      "startLine": 93
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "sourceTool": "bandit",
+                "nkSeverity": "LOW"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "deterministic_score_10": 0.0,
+    "truncated": false,
+    "scope_coverage": "COMPLETE"
+  },
+  "blast_radius": {
+    "changed_files": [
+      "scripts/_internal/adr_engine/invariants.py",
+      "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+      "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+      "scripts/_internal/nk_session_handoff/registry_taxonomy.py",
+      "scripts/_internal/nk_verify_engine/__init__.py",
+      "scripts/_internal/nk_verify_engine/blast_radius.py",
+      "scripts/_internal/nk_verify_engine/calibration.py",
+      "scripts/_internal/nk_verify_engine/dynamic_probes.py",
+      "scripts/_internal/nk_verify_engine/handoff_contract.py",
+      "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+      "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+      "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+      "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+      "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+      "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+      "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "scripts/nk_appsec_doctor.py",
+      "scripts/nk_verify_engine.py"
+    ],
+    "touched_symbols": [
+      "_ASTDepthVisitor",
+      "__getattr__",
+      "__init__",
+      "_active_v2_fallback_text",
+      "_add_caller_edges",
+      "_all_paths_pure_redline",
+      "_allows_authorized_ratchet_down",
+      "_append_group_table_rows",
+      "_append_readonly_cue_if_safe",
+      "_append_unique_regressions",
+      "_apply_confirm_gate_grant",
+      "_apply_disprover_decision",
+      "_apply_memory_or_disprover",
+      "_apply_mission_intake_to_state",
+      "_apply_shard_dom_meta",
+      "_apply_v2_baseline_write",
+      "_apply_yaml_card_metadata",
+      "_aq_mod",
+      "_assemble_standard_state",
+      "_assign_qbm_pythonpath",
+      "_atomic_write_text",
+      "_attach_optional_cov_metrics",
+      "_attach_regime_fields",
+      "_attach_track_fields",
+      "_authorize_ratchet_down_governance",
+      "_batch_rel_name",
+      "_batch_target_args",
+      "_bfs_callers",
+      "_bounded_json",
+      "_build_adr_context_passive",
+      "_build_and_apply_recalibration",
+      "_build_appsec_scan_payload",
+      "_build_boot_cmd",
+      "_build_cli_specs",
+      "_build_contract_payload",
+      "_build_dashboard_selector_intent",
+      "_build_dom00_json",
+      "_build_dotted_rel_candidates",
+      "_build_env_report_payload",
+      "_build_internal_entry",
+      "_build_mode_d_discovery_intent",
+      "_build_non_finite_compliance_err",
+      "_build_noop_install_result",
+      "_build_onboarding_intent",
+      "_build_outbound_handoff_state",
+      "_build_parser",
+      "_build_passive_handoff_intent",
+      "_build_prover_env",
+      "_build_py_map",
+      "_build_qbm_cache_ctx",
+      "_build_qbm_env",
+      "_build_reverse_edges",
+      "_build_routed_standard_intent",
+      "_build_safe_path_cands",
+      "_build_shard_intents",
+      "_build_standard_envelope_state",
+      "_build_standard_intent",
+      "_build_standby_handoff_state",
+      "_build_top_filter",
+      "_build_write_prompt",
+      "_call_issue_host_grant",
+      "_call_name",
+      "_can_use_qbm_parallel",
+      "_canon_tier_a_key",
+      "_case_result_row",
+      "_check_ast_node",
+      "_check_baseline_compliance_ro",
+      "_check_combined_lock_sha",
+      "_check_forbid_import",
+      "_check_forbid_import_cycle",
+      "_check_forbid_layer_dep",
+      "_check_forbid_path",
+      "_check_import_from",
+      "_check_l0_gate_one_shot",
+      "_check_mandatory_extra_hub_locks",
+      "_check_max_loc",
+      "_check_max_package_loc",
+      "_check_nonneg_durations_gate",
+      "_check_opt_enum",
+      "_check_repro_ast_safety",
+      "_check_require_file",
+      "_check_require_symbol",
+      "_check_single_cov_floor",
+      "_check_single_forbid_import",
+      "_check_single_invariant",
+      "_check_single_oracle_entry",
+      "_check_test_floor_and_rate",
+      "_check_untracked_oracle_files",
+      "_check_ws_root_locale",
+      "_check_zero_fail_and_skip",
+      "_cid_from_hook_filename",
+      "_clamp_lean_duration_bound",
+      "_clamp_v4_duration_max",
+      "_classify_batch_items",
+      "_classify_decisions_md_tier",
+      "_classify_exit_code",
+      "_classify_risk",
+      "_classify_single_finding",
+      "_classify_single_path",
+      "_classify_staging_item",
+      "_classify_write_track",
+      "_clean_slashes",
+      "_clean_user_text_candidate",
+      "_coerce_stream_text",
+      "_collapse_posix_dot_segments",
+      "_collect_add_argument_flags",
+      "_collect_appsec_targets",
+      "_collect_appsec_unverified",
+      "_collect_brain_transcript_candidates",
+      "_collect_env_transcript_candidates",
+      "_collect_ext_scanner_findings",
+      "_collect_external_skills",
+      "_collect_graph_maps",
+      "_collect_internal_script_flags",
+      "_collect_internal_script_paths",
+      "_collect_lock_items",
+      "_collect_missing_lock_anomalies",
+      "_collect_missing_required_metrics",
+      "_collect_overlay_py_scripts",
+      "_collect_overlay_tests",
+      "_collect_path_warnings",
+      "_collect_py_files",
+      "_collect_raw_tier_paths",
+      "_collect_repo_files",
+      "_collect_root_docker_files",
+      "_collect_route_tail",
+      "_collect_scope_py_files",
+      "_collect_scoped_appsec_targets",
+      "_collect_string_cli_flags",
+      "_collect_top_level_str_consts",
+      "_collect_top_names",
+      "_combine_statuses",
+      "_compact_agent_entry",
+      "_compact_capsule_data",
+      "_compact_json",
+      "_compact_sarif_summary",
+      "_compact_script_entry",
+      "_compact_skill_entry",
+      "_compare_metric_regressions",
+      "_compute_branch_pct",
+      "_compute_intent_eligibility",
+      "_compute_qbm_counts",
+      "_compute_score",
+      "_compute_tier_summary",
+      "_confined_files",
+      "_confirm_l0_phrases",
+      "_copy_filtered_workspace",
+      "_count_live_skills_overlay",
+      "_count_prompt_phases",
+      "_decode_stream",
+      "_decode_wsl_bytes",
+      "_decode_wsl_list_output",
+      "_default_audit_run",
+      "_default_is_interactive",
+      "_default_run_sub",
+      "_derive_server_extra_scopes",
+      "_detect_gov_ro_audit",
+      "_detect_py_manifest",
+      "_detect_wsl_distro_availability",
+      "_discover_workspace_modules",
+      "_dotted_to_rel_candidates",
+      "_duration_ceil_for_pytest",
+      "_effective_coverage_jitter_pct",
+      "_effective_duration_ceil",
+      "_emit",
+      "_emit_output",
+      "_enqueue_or_collect_entry",
+      "_enqueue_refs",
+      "_ensure_boot",
+      "_entry_cid_if_recent",
+      "_error_result",
+      "_estimate_disk_loc",
+      "_estimate_effective_tier",
+      "_eval_bounded_grid_count",
+      "_eval_coverage_duration_bound",
+      "_eval_grid_or_bound_regression",
+      "_eval_monkeypatch_density_bound",
+      "_eval_per_grid_bounds",
+      "_eval_ratchet_or_bounded_grid",
+      "_eval_single_case",
+      "_eval_single_regression",
+      "_eval_v3_or_bounded_grid",
+      "_evaluate_baseline_compliance",
+      "_exec_external_scanner_cmd",
+      "_exec_scanners_map",
+      "_exec_wsl_semgrep",
+      "_execute_qbm_nvme_passes",
+      "_exit_code_for_mode",
+      "_expand_win32_short_path",
+      "_explicit_brain_tp_candidates",
+      "_explicit_files_subset_ok",
+      "_external_file_app",
+      "_extract_active_v2_requirements",
+      "_extract_audit_vulns",
+      "_extract_bandit_findings",
+      "_extract_call_arg_str",
+      "_extract_call_import_targets",
+      "_extract_call_package_literal",
+      "_extract_coverage_totals",
+      "_extract_dast_cov_metrics",
+      "_extract_dynamic_file_paths",
+      "_extract_dynamic_import",
+      "_extract_file_entry",
+      "_extract_file_label",
+      "_extract_findings",
+      "_extract_from_import",
+      "_extract_gitleaks_findings",
+      "_extract_import_modules",
+      "_extract_import_modules_and_paths",
+      "_extract_js",
+      "_extract_junit_wall_s",
+      "_extract_lazy_export_map_modules",
+      "_extract_pip_audit_findings",
+      "_extract_py_fallback",
+      "_extract_py_mapper",
+      "_extract_raw_content_str",
+      "_extract_route_window",
+      "_extract_runs_results",
+      "_extract_scanner_findings",
+      "_extract_script_ast_info",
+      "_extract_semgrep_findings",
+      "_extract_str_ref",
+      "_extract_text_from_list_val",
+      "_extract_tier_a_handoff_files",
+      "_extract_user_from_line",
+      "_extract_user_raw_text",
+      "_extract_user_text_from_record",
+      "_extract_valid_reusable_pt",
+      "_facade_attr",
+      "_fast_local_limits",
+      "_fast_track_within_limits",
+      "_filter_verified",
+      "_finalize_envelope_result",
+      "_find_forbidden_import_in_tree",
+      "_find_forbidden_import_line",
+      "_find_related_tests",
+      "_find_user_script_bin",
+      "_find_valid_tool_in_dir",
+      "_find_verified_l0_gate",
+      "_finding_file_norm",
+      "_finding_rule_and_text",
+      "_first_non_finite_gate",
+      "_first_nonempty_str",
+      "_first_str",
+      "_fmt_metric",
+      "_format_active_v2_req_item",
+      "_format_install_summary",
+      "_format_qbm_live_result",
+      "_gate_fail",
+      "_git_out",
+      "_gitleaks_cmd",
+      "_glob_match",
+      "_handle_calibrate",
+      "_handle_deterministic",
+      "_handle_doctor",
+      "_handle_finalize",
+      "_handle_prepare_capsule",
+      "_handle_prepare_disprover",
+      "_handle_prepare_lenses",
+      "_handle_run_prover",
+      "_handle_verified_l0_gate",
+      "_has_ancestor_reparse",
+      "_has_direct_imperative_outside_fence",
+      "_has_dynamic_add_argument",
+      "_has_hub_markers",
+      "_has_import_cycle",
+      "_has_io_call",
+      "_has_js_files",
+      "_has_mixed_scopes",
+      "_has_passing_coverage_floors",
+      "_has_passing_rate_and_zeros",
+      "_has_path_traversal",
+      "_has_prompt_write_block",
+      "_has_rel_target_reparse",
+      "_has_reparse_in_chain",
+      "_has_reparse_in_root",
+      "_has_reparse_within",
+      "_has_segment_seq",
+      "_has_ssot_write_verb",
+      "_has_syntax_error_in_overlay",
+      "_has_unnegated_write_verb",
+      "_has_unsafe_bypass_prompt",
+      "_has_unsafe_fast_track_prompt",
+      "_has_unsafe_tier_path",
+      "_has_unsafe_wrapper_tag_content",
+      "_has_valid_nk_project_json",
+      "_ignore_copy_entries",
+      "_imp_to_stem",
+      "_index_owners",
+      "_infer_prompt_file_count",
+      "_inspect_ws_root",
+      "_inv_err",
+      "_inv_touches_tcb",
+      "_invoke_grant_fn_compat",
+      "_invoke_skills_counter",
+      "_invoke_transcript_reader",
+      "_is_auto_bypass_eligible",
+      "_is_below_floor",
+      "_is_bound_violation",
+      "_is_confirm_grant_expired",
+      "_is_coverage_duration_pass",
+      "_is_cross_scope_segs",
+      "_is_default_or_unset_v4_cap",
+      "_is_deleted_rel",
+      "_is_diretto_exempt",
+      "_is_dockerfile_name",
+      "_is_dom04_tech_audit",
+      "_is_env_capsule_exempt",
+      "_is_explicit_ext_root",
+      "_is_fast_local_lane",
+      "_is_fast_local_tier_a_bypass_eligible",
+      "_is_finite_num",
+      "_is_fp001_gitleaks",
+      "_is_full_hub_for_locks",
+      "_is_git_redline",
+      "_is_given_decorator",
+      "_is_handoff_fresh",
+      "_is_hub_repository_root",
+      "_is_hub_segs",
+      "_is_hub_tier_a",
+      "_is_hub_tier_a_rel",
+      "_is_hub_ws_scope",
+      "_is_imperative_line",
+      "_is_inline_comment_start",
+      "_is_invalid_metric_val",
+      "_is_inventory_count_valid",
+      "_is_janitor_sidecar_exempt",
+      "_is_key_applicable",
+      "_is_l0_exempt_fast",
+      "_is_menu_or_pure_exempt",
+      "_is_menu_selector",
+      "_is_mode_a_escalation",
+      "_is_mode_d_discovery_candidate",
+      "_is_non_finite_scalar",
+      "_is_online_segs",
+      "_is_prompt_gate_exempt_for_envelope",
+      "_is_pure_candidate",
+      "_is_qa_readonly_exempt_fast",
+      "_is_r0_regime",
+      "_is_r2_regime",
+      "_is_r3_regime",
+      "_is_r4_regime",
+      "_is_rooted_or_drive_path",
+      "_is_rooted_outside_ws",
+      "_is_safe_audit_segment",
+      "_is_safe_bin_entry",
+      "_is_secret_or_startup_file",
+      "_is_sensitive_path",
+      "_is_sql_interpolation",
+      "_is_str_list",
+      "_is_test",
+      "_is_tier_a_finding_path",
+      "_is_tier_b_path",
+      "_is_tier_c_match",
+      "_is_tier_c_path",
+      "_is_tier_redline",
+      "_is_type_checking_guard",
+      "_is_unc_or_extended_path",
+      "_is_unprohibited_write_line",
+      "_is_user_l0_confirmation",
+      "_is_valid_audit_id",
+      "_is_valid_handoff_envelope",
+      "_is_windows_os",
+      "_is_zero_py_fe_external_app",
+      "_issue_grant_once",
+      "_iter_cycle_ast_nodes",
+      "_iter_overlay_files",
+      "_iter_stmt_nodes",
+      "_iter_tree_imports",
+      "_l0_gate_matches_prompt_sha",
+      "_l0_gate_ttl_valid",
+      "_line_count_rel",
+      "_load_baseline_safe",
+      "_load_confirm_fallback_gate",
+      "_load_coverage_json",
+      "_load_deleted_rel",
+      "_load_existing_base_metrics",
+      "_load_memories_text",
+      "_load_verified_handoff_file",
+      "_load_verified_l0_gate",
+      "_loads_safe",
+      "_locale_app_tail_segs",
+      "_mapper_available",
+      "_match_coverage_entry",
+      "_match_discovery_keywords",
+      "_match_kv_pattern",
+      "_match_memory",
+      "_match_points_to_target",
+      "_match_sha_fp",
+      "_matches_r2_criteria",
+      "_matches_tier_c_table",
+      "_maybe_grant_on_confirm_turn",
+      "_maybe_run_semgrep_wsl",
+      "_maybe_set_tool_missing_reason",
+      "_measure_fe_sast_violations",
+      "_measure_live_monkeypatch_density",
+      "_measure_live_sast_violations",
+      "_merge_rich_fields",
+      "_metric_bound",
+      "_mirror_pass_rate_aliases",
+      "_missing_root_result",
+      "_missing_scanner_result",
+      "_mk",
+      "_non_finite_reg",
+      "_norm_added_map",
+      "_norm_conf",
+      "_norm_dedup_entry",
+      "_norm_posix_segments",
+      "_norm_rel",
+      "_norm_sev",
+      "_normalize_clean_rel",
+      "_normalize_gov_ro_domain",
+      "_normalize_opengrep_findings",
+      "_normalize_prompt",
+      "_normalize_tier_path",
+      "_normalize_timeout",
+      "_opengrep_base_payload",
+      "_oracle_anom",
+      "_parse_agent_yaml_lines",
+      "_parse_bandit",
+      "_parse_cached_file_refs",
+      "_parse_eslint",
+      "_parse_gitleaks",
+      "_parse_inline_list",
+      "_parse_max_loc_bounds",
+      "_parse_mypy",
+      "_parse_npm_audit_output",
+      "_parse_opengrep_output",
+      "_parse_pip_audit",
+      "_parse_plus_header",
+      "_parse_py_entry",
+      "_parse_raw_file_refs",
+      "_parse_ruff",
+      "_parse_single_scanner_result",
+      "_parse_tsc",
+      "_parse_yaml_frontmatter_lines",
+      "_passed_calib_gate",
+      "_pattern_matches",
+      "_pip_audit_cmd",
+      "_pip_install_cmd",
+      "_plan_install_actions",
+      "_prefer_entry",
+      "_prefer_full_transcript",
+      "_prepare_eval_text_and_reqs",
+      "_prepare_external_scanner",
+      "_prepare_qbm_targets",
+      "_prepend_pkg",
+      "_probe_run_fn",
+      "_probe_semgrep_windows",
+      "_probe_single_tool",
+      "_probe_user_scripts_tool",
+      "_probe_verify_v7",
+      "_probe_wsl_distro_uncached",
+      "_probe_wsl_semgrep",
+      "_prompt_extra_paths_valid",
+      "_ratchet_allows_coverage_key",
+      "_ratchet_allows_test_count_key",
+      "_ratchet_up_threshold_min",
+      "_read_bounded_handoff_json",
+      "_read_cli_prompt_file",
+      "_read_disabled_plugins",
+      "_read_finite_threshold_max",
+      "_read_json",
+      "_read_last_user_prompt",
+      "_read_latest_user_input_from_transcript",
+      "_read_lock_target_field",
+      "_read_prev_non_confirm_sha",
+      "_read_qbm_cached_metrics",
+      "_read_schema_version_int",
+      "_read_tail_bytes",
+      "_read_tail_user_input",
+      "_read_tail_window_user",
+      "_read_text",
+      "_read_verified_signed_report",
+      "_record_issued_grant_state",
+      "_record_l0_enforcement",
+      "_regime_result",
+      "_rel_to_mod_candidates",
+      "_required_keys_for_eval",
+      "_resolve_adr_scripts_dir",
+      "_resolve_appsec_unverified_reason",
+      "_resolve_bandit_targets",
+      "_resolve_changes",
+      "_resolve_cid",
+      "_resolve_clean_root",
+      "_resolve_compliance_floors",
+      "_resolve_confirm_auto_bypass",
+      "_resolve_cov_duration_bound",
+      "_resolve_dynamic_relative_target",
+      "_resolve_eff_max_loc",
+      "_resolve_effective_cli_prompt",
+      "_resolve_escalation_mode",
+      "_resolve_fe_dir_safe",
+      "_resolve_file_path_candidates",
+      "_resolve_final_verdict",
+      "_resolve_full_transcript_path",
+      "_resolve_grid_count_bounds",
+      "_resolve_import_from_names",
+      "_resolve_install_outcome",
+      "_resolve_limits",
+      "_resolve_live_sast_cnt",
+      "_resolve_lock_target_for_ws",
+      "_resolve_locked_target_file",
+      "_resolve_matched_skills",
+      "_resolve_mode_d_routing",
+      "_resolve_opengrep_bin",
+      "_resolve_opengrep_rules",
+      "_resolve_overlay_file",
+      "_resolve_protocols_and_gate_flags",
+      "_resolve_pytest_duration_bound",
+      "_resolve_python_manifest",
+      "_resolve_python_tool_bin",
+      "_resolve_qbm_ws_and_stg",
+      "_resolve_recal_profile_floors_and_ceil",
+      "_resolve_recal_upd_kwargs",
+      "_resolve_reg_direction_and_bound",
+      "_resolve_relative_import_base",
+      "_resolve_sast_py_source",
+      "_resolve_staged_and_prod_pair",
+      "_resolve_standard_gate_state",
+      "_resolve_stt_and_outbound",
+      "_resolve_tool_missing_reason",
+      "_resolve_transcript_cli_prompt",
+      "_resolve_update_min_floor",
+      "_resolve_verified_target",
+      "_resolve_write_schema_version",
+      "_ruff_severity",
+      "_run_ast_guard",
+      "_run_batch_default",
+      "_run_cli_tool",
+      "_run_closure_bfs",
+      "_run_default_mutation_gate",
+      "_run_locked_baseline_update",
+      "_run_mutation_probe",
+      "_run_npm_audit_check",
+      "_run_opengrep",
+      "_run_opengrep_and_appsec",
+      "_run_planned_install_actions",
+      "_run_probes_for_cli",
+      "_run_qbm_parallel_nvme",
+      "_run_qbm_pass",
+      "_run_qbm_single_nvme",
+      "_run_sandbox_cmd",
+      "_run_single_external_scanner",
+      "_safe_case_path",
+      "_safe_int",
+      "_safe_line",
+      "_sanitize_and_expand_metrics",
+      "_sanitize_inline_text",
+      "_sanitize_tools_allowed",
+      "_sanitized_scanner_env",
+      "_sarif_to_candidates",
+      "_sarif_uri",
+      "_scan_dir_files",
+      "_scan_dir_into_map",
+      "_scan_hooks_dir_for_cid",
+      "_scan_line_appsec_rules",
+      "_scan_py_ast_guard",
+      "_scan_single_app_file",
+      "_scan_tail_chunk_for_user",
+      "_scan_tail_windows_fh",
+      "_scandir_sorted",
+      "_scanner_cmd",
+      "_scope_matches",
+      "_scope_matches_ws",
+      "_score_gitleaks_or_pip",
+      "_score_parsed_scanner_payload",
+      "_score_verified",
+      "_seed_and_apply_intake",
+      "_segs_to_ws_scope",
+      "_select_mode_d_keywords",
+      "_serialize_domain_shard",
+      "_should_skip_app_line",
+      "_should_skip_grant_reissue",
+      "_should_use_nk_gitleaks_cfg",
+      "_shrink_slim_manifest",
+      "_snapshot_dir_py_stats",
+      "_split_file_blocks",
+      "_split_header_and_hunks",
+      "_split_requirement_clauses",
+      "_split_single_clause_segment",
+      "_stats_still_match",
+      "_store_ast_cache_entry",
+      "_strip_dot_slash",
+      "_strip_drive_prefix",
+      "_strip_hub_and_staging_prefix",
+      "_strip_inline_comment",
+      "_strip_mirror_staging_for_prod",
+      "_strip_sandbox_secrets",
+      "_strip_scope_segs",
+      "_strip_tags",
+      "_strip_xml_wrapper_fast",
+      "_sync_duration_threshold_max",
+      "_sync_lane_fields_to_state",
+      "_sync_recalibrated_threshold_min",
+      "_tail_text",
+      "_tally_file_cov",
+      "_target_v4_duration_ceil",
+      "_targets_safe_within_limits",
+      "_test_matches_stem",
+      "_to_prover_map",
+      "_to_text",
+      "_trim_text",
+      "_try_cleanroom_or_mode_d_intent",
+      "_try_reuse_dast_single_pass",
+      "_unquote_git_path",
+      "_unquote_label",
+      "_unverified_audit",
+      "_user_scripts_fallback_dirs",
+      "_valid_cid_token",
+      "_valid_fast_track_loc",
+      "_validate_contract_scalar_and_list_fields",
+      "_validate_finding_item",
+      "_validate_handoff_exempt_fast",
+      "_validate_kill_rate",
+      "_validate_legitimate_update_gate",
+      "_validate_meta_prompt_gate_payload",
+      "_validate_optional_contract_fields",
+      "_validate_recal_scalar_inputs",
+      "_validate_regime_and_quota",
+      "_validate_single_grid_count",
+      "_validate_t12_handoff_tail",
+      "_validate_vibe_intake_fields",
+      "_verify_oracle_lock_coherence",
+      "_verify_sealed_intake_if_required",
+      "_visit_import_node",
+      "_walk_app_subdir",
+      "_walk_func_shallow",
+      "_walk_ref_nodes",
+      "_walk_sources",
+      "_walk_sources_checked",
+      "_win_semgrep_unsupported",
+      "_write_qbm_cached_metrics",
+      "_write_v2_metric_entry",
+      "_z2_attr",
+      "baseline_mutex",
+      "build_fix_handoff",
+      "build_meta_prompt_envelope_impl",
+      "build_sanitized_env",
+      "build_sarif_document",
+      "build_shards_and_slim_manifest",
+      "build_validator_cleanroom_intent",
+      "build_validator_cleanroom_nudge",
+      "check_appsec_environment",
+      "check_baseline_cas",
+      "check_baseline_compliance",
+      "classify_intent_track",
+      "classify_non_tier_a_path",
+      "classify_prompt_intent_impl",
+      "classify_repo_role",
+      "classify_staging_tier",
+      "collect_internal_integrity_index",
+      "compute_ast_risk_score_impl",
+      "compute_baseline_file_sha256",
+      "compute_blast_radius",
+      "compute_calibration_metrics",
+      "compute_diff_coverage",
+      "compute_handoff_sha256",
+      "compute_verifier_ast_closure",
+      "compute_verifier_ast_closure_with_status",
+      "deduplicate_findings",
+      "diff_changed_lines_impl",
+      "estimate_changed_loc_impl",
+      "evaluate_adr_invariants",
+      "evaluate_meta_prompt_gate_impl",
+      "execute_repro_test_in_sandbox",
+      "extract_script_metadata_impl",
+      "filter_and_score_findings",
+      "format_compact_env_capsule_impl",
+      "format_doctor_table",
+      "generate_env_capsule_impl",
+      "generate_inline_micro_spec_impl",
+      "generic_visit",
+      "has_installed_wsl_distro",
+      "has_unsafe_or_cross_scope_tier_paths",
+      "install_appsec_tools",
+      "is_compact_resume_prompt",
+      "is_external_local_app_scope",
+      "is_info_noise_finding",
+      "is_passive_state_handoff",
+      "is_unsafe_fast_local_prompt",
+      "is_valid_audit_artifact_path",
+      "is_validator_cleanroom_prompt",
+      "is_validator_cleanroom_route",
+      "is_verified_fix_handoff_fast_track_eligible",
+      "lint_nk_prompt",
+      "load_prewarmed_capsule_impl",
+      "main",
+      "measure_live_pytest_metrics",
+      "normalize_safe_text",
+      "parse_diff_added_lines",
+      "parse_memories_exclusions",
+      "parse_native_agent_metadata_impl",
+      "parse_skill_metadata_impl",
+      "prepare_disprover_prompt",
+      "prepare_lens_prompts",
+      "probe_hypothesis_pbt",
+      "recalibrate_baseline",
+      "render_audit_report_md",
+      "resolve_fast_local_limits",
+      "resolve_intent_category",
+      "resolve_intent_track_profile",
+      "resolve_lane_and_adr_mode",
+      "resolve_skill_native_subagent_impl",
+      "run_appsec_scan",
+      "run_calibration_suite",
+      "run_deterministic_sarif_audit",
+      "run_dynamic_probes",
+      "run_external_appsec_scanners",
+      "run_npm_audit_safe",
+      "run_opengrep_scan",
+      "scan_appsec_directory",
+      "select_execution_regime",
+      "shuffle_diff_hunks",
+      "slice_unified_diff",
+      "strip_antigravity_envelope",
+      "strip_locale_app_prefix",
+      "strip_zero_width_chars",
+      "summarize_prover_results",
+      "update_baseline_metrics",
+      "validate_generated_prompt_impl",
+      "verify_fix_handoff_payload",
+      "verify_handoff_sha256",
+      "write_audit_bundle",
+      "write_signed_l0_gate"
+    ],
+    "direct_callers": [
+      "scripts/_internal/adr_engine/__init__.py",
+      "scripts/_internal/adr_engine/cli.py",
+      "scripts/_internal/ast_guard_validator/__init__.py",
+      "scripts/_internal/ast_guard_validator/cli_helpers.py",
+      "scripts/_internal/ast_guard_validator/polyglot_adapters.py",
+      "scripts/_internal/ast_guard_validator/sast_checker.py",
+      "scripts/_internal/ast_guard_validator/scope_checker.py",
+      "scripts/_internal/ast_guard_validator/signature_collector.py",
+      "scripts/_internal/ast_repo_mapper/symbol_extractor.py",
+      "scripts/_internal/dast_sandbox_runner/e2e_and_audit.py",
+      "scripts/_internal/healing_snapshot_rollback/__init__.py",
+      "scripts/_internal/nk_common/lane_leases.py",
+      "scripts/_internal/nk_common/paths.py",
+      "scripts/_internal/nk_common/transcript_guards.py",
+      "scripts/_internal/nk_hook_gate/lane_write_guard.py",
+      "scripts/_internal/nk_hook_gate/night_policy.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py",
+      "scripts/_internal/nk_hook_gate/write_gate.py",
+      "scripts/_internal/nk_janitor/__init__.py",
+      "scripts/_internal/nk_night_queue/__init__.py",
+      "scripts/_internal/nk_session_bootstrap/constants.py",
+      "scripts/_internal/nk_session_bootstrap/preflight_ssot.py",
+      "scripts/_internal/nk_session_handoff/cli.py",
+      "scripts/_internal/nk_session_handoff/registry_core.py",
+      "scripts/_internal/nk_sovereign_mcp/git_push_ops.py",
+      "scripts/_internal/nk_sovereign_mcp/handlers_exec.py",
+      "scripts/_internal/nk_sovereign_mcp/token_broker.py",
+      "scripts/_internal/rsi_convergence_engine/gt14_probes.py",
+      "scripts/_internal/tensor_rsi/co_executor.py",
+      "scripts/_internal/tensor_rsi/oracle_bridge.py",
+      "scripts/_internal/tensor_rsi/schemas.py",
+      "scripts/_internal/vibe_sprint_router/mission_intake.py",
+      "scripts/_internal/vibe_sprint_router/router_core.py",
+      "scripts/_internal/vibe_sprint_router/stt_normalize.py",
+      "scripts/_internal/win32_2pc_engine/canary_preswap.py",
+      "scripts/_internal/win32_2pc_engine/commit_train_orchestrator.py",
+      "scripts/_internal/win32_2pc_engine/constants.py",
+      "scripts/_internal/win32_2pc_engine/delta_regate.py",
+      "scripts/_internal/win32_2pc_engine/guards_ratchet.py",
+      "scripts/_internal/win32_2pc_engine/lock_refreeze.py",
+      "scripts/_internal/win32_2pc_engine/promoter.py",
+      "scripts/_internal/win32_2pc_engine/sublane_consolidator.py",
+      "scripts/_internal/win32_2pc_engine/tensor_session_guard.py",
+      "scripts/ast_guard_validator.py",
+      "scripts/rsi_loop.py"
+    ],
+    "transitive_callers": [
+      "scripts/_internal/ast_guard_validator/dead_code_guard.py",
+      "scripts/_internal/ast_guard_validator/sast_call_checks.py",
+      "scripts/_internal/ast_guard_validator/sast_expr_eval.py",
+      "scripts/_internal/ast_guard_validator/validator.py",
+      "scripts/_internal/ast_repo_mapper/__init__.py",
+      "scripts/_internal/ast_repo_mapper/generator.py",
+      "scripts/_internal/ast_repo_mapper/ranking_and_slicing.py",
+      "scripts/_internal/builder_mutation_gate/__init__.py",
+      "scripts/_internal/builder_mutation_gate/audit_mode.py",
+      "scripts/_internal/builder_mutation_gate/value_matrix.py",
+      "scripts/_internal/dast_sandbox_runner/__init__.py",
+      "scripts/_internal/dast_sandbox_runner/playwright_c6_runner.py",
+      "scripts/_internal/dast_sandbox_runner/sandbox_fs.py",
+      "scripts/_internal/dast_sandbox_runner/staging_overlay.py",
+      "scripts/_internal/dast_sandbox_runner/win32_job.py",
+      "scripts/_internal/external_project_scaffolder/__init__.py",
+      "scripts/_internal/memory_3tier_engine/__init__.py",
+      "scripts/_internal/memory_3tier_engine/engine_core.py",
+      "scripts/_internal/memory_3tier_engine/storage_and_capsule.py",
+      "scripts/_internal/nk_common/__init__.py",
+      "scripts/_internal/nk_common/catalog.py",
+      "scripts/_internal/nk_common/command_ledger.py",
+      "scripts/_internal/nk_common/dag_wave_scheduler.py",
+      "scripts/_internal/nk_common/epistemic_firewall_rules.py",
+      "scripts/_internal/nk_common/grid_tia.py",
+      "scripts/_internal/nk_common/isolated_test_runner.py",
+      "scripts/_internal/nk_common/lane_registry.py",
+      "scripts/_internal/nk_common/ledger_runtime.py",
+      "scripts/_internal/nk_common/nvme_base_cache.py",
+      "scripts/_internal/nk_common/nvme_storage_guards.py",
+      "scripts/_internal/nk_common/tas_ssot_io.py",
+      "scripts/_internal/nk_hook_gate/ast_inline_guard.py",
+      "scripts/_internal/nk_hook_gate/browser_loopback_state.py",
+      "scripts/_internal/nk_hook_gate/cli_dispatch.py",
+      "scripts/_internal/nk_hook_gate/constants.py",
+      "scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py",
+      "scripts/_internal/nk_hook_gate/json_io.py",
+      "scripts/_internal/nk_hook_gate/orch_tree_state.py",
+      "scripts/_internal/nk_hook_gate/orchestration_gate.py",
+      "scripts/_internal/nk_hook_gate/path_safety.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_state.py",
+      "scripts/_internal/nk_hook_gate/shell_parser.py",
+      "scripts/_internal/nk_hook_gate/shell_redaction.py",
+      "scripts/_internal/nk_hook_gate/shell_tokenize.py",
+      "scripts/_internal/nk_hook_gate/shell_write_detector.py",
+      "scripts/_internal/nk_hook_gate/stop_evidence.py",
+      "scripts/_internal/nk_hook_gate/target_classifier.py",
+      "scripts/_internal/nk_hook_gate/turbo_policy_guard.py",
+      "scripts/_internal/nk_mission_hub/__init__.py",
+      "scripts/_internal/nk_mission_hub/ledger_and_blackboard.py",
+      "scripts/_internal/nk_session_bootstrap/__init__.py",
+      "scripts/_internal/nk_session_bootstrap/bootstrap.py",
+      "scripts/_internal/nk_session_bootstrap/handoff_verify.py",
+      "scripts/_internal/nk_session_bootstrap/preflight.py",
+      "scripts/_internal/nk_session_bootstrap/resilience_tail.py",
+      "scripts/_internal/nk_session_bootstrap/temp_gc.py",
+      "scripts/_internal/nk_session_bootstrap/wal_hygiene.py",
+      "scripts/_internal/nk_session_handoff/__init__.py",
+      "scripts/_internal/nk_session_handoff/cli_helpers.py",
+      "scripts/_internal/nk_session_handoff/constants.py",
+      "scripts/_internal/nk_session_handoff/ecosystem_scanner.py",
+      "scripts/_internal/nk_session_handoff/handoff_engine.py",
+      "scripts/_internal/nk_session_handoff/session_state.py",
+      "scripts/_internal/nk_session_handoff/turn_milestone.py",
+      "scripts/_internal/nk_sovereign_mcp/__init__.py",
+      "scripts/_internal/nk_sovereign_mcp/handlers_core.py",
+      "scripts/_internal/nk_sovereign_mcp/rpc_transport.py",
+      "scripts/_internal/nk_transcript_tools/__init__.py",
+      "scripts/_internal/nk_transcript_tools/locate_and_compliance.py",
+      "scripts/_internal/nk_transcript_tools/oracle_and_grounding.py",
+      "scripts/_internal/platform_runner/__init__.py",
+      "scripts/_internal/quality_baseline_manager/__init__.py",
+      "scripts/_internal/quality_baseline_manager/cli.py",
+      "scripts/_internal/rsi_convergence_engine/__init__.py",
+      "scripts/_internal/rsi_convergence_engine/blind_verifier_panel.py",
+      "scripts/_internal/rsi_convergence_engine/eco_audits.py",
+      "scripts/_internal/rsi_convergence_engine/ecosystem_verify.py",
+      "scripts/_internal/rsi_convergence_engine/engine.py",
+      "scripts/_internal/rsi_convergence_engine/loop_and_cove.py",
+      "scripts/_internal/rsi_convergence_engine/profiles.py",
+      "scripts/_internal/rsi_convergence_engine/report_sanitizers.py",
+      "scripts/_internal/rsi_convergence_engine/sast_scanner.py",
+      "scripts/_internal/safe_cleanup_dev_servers/__init__.py",
+      "scripts/_internal/sbfl_pytest_bridge/__init__.py",
+      "scripts/_internal/sbfl_pytest_bridge/bridge_core.py",
+      "scripts/_internal/tensor_rsi/__init__.py",
+      "scripts/_internal/tensor_rsi/materializer.py",
+      "scripts/_internal/vibe_sprint_router/__init__.py",
+      "scripts/_internal/vibe_sprint_router/constants_core.py",
+      "scripts/_internal/vibe_sprint_router/intake_compiler.py",
+      "scripts/_internal/vibe_sprint_router/vibe_presenter.py",
+      "scripts/_internal/win32_2pc_engine/__init__.py",
+      "scripts/_internal/win32_2pc_engine/governance_auth.py",
+      "scripts/_internal/win32_2pc_engine/hooks_canary_validator.py",
+      "scripts/_internal/win32_2pc_engine/journal.py",
+      "scripts/_internal/win32_2pc_engine/mutex.py",
+      "scripts/adr_engine.py",
+      "scripts/builder_mutation_gate.py",
+      "scripts/nk_hook_gate.py",
+      "scripts/nk_janitor.py",
+      "scripts/nk_night_queue.py",
+      "scripts/nk_session_bootstrap.py",
+      "scripts/nk_session_handoff.py",
+      "scripts/platform_runner.py",
+      "scripts/rsi_convergence_engine.py",
+      "scripts/schemas/nk_ipc_contracts.py",
+      "scripts/tensor_rsi.py",
+      "scripts/win32_2pc_engine.py"
+    ],
+    "impacted_callers": [
+      "scripts/_internal/adr_engine/__init__.py",
+      "scripts/_internal/adr_engine/cli.py",
+      "scripts/_internal/ast_guard_validator/__init__.py",
+      "scripts/_internal/ast_guard_validator/cli_helpers.py",
+      "scripts/_internal/ast_guard_validator/dead_code_guard.py",
+      "scripts/_internal/ast_guard_validator/polyglot_adapters.py",
+      "scripts/_internal/ast_guard_validator/sast_call_checks.py",
+      "scripts/_internal/ast_guard_validator/sast_checker.py",
+      "scripts/_internal/ast_guard_validator/sast_expr_eval.py",
+      "scripts/_internal/ast_guard_validator/scope_checker.py",
+      "scripts/_internal/ast_guard_validator/signature_collector.py",
+      "scripts/_internal/ast_guard_validator/validator.py",
+      "scripts/_internal/ast_repo_mapper/__init__.py",
+      "scripts/_internal/ast_repo_mapper/generator.py",
+      "scripts/_internal/ast_repo_mapper/ranking_and_slicing.py",
+      "scripts/_internal/ast_repo_mapper/symbol_extractor.py",
+      "scripts/_internal/builder_mutation_gate/__init__.py",
+      "scripts/_internal/builder_mutation_gate/audit_mode.py",
+      "scripts/_internal/builder_mutation_gate/value_matrix.py",
+      "scripts/_internal/dast_sandbox_runner/__init__.py",
+      "scripts/_internal/dast_sandbox_runner/e2e_and_audit.py",
+      "scripts/_internal/dast_sandbox_runner/playwright_c6_runner.py",
+      "scripts/_internal/dast_sandbox_runner/sandbox_fs.py",
+      "scripts/_internal/dast_sandbox_runner/staging_overlay.py",
+      "scripts/_internal/dast_sandbox_runner/win32_job.py",
+      "scripts/_internal/external_project_scaffolder/__init__.py",
+      "scripts/_internal/healing_snapshot_rollback/__init__.py",
+      "scripts/_internal/memory_3tier_engine/__init__.py",
+      "scripts/_internal/memory_3tier_engine/engine_core.py",
+      "scripts/_internal/memory_3tier_engine/storage_and_capsule.py",
+      "scripts/_internal/nk_common/__init__.py",
+      "scripts/_internal/nk_common/catalog.py",
+      "scripts/_internal/nk_common/command_ledger.py",
+      "scripts/_internal/nk_common/dag_wave_scheduler.py",
+      "scripts/_internal/nk_common/epistemic_firewall_rules.py",
+      "scripts/_internal/nk_common/grid_tia.py",
+      "scripts/_internal/nk_common/isolated_test_runner.py",
+      "scripts/_internal/nk_common/lane_leases.py",
+      "scripts/_internal/nk_common/lane_registry.py",
+      "scripts/_internal/nk_common/ledger_runtime.py",
+      "scripts/_internal/nk_common/nvme_base_cache.py",
+      "scripts/_internal/nk_common/nvme_storage_guards.py",
+      "scripts/_internal/nk_common/paths.py",
+      "scripts/_internal/nk_common/tas_ssot_io.py",
+      "scripts/_internal/nk_common/transcript_guards.py",
+      "scripts/_internal/nk_hook_gate/ast_inline_guard.py",
+      "scripts/_internal/nk_hook_gate/browser_loopback_state.py",
+      "scripts/_internal/nk_hook_gate/cli_dispatch.py",
+      "scripts/_internal/nk_hook_gate/constants.py",
+      "scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py",
+      "scripts/_internal/nk_hook_gate/json_io.py",
+      "scripts/_internal/nk_hook_gate/lane_write_guard.py",
+      "scripts/_internal/nk_hook_gate/night_policy.py",
+      "scripts/_internal/nk_hook_gate/orch_tree_state.py",
+      "scripts/_internal/nk_hook_gate/orchestration_gate.py",
+      "scripts/_internal/nk_hook_gate/path_safety.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_state.py",
+      "scripts/_internal/nk_hook_gate/shell_parser.py",
+      "scripts/_internal/nk_hook_gate/shell_redaction.py",
+      "scripts/_internal/nk_hook_gate/shell_tokenize.py",
+      "scripts/_internal/nk_hook_gate/shell_write_detector.py",
+      "scripts/_internal/nk_hook_gate/stop_evidence.py",
+      "scripts/_internal/nk_hook_gate/target_classifier.py",
+      "scripts/_internal/nk_hook_gate/turbo_policy_guard.py",
+      "scripts/_internal/nk_hook_gate/write_gate.py",
+      "scripts/_internal/nk_janitor/__init__.py",
+      "scripts/_internal/nk_mission_hub/__init__.py",
+      "scripts/_internal/nk_mission_hub/ledger_and_blackboard.py",
+      "scripts/_internal/nk_night_queue/__init__.py",
+      "scripts/_internal/nk_session_bootstrap/__init__.py",
+      "scripts/_internal/nk_session_bootstrap/bootstrap.py",
+      "scripts/_internal/nk_session_bootstrap/constants.py",
+      "scripts/_internal/nk_session_bootstrap/handoff_verify.py",
+      "scripts/_internal/nk_session_bootstrap/preflight.py",
+      "scripts/_internal/nk_session_bootstrap/preflight_ssot.py",
+      "scripts/_internal/nk_session_bootstrap/resilience_tail.py",
+      "scripts/_internal/nk_session_bootstrap/temp_gc.py",
+      "scripts/_internal/nk_session_bootstrap/wal_hygiene.py",
+      "scripts/_internal/nk_session_handoff/__init__.py",
+      "scripts/_internal/nk_session_handoff/cli.py",
+      "scripts/_internal/nk_session_handoff/cli_helpers.py",
+      "scripts/_internal/nk_session_handoff/constants.py",
+      "scripts/_internal/nk_session_handoff/ecosystem_scanner.py",
+      "scripts/_internal/nk_session_handoff/handoff_engine.py",
+      "scripts/_internal/nk_session_handoff/registry_core.py",
+      "scripts/_internal/nk_session_handoff/session_state.py",
+      "scripts/_internal/nk_session_handoff/turn_milestone.py",
+      "scripts/_internal/nk_sovereign_mcp/__init__.py",
+      "scripts/_internal/nk_sovereign_mcp/git_push_ops.py",
+      "scripts/_internal/nk_sovereign_mcp/handlers_core.py",
+      "scripts/_internal/nk_sovereign_mcp/handlers_exec.py",
+      "scripts/_internal/nk_sovereign_mcp/rpc_transport.py",
+      "scripts/_internal/nk_sovereign_mcp/token_broker.py",
+      "scripts/_internal/nk_transcript_tools/__init__.py",
+      "scripts/_internal/nk_transcript_tools/locate_and_compliance.py",
+      "scripts/_internal/nk_transcript_tools/oracle_and_grounding.py",
+      "scripts/_internal/platform_runner/__init__.py",
+      "scripts/_internal/quality_baseline_manager/__init__.py",
+      "scripts/_internal/quality_baseline_manager/cli.py",
+      "scripts/_internal/rsi_convergence_engine/__init__.py",
+      "scripts/_internal/rsi_convergence_engine/blind_verifier_panel.py",
+      "scripts/_internal/rsi_convergence_engine/eco_audits.py",
+      "scripts/_internal/rsi_convergence_engine/ecosystem_verify.py",
+      "scripts/_internal/rsi_convergence_engine/engine.py",
+      "scripts/_internal/rsi_convergence_engine/gt14_probes.py",
+      "scripts/_internal/rsi_convergence_engine/loop_and_cove.py",
+      "scripts/_internal/rsi_convergence_engine/profiles.py",
+      "scripts/_internal/rsi_convergence_engine/report_sanitizers.py",
+      "scripts/_internal/rsi_convergence_engine/sast_scanner.py",
+      "scripts/_internal/safe_cleanup_dev_servers/__init__.py",
+      "scripts/_internal/sbfl_pytest_bridge/__init__.py",
+      "scripts/_internal/sbfl_pytest_bridge/bridge_core.py",
+      "scripts/_internal/tensor_rsi/__init__.py",
+      "scripts/_internal/tensor_rsi/co_executor.py",
+      "scripts/_internal/tensor_rsi/materializer.py",
+      "scripts/_internal/tensor_rsi/oracle_bridge.py",
+      "scripts/_internal/tensor_rsi/schemas.py",
+      "scripts/_internal/vibe_sprint_router/__init__.py",
+      "scripts/_internal/vibe_sprint_router/constants_core.py",
+      "scripts/_internal/vibe_sprint_router/intake_compiler.py",
+      "scripts/_internal/vibe_sprint_router/mission_intake.py",
+      "scripts/_internal/vibe_sprint_router/router_core.py",
+      "scripts/_internal/vibe_sprint_router/stt_normalize.py",
+      "scripts/_internal/vibe_sprint_router/vibe_presenter.py",
+      "scripts/_internal/win32_2pc_engine/__init__.py",
+      "scripts/_internal/win32_2pc_engine/canary_preswap.py",
+      "scripts/_internal/win32_2pc_engine/commit_train_orchestrator.py",
+      "scripts/_internal/win32_2pc_engine/constants.py",
+      "scripts/_internal/win32_2pc_engine/delta_regate.py",
+      "scripts/_internal/win32_2pc_engine/governance_auth.py",
+      "scripts/_internal/win32_2pc_engine/guards_ratchet.py",
+      "scripts/_internal/win32_2pc_engine/hooks_canary_validator.py",
+      "scripts/_internal/win32_2pc_engine/journal.py",
+      "scripts/_internal/win32_2pc_engine/lock_refreeze.py",
+      "scripts/_internal/win32_2pc_engine/mutex.py",
+      "scripts/_internal/win32_2pc_engine/promoter.py",
+      "scripts/_internal/win32_2pc_engine/sublane_consolidator.py",
+      "scripts/_internal/win32_2pc_engine/tensor_session_guard.py",
+      "scripts/adr_engine.py",
+      "scripts/ast_guard_validator.py",
+      "scripts/builder_mutation_gate.py",
+      "scripts/nk_hook_gate.py",
+      "scripts/nk_janitor.py",
+      "scripts/nk_night_queue.py",
+      "scripts/nk_session_bootstrap.py",
+      "scripts/nk_session_handoff.py",
+      "scripts/platform_runner.py",
+      "scripts/rsi_convergence_engine.py",
+      "scripts/rsi_loop.py",
+      "scripts/schemas/nk_ipc_contracts.py",
+      "scripts/tensor_rsi.py",
+      "scripts/win32_2pc_engine.py"
+    ],
+    "related_tests": [
+      "tests/test_cabina_v3_boundary_and_gc_fast.py",
+      "tests/test_g0_fast.py",
+      "tests/test_g0_integration.py",
+      "tests/test_g1_fast.py",
+      "tests/test_g1_integration.py",
+      "tests/test_g1_tensor_mcp_fast.py",
+      "tests/test_g2_acs_mcp_fast.py",
+      "tests/test_g2_fast.py",
+      "tests/test_g2_hooks_gates_fast.py",
+      "tests/test_g2_integration.py",
+      "tests/test_g2_somega_integration.py",
+      "tests/test_g3_fast.py",
+      "tests/test_g3_integration.py",
+      "tests/test_g4_fast.py",
+      "tests/test_g4_integration.py",
+      "tests/test_g5_fast.py",
+      "tests/test_g6_fast.py",
+      "tests/test_g6_integration.py",
+      "tests/test_kernel_e2e_smoke_integration.py",
+      "tests/test_kernel_pbt_invariants_fast.py",
+      "tests/test_nk_verify_cleanroom_fast.py",
+      "tests/test_qbm_v4_fast.py",
+      "tests/test_startup_optimization_fast.py",
+      "tests/test_temp_gc_budget_fast.py",
+      "tests/test_w3a_adr_fast.py",
+      "tests/test_w3b_polyglot_appsec_fast.py",
+      "tests/test_w3c_boundary_fast.py",
+      "tests/test_w5_redteam_adr_cow_fast.py",
+      "tests/test_w5_redteam_boundary_fast.py",
+      "tests/test_w5_redteam_hooks_browser_fast.py",
+      "tests/test_wave4_janitor_and_memory_fast.py",
+      "tests/test_write_lite_phase2_fast.py",
+      "tests/test_ws1_ws4_security_e2e_fast.py",
+      "tests/test_ws2_external_polyglot_e2e_fast.py",
+      "tests/test_ws3_temp_gc_e2e_fast.py",
+      "tests/test_ws4b_ws6a_holdout_appsec_e2e_fast.py",
+      "tests/test_ws5_hooks_3lane_adr_e2e_fast.py",
+      "tests/test_ws7a_antigoodhart_blindpanel_qbm41_fast.py",
+      "tests/test_ws8_ws6c_architecture_c6_e2e_fast.py"
+    ],
+    "sensitive_touches": [
+      "scripts/_internal/dast_sandbox_runner/__init__.py",
+      "scripts/_internal/dast_sandbox_runner/e2e_and_audit.py",
+      "scripts/_internal/dast_sandbox_runner/playwright_c6_runner.py",
+      "scripts/_internal/dast_sandbox_runner/sandbox_fs.py",
+      "scripts/_internal/dast_sandbox_runner/staging_overlay.py",
+      "scripts/_internal/dast_sandbox_runner/win32_job.py",
+      "scripts/_internal/nk_hook_gate/ast_inline_guard.py",
+      "scripts/_internal/nk_hook_gate/browser_loopback_state.py",
+      "scripts/_internal/nk_hook_gate/cli_dispatch.py",
+      "scripts/_internal/nk_hook_gate/constants.py",
+      "scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py",
+      "scripts/_internal/nk_hook_gate/json_io.py",
+      "scripts/_internal/nk_hook_gate/lane_write_guard.py",
+      "scripts/_internal/nk_hook_gate/night_policy.py",
+      "scripts/_internal/nk_hook_gate/orch_tree_state.py",
+      "scripts/_internal/nk_hook_gate/orchestration_gate.py",
+      "scripts/_internal/nk_hook_gate/path_safety.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_anchors.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_state.py",
+      "scripts/_internal/nk_hook_gate/shell_parser.py",
+      "scripts/_internal/nk_hook_gate/shell_redaction.py",
+      "scripts/_internal/nk_hook_gate/shell_tokenize.py",
+      "scripts/_internal/nk_hook_gate/shell_write_detector.py",
+      "scripts/_internal/nk_hook_gate/stop_evidence.py",
+      "scripts/_internal/nk_hook_gate/target_classifier.py",
+      "scripts/_internal/nk_hook_gate/turbo_policy_guard.py",
+      "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+      "scripts/_internal/nk_hook_gate/write_gate.py",
+      "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "scripts/_internal/win32_2pc_engine/__init__.py",
+      "scripts/_internal/win32_2pc_engine/canary_preswap.py",
+      "scripts/_internal/win32_2pc_engine/commit_train_orchestrator.py",
+      "scripts/_internal/win32_2pc_engine/constants.py",
+      "scripts/_internal/win32_2pc_engine/delta_regate.py",
+      "scripts/_internal/win32_2pc_engine/governance_auth.py",
+      "scripts/_internal/win32_2pc_engine/guards_ratchet.py",
+      "scripts/_internal/win32_2pc_engine/hooks_canary_validator.py",
+      "scripts/_internal/win32_2pc_engine/journal.py",
+      "scripts/_internal/win32_2pc_engine/lock_refreeze.py",
+      "scripts/_internal/win32_2pc_engine/mutex.py",
+      "scripts/_internal/win32_2pc_engine/promoter.py",
+      "scripts/_internal/win32_2pc_engine/sublane_consolidator.py",
+      "scripts/_internal/win32_2pc_engine/tensor_session_guard.py",
+      "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "scripts/nk_hook_gate.py",
+      "scripts/win32_2pc_engine.py"
+    ],
+    "risk_level": "CRITICAL",
+    "max_depth": 2,
+    "truncated": false,
+    "graph_engine": "symbol_extractor"
+  },
+  "dynamic_probes": {
+    "m1_diff_coverage": {
+      "status": "UNVERIFIED",
+      "diff_coverage_pct": null,
+      "covered_lines": 0,
+      "missed_lines": 0,
+      "total_changed_lines": 0
+    },
+    "diff_coverage_pct": null,
+    "m2_mutation": {
+      "status": "UNVERIFIED",
+      "diff_mutation_kill_rate": null,
+      "killed": 0,
+      "total_mutants": 0,
+      "reason": "0 mutants executed"
+    },
+    "diff_mutation_kill_rate": null,
+    "pbt": {
+      "status": "AVAILABLE",
+      "hypothesis_available": true,
+      "existing_given_count": 0,
+      "candidate_count": 620,
+      "candidates": [
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_glob_match",
+          "lineno": 31
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_scandir_sorted",
+          "lineno": 44
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_is_deleted_rel",
+          "lineno": 52
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_collect_repo_files",
+          "lineno": 81
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_inv_err",
+          "lineno": 111
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_parse_py_entry",
+          "lineno": 115
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_extract_call_import_targets",
+          "lineno": 127
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_resolve_import_from_names",
+          "lineno": 136
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_is_type_checking_guard",
+          "lineno": 150
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_iter_cycle_ast_nodes",
+          "lineno": 158
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_iter_tree_imports",
+          "lineno": 180
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_find_forbidden_import_in_tree",
+          "lineno": 196
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_find_forbidden_import_line",
+          "lineno": 203
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_single_forbid_import",
+          "lineno": 208
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_forbid_import",
+          "lineno": 217
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_parse_max_loc_bounds",
+          "lineno": 224
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_max_loc",
+          "lineno": 241
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_max_package_loc",
+          "lineno": 252
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_rel_to_mod_candidates",
+          "lineno": 265
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_has_import_cycle",
+          "lineno": 276
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_forbid_import_cycle",
+          "lineno": 297
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_forbid_layer_dep",
+          "lineno": 317
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_forbid_path",
+          "lineno": 359
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_require_file",
+          "lineno": 365
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "_check_single_invariant",
+          "lineno": 371
+        },
+        {
+          "file": "scripts/_internal/adr_engine/invariants.py",
+          "function": "evaluate_adr_invariants",
+          "lineno": 389
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_is_dockerfile_name",
+          "lineno": 82
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_collect_appsec_targets",
+          "lineno": 112
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_is_inline_comment_start",
+          "lineno": 122
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_strip_inline_comment",
+          "lineno": 126
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_collect_route_tail",
+          "lineno": 146
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_extract_route_window",
+          "lineno": 161
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_is_sql_interpolation",
+          "lineno": 167
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_should_skip_app_line",
+          "lineno": 202
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_collect_scoped_appsec_targets",
+          "lineno": 233
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "scan_appsec_directory",
+          "lineno": 255
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_resolve_fe_dir_safe",
+          "lineno": 279
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_unverified_audit",
+          "lineno": 289
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_extract_audit_vulns",
+          "lineno": 293
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_parse_npm_audit_output",
+          "lineno": 314
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_is_safe_bin_entry",
+          "lineno": 359
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_resolve_python_tool_bin",
+          "lineno": 366
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_resolve_bandit_targets",
+          "lineno": 386
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_resolve_python_manifest",
+          "lineno": 393
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_gitleaks_cmd",
+          "lineno": 408
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_pip_audit_cmd",
+          "lineno": 413
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_scanner_cmd",
+          "lineno": 419
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_extract_bandit_findings",
+          "lineno": 431
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_extract_semgrep_findings",
+          "lineno": 441
+        },
+        {
+          "file": "scripts/_internal/ast_guard_validator/appsec_engine.py",
+          "function": "_extract_gitleaks_findings",
+          "lineno": 455
+        }
+      ],
+      "files_scanned": 23,
+      "parse_errors": 0
+    },
+    "changed_files": [
+      "scripts/_internal/adr_engine/invariants.py",
+      "scripts/_internal/ast_guard_validator/appsec_engine.py",
+      "scripts/_internal/nk_hook_gate/pre_invocation_l0.py",
+      "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py",
+      "scripts/_internal/nk_session_handoff/registry_taxonomy.py",
+      "scripts/_internal/nk_verify_engine/__init__.py",
+      "scripts/_internal/nk_verify_engine/blast_radius.py",
+      "scripts/_internal/nk_verify_engine/calibration.py",
+      "scripts/_internal/nk_verify_engine/dynamic_probes.py",
+      "scripts/_internal/nk_verify_engine/handoff_contract.py",
+      "scripts/_internal/nk_verify_engine/lens_panel.py",
+      "scripts/_internal/nk_verify_engine/prover_sandbox.py",
+      "scripts/_internal/nk_verify_engine/sarif_normalizer.py",
+      "scripts/_internal/quality_baseline_manager/benchmark_runner.py",
+      "scripts/_internal/quality_baseline_manager/ratchet_core.py",
+      "scripts/_internal/quality_baseline_manager/ratchet_helpers.py",
+      "scripts/_internal/vibe_sprint_router/ast_risk_and_capsule.py",
+      "scripts/_internal/vibe_sprint_router/envelope_builder.py",
+      "scripts/_internal/vibe_sprint_router/intent_track_classifier.py",
+      "scripts/_internal/vibe_sprint_router/validator_routing.py",
+      "scripts/_internal/win32_2pc_engine/tier_classifier.py",
+      "scripts/nk_appsec_doctor.py",
+      "scripts/nk_verify_engine.py"
+    ],
+    "added_line_files": []
+  }
+}

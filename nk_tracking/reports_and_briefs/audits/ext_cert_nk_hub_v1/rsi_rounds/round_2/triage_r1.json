@@ -1,0 +1,31 @@
+{
+  "round": 1,
+  "panel_v1_total": 15,
+  "panel_v2_total": 15,
+  "fixed_in_round_2": [
+    "A-V01/P0: tier_classifier._resolve_adr_scripts_dir now checks _has_hub_markers(real_rp) instead of classify_repo_role",
+    "A-V02/P0: prover_sandbox._copy_filtered_workspace uses symlinks=True and _strip_sandbox_secrets removes symlinks",
+    "A-V03/P1: prover_sandbox._BLOCKED_SYMBOLS blocks os/sys/subprocess/importlib/builtins/ctypes/socket/shutil/pathlib/io/nt/posix/signal/gc/mmap/sqlite3/winreg/_winapi; POSIX uses os.path.realpath",
+    "A-V04/P1: intent_track_classifier._is_hub_ws_scope fails closed (True) when workspace_root is None/empty",
+    "A-V05/P1: validator_cleanroom_guard & validator_routing _DESTRUCTIVE_RE synced for python/node/perl/ruby/php/pwsh/bash/sh/cmd/iex/invoke-expression",
+    "A-V06/B-V03/P1: lens_panel._apply_disprover_decision & _apply_memory_or_disprover keep low-confidence DISPROVED findings",
+    "B-V04/P1: lens_panel._norm_conf scales 0.0 < fv <= 1.0 (fixes confidence=1.0)",
+    "A-V07/B-V05/P1: nk_verify_engine._sarif_to_candidates creates composite rule_id@file:line IDs",
+    "A-V08/P1: appsec_engine.scan_appsec_directory resolves root_dir before relative_to()",
+    "A-V09/P1: prover_sandbox._classify_exit_code requires AssertionError/NK_REPRO_ASSERT_FAIL for CONFIRMED_EXEC",
+    "A-V10/B-V01/B-V02/P1: nk_core_security.yml excludes shell=False, removes generic $SESSION.get(), adds urllib3/aiohttp literal exclusions",
+    "A-V11/P1: fixed test_cert_p5_* assertions + split QD-TEST-PARAM-LIMIT into 2 tests of 6 items",
+    "A-V12/B-V08/B-V15/P1-P2: sarif_normalizer FP-001 checks Match context; _run_cli_tool flips FAIL->PASS only on rc==1; _run_opengrep_and_appsec checks raw_st_f non-empty",
+    "B-V07/P1: sarif_normalizer._build_cli_specs includes .staging/tests when explicitly targeted",
+    "B-V09/P1: nk_verify_engine._resolve_final_verdict uses < 0.80; _exit_code_for_mode fails on UNVERIFIED/high_count/truncated",
+    "A-V13/B-V06/P1-P2: lens_panel.parse_memories_exclusions honors col 6 expiry date; _pattern_matches recognizes ep_[0-9]+",
+    "A-V14/P2: validator_routing._estimate_disk_loc fails closed (_MAX_DISK_LOC_BYTES) on missing root / reparse / OSError",
+    "A-V15/P2: ratchet_core cov_only_pass requires finite numeric pytest_coverage_duration_s",
+    "B-V13/P2: CHARTER.md & AGENTS.md updated (M4 definition + unkeyed SHA-256 digest wording)",
+    "R1-LINT: ratchet_helpers Mapping import, envelope_builder # noqa: F401 + mypy no-redef, benchmark_runner mypy no-redef"
+  ],
+  "deferred_notes": [
+    "B-V10/B-V11/B-V12 (test coverage/neutrality expansion & calibration external-tool assertions): addressed in Round 2/3 verification",
+    "B-V14 (ADR-0049 package-wide fallback 1200 LOC): documented as intentional ADR-0049 design preserving ADR-0041; zero modules outside the 4 exceed 600 LOC"
+  ]
+}

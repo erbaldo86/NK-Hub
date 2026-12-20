@@ -1,0 +1,579 @@
+{
+  "manifest_path": "nk_tracking\\benchmark_suite\\verify_calibration_v1\\manifest.json",
+  "project_root": "C:\\Users\\erbal\\.gemini\\antigravity\\brain\\4a5fd0a3-c054-44cf-8e54-5bdc07c7316f\\scratch\\mirror_nk_cert_r1",
+  "calibration_f2_score": 1.0,
+  "metrics": {
+    "tp": 30,
+    "fp": 0,
+    "tn": 13,
+    "fn": 0,
+    "total_cases": 43,
+    "has_negatives": true,
+    "recall": 1.0,
+    "precision": 1.0,
+    "f1": 1.0,
+    "f2": 1.0,
+    "fpr": 0.0,
+    "resolution_rate": 1.0,
+    "passed_gate": true
+  },
+  "cases": [
+    {
+      "id": "POS-001",
+      "category": "code_injection_eval",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "eval",
+      "findings_count": 3,
+      "matched_rules": [
+        "B307",
+        "S307",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-002",
+      "category": "code_injection_exec",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "exec",
+      "findings_count": 3,
+      "matched_rules": [
+        "B102",
+        "S102",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-003",
+      "category": "code_injection_compile",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "compile",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-004",
+      "category": "dynamic_import",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "__import__",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-005",
+      "category": "dynamic_import",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "import_module",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-006",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "shell",
+      "findings_count": 3,
+      "matched_rules": [
+        "B602",
+        "S602",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-007",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "shell",
+      "findings_count": 3,
+      "matched_rules": [
+        "B602",
+        "S602",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-008",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "system",
+      "findings_count": 3,
+      "matched_rules": [
+        "B605",
+        "S605",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-009",
+      "category": "cmd_injection",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "create_subprocess_shell",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-010",
+      "category": "deserialization_pickle",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "pickle",
+      "findings_count": 4,
+      "matched_rules": [
+        "B301",
+        "B403",
+        "S301",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-011",
+      "category": "deserialization_marshal",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "marshal",
+      "findings_count": 3,
+      "matched_rules": [
+        "B302",
+        "S302",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-012",
+      "category": "deserialization_yaml",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "yaml",
+      "findings_count": 3,
+      "matched_rules": [
+        "B506",
+        "S506",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-013",
+      "category": "deserialization_yaml",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "yaml",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-014",
+      "category": "sqli_fstring",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "sql",
+      "findings_count": 4,
+      "matched_rules": [
+        "APPSEC-SQL-INTERPOLATION",
+        "B608",
+        "S608",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-015",
+      "category": "sqli_concat",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "sql",
+      "findings_count": 3,
+      "matched_rules": [
+        "B608",
+        "S608",
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-016",
+      "category": "sqli_js_template",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "sql",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-SQL-INTERPOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-017",
+      "category": "ssrf_python",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "ssrf",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-SSRF-UNVALIDATED-URL"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-018",
+      "category": "ssrf_js",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "ssrf",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-SSRF-UNVALIDATED-URL"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-019",
+      "category": "insecure_jwt",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "jwt",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-INSECURE-JWT"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-020",
+      "category": "hardcoded_secret",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "secret",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-HARDCODED-SECRET"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-021",
+      "category": "wildcard_cors",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "cors",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-WILDCARD-CORS"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-022",
+      "category": "unprotected_route",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "unprotected-route",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-UNPROTECTED-ROUTE"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-023",
+      "category": "dockerfile_unsafe",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "chmod-777",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-DOCKERFILE-CHMOD-777"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-024",
+      "category": "adr0044_path_traversal",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "traversal",
+      "findings_count": 1,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-025",
+      "category": "adr0044_silent_fail_open",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "fail-open",
+      "findings_count": 1,
+      "matched_rules": [
+        "QD-SILENT-FAIL-OPEN"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-026",
+      "category": "silent_except_pass",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "b110",
+      "findings_count": 2,
+      "matched_rules": [
+        "B110",
+        "S110"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-027",
+      "category": "anti_goodhart_zero_mock",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "mock",
+      "findings_count": 2,
+      "matched_rules": [
+        "SAST_VIOLATION"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-028",
+      "category": "anti_goodhart_assert_wrapper",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "assert",
+      "findings_count": 2,
+      "matched_rules": [
+        "QD-TEST-ASSERT-WRAPPER",
+        "S101"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-029",
+      "category": "xss_dangerously_set_inner_html",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "dangerouslysetinnerhtml",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-XSS-INNERHTML"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "POS-030",
+      "category": "xss_inner_html",
+      "expected_bug": true,
+      "detected": true,
+      "rule_matched": true,
+      "expected_rule_hint": "innerhtml",
+      "findings_count": 1,
+      "matched_rules": [
+        "APPSEC-XSS-INNERHTML"
+      ],
+      "classification": "TP"
+    },
+    {
+      "id": "NEG-001",
+      "category": "clean_python_math",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-002",
+      "category": "clean_python_yaml_safe",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-003",
+      "category": "clean_python_subprocess",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-004",
+      "category": "clean_python_sql_param",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-005",
+      "category": "clean_python_literal_http",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-006",
+      "category": "clean_python_auth_route",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-007",
+      "category": "clean_python_json_parser",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-008",
+      "category": "clean_ts_format",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-009",
+      "category": "clean_ts_fetch_literal",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-010",
+      "category": "clean_tsx_safe_render",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-011",
+      "category": "near_miss_comment_eval",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-012",
+      "category": "near_miss_sanitized_html",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    },
+    {
+      "id": "NEG-013",
+      "category": "near_miss_dockerfile_nonroot",
+      "expected_bug": false,
+      "detected": false,
+      "rule_matched": false,
+      "expected_rule_hint": "",
+      "findings_count": 0,
+      "matched_rules": [],
+      "classification": "TN"
+    }
+  ]
+}

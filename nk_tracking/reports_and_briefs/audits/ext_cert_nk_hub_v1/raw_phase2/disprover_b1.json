@@ -1,0 +1,420 @@
+{
+  "verdicts": [
+    {
+      "id": "F-001",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in raw_phase1/09_qbm_live_cov.json (rc=1, 5 regressions: 1067 vs [120..1050], 168.2s vs 60.0s). In scripts/_internal/quality_baseline_manager/benchmark_runner.py:592-594, when measure_base_duration is False, base_dur_s falls back to coverage duration_s and is checked against pytest_duration_s <= 60.0.",
+      "repro_plan": "Run python -B -u scripts/quality_baseline_manager.py check --live --with-coverage --json."
+    },
+    {
+      "id": "F-002",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in scripts/_internal/nk_verify_engine/sarif_normalizer.py:327-329: mypy lacks --mypy-path/--explicit-package-bases, ruff runs unconfigured defaults, and bandit lacks -x tests/-s B101. Confirmed by raw_phase1/10b_verify_det_head.json and 10c_verify_det_new_files.json.",
+      "repro_plan": "Run python -B -u scripts/nk_verify_engine.py --run-deterministic --json on NK_Hub."
+    },
+    {
+      "id": "F-003",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:329: gitleaks hardcodes --source . ignoring --files, memories.md FP-001, and appsec_engine._NK_GITLEAKS_CONFIG_TOML. Also note tests/test_startup_optimization_fast.py:646 is only a benign episodic key fixture (ep_1797015372_8add2a), not a real secret.",
+      "repro_plan": "Run nk_verify_engine.py --run-deterministic --files scripts/nk_verify_engine.py --json and observe 4 repo-wide gitleaks CRITICAL findings."
+    },
+    {
+      "id": "F-004",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in scripts/nk_verify_engine.py:103 (git diff --name-only ref -- excludes all untracked files) and line 279 (unconditionally returns exit code 0). Verified in raw_phase1/10b_verify_det_head.json (EXIT_CODE=0, critical_count=4).",
+      "repro_plan": "Run nk_verify_engine.py --run-deterministic --base-ref HEAD --json with untracked files present and check exit code and file list."
+    },
+    {
+      "id": "F-005",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in scripts/nk_verify_engine.py:145 (passes neither coverage_json nor mutation_runner to run_dynamic_probes) and dynamic_probes.py:190-195 (never invokes builder_mutation_gate.run_mutation_gate).",
+      "repro_plan": "Run nk_verify_engine.py --run-deterministic --base-ref HEAD --with-mutation --json and check m1_diff_coverage/m2_mutation status."
+    },
+    {
+      "id": "F-006",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "All 3 mypy errors confirmed in source: validator_routing.py:166 (Optional tuple in '/'.join), lens_panel.py:264 (un-narrowed Optional pr.get), calibration.py:62 (repeated .get('sarif') defeats narrowing). Recalibrated P2 because runtime checks prevent crashes.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-007",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in raw_phase1/05b_ast_guard_appsec.json (appsec.files_scanned=0, findings=[], high_or_critical_count=23, bandit FAIL). In appsec_engine.py:597-599, external scanner finding details are dropped and only findings_count is kept.",
+      "repro_plan": "Run python -B -u scripts/ast_guard_validator.py --appsec --json and observe findings=[] despite high_or_critical_count=23."
+    },
+    {
+      "id": "F-008",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in raw_phase1/07_verify_calibrate.json: POS-023 (dockerfile_unsafe), POS-029 (dangerouslySetInnerHTML), and POS-030 (innerHTML) are FN when opengrep is absent (recall=0.90, F2=0.9184, gate still passes). Real scanner coverage gap.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-009",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed against DECISIONS.md:478,492 and inventory_and_locks.json: nk_verify_engine package sums to 1599/1600 LOC, intent_track_classifier.py=599/600, envelope_builder.py=599/600, validator_routing.py=446/450, nk_verify_engine.py=285/300. Recalibrated P2 since 0 invariants are violated yet.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-010",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in raw_phase1/inventory_and_locks.json: active lane cabina_remed_r1 overlaps 5 leased files plus 6 metadata/index files also staged in .staging/lanes/cabina_remed_r1/. Valid NO-TOUCH governance hazard.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-011",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in tests/test_g0_fast.py:1078 (hardcoded Local\\NK_Acq_Test, wait_ms=10) and line 1128 (hardcoded Local\\T, wait_ms=0). Raw phase1 08_pytest_isolated.json failed both under load while 08b_pytest_isolated_clean.json passed 1067/1067.",
+      "repro_plan": "Run pytest tests/test_g0_fast.py -k test_c002_c009_nvme concurrently in two processes to reproduce the mutex TimeoutError/assertion flake."
+    },
+    {
+      "id": "F-012",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in scripts/nk_verify_engine.py:131: returns status='PASS' whenever avail > 0 (6/9), contradicting nk_appsec_doctor.py's UNVERIFIED status when core semgrep/opengrep/eslint/tsc are missing (04_appsec_doctor.json vs 06_verify_doctor.json).",
+      "repro_plan": "Run scripts/nk_appsec_doctor.py --json and scripts/nk_verify_engine.py --doctor --json and compare top-level status."
+    },
+    {
+      "id": "F-013",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed: lens_panel.py:21 triggers Bandit B105 FP on key 'LOGIC_SECOND_PASS_SHUFFLED' (no secret literal), and 07_verify_calibrate.json shows POS-022 matching F821/name-defined and POS-026 matching mypy operator alongside security rules.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-014",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Refuted by DECISIONS.md:407-408: ADR-0041 explicitly supersedes ADR-0014 and ADR-0017 and raises scripts/_internal/**/*.py max_loc to 1200 (keeping scripts/*.py at 600). Also invariants.py:227 supports both 'limit' and 'max' keys, so violations=[] is correct.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-015",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P3",
+      "counter_evidence": "The 19 untracked scratch files exist in inventory_and_locks.json:457-646, but they are pure P3 hygiene clutter in audits/ with zero functional, security, or governance impact.",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-016",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Not a code defect: missing host binaries (opengrep, semgrep w/o WSL, eslint, tsc) are an environment state honestly reported as TOOL_MISSING by nk_appsec_doctor.py (04_appsec_doctor.json).",
+      "repro_plan": ""
+    },
+    {
+      "id": "F-017",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 85,
+      "severity_calibrated": "P3",
+      "counter_evidence": "By design: scripts/nk_session_bootstrap.py:35 provides explicit --check-only for read-only mode, and preflight.py:324 sets auto_fix=not check_only; default --preflight check only cleans stale %TEMP% logs without touching repo files.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-01",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in scripts/_internal/nk_verify_engine/sarif_normalizer.py:29 (text=True without encoding='utf-8', errors='replace') and line 254 (catches only OSError/TimeoutExpired, not UnicodeDecodeError).",
+      "repro_plan": "Call _default_run_sub with a Python command printing UTF-8 bytes 0x81/0x8d on Windows cp1252 locale."
+    },
+    {
+      "id": "A-02",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:329: gitleaks hardcodes '--source .', eslint hardcodes '.', and tsc takes no file scope. Overlaps F-003.",
+      "repro_plan": "Call run_deterministic_sarif_audit(root, files=['clean.py']) with a secret or JS error elsewhere in root."
+    },
+    {
+      "id": "A-03",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:327-329: tgts falls back to ['.'] when files is None (bypassing _SKIP_DIRS/2000-file cap), mypy lacks --mypy-path/--explicit-package-bases, ruff is unconfigured, and bandit scans tests/. Overlaps F-002.",
+      "repro_plan": "Inspect _build_cli_specs output for files=None or run --run-deterministic on NK_Hub."
+    },
+    {
+      "id": "A-04",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:327: passes full absolute Path strings for up to 2000 files, exceeding Windows 32,767-char CreateProcess limit; resulting OSError is swallowed at line 254 as UNVERIFIED.",
+      "repro_plan": "Pass ~400+ files with long Windows absolute paths into _build_cli_specs/_run_cli_tool."
+    },
+    {
+      "id": "A-05",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:329: pip-audit spec literally checks 'has_man or (run_sub_fn is not None and has_py)', diverging production behavior from mocked tests.",
+      "repro_plan": "Call _build_cli_specs on a manifest-free Python dir with run_sub_fn=None vs a mock function."
+    },
+    {
+      "id": "A-06",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:168 (_parse_gitleaks), 180 (_parse_pip_audit), and 191 (_parse_eslint): non-zero rc with empty list returns ('FAIL', []) instead of ('UNVERIFIED', []).",
+      "repro_plan": "Call _parse_gitleaks(2, '[]', Path('.')), _parse_pip_audit(1, '{\"dependencies\": []}', Path('.')), and _parse_eslint(2, '[]', Path('.'))."
+    },
+    {
+      "id": "A-07",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:81,106-107: deduplicate_findings replaces the whole entry instead of merging rich properties and uses case-sensitive relative path keys.",
+      "repro_plan": "Pass a LOW finding with status=CONFIRMED_EXEC and evidence alongside a HIGH finding with same (file, line, rule_id) and no evidence."
+    },
+    {
+      "id": "A-08",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:116,118: artifactLocation.uri is raw unencoded path, startLine uses max(1, ...), and rules.setdefault freezes metadata/level to whichever finding comes first.",
+      "repro_plan": "Call build_sarif_document with file 'dir/a b#1.py' line 0 and two findings sharing rule_id 'R1' (LOW then CRITICAL)."
+    },
+    {
+      "id": "A-09",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 85,
+      "severity_calibrated": "P3",
+      "counter_evidence": "PATH-mismatch claim is false because build_sanitized_env (prover_sandbox.py:46) copies os.environ PATH verbatim. However, sarif_normalizer.py:256 genuinely discards proc.stderr, giving zero diagnostics on UNVERIFIED.",
+      "repro_plan": "Invoke _run_cli_tool with a fake run_sub_fn returning rc=2 and stderr='config error'; observe stderr is lost."
+    },
+    {
+      "id": "A-10",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Refuted by caller scripts/_internal/ast_guard_validator/dead_code_guard.py:398: find_silent_fail_open_violations unpacks 'for py_file, _pre, code in py_items:' — the 2nd element is pre-edit source (_pre), not a path. Passing '' at sarif_normalizer.py:320 is intentional and correct.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-11",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 85,
+      "severity_calibrated": "P3",
+      "counter_evidence": "First claim is mostly safe because appsec_engine.run_npm_audit_safe (lines 266-268) checks shutil.which(lock_pm) when run_sub_fn is None. Second claim is confirmed: sarif_normalizer.py:276 collapses all vulns into one synthetic HIGH NPM-AUDIT-VULN on package.json:1.",
+      "repro_plan": "Call _run_npm_audit_check with a fake ae returning high_or_critical=3 and verify collapsed HIGH finding on package.json:1."
+    },
+    {
+      "id": "A-12",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:35,47: out-of-root absolute paths that fail relative_to(root) fall through to _strip_dot_slash which calls .lstrip('/'), turning '/etc/passwd' into 'etc/passwd'.",
+      "repro_plan": "Call _norm_rel('/etc/passwd', Path('C:/repo'))."
+    },
+    {
+      "id": "A-13",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:226 (case-sensitive fn.endswith('.py')) vs line 221 (p.suffix.lower() == '.py').",
+      "repro_plan": "Create SAMPLE.PY in a temp dir and call _collect_py_files(tmp_path, None)."
+    },
+    {
+      "id": "A-14",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:285: calls ae.scan_appsec_directory(root) without filtering by the files scope parameter.",
+      "repro_plan": "Call run_deterministic_sarif_audit(root, files=['src/clean.py']) with a finding in src/other.py."
+    },
+    {
+      "id": "A-15",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:177: _parse_pip_audit hardcodes 'requirements.txt' line 1 for all vulnerabilities.",
+      "repro_plan": "Call _parse_pip_audit(1, '{\"dependencies\":[{\"name\":\"x\",\"vulns\":[{\"id\":\"CVE-1\"}]}]}', Path('.'))."
+    },
+    {
+      "id": "A-16",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:344 (early return omits tool_statuses, high/medium/low_count, truncated) and line 350 (injects non-tool key 'scope_coverage' into tool_statuses, skewing unverified_tools and M4 denominator).",
+      "repro_plan": "Call run_deterministic_sarif_audit on a missing path and inspect missing keys."
+    },
+    {
+      "id": "A-17",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in sarif_normalizer.py:140 (ruff maps all non-TRY rules incl. E999/S* to MEDIUM) and line 336 (unbounded linear penalty floors at 0.0 at 20 MEDIUM).",
+      "repro_plan": "Call _compute_score on 20 MEDIUM findings vs 22,102 findings; both yield 0.0."
+    },
+    {
+      "id": "A-18",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in prover_sandbox.py:27,95-97: substring checks reject genuine runtime-exception proofs (UnboundLocalError, FileNotFoundError, etc.) while AttributeError/KeyError/ValueError/IndexError/RuntimeError in broken repros return CONFIRMED_EXEC (which overrides disprover at lens_panel.py:263).",
+      "repro_plan": "Call _classify_exit_code(1, 'UnboundLocalError: x') vs _classify_exit_code(1, 'KeyError: missing')."
+    },
+    {
+      "id": "A-19",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in prover_sandbox.py:24,79: _BLOCKED_SYMBOLS blocks benign attribute names ('replace', 'format', 'format_map', 'write') regardless of receiver type.",
+      "repro_plan": "Call _check_repro_ast_safety(ast.parse(\"def test_x(): assert 'ab'.replace('a','c') == 'cb'\"))."
+    },
+    {
+      "id": "A-20",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in prover_sandbox.py:20-21,101: _SAFE_ENV_ALLOWLIST permits PYTHONPATH, PYTHONHOME, and NODE_PATH; _build_prover_env clears only PYTHONPATH, and sarif_normalizer.py:252 keeps all three.",
+      "repro_plan": "Call build_sanitized_env({'PYTHONPATH':'/x','PYTHONHOME':'/y','NODE_PATH':'/z'})."
+    },
+    {
+      "id": "A-21",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in prover_sandbox.py:33,37: workspace path is appended to sys.path after site-packages (shadowing risk), and _nr strips 4 chars from '\\\\?\\UNC\\...' yielding malformed 'UNC\\...' prefix.",
+      "repro_plan": "Inspect _SANDBOX_BOOTSTRAP sys.path ordering and evaluate _nr('\\\\?\\UNC\\srv\\share')."
+    },
+    {
+      "id": "A-22",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in prover_sandbox.py:59,125: _copy_tree_to_sandbox copies full root before stripping secrets, lacks try/except OSError, and fp.unlink() does not clear read-only attribute on Windows.",
+      "repro_plan": "Place a read-only dummy .pem file in a temp project_root and invoke execute_repro_test_in_sandbox on Windows."
+    },
+    {
+      "id": "A-23",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in prover_sandbox.py:153-157: empty status with confirmed=True increments confirmed without incrementing counts['CONFIRMED_EXEC'], and unknown statuses are omitted from counts.",
+      "repro_plan": "Call summarize_prover_results([{'confirmed': True}])."
+    },
+    {
+      "id": "A-24",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in prover_sandbox.py:123 (min(60.0, NaN)==60.0), line 144 (int(None) raises TypeError), and line 146 ((stdout_tail or stderr_tail)[:400] takes first 400 chars of last 2000).",
+      "repro_plan": "Evaluate max(1.0, min(60.0, float('nan'))) and pass a mock run_fn returning returncode=None."
+    },
+    {
+      "id": "A-25",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in dynamic_probes.py:190-195: _run_mutation_probe never calls builder_mutation_gate.run_mutation_gate when mutation_runner is None and always returns UNVERIFIED. Overlaps F-005.",
+      "repro_plan": "Call _run_mutation_probe(Path('.'), ['a.py'], with_mutation=True, mutation_runner=None)."
+    },
+    {
+      "id": "A-26",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in dynamic_probes.py:16,46-50: hunk parser ignores line counts so removed '-- note' ('--- note') sets new_line=None and added '++ x' ('+++ x') overwrites cur_file='x'; _DIFF_HEADER_RE does not unquote git paths.",
+      "repro_plan": "Call parse_diff_added_lines on a hunk containing '- -- comment' or '+ ++ counter' or '+++ \"b/my file.py\"'."
+    },
+    {
+      "id": "A-27",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in dynamic_probes.py:69,75-76: files missing from coverage_data (including .md/.json) count all lines as missed, and _match_coverage_entry uses case-sensitive suffix matching.",
+      "repro_plan": "Call compute_diff_coverage({'README.md': list(range(1,51)), 'app.py':[1,2]}, {'files':{'app.py':{'executed_lines':[1,2],'missing_lines':[]}}})."
+    },
+    {
+      "id": "A-28",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P3",
+      "counter_evidence": "Confirmed in dynamic_probes.py:87 (overwrites duplicate normalized keys), 136 (ast.walk catches nested Return), 149 (case-sensitive '.py'), 161 (includes AsyncFunctionDef), and 165 (caps at 50).",
+      "repro_plan": "Call _norm_added_map({'./a.py': [1, 2], 'a.py': [10]})."
+    },
+    {
+      "id": "A-29",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in dynamic_probes.py:187-189: mutation_runner rate has no numeric/scale validation (0..1 vs 0..100) and error/reason is discarded when total_mutants <= 0.",
+      "repro_plan": "Call _run_mutation_probe with mutation_runner returning {'total_mutants': 5, 'kill_rate': 80.0} vs 0.8."
+    },
+    {
+      "id": "A-30",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in lens_panel.py:261-264: real mypy union-attr error because isinstance(pr, Mapping) is inside ternary line 262. Recalibrated P2 (runtime-safe) and overlaps F-006.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-31",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P1",
+      "counter_evidence": "Confirmed in lens_panel.py:248,275-291: when disprover returns status='DISPROVED' with confidence < threshold, line 248 skips memories.md and _apply_disprover_decision falls through line 284 to line 287, promoting it to VERIFIED_STATIC using the candidate's own confidence.",
+      "repro_plan": "Call filter_and_score_findings([{'id':'F1','severity':'P1','confidence':95}], [{'id':'F1','status':'DISPROVED','confidence':50}])."
+    },
+    {
+      "id": "A-32",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in lens_panel.py:319: fp_rate divides len(rejected) (all rejection reasons including low_priority_nit) by len(candidates) instead of only disprover_falsified.",
+      "repro_plan": "Call filter_and_score_findings with 9 P3 nits and 1 P1 VERIFIED_STATIC and empty disprover_verdicts; observe rate=0.9."
+    },
+    {
+      "id": "A-33",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in lens_panel.py:189: float <= 1.0 is scaled by 100 while int 1 stays 1.0 (_norm_conf(1.0)==100.0 vs _norm_conf(1)==1.0).",
+      "repro_plan": "Compare _norm_conf(1) and _norm_conf(1.0)."
+    },
+    {
+      "id": "A-34",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in lens_panel.py:196 (substring scope match: 'auth.py' matches 'src/oauth.py'), 204 ('command' in _INJ_MARKERS), 212 (blocks valid shell=False exclusion), and 199/228 (tiny Italian-only stopwords). Also note memories.md FP-003 lacks an explicit untrusted-argv caveat.",
+      "repro_plan": "Call _pattern_matches('subprocess shell=false', 'subprocess command list shell=False', explicit_match=True) and _scope_matches('auth.py', 'src/oauth.py')."
+    },
+    {
+      "id": "A-35",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 95,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Confirmed in lens_panel.py:59 (non-git diff splits mid-hunk on '-- ' followed by '++ '), line 47 (space-splitting diff --git label breaks quoted paths), and line 105 (emits non-standard '[cont]' hunk header).",
+      "repro_plan": "Pass a non-git unified diff replacing '-- old' with '++ new' to _split_file_blocks/slice_unified_diff."
+    }
+  ]
+}

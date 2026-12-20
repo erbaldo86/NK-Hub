@@ -8,22 +8,23 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
-from _internal.nk_hook_gate import expand_temp_env_vars
+from _internal.nk_hook_gate import _env_flag_takes_value, _is_env_assign_tok, _is_shell_meta_tok, expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
     _ARCHIVE_EXTRACT_RE, _CMD_C_WRAPPER_RE, _CMD_WORD_WRITE_RE, _CMD_WRITE_INDICATORS, _DYNAMIC_PS_EXEC_RE,
     _ENCODED_CMD_RE, _HUB_ROOT, _OUTPUT_FLAG_NAMES, _PROD_DIR_PREFIXES, _PROTECTED_DIR_CMD_RE,
     _PROTECTED_FILE_EXTS, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _PS_COMMAND_WRAPPER_RE,
     _PS_FLAGS_WITH_ARG, _PY_CM_FLAG_RE, _UNSTAGE_CODE_DIR_CMD_RE, _WORKSPACE_ROOT,
-    _consume_here_string_raw, _strip_wrapping_quotes,
+    _consume_here_string_raw, _is_ps_value_flag, _strip_wrapping_quotes,
 )
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata,
-    _is_nk_proget_locale_target, _is_nk_proget_online_target, _is_protected_local_appdata_nk_path,
-    _is_safe_redirection_target, _is_safe_temp_marker_path, _is_valid_staging_path, _resolve_target_path,
+    _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
+    _is_protected_local_appdata_nk_path, _is_safe_redirection_target, _is_safe_temp_marker_path,
+    _is_valid_staging_path, _resolve_target_path,
 )
 from _internal.nk_hook_gate.shell_tokenize import (
-    _deobfuscate_ps_backticks, _extract_balanced_parens, _has_unquoted_ps_backtick_obfuscation,
-    _norm_cmd_verb, _split_shell_segments, _split_top_level_args, _tokenize_shell_tokens,
+    _advance_ps_nested_span, _deobfuscate_ps_backticks, _extract_balanced_parens, _has_unquoted_ps_backtick_obfuscation,
+    _norm_cmd_verb, _skip_ps_code_atom, _split_shell_segments, _split_top_level_args, _tokenize_shell_tokens,
     _unwrap_shell_subcommands, _unwrap_shell_subcommands_ex,
 )
 
@@ -34,104 +35,255 @@ _SKIP_PFX_FLAGS_OUTPUT = ("-pattern:", "-pattern=", "-path:", "-path=", "-litera
 _ARCHIVE_VERBS = frozenset(("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive"))
 _ARCHIVE_CMD_SPLIT_RE = re.compile(r"([a-z0-9_.-]+)$", re.IGNORECASE)
 _PY_VERBS_SET = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
+_PY_VER_VERB_RE = re.compile(r"^python(?:w)?[23](?:\.\d+t?)?w?$")
 _INTERPRETER_VERBS = _PY_VERBS_SET | frozenset(("powershell", "pwsh", "cmd"))
 _PYTHON_VERBS = _PY_VERBS_SET
+
+
+def _is_python_verb(v: str) -> bool:
+    return v in _PY_VERBS_SET or bool(_PY_VER_VERB_RE.match(v))
+
+
+def _norm_exec_verb(tok: str) -> str:
+    v = _norm_cmd_verb(tok)
+    return v[:-4] if v.endswith((".cmd", ".bat")) else v
+
+
+def _skip_env_flags(words: List[str], idx: int) -> int:
+    n = len(words)
+    while 0 <= idx < n:
+        wl = words[idx].lower()
+        if wl == "--":
+            return idx + 1
+        if _env_flag_takes_value(wl):
+            idx += 2
+        elif wl.startswith("-") or _is_env_assign_tok(words[idx]):
+            idx += 1
+        else:
+            return idx
+    return idx
+
+
+def _advance_shell_wrapper_idx(words: List[str], idx: int = 0) -> int:
+    n = len(words)
+    while 0 <= idx < n:
+        w = words[idx]
+        if _norm_exec_verb(w) == "env":
+            idx = _skip_env_flags(words, idx + 1)
+        elif _is_shell_meta_tok(w) or _is_env_assign_tok(w):
+            idx += 1
+        else:
+            break
+    return idx
+
+
 _SCRIPT_EXTS = frozenset((".py", ".ps1", ".bat", ".cmd", ".vbs", ".js"))
 _PY_FLAGS_WITH_ARG = frozenset(("-w", "-x", "--check-hash-based-pycs"))
 _CORE_SCRIPT_BASENAMES = frozenset(("win32_2pc_engine.py", "nk_hook_gate.py", "nk_session_bootstrap.py", "vibe_sprint_router.py", "ast_guard_validator.py", "nk_session_handoff.py"))
+_CABINA_SAFE_CORE_SCRIPTS = frozenset(("cabina.py", "cabina_sweep.py", "cabina_l0.py", "cabina_l0_lint.py"))
 _PY_ALLOWED_M_MODULES = frozenset(("pytest", "ruff", "mypy", "json.tool", "py_compile", "venv"))
 _PY_M_SPLIT_RE = re.compile(r"^-[bdeiopqrsuvx]*m(.*)$", re.IGNORECASE)
 _PS_SCRIPT_PROTECTED_RE = re.compile(r"(?:scripts|\.agents|nk_genome|schemas|tests|src_app|oracle_lock|quality_baseline|patch_notes|commit_train|tensor_sessions|nk\s+proget|appdata[/\\]+local[/\\]+nk_(?:hub|holdout)|%localappdata%|env:localappdata)", re.IGNORECASE)
+_REDIR_DUP_RE = re.compile(r"&(?:\d+|-)(?=$|[\s;|&)}])")
 
 
-def _step_redir_quote_or_hs(cmd_str: str, idx: int, n: int, in_single: bool, in_double: bool) -> tuple[bool, int, bool, bool]:
+def _maybe_advance_ps_subexpr(cmd_str: str, idx: int, n: int, aggressive_hash: bool = False) -> Optional[int]:
+    if cmd_str[idx] == "$" and idx + 1 < n and cmd_str[idx + 1] == "(":
+        return _advance_ps_nested_span(cmd_str, idx + 1, n, "(", aggressive_hash)
+    return None
+
+
+def _step_redir_in_double(cmd_str: str, idx: int, n: int, aggressive_hash: bool = False) -> tuple[bool, int, bool, bool]:
+    ch = cmd_str[idx]
+    if (ch == "\\" and idx + 1 < n and cmd_str[idx + 1] in ('"', "\\")) or (ch == "`" and idx + 1 < n):
+        return True, idx + 2, False, True
+    if (sub_end := _maybe_advance_ps_subexpr(cmd_str, idx, n, aggressive_hash)) is not None:
+        return True, sub_end, False, True
+    return True, idx + 1, False, ch != '"'
+
+
+def _step_redir_quote_or_hs(cmd_str: str, idx: int, n: int, in_single: bool, in_double: bool, aggressive_hash: bool = False) -> tuple[bool, int, bool, bool]:
     ch = cmd_str[idx]
     if in_single:
         if ch == "'" and idx + 1 < n and cmd_str[idx + 1] == "'":
             return True, idx + 2, True, False
         return True, idx + 1, ch != "'", False
     if in_double:
-        if (ch == "\\" and idx + 1 < n and cmd_str[idx + 1] in ('"', "\\")) or (ch == "`" and idx + 1 < n):
-            return True, idx + 2, False, True
-        return True, idx + 1, False, ch != '"'
-    if ch == "@" and (hs_end := _consume_here_string_raw(cmd_str, idx, n)) is not None:
+        return _step_redir_in_double(cmd_str, idx, n, aggressive_hash)
+    if ch == "\\" and idx + 1 < n and cmd_str[idx + 1] in ("'", '"', "\\"):
+        return True, idx + 2, False, False
+    if ch == "@" and (hs_end := _consume_here_string_raw(cmd_str, idx, n, aggressive_hash)) is not None:
         return True, hs_end, False, False
     if ch in ("'", '"'):
         return True, idx + 1, ch == "'", ch == '"'
     return False, idx, False, False
 
 
-def _extract_redirection_targets_single(cmd_str: str) -> List[str]:
+def _step_redir_dquote_tok(cmd_str: str, j: int, n: int, tok_chars: List[str], ps_mode: bool, aggressive_hash: bool) -> Tuple[int, str]:
+    c = cmd_str[j]
+    if ps_mode:
+        if c == "`" and j + 1 < n:
+            tok_chars.append(cmd_str[j : j + 2])
+            return j + 2, '"'
+        if c == '"' and j + 1 < n and cmd_str[j + 1] == '"':
+            tok_chars.append('"')
+            return j + 2, '"'
+    elif c == "\\" and j + 1 < n and cmd_str[j + 1] in ('"', "\\"):
+        tok_chars.append(cmd_str[j + 1])
+        return j + 2, '"'
+    if (sub_end := _maybe_advance_ps_subexpr(cmd_str, j, n, aggressive_hash)) is not None:
+        tok_chars.append(cmd_str[j:sub_end])
+        return sub_end, '"'
+    if c == '"':
+        return j + 1, ""
+    tok_chars.append(c)
+    return j + 1, '"'
+
+
+def _step_redir_quoted_tok(cmd_str: str, j: int, n: int, q_char: str, tok_chars: List[str], ps_mode: bool = False, aggressive_hash: bool = False) -> Tuple[int, str]:
+    if q_char == '"':
+        return _step_redir_dquote_tok(cmd_str, j, n, tok_chars, ps_mode, aggressive_hash)
+    c = cmd_str[j]
+    if ps_mode and c == "'" and j + 1 < n and cmd_str[j + 1] == "'":
+        tok_chars.append("'")
+        return j + 2, "'"
+    if c == "'":
+        return j + 1, ""
+    tok_chars.append(c)
+    return j + 1, q_char
+
+
+def _step_redir_plain_tok(cmd_str: str, j: int, n: int, tok_chars: List[str], aggressive_hash: bool = False) -> Tuple[bool, int, str]:
+    c = cmd_str[j]
+    if (sub_end := _maybe_advance_ps_subexpr(cmd_str, j, n, aggressive_hash)) is not None:
+        tok_chars.append(cmd_str[j:sub_end])
+        return False, sub_end, ""
+    if c in ("'", '"'):
+        return False, j + 1, c
+    if c in (" ", "\t", ";", "|", "&", "\n", "\r", "(", ")", "}", "<", ">"):
+        return True, j, ""
+    tok_chars.append(c)
+    return False, j + 1, ""
+
+
+def _read_ps_leading_redir_tok(cmd_str: str, j: int, n: int, aggressive_hash: bool) -> Optional[Tuple[str, int]]:
+    ch = cmd_str[j]
+    if ch in ("'", '"'):
+        tok_chars: List[str] = []
+        q_char, k = ch, j + 1
+        while k < n and q_char:
+            k, q_char = _step_redir_quoted_tok(cmd_str, k, n, q_char, tok_chars, True, aggressive_hash)
+        return ("".join(tok_chars).strip() or "__empty_redirect__"), k
+    if (sub_end := _maybe_advance_ps_subexpr(cmd_str, j, n, aggressive_hash)) is not None:
+        return cmd_str[j:sub_end], sub_end
+    if ch == "(":
+        return "__empty_redirect__", _advance_ps_nested_span(cmd_str, j, n, "(", aggressive_hash)
+    if ch == "@" and j + 1 < n and cmd_str[j + 1] == "(":
+        return "__empty_redirect__", _advance_ps_nested_span(cmd_str, j + 1, n, "(", aggressive_hash)
+    return None
+
+
+def _read_redir_target_token(cmd_str: str, j: int, n: int, *, ps_mode: bool = False, aggressive_hash: bool = False) -> Tuple[str, int]:
+    if ps_mode and j < n and (lead := _read_ps_leading_redir_tok(cmd_str, j, n, aggressive_hash)) is not None:
+        return lead
+    tok_chars: List[str] = []
+    q_char = ""
+    while j < n:
+        if q_char:
+            j, q_char = _step_redir_quoted_tok(cmd_str, j, n, q_char, tok_chars, ps_mode, aggressive_hash)
+            continue
+        stop, j, q_char = _step_redir_plain_tok(cmd_str, j, n, tok_chars, aggressive_hash)
+        if stop:
+            break
+    return ("".join(tok_chars).strip() or "__empty_redirect__"), j
+
+
+def _match_redir_op_and_target_start(cmd_str: str, idx: int, n: int) -> Tuple[Optional[int], int]:
+    if (cmd_str[idx - 1] if idx > 0 else "") in ("-", "="):
+        return None, idx + 1
+    op_end = idx + 2 if (idx + 1 < n and cmd_str[idx + 1] == ">") else idx + 1
+    if op_end < n and cmd_str[op_end] == "=":
+        return None, op_end + 1
+    if op_end == idx + 1 and op_end < n and cmd_str[op_end] == "&":
+        if (m_dup := _REDIR_DUP_RE.match(cmd_str, op_end)) is not None:
+            return None, op_end + len(m_dup.group(0))
+    j = op_end
+    while j < n and cmd_str[j] in (" ", "\t"):
+        j += 1
+    if j >= n or cmd_str[j] in (";", "|", "&", "\n", "\r", ")", "}", "<", ">"):
+        return -1, j
+    return j, j
+
+
+def _extract_redirection_targets_single(cmd_str: str, aggressive_hash: bool = False) -> List[str]:
     """Estrae i target effettivi dopo > o >> ignorando 2>&1, 1>&2, >&2 e operatori >=, =>, ->."""
     if ">" not in cmd_str:
         return []
     targets: List[str] = []
-    in_single = False
-    in_double = False
-    idx = 0
-    n = len(cmd_str)
+    in_single, in_double, idx, n = False, False, 0, len(cmd_str)
     while idx < n:
-        handled, idx, in_single, in_double = _step_redir_quote_or_hs(cmd_str, idx, n, in_single, in_double)
+        handled, idx, in_single, in_double = _step_redir_quote_or_hs(cmd_str, idx, n, in_single, in_double, aggressive_hash)
         if handled:
             continue
-        ch = cmd_str[idx]
-        if ch == ">":
-            prev_ch = cmd_str[idx - 1] if idx > 0 else ""
-            if prev_ch in ("-", "="):
-                idx += 1
+        if cmd_str[idx] == ">":
+            t_start, nxt = _match_redir_op_and_target_start(cmd_str, idx, n)
+            if t_start is None:
+                idx = nxt
                 continue
-            op_end = idx + 2 if (idx + 1 < n and cmd_str[idx + 1] == ">") else idx + 1
-            if op_end < n and cmd_str[op_end] == "=":
-                idx = op_end + 1
-                continue
-            if op_end == idx + 1 and op_end < n and cmd_str[op_end] == "&":
-                m_dup = re.match(r"^&(?:\d+|-)(?=$|[\s;|&)])", cmd_str[op_end:])
-                if m_dup:
-                    idx = op_end + len(m_dup.group(0))
-                    continue
-            j = op_end
-            while j < n and cmd_str[j] in (" ", "\t"):
-                j += 1
-            if j >= n or cmd_str[j] in (";", "|", "&", "\n", "\r", ")", "<", ">"):
+            if t_start == -1:
                 targets.append("__empty_redirect__")
-                idx = j
+                idx = nxt
                 continue
-            tok_chars: List[str] = []
-            q_char = ""
-            while j < n:
-                c = cmd_str[j]
-                if q_char:
-                    if q_char == '"' and c == "\\" and j + 1 < n and cmd_str[j + 1] == '"':
-                        tok_chars.append(cmd_str[j + 1])
-                        j += 2
-                        continue
-                    if c == q_char:
-                        q_char = ""
-                        j += 1
-                        continue
-                    tok_chars.append(c)
-                    j += 1
-                    continue
-                if c in ("'", '"'):
-                    q_char = c
-                    j += 1
-                    continue
-                if c in (" ", "\t", ";", "|", "&", "\n", "\r", "(", ")", "<", ">"):
-                    break
-                tok_chars.append(c)
-                j += 1
-            targets.append("".join(tok_chars).strip() or "__empty_redirect__")
-            idx = j
+            tok, idx = _read_redir_target_token(cmd_str, t_start, n, aggressive_hash=aggressive_hash)
+            targets.append(tok)
             continue
         idx += 1
     return targets
 
 
+def _extract_ps_redirection_targets_single(cmd_str: str, aggressive_hash: bool = False) -> List[str]:
+    """Estrae i target di redirezione con semantica PowerShell (commenti #/<#, `\", \"\", \\ letterale)."""
+    if ">" not in cmd_str:
+        return []
+    targets: List[str] = []
+    idx, n = 0, len(cmd_str)
+    while idx < n:
+        if (atom_end := _skip_ps_code_atom(cmd_str, idx, n, aggressive_hash)) is not None:
+            idx = atom_end
+            continue
+        if cmd_str[idx] == ">":
+            t_start, nxt = _match_redir_op_and_target_start(cmd_str, idx, n)
+            if t_start is None:
+                idx = nxt
+                continue
+            if t_start == -1:
+                targets.append("__empty_redirect__")
+                idx = nxt
+                continue
+            tok, idx = _read_redir_target_token(cmd_str, t_start, n, ps_mode=True, aggressive_hash=aggressive_hash)
+            targets.append(tok)
+            continue
+        idx += 1
+    return targets
+
+
+def _collect_redir_targets_all_modes(text: str, out: List[str], seen: set[str]) -> None:
+    aggs = (False, True) if "#" in text else (False,)
+    batches = [_extract_ps_redirection_targets_single(text, a) for a in aggs] + [_extract_redirection_targets_single(text, a) for a in aggs]
+    for batch in batches:
+        for tok in batch:
+            if tok not in seen:
+                seen.add(tok)
+                out.append(tok)
+
+
 def _extract_redirection_targets(cmd_str: str) -> List[str]:
     """Raccoglie i target di redirezione dal comando principale e dai wrapper shell annidati."""
-    targets = _extract_redirection_targets_single(cmd_str)
+    targets: List[str] = []
+    seen: set[str] = set()
+    _collect_redir_targets_all_modes(cmd_str, targets, seen)
     for sub in _unwrap_shell_subcommands(cmd_str):
-        targets.extend(_extract_redirection_targets_single(sub))
+        _collect_redir_targets_all_modes(sub, targets, seen)
     return targets
 
 
@@ -197,11 +349,13 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
     if not tokens:
         return []
     words = [u for _, u, _ in tokens]
-    first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
-    v0 = _norm_cmd_verb(words[first_idx])
+    first_idx = _advance_shell_wrapper_idx(words, 0)
+    if first_idx >= len(words):
+        return []
+    v0 = _norm_exec_verb(words[first_idx])
     if v0 in ("select-string", "sls"):
         return []
-    is_python, is_pytest = v0 in _PY_VERBS_SET, _seg_is_pytest_invocation(words, first_idx, v0)
+    is_python, is_pytest = _is_python_verb(v0), _seg_is_pytest_invocation(words, first_idx, v0)
     out: List[str] = []
     i, n = first_idx + 1, len(words)
     while 0 <= i < n:
@@ -264,8 +418,10 @@ def _extract_archive_targets_segment(seg: str) -> List[str]:
     if not tokens:
         return []
     words = [u for _, u, _ in tokens]
-    first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
-    v0 = _norm_cmd_verb(words[first_idx])
+    first_idx = _advance_shell_wrapper_idx(words, 0)
+    if first_idx >= len(words):
+        return []
+    v0 = _norm_exec_verb(words[first_idx])
     if v0 in _RO_SEARCH_ARCHIVE_EXEMPT:
         return []
     if "unpack_archive(" in seg.lower():
@@ -393,16 +549,43 @@ def _find_py_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
     return None
 
 
+def _is_ps_file_flag_name(flag_low: str) -> bool:
+    return len(flag_low) >= 2 and flag_low[0] in ("-", "/") and "-file".startswith("-" + flag_low[1:])
+
+
+def _extract_ps_inline_file_tok(word: str) -> Optional[str]:
+    wl = word.lower()
+    for sep in (":", "="):
+        if sep in wl:
+            head = wl.split(sep, 1)[0]
+            if _is_ps_file_flag_name(head):
+                return word.split(sep, 1)[1]
+    return None
+
+
+def _script_tok_at(words: List[str], s_idx: int, v0: str) -> str:
+    tok = words[s_idx]
+    if v0 in ("powershell", "pwsh") and (inline_f := _extract_ps_inline_file_tok(tok)) is not None:
+        return inline_f
+    return tok
+
+
+def _is_ps_cmd_or_enc_flag(wl: str) -> bool:
+    return wl in ("-c", "-command", "-encodedcommand", "-enc", "-ec") or wl.startswith(("-c:", "-command:", "/c:", "/command:"))
+
+
 def _find_ps_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
     while i < n:
         wl = words[i].lower()
-        if wl in ("-c", "-command", "-encodedcommand", "-enc", "-ec"):
+        if _is_ps_cmd_or_enc_flag(wl):
             return None
-        if wl in ("-file", "-f"):
+        if _extract_ps_inline_file_tok(words[i]) is not None:
+            return i
+        if _is_ps_file_flag_name(wl):
             return i + 1 if i + 1 < n else None
-        if wl in _PS_FLAGS_WITH_ARG:
+        if _is_ps_value_flag(wl):
             i += 2
-        elif wl.startswith("-"):
+        elif wl.startswith(("-", "/")):
             i += 1
         else:
             return i
@@ -421,7 +604,7 @@ def _find_cmd_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
 def _find_invoked_script_index(words: List[str], first_idx: int, v0: str) -> Optional[int]:
     """Individua l'indice dello script invocato dall'interprete ignorando i soli flag dell'interprete."""
     i, n = first_idx + 1, len(words)
-    if v0 in _PYTHON_VERBS:
+    if _is_python_verb(v0):
         return _find_py_script_idx(words, i, n)
     if v0 in ("powershell", "pwsh"):
         return _find_ps_script_idx(words, i, n)
@@ -455,6 +638,22 @@ def _is_python_m_targeting_protected(words: List[str], first_idx: int, project_r
     return mod_name not in _PY_ALLOWED_M_MODULES or any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(arg_start, len(words)))
 
 
+def _is_cabina_core_script_tok(tok: str, project_root: Path) -> bool:
+    cand = _resolve_target_path(expand_temp_env_vars(_strip_wrapping_quotes(tok).strip()), project_root)
+    return cand.parent == _canonical_path(project_root) and cand.name.lower() in _CABINA_SAFE_CORE_SCRIPTS
+
+
+def _is_cabina_unsafe_interpreter_seg(words: List[str], first_idx: int, v0: str, project_root: Path) -> bool:
+    if not _is_cabina_workspace_root(project_root):
+        return False
+    if _is_python_verb(v0) and _extract_python_m_target(words, first_idx) is not None:
+        return True
+    s_idx = _find_invoked_script_index(words, first_idx, v0)
+    if s_idx is None or s_idx >= len(words):
+        return False
+    return not (_is_python_verb(v0) and _is_cabina_core_script_tok(words[s_idx], project_root))
+
+
 def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> bool:
     """Ispeziona il contenuto di script .ps1/.bat/.cmd in Temp/scratch in fail-closed se protetti (EX-03)."""
     from _internal.nk_hook_gate.shell_write_detector import _has_inline_governance_env_tampering
@@ -477,7 +676,7 @@ def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> 
 def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
     if "/nk_sandbox_" not in tok_low and ("/scripts/" in tok_low or os.path.basename(tok_low) in _CORE_SCRIPT_BASENAMES or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()):
         return True
-    if v0 in _PYTHON_VERBS:
+    if _is_python_verb(v0):
         return (inspect_py_fn(cleaned_tok, project_root, conv_id=conv_id) if conv_id else inspect_py_fn(cleaned_tok, project_root)) is not None
     return os.path.splitext(tok_low)[1] in (".ps1", ".bat", ".cmd") and _inspect_temp_shell_script_content(cleaned_tok, project_root)
 
@@ -487,28 +686,43 @@ def _resolve_interpreter_seg(seg: str) -> Optional[Tuple[List[str], int, str]]:
     if not tokens or len(tokens) < 2:
         return None
     words = [u for _, u, _ in tokens]
-    first_idx = 1 if len(words) > 1 and words[0] == "&" else 0
+    first_idx = _advance_shell_wrapper_idx(words, 0)
     if first_idx >= len(words):
         return None
-    v0 = _norm_cmd_verb(words[first_idx])
-    return (words, first_idx, v0) if v0 in _INTERPRETER_VERBS else None
+    v0 = _norm_exec_verb(words[first_idx])
+    if v0 == ".":
+        return (words, first_idx, "powershell")
+    return (words, first_idx, v0) if (v0 in _INTERPRETER_VERBS or _is_python_verb(v0)) else None
+
+
+def _is_seg_unsafe_script_or_m(words: List[str], first_idx: int, v0: str, project_root: Path) -> bool:
+    if _is_cabina_unsafe_interpreter_seg(words, first_idx, v0, project_root):
+        return True
+    return _is_python_verb(v0) and _is_python_m_targeting_protected(words, first_idx, project_root)
+
+
+def _resolve_temp_script_tok(words: List[str], script_idx: Optional[int], v0: str) -> Optional[str]:
+    if script_idx is None or script_idx >= len(words):
+        return None
+    raw_tok = _script_tok_at(words, script_idx, v0)
+    return raw_tok if _is_temp_or_scratch_script_token(raw_tok) else None
 
 
 def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
     if (resolved := _resolve_interpreter_seg(seg)) is None:
         return False
     words, first_idx, v0 = resolved
-    if v0 in _PYTHON_VERBS and _is_python_m_targeting_protected(words, first_idx, project_root):
+    if _is_seg_unsafe_script_or_m(words, first_idx, v0, project_root):
         return True
     script_idx = _find_invoked_script_index(words, first_idx, v0)
-    if script_idx is None or script_idx >= len(words) or not _is_temp_or_scratch_script_token(words[script_idx]):
+    if (raw_script_tok := _resolve_temp_script_tok(words, script_idx, v0)) is None:
         return False
-    cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(words[script_idx]).strip())
+    cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(raw_script_tok).strip())
     tok_low = cleaned_tok.replace("\\", "/").lower()
     if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn, conv_id=conv_id):
         return True
     ext = os.path.splitext(tok_low)[1]
-    if v0 not in _PYTHON_VERBS and ext and ext not in _SCRIPT_EXTS:
+    if not _is_python_verb(v0) and ext and ext not in _SCRIPT_EXTS:
         return False
     return any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(first_idx + 1, len(words)) if idx_w != script_idx)
 

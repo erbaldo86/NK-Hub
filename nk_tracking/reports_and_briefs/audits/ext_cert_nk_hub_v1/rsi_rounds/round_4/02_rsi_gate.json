@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "status": "PASS",
+  "g_hard": 1,
+  "q_v2": 100.0,
+  "measured_components": [
+    "adr_invariants",
+    "ast_guard",
+    "oracle_governance_locks"
+  ],
+  "unmeasured_components": [],
+  "failed_components": [],
+  "details": {
+    "adr_invariants": {
+      "violations": 0,
+      "items": []
+    },
+    "ast_guard": {
+      "files_checked": 32,
+      "violations": 0,
+      "items": []
+    },
+    "oracle_governance_locks": {
+      "errors": []
+    }
+  }
+}

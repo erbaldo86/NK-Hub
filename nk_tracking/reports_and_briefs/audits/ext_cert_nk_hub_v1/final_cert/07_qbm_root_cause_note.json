@@ -1,0 +1,19 @@
+{
+  "finding_refs": ["FC-A-03", "FC-B-01"],
+  "previous_overlay_mode_failure": "unit_tests_pass_pct 99.91% / failed_tests=1 when running --overlay-staging against un-synced HUB.",
+  "root_cause": "NOT a flaky test: tests/test_kernel_e2e_smoke_integration.py::test_e2e_smoke_registry_and_grid_manifest_live failed in un-synced HUB overlay because nk_genome/nk_registry_manifest.json and nk_genome/shards/DOM-*.json are leased to cabina_remed_r1 (strict NO-TOUCH) until post-promotion `nk_session_handoff.py --sync-registry` runs.",
+  "verification_mode": "Executed inside synced MIRROR where quality_baseline.json is byte-identical to prod HUB and --sync-registry has run, matching the exact post-promotion code state (note: MIRROR locks are not refrozen pre-promotion, so oracle_lock_integrity mismatches appear exclusively in MIRROR while production locks remain 3/3 VERIFIED in 01_prod_integrity.json).",
+  "post_sync_qbm_tests": {
+    "unit_tests_total": 1100,
+    "unit_tests_passed": 1100,
+    "failed_tests": 0
+  },
+  "post_sync_coverage": {
+    "statement_coverage_pct": 92.41,
+    "true_branch_coverage_pct": 86.21,
+    "combined_coverage_pct": 90.62,
+    "non_lock_regressions": []
+  },
+  "expected_pre_promotion_mirror_lock_mismatches": 10,
+  "post_promotion_note": "After live 2PC promotion refreezes oracle_lock.json and governance_lock.json and `nk_session_handoff.py --sync-registry` runs, re-run `quality_baseline_manager.py check --live --with-coverage` live on NK_Hub to confirm unconditional PASS."
+}

@@ -1,0 +1,253 @@
+rules:
+  - id: nk-py-sqli-fstring
+    languages: [python]
+    severity: ERROR
+    message: "Possibile SQL injection via f-string in query eseguita."
+    metadata:
+      category: security
+      subcategory: injection
+    patterns:
+      - pattern-either:
+          - pattern: $CURSOR.execute(f"...{$X}...", ...)
+          - pattern: $CURSOR.executemany(f"...{$X}...", ...)
+          - pattern: $CURSOR.executescript(f"...{$X}...", ...)
+          - pattern: $CONN.execute(f"...{$X}...", ...)
+          - pattern: sqlalchemy.text(f"...{$X}...", ...)
+      - pattern-regex: "(?is)\\b(SELECT|INSERT|UPDATE|DELETE)\\b"
+
+  - id: nk-py-sqli-concat
+    languages: [python]
+    severity: ERROR
+    message: "Possibile SQL injection via concatenazione o format di stringa."
+    metadata:
+      category: security
+      subcategory: injection
+    patterns:
+      - pattern-either:
+          - pattern: $DB.execute($Q + $ARG, ...)
+          - pattern: $DB.execute($Q % $ARG, ...)
+          - pattern: $DB.execute($Q.format(...), ...)
+          - pattern: $DB.executescript($Q + $ARG, ...)
+          - pattern: $DB.executescript($Q % $ARG, ...)
+          - pattern: $DB.executescript($Q.format(...), ...)
+          - pattern: sqlalchemy.text($Q + $ARG, ...)
+          - pattern: sqlalchemy.text($Q % $ARG, ...)
+          - pattern: sqlalchemy.text($Q.format(...), ...)
+      - metavariable-regex:
+          metavariable: $Q
+          regex: "(?is).*(SELECT|INSERT|UPDATE|DELETE)\\b.*"
+
+  - id: nk-py-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "Uso di shell=True in subprocess: rischio command injection."
+    metadata:
+      category: security
+      subcategory: command-injection
+    pattern-either:
+      - patterns:
+          - pattern: subprocess.run(..., shell=$FLAG, ...)
+          - pattern-not: subprocess.run(..., shell=False, ...)
+      - patterns:
+          - pattern: subprocess.Popen(..., shell=$FLAG, ...)
+          - pattern-not: subprocess.Popen(..., shell=False, ...)
+      - patterns:
+          - pattern: subprocess.call(..., shell=$FLAG, ...)
+          - pattern-not: subprocess.call(..., shell=False, ...)
+      - patterns:
+          - pattern: subprocess.check_call(..., shell=$FLAG, ...)
+          - pattern-not: subprocess.check_call(..., shell=False, ...)
+      - patterns:
+          - pattern: subprocess.check_output(..., shell=$FLAG, ...)
+          - pattern-not: subprocess.check_output(..., shell=False, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: asyncio.create_subprocess_shell(...)
+
+  - id: nk-py-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: "Esecuzione dinamica con eval() o exec() non consentita."
+    metadata:
+      category: security
+      subcategory: code-injection
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: builtins.eval(...)
+      - pattern: builtins.exec(...)
+
+  - id: nk-py-pickle-loads
+    languages: [python]
+    severity: ERROR
+    message: "Deserializzazione insicura con pickle/marshal/dill/cloudpickle."
+    metadata:
+      category: security
+      subcategory: deserialization
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: _pickle.load(...)
+      - pattern: _pickle.loads(...)
+      - pattern: marshal.load(...)
+      - pattern: marshal.loads(...)
+      - pattern: dill.load(...)
+      - pattern: dill.loads(...)
+      - pattern: cloudpickle.load(...)
+      - pattern: cloudpickle.loads(...)
+
+  - id: nk-py-yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: "Uso di yaml.load()/load_all()/unsafe_load() senza SafeLoader: usare yaml.safe_load()."
+    metadata:
+      category: security
+      subcategory: deserialization
+    pattern-either:
+      - pattern: yaml.unsafe_load(...)
+      - patterns:
+          - pattern: yaml.load($DATA, ...)
+          - pattern-not: yaml.load($DATA, Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load($DATA, Loader=SafeLoader, ...)
+          - pattern-not: yaml.load($DATA, Loader=yaml.CSafeLoader, ...)
+      - patterns:
+          - pattern: yaml.load_all($DATA, ...)
+          - pattern-not: yaml.load_all($DATA, Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load_all($DATA, Loader=SafeLoader, ...)
+          - pattern-not: yaml.load_all($DATA, Loader=yaml.CSafeLoader, ...)
+
+  - id: nk-py-jwt-no-verify
+    languages: [python]
+    severity: ERROR
+    message: "Verifica JWT disabilitata o algoritmo 'none' rilevato."
+    metadata:
+      category: security
+      subcategory: auth
+    pattern-either:
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.decode(..., verify=False, ...)
+      - patterns:
+          - pattern: jwt.decode(..., algorithms=$ALGS, ...)
+          - metavariable-regex:
+              metavariable: $ALGS
+              regex: "(?i).*[\"']none[\"'].*"
+
+  - id: nk-py-ssrf-unvalidated
+    languages: [python]
+    severity: WARNING
+    message: "Richiesta HTTP verso URL non letterale: verificare allowlist anti-SSRF."
+    metadata:
+      category: security
+      subcategory: ssrf
+    patterns:
+      - pattern-either:
+          - pattern: requests.get($URL, ...)
+          - pattern: requests.post($URL, ...)
+          - pattern: requests.put($URL, ...)
+          - pattern: requests.delete($URL, ...)
+          - pattern: requests.patch($URL, ...)
+          - pattern: requests.head($URL, ...)
+          - pattern: requests.options($URL, ...)
+          - pattern: requests.request($METHOD, $URL, ...)
+          - pattern: httpx.get($URL, ...)
+          - pattern: httpx.post($URL, ...)
+          - pattern: httpx.put($URL, ...)
+          - pattern: httpx.delete($URL, ...)
+          - pattern: httpx.patch($URL, ...)
+          - pattern: httpx.head($URL, ...)
+          - pattern: httpx.options($URL, ...)
+          - pattern: httpx.request($METHOD, $URL, ...)
+          - pattern: urllib.request.urlopen($URL, ...)
+          - pattern: urllib3.request($METHOD, $URL, ...)
+          - pattern: aiohttp.ClientSession(...).get($URL, ...)
+      - pattern-not: requests.get("...", ...)
+      - pattern-not: requests.post("...", ...)
+      - pattern-not: requests.put("...", ...)
+      - pattern-not: requests.delete("...", ...)
+      - pattern-not: requests.patch("...", ...)
+      - pattern-not: requests.head("...", ...)
+      - pattern-not: requests.options("...", ...)
+      - pattern-not: httpx.get("...", ...)
+      - pattern-not: httpx.post("...", ...)
+      - pattern-not: httpx.put("...", ...)
+      - pattern-not: httpx.delete("...", ...)
+      - pattern-not: httpx.patch("...", ...)
+      - pattern-not: httpx.head("...", ...)
+      - pattern-not: httpx.options("...", ...)
+      - pattern-not: requests.request($METHOD, "...", ...)
+      - pattern-not: httpx.request($METHOD, "...", ...)
+      - pattern-not: urllib.request.urlopen("...", ...)
+      - pattern-not: urllib3.request($METHOD, "...", ...)
+      - pattern-not: aiohttp.ClientSession(...).get("...", ...)
+
+  - id: nk-py-except-pass-silent
+    languages: [python]
+    severity: WARNING
+    message: "Blocco except silenzioso con pass: gestire o registrare l'errore."
+    metadata:
+      category: security
+      subcategory: error-handling
+    pattern-either:
+      - pattern: |
+          try:
+            ...
+          except Exception:
+            pass
+      - pattern: |
+          try:
+            ...
+          except Exception as $E:
+            pass
+      - pattern: |
+          try:
+            ...
+          except:
+            pass
+
+  - id: nk-jsts-dangerously-set-inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Uso di dangerouslySetInnerHTML: rischio XSS."
+    metadata:
+      category: security
+      subcategory: xss
+    pattern-either:
+      - pattern: "dangerouslySetInnerHTML={{ __html: $X }}"
+      - pattern: "dangerouslySetInnerHTML={$X}"
+
+  - id: nk-jsts-inner-html-assign
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Assegnazione diretta a innerHTML/outerHTML o insertAdjacentHTML/document.write: rischio XSS."
+    metadata:
+      category: security
+      subcategory: xss
+    pattern-either:
+      - pattern: $EL.innerHTML = $X
+      - pattern: $EL.outerHTML = $X
+      - pattern: $EL.insertAdjacentHTML($POS, $X)
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+
+  - id: nk-jsts-child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Uso di child_process.exec/execSync o shell:true in spawn/execFile: rischio command injection."
+    metadata:
+      category: security
+      subcategory: command-injection
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: require("child_process").exec(...)
+      - pattern: require("child_process").execSync(...)
+      - pattern: |
+          import { exec } from "child_process"
+          ...
+          exec(...)
+      - pattern: |
+          import { execSync } from "child_process"
+          ...
+          execSync(...)
+      - pattern: 'spawn(..., { ..., shell: true, ... })'
+      - pattern: 'execFile(..., { ..., shell: true, ... })'

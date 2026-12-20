@@ -557,17 +557,37 @@ def _emit_stop_warn_or_retry(args: Any, retry_file: Path, msg_hash: str, warn_ms
     return 0
 
 
-def _handle_cert_stop_gate(args: Any, tp_path: Optional[Path], msg: str, conv_id: str, payload: Dict[str, Any], proj_root: Path, hooks_dir: Path, retry_file: Path, q_cont_file: Path, read_fn: Any, write_fn: Any, reparse_fn: Any, shadow_fn: Any, extract_msg_fn: Any) -> Optional[Tuple[int, Optional[Path]]]:
+def _handle_cert_stop_gate(args: Any, tp_path: Optional[Path], msg: str, conv_id: str, payload: Dict[str, Any], proj_root: Path, hooks_dir: Path, retry_file: Path, q_cont_file: Path, read_fn: Any, write_fn: Any, reparse_fn: Any, shadow_fn: Any, extract_msg_fn: Any, *, is_cabina: bool = False) -> Optional[Tuple[int, Optional[Path]]]:
     import hashlib
 
     verified_ok, tp_path, msg = _verify_stop_evidence(tp_path, msg, conv_id, payload, proj_root, reparse_fn, extract_msg_fn)
     if verified_ok:
         return None
-    if _is_compact_pause_active(proj_root, conv_id, hooks_dir, read_fn):
+    if not is_cabina and _is_compact_pause_active(proj_root, conv_id, hooks_dir, read_fn):
         return _allow_stop_on_compact_pause(args, retry_file, q_cont_file, reparse_fn), tp_path
     msg_hash = hashlib.sha256(msg.encode("utf-8")).hexdigest()
     rc = _emit_stop_warn_or_retry(args, retry_file, msg_hash, "[RULE-EVIDENCE] Unverified PASS/CONVERGED_OPTIMAL claim detected.", read_fn, write_fn, reparse_fn, shadow_fn, conv_id)
     return rc, tp_path
+
+
+def _can_continue_stop_queue(is_cab: bool, args: Any, term_reason: str) -> bool:
+    return (not is_cab) and bool(args.enforce_stop) and (not args.shadow) and term_reason == "NO_TOOL_CALL"
+
+
+def _can_spawn_stop_idle(is_cab: bool, args: Any, term_reason: str, fully_idle: bool, cont_active: bool) -> bool:
+    return (not is_cab) and term_reason == "NO_TOOL_CALL" and fully_idle and (not cont_active) and (not args.shadow)
+
+
+def _is_cabina_stop_context(proj_root: Path, payload: Dict[str, Any]) -> bool:
+    from _internal.nk_hook_gate.cli_dispatch import _collect_proj_root_candidates, _resolve_cabina_cand_dir
+    from _internal.nk_hook_gate.path_safety import _is_cabina_workspace_root
+
+    if _is_cabina_workspace_root(proj_root):
+        return True
+    env_root = os.environ.get("NK_PROJECT_ROOT", "").strip()
+    if env_root and _resolve_cabina_cand_dir(env_root) is not None:
+        return True
+    return isinstance(payload, dict) and any(_resolve_cabina_cand_dir(c) is not None for c in _collect_proj_root_candidates(payload))
 
 
 def _handle_stop_evidence_cli(args: Any, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
@@ -576,6 +596,7 @@ def _handle_stop_evidence_cli(args: Any, conv_id: str, payload: Dict[str, Any], 
     from _internal.nk_hook_gate.integrity_and_fasttrack import _extract_last_planner_message
 
     proj_root, hooks_dir = _resolve_proj_root_path(args.project_root, payload), _get_hooks_temp_dir()
+    is_cab = _is_cabina_stop_context(proj_root, payload)
     retry_file, q_cont_file = hooks_dir / f"stop_retry_{conv_id}.json", hooks_dir / f"queue_cont_{conv_id}.json"
     if stdin_parse_error:
         return _emit_stop_warn_or_retry(args, retry_file, "malformed", "[RULE-EVIDENCE] Malformed JSON payload on Stop hook (fail-closed).", _read_json_safe, _write_json_atomic_safe, _is_path_reparse_point, _log_shadow_decision, conv_id)
@@ -584,14 +605,14 @@ def _handle_stop_evidence_cli(args: Any, conv_id: str, payload: Dict[str, Any], 
         return _allow_terminal_stop(args, retry_file, q_cont_file, _is_path_reparse_point)
     tp_path, msg = _prepare_stop_tp_msg(payload, conv_id, _WORKSPACE_ROOT, _SCRIPT_DIR, _is_path_reparse_point, _extract_last_planner_message)
     if _CERT_RE.search(_strip_markdown_code_spans(msg)):
-        if (cert_out := _handle_cert_stop_gate(args, tp_path, msg, conv_id, payload, proj_root, hooks_dir, retry_file, q_cont_file, _read_json_safe, _write_json_atomic_safe, _is_path_reparse_point, _log_shadow_decision, _extract_last_planner_message)) is not None:
+        if (cert_out := _handle_cert_stop_gate(args, tp_path, msg, conv_id, payload, proj_root, hooks_dir, retry_file, q_cont_file, _read_json_safe, _write_json_atomic_safe, _is_path_reparse_point, _log_shadow_decision, _extract_last_planner_message, is_cabina=is_cab)) is not None:
             return cert_out[0]
     _unlink_retry_file_safe(retry_file, _is_path_reparse_point)
-    if args.enforce_stop and not args.shadow and term_reason == "NO_TOOL_CALL":
+    if _can_continue_stop_queue(is_cab, args, term_reason):
         if (q_res := _eval_autonomous_queue_continuation(proj_root, conv_id, hooks_dir, _read_json_safe)) is not None:
             return _emit_queue_continuation_or_allow(args, q_cont_file, q_res[0], q_res[1], _read_json_safe, _write_json_atomic_safe, _is_path_reparse_point)
     _unlink_retry_file_safe(q_cont_file, _is_path_reparse_point)
-    if term_reason == "NO_TOOL_CALL" and fully_idle and not cont_active and not args.shadow:
+    if _can_spawn_stop_idle(is_cab, args, term_reason, fully_idle, cont_active):
         _flush_deferred_z2_idle(proj_root, conv_id)
         _maybe_spawn_stop_idle_checkpoint(conv_id, proj_root, tp_path, payload)
     print(json.dumps({"decision": "allow"}, ensure_ascii=True) if args.native_contract else "{}")

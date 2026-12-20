@@ -1,0 +1,89 @@
+{
+  "timestamp": "2026-12-20T11:34:50+01:00",
+  "rebased_onto_live_adr": "ADR-0048 (39cb5cbf571adf0b2f16a78ebd1d7bb0b5adef26f2b84051c22f665498ae7ba0)",
+  "new_adrs": {
+    "ADR-0049": {
+      "event_sha256": "0fe898d95c9e21c018c9b759e9696c515cc81bb12e86f109c7b0072ef8cebb9e",
+      "prev_event_sha256": "39cb5cbf571adf0b2f16a78ebd1d7bb0b5adef26f2b84051c22f665498ae7ba0"
+    },
+    "ADR-0050": {
+      "event_sha256": "859eb71b9233bee07be8af837f755d052465ce5e8815d36583e2417e40470561",
+      "prev_event_sha256": "0fe898d95c9e21c018c9b759e9696c515cc81bb12e86f109c7b0072ef8cebb9e"
+    }
+  },
+  "staging_manifest_sha256": "e4996275b05d18cce4b431e2bf641e4c17dfb37e4aef6415a7f91735170c1e8e",
+  "staging_manifest_sha256_match": true,
+  "mirror_overlaid_files": 46,
+  "mirror_sync_registry_rc": 0,
+  "mirror_deleted": true,
+  "adr_verify": {
+    "rc": 0,
+    "passed": true,
+    "chain_valid": true,
+    "count": 50,
+    "epoch8": "859eb71b",
+    "errors": [],
+    "violations": []
+  },
+  "rsi_gate": {
+    "rc": 0,
+    "passed": true,
+    "status": "PASS",
+    "g_hard": 1,
+    "q_v2": 100.0,
+    "measured_components": [
+      "adr_invariants",
+      "ast_guard",
+      "oracle_governance_locks"
+    ],
+    "unmeasured_components": [],
+    "failed_components": [],
+    "details": {
+      "adr_invariants": {
+        "violations": 0,
+        "items": []
+      },
+      "ast_guard": {
+        "files_checked": 32,
+        "violations": 0,
+        "items": []
+      },
+      "oracle_governance_locks": {
+        "errors": []
+      }
+    }
+  },
+  "ast_guard_mirror": {
+    "rc": 0,
+    "passed": true,
+    "sast_critical": 0,
+    "violations": []
+  },
+  "pytest_isolated": {
+    "rc": 0,
+    "passed": 1150,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "duration_s": 51.59,
+    "log_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_a26c31ca4e.log"
+  },
+  "calibrate": {
+    "rc": 0,
+    "metrics": {
+      "tp": 30,
+      "fp": 0,
+      "tn": 13,
+      "fn": 0,
+      "total_cases": 43,
+      "has_negatives": true,
+      "recall": 1.0,
+      "precision": 1.0,
+      "f1": 1.0,
+      "f2": 1.0,
+      "fpr": 0.0,
+      "resolution_rate": 1.0,
+      "passed_gate": true
+    }
+  }
+}

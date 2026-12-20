@@ -1,0 +1,23 @@
+{
+  "run_id": "1d8f9d6c0f",
+  "status": "PASS",
+  "success": true,
+  "exit_code": 0,
+  "timed_out": false,
+  "passed": 1100,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "xfailed": 0,
+  "deselected": 0,
+  "duration_s": 31.126,
+  "targets": [
+    "tests"
+  ],
+  "mirror_dir": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_pytest_iso_7rwo2n74\\mirror_nk_cert_r1",
+  "mirror_cleaned": true,
+  "log_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_1d8f9d6c0f.log",
+  "status_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_1d8f9d6c0f_status.json",
+  "report_file": "C:\\Users\\erbal\\AppData\\Local\\Temp\\nk_diagnostics\\pytest_iso_last_57f37b568efc.json",
+  "tail": "........................................................................ [ 54%]\n.............................................................            [100%]\n============================== warnings summary ===============================\ntests/test_g6_fast.py::test_wv3_idor_templates_and_real_sqlite_fastapi_execution\ntests/test_g6_fast.py::test_r0_fullstack_scaffold_unpatched_idor_and_appsec_smoke\n  C:\\Users\\erbal\\AppData\\Roaming\\Python\\Python314\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n133 passed, 2 warnings in 29.58s\n........................................................................ [ 91%]\n.......                                                                  [100%]\n79 passed in 27.15s\n........................................................................ [ 53%]\n...............................................................          [100%]\n135 passed in 27.34s\n........................................................................ [ 91%]\n.......                                                                  [100%]\n79 passed in 29.01s\n........................................................................ [ 47%]\n........................................................................ [ 94%]\n.........                                                                [100%]\n153 passed in 28.98s\n........................................................................ [ 96%]\n...                                                                      [100%]\n75 passed in 28.17s\n..........................................                               [100%]\n42 passed in 26.84s\n........................................................................ [ 52%]\n.................................................................        [100%]\n137 passed in 29.33s\n........................................................................ [ 48%]\n........................................................................ [ 96%]\n......                                                                   [100%]\n150 passed in 28.15s\n........................................................................ [ 61%]\n.............................................                            [100%]\n117 passed in 29.59s"
+}

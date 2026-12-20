@@ -79,11 +79,15 @@ def _match_candidate_hub_root(cand_p: Path) -> Optional[Path]:
     return None
 
 
+_STAGING_NESTED_WRITE_KEYS = frozenset(("edits", "files", "targets", "changes", "operations", "patches", "replacementchunks"))
+
+
 def _collect_proj_root_candidates(payload: Dict[str, Any]) -> list[str]:
     candidates: list[str] = []
-    ws_paths = payload.get("workspacePaths") or payload.get("workspace_paths")
-    if isinstance(ws_paths, (list, tuple)):
-        candidates.extend(item.strip() for item in ws_paths if isinstance(item, str) and item.strip())
+    for ws_key in ("workspacePaths", "workspace_paths"):
+        ws_paths = payload.get(ws_key)
+        if isinstance(ws_paths, (list, tuple)):
+            candidates.extend(item.strip() for item in ws_paths if isinstance(item, str) and item.strip())
     for key in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd"):
         if isinstance(val := payload.get(key), str) and val.strip():
             candidates.append(val.strip())
@@ -107,23 +111,59 @@ def _resolve_existing_dir(raw_c: str) -> Optional[Path]:
         return None
 
 
+def _resolve_cabina_cand_dir(raw_c: str) -> Optional[Path]:
+    from pathlib import Path
+
+    real_p = _resolve_existing_dir(raw_c)
+    if real_p is None:
+        return None
+    marker = real_p / ".cabina_control_plane"
+    if marker.is_file() and not _is_path_reparse_point(marker):
+        return Path(os.path.abspath(raw_c))
+    return None
+
+
+def _find_payload_cabina_root(payload: Optional[Dict[str, Any]]) -> Optional[Path]:
+    env_root = os.environ.get("NK_PROJECT_ROOT", "").strip()
+    if env_root and (cab_env := _resolve_cabina_cand_dir(env_root)) is not None:
+        return cab_env
+    if not isinstance(payload, dict):
+        return None
+    for raw_c in _collect_proj_root_candidates(payload):
+        if (cab_p := _resolve_cabina_cand_dir(raw_c)) is not None:
+            return cab_p
+    return None
+
+
+def _resolve_cli_or_cabina_root(cleaned_raw: str, payload: Optional[Dict[str, Any]] = None) -> Path:
+    from pathlib import Path
+
+    return _resolve_cabina_cand_dir(cleaned_raw) or _find_payload_cabina_root(payload) or Path(cleaned_raw).resolve()
+
+
+def _resolve_payload_root(payload: Dict[str, Any]) -> Optional[Path]:
+    if (cab_p := _find_payload_cabina_root(payload)) is not None:
+        return cab_p
+    cands = _collect_proj_root_candidates(payload)
+    existing_dirs: list[Path] = []
+    for raw_c in cands:
+        if (cand_p := _resolve_existing_dir(raw_c)) is None:
+            continue
+        existing_dirs.append(cand_p)
+        if (matched := _match_candidate_hub_root(cand_p)) is not None:
+            return matched
+    return existing_dirs[0] if existing_dirs else None
+
+
 def _resolve_proj_root_path(raw_root: Optional[str], payload: Optional[Dict[str, Any]] = None) -> Path:
-    """Risolve la root effettiva da CLI o da payload JSON (workspacePaths, projectRoot, cwd)."""
+    """Risolve la root effettiva da CLI o da payload JSON preservando path lessicale Cabina."""
     from pathlib import Path
 
     if (cleaned_raw := _clean_raw_root(raw_root)) is not None:
-        return Path(cleaned_raw).resolve()
-    if isinstance(payload, dict):
-        existing_dirs: list[Path] = []
-        for raw_c in _collect_proj_root_candidates(payload):
-            if (cand_p := _resolve_existing_dir(raw_c)) is None:
-                continue
-            existing_dirs.append(cand_p)
-            if (matched := _match_candidate_hub_root(cand_p)) is not None:
-                return matched
-        if existing_dirs:
-            return existing_dirs[0]
-    return Path(_WORKSPACE_ROOT)
+        return _resolve_cli_or_cabina_root(cleaned_raw, payload)
+    if isinstance(payload, dict) and (pay_root := _resolve_payload_root(payload)) is not None:
+        return pay_root
+    return _find_payload_cabina_root(None) or Path(_WORKSPACE_ROOT)
 
 
 def _format_write_gate_output(res: Dict[str, Any], native_contract: bool) -> Dict[str, Any]:
@@ -135,18 +175,39 @@ def _format_write_gate_output(res: Dict[str, Any], native_contract: bool) -> Dic
     return {"decision": str(res["decision"]), "reason": str(res["reason"])} if res.get("reason") else {"decision": str(res["decision"])}
 
 
-def _extract_single_staging_target(tool_args: Dict[str, Any]) -> Optional[str]:
-    if not isinstance(tool_args, dict) or any(isinstance(tool_args.get(k), str) and tool_args.get(k, "").strip() for k in _STAGING_CMD_KEYS):
-        return None
+_STAGING_TARGET_KEY_NORMS = frozenset(("targetfile", "path", "filepath", "absolutepath", "notebookpath", "file"))
+
+
+def _is_staging_target_key(key: Any) -> bool:
+    if not isinstance(key, str):
+        return False
+    s = key.strip()
+    return s == "target" or s.lower().replace("_", "").replace("-", "") in _STAGING_TARGET_KEY_NORMS
+
+
+def _has_nested_write_key(tool_args: Dict[str, Any]) -> bool:
+    return any(isinstance(k, str) and k.strip().lower().replace("_", "").replace("-", "") in _STAGING_NESTED_WRITE_KEYS for k in tool_args)
+
+
+def _collect_staging_targets(tool_args: Dict[str, Any]) -> Optional[list[str]]:
     found: list[str] = []
-    for key in _STAGING_TARGET_KEYS:
-        if (val := tool_args.get(key)) is None:
+    for key, val in tool_args.items():
+        if not _is_staging_target_key(key) or val is None:
             continue
         if not isinstance(val, str) or (val and val != val.strip()):
             return None
         if val:
             found.append(val)
-    if len(set(found)) != 1:
+    return found
+
+
+def _extract_single_staging_target(tool_args: Dict[str, Any]) -> Optional[str]:
+    if not isinstance(tool_args, dict) or _has_nested_write_key(tool_args):
+        return None
+    if any(isinstance(tool_args.get(k), str) and tool_args.get(k, "").strip() for k in _STAGING_CMD_KEYS):
+        return None
+    found = _collect_staging_targets(tool_args)
+    if found is None or len(set(found)) != 1:
         return None
     raw_path = found[0]
     raw_low = raw_path.lower()
@@ -200,6 +261,17 @@ def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
     return lane_id if os.path.normcase(common) == os.path.normcase(lane_real) else None
 
 
+def _should_bail_fast_staging(hub_root: Path, conv_id: str, payload: Optional[Dict[str, Any]] = None) -> bool:
+    from _internal.nk_hook_gate.night_policy import resolve_night_context
+    from _internal.nk_hook_gate.path_safety import _is_cabina_workspace_root
+    from _internal.nk_hook_gate.pregate_fast import has_stop_queue_sentinel
+
+    if _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None:
+        return True
+    is_night, _, _ = resolve_night_context(hub_root, conv_id)
+    return bool(is_night and has_stop_queue_sentinel(str(hub_root)))
+
+
 def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str = "") -> Optional[str]:
     if args.shadow or args.target or args.command or args.content:
         return None
@@ -210,11 +282,7 @@ def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, A
     if raw_path is None or _is_unsafe_staging_raw_path(raw_path):
         return None
     hub_root = _resolve_proj_root_path(args.project_root, payload)
-    from _internal.nk_hook_gate.night_policy import resolve_night_context
-    from _internal.nk_hook_gate.pregate_fast import has_stop_queue_sentinel
-
-    is_night, _, _ = resolve_night_context(hub_root, conv_id)
-    if is_night and has_stop_queue_sentinel(str(hub_root)):
+    if _should_bail_fast_staging(hub_root, conv_id, payload):
         return None
     cand = raw_path if os.path.isabs(raw_path) else os.path.join(str(hub_root), raw_path)
     if (lane_id := _resolve_verified_staging_lane(cand, hub_root)) is None:

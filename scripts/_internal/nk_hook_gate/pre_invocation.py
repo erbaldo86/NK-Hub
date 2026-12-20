@@ -8,6 +8,7 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.transcript_guards import is_logical_step_record  # noqa: F401
+from _internal.nk_hook_gate.cabina_l0_nudge import is_cabina_root
 from _internal.nk_hook_gate.pre_invocation_anchors import _load_acs_thresholds
 from _internal.nk_hook_gate.pre_invocation_l0 import _check_l0_gate_one_shot, _read_last_user_prompt
 from _internal.nk_hook_gate.pre_invocation_state import (  # noqa: F401
@@ -25,7 +26,7 @@ _THRESH_REL_CANDS = (("nk_genome", "configs", "saturation_thresholds.json"),)
 _EXTRA_L0_STR_KEYS = (
     "l0_pending_confirm_sha", "last_granted_prompt_sha", "verified_l0_prompt_sha", "grant_issued_prompt_sha",
     "last_granted_brief_id", "active_execution_lane", "active_effective_tier",
-    "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256",
+    "active_mission_kind", "active_ux_mode", "active_intake_spec_sha256", "cabina_l0_nudge_epoch",
 )
 _ARG_OPT_MAP = {"--event": "event", "--conversation-id": "conv_id", "--transcript": "transcript", "--project-root": "project_root"}
 _Z2_EXPORTS = frozenset(("_check_l0_gate_one_shot", "_has_active_wal", "_is_batch_mutex_busy", "_is_l0_exempt_fast", "_maybe_spawn_z2", "_read_anchor_meta", "_strip_xml_wrapper_fast", "maybe_pause_queue_for_compact", "maybe_resume_queue_and_lanes_on_compact"))
@@ -217,7 +218,7 @@ def _safe_persist_state(state_path: Optional[str], state: Dict[str, Any], fg_mut
     _persist_state_or_warn(state_path, state)
 
 
-def _eval_fallback_preinvocation(state: Dict[str, Any], fb_steps: int, fb_cfg: Dict[str, Any], epoch: int, native_contract: bool) -> Dict[str, Any]:
+def _eval_fallback_preinvocation(state: Dict[str, Any], fb_steps: int, fb_cfg: Dict[str, Any], epoch: int, native_contract: bool, *, is_cabina: bool = False) -> Dict[str, Any]:
     if fb_steps >= int(fb_cfg.get("z3", _Z3_STEPS)):
         if int(state.get("z3_pre_epoch", -1)) != epoch:
             state["z3_pre_epoch"], state["z1_epoch"] = epoch, epoch
@@ -225,7 +226,8 @@ def _eval_fallback_preinvocation(state: Dict[str, Any], fb_steps: int, fb_cfg: D
     elif fb_steps >= int(fb_cfg.get("z2", _Z2_STEPS)):
         if int(state.get("z2_pre_epoch", -1)) != epoch:
             state["z2_pre_epoch"], state["z1_epoch"] = epoch, epoch
-            return _format_hook_output(f"[ACS-Z2 PRE-SATURAZIONE] Fallback a {fb_steps} step senza transcript. Esegui nk_session_handoff.py --auto-checkpoint o /compact.", None, native_contract)
+            z2_tail = "Esegui /compact in NK_Cabina." if is_cabina else "Esegui nk_session_handoff.py --auto-checkpoint o /compact."
+            return _format_hook_output(f"[ACS-Z2 PRE-SATURAZIONE] Fallback a {fb_steps} step senza transcript. {z2_tail}", None, native_contract)
     elif fb_steps >= int(fb_cfg.get("z1", _Z1_STEPS)) and int(state.get("z1_epoch", -1)) != epoch:
         state["z1_epoch"] = epoch
         return _format_hook_output(f"[ACS-Z1 SOFT-FOLDING] Fallback a {fb_steps} step senza transcript. Usa letture mirate, invoke_subagent e risposte compatte.", None, native_contract)
@@ -307,6 +309,12 @@ def _hydrate_extra_state(state_path: Optional[str], state: Dict[str, Any], state
         _hydrate_extra_grants(raw, state)
 
 
+def _call_eval_fallback(eval_fb: Any, roots: List[str], state: Dict[str, Any], fb_steps: int, fb_cfg: Dict[str, Any], epoch: int, native_contract: bool) -> Dict[str, Any]:
+    if _is_cabina_roots(roots):
+        return eval_fb(state, fb_steps, fb_cfg, epoch, native_contract, is_cabina=True)
+    return eval_fb(state, fb_steps, fb_cfg, epoch, native_contract)
+
+
 def _evaluate_fallback_no_transcript(roots: List[str], explicit_conv_id: Optional[str], event: str, native_contract: bool, payload: Optional[Dict[str, Any]] = None) -> int:
     if explicit_conv_id is None or explicit_conv_id.startswith("default_"):
         print("{}")
@@ -323,7 +331,7 @@ def _evaluate_fallback_no_transcript(roots: List[str], explicit_conv_id: Optiona
         fb_steps = int(state.get("fallback_steps", 0)) + 1
         state["fallback_steps"] = fb_steps
         eval_fb = _ev_attr("_eval_fallback_preinvocation", _eval_fallback_preinvocation)
-        out_fb = eval_fb(state, fb_steps, cfg["fallback_steps"], int(state.get("compaction_epoch", 0)), native_contract) if event == "PreInvocation" else {}
+        out_fb = _call_eval_fallback(eval_fb, roots, state, fb_steps, cfg["fallback_steps"], int(state.get("compaction_epoch", 0)), native_contract) if event == "PreInvocation" else {}
         _ev_attr("_safe_persist_state", _safe_persist_state)(state_path, state, fg_mutex)
         print(json.dumps(out_fb, ensure_ascii=True))
     finally:
@@ -339,7 +347,17 @@ def _update_velocity_delta(state: Dict[str, Any], cur_tokens: int, prev_actual: 
         state["last_velocity_delta"] = 0
 
 
-def _build_z3_user_md(cur_tokens: int, steps: int) -> str:
+def _is_cabina_roots(roots: List[str]) -> bool:
+    return any(is_cabina_root(r) for r in roots)
+
+
+def _build_z3_user_md(cur_tokens: int, steps: int, *, is_cabina: bool = False) -> str:
+    if is_cabina:
+        return (
+            f"### [ACS-Z3] Saturazione Critica Contesto ({cur_tokens:,} token / {steps} step)\n\n"
+            "Esegui `/compact` e rileggi `CHARTER.md`, `GLOSSARY_L0.md` e "
+            "`state/ECOSYSTEM_STATE.md` prima di continuare."
+        )
     return (
         f"### [ACS-Z3] Saturazione Critica Contesto ({cur_tokens:,} token / {steps} step)\n\n"
         "Auto-checkpoint avviato in background. Esegui `/compact` seguito da `procedi` "
@@ -401,12 +419,26 @@ def _maybe_pause_compact_z3(roots: List[str], conv_id: str, state: Dict[str, Any
         return
 
 
+def _maybe_spawn_hub_z2(is_cab: bool, spawn_fn: Any, roots: List[str], tp_path: str, conv_id: str, payload: Dict[str, Any], state: Dict[str, Any], cfg: Dict[str, Any]) -> None:
+    if not is_cab:
+        spawn_fn(roots, tp_path, conv_id, payload, state, cooldown_s=float(cfg["cooldown_s"]))
+
+
+def _maybe_pause_hub_z3(is_cab: bool, roots: List[str], conv_id: str, state: Dict[str, Any], epoch: int) -> None:
+    if not is_cab:
+        _maybe_pause_compact_z3(roots, conv_id, state, epoch)
+
+
 def _append_reanchor_and_resume(msgs: List[str], roots: List[str], conv_id: str, state: Dict[str, Any], tp_path: str, cached_prompt: Optional[str], is_z3: bool, old_epoch: int, epoch: int) -> None:
+    is_cab = _is_cabina_roots(roots)
     cp_off = int(state.get("checkpoint_byte_offset", 0))
     if (cp_off > 0 and cp_off != int(state.get("reanchor_emitted_offset", -1))) or (epoch > int(state.get("reanchor_emitted_epoch", 0))):
         state["reanchor_emitted_offset"], state["reanchor_emitted_epoch"] = cp_off, epoch
-        msgs.append("[RULE-REHYDRATE] Compaction rilevata: leggi nk_tracking/active_context.md prima di continuare.")
-    if is_z3:
+        if is_cab:
+            msgs.append("[RULE-REHYDRATE] Compaction rilevata in NK_Cabina: leggi CHARTER.md, GLOSSARY_L0.md e state/ECOSYSTEM_STATE.md prima di continuare.")
+        else:
+            msgs.append("[RULE-REHYDRATE] Compaction rilevata: leggi nk_tracking/active_context.md prima di continuare.")
+    if is_z3 or is_cab:
         return
     eff_prompt = _read_last_prompt_safe(tp_path) if cached_prompt is None else cached_prompt
     try:
@@ -418,18 +450,19 @@ def _append_reanchor_and_resume(msgs: List[str], roots: List[str], conv_id: str,
 
 def _apply_zone_eval_action(msgs: List[str], roots: List[str], tp_path: str, conv_id: str, payload: Dict[str, Any], state: Dict[str, Any], cfg: Dict[str, Any], flags: Tuple[bool, bool, bool], cur_tokens: int, steps: int, epoch: int) -> Optional[str]:
     is_z3, is_z2, is_z1 = flags
+    is_cab = _is_cabina_roots(roots)
     spawn_fn = _fg_attr("_maybe_spawn_z2", None) or _z2_fn("_maybe_spawn_z2")
     if is_z3:
-        spawn_fn(roots, tp_path, conv_id, payload, state, cooldown_s=float(cfg["cooldown_s"]))
-        _maybe_pause_compact_z3(roots, conv_id, state, epoch)
+        _maybe_spawn_hub_z2(is_cab, spawn_fn, roots, tp_path, conv_id, payload, state, cfg)
+        _maybe_pause_hub_z3(is_cab, roots, conv_id, state, epoch)
         if int(state.get("z3_pre_epoch", -1)) != epoch:
             state["z3_pre_epoch"], state["z1_epoch"] = epoch, epoch
             msgs.append(f"[ACS-Z3 CRITICO] Contesto critico ({cur_tokens} token, {steps} step). Concludi il turno senza avviare task multi-file.")
-            return _build_z3_user_md(cur_tokens, steps)
+            return _build_z3_user_md(cur_tokens, steps, is_cabina=is_cab)
         return None
     if is_z2:
         state["z2_pre_epoch"] = epoch
-        spawn_fn(roots, tp_path, conv_id, payload, state, cooldown_s=float(cfg["cooldown_s"]))
+        _maybe_spawn_hub_z2(is_cab, spawn_fn, roots, tp_path, conv_id, payload, state, cfg)
     elif is_z1 and int(state.get("z1_epoch", -1)) != epoch:
         state["z1_epoch"] = epoch
         msgs.append(f"[ACS-Z1 SOFT-FOLDING] Contesto a {cur_tokens} token ({steps} step). Usa letture mirate, invoke_subagent e risposte compatte.")
@@ -450,17 +483,18 @@ def _handle_preinvocation_eval(roots: List[str], tp_path: str, conv_id: str, hoo
 
 def _handle_postinvocation_eval(roots: List[str], tp_path: str, conv_id: str, payload: Dict[str, Any], state: Dict[str, Any], cfg: Dict[str, Any], flags: Tuple[bool, bool], cur_tokens: int, steps: int, epoch: int, native_contract: bool) -> Dict[str, Any]:
     is_z3, is_z2 = flags
+    is_cab = _is_cabina_roots(roots)
     out: Dict[str, Any] = {}
     spawn_fn = _fg_attr("_maybe_spawn_z2", None) or _z2_fn("_maybe_spawn_z2")
     if is_z3:
         if int(state.get("z3_post_epoch", -1)) != epoch:
             state["z3_post_epoch"] = epoch
-            _maybe_pause_compact_z3(roots, conv_id, state, epoch)
-            out = _format_hook_output("", _build_z3_user_md(cur_tokens, steps), native_contract)
-        spawn_fn(roots, tp_path, conv_id, payload, state, cooldown_s=float(cfg["cooldown_s"]))
+            _maybe_pause_hub_z3(is_cab, roots, conv_id, state, epoch)
+            out = _format_hook_output("", _build_z3_user_md(cur_tokens, steps, is_cabina=is_cab), native_contract)
+        _maybe_spawn_hub_z2(is_cab, spawn_fn, roots, tp_path, conv_id, payload, state, cfg)
     elif is_z2:
         state["z2_pre_epoch"] = epoch
-        spawn_fn(roots, tp_path, conv_id, payload, state, cooldown_s=float(cfg["cooldown_s"]))
+        _maybe_spawn_hub_z2(is_cab, spawn_fn, roots, tp_path, conv_id, payload, state, cfg)
     return out
 
 

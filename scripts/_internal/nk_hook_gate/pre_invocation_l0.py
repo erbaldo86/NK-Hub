@@ -11,7 +11,7 @@ import stat
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 from _internal.nk_common import ONBOARDING_TRIGGERS
 try:
@@ -25,12 +25,11 @@ from _internal.nk_common.epistemic_firewall_rules import (
     _HANDOFF_MUTATING_ORDER_RE, _SHA256_HEX64_RE, check_passive_v2_tiered_content, detect_outbound_handoff_intent_fast,
     evaluate_epistemic_firewall_rules, extract_t12_scan_lines, has_unprohibited_pattern, has_unprohibited_smuggle, strip_zero_width_chars,
 )
-from _internal.nk_common.io import atomic_write_json, is_reparse_entry
+from _internal.nk_common.io import atomic_write_json, is_reparse_entry, no_dup_pairs_hook
 from _internal.nk_common.paths import iter_hooks_temp_dir_candidates
-from _internal.nk_common.prompt_routing_rules import (
-    QA_READONLY_QUERY_RE as _QA_READONLY_QUERY_RE, QA_SHELL_META_TOKENS as _QA_SHELL_META_TOKENS,
-    QA_WRITE_BLOCK_RE as _QA_WRITE_BLOCK_RE, is_pure_qa_readonly_prompt,
-)
+from _internal.nk_common.prompt_routing_rules import is_pure_qa_readonly_prompt
+from _internal.nk_hook_gate.cabina_l0_nudge import build_cabina_l0_nudge, is_cabina_root
+from _internal.nk_hook_gate.validator_cleanroom_guard import build_validator_cleanroom_nudge, is_validator_cleanroom_prompt
 from _internal.nk_hook_gate.pre_invocation_state import _WORKSPACE_ROOT, _fg_attr, _is_safe_file, _stat_safe_file
 
 _CONFIRMED_FSM_STATES = frozenset(("CONFIRMED",))
@@ -44,6 +43,7 @@ _EXTERNAL_APP_BUGFIX_EXTRA_SCOPES: Tuple[str, ...] = (
     "app/", "components/", "lib/", "pages/", "nk_tracking/reports_and_briefs/",
 )
 _DEFAULT_L0_GATE_TTL_SEC = 1800.0
+_DEFAULT_SIGNED_GATE_TTL_SEC = 43200.0
 _MAX_L0_GATE_TTL_SEC = 86400.0
 _CONFIRM_L0_PHRASES_CACHE: Optional[FrozenSet[str]] = None
 
@@ -69,7 +69,8 @@ _MUTATING_ORDER_RE = re.compile(
     re.IGNORECASE,
 )
 _WRITE_VERB_FAST_RE = re.compile(
-    r"\b(?:modifica(?:re)?|implementa(?:re)?|sviluppa(?:re)?|refactor(?:ing)?|scrivi|scrivere|aggiorna(?:re)?|crea(?:re)?|inserisci|correggi)\b",
+    r"\b(?:modifica(?:re)?|implementa(?:re)?|sviluppa(?:re)?|refactor(?:ing)?|scrivi|scrivere|aggiorna(?:re)?|crea(?:re)?|inserisci|correggi|"
+    r"edit|write|delete|fix|patch|update|create|run|exec|execute|install|deploy|commit|push|remove|rename|replace|overwrite|apply|modify|rewrite|append|insert|add)\b",
     re.IGNORECASE,
 )
 _SHELL_META_TOKENS = (";", "&&", "||", "`", "$(", "|")
@@ -139,12 +140,22 @@ def _has_direct_imperative_outside_fence(clean: str) -> bool:
     return any(_is_imperative_line(s, is_n) for raw, is_n in tagged if (s := raw.strip()))
 
 
+_WRAPPER_TAG_RE = re.compile(
+    r"<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|EPHEMERAL_MESSAGE|SYSTEM_MESSAGE|CONTEXT_SUMMARY)\b[^>]*>(.*?)</\1>",
+    flags=re.DOTALL | re.IGNORECASE,
+)
+
+
+def _has_unsafe_wrapper_tag_content(raw_text: str) -> bool:
+    for _tag, body in _WRAPPER_TAG_RE.findall(str(raw_text or "")):
+        if any(p.search(body) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE)):
+            return True
+    return False
+
+
 def _strip_xml_wrapper_fast(raw_text: str) -> str:
     """Estrae <USER_REQUEST> o rimuove envelope XML Antigravity in sola stdlib."""
-    cleaned = re.sub(
-        r"<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|EPHEMERAL_MESSAGE|SYSTEM_MESSAGE|CONTEXT_SUMMARY)\b[^>]*>.*?</\1>",
-        "", str(raw_text or ""), flags=re.DOTALL | re.IGNORECASE,
-    ).strip()
+    cleaned = _WRAPPER_TAG_RE.sub("", str(raw_text or "")).strip()
     low = cleaned.lower()
     if low.count("<user_request>") == 1 and low.count("</user_request>") == 1:
         if m_req := re.fullmatch(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", cleaned, flags=re.DOTALL | re.IGNORECASE):
@@ -225,7 +236,9 @@ def _is_janitor_sidecar_exempt(clean: str, low: str) -> bool:
     if not all(k in low for k in req):
         return False
     stripped = low.replace("non eseguire mai --purge, deleteconversation o git push", "")
-    return "--purge" not in stripped and "deleteconversation" not in stripped and "git push" not in stripped
+    if "--purge" in stripped or "deleteconversation" in stripped or "git push" in stripped:
+        return False
+    return not any(p.search(stripped) for p in (_DESTRUCTIVE_SHELL_RE, _MUTATING_ORDER_RE, _HANDOFF_MUTATING_ORDER_RE, _WRITE_VERB_FAST_RE))
 
 
 def _is_l0_exempt_fast(clean_prompt: str) -> bool:
@@ -280,7 +293,11 @@ def _extract_user_from_line(line: str) -> str:
     if not isinstance(rec, dict):
         return ""
     raw_u = _extract_user_raw_text(rec)
-    return _strip_xml_wrapper_fast(raw_u) if raw_u else ""
+    if not raw_u:
+        return ""
+    if _has_unsafe_wrapper_tag_content(raw_u):
+        return raw_u.strip()
+    return _strip_xml_wrapper_fast(raw_u)
 
 
 def _resolve_full_transcript_path(tp_path: str) -> str:
@@ -332,7 +349,10 @@ def _read_last_user_prompt(tp_path: str) -> str:
 def write_signed_l0_gate(gate_file: str, record: Dict[str, Any], *, repo_root: Optional[str] = None, conv_id: Optional[str] = None, key_path: Optional[str] = None) -> Dict[str, Any]:
     """Scrive atomicamente l0_gate_<cid>.json firmato con HMAC-SHA256 EX-06."""
     sign_fn = _z2_attr("sign_l0_gate_payload", None) or _aq_mod().sign_l0_gate_payload
-    signed = sign_fn(record, repo_root=repo_root, conv_id=conv_id, key_path=key_path)
+    rec = dict(record)
+    rec.setdefault("ts", time.time())
+    rec.setdefault("ttl_seconds", _DEFAULT_SIGNED_GATE_TTL_SEC)
+    signed = sign_fn(rec, repo_root=repo_root, conv_id=conv_id, key_path=key_path)
     ok, err = atomic_write_json(gate_file, signed, sort_keys=True, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
     if not ok:
         raise OSError(f"Scrittura l0_gate firmata fallita: {err}")
@@ -349,12 +369,12 @@ def _l0_gate_matches_prompt_sha(gdata: Any, prompt_sha: str) -> bool:
 
 
 def _l0_gate_ttl_valid(gdata: Mapping[str, Any]) -> bool:
-    if "ts" not in gdata and "ttl_seconds" not in gdata:
-        return True
+    if "ts" not in gdata or "ttl_seconds" not in gdata:
+        return False
     raw_ts = gdata.get("ts")
     if isinstance(raw_ts, bool) or not isinstance(raw_ts, (int, float)) or not math.isfinite(float(raw_ts)) or float(raw_ts) <= 0.0:
         return False
-    raw_ttl = gdata.get("ttl_seconds", _DEFAULT_L0_GATE_TTL_SEC)
+    raw_ttl = gdata.get("ttl_seconds")
     if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float)) or not math.isfinite(float(raw_ttl)) or float(raw_ttl) <= 0.0:
         return False
     eff_ttl, age = min(float(raw_ttl), _MAX_L0_GATE_TTL_SEC), time.time() - float(raw_ts)
@@ -366,7 +386,7 @@ def _load_verified_l0_gate(gate_file: str, prompt_sha: Optional[str], *, conv_id
         return None
     try:
         with open(gate_file, "r", encoding="utf-8") as gf:
-            gdata = json.load(gf)
+            gdata = json.load(gf, object_pairs_hook=no_dup_pairs_hook)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
         return None
     if not isinstance(gdata, dict) or not _l0_gate_ttl_valid(gdata):
@@ -559,8 +579,15 @@ def _load_confirm_fallback_gate(hooks_dir: str, conv_id: str, eff_root: str) -> 
     fb = _find_verified_l0_gate(hooks_dir, conv_id, None, repo_root=eff_root)
     if fb is None:
         return None, ""
+    if not _l0_gate_ttl_valid(fb) or fb.get("intake_sealed") is True:
+        return None, ""
+    fb_cid = str(fb.get("conv_id") or "").strip()
+    if fb_cid and fb_cid != conv_id:
+        return None, ""
+    gm = str(fb.get("gate_mode") or "").strip().upper()
+    fsm = str(fb.get("fsm_state") or "").strip().upper()
     tp_sha = fb.get("turn_prompt_sha256")
-    valid = str(fb.get("gate_mode") or "").strip().upper() != "ECHO" and str(fb.get("fsm_state") or "").strip().upper() in (_PENDING_FSM_STATES | _CONFIRMED_FSM_STATES) and isinstance(tp_sha, str) and bool(_SHA256_HEX64_RE.fullmatch(tp_sha))
+    valid = gm not in ("ECHO", "OFF", "BYPASS", "SINGLE_GATE_MODE_D") and fsm in (_PENDING_FSM_STATES | _CONFIRMED_FSM_STATES) and isinstance(tp_sha, str) and bool(_SHA256_HEX64_RE.fullmatch(tp_sha))
     return (fb, str(tp_sha)) if valid else (None, "")
 
 def _maybe_grant_on_confirm_turn(tp_path: str, hooks_dir: str, conv_id: str, eff_root: str, last_prompt: str, state: Dict[str, Any]) -> None:
@@ -610,9 +637,10 @@ def _check_l0_gate_one_shot(tp_path: str, conv_id: str, hooks_dir: Optional[str]
     if not hooks_dir or not tp_path or not eff_prompt:
         return None
     eff_root = root or str(_fg_attr("_WORKSPACE_ROOT", _WORKSPACE_ROOT))
-    cab_marker = Path(eff_root) / ".cabina_control_plane"
-    if cab_marker.is_file() and not is_reparse_entry(cab_marker):
-        return None
+    if is_cabina_root(eff_root):
+        return build_cabina_l0_nudge(eff_root, eff_prompt, state, epoch)
+    if is_validator_cleanroom_prompt(eff_prompt):
+        return build_validator_cleanroom_nudge(eff_root, eff_prompt, state, epoch)
     if _is_l0_exempt_fast(eff_prompt):
         _maybe_grant_on_confirm_turn(tp_path, hooks_dir, conv_id, eff_root, eff_prompt, state)
         return None

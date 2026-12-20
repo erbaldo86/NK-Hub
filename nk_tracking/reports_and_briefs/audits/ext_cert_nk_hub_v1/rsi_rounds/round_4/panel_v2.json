@@ -1,0 +1,25 @@
+{
+  "verifier": "Round 4 Blind Verifier B (Tests, Calibration, Rules & Governance Lens)",
+  "files_reviewed": 24,
+  "findings": [
+    {
+      "id": "V-01",
+      "severity": "P2",
+      "file": "tests/test_nk_verify_cleanroom_fast.py",
+      "line": 934,
+      "category": "test_bias",
+      "description": "test_cert_r4_final_convergence_regressions claims to cover 'prover reparse' and 'opengrep FAIL', but neither code path is actually tested. For 'prover reparse', it only creates a normal file (src/x.py) with no symlink, junction, reparse point, or secret file and asserts _strip_sandbox_secrets(tmp_path) is True (tautological). For 'opengrep FAIL', it never invokes opengrep or its parser and only passes a synthetic dict with empty executed_tools to _exit_code_for_mode.",
+      "evidence": "Lines 950-953: `assert nk_verify_engine._exit_code_for_mode(\"run_deterministic\", {\"sarif_audit\": {\"scope_coverage\": \"UNVERIFIED\", \"executed_tools\": []}}) == 1` followed by `(tmp_path / \"src\" / \"x.py\").write_text(\"x = 1\\n\", encoding=\"utf-8\")` and `assert prover_sandbox._strip_sandbox_secrets(tmp_path) is True`."
+    },
+    {
+      "id": "V-02",
+      "severity": "P2",
+      "file": ".agents/workflows/validate.md",
+      "line": 16,
+      "category": "governance",
+      "description": "Workflow /validate omits the required M1/M2 CLI flags (--coverage-file, --with-mutation, --with-pbt, --test-targets) on --run-deterministic and --finalize. In nk_verify_engine.py, _handle_deterministic only runs dynamic probes (diff_coverage_pct, mutation testing, PBT) when those flags are explicitly supplied; passing --profile alone leaves M1/M2 unexecuted in Stage 1/2/5.",
+      "evidence": ".agents/workflows/validate.md:16 runs `nk_verify_engine.py --run-deterministic --root <r> --files <f...> --diff-file <d> --profile <p> --json` and line 34 runs `--finalize` without `--coverage-file`/`--with-mutation`/`--with-pbt`/`--test-targets`, while scripts/nk_verify_engine.py:166 returns None unless `args.with_mutation or with_pbt or cov_json is not None`."
+    }
+  ],
+  "verdict": "FAIL_FINDINGS"
+}

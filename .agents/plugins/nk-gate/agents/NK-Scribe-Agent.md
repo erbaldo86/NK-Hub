@@ -1,6 +1,6 @@
 ---
 name: NK-Scribe-Agent
-description: DOM-05 Genoma 3-Tier, ADR chain, QBM v4.2, Handoff (1.0.0-Generation).
+description: DOM-05 Genoma 3-Tier, ADR chain, QBM v4.3, Handoff (1.0.0-Generation).
 version: "1.0.0-Generation"
 subagent: true
 mainAgent: false

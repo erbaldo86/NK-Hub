@@ -282,11 +282,14 @@ def _inline_extract_args_dict(pay: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     tc_d = tc if isinstance(tc, dict) else {}
     return next((c for c in (pay.get("tool_input"), pay.get("toolInput"), pay.get("arguments"), pay.get("args"), tc_d.get("arguments"), tc_d.get("input")) if isinstance(c, dict)), None)
 
+def _inline_has_hyphen_key(args: Dict[str, Any]) -> bool:
+    return any(isinstance(k, str) and "-" in k for k in args)
+
 def _extract_inline_ro_args(payload: Dict[str, Any], env_prefixes: Optional[Tuple[str, ...]] = None) -> Optional[Dict[str, Any]]:
     if _inline_ro_tool_name(payload) not in _FAST_RO_TOOLS:
         return None
     ro_args = _inline_extract_args_dict(payload)
-    return None if (ro_args is None or _has_unsafe_inline_ro_fields(ro_args, env_prefixes=env_prefixes)) else ro_args
+    return None if (ro_args is None or _inline_has_hyphen_key(ro_args) or _has_unsafe_inline_ro_fields(ro_args, env_prefixes=env_prefixes)) else ro_args
 
 def _inline_ro_payload_valid(raw_stdin: str, cli_root: Optional[str]) -> bool:
     if not raw_stdin.lstrip("\ufeff").strip() or (payload := _parse_inline_json_dict(raw_stdin)) is None or not payload:
@@ -344,11 +347,47 @@ def _try_inline_stop_idle(tokens: list[str]) -> Optional[int]:
 def _inline_stop_cid(cid_arg: Optional[str], pay: Dict[str, Any], prod_scripts_dir: Optional[str] = None) -> Tuple[str, bool]:
     return _helper_stop_cid(cid_arg, pay, _PROD_SCRIPTS_DIR if prod_scripts_dir is None else prod_scripts_dir)
 
+_INLINE_NESTED_WRITE_KEYS = frozenset(("edits", "files", "targets", "changes", "operations", "patches", "replacementchunks"))
+
+def _inline_has_nested_write_key(args: Dict[str, Any]) -> bool:
+    return any(isinstance(k, str) and k.strip().lower().replace("_", "").replace("-", "") in _INLINE_NESTED_WRITE_KEYS for k in args)
+
 def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
-    return _helper_stg_target(args, _INLINE_STG_TARGET_KEYS, _INLINE_STG_SENSITIVE)
+    return _helper_stg_target(args, _INLINE_STG_TARGET_KEYS, _INLINE_STG_SENSITIVE) if not (_inline_has_nested_write_key(args) or _inline_has_hyphen_key(args)) else None
 
 def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
     return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
+
+def _inline_path_is_cabina(raw_p: Any) -> bool:
+    if not isinstance(raw_p, str) or not raw_p.strip():
+        return False
+    if "\x00" in raw_p:
+        return True
+    try:
+        return os.path.lexists(os.path.join(os.path.realpath(raw_p.strip()), ".cabina_control_plane"))
+    except (OSError, ValueError):
+        return True
+
+def _inline_has_cabina_ws(pay: Dict[str, Any], ws_abs: str) -> bool:
+    if _inline_path_is_cabina(ws_abs) or _inline_path_is_cabina(os.environ.get("NK_PROJECT_ROOT")):
+        return True
+    if any(_inline_path_is_cabina(pay.get(k)) for k in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd")):
+        return True
+    for list_k in ("workspacePaths", "workspace_paths"):
+        ws_list = pay.get(list_k)
+        if isinstance(ws_list, list) and any(_inline_path_is_cabina(p) for p in ws_list):
+            return True
+    return False
+
+def _inline_safe_ws_non_cabina(cli_root: Optional[str], pay: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    ws = _inline_safe_ws(cli_root, pay)
+    if ws is None or _inline_has_cabina_ws(pay, ws[0]):
+        return None
+    return ws
+
+def _inline_extract_lane_id(cand_norm: str, lanes_tok: str = "/.staging/lanes/") -> str:
+    tail_segs = [s for s in cand_norm[cand_norm.lower().index(lanes_tok) + len(lanes_tok) :].split("/") if s]
+    return tail_segs[0] if len(tail_segs) >= 2 else ""
 
 def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""
@@ -357,14 +396,13 @@ def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
     if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") not in (None, "Unknown", "PreToolUse") or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
     vals, native = res
-    if not isinstance(pay := _parse_inline_json_dict(raw_stdin), dict) or not pay or _inline_ro_tool_name(pay) not in _INLINE_STG_TOOLS or (args := _inline_extract_args_dict(pay)) is None or (raw_p := _inline_stg_target(args)) is None or (ws := _inline_safe_ws(vals.get("--project-root"), pay)) is None:
+    if not isinstance(pay := _parse_inline_json_dict(raw_stdin), dict) or not pay or _inline_ro_tool_name(pay) not in _INLINE_STG_TOOLS or (args := _inline_extract_args_dict(pay)) is None or (raw_p := _inline_stg_target(args)) is None or (ws := _inline_safe_ws_non_cabina(vals.get("--project-root"), pay)) is None:
         return _inline_abort(raw_stdin)
     cand = os.path.normpath(raw_p if os.path.isabs(raw_p) else os.path.join(ws[0], raw_p))
     cand_norm, lanes_tok = cand.replace("\\", "/"), "/.staging/lanes/"
     if lanes_tok not in cand_norm.lower() or _inline_has_ancestor_reparse(cand, ws[1]):
         return _inline_abort(raw_stdin)
-    tail_segs = [s for s in cand_norm[cand_norm.lower().index(lanes_tok) + len(lanes_tok):].split("/") if s]
-    lane_id = tail_segs[0] if len(tail_segs) >= 2 else ""
+    lane_id = _inline_extract_lane_id(cand_norm, lanes_tok)
     cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
     if _inline_has_stop_queue_or_night(ws[0], cid):
         return _inline_abort(raw_stdin)

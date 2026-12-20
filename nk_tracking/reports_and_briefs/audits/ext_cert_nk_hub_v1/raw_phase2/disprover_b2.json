@@ -1,0 +1,428 @@
+{
+  "verdicts": [
+    {
+      "id": "A-36",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "lens_panel.py:139,144,155 embeds the full shuffled diff and raw JSON context into every lens prompt (slice_count is unused metadata), calls json.dumps(dict(val)) without default=str, and line 137 does not strip newlines from safe_files.",
+      "repro_plan": "Call prepare_lens_prompts with a 5000-line diff, a non-JSON-serializable value (e.g. set/Path) in blast_radius, or a filename containing '\\n'."
+    },
+    {
+      "id": "A-37",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 98,
+      "severity_calibrated": "P3",
+      "counter_evidence": "lens_panel.py:21 is a benign Italian label dict entry keyed 'LOGIC_SECOND_PASS_SHUFFLED' with no secret/password literal; the candidate itself notes Bandit B105 is a false positive.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-38",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 20,
+      "severity_calibrated": "P3",
+      "counter_evidence": "lens_panel.py:313 maps verdicts lacking id/finding_id to '' (colliding/overwriting unrelated candidates without id), and line 301 adds +0.5 CONFIRMED_EXEC penalty only for P0/P1 while line 264 does not promote P2 CONFIRMED_EXEC.",
+      "repro_plan": "Call filter_and_score_findings with two id-less candidates and two id-less verdicts, and separately with a P2 CONFIRMED_EXEC finding; check penalty is 0.5."
+    },
+    {
+      "id": "A-39",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 25,
+      "severity_calibrated": "P2",
+      "counter_evidence": "calibration.py:61-62 repeats raw_result.get('sarif') in the ternary condition and value expression without binding it first, causing the confirmed Phase 1 mypy union-attr error on sarif_obj.get('runs') (no runtime crash since else falls back to raw_result Mapping).",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-40",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "calibration.py:118-120,133 strips B404/B603/IMPORT-UNTYPED/TRY004 only inside _run_batch_default, whereas _eval_single_case (line 144) and sarif_normalizer do not, skewing M7 FPR versus production.",
+      "repro_plan": "Run _run_batch_default vs run_deterministic_sarif_audit directly on a negative fixture containing subprocess.run or try/except; batch hides B404/B603/TRY004."
+    },
+    {
+      "id": "A-41",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "calibration.py:100-102 sets detected=bool(findings) and classifies TP regardless of rule_matched (so unrelated findings inflate recall/precision/F2), and missing/UNVERIFIED tools produce 0 findings scoring negative cases as TN.",
+      "repro_plan": "Score a positive case with expected_rule_hint='B608' and one unrelated finding (classified TP) and run run_calibration_suite with which_fn=lambda _t: None on negative cases (all TN, fpr=0.0)."
+    },
+    {
+      "id": "A-42",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "calibration.py:131 appends rel.lower() after writing mixed-case rel on disk (line 128-130), line 114 collapses 'A:1' and 'A/1' to 'A_1', and line 90 crashes if physicalLocation or artifactLocation is explicitly None.",
+      "repro_plan": "Call _batch_rel_name('A:1','x.py') == _batch_rel_name('A/1','x.py') and _finding_file_norm({'locations':[{'physicalLocation':None}]}) (AttributeError)."
+    },
+    {
+      "id": "A-43",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 20,
+      "severity_calibrated": "P3",
+      "counter_evidence": "calibration.py:12 hardcodes 0.01 instead of importing FPR_TARGET_MAX, line 164 only echoes project_root, line 36 yields fpr=0.0 on 0 negatives (passing <0.01 vacuously), and line 134 drops file-less findings.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-44",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 15,
+      "severity_calibrated": "P2",
+      "counter_evidence": "handoff_contract.py:55 defaults missing status to 'VERIFIED_STATIC' (relied on by test_nk_verify_cleanroom_fast.py:494-497 for raw SARIF items), line 58 int(r.get('line',0) or 0) raises ValueError on non-numeric strings, and lines 68/107 interpolate untrusted titles/evidence raw.",
+      "repro_plan": "Call build_fix_handoff with a finding having line='42a' (ValueError) or title containing newlines/instructions (copied verbatim into write_prompt_snippet)."
+    },
+    {
+      "id": "A-45",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "handoff_contract.py:33-35 computes unkeyed SHA-256 without allow_nan=False (docstring line 39 calls it 'firma'), line 139 resolves project_root before line 146 reparse checks, line 18 allows 'CON'/'audit.', and lines 149-151 write 3 files without rollback.",
+      "repro_plan": "Mutate fix_handoff.json and recompute plain compute_handoff_sha256 -> verify_handoff_sha256 returns True; test _AUDIT_ID_RE.match('CON') and _AUDIT_ID_RE.match('audit.') -> truthy."
+    },
+    {
+      "id": "A-46",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "handoff_contract.py:25-26 labels M4 sarif_verified_density (a 0..1 ratio) as '0 critici' and M6 disprover_fp_rejection_rate (higher=more filtered) as 'FPR < 1%', and line 84 prints raw floats with no '%' unit.",
+      "repro_plan": ""
+    },
+    {
+      "id": "A-47",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "blast_radius.py:34 silently stops at max_files=600 with no truncated flag, line 107 matches imports by stem/basename only (splitting .js/.ts/.py to bare extension stems), and line 177 matches related tests via substring stem check.",
+      "repro_plan": "Call compute_blast_radius on a temp repo with 605 .py files (files past #600 silently omitted) or changed_files=['io.py'] alongside tests/test_action.py (false match)."
+    },
+    {
+      "id": "A-48",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "blast_radius.py:14,191 substring-matches 'lock'/'hook' on changed_files only (clock.py->CRITICAL, impacted sensitive callers missed), line 190 omits casing/absolute normalization, line 143 misses TypeError/AttributeError/RecursionError, and line 196 claims 'symbol_extractor' even after fallbacks.",
+      "repro_plan": "Call compute_blast_radius(tmp_path, ['clock.py']) (risk_level='CRITICAL') and compute_blast_radius(tmp_path, ['Sub/Foo.py']) when file_map has 'sub/foo.py' (empty touched_symbols)."
+    },
+    {
+      "id": "A-49",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "scripts/nk_verify_engine.py:91 omits encoding='utf-8', errors='replace', and lines 103/106 run plain git diff without untracked ls-files --others, --diff-filter=d, -c core.quotepath=false, or --no-ext-diff/--no-textconv.",
+      "repro_plan": "Create an untracked .py file in a git repo and run nk_verify_engine.py --run-deterministic --base-ref HEAD; the file is missing from blast_radius and sarif_audit."
+    },
+    {
+      "id": "A-50",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "scripts/nk_verify_engine.py:131 sets status='PASS' whenever avail > 0 (even 1/9 tools such as npm alone), contradicting nk_appsec_doctor.py UNVERIFIED semantics; calibrated P2 to match Phase 1 F-012.",
+      "repro_plan": "Run nk_verify_engine.py --doctor on a host/PATH with only 1 of the 9 tools available; returns status='PASS' (available_count=1, total_count=9)."
+    },
+    {
+      "id": "A-51",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "scripts/nk_verify_engine.py:145,163 call run_dynamic_probes without any coverage_json CLI flag or mutation_runner, leaving M1 and M2 permanently UNVERIFIED from the CLI.",
+      "repro_plan": "Run nk_verify_engine.py --run-deterministic --base-ref HEAD --with-mutation; both m1_diff_coverage and m2_mutation return status='UNVERIFIED'."
+    },
+    {
+      "id": "A-52",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "scripts/nk_verify_engine.py:229 ignores --base-ref/--diff-file and maps empty args.files to None (full repo scan; same at lines 141/157), line 230 merges un-disproved sarif_res findings, line 231 drops M1/M2/M3/M7 and reports lens-only score, and line 212 lets MEDIUM mask truncated UNVERIFIED.",
+      "repro_plan": "Call _resolve_final_verdict([{'severity':'MEDIUM'}], {'truncated':True,'sarif_verified_density':0.0,'executed_tools':[]}) -> returns 'PASS_WITH_WARNINGS' instead of 'UNVERIFIED'."
+    },
+    {
+      "id": "A-53",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "scripts/nk_verify_engine.py:279 always returns 0 regardless of FAIL/UNVERIFIED, line 164 dumps full sarif_res into every lens prompt, lines 190-191 treat a JSON dict repro file as Python source, and line 204 falls back to list index colliding with candidate ids '0'/'1'.",
+      "repro_plan": "Run nk_verify_engine.py --run-prover --repro-file dict.json where dict.json is {'id':'x','code':'def test_a(): assert False'} (fails with SyntaxError)."
+    },
+    {
+      "id": "A-54",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 15,
+      "severity_calibrated": "P3",
+      "counter_evidence": "nk_verify_engine/__init__.py:10-12 exports FPR_TARGET_MAX, SUPPORTED_PROFILES, and FORBIDDEN_MODEL_PIN_TOKENS, yet calibration.py:12, nk_verify_engine.py:37, and lens_panel.py:25 duplicate them and FORBIDDEN_MODEL_PIN_TOKENS is never enforced at runtime.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-01",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:220-228 defines _di_manifest_detector echoing c['expected_rule_hint'] on exact code match, used at line 342-343 to assert recall=1.0; calibrated P2 as test-double bias rather than production outage.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-02",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:344-346 disables all external CLI scanners via which_fn=lambda _t: None and accepts recall>=0.80 (up to 6/30 POS misses, masking non-Python cases).",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-03",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:262-265,363,470-471,565,588 all inject fake run_fn, and line 590 only asserts substring tokens in prover_sandbox._SANDBOX_BOOTSTRAP; no test runs the sandbox in a real subprocess.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-04",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:34-35 silently returns _fake_proc(0,'[]','') for any unconfigured executable, and lines 185-190 stub all 9 CLI tools in the full audit test.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-05",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:383 checks FORBIDDEN_MODEL_PIN_TOKENS only when fp.suffix == '.md', and line 389 omits scripts/nk_verify_engine.py, manifest.json, and .agents/AGENTS.md.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-06",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_nk_verify_cleanroom_fast.py:364-374 checks mostly return code == 0 and invokes --calibrate with a 1-case negative dummy manifest, leaving schema/metrics/exit-code contracts unverified.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-07",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "manifest.json:179 (POS-022) uses @app.post('/admin/wipe') without importing or defining app, triggering Ruff F821 and mypy name-defined which count as TP via calibration.py:100.",
+      "repro_plan": "Run ruff check and mypy on the POS-022 snippet; both report undefined name 'app'."
+    },
+    {
+      "id": "C-08",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "manifest.json:211 (POS-026) types fn: object and calls fn() (mypy operator error), and POS-014/015/021 (lines 115,123,171) invoke methods on untyped object (mypy attr-defined).",
+      "repro_plan": "Run mypy on the POS-026 and POS-014 snippets; mypy reports operator/attr-defined errors unrelated to b110/SQLi."
+    },
+    {
+      "id": "C-09",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "Verified verbatim in manifest.json: POS-020 (line 163 header-only string), POS-024 (line 195 literal '../outside.txt'), POS-025 (line 203 bool(str) inside except ValueError), POS-028 (line 227 literal assert), NEG-006 (line 291 default arg auth_guard: Any).",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-10",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "manifest.json:185,233,241 use broad hints ('docker','innerhtml') and NEG-001..NEG-010 (lines 246-325) contain only trivial clean snippets with zero near-miss controls (no eval comments, sanitized HTML, or non-root Dockerfile).",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-11",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 15,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_write_lite_phase2_fast.py:41 uses empty sarif_doc runs, rounds 4-10 (lines 256-515) check fsm_state=='AWAIT_CONFIRM' without asserting bypassed is False (fixed only in rounds 11-17), and lines 292,502,618,673,727 test private helpers directly.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-12",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "nk_genome/validator/CHARTER.md:21 defines M4 sarif_verified_density as '0 critici' count, contradicting nk_verify_engine.py:214 and test_nk_verify_cleanroom_fast.py:192 where it is a 0..1 tool execution density ratio.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-13",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "nk_genome/validator/CHARTER.md:23 pairs M6 disprover_fp_rejection_rate (higher=more filtered) with 'FPR < 1%' (lower=better), contradicting lens_panel.py:319 and test_nk_verify_cleanroom_fast.py:309 (round(4/6,4)).",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-14",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "CHARTER.md:41-43, .agents/workflows/validate.md:33, and mode_validate_cleanroom.md:24 all omit DISPROVED_EXEC, even though lens_panel.py:267 and test_nk_verify_cleanroom_fast.py:308,513 emit and assert it.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-15",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 25,
+      "severity_calibrated": "P2",
+      "counter_evidence": "memories.md:13 FP-003 is overly broad (blanket subprocess shell=False exclusion omitting arg injection) and nk_verify_engine.py:79-84 falls back to NK_Hub's memories.md on external repos; calibrated P2 because lens_panel.py:212 requires explicit_match and blocks _INJ_MARKERS at runtime.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-16",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 20,
+      "severity_calibrated": "P2",
+      "counter_evidence": "memories.md:9-13 uses unanchored prose patterns with no regex/JSON-field anchor or TTL/expiry column (partially mitigated at runtime by lens_panel.py:207-208,222 _REAL_CRED_MARKERS checks).",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-17",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "scripts/nk_verify_engine.py:231 omits M1/M2/M3/M7, line 229 ignores --diff-file/--base-ref, lines 190 vs 226 overload --repro-file with conflicting schemas, and line 279 always exits 0 (overlaps A-52/A-53).",
+      "repro_plan": "Run nk_verify_engine.py --finalize with a P0 candidate; JSON verdict is FAIL while process exit code is 0."
+    },
+    {
+      "id": "C-18",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "scripts/nk_verify_engine.py:145,163 call run_dynamic_probes without mutation_runner, so dynamic_probes.py:190-195 always returns UNVERIFIED despite AGENTS.md:19 and validate.md:22 claiming extended mutation runs (overlaps A-51).",
+      "repro_plan": "Run nk_verify_engine.py --run-deterministic --with-mutation on any repo; m2_mutation.status is UNVERIFIED."
+    },
+    {
+      "id": "C-19",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "scripts/nk_verify_engine.py:131 returns PASS whenever avail>0 (overlaps A-50), and validate.md:16,26,30,32,36 omit --root, --files, --diff-file, --candidates-file, --verdicts-file, --repro-file, and --audit-id.",
+      "repro_plan": "Run validate.md:32 verbatim (--run-prover --json without --repro-file); returns 0 results silently."
+    },
+    {
+      "id": "C-20",
+      "verdict": "DISPROVED",
+      "confidence_in_code": 90,
+      "severity_calibrated": "P3",
+      "counter_evidence": "ADR-0001 accurately specifies non-recursive scripts/*.py (<=600), ADR-0014/0017 are validly superseded by ADR-0041 (_internal/**/*.py <=1200), and invariants.py:225-227 supports both glob/scope_glob and max/limit; violations=[] is intended behavior, not a bug.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-21",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "invariants.py:399 grandfathers ID<=40 (contradicting ADR-0041:415), line 392 returns [] if DECISIONS.md is missing, line 227 accepts bool for limit/max, lines 336-352 accept imports/strings in __all__/_LAZY_EXPORT_MAP, line 2 says <=350 LOC (actual 413), and DECISIONS.md:413 says 8 invariants while line 408 lists 9.",
+      "repro_plan": "Call evaluate_adr_invariants on an empty temp dir with no DECISIONS.md (returns []) or with a dangling symbol name inside __all__ (returns [])."
+    },
+    {
+      "id": "C-22",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "profile_bounds.py:18,158-161 distinguishes v4.2 (1050) vs v4.3 (100000), yet test_vibe_eval_and_coverage_fast.py:228 hard-asserts 'v4.2' in rsi_and_sovereign_cli.md and 'QBM v4.2' in NK-Scribe-Agent.md, and ratchet_core.py:516 docstring omits v4.3.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-23",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "benchmark_runner.py:492-494,592-594 assign coverage wall-time to pytest_duration_s when measure_base_duration=False, ratchet_core.py:451,465 strip base_duration_source on write, and benchmark_runner.py:507-508 return 0 on ImportError (fail-open).",
+      "repro_plan": "Call measure_live_pytest_metrics(with_coverage=True, measure_base_duration=False); result['pytest_duration_s'] equals result['pytest_coverage_duration_s']."
+    },
+    {
+      "id": "C-24",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "nk_appsec_doctor.py:51 excludes opengrep/hypothesis from _CORE_TOOLS, lines 257/268 use pip install --user unconditionally, lines 258-262 handle only winget for gitleaks, and line 322 blocks --install --dry-run on non-TTY before line 332.",
+      "repro_plan": "Run install_appsec_tools(report, confirm_install=False, dry_run=True, isatty_fn=lambda: False); returns BLOCKED (exit 2) instead of DRY_RUN."
+    },
+    {
+      "id": "C-25",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "nk_appsec_doctor.py:147 returns True whenever which_fn is customized without wsl_distro_check_fn, line 208 sets probe_run=None skipping WSL probing, and lines 302-310 declare PASS without re-probing installed binaries.",
+      "repro_plan": "Call check_appsec_environment(which_fn=lambda n: 'wsl' if n=='wsl' else None, os_name='nt', run_fn=spy); wsl_available is True while spy is never called."
+    },
+    {
+      "id": "C-26",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": "test_grid_manifest.json omits test_write_lite_phase2_fast.py from G2 (line 97) and all grids, has zero contracts covering ADR-0045/0046/0047 modules, and fail_closed_triggers (lines 13-23) omits CHARTER.md, memories.md, manifest.json, and DECISIONS.md.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-27",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "test_grid_manifest.json:27-38 keeps stale governor caps (green_max=80, red_audit_trigger=115, global_latency_hard_s=25.0) and stale contract titles (C-032 'carbon', C-066 'v2/v3', C-086 'max-600', C-092 '4 invariants').",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-28",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "SKILL_INDEX.md:10,16,18 lists DOM-01=9, DOM-03=4, total=24, while registry_taxonomy.py:29-73 defines DOM-01=10, DOM-03=2, total=23 (with schemas/nk_ipc_contracts.py duplicated in DOM-01/DOM-05); DOM-06.json (lines 541-546) omits CHARTER.md/memories.md/manifest.json and skips SHARD_MAX_BYTES checks.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-29",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": ".agents/AGENTS.md:13, rsi_and_sovereign_cli.md:10, NK-Builder-Agent.md:14, and NK-Python-Async-Builder/SKILL.md:17,23 all still cite 'Write-Lite Fase 1' (relaxed) without ADR-0047 Phase 2 caps (<=8/<=600) or fix_handoff fast-track; NK-Builder-Agent.md:14 also says 'target <= 800' omitting scripts/*.py <= 600.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-30",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P1",
+      "counter_evidence": ".agents/skills/NK-Security-Auditor/SKILL.md:7 declares tools=['read_file','send_message'] (no invoke_subagent or run_command) conflicting with mode_validate_cleanroom.md:25 and CLI references; line 3 says 'TAS v6.0', line 14 omits ast_guard_validator.py/dast_sandbox_runner.py, and line 17 says 'UNMEASURED vale FAIL'.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-31",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "registry_taxonomy.py:89 omits multi_replace_file_content/apply_patch/delete_file/bash/powershell, line 85 omits define_subagent (present at line 90), and line 198 falls back to parsing raw content[:800] when YAML frontmatter fences are missing.",
+      "repro_plan": "Call parse_native_agent_metadata_impl('Note:\\nenable_write_tools: true\\n') without --- fences; returns enable_write_tools=True."
+    },
+    {
+      "id": "C-32",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 10,
+      "severity_calibrated": "P2",
+      "counter_evidence": "tests/test_vibe_eval_and_coverage_fast.py:215-217 locks brittle counts (21 .md, 5 workflows) and claims 'capability' verification while _audit_agents_md_bundle (lines 201-211) checks only counts, byte sizes, LF, STE-100, and DOM-04 line count.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-33",
+      "verdict": "SURVIVED_STATIC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "DECISIONS.md:492 (ADR-0047 invariants) contains zero forbid_import_cycle entries even though line 500 Revisit-If explicitly monitors validator_routing.py cycles.",
+      "repro_plan": ""
+    },
+    {
+      "id": "C-34",
+      "verdict": "SURVIVED_EXEC",
+      "confidence_in_code": 5,
+      "severity_calibrated": "P2",
+      "counter_evidence": "scripts/nk_verify_engine.py:230 merges raw sarif_res.get('findings',[]) directly with disprover-filtered verified_findings, bypassing disprover rejections and memories.md exclusions for deterministic SARIF findings (overlaps A-52).",
+      "repro_plan": "Pass a candidate matching a deterministic SARIF finding with verdict DISPROVED into _handle_finalize; it still appears in combined via sarif_res['findings']."
+    }
+  ]
+}
