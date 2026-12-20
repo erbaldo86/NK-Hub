@@ -262,10 +262,16 @@ def _expand_partition_item(
     rel_path: str, weight: int, mirror_dir: Path, w_cnt: int, target_ms: int, in_timings: bool,
     node_timings: Optional[Mapping[str, int]] = None,
 ) -> List[Tuple[int, List[str]]]:
-    """Espande un file test pesante o noto se il parallelismo ha almeno 2 worker."""
-    if w_cnt < 2 or not (in_timings or _is_heavy_test_path(rel_path)):
+    """Espande un file test pesante, noto o grande cold-start con almeno 2 worker."""
+    is_heavy = _is_heavy_test_path(rel_path)
+    if w_cnt < 2 or not (in_timings or is_heavy or weight > 75000):
         return [(weight, [rel_path])]
-    shard_cap = min(target_ms, max(5000, int(target_ms * 0.55))) if in_timings else min(target_ms, max(4000, int(target_ms * 0.45)))
+    if in_timings:
+        shard_cap = min(target_ms, max(5000, int(target_ms * 0.55)))
+    elif is_heavy:
+        shard_cap = min(target_ms, max(4000, int(target_ms * 0.45)))
+    else:
+        shard_cap = 75000
     return _expand_heavy_target(rel_path, weight, mirror_dir, shard_cap, node_timings=node_timings)
 
 

@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-CI-FIX-R4] (2026-12-21)
+
+* **Sharding LPT Cold-Start (`ADR-0053`):** Espande i file `_fast.py` sopra `75000` byte in `pytest_parallel._expand_partition_item` per bilanciare i worker CI.
+* **Tokenizzazione Singola Hook Gate:** Riusa `toks_c` in `shell_tokenize._append_ps_positional` rimuovendo la doppia scansione lessicale in `_unwrap_single_chunk`.
+* **Calibrazione Limiti CI Windows:** Porta a `2.0s` e `3.0s` i guardiani anti-ReDoS lineari nei test. Aggiunge copertura unitaria per lo split cold-start in `test_g0_fast.py`.
+
 ## [NK-HUB-CI-FIX-R3] (2026-12-20)
 
 * **Sicurezza Cross-OS POSIX (`ADR-0052`):** Esclude le directory dal controllo hardlink in `path_safety._has_hardlink`. Aggiunge `_is_ps_flag_tok` e `_is_cmd_switch_tok` per proteggere i percorsi assoluti `/tmp/...` nei sei parser shell.

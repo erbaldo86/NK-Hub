@@ -503,9 +503,8 @@ def _extract_env_wrapper(toks: Optional[List[Tuple[str, str, bool]]]) -> str:
     return " ".join(t[0] for t in toks[j:]).strip() if j < n else ""
 
 
-def _append_ps_positional(chunk: str, text: str, found: List[str]) -> None:
+def _append_ps_positional(toks: Optional[List[Tuple[str, str, bool]]], text: str, found: List[str]) -> None:
     """Aggiunge il payload posizionale o multi-argomento PowerShell se non duplicato."""
-    toks = _tokenize_shell_tokens(chunk)
     pos_raw, is_multi = extract_ps_command_payload(toks, _norm_cmd_verb) if toks else ("", False)
     pos_inner = pos_raw if is_multi else _clean_wrapped_inner(pos_raw)
     if pos_inner and pos_inner != text and pos_inner not in found:
@@ -527,7 +526,7 @@ def _unwrap_single_chunk(chunk: str, orig_text: str, found: List[str]) -> None:
             continue
         m = rx.search(chunk)
         _add_unique_inner(_clean_wrapped_inner(m.group(1)) if m else "", orig_text, found)
-    _append_ps_positional(chunk, orig_text, found)
+    _append_ps_positional(toks_c, orig_text, found)
 
 
 def _unwrap_single_view(view: str, orig_text: str, found: List[str]) -> None:

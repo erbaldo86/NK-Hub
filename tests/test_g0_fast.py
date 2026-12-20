@@ -2821,3 +2821,17 @@ def test_c002_c009_posix_kernel32_guards_strict(monkeypatch: pytest.MonkeyPatch)
             assert (nk_io._get_kernel32_move() is not None, ll._load_kernel32_proc() is not None) == (True, True)
     else:
         assert (nk_io._get_kernel32_move() is None, ll._load_kernel32_proc() is None) == (True, True)
+
+
+@pytest.mark.fast
+def test_c003_c009_cold_start_large_fast_file_expansion(isolated_nk_env: Path) -> None:
+    """[C-003][C-009] Verifica lo split cold-start solo per file fast sopra 75000 byte."""
+    from _internal.nk_common import pytest_parallel as pp
+
+    hub = isolated_nk_env / "hub_big_fast"
+    (hub / "tests").mkdir(parents=True)
+    body = "\n".join(f"def test_b{i}(): assert True" for i in range(8)) + "\n"
+    (hub / "tests" / "test_big_fast.py").write_text(body, encoding="utf-8")
+    assert len(pp._expand_partition_item("tests/test_big_fast.py", 75000, hub, 4, 200000, False)) == 1
+    assert len(pp._expand_partition_item("tests/test_big_fast.py", 160000, hub, 4, 200000, False)) >= 2
+    assert len(pp._expand_partition_item("tests/test_big_fast.py", 160000, hub, 1, 200000, False)) == 1
