@@ -12,6 +12,11 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-CI-FIX-R5] (2026-12-21)
+
+* **Sharding Cold-Start LPT (`ADR-0054`):** Ripristina `pytest_parallel._expand_partition_item` evitando lo split cold-start dei file `_fast.py`. Riduce i target CLI pytest da `801` a `88` preservando il budget Ubuntu `< 60s`.
+* **Guardia Regressione & Continuità:** Aggiorna `test_c003_c009_cold_start_large_fast_file_expansion` in `test_g0_fast.py` per bloccare futuri split cold-start. Mantiene attivi i fix di `ADR-0053` su `shell_tokenize` e sui limiti di latenza CI.
+
 ## [NK-HUB-CI-FIX-R4] (2026-12-21)
 
 * **Sharding LPT Cold-Start (`ADR-0053`):** Espande i file `_fast.py` sopra `75000` byte in `pytest_parallel._expand_partition_item` per bilanciare i worker CI.

@@ -14,7 +14,7 @@
     "stress/test_g5_stress.py": "3280a0f7fa9df761f60a5d1c6dfde8b6efb158f64c99dc7cb317204b788106fc",
     "test_blind_verifier_fast.py": "c1c95784b6034c3c5753f2bb8ec1a8e49125d82eeae288b926fc9cd60f9e2ad6",
     "test_cabina_v3_boundary_and_gc_fast.py": "7e9abff139b4d6ad6dbc0476afbd069b536b86510f62d0a7fca7601cac9020ad",
-    "test_g0_fast.py": "cfc49eced1c275ab44b6f7f9d3df54be3ed428e1f1759550ae1b6f5f79484111",
+    "test_g0_fast.py": "0de0d1f7eebcd504c8eeea1a04c68b2fb4beea0ca29f19e455098c00dfd16d64",
     "test_g0_integration.py": "27e56498276238458d438e627ed0278f64e01f3fde03a60089c3ac4f8da1e34a",
     "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6",
     "test_g1_fast.py": "5d29959850612da62f66c9597de93a55e0cf08c9c815763acaee3801433551a6",
@@ -66,5 +66,5 @@
     "test_ws7a_antigoodhart_blindpanel_qbm41_fast.py": "674c4f23b133505ba7f3c276cadd561f63e85bf30ed497e8095be80adb697a56",
     "test_ws8_ws6c_architecture_c6_e2e_fast.py": "0ccd18a221704ad0587a0ccf6df023c437ffc385aad64ebd8d19c201b1867c4a"
   },
-  "combined_sha256": "f9ce29446d19ad732dd11a4d3327dfa500e6a532f4328c8a9f9ed6376fc4f5c0"
+  "combined_sha256": "a396de04145101f5d59a2348f3cfc0bf77a4f50fdc3aca077fa948d8cffd775a"
 }

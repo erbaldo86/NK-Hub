@@ -7,7 +7,7 @@ standard: "ASD-STE100"
 
 # `00_GENOME_INDEX`: Router `O(1)` Tier-0 (`NK Hub` / `2.0.0-Unified`)
 
-Questo indice guida il caricamento progressivo entro `950` token al Turno `0` su NTFS locale `C:\Antigravity\` (`NK Hub`, `ADR-0001..ADR-0053`).
+Questo indice guida il caricamento progressivo entro `950` token al Turno `0` su NTFS locale `C:\Antigravity\` (`NK Hub`, `ADR-0001..ADR-0054`).
 
 ## 1. Mappa Genoma (`nk_genome/`)
 
@@ -17,12 +17,12 @@ Questo indice guida il caricamento progressivo entro `950` token al Turno `0` su
 | GN-01 | T1 | [idea_canvas.md](idea_canvas.md) | Visione `NK Hub` e requisiti EARS | `<= 1.100` tok |
 | GN-02 | T1 | [concept_map.md](concept_map.md) | Architettura C4 `2-Tier`, `3-Lane`, `S-OMEGA v2.0` | `<= 1.100` tok |
 | GN-03 | T1 | [structural_tree.md](structural_tree.md) | Topologia `<= 600` (`_internal 800/1200`), `Grid-7` | `<= 1.100` tok |
-| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | Baseline `NK Hub`, Schema `v4.3` e `ADR-0001..0053` | `<= 1.100` tok |
+| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | Baseline `NK Hub`, Schema `v4.3` e `ADR-0001..0054` | `<= 1.100` tok |
 | GN-05 | T1 | [repo_map.md](repo_map.md) | Snapshot AST completo | `~2.000` tok (on-demand) |
 | GN-06 | T0 | [nk_registry_manifest.json](nk_registry_manifest.json) | Facciata JSON per `shards/` (`6` skill, `24` script) | `<= 800` tok |
 | GN-07 | T0 | [SKILL_INDEX.md](SKILL_INDEX.md) | Registro `6` skill `DOM-01..05` | `<= 800` tok |
 | GN-08 | T1 | [PATCH_NOTES.md](PATCH_NOTES.md) | Registro cronologico `prepend-only` (`>= 5.0.0`) | on-demand |
-| GN-09 | T0 | [DECISIONS.md](../DECISIONS.md) | Catena SHA-256 `ADR-0001`..`ADR-0053` (`epoch8`) | on-demand |
+| GN-09 | T0 | [DECISIONS.md](../DECISIONS.md) | Catena SHA-256 `ADR-0001`..`ADR-0054` (`epoch8`) | on-demand |
 
 ## 2. Shard Modulari (`Tier-2`, `1` per Task)
 
