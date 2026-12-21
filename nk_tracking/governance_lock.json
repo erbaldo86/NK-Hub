@@ -15,7 +15,7 @@
     "../.agents/rules/win32_io_and_testing.md": "8e15c639a7d2c851db618f808466aa7787c991f71b3efebddc18c4f53f220fba",
     "../.agents/skills.json": "2f9471e01ffd7af746412d11494e0930a4d0ca96bd7d573214e645260fea3a31",
     "../.agents/workflows/nk_wave_dispatch.py": "31fba518d0aa016df8304a8550eaa6d115ef78585e775602113edf99850f8fa9",
-    "../.github/workflows/ci.yml": "04b57dbb1620670e379fba9152fa41dbc84754ddba317d8231bbba3ed80f60b6",
+    "../.github/workflows/ci.yml": "f8a69c286c09faa37107ba05b08099c60d899ea45c176f4a8435fec2718c58c7",
     "../nk_genome/configs/tensor_rsi/test_grid_manifest.json": "1f960a9a058a161e1fb3d242a0109a0e6068b93910832a662bd483e12e4163ef",
     "../nk_genome/configs/vibe_intake_catalog.json": "985bc6ef627f65081e164b9bf1bcef3e8d53bc85958c18f1546125794d3cdf7a",
     "../pytest.ini": "0c8cd57afd5b3fd2501e486d63e875d57a23b17971a49936c9246932a1d309f5",
@@ -248,5 +248,5 @@
     "vibe_sprint_router.py": "84c7d1ee2c20f48c5141a39393606dea9656bf6e08e6b691669c330da11542ce",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "712950835622a1f49d9f5e669ef880d58e6ef89927f144e6bbe0cc1a6736e1e3"
+  "combined_sha256": "351ca977fd886e767319482a5d4b93c1192b244f46099baed03766d3daa48626"
 }

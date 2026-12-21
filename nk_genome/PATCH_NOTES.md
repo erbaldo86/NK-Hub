@@ -12,6 +12,11 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-CI-FIX-R6] (2026-12-21)
+
+* **Budget CI Ubuntu Azure (`ADR-0055`):** Aggiorna il tetto read-only Ubuntu in `.github/workflows/ci.yml` da `60.0s` a `110.0s`. Copre la varianza CPU tra runner GitHub AWS (`48.4s`) e Azure `eastus` (`79.4s`) su `1197` test.
+* **Integrità Ratchet Locale:** Mantiene invariato il tetto `60.0s` in `nk_tracking/quality_baseline.json` per workstation locali e `120.0s` per CI Windows.
+
 ## [NK-HUB-CI-FIX-R5] (2026-12-21)
 
 * **Sharding Cold-Start LPT (`ADR-0054`):** Ripristina `pytest_parallel._expand_partition_item` evitando lo split cold-start dei file `_fast.py`. Riduce i target CLI pytest da `801` a `88` preservando il budget Ubuntu `< 60s`.
