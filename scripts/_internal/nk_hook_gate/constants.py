@@ -493,15 +493,20 @@ def _format_ps_payload_tokens(arg_toks: list[tuple[str, str, bool]], prefix_arg:
     return (joined[1:-1].strip() if joined.startswith("{") and joined.endswith("}") else joined), True
 
 
+_PS_PATH_VALUE_FLAGS = frozenset(("wd", "workingdirectory", "settingsfile", "configurationfile", "psconsolefile"))
+
+
 def _is_ps_flag_tok(low_tok: str) -> bool:
     if len(low_tok) < 2:
         return False
     if low_tok[0] == "-":
         return True
-    if low_tok[0] != "/" or "/" in low_tok[1:] or "\\" in low_tok[1:]:
+    if low_tok[0] != "/":
         return False
     head = low_tok[1:].split(":", 1)[0].split("=", 1)[0]
-    return bool(head) and (head.isalpha() or head == "?")
+    if "/" in low_tok[1:] or "\\" in low_tok[1:]:
+        return head in _PS_PATH_VALUE_FLAGS
+    return bool(head) and ((head.isascii() and head.isalpha()) or head == "?")
 
 
 def _is_cmd_switch_tok(low_tok: str) -> bool:
@@ -730,7 +735,7 @@ _EXFIL_VERBS = frozenset(("curl", "wget", "iwr", "irm", "invoke-webrequest", "in
 _GIT_VAL_FLAGS = frozenset(("-c", "--config-env", "--attr-source", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path"))
 _GIT_BLOCKED_GLOBAL_FLAGS, _GIT_BLOCKED_GLOBAL_PREFIXES = frozenset(("--config-env", "--exec-path", "--upload-pack")), ("--config-env=", "--exec-path=", "--upload-pack=")
 _GIT_CFG_VAL_FLAGS, _GIT_CFG_RO_FLAGS = frozenset(("-f", "--file", "--blob", "--type", "--default")), frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"))
-_GIT_CFG_MUT_FLAGS = frozenset(("--add", "--replace-all", "--unset", "--unset-all", "--remove-section", "--rename-section"))
+_GIT_CFG_MUT_FLAGS = frozenset(("--add", "--replace-all", "--unset", "--unset-all", "--remove-section", "--rename-section", "--edit", "-e"))
 _DANGEROUS_GIT_CFG_KEYS = frozenset((
     "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.askpass", "core.pager",
     "core.editor", "core.worktree", "core.gitproxy", "core.alternaterefscommand", "core.attributesfile",

@@ -1120,11 +1120,16 @@ def test_g1_tcb_spawn_slot_lock_and_preflight(
         mp.setattr(mcp_he.sys, "platform", "win32")
         assert bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he1, 99))
         assert (bool(_cap_exc(mcp_he._spawn_in_job, [sys.executable, "-c", "pass"], str(r), dict(os.environ), 0, None, fk_he2, 99)), "fail-closed" in _cap_exc(mcp_he._spawn_in_job, ["py"], str(r), dict(os.environ), 0, None, None, 1), "fail-closed" in _cap_exc(mcp_he._spawn_in_job, ["py"], str(r), dict(os.environ), 0, None, fk_he1, 0)) == (True, True, True)
-        mp.setattr(mcp_he, "_K32_SINGLETON", fk_snap0); mp.setattr(mcp_he, "_K32_INITIALIZED", True); k32_init = mcp_he._win32_kernel32(); mp.setattr(mcp_he, "_NTDLL_RESUME", lambda _h: next(nt_rc))
+        mp.setattr(mcp_he, "_K32_SINGLETON", fk_snap0)
+        mp.setattr(mcp_he, "_K32_INITIALIZED", True)
+        k32_init = mcp_he._win32_kernel32()
+        mp.setattr(mcp_he, "_NTDLL_RESUME", lambda _h: next(nt_rc))
         nt_ok = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
         nt_fb = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
-        mp.setattr(mcp_he, "_NTDLL_RESUME", None); nt_none = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
-        mp.setattr(mcp_he.sys, "platform", "linux"); k32_lin = mcp_he._win32_kernel32()
+        mp.setattr(mcp_he, "_NTDLL_RESUME", None)
+        nt_none = mcp_he._resume_spawned_process(fk_snap0, types.SimpleNamespace(pid=1), 99)
+        mp.setattr(mcp_he.sys, "platform", "linux")
+        k32_lin = mcp_he._win32_kernel32()
     assert f"{int(nt_ok)}{int(nt_fb)}{int(nt_none)}:{int(k32_lin is None)}:{int(k32_init is fk_snap0)}" == "100:1:1"
     assert (bool(sl_na), bool(sl_mm), bool(bl_lk_e), bool(tc_lk_e), tc_skip_e is None, bool(gl_inv)) == (True, True, True, True, True, True)
     assert mcp_tb._preflight_stg_paths_and_sha(r, "cid_ok", None, empty_s, True, None)[0]["reason"] == "empty_staging"
@@ -1611,3 +1616,15 @@ def test_g1_mcp_and_mission_hub_deep_contracts(tmp_path: Path, isolated_nk_env: 
     assert (mcp_pkg._staging_has_python_files(repo, "l1"), mcp_pkg._has_hmac_sig(tmp_path / "no_sig.json")) == (True, False)
     assert (mcp_he._verify_dast_proof(repo, "0" * 64, None, None)[0], rcpt["ledger_seq"]) == (None, 4)
     assert bool(_cap_exc(mcp_he._abort_unassigned_proc, fake_proc, "abort_msg")) is True
+
+
+def test_g1_opt_o3_acs_spike_match_key_fallbacks() -> None:
+    """[C-017][C-019] Verifica O3: acs_spike_match supporta vel_delta/vel_cur/vel_steps, default e velocity_*."""
+    assert tr_sch.acs_spike_match(400_000, 300_000, 10, {"vel_delta": 60_000, "vel_cur": 375_000, "vel_steps": 185}, {"compaction_epoch": 1}) is True
+    assert tr_sch.acs_spike_match(400_000, 390_000, 10, {"vel_delta": 60_000, "vel_cur": 375_000, "vel_steps": 185}, {"compaction_epoch": 1}) is False
+    assert tr_sch.acs_spike_match(400_000, 300_000, 10, {}, {"compaction_epoch": 1}) is True
+    assert tr_sch.acs_spike_match(100, 0, 190, {}, {"compaction_epoch": 1, "last_velocity_delta": 70_000}) is True
+    assert tr_sch.acs_spike_match(100, 0, 10, {"velocity_floor": 100, "velocity_step_floor": 10, "velocity_jump": 50}, {"compaction_epoch": 1, "last_velocity_delta": 60}) is True
+    assert tr_sch.acs_spike_match(0, 0, 0, {}, {"compaction_epoch": 0, "z3_pre_epoch": 0, "z3_post_epoch": -1}) is True
+    assert tr_sch.acs_spike_match(0, 0, 0, {}, {"compaction_epoch": 0, "z3_pre_epoch": -1, "z3_post_epoch": 0}) is True
+    assert tr_sch.acs_spike_match(0, 0, 0, {}, {"compaction_epoch": 1, "z3_pre_epoch": 0, "z3_post_epoch": -1}) is False

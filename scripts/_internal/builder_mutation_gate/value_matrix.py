@@ -51,16 +51,17 @@ def _owning_grid_test_set(ws_root: Path, stg_dir: Path, target_rel: str) -> Set[
 
 
 def order_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str]) -> List[str]:
-    """Ordina i test TIA dando priorita ai file della griglia proprietaria e ai *_fast.py."""
+    """Ordina i test TIA dando priorita ai file della griglia proprietaria, stem diretto e *_fast.py."""
     stem, dedup = Path(target_rel).stem, list(dict.fromkeys(matched))
     owning = _owning_grid_test_set(ws_root, stg_dir, target_rel)
 
     def _rank(rel_t: str) -> int:
         norm_t = rel_t.replace("\\", "/").lstrip("./")
         is_fast, is_own = Path(norm_t).name.endswith("_fast.py"), norm_t in owning
+        has_ref = _has_stem_ref(ws_root, stg_dir, rel_t, stem)
         if is_own:
-            return 0 if is_fast else 1
-        return 2 if (is_fast and _has_stem_ref(ws_root, stg_dir, rel_t, stem)) else (3 if is_fast else 4)
+            return (0 if has_ref else 1) if is_fast else (2 if has_ref else 3)
+        return 4 if (is_fast and has_ref) else (5 if is_fast else 6)
 
     return sorted(dedup, key=_rank)
 
@@ -75,19 +76,24 @@ def _has_pkg_submod_ref(ws_root: Path, stg_dir: Path, rel_test: str, target_rel:
     return parent in (_read_optional_text(cand) or "")
 
 
+def _split_own_by_stem(ws_root: Path, stg_dir: Path, own_head: List[str], stem: str) -> Tuple[List[str], List[str]]:
+    own_stem = [t for t in own_head if _has_stem_ref(ws_root, stg_dir, t, stem)]
+    return own_stem, [t for t in own_head if t not in own_stem]
+
+
 def _pick_direct_pool(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str]) -> List[str]:
     ordered = order_diff_aware_tests(ws_root, stg_dir, target_rel, matched)
     owning = _owning_grid_test_set(ws_root, stg_dir, target_rel)
+    stem = Path(target_rel).stem
     own_head = [t for t in ordered if t.replace("\\", "/").lstrip("./") in owning]
-    stem_pool = [t for t in ordered if _has_stem_ref(ws_root, stg_dir, t, Path(target_rel).stem)]
+    own_stem, own_rest = _split_own_by_stem(ws_root, stg_dir, own_head, stem)
+    stem_pool = [t for t in ordered if _has_stem_ref(ws_root, stg_dir, t, stem)]
     base_pool = stem_pool or [t for t in ordered if _has_pkg_submod_ref(ws_root, stg_dir, t, target_rel)] or ordered
-    pool = list(dict.fromkeys([*own_head, *base_pool]))
-    if len(pool) <= 4:
-        return pool
-    return [t for t in pool if t in own_head or Path(t).name.endswith("_fast.py")] or pool
+    pool = list(dict.fromkeys([*own_stem, *own_rest, *base_pool]))
+    return pool if len(pool) <= 8 else ([t for t in pool if t in own_head or Path(t).name.endswith("_fast.py")] or pool)
 
 
-def select_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str], *, max_tests: int = 4) -> List[str]:
+def select_diff_aware_tests(ws_root: Path, stg_dir: Path, target_rel: str, matched: List[str], *, max_tests: int = 8) -> List[str]:
     """Restringe i test TIA ai target piu mirati per evitare fan-out dell'intera suite."""
     dedup = list(dict.fromkeys(matched))
     if len(dedup) <= max_tests:

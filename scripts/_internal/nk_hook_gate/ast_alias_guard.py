@@ -180,6 +180,10 @@ def _symtab_has_path_like(var_id: str, symtab: Dict[str, List[ast.AST]], path_se
     return any(_bound_expr_has_path_like(b, var_id, symtab, path_set, visited | {var_id}) for b in symtab.get(var_id, []))
 
 
+_MAX_SYMTAB_HOPS = 128
+_MAX_SYMTAB_NODES = 256
+
+
 def _is_path_like_call(expr: ast.Call, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], visited: Set[str]) -> bool:
     fn_low = _call_fn_lower(expr)
     if fn_low in _STR_RETURNING_CALLS:
@@ -189,27 +193,102 @@ def _is_path_like_call(expr: ast.Call, symtab: Optional[Dict[str, List[ast.AST]]
     return isinstance(expr.func, ast.Attribute) and _is_path_like_receiver(expr.func.value, symtab, path_set, visited)
 
 
-def _is_path_like_receiver(expr: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], visited: Set[str]) -> bool:
-    """True se expr o una sua definizione in symtab coinvolge classe/istanza Path o Div."""
-    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+def _enqueue_path_bound(bound: ast.AST, cur_id: str, depth: int, path_set: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    if _is_known_str_expr(bound):
+        return False
+    for sub in ast.walk(bound):
+        if (isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.Div)) or (isinstance(sub, ast.Call) and _call_fn_lower(sub) in path_set):
+            return True
+        if isinstance(sub, ast.Name) and sub.id != cur_id:
+            stack.append((sub, depth + 1))
+    return False
+
+
+def _step_path_attr_node(cur: ast.Attribute, depth: int, path_set: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    if cur.attr.lower() in _STR_RETURNING_PATH_ATTRS:
+        return False
+    if cur.attr.lower() in path_set:
         return True
-    if isinstance(expr, ast.Attribute):
-        return False if expr.attr.lower() in _STR_RETURNING_PATH_ATTRS else (expr.attr.lower() in path_set or _is_path_like_receiver(expr.value, symtab, path_set, visited))
-    if isinstance(expr, ast.Call):
-        return _is_path_like_call(expr, symtab, path_set, visited)
-    if isinstance(expr, ast.Name):
-        return expr.id.lower() in path_set or (bool(symtab) and expr.id not in visited and _symtab_has_path_like(expr.id, symtab, path_set, visited))
+    stack.append((cur.value, depth + 1))
+    return False
+
+
+def _step_path_call_node(cur: ast.Call, depth: int, path_set: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    fn_low = _call_fn_lower(cur)
+    if fn_low in _STR_RETURNING_CALLS:
+        return False
+    if fn_low in path_set or fn_low in ("with_name", "with_suffix", "expanduser"):
+        return True
+    if isinstance(cur.func, ast.Attribute):
+        stack.append((cur.func.value, depth + 1))
+    return False
+
+
+def _step_path_like_node(cur: ast.AST, depth: int, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], seen: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    if isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
+        return True
+    if isinstance(cur, ast.Attribute):
+        return _step_path_attr_node(cur, depth, path_set, stack)
+    if isinstance(cur, ast.Call):
+        return _step_path_call_node(cur, depth, path_set, stack)
+    if isinstance(cur, ast.Name):
+        if cur.id.lower() in path_set:
+            return True
+        if symtab and cur.id not in seen:
+            seen.add(cur.id)
+            return any(_enqueue_path_bound(b, cur.id, depth, path_set, stack) for b in symtab.get(cur.id, ()))
+    return False
+
+
+def _walk_path_like_receiver(expr: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], seen: Set[str]) -> bool:
+    stack: List[Tuple[ast.AST, int]] = [(expr, 0)]
+    steps = 0
+    while stack:
+        cur, depth = stack.pop()
+        steps += 1
+        if steps > _MAX_SYMTAB_NODES or depth > _MAX_SYMTAB_HOPS or _step_path_like_node(cur, depth, symtab, path_set, seen, stack):
+            return True
+    return False
+
+
+def _is_path_like_receiver(expr: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], visited: Set[str]) -> bool:
+    """True se expr o una sua definizione in symtab coinvolge classe/istanza Path o Div (iterativo)."""
+    return _walk_path_like_receiver(expr, symtab, path_set, set(visited))
+
+
+def _step_alias_node(cur: ast.AST, depth: int, symtab: Optional[Dict[str, List[ast.AST]]], alias_set: Set[str], seen: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    if isinstance(cur, ast.Name):
+        if cur.id.lower() in alias_set:
+            return True
+        if symtab and cur.id not in seen:
+            seen.add(cur.id)
+            stack.extend((b, depth + 1) for b in symtab.get(cur.id, ()))
+    elif isinstance(cur, ast.Attribute):
+        if cur.attr.lower() in alias_set:
+            return True
+        stack.append((cur.value, depth + 1))
     return False
 
 
 def _expr_references_alias(expr: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], alias_set: Set[str], visited: Set[str]) -> bool:
-    """True se expr risolve (anche transitivamente in symtab) a un nome in alias_set."""
-    if isinstance(expr, ast.Name):
-        if expr.id.lower() in alias_set:
+    """True se expr risolve (anche transitivamente in symtab) a un nome in alias_set (iterativo)."""
+    seen, stack, steps = set(visited), [(expr, 0)], 0
+    while stack:
+        cur, depth = stack.pop()
+        steps += 1
+        if steps > _MAX_SYMTAB_NODES or depth > _MAX_SYMTAB_HOPS:
             return True
-        return bool(symtab) and expr.id not in visited and any(_expr_references_alias(b, symtab, alias_set, visited | {expr.id}) for b in symtab.get(expr.id, ()))
-    if isinstance(expr, ast.Attribute):
-        return expr.attr.lower() in alias_set or _expr_references_alias(expr.value, symtab, alias_set, visited)
+        if _step_alias_node(cur, depth, symtab, alias_set, seen, stack):
+            return True
+    return False
+
+
+def _step_mut_fn_bound(b: ast.AST, depth: int, symtab: Dict[str, List[ast.AST]], os_set: Set[str], sh_set: Set[str], os_mut_funcs: Sequence[str], shutil_mut_funcs: Sequence[str], seen: Set[str], stack: List[Tuple[str, int]]) -> bool:
+    if isinstance(b, ast.Attribute):
+        al = b.attr.lower()
+        return ((al in os_mut_funcs or al == "open") and _expr_references_alias(b.value, symtab, os_set, seen)) or (al in shutil_mut_funcs and _expr_references_alias(b.value, symtab, sh_set, seen))
+    if isinstance(b, ast.Name):
+        stack.append((b.id, depth + 1))
     return False
 
 
@@ -217,34 +296,50 @@ def symtab_binds_mut_fn(
     var_nm: str, symtab: Optional[Dict[str, List[ast.AST]]], os_set: Set[str], sh_set: Set[str],
     os_mut_funcs: Sequence[str], shutil_mut_funcs: Sequence[str], visited: Set[str], os_mut_set: Optional[Set[str]] = None,
 ) -> bool:
-    """True se var_nm punta a metodo/alias mutante di os/shutil (inclusi from-import alias)."""
-    if os_mut_set and var_nm.lower() in os_mut_set:
-        return True
-    if not symtab or var_nm in visited:
-        return False
-    nxt = visited | {var_nm}
-    for b in symtab.get(var_nm, ()):
-        if isinstance(b, ast.Attribute):
-            al = b.attr.lower()
-            if ((al in os_mut_funcs or al == "open") and _expr_references_alias(b.value, symtab, os_set, nxt)) or (al in shutil_mut_funcs and _expr_references_alias(b.value, symtab, sh_set, nxt)):
-                return True
-        elif isinstance(b, ast.Name) and symtab_binds_mut_fn(b.id, symtab, os_set, sh_set, os_mut_funcs, shutil_mut_funcs, nxt, os_mut_set=os_mut_set):
+    """True se var_nm punta a metodo/alias mutante di os/shutil (iterativo, fail-closed oltre cap)."""
+    if (os_mut_set and var_nm.lower() in os_mut_set) or not symtab:
+        return bool(os_mut_set and var_nm.lower() in os_mut_set)
+    seen, stack, steps = set(visited), [(var_nm, 0)], 0
+    while stack:
+        cur_nm, depth = stack.pop()
+        steps += 1
+        if steps > _MAX_SYMTAB_NODES or depth > _MAX_SYMTAB_HOPS or (os_mut_set and cur_nm.lower() in os_mut_set):
+            return True
+        if cur_nm in seen:
+            continue
+        seen.add(cur_nm)
+        if any(_step_mut_fn_bound(b, depth, symtab, os_set, sh_set, os_mut_funcs, shutil_mut_funcs, seen, stack) for b in symtab.get(cur_nm, ())):
+            return True
+    return False
+
+
+def _step_open_fn_node(expr: ast.AST, depth: int, symtab: Optional[Dict[str, List[ast.AST]]], io_set: Set[str], open_set: Set[str], seen: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:
+    if isinstance(expr, ast.Attribute):
+        return expr.attr.lower() in _OPEN_FN_NAMES and _expr_references_alias(expr.value, symtab, io_set, seen)
+    if isinstance(expr, ast.Name):
+        if expr.id.lower() in open_set:
+            return True
+        if symtab and expr.id not in seen:
+            seen.add(expr.id)
+            stack.extend((b, depth + 1) for b in symtab.get(expr.id, ()))
+    return False
+
+
+def _walk_open_fn_stack(start: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], io_set: Set[str], open_set: Set[str]) -> bool:
+    seen: Set[str] = set()
+    stack: List[Tuple[ast.AST, int]] = [(start, 0)]
+    steps = 0
+    while stack:
+        expr, depth = stack.pop()
+        steps += 1
+        if steps > _MAX_SYMTAB_NODES or depth > _MAX_SYMTAB_HOPS or _step_open_fn_node(expr, depth, symtab, io_set, open_set, seen, stack):
             return True
     return False
 
 
 def symtab_binds_open_fn(node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], io_al: Sequence[str] | FrozenSet[str], open_al: Sequence[str] | FrozenSet[str]) -> bool:
-    """True se node risolve a open/open_code/FileIO di builtins/io/_io/codecs via alias o symtab."""
-    io_set, open_set = _lower_set(io_al, _IO_MOD_NAMES), _lower_set(open_al, _OPEN_FN_NAMES)
-
-    def _walk_open(expr: ast.AST, visited: Set[str]) -> bool:
-        if isinstance(expr, ast.Attribute):
-            return expr.attr.lower() in _OPEN_FN_NAMES and _expr_references_alias(expr.value, symtab, io_set, visited)
-        if isinstance(expr, ast.Name):
-            return expr.id.lower() in open_set or (bool(symtab) and expr.id not in visited and any(_walk_open(b, visited | {expr.id}) for b in symtab.get(expr.id, ())))
-        return False
-
-    return _walk_open(node.func if isinstance(node, ast.Call) else node, set())
+    """True se node risolve a open/open_code/FileIO di builtins/io/_io/codecs via alias o symtab (iterativo)."""
+    return _walk_open_fn_stack(node.func if isinstance(node, ast.Call) else node, symtab, _lower_set(io_al, _IO_MOD_NAMES), _lower_set(open_al, _OPEN_FN_NAMES))
 
 
 def is_benign_str_replace_call(

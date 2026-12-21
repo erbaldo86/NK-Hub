@@ -480,8 +480,11 @@ def acs_spike_match(cur_tok: int, prev_tok: int, steps: int, acs: Dict[str, Any]
     epoch, z3_pre, z3_post = int(fg_data.get("compaction_epoch", 0)), int(fg_data.get("z3_pre_epoch", -1)), int(fg_data.get("z3_post_epoch", -1))
     if (z3_pre >= 0 and z3_pre == epoch) or (z3_post >= 0 and z3_post == epoch):
         return True
-    last_vel, direct_vel, jump = max(0, int(fg_data.get("last_velocity_delta", 0))), (max(0, cur_tok - prev_tok) if prev_tok > 0 else 0), int(acs["velocity_jump"])
-    return (cur_tok >= int(acs["velocity_floor"]) or steps >= int(acs["velocity_step_floor"])) and (last_vel >= jump or direct_vel >= jump)
+    last_vel, direct_vel = max(0, int(fg_data.get("last_velocity_delta", 0))), (max(0, cur_tok - prev_tok) if prev_tok > 0 else 0)
+    jump = int(acs.get("velocity_jump", acs.get("vel_delta", 60_000)))
+    v_floor = int(acs.get("velocity_floor", acs.get("vel_cur", 375_000)))
+    s_floor = int(acs.get("velocity_step_floor", acs.get("vel_steps", 185)))
+    return (cur_tok >= v_floor or steps >= s_floor) and (last_vel >= jump or direct_vel >= jump)
 
 def resolve_fg_numbers(tok_ov: Optional[int], stp_ov: Optional[int], fg_data: Dict[str, Any]) -> Tuple[int, int, int]:
     cur_tok = max(0, int(tok_ov if tok_ov is not None else fg_data.get("last_actual_tokens", 0)))

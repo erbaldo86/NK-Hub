@@ -2112,3 +2112,49 @@ def test_c053_gt14_bundle_specs_qbm_and_rsi_dispatch(tmp_path: Path) -> None:
     assert gt14_probes._invoke_qbm_live_measure(ws, lambda *_a, **_k: types.SimpleNamespace(measure_live_pytest_metrics=lambda workspace_root, with_coverage: {"ok": 1}), None) == {"ok": 1}
     assert gt14_probes._invoke_rsi_verify_for_bundle(types.SimpleNamespace(verify_ecosystem=lambda **_k: {"status": "OK"}), ws, False, None, None, None, None, False)["status"] == "OK"
     assert gt14_probes._auto_resolve_bundle_diff_and_mut(ws, stg, True, True, False, None, None, lambda *_a, **_k: types.SimpleNamespace(), None) == (False, None)
+
+
+def test_c056_opt_o9_select_diff_aware_default_cap_and_stem_priority(tmp_path: Path) -> None:
+    """[C-056] Verifica O9: select_diff_aware_tests default max_tests=8 e priorita stem diretto."""
+    ws = tmp_path / "ws_vm_o9"
+    cfg_dir = ws / "nk_genome" / "configs" / "tensor_rsi"
+    cfg_dir.mkdir(parents=True)
+    (ws / "tests").mkdir()
+    all_t = [
+        "tests/test_a_fast.py", "tests/test_b_fast.py", "tests/test_c_fast.py", "tests/test_d_fast.py",
+        "tests/test_e_fast.py", "tests/test_f_fast.py", "tests/test_g_fast.py", "tests/test_h_fast.py",
+        "tests/test_i_fast.py", "tests/test_j_fast.py",
+    ]
+    manifest = {**_TIA_MANIFEST_DATA, "grids": {**_TIA_MANIFEST_GRIDS, "G4": {**_TIA_MANIFEST_GRIDS["G4"], "fast_files": all_t}}}
+    (cfg_dir / "test_grid_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for rel_t in all_t:
+        (ws / rel_t).write_text("pass\n", encoding="utf-8")
+    (ws / "tests" / "test_j_fast.py").write_text("import my_special_mod\n", encoding="utf-8")
+    sel_def = vm.select_diff_aware_tests(ws, ws / ".staging", "scripts/_internal/ast_guard_validator/my_special_mod.py", all_t)
+    assert len(sel_def) == 8 and sel_def[0] == "tests/test_j_fast.py"
+    sel_cap = vm.select_diff_aware_tests(ws, ws / ".staging", "scripts/_internal/ast_guard_validator/my_special_mod.py", all_t, max_tests=4)
+    assert len(sel_cap) == 4 and sel_cap[0] == "tests/test_j_fast.py"
+
+
+def test_c056_opt_o9_pick_direct_pool_boundary_and_fallback(tmp_path: Path) -> None:
+    """[C-056] Verifica boundary len(pool)==8 vs 9 e fallback base_pool in _pick_direct_pool."""
+    ws = tmp_path / "ws_vm_o9_pool"
+    cfg_dir = ws / "nk_genome" / "configs" / "tensor_rsi"
+    cfg_dir.mkdir(parents=True)
+    (ws / "tests").mkdir()
+    g4_7 = [
+        "tests/test_a_fast.py", "tests/test_b_fast.py", "tests/test_c_fast.py",
+        "tests/test_d_fast.py", "tests/test_e_fast.py", "tests/test_f_fast.py", "tests/test_g_fast.py",
+    ]
+    manifest = {**_TIA_MANIFEST_DATA, "grids": {**_TIA_MANIFEST_GRIDS, "G4": {**_TIA_MANIFEST_GRIDS["G4"], "fast_files": g4_7}}}
+    (cfg_dir / "test_grid_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for rel_t in g4_7:
+        (ws / rel_t).write_text("pass\n", encoding="utf-8")
+    (ws / "tests" / "test_extra_integration.py").write_text("import my_special_mod\n", encoding="utf-8")
+    (ws / "tests" / "test_h_fast.py").write_text("import my_special_mod\n", encoding="utf-8")
+    p8 = vm._pick_direct_pool(ws, ws / ".staging", "scripts/_internal/ast_guard_validator/my_special_mod.py", [*g4_7, "tests/test_extra_integration.py"])
+    p9 = vm._pick_direct_pool(ws, ws / ".staging", "scripts/_internal/ast_guard_validator/my_special_mod.py", [*g4_7, "tests/test_extra_integration.py", "tests/test_h_fast.py"])
+    p_fb = vm._pick_direct_pool(ws, ws / ".staging", "scripts/other/unknown_mod.py", ["tests/test_x_fast.py", "tests/test_y_fast.py"])
+    assert len(p8) == 8 and "tests/test_extra_integration.py" in p8
+    assert "tests/test_extra_integration.py" not in p9 and len(p9) == 8
+    assert p_fb == ["tests/test_x_fast.py", "tests/test_y_fast.py"]

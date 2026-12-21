@@ -265,7 +265,7 @@ def test_cabina_l0_nudge_cfg_kill_switch_and_reparse(tmp_path: Path) -> None:
 
 @pytest.mark.fast
 def test_cabina_l0_nudge_malformed_oversize_junction_and_latency(tmp_path: Path) -> None:
-    """Verifica fail-closed su JSON invalido, oversize, directory, junction e latenza < 80ms."""
+    """Verifica fail-closed su JSON invalido, oversize, directory, junction e latenza < 500ms."""
     assert cln.is_cabina_root(None) is False
     cab = _make_cabina_ws(tmp_path)
     marker = cab / ".cabina_control_plane"
@@ -2320,11 +2320,29 @@ def test_crossos_ps_flag_and_cmd_switch_predicates() -> None:
 
 
 @pytest.mark.fast
+def test_crossos_ps_flag_slash_values() -> None:
+    """Regressione cross-OS: flag slash con valore path consentiti solo per whitelist PS esplicita."""
+    from _internal.nk_hook_gate import constants as cns
+
+    assert cns._is_ps_flag_tok("/wd:/tmp") is True
+    assert cns._is_ps_flag_tok("/wd=c:\\work") is True
+    assert cns._is_ps_flag_tok("/workingdirectory:/tmp/a") is True
+    assert cns._is_ps_flag_tok("/foo:/bar/evil.ps1") is False
+    assert cns._is_ps_flag_tok("/dir:1/git") is False
+    assert cns._is_ps_flag_tok("/a=b/c.ps1") is False
+    assert cns._is_ps_flag_tok("/wd/evil.ps1") is False
+    assert cns._is_ps_flag_tok("/tmp/a:b.ps1") is False
+    assert cns._is_ps_flag_tok("/:val") is False
+    assert cns._is_ps_flag_tok("/\u00e9:x") is False
+
+
+@pytest.mark.fast
 def test_crossos_posix_script_paths_not_skipped_as_flags() -> None:
     """Regressione cross-OS: i path POSIX /tmp/... non vengono saltati come flag PS o switch cmd."""
     from _internal.nk_hook_gate import constants as cns, shell_parser as sp, shell_tokenize as st, shell_write_detector as swd
 
     assert sp._find_ps_script_idx(["pwsh", "/NoProfile", "/tmp/evil.ps1"], 1, 3) == 2
+    assert sp._find_ps_script_idx(["pwsh", "/wd:/tmp", "/tmp/evil.ps1"], 1, 3) == 2
     assert sp._find_ps_script_idx(["pwsh", "-"], 1, 2) is None
     assert sp._find_cmd_script_idx(["cmd", "/q", "/tmp/evil.bat"], 1, 3) == 2
     assert cns.extract_ps_command_payload([("pwsh", "pwsh", False), ("/usr/bin/git", "/usr/bin/git", False), ("push", "push", False)], st._norm_cmd_verb)[0] == "/usr/bin/git push"

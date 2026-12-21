@@ -542,7 +542,7 @@ def build_shards_and_slim_manifest(indexer: Any, full_manifest: Dict[str, Any]) 
     d06 = {
         "domain_id": "DOM-06", "name": "TESTS_LOCK_CI_RELEASE", "version": ver, "release_version": rel_v,
         "milestone_anchor_id": ms_id, "summary": full_manifest.get("summary", {}), "test_suites": test_names,
-        "artifacts": {"quality_baseline": "nk_tracking/quality_baseline.json", "oracle_lock": "nk_tracking/oracle_lock.json", "oracle_lock_holdout": "nk_tracking/oracle_lock_holdout.json", "governance_lock": "nk_tracking/governance_lock.json", "setup": "pytest.ini", "ci_workflow": ".github/workflows/ci.yml", "skill_golden_eval_set": "tests/evals/skill_golden_eval_set.json", "benchmark_tasks": "nk_tracking/oracle_holdout/tasks_tas_v2.json"},
+        "artifacts": {"quality_baseline": "nk_tracking/quality_baseline.json", "oracle_lock": "nk_tracking/oracle_lock.json", "oracle_lock_holdout": "nk_tracking/oracle_lock_holdout.json", "governance_lock": "nk_tracking/governance_lock.json", "setup": "pytest.ini", "ci_workflow": ".github/workflows/ci.yml", "skill_golden_eval_set": "tests/evals/skill_golden_eval_set.json", "benchmark_tasks": "nk_tracking/oracle_holdout/tasks_tas_v2.json", "validator_charter": "nk_genome/validator/CHARTER.md", "validator_memories": "nk_genome/validator/memories.md", "calibration_manifest": "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json"},
     }
     shards_content["DOM-06.json"] = _compact_json(d06) + "\n"
     s_raw = full_manifest.get("summary", {})

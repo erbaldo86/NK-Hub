@@ -2352,3 +2352,33 @@ def test_g3_fast_hv_v2_firewall_drifts_and_pool(tmp_path: Path) -> None:
     assert hv._check_v2_firewall(0.0, "x", "PASSIVE_STANDBY", "prompt", lambda *_a, **_k: ([{"code": "AP-14"}], {}), lambda *_: [])["reason"] == "FIREWALL_VIOLATION"
     assert hv._check_v2_firewall(0.0, "x", "PASSIVE_STANDBY", "prompt", lambda *_a, **_k: ([], {"v2_verified": True, "v2_mode": "PASSIVE_STANDBY"}), lambda *_: [{"code": "AP-12"}])["reason"] == "V2_PASSIVE_CONTENT_VIOLATION"
     assert hv._verify_v2_envelope(0.0, "x", {"payload": {}}, tmp_path, tmp_path, None, None, "prompt", lambda *_a, **_k: ([{"code": "AP-14"}], {}), lambda *_: [])["reason"] == "FIREWALL_VIOLATION"
+
+
+def test_g3_opt_o7_dom06_validator_artifacts_and_size_budget(tmp_path: Path) -> None:
+    """[C-085] Verifica O7: DOM-06.json espone artefatti validatore entro SHARD_MAX_BYTES (4700 B)."""
+    from _internal.nk_session_handoff import registry_taxonomy as rt
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_keep.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_del.py").write_text("pass\n", encoding="utf-8")
+    idx = SimpleNamespace(stage_dir=tmp_path / ".staging", workspace_root=tmp_path, _load_staging_deleted_paths=lambda: {"tests/test_del.py"})
+    full = {
+        "version": "1.0.0-Generation", "release_version": "1.0.0-Generation", "milestone_anchor_id": "M-O7",
+        "summary": {}, "domains": {"DOM-01": {"name": "D1", "skills": [], "scripts": []}},
+        "skills_index": {}, "scripts_index": {}, "native_agents_index": {}, "docs_and_setup_index": {},
+        "intent_dispatch_table": {
+            "k1": {"domain_id": "DOM-01", "primary_agent": "A", "recommended_mode": "mode_c"},
+            "k2": {"domain_id": "DOM-02", "primary_agent": "B", "recommended_mode": "mode_c"},
+        },
+    }
+    _slim, shards = rt.build_shards_and_slim_manifest(idx, full)
+    d06_raw = shards["DOM-06.json"]
+    d06 = json.loads(d06_raw)
+    arts = d06["artifacts"]
+    assert arts["validator_charter"] == "nk_genome/validator/CHARTER.md"
+    assert arts["validator_memories"] == "nk_genome/validator/memories.md"
+    assert arts["calibration_manifest"] == "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json"
+    assert len(d06_raw.encode("utf-8")) <= rt.SHARD_MAX_BYTES
+    assert d06["test_suites"] == ["test_keep.py"]
+    assert list(json.loads(shards["DOM-01.json"])["intent_dispatch_table"].keys()) == ["k1"]
+    assert len(_slim["shards"]) == 7 and "DOM-06" in _slim["shards"]

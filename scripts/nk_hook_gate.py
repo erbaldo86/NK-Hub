@@ -171,7 +171,7 @@ def _inline_has_ancestor_reparse(abs_p: str, ws_real_nc: str) -> bool:
         if (nxt := os.path.dirname(cur)) == cur:
             return True
         cur = nxt
-    return False
+    return True
 
 def _normalize_inline_candidate(raw_val: Any, *, allow_nk_tracking: bool = False, env_prefixes: Optional[Tuple[str, ...]] = None) -> Optional[str]:
     if not isinstance(raw_val, str) or "\x00" in raw_val:
@@ -385,9 +385,17 @@ def _inline_safe_ws_non_cabina(cli_root: Optional[str], pay: Dict[str, Any]) -> 
         return None
     return ws
 
+def _extract_lane_id_segs(cand_norm: str, lanes_tok: str) -> str:
+    segs = [s for s in cand_norm.split("/") if s]
+    tok_segs = [s.lower() for s in lanes_tok.split("/") if s]
+    segs_low, n_tok = [s.lower() for s in segs], len(tok_segs)
+    end = next((idx + n_tok for idx in range(len(segs_low) - n_tok) if segs_low[idx : idx + n_tok] == tok_segs), -1)
+    tail = segs[end:] if end >= 0 else []
+    return tail[0] if len(tail) >= 2 else ""
+
+
 def _inline_extract_lane_id(cand_norm: str, lanes_tok: str = "/.staging/lanes/") -> str:
-    tail_segs = [s for s in cand_norm[cand_norm.lower().index(lanes_tok) + len(lanes_tok) :].split("/") if s]
-    return tail_segs[0] if len(tail_segs) >= 2 else ""
+    return _extract_lane_id_segs(cand_norm, lanes_tok)
 
 def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""

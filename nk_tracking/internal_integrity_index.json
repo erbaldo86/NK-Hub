@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0-Generation",
-  "total_files": 205,
+  "total_files": 206,
   "files": {
     "scripts/_internal/__init__.py": {
       "kind": "internal",
@@ -161,8 +161,8 @@
     "scripts/_internal/builder_mutation_gate/value_matrix.py": {
       "kind": "internal",
       "package": "builder_mutation_gate",
-      "sha256": "ef86ca65e253128f55a45b55416b277329c92473b94228f7c1e0c2eacefb077d",
-      "loc": 580
+      "sha256": "a0313dec43004e87e4e6e7ea4e7ce74c6998e219b77ca42093088a3ba23f0ae0",
+      "loc": 586
     },
     "scripts/_internal/dast_sandbox_runner/__init__.py": {
       "kind": "internal",
@@ -455,8 +455,8 @@
     "scripts/_internal/nk_hook_gate/ast_alias_guard.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "6deaea0fcd3e6cbcaf080a62376e1b524900e5d2165cf2af44ab15a420fd8f72",
-      "loc": 573
+      "sha256": "9c9a235960ecdbdc9d8b6fefc529bceb3d81cd566ffb56e6571f396d88d9d4c6",
+      "loc": 668
     },
     "scripts/_internal/nk_hook_gate/ast_inline_escape.py": {
       "kind": "internal",
@@ -491,8 +491,8 @@
     "scripts/_internal/nk_hook_gate/constants.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "f6a20ca1684d6cab712c8d141a7e61424fff2e047f54c7c59366796df986d3a2",
-      "loc": 794
+      "sha256": "dcaaed01933c3c5a9d6a6cbd0cb4bef211e3b7905d7ada6c7f583b07e9680fd4",
+      "loc": 799
     },
     "scripts/_internal/nk_hook_gate/integrity_and_fasttrack.py": {
       "kind": "internal",
@@ -617,8 +617,8 @@
     "scripts/_internal/nk_hook_gate/turbo_policy_guard.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "b21a4644fde119d7bf5869bf585a26c082abaab0afcc6993f716181da7ed32cd",
-      "loc": 565
+      "sha256": "938b7b7ca51ce569ed6ed9e27931c8aa41460c17ba053671b22bf96238aad295",
+      "loc": 569
     },
     "scripts/_internal/nk_hook_gate/validator_cleanroom_guard.py": {
       "kind": "internal",
@@ -629,8 +629,14 @@
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "07ccd0b8404b718e67737e920f50b19526e20a92340dcf23c0ffddb85752cdde",
-      "loc": 793
+      "sha256": "8d40164c6d81c3ccd654348ed5ffe4135ac71e4c4994ddc77563e1c3ff59e090",
+      "loc": 531
+    },
+    "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
+      "kind": "internal",
+      "package": "nk_hook_gate",
+      "sha256": "f1d12c585952d742842c31c4f9325949c74575908d3fde6c071f6c21f40103b8",
+      "loc": 292
     },
     "scripts/_internal/nk_janitor/__init__.py": {
       "kind": "internal",
@@ -767,7 +773,7 @@
     "scripts/_internal/nk_session_handoff/registry_taxonomy.py": {
       "kind": "internal",
       "package": "nk_session_handoff",
-      "sha256": "78e690d3003146e81e414642d00c6e96b946a827543f8c7ac20c17a6bcc3c1b7",
+      "sha256": "b9b637893b9e79a3ed7175884dc0222c6d9033d213ab72ecb2bb182b4b49a0f5",
       "loc": 600
     },
     "scripts/_internal/nk_session_handoff/session_state.py": {
@@ -1043,8 +1049,8 @@
     "scripts/_internal/tensor_rsi/schemas.py": {
       "kind": "internal",
       "package": "tensor_rsi",
-      "sha256": "8d2fde63873292cc411d97bb7b72fb3cf5241de1d12043eb00e5bc23269c5240",
-      "loc": 638
+      "sha256": "a7f67b6ec87f7e52edcc16397c2071de71e0d662b14d77af4daa16c09f9c4680",
+      "loc": 641
     },
     "scripts/_internal/vibe_sprint_router/__init__.py": {
       "kind": "internal",

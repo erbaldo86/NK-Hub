@@ -12,6 +12,17 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-2.0.3-Hardening-And-Opt-Tail] (2026-12-21)
+
+* **Chiusura Follow-Up `O1..O9` (`ADR-0051`, `ADR-0056`):** Completa l'irrobustimento di `NK_Hub` con fallback `acs_spike_match` in `schemas.py` (`O3`) e blocco `git config -e/--edit` (`O6`).
+* **Split `write_gate_targets.py` (`O8`):** Estrae `write_gate_targets.py` portando `write_gate.py` da `793` a `531` righe con zero cicli e `36/36` simboli riesportati.
+* **Registro `DOM-06`, Alias e Mutazione (`O7`, `O9`):** Indicizza i tre artefatti validatore in `DOM-06.json`, limita il grafo alias in `ast_alias_guard.py` ed estende la priorità stem (`max_tests=8`) in `value_matrix.py`.
+
+## [NK-HUB-CI-FIX-R7] (2026-12-21)
+
+* **Parsing Flag Slash PowerShell:** Supporta i flag con valore path come `/wd:/tmp` in `constants._is_ps_flag_tok` mantenendo bloccati i path POSIX `/tmp/...`.
+* **Allineamento Docstring & Test:** Aggiorna la docstring `< 500ms` e copre `/wd:/tmp` e `/tmp/a:b.ps1` in `test_cabina_v3_boundary_and_gc_fast.py`.
+
 ## [NK-HUB-CI-FIX-R6] (2026-12-21)
 
 * **Budget CI Ubuntu Azure (`ADR-0055`):** Aggiorna il tetto read-only Ubuntu in `.github/workflows/ci.yml` da `60.0s` a `110.0s`. Copre la varianza CPU tra runner GitHub AWS (`48.4s`) e Azure `eastus` (`79.4s`) su `1197` test.

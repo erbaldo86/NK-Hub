@@ -1157,23 +1157,28 @@ def test_g2_fast_se_cli_queues_and_stop_caps(
         se._handle_stop_evidence_cli(args_se, "cid_somega_1", {"content": "Status CONVERGED_OPTIMAL"}, False)
         outs["s1"] = json.loads(buf.getvalue())["decision"]
         for _ in range(4):
-            buf.seek(0); buf.truncate(0)
+            buf.seek(0)
+            buf.truncate(0)
             se._handle_stop_evidence_cli(args_se, "cid_q2", {"content": "Wave step idle."}, False)
             decs_q.append(json.loads(buf.getvalue()))
         (hooks_d / "fastguard_cid_cp.json").write_text(json.dumps({"is_z3": True}), encoding="utf-8")
-        buf.seek(0); buf.truncate(0)
+        buf.seek(0)
+        buf.truncate(0)
         rc_cp1 = se._handle_stop_evidence_cli(args_se, "cid_cp", {"content": "100% PASS"}, False)
         outs["cp1"] = json.loads(buf.getvalue())["decision"]
         (hooks_d / "fastguard_cid_cp.json").unlink()
         aq.save_queue_state(repo, {"queue_id": "qc", "conv_id": "cid_cp", "status": "PAUSED_COMPACT", "pending_lanes": ["l1"]}, key_path=key_p)
         for key_o, cid_o, msg_o, mal_o in (("cp2", "cid_cp", {"content": "100% PASS"}, False), ("a6_1", "cid_a6", {"content": "100% PASSED"}, False), ("a6_2", "cid_a6", {"content": "100% PASSED"}, False), ("parse", "cid_sb", {}, True)):
-            buf.seek(0); buf.truncate(0)
+            buf.seek(0)
+            buf.truncate(0)
             outs[f"rc_{key_o}"] = se._handle_stop_evidence_cli(args_se, cid_o, msg_o, mal_o)
             outs[key_o] = buf.getvalue()
-        buf.seek(0); buf.truncate(0)
+        buf.seek(0)
+        buf.truncate(0)
         rc_clean = se._handle_stop_evidence_cli(SimpleNamespace(project_root=str(repo), shadow=False, enforce_stop=False, native_contract=False, event="Stop"), "cid_sb", {"terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "content": "done"}, False)
         outs["clean"] = buf.getvalue().strip()
-        buf.seek(0); buf.truncate(0)
+        buf.seek(0)
+        buf.truncate(0)
         rc_qo = se._emit_queue_continuation_or_allow(SimpleNamespace(native_contract=True), tmp_path / "qc.json", "q_go", {"max_promotions": 5}, lambda _p: {"waves": 2, "stalls": 0, "progress_sig": "x"}, lambda _p, d: writes_q.append(d), lambda _p: False)
         outs["qo"] = json.loads(buf.getvalue())["decision"]
     assert outs["s1"] == "continue"
@@ -1311,7 +1316,8 @@ def test_g2_fast_cd_session_start_gov_and_fasttrack(
     with contextlib.redirect_stdout(buf):
         cd._handle_session_start(SimpleNamespace(project_root=str(repo), native_contract=False), "cid_z2_defer", {})
         ss_out = json.loads(buf.getvalue())
-        buf.seek(0); buf.truncate(0)
+        buf.seek(0)
+        buf.truncate(0)
         rc_sh = cd._emit_shadow_write_gate_resp(SimpleNamespace(subcommand="write-gate", event="PreToolUse", project_root=str(repo), shadow=True, native_contract=True, command="", target="", content=""), "c_w3", {"tool_name": "run_command", "tool_input": {"CommandLine": "rm -rf scripts/"}}, {"decision": "deny"})
         sh_dec = json.loads(buf.getvalue())["decision"]
         rc_ft1 = cd._handle_fasttrack_cli(SimpleNamespace(native_contract=True, event="PreInvocation", shadow=False, project_root=str(repo)), "cid_ft_clean", {})
@@ -1763,3 +1769,135 @@ def test_g2_fast_stop_busy_pipe_and_vault_prefixes(tmp_path: Path, monkeypatch: 
         ps._resolve_repo_h12(None),
         ps._resolve_repo_h12("  "),
     ) == (("", ""), ("/u/demo", os.path.join("/u/demo", "AppData", "Local")), "", "")
+
+
+@pytest.mark.fast
+def test_opt_tail_o6_o8_o9_git_inline_split_and_alias_depth(tmp_path: Path) -> None:
+    """[C-075][C-076] Verifica O6 git -e/inline fail-closed, O8 split write_gate_targets e O9 symtab iterativo."""
+    import ast
+    import importlib.util
+    import _internal.nk_hook_gate as nhg
+    from _internal.nk_hook_gate import ast_alias_guard as aag, turbo_policy_guard as tpg, write_gate as wgm, write_gate_targets as wgt
+
+    assert (
+        tpg._is_blocked_git_config_sub([], {"-e"}),
+        tpg._is_blocked_git_config_sub([], {"--edit"}),
+        tpg._is_blocked_git_config_sub([], {"-le"}),
+        tpg._is_blocked_git_config_sub([], {"-l"}),
+    ) == (True, True, True, False)
+    assert wgm._classify_non_redirection_write_targets is wgt._classify_non_redirection_write_targets
+    assert wgm._extract_candidate_write_targets is wgt._extract_candidate_write_targets
+    dev_den = wgm._check_direct_write_preconditions(tmp_path / "x.py", tmp_path, "", False, raw_target=r"\\.\PhysicalDrive0")
+    assert dev_den is not None and dev_den["decision"] == "deny"
+    symtab = {f"v{i}": [ast.Name(id=f"v{i+1}", ctx=ast.Load())] for i in range(500)}
+    assert (
+        aag._expr_references_alias(ast.Name(id="v0", ctx=ast.Load()), symtab, {"os"}, set()),
+        aag.symtab_binds_mut_fn("v0", symtab, {"os"}, {"shutil"}, ("unlink",), ("rmtree",), set()),
+        aag.symtab_binds_open_fn(ast.Name(id="v0", ctx=ast.Load()), symtab, {"io"}, {"open"}),
+    ) == (True, True, True)
+    gate_script = Path(nhg.__file__).resolve().parents[2] / "nk_hook_gate.py"
+    spec = importlib.util.spec_from_file_location("_nk_hook_gate_opt_o6", gate_script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._inline_has_ancestor_reparse("C:/other/a.py", "c:/workspace_very_long_root_name") is True
+    assert mod._inline_extract_lane_id("C:/\u0130/.staging/lanes/lane_uni/a.py") == "lane_uni"
+
+
+@pytest.mark.fast
+def test_opt_tail_o9_ast_alias_guard_path_walk_mutants() -> None:
+    """[C-022] Uccide mutanti su _enqueue_path_bound, _step_path_like_node e _walk_path_like_receiver."""
+    import ast
+    from _internal.nk_hook_gate import ast_alias_guard as aag
+
+    sym = {
+        "f_str": [ast.parse("f'{a}'", mode="eval").body],
+        "c_other": [ast.parse("foo('x')", mode="eval").body],
+        "p_div": [ast.parse("a / b", mode="eval").body],
+        "p_add": [ast.parse("a + b", mode="eval").body],
+        "p_call": [ast.parse("Path('x')", mode="eval").body],
+        "loop_v": [ast.Name(id="loop_v", ctx=ast.Load())],
+    }
+    assert (
+        aag._is_path_like_receiver(ast.Name(id="f_str", ctx=ast.Load()), sym, {"path"}, set()),
+        aag._is_path_like_receiver(ast.Name(id="c_other", ctx=ast.Load()), sym, {"path"}, set()),
+        aag._is_path_like_receiver(ast.Name(id="p_div", ctx=ast.Load()), sym, {"path"}, set()),
+        aag._is_path_like_receiver(ast.Name(id="p_add", ctx=ast.Load()), sym, {"path"}, set()),
+        aag._is_path_like_receiver(ast.Name(id="p_call", ctx=ast.Load()), sym, {"path"}, set()),
+        aag._is_path_like_receiver(ast.Name(id="loop_v", ctx=ast.Load()), sym, {"path"}, set()),
+    ) == (False, False, True, False, True, False)
+    assert (
+        aag._is_path_like_receiver(ast.parse("pathlib.Path", mode="eval").body, {}, {"path"}, set()),
+        aag._is_path_like_receiver(ast.parse("p.name", mode="eval").body, {}, {"path"}, set()),
+    ) == (True, False)
+    deep = {f"c{i}": [ast.Name(id=f"c{i+1}", ctx=ast.Load())] for i in range(200)}
+    wide = {"w0": [ast.Tuple(elts=[ast.Name(id=f"n{i}", ctx=ast.Load()) for i in range(300)], ctx=ast.Load())]}
+    assert aag._is_path_like_receiver(ast.Name(id="c0", ctx=ast.Load()), deep, {"path"}, set()) is True
+    assert aag._is_path_like_receiver(ast.Name(id="w0", ctx=ast.Load()), wide, {"path"}, set()) is True
+
+
+@pytest.mark.fast
+def test_opt_tail_o8_write_gate_targets_and_git_val_flag_mutants(tmp_path: Path) -> None:
+    """[C-075][C-076] Uccide mutanti residui su write_gate e turbo_policy_guard."""
+    from _internal.nk_hook_gate import turbo_policy_guard as tpg, write_gate as wgm
+
+    assert tpg._is_blocked_git_config_sub(["-f", "custom.cfg", "user.name", "evil"], {"-f"}) is True
+    assert tpg._is_blocked_git_config_sub(["-f", "custom.cfg", "user.name"], {"-f"}) is False
+    la_base = Path(os.environ.get("LOCALAPPDATA", str(tmp_path)))
+    la_den = wgm._check_direct_write_preconditions(la_base / "nk_hub" / "secret.key", tmp_path, "", False)
+    assert la_den is not None and la_den.get("reason_code") == "PROTECTED_LOCALAPPDATA_NK_STATE"
+    cab = tmp_path / "cab_mut_o8"
+    (cab / "state").mkdir(parents=True)
+    (cab / ".cabina_control_plane").write_text("1", encoding="utf-8")
+    cab_den = wgm._check_direct_write_preconditions(cab / "cabina.py", cab, "", False)
+    assert cab_den is not None and cab_den.get("reason_code") == "CABINA_CONTROL_PLANE_RO"
+    assert wgm._check_direct_write_preconditions(cab / "state" / "ok.md", cab, "", False) is None
+
+
+@pytest.mark.fast
+def test_opt_tail_o8_write_gate_targets_helpers_mutants() -> None:
+    """[C-076] Uccide mutanti residui sugli helper di write_gate_targets."""
+    from _internal.nk_hook_gate import write_gate_targets as wgt
+
+    assert (wgt._is_path_flag_name("path"), wgt._is_path_flag_name("destinationp"), wgt._is_path_flag_name("zzzz")) == (True, True, False)
+    assert (wgt._is_bare_write_target("foo", True), wgt._is_bare_write_target("-flag", True)) == (True, False)
+    st1, out1 = [False, False, 0, False], []
+    ok_kv = wgt._handle_non_inline_flag("-Path:a.txt", False, False, st1, out1.append)
+    st2, out2 = [False, True, 0, False], []
+    wgt._step_non_inline_tok("b.txt", False, "sc", False, st2, out2.append)
+    assert (ok_kv, st1[2], out1, st2[1], st2[2], out2) == (True, 1, ["a.txt"], False, 1, ["b.txt"])
+
+
+@pytest.mark.fast
+def test_opt_tail_o6_inline_reparse_and_lane_segs_mutants(tmp_path: Path) -> None:
+    """[C-026] Uccide mutanti residui su _inline_has_ancestor_reparse e _extract_lane_id_segs."""
+    import importlib.util
+    import _internal.nk_hook_gate as nhg
+
+    gate_script = Path(nhg.__file__).resolve().parents[2] / "nk_hook_gate.py"
+    spec = importlib.util.spec_from_file_location("_nk_hook_gate_opt_o6_mut", gate_script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ws, ext = tmp_path / "ws_o6", tmp_path / "ext_o6"
+    (ws / "sub").mkdir(parents=True)
+    ext.mkdir()
+    lnk = ws / "junc_o6"
+    ws_nc = os.path.normcase(os.path.realpath(str(ws)))
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(ext), str(lnk))
+    else:
+        os.symlink(str(ext), str(lnk))
+    try:
+        assert mod._inline_has_ancestor_reparse(str(lnk / "a.py"), ws_nc) is True
+        assert mod._inline_has_ancestor_reparse(str(ws / "sub" / "a.py"), ws_nc) is False
+    finally:
+        os.rmdir(str(lnk)) if os.name == "nt" else os.unlink(str(lnk))
+    assert (
+        mod._extract_lane_id_segs("C:/x/.staging/lanes/lane_end/file.py", "/.staging/lanes/"),
+        mod._extract_lane_id_segs(".staging/lanes/lane_zero/f.py", "/.staging/lanes/"),
+        mod._extract_lane_id_segs("lane_x/f.py", ""),
+        mod._extract_lane_id_segs("C:/x/.staging/lanes/only_lane", "/.staging/lanes/"),
+        mod._extract_lane_id_segs("a/b/c", "/.staging/lanes/"),
+    ) == ("lane_end", "lane_zero", "lane_x", "", "")

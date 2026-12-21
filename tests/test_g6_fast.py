@@ -2476,3 +2476,31 @@ def test_c063_session_state_git_dirty_and_baseline_diag(tmp_path: Path, monkeypa
     assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"
     bl_p.write_text("{}", encoding="utf-8")
     assert _sh_state.resolve_baseline_verification_source(ws, "c1", session_start_ns=1)[3] == "FALLBACK_UNVERIFIED"
+
+
+def test_c063_opt_o7_build_shards_and_dom06(tmp_path: Path) -> None:
+    """[C-063][C-085] Verifica build_shards_and_slim_manifest, DOM-06 validator artifacts e filtro deleted/intent."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_keep.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_del.py").write_text("pass\n", encoding="utf-8")
+    idx = SimpleNamespace(stage_dir=tmp_path / ".staging", workspace_root=tmp_path, _load_staging_deleted_paths=lambda: {"tests/test_del.py"})
+    full = {
+        "version": "1.0.0-Generation", "release_version": "1.0.0-Generation", "milestone_anchor_id": "M-O7",
+        "summary": {}, "domains": {"DOM-01": {"name": "D1", "skills": [], "scripts": []}},
+        "skills_index": {}, "scripts_index": {}, "native_agents_index": {}, "docs_and_setup_index": {},
+        "intent_dispatch_table": {
+            "k1": {"domain_id": "DOM-01", "primary_agent": "A", "recommended_mode": "mode_c"},
+            "k2": {"domain_id": "DOM-02", "primary_agent": "B", "recommended_mode": "mode_c"},
+        },
+    }
+    slim, shards = _reg_tax.build_shards_and_slim_manifest(idx, full)
+    d06 = json.loads(shards["DOM-06.json"])
+    arts = d06["artifacts"]
+    assert (arts["validator_charter"], arts["validator_memories"], arts["calibration_manifest"]) == (
+        "nk_genome/validator/CHARTER.md",
+        "nk_genome/validator/memories.md",
+        "nk_tracking/benchmark_suite/verify_calibration_v1/manifest.json",
+    )
+    assert d06["test_suites"] == ["test_keep.py"]
+    assert list(json.loads(shards["DOM-01.json"])["intent_dispatch_table"].keys()) == ["k1"]
+    assert len(slim["shards"]) == 7 and "DOM-06" in slim["shards"]

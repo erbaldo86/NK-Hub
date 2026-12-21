@@ -388,10 +388,14 @@ def _is_blocked_git_update_ref(sub_rest: List[str], sub_flags: List[str], sub_fl
     return any(w.lower().startswith(("refs/heads/", "refs/tags/")) for w in sub_rest if not w.startswith("-"))
 
 
+def _is_git_cfg_mut_flags(sub_flags_low: set[str]) -> bool:
+    return bool(sub_flags_low & _GIT_CFG_MUT_FLAGS) or any(w.startswith("-") and not w.startswith("--") and "e" in w[1:] for w in sub_flags_low)
+
+
 def _is_blocked_git_config_sub(sub_rest: List[str], sub_flags_low: set[str]) -> bool:
     if "--global" in sub_flags_low or "--system" in sub_flags_low:
         return True
-    is_mut = bool(sub_flags_low & _GIT_CFG_MUT_FLAGS)
+    is_mut = _is_git_cfg_mut_flags(sub_flags_low)
     if bool(sub_flags_low & _GIT_CFG_RO_FLAGS) and not is_mut:
         return False
     pos: List[str] = []
