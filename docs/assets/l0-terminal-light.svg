@@ -1,77 +1,83 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390" role="img" aria-label="NK Hub — L0 Conceptual Mirror 10s Walkthrough">
-  <defs>
-    <clipPath id="term-clip-l">
-      <rect x="1" y="1" width="1198" height="388" rx="14"/>
-    </clipPath>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390" role="img" aria-label="NK Hub — L0 Conceptual Mirror walkthrough">
+  <!-- Matte panel: Pietra d'Alabastro Minerale (#FFFFFF interior, #EAE8E6 chrome), 6px outer radius -->
+  <rect x="1" y="1" width="1198" height="388" rx="6" fill="#FFFFFF" stroke="#D9D6D2" stroke-width="1"/>
+  <!-- Architectural topbar (#EAE8E6, zero traffic lights) -->
+  <path d="M 7 1 H 1193 A 6 6 0 0 1 1199 7 V 46 H 1 V 7 A 6 6 0 0 1 7 1 Z" fill="#EAE8E6"/>
+  <line x1="1" y1="46" x2="1199" y2="46" stroke="#D9D6D2" stroke-width="1"/>
 
-  <g clip-path="url(#term-clip-l)">
-    <rect x="0" y="0" width="1200" height="390" fill="#ffffff"/>
-    <rect x="0" y="0" width="1200" height="44" fill="#f6f8fa"/>
-    <line x1="0" y1="44" x2="1200" y2="44" stroke="#d0d7de" stroke-width="1"/>
+  <!-- Subtle semantic row tints (0.06 opacity per Brand P1 spec) -->
+  <rect x="2" y="100" width="1196" height="34" fill="#8F4C19" fill-opacity="0.06"/>
+  <rect x="2" y="246" width="1196" height="34" fill="#185862" fill-opacity="0.06"/>
+  <rect x="2" y="282" width="1196" height="34" fill="#22583F" fill-opacity="0.06"/>
+  <rect x="2" y="318" width="1196" height="34" fill="#2F357F" fill-opacity="0.06"/>
 
-    <rect x="0" y="100" width="1200" height="32" fill="#fff8c5" fill-opacity="0.7"/>
-    <rect x="0" y="250" width="1200" height="32" fill="#ddf4ff" fill-opacity="0.65"/>
-    <rect x="0" y="286" width="1200" height="32" fill="#dafbe1" fill-opacity="0.65"/>
-    <rect x="0" y="322" width="1200" height="32" fill="#fbefff" fill-opacity="0.7"/>
+  <!-- Architectural footer strip -->
+  <path d="M 1 354 H 1199 V 383 A 6 6 0 0 1 1193 389 H 7 A 6 6 0 0 1 1 383 Z" fill="#EAE8E6"/>
+  <line x1="1" y1="354" x2="1199" y2="354" stroke="#D9D6D2" stroke-width="1"/>
 
-    <rect x="0" y="356" width="1200" height="34" fill="#f6f8fa"/>
-    <line x1="0" y1="356" x2="1200" y2="356" stroke="#d0d7de" stroke-width="1"/>
+  <!-- Compact K & K Monogram -->
+  <g transform="translate(24, 11) scale(0.20)" aria-hidden="true">
+    <path d="M 93.60 29.50 L 102.00 29.50 L 102.00 12.00 L 10.00 12.00 L 10.00 39.00 L 29.00 65.00 L 10.00 91.00 L 20.40 91.00 L 39.40 65.00 L 18.40 36.26 L 18.40 20.40 L 93.60 20.40 Z" fill="#15191E"/>
+    <rect x="44.40" y="39.00" width="8.40" height="52.00" fill="#15191E"/>
+    <path d="M 18.40 100.50 L 10.00 100.50 L 10.00 118.00 L 102.00 118.00 L 102.00 91.00 L 83.00 65.00 L 102.00 39.00 L 91.60 39.00 L 72.60 65.00 L 93.60 93.74 L 93.60 109.60 L 18.40 109.60 Z" fill="#185862"/>
+    <rect x="59.20" y="39.00" width="8.40" height="52.00" fill="#185862"/>
   </g>
-  <rect x="1" y="1" width="1198" height="388" rx="14" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="58" y="29" font-family="'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#15191E">NK Hub — L0 Conceptual Mirror</text>
+  <text x="1172" y="28" text-anchor="end" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#4C525D">v2.0.3  ·  ABI 1.0.0-Generation</text>
 
-  <circle cx="28" cy="22" r="6" fill="#ff5f56"/>
-  <circle cx="48" cy="22" r="6" fill="#ffbd2e"/>
-  <circle cx="68" cy="22" r="6" fill="#27c93f"/>
-  <text x="600" y="27" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#24292f">NK Hub — L0 Conceptual Mirror (10s Walkthrough)</text>
-  <text x="1170" y="27" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#57606a">v2.0.3 · ABI 1.0.0-Generation</text>
+  <!-- Transcript log -->
+  <g font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
+    <text x="32" y="80" font-weight="500" fill="#185862">[USER]</text>
+    <text x="118" y="80" fill="#15191E">"Build a client quotes web app with archive and PDF export."</text>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
-    <text x="32" y="80" font-weight="700" fill="#0969da">[USER]</text>
-    <text x="112" y="80" fill="#1f2328">"Build a client quotes web app with archive &amp; PDF export."</text>
+    <text x="32" y="122" font-weight="500" fill="#8F4C19">[L0]</text>
+    <text x="118" y="122" fill="#15191E">Brief <tspan fill="#185862">IB-20261221-DEMO</tspan>  |  Regime: <tspan fill="#2F357F">R3 ORCHESTRATED</tspan>  |  Risk: <tspan fill="#8F4C19">Multi-file</tspan></text>
 
-    <text x="32" y="121" font-weight="700" fill="#9a6700">[L0]</text>
-    <text x="112" y="121" fill="#1f2328">Brief <tspan fill="#0969da">IB-20261221-DEMO</tspan> | Regime: <tspan fill="#6639ba">R3 ORCHESTRATED</tspan> | Risk: <tspan fill="#9a6700">Multi-file</tspan></text>
+    <text x="118" y="156" fill="#4C525D">Target: <tspan fill="#353C45">NK Proget/Locale/QuoteApp</tspan>  |  Mirror: <tspan fill="#353C45">NK Proget/Online/</tspan> (RO Locked)</text>
+    <text x="118" y="186" fill="#4C525D">Plan:   <tspan fill="#353C45">[0] Spec -&gt; [1] Build (.staging/lanes/) -&gt; [2..3] /validate -&gt; 2PC</tspan></text>
 
-    <text x="112" y="154" fill="#57606a">Target: <tspan fill="#24292f">NK Proget/Locale/QuoteApp</tspan> | Mirror: <tspan fill="#24292f">NK Proget/Online/</tspan> (RO Locked)</text>
-    <text x="112" y="185" fill="#57606a">Plan:   <tspan fill="#24292f">[0] Spec -&gt; [1] Build (.staging/lanes/) -&gt; [2..3] /validate -&gt; 2PC</tspan></text>
+    <line x1="32" y1="205" x2="1168" y2="205" stroke="#D9D6D2" stroke-width="1"/>
 
-    <line x1="32" y1="204" x2="1168" y2="204" stroke="#d8dee4" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="32" y="232" font-weight="500" fill="#185862">[USER]</text>
+    <text x="118" y="232" fill="#15191E">"Confirm"</text>
 
-    <text x="32" y="232" font-weight="700" fill="#0969da">[USER]</text>
-    <text x="112" y="232" fill="#1f2328">"Confirm"</text>
+    <text x="32" y="268" font-weight="500" fill="#185862">[BUILD]</text>
+    <text x="118" y="268" fill="#353C45">Write-Lite + /swarm in <tspan fill="#185862">.staging/lanes/quote_app</tspan> (source intact)</text>
 
-    <text x="32" y="271" font-weight="700" fill="#0969da">[BUILD]</text>
-    <text x="112" y="271" fill="#1f2328">Write-Lite + /swarm in <tspan fill="#0969da">.staging/lanes/quote_app</tspan> (prod untouched)</text>
+    <text x="32" y="304" font-weight="500" fill="#22583F">[AUDIT]</text>
+    <text x="118" y="304" fill="#353C45">/validate TAS v7 (RO Clean-Room): M1..M7 verified  ·  SARIF 2.1.0</text>
 
-    <text x="32" y="307" font-weight="700" fill="#1a7f37">[AUDIT]</text>
-    <text x="112" y="307" fill="#1f2328">/validate TAS v7 (RO Clean-Room): M1..M7 PASS · SARIF 2.1.0 · 0 faked tests</text>
-
-    <text x="32" y="343" font-weight="700" fill="#8250df">[2PC]</text>
-    <text x="112" y="343" fill="#1f2328">Atomic Swap + SHA-256 Locks + ADR Verified (1,208/1,208 PASS)</text>
-  </g>
-
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">
-    <rect x="1034" y="105" width="134" height="22" rx="11" fill="#fff8c5" stroke="#d4a72c" stroke-width="1"/>
-    <text x="1101" y="120" text-anchor="middle" fill="#9a6700">AWAIT_CONFIRM</text>
-
-    <rect x="1034" y="255" width="134" height="22" rx="11" fill="#ddf4ff" stroke="#54aeff" stroke-width="1"/>
-    <text x="1101" y="270" text-anchor="middle" fill="#0969da">ISOLATED</text>
-
-    <rect x="1034" y="291" width="134" height="22" rx="11" fill="#dafbe1" stroke="#4ac26b" stroke-width="1"/>
-    <text x="1101" y="306" text-anchor="middle" fill="#1a7f37">PASS</text>
-
-    <rect x="1034" y="327" width="134" height="22" rx="11" fill="#fbefff" stroke="#c297ff" stroke-width="1"/>
-    <text x="1101" y="342" text-anchor="middle" fill="#6639ba">PROMOTED</text>
+    <text x="32" y="340" font-weight="500" fill="#2F357F">[2PC]</text>
+    <text x="118" y="340" fill="#353C45">Atomic swap + SHA-256 locks + ADR verified (1,208/1,208 tests)</text>
   </g>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#57606a">
-    <circle cx="36" cy="373" r="3.5" fill="#1a7f37"/>
-    <text x="47" y="377">Clean-Room Zero-Trust</text>
-    <circle cx="222" cy="373" r="3.5" fill="#0969da"/>
-    <text x="233" y="377">No Direct Prod Writes</text>
-    <circle cx="408" cy="373" r="3.5" fill="#8250df"/>
-    <text x="419" y="377">92.63% Cov / 86.72% Branch</text>
-    <text x="1168" y="377" text-anchor="end">HEAD fe9bf9d · 41.06s NVMe</text>
+  <!-- Right-aligned .nk-stamp status tags (2px radius, 6x6 squares) -->
+  <g font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="500" letter-spacing="0.4">
+    <rect x="1032" y="106" width="136" height="22" rx="2" fill="#FFFFFF" stroke="#AC6420" stroke-width="1"/>
+    <rect x="1042" y="114" width="6" height="6" fill="#8F4C19"/>
+    <text x="1107" y="121" text-anchor="middle" fill="#8F4C19">AWAIT_CONFIRM</text>
+
+    <rect x="1032" y="252" width="136" height="22" rx="2" fill="#FFFFFF" stroke="#185862" stroke-opacity="0.55" stroke-width="1"/>
+    <rect x="1042" y="260" width="6" height="6" fill="#185862"/>
+    <text x="1107" y="267" text-anchor="middle" fill="#185862">ISOLATED</text>
+
+    <rect x="1032" y="288" width="136" height="22" rx="2" fill="#FFFFFF" stroke="#22583F" stroke-opacity="0.55" stroke-width="1"/>
+    <rect x="1042" y="296" width="6" height="6" fill="#22583F"/>
+    <text x="1107" y="303" text-anchor="middle" fill="#22583F">VERIFIED</text>
+
+    <rect x="1032" y="324" width="136" height="22" rx="2" fill="#FFFFFF" stroke="#2F357F" stroke-opacity="0.55" stroke-width="1"/>
+    <rect x="1042" y="332" width="6" height="6" fill="#2F357F"/>
+    <text x="1107" y="339" text-anchor="middle" fill="#2F357F">PROMOTED</text>
+  </g>
+
+  <!-- Footer status strip with crisp 6x6 squares -->
+  <g font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4C525D">
+    <rect x="32" y="368" width="6" height="6" fill="#22583F"/>
+    <text x="46" y="376">Clean-Room RO Audit</text>
+    <rect x="218" y="368" width="6" height="6" fill="#185862"/>
+    <text x="232" y="376">Zero Direct Writes</text>
+    <rect x="396" y="368" width="6" height="6" fill="#2F357F"/>
+    <text x="410" y="376">92.63% Cov / 86.72% Branch</text>
+    <text x="1168" y="376" text-anchor="end">v2.0.3  ·  41.06s NVMe</text>
   </g>
 </svg>

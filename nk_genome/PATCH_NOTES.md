@@ -12,6 +12,12 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-2.0.3-BRAND-P1-CI-FIX-R9] (2026-12-21)
+
+* **Fix Mirror Sandbox CI (`ADR-0058`):** Aggiunge `LICENSE` a `_ROOT_FILES` e `docs` a `_MIRROR_DIRS` in `nvme_base_cache.py`. Estende `test_w2_project_layout_and_nested_tier_rules` in `test_ws2_external_polyglot_e2e_fast.py` verificando `_copy_allowed_root_files`.
+* **Visual NK Brand Identity `v4.0.0-r2 P1`:** Ridisegna i sei SVG `docs/assets/`, i badge `flat-square` e la Social Preview `1280×640` in palette Grafite, Alabastro, Ottanio e Indaco `235°` con monogramma `K & K`.
+* **Riscrittura Anti-Bias Vetrina:** Riscrive `README.md`, `README.it.md`, i mirror `nk_docs_and_setup/` e il pack `v2.0.3` in prosa diretta e naturale. Aggiorna i riferimenti a `ADR-0001..ADR-0058`.
+
 ## [NK-HUB-2.0.4-Showcase-And-Docs-Sync] (2026-12-21)
 
 * **Vetrina Bilingue & Visual:** Aggiunge `README.md` (EN), `README.it.md` (IT) e sei diagrammi SVG Dark/Light. Rimuove i link ZIP obsoleti con errore 404.
@@ -284,7 +290,7 @@ I valori live certificati in [quality_baseline.json](../nk_tracking/quality_base
 2. **Pool Parallelo (`value_matrix.py`):** Abilita esecuzione parallela su pool in `scripts/_internal/builder_mutation_gate/value_matrix.py`.
 3. **Fix Lane Isolate (`constants.py`):** Corregge `strip_staging_rel_parts` in `scripts/_internal/quality_baseline_manager/constants.py` per gestire `.staging/lanes/<id>/`.
 4. **Cap Worker NVMe (`4` worker):** Imposta `4` worker default in `benchmark_runner.py` e `pytest_parallel.py`.
-5. **Bilanciamento Stress e Integration:** Regola budget e mutanti in `tests/stress/test_g4_stress.py`, `tests/stress/test_g5_stress.py` e `tests/test_g5_integration.py`.
+5. **Bilanciamento Stress e Integration:** Regola budget e mutanti in `tests/stress/test_g4_stress.py`, `tests/stress/test_g5_stress.py` e `tests/stress/test_g5_integration.py`.
 6. **Check `L1` Fast:** Aggiorna verifiche `L1` in `tests/test_g0_fast.py`, `tests/test_g5_fast.py` e `tests/test_g6_fast.py`.
 
 ---

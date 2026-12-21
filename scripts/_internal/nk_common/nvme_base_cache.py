@@ -16,12 +16,12 @@ _is_reparse_entry = is_reparse_entry
 _RACY_MTIME_WINDOW_NS = 2_000_000_000
 _HEAD_LOCK_RELS: Tuple[Tuple[str, ...], ...] = (("nk_tracking", "governance_lock.json"), ("nk_tracking", "oracle_lock.json"))
 _MIRROR_DIRS: Sequence[str] = (
-    "scripts", "tests", ".agents", ".github", "nk_genome", "nk_docs_and_setup", "nk_tracking", "src", "src_app",
+    "scripts", "tests", ".agents", ".github", "docs", "nk_genome", "nk_docs_and_setup", "nk_tracking", "src", "src_app",
     "app", "backend", "config", "deploy", "static", "templates", "frontend", "migrations", "public", "pages", "components",
     "lib", "hooks", "styles", "e2e", "playwright", "packages", "apps", "client", "web", "server", "api", "shared", "prisma", "__tests__", "types", "utils", "assets",
 )
 _NUMBERED_BLUEPRINT_DIR_RE = re.compile(r"^\d{2}_[A-Za-z0-9_]+$")
-_ROOT_FILES: Set[str] = {"pytest.ini", "pyproject.toml", "setup.cfg", "VERSION", ".gitignore", "conftest.py", "nk_project.json"}
+_ROOT_FILES: Set[str] = {"pytest.ini", "pyproject.toml", "setup.cfg", "VERSION", "LICENSE", ".gitignore", "conftest.py", "nk_project.json"}
 _ROOT_ALLOWED_SUFFIXES: Tuple[str, ...] = (".md", ".json", ".bat", ".cmd", ".sh", ".txt", ".ini", ".cfg", ".toml", ".yml", ".yaml", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx", ".html", ".css", ".lock")
 _ROOT_EXCLUDED_SUFFIXES: Tuple[str, ...] = (".db", ".sqlite", ".sqlite3", ".env", ".zip", ".wal", ".shm", ".key")
 _MIRROR_EXCLUDED_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".zip", ".key", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")

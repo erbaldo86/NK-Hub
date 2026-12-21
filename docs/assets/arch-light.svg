@@ -1,121 +1,118 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-label="NK Hub v2.0.3 Architecture Pipeline">
   <defs>
-    <marker id="arrow-l" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    <marker id="arrow-pl" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4A545E"/>
     </marker>
-    <marker id="arrow-blue-l" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0969da"/>
+    <marker id="arrow-teal-l" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#185862"/>
     </marker>
-    <marker id="arrow-green-l" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1a7f37"/>
+    <marker id="arrow-bot-l" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22583F"/>
     </marker>
-    <clipPath id="arch-clip-l">
-      <rect x="1" y="1" width="1198" height="428" rx="14"/>
-    </clipPath>
   </defs>
 
-  <g clip-path="url(#arch-clip-l)">
-    <rect x="0" y="0" width="1200" height="430" fill="#ffffff"/>
-    <rect x="0" y="0" width="1200" height="42" fill="#f6f8fa"/>
-    <line x1="0" y1="42" x2="1200" y2="42" stroke="#d0d7de" stroke-width="1"/>
-  </g>
-  <rect x="1" y="1" width="1198" height="428" rx="14" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+  <!-- Outer matte frame: Pietra d'Alabastro Minerale (#F1F0EF), 6px radius -->
+  <rect x="1" y="1" width="1198" height="428" rx="6" fill="#F1F0EF" stroke="#D9D6D2" stroke-width="1"/>
+  <path d="M 7 1 H 1193 A 6 6 0 0 1 1199 7 V 44 H 1 V 7 A 6 6 0 0 1 7 1 Z" fill="#EAE8E6"/>
+  <line x1="1" y1="44" x2="1199" y2="44" stroke="#D9D6D2" stroke-width="1"/>
 
-  <text x="36" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1f2328">NK Hub v2.0.3 — Sovereign Execution &amp; Verification Pipeline</text>
-  <text x="1164" y="27" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#57606a">Core ABI 1.0.0-Generation · Schema v4.3 · 5 Nodes</text>
+  <text x="36" y="28" font-family="'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#15191E">NK Hub v2.0.3 — Execution &amp; Verification Pipeline</text>
+  <text x="1164" y="27" text-anchor="end" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#4C525D">Core ABI 1.0.0-Generation  ·  Schema v4.3  ·  5 Nodes</text>
 
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <g font-family="'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
     <!-- Row 1: Entry & Gate -->
-    <rect x="36" y="58" width="230" height="62" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.4"/>
-    <rect x="36" y="58" width="5" height="62" rx="2.5" fill="#57606a"/>
-    <text x="153" y="84" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2328">User Prompt</text>
-    <text x="153" y="104" text-anchor="middle" font-size="12" fill="#57606a">Intent &amp; Task Context</text>
+    <rect x="36" y="60" width="230" height="62" rx="4" fill="#FFFFFF" stroke="#D9D6D2" stroke-width="1"/>
+    <rect x="36" y="60" width="3" height="62" fill="#4A545E"/>
+    <text x="152" y="86" text-anchor="middle" font-size="13.5" font-weight="600" fill="#15191E">User Prompt</text>
+    <text x="152" y="106" text-anchor="middle" font-size="12" fill="#4C525D">Intent &amp; Task Context</text>
 
-    <line x1="266" y1="89" x2="326" y2="89" stroke="#0969da" stroke-width="1.8" marker-end="url(#arrow-blue-l)"/>
+    <line x1="266" y1="91" x2="326" y2="91" stroke="#185862" stroke-width="1.5" marker-end="url(#arrow-teal-l)"/>
 
-    <rect x="330" y="58" width="340" height="62" rx="10" fill="#f0f7ff" stroke="#54aeff" stroke-width="1.4"/>
-    <rect x="330" y="58" width="5" height="62" rx="2.5" fill="#0969da"/>
-    <text x="502" y="84" text-anchor="middle" font-size="14" font-weight="700" fill="#0969da">nk-gate Hook Engine</text>
-    <text x="502" y="104" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#24292f">Isolated python -I -S -B -u</text>
+    <rect x="330" y="60" width="340" height="62" rx="4" fill="#FFFFFF" stroke="#185862" stroke-opacity="0.42" stroke-width="1"/>
+    <rect x="330" y="60" width="3" height="62" fill="#185862"/>
+    <text x="501" y="86" text-anchor="middle" font-size="13.5" font-weight="600" fill="#185862">nk-gate Hook Engine</text>
+    <text x="501" y="106" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#353C45">Isolated python -I -S -B -u</text>
 
-    <line x1="670" y1="89" x2="730" y2="89" stroke="#0969da" stroke-width="1.8" marker-end="url(#arrow-blue-l)"/>
+    <line x1="670" y1="91" x2="730" y2="91" stroke="#185862" stroke-width="1.5" marker-end="url(#arrow-teal-l)"/>
 
-    <rect x="734" y="58" width="430" height="62" rx="10" fill="#f9f3ff" stroke="#c297ff" stroke-width="1.4"/>
-    <rect x="734" y="58" width="5" height="62" rx="2.5" fill="#8250df"/>
-    <text x="951" y="84" text-anchor="middle" font-size="14" font-weight="700" fill="#6639ba">L0 Router (vibe_sprint_router)</text>
-    <text x="951" y="104" text-anchor="middle" font-size="12" fill="#24292f">Regimes R0..R4 · L0 Brief &amp; Confirm Gate</text>
+    <rect x="734" y="60" width="430" height="62" rx="4" fill="#FFFFFF" stroke="#2F357F" stroke-opacity="0.42" stroke-width="1"/>
+    <rect x="734" y="60" width="3" height="62" fill="#2F357F"/>
+    <text x="950" y="86" text-anchor="middle" font-size="13.5" font-weight="600" fill="#2F357F">L0 Router (vibe_sprint_router)</text>
+    <text x="950" y="106" text-anchor="middle" font-size="12" fill="#353C45">Regimes R0..R4  ·  Brief &amp; Confirm Gate</text>
 
     <!-- Branching Connectors Row 1 -> Row 2 -->
-    <path d="M 949 120 L 949 140 L 212 140 L 212 156" fill="none" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow-l)"/>
-    <path d="M 600 140 L 600 156" fill="none" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow-l)"/>
-    <path d="M 988 140 L 988 156" fill="none" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow-l)"/>
+    <line x1="949" y1="122" x2="949" y2="141" stroke="#4A545E" stroke-width="1.4"/>
+    <line x1="212" y1="141" x2="988" y2="141" stroke="#4A545E" stroke-width="1.4"/>
+    <line x1="212" y1="141" x2="212" y2="157" stroke="#4A545E" stroke-width="1.4" marker-end="url(#arrow-pl)"/>
+    <line x1="600" y1="141" x2="600" y2="157" stroke="#4A545E" stroke-width="1.4" marker-end="url(#arrow-pl)"/>
+    <line x1="988" y1="141" x2="988" y2="157" stroke="#4A545E" stroke-width="1.4" marker-end="url(#arrow-pl)"/>
 
-    <!-- Row 2 -> Exit / Verification (R0 exits RO; R1..R4 converge to /validate -> 2PC) -->
-    <rect x="36" y="160" width="352" height="74" rx="10" fill="#f2fcf4" stroke="#4ac26b" stroke-width="1.4"/>
-    <rect x="36" y="160" width="352" height="4" rx="2" fill="#1a7f37"/>
-    <text x="212" y="191" text-anchor="middle" font-size="14" font-weight="700" fill="#1a7f37">R0 / DIRECT_RO (&lt;80ms)</text>
-    <text x="212" y="213" text-anchor="middle" font-size="12" fill="#24292f">O(1) Genome &amp; RO Audit · 0 writes</text>
+    <!-- Row 2: Execution Lanes -->
+    <rect x="36" y="161" width="352" height="72" rx="4" fill="#FFFFFF" stroke="#22583F" stroke-opacity="0.40" stroke-width="1"/>
+    <rect x="36" y="161" width="352" height="3" fill="#22583F"/>
+    <text x="212" y="191" text-anchor="middle" font-size="13.5" font-weight="600" fill="#22583F">R0 / DIRECT_RO (&lt;80ms)</text>
+    <text x="212" y="213" text-anchor="middle" font-size="12" fill="#353C45">O(1) Genome &amp; RO Audit  ·  0 writes</text>
 
-    <rect x="424" y="160" width="352" height="74" rx="10" fill="#f0f7ff" stroke="#54aeff" stroke-width="1.4"/>
-    <rect x="424" y="160" width="352" height="4" rx="2" fill="#0969da"/>
-    <text x="600" y="191" text-anchor="middle" font-size="14" font-weight="700" fill="#0969da">R1 / FAST_LOCAL (Write-Lite)</text>
-    <text x="600" y="213" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#24292f">Hub &lt;=3/250 | Locale &lt;=8/600</text>
+    <rect x="424" y="161" width="352" height="72" rx="4" fill="#FFFFFF" stroke="#185862" stroke-opacity="0.40" stroke-width="1"/>
+    <rect x="424" y="161" width="352" height="3" fill="#185862"/>
+    <text x="600" y="191" text-anchor="middle" font-size="13.5" font-weight="600" fill="#185862">R1 / FAST_LOCAL (Write-Lite)</text>
+    <text x="600" y="213" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#353C45">Hub &lt;=3/250  |  Locale &lt;=8/600</text>
 
-    <rect x="812" y="160" width="352" height="74" rx="10" fill="#f9f3ff" stroke="#c297ff" stroke-width="1.4"/>
-    <rect x="812" y="160" width="352" height="4" rx="2" fill="#8250df"/>
-    <text x="988" y="191" text-anchor="middle" font-size="14" font-weight="700" fill="#6639ba">R2..R4 / ORCHESTRATED</text>
-    <text x="988" y="213" text-anchor="middle" font-size="12" fill="#24292f">/swarm | /teamwork | 4 Single-SSOT Agents</text>
+    <rect x="812" y="161" width="352" height="72" rx="4" fill="#FFFFFF" stroke="#2F357F" stroke-opacity="0.40" stroke-width="1"/>
+    <rect x="812" y="161" width="352" height="3" fill="#2F357F"/>
+    <text x="988" y="191" text-anchor="middle" font-size="13.5" font-weight="600" fill="#2F357F">R2..R4 / ORCHESTRATED</text>
+    <text x="988" y="213" text-anchor="middle" font-size="12" fill="#353C45">/swarm  |  /teamwork  |  4 Single-SSOT Agents</text>
 
-    <!-- R0 exits directly to RO Response (zero writes, no 2PC) -->
-    <path d="M 212 234 L 212 272" fill="none" stroke="#1a7f37" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-green-l)"/>
-    <rect x="36" y="276" width="212" height="70" rx="10" fill="#f2fcf4" stroke="#4ac26b" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <text x="142" y="306" text-anchor="middle" font-size="13" font-weight="700" fill="#1a7f37">RO Answer / Report</text>
-    <text x="142" y="326" text-anchor="middle" font-size="11.5" fill="#57606a">No disk write · No 2PC</text>
+    <!-- R0 exits directly to RO Response -->
+    <path d="M 212 233 L 212 271" fill="none" stroke="#22583F" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arrow-bot-l)"/>
+    <rect x="36" y="275" width="212" height="68" rx="4" fill="#EAE8E6" stroke="#22583F" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="142" y="304" text-anchor="middle" font-size="13" font-weight="600" fill="#22583F">RO Answer / Report</text>
+    <text x="142" y="324" text-anchor="middle" font-size="11.5" fill="#4C525D">No disk write  ·  No 2PC</text>
 
     <!-- R1..R4 converge into /validate -> Win32 2PC -> 3 Locks -->
-    <path d="M 600 234 L 600 254 L 420 254 L 420 272" fill="none" stroke="#0969da" stroke-width="1.6" marker-end="url(#arrow-l)"/>
-    <path d="M 988 234 L 988 254 L 600 254" fill="none" stroke="#8250df" stroke-width="1.6"/>
+    <path d="M 600 233 L 600 253 L 418 253 L 418 271" fill="none" stroke="#4A545E" stroke-width="1.4" marker-end="url(#arrow-pl)"/>
+    <path d="M 988 233 L 988 253 L 600 253" fill="none" stroke="#4A545E" stroke-width="1.4"/>
 
-    <!-- Row 3: Verification & Atomic Commit (R1..R4 only) -->
-    <rect x="268" y="276" width="296" height="70" rx="10" fill="#f2fcf4" stroke="#4ac26b" stroke-width="1.4"/>
-    <rect x="268" y="276" width="5" height="70" rx="2.5" fill="#1a7f37"/>
-    <text x="418" y="306" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1a7f37">Clean-Room /validate (TAS v7)</text>
-    <text x="418" y="326" text-anchor="middle" font-size="11.5" fill="#24292f">M1..M7 · SARIF 2.1.0 · Sandbox</text>
+    <!-- Row 3: Verification & Atomic Commit -->
+    <rect x="268" y="275" width="296" height="68" rx="4" fill="#FFFFFF" stroke="#22583F" stroke-opacity="0.42" stroke-width="1"/>
+    <rect x="268" y="275" width="3" height="68" fill="#22583F"/>
+    <text x="417" y="304" text-anchor="middle" font-size="13.5" font-weight="600" fill="#22583F">Clean-Room /validate (TAS v7)</text>
+    <text x="417" y="324" text-anchor="middle" font-size="11.5" fill="#353C45">M1..M7  ·  SARIF 2.1.0  ·  Sandbox</text>
 
-    <line x1="564" y1="311" x2="594" y2="311" stroke="#1a7f37" stroke-width="1.8" marker-end="url(#arrow-green-l)"/>
+    <line x1="564" y1="309" x2="594" y2="309" stroke="#22583F" stroke-width="1.5" marker-end="url(#arrow-bot-l)"/>
 
-    <rect x="598" y="276" width="286" height="70" rx="10" fill="#fffbeb" stroke="#d4a72c" stroke-width="1.4"/>
-    <rect x="598" y="276" width="5" height="70" rx="2.5" fill="#9a6700"/>
-    <text x="743" y="306" text-anchor="middle" font-size="13.5" font-weight="700" fill="#9a6700">Win32 2PC Commit Train</text>
-    <text x="743" y="326" text-anchor="middle" font-size="11.5" fill="#24292f">TokenBroker (6/9) + EX-06</text>
+    <rect x="598" y="275" width="286" height="68" rx="4" fill="#FFFFFF" stroke="#AC6420" stroke-width="1"/>
+    <rect x="598" y="275" width="3" height="68" fill="#AC6420"/>
+    <text x="742" y="304" text-anchor="middle" font-size="13.5" font-weight="600" fill="#8F4C19">Win32 2PC Commit Train</text>
+    <text x="742" y="324" text-anchor="middle" font-size="11.5" fill="#353C45">TokenBroker (6/9) + EX-06</text>
 
-    <line x1="884" y1="311" x2="914" y2="311" stroke="#1a7f37" stroke-width="1.8" marker-end="url(#arrow-green-l)"/>
+    <line x1="884" y1="309" x2="914" y2="309" stroke="#22583F" stroke-width="1.5" marker-end="url(#arrow-bot-l)"/>
 
-    <rect x="918" y="276" width="246" height="70" rx="10" fill="#f0f7ff" stroke="#54aeff" stroke-width="1.4"/>
-    <rect x="918" y="276" width="5" height="70" rx="2.5" fill="#0969da"/>
-    <text x="1043" y="306" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0969da">3 Locks + 57 ADRs</text>
-    <text x="1043" y="326" text-anchor="middle" font-size="11.5" fill="#24292f">oracle · holdout · governance</text>
+    <rect x="918" y="275" width="246" height="68" rx="4" fill="#FFFFFF" stroke="#185862" stroke-opacity="0.42" stroke-width="1"/>
+    <rect x="918" y="275" width="3" height="68" fill="#185862"/>
+    <text x="1042" y="304" text-anchor="middle" font-size="13.5" font-weight="600" fill="#185862">3 Locks + 58 ADRs</text>
+    <text x="1042" y="324" text-anchor="middle" font-size="11.5" fill="#353C45">oracle  ·  holdout  ·  governance</text>
 
     <!-- Divider -->
-    <line x1="36" y1="362" x2="1164" y2="362" stroke="#d8dee4" stroke-width="1" stroke-dasharray="4 4"/>
+    <line x1="36" y1="360" x2="1164" y2="360" stroke="#D9D6D2" stroke-width="1"/>
 
-    <!-- Row 4: Continuous Operations Strip -->
-    <g font-size="12.5" font-weight="600">
-      <rect x="36" y="372" width="270" height="40" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2"/>
-      <circle cx="54" cy="392" r="3.5" fill="#0969da"/>
-      <text x="176" y="396" text-anchor="middle" fill="#24292f">NK-Scribe (Handoff V2)</text>
+    <!-- Row 4: Continuous Operations Strip (6x6 architectural squares) -->
+    <g font-size="12.5" font-weight="500">
+      <rect x="36" y="372" width="270" height="38" rx="4" fill="#EAE8E6" stroke="#D9D6D2" stroke-width="1"/>
+      <rect x="52" y="388" width="6" height="6" fill="#185862"/>
+      <text x="176" y="395" text-anchor="middle" fill="#353C45">NK-Scribe (Handoff V2)</text>
 
-      <rect x="322" y="372" width="270" height="40" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2"/>
-      <circle cx="340" cy="392" r="3.5" fill="#8250df"/>
-      <text x="462" y="396" text-anchor="middle" fill="#24292f">Night-Shift Queue (night/*)</text>
+      <rect x="322" y="372" width="270" height="38" rx="4" fill="#EAE8E6" stroke="#D9D6D2" stroke-width="1"/>
+      <rect x="338" y="388" width="6" height="6" fill="#2F357F"/>
+      <text x="462" y="395" text-anchor="middle" fill="#353C45">Night-Shift Queue (night/*)</text>
 
-      <rect x="608" y="372" width="270" height="40" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2"/>
-      <circle cx="626" cy="392" r="3.5" fill="#9a6700"/>
-      <text x="748" y="396" text-anchor="middle" fill="#24292f">NK Janitor (3-Stage)</text>
+      <rect x="608" y="372" width="270" height="38" rx="4" fill="#EAE8E6" stroke="#D9D6D2" stroke-width="1"/>
+      <rect x="624" y="388" width="6" height="6" fill="#AC6420"/>
+      <text x="748" y="395" text-anchor="middle" fill="#353C45">NK Janitor (3-Stage)</text>
 
-      <rect x="894" y="372" width="270" height="40" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2"/>
-      <circle cx="912" cy="392" r="3.5" fill="#1a7f37"/>
-      <text x="1034" y="396" text-anchor="middle" fill="#24292f">NK_Cabina v3.0 (Opt-In Control)</text>
+      <rect x="894" y="372" width="270" height="38" rx="4" fill="#EAE8E6" stroke="#D9D6D2" stroke-width="1"/>
+      <rect x="910" y="388" width="6" height="6" fill="#22583F"/>
+      <text x="1034" y="395" text-anchor="middle" fill="#353C45">NK_Cabina v3.0 (Opt-In)</text>
     </g>
   </g>
 </svg>

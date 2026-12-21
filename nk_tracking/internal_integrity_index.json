@@ -371,7 +371,7 @@
     "scripts/_internal/nk_common/nvme_base_cache.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "e03561801e55a3a47ca5c1e313873e1a14e36056c96d0bc313d60ff85bbf3c08",
+      "sha256": "2b6ac3c337434fd049b2348004d96a9cd896e718807a863f9982ee52c3e48c51",
       "loc": 604
     },
     "scripts/_internal/nk_common/nvme_storage_guards.py": {

@@ -255,7 +255,12 @@ def test_w2_project_layout_and_nested_tier_rules(tmp_path: Path, ws2_scaffold_tp
     fs_lay, ts_lay = pl.resolve_project_layout(fs_proj), pl.resolve_project_layout(ts_proj)
     assert (fs_lay["backend_dir"], fs_lay["python_tests_dir"], fs_lay["has_frontend"]) == ("backend/src", "backend/tests", True)
     assert (ts_lay["python_tests_dir"], ts_lay["has_python_tests"], ts_lay["has_frontend"]) == (None, False, True)
-    assert (pb.is_fe_only_external_app(None, str(ts_proj / "nk_tracking" / "quality_baseline.json")), "backend" in nbc._MIRROR_DIRS, "nk_project.json" in nbc._ROOT_FILES) == (True, True, True)
+    assert (pb.is_fe_only_external_app(None, str(ts_proj / "nk_tracking" / "quality_baseline.json")), {"backend", "docs"}.issubset(nbc._MIRROR_DIRS) and {"nk_project.json", "LICENSE"}.issubset(nbc._ROOT_FILES)) == (True, True)
+    (fs_proj / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    lic_sb = tmp_path / "lic_sb"
+    lic_sb.mkdir()
+    dast_so._copy_allowed_root_files(fs_proj, fs_proj.resolve(), SimpleNamespace(sandbox_dir=lic_sb), copied_dirs=set(nbc._MIRROR_DIRS))  # type: ignore[arg-type]
+    assert (lic_sb / "LICENSE").is_file()
     for rel_c in ("frontend/package.json", "backend/pyproject.toml", "backend/alembic.ini", "backend/prisma/schema.prisma", "packages/api/pnpm-lock.yaml"):
         assert tc._classify_ext_app_path(rel_c) == "TIER_C"
     assert tc._classify_ext_app_path("backend/tests/test_health.py") == "TIER_B"
