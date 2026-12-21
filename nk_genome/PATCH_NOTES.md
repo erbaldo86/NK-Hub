@@ -12,6 +12,13 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-2.0.4-Showcase-And-Docs-Sync] (2026-12-21)
+
+* **Vetrina Bilingue & Visual:** Aggiunge `README.md` (EN), `README.it.md` (IT) e sei diagrammi SVG Dark/Light. Rimuove i link ZIP obsoleti con errore 404.
+* **Governance Community:** Crea `LICENSE` MIT, `CONTRIBUTING.md` e `SECURITY.md` nella root. Aggiorna i template Issue su `NK_Hub`.
+* **Allineamento Pentad:** Sincronizza indice e Pentad su `1.208` test, `98` contratti e copertura `92.63%`. Registra `ADR-0001..ADR-0057` e `229` moduli `.py`.
+* **Parità Capability `2.0.x`:** Documenta `/validate` (`nk_verify_engine.py`), `Write-Lite`, `Night-Shift Queue`, `NK Janitor`, `NK_Cabina v3.0` e `opengrep v2.2.0`.
+
 ## [NK-HUB-CI-FIX-R8] (2026-12-21)
 
 * **Parità POSIX Test EX-06 (`O8`):** Sostituisce il fallback `LOCALAPPDATA` in `test_opt_tail_o8_write_gate_targets_and_git_val_flag_mutants` con `tmp_path/.local/share`.

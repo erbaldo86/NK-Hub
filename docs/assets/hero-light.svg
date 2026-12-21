@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="NK Hub v2.0.3 — Deterministic Guardrails and Multi-Agent Orchestration for Google Antigravity 2.0">
+  <defs>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f6f8fa"/>
+    </linearGradient>
+    <linearGradient id="accent-bar-l" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0969da"/>
+      <stop offset="50%" stop-color="#8250df"/>
+      <stop offset="100%" stop-color="#1a7f37"/>
+    </linearGradient>
+    <linearGradient id="emblem-grad-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0969da"/>
+      <stop offset="55%" stop-color="#8250df"/>
+      <stop offset="100%" stop-color="#1a7f37"/>
+    </linearGradient>
+    <radialGradient id="glow-blue-l" cx="20%" cy="0%" r="50%">
+      <stop offset="0%" stop-color="#0969da" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0969da" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-violet-l" cx="55%" cy="0%" r="48%">
+      <stop offset="0%" stop-color="#8250df" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#8250df" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-green-l" cx="90%" cy="10%" r="40%">
+      <stop offset="0%" stop-color="#1a7f37" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#1a7f37" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots-light" x="0" y="0" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#d8dee4"/>
+    </pattern>
+    <clipPath id="card-clip-l">
+      <rect x="1" y="1" width="1198" height="298" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#card-clip-l)">
+    <rect x="0" y="0" width="1200" height="300" fill="url(#bg-light)"/>
+    <rect x="0" y="0" width="1200" height="300" fill="url(#dots-light)" opacity="0.8"/>
+    <rect x="0" y="0" width="1200" height="300" fill="url(#glow-blue-l)"/>
+    <rect x="0" y="0" width="1200" height="300" fill="url(#glow-violet-l)"/>
+    <rect x="0" y="0" width="1200" height="300" fill="url(#glow-green-l)"/>
+    <rect x="0" y="0" width="1200" height="6" fill="url(#accent-bar-l)"/>
+    <rect x="0" y="6" width="1200" height="8" fill="url(#accent-bar-l)" opacity="0.08"/>
+  </g>
+  <rect x="1" y="1" width="1198" height="298" rx="16" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+
+  <g transform="translate(64,62)">
+    <polygon points="26,2 48,14 48,38 26,50 4,38 4,14" fill="#ffffff" stroke="url(#emblem-grad-l)" stroke-width="2.5"/>
+    <polygon points="26,11 39,18.5 39,33.5 26,41 13,33.5 13,18.5" fill="url(#emblem-grad-l)" fill-opacity="0.12" stroke="url(#emblem-grad-l)" stroke-width="1.2"/>
+    <path d="M19 32 V20 L33 32 V20" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <text x="132" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="800" fill="#1f2328" letter-spacing="-1">NK Hub</text>
+
+  <rect x="334" y="72" width="84" height="30" rx="15" fill="#ddf4ff" stroke="#54aeff" stroke-width="1"/>
+  <text x="376" y="92" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#0969da">v2.0.3</text>
+
+  <rect x="430" y="72" width="236" height="30" rx="15" fill="#fbefff" stroke="#c297ff" stroke-width="1"/>
+  <text x="548" y="92" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#6639ba">Core ABI 1.0.0-Generation</text>
+
+  <rect x="970" y="72" width="166" height="30" rx="15" fill="#dafbe1" stroke="#4ac26b" stroke-width="1"/>
+  <circle cx="990" cy="87" r="4" fill="#1a7f37"/>
+  <text x="1061" y="92" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#1a7f37">1,208/1,208 PASS</text>
+
+  <text x="64" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21.5" font-weight="500" fill="#24292f">Deterministic Guardrails &amp; Multi-Agent Orchestration for Google Antigravity 2.0</text>
+  <text x="64" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#57606a">Schema v4.3 · 98/98 Contracts · 92.63% Cov (86.72% Branch) · 9 MCP Tools · 3 Locks + EX-06</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600">
+    <rect x="64" y="216" width="202" height="40" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+    <rect x="64" y="216" width="4" height="40" rx="2" fill="#0969da"/>
+    <text x="167" y="241" text-anchor="middle" fill="#1f2328">L0 Intent Gate</text>
+
+    <rect x="281.5" y="216" width="202" height="40" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+    <rect x="281.5" y="216" width="4" height="40" rx="2" fill="#8250df"/>
+    <text x="384.5" y="241" text-anchor="middle" fill="#1f2328">Clean-Room /validate</text>
+
+    <rect x="499" y="216" width="202" height="40" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+    <rect x="499" y="216" width="4" height="40" rx="2" fill="#1a7f37"/>
+    <text x="602" y="241" text-anchor="middle" fill="#1f2328">Win32 2PC + EX-06</text>
+
+    <rect x="716.5" y="216" width="202" height="40" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+    <rect x="716.5" y="216" width="4" height="40" rx="2" fill="#0969da"/>
+    <text x="819.5" y="241" text-anchor="middle" fill="#1f2328">1,208 Grid-7 Tests</text>
+
+    <rect x="934" y="216" width="202" height="40" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+    <rect x="934" y="216" width="4" height="40" rx="2" fill="#9a6700"/>
+    <text x="1037" y="241" text-anchor="middle" fill="#1f2328">57 ADRs</text>
+  </g>
+</svg>

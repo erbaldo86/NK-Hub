@@ -10,42 +10,42 @@ standard: "ASD-STE100"
 
 ## 1. Identità, Problema e Visione `Generation-Native`
 
-`NK Hub` (`1.0.0-Generation`) attua un ambiente multi-agente deterministico su NTFS locale `C:\Antigravity\` (`ADR-0002`, `G:\` backup DR freddo).
-I `2` profili (`generation` e `standard`) governano il contesto operativo con `4` livelli (`TIER_A`, `TIER_B`, `TIER_C`, `TIER_REDLINE`).
-La `Pentad Sovrana 4+1`, i `3` lock unificati (`+` EX-06 `gov-seal-v1`) e `DECISIONS.md` (`ADR-0001..ADR-0025`) separano design, `.staging/lanes/` e audit read-only.
-I contatori live di test (`894` su floor `>= 874` in Schema `v4.2` `[120..1050]`), copertura e durata (`<= 60.0s`) risiedono in [quality_baseline.json](../nk_tracking/quality_baseline.json) e nei report HMAC.
+`NK Hub` (`2.0.4-Showcase-And-Docs-Sync`, Core ABI `1.0.0-Generation`) governa un runtime multi-agente deterministico su NTFS `C:\Antigravity\` (`G:\` backup DR freddo).
+I `2` profili (`generation`, `standard`) e `4` livelli (`TIER_A`, `TIER_B`, `TIER_C`, `TIER_REDLINE`) regolano `5` workflow (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`).
+La `Pentad 4+1`, i `3` lock `SHA-256` (`+` EX-06 `gov-seal-v1`) e `DECISIONS.md` (`ADR-0001..ADR-0057`) separano spec, `.staging/lanes/` e audit read-only.
+Suite `Grid-7` Schema `v4.3` (HEAD `fe9bf9d`): `1.208/1.208 PASS` in `41.06s` (`98/98` contratti, `92.63%` stmt, `86.72%` true-branch, `90.91%` comb); floor QBM in [quality_baseline.json](../nk_tracking/quality_baseline.json).
 
 ## 2. Pilastri Ingegneristici Invarianti
 
 | ID | Pilastro | Meccanismo Principale | Modulo Attuatore | Vincolo Chiave |
 | :--- | :--- | :--- | :--- | :--- |
-| `PIL-01` | Confinamento I/O | Corsie `.staging/lanes/` e `2PC` atomico | `scripts/win32_2pc_engine.py` | Named Mutex (`[RULE-00]`) |
+| `PIL-01` | Confinamento I/O | Corsie `.staging/lanes/` e `2PC` | `scripts/win32_2pc_engine.py` | Named Mutex (`[RULE-00]`) |
 | `PIL-02` | Topologia `2-Tier` | Hub `DOM-01` e `4` foglie `Single-SSOT` | `scripts/vibe_sprint_router.py` | Zero sub-orchestratori |
-| `PIL-03` | Isolamento App | App in `NK Proget/Locale/` su NTFS `C:\` | `scripts/nk_session_bootstrap.py --scaffold-external` | Blocco `Online/` RO |
-| `PIL-04` | Processi e Pytest | Runner UTF-8 su NVMe con CoW hardlink | `scripts/platform_runner.py` | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
-| `PIL-05` | Onestà e ADR | `3` lock SHA-256 e catena `DECISIONS.md` | `scripts/adr_engine.py` | `4` invarianti `G_hard` |
+| `PIL-03` | Isolamento App | `NK Proget/Locale/` su NTFS `C:\` | `scripts/nk_session_bootstrap.py` | Blocco `Online/` e `NK_Cabina` |
+| `PIL-04` | Processi e Pytest | Runner UTF-8 NVMe CoW | `scripts/platform_runner.py` | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
+| `PIL-05` | Onestà e ADR | `3` lock `SHA-256` e `DECISIONS.md` | `scripts/adr_engine.py` | `4` invarianti `G_hard` |
 
 ## 3. Requisiti EARS Non Volatili (`1.0.0-Generation`)
 
-* **R1:** `IL SISTEMA DEVE` esporre al Turno `0` un solo indice `Tier-0` entro `950` token stimati.
-* **R2:** `IL SISTEMA DEVE` mantenere `idea_canvas.md`, `concept_map.md` e `structural_tree.md` entro `1.100` token.
-* **R3:** `QUANDO` gli hook girano sotto `python -S`, `IL SISTEMA DEVE` usare fast-path zero-import e leggere `saturation_thresholds.json`.
-* **R4:** `MENTRE` opera `generation`, `IL SISTEMA DEVE` applicare soglie ACS `250k/375k/480k` token e `150/200/250` step.
-* **R5:** `QUANDO` girano sessioni parallele, `IL SISTEMA DEVE` isolare lo stato in `nk_tracking/sessions/<conversation_id>/`.
-* **R6:** `QUANDO` esegue `pytest` su Windows, `IL SISTEMA DEVE` isolare il mirror su NVMe via `--pytest-isolated`.
-* **R7:** `SE` uno script usa path temp non espansi, `IL SISTEMA DEVE` bloccarlo con `[RULE-NO-LITERAL-ENV-PATH]`.
-* **R8:** `QUANDO` riceve un prompt `Mode D`, `IL SISTEMA DEVE` attivare `Single-Gate` senza conferme doppie.
-* **R9:** `IL SISTEMA DEVE` separare `NK-RSI-Auditor` read-only `GT-14` dai `3` writer confinati (`Specifier`, `Builder`, `Scribe`).
-* **R10:** `IL SISTEMA DEVE` garantire grafo Python aciclico (`C_k = 0`) con `203` moduli `.py` entro `600` LOC (`QD-INTERNAL-MAX-LOC`).
-* **R11:** `IL SISTEMA DEVE` coordinare `S-OMEGA v2.0` (`nk-sovereign-mcp` `9` tool in RAM) bloccando `NK Proget/Online/` ed env override EX-06 fuori `TEMP`.
-* **R12:** `IL SISTEMA DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0025`) con catena `64-hex` e scudo 5-layer in `Single-Pass`.
+* **R1:** `DEVE` esporre `00_GENOME_INDEX.md` entro `950` token al Turno `0`.
+* **R2:** `DEVE` mantenere ogni file `Pentad` entro `1.100` token stimati.
+* **R3:** `QUANDO` gira con `python -S`, `DEVE` usare fast-path zero-import e `saturation_thresholds.json`.
+* **R4:** `MENTRE` usa `generation`, `DEVE` applicare ACS `250k/375k/480k` token e `150/200/250` step.
+* **R5:** `QUANDO` girano sessioni parallele, `DEVE` isolare lo stato con `nk_janitor.py`.
+* **R6:** `QUANDO` esegue `pytest` Windows, `DEVE` isolare NVMe via `--pytest-isolated`.
+* **R7:** `SE` un path temp non è espanso, `DEVE` bloccarlo (`[RULE-NO-LITERAL-ENV-PATH]`).
+* **R8:** `QUANDO` usa `Write-Lite Phase 1/2` o `Night-Shift`, `DEVE` invocare `nk_night_queue.py` (`TIER_C` stop).
+* **R9:** `DEVE` separare `/validate` (`nk_verify_engine.py`, `opengrep v2.2.0`) dai `3` writer.
+* **R10:** `DEVE` mantenere `0` cicli Tarjan su `229` `.py` (`<= 600` top, `800/1200` `_internal`).
+* **R11:** `DEVE` orchestrare `nk-sovereign-mcp` (`9` tool) proteggendo `Online/` e `NK_Cabina v3.0`.
+* **R12:** `DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0057`) con catena `64-hex`.
 
-## 4. Target Architetturali `SSOT` (`Non Volatili`)
+## 4. Target Architetturali `SSOT`
 
-| ID | Ambito Target | Specifica `1.0.0-Generation` | Verifica Deterministica |
+| ID | Ambito | Specifica `2.0.4` | Verifica |
 | :--- | :--- | :--- | :--- |
-| `SLA-01` | Budget Contesto | `Tier-0 <= 950`, `Tier-1 <= 1.100`, `.agents/` `24.5 KB` | `scripts/ast_guard_validator.py --repo-map` |
-| `SLA-02` | Topologia Moduli | Zero cicli (`C_k = 0`) su `203` `.py` e `<= 600` LOC | `scripts/ast_guard_validator.py` |
-| `SLA-03` | Griglie & CI | `Grid-7` `7/7` cap `T2` Schema `v4.2` (`894` su floor `>= 874` in `[120..1050]`, `95` contratti, `<= 60.0s`) | `scripts/quality_baseline_manager.py` |
-| `SLA-04` | Triplo Sigillo | [oracle_lock.json](../nk_tracking/oracle_lock.json) (policy `oracle_policy`), holdout e `gov-seal-v1` EX-06 | `scripts/nk_transcript_tools.py` |
-| `SLA-05` | Convergenza & ADR | Stato `Delta_k = 0`, `G_hard == 1`, `Q_v2 == 100.0`, `ADR` validi | `scripts/rsi_convergence_engine.py` |
+| `SLA-01` | Contesto | `Tier-0 <= 950`, `Tier-1 <= 1.100`, `6` skill | `ast_guard_validator.py --repo-map` |
+| `SLA-02` | Moduli | `0` cicli, `229` `.py` (`24` indicizzati, `800/1200`) | `ast_guard_validator.py` |
+| `SLA-03` | Grid-7 | `v4.3` (`1.208`, `98` contr., `41.06s`, `92.63/86.72/90.91%`, `0.4332`) | `quality_baseline_manager.py` |
+| `SLA-04` | Sigilli | [oracle_lock.json](../nk_tracking/oracle_lock.json), holdout, `gov-seal-v1` | `nk_transcript_tools.py` |
+| `SLA-05` | ADR | `Delta_k = 0`, `G_hard == 1`, `Q_v2 == 100.0`, `ADR-0001..0057` | `rsi_convergence_engine.py` |
