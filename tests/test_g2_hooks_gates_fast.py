@@ -1843,9 +1843,11 @@ def test_opt_tail_o8_write_gate_targets_and_git_val_flag_mutants(tmp_path: Path)
 
     assert tpg._is_blocked_git_config_sub(["-f", "custom.cfg", "user.name", "evil"], {"-f"}) is True
     assert tpg._is_blocked_git_config_sub(["-f", "custom.cfg", "user.name"], {"-f"}) is False
-    la_base = Path(os.environ.get("LOCALAPPDATA", str(tmp_path)))
+    la_base = Path(next(filter(None, (os.environ.get("LOCALAPPDATA", "").strip(), tmp_path / ".local" / "share"))))
     la_den = wgm._check_direct_write_preconditions(la_base / "nk_hub" / "secret.key", tmp_path, "", False)
+    posix_den = wgm._check_direct_write_preconditions(tmp_path / ".local" / "share" / "nk_hub" / "secret.key", tmp_path, "", False)
     assert la_den is not None and la_den.get("reason_code") == "PROTECTED_LOCALAPPDATA_NK_STATE"
+    assert posix_den is not None and posix_den.get("reason_code") == "PROTECTED_LOCALAPPDATA_NK_STATE"
     cab = tmp_path / "cab_mut_o8"
     (cab / "state").mkdir(parents=True)
     (cab / ".cabina_control_plane").write_text("1", encoding="utf-8")

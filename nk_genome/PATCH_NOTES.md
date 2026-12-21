@@ -12,6 +12,11 @@ rsi_profile: "ste100_rsi"
 
 ---
 
+## [NK-HUB-CI-FIX-R8] (2026-12-21)
+
+* **Parità POSIX Test EX-06 (`O8`):** Sostituisce il fallback `LOCALAPPDATA` in `test_opt_tail_o8_write_gate_targets_and_git_val_flag_mutants` con `tmp_path/.local/share`.
+* **Copertura Cross-OS:** Verifica il blocco `PROTECTED_LOCALAPPDATA_NK_STATE` sul percorso ambiente e su `.local/share/nk_hub` senza aggiungere `monkeypatch`.
+
 ## [NK-HUB-2.0.3-Hardening-And-Opt-Tail] (2026-12-21)
 
 * **Chiusura Follow-Up `O1..O9` (`ADR-0051`, `ADR-0056`):** Completa l'irrobustimento di `NK_Hub` con fallback `acs_spike_match` in `schemas.py` (`O3`) e blocco `git config -e/--edit` (`O6`).
