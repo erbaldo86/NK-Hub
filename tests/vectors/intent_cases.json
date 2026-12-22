@@ -1,0 +1,9 @@
+[
+  {"prompt": "spiega come funziona il modulo adr", "track": "CONTROL", "category": "AUDIT_RO"},
+  {"prompt": "non modificare il codice, fai solo review", "track": "CONTROL", "category": "AUDIT_RO"},
+  {"prompt": "aggiorna il README e la documentazione markdown", "track": "DOC_SPEC", "category": "SPEC_DOC"},
+  {"prompt": "ottimizza la latenza e riduci i token della test suite", "track": "OPTIMIZATION", "category": "CODE_BUILD"},
+  {"prompt": "refactor e snellisci il modulo di cache", "track": "OPTIMIZATION", "category": "CODE_BUILD"},
+  {"prompt": "implementa un nuovo endpoint api per i report", "track": "IMPROVEMENT", "category": "CODE_BUILD"},
+  {"prompt": "", "track": "CONTROL", "category": "AUDIT_RO"}
+]

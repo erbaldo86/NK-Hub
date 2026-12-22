@@ -4,17 +4,17 @@
   "project_profile": "hub_lean",
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-22T13:45:00.000000",
+  "last_updated": "2026-12-22T14:00:00.000000",
   "coverage_scope": "diff_coverage_v5_line_80_branch_75",
   "baseline_os": "nt",
   "metrics": {
     "unit_tests_total": {
-      "value": 1225,
+      "value": 128,
       "threshold_min": 1,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 1225,
+      "value": 128,
       "threshold_min": 1,
       "direction": "higher_is_better"
     },
@@ -473,6 +473,20 @@
         "failed_tests": 0
       },
       "reason": "ADR-0060 LeanCore v5.1 transition: Schema v5.0 diff-coverage, dropped monotonic 995 test floor & monkeypatch_density, history[] preserved."
+    },
+    {
+      "timestamp": "2026-12-22T14:00:00.000000",
+      "milestone": "NK-LEANCORE-V5.1-WAVE3",
+      "metrics": {
+        "schema_version": "5.0",
+        "unit_tests_total": 128,
+        "unit_tests_passed": 128,
+        "pass_rate_pct": 100.0,
+        "fast_suite_s": 9.61,
+        "test_files": 24,
+        "max_file_kb": 23.0
+      },
+      "reason": "Wave 3 compaction: 57 files/39,807 LOC/2,780 KB -> 24 files/2,761 LOC/134.3 KB, 0 wave files, fast suite <11s."
     }
   ]
 }

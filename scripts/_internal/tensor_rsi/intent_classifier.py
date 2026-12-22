@@ -7,7 +7,7 @@ import re
 from typing import Dict, Literal
 
 IntentTrack = Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]
-IntentCategory = Literal["CODE_BUILD", "CODE_OPT", "AUDIT_RO", "SPEC_DOC", "MICRO_VIBE"]
+IntentCategory = Literal["CODE_BUILD", "AUDIT_RO", "SPEC_DOC", "MICRO_VIBE"]
 
 _CONTROL_RE = re.compile(
     r"\b(?:audit|verifica|controlla|check|status|report|spiega|explain|review|inspect|read[- ]?only|solo\s+lettura|non\s+modificare|senza\s+modificare)\b",
@@ -25,7 +25,7 @@ _DOC_RE = re.compile(r"\b(?:readme|doc|docs|documentazione|spec|prd|adr|decision
 _OPT_RE = re.compile(r"\b(?:ottimizza|optimiz|refactor|snellisci|velocizza|latency|latenza|token|perf|performance|cleanup|pulizia|compact|compress|dedup|riduci)\b", re.IGNORECASE)
 _TRACK_TO_CATEGORY: Dict[str, IntentCategory] = {
     "IMPROVEMENT": "CODE_BUILD",
-    "OPTIMIZATION": "CODE_OPT",
+    "OPTIMIZATION": "CODE_BUILD",
     "CONTROL": "AUDIT_RO",
     "DOC_SPEC": "SPEC_DOC",
 }

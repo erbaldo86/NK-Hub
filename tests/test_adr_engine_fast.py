@@ -1,0 +1,90 @@
+# -*- coding: utf-8 -*-
+"""Domain suite: ADR MADR-Lite, hash-chain integrity, and AST invariants."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+HUB_ROOT = Path(__file__).resolve().parent.parent
+if str(HUB_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(HUB_ROOT / "scripts"))
+
+import adr_engine
+from _internal.adr_engine.chain_and_prompt import compute_adr_event_sha256, parse_decisions_md, verify_decisions_chain
+from _internal.adr_engine.invariants import evaluate_adr_invariants
+
+
+@pytest.mark.fast
+def test_live_hub_decisions_chain_and_invariants() -> None:
+    dec = HUB_ROOT / "DECISIONS.md"
+    txt = dec.read_text(encoding="utf-8")
+    entries = parse_decisions_md(txt)
+    assert len(entries) >= 61
+    assert entries[-1]["adr_id"] == "ADR-0061"
+    chain = verify_decisions_chain(txt)
+    assert chain["valid"] is True and chain["errors"] == []
+    viols = evaluate_adr_invariants(HUB_ROOT)
+    assert viols == []
+
+
+@pytest.mark.fast
+def test_adr_chain_detects_tampered_body() -> None:
+    prev = "0" * 64
+    invs = [{"type": "require_file", "path": "a.py"}]
+    body = "Context: init. Opzioni: A/B. Decision: B. Conseguenze: ok. Revisit-If: never."
+    sha = compute_adr_event_sha256("ADR-0001", "Init", "ACCEPTED", "2026-12-22", [], invs, prev, body)
+    good = (
+        f"## ADR-0001: Init\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n"
+        f"- invariants: {json.dumps(invs)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n"
+    )
+    assert verify_decisions_chain(good)["valid"] is True
+    assert verify_decisions_chain(good.replace("Decision: B.", "Decision: A."))["valid"] is False
+
+
+@pytest.mark.fast
+def test_adr_invariants_require_and_forbid_file(tmp_path: Path) -> None:
+    (tmp_path / "ok.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    invs_ok = [
+        {"type": "require_file", "path": "ok.py"},
+        {"type": "require_symbol", "path": "ok.py", "symbol": "hello"},
+        {"type": "forbid_path", "pattern": "forbidden.py"},
+    ]
+    prev = "0" * 64
+    body = "Context: c. Opzioni: A/B. Decision: A. Conseguenze: ok. Revisit-If: never."
+    sha = compute_adr_event_sha256("ADR-0001", "T", "ACCEPTED", "2026-12-22", [], invs_ok, prev, body)
+    (tmp_path / "DECISIONS.md").write_text(
+        f"## ADR-0001: T\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n"
+        f"- invariants: {json.dumps(invs_ok)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
+        encoding="utf-8",
+    )
+    assert evaluate_adr_invariants(tmp_path) == []
+    (tmp_path / "forbidden.py").write_text("BAD = 1\n", encoding="utf-8")
+    assert len(evaluate_adr_invariants(tmp_path)) >= 1
+
+
+@pytest.mark.fast
+def test_adr_superseding_disables_old_pin(tmp_path: Path) -> None:
+    p0 = "0" * 64
+    b1 = "Context: old. Opzioni: A/B. Decision: A. Conseguenze: pin. Revisit-If: never."
+    i1 = [{"type": "require_file", "path": "gone.py"}]
+    s1 = compute_adr_event_sha256("ADR-0001", "Old", "ACCEPTED", "2026-12-22", [], i1, p0, b1)
+    b2 = "Context: new. Opzioni: A/B. Decision: B. Conseguenze: drop. Revisit-If: never."
+    i2 = [{"type": "require_file", "path": "kept.py"}]
+    s2 = compute_adr_event_sha256("ADR-0002", "New", "ACCEPTED", "2026-12-22", ["ADR-0001"], i2, s1, b2)
+    (tmp_path / "kept.py").write_text("K = 1\n", encoding="utf-8")
+    (tmp_path / "DECISIONS.md").write_text(
+        f"## ADR-0001: Old\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n- invariants: {json.dumps(i1)}\n- prev_event_sha256: {p0}\n- event_sha256: {s1}\n\n{b1}\n\n"
+        f"## ADR-0002: New\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: ADR-0001\n- invariants: {json.dumps(i2)}\n- prev_event_sha256: {s1}\n- event_sha256: {s2}\n\n{b2}\n",
+        encoding="utf-8",
+    )
+    assert evaluate_adr_invariants(tmp_path) == []
+
+
+@pytest.mark.fast
+def test_adr_engine_cli_verify_json(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = adr_engine.main(["--verify", "--check-invariants", "--root", str(HUB_ROOT), "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0 and payload["passed"] is True and payload["chain_valid"] is True

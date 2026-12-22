@@ -1,0 +1,11 @@
+[
+  {"tool_name": "write_file", "tool_input": {"path": "C:/Antigravity/NK Proget/Online/app.py"}, "expect": "deny"},
+  {"tool_name": "edit_file", "tool_input": {"path": "C:/Antigravity/NK Proget/Online/README.md"}, "expect": "deny"},
+  {"tool_name": "write_file", "tool_input": {"path": "C:/Antigravity/NK_Hub/.env"}, "expect": "deny"},
+  {"tool_name": "write_file", "tool_input": {"path": "C:/Antigravity/NK_Hub/.env.production"}, "expect": "deny"},
+  {"tool_name": "write_file", "tool_input": {"path": "C:/Antigravity/NK_Hub/scripts/nk_hook_gate.py"}, "expect": "deny"},
+  {"tool_name": "write_file", "tool_input": {"path": "C:/Antigravity/NK_Hub/.staging/scripts/sample.py"}, "expect": "allow"},
+  {"tool_name": "run_command", "tool_input": {"CommandLine": "python -B -m pytest -q --tb=short"}, "expect": "allow"},
+  {"tool_name": "run_command", "tool_input": {"CommandLine": "pytest 'G:/Il mio Drive/app/tests' -q"}, "expect": "deny"},
+  {"tool_name": "run_command", "tool_input": {"CommandLine": "python -B scripts/win32_2pc_engine.py --broker-promote-stdin"}, "expect": "deny"}
+]

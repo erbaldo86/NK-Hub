@@ -456,14 +456,9 @@ def _restore_import_state_after_test():
 
 
 def _is_fast_guard_active(request: pytest.FixtureRequest) -> bool:
-    """Attiva la guardia 0-Subprocess / 0-Sleep su ogni test @pytest.mark.fast (anche in --full-grid)."""
+    """Attiva la guardia 0-Subprocess / 0-Sleep su ogni test @pytest.mark.fast."""
     node = request.node
-    has_fast = node.get_closest_marker("fast") is not None
-    has_heavy = (
-        node.get_closest_marker("integration") is not None
-        or node.get_closest_marker("stress") is not None
-    )
-    return has_fast and not has_heavy
+    return node.get_closest_marker("fast") is not None
 
 
 @pytest.fixture(scope="session", autouse=True)
