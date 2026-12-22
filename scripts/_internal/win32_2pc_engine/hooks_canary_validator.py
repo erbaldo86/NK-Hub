@@ -195,9 +195,10 @@ def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]
             raise TwoPhaseCommitError(f"TIER_REDLINE_PRETOOLUSE_REMOVED: hooks.json JSON non valido: {exc}") from exc
         gate_obj = data.get("nk-gate") if isinstance(data, dict) and isinstance(data.get("nk-gate"), dict) else data
         ptu = gate_obj.get("PreToolUse") if isinstance(gate_obj, dict) else None
-        if not isinstance(gate_obj, dict) or gate_obj.get("enabled") is False or not _has_pretooluse_hook_gate(ptu) or not _has_ro_or_catchall_matcher(ptu):
-            raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse (mutazioni e RO) su nk_hook_gate.py mancante o disabilitato.")
-        _assert_preinvocation_valid(gate_obj.get("PreInvocation"))
+        if not isinstance(gate_obj, dict) or gate_obj.get("enabled") is False or not _has_pretooluse_hook_gate(ptu):
+            raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse write-gate su nk_hook_gate.py mancante o disabilitato.")
+        if gate_obj.get("PreInvocation") is not None:
+            _assert_preinvocation_valid(gate_obj.get("PreInvocation"))
 
 
 def _extract_ext_staged_entry(entry: Tuple[Any, ...]) -> Tuple[str, bytes]:

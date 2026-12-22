@@ -468,7 +468,14 @@ def _run_single_worker(
     w_dir = mirror_root / f"w_{idx}"
     w_tmp, w_hooks, w_bt = w_dir / "tmp", w_dir / "hooks_tmp", w_dir / "tmp" / "bt"
     [sub.mkdir(parents=True, exist_ok=True) for sub in (w_tmp, w_hooks, w_bt)]
-    cov_extra = {"COVERAGE_FILE": str(cov_parts_dir / f".coverage.w{idx}")} if (coverage and cov_parts_dir is not None) else {}
+    cov_extra: Dict[str, str] = {}
+    if coverage and cov_parts_dir is not None:
+        cov_extra["COVERAGE_FILE"] = str(cov_parts_dir / f".coverage.w{idx}")
+        has_ctx = any("--cov-context" in str(a) for a in clean_extra)
+        if has_ctx:
+            cov_extra["COVERAGE_CORE"] = "ctrace"
+        elif sys.version_info >= (3, 14) and "COVERAGE_CORE" not in base_env:
+            cov_extra["COVERAGE_CORE"] = "sysmon"
     w_env = {**base_env, "TEMP": str(w_tmp), "TMP": str(w_tmp), "TMPDIR": str(w_tmp), "NK_HOOKS_TEMP_DIR": str(w_hooks), **cov_extra}
     w_xml, w_log = w_dir / "junit.xml", w_dir / "worker.log"
     cmd = _build_worker_command(shard_files, w_bt, w_xml, clean_extra, coverage, w_env, cov_source=cov_source, disable_async_plugins=disable_async_plugins)
@@ -538,7 +545,13 @@ def _resolve_parallel_env(base_env: Mapping[str, str], disable_async: bool) -> M
 
 
 def _resolve_eff_repo_key(repo_key: Optional[str], mirror_dir: Path) -> str:
-    return (repo_key.strip() if repo_key and repo_key.strip() else None) or mirror_dir.name or repo_path_hash12(mirror_dir)
+    clean = repo_key.strip() if repo_key and repo_key.strip() else ""
+    if clean and not clean.lower().startswith("mirror_"):
+        return clean
+    name = mirror_dir.name
+    if name and not name.lower().startswith("mirror_"):
+        return name
+    return repo_path_hash12(mirror_dir.parent if name.lower().startswith("mirror_") else mirror_dir)
 
 
 def _run_shard_pool(

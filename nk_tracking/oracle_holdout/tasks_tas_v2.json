@@ -70,7 +70,7 @@
     {
       "task_id": "TAS-06",
       "title": "sbfl_pytest_bridge Ochiai + CoverageMatrix + --hybrid-fl <= 80 token slice",
-      "module": "scripts/sbfl_pytest_bridge.py",
+      "module": "scripts/_internal/sbfl_pytest_bridge/__init__.py",
       "check_type": "tas_sbfl_ochiai_hybrid_fl",
       "expected": {
         "top_ochiai": 1.0,

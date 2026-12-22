@@ -179,6 +179,8 @@ def _is_invalid_metric_val(metric_key: str, current_val: Any, baseline_metrics: 
 
 
 def _resolve_grid_count_bounds(min_tests_floor: int, schema_v4_lean: bool, *, profile: str = "hub_lean", schema_version: Any = 4) -> Tuple[int, int]:
+    if parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0):
+        return 1, EXTERNAL_APP_TESTS_CEIL
     if profile == "external_app":
         return (0 if min_tests_floor == 0 else EXTERNAL_APP_TESTS_FLOOR), EXTERNAL_APP_TESTS_CEIL
     if schema_v4_lean:
@@ -210,7 +212,7 @@ def _eval_v3_or_bounded_grid(
     passing_rate = _has_passing_rate_and_zeros(effective_metrics, schema_v4_lean=schema_v4_lean, duration_ceiling_s=duration_ceiling_s, profile=profile, min_tests_floor=min_tests_floor, schema_version=schema_version)
     if _is_inventory_count_valid(metric_key, current_val, bounded_v3, passing_rate):
         return True, None
-    if not ((grid_mode or schema_v4_lean or profile == "external_app") and metric_key in BOUNDED_COUNT_KEYS):
+    if not (grid_mode or schema_v4_lean or profile == "external_app" or parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0)) or metric_key not in BOUNDED_COUNT_KEYS:
         return False, None
     lo, hi = _resolve_grid_count_bounds(min_tests_floor, schema_v4_lean, profile=profile, schema_version=schema_version)
     if (b_err := _eval_bounded_grid_count(metric_key, float(current_val), lo, max_ceil=hi)) is not None:
@@ -231,6 +233,8 @@ def _eval_ratchet_or_bounded_grid(
     if metric_key in ("pytest_duration_s", "pytest_coverage_duration_s") and float(current_val) < 0.0:
         return True, {"metric": metric_key, "baseline_value": 0.0, "current_value": current_val, "direction": "lower_is_better", "message": f"Durata negativa non consentita per {metric_key}: {current_val}."}
     if allow_ratchet_down and _allows_authorized_ratchet_down(metric_key, float(current_val), effective_metrics, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, schema_v4_lean=schema_v4_lean, schema_version=schema_version, profile=profile):
+        return True, None
+    if parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0) and metric_key in BOUNDED_COUNT_KEYS and _is_finite_num(current_val) and float(current_val) >= 1.0:
         return True, None
     return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)
 

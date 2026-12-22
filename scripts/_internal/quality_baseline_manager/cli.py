@@ -69,8 +69,9 @@ def _effective_with_coverage(args: argparse.Namespace, cmd: str) -> bool:
 
 
 def _should_measure_base_duration(cmd: str) -> bool:
-    """Abilita la misura della durata base reale senza coverage su update e recalibrate."""
-    return cmd in ("update", "recalibrate")
+    """LeanCore v5.1: evita doppia esecuzione base_duration quando la coverage pass misura gia il tempo."""
+    _ = cmd
+    return False
 
 
 def _accepted_measure_params(measure_fn: Any) -> Tuple[set[str], bool]:

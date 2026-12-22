@@ -56,10 +56,9 @@ from _internal.nk_session_bootstrap.wal_hygiene import (
 
 
 def run_preflight_conflicts_or_waves(mode: str, root: Path, plans_json: Optional[str] = None) -> Dict[str, Any]:
-    """Delega pigramente a dag_wave_scheduler (evita import eager pydantic su python -S)."""
-    from _internal.nk_common.dag_wave_scheduler import run_preflight_conflicts_or_waves as _impl
-
-    return _impl(mode, root, plans_json)
+    """LeanCore v5.1: dag_wave_scheduler ritirato; restituisce stub pulito compatibile."""
+    _ = mode, root, plans_json
+    return {"passed": True, "conflicts": [], "waves": []}
 
 
 def _clean_orphan_temp_dirs(workspace_root: Path, auto_fix: bool) -> Tuple[bool, List[str]]:

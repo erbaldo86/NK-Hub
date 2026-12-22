@@ -388,8 +388,7 @@ def _select_parallel_files_for_run(
     skip_mirror: bool, coverage: bool, cov_json_out: Optional[Path],
     norm_targets: List[str], extra_args: Sequence[str], mirror_dir: Path, env: Dict[str, str],
 ) -> List[str]:
-    if skip_mirror or (coverage and cov_json_out is not None):
-        return []
+    _ = skip_mirror, coverage, cov_json_out
     return should_use_parallel_shards(norm_targets, extra_args, mirror_dir, env)
 
 

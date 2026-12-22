@@ -194,22 +194,51 @@ _PYTEST_PASSED_LINE_RE = re.compile(r"^\s*([^\s]+::[^\s]+)\s+PASSED\b", re.MULTI
 _PYTEST_FAILED_LINE_RE = re.compile(r"^\s*FAILED\s+([^\s]+::[^\s]+)\b", re.MULTILINE)
 
 
+def _parse_junit_nodeids(xml_path: Path) -> Tuple[List[str], List[str]]:
+    import xml.etree.ElementTree as ET
+    passed, failed = [], []
+    if not xml_path.is_file():
+        return passed, failed
+    try:
+        root_el = ET.parse(xml_path).getroot()
+        for tc in root_el.iter("testcase"):
+            cls, nm = tc.get("classname", ""), tc.get("name", "")
+            nid = f"{cls.replace('.', '/')}::{nm}" if cls else nm
+            if tc.find("failure") is not None or tc.find("error") is not None:
+                failed.append(nid)
+            elif tc.find("skipped") is None:
+                passed.append(nid)
+    except ET.ParseError:
+        pass
+    return passed, failed
+
+
 def _run_pytest_step(root: Path, targets: Sequence[str], timeout_s: float) -> Tuple[bool, str, List[str], List[str]]:
     if not targets:
         return True, "", [], []
-    cmd = [sys.executable, "-B", "-u", "-m", "pytest", *targets, "-v", "--tb=short"]
+    import tempfile
+    fd, tmp_xml_str = tempfile.mkstemp(prefix="nk_rsi_junit_", suffix=".xml")
+    os.close(fd)
+    tmp_xml = Path(tmp_xml_str)
+    cmd = [sys.executable, "-B", "-u", "-m", "pytest", *targets, "-q", "--tb=short", f"--junitxml={tmp_xml}"]
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         proc = subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=max(5.0, min(timeout_s, 180.0)))
+        out = f"{proc.stdout}\n{proc.stderr}".strip()
+        xml_passed, xml_failed = _parse_junit_nodeids(tmp_xml)
     except subprocess.TimeoutExpired:
         return False, "pytest_timeout", list(targets), []
-    out = f"{proc.stdout}\n{proc.stderr}".strip()
-    passed_names = _PYTEST_PASSED_LINE_RE.findall(out)
+    finally:
+        try:
+            tmp_xml.unlink(missing_ok=True)
+        except OSError:
+            pass
+    passed_names = xml_passed or _PYTEST_PASSED_LINE_RE.findall(out)
     if proc.returncode == 0:
         return True, "", [], passed_names
-    fail_nodeids = _PYTEST_FAILED_LINE_RE.findall(out) or list(targets)
+    fail_nodeids = xml_failed or _PYTEST_FAILED_LINE_RE.findall(out) or list(targets)
     fail_lines = [ln.strip() for ln in out.splitlines() if ln.lstrip().startswith(("FAILED ", "ERROR ", "E   "))]
     raw_sig = "\n".join(fail_lines[:12]) if fail_lines else "\n".join(out.splitlines()[-12:])
     norm_sig = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", "in <T>s", raw_sig)

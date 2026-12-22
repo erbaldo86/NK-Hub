@@ -110,11 +110,23 @@ def check_baseline_alignment(checker: Any) -> Dict[str, Any]:
     has_agents = (ws / ".agents" / "skills").is_dir() or (_stage_base(checker) / ".agents" / "skills").is_dir()
     if (ws / "src_app").is_dir() and not has_agents:
         return _check_external_app_baseline(data, metrics)
+    raw_sv = str(data.get("schema_version") or "").strip()
+    pass_raw = _pick_metric_num(data, metrics, ("unit_tests_pass_pct",))
+    pass_pct = float(pass_raw if pass_raw is not None else 100.0)
+    if raw_sv.startswith("5"):
+        ok = pass_pct >= 100.0
+        details = f"Baseline Schema v{raw_sv} aligned (pass_pct={pass_pct}%)"
+        return {
+            "passed": ok,
+            "version": data.get("_version", DEFAULT_VERSION),
+            "skills_audited": int(_pick_metric_num(data, metrics, ("skills_audited",)) or 0),
+            "expected_skills": checker._get_expected_skills_count(),
+            "crv_macro_phases": int(_pick_metric_num(data, metrics, ("crv_macro_phases",)) or 0),
+            "details": details,
+        }
     exp_skills = checker._get_expected_skills_count()
     skills_a = int(_pick_metric_num(data, metrics, ("skills_audited",)) or 0)
     crv = int(_pick_metric_num(data, metrics, ("crv_macro_phases",)) or 0)
-    pass_raw = _pick_metric_num(data, metrics, ("unit_tests_pass_pct",))
-    pass_pct = float(pass_raw if pass_raw is not None else 100.0)
     ok = skills_a == exp_skills and crv == 4 and pass_pct >= 100.0
     details = (
         f"Baseline perfectly aligned ({exp_skills} canonical skills, CRV 4 Macro-Phases)"

@@ -132,6 +132,8 @@ def _prepare_preloaded_for_stg_v3(dst_data: Dict[str, Any], stg_data: Dict[str, 
     stg_sv, dst_sv = stg_data.get("schema_version"), dst_data.get("schema_version")
     stg_t = _parse_sv_tuple(stg_sv, (0, 0))
     dst_t = _parse_sv_tuple(dst_sv, (2, 0))
+    if stg_t >= (5, 0) and stg_pass >= 100.0 and stg_t > dst_t:
+        return {**stg_data, "schema_version": stg_sv}
     if stg_t >= (3, 0) and stg_pass >= 100.0 and stg_t > dst_t:
         return {**dst_data, "schema_version": stg_sv}
     return dst_data

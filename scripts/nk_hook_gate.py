@@ -78,8 +78,6 @@ if False:  # pragma: no cover: specchio statico export lazy per ast_guard_valida
     from _internal.nk_hook_gate.ast_inline_guard import extract_python_inline_c_payloads, inspect_python_source_mutations, inspect_script_file_ast
     from _internal.nk_hook_gate.cli_dispatch import dispatch_hook_cli
     from _internal.nk_hook_gate.constants import pre_command_gate
-    from _internal.nk_hook_gate.pre_invocation import pre_invocation_main
-    from _internal.nk_hook_gate.pregate_fast import _HookCliArgs
     from _internal.nk_hook_gate.shell_redaction import build_ast_symtab
     from _internal.nk_hook_gate.write_gate import _handle_write_gate, evaluate_pre_tool_use
 
@@ -452,16 +450,41 @@ def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
     return 0
 
 def _try_inline_entrypoint(tokens: list[str]) -> Optional[int]:
-    return next((rc for fn in (_try_inline_ro_only, _try_inline_staging_write, _try_inline_post_tool_use, _try_inline_preinvocation_idle, _try_inline_stop_idle) if (rc := fn(tokens)) is not None), None)
+    return next((rc for fn in (_try_inline_ro_only, _try_inline_staging_write) if (rc := fn(tokens)) is not None), None)
+
+
+def _parse_slim_hook_args(tokens: list[str]) -> Any:
+    import types
+    sub = "write-gate"
+    if tokens and not tokens[0].startswith("-"):
+        sub, tokens = tokens[0], tokens[1:]
+    ns = types.SimpleNamespace(
+        subcommand=sub, event="PreToolUse", native_contract=False, strict_external=False,
+        ro_only=False, shadow=False, enforce_stop=False, init=False, check=False,
+        target="", command="", content="", conversation_id=None, project_root=None, transcript=None,
+    )
+    i = 0
+    val_map = {"--event": "event", "--target": "target", "--command": "command", "--content": "content", "--conversation-id": "conversation_id", "--project-root": "project_root", "--transcript": "transcript"}
+    flag_map = {"--native-contract": "native_contract", "--strict-external": "strict_external", "--ro-only": "ro_only", "--shadow": "shadow", "--enforce-stop": "enforce_stop", "--init": "init", "--check": "check"}
+    while i < len(tokens):
+        t = tokens[i]
+        if t in flag_map:
+            setattr(ns, flag_map[t], True)
+        elif t in val_map and i + 1 < len(tokens):
+            setattr(ns, val_map[t], tokens[i + 1])
+            i += 1
+        elif "=" in t:
+            k, v = t.split("=", 1)
+            if k in val_map:
+                setattr(ns, val_map[k], v)
+        i += 1
+    return ns
+
+
 def _run_post_inline_cli(tokens: list[str]) -> int:
     _ensure_facade_init()
-    from _internal.nk_hook_gate.pregate_fast import _parse_hook_cli_args, _try_pregate_ro_allow, _try_pregate_stop_fast
     from _internal.nk_hook_gate.cli_dispatch import dispatch_hook_cli
-    args = _parse_hook_cli_args(tokens)
-    if (pre_rc := _try_pregate_ro_allow(args)) is not None:
-        return pre_rc
-    if (stop_rc := _try_pregate_stop_fast(args)) is not None:
-        return stop_rc
+    args = _parse_slim_hook_args(tokens)
     return dispatch_hook_cli(args)
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

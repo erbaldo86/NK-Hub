@@ -570,8 +570,16 @@ def _isolate_nk_parallel_dir(
         str(report_key_dir / "report_signing_hmac.key"),
     )
     monkeypatch.delenv("NK_TEST_EX06_ROOT", raising=False)
-    monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
+    for ag_key in [k for k in os.environ if k.startswith("ANTIGRAVITY_")]:
+        monkeypatch.delenv(ag_key, raising=False)
     monkeypatch.delenv("NK_CONVERSATION_ID", raising=False)
+    import tempfile
+    sys_tmp = base / "sys_tmp"
+    os.mkdir(sys_tmp)
+    monkeypatch.setenv("TEMP", str(sys_tmp))
+    monkeypatch.setenv("TMP", str(sys_tmp))
+    monkeypatch.setenv("TMPDIR", str(sys_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", str(sys_tmp))
     yield parallel_dir
 
 

@@ -299,7 +299,7 @@ def _build_dast_test_report(dast_res: Any) -> Optional[Dict[str, Any]]:
 def _exec_dast_overlay_uncached(root: Path, stg_dir: Path, load_probe_fn: Callable[..., Any], lane_id: Optional[str], verify_holdout: bool) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     try:
         dast_mod = load_probe_fn(root, "dast_sandbox_runner", **build_lane_optional_kwargs(load_probe_fn, {}, lane_id=lane_id))
-        base_kw = {"repo_root": root, "staging_dir": stg_dir, "profile": "evaluator" if verify_holdout else "builder", "verify_holdout": verify_holdout}
+        base_kw = {"repo_root": root, "staging_dir": stg_dir, "profile": "evaluator" if verify_holdout else "builder", "verify_holdout": verify_holdout, "with_coverage": True}
         dast_res = dast_mod.run_staging_shadow_verification(**build_lane_optional_kwargs(dast_mod.run_staging_shadow_verification, base_kw, lane_id=lane_id))
         return dast_res, _build_dast_test_report(dast_res)
     except Exception as exc:

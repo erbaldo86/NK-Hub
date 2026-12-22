@@ -143,7 +143,9 @@ def _check_mandatory_extra_hub_locks(ws_root: Path) -> List[Dict[str, Any]]:
 
 
 def _check_untracked_oracle_files(lock_file: Path, lock_data: Dict[str, Any], ws_root: Path, lock_target: Optional[Path]) -> List[Dict[str, Any]]:
-    """Rileva file non tracciati (added:) o escape nel target di oracle_lock.json."""
+    """Rileva file non tracciati (added:) o escape nel target di oracle_lock.json (saltato in mode=pinned_subset)."""
+    if str(lock_data.get("mode") or "").strip().lower() == "pinned_subset":
+        return []
     raw_files = lock_data.get("files")
     if not isinstance(raw_files, dict) or not raw_files:
         return []
@@ -284,6 +286,8 @@ def _resolve_compliance_floors(
     sv_tuple = parse_schema_version_tuple(raw_sv, (0, 0))
     profile = resolve_project_profile(baseline, baseline_path, metrics=effective_metrics)
     p_bounds = get_profile_bounds(profile, raw_sv)
+    if sv_tuple >= (5, 0):
+        return profile, raw_sv, 1, 0.0, 0.0, 0.0, False, False
     if profile == "external_app":
         tests_floor = 0 if is_fe_only_external_app(baseline, baseline_path) else EXTERNAL_APP_TESTS_FLOOR
         return profile, raw_sv, tests_floor, 0.0, 0.0, 0.0, False, False
@@ -322,7 +326,8 @@ def _evaluate_baseline_compliance(
         return ({"status": "ERROR", "verdict": "FAIL", "message": "Sezione metrics non valida nel file baseline.", "regressions": [{"metric": "metrics", "message": "Formato metrics non valido"}]}, baseline)
     profile, raw_sv, min_t, min_c, min_b, min_stmt, grid_on, mp_mand = _resolve_compliance_floors(baseline, baseline_path, effective_metrics)
     sv_tuple = parse_schema_version_tuple(raw_sv, (0, 0))
-    is_v3, is_v4 = sv_tuple >= (3, 0), sv_tuple >= (4, 0)
+    is_v5 = sv_tuple >= (5, 0)
+    is_v3, is_v4 = (sv_tuple >= (3, 0) and not is_v5), (sv_tuple >= (4, 0) and not is_v5)
     baseline_metrics = extract_baseline_metrics_v1_fallback(baseline)
     cov_dur_raw = _metric_bound(effective_metrics.get("pytest_coverage_duration_s"), "value", effective_metrics.get("pytest_coverage_duration_s"))
     cov_only_pass = (

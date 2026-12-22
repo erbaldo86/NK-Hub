@@ -5,7 +5,36 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from _internal.nk_common.io import is_reparse_entry
-from _internal.nk_hook_gate.validator_cleanroom_guard import is_valid_audit_artifact_path
+
+_AUDIT_PREFIX: Tuple[str, ...] = ("nk_tracking", "reports_and_briefs", "audits")
+_AUDIT_ALLOWED_EXTS = frozenset((".json", ".md", ".sarif"))
+_AUDIT_EXEC_EXTS = (".py", ".ps1", ".bat", ".cmd", ".sh", ".exe", ".dll", ".vbs", ".js", ".ts", ".mjs", ".cjs", ".tsx", ".jsx", ".psm1", ".wsf")
+_AUDIT_WIN_RESERVED = frozenset(("con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))))
+_AUDIT_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+_AUDIT_UNSAFE_SEG_RE = re.compile(r"[\x00-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff*?<>|\"';&`$]")
+
+
+def _is_safe_audit_segment(seg: str) -> bool:
+    if not isinstance(seg, str) or not seg or seg in (".", ".."):
+        return False
+    if seg[-1] in (".", " ") or ":" in seg or "/" in seg or "\\" in seg or _AUDIT_UNSAFE_SEG_RE.search(seg):
+        return False
+    low = seg.lower()
+    if "lock" in low or "secret" in low or "holdout" in low or low.split(".", 1)[0] in _AUDIT_WIN_RESERVED:
+        return False
+    return not low.endswith(_AUDIT_EXEC_EXTS)
+
+
+def is_valid_audit_artifact_path(rel_parts: Sequence[str]) -> bool:
+    """Accetta solo nk_tracking/reports_and_briefs/audits/<run_id>/<file...> (.json/.md/.sarif)."""
+    if isinstance(rel_parts, (str, bytes)) or not isinstance(rel_parts, Sequence) or len(rel_parts) < 5:
+        return False
+    if not all(_is_safe_audit_segment(p) for p in rel_parts):
+        return False
+    if tuple(p.lower() for p in rel_parts[:3]) != _AUDIT_PREFIX or not _AUDIT_RUN_ID_RE.fullmatch(rel_parts[3]):
+        return False
+    leaf_low = rel_parts[-1].lower()
+    return any(leaf_low.endswith(ext) and len(leaf_low) > len(ext) for ext in _AUDIT_ALLOWED_EXTS)
 _AUDIT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 _WIN_RESERVED_NAMES = frozenset(("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"))
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")

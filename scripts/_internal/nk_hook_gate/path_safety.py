@@ -593,7 +593,7 @@ def _matches_base_roots_whitelist(cand: Path, base_roots: Tuple[Path, ...]) -> b
 
 
 def _is_real_hub_root(eff_hub: Path) -> bool:
-    return eff_hub.name.lower() == "nk_hub" or (eff_hub / "scripts" / "nk_sovereign_mcp.py").is_file()
+    return eff_hub.name.lower() == "nk_hub" or (eff_hub / "scripts" / "adr_engine.py").is_file()
 
 
 def _has_reparse_between(cand_c: Path, cab_dir: Path) -> bool:

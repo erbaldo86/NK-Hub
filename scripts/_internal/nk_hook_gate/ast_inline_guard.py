@@ -55,7 +55,7 @@ _INLINE_2PC_FUNCS = frozenset((
     "mint_bound_ephemeral_token", "tokenbroker",
 ))
 _RESTRICTED_INLINE_MODULES = (
-    "_internal", "scripts", "win32_2pc_engine", "tensor_rsi", "nk_transcript_tools", "nk_hook_gate", "nk_sovereign_mcp",
+    "_internal", "scripts", "win32_2pc_engine", "tensor_rsi", "nk_transcript_tools", "nk_hook_gate",
     "_winapi", "_ctypes", "_posixsubprocess", "_operator", "_inspect", "_signal", "msvcrt", "asyncio", "code", "codeop",
     "timeit", "cprofile", "profile", "_frozen_importlib", "_frozen_importlib_external", "_imp", "pty", "_socket",
     "pdb", "bdb", "trace", "doctest", "multiprocessing", "webbrowser", "pickle", "_pickle", "marshal", "shelve", "pydoc",

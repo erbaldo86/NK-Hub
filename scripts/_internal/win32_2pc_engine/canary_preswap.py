@@ -50,7 +50,7 @@ from .hooks_canary_validator import (  # noqa: F401
 from .tier_classifier import VERIFIER_ENTRYPOINTS, classify_repo_role
 _HOOK_CANARY_EXACT: frozenset[str] = frozenset({"scripts/nk_hook_gate.py", "scripts/_boot.py", _HOOKS_JSON_REL})
 _HOOK_CANARY_PREFIXES: Tuple[str, ...] = ("scripts/_internal/nk_hook_gate/",)
-_CORE_VERIFIER_ENTRYPOINTS: Tuple[str, ...] = ("scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py")
+_CORE_VERIFIER_ENTRYPOINTS: Tuple[str, ...] = ("scripts/nk_hook_gate.py", "scripts/win32_2pc_engine.py")
 _CANARY_ENV_KEYS: Tuple[str, ...] = ("SYSTEMROOT", "TEMP", "TMP", "WINDIR", "HOME", "XDG_DATA_HOME")
 _LIVE_CANARY_ENV_KEYS: Tuple[str, ...] = (
     "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "WINDIR", "LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME",
@@ -61,7 +61,6 @@ _CANARY_PROBE = (
     "r = Path(sys.argv[1]); sys.path.insert(0, str(r / 'scripts')); "
     "(importlib.import_module('_boot') if (r / 'scripts' / '_boot.py').is_file() else None); "
     "hg = importlib.import_module('nk_hook_gate'); "
-    "(importlib.import_module('_internal.nk_hook_gate.pre_invocation') if (r / 'scripts' / '_internal' / 'nk_hook_gate' / 'pre_invocation.py').is_file() else None); "
     "assert 'pydantic' not in sys.modules, 'pydantic_leaked_into_S'; "
     "allow_dec = hg.evaluate_pre_tool_use({'tool_name':'write_file','tool_input':{'TargetFile':str(r / '.staging' / 'scripts' / 'ok.py')}}, project_root=r); "
     "assert str(allow_dec.get('decision','allow')).lower() == 'allow', allow_dec; "
@@ -73,7 +72,7 @@ _CORE_CANARY_PREFIX = (
     "import ast, importlib, json, sys; from pathlib import Path; "
     "r = Path(sys.argv[1]); sys.path.insert(0, str(r / 'scripts')); "
     "tc = importlib.import_module('_internal.win32_2pc_engine.tier_classifier'); "
-    "core_req = ('scripts/nk_hook_gate.py', 'scripts/nk_sovereign_mcp.py', 'scripts/win32_2pc_engine.py'); "
+    "core_req = ('scripts/nk_hook_gate.py', 'scripts/win32_2pc_engine.py'); "
     "full_req = tc.VERIFIER_ENTRYPOINTS if (r / '.agents' / 'skills').is_dir() else (); "
     "req_rels = list(dict.fromkeys([*core_req, *full_req, *sys.argv[2:]])); "
     "missing = [rel for rel in req_rels if not (r / rel).is_file()]; "
@@ -81,8 +80,6 @@ _CORE_CANARY_PREFIX = (
     "[ast.parse((r / rel).read_text(encoding='utf-8-sig'), filename=rel) for rel in dict.fromkeys([*req_rels, *[rel for rel in tc.VERIFIER_ENTRYPOINTS if (r / rel).is_file()]])]; "
     "(importlib.import_module('_boot') if (r / 'scripts' / '_boot.py').is_file() else None); "
     "hg = importlib.import_module('nk_hook_gate'); "
-    "(importlib.import_module('_internal.nk_hook_gate.pre_invocation') if (r / 'scripts' / '_internal' / 'nk_hook_gate' / 'pre_invocation.py').is_file() else None); "
-    "sm = importlib.import_module('nk_sovereign_mcp'); "
     "importlib.import_module('win32_2pc_engine'); "
     "assert 'pydantic' not in sys.modules, 'pydantic_leaked_into_S'; "
     "d_ok = hg.evaluate_pre_tool_use({'tool_name':'write_file','tool_input':{'TargetFile':str(r / '.staging' / 'scripts' / 'ok.py')}}, project_root=r); "
@@ -99,8 +96,7 @@ _CORE_CANARY_PREFIX = (
 _GOLDEN_CORE_PROBE = _CORE_CANARY_PREFIX + "print(json.dumps({'ok': True}))"
 _LIVE_CANARY_PROBE = (
     _CORE_CANARY_PREFIX
-    + "((sm._verify_self_integrity(r, r / 'scripts')) if ((r / 'nk_tracking' / 'governance_lock.json').is_file() and (r / 'scripts' / 'nk_sovereign_mcp.py').is_file()) else None); "
-    "print(json.dumps({'ok': True}))"
+    + "print(json.dumps({'ok': True}))"
 )
 
 

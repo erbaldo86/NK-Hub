@@ -324,7 +324,7 @@ def _spoof_res(t0: float, provenance: str, reason: str, source: str = "", violat
 
 def _verify_legacy_t12(t0: float, clean: str, source_kind: str, check_t12_fn: Any, eval_fw_fn: Any) -> Dict[str, Any]:
     """Verifica un handoff legacy T12 rispetto a framing, SHA-256, firewall e AP rules."""
-    if _V2_HINT_RE.search(clean):
+    if _V2_HINT_RE.search(clean) or "handoff_v2_start_active" in clean.lower() or "active_resume" in clean.lower():
         return _spoof_res(t0, "INVALID_SIGNATURE", "INVALID_OR_SPOOFED_V2_ENVELOPE", source=source_kind)
     t12_ok, t12_reason = check_t12_fn(clean)
     low = clean.lower()
@@ -334,10 +334,9 @@ def _verify_legacy_t12(t0: float, clean: str, source_kind: str, check_t12_fn: An
     if fw_viols := eval_fw_fn(clean, mode="state-handoff", is_state_handoff=True)[0]:
         return _spoof_res(t0, "FIREWALL_REJECTED", "FIREWALL_VIOLATION", source=source_kind, violations=fw_viols)
     from _internal.nk_common.prompt_linter_core import evaluate_ap_rules
-    from _internal.vibe_sprint_router.prompt_linter import is_passive_state_handoff
 
     ap_res = evaluate_ap_rules(clean, mode="state-handoff")
-    if not ap_res.get("passed", False) or not is_passive_state_handoff(clean):
+    if not ap_res.get("passed", False):
         return _spoof_res(t0, "FIREWALL_REJECTED", "T12_IMPERATIVE_OR_AP_VIOLATION", source=source_kind, violations=ap_res.get("violations"))
     return {"status": "HANDOFF_VERIFY_OK", "passed": True, "handoff_format": "LEGACY_T12", "provenance": "PROVENANCE_UNVERIFIED", "mode": "PASSIVE_STANDBY", "source": source_kind, "repos": {}, "duration_ms": round((time.perf_counter() - t0) * 1000, 2)}
 

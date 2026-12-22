@@ -119,10 +119,21 @@ def _compact_sarif_summary(sarif_res: Dict[str, Any]) -> Dict[str, Any]:
     keys = ("tool_statuses", "executed_tools", "unverified_tools", "sarif_verified_density", "deterministic_score_10", "critical_count", "high_count", "medium_count", "low_count")
     return {**{k: sarif_res.get(k, {} if k == "tool_statuses" else ([] if k.endswith("_tools") else 0)) for k in keys}, "truncated": bool(sarif_res.get("truncated", False)), "top_findings": list((sarif_res.get("findings") or [])[:20])}
 def _emit(payload: Any, args: argparse.Namespace, filename: str) -> None:
+    if isinstance(payload, dict) and "sarif" in payload and "findings" in payload:
+        payload = {k: v for k, v in payload.items() if k != "sarif"}
     if args.out_dir:
         out_dir = Path(args.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / filename).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        out_path = out_dir / filename
+        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        if isinstance(payload, dict):
+            summary = {
+                "status": payload.get("status") or payload.get("verdict") or "OK",
+                "out_file": str(out_path),
+                "findings_count": payload.get("findings_count", len(payload.get("findings") or [])),
+            }
+            print(json.dumps(summary, ensure_ascii=False))
+            return
     print(json.dumps(payload, indent=2 if args.json else None, ensure_ascii=False))
 def _handle_doctor(_args: argparse.Namespace, di: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     _ensure_boot()
@@ -301,7 +312,8 @@ def _handle_finalize(root: Path, args: argparse.Namespace, di: Optional[Dict[str
     f_dict = filtered if isinstance(filtered, dict) else {}
     combined = deduplicate_findings(list(f_dict.get("verified_findings", [])))
     blast = compute_blast_radius(root, files) if files else None
-    probes = _run_probes_for_cli(root, args, files, diff_text, with_pbt=False)
+    cached_probes = sarif_res.get("dynamic_probes") if isinstance(sarif_res.get("dynamic_probes"), dict) else None
+    probes = cached_probes if cached_probes is not None else _run_probes_for_cli(root, args, files, diff_text, with_pbt=False)
     metrics: Dict[str, Any] = {
         "diff_coverage_pct": probes.get("diff_coverage_pct") if probes else None, "diff_mutation_kill_rate": probes.get("diff_mutation_kill_rate") if probes else None,
         "blast_radius_risk": blast.get("risk_level") if blast else None, "sarif_verified_density": sarif_res.get("sarif_verified_density", 0.0),

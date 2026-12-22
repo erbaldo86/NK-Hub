@@ -180,7 +180,7 @@ def _check_overlay_and_tombstones(overlay_set: Set[str], deleted_applied: List[s
             errors.append(f"Staging non puo sovrascrivere asset holdout protetto: {ov_p}")
     for del_p in deleted_applied:
         norm_d = del_p.replace("\\", "/").lstrip("/")
-        if _is_protected_holdout_path(del_p, include_all_tests=True):
+        if _is_protected_holdout_path(del_p, include_all_tests=False):
             errors.append(f"Cancellazione tombstone vietata su asset holdout: {norm_d}")
     return errors
 

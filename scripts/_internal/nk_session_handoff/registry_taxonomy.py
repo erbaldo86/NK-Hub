@@ -27,8 +27,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
         "description": "Governa il bootstrap, il routing Mode A/B/C/D, Dual-Track ADR, il commit atomico 2PC e i contratti IPC.",
         "primary_skill": "NK-Orchestrator", "skills": ["NK-Orchestrator"],
         "scripts": [
-            "adr_engine.py", "nk_session_bootstrap.py", "vibe_sprint_router.py", "win32_2pc_engine.py",
-            "nk_hook_gate.py", "nk_sovereign_mcp.py", "nk_night_queue.py", "tensor_rsi.py",
+            "adr_engine.py", "nk_session_bootstrap.py", "win32_2pc_engine.py",
+            "nk_hook_gate.py", "nk_night_queue.py", "tensor_rsi.py",
             "schemas/nk_ipc_contracts.py", "schemas/test_grid_contracts.py",
         ],
         "keywords": [

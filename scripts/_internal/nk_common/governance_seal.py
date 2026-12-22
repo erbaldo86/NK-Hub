@@ -41,8 +41,6 @@ GOV_LOCK_EXTRA_REPO_FILES: Tuple[str, ...] = (
     "../.agents/workflows/autopilot_runner.py",
     "../.agents/workflows/nk_wave_dispatch.py",
     "../.github/workflows/ci.yml",
-    "../nk_genome/configs/tensor_rsi/test_grid_manifest.json",
-    "../nk_genome/configs/vibe_intake_catalog.json",
     "../pytest.ini",
 )
 

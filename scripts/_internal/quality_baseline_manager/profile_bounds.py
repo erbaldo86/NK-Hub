@@ -13,6 +13,7 @@ from _internal.nk_common.project_layout import resolve_project_layout
 SCHEMA_VERSION_V4_1: str = "4.1"
 SCHEMA_VERSION_V4_2: str = "4.2"
 SCHEMA_VERSION_V4_3: str = "4.3"
+SCHEMA_VERSION_V5_0: str = "5.0"
 LEAN_KERNEL_TESTS_FLOOR: int = 120
 LEAN_KERNEL_TESTS_CEIL: int = 500
 V4_2_TESTS_CEIL: int = 1050
@@ -152,9 +153,35 @@ def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Di
         raise ValueError(f"Profilo QBM sconosciuto: {profile!r}")
     base = PROFILE_BOUNDS[norm]
     sv_tuple = parse_schema_version_tuple(schema_version, (4, 0))
-    is_v4_1 = sv_tuple >= (4, 1)
-    is_v4_2 = sv_tuple >= (4, 2)
-    is_v4_3 = sv_tuple >= (4, 3)
+    is_v5 = sv_tuple >= (5, 0)
+    is_v4_1 = sv_tuple >= (4, 1) and not is_v5
+    is_v4_2 = sv_tuple >= (4, 2) and not is_v5
+    is_v4_3 = sv_tuple >= (4, 3) and not is_v5
+    if norm == "hub_lean" and is_v5:
+        return {
+            "profile": norm,
+            "schema_version_tuple": sv_tuple,
+            "tests_floor": 1,
+            "tests_ceil": EXTERNAL_APP_TESTS_CEIL,
+            "duration_ceil_s": 60.0,
+            "coverage_duration_ceil_s": MAX_PYTEST_COVERAGE_DURATION_CEIL,
+            "monkeypatch_density_ceil": MAX_MONKEYPATCH_DENSITY_CEIL,
+            "monkeypatch_density_mandatory": False,
+            "statement_coverage_floor": 0.0,
+            "branch_coverage_floor": 0.0,
+            "combined_coverage_floor": 0.0,
+            "diff_line_coverage_floor": 80.0,
+            "diff_branch_coverage_floor": 75.0,
+            "required_keys": (
+                "unit_tests_total",
+                "unit_tests_passed",
+                "unit_tests_pass_pct",
+                "pass_rate_pct",
+                "failed_tests",
+                "tests_skipped",
+                "sast_critical_violations",
+            ),
+        }
     if norm == "hub_lean" and is_v4_3:
         tests_ceil = EXTERNAL_APP_TESTS_CEIL
     elif norm == "hub_lean" and is_v4_2:

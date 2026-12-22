@@ -409,12 +409,16 @@ def _evaluate_single_test_fn(
     node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str],
     helpers: Dict[str, HelperInfo], patch_helpers: Dict[str, int], symbol_label: Optional[str] = None,
 ) -> List[QualityDiffViolation]:
+    # LeanCore v5.1: disable the 11 test-shattering fission rules (LOC/assert/parametrize/fanout/CC/helper);
+    # keep real anti-cheat guards (tautological/zero asserts, mock-no-spec, forbidden skip/xfail).
+    _ = norm_t, lines, helpers, patch_helpers
     ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
-    viols, loc, asserts = _append_basic_test_viols(node, target_file, lines, sym, ln)
-    viols.extend(_check_transitive_budget_and_fanout(node, target_file, norm_t, sym, ln, loc, asserts, helpers, patch_helpers))
-    viols.extend(_check_test_mock_and_monkeypatch(node, target_file, sym, ln))
+    viols = _check_test_mock_and_monkeypatch(node, target_file, sym, ln)
     for bad_ln, bad_name in _find_forbidden_constructs(node):
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=sym, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
+        if bad_name != "subTest":
+            viols.append(QualityDiffViolation(rule_id="QD-TEST-FORBIDDEN-CONSTRUCT", file_path=target_file, symbol_name=sym, line_number=bad_ln, severity="HIGH", message=f"Costrutto vietato nei test canonici: '{bad_name}'."))
+    for a_rule, a_ln, a_msg in find_test_assert_issues(node, True):
+        viols.append(QualityDiffViolation(rule_id=a_rule, file_path=target_file, symbol_name=sym, line_number=a_ln, severity="MEDIUM", message=a_msg))
     return viols
 
 

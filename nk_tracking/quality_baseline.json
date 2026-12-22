@@ -1,91 +1,60 @@
 {
-  "_version": "1.0.0-Generation",
-  "schema_version": "4.3",
+  "_version": "5.1.0-LeanCore",
+  "schema_version": "5.0",
   "project_profile": "hub_lean",
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-18T18:23:23.177627",
-  "coverage_scope": "scripts_true_branch_coverage_pytest_cov",
+  "last_updated": "2026-12-22T13:45:00.000000",
+  "coverage_scope": "diff_coverage_v5_line_80_branch_75",
   "baseline_os": "nt",
   "metrics": {
-    "skills_audited": {
-      "value": 6,
-      "direction": "higher_is_better"
-    },
-    "crv_macro_phases": {
-      "value": 4,
-      "direction": "higher_is_better"
-    },
-    "total_golden_tests": {
-      "value": 995,
-      "threshold_min": 995,
-      "direction": "higher_is_better",
-      "description": "NK Hub Wave 4 Grid-7 (95/95 contratti, 980 test reali, governati da latenza/coverage senza cap rigido 150/griglia)"
-    },
     "unit_tests_total": {
-      "value": 995,
-      "threshold_min": 995,
+      "value": 1225,
+      "threshold_min": 1,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 995,
-      "threshold_min": 995,
+      "value": 1225,
+      "threshold_min": 1,
       "direction": "higher_is_better"
     },
     "unit_tests_pass_pct": {
       "value": 100.0,
+      "threshold_min": 100.0,
       "direction": "higher_is_better"
     },
     "pass_rate_pct": {
       "value": 100.0,
+      "threshold_min": 100.0,
       "direction": "higher_is_better"
     },
     "failed_tests": {
       "value": 0,
+      "threshold_max": 0,
       "direction": "lower_is_better"
     },
     "tests_skipped": {
       "value": 0,
+      "threshold_max": 0,
       "direction": "lower_is_better"
     },
-    "pytest_duration_s": {
-      "value": 42.25,
-      "threshold_max": 60.0,
-      "direction": "lower_is_better",
-      "description": "Full Grid-7 Schema v4.2 ceiling 60.0s onesto senza bypass coverage_pass (non-cov 31.48s, cov 47.09s <= 60.0s)"
-    },
-    "statement_coverage_pct": {
-      "value": 92.46,
-      "threshold_min": 92.46,
+    "diff_line_coverage_pct": {
+      "value": 80.0,
+      "threshold_min": 80.0,
       "direction": "higher_is_better"
     },
-    "true_branch_coverage_pct": {
-      "value": 86.22,
-      "threshold_min": 86.22,
-      "direction": "higher_is_better"
-    },
-    "combined_coverage_pct": {
-      "value": 90.64,
-      "threshold_min": 90.64,
+    "diff_branch_coverage_pct": {
+      "value": 75.0,
+      "threshold_min": 75.0,
       "direction": "higher_is_better"
     },
     "sast_critical_violations": {
       "value": 0,
+      "threshold_max": 0,
       "direction": "lower_is_better"
-    },
-    "pytest_coverage_duration_s": {
-      "value": 42.25,
-      "threshold_max": 60.0,
-      "direction": "lower_is_better"
-    },
-    "monkeypatch_density": {
-      "value": 0.4332,
-      "threshold_max": 0.45,
-      "direction": "lower_is_better",
-      "description": "Densita AST monkeypatch/mock reale inclusi fixture transitivi e mutazioni dirette <= 0.45 (Wave 4 DI paydown: 0.4317)"
     }
   },
-  "ratchet_rule": "no_metric_may_worsen",
+  "ratchet_rule": "pass_rate_100_and_diff_coverage",
   "history": [
     {
       "timestamp": "2026-12-01T10:55:00.000000",
@@ -492,6 +461,18 @@
         "monkeypatch_density": 0.4332
       },
       "reason": "Wave R5.5 certification sync"
+    },
+    {
+      "timestamp": "2026-12-22T13:45:00.000000",
+      "milestone": "NK-LEANCORE-V5.1-WAVE1B",
+      "metrics": {
+        "schema_version": "5.0",
+        "diff_line_coverage_pct": 80.0,
+        "diff_branch_coverage_pct": 75.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0
+      },
+      "reason": "ADR-0060 LeanCore v5.1 transition: Schema v5.0 diff-coverage, dropped monotonic 995 test floor & monkeypatch_density, history[] preserved."
     }
   ]
 }

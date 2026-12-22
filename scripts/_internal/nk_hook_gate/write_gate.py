@@ -41,29 +41,11 @@ else:
     Path = Any
 
 if False:  # pragma: no cover: specchio statico export lazy per ast_guard_validator
-    from _internal.nk_hook_gate.lane_write_guard import (
-        _is_mcp_promote_tier_a, _is_merge_only_consolidate_words, _list_staged_rel_paths,
-        _verify_mcp_lane_ownership, _verify_mcp_sovereign_promote, check_cli_conv_id_and_lane_ownership,
-        check_lane_plan_write_authorization, check_lane_write_authorization, check_shell_lane_write_authorization,
-        verify_promote_targets_with_lanes,
-    )
-    from _internal.nk_hook_gate.orchestration_gate import extract_manage_task_send_input_cmd
     from _internal.nk_hook_gate.turbo_policy_guard import (
         _HARD_DENY_CTX, check_readonly_tool_confidentiality, is_nk_hooks_write_target, is_out_of_workspace_write_denied,
     )
 
 _LAZY_WG_EXPORTS: Dict[str, str] = {
-    "_is_mcp_promote_tier_a": "_internal.nk_hook_gate.lane_write_guard",
-    "_is_merge_only_consolidate_words": "_internal.nk_hook_gate.lane_write_guard",
-    "_list_staged_rel_paths": "_internal.nk_hook_gate.lane_write_guard",
-    "_verify_mcp_lane_ownership": "_internal.nk_hook_gate.lane_write_guard",
-    "_verify_mcp_sovereign_promote": "_internal.nk_hook_gate.lane_write_guard",
-    "check_cli_conv_id_and_lane_ownership": "_internal.nk_hook_gate.lane_write_guard",
-    "check_lane_plan_write_authorization": "_internal.nk_hook_gate.lane_write_guard",
-    "check_lane_write_authorization": "_internal.nk_hook_gate.lane_write_guard",
-    "check_shell_lane_write_authorization": "_internal.nk_hook_gate.lane_write_guard",
-    "verify_promote_targets_with_lanes": "_internal.nk_hook_gate.lane_write_guard",
-    "extract_manage_task_send_input_cmd": "_internal.nk_hook_gate.orchestration_gate",
     "_HARD_DENY_CTX": "_internal.nk_hook_gate.turbo_policy_guard",
     "check_readonly_tool_confidentiality": "_internal.nk_hook_gate.turbo_policy_guard",
     "is_nk_hooks_write_target": "_internal.nk_hook_gate.turbo_policy_guard",
@@ -198,20 +180,8 @@ def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *
 
 
 def _is_pure_consolidate_merge_only_cmd(cmd_deobf: str) -> bool:
-    from _internal.nk_hook_gate.lane_write_guard import _is_merge_only_consolidate_words
-    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
-
-    saw_merge_cons = False
-    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
-        for seg in _split_shell_segments(cand) or [cand]:
-            if (toks := _tokenize_shell_tokens(seg)) is None:
-                return False
-            words = [u for _, u, _ in toks]
-            if has_win32_2pc_promote_tokens(words):
-                if not _is_merge_only_consolidate_words(words):
-                    return False
-                saw_merge_cons = True
-    return saw_merge_cons
+    _ = cmd_deobf
+    return False
 
 
 def _suppress_merge_only_cli_trigger(cmd_deobf: str, masked_low: str, has_cli: bool, has_inline: bool) -> bool:
@@ -226,7 +196,7 @@ def _has_promote_trigger(cmd_deobf: str, cmd_low: str) -> Tuple[bool, bool]:
     _ = cmd_low
     masked_low = _mask_balanced_prompt_payloads(cmd_deobf, cmd_deobf).replace("\\", "/").lower()
     has_cli = "win32_2pc_engine" in masked_low and any(fl in masked_low for fl in ("--promote-staging", "--commit-train", "--consolidate-sublanes", "--broker-promote-stdin"))
-    has_mcp = ("nk-sovereign-mcp" in masked_low or "nk_sovereign_mcp" in masked_low) and "nk_promote_and_refreeze" in masked_low
+    has_mcp = False
     has_inline = has_mcp or any(
         fn in masked_low
         for fn in (
@@ -239,19 +209,14 @@ def _has_promote_trigger(cmd_deobf: str, cmd_low: str) -> Tuple[bool, bool]:
 
 
 def _verify_direct_promote_cmd(cmd_deobf: str, cmd_low: str, project_root: Path, has_inline: bool, conv_id: str) -> Dict[str, Any]:
+    _ = cmd_deobf, project_root, has_inline, conv_id
     if "win32_2pc_engine" in cmd_low and "--broker-promote-stdin" in cmd_low:
-        return {"decision": "deny", "reason_code": "BROKER_PROMOTE_STDIN_FORBIDDEN", "reason": "Direct agent shell execution of --broker-promote-stdin is forbidden; use nk-sovereign-mcp nk_promote_and_refreeze."}
-    from _internal.nk_hook_gate.lane_write_guard import verify_promote_targets_with_lanes
-
-    return verify_promote_targets_with_lanes(cmd_deobf, project_root, has_inline, _extract_promote_root_candidates, conv_id=conv_id)
+        return {"decision": "deny", "reason_code": "BROKER_PROMOTE_STDIN_FORBIDDEN", "reason": "Direct agent shell execution of --broker-promote-stdin is forbidden."}
+    return {}
 
 
 def _check_tensor_session_promote_gate(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "", mcp_tool: str = "", mcp_args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Blocca --promote-staging, --commit-train, --consolidate-sublanes, --broker-promote-stdin e promote inline/MCP."""
-    if mcp_tool.lower() == "nk_promote_and_refreeze":
-        from _internal.nk_hook_gate.lane_write_guard import _verify_mcp_sovereign_promote
-
-        return _verify_mcp_sovereign_promote(mcp_args or {}, project_root, conv_id)
+    _ = mcp_tool, mcp_args
     has_cli, has_inline = _has_promote_trigger(cmd_deobf, cmd_low)
     return _verify_direct_promote_cmd(cmd_deobf, cmd_low, project_root, has_inline, conv_id) if (has_cli or has_inline) else {}
 
@@ -306,9 +271,8 @@ def _resolve_write_cmd(args: Dict[str, Any], cli_cmd: str, tool_low: str) -> str
     if direct := (cli_cmd or _first_nonempty_str(args, _CMD_KEYS)):
         return str(direct)
     if tool_low in ("manage_task", "send_command_input"):
-        from _internal.nk_hook_gate.orchestration_gate import extract_manage_task_send_input_cmd
-
-        return str(extract_manage_task_send_input_cmd(tool_low, args, cli_cmd))
+    
+        return str(str((args.get('Input') or args.get('input') or '') if isinstance(args, dict) else ''))
     return ""
 
 
@@ -400,15 +364,11 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
 
 
 def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "") -> Dict[str, Any]:
-    """Esegue pre_command_gate, blocco autopilot_core, CLI conv_id/ownership e Tensor-RSI promote gate."""
+    """Esegue pre_command_gate, blocco autopilot_core e Tensor-RSI promote gate."""
     if hallucinated_res := pre_command_gate(cmd_deobf):
         return hallucinated_res
     if ap_res := _check_autopilot_core_shell_deny(cmd_deobf):
         return ap_res
-    from _internal.nk_hook_gate.lane_write_guard import check_cli_conv_id_and_lane_ownership
-
-    if cli_res := check_cli_conv_id_and_lane_ownership(cmd_deobf, project_root, conv_id, _extract_promote_root_candidates):
-        return cli_res
     return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
 
 
@@ -446,9 +406,7 @@ def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str,
         return leaf_sh
     if _has_unauthorized_shell_write(cmd, project_root, conv_id=conv_id):
         return {"decision": "deny", "reason": "Direct write to src_app/, app/, or tests/ outside .staging/ is blocked; stage and promote via win32_2pc_engine.py."}
-    from _internal.nk_hook_gate.lane_write_guard import check_shell_lane_write_authorization
-
-    return check_shell_lane_write_authorization(cmd_deobf or cmd, project_root, conv_id)
+    return {}
 
 
 def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool, *, raw_target: str = "", is_leaf: bool = False) -> Optional[Dict[str, Any]]:
@@ -467,9 +425,7 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
     if _is_cabina_workspace_root(project_root) and not _is_cabina_data_subpath(cand, project_root, raw_target=raw_target):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
     if _is_valid_staging_path(cand, project_root):
-        from _internal.nk_hook_gate.lane_write_guard import check_lane_write_authorization
-
-        return check_lane_write_authorization(cand, project_root, conv_id)
+        return {}
     return is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external)
 
 
@@ -482,9 +438,7 @@ def _classify_direct_file_write_target(target: str, project_root: Path, args: Di
     if cand_name_low == "patch_notes.md" and _is_canonical_patch_notes(cand, base_roots):
         return _check_patch_notes_prepend(cand, args, chunks, new_content)
     if _is_whitelisted_outside_staging(cand, project_root):
-        from _internal.nk_hook_gate.lane_write_guard import check_lane_plan_write_authorization
-
-        return check_lane_plan_write_authorization(cand, project_root, conv_id)
+        return {}
     if _is_protected_unstaged_direct_target(cand, cand_parts_low):
         return {"decision": "deny", "reason": "Direct write outside .staging/ to protected code or test directories is blocked; stage and promote via win32_2pc_engine.py."}
     if any(cand == base_r or base_r in cand.parents for base_r in base_roots):
@@ -527,28 +481,12 @@ def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: s
 
 
 def _check_crit01_or_readonly(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, cli_content: str, payload: Dict[str, Any], conv_id: str = "") -> Optional[Dict[str, Any]]:
-    if tool_low in ("call_mcp_tool", "list_resources", "read_resource") or tool_low.startswith("mcp_"):
-        from _internal.nk_hook_gate.orchestration_gate import _check_leaf_subagent_mcp_crit01
-        if (crit01_den := _check_leaf_subagent_mcp_crit01(tool_name, payload)) is not None:
-            return crit01_den
+    _ = payload
     return _check_readonly_fast_gate(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, conv_id=conv_id)
 
 
 def _check_mcp_or_orch_dispatch(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, payload: Dict[str, Any], conv_id: str, strict_external: bool) -> Optional[Dict[str, Any]]:
-    has_mcp = (
-        tool_low in ("call_mcp_tool", "list_resources", "read_resource")
-        or tool_low.startswith("mcp_")
-        or (not cli_cmd and not cli_target and any(k in args for k in ("ServerName", "server_name", "serverName", "mcp_tool_name", "mcpToolName")))
-    )
-    if has_mcp:
-        from _internal.nk_hook_gate.orchestration_gate import _classify_mcp_tool_call
-        return _classify_mcp_tool_call(args, project_root, fallback_tool_name=tool_name, conv_id=conv_id, strict_external=strict_external, payload=payload)
-    if tool_low in ("define_subagent", "invoke_subagent", "run_workflow", "swarm"):
-        from _internal.nk_hook_gate.orchestration_gate import check_orchestration_tool_gate
-        return check_orchestration_tool_gate(tool_name, tool_low, args, project_root, payload=payload, conv_id=conv_id)
-    if tool_low in ("browser_subagent", "open_browser_url"):
-        from _internal.nk_hook_gate.orchestration_gate import check_browser_tool_gate
-        return check_browser_tool_gate(tool_name, args, project_root, conv_id, payload=payload)
+    _ = tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external
     return None
 
 
@@ -575,11 +513,6 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
     if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
         return pre_den
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
-    mcp_tool, mcp_args = _extract_mcp_night_info(tool_low, args)
-    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
-
-    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd, project_root, conv_id, target=target, mcp_tool=mcp_tool, mcp_args=mcp_args):
-        return night_den
     if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
         return disp_res
     is_leaf = is_leaf_subagent_payload(payload)

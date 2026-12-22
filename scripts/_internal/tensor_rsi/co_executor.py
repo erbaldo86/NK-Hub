@@ -34,7 +34,7 @@ from _internal.tensor_rsi.schemas import (
     allowed_operators_for_cell, build_policy_cell, check_conservation_invariants,
     resolve_profile_for_track, select_operator_cold_warm, select_prior_signature,
 )
-from _internal.vibe_sprint_router.intent_track_classifier import classify_intent_track
+from _internal.tensor_rsi.intent_classifier import classify_intent_track
 from rsi_convergence_engine import RSIConvergenceEngine
 
 _DEFAULT_WORKSPACE_ROOT = Path(resolve_workspace_root(__file__))

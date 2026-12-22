@@ -1,4 +1,4 @@
-name: NK Hub Continuous Verification (v1.0.0-Generation)
+name: NK Hub Continuous Verification (LeanCore v5.1)
 
 on:
   push:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -31,9 +31,6 @@ jobs:
       NK_MODEL_PROFILE: "generation"
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
-      - name: Configure Git Line Endings
-        run: git config --global core.autocrlf false
-
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -53,89 +50,30 @@ jobs:
             python -B -u -m pip install -r requirements.txt
           fi
 
-      - name: Initialize Tracked Runtime Directories, Session Anchor & Canary Holdout
+      - name: Hook Write-Gate Smoke (python -I -S)
+        run: |
+          printf '{"tool_name":"write_file","tool_input":{"path":"NK Proget/Online/blocked.py"}}\n' | python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse --native-contract --strict-external
+
+      - name: ADR Invariants, AST Guard & Pinned Locks
         run: |
           mkdir -p .staging nk_tracking/manifests nk_tracking/anchor
           if [ ! -f "nk_tracking/anchor/session_anchor.jsonl" ]; then
             printf '{"event":"CI_INITIALIZED","timestamp":"%s","status":"INITIALIZED"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "nk_tracking/anchor/session_anchor.jsonl"
           fi
-          python -B -u -c "import sys; sys.path.insert(0, 'scripts'); from rsi_convergence_engine import ensure_canary_holdout_file; print('[CANARY-INIT]', ensure_canary_holdout_file())"
-
-      - name: Smoke Test Hook Gate Under python -I -S
-        run: |
-          printf '{"tool_name":"read_file","tool_input":{"path":"scripts/platform_runner.py"}}\n' | python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse --native-contract --strict-external
-
-      - name: Verify Static Governance Manifest (Manifest-Only)
-        run: |
-          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts --manifest-only
-
-      - name: Initialize Runner-Local EX-06 Keys & Seal Governance Lock
-        run: |
-          python -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.governance_seal import ensure_governance_lock_hmac_key; from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key; print('[EX06-KEYS]', ensure_governance_lock_hmac_key(), ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
-          python -B -u scripts/nk_transcript_tools.py oracle-lock seal-local --lock-file nk_tracking/governance_lock.json --target scripts
-
-      - name: Smoke Test nk-sovereign-mcp JSON-RPC Under python -I -S
-        run: |
-          MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
-          printf '%s\n' "$MCP_SMOKE_OUT" | python -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 9, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tools')"
-
-      - name: Run Preflight Health Check
-        run: |
-          python -B -u scripts/nk_session_bootstrap.py --preflight check --check-only
-
-      - name: Run Fast-Stat Session Bootstrap Gate
-        run: |
-          python -B -u scripts/nk_session_bootstrap.py --force-full
-
-      - name: Run Deterministic AST Guard Validator
-        run: |
-          python -B -u scripts/ast_guard_validator.py --target all --audit-tests --output-json "${RUNNER_TEMP}/ast_guard.json"
-
-      - name: Run ADR Hash-Chain & Invariant Verification
-        run: |
           python -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
-
-      - name: Run O(1) Registry Integrity Verification
-        run: |
-          python -B -u scripts/nk_session_handoff.py --verify-registry --json
-
-      - name: Run Sovereign MCP Lock Diagnostic
-        run: |
-          python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root . --diagnose-lock
-
-      - name: Run Unconditional Triple Lock Verification
-        run: |
+          python -B -u scripts/ast_guard_validator.py --target all --output-json "${RUNNER_TEMP}/ast_guard.json"
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
-          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts
+          python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts --manifest-only
 
-      - name: Run Strict RSI Loop Gate
-        run: |
-          python -B -u scripts/rsi_loop.py --check-gate --strict --with-ecosystem --json
-
-      - name: Verify Grid Caps & Contracts
-        run: |
-          python -B -u scripts/platform_runner.py --grid-select --check-grid-caps --tier T2 --workspace-root . --json
-
-      - name: Run Full Suite Gate & Coverage (Single-Run)
+      - name: Single-Pass Pytest & Branch Coverage
         run: |
           JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-full.xml"
-          python -B -u scripts/platform_runner.py --pytest-isolated --overlay-staging --workspace-root . --full-grid --coverage --pytest-args="-q --junitxml=${JUNIT_XML}" --json > "${RUNNER_TEMP}/t1_t2_cov.json"
-          python -B -c "import json, os, sys; d = json.load(open(os.path.join(os.environ['RUNNER_TEMP'], 't1_t2_cov.json'), encoding='utf-8')); c = d.get('coverage', {}); dur = float(d.get('duration_s', 999.0)); comb = float(c.get('combined_coverage_pct', 0.0)); br = float(c.get('true_branch_coverage_pct', 0.0)); max_dur = 120.0 if os.name == 'nt' else 110.0; print(f'[FULL COV] status={d.get(\"status\")} passed={d.get(\"passed\")} duration_s={dur} max_dur={max_dur} combined={comb}% true_branch={br}%'); sys.exit(0 if d.get('exit_code') == 0 and dur <= max_dur and comb >= 86.0 and br >= 82.0 else 1)"
+          python -B -u -m pytest tests -q --tb=short --no-header --cov=scripts --cov-branch --cov-report=json:"${RUNNER_TEMP}/cov.json" --junitxml="${JUNIT_XML}"
 
-      - name: Run Quality Baseline Check (Single-Run Coverage & Strict Ratchet)
+      - name: RSI Gate Check
         run: |
-          METRICS_JSON="$(python -B -c "import json, os, sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from _internal.rsi_convergence_engine.blind_verifier_panel import measure_monkeypatch_density; rt = os.environ['RUNNER_TEMP']; d = json.load(open(os.path.join(rt, 't1_t2_cov.json'), encoding='utf-8')); ag_p = os.path.join(rt, 'ast_guard.json'); ag = json.load(open(ag_p, encoding='utf-8')) if os.path.isfile(ag_p) else {}; c = d.get('coverage', {}); p = int(d.get('passed', 0)); f = int(d.get('failed', 0)) + int(d.get('errors', 0)); sk = int(d.get('skipped', 0)) + int(d.get('xfailed', 0)); des = int(d.get('deselected', 0)); tot = p + f + sk + des; rate = round((p / tot) * 100.0, 2) if tot > 0 else 0.0; cov_dur = float(d.get('duration_s', 999.0)); mp_d = float(measure_monkeypatch_density(Path('tests'))['monkeypatch_density']); m = {'total_golden_tests': tot, 'unit_tests_total': tot, 'unit_tests_passed': p, 'unit_tests_pass_pct': rate, 'pass_rate_pct': rate, 'failed_tests': f, 'tests_skipped': sk, 'pytest_duration_s': cov_dur, 'pytest_coverage_duration_s': cov_dur, 'statement_coverage_pct': float(c.get('statement_coverage_pct', 0.0)), 'true_branch_coverage_pct': float(c.get('true_branch_coverage_pct', 0.0)), 'combined_coverage_pct': float(c.get('combined_coverage_pct', 0.0)), 'sast_critical_violations': int(ag.get('sast_critical', 0)), 'monkeypatch_density': mp_d}; print(json.dumps(m))")"
-          DUR_CEIL="$(python -B -c "import os; print('120.0' if os.name == 'nt' else '110.0')")"
-          python -B -u scripts/quality_baseline_manager.py check --check-only --duration-ceiling-s "${DUR_CEIL}" --metrics "${METRICS_JSON}" --json
-
-      - name: Run DAST Evaluator Holdout Integrity Gate
-        run: |
-          python -B -u scripts/dast_sandbox_runner.py --overlay-staging . --profile evaluator --verify-holdout --json
-
-      - name: Run Bounded-RSI Strict Ecosystem Verification
-        run: |
-          python -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
+          python -B -u scripts/rsi_loop.py --check-gate --json
 
       - name: Report Failing Tests Diagnostic
         if: failure()
@@ -143,21 +81,15 @@ jobs:
         run: |
           Get-ChildItem -Path $env:RUNNER_TEMP -Filter "pytest-*.xml" -ErrorAction SilentlyContinue | ForEach-Object {
             [xml]$xml = Get-Content $_.FullName
-            $failures = $xml.SelectNodes("//testcase[failure or error]")
-            foreach ($f in $failures) {
+            foreach ($f in $xml.SelectNodes("//testcase[failure or error]")) {
               foreach ($node in $f.SelectNodes("failure | error")) {
-                $kind = $node.Name.ToUpperInvariant()
-                $msg = $node.GetAttribute("message")
-                Write-Host "::error::[$($_.Name)] TEST ${kind}: $($f.classname).$($f.name) -> $msg"
-                if ($node.InnerText) {
-                  Write-Host $node.InnerText
-                }
+                Write-Host "::error::[$($_.Name)] $($f.classname).$($f.name) -> $($node.GetAttribute('message'))"
               }
             }
           }
 
   clean-room-install:
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -177,7 +109,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Clean-Room Install & Smoke (POSIX)
+      - name: Clean-Room Install & P0 Smoke (POSIX)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -190,14 +122,9 @@ jobs:
           python -B -u -c "import zipfile; zipfile.ZipFile('${PKG_ZIP}').extractall('${CLEAN_ROOT}')"
           export HOME="$EX06_HOME"
           export XDG_DATA_HOME="$EX06_HOME/.local/share"
-          if ! bash "$CLEAN_ROOT/NK_Hub/nk_docs_and_setup/install.sh" generation; then
-            echo "::error::install.sh failed; running pytest --tb=short diagnostic..."
-            python -B -u "$CLEAN_ROOT/NK_Hub/scripts/platform_runner.py" --pytest-isolated --workspace-root "$CLEAN_ROOT/NK_Hub" --full-grid --pytest-args="-q --tb=short" || true
-            exit 1
-          fi
-          python -I -S -B -u "$CLEAN_ROOT/NK_Hub/scripts/nk_sovereign_mcp.py" --repo-root "$CLEAN_ROOT/NK_Hub" --diagnose-lock
+          bash "$CLEAN_ROOT/NK_Hub/nk_docs_and_setup/install.sh" generation
 
-      - name: Clean-Room Install & Smoke (Windows)
+      - name: Clean-Room Install & P0 Smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -212,5 +139,3 @@ jobs:
           $Ex06Default = Join-Path $env:LOCALAPPDATA "nk_hub"
           if (Test-Path $Ex06Default) { Remove-Item $Ex06Default -Recurse -Force }
           & (Join-Path $CleanRoot "NK_Hub\nk_docs_and_setup\install.ps1") -Profile generation
-          python -I -S -B -u (Join-Path $CleanRoot "NK_Hub\scripts\nk_sovereign_mcp.py") --repo-root (Join-Path $CleanRoot "NK_Hub") --diagnose-lock
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

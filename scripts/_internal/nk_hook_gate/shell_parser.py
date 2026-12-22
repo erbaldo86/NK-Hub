@@ -79,7 +79,7 @@ def _advance_shell_wrapper_idx(words: List[str], idx: int = 0) -> int:
 
 _SCRIPT_EXTS = frozenset((".py", ".ps1", ".bat", ".cmd", ".vbs", ".js"))
 _PY_FLAGS_WITH_ARG = frozenset(("-w", "-x", "--check-hash-based-pycs"))
-_CORE_SCRIPT_BASENAMES = frozenset(("win32_2pc_engine.py", "nk_hook_gate.py", "nk_session_bootstrap.py", "vibe_sprint_router.py", "ast_guard_validator.py", "nk_session_handoff.py"))
+_CORE_SCRIPT_BASENAMES = frozenset(("win32_2pc_engine.py", "nk_hook_gate.py", "nk_session_bootstrap.py", "ast_guard_validator.py", "nk_session_handoff.py"))
 _CABINA_SAFE_CORE_SCRIPTS = frozenset(("cabina.py", "cabina_sweep.py", "cabina_l0.py", "cabina_l0_lint.py"))
 _PY_ALLOWED_M_MODULES = frozenset(("pytest", "ruff", "mypy", "json.tool", "py_compile", "venv"))
 _PY_M_SPLIT_RE = re.compile(r"^-[bdeiopqrsuvx]*m(.*)$", re.IGNORECASE)

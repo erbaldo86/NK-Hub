@@ -43,10 +43,10 @@ _DYN_IMPORT_KWS: Tuple[str, ...] = ("import_module", "__import__", "run_module",
 _DYN_PATH_SPECS: Dict[str, Tuple[int, Tuple[str, ...]]] = {"run_path": (0, ("path_name",)), "spec_from_file_location": (1, ("location",))}
 
 VERIFIER_ENTRYPOINTS: Tuple[str, ...] = (
-    "scripts/nk_hook_gate.py", "scripts/nk_sovereign_mcp.py", "scripts/win32_2pc_engine.py",
+    "scripts/nk_hook_gate.py", "scripts/win32_2pc_engine.py",
     "scripts/ast_guard_validator.py", "scripts/adr_engine.py", "scripts/rsi_loop.py",
     "scripts/dast_sandbox_runner.py", "scripts/tensor_rsi.py", "scripts/nk_session_handoff.py",
-    "scripts/nk_session_bootstrap.py", "scripts/builder_mutation_gate.py", "scripts/vibe_sprint_router.py",
+    "scripts/nk_session_bootstrap.py", "scripts/builder_mutation_gate.py",
     "scripts/quality_baseline_manager.py", "scripts/nk_night_queue.py", "scripts/nk_janitor.py",
     "scripts/nk_appsec_doctor.py", "scripts/nk_verify_engine.py",
 )
@@ -54,7 +54,7 @@ TIER_REDLINE_PREFIXES: Tuple[str, ...] = ("nk_tracking/oracle_holdout/", "tests/
 TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock_holdout.json", "tests_holdout_lock.json", "oracle_lock.json", "governance_lock.json", "tensor_rsi_lock.json", "active.json", "canary_v1.json"})
 TIER_C_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock.json", "oracle_lock_holdout.json", "governance_lock.json", "tensor_rsi_lock.json", "tests_holdout_lock.json", "active.json", "hooks.json", "mcp_config.json", "conftest.py"})
 TIER_C_EXACT: FrozenSet[str] = frozenset({
-    ".agents/agents.md", ".agents/plugins.json", ".agents/plugins/nk-gate/hooks.json", ".agents/workflows/autopilot_runner.py", ".deleted_files.json", "pytest.ini",
+    ".agents/agents.md", ".agents/plugins.json", ".agents/plugins/nk-gate/hooks.json", ".agents/workflows/autopilot_runner.py", "pytest.ini",
     "tests/evals/skill_golden_eval_set.json", "scripts/__init__.py", "scripts/_boot.py", "scripts/_hook_inline_helpers.py",
     "scripts/_internal/nk_common/session_grant_store.py", "scripts/_internal/nk_common/command_ledger.py",
     "scripts/_internal/nk_common/oracle_lock.py", "scripts/_internal/nk_common/commit_train_store.py",
@@ -63,10 +63,10 @@ TIER_C_EXACT: FrozenSet[str] = frozenset({
 TIER_C_PREFIXES: Tuple[str, ...] = (
     ".agents/plugins/nk-gate/", ".agents/rules/", "nk_tracking/oracle_holdout/", "nk_tracking/benchmark_suite/", "nk_tracking/tensor_sessions/",
     "nk_tracking/commit_train/", "tests/evals/", "tests/holdout/", "nk_genome/configs/", "scripts/_internal/nk_hook_gate/",
-    "scripts/_internal/win32_2pc_engine/", "scripts/_internal/nk_sovereign_mcp/", "scripts/_internal/dast_sandbox_runner/",
+    "scripts/_internal/win32_2pc_engine/", "scripts/_internal/dast_sandbox_runner/",
     "scripts/_internal/ast_guard_validator/", "scripts/_internal/tensor_rsi/", "scripts/schemas/", "scripts/_internal/nk_common/",
     "scripts/_internal/builder_mutation_gate/", "scripts/_internal/nk_session_handoff/", "scripts/_internal/nk_session_bootstrap/",
-    "scripts/_internal/vibe_sprint_router/", "scripts/_internal/quality_baseline_manager/", "scripts/_internal/nk_night_queue/",
+    "scripts/_internal/quality_baseline_manager/", "scripts/_internal/nk_night_queue/",
     "scripts/_internal/nk_janitor/", "scripts/_internal/nk_mission_hub/", "scripts/_internal/nk_verify_engine/", "nk_genome/validator/", "nk_tracking/reports_and_briefs/audits/",
 )
 _TIER_B_PREFIXES: Tuple[str, ...] = ("tests/", "scripts/", ".agents/skills/", "nk_genome/")

@@ -255,17 +255,20 @@ def _check_saved_oracle_entry(rel: Any, old_sha: Any, resolved_target: Path, par
     _record_oracle_sha_diff(rel, cur_sha, old_sha, cand_path, effective_map, mismatches)
 
 def _validate_oracle_entries_and_combined(resolved_target: Path, saved: Dict[str, Any], saved_files: Dict[str, Any], live_map: Dict[str, str], mismatches: List[str], *, live_verified: bool = False) -> bool:
-    """Confronta digest per ogni voce salvata, aggiunte inattese e combined_sha256."""
-    effective_map, saved_combined = dict(live_map), saved.get("combined_sha256")
+    """Confronta digest per ogni voce salvata, aggiunte inattese (saltate in mode=pinned_subset) e combined_sha256."""
+    is_pinned_subset = str(saved.get("mode") or "").strip().lower() == "pinned_subset"
+    effective_map = {k: v for k, v in live_map.items() if k in saved_files} if is_pinned_subset else dict(live_map)
+    saved_combined = saved.get("combined_sha256")
     if not is_valid_sha256_hex(saved_combined):
         mismatches.append("invalid_combined_sha256")
     res_target = resolved_target.resolve()
     parent_bound, target_is_file = res_target.parent.resolve(), res_target.is_file()
     for rel, old_sha in saved_files.items():
         _check_saved_oracle_entry(rel, old_sha, res_target, parent_bound, live_map, effective_map, mismatches, live_verified=live_verified, target_is_file=target_is_file, pre_resolved=True)
-    for rel in live_map:
-        if rel not in saved_files:
-            mismatches.append(f"added:{rel}")
+    if not is_pinned_subset:
+        for rel in live_map:
+            if rel not in saved_files:
+                mismatches.append(f"added:{rel}")
     return isinstance(saved_combined, str) and compute_combined_sha256(effective_map) != saved_combined.lower()
 
 def _resolve_gov_repo_root(lock_path: Path, resolved_target: Path) -> Path:

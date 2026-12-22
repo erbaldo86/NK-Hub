@@ -435,6 +435,9 @@ def scan_stale_app_artifacts(
     return cands, skipped
 
 
+_SKIP_PARTS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"})
+
+
 def inspect_external_assets_report_only(paths: Sequence[Path]) -> List[Dict[str, Any]]:
     """Ispeziona asset esterni (es. studio_crm.db, NK_External_Projects) in sola lettura."""
     report: List[Dict[str, Any]] = []
@@ -445,8 +448,14 @@ def inspect_external_assets_report_only(paths: Sequence[Path]) -> List[Dict[str,
         if p.is_file():
             report.append({"path": str(p), "kind": "file", "size_bytes": p.stat().st_size, "action": "REPORT_ONLY"})
         elif p.is_dir():
-            files = [f for f in p.rglob("*") if f.is_file()]
-            report.append({"path": str(p), "kind": "dir", "file_count": len(files), "action": "REPORT_ONLY"})
+            count = 0
+            for root_d, dirs, files in os.walk(p, followlinks=False):
+                rd_p = Path(root_d)
+                dirs[:] = [d for d in dirs if d not in _SKIP_PARTS and not is_reparse_entry(rd_p / d)]
+                for fn in files:
+                    if not is_reparse_entry(rd_p / fn):
+                        count += 1
+            report.append({"path": str(p), "kind": "dir", "file_count": count, "action": "REPORT_ONLY"})
     return report
 
 
@@ -751,7 +760,8 @@ def run_janitor_cycle(
         max_unlisted_probes=max_unlisted_probes, chat_budget_sec=chat_budget_sec, env=eff_env,
         archived_cache_path=archived_cache_path, local_appdata_root=local_appdata_root,
     )
-    ext_report = inspect_external_assets_report_only(external_paths if external_paths is not None else DEFAULT_EXTERNAL_REPORT_PATHS)
+    eff_ext_paths = external_paths if external_paths is not None else (() if test_isolated else DEFAULT_EXTERNAL_REPORT_PATHS)
+    ext_report = inspect_external_assets_report_only(eff_ext_paths)
     out: Dict[str, Any] = {
         "status": "DRY_RUN" if dry_run else "QUARANTINED", "passed": True, "dry_run": dry_run,
         "allowlist": list(allowlist), "temp_gc": temp_res, "localappdata_gc": localappdata_res,

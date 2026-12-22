@@ -111,11 +111,11 @@ def test_w4_janitor_quarantine_and_restore(tmp_path: Path) -> None:
     sweep_p = tmp_path / "sweep.json"
     sweep_p.write_text(json.dumps({"clean": False, "l2_proposals": [{"repo_path": str(app)}]}), encoding="utf-8")
 
-    dry = jan.run_janitor_cycle(repo, mode="dry_run", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app], write_stamp=True)
+    dry = jan.run_janitor_cycle(repo, mode="dry_run", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app], write_stamp=True, temp_root=tmp_path / "tmp", external_paths=[], env={})
     assert (dry["status"], dead_py.is_file(), {Path(x["path"]).name for x in dry["quarantine_candidates"]}) == ("DRY_RUN", True, {"orphan_mod.py", "stale.log"})
     assert jan.is_hygiene_due(repo, min_interval_hours=72.0)["due"] is False
 
-    quar = jan.run_janitor_cycle(repo, mode="quarantine", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app])
+    quar = jan.run_janitor_cycle(repo, mode="quarantine", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app], temp_root=tmp_path / "tmp", external_paths=[], env={})
     qid = quar["quarantine_id"]
     man = json.loads(Path(quar["manifest_path"]).read_text(encoding="utf-8"))
     assert (quar["moved_count"], dead_py.exists(), keep_log.is_file(), allow_f.is_file()) == (2, False, True, True)
@@ -137,7 +137,7 @@ def test_w4_janitor_tamper_fail_closed_and_purge_guards(tmp_path: Path) -> None:
     sweep_p = tmp_path / "sweep_t.json"
     sweep_p.write_text(json.dumps({"clean": False}), encoding="utf-8")
 
-    q2 = jan.run_janitor_cycle(repo, mode="quarantine", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app])
+    q2 = jan.run_janitor_cycle(repo, mode="quarantine", quarantine_root=q_root, antigravity_dir=tmp_path / "no_ag", cabina_sweep_json=sweep_p, app_scan_dirs=[app], temp_root=tmp_path / "tmp", external_paths=[], env={})
     qid2 = q2["quarantine_id"]
     man_items = json.loads(Path(q2["manifest_path"]).read_text(encoding="utf-8"))["items"]
     Path(man_items[0]["dst"]).write_text("TAMPERED", encoding="utf-8")
@@ -260,17 +260,19 @@ def test_w4_temp_gc_prefixes_cabina_ports_and_capsule(tmp_path: Path) -> None:
 
 def test_w4_oracle_lock_tests_only() -> None:
     """Verifica oracle_lock.json solo tests/** (zero chiavi ../)."""
-    keys = list(og._hash_target_files(Path("tests")))
+    hub_root = Path(__file__).resolve().parent.parent
+    keys = list(og._hash_target_files(hub_root / "tests"))
     assert not any(k.startswith("../") for k in keys)
-    assert (lr._map_oracle_lock_key(Path("."), "scripts/a.py"), lr._map_oracle_lock_key(Path("."), "tests/test_a.py")) == (None, "test_a.py")
+    assert (lr._map_oracle_lock_key(hub_root, "scripts/a.py"), lr._map_oracle_lock_key(hub_root, "tests/test_a.py")) == (None, "test_a.py")
 
 
 def test_w4_ci_single_run_coverage() -> None:
-    """Verifica CI single-run con platform_runner --coverage (pure stdlib, senza PyYAML)."""
-    txt = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    """Verifica CI single-run LeanCore v5.1 con pytest --cov (pure stdlib, senza PyYAML)."""
+    hub_root = Path(__file__).resolve().parent.parent
+    txt = (hub_root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     verify_block = txt.split("\n  verify:", 1)[1].split("\n  clean-room-install:", 1)[0]
-    pytest_runs = [ln.strip() for ln in verify_block.splitlines() if "platform_runner.py --pytest-isolated" in ln]
-    assert (len(pytest_runs), "--coverage" in pytest_runs[0]) == (1, True)
+    pytest_runs = [ln.strip() for ln in verify_block.splitlines() if "-m pytest tests" in ln and "--cov=" in ln]
+    assert len(pytest_runs) == 1
 
 
 def test_w4_janitor_cli_main_quarantine_restore_purge_paths(tmp_path: Path) -> None:

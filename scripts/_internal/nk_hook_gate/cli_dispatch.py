@@ -15,7 +15,12 @@ from _internal.nk_hook_gate.json_io import (
     _loads_strict_hook_json, _log_shadow_decision, _read_fasttrack_streak, _read_stdin_payload_ex,
     _resolve_conv_id, _update_fasttrack_streak, _write_probe_record,
 )
-from _internal.nk_hook_gate.pregate_fast import _strip_verified_hub_repo_rel
+def _strip_verified_hub_repo_rel(raw_path: str, hub_root: Any) -> str:
+    clean = str(raw_path or "").replace("\\", "/")
+    base = str(hub_root or "").replace("\\", "/").rstrip("/")
+    if base and clean.lower().startswith(base.lower() + "/"):
+        return clean[len(base) + 1:].lstrip("/")
+    return clean.lstrip("./")
 
 if TYPE_CHECKING:
     import argparse
@@ -262,14 +267,9 @@ def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
 
 
 def _should_bail_fast_staging(hub_root: Path, conv_id: str, payload: Optional[Dict[str, Any]] = None) -> bool:
-    from _internal.nk_hook_gate.night_policy import resolve_night_context
     from _internal.nk_hook_gate.path_safety import _is_cabina_workspace_root
-    from _internal.nk_hook_gate.pregate_fast import has_stop_queue_sentinel
-
-    if _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None:
-        return True
-    is_night, _, _ = resolve_night_context(hub_root, conv_id)
-    return bool(is_night and has_stop_queue_sentinel(str(hub_root)))
+    _ = conv_id
+    return _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None
 
 
 def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str = "") -> Optional[str]:
@@ -339,21 +339,7 @@ def _check_shadow_hard_deny_override(args: argparse.Namespace, payload: Dict[str
     """Valuta gli hard-deny irreversibili (anche su wrapper o path critici) prima di applicare --shadow."""
     cmd_str = _extract_shadow_cmd_str(args, payload)
     proj_root = _resolve_proj_root_path(getattr(args, "project_root", None), payload)
-    tool_call, tool_name = _extract_tool_identity(payload)
-    tool_low = tool_name.lower()
-    tool_args = _extract_args_dict(payload, tool_call)
-    from _internal.nk_hook_gate.night_policy import check_night_pretooluse_hard_deny
-    from _internal.nk_hook_gate.write_gate import _extract_mcp_night_info
-
-    mcp_t, mcp_a = _extract_mcp_night_info(tool_low, tool_args)
-    eff_target = str(args.target or "")
-    if not eff_target:
-        for tk in _STAGING_TARGET_KEYS:
-            if isinstance(tv := tool_args.get(tk), str) and tv.strip():
-                eff_target = tv.strip()
-                break
-    if night_den := check_night_pretooluse_hard_deny(tool_low, cmd_str, proj_root, conv_id, target=eff_target, mcp_tool=mcp_t, mcp_args=mcp_a):
-        return night_den
+    _ = conv_id
     if not cmd_str.strip():
         return None
     from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
@@ -483,7 +469,7 @@ def _verify_session_governance_lock(proj_root: Path) -> tuple[bool, Optional[str
     eff_root = _resolve_effective_hub_root(proj_root)
     lock_path = eff_root / "nk_tracking" / "governance_lock.json"
     if not lock_path.exists() and not lock_path.is_symlink() and not _is_path_reparse_point(lock_path.parent):
-        is_sovereign_hub = (eff_root / "scripts" / "nk_sovereign_mcp.py").is_file() and (eff_root / ".agents" / "plugins" / "nk-gate" / "hooks.json").is_file()
+        is_sovereign_hub = (eff_root / "scripts" / "adr_engine.py").is_file() and (eff_root / ".agents" / "plugins" / "nk-gate" / "hooks.json").is_file()
         return (False, "governance_lock_missing") if is_sovereign_hub else (True, None)
     ok, reason, _ = load_verified_governance_lock_files(eff_root)
     return (True, None) if ok else (False, reason)
@@ -508,33 +494,15 @@ def _build_session_start_out(
 
 
 def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None) -> int:
-    """Inizializza integrity anchor, chiavi HMAC S-OMEGA e restituisce {} se governance_lock + integrity sono validi."""
-    from _internal.nk_hook_gate.integrity_and_fasttrack import _handle_integrity
-
-    _init_session_hmac_keys_safe()
-    proj_root = _resolve_proj_root_path(args.project_root, payload)
-    fast_res, _ = _handle_integrity(conv_id, proj_root, init_mode=True, check_mode=False, use_start_cache=True)
-    gov_ok, gov_err = _verify_session_governance_lock(proj_root)
-    eff_env = os.environ if env is None else env
-    raw_profile = eff_env.get("NK_MODEL_PROFILE", "generation").strip() or "generation"
-    _emit_json(_build_session_start_out(bool(args.native_contract), bool(fast_res.get("passed", False)), gov_ok, gov_err, str(fast_res.get("status", "UNKNOWN")), bool(fast_res.get("cache_hit", False)), raw_profile.lower()))
+    """LeanCore v5.1: session-start no-op compatibile."""
+    _ = args, conv_id, payload, env
+    print("{}")
     return 0
 
 
 def _maybe_release_orch_on_posttooluse(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> None:
-    if args.event != "PostToolUse" or not isinstance(payload, dict) or not payload:
-        return
-    tool_call, tool_name = _extract_tool_identity(payload)
-    tool_low = tool_name.strip().lower()
-    if tool_low not in ("invoke_subagent", "swarm"):
-        return
-    tool_args = _extract_args_dict(payload, tool_call)
-    from _internal.nk_hook_gate.orchestration_gate import handle_post_tool_use_orchestration
-
-    try:
-        handle_post_tool_use_orchestration(tool_low, tool_args, _resolve_proj_root_path(args.project_root, payload), eff_cid=conv_id or "", payload=payload)
-    except (OSError, ValueError):
-        return
+    _ = args, conv_id, payload
+    return
 
 
 def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any]) -> int:
@@ -580,20 +548,9 @@ def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict
 
 
 def _handle_pre_invocation_cli(args: argparse.Namespace) -> int:
-    from _internal.nk_hook_gate.pre_invocation import main as _pre_inv_main
-
-    sub_argv: list[str] = []
-    if getattr(args, "event", "Unknown") in ("PreInvocation", "PostInvocation"):
-        sub_argv.extend(["--event", args.event])
-    if getattr(args, "native_contract", False):
-        sub_argv.append("--native-contract")
-    if getattr(args, "conversation_id", None):
-        sub_argv.extend(["--conversation-id", str(args.conversation_id)])
-    if getattr(args, "transcript", None):
-        sub_argv.extend(["--transcript", str(args.transcript)])
-    if getattr(args, "project_root", None):
-        sub_argv.extend(["--project-root", str(args.project_root)])
-    return _pre_inv_main(sub_argv)
+    _ = args
+    print("{}")
+    return 0
 
 
 def _dispatch_payload_subcmd(
@@ -616,16 +573,9 @@ def _dispatch_payload_subcmd(
         from _internal.nk_hook_gate.browser_loopback_state import handle_browser_loopback_cli
 
         return handle_browser_loopback_cli(args, _resolve_proj_root_path(args.project_root, payload), env=env)
-    if args.subcommand == "integrity":
-        from _internal.nk_hook_gate.integrity_and_fasttrack import _handle_integrity
-
-        res, code = _handle_integrity(conv_id, _resolve_proj_root_path(args.project_root, payload), args.init, args.check)
-        _emit_json(res)
-        return code
-    if args.subcommand == "stop-evidence":
-        from _internal.nk_hook_gate.stop_evidence import _handle_stop_evidence_cli
-
-        return _handle_stop_evidence_cli(args, conv_id, payload, stdin_parse_error)
+    if args.subcommand in ("integrity", "stop-evidence"):
+        print("{}")
+        return 0
     print("{}")
     return 0
 

@@ -475,6 +475,7 @@ def _is_mirror_ignored_name(name: str, src_p: Path, in_trk: bool) -> bool:
     return (
         name in _IGNORED or low.endswith(_MIRROR_EXCLUDED_SUFFIXES) or low == ".env"
         or low.startswith((".env.", ".coverage")) or (in_trk and name == "sessions")
+        or (in_trk and name == "audits" and src_p.name == "reports_and_briefs")
         or _is_reparse_entry(src_p / name)
     )
 

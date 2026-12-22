@@ -1,10 +1,10 @@
 ---
 trigger: glob
 globs: "**/*.py, **/tests/**"
-description: "Regole Win32 I/O, WAL, boundary e pytest isolato su NVMe."
+description: "Regole Win32 I/O, WAL, isolamento e pytest veloce su NTFS locale."
 ---
-# Windows, Boundary e Test NVMe
-* Esegui sempre i test su NVMe con `platform_runner.py --pytest-isolated` (oppure `--external-app`) e pulisci i processi con `--cleanup-dev-servers`.
-* Su Windows usa `python -B -u`, `PYTHONUTF8=1`, `reconfigure_streams()`, `batch <= 3`, SQLite WAL retry e `schedule()` senza polling.
-* `tier_classifier.py` applica il ruolo repository (`TIER_A`, `TIER_B`, `TIER_C`). `fe_shadow` usa `%LOCALAPPDATA%/nk_fe_cache/`.
-* `TIER_A` salta il broker, `TIER_B` richiede `6` prove e `TIER_C` (`TIER_ALL`) richiede `9` prove con i `3` lock.
+# Windows, Isolamento e Test
+* Su NTFS locale esegui `python -B -u -m pytest -q --tb=short --no-header --maxfail=3`.
+* Usa `platform_runner.py --pytest-isolated` solo per percorsi cloud mount o compatibilita CLI esterna.
+* Su Windows usa `PYTHONUTF8=1`, `reconfigure_streams()`, SQLite WAL retry e `schedule()` senza polling.
+* Ogni test deve isolare env/TEMP senza mutare lo stato live dell'host.

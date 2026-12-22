@@ -341,7 +341,7 @@ def _segment_targets_temp_isolated(seg_low: str, temp_sys: str) -> bool:
 
 
 def _is_seg_isolated_pytest_violation(cmd_str: str, seg: str, proj_is_temp: bool, proj_markers: set[str], temp_sys: str) -> bool:
-    """Valuta un singolo segmento shell contro [RULE-WIN32-ISOLATED-PYTEST]."""
+    """Valuta un singolo segmento shell contro [RULE-WIN32-ISOLATED-PYTEST] (solo cloud mount)."""
     from _internal.nk_hook_gate.shell_write_detector import _mask_balanced_prompt_payloads, _strip_readonly_search_patterns
 
     seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_str, seg))
@@ -352,7 +352,8 @@ def _is_seg_isolated_pytest_violation(cmd_str: str, seg: str, proj_is_temp: bool
     invoked_runner = _invoked_safe_runner_basename(seg_clean)
     if (invoked_runner == "platform_runner.py" and "--pytest-isolated" in seg_low.split()) or invoked_runner in _PYTEST_ISOLATED_SAFE_RUNNERS:
         return False
-    return any(m in seg_low for m in _PYTEST_CLOUD_DRIVE_MARKERS) or ((not proj_is_temp) and any(pm in seg_low for pm in proj_markers)) or ((not proj_is_temp) and not _segment_targets_temp_isolated(seg_low, temp_sys))
+    _ = proj_is_temp, proj_markers, temp_sys
+    return any(m in seg_low for m in _PYTEST_CLOUD_DRIVE_MARKERS)
 
 
 def _classify_isolated_pytest_violation(cmd_str: str, cmd_deobf: str, project_root: Path) -> Optional[Dict[str, Any]]:

@@ -26,7 +26,8 @@ from _internal.nk_hook_gate.constants import (  # noqa: F401
     _lookup_home_or_la, _strip_quotes, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
     is_ro_gemini_allowlisted_str,
 )
-from _internal.nk_hook_gate.integrity_and_fasttrack import _record_hard_deny_event  # noqa: F401
+def _record_hard_deny_event(*_args: Any, **_kwargs: Any) -> None:
+    return None
 from _internal.nk_hook_gate.json_io import _get_hooks_temp_dir_str, _is_path_reparse_point, _is_path_reparse_str, _log_shadow_decision, _resolve_conv_id  # noqa: F401
 from _internal.nk_hook_gate.orch_tree_state import (  # noqa: F401
     _is_brain_logs_subpath, _is_valid_subagent_sender_line, _read_subagent_head_bytes, _verify_parent_brain_provenance,

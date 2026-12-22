@@ -152,18 +152,22 @@ def _resolve_lock_target_for_rel(res_root: Path, lock_name: str, rel: str) -> Op
     return lock_key, prod_fp
 
 
-def _apply_committed_rel_to_map(res_root: Path, lock_name: str, rel: str, files_map: Dict[str, str]) -> None:
+def _apply_committed_rel_to_map(res_root: Path, lock_name: str, rel: str, files_map: Dict[str, str], *, pinned_subset: bool = False) -> None:
     if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is None:
         return
     lock_key, prod_fp = resolved
+    if pinned_subset and lock_key not in files_map:
+        return
     if prod_fp.is_file():
         files_map[lock_key] = compute_lf_sha256(prod_fp)
     else:
         files_map.pop(lock_key, None)
 
 
-def _apply_staged_bytes_to_map(res_root: Path, lock_name: str, rel: str, stg_bytes: bytes, files_map: Dict[str, str]) -> None:
+def _apply_staged_bytes_to_map(res_root: Path, lock_name: str, rel: str, stg_bytes: bytes, files_map: Dict[str, str], *, pinned_subset: bool = False) -> None:
     if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is not None:
+        if pinned_subset and resolved[0] not in files_map:
+            return
         files_map[resolved[0]] = compute_lf_sha256_bytes(stg_bytes)
 
 
@@ -176,6 +180,14 @@ def _assert_no_forbidden_sibling_keys(res_root: Path, lock_name: str, files_map:
 def _read_existing_lock_files_map(lock_file: Path) -> Dict[str, str]:
     saved = json.loads(lock_file.read_text(encoding="utf-8-sig"), object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=TwoPhaseCommitError))
     return dict(saved.get("files") or {})
+
+
+def _is_pinned_subset_lock(lock_file: Path) -> bool:
+    try:
+        saved = json.loads(lock_file.read_text(encoding="utf-8-sig"))
+        return str(saved.get("mode") or "").strip().lower() == "pinned_subset"
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _prune_excluded_oracle_keys(lock_name: str, files_map: Dict[str, str]) -> None:
@@ -223,9 +235,10 @@ def _build_single_refrozen_lock_entry(
     if _lr_is_reparse(lock_file) or _lr_is_reparse(target_dir):
         raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {lock_name}")
     files_map = _read_existing_lock_files_map(lock_file)
+    pinned_sub = _is_pinned_subset_lock(lock_file)
     _prune_excluded_oracle_keys(lock_name, files_map)
     for rel, stg_bytes in staged_entries:
-        _apply_staged_bytes_to_map(res_root, lock_name, rel, stg_bytes, files_map)
+        _apply_staged_bytes_to_map(res_root, lock_name, rel, stg_bytes, files_map, pinned_subset=pinned_sub)
     for rel in deleted_rels:
         if (lock_key := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is not None:
             files_map.pop(lock_key, None)
@@ -235,6 +248,8 @@ def _build_single_refrozen_lock_entry(
     is_gov = lock_name == "governance_lock.json"
     gov_kp = resolve_governance_hmac_key_path(repo_root=res_root) if is_gov else None
     payload = build_oracle_lock_payload_dict(lock_file, target_dir, dict(sorted(files_map.items())), sign_hmac=False, hmac_key_path=gov_kp)
+    if pinned_sub:
+        payload["mode"] = "pinned_subset"
     raw_bytes = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     return (lock_name, f"nk_tracking/{lock_name}", lock_file, raw_bytes, compute_sha256(raw_bytes))
 

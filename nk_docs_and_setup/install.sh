@@ -78,9 +78,7 @@ if [ -z "$PY_CMD" ]; then
 fi
 
 if [ -f ".agents/plugins/nk-gate/mcp_config.json" ]; then
-    "$PY_CMD" -S -B -u -c "import json, os, pathlib, sys; d = json.loads(pathlib.Path('.agents/plugins/nk-gate/mcp_config.json').read_text(encoding='utf-8')); srv = d['mcpServers']['nk-sovereign-mcp']; args = srv['args']; py_name = os.path.basename(sys.argv[1]).lower(); assert srv['command'] in ('python', 'python3', py_name) and all(f in args for f in ('-I', '-S', '-B', '-u')) and any('nk_sovereign_mcp.py' in str(a) for a in args); print('[OK] mcp_config.json valido:', srv['command'], ' '.join(args))" "$PY_CMD"
-else
-    echo "[WARN] File .agents/plugins/nk-gate/mcp_config.json non trovato."
+    echo "[OK] mcp_config.json presente (MCP disabilitato in LeanCore v5.1)."
 fi
 
 REQ_FILE=""
@@ -132,19 +130,11 @@ fi
 if [ -f "scripts/adr_engine.py" ]; then
     "$PY_CMD" -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
 fi
-if [ -f "scripts/nk_sovereign_mcp.py" ]; then
-    "$PY_CMD" -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root . --diagnose-lock
-    MCP_SMOKE_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$PY_CMD" -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .)"
-    printf '%s\n' "$MCP_SMOKE_OUT" | "$PY_CMD" -S -B -u -c "import json, sys; lines = [json.loads(l) for l in sys.stdin if l.strip()]; assert len(lines) == 2 and lines[0]['result']['serverInfo']['name'] == 'nk-sovereign-mcp' and len(lines[1]['result']['tools']) == 9, f'Unexpected MCP output: {lines}'; print('[OK] nk-sovereign-mcp JSON-RPC smoke:', len(lines[1]['result']['tools']), 'tool')"
-fi
-if [ -f "scripts/rsi_convergence_engine.py" ] && [ -d "tests" ]; then
-    echo "[INFO] Esecuzione verifica reale RSI (SSOT: nk_tracking/quality_baseline.json)..."
-    "$PY_CMD" -B -u scripts/rsi_convergence_engine.py --verify --strict-verify --diff-aware
-elif [ -f "scripts/platform_runner.py" ] && [ -d "tests" ]; then
-    echo "[INFO] Esecuzione verifica pytest isolata su NVMe..."
-    "$PY_CMD" -B -u scripts/platform_runner.py --pytest-isolated
+if [ -f "tests/test_g0_p0_fast.py" ]; then
+    echo "[INFO] Esecuzione smoke P0 pytest diretto (LeanCore v5.1)..."
+    "$PY_CMD" -B -u -m pytest tests/test_g0_p0_fast.py -p no:cacheprovider -q --tb=short
 elif [ -d "tests" ]; then
-    echo "[INFO] Esecuzione verifica reale pytest (SSOT: nk_tracking/quality_baseline.json)..."
-    "$PY_CMD" -B -u -m pytest tests -p no:cacheprovider -q
+    echo "[INFO] Esecuzione verifica reale pytest..."
+    "$PY_CMD" -B -u -m pytest tests -p no:cacheprovider -q --tb=short
 fi
-echo "[OK] NK Hub (Core ABI: 1.0.0-Generation) verificato con successo. Scrivi in chat: 'avvia nk hub' o 'avvia generation'"
+echo "[OK] NK Hub (LeanCore v5.1) verificato con successo."

@@ -542,9 +542,54 @@ class NoveltyGate:
 
 
 def _load_ssot_acs(workspace_root: Path, allow_staging_overlay: bool = False) -> Dict[str, Any]:
-    from _internal.nk_hook_gate.pre_invocation_anchors import _load_acs_thresholds
-
-    return _load_acs_thresholds([str(workspace_root)], allow_staging_overlay=allow_staging_overlay)
+    import math
+    cfg: Dict[str, Any] = {
+        "z1_tokens": 120_000, "z1_steps": 18,
+        "z2_tokens": 180_000, "z2_steps": 28,
+        "z3_tokens": 260_000, "z3_steps": 40,
+        "vel_delta": 35_000, "vel_cur": 90_000, "vel_steps": 6,
+        "cooldown_s": 120.0, "epoch_baseline_tokens": 0,
+        "fallback_steps": {"z1": 18, "z2": 28, "z3": 40},
+    }
+    rels = ((".staging", "nk_genome", "configs", "saturation_thresholds.json"), ("nk_genome", "configs", "saturation_thresholds.json")) if allow_staging_overlay else (("nk_genome", "configs", "saturation_thresholds.json"),)
+    doc: Optional[Dict[str, Any]] = None
+    for rel in rels:
+        cand = Path(workspace_root).joinpath(*rel)
+        if cand.is_file():
+            try:
+                parsed = json.loads(cand.read_text(encoding="utf-8-sig"))
+                if isinstance(parsed, dict):
+                    doc = parsed
+                    break
+            except (OSError, ValueError):
+                continue
+    if doc is None:
+        return cfg
+    prof = (os.environ.get("NK_MODEL_PROFILE") or "generation").strip().lower() or "generation"
+    aliases = doc.get("profile_aliases") if isinstance(doc.get("profile_aliases"), dict) else {}
+    eff_prof = str(aliases.get(prof, prof)).strip().lower()
+    profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
+    prof_entry = profiles.get(prof) or profiles.get(eff_prof)
+    acs = dict(doc.get("autonomous_context_shield") or {}) if isinstance(doc.get("autonomous_context_shield"), dict) else {}
+    if isinstance(prof_entry, dict) and isinstance(prof_entry.get("autonomous_context_shield"), dict):
+        acs.update(prof_entry["autonomous_context_shield"])
+    for key in ("z1_tokens", "z1_steps", "z2_tokens", "z2_steps", "z3_tokens", "z3_steps", "epoch_baseline_tokens"):
+        v = acs.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and v >= 0:
+            cfg[key] = int(v)
+    for dst_k, src_k in (("vel_delta", "velocity_jump"), ("vel_cur", "velocity_floor"), ("vel_steps", "velocity_step_floor")):
+        v = acs.get(src_k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and v >= 0:
+            cfg[dst_k] = int(v)
+    raw_cd = acs.get("cooldown_s")
+    if isinstance(raw_cd, (int, float)) and not isinstance(raw_cd, bool) and math.isfinite(float(raw_cd)) and raw_cd >= 0:
+        cfg["cooldown_s"] = float(raw_cd)
+    raw_fb = acs.get("fallback_steps")
+    if isinstance(raw_fb, dict):
+        cfg["fallback_steps"] = {k: int(raw_fb.get(k, cfg[f"{k}_steps"])) for k in ("z1", "z2", "z3")}
+    else:
+        cfg["fallback_steps"] = {"z1": cfg["z1_steps"], "z2": cfg["z2_steps"], "z3": cfg["z3_steps"]}
+    return cfg
 
 
 def _read_fastguard_for_policy(conversation_id: Optional[str]) -> Dict[str, Any]:
@@ -572,7 +617,7 @@ def build_policy_cell(
 ) -> PolicyCell:
     """Costruisce la PolicyCell deterministica dalla SSOT saturation_thresholds.json e fastguard_<cid>.json."""
     import hashlib
-    from _internal.vibe_sprint_router.intent_track_classifier import resolve_intent_category
+    from _internal.tensor_rsi.intent_classifier import resolve_intent_category
 
     root = Path(workspace_root)
     cfg_v3 = load_tensor_v3_config(root, allow_staging_overlay=allow_staging_overlay)

@@ -222,9 +222,9 @@ def _collect_staged_changed_paths(staging_dir: Path) -> List[str]:
 
 
 def _resolve_t2_regate_targets(mirror_dir: Path, staging_dir: Path) -> Tuple[Tuple[str, ...], List[str]]:
-    """Usa selezione Grid TIA Tier 2 file-level includendo .deleted_files.json quando attivo."""
+    """Usa selezione Grid TIA Tier 2 file-level quando il manifest esiste, altrimenti fallback fast/unit/p0."""
     if not ((mirror_dir / "tests" / "test_g0_p0_fast.py").is_file() and (mirror_dir / "nk_genome" / "configs" / "tensor_rsi" / "test_grid_manifest.json").is_file()):
-        return ("tests",), ["-m", "fast", "-q"]
+        return ("tests",), ["-m", "fast or unit or p0", "-q"]
     from _internal.nk_common.grid_tia import select_grid_targets
 
     plan = select_grid_targets(mirror_dir, _collect_staged_changed_paths(staging_dir), tier="T2", include_stress=False)
