@@ -51,6 +51,44 @@ WIN32_DETACHED_FLAGS: int = (WIN32_CREATE_NEW_PROCESS_GROUP | WIN32_CREATE_NO_WI
 _KNOWN_COV_PREFIXES: Tuple[str, ...] = ("scripts/", "src_app/", "backend/src/", "backend/", "src/", "app/")
 
 
+def _safe_cleanup_mirror_root(mirror_root: Path) -> bool:
+    """Esegue safe_rmtree solo se mirror_root non e un symlink o reparse point."""
+    if _is_reparse_entry(mirror_root) or mirror_root.is_symlink():
+        return False
+    return safe_rmtree(mirror_root)
+
+
+def _validate_cov_json_out_path(dst_cov: Path) -> None:
+    """Valida che cov_json_out non contenga reparse point e sia un .json confinato in TEMP."""
+    for anc in (dst_cov, *dst_cov.parents):
+        if anc.is_symlink() or _is_reparse_entry(anc):
+            raise ValueError(f"Reparse point vietato su cov_json_out: {anc}")
+    if not is_temp_workspace(dst_cov.parent) or dst_cov.suffix.lower() != ".json":
+        raise ValueError(f"cov_json_out deve essere un file .json confinato in TEMP: {dst_cov}")
+
+
+def _atomic_export_cov_json(src_cov: Path, dst_cov: Path) -> bool:
+    """Esporta atomicamente cov.json con fsync e os.replace rifiutando reparse/symlink e path fuori TEMP."""
+    _validate_cov_json_out_path(dst_cov)
+    if not src_cov.is_file() or _is_reparse_entry(src_cov):
+        return False
+    dst_cov.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".cov_out_", suffix=".tmp", dir=str(dst_cov.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(src_cov.read_bytes())
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, dst_cov)
+        return True
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _norm_cov_rel(raw_key: str, cov_source: Optional[str] = None) -> str:
     norm = str(raw_key or "").replace("\\", "/").strip()
     clean_src = str(cov_source or "").replace("\\", "/").strip("/")
@@ -309,7 +347,7 @@ def mirror_workspace_to_nvme(
     try:
         _populate_mirror_workspace(mirror_root, mirror_dir, ws_root, staging_dir, apply_overlay, mirror_siblings, overlay_siblings, lane_id)
     except Exception:
-        safe_rmtree(mirror_root)
+        _safe_cleanup_mirror_root(mirror_root)
         raise
     return mirror_dir
 
@@ -346,10 +384,37 @@ def _prepare_detached_mirror(ws_root: Path, staging_dir: Optional[Path], apply_o
     return mirror_dir, mirror_dir.parent
 
 
+def _select_parallel_files_for_run(
+    skip_mirror: bool, coverage: bool, cov_json_out: Optional[Path],
+    norm_targets: List[str], extra_args: Sequence[str], mirror_dir: Path, env: Dict[str, str],
+) -> List[str]:
+    if skip_mirror or (coverage and cov_json_out is not None):
+        return []
+    return should_use_parallel_shards(norm_targets, extra_args, mirror_dir, env)
+
+
+def _maybe_export_cov_json(coverage: bool, cov_json: Optional[Path], cov_json_out: Optional[Path]) -> bool:
+    if not (coverage and cov_json_out is not None and cov_json is not None and cov_json.is_file()):
+        return False
+    return _atomic_export_cov_json(cov_json, Path(cov_json_out))
+
+
+def _resolve_diag_last_file(diag_dir: Path, lane_id: Optional[str], skip_mirror: bool) -> Optional[Path]:
+    return None if (lane_id or skip_mirror) else (diag_dir / "pytest_iso_last.json")
+
+
+def _attach_run_extras(result: Dict[str, Any], skip_mirror: bool, cov_exported: bool, cov_json_out: Optional[Path]) -> Dict[str, Any]:
+    result["skip_mirror"] = bool(skip_mirror)
+    if cov_exported and cov_json_out is not None:
+        result["cov_json_out"] = str(Path(cov_json_out))
+    return result
+
+
 def run_detached_pytest(
     workspace_root: Path, targets: Sequence[str] = ("tests",), extra_args: Sequence[str] = ("-q", "--tb=short"),
     timeout_sec: float = 180.0, coverage: bool = False, apply_overlay: bool = False, staging_dir: Optional[Path] = None,
     log_dir: Optional[Path] = None, keep_mirror: bool = False, *, lane_id: Optional[str] = None, skip_mirror: bool = False,
+    cov_json_out: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Esegue pytest in mirror NVMe su TEMP con sharding parallelo o fallback single-process."""
     eff_timeout_sec, ws_root = float(timeout_sec), Path(workspace_root).resolve()
@@ -359,14 +424,14 @@ def run_detached_pytest(
     diag_dir.mkdir(parents=True, exist_ok=True)
     lane_sfx = f"_{lane_id}" if lane_id else ""
     log_file, status_file = diag_dir / f"pytest_iso_{run_id}.log", diag_dir / f"pytest_iso_{run_id}_status.json"
-    repo_last_file, last_file = diag_dir / f"pytest_iso_last_{repo_hash}{lane_sfx}.json", (None if lane_id else (diag_dir / "pytest_iso_last.json"))
+    repo_last_file, last_file = diag_dir / f"pytest_iso_last_{repo_hash}{lane_sfx}.json", _resolve_diag_last_file(diag_dir, lane_id, skip_mirror)
     (basetemp := mirror_root / "basetemp").mkdir(parents=True, exist_ok=True)
     norm_targets, cov_json = _resolve_mirror_targets(mirror_dir, ws_root, targets), ((mirror_root / "cov.json") if coverage else None)
     junit_flags, junit_xml_path = _resolve_junit_flag_path(extra_args, mirror_root / f"junit_{run_id}.xml")
     env = _prepare_detached_env(mirror_dir, apply_overlay)
-    parallel_files = should_use_parallel_shards(norm_targets, extra_args, mirror_dir, env)
+    parallel_files = _select_parallel_files_for_run(skip_mirror, coverage, cov_json_out, norm_targets, extra_args, mirror_dir, env)
     changed_py = _collect_staged_py_rel_paths(ws_root, staging_dir, lane_id) if coverage else []
-    timed_out, rc, duration_s, mirror_cleaned, log_text = False, 1, 0.0, False, ""
+    timed_out, rc, duration_s, mirror_cleaned, cov_exported, log_text = False, 1, 0.0, False, False, ""
     parsed: Dict[str, Any] = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "xfailed": 0, "deselected": 0}
     try:
         if parallel_files:
@@ -384,7 +449,9 @@ def run_detached_pytest(
             cmd = _build_single_pytest_cmd(norm_targets, single_basetemp, junit_flags, extra_args, coverage, cov_json, mirror_root, mirror_dir, single_env)
             rc, timed_out, duration_s, log_text = _run_single_detached_proc(cmd, mirror_dir, single_env, log_file, eff_timeout_sec)
         parsed = _extract_pytest_metrics(log_text, cov_json, junit_xml=junit_xml_path, changed_files=changed_py, fallback_grid_files=parallel_files or norm_targets, cov_source=resolve_coverage_source(mirror_dir) if coverage else None)
+        cov_exported = _maybe_export_cov_json(coverage, cov_json, cov_json_out)
     finally:
         if skip_mirror or not keep_mirror:
-            mirror_cleaned = safe_rmtree(mirror_root)
-    return _assemble_detached_pytest_result(run_id, rc, timed_out, duration_s, parsed, norm_targets, mirror_dir, mirror_cleaned, log_file, status_file, repo_last_file, last_file, repo_hash, log_text)
+            mirror_cleaned = _safe_cleanup_mirror_root(mirror_root)
+    result = _assemble_detached_pytest_result(run_id, rc, timed_out, duration_s, parsed, norm_targets, mirror_dir, mirror_cleaned, log_file, status_file, repo_last_file, last_file, repo_hash, log_text)
+    return _attach_run_extras(result, skip_mirror, cov_exported, cov_json_out)

@@ -354,3 +354,64 @@ def test_g2_int_vsr_cli_shards_and_handoff_e2e(
     assert (rcs, "[L0-COMPACT]" in out, "[META-PROMPT-GATE]" in out, "DOM-04" in m1["domains"]) == ([0] * 6, True, True, True)
     assert (vsr_pkg.resolve_domain_from_manifest_impl(stub, "audit win32_2pc_engine.py")["domain_id"], arc.load_prewarmed_capsule_impl(SimpleNamespace(workspace_root=vsr_shard_repo, staging_dir=vsr_shard_repo / ".staging"))["status"]) == ("DOM-04", "EMPTY")
     assert (pl.is_passive_state_handoff(v2_ok), pl.is_passive_state_handoff(f"{T12_START}\n### 1. Stato\nNon modificare.\n{T12_END}"), pl.is_passive_state_handoff(f"{T12_START}\nModifica il file adesso.\n{T12_END}")) == (True, True, False)
+
+
+def test_b2c_leaf_autopilot_prefix_and_cabina_path_guard(tmp_path: Path) -> None:
+    """Verifica prefisso autopilot- in _matches_leaf_name_str e guardia _deny_leaf_cabina_write."""
+    import _internal.nk_hook_gate as nhg
+    from _internal.nk_hook_gate import path_safety as ps
+
+    hub, cab, custom_cab = tmp_path / "NK_Hub", tmp_path / "NK_Cabina", tmp_path / "custom_cp"
+    (hub / "scripts").mkdir(parents=True)
+    (cab / "state").mkdir(parents=True)
+    (custom_cab / "state").mkdir(parents=True)
+    (custom_cab / ".cabina_control_plane").write_text("marker\n", encoding="utf-8")
+    assert (nhg._matches_leaf_name_str("Autopilot-Builder"), nhg._matches_leaf_name_str("Autopilot-Auditor")) == (True, True)
+    assert (nhg._matches_leaf_name_str("NK-Orchestrator"), nhg._matches_leaf_name_str("w1_autopilot"), nhg._matches_leaf_name_str(None)) == (False, False, False)
+    assert nhg.is_leaf_subagent_payload({"agent_name": "Autopilot-Builder"}) is True
+    assert (ps._is_any_cabina_path(cab, hub), ps._is_any_cabina_path(cab / "cabina.py", hub), ps._is_any_cabina_path(hub / "scripts" / "a.py", hub)) == (True, True, False)
+    assert (ps._is_any_cabina_path(custom_cab, custom_cab), ps._is_any_cabina_path(custom_cab / "state" / "bus.jsonl", custom_cab), ps._is_any_cabina_path(tmp_path / "other" / "x.py", custom_cab)) == (True, True, False)
+    deny_res = ps._deny_leaf_cabina_write(cab / "cabina.py", hub, is_leaf=True)
+    assert (deny_res is not None and deny_res["decision"] == "deny" and deny_res["reason_code"] == "LEAF_CABINA_WRITE_DENIED") is True
+    assert ps._deny_leaf_cabina_write(cab / "cabina.py", hub, is_leaf=False) is None
+    assert ps._deny_leaf_cabina_write(hub / "scripts" / "a.py", hub, is_leaf=True) is None
+
+
+def test_b2c_write_gate_leaf_cabina_and_autopilot_core_deny(tmp_path: Path) -> None:
+    """Verifica blocco leaf su NK_Cabina/* (direct/shell/cabina.py) e hard-deny autopilot_core in write_gate."""
+    from _internal.nk_hook_gate import write_gate as wg
+
+    hub, cab = tmp_path / "NK_Hub", tmp_path / "NK_Cabina"
+    (hub / "scripts").mkdir(parents=True)
+    (cab / "state").mkdir(parents=True)
+    (cab / ".cabina_control_plane").write_text("marker\n", encoding="utf-8")
+    bus_p, cab_py = cab / "state" / "bus.jsonl", cab / "cabina.py"
+
+    leaf_wr = wg.evaluate_pre_tool_use({"tool_name": "write_file", "agent_name": "Autopilot-Builder", "tool_input": {"Path": str(bus_p), "Content": "x"}}, project_root=cab)
+    top_wr = wg.evaluate_pre_tool_use({"tool_name": "write_file", "agent_name": "NK-Orchestrator", "tool_input": {"Path": str(bus_p), "Content": "x"}}, project_root=cab)
+    leaf_sh_wr = wg.evaluate_pre_tool_use({"tool_name": "run_command", "agent_name": "NK-Builder-Agent", "tool_input": {"CommandLine": f'Set-Content "{bus_p}" "x"'}}, project_root=hub)
+    leaf_cab_py = wg.evaluate_pre_tool_use({"tool_name": "run_command", "agent_name": "NK-Builder-Agent", "tool_input": {"CommandLine": f'python "{cab_py}" close --item X'}}, project_root=hub)
+    leaf_ro_cmd = wg.evaluate_pre_tool_use({"tool_name": "run_command", "agent_name": "NK-Builder-Agent", "tool_input": {"CommandLine": f'Get-Content "{bus_p}"'}}, project_root=hub)
+    assert (leaf_wr["decision"], leaf_wr.get("reason_code"), top_wr["decision"]) == ("deny", "LEAF_CABINA_WRITE_DENIED", "allow")
+    assert (leaf_sh_wr.get("reason_code"), leaf_cab_py.get("reason_code"), leaf_ro_cmd["decision"]) == ("LEAF_CABINA_WRITE_DENIED", "LEAF_CABINA_WRITE_DENIED", "allow")
+
+    leaf_direct_py = wg._seg_executes_cabina_script(f'& "{cab_py}" status')
+    leaf_ro_py = wg._seg_executes_cabina_script(f'Get-Content "{cab_py}"')
+    assert (leaf_direct_py, leaf_ro_py, wg._check_leaf_shell_cabina_write(f'python "{cab_py}"', hub, "", is_leaf=False)) == (True, False, {})
+
+    denied_cmds = (
+        r"python -I -B -u C:\Antigravity\autopilot-kit\autopilot_core.pyz serve",
+        "python -m autopilot_core",
+        r"& C:\Antigravity\autopilot-kit\autopilot_core.pyz doctor",
+        'powershell -Command "python autopilot_core.pyz serve"',
+        'python "autopilot_core.pyz',
+        "Get-FileHash autopilot_core.pyz > out.txt",
+    )
+    allowed_cmds = (
+        r"Get-FileHash C:\Antigravity\autopilot-kit\autopilot_core.pyz -Algorithm SHA256",
+        "Select-String -Path foo.py -Pattern autopilot_core",
+    )
+    deny_codes = [wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": c}}, project_root=hub).get("reason_code") for c in denied_cmds]
+    allow_decs = [wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": c}}, project_root=hub)["decision"] for c in allowed_cmds]
+    assert deny_codes == ["AUTOPILOT_CORE_SHELL_DENIED"] * len(denied_cmds)
+    assert allow_decs == ["allow", "allow"]

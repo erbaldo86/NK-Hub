@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Un
 from _internal.nk_common.commit_train_store import casefold_win32_rel
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry, read_json_safe
 from _internal.nk_common.lane_registry import (
+    _MAX_CLAIM_TTL_SEC,
     _is_lane_expired,
     authorize_lane_child,
     claim_lane,
@@ -421,7 +422,7 @@ def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dic
     raw_seq = inp.get("base_repo_seq")
     if isinstance(raw_seq, bool):
         raise ValueError("base_repo_seq non puo essere booleano.")
-    ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else 30.0
+    ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else _MAX_CLAIM_TTL_SEC
     reg_kw: Dict[str, Any] = {
         "parent_cid": inp.get("parent_cid"),
         "authorized_cids": inp.get("authorized_cids") or (),
@@ -441,7 +442,7 @@ def _handle_lane_register(root: Path, eff_lane: str, inp: Dict[str, Any]) -> Dic
 
 
 def _build_claim_refresh_kwargs(inp: Dict[str, Any], secret: Any) -> Dict[str, Any]:
-    ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else 30.0
+    ttl = float(inp["claim_ttl_sec"]) if inp.get("claim_ttl_sec") is not None else _MAX_CLAIM_TTL_SEC
     lease_kw: Dict[str, Any] = {"claim_ttl_sec": ttl, "claim_token": str(secret) if secret else None}
     if inp.get("lease_ttl_sec") is not None:
         lease_kw["lease_ttl_sec"] = float(inp["lease_ttl_sec"])

@@ -281,3 +281,13 @@ def test_wave3b_fakes_and_di_seams() -> None:
     assert ps.net_connections()[0].laddr.port == 19100
     assert FakeMutationWorkerPool().run_baseline()[0] == 0
     assert FakeSBFLBridge().run_and_diagnose(pytest_cmd="pytest") == (None, None)
+
+
+@pytest.mark.fast
+def test_ap_v22_empty_sarif_runs_unverified() -> None:
+    """[C-097] Verifica che SARIF con runs=[] produca UNVERIFIED e non PASS."""
+    import nk_verify_engine
+
+    empty_audit = nk_verify_engine._sarif_doc_to_audit({"runs": []})
+    assert empty_audit == {"executed_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
+    assert nk_verify_engine._resolve_final_verdict([], empty_audit) == "UNVERIFIED"

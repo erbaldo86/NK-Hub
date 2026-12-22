@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import os
 import pkgutil
 import re
@@ -16,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common import resolve_facade_attr
 from _internal.nk_common.io import compute_staging_manifest_sha256, is_reparse_entry
-from _internal.nk_common.nvme_storage_guards import repo_path_hash12
+from _internal.nk_common.nvme_storage_guards import is_cloud_mount_path, is_temp_workspace, repo_path_hash12
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_common.project_layout import resolve_project_layout
 from _internal.nk_common.tas_ssot_io import (
@@ -65,6 +66,16 @@ _HOLDOUT_TOKENS: Tuple[str, ...] = (
     "canary",
     "skill_golden_eval_set",
 )
+_PREVIEW_MIRROR_PREFIXES: Tuple[str, ...] = ("nk_ap_preview_", "nk_preview_")
+
+
+def _is_preview_temp_mirror(ws_root: Path) -> bool:
+    """True se ws_root e un preview mirror effimero in TEMP (MINOR-R3-02)."""
+    return (
+        is_temp_workspace(ws_root)
+        and not is_cloud_mount_path(ws_root)
+        and any(part.lower().startswith(_PREVIEW_MIRROR_PREFIXES) for part in ws_root.parts)
+    )
 
 
 def _facade_attr(attr_name: str, default: Any) -> Any:
@@ -252,6 +263,8 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--full-grid", action="store_true", help="Forza esecuzione di tutte le 7 griglie + stress T3")
     parser.add_argument("--workspace-root", type=str, default=None, help="Radice del workspace da replicare su NVMe")
     parser.add_argument("--coverage", "--with-coverage", dest="coverage", action="store_true", help="Abilita la raccolta coverage con pytest-cov")
+    parser.add_argument("--cov-json-out", type=str, default=None, help="Esporta atomicamente cov.json via os.replace")
+    parser.add_argument("--skip-mirror", action="store_true", help="Salta copia mirror per workspace gia in TEMP")
     parser.add_argument("--overlay-staging", action="store_true", help="Sovrappone .staging/ su produzione nel mirror")
     parser.add_argument("--lane-id", type=str, default=None, help="Lane di staging isolata in .staging/lanes/<id>/")
     parser.add_argument("--pytest-args", type=str, default=None, help="Argomenti extra passati a pytest")
@@ -459,6 +472,44 @@ def _resolve_runner_cache_ctx(
     return False, holdout_blocked, stg_sha, cache_key
 
 
+def _invoke_detached_pytest(
+    run_fn: Callable[..., Dict[str, Any]],
+    base_kw: Dict[str, Any],
+    *,
+    cov_json_out: Optional[Path],
+    skip_mirror: bool,
+) -> Dict[str, Any]:
+    """Inoltra cov_json_out e skip_mirror solo se accettati da run_fn (retrocompatibilita stub)."""
+    eff_kw = dict(base_kw)
+    try:
+        params = inspect.signature(run_fn).parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params, has_varkw = {}, False
+    if cov_json_out is not None and (has_varkw or "cov_json_out" in params):
+        eff_kw["cov_json_out"] = cov_json_out
+    if skip_mirror and (has_varkw or "skip_mirror" in params):
+        eff_kw["skip_mirror"] = True
+    return run_fn(**eff_kw)
+
+
+def _resolve_preview_and_cov_opts(
+    args: object, ws_root: Path, apply_overlay: bool, lane_id: Optional[str],
+) -> Tuple[Optional[Path], bool, bool]:
+    raw_cov_out = getattr(args, "cov_json_out", None)
+    cov_json_out = Path(raw_cov_out) if raw_cov_out else None
+    is_temp_preview = _is_preview_temp_mirror(ws_root) and not apply_overlay and not lane_id
+    eff_skip_mirror = bool(getattr(args, "skip_mirror", False)) or is_temp_preview
+    force_no_cache = eff_skip_mirror or (cov_json_out is not None)
+    return cov_json_out, eff_skip_mirror, force_no_cache
+
+
+def _maybe_add_backend_pythonpath(ws_root: Path, eff_targets: Tuple[str, ...], extra_args: Tuple[str, ...]) -> Tuple[str, ...]:
+    if (ws_root / "backend").is_dir() and any(str(t).startswith("backend") for t in eff_targets) and not any("pythonpath" in str(a) for a in extra_args):
+        return (*extra_args, "-o", "pythonpath=backend")
+    return extra_args
+
+
 def run_pytest_isolated_with_cache(
     args: object,
     ws_root: Path,
@@ -472,14 +523,14 @@ def run_pytest_isolated_with_cache(
     eff_timeout = float(timeout_val) if timeout_val is not None else (300.0 if coverage else 180.0)
     apply_overlay = bool(getattr(args, "overlay_staging", False))
     lane_id = getattr(args, "lane_id", None)
+    cov_json_out, eff_skip_mirror, force_no_cache = _resolve_preview_and_cov_opts(args, ws_root, apply_overlay, lane_id)
     stg_dir = _resolve_safe_stg_dir(ws_root, lane_id) if (apply_overlay or lane_id) else None
     eff_targets = _resolve_default_pytest_targets(tuple(targets_tup), ws_root, staging_dir=stg_dir)
-    eff_extra = extra_args
-    if (ws_root / "backend").is_dir() and any(str(t).startswith("backend") for t in eff_targets) and not any("pythonpath" in str(a) for a in extra_args):
-        eff_extra = (*extra_args, "-o", "pythonpath=backend")
+    eff_extra = _maybe_add_backend_pythonpath(ws_root, eff_targets, extra_args)
     no_cache, holdout_blocked, stg_sha, cache_key = _resolve_runner_cache_ctx(
         args, ws_root, eff_targets, eff_extra, coverage, apply_overlay, lane_id
     )
+    no_cache = no_cache or force_no_cache
     if not no_cache:
         cached = read_cached_evidence(
             ws_root, cache_key, command_kind="pytest_isolated",
@@ -490,9 +541,14 @@ def run_pytest_isolated_with_cache(
             out["cache_hit"] = True
             return out
 
-    res = run_fn(
-        workspace_root=ws_root, targets=eff_targets, extra_args=eff_extra,
-        timeout_sec=eff_timeout, coverage=coverage, apply_overlay=apply_overlay, lane_id=lane_id,
+    res = _invoke_detached_pytest(
+        run_fn,
+        {
+            "workspace_root": ws_root, "targets": eff_targets, "extra_args": eff_extra,
+            "timeout_sec": eff_timeout, "coverage": coverage, "apply_overlay": apply_overlay, "lane_id": lane_id,
+        },
+        cov_json_out=cov_json_out,
+        skip_mirror=eff_skip_mirror,
     )
     if not no_cache and int(res.get("exit_code", 1)) == 0 and bool(res.get("success", False)):
         write_cached_evidence(

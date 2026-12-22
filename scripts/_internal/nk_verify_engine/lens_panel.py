@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import fnmatch
-import hashlib
-import json
-import math
-import re
+import fnmatch, hashlib, json, math, re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_verify_engine import SUPPORTED_PROFILES
 from _internal.rsi_convergence_engine.blind_verifier_panel import sanitize_intake_promises, sanitize_passive_diff_data
 
+_DET_ORIGIN = "deterministic_sarif"
 _TAG_STRIP_RE = re.compile(r"</?(?:system|assistant|user|developer|tool_call|instructions|candidate_findings|passive_diff_data|intake_promises)\b[^>]*>", re.I)
 _HUNK_HDR_RE = re.compile(r"^@@\s+-\d+(?:,(\d+))?\s+\+\d+(?:,(\d+))?\s+@@")
 _LENS_FOCUS: Dict[str, str] = {
@@ -31,10 +28,10 @@ _PROFILE_CFG: Dict[str, Tuple[Tuple[str, ...], bool, Tuple[str, ...]]] = {
 }
 _LOW_SEV = frozenset(("P3", "LOW", "NIT", "INFO", "STYLE", "LOW_NIT"))
 _SEV_PENALTY: Dict[str, float] = {"P0": 3.5, "P1": 1.5, "P2": 0.5}
-_MAX_PROMPT_DIFF_CHARS = 60_000
-_MAX_PROMPT_CTX_CHARS = 8_000
-_MAX_PROMPT_CANDS_CHARS = 30_000
+_MAX_PROMPT_DIFF_CHARS, _MAX_PROMPT_CTX_CHARS, _MAX_PROMPT_CANDS_CHARS = 60_000, 8_000, 30_000
 
+def _is_det_sarif(it: Mapping[str, Any]) -> bool:
+    return str(it.get("origin") or "").strip().lower() == _DET_ORIGIN
 
 def _strip_tags(text: str) -> str:
     cur = str(text or "")
@@ -42,13 +39,11 @@ def _strip_tags(text: str) -> str:
         cur = nxt
     return cur.strip()
 
-
 def _unquote_label(raw: str) -> str:
     s = raw.strip()
     if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
         s = s[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     return s[2:] if s.startswith(("a/", "b/")) else s
-
 
 def _extract_file_label(header_lines: Sequence[str]) -> str:
     fb = ""
@@ -65,7 +60,6 @@ def _extract_file_label(header_lines: Sequence[str]) -> str:
             if m:
                 fb = _unquote_label(m.group(1))
     return fb or "<unknown>"
-
 
 def _split_file_blocks(diff_text: str) -> List[List[str]]:
     lines = str(diff_text or "").splitlines()
@@ -96,7 +90,6 @@ def _split_file_blocks(diff_text: str) -> List[List[str]]:
             new_rem = int(mh.group(2)) if mh.group(2) is not None else 1
     return blocks + ([cur] if cur else [])
 
-
 def _split_header_and_hunks(block_lines: Sequence[str]) -> Tuple[List[str], List[Tuple[str, List[str]]]]:
     header: List[str] = []
     hunks: List[Tuple[str, List[str]]] = []
@@ -126,15 +119,12 @@ def _split_header_and_hunks(block_lines: Sequence[str]) -> Tuple[List[str], List
             header.append(ln)
     return header, hunks + ([(cur_hdr, cur_lines)] if cur_lines else [])
 
-
 def slice_unified_diff(diff_text: str, *, max_lines: int = 400) -> List[Dict[str, Any]]:
     """Atomic Diff Slicing: divide il diff per file/hunk in chunk <= max_lines preservando gli header."""
     limit = max(1, int(max_lines))
     chunks: List[Dict[str, Any]] = []
-
     def _emit(fn: str, hh: str, b: Sequence[str]) -> None:
         chunks.append({"index": len(chunks), "file": fn, "hunk_header": hh, "content": "\n".join(b), "line_count": len(b)})
-
     for block in _split_file_blocks(diff_text):
         hdr, hunks = _split_header_and_hunks(block)
         fname = _extract_file_label(hdr)
@@ -164,7 +154,6 @@ def slice_unified_diff(diff_text: str, *, max_lines: int = 400) -> List[Dict[str
             _emit(fname, buf_hdr, buf)
     return chunks
 
-
 def shuffle_diff_hunks(diff_text: str, seed_key: str) -> str:
     """Permuta in modo deterministico file/hunk via SHA-256 senza usare RNG globale."""
     units: List[str] = []
@@ -176,11 +165,9 @@ def shuffle_diff_hunks(diff_text: str, seed_key: str) -> str:
     keyed = [(hashlib.sha256(f"{seed_key}\x00{i}\x00{u}".encode("utf-8")).digest(), u) for i, u in enumerate(units)]
     return "\n".join(u for _, u in sorted(keyed, key=lambda x: x[0]))
 
-
 def _bounded_json(val: Any, max_chars: int) -> str:
     txt = _strip_tags(json.dumps(val, ensure_ascii=False, sort_keys=True, default=str))
     return (txt[:max_chars] + "...(truncated)") if len(txt) > max_chars else txt
-
 
 def prepare_lens_prompts(
     diff_text: str, changed_files: Sequence[str], *, profile: str = "standard",
@@ -194,10 +181,7 @@ def prepare_lens_prompts(
     lens_ids, run_disprover, prover_for = _PROFILE_CFG[norm]
     safe_files = [_strip_tags(str(f).replace("\r", " ").replace("\n", " ")) for f in changed_files if str(f).strip()]
     req_blk = f"{sanitize_intake_promises(requirements)}\n\n" if requirements else ""
-    ctx = "".join(
-        f"{lbl}: {_bounded_json(dict(val), _MAX_PROMPT_CTX_CHARS)}\n"
-        for lbl, val in (("Blast Radius", blast_radius), ("SARIF Summary", sarif_summary)) if val
-    )
+    ctx = "".join(f"{lbl}: {_bounded_json(dict(val), _MAX_PROMPT_CTX_CHARS)}\n" for lbl, val in (("Blast Radius", blast_radius), ("SARIF Summary", sarif_summary)) if val)
     files_txt = "\n".join(f"- {f}" for f in safe_files) or "- (none)"
     lenses_out: List[Dict[str, str]] = []
     for lid in lens_ids:
@@ -216,7 +200,6 @@ def prepare_lens_prompts(
         lenses_out.append({"lens_id": lid, "seed": seed, "shuffled_diff_sha256": hashlib.sha256(shuffled.encode("utf-8")).hexdigest(), "prompt": prompt})
     return {"profile": norm, "run_disprover": run_disprover, "run_prover_for": list(prover_for), "changed_files": safe_files, "slice_count": len(slice_unified_diff(diff_text)), "lenses": lenses_out}
 
-
 def parse_memories_exclusions(memories_text: str) -> List[Dict[str, str]]:
     """Estrae le righe tabella non scadute da memories.md (col 6 opzionale Revisione/Scadenza)."""
     from datetime import date
@@ -233,7 +216,6 @@ def parse_memories_exclusions(memories_text: str) -> List[Dict[str, str]]:
                 rows.append({"id": cells[0], "pattern": cells[1], "scope": cells[2], "reason": cells[3], "date": cells[4], "expires": exp})
     return rows
 
-
 def prepare_disprover_prompt(candidates: Sequence[Mapping[str, Any]], diff_text: str, *, memories_text: str = "") -> str:
     """Genera il prompt avversario per tentare di falsificare ogni rilievo candidato (100% RO)."""
     excls = parse_memories_exclusions(memories_text)
@@ -242,11 +224,11 @@ def prepare_disprover_prompt(candidates: Sequence[Mapping[str, Any]], diff_text:
     bounded_diff = (diff_text[:_MAX_PROMPT_DIFF_CHARS] + "\n...(diff truncated)") if len(diff_text) > _MAX_PROMPT_DIFF_CHARS else diff_text
     return (
         "NK-Verify Adversarial Disprover (100% RO).\nActively attempt to falsify each candidate bug against real code.\n"
+        "Never dismiss findings with origin='deterministic_sarif'.\n"
         f"Reject P3/nit findings and any pattern covered by memories.md exclusions.\nExclusions (memories.md):\n{_strip_tags(excl_txt)}\n\n"
         f"<candidate_findings>\n{safe_cands}\n</candidate_findings>\n\n{sanitize_passive_diff_data(bounded_diff)}\n\n"
         'Return strict JSON list only: [{"id": str, "status": "VERIFIED_STATIC|DISPROVED", "confidence": 0..100, "falsification_evidence": str, "memory_match_id": str}].'
     )
-
 
 def _norm_conf(val: Any) -> float:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -255,7 +237,6 @@ def _norm_conf(val: Any) -> float:
     if not math.isfinite(fv) or fv < 0.0:
         return 0.0
     return min(100.0, fv * 100.0 if (isinstance(val, float) and 0.0 < fv <= 1.0) else fv)
-
 
 def _scope_matches(scope_raw: str, file_low: str) -> bool:
     scopes = [s.strip().strip("`'\"").replace("\\", "/").lower() for s in scope_raw.split(",") if s.strip().strip("`'\"")]
@@ -278,28 +259,20 @@ def _scope_matches(scope_raw: str, file_low: str) -> bool:
             return True
     return False
 
-
-_STOPWORDS = frozenset((
-    "con", "per", "come", "sono", "dagli", "lista", "formato", "segnalate", "chiamate", "comando",
-    "esplicito", "argomenti", "chiavi", "stringhe", "caratteri", "with", "from", "that", "this",
-    "have", "will", "into", "when", "where", "used", "calls", "file", "files", "line", "lines",
-))
+_STOPWORDS = frozenset(("con", "per", "come", "sono", "dagli", "lista", "formato", "segnalate", "chiamate", "comando", "esplicito", "argomenti", "chiavi", "stringhe", "caratteri", "with", "from", "that", "this", "have", "will", "into", "when", "where", "used", "calls", "file", "files", "line", "lines"))
 _REAL_CRED_MARKERS = ("api_key", "api key", "apikey", "private_key", "private key", "secret_key", "secret key", "client_secret", "signing_key", "hmac_key", "credential", "password", "passwd", "passphrase", "bearer", "token", "ghp_", "github_pat_", "glpat-", "akia", "aws_", "sk_live", "rk_live_", "sk-", "xoxb-", "xoxp-", "aiza", "-----begin", "database_url", "redis_url", "webhook_url")
 _SHA_FP_MARKERS = ("hash", "digest", "impront", "entropy", "entropia", "gitleaks")
 _NON_P_TO_P = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2"}
 _EP_KEY_RE = re.compile(r"\bep_\d{10,}_[0-9a-f]{4,}\b")
 _INJ_MARKERS = ("injection", "untrusted", "tainted", "user_", "arbitrary", "cwe-78", "dynamic", "attacker", "hijack", "rce", "exploit", "unsanitized", "command injection", "cmd injection")
 
-
 def _match_sha_fp(hay_norm: str) -> bool:
     return not any(m in hay_norm for m in _REAL_CRED_MARKERS) and ("sha-256" in hay_norm or "sha256" in hay_norm) and any(k in hay_norm for k in _SHA_FP_MARKERS)
-
 
 def _match_kv_pattern(kv_pairs: Sequence[str], toks: Sequence[str], hay_norm: str, *, explicit_match: bool) -> bool:
     if "shell=false" in kv_pairs and (not explicit_match or "shell=true" in hay_norm or any(m in hay_norm for m in _INJ_MARKERS)):
         return False
     return all(kv in hay_norm for kv in kv_pairs) and (not toks or any(t in hay_norm for t in toks))
-
 
 def _pattern_matches(pattern_raw: str, hay: str, *, explicit_match: bool = False) -> bool:
     pat_norm, hay_norm = re.sub(r"\s*=\s*", "=", pattern_raw.lower()), re.sub(r"\s*=\s*", "=", hay.lower())
@@ -315,37 +288,51 @@ def _pattern_matches(pattern_raw: str, hay: str, *, explicit_match: bool = False
     need = len(toks) if len(toks) <= 2 else max(2, (len(toks) + 1) // 2)
     return bool(toks) and sum(t in hay_norm for t in toks) >= need
 
-
 def _match_memory(cand: Mapping[str, Any], exclusions: Sequence[Mapping[str, str]], preferred_id: str = "") -> Optional[str]:
     file_low = str(cand.get("file", "")).replace("\\", "/").lower()
     hay = " ".join(str(cand.get(k, "")) for k in ("title", "evidence", "source", "sink", "rule_id")).lower()
     ordered = ([e for e in exclusions if e["id"] == preferred_id] + [e for e in exclusions if e["id"] != preferred_id]) if preferred_id else exclusions
     return next((e["id"] for e in ordered if _scope_matches(e["scope"], file_low) and _pattern_matches(e["pattern"], hay, explicit_match=bool(preferred_id and e["id"] == preferred_id))), None)
 
+def _unpack_dv(dv: Optional[Mapping[str, Any]]) -> Tuple[str, float, str]:
+    if not isinstance(dv, Mapping):
+        return "", 0.0, ""
+    return str(dv.get("status", "")).strip().upper(), _norm_conf(dv.get("confidence", 0)), str(dv.get("memory_match_id", "")).strip()
+
+def _keep_det_sarif(it: Dict[str, Any], dv: Optional[Mapping[str, Any]]) -> Tuple[bool, Dict[str, Any]]:
+    it["origin"], it["status"] = _DET_ORIGIN, "VERIFIED_STATIC"
+    if _norm_conf(it.get("confidence")) <= 0.0:
+        it["confidence"] = 100.0
+    if isinstance(dv, Mapping) and str(dv.get("status", "")).strip().upper() == "DISPROVED":
+        it["disprover_note"] = "deterministic_sarif_immutable"
+    return True, it
+
+def _init_cand_item(raw: Mapping[str, Any]) -> Tuple[Dict[str, Any], str, str]:
+    it = dict(raw)
+    if _is_det_sarif(it):
+        it["origin"] = _DET_ORIGIN
+    cid = str(it.get("id") or it.get("rule_id") or "")
+    sev = str(it.get("severity", "P2")).strip().upper()
+    it["severity"] = sev
+    return it, cid, sev
 
 def _apply_memory_or_disprover(it: Dict[str, Any], dv: Optional[Mapping[str, Any]], excls: Sequence[Mapping[str, str]], threshold: int) -> Tuple[bool, Dict[str, Any]]:
-    if isinstance(dv, Mapping):
-        dstat, dconf = str(dv.get("status", "")).strip().upper(), _norm_conf(dv.get("confidence", 0))
-        if dstat == "VERIFIED_STATIC" and dconf >= threshold:
-            it.update(status="VERIFIED_STATIC", confidence=dconf)
-            return True, it
-        dmem = str(dv.get("memory_match_id", "")).strip()
-    else:
-        dstat, dconf, dmem = "", 0.0, ""
+    if _is_det_sarif(it):
+        return _keep_det_sarif(it, dv)
+    dstat, dconf, dmem = _unpack_dv(dv)
+    if dstat == "VERIFIED_STATIC" and dconf >= threshold:
+        it.update(status="VERIFIED_STATIC", confidence=dconf)
+        return True, it
     if (dv is None or (dstat == "DISPROVED" and dconf >= threshold)) and (mem_id := _match_memory(it, excls, dmem)):
         it.update(status="DISPROVED", reject_reason="memory_exclusion", memory_match_id=mem_id, **({"disprover_confirmed_fp": True} if (dstat == "DISPROVED" and dconf >= threshold) else {}))
         return False, it
     return _apply_disprover_decision(it, dv, threshold)
 
-
 def _classify_single_finding(
     raw: Mapping[str, Any], vmap: Mapping[str, Mapping[str, Any]], pmap: Mapping[str, Mapping[str, Any]],
     excls: Sequence[Mapping[str, str]], threshold: int,
 ) -> Tuple[bool, Dict[str, Any]]:
-    it = dict(raw)
-    cid = str(it.get("id") or it.get("rule_id") or "")
-    sev = str(it.get("severity", "P2")).strip().upper()
-    it["severity"] = sev
+    it, cid, sev = _init_cand_item(raw)
     pr = pmap.get(cid) if cid else None
     if isinstance(pr, Mapping):
         pstat = str(pr.get("status", "")).strip().upper()
@@ -360,7 +347,6 @@ def _classify_single_finding(
         it.update(status="DISPROVED", reject_reason="low_priority_nit")
         return False, it
     return _apply_memory_or_disprover(it, vmap.get(cid) if cid else None, excls, threshold)
-
 
 def _apply_disprover_decision(it: Dict[str, Any], dv: Optional[Mapping[str, Any]], threshold: int) -> Tuple[bool, Dict[str, Any]]:
     if isinstance(dv, Mapping):
@@ -391,7 +377,6 @@ def _apply_disprover_decision(it: Dict[str, Any], dv: Optional[Mapping[str, Any]
     it["status"] = "VERIFIED_STATIC"
     return True, it
 
-
 def _score_verified(verified: Sequence[Mapping[str, Any]]) -> Tuple[Dict[str, int], float, str]:
     counts: Dict[str, int] = {"P0": 0, "P1": 0, "P2": 0}
     penalty = 0.0
@@ -403,7 +388,6 @@ def _score_verified(verified: Sequence[Mapping[str, Any]]) -> Tuple[Dict[str, in
         penalty += _SEV_PENALTY[s] + (0.5 if f.get("status") == "CONFIRMED_EXEC" else 0.0)
     verdict = "FAIL" if (counts["P0"] or counts["P1"]) else ("PASS_WITH_WARNINGS" if counts["P2"] else "PASS")
     return counts, round(max(0.0, min(10.0, 10.0 - penalty)), 2), verdict
-
 
 def filter_and_score_findings(
     candidates: Sequence[Mapping[str, Any]], disprover_verdicts: Sequence[Mapping[str, Any]] = (),

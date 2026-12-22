@@ -108,7 +108,7 @@ def _matches_leaf_name_str(n_val: Any) -> bool:
     if not isinstance(n_val, str):
         return False
     n_low = n_val.strip().lower()
-    return n_low in _LEAF_CALLER_EXACT_LOW or (n_low.startswith("nk-") and n_low not in _ORCHESTRATOR_CALLER_LOW)
+    return n_low in _LEAF_CALLER_EXACT_LOW or (n_low.startswith(("nk-", "autopilot-")) and n_low not in _ORCHESTRATOR_CALLER_LOW)
 
 
 def _dict_indicates_leaf_subagent(d: Dict[str, Any], *, in_role_container: bool = False) -> bool:

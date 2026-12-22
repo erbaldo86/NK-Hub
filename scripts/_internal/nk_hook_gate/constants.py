@@ -54,7 +54,7 @@ _PROTECTED_FILE_EXTS = frozenset((
     ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".psm1", ".wsf",
     ".exe", ".dll", ".vbs", ".pyw", ".psd1", ".hta", ".vbe", ".jse",
 ))
-_OUTPUT_FLAG_NAMES = frozenset(("--snapshot-out", "--output", "--output-json", "--out", "--bundle-output", "--export", "--outfile", "-outfile", "-out-file", "-destinationpath", "-destination", "-output"))
+_OUTPUT_FLAG_NAMES = frozenset(("--snapshot-out", "--output", "--output-json", "--out", "--bundle-output", "--export", "--outfile", "--cov-json-out", "-outfile", "-out-file", "-destinationpath", "-destination", "-output"))
 _CMD_WRITE_INDICATORS = (
     "set-content", "add-content", "out-file", "-outfile", "set-item", "remove-item", "copy-item", "move-item", "new-item", "clear-content", "rename-item", "tee-object", "export-csv", "export-clixml", "set-itemproperty", "new-itemproperty", "remove-itemproperty", "copy-itemproperty", "move-itemproperty", "rename-itemproperty", "clear-itemproperty", "clear-item", "start-process", "start-transcript", "compress-archive", "fsutil",
     "[system.io.file]::", "[io.file]::", "[system.io.streamwriter]", "[io.streamwriter]", "[system.io.filestream]", "[io.filestream]", "[system.io.fileinfo]", "[io.fileinfo]", "streamwriter]::new", "filestream]::new", "fileinfo]::new", "streamwriter(", "[system.io.binarywriter]", "[system.io.directory]::", "[io.directory]::", "[scriptblock]::create",

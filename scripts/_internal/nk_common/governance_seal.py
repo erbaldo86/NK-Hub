@@ -38,12 +38,21 @@ GOV_LOCK_EXTRA_REPO_FILES: Tuple[str, ...] = (
     "../.agents/plugins/nk-gate/agents/NK-Specifier-Agent.md",
     "../.agents/rules/rsi_and_sovereign_cli.md",
     "../.agents/rules/win32_io_and_testing.md",
+    "../.agents/workflows/autopilot_runner.py",
     "../.agents/workflows/nk_wave_dispatch.py",
     "../.github/workflows/ci.yml",
     "../nk_genome/configs/tensor_rsi/test_grid_manifest.json",
     "../nk_genome/configs/vibe_intake_catalog.json",
     "../pytest.ini",
 )
+
+
+def is_extra_governance_tcb_rel(rel: str) -> bool:
+    """Verifica se il percorso relativo appartiene alla allowlist sibling TCB."""
+    norm = str(rel or "").replace("\\", "/").strip()
+    return bool(norm) and norm in GOV_LOCK_EXTRA_REPO_FILES
+
+
 FORBIDDEN_INLINE_HMAC_KEYS = frozenset({"hmac_sha256", "hmac_required", "require_hmac"})
 GOV_LOCK_KEY_MUTEX = "Local\\NK_GovernanceHmacKey"
 GOV_SEAL_MUTEX_PREFIX = "Local\\NK_GovernanceSeal"
@@ -182,6 +191,8 @@ def collect_extra_governance_tcb_hashes(repo_root: Union[str, Path]) -> Dict[str
     scripts_dir = res_repo / "scripts"
     extra_hashes: Dict[str, str] = {}
     for rel in GOV_LOCK_EXTRA_REPO_FILES:
+        if not is_extra_governance_tcb_rel(rel):
+            continue
         raw_p = scripts_dir / rel
         if _has_reparse_chain(raw_p):
             raise ValueError(f"Reparse point vietato su TCB extra {rel}")

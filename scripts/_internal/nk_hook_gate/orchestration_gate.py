@@ -393,9 +393,18 @@ def _extract_workflow_script_path(args: Dict[str, Any]) -> str:
     return ""
 
 
-def _gate_run_workflow(args: Dict[str, Any], project_root: Path) -> Dict[str, Any]:
+def _workflow_precheck_deny(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if str(args.get("Script") or args.get("script") or "").strip():
         return _deny("WORKFLOW_INLINE_SCRIPT_DENIED", "Inline run_workflow Script is forbidden; use ScriptPath inside .agents/workflows/.")
+    wf_args = args.get("Args") or args.get("args")
+    if isinstance(wf_args, dict) and any(k in wf_args for k in ("zipapp_path", "expected_sha256")):
+        return _deny("WORKFLOW_TCB_OVERRIDE_DENIED", "Runtime override of zipapp_path/expected_sha256 in run_workflow Args is forbidden.")
+    return None
+
+
+def _gate_run_workflow(args: Dict[str, Any], project_root: Path) -> Dict[str, Any]:
+    if pre_den := _workflow_precheck_deny(args):
+        return pre_den
     raw_sp = _extract_workflow_script_path(args)
     norm_sp = raw_sp.replace("\\", "/")
     if not raw_sp or "\x00" in raw_sp or ".." in norm_sp.split("/") or _has_ntfs_ads_stream(raw_sp):
@@ -418,12 +427,19 @@ def extract_manage_task_send_input_cmd(tool_low: str, args: Dict[str, Any], cli_
     return ""
 
 
+def _classify_lane_gated_orch_tool(tool_low: str, args: Dict[str, Any]) -> Tuple[bool, bool]:
+    if tool_low == "swarm" and _is_mutating_swarm_add(args):
+        return True, True
+    if tool_low == "invoke_subagent" and _extract_target_type(args) == "teamwork":
+        return True, False
+    return (tool_low == "run_workflow"), False
+
+
 def _check_execution_lane_gate(tool_low: str, args: Dict[str, Any], project_root: Path, eff_cid: str) -> Optional[Dict[str, Any]]:
-    if not eff_cid or tool_low not in ("swarm", "invoke_subagent"):
+    if not eff_cid:
         return None
-    is_mut_swarm = tool_low == "swarm" and _is_mutating_swarm_add(args)
-    is_teamwork = tool_low == "invoke_subagent" and _extract_target_type(args) == "teamwork"
-    if not (is_mut_swarm or is_teamwork):
+    should_gate, is_mut_swarm = _classify_lane_gated_orch_tool(tool_low, args)
+    if not should_gate:
         return None
     try:
         hooks_dir = get_hooks_temp_dir_common(create=False)

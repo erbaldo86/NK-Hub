@@ -405,3 +405,70 @@ def test_c006_c007_c071_catalog_evidence_and_ledger_runtime(catalog_runtime_ws: 
     assert ("NK-Builder" in man.get("skills_index", {}), len(rules), ok_c["passed"], ec_hit) == (True, 1, True, {"exit_code": 0, "success": True})
     assert (tl.verify_dag()[0], [n.task_id for n in tl.get_roots()], [n.task_id for n in tl.get_leaves()], len(pl.read_events("t1"))) == (True, ["t1"], ["t2"], 1)
     assert (rm_ok, not j_root.exists(), (tgt_out / "keep.txt").is_file()) == (True, True, True)
+
+
+def _unlink_reparse_dir(link_path: Path) -> None:
+    if sys.platform == "win32":
+        os.rmdir(str(link_path))
+    else:
+        os.unlink(str(link_path))
+
+
+def test_b2b_cov_json_out_atomic_and_reparse_guard(tmp_path: Path) -> None:
+    """Verifica export atomico cov.json, confinamento TEMP/.json e blocco reparse su cov_json_out e mirror cleanup."""
+    from _internal.nk_common import isolated_test_runner as itr
+
+    src, dst = tmp_path / "cov_src.json", tmp_path / "out" / "cov.json"
+    src.write_text('{"totals": {"num_statements": 1}}', encoding="utf-8")
+    ok_exp = itr._atomic_export_cov_json(src, dst)
+    miss_exp = itr._atomic_export_cov_json(tmp_path / "absent.json", dst)
+    assert (ok_exp, miss_exp, _read_json(dst)) == (True, False, {"totals": {"num_statements": 1}})
+    non_tmp_dir = Path("C:/Windows") if sys.platform == "win32" else Path("/usr")
+    with pytest.raises(ValueError, match="TEMP"):
+        itr._atomic_export_cov_json(src, non_tmp_dir / "evil.json")
+    with pytest.raises(ValueError, match="TEMP"):
+        itr._atomic_export_cov_json(src, tmp_path / "out" / "evil.py")
+    normal_dir = tmp_path / "clean_mirror"
+    normal_dir.mkdir()
+    target_dir, junc_dir = tmp_path / "real_target", tmp_path / "junc_mirror"
+    _mk_reparse_dir(junc_dir, target_dir)
+    keep_f = target_dir / "keep.txt"
+    keep_f.write_text("safe", encoding="utf-8")
+    try:
+        assert (itr._safe_cleanup_mirror_root(normal_dir), normal_dir.exists()) == (True, False)
+        assert (itr._safe_cleanup_mirror_root(junc_dir), keep_f.is_file()) == (False, True)
+        with pytest.raises(ValueError, match="Reparse"):
+            itr._atomic_export_cov_json(src, junc_dir / "cov.json")
+    finally:
+        _unlink_reparse_dir(junc_dir)
+
+
+def test_b2b_skip_mirror_temp_preview_cache_hygiene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verifica skip_mirror automatico su preview mirror TEMP e igiene cache diagnostica."""
+    from _internal.nk_common import isolated_test_runner as itr
+    from _internal import platform_runner as pr_int
+
+    preview_ws = tmp_path / "nk_ap_preview_demo" / "repo"
+    preview_ws.mkdir(parents=True)
+    cov_out = tmp_path / "cov_out.json"
+    opts_on = pr_int._resolve_preview_and_cov_opts(SimpleNamespace(cov_json_out=str(cov_out), skip_mirror=False), preview_ws, False, None)
+    opts_ov = pr_int._resolve_preview_and_cov_opts(SimpleNamespace(cov_json_out=None, skip_mirror=False), preview_ws, True, None)
+    assert (pr_int._is_preview_temp_mirror(preview_ws), pr_int._is_preview_temp_mirror(WORKSPACE_ROOT)) == (True, False)
+    assert (opts_on[0] == cov_out, opts_on[1], opts_on[2], opts_ov) == (True, True, True, (None, False, False))
+    assert (itr._resolve_diag_last_file(tmp_path, None, True), itr._resolve_diag_last_file(tmp_path, None, False)) == (None, tmp_path / "pytest_iso_last.json")
+    assert itr._select_parallel_files_for_run(True, False, None, ["tests"], (), preview_ws, {}) == []
+    non_tmp = Path("C:/Windows") if sys.platform == "win32" else Path("/usr")
+    with pytest.raises(ValueError, match="skip_mirror"):
+        itr._prepare_detached_mirror(non_tmp, None, False, None, True)
+    sib_par, sib_dst = tmp_path / "sib_par", tmp_path / "sib_dst"
+    (sib_par / "app_a").mkdir(parents=True)
+    (sib_par / ".hidden").mkdir(parents=True)
+    (sib_par / ".hidden" / "x.txt").write_text("no", encoding="utf-8")
+    sib_dst.mkdir()
+    monkeypatch.setattr(itr, "_is_sibling_projects_parent", lambda p: p == sib_par)
+    itr._mirror_sibling_projects(sib_dst, sib_par / "app_a", False, False)
+    seen_tk: list[Any] = []
+    monkeypatch.setattr(itr.subprocess, "run", lambda cmd, **_kw: seen_tk.append(cmd))
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    itr._kill_detached_tree(99999999)
+    assert ((sib_dst / ".hidden").exists(), bool(seen_tk) == (sys.platform == "win32")) == (False, True)

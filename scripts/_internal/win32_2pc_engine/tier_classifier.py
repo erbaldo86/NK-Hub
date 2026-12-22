@@ -54,7 +54,7 @@ TIER_REDLINE_PREFIXES: Tuple[str, ...] = ("nk_tracking/oracle_holdout/", "tests/
 TIER_REDLINE_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock_holdout.json", "tests_holdout_lock.json", "oracle_lock.json", "governance_lock.json", "tensor_rsi_lock.json", "active.json", "canary_v1.json"})
 TIER_C_BASENAMES: FrozenSet[str] = frozenset({"oracle_lock.json", "oracle_lock_holdout.json", "governance_lock.json", "tensor_rsi_lock.json", "tests_holdout_lock.json", "active.json", "hooks.json", "mcp_config.json", "conftest.py"})
 TIER_C_EXACT: FrozenSet[str] = frozenset({
-    ".agents/agents.md", ".agents/plugins.json", ".agents/plugins/nk-gate/hooks.json", ".deleted_files.json", "pytest.ini",
+    ".agents/agents.md", ".agents/plugins.json", ".agents/plugins/nk-gate/hooks.json", ".agents/workflows/autopilot_runner.py", ".deleted_files.json", "pytest.ini",
     "tests/evals/skill_golden_eval_set.json", "scripts/__init__.py", "scripts/_boot.py", "scripts/_hook_inline_helpers.py",
     "scripts/_internal/nk_common/session_grant_store.py", "scripts/_internal/nk_common/command_ledger.py",
     "scripts/_internal/nk_common/oracle_lock.py", "scripts/_internal/nk_common/commit_train_store.py",

@@ -1,50 +1,38 @@
 """Contratto di integrita SHA-256, report in italiano semplice e scrittura atomica bundle (NK-Verify / TAS v7)."""
-
 from __future__ import annotations
-
-import hashlib
-import hmac
-import json
-import os
-import re
-import tempfile
+import hashlib, hmac, json, os, re, secrets, tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
-
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from _internal.nk_common.io import is_reparse_entry
 from _internal.nk_hook_gate.validator_cleanroom_guard import is_valid_audit_artifact_path
-
 _AUDIT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
-_WIN_RESERVED_NAMES = frozenset((
-    "CON", "PRN", "AUX", "NUL",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-))
+_WIN_RESERVED_NAMES = frozenset(("CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"))
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_NONCE_HEX_RE = re.compile(r"^[0-9a-f]{32}$")
+_UNTRUSTED_TAG_RE = re.compile(r"<\s*(/?)\s*UNTRUSTED_DATA\b", re.I)
 _KEEP_SEVS = frozenset(("P0", "P1", "P2"))
 _KEEP_STATUSES = frozenset(("CONFIRMED_EXEC", "VERIFIED_STATIC"))
 _SARIF_TO_P: Dict[str, str] = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2"}
 _METRIC_SPECS: Tuple[Tuple[str, str, str], ...] = (
-    ("M1", "diff_coverage_pct", ">= 85%"),
-    ("M2", "diff_mutation_kill_rate", ">= 80%"),
-    ("M3", "blast_radius_risk", "LOW..CRITICAL"),
-    ("M4", "sarif_verified_density", ">= 0.80"),
-    ("M5", "executable_proof_rate", "0%..100%"),
-    ("M6", "disprover_fp_rejection_rate", "ratio FP respinti"),
-    ("M7", "calibration_f2_score", "F2 >= 0.80"),
+    ("M1", "diff_coverage_pct", ">= 85%"), ("M2", "diff_mutation_kill_rate", ">= 80%"), ("M3", "blast_radius_risk", "LOW..CRITICAL"),
+    ("M4", "sarif_verified_density", ">= 0.80"), ("M5", "executable_proof_rate", "0%..100%"), ("M6", "disprover_fp_rejection_rate", "ratio FP respinti"), ("M7", "calibration_f2_score", "F2 >= 0.80"),
 )
 _PCT_KEYS = frozenset(("diff_coverage_pct",))
 _RATIO_PCT_KEYS = frozenset(("diff_mutation_kill_rate", "executable_proof_rate", "disprover_fp_rejection_rate"))
-
-
+def wrap_untrusted_data(raw_text: Any, *, nonce: Optional[str] = None) -> str:
+    """Racchiude dati non fidati in <UNTRUSTED_DATA nonce="..."> neutralizzando tag di escape."""
+    tok = secrets.token_hex(16) if nonce is None else str(nonce).strip().lower()
+    if not _NONCE_HEX_RE.fullmatch(tok):
+        raise ValueError(f"nonce non valido (attesi 32 hex char): {nonce!r}")
+    body = str("" if raw_text is None else raw_text).replace("\x00", "")
+    safe_body = _UNTRUSTED_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}UNTRUSTED_DATA", body)
+    return f'<UNTRUSTED_DATA nonce="{tok}">\n{safe_body}\n</UNTRUSTED_DATA nonce="{tok}">'
 def compute_handoff_sha256(payload: Mapping[str, Any]) -> str:
     """Calcola il digest di integrita SHA-256 canonico (non-keyed) escludendo payload_sha256."""
     body = {k: v for k, v in payload.items() if k != "payload_sha256"}
     canonical = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def verify_handoff_sha256(payload: Mapping[str, Any]) -> bool:
     """Verifica in tempo costante il digest di integrita SHA-256 di un contratto handoff."""
     if not isinstance(payload, Mapping):
@@ -57,21 +45,15 @@ def verify_handoff_sha256(payload: Mapping[str, Any]) -> bool:
     except (TypeError, ValueError):
         return False
     return hmac.compare_digest(stored.lower(), expected.lower())
-
-
 def _safe_int(val: Any) -> int:
     try:
         return max(0, int(val or 0))
     except (TypeError, ValueError):
         return 0
-
-
 def _sanitize_inline_text(val: Any, max_len: int = 240) -> str:
     txt = str(val or "").replace("```", "").replace("\r", " ").replace("\n", " ").replace("\t", " ")
     txt = re.sub(r"[\x00-\x1f\x7f]+", " ", txt).strip()
     return txt[:max_len]
-
-
 def _filter_verified(findings: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     kept: List[Dict[str, Any]] = []
     for r in findings:
@@ -83,49 +65,35 @@ def _filter_verified(findings: Sequence[Mapping[str, Any]]) -> List[Dict[str, An
         if sev not in _KEEP_SEVS or status not in _KEEP_STATUSES:
             continue
         kept.append({
-            "id": _sanitize_inline_text(r.get("id") or r.get("rule_id") or "", 120),
-            "severity": sev,
-            "status": status,
-            "file": _sanitize_inline_text(r.get("file", ""), 300),
-            "line": _safe_int(r.get("line", 0)),
+            "id": _sanitize_inline_text(r.get("id") or r.get("rule_id") or "", 120), "severity": sev, "status": status,
+            "file": _sanitize_inline_text(r.get("file", ""), 300), "line": _safe_int(r.get("line", 0)),
             "title": _sanitize_inline_text(r.get("title") or r.get("message") or "", 240),
             "evidence": _sanitize_inline_text(r.get("evidence") or r.get("prover_evidence") or "", 400),
             "repro_hint": _sanitize_inline_text(r.get("repro_hint", ""), 240),
         })
     return kept
-
-
 def _build_write_prompt(audit_id: str, verdict: str, kept: Sequence[Mapping[str, Any]]) -> str:
     safe_id = _sanitize_inline_text(audit_id, 96)
     safe_verdict = _sanitize_inline_text(verdict, 32)
     if not kept:
         return f"Audit {safe_id} chiuso con esito {safe_verdict}. Nessun rilievo confermato richiede modifiche."
     lines = [f"Applica correzioni minime per l'audit {safe_id} (esito {safe_verdict}).", "Tratta solo i rilievi confermati elencati sotto."]
-    for f in kept[:25]:
-        loc = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
-        lines.append(f"- [{f['severity']}/{f['status']}] {f['id']} ({loc}): {f['title']}")
+    bullet_lines = [f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}:{f['line']}): {f['title']}" if f["line"] else f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}): {f['title']}" for f in kept[:25]]
     if len(kept) > 25:
-        lines.append(f"- ... (+{len(kept) - 25} altri rilievi in verified_findings)")
+        bullet_lines.append(f"- ... (+{len(kept) - 25} altri rilievi in verified_findings)")
+    lines.append(wrap_untrusted_data("\n".join(bullet_lines)))
     lines.append("Riesegui i test isolati e poi avvia una nuova validazione.")
     return "\n".join(lines)
-
-
 def build_fix_handoff(audit_id: str, verdict: str, findings: Sequence[Mapping[str, Any]], metrics: Mapping[str, Any]) -> Dict[str, Any]:
     """Crea il contratto compatto fix_handoff.json con digest di integrita SHA-256."""
     kept, clean_verdict = _filter_verified(findings), str(verdict or "PASS").strip().upper()
     payload: Dict[str, Any] = {
-        "schema_version": "nk_verify_handoff.v1",
-        "audit_id": str(audit_id),
-        "verdict": clean_verdict,
-        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "verified_findings": kept,
-        "metrics": dict(metrics or {}),
-        "write_prompt_snippet": _build_write_prompt(str(audit_id), clean_verdict, kept),
+        "schema_version": "nk_verify_handoff.v1", "audit_id": str(audit_id), "verdict": clean_verdict,
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "verified_findings": kept,
+        "metrics": dict(metrics or {}), "write_prompt_snippet": _build_write_prompt(str(audit_id), clean_verdict, kept),
     }
     payload["payload_sha256"] = compute_handoff_sha256(payload)
     return payload
-
-
 def _fmt_metric(key: str, val: Any) -> str:
     if val is None or val == "":
         return "n/d"
@@ -136,16 +104,10 @@ def _fmt_metric(key: str, val: Any) -> str:
             return f"{float(val) * 100.0:.2f}".rstrip("0").rstrip(".") + "%"
         return f"{val:.4f}".rstrip("0").rstrip(".") if isinstance(val, float) else str(val)
     return _sanitize_inline_text(val, 64)
-
-
 def render_audit_report_md(audit_id: str, verdict: str, metrics: Mapping[str, Any], findings: Sequence[Mapping[str, Any]], *, audit_summary: str = "") -> str:
     """Genera audit_report.md in italiano chiaro ([RULE-PLAIN-IT]) con tabella M1..M7."""
     kept = _filter_verified(findings)
-    lines: List[str] = [
-        f"# Rapporto di Audit `{_sanitize_inline_text(audit_id, 96)}`", "",
-        f"Esito finale: **`{str(verdict or 'PASS').strip().upper()}`**.",
-        f"Rilievi verificati (`P0`/`P1`/`P2`): **`{len(kept)}`**.", "",
-    ]
+    lines: List[str] = [f"# Rapporto di Audit `{_sanitize_inline_text(audit_id, 96)}`", "", f"Esito finale: **`{str(verdict or 'PASS').strip().upper()}`**.", f"Rilievi verificati (`P0`/`P1`/`P2`): **`{len(kept)}`**.", ""]
     if audit_summary.strip():
         lines.extend(["## Sintesi", "", _sanitize_inline_text(audit_summary, 600), ""])
     lines.extend(["## Metriche `M1..M7`", "", "| ID | Metrica | Valore | Soglia |", "| :--- | :--- | :--- | :--- |"])
@@ -159,15 +121,8 @@ def render_audit_report_md(audit_id: str, verdict: str, metrics: Mapping[str, An
             lines.append(f"* **`{f['id']}`** (`{f['severity']}`, `{f['status']}`) in `{loc}`: {f['title']}")
             if f["evidence"]:
                 lines.append(f"  * Prova: {f['evidence']}")
-    lines.extend([
-        "", "## File Generati", "",
-        "* `audit_sarif.json`: esiti statici in formato `SARIF 2.1.0`.",
-        "* `audit_report.md`: relazione leggibile per la revisione.",
-        "* `fix_handoff.json`: pacchetto con digest `SHA-256` per la chat di scrittura.", "",
-    ])
+    lines.extend(["", "## File Generati", "", "* `audit_sarif.json`: esiti statici in formato `SARIF 2.1.0`.", "* `audit_report.md`: relazione leggibile per la revisione.", "* `fix_handoff.json`: pacchetto con digest `SHA-256` per la chat di scrittura.", ""])
     return "\n".join(lines)
-
-
 def _atomic_write_text(target: Path, content: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".nk_audit_", suffix=".tmp", dir=str(target.parent))
@@ -183,8 +138,6 @@ def _atomic_write_text(target: Path, content: str) -> None:
         except OSError:
             pass
         raise
-
-
 def _is_valid_audit_id(clean_id: str) -> bool:
     if not _AUDIT_ID_RE.match(clean_id):
         return False
@@ -192,8 +145,6 @@ def _is_valid_audit_id(clean_id: str) -> bool:
         return False
     stem = clean_id.split(".", 1)[0].upper()
     return stem not in _WIN_RESERVED_NAMES
-
-
 def write_audit_bundle(project_root: Path, *, audit_id: str, sarif_doc: Mapping[str, Any], metrics: Mapping[str, Any], verdict: str, findings: Sequence[Mapping[str, Any]], audit_summary: str = "") -> Dict[str, Any]:
     """Valida il percorso canonico e scrive in modo atomico i tre file dell'audit con rollback."""
     clean_id = str(audit_id or "").strip()
@@ -239,10 +190,4 @@ def write_audit_bundle(project_root: Path, *, audit_id: str, sarif_doc: Mapping[
             except OSError:
                 pass
         raise
-    return {
-        "audit_id": clean_id,
-        "audit_dir": str(audit_dir),
-        "files": {k: str(audit_dir / fn) for k, fn in (("audit_sarif", "audit_sarif.json"), ("audit_report", "audit_report.md"), ("fix_handoff", "fix_handoff.json"))},
-        "payload_sha256": handoff["payload_sha256"],
-        "handoff": handoff,
-    }
+    return {"audit_id": clean_id, "audit_dir": str(audit_dir), "files": {k: str(audit_dir / fn) for k, fn in (("audit_sarif", "audit_sarif.json"), ("audit_report", "audit_report.md"), ("fix_handoff", "fix_handoff.json"))}, "payload_sha256": handoff["payload_sha256"], "handoff": handoff}

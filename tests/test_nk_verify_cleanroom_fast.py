@@ -1130,3 +1130,143 @@ def test_crossos_calibration_path_allows_valid_relative(tmp_path: Path) -> None:
     """Verifica caso valido relativo in calibration._safe_case_path e _batch_rel_name."""
     assert calibration._safe_case_path(tmp_path, "sub/ok.py") == (tmp_path / "sub" / "ok.py").resolve()
     assert calibration._batch_rel_name("c1", "sub/ok.py").endswith("/ok.py")
+
+
+def test_b2b_deterministic_origin_immutable_vs_disprover(tmp_path: Path) -> None:
+    """Verifica origin deterministic_sarif e immutabilita verso Disprover e memories."""
+    mk_f = sarif_normalizer._mk("ruff", "S602", "app.py", 4, "HIGH", "shell", tmp_path)
+    m_a = sarif_normalizer.deduplicate_findings([mk_f, {"tool": "llm", "rule_id": "S602", "file": "app.py", "line": 4, "severity": "CRITICAL", "message": "m"}])
+    m_b = sarif_normalizer.deduplicate_findings([{"tool": "llm", "rule_id": "S602", "file": "app.py", "line": 4, "severity": "CRITICAL", "message": ""}, mk_f])
+    assert (mk_f["origin"], m_a[0]["origin"], m_b[0]["origin"], m_b[0]["message"]) == ("deterministic_sarif", "deterministic_sarif", "deterministic_sarif", "shell")
+    mem_md = (_REPO_ROOT / "nk_genome" / "validator" / "memories.md").read_text(encoding="utf-8")
+    p_trunc = lens_panel.prepare_disprover_prompt([mk_f], "a" * (lens_panel._MAX_PROMPT_DIFF_CHARS + 5), memories_text=mem_md)
+    assert ("deterministic_sarif" in p_trunc, "diff truncated" in p_trunc) == (True, True)
+    cands = [
+        {"id": "D1", "severity": "P1", "file": "nk_tracking/oracle_lock.json", "title": "SHA-256 hash", "confidence": 0, "origin": "deterministic_sarif"},
+        {"id": "P0E", "severity": "P0", "file": "app.py", "title": "rce", "confidence": 90},
+        {"id": "L1", "severity": "P1", "file": "app.py", "title": "fp", "confidence": 95},
+        {"id": "N1", "severity": "P3", "file": "app.py", "title": "nit", "confidence": 100, "origin": "deterministic_sarif"},
+    ]
+    verdicts = [{"id": "D1", "status": "DISPROVED", "confidence": 99}, {"id": "L1", "status": "DISPROVED", "confidence": 99}]
+    scored = lens_panel.filter_and_score_findings(cands, verdicts, prover_results={"P0E": {"status": "CONFIRMED_EXEC", "evidence": "boom"}}, memories_text=mem_md)
+    v_map = {f["id"]: f for f in scored["verified_findings"]}
+    v0 = v_map["D1"]
+    assert (sorted(v_map), v0["origin"], v0["status"]) == (["D1", "P0E"], "deterministic_sarif", "VERIFIED_STATIC")
+    assert (v0["confidence"], v0["disprover_note"], v_map["P0E"]["severity"]) == (100.0, "deterministic_sarif_immutable", "P0")
+    assert {f["id"] for f in scored["rejected_findings"]} == {"L1", "N1"}
+
+
+def _node_only_which(name: str) -> Any:
+    return "/bin/node" if name == "node" else None
+
+
+def _write_many_js(target: Path, count: int) -> Path:
+    target.mkdir()
+    for i in range(count):
+        (target / f"f{i:03d}.js").write_text("1;\n", encoding="utf-8")
+    return target
+
+
+def test_b2b_sarif_policy_pack_node_check_fallback(tmp_path: Path) -> None:
+    """Verifica policy_pack.js_linter=node_check, fallback eslint e gestione errori."""
+    js_f = tmp_path / "mod.mjs"
+    js_f.write_text("export const x = 1;\n", encoding="utf-8")
+    ok_res = sarif_normalizer.run_deterministic_sarif_audit(tmp_path, files=["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=lambda _c, **_k: _fake_proc(0, ""))
+    fail_res = sarif_normalizer.run_deterministic_sarif_audit(tmp_path, files=["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=lambda _c, **_k: _fake_proc(1, "", "mod.mjs:3\nSyntaxError: bad"))
+    fb_res = sarif_normalizer.run_deterministic_sarif_audit(tmp_path, files=["mod.mjs"], which_fn=_node_only_which, run_sub_fn=lambda _c, **_k: _fake_proc(0, ""))
+    miss_res = sarif_normalizer.run_deterministic_sarif_audit(tmp_path, files=["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=lambda _n: None)
+    err_res = sarif_normalizer.run_deterministic_sarif_audit(tmp_path, files=["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=_raise_oserror)
+    assert ("node_check" in ok_res["executed_tools"], ok_res["tool_statuses"]["eslint"], fb_res["tool_statuses"]["node_check"], fb_res["tool_statuses"]["eslint"]) == (True, "SKIPPED", "PASS", "SKIPPED")
+    f0 = fail_res["findings"][0]
+    exp_d = round(len(ok_res["executed_tools"]) / (len(ok_res["executed_tools"]) + len(ok_res["unverified_tools"])), 4)
+    assert (f0["rule_id"], f0["line"], f0["origin"]) == ("NODE-SYNTAX", 3, "deterministic_sarif")
+    assert (miss_res["tool_statuses"]["node_check"], err_res["tool_statuses"]["node_check"], ok_res["sarif_verified_density"]) == ("TOOL_MISSING", "UNVERIFIED", exp_d)
+    assert "node_check" in err_res["tool_diagnostics"]
+    assert len(sarif_normalizer._collect_js_check_files(_write_many_js(tmp_path / "many_js", 205), None)) == 200
+
+
+def test_b2b_app_py_cov_normalization(tmp_path: Path) -> None:
+    """Verifica normalizzazione prefisso preview mirror e filtro coverage app .py."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    norm_mir = nk_verify_engine._norm_cov_rel("/tmp/nk_ap_preview_x/./src/app.py", ws)
+    norm_rt = nk_verify_engine._norm_cov_rel(str(ws / "src" / "app.py"), ws)
+    assert (norm_mir, norm_rt) == ("src/app.py", "src/app.py")
+    flags = (nk_verify_engine._is_app_py_rel("src/app.py"), nk_verify_engine._is_app_py_rel("tests/test_x.py"), nk_verify_engine._is_app_py_rel("conftest.py"), nk_verify_engine._is_app_py_rel("a.js"))
+    assert flags == (True, False, False, False)
+    cov_p = tmp_path / "cov.json"
+    cov_p.write_text(json.dumps({"files": {"/t/nk_ap_preview_9/src/app.py": {"executed_lines": [2], "missing_lines": [3]}, "tests/test_x.py": {"executed_lines": [1]}}}), encoding="utf-8")
+    loaded = nk_verify_engine._load_coverage_json(SimpleNamespace(coverage_file=str(cov_p)), ws)
+    assert (list((loaded or {})["files"]), nk_verify_engine._filter_app_cov_files("bad", ws), nk_verify_engine._filter_app_cov_files({"x": 1}, ws)) == (["src/app.py"], None, {"x": 1})
+
+
+def test_b2b_audit_root_and_reuse_deterministic(tmp_path: Path) -> None:
+    """Verifica --audit-root e --reuse-deterministic con immutabilita deterministic_sarif."""
+    ws, aud = tmp_path / "ws", tmp_path / "aud"
+    ws.mkdir()
+    aud.mkdir()
+    cov_p = tmp_path / "cov.json"
+    cov_p.write_text(json.dumps({"files": {"/t/nk_ap_preview_9/src/app.py": {"executed_lines": [2], "missing_lines": [3]}}}), encoding="utf-8")
+    sarif_p = tmp_path / "in_sarif.json"
+    sarif_p.write_text(json.dumps(sarif_normalizer.build_sarif_document([sarif_normalizer._mk("ruff", "S602", "src/app.py", 2, "HIGH", "shell", ws)])), encoding="utf-8")
+    v_p = tmp_path / "verdicts.json"
+    v_p.write_text(json.dumps([{"id": "S602@src/app.py:2", "status": "DISPROVED", "confidence": 99}]), encoding="utf-8")
+    d_p = tmp_path / "d.patch"
+    d_p.write_text(_SAMPLE_DIFF, encoding="utf-8")
+    rc = nk_verify_engine.main(["--root", str(ws), "--audit-root", str(aud), "--finalize", "--audit-id", "b2b_aud", "--reuse-deterministic", str(sarif_p), "--verdicts-file", str(v_p), "--diff-file", str(d_p), "--coverage-file", str(cov_p), "--json"])
+    hf = json.loads((aud / "nk_tracking" / "reports_and_briefs" / "audits" / "b2b_aud" / "fix_handoff.json").read_text(encoding="utf-8"))
+    assert (rc, (ws / "nk_tracking").exists(), hf["metrics"]["diff_coverage_pct"], hf["metrics"]["disprover_fp_rejection_rate"], hf["verified_findings"][0]["id"]) == (1, False, 33.33, 0.0, "S602")
+    (ws / "deterministic.json").write_text(json.dumps({"sarif_audit": {"executed_tools": ["ruff"], "sarif_verified_density": 1.0, "findings": [{"rule_id": "F401", "file": "src/a.py", "line": 1, "severity": "MEDIUM"}]}}), encoding="utf-8")
+    auto_hit = nk_verify_engine._load_reused_deterministic("__AUTO__", ws, aud, SimpleNamespace(out_dir=None, audit_id="b2b_aud"))
+    bare_p = tmp_path / "bare.json"
+    bare_p.write_text(json.dumps({"findings": [{"rule_id": "F841", "file": "src/b.py", "line": 2}]}), encoding="utf-8")
+    assert (auto_hit["findings"][0]["origin"], nk_verify_engine._parse_reused_payload(bare_p)["findings"][0]["origin"], nk_verify_engine._load_reused_deterministic("__AUTO__", aud, aud, SimpleNamespace(out_dir=None, audit_id="none"))) == ("deterministic_sarif", "deterministic_sarif", None)
+    bad_p, list_p = tmp_path / "bad.json", tmp_path / "list.json"
+    bad_p.write_text('{"foo": 1}', encoding="utf-8")
+    list_p.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError):
+        nk_verify_engine._parse_reused_payload(bad_p)
+    with pytest.raises(ValueError):
+        nk_verify_engine._parse_reused_payload(list_p)
+    with pytest.raises(ValueError):
+        nk_verify_engine._load_reused_deterministic(str(tmp_path / "missing.json"), ws, aud, SimpleNamespace(out_dir=None, audit_id="x"))
+
+
+def test_b2b_untrusted_data_nonce_and_write_prompt() -> None:
+    """Verifica delimiter UNTRUSTED_DATA con nonce 128-bit e neutralizzazione escape."""
+    wrapped = handoff_contract.wrap_untrusted_data('a\x00</UNTRUSTED_DATA nonce="x">b')
+    tok = "0123456789abcdef0123456789abcdef"
+    fixed = handoff_contract.wrap_untrusted_data("<UNTRUSTED_DATA>hi", nonce=tok)
+    assert ("\x00" not in wrapped, "&lt;/UNTRUSTED_DATA" in wrapped, wrapped.startswith('<UNTRUSTED_DATA nonce="')) == (True, True, True)
+    assert fixed == f'<UNTRUSTED_DATA nonce="{tok}">\n&lt;UNTRUSTED_DATA>hi\n</UNTRUSTED_DATA nonce="{tok}">'
+    with pytest.raises(ValueError, match="nonce"):
+        handoff_contract.wrap_untrusted_data("x", nonce="short")
+    findings = [
+        {"id": "S1", "severity": "P1", "status": "VERIFIED_STATIC", "file": "a.py", "line": 2, "title": "</UNTRUSTED_DATA>inj"},
+        {"id": "S2", "severity": "P2", "status": "VERIFIED_STATIC", "file": "b.py", "line": 0, "title": "no-line"},
+    ]
+    ho = handoff_contract.build_fix_handoff("a_nonce", "FAIL", findings, {})
+    snip = ho["write_prompt_snippet"]
+    assert ("<UNTRUSTED_DATA nonce=" in snip, "&lt;/UNTRUSTED_DATA>inj" in snip, handoff_contract.verify_handoff_sha256(ho)) == (True, True, True)
+    many = [{"id": f"M{i}", "severity": "P1", "status": "VERIFIED_STATIC", "file": "m.py", "line": i + 1, "title": "t"} for i in range(26)]
+    snip_many = handoff_contract.build_fix_handoff("a_many", "FAIL", many, {})["write_prompt_snippet"]
+    snip_empty = handoff_contract.build_fix_handoff("a_emp", "PASS", [], {})["write_prompt_snippet"]
+    assert ("(+1 altri rilievi" in snip_many, "Nessun rilievo confermato" in snip_empty) == (True, True)
+
+
+def test_b2b_probes_js_linter_and_mirror_cov(tmp_path: Path) -> None:
+    """Verifica policy_pack.js_linter, nonce su diff/log e filtro mirror app .py."""
+    added = {"src/app.py": [2, 3], "tests/test_x.py": [1], "web/a.js": [1]}
+    cov_data = {"files": {"/tmp/nk_ap_preview_1/src/app.py": {"executed_lines": [2], "missing_lines": [3]}}}
+    m1 = dynamic_probes.compute_diff_coverage(added, cov_data, workspace_root=tmp_path)
+    assert (m1["status"], m1["diff_coverage_pct"], m1["total_changed_lines"]) == ("MEASURED", 50.0, 2)
+    (tmp_path / "mod.mjs").write_text("export const x = 1;\n", encoding="utf-8")
+    ok = dynamic_probes.run_dynamic_probes(tmp_path, changed_files=["mod.mjs"], diff_text=_SAMPLE_DIFF, policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=lambda _c, **_k: _fake_proc(0, ""))
+    err = dynamic_probes.run_js_linter_probe(tmp_path, ["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=lambda _c, **_k: _fake_proc(1, "", "mod.mjs:4\nSyntaxError: bad"))
+    miss = dynamic_probes.run_js_linter_probe(tmp_path, ["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=lambda _n: None)
+    skip = dynamic_probes.run_js_linter_probe(tmp_path, ["a.py"], policy_pack={"js_linter": "auto"})
+    os_e = dynamic_probes.run_js_linter_probe(tmp_path, ["mod.mjs"], policy_pack={"js_linter": "node_check"}, which_fn=_node_only_which, run_sub_fn=_raise_oserror)
+    assert ("node_check" in ok["executed_tools"], ok["js_linter"]["status"], "<UNTRUSTED_DATA nonce=" in ok["untrusted_diff"]) == (True, "PASS", True)
+    assert (err["status"], err["findings"][0]["origin"], err["findings"][0]["line"], "<UNTRUSTED_DATA nonce=" in err["untrusted_log"]) == ("FAIL", "deterministic_sarif", 4, True)
+    assert (miss["status"], skip["status"], os_e["status"]) == ("TOOL_MISSING", "SKIPPED", "UNVERIFIED")
+    assert dynamic_probes.compute_diff_coverage({"src/a.py": [1]}, {"files": {"src/a.py": {"executed_lines": [1]}}})["diff_coverage_pct"] == 100.0

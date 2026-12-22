@@ -607,3 +607,20 @@ def test_ws5_fast_posix_env_prefixes_and_appdata_scope(tmp_path: Path) -> None:
     xdg_s.mkdir()
     sc_xdg = hg._is_appdata_nk_hub_scope(str(xdg_s), "nk_hub/k", env={"XDG_DATA_HOME": str(xdg_s)})
     assert (hg._is_appdata_nk_hub_scope(str(tmp_path / "safe"), "scripts/a.py"), hg._is_appdata_nk_hub_scope("C:/u/.local/share", "nk_hub/k"), sc_xdg) == (False, True, True)
+
+
+def test_ap_v22_workflow_tcb_override_and_fast_local_fanout(ws5_3lane_repo: Path) -> None:
+    """[C-082] Verifica _workflow_precheck_deny e active+delta>1 FAST_LOCAL in orchestration_gate."""
+    from _internal.nk_hook_gate import orch_tree_state as ots, orchestration_gate as og
+
+    assert og._workflow_precheck_deny({"Args": {"zipapp_path": "x"}})["reason_code"] == "WORKFLOW_TCB_OVERRIDE_DENIED"
+    assert og._workflow_precheck_deny({"args": {"expected_sha256": "y"}})["reason_code"] == "WORKFLOW_TCB_OVERRIDE_DENIED"
+    assert (og._workflow_precheck_deny({"Args": {"op": "ping"}}), og._workflow_precheck_deny({"Args": "bad"})) == (None, None)
+    hk_dir = Path(os.environ["NK_HOOKS_TEMP_DIR"])
+    hk_dir.mkdir(parents=True, exist_ok=True)
+    (hk_dir / "fastguard_cid_fl22.json").write_text(json.dumps({"active_execution_lane": "FAST_LOCAL"}), encoding="utf-8")
+    (hk_dir / "fastguard_cid_ro22.json").write_text(json.dumps({"active_execution_lane": "DIRECT_RO"}), encoding="utf-8")
+    ots.update_orch_tree_state(ws5_3lane_repo, active_mode="R3_SWARM", owner_cid="cid_fl22", teamwork_cid="", active_swarm_workers=1)
+    den_fl = og._check_execution_lane_gate("swarm", {"action": "add"}, ws5_3lane_repo, "cid_fl22")
+    den_ro = og._check_execution_lane_gate("run_workflow", {"ScriptPath": ".agents/workflows/autopilot_runner.py"}, ws5_3lane_repo, "cid_ro22")
+    assert (den_fl["reason_code"], den_ro["reason_code"]) == ("ORCH_FAST_LOCAL_FANOUT_DENIED", "ORCH_DIRECT_RO_MUTATION_DENIED")

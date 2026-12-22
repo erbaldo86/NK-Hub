@@ -27,6 +27,8 @@ data/
 nk_diagnostics/
 nk_tracking/reports/
 nk_tracking/reports_and_briefs/MORNING_REPORT_*.md
+nk_tracking/reports_and_briefs/autopilot/
+nk_tracking/reports_and_briefs/audits/
 nk_tracking/tensor_sessions/
 nk_tracking/sessions/
 nk_tracking/commit_train/

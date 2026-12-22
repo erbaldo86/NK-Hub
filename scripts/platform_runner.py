@@ -238,6 +238,13 @@ def _dispatch_submode_cli(args: Any) -> Optional[int]:
     return None
 
 
+def _cleanup_overlay_mirror_parent(mirror_parent: Path, rmtree_fn: Any) -> None:
+    from _internal.nk_common.io import is_reparse_entry
+
+    if not is_reparse_entry(mirror_parent) and not mirror_parent.is_symlink():
+        rmtree_fn(mirror_parent)
+
+
 def _run_command_cli(args: Any, parser: Any) -> int:
     if not args.cmd:
         parser.error("--cmd e' obbligatorio quando --pytest-isolated non e' attivo.")
@@ -250,7 +257,7 @@ def _run_command_cli(args: Any, parser: Any) -> int:
         try:
             rc, stdout, stderr = safe_subprocess_run(cmd=args.cmd, cwd=mirror_dir, timeout=args.timeout, capture=not args.no_capture, env=ov_env)
         finally:
-            safe_rmtree(mirror_dir.parent)
+            _cleanup_overlay_mirror_parent(mirror_dir.parent, safe_rmtree)
     else:
         rc, stdout, stderr = safe_subprocess_run(cmd=args.cmd, cwd=args.cwd, timeout=args.timeout, capture=not args.no_capture)
     if stdout:

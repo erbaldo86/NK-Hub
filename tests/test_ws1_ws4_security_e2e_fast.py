@@ -389,6 +389,7 @@ def test_w55_tcb_closure_gov_lock_fail_closed_and_strict_json(tmp_path: Path) ->
         "scripts/_internal/quality_baseline_manager/ratchet_core.py",
         "scripts/_internal/nk_night_queue/__init__.py",
         "scripts/_internal/nk_janitor/__init__.py",
+        ".agents/workflows/autopilot_runner.py",
     ]
     cls_res = classify_staging_tier(_HUB_ROOT, tcb_subs)
     assert cls_res["effective_tier"] == "TIER_C" and len(cls_res["tier_c_paths"]) == len(tcb_subs) and not cls_res["tier_b_paths"]
@@ -411,3 +412,217 @@ def test_w55_tcb_closure_gov_lock_fail_closed_and_strict_json(tmp_path: Path) ->
 
     import nk_sovereign_mcp as smcp
     assert set(smcp._EXTRA_TCB_REPO_FILES) == set(gs.GOV_LOCK_EXTRA_REPO_FILES)
+    assert "../.agents/workflows/autopilot_runner.py" in smcp._EXTRA_TCB_REPO_FILES
+    assert "../.agents/workflows/autopilot_runner.py" in gs.GOV_LOCK_EXTRA_REPO_FILES
+    assert gs.is_extra_governance_tcb_rel("../.agents/workflows/autopilot_runner.py") is True
+    assert gs.is_extra_governance_tcb_rel(r"..\.agents\workflows\autopilot_runner.py") is True
+    assert (gs.is_extra_governance_tcb_rel(""), gs.is_extra_governance_tcb_rel("../.agents/workflows/unknown.py")) == (False, False)
+
+
+def _load_autopilot_runner_mod(tmp_path: Path) -> Any:
+    import importlib.util
+
+    runner_p = _HUB_ROOT / ".agents" / "workflows" / "autopilot_runner.py"
+    head = runner_p.read_text(encoding="utf-8").split('\nif "args" in dir() and "agent" in dir():', 1)[0] + "\n"
+    mod_p = tmp_path / "_autopilot_runner_mod.py"
+    mod_p.write_text(head, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("b2c_autopilot_runner", mod_p)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_b2c_autopilot_runner_zipapp_and_handshake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[Batch 2C] Verifica LOC <= 160, SHA-256 zipapp, reparse e handshake 2.1 del runner."""
+    import errno, io
+    from types import SimpleNamespace
+
+    mod = _load_autopilot_runner_mod(tmp_path)
+    loc = len((_HUB_ROOT / ".agents" / "workflows" / "autopilot_runner.py").read_text(encoding="utf-8").splitlines())
+    fake_z = tmp_path / "fake.pyz"
+    fake_z.write_bytes(b"zipapp-bytes")
+    good_sha = hashlib.sha256(b"zipapp-bytes").hexdigest()
+    assert (loc <= 160, mod.REQUIRED_PROTOCOL_VERSION, mod.CORE_ZIPAPP_SHA256) == (True, "2.1", "fcabf53e31f39aa0823610332ee67397c606a3e076cdf34dc01e13711f61bed7")
+    assert (mod._verify_zipapp(fake_z, good_sha), mod._is_reparse(fake_z), mod._is_reparse(tmp_path / "missing.pyz")) == (fake_z.resolve(), False, False)
+    assert mod._has_reparse_chain(tmp_path / "missing.pyz") is False
+    monkeypatch.setattr(mod.os, "lstat", lambda _p: (_ for _ in ()).throw(PermissionError(errno.EACCES, "denied")))
+    rep_err = mod._is_reparse(fake_z)
+    monkeypatch.setattr(mod.os, "lstat", lambda _p: (_ for _ in ()).throw(OSError(errno.ENOENT, "missing")))
+    rep_enoent = mod._is_reparse(fake_z)
+    monkeypatch.undo()
+    assert (rep_err, rep_enoent) == (True, False)
+    with pytest.raises(RuntimeError, match="SHA256_MISMATCH"):
+        mod._verify_zipapp(fake_z, "0" * 64)
+    tok_ok = "a" * 64
+    p_ok = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(json.dumps({"event": "hello", "protocol_version": "2.1", "capability_token": tok_ok, "run_id": "r1"}) + "\n" + json.dumps({"ok": True}) + "\n"))
+    p_bad_ver = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(json.dumps({"event": "hello", "protocol_version": "1.0", "capability_token": tok_ok}) + "\n"))
+    p_bad_tok = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(json.dumps({"event": "hello", "protocol_version": "2.1", "capability_token": "short"}) + "\n"))
+    assert mod._handshake(p_ok) == (tok_ok, "r1")
+    with pytest.raises(RuntimeError, match="PROTOCOL_VERSION_MISMATCH"):
+        mod._handshake(p_bad_ver)
+    with pytest.raises(RuntimeError, match="TOKEN_INVALID"):
+        mod._handshake(p_bad_tok)
+
+
+def test_b2c_autopilot_runner_guarded_agent_and_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[Batch 2C] Verifica _run_agent_guarded, forwarding host_cid e round-trip sidecar del runner."""
+    import asyncio, io
+    from types import SimpleNamespace
+
+    mod = _load_autopilot_runner_mod(tmp_path)
+    seen: list[dict[str, object]] = []
+
+    async def _ok_agent(**kw: object) -> dict[str, object]:
+        seen.append(dict(kw))
+        return {"summary": "done"}
+
+    async def _slow_agent(**_kw: object) -> dict[str, object]:
+        await asyncio.sleep(0.5)
+        return {"status": "OK"}
+
+    async def _fail_agent(**_kw: object) -> dict[str, object]:
+        raise RuntimeError("boom")
+
+    r_ok = asyncio.run(mod._run_agent_guarded(_ok_agent, {"stage": "auditor", "lane_id": "l1", "timeout_sec": 2, "prompt_capsule": "p"}, conv_id="c1", step_index=3))
+    r_to = asyncio.run(mod._run_agent_guarded(_slow_agent, {"stage": "builder", "lane_id": "l2", "timeout_sec": 0.05}, conv_id="c1", step_index=4))
+    r_er = asyncio.run(mod._run_agent_guarded(_fail_agent, {"stage": "fixer", "lane_id": "l3", "timeout_sec": 2}, conv_id="c1", step_index=5))
+    assert (r_ok["status"], r_ok["conversation_id"], r_ok["step_index"], seen[0]["model"], seen[0]["workspace"]) == ("OK", "c1", 3, "inherit", "inherit")
+    assert (r_to["status"], r_to["lane_id"]) == ("AGENT_TIMEOUT", "l2")
+    assert (r_er["status"], "RuntimeError:boom" in r_er["error"]) == ("ERROR", True)
+
+    fake_z, tok, pyc_d = tmp_path / "ap.pyz", "b" * 64, tmp_path / "pyc"
+    fake_z.write_bytes(b"ok")
+    pyc_d.mkdir()
+    out_lines = [
+        {"event": "hello", "protocol_version": "2.1", "capability_token": tok, "run_id": "r9"},
+        {"ok": True},
+        {"event": "stage_request", "call_id": "c9", "stage": "builder", "lane_id": "l9", "timeout_sec": 2},
+        {"ok": True, "done": True},
+    ]
+    fake_in = io.StringIO()
+    fake_proc = SimpleNamespace(stdin=fake_in, stdout=io.StringIO("\n".join(json.dumps(x) for x in out_lines) + "\n"), terminate=lambda: None, wait=lambda timeout=5: 0, kill=lambda: None)
+    monkeypatch.setattr(mod, "_spawn_sidecar", lambda *_a, **_k: (fake_proc, pyc_d))
+    final_msg = asyncio.run(mod.run_autopilot(
+        {"zipapp_path": str(tmp_path / "evil.pyz"), "expected_sha256": "f" * 64, "workspace": str(tmp_path), "op": "run_dag", "dry_run": True},
+        agent_fn=_ok_agent, conv_id="cid9", step_index=0, _zipapp_path=fake_z, _expected_sha256=hashlib.sha256(b"ok").hexdigest(),
+    ))
+    sent = [json.loads(ln) for ln in fake_in.getvalue().splitlines() if ln.strip()]
+    assert final_msg["done"] is True
+    assert (sent[1]["host_cid"], sent[2]["id"], sent[2]["result"]["step_index"], sent[2]["result"]["conversation_id"]) == ("cid9", 101, 1, "cid9")
+
+
+def _audit_runner_ast_safety(runner_p: Path) -> tuple[bool, bool]:
+    import ast
+
+    tree = ast.parse(runner_p.read_text(encoding="utf-8"), filename=str(runner_p))
+    bad_calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and (
+            (isinstance(n.func, ast.Name) and n.func.id in ("globals", "locals", "vars"))
+            or (isinstance(n.func, ast.Attribute) and n.func.attr == "run" and isinstance(n.func.value, ast.Name) and n.func.value.id == "asyncio")
+        )
+    ]
+    tl_if = [n for n in tree.body if isinstance(n, ast.If)]
+    has_tl_await = any(
+        isinstance(c, ast.Await) and isinstance(c.value, ast.Call) and isinstance(c.value.func, ast.Name) and c.value.func.id == "run_autopilot"
+        for c in ast.walk(tl_if[-1])
+    )
+    return (not bad_calls), has_tl_await
+
+
+def test_b2c_autopilot_runner_tcb_pin_stderr_and_await(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """[Batch 2C] Verifica pinning TCB frozen, stderr su file (no PIPE) e top-level await via AST."""
+    import asyncio, subprocess
+    from types import SimpleNamespace
+
+    mod = _load_autopilot_runner_mod(tmp_path)
+    fake_z = tmp_path / "ap.pyz"
+    fake_z.write_bytes(b"ok")
+    monkeypatch.setattr(mod, "DEFAULT_ZIPAPP_PATH", tmp_path / "missing_default.pyz")
+    with pytest.raises(RuntimeError, match="AUTOPILOT_ZIPAPP_INVALID"):
+        asyncio.run(mod.run_autopilot({"zipapp_path": str(fake_z), "expected_sha256": hashlib.sha256(b"ok").hexdigest()}))
+
+    captured_kw: dict[str, object] = {}
+    with monkeypatch.context() as mp:
+        mp.setattr(mod.subprocess, "Popen", lambda _cmd, **kw: (captured_kw.update(kw), SimpleNamespace())[1])
+        _sp, sp_dir = mod._spawn_sidecar(fake_z, tmp_path)
+    try:
+        assert captured_kw.get("stderr") is not subprocess.PIPE and (sp_dir / "sidecar_stderr.log").is_file()
+    finally:
+        mod.shutil.rmtree(sp_dir, ignore_errors=True)
+
+    assert _audit_runner_ast_safety(_HUB_ROOT / ".agents" / "workflows" / "autopilot_runner.py") == (True, True)
+
+    async def _run_inside_active_loop() -> str:
+        try:
+            await mod.run_autopilot({"workspace": str(tmp_path), "op": "ping"}, conv_id="cw1", step_index=2)
+        except RuntimeError as exc:
+            return str(exc)
+        return ""
+
+    err_msg = asyncio.run(_run_inside_active_loop())
+    assert "AUTOPILOT_ZIPAPP_INVALID" in err_msg and "event loop" not in err_msg.lower()
+    assert mod._build_sidecar_request({"op": "run_dag", "dry_run": True, "plan_ids": ["P1"], "ignored": 9}, "a" * 64, host_cid="cidX") == {"id": 2, "op": "run_dag", "token": "a" * 64, "dry_run": True, "plan_ids": ["P1"], "host_cid": "cidX"}
+    assert mod._normalize_stage_res("ok", "c", 1, "l")["status"] == "OK"
+
+
+def test_ap_v22_remediation_b01_b02_m02_m04_regressions(tmp_path: Path) -> None:
+    """[AP-v2.2] Verifica --cov-json-out hook, workflow TCB override deny, DIRECT_RO run_workflow deny e SARIF empty/reparse."""
+    from types import SimpleNamespace
+    from _internal.nk_hook_gate import constants as hg_c, orchestration_gate as og, write_gate as wg
+    import nk_verify_engine as nve
+
+    # B-02: --cov-json-out is in _OUTPUT_FLAG_NAMES and blocks writes outside TEMP
+    assert "--cov-json-out" in hg_c._OUTPUT_FLAG_NAMES
+    repo = FakeWorkspaceBuilder.make_hub(tmp_path / "hub_ap22")
+    (repo / "scripts" / "platform_runner.py").write_text("# stub\n", encoding="utf-8")
+    bad_cmd = 'python -B -u scripts/platform_runner.py --pytest-isolated --cov-json-out scripts/evil.json'
+    ok_cmd = r'python -B -u scripts/platform_runner.py --pytest-isolated --cov-json-out %TEMP%\ok_cov.json'
+    assert wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}, project_root=repo).get("decision") == "deny"
+    assert wg.evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": ok_cmd}}, project_root=repo).get("decision") == "allow"
+
+    # B-01: _gate_run_workflow denies runtime override of zipapp_path / expected_sha256
+    for bad_key in ("zipapp_path", "expected_sha256"):
+        res_ov = og._gate_run_workflow({"ScriptPath": ".agents/workflows/autopilot_runner.py", "Args": {bad_key: "x"}}, repo)
+        assert res_ov.get("reason_code") == "WORKFLOW_TCB_OVERRIDE_DENIED"
+
+    # M-04: DIRECT_RO denies run_workflow
+    hooks_d = Path(os.environ["NK_HOOKS_TEMP_DIR"])
+    hooks_d.mkdir(parents=True, exist_ok=True)
+    (hooks_d / "fastguard_cid_ro_wf.json").write_text(json.dumps({"active_execution_lane": "DIRECT_RO", "compaction_epoch": 0}), encoding="utf-8")
+    res_ro = og._check_execution_lane_gate("run_workflow", {"ScriptPath": ".agents/workflows/autopilot_runner.py"}, repo, "cid_ro_wf")
+    assert res_ro is not None and res_ro.get("reason_code") == "ORCH_DIRECT_RO_MUTATION_DENIED"
+
+    # M-02: empty SARIF runs -> UNVERIFIED, and __AUTO__ rejects reparse ancestor directory
+    empty_audit = nve._sarif_doc_to_audit({"runs": []})
+    assert (empty_audit["executed_tools"], empty_audit["sarif_verified_density"]) == ([], 0.0)
+    assert nve._resolve_final_verdict([], empty_audit) == "UNVERIFIED"
+    real_dir, junc_dir = tmp_path / "real_sarif", tmp_path / "junc_sarif"
+    real_dir.mkdir()
+    (real_dir / "deterministic.json").write_text(json.dumps({"runs": [{"results": []}]}), encoding="utf-8")
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(real_dir), str(junc_dir))
+    else:
+        junc_dir.symlink_to(real_dir, target_is_directory=True)
+    try:
+        hit = nve._load_reused_deterministic("__AUTO__", junc_dir, junc_dir, SimpleNamespace(out_dir=None, audit_id="x"))
+        assert hit is None
+    finally:
+        os.rmdir(junc_dir) if sys.platform == "win32" else os.unlink(junc_dir)
+
+
+def test_b2c_lane_register_and_refresh_default_claim_ttl_120s(tmp_path: Path) -> None:
+    """[Batch 2C] Verifica che lane-register e refresh usino _MAX_CLAIM_TTL_SEC (120s) come default."""
+    from _internal.nk_common import lane_leases as ll, lane_registry as lr
+
+    assert ll._build_claim_refresh_kwargs({}, "sec")["claim_ttl_sec"] == lr._MAX_CLAIM_TTL_SEC
+    repo = tmp_path / "repo_ttl"
+    (repo / "scripts").mkdir(parents=True)
+    reg = ll.run_tensor_lane_step(
+        "lane-register", repo, "l_ttl_120",
+        {"owner_cid": "cid_o", "declared_write_set": ["scripts/a.py"], "base_repo_seq": 0},
+    )
+    assert pytest.approx(reg["record"]["claim_expires_at"] - reg["record"]["created_at"], abs=0.01) == lr._MAX_CLAIM_TTL_SEC
+    lr.release_lane(repo, "l_ttl_120", "cid_o")

@@ -722,6 +722,30 @@ def _deny_cabina_control_plane_ro(cand: Path, project_root: Path, *, raw_target:
     return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
 
 
+def _is_any_cabina_path(cand: Path, project_root: Path) -> bool:
+    """True se cand ricade in NK_Cabina (workspace Cabina corrente o sibling <parent_hub>/NK_Cabina)."""
+    cand_c = _canonical_path(cand)
+    if _is_cabina_workspace_root(project_root):
+        root_c = _canonical_path(project_root)
+        if cand_c == root_c or root_c in cand_c.parents:
+            return True
+    cab_dir = _canonical_path(_resolve_effective_hub_root(project_root).parent / "NK_Cabina")
+    if cand_c == cab_dir or cab_dir in cand_c.parents:
+        return True
+    return any(p.lower().rstrip(". ") == "nk_cabina" for p in cand_c.parts)
+
+
+def _deny_leaf_cabina_write(cand: Path, project_root: Path, *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
+    """Blocca scritture su NK_Cabina/* esclusivamente quando is_leaf=True (sub-agenti foglia)."""
+    if is_leaf and _is_any_cabina_path(cand, project_root):
+        return {
+            "decision": "deny",
+            "reason_code": "LEAF_CABINA_WRITE_DENIED",
+            "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
+        }
+    return None
+
+
 def _check_redir_base_blocks(cand: Path, project_root: Path, *, strict_external: bool = False, conv_id: str = "", raw_target: str = "") -> Optional[Dict[str, Any]]:
     from _internal.nk_hook_gate.turbo_policy_guard import is_out_of_workspace_write_denied
     if _is_nk_proget_online_target(cand):

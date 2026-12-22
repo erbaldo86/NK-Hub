@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from pathlib import Path as _RuntimePath
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET
+from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET, is_leaf_subagent_payload
 from _internal.nk_hook_gate.constants import (
     _PROTECTED_PROJECT_SEGMENTS, _UNSTAGE_CODE_DIR_CMD_RE,
     _WORKSPACE_ROOT, has_win32_2pc_promote_tokens, pre_command_gate,
@@ -15,7 +16,7 @@ from _internal.nk_hook_gate.constants import (
 from _internal.nk_hook_gate.json_io import _extract_args_dict, _extract_first_section, _extract_historical_headers, _extract_tool_identity, _has_unsafe_readonly_args
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_external_project,
-    _deny_local_appdata_nk, _deny_online_readonly,
+    _deny_leaf_cabina_write, _deny_local_appdata_nk, _deny_online_readonly,
     _is_cabina_data_subpath, _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
     _is_nt_device_namespace, _is_protected_local_appdata_nk_path, _is_valid_staging_path,
     _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
@@ -84,6 +85,22 @@ _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
 _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
+_AUTOPILOT_CORE_REF_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])autopilot_core(?:\.pyz|\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
+_AUTOPILOT_CORE_RO_VERBS = frozenset((
+    "get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep",
+    "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum",
+))
+_AUTOPILOT_CORE_DENY_RES: Dict[str, Any] = {
+    "decision": "deny",
+    "reason_code": "AUTOPILOT_CORE_SHELL_DENIED",
+    "reason": "Direct shell execution of autopilot_core/autopilot_core.pyz is forbidden; launch only via TCB-sealed autopilot_runner.py.",
+}
+_LEAF_CABINA_DENY_RES: Dict[str, Any] = {
+    "decision": "deny",
+    "reason_code": "LEAF_CABINA_WRITE_DENIED",
+    "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
+}
+_PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 
 
 def _first_nonempty_str(args: Dict[str, Any], keys: Tuple[str, ...]) -> str:
@@ -120,6 +137,64 @@ def _extract_promote_root_candidates(words: List[str], project_root: Path) -> Li
     if explicit_roots:
         return list(dict.fromkeys(explicit_roots))
     return list(dict.fromkeys([_resolve_effective_hub_root(project_root), _canonical_path(project_root)]))
+
+
+def _is_ro_autopilot_core_seg(seg: str) -> bool:
+    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
+    from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
+
+    if ">" in seg or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
+        return False
+    words = [u for _, u, _ in toks]
+    if not words or words[0] == "&":
+        return False
+    return _norm_cmd_verb(words[0]) in _AUTOPILOT_CORE_RO_VERBS
+
+
+def _check_autopilot_core_shell_deny(cmd_deobf: str) -> Dict[str, Any]:
+    """Blocca l'esecuzione shell diretta di autopilot_core / autopilot_core.pyz (fail-closed, solo verb RO ammessi)."""
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
+
+    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
+        for seg in _split_shell_segments(cand) or [cand]:
+            if _AUTOPILOT_CORE_REF_RE.search(seg) and not _is_ro_autopilot_core_seg(seg):
+                return dict(_AUTOPILOT_CORE_DENY_RES)
+    return {}
+
+
+def _seg_executes_cabina_script(seg: str) -> bool:
+    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
+    from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
+
+    if not (toks := _tokenize_shell_tokens(seg)):
+        return False
+    words = [u for _, u, _ in toks]
+    first_idx = 1 if words and words[0] == "&" else 0
+    if first_idx >= len(words):
+        return False
+    head = words[first_idx].replace("\\", "/").lower()
+    if head.endswith("cabina.py"):
+        return True
+    if _norm_cmd_verb(words[first_idx]) in _PY_EXEC_VERBS:
+        return any(w.replace("\\", "/").lower().endswith("cabina.py") for w in words[first_idx + 1 :])
+    return False
+
+
+def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *, is_leaf: bool = False) -> Dict[str, Any]:
+    """Blocca scritture shell o invocazioni cabina.py su NK_Cabina/* solo per sub-agenti foglia."""
+    if not is_leaf:
+        return {}
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments
+    from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator
+
+    for seg in _split_shell_segments(cmd) or [cmd]:
+        for t_cand in _extract_candidate_write_targets(seg, project_root):
+            if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, project_root), project_root, is_leaf=True):
+                return den
+        mentions_cab = "nk_cabina" in seg.replace("\\", "/").lower() or _is_cabina_workspace_root(project_root)
+        if mentions_cab and (_has_cmd_write_indicator(seg, project_root, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
+            return dict(_LEAF_CABINA_DENY_RES)
+    return {}
 
 
 def _is_pure_consolidate_merge_only_cmd(cmd_deobf: str) -> bool:
@@ -325,9 +400,11 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
 
 
 def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "") -> Dict[str, Any]:
-    """Esegue pre_command_gate, CLI conv_id/ownership e Tensor-RSI promote gate."""
+    """Esegue pre_command_gate, blocco autopilot_core, CLI conv_id/ownership e Tensor-RSI promote gate."""
     if hallucinated_res := pre_command_gate(cmd_deobf):
         return hallucinated_res
+    if ap_res := _check_autopilot_core_shell_deny(cmd_deobf):
+        return ap_res
     from _internal.nk_hook_gate.lane_write_guard import check_cli_conv_id_and_lane_ownership
 
     if cli_res := check_cli_conv_id_and_lane_ownership(cmd_deobf, project_root, conv_id, _extract_promote_root_candidates):
@@ -341,7 +418,7 @@ def _is_protected_unstaged_direct_target(cand: Path, cand_parts_low: List[str]) 
 
 
 def _seg_has_unauthorized_write(seg: str, project_root: Path, conv_id: str = "") -> bool:
-    """Valuta un singolo segmento shell contro scritture non autorizzate fuori da .staging/."""
+    """Valuta un singolo segmento shell isolatamente consentendo cloni git isolati in %TEMP%."""
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator, _has_unstaged_temp_script_targeting_protected, _is_authorized_script_invocation
 
     if _is_safe_temp_git_segment(seg, project_root):
@@ -363,8 +440,10 @@ def _has_unauthorized_shell_write(cmd: str, project_root: Path, conv_id: str = "
     return any(_seg_has_unauthorized_write(seg, project_root, conv_id=conv_id) for seg in (_split_shell_segments(cmd) or [cmd]))
 
 
-def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str, cmd_deobf: str = "") -> Dict[str, Any]:
+def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str, cmd_deobf: str = "", *, is_leaf: bool = False) -> Dict[str, Any]:
     """Verifica scritture shell non autorizzate e isolamento cross-lane verso .staging/lanes/."""
+    if leaf_sh := _check_leaf_shell_cabina_write(cmd_deobf or cmd, project_root, conv_id, is_leaf=is_leaf):
+        return leaf_sh
     if _has_unauthorized_shell_write(cmd, project_root, conv_id=conv_id):
         return {"decision": "deny", "reason": "Direct write to src_app/, app/, or tests/ outside .staging/ is blocked; stage and promote via win32_2pc_engine.py."}
     from _internal.nk_hook_gate.lane_write_guard import check_shell_lane_write_authorization
@@ -372,13 +451,15 @@ def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str,
     return check_shell_lane_write_authorization(cmd_deobf or cmd, project_root, conv_id)
 
 
-def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool, *, raw_target: str = "") -> Optional[Dict[str, Any]]:
+def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool, *, raw_target: str = "", is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     if raw_target and _is_nt_device_namespace(raw_target):
         return {"decision": "deny", "reason": "NT device namespace path is forbidden."}
     if _is_nk_proget_online_target(cand):
         return _deny_online_readonly()
     if _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
+    if leaf_cab_den := _deny_leaf_cabina_write(cand, project_root, is_leaf=is_leaf):
+        return leaf_cab_den
     from _internal.nk_hook_gate.turbo_policy_guard import is_nk_hooks_write_target, is_out_of_workspace_write_denied
 
     if is_nk_hooks_write_target(cand):
@@ -392,9 +473,9 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
     return is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external)
 
 
-def _classify_direct_file_write_target(target: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool = False) -> Dict[str, Any]:
+def _classify_direct_file_write_target(target: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool = False, *, is_leaf: bool = False) -> Dict[str, Any]:
     cand = _resolve_target_path(target, project_root)
-    if (pre_den := _check_direct_write_preconditions(cand, project_root, conv_id, strict_external, raw_target=target)) is not None:
+    if (pre_den := _check_direct_write_preconditions(cand, project_root, conv_id, strict_external, raw_target=target, is_leaf=is_leaf)) is not None:
         return pre_den
     cand_parts_low, cand_name_low = [p.lower().rstrip(". ") for p in cand.parts], cand.name.lower().split(":", 1)[0].rstrip(". ")
     base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
@@ -427,19 +508,21 @@ def _check_readonly_fast_gate(tool_name: str, tool_low: str, args: Dict[str, Any
     return {} if (not cli_target and not cli_cmd and not cli_content and not _is_ro_fast_gate_bypassed_args(tool_low, args)) else None
 
 
-def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool) -> Dict[str, Any]:
+def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool, *, is_leaf: bool = False) -> Dict[str, Any]:
     all_targets, has_conflict = _extract_all_write_targets(args, target)
     if has_conflict:
         return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
     for t_item in all_targets:
         if prot_t := _classify_protected_target(t_item, "", project_root, strict_external=strict_external, conv_id=conv_id):
             return prot_t
-        if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external):
+        if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external, is_leaf=is_leaf):
             return tgt_res
     if cmd_low:
+        if leaf_sh := _check_leaf_shell_cabina_write(cmd_deobf or cmd, project_root, conv_id, is_leaf=is_leaf):
+            return leaf_sh
         if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id):
             return prot_c
-        return _check_shell_write_and_lane_gate(cmd, project_root, conv_id, cmd_deobf=cmd_deobf)
+        return _check_shell_write_and_lane_gate(cmd, project_root, conv_id, cmd_deobf=cmd_deobf, is_leaf=is_leaf)
     return {}
 
 
@@ -499,6 +582,7 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
         return night_den
     if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
         return disp_res
+    is_leaf = is_leaf_subagent_payload(payload)
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
@@ -506,7 +590,7 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
         cmd_low = cmd_deobf.replace("\\", "/").lower()
         if pre_res := _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id):
             return pre_res
-    return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external)
+    return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external, is_leaf=is_leaf)
 
 
 def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str = "") -> Dict[str, Any]:
