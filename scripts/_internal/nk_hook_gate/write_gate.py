@@ -42,11 +42,13 @@ else:
 
 if False:  # pragma: no cover: specchio statico export lazy per ast_guard_validator
     from _internal.nk_hook_gate.turbo_policy_guard import (
-        _HARD_DENY_CTX, check_readonly_tool_confidentiality, is_nk_hooks_write_target, is_out_of_workspace_write_denied,
+        _HARD_DENY_CTX, _is_safe_ro_external_cmd, check_readonly_tool_confidentiality,
+        is_nk_hooks_write_target, is_out_of_workspace_write_denied,
     )
 
 _LAZY_WG_EXPORTS: Dict[str, str] = {
     "_HARD_DENY_CTX": "_internal.nk_hook_gate.turbo_policy_guard",
+    "_is_safe_ro_external_cmd": "_internal.nk_hook_gate.turbo_policy_guard",
     "check_readonly_tool_confidentiality": "_internal.nk_hook_gate.turbo_policy_guard",
     "is_nk_hooks_write_target": "_internal.nk_hook_gate.turbo_policy_guard",
     "is_out_of_workspace_write_denied": "_internal.nk_hook_gate.turbo_policy_guard",
@@ -406,8 +408,12 @@ def _seg_has_unauthorized_write(seg: str, project_root: Path, conv_id: str = "")
 
 
 def _has_unauthorized_shell_write(cmd: str, project_root: Path, conv_id: str = "") -> bool:
-    """Valuta ogni segmento shell isolatamente consentendo cloni git isolati in %TEMP%."""
+    """Valuta ogni segmento shell isolatamente consentendo cloni git isolati in %TEMP% e comandi RO esterni."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments
+    from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_external_cmd
+
+    if _is_safe_ro_external_cmd(cmd):
+        return False
     return any(_seg_has_unauthorized_write(seg, project_root, conv_id=conv_id) for seg in (_split_shell_segments(cmd) or [cmd]))
 
 
@@ -552,13 +558,21 @@ def _extract_mcp_night_info(tool_low: str, args: Dict[str, Any]) -> Tuple[str, D
     return raw_mcp_t, (raw_args if isinstance(raw_args, dict) else {})
 
 
+def _resolve_effective_is_leaf(payload: Dict[str, Any], conv_id: str, project_root: Path) -> bool:
+    """Unifica rilevazione leaf subagent payload e stato capsula Autopilot EX-06 verificato."""
+    from _internal.nk_hook_gate.ap_capsule_state import sync_capsule_state_from_pretool
+
+    capsule_active = sync_capsule_state_from_pretool(conv_id, project_root=project_root)
+    return bool(is_leaf_subagent_payload(payload) or capsule_active)
+
+
 def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any], payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str) -> Dict[str, Any]:
     if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
         return pre_den
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
     if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
         return disp_res
-    is_leaf = is_leaf_subagent_payload(payload)
+    is_leaf = _resolve_effective_is_leaf(payload, conv_id, project_root)
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks

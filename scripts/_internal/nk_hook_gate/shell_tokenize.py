@@ -374,8 +374,63 @@ def _consume_single_shell_tok(seg: str, idx: int, n: int) -> Optional[Tuple[int,
     return None if in_q else (idx, (seg[start:idx], "".join(unq), was_quoted))
 
 
+def _step_ps_mode_quoted(seg: str, idx: int, n: int, in_q: str, unq: List[str]) -> Tuple[int, str]:
+    ch = seg[idx]
+    if ch == in_q and idx + 1 < n and seg[idx + 1] == in_q:
+        unq.append(in_q)
+        return idx + 2, in_q
+    if ch == in_q:
+        return idx + 1, ""
+    unq.append(ch)
+    return idx + 1, in_q
+
+
+def _consume_ps_mode_tok(seg: str, idx: int, n: int) -> Optional[Tuple[int, Tuple[str, str, bool]]]:
+    start, unq, was_q, in_q = idx, [], False, ""
+    while idx < n:
+        ch = seg[idx]
+        if in_q:
+            idx, in_q = _step_ps_mode_quoted(seg, idx, n, in_q, unq)
+            continue
+        if ch.isspace():
+            break
+        if ch in ("'", '"'):
+            in_q, was_q, idx = ch, True, idx + 1
+            continue
+        unq.append(ch)
+        idx += 1
+    return None if in_q else (idx, (seg[start:idx], "".join(unq), was_q))
+
+
+def _tokenize_shell_tokens_ps_mode(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
+    """Tokenizza in semantica PowerShell (backslash letterale dentro doppi apici, escape '')."""
+    tokens: List[Tuple[str, str, bool]] = []
+    idx, n = 0, len(seg)
+    while idx < n:
+        while idx < n and seg[idx].isspace():
+            idx += 1
+        if idx >= n:
+            break
+        res = _consume_ps_mode_tok(seg, idx, n)
+        if res is None:
+            return None
+        idx, tok = res
+        tokens.append(tok)
+    return tokens
+
+
+def _try_trailing_bs_ps_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
+    from _internal.nk_hook_gate import _ps_scan_trailing_bs_tokens
+
+    ps_scan = _ps_scan_trailing_bs_tokens(seg)
+    if ps_scan is None:
+        return None
+    ps_mode = _tokenize_shell_tokens_ps_mode(seg)
+    return ps_mode if ps_mode == ps_scan else None
+
+
 def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
-    """Tokenizza una riga shell rispettando quote/here-string, restituendo (raw, unquoted, was_quoted) o None."""
+    """Tokenizza una riga shell rispettando quote/here-string e parita backslash finale Win32."""
     tokens, n, idx = [], len(seg), 0
     while idx < n:
         while idx < n and seg[idx].isspace():
@@ -384,7 +439,7 @@ def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
             break
         tok_res = _consume_single_shell_tok(seg, idx, n)
         if tok_res is None:
-            return None
+            return _try_trailing_bs_ps_tokens(seg)
         idx, tok = tok_res
         tokens.append(tok)
     return tokens

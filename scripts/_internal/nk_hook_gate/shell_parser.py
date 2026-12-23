@@ -32,6 +32,7 @@ _ONLY_MATCHING_O_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep", "
 _RO_SEARCH_ARCHIVE_EXEMPT = frozenset(("select-string", "sls", "rg", "ripgrep", "grep", "egrep", "fgrep", "findstr"))
 _SKIP_VAL_FLAGS_OUTPUT = frozenset(("-pattern", "-path", "-literalpath", "-filter", "-include", "-exclude", "-e", "--regexp", "-g", "--glob"))
 _SKIP_PFX_FLAGS_OUTPUT = ("-pattern:", "-pattern=", "-path:", "-path=", "-literalpath:", "-literalpath=", "--regexp=", "-e=")
+_GIT_LOCAL_VAL_FLAGS = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"))
 _ARCHIVE_VERBS = frozenset(("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive"))
 _ARCHIVE_CMD_SPLIT_RE = re.compile(r"([a-z0-9_.-]+)$", re.IGNORECASE)
 _PY_VERBS_SET = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
@@ -326,6 +327,28 @@ def _parse_flag_eq_or_colon(tok: str, low: str) -> tuple[str, str]:
     return low, ""
 
 
+def _find_git_subcmd_idx(words: List[str], first_idx: int) -> Tuple[str, int]:
+    """Individua (subcommand_lower, subcmd_idx) saltando i flag globali git incluso -C."""
+    idx, n = first_idx + 1, len(words)
+    while idx < n:
+        tok = words[idx]
+        if tok in _GIT_LOCAL_VAL_FLAGS:
+            idx += 2
+        elif tok.startswith("-"):
+            idx += 1
+        else:
+            return tok.lower().rstrip(")}"), idx
+    return "", -1
+
+
+def _is_git_ls_files_o_exempt(words: List[str], first_idx: int, idx: int, tok: str, v0: str) -> bool:
+    """Esenta esattamente -o minuscolo solo dopo il sottocomando git ls-files."""
+    if tok != "-o" or v0 != "git":
+        return False
+    git_sub, git_sub_idx = _find_git_subcmd_idx(words, first_idx)
+    return git_sub == "ls-files" and git_sub_idx >= 0 and idx > git_sub_idx
+
+
 def _handle_lower_o_flag(tok: str, low: str, words: List[str], i: int, n: int, v0: str, is_pytest: bool, is_python: bool, out: List[str]) -> Optional[int]:
     if not ((tok == "-o") if is_python else (low == "-o")):
         return None
@@ -343,8 +366,17 @@ def _handle_lower_o_flag(tok: str, low: str, words: List[str], i: int, n: int, v
     return i + (2 if (i + 1 < n and words[i + 1].strip()) else 1)
 
 
+def _handle_lower_o_or_git_ls(
+    tok: str, low: str, words: List[str], i: int, n: int, v0: str,
+    is_pytest: bool, is_python: bool, out: List[str], first_idx: int,
+) -> Optional[int]:
+    if _is_git_ls_files_o_exempt(words, first_idx, i, tok, v0):
+        return i + 1
+    return _handle_lower_o_flag(tok, low, words, i, n, v0, is_pytest, is_python, out)
+
+
 def _extract_output_flag_targets_segment(seg: str) -> List[str]:
-    """Estrae i target passati ai flag output preservando case-sensitivity di python -O."""
+    """Estrae i target passati ai flag output preservando case-sensitivity di python -O e git ls-files -o."""
     tokens = _tokenize_shell_tokens(seg)
     if not tokens:
         return []
@@ -373,7 +405,7 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
             out.append(_strip_wrapping_quotes(words[i + 1]) if has_nxt else "__empty_redirect__")
             i += 2 if has_nxt else 1
             continue
-        if (nxt_i := _handle_lower_o_flag(tok, low, words, i, n, v0, is_pytest, is_python, out)) is not None:
+        if (nxt_i := _handle_lower_o_or_git_ls(tok, low, words, i, n, v0, is_pytest, is_python, out, first_idx)) is not None:
             i = nxt_i
             continue
         if low.startswith("-o") and len(low) > 2 and v0 not in _ONLY_MATCHING_O_VERBS and not is_pytest and not is_python and (v0 in ("7z", "7za") or "/" in tok[2:] or "\\" in tok[2:]):

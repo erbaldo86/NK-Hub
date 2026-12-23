@@ -16,7 +16,7 @@ from _internal.nk_hook_gate import (  # noqa: F401
 )
 from _internal.nk_hook_gate.ast_alias_guard import (
     _PATH_CLS_NAMES, _collect_string_hints, _get_call_name, _is_gov_key_str, _is_readonly_mode_str, _lower_set, build_with_symtab,
-    check_dangerous_sink_call, check_dunder_escape_attr, check_inline_env_tamper,  # noqa: F401
+    check_csrf_env_read_or_dump, check_dangerous_sink_call, check_dunder_escape_attr, check_inline_env_tamper,  # noqa: F401
     collect_ast_extra_aliases, collect_ast_import_aliases, collect_sink_aliases, collect_sqlite_aliases,
     is_archive_ctor_call, is_benign_str_replace_call, resolve_call_mutation_targets_v4, symtab_binds_open_fn,
 )
@@ -347,6 +347,7 @@ def _check_inline_2pc_import(tree: ast.AST, *, is_cabina: bool = False) -> Optio
 
 
 _ENV_MUT_ATTRS = frozenset(("update", "setdefault", "pop", "popitem", "clear", "refresh", "encodekey", "encodevalue", "decodekey", "decodevalue"))
+_ENV_DUMP_ATTRS = frozenset(("items", "keys", "values", "copy", "__iter__", "__repr__", "__str__"))
 
 
 def _is_blocked_env_key(val: str, is_cabina: bool) -> bool:
@@ -396,7 +397,7 @@ def _node_violates_env_alias(n: ast.AST, os_set: Set[str], env_names: Set[str], 
     if not isinstance(n, ast.Attribute):
         return False
     al = n.attr.lower()
-    if (al in _ENV_MUT_ATTRS or isinstance(n.ctx, (ast.Store, ast.Del))) and _is_env_target_expr(n.value, os_set, env_names):
+    if (al in _ENV_MUT_ATTRS or al in _ENV_DUMP_ATTRS or isinstance(n.ctx, (ast.Store, ast.Del))) and _is_env_target_expr(n.value, os_set, env_names):
         return True
     return al in ("environ", "environb") and isinstance(n.value, ast.Name) and n.value.id.lower() in os_set and id(n) not in ok_env_ids
 
@@ -422,7 +423,12 @@ def _check_env_method_alias_or_clear(tree: ast.AST, os_al: Sequence[str], env_al
 
 
 def _check_inline_pre_ast(tree: ast.AST, os_al: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None, env_al: Sequence[str] = ("environ", "environb"), *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
-    return _check_inline_env_tamper(tree, os_al, symtab=symtab, env_aliases=env_al) or _check_env_method_alias_or_clear(tree, os_al, env_al, is_cabina=is_cabina) or _check_inline_2pc_import(tree, is_cabina=is_cabina)
+    return (
+        check_csrf_env_read_or_dump(tree, os_al, symtab=symtab, env_aliases=env_al, resolve_lits_fn=resolve_ast_literals)
+        or _check_inline_env_tamper(tree, os_al, symtab=symtab, env_aliases=env_al)
+        or _check_env_method_alias_or_clear(tree, os_al, env_al, is_cabina=is_cabina)
+        or _check_inline_2pc_import(tree, is_cabina=is_cabina)
+    )
 
 
 def _call_path_args(node: ast.Call, pos_limit: int, kw_names: Tuple[str, ...]) -> List[ast.AST]:

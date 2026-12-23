@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -16,18 +17,23 @@ from _internal.nk_common.host_adapter import (
 )
 from _internal.nk_hook_gate import _RETRY_WINERRORS, _WORKSPACE_ROOT, _env_flag_takes_value, _is_env_assign_tok, _is_safe_conv_id, _is_shell_meta_tok  # noqa: F401
 from _internal.nk_hook_gate.constants import (  # noqa: F401
-    _CMD_DELETE_VERBS, _CRITICAL_WS_DELETE_DIRS, _CRITICAL_WS_DELETE_FILES, _D4_LOCK_NAMES, _D4_SENSITIVE_PARTS,
+    _CMD_DELETE_VERBS, _CMD_WORD_WRITE_RE, _CRITICAL_WS_DELETE_DIRS, _CRITICAL_WS_DELETE_FILES, _D4_LOCK_NAMES, _D4_SENSITIVE_PARTS,
     _D4_SENSITIVE_PATH_RE, _DANGEROUS_GIT_CFG_KEYS, _DANGEROUS_GIT_CFG_PREFIXES, _DELETE_VERBS, _DEPLOY_VERBS,
+    _DESTRUCTIVE_GIT_RE, _DYNAMIC_PS_EXEC_RE,
     _ENV_ASSIGN_RE, _ENV_EXPAND_RE, _ENV_WRAPPER_VAL_FLAGS, _EXFIL_VERBS, _FILTER_SENSITIVE_HINTS,
     _GEMINI_CONFIG_RE, _GIT_BLOCKED_GLOBAL_FLAGS, _GIT_BLOCKED_GLOBAL_PREFIXES, _GIT_CFG_MUT_FLAGS,
-    _GIT_CFG_RO_FLAGS, _GIT_CFG_VAL_FLAGS, _GIT_VAL_FLAGS, _HOLDOUT_PATH_RE, _QUERY_PATH_HINT_RE,
+    _GIT_CFG_RO_FLAGS, _GIT_CFG_VAL_FLAGS, _GIT_VAL_FLAGS, _HOLDOUT_PATH_RE, _PS_CALL_WRITE_RE, _QUERY_PATH_HINT_RE,
     _RO_BUILTIN_SKILL_TOOLS, _RO_FILTER_KEYS, _RO_PATH_KEYS, _RO_QUERY_KEYS, _SYSTEM_WIN_TOP_DIRS,
     _expand_sensitive_path, _is_brain_subpath_allowed, _is_teamwork_subpath_allowed, _lookup_env_placeholder,
     _lookup_home_or_la, _strip_quotes, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
     is_ro_gemini_allowlisted_str,
 )
+
+
 def _record_hard_deny_event(*_args: Any, **_kwargs: Any) -> None:
     return None
+
+
 from _internal.nk_hook_gate.json_io import _get_hooks_temp_dir_str, _is_path_reparse_point, _is_path_reparse_str, _log_shadow_decision, _resolve_conv_id  # noqa: F401
 from _internal.nk_hook_gate.orch_tree_state import (  # noqa: F401
     _is_brain_logs_subpath, _is_valid_subagent_sender_line, _read_subagent_head_bytes, _verify_parent_brain_provenance,
@@ -38,6 +44,47 @@ from _internal.nk_hook_gate.path_safety import (  # noqa: F401
 )
 
 _HARD_DENY_CTX: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("nk_hard_deny_ctx", default=None)
+
+_CSRF_ENV_TOKEN_RE = re.compile(r"\bantigravity_csrf_token\b", re.IGNORECASE)
+_LS_ADDR_PAT = r"ANTIGRAVITY_LS_ADDRESS"
+_LS_ADDR_ENV_PROV = r"(?:(?<!\$)(?<!\$\{)\bEnv:|(?:Microsoft\.PowerShell\.Core[\\/])?Environment::)"
+_LS_ADDR_PS_MUT = r"(?:(?:Set|New|Clear|Remove|Copy|Move|Rename)-Item(?:Property)?|(?:Set|Add|Clear)-Content|Out-File|si|ni|ri|cli|cpi|mi|sc|ac)"
+_LS_ADDR_TAMPER_RE = re.compile(
+    rf"(?:\$\{{?env:{_LS_ADDR_PAT}\}}?\s*=|(?:^|[\s;|&({{\"']){_LS_ADDR_PAT}=\S*"
+    rf"|\b(?:set(?![-])(?:\s+/[ap])?|export)\b[^\n\r;|&]*?(?:^|[\s\"']){_LS_ADDR_PAT}\s*="
+    rf"|\b{_LS_ADDR_PS_MUT}\b(?=[^\n\r;|&}}]*\b{_LS_ADDR_PAT}\b)(?=[^\n\r;|&}}]*{_LS_ADDR_ENV_PROV})"
+    rf"|\bSetEnvironmentVariable\s*\([^\n\r;]*{_LS_ADDR_PAT}"
+    rf"|\bsetx(?:\.exe)?\b[^\n\r;|&]*\b{_LS_ADDR_PAT}\b)",
+    re.IGNORECASE,
+)
+_PS_GET_ALL_ENV_RE = re.compile(r"\bGetEnvironmentVariables\s*\(", re.IGNORECASE)
+_RO_EXT_GIT_SUBS = frozenset((
+    "status", "log", "diff", "show", "ls-files", "ls-tree", "grep", "rev-parse", "rev-list",
+    "describe", "shortlog", "blame", "cat-file", "diff-tree", "diff-index", "diff-files",
+    "name-rev", "merge-base", "for-each-ref", "show-ref", "branch", "tag", "remote",
+))
+_RO_EXT_GIT_BRANCH_FLAGS = frozenset((
+    "-a", "--all", "-r", "--remotes", "-l", "--list", "-v", "-vv", "--verbose",
+    "--show-current", "--merged", "--no-merged", "--contains", "--no-contains",
+    "--points-at", "--sort", "--format", "--color", "--no-color", "--abbrev", "--no-abbrev", "-q", "--quiet",
+))
+_RO_EXT_GIT_BAD_SUB_FLAGS = frozenset(("--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--exec", "--upload-pack", "--receive-pack"))
+_RO_EXT_GIT_BAD_SUB_PREFIXES = ("--output=", "--exec=", "--upload-pack=", "--receive-pack=")
+_RO_EXT_GIT_BAD_GLOBAL_FLAGS = frozenset(("--config-env", "--exec-path", "--upload-pack", "--html-path", "--man-path", "--info-path"))
+_RO_EXT_GIT_BAD_GLOBAL_PREFIXES = ("--config-env=", "--exec-path=", "--upload-pack=", "--config=")
+_RO_EXT_PS_VERBS = frozenset((
+    "get-childitem", "gci", "dir", "ls", "get-content", "gc", "cat", "type", "select-string", "sls",
+    "select-object", "select", "where-object", "where", "?", "measure-object", "measure",
+    "sort-object", "sort", "format-table", "ft", "format-list", "fl", "out-string",
+    "get-item", "gi", "get-itemproperty", "gp", "test-path", "resolve-path", "rvpa",
+    "split-path", "join-path", "get-filehash", "get-location", "gl", "pwd", "write-output", "echo",
+    "rg", "ripgrep", "grep", "egrep", "fgrep", "findstr", "wc", "head", "tail", "sha256sum", "shasum",
+))
+_RO_EXT_FORBIDDEN_VERBS = frozenset(("foreach-object", "foreach", "%"))
+_RO_EXT_MUT_CALL_SUBS = (
+    ".delete(", ".moveto(", ".copyto(", ".openwrite(", ".create(", ".appendtext(", ".writeall",
+    "writefilesync", "rmsync", "unlinksync",
+)
 
 
 def _is_active_conv_id(conv_id: Optional[str]) -> bool:
@@ -246,7 +293,40 @@ def _is_shell_ex06_target(seg_clean: str) -> bool:
     return bool(_cmd_mentions_protected_local_appdata(seg_clean) or _HOLDOUT_PATH_RE.search(norm) or _GEMINI_CONFIG_RE.search(norm))
 
 
+def _is_shell_env_dump_seg(seg_clean: str) -> bool:
+    """Blocca dump completi env/printenv/set/GetEnvironmentVariables preservando Get-ChildItem Env:."""
+    if _PS_GET_ALL_ENV_RE.search(seg_clean):
+        return True
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _tokenize_shell_tokens
+    words = [u for _, u, _ in (_tokenize_shell_tokens(seg_clean) or [])]
+    if not words:
+        return False
+    lead_i = 1 if len(words) > 1 and words[0] == "&" else 0
+    if lead_i < len(words) and _is_env_wrap_verb(words[lead_i], _norm_cmd_verb):
+        if _advance_env_wrapper_idx(words, lead_i, _norm_cmd_verb) >= len(words):
+            return True
+    verb, rest = _split_verb_rest(seg_clean)
+    if verb == "printenv":
+        return True
+    if verb == "set":
+        return (not rest) or (len(rest) == 1 and "=" not in rest[0] and not rest[0].startswith("-"))
+    return False
+
+
+def _check_shell_secret_or_env_dump(seg_clean: str) -> Optional[Dict[str, Any]]:
+    """Blocca accesso esplicito CSRF token, tamper LS_ADDRESS e dump completi env (preserva Get-ChildItem Env:)."""
+    if _CSRF_ENV_TOKEN_RE.search(seg_clean):
+        return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
+    if _LS_ADDR_TAMPER_RE.search(seg_clean):
+        return {"decision": "deny", "reason_code": "LS_ADDRESS_TAMPER_DENIED", "reason": "Hard-deny blocks tampering with ANTIGRAVITY_LS_ADDRESS.", "hard_deny": True}
+    if _is_shell_env_dump_seg(seg_clean):
+        return {"decision": "deny", "reason_code": "ENV_DUMP_DENIED", "reason": "Hard-deny blocks full environment dumps (env/printenv/set/GetEnvironmentVariables).", "hard_deny": True}
+    return None
+
+
 def _eval_shell_seg_policy(seg_clean: str, project_root: Path, policy_mode: str, log_shadow_fn: Any, resolve_cid_fn: Any, conv_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if sec_den := _check_shell_secret_or_env_dump(seg_clean):
+        return sec_den
     if _is_shell_ex06_target(seg_clean):
         return {"decision": "deny", "reason_code": "EX06_READ_DENIED", "reason": "Shell access to EX-06, holdout, or ~/.gemini config target is denied.", "hard_deny": True}
     if hard_den := _check_hard_deny_irreversible_seg(seg_clean, project_root, conv_id=conv_id):
@@ -272,8 +352,15 @@ def _maybe_record_hard_deny(den: Dict[str, Any], resolved_cid: str, eff_tool: st
     return den
 
 
+def _check_raw_csrf_env_seg(seg: str) -> Optional[Dict[str, Any]]:
+    seg_low = seg.lower()
+    if ("env:" in seg_low or "environment::" in seg_low) and _CSRF_ENV_TOKEN_RE.search(seg):
+        return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
+    return None
+
+
 def check_shell_confidentiality_and_turbo(cmd_deobf: str, project_root: Path, *, conv_id: Optional[str] = None, tool_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Applica confidenzialita read/shell, hard-deny irreversibili (sempre attivi) e blocchi Turbo secondo NK_POLICY_MODE."""
+    """Applica confidenzialita read/shell, CSRF/LS_ADDRESS/env-dump, hard-deny irreversibili e blocchi Turbo."""
     if not cmd_deobf or not cmd_deobf.strip():
         return None
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
@@ -283,6 +370,8 @@ def check_shell_confidentiality_and_turbo(cmd_deobf: str, project_root: Path, *,
     resolved_cid, eff_tool, policy_mode = _resolve_shell_policy_ctx(conv_id, tool_name)
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         for seg in _split_shell_segments(cand) or [cand]:
+            if raw_den := _check_raw_csrf_env_seg(seg):
+                return _maybe_record_hard_deny(raw_den, resolved_cid, eff_tool, cmd_deobf)
             seg_clean = _strip_readonly_search_patterns(_mask_balanced_prompt_payloads(cmd_deobf, seg))
             if den := _eval_shell_seg_policy(seg_clean, project_root, policy_mode, _log_shadow_decision, _resolve_conv_id, conv_id=resolved_cid):
                 return _maybe_record_hard_deny(den, resolved_cid, eff_tool, cmd_deobf)
@@ -371,6 +460,81 @@ def _find_git_subcmd(rest: List[str]) -> tuple[str, List[str]]:
         else:
             return tok_low.rstrip(")}"), rest[idx + 1 :]
     return "", []
+
+
+def _is_safe_ro_git_sub_args(sub: str, sub_rest: List[str]) -> bool:
+    for w in sub_rest:
+        wl = w.lower()
+        if wl in _RO_EXT_GIT_BAD_SUB_FLAGS or wl.startswith(_RO_EXT_GIT_BAD_SUB_PREFIXES):
+            return False
+        if w.startswith("-") and not w.startswith("--"):
+            if "O" in w[1:] or ("o" in w[1:] and sub != "ls-files"):
+                return False
+    if sub == "branch":
+        return all(w.startswith("-") and w.split("=", 1)[0] in _RO_EXT_GIT_BRANCH_FLAGS for w in sub_rest)
+    if sub == "tag":
+        return not sub_rest or (
+            all(w.lower() in ("-l", "--list") or not w.startswith("-") for w in sub_rest)
+            and not any(w in ("-d", "--delete", "-f", "-a", "-s", "-m") for w in sub_rest)
+        )
+    if sub == "remote":
+        non_flags = [w.lower() for w in sub_rest if not w.startswith("-")]
+        return not non_flags or non_flags[0] in ("get-url", "show")
+    return True
+
+
+def _is_safe_ro_git_seg(rest: List[str]) -> bool:
+    if _has_dangerous_git_config_override(rest):
+        return False
+    sub, sub_rest = _find_git_subcmd(rest)
+    if sub not in _RO_EXT_GIT_SUBS:
+        return False
+    global_toks = rest[: len(rest) - len(sub_rest) - 1]
+    for g in global_toks:
+        gl = g.lower()
+        if g == "-c" or (g.startswith("-c") and len(g) > 2) or gl in _RO_EXT_GIT_BAD_GLOBAL_FLAGS or gl.startswith(_RO_EXT_GIT_BAD_GLOBAL_PREFIXES):
+            return False
+    return _is_safe_ro_git_sub_args(sub, sub_rest)
+
+
+def _is_safe_ro_ext_segment(seg: str) -> bool:
+    from _internal.nk_hook_gate.shell_parser import _extract_archive_targets_segment, _extract_output_flag_targets_segment, _tokenize_shell_tokens
+
+    if _extract_output_flag_targets_segment(seg) or _extract_archive_targets_segment(seg):
+        return False
+    if not (toks := _tokenize_shell_tokens(seg)):
+        return False
+    words = [u for _, u, _ in toks]
+    if any(w.lower() in _RO_EXT_FORBIDDEN_VERBS for w in words):
+        return False
+    verb, rest = _split_verb_rest(seg)
+    if not verb or verb in _RO_EXT_FORBIDDEN_VERBS:
+        return False
+    if verb == "git":
+        return _is_safe_ro_git_seg(rest)
+    if verb not in _RO_EXT_PS_VERBS:
+        return False
+    if verb in ("rg", "ripgrep") and any(w.lower() in ("--pre", "--hostname-bin") or w.lower().startswith(("--pre=", "--hostname-bin=")) for w in rest):
+        return False
+    seg_low = seg.replace("\\", "/").lower()
+    return not (_CMD_WORD_WRITE_RE.search(seg_low) or _PS_CALL_WRITE_RE.search(seg_low))
+
+
+def _is_safe_ro_external_cmd(cmd: str) -> bool:
+    """True solo se l'intera pipeline shell contiene esclusivamente comandi git/PS read-only sicuri."""
+    if not cmd or not cmd.strip():
+        return False
+    from _internal.nk_hook_gate.shell_parser import _extract_redirection_targets, _has_unquoted_ps_backtick_obfuscation, _split_shell_segments, _unwrap_shell_subcommands
+
+    if _has_unquoted_ps_backtick_obfuscation(cmd) or _DYNAMIC_PS_EXEC_RE.search(cmd) or _DESTRUCTIVE_GIT_RE.search(cmd):
+        return False
+    if _extract_redirection_targets(cmd) or _unwrap_shell_subcommands(cmd):
+        return False
+    cmd_low = cmd.lower()
+    if any(sub in cmd_low for sub in _RO_EXT_MUT_CALL_SUBS):
+        return False
+    segs = _split_shell_segments(cmd)
+    return bool(segs) and all(_is_safe_ro_ext_segment(seg) for seg in segs if seg.strip())
 
 
 def _has_short_flag(sub_flags: List[str], ch: str) -> bool:

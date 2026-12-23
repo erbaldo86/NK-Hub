@@ -171,6 +171,93 @@ def is_known_ro_or_delegation_tool(name: str) -> bool:
 
 _SHELL_HAZARD_CHARS = (";", "|", "&", "<", ">", "`", "$", "(", ")", "{", "}", "\n", "\r")
 _QUOTE_HAZARD_TRIGGERS = (";", "|", "&", ">", "<", "$(", "(", ")", "`", "\n", "\r", "{", "}")
+_TRAILING_BS_INTERPRETER_VERBS = frozenset((
+    "python", "python3", "py", "pythonw", "pyw", "python3w",
+    "powershell", "pwsh", "cmd", "%comspec%", "bash", "sh", "zsh", "dash", "ksh", "ash", "env",
+    "node", "bun", "deno", "perl", "ruby", "php", "lua", "awk", "gawk", "sed",
+    "wsl", "cscript", "wscript", "mshta", "iex", "icm", "invoke-expression", "invoke-command",
+    "start-process", "saps", ".",
+))
+_WIN32_TRAILING_BS_PATH_RE = re.compile(r"^(?:[A-Za-z]:\\(?:[A-Za-z0-9_.\- /\\]*\\)?|[A-Za-z0-9_.][A-Za-z0-9_.\- /\\]*\\)$")
+
+
+def _step_tbs_dquote(text: str, i: int, n: int, start: int, unq: List[str], saw_tbs: bool) -> Tuple[int, str, bool, bool]:
+    ch = text[i]
+    if ch == '"' and i + 1 < n and text[i + 1] == '"':
+        unq.append('"')
+        return i + 2, '"', saw_tbs, True
+    if ch == '"':
+        is_tbs = saw_tbs or (i > start and text[i - 1] == "\\")
+        nxt_i = i + 1
+        glued = is_tbs and nxt_i < n and not text[nxt_i].isspace()
+        return nxt_i, "", is_tbs, (not glued)
+    unq.append(ch)
+    return i + 1, '"', saw_tbs, True
+
+
+def _step_tbs_squote(text: str, i: int, n: int, unq: List[str]) -> Tuple[int, str]:
+    ch = text[i]
+    if ch == "'" and i + 1 < n and text[i + 1] == "'":
+        unq.append("'")
+        return i + 2, "'"
+    if ch == "'":
+        return i + 1, ""
+    unq.append(ch)
+    return i + 1, "'"
+
+
+def _consume_tbs_tok(text: str, i: int, n: int) -> Optional[Tuple[int, Tuple[str, str, bool]]]:
+    start, in_q, was_q, unq, saw_tbs = i, "", False, [], False
+    while i < n:
+        if in_q == '"':
+            i, in_q, saw_tbs, ok = _step_tbs_dquote(text, i, n, start, unq, saw_tbs)
+            if not ok:
+                return None
+            continue
+        if in_q == "'":
+            i, in_q = _step_tbs_squote(text, i, n, unq)
+            continue
+        ch = text[i]
+        if ch.isspace():
+            break
+        if ch in ('"', "'"):
+            in_q, was_q, i = ch, True, i + 1
+            continue
+        unq.append(ch)
+        i += 1
+    if in_q:
+        return None
+    unq_s = "".join(unq)
+    if saw_tbs and (unq_s.startswith("-") or not _WIN32_TRAILING_BS_PATH_RE.fullmatch(unq_s)):
+        return None
+    return i, (text[start:i], unq_s, was_q)
+
+
+def _ps_scan_trailing_bs_tokens(text: str) -> Optional[List[Tuple[str, str, bool]]]:
+    """Valida e tokenizza in PS-mode path Win32 con backslash finale tra doppi apici (5 invarianti)."""
+    if '\\"' not in text or "$" in text or any(h in text for h in _QUOTE_HAZARD_TRIGGERS):
+        return None
+    tokens: List[Tuple[str, str, bool]] = []
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        tok_res = _consume_tbs_tok(text, i, n)
+        if tok_res is None:
+            return None
+        i, tok = tok_res
+        tokens.append(tok)
+    if not tokens:
+        return None
+    v_idx = _advance_inline_py_idx([u for _, u, _ in tokens])
+    if v_idx >= len(tokens):
+        return None
+    verb = _norm_wrap_verb(tokens[v_idx][1])
+    if not verb or verb in _TRAILING_BS_INTERPRETER_VERBS or _is_py_inline_verb(verb):
+        return None
+    return tokens
 
 
 def _is_escaped_dquote_at(text: str, i: int, n: int) -> bool:
@@ -199,7 +286,7 @@ def _advance_dquote_hazard_step(text: str, i: int, n: int, in_s: bool, ps_in_d: 
 
 
 def _has_ps_posix_dquote_hazard(text: str) -> bool:
-    """Rileva ambiguità di quote \\\" dove la lettura POSIX e PowerShell divergono su operatori shell."""
+    """Rileva ambiguità di quote \\\" salvo path Win32 con backslash finale verificati su 5 invarianti."""
     if '\\"' not in text:
         return False
     in_s, ps_in_d, px_in_d, i, n, diverged = False, False, False, 0, len(text), False
@@ -207,7 +294,7 @@ def _has_ps_posix_dquote_hazard(text: str) -> bool:
         i, in_s, ps_in_d, px_in_d, step_div = _advance_dquote_hazard_step(text, i, n, in_s, ps_in_d, px_in_d)
         diverged = diverged or step_div
     if ps_in_d != px_in_d:
-        return True
+        return _ps_scan_trailing_bs_tokens(text) is None
     return diverged and any(h in text for h in _QUOTE_HAZARD_TRIGGERS)
 
 

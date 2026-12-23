@@ -16,6 +16,7 @@
 * `/rsi` (`rsi_loop.py` e `tensor_rsi.py`): esegui convergenza RSI con SBFL Ochiai e Blind Panel su modifiche critiche.
 * `/validate` (`nk_verify_engine.py`, opt-in o pre-release): validazione pulita in sola lettura secondo `nk_genome/validator/CHARTER.md`.
 * `/swarm` e `/teamwork`: orchestrazione multi-agente su richiesta.
+* `Autopilot v2.3` (`autopilot_runner.py`): STRICT OPT-IN solo su richiesta utente esplicita; mai attivarlo autonomamente su task o piani normali.
 
 ## Test, Qualita e Lock
 * Mantieni i file test modulari per dominio (`<= 400` LOC, `<= 25` KB). Vieta file append-only `test_w*`, `test_ws*`, `test_round*`.

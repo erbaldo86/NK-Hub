@@ -24,7 +24,11 @@ _STR_RETURNING_CALLS = frozenset((
 _IO_MOD_NAMES = frozenset(("io", "_io", "codecs", "builtins"))
 _OPEN_FN_NAMES = frozenset(("open", "open_code", "fileio"))
 _ENV_VAR_NAMES = frozenset(("environ", "environb"))
-_GOV_ENV_HINT_EXACT = frozenset(("nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root", "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id", "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix", "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode"))
+_CSRF_KEY_LOW = "antigravity_csrf_token"
+_LS_ADDR_KEY_LOW = "antigravity_ls_address"
+_ENV_DUMP_METHODS = frozenset(("items", "keys", "values", "copy"))
+_ENV_DUMP_WRAPPERS = frozenset(("dict", "list", "tuple", "set", "frozenset", "print", "repr", "str"))
+_GOV_ENV_HINT_EXACT = frozenset(("nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root", "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id", "antigravity_csrf_token", "antigravity_ls_address", "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix", "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode"))
 _GOV_ENV_HINT_PREFIXES = ("nk_governance_", "nk_tensor_", "nk_lane_", "nk_commit_train_")
 
 _SUBPROCESS_EXEC_FUNCS = frozenset(("run", "popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"))
@@ -427,6 +431,27 @@ def _node_has_gov_env_hint(node: ast.AST, symtab: Optional[Dict[str, List[ast.AS
     return False
 
 
+def _node_references_env_key(
+    node: ast.AST, target_key_low: str, symtab: Optional[Dict[str, List[ast.AST]]],
+    resolve_lits_fn: Any, visited: Optional[Set[str]] = None,
+) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, (str, bytes)):
+            txt = sub.value.decode("utf-8", errors="ignore") if isinstance(sub.value, bytes) else sub.value
+            if target_key_low in txt.lower():
+                return True
+    if any(target_key_low in s.lower() for s in _collect_string_hints(node)):
+        return True
+    vis, eff_sym = (visited if visited is not None else set()), (symtab if symtab is not None else {})
+    for sub in ast.walk(node):
+        if resolve_lits_fn is not None and any(target_key_low in str(lit).lower() for lit in resolve_lits_fn(sub, eff_sym)):
+            return True
+        if isinstance(sub, ast.Name) and symtab and sub.id not in vis:
+            if any(_node_references_env_key(b, target_key_low, symtab, resolve_lits_fn, vis | {sub.id}) for b in symtab.get(sub.id, ())[:4]):
+                return True
+    return False
+
+
 def _is_environ_expr(node: ast.AST, os_set: Set[str], env_set: Set[str], symtab: Optional[Dict[str, List[ast.AST]]], visited: Set[str]) -> bool:
     if isinstance(node, ast.Attribute):
         return node.attr.lower() in _ENV_VAR_NAMES and _expr_references_alias(node.value, symtab, os_set, visited)
@@ -447,6 +472,75 @@ def _is_gov_env_call(node: ast.Call, os_set: Set[str], env_set: Set[str], symtab
     if any(kw.arg and _is_gov_key_str(kw.arg) for kw in node.keywords):
         return True
     return any(_node_has_gov_env_hint(a, symtab, resolve_lits_fn) for a in node.args) or any(_node_has_gov_env_hint(kw.value, symtab, resolve_lits_fn) for kw in node.keywords)
+
+
+def _collect_getenv_aliases(tree: ast.AST) -> Set[str]:
+    getenv_al: Set[str] = {"getenv", "getenvb"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and (n.module or "").lower() in ("os", "nt", "posix"):
+            getenv_al.update((a.asname or a.name).lower() for a in n.names if a.name.lower() in ("getenv", "getenvb"))
+    return getenv_al
+
+
+def _check_env_node_secret_or_dump(
+    node: ast.AST, os_set: Set[str], env_set: Set[str], getenv_al: Set[str],
+    symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any,
+) -> Optional[str]:
+    if isinstance(node, ast.Subscript) and _is_environ_expr(node.value, os_set, env_set, symtab, set()):
+        if _node_references_env_key(node.slice, _CSRF_KEY_LOW, symtab, resolve_lits_fn):
+            return "CSRF_TOKEN_ACCESS_DENIED"
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and _node_references_env_key(node.slice, _LS_ADDR_KEY_LOW, symtab, resolve_lits_fn):
+            return "LS_ADDRESS_TAMPER_DENIED"
+    if isinstance(node, ast.Compare) and any(_is_environ_expr(c, os_set, env_set, symtab, set()) for c in node.comparators):
+        if _node_references_env_key(node.left, _CSRF_KEY_LOW, symtab, resolve_lits_fn):
+            return "CSRF_TOKEN_ACCESS_DENIED"
+    if isinstance(node, ast.For) and _is_environ_expr(node.iter, os_set, env_set, symtab, set()):
+        return "ENV_DUMP_DENIED"
+    if isinstance(node, ast.Call):
+        return _check_env_call_secret_or_dump(node, os_set, env_set, getenv_al, symtab, resolve_lits_fn)
+    return None
+
+
+def _check_env_call_secret_or_dump(
+    node: ast.Call, os_set: Set[str], env_set: Set[str], getenv_al: Set[str],
+    symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any,
+) -> Optional[str]:
+    base_nm, attr_nm = _get_call_name(node)
+    f_low = (attr_nm or base_nm).lower()
+    is_os_fn = _is_mod_receiver(node, base_nm.lower(), os_set, symtab)
+    is_getenv = (not attr_nm and base_nm.lower() in getenv_al) or (is_os_fn and f_low in ("getenv", "getenvb"))
+    is_env_recv = isinstance(node.func, ast.Attribute) and _is_environ_expr(node.func.value, os_set, env_set, symtab, set())
+    if is_env_recv and f_low in _ENV_DUMP_METHODS:
+        return "ENV_DUMP_DENIED"
+    if (not attr_nm) and f_low in _ENV_DUMP_WRAPPERS and any(_is_environ_expr(a, os_set, env_set, symtab, set()) for a in node.args):
+        return "ENV_DUMP_DENIED"
+    key_nodes = list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg in ("key", "k")]
+    if (is_getenv or (is_env_recv and f_low in ("get", "pop", "setdefault"))) and any(_node_references_env_key(kn, _CSRF_KEY_LOW, symtab, resolve_lits_fn) for kn in key_nodes):
+        return "CSRF_TOKEN_ACCESS_DENIED"
+    if ((is_os_fn and f_low in ("putenv", "unsetenv")) or (is_env_recv and f_low in ("pop", "setdefault", "update"))) and (
+        any(kw.arg and _LS_ADDR_KEY_LOW in kw.arg.lower() for kw in node.keywords)
+        or any(_node_references_env_key(a, _LS_ADDR_KEY_LOW, symtab, resolve_lits_fn) for a in node.args)
+    ):
+        return "LS_ADDRESS_TAMPER_DENIED"
+    return None
+
+
+def check_csrf_env_read_or_dump(
+    tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None,
+    env_aliases: Sequence[str] = ("environ", "environb"), resolve_lits_fn: Optional[Callable[[ast.AST, Dict[str, List[ast.AST]]], List[str]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Blocca letture/scritture AST di ANTIGRAVITY_CSRF_TOKEN, tamper LS_ADDRESS e dump completi os.environ."""
+    reasons = {
+        "CSRF_TOKEN_ACCESS_DENIED": "Python AST guard: explicit read/access of ANTIGRAVITY_CSRF_TOKEN is forbidden.",
+        "LS_ADDRESS_TAMPER_DENIED": "Python AST guard: tampering with ANTIGRAVITY_LS_ADDRESS is forbidden.",
+        "ENV_DUMP_DENIED": "Python AST guard: full os.environ dump/iteration is forbidden.",
+    }
+    os_set, env_set = _lower_set(os_aliases, ("os", "nt", "posix")), _lower_set(env_aliases, _ENV_VAR_NAMES)
+    getenv_al = _collect_getenv_aliases(tree)
+    for node in ast.walk(tree):
+        if code := _check_env_node_secret_or_dump(node, os_set, env_set, getenv_al, symtab, resolve_lits_fn):
+            return {"decision": "deny", "reason_code": code, "reason": reasons[code]}
+    return None
 
 
 def check_inline_env_tamper(
