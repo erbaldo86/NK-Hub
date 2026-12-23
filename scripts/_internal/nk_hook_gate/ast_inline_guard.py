@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import ast
-import os
-import tempfile
 import tokenize
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
@@ -20,21 +18,6 @@ from _internal.nk_hook_gate.ast_alias_guard import (
     collect_ast_extra_aliases, collect_ast_import_aliases, collect_sink_aliases, collect_sqlite_aliases,
     is_archive_ctor_call, is_benign_str_replace_call, resolve_call_mutation_targets_v4, symtab_binds_open_fn,
 )
-from _internal.nk_hook_gate.constants import (
-    _PROD_DIR_PREFIXES, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _strip_wrapping_quotes,
-)
-from _internal.nk_hook_gate.path_safety import (
-    _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata, _deny_local_appdata_nk,
-    _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream, _is_cabina_data_subpath,
-    _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
-    _is_protected_local_appdata_nk_path, _is_safe_temp_marker_path, _is_valid_staging_path,
-    _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path,
-)
-from _internal.nk_hook_gate.shell_redaction import (
-    build_ast_symtab, collect_resolved_ast_hints, has_unsafe_dynamic_ast, resolve_ast_literals,  # noqa: F401
-)
-from _internal.nk_hook_gate.turbo_policy_guard import is_sensitive_read_target
-
 from _internal.nk_hook_gate.ast_inline_escape import (  # noqa: F401
     _BLOCKED_IMPORT_NAMES, _BLOCKED_REFLECT_ATTRS, _BLOCKED_REFLECT_NAMES, _BLOCKED_SHARED_ATTRS, _CHDIR_FUNCS,
     _OS_MUTATION_FUNCS, _PATH_MUTATION_METHODS, _SAFE_WILDCARD_MODULES, _SENSITIVE_CALLABLE_ATTRS,
@@ -43,6 +26,20 @@ from _internal.nk_hook_gate.ast_inline_escape import (  # noqa: F401
     _is_private_attr_or_import, _iter_class_scope_nodes, _node_is_indirect_callable_escape,
     _node_violates_chdir_or_reflect, _node_violates_inline_escape, _propagate_name_aliases,
 )
+from _internal.nk_hook_gate.constants import (
+    _PROD_DIR_PREFIXES, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _strip_wrapping_quotes,
+)
+from _internal.nk_hook_gate.path_safety import (
+    _canonical_path, _cmd_mentions_nk_proget_online, _cmd_mentions_protected_local_appdata, _deny_leaf_cabina_write,
+    _deny_local_appdata_nk, _deny_online_readonly, _has_ancestor_reparse_escape, _has_ntfs_ads_stream,
+    _is_any_cabina_path, _is_cabina_data_subpath, _is_cabina_workspace_root, _is_nk_proget_locale_target,
+    _is_nk_proget_online_target, _is_protected_local_appdata_nk_path, _is_safe_temp_marker_path,
+    _is_valid_staging_path, _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path,
+)
+from _internal.nk_hook_gate.shell_redaction import (
+    build_ast_symtab, collect_resolved_ast_hints, has_unsafe_dynamic_ast, resolve_ast_literals,  # noqa: F401
+)
+from _internal.nk_hook_gate.turbo_policy_guard import is_sensitive_read_target
 
 _PATH_TARGET_ARG_METHODS = frozenset(("replace", "rename", "symlink_to", "hardlink_to", "link_to", "copy", "copy_into", "move", "move_into"))
 _PROTECTED_HINTS = tuple(_PROTECTED_PROJECT_SEGMENTS) + ("nk_tracking", "oracle_lock", "quality_baseline", "patch_notes", ".wal", "nk_external_projects", "nk proget", "nk_hub", "nk_holdout")
@@ -109,13 +106,15 @@ def _is_non_staged_target_allowed(cand: Path, cleaned: str, project_root: Path) 
     return False
 
 
-def _is_cabina_or_allowed_write(cand: Path, cleaned: str, project_root: Path) -> bool:
+def _is_cabina_or_allowed_write(cand: Path, cleaned: str, project_root: Path, *, is_leaf: bool = False) -> bool:
+    if is_leaf and _is_any_cabina_path(cand, project_root):
+        return False
     if _is_cabina_workspace_root(project_root):
         return _is_cabina_data_subpath(cand, project_root, raw_target=cleaned)
     return True if (_is_valid_staging_path(cand, project_root) or _is_whitelisted_outside_staging(cand, project_root, raw_target=cleaned)) else _is_non_staged_target_allowed(cand, cleaned, project_root)
 
 
-def _is_target_write_allowed(target_str: str, project_root: Path) -> bool:
+def _is_target_write_allowed(target_str: str, project_root: Path, *, is_leaf: bool = False) -> bool:
     """Verifica se il percorso target ricade in .staging/, scratch/, tempdir sicuri o dati Cabina."""
     if not (cleaned := _strip_wrapping_quotes(target_str).strip()):
         return True
@@ -124,7 +123,7 @@ def _is_target_write_allowed(target_str: str, project_root: Path) -> bool:
     cand = _resolve_target_path(cleaned, project_root)
     if _is_nk_proget_online_target(cand) or _is_protected_local_appdata_nk_path(cand):
         return False
-    return _is_cabina_or_allowed_write(cand, cleaned, project_root)
+    return _is_cabina_or_allowed_write(cand, cleaned, project_root, is_leaf=is_leaf)
 
 
 def _is_anchored_staging_hint(hn: str) -> bool:
@@ -133,22 +132,26 @@ def _is_anchored_staging_hint(hn: str) -> bool:
     return not any(bad in hn.split(".staging/", 1)[0] for bad in _PROD_DIR_PREFIXES)
 
 
-def _has_protected_non_staged_hint(raw_hints: Sequence[str]) -> bool:
+def _has_protected_non_staged_hint(raw_hints: Sequence[str], *, is_leaf: bool = False) -> bool:
     for raw_h in raw_hints:
         hn = raw_h.replace("\\", "/").lower()
         if ".." in hn or _cmd_mentions_protected_local_appdata(hn):
+            return True
+        if is_leaf and "nk_cabina" in hn:
             return True
         if not _is_anchored_staging_hint(hn) and (any(ph in hn for ph in _PROTECTED_HINTS) or any(fn in hn for fn in _PROTECTED_ROOT_FILENAMES)):
             return True
     return False
 
 
-def _deny_dynamic_hint_rule(raw_hints: Sequence[str], joined_hints: str) -> Optional[Dict[str, Any]]:
+def _deny_dynamic_hint_rule(raw_hints: Sequence[str], joined_hints: str, *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     if _cmd_mentions_nk_proget_online(joined_hints) or ("nk proget" in joined_hints and "online" in joined_hints):
         return _deny_online_readonly()
     if _cmd_mentions_protected_local_appdata(joined_hints):
         return _deny_local_appdata_nk()
-    if _has_protected_non_staged_hint(raw_hints):
+    if is_leaf and "nk_cabina" in joined_hints:
+        return {"decision": "deny", "reason_code": "LEAF_CABINA_WRITE_DENIED", "reason": "Python AST guard: leaf subagent/capsule dynamic write targeting NK_Cabina is forbidden."}
+    if _has_protected_non_staged_hint(raw_hints, is_leaf=is_leaf):
         return {"decision": "deny", "reason": "Python AST guard: dynamic mutation targeting protected NK paths is forbidden."}
     if ".staging/" in joined_hints and "lanes" in joined_hints:
         return {"decision": "deny", "reason_code": "LANE_OWNERSHIP_DENIED", "reason": "Python AST guard: unresolved dynamic write under .staging/lanes/ is forbidden."}
@@ -213,10 +216,10 @@ def _has_real_staging_or_tempfile_expr(node: ast.AST, symtab: Optional[Dict[str,
     return False
 
 
-def _classify_dynamic_ast_hints(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None, *, project_root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+def _classify_dynamic_ast_hints(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None, *, project_root: Optional[Path] = None, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     _ = conv_id
     raw_hints = collect_resolved_ast_hints(tgt, symtab) if symtab is not None else _collect_string_hints(tgt)
-    if (rule_denial := _deny_dynamic_hint_rule(raw_hints, " ".join(h.replace("\\", "/").lower() for h in raw_hints))) is not None:
+    if (rule_denial := _deny_dynamic_hint_rule(raw_hints, " ".join(h.replace("\\", "/").lower() for h in raw_hints), is_leaf=is_leaf)) is not None:
         return rule_denial
     if project_root is not None and _is_cabina_workspace_root(project_root):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Python AST guard: dynamic write target is forbidden in Cabina Control Plane workspace."}
@@ -225,12 +228,14 @@ def _classify_dynamic_ast_hints(tgt: ast.AST, symtab: Optional[Dict[str, List[as
     return {"decision": "deny", "reason": "Python AST guard: unresolved dynamic write target is forbidden outside .staging/."}
 
 
-def _deny_disallowed_ast_literal(lit: str, project_root: Path) -> Dict[str, Any]:
+def _deny_disallowed_ast_literal(lit: str, project_root: Path, *, is_leaf: bool = False) -> Dict[str, Any]:
     cand = _resolve_target_path(lit, project_root)
     if _cmd_mentions_nk_proget_online(lit) or _is_nk_proget_online_target(cand):
         return _deny_online_readonly()
     if _cmd_mentions_protected_local_appdata(lit) or _is_protected_local_appdata_nk_path(cand):
         return _deny_local_appdata_nk()
+    if is_leaf and (leaf_den := _deny_leaf_cabina_write(cand, project_root, is_leaf=True)) is not None:
+        return leaf_den
     if _is_cabina_workspace_root(project_root):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": f"Python AST guard: direct write outside Cabina state/lab/triage data is forbidden ({lit})."}
     return {"decision": "deny", "reason": f"Python AST guard: direct write/mutation outside .staging/ is forbidden ({lit})."}
@@ -239,6 +244,7 @@ def _deny_disallowed_ast_literal(lit: str, project_root: Path) -> Dict[str, Any]
 def _deny_ast_lits_lane_if_needed(lits: Sequence[str], project_root: Path, conv_id: str) -> Optional[Dict[str, Any]]:
     from _internal.nk_common.lane_registry import verify_lane_access
     from _internal.nk_common.paths import extract_lane_id_from_path, strip_staging_rel_parts
+
     for lit_val in lits:
         cand = _resolve_target_path(_strip_wrapping_quotes(lit_val).strip(), project_root)
         lane_id = extract_lane_id_from_path(cand) if _is_valid_staging_path(cand, project_root) else None
@@ -262,13 +268,13 @@ def _resolve_ast_base_cand(tgt: ast.AST, symtab: Optional[Dict[str, List[ast.AST
     return [lit] if lit is not None else []
 
 
-def _classify_ast_target_node(tgt: ast.AST, project_root: Path, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None) -> Optional[Dict[str, Any]]:
-    """Valuta un nodo AST target letterale, risolto o dinamico contro Online lock, EX-06, Cabina RO, staging e lane."""
+def _classify_ast_target_node(tgt: ast.AST, project_root: Path, symtab: Optional[Dict[str, List[ast.AST]]] = None, conv_id: str = "", temp_ctx: Optional[Tuple[Set[str], Set[str], Set[str]]] = None, *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
+    """Valuta un nodo AST target letterale, risolto o dinamico contro Online lock, EX-06, Cabina RO, leaf, staging e lane."""
     lits = _resolve_ast_base_cand(tgt, symtab)
     if not lits:
-        return _classify_dynamic_ast_hints(tgt, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx, project_root=project_root)
-    bad_lit = next((x for x in lits if not _is_target_write_allowed(x, project_root)), None)
-    return _deny_disallowed_ast_literal(bad_lit, project_root) if bad_lit is not None else _deny_ast_lits_lane_if_needed(lits, project_root, conv_id)
+        return _classify_dynamic_ast_hints(tgt, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx, project_root=project_root, is_leaf=is_leaf)
+    bad_lit = next((x for x in lits if not _is_target_write_allowed(x, project_root, is_leaf=is_leaf)), None)
+    return _deny_disallowed_ast_literal(bad_lit, project_root, is_leaf=is_leaf) if bad_lit is not None else _deny_ast_lits_lane_if_needed(lits, project_root, conv_id)
 
 
 def _check_inline_env_tamper(tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None, env_aliases: Sequence[str] = ("environ", "environb")) -> Optional[Dict[str, Any]]:
@@ -642,7 +648,7 @@ def _check_readonly_ast_target(tgt: ast.AST, project_root: Path, symtab: Dict[st
     return None
 
 
-def _inspect_single_call_node(node: ast.Call, project_root: Path, conv_id: str, symtab: Dict[str, List[ast.AST]], with_sym: Dict[str, List[ast.AST]], aliases: Tuple[Set[str], Set[str], Set[str], Set[str], Any, Any, Any], temp_ctx: Tuple[Set[str], Set[str], Set[str]], sink_ctx: Dict[str, Set[str]], classify_fn: Any) -> Optional[Dict[str, Any]]:
+def _inspect_single_call_node(node: ast.Call, project_root: Path, conv_id: str, symtab: Dict[str, List[ast.AST]], with_sym: Dict[str, List[ast.AST]], aliases: Tuple[Set[str], Set[str], Set[str], Set[str], Any, Any, Any], temp_ctx: Tuple[Set[str], Set[str], Set[str]], sink_ctx: Dict[str, Set[str]], classify_fn: Any, *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     os_al, sh_al, os_mut_al, path_al, io_al, open_al, sq_al = aliases
     base_nm, attr_nm = _get_call_name(node)
     if (tpc_denial := _check_inline_2pc_call(node, base_nm, attr_nm)) is not None:
@@ -655,12 +661,12 @@ def _inspect_single_call_node(node: ast.Call, project_root: Path, conv_id: str, 
     if is_archive_ctor_call(node, with_sym, sink_ctx):
         return None
     for tgt in _extract_call_mutation_targets(node, base_nm, attr_nm, symtab, os_al, sh_al, os_mut_al, path_al, io_al, open_al, sqlite_aliases=sq_al):
-        if (denial := _classify_ast_target_node(tgt, project_root, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx)) is not None:
+        if (denial := _classify_ast_target_node(tgt, project_root, symtab=symtab, conv_id=conv_id, temp_ctx=temp_ctx, is_leaf=is_leaf)) is not None:
             return denial
     return None
 
 
-def inspect_python_source_mutations(source_code: str, project_root: Path, conv_id: str = "") -> Optional[Dict[str, Any]]:
+def inspect_python_source_mutations(source_code: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     """Ispeziona il sorgente Python con ast.parse fail-closed su SyntaxError (EX-03)."""
     if not source_code or not source_code.strip():
         return None
@@ -675,12 +681,15 @@ def inspect_python_source_mutations(source_code: str, project_root: Path, conv_i
     if (env_denial := _check_inline_pre_ast(tree, os_al, symtab=symtab, env_al=env_al, is_cabina=_is_cabina_workspace_root(project_root))) is not None:
         return env_denial
     temp_ctx, sink_ctx, with_sym = _collect_tempfile_ctx(tree, symtab), collect_sink_aliases(tree), build_with_symtab(tree, symtab)
-    classify_fn = lambda tgt: _classify_ast_target_node(tgt, project_root, symtab=with_sym, conv_id=conv_id, temp_ctx=temp_ctx)
+
+    def _classify_fn(tgt: ast.AST) -> Optional[Dict[str, Any]]:
+        return _classify_ast_target_node(tgt, project_root, symtab=with_sym, conv_id=conv_id, temp_ctx=temp_ctx, is_leaf=is_leaf)
+
     aliases = (os_al, sh_al, os_mut_al, path_al, io_al, open_al, sq_al)
     for node in ast.walk(tree):
         if (dunder_den := check_dunder_escape_attr(node)) is not None:
             return dunder_den
-        if isinstance(node, ast.Call) and (den := _inspect_single_call_node(node, project_root, conv_id, symtab, with_sym, aliases, temp_ctx, sink_ctx, classify_fn)) is not None:
+        if isinstance(node, ast.Call) and (den := _inspect_single_call_node(node, project_root, conv_id, symtab, with_sym, aliases, temp_ctx, sink_ctx, _classify_fn, is_leaf=is_leaf)) is not None:
             return den
     return _check_inline_post_ast(tree, aliases, project_root)
 
@@ -699,13 +708,13 @@ def _read_script_source_guarded(cand: Path, is_staged: bool) -> Tuple[Optional[s
         return None, (None if is_staged else {"decision": "deny", "reason_code": "SCRIPT_AST_UNREADABLE", "reason": f"Python AST guard: unable to decode/read unstaged script ({cand.name})."})
 
 
-def inspect_script_file_ast(script_token: str, project_root: Path, conv_id: str = "") -> Optional[Dict[str, Any]]:
+def inspect_script_file_ast(script_token: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     """Verifica via AST qualsiasi file invocato da Python in scratch/Temp (tokenize.open fail-closed)."""
     if not (cleaned := _strip_wrapping_quotes(script_token).strip()):
         return None
     cand = _resolve_target_path(expand_temp_env_vars(cleaned), project_root)
     source, denial = _read_script_source_guarded(cand, _is_valid_staging_path(cand, project_root))
-    return inspect_python_source_mutations(source, project_root, conv_id=conv_id) if source is not None else denial
+    return inspect_python_source_mutations(source, project_root, conv_id=conv_id, is_leaf=is_leaf) if source is not None else denial
 
 
 inspect_python_script_file = inspect_script_file_ast

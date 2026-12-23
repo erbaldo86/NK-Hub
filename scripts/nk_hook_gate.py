@@ -356,6 +356,31 @@ def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
 def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
     return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
 
+def _inline_has_unbound_capsule_lease(cid: str) -> bool:
+    """Zero-import check: forza bail da fast-path staging se esiste lease ap_capsule_*.json non legato a cid."""
+    raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
+    exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
+    temp_bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()]
+    if not temp_bases and os.name != "nt":
+        temp_bases.append("/tmp")
+    dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in temp_bases]
+    for hdir in dict.fromkeys(d for d in dirs if d):
+        if _inline_is_reparse(hdir):
+            return True
+        if not os.path.isdir(hdir):
+            continue
+        try:
+            has_lease = any(e.name.startswith("ap_capsule_") and e.name.endswith(".json") for e in os.scandir(hdir))
+        except OSError:
+            return True
+        if has_lease:
+            if not cid:
+                return True
+            fg_ok, fg = _inline_read_dict_file(os.path.join(hdir, f"fastguard_{cid}.json"))
+            if not fg_ok or not isinstance(fg, dict) or str(fg.get("is_autopilot_capsule") or "") != "1":
+                return True
+    return False
+
 def _inline_path_is_cabina(raw_p: Any) -> bool:
     if not isinstance(raw_p, str) or not raw_p.strip():
         return False
@@ -391,7 +416,6 @@ def _extract_lane_id_segs(cand_norm: str, lanes_tok: str) -> str:
     tail = segs[end:] if end >= 0 else []
     return tail[0] if len(tail) >= 2 else ""
 
-
 def _inline_extract_lane_id(cand_norm: str, lanes_tok: str = "/.staging/lanes/") -> str:
     return _extract_lane_id_segs(cand_norm, lanes_tok)
 
@@ -410,7 +434,7 @@ def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
         return _inline_abort(raw_stdin)
     lane_id = _inline_extract_lane_id(cand_norm, lanes_tok)
     cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
-    if _inline_has_stop_queue_or_night(ws[0], cid):
+    if _inline_has_stop_queue_or_night(ws[0], cid) or _inline_has_unbound_capsule_lease(cid):
         return _inline_abort(raw_stdin)
     lane_real, cand_real = (os.path.realpath(os.path.join(ws[0], ".staging", "lanes", lane_id)) if lane_id else ""), os.path.realpath(cand)
     try:
@@ -452,7 +476,6 @@ def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
 def _try_inline_entrypoint(tokens: list[str]) -> Optional[int]:
     return next((rc for fn in (_try_inline_ro_only, _try_inline_staging_write) if (rc := fn(tokens)) is not None), None)
 
-
 def _parse_slim_hook_args(tokens: list[str]) -> Any:
     import types
     sub = "write-gate"
@@ -479,7 +502,6 @@ def _parse_slim_hook_args(tokens: list[str]) -> Any:
                 setattr(ns, val_map[k], v)
         i += 1
     return ns
-
 
 def _run_post_inline_cli(tokens: list[str]) -> int:
     _ensure_facade_init()

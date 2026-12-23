@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextvars
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,12 +27,6 @@ from _internal.nk_hook_gate.constants import (  # noqa: F401
     _lookup_home_or_la, _strip_quotes, is_allowed_gemini_ro_cand, is_protected_temp_runtime_dir,
     is_ro_gemini_allowlisted_str,
 )
-
-
-def _record_hard_deny_event(*_args: Any, **_kwargs: Any) -> None:
-    return None
-
-
 from _internal.nk_hook_gate.json_io import _get_hooks_temp_dir_str, _is_path_reparse_point, _is_path_reparse_str, _log_shadow_decision, _resolve_conv_id  # noqa: F401
 from _internal.nk_hook_gate.orch_tree_state import (  # noqa: F401
     _is_brain_logs_subpath, _is_valid_subagent_sender_line, _read_subagent_head_bytes, _verify_parent_brain_provenance,
@@ -42,22 +35,35 @@ from _internal.nk_hook_gate.path_safety import (  # noqa: F401
     _canonical_path, _cmd_mentions_protected_local_appdata, _is_protected_local_appdata_nk_path,
     _is_valid_staging_path, _resolve_effective_hub_root, _resolve_target_path,
 )
+from _internal.nk_hook_gate.ro_security_rules import (
+    has_dangerous_exec_env_override, has_shell_csrf_bypass, has_shell_ls_addr_tamper,
+    is_extended_env_dump_words, is_safe_ro_git_tag_args, matches_long_flag_prefix, strip_shell_redir_tokens,
+)
+
+
+def _record_hard_deny_event(*_args: Any, **_kwargs: Any) -> None:
+    return None
+
 
 _HARD_DENY_CTX: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar("nk_hard_deny_ctx", default=None)
 
 _CSRF_ENV_TOKEN_RE = re.compile(r"\bantigravity_csrf_token\b", re.IGNORECASE)
+_RAW_CSRF_VAR_RE = re.compile(
+    r"(?:%antigravity_csrf_token%|\$\{?antigravity_csrf_token\b|\benv:[^\s;|&\"']*csrf|\bgetenvironmentvariable(?:\s*\.\s*invoke)?\s*\([^)]*(?:csrf|\+))",
+    re.IGNORECASE,
+)
 _LS_ADDR_PAT = r"ANTIGRAVITY_LS_ADDRESS"
 _LS_ADDR_ENV_PROV = r"(?:(?<!\$)(?<!\$\{)\bEnv:|(?:Microsoft\.PowerShell\.Core[\\/])?Environment::)"
-_LS_ADDR_PS_MUT = r"(?:(?:Set|New|Clear|Remove|Copy|Move|Rename)-Item(?:Property)?|(?:Set|Add|Clear)-Content|Out-File|si|ni|ri|cli|cpi|mi|sc|ac)"
+_LS_ADDR_PS_MUT = r"(?:(?:Set|New|Clear|Remove|Copy|Move|Rename)-Item(?:Property)?|(?:Set|Add|Clear)-Content|Out-File|si|ni|ri|cli|cpi|mi|sc|ac|del|rm|erase|rd)"
 _LS_ADDR_TAMPER_RE = re.compile(
     rf"(?:\$\{{?env:{_LS_ADDR_PAT}\}}?\s*=|(?:^|[\s;|&({{\"']){_LS_ADDR_PAT}=\S*"
     rf"|\b(?:set(?![-])(?:\s+/[ap])?|export)\b[^\n\r;|&]*?(?:^|[\s\"']){_LS_ADDR_PAT}\s*="
     rf"|\b{_LS_ADDR_PS_MUT}\b(?=[^\n\r;|&}}]*\b{_LS_ADDR_PAT}\b)(?=[^\n\r;|&}}]*{_LS_ADDR_ENV_PROV})"
-    rf"|\bSetEnvironmentVariable\s*\([^\n\r;]*{_LS_ADDR_PAT}"
+    rf"|\bSetEnvironmentVariable(?:\s*\.\s*Invoke)?\s*\([^\n\r;]*{_LS_ADDR_PAT}"
     rf"|\bsetx(?:\.exe)?\b[^\n\r;|&]*\b{_LS_ADDR_PAT}\b)",
     re.IGNORECASE,
 )
-_PS_GET_ALL_ENV_RE = re.compile(r"\bGetEnvironmentVariables\s*\(", re.IGNORECASE)
+_PS_GET_ALL_ENV_RE = re.compile(r"\bGetEnvironmentVariables(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE)
 _RO_EXT_GIT_SUBS = frozenset((
     "status", "log", "diff", "show", "ls-files", "ls-tree", "grep", "rev-parse", "rev-list",
     "describe", "shortlog", "blame", "cat-file", "diff-tree", "diff-index", "diff-files",
@@ -68,10 +74,11 @@ _RO_EXT_GIT_BRANCH_FLAGS = frozenset((
     "--show-current", "--merged", "--no-merged", "--contains", "--no-contains",
     "--points-at", "--sort", "--format", "--color", "--no-color", "--abbrev", "--no-abbrev", "-q", "--quiet",
 ))
+_RO_EXT_GIT_TAG_BAD_FLAGS = frozenset(("-d", "--delete", "-f", "--force", "-a", "--annotate", "-s", "--sign", "-m", "--message", "-u", "--local-user", "-F", "--file"))
 _RO_EXT_GIT_BAD_SUB_FLAGS = frozenset(("--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--exec", "--upload-pack", "--receive-pack"))
-_RO_EXT_GIT_BAD_SUB_PREFIXES = ("--output=", "--exec=", "--upload-pack=", "--receive-pack=")
-_RO_EXT_GIT_BAD_GLOBAL_FLAGS = frozenset(("--config-env", "--exec-path", "--upload-pack", "--html-path", "--man-path", "--info-path"))
-_RO_EXT_GIT_BAD_GLOBAL_PREFIXES = ("--config-env=", "--exec-path=", "--upload-pack=", "--config=")
+_RO_EXT_GIT_BAD_SUB_PREFIXES = ("--output=", "--ext-diff=", "--textconv=", "--open-files-in-pager=", "--exec=", "--upload-pack=", "--receive-pack=")
+_RO_EXT_GIT_BAD_GLOBAL_FLAGS = frozenset(("--config-env", "--exec-path", "--upload-pack", "--html-path", "--man-path", "--info-path", "--git-dir", "--work-tree", "--attr-source"))
+_RO_EXT_GIT_BAD_GLOBAL_PREFIXES = ("--config-env=", "--exec-path=", "--upload-pack=", "--config=", "--git-dir=", "--work-tree=", "--attr-source=")
 _RO_EXT_PS_VERBS = frozenset((
     "get-childitem", "gci", "dir", "ls", "get-content", "gc", "cat", "type", "select-string", "sls",
     "select-object", "select", "where-object", "where", "?", "measure-object", "measure",
@@ -222,6 +229,7 @@ def _is_authorized_brain_rel_write(brain_root: Path, conv_id: str, rel_parts: tu
 
 def _is_temp_or_workspace_path(cand_c: Path, project_root: Path, *, raw_cand: Optional[Path] = None) -> bool:
     from _internal.nk_hook_gate.path_safety import _is_hub_sibling_cabina_target, _is_temp_root_path
+
     base_roots = (_resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT))
     return _is_temp_root_path(cand_c) or _is_valid_staging_path(cand_c, project_root) or _is_hub_sibling_cabina_target(cand_c, project_root, raw_cand=raw_cand) or any(cand_c == br or br in cand_c.parents for br in base_roots)
 
@@ -294,19 +302,30 @@ def _is_shell_ex06_target(seg_clean: str) -> bool:
 
 
 def _is_shell_env_dump_seg(seg_clean: str) -> bool:
-    """Blocca dump completi env/printenv/set/GetEnvironmentVariables preservando Get-ChildItem Env:."""
+    """Blocca dump completi env/printenv/set/export/declare/compgen/awk ENVIRON preservando Get-ChildItem Env:."""
     if _PS_GET_ALL_ENV_RE.search(seg_clean):
         return True
     from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _tokenize_shell_tokens
-    words = [u for _, u, _ in (_tokenize_shell_tokens(seg_clean) or [])]
+
+    raw_words = [u for _, u, _ in (_tokenize_shell_tokens(seg_clean) or [])]
+    words = strip_shell_redir_tokens(raw_words)
     if not words:
         return False
-    lead_i = 1 if len(words) > 1 and words[0] == "&" else 0
+    lead_i = 0
+    while lead_i < len(words) and (_is_shell_meta_tok(words[lead_i]) or _is_env_assign_tok(words[lead_i])):
+        lead_i += 1
     if lead_i < len(words) and _is_env_wrap_verb(words[lead_i], _norm_cmd_verb):
         if _advance_env_wrapper_idx(words, lead_i, _norm_cmd_verb) >= len(words):
             return True
-    verb, rest = _split_verb_rest(seg_clean)
+    adv_i = _advance_env_wrapper_idx(words, 0, _norm_cmd_verb)
+    verb = _norm_cmd_verb(words[adv_i]) if adv_i < len(words) else ""
+    verb = verb[:-4] if verb.endswith((".cmd", ".bat")) else verb
+    rest = words[adv_i + 1 :] if adv_i < len(words) else []
     if verb == "printenv":
+        return True
+    if verb == "export":
+        return (not rest) or any(w.startswith("-") and "p" in w[1:] for w in rest)
+    if is_extended_env_dump_words(verb, rest, seg_clean):
         return True
     if verb == "set":
         return (not rest) or (len(rest) == 1 and "=" not in rest[0] and not rest[0].startswith("-"))
@@ -314,13 +333,15 @@ def _is_shell_env_dump_seg(seg_clean: str) -> bool:
 
 
 def _check_shell_secret_or_env_dump(seg_clean: str) -> Optional[Dict[str, Any]]:
-    """Blocca accesso esplicito CSRF token, tamper LS_ADDRESS e dump completi env (preserva Get-ChildItem Env:)."""
-    if _CSRF_ENV_TOKEN_RE.search(seg_clean):
-        return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
-    if _LS_ADDR_TAMPER_RE.search(seg_clean):
+    """Blocca tamper LS_ADDRESS, accesso CSRF token, env git/rg pericolosi e dump env (preserva Get-ChildItem Env:)."""
+    if _LS_ADDR_TAMPER_RE.search(seg_clean) or has_shell_ls_addr_tamper(seg_clean):
         return {"decision": "deny", "reason_code": "LS_ADDRESS_TAMPER_DENIED", "reason": "Hard-deny blocks tampering with ANTIGRAVITY_LS_ADDRESS.", "hard_deny": True}
+    if _CSRF_ENV_TOKEN_RE.search(seg_clean) or _RAW_CSRF_VAR_RE.search(seg_clean) or has_shell_csrf_bypass(seg_clean):
+        return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
+    if has_dangerous_exec_env_override(seg_clean):
+        return {"decision": "deny", "reason_code": "TURBO_GIT_DENIED", "reason": "Hard-deny blocks dangerous Git/ripgrep execution environment overrides.", "hard_deny": True}
     if _is_shell_env_dump_seg(seg_clean):
-        return {"decision": "deny", "reason_code": "ENV_DUMP_DENIED", "reason": "Hard-deny blocks full environment dumps (env/printenv/set/GetEnvironmentVariables).", "hard_deny": True}
+        return {"decision": "deny", "reason_code": "ENV_DUMP_DENIED", "reason": "Hard-deny blocks full environment dumps (env/printenv/set/export/declare/compgen/GetEnvironmentVariables).", "hard_deny": True}
     return None
 
 
@@ -353,6 +374,10 @@ def _maybe_record_hard_deny(den: Dict[str, Any], resolved_cid: str, eff_tool: st
 
 
 def _check_raw_csrf_env_seg(seg: str) -> Optional[Dict[str, Any]]:
+    if _LS_ADDR_TAMPER_RE.search(seg) or has_shell_ls_addr_tamper(seg):
+        return {"decision": "deny", "reason_code": "LS_ADDRESS_TAMPER_DENIED", "reason": "Hard-deny blocks tampering with ANTIGRAVITY_LS_ADDRESS.", "hard_deny": True}
+    if _RAW_CSRF_VAR_RE.search(seg) or has_shell_csrf_bypass(seg):
+        return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
     seg_low = seg.lower()
     if ("env:" in seg_low or "environment::" in seg_low) and _CSRF_ENV_TOKEN_RE.search(seg):
         return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": "Hard-deny blocks reading or writing ANTIGRAVITY_CSRF_TOKEN.", "hard_deny": True}
@@ -407,6 +432,7 @@ def _advance_env_wrapper_idx(words: List[str], idx: int, norm_fn: Any) -> int:
 
 def _split_verb_rest(seg_clean: str) -> tuple[str, List[str]]:
     from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _tokenize_shell_tokens
+
     words = [u for _, u, _ in (_tokenize_shell_tokens(seg_clean) or [])]
     idx = _advance_env_wrapper_idx(words, 0, _norm_cmd_verb)
     if idx >= len(words):
@@ -420,7 +446,7 @@ _DANGEROUS_GIT_CFG_KEY_SUFFIXES = (("merge.", (".driver",)), ("diff.", (".comman
 
 def _is_dangerous_git_cfg_kv(cfg_val: str) -> bool:
     key = cfg_val.split("=", 1)[0].strip().lower()
-    if key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(_DANGEROUS_GIT_CFG_PREFIXES):
+    if key in _DANGEROUS_GIT_CFG_KEYS or key.startswith(_DANGEROUS_GIT_CFG_PREFIXES) or key.startswith("protocol."):
         return True
     return any(key.startswith(pfx) and key.endswith(sfxs) for pfx, sfxs in _DANGEROUS_GIT_CFG_KEY_SUFFIXES)
 
@@ -465,7 +491,8 @@ def _find_git_subcmd(rest: List[str]) -> tuple[str, List[str]]:
 def _is_safe_ro_git_sub_args(sub: str, sub_rest: List[str]) -> bool:
     for w in sub_rest:
         wl = w.lower()
-        if wl in _RO_EXT_GIT_BAD_SUB_FLAGS or wl.startswith(_RO_EXT_GIT_BAD_SUB_PREFIXES):
+        head = wl.split("=", 1)[0]
+        if wl in _RO_EXT_GIT_BAD_SUB_FLAGS or head in _RO_EXT_GIT_BAD_SUB_FLAGS or wl.startswith(_RO_EXT_GIT_BAD_SUB_PREFIXES) or matches_long_flag_prefix(head, _RO_EXT_GIT_BAD_SUB_FLAGS):
             return False
         if w.startswith("-") and not w.startswith("--"):
             if "O" in w[1:] or ("o" in w[1:] and sub != "ls-files"):
@@ -473,10 +500,7 @@ def _is_safe_ro_git_sub_args(sub: str, sub_rest: List[str]) -> bool:
     if sub == "branch":
         return all(w.startswith("-") and w.split("=", 1)[0] in _RO_EXT_GIT_BRANCH_FLAGS for w in sub_rest)
     if sub == "tag":
-        return not sub_rest or (
-            all(w.lower() in ("-l", "--list") or not w.startswith("-") for w in sub_rest)
-            and not any(w in ("-d", "--delete", "-f", "-a", "-s", "-m") for w in sub_rest)
-        )
+        return is_safe_ro_git_tag_args(sub_rest)
     if sub == "remote":
         non_flags = [w.lower() for w in sub_rest if not w.startswith("-")]
         return not non_flags or non_flags[0] in ("get-url", "show")
@@ -492,19 +516,44 @@ def _is_safe_ro_git_seg(rest: List[str]) -> bool:
     global_toks = rest[: len(rest) - len(sub_rest) - 1]
     for g in global_toks:
         gl = g.lower()
-        if g == "-c" or (g.startswith("-c") and len(g) > 2) or gl in _RO_EXT_GIT_BAD_GLOBAL_FLAGS or gl.startswith(_RO_EXT_GIT_BAD_GLOBAL_PREFIXES):
+        g_head = gl.split("=", 1)[0]
+        if g == "-c" or (g.startswith("-c") and len(g) > 2) or gl in _RO_EXT_GIT_BAD_GLOBAL_FLAGS or gl.startswith(_RO_EXT_GIT_BAD_GLOBAL_PREFIXES) or matches_long_flag_prefix(g_head, _RO_EXT_GIT_BAD_GLOBAL_FLAGS):
             return False
     return _is_safe_ro_git_sub_args(sub, sub_rest)
 
 
-def _is_safe_ro_ext_segment(seg: str) -> bool:
-    from _internal.nk_hook_gate.shell_parser import _extract_archive_targets_segment, _extract_output_flag_targets_segment, _tokenize_shell_tokens
+def _has_unquoted_ps_grouping(text: str) -> bool:
+    in_q = ""
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_q:
+            if in_q == "'" and ch == "'" and i + 1 < n and text[i + 1] == "'":
+                i += 2
+                continue
+            if in_q == '"' and ch == "`" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_q:
+                in_q = ""
+        elif ch in ("'", '"'):
+            in_q = ch
+        elif ch in ("(", ")", "{", "}"):
+            return True
+        i += 1
+    return False
 
-    if _extract_output_flag_targets_segment(seg) or _extract_archive_targets_segment(seg):
+
+def _is_safe_ro_ext_segment(seg: str) -> bool:
+    from _internal.nk_hook_gate.shell_parser import _extract_archive_targets_segment, _extract_output_flag_targets_segment, _norm_cmd_verb, _tokenize_shell_tokens
+
+    if has_dangerous_exec_env_override(seg) or _extract_output_flag_targets_segment(seg) or _extract_archive_targets_segment(seg):
         return False
     if not (toks := _tokenize_shell_tokens(seg)):
         return False
     words = [u for _, u, _ in toks]
+    if _is_env_assign_tok(words[0]) or _is_env_wrap_verb(words[0], _norm_cmd_verb):
+        return False
     if any(w.lower() in _RO_EXT_FORBIDDEN_VERBS for w in words):
         return False
     verb, rest = _split_verb_rest(seg)
@@ -528,7 +577,7 @@ def _is_safe_ro_external_cmd(cmd: str) -> bool:
 
     if _has_unquoted_ps_backtick_obfuscation(cmd) or _DYNAMIC_PS_EXEC_RE.search(cmd) or _DESTRUCTIVE_GIT_RE.search(cmd):
         return False
-    if _extract_redirection_targets(cmd) or _unwrap_shell_subcommands(cmd):
+    if _has_unquoted_ps_grouping(cmd) or _extract_redirection_targets(cmd) or _unwrap_shell_subcommands(cmd):
         return False
     cmd_low = cmd.lower()
     if any(sub in cmd_low for sub in _RO_EXT_MUT_CALL_SUBS):
@@ -542,23 +591,25 @@ def _has_short_flag(sub_flags: List[str], ch: str) -> bool:
 
 
 def _is_blocked_git_branch(sub_flags: List[str], sub_flags_low: set[str]) -> bool:
-    return _has_short_flag(sub_flags, "D") or (("--delete" in sub_flags_low or _has_short_flag(sub_flags, "d")) and ("--force" in sub_flags_low or _has_short_flag(sub_flags, "f")))
+    has_del = any(matches_long_flag_prefix(w, ("--delete",)) for w in sub_flags_low) or _has_short_flag(sub_flags, "d")
+    has_frc = any(matches_long_flag_prefix(w, ("--force",)) for w in sub_flags_low) or _has_short_flag(sub_flags, "f")
+    return _has_short_flag(sub_flags, "D") or (has_del and has_frc)
 
 
 def _is_blocked_git_update_ref(sub_rest: List[str], sub_flags: List[str], sub_flags_low: set[str]) -> bool:
-    if "--stdin" in sub_flags_low:
+    if any(matches_long_flag_prefix(w, ("--stdin",)) for w in sub_flags_low):
         return True
-    if "--delete" not in sub_flags_low and not _has_short_flag(sub_flags, "d"):
+    if not any(matches_long_flag_prefix(w, ("--delete",)) for w in sub_flags_low) and not _has_short_flag(sub_flags, "d"):
         return False
     return any(w.lower().startswith(("refs/heads/", "refs/tags/")) for w in sub_rest if not w.startswith("-"))
 
 
 def _is_git_cfg_mut_flags(sub_flags_low: set[str]) -> bool:
-    return bool(sub_flags_low & _GIT_CFG_MUT_FLAGS) or any(w.startswith("-") and not w.startswith("--") and "e" in w[1:] for w in sub_flags_low)
+    return bool(sub_flags_low & _GIT_CFG_MUT_FLAGS) or any(matches_long_flag_prefix(w, ("--unset", "--unset-all", "--replace-all", "--add", "--edit")) for w in sub_flags_low) or any(w.startswith("-") and not w.startswith("--") and "e" in w[1:] for w in sub_flags_low)
 
 
 def _is_blocked_git_config_sub(sub_rest: List[str], sub_flags_low: set[str]) -> bool:
-    if "--global" in sub_flags_low or "--system" in sub_flags_low:
+    if any(matches_long_flag_prefix(w, ("--global", "--system")) for w in sub_flags_low):
         return True
     is_mut = _is_git_cfg_mut_flags(sub_flags_low)
     if bool(sub_flags_low & _GIT_CFG_RO_FLAGS) and not is_mut:
@@ -575,14 +626,14 @@ def _is_blocked_git_config_sub(sub_rest: List[str], sub_flags_low: set[str]) -> 
         i += 1
     if is_mut or len(pos) >= 2:
         return True
-    return any(p in _DANGEROUS_GIT_CFG_KEYS or p.startswith(_DANGEROUS_GIT_CFG_PREFIXES) for p in pos) and "=" in "".join(pos)
+    return any(p in _DANGEROUS_GIT_CFG_KEYS or p.startswith(_DANGEROUS_GIT_CFG_PREFIXES) or p.startswith("protocol.") for p in pos) and "=" in "".join(pos)
 
 
 def _is_turbo_git_sub(sub: str, sub_rest: List[str], sub_flags: List[str], sub_flags_low: set[str]) -> bool:
     if sub == "branch":
         return _is_blocked_git_branch(sub_flags, sub_flags_low)
     if sub == "tag":
-        return ("--delete" in sub_flags_low) or _has_short_flag(sub_flags, "d")
+        return any(matches_long_flag_prefix(w, ("--delete",)) for w in sub_flags_low) or _has_short_flag(sub_flags, "d")
     if sub == "update-ref":
         return _is_blocked_git_update_ref(sub_rest, sub_flags, sub_flags_low)
     if sub == "remote":

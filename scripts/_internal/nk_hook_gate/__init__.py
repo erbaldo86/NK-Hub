@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
 import re
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -184,6 +184,8 @@ _WIN32_TRAILING_BS_PATH_RE = re.compile(r"^(?:[A-Za-z]:\\(?:[A-Za-z0-9_.\- /\\]*
 def _step_tbs_dquote(text: str, i: int, n: int, start: int, unq: List[str], saw_tbs: bool) -> Tuple[int, str, bool, bool]:
     ch = text[i]
     if ch == '"' and i + 1 < n and text[i + 1] == '"':
+        if i > start and text[i - 1] == "\\":
+            return i + 2, '"', True, False
         unq.append('"')
         return i + 2, '"', saw_tbs, True
     if ch == '"':
@@ -206,7 +208,7 @@ def _step_tbs_squote(text: str, i: int, n: int, unq: List[str]) -> Tuple[int, st
     return i + 1, "'"
 
 
-def _consume_tbs_tok(text: str, i: int, n: int) -> Optional[Tuple[int, Tuple[str, str, bool]]]:
+def _consume_tbs_tok(text: str, i: int, n: int) -> Optional[Tuple[int, Tuple[str, str, bool], bool]]:
     start, in_q, was_q, unq, saw_tbs = i, "", False, [], False
     while i < n:
         if in_q == '"':
@@ -221,6 +223,8 @@ def _consume_tbs_tok(text: str, i: int, n: int) -> Optional[Tuple[int, Tuple[str
         if ch.isspace():
             break
         if ch in ('"', "'"):
+            if ch == '"' and i > start and text[i - 1] == "\\":
+                return None
             in_q, was_q, i = ch, True, i + 1
             continue
         unq.append(ch)
@@ -230,7 +234,7 @@ def _consume_tbs_tok(text: str, i: int, n: int) -> Optional[Tuple[int, Tuple[str
     unq_s = "".join(unq)
     if saw_tbs and (unq_s.startswith("-") or not _WIN32_TRAILING_BS_PATH_RE.fullmatch(unq_s)):
         return None
-    return i, (text[start:i], unq_s, was_q)
+    return i, (text[start:i], unq_s, was_q), saw_tbs
 
 
 def _ps_scan_trailing_bs_tokens(text: str) -> Optional[List[Tuple[str, str, bool]]]:
@@ -238,7 +242,7 @@ def _ps_scan_trailing_bs_tokens(text: str) -> Optional[List[Tuple[str, str, bool
     if '\\"' not in text or "$" in text or any(h in text for h in _QUOTE_HAZARD_TRIGGERS):
         return None
     tokens: List[Tuple[str, str, bool]] = []
-    i, n = 0, len(text)
+    any_tbs, seen_tbs, i, n = False, False, 0, len(text)
     while i < n:
         while i < n and text[i].isspace():
             i += 1
@@ -247,9 +251,13 @@ def _ps_scan_trailing_bs_tokens(text: str) -> Optional[List[Tuple[str, str, bool
         tok_res = _consume_tbs_tok(text, i, n)
         if tok_res is None:
             return None
-        i, tok = tok_res
+        i, tok, saw_tbs = tok_res
+        if seen_tbs and (tok[2] or '"' in tok[0] or "'" in tok[0]):
+            return None
+        seen_tbs = seen_tbs or saw_tbs
+        any_tbs = any_tbs or saw_tbs
         tokens.append(tok)
-    if not tokens:
+    if not tokens or not any_tbs:
         return None
     v_idx = _advance_inline_py_idx([u for _, u, _ in tokens])
     if v_idx >= len(tokens):
@@ -279,7 +287,7 @@ def _advance_dquote_hazard_step(text: str, i: int, n: int, in_s: bool, ps_in_d: 
         return i + 1, True, ps_in_d, px_in_d, False
     if _is_escaped_dquote_at(text, i, n):
         next_ps = not ps_in_d
-        return i + 2, in_s, next_ps, px_in_d, bool(px_in_d and (next_ps != px_in_d))
+        return i + 2, in_s, next_ps, px_in_d, bool(next_ps != px_in_d)
     if ch == '"':
         return i + 1, in_s, (not ps_in_d), (not px_in_d), False
     return i + 1, in_s, ps_in_d, px_in_d, bool((ps_in_d != px_in_d) and ch in _SHELL_HAZARD_CHARS)
@@ -293,9 +301,9 @@ def _has_ps_posix_dquote_hazard(text: str) -> bool:
     while i < n:
         i, in_s, ps_in_d, px_in_d, step_div = _advance_dquote_hazard_step(text, i, n, in_s, ps_in_d, px_in_d)
         diverged = diverged or step_div
-    if ps_in_d != px_in_d:
+    if ps_in_d != px_in_d or diverged:
         return _ps_scan_trailing_bs_tokens(text) is None
-    return diverged and any(h in text for h in _QUOTE_HAZARD_TRIGGERS)
+    return False
 
 
 def _scan_ansic_esc_squote(text: str, start: int, n: int) -> Tuple[int, bool]:
@@ -438,10 +446,7 @@ def _is_balanced_synthetic_view(view: str, split_fn: Any, tok_fn: Any) -> bool:
 def _collect_ps_comment_views(raw: str) -> List[str]:
     if "#" not in raw:
         return []
-    from _internal.nk_hook_gate.shell_tokenize import (
-        _deobfuscate_ps_backticks, _split_shell_segments, _strip_ps_comments_pass, _tokenize_shell_tokens,
-    )
-
+    from _internal.nk_hook_gate.shell_tokenize import _deobfuscate_ps_backticks, _split_shell_segments, _strip_ps_comments_pass, _tokenize_shell_tokens
     extra: List[str] = []
     for agg in (False, True):
         stripped = _strip_ps_comments_pass(raw, agg)
@@ -456,7 +461,6 @@ def _collect_ps_comment_views(raw: str) -> List[str]:
 def _collect_views_and_segments(raw: str, deobf: str, unwrapped: Tuple[str, ...]) -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
     """Costruisce tuple deduplicate di viste e segmenti shell per CommandContext."""
     from _internal.nk_hook_gate.shell_tokenize import _split_shell_segments
-
     views_list: List[str] = [raw]
     for cand in (deobf, *unwrapped, *_collect_ps_comment_views(raw)):
         if cand not in views_list:
@@ -476,7 +480,6 @@ def _collect_views_and_segments(raw: str, deobf: str, unwrapped: Tuple[str, ...]
 def build_command_context(raw_cmd: str, max_depth: int = 4) -> CommandContext:
     """Costruisce CommandContext dopo eventuale promozione target->cmd tracciando quote e depth."""
     from _internal.nk_hook_gate.shell_tokenize import _deobfuscate_ps_backticks, _tokenize_shell_tokens, _unwrap_shell_subcommands_ex
-
     raw = str(raw_cmd or "")
     deobf = _deobfuscate_ps_backticks(raw)
     unwrapped_list, depth_exceeded = _unwrap_shell_subcommands_ex(raw, max_depth=max_depth)

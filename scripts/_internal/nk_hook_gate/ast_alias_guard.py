@@ -27,7 +27,10 @@ _ENV_VAR_NAMES = frozenset(("environ", "environb"))
 _CSRF_KEY_LOW = "antigravity_csrf_token"
 _LS_ADDR_KEY_LOW = "antigravity_ls_address"
 _ENV_DUMP_METHODS = frozenset(("items", "keys", "values", "copy"))
-_ENV_DUMP_WRAPPERS = frozenset(("dict", "list", "tuple", "set", "frozenset", "print", "repr", "str"))
+_ENV_DUMP_WRAPPERS = frozenset((
+    "dict", "list", "tuple", "set", "frozenset", "print", "repr", "str",
+    "sorted", "iter", "reversed", "enumerate", "vars", "zip", "map", "filter",
+))
 _GOV_ENV_HINT_EXACT = frozenset(("nk_allow_governance_override", "nk_holdout_dir", "proget_root", "nk_proget_root", "nk_hooks_temp_dir", "antigravity_conversation_id", "nk_conversation_id", "antigravity_csrf_token", "antigravity_ls_address", "localappdata", "temp", "tmp", "pythonpath", "pythonstartup", "pythonpycacheprefix", "nk_journal_v3_hmac_key_path", "nk_parallel_dir", "nk_policy_mode"))
 _GOV_ENV_HINT_PREFIXES = ("nk_governance_", "nk_tensor_", "nk_lane_", "nk_commit_train_")
 
@@ -88,14 +91,17 @@ def _get_call_name(node: ast.Call) -> Tuple[str, str]:
         return (val.id, attr) if isinstance(val, ast.Name) else ((val.attr, attr) if isinstance(val, ast.Attribute) else ("__expr__", attr))
     return "", ""
 
+
 def _is_readonly_mode_str(mode: str) -> bool:
     """True solo per modalita di apertura esclusivamente read-only (r/b/t/u)."""
     m = mode.strip().lower()
     return bool(m) and ("r" in m) and set(m).issubset({"r", "b", "t", "u"})
 
+
 def _collect_string_hints(node: ast.AST) -> List[str]:
     """Raccoglie stringhe e identificatori contenuti in un sottoalbero AST."""
     return [sub.value if isinstance(sub, ast.Constant) else (sub.id if isinstance(sub, ast.Name) else sub.attr) for sub in ast.walk(node) if (isinstance(sub, ast.Constant) and isinstance(sub.value, str)) or isinstance(sub, (ast.Name, ast.Attribute))]
+
 
 def _scan_import_stmt(node: ast.Import, os_al: Set[str], sh_al: Set[str]) -> None:
     for a in node.names:
@@ -104,6 +110,7 @@ def _scan_import_stmt(node: ast.Import, os_al: Set[str], sh_al: Set[str]) -> Non
             os_al.add(as_nm)
         elif mod == "shutil":
             sh_al.add(as_nm)
+
 
 def _scan_import_from_stmt(node: ast.ImportFrom, os_mut_al: Set[str], path_al: Set[str]) -> None:
     mod = (node.module or "").lower()
@@ -452,6 +459,19 @@ def _node_references_env_key(
     return False
 
 
+def _is_dynamic_or_csrf_key(node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any) -> bool:
+    """True se la chiave env tocca CSRF o e dinamica/non-statica (fail-closed)."""
+    if _node_references_env_key(node, _CSRF_KEY_LOW, symtab, resolve_lits_fn):
+        return True
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return False
+    if resolve_lits_fn is not None:
+        lits = resolve_lits_fn(node, symtab or {})
+        if lits and all(isinstance(x, (str, bytes)) for x in lits):
+            return any(_CSRF_KEY_LOW in (x.decode("utf-8", "ignore") if isinstance(x, bytes) else x).lower() for x in lits)
+    return True
+
+
 def _is_environ_expr(node: ast.AST, os_set: Set[str], env_set: Set[str], symtab: Optional[Dict[str, List[ast.AST]]], visited: Set[str]) -> bool:
     if isinstance(node, ast.Attribute):
         return node.attr.lower() in _ENV_VAR_NAMES and _expr_references_alias(node.value, symtab, os_set, visited)
@@ -472,77 +492,94 @@ def _is_gov_env_call(node: ast.Call, os_set: Set[str], env_set: Set[str], symtab
     if any(kw.arg and _is_gov_key_str(kw.arg) for kw in node.keywords):
         return True
     return any(_node_has_gov_env_hint(a, symtab, resolve_lits_fn) for a in node.args) or any(_node_has_gov_env_hint(kw.value, symtab, resolve_lits_fn) for kw in node.keywords)
-
-
-def _collect_getenv_aliases(tree: ast.AST) -> Set[str]:
-    getenv_al: Set[str] = {"getenv", "getenvb"}
+def _collect_env_fn_aliases(tree: ast.AST, os_set: Set[str], env_set: Set[str], symtab: Optional[Dict[str, List[ast.AST]]]) -> Tuple[Set[str], Set[str], Set[str]]:
+    """Indicizza alias di getenv/environ.get/pop/setdefault e putenv/unsetenv/environ.update."""
+    read_al, mut_al, dump_al = {"getenv", "getenvb"}, set(), set()
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and (n.module or "").lower() in ("os", "nt", "posix"):
-            getenv_al.update((a.asname or a.name).lower() for a in n.names if a.name.lower() in ("getenv", "getenvb"))
-    return getenv_al
-
-
+            for a in n.names:
+                orig, as_nm = a.name.lower(), (a.asname or a.name).lower()
+                if orig in ("getenv", "getenvb"):
+                    read_al.add(as_nm)
+                elif orig in ("putenv", "unsetenv"):
+                    mut_al.add(as_nm)
+    changed = True
+    while changed:
+        changed = False
+        for var_nm, vals in (symtab or {}).items():
+            vl = var_nm.lower()
+            for b in vals:
+                if isinstance(b, ast.Attribute):
+                    al, is_os, is_env = b.attr.lower(), _expr_references_alias(b.value, symtab, os_set, set()), _is_environ_expr(b.value, os_set, env_set, symtab, set())
+                    if ((is_os and al in ("getenv", "getenvb")) or (is_env and al in ("get", "pop", "setdefault"))) and vl not in read_al:
+                        read_al.add(vl)
+                        changed = True
+                    if ((is_os and al in ("putenv", "unsetenv")) or (is_env and al in ("update", "pop", "setdefault"))) and vl not in mut_al:
+                        mut_al.add(vl)
+                        changed = True
+                    if is_env and al in _ENV_DUMP_METHODS and vl not in dump_al:
+                        dump_al.add(vl)
+                        changed = True
+                elif isinstance(b, ast.Name) and b.id.lower() in read_al and vl not in read_al:
+                    read_al.add(vl)
+                    changed = True
+    return read_al, mut_al, dump_al
 def _check_env_node_secret_or_dump(
-    node: ast.AST, os_set: Set[str], env_set: Set[str], getenv_al: Set[str],
+    node: ast.AST, os_set: Set[str], env_set: Set[str], env_al: Tuple[Set[str], Set[str], Set[str]],
     symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any,
 ) -> Optional[str]:
     if isinstance(node, ast.Subscript) and _is_environ_expr(node.value, os_set, env_set, symtab, set()):
-        if _node_references_env_key(node.slice, _CSRF_KEY_LOW, symtab, resolve_lits_fn):
+        if _is_dynamic_or_csrf_key(node.slice, symtab, resolve_lits_fn):
             return "CSRF_TOKEN_ACCESS_DENIED"
         if isinstance(node.ctx, (ast.Store, ast.Del)) and _node_references_env_key(node.slice, _LS_ADDR_KEY_LOW, symtab, resolve_lits_fn):
             return "LS_ADDRESS_TAMPER_DENIED"
-    if isinstance(node, ast.Compare) and any(_is_environ_expr(c, os_set, env_set, symtab, set()) for c in node.comparators):
-        if _node_references_env_key(node.left, _CSRF_KEY_LOW, symtab, resolve_lits_fn):
-            return "CSRF_TOKEN_ACCESS_DENIED"
-    if isinstance(node, ast.For) and _is_environ_expr(node.iter, os_set, env_set, symtab, set()):
+    if isinstance(node, ast.Compare) and any(_is_environ_expr(c, os_set, env_set, symtab, set()) for c in node.comparators) and _is_dynamic_or_csrf_key(node.left, symtab, resolve_lits_fn):
+        return "CSRF_TOKEN_ACCESS_DENIED"
+    if (isinstance(node, (ast.For, ast.comprehension)) and _is_environ_expr(node.iter, os_set, env_set, symtab, set())) or (isinstance(node, ast.Starred) and _is_environ_expr(node.value, os_set, env_set, symtab, set())):
         return "ENV_DUMP_DENIED"
-    if isinstance(node, ast.Call):
-        return _check_env_call_secret_or_dump(node, os_set, env_set, getenv_al, symtab, resolve_lits_fn)
-    return None
-
-
+    if isinstance(node, ast.Dict) and any(k is None and _is_environ_expr(v, os_set, env_set, symtab, set()) for k, v in zip(node.keys, node.values, strict=True)):
+        return "ENV_DUMP_DENIED"
+    return _check_env_call_secret_or_dump(node, os_set, env_set, env_al, symtab, resolve_lits_fn) if isinstance(node, ast.Call) else None
 def _check_env_call_secret_or_dump(
-    node: ast.Call, os_set: Set[str], env_set: Set[str], getenv_al: Set[str],
+    node: ast.Call, os_set: Set[str], env_set: Set[str], env_al: Tuple[Set[str], Set[str], Set[str]],
     symtab: Optional[Dict[str, List[ast.AST]]], resolve_lits_fn: Any,
 ) -> Optional[str]:
+    read_al, mut_al, dump_al = env_al
     base_nm, attr_nm = _get_call_name(node)
-    f_low = (attr_nm or base_nm).lower()
-    is_os_fn = _is_mod_receiver(node, base_nm.lower(), os_set, symtab)
-    is_getenv = (not attr_nm and base_nm.lower() in getenv_al) or (is_os_fn and f_low in ("getenv", "getenvb"))
-    is_env_recv = isinstance(node.func, ast.Attribute) and _is_environ_expr(node.func.value, os_set, env_set, symtab, set())
-    if is_env_recv and f_low in _ENV_DUMP_METHODS:
+    f_low, b_low = (attr_nm or base_nm).lower(), base_nm.lower()
+    is_os_fn, is_env_recv = _is_mod_receiver(node, b_low, os_set, symtab), (isinstance(node.func, ast.Attribute) and _is_environ_expr(node.func.value, os_set, env_set, symtab, set()))
+    if (is_env_recv and f_low in _ENV_DUMP_METHODS) or (not attr_nm and b_low in dump_al) or ((not attr_nm) and f_low in _ENV_DUMP_WRAPPERS and any(_is_environ_expr(a, os_set, env_set, symtab, set()) for a in node.args)):
         return "ENV_DUMP_DENIED"
-    if (not attr_nm) and f_low in _ENV_DUMP_WRAPPERS and any(_is_environ_expr(a, os_set, env_set, symtab, set()) for a in node.args):
-        return "ENV_DUMP_DENIED"
-    key_nodes = list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg in ("key", "k")]
-    if (is_getenv or (is_env_recv and f_low in ("get", "pop", "setdefault"))) and any(_node_references_env_key(kn, _CSRF_KEY_LOW, symtab, resolve_lits_fn) for kn in key_nodes):
+    is_read = (not attr_nm and b_low in read_al) or (is_os_fn and f_low in ("getenv", "getenvb")) or (is_env_recv and f_low in ("get", "pop", "setdefault"))
+    is_mut = (not attr_nm and b_low in mut_al) or (is_os_fn and f_low in ("putenv", "unsetenv")) or (is_env_recv and f_low in ("pop", "setdefault", "update"))
+    has_kwargs_splat = any(kw.arg is None for kw in node.keywords)
+    if is_read and (has_kwargs_splat or any(_is_dynamic_or_csrf_key(kn, symtab, resolve_lits_fn) for kn in list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg in ("key", "k")])):
         return "CSRF_TOKEN_ACCESS_DENIED"
-    if ((is_os_fn and f_low in ("putenv", "unsetenv")) or (is_env_recv and f_low in ("pop", "setdefault", "update"))) and (
-        any(kw.arg and _LS_ADDR_KEY_LOW in kw.arg.lower() for kw in node.keywords)
-        or any(_node_references_env_key(a, _LS_ADDR_KEY_LOW, symtab, resolve_lits_fn) for a in node.args)
-    ):
+    if is_mut and (has_kwargs_splat or any(kw.arg and _CSRF_KEY_LOW in kw.arg.lower() for kw in node.keywords) or any(_node_references_env_key(a, _CSRF_KEY_LOW, symtab, resolve_lits_fn) for a in node.args)):
+        return "CSRF_TOKEN_ACCESS_DENIED"
+    if is_mut and (has_kwargs_splat or any(kw.arg and _LS_ADDR_KEY_LOW in kw.arg.lower() for kw in node.keywords) or any(_node_references_env_key(a, _LS_ADDR_KEY_LOW, symtab, resolve_lits_fn) for a in node.args)):
         return "LS_ADDRESS_TAMPER_DENIED"
     return None
-
-
 def check_csrf_env_read_or_dump(
     tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None,
     env_aliases: Sequence[str] = ("environ", "environb"), resolve_lits_fn: Optional[Callable[[ast.AST, Dict[str, List[ast.AST]]], List[str]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Blocca letture/scritture AST di ANTIGRAVITY_CSRF_TOKEN, tamper LS_ADDRESS e dump completi os.environ."""
     reasons = {
-        "CSRF_TOKEN_ACCESS_DENIED": "Python AST guard: explicit read/access of ANTIGRAVITY_CSRF_TOKEN is forbidden.",
+        "CSRF_TOKEN_ACCESS_DENIED": "Python AST guard: explicit/dynamic read or access of ANTIGRAVITY_CSRF_TOKEN is forbidden.",
         "LS_ADDRESS_TAMPER_DENIED": "Python AST guard: tampering with ANTIGRAVITY_LS_ADDRESS is forbidden.",
         "ENV_DUMP_DENIED": "Python AST guard: full os.environ dump/iteration is forbidden.",
     }
     os_set, env_set = _lower_set(os_aliases, ("os", "nt", "posix")), _lower_set(env_aliases, _ENV_VAR_NAMES)
-    getenv_al = _collect_getenv_aliases(tree)
+    env_al = _collect_env_fn_aliases(tree, os_set, env_set, symtab)
+    call_ids = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    imp_ro = {(a.asname or a.name).lower() for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or "").lower() in ("os", "nt", "posix") for a in n.names if a.name.lower() in ("getenv", "getenvb")}
     for node in ast.walk(tree):
-        if code := _check_env_node_secret_or_dump(node, os_set, env_set, getenv_al, symtab, resolve_lits_fn):
+        if id(node) not in call_ids and ((isinstance(node, ast.Attribute) and ((node.attr.lower() in ("getenv", "getenvb") and _expr_references_alias(node.value, symtab, os_set, set())) or (node.attr.lower() == "get" and _is_environ_expr(node.value, os_set, env_set, symtab, set())))) or (isinstance(node, ast.Name) and node.id.lower() in imp_ro)):
+            return {"decision": "deny", "reason_code": "CSRF_TOKEN_ACCESS_DENIED", "reason": reasons["CSRF_TOKEN_ACCESS_DENIED"]}
+        if code := _check_env_node_secret_or_dump(node, os_set, env_set, env_al, symtab, resolve_lits_fn):
             return {"decision": "deny", "reason_code": code, "reason": reasons[code]}
     return None
-
-
 def check_inline_env_tamper(
     tree: ast.AST, os_aliases: Sequence[str] = ("os", "nt", "posix"), symtab: Optional[Dict[str, List[ast.AST]]] = None,
     env_aliases: Sequence[str] = ("environ", "environb"), resolve_lits_fn: Optional[Callable[[ast.AST, Dict[str, List[ast.AST]]], List[str]]] = None,
@@ -558,14 +595,10 @@ def check_inline_env_tamper(
         elif isinstance(node, ast.Call) and _is_gov_env_call(node, os_set, env_set, symtab, resolve_lits_fn):
             return denial
     return None
-
-
 def _record_sink_import(node: ast.Import, ctx: Dict[str, Set[str]]) -> None:
     for a in node.names:
         if (ctx_key := _MOD_IMPORT_KEYS.get(a.name.lower())) is not None:
             ctx[ctx_key].add((a.asname or a.name.split(".")[0]).lower())
-
-
 def _record_single_import_from_alias(mod: str, orig: str, as_nm: str, ctx: Dict[str, Set[str]], rules: Tuple[Tuple[str, FrozenSet[str], str], ...]) -> None:
     if (special_key := _IMPORT_FROM_SPECIAL_SUBMODS.get((mod, orig))) is not None:
         ctx[special_key].add(as_nm)
@@ -638,6 +671,7 @@ def _extract_mode_kw_or_pos(node: ast.Call, mode_idx: int, default: str = "r") -
         return default
     lit = _call_literal_str(mode_nd)
     return lit if lit is not None else "__dynamic__"
+
 
 def _extract_arg_or_kw(node: ast.Call, pos_idx: int, kw_names: Tuple[str, ...]) -> Optional[ast.AST]:
     return node.args[pos_idx] if len(node.args) > pos_idx else next((kw.value for kw in node.keywords if kw.arg in kw_names), None)

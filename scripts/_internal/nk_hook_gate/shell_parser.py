@@ -10,9 +10,9 @@ from typing import Any, List, Optional, Tuple
 
 from _internal.nk_hook_gate import _env_flag_takes_value, _is_env_assign_tok, _is_shell_meta_tok, expand_temp_env_vars
 from _internal.nk_hook_gate.constants import (
-    _ARCHIVE_EXTRACT_RE, _CMD_C_WRAPPER_RE, _CMD_WORD_WRITE_RE, _CMD_WRITE_INDICATORS, _DYNAMIC_PS_EXEC_RE,
+    _ARCHIVE_EXTRACT_RE, _CMD_WORD_WRITE_RE, _CMD_WRITE_INDICATORS, _DYNAMIC_PS_EXEC_RE,
     _ENCODED_CMD_RE, _HUB_ROOT, _OUTPUT_FLAG_NAMES, _PROD_DIR_PREFIXES, _PROTECTED_DIR_CMD_RE,
-    _PROTECTED_FILE_EXTS, _PROTECTED_PROJECT_SEGMENTS, _PROTECTED_ROOT_FILENAMES, _PS_COMMAND_WRAPPER_RE,
+    _PROTECTED_FILE_EXTS, _PROTECTED_ROOT_FILENAMES,
     _PS_FLAGS_WITH_ARG, _PY_CM_FLAG_RE, _UNSTAGE_CODE_DIR_CMD_RE, _WORKSPACE_ROOT,
     _consume_here_string_raw, _is_cmd_switch_tok, _is_ps_flag_tok, _is_ps_value_flag, _strip_wrapping_quotes,
 )
@@ -32,9 +32,8 @@ _ONLY_MATCHING_O_VERBS = frozenset(("rg", "ripgrep", "grep", "egrep", "fgrep", "
 _RO_SEARCH_ARCHIVE_EXEMPT = frozenset(("select-string", "sls", "rg", "ripgrep", "grep", "egrep", "fgrep", "findstr"))
 _SKIP_VAL_FLAGS_OUTPUT = frozenset(("-pattern", "-path", "-literalpath", "-filter", "-include", "-exclude", "-e", "--regexp", "-g", "--glob"))
 _SKIP_PFX_FLAGS_OUTPUT = ("-pattern:", "-pattern=", "-path:", "-path=", "-literalpath:", "-literalpath=", "--regexp=", "-e=")
-_GIT_LOCAL_VAL_FLAGS = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"))
+_GIT_LOCAL_VAL_FLAGS = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"))
 _ARCHIVE_VERBS = frozenset(("tar", "expand-archive", "unzip", "7z", "7za", "unpack_archive"))
-_ARCHIVE_CMD_SPLIT_RE = re.compile(r"([a-z0-9_.-]+)$", re.IGNORECASE)
 _PY_VERBS_SET = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _PY_VER_VERB_RE = re.compile(r"^python(?:w)?[23](?:\.\d+t?)?w?$")
 _INTERPRETER_VERBS = _PY_VERBS_SET | frozenset(("powershell", "pwsh", "cmd"))
@@ -328,7 +327,7 @@ def _parse_flag_eq_or_colon(tok: str, low: str) -> tuple[str, str]:
 
 
 def _find_git_subcmd_idx(words: List[str], first_idx: int) -> Tuple[str, int]:
-    """Individua (subcommand_lower, subcmd_idx) saltando i flag globali git incluso -C."""
+    """Individua (subcommand_lower, subcmd_idx) saltando i flag globali git incluso -C e --attr-source."""
     idx, n = first_idx + 1, len(words)
     while idx < n:
         tok = words[idx]
@@ -372,11 +371,17 @@ def _handle_lower_o_or_git_ls(
 ) -> Optional[int]:
     if _is_git_ls_files_o_exempt(words, first_idx, i, tok, v0):
         return i + 1
+    if v0 == "sort" and (low == "/o" or low.startswith(("/o:", "/o="))):
+        if low == "/o":
+            out.append(_strip_wrapping_quotes(words[i + 1]) if (i + 1 < n and words[i + 1].strip()) else "__empty_redirect__")
+            return i + (2 if (i + 1 < n and words[i + 1].strip()) else 1)
+        out.append(_strip_wrapping_quotes(tok[3:]) or "__empty_redirect__")
+        return i + 1
     return _handle_lower_o_flag(tok, low, words, i, n, v0, is_pytest, is_python, out)
 
 
 def _extract_output_flag_targets_segment(seg: str) -> List[str]:
-    """Estrae i target passati ai flag output preservando case-sensitivity di python -O e git ls-files -o."""
+    """Estrae i target passati ai flag output preservando python -O, git ls-files -o e sort /o/-o/--out*."""
     tokens = _tokenize_shell_tokens(seg)
     if not tokens:
         return []
@@ -387,6 +392,9 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
     v0 = _norm_exec_verb(words[first_idx])
     if v0 in ("select-string", "sls"):
         return []
+    if v0 == "sort":
+        from _internal.nk_hook_gate.ro_security_rules import extract_sort_output_targets
+        return extract_sort_output_targets(words[first_idx:], _strip_wrapping_quotes)
     is_python, is_pytest = _is_python_verb(v0), _seg_is_pytest_invocation(words, first_idx, v0)
     out: List[str] = []
     i, n = first_idx + 1, len(words)
@@ -461,12 +469,10 @@ def _extract_archive_targets_segment(seg: str) -> List[str]:
             return unpack_targets
     if v0 not in _ARCHIVE_VERBS:
         return []
-
     targets: List[str] = []
     i, n, pos_args = first_idx + 1, len(words), []
     while i < n:
-        w = words[i]
-        wl = w.lower()
+        w, wl = words[i], words[i].lower()
         if wl in ("-c", "--directory", "-d", "-destinationpath", "-destination"):
             if i + 1 < n:
                 targets.append(_strip_wrapping_quotes(words[i + 1]) or ".")
@@ -489,7 +495,6 @@ def _extract_archive_targets_segment(seg: str) -> List[str]:
         if not wl.startswith("-"):
             pos_args.append(_strip_wrapping_quotes(w))
         i += 1
-
     if v0 == "expand-archive" and not targets and len(pos_args) >= 2:
         targets.append(pos_args[1] or ".")
     if not targets:
@@ -705,11 +710,11 @@ def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> 
     return bool(has_mut and _PS_SCRIPT_PROTECTED_RE.search(low))
 
 
-def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
+def _is_temp_script_body_unsafe(v0: str, cleaned_tok: str, tok_low: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "", *, is_leaf: bool = False) -> bool:
     if "/nk_sandbox_" not in tok_low and ("/scripts/" in tok_low or os.path.basename(tok_low) in _CORE_SCRIPT_BASENAMES or (_HUB_ROOT / "scripts" / os.path.basename(tok_low)).is_file()):
         return True
     if _is_python_verb(v0):
-        return (inspect_py_fn(cleaned_tok, project_root, conv_id=conv_id) if conv_id else inspect_py_fn(cleaned_tok, project_root)) is not None
+        return (inspect_py_fn(cleaned_tok, project_root, conv_id=conv_id, is_leaf=is_leaf) if conv_id else inspect_py_fn(cleaned_tok, project_root, is_leaf=is_leaf)) is not None
     return os.path.splitext(tok_low)[1] in (".ps1", ".bat", ".cmd") and _inspect_temp_shell_script_content(cleaned_tok, project_root)
 
 
@@ -740,7 +745,7 @@ def _resolve_temp_script_tok(words: List[str], script_idx: Optional[int], v0: st
     return raw_tok if _is_temp_or_scratch_script_token(raw_tok) else None
 
 
-def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "") -> bool:
+def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: Any, conv_id: str = "", *, is_leaf: bool = False) -> bool:
     if (resolved := _resolve_interpreter_seg(seg)) is None:
         return False
     words, first_idx, v0 = resolved
@@ -751,7 +756,7 @@ def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: A
         return False
     cleaned_tok = expand_temp_env_vars(_strip_wrapping_quotes(raw_script_tok).strip())
     tok_low = cleaned_tok.replace("\\", "/").lower()
-    if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn, conv_id=conv_id):
+    if _is_temp_script_body_unsafe(v0, cleaned_tok, tok_low, project_root, inspect_py_fn, conv_id=conv_id, is_leaf=is_leaf):
         return True
     ext = os.path.splitext(tok_low)[1]
     if not _is_python_verb(v0) and ext and ext not in _SCRIPT_EXTS:
@@ -759,7 +764,7 @@ def _seg_has_unstaged_temp_script(seg: str, project_root: Path, inspect_py_fn: A
     return any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(first_idx + 1, len(words)) if idx_w != script_idx)
 
 
-def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Path = _WORKSPACE_ROOT, *, conv_id: str = "") -> bool:
+def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Path = _WORKSPACE_ROOT, *, conv_id: str = "", is_leaf: bool = False) -> bool:
     """Rileva script Temp/scratch (Python, PS1, python -m) che mutano percorsi protetti (EX-03)."""
     if not cmd_str:
         return False
@@ -770,13 +775,14 @@ def _has_unstaged_temp_script_targeting_protected(cmd_str: str, project_root: Pa
         for seg in _split_shell_segments(raw_sub):
             if seg not in seen_segs:
                 seen_segs.add(seg)
-                if _seg_has_unstaged_temp_script(seg, project_root, inspect_script_file_ast, conv_id=conv_id):
+                if _seg_has_unstaged_temp_script(seg, project_root, inspect_script_file_ast, conv_id=conv_id, is_leaf=is_leaf):
                     return True
     return False
 
 
 __all__ = [
-    "_ARCHIVE_CMD_SPLIT_RE", "_ARCHIVE_VERBS", "_ONLY_MATCHING_O_VERBS", "_PS_FLAGS_WITH_ARG",
+    "_ARCHIVE_VERBS",
+    "_ONLY_MATCHING_O_VERBS", "_PS_FLAGS_WITH_ARG",
     "_arg_targets_protected_outside_staging", "_deobfuscate_ps_backticks", "_extract_archive_targets",
     "_extract_archive_targets_segment", "_extract_balanced_parens", "_extract_output_flag_targets",
     "_extract_output_flag_targets_segment", "_extract_redirection_targets", "_extract_redirection_targets_single",

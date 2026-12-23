@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET, is_leaf_subagent_payload
 from _internal.nk_hook_gate.constants import (
     _PROTECTED_PROJECT_SEGMENTS, _UNSTAGE_CODE_DIR_CMD_RE,
-    _WORKSPACE_ROOT, has_win32_2pc_promote_tokens, pre_command_gate,
+    _WORKSPACE_ROOT, has_win32_2pc_promote_tokens, pre_command_gate,  # noqa: F401
 )
 from _internal.nk_hook_gate.json_io import _extract_args_dict, _extract_first_section, _extract_historical_headers, _extract_tool_identity, _has_unsafe_readonly_args
 from _internal.nk_hook_gate.path_safety import (
@@ -21,6 +21,7 @@ from _internal.nk_hook_gate.path_safety import (
     _is_nt_device_namespace, _is_protected_local_appdata_nk_path, _is_valid_staging_path,
     _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
+from _internal.nk_hook_gate.target_classifier import _classify_protected_target, _is_safe_temp_git_segment, _strip_verified_inline_py_c
 from _internal.nk_hook_gate.write_gate_targets import (  # noqa: F401
     _ASSIGNED_LITERAL_RE, _BARE_PROTECTED_NAMES, _CABINA_SAFE_KV_SKIP_FLAGS, _CABINA_SAFE_SWITCH_FLAGS,
     _CALL_PATH_TOKEN_RE, _DOTNET_IO_TYPE_NAMES, _DOTNET_SHORT_MEMBERS, _DOTNET_SHORT_TYPES,
@@ -33,7 +34,6 @@ from _internal.nk_hook_gate.write_gate_targets import (  # noqa: F401
     _looks_like_write_path_candidate, _seg_has_non_ro_write_activity, _seg_strict_cabina,
     _should_skip_sc_ac_val, _step_non_inline_tok,
 )
-from _internal.nk_hook_gate.target_classifier import _classify_protected_target, _is_safe_temp_git_segment, _strip_verified_inline_py_c
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,6 +83,12 @@ _LEAF_CABINA_DENY_RES: Dict[str, Any] = {
     "decision": "deny",
     "reason_code": "LEAF_CABINA_WRITE_DENIED",
     "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
+}
+_LEAF_AP_BRIDGE_FLAGS = ("--ap-rotate-window", "--ap-issue-capsule-lease", "--ap-revoke-capsule-lease")
+_LEAF_AP_BRIDGE_DENY_RES: Dict[str, Any] = {
+    "decision": "deny",
+    "reason_code": "LEAF_AP_BRIDGE_DENIED",
+    "reason": "Leaf subagents and active Autopilot capsules cannot invoke nk_night_queue --ap-* bridge CLI flags.",
 }
 _PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
@@ -153,32 +159,49 @@ def _check_autopilot_core_shell_deny(cmd_deobf: str) -> Dict[str, Any]:
     return {}
 
 
-def _seg_executes_cabina_script(seg: str) -> bool:
-    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
-    from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
+def _check_leaf_ap_bridge_cli_deny(cmd_deobf: str, *, is_leaf: bool = False) -> Dict[str, Any]:
+    """Impedisce a sub-agenti foglia e capsule Autopilot attive di invocare nk_night_queue (eccetto --help/-h puro)."""
+    if not is_leaf or not cmd_deobf:
+        return {}
+    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
+    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
+        for seg in _split_shell_segments(cand) or [cand]:
+            seg_low = seg.lower()
+            if "nk_night_queue" not in seg_low:
+                continue
+            words = [u.lower() for _, u, _ in (_tokenize_shell_tokens(seg) or [])]
+            is_help = bool(words) and not any(ch in seg for ch in ("(", "+", "$", "`", "%")) and any(w in ("-h", "--help") for w in words) and not any(w.startswith("--ap") for w in words)
+            if not is_help:
+                return dict(_LEAF_AP_BRIDGE_DENY_RES)
+    return {}
 
+
+def _seg_executes_cabina_script(seg: str, cur_dir: Path, project_root: Path) -> bool:
+    from _internal.nk_hook_gate import _advance_inline_py_idx, _is_py_inline_verb
+    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
     if not (toks := _tokenize_shell_tokens(seg)):
         return False
     words = [u for _, u, _ in toks]
-    first_idx = 1 if words and words[0] == "&" else 0
-    if first_idx >= len(words):
+    idx = _advance_inline_py_idx(words)
+    if idx >= len(words):
         return False
-    head = words[first_idx].replace("\\", "/").lower()
-    if head.endswith("cabina.py"):
-        return True
-    if _norm_cmd_verb(words[first_idx]) in _PY_EXEC_VERBS:
-        return any(w.replace("\\", "/").lower().endswith("cabina.py") for w in words[first_idx + 1 :])
+    cands = words[idx + 1 :] if _is_py_inline_verb(words[idx]) else [words[idx]]
+    for tok in cands:
+        low = tok.replace("\\", "/").lower()
+        if low.endswith((".py", ".ps1", ".bat", ".cmd")) and ("nk_cabina" in low or _is_any_cabina_path(_resolve_target_path(tok, cur_dir), project_root)):
+            return True
     return False
 
 
 def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *, is_leaf: bool = False) -> Dict[str, Any]:
-    """Blocca scritture shell o invocazioni cabina.py su NK_Cabina/* solo per sub-agenti foglia."""
+    """Blocca scritture shell, git non-RO o script su NK_Cabina/* solo per sub-agenti foglia."""
     if not is_leaf:
         return {}
     from _internal.nk_hook_gate.constants import _CD_SHELL_VERBS, extract_cd_target
     from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator
     from _internal.nk_hook_gate.target_classifier import _CD_INLINE_PREFIXES, _CD_SKIP_FLAGS
+    from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_git_seg, _split_verb_rest
     base_dir = _resolve_target_path(alt_m.group(1), project_root) if (alt_m := _LEAF_ALT_CD_RE.search(cmd)) else project_root
     for cand in (cmd, *_unwrap_shell_subcommands(cmd)):
         cur_dir = base_dir
@@ -188,7 +211,9 @@ def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *
             for t_cand in _extract_candidate_write_targets(seg, cur_dir):
                 if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, cur_dir), cur_dir, is_leaf=True):
                     return den
-            if ("nk_cabina" in seg.replace("\\", "/").lower() or _is_any_cabina_path(cur_dir, project_root)) and (_has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
+            touches_cab = "nk_cabina" in seg.replace("\\", "/").lower() or _is_any_cabina_path(cur_dir, project_root)
+            v_cab, r_cab = _split_verb_rest(seg) if touches_cab else ("", [])
+            if touches_cab and ((v_cab == "git" and not _is_safe_ro_git_seg(r_cab)) or _has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg, cur_dir, project_root)):
                 return dict(_LEAF_CABINA_DENY_RES)
     return {}
 
@@ -376,12 +401,14 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
     return target, cmd, chunks, new_content
 
 
-def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "") -> Dict[str, Any]:
-    """Esegue pre_command_gate, blocco autopilot_core e Tensor-RSI promote gate."""
+def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False) -> Dict[str, Any]:
+    """Esegue pre_command_gate, blocco autopilot_core, blocco --ap-* leaf e Tensor-RSI promote gate."""
     if hallucinated_res := pre_command_gate(cmd_deobf):
         return hallucinated_res
     if ap_res := _check_autopilot_core_shell_deny(cmd_deobf):
         return ap_res
+    if leaf_ap := _check_leaf_ap_bridge_cli_deny(cmd_deobf, is_leaf=is_leaf):
+        return leaf_ap
     return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
 
 
@@ -516,14 +543,14 @@ def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: s
     if has_conflict:
         return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
     for t_item in all_targets:
-        if prot_t := _classify_protected_target(t_item, "", project_root, strict_external=strict_external, conv_id=conv_id):
+        if prot_t := _classify_protected_target(t_item, "", project_root, strict_external=strict_external, conv_id=conv_id, is_leaf=is_leaf):
             return prot_t
         if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external, is_leaf=is_leaf):
             return tgt_res
     if cmd_low:
         if leaf_sh := _check_leaf_shell_cabina_write(cmd_deobf or cmd, project_root, conv_id, is_leaf=is_leaf):
             return leaf_sh
-        if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id):
+        if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id, is_leaf=is_leaf):
             return prot_c
         return _check_shell_write_and_lane_gate(cmd, project_root, conv_id, cmd_deobf=cmd_deobf, is_leaf=is_leaf)
     return {}
@@ -578,7 +605,7 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
         cmd_deobf = _deobfuscate_ps_backticks(cmd)
         cmd_low = cmd_deobf.replace("\\", "/").lower()
-        if pre_res := _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id):
+        if pre_res := _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id, is_leaf=is_leaf):
             return pre_res
     return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external, is_leaf=is_leaf)
 

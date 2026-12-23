@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -42,7 +44,7 @@ def test_capsule_lease_bind_idempotency_leaf_and_revoke(tmp_path: Path) -> None:
     lease = issue_ap_capsule_lease(
         tmp_path,
         {"parent_cid": "parent_orch_1", "prompt_sha256": prompt_sha, "stage": "builder", "ttl_sec": 300},
-        hooks_dir=hooks_dir, key_path=key_path,
+        hooks_dir=hooks_dir, key_path=key_path, env={},
     )
     lease_path = Path(lease["lease_path"])
     assert lease_path.is_file()
@@ -52,7 +54,6 @@ def test_capsule_lease_bind_idempotency_leaf_and_revoke(tmp_path: Path) -> None:
     _write_transcript(brain_dir, child_cid, [f"<USER_REQUEST>\n{raw_prompt + _AP_SUFFIX}\n</USER_REQUEST>"], model="gemini-2.5-pro")
     assert sync_capsule_state_from_pretool(child_cid, hooks_dir=hooks_dir, project_root=tmp_path, brain_dir=brain_dir, key_path=key_path) is True
     assert is_active_capsule_conv(child_cid, hooks_dir=hooks_dir) is True
-    # Idempotent re-sync by same conv_id stays active
     assert sync_capsule_state_from_pretool(child_cid, hooks_dir=hooks_dir, project_root=tmp_path, brain_dir=brain_dir, key_path=key_path) is True
 
     # Invalid / default conv_ids exit False cleanly
@@ -86,13 +87,15 @@ def test_capsule_lease_bind_idempotency_leaf_and_revoke(tmp_path: Path) -> None:
 
     # Revoke deletes lease and sibling .bound
     assert lease_path.with_suffix(".bound").is_file()
-    rev = revoke_ap_capsule_lease({"lease_path": str(lease_path)}, hooks_dir=hooks_dir)
+    rev = revoke_ap_capsule_lease({"lease_path": str(lease_path)}, hooks_dir=hooks_dir, env={})
     assert rev["removed_lease"] is True and rev["removed_bound"] is True
     assert not lease_path.exists() and not lease_path.with_suffix(".bound").exists()
 
 
 def test_capsule_rejects_tampered_and_expired_leases(tmp_path: Path) -> None:
-    from _internal.nk_hook_gate.ap_capsule_state import sync_capsule_state_from_pretool
+    from _internal.nk_common.command_ledger import _read_report_key_bytes
+    from _internal.nk_common.io import canonical_json_bytes
+    from _internal.nk_hook_gate.ap_capsule_state import _AP_CAPSULE_DOMAIN, sync_capsule_state_from_pretool
     from _internal.nk_night_queue import issue_ap_capsule_lease, revoke_ap_capsule_lease
 
     hooks_dir, brain_dir, key_path = tmp_path / "hooks", tmp_path / "brain", tmp_path / "queue_hmac.key"
@@ -102,23 +105,28 @@ def test_capsule_rejects_tampered_and_expired_leases(tmp_path: Path) -> None:
 
     raw_prompt = "Tamper test prompt."
     p_sha = hashlib.sha256(raw_prompt.encode("utf-8")).hexdigest()
-    lease = issue_ap_capsule_lease(tmp_path, {"parent_cid": "p_1", "prompt_sha256": p_sha, "ttl_sec": 60}, hooks_dir=hooks_dir, key_path=key_path)
+    lease = issue_ap_capsule_lease(tmp_path, {"parent_cid": "p_1", "prompt_sha256": p_sha, "ttl_sec": 60}, hooks_dir=hooks_dir, key_path=key_path, env={})
     lp = Path(lease["lease_path"])
     doc = json.loads(lp.read_text(encoding="utf-8"))
     doc["hmac_sha256"] = "0" * 64
     lp.write_text(json.dumps(doc), encoding="utf-8")
     _write_transcript(brain_dir, "c_tamp", [raw_prompt + _AP_SUFFIX])
     assert sync_capsule_state_from_pretool("c_tamp", hooks_dir=hooks_dir, project_root=tmp_path, brain_dir=brain_dir, key_path=key_path) is False
-    # Revoke via prompt_sha256 + nonce fallback
-    assert revoke_ap_capsule_lease({"prompt_sha256": p_sha, "nonce": lease["nonce"]}, hooks_dir=hooks_dir)["removed_lease"] is True
+    assert revoke_ap_capsule_lease({"prompt_sha256": p_sha, "nonce": lease["nonce"]}, hooks_dir=hooks_dir, env={})["removed_lease"] is True
 
-    # Expired lease rejected
-    lease2 = issue_ap_capsule_lease(tmp_path, {"parent_cid": "p_1", "prompt_sha256": p_sha, "ttl_sec": 60}, hooks_dir=hooks_dir, key_path=key_path)
+    # Real expired lease test: valid HMAC signature + transcript present + past timestamps
+    lease2 = issue_ap_capsule_lease(tmp_path, {"parent_cid": "p_1", "prompt_sha256": p_sha, "ttl_sec": 60}, hooks_dir=hooks_dir, key_path=key_path, env={})
     lp2 = Path(lease2["lease_path"])
     doc2 = json.loads(lp2.read_text(encoding="utf-8"))
-    doc2["issued_at"], doc2["expires_at"] = 100.0, 160.0
+    doc2.pop("hmac_sha256", None)
+    now_ts = time.time()
+    doc2["issued_at"], doc2["expires_at"], doc2["ttl_sec"] = now_ts - 300.0, now_ts - 60.0, 60
+    kb = _read_report_key_bytes(key_path)
+    doc2["hmac_sha256"] = hmac.new(kb, _AP_CAPSULE_DOMAIN + canonical_json_bytes(doc2), hashlib.sha256).hexdigest()
     lp2.write_text(json.dumps(doc2), encoding="utf-8")
+    _write_transcript(brain_dir, "c_exp", [raw_prompt + _AP_SUFFIX])
     assert sync_capsule_state_from_pretool("c_exp", hooks_dir=hooks_dir, project_root=tmp_path, brain_dir=brain_dir, key_path=key_path) is False
+    assert not lp2.with_suffix(".bound").exists()
 
 
 def test_write_gate_unified_is_leaf_blocks_active_capsule(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,6 +177,7 @@ def test_safe_ro_external_cmd_allows(cmd: str) -> None:
         r'Get-ChildItem "C:\Antigravity\NK Proget\Locale\App\src_app" | % { $_ }',
         r'git -C "C:\Antigravity\NK Proget\Locale\App" -c core.sshCommand=evil status',
         r'git -C "C:\Antigravity\NK Proget\Locale\App" branch -D feat',
+        r'git -C "C:\Antigravity\NK Proget\Locale\App" tag pwn',
         r'git -C "C:\Antigravity\NK Proget\Locale\App" ls-files -O',
         r'git -C "C:\Antigravity\NK Proget\Locale\App" diff -o out.txt',
         r'git -C "C:\Antigravity\NK Proget\Locale\App" commit -m "x"',
@@ -205,12 +214,14 @@ def test_trailing_backslash_five_invariants() -> None:
 
     for bad in (
         r'python "C:\Antigravity\src_app\ui\"',
+        r'python "C:\a\" "C:\b\"',
+        r'Get-ChildItem "C:\a\""',
         r'Get-ChildItem "C:\Antigravity\$env\ui\"',
         r'Get-ChildItem "C:\Antigravity\src_app\ui\" | Select-Object Name',
         r'Get-ChildItem "C:\Antigravity\src_app\ui\"foo',
-        'Get-ChildItem "C:\\Antigravity\\src_app\\ui\\',
     ):
-        assert _has_ps_posix_dquote_hazard(bad) is True or _tokenize_shell_tokens(bad) is None
+        assert _has_ps_posix_dquote_hazard(bad) is True and _tokenize_shell_tokens(bad) is None
+    assert _tokenize_shell_tokens('Get-ChildItem "C:\\Antigravity\\src_app\\ui\\') is None
 
 
 def test_adr_0062_chain_and_invariants() -> None:

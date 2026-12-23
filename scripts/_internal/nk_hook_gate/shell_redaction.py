@@ -19,6 +19,7 @@ _UNSAFE_DYN_AST_TYPES = (
     ast.Lambda, ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp,
 )
 _SAFE_DYN_CALL_NAMES = frozenset(("path", "posixpath", "windowspath", "purepath", "join", "joinpath", "resolve", "expanduser", "gettempdir", "mkdtemp", "str"))
+_PATH_TRAVERSAL_ATTRS = frozenset(("parent", "parents", "anchor", "root", "drive", "with_name", "with_stem", "with_suffix"))
 _OS_ENV_MODULES = frozenset(("os", "nt", "posix"))
 _TEMP_ENV_KEYS = frozenset(("TEMP", "TMP"))
 
@@ -222,9 +223,11 @@ def _is_safe_os_temp_call(sub: ast.Call) -> bool:
 
 
 def _is_unsafe_ast_subnode(sub: ast.AST) -> bool:
-    """Rileva costrutti AST dinamici o chiamate non consentite nel target."""
+    """Rileva costrutti AST dinamici, attributi traversal (.parent/.parents) o chiamate non consentite nel target."""
     if _is_safe_os_temp_subscript(sub) or (isinstance(sub, ast.Call) and _is_safe_os_temp_call(sub)):
         return False
+    if isinstance(sub, ast.Attribute) and sub.attr.lower() in _PATH_TRAVERSAL_ATTRS:
+        return True
     if isinstance(sub, _UNSAFE_DYN_AST_TYPES):
         return True
     if not isinstance(sub, ast.Call):

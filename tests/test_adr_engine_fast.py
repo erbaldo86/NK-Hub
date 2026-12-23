@@ -66,6 +66,29 @@ def test_adr_invariants_require_and_forbid_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
+def test_adr_invariants_max_loc_and_import_cycle_negative(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "big.py").write_text("x = 1\n" * 12, encoding="utf-8")
+    (tmp_path / "scripts" / "mod_a.py").write_text("import mod_b\n", encoding="utf-8")
+    (tmp_path / "scripts" / "mod_b.py").write_text("import mod_a\n", encoding="utf-8")
+    invs = [
+        {"type": "max_loc", "scope_glob": "scripts/big.py", "limit": 5},
+        {"type": "forbid_import_cycle", "scope_glob": "scripts/mod_*.py"},
+    ]
+    prev = "0" * 64
+    body = "Context: c. Opzioni: A/B. Decision: A. Conseguenze: fail. Revisit-If: never."
+    sha = compute_adr_event_sha256("ADR-0001", "Neg", "ACCEPTED", "2026-12-23", [], invs, prev, body)
+    (tmp_path / "DECISIONS.md").write_text(
+        f"## ADR-0001: Neg\n- status: ACCEPTED\n- date: 2026-12-23\n- supersedes: none\n"
+        f"- invariants: {json.dumps(invs)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
+        encoding="utf-8",
+    )
+    viols = evaluate_adr_invariants(tmp_path)
+    msgs = " ".join(v["message"] for v in viols)
+    assert "max_loc=5" in msgs and "ciclo import rilevato" in msgs
+
+
+@pytest.mark.fast
 def test_adr_superseding_disables_old_pin(tmp_path: Path) -> None:
     p0 = "0" * 64
     b1 = "Context: old. Opzioni: A/B. Decision: A. Conseguenze: pin. Revisit-If: never."

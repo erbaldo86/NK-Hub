@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common import split_shell_segments
-from _internal.nk_hook_gate import _is_env_assign_tok, _is_shell_meta_tok
+from _internal.nk_hook_gate import _is_env_assign_tok
 from _internal.nk_hook_gate.constants import (
     _CMD_C_WRAPPER_RE,
     _HERE_STRING_START_RE,  # noqa: F401
@@ -24,7 +24,6 @@ from _internal.nk_hook_gate.constants import (
     extract_ps_command_payload,
     extract_ps_positional_payload,  # noqa: F401
 )
-
 from _internal.nk_hook_gate.shell_ps_posix import (  # noqa: F401
     _ANSIC_ESC_MAP, _HEX_CHARS, _OCT_CHARS, _POSIX_SH_C_VERBS, _POSIX_SH_LONG_VAL_FLAGS, _PS_COMMENT_PREV,
     _advance_ps_nested_span, _advance_ps_single_q, _append_ps_scriptblocks, _consume_posix_ansic,
@@ -442,6 +441,8 @@ def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
             return _try_trailing_bs_ps_tokens(seg)
         idx, tok = tok_res
         tokens.append(tok)
+    if '\\"' in seg and tokens != _tokenize_shell_tokens_ps_mode(seg):
+        return _try_trailing_bs_ps_tokens(seg)
     return tokens
 
 

@@ -15,12 +15,15 @@ from _internal.nk_hook_gate.json_io import (
     _loads_strict_hook_json, _log_shadow_decision, _read_fasttrack_streak, _read_stdin_payload_ex,
     _resolve_conv_id, _update_fasttrack_streak, _write_probe_record,
 )
+
+
 def _strip_verified_hub_repo_rel(raw_path: str, hub_root: Any) -> str:
     clean = str(raw_path or "").replace("\\", "/")
     base = str(hub_root or "").replace("\\", "/").rstrip("/")
     if base and clean.lower().startswith(base.lower() + "/"):
         return clean[len(base) + 1:].lstrip("/")
     return clean.lstrip("./")
+
 
 if TYPE_CHECKING:
     import argparse
@@ -267,10 +270,39 @@ def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
     return lane_id if os.path.normcase(common) == os.path.normcase(lane_real) else None
 
 
+def _has_pending_unbound_capsule_lease(conv_id: str) -> bool:
+    """Bail out of staging fast-path when an ap_capsule_*.json exists and conv_id is not yet bound."""
+    import tempfile
+    raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
+    exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
+    bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()] + [tempfile.gettempdir()]
+    dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in bases]
+    for hdir in dict.fromkeys(d for d in dirs if d):
+        if _is_path_reparse_point(hdir):
+            return True
+        if not os.path.isdir(hdir):
+            continue
+        try:
+            has_lease = any(e.name.startswith("ap_capsule_") and e.name.endswith(".json") for e in os.scandir(hdir))
+        except OSError:
+            return True
+        if has_lease:
+            if not conv_id:
+                return True
+            fg_path = os.path.join(hdir, f"fastguard_{conv_id}.json")
+            try:
+                with open(fg_path, encoding="utf-8-sig") as fh:
+                    fg = json.loads(fh.read())
+                if not isinstance(fg, dict) or str(fg.get("is_autopilot_capsule") or "") != "1":
+                    return True
+            except (OSError, ValueError):
+                return True
+    return False
+
+
 def _should_bail_fast_staging(hub_root: Path, conv_id: str, payload: Optional[Dict[str, Any]] = None) -> bool:
     from _internal.nk_hook_gate.path_safety import _is_cabina_workspace_root
-    _ = conv_id
-    return _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None
+    return _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None or _has_pending_unbound_capsule_lease(conv_id)
 
 
 def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str = "") -> Optional[str]:

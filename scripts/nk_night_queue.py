@@ -85,7 +85,7 @@ def _read_stdin_json_obj() -> Dict[str, Any]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NK Night-Shift Queue Orchestrator (Mode A/B Z0)")
+    p = argparse.ArgumentParser(description="NK Night-Shift Queue Orchestrator (Mode A/B Z0)", allow_abbrev=False)
     p.add_argument("--root", type=str, default=".", help="Repository root")
     p.add_argument("--status", action="store_true", help="Read queue status")
     p.add_argument("--init", action="store_true", help="Initialize QueuedJobV2 queue")
@@ -162,16 +162,33 @@ def _handle_run(args: argparse.Namespace, repo_root: Path, conv_id: str) -> Dict
     )
 
 
-def _dispatch_ap_cli(args: argparse.Namespace, repo_root: Path, conv_id: str) -> Optional[Dict[str, Any]]:
+def _resolve_env_cid() -> str:
+    return os.environ.get("NK_CONVERSATION_ID", "").strip() or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+
+
+def _dispatch_ap_cli(args: argparse.Namespace, repo_root: Path, env_cid: str) -> Optional[Dict[str, Any]]:
+    cli_cid = args.conv_id.strip()
     if args.ap_issue_capsule_lease:
-        return issue_ap_capsule_lease(repo_root, _read_stdin_json_obj())
+        pay = _read_stdin_json_obj()
+        p_cid = str(pay.get("parent_cid") or "").strip()
+        if env_cid and p_cid and p_cid != env_cid:
+            return {"status": "DENIED", "passed": False, "reason_code": "CAPSULE_LEASE_CID_MISMATCH", "reason": "parent_cid mismatch with environment conversation id"}
+        return issue_ap_capsule_lease(repo_root, pay)
     if args.ap_revoke_capsule_lease:
-        return revoke_ap_capsule_lease(_read_stdin_json_obj())
+        pay = _read_stdin_json_obj()
+        p_cid = str(pay.get("parent_cid") or "").strip()
+        if env_cid and p_cid and p_cid != env_cid:
+            return {"status": "DENIED", "passed": False, "reason_code": "CAPSULE_LEASE_CID_MISMATCH", "reason": "parent_cid mismatch with environment conversation id"}
+        if env_cid and not p_cid:
+            pay["parent_cid"] = env_cid
+        return revoke_ap_capsule_lease(pay)
     if args.ap_rotate_window:
+        if env_cid and cli_cid and cli_cid != env_cid:
+            return {"status": "DENIED", "passed": False, "reason_code": "ROTATE_WINDOW_CID_MISMATCH", "reason": "--conv-id mismatch with environment conversation id"}
         if not args.handoff_json.strip():
             raise ValueError("--handoff-json obbligatorio per --ap-rotate-window")
         return rotate_autopilot_window(
-            repo_root, conv_id, Path(args.handoff_json.strip()),
+            repo_root, env_cid or cli_cid, Path(args.handoff_json.strip()),
             project_id=args.project_id, environment_id=args.environment_id,
         )
     return None
@@ -185,9 +202,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     args = _build_parser().parse_args(raw_argv)
     repo_root = Path(args.root).resolve()
-    conv_id = args.conv_id.strip() or os.environ.get("NK_CONVERSATION_ID", "").strip() or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+    env_cid = _resolve_env_cid()
+    conv_id = env_cid or args.conv_id.strip()
     try:
-        if (ap_res := _dispatch_ap_cli(args, repo_root, conv_id)) is not None:
+        if (ap_res := _dispatch_ap_cli(args, repo_root, env_cid)) is not None:
             res = ap_res
         elif args.stop:
             res = {"status": "STOPPED", "queue_state": stop_queue(repo_root, reason=args.reason or "cli_stop")}
@@ -220,7 +238,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             res = {"status": "OK", "queue_status": st}
         _emit(res, args.json)
         return 0 if res.get("status") not in ("ERROR", "DENIED") else 1
-    except (NightForkBombError, LSUnreachableError, ValueError, OSError, RuntimeError) as exc:
+    except (NightForkBombError, LSUnreachableError, PermissionError, ValueError, OSError, RuntimeError) as exc:
         _emit({"status": "ERROR", "error": str(exc)}, True)
         return 1
 
