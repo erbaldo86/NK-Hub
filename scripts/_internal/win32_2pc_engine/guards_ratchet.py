@@ -133,7 +133,7 @@ def _prepare_preloaded_for_stg_v3(dst_data: Dict[str, Any], stg_data: Dict[str, 
     stg_t = _parse_sv_tuple(stg_sv, (0, 0))
     dst_t = _parse_sv_tuple(dst_sv, (2, 0))
     if stg_t >= (5, 0) and stg_pass >= 100.0 and stg_t > dst_t:
-        return {**stg_data, "schema_version": stg_sv}
+        return {**dst_data, "schema_version": stg_sv}
     if stg_t >= (3, 0) and stg_pass >= 100.0 and stg_t > dst_t:
         return {**dst_data, "schema_version": stg_sv}
     return dst_data
@@ -163,21 +163,22 @@ def _verify_quality_baseline_ratchet(
     if isinstance(dst_bl, dict):
         return _verify_dict_baseline_ratchet(dst_bl, stg_bl, _verify_oracle_lock_coherence)
     dst_path, stg_path = Path(dst_bl), (Path(stg_bl) if isinstance(stg_bl, (str, Path)) else None)
-    if stg_path is not None and stg_path.exists() and dst_path.exists() and stg_path.resolve() != dst_path.resolve():
+    stg_is_dict = isinstance(stg_bl, dict)
+    if dst_path.exists() and (stg_is_dict or (stg_path is not None and stg_path.exists() and stg_path.resolve() != dst_path.resolve())):
         dst_data = json.loads(dst_path.read_text(encoding="utf-8-sig"))
-        stg_data = stg_bl if isinstance(stg_bl, dict) else json.loads(stg_path.read_text(encoding="utf-8-sig"))
+        stg_data = stg_bl if stg_is_dict else json.loads(stg_path.read_text(encoding="utf-8-sig"))  # type: ignore[union-attr]
         _, dst_pass, _ = _extract_dual_schema_baseline(dst_data)
         stg_metrics, stg_pass, stg_tot = _extract_dual_schema_baseline(stg_data)
         if not stg_metrics:
-            raise TwoPhaseCommitError(f"Metriche assenti o invalide nel quality_baseline di staging: {stg_path}")
+            raise TwoPhaseCommitError(f"Metriche assenti o invalide nel quality_baseline di staging: {stg_path or '<dict>'}")
         if stg_pass is None or not math.isfinite(stg_pass):
-            raise TwoPhaseCommitError(f"Pass rate assente o non valido nel quality_baseline di staging: {stg_path}")
+            raise TwoPhaseCommitError(f"Pass rate assente o non valido nel quality_baseline di staging: {stg_path or '<dict>'}")
         if stg_pass < 100.0:
             raise TwoPhaseCommitError(f"Pass rate di staging inferiore al 100.0%: {stg_pass}%")
         if dst_pass is not None and stg_pass < dst_pass:
             raise TwoPhaseCommitError(f"Regressione pass rate nel quality_baseline: {dst_pass}% -> {stg_pass}%")
         _run_dual_staging_compliance_check(dst_path, dst_data, stg_data, stg_metrics, stg_pass, allow_ratchet_down, _evaluate_baseline_compliance)
-        _assert_oracle_lock_coherent(_verify_oracle_lock_coherence, [dst_path, stg_path])
+        _assert_oracle_lock_coherent(_verify_oracle_lock_coherence, [dst_path] + ([stg_path] if stg_path is not None else []))
         return {"verdict": "PASS", "pass_rate_pct": stg_pass, "total_tests": stg_tot, "metrics": stg_metrics}
     active_bl = dst_path if dst_path.exists() else (stg_path if stg_path is not None else dst_path)
     cand_metrics, pass_rate, total_tests = _extract_dual_schema_baseline(json.loads(active_bl.read_text(encoding="utf-8-sig")))

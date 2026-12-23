@@ -183,6 +183,8 @@ def _read_existing_lock_files_map(lock_file: Path) -> Dict[str, str]:
 
 
 def _is_pinned_subset_lock(lock_file: Path) -> bool:
+    if lock_file.name.lower() != "oracle_lock.json":
+        return False
     try:
         saved = json.loads(lock_file.read_text(encoding="utf-8-sig"))
         return str(saved.get("mode") or "").strip().lower() == "pinned_subset"
@@ -198,11 +200,13 @@ def _prune_excluded_oracle_keys(lock_name: str, files_map: Dict[str, str]) -> No
 
 
 def _lock_entries_match_disk(
-    res_root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str], files_map: Dict[str, str],
+    res_root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str], files_map: Dict[str, str], *, pinned_subset: bool = False,
 ) -> bool:
     for rel in committed_rels:
         if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is not None:
             lk, fp = resolved
+            if pinned_subset and lk not in files_map:
+                continue
             exp_val = compute_lf_sha256(fp) if fp.is_file() else None
             if files_map.get(lk) != exp_val:
                 return False
@@ -221,7 +225,7 @@ def is_explicitly_promoted_lock_coherent(
         return False
     try:
         files_map = _read_existing_lock_files_map(lock_file)
-        if not _lock_entries_match_disk(res_root, lock_name, committed_rels, deleted_rels, files_map):
+        if not _lock_entries_match_disk(res_root, lock_name, committed_rels, deleted_rels, files_map, pinned_subset=_is_pinned_subset_lock(lock_file)):
             return False
         return bool(verify_oracle_lock_manifest(lock_file, target_dir, current_map=None, require_hmac=(lock_name == "governance_lock.json")).get("passed"))
     except (OSError, ValueError, TwoPhaseCommitError):
@@ -363,15 +367,25 @@ def _apply_single_lock_refreeze(res_root: Path, lock_name: str, lock_file: Path,
         raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {lock_name}")
     with acquire_sorted_oracle_mutexes(res_root, [lock_name]):
         files_map = _read_existing_lock_files_map(lock_file)
+        pinned_sub = _is_pinned_subset_lock(lock_file)
         _prune_excluded_oracle_keys(lock_name, files_map)
         for rel in committed_rels:
-            _apply_committed_rel_to_map(res_root, lock_name, rel, files_map)
+            _apply_committed_rel_to_map(res_root, lock_name, rel, files_map, pinned_subset=pinned_sub)
         for rel in deleted_rels:
             if (lock_key := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is not None:
                 files_map.pop(lock_key, None)
         _assert_no_forbidden_sibling_keys(res_root, lock_name, files_map)
-        write_kw = {"sign_hmac": True, "hmac_key_path": resolve_governance_hmac_key_path(repo_root=res_root)} if lock_name == "governance_lock.json" else {}
-        res = write_oracle_lock_manifest(lock_file, target_dir, dict(sorted(files_map.items())), **write_kw)
+        if pinned_sub:
+            if not files_map:
+                res: Dict[str, Any] = {"passed": False, "error": "empty_files_map"}
+            else:
+                payload = build_oracle_lock_payload_dict(lock_file, target_dir, dict(sorted(files_map.items())))
+                payload["mode"] = "pinned_subset"
+                ok, err = atomic_write_json(lock_file, payload, indent=2, ensure_ascii=False, reparse_check=is_reparse_entry)
+                res = {"passed": ok, "error": err}
+        else:
+            write_kw = {"sign_hmac": True, "hmac_key_path": resolve_governance_hmac_key_path(repo_root=res_root)} if lock_name == "governance_lock.json" else {}
+            res = write_oracle_lock_manifest(lock_file, target_dir, dict(sorted(files_map.items())), **write_kw)
         if not res.get("passed"):
             raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {lock_name}: {res.get('error')}")
 

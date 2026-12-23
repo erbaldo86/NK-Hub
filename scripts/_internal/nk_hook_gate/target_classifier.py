@@ -598,7 +598,16 @@ def _classify_resolved_file_target(cand: Path, project_root: Path, *, strict_ext
     cand_parts_low, cand_name_low = [p.lower().rstrip(". ") for p in cand.parts], cand.name.lower().split(":", 1)[0].rstrip(". ")
     if ".wal" in cand_parts_low:
         return {"decision": "deny", "reason": "Direct write to .wal/ transaction logs is forbidden."}
-    return {} if _is_valid_staging_path(cand, project_root) else _check_non_staged_file_target(cand, cand_parts_low, cand_name_low, project_root, strict_external, conv_id)
+    from _internal.nk_hook_gate.path_safety import _is_d4_secret_target
+    if _is_d4_secret_target(cand):
+        return {"decision": "deny", "reason_code": "D4_SECRET_WRITE_DENIED", "reason": "Direct write to secret/key/env artifact is forbidden (D-04)."}
+    if _is_valid_staging_path(cand, project_root):
+        if any(cand_parts_low[i] == ".staging" and cand_parts_low[i + 1] == "lanes" for i in range(len(cand_parts_low) - 1)):
+            from _internal.nk_hook_gate.write_gate import _check_direct_lane_write_access
+            if lane_den := _check_direct_lane_write_access(cand, conv_id):
+                return lane_den
+        return {}
+    return _check_non_staged_file_target(cand, cand_parts_low, cand_name_low, project_root, strict_external, conv_id)
 
 
 def _classify_cmd_lock_and_gov_write(cmd_low: str, sanitized_cmd: str, has_write_ind: bool, saw_python_c: bool = False) -> Optional[Dict[str, Any]]:

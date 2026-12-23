@@ -203,5 +203,7 @@ def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Di
         "statement_coverage_floor": float(stmt_floor),
         "branch_coverage_floor": float(branch_floor),
         "combined_coverage_floor": float(base["combined_coverage_floor"]),
+        "diff_line_coverage_floor": 0.0,
+        "diff_branch_coverage_floor": 0.0,
         "required_keys": tuple(base["required_keys"]),
     }

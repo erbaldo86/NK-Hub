@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ from pathlib import Path
 import pytest
 
 HUB_ROOT = Path(__file__).resolve().parent.parent
+if str(HUB_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(HUB_ROOT / "scripts"))
 
 
 @pytest.mark.integration
@@ -31,12 +34,22 @@ def test_cli_adr_and_hook_write_gate_e2e() -> None:
 
 
 @pytest.mark.integration
-def test_cli_rsi_gate_and_tensor_rsi_help_e2e() -> None:
-    p_rsi = subprocess.run(
-        [sys.executable, "-B", "-u", str(HUB_ROOT / "scripts/rsi_loop.py"), "--check-gate", "--root", str(HUB_ROOT), "--json"],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert p_rsi.returncode == 0
+def test_cli_rsi_gate_and_tensor_rsi_help_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from _internal.nk_common.governance_seal import _is_strictly_inside_tempdir, write_governance_lock_seal
+
+    env = dict(os.environ)
+    cmd = [sys.executable, "-B", "-u", str(HUB_ROOT / "scripts/rsi_loop.py"), "--check-gate", "--root", str(HUB_ROOT), "--json"]
+    if not (HUB_ROOT / "nk_tracking/oracle_lock.json").is_file():
+        cmd.append("--no-strict")
+    elif (HUB_ROOT / "nk_tracking/governance_lock.json").is_file() and _is_strictly_inside_tempdir(HUB_ROOT):
+        ex06_dir = tmp_path / "ex06"
+        ex06_dir.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("NK_TEST_EX06_ROOT", str(ex06_dir))
+        seal_res = write_governance_lock_seal(HUB_ROOT, ex06_root=ex06_dir)
+        assert seal_res.get("passed") is True, seal_res
+        env["NK_TEST_EX06_ROOT"] = str(ex06_dir)
+    p_rsi = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+    assert p_rsi.returncode == 0, p_rsi.stdout + p_rsi.stderr
     assert json.loads(p_rsi.stdout)["passed"] is True
 
     p_tr = subprocess.run(

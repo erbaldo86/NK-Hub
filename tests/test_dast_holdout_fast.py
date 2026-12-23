@@ -18,12 +18,11 @@ from _internal.nk_common import oracle_policy
 
 @pytest.mark.fast
 def test_holdout_waiver_fails_closed_when_accepted_adrs_missing() -> None:
-    src = "# nk-waiver: ADR-0001\ndef test_x():\n    assert 1 == 1\n"
+    src = "# nk-assert-reduction: ADR-0001\ndef test_x():\n    assert 1 == 1\n"
     fn = ast.parse(src).body[0]
     assert holdout_ast_guard._has_verified_fn_waiver(fn, src.splitlines(), None) is False
-    # Check waiver regex accepts valid format when ADR is in accepted set
     has_ok = holdout_ast_guard._has_verified_fn_waiver(fn, src.splitlines(), {"ADR-0001"})
-    assert isinstance(has_ok, bool)
+    assert has_ok is True
     assert holdout_ast_guard._has_verified_fn_waiver(fn, src.splitlines(), {"ADR-9999"}) is False
 
 
@@ -47,5 +46,5 @@ def test_holdout_verify_allows_unpinned_tombstone_delete() -> None:
 
 @pytest.mark.fast
 def test_oracle_policy_excludes_known_volatile_docs() -> None:
-    assert callable(oracle_policy.is_excluded_oracle_genome_key)
-    assert oracle_policy.is_excluded_oracle_genome_key("../nk_tracking/sessions/x") is False or isinstance(oracle_policy.is_excluded_oracle_genome_key("../nk_tracking/sessions/x"), bool)
+    assert oracle_policy.is_excluded_oracle_genome_key("../nk_genome/PATCH_NOTES.md") is True
+    assert oracle_policy.is_excluded_oracle_genome_key("../nk_genome/modules/core.md") is False

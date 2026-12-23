@@ -1,5 +1,4 @@
 {
-  "mode": "pinned_subset",
   "target": "../tests",
   "files": {
     "conftest.py": "aaa080802d2a4db7b127659ab047b355f911fe948123ef9e87b68b92ad95cf25",
@@ -8,5 +7,6 @@
     "fakes/sovereign_fakes.py": "8082f914cb94ebd4458ad353d82caecd33a2c9474fd1553d07ac4037490461da",
     "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6"
   },
-  "combined_sha256": "e0e934af8425489597f31fe4300949b200fca89b0bcfc712e5ded7576f1deae9"
+  "combined_sha256": "e0e934af8425489597f31fe4300949b200fca89b0bcfc712e5ded7576f1deae9",
+  "mode": "pinned_subset"
 }

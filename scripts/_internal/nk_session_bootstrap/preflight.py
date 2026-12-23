@@ -58,7 +58,7 @@ from _internal.nk_session_bootstrap.wal_hygiene import (
 def run_preflight_conflicts_or_waves(mode: str, root: Path, plans_json: Optional[str] = None) -> Dict[str, Any]:
     """LeanCore v5.1: dag_wave_scheduler ritirato; restituisce stub pulito compatibile."""
     _ = mode, root, plans_json
-    return {"passed": True, "conflicts": [], "waves": []}
+    return {"passed": True, "status": "PASS", "conflicts": [], "waves": []}
 
 
 def _clean_orphan_temp_dirs(workspace_root: Path, auto_fix: bool) -> Tuple[bool, List[str]]:

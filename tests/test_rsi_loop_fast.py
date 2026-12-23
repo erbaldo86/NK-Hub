@@ -51,7 +51,34 @@ def test_rsi_bounded_loop_converges_and_rolls_back(tmp_path: Path) -> None:
         return {"g_hard": 1, "q_v2": 90.0 if it == 1 else 90.005, "improved": it == 1}
 
     res = rsi_loop.run_bounded_loop(tmp_path, max_iters=3, step_fn=_step)
-    assert isinstance(res, dict) and calls >= 1 and res.get("status") is not None
+    assert res["status"] == "SATURATED" or res["passed"] is True
+    assert res["stop_reason"] is not None
+    assert calls >= 1 and res["iterations"] == calls
+
+
+@pytest.mark.fast
+def test_rsi_check_locks_component_manifest_only_on_temp_mirror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from _internal.nk_common.governance_seal import write_governance_lock_seal
+    from _internal.nk_common.oracle_lock import compute_combined_sha256, compute_lf_sha256
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "nk_tracking").mkdir()
+    s1 = tmp_path / "scripts" / "a.py"
+    s1.write_text("X = 1\n", encoding="utf-8")
+    fmap = {"a.py": compute_lf_sha256(s1)}
+    (tmp_path / "nk_tracking" / "governance_lock.json").write_text(
+        '{"schema_version": "gov-manifest-v2", "target": "scripts", "files": {"a.py": "' + fmap["a.py"] + '"}, "combined_sha256": "' + compute_combined_sha256(fmap) + '"}',
+        encoding="utf-8",
+    )
+    # Without EX-06 seal, governance_lock MUST fail closed even when strict=False (HUB-E2E-001)
+    present_u, errs_u = rsi_loop._check_locks_component(tmp_path, strict=False)
+    assert present_u is True and any("missing_seal" in e for e in errs_u)
+    ex06_dir = tmp_path / "ex06"
+    ex06_dir.mkdir()
+    monkeypatch.setenv("NK_TEST_EX06_ROOT", str(ex06_dir))
+    assert write_governance_lock_seal(tmp_path, ex06_root=ex06_dir).get("passed") is True
+    present, errs = rsi_loop._check_locks_component(tmp_path, strict=False)
+    assert present is True and errs == []
 
 
 @pytest.mark.fast
@@ -69,3 +96,23 @@ def test_healing_snapshot_rollback_restores_original_bytes(tmp_path: Path) -> No
 def test_rsi_run_pytest_step_empty_targets(tmp_path: Path) -> None:
     ok, sig, failed, passed = rsi_loop._run_pytest_step(tmp_path, [], 5.0)
     assert (ok, sig, failed, passed) == (True, "", [], [])
+
+
+@pytest.mark.fast
+def test_rsi_bounded_loop_rolls_back_degrading_candidate(tmp_path: Path) -> None:
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    target = scripts_dir / "mod.py"
+    orig_bytes = b"VALUE = 10\n"
+    target.write_bytes(orig_bytes)
+
+    def _degrade(it: int) -> dict:
+        target.write_bytes(b"def broken(:\n")
+        return {"iteration": it, "tokens_used": 5}
+
+    res = rsi_loop.run_bounded_loop(
+        tmp_path, max_iters=2, target_files=["scripts/mod.py"], step_fn=_degrade, strict=True,
+    )
+    assert res["passed"] is False
+    assert res["rolled_back"] is True
+    assert target.read_bytes() == orig_bytes

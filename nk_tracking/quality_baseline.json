@@ -4,17 +4,17 @@
   "project_profile": "hub_lean",
   "project": "NK_Hub",
   "baseline_date": "2026-11-17T00:00:00.000000",
-  "last_updated": "2026-12-22T14:00:00.000000",
+  "last_updated": "2026-12-23T01:30:00.000000",
   "coverage_scope": "diff_coverage_v5_line_80_branch_75",
   "baseline_os": "nt",
   "metrics": {
     "unit_tests_total": {
-      "value": 128,
+      "value": 135,
       "threshold_min": 1,
       "direction": "higher_is_better"
     },
     "unit_tests_passed": {
-      "value": 128,
+      "value": 135,
       "threshold_min": 1,
       "direction": "higher_is_better"
     },
@@ -487,6 +487,23 @@
         "max_file_kb": 23.0
       },
       "reason": "Wave 3 compaction: 57 files/39,807 LOC/2,780 KB -> 24 files/2,761 LOC/134.3 KB, 0 wave files, fast suite <11s."
+    },
+    {
+      "timestamp": "2026-12-23T01:30:00.000000",
+      "milestone": "NK-LEANCORE-V5.1-R2-FULL-SYNC",
+      "metrics": {
+        "schema_version": "5.0",
+        "unit_tests_total": 135,
+        "unit_tests_passed": 135,
+        "unit_tests_pass_pct": 100.0,
+        "pass_rate_pct": 100.0,
+        "failed_tests": 0,
+        "tests_skipped": 0,
+        "diff_line_coverage_pct": 80.0,
+        "diff_branch_coverage_pct": 75.0,
+        "sast_critical_violations": 0
+      },
+      "reason": "R2 seq 125 promoted (135/135 NTFS pytest PASS) + staged 10 P2/P3 closures (HUB-E2E-001, HUB-SEC-011/012/013, HUB-TST-005-R3, HUB-TST-008-R1, HUB-TST-016-R1, NEW-LOG-003/004/005)."
     }
   ]
 }

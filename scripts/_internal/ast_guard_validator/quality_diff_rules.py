@@ -144,16 +144,35 @@ def _eval_pure_const_node(node: ast.AST) -> Tuple[bool, Any]:
 
 
 def _is_tautological_assert(node: ast.Assert) -> bool:
-    """Riconosce asserzioni sempre vere (assert True, assert 1 + 1 == 2, assert x == x)."""
+    """Riconosce asserzioni sempre vere (assert True, assert 1 + 1 == 2, assert x == x, or truthy, x or not x, in {allow,deny}, isinstance(x, bool))."""
     test = node.test
     ok_const, const_val = _eval_pure_const_node(test)
     if ok_const:
         return bool(const_val)
-    if (
-        isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1
-        and isinstance(test.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE))
-    ):
-        return ast.dump(test.left, include_attributes=False) == ast.dump(test.comparators[0], include_attributes=False)
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+        pos_dumps: Set[str] = set()
+        neg_dumps: Set[str] = set()
+        for val in test.values:
+            ok_v, c_val = _eval_pure_const_node(val)
+            if ok_v and bool(c_val):
+                return True
+            if isinstance(val, ast.UnaryOp) and isinstance(val.op, ast.Not):
+                neg_dumps.add(ast.dump(val.operand, include_attributes=False))
+            else:
+                pos_dumps.add(ast.dump(val, include_attributes=False))
+        if pos_dumps & neg_dumps:
+            return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
+        op, comp = test.ops[0], test.comparators[0]
+        if isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
+            return ast.dump(test.left, include_attributes=False) == ast.dump(comp, include_attributes=False)
+        if isinstance(op, ast.In) and isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
+            if all(isinstance(elt, ast.Constant) and isinstance(elt.value, str) for elt in comp.elts):
+                if {str(elt.value).lower() for elt in comp.elts} == {"allow", "deny"}:
+                    return True
+    if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "isinstance" and len(test.args) == 2:
+        if isinstance(test.args[1], ast.Name) and test.args[1].id == "bool":
+            return True
     return False
 
 
@@ -508,10 +527,14 @@ def check_test_file_anti_megatest(
         for v in (_evaluate_external_app_test_fn(fn_node, target_file, sym_label) if external_app else _evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, patch_helpers, sym_label))
     ]
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
+    seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}
     for ag in collect_anti_goodhart_violations(tree, filename=target_file, rel_path=target_file, source_code=source_code, external_app=external_app):
         sym = str(ag.get("symbol_name") or "")
         if not (exemptions and _is_ag_viol_exempt(sym, norm_t, short_t, exemptions, exempt_syms, helper_callers)):
-            viols.append(QualityDiffViolation(**ag))
+            key = (str(ag.get("rule_id") or ""), sym, int(ag.get("line_number", 1)))
+            if key not in seen:
+                seen.add(key)
+                viols.append(QualityDiffViolation(**ag))
     return viols
 
 

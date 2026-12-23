@@ -42,9 +42,11 @@ def test_load_ssot_acs_reads_hub_thresholds() -> None:
 
 @pytest.mark.fast
 def test_build_policy_cell_deterministic() -> None:
-    cell = schemas.build_policy_cell(HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5)
-    assert cell.intent == "CODE_BUILD"
-    assert cell.acs_zone in ("Z0", "Z1", "Z2", "Z3")
+    cell_a = schemas.build_policy_cell(HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5)
+    cell_b = schemas.build_policy_cell(HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5)
+    assert cell_a == cell_b
+    assert cell_a.intent == "CODE_BUILD"
+    assert cell_a.acs_zone == "Z0"
 
 
 @pytest.mark.fast

@@ -41,6 +41,7 @@ _STAGING_SENSITIVE_TOKENS = (
     "nk_genome/plans", "patch_notes.md", "lock.json", "active.json",
     "oracle_holdout", "holdout", "nk proget/online", ".deleted_files.json",
     "nk_hooks", "nk_parallel", "nk_mission_hub",
+    ".env", ".key", ".pem", ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret",
 )
 _RO_FAST_PATH_KEYS = (
     "TargetFile", "target_file", "Path", "path", "AbsolutePath", "absolute_path", "file_path", "filePath",

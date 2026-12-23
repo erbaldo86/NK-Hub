@@ -254,9 +254,9 @@ def _check_saved_oracle_entry(rel: Any, old_sha: Any, resolved_target: Path, par
         return
     _record_oracle_sha_diff(rel, cur_sha, old_sha, cand_path, effective_map, mismatches)
 
-def _validate_oracle_entries_and_combined(resolved_target: Path, saved: Dict[str, Any], saved_files: Dict[str, Any], live_map: Dict[str, str], mismatches: List[str], *, live_verified: bool = False) -> bool:
+def _validate_oracle_entries_and_combined(resolved_target: Path, saved: Dict[str, Any], saved_files: Dict[str, Any], live_map: Dict[str, str], mismatches: List[str], *, live_verified: bool = False, allow_pinned_subset: bool = False) -> bool:
     """Confronta digest per ogni voce salvata, aggiunte inattese (saltate in mode=pinned_subset) e combined_sha256."""
-    is_pinned_subset = str(saved.get("mode") or "").strip().lower() == "pinned_subset"
+    is_pinned_subset = allow_pinned_subset and str(saved.get("mode") or "").strip().lower() == "pinned_subset"
     effective_map = {k: v for k, v in live_map.items() if k in saved_files} if is_pinned_subset else dict(live_map)
     saved_combined = saved.get("combined_sha256")
     if not is_valid_sha256_hex(saved_combined):
@@ -301,7 +301,7 @@ def _verify_oracle_lock_unlocked(lock_path: Path, resolved_target: Path, current
         return {"status": "FAIL: oracle_lock empty", "passed": False, "mismatches": ["Empty oracle_lock files map"]}
     is_gov = lock_path.name.lower() == "governance_lock.json"
     live_map, mismatches = _collect_live_hash_map(resolved_target, saved_files, current_map, is_governance_lock=is_gov)
-    combined_mismatch = _validate_oracle_entries_and_combined(resolved_target, saved, saved_files, live_map, mismatches, live_verified=(current_map is None))
+    combined_mismatch = _validate_oracle_entries_and_combined(resolved_target, saved, saved_files, live_map, mismatches, live_verified=(current_map is None), allow_pinned_subset=(lock_path.name.lower() == "oracle_lock.json"))
     seal_verified, hmac_status = _check_gov_lock_hmac_mismatch(lock_path, resolved_target, saved, mismatches, require_hmac=require_hmac)
     if mismatches or combined_mismatch:
         return {"status": "FAIL: oracle_lock mismatch", "passed": False, "hmac_status": hmac_status, "seal_verified": False, "mismatches": mismatches or ["combined_sha256_mismatch"]}

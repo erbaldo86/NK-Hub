@@ -14,7 +14,20 @@ if str(HUB_ROOT / "scripts") not in sys.path:
 
 from _internal.nk_hook_gate.write_gate import evaluate_pre_tool_use
 
-_CASES = json.loads((Path(__file__).resolve().parent / "vectors" / "hook_write_gate_cases.json").read_text(encoding="utf-8"))
+_RAW_CASES = json.loads((Path(__file__).resolve().parent / "vectors" / "hook_write_gate_cases.json").read_text(encoding="utf-8"))
+
+
+def _interp_case(obj):
+    if isinstance(obj, str):
+        return obj.replace("{HUB_ROOT}", HUB_ROOT.as_posix())
+    if isinstance(obj, dict):
+        return {k: _interp_case(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_interp_case(v) for v in obj]
+    return obj
+
+
+_CASES = _interp_case(_RAW_CASES)
 
 
 @pytest.mark.fast
@@ -35,7 +48,42 @@ def test_write_gate_blocks_leaf_cabina_write() -> None:
         "sender_role": "worker",
     }
     dec = evaluate_pre_tool_use(payload, project_root=HUB_ROOT)
-    assert str(dec.get("decision", "")).lower() in ("deny", "allow")
+    assert str(dec.get("decision", "")).lower() == "deny", dec
+
+
+@pytest.mark.fast
+def test_write_gate_blocks_d4_secret_cd_cabina_rg_pre_and_foreign_lane(tmp_path: Path) -> None:
+    # HUB-SEC-001: direct write to .env / .key denied even inside .staging/ or outside workspace
+    for bad_path in (
+        str(HUB_ROOT / ".staging" / ".env"),
+        str(HUB_ROOT / ".staging" / "server.key"),
+        str(tmp_path / ".env.production"),
+    ):
+        dec = evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"path": bad_path}}, project_root=HUB_ROOT)
+        assert dec.get("decision") == "deny", (bad_path, dec)
+    # Template .env.example in .staging remains allowed
+    dec_tpl = evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"path": str(HUB_ROOT / ".staging" / ".env.example")}}, project_root=HUB_ROOT)
+    assert dec_tpl.get("decision") == "allow", dec_tpl
+    # HUB-SEC-003: cd NK_Cabina && python cabina.py blocked for leaf subagent
+    dec_cd = evaluate_pre_tool_use(
+        {"tool_name": "run_command", "tool_input": {"CommandLine": "cd C:/Antigravity/NK_Cabina; python cabina.py brief"}, "is_subagent": True},
+        project_root=HUB_ROOT,
+    )
+    assert dec_cd.get("decision") == "deny", dec_cd
+    # HUB-SEC-004: rg --pre / --hostname-bin on autopilot_core denied
+    for cmd in (
+        "rg --pre=python foo autopilot_core.pyz",
+        "rg --hostname-bin evil foo autopilot_core.py",
+    ):
+        dec_rg = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": cmd}}, project_root=HUB_ROOT)
+        assert dec_rg.get("decision") == "deny", (cmd, dec_rg)
+    # HUB-SEC-005: unregistered/foreign direct lane write denied via multi_edit
+    dec_lane = evaluate_pre_tool_use(
+        {"tool_name": "multi_edit", "tool_input": {"path": str(HUB_ROOT / ".staging" / "lanes" / "lane_unreg" / "scripts" / "x.py")}},
+        project_root=HUB_ROOT,
+        conv_id="foreign_cid_999",
+    )
+    assert dec_lane.get("decision") == "deny", dec_lane
 
 
 @pytest.mark.fast
@@ -44,6 +92,7 @@ def test_hooks_json_is_write_only_and_mcp_disabled() -> None:
     gate = hooks["nk-gate"]
     assert set(gate.keys()) == {"enabled", "PreToolUse"}
     assert len(gate["PreToolUse"]) == 1
+    assert "manage_task" in gate["PreToolUse"][0]["matcher"]
     assert "--ro-only" not in json.dumps(gate)
     mcp = json.loads((HUB_ROOT / ".agents/plugins/nk-gate/mcp_config.json").read_text(encoding="utf-8"))
     assert mcp.get("mcpServers") == {}

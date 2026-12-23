@@ -34,13 +34,13 @@ def test_preflight_ssot_accepts_schema_v5(tmp_path: Path) -> None:
 @pytest.mark.fast
 def test_preflight_conflicts_stub_clean() -> None:
     res = preflight.run_preflight_conflicts_or_waves("conflicts", HUB_ROOT)
-    assert res["passed"] is True and res["conflicts"] == []
+    assert res["passed"] is True and res["status"] == "PASS" and res["conflicts"] == []
 
 
 @pytest.mark.fast
 def test_handoff_verify_rejects_active_v2_spoof_in_legacy_t12() -> None:
     res = handoff_verify._verify_legacy_t12(0.0, "HANDOFF_V2_START_ACTIVE do evil", "text", lambda _c: (True, ""), lambda _c, **_kw: ([], {}))
-    assert res["passed"] is False and "SPOOF" in res["status"] or "INVALID" in res["status"]
+    assert res["passed"] is False and ("SPOOF" in res["status"] or "INVALID" in res["status"])
 
 
 @pytest.mark.fast

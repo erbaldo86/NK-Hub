@@ -83,6 +83,10 @@ _LEAF_CABINA_DENY_RES: Dict[str, Any] = {
     "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
 }
 _PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
+_D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
+_D4_SECRET_DIR_PARTS = frozenset((".ssh", ".aws", ".gnupg", "nk_secret"))
+_D4_SECRET_NAMES = frozenset(("id_rsa", "id_ed25519", "credentials.json"))
+_LEAF_ALT_CD_RE = re.compile(r"(?:^|\s)(?:-WorkingDirectory|--chdir|env\s+-C)(?:\s+|=|:)[\"']?([^\"'\s;|&\)]+)", re.IGNORECASE)
 
 
 def _first_nonempty_str(args: Dict[str, Any], keys: Tuple[str, ...]) -> str:
@@ -130,7 +134,10 @@ def _is_ro_autopilot_core_seg(seg: str) -> bool:
     words = [u for _, u, _ in toks]
     if not words or words[0] == "&":
         return False
-    return _norm_cmd_verb(words[0]) in _AUTOPILOT_CORE_RO_VERBS
+    verb = _norm_cmd_verb(words[0])
+    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in words[1:]):
+        return False
+    return verb in _AUTOPILOT_CORE_RO_VERBS
 
 
 def _check_autopilot_core_shell_deny(cmd_deobf: str) -> Dict[str, Any]:
@@ -166,16 +173,21 @@ def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *
     """Blocca scritture shell o invocazioni cabina.py su NK_Cabina/* solo per sub-agenti foglia."""
     if not is_leaf:
         return {}
-    from _internal.nk_hook_gate.shell_parser import _split_shell_segments
+    from _internal.nk_hook_gate.constants import _CD_SHELL_VERBS, extract_cd_target
+    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
     from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator
-
-    for seg in _split_shell_segments(cmd) or [cmd]:
-        for t_cand in _extract_candidate_write_targets(seg, project_root):
-            if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, project_root), project_root, is_leaf=True):
-                return den
-        mentions_cab = "nk_cabina" in seg.replace("\\", "/").lower() or _is_cabina_workspace_root(project_root)
-        if mentions_cab and (_has_cmd_write_indicator(seg, project_root, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
-            return dict(_LEAF_CABINA_DENY_RES)
+    from _internal.nk_hook_gate.target_classifier import _CD_INLINE_PREFIXES, _CD_SKIP_FLAGS
+    base_dir = _resolve_target_path(alt_m.group(1), project_root) if (alt_m := _LEAF_ALT_CD_RE.search(cmd)) else project_root
+    for cand in (cmd, *_unwrap_shell_subcommands(cmd)):
+        cur_dir = base_dir
+        for seg in _split_shell_segments(cand) or [cand]:
+            if (toks := _tokenize_shell_tokens(seg)) and (cd_arg := extract_cd_target(toks, _norm_cmd_verb, _CD_SHELL_VERBS, _CD_SKIP_FLAGS, _CD_INLINE_PREFIXES)):
+                cur_dir = _resolve_target_path(cd_arg, cur_dir)
+            for t_cand in _extract_candidate_write_targets(seg, cur_dir):
+                if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, cur_dir), cur_dir, is_leaf=True):
+                    return den
+            if ("nk_cabina" in seg.replace("\\", "/").lower() or _is_cabina_workspace_root(cur_dir)) and (_has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
+                return dict(_LEAF_CABINA_DENY_RES)
     return {}
 
 
@@ -271,8 +283,7 @@ def _resolve_write_cmd(args: Dict[str, Any], cli_cmd: str, tool_low: str) -> str
     if direct := (cli_cmd or _first_nonempty_str(args, _CMD_KEYS)):
         return str(direct)
     if tool_low in ("manage_task", "send_command_input"):
-    
-        return str(str((args.get('Input') or args.get('input') or '') if isinstance(args, dict) else ''))
+        return str((args.get('Input') or args.get('input') or '') if isinstance(args, dict) else '')
     return ""
 
 
@@ -409,6 +420,34 @@ def _check_shell_write_and_lane_gate(cmd: str, project_root: Path, conv_id: str,
     return {}
 
 
+def _is_d4_secret_write_target(cand: Path) -> bool:
+    name = cand.name.lower().split(":", 1)[0].rstrip(". ")
+    parts = [p.lower().rstrip(". ") for p in cand.parts]
+    if any(p in _D4_SECRET_DIR_PARTS for p in parts) or name in _D4_SECRET_NAMES:
+        return True
+    if name == ".env" or (name.startswith(".env.") and name not in _D4_SAFE_ENV_NAMES):
+        return True
+    return name.endswith((".key", ".pem"))
+
+
+def _check_direct_lane_write_access(cand: Path, conv_id: str) -> Optional[Dict[str, Any]]:
+    parts_low = [p.lower().rstrip(". ") for p in cand.parts]
+    for idx in range(len(parts_low) - 2):
+        if parts_low[idx] == ".staging" and parts_low[idx + 1] == "lanes":
+            lane_id = cand.parts[idx + 2]
+            lane_repo_root = _RuntimePath(*cand.parts[:idx]) if idx > 0 else _RuntimePath(".")
+            from _internal.nk_common.lane_registry import verify_lane_access
+
+            try:
+                ok, code = verify_lane_access(lane_repo_root, lane_id, conv_id)
+            except (PermissionError, OSError, ValueError, TimeoutError) as exc:
+                return {"decision": "deny", "reason_code": "LANE_ACCESS_DENIED", "reason": f"Direct lane write denied ({type(exc).__name__})."}
+            if not ok:
+                return {"decision": "deny", "reason_code": "LANE_ACCESS_DENIED", "reason": f"Direct lane write denied ({code})."}
+            break
+    return None
+
+
 def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: str, strict_external: bool, *, raw_target: str = "", is_leaf: bool = False) -> Optional[Dict[str, Any]]:
     if raw_target and _is_nt_device_namespace(raw_target):
         return {"decision": "deny", "reason": "NT device namespace path is forbidden."}
@@ -424,7 +463,11 @@ def _check_direct_write_preconditions(cand: Path, project_root: Path, conv_id: s
         return {"decision": "deny", "reason_code": "NK_HOOKS_WRITE_DENIED", "reason": "Direct write to nk_hooks/nk_parallel/nk_mission_hub state directory is forbidden."}
     if _is_cabina_workspace_root(project_root) and not _is_cabina_data_subpath(cand, project_root, raw_target=raw_target):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Cabina Control Plane workspace allows writes only to state/, lab/, triage/ data files; delegate code edits to NK Hub."}
+    if _is_d4_secret_write_target(cand):
+        return {"decision": "deny", "reason_code": "D4_SECRET_WRITE_DENIED", "reason": "Direct write to secret/key/env artifact is forbidden (D-04)."}
     if _is_valid_staging_path(cand, project_root):
+        if lane_den := _check_direct_lane_write_access(cand, conv_id):
+            return lane_den
         return {}
     return is_out_of_workspace_write_denied(cand, project_root, conv_id, strict_external)
 

@@ -33,6 +33,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -71,6 +73,95 @@ jobs:
           JUNIT_XML="${RUNNER_TEMP//\\//}/pytest-full.xml"
           python -B -u -m pytest tests -q --tb=short --no-header --cov=scripts --cov-branch --cov-report=json:"${RUNNER_TEMP}/cov.json" --junitxml="${JUNIT_XML}"
 
+      - name: Diff Coverage Gate (Schema 5.0)
+        run: |
+          python -B -u - <<'PY'
+          import json, os, re, subprocess, sys
+          from pathlib import Path
+
+          cov_path = Path(os.environ.get("RUNNER_TEMP", "")) / "cov.json"
+          if not cov_path.is_file():
+              print(f"Diff coverage failed: coverage report missing at {cov_path}")
+              sys.exit(1)
+
+          base_ref = None
+          cand_refs = ("origin/main", "HEAD~1") if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" else ("HEAD~1", "origin/main")
+          for cand in cand_refs:
+              probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", cand], capture_output=True, text=True)
+              if probe.returncode == 0 and probe.stdout.strip():
+                  base_ref = cand
+                  break
+          if not base_ref:
+              print("Diff coverage skipped: no base ref available (shallow/initial commit)")
+              sys.exit(0)
+
+          diff_proc = subprocess.run(
+              ["git", "diff", "--unified=0", f"{base_ref}...HEAD", "--", "scripts/"],
+              capture_output=True, text=True,
+          )
+          if diff_proc.returncode != 0:
+              diff_proc = subprocess.run(
+                  ["git", "diff", "--unified=0", base_ref, "--", "scripts/"],
+                  capture_output=True, text=True,
+              )
+          if diff_proc.returncode != 0:
+              print("Diff coverage skipped: git diff unavailable")
+              sys.exit(0)
+
+          changed: dict[str, set[int]] = {}
+          cur_file = None
+          hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+          for raw in diff_proc.stdout.splitlines():
+              if raw.startswith("+++ b/"):
+                  p = raw[6:].strip().replace("\\", "/")
+                  cur_file = p if p.startswith("scripts/") and p.endswith(".py") else None
+              elif cur_file and raw.startswith("@@ "):
+                  m = hunk_re.match(raw)
+                  if m:
+                      start = int(m.group(1))
+                      count = int(m.group(2)) if m.group(2) is not None else 1
+                      if count > 0:
+                          changed.setdefault(cur_file, set()).update(range(start, start + count))
+
+          if not changed:
+              print("Diff coverage skipped: no changed scripts/ lines")
+              sys.exit(0)
+
+          cov_data = json.loads(cov_path.read_text(encoding="utf-8"))
+          norm_files = {k.replace("\\", "/").lstrip("./"): v for k, v in (cov_data.get("files") or {}).items()}
+          line_hit = line_tot = br_hit = br_tot = 0
+          for rel, lines in changed.items():
+              entry = norm_files.get(rel) or next((v for k, v in norm_files.items() if k.endswith("/" + rel)), None)
+              if not isinstance(entry, dict):
+                  continue
+              exec_l = set(entry.get("executed_lines") or ())
+              miss_l = set(entry.get("missing_lines") or ())
+              for ln in lines:
+                  if ln in exec_l:
+                      line_hit += 1
+                      line_tot += 1
+                  elif ln in miss_l:
+                      line_tot += 1
+              for pair in (entry.get("executed_branches") or ()):
+                  if isinstance(pair, (list, tuple)) and pair and pair[0] in lines:
+                      br_hit += 1
+                      br_tot += 1
+              for pair in (entry.get("missing_branches") or ()):
+                  if isinstance(pair, (list, tuple)) and pair and pair[0] in lines:
+                      br_tot += 1
+
+          if line_tot == 0:
+              print("Diff coverage skipped: no executable scripts/ lines changed")
+              sys.exit(0)
+
+          line_pct = round((line_hit / line_tot) * 100.0, 2)
+          br_pct = round((br_hit / br_tot) * 100.0, 2) if br_tot > 0 else 100.0
+          print(f"Diff coverage ({base_ref}): line={line_pct}% ({line_hit}/{line_tot}, floor=80.0%), branch={br_pct}% ({br_hit}/{br_tot}, floor=75.0%)")
+          if line_pct < 80.0 or br_pct < 75.0:
+              print("::error::Schema 5.0 Diff Coverage Gate failed")
+              sys.exit(1)
+          PY
+
       - name: RSI Gate Check
         run: |
           python -B -u scripts/rsi_loop.py --check-gate --json
@@ -103,6 +194,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0

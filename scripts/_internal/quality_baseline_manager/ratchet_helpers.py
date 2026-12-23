@@ -100,7 +100,8 @@ def _eval_bounded_grid_count(metric_key: str, current_val: float, min_floor: int
 
 
 def _effective_duration_ceil(schema_v4_lean: bool = False, schema_version: Any = 4) -> float:
-    if schema_v4_lean and parse_schema_version_tuple(schema_version, (4, 0)) >= (4, 2):
+    sv_t = parse_schema_version_tuple(schema_version, (4, 0))
+    if sv_t >= (5, 0) or (schema_v4_lean and sv_t >= (4, 2)):
         return V4_2_PYTEST_DURATION_CEIL
     return LEAN_KERNEL_PYTEST_DURATION_CEIL if schema_v4_lean else MAX_PYTEST_DURATION_CEIL
 
@@ -129,7 +130,7 @@ def _resolve_pytest_duration_bound(
     dur_ceil = _duration_ceil_for_pytest(current_val, effective_metrics, schema_v4_lean=schema_v4_lean, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)
     if duration_ceiling_s is not None:
         return dur_ceil
-    if schema_v4_lean:
+    if schema_v4_lean or parse_schema_version_tuple(schema_version, (0, 0)) >= (5, 0):
         return _clamp_lean_duration_bound(bound, dur_ceil, schema_version)
     return max(bound, dur_ceil)
 
@@ -153,8 +154,11 @@ def _eval_coverage_duration_bound(
     return []
 
 
-def _eval_monkeypatch_density_bound(effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False, profile: str = "hub_lean") -> List[Dict[str, Any]]:
-    if not schema_v4_lean or profile == "external_app" or "monkeypatch_density" not in effective_metrics:
+def _eval_monkeypatch_density_bound(
+    effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False, profile: str = "hub_lean", schema_version: Any = 0,
+) -> List[Dict[str, Any]]:
+    is_v4_plus = schema_v4_lean or parse_schema_version_tuple(schema_version, (0, 0)) >= (4, 0)
+    if not is_v4_plus or profile == "external_app" or "monkeypatch_density" not in effective_metrics:
         return []
     raw_val = _metric_bound(effective_metrics.get("monkeypatch_density"), "value", effective_metrics.get("monkeypatch_density"))
     if not _is_finite_num(raw_val):
@@ -163,6 +167,51 @@ def _eval_monkeypatch_density_bound(effective_metrics: Dict[str, Any], *, schema
     if fval < 0.0 or fval > MAX_MONKEYPATCH_DENSITY_CEIL:
         return [{"metric": "monkeypatch_density", "baseline_value": MAX_MONKEYPATCH_DENSITY_CEIL, "current_value": fval, "direction": "lower_is_better", "message": f"Metrica monkeypatch_density fuori budget (0..{MAX_MONKEYPATCH_DENSITY_CEIL}): {fval}."}]
     return []
+
+
+def _eval_v5_diff_coverage_bounds(
+    baseline_metrics: Dict[str, Any],
+    effective_metrics: Dict[str, Any],
+    *,
+    profile: str = "hub_lean",
+    schema_version: Any = "5.0",
+) -> List[Dict[str, Any]]:
+    """Valida floor diff line (>= 80.0%) e diff branch (>= 75.0%) per Schema 5.0."""
+    p_bounds = get_profile_bounds(profile, schema_version)
+    regs: List[Dict[str, Any]] = []
+    for key, floor in (
+        ("diff_line_coverage_pct", p_bounds.get("diff_line_coverage_floor", 0.0)),
+        ("diff_branch_coverage_pct", p_bounds.get("diff_branch_coverage_floor", 0.0)),
+    ):
+        in_eff = key in effective_metrics
+        in_base = key in baseline_metrics
+        if not in_eff and not in_base:
+            continue
+        raw_val = _metric_bound(effective_metrics.get(key), "value", effective_metrics.get(key)) if in_eff else None
+        if raw_val is None:
+            if in_base or (in_eff and float(floor) > 0.0):
+                base_val = _metric_bound(baseline_metrics[key], "value", baseline_metrics[key]) if in_base else float(floor)
+                regs.append({
+                    "metric": key,
+                    "baseline_value": base_val,
+                    "current_value": None,
+                    "direction": "higher_is_better",
+                    "error_code": "MISSING_REQUIRED_METRIC",
+                    "message": f"MISSING_REQUIRED_METRIC: chiave obbligatoria '{key}' mancante.",
+                })
+            continue
+        if not _is_finite_num(raw_val):
+            regs.append(_non_finite_reg(key, floor, raw_val, "higher_is_better"))
+            continue
+        if float(raw_val) < float(floor):
+            regs.append({
+                "metric": key,
+                "baseline_value": float(floor),
+                "current_value": float(raw_val),
+                "direction": "higher_is_better",
+                "message": f"Metrica {key} sotto soglia Schema 5.0: {float(raw_val)} < {float(floor)}.",
+            })
+    return regs
 
 
 def _is_non_finite_scalar(val: Any) -> bool:
@@ -209,15 +258,16 @@ def _eval_v3_or_bounded_grid(
     schema_version: Any = 4,
 ) -> Tuple[bool, Optional[Dict[str, Any]]]:
     bounded_v3 = schema_v3_bounded or schema_v4_lean
+    is_v5 = parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0)
     passing_rate = _has_passing_rate_and_zeros(effective_metrics, schema_v4_lean=schema_v4_lean, duration_ceiling_s=duration_ceiling_s, profile=profile, min_tests_floor=min_tests_floor, schema_version=schema_version)
     if _is_inventory_count_valid(metric_key, current_val, bounded_v3, passing_rate):
         return True, None
-    if not (grid_mode or schema_v4_lean or profile == "external_app" or parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0)) or metric_key not in BOUNDED_COUNT_KEYS:
+    if not (grid_mode or schema_v4_lean or profile == "external_app" or is_v5) or metric_key not in BOUNDED_COUNT_KEYS:
         return False, None
     lo, hi = _resolve_grid_count_bounds(min_tests_floor, schema_v4_lean, profile=profile, schema_version=schema_version)
     if (b_err := _eval_bounded_grid_count(metric_key, float(current_val), lo, max_ceil=hi)) is not None:
         return True, b_err
-    return (True, None) if ((bounded_v3 or profile == "external_app") and passing_rate) else (False, None)
+    return (True, None) if ((bounded_v3 or profile == "external_app" or is_v5) and passing_rate) else (False, None)
 
 
 def _eval_ratchet_or_bounded_grid(
@@ -233,8 +283,6 @@ def _eval_ratchet_or_bounded_grid(
     if metric_key in ("pytest_duration_s", "pytest_coverage_duration_s") and float(current_val) < 0.0:
         return True, {"metric": metric_key, "baseline_value": 0.0, "current_value": current_val, "direction": "lower_is_better", "message": f"Durata negativa non consentita per {metric_key}: {current_val}."}
     if allow_ratchet_down and _allows_authorized_ratchet_down(metric_key, float(current_val), effective_metrics, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, schema_v4_lean=schema_v4_lean, schema_version=schema_version, profile=profile):
-        return True, None
-    if parse_schema_version_tuple(schema_version, (4, 0)) >= (5, 0) and metric_key in BOUNDED_COUNT_KEYS and _is_finite_num(current_val) and float(current_val) >= 1.0:
         return True, None
     return _eval_v3_or_bounded_grid(metric_key, current_val, effective_metrics, grid_mode, min_tests_floor, schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version)
 
@@ -364,7 +412,9 @@ def _compare_metric_regressions(
         if (reg := _eval_single_regression(metric_key, raw_curr, baseline_metrics, effective_metrics, allow_ratchet_down, grid_mode=grid_mode, min_tests_floor=min_tests_floor, min_comb_floor=min_comb_floor, min_branch_floor=min_branch_floor, allow_coverage_jitter=allow_coverage_jitter, schema_v3_bounded=schema_v3_bounded, schema_v4_lean=schema_v4_lean, profile=profile, min_stmt_floor=min_stmt_floor, duration_ceiling_s=duration_ceiling_s, schema_version=schema_version, coverage_jitter_pct=cov_jitter)) is not None:
             regressions.append(reg)
     _append_unique_regressions(regressions, _eval_coverage_duration_bound(effective_metrics, duration_ceiling_s=duration_ceiling_s))
-    _append_unique_regressions(regressions, _eval_monkeypatch_density_bound(effective_metrics, schema_v4_lean=schema_v4_lean, profile=profile))
+    _append_unique_regressions(regressions, _eval_monkeypatch_density_bound(effective_metrics, schema_v4_lean=schema_v4_lean, profile=profile, schema_version=schema_version))
+    if parse_schema_version_tuple(schema_version, (0, 0)) >= (5, 0):
+        _append_unique_regressions(regressions, _eval_v5_diff_coverage_bounds(baseline_metrics, effective_metrics, profile=profile, schema_version=schema_version))
     if grid_mode or "per_grid_counts" in effective_metrics:
         regressions.extend(_eval_per_grid_bounds(effective_metrics, schema_version=schema_version))
     return regressions

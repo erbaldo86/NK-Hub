@@ -513,6 +513,13 @@ def _is_root_diagnostics_path(cand: Path, base_roots: Tuple[Path, ...]) -> bool:
     return False
 
 
+def _is_d4_secret_target(cand: Path) -> bool:
+    name, parts = cand.name.lower().split(":", 1)[0].rstrip(". "), [p.lower().rstrip(". ") for p in cand.parts]
+    if any(p in (".ssh", ".aws", ".gnupg") for p in parts) or any(t in name for t in ("id_rsa", "id_ed25519", "credentials.json", "nk_secret")):
+        return True
+    return name == ".env" or (name.startswith(".env.") and name not in (".env.example", ".env.sample", ".env.template")) or name.endswith((".key", ".pem"))
+
+
 def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
     """Verifica se una destinazione di redirezione o output punta a un path temporaneo, nullo o staged sicuro."""
     cleaned = _strip_wrapping_quotes(raw_target)
@@ -532,8 +539,10 @@ def _is_safe_redirection_target(raw_target: str, project_root: Path) -> bool:
     cand = _resolve_target_path(cleaned, project_root)
     if _is_blocked_outside_staging(cand):
         return False
+    if _is_d4_secret_target(cand):
+        return False
     if _is_valid_staging_path(cand, project_root):
-        return True
+        return not any(cand.parts[i].lower().rstrip(". ") == ".staging" and cand.parts[i + 1].lower().rstrip(". ") == "lanes" for i in range(len(cand.parts) - 1))
     eff_root, proj_canon, ws_root = _resolve_effective_hub_root(project_root), _canonical_path(project_root), _canonical_path(_WORKSPACE_ROOT)
     if not any(cand == br or br in cand.parents for br in (eff_root, proj_canon, ws_root)):
         temp_root = _canonical_path(tempfile.gettempdir())
@@ -765,9 +774,15 @@ def _classify_redirection_target_violation(redir_target: str, project_root: Path
     cand = _resolve_target_path(expanded_target, project_root)
     if base_den := _check_redir_base_blocks(cand, project_root, strict_external=strict_external, conv_id=conv_id, raw_target=expanded_target):
         return base_den
-    if _is_valid_staging_path(cand, project_root):
-        return None
+    if _is_d4_secret_target(cand):
+        return {"decision": "deny", "reason_code": "D4_SECRET_WRITE_DENIED", "reason": "Shell write to secret/key/env artifact is forbidden (D-04)."}
     cand_parts_low = [p.lower().rstrip(". ") for p in cand.parts]
+    if _is_valid_staging_path(cand, project_root):
+        if any(cand_parts_low[i] == ".staging" and cand_parts_low[i + 1] == "lanes" for i in range(len(cand_parts_low) - 1)):
+            from _internal.nk_hook_gate.write_gate import _check_direct_lane_write_access
+            if lane_den := _check_direct_lane_write_access(cand, conv_id):
+                return lane_den
+        return None
     cand_name_low = cand.name.lower().split(":", 1)[0].rstrip(". ")
     if cand_name_low == "patch_notes.md":
         return {"decision": "deny", "reason": "Destructive shell write to PATCH_NOTES.md is forbidden; use prepend-only edit_file."}

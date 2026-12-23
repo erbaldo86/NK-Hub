@@ -390,6 +390,7 @@ def run_aggregate_panel(
     seen_ids: set[str] = set()
     exp_sha = str(expected_staging_manifest_sha256 or "").strip().lower()
     seen_shas: set[str] = set()
+    missing_sha_cnt = 0
     for rp in receipt_paths:
         p = Path(rp).resolve()
         pk = os.path.normcase(str(p))
@@ -416,11 +417,15 @@ def run_aggregate_panel(
             seen_ids.add(rid)
         if rsha := str(payload.get("staging_manifest_sha256") or "").strip().lower():
             seen_shas.add(rsha)
+        else:
+            missing_sha_cnt += 1
         if (err := verify_external_report_hmac("blind_panel", payload, root, from_file=True, require_hmac=require_hmac)) is not None:
             hmac_errors.append(f"{p.name}: {err}")
         verdicts.append(payload)
-    if exp_sha and (not seen_shas or seen_shas != {exp_sha}):
-        hmac_errors.append(f"staging_manifest_sha256 mismatch (atteso {exp_sha}, trovati {sorted(seen_shas)})")
+    if exp_sha and (not seen_shas or seen_shas != {exp_sha} or missing_sha_cnt > 0):
+        hmac_errors.append(f"staging_manifest_sha256 mismatch (atteso {exp_sha}, trovati {sorted(seen_shas)}, assenti={missing_sha_cnt})")
+    elif seen_shas and missing_sha_cnt > 0:
+        hmac_errors.append(f"staging_manifest_sha256 assente in {missing_sha_cnt} ricevute")
     elif len(seen_shas) > 1:
         hmac_errors.append(f"staging_manifest_sha256 incoerente tra ricevute: {sorted(seen_shas)}")
     agg = aggregate_panel_verdicts(verdicts, min_quorum=2)

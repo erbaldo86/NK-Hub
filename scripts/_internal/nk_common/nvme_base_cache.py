@@ -6,7 +6,7 @@ from __future__ import annotations
 import ast, hashlib, json, os, re, shutil, stat, sys, tempfile, threading, time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.io import is_lane_container_entry, is_reparse_entry, is_reparse_stat
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, is_temp_workspace, repo_path_hash12

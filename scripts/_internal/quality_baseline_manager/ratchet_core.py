@@ -25,7 +25,7 @@ from _internal.quality_baseline_manager import (
     find_non_finite_metric_keys, get_profile_bounds, load_baseline, parse_schema_version_tuple,
     resolve_effective_floors, resolve_project_profile,
 )
-from .profile_bounds import is_fe_only_external_app
+from .profile_bounds import SCHEMA_VERSION_V5_0, is_fe_only_external_app
 from .ratchet_helpers import (  # noqa: F401
     _DIRECTION_SPECS, _RATCHET_DOWN_COVERAGE_KEYS, _allows_authorized_ratchet_down, _build_and_apply_recalibration,
     _check_test_floor_and_rate, _check_zero_fail_and_skip, _collect_missing_required_metrics,
@@ -341,7 +341,7 @@ def _evaluate_baseline_compliance(
     regressions = _compare_metric_regressions(
         baseline_metrics, effective_metrics, allow_ratchet_down,
         grid_mode=grid_on, min_tests_floor=min_t, min_comb_floor=min_c, min_branch_floor=min_b,
-        allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3, schema_v4_lean=is_v4,
+        allow_coverage_jitter=bool(read_only), schema_v3_bounded=is_v3, schema_v4_lean=(is_v4 and profile == "hub_lean"),
         profile=profile, schema_version=raw_sv, min_stmt_floor=min_stmt, monkeypatch_mandatory=mp_mand,
         duration_ceiling_s=float(duration_ceiling_s) if duration_ceiling_s is not None else None,
         baseline_os=baseline.get("baseline_os"), cov_only_pass=cov_only_pass,
@@ -449,6 +449,8 @@ def _write_v2_metric_entry(
 
 
 def _resolve_write_schema_version(sv_tuple: Tuple[int, int]) -> Union[int, str]:
+    if sv_tuple >= (5, 0):
+        return SCHEMA_VERSION_V5_0
     if sv_tuple >= (4, 3):
         return SCHEMA_VERSION_V4_3
     if sv_tuple >= (4, 2):
@@ -468,7 +470,7 @@ def _apply_v2_baseline_write(
     sv_tuple = parse_schema_version_tuple(baseline.get("schema_version"), (SCHEMA_VERSION_V2, 0))
     if sv_tuple < (SCHEMA_VERSION_V2, 0):
         sv_tuple = (SCHEMA_VERSION_V2, 0)
-    is_v4 = sv_tuple >= (4, 0)
+    is_v4 = (sv_tuple >= (4, 0)) and (resolve_project_profile(baseline, baseline_path) == "hub_lean")
     eff_sv = _resolve_write_schema_version(sv_tuple)
     baseline["_version"] = DEFAULT_BASELINE_VERSION
     baseline["schema_version"] = eff_sv

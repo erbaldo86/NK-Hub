@@ -38,6 +38,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _PBTXT_ARCHIVED_RE = re.compile(r"\barchived\s*:\s*true\b", re.IGNORECASE)
 _SKIP_PARTS = frozenset((".git", "__pycache__", ".pytest_cache", ".venv", "venv", "node_modules", ".staging", ".wal"))
 _PROTECTED_ARCHIVE_MARKERS = ("_archivio_progetti",)
+_LS_METHOD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,63}$")
+_D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
 
 
 def _has_ntfs_ads(path_str: str) -> bool:
@@ -108,7 +110,6 @@ def _git_tracked_set(repo_dir: Path, run_git_fn: Optional[Any] = None) -> Set[Pa
         return set()
     if run_git_fn is not None:
         return set(run_git_fn(repo_dir))
-        return set()
     try:
         res = subprocess.run(["git", "-C", str(repo_dir), "ls-files", "-z"], capture_output=True, timeout=8.0, check=False)
         if res.returncode != 0:
@@ -134,14 +135,22 @@ def _validate_loopback_ls(addr: str) -> str:
     return build_loopback_ls_base_url(addr)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise urllib.error.HTTPError(req.full_url, code, "Redirect blocked", headers, fp)
+
+
 def _ls_post(base_url: str, token: str, method: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    if not _LS_METHOD_RE.fullmatch(str(method or "")):
+        raise ValueError(f"Invalid LS method: {method!r}")
+    safe_base = _validate_loopback_ls(base_url)
     req = urllib.request.Request(
-        f"{base_url}/product.v1.ConversationService/{method}",
+        f"{safe_base}/product.v1.ConversationService/{method}",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": token},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
+    with urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=10.0) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw.strip() else {}
 
@@ -435,9 +444,6 @@ def scan_stale_app_artifacts(
     return cands, skipped
 
 
-_SKIP_PARTS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"})
-
-
 def inspect_external_assets_report_only(paths: Sequence[Path]) -> List[Dict[str, Any]]:
     """Ispeziona asset esterni (es. studio_crm.db, NK_External_Projects) in sola lettura."""
     report: List[Dict[str, Any]] = []
@@ -644,6 +650,18 @@ def _apply_quarantine(
     return qid, manifest_p, moved, skipped
 
 
+def _is_forbidden_restore_target(src: Path) -> bool:
+    norm, name = src.as_posix().lower(), src.name.lower().split(":", 1)[0].rstrip(". ")
+    parts = {p.lower().rstrip(". ") for p in src.parts}
+    if is_nk_proget_online_path(src) or _is_protected_archive_path(src):
+        return True
+    if any(m in norm for m in ("appdata/local/nk_hub", "appdata/local/nk_holdout", "oracle_holdout", "/.agents/", "oracle_lock", "governance_lock", "quality_baseline")):
+        return True
+    if name in ("decisions.md", "id_rsa", "id_ed25519", "credentials.json") or name.endswith((".key", ".pem")):
+        return True
+    return bool(parts & {".ssh", ".aws", ".gnupg", ".agents", "nk_secret"}) or name == ".env" or (name.startswith(".env.") and name not in _D4_SAFE_ENV_NAMES)
+
+
 def restore_quarantine(quarantine_id: str, quarantine_root: Path = DEFAULT_QUARANTINE_ROOT) -> Dict[str, Any]:
     """Ripristina bit-a-bit un batch di quarantena validando confinement, reparse e SHA-256."""
     if not quarantine_id or "/" in quarantine_id or "\\" in quarantine_id or ".." in quarantine_id or _has_ntfs_ads(quarantine_id):
@@ -665,7 +683,7 @@ def restore_quarantine(quarantine_id: str, quarantine_root: Path = DEFAULT_QUARA
             return {"status": "ERROR", "passed": False, "error": "NTFS ADS path rejected"}
         dst = Path(raw_dst).resolve()
         src = Path(raw_src).resolve()
-        if is_nk_proget_online_path(src) or _has_ancestor_reparse(src) or _has_ancestor_reparse(dst):
+        if _is_forbidden_restore_target(src) or _has_ancestor_reparse(src) or _has_ancestor_reparse(dst):
             return {"status": "ERROR", "passed": False, "error": f"Forbidden or reparse restore path: {src}"}
         if payload_root not in dst.parents or not dst.is_file():
             return {"status": "ERROR", "passed": False, "error": f"Invalid quarantine item path: {dst}"}

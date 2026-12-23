@@ -355,7 +355,7 @@ def _load_and_compare_lock_pair(
     if sb_data is None or sb_err:
         return None, [sb_err or f"JSON corrotto in {lock_name} sandbox"]
     errors: List[str] = []
-    if sb_data.get("files") != prod_data.get("files") or sb_data.get("combined_sha256") != prod_data.get("combined_sha256"):
+    if sb_data.get("files") != prod_data.get("files") or sb_data.get("combined_sha256") != prod_data.get("combined_sha256") or sb_data.get("mode") != prod_data.get("mode"):
         errors.append(f"Manifest lock alterato in sandbox: nk_tracking/{lock_name}")
     return prod_data, errors
 

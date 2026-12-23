@@ -565,6 +565,12 @@ def collect_anti_goodhart_violations(
     tree: ast.AST, *, filename: str = "<target>", rel_path: str = "<target>", source_code: Optional[str] = None,
     external_app: bool = False,
 ) -> List[Dict[str, Any]]:
-    """LeanCore v5.1: fission/packing/monkeypatch-cap rules retired; keeps helper/assert-wrapper APIs intact."""
-    _ = tree, filename, rel_path, source_code, external_app
-    return []
+    """LeanCore v5.1: fission/packing/monkeypatch-cap rules retired; enforces anti-tautology and zero-assert checks."""
+    _ = filename, source_code, external_app
+    from _internal.ast_guard_validator.quality_diff_rules import find_test_assert_issues
+
+    viols: List[Dict[str, Any]] = []
+    for sym, _cls_name, fn_node in _collect_test_fn_targets(tree):
+        for rule_id, line_no, msg in find_test_assert_issues(fn_node, True):
+            viols.append(_make_viol(rule_id, rel_path, sym, int(line_no), "MEDIUM", msg))
+    return viols
