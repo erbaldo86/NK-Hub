@@ -257,9 +257,19 @@ def _sarif_res_to_finding(res: Dict[str, Any]) -> Dict[str, Any]:
 def _sarif_doc_to_audit(doc: Dict[str, Any]) -> Dict[str, Any]:
     runs = [r for r in (doc.get("runs") or ()) if isinstance(r, dict)]
     if not runs:
-        return {"executed_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
+        return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
     findings = [_sarif_res_to_finding(res) for run in runs for res in (run.get("results") or ()) if isinstance(res, dict)]
-    return {"executed_tools": ["reused_sarif"], "sarif_verified_density": 1.0, "truncated": False, "findings": findings}
+    props = runs[0].get("properties") if isinstance(runs[0].get("properties"), dict) else {}
+    if isinstance(props.get("executed_tools"), list):
+        exec_t = [str(t) for t in props["executed_tools"] if str(t).strip()]
+        unv_t = [str(t) for t in (props.get("unverified_tools") or ()) if str(t).strip()]
+        st_map = {str(k): str(v) for k, v in (props.get("tool_statuses") or {}).items()} if isinstance(props.get("tool_statuses"), dict) else {}
+        denom = len(exec_t) + len(unv_t)
+        raw_d = props.get("sarif_verified_density")
+        density = float(raw_d) if (isinstance(raw_d, (int, float)) and not isinstance(raw_d, bool) and not unv_t) else (round(len(exec_t) / denom, 4) if denom > 0 else 0.0)
+        return {"executed_tools": exec_t, "tool_statuses": st_map, "unverified_tools": unv_t, "sarif_verified_density": density, "truncated": bool(props.get("truncated", False)), "findings": findings}
+    inferred = sorted({str(f.get("tool") or "") for f in findings if str(f.get("tool") or "") and str(f.get("tool") or "") != "reused_sarif"})
+    return {"executed_tools": inferred or ["reused_sarif"], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 1.0, "truncated": False, "findings": findings}
 def _stamp_det_origin(audit: Dict[str, Any]) -> Dict[str, Any]:
     raw_f = audit.get("findings") if isinstance(audit.get("findings"), list) else []
     return {**audit, "findings": [{**f, "origin": _DET_ORIGIN} for f in raw_f if isinstance(f, dict)]}
@@ -268,7 +278,10 @@ def _parse_reused_payload(path: Path) -> Dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"reuse-deterministic JSON non valido: {path}")
     if isinstance(data.get("sarif_audit"), dict):
-        return _stamp_det_origin(data["sarif_audit"])
+        out = _stamp_det_origin(data["sarif_audit"])
+        if isinstance(data.get("dynamic_probes"), dict):
+            out["dynamic_probes"] = dict(data["dynamic_probes"])
+        return out
     if isinstance(data.get("runs"), list):
         return _sarif_doc_to_audit(data)
     if isinstance(data.get("findings"), list):
@@ -319,6 +332,7 @@ def _handle_finalize(root: Path, args: argparse.Namespace, di: Optional[Dict[str
         "blast_radius_risk": blast.get("risk_level") if blast else None, "sarif_verified_density": sarif_res.get("sarif_verified_density", 0.0),
         "deterministic_score_10": sarif_res.get("deterministic_score_10", 0.0), "executable_proof_rate": summarize_prover_results(list(prover_map.values()))["executable_proof_rate"] if prover_map else None,
         "disprover_fp_rejection_rate": f_dict.get("disprover_fp_rejection_rate", 0.0), "calibration_f2_score": None, "audit_score_10": f_dict.get("audit_score_10", 10.0), "findings_count": len(combined),
+        "executed_tools": list(sarif_res.get("executed_tools") or []), "tool_statuses": dict(sarif_res.get("tool_statuses") or {}),
     }
     if args.manifest:
         from _internal.nk_verify_engine.calibration import run_calibration_suite

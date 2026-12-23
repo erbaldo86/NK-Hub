@@ -25,7 +25,11 @@ _DET_ORIGIN = "deterministic_sarif"
 _RICH_PROPS = ("status", "evidence", "source", "sink", "impact", "confidence", "repro_hint", "origin")
 _NOISE_RULE_IDS = frozenset(("B404", "B603", "IMPORT-UNTYPED", "TRY004"))
 _RUFF_HIGH_RULES = frozenset(("E999", "S102", "S105", "S106", "S107", "S301", "S307", "S501", "S602", "S608"))
-_FP001_LOCK_FILES = frozenset(("nk_tracking/oracle_lock.json", "nk_tracking/governance_lock.json", "nk_tracking/internal_integrity_index.json"))
+_FP001_LOCK_FILES = frozenset((
+    "nk_tracking/oracle_lock.json", "nk_tracking/governance_lock.json",
+    "nk_tracking/internal_integrity_index.json", "nk_tracking/oracle_lock_holdout.json",
+    "nk_tracking/tests_holdout_lock.json", "decisions.md",
+))
 _REAL_SECRET_RULES = ("private-key", "private_key", "github-pat", "aws-access", "slack-", "stripe-", "secret-key")
 _FP001_RULE_ALLOW = frozenset(("generic-api-key", "generic-secret", "high-entropy-string", "secret"))
 _WIN32_BATCH_MAX_CHARS = 24000
@@ -161,16 +165,29 @@ def _ruff_severity(code: str) -> str:
     up = str(code or "").upper()
     return "LOW" if up.startswith("TRY") else ("HIGH" if (up in _RUFF_HIGH_RULES or up.startswith("E9")) else "MEDIUM")
 
+def _is_test_rel(rel: str) -> bool:
+    parts = [p for p in str(rel or "").replace("\\", "/").lower().split("/") if p]
+    if not parts:
+        return False
+    name = parts[-1]
+    return "tests" in parts[:-1] or name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+
 def _parse_ruff(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     if rc not in (0, 1):
         return "UNVERIFIED", []
     data = _loads_safe(out)
     if not isinstance(data, list):
         return ("PASS", []) if rc == 0 and not out.strip() else ("UNVERIFIED", [])
-    items = [_mk("ruff", r.get("code") or "RUFF", r.get("filename") or "", (r.get("location") or {}).get("row", 0), _ruff_severity(str(r.get("code") or "")), r.get("message") or "", root) for r in data if isinstance(r, dict)]
-    if items:
-        return "FAIL", items
-    return ("PASS", []) if rc == 0 else ("UNVERIFIED", [])
+    items: List[Dict[str, Any]] = []
+    for r in data:
+        if not isinstance(r, dict):
+            continue
+        code = str(r.get("code") or "RUFF")
+        fp = str(r.get("filename") or "")
+        if code.upper() == "S101" and _is_test_rel(_norm_rel(fp, root)):
+            continue
+        items.append(_mk("ruff", code, fp, (r.get("location") or {}).get("row", 0), _ruff_severity(code), r.get("message") or "", root))
+    return ("FAIL", items) if items else ("PASS", [])
 
 def _parse_mypy(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     items = [_mk("mypy", m.group(5) or "MYPY", m.group(1), int(m.group(2)), "LOW" if (m.group(5) == "import-untyped" or m.group(3) != "error") else "HIGH", m.group(4), root) for ln in out.splitlines() if (m := _MYPY_RE.match(ln.strip())) and m.group(3) in ("error", "warning")]
@@ -197,7 +214,11 @@ def _is_fp001_gitleaks(item: Dict[str, Any], secret_text: str, match_text: str =
     if len(s_low) != 64 or not all(c in "0123456789abcdef" for c in s_low):
         return False
     m_low = (match_text or "").lower()
-    return bool(m_low) and re.search(r'(?:"(?:files|combined_sha256|event_sha256)"|"[^"]+\.py")\s*:', m_low) is not None
+    if not m_low:
+        return False
+    if fp == "decisions.md":
+        return re.search(r"(?:^|\s|- )(?:prev_)?event_sha256\s*:", m_low) is not None
+    return re.search(r'(?:"(?:files|combined_sha256|event_sha256|prev_event_sha256|sha256|manifest_sha256)"|"[^"]+\.(?:py|json|md|yml|yaml|ini|txt|js|mjs|ts)")\s*:', m_low) is not None
 
 def _parse_gitleaks(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     data = _loads_safe(out)
@@ -213,7 +234,7 @@ def _parse_gitleaks(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, 
             items.append(it)
     if items:
         return "FAIL", items
-    return ("PASS", []) if rc == 0 else ("UNVERIFIED", [])
+    return ("PASS", []) if rc in (0, 1) else ("UNVERIFIED", [])
 
 def _detect_py_manifest(root: Path) -> str:
     return next((m for m in _PY_MANIFESTS if (root / m).is_file()), "requirements.txt")

@@ -761,8 +761,8 @@
     "scripts/_internal/nk_verify_engine/handoff_contract.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "b96d19291035e4e64a0a52cea6703c3a21e30610d59cad09d272ab28d9d5cc25",
-      "loc": 222
+      "sha256": "6b88f6705cb80fb1540ccf39755c277372ae4617fd97bc9a79f130d9364e5074",
+      "loc": 227
     },
     "scripts/_internal/nk_verify_engine/lens_panel.py": {
       "kind": "internal",
@@ -779,8 +779,8 @@
     "scripts/_internal/nk_verify_engine/sarif_normalizer.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "cb1abce116bf9e28843a4926fc433ff094a1b50c6891560dcf07e72cafd42ef5",
-      "loc": 554
+      "sha256": "cccded9d8fefc194dcd3d5f57fac397f96021206dc04f1efe0aabd2ecbb92979",
+      "loc": 575
     },
     "scripts/_internal/platform_runner/__init__.py": {
       "kind": "internal",

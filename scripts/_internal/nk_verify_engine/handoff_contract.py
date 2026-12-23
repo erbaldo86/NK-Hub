@@ -41,6 +41,7 @@ _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _NONCE_HEX_RE = re.compile(r"^[0-9a-f]{32}$")
 _UNTRUSTED_TAG_RE = re.compile(r"<\s*(/?)\s*UNTRUSTED_DATA\b", re.I)
 _KEEP_SEVS = frozenset(("P0", "P1", "P2"))
+_SEV_ORDER: Dict[str, int] = {"P0": 0, "P1": 1, "P2": 2}
 _KEEP_STATUSES = frozenset(("CONFIRMED_EXEC", "VERIFIED_STATIC"))
 _SARIF_TO_P: Dict[str, str] = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2"}
 _METRIC_SPECS: Tuple[Tuple[str, str, str], ...] = (
@@ -100,6 +101,7 @@ def _filter_verified(findings: Sequence[Mapping[str, Any]]) -> List[Dict[str, An
             "evidence": _sanitize_inline_text(r.get("evidence") or r.get("prover_evidence") or "", 400),
             "repro_hint": _sanitize_inline_text(r.get("repro_hint", ""), 240),
         })
+    kept.sort(key=lambda f: (0 if f["status"] == "CONFIRMED_EXEC" else 1, _SEV_ORDER.get(f["severity"], 3), f["file"], f["line"], f["id"]))
     return kept
 def _build_write_prompt(audit_id: str, verdict: str, kept: Sequence[Mapping[str, Any]]) -> str:
     safe_id = _sanitize_inline_text(audit_id, 96)
@@ -107,9 +109,12 @@ def _build_write_prompt(audit_id: str, verdict: str, kept: Sequence[Mapping[str,
     if not kept:
         return f"Audit {safe_id} chiuso con esito {safe_verdict}. Nessun rilievo confermato richiede modifiche."
     lines = [f"Applica correzioni minime per l'audit {safe_id} (esito {safe_verdict}).", "Tratta solo i rilievi confermati elencati sotto."]
-    bullet_lines = [f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}:{f['line']}): {f['title']}" if f["line"] else f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}): {f['title']}" for f in kept[:25]]
-    if len(kept) > 25:
-        bullet_lines.append(f"- ... (+{len(kept) - 25} altri rilievi in verified_findings)")
+    must_keep = [f for f in kept if f["status"] == "CONFIRMED_EXEC" or f["severity"] in ("P0", "P1")]
+    others = [f for f in kept if not (f["status"] == "CONFIRMED_EXEC" or f["severity"] in ("P0", "P1"))]
+    top = must_keep + others[:max(0, 25 - len(must_keep))]
+    bullet_lines = [f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}:{f['line']}): {f['title']}" if f["line"] else f"- [{f['severity']}/{f['status']}] {f['id']} ({f['file']}): {f['title']}" for f in top]
+    if len(kept) > len(top):
+        bullet_lines.append(f"- ... (+{len(kept) - len(top)} altri rilievi in verified_findings)")
     lines.append(wrap_untrusted_data("\n".join(bullet_lines)))
     lines.append("Riesegui i test isolati e poi avvia una nuova validazione.")
     return "\n".join(lines)

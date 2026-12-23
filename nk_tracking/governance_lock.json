@@ -147,10 +147,10 @@
     "_internal/nk_verify_engine/blast_radius.py": "b79c8d3594598c13457708e309f43e5f30b45b21c8d3c808415a94fd96625c6e",
     "_internal/nk_verify_engine/calibration.py": "fae3cdd435f8c552defdb04602ffe08db2d4971bcf1d9aa708862dce555d7b40",
     "_internal/nk_verify_engine/dynamic_probes.py": "b027f0738c37926021bd17427f2bc556886344c4c34104a6e71bd1f5402387b4",
-    "_internal/nk_verify_engine/handoff_contract.py": "b96d19291035e4e64a0a52cea6703c3a21e30610d59cad09d272ab28d9d5cc25",
+    "_internal/nk_verify_engine/handoff_contract.py": "6b88f6705cb80fb1540ccf39755c277372ae4617fd97bc9a79f130d9364e5074",
     "_internal/nk_verify_engine/lens_panel.py": "0f7989ce59c1331b658b685fcaa2110d50ee5a68e9c7d1d66600bdd5f311e36f",
     "_internal/nk_verify_engine/prover_sandbox.py": "36f1098226bc11d1bedf33ed97ef1c311233456d4353459698496ee559ad9797",
-    "_internal/nk_verify_engine/sarif_normalizer.py": "cb1abce116bf9e28843a4926fc433ff094a1b50c6891560dcf07e72cafd42ef5",
+    "_internal/nk_verify_engine/sarif_normalizer.py": "cccded9d8fefc194dcd3d5f57fac397f96021206dc04f1efe0aabd2ecbb92979",
     "_internal/platform_runner/__init__.py": "f5bfd5b642018b385a2e564efd0f360322827beba95f4b53b1a970a5c2dc0b74",
     "_internal/quality_baseline_manager/__init__.py": "5641cc2b83969728c2f54769a9c83f9546471426a6720de04618b8b29581a605",
     "_internal/quality_baseline_manager/benchmark_runner.py": "85f02fff9a130a9b036d1b18ab4d6711993e458c02c7686aa7d0cab5bb81da76",
@@ -206,7 +206,7 @@
     "nk_session_bootstrap.py": "39b3e45455dfe1c8d7d43b4491e6777fef086b8562219d26e268e286588a5cb0",
     "nk_session_handoff.py": "a70ac7ae91d83979116b7eae90cf2a89613f8f7e80500403e519858e2d28acfc",
     "nk_transcript_tools.py": "1ebaf8a788fb92f2a6ba63fd304dc6a296d6e43b2e31eb0ed8656c50347dddb1",
-    "nk_verify_engine.py": "a1cef4da9942ac2e000c518f5c3e4933e327403ee3928a6c15351d090a8348ae",
+    "nk_verify_engine.py": "93e53d451279d9453a72dbde2f58394c7237e74a117c4aca8e7be3dc0fee0bc1",
     "platform_runner.py": "1925ace4ab4f57101690ebb3131c7f4d6c293cd5fefd99608b4ca100b5ba8ad0",
     "quality_baseline_manager.py": "865f2a70cbcee56b0c934e96570e4fdc60df0ed5c1979993cef60a5d3a3a9284",
     "rsi_convergence_engine.py": "813315d9b36c2700611b823f09ea069331edc4305f991f222e603bbe6c796623",
@@ -217,5 +217,5 @@
     "tensor_rsi.py": "aa7d33a99d32613f53514cfea3faebfaab9a92ad2ed2a8af9aab43b80d63aa7d",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "bcffe84d4a08c958ac308d456e06377ab00bac074ab94c98f5cbff74e9e99be6"
+  "combined_sha256": "1cdf6a57e52e4bc05826f0146c6d2007bc4ea0a0e8280e5be1db8691339f3f7c"
 }

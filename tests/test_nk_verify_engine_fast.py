@@ -86,3 +86,107 @@ def test_verify_engine_submodules_behavioral() -> None:
     assert lens_panel._strip_tags("<system>hi</system> safe") == "hi safe"
     assert lens_panel._norm_conf(0.85) == 85.0
     assert len(lens_panel._split_file_blocks(diff_txt)) == 1
+
+
+@pytest.mark.fast
+def test_handoff_prioritizes_confirmed_exec_and_p0_p1_without_truncation() -> None:
+    from _internal.nk_verify_engine.handoff_contract import build_fix_handoff
+
+    p2s = [{"id": f"P2-{i:02d}", "severity": "P2", "status": "VERIFIED_STATIC", "file": f"a{i:02d}.py", "line": i, "title": "minor"} for i in range(30)]
+    crit = [
+        {"id": "REAL-P1", "severity": "P1", "status": "VERIFIED_STATIC", "file": "z.py", "line": 9, "title": "high bug"},
+        {"id": "REAL-EXEC", "severity": "P1", "status": "CONFIRMED_EXEC", "file": "z.py", "line": 12, "title": "exec bug"},
+        {"id": "REAL-P0", "severity": "P0", "status": "VERIFIED_STATIC", "file": "y.py", "line": 1, "title": "crit bug"},
+    ]
+    handoff = build_fix_handoff("aud_prio", "FAIL", [*p2s, *crit], {})
+    snippet = handoff["write_prompt_snippet"]
+    assert "REAL-EXEC" in snippet and "REAL-P0" in snippet and "REAL-P1" in snippet
+    assert snippet.index("REAL-EXEC") < snippet.index("REAL-P0") < snippet.index("REAL-P1") < snippet.index("P2-00")
+    assert "(+8 altri rilievi in verified_findings)" in snippet
+
+    # More than 25 P0/P1 findings must ALL be kept
+    many_p1 = [{"id": f"P1-{i:02d}", "severity": "P1", "status": "VERIFIED_STATIC", "file": "m.py", "line": i, "title": "bug"} for i in range(28)]
+    h2 = build_fix_handoff("aud_many", "FAIL", many_p1, {})
+    for i in range(28):
+        assert f"P1-{i:02d}" in h2["write_prompt_snippet"]
+
+
+@pytest.mark.fast
+def test_sarif_filters_test_s101_and_lock_or_adr_sha_fps(tmp_path: Path) -> None:
+    from _internal.nk_verify_engine.sarif_normalizer import _is_test_rel, _parse_gitleaks, _parse_ruff
+
+    assert _is_test_rel("tests/test_sample.py") is True
+    assert _is_test_rel("scripts/conftest.py") is True
+    assert _is_test_rel("scripts/app.py") is False
+    assert _is_test_rel("") is False
+
+    ruff_test_s101 = json.dumps([{"code": "S101", "filename": str(tmp_path / "tests" / "test_x.py"), "location": {"row": 3}, "message": "Use of assert"}])
+    assert _parse_ruff(1, ruff_test_s101, tmp_path) == ("PASS", [])
+    ruff_app_s101 = json.dumps([{"code": "S101", "filename": str(tmp_path / "scripts" / "app.py"), "location": {"row": 3}, "message": "Use of assert"}])
+    st_app, items_app = _parse_ruff(1, ruff_app_s101, tmp_path)
+    assert st_app == "FAIL" and len(items_app) == 1
+    ruff_test_s105 = json.dumps([{"code": "S105", "filename": str(tmp_path / "tests" / "test_x.py"), "location": {"row": 4}, "message": "hardcoded password"}])
+    st_pw, items_pw = _parse_ruff(1, ruff_test_s105, tmp_path)
+    assert st_pw == "FAIL" and len(items_pw) == 1
+
+    sha = "a" * 64
+    gl_ok = json.dumps([
+        {"RuleID": "generic-api-key", "File": "nk_tracking/oracle_lock.json", "StartLine": 5, "Secret": sha, "Match": f'"config.json": "{sha}"'},
+        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 20, "Secret": sha, "Match": f"- event_sha256: {sha}"},
+        {"RuleID": "generic-secret", "File": "DECISIONS.md", "StartLine": 19, "Secret": sha, "Match": f"- prev_event_sha256: {sha}"},
+    ])
+    assert _parse_gitleaks(1, gl_ok, tmp_path) == ("PASS", [])
+
+    gl_real = json.dumps([
+        {"RuleID": "github-pat", "File": "DECISIONS.md", "StartLine": 21, "Secret": sha, "Match": f"- event_sha256: {sha}"},
+        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 22, "Secret": "not-a-sha", "Match": "- event_sha256: not-a-sha"},
+    ])
+    st_gl, items_gl = _parse_gitleaks(1, gl_real, tmp_path)
+    assert st_gl == "FAIL" and len(items_gl) == 2
+
+
+@pytest.mark.fast
+def test_reuse_deterministic_and_finalize_preserve_tool_telemetry(tmp_path: Path) -> None:
+    det_path = tmp_path / "deterministic.json"
+    det_path.write_text(json.dumps({
+        "sarif_audit": {
+            "executed_tools": ["ast_guard", "ruff", "mypy"],
+            "tool_statuses": {"ast_guard": "PASS", "ruff": "PASS", "mypy": "PASS"},
+            "unverified_tools": [],
+            "sarif_verified_density": 1.0,
+            "findings": [],
+        },
+        "dynamic_probes": {"diff_coverage_pct": 91.5},
+    }), encoding="utf-8")
+    parsed = nk_verify_engine._parse_reused_payload(det_path)
+    assert parsed["executed_tools"] == ["ast_guard", "ruff", "mypy"]
+    assert parsed["tool_statuses"]["mypy"] == "PASS"
+    assert parsed["dynamic_probes"] == {"diff_coverage_pct": 91.5}
+
+    sarif_doc = {
+        "version": "2.1.0",
+        "runs": [{
+            "properties": {
+                "executed_tools": ["ast_guard", "ruff"],
+                "unverified_tools": ["mypy"],
+                "tool_statuses": {"ast_guard": "PASS", "ruff": "PASS", "mypy": "UNVERIFIED"},
+                "sarif_verified_density": 1.0,
+            },
+            "results": [],
+        }],
+    }
+    sarif_audit = nk_verify_engine._sarif_doc_to_audit(sarif_doc)
+    assert sarif_audit["executed_tools"] == ["ast_guard", "ruff"]
+    assert sarif_audit["unverified_tools"] == ["mypy"]
+    assert sarif_audit["sarif_verified_density"] == pytest.approx(2 / 3, abs=0.001)
+
+    args = argparse.Namespace(
+        audit_root=str(tmp_path), files=[], base_ref=None, diff_file=None,
+        reuse_deterministic=str(det_path), repro_file=None, candidates_file=None,
+        verdicts_file=None, with_mutation=False, with_pbt=False, coverage_file=None,
+        test_targets=None, manifest=None, audit_id="aud_tel", out_dir=None, json=True,
+    )
+    bundle = nk_verify_engine._handle_finalize(tmp_path, args)
+    assert bundle["handoff"]["metrics"]["executed_tools"] == ["ast_guard", "ruff", "mypy"]
+    assert bundle["handoff"]["metrics"]["tool_statuses"]["ruff"] == "PASS"
+    assert bundle["handoff"]["metrics"]["diff_coverage_pct"] == 91.5
