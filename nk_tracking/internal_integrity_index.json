@@ -545,20 +545,20 @@
     "scripts/_internal/nk_hook_gate/worker_fence_helpers.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "29f4a22d5d6de70e1663015976b6985ac80cb581d95630c7083b1547bb4f12c5",
-      "loc": 336
+      "sha256": "406816511e7d703569817674fc743514bd1555211dcfe37e80ee67a103070e56",
+      "loc": 364
     },
     "scripts/_internal/nk_hook_gate/worker_fence_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "45e7b53ad35587ef0307ed24703a026936a5efe01d34a7adb45edd4f08cc6b11",
+      "sha256": "0930fc05382fa859cfd1fa42bc147fccfe845da7b4ef714c71b76c57393ab730",
       "loc": 227
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "b02bfc97f67b46e6539e254ce5ffd75c0f6dd683b7ba6be49b4a44e788986b74",
-      "loc": 626
+      "sha256": "fd2a44dd9789f4514653d14350f083124ef162971b86bd8d2cd257159251860b",
+      "loc": 627
     },
     "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
       "kind": "internal",

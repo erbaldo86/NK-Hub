@@ -35,7 +35,11 @@ PROTECTED_PATTERNS = (
     "nk_tracking/commit_train/**",
     ".agents/plugins/nk-gate/**",
 )
-_PROTECTED_BASES = ("conftest.py", "governance_lock.json", "oracle_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "hooks.json")
+_PROTECTED_BASES = ("conftest.py", "governance_lock.json", "oracle_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "hooks.json", "holdout", "commit_train")
+_PY_INLINE_C_RE = re.compile(r"\b(?:python|python3|py)(?:\.exe)?\b[^\n;|&]*\s-c\b", re.IGNORECASE)
+_PY_MUTATE_TOKENS = ("open(", ".write(", "write_text(", "write_bytes(", "unlink(", "rmtree(", "replace(", "rename(")
+_REDIR_TARGET_RE = re.compile(r">+\s*[\"']?([^\s\"';|&]+)")
+_LANE_PATH_TOK_RE = re.compile(r"[\"']?((?:[A-Za-z]:[/\\])?[^\s\"';|&]*\.staging[/\\]lanes[/\\][^\s\"';|&]+)[\"']?", re.IGNORECASE)
 _RO_SIMPLE_VERBS = frozenset(("cat", "type", "gc", "get-content", "gci", "get-childitem", "dir", "ls", "rg", "grep", "findstr", "select-string", "sls", "get-filehash", "test-path", "sha256sum"))
 _RO_GIT_SUBCMDS = frozenset(("status", "diff", "log", "show", "rev-parse", "cat-file", "merge-base", "ls-files"))
 _SHELL_META_CHARS = (";", "|", "&", ">", "<", "`", "$", "(", ")", "\n", "\r", "^")
@@ -129,6 +133,10 @@ def matches_protected(rel_posix: str) -> bool:
     return clean.rsplit("/", 1)[-1] == "conftest.py" or matches_any(clean, PROTECTED_PATTERNS)
 
 
+def _has_bad_pytest_flag(low_args: Sequence[str]) -> bool:
+    return any(a in ("-o", "--override-ini") or a.startswith(("-o=", "--override-ini=")) for a in low_args)
+
+
 def is_cmd_safe_ro(cmd: str) -> bool:
     """Fail-closed allowlist of single pure read-only commands for readonly fences."""
     raw = str(cmd or "").strip()
@@ -144,13 +152,15 @@ def is_cmd_safe_ro(cmd: str) -> bool:
     args = [t.strip("\"'") for t in toks[1:]]
     low_args = [a.lower() for a in args]
     if verb in ("pytest", "pytest.exe"):
-        return not any(a in ("-o", "--override-ini") for a in low_args)
+        return not _has_bad_pytest_flag(low_args)
     if verb in ("python", "python3", "python.exe", "python3.exe", "py"):
         if low_args in (["-v"], ["--version"]):
             return True
         if len(low_args) >= 2 and low_args[:2] == ["-m", "pytest"]:
-            return True
-        return len(low_args) >= 3 and low_args[:3] == ["-b", "-m", "pytest"]
+            return not _has_bad_pytest_flag(low_args[2:])
+        if len(low_args) >= 3 and low_args[:3] == ["-b", "-m", "pytest"]:
+            return not _has_bad_pytest_flag(low_args[3:])
+        return False
     if verb in ("git", "git.exe"):
         if any(a == "-c" or (a.startswith("-c") and len(a) > 2) or a.lower() in ("--git-dir", "--work-tree", "--attr-source") or a.lower().startswith(("--git-dir=", "--work-tree=", "--attr-source=", "--exec-path", "--config-env")) for a in args):
             return False
@@ -170,9 +180,27 @@ def is_cmd_safe_ro(cmd: str) -> bool:
 def cmd_mutates_protected(cmd: str) -> bool:
     raw = str(cmd or "")
     low = raw.lower()
-    if not _MUTATE_SHELL_RE.search(raw):
-        return False
-    return any(base in low for base in _PROTECTED_BASES)
+    if _MUTATE_SHELL_RE.search(raw) and any(base in low for base in _PROTECTED_BASES):
+        return True
+    if _PY_INLINE_C_RE.search(raw) and (
+        any(base in low for base in _PROTECTED_BASES)
+        or any(tok in low for tok in _PY_MUTATE_TOKENS)
+    ):
+        return True
+    return False
+
+
+def cmd_lane_write_violation(root: Path, doc: Mapping[str, Any], cmd: str) -> Optional[str]:
+    if cmd_mutates_protected(cmd):
+        return "FENCE_PROTECTED_FILE"
+    raw = str(cmd or "")
+    if _MUTATE_SHELL_RE.search(raw):
+        targets = list(_REDIR_TARGET_RE.findall(raw)) + list(_LANE_PATH_TOK_RE.findall(raw))
+        for tgt in targets:
+            res, rc = check_single_write(root, doc, tgt)
+            if rc != 0:
+                return str(res.get("error_code") or "FENCE_SCOPE_DENIED")
+    return None
 
 
 def sign_fence(key: bytes, doc: Mapping[str, Any]) -> str:

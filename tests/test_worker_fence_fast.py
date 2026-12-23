@@ -258,3 +258,46 @@ def test_worker_fence_rsi_r1_closures(tmp_path: Path, monkeypatch: pytest.Monkey
     assert wfh.verify_fence_file(fake_fp, ext, str(kp), False)[1] == "FENCE_HMAC_INVALID"
     fake_fp.unlink()
     orig_fp.unlink()
+
+
+@pytest.mark.fast
+def test_worker_fence_rsi_r2_closures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+    from _internal.nk_hook_gate.write_gate import evaluate_pre_tool_use
+
+    hub, hooks = tmp_path / "hub_r2", tmp_path / "hooks_r2"
+    hub.mkdir()
+    hooks.mkdir()
+    kp = _mk_key(tmp_path, "r2.key")
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(kp))
+
+    # R2-m1: cross-segment PS/cmd variable split denied; pure RO + unrelated cmd allowed
+    dec_split = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": '$x="nk_worker_"; $y="fence"; python "scripts/$x$y.py" fence-revoke'}}, project_root=hub)
+    assert dec_split["decision"] == "deny" and dec_split["reason_code"] == "WORKER_FENCE_CLI_DENIED"
+    dec_cmd_split = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": 'set a=nk_worker_&set b=fence&python scripts/%a%%b%.py fence-revoke'}}, project_root=hub)
+    assert dec_cmd_split["decision"] == "deny" and dec_cmd_split["reason_code"] == "WORKER_FENCE_CLI_DENIED"
+    dec_ro_ok = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": "Get-Content scripts/nk_worker_fence.py; git status"}}, project_root=hub)
+    assert dec_ro_ok["decision"] == "allow"
+
+    # R2-m2: python -m pytest -o / --override-ini blocked in readonly mode
+    assert wfh.is_cmd_safe_ro('python -m pytest -o addopts=""') is False
+    assert wfh.is_cmd_safe_ro("python -b -m pytest --override-ini=x=1") is False
+    assert wfh.is_cmd_safe_ro("python -m pytest -q") is True
+    assert wfh.is_cmd_safe_ro("python -b -m pytest -q") is True
+
+    # R2-m3: holdout/commit_train/python -c mutations and out-of-scope lane shell writes denied
+    out_lw, rc_lw = wfs.issue_worker_fence(hub, {"lane_id": "l1", "mode": "lane_write", "write_allow": ["src/**"], "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    assert rc_lw == 0
+    assert wfs.check_worker_fence_cmd(hub, "echo x > .staging/lanes/l1/tests/holdout/a.py", hooks_dir=hooks, key_file=str(kp))[0]["error_code"] == "FENCE_PROTECTED_FILE"
+    assert wfs.check_worker_fence_cmd(hub, "echo x > .staging/lanes/l1/nk_tracking/commit_train/a.json", hooks_dir=hooks, key_file=str(kp))[0]["error_code"] == "FENCE_PROTECTED_FILE"
+    assert wfs.check_worker_fence_cmd(hub, "python -c \"open('conftest.py','w').write('x')\"", hooks_dir=hooks, key_file=str(kp))[0]["error_code"] == "FENCE_PROTECTED_FILE"
+    assert wfs.check_worker_fence_cmd(hub, "Set-Content .staging/lanes/l1/docs/outside_scope.md x", hooks_dir=hooks, key_file=str(kp))[0]["error_code"] == "FENCE_SCOPE_DENIED"
+    assert wfs.check_worker_fence_cmd(hub, "Set-Content .staging/lanes/l1/src/ok.py x", hooks_dir=hooks, key_file=str(kp))[1] == 0
+
+    # revoke_worker_fence reparse parity
+    monkeypatch.setattr(wfs, "has_reparse_chain", lambda _p: True)
+    rev_rp, rc_rp = wfs.revoke_worker_fence(hub, {"fence_id": out_lw["fence_id"]}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})
+    assert rc_rp == 2 and rev_rp["error_code"] == "FENCE_PATH_ESCAPE"
+    monkeypatch.undo()
+    assert wfs.revoke_worker_fence(hub, {"fence_id": out_lw["fence_id"]}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})[1] == 0

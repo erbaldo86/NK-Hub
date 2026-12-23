@@ -69,8 +69,8 @@ _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
 _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
-_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
-_WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence)", re.IGNORECASE)
+_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
+_WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)", re.IGNORECASE)
 _WF_BAD_PY_FLAGS = frozenset(("-c", "-m", "-e", "-enc", "-encodedcommand", "-command"))
 _WORKER_FENCE_RO_VERBS = frozenset((
     "get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep",
@@ -163,12 +163,13 @@ def _check_worker_fence_cli_deny(cmd_deobf: str) -> Dict[str, Any]:
 
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         decaret = cand.replace("^", "")
-        for seg in _split_shell_segments(decaret) or [decaret]:
-            if _WORKER_FENCE_CLI_RE.search(seg) and not _is_ro_worker_fence_seg(seg):
+        segs = _split_shell_segments(decaret) or [decaret]
+        for seg in segs:
+            if (_WORKER_FENCE_CLI_RE.search(seg) or _WORKER_FENCE_JOINED_RE.search(re.sub(r"['\"+\s^]", "", seg))) and not _is_ro_worker_fence_seg(seg):
                 return dict(_WORKER_FENCE_DENY_RES)
-            joined = re.sub(r"['\"+\s^]", "", seg)
-            if _WORKER_FENCE_JOINED_RE.search(joined) and not _is_ro_worker_fence_seg(seg):
-                return dict(_WORKER_FENCE_DENY_RES)
+        flat = re.sub(r"(?:\$[A-Za-z0-9_]+\s*=)|\bset\s+[A-Za-z0-9_]+\s*=|['\"+\s^;&]", "", decaret, flags=re.IGNORECASE)
+        if _WORKER_FENCE_JOINED_RE.search(flat) and not all(_is_ro_worker_fence_seg(s) or not re.search(r"worker|fence|revoke|issue", s, re.IGNORECASE) for s in segs):
+            return dict(_WORKER_FENCE_DENY_RES)
     return {}
 
 

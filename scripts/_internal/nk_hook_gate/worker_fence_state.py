@@ -12,23 +12,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 from _internal.nk_hook_gate.worker_fence_helpers import (
-    FORBIDDEN_CMD_TOKENS,
-    HOOKS_MUTEX_PREFIX,
-    SCHEMA,
-    WORKER_ENV_MARKERS,
-    _FENCE_ID_RE,
-    check_single_write,
-    cmd_mutates_protected,
-    has_reparse_chain,
-    is_cmd_safe_ro,
-    is_reparse_or_junc,
-    iter_hooks_dirs,
-    load_active_fences,
-    load_fence_key,
-    resolve_hooks_dir,
-    sign_fence,
-    validate_issue_req,
-    verify_fence_file,
+    FORBIDDEN_CMD_TOKENS, HOOKS_MUTEX_PREFIX, SCHEMA, WORKER_ENV_MARKERS, _FENCE_ID_RE,
+    check_single_write, cmd_lane_write_violation, has_reparse_chain, is_cmd_safe_ro, is_reparse_or_junc,
+    iter_hooks_dirs, load_active_fences, load_fence_key, resolve_hooks_dir, sign_fence,
+    validate_issue_req, verify_fence_file,
 )
 
 
@@ -128,15 +115,23 @@ def check_worker_fence_write(repo_root: Path, target_path: str, *, conv_id: str 
 
 def check_worker_fence_cmd(repo_root: Path, cmd: str, *, conv_id: str = "", hooks_dir: Optional[Path] = None, key_file: str = "") -> Tuple[Dict[str, Any], int]:
     """Validate a shell command against all active fences for repo_root."""
-    hits, bad = _matching_fences(Path(repo_root).resolve(), conv_id, hooks_dir, key_file)
+    root = Path(repo_root).resolve()
+    hits, bad = _matching_fences(root, conv_id, hooks_dir, key_file)
     if bad:
         return {"ok": False, "error_code": "FENCE_HMAC_INVALID"}, 2
     if not hits:
         return {"ok": True, "decision": "ALLOW", "note": "FENCE_INACTIVE"}, 0
-    return _eval_cmd_against_docs(cmd, [d for _, d, s in hits if s == "OK"], next((s for _, _, s in hits if s != "OK"), "OK"))
+    return _eval_cmd_against_docs(cmd, [d for _, d, s in hits if s == "OK"], next((s for _, _, s in hits if s != "OK"), "OK"), default_root=root)
 
 
-def _eval_cmd_against_docs(cmd: str, docs: Sequence[Mapping[str, Any]], bad_st: str) -> Tuple[Dict[str, Any], int]:
+def _eval_cmd_against_docs(
+    cmd: str,
+    docs: Sequence[Mapping[str, Any]],
+    bad_st: str,
+    *,
+    root_by_h: Optional[Mapping[str, Path]] = None,
+    default_root: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], int]:
     if bad_st != "OK":
         return {"ok": False, "error_code": bad_st}, 2
     cmd_low = str(cmd or "").lower()
@@ -145,8 +140,10 @@ def _eval_cmd_against_docs(cmd: str, docs: Sequence[Mapping[str, Any]], bad_st: 
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
         if doc.get("mode") == "readonly" and not is_cmd_safe_ro(cmd):
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
-        if doc.get("mode") == "lane_write" and cmd_mutates_protected(cmd):
-            return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
+        if doc.get("mode") == "lane_write":
+            eff_root = root_by_h.get(str(doc.get("repo_h12") or ""), default_root) if root_by_h is not None else default_root
+            if eff_root is not None and (viol := cmd_lane_write_violation(eff_root, doc, cmd)):
+                return {"ok": False, "error_code": viol}, 2
     return {"ok": True, "decision": "ALLOW"}, 0
 
 
@@ -162,8 +159,11 @@ def revoke_worker_fence(
     """Revoke one fence by exact repo-scoped fence_id under mutex with sovereign key verification."""
     if is_worker_caller_env(env):
         return {"ok": False, "error_code": "FENCE_CALLER_DENIED"}, 2
+    raw_root = Path(repo_root)
+    if has_reparse_chain(raw_root):
+        return {"ok": False, "error_code": "FENCE_PATH_ESCAPE"}, 2
     req_fid = str(req.get("fence_id") or "").strip()
-    root = Path(repo_root).resolve()
+    root = raw_root.resolve()
     repo_h = repo_path_hash12(root)
     if not _FENCE_ID_RE.fullmatch(req_fid) or not req_fid.startswith(f"wf_{repo_h}_"):
         return {"ok": False, "error_code": "FENCE_ID_MISMATCH"}, 2
@@ -221,7 +221,7 @@ def evaluate_worker_fence_pretool(conv_id: str, targets: Sequence[str], cmd_deob
             if rc != 0:
                 return {"decision": "deny", "reason_code": res["error_code"], "reason": f"worker-fence/v1 denied write: {res['error_code']}"}
     if cmd_deobf.strip():
-        res_c, rc_c = _eval_cmd_against_docs(cmd_deobf, [d for d, _ in matched], "OK")
+        res_c, rc_c = _eval_cmd_against_docs(cmd_deobf, [d for d, _ in matched], "OK", root_by_h=roots_by_h, default_root=proj_res)
         if rc_c != 0:
             return {"decision": "deny", "reason_code": res_c["error_code"], "reason": f"worker-fence/v1 denied cmd: {res_c['error_code']}"}
     return None
