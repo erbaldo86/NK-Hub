@@ -16,7 +16,7 @@
     "../.agents/skills.json": "2f9471e01ffd7af746412d11494e0930a4d0ca96bd7d573214e645260fea3a31",
     "../.agents/workflows/autopilot_runner.py": "d68559c48c727bb46c7e95dcf39b08c0f9833b3843bf20d01ef9f02ea2dacd2c",
     "../.agents/workflows/nk_wave_dispatch.py": "31fba518d0aa016df8304a8550eaa6d115ef78585e775602113edf99850f8fa9",
-    "../.github/workflows/ci.yml": "9c4605a8c2891c81531bfd4c5ca1525310d83ca17b74b2994b9a0c9a1140d411",
+    "../.github/workflows/ci.yml": "eb79b352e48949ca1b2e95a76a75c9c363458bfe3e967094cfbe11761557db0e",
     "../pytest.ini": "0c8cd57afd5b3fd2501e486d63e875d57a23b17971a49936c9246932a1d309f5",
     "__init__.py": "b249d2fe00f12cb3741e9a3f5c8fcb91f2a5f65abd4ab4222b7bb38b2b2fa660",
     "_boot.py": "8398af29f0470677282018fe8b0eac41045b7e7af9f022f5f26e24c6b6b4279e",
@@ -111,7 +111,7 @@
     "_internal/nk_hook_gate/shell_write_detector.py": "7f847c16b873f6afdf767e09268b4f264b49970c6833e289ae49c5d28c690775",
     "_internal/nk_hook_gate/target_classifier.py": "86798b7c9346dac1e5ff92a8c9dae46cfa6afaa5adb9bd1c7a5f36f496986bd7",
     "_internal/nk_hook_gate/turbo_policy_guard.py": "ca31748b6c19d7290742ca7399e2b8b550b72ea5b06dd9cc6216879b8114812b",
-    "_internal/nk_hook_gate/write_gate.py": "14e6ae826253c6b64ea62a6e4f2467f0c2ba8c0ef179cb004f5d6b8e64d311a5",
+    "_internal/nk_hook_gate/write_gate.py": "4d3b58b204d4a67bb22b7e60384f7b5eb4652f5b8c67c732a3d06381aed0166e",
     "_internal/nk_hook_gate/write_gate_targets.py": "f1d12c585952d742842c31c4f9325949c74575908d3fde6c071f6c21f40103b8",
     "_internal/nk_janitor/__init__.py": "7837238d65601eb0eafca6f817c3e4767021ad6cacb57be518d248ad8947366b",
     "_internal/nk_mission_hub/__init__.py": "39eda797b5d69a2ab0112a2e73546b6ed13d7596166b4d104e3c693160c3c1d4",
@@ -215,5 +215,5 @@
     "tensor_rsi.py": "aa7d33a99d32613f53514cfea3faebfaab9a92ad2ed2a8af9aab43b80d63aa7d",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "5bac5d1b4479d94952956f5ebcd995dc0132f5ed3da5c179b4872f71cb372f77"
+  "combined_sha256": "107e9608bbe1d3c0cb2842c35b95c5a77abcf380acb4448bc6a5374b718b6c11"
 }

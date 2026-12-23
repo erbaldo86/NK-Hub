@@ -17,7 +17,7 @@ from _internal.nk_hook_gate.json_io import _extract_args_dict, _extract_first_se
 from _internal.nk_hook_gate.path_safety import (
     _canonical_path, _cmd_mentions_external_project,
     _deny_leaf_cabina_write, _deny_local_appdata_nk, _deny_online_readonly,
-    _is_cabina_data_subpath, _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
+    _is_any_cabina_path, _is_cabina_data_subpath, _is_cabina_workspace_root, _is_nk_proget_locale_target, _is_nk_proget_online_target,
     _is_nt_device_namespace, _is_protected_local_appdata_nk_path, _is_valid_staging_path,
     _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
@@ -188,7 +188,7 @@ def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *
             for t_cand in _extract_candidate_write_targets(seg, cur_dir):
                 if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, cur_dir), cur_dir, is_leaf=True):
                     return den
-            if ("nk_cabina" in seg.replace("\\", "/").lower() or _is_cabina_workspace_root(cur_dir)) and (_has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
+            if ("nk_cabina" in seg.replace("\\", "/").lower() or _is_any_cabina_path(cur_dir, project_root)) and (_has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg)):
                 return dict(_LEAF_CABINA_DENY_RES)
     return {}
 

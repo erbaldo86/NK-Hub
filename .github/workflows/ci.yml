@@ -67,6 +67,9 @@ jobs:
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/oracle_lock_holdout.json --target nk_tracking/oracle_holdout
           python -B -u scripts/nk_transcript_tools.py oracle-lock verify --lock-file nk_tracking/governance_lock.json --target scripts --manifest-only
+          python -S -B -u -c "import sys; sys.path.insert(0, 'scripts'); from _internal.nk_common.governance_seal import ensure_governance_lock_hmac_key; from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key; from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key; print('[EX06-KEYS]', ensure_governance_lock_hmac_key(), ensure_session_grant_hmac_key(), ensure_report_signing_hmac_key())"
+          python -B -u scripts/nk_transcript_tools.py oracle-lock seal-local --lock-file nk_tracking/governance_lock.json --target scripts
+          python -B -u scripts/nk_session_handoff.py --verify-registry
 
       - name: Single-Pass Pytest & Branch Coverage
         run: |

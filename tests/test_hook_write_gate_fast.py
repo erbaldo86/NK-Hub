@@ -70,6 +70,16 @@ def test_write_gate_blocks_d4_secret_cd_cabina_rg_pre_and_foreign_lane(tmp_path:
         project_root=HUB_ROOT,
     )
     assert dec_cd.get("decision") == "deny", dec_cd
+    dec_cd_nonexist = evaluate_pre_tool_use(
+        {"tool_name": "run_command", "tool_input": {"CommandLine": f"cd {(tmp_path / 'NK_Cabina').as_posix()}; python cabina.py brief"}, "is_subagent": True},
+        project_root=HUB_ROOT,
+    )
+    assert dec_cd_nonexist.get("decision") == "deny", dec_cd_nonexist
+    dec_cd_ok = evaluate_pre_tool_use(
+        {"tool_name": "run_command", "tool_input": {"CommandLine": f"cd {tmp_path.as_posix()}; python -V"}, "is_subagent": True},
+        project_root=HUB_ROOT,
+    )
+    assert dec_cd_ok.get("decision") == "allow", dec_cd_ok
     # HUB-SEC-004: rg --pre / --hostname-bin on autopilot_core denied
     for cmd in (
         "rg --pre=python foo autopilot_core.pyz",
