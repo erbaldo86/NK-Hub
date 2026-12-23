@@ -272,18 +272,14 @@ def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
 
 def _has_active_worker_fence() -> bool:
     """Bail out of staging fast-path when any wf_*.json marker exists."""
-    import tempfile
-    raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
-    exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
-    bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()] + [tempfile.gettempdir()]
-    dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in bases]
-    for hdir in dict.fromkeys(d for d in dirs if d):
-        if _is_path_reparse_point(hdir):
+    from _internal.nk_common.paths import iter_hooks_temp_dir_candidates
+    for hdir in iter_hooks_temp_dir_candidates():
+        if _is_path_reparse_point(str(hdir)):
             return True
-        if not os.path.isdir(hdir):
+        if not hdir.is_dir():
             continue
         try:
-            if any(e.name.startswith("wf_") and e.name.endswith(".json") for e in os.scandir(hdir)):
+            if any(e.name.lower().startswith("wf_") and e.name.lower().endswith(".json") for e in os.scandir(hdir)):
                 return True
         except OSError:
             return True

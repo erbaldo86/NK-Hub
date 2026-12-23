@@ -364,13 +364,16 @@ def _inline_has_active_worker_fence() -> bool:
     if not temp_bases and os.name != "nt":
         temp_bases.append("/tmp")
     dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in temp_bases]
+    la = os.environ.get("LOCALAPPDATA", "").strip()
+    if la:
+        dirs.append(os.path.join(la, "nk_hub", "hooks"))
     for hdir in dict.fromkeys(d for d in dirs if d):
         if _inline_is_reparse(hdir):
             return True
         if not os.path.isdir(hdir):
             continue
         try:
-            if any(e.name.startswith("wf_") and e.name.endswith(".json") for e in os.scandir(hdir)):
+            if any(e.name.lower().startswith("wf_") and e.name.lower().endswith(".json") for e in os.scandir(hdir)):
                 return True
         except OSError:
             return True

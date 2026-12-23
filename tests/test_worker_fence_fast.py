@@ -177,3 +177,84 @@ def test_worker_fence_isolated_stdlib_import() -> None:
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.fast
+def test_worker_fence_rsi_r1_closures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+    from _internal.nk_hook_gate.write_gate import evaluate_pre_tool_use
+
+    hub, ext, hooks, drop = tmp_path / "hub", tmp_path / "ext", tmp_path / "hooks", tmp_path / "drop"
+    for d in (hub, ext, hooks, drop):
+        d.mkdir()
+    kp = _mk_key(tmp_path, "r1.key")
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(kp))
+
+    # B-2: failed atomic_write_json MUST fail closed
+    monkeypatch.setattr(wfs, "atomic_write_json", lambda *_a, **_kw: (False, "disk_full"))
+    out_wf, rc_wf = wfs.issue_worker_fence(ext, {"lane_id": "lwf", "mode": "readonly", "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    assert rc_wf == 2 and out_wf["error_code"] == "FENCE_WRITE_FAILED"
+    monkeypatch.undo()
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(kp))
+
+    # B-1: cross-repo fence bound to conv_id enforced when project_root is NK_Hub
+    out_ext, rc_ext = wfs.issue_worker_fence(ext, {"lane_id": "lext", "mode": "readonly", "conv_id": "c_ext", "dropbox_dir": str(drop), "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    assert rc_ext == 0
+    ext_fid = out_ext["fence_id"]
+    dec_ew = evaluate_pre_tool_use({"tool_name": "write_file", "tool_input": {"path": str(ext / "src" / "pwn.py")}}, project_root=hub, conv_id="c_ext")
+    assert dec_ew["decision"] == "deny" and dec_ew["reason_code"] == "FENCE_READONLY_VIOLATION"
+    dec_ec = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": "git commit -m pwn"}}, project_root=hub, conv_id="c_ext")
+    assert dec_ec["decision"] == "deny" and dec_ec["reason_code"] == "FENCE_CMD_FORBIDDEN"
+
+    # M-3: cross-repo revoke refused
+    rev_x, rc_rx = wfs.revoke_worker_fence(hub, {"fence_id": ext_fid}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})
+    assert rc_rx == 2 and rev_x["error_code"] == "FENCE_ID_MISMATCH"
+    # m-1: dropbox exact dir & non-json in readonly denied; json allowed; protected denied
+    assert wfs.check_worker_fence_write(ext, str(drop), conv_id="c_ext", hooks_dir=hooks, key_file=str(kp))[1] == 2
+    assert wfs.check_worker_fence_write(ext, str(drop / "evil.py"), conv_id="c_ext", hooks_dir=hooks, key_file=str(kp))[1] == 2
+    assert wfs.check_worker_fence_write(ext, str(drop / "conftest.py"), conv_id="c_ext", hooks_dir=hooks, key_file=str(kp))[1] == 2
+    assert wfs.check_worker_fence_write(ext, str(drop / "receipt.json"), conv_id="c_ext", hooks_dir=hooks, key_file=str(kp))[1] == 0
+    assert wfs.revoke_worker_fence(ext, {"fence_id": ext_fid}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})[1] == 0
+
+    # M-2 & m-4: trailing-dot, NTFS ADS, tensor_rsi_lock, and segment-aware glob
+    out_lw, _ = wfs.issue_worker_fence(ext, {"lane_id": "llw", "mode": "lane_write", "write_allow": ["src/*.py"], "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    for bad_t in (
+        ".staging/lanes/llw/tests/conftest.py.",
+        ".staging/lanes/llw/tests/conftest.py::$DATA",
+        ".staging/lanes/llw/nk_tracking/governance_lock.json.",
+        ".staging/lanes/llw/nk_tracking/tensor_rsi_lock.json",
+        ".staging/lanes/llw/src/sub/deep.py",
+    ):
+        assert wfs.check_worker_fence_write(ext, bad_t, hooks_dir=hooks, key_file=str(kp))[1] == 2, bad_t
+    assert wfs.check_worker_fence_write(ext, ".staging/lanes/llw/src/top.py", hooks_dir=hooks, key_file=str(kp))[1] == 0
+    assert wfs.check_worker_fence_cmd(ext, "Set-Content .staging/lanes/llw/tests/conftest.py x", hooks_dir=hooks, key_file=str(kp))[0]["error_code"] == "FENCE_PROTECTED_FILE"
+    assert wfs.revoke_worker_fence(ext, {"fence_id": out_lw["fence_id"]}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})[1] == 0
+
+    # M-4: RO allowlist blocks disguised mutations and allows pure git -C status / pytest
+    for bad_ro in ("git  commit -m x", "git -C . push", "ri secret.txt", "ac a.txt x", "python -c \"open('a','w').write('x')\"", "rm\tfile.txt", "git add ."):
+        assert wfh.is_cmd_safe_ro(bad_ro) is False, bad_ro
+    for ok_ro in ("pytest -q", "git -C . status", "git diff", "Get-Content README.md"):
+        assert wfh.is_cmd_safe_ro(ok_ro) is True, ok_ro
+
+    # M-1: write_gate blocks obfuscated & internal-module invocations of worker_fence
+    for bad_cli in (
+        'python -c "import nk_worker_fence" -h',
+        'python -c "from _internal.nk_hook_gate.worker_fence_state import revoke_worker_fence"',
+        "python -c \"import importlib; importlib.import_module('nk_worker_'+'fence').main(['fence-revoke'])\"",
+        '& ("scripts/nk_worker_" + "fence.py") fence-revoke',
+        "cmd /c nk_worker^_fence.py fence-revoke",
+        "python evil.py --tag nk_worker_fence fence-status",
+    ):
+        dec = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cli}}, project_root=hub)
+        assert dec["decision"] == "deny" and dec["reason_code"] == "WORKER_FENCE_CLI_DENIED", (bad_cli, dec)
+
+    # m-3: renamed fence file for another repo fails closed
+    out_r, _ = wfs.issue_worker_fence(hub, {"lane_id": "lren", "mode": "readonly", "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    orig_fp = hooks / f"{out_r['fence_id']}.json"
+    fake_fp = hooks / f"wf_{wfh.repo_path_hash12(ext.resolve())}_deadbeef0000.json"
+    fake_fp.write_text(orig_fp.read_text(encoding="utf-8"), encoding="utf-8")
+    assert wfh.verify_fence_file(fake_fp, ext, str(kp), False)[1] == "FENCE_HMAC_INVALID"
+    fake_fp.unlink()
+    orig_fp.unlink()

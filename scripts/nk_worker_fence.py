@@ -75,8 +75,8 @@ def _emit(payload: Dict[str, Any], rc: int) -> int:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
-    root = Path(args.root).resolve()
-    hdir = Path(args.hooks_dir).resolve() if args.hooks_dir else None
+    root = Path(args.root)
+    hdir = Path(args.hooks_dir) if args.hooks_dir else None
     try:
         if args.action == "fence-issue":
             return _emit(*issue_worker_fence(root, _read_stdin_obj(), hooks_dir=hdir, key_file=args.key_file, require_key_match=bool(args.require_key_match)))

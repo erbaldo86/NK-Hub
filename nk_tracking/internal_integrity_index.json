@@ -467,8 +467,8 @@
     "scripts/_internal/nk_hook_gate/cli_dispatch.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "6d58acb016b2b2dab7bb7b4a82138d35660084824d837eb56efbf7f4c1f9212f",
-      "loc": 644
+      "sha256": "7232de29eb1936cb7b2addb1ef934b19d0e9d6c883918915e13a72109a9e4d40",
+      "loc": 640
     },
     "scripts/_internal/nk_hook_gate/constants.py": {
       "kind": "internal",
@@ -545,20 +545,20 @@
     "scripts/_internal/nk_hook_gate/worker_fence_helpers.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "0a7a70b2682464579c28fcec358abf7991a4af42de038c0659b5773e1e8470e6",
-      "loc": 231
+      "sha256": "29f4a22d5d6de70e1663015976b6985ac80cb581d95630c7083b1547bb4f12c5",
+      "loc": 336
     },
     "scripts/_internal/nk_hook_gate/worker_fence_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "a69c49db9cae38857e874782f8ab6e61b3365e6acb56c6f02f9330306005683e",
-      "loc": 220
+      "sha256": "45e7b53ad35587ef0307ed24703a026936a5efe01d34a7adb45edd4f08cc6b11",
+      "loc": 227
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "016e980547c8b00ee701ad6605af852618227bd9c3f99be42a7ef9da13634c3d",
-      "loc": 610
+      "sha256": "b02bfc97f67b46e6539e254ce5ffd75c0f6dd683b7ba6be49b4a44e788986b74",
+      "loc": 626
     },
     "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
       "kind": "internal",

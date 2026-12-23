@@ -69,7 +69,9 @@ _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
 _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
-_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])nk_worker_fence(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
+_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
+_WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence)", re.IGNORECASE)
+_WF_BAD_PY_FLAGS = frozenset(("-c", "-m", "-e", "-enc", "-encodedcommand", "-command"))
 _WORKER_FENCE_RO_VERBS = frozenset((
     "get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep",
     "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum",
@@ -131,7 +133,7 @@ def _is_ro_worker_fence_seg(seg: str) -> bool:
     from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
     from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
 
-    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%")) or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
+    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
         return False
     words = [u for _, u, _ in toks]
     if not words or words[0] == "&":
@@ -141,17 +143,31 @@ def _is_ro_worker_fence_seg(seg: str) -> bool:
         return False
     if verb in _WORKER_FENCE_RO_VERBS:
         return True
-    low = [w.lower() for w in words]
-    return verb in _PY_EXEC_VERBS and (any(w in ("-h", "--help") for w in low) or "fence-status" in low) and not any(w in ("fence-issue", "fence-revoke", "fence-check-write", "fence-check-cmd") for w in low)
+    low = [w.lower() for w in words[1:]]
+    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low):
+        return False
+    pos = [a for a in low if a not in ("-b", "-u", "-i", "-s", "-e")]
+    if len(pos) < 2 or not pos[0].replace("\\", "/").endswith("nk_worker_fence.py"):
+        return False
+    if pos[1] in ("-h", "--help"):
+        return len(pos) == 2
+    if pos[1] != "fence-status":
+        return False
+    rest = pos[2:]
+    return rest == [] or (len(rest) == 2 and rest[0] == "--root" and bool(rest[1]))
 
 
 def _check_worker_fence_cli_deny(cmd_deobf: str) -> Dict[str, Any]:
-    """Blocca invocazioni shell LLM dirette di nk_worker_fence (solo status/help/RO sicuri ammessi)."""
+    """Blocca invocazioni shell LLM dirette o offuscate di nk_worker_fence e moduli interni."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
 
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
-        for seg in _split_shell_segments(cand) or [cand]:
+        decaret = cand.replace("^", "")
+        for seg in _split_shell_segments(decaret) or [decaret]:
             if _WORKER_FENCE_CLI_RE.search(seg) and not _is_ro_worker_fence_seg(seg):
+                return dict(_WORKER_FENCE_DENY_RES)
+            joined = re.sub(r"['\"+\s^]", "", seg)
+            if _WORKER_FENCE_JOINED_RE.search(joined) and not _is_ro_worker_fence_seg(seg):
                 return dict(_WORKER_FENCE_DENY_RES)
     return {}
 
