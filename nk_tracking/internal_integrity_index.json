@@ -779,8 +779,8 @@
     "scripts/_internal/nk_verify_engine/sarif_normalizer.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "cccded9d8fefc194dcd3d5f57fac397f96021206dc04f1efe0aabd2ecbb92979",
-      "loc": 575
+      "sha256": "0cd5bc581234742ddfe9b046792182d2dd1d1e3e73fa8c9369cda37b54d4c874",
+      "loc": 586
     },
     "scripts/_internal/platform_runner/__init__.py": {
       "kind": "internal",

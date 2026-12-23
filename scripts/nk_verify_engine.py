@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Facciata CLI unificata NK-Verify / TAS v7 (@domain_id: DOM-04)."""
 from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys
+import argparse, json, math, os, re, shutil, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 _SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -254,25 +254,35 @@ def _sarif_res_to_finding(res: Dict[str, Any]) -> Dict[str, Any]:
     uri, ln = _extract_sarif_loc(res)
     sev = str(props.get("nkSeverity") or _SARIF_LVL_TO_SEV.get(str(res.get("level") or "").lower(), "MEDIUM")).upper()
     return {"tool": str(props.get("sourceTool") or "reused_sarif"), "rule_id": str(res.get("ruleId") or "SARIF"), "file": uri, "line": ln, "severity": sev, "message": str((res.get("message") or {}).get("text") or ""), "origin": _DET_ORIGIN}
+def _clean_tool_list(val: Any) -> List[str]:
+    return [t.strip() for t in val if isinstance(t, str) and t.strip()] if isinstance(val, list) else []
+def _safe_density(raw_d: Any, exec_t: Sequence[str], unv_t: Sequence[str]) -> float:
+    denom = len(exec_t) + len(unv_t)
+    if not exec_t:
+        return 0.0
+    if not unv_t and isinstance(raw_d, (int, float)) and not isinstance(raw_d, bool) and math.isfinite(float(raw_d)) and 0.0 <= float(raw_d) <= 1.0:
+        return float(raw_d)
+    return round(len(exec_t) / denom, 4) if denom > 0 else 0.0
 def _sarif_doc_to_audit(doc: Dict[str, Any]) -> Dict[str, Any]:
     runs = [r for r in (doc.get("runs") or ()) if isinstance(r, dict)]
     if not runs:
         return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
     findings = [_sarif_res_to_finding(res) for run in runs for res in (run.get("results") or ()) if isinstance(res, dict)]
     props = runs[0].get("properties") if isinstance(runs[0].get("properties"), dict) else {}
+    unv_t = _clean_tool_list(props.get("unverified_tools"))
     if isinstance(props.get("executed_tools"), list):
-        exec_t = [str(t) for t in props["executed_tools"] if str(t).strip()]
-        unv_t = [str(t) for t in (props.get("unverified_tools") or ()) if str(t).strip()]
+        exec_t = _clean_tool_list(props["executed_tools"])
         st_map = {str(k): str(v) for k, v in (props.get("tool_statuses") or {}).items()} if isinstance(props.get("tool_statuses"), dict) else {}
-        denom = len(exec_t) + len(unv_t)
-        raw_d = props.get("sarif_verified_density")
-        density = float(raw_d) if (isinstance(raw_d, (int, float)) and not isinstance(raw_d, bool) and not unv_t) else (round(len(exec_t) / denom, 4) if denom > 0 else 0.0)
-        return {"executed_tools": exec_t, "tool_statuses": st_map, "unverified_tools": unv_t, "sarif_verified_density": density, "truncated": bool(props.get("truncated", False)), "findings": findings}
-    inferred = sorted({str(f.get("tool") or "") for f in findings if str(f.get("tool") or "") and str(f.get("tool") or "") != "reused_sarif"})
-    return {"executed_tools": inferred or ["reused_sarif"], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 1.0, "truncated": False, "findings": findings}
+        return {"executed_tools": exec_t, "tool_statuses": st_map, "unverified_tools": unv_t, "sarif_verified_density": _safe_density(props.get("sarif_verified_density"), exec_t, unv_t), "truncated": bool(props.get("truncated", False)), "findings": findings}
+    inferred = sorted({str(f.get("tool") or "") for f in findings if str(f.get("tool") or "") and str(f.get("tool") or "") != "reused_sarif"}) or ["reused_sarif"]
+    return {"executed_tools": inferred, "tool_statuses": {}, "unverified_tools": unv_t, "sarif_verified_density": _safe_density(props.get("sarif_verified_density"), inferred, unv_t), "truncated": bool(props.get("truncated", False)), "findings": findings}
 def _stamp_det_origin(audit: Dict[str, Any]) -> Dict[str, Any]:
     raw_f = audit.get("findings") if isinstance(audit.get("findings"), list) else []
-    return {**audit, "findings": [{**f, "origin": _DET_ORIGIN} for f in raw_f if isinstance(f, dict)]}
+    exec_t, unv_t = _clean_tool_list(audit.get("executed_tools")), _clean_tool_list(audit.get("unverified_tools"))
+    out = {**audit, "findings": [{**f, "origin": _DET_ORIGIN} for f in raw_f if isinstance(f, dict)]}
+    if exec_t or unv_t or "sarif_verified_density" in audit:
+        out["sarif_verified_density"] = _safe_density(audit.get("sarif_verified_density"), exec_t, unv_t)
+    return out
 def _parse_reused_payload(path: Path) -> Dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
     if not isinstance(data, dict):

@@ -140,9 +140,20 @@ def test_sarif_filters_test_s101_and_lock_or_adr_sha_fps(tmp_path: Path) -> None
     gl_real = json.dumps([
         {"RuleID": "github-pat", "File": "DECISIONS.md", "StartLine": 21, "Secret": sha, "Match": f"- event_sha256: {sha}"},
         {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 22, "Secret": "not-a-sha", "Match": "- event_sha256: not-a-sha"},
+        # RSI-03: unbound 64-hex secret on another key in oracle_lock.json or DECISIONS.md must NOT be suppressed
+        {"RuleID": "generic-api-key", "File": "nk_tracking/oracle_lock.json", "StartLine": 6, "Secret": sha, "Match": f'"files": {{"api_key": "{sha}"}}'},
+        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 23, "Secret": sha, "Match": f"- event_sha256: {'b'*64} token={sha}"},
     ])
     st_gl, items_gl = _parse_gitleaks(1, gl_real, tmp_path)
-    assert st_gl == "FAIL" and len(items_gl) == 2
+    assert st_gl == "FAIL" and len(items_gl) == 4
+
+    # RSI-01, RSI-02, RSI-10: rc==1 empty/corrupt lists stay UNVERIFIED; external /tests/ path stays FAIL
+    assert _parse_ruff(1, "[]", tmp_path) == ("UNVERIFIED", [])
+    assert _parse_ruff(1, "[123]", tmp_path) == ("UNVERIFIED", [])
+    assert _parse_gitleaks(1, "[]", tmp_path) == ("UNVERIFIED", [])
+    assert _parse_gitleaks(1, "[123]", tmp_path) == ("UNVERIFIED", [])
+    assert _is_test_rel("C:/other/tests/app.py") is False
+    assert _is_test_rel("/other/tests/app.py") is False
 
 
 @pytest.mark.fast
@@ -190,3 +201,11 @@ def test_reuse_deterministic_and_finalize_preserve_tool_telemetry(tmp_path: Path
     assert bundle["handoff"]["metrics"]["executed_tools"] == ["ast_guard", "ruff", "mypy"]
     assert bundle["handoff"]["metrics"]["tool_statuses"]["ruff"] == "PASS"
     assert bundle["handoff"]["metrics"]["diff_coverage_pct"] == 91.5
+
+    # RSI-06 & RSI-07: NaN/empty-tools/string-unverified_tools never yield 1.0; reused stale density recomputed
+    nan_doc = {"version": "2.1.0", "runs": [{"properties": {"executed_tools": [], "unverified_tools": "mypy", "sarif_verified_density": float("nan")}, "results": []}]}
+    nan_res = nk_verify_engine._sarif_doc_to_audit(nan_doc)
+    assert nan_res["executed_tools"] == [] and nan_res["unverified_tools"] == [] and nan_res["sarif_verified_density"] == 0.0
+    stale_det = tmp_path / "stale_det.json"
+    stale_det.write_text(json.dumps({"sarif_audit": {"executed_tools": ["ruff"], "unverified_tools": ["mypy"], "sarif_verified_density": 1.0, "findings": []}}), encoding="utf-8")
+    assert nk_verify_engine._parse_reused_payload(stale_det)["sarif_verified_density"] == 0.5
