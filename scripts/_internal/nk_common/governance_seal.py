@@ -38,7 +38,6 @@ GOV_LOCK_EXTRA_REPO_FILES: Tuple[str, ...] = (
     "../.agents/plugins/nk-gate/agents/NK-Specifier-Agent.md",
     "../.agents/rules/rsi_and_sovereign_cli.md",
     "../.agents/rules/win32_io_and_testing.md",
-    "../.agents/workflows/autopilot_runner.py",
     "../.agents/workflows/nk_wave_dispatch.py",
     "../.github/workflows/ci.yml",
     "../pytest.ini",

@@ -270,8 +270,8 @@ def _resolve_verified_staging_lane(cand: str, hub_root: Path) -> Optional[str]:
     return lane_id if os.path.normcase(common) == os.path.normcase(lane_real) else None
 
 
-def _has_pending_unbound_capsule_lease(conv_id: str) -> bool:
-    """Bail out of staging fast-path when an ap_capsule_*.json exists and conv_id is not yet bound."""
+def _has_active_worker_fence() -> bool:
+    """Bail out of staging fast-path when any wf_*.json marker exists."""
     import tempfile
     raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
     exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
@@ -283,26 +283,17 @@ def _has_pending_unbound_capsule_lease(conv_id: str) -> bool:
         if not os.path.isdir(hdir):
             continue
         try:
-            has_lease = any(e.name.startswith("ap_capsule_") and e.name.endswith(".json") for e in os.scandir(hdir))
+            if any(e.name.startswith("wf_") and e.name.endswith(".json") for e in os.scandir(hdir)):
+                return True
         except OSError:
             return True
-        if has_lease:
-            if not conv_id:
-                return True
-            fg_path = os.path.join(hdir, f"fastguard_{conv_id}.json")
-            try:
-                with open(fg_path, encoding="utf-8-sig") as fh:
-                    fg = json.loads(fh.read())
-                if not isinstance(fg, dict) or str(fg.get("is_autopilot_capsule") or "") != "1":
-                    return True
-            except (OSError, ValueError):
-                return True
     return False
 
 
 def _should_bail_fast_staging(hub_root: Path, conv_id: str, payload: Optional[Dict[str, Any]] = None) -> bool:
     from _internal.nk_hook_gate.path_safety import _is_cabina_workspace_root
-    return _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None or _has_pending_unbound_capsule_lease(conv_id)
+    _ = conv_id
+    return _is_cabina_workspace_root(hub_root) or _find_payload_cabina_root(payload) is not None or _has_active_worker_fence()
 
 
 def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, Any], conv_id: str = "") -> Optional[str]:

@@ -41,12 +41,6 @@ from _internal.nk_common.oracle_lock import (
 )
 from _internal.nk_common.paths import get_hooks_temp_dir_common, is_nk_proget_online_path, resolve_staging_dir  # noqa: F401
 from _internal.nk_common.transcript_guards import is_subagent_transcript_head  # noqa: F401
-from _internal.nk_night_queue.ap_bridge import (
-    _AP_BRIDGE_ALLOWED_METHODS, _AP_CAPSULE_DEFAULT_TTL_SEC, _AP_CAPSULE_DOMAIN, _AP_CAPSULE_MAX_TTL_SEC,
-    _AP_CID_RE, _AP_LEAF_AGENT_NAMES, _AP_LEASE_NAME_RE, _AP_STAGE_RE, _has_reparse_chain,
-    _is_leaf_caller_env, _resolve_parent_concrete_model, _resolve_safe_hooks_dir,
-    issue_ap_capsule_lease_impl, revoke_ap_capsule_lease_impl, rotate_autopilot_window_impl,
-)
 from _internal.win32_2pc_engine.tier_classifier import classify_staging_tier
 
 DEFAULT_JOB_TIMEOUT_S = 900
@@ -270,13 +264,6 @@ def _ls_post_json(method: str, body: Mapping[str, Any], *, env: Optional[Mapping
         raise LSUnreachableError(f"PAUSED_LS_UNREACHABLE: {type(exc).__name__}") from exc
 
 
-def _ap_bridge_ls_post(method: str, body: Mapping[str, Any], *, env: Optional[Mapping[str, str]] = None, timeout_s: float = 15.0) -> Dict[str, Any]:
-    """Consente esclusivamente CreateConversation e GetConversation RO sul bridge Autopilot."""
-    if method not in _AP_BRIDGE_ALLOWED_METHODS:
-        raise ValueError(f"AP_BRIDGE_METHOD_FORBIDDEN:{method}")
-    return _ls_post_json(method, body, env=env, timeout_s=timeout_s)
-
-
 def ls_create_conversation_ex(
     prompt_text: str, *, title: str, model: str = "flash", tags: Sequence[str] = ("night_shift",),
     project_id: str = "", environment_id: str = "", env: Optional[Mapping[str, str]] = None, timeout_s: float = 15.0,
@@ -309,41 +296,6 @@ def ls_create_conversation(
         prompt_text, title=title, model=model, tags=tags, project_id=project_id,
         environment_id=environment_id, env=env, timeout_s=timeout_s,
     )[0]
-
-
-def issue_ap_capsule_lease(
-    repo_root: Path, payload: Mapping[str, Any], *, hooks_dir: Optional[Path] = None,
-    key_path: Optional[Path] = None, env: Optional[Mapping[str, str]] = None, brain_dir: Optional[Path] = None,
-) -> Dict[str, Any]:
-    """Emette un lease capsula Autopilot v2.3 firmato HMAC-SHA256 EX-06."""
-    return issue_ap_capsule_lease_impl(
-        repo_root, payload, assert_not_night_fn=assert_not_night_worker,
-        hooks_dir=hooks_dir, key_path=key_path, env=env, brain_dir=brain_dir,
-    )
-
-
-def revoke_ap_capsule_lease(
-    payload: Mapping[str, Any], *, hooks_dir: Optional[Path] = None,
-    env: Optional[Mapping[str, str]] = None, brain_dir: Optional[Path] = None,
-) -> Dict[str, Any]:
-    """Rimuove il lease capsula e il relativo marker atomico .bound rifiutando path traversal/reparse."""
-    return revoke_ap_capsule_lease_impl(
-        payload, assert_not_night_fn=assert_not_night_worker,
-        hooks_dir=hooks_dir, env=env, brain_dir=brain_dir,
-    )
-
-
-def rotate_autopilot_window(
-    repo_root: Path, conv_id: str, handoff_json_path: Path, *,
-    env: Optional[Mapping[str, str]] = None, hooks_dir: Optional[Path] = None,
-    brain_dir: Optional[Path] = None, project_id: str = "", environment_id: str = "",
-) -> Dict[str, Any]:
-    """Option A Bridge TCB (ADR-0007.4): ruota la finestra solo da orchestratore top-level con modello concreto."""
-    return rotate_autopilot_window_impl(
-        repo_root, conv_id, handoff_json_path, assert_not_night_fn=assert_not_night_worker,
-        read_creds_fn=_read_ls_credentials, ls_post_fn=_ap_bridge_ls_post, ls_err_cls=LSUnreachableError,
-        env=env, hooks_dir=hooks_dir, brain_dir=brain_dir, project_id=project_id, environment_id=environment_id,
-    )
 
 
 def _ls_cancel_worker(conversation_id: str, *, env: Optional[Mapping[str, str]] = None) -> None:

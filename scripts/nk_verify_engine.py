@@ -25,7 +25,7 @@ _BOOTED = False
 _DOCTOR_TOOLS = ("opengrep", "ruff", "mypy", "bandit", "gitleaks", "pip-audit", "eslint", "tsc", "npm")
 _GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,127}$")
 _SARIF_SEV_TO_P: Dict[str, str] = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2", "LOW": "P3"}
-_PREVIEW_MIRROR_RE = re.compile(r"^(?:.*/)?(?:nk_ap_preview_|nk_preview_)[^/]+/(.+)$", re.I)
+_PREVIEW_MIRROR_RE = re.compile(r"^(?:.*/)?(?:ap_preview_|nk_ap_preview_|nk_preview_)[^/]+/(.+)$", re.I)
 _SARIF_LVL_TO_SEV: Dict[str, str] = {"error": "HIGH", "warning": "MEDIUM", "note": "LOW", "none": "LOW"}
 _NON_APP_DIRS = frozenset(("tests", ".staging", ".venv", "venv", "__pycache__"))
 _DET_ORIGIN = "deterministic_sarif"
@@ -282,6 +282,10 @@ def _stamp_det_origin(audit: Dict[str, Any]) -> Dict[str, Any]:
     out = {**audit, "findings": [{**f, "origin": _DET_ORIGIN} for f in raw_f if isinstance(f, dict)]}
     if exec_t or unv_t or "sarif_verified_density" in audit:
         out["sarif_verified_density"] = _safe_density(audit.get("sarif_verified_density"), exec_t, unv_t)
+        if "executed_tools" in audit:
+            out["executed_tools"] = exec_t
+        if "unverified_tools" in audit:
+            out["unverified_tools"] = unv_t
     return out
 def _parse_reused_payload(path: Path) -> Dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Domain suite: Slim write-only PreToolUse hook guard (Online RO, .env, Cabina leaf, autopilot-deny, NTFS pytest)."""
+"""Domain suite: Slim write-only PreToolUse hook guard (Online RO, .env, Cabina leaf, worker-fence-deny, NTFS pytest)."""
 from __future__ import annotations
 
 import json
@@ -80,13 +80,21 @@ def test_write_gate_blocks_d4_secret_cd_cabina_rg_pre_and_foreign_lane(tmp_path:
         project_root=HUB_ROOT,
     )
     assert dec_cd_ok.get("decision") == "allow", dec_cd_ok
-    # HUB-SEC-004: rg --pre / --hostname-bin on autopilot_core denied
+    # HUB-SEC-004: direct LLM invocation of nk_worker_fence fence-issue/revoke or rg --pre denied; status/help allowed
     for cmd in (
-        "rg --pre=python foo autopilot_core.pyz",
-        "rg --hostname-bin evil foo autopilot_core.py",
+        "python scripts/nk_worker_fence.py fence-issue --root .",
+        "python scripts/nk_worker_fence.py fence-revoke --root .",
+        "rg --pre=python foo scripts/nk_worker_fence.py",
+        "rg --hostname-bin evil foo scripts/nk_worker_fence.py",
     ):
-        dec_rg = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": cmd}}, project_root=HUB_ROOT)
-        assert dec_rg.get("decision") == "deny", (cmd, dec_rg)
+        dec_wf = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": cmd}}, project_root=HUB_ROOT)
+        assert dec_wf.get("decision") == "deny" and dec_wf.get("reason_code") == "WORKER_FENCE_CLI_DENIED", (cmd, dec_wf)
+    for ok_cmd in (
+        "python scripts/nk_worker_fence.py fence-status --root .",
+        "python scripts/nk_worker_fence.py --help",
+    ):
+        dec_ok = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": ok_cmd}}, project_root=HUB_ROOT)
+        assert dec_ok.get("decision") == "allow", (ok_cmd, dec_ok)
     # HUB-SEC-005: unregistered/foreign direct lane write denied via multi_edit
     dec_lane = evaluate_pre_tool_use(
         {"tool_name": "multi_edit", "tool_input": {"path": str(HUB_ROOT / ".staging" / "lanes" / "lane_unreg" / "scripts" / "x.py")}},

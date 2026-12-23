@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Orchestratore Night-Shift Queue Mode A/B Z0, capsula EX-06 e Option A Bridge per NK Hub.
+Orchestratore Night-Shift Queue Mode A/B Z0 per NK Hub.
 Modulo: scripts/nk_night_queue.py.
 @domain_id: DOM-01
 """
@@ -50,9 +50,6 @@ from _internal.nk_night_queue import (  # noqa: E402
     authorize_overnight_grant,
     ensure_night_branch_checkout,
     handle_mode_a_step,
-    issue_ap_capsule_lease,
-    revoke_ap_capsule_lease,
-    rotate_autopilot_window,
     run_mode_b_batch,
     select_queue_mode,
     write_morning_report,
@@ -74,16 +71,6 @@ def _load_jobs_arg(raw_jobs: str) -> List[Dict[str, Any]]:
     return [dict(item) for item in parsed]
 
 
-def _read_stdin_json_obj() -> Dict[str, Any]:
-    raw = sys.stdin.read().strip()
-    if not raw:
-        raise ValueError("Payload JSON obbligatorio su stdin")
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("Il payload su stdin deve essere un oggetto JSON")
-    return parsed
-
-
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="NK Night-Shift Queue Orchestrator (Mode A/B Z0)", allow_abbrev=False)
     p.add_argument("--root", type=str, default=".", help="Repository root")
@@ -97,10 +84,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--checkout-night-branch", action="store_true", help="Checkout night/<queue_id> branch")
     p.add_argument("--archive", action="store_true", help="Archive terminal queue to queue_archives/")
     p.add_argument("--report", action="store_true", help="Write MORNING_REPORT_<YYYYMMDD>_<queue_id>.md")
-    p.add_argument("--ap-issue-capsule-lease", action="store_true", help="Issue EX-06 HMAC capsule lease from stdin JSON")
-    p.add_argument("--ap-revoke-capsule-lease", action="store_true", help="Revoke EX-06 capsule lease and .bound from stdin JSON")
-    p.add_argument("--ap-rotate-window", action="store_true", help="Rotate Autopilot window (Option A Bridge)")
-    p.add_argument("--handoff-json", type=str, default="", help="Path to window_handoff or run_summary JSON")
     p.add_argument("--queue-id", type=str, default="")
     p.add_argument("--conv-id", type=str, default="")
     p.add_argument("--project-id", type=str, default="")
@@ -166,34 +149,6 @@ def _resolve_env_cid() -> str:
     return os.environ.get("NK_CONVERSATION_ID", "").strip() or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
 
 
-def _dispatch_ap_cli(args: argparse.Namespace, repo_root: Path, env_cid: str) -> Optional[Dict[str, Any]]:
-    cli_cid = args.conv_id.strip()
-    if args.ap_issue_capsule_lease:
-        pay = _read_stdin_json_obj()
-        p_cid = str(pay.get("parent_cid") or "").strip()
-        if env_cid and p_cid and p_cid != env_cid:
-            return {"status": "DENIED", "passed": False, "reason_code": "CAPSULE_LEASE_CID_MISMATCH", "reason": "parent_cid mismatch with environment conversation id"}
-        return issue_ap_capsule_lease(repo_root, pay)
-    if args.ap_revoke_capsule_lease:
-        pay = _read_stdin_json_obj()
-        p_cid = str(pay.get("parent_cid") or "").strip()
-        if env_cid and p_cid and p_cid != env_cid:
-            return {"status": "DENIED", "passed": False, "reason_code": "CAPSULE_LEASE_CID_MISMATCH", "reason": "parent_cid mismatch with environment conversation id"}
-        if env_cid and not p_cid:
-            pay["parent_cid"] = env_cid
-        return revoke_ap_capsule_lease(pay)
-    if args.ap_rotate_window:
-        if env_cid and cli_cid and cli_cid != env_cid:
-            return {"status": "DENIED", "passed": False, "reason_code": "ROTATE_WINDOW_CID_MISMATCH", "reason": "--conv-id mismatch with environment conversation id"}
-        if not args.handoff_json.strip():
-            raise ValueError("--handoff-json obbligatorio per --ap-rotate-window")
-        return rotate_autopilot_window(
-            repo_root, env_cid or cli_cid, Path(args.handoff_json.strip()),
-            project_id=args.project_id, environment_id=args.environment_id,
-        )
-    return None
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point CLI fail-closed per Night-Shift Queue."""
     raw_argv = list(sys.argv[1:] if argv is None else argv)
@@ -205,9 +160,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     env_cid = _resolve_env_cid()
     conv_id = env_cid or args.conv_id.strip()
     try:
-        if (ap_res := _dispatch_ap_cli(args, repo_root, env_cid)) is not None:
-            res = ap_res
-        elif args.stop:
+        if args.stop:
             res = {"status": "STOPPED", "queue_state": stop_queue(repo_root, reason=args.reason or "cli_stop")}
         elif args.clear_stop:
             res = {"status": "OK", "cleared": clear_stop_queue_sentinel(repo_root)}

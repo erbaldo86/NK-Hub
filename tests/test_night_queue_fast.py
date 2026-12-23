@@ -87,3 +87,12 @@ def test_w4_night_queue_cli_subcommands_inproc(tmp_path: Path) -> None:
     assert rcs == [1, 0, 0, 0, 0, 0, 0, 1, 0] and any(rep_d.glob("MORNING_REPORT_*.md"))
 
 
+def test_night_queue_ls_delete_and_redirect_forbidden() -> None:
+    from _internal.nk_night_queue import LSUnreachableError, _NoRedirectHandler, _ls_post_json
+
+    with pytest.raises(ValueError, match="DELETE_CONVERSATION_FORBIDDEN"):
+        _ls_post_json("DeleteConversation", {"conversationId": "c1"}, env={"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9", "ANTIGRAVITY_CSRF_TOKEN": "tok"})
+    with pytest.raises(LSUnreachableError, match="redirect forbidden"):
+        _NoRedirectHandler().redirect_request(None, None, 302, "Found", {}, "http://evil.invalid")
+
+

@@ -750,7 +750,7 @@ def _deny_leaf_cabina_write(cand: Path, project_root: Path, *, is_leaf: bool = F
         return {
             "decision": "deny",
             "reason_code": "LEAF_CABINA_WRITE_DENIED",
-            "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
+            "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator.",
         }
     return None
 

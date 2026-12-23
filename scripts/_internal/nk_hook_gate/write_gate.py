@@ -69,26 +69,20 @@ _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
 _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
-_AUTOPILOT_CORE_REF_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])autopilot_core(?:\.pyz|\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
-_AUTOPILOT_CORE_RO_VERBS = frozenset((
+_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])nk_worker_fence(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
+_WORKER_FENCE_RO_VERBS = frozenset((
     "get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep",
     "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum",
 ))
-_AUTOPILOT_CORE_DENY_RES: Dict[str, Any] = {
+_WORKER_FENCE_DENY_RES: Dict[str, Any] = {
     "decision": "deny",
-    "reason_code": "AUTOPILOT_CORE_SHELL_DENIED",
-    "reason": "Direct shell execution of autopilot_core/autopilot_core.pyz is forbidden; launch only via TCB-sealed autopilot_runner.py.",
+    "reason_code": "WORKER_FENCE_CLI_DENIED",
+    "reason": "Direct LLM invocation of nk_worker_fence fence-issue/fence-revoke is forbidden.",
 }
 _LEAF_CABINA_DENY_RES: Dict[str, Any] = {
     "decision": "deny",
     "reason_code": "LEAF_CABINA_WRITE_DENIED",
-    "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator or Autopilot Plane 2.",
-}
-_LEAF_AP_BRIDGE_FLAGS = ("--ap-rotate-window", "--ap-issue-capsule-lease", "--ap-revoke-capsule-lease")
-_LEAF_AP_BRIDGE_DENY_RES: Dict[str, Any] = {
-    "decision": "deny",
-    "reason_code": "LEAF_AP_BRIDGE_DENIED",
-    "reason": "Leaf subagents and active Autopilot capsules cannot invoke nk_night_queue --ap-* bridge CLI flags.",
+    "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator.",
 }
 _PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
@@ -133,11 +127,11 @@ def _extract_promote_root_candidates(words: List[str], project_root: Path) -> Li
     return list(dict.fromkeys([_resolve_effective_hub_root(project_root), _canonical_path(project_root)]))
 
 
-def _is_ro_autopilot_core_seg(seg: str) -> bool:
+def _is_ro_worker_fence_seg(seg: str) -> bool:
     from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
     from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
 
-    if ">" in seg or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
+    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%")) or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
         return False
     words = [u for _, u, _ in toks]
     if not words or words[0] == "&":
@@ -145,34 +139,20 @@ def _is_ro_autopilot_core_seg(seg: str) -> bool:
     verb = _norm_cmd_verb(words[0])
     if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in words[1:]):
         return False
-    return verb in _AUTOPILOT_CORE_RO_VERBS
+    if verb in _WORKER_FENCE_RO_VERBS:
+        return True
+    low = [w.lower() for w in words]
+    return verb in _PY_EXEC_VERBS and (any(w in ("-h", "--help") for w in low) or "fence-status" in low) and not any(w in ("fence-issue", "fence-revoke", "fence-check-write", "fence-check-cmd") for w in low)
 
 
-def _check_autopilot_core_shell_deny(cmd_deobf: str) -> Dict[str, Any]:
-    """Blocca l'esecuzione shell diretta di autopilot_core / autopilot_core.pyz (fail-closed, solo verb RO ammessi)."""
+def _check_worker_fence_cli_deny(cmd_deobf: str) -> Dict[str, Any]:
+    """Blocca invocazioni shell LLM dirette di nk_worker_fence (solo status/help/RO sicuri ammessi)."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
 
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         for seg in _split_shell_segments(cand) or [cand]:
-            if _AUTOPILOT_CORE_REF_RE.search(seg) and not _is_ro_autopilot_core_seg(seg):
-                return dict(_AUTOPILOT_CORE_DENY_RES)
-    return {}
-
-
-def _check_leaf_ap_bridge_cli_deny(cmd_deobf: str, *, is_leaf: bool = False) -> Dict[str, Any]:
-    """Impedisce a sub-agenti foglia e capsule Autopilot attive di invocare nk_night_queue (eccetto --help/-h puro)."""
-    if not is_leaf or not cmd_deobf:
-        return {}
-    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
-    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
-        for seg in _split_shell_segments(cand) or [cand]:
-            seg_low = seg.lower()
-            if "nk_night_queue" not in seg_low:
-                continue
-            words = [u.lower() for _, u, _ in (_tokenize_shell_tokens(seg) or [])]
-            is_help = bool(words) and not any(ch in seg for ch in ("(", "+", "$", "`", "%")) and any(w in ("-h", "--help") for w in words) and not any(w.startswith("--ap") for w in words)
-            if not is_help:
-                return dict(_LEAF_AP_BRIDGE_DENY_RES)
+            if _WORKER_FENCE_CLI_RE.search(seg) and not _is_ro_worker_fence_seg(seg):
+                return dict(_WORKER_FENCE_DENY_RES)
     return {}
 
 
@@ -402,13 +382,12 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
 
 
 def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False) -> Dict[str, Any]:
-    """Esegue pre_command_gate, blocco autopilot_core, blocco --ap-* leaf e Tensor-RSI promote gate."""
+    """Esegue pre_command_gate, blocco nk_worker_fence CLI e Tensor-RSI promote gate."""
+    _ = is_leaf
     if hallucinated_res := pre_command_gate(cmd_deobf):
         return hallucinated_res
-    if ap_res := _check_autopilot_core_shell_deny(cmd_deobf):
-        return ap_res
-    if leaf_ap := _check_leaf_ap_bridge_cli_deny(cmd_deobf, is_leaf=is_leaf):
-        return leaf_ap
+    if wf_res := _check_worker_fence_cli_deny(cmd_deobf):
+        return wf_res
     return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
 
 
@@ -585,21 +564,13 @@ def _extract_mcp_night_info(tool_low: str, args: Dict[str, Any]) -> Tuple[str, D
     return raw_mcp_t, (raw_args if isinstance(raw_args, dict) else {})
 
 
-def _resolve_effective_is_leaf(payload: Dict[str, Any], conv_id: str, project_root: Path) -> bool:
-    """Unifica rilevazione leaf subagent payload e stato capsula Autopilot EX-06 verificato."""
-    from _internal.nk_hook_gate.ap_capsule_state import sync_capsule_state_from_pretool
-
-    capsule_active = sync_capsule_state_from_pretool(conv_id, project_root=project_root)
-    return bool(is_leaf_subagent_payload(payload) or capsule_active)
-
-
 def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any], payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str) -> Dict[str, Any]:
     if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
         return pre_den
     target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
     if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
         return disp_res
-    is_leaf = _resolve_effective_is_leaf(payload, conv_id, project_root)
+    is_leaf = bool(is_leaf_subagent_payload(payload))
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
@@ -607,6 +578,13 @@ def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any]
         cmd_low = cmd_deobf.replace("\\", "/").lower()
         if pre_res := _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id, is_leaf=is_leaf):
             return pre_res
+    from _internal.nk_hook_gate.worker_fence_state import evaluate_worker_fence_pretool, has_active_worker_fence
+    if has_active_worker_fence():
+        wf_targets, wf_conflict = _extract_all_write_targets(args, target)
+        if wf_conflict:
+            return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
+        if wf_den := evaluate_worker_fence_pretool(conv_id, wf_targets, cmd_deobf, project_root):
+            return wf_den
     return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external, is_leaf=is_leaf)
 
 

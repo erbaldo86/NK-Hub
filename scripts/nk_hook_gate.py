@@ -356,8 +356,8 @@ def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
 def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
     return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
 
-def _inline_has_unbound_capsule_lease(cid: str) -> bool:
-    """Zero-import check: forza bail da fast-path staging se esiste lease ap_capsule_*.json non legato a cid."""
+def _inline_has_active_worker_fence() -> bool:
+    """Zero-import check: forza bail da fast-path staging se esiste un marker wf_*.json attivo."""
     raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
     exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
     temp_bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()]
@@ -370,15 +370,10 @@ def _inline_has_unbound_capsule_lease(cid: str) -> bool:
         if not os.path.isdir(hdir):
             continue
         try:
-            has_lease = any(e.name.startswith("ap_capsule_") and e.name.endswith(".json") for e in os.scandir(hdir))
+            if any(e.name.startswith("wf_") and e.name.endswith(".json") for e in os.scandir(hdir)):
+                return True
         except OSError:
             return True
-        if has_lease:
-            if not cid:
-                return True
-            fg_ok, fg = _inline_read_dict_file(os.path.join(hdir, f"fastguard_{cid}.json"))
-            if not fg_ok or not isinstance(fg, dict) or str(fg.get("is_autopilot_capsule") or "") != "1":
-                return True
     return False
 
 def _inline_path_is_cabina(raw_p: Any) -> bool:
@@ -434,7 +429,7 @@ def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
         return _inline_abort(raw_stdin)
     lane_id = _inline_extract_lane_id(cand_norm, lanes_tok)
     cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
-    if _inline_has_stop_queue_or_night(ws[0], cid) or _inline_has_unbound_capsule_lease(cid):
+    if _inline_has_stop_queue_or_night(ws[0], cid) or _inline_has_active_worker_fence():
         return _inline_abort(raw_stdin)
     lane_real, cand_real = (os.path.realpath(os.path.join(ws[0], ".staging", "lanes", lane_id)) if lane_id else ""), os.path.realpath(cand)
     try:
