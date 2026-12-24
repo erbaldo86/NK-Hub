@@ -3,12 +3,18 @@
 
 from __future__ import annotations
 
-import ast, json, os, re, shutil, subprocess
+import ast
+import json
+import os
+import re
+import shutil
+import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote
 
-from _internal.nk_verify_engine import VERIFY_SCHEMA_VERSION
+from _internal.nk_verify_engine import VERIFY_SCHEMA_VERSION, build_sanitized_env
 
 _SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
 _SKIP_DIRS = frozenset((".git", ".venv", "venv", "node_modules", "__pycache__", ".staging", ".wal", "dist", "build", ".next"))
@@ -21,31 +27,36 @@ _PY_MANIFESTS = ("requirements.txt", "pyproject.toml", "setup.py", "Pipfile.lock
 _LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")
 _JS_EXTS = frozenset((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"))
 _JS_CHECK_EXTS = frozenset((".js", ".mjs", ".cjs"))
+_JS_UNCHECKED_EXTS = _JS_EXTS - _JS_CHECK_EXTS
 _DET_ORIGIN = "deterministic_sarif"
 _RICH_PROPS = ("status", "evidence", "source", "sink", "impact", "confidence", "repro_hint", "origin")
 _NOISE_RULE_IDS = frozenset(("B404", "B603", "IMPORT-UNTYPED", "TRY004"))
 _RUFF_HIGH_RULES = frozenset(("E999", "S102", "S105", "S106", "S107", "S301", "S307", "S501", "S602", "S608"))
 _FP001_LOCK_FILES = frozenset((
-    "nk_tracking/oracle_lock.json", "nk_tracking/governance_lock.json",
-    "nk_tracking/internal_integrity_index.json", "nk_tracking/oracle_lock_holdout.json",
-    "nk_tracking/tests_holdout_lock.json", "decisions.md",
+    "nk_tracking/oracle_lock.json",
+    "nk_tracking/governance_lock.json",
+    "nk_tracking/internal_integrity_index.json",
 ))
 _REAL_SECRET_RULES = ("private-key", "private_key", "github-pat", "aws-access", "slack-", "stripe-", "secret-key")
 _FP001_RULE_ALLOW = frozenset(("generic-api-key", "generic-secret", "high-entropy-string", "secret"))
 _WIN32_BATCH_MAX_CHARS = 24000
+
 
 def is_info_noise_finding(finding: Dict[str, Any]) -> bool:
     """Filtro condiviso tra produzione e calibrazione per noise informativo noto."""
     rid = str(finding.get("ruleId") or finding.get("rule_id") or "").upper()
     return rid in _NOISE_RULE_IDS
 
+
 def _default_run_sub(cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float) -> Any:
     return subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_sec, shell=False)  # noqa: S603
+
 
 def _strip_dot_slash(text: str) -> str:
     while text.startswith("./"):
         text = text[2:]
     return text.lstrip("/")
+
 
 def _norm_rel(raw: str, root: Path) -> str:
     text = str(raw or "").strip().replace("\\", "/")
@@ -59,6 +70,7 @@ def _norm_rel(raw: str, root: Path) -> str:
             return p.as_posix()
     return _strip_dot_slash(text)
 
+
 def _norm_sev(raw: str) -> str:
     up = str(raw or "MEDIUM").strip().upper()
     if up in ("CRITICAL", "CRIT", "FATAL", "P0"):
@@ -67,8 +79,10 @@ def _norm_sev(raw: str) -> str:
         return "HIGH"
     return "LOW" if up in ("LOW", "NOTE", "INFO", "INFORMATION", "STYLE", "P3") else "MEDIUM"
 
+
 def _mk(tool: str, rule_id: str, fp: str, line: int, sev: str, msg: str, root: Path) -> Dict[str, Any]:
     return {"tool": tool, "rule_id": str(rule_id or f"{tool.upper()}-ISSUE").strip(), "file": _norm_rel(fp, root), "line": max(0, int(line or 0)), "severity": _norm_sev(sev), "message": str(msg or "").strip(), "origin": _DET_ORIGIN}
+
 
 def _safe_line(raw: Dict[str, Any]) -> int:
     try:
@@ -76,11 +90,13 @@ def _safe_line(raw: Dict[str, Any]) -> int:
     except (TypeError, ValueError):
         return 0
 
+
 def _first_str(raw: Dict[str, Any], *keys: str, default: str = "") -> str:
     for k in keys:
         if (val := raw.get(k)) is not None and str(val).strip():
             return str(val).strip()
     return default
+
 
 def _norm_dedup_entry(raw: Dict[str, Any]) -> Tuple[Tuple[str, int, str], Dict[str, Any]]:
     raw_fp = _first_str(raw, "file", "file_path").replace("\\", "/")
@@ -94,12 +110,14 @@ def _norm_dedup_entry(raw: Dict[str, Any]) -> Tuple[Tuple[str, int, str], Dict[s
             entry[k] = val
     return (fp.lower(), ln, rid if rid else msg[:80]), entry
 
+
 def _prefer_entry(cand: Dict[str, Any], existing: Dict[str, Any]) -> bool:
     cr, er = _SEV_RANK[cand["severity"]], _SEV_RANK[existing["severity"]]
     if cr != er:
         return cr > er
     ce, ee = cand.get("status") == "CONFIRMED_EXEC", existing.get("status") == "CONFIRMED_EXEC"
     return ce if ce != ee else (bool(cand.get("evidence")) and not bool(existing.get("evidence")))
+
 
 def _merge_rich_fields(winner: Dict[str, Any], loser: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(winner)
@@ -111,6 +129,7 @@ def _merge_rich_fields(winner: Dict[str, Any], loser: Dict[str, Any]) -> Dict[st
     if not out.get("message") and loser.get("message"):
         out["message"] = loser["message"]
     return out
+
 
 def deduplicate_findings(findings: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Deduplica findings per (norm_file.lower(), line, rule_id|msg) unendo metadati ricchi."""
@@ -127,8 +146,10 @@ def deduplicate_findings(findings: Sequence[Dict[str, Any]]) -> List[Dict[str, A
             merged[key] = _merge_rich_fields(merged[key], entry)
     return list(merged.values())
 
+
 def _sarif_uri(fp: str) -> str:
     return quote(str(fp or ".").replace("\\", "/"), safe="/-_.~:")
+
 
 def build_sarif_document(findings: Sequence[Dict[str, Any]], *, tool_name: str = "nk-verify-v7") -> Dict[str, Any]:
     """Costruisce un documento conforme a SARIF 2.1.0."""
@@ -151,8 +172,10 @@ def build_sarif_document(findings: Sequence[Dict[str, Any]], *, tool_name: str =
         results.append({"ruleId": rid, "level": lvl, "message": {"text": it["message"] or rid}, "locations": [{"physicalLocation": phys}], "properties": props})
     return {"$schema": _SARIF_SCHEMA_URL, "version": "2.1.0", "runs": [{"tool": {"driver": {"name": tool_name, "version": VERIFY_SCHEMA_VERSION, "rules": list(rules.values())}}, "results": results}]}
 
+
 def _to_text(raw: Any) -> str:
     return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+
 
 def _loads_safe(text: str) -> Any:
     s = text.strip()
@@ -161,17 +184,24 @@ def _loads_safe(text: str) -> Any:
     except ValueError:
         return None
 
+
 def _ruff_severity(code: str) -> str:
     up = str(code or "").upper()
     return "LOW" if up.startswith("TRY") else ("HIGH" if (up in _RUFF_HIGH_RULES or up.startswith("E9")) else "MEDIUM")
+
 
 def _is_test_rel(rel: str) -> bool:
     s = str(rel or "").replace("\\", "/")
     if not s or s.startswith("/") or Path(s).is_absolute():
         return False
     parts = [p for p in s.lower().split("/") if p]
-    name = parts[-1] if parts else ""
-    return "tests" in parts[:-1] or name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+    if not parts:
+        return False
+    name = parts[-1]
+    if "tests" in parts[:-1] or name == "conftest.py":
+        return True
+    return len(parts) == 1 and (name.startswith("test_") or name.endswith("_test.py"))
+
 
 def _parse_ruff(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     if rc not in (0, 1):
@@ -195,9 +225,11 @@ def _parse_ruff(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]
         return "FAIL", items
     return ("PASS", []) if (not bad_elem and (rc == 0 or skipped_s101)) else ("UNVERIFIED", [])
 
+
 def _parse_mypy(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     items = [_mk("mypy", m.group(5) or "MYPY", m.group(1), int(m.group(2)), "LOW" if (m.group(5) == "import-untyped" or m.group(3) != "error") else "HIGH", m.group(4), root) for ln in out.splitlines() if (m := _MYPY_RE.match(ln.strip())) and m.group(3) in ("error", "warning")]
     return ("PASS", []) if rc == 0 and not items else (("FAIL", items) if items else ("UNVERIFIED", []))
+
 
 def _parse_bandit(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     data = _loads_safe(out)
@@ -209,7 +241,30 @@ def _parse_bandit(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, An
         return "FAIL", items
     return ("PASS", []) if rc == 0 else ("UNVERIFIED", [])
 
-def _is_fp001_gitleaks(item: Dict[str, Any], secret_text: str, match_text: str = "") -> bool:
+
+def _lock_files_has_sha(root: Optional[Path], rel_fp: str, s_low: str, matched_key: str = "") -> bool:
+    if root is None:
+        return False
+    p = root / rel_fp
+    try:
+        from _internal.nk_common.io import is_reparse_entry
+        if not p.is_file() or is_reparse_entry(p) or not p.resolve(strict=False).is_relative_to(root.resolve(strict=False)):
+            return False
+        doc = json.loads(p.read_text(encoding="utf-8-sig", errors="replace"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict) or not isinstance(files_map := doc.get("files"), dict):
+        return False
+    mk = matched_key.strip().lower()
+    for fk, v in files_map.items():
+        if isinstance(v, str) and v.strip().lower() == s_low and (not mk or str(fk).strip().lower() == mk):
+            return True
+        if isinstance(v, dict) and str(v.get("sha256") or "").strip().lower() == s_low and (not mk or mk == "sha256"):
+            return True
+    return False
+
+
+def _is_fp001_gitleaks(item: Dict[str, Any], secret_text: str, match_text: str = "", root: Optional[Path] = None) -> bool:
     fp = item["file"].replace("\\", "/").lower()
     if fp not in _FP001_LOCK_FILES:
         return False
@@ -223,9 +278,13 @@ def _is_fp001_gitleaks(item: Dict[str, Any], secret_text: str, match_text: str =
     if not m_low:
         return False
     esc = re.escape(s_low)
-    if fp == "decisions.md":
-        return re.search(rf"(?:^|\s|- )(?:prev_)?event_sha256\s*:\s*{esc}(?![0-9a-f])", m_low) is not None
-    return re.search(rf'(?:"(?:combined_sha256|event_sha256|prev_event_sha256|sha256|manifest_sha256)"|"[^"]+\.(?:py|json|md|yml|yaml|ini|txt|js|mjs|ts)")\s*:\s*"{esc}"', m_low) is not None
+    if re.search(rf'"(?:combined_sha256|event_sha256)"\s*:\s*"{esc}"', m_low) is not None:
+        return True
+    m_kv = re.search(r'"([^"]+)"\s*:\s*"' + esc + r'"', m_low)
+    if m_kv and _lock_files_has_sha(root, item["file"], s_low, matched_key=m_kv.group(1)):
+        return True
+    return False
+
 
 def _parse_gitleaks(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     data = _loads_safe(out)
@@ -239,7 +298,7 @@ def _parse_gitleaks(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, 
             bad_elem = True
             continue
         it = _mk("gitleaks", r.get("RuleID") or r.get("rule_id") or "SECRET", r.get("File") or r.get("file") or "", r.get("StartLine", 0), "CRITICAL", r.get("Description") or "Secret detected", root)
-        if _is_fp001_gitleaks(it, str(r.get("Secret") or ""), str(r.get("Match") or "")):
+        if _is_fp001_gitleaks(it, str(r.get("Secret") or ""), str(r.get("Match") or ""), root=root):
             skipped_fp = True
         else:
             items.append(it)
@@ -247,8 +306,43 @@ def _parse_gitleaks(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, 
         return "FAIL", items
     return ("PASS", []) if (not bad_elem and (rc == 0 or skipped_fp)) else ("UNVERIFIED", [])
 
+
 def _detect_py_manifest(root: Path) -> str:
     return next((m for m in _PY_MANIFESTS if (root / m).is_file()), "requirements.txt")
+
+
+def _pyproject_has_deps(pyproject_path: Path) -> bool:
+    try:
+        doc = tomllib.loads(pyproject_path.read_text(encoding="utf-8-sig", errors="replace"))
+    except (OSError, ValueError):
+        return True
+    proj = doc.get("project") if isinstance(doc.get("project"), dict) else {}
+    if isinstance(proj.get("dependencies"), list) and proj["dependencies"]:
+        return True
+    opt = proj.get("optional-dependencies")
+    if isinstance(opt, dict) and any(isinstance(v, list) and v for v in opt.values()):
+        return True
+    dg = doc.get("dependency-groups")
+    if isinstance(dg, dict) and any(isinstance(v, list) and v for v in dg.values()):
+        return True
+    poetry_deps = ((doc.get("tool") or {}).get("poetry") or {}).get("dependencies") if isinstance(doc.get("tool"), dict) else None
+    if isinstance(poetry_deps, dict) and any(k.lower() != "python" for k in poetry_deps):
+        return True
+    return False
+
+
+def _has_py_deps_manifest(root: Path) -> bool:
+    for m in _PY_MANIFESTS:
+        p = root / m
+        if not p.is_file():
+            continue
+        if m == "pyproject.toml":
+            if _pyproject_has_deps(p):
+                return True
+            continue
+        return True
+    return False
+
 
 def _parse_pip_audit(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     data = _loads_safe(out)
@@ -261,6 +355,7 @@ def _parse_pip_audit(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str,
         return "FAIL", items
     return ("PASS", []) if rc == 0 else ("UNVERIFIED", [])
 
+
 def _parse_eslint(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     data = _loads_safe(out)
     if not isinstance(data, list):
@@ -270,14 +365,17 @@ def _parse_eslint(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, An
         return "FAIL", items
     return ("PASS", []) if rc == 0 else ("UNVERIFIED", [])
 
+
 def _parse_tsc(rc: int, out: str, root: Path) -> Tuple[str, List[Dict[str, Any]]]:
     items = [_mk("tsc", m.group(4), m.group(1), int(m.group(2)), "HIGH" if m.group(3) == "error" else "LOW", m.group(5), root) for ln in out.splitlines() if (m := _TSC_RE.match(ln.strip()))]
     return ("PASS", []) if rc == 0 and not items else (("FAIL", items) if items else ("UNVERIFIED", []))
+
 
 _CLI_PARSERS: Dict[str, Callable[[int, str, Path], Tuple[str, List[Dict[str, Any]]]]] = {
     "ruff": _parse_ruff, "mypy": _parse_mypy, "bandit": _parse_bandit,
     "gitleaks": _parse_gitleaks, "pip-audit": _parse_pip_audit, "eslint": _parse_eslint, "tsc": _parse_tsc,
 }
+
 
 def _confined_files(root: Path, files: Sequence[str]) -> List[Path]:
     root_res = root.resolve()
@@ -292,6 +390,7 @@ def _confined_files(root: Path, files: Sequence[str]) -> List[Path]:
             out.append(resolved)
     return out
 
+
 def _collect_py_files(root: Path, files: Optional[Sequence[str]]) -> List[Path]:
     if files is not None:
         return [p for p in _confined_files(root, files) if p.suffix.lower() == ".py"]
@@ -305,6 +404,7 @@ def _collect_py_files(root: Path, files: Optional[Sequence[str]]) -> List[Path]:
                     return collected
     return collected
 
+
 def _collect_js_check_files(root: Path, files: Optional[Sequence[str]]) -> List[Path]:
     if files is not None:
         return [p for p in _confined_files(root, files) if p.suffix.lower() in _JS_CHECK_EXTS]
@@ -316,6 +416,17 @@ def _collect_js_check_files(root: Path, files: Optional[Sequence[str]]) -> List[
             break
     return collected[:200]
 
+
+def _has_unchecked_js_files(root: Path, files: Optional[Sequence[str]]) -> bool:
+    if files is not None:
+        return any(Path(f).suffix.lower() in _JS_UNCHECKED_EXTS for f in files)
+    for _dp, dns, fns in os.walk(root, followlinks=False):
+        dns[:] = [d for d in sorted(dns) if d not in _SKIP_DIRS]
+        if any(Path(fn).suffix.lower() in _JS_UNCHECKED_EXTS for fn in fns):
+            return True
+    return False
+
+
 def _has_js_files(root: Path, files: Optional[Sequence[str]]) -> bool:
     if files is not None:
         return any(Path(f).suffix.lower() in _JS_EXTS for f in files)
@@ -326,6 +437,7 @@ def _has_js_files(root: Path, files: Optional[Sequence[str]]) -> bool:
         if any(Path(fn).suffix.lower() in _JS_EXTS for fn in fns):
             return True
     return False
+
 
 def _batch_target_args(base_len: int, targets: Sequence[str], max_chars: int = _WIN32_BATCH_MAX_CHARS) -> List[List[str]]:
     if not targets:
@@ -344,13 +456,14 @@ def _batch_target_args(base_len: int, targets: Sequence[str], max_chars: int = _
         batches.append(cur)
     return batches
 
+
 def _combine_statuses(statuses: Sequence[str]) -> str:
     return "FAIL" if "FAIL" in statuses else ("UNVERIFIED" if (not statuses or "UNVERIFIED" in statuses or "TOOL_MISSING" in statuses) else "PASS")
+
 
 def _run_node_check_fallback(
     root: Path, files: Optional[Sequence[str]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Dict[str, str],
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    from _internal.nk_verify_engine.prover_sandbox import build_sanitized_env
     js_files = _collect_js_check_files(root, files)
     if not js_files:
         return "SKIPPED", []
@@ -376,6 +489,7 @@ def _run_node_check_fallback(
         sts.append("FAIL")
     return _combine_statuses(sts), findings
 
+
 def _maybe_run_js_fallback(
     root: Path, files: Optional[Sequence[str]], statuses: Dict[str, str], policy_pack: Optional[Mapping[str, Any]],
     *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Dict[str, str],
@@ -389,16 +503,16 @@ def _maybe_run_js_fallback(
             return []
     nc_st, nc_f = _run_node_check_fallback(root, files, run_sub_fn=run_sub_fn, which_fn=which_fn, timeout_sec=timeout_sec, diagnostics=diagnostics)
     statuses["node_check"] = nc_st
-    if statuses.get("eslint") in ("TOOL_MISSING", "SKIPPED") and nc_st != "SKIPPED":
+    if statuses.get("eslint") in ("TOOL_MISSING", "SKIPPED") and nc_st != "SKIPPED" and not _has_unchecked_js_files(root, files):
         statuses["eslint"] = "SKIPPED"
     return nc_f
+
 
 def _run_cli_tool(
     tool: str, cmd: List[str], root: Path, *, run_sub_fn: Any, which_fn: Any, timeout_sec: float,
     diagnostics: Optional[Dict[str, str]] = None, batch_targets: Optional[Sequence[str]] = None,
     allowed_rel_filter: Optional[set[str]] = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    from _internal.nk_verify_engine.prover_sandbox import build_sanitized_env
     sanitized_env = build_sanitized_env(os.environ)
     if tool == "mypy" and (root / "scripts").is_dir():
         sanitized_env["MYPYPATH"] = str(root / "scripts")
@@ -431,6 +545,7 @@ def _run_cli_tool(
         all_items.extend(items)
     return _combine_statuses(batch_statuses), all_items
 
+
 def _run_opengrep(root: Path, files: Optional[Sequence[str]], run_sub_fn: Any, which_fn: Any, timeout_sec: float) -> Tuple[str, List[Dict[str, Any]]]:
     try:
         from _internal.ast_guard_validator.appsec_engine import run_opengrep_scan
@@ -439,6 +554,7 @@ def _run_opengrep(root: Path, files: Optional[Sequence[str]], run_sub_fn: Any, w
     og = run_opengrep_scan(root, files=_confined_files(root, files) if files is not None else None, run_sub_fn=run_sub_fn, which_fn=which_fn, timeout_sec=timeout_sec)
     items = [_mk("opengrep", it.get("rule_id") or "", it.get("file") or "", it.get("line", 0), it.get("severity") or "MEDIUM", it.get("message") or "", root) for it in og.get("findings") or []]
     return str(og.get("status") or "UNVERIFIED"), items
+
 
 def _run_npm_audit_check(ae: Any, root: Path, run_sub_fn: Any, which_fn: Any, timeout_sec: float) -> Tuple[str, List[Dict[str, Any]]]:
     if not ((root / "package.json").is_file() and any((root / lf).is_file() for lf in _LOCKFILES)):
@@ -449,6 +565,7 @@ def _run_npm_audit_check(ae: Any, root: Path, run_sub_fn: Any, which_fn: Any, ti
     na = ae.run_npm_audit_safe(root, run_sub_fn=run_sub_fn, timeout_sec=min(timeout_sec, 15.0))
     hc = int(na.get("high_or_critical", 0) or 0)
     return str(na.get("status") or "UNVERIFIED"), ([_mk("npm_audit", "NPM-AUDIT-VULN", "package.json", 1, "HIGH", f"{hc} high/critical vulnerabilities", root)] if hc > 0 else [])
+
 
 def _run_opengrep_and_appsec(
     root: Path, files: Optional[Sequence[str]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float,
@@ -468,6 +585,7 @@ def _run_opengrep_and_appsec(
     na_st, na_f = _run_npm_audit_check(ae, root, run_sub_fn, which_fn, timeout_sec)
     return {"opengrep": og_st, "appsec_static": appsec_st, "npm_audit": na_st}, [*og_f, *st_f, *na_f]
 
+
 def _scan_py_ast_guard(rel: str, code: str, root: Path, validator_cls: Any, goodhart_fn: Any) -> List[Dict[str, Any]]:
     items = [_mk("ast_guard", v.violation_type.value, rel, int(v.line_number or 0), v.severity, v.message, root) for v in validator_cls.check_sast_constructs(code, target_file=rel)]
     if not (rel.lower().startswith("tests/") or Path(rel).name.lower().startswith("test_")):
@@ -478,6 +596,7 @@ def _scan_py_ast_guard(rel: str, code: str, root: Path, validator_cls: Any, good
         return items
     items.extend(_mk("ast_guard", a.get("rule_id") or "GOODHART", rel, int(a.get("line_number") or 0), a.get("severity") or "MEDIUM", a.get("message") or "", root) for a in goodhart_fn(tree, filename=rel, rel_path=rel, source_code=code))
     return items
+
 
 def _run_ast_guard(root: Path, py_files: List[Path]) -> Tuple[str, List[Dict[str, Any]]]:
     if not py_files:
@@ -501,10 +620,11 @@ def _run_ast_guard(root: Path, py_files: List[Path]) -> Tuple[str, List[Dict[str
     findings.extend(_mk("ast_guard", s.rule_id, s.file_path, int(s.line_number or 0), s.severity, s.message, root) for s in find_silent_fail_open_violations(py_items))
     return ("PASS" if not findings else "FAIL"), findings
 
+
 def _build_cli_specs(
     root: Path, files: Optional[Sequence[str]], py_files: List[Path],
 ) -> Tuple[Dict[str, Optional[List[str]]], Dict[str, List[str]], Optional[set[str]]]:
-    has_py, has_man = bool(py_files), any((root / m).is_file() for m in _PY_MANIFESTS)
+    has_py, has_man = bool(py_files), _has_py_deps_manifest(root)
     py_tgts = [str(f) for f in py_files] if py_files else []
     mypy_cmd: Optional[List[str]] = None
     if has_py:
@@ -532,12 +652,14 @@ def _build_cli_specs(
         batches["eslint"] = js_tgts
     return specs, batches, (allowed_set if (confined is not None and len(confined) != 1) else None)
 
+
 def _compute_score(deduped: Sequence[Dict[str, Any]]) -> Tuple[float, Dict[str, int]]:
     counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for f in deduped:
         counts[f["severity"]] = counts.get(f["severity"], 0) + 1
     pen = counts["CRITICAL"] * 2.5 + counts["HIGH"] * 1.5 + counts["MEDIUM"] * 0.5 + counts["LOW"] * 0.1
     return round(max(0.0, min(10.0, 10.0 - pen)), 2), counts
+
 
 def _missing_root_result() -> Dict[str, Any]:
     return {
@@ -546,6 +668,7 @@ def _missing_root_result() -> Dict[str, Any]:
         "critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "findings": [],
         "sarif": build_sarif_document([]), "deterministic_score_10": 0.0, "truncated": False, "scope_coverage": "UNVERIFIED",
     }
+
 
 def run_deterministic_sarif_audit(
     project_root: Path, *, files: Optional[Sequence[str]] = None, run_sub_fn: Any = None, which_fn: Any = None,

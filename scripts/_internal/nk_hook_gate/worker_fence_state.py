@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -13,10 +14,12 @@ from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 from _internal.nk_hook_gate.worker_fence_helpers import (
     FORBIDDEN_CMD_TOKENS, HOOKS_MUTEX_PREFIX, SCHEMA, WORKER_ENV_MARKERS, _FENCE_ID_RE,
-    check_single_write, cmd_lane_write_violation, has_reparse_chain, is_cmd_safe_ro, is_reparse_or_junc,
+    check_single_write, cmd_lane_write_violation, extract_rel_cmd_paths, has_reparse_chain, is_cmd_safe_ro, is_reparse_or_junc,
     iter_hooks_dirs, load_active_fences, load_fence_key, resolve_hooks_dir, sign_fence,
     validate_issue_req, verify_fence_file,
 )
+
+_CMD_PATH_RE = re.compile(r"(?:[A-Za-z]:[/\\][^\s\"';|&<>]+|(?<![A-Za-z0-9_.:])/[^\s\"';|&<>]+)")
 
 
 def is_worker_caller_env(env: Optional[Mapping[str, str]] = None) -> bool:
@@ -51,7 +54,7 @@ def issue_worker_fence(
     """Issue an EX-06 HMAC-signed worker-fence/v1 file (fail-closed on write error or reparse)."""
     if is_worker_caller_env(env):
         return {"ok": False, "schema": SCHEMA, "error_code": "FENCE_CALLER_DENIED"}, 2
-    parsed = validate_issue_req(req)
+    parsed = validate_issue_req(req, repo_root=repo_root)
     if parsed is None:
         return {"ok": False, "schema": SCHEMA, "error_code": "FENCE_BAD_REQUEST"}, 2
     raw_root = Path(repo_root)
@@ -138,7 +141,7 @@ def _eval_cmd_against_docs(
     for doc in docs:
         if any(tok in cmd_low for tok in FORBIDDEN_CMD_TOKENS):
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
-        if doc.get("mode") == "readonly" and not is_cmd_safe_ro(cmd):
+        if doc.get("mode") == "readonly" and not is_cmd_safe_ro(cmd, root=(root_by_h.get(str(doc.get("repo_h12") or ""), default_root) if root_by_h is not None else default_root)):
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
         if doc.get("mode") == "lane_write":
             eff_root = root_by_h.get(str(doc.get("repo_h12") or ""), default_root) if root_by_h is not None else default_root
@@ -204,15 +207,13 @@ def evaluate_worker_fence_pretool(conv_id: str, targets: Sequence[str], cmd_deob
         tp = Path(t) if Path(t).is_absolute() else proj_res / t
         for anc in (tp, *tp.parents):
             roots_by_h.setdefault(repo_path_hash12(anc.resolve(strict=False)), anc.resolve(strict=False))
-    matched = [
-        (doc, st)
-        for _, doc, st in entries
-        if st != "OK" or (doc.get("conv_id") and conv_id and doc.get("conv_id") == conv_id) or (not doc.get("conv_id") and doc.get("repo_h12") in roots_by_h)
-    ]
+    if cmd_deobf:
+        for cp in ([Path(r.strip("\"'")) for r in _CMD_PATH_RE.findall(cmd_deobf)] + extract_rel_cmd_paths(cmd_deobf, proj_res)):
+            for anc in (cp, *cp.parents): roots_by_h.setdefault(repo_path_hash12(anc.resolve(strict=False)), anc.resolve(strict=False))
+    matched = [(doc, st) for _, doc, st in entries if (st != "OK" and st != "FENCE_EXPIRED") or (doc.get("conv_id") and conv_id and doc.get("conv_id") == conv_id) or (doc.get("repo_h12") in roots_by_h and (not doc.get("conv_id") or not conv_id))]
     if not matched:
         return None
-    bad_st = next((st for _, st in matched if st != "OK"), "OK")
-    if bad_st != "OK":
+    if (bad_st := next((st for _, st in matched if st != "OK"), "OK")) != "OK":
         return {"decision": "deny", "reason_code": bad_st, "reason": f"worker-fence/v1 denied: {bad_st}"}
     for doc, _ in matched:
         eff_root = roots_by_h.get(str(doc.get("repo_h12") or ""), proj_res)

@@ -29,11 +29,17 @@ _PREVIEW_MIRROR_RE = re.compile(r"^(?:.*/)?(?:ap_preview_|nk_ap_preview_|nk_prev
 _SARIF_LVL_TO_SEV: Dict[str, str] = {"error": "HIGH", "warning": "MEDIUM", "note": "LOW", "none": "LOW"}
 _NON_APP_DIRS = frozenset(("tests", ".staging", ".venv", "venv", "__pycache__"))
 _DET_ORIGIN = "deterministic_sarif"
-def _prepend_pkg(mod_name: str, stg_dir: str) -> None:
-    if os.path.isdir(stg_dir) and mod_name in sys.modules:
-        mod = sys.modules[mod_name]
-        cur = list(getattr(mod, "__path__", ()))
-        mod.__path__ = [stg_dir] + [p for p in cur if os.path.normcase(p) != os.path.normcase(stg_dir)]
+def _prepend_pkg(mod_name: str, stg_dir: str, prod_dir: str = "") -> None:
+    if mod_name not in sys.modules:
+        if not os.path.isdir(stg_dir):
+            return
+        __import__(mod_name)
+    mod = sys.modules[mod_name]
+    cur, out = list(getattr(mod, "__path__", ())), []
+    for cand in (stg_dir, *cur, prod_dir):
+        if cand and os.path.isdir(cand) and not any(os.path.normcase(cand) == os.path.normcase(x) for x in out):
+            out.append(cand)
+    mod.__path__ = out
 def _ensure_boot() -> None:
     global _BOOTED
     if _BOOTED:
@@ -47,10 +53,10 @@ def _ensure_boot() -> None:
     except ImportError:
         pass
     if _SCRIPT_DIR != _PROD_SCRIPTS_DIR:
-        stg_int = os.path.join(_SCRIPT_DIR, "_internal")
-        _prepend_pkg("_internal", stg_int)
-        _prepend_pkg("_internal.nk_verify_engine", os.path.join(stg_int, "nk_verify_engine"))
-        _prepend_pkg("_internal.ast_guard_validator", os.path.join(stg_int, "ast_guard_validator"))
+        si, pi = os.path.join(_SCRIPT_DIR, "_internal"), os.path.join(_PROD_SCRIPTS_DIR, "_internal")
+        _prepend_pkg("_internal", si, pi)
+        for sub in ("nk_verify_engine", "ast_guard_validator"):
+            _prepend_pkg(f"_internal.{sub}", os.path.join(si, sub), os.path.join(pi, sub))
     _BOOTED = True
 def _read_text(path_str: Optional[str]) -> str:
     p = Path(path_str) if path_str else None
@@ -122,17 +128,11 @@ def _emit(payload: Any, args: argparse.Namespace, filename: str) -> None:
     if isinstance(payload, dict) and "sarif" in payload and "findings" in payload:
         payload = {k: v for k, v in payload.items() if k != "sarif"}
     if args.out_dir:
-        out_dir = Path(args.out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
+        out_path = Path(args.out_dir) / filename
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         if isinstance(payload, dict):
-            summary = {
-                "status": payload.get("status") or payload.get("verdict") or "OK",
-                "out_file": str(out_path),
-                "findings_count": payload.get("findings_count", len(payload.get("findings") or [])),
-            }
-            print(json.dumps(summary, ensure_ascii=False))
+            print(json.dumps({"status": payload.get("status") or payload.get("verdict") or "OK", "out_file": str(out_path), "findings_count": payload.get("findings_count", len(payload.get("findings") or []))}, ensure_ascii=False))
             return
     print(json.dumps(payload, indent=2 if args.json else None, ensure_ascii=False))
 def _handle_doctor(_args: argparse.Namespace, di: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -226,7 +226,7 @@ def _to_prover_map(prover_raw: Any) -> Dict[str, Any]:
     return items if isinstance(items, dict) else {}
 def _resolve_final_verdict(combined: Sequence[Any], sarif_res: Dict[str, Any]) -> str:
     sevs = [str(f.get("severity", "")).upper() for f in combined if isinstance(f, dict)]
-    if any(s in ("CRITICAL", "HIGH", "P0", "P1") for s in sevs):
+    if any(s in ("CRITICAL", "HIGH", "P0", "P1") for s in sevs) or int(sarif_res.get("critical_count", 0) or 0) > 0 or int(sarif_res.get("high_count", 0) or 0) > 0:
         return "FAIL"
     is_unverified = bool(sarif_res.get("truncated")) or (bool(sarif_res) and (not sarif_res.get("executed_tools") or float(sarif_res.get("sarif_verified_density", 0.0) or 0.0) < 0.80))
     if is_unverified:
@@ -263,28 +263,30 @@ def _safe_density(raw_d: Any, exec_t: Sequence[str], unv_t: Sequence[str]) -> fl
     if not unv_t and isinstance(raw_d, (int, float)) and not isinstance(raw_d, bool) and math.isfinite(float(raw_d)) and 0.0 <= float(raw_d) <= 1.0:
         return float(raw_d)
     return round(len(exec_t) / denom, 4) if denom > 0 else 0.0
+def _reconcile_tool_lists(exec_t: Sequence[str], unv_t: Sequence[str], tool_statuses: Any) -> Tuple[List[str], List[str], bool]:
+    ts = {str(k).strip(): str(v).strip().upper() for k, v in tool_statuses.items() if str(k).strip()} if isinstance(tool_statuses, dict) else {}
+    if not ts: return sorted(set(exec_t)), sorted(set(unv_t)), False
+    merged_unv = sorted(set(unv_t) | {k for k, v in ts.items() if v not in ("PASS", "FAIL", "SKIPPED")})
+    return sorted({k for k, v in ts.items() if v in ("PASS", "FAIL")} - set(merged_unv)), merged_unv, True
 def _sarif_doc_to_audit(doc: Dict[str, Any]) -> Dict[str, Any]:
     runs = [r for r in (doc.get("runs") or ()) if isinstance(r, dict)]
-    if not runs:
-        return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
+    if not runs: return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
     findings = [_sarif_res_to_finding(res) for run in runs for res in (run.get("results") or ()) if isinstance(res, dict)]
     props = runs[0].get("properties") if isinstance(runs[0].get("properties"), dict) else {}
-    unv_t = _clean_tool_list(props.get("unverified_tools"))
-    if isinstance(props.get("executed_tools"), list):
-        exec_t = _clean_tool_list(props["executed_tools"])
-        st_map = {str(k): str(v) for k, v in (props.get("tool_statuses") or {}).items()} if isinstance(props.get("tool_statuses"), dict) else {}
-        return {"executed_tools": exec_t, "tool_statuses": st_map, "unverified_tools": unv_t, "sarif_verified_density": _safe_density(props.get("sarif_verified_density"), exec_t, unv_t), "truncated": bool(props.get("truncated", False)), "findings": findings}
-    inferred = sorted({str(f.get("tool") or "") for f in findings if str(f.get("tool") or "") and str(f.get("tool") or "") != "reused_sarif"}) or ["reused_sarif"]
-    return {"executed_tools": inferred, "tool_statuses": {}, "unverified_tools": unv_t, "sarif_verified_density": _safe_density(props.get("sarif_verified_density"), inferred, unv_t), "truncated": bool(props.get("truncated", False)), "findings": findings}
+    st_map = {str(k): str(v) for k, v in (props.get("tool_statuses") or {}).items()} if isinstance(props.get("tool_statuses"), dict) else {}
+    has_et = isinstance(props.get("executed_tools"), list)
+    base_et = _clean_tool_list(props["executed_tools"]) if has_et else []
+    exec_t, unv_t, had_ts = _reconcile_tool_lists(base_et, _clean_tool_list(props.get("unverified_tools")), st_map)
+    return {"executed_tools": exec_t, "tool_statuses": st_map, "unverified_tools": unv_t, "sarif_verified_density": _safe_density(None if (had_ts or not has_et) else props.get("sarif_verified_density"), exec_t, unv_t), "truncated": bool(props.get("truncated", False)), "findings": findings}
 def _stamp_det_origin(audit: Dict[str, Any]) -> Dict[str, Any]:
     raw_f = audit.get("findings") if isinstance(audit.get("findings"), list) else []
-    exec_t, unv_t = _clean_tool_list(audit.get("executed_tools")), _clean_tool_list(audit.get("unverified_tools"))
+    exec_t, unv_t, had_ts = _reconcile_tool_lists(_clean_tool_list(audit.get("executed_tools")), _clean_tool_list(audit.get("unverified_tools")), audit.get("tool_statuses"))
     out = {**audit, "findings": [{**f, "origin": _DET_ORIGIN} for f in raw_f if isinstance(f, dict)]}
-    if exec_t or unv_t or "sarif_verified_density" in audit:
-        out["sarif_verified_density"] = _safe_density(audit.get("sarif_verified_density"), exec_t, unv_t)
-        if "executed_tools" in audit:
+    if exec_t or unv_t or "sarif_verified_density" in audit or had_ts:
+        out["sarif_verified_density"] = _safe_density(None if had_ts else audit.get("sarif_verified_density"), exec_t, unv_t)
+        if "executed_tools" in audit or had_ts:
             out["executed_tools"] = exec_t
-        if "unverified_tools" in audit:
+        if "unverified_tools" in audit or had_ts:
             out["unverified_tools"] = unv_t
     return out
 def _parse_reused_payload(path: Path) -> Dict[str, Any]:
@@ -304,13 +306,15 @@ def _parse_reused_payload(path: Path) -> Dict[str, Any]:
 def _is_safe_reused_file(path: Path, is_reparse_fn: Any) -> bool:
     return path.is_file() and not any(is_reparse_fn(a) for a in (path, *path.parents))
 def _load_reused_deterministic(raw_arg: Optional[str], root: Path, audit_root: Path, args: argparse.Namespace) -> Optional[Dict[str, Any]]:
+    _ = root
     if raw_arg is None:
         return None
     from _internal.nk_common.io import is_reparse_entry
     if raw_arg == "__AUTO__":
         aid = str(args.audit_id or "nk_verify_audit")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", aid) or ".." in aid: raise ValueError(f"audit_id non valido: {aid!r}")
         cands = [Path(args.out_dir) / "deterministic.json"] if args.out_dir else []
-        cands.extend([root / "deterministic.json", audit_root / "nk_tracking" / "reports_and_briefs" / "audits" / aid / "audit_sarif.json"])
+        cands.append(audit_root / "nk_tracking" / "reports_and_briefs" / "audits" / aid / "audit_sarif.json")
         hit = next((p for p in cands if _is_safe_reused_file(p, is_reparse_entry)), None)
         return _parse_reused_payload(hit) if hit is not None else None
     rp = Path(raw_arg)

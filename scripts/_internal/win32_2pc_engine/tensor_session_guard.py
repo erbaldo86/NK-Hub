@@ -304,7 +304,8 @@ def _run_git_sync_under_mutex(git_exe: str, root: Path, committed: List[Dict[str
         files_to_sync = [c["relative_path"] for c in committed]
         ok = subprocess.run([git_exe, "add", "--"] + files_to_sync, cwd=str(root), capture_output=True, text=True, check=False, timeout=15.0).returncode == 0 if files_to_sync else True
         if deleted:
-            subprocess.run([git_exe, "rm", "--cached", "--ignore-unmatch", "--"] + deleted, cwd=str(root), capture_output=True, text=True, check=False, timeout=15.0)
+            rm_rc = subprocess.run([git_exe, "rm", "--cached", "--ignore-unmatch", "--"] + deleted, cwd=str(root), capture_output=True, text=True, check=False, timeout=15.0).returncode
+            ok = ok and (rm_rc == 0)
         return ok
 
 

@@ -10,10 +10,11 @@ HUB_ROOT = Path(__file__).resolve().parent.parent
 if str(HUB_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(HUB_ROOT / "scripts"))
 
-def test_w4_night_queue_missing_online_and_midpoll_stop(tmp_path: Path) -> None:
+
+def test_w4_night_queue_missing_online_and_midpoll_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Copre rami extra nk_night_queue: coda assente ValueError, job NK Proget/Online fail-closed e _jobs_for_state."""
     from _internal.nk_common import oracle_lock as ol
-    from _internal.nk_night_queue import _jobs_for_state, run_mode_b_batch
+    from _internal.nk_night_queue import _jobs_for_state, _resolve_eff_job_root, run_mode_b_batch
 
     repo = tmp_path / "nq_extra"
     for d in ("scripts", "tests", ".staging/lanes", "nk_tracking", "nk_genome"):
@@ -31,6 +32,20 @@ def test_w4_night_queue_missing_online_and_midpoll_stop(tmp_path: Path) -> None:
     res_onl = run_mode_b_batch(repo, "cid_onl", report_dir=tmp_path / "rep_onl", sleep_fn=lambda _s: None)
     assert res_onl["status"] == "FAILED"
 
+    # HUB-R1-14: _resolve_eff_job_root rejects reparse entries and post-resolve Online targets
+    import _internal.nk_night_queue as nq_mod
+
+    link_dir = tmp_path / "safe_alias"
+    link_dir.mkdir()
+    monkeypatch.setattr(nq_mod, "is_reparse_entry", lambda p: Path(p) == link_dir)
+    assert _resolve_eff_job_root(repo, {"repo_root": str(link_dir)}) == (repo, "REPARSE_DENIED")
+    monkeypatch.undo()
+    real_online = tmp_path / "NK Proget" / "Online" / "Site"
+    real_online.mkdir(parents=True)
+    orig_resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **kw: real_online if self == link_dir else orig_resolve(self, *a, **kw))
+    assert _resolve_eff_job_root(repo, {"repo_root": str(link_dir)}) == (repo, "ONLINE_READONLY")
+
 
 def test_w4_night_queue_pid_stale_mode_a_and_ls_guards(tmp_path: Path) -> None:
     """Copre _is_pid_alive, stale pid lock clear, handle_mode_a_step Z0, _read_ls_credentials e branch check."""
@@ -41,7 +56,6 @@ def test_w4_night_queue_pid_stale_mode_a_and_ls_guards(tmp_path: Path) -> None:
         _is_pid_alive,
         _read_ls_credentials,
         handle_mode_a_step,
-        run_mode_b_batch,
     )
 
     assert (_is_pid_alive(0), _is_pid_alive(os.getpid()), _is_pid_alive(999_999_999)) == (False, True, False)
@@ -94,5 +108,3 @@ def test_night_queue_ls_delete_and_redirect_forbidden() -> None:
         _ls_post_json("DeleteConversation", {"conversationId": "c1"}, env={"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9", "ANTIGRAVITY_CSRF_TOKEN": "tok"})
     with pytest.raises(LSUnreachableError, match="redirect forbidden"):
         _NoRedirectHandler().redirect_request(None, None, 302, "Found", {}, "http://evil.invalid")
-
-

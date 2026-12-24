@@ -457,6 +457,13 @@ def _jobs_for_state(q_st: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return [{"job_id": ln, "lane_id": ln, "job_timeout_s": to_s, "max_retries": 2, "status": "PENDING"} for ln in (q_st.get("pending_lanes") or ())]
 
 
+def _has_reparse_ancestor(path: Path) -> bool:
+    for p in (path, *path.parents):
+        if is_reparse_entry(p):
+            return True
+    return False
+
+
 def _register_spawned_worker_state(
     root: Path, q_st: Dict[str, Any], w_cid: str, lane: str, branch: str, spawns: int, parent_cid: str,
     *, key_path: Optional[Path] = None, eff_job_root: Optional[Path] = None,
@@ -468,6 +475,8 @@ def _register_spawned_worker_state(
         "role": WORKER_ROLE, "max_child_spawns": WORKER_MAX_CHILD_SPAWNS, "spawned_at": time.time(),
     }
     target_root = eff_job_root if eff_job_root is not None else root
+    if is_nk_proget_online_path(target_root) or _has_reparse_ancestor(target_root):
+        raise ValueError(f"ONLINE_OR_REPARSE_JOB_ROOT_FORBIDDEN: {target_root}")
     try:
         authorize_overnight_grant(target_root, w_cid)
         w_entry["grant_status"] = "OK"
@@ -498,7 +507,14 @@ def _resolve_eff_job_root(root: Path, job: Mapping[str, Any]) -> Tuple[Path, Opt
         return root, None
     if is_nk_proget_online_path(j_root):
         return root, "ONLINE_READONLY"
-    cand = Path(j_root).resolve()
+    raw_p = Path(j_root)
+    if _has_reparse_ancestor(raw_p):
+        return root, "REPARSE_DENIED"
+    cand = raw_p.resolve()
+    if _has_reparse_ancestor(cand):
+        return root, "REPARSE_DENIED"
+    if is_nk_proget_online_path(cand):
+        return root, "ONLINE_READONLY"
     return (cand if cand.is_dir() else root), None
 
 

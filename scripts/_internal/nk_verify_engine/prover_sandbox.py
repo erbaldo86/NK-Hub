@@ -19,16 +19,11 @@ from pathlib import Path
 from typing import AbstractSet, Any, Dict, Mapping, Optional, Sequence
 
 from _internal.dast_sandbox_runner import _BUILDER_STRIP_PATHS
-from _internal.nk_common.io import is_reparse_entry
 from _internal.dast_sandbox_runner.sandbox_fs import ShadowSandbox, _strip_builder_holdouts_from_sandbox
 from _internal.dast_sandbox_runner.win32_job import _run_job_isolated_subprocess
+from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_verify_engine import build_sanitized_env
 
-_PROFILE_ENV_KEYS = frozenset(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"))
-_SAFE_ENV_ALLOWLIST = frozenset((
-    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA",
-    "APPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
-    "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "NO_COLOR", "OS", "SYSTEMDRIVE", "HOMEDRIVE", "HOMEPATH",
-))
 _ALLOWED_SAFE_IMPORTS = frozenset(("__future__", "abc", "array", "base64", "binascii", "bisect", "calendar", "cmath", "collections", "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum", "fractions", "functools", "graphlib", "hashlib", "heapq", "hmac", "html", "ipaddress", "itertools", "json", "math", "numbers", "pprint", "queue", "random", "re", "secrets", "statistics", "struct", "textwrap", "time", "typing", "unicodedata", "uuid", "warnings", "zlib"))
 _BLOCKED_WS_NAMES = frozenset(("conftest", "_nk_prover_boot", "repro_test", "sitecustomize", "usercustomize", "pytest"))
 _BLOCKED_SYMBOLS = frozenset(("exec", "eval", "compile", "__import__", "__builtins__", "__loader__", "__spec__", "__subclasses__", "__globals__", "__code__", "__class__", "__bases__", "__mro__", "__dict__", "__getattribute__", "__traceback__", "__closure__", "__func__", "__self__", "__wrapped__", "__reduce__", "__reduce_ex__", "gi_frame", "cr_frame", "ag_frame", "tb_frame", "f_builtins", "f_globals", "f_locals", "f_back", "f_code", "getattr", "setattr", "delattr", "globals", "locals", "vars", "breakpoint", "input", "open", "import_module", "system", "popen", "remove", "unlink", "rmdir", "rename", "chmod", "chown", "mkdir", "makedirs", "write_text", "write_bytes", "write", "writelines", "truncate", "touch", "symlink_to", "hardlink_to", "attrgetter", "itemgetter", "methodcaller", "importorskip", "read_text", "read_bytes", "CreateProcess", "dlopen", "dlsym", "addaudithook", "Formatter", "get_field", "vformat", "format", "format_map", "__fspath__", "_nk_audit", "os", "sys", "subprocess", "importlib", "builtins", "ctypes", "socket", "shutil", "pathlib", "io", "nt", "posix", "signal", "gc", "mmap", "sqlite3", "winreg", "_winapi"))
@@ -121,16 +116,6 @@ _SANDBOX_BOOTSTRAP = (
 )
 _MAX_OUTPUT_TAIL_CHARS, _DEFAULT_TIMEOUT_SEC, _MIN_TIMEOUT_SEC, _MAX_TIMEOUT_SEC = 2000, 15.0, 1.0, 60.0
 _STATUS_KEYS = ("CONFIRMED_EXEC", "NOT_REPRODUCED", "PROVER_ERROR")
-
-
-def build_sanitized_env(base_env: Optional[Mapping[str, str]] = None, *, strip_profile_dirs: bool = False) -> Dict[str, str]:
-    """Costruisce un ambiente allowlist rimuovendo segreti e preservando le sole variabili sicure."""
-    source = os.environ if base_env is None else base_env
-    drop = _PROFILE_ENV_KEYS if strip_profile_dirs else frozenset()
-    sanitized = {str(k): str(v) for k, v in source.items() if (uk := str(k).upper()) in _SAFE_ENV_ALLOWLIST and uk not in drop}
-    sanitized["PYTHONDONTWRITEBYTECODE"] = "1"
-    sanitized.setdefault("PYTHONUTF8", "1")
-    return sanitized
 
 
 def _is_secret_or_startup_file(fn: str) -> bool:

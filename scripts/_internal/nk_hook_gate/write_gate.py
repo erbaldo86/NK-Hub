@@ -72,20 +72,11 @@ _PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--
 _WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
 _WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)", re.IGNORECASE)
 _WF_BAD_PY_FLAGS = frozenset(("-c", "-m", "-e", "-enc", "-encodedcommand", "-command"))
-_WORKER_FENCE_RO_VERBS = frozenset((
-    "get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep",
-    "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum",
-))
-_WORKER_FENCE_DENY_RES: Dict[str, Any] = {
-    "decision": "deny",
-    "reason_code": "WORKER_FENCE_CLI_DENIED",
-    "reason": "Direct LLM invocation of nk_worker_fence fence-issue/fence-revoke is forbidden.",
-}
-_LEAF_CABINA_DENY_RES: Dict[str, Any] = {
-    "decision": "deny",
-    "reason_code": "LEAF_CABINA_WRITE_DENIED",
-    "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator.",
-}
+_WORKER_FENCE_RO_VERBS = frozenset(("get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep", "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum"))
+_WF_RO_GIT_SUBS = frozenset(("diff", "show", "status", "log", "blame", "ls-files", "grep", "cat-file", "rev-parse"))
+_WF_BAD_GIT_FLAGS = ("--ext-diff", "--textconv", "--output", "--exec", "core.pager", "core.fsmonitor", "core.sshcommand", "diff.external")
+_WORKER_FENCE_DENY_RES: Dict[str, Any] = {"decision": "deny", "reason_code": "WORKER_FENCE_CLI_DENIED", "reason": "Direct LLM invocation of nk_worker_fence fence-issue/fence-revoke is forbidden."}
+_LEAF_CABINA_DENY_RES: Dict[str, Any] = {"decision": "deny", "reason_code": "LEAF_CABINA_WRITE_DENIED", "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator."}
 _PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
 _D4_SECRET_DIR_PARTS = frozenset((".ssh", ".aws", ".gnupg", "nk_secret"))
@@ -129,46 +120,64 @@ def _extract_promote_root_candidates(words: List[str], project_root: Path) -> Li
     return list(dict.fromkeys([_resolve_effective_hub_root(project_root), _canonical_path(project_root)]))
 
 
-def _is_ro_worker_fence_seg(seg: str) -> bool:
+def _is_wf_ro_git(low: List[str]) -> bool:
+    bad_pfx = ("--ext-d", "--textc", "--outp", "--exec", "--open-files-in-p", "--git-dir", "--work-tree")
+    i = 0
+    while i < len(low):
+        tok = low[i]
+        if tok == "-c" or (tok.startswith("-c") and len(tok) > 2) or tok.startswith(bad_pfx) or any(bad in tok for bad in _WF_BAD_GIT_FLAGS): return False
+        if tok.startswith("--"): i += 1; continue
+        return tok in _WF_RO_GIT_SUBS and not any(w.startswith(bad_pfx) or any(bad in w for bad in _WF_BAD_GIT_FLAGS) for w in low[i + 1 :])
+    return False
+def _is_wf_ro_linter(verb: str, low: List[str]) -> bool:
+    if verb == "ruff":
+        return bool(low) and low[0] == "check" and not any(w in ("--fix", "--unsafe-fixes", "--config", "-c", "-o", "--output-file") or w.startswith(("--config=", "-c=", "--output-file=")) for w in low[1:])
+    if verb == "mypy":
+        return not any(w in ("--config-file", "--python-executable", "--cache-dir", "--junit-xml") or w.startswith(("--config-file=", "--python-executable=", "--junit-xml=")) or w.endswith("-report") or "-report=" in w for w in low)
+    return verb == "bandit" and not any(w in ("-o", "--output", "-c", "--configfile", "--ini") or w.startswith(("--output=", "--configfile=", "--ini=")) for w in low)
+def _is_wf_canonical_script(script_arg: str, rel_suffix: str, project_root: Optional[Path] = None) -> bool:
+    norm = script_arg.replace("\\", "/")
+    if ".." in norm.split("/"): return False
+    if norm == rel_suffix: return True
+    p = _RuntimePath(script_arg)
+    if not p.is_absolute(): return False
+    pr = p.resolve(strict=False)
+    roots = [r for r in (_resolve_effective_hub_root(project_root) if project_root else None, _canonical_path(project_root) if project_root else None, _canonical_path(_WORKSPACE_ROOT) / "NK_Hub") if r is not None]
+    return any(pr == (r / rel_suffix).resolve(strict=False) for r in roots)
+def _is_ro_worker_fence_seg(seg: str, project_root: Optional[Path] = None) -> bool:
     from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
     from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
-
-    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or (toks := _tokenize_shell_tokens(seg)) is None or not toks:
-        return False
+    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or not (toks := _tokenize_shell_tokens(seg)): return False
     words = [u for _, u, _ in toks]
-    if not words or words[0] == "&":
-        return False
-    verb = _norm_cmd_verb(words[0])
-    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in words[1:]):
-        return False
-    if verb in _WORKER_FENCE_RO_VERBS:
-        return True
-    low = [w.lower() for w in words[1:]]
-    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low):
-        return False
-    pos = [a for a in low if a not in ("-b", "-u", "-i", "-s", "-e")]
-    if len(pos) < 2 or not pos[0].replace("\\", "/").endswith("nk_worker_fence.py"):
-        return False
-    if pos[1] in ("-h", "--help"):
-        return len(pos) == 2
-    if pos[1] != "fence-status":
-        return False
-    rest = pos[2:]
-    return rest == [] or (len(rest) == 2 and rest[0] == "--root" and bool(rest[1]))
-
-
-def _check_worker_fence_cli_deny(cmd_deobf: str) -> Dict[str, Any]:
+    if not words or words[0] == "&": return False
+    verb, low = _norm_cmd_verb(words[0]), [w.lower() for w in words[1:]]
+    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in low): return False
+    if verb in _WORKER_FENCE_RO_VERBS: return True
+    if verb == "git": return _is_wf_ro_git(low)
+    if verb in ("ruff", "mypy", "bandit"): return _is_wf_ro_linter(verb, low)
+    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low): return False
+    pos: List[str] = []; k = 0
+    while k < len(low):
+        if low[k] in ("-b", "-u", "-i", "-s", "-e"): k += 1; continue
+        if low[k] in ("-x", "-w") and k + 1 < len(low): k += 2; continue
+        pos = low[k:]; break
+    if not pos: return False
+    if _is_wf_canonical_script(pos[0], "scripts/nk_verify_engine.py", project_root): return ("--run-deterministic" in pos[1:] or "--doctor" in pos[1:]) and "--run-prover" not in pos[1:]
+    if _is_wf_canonical_script(pos[0], "scripts/ast_guard_validator.py", project_root): return not any(f.startswith(("--output", "--snapshot-out")) for f in pos[1:])
+    if len(pos) < 2 or not _is_wf_canonical_script(pos[0], "scripts/nk_worker_fence.py", project_root): return False
+    if pos[1] in ("-h", "--help"): return len(pos) == 2
+    return pos[1] == "fence-status" and (pos[2:] == [] or (len(pos[2:]) == 2 and pos[2] == "--root" and bool(pos[3])))
+def _check_worker_fence_cli_deny(cmd_deobf: str, project_root: Optional[Path] = None) -> Dict[str, Any]:
     """Blocca invocazioni shell LLM dirette o offuscate di nk_worker_fence e moduli interni."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
-
     for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
         decaret = cand.replace("^", "")
         segs = _split_shell_segments(decaret) or [decaret]
         for seg in segs:
-            if (_WORKER_FENCE_CLI_RE.search(seg) or _WORKER_FENCE_JOINED_RE.search(re.sub(r"['\"+\s^]", "", seg))) and not _is_ro_worker_fence_seg(seg):
+            if (_WORKER_FENCE_CLI_RE.search(seg) or _WORKER_FENCE_JOINED_RE.search(re.sub(r"['\"+\s^]", "", seg))) and not _is_ro_worker_fence_seg(seg, project_root):
                 return dict(_WORKER_FENCE_DENY_RES)
-        flat = re.sub(r"(?:\$[A-Za-z0-9_]+\s*=)|\bset\s+[A-Za-z0-9_]+\s*=|['\"+\s^;&]", "", decaret, flags=re.IGNORECASE)
-        if _WORKER_FENCE_JOINED_RE.search(flat) and not all(_is_ro_worker_fence_seg(s) or not re.search(r"worker|fence|revoke|issue", s, re.IGNORECASE) for s in segs):
+        flat = re.sub(r"(?:\$\{?(?:[A-Za-z0-9_]+:)?[A-Za-z0-9_]+\}?\s*=)|\bset\s+[\"']?[A-Za-z0-9_]+\s*=|\b[A-Za-z_][A-Za-z0-9_]*\s*=|['\"+\s^;&{}]", "", decaret, flags=re.IGNORECASE)
+        if _WORKER_FENCE_JOINED_RE.search(flat) and not all(_is_ro_worker_fence_seg(s, project_root) or not re.search(r"worker|fence|revoke|issue", s, re.IGNORECASE) for s in segs):
             return dict(_WORKER_FENCE_DENY_RES)
     return {}
 

@@ -17,7 +17,9 @@ from _internal.nk_common.command_ledger import _create_report_key_exclusive, _re
 from _internal.nk_common.io import canonical_json_bytes, is_reparse_entry, no_dup_pairs_hook
 from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 from _internal.nk_common.oracle_lock import resolve_queue_hmac_key_path
-from _internal.nk_common.paths import get_hooks_temp_dir_common, iter_hooks_temp_dir_candidates
+from _internal.nk_common.paths import (
+    get_hooks_temp_dir_common, is_nk_proget_online_path, iter_hooks_temp_dir_candidates,
+)
 
 SCHEMA = "worker-fence/v1"
 HMAC_DOMAIN = b"worker-fence-v1:"
@@ -36,14 +38,19 @@ PROTECTED_PATTERNS = (
     ".agents/plugins/nk-gate/**",
 )
 _PROTECTED_BASES = ("conftest.py", "governance_lock.json", "oracle_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "hooks.json", "holdout", "commit_train")
-_PY_INLINE_C_RE = re.compile(r"\b(?:python|python3|py)(?:\.exe)?\b[^\n;|&]*\s-c\b", re.IGNORECASE)
-_PY_MUTATE_TOKENS = ("open(", ".write(", "write_text(", "write_bytes(", "unlink(", "rmtree(", "replace(", "rename(")
+_PY_INLINE_C_RE = re.compile(r"\b(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?\b[^\n;|&]*\s-[A-Za-z]*c\b", re.IGNORECASE)
+_NON_PY_INLINE_RE = re.compile(r"\b(?:node(?:\.exe)?\b[^\n;|&]*\s-(?:e|p|-eval|-print)\b|(?:powershell|pwsh)(?:\.exe)?\b[^\n;|&]*\s-(?:c|co|com|comm|comma|comman|command|ec|en|enc|enco|encodedcommand)\b|(?:bash|sh|zsh|perl|ruby|php|deno|bun)(?:\.exe)?\b[^\n;|&]*\s-(?:c|e|r|-eval)\b)", re.IGNORECASE)
+_PY_MUTATE_TOKENS = ("open(", ".write(", "write_text(", "write_bytes(", "unlink(", "remove(", "rmdir(", "rmtree(", "replace(", "rename(", "copy(", "copy2(", "copytree(", "move(", "os.system(", "subprocess.")
 _REDIR_TARGET_RE = re.compile(r">+\s*[\"']?([^\s\"';|&]+)")
 _LANE_PATH_TOK_RE = re.compile(r"[\"']?((?:[A-Za-z]:[/\\])?[^\s\"';|&]*\.staging[/\\]lanes[/\\][^\s\"';|&]+)[\"']?", re.IGNORECASE)
 _RO_SIMPLE_VERBS = frozenset(("cat", "type", "gc", "get-content", "gci", "get-childitem", "dir", "ls", "rg", "grep", "findstr", "select-string", "sls", "get-filehash", "test-path", "sha256sum"))
 _RO_GIT_SUBCMDS = frozenset(("status", "diff", "log", "show", "rev-parse", "cat-file", "merge-base", "ls-files"))
-_SHELL_META_CHARS = (";", "|", "&", ">", "<", "`", "$", "(", ")", "\n", "\r", "^")
+_BAD_GIT_PREFIXES = ("--outp", "--ext-d", "--textc", "--exec", "--open-files-in-p", "--git-dir", "--work-tree", "--attr-source", "--config-env")
+_SHELL_META_CHARS = (";", "|", "&", ">", "<", "`", "$", "(", ")", "\n", "\r", "^", "%")
 _MUTATE_SHELL_RE = re.compile(r"\b(?:set-content|add-content|out-file|copy-item|move-item|remove-item|new-item|ri|ac|sc|ni|cp|mv|rm|del|erase|mkdir|touch)\b|[>]", re.IGNORECASE)
+_BAD_PYTEST_EXACT = frozenset(("-o", "--override-ini", "-p", "-c", "--config-file", "--rootdir", "--basetemp", "--junitxml", "--junit-xml", "--cov-config", "--log-file", "--cov-report", "--cache-clear", "--confcutdir", "--import-mode"))
+_BAD_PYTEST_PREFIXES = tuple(f"{f}=" for f in _BAD_PYTEST_EXACT if f.startswith("--")) + ("-o=", "-p=", "-c=")
+_REL_TRAV_RE = re.compile(r"(?:^|[\s\"'=:,;])(\.\.(?:[/\\][^\s\"';|&<>]*)?)")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _FENCE_ID_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}$")
 _FENCE_FILE_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}\.json$")
@@ -133,11 +140,23 @@ def matches_protected(rel_posix: str) -> bool:
     return clean.rsplit("/", 1)[-1] == "conftest.py" or matches_any(clean, PROTECTED_PATTERNS)
 
 
-def _has_bad_pytest_flag(low_args: Sequence[str]) -> bool:
-    return any(a in ("-o", "--override-ini") or a.startswith(("-o=", "--override-ini=")) for a in low_args)
+def _has_bad_pytest_flag(low_args: Sequence[str], root: Optional[Path] = None) -> bool:
+    for a in low_args:
+        if a in _BAD_PYTEST_EXACT or a.startswith(_BAD_PYTEST_PREFIXES):
+            return True
+        if a.startswith("-") and not a.startswith("--") and len(a) > 1 and any(ch in a[1:] for ch in ("o", "p", "c")):
+            return True
+        if root is not None and not a.startswith("-") and (".py" in a or "/" in a or "\\" in a or (len(a) >= 2 and a[1] == ":")):
+            tp = Path(a)
+            if ".." in a.replace("\\", "/").split("/"):
+                return True
+            cand = tp if tp.is_absolute() else (root / tp)
+            if not is_within(cand, root):
+                return True
+    return False
 
 
-def is_cmd_safe_ro(cmd: str) -> bool:
+def is_cmd_safe_ro(cmd: str, root: Optional[Path] = None) -> bool:
     """Fail-closed allowlist of single pure read-only commands for readonly fences."""
     raw = str(cmd or "").strip()
     if not raw or any(ch in raw for ch in _SHELL_META_CHARS):
@@ -152,24 +171,24 @@ def is_cmd_safe_ro(cmd: str) -> bool:
     args = [t.strip("\"'") for t in toks[1:]]
     low_args = [a.lower() for a in args]
     if verb in ("pytest", "pytest.exe"):
-        return not _has_bad_pytest_flag(low_args)
+        return not _has_bad_pytest_flag(low_args, root=root)
     if verb in ("python", "python3", "python.exe", "python3.exe", "py"):
         if low_args in (["-v"], ["--version"]):
             return True
         if len(low_args) >= 2 and low_args[:2] == ["-m", "pytest"]:
-            return not _has_bad_pytest_flag(low_args[2:])
+            return not _has_bad_pytest_flag(low_args[2:], root=root)
         if len(low_args) >= 3 and low_args[:3] == ["-b", "-m", "pytest"]:
-            return not _has_bad_pytest_flag(low_args[3:])
+            return not _has_bad_pytest_flag(low_args[3:], root=root)
         return False
     if verb in ("git", "git.exe"):
-        if any(a == "-c" or (a.startswith("-c") and len(a) > 2) or a.lower() in ("--git-dir", "--work-tree", "--attr-source") or a.lower().startswith(("--git-dir=", "--work-tree=", "--attr-source=", "--exec-path", "--config-env")) for a in args):
+        if any(a == "-c" or (a.startswith("-c") and len(a) > 2) or a.lower().startswith(_BAD_GIT_PREFIXES) for a in args):
             return False
         i = 0
         while i < len(args) and args[i] in ("-C", "--no-pager"):
             i += 2 if args[i] == "-C" else 1
         if i >= len(low_args) or low_args[i] not in _RO_GIT_SUBCMDS:
             return False
-        return not any(a in ("--output", "-o", "--open-files-in-pager", "--ext-diff") or a.startswith(("--output=", "--open-files-in-pager=")) for a in low_args[i + 1 :])
+        return not any(a == "-o" or a.startswith(_BAD_GIT_PREFIXES) for a in low_args[i + 1 :])
     if verb in _RO_SIMPLE_VERBS:
         if verb == "rg" and any(a in ("--pre", "--hostname-bin") or a.startswith(("--pre=", "--hostname-bin=")) for a in low_args):
             return False
@@ -190,12 +209,40 @@ def cmd_mutates_protected(cmd: str) -> bool:
     return False
 
 
+def _extract_mut_cmd_targets(raw: str) -> List[str]:
+    targets = list(_REDIR_TARGET_RE.findall(raw))
+    try:
+        toks = shlex.split(raw, posix=False)
+    except ValueError:
+        return []
+    args = [t.strip("\"'") for t in toks[1:]]
+    for idx, tok in enumerate(args):
+        tl = tok.lower()
+        if tl in ("-path", "-literalpath", "-destination", "-lp") and idx + 1 < len(args):
+            targets.append(args[idx + 1])
+        elif tl.startswith(("-path:", "-literalpath:", "-destination:", "-path=", "-literalpath=", "-destination=")):
+            targets.append(tok.split(":", 1)[1] if ":" in tok and not (len(tok) > 2 and tok[1] == ":") else tok.split("=", 1)[1])
+        elif not tok.startswith("-") and tok not in ("|", "&", ";"):
+            if (idx > 0 and args[idx - 1].lower() in ("-value", "-content", "-encoding", "-itemtype", "-type")) or tok.isdigit():
+                continue
+            targets.append(tok)
+    return list(dict.fromkeys(targets or list(_LANE_PATH_TOK_RE.findall(raw))))
+
+
+def extract_rel_cmd_paths(cmd_deobf: str, proj_res: Path) -> List[Path]:
+    return [(proj_res / m.strip("\"'")).resolve(strict=False) for m in _REL_TRAV_RE.findall(cmd_deobf or "")]
+
+
 def cmd_lane_write_violation(root: Path, doc: Mapping[str, Any], cmd: str) -> Optional[str]:
     if cmd_mutates_protected(cmd):
         return "FENCE_PROTECTED_FILE"
     raw = str(cmd or "")
+    if _NON_PY_INLINE_RE.search(raw) or _PY_INLINE_C_RE.search(raw):
+        return "FENCE_WRITE_OUTSIDE_LANE" if _PY_INLINE_C_RE.search(raw) else "FENCE_CMD_FORBIDDEN"
     if _MUTATE_SHELL_RE.search(raw):
-        targets = list(_REDIR_TARGET_RE.findall(raw)) + list(_LANE_PATH_TOK_RE.findall(raw))
+        targets = _extract_mut_cmd_targets(raw)
+        if not targets:
+            return "FENCE_WRITE_OUTSIDE_LANE"
         for tgt in targets:
             res, rc = check_single_write(root, doc, tgt)
             if rc != 0:
@@ -303,7 +350,23 @@ def load_active_fences(
     return out, bad
 
 
-def validate_issue_req(req: Mapping[str, Any]) -> Optional[Tuple[str, str, str, str, List[str], float]]:
+def _dropbox_is_safe(dropbox_dir: str, repo_root: Optional[Path]) -> bool:
+    if is_nk_proget_online_path(dropbox_dir):
+        return False
+    db_path = Path(dropbox_dir)
+    if has_reparse_chain(db_path):
+        return False
+    db_res = db_path.resolve(strict=False)
+    if is_nk_proget_online_path(db_res):
+        return False
+    if repo_root is not None:
+        rr_res = Path(repo_root).resolve(strict=False)
+        if is_within(db_res, rr_res) or is_within(rr_res, db_res):
+            return False
+    return True
+
+
+def validate_issue_req(req: Mapping[str, Any], *, repo_root: Optional[Path] = None) -> Optional[Tuple[str, str, str, str, List[str], float]]:
     lane_id = str(req.get("lane_id") or "").strip()
     mode = str(req.get("mode") or "lane_write").strip()
     conv_id = str(req.get("conv_id") or "").strip()
@@ -324,7 +387,7 @@ def validate_issue_req(req: Mapping[str, Any]) -> Optional[Tuple[str, str, str, 
         or ttl <= 0
         or ttl > MAX_TTL_SEC
         or (raw_allow is not None and not (isinstance(raw_allow, list) and all(isinstance(x, str) for x in raw_allow)))
-        or (dropbox_dir and has_reparse_chain(Path(dropbox_dir)))
+        or (dropbox_dir and not _dropbox_is_safe(dropbox_dir, repo_root))
     ):
         return None
     return lane_id, mode, conv_id, dropbox_dir, list(raw_allow or []), ttl
@@ -342,6 +405,8 @@ def check_single_write(root: Path, state: Mapping[str, Any], raw_target: str) ->
         db_path = Path(db_raw)
         db_res = db_path.resolve(strict=False)
         if is_within(res, db_res) and res != db_res and ".." not in segs and not has_reparse_chain(t_path):
+            if not _dropbox_is_safe(db_raw, root):
+                return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
             rel_db = res.relative_to(db_res).as_posix()
             if matches_protected(rel_db):
                 return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2

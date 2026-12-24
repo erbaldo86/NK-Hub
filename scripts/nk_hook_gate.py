@@ -357,16 +357,38 @@ def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
     return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
 
 def _inline_has_active_worker_fence() -> bool:
-    """Zero-import check: forza bail da fast-path staging se esiste un marker wf_*.json attivo."""
+    """Zero-import fail-closed check: forza bail da fast-path staging se esiste wf_*.json o env incompleta."""
+    import tempfile
+
     raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
-    exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir)) if raw_hdir else ""
+    exp_hdir = ""
+    if raw_hdir:
+        exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir))
+        if "%" in exp_hdir or "$" in exp_hdir:
+            return True
     temp_bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()]
+    try:
+        sys_tmp = tempfile.gettempdir()
+        if sys_tmp:
+            temp_bases.append(sys_tmp)
+    except (OSError, FileNotFoundError):
+        if not temp_bases:
+            return True
     if not temp_bases and os.name != "nt":
         temp_bases.append("/tmp")
     dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in temp_bases]
     la = os.environ.get("LOCALAPPDATA", "").strip()
     if la:
         dirs.append(os.path.join(la, "nk_hub", "hooks"))
+    elif os.name == "nt":
+        up = os.environ.get("USERPROFILE", "").strip()
+        if not up:
+            return True
+        dirs.append(os.path.join(up, "AppData", "Local", "nk_hub", "hooks"))
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip() or os.path.expanduser("~/.local/share")
+        if xdg:
+            dirs.append(os.path.join(xdg, "nk_hub", "hooks"))
     for hdir in dict.fromkeys(d for d in dirs if d):
         if _inline_is_reparse(hdir):
             return True

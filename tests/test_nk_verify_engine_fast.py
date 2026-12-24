@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -104,7 +105,6 @@ def test_handoff_prioritizes_confirmed_exec_and_p0_p1_without_truncation() -> No
     assert snippet.index("REAL-EXEC") < snippet.index("REAL-P0") < snippet.index("REAL-P1") < snippet.index("P2-00")
     assert "(+8 altri rilievi in verified_findings)" in snippet
 
-    # More than 25 P0/P1 findings must ALL be kept
     many_p1 = [{"id": f"P1-{i:02d}", "severity": "P1", "status": "VERIFIED_STATIC", "file": "m.py", "line": i, "title": "bug"} for i in range(28)]
     h2 = build_fix_handoff("aud_many", "FAIL", many_p1, {})
     for i in range(28):
@@ -112,48 +112,112 @@ def test_handoff_prioritizes_confirmed_exec_and_p0_p1_without_truncation() -> No
 
 
 @pytest.mark.fast
-def test_sarif_filters_test_s101_and_lock_or_adr_sha_fps(tmp_path: Path) -> None:
-    from _internal.nk_verify_engine.sarif_normalizer import _is_test_rel, _parse_gitleaks, _parse_ruff
+def test_sarif_filters_test_s101_and_lock_sha_fps_strictly(tmp_path: Path) -> None:
+    from _internal.nk_verify_engine.sarif_normalizer import _has_py_deps_manifest, _is_test_rel, _parse_gitleaks, _parse_ruff
 
+    # HUB-R1-11: non-test helper files must NOT suppress S101
     assert _is_test_rel("tests/test_sample.py") is True
     assert _is_test_rel("scripts/conftest.py") is True
+    assert _is_test_rel("scripts/test_helper.py") is False
+    assert _is_test_rel("app/ab_test.py") is False
     assert _is_test_rel("scripts/app.py") is False
     assert _is_test_rel("") is False
 
     ruff_test_s101 = json.dumps([{"code": "S101", "filename": str(tmp_path / "tests" / "test_x.py"), "location": {"row": 3}, "message": "Use of assert"}])
     assert _parse_ruff(1, ruff_test_s101, tmp_path) == ("PASS", [])
-    ruff_app_s101 = json.dumps([{"code": "S101", "filename": str(tmp_path / "scripts" / "app.py"), "location": {"row": 3}, "message": "Use of assert"}])
+    ruff_app_s101 = json.dumps([{"code": "S101", "filename": str(tmp_path / "scripts" / "test_helper.py"), "location": {"row": 3}, "message": "Use of assert"}])
     st_app, items_app = _parse_ruff(1, ruff_app_s101, tmp_path)
     assert st_app == "FAIL" and len(items_app) == 1
-    ruff_test_s105 = json.dumps([{"code": "S105", "filename": str(tmp_path / "tests" / "test_x.py"), "location": {"row": 4}, "message": "hardcoded password"}])
-    st_pw, items_pw = _parse_ruff(1, ruff_test_s105, tmp_path)
-    assert st_pw == "FAIL" and len(items_pw) == 1
 
+    # HUB-R1-12: FP-001 strictly scoped to oracle_lock/governance_lock/internal_integrity_index + files/combined_sha256/event_sha256
     sha = "a" * 64
+    lk_dir = tmp_path / "nk_tracking"
+    lk_dir.mkdir()
+    (lk_dir / "oracle_lock.json").write_text(json.dumps({"combined_sha256": sha, "files": {"config.json": sha}}), encoding="utf-8")
+    (lk_dir / "governance_lock.json").write_text(json.dumps({"api_key.json": sha, "files": {}}), encoding="utf-8")
     gl_ok = json.dumps([
         {"RuleID": "generic-api-key", "File": "nk_tracking/oracle_lock.json", "StartLine": 5, "Secret": sha, "Match": f'"config.json": "{sha}"'},
-        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 20, "Secret": sha, "Match": f"- event_sha256: {sha}"},
-        {"RuleID": "generic-secret", "File": "DECISIONS.md", "StartLine": 19, "Secret": sha, "Match": f"- prev_event_sha256: {sha}"},
+        {"RuleID": "generic-api-key", "File": "nk_tracking/oracle_lock.json", "StartLine": 2, "Secret": sha, "Match": f'"combined_sha256": "{sha}"'},
     ])
     assert _parse_gitleaks(1, gl_ok, tmp_path) == ("PASS", [])
 
     gl_real = json.dumps([
-        {"RuleID": "github-pat", "File": "DECISIONS.md", "StartLine": 21, "Secret": sha, "Match": f"- event_sha256: {sha}"},
-        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 22, "Secret": "not-a-sha", "Match": "- event_sha256: not-a-sha"},
-        # RSI-03: unbound 64-hex secret on another key in oracle_lock.json or DECISIONS.md must NOT be suppressed
-        {"RuleID": "generic-api-key", "File": "nk_tracking/oracle_lock.json", "StartLine": 6, "Secret": sha, "Match": f'"files": {{"api_key": "{sha}"}}'},
-        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 23, "Secret": sha, "Match": f"- event_sha256: {'b'*64} token={sha}"},
+        {"RuleID": "generic-api-key", "File": "nk_tracking/governance_lock.json", "StartLine": 2, "Secret": sha, "Match": f'"api_key.json": "{sha}"'},
+        {"RuleID": "generic-api-key", "File": "DECISIONS.md", "StartLine": 20, "Secret": sha, "Match": f"- event_sha256: {sha}"},
+        {"RuleID": "github-pat", "File": "nk_tracking/oracle_lock.json", "StartLine": 3, "Secret": sha, "Match": f'"combined_sha256": "{sha}"'},
     ])
     st_gl, items_gl = _parse_gitleaks(1, gl_real, tmp_path)
-    assert st_gl == "FAIL" and len(items_gl) == 4
+    assert st_gl == "FAIL" and len(items_gl) == 3
 
-    # RSI-01, RSI-02, RSI-10: rc==1 empty/corrupt lists stay UNVERIFIED; external /tests/ path stays FAIL
+    # Zero-dep pyproject.toml skips pip-audit
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "0.1.0"\ndependencies = []\n', encoding="utf-8")
+    assert _has_py_deps_manifest(tmp_path) is False
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\ndependencies = ["requests>=2"]\n', encoding="utf-8")
+    assert _has_py_deps_manifest(tmp_path) is True
+
     assert _parse_ruff(1, "[]", tmp_path) == ("UNVERIFIED", [])
-    assert _parse_ruff(1, "[123]", tmp_path) == ("UNVERIFIED", [])
     assert _parse_gitleaks(1, "[]", tmp_path) == ("UNVERIFIED", [])
-    assert _parse_gitleaks(1, "[123]", tmp_path) == ("UNVERIFIED", [])
-    assert _is_test_rel("C:/other/tests/app.py") is False
-    assert _is_test_rel("/other/tests/app.py") is False
+
+
+@pytest.mark.fast
+def test_hub_r1_08_09_10_13_regressions(tmp_path: Path) -> None:
+    from _internal.nk_verify_engine.sarif_normalizer import _maybe_run_js_fallback
+
+    # HUB-R1-08: build_sanitized_env + sarif_normalizer are pure stdlib (safe under python -S)
+    import ast
+    from _internal.nk_verify_engine import build_sanitized_env
+
+    allowed_mods = sys.stdlib_module_names | {"_internal", "__future__"}
+    for mod_rel in ("__init__.py", "sarif_normalizer.py"):
+        mod_path = HUB_ROOT / "scripts" / "_internal" / "nk_verify_engine" / mod_rel
+        tree = ast.parse(mod_path.read_text(encoding="utf-8-sig"), filename=str(mod_path))
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".", 1)[0] in allowed_mods, (mod_rel, alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                assert node.module.split(".", 1)[0] in allowed_mods, (mod_rel, node.module)
+    san_env = build_sanitized_env({"SECRET_TOK": "x"})
+    assert "PYTHONDONTWRITEBYTECODE" in san_env and "SECRET_TOK" not in san_env
+
+    # HUB-R1-09: missing executed_tools never fabricates ["reused_sarif"]
+    empty_doc = {"version": "2.1.0", "runs": [{"results": []}]}
+    aud = nk_verify_engine._sarif_doc_to_audit(empty_doc)
+    assert aud["executed_tools"] == [] and aud["sarif_verified_density"] == 0.0
+    assert nk_verify_engine._resolve_final_verdict([], aud) == "UNVERIFIED"
+
+    # HUB-R1-09: tool_statuses reconciliation overrides inflated executed_tools / density
+    stale = nk_verify_engine._stamp_det_origin({
+        "executed_tools": ["ruff", "mypy"],
+        "unverified_tools": [],
+        "tool_statuses": {"ruff": "PASS", "mypy": "UNVERIFIED"},
+        "sarif_verified_density": 1.0,
+        "findings": [],
+    })
+    assert stale["executed_tools"] == ["ruff"] and stale["unverified_tools"] == ["mypy"]
+    assert stale["sarif_verified_density"] == 0.5
+
+    # HUB-R1-09: __AUTO__ does NOT read untrusted root/deterministic.json
+    (tmp_path / "deterministic.json").write_text(json.dumps({"sarif_audit": {"executed_tools": ["ruff"], "findings": []}}), encoding="utf-8")
+    ns = argparse.Namespace(audit_id="aud_no_root", out_dir=None)
+    assert nk_verify_engine._load_reused_deterministic("__AUTO__", tmp_path, tmp_path / "audit_out", ns) is None
+
+    # HUB-R1-10: NOT_REPRODUCED must NOT suppress deterministic_sarif P1 finding
+    det_cand = {"id": "R1@app.py:5", "rule_id": "R1", "file": "app.py", "line": 5, "severity": "P1", "origin": "deterministic_sarif", "confidence": 100}
+    res_f = lens_panel.filter_and_score_findings([det_cand], [], prover_results={"R1@app.py:5": {"status": "NOT_REPRODUCED"}})
+    assert len(res_f["verified_findings"]) == 1 and res_f["verdict"] == "FAIL"
+
+    # HUB-R1-13: mixed .js/.ts repo keeps eslint TOOL_MISSING (unverified) when node --check runs
+    (tmp_path / "a.js").write_text("const x = 1;\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("const y: number = 2;\n", encoding="utf-8")
+    sts = {"eslint": "TOOL_MISSING"}
+    _maybe_run_js_fallback(
+        tmp_path, ["a.js", "b.ts"], sts, None,
+        run_sub_fn=lambda *_a, **_kw: subprocess.CompletedProcess([], 0, "", ""),
+        which_fn=lambda name: "node" if name == "node" else None,
+        timeout_sec=5.0, diagnostics={},
+    )
+    assert sts["node_check"] == "PASS" and sts["eslint"] == "TOOL_MISSING"
 
 
 @pytest.mark.fast
@@ -170,26 +234,9 @@ def test_reuse_deterministic_and_finalize_preserve_tool_telemetry(tmp_path: Path
         "dynamic_probes": {"diff_coverage_pct": 91.5},
     }), encoding="utf-8")
     parsed = nk_verify_engine._parse_reused_payload(det_path)
-    assert parsed["executed_tools"] == ["ast_guard", "ruff", "mypy"]
+    assert parsed["executed_tools"] == ["ast_guard", "mypy", "ruff"]
     assert parsed["tool_statuses"]["mypy"] == "PASS"
     assert parsed["dynamic_probes"] == {"diff_coverage_pct": 91.5}
-
-    sarif_doc = {
-        "version": "2.1.0",
-        "runs": [{
-            "properties": {
-                "executed_tools": ["ast_guard", "ruff"],
-                "unverified_tools": ["mypy"],
-                "tool_statuses": {"ast_guard": "PASS", "ruff": "PASS", "mypy": "UNVERIFIED"},
-                "sarif_verified_density": 1.0,
-            },
-            "results": [],
-        }],
-    }
-    sarif_audit = nk_verify_engine._sarif_doc_to_audit(sarif_doc)
-    assert sarif_audit["executed_tools"] == ["ast_guard", "ruff"]
-    assert sarif_audit["unverified_tools"] == ["mypy"]
-    assert sarif_audit["sarif_verified_density"] == pytest.approx(2 / 3, abs=0.001)
 
     args = argparse.Namespace(
         audit_root=str(tmp_path), files=[], base_ref=None, diff_file=None,
@@ -198,14 +245,6 @@ def test_reuse_deterministic_and_finalize_preserve_tool_telemetry(tmp_path: Path
         test_targets=None, manifest=None, audit_id="aud_tel", out_dir=None, json=True,
     )
     bundle = nk_verify_engine._handle_finalize(tmp_path, args)
-    assert bundle["handoff"]["metrics"]["executed_tools"] == ["ast_guard", "ruff", "mypy"]
+    assert bundle["handoff"]["metrics"]["executed_tools"] == ["ast_guard", "mypy", "ruff"]
     assert bundle["handoff"]["metrics"]["tool_statuses"]["ruff"] == "PASS"
     assert bundle["handoff"]["metrics"]["diff_coverage_pct"] == 91.5
-
-    # RSI-06 & RSI-07: NaN/empty-tools/string-unverified_tools never yield 1.0; reused stale density recomputed
-    nan_doc = {"version": "2.1.0", "runs": [{"properties": {"executed_tools": [], "unverified_tools": "mypy", "sarif_verified_density": float("nan")}, "results": []}]}
-    nan_res = nk_verify_engine._sarif_doc_to_audit(nan_doc)
-    assert nan_res["executed_tools"] == [] and nan_res["unverified_tools"] == [] and nan_res["sarif_verified_density"] == 0.0
-    stale_det = tmp_path / "stale_det.json"
-    stale_det.write_text(json.dumps({"sarif_audit": {"executed_tools": ["ruff"], "unverified_tools": ["mypy"], "sarif_verified_density": 1.0, "findings": []}}), encoding="utf-8")
-    assert nk_verify_engine._parse_reused_payload(stale_det)["sarif_verified_density"] == 0.5

@@ -341,6 +341,8 @@ def _classify_single_finding(
             it.update(status="CONFIRMED_EXEC", severity="P1" if sev in _LOW_SEV or not sev else sev, prover_evidence=ev)
             return True, it
         if pstat == "NOT_REPRODUCED":
+            if _is_det_sarif(it):
+                return _keep_det_sarif(it, vmap.get(cid) if cid else None)
             it.update(status="DISPROVED_EXEC", reject_reason="prover_not_reproduced")
             return False, it
     if sev in _LOW_SEV:
