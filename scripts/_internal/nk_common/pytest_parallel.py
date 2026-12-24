@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from _internal.nk_common.command_ledger import WorkerBudgetSlot
 from _internal.nk_common.cov_combine import close_coverage_preparse, fast_combine_worker_coverage, resolve_coverage_source, start_coverage_preparse
-from _internal.nk_common.io import file_has_async_marker, filter_fast_marker_files, is_reparse_entry
+from _internal.nk_common.io import file_has_async_marker, filter_fast_marker_files
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 
 _SINGLE_PROC_FLAGS = frozenset({"--collect-only", "--lf", "--last-failed", "--ff", "--failed-first", "--pdb", "-x", "--exitfirst", "-s"})

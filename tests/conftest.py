@@ -556,7 +556,6 @@ def _isolate_nk_parallel_dir(
     monkeypatch.setenv("NK_SESSION_GRANT_HMAC_KEY_PATH", str(local_appdata_dir / "session_grant_hmac.key"))
     monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(local_appdata_dir / "autonomous_queue.key"))
     monkeypatch.setenv("NK_HOLDOUT_HMAC_KEY_PATH", str(local_appdata_dir / "holdout.key"))
-    monkeypatch.setenv("NK_MISSION_HMAC_KEY_PATH", str(local_appdata_dir / "mission_hub.key"))
     monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(local_appdata_dir / "governance_nonces.json"))
     monkeypatch.setenv("NK_ROLLBACK_SNAPSHOTS_DIR", str(local_appdata_dir / "rollback_snapshots"))
     monkeypatch.setenv("NK_GIT_PUSH_LEDGER_PATH", str(local_appdata_dir / "git_push_ledger.json"))

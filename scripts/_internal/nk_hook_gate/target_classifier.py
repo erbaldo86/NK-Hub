@@ -13,7 +13,7 @@ from _internal.nk_hook_gate.constants import (
     _CD_SHELL_VERBS, _DESTRUCTIVE_GIT_RE, _DYNAMIC_PS_EXEC_RE, _ENCODED_CMD_RE, _FS_PATH_PREFIX_RE,
     _GOV_ENV_VAR_PAT, _PROTECTED_DIR_CMD_RE, _PS_COMMAND_WRAPPER_RE, _PS_ENV_ALIAS_START_PAT,
     _PS_ENV_MUT_CMDLETS, _PS_ENV_PROV_PAT, _PS_ENV_PSDRIVE_PAT, _PYTEST_CLOUD_DRIVE_MARKERS,
-    _PYTEST_ISOLATED_SAFE_RUNNERS, _PYTEST_TEMP_SAFE_MARKERS, _SHELL_CMD_START_RE, _WORKSPACE_ROOT,
+    _PYTEST_ISOLATED_SAFE_RUNNERS, _SHELL_CMD_START_RE, _WORKSPACE_ROOT,
     _strip_wrapping_quotes, extract_cd_target, has_stdin_shell_exec,
 )
 from _internal.nk_hook_gate.path_safety import (
@@ -311,31 +311,6 @@ def _deny_unstaged_script(project_root: Path) -> Dict[str, Any]:
     if _is_cabina_workspace_root(project_root):
         return {"decision": "deny", "reason_code": "CABINA_CONTROL_PLANE_RO", "reason": "Unsafe interpreter or unstaged script execution is blocked in Cabina Control Plane workspace."}
     return {"decision": "deny", "reason": "Execution of unstaged Temp/scratch script targeting protected paths outside .staging/ is blocked."}
-
-
-def _is_non_temp_pytest_token(tok: str, prev_tok: Optional[str], markers: Tuple[str, ...]) -> Optional[bool]:
-    """Valuta un singolo token pytest: False=fuori temp, True=temp confermato, None=neutro."""
-    if tok.startswith("--rootdir="):
-        return any(m in tok.split("=", 1)[1].strip("\"'") for m in markers)
-    if tok.startswith("-") or tok in ("pytest", "pytest.exe", "python", "python.exe", "python3", "py"):
-        return None
-    if prev_tok in ("-m", "-p", "-o", "-k", "--basetemp", "--cov", "--cov-report") or tok.startswith("basetemp="):
-        return None
-    return any(m in tok for m in markers) if ("tests" in tok or tok.endswith(".py") or ".py::" in tok or "/" in tok) else None
-
-
-def _segment_targets_temp_isolated(seg_low: str, temp_sys: str) -> bool:
-    """Verifica che tutti i target di pytest nel segmento siano confinati in TEMP/sandbox."""
-    tokens = [tok.strip("\"'()[]{}") for tok in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', seg_low) if tok.strip("\"'()[]{}")]
-    markers = _PYTEST_TEMP_SAFE_MARKERS + ((temp_sys,) if len(temp_sys) > 3 else ())
-    has_temp_target = False
-    for idx, tok in enumerate(tokens):
-        verdict = _is_non_temp_pytest_token(tok, tokens[idx - 1] if idx > 0 else None, markers)
-        if verdict is False:
-            return False
-        if verdict is True:
-            has_temp_target = True
-    return has_temp_target
 
 
 def _is_seg_isolated_pytest_violation(cmd_str: str, seg: str, proj_is_temp: bool, proj_markers: set[str], temp_sys: str) -> bool:

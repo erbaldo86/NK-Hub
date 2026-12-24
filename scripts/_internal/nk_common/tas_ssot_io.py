@@ -22,7 +22,6 @@ from _internal.nk_common.io import (
     is_reparse_entry,
     is_valid_sha256_hex,
     no_dup_pairs_hook,
-    read_json_safe,
     unlink_with_retry,
     win_long_path,
 )

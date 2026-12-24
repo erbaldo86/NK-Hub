@@ -18,11 +18,7 @@ _PROD_SD = os.path.join(_GD, "scripts") if os.path.basename(_PD) == ".staging" e
 if _PROD_SD not in sys.path and os.path.isdir(_PROD_SD):
     sys.path.insert(0, _PROD_SD)
 
-from _boot import boot_facade, _evict_prod_nkc, resolve_prod_scripts_dir as _boot_resolve_prod_scripts_dir  # noqa: E402
-
-
-def _evict_prod_nkc_cache(stg_nkc: str) -> None:
-    _evict_prod_nkc(stg_nkc)
+from _boot import boot_facade, resolve_prod_scripts_dir as _boot_resolve_prod_scripts_dir  # noqa: E402
 
 
 def _resolve_prod_scripts_dir(script_dir: Path) -> Path:

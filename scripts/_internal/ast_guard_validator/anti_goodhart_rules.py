@@ -4,21 +4,12 @@
 from __future__ import annotations
 
 import ast
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-MAX_TEST_HELPER_LOC = 50
-MAX_PACKED_COMPARE_ELTS = 6
-MAX_TEST_MONKEYPATCH_SETATTR = 10
-MAX_LAMBDA_TABLE_NODES = 8
-MAX_FOR_ASSERT_PACK_ELTS = 6
-
-_NESTED_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _MUTATOR_ATTRS = frozenset({"setattr", "delattr", "setenv", "delenv", "setitem", "delitem", "chdir", "syspath_prepend"})
 _ENV_MUT_METHODS = frozenset({"pop", "setdefault", "update", "clear"})
 _MOCK_OR_PATCH_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock", "patch", "MonkeyPatch"})
 _PATCH_SUB_ATTRS = frozenset({"object", "dict", "multiple", "stopall"})
-_WRAPPER_NAME_PREFIXES = ("_assert", "_check", "_expect", "_verify", "_must", "_require", "_eq", "_cmp", "_match")
-_MEGA_RUNNER_PREFIXES = ("_run_", "_ext_")
 _GLOBAL_MODULE_NAMES = frozenset({
     "sys", "os", "time", "shutil", "subprocess", "pathlib", "json", "importlib",
     "builtins", "io", "socket", "tempfile", "threading", "asyncio",
@@ -41,27 +32,6 @@ def is_private_helper_fn(node: ast.AST) -> bool:
         return False
     is_dunder = node.name.startswith("__") and node.name.endswith("__")
     return node.name.startswith("_") and not is_dunder and not is_pytest_fixture(node)
-
-
-def count_effective_loc(fn_node: ast.AST, source_lines: Optional[Sequence[str]] = None) -> int:
-    """Conta le righe effettive non vuote, non commento e non docstring."""
-    if source_lines is None:
-        unparsed = ast.unparse(fn_node).splitlines()
-        return max(0, len(unparsed) - 1)
-    start = max(1, int(getattr(fn_node, "lineno", 1)))
-    end = max(start, int(getattr(fn_node, "end_lineno", 1)))
-    doc_span: Optional[Tuple[int, int]] = None
-    body = getattr(fn_node, "body", ())
-    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
-        doc_span = (int(body[0].lineno), int(getattr(body[0], "end_lineno", body[0].lineno)))
-    eff = 0
-    for idx in range(start + 1, min(len(source_lines), end) + 1):
-        if doc_span and doc_span[0] <= idx <= doc_span[1]:
-            continue
-        stripped = source_lines[idx - 1].strip()
-        if stripped and not stripped.startswith("#"):
-            eff += 1
-    return eff
 
 
 def _is_os_env_or_sys_mod(node: ast.AST) -> bool:
@@ -284,78 +254,6 @@ def count_transitive_patch_ops(tree: ast.AST) -> Dict[str, Any]:
     }
 
 
-def _seq_expr_len(node: Optional[ast.AST], depth: int = 0) -> int:
-    if isinstance(node, (ast.Tuple, ast.List)):
-        if depth >= 6:
-            return len(node.elts)
-        return sum(max(1, _seq_expr_len(e, depth + 1)) for e in node.elts)
-    if isinstance(node, ast.Dict):
-        if depth >= 6:
-            return len(node.keys)
-        return sum(max(1, _seq_expr_len(v, depth + 1)) for v in node.values)
-    return 0
-
-
-def _collect_local_seq_vars(fn_node: ast.AST, helper_ret_lens: Optional[Dict[str, int]] = None) -> Dict[str, int]:
-    var_lens: Dict[str, int] = {}
-    for node in ast.walk(fn_node):
-        if isinstance(node, ast.Assign):
-            val_len = _resolve_expr_seq_len(node.value, var_lens, helper_ret_lens)
-            if val_len > 0:
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Name):
-                        var_lens[tgt.id] = max(var_lens.get(tgt.id, 0), val_len)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            val_len = _resolve_expr_seq_len(node.value, var_lens, helper_ret_lens)
-            if val_len > 0:
-                var_lens[node.target.id] = max(var_lens.get(node.target.id, 0), val_len)
-    return var_lens
-
-
-def _resolve_expr_seq_len(expr: ast.AST, var_lens: Dict[str, int], helper_ret_lens: Optional[Dict[str, int]] = None) -> int:
-    if (lit_len := _seq_expr_len(expr)) > 0:
-        return lit_len
-    if isinstance(expr, ast.Name):
-        return var_lens.get(expr.id, 0)
-    if helper_ret_lens and isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
-        return helper_ret_lens.get(expr.func.id, 0)
-    return 0
-
-
-def compute_helper_return_seq_len(fn_node: ast.AST) -> Tuple[int, bool]:
-    """Restituisce (max_returned_seq_len, returns_dict) per un helper locale."""
-    var_lens = _collect_local_seq_vars(fn_node)
-    max_len = 0
-    returns_dict = False
-    stack: List[ast.AST] = list(getattr(fn_node, "body", ()))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, ast.Return) and node.value is not None:
-            if isinstance(node.value, ast.Dict):
-                returns_dict = True
-            max_len = max(max_len, _resolve_expr_seq_len(node.value, var_lens))
-        stack.extend(ast.iter_child_nodes(node))
-    return max_len, returns_dict
-
-
-def helper_raises_assertion_error(fn_node: ast.AST) -> bool:
-    """True se il corpo della funzione solleva AssertionError."""
-    stack: List[ast.AST] = list(getattr(fn_node, "body", ()))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, ast.Raise) and node.exc is not None:
-            exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-            name = exc.id if isinstance(exc, ast.Name) else (exc.attr if isinstance(exc, ast.Attribute) else "")
-            if name == "AssertionError":
-                return True
-        stack.extend(ast.iter_child_nodes(node))
-    return False
-
-
 def _fn_param_names(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Set[str]:
     pos = [*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs]
     names = {a.arg for a in pos if a.arg not in ("self", "cls")}
@@ -366,99 +264,8 @@ def _fn_param_names(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Set[str]
     return names
 
 
-def _is_assert_wrapper_helper(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Tuple[bool, int]:
-    """Rileva helper che sollevano AssertionError o wrappano ast.Assert sui propri parametri."""
-    stack: List[ast.AST] = list(fn_node.body)
-    assert_nodes: List[ast.Assert] = []
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, ast.Assert):
-            assert_nodes.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    if helper_raises_assertion_error(fn_node):
-        return True, int(fn_node.lineno)
-    if not assert_nodes:
-        return False, 0
-    low_name = fn_node.name.lower()
-    if low_name.startswith(("_assert", "_must")):
-        return True, int(assert_nodes[0].lineno)
-    params = _fn_param_names(fn_node)
-    if not params:
-        return False, 0
-    uses_param_in_assert = any(
-        isinstance(sub, ast.Name) and sub.id in params
-        for a_node in assert_nodes
-        for sub in ast.walk(a_node.test)
-    )
-    if uses_param_in_assert or low_name.startswith(_WRAPPER_NAME_PREFIXES):
-        return True, int(assert_nodes[0].lineno)
-    return False, 0
-
-
 def _make_viol(rule_id: str, rel_path: str, symbol: str, line_number: int, severity: str, message: str) -> Dict[str, Any]:
     return {"rule_id": rule_id, "file_path": rel_path, "symbol_name": symbol, "line_number": line_number, "severity": severity, "message": message}
-
-
-def _collect_helper_goodhart_viols(
-    helpers: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef], source_lines: Optional[Sequence[str]], rel_path: str,
-) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
-    viols: List[Dict[str, Any]] = []
-    helper_ret_lens: Dict[str, int] = {}
-    for h_key, fn_node in helpers.items():
-        eff_loc = count_effective_loc(fn_node, source_lines)
-        ret_len, ret_dict = compute_helper_return_seq_len(fn_node)
-        helper_ret_lens[h_key] = ret_len
-        if "." not in h_key:
-            helper_ret_lens[fn_node.name] = ret_len
-        is_mega = fn_node.name.startswith(_MEGA_RUNNER_PREFIXES) and (eff_loc > 25 or ret_len >= 2 or ret_dict)
-        if eff_loc > MAX_TEST_HELPER_LOC or is_mega:
-            viols.append(_make_viol("QD-TEST-HELPER-MAX-LOC", rel_path, h_key, int(fn_node.lineno), "HIGH", f"Private test helper '{h_key}' violates helper limit (eff_loc={eff_loc}/{MAX_TEST_HELPER_LOC}, ret_len={ret_len})."))
-        is_wrap, wrap_ln = _is_assert_wrapper_helper(fn_node)
-        if is_wrap:
-            viols.append(_make_viol("QD-TEST-ASSERT-WRAPPER", rel_path, h_key, wrap_ln, "HIGH", f"Private test helper '{h_key}' acts as an assertion/AssertionError wrapper."))
-    return viols, helper_ret_lens
-
-
-def _is_packed_assert_compare(node: ast.Assert, var_lens: Dict[str, int], helper_ret_lens: Dict[str, int]) -> bool:
-    if not isinstance(node.test, ast.Compare):
-        return False
-    for side in (node.test.left, *node.test.comparators):
-        if isinstance(side, (ast.Tuple, ast.List, ast.Dict)) and _seq_expr_len(side) > MAX_PACKED_COMPARE_ELTS:
-            return True
-        if isinstance(side, ast.Call) and isinstance(side.func, ast.Name) and helper_ret_lens.get(side.func.id, 0) > MAX_PACKED_COMPARE_ELTS:
-            return True
-        if isinstance(side, ast.Name) and var_lens.get(side.id, 0) > MAX_PACKED_COMPARE_ELTS:
-            return True
-    return False
-
-
-def _collect_packed_assert_viols(tree: ast.AST, rel_path: str, helper_ret_lens: Dict[str, int]) -> List[Dict[str, Any]]:
-    viols: List[Dict[str, Any]] = []
-    for sym, _cls_name, fn_node in _collect_test_fn_targets(tree):
-        var_lens = _collect_local_seq_vars(fn_node, helper_ret_lens)
-        for node in ast.walk(fn_node):
-            if isinstance(node, ast.Assert) and _is_packed_assert_compare(node, var_lens, helper_ret_lens):
-                viols.append(_make_viol("QD-TEST-PACKED-ASSERT", rel_path, sym, int(getattr(node, "lineno", fn_node.lineno)), "MEDIUM", f"Packed assertion (> {MAX_PACKED_COMPARE_ELTS} elements) detected in '{sym}'."))
-    return viols
-
-
-def collect_l1_prod_modules(tree: ast.AST) -> Set[str]:
-    """Raccoglie i moduli di produzione importati o caricati in un nodo AST."""
-    mods: Set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and (m := node.module.lower()).startswith(("_internal.", "scripts.")):
-            parts = m.split(".")
-            mods.add(".".join(parts[:3]) if len(parts) >= 3 else m)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if (m := alias.name.lower()).startswith(("_internal.", "scripts.")):
-                    mods.add(m)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("load_nk_script_module", "load_script_by_relpath"):
-            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-                mods.add(node.args[0].value.lower())
-    return mods
 
 
 _FORBIDDEN_CALL_ATTRS = frozenset({"subTest", "skip", "skipTest", "xfail", "importorskip", "skipif"})
@@ -487,78 +294,6 @@ def match_spec_mock_name(fn: ast.AST) -> Optional[str]:
         return fn.attr
     base = fn.value.id if isinstance(fn.value, ast.Name) else (fn.value.attr if isinstance(fn.value, ast.Attribute) else "")
     return "patch.object" if fn.attr == "object" and base == "patch" else None
-
-
-def _collect_fixture_goodhart_viols(
-    fixtures: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef], source_lines: Optional[Sequence[str]], rel_path: str,
-) -> List[Dict[str, Any]]:
-    viols: List[Dict[str, Any]] = []
-    for f_key, fn_node in fixtures.items():
-        if (eff_loc := count_effective_loc(fn_node, source_lines)) > MAX_TEST_HELPER_LOC:
-            viols.append(_make_viol("QD-TEST-HELPER-MAX-LOC", rel_path, f_key, int(fn_node.lineno), "HIGH", f"Pytest fixture '{f_key}' violates helper limit (eff_loc={eff_loc}/{MAX_TEST_HELPER_LOC})."))
-        if (eff_loc > 5 or helper_raises_assertion_error(fn_node)) and (wrap := _is_assert_wrapper_helper(fn_node))[0]:
-            viols.append(_make_viol("QD-TEST-ASSERT-WRAPPER", rel_path, f_key, wrap[1], "HIGH", f"Pytest fixture '{f_key}' acts as an assertion/AssertionError wrapper."))
-    return viols
-
-
-def _collect_lambda_table_viols(tree: ast.AST, rel_path: str) -> List[Dict[str, Any]]:
-    viols: List[Dict[str, Any]] = []
-    for stmt in getattr(tree, "body", ()):
-        if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and (lam_cnt := sum(1 for n in ast.walk(stmt) if isinstance(n, ast.Lambda))) > MAX_LAMBDA_TABLE_NODES:
-            tgt = stmt.target if isinstance(stmt, ast.AnnAssign) else stmt.targets[0]
-            sym = tgt.id if isinstance(tgt, ast.Name) else ast.unparse(tgt)
-            viols.append(_make_viol("QD-TEST-LAMBDA-TABLE", rel_path, sym, int(stmt.lineno), "MEDIUM", f"Module-level lambda table '{sym}' has {lam_cnt} lambdas (> {MAX_LAMBDA_TABLE_NODES})."))
-    return viols
-
-
-def _top_level_seq_len(expr: Optional[ast.AST], seq_vars: Dict[str, int]) -> int:
-    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
-        return len(expr.elts)
-    if isinstance(expr, ast.Dict):
-        return len(expr.keys)
-    if isinstance(expr, ast.Name):
-        return seq_vars.get(expr.id, 0)
-    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "enumerate" and expr.args:
-        return _top_level_seq_len(expr.args[0], seq_vars)
-    return 0
-
-
-def _collect_top_seq_vars(node: ast.AST, base_vars: Optional[Dict[str, int]] = None) -> Dict[str, int]:
-    seq_vars = dict(base_vars or {})
-    for sub in getattr(node, "body", ()) if isinstance(node, ast.Module) else ast.walk(node):
-        if isinstance(sub, ast.Assign) and (ln := _top_level_seq_len(sub.value, seq_vars)) > 0:
-            for tgt in sub.targets:
-                if isinstance(tgt, ast.Name):
-                    seq_vars[tgt.id] = max(seq_vars.get(tgt.id, 0), ln)
-        elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name) and sub.value is not None and (ln := _top_level_seq_len(sub.value, seq_vars)) > 0:
-            seq_vars[sub.target.id] = max(seq_vars.get(sub.target.id, 0), ln)
-    return seq_vars
-
-
-def _loop_has_assert(stmts: Sequence[ast.stmt]) -> bool:
-    stack: List[ast.AST] = list(stmts)
-    while stack:
-        if isinstance((node := stack.pop()), _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, ast.Assert):
-            return True
-        stack.extend(ast.iter_child_nodes(node))
-    return False
-
-
-def _collect_for_assert_pack_viols(
-    tree: ast.AST, rel_path: str, helpers: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef], fixtures: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
-) -> List[Dict[str, Any]]:
-    viols, mod_vars = [], _collect_top_seq_vars(tree)
-    for sym, fn_node in [(s, f) for s, _c, f in _collect_test_fn_targets(tree)] + list(helpers.items()) + list(fixtures.items()):
-        seq_vars, stack = _collect_top_seq_vars(fn_node, mod_vars), list(fn_node.body)
-        while stack:
-            if isinstance((node := stack.pop()), _NESTED_SCOPE_TYPES):
-                continue
-            if isinstance(node, (ast.For, ast.AsyncFor)) and (cnt := _top_level_seq_len(node.iter, seq_vars)) > MAX_FOR_ASSERT_PACK_ELTS and _loop_has_assert(node.body):
-                viols.append(_make_viol("QD-TEST-FOR-ASSERT-PACK", rel_path, sym, int(node.lineno), "MEDIUM", f"Loop over {cnt} items (> {MAX_FOR_ASSERT_PACK_ELTS}) with assert in '{sym}'."))
-            stack.extend(ast.iter_child_nodes(node))
-    return viols
 
 
 def collect_anti_goodhart_violations(

@@ -305,7 +305,7 @@ def get_catalog_counts(workspace_root: Optional[Union[str, Path]] = None) -> Dic
     skills_n = len(fm_map) if fm_map else len(manifest.get("skills_index", {}))
     agents_n = len(manifest.get("native_agents_index", {})) or _count_agents_fallback(base_root)
     nodes_n = len(get_dashboard_node_map(base_root))
-    if workspace_root is not None and skills_n == 0 and agents_n == 0 and (hub_root := _resolve_base_root(None)) != base_root:
+    if workspace_root is not None and skills_n == 0 and agents_n == 0 and _resolve_base_root(None) != base_root:
         return get_catalog_counts(workspace_root=None)
     return {"skills": skills_n, "agents": agents_n, "dashboard_nodes": nodes_n}
 

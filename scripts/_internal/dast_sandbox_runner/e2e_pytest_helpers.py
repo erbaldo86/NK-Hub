@@ -526,7 +526,7 @@ class DASTSandboxRunner:
             _facade_attr("_build_sanitized_sandbox_env", _build_sanitized_sandbox_env),
         )
         start_time, rss_state, is_win = time_mod.perf_counter(), _RSSMonitorState(), sys_mod.platform == "win32"
-        detached_flags, suspended_flags = (win32_detached_flags() if is_win else 0), (win32_detached_flags(CREATE_SUSPENDED) if is_win else 0)
+        suspended_flags = win32_detached_flags(CREATE_SUSPENDED) if is_win else 0
         devnull_in, job_ref = getattr(asyncio_mod.subprocess, "DEVNULL", subprocess.DEVNULL), [None]
         try:
             if is_win:

@@ -128,10 +128,6 @@ def _has_reparse_in_gemini_path(cand: Path) -> bool:
     return False
 
 
-def _is_brain_subpath_denied(sub_parts: List[str], under_home: bool, conv_id: Optional[str]) -> bool:
-    return not _is_brain_subpath_allowed(sub_parts, under_home, conv_id)
-
-
 def _is_gemini_config_cand(cand: Path, conv_id: Optional[str] = None, *, allow_builtin_skills: bool = False) -> bool:
     if _has_reparse_in_gemini_path(cand):
         return True
@@ -682,21 +678,8 @@ def _split_ps_flag_kv(w_low: str) -> tuple[str, str, str]:
     return w_low.partition(sep)
 
 
-def _is_ps_recurse_flag(w_low: str) -> bool:
-    flag_nm, sep, flag_val = _split_ps_flag_kv(w_low)
-    if flag_nm == "-r" or (flag_nm.startswith("-rec") and "-recurse".startswith(flag_nm)):
-        return (flag_val not in ("$false", "false", "0")) if sep else True
-    return False
-
-
 def _is_ps_del_path_flag(flag_nm: str) -> bool:
     return flag_nm in ("-p", "-lp") or (flag_nm.startswith("-p") and "-path".startswith(flag_nm)) or (flag_nm.startswith("-l") and "-literalpath".startswith(flag_nm))
-
-
-def _is_recursive_delete_cmd(verb: str, rest_low: List[str]) -> bool:
-    if verb == "rm":
-        return any(w.startswith("-") and ("r" in w or w == "--recursive") for w in rest_low)
-    return any(_is_ps_recurse_flag(w) for w in rest_low) if verb in ("remove-item", "ri") else verb in _CMD_DELETE_VERBS
 
 
 def _extract_delete_target_from_tok(tok: str, verb: str) -> Optional[str]:

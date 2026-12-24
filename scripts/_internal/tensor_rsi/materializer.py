@@ -18,7 +18,6 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar,
 
 from _internal.nk_common.io import (
     atomic_write_bytes,
-    atomic_write_text,
     compute_staging_manifest_sha256 as _sm_compute_staging_manifest_sha256,
     is_lane_container_entry,
     is_reparse_entry,

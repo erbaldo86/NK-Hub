@@ -18,7 +18,7 @@ from _internal.nk_common import NK_LOCK_FILENAMES
 from _internal.nk_common.governance_seal import resolve_temp_only_env_override, write_governance_lock_seal
 from _internal.nk_common.io import atomic_write_json, canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex, no_dup_pairs_hook
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, repo_path_hash12, resolve_local_appdata_dir
-from _internal.nk_common.oracle_lock import GOV_LOCK_EXTRA_REPO_FILES, build_oracle_lock_payload_dict, compute_lf_sha256, compute_lf_sha256_bytes, has_oracle_sibling_scope, scan_directory_lf_hashes, verify_oracle_lock_manifest, write_oracle_lock_manifest
+from _internal.nk_common.oracle_lock import GOV_LOCK_EXTRA_REPO_FILES, build_oracle_lock_payload_dict, compute_lf_sha256, compute_lf_sha256_bytes, scan_directory_lf_hashes, verify_oracle_lock_manifest, write_oracle_lock_manifest
 from _internal.nk_common.oracle_policy import is_excluded_oracle_genome_key
 from .constants import TwoPhaseCommitError, _atomic_write_bytes, _win_long_path, compute_crc32, compute_sha256, is_protected_governance_path  # noqa: F401
 from .governance_auth import _read_hmac_key_bytes, ensure_governance_hmac_key, resolve_governance_hmac_key_path

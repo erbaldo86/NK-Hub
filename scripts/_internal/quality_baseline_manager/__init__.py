@@ -286,10 +286,3 @@ _is_hex_sha256 = is_valid_sha256_hex
 
 def _reject_nonfinite_json_constant(token: str) -> Any:
     raise ValueError(f"Costante JSON non finita rifiutata: {token}")
-
-
-def _resolve_lean_kernel_duration_ceil(schema_v4_lean: bool, schema_version: Any = 4) -> float:
-    """Restituisce il tetto durata non-coverage attivo per Lean Kernel Schema v4/v4.2 o v2/v3."""
-    if schema_v4_lean and parse_schema_version_tuple(schema_version, (4, 0)) >= (4, 2):
-        return V4_2_PYTEST_DURATION_CEIL
-    return LEAN_KERNEL_PYTEST_DURATION_CEIL if schema_v4_lean else MAX_PYTEST_DURATION_CEIL

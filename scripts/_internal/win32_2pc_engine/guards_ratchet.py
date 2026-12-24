@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.command_ledger import verify_report_payload
-from _internal.nk_common.dast_contract import (
-    extract_holdout_status, validate_dast_report_tristate, validate_dast_subreports_only,
-)
+from _internal.nk_common.dast_contract import validate_dast_report_tristate
 from _internal.nk_common.io import is_lane_container_entry, is_reparse_entry, is_valid_sha256_hex
 from _internal.nk_common.paths import strip_staging_rel_parts
 
@@ -241,28 +239,6 @@ def _scan_staging_canonical(staging_dir: Path, real_root: Path, subdirs: Optiona
 
     _walk_dir(staging_dir, 0)
     return collected
-
-
-def _has_nested_holdout_failure(payload: Dict[str, Any]) -> bool:
-    hv = payload.get("holdout_verification")
-    return False if hv is None else extract_holdout_status({"holdout_verification": hv}, require_evaluator_holdout=False)[1] is not None
-
-
-def _has_holdout_failure(payload: Dict[str, Any]) -> bool:
-    return extract_holdout_status(payload, require_evaluator_holdout=False)[1] is not None
-
-
-def _has_sandbox_failure_flag(payload: Dict[str, Any], status_val: str, outcome_val: str, *, strict_ci: bool = False) -> bool:
-    eff = dict(payload)
-    if status_val:
-        eff["status"] = status_val
-    if outcome_val:
-        eff["outcome"] = outcome_val
-    return not validate_dast_report_tristate(eff, strict_ci=strict_ci, mode="sandbox_2pc")[0]
-
-
-def _has_sub_report_failure(payload: Dict[str, Any], strict_ci: bool = False) -> bool:
-    return not validate_dast_subreports_only(payload, strict_ci=strict_ci)
 
 
 def _assert_sandbox_report_payload_valid(payload: Dict[str, Any], *, strict_ci: bool = False) -> None:

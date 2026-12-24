@@ -67,7 +67,7 @@ TIER_C_PREFIXES: Tuple[str, ...] = (
     "scripts/_internal/ast_guard_validator/", "scripts/_internal/tensor_rsi/", "scripts/schemas/", "scripts/_internal/nk_common/",
     "scripts/_internal/builder_mutation_gate/", "scripts/_internal/nk_session_handoff/", "scripts/_internal/nk_session_bootstrap/",
     "scripts/_internal/quality_baseline_manager/", "scripts/_internal/nk_night_queue/",
-    "scripts/_internal/nk_janitor/", "scripts/_internal/nk_mission_hub/", "scripts/_internal/nk_verify_engine/", "nk_genome/validator/", "nk_tracking/reports_and_briefs/audits/",
+    "scripts/_internal/nk_janitor/", "scripts/_internal/nk_verify_engine/", "nk_genome/validator/", "nk_tracking/reports_and_briefs/audits/",
 )
 _TIER_B_PREFIXES: Tuple[str, ...] = ("tests/", "scripts/", ".agents/skills/", "nk_genome/")
 _TIER_A_PREFIXES: Tuple[str, ...] = ("nk proget/locale/", "nk_external_projects/", "docs/", "nk_docs_and_setup/", "nk_tracking/reports/", "nk_tracking/reports_and_briefs/", "nk_tracking/anchor/")
@@ -268,9 +268,6 @@ def _extract_import_modules_and_paths(cur_rel: str, tree: ast.AST, *, scan_calls
         _visit_import_node(node, cur_rel, scan_calls, str_consts, modules, file_paths)
     return modules, file_paths
 
-def _extract_import_modules(cur_rel: str, tree: ast.AST) -> List[str]:
-    return _extract_import_modules_and_paths(cur_rel, tree)[0]
-
 def _build_safe_path_cands(cur_rel: str, raw_path: str) -> List[str]:
     clean = str(raw_path or "").replace("\\", "/").strip()
     while clean.startswith("./"):
@@ -455,11 +452,6 @@ def classify_repo_role(repo_root: Optional[Path] = None) -> str:
     if _has_valid_nk_project_json(real_rp):
         return "EXTERNAL_APP"
     return "EXTERNAL_APP" if any((real_rp / d).is_dir() for d in _EXT_ROLE_MARKER_DIRS) else "HUB_SOVEREIGN"
-
-
-def _is_hub_repository_root(repo_root: Optional[Path]) -> bool:
-    """True per NK_Hub sovrano/Online/non-app; False per repo app esterne."""
-    return classify_repo_role(repo_root) != "EXTERNAL_APP"
 
 
 _WIN_SHORT_SEG_RE = re.compile(r"~[0-9]+(?:\.[A-Za-z0-9_~]{0,3})?$")

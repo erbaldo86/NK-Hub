@@ -106,10 +106,6 @@ def _effective_duration_ceil(schema_v4_lean: bool = False, schema_version: Any =
     return LEAN_KERNEL_PYTEST_DURATION_CEIL if schema_v4_lean else MAX_PYTEST_DURATION_CEIL
 
 
-def _is_coverage_duration_pass(current_val: Any, effective_metrics: Dict[str, Any]) -> bool:
-    return False
-
-
 def _duration_ceil_for_pytest(current_val: Any, effective_metrics: Dict[str, Any], *, schema_v4_lean: bool = False, duration_ceiling_s: Optional[float] = None, schema_version: Any = 4) -> float:
     _ = current_val, effective_metrics
     if duration_ceiling_s is not None:

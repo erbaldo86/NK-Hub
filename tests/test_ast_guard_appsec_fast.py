@@ -281,3 +281,111 @@ def test_check_script_max_loc_declarative_exemption_and_relative_staging(
     empty_cwd.mkdir()
     monkeypatch.chdir(empty_cwd)
     assert check_script_max_loc("x = 1\n" * 650, ".staging/lanes/w0/scripts/tool.py") == []
+
+
+@pytest.mark.fast
+def test_anti_megatest_exemptions_helper_chain_and_external_app() -> None:
+    code = (
+        "import pytest\n"
+        "from unittest.mock import MagicMock\n"
+        "@pytest.fixture\n"
+        "def sample_fix():\n"
+        "    return 1\n"
+        "def _h_leaf(x):\n"
+        "    return _h_mid(x)\n"
+        "def _h_mid(x):\n"
+        "    return _h_leaf(x)\n"
+        "def _h_entry(x):\n"
+        "    return _h_mid(x) + _h_leaf(x)\n"
+        "def test_exempt_one(sample_fix):\n"
+        "    _h_entry(sample_fix)\n"
+        "    assert True\n"
+        "def test_kept_one():\n"
+        "    m = MagicMock()\n"
+        "    assert m() is not None\n"
+        "class TestSuite:\n"
+        "    def test_subtest_behavior(self):\n"
+        "        self.subTest(i=1)\n"
+        "        assert 1 == 1\n"
+    )
+    tree = ast.parse(code)
+    target = "tests/test_exempt_chain_fast.py"
+    ex = (f"{target}::test_exempt_one",)
+    viols = check_test_file_anti_megatest(tree, code, target, exemptions=ex)
+    syms_rules = {(v.symbol_name, v.rule_id) for v in viols}
+    assert ("test_exempt_one", "QD-TAUTOLOGICAL-ASSERT") not in syms_rules
+    assert ("test_kept_one", "QD-TEST-MOCK-NO-SPEC") in syms_rules
+    assert ("TestSuite::test_subtest_behavior", "QD-TAUTOLOGICAL-ASSERT") in syms_rules
+    assert ("TestSuite::test_subtest_behavior", "QD-TEST-FORBIDDEN-CONSTRUCT") not in syms_rules
+
+    ext_viols = check_test_file_anti_megatest(tree, code, target, exemptions=ex, external_app=True)
+    ext_syms_rules = {(v.symbol_name, v.rule_id) for v in ext_viols}
+    assert ("test_exempt_one", "QD-TAUTOLOGICAL-ASSERT") not in ext_syms_rules
+    assert ("test_kept_one", "QD-TEST-MOCK-NO-SPEC") in ext_syms_rules
+    assert ("TestSuite::test_subtest_behavior", "QD-TEST-FORBIDDEN-CONSTRUCT") in ext_syms_rules
+    assert ("TestSuite::test_subtest_behavior", "QD-TAUTOLOGICAL-ASSERT") in ext_syms_rules
+
+
+_EXEMPT_GRAPH_SAMPLE = (
+    "import pytest\n"
+    "@pytest.fixture\n"
+    "def shared_fix():\n"
+    "    return 1\n"
+    "def _h_cycle_a():\n"
+    "    return _h_cycle_b() + unknown_fn()\n"
+    "def _h_cycle_b():\n"
+    "    return _h_cycle_a()\n"
+    "def _h_leaf():\n"
+    "    return 42\n"
+    "def _h_shared():\n"
+    "    return _h_leaf()\n"
+    "def test_ex_only(shared_fix):\n"
+    "    assert _h_cycle_a() + _h_shared() + shared_fix > 0\n"
+    "def test_non_ex():\n"
+    "    assert _h_shared() == 42\n"
+)
+
+
+@pytest.mark.fast
+def test_quality_diff_helper_call_graph() -> None:
+    from _internal.ast_guard_validator import quality_diff_rules as qdr
+
+    tree = ast.parse(_EXEMPT_GRAPH_SAMPLE)
+    by_name = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    helpers = qdr._collect_local_helpers(tree)
+    assert set(helpers) == {"_h_cycle_a", "_h_cycle_b", "_h_leaf", "_h_shared"}
+    assert helpers["_h_cycle_a"] == {"_h_cycle_b"}
+    assert helpers["_h_shared"] == {"_h_leaf"}
+    assert qdr._find_called_local_helpers(by_name["_h_cycle_a"], set(helpers)) == {"_h_cycle_b"}
+    assert qdr._find_called_local_helpers(by_name["_h_leaf"], set(helpers)) == set()
+    assert qdr._collect_transitive_helpers({"_h_cycle_a", "not_a_helper"}, helpers) == {
+        "_h_cycle_a",
+        "_h_cycle_b",
+    }
+    assert qdr._collect_transitive_helpers({"_h_shared"}, helpers) == {"_h_shared", "_h_leaf"}
+    assert qdr._collect_transitive_helpers(set(), helpers) == set()
+
+
+@pytest.mark.fast
+def test_quality_diff_helper_exemption_predicates() -> None:
+    from _internal.ast_guard_validator import quality_diff_rules as qdr
+
+    tree = ast.parse(_EXEMPT_GRAPH_SAMPLE)
+    helpers = qdr._collect_local_helpers(tree)
+    callers = qdr._build_helper_callers_map(tree, helpers)
+    assert callers["_h_cycle_a"] == {"test_ex_only"}
+    assert callers["_h_cycle_b"] == {"test_ex_only"}
+    assert callers["_h_shared"] == {"test_ex_only", "test_non_ex"}
+    assert callers["_h_leaf"] == {"test_ex_only", "test_non_ex"}
+    assert callers["shared_fix"] == {"test_ex_only"}
+
+    target = "tests/test_ex_graph_fast.py"
+    ex = (f"{target}::test_ex_only",)
+    ex_syms = {"test_ex_only"}
+    assert qdr._is_ag_viol_exempt("test_ex_only", target, target, ex, ex_syms, callers) is True
+    assert qdr._is_ag_viol_exempt("_h_cycle_b", target, target, ex, ex_syms, callers) is True
+    assert qdr._is_ag_viol_exempt("shared_fix", target, target, ex, ex_syms, callers) is True
+    assert qdr._is_ag_viol_exempt("_h_shared", target, target, ex, ex_syms, callers) is False
+    assert qdr._is_ag_viol_exempt("_h_unknown", target, target, ex, ex_syms, callers) is False
+
+

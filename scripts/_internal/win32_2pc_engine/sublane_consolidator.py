@@ -23,7 +23,7 @@ from .commit_train_orchestrator import run_commit_train_promote
 from .constants import (
     TwoPhaseCommitError, _assert_no_external_reparse, _atomic_write_bytes, _extract_patch_notes_headers,
     _is_reparse_point, _resolve_repo_root, _validate_win32_canonical_rel_path, _win_long_path,
-    compute_sha256, get_repo_batch_mutex_name, is_protected_governance_path,
+    compute_sha256, is_protected_governance_path,
 )
 from .governance_auth import authorize_governance_override
 from .mutex import Win32NamedMutex

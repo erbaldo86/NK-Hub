@@ -12,7 +12,7 @@ import sys
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+    from typing import Any, Dict, Optional, Sequence, Tuple
 
 _CID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
 _PATH_CANONICAL_NAMES = frozenset({
@@ -503,19 +503,3 @@ def _inline_stop_eligible(tokens: Sequence[str]) -> bool:
         and not os.environ.get("NK_HOOK_DEBUG", "").strip()
         and not os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip()
     )
-
-
-def try_inline_stop_idle(tokens: list[str], scan_flags_fn: Callable[..., Any], prod_scripts_dir: str) -> Optional[int]:
-    """Zero-import fast-allow inline per Stop pulito (early-allow o {} idle Z0)."""
-    if not _inline_stop_eligible(tokens) or (res := scan_flags_fn(tokens, ("--event", "--conversation-id"), start=1)) is None:
-        return None
-    vals, native = res
-    if vals.get("--event") != "Stop" or (raw_stdin := _inline_read_stdin_raw()) is None:
-        return None
-    if (pay := _parse_inline_json_dict(raw_stdin)) is None or (hdir := _inline_stop_hdir()) is None:
-        return _inline_abort(raw_stdin)
-    cid, is_def = _inline_stop_cid(vals.get("--conversation-id"), pay, prod_scripts_dir)
-    if _inline_stop_has_queues(hdir, cid) or not _inline_stop_can_allow(pay, hdir, cid, is_def):
-        return _inline_abort(raw_stdin)
-    print('{"decision": "allow"}' if native else "{}")
-    return 0

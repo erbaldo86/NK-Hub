@@ -8,7 +8,6 @@ Garantisce mutua esclusione rientrante, integrita SHA-256, rollback pre-immagine
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple

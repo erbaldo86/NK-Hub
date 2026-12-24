@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import contextlib, hashlib, shutil, sys, tempfile, threading, time
+import contextlib, hashlib, shutil, tempfile, threading, time
 import xml.etree.ElementTree as ET
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from pathlib import Path
@@ -21,7 +21,7 @@ from _internal.builder_mutation_gate.audit_mode import (
     run_full_module_audit,
 )
 from _internal.dast_sandbox_runner.sandbox_fs import (
-    ShadowSandbox, _build_sanitized_sandbox_env, _resolve_confined_sandbox_path,
+    ShadowSandbox, _resolve_confined_sandbox_path,
 )
 from _internal.dast_sandbox_runner.staging_overlay import prepare_staging_overlay
 from _internal.nk_common.command_ledger import WorkerBudgetSlot, sign_report_payload

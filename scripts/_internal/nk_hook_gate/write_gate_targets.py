@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path as _RuntimePath
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from _internal.nk_hook_gate.constants import (

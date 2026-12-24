@@ -2,12 +2,14 @@
 """Domain suite: Platform runner, NVMe mirror audits exclude, parallel shards, cov_combine, holdout target."""
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import os
 import sqlite3
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +19,15 @@ HUB_ROOT = Path(__file__).resolve().parent.parent
 if str(HUB_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(HUB_ROOT / "scripts"))
 
-from _internal.nk_common import cov_combine, nvme_base_cache, pytest_parallel
+from _internal.nk_common import (
+    catalog,
+    cov_combine,
+    grid_tia,
+    nvme_base_cache,
+    oracle_lock,
+    pytest_parallel,
+    release_packager,
+)
 from _internal.platform_runner import (
     _PREVIEW_MIRROR_PREFIXES,
     _is_preview_temp_mirror,
@@ -177,3 +187,276 @@ def test_preview_temp_mirror_ap_preview_prefix_parity(tmp_path: Path, monkeypatc
     la_ws.mkdir(parents=True)
     monkeypatch.setenv("LOCALAPPDATA", str(la_home))
     assert _is_preview_temp_mirror(la_ws) is True
+
+
+@pytest.mark.fast
+def test_grid_manifest_matches_actual_test_suites() -> None:
+    manifest = grid_tia.load_grid_manifest(HUB_ROOT)
+    mapped_tests = {
+        rel
+        for spec in manifest.grids.values()
+        for rel in (*spec.fast_files, *spec.integration_files, *spec.stress_files)
+    }
+    actual_tests = {
+        p.relative_to(HUB_ROOT).as_posix()
+        for p in (HUB_ROOT / "tests").rglob("test_*.py")
+        if "__pycache__" not in p.parts
+    }
+    assert mapped_tests == actual_tests
+    assert len(actual_tests) >= 29
+
+
+@pytest.mark.fast
+def test_grid_manifest_covers_scripts_and_preserve_files() -> None:
+    manifest = grid_tia.load_grid_manifest(HUB_ROOT)
+    assert manifest.validate_paths_exist(HUB_ROOT) == []
+    missing_preserve = [
+        rel for rel in manifest.canonical_preserve_files if not (HUB_ROOT / rel).exists()
+    ]
+    assert missing_preserve == []
+    scripts = [
+        p.relative_to(HUB_ROOT).as_posix()
+        for p in sorted((HUB_ROOT / "scripts").rglob("*.py"))
+        if "__pycache__" not in p.parts
+    ]
+    unmapped = [rel for rel in scripts if grid_tia.map_script_to_grid(rel, manifest) is None]
+    assert scripts and unmapped == []
+
+
+@pytest.mark.fast
+def test_grid_manifest_tia_routes_qbm_and_bootstrap() -> None:
+    qbm_plan = grid_tia.select_grid_targets(
+        HUB_ROOT, ["scripts/_internal/quality_baseline_manager/cli.py"], tier="T1"
+    )
+    assert "G3" in qbm_plan.impacted_grids
+    assert "tests/test_scaffolder_qbm_fast.py" in qbm_plan.target_test_files
+
+    boot_plan = grid_tia.select_grid_targets(
+        HUB_ROOT, ["scripts/_internal/nk_session_bootstrap/preflight.py"], tier="T1"
+    )
+    assert "G6" in boot_plan.impacted_grids
+    assert "tests/test_session_handoff_memory_fast.py" in boot_plan.target_test_files
+
+
+def _create_dir_reparse(link_path: Path, target_dir: Path) -> bool:
+    try:
+        link_path.symlink_to(target_dir, target_is_directory=True)
+        return True
+    except OSError:
+        if sys.platform == "win32":
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(target_dir), str(link_path))
+                return True
+            except OSError:
+                return False
+    return False
+
+
+def _remove_dir_reparse(link_path: Path) -> None:
+    try:
+        if link_path.is_symlink():
+            link_path.unlink(missing_ok=True)
+        elif link_path.exists() or getattr(link_path, "is_junction", lambda: False)():
+            link_path.rmdir()
+    except OSError:
+        pass
+
+
+def _make_mini_hub(root: Path) -> Path:
+    hub = root / "mini_hub"
+    (hub / "nk_docs_and_setup").mkdir(parents=True)
+    (hub / "scripts").mkdir(parents=True)
+    (hub / "nk_tracking" / "reports_and_briefs" / "audits" / "dummy").mkdir(parents=True)
+    (hub / ".git").mkdir(parents=True)
+    (hub / ".mypy_cache").mkdir(parents=True)
+    (hub / "no_p").mkdir(parents=True)
+    (hub / "nk_docs_and_setup" / "install.ps1").write_text("Write-Output 'ok'\n", encoding="utf-8")
+    (hub / "nk_docs_and_setup" / "install.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    (hub / "nk_docs_and_setup" / "root_bridge_AGENTS.md").write_text("# Bridge\n", encoding="utf-8")
+    (hub / "scripts" / "sample.py").write_text("X = 1\n", encoding="utf-8")
+    (hub / "nk_tracking" / "reports_and_briefs" / "ext_cert_nk_hub_v1_manifest.json").write_text(
+        '{"schema_version":"1.0.0"}\n', encoding="utf-8"
+    )
+    (hub / "nk_tracking" / "reports_and_briefs" / "audits" / "dummy" / "secret.log").write_text(
+        "secret\n", encoding="utf-8"
+    )
+    (hub / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (hub / ".mypy_cache" / "cache.json").write_text("{}\n", encoding="utf-8")
+    (hub / "no_p" / "junk.txt").write_text("junk\n", encoding="utf-8")
+    (hub / ".coverage").write_text("cov\n", encoding="utf-8")
+    files_map = oracle_lock.scan_directory_lf_hashes(hub / "scripts")
+    oracle_lock.write_oracle_lock_manifest(
+        hub / "nk_tracking" / "governance_lock.json",
+        hub / "scripts",
+        files_map,
+        sign_hmac=False,
+    )
+    return hub
+
+
+@pytest.mark.fast
+def test_release_packager_excluded_paths() -> None:
+    cases = (
+        ("nk_tracking/reports_and_briefs/audits/x.json", True),
+        (r".\nk_tracking\reports_and_briefs\audits\x.json", True),
+        ("nk_tracking/reports_and_briefs/ext_cert_nk_hub_v1_manifest.json", False),
+        ("nk_tracking/handoff/handoff_capsule.json", False),
+        ("nk_tracking/sessions/a.json", True),
+        ("nk_tracking/anchor/session_anchor.jsonl", True),
+        (".git/HEAD", True),
+        (".mypy_cache/x.json", True),
+        (".ruff_cache/x.json", True),
+        ("no_p/a.txt", True),
+        ("nk_diagnostics/diag.log", True),
+        (".coverage", True),
+        (".coverage.w1", True),
+        ("scripts/foo.pyc", True),
+        ("x.hmac.json", True),
+        (".env.local", True),
+        ("nk_docs_and_setup/nk_hub_oneclick_package.zip", True),
+        ("scripts/sample.py", False),
+    )
+    mismatches = [
+        (p, exp) for p, exp in cases if release_packager._is_excluded_hub_rel(p) is not exp
+    ]
+    assert mismatches == []
+
+
+@pytest.mark.fast
+def test_release_packager_preconditions_fail_closed(tmp_path: Path) -> None:
+    hub = _make_mini_hub(tmp_path)
+    lock_p = hub / "nk_tracking" / "governance_lock.json"
+    orig_lock = lock_p.read_text(encoding="utf-8")
+
+    # Missing required release asset
+    ps1 = hub / "nk_docs_and_setup" / "install.ps1"
+    ps1.unlink()
+    with pytest.raises(ValueError, match="Asset release obbligatorio"):
+        release_packager._assert_clean_packaging_preconditions(hub)
+    ps1.write_text("Write-Output 'ok'\n", encoding="utf-8")
+
+    # Wrong governance_lock schema version
+    bad_schema = {"schema_version": "v1", "files": {"sample.py": "0" * 64}}
+    lock_p.write_text(json.dumps(bad_schema), encoding="utf-8")
+    with pytest.raises(ValueError, match="gov-manifest-v2"):
+        release_packager._assert_clean_packaging_preconditions(hub)
+
+    # Forbidden inline HMAC in manifest
+    bad_hmac = json.loads(orig_lock)
+    bad_hmac["hmac_sha256"] = "a" * 64
+    lock_p.write_text(json.dumps(bad_hmac), encoding="utf-8")
+    with pytest.raises(ValueError, match="HMAC inline"):
+        release_packager._assert_clean_packaging_preconditions(hub)
+
+    # Script hash mismatch against manifest
+    lock_p.write_text(orig_lock, encoding="utf-8")
+    (hub / "scripts" / "sample.py").write_text("X = 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="mismatch"):
+        release_packager._assert_clean_packaging_preconditions(hub)
+
+
+@pytest.mark.fast
+def test_release_packager_blocks_raw_reparse_and_prunes_audits_reparse(tmp_path: Path) -> None:
+    hub = _make_mini_hub(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    hub_link = tmp_path / "hub_link"
+    out_link = tmp_path / "out_link"
+    audits_link = hub / "nk_tracking" / "reports_and_briefs" / "audits" / "linked_dir"
+    assert _create_dir_reparse(hub_link, hub) is True
+    assert _create_dir_reparse(out_link, outside) is True
+    assert _create_dir_reparse(audits_link, outside) is True
+    try:
+        with pytest.raises(ValueError, match="Reparse point vietato su hub_root"):
+            release_packager.build_release_zip(hub_link, tmp_path / "safe.zip")
+        with pytest.raises(ValueError, match="Reparse point vietato su output_zip"):
+            release_packager.build_release_zip(hub, out_link / "evil.zip")
+        res = release_packager.build_release_zip(hub, tmp_path / "ok_pruned.zip")
+        assert res["passed"] is True
+        # Reparse on intermediate required directory nk_docs_and_setup must fail closed
+        docs_dir = hub / "nk_docs_and_setup"
+        docs_backup = tmp_path / "docs_backup"
+        docs_dir.rename(docs_backup)
+        assert _create_dir_reparse(docs_dir, docs_backup) is True
+        try:
+            with pytest.raises(ValueError, match="Directory release obbligatoria"):
+                release_packager.build_release_zip(hub, tmp_path / "bad_docs.zip")
+        finally:
+            _remove_dir_reparse(docs_dir)
+            docs_backup.rename(docs_dir)
+    finally:
+        _remove_dir_reparse(audits_link)
+        _remove_dir_reparse(out_link)
+        _remove_dir_reparse(hub_link)
+
+
+@pytest.mark.fast
+def test_release_packager_build_release_zip_e2e(tmp_path: Path) -> None:
+    hub = _make_mini_hub(tmp_path)
+    out_zip = tmp_path / "dist" / "nk_hub_release.zip"
+    res = release_packager.build_release_zip(hub, out_zip)
+    assert res["status"] == "PACKAGED"
+    assert res["passed"] is True
+    assert out_zip.is_file()
+    assert res["sha256"] == hashlib.sha256(out_zip.read_bytes()).hexdigest()
+    expected_entries = {
+        "NK_Hub/nk_tracking/reports_and_briefs/ext_cert_nk_hub_v1_manifest.json",
+        ".agents/AGENTS.md",
+        "NK_Hub/scripts/sample.py",
+    }
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        names = set(zf.namelist())
+        assert expected_entries <= names
+        assert "NK_Hub/nk_tracking/reports_and_briefs/audits/dummy/secret.log" not in names
+        assert "NK_Hub/.git/HEAD" not in names
+        assert "NK_Hub/.mypy_cache/cache.json" not in names
+        assert "NK_Hub/no_p/junk.txt" not in names
+        assert "NK_Hub/.coverage" not in names
+        assert (zf.getinfo("NK_Hub/nk_docs_and_setup/install.sh").external_attr >> 16) == 0o755
+        assert (zf.getinfo("NK_Hub/nk_docs_and_setup/install.ps1").external_attr >> 16) == 0o644
+
+
+@pytest.mark.fast
+def test_release_packager_build_zip_error_cleanup(tmp_path: Path) -> None:
+    hub = _make_mini_hub(tmp_path)
+    bad_target = tmp_path / "dir_as_zip"
+    bad_target.mkdir()
+    with pytest.raises(OSError):
+        release_packager.build_release_zip(hub, bad_target)
+    assert list(tmp_path.glob(".nk_pkg_*.tmp")) == []
+
+
+@pytest.mark.fast
+def test_catalog_counts_fallback_and_non_empty_branches(tmp_path: Path) -> None:
+    empty_ws = tmp_path / "empty_ws"
+    empty_ws.mkdir()
+    fallback_counts = catalog.get_catalog_counts(workspace_root=empty_ws)
+    assert fallback_counts["skills"] >= 1
+    assert fallback_counts["agents"] >= 1
+    assert fallback_counts["dashboard_nodes"] >= 1
+
+    # skills=1, agents=0 -> must NOT fall back to HUB_ROOT
+    only_skill_ws = tmp_path / "only_skill_ws"
+    (only_skill_ws / ".agents" / "skills" / "Demo-Skill").mkdir(parents=True)
+    (only_skill_ws / ".agents" / "skills" / "Demo-Skill" / "SKILL.md").write_text(
+        "---\nname: Demo-Skill\n---\nBody\n", encoding="utf-8"
+    )
+    c_skill = catalog.get_catalog_counts(workspace_root=only_skill_ws)
+    assert c_skill["skills"] == 1
+    assert c_skill["agents"] == 0
+
+    # skills=0, agents=1 -> must NOT fall back to HUB_ROOT
+    only_agent_ws = tmp_path / "only_agent_ws"
+    (only_agent_ws / ".agents" / "plugins" / "nk-gate" / "agents").mkdir(parents=True)
+    (only_agent_ws / ".agents" / "plugins" / "nk-gate" / "agents" / "Demo-Agent.md").write_text(
+        "---\nname: Demo-Agent\n---\n", encoding="utf-8"
+    )
+    c_agent = catalog.get_catalog_counts(workspace_root=only_agent_ws)
+    assert c_agent["skills"] == 0
+    assert c_agent["agents"] == 1
+
+    # Explicit workspace_root == HUB_ROOT -> direct hub counts
+    hub_counts = catalog.get_catalog_counts(workspace_root=HUB_ROOT)
+    assert hub_counts == catalog.get_catalog_counts(workspace_root=None)

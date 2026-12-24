@@ -275,10 +275,6 @@ def _load_baseline_safe(
         return None, {"status": "ERROR", "verdict": "FAIL", "message": f"Errore lettura baseline in {baseline_path}: {exc}", "regressions": [{"metric": "__corrupted_baseline__", "message": f"Baseline JSON corrotto: {exc}"}]}
 
 
-def _read_schema_version_int(baseline: dict, default: int = 2) -> int:
-    return parse_schema_version_tuple(baseline.get("schema_version"), (default, 0))[0]
-
-
 def _resolve_compliance_floors(
     baseline: dict, baseline_path: str, effective_metrics: Dict[str, Any],
 ) -> Tuple[str, Any, int, float, float, float, bool, bool]:

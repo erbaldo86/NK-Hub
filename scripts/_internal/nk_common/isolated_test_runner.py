@@ -25,7 +25,7 @@ from _internal.nk_common.nvme_base_cache import (  # noqa: F401
     _sync_staging_tests_for_pytest, clone_nvme_base_to_mirror, safe_rmtree, sync_nvme_base_cache,
 )
 from _internal.nk_common.nvme_storage_guards import (
-    FailClosedNamedMutex, is_cloud_mount_path, is_temp_workspace, repo_path_hash12, resolve_local_appdata_dir,
+    FailClosedNamedMutex, is_cloud_mount_path, is_temp_workspace, repo_path_hash12,
 )
 from _internal.nk_common.paths import (  # noqa: F401
     is_lane_container_entry, is_nk_proget_locale_path, normalize_rel_path, resolve_staging_dir, strip_rel_dot_prefix,
@@ -424,7 +424,7 @@ def run_detached_pytest(
     lane_sfx = f"_{lane_id}" if lane_id else ""
     log_file, status_file = diag_dir / f"pytest_iso_{run_id}.log", diag_dir / f"pytest_iso_{run_id}_status.json"
     repo_last_file, last_file = diag_dir / f"pytest_iso_last_{repo_hash}{lane_sfx}.json", _resolve_diag_last_file(diag_dir, lane_id, skip_mirror)
-    (basetemp := mirror_root / "basetemp").mkdir(parents=True, exist_ok=True)
+    (mirror_root / "basetemp").mkdir(parents=True, exist_ok=True)
     norm_targets, cov_json = _resolve_mirror_targets(mirror_dir, ws_root, targets), ((mirror_root / "cov.json") if coverage else None)
     junit_flags, junit_xml_path = _resolve_junit_flag_path(extra_args, mirror_root / f"junit_{run_id}.xml")
     env = _prepare_detached_env(mirror_dir, apply_overlay)

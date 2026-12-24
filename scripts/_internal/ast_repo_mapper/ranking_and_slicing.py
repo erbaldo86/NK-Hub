@@ -10,7 +10,6 @@ from _internal.ast_repo_mapper import (
     AtomicCacheManager, EdgeType, PageRankResult, RepoMapConfig,
     SymbolEdge, SymbolGraph, SymbolNode, SymbolType, estimate_tokens,
 )
-from _internal.ast_repo_mapper.symbol_extractor import ResilientParser, SymbolExtractor
 from _internal.nk_common.nvme_storage_guards import is_temp_workspace
 
 

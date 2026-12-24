@@ -52,10 +52,6 @@ def _sanitize_cid(cid: str) -> str:
     return "" if bad or not _SAFE_CID_RE.fullmatch(clean) else clean
 
 
-def _is_valid_cid(cid: str) -> bool:
-    return bool(_sanitize_cid(cid))
-
-
 def _get_state_exclusions() -> Tuple[Any, Any, Any, Tuple[str, ...], Any]:
     """Carica i set canonici di esclusione stato da nk_session_handoff.constants."""
     _ensure_handoff_staging_overlay()

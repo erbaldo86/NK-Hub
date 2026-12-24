@@ -3,9 +3,9 @@
   "profile": "control-plane",
   "files": {
     "scripts/_hook_inline_helpers.py": {
-      "lines": 521,
-      "bytes": 21661,
-      "sloc_fmt": 426,
+      "lines": 505,
+      "bytes": 20731,
+      "sloc_fmt": 413,
       "max_cogc": 27,
       "max_cc": 29,
       "max_nesting": 5,
@@ -177,44 +177,20 @@
       ]
     },
     "scripts/_internal/ast_guard_validator/anti_goodhart_rules.py": {
-      "lines": 576,
-      "bytes": 27978,
-      "sloc_fmt": 470,
-      "max_cogc": 21,
-      "max_cc": 15,
-      "max_nesting": 5,
+      "lines": 311,
+      "bytes": 14456,
+      "sloc_fmt": 245,
+      "max_cogc": 17,
+      "max_cc": 13,
+      "max_nesting": 4,
       "max_params": 6,
       "golfing_count": 0,
       "violations": [
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_iter_used_fixture_keys",
-          "line_number": 191,
+          "line_number": 161,
           "message": "'_iter_used_fixture_keys' cogc 17 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-COGC",
-          "symbol_name": "_collect_local_seq_vars",
-          "line_number": 299,
-          "message": "'_collect_local_seq_vars' cogc 20 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-NESTING",
-          "symbol_name": "_collect_local_seq_vars",
-          "line_number": 299,
-          "message": "'_collect_local_seq_vars' nesting 5 > 4."
-        },
-        {
-          "rule_id": "CS-MAX-COGC",
-          "symbol_name": "helper_raises_assertion_error",
-          "line_number": 343,
-          "message": "'helper_raises_assertion_error' cogc 19 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-COGC",
-          "symbol_name": "collect_l1_prod_modules",
-          "line_number": 447,
-          "message": "'collect_l1_prod_modules' cogc 21 > 15."
         }
       ]
     },
@@ -285,9 +261,9 @@
       ]
     },
     "scripts/_internal/ast_guard_validator/dead_code_guard.py": {
-      "lines": 418,
-      "bytes": 20549,
-      "sloc_fmt": 332,
+      "lines": 399,
+      "bytes": 19570,
+      "sloc_fmt": 317,
       "max_cogc": 20,
       "max_cc": 14,
       "max_nesting": 4,
@@ -297,7 +273,7 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "find_silent_fail_open_violations",
-          "line_number": 395,
+          "line_number": 376,
           "message": "'find_silent_fail_open_violations' cogc 20 > 15."
         }
       ]
@@ -381,37 +357,31 @@
       ]
     },
     "scripts/_internal/ast_guard_validator/quality_diff_rules.py": {
-      "lines": 595,
-      "bytes": 29457,
-      "sloc_fmt": 476,
+      "lines": 468,
+      "bytes": 22467,
+      "sloc_fmt": 369,
       "max_cogc": 36,
       "max_cc": 27,
       "max_nesting": 4,
-      "max_params": 9,
+      "max_params": 6,
       "golfing_count": 0,
       "violations": [
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_is_tautological_assert",
-          "line_number": 146,
+          "line_number": 132,
           "message": "'_is_tautological_assert' cogc 36 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_is_tautological_assert",
-          "line_number": 146,
+          "line_number": 132,
           "message": "'_is_tautological_assert' cc 27 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-PARAMS",
-          "symbol_name": "_check_transitive_budget_and_fanout",
-          "line_number": 406,
-          "message": "'_check_transitive_budget_and_fanout' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "check_test_file_anti_megatest",
-          "line_number": 510,
+          "line_number": 384,
           "message": "'check_test_file_anti_megatest' cc 17 > 15."
         }
       ]
@@ -460,7 +430,7 @@
     },
     "scripts/_internal/ast_guard_validator/sast_checker.py": {
       "lines": 376,
-      "bytes": 23038,
+      "bytes": 22947,
       "sloc_fmt": 304,
       "max_cogc": 14,
       "max_cc": 13,
@@ -723,9 +693,9 @@
       ]
     },
     "scripts/_internal/ast_repo_mapper/ranking_and_slicing.py": {
-      "lines": 398,
-      "bytes": 21656,
-      "sloc_fmt": 323,
+      "lines": 397,
+      "bytes": 21568,
+      "sloc_fmt": 322,
       "max_cogc": 23,
       "max_cc": 15,
       "max_nesting": 4,
@@ -735,19 +705,19 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "link_cross_file_calls_impl",
-          "line_number": 33,
+          "line_number": 32,
           "message": "'link_cross_file_calls_impl' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_compact_remaining_dir_lines",
-          "line_number": 175,
+          "line_number": 174,
           "message": "'_compact_remaining_dir_lines' cogc 23 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_build_tier1_section",
-          "line_number": 313,
+          "line_number": 312,
           "message": "'_build_tier1_section' cogc 17 > 15."
         }
       ]
@@ -868,7 +838,7 @@
     },
     "scripts/_internal/builder_mutation_gate/value_matrix.py": {
       "lines": 586,
-      "bytes": 35412,
+      "bytes": 35377,
       "sloc_fmt": 471,
       "max_cogc": 19,
       "max_cc": 14,
@@ -935,12 +905,6 @@
           "symbol_name": "_collect_overlay_scripts",
           "line_number": 556,
           "message": "Cross-pkg '_internal.nk_common.grid_tia._collect_overlay_scripts'."
-        },
-        {
-          "rule_id": "CS-CROSS-PKG-PRIVATE",
-          "symbol_name": "_build_sanitized_sandbox_env",
-          "line_number": 23,
-          "message": "Cross-pkg '_internal.dast_sandbox_runner.sandbox_fs._build_sanitized_sandbox_env'."
         },
         {
           "rule_id": "CS-CROSS-PKG-PRIVATE",
@@ -1054,7 +1018,7 @@
     },
     "scripts/_internal/dast_sandbox_runner/e2e_pytest_helpers.py": {
       "lines": 599,
-      "bytes": 30183,
+      "bytes": 30122,
       "sloc_fmt": 509,
       "max_cogc": 13,
       "max_cc": 13,
@@ -1167,9 +1131,9 @@
       ]
     },
     "scripts/_internal/dast_sandbox_runner/holdout_verify.py": {
-      "lines": 589,
-      "bytes": 30621,
-      "sloc_fmt": 482,
+      "lines": 562,
+      "bytes": 29019,
+      "sloc_fmt": 458,
       "max_cogc": 28,
       "max_cc": 14,
       "max_nesting": 4,
@@ -1197,7 +1161,7 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_build_lock_policy_factory",
-          "line_number": 488,
+          "line_number": 461,
           "message": "'_build_lock_policy_factory' cogc 28 > 15."
         }
       ]
@@ -1570,7 +1534,7 @@
     },
     "scripts/_internal/nk_common/catalog.py": {
       "lines": 569,
-      "bytes": 28510,
+      "bytes": 28496,
       "sloc_fmt": 471,
       "max_cogc": 23,
       "max_cc": 15,
@@ -1846,7 +1810,7 @@
     },
     "scripts/_internal/nk_common/isolated_test_runner.py": {
       "lines": 456,
-      "bytes": 26039,
+      "bytes": 26000,
       "sloc_fmt": 381,
       "max_cogc": 14,
       "max_cc": 13,
@@ -2122,7 +2086,7 @@
     },
     "scripts/_internal/nk_common/pytest_parallel.py": {
       "lines": 612,
-      "bytes": 32741,
+      "bytes": 32723,
       "sloc_fmt": 462,
       "max_cogc": 14,
       "max_cc": 12,
@@ -2199,9 +2163,9 @@
       ]
     },
     "scripts/_internal/nk_common/tas_ssot_io.py": {
-      "lines": 551,
-      "bytes": 27021,
-      "sloc_fmt": 457,
+      "lines": 550,
+      "bytes": 27001,
+      "sloc_fmt": 456,
       "max_cogc": 13,
       "max_cc": 15,
       "max_nesting": 3,
@@ -2211,13 +2175,13 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "build_evidence_cache_key",
-          "line_number": 359,
+          "line_number": 358,
           "message": "'build_evidence_cache_key' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "write_cached_evidence",
-          "line_number": 533,
+          "line_number": 532,
           "message": "'write_cached_evidence' params 9 > 8."
         }
       ]
@@ -2301,9 +2265,9 @@
       ]
     },
     "scripts/_internal/nk_hook_gate/ast_alias_guard.py": {
-      "lines": 796,
-      "bytes": 49313,
-      "sloc_fmt": 651,
+      "lines": 772,
+      "bytes": 48065,
+      "sloc_fmt": 633,
       "max_cogc": 49,
       "max_cc": 42,
       "max_nesting": 5,
@@ -2314,13 +2278,13 @@
           "rule_id": "CS-MAX-LINES",
           "symbol_name": null,
           "line_number": 751,
-          "message": "796 > 750 (control-plane)."
+          "message": "772 > 750 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-BYTES",
           "symbol_name": null,
           "line_number": 1,
-          "message": "49313 B > 42000 (control-plane)."
+          "message": "48065 B > 42000 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-COGC",
@@ -2331,85 +2295,85 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_step_mut_fn_bound",
-          "line_number": 297,
+          "line_number": 273,
           "message": "'_step_mut_fn_bound' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_is_direct_mut_call",
-          "line_number": 377,
+          "line_number": 353,
           "message": "'_is_direct_mut_call' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "resolve_call_mutation_targets_v4",
-          "line_number": 403,
+          "line_number": 379,
           "message": "'resolve_call_mutation_targets_v4' params 12 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_node_references_env_key",
-          "line_number": 441,
+          "line_number": 417,
           "message": "'_node_references_env_key' cogc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_node_references_env_key",
-          "line_number": 441,
+          "line_number": 417,
           "message": "'_node_references_env_key' cc 19 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_collect_env_fn_aliases",
-          "line_number": 495,
+          "line_number": 471,
           "message": "'_collect_env_fn_aliases' cogc 49 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_collect_env_fn_aliases",
-          "line_number": 495,
+          "line_number": 471,
           "message": "'_collect_env_fn_aliases' cc 30 > 15."
         },
         {
           "rule_id": "CS-MAX-NESTING",
           "symbol_name": "_collect_env_fn_aliases",
-          "line_number": 495,
+          "line_number": 471,
           "message": "'_collect_env_fn_aliases' nesting 5 > 4."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_check_env_node_secret_or_dump",
-          "line_number": 527,
+          "line_number": 503,
           "message": "'_check_env_node_secret_or_dump' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_check_env_node_secret_or_dump",
-          "line_number": 527,
+          "line_number": 503,
           "message": "'_check_env_node_secret_or_dump' cc 19 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_check_env_call_secret_or_dump",
-          "line_number": 543,
+          "line_number": 519,
           "message": "'_check_env_call_secret_or_dump' cogc 29 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_check_env_call_secret_or_dump",
-          "line_number": 543,
+          "line_number": 519,
           "message": "'_check_env_call_secret_or_dump' cc 42 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "check_csrf_env_read_or_dump",
-          "line_number": 563,
+          "line_number": 539,
           "message": "'check_csrf_env_read_or_dump' cc 20 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_check_archive_sink_call",
-          "line_number": 719,
+          "line_number": 695,
           "message": "'_check_archive_sink_call' cogc 22 > 15."
         }
       ]
@@ -2499,9 +2463,9 @@
       ]
     },
     "scripts/_internal/nk_hook_gate/constants.py": {
-      "lines": 799,
-      "bytes": 47167,
-      "sloc_fmt": 672,
+      "lines": 798,
+      "bytes": 47157,
+      "sloc_fmt": 671,
       "max_cogc": 18,
       "max_cc": 15,
       "max_nesting": 3,
@@ -2512,73 +2476,61 @@
           "rule_id": "CS-MAX-LINES",
           "symbol_name": null,
           "line_number": 751,
-          "message": "799 > 750 (control-plane)."
+          "message": "798 > 750 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-BYTES",
           "symbol_name": null,
           "line_number": 1,
-          "message": "47167 B > 42000 (control-plane)."
+          "message": "47157 B > 42000 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_advance_ps_payload_start",
-          "line_number": 519,
+          "line_number": 518,
           "message": "'_advance_ps_payload_start' cogc 18 > 15."
         }
       ]
     },
     "scripts/_internal/nk_hook_gate/json_io.py": {
-      "lines": 644,
-      "bytes": 27325,
-      "sloc_fmt": 489,
+      "lines": 380,
+      "bytes": 14489,
+      "sloc_fmt": 288,
       "max_cogc": 34,
-      "max_cc": 23,
+      "max_cc": 20,
       "max_nesting": 5,
-      "max_params": 7,
+      "max_params": 4,
       "golfing_count": 0,
       "violations": [
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_read_stdin_payload_ex",
-          "line_number": 145,
+          "line_number": 139,
           "message": "'_read_stdin_payload_ex' cogc 34 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_read_stdin_payload_ex",
-          "line_number": 145,
+          "line_number": 139,
           "message": "'_read_stdin_payload_ex' cc 20 > 15."
         },
         {
           "rule_id": "CS-MAX-NESTING",
           "symbol_name": "_read_stdin_payload_ex",
-          "line_number": 145,
+          "line_number": 139,
           "message": "'_read_stdin_payload_ex' nesting 5 > 4."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_write_json_atomic_str",
-          "line_number": 222,
+          "line_number": 216,
           "message": "'_write_json_atomic_str' cogc 20 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_write_json_atomic_str",
-          "line_number": 222,
+          "line_number": 216,
           "message": "'_write_json_atomic_str' cc 17 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-COGC",
-          "symbol_name": "_eval_autonomous_queue_continuation",
-          "line_number": 593,
-          "message": "'_eval_autonomous_queue_continuation' cogc 24 > 15."
-        },
-        {
-          "rule_id": "CS-MAX-CC",
-          "symbol_name": "_eval_autonomous_queue_continuation",
-          "line_number": 593,
-          "message": "'_eval_autonomous_queue_continuation' cc 23 > 15."
         }
       ]
     },
@@ -2853,9 +2805,9 @@
       ]
     },
     "scripts/_internal/nk_hook_gate/target_classifier.py": {
-      "lines": 800,
-      "bytes": 48778,
-      "sloc_fmt": 631,
+      "lines": 775,
+      "bytes": 47362,
+      "sloc_fmt": 612,
       "max_cogc": 32,
       "max_cc": 19,
       "max_nesting": 3,
@@ -2866,32 +2818,32 @@
           "rule_id": "CS-MAX-LINES",
           "symbol_name": null,
           "line_number": 751,
-          "message": "800 > 750 (control-plane)."
+          "message": "775 > 750 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-BYTES",
           "symbol_name": null,
           "line_number": 1,
-          "message": "48778 B > 42000 (control-plane)."
+          "message": "47362 B > 42000 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_classify_protected_target",
-          "line_number": 765,
+          "line_number": 740,
           "message": "'_classify_protected_target' cogc 32 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_classify_protected_target",
-          "line_number": 765,
+          "line_number": 740,
           "message": "'_classify_protected_target' cc 19 > 15."
         }
       ]
     },
     "scripts/_internal/nk_hook_gate/turbo_policy_guard.py": {
-      "lines": 785,
-      "bytes": 41558,
-      "sloc_fmt": 621,
+      "lines": 768,
+      "bytes": 40790,
+      "sloc_fmt": 610,
       "max_cogc": 21,
       "max_cc": 24,
       "max_nesting": 4,
@@ -2902,48 +2854,48 @@
           "rule_id": "CS-MAX-LINES",
           "symbol_name": null,
           "line_number": 751,
-          "message": "785 > 750 (control-plane)."
+          "message": "768 > 750 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_is_shell_env_dump_seg",
-          "line_number": 304,
+          "line_number": 300,
           "message": "'_is_shell_env_dump_seg' cogc 21 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_is_shell_env_dump_seg",
-          "line_number": 304,
+          "line_number": 300,
           "message": "'_is_shell_env_dump_seg' cc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_advance_env_wrapper_idx",
-          "line_number": 411,
+          "line_number": 407,
           "message": "'_advance_env_wrapper_idx' cogc 21 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_is_safe_ro_git_sub_args",
-          "line_number": 491,
+          "line_number": 487,
           "message": "'_is_safe_ro_git_sub_args' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_is_safe_ro_git_sub_args",
-          "line_number": 491,
+          "line_number": 487,
           "message": "'_is_safe_ro_git_sub_args' cc 19 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_has_unquoted_ps_grouping",
-          "line_number": 525,
+          "line_number": 521,
           "message": "'_has_unquoted_ps_grouping' cogc 16 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_is_safe_ro_ext_segment",
-          "line_number": 547,
+          "line_number": 543,
           "message": "'_is_safe_ro_ext_segment' cc 19 > 15."
         }
       ]
@@ -3081,9 +3033,9 @@
       ]
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
-      "lines": 668,
-      "bytes": 39022,
-      "sloc_fmt": 538,
+      "lines": 626,
+      "bytes": 36881,
+      "sloc_fmt": 501,
       "max_cogc": 29,
       "max_cc": 35,
       "max_nesting": 4,
@@ -3093,63 +3045,57 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_is_ro_worker_fence_seg",
-          "line_number": 159,
+          "line_number": 136,
           "message": "'_is_ro_worker_fence_seg' cogc 29 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_is_ro_worker_fence_seg",
-          "line_number": 159,
+          "line_number": 136,
           "message": "'_is_ro_worker_fence_seg' cc 35 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_check_leaf_shell_cabina_write",
-          "line_number": 234,
+          "line_number": 211,
           "message": "'_check_leaf_shell_cabina_write' cogc 26 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_check_leaf_shell_cabina_write",
-          "line_number": 234,
+          "line_number": 211,
           "message": "'_check_leaf_shell_cabina_write' cc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_write_target_and_cmd",
-          "line_number": 578,
+          "line_number": 555,
           "message": "'_eval_write_target_and_cmd' params 11 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_check_crit01_or_readonly",
-          "line_number": 596,
+          "line_number": 573,
           "message": "'_check_crit01_or_readonly' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_check_mcp_or_orch_dispatch",
-          "line_number": 601,
+          "line_number": 578,
           "message": "'_check_mcp_or_orch_dispatch' params 9 > 8."
-        },
-        {
-          "rule_id": "CS-MAX-COGC",
-          "symbol_name": "_extract_mcp_night_info",
-          "line_number": 606,
-          "message": "'_extract_mcp_night_info' cogc 18 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_handle_write_gate_inner",
-          "line_number": 625,
+          "line_number": 583,
           "message": "'_handle_write_gate_inner' params 10 > 8."
         }
       ]
     },
     "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
-      "lines": 292,
-      "bytes": 14975,
-      "sloc_fmt": 233,
+      "lines": 291,
+      "bytes": 14934,
+      "sloc_fmt": 232,
       "max_cogc": 22,
       "max_cc": 12,
       "max_nesting": 4,
@@ -3159,7 +3105,7 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_collect_call_expr_targets",
-          "line_number": 197,
+          "line_number": 196,
           "message": "'_collect_call_expr_targets' cogc 22 > 15."
         }
       ]
@@ -3375,9 +3321,9 @@
       ]
     },
     "scripts/_internal/nk_session_bootstrap/handoff_verify.py": {
-      "lines": 442,
-      "bytes": 26402,
-      "sloc_fmt": 333,
+      "lines": 438,
+      "bytes": 26327,
+      "sloc_fmt": 331,
       "max_cogc": 10,
       "max_cc": 11,
       "max_nesting": 3,
@@ -3387,25 +3333,25 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_verify_single_repo",
-          "line_number": 274,
+          "line_number": 270,
           "message": "'_verify_single_repo' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_resolve_session_start",
-          "line_number": 376,
+          "line_number": 372,
           "message": "'_resolve_session_start' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_verify_v2_envelope",
-          "line_number": 409,
+          "line_number": 405,
           "message": "'_verify_v2_envelope' params 10 > 8."
         },
         {
           "rule_id": "CS-CROSS-PKG-PRIVATE",
           "symbol_name": "_parse_ts_ns",
-          "line_number": 417,
+          "line_number": 413,
           "message": "Cross-pkg '_internal.nk_session_handoff.ecosystem_scanner._parse_ts_ns'."
         },
         {
@@ -3417,9 +3363,9 @@
       ]
     },
     "scripts/_internal/nk_session_bootstrap/preflight.py": {
-      "lines": 403,
-      "bytes": 18685,
-      "sloc_fmt": 350,
+      "lines": 401,
+      "bytes": 18585,
+      "sloc_fmt": 348,
       "max_cogc": 20,
       "max_cc": 13,
       "max_nesting": 4,
@@ -3429,19 +3375,19 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_check_report_retention",
-          "line_number": 173,
+          "line_number": 171,
           "message": "'_check_report_retention' cogc 19 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "run_preflight_cli",
-          "line_number": 306,
+          "line_number": 304,
           "message": "'run_preflight_cli' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "run_probe_env_cli",
-          "line_number": 381,
+          "line_number": 379,
           "message": "'run_probe_env_cli' cogc 20 > 15."
         }
       ]
@@ -3501,9 +3447,9 @@
       ]
     },
     "scripts/_internal/nk_session_bootstrap/temp_gc.py": {
-      "lines": 613,
-      "bytes": 31118,
-      "sloc_fmt": 539,
+      "lines": 601,
+      "bytes": 30718,
+      "sloc_fmt": 528,
       "max_cogc": 23,
       "max_cc": 19,
       "max_nesting": 5,
@@ -3513,67 +3459,67 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_gc_diagnostics",
-          "line_number": 106,
+          "line_number": 94,
           "message": "'_gc_diagnostics' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_try_gc_prefix_dir_entry",
-          "line_number": 149,
+          "line_number": 137,
           "message": "'_try_gc_prefix_dir_entry' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_gc_dir_prefixes",
-          "line_number": 169,
+          "line_number": 157,
           "message": "'_gc_dir_prefixes' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_gc_stale_temp_wal_buckets",
-          "line_number": 228,
+          "line_number": 216,
           "message": "'_gc_stale_temp_wal_buckets' cogc 18 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_gc_stale_flat_files",
-          "line_number": 263,
+          "line_number": 251,
           "message": "'_gc_stale_flat_files' cogc 22 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_gc_stale_flat_files",
-          "line_number": 263,
+          "line_number": 251,
           "message": "'_gc_stale_flat_files' cc 18 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_gc_stale_flat_files",
-          "line_number": 263,
+          "line_number": 251,
           "message": "'_gc_stale_flat_files' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_scan_tmp_root_once",
-          "line_number": 335,
+          "line_number": 323,
           "message": "'_scan_tmp_root_once' cogc 23 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_scan_tmp_root_once",
-          "line_number": 335,
+          "line_number": 323,
           "message": "'_scan_tmp_root_once' cc 19 > 15."
         },
         {
           "rule_id": "CS-MAX-NESTING",
           "symbol_name": "_scan_tmp_root_once",
-          "line_number": 335,
+          "line_number": 323,
           "message": "'_scan_tmp_root_once' nesting 5 > 4."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "gc_stale_temp_artifacts",
-          "line_number": 566,
+          "line_number": 554,
           "message": "'gc_stale_temp_artifacts' params 10 > 8."
         }
       ]
@@ -3874,7 +3820,7 @@
     },
     "scripts/_internal/nk_session_handoff/registry_core.py": {
       "lines": 595,
-      "bytes": 39564,
+      "bytes": 39545,
       "sloc_fmt": 522,
       "max_cogc": 18,
       "max_cc": 15,
@@ -4095,9 +4041,9 @@
       ]
     },
     "scripts/_internal/nk_verify_engine/blast_radius.py": {
-      "lines": 280,
-      "bytes": 12100,
-      "sloc_fmt": 233,
+      "lines": 275,
+      "bytes": 11940,
+      "sloc_fmt": 230,
       "max_cogc": 18,
       "max_cc": 14,
       "max_nesting": 4,
@@ -4107,13 +4053,13 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_extract_py_fallback",
-          "line_number": 96,
+          "line_number": 91,
           "message": "'_extract_py_fallback' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_add_caller_edges",
-          "line_number": 147,
+          "line_number": 142,
           "message": "'_add_caller_edges' cogc 18 > 15."
         }
       ]
@@ -4491,9 +4437,9 @@
       ]
     },
     "scripts/_internal/quality_baseline_manager/__init__.py": {
-      "lines": 295,
-      "bytes": 14648,
-      "sloc_fmt": 230,
+      "lines": 288,
+      "bytes": 14231,
+      "sloc_fmt": 226,
       "max_cogc": 20,
       "max_cc": 12,
       "max_nesting": 4,
@@ -4576,7 +4522,7 @@
     },
     "scripts/_internal/quality_baseline_manager/cli.py": {
       "lines": 404,
-      "bytes": 23956,
+      "bytes": 23937,
       "sloc_fmt": 338,
       "max_cogc": 24,
       "max_cc": 20,
@@ -4647,9 +4593,9 @@
       ]
     },
     "scripts/_internal/quality_baseline_manager/ratchet_core.py": {
-      "lines": 575,
-      "bytes": 35790,
-      "sloc_fmt": 477,
+      "lines": 571,
+      "bytes": 35630,
+      "sloc_fmt": 475,
       "max_cogc": 21,
       "max_cc": 28,
       "max_nesting": 3,
@@ -4665,33 +4611,33 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_evaluate_baseline_compliance",
-          "line_number": 301,
+          "line_number": 297,
           "message": "'_evaluate_baseline_compliance' cogc 21 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_evaluate_baseline_compliance",
-          "line_number": 301,
+          "line_number": 297,
           "message": "'_evaluate_baseline_compliance' cc 28 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_write_v2_metric_entry",
-          "line_number": 433,
+          "line_number": 429,
           "message": "'_write_v2_metric_entry' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "recalibrate_baseline",
-          "line_number": 557,
+          "line_number": 553,
           "message": "'recalibrate_baseline' params 11 > 8."
         }
       ]
     },
     "scripts/_internal/quality_baseline_manager/ratchet_helpers.py": {
-      "lines": 654,
-      "bytes": 44389,
-      "sloc_fmt": 531,
+      "lines": 650,
+      "bytes": 44277,
+      "sloc_fmt": 529,
       "max_cogc": 21,
       "max_cc": 15,
       "max_nesting": 3,
@@ -4702,66 +4648,66 @@
           "rule_id": "CS-MAX-BYTES",
           "symbol_name": null,
           "line_number": 1,
-          "message": "44389 B > 42000 (control-plane)."
+          "message": "44277 B > 42000 (control-plane)."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_eval_v5_diff_coverage_bounds",
-          "line_number": 172,
+          "line_number": 168,
           "message": "'_eval_v5_diff_coverage_bounds' cogc 21 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_v3_or_bounded_grid",
-          "line_number": 255,
+          "line_number": 251,
           "message": "'_eval_v3_or_bounded_grid' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_ratchet_or_bounded_grid",
-          "line_number": 273,
+          "line_number": 269,
           "message": "'_eval_ratchet_or_bounded_grid' params 14 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_resolve_reg_direction_and_bound",
-          "line_number": 295,
+          "line_number": 291,
           "message": "'_resolve_reg_direction_and_bound' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_is_bound_violation",
-          "line_number": 320,
+          "line_number": 316,
           "message": "'_is_bound_violation' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_grid_or_bound_regression",
-          "line_number": 333,
+          "line_number": 329,
           "message": "'_eval_grid_or_bound_regression' params 14 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_single_regression",
-          "line_number": 346,
+          "line_number": 342,
           "message": "'_eval_single_regression' params 17 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_compare_metric_regressions",
-          "line_number": 401,
+          "line_number": 397,
           "message": "'_compare_metric_regressions' params 17 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_allows_authorized_ratchet_down",
-          "line_number": 536,
+          "line_number": 532,
           "message": "'_allows_authorized_ratchet_down' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_build_and_apply_recalibration",
-          "line_number": 626,
+          "line_number": 622,
           "message": "'_build_and_apply_recalibration' params 13 > 8."
         }
       ]
@@ -4834,7 +4780,7 @@
     },
     "scripts/_internal/rsi_convergence_engine/eco_audits.py": {
       "lines": 603,
-      "bytes": 35307,
+      "bytes": 35281,
       "sloc_fmt": 492,
       "max_cogc": 11,
       "max_cc": 11,
@@ -5139,9 +5085,9 @@
       ]
     },
     "scripts/_internal/rsi_convergence_engine/report_sanitizers.py": {
-      "lines": 481,
-      "bytes": 25636,
-      "sloc_fmt": 381,
+      "lines": 472,
+      "bytes": 25216,
+      "sloc_fmt": 376,
       "max_cogc": 10,
       "max_cc": 12,
       "max_nesting": 3,
@@ -5151,19 +5097,19 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "read_cached_probe_result",
-          "line_number": 372,
+          "line_number": 363,
           "message": "'read_cached_probe_result' params 11 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "write_cached_probe_result",
-          "line_number": 395,
+          "line_number": 386,
           "message": "'write_cached_probe_result' params 12 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "cached_bundle_test_measure",
-          "line_number": 431,
+          "line_number": 422,
           "message": "'cached_bundle_test_measure' params 14 > 8."
         }
       ]
@@ -5427,9 +5373,9 @@
       ]
     },
     "scripts/_internal/tensor_rsi/materializer.py": {
-      "lines": 550,
-      "bytes": 24898,
-      "sloc_fmt": 456,
+      "lines": 549,
+      "bytes": 24875,
+      "sloc_fmt": 455,
       "max_cogc": 16,
       "max_cc": 15,
       "max_nesting": 3,
@@ -5439,19 +5385,19 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_eval_with_rollback",
-          "line_number": 195,
+          "line_number": 194,
           "message": "'_eval_with_rollback' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_copy_stg_to_nvme_eval",
-          "line_number": 214,
+          "line_number": 213,
           "message": "'_copy_stg_to_nvme_eval' cogc 16 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "write_active_session",
-          "line_number": 430,
+          "line_number": 429,
           "message": "'write_active_session' params 10 > 8."
         }
       ]
@@ -5488,7 +5434,7 @@
     },
     "scripts/_internal/tensor_rsi/schemas.py": {
       "lines": 686,
-      "bytes": 40642,
+      "bytes": 40632,
       "sloc_fmt": 605,
       "max_cogc": 35,
       "max_cc": 32,
@@ -5631,9 +5577,9 @@
       ]
     },
     "scripts/_internal/win32_2pc_engine/guards_ratchet.py": {
-      "lines": 379,
-      "bytes": 20994,
-      "sloc_fmt": 312,
+      "lines": 355,
+      "bytes": 20006,
+      "sloc_fmt": 296,
       "max_cogc": 29,
       "max_cc": 24,
       "max_nesting": 3,
@@ -5643,49 +5589,49 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_verify_quality_baseline_ratchet",
-          "line_number": 157,
+          "line_number": 155,
           "message": "'_verify_quality_baseline_ratchet' cogc 29 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_verify_quality_baseline_ratchet",
-          "line_number": 157,
+          "line_number": 155,
           "message": "'_verify_quality_baseline_ratchet' cc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_scan_staging_canonical",
-          "line_number": 215,
+          "line_number": 213,
           "message": "'_scan_staging_canonical' cogc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_scan_staging_canonical._walk_dir",
-          "line_number": 220,
+          "line_number": 218,
           "message": "'_scan_staging_canonical._walk_dir' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_scan_staging_canonical._walk_dir",
-          "line_number": 220,
+          "line_number": 218,
           "message": "'_scan_staging_canonical._walk_dir' cc 18 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_enforce_batch_baseline_ratchet",
-          "line_number": 347,
+          "line_number": 323,
           "message": "'_enforce_batch_baseline_ratchet' params 9 > 8."
         },
         {
           "rule_id": "CS-CROSS-PKG-PRIVATE",
           "symbol_name": "_evaluate_baseline_compliance",
-          "line_number": 161,
+          "line_number": 159,
           "message": "Cross-pkg 'quality_baseline_manager._evaluate_baseline_compliance'."
         },
         {
           "rule_id": "CS-CROSS-PKG-PRIVATE",
           "symbol_name": "_verify_oracle_lock_coherence",
-          "line_number": 161,
+          "line_number": 159,
           "message": "Cross-pkg 'quality_baseline_manager._verify_oracle_lock_coherence'."
         }
       ]
@@ -5763,9 +5709,9 @@
       ]
     },
     "scripts/_internal/win32_2pc_engine/lock_refreeze.py": {
-      "lines": 747,
+      "lines": 743,
       "bytes": 40585,
-      "sloc_fmt": 614,
+      "sloc_fmt": 600,
       "max_cogc": 15,
       "max_cc": 14,
       "max_nesting": 4,
@@ -5781,7 +5727,7 @@
         {
           "rule_id": "CS-CROSS-PKG-PRIVATE",
           "symbol_name": "_hash_target_files",
-          "line_number": 38,
+          "line_number": 33,
           "message": "Cross-pkg '_internal.nk_transcript_tools.oracle_and_grounding._hash_target_files'."
         }
       ]
@@ -5884,7 +5830,7 @@
     },
     "scripts/_internal/win32_2pc_engine/sublane_consolidator.py": {
       "lines": 607,
-      "bytes": 38411,
+      "bytes": 38384,
       "sloc_fmt": 521,
       "max_cogc": 17,
       "max_cc": 15,
@@ -5991,9 +5937,9 @@
       ]
     },
     "scripts/_internal/win32_2pc_engine/tier_classifier.py": {
-      "lines": 677,
-      "bytes": 35144,
-      "sloc_fmt": 567,
+      "lines": 669,
+      "bytes": 34769,
+      "sloc_fmt": 563,
       "max_cogc": 35,
       "max_cc": 27,
       "max_nesting": 4,
@@ -6021,31 +5967,31 @@
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_enqueue_refs",
-          "line_number": 356,
+          "line_number": 353,
           "message": "'_enqueue_refs' params 10 > 8."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_inv_touches_tcb",
-          "line_number": 536,
+          "line_number": 528,
           "message": "'_inv_touches_tcb' cogc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_inv_touches_tcb",
-          "line_number": 536,
+          "line_number": 528,
           "message": "'_inv_touches_tcb' cc 27 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_classify_decisions_md_tier",
-          "line_number": 562,
+          "line_number": 554,
           "message": "'_classify_decisions_md_tier' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_classify_decisions_md_tier",
-          "line_number": 562,
+          "line_number": 554,
           "message": "'_classify_decisions_md_tier' cc 23 > 15."
         }
       ]
@@ -6075,9 +6021,9 @@
       ]
     },
     "scripts/builder_mutation_gate.py": {
-      "lines": 370,
-      "bytes": 19453,
-      "sloc_fmt": 297,
+      "lines": 369,
+      "bytes": 19443,
+      "sloc_fmt": 296,
       "max_cogc": 17,
       "max_cc": 10,
       "max_nesting": 3,
@@ -6087,19 +6033,19 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_discover_fallback_tests",
-          "line_number": 189,
+          "line_number": 188,
           "message": "'_discover_fallback_tests' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_build_diff_status_report",
-          "line_number": 224,
+          "line_number": 223,
           "message": "'_build_diff_status_report' params 9 > 8."
         },
         {
           "rule_id": "CS-MAX-PARAMS",
           "symbol_name": "_collect_diff_target_reports",
-          "line_number": 306,
+          "line_number": 305,
           "message": "'_collect_diff_target_reports' params 9 > 8."
         }
       ]
@@ -6129,9 +6075,9 @@
       ]
     },
     "scripts/nk_hook_gate.py": {
-      "lines": 538,
-      "bytes": 31104,
-      "sloc_fmt": 456,
+      "lines": 508,
+      "bytes": 29079,
+      "sloc_fmt": 431,
       "max_cogc": 29,
       "max_cc": 31,
       "max_nesting": 4,
@@ -6141,37 +6087,37 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_inline_has_active_worker_fence",
-          "line_number": 359,
+          "line_number": 329,
           "message": "'_inline_has_active_worker_fence' cogc 29 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_inline_has_active_worker_fence",
-          "line_number": 359,
+          "line_number": 329,
           "message": "'_inline_has_active_worker_fence' cc 27 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_try_inline_staging_write",
-          "line_number": 442,
+          "line_number": 412,
           "message": "'_try_inline_staging_write' cogc 17 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_try_inline_staging_write",
-          "line_number": 442,
+          "line_number": 412,
           "message": "'_try_inline_staging_write' cc 31 > 15."
         },
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "_try_inline_post_tool_use",
-          "line_number": 469,
+          "line_number": 439,
           "message": "'_try_inline_post_tool_use' cogc 25 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_try_inline_post_tool_use",
-          "line_number": 469,
+          "line_number": 439,
           "message": "'_try_inline_post_tool_use' cc 26 > 15."
         },
         {
@@ -6465,9 +6411,9 @@
       ]
     },
     "scripts/platform_runner.py": {
-      "lines": 283,
-      "bytes": 11691,
-      "sloc_fmt": 228,
+      "lines": 279,
+      "bytes": 11594,
+      "sloc_fmt": 226,
       "max_cogc": 24,
       "max_cc": 18,
       "max_nesting": 4,
@@ -6477,20 +6423,14 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "safe_subprocess_run",
-          "line_number": 139,
+          "line_number": 135,
           "message": "'safe_subprocess_run' cogc 24 > 15."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "safe_subprocess_run",
-          "line_number": 139,
+          "line_number": 135,
           "message": "'safe_subprocess_run' cc 18 > 15."
-        },
-        {
-          "rule_id": "CS-CROSS-PKG-PRIVATE",
-          "symbol_name": "_evict_prod_nkc",
-          "line_number": 21,
-          "message": "Cross-pkg '_boot._evict_prod_nkc'."
         }
       ]
     },
@@ -6567,9 +6507,9 @@
       ]
     },
     "scripts/schemas/__init__.py": {
-      "lines": 204,
-      "bytes": 11217,
-      "sloc_fmt": 159,
+      "lines": 198,
+      "bytes": 10307,
+      "sloc_fmt": 153,
       "max_cogc": 7,
       "max_cc": 7,
       "max_nesting": 2,
@@ -6585,9 +6525,9 @@
       ]
     },
     "tests/conftest.py": {
-      "lines": 640,
-      "bytes": 24288,
-      "sloc_fmt": 523,
+      "lines": 639,
+      "bytes": 24193,
+      "sloc_fmt": 522,
       "max_cogc": 32,
       "max_cc": 21,
       "max_nesting": 4,
@@ -6615,14 +6555,14 @@
         {
           "rule_id": "CS-MAX-COGC",
           "symbol_name": "isolated_nk_ws_factory",
-          "line_number": 605,
+          "line_number": 604,
           "message": "'isolated_nk_ws_factory' cogc 19 > 15."
         }
       ]
     },
     "tests/fakes/sovereign_fakes.py": {
       "lines": 480,
-      "bytes": 15209,
+      "bytes": 15192,
       "sloc_fmt": 354,
       "max_cogc": 3,
       "max_cc": 4,
@@ -6657,9 +6597,9 @@
       ]
     },
     "tests/test_hook_hardening_fast.py": {
-      "lines": 157,
-      "bytes": 9645,
-      "sloc_fmt": 126,
+      "lines": 155,
+      "bytes": 9630,
+      "sloc_fmt": 125,
       "max_cogc": 9,
       "max_cc": 21,
       "max_nesting": 1,
@@ -6669,15 +6609,15 @@
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "test_shell_git_sort_and_env_guards",
-          "line_number": 106,
+          "line_number": 104,
           "message": "'test_shell_git_sort_and_env_guards' cc 21 > 15."
         }
       ]
     },
     "tests/test_janitor_cli_fast.py": {
-      "lines": 65,
-      "bytes": 3739,
-      "sloc_fmt": 55,
+      "lines": 64,
+      "bytes": 3660,
+      "sloc_fmt": 54,
       "max_cogc": 2,
       "max_cc": 10,
       "max_nesting": 1,
@@ -6687,15 +6627,15 @@
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w55_janitor_restore_confinement_ttl_gc_and_combined_runner",
-          "line_number": 14,
+          "line_number": 13,
           "message": "Forbidden 'test_w55_janitor_restore_confinement_ttl_gc_and_combined_runner'."
         }
       ]
     },
     "tests/test_janitor_gc_fast.py": {
-      "lines": 394,
-      "bytes": 23598,
-      "sloc_fmt": 312,
+      "lines": 392,
+      "bytes": 23175,
+      "sloc_fmt": 310,
       "max_cogc": 15,
       "max_cc": 17,
       "max_nesting": 1,
@@ -6705,85 +6645,85 @@
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_quarantine_and_restore",
-          "line_number": 92,
+          "line_number": 90,
           "message": "Forbidden 'test_w4_janitor_quarantine_and_restore'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_tamper_fail_closed_and_purge_guards",
-          "line_number": 127,
+          "line_number": 125,
           "message": "Forbidden 'test_w4_janitor_tamper_fail_closed_and_purge_guards'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_ls_chat_archival_protections",
-          "line_number": 158,
+          "line_number": 156,
           "message": "Forbidden 'test_w4_janitor_ls_chat_archival_protections'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_degraded_ls_fallback",
-          "line_number": 189,
+          "line_number": 187,
           "message": "Forbidden 'test_w4_janitor_degraded_ls_fallback'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_cli_safety_locks_ads_online_and_external",
-          "line_number": 199,
+          "line_number": 197,
           "message": "Forbidden 'test_w4_janitor_cli_safety_locks_ads_online_and_external'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_temp_gc_prefixes_cabina_ports_and_capsule",
-          "line_number": 228,
+          "line_number": 226,
           "message": "Forbidden 'test_w4_temp_gc_prefixes_cabina_ports_and_capsule'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_oracle_lock_tests_only",
-          "line_number": 260,
+          "line_number": 258,
           "message": "Forbidden 'test_w4_oracle_lock_tests_only'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_ci_single_run_coverage",
-          "line_number": 268,
+          "line_number": 266,
           "message": "Forbidden 'test_w4_ci_single_run_coverage'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_cli_main_quarantine_restore_purge_paths",
-          "line_number": 277,
+          "line_number": 275,
           "message": "Forbidden 'test_w4_janitor_cli_main_quarantine_restore_purge_paths'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_helpers_ts_skip_and_sweep_fallback",
-          "line_number": 294,
+          "line_number": 292,
           "message": "Forbidden 'test_w4_janitor_helpers_ts_skip_and_sweep_fallback'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_temp_gc_periodic_ttl_clamp_and_skipped_locked",
-          "line_number": 306,
+          "line_number": 304,
           "message": "Forbidden 'test_w4_temp_gc_periodic_ttl_clamp_and_skipped_locked'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_move_retry_scan_git_corrupt_cabina_and_hygiene_due",
-          "line_number": 324,
+          "line_number": 322,
           "message": "Forbidden 'test_w4_janitor_move_retry_scan_git_corrupt_cabina_and_hygiene_due'."
         },
         {
           "rule_id": "CS-FORBID-TEST-NAME",
           "symbol_name": "test_w4_janitor_deferred_probes_git_skip_and_purge_corrupt",
-          "line_number": 369,
+          "line_number": 367,
           "message": "Forbidden 'test_w4_janitor_deferred_probes_git_skip_and_purge_corrupt'."
         },
         {
           "rule_id": "CS-MAX-CC",
           "symbol_name": "_start_mock_ls._H.do_POST",
-          "line_number": 52,
+          "line_number": 50,
           "message": "'_start_mock_ls._H.do_POST' cc 17 > 15."
         }
       ]

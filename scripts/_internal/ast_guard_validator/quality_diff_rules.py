@@ -11,29 +11,15 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.ast_guard_validator.anti_goodhart_rules import (
-    MAX_TEST_MONKEYPATCH_SETATTR, _collect_fixture_nodes, _iter_used_fixture_keys, _seq_expr_len,
-    collect_anti_goodhart_violations, collect_l1_prod_modules as _collect_l1_prod_modules,
-    compute_helper_return_seq_len, count_effective_loc, count_transitive_patch_ops,
-    find_forbidden_constructs as _find_forbidden_constructs, helper_raises_assertion_error,
-    is_private_helper_fn as _is_private_helper_fn, is_pytest_fixture as _is_pytest_fixture,
+    _collect_fixture_nodes, _iter_used_fixture_keys, collect_anti_goodhart_violations,
+    find_forbidden_constructs as _find_forbidden_constructs,
+    is_private_helper_fn as _is_private_helper_fn,
     match_spec_mock_name as _match_spec_mock_name,
 )
 
 _NESTED_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
-MAX_TEST_CONTROL_CC = 5
-MAX_TEST_NESTING = 2
-MAX_TEST_EFF_LOC = 60
-MAX_TEST_UNPACKED_ASSERTS = 15
-MAX_TEST_HELPER_COMB_LOC = 80
-MAX_TEST_HELPER_COMB_ASSERTS = 18
-MAX_L1_PROD_FANOUT = 3
-MAX_PARAMETRIZE_CASES = 8
-
-HelperInfo = Tuple[int, int, Set[str], Set[str], int, bool]
-
 _CANONICAL_GRID_FILE_RE = re.compile(r"^test_g[0-6](?:_p0)?_(?:fast|integration|stress)\.py$")
-_CONTROL_BRANCH_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp)
 _SPEC_KW_ARGS = frozenset({"spec", "spec_set", "autospec"})
 _HOST_COUPLE_TOKENS = (".gemini/antigravity", "antigravity/brain")
 _HOST_COUPLE_EXEMPT_SEGS = ("/nk_hook_gate/", "/tests/", "/host_adapter.py", "/quality_diff_rules.py")
@@ -272,88 +258,20 @@ def is_test_suite_file(target_file: str) -> bool:
     parts = [p for p in norm.split("/") if p]
     base = parts[-1] if parts else ""
     return base.startswith("test_") and base.endswith(".py") and ("tests" in parts or is_canonical_grid_test_path(target_file))
-def _is_raises_or_warns_with(node: ast.With | ast.AsyncWith) -> bool:
-    for item in node.items:
-        if isinstance(ctx := item.context_expr, ast.Call):
-            fn = ctx.func
-            name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
-            if name in ("raises", "warns", "does_not_raise"):
-                return True
-    return False
 
 
-def compute_test_control_cc(fn_node: ast.AST) -> int:
-    """CC di controllo pura escludendo ast.Assert e with pytest.raises/warns."""
-    cc, stack = 1, list(getattr(fn_node, "body", []))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, _CONTROL_BRANCH_TYPES) or (isinstance(node, (ast.With, ast.AsyncWith)) and not _is_raises_or_warns_with(node)) or type(node).__name__ == "match_case":
-            cc += 1
-        elif isinstance(node, ast.BoolOp):
-            cc += max(0, len(node.values) - 1)
-        elif isinstance(node, ast.comprehension):
-            cc += 1 + len(node.ifs)
-        stack.extend(ast.iter_child_nodes(node))
-    return cc
-
-
-def _count_assert_elements(test_expr: ast.AST) -> int:
-    """Srotola confronti di tuple/liste/dict annidati assert (a, b) == (1, 2) contando ogni singolo elemento."""
-    if isinstance(test_expr, ast.Compare) and isinstance(test_expr.left, (ast.Tuple, ast.List, ast.Dict)):
-        return max(1, _seq_expr_len(test_expr.left))
-    if isinstance(test_expr, ast.BoolOp) and isinstance(test_expr.op, ast.And):
-        return sum(_count_assert_elements(v) for v in test_expr.values)
-    return 1
-
-
-def count_unpacked_logical_asserts(fn_node: ast.AST) -> int:
-    """Conta le asserzioni logiche srotolando tuple-packing e pytest.raises/warns."""
-    total = 0
-    for node in ast.walk(fn_node):
-        if isinstance(node, ast.Assert):
-            total += _count_assert_elements(node.test)
-        elif isinstance(node, (ast.With, ast.AsyncWith)) and _is_raises_or_warns_with(node):
-            total += 1
-    return total
-
-
-def _count_parametrize_cases(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
-    """Stima il prodotto cartesiano di @pytest.mark.parametrize su una test function."""
-    cases = 1
-    for dec in fn_node.decorator_list:
-        if not isinstance(dec, ast.Call):
-            continue
-        fn = dec.func
-        attr = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
-        if attr == "parametrize" and len(dec.args) >= 2 and isinstance(dec.args[1], (ast.List, ast.Tuple, ast.Set)):
-            cases *= max(1, len(dec.args[1].elts))
-    return cases
-
-
-def _find_called_local_helpers(fn_node: ast.AST, local_names: Set[str] | Dict[str, HelperInfo]) -> Set[str]:
+def _find_called_local_helpers(fn_node: ast.AST, local_names: Set[str] | Dict[str, Set[str]]) -> Set[str]:
     return {node.func.id for node in ast.walk(fn_node) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in local_names}
 
 
-def _collect_local_helpers(tree: ast.AST, source_lines: Sequence[str]) -> Dict[str, HelperInfo]:
-    """Indicizza gli helper privati a livello modulo (esclusi dunder e @pytest.fixture)."""
+def _collect_local_helpers(tree: ast.AST) -> Dict[str, Set[str]]:
+    """Indicizza gli helper privati a livello modulo mappando ogni helper agli helper locali chiamati."""
     raw_nodes = {node.name: node for node in getattr(tree, "body", ()) if _is_private_helper_fn(node)}
     raw_names = set(raw_nodes)
-    return {
-        name: (
-            count_effective_loc(fn_node, source_lines),
-            count_unpacked_logical_asserts(fn_node),
-            _collect_l1_prod_modules(fn_node),
-            _find_called_local_helpers(fn_node, raw_names),
-            compute_helper_return_seq_len(fn_node)[0],
-            helper_raises_assertion_error(fn_node),
-        )
-        for name, fn_node in raw_nodes.items()
-    }
+    return {name: _find_called_local_helpers(fn_node, raw_names) for name, fn_node in raw_nodes.items()}
 
 
-def _collect_transitive_helpers(initial_calls: Set[str], helpers: Dict[str, HelperInfo]) -> Set[str]:
+def _collect_transitive_helpers(initial_calls: Set[str], helpers: Dict[str, Set[str]]) -> Set[str]:
     """Chiusura transitiva BFS cycle-safe sugli helper privati chiamati."""
     visited: Set[str] = set()
     queue: Deque[str] = deque(h for h in initial_calls if h in helpers)
@@ -361,7 +279,7 @@ def _collect_transitive_helpers(initial_calls: Set[str], helpers: Dict[str, Help
         if (cur := queue.popleft()) in visited:
             continue
         visited.add(cur)
-        for nxt in helpers[cur][3]:
+        for nxt in helpers[cur]:
             if nxt in helpers and nxt not in visited:
                 queue.append(nxt)
     return visited
@@ -382,55 +300,11 @@ def _check_test_mock_and_monkeypatch(
     return viols
 
 
-def _append_basic_test_viols(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, lines: Sequence[str], sym: str, ln: int,
-) -> Tuple[List[QualityDiffViolation], int, int]:
-    ctrl_cc, nest, loc = compute_test_control_cc(node), compute_max_nesting(node), count_effective_loc(node, lines)
-    asserts, cases = count_unpacked_logical_asserts(node), _count_parametrize_cases(node)
-    checks = (
-        (ctrl_cc > MAX_TEST_CONTROL_CC, "QD-TEST-CONTROL-CC", f"Test '{sym}' control CC {ctrl_cc} > {MAX_TEST_CONTROL_CC}."),
-        (nest > MAX_TEST_NESTING, "QD-TEST-NESTING", f"Test '{sym}' nesting {nest} > {MAX_TEST_NESTING}."),
-        (loc > MAX_TEST_EFF_LOC, "QD-TEST-EFF-LOC", f"Test '{sym}' effective LOC {loc} > {MAX_TEST_EFF_LOC}."),
-        (asserts > MAX_TEST_UNPACKED_ASSERTS, "QD-TEST-ASSERT-BUDGET", f"Test '{sym}' unpacked logical asserts {asserts} > {MAX_TEST_UNPACKED_ASSERTS}."),
-        (cases > MAX_PARAMETRIZE_CASES, "QD-TEST-PARAM-LIMIT", f"Test '{sym}' parametrize cases {cases} > {MAX_PARAMETRIZE_CASES}."),
-    )
-    viols = [QualityDiffViolation(rule_id=rid, file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=msg) for hit, rid, msg in checks if hit]
-    return viols, loc, asserts
-
-
-def _is_tiny_pure_setup_helper(info: HelperInfo, patch_ops: int) -> bool:
-    eff_loc, asserts, _mods, _calls, ret_seq_len, raises_ae = info
-    return eff_loc <= 10 and asserts == 0 and patch_ops == 0 and ret_seq_len <= 2 and not raises_ae
-
-
-def _check_transitive_budget_and_fanout(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, sym: str, ln: int,
-    loc: int, asserts: int, helpers: Dict[str, HelperInfo], patch_helpers: Dict[str, int],
-) -> List[QualityDiffViolation]:
-    viols: List[QualityDiffViolation] = []
-    trans_h = _collect_transitive_helpers(_find_called_local_helpers(node, helpers), helpers)
-    budget_h = [h for h in trans_h if not _is_tiny_pure_setup_helper(helpers[h], patch_helpers.get(h, 0))]
-    comb_loc = loc + sum(helpers[h][0] for h in budget_h)
-    comb_as = asserts + sum(helpers[h][1] + helpers[h][4] for h in budget_h)
-    if comb_loc > MAX_TEST_HELPER_COMB_LOC or comb_as > MAX_TEST_HELPER_COMB_ASSERTS:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-HELPER-BUDGET", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' transitive helper budget exceeded (LOC={comb_loc}/{MAX_TEST_HELPER_COMB_LOC}, asserts={comb_as}/{MAX_TEST_HELPER_COMB_ASSERTS})."))
-    if not norm_t.endswith("_fast.py"):
-        return viols
-    fn_mods = _collect_l1_prod_modules(node)
-    for h in trans_h:
-        fn_mods.update(helpers[h][2])
-    if len(fn_mods) > MAX_L1_PROD_FANOUT:
-        viols.append(QualityDiffViolation(rule_id="QD-TEST-FANOUT-L1", file_path=target_file, symbol_name=sym, line_number=ln, severity="MEDIUM", message=f"Test '{sym}' transitive prod module fan-out {len(fn_mods)} > {MAX_L1_PROD_FANOUT}."))
-    return viols
-
-
 def _evaluate_single_test_fn(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, norm_t: str, lines: Sequence[str],
-    helpers: Dict[str, HelperInfo], patch_helpers: Dict[str, int], symbol_label: Optional[str] = None,
+    node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, symbol_label: Optional[str] = None,
 ) -> List[QualityDiffViolation]:
-    # LeanCore v5.1: disable the 11 test-shattering fission rules (LOC/assert/parametrize/fanout/CC/helper);
+    # LeanCore v5.1: disable test-shattering fission rules;
     # keep real anti-cheat guards (tautological/zero asserts, mock-no-spec, forbidden skip/xfail).
-    _ = norm_t, lines, helpers, patch_helpers
     ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
     viols = _check_test_mock_and_monkeypatch(node, target_file, sym, ln)
     for bad_ln, bad_name in _find_forbidden_constructs(node):
@@ -471,7 +345,7 @@ def _collect_test_targets(tree: ast.AST) -> List[Tuple[ast.FunctionDef | ast.Asy
 
 
 def _build_helper_callers_map(
-    tree: ast.AST, helpers: Dict[str, HelperInfo],
+    tree: ast.AST, helpers: Dict[str, Set[str]],
 ) -> Dict[str, Set[str]]:
     fixtures = _collect_fixture_nodes(tree)
     fix_keys = set(fixtures.keys())
@@ -512,9 +386,8 @@ def check_test_file_anti_megatest(
 ) -> List[QualityDiffViolation]:
     """Applica le regole AST Anti-Megatest e Anti-Goodhart su funzioni test_* e classi Test*."""
     norm_t = str(target_file).replace("\\", "/")
-    short_t, lines = _normalize_exemption_target(norm_t), source_code.splitlines()
-    helpers = _collect_local_helpers(tree, lines)
-    patch_helpers = count_transitive_patch_ops(tree).get("patch_helpers", {})
+    short_t = _normalize_exemption_target(norm_t)
+    helpers = _collect_local_helpers(tree)
     test_targets = _collect_test_targets(tree)
     exempt_syms = {
         sym for fn_node, sym_label in test_targets
@@ -524,7 +397,7 @@ def check_test_file_anti_megatest(
         v
         for fn_node, sym_label in test_targets
         if (sym := sym_label if sym_label is not None else fn_node.name) not in exempt_syms
-        for v in (_evaluate_external_app_test_fn(fn_node, target_file, sym_label) if external_app else _evaluate_single_test_fn(fn_node, target_file, norm_t, lines, helpers, patch_helpers, sym_label))
+        for v in (_evaluate_external_app_test_fn(fn_node, target_file, sym_label) if external_app else _evaluate_single_test_fn(fn_node, target_file, sym_label))
     ]
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
     seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}

@@ -132,7 +132,6 @@ from _hook_inline_helpers import (  # noqa: E402
     _is_valid_inline_cid,
     _json_depth_ok,
     _parse_inline_json_dict,
-    try_inline_stop_idle as _helper_try_inline_stop_idle,
 )
 
 
@@ -312,35 +311,6 @@ def _try_inline_ro_only(tokens: list[str]) -> Optional[int]:
         return _inline_abort(raw_stdin)
     print('{"decision": "allow"}' if cli_meta[0] else '{"allowed": true}')
     return 0
-
-def _parse_preinv_idle_flags(tokens: list[str]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    res = _scan_cli_flags(tokens, ("--conversation-id", "--transcript", "--event"), start=1)
-    vals = res[0] if res is not None else {}
-    return vals.get("--conversation-id"), vals.get("--transcript"), vals.get("--event")
-
-def _should_idle_exit_preinv(raw_stdin: str, conv_id: Optional[str], transcript: Optional[str], event: Optional[str]) -> bool:
-    if (p_dict := _parse_inline_json_dict(raw_stdin)) is None:
-        return False
-    eff_ev = event or str(p_dict.get("hookEventName") or p_dict.get("hook_event_name") or "PreInvocation")
-    exp_cid = next((str(c) for c in (conv_id, p_dict.get("conversationId"), p_dict.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), None)
-    raw_tp = transcript or p_dict.get("transcriptPath") or p_dict.get("transcript_path")
-    has_tp = isinstance(raw_tp, str) and bool(raw_tp.strip())
-    return eff_ev not in ("PreInvocation", "PostInvocation") or (not has_tp and (exp_cid is None or exp_cid.startswith("default_")))
-
-def _try_inline_preinvocation_idle(tokens: list[str]) -> Optional[int]:
-    """Zero-import fast-exit idle per pre-invocation senza transcript ne conv_id attivo."""
-    if not tokens or tokens[0] != "pre-invocation" or "-h" in tokens or "--help" in tokens or os.environ.get("NK_HOOK_DEBUG", "").strip() or (raw_stdin := _inline_read_stdin_raw()) is None:
-        return None
-    if _scan_cli_flags(tokens, ("--conversation-id", "--transcript", "--event"), start=1) is None:
-        return _inline_abort(raw_stdin)
-    conv_id, transcript, event = _parse_preinv_idle_flags(tokens)
-    if _should_idle_exit_preinv(raw_stdin, conv_id, transcript, event):
-        print("{}")
-        return 0
-    return _inline_abort(raw_stdin)
-
-def _try_inline_stop_idle(tokens: list[str]) -> Optional[int]:
-    return _helper_try_inline_stop_idle(tokens, _scan_cli_flags, _PROD_SCRIPTS_DIR)
 
 def _inline_stop_cid(cid_arg: Optional[str], pay: Dict[str, Any], prod_scripts_dir: Optional[str] = None) -> Tuple[str, bool]:
     return _helper_stop_cid(cid_arg, pay, _PROD_SCRIPTS_DIR if prod_scripts_dir is None else prod_scripts_dir)

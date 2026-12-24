@@ -7,7 +7,7 @@ import copy, hmac, json, os, time
 import math as _math
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, TypeVar, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple, TypeVar, Union
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 

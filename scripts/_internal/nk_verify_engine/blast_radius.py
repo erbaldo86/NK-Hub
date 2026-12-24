@@ -67,11 +67,6 @@ def _walk_sources_checked(root: Path, max_files: int = 600) -> Tuple[Dict[str, P
     return out, False
 
 
-def _walk_sources(root: Path, max_files: int = 600) -> Dict[str, Path]:
-    out, _truncated = _walk_sources_checked(root, max_files=max_files)
-    return out
-
-
 def _extract_py_mapper(rel: str, content: str) -> Tuple[Set[str], Set[str], Set[str]]:
     from _internal.ast_repo_mapper import SymbolType
     from _internal.ast_repo_mapper.symbol_extractor import SymbolExtractor

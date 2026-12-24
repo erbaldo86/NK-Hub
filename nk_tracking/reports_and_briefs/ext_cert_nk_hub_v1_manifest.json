@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0.0",
+  "artifact_name": "ext_cert_nk_hub_v1",
+  "archived_from": "nk_tracking/reports_and_briefs/audits/ext_cert_nk_hub_v1/",
+  "archive_path": "C:\\Antigravity\\_Archivio_Progetti\\NK_Hub_ext_cert_nk_hub_v1_archive_2026-12-24\\",
+  "archived_at_utc": "2026-12-24T19:45:00Z",
+  "root_sha256": "28c29c18fbf921cec962970c6ae02f25ba22e6829ea36b4919ceca8581d36069",
+  "disk_file_count": 165,
+  "disk_total_bytes": 35409277,
+  "git_tracked_file_count": 129,
+  "git_tracked_total_bytes": 11009446,
+  "full_per_file_index_in_archive": "ARCHIVE_SHA256_INDEX.json",
+  "categories": {
+    "AUDIT_L2_L3_REPORT.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 44486,
+      "sha256": "e072a91f9c50869c2fa5d35c251f6ba0c2c14908018e4ba1dbbbfa4a2d3bb893"
+    },
+    "CABINA_HANDOFF.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 7340,
+      "sha256": "88c0f50c0602001c03aef6e870c740690306204deceec28371de09c29334fa71"
+    },
+    "E2E_TEAMWORK_REPORT.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 5955,
+      "sha256": "84fb6d3b714de1b6bbda4a2335b063f0d9cb5a222ab9ce44eeb05d502231ea73"
+    },
+    "FINDINGS_LEDGER.json": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 208561,
+      "sha256": "27fdf34b24b692c83b78a5435e7b0bf2235b1155886fa52a9d391f874b26548e"
+    },
+    "MASTER_STATE.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 3538,
+      "sha256": "d76ce905e09bc60d46fbcae36da6b84971cdd7726acb11b7076b79a35ac74fd3"
+    },
+    "MORNING_CERTIFICATION_REPORT.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 22837,
+      "sha256": "6254602a8fb893747edcce11d347c7cdd782973c4302a315480c136a80818091"
+    },
+    "REMEDIATION_LOG.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 5041,
+      "sha256": "50c01e7d051b2914529514eda4020064271dd2d46b90810787b34c2a6762e02c"
+    },
+    "REMEDIATION_PLAN.md": {
+      "disk_file_count": 1,
+      "git_tracked_file_count": 1,
+      "total_bytes": 17385,
+      "sha256": "07afec5737ad1c21b199bfe7c1560dafca191a3131d33e1ddf0dafd4f3b7d673"
+    },
+    "e2e_copilot": {
+      "disk_file_count": 17,
+      "git_tracked_file_count": 15,
+      "total_bytes": 5197206,
+      "sha256": "5df389cc150a9004ed8fa7d30fbdf4a0f10382447ad0573282b04b799543266b"
+    },
+    "final_cert": {
+      "disk_file_count": 19,
+      "git_tracked_file_count": 19,
+      "total_bytes": 489205,
+      "sha256": "ecac5a525ec4f202b449b27b5731125cc970ae94d5589c79b4c8b53566ef4b4e"
+    },
+    "raw_phase1": {
+      "disk_file_count": 16,
+      "git_tracked_file_count": 2,
+      "total_bytes": 24864238,
+      "sha256": "0cbe5c808aea3a0bec277241d3a3f34664d8c211698b822c010f44a4ad709964"
+    },
+    "raw_phase2": {
+      "disk_file_count": 12,
+      "git_tracked_file_count": 12,
+      "total_bytes": 457723,
+      "sha256": "58f85a79ad58fd4e612ef326f6baea11ff3d65073f4f83d6d7af789f1da2a100"
+    },
+    "raw_phase3": {
+      "disk_file_count": 3,
+      "git_tracked_file_count": 3,
+      "total_bytes": 51512,
+      "sha256": "b9e616b1b4d56bca8fce174a727b7ca7904188f8dd643b31871ebd9b592d586c"
+    },
+    "raw_phase4": {
+      "disk_file_count": 23,
+      "git_tracked_file_count": 5,
+      "total_bytes": 1277009,
+      "sha256": "6825724857f1e9e48aeb4a23f340208b1a92b146e299968162f42c89de639759"
+    },
+    "rsi_rounds": {
+      "disk_file_count": 67,
+      "git_tracked_file_count": 65,
+      "total_bytes": 2757241,
+      "sha256": "76754dc4ca35d98ae567374fc275a75f87aa36a25eba32926bbb4e193d7be376"
+    }
+  }
+}

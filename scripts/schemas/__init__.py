@@ -164,20 +164,16 @@ def __dir__() -> List[str]:
 
 
 from .nk_ipc_contracts import (  # noqa: E402
-    AutonomousQueueEnvelopeV1, AutonomousQueueStateV1, AutonomousQueueStateV2, BrokerPromotionRequestV1, ExecutionModeLiteral,
-    FaultCandidate, IPCPointerReturn, MetaPromptFSMStateLiteral, MetaPromptGateContract,
-    MetaPromptGateModeLiteral, OchiaiDiagnosticPayload, QueuedJobV2, ReportSignatureV1,
-    RoutingIntentContract, RSIDefectVector, RSIIterationRecord, RSISessionReport, SessionAuthGrantV1,
-    SovereignMCPReceiptV1, TierClassificationResultV1, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict,
+    FaultCandidate, IPCPointerReturn, OchiaiDiagnosticPayload, RSIDefectVector,
+    RSIIterationRecord, RSISessionReport, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict,
 )
 from .test_grid_contracts import (  # noqa: E402
-    CANONICAL_GRID_IDS, ActiveContinuationPayloadV2, ContractSpec, DomainShardContract,
+    CANONICAL_GRID_IDS, ActiveContinuationPayloadV2, ContractSpec,
     GovernorThresholds, GridCapAuditReport, GridIdLiteral, GridSelectionPlan, GridSpec, GridTierCaps, HandoffPayloadV2,
     ManifestCriticStateV1, ManifestPentadPathsV1, ManifestRSIStateV1, ManifestTopologyV1, NKHandoffEnvelopeV2,
-    NKHandoffManifestV1, PassiveStandbyPayloadV2, PatchNotesHeadV2, RegistryManifestContract, RepoSnapshotV2,
-    RequirementClauseV2, RunTierLiteral, SelectionModeLiteral, SkillFrontmatterContract, StagingEntryV2,
+    NKHandoffManifestV1, PassiveStandbyPayloadV2, PatchNotesHeadV2, RepoSnapshotV2,
+    RequirementClauseV2, RunTierLiteral, SelectionModeLiteral, StagingEntryV2,
     StagingFileDiffV2, TestGridManifestV1, TestTierLiteral, ZoneStateLiteral, compute_envelope_sha256,
-    verify_envelope_v2_dict,
 )
 
 dual_ledgers = sys.modules[__name__]
@@ -186,19 +182,17 @@ sys.modules.setdefault("schemas.dual_ledgers", sys.modules[__name__])
 sys.modules.setdefault("scripts.schemas.dual_ledgers", sys.modules[__name__])
 
 __all__ = [
-    "ActiveContinuationPayloadV2", "AutonomousQueueEnvelopeV1",
-    "AutonomousQueueStateV1", "AutonomousQueueStateV2", "BrokerPromotionRequestV1", "CANONICAL_GRID_IDS", "ContractSpec",
-    "DomainShardContract", "EventType", "ExecutionModeLiteral", "FaultCandidate",
+    "ActiveContinuationPayloadV2", "CANONICAL_GRID_IDS", "ContractSpec",
+    "EventType", "FaultCandidate",
     "GovernorThresholds", "GridCapAuditReport", "GridIdLiteral", "GridSelectionPlan", "GridSpec", "GridTierCaps",
     "HandoffPayloadV2", "IPCPointerReturn", "ManifestCriticStateV1", "ManifestPentadPathsV1",
-    "ManifestRSIStateV1", "ManifestTopologyV1", "MetaPromptFSMStateLiteral", "MetaPromptGateContract",
-    "MetaPromptGateModeLiteral", "NKHandoffEnvelopeV2", "NKHandoffManifestV1",
+    "ManifestRSIStateV1", "ManifestTopologyV1", "NKHandoffEnvelopeV2", "NKHandoffManifestV1",
     "OchiaiDiagnosticPayload", "PIDFileLock", "PassiveStandbyPayloadV2", "PatchNotesHeadV2", "ProgressEvent",
-    "ProgressLedger", "QueuedJobV2", "RegistryManifestContract", "RepoSnapshotV2", "ReportSignatureV1", "RequirementClauseV2",
-    "RoutingIntentContract", "RSIDefectVector", "RSIIterationRecord", "RSISessionReport",
-    "RunTierLiteral", "SelectionModeLiteral", "SessionAuthGrantV1", "SkillFrontmatterContract",
-    "SovereignMCPReceiptV1", "StagingEntryV2", "StagingFileDiffV2", "TaskDAGNode",
-    "TaskLedger", "TaskStatus", "TestGridManifestV1", "TestTierLiteral", "TierClassificationResultV1",
+    "ProgressLedger", "RepoSnapshotV2", "RequirementClauseV2",
+    "RSIDefectVector", "RSIIterationRecord", "RSISessionReport",
+    "RunTierLiteral", "SelectionModeLiteral",
+    "StagingEntryV2", "StagingFileDiffV2", "TaskDAGNode",
+    "TaskLedger", "TaskStatus", "TestGridManifestV1", "TestTierLiteral",
     "TwoPhaseCommitPrepare", "TwoPhaseCommitVerdict", "ZoneStateLiteral", "canonical_json_bytes",
-    "compute_envelope_sha256", "sha256_hex", "verify_envelope_v2_dict",
+    "compute_envelope_sha256", "sha256_hex",
 ]

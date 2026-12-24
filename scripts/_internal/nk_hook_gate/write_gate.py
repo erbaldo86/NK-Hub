@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import re
 from pathlib import Path as _RuntimePath
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -68,7 +67,6 @@ _TARGET_KEYS = ("TargetFile", "target_file", "Path", "path", "file_path", "fileP
 _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
-_PROMOTE_VALUE_FLAGS = ("--milestone", "--staging-dir", "--override-reason", "--governance-token", "--sandbox-report", "--lane-id", "--parent-lane", "--base-seq")
 _WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
 _WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)", re.IGNORECASE)
 _WF_BAD_PY_FLAGS = frozenset(("-c", "-m", "-e", "-enc", "-encodedcommand", "-command"))
@@ -97,27 +95,6 @@ def _first_present_arg(args: Dict[str, Any], keys: Tuple[str, ...], fallback: An
             val = args.get(key)
             return "" if val is None else val
     return fallback
-
-
-def _extract_promote_root_candidates(words: List[str], project_root: Path) -> List[_RuntimePath]:
-    """Estrae le root candidate da CLI --root/--repo-root evitando spoofing di valori di flag."""
-    explicit_roots: List[_RuntimePath] = []
-    idx, n_words = 0, len(words)
-    while 0 <= idx < n_words:
-        clean_tok = words[idx]
-        if clean_tok in _PROMOTE_VALUE_FLAGS:
-            idx += 2
-            continue
-        if clean_tok in ("--root", "--repo-root") and idx + 1 < n_words:
-            explicit_roots.append(_canonical_path(_resolve_target_path(words[idx + 1], project_root)))
-            idx += 2
-            continue
-        if clean_tok.startswith(("--root=", "--repo-root=")):
-            explicit_roots.append(_canonical_path(_resolve_target_path(clean_tok.split("=", 1)[1], project_root)))
-        idx += 1
-    if explicit_roots:
-        return list(dict.fromkeys(explicit_roots))
-    return list(dict.fromkeys([_resolve_effective_hub_root(project_root), _canonical_path(project_root)]))
 
 
 def _is_wf_ro_git(low: List[str]) -> bool:
@@ -601,25 +578,6 @@ def _check_crit01_or_readonly(tool_name: str, tool_low: str, args: Dict[str, Any
 def _check_mcp_or_orch_dispatch(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, payload: Dict[str, Any], conv_id: str, strict_external: bool) -> Optional[Dict[str, Any]]:
     _ = tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external
     return None
-
-
-def _extract_mcp_night_info(tool_low: str, args: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-    raw_mcp_t = str(args.get("ToolName") or args.get("toolName") or args.get("mcp_tool_name") or "").strip()
-    if not raw_mcp_t and tool_low.startswith("mcp_"):
-        for known in ("nk_git_push", "nk_promote_and_refreeze", "nk_queue_and_handoff", "nk_session_grant_control", "nk_tensor_rsi_step"):
-            if tool_low == known or tool_low.endswith(f"_{known}"):
-                raw_mcp_t = known
-                break
-        if not raw_mcp_t:
-            raw_mcp_t = tool_low
-    raw_args = args.get("Arguments") if "Arguments" in args else args.get("arguments")
-    if isinstance(raw_args, str):
-        try:
-            parsed = json.loads(raw_args)
-            raw_args = parsed if isinstance(parsed, dict) else {}
-        except ValueError:
-            raw_args = {}
-    return raw_mcp_t, (raw_args if isinstance(raw_args, dict) else {})
 
 
 def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any], payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str) -> Dict[str, Any]:

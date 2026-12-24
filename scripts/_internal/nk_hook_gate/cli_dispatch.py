@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib
 import json
 import os
-import sys
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Tuple
 
 from _internal.nk_hook_gate import _READ_ONLY_TOOLS_SET, _WORKSPACE_ROOT, _is_safe_conv_id
@@ -317,30 +316,6 @@ def _fast_staging_write_gate_resp(args: argparse.Namespace, payload: Dict[str, A
     return json.dumps(_format_write_gate_output(res, args.native_contract), ensure_ascii=True)
 
 
-def _is_valid_hmac_key_file(key_path: Path, is_reparse_fn: Any) -> bool:
-    try:
-        return not is_reparse_fn(key_path) and key_path.is_file() and key_path.stat().st_size > 0
-    except FileNotFoundError:
-        return False
-
-
-def _ensure_hmac_key_if_missing(resolve_fn: Any, ensure_fn: Any, is_reparse_fn: Any) -> None:
-    if not _is_valid_hmac_key_file(resolve_fn(), is_reparse_fn):
-        ensure_fn()
-
-
-def _init_session_hmac_keys_safe() -> None:
-    try:
-        from _internal.nk_common.command_ledger import ensure_report_signing_hmac_key, resolve_report_signing_hmac_key_path
-        from _internal.nk_common.io import is_reparse_entry
-        from _internal.nk_common.session_grant_store import ensure_session_grant_hmac_key, resolve_session_grant_hmac_key_path
-
-        _ensure_hmac_key_if_missing(resolve_session_grant_hmac_key_path, ensure_session_grant_hmac_key, is_reparse_entry)
-        _ensure_hmac_key_if_missing(resolve_report_signing_hmac_key_path, ensure_report_signing_hmac_key, is_reparse_entry)
-    except (ImportError, OSError, ValueError) as exc:
-        sys.stderr.write(f"[SESSION-START-KEY-WARN] {exc}\n")
-
-
 def _extract_shadow_cmd_str(args: argparse.Namespace, payload: Dict[str, Any]) -> str:
     if args.command:
         return str(args.command)
@@ -479,38 +454,6 @@ def _fast_readonly_write_gate_resp(args: argparse.Namespace, payload: Dict[str, 
     if tool_low in ("list_resources", "read_resource") or tool_low not in _READ_ONLY_TOOLS_SET or _has_unsafe_readonly_args(ro_args):
         return None
     return _eval_ro_deep_resp(tool_name, ro_args, args, payload, conv_id)
-
-
-def _verify_session_governance_lock(proj_root: Path) -> tuple[bool, Optional[str]]:
-    """Verifica governance_lock.json + HMAC sotto effective hub root (fail-closed su HUB_SOVEREIGN)."""
-    from _internal.nk_common.governance_seal import load_verified_governance_lock_files
-    from _internal.nk_hook_gate.path_safety import _resolve_effective_hub_root
-
-    eff_root = _resolve_effective_hub_root(proj_root)
-    lock_path = eff_root / "nk_tracking" / "governance_lock.json"
-    if not lock_path.exists() and not lock_path.is_symlink() and not _is_path_reparse_point(lock_path.parent):
-        is_sovereign_hub = (eff_root / "scripts" / "adr_engine.py").is_file() and (eff_root / ".agents" / "plugins" / "nk-gate" / "hooks.json").is_file()
-        return (False, "governance_lock_missing") if is_sovereign_hub else (True, None)
-    ok, reason, _ = load_verified_governance_lock_files(eff_root)
-    return (True, None) if ok else (False, reason)
-
-
-def _build_session_start_out(
-    native_contract: bool, int_ok: bool, gov_ok: bool, gov_err: Optional[str], int_status: str, cache_hit: bool, profile_low: str,
-) -> Dict[str, Any]:
-    if native_contract:
-        if int_ok and gov_ok:
-            return {}
-        reason = f"gov_lock={gov_err}" if not gov_ok else f"integrity={int_status}"
-        return {"injectSteps": [{"systemMessage": {"systemMessage": f"[NK-HUB] Integrity/Governance check warning ({reason}, profile={profile_low})."}}]}
-    out_obj: Dict[str, Any] = {
-        "status": "OK" if (int_ok and gov_ok) else "WARN", "profile": profile_low, "pythonutf8": "1",
-        "cache_hit": cache_hit, "integrity_status": int_status, "governance_lock_valid": gov_ok,
-        "fast_stat": {"status": int_status, "cache_hit": cache_hit, "profile": profile_low},
-    }
-    if gov_err:
-        out_obj["governance_lock_error"] = gov_err
-    return out_obj
 
 
 def _handle_session_start(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None) -> int:

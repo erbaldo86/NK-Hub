@@ -21,7 +21,7 @@ from _internal.rsi_convergence_engine import (
     load_staging_deleted_set_impl, resolve_effective_staging,
 )
 from _internal.rsi_convergence_engine.profiles import (
-    build_lane_optional_kwargs, collect_lane_script_dirs, instantiate_with_lane,
+    build_lane_optional_kwargs, instantiate_with_lane,
     load_indexer_cls_from_dirs, resolve_audit_staging_dir, verify_ste100_compliance, wrap_resolve_candidate,
 )
 from _internal.rsi_convergence_engine.report_sanitizers import (

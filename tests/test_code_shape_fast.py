@@ -296,6 +296,34 @@ def test_indent_golfing_and_module_hygiene() -> None:
 
 
 @pytest.mark.fast
+def test_role_header_colon_and_space_variants() -> None:
+    valid_headers = (
+        "# [ROLE]: foo | [EXPORTS]: a",
+        "# [ROLE] foo",
+    )
+    for header in valid_headers:
+        src = f"{header}\nx = 1\n"
+        hyg = cs.inspect_module_hygiene(src, ast.parse(src))
+        assert hyg["has_role_header"] is True
+        bpl, sloc = cs.compute_bytes_per_loc(src, exclude_role_header=True)
+        assert sloc == 1 and bpl == 5.0
+        full = f'{header}\n"""Doc."""\n\n__all__ = ["x"]\n\nx = 1\n'
+        rep = cs.evaluate_file_shape("scripts/role_ok.py", full)
+        assert not any(w["rule_id"] == "CS-MISSING-ROLE-HEADER" for w in rep["warnings"])
+
+    invalid_headers = ("# [ROLE]", "# [ROLE]:", "# [ROLE]:   ")
+    for header in invalid_headers:
+        src = f"{header}\nx = 1\n"
+        hyg = cs.inspect_module_hygiene(src, ast.parse(src))
+        assert hyg["has_role_header"] is False
+        bpl, sloc = cs.compute_bytes_per_loc(src, exclude_role_header=True)
+        assert sloc == 1 and bpl == 5.0
+        full = f'{header}\n"""Doc."""\n\n__all__ = ["x"]\n\nx = 1\n'
+        rep = cs.evaluate_file_shape("scripts/role_bad.py", full)
+        assert any(w["rule_id"] == "CS-MISSING-ROLE-HEADER" for w in rep["warnings"])
+
+
+@pytest.mark.fast
 def test_cross_package_private_and_test_name_regex() -> None:
     cross_src = (
         "from _internal.pkg_b import _secret, __version__\n"

@@ -2,6 +2,7 @@
 """Consolidated E2E integration smoke tests (@pytest.mark.integration)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -94,4 +95,36 @@ def test_cli_rsi_gate_and_tensor_rsi_help_e2e(tmp_path: Path, monkeypatch: pytes
         [sys.executable, "-B", "-u", str(HUB_ROOT / "scripts/tensor_rsi.py"), "--help"],
         capture_output=True, text=True, timeout=10,
     )
-    assert p_tr.returncode == 0 and "--step" in p_tr.stdout
+    assert p_tr.returncode == 0 and "--step" in p_tr.stdout and "--mission" not in p_tr.stdout
+
+
+@pytest.mark.integration
+def test_detached_pytest_and_dast_sandbox_smoke(tmp_path: Path) -> None:
+    from _internal.dast_sandbox_runner.e2e_pytest_helpers import DASTSandboxRunner
+    from _internal.dast_sandbox_runner.sandbox_fs import ShadowSandbox
+    from _internal.nk_common.isolated_test_runner import run_detached_pytest
+
+    mini_ws = tmp_path / "mini_ws"
+    (mini_ws / "tests").mkdir(parents=True)
+    (mini_ws / "tests" / "test_smoke_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+    det_res = run_detached_pytest(
+        mini_ws,
+        targets=("tests/test_smoke_ok.py",),
+        extra_args=("-q", "--no-header"),
+        timeout_sec=30.0,
+        skip_mirror=True,
+        log_dir=tmp_path / "diag",
+    )
+    assert det_res["passed"] == 1 and det_res["exit_code"] == 0
+
+    sb = ShadowSandbox()
+    try:
+        sb.create()
+        rep = asyncio.run(
+            DASTSandboxRunner().run_in_sandbox(
+                sb, [sys.executable, "-B", "-c", "print('sandbox_ok')"]
+            )
+        )
+        assert rep.success is True and "sandbox_ok" in rep.stdout
+    finally:
+        sb.cleanup()

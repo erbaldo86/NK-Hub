@@ -11,11 +11,11 @@ from _internal.ast_guard_validator.sast_call_checks import (
     check_literal_env_path_args, check_path_traversal_args, check_subprocess_call, check_yaml_call,
 )
 from _internal.ast_guard_validator.sast_expr_eval import (
-    ENV_VAR_NAMES_PATTERN, LITERAL_ENV_PATH_RE, bind_assignment_target, bind_value_to_name,
+    ENV_VAR_NAMES_PATTERN, LITERAL_ENV_PATH_RE, bind_assignment_target,
     classify_target_context as _classify_target_context, clear_bound_name_state,
-    collapse_partial_str_chunks, collect_param_names, eval_const_str_expr, eval_int_or_none,
+    collect_param_names, eval_const_str_expr,
     find_literal_env_token_in_node, has_reverse_slice_expr, has_traversal_in_node,
-    is_falsy_constant_expr, is_param_shadowed, is_truthy_constant_expr, resolve_symbol_expr,
+    is_param_shadowed, is_truthy_constant_expr, resolve_symbol_expr,
     update_sql_taint_augassign, visit_function_header, visit_with_lexical_scope,
 )
 

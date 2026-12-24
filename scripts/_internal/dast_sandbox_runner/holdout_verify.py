@@ -436,33 +436,6 @@ def _verify_single_lock_manifest(
     return verified_count, overlaid, mismatches, errors, prod_ok
 
 
-def _verify_sandbox_lock_entries(
-    sb_dir: Path, overlay_set: Set[str], deleted_set: Set[str]
-) -> Tuple[int, List[str], List[str], List[str]]:
-    """Verifica gli SHA-256 dei file protetti in oracle_lock.json nella sandbox."""
-    sb_lock_file = sb_dir / "nk_tracking" / "oracle_lock.json"
-    if is_reparse_entry(sb_lock_file.parent) or is_reparse_entry(sb_lock_file):
-        return 0, [], [], ["Reparse point vietato su oracle_lock.json sandbox"]
-    if not sb_lock_file.is_file():
-        return 0, [], [], []
-    verified_count, overlaid, mismatches, errors = 0, [], [], []
-    sb_resolved = sb_dir.resolve()
-    ov_low, del_low = _norm_low_set(overlay_set), _norm_low_set(deleted_set)
-    try:
-        lock_data = json.loads(sb_lock_file.read_text(encoding="utf-8-sig"), object_pairs_hook=no_dup_pairs_hook)
-        saved_files = lock_data.get("files", {}) if isinstance(lock_data, dict) else {}
-        rel_target = _resolve_lock_rel_target("oracle_lock.json", lock_data.get("target"), sb_dir, sb_dir)
-        for rel_key, expected_sha in (saved_files.items() if isinstance(saved_files, dict) else ()):
-            v, ov, mm = _check_single_locked_entry(
-                sb_dir, sb_resolved, str(rel_key), str(expected_sha),
-                overlay_set, deleted_set, rel_target=rel_target, ov_low=ov_low, del_low=del_low,
-            )
-            verified_count, overlaid, mismatches = verified_count + v, overlaid + ov, mismatches + mm
-    except Exception as exc:
-        errors.append(f"Errore verifica manifest sandbox: {exc}")
-    return verified_count, overlaid, mismatches, errors
-
-
 def _is_full_hub_repo(root: Path) -> bool:
     """Riconosce la struttura reale di NK_Hub per rendere obbligatori tutti i lock Hub."""
     return (

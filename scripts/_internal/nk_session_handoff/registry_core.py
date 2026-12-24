@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from _internal.nk_common import DEFAULT_MILESTONE_ID, VERSION, load_deleted_files
 from _internal.nk_common.catalog import get_skill_mode_map, get_skill_routing_rules
 from _internal.nk_common.host_adapter import resolve_host_global_config_dir
-from _internal.nk_common.io import atomic_write_json, atomic_write_text, is_reparse_entry
+from _internal.nk_common.io import atomic_write_text, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_session_handoff.cli import rehydrate_manifest_from_shards

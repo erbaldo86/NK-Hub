@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Tuple
 
-from _internal.nk_common.io import atomic_write_json, compute_staging_manifest_sha256, is_reparse_entry
+from _internal.nk_common.io import compute_staging_manifest_sha256, is_reparse_entry
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.quality_baseline_manager import (
     CONSTITUTIONAL_GOLDEN_FLOOR,

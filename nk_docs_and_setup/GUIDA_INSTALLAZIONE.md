@@ -1,7 +1,7 @@
 # Guida all'installazione: NK Hub `v2.0.3`
 
 > **Release:** `NK Hub v2.0.3` · **Core Engine ABI:** `1.0.0-Generation` (compatibile con `generation` e `standard`)  
-> **Suite verificata:** `Grid-7` Schema `v4.3` (**`1,208/1,208` test verdi**, **`98/98` contratti**, `9` tool MCP, `EX-06` `gov-seal-v1`, **`58` ADR**)  
+> **Suite verificata:** `Grid-7` Schema `v5.0` (**`EX-06` `gov-seal-v1`**, **`64` ADR**, **`NK-CodeShape-v3.1`**)  
 > **Repository:** **[github.com/erbaldo86/NK-Hub](https://github.com/erbaldo86/NK-Hub)** · **ZIP opzionale:** **[Releases (latest)](https://github.com/erbaldo86/NK-Hub/releases/latest)**  
 > **Guide collegate:** **[Vetrina IT](../README.it.md)** | **[README EN](../README.md)** | **[Mappa Libreria](00_MAPPA_LIBRERIA_NK.md)** | **[Patch Notes](../nk_genome/PATCH_NOTES.md)**
 
@@ -47,7 +47,7 @@ bash ./nk_docs_and_setup/install.sh
 ```
 *(In alternativa: `chmod +x ./nk_docs_and_setup/install.sh && ./nk_docs_and_setup/install.sh`.)*
 
-Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (mantenendo compatibilità con `standard` e i trigger legacy). Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, allinea `../.agents/AGENTS.md`, genera le chiavi locali `EX-06`, controlla i `9` tool MCP e lancia gli smoke test.
+Lo script imposta `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUTF8=1` e `NK_MODEL_PROFILE=generation` (mantenendo compatibilità con `standard` e i trigger legacy). Installa [`requirements.txt`](requirements.txt), inizializza `session_anchor.jsonl`, allinea `../.agents/AGENTS.md`, genera le chiavi locali `EX-06` e lancia gli smoke test.
 
 ### Passaggio 3: apri il workspace e avvia NK Hub
 Apri [`Antigravity.code-workspace`](Antigravity.code-workspace) in Google Antigravity 2.0 e digita **`"avvia nk hub"`** (oppure **`"avvia generation"`**).
@@ -113,7 +113,7 @@ python -B -u scripts/platform_runner.py --pytest-isolated
 ## 4. Comandi rapidi `S-OMEGA v2.0` e hook `python -I -S -B -u`
 
 <details>
-<summary>Riferimento rapido: corsie isolate, smoke MCP (9 tool), hook gate e Commit Train 2PC</summary>
+<summary>Riferimento rapido: corsie isolate, smoke hook gate e Commit Train 2PC</summary>
 
 1. **Corsie isolate (`.staging/lanes/<lane_id>/`) e `lane_registry`:**
    ```powershell
@@ -125,15 +125,12 @@ python -B -u scripts/platform_runner.py --pytest-isolated
    python -B -u scripts/tensor_rsi.py `
      --step lane-release --lane-id lane_a --json
    ```
-2. **Smoke `nk-sovereign-mcp` (`9` tool) e hook `nk-gate` (`python -I -S -B -u`):**
+2. **Smoke hook `nk-gate` (`python -I -S -B -u`):**
    ```powershell
    $hg = '{"tool_name":"read_file",' +
      '"tool_input":{"path":"scripts/platform_runner.py"}}'
    $hg | python -I -S -B -u scripts/nk_hook_gate.py `
      write-gate --event PreToolUse
-   $mcp = '{"jsonrpc":"2.0","id":1,"method":"initialize",' +
-     '"params":{"protocolVersion":"2024-11-05"}}'
-   $mcp | python -I -S -B -u scripts/nk_sovereign_mcp.py --repo-root .
    ```
 3. **Commit Train, `TokenBroker` CAS e `.gitignore`:**
    `scripts/win32_2pc_engine.py --commit-train` e `--consolidate-sublanes` orchestrano promozioni `Journal v3`, `Seqlock` e `lock_refreeze` `L1`. [`.gitignore`](../.gitignore) esclude `nk_diagnostics/` e `nk_tracking/tensor_sessions/`.

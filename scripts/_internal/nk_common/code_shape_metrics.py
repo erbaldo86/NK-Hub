@@ -17,7 +17,7 @@ _CC_ALL = (*_CC_B, ast.IfExp, ast.Assert)
 _X_ST = tuple(t for n in ("TryStar", "match_case") if (t := getattr(ast, n, None)))
 _SUITE_T = (*_CC_B, ast.Try, *_SCOPES, *_X_ST)
 _TRIVIA = {tk.COMMENT, tk.NL, tk.NEWLINE, tk.INDENT, tk.DEDENT, tk.ENCODING, tk.ENDMARKER}
-_ROLE_RE = re.compile(r"^#\s*\[ROLE\]\s+\S")
+_ROLE_RE = re.compile(r"^#\s*\[ROLE\]:?\s+\S")
 STAGING_PREFIX_RE = re.compile(r"^(?:.*/)?\.staging/(?:lanes/[^/]+/)?", re.IGNORECASE)
 _IO_S = (
     "subprocess socket http urllib requests httpx aiohttp shutil sqlite3 psycopg psycopg2 pymongo "

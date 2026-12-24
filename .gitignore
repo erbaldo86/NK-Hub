@@ -6,6 +6,8 @@ __pycache__/
 *.py[cod]
 *.class
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # IDE / VS Code
 .vscode/*
@@ -20,6 +22,7 @@ NK_Hub/
 scratch/
 test_scratch/
 data/
+no_p/
 
 # Temp / Logs / Runtime
 *.log

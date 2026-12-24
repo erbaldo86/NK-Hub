@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib, json, os, sys, time
 from pathlib import Path
-import pytest
 
 HUB_ROOT = Path(__file__).resolve().parent.parent
 if str(HUB_ROOT / "scripts") not in sys.path:
@@ -54,7 +53,7 @@ def test_w55_janitor_restore_confinement_ttl_gc_and_combined_runner(tmp_path: Pa
     assert (la_sim / "queues" / "runn_h123456" / "active_queue.json").is_file()
     assert (la_sim / "seals" / "keep.seal").is_file() and (la_sim / "governance_hmac.key").is_file()
 
-    seen: List[str] = []
+    seen: list[str] = []
     orig_iso, orig_cln = pr._run_pytest_isolated_cli, pr.run_cleanup_dev_servers_cli
     try:
         pr._run_pytest_isolated_cli = lambda _a: (seen.append("iso"), 0)[1]

@@ -291,15 +291,6 @@ def _collect_dead_new_viols_from_defs(
     ]
 
 
-def _collect_dead_new_viols_for_defs(
-    post_tree: ast.AST, pre_tree: ast.AST, raw_p: str, norm_rel: str, ref_index: Dict[str, Dict[str, Set[str]]],
-) -> List[QualityDiffViolation]:
-    pre_syms, post_defs = _top_level_public_defs(pre_tree), _top_level_public_defs(post_tree)
-    if not (new_defs := {k: v for k, v in post_defs.items() if k not in pre_syms}):
-        return []
-    return _collect_dead_new_viols_from_defs(post_tree, new_defs, raw_p, norm_rel, ref_index)
-
-
 def _extract_dead_new_entry(
     py_file: Any, pre_code: str, code: str, workspace_root: Optional[Path], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
 ) -> Optional[Tuple[str, str, ast.AST, Dict[str, ast.stmt]]]:
@@ -315,16 +306,6 @@ def _extract_dead_new_entry(
     pre_syms, post_defs = _top_level_public_defs(pre_tree), _top_level_public_defs(post_tree)
     new_defs = {k: v for k, v in post_defs.items() if k not in pre_syms}
     return (raw_p, norm_rel, post_tree, new_defs) if new_defs else None
-
-
-def _scan_single_dead_new(
-    py_file: Any, pre_code: str, code: str, ref_index: Dict[str, Dict[str, Set[str]]],
-    workspace_root: Optional[Path], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]],
-) -> List[QualityDiffViolation]:
-    if (entry := _extract_dead_new_entry(py_file, pre_code, code, workspace_root, overlay_ctx)) is None:
-        return []
-    raw_p, norm_rel, post_tree, new_defs = entry
-    return _collect_dead_new_viols_from_defs(post_tree, new_defs, raw_p, norm_rel, ref_index)
 
 
 def _collect_dead_new_candidates(

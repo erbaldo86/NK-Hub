@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import heapq
 import json
 import math
 import os
@@ -19,9 +18,6 @@ from _internal.nk_common.lane_leases import list_active_leases
 from _internal.nk_common.lane_registry import list_active_lanes
 from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 from _internal.nk_session_bootstrap.temp_gc_diag import (
-    _CANONICAL_DIAG_FILES,
-    _DIAG_KEEP_LAST_K,
-    _DIAG_KEEP_REPOMAP_K,
     clean_empty_sentinel_children as _clean_empty_sentinel_children,
     gc_diagnostics_impl,
     has_only_empty_or_sentinel_tree,
@@ -93,14 +89,6 @@ def _unlink_stale_diags(cands: List[Tuple[float, str, Path]], cutoff_ts: float, 
             except OSError:
                 continue
     return removed
-
-def _push_streaming_heap(heap: List[Tuple[float, str, Path]], k_limit: int, item: Tuple[float, str, Path]) -> Optional[Tuple[float, str, Path]]:
-    if k_limit <= 0:
-        return item
-    if len(heap) < k_limit:
-        heapq.heappush(heap, item)
-        return None
-    return heapq.heappushpop(heap, item)
 
 
 def _gc_diagnostics(

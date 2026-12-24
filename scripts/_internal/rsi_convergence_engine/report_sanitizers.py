@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
 
-from _internal.nk_common.dast_contract import extract_holdout_status, validate_dast_report_tristate
+from _internal.nk_common.dast_contract import validate_dast_report_tristate
 from _internal.nk_common.io import compute_staging_manifest_sha256, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import repo_path_hash12
 from _internal.nk_common.tas_ssot_io import (
@@ -59,15 +59,6 @@ def _exit_code_ok_dast(payload: Dict[str, Any], *, allow_none: bool = True) -> b
 _is_valid_num = _is_valid_num_dast
 _as_nonneg_int = _as_nonneg_int_dast
 _exit_code_ok = _exit_code_ok_dast
-
-
-def _extract_dast_holdout(payload: Dict[str, Any]) -> Tuple[int, bool]:
-    f_ho, err = extract_holdout_status(payload, require_evaluator_holdout=False)
-    return f_ho, (err is not None)
-
-
-def _dast_report_passed(payload: Dict[str, Any], _status_up: str = "", *, strict_ci: bool = False) -> bool:
-    return validate_dast_report_tristate(payload, strict_ci=strict_ci, mode="rsi_sanitizer")[0]
 
 
 def audit_dast_report_payload_impl(

@@ -176,32 +176,8 @@ def _is_known_str_expr(expr: ast.AST) -> bool:
     return isinstance(expr, ast.JoinedStr)
 
 
-def _bound_expr_has_path_like(bound: ast.AST, var_id: str, symtab: Dict[str, List[ast.AST]], path_set: Set[str], nxt_vis: Set[str]) -> bool:
-    if _is_known_str_expr(bound):
-        return False
-    for sub in ast.walk(bound):
-        if (isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.Div)) or (isinstance(sub, ast.Call) and _call_fn_lower(sub) in path_set):
-            return True
-        if isinstance(sub, ast.Name) and sub.id != var_id and _is_path_like_receiver(sub, symtab, path_set, nxt_vis):
-            return True
-    return False
-
-
-def _symtab_has_path_like(var_id: str, symtab: Dict[str, List[ast.AST]], path_set: Set[str], visited: Set[str]) -> bool:
-    return any(_bound_expr_has_path_like(b, var_id, symtab, path_set, visited | {var_id}) for b in symtab.get(var_id, []))
-
-
 _MAX_SYMTAB_HOPS = 128
 _MAX_SYMTAB_NODES = 256
-
-
-def _is_path_like_call(expr: ast.Call, symtab: Optional[Dict[str, List[ast.AST]]], path_set: Set[str], visited: Set[str]) -> bool:
-    fn_low = _call_fn_lower(expr)
-    if fn_low in _STR_RETURNING_CALLS:
-        return False
-    if fn_low in path_set or fn_low in ("with_name", "with_suffix", "expanduser"):
-        return True
-    return isinstance(expr.func, ast.Attribute) and _is_path_like_receiver(expr.func.value, symtab, path_set, visited)
 
 
 def _enqueue_path_bound(bound: ast.AST, cur_id: str, depth: int, path_set: Set[str], stack: List[Tuple[ast.AST, int]]) -> bool:

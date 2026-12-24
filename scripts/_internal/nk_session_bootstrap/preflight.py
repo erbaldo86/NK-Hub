@@ -9,15 +9,13 @@ import os
 import platform
 import re
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common.io import atomic_write_json
-from _internal.nk_common.lane_leases import gc_stale_nk_parallel_dirs, list_active_leases
-from _internal.nk_common.lane_registry import list_active_lanes
+from _internal.nk_common.lane_leases import gc_stale_nk_parallel_dirs
 from _internal.nk_common.paths import reconfigure_streams, resolve_staging_dir
 from _internal.nk_session_bootstrap.preflight_ssot import (
     CORE_HUB_MODULES, DEFAULT_VERSION, OPTIONAL_APP_MODULES, STANDARD_MODULES_TO_PROBE,
