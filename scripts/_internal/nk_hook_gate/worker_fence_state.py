@@ -209,7 +209,8 @@ def evaluate_worker_fence_pretool(conv_id: str, targets: Sequence[str], cmd_deob
             roots_by_h.setdefault(repo_path_hash12(anc.resolve(strict=False)), anc.resolve(strict=False))
     if cmd_deobf:
         for cp in ([Path(r.strip("\"'")) for r in _CMD_PATH_RE.findall(cmd_deobf)] + extract_rel_cmd_paths(cmd_deobf, proj_res)):
-            for anc in (cp, *cp.parents): roots_by_h.setdefault(repo_path_hash12(anc.resolve(strict=False)), anc.resolve(strict=False))
+            for anc in (cp, *cp.parents):
+                roots_by_h.setdefault(repo_path_hash12(anc.resolve(strict=False)), anc.resolve(strict=False))
     matched = [(doc, st) for _, doc, st in entries if (st != "OK" and st != "FENCE_EXPIRED") or (doc.get("conv_id") and conv_id and doc.get("conv_id") == conv_id) or (doc.get("repo_h12") in roots_by_h and (not doc.get("conv_id") or not conv_id))]
     if not matched:
         return None

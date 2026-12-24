@@ -245,19 +245,67 @@ def _run_pytest_step(root: Path, targets: Sequence[str], timeout_s: float) -> Tu
     return False, (norm_sig or f"pytest_rc_{proc.returncode}"), fail_nodeids, passed_names
 
 
-def _collect_sbfl_coverage_records(root: Path, targets: Sequence[str], lane_id: Optional[str], passed_names: Sequence[str], timeout_s: float) -> List[Any]:
+def _import_sbfl_runtime() -> Tuple[Any, Any, Any]:
+    try:
+        from platform_runner import safe_subprocess_run
+    except ImportError:
+        from scripts.platform_runner import safe_subprocess_run
+    from _internal.sbfl_pytest_bridge import PytestRunSummary
+    from _internal.sbfl_pytest_bridge.bridge_core import SBFLPytestBridge
+
+    return safe_subprocess_run, SBFLPytestBridge, PytestRunSummary
+
+
+def _normalize_sbfl_nodeid(root: Path, raw_id: str) -> str:
+    clean = str(raw_id or "").strip()
+    if "::" not in clean:
+        return clean
+    head, tail = clean.split("::", 1)
+    if head.endswith(".py"):
+        return clean
+    parts = [p for p in head.replace("\\", "/").split("/") if p]
+    for idx in range(len(parts), 0, -1):
+        mod_rel = "/".join(parts[:idx]) + ".py"
+        if (root / mod_rel).is_file():
+            cls_segs = "::".join([*parts[idx:], tail])
+            return f"{mod_rel}::{cls_segs}"
+    return clean
+
+
+def _build_sbfl_run_summary(
+    targets: Sequence[str], passed_names: Sequence[str], summary_cls: Any,
+    *, failed_names: Sequence[str] = (), root: Optional[Path] = None,
+) -> Any:
+    norm = (lambda s: _normalize_sbfl_nodeid(root, s)) if root is not None else (lambda s: str(s or "").strip())
+    passed_list = list(dict.fromkeys(norm(n) for n in passed_names if str(n or "").strip()))
+    passed_set = set(passed_list)
+    fail_src = failed_names if failed_names else targets
+    failed_list = list(dict.fromkeys(nid for t in fail_src if str(t or "").strip() and (nid := norm(t)) not in passed_set))
+    return summary_cls(
+        total_tests=len(passed_list) + len(failed_list),
+        passed_count=len(passed_list),
+        failed_count=len(failed_list),
+        error_count=0,
+        exit_code=1,
+        duration_sec=0.0,
+        failed_test_names=failed_list,
+        passed_test_names=passed_list,
+    )
+
+
+def _collect_sbfl_coverage_records(
+    root: Path, targets: Sequence[str], lane_id: Optional[str], passed_names: Sequence[str],
+    timeout_s: float, failed_names: Sequence[str] = (),
+) -> List[Any]:
     if not targets:
         return []
+    safe_subprocess_run, SBFLPytestBridge, PytestRunSummary = _import_sbfl_runtime()
     try:
-        from _internal.nk_common.subproc import safe_subprocess_run
-        from _internal.sbfl_pytest_bridge.bridge_core import SBFLPytestBridge
-        from _internal.sbfl_pytest_bridge.matrix_engine import PytestRunSummary
-
         bridge = SBFLPytestBridge(cwd=root, lane_id=lane_id)
-        summary = PytestRunSummary(exit_code=1, passed_test_names=list(passed_names))
+        summary = _build_sbfl_run_summary(targets, passed_names, PytestRunSummary, failed_names=failed_names, root=root)
         _counts, recs = bridge._collect_run_coverage(root, safe_subprocess_run, summary, None, min(30.0, timeout_s))
         return list(recs or ())
-    except Exception:
+    except (OSError, RuntimeError, ValueError, TimeoutError):
         return []
 
 
@@ -299,7 +347,7 @@ def run_bounded_loop(
             rem_s = max(5.0, budget_s - (time.monotonic() - t0))
             py_ok, err_sig, fails, passed_names = _run_pytest_step(root, pytest_targets, rem_s)
             if not py_ok:
-                cov_recs = _collect_sbfl_coverage_records(root, pytest_targets, lane_id, passed_names, min(30.0, rem_s))
+                cov_recs = _collect_sbfl_coverage_records(root, pytest_targets, lane_id, passed_names, min(30.0, rem_s), failed_names=fails)
                 last_heal = run_ochiai_heal_step(
                     root, fails, cov_recs, error_signature=err_sig, attempt_counts=attempt_counts,
                     max_retries=eff_retries, snapshot_mgr=mgr, snapshot_id=snap_id,

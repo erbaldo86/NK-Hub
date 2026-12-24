@@ -36,7 +36,9 @@ def _cli(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ar
 @pytest.mark.fast
 def test_worker_fence_cli_lane_write_and_hardening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, hooks, drop = tmp_path / "repo", tmp_path / "hooks", tmp_path / "drop"
-    repo.mkdir(); hooks.mkdir(); drop.mkdir()
+    repo.mkdir()
+    hooks.mkdir()
+    drop.mkdir()
     kp = _mk_key(tmp_path)
     monkeypatch.delenv("WORKER_FENCE_CONTEXT", raising=False)
     monkeypatch.delenv("NK_IS_SUBAGENT", raising=False)
@@ -101,7 +103,8 @@ def test_worker_fence_readonly_expiry_tamper_and_explicit_wildcard(tmp_path: Pat
     from _internal.nk_hook_gate import worker_fence_helpers as wfh
 
     repo, hooks = tmp_path / "repo_ro", tmp_path / "hooks_ro"
-    repo.mkdir(); hooks.mkdir()
+    repo.mkdir()
+    hooks.mkdir()
     kp = _mk_key(tmp_path)
     out_r, rc_r = wfs.issue_worker_fence(repo, {"lane_id": "lro", "mode": "readonly", "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
     assert rc_r == 0
@@ -328,3 +331,28 @@ def test_worker_fence_hub_r1_and_con_r1_01_regressions(tmp_path: Path, monkeypat
         "mypy --txt-report out scripts/nk_worker_fence.py",
     ):
         assert evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_ev2}}, project_root=repo_a)["decision"] == "deny", bad_ev2
+
+
+@pytest.mark.fast
+def test_worker_fence_cross_repo_cmd_path_ancestor_matching(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    kp = tmp_path / "gov.key"
+    kp.write_bytes(b"Z" * 32)
+    hub = tmp_path / "hub"
+    ext = tmp_path / "ext"
+    hub.mkdir()
+    ext.mkdir()
+    monkeypatch.setenv("NK_HOOKS_TEMP_DIR", str(hooks))
+    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(kp))
+    out, rc = wfs.issue_worker_fence(ext, {"lane_id": "xrepo", "mode": "readonly", "ttl_sec": 60}, hooks_dir=hooks, key_file=str(kp), env={})
+    assert rc == 0
+    dec_abs = wfs.evaluate_worker_fence_pretool("", [], f"git -C {ext} commit -m pwn", hub)
+    assert dec_abs is not None
+    assert dec_abs["decision"] == "deny"
+    assert dec_abs["reason_code"] == "FENCE_CMD_FORBIDDEN"
+    dec_rel = wfs.evaluate_worker_fence_pretool("", [], "git -C ../ext commit -m pwn", hub)
+    assert dec_rel is not None
+    assert dec_rel["decision"] == "deny"
+    assert dec_rel["reason_code"] == "FENCE_CMD_FORBIDDEN"
+    assert wfs.revoke_worker_fence(ext, {"fence_id": out["fence_id"]}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})[1] == 0

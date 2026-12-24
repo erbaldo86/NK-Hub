@@ -116,3 +116,91 @@ def test_rsi_bounded_loop_rolls_back_degrading_candidate(tmp_path: Path) -> None
     assert res["passed"] is False
     assert res["rolled_back"] is True
     assert target.read_bytes() == orig_bytes
+
+
+@pytest.mark.integration
+def test_rsi_collect_sbfl_coverage_records_runs_real_pytest(tmp_path: Path) -> None:
+    from _internal.sbfl_pytest_bridge import CoverageRecord
+
+    assert rsi_loop._collect_sbfl_coverage_records(tmp_path, [], None, [], 10.0) == []
+    (tmp_path / "calc_mod.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "test_calc_mod.py").write_text(
+        "from calc_mod import add\n\n"
+        "def test_ok():\n    assert add(1, 2) == 3\n\n"
+        "def test_fail():\n    assert add(1, 2) == 9\n",
+        encoding="utf-8",
+    )
+    recs_pass = rsi_loop._collect_sbfl_coverage_records(
+        tmp_path, ["test_calc_mod.py"], None, ["test_calc_mod::test_ok"], 20.0,
+        failed_names=["test_calc_mod::test_fail"],
+    )
+    assert len(recs_pass) >= 2
+    assert all(isinstance(r, CoverageRecord) for r in recs_pass)
+    assert any(r.test_id.endswith("test_ok") and r.passed is True for r in recs_pass)
+    assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs_pass)
+
+
+@pytest.mark.integration
+def test_rsi_sbfl_mixed_pass_fail_and_nodeid_norm(tmp_path: Path) -> None:
+    (tmp_path / "calc_mod.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "test_calc_mod.py").write_text(
+        "from calc_mod import add\n\n"
+        "def test_ok():\n    assert add(1, 2) == 3\n\n"
+        "def test_fail():\n    assert add(1, 2) == 9\n",
+        encoding="utf-8",
+    )
+    recs_mixed = rsi_loop._collect_sbfl_coverage_records(
+        tmp_path, ["test_calc_mod.py"], None, ["test_calc_mod.py::test_ok"], 20.0,
+    )
+    assert any(r.test_id.endswith("test_ok") and r.passed is True for r in recs_mixed)
+    assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs_mixed)
+    recs_fail = rsi_loop._collect_sbfl_coverage_records(tmp_path, ["test_calc_mod.py"], None, [], 20.0)
+    assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs_fail)
+    assert rsi_loop._normalize_sbfl_nodeid(tmp_path, "test_calc_mod.py") == "test_calc_mod.py"
+    assert rsi_loop._normalize_sbfl_nodeid(tmp_path, "missing_mod::test_x") == "missing_mod::test_x"
+
+
+@pytest.mark.integration
+def test_rsi_sbfl_class_based_junit_nodeids(tmp_path: Path) -> None:
+    (tmp_path / "calc_cls.py").write_text("def sub(a, b):\n    return a - b\n", encoding="utf-8")
+    (tmp_path / "test_calc_cls.py").write_text(
+        "from calc_cls import sub\n\n"
+        "class TestCalc:\n"
+        "    def test_ok(self):\n        assert sub(5, 2) == 3\n"
+        "    def test_fail(self):\n        assert sub(5, 2) == 9\n",
+        encoding="utf-8",
+    )
+    ok, _sig, fails, passed = rsi_loop._run_pytest_step(tmp_path, ["test_calc_cls.py"], 20.0)
+    assert ok is False
+    assert passed == ["test_calc_cls/TestCalc::test_ok"]
+    assert fails == ["test_calc_cls/TestCalc::test_fail"]
+    assert rsi_loop._normalize_sbfl_nodeid(tmp_path, fails[0]) == "test_calc_cls.py::TestCalc::test_fail"
+    recs = rsi_loop._collect_sbfl_coverage_records(
+        tmp_path, ["test_calc_cls.py"], None, passed, 20.0, failed_names=fails,
+    )
+    assert any(r.test_id.endswith("test_ok") and r.passed is True for r in recs)
+    assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs)
+
+
+@pytest.mark.fast
+def test_rsi_collect_sbfl_propagates_import_error_and_handles_runtime_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from _internal.sbfl_pytest_bridge.bridge_core import SBFLPytestBridge
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "_internal.sbfl_pytest_bridge", None)
+        with pytest.raises(ImportError):
+            rsi_loop._collect_sbfl_coverage_records(tmp_path, ["test_x.py"], None, [], 5.0)
+
+    with monkeypatch.context() as mp:
+        mp.syspath_prepend(str(HUB_ROOT))
+        mp.setitem(sys.modules, "platform_runner", None)
+        run_fn, bridge_cls, sum_cls = rsi_loop._import_sbfl_runtime()
+        assert callable(run_fn) and bridge_cls is SBFLPytestBridge and sum_cls.__name__ == "PytestRunSummary"
+
+    def _boom(*_args: object, **_kwargs: object) -> tuple[None, None]:
+        raise RuntimeError("transient_sbfl_io")
+
+    monkeypatch.setattr(SBFLPytestBridge, "_collect_run_coverage", _boom)
+    assert rsi_loop._collect_sbfl_coverage_records(tmp_path, ["test_x.py"], None, [], 5.0) == []

@@ -257,12 +257,14 @@ def _safe_density(raw_d: Any, exec_t: Sequence[str], unv_t: Sequence[str]) -> fl
     return round(len(exec_t) / denom, 4) if denom > 0 else 0.0
 def _reconcile_tool_lists(exec_t: Sequence[str], unv_t: Sequence[str], tool_statuses: Any) -> Tuple[List[str], List[str], bool]:
     ts = {str(k).strip(): str(v).strip().upper() for k, v in tool_statuses.items() if str(k).strip()} if isinstance(tool_statuses, dict) else {}
-    if not ts: return sorted(set(exec_t)), sorted(set(unv_t)), False
+    if not ts:
+        return sorted(set(exec_t)), sorted(set(unv_t)), False
     merged_unv = sorted(set(unv_t) | {k for k, v in ts.items() if v not in ("PASS", "FAIL", "SKIPPED")})
     return sorted({k for k, v in ts.items() if v in ("PASS", "FAIL")} - set(merged_unv)), merged_unv, True
 def _sarif_doc_to_audit(doc: Dict[str, Any]) -> Dict[str, Any]:
     runs = [r for r in (doc.get("runs") or ()) if isinstance(r, dict)]
-    if not runs: return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
+    if not runs:
+        return {"executed_tools": [], "tool_statuses": {}, "unverified_tools": [], "sarif_verified_density": 0.0, "truncated": False, "findings": []}
     findings = [_sarif_res_to_finding(res) for run in runs for res in (run.get("results") or ()) if isinstance(res, dict)]
     props = runs[0].get("properties") if isinstance(runs[0].get("properties"), dict) else {}
     st_map = {str(k): str(v) for k, v in (props.get("tool_statuses") or {}).items()} if isinstance(props.get("tool_statuses"), dict) else {}
@@ -304,7 +306,8 @@ def _load_reused_deterministic(raw_arg: Optional[str], root: Path, audit_root: P
     from _internal.nk_common.io import is_reparse_entry
     if raw_arg == "__AUTO__":
         aid = str(args.audit_id or "nk_verify_audit")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", aid) or ".." in aid: raise ValueError(f"audit_id non valido: {aid!r}")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", aid) or ".." in aid:
+            raise ValueError(f"audit_id non valido: {aid!r}")
         cands = [Path(args.out_dir) / "deterministic.json"] if args.out_dir else []
         cands.append(audit_root / "nk_tracking" / "reports_and_briefs" / "audits" / aid / "audit_sarif.json")
         hit = next((p for p in cands if _is_safe_reused_file(p, is_reparse_entry)), None)

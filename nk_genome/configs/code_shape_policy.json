@@ -1,0 +1,257 @@
+{
+  "schema_version": "nk-code-shape-v3.1",
+  "description": "Single Source of Truth (SSOT) for NK-CodeShape-v3.1 dual-profile code shape, complexity, and modularity policy.",
+  "profiles": {
+    "control-plane": {
+      "description": "Control-plane repositories (NK_Hub, NK_Cabina): single-envelope limits with AST-verified declarative exemption and complexity gates.",
+      "applies_to": [
+        "NK_Hub",
+        "NK_Cabina"
+      ],
+      "max_formatted_lines": {
+        "value": 750,
+        "provenance": "LOCAL"
+      },
+      "max_file_bytes": {
+        "value": 42000,
+        "provenance": "LOCAL"
+      },
+      "line_length": {
+        "value": 100,
+        "provenance": "LOCAL"
+      },
+      "sloc_fmt_soft": {
+        "value": 450,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "declarative_exemption": {
+        "ast_verified": {
+          "value": true,
+          "provenance": "LOCAL"
+        },
+        "suffix_only_forbidden": {
+          "value": true,
+          "provenance": "LOCAL"
+        },
+        "max_cc": {
+          "value": 3,
+          "provenance": "LOCAL"
+        },
+        "zero_io": {
+          "value": true,
+          "provenance": "LOCAL"
+        },
+        "max_formatted_lines": {
+          "value": 780,
+          "provenance": "LOCAL"
+        },
+        "max_file_bytes": {
+          "value": 44000,
+          "provenance": "LOCAL"
+        }
+      },
+      "max_cogc": {
+        "value": 15,
+        "provenance": "OFFICIAL",
+        "source": "SonarQube S3776"
+      },
+      "max_cc_warn": {
+        "value": 10,
+        "provenance": "OFFICIAL",
+        "source": "McCabe / NIST SP 500-235"
+      },
+      "max_cc_hard": {
+        "value": 15,
+        "provenance": "OFFICIAL",
+        "source": "McCabe / Ruff C901"
+      },
+      "max_nesting": {
+        "value": 4,
+        "provenance": "LOCAL"
+      },
+      "max_params_warn": {
+        "value": 6,
+        "provenance": "LOCAL"
+      },
+      "max_params_hard": {
+        "value": 8,
+        "provenance": "LOCAL"
+      },
+      "bytes_per_loc_warn": {
+        "value": 85,
+        "provenance": "LOCAL",
+        "blocking": false,
+        "min_sloc": 50,
+        "exclude_role_header": true,
+        "exclude_multiline_strings": true
+      },
+      "forbid_test_name_regex": {
+        "value": "^test_(w|ws|round)\\d+",
+        "provenance": "LOCAL"
+      },
+      "allow_if_false_mirrors": {
+        "value": true,
+        "provenance": "LOCAL"
+      },
+      "cross_package_private_access": {
+        "value": false,
+        "provenance": "LOCAL"
+      },
+      "require_role_header": {
+        "value": true,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "require_module_docstring": {
+        "value": true,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "require_dunder_all": {
+        "value": true,
+        "provenance": "LOCAL",
+        "blocking": false
+      }
+    },
+    "app-repo": {
+      "description": "NK-DeepModule-v1 profile compatible with ADR-0021 for 7 app repositories in NK Proget/Locale/* and future projects.",
+      "standard": "NK-DeepModule-v1",
+      "adr_reference": "ADR-0021",
+      "applies_to": [
+        "NK Proget/Locale/*"
+      ],
+      "line_length": {
+        "value": 100,
+        "provenance": "LOCAL"
+      },
+      "max_cogc": {
+        "value": 15,
+        "provenance": "OFFICIAL",
+        "source": "SonarQube S3776"
+      },
+      "max_cc_warn": {
+        "value": 10,
+        "provenance": "OFFICIAL",
+        "source": "McCabe / NIST SP 500-235"
+      },
+      "max_cc_hard": {
+        "value": 15,
+        "provenance": "OFFICIAL",
+        "source": "McCabe / Ruff C901"
+      },
+      "max_nesting": {
+        "value": 4,
+        "provenance": "LOCAL"
+      },
+      "max_params_warn": {
+        "value": 6,
+        "provenance": "LOCAL"
+      },
+      "max_params_hard": {
+        "value": 8,
+        "provenance": "LOCAL"
+      },
+      "bytes_per_loc_warn": {
+        "value": 85,
+        "provenance": "LOCAL",
+        "blocking": false,
+        "min_sloc": 50,
+        "exclude_role_header": true,
+        "exclude_multiline_strings": true
+      },
+      "forbid_test_name_regex": {
+        "value": "^test_(w|ws|round)\\d+",
+        "provenance": "LOCAL"
+      },
+      "allow_if_false_mirrors": {
+        "value": false,
+        "provenance": "LOCAL"
+      },
+      "cross_package_private_access": {
+        "value": false,
+        "provenance": "LOCAL"
+      },
+      "frontend_caps_source": {
+        "value": "nk_project.json",
+        "provenance": "LOCAL"
+      },
+      "roles": {
+        "router": {
+          "max_formatted_lines": {
+            "value": 450,
+            "provenance": "LOCAL"
+          },
+          "max_file_bytes": {
+            "value": 28000,
+            "provenance": "LOCAL"
+          }
+        },
+        "service": {
+          "max_formatted_lines": {
+            "value": 600,
+            "provenance": "LOCAL"
+          },
+          "max_file_bytes": {
+            "value": 36000,
+            "provenance": "LOCAL"
+          }
+        },
+        "repo_domain": {
+          "max_formatted_lines": {
+            "value": 600,
+            "provenance": "LOCAL"
+          },
+          "max_file_bytes": {
+            "value": 44000,
+            "provenance": "LOCAL"
+          }
+        },
+        "declarative": {
+          "ast_verified": {
+            "value": true,
+            "provenance": "LOCAL"
+          },
+          "suffix_only_forbidden": {
+            "value": true,
+            "provenance": "LOCAL"
+          },
+          "max_cc": {
+            "value": 3,
+            "provenance": "LOCAL"
+          },
+          "zero_io": {
+            "value": true,
+            "provenance": "LOCAL"
+          },
+          "max_formatted_lines_soft": {
+            "value": 800,
+            "provenance": "LOCAL"
+          },
+          "max_formatted_lines": {
+            "value": 1000,
+            "provenance": "LOCAL"
+          },
+          "max_file_bytes": {
+            "value": 44000,
+            "provenance": "LOCAL"
+          }
+        },
+        "test": {
+          "max_formatted_lines_warn": {
+            "value": 400,
+            "provenance": "LOCAL"
+          },
+          "max_formatted_lines": {
+            "value": 600,
+            "provenance": "LOCAL"
+          },
+          "max_file_bytes": {
+            "value": 44000,
+            "provenance": "LOCAL"
+          }
+        }
+      }
+    }
+  }
+}

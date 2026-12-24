@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import io
+import json
 import re
 import tokenize
 from enum import Enum
@@ -195,24 +196,76 @@ def _is_internal_script_path(target_file: str) -> bool:
     return "_internal" in low_parts[scr_idx + 1 :]
 
 
-def check_script_max_loc(code: str, target_file: str, max_loc: Optional[int] = None) -> List[QualityDiffViolation]:
-    """Emette QD-INTERNAL-MAX-LOC: 600 top-level, 800 warn (LOW) / 1200 block (HIGH) su _internal/."""
+def _load_json(roots: Sequence[Path], rel: str) -> Optional[Dict[str, Any]]:
+    for root in roots:
+        if (cand := root / rel).is_file():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8-sig"))
+                return data if isinstance(data, dict) else None
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                return None
+    return None
+
+def _shape_roots(target_file: str, repo_root: Optional[Path]) -> List[Path]:
+    if repo_root is not None:
+        return [Path(repo_root)]
+    res = _resolve_target_path(target_file)
+    for anc in (res.parent, *res.parent.parents):
+        if anc.name.lower() == "scripts":
+            base = Path(__file__).resolve().parents[2] if (not Path(target_file).is_absolute() and not anc.is_dir()) else anc
+            hub = _staging_hub_from_scripts_anc(base)
+            return [base.parent, hub] if hub is not None else [base.parent]
+    return [Path.cwd()]
+
+def _pos_int(raw: Any) -> Optional[int]:
+    val = raw.get("value") if isinstance(raw, dict) else raw
+    return val if isinstance(val, int) and not isinstance(val, bool) and val > 0 else None
+
+def _parse_decl_cfg(prof: Any) -> Optional[Tuple[int, int, bool]]:
+    de = prof.get("declarative_exemption") if isinstance(prof, dict) else None
+    if not isinstance(de, dict) or (dmax := _pos_int(de.get("max_formatted_lines"))) is None:
+        return None
+    zio_raw = de.get("zero_io", True)
+    return (dmax, _pos_int(de.get("max_cc")) or 3, bool(zio_raw.get("value", True) if isinstance(zio_raw, dict) else zio_raw))
+
+def _load_shape_limits(target_file: str, repo_root: Optional[Path]) -> Tuple[Optional[int], int, Optional[Tuple[int, int, bool]]]:
+    roots = _shape_roots(target_file, repo_root)
+    profs = (_load_json(roots, "nk_genome/configs/code_shape_policy.json") or {}).get("profiles")
+    prof = profs.get("control-plane") if isinstance(profs, dict) else None
+    pmax, decl = (_pos_int(prof.get("max_formatted_lines")) if isinstance(prof, dict) else None), _parse_decl_cfg(prof)
+    fmap = (_load_json(roots, "nk_tracking/arch_baseline.json") or {}).get("files")
+    if not isinstance(fmap, dict):
+        return pmax, 0, decl
+    low = _strip_staging_prefix_parts([p.lower() for p in target_file.replace("\\", "/").split("/") if p and p != "."])
+    low_map = {str(k).replace("\\", "/").lstrip("./").lower(): v for k, v in fmap.items()}
+    ent = low_map.get("/".join(low[len(low) - 1 - low[::-1].index("scripts") :]))
+    return pmax, (_pos_int(ent.get("lines", ent.get("loc"))) or 0) if isinstance(ent, dict) else 0, decl
+
+def _maybe_decl_limit(code: str, loc: int, lim: int, pmax: Optional[int], decl: Optional[Tuple[int, int, bool]]) -> int:
+    if pmax is None or loc <= lim or decl is None or decl[0] <= lim:
+        return lim
+    try:
+        from _internal.nk_common.code_shape import is_ast_declarative
+        return decl[0] if is_ast_declarative(ast.parse(code), max_cc=decl[1], zero_io=decl[2]) else lim
+    except (ImportError, SyntaxError):
+        return lim
+
+def check_script_max_loc(code: str, target_file: str, max_loc: Optional[int] = None, *, repo_root: Optional[Path] = None) -> List[QualityDiffViolation]:
+    """Emette QD-INTERNAL-MAX-LOC da code_shape_policy.json e arch_baseline.json con fallback."""
     if not is_production_script_path(target_file):
         return []
     loc = len(code.splitlines())
-    if max_loc is None and _is_internal_script_path(target_file):
-        if loc > MAX_INTERNAL_SCRIPT_LOC:
-            msg = f"Internal script '{target_file}' has {loc} LOC (> {MAX_INTERNAL_SCRIPT_LOC} block limit). Split module."
-            return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=MAX_INTERNAL_SCRIPT_LOC + 1, severity="HIGH", message=msg)]
-        if loc > WARN_INTERNAL_SCRIPT_LOC:
-            msg = f"Internal script '{target_file}' has {loc} LOC (> {WARN_INTERNAL_SCRIPT_LOC} warn threshold)."
-            return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=WARN_INTERNAL_SCRIPT_LOC + 1, severity="LOW", message=msg)]
+    pmax, blines, decl = (None, 0, None) if max_loc is not None else _load_shape_limits(target_file, repo_root)
+    if max_loc is not None:
+        lim, sev, lbl = int(max_loc), "HIGH", "Production"
+    elif pmax is None and _is_internal_script_path(target_file):
+        blim = max(MAX_INTERNAL_SCRIPT_LOC, blines)
+        lim, sev, lbl = ((blim, "HIGH", "Internal") if loc > blim else (WARN_INTERNAL_SCRIPT_LOC, "LOW", "Internal"))
+    else:
+        lim, sev, lbl = _maybe_decl_limit(code, loc, max(pmax or MAX_SCRIPT_LOC, blines), pmax, decl), "HIGH", "Production"
+    if loc <= lim:
         return []
-    eff_max = MAX_SCRIPT_LOC if max_loc is None else int(max_loc)
-    if loc <= eff_max:
-        return []
-    msg = f"Production script '{target_file}' has {loc} LOC (> {eff_max} limit). Split into focused helper modules."
-    return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=eff_max + 1, severity="HIGH", message=msg)]
+    return [QualityDiffViolation(rule_id="QD-INTERNAL-MAX-LOC", file_path=target_file, line_number=lim + 1, severity=sev, message=f"{lbl} script '{target_file}' has {loc} LOC (> {lim} limit).")]
 
 
 def _collect_structural_loc_violations(py_items: Sequence[Tuple[Any, str, str]]) -> List[QualityDiffViolation]:

@@ -316,3 +316,14 @@ def test_dynamic_probes_ap_preview_mirror_prefix_parity(tmp_path: Path) -> None:
     }
     m1 = dynamic_probes.compute_diff_coverage({"scripts/app.py": [10, 11]}, cov)
     assert m1["status"] == "MEASURED" and m1["diff_coverage_pct"] == 100.0
+
+
+@pytest.mark.fast
+def test_sarif_empty_runs_and_invalid_audit_id_guards(tmp_path: Path) -> None:
+    empty_runs = nk_verify_engine._sarif_doc_to_audit({"version": "2.1.0", "runs": []})
+    assert empty_runs["executed_tools"] == []
+    assert empty_runs["sarif_verified_density"] == 0.0
+    assert empty_runs["findings"] == []
+    bad_ns = argparse.Namespace(audit_id="../escape", out_dir=None)
+    with pytest.raises(ValueError, match="audit_id non valido"):
+        nk_verify_engine._load_reused_deterministic("__AUTO__", tmp_path, tmp_path, bad_ns)

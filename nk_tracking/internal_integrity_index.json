@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0-Generation",
-  "total_files": 177,
+  "total_files": 179,
   "files": {
     "scripts/_internal/__init__.py": {
       "kind": "internal",
@@ -35,8 +35,8 @@
     "scripts/_internal/ast_guard_validator/__init__.py": {
       "kind": "internal",
       "package": "ast_guard_validator",
-      "sha256": "2128df2e4301639254a3e1d1ac43d3f2ecc3c86d32f92f1fdb83a0064447e775",
-      "loc": 694
+      "sha256": "8a0a01a71d473b5a5ef125f6a25fbb80c7e6b6469f8155d2df41ee6388efa5a0",
+      "loc": 747
     },
     "scripts/_internal/ast_guard_validator/anti_goodhart_rules.py": {
       "kind": "internal",
@@ -277,6 +277,18 @@
       "package": "nk_common",
       "sha256": "e69205a3e982c889cf26ffa9ccb3582b2941c36db719873600d9b028661463b3",
       "loc": 569
+    },
+    "scripts/_internal/nk_common/code_shape.py": {
+      "kind": "internal",
+      "package": "nk_common",
+      "sha256": "e0d3de5e2637781de888327209d8c263df4282fb40791739e4afdbcfabcd4786",
+      "loc": 471
+    },
+    "scripts/_internal/nk_common/code_shape_metrics.py": {
+      "kind": "internal",
+      "package": "nk_common",
+      "sha256": "a63b00d6407614aedb741d345f2070312c1a4ab64e7e48227c938821a55e0448",
+      "loc": 471
     },
     "scripts/_internal/nk_common/command_ledger.py": {
       "kind": "internal",
@@ -551,14 +563,14 @@
     "scripts/_internal/nk_hook_gate/worker_fence_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "aa1137321f677fcd085d72c1e317c7b8be9ba544292bba6297dfb61d56234f15",
-      "loc": 228
+      "sha256": "5264aee7e1494947baf30e30964ce48673cb398fda478ed84044a764adf536db",
+      "loc": 229
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "b4eeb6f082b9a46f32e8cc3fabe6afadeaa51ae2bcf3e66539a974c0f864c573",
-      "loc": 636
+      "sha256": "f3c2ee8cab2275d9c6e55ed4108f11051966a2a0af4bdfac6fce3740ff446dea",
+      "loc": 668
     },
     "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
       "kind": "internal",
@@ -1013,8 +1025,8 @@
     "scripts/_internal/win32_2pc_engine/lock_refreeze.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "beedd71e1f885fcaf160f75cd4d655e7f9f99504ece34bc2fe912f5cdf437ae4",
-      "loc": 604
+      "sha256": "ee0971b067081e5595342b4669ad6ee875f927aef91745f5cc391b51004dbdaa",
+      "loc": 743
     },
     "scripts/_internal/win32_2pc_engine/mutex.py": {
       "kind": "internal",

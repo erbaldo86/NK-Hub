@@ -125,48 +125,80 @@ def _is_wf_ro_git(low: List[str]) -> bool:
     i = 0
     while i < len(low):
         tok = low[i]
-        if tok == "-c" or (tok.startswith("-c") and len(tok) > 2) or tok.startswith(bad_pfx) or any(bad in tok for bad in _WF_BAD_GIT_FLAGS): return False
-        if tok.startswith("--"): i += 1; continue
+        if tok == "-c" or (tok.startswith("-c") and len(tok) > 2) or tok.startswith(bad_pfx) or any(bad in tok for bad in _WF_BAD_GIT_FLAGS):
+            return False
+        if tok.startswith("--"):
+            i += 1
+            continue
         return tok in _WF_RO_GIT_SUBS and not any(w.startswith(bad_pfx) or any(bad in w for bad in _WF_BAD_GIT_FLAGS) for w in low[i + 1 :])
     return False
+
+
 def _is_wf_ro_linter(verb: str, low: List[str]) -> bool:
     if verb == "ruff":
         return bool(low) and low[0] == "check" and not any(w in ("--fix", "--unsafe-fixes", "--config", "-c", "-o", "--output-file") or w.startswith(("--config=", "-c=", "--output-file=")) for w in low[1:])
     if verb == "mypy":
         return not any(w in ("--config-file", "--python-executable", "--cache-dir", "--junit-xml") or w.startswith(("--config-file=", "--python-executable=", "--junit-xml=")) or w.endswith("-report") or "-report=" in w for w in low)
     return verb == "bandit" and not any(w in ("-o", "--output", "-c", "--configfile", "--ini") or w.startswith(("--output=", "--configfile=", "--ini=")) for w in low)
+
+
 def _is_wf_canonical_script(script_arg: str, rel_suffix: str, project_root: Optional[Path] = None) -> bool:
     norm = script_arg.replace("\\", "/")
-    if ".." in norm.split("/"): return False
-    if norm == rel_suffix: return True
+    if ".." in norm.split("/"):
+        return False
+    if norm == rel_suffix:
+        return True
     p = _RuntimePath(script_arg)
-    if not p.is_absolute(): return False
+    if not p.is_absolute():
+        return False
     pr = p.resolve(strict=False)
     roots = [r for r in (_resolve_effective_hub_root(project_root) if project_root else None, _canonical_path(project_root) if project_root else None, _canonical_path(_WORKSPACE_ROOT) / "NK_Hub") if r is not None]
     return any(pr == (r / rel_suffix).resolve(strict=False) for r in roots)
+
+
 def _is_ro_worker_fence_seg(seg: str, project_root: Optional[Path] = None) -> bool:
     from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
     from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
-    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or not (toks := _tokenize_shell_tokens(seg)): return False
+    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or not (toks := _tokenize_shell_tokens(seg)):
+        return False
     words = [u for _, u, _ in toks]
-    if not words or words[0] == "&": return False
+    if not words or words[0] == "&":
+        return False
     verb, low = _norm_cmd_verb(words[0]), [w.lower() for w in words[1:]]
-    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in low): return False
-    if verb in _WORKER_FENCE_RO_VERBS: return True
-    if verb == "git": return _is_wf_ro_git(low)
-    if verb in ("ruff", "mypy", "bandit"): return _is_wf_ro_linter(verb, low)
-    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low): return False
-    pos: List[str] = []; k = 0
+    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in low):
+        return False
+    if verb in _WORKER_FENCE_RO_VERBS:
+        return True
+    if verb == "git":
+        return _is_wf_ro_git(low)
+    if verb in ("ruff", "mypy", "bandit"):
+        return _is_wf_ro_linter(verb, low)
+    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low):
+        return False
+    pos: List[str] = []
+    k = 0
     while k < len(low):
-        if low[k] in ("-b", "-u", "-i", "-s", "-e"): k += 1; continue
-        if low[k] in ("-x", "-w") and k + 1 < len(low): k += 2; continue
-        pos = low[k:]; break
-    if not pos: return False
-    if _is_wf_canonical_script(pos[0], "scripts/nk_verify_engine.py", project_root): return ("--run-deterministic" in pos[1:] or "--doctor" in pos[1:]) and "--run-prover" not in pos[1:]
-    if _is_wf_canonical_script(pos[0], "scripts/ast_guard_validator.py", project_root): return not any(f.startswith(("--output", "--snapshot-out")) for f in pos[1:])
-    if len(pos) < 2 or not _is_wf_canonical_script(pos[0], "scripts/nk_worker_fence.py", project_root): return False
-    if pos[1] in ("-h", "--help"): return len(pos) == 2
+        if low[k] in ("-b", "-u", "-i", "-s", "-e"):
+            k += 1
+            continue
+        if low[k] in ("-x", "-w") and k + 1 < len(low):
+            k += 2
+            continue
+        pos = low[k:]
+        break
+    if not pos:
+        return False
+    if _is_wf_canonical_script(pos[0], "scripts/nk_verify_engine.py", project_root):
+        return ("--run-deterministic" in pos[1:] or "--doctor" in pos[1:]) and "--run-prover" not in pos[1:]
+    if _is_wf_canonical_script(pos[0], "scripts/ast_guard_validator.py", project_root):
+        return not any(f.startswith(("--output", "--snapshot-out")) for f in pos[1:])
+    if len(pos) < 2 or not _is_wf_canonical_script(pos[0], "scripts/nk_worker_fence.py", project_root):
+        return False
+    if pos[1] in ("-h", "--help"):
+        return len(pos) == 2
     return pos[1] == "fence-status" and (pos[2:] == [] or (len(pos[2:]) == 2 and pos[2] == "--root" and bool(pos[3])))
+
+
 def _check_worker_fence_cli_deny(cmd_deobf: str, project_root: Optional[Path] = None) -> Dict[str, Any]:
     """Blocca invocazioni shell LLM dirette o offuscate di nk_worker_fence e moduli interni."""
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hmac
 import json
@@ -17,40 +18,26 @@ from _internal.nk_common import NK_LOCK_FILENAMES
 from _internal.nk_common.governance_seal import resolve_temp_only_env_override, write_governance_lock_seal
 from _internal.nk_common.io import atomic_write_json, canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex, no_dup_pairs_hook
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, repo_path_hash12, resolve_local_appdata_dir
-from _internal.nk_common.oracle_lock import (
-    GOV_LOCK_EXTRA_REPO_FILES,
-    build_oracle_lock_payload_dict,
-    compute_lf_sha256,
-    compute_lf_sha256_bytes,
-    has_oracle_sibling_scope,
-    verify_oracle_lock_manifest,
-    write_oracle_lock_manifest,
-)
+from _internal.nk_common.oracle_lock import GOV_LOCK_EXTRA_REPO_FILES, build_oracle_lock_payload_dict, compute_lf_sha256, compute_lf_sha256_bytes, has_oracle_sibling_scope, scan_directory_lf_hashes, verify_oracle_lock_manifest, write_oracle_lock_manifest
 from _internal.nk_common.oracle_policy import is_excluded_oracle_genome_key
+from .constants import TwoPhaseCommitError, _atomic_write_bytes, _win_long_path, compute_crc32, compute_sha256, is_protected_governance_path  # noqa: F401
+from .governance_auth import _read_hmac_key_bytes, ensure_governance_hmac_key, resolve_governance_hmac_key_path
+from .tier_classifier import classify_staging_tier
+
 _hash_target_files: Any = None
 
 
 def _get_hash_target_files() -> Any:
     global _hash_target_files
-    if _hash_target_files is not None:
-        return _hash_target_files
-    from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files as _fn
+    if _hash_target_files is None:
+        from _internal.nk_transcript_tools.oracle_and_grounding import _hash_target_files as _fn
 
-    _hash_target_files = _fn
-    return _fn
-
-from .constants import (  # noqa: F401
-    TwoPhaseCommitError,
-    _atomic_write_bytes,
-    _win_long_path,
-    compute_crc32,
-    compute_sha256,
-    is_protected_governance_path,
-)
-from .governance_auth import _read_hmac_key_bytes, ensure_governance_hmac_key, resolve_governance_hmac_key_path
-from .tier_classifier import classify_staging_tier
+        _hash_target_files = _fn
+    return _hash_target_files
 
 REFREEZABLE_LOCKS: Tuple[str, str] = ("oracle_lock.json", "governance_lock.json")
+_GOV_SEAL_REL_LOW, _INTERNAL_INDEX_SCHEMA_VERSION = "scripts/_internal/nk_common/governance_seal.py", "1.0.0-Generation"
+_INTERNAL_INDEX_NAME, _INTERNAL_INDEX_REL = "internal_integrity_index.json", "nk_tracking/internal_integrity_index.json"
 _IGNORED_PARTS_LOW = frozenset({"__pycache__", ".pytest_cache", ".git", ".staging", ".wal"})
 _IGNORED_SUFFIXES = frozenset({".zip", ".tmp", ".bak"})
 _IGNORED_NAMES_LOW = frozenset(n.lower() for n in (*NK_LOCK_FILENAMES, ".bootstrap_fast_cache.json", ".fast_stat_cache.json", ".session_state.json", "session_anchor.jsonl"))
@@ -99,21 +86,55 @@ def _map_oracle_lock_key(root: Path, clean_rel: str) -> Optional[str]:
     return None
 
 
-_GOV_EXTRA_MAP_NC: Dict[str, str] = {
-    (p.lower() if os.name == "nt" else p): p for p in GOV_LOCK_EXTRA_REPO_FILES
-}
+def _build_gov_extra_map_nc(extra_files: Sequence[str]) -> Dict[str, str]:
+    return {(p.lower() if os.name == "nt" else p): p for p in extra_files}
 
 
-def _map_rel_to_lock_keys(root: Path, rel_posix: str) -> Dict[str, str]:
+def _eval_gov_extra_tuple(val_node: ast.AST) -> Optional[Tuple[str, ...]]:
+    try:
+        parsed = ast.literal_eval(val_node)
+    except (SyntaxError, ValueError):
+        return None
+    ok = isinstance(parsed, (tuple, list)) and all(isinstance(x, str) and x.startswith("../") for x in parsed)
+    return tuple(parsed) if ok else None
+
+
+def _extract_gov_extra_files_from_source(raw_bytes: bytes) -> Optional[Tuple[str, ...]]:
+    try:
+        tree = ast.parse(raw_bytes.decode("utf-8-sig"))
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        return None
+    for stmt in tree.body:
+        val = getattr(stmt, "value", None)
+        tgts = [stmt.target] if isinstance(stmt, ast.AnnAssign) else (stmt.targets if isinstance(stmt, ast.Assign) else ())
+        if val is not None and any(isinstance(t, ast.Name) and t.id == "GOV_LOCK_EXTRA_REPO_FILES" for t in tgts):
+            return _eval_gov_extra_tuple(val)
+    return None
+
+
+def _resolve_gov_extra_files(staged_entries: Sequence[Tuple[str, bytes]] = (), res_root: Optional[Path] = None) -> Tuple[Tuple[str, ...], bool]:
+    for rel, stg_bytes in staged_entries:
+        if _normalize_rel(rel).lower() == _GOV_SEAL_REL_LOW:
+            if (extracted := _extract_gov_extra_files_from_source(stg_bytes)) is not None:
+                return extracted, True
+            break
+    return _resolve_disk_gov_extra(res_root) if res_root is not None else (tuple(GOV_LOCK_EXTRA_REPO_FILES), False)
+
+
+def _lookup_gov_extra_key(clean: str, gov_extra_map: Optional[Mapping[str, str]]) -> Optional[str]:
+    extra_map = gov_extra_map if gov_extra_map is not None else _build_gov_extra_map_nc(GOV_LOCK_EXTRA_REPO_FILES)
+    extra_cand = f"../{clean}"
+    return extra_map.get(extra_cand.lower() if os.name == "nt" else extra_cand)
+
+
+def _map_rel_to_lock_keys(root: Path, rel_posix: str, *, gov_extra_map: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     clean = _normalize_rel(rel_posix)
     if not clean or _has_unsafe_rel_parts(clean) or _is_ignored_rel(clean):
         return {}
     mapped: Dict[str, str] = {}
     if (o_key := _map_oracle_lock_key(root, clean)) is not None:
         mapped["oracle_lock.json"] = o_key
-    extra_cand = f"../{clean}"
-    extra_lookup = extra_cand.lower() if os.name == "nt" else extra_cand
-    if canonical_extra := _GOV_EXTRA_MAP_NC.get(extra_lookup):
+    if canonical_extra := _lookup_gov_extra_key(clean, gov_extra_map):
         mapped["governance_lock.json"] = canonical_extra
     elif clean.lower().startswith("scripts/") and len(clean) > 8:
         mapped["governance_lock.json"] = clean[8:]
@@ -121,28 +142,33 @@ def _map_rel_to_lock_keys(root: Path, rel_posix: str) -> Dict[str, str]:
 
 
 def _lock_target_dir(root: Path, lock_name: str) -> Path:
-    targets = {"oracle_lock.json": root / "tests", "governance_lock.json": root / "scripts"}
+    targets = {"oracle_lock.json": root / "tests", "governance_lock.json": root / "scripts", _INTERNAL_INDEX_NAME: root / "scripts" / "_internal"}
     if lock_name not in targets:
         raise TwoPhaseCommitError(f"Lock non supportato per refreeze: {lock_name}")
     return targets[lock_name]
 
 
-def _collect_impacted_existing_locks(root: Path, rel_paths: Sequence[str]) -> Dict[str, Path]:
+def _eff_gov_extra_map(root: Path, gov_extra_map: Optional[Mapping[str, str]]) -> Optional[Mapping[str, str]]:
+    return gov_extra_map if gov_extra_map is not None else _disk_gov_ctx(Path(root).resolve(), "governance_lock.json")[2]
+
+
+def _collect_impacted_existing_locks(root: Path, rel_paths: Sequence[str], *, gov_extra_map: Optional[Mapping[str, str]] = None) -> Dict[str, Path]:
     impacted: Dict[str, Path] = {}
+    gmap = _eff_gov_extra_map(root, gov_extra_map)
     for rel in rel_paths:
-        for lock_name in _map_rel_to_lock_keys(root, rel):
+        for lock_name in _map_rel_to_lock_keys(root, rel, gov_extra_map=gmap):
             if lock_name not in impacted and (lf := root / "nk_tracking" / lock_name).is_file():
                 impacted[lock_name] = lf
     return impacted
 
 
-def _collect_filtered_impacted_locks(res_root: Path, all_rels: Sequence[str], skip_locks: Sequence[str]) -> Dict[str, Path]:
+def _collect_filtered_impacted_locks(res_root: Path, all_rels: Sequence[str], skip_locks: Sequence[str], *, gov_extra_map: Optional[Mapping[str, str]] = None) -> Dict[str, Path]:
     skip_set = {str(s) for s in skip_locks if str(s)}
-    return {k: v for k, v in _collect_impacted_existing_locks(res_root, all_rels).items() if k not in skip_set}
+    return {k: v for k, v in _collect_impacted_existing_locks(res_root, all_rels, gov_extra_map=gov_extra_map).items() if k not in skip_set}
 
 
-def _resolve_lock_target_for_rel(res_root: Path, lock_name: str, rel: str) -> Optional[Tuple[str, Path]]:
-    if (lock_key := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is None:
+def _resolve_lock_target_for_rel(res_root: Path, lock_name: str, rel: str, *, gov_extra_map: Optional[Mapping[str, str]] = None) -> Optional[Tuple[str, Path]]:
+    if (lock_key := _map_rel_to_lock_keys(res_root, rel, gov_extra_map=gov_extra_map).get(lock_name)) is None:
         return None
     prod_fp = _assert_no_reparse_rel_chain(res_root, _normalize_rel(rel)).resolve()
     if _lr_is_reparse(prod_fp):
@@ -152,23 +178,114 @@ def _resolve_lock_target_for_rel(res_root: Path, lock_name: str, rel: str) -> Op
     return lock_key, prod_fp
 
 
-def _apply_committed_rel_to_map(res_root: Path, lock_name: str, rel: str, files_map: Dict[str, str], *, pinned_subset: bool = False) -> None:
-    if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is None:
+def _resolve_disk_gov_extra(res_root: Path) -> Tuple[Tuple[str, ...], bool]:
+    fp = _assert_no_reparse_rel_chain(res_root, _GOV_SEAL_REL_LOW).resolve()
+    if _lr_is_reparse(fp) or not fp.is_relative_to(res_root):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {_GOV_SEAL_REL_LOW}")
+    if fp.is_file():
+        try:
+            if (ext := _extract_gov_extra_files_from_source(fp.read_bytes())) is not None:
+                return ext, True
+        except OSError:
+            pass
+    return tuple(GOV_LOCK_EXTRA_REPO_FILES), False
+
+
+def _apply_committed_rel_to_map(res_root: Path, lk: str, rel: str, fmap: Dict[str, str], *, pinned_subset: bool = False, gov_extra_map: Optional[Mapping[str, str]] = None) -> None:
+    if (res := _resolve_lock_target_for_rel(res_root, lk, rel, gov_extra_map=gov_extra_map)) is None:
         return
-    lock_key, prod_fp = resolved
-    if pinned_subset and lock_key not in files_map:
+    if pinned_subset and res[0] not in fmap:
         return
-    if prod_fp.is_file():
-        files_map[lock_key] = compute_lf_sha256(prod_fp)
+    if res[1].is_file():
+        fmap[res[0]] = compute_lf_sha256(res[1])
     else:
-        files_map.pop(lock_key, None)
+        fmap.pop(res[0], None)
 
 
-def _apply_staged_bytes_to_map(res_root: Path, lock_name: str, rel: str, stg_bytes: bytes, files_map: Dict[str, str], *, pinned_subset: bool = False) -> None:
-    if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is not None:
-        if pinned_subset and resolved[0] not in files_map:
+def _apply_staged_bytes_to_map(res_root: Path, lk: str, rel: str, stg_bytes: bytes, fmap: Dict[str, str], *, pinned_subset: bool = False, gov_extra_map: Optional[Mapping[str, str]] = None) -> None:
+    if (res := _resolve_lock_target_for_rel(res_root, lk, rel, gov_extra_map=gov_extra_map)) is not None:
+        if pinned_subset and res[0] not in fmap:
             return
-        files_map[resolved[0]] = compute_lf_sha256_bytes(stg_bytes)
+        fmap[res[0]] = compute_lf_sha256_bytes(stg_bytes)
+
+
+def _apply_single_gov_extra_key(res_root: Path, fmap: Dict[str, str], key: str, stg_map: Mapping[str, bytes], del_low: set[str]) -> None:
+    clean = _normalize_rel(key[3:])
+    if not clean or _has_unsafe_rel_parts(clean):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_PATH_ESCAPE: {key}")
+    rl = clean.lower()
+    if rl in del_low:
+        fmap.pop(key, None)
+        return
+    if rl in stg_map:
+        fmap[key] = compute_lf_sha256_bytes(stg_map[rl])
+        return
+    fp = _assert_no_reparse_rel_chain(res_root, clean).resolve()
+    if not fp.is_relative_to(res_root):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_PATH_ESCAPE: {key}")
+    if fp.is_file():
+        fmap[key] = compute_lf_sha256(fp)
+
+
+def _sync_staged_gov_extra_entries(res_root: Path, lk: str, fmap: Dict[str, str], stg: Sequence[Tuple[str, bytes]], dels: Sequence[str], extra: Optional[Tuple[str, ...]], active: bool) -> None:
+    if lk != "governance_lock.json" or not active or extra is None:
+        return
+    stg_map, del_low, allowed = {_normalize_rel(r).lower(): b for r, b in stg}, {_normalize_rel(r).lower() for r in dels}, set(extra)
+    for k in [k for k in fmap if str(k).replace("\\", "/").startswith("../") and k not in allowed]:
+        fmap.pop(k, None)
+    for key in extra:
+        _apply_single_gov_extra_key(res_root, fmap, key, stg_map, del_low)
+
+
+def _classify_internal_index_rel(rel_posix: str) -> Optional[Tuple[str, str]]:
+    clean = _normalize_rel(rel_posix)
+    low = clean.lower()
+    if not clean or _has_unsafe_rel_parts(clean) or _is_ignored_rel(clean) or not low.endswith(".py"):
+        return None
+    return (clean, "internal") if low.startswith("scripts/_internal/") else ((clean, "schema") if low.startswith("scripts/schemas/") else None)
+
+
+def _resolve_internal_index_target(res_root: Path, all_rels: Sequence[str], all_low: set[str]) -> Optional[Path]:
+    if _INTERNAL_INDEX_REL.lower() in all_low or not any(_classify_internal_index_rel(r) is not None for r in all_rels):
+        return None
+    idx_file = res_root / "nk_tracking" / _INTERNAL_INDEX_NAME
+    if _lr_is_reparse(idx_file.parent) or _lr_is_reparse(idx_file):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {_INTERNAL_INDEX_NAME}")
+    return idx_file if idx_file.is_file() else None
+
+
+def _pop_index_key(files_map: Dict[str, Any], clean_rel: str) -> None:
+    low = clean_rel.lower()
+    for key in [k for k in files_map if k.lower() == low]:
+        files_map.pop(key, None)
+
+
+def _make_internal_index_item(clean_rel: str, kind: str, raw: bytes) -> Dict[str, Any]:
+    lf_raw = bytes(raw).replace(b"\r\n", b"\n")
+    return {"kind": kind, "package": Path(clean_rel).parent.name, "sha256": compute_lf_sha256_bytes(lf_raw), "loc": len(lf_raw.decode("utf-8", errors="replace").splitlines())}
+
+
+def _build_internal_integrity_index_entry(res_root: Path, idx_file: Path, stg: Sequence[Tuple[str, bytes]], dels: Sequence[str]) -> Tuple[str, str, Path, bytes, str]:
+    tdir = _lock_target_dir(res_root, _INTERNAL_INDEX_NAME)
+    if _lr_is_reparse(idx_file) or _lr_is_reparse(tdir):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {_INTERNAL_INDEX_NAME}")
+    try:
+        saved = json.loads(idx_file.read_text(encoding="utf-8-sig"), object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=TwoPhaseCommitError))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {_INTERNAL_INDEX_NAME}: {exc}") from exc
+    if not isinstance(saved, dict) or not isinstance(saved.get("files"), dict):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {_INTERNAL_INDEX_NAME}: invalid_schema")
+    fmap: Dict[str, Any] = dict(saved["files"])
+    for rel, raw in stg:
+        if (cls := _classify_internal_index_rel(rel)) is not None:
+            _pop_index_key(fmap, cls[0])
+            fmap[cls[0]] = _make_internal_index_item(cls[0], cls[1], raw)
+    for rel in dels:
+        if (cls := _classify_internal_index_rel(rel)) is not None:
+            _pop_index_key(fmap, cls[0])
+    sfiles = {k: fmap[k] for k in sorted(fmap)}
+    raw_b = (json.dumps({"schema_version": _INTERNAL_INDEX_SCHEMA_VERSION, "total_files": len(sfiles), "files": sfiles}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    return (_INTERNAL_INDEX_NAME, _INTERNAL_INDEX_REL, idx_file, raw_b, compute_sha256(raw_b))
 
 
 def _assert_no_forbidden_sibling_keys(res_root: Path, lock_name: str, files_map: Dict[str, str]) -> None:
@@ -199,23 +316,43 @@ def _prune_excluded_oracle_keys(lock_name: str, files_map: Dict[str, str]) -> No
         files_map.pop(stale_k, None)
 
 
-def _lock_entries_match_disk(
-    res_root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str], files_map: Dict[str, str], *, pinned_subset: bool = False,
-) -> bool:
+def _lock_entries_match_disk(res_root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str], files_map: Dict[str, str], *, pinned_subset: bool = False, gov_extra_map: Optional[Mapping[str, str]] = None) -> bool:
     for rel in committed_rels:
-        if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel)) is not None:
+        if (resolved := _resolve_lock_target_for_rel(res_root, lock_name, rel, gov_extra_map=gov_extra_map)) is not None:
             lk, fp = resolved
             if pinned_subset and lk not in files_map:
                 continue
-            exp_val = compute_lf_sha256(fp) if fp.is_file() else None
-            if files_map.get(lk) != exp_val:
+            if files_map.get(lk) != (compute_lf_sha256(fp) if fp.is_file() else None):
                 return False
-    return not any((lk := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is not None and lk in files_map for rel in deleted_rels)
+    return not any((lk := _map_rel_to_lock_keys(res_root, rel, gov_extra_map=gov_extra_map).get(lock_name)) is not None and lk in files_map for rel in deleted_rels)
 
 
-def is_explicitly_promoted_lock_coherent(
-    root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str],
-) -> bool:
+def _disk_gov_ctx(res_root: Path, lock_name: str) -> Tuple[Tuple[str, ...], bool, Optional[Dict[str, str]]]:
+    if lock_name != "governance_lock.json":
+        return (), False, None
+    ext, from_disk = _resolve_disk_gov_extra(res_root)
+    return ext, from_disk, _build_gov_extra_map_nc(ext)
+
+
+def _disk_gov_cur_map(res_root: Path, tdir: Path, ext: Tuple[str, ...], from_disk: bool) -> Optional[Dict[str, str]]:
+    if not from_disk:
+        return None
+    try:
+        cmap = scan_directory_lf_hashes(tdir)
+    except ValueError as exc:
+        raise TwoPhaseCommitError(f"PRE_SWAP_ORACLE_LOCK_REPARSE: {exc}") from exc
+    _sync_staged_gov_extra_entries(res_root, "governance_lock.json", cmap, (), (), ext, True)
+    return cmap
+
+
+def _pre_swap_cur_map(res_root: Path, lk: str, lfile: Path, tdir: Path) -> Optional[Dict[str, str]]:
+    if lk != "governance_lock.json":
+        return _get_hash_target_files()(tdir, exclude_paths={lfile.resolve()})
+    ext, from_disk, _ = _disk_gov_ctx(res_root, lk)
+    return _disk_gov_cur_map(res_root, tdir, ext, from_disk)
+
+
+def is_explicitly_promoted_lock_coherent(root: Path, lock_name: str, committed_rels: Sequence[str], deleted_rels: Sequence[str]) -> bool:
     """True se lock_name e stato promosso esplicitamente in committed_rels ed e gia coerente su disco."""
     res_root = Path(root).resolve()
     if f"nk_tracking/{lock_name}".lower() not in {_normalize_rel(r).lower() for r in committed_rels}:
@@ -224,38 +361,36 @@ def is_explicitly_promoted_lock_coherent(
     if is_reparse_entry(lock_file) or is_reparse_entry(target_dir) or not lock_file.is_file():
         return False
     try:
-        files_map = _read_existing_lock_files_map(lock_file)
-        if not _lock_entries_match_disk(res_root, lock_name, committed_rels, deleted_rels, files_map, pinned_subset=_is_pinned_subset_lock(lock_file)):
+        ext, from_disk, gmap = _disk_gov_ctx(res_root, lock_name)
+        if not _lock_entries_match_disk(res_root, lock_name, committed_rels, deleted_rels, _read_existing_lock_files_map(lock_file), pinned_subset=_is_pinned_subset_lock(lock_file), gov_extra_map=gmap):
             return False
-        return bool(verify_oracle_lock_manifest(lock_file, target_dir, current_map=None, require_hmac=(lock_name == "governance_lock.json")).get("passed"))
+        cur_map = _disk_gov_cur_map(res_root, target_dir, ext, from_disk)
+        return bool(verify_oracle_lock_manifest(lock_file, target_dir, current_map=cur_map, require_hmac=(lock_name == "governance_lock.json")).get("passed"))
     except (OSError, ValueError, TwoPhaseCommitError):
         return False
 
 
-def _build_single_refrozen_lock_entry(
-    res_root: Path, lock_name: str, lock_file: Path, staged_entries: Sequence[Tuple[str, bytes]], deleted_rels: Sequence[str],
-) -> Tuple[str, str, Path, bytes, str]:
-    target_dir = _lock_target_dir(res_root, lock_name)
-    if _lr_is_reparse(lock_file) or _lr_is_reparse(target_dir):
-        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {lock_name}")
-    files_map = _read_existing_lock_files_map(lock_file)
-    pinned_sub = _is_pinned_subset_lock(lock_file)
-    _prune_excluded_oracle_keys(lock_name, files_map)
-    for rel, stg_bytes in staged_entries:
-        _apply_staged_bytes_to_map(res_root, lock_name, rel, stg_bytes, files_map, pinned_subset=pinned_sub)
-    for rel in deleted_rels:
-        if (lock_key := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is not None:
-            files_map.pop(lock_key, None)
-    _assert_no_forbidden_sibling_keys(res_root, lock_name, files_map)
-    if not files_map:
-        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {lock_name}: empty_files_map")
-    is_gov = lock_name == "governance_lock.json"
-    gov_kp = resolve_governance_hmac_key_path(repo_root=res_root) if is_gov else None
-    payload = build_oracle_lock_payload_dict(lock_file, target_dir, dict(sorted(files_map.items())), sign_hmac=False, hmac_key_path=gov_kp)
-    if pinned_sub:
+def _build_single_refrozen_lock_entry(res_root: Path, lk: str, lfile: Path, stg: Sequence[Tuple[str, bytes]], dels: Sequence[str], *, gmap: Optional[Mapping[str, str]] = None, gfiles: Optional[Tuple[str, ...]] = None, gfrom: bool = False) -> Tuple[str, str, Path, bytes, str]:
+    tdir = _lock_target_dir(res_root, lk)
+    if _lr_is_reparse(lfile) or _lr_is_reparse(tdir):
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {lk}")
+    fmap, pinned = _read_existing_lock_files_map(lfile), _is_pinned_subset_lock(lfile)
+    _prune_excluded_oracle_keys(lk, fmap)
+    for rel, raw in stg:
+        _apply_staged_bytes_to_map(res_root, lk, rel, raw, fmap, pinned_subset=pinned, gov_extra_map=gmap)
+    for rel in dels:
+        if (k := _map_rel_to_lock_keys(res_root, rel, gov_extra_map=gmap).get(lk)) is not None:
+            fmap.pop(k, None)
+    _sync_staged_gov_extra_entries(res_root, lk, fmap, stg, dels, gfiles, gfrom)
+    _assert_no_forbidden_sibling_keys(res_root, lk, fmap)
+    if not fmap:
+        raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {lk}: empty_files_map")
+    gov_kp = resolve_governance_hmac_key_path(repo_root=res_root) if lk == "governance_lock.json" else None
+    payload = build_oracle_lock_payload_dict(lfile, tdir, dict(sorted(fmap.items())), sign_hmac=False, hmac_key_path=gov_kp)
+    if pinned:
         payload["mode"] = "pinned_subset"
-    raw_bytes = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
-    return (lock_name, f"nk_tracking/{lock_name}", lock_file, raw_bytes, compute_sha256(raw_bytes))
+    raw_b = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+    return (lk, f"nk_tracking/{lk}", lfile, raw_b, compute_sha256(raw_b))
 
 
 @contextlib.contextmanager
@@ -271,8 +406,11 @@ def acquire_sorted_oracle_mutexes(res_root: Path, lock_names: Sequence[str]) -> 
 @contextlib.contextmanager
 def acquire_impacted_oracle_mutexes(root: Path, rel_paths: Sequence[str]) -> Iterator[List[str]]:
     """Acquisisce in modo continuo i mutex ordinati dei lock esistenti impattati da rel_paths."""
-    res_root = Path(root).resolve()
-    impacted_names = sorted(_collect_impacted_existing_locks(res_root, rel_paths).keys())
+    res_root, all_low = Path(root).resolve(), {_normalize_rel(r).lower() for r in rel_paths}
+    names = set(_collect_impacted_existing_locks(res_root, rel_paths).keys())
+    if _resolve_internal_index_target(res_root, rel_paths, all_low) is not None:
+        names.add(_INTERNAL_INDEX_NAME)
+    impacted_names = sorted(names)
     if not impacted_names:
         yield []
         return
@@ -320,7 +458,7 @@ def _verify_impacted_map_locked(res_root: Path, impacted: Dict[str, Path]) -> Di
             lock_file, target_dir = impacted[lock_name], _lock_target_dir(res_root, lock_name)
             if is_reparse_entry(lock_file) or is_reparse_entry(target_dir):
                 raise TwoPhaseCommitError(f"PRE_SWAP_ORACLE_LOCK_REPARSE: {lock_name}")
-            current_map = None if lock_name == "governance_lock.json" else _get_hash_target_files()(target_dir, exclude_paths={lock_file.resolve()})
+            current_map = _pre_swap_cur_map(res_root, lock_name, lock_file, target_dir)
             if not verify_oracle_lock_manifest(lock_file, target_dir, current_map=current_map, require_hmac=(lock_name == "governance_lock.json")).get("passed"):
                 raise TwoPhaseCommitError(f"PRE_SWAP_ORACLE_LOCK_INVALID: {lock_name} non valido prima del commit")
             verified[lock_name] = True
@@ -341,44 +479,51 @@ def verify_impacted_locks_pre_swap(
     return _verify_impacted_map_locked(res_root, impacted)
 
 
-def prepare_refrozen_lock_payloads(
-    root: Path, staged_entries: Sequence[Tuple[str, bytes]], deleted_rels: Sequence[str], *,
-    pre_lock_valid: bool, has_valid_gov_token: bool, attested_tier_b: bool = False,
-    attested_tier_c: bool = False, staging_dir: Optional[Path] = None,
-) -> List[Tuple[str, str, Path, bytes, str]]:
-    """Pre-computa in RAM i manifest aggiornati dei 2 REFREEZABLE_LOCKS per co-swap atomico nel journal."""
+def _build_all_refrozen_entries(res_root: Path, impacted: Dict[str, Path], idx_file: Optional[Path], stg: Sequence[Tuple[str, bytes]], dels: Sequence[str], gmap: Mapping[str, str], gfiles: Tuple[str, ...], gfrom: bool) -> List[Tuple[str, str, Path, bytes, str]]:
+    mlocks = list(impacted.keys()) + ([_INTERNAL_INDEX_NAME] if idx_file is not None else [])
+    with acquire_sorted_oracle_mutexes(res_root, mlocks):
+        entries = [_build_single_refrozen_lock_entry(res_root, lk, impacted[lk], stg, dels, gmap=gmap, gfiles=gfiles, gfrom=gfrom) for lk in sorted(impacted.keys())]
+        if idx_file is not None:
+            entries.append(_build_internal_integrity_index_entry(res_root, idx_file, stg, dels))
+        return entries
+
+
+def prepare_refrozen_lock_payloads(root: Path, staged_entries: Sequence[Tuple[str, bytes]], deleted_rels: Sequence[str], *, pre_lock_valid: bool, has_valid_gov_token: bool, attested_tier_b: bool = False, attested_tier_c: bool = False, staging_dir: Optional[Path] = None) -> List[Tuple[str, str, Path, bytes, str]]:
+    """Pre-computa in RAM i manifest aggiornati dei 2 REFREEZABLE_LOCKS e dell'indice interno per co-swap atomico."""
     res_root = Path(root).resolve()
     all_rels = [rel for rel, _ in staged_entries] + list(deleted_rels)
-    all_low = {Path(str(r)).as_posix().lower() for r in all_rels}
+    all_low = {_normalize_rel(r).lower() for r in all_rels}
+    gov_extra_files, gov_from_staged = _resolve_gov_extra_files(staged_entries, res_root=res_root)
+    gov_extra_map = _build_gov_extra_map_nc(gov_extra_files)
     skip_explicit = [k for k in REFREEZABLE_LOCKS if f"nk_tracking/{k}".lower() in all_low]
-    impacted = _collect_filtered_impacted_locks(res_root, all_rels, skip_explicit)
-    if not impacted:
+    impacted = _collect_filtered_impacted_locks(res_root, all_rels, skip_explicit, gov_extra_map=gov_extra_map)
+    idx_file = _resolve_internal_index_target(res_root, all_rels, all_low)
+    if not impacted and idx_file is None:
         return []
     if not pre_lock_valid:
         raise TwoPhaseCommitError("PRE_SWAP_ORACLE_LOCK_INVALID: impossibile eseguire refreeze su lock non valido pre-swap.")
     assert_refreeze_authorized(res_root, all_rels, has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, staging_dir=staging_dir)
-    with acquire_sorted_oracle_mutexes(res_root, list(impacted.keys())):
-        return [_build_single_refrozen_lock_entry(res_root, lock_name, impacted[lock_name], staged_entries, deleted_rels) for lock_name in sorted(impacted.keys())]
+    return _build_all_refrozen_entries(res_root, impacted, idx_file, staged_entries, deleted_rels, gov_extra_map, gov_extra_files, gov_from_staged)
 
 
 def _apply_single_lock_refreeze(res_root: Path, lock_name: str, lock_file: Path, committed_rels: Sequence[str], deleted_rels: Sequence[str]) -> None:
     target_dir = _lock_target_dir(res_root, lock_name)
     if is_reparse_entry(lock_file) or is_reparse_entry(target_dir):
         raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_REPARSE_BLOCKED: {lock_name}")
+    ext, from_disk, gmap = _disk_gov_ctx(res_root, lock_name)
     with acquire_sorted_oracle_mutexes(res_root, [lock_name]):
-        files_map = _read_existing_lock_files_map(lock_file)
-        pinned_sub = _is_pinned_subset_lock(lock_file)
+        files_map, pinned_sub = _read_existing_lock_files_map(lock_file), _is_pinned_subset_lock(lock_file)
         _prune_excluded_oracle_keys(lock_name, files_map)
         for rel in committed_rels:
-            _apply_committed_rel_to_map(res_root, lock_name, rel, files_map, pinned_subset=pinned_sub)
+            _apply_committed_rel_to_map(res_root, lock_name, rel, files_map, pinned_subset=pinned_sub, gov_extra_map=gmap)
         for rel in deleted_rels:
-            if (lock_key := _map_rel_to_lock_keys(res_root, rel).get(lock_name)) is not None:
+            if (lock_key := _map_rel_to_lock_keys(res_root, rel, gov_extra_map=gmap).get(lock_name)) is not None:
                 files_map.pop(lock_key, None)
+        _sync_staged_gov_extra_entries(res_root, lock_name, files_map, (), deleted_rels, ext, from_disk)
         _assert_no_forbidden_sibling_keys(res_root, lock_name, files_map)
         if pinned_sub:
-            if not files_map:
-                res: Dict[str, Any] = {"passed": False, "error": "empty_files_map"}
-            else:
+            res: Dict[str, Any] = {"passed": False, "error": "empty_files_map"}
+            if files_map:
                 payload = build_oracle_lock_payload_dict(lock_file, target_dir, dict(sorted(files_map.items())))
                 payload["mode"] = "pinned_subset"
                 ok, err = atomic_write_json(lock_file, payload, indent=2, ensure_ascii=False, reparse_check=is_reparse_entry)
@@ -390,9 +535,7 @@ def _apply_single_lock_refreeze(res_root: Path, lock_name: str, lock_file: Path,
             raise TwoPhaseCommitError(f"ORACLE_LOCK_REFREEZE_FAILED: {lock_name}: {res.get('error')}")
 
 
-def _refreeze_impacted_under_lock(
-    res_root: Path, impacted: Dict[str, Path], committed_rels: Sequence[str], deleted_rels: Sequence[str],
-) -> List[str]:
+def _refreeze_impacted_under_lock(res_root: Path, impacted: Dict[str, Path], committed_rels: Sequence[str], deleted_rels: Sequence[str]) -> List[str]:
     updated: List[str] = []
     with acquire_sorted_oracle_mutexes(res_root, list(impacted.keys())):
         for lock_name in sorted(impacted.keys()):
@@ -401,11 +544,7 @@ def _refreeze_impacted_under_lock(
     return updated
 
 
-def refreeze_impacted_locks_atomic(
-    root: Path, committed_rels: Sequence[str], deleted_rels: Sequence[str], *, pre_lock_valid: bool,
-    has_valid_gov_token: bool, attested_tier_b: bool = False, attested_tier_c: bool = False,
-    staging_dir: Optional[Path] = None, skip_locks: Sequence[str] = (),
-) -> List[str]:
+def refreeze_impacted_locks_atomic(root: Path, committed_rels: Sequence[str], deleted_rels: Sequence[str], *, pre_lock_valid: bool, has_valid_gov_token: bool, attested_tier_b: bool = False, attested_tier_c: bool = False, staging_dir: Optional[Path] = None, skip_locks: Sequence[str] = ()) -> List[str]:
     """Aggiorna in O(|batch|) i soli lock esistenti impattati sotto mutex fail-closed."""
     res_root, all_rels = Path(root).resolve(), list(committed_rels) + list(deleted_rels)
     impacted = {lk: lf for lk, lf in _collect_filtered_impacted_locks(res_root, all_rels, skip_locks).items() if not is_explicitly_promoted_lock_coherent(res_root, lk, committed_rels, deleted_rels)}
