@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -248,3 +249,70 @@ def test_reuse_deterministic_and_finalize_preserve_tool_telemetry(tmp_path: Path
     assert bundle["handoff"]["metrics"]["executed_tools"] == ["ast_guard", "mypy", "ruff"]
     assert bundle["handoff"]["metrics"]["tool_statuses"]["ruff"] == "PASS"
     assert bundle["handoff"]["metrics"]["diff_coverage_pct"] == 91.5
+
+
+@pytest.mark.fast
+def test_dynamic_probes_ap_preview_mirror_prefix_parity(tmp_path: Path) -> None:
+    # Positive: ap_preview_ (lower/upper, POSIX and Windows backslashes) normalizes identically
+    assert dynamic_probes._strip_mirror_prefix("ap_preview_abc123/src/app.py") == "src/app.py"
+    assert dynamic_probes._strip_mirror_prefix("AP_PREVIEW_xyz/src/app.py") == "src/app.py"
+    assert dynamic_probes._strip_mirror_prefix(r"C:\Temp\ap_preview_abc123\src\app.py") == "src/app.py"
+    assert dynamic_probes._strip_mirror_prefix("/var/cache/AP_PREVIEW_xyz/pkg/mod.py") == "pkg/mod.py"
+
+    # Parity across all three mirror prefixes and with nk_verify_engine facade
+    for pfx in ("nk_ap_preview_", "nk_preview_", "ap_preview_"):
+        raw = f"C:/Users/u/AppData/Local/Temp/{pfx}run42/scripts/app.py"
+        assert dynamic_probes._strip_mirror_prefix(raw) == "scripts/app.py"
+        assert nk_verify_engine._norm_cov_rel(raw, None) == "scripts/app.py"
+
+    # Negative: partial/prefixed segment, empty suffix, or missing subpath remain unchanged
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("my_ap_preview_abc/src/app.py") is None
+    assert dynamic_probes._strip_mirror_prefix("my_ap_preview_abc/src/app.py") == "my_ap_preview_abc/src/app.py"
+    assert dynamic_probes._strip_mirror_prefix("C:/Temp/my_ap_preview_abc/src/app.py") == "C:/Temp/my_ap_preview_abc/src/app.py"
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("ap_preview_/src/app.py") is None
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("ap_preview_abc") is None
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("ap_preview_abc/") is None
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("ap_preview_abc/src/app.py\n") is None
+
+    # R1-A-01 / R2-A-01: ReDoS guard — linear time in both dynamic_probes and nk_verify_engine facade
+    t0 = time.perf_counter()
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("ap_preview_a/" * 2000 + "\nx") is None
+    assert dynamic_probes._PREVIEW_MIRROR_RE.match("/" + "ap_preview_a/" * 2000 + "\nx") is None
+    assert nk_verify_engine._norm_cov_rel("/" + "ap_preview_a/" * 2000 + "\nx", None).endswith("\nx")
+    assert (time.perf_counter() - t0) < 0.25
+
+    # R1-A-03 / R2-A-02: preserve repo-internal ap_preview_* dirs for absolute, outer-mirror, and relative keys
+    assert dynamic_probes._strip_mirror_prefix(r"C:\Temp\ap_preview_run1\scripts\ap_preview_utils\app.py") == "scripts/ap_preview_utils/app.py"
+    assert dynamic_probes._strip_mirror_prefix(r"C:\Temp\ap_preview_run1\scripts\ap_preview_utils\app.py", workspace_root=tmp_path) == "scripts/ap_preview_utils/app.py"
+    assert dynamic_probes._strip_mirror_prefix("scripts/ap_preview_utils/app.py", workspace_root=tmp_path) == "scripts/ap_preview_utils/app.py"
+    assert dynamic_probes._strip_mirror_prefix(r"scripts\ap_preview_utils\app.py", workspace_root=tmp_path) == "scripts/ap_preview_utils/app.py"
+    ws_cov = {"files": {str(tmp_path / "scripts" / "ap_preview_utils" / "app.py"): {"executed_lines": [10, 11], "missing_lines": []}}}
+    m1_ws = dynamic_probes.compute_diff_coverage({"scripts/ap_preview_utils/app.py": [10, 11]}, ws_cov, workspace_root=tmp_path)
+    assert m1_ws["status"] == "MEASURED" and m1_ws["diff_coverage_pct"] == 100.0
+    rel_cov = {"files": {"scripts/ap_preview_utils/app.py": {"executed_lines": [10, 11], "missing_lines": []}, "app.py": {"executed_lines": [], "missing_lines": [10, 11]}}}
+    m1_rel = dynamic_probes.compute_diff_coverage({"scripts/ap_preview_utils/app.py": [10, 11]}, rel_cov, workspace_root=tmp_path)
+    assert m1_rel["status"] == "MEASURED" and m1_rel["diff_coverage_pct"] == 100.0
+
+    # R2-A-01 / R2-B-01: CLI facade _filter_app_cov_files preserves repo-internal app files and blocks test leaks
+    cli_cov = {
+        "files": {
+            str(tmp_path / "scripts" / "ap_preview_utils" / "app.py"): {"executed_lines": [10, 11], "missing_lines": []},
+            str(tmp_path / "tests" / "ap_preview_fixtures" / "helper.py"): {"executed_lines": [1], "missing_lines": []},
+            r"C:\Temp\ap_preview_run1\tests\ap_preview_fixtures\helper.py": {"executed_lines": [1], "missing_lines": []},
+            "tests/ap_preview_fixtures/helper.py": {"executed_lines": [1], "missing_lines": []},
+        }
+    }
+    filtered = nk_verify_engine._filter_app_cov_files(cli_cov, tmp_path)
+    assert filtered is not None and list(filtered["files"].keys()) == ["scripts/ap_preview_utils/app.py"]
+    m1_cli = dynamic_probes.compute_diff_coverage({"scripts/ap_preview_utils/app.py": [10, 11]}, filtered, workspace_root=tmp_path)
+    assert m1_cli["status"] == "MEASURED" and m1_cli["diff_coverage_pct"] == 100.0
+
+    # R1-A-04: end-to-end M1 diff coverage with ambiguous sibling defeats suffix fallback masking
+    cov = {
+        "files": {
+            r"C:\Temp\ap_preview_abc123\scripts\app.py": {"executed_lines": [10, 11], "missing_lines": []},
+            r"C:\Temp\ap_preview_abc123\pkg\scripts\app.py": {"executed_lines": [], "missing_lines": [10, 11]},
+        }
+    }
+    m1 = dynamic_probes.compute_diff_coverage({"scripts/app.py": [10, 11]}, cov)
+    assert m1["status"] == "MEASURED" and m1["diff_coverage_pct"] == 100.0

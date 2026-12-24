@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, 
 from _internal.nk_verify_engine.handoff_contract import wrap_untrusted_data
 _DIFF_HEADER_RE = re.compile(r'^\+\+\+\s+(?:"((?:\\.|[^"\\])+)"|([^\t]+?))(?:\t.*)?\s*$')
 _HUNK_HEADER_RE = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@")
-_PREVIEW_MIRROR_RE = re.compile(r"^(?:.*/)?(?:nk_ap_preview_|nk_preview_)[^/]+/(.+)$", re.I)
+_PREVIEW_MIRROR_RE = re.compile(r"^(?:(?:/|[A-Za-z]:/)(?:(?!(?:nk_ap_preview_|nk_preview_|ap_preview_)[^/\r\n]+/)[^/\r\n]*+/)*+)?+(?:nk_ap_preview_|nk_preview_|ap_preview_)[^/\r\n]++/([^\r\n]++)\Z", re.I)
 _NODE_ERR_LINE_RE = re.compile(r":(\d+)(?::\d+)?\s*$")
 _MAX_PBT_CANDIDATES = 50
 _JS_CHECK_EXTS = frozenset((".js", ".mjs", ".cjs"))
@@ -17,7 +17,7 @@ _IO_CALL_NAMES = frozenset({"open", "print", "input", "exec", "eval", "write_tex
 _IO_CALL_ROOTS = frozenset({"subprocess", "socket", "urllib", "requests", "httpx", "shutil"})
 _IO_OS_ATTRS = frozenset({"system", "popen", "remove", "unlink", "mkdir", "makedirs", "rmdir", "rename", "replace"})
 def _norm_rel(path_str: str) -> str:
-    norm = str(path_str).replace("\\", "/").strip()
+    norm = str(path_str or "").replace("\\", "/").strip()
     while norm.startswith("./"):
         norm = norm[2:]
     return norm
@@ -26,7 +26,7 @@ def _strip_mirror_prefix(raw: str, workspace_root: Optional[Path] = None) -> str
     if workspace_root is not None:
         pfx = workspace_root.resolve().as_posix().rstrip("/") + "/"
         if s.lower().startswith(pfx.lower()):
-            s = s[len(pfx):]
+            return _norm_rel(s[len(pfx):]).lstrip("/")
     if m := _PREVIEW_MIRROR_RE.match(s):
         s = m.group(1)
     return _norm_rel(s).lstrip("/")

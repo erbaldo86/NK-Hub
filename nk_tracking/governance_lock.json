@@ -145,12 +145,12 @@
     "_internal/nk_verify_engine/__init__.py": "3bd6521202ff6f999a8b6764a9c6088b35d01a197b0704195e78772136911eba",
     "_internal/nk_verify_engine/blast_radius.py": "b79c8d3594598c13457708e309f43e5f30b45b21c8d3c808415a94fd96625c6e",
     "_internal/nk_verify_engine/calibration.py": "fae3cdd435f8c552defdb04602ffe08db2d4971bcf1d9aa708862dce555d7b40",
-    "_internal/nk_verify_engine/dynamic_probes.py": "b027f0738c37926021bd17427f2bc556886344c4c34104a6e71bd1f5402387b4",
+    "_internal/nk_verify_engine/dynamic_probes.py": "0be8bd75724f8d6ee60f8799d94da582ec96082a74ed8bc56bd826911ca2a26d",
     "_internal/nk_verify_engine/handoff_contract.py": "6b88f6705cb80fb1540ccf39755c277372ae4617fd97bc9a79f130d9364e5074",
     "_internal/nk_verify_engine/lens_panel.py": "a0b6a86adf7ff56b609bcf4ad3c9f34cc77c05ea15e111ee9bcea5e4dd9c5f7a",
     "_internal/nk_verify_engine/prover_sandbox.py": "e1db3c6fa3eea8d2e1878e0ef54e01c0b320c8932db0b73a295bc0a4abe3324b",
     "_internal/nk_verify_engine/sarif_normalizer.py": "adb63ae9b2e16dccc072b27995fb59247fbe91b4b1fccaef41237d9df5fa1088",
-    "_internal/platform_runner/__init__.py": "f5bfd5b642018b385a2e564efd0f360322827beba95f4b53b1a970a5c2dc0b74",
+    "_internal/platform_runner/__init__.py": "c85903d5324dd4d28f1db1d2f4ceb4b255b15601c06cb06f4486ebc7a5ae6a08",
     "_internal/quality_baseline_manager/__init__.py": "5641cc2b83969728c2f54769a9c83f9546471426a6720de04618b8b29581a605",
     "_internal/quality_baseline_manager/benchmark_runner.py": "85f02fff9a130a9b036d1b18ab4d6711993e458c02c7686aa7d0cab5bb81da76",
     "_internal/quality_baseline_manager/cli.py": "89f992c42e0dcc6f0555f972c6a1bab8080b4240d144e74a5f2aa225748a6a14",
@@ -205,7 +205,7 @@
     "nk_session_bootstrap.py": "39b3e45455dfe1c8d7d43b4491e6777fef086b8562219d26e268e286588a5cb0",
     "nk_session_handoff.py": "a70ac7ae91d83979116b7eae90cf2a89613f8f7e80500403e519858e2d28acfc",
     "nk_transcript_tools.py": "1ebaf8a788fb92f2a6ba63fd304dc6a296d6e43b2e31eb0ed8656c50347dddb1",
-    "nk_verify_engine.py": "3469d367584365e5268db468f441f4fd4d4ba6e6da49b52e73e778908787ae77",
+    "nk_verify_engine.py": "2c43b51fab9bf2d7dc47a576c20e0a255d3e57f5593dceca72271f6ef081fa48",
     "nk_worker_fence.py": "ec1434aed1f168d618322cb1243d25da23bbadb1ea8b8673ab4c295de4bf54f4",
     "platform_runner.py": "1925ace4ab4f57101690ebb3131c7f4d6c293cd5fefd99608b4ca100b5ba8ad0",
     "quality_baseline_manager.py": "865f2a70cbcee56b0c934e96570e4fdc60df0ed5c1979993cef60a5d3a3a9284",
@@ -217,5 +217,5 @@
     "tensor_rsi.py": "aa7d33a99d32613f53514cfea3faebfaab9a92ad2ed2a8af9aab43b80d63aa7d",
     "win32_2pc_engine.py": "1ca5ce63fabbfff2887a4093bca840a7c3221921325b357ca10312e462c56610"
   },
-  "combined_sha256": "fed88f4bdb3d8da92bda2e3e97292af79a70e62a513119113ad8530b92c5185e"
+  "combined_sha256": "135a91854be890c9baafb8fb88f34512ad8ac9fb1c51797a96fc75498f1bc3aa"
 }

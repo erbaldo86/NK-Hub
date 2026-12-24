@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +18,15 @@ if str(HUB_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(HUB_ROOT / "scripts"))
 
 from _internal.nk_common import cov_combine, nvme_base_cache, pytest_parallel
-from _internal.platform_runner import _resolve_grid_isolated_targets, is_holdout_target
+from _internal.platform_runner import (
+    _PREVIEW_MIRROR_PREFIXES,
+    _is_preview_temp_mirror,
+    _resolve_grid_isolated_targets,
+    _resolve_preview_and_cov_opts,
+    _temp_relative_parts,
+    is_holdout_target,
+    run_pytest_isolated_with_cache,
+)
 
 
 @pytest.mark.fast
@@ -94,3 +104,76 @@ def test_grid_tier_fallback_without_manifest(tmp_path: Path) -> None:
     targets, plan = _resolve_grid_isolated_targets(args, tmp_path, ())
     assert "tests/test_g0_p0_fast.py" in targets and "tests/test_dom_fast.py" in targets
     assert plan is not None and plan["mode"] == "leancore_fallback"
+
+
+@pytest.mark.fast
+def test_preview_temp_mirror_ap_preview_prefix_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _PREVIEW_MIRROR_PREFIXES == ("nk_ap_preview_", "nk_preview_", "ap_preview_")
+    # R1-B-01: isolate from LOCALAPPDATA fallback (Linux CI parity) and use active conftest temp root
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    temp_root = Path(tempfile.gettempdir())
+    args = SimpleNamespace(cov_json_out=None, skip_mirror=False)
+
+    # Positive & parity: all three prefixes (plus uppercase AP_PREVIEW_) inside active TEMP
+    for name in ("nk_ap_preview_abc123", "nk_preview_abc123", "ap_preview_abc123", "AP_PREVIEW_xyz"):
+        ws = temp_root / name
+        ws.mkdir()
+        assert _is_preview_temp_mirror(ws) is True
+        assert _resolve_preview_and_cov_opts(args, ws, apply_overlay=False, lane_id=None) == (None, True, True)
+
+    # Positive: nested repo child and relative Path('.') inside an ap_preview_ mirror
+    nested_child = temp_root / "ap_preview_abc123" / "NK_Hub"
+    nested_child.mkdir()
+    assert _is_preview_temp_mirror(nested_child) is True
+    monkeypatch.chdir(nested_child)
+    assert _is_preview_temp_mirror(Path(".")) is True
+
+    # Negative: prefix mismatch, missing underscore, empty suffix, traversal escape, cloud mount
+    for bad_name in ("my_ap_preview_abc", "ap_previewabc", "ap_preview_"):
+        bad_ws = temp_root / bad_name
+        bad_ws.mkdir()
+        assert _is_preview_temp_mirror(bad_ws) is False
+        assert _resolve_preview_and_cov_opts(args, bad_ws, apply_overlay=False, lane_id=None) == (None, False, False)
+    traversal = Path(os.path.join(str(temp_root), "ap_preview_fake", os.pardir, "other_workspace"))
+    assert _is_preview_temp_mirror(traversal) is False
+    cloud_ws = temp_root / "OneDrive" / "ap_preview_abc123"
+    assert _is_preview_temp_mirror(cloud_ws) is False
+
+    # Negative: ap_preview_abc outside active TEMP
+    outside = Path(tmp_path.anchor) / "nk_non_temp_root_9f3a" / "ap_preview_abc"
+    assert _temp_relative_parts(outside) == ()
+    assert _is_preview_temp_mirror(outside) is False
+    assert _resolve_preview_and_cov_opts(args, outside, apply_overlay=False, lane_id=None) == (None, False, False)
+
+    # Negative: ap_preview_abc inside TEMP when lane_id or apply_overlay is active
+    valid_ws = temp_root / "ap_preview_abc"
+    valid_ws.mkdir()
+    assert _is_preview_temp_mirror(valid_ws) is True
+    assert _resolve_preview_and_cov_opts(args, valid_ws, apply_overlay=True, lane_id=None) == (None, False, False)
+    assert _resolve_preview_and_cov_opts(args, valid_ws, apply_overlay=False, lane_id="lane_1") == (None, False, False)
+    assert _resolve_preview_and_cov_opts(args, valid_ws, apply_overlay=True, lane_id="lane_1") == (None, False, False)
+
+    # Positive: run_pytest_isolated_with_cache forwards skip_mirror=True for ap_preview_ mirror
+    captured: dict[str, object] = {}
+    def _stub_run(**kw: object) -> dict[str, object]:
+        captured.update(kw)
+        return {"exit_code": 0, "success": True}
+    run_args = SimpleNamespace(timeout=10.0, coverage=False, overlay_staging=False, lane_id=None, cov_json_out=None, skip_mirror=False, use_evidence_cache=True, no_cache=False, verify_holdout=False)
+    res = run_pytest_isolated_with_cache(run_args, valid_ws, ("tests",), (), _stub_run)
+    assert res["exit_code"] == 0 and captured.get("skip_mirror") is True
+
+    # R2-A-03: ancestor above deeper TEMP must NOT match normal TEMP dirs (kills max->min, max->[0], env-scan drop)
+    outer_subtmp = temp_root / "ap_preview_outer" / "subtmp"
+    normal_ws = outer_subtmp / "normal_ws"
+    normal_ws.mkdir(parents=True)
+    monkeypatch.setenv("TEMP", str(outer_subtmp))
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    assert _is_preview_temp_mirror(normal_ws) is False
+
+    # Positive: LOCALAPPDATA/Temp fallback recognizes ap_preview_ mirror when LOCALAPPDATA is set
+    la_home = tmp_path / "la_home"
+    la_ws = la_home / "Temp" / "ap_preview_la1"
+    la_ws.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(la_home))
+    assert _is_preview_temp_mirror(la_ws) is True

@@ -25,7 +25,6 @@ _BOOTED = False
 _DOCTOR_TOOLS = ("opengrep", "ruff", "mypy", "bandit", "gitleaks", "pip-audit", "eslint", "tsc", "npm")
 _GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/~^-]{0,127}$")
 _SARIF_SEV_TO_P: Dict[str, str] = {"CRITICAL": "P0", "HIGH": "P1", "MEDIUM": "P2", "LOW": "P3"}
-_PREVIEW_MIRROR_RE = re.compile(r"^(?:.*/)?(?:ap_preview_|nk_ap_preview_|nk_preview_)[^/]+/(.+)$", re.I)
 _SARIF_LVL_TO_SEV: Dict[str, str] = {"error": "HIGH", "warning": "MEDIUM", "note": "LOW", "none": "LOW"}
 _NON_APP_DIRS = frozenset(("tests", ".staging", ".venv", "venv", "__pycache__"))
 _DET_ORIGIN = "deterministic_sarif"
@@ -97,16 +96,9 @@ def _resolve_changes(root: Path, args: argparse.Namespace) -> Tuple[List[str], s
         diff_text = _git_out(root, ("-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", ref, "--"))
     return files, diff_text
 def _norm_cov_rel(raw: str, root: Optional[Path]) -> str:
-    s = str(raw or "").replace("\\", "/").strip()
-    if root is not None:
-        pfx = root.resolve().as_posix().rstrip("/") + "/"
-        if s.lower().startswith(pfx.lower()):
-            s = s[len(pfx):]
-    if m := _PREVIEW_MIRROR_RE.match(s):
-        s = m.group(1)
-    while s.startswith("./"):
-        s = s[2:]
-    return s.lstrip("/")
+    _ensure_boot()
+    from _internal.nk_verify_engine.dynamic_probes import _strip_mirror_prefix
+    return _strip_mirror_prefix(raw, workspace_root=root)
 def _is_app_py_rel(rel: str) -> bool:
     low = rel.replace("\\", "/").lower()
     parts = [p for p in low.split("/") if p]

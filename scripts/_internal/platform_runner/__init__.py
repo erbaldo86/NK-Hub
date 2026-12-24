@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -66,15 +67,31 @@ _HOLDOUT_TOKENS: Tuple[str, ...] = (
     "canary",
     "skill_golden_eval_set",
 )
-_PREVIEW_MIRROR_PREFIXES: Tuple[str, ...] = ("nk_ap_preview_", "nk_preview_")
+_PREVIEW_MIRROR_PREFIXES: Tuple[str, ...] = ("nk_ap_preview_", "nk_preview_", "ap_preview_")
+
+
+def _temp_relative_parts(resolved: Path) -> Tuple[str, ...]:
+    roots = [Path(tempfile.gettempdir()).resolve()] + [
+        Path(v).resolve() for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())
+    ]
+    if la := os.environ.get("LOCALAPPDATA", "").strip():
+        roots.append((Path(la) / "Temp").resolve())
+    matched = [r for r in roots if resolved.is_relative_to(r)]
+    if not matched:
+        return ()
+    deepest = max(matched, key=lambda r: len(r.parts))
+    return resolved.relative_to(deepest).parts
 
 
 def _is_preview_temp_mirror(ws_root: Path) -> bool:
     """True se ws_root e un preview mirror effimero in TEMP (MINOR-R3-02)."""
-    return (
-        is_temp_workspace(ws_root)
-        and not is_cloud_mount_path(ws_root)
-        and any(part.lower().startswith(_PREVIEW_MIRROR_PREFIXES) for part in ws_root.parts)
+    resolved = Path(ws_root).resolve()
+    if not is_temp_workspace(resolved) or is_cloud_mount_path(resolved):
+        return False
+    return any(
+        (low := part.lower()).startswith(pfx) and len(low) > len(pfx)
+        for part in _temp_relative_parts(resolved)
+        for pfx in _PREVIEW_MIRROR_PREFIXES
     )
 
 
