@@ -22,6 +22,7 @@ from _internal.nk_hook_gate.path_safety import (
     _is_protected_local_appdata_nk_path, _is_safe_redirection_target, _is_safe_temp_marker_path,
     _is_valid_staging_path, _resolve_target_path,
 )
+from _internal.nk_hook_gate.ro_security_rules import extract_sort_output_targets, is_allowed_py_m_args_unsafe
 from _internal.nk_hook_gate.shell_tokenize import (
     _advance_ps_nested_span, _deobfuscate_ps_backticks, _extract_balanced_parens, _has_unquoted_ps_backtick_obfuscation,
     _norm_cmd_verb, _skip_ps_code_atom, _split_shell_segments, _split_top_level_args, _tokenize_shell_tokens,
@@ -393,7 +394,6 @@ def _extract_output_flag_targets_segment(seg: str) -> List[str]:
     if v0 in ("select-string", "sls"):
         return []
     if v0 == "sort":
-        from _internal.nk_hook_gate.ro_security_rules import extract_sort_output_targets
         return extract_sort_output_targets(words[first_idx:], _strip_wrapping_quotes)
     is_python, is_pytest = _is_python_verb(v0), _seg_is_pytest_invocation(words, first_idx, v0)
     out: List[str] = []
@@ -668,11 +668,11 @@ def _extract_python_m_target(words: List[str], first_idx: int) -> Optional[tuple
 
 
 def _is_python_m_targeting_protected(words: List[str], first_idx: int, project_root: Path) -> bool:
-    """Consente `python -m` solo per _PY_ALLOWED_M_MODULES senza argomenti protetti (D11)."""
+    """Consente `python -m` solo per _PY_ALLOWED_M_MODULES senza flag/output protetti (D11)."""
     if (m_hit := _extract_python_m_target(words, first_idx)) is None:
         return False
     mod_name, arg_start = m_hit
-    return mod_name not in _PY_ALLOWED_M_MODULES or any(_arg_targets_protected_outside_staging(words[idx_w], project_root) for idx_w in range(arg_start, len(words)))
+    return mod_name not in _PY_ALLOWED_M_MODULES or is_allowed_py_m_args_unsafe(mod_name, words[arg_start:], lambda w: _arg_targets_protected_outside_staging(w, project_root))
 
 
 def _is_cabina_core_script_tok(tok: str, project_root: Path) -> bool:

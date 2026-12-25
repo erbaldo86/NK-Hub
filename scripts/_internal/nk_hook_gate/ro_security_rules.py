@@ -239,3 +239,138 @@ def is_safe_ro_git_tag_args(sub_rest: List[str]) -> bool:
             if head not in _RO_EXT_GIT_TAG_ALLOWED_FLAGS:
                 return False
     return True
+
+
+_PY_M_EX06_MARKERS = (
+    "nk proget/online",
+    "appdata/local/nk_hub",
+    "localappdata",
+    "oracle_lock",
+    "tests/holdout",
+    "commit_train",
+)
+_PYTEST_OUT_FLAGS = ("--log-file", "--junitxml", "--junit-xml", "--html", "--basetemp")
+_MYPY_OUT_FLAGS = (
+    "--html-report",
+    "--txt-report",
+    "--xml-report",
+    "--junit-xml",
+    "--cache-dir",
+    "--cobertura-xml-report",
+)
+_RUFF_BAD_FLAGS = frozenset(("--fix", "--unsafe-fixes", "--fix-only", "-o", "--output-file"))
+
+
+def _flag_value_at(
+    arg_words: Sequence[str], idx: int, names: Sequence[str]
+) -> tuple[str | None, int]:
+    tok = arg_words[idx]
+    low = tok.lower()
+    if "=" in low:
+        head, val = tok.split("=", 1)
+        return (val, 1) if head.lower() in names else (None, 0)
+    if low in names:
+        nxt = arg_words[idx + 1] if idx + 1 < len(arg_words) else ""
+        return nxt, (2 if idx + 1 < len(arg_words) else 1)
+    return None, 0
+
+
+def _is_ruff_m_args_unsafe(arg_words: Sequence[str]) -> bool:
+    has_format = False
+    has_check_or_diff = False
+    for w in arg_words:
+        low = w.strip("\"'").lower()
+        if low in _RUFF_BAD_FLAGS or low.startswith("--output-file="):
+            return True
+        if low == "format":
+            has_format = True
+        elif low in ("--check", "--diff"):
+            has_check_or_diff = True
+    return has_format and not has_check_or_diff
+
+
+def _is_pytest_plugin_unsafe(val: str) -> bool:
+    clean = val.strip("\"'").replace("\\", "/")
+    if not clean or clean.lower().startswith("no:"):
+        return False
+    return "/" in clean or ".." in clean or clean.lower().startswith("scratch.")
+
+
+def _is_pytest_override_unsafe(val: str, is_protected_fn: Any) -> bool:
+    clean = val.strip("\"'")
+    if "=" not in clean:
+        return False
+    key, rhs = clean.split("=", 1)
+    return key.strip().lower() in ("log_file", "cache_dir") and bool(is_protected_fn(rhs.strip()))
+
+
+def _is_pytest_flag_unsafe(
+    arg_words: Sequence[str], i: int, is_protected_fn: Any
+) -> tuple[bool, int]:
+    tok = arg_words[i]
+    low = tok.lower()
+    val, step = _flag_value_at(arg_words, i, _PYTEST_OUT_FLAGS)
+    if step:
+        return bool(val and is_protected_fn(val)), step
+    val, step = _flag_value_at(arg_words, i, ("--cov-report",))
+    if step:
+        rhs = (val or "").strip("\"'")
+        return bool(":" in rhs and is_protected_fn(rhs.split(":", 1)[1])), step
+    val, step = _flag_value_at(arg_words, i, ("-o", "--override-ini"))
+    if step:
+        return _is_pytest_override_unsafe(val or "", is_protected_fn), step
+    val, step = _flag_value_at(arg_words, i, ("-p",))
+    if step:
+        return _is_pytest_plugin_unsafe(val or ""), step
+    if low.startswith("-p") and len(tok) > 2:
+        return _is_pytest_plugin_unsafe(tok[2:]), 1
+    return False, 1
+
+
+def _is_pytest_m_args_unsafe(arg_words: Sequence[str], is_protected_fn: Any) -> bool:
+    i = 0
+    while i < len(arg_words):
+        bad, step = _is_pytest_flag_unsafe(arg_words, i, is_protected_fn)
+        if bad:
+            return True
+        i += step
+    return False
+
+
+def _is_mypy_m_args_unsafe(arg_words: Sequence[str], is_protected_fn: Any) -> bool:
+    i = 0
+    while i < len(arg_words):
+        if arg_words[i].strip("\"'").lower() == "--install-types":
+            return True
+        val, step = _flag_value_at(arg_words, i, _MYPY_OUT_FLAGS)
+        if step:
+            if val and is_protected_fn(val):
+                return True
+            i += step
+            continue
+        i += 1
+    return False
+
+
+def is_allowed_py_m_args_unsafe(
+    mod_name: str,
+    arg_words: Sequence[str],
+    is_protected_fn: Any,
+) -> bool:
+    """True se gli argomenti di `python -m <mod_name>` toccano output/flag/segreti vietati."""
+    for w in arg_words:
+        low = w.strip("\"'").replace("\\", "/").lower()
+        if any(m in low for m in _PY_M_EX06_MARKERS):
+            return True
+    if mod_name == "venv":
+        return any(is_protected_fn(w) for w in arg_words)
+    if mod_name == "ruff":
+        return _is_ruff_m_args_unsafe(arg_words)
+    if mod_name == "pytest":
+        return _is_pytest_m_args_unsafe(arg_words, is_protected_fn)
+    if mod_name == "mypy":
+        return _is_mypy_m_args_unsafe(arg_words, is_protected_fn)
+    if mod_name == "json.tool":
+        pos = [w for w in arg_words if w == "-" or not w.startswith("-")]
+        return len(pos) >= 2 and bool(is_protected_fn(pos[1]))
+    return False

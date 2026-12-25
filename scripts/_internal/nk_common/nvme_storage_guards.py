@@ -111,9 +111,20 @@ def get_win32_last_error() -> int:
     return int(ctypes.get_last_error()) if hasattr(ctypes, "get_last_error") else 0
 
 
+def _strip_win_nt_prefix(raw_path: str) -> str:
+    """Rimuove prefissi NT Win32 (\\\\?\\UNC\\, \\\\?\\, \\??\\) senza toccare device \\\\.\\."""
+    norm = raw_path.replace("/", "\\")
+    low = norm.lower()
+    if low.startswith("\\\\?\\unc\\"):
+        return "\\\\" + norm[8:]
+    if low.startswith(("\\\\?\\", "\\??\\")):
+        return norm[4:]
+    return norm
+
+
 def canonical_mutex_path(target_path: Union[str, Path]) -> str:
     """Normalizza il percorso canonico in lowercase Win32 per nomi Named Mutex deterministici."""
-    return os.path.realpath(str(target_path)).lower().replace("/", "\\").rstrip("\\")
+    return _strip_win_nt_prefix(os.path.realpath(str(target_path))).lower().rstrip("\\")
 
 
 def repo_path_hash(target_path: Union[str, Path], *, chars: int = 16) -> str:

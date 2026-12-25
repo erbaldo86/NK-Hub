@@ -31,6 +31,7 @@ from _internal.nk_hook_gate.worker_fence_ro_allowlist import (
 )
 from _internal.nk_hook_gate.worker_fence_ro_primitives import (
     SHELL_META_CHARS as SHELL_META_CHARS,  # noqa: F401
+    has_raw_prefix_reparse,
 )
 
 SCHEMA = "worker-fence/v1"
@@ -73,6 +74,8 @@ def is_reparse_or_junc(path: Path) -> bool:
 
 
 def has_reparse_chain(path: Path, stop_at: Optional[Path] = None) -> bool:
+    if has_raw_prefix_reparse(path):
+        return True
     cur = Path(os.path.abspath(str(path)))
     stop_res = os.path.normcase(os.path.abspath(str(stop_at))) if stop_at is not None else None
     while True:

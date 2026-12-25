@@ -389,8 +389,8 @@
     "scripts/_internal/nk_common/nvme_storage_guards.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "6f9acc826705efb4e4eccafe27c87a50e8b40a202bc2c8d498e9e9568c329348",
-      "loc": 676
+      "sha256": "2abcb43c83ec127df43406b5c87a2407aab7df7579cbe4c5db9c5b3ad99c07d5",
+      "loc": 687
     },
     "scripts/_internal/nk_common/oracle_lock.py": {
       "kind": "internal",
@@ -521,13 +521,13 @@
     "scripts/_internal/nk_hook_gate/ro_security_rules.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "b693111ad1165e32bd3f9d05c4c3c63aa045dbb25c1e2c5ee706de05addd9aee",
-      "loc": 241
+      "sha256": "1dbc735b1644a932ec14d71f3e5a32c751360cddaccca174ef4b112c04e3ed7b",
+      "loc": 376
     },
     "scripts/_internal/nk_hook_gate/shell_parser.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "34da93599a68617e2740acd1ff3ec5b833c955b75f5ada27f03ba6fece1a0230",
+      "sha256": "013adc2238fba606095b9b1ebdfdaa16b33179147cb4bdb31e8474b0346807aa",
       "loc": 793
     },
     "scripts/_internal/nk_hook_gate/shell_ps_posix.py": {
@@ -569,8 +569,8 @@
     "scripts/_internal/nk_hook_gate/worker_fence_helpers.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "610cc25711b6e1c3af87441efcd07e32dd2ea12a581c86f9f1be3630d84cba9e",
-      "loc": 388
+      "sha256": "f0a31c48036a6a7158fc6b8810c237fe716b5a73751bf526abdc7e51fbe36a49",
+      "loc": 391
     },
     "scripts/_internal/nk_hook_gate/worker_fence_ro_allowlist.py": {
       "kind": "internal",
@@ -599,8 +599,8 @@
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "66d208227e4bead35e38fae9a687af3aa87538bb0f71f677f8e1e8450867bdb5",
-      "loc": 626
+      "sha256": "6a85767d7df1072847107ef50d4188785033f2b05bb1cb3760e9750a022b1df6",
+      "loc": 666
     },
     "scripts/_internal/nk_hook_gate/write_gate_targets.py": {
       "kind": "internal",

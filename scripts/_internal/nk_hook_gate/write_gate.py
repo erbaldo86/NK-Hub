@@ -552,6 +552,44 @@ def _check_readonly_fast_gate(tool_name: str, tool_low: str, args: Dict[str, Any
     return {} if (not cli_target and not cli_cmd and not cli_content and not _is_ro_fast_gate_bypassed_args(tool_low, args)) else None
 
 
+def _check_protected_cwd_shell_gate(
+    args: Dict[str, Any], cmd_deobf: str, project_root: Path
+) -> Dict[str, Any]:
+    """Blocca shell mutanti con Cwd in Online/ e qualsiasi Cwd in EX-06 / nk_hooks."""
+    raw_cwd = _first_nonempty_str(args, ("Cwd", "WorkingDirectory", "workdir")).strip()
+    if not raw_cwd:
+        return {}
+    if "\x00" in raw_cwd:
+        return {
+            "decision": "deny",
+            "reason_code": "INVALID_CWD",
+            "reason": "NUL byte in command Cwd is forbidden.",
+        }
+    cwd_path = _resolve_target_path(raw_cwd, project_root)
+    if _is_nk_proget_online_target(cwd_path):
+        from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_external_cmd
+
+        if _is_safe_ro_external_cmd(cmd_deobf):
+            return {}
+        return {
+            "decision": "deny",
+            "reason_code": "NK_PROGET_ONLINE_READONLY",
+            "reason": (
+                "Mutating shell command with Cwd inside NK Proget/Online/ is forbidden "
+                "(read-only production mirror)."
+            ),
+        }
+    from _internal.nk_hook_gate.turbo_policy_guard import is_nk_hooks_write_target
+
+    if _is_protected_local_appdata_nk_path(cwd_path) or is_nk_hooks_write_target(cwd_path):
+        return {
+            "decision": "deny",
+            "reason_code": "EX06_CWD_DENIED",
+            "reason": "Shell command with Cwd inside protected EX-06 / nk_hooks dir is forbidden.",
+        }
+    return {}
+
+
 def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool, *, is_leaf: bool = False) -> Dict[str, Any]:
     all_targets, has_conflict = _extract_all_write_targets(args, target)
     if has_conflict:
@@ -562,6 +600,8 @@ def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: s
         if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external, is_leaf=is_leaf):
             return tgt_res
     if cmd_low:
+        if cwd_res := _check_protected_cwd_shell_gate(args, cmd_deobf or cmd, project_root):
+            return cwd_res
         if leaf_sh := _check_leaf_shell_cabina_write(cmd_deobf or cmd, project_root, conv_id, is_leaf=is_leaf):
             return leaf_sh
         if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id, is_leaf=is_leaf):

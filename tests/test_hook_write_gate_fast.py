@@ -569,3 +569,121 @@ def test_post_tool_advisory_resolve_repo_root_staging_index_boundaries(
     (decoy_dir / "nk_project.json").write_text('{"name": "decoy"}\n', encoding="utf-8")
     resolved_one = post_tool_advisory._resolve_repo_root(Path("repo_one/.staging/decoy/mod.py"), fallback_root)
     assert resolved_one == Path("repo_one")
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python -B -m pytest -q --tb=short --no-header --maxfail=3",
+        "python -B -m pytest tests/test_triad_purity.py",
+        (
+            "python -B -u -m pytest tests -q --tb=short --no-header "
+            "--cov=scripts --cov-branch --cov-report=json:%TEMP%/cov.json "
+            "--junitxml=%TEMP%/pytest.xml"
+        ),
+        "python -m ruff check scripts/",
+        "python -m ruff format --check scripts/",
+        "python -m ruff format --diff scripts/",
+        "python -m mypy scripts/",
+        "python -m py_compile scripts/nk_hook_gate.py",
+        "python -m json.tool nk_tracking/quality_baseline.json",
+        "python -B -m pytest -o addopts=\"\" -q tests/test_triad_purity.py",
+    ],
+)
+def test_fix1_python_m_verify_commands_allowed(cmd: str, tmp_path: Path) -> None:
+    dec = evaluate_pre_tool_use(
+        {"tool_name": "run_command", "tool_input": {"CommandLine": cmd}},
+        project_root=HUB_ROOT,
+    )
+    assert dec.get("decision") == "allow", (cmd, dec)
+
+    locale_app = tmp_path / "NK Proget" / "Locale" / "DemoApp"
+    locale_app.mkdir(parents=True, exist_ok=True)
+    if "pytest" in cmd and "cov" not in cmd:
+        dec_loc = evaluate_pre_tool_use(
+            {"tool_name": "run_command", "tool_input": {"CommandLine": cmd}},
+            project_root=locale_app,
+        )
+        assert dec_loc.get("decision") == "allow", (cmd, dec_loc)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "python -m ruff check --fix scripts/",
+        "python -m ruff format scripts/",
+        "python -m pytest --log-file=scripts/nk_hook_gate.py",
+        "python -m pytest --log-file scripts/nk_hook_gate.py",
+        "python -m pytest -o log_file=scripts/nk_hook_gate.py",
+        "python -m pytest --cov-report=json:scripts/cov.json tests/",
+        "python -m pytest -p scratch.evil tests/",
+        "python -m mypy --html-report scripts/pwn scripts/",
+        "python -m mypy --install-types scripts/",
+        "python -m json.tool a.json scripts/nk_hook_gate.py",
+        "python -m pytest tests/holdout/secret.py",
+    ],
+)
+def test_fix1_python_m_mutating_or_secret_commands_denied(cmd: str) -> None:
+    dec = evaluate_pre_tool_use(
+        {"tool_name": "run_command", "tool_input": {"CommandLine": cmd}},
+        project_root=HUB_ROOT,
+    )
+    assert dec.get("decision") == "deny", (cmd, dec)
+
+
+@pytest.mark.fast
+def test_fix2a_protected_cwd_shell_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    online_cwd = "C:/Antigravity/NK Proget/Online/MyApp"
+    for bad_cmd in ("npm install", "git commit --allow-empty -m x", "del README.md"):
+        dec = evaluate_pre_tool_use(
+            {"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd, "Cwd": online_cwd}},
+            project_root=HUB_ROOT,
+        )
+        assert dec.get("decision") == "deny", (bad_cmd, dec)
+        assert dec.get("reason_code") == "NK_PROGET_ONLINE_READONLY", dec
+
+    dec_ro = evaluate_pre_tool_use(
+        {
+            "tool_name": "run_command",
+            "tool_input": {"CommandLine": "git status", "Cwd": online_cwd},
+        },
+        project_root=HUB_ROOT,
+    )
+    assert dec_ro.get("decision") == "allow", dec_ro
+
+    dec_loc = evaluate_pre_tool_use(
+        {
+            "tool_name": "run_command",
+            "tool_input": {
+                "CommandLine": "git commit -m ok",
+                "Cwd": "C:/Antigravity/NK Proget/Locale/MyApp",
+            },
+        },
+        project_root=HUB_ROOT,
+    )
+    assert dec_loc.get("decision") == "allow", dec_loc
+
+    dec_nul = evaluate_pre_tool_use(
+        {
+            "tool_name": "run_command",
+            "tool_input": {"CommandLine": "git status", "Cwd": "C:/a\x00b"},
+        },
+        project_root=HUB_ROOT,
+    )
+    assert dec_nul.get("decision") == "deny" and dec_nul.get("reason_code") == "INVALID_CWD"
+
+    local_app = tmp_path / "LocalAppData"
+    ex06_dir = local_app / "nk_hub"
+    ex06_dir.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    dec_ex06 = evaluate_pre_tool_use(
+        {
+            "tool_name": "run_command",
+            "tool_input": {"CommandLine": "git status", "Cwd": str(ex06_dir)},
+        },
+        project_root=HUB_ROOT,
+    )
+    assert dec_ex06.get("decision") == "deny", dec_ex06
+    assert dec_ex06.get("reason_code") == "EX06_CWD_DENIED", dec_ex06

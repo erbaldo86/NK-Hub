@@ -239,3 +239,31 @@ def test_ro_allowlist_pure_stdlib_isolated_import() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.fast
+def test_fix4_has_reparse_chain_catches_parent_collapse(tmp_path: Path) -> None:
+    import os
+
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+
+    target_dir = tmp_path / "real_target"
+    target_dir.mkdir()
+    plain_sub = target_dir / "sub"
+    plain_sub.mkdir()
+    assert wfh.has_reparse_chain(Path(os.path.join(str(plain_sub), os.pardir))) is False
+
+    link_dir = tmp_path / "link_dir"
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target_dir), str(link_dir))
+    else:
+        os.symlink(str(target_dir), str(link_dir))
+    try:
+        assert wfh.has_reparse_chain(Path(os.path.join(str(link_dir), os.pardir))) is True
+    finally:
+        if os.name == "nt":
+            os.rmdir(link_dir)
+        else:
+            link_dir.unlink()

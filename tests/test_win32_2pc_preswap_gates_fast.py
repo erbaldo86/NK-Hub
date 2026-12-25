@@ -511,3 +511,22 @@ def test_p0_2_external_app_sublane_coswap_arch_baseline_and_oracle_lock(
     assert json.loads(ol_path.read_text("utf-8"))["files"]["test_app_unit.py"] == compute_lf_sha256(
         t_init
     )
+
+
+@pytest.mark.fast
+def test_fix3_strip_win_nt_prefix_and_mutex_hash_parity(tmp_path: Path) -> None:
+    import os
+
+    from _internal.nk_common.nvme_storage_guards import _strip_win_nt_prefix, repo_path_hash12
+
+    assert _strip_win_nt_prefix(r"\\?\C:\Antigravity\NK_Hub") == r"C:\Antigravity\NK_Hub"
+    assert _strip_win_nt_prefix("//?/C:/Antigravity/NK_Hub") == r"C:\Antigravity\NK_Hub"
+    assert _strip_win_nt_prefix(r"\\?\UNC\srv\share\repo") == r"\\srv\share\repo"
+    assert _strip_win_nt_prefix(r"\??\C:\Antigravity\NK_Hub") == r"C:\Antigravity\NK_Hub"
+    assert _strip_win_nt_prefix(r"C:\Antigravity\NK_Hub") == r"C:\Antigravity\NK_Hub"
+    assert _strip_win_nt_prefix(r"\\.\pipe\nk_test") == r"\\.\pipe\nk_test"
+
+    if os.name == "nt":
+        plain = str(tmp_path.resolve())
+        ext = f"\\\\?\\{plain}"
+        assert repo_path_hash12(ext) == repo_path_hash12(plain)
