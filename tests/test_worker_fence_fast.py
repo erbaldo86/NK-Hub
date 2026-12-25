@@ -356,3 +356,377 @@ def test_worker_fence_cross_repo_cmd_path_ancestor_matching(tmp_path: Path, monk
     assert dec_rel["decision"] == "deny"
     assert dec_rel["reason_code"] == "FENCE_CMD_FORBIDDEN"
     assert wfs.revoke_worker_fence(ext, {"fence_id": out["fence_id"]}, hooks_dir=hooks, key_file=str(kp), require_key_match=True, env={})[1] == 0
+
+
+_RO_POSITIVE_CMDS: tuple[str, ...] = (
+    "python -V",
+    "python --version",
+    "python -X utf8 -I -B -P -u -m pytest -q -p no:cacheprovider"
+    " tests/test_worker_fence_fast.py::test_ok",
+    "python -B -m pytest -pno:warnings --collect-only",
+    "python3.12 -Xutf8 -ISBu -m pytest -q -m fast tests/test_worker_fence_fast.py",
+    "node --test tests/smoke.test.mjs",
+    "node --test --test-only --test-concurrency=2 web/a.test.js",
+    "node --test --test-force-exit --test-timeout 5000 --test-shard 1/2"
+    " --test-name-pattern smoke --test-skip-pattern slow web/a.test.mjs",
+    "ruff check --no-fix scripts/adr_engine.py",
+    "ruff format --check scripts/",
+    "python -B -m ruff check --no-fix --output-format json scripts/",
+    "python -X utf8 -B -m ruff format --check --diff scripts/",
+    "mypy --no-incremental --strict --config-file pyproject.toml src_app/",
+    "python -B -m mypy --no-incremental src_app/",
+    "mypy --no-incremental --follow-imports=silent --python-version 3.12"
+    " -p myapp -m myapp.core --exclude build src_app/",
+    "python -X utf8 -B -u scripts/adr_engine.py --verify --check-invariants --json",
+    "python -X utf8 -B -u ./scripts/adr_engine.py --verify --overlay-staging"
+    " --lane-id plan034_d4",
+    "python -X utf8 -B -u scripts/ast_guard_validator.py --target all"
+    " --audit-tests --audit-golfing --json",
+    "python -X utf8 -B -u scripts/build_assets.py --check",
+    "python tools/build_platform_assets.py --check --json",
+)
+
+_RO_ADVERSARIAL_CMDS: tuple[str, ...] = (
+    # Global @argfile smuggling across families
+    "pytest @args.txt",
+    "mypy --no-incremental @files.txt",
+    "ruff check --no-fix @a.txt",
+    "node --test @a.txt",
+    "python scripts/adr_engine.py --verify @a.txt",
+    "python scripts/ast_guard_validator.py --target all @a.txt",
+    # Global dangerous flags
+    "go test --toolexec=evil ./...",
+    "rg --pre evil foo",
+    "rg --hostname-bin evil foo",
+    # mypy attacks
+    "mypy --no-incremental --python-executable /tmp/evil.py src_app",
+    "mypy --no-incremental --python-executable=/tmp/evil.py src_app",
+    "mypy --no-incremental --config-file ../evil.ini src_app",
+    "mypy --no-incremental --config-file /tmp/evil.ini src_app",
+    "mypy --no-incremental --config-file C:/evil.ini src_app",
+    "mypy --no-incremental --config-file=../evil.ini src_app",
+    "mypy src_app/",
+    "mypy --no-incremental --txt-report out src_app",
+    'mypy --no-incremental -c "print(1)"',
+    'mypy --no-incremental --command "print(1)"',
+    "mypy --no-incremental --install-types src_app",
+    "mypy --no-incremental --html-report out src_app",
+    "mypy --no-incremental --junit-xml out.xml src_app",
+    "mypy --no-incremental --cache-dir /tmp src_app",
+    "mypy --no-incremental --sqlite-cache src_app",
+    # ruff attacks
+    "ruff check scripts/",
+    "ruff check --no-fix --fix scripts/",
+    "ruff check --no-fix --fix-only scripts/",
+    "ruff check --no-fix --unsafe-fixes scripts/",
+    "ruff check --no-fix --add-noqa scripts/",
+    "ruff check --no-fix -o out.txt scripts/",
+    "ruff check --no-fix -c evil.toml scripts/",
+    "ruff check --no-fix --cache-dir /tmp scripts/",
+    "ruff check --no-fix -w scripts/",
+    "ruff format scripts/",
+    "ruff format --check -o x scripts/",
+    "ruff format --check --stdin-filename a.py",
+    # node attacks
+    "node --test --test-reporter=evil",
+    "node --test --test-reporter-destination=out.txt",
+    "node --test --test-global-setup=evil.mjs",
+    "node --test --experimental-loader=evil.mjs",
+    'node -e "1"',
+    'node -p "1"',
+    'node --eval "1"',
+    "node --require ./evil.js --test",
+    "node --import ./evil.mjs --test",
+    "node --test --require ./evil.js",
+    "node --test ../escape.test.js",
+    "node --test /abs/path.test.js",
+    "node --test C:/abs/path.test.js",
+    # pytest & python interpreter attacks
+    "pytest -p evil",
+    "pytest -p=evil",
+    "pytest -p no:../evil",
+    "pytest -p no:pkg.mod",
+    "pytest -p no:",
+    "pytest -p",
+    "pytest -qp evil_plugin",
+    "pytest -o addopts=x",
+    "pytest -c evil.ini",
+    "pytest --cov=src",
+    "pytest --html=out.html",
+    "pytest --json-report",
+    "pytest --profile",
+    "pytest ../escape.py::test_x",
+    "pytest tests/a.py:ads::test_x",
+    "python -X pycache_prefix=/tmp -m pytest",
+    "python -W ignore -m pytest",
+    "python -O -m pytest",
+    'python -c "import os"',
+    "python -m http.server",
+    "python -- scripts/adr_engine.py --verify",
+    # Pinned script attacks
+    "python scripts/adr_engine.py --append",
+    "python scripts/adr_engine.py --verify --output out.json",
+    "python C:/tmp/evil/adr_engine.py --verify",
+    "python ../scripts/adr_engine.py --verify",
+    "python scripts/ast_guard_validator.py --target all --output-json out.json",
+    "python scripts/ast_guard_validator.py --target all --snapshot-out out.md",
+    "python scripts/ast_guard_validator.py --target all --polyglot-lint",
+    "python scripts/ast_guard_validator.py --target all --appsec",
+    "python scripts/ast_guard_validator.py --target ../escape",
+    "python scripts/ast_guard_validator.py --audit-tests",
+    "pytest --over=addopts=-p_evil",
+    "pytest --baset=/tmp/b",
+    "pytest --pdbcls=os:system",
+    "pytest --tx=popen//python=evil",
+    "python scripts/build_assets.py",
+    "python scripts/build_assets.py --check --write",
+    "python scripts/build_platform_assets.py --fix",
+    "python C:/tmp/evil/build_assets.py --check",
+)
+
+_RO_FAMILY_BASES: tuple[str, ...] = (
+    "pytest -q",
+    "node --test tests/smoke.test.mjs",
+    "ruff check --no-fix scripts/",
+    "mypy --no-incremental src_app/",
+    "python scripts/adr_engine.py --verify",
+    "python scripts/ast_guard_validator.py --target all",
+    "python scripts/build_assets.py --check",
+)
+
+_RO_SHELL_META_TAILS: tuple[str, ...] = (
+    "&& echo pwn",
+    "; echo pwn",
+    "| cat",
+    "$(whoami)",
+    "`whoami`",
+    "> out.txt",
+    "%PATH%",
+)
+
+_RO_R1_ADVERSARIAL_CMDS: tuple[str, ...] = (
+    # R1-A-01: escaped-quote parity inversion + leading/trailing space + bad pattern values
+    r'pytest "a\" " -p evil x\" tests/',
+    r'python scripts/ast_guard_validator.py --target "a\" --root "'
+    r' --output-json scripts/nk_hook_gate.py x\"',
+    r'ruff check --no-fix "a\" " --fix x\" scripts/',
+    r'mypy --no-incremental --exclude "a\" --exclude " --python-executable evil.py x\" src_app',
+    r'node --test "a\" " --require ./evil.js x\"',
+    r'git diff "a\" " --output=pwn.py x\"',
+    r'rg "a\" " --pre evil x\" foo',
+    'pytest " tests/a.py"',
+    'node --test --test-name-pattern "-r evil" tests/smoke.test.mjs',
+    'mypy --no-incremental --exclude "../evil" src_app',
+    # R1-A-02: embedded quotes inside tokens
+    'node --test ."."/evil.mjs',
+    'mypy --no-incremental --config-file ."."/evil.ini src_app',
+    'pytest ."."/evil.py',
+    'git -C ."."/outside status',
+    'rg --p"r"e evil foo',
+    'rg --p""re=evil foo',
+    'git diff --o"u"tput=pwn.py',
+    'git diff --""ext-diff',
+    'git diff --""textconv',
+    # R1-A-03: single-quote parser differential on Windows
+    "pytest 'tests/a.py -p evil x'",
+    "pytest -k 'a -p evil x'",
+    "ruff check --no-fix 'scripts/a.py --fix scripts/b.py'",
+    "git diff 'a --output=pwn.py b'",
+    "rg 'a --pre evil b' foo",
+    # R1-A-04 / R1-B-01: arbitrary path-qualified verb smuggling
+    r"\\attacker\share\pytest.exe -q",
+    "../evil/node.exe --test tests/smoke.test.mjs",
+    "C:/tmp/evil/python.exe -V",
+    "./fake/ruff.exe check --no-fix scripts/",
+    "C:/Temp/evil/git.exe status",
+    "./evil/rg foo",
+    # R1-A-05: Windows half-absolute / drive-relative / drive-less paths
+    "pytest C:",
+    "pytest C:foo.py",
+    "ruff check --no-fix C:",
+    "mypy --no-incremental C:",
+    "python scripts/ast_guard_validator.py --target C:",
+    "pytest /Antigravity/NK_Hub/tests/a.py",
+    # R1-A-06: python -v REPL + case-sensitive pytest short flags
+    "python -v",
+    "pytest -Q",
+    "pytest -K foo",
+    "pytest -M fast",
+    "pytest -N 2",
+    "pytest -P no:cacheprovider",
+    "pytest -S",
+    "pytest -X",
+    "pytest -L",
+    "pytest -H",
+    "pytest -R a",
+)
+
+
+def _issue_ro_fence_for_test(tmp_path: Path, tag: str) -> tuple[Path, Path, Path, str]:
+    repo, hooks = tmp_path / f"repo_{tag}", tmp_path / f"hooks_{tag}"
+    repo.mkdir()
+    hooks.mkdir()
+    kp = _mk_key(tmp_path, f"{tag}.key")
+    issued, rc_i = wfs.issue_worker_fence(
+        repo,
+        {"lane_id": f"lro_{tag}", "mode": "readonly", "ttl_sec": 60},
+        hooks_dir=hooks,
+        key_file=str(kp),
+        env={},
+    )
+    assert rc_i == 0
+    return repo, hooks, kp, str(issued["fence_id"])
+
+
+def _revoke_ro_fence_for_test(repo: Path, hooks: Path, kp: Path, fence_id: str) -> None:
+    res, rc = wfs.revoke_worker_fence(
+        repo,
+        {"fence_id": fence_id},
+        hooks_dir=hooks,
+        key_file=str(kp),
+        require_key_match=True,
+        env={},
+    )
+    assert rc == 0 and res["removed"] is True
+
+
+@pytest.mark.fast
+def test_worker_fence_ro_verifier_allowlist_positive_and_adversarial(
+    tmp_path: Path,
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+
+    repo, hooks, kp, fid = _issue_ro_fence_for_test(tmp_path, "d4")
+    for cmd in _RO_POSITIVE_CMDS:
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is True, cmd
+        res_ok, rc_ok = wfs.check_worker_fence_cmd(
+            repo, cmd, hooks_dir=hooks, key_file=str(kp),
+        )
+        assert rc_ok == 0 and res_ok["decision"] == "ALLOW", (cmd, res_ok)
+
+    for cmd in _RO_ADVERSARIAL_CMDS:
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is False, cmd
+        res_bad, rc_bad = wfs.check_worker_fence_cmd(
+            repo, cmd, hooks_dir=hooks, key_file=str(kp),
+        )
+        assert rc_bad == 2 and res_bad["error_code"] == "FENCE_CMD_FORBIDDEN", (cmd, res_bad)
+
+    _revoke_ro_fence_for_test(repo, hooks, kp, fid)
+
+
+@pytest.mark.fast
+def test_worker_fence_ro_verifier_shell_meta_and_abs_pinned_paths(
+    tmp_path: Path,
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+
+    repo, hooks, kp, fid = _issue_ro_fence_for_test(tmp_path, "d4m")
+    for base in _RO_FAMILY_BASES:
+        for tail in _RO_SHELL_META_TAILS:
+            cmd = f"{base} {tail}"
+            assert wfh.is_cmd_safe_ro(cmd, root=repo) is False, cmd
+            res, rc = wfs.check_worker_fence_cmd(repo, cmd, hooks_dir=hooks, key_file=str(kp))
+            assert rc == 2 and res["error_code"] == "FENCE_CMD_FORBIDDEN", (cmd, res)
+
+    res_parts = Path(__file__).resolve().parts
+    low_parts = [p.lower() for p in res_parts]
+    real_hub = (
+        Path(*res_parts[: low_parts.index(".staging")]) if ".staging" in low_parts else HUB_ROOT
+    )
+    trusted_adr = real_hub / "scripts" / "adr_engine.py"
+    for cmd in (
+        f'python -X utf8 -B -u "{trusted_adr}" --verify --json',
+        f'python -X utf8 -B -u "{repo / "scripts" / "build_assets.py"}" --check',
+    ):
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is True, cmd
+
+    outside_cmd = f'python -X utf8 -B -u "{tmp_path / "other" / "adr_engine.py"}" --verify'
+    assert wfh.is_cmd_safe_ro(outside_cmd, root=repo) is False
+    _revoke_ro_fence_for_test(repo, hooks, kp, fid)
+
+
+@pytest.mark.fast
+def test_worker_fence_ro_r1_adversarial_parser_and_verb_hardening(
+    tmp_path: Path,
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+    from _internal.nk_hook_gate import worker_fence_ro_allowlist as wfra
+
+    repo, hooks, kp, fid = _issue_ro_fence_for_test(tmp_path, "r1fix")
+    for cmd in _RO_R1_ADVERSARIAL_CMDS:
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is False, cmd
+        res, rc = wfs.check_worker_fence_cmd(repo, cmd, hooks_dir=hooks, key_file=str(kp))
+        assert (rc, res["error_code"]) == (2, "FENCE_CMD_FORBIDDEN"), (cmd, res)
+
+    for cmd in (
+        f'"{sys.executable}" -m pytest -q',
+        "python -V",
+        "pytest -V",
+        "pytest -p no:cacheprovider -q -k fast -m fast -r a -n auto",
+    ):
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is True, cmd
+        res_ok, rc_ok = wfs.check_worker_fence_cmd(repo, cmd, hooks_dir=hooks, key_file=str(kp))
+        assert (rc_ok, res_ok["decision"]) == (0, "ALLOW"), (cmd, res_ok)
+
+    for bad_args in (['."."/evil.py'], [" tests/a.py"], ["-k", " foo"]):
+        assert wfra.has_bad_pytest_flag_impl(bad_args, root=repo) is True, bad_args
+
+    assert wfh._SHELL_META_CHARS is wfra._SHELL_META_CHARS
+    assert wfh._BAD_PYTEST_EXACT is wfra._BAD_PYTEST_EXACT
+    _revoke_ro_fence_for_test(repo, hooks, kp, fid)
+
+
+_RO_R2_ADVERSARIAL_CMDS: tuple[str, ...] = (
+    "ruff format scripts/ # --check",
+    "python -B -m ruff format . # --check",
+    "ruff check scripts/ # --no-fix",
+    "mypy src_app/ # --no-incremental",
+    "rg foo,--pre=evil",
+    "rg {foo,--pre=evil}",
+    "git diff HEAD,--output=scripts/pwn.py",
+    "ruff check --no-fix scripts/,--output-file=scripts/pwn.py",
+    "ruff check --no-fix scripts/,--fix",
+    "mypy --no-incremental src_app/,--python-executable=evil.py",
+    "pytest tests/a.py,-p,evil",
+    "pytest tests/a.py,--junitxml=pwn.xml",
+    "node --test tests/smoke.test.mjs,--import=sub/evil.mjs",
+    "python scripts/ast_guard_validator.py --target all --allowed-files a,--output-json,pwn.json",
+    "ruff check --no-fix --select --fix scripts/",
+    "ruff check --no-fix --output-format -o scripts/",
+    "python scripts/adr_engine.py --verify --lane-id --append",
+    "python scripts/adr_engine.py --verify --lane-id .hidden",
+    "python scripts/adr_engine.py --verify --lane-id bad.",
+    "python scripts/ast_guard_validator.py --target all --allowed-files --output-json",
+    "mypy --no-incremental --config-file ~/evil.ini src_app",
+    "node --test ~/evil.mjs",
+    "pytest ~/evil.py",
+    "git -C ~/other status",
+)
+
+
+@pytest.mark.fast
+def test_worker_fence_ro_r2_comment_comma_tilde_and_backtick_cont(
+    tmp_path: Path,
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+    from _internal.nk_hook_gate import worker_fence_ro_allowlist as wfra
+
+    repo, hooks, kp, fid = _issue_ro_fence_for_test(tmp_path, "r2fix")
+    for cmd in _RO_R2_ADVERSARIAL_CMDS:
+        assert wfh.is_cmd_safe_ro(cmd, root=repo) is False, cmd
+        res, rc = wfs.check_worker_fence_cmd(repo, cmd, hooks_dir=hooks, key_file=str(kp))
+        assert (rc, res["error_code"]) == (2, "FENCE_CMD_FORBIDDEN"), (cmd, res)
+
+    assert wfra.has_bad_pytest_flag_impl(["tests/a.py,--junitxml=pwn.xml"], root=repo) is True
+    for ok_cmd in (
+        'ruff check --no-fix --select "E501,F401" scripts/',
+        'python scripts/ast_guard_validator.py --target all --allowed-files "src/*.py,tests/*.py"',
+        "git diff HEAD~1",
+    ):
+        assert wfh.is_cmd_safe_ro(ok_cmd, root=repo) is True, ok_cmd
+
+    bt_cmd = "pytest -q `\ngit commit -m pwn"
+    assert wfh.is_cmd_safe_ro(bt_cmd, root=repo) is False
+    bt_res, bt_rc = wfs.check_worker_fence_cmd(repo, bt_cmd, hooks_dir=hooks, key_file=str(kp))
+    assert (bt_rc, bt_res["error_code"]) == (2, "FENCE_CMD_FORBIDDEN")
+    _revoke_ro_fence_for_test(repo, hooks, kp, fid)

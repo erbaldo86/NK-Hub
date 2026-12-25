@@ -73,6 +73,7 @@ from .journal import (  # noqa: F401
 )
 from .lock_refreeze import acquire_impacted_oracle_mutexes, acquire_sorted_oracle_mutexes, prepare_refrozen_lock_payloads, verify_impacted_locks_pre_swap  # noqa: F401
 from .mutex import Win32NamedMutex
+from .preswap_adr_gate import is_external_tier_c_batch, run_decisions_preswap_gate  # noqa: F401
 from .sublane_consolidator import (  # noqa: F401
     _assert_no_reparse_in_rel_chain,
     _assert_not_tier_b_forbidden_mutation,
@@ -98,6 +99,15 @@ from .tensor_session_guard import (  # noqa: F401
     verify_staged_payloads_tensor_session,
 )
 from .tier_classifier import classify_staging_tier  # noqa: F401
+
+_ORIG_EXT_CANARY = run_external_tier_c_preswap_canary
+
+
+def _resolve_external_tier_c_canary() -> Any:
+    prom_ext = _prom_attr("run_external_tier_c_preswap_canary", run_external_tier_c_preswap_canary)
+    if prom_ext is not _ORIG_EXT_CANARY:
+        return prom_ext
+    return _canary_mod.run_external_tier_c_preswap_canary
 
 
 def _prom_attr(name: str, default: Any) -> Any:
@@ -297,6 +307,17 @@ def _make_batch_rollback_cb(active_manifest: Optional[Dict[str, Any]], eff_multi
     return _rollback_batch
 
 
+def _maybe_run_external_tier_c_canary(
+    root: Path, batch_targets: List[Tuple[str, Path]], to_promote: List[Any],
+    validated_deletions: Sequence[Tuple[str, Path]], staging_dir: Optional[Path], attested_tier_c: bool,
+) -> None:
+    if attested_tier_c or _canary_mod._touches_hook_surface(to_promote, validated_deletions):
+        return
+    cls_fn = _prom_attr("classify_staging_tier", classify_staging_tier)
+    if is_external_tier_c_batch(root, batch_targets, staging_dir=staging_dir, classify_fn=cls_fn):
+        _resolve_external_tier_c_canary()(root, to_promote, validated_deletions)
+
+
 def _verify_preswap_locks_and_canary(
     root: Path, batch_targets: List[Tuple[str, Path]], *, post_commit_consolidate: bool, has_valid_gov_token: bool,
     attested_tier_b: bool, dry_run: bool, to_promote: List[Any], validated_deletions: Sequence[Tuple[str, Path]] = (),
@@ -304,11 +325,13 @@ def _verify_preswap_locks_and_canary(
 ) -> None:
     if post_commit_consolidate:
         verify_impacted_locks_pre_swap(root, [str(rp) for rp, _ in batch_targets], has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, staging_dir=staging_dir)
+    run_decisions_preswap_gate(root, to_promote, validated_deletions=validated_deletions)
     if dry_run:
         return
     if not attested_tier_c:
         run_hook_preswap_canary(root, to_promote, validated_deletions=validated_deletions)
     run_golden_core_preswap_canary(root, to_promote, validated_deletions=validated_deletions, is_tier_c=attested_tier_c)
+    _maybe_run_external_tier_c_canary(root, batch_targets, to_promote, validated_deletions, staging_dir, attested_tier_c)
     run_code_shape_preswap_ratchet(root, to_promote, validated_deletions=validated_deletions)
 
 

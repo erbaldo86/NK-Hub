@@ -658,7 +658,7 @@ def test_arch_baseline_tier_c_and_protected_hub_and_external(tmp_path: Path) -> 
         is_protected_governance_path(_BASELINE_REL, repo_root=app_repo),
         is_protected_governance_path("arch_baseline.json", repo_root=app_repo),
         is_protected_governance_path("src_app/main.py", repo_root=app_repo),
-    ) == (True, True, True, False)
+    ) == (True, False, False, False)
 
     hub_tmp = tmp_path / "hub_arch_block"
     staged_bl = hub_tmp / ".staging" / _BASELINE_REL

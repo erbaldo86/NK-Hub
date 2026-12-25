@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import importlib
+import importlib.util
 import os
 import re
 import sys
@@ -21,7 +22,7 @@ from _internal.ast_guard_validator.signature_collector import (
     _norm_rel, _resolve_explicit_overlay_roots, _resolve_single_overlay_target,
     is_deleted_rel_path, load_deleted_manifest_set, resolve_overlay_roots, resolve_overlay_scan_files,
 )
-from _internal.nk_common.io import is_lane_container_entry
+from _internal.nk_common.io import is_lane_container_entry, is_reparse_entry
 from _internal.nk_common.paths import resolve_staging_dir, strip_staging_rel_parts
 
 FRONTEND_EXTENSIONS: Set[str] = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".css"}
@@ -412,25 +413,104 @@ def _dedupe_quality_violations(violations: List[Any]) -> List[Any]:
     return out
 
 
+def _is_trusted_scripts_layout(cand_dir: Path) -> bool:
+    adr_pkg = cand_dir / "_internal" / "adr_engine"
+    check_paths = (
+        cand_dir,
+        cand_dir / "adr_engine.py",
+        cand_dir / "_internal",
+        adr_pkg,
+        adr_pkg / "chain_and_prompt.py",
+        adr_pkg / "invariants.py",
+    )
+    if any(is_reparse_entry(p) for p in check_paths):
+        return False
+    return (
+        (cand_dir / "adr_engine.py").is_file()
+        and (adr_pkg / "chain_and_prompt.py").is_file()
+        and (adr_pkg / "invariants.py").is_file()
+    )
+
+
+def _resolve_prod_scripts_root() -> Optional[Path]:
+    raw = Path(os.path.abspath(__file__))
+    low = [p.lower() for p in raw.parts]
+    if ".staging" in low:
+        idx = low.index(".staging")
+        cand_dir = (Path(*raw.parts[:idx]) if idx else raw.parent) / "scripts"
+    else:
+        cand_dir = raw.parents[2]
+    return cand_dir.resolve() if _is_trusted_scripts_layout(cand_dir) else None
+
+
 def _resolve_adr_engine_dir(
     workspace_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
 ) -> Optional[Path]:
-    """Risolve la directory scripts/ con adr_engine.py (staging -> workspace -> engine fallback)."""
-    stg_scripts = overlay_ctx[1] / "scripts" if overlay_ctx is not None else None
-    cands = (stg_scripts, workspace_root / "scripts", Path(__file__).resolve().parents[2])
-    return next((c for c in cands if c is not None and (c / "adr_engine.py").is_file()), None)
+    """Risolve esclusivamente la directory scripts/ fidata di produzione (mai .staging/--root)."""
+    _ = workspace_root, overlay_ctx
+    return _resolve_prod_scripts_root()
+
+
+def _load_mod_from_exact_path(mod_name: str, expected: Path) -> Any:
+    mod = sys.modules.get(mod_name)
+    if mod is not None and Path(getattr(mod, "__file__", "") or "").resolve(strict=False) == expected:
+        return mod
+    spec = importlib.util.spec_from_file_location(mod_name, expected)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load trusted module {mod_name} from {expected}")
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = loaded
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def _restore_sys_module(name: str, prev: Any) -> None:
+    if prev is not None:
+        sys.modules[name] = prev
+    else:
+        sys.modules.pop(name, None)
+
+
+def _load_trusted_adr_engine(scripts_dir: Path) -> Any:
+    adr_pkg = (scripts_dir / "_internal" / "adr_engine").resolve()
+    chain_p = (adr_pkg / "chain_and_prompt.py").resolve()
+    inv_p = (adr_pkg / "invariants.py").resolve()
+    prev_chain = sys.modules.get("_internal.adr_engine.chain_and_prompt")
+    try:
+        chain_mod = _load_mod_from_exact_path("_nk_trusted_adr_chain", chain_p)
+        sys.modules["_internal.adr_engine.chain_and_prompt"] = chain_mod
+        return _load_mod_from_exact_path("_nk_trusted_adr_invariants", inv_p)
+    finally:
+        _restore_sys_module("_internal.adr_engine.chain_and_prompt", prev_chain)
+
+
+def _needs_adr_invariant_check(
+    workspace_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
+) -> bool:
+    if os.path.lexists(workspace_root / "DECISIONS.md"):
+        return True
+    if overlay_ctx is not None:
+        if os.path.lexists(overlay_ctx[1] / "DECISIONS.md"):
+            return True
+        if any(p.replace("\\", "/").strip("/").lower() == "decisions.md" for p in overlay_ctx[2]):
+            return True
+    return (workspace_root / ".agents" / "skills").is_dir() and (workspace_root / "scripts" / "adr_engine.py").is_file()
 
 
 def _collect_adr_invariant_violations(
     workspace_root: Path, py_items: List[Tuple[Path, str, str]], overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
 ) -> List[QualityDiffViolation]:
-    has_dec = (workspace_root / "DECISIONS.md").is_file() or (overlay_ctx is not None and (overlay_ctx[1] / "DECISIONS.md").is_file())
-    if not has_dec or (scripts_dir := _resolve_adr_engine_dir(workspace_root, overlay_ctx)) is None:
+    if not _needs_adr_invariant_check(workspace_root, overlay_ctx):
         return []
-    if str(scripts_dir) not in sys.path:
-        sys.path.insert(0, str(scripts_dir))
-    mod = sys.modules.get("adr_engine")
-    mod = importlib.reload(mod) if (mod is not None and Path(getattr(mod, "__file__", "")).parent != scripts_dir.resolve()) else importlib.import_module("adr_engine")
+    if (scripts_dir := _resolve_adr_engine_dir(workspace_root, overlay_ctx)) is None:
+        return [QualityDiffViolation(
+            rule_id="ADR-ENGINE-UNTRUSTED",
+            file_path="DECISIONS.md",
+            line_number=1,
+            severity="HIGH",
+            message="Trusted production adr_engine layout missing or contains reparse point.",
+        )]
+    mod = _load_trusted_adr_engine(scripts_dir)
     raw_viols = mod.evaluate_adr_invariants(workspace_root, py_items=py_items, overlay_ctx=overlay_ctx)
     return [QualityDiffViolation(rule_id=str(v["rule_id"]), file_path=str(v["file_path"]), line_number=int(v.get("line_number", 1)), severity=str(v.get("severity", "HIGH")), message=str(v["message"])) for v in raw_viols]
 
@@ -470,6 +550,42 @@ def _collect_staged_sibling_prod_items(
     return out
 
 
+_EXPANSION_DOWNGRADE_RULES = frozenset(
+    {"QD-CC-REGRESSION", "QD-NESTING-REGRESSION", "QD-CC-LIMIT", "QD-NESTING-LIMIT"}
+)
+
+
+def collect_golfing_audit_violations(
+    py_items: Sequence[Tuple[Any, str, str]],
+) -> List[QualityDiffViolation]:
+    """Esegue audit QD-INDENT-GOLFING incondizionato su tutti i file Python scansionati."""
+    from _internal.ast_guard_validator import check_indent_golfing
+
+    out: List[QualityDiffViolation] = []
+    for py_file, _pre, code in py_items:
+        rel = py_file.as_posix() if hasattr(py_file, "as_posix") else str(py_file)
+        out.extend(check_indent_golfing(code, rel))
+    return out
+
+
+def _downgrade_expansion_violations(violations: List[Any]) -> List[Any]:
+    return [
+        v.model_copy(update={"severity": "LOW"})
+        if (
+            v.rule_id in _EXPANSION_DOWNGRADE_RULES
+            or (v.rule_id == "QD-INTERNAL-MAX-LOC" and v.severity != "HIGH")
+        )
+        else v
+        for v in violations
+    ]
+
+
+def _emit_quality_diff_text(violations: Sequence[Any]) -> None:
+    for v in violations:
+        loc = f"L{v.line_number}" if v.line_number is not None else "GLOBAL"
+        print(f"[QUALITY-DIFF:{v.severity}] {v.file_path}:{loc} [{v.rule_id}] {v.message}")
+
+
 def _run_quality_and_scope_checks(
     args: Any, py_items: List[Tuple[Path, str, str]], targets_to_scan: List[Path],
     workspace_root: Path, overlay_ctx: Optional[Tuple[Path, Path, Set[str]]] = None,
@@ -487,6 +603,8 @@ def _run_quality_and_scope_checks(
         qd_violations.extend(check_duplicate_defs(code, py_f.as_posix()))
     if getattr(args, "audit_tests", False):
         qd_violations.extend(collect_test_audit_violations(py_items, external_app=bool(getattr(args, "external_app", False))))
+    if getattr(args, "audit_golfing", False):
+        qd_violations.extend(collect_golfing_audit_violations(py_items))
     if _should_run_dead_and_failopen(args):
         sibling_items = _collect_staged_sibling_prod_items(args, workspace_root, overlay_ctx=overlay_ctx)
         qd_violations.extend(find_dead_new_code_violations(py_items, prod_items=sibling_items, workspace_root=workspace_root, overlay_ctx=overlay_ctx))
@@ -494,15 +612,10 @@ def _run_quality_and_scope_checks(
     qd_violations.extend(_collect_adr_invariant_violations(workspace_root, py_items, overlay_ctx))
     qd_violations = _dedupe_quality_violations(qd_violations)
     if getattr(args, "allow_expansion", False):
-        _exp_rules = {"QD-CC-REGRESSION", "QD-NESTING-REGRESSION", "QD-CC-LIMIT", "QD-NESTING-LIMIT"}
-        qd_violations = [
-            v.model_copy(update={"severity": "LOW"}) if (v.rule_id in _exp_rules or (v.rule_id == "QD-INTERNAL-MAX-LOC" and v.severity != "HIGH")) else v
-            for v in qd_violations
-        ]
+        qd_violations = _downgrade_expansion_violations(qd_violations)
     blocking_count = sum(1 for v in qd_violations if v.severity in ("HIGH", "MEDIUM", "CRITICAL"))
     if not args.json:
-        for v in qd_violations:
-            print(f"[QUALITY-DIFF:{v.severity}] {v.file_path}:{'L' + str(v.line_number) if v.line_number is not None else 'GLOBAL'} [{v.rule_id}] {v.message}")
+        _emit_quality_diff_text(qd_violations)
     return qd_violations, blocking_count
 
 
@@ -518,7 +631,14 @@ def _resolve_pre_codes(py_file: Path, code: str, workspace_root: Path, resolve_p
 
 
 def _append_quality_payload(json_payload: Dict[str, Any], args: Any, qd_blocking: int, qd_violations: List[Any]) -> None:
-    if args.quality_diff or args.allowed_files or getattr(args, "audit_tests", False) or qd_violations:
+    flags = (
+        args.quality_diff,
+        args.allowed_files,
+        getattr(args, "audit_tests", False),
+        getattr(args, "audit_golfing", False),
+        qd_violations,
+    )
+    if any(flags):
         json_payload["quality_diff_violations"] = qd_blocking
         json_payload["quality_diff_details"] = [v.model_dump() for v in qd_violations]
 
@@ -539,6 +659,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--quality-diff", action="store_true", help="Abilita controlli differenziali di complessita, nesting, except, test e frontend")
     parser.add_argument("--allow-expansion", action="store_true", help="Rende non bloccanti gli avvisi di espansione CC/nesting/LOC in --quality-diff")
     parser.add_argument("--audit-tests", action="store_true", help="Esegue audit incondizionato Anti-Goodhart/Anti-Megatest su tests/**/test_*.py")
+    parser.add_argument("--audit-golfing", action="store_true", help="Esegue audit incondizionato QD-INDENT-GOLFING su tutti i file Python scansionati")
     parser.add_argument("--external-app", action="store_true", help="Modalita app esterna per --audit-tests (salta regole Grid-7 Hub)")
     parser.add_argument("--allowed-files", type=str, default="", help="Elenco separato da virgola di pattern consentiti in .staging/")
     parser.add_argument("--json", action="store_true", help="Stampa il report in JSON")

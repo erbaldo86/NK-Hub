@@ -82,7 +82,8 @@
       "fast_files": [
         "tests/test_adr_engine_fast.py",
         "tests/test_tensor_rsi_fast.py",
-        "tests/test_win32_2pc_locks_fast.py"
+        "tests/test_win32_2pc_locks_fast.py",
+        "tests/test_win32_2pc_preswap_gates_fast.py"
       ],
       "integration_files": [],
       "stress_files": [
@@ -104,6 +105,7 @@
         "tests/test_hook_confidentiality_fast.py",
         "tests/test_hook_hardening_fast.py",
         "tests/test_worker_fence_fast.py",
+        "tests/test_worker_fence_ro_security_fast.py",
         "tests/test_triad_purity.py"
       ],
       "integration_files": [],
@@ -143,8 +145,10 @@
       ],
       "fast_files": [
         "tests/test_ast_guard_appsec_fast.py",
+        "tests/test_ast_guard_golfing_mock_fast.py",
         "tests/test_dast_holdout_fast.py",
-        "tests/test_nk_verify_engine_fast.py"
+        "tests/test_nk_verify_engine_fast.py",
+        "tests/test_nk_verify_sarif_scoping_fast.py"
       ],
       "integration_files": [],
       "stress_files": [

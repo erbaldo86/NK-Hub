@@ -23,6 +23,6 @@
 * `/swarm` e `/teamwork`: orchestrazione multi-agente su richiesta.
 
 ## Test, Qualita e Lock
-* Mantieni i file test modulari per dominio (`<= 400` LOC, `<= 25` KB). Vieta file append-only `test_w[0-9]*`, `test_ws*`, `test_round*`.
+* Mantieni i test modulari per dominio (`<= 750` righe / `<= 42` KB su `control-plane` per `ADR-0064`; `400/600` `SLOC_fmt`, `<= 44` KB su `app-repo`). Vieta file append-only `test_w[0-9]*`, `test_ws*`, `test_round*`.
 * `oracle_lock.json` opera in modalita `pinned_subset` proteggendo P0 e infrastruttura test core.
 * `quality_baseline.json` Schema `5.0` richiede `100%` pass, `0` SAST critici e Diff-Coverage `>= 80%` linea / `>= 75%` branch.

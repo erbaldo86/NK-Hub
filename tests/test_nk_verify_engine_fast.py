@@ -431,7 +431,8 @@ def test_ast_guard_code_shape_flags_new_and_app_repo_violations(tmp_path: Path) 
     assert {f["severity"] for f in f_new} == {"HIGH"}
 
     app_root = tmp_path / "app_repo"
-    app_root.mkdir()
+    (app_root / "nk_genome" / "configs").mkdir(parents=True)
+    (app_root / "nk_genome" / "configs" / "code_shape_policy.json").write_text('{"schema_version": "nk-code-shape-v3.1", "profiles": {}}\n', encoding="utf-8")
     svc = app_root / "svc.py"
     svc_src = "for _i in range(1):\n    pass\n" + "".join(f"ITEM_{i} = {i}\n" for i in range(605))
     svc.write_text(svc_src, encoding="utf-8")
@@ -450,8 +451,9 @@ def test_ast_guard_profile_app_repo_vs_control_plane_markers(
         return "for _i in range(1):\n    pass\n" + "".join(f"V_{i} = {i}\n" for i in range(lines - 2))
 
     ext_root = tmp_path / "ext_app"
-    for rel_d in ("nk_genome", "scripts", "src/api"):
+    for rel_d in ("nk_genome/configs", "scripts", "src/api"):
         (ext_root / rel_d).mkdir(parents=True)
+    (ext_root / "nk_genome" / "configs" / "code_shape_policy.json").write_text('{"schema_version": "nk-code-shape-v3.1", "profiles": {}}\n', encoding="utf-8")
     (ext_root / "nk_project.json").write_text(json.dumps({"name": "ext_app"}), encoding="utf-8")
     router_py = ext_root / "src" / "api" / "routes.py"
     router_py.write_text(_non_decl(460), encoding="utf-8")

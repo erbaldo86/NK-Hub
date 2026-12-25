@@ -20,6 +20,18 @@ from _internal.nk_common.oracle_lock import resolve_queue_hmac_key_path
 from _internal.nk_common.paths import (
     get_hooks_temp_dir_common, is_nk_proget_online_path, iter_hooks_temp_dir_candidates,
 )
+from _internal.nk_hook_gate.worker_fence_ro_allowlist import (
+    _BAD_GIT_PREFIXES as _BAD_GIT_PREFIXES,  # noqa: F401
+    _BAD_PYTEST_EXACT as _BAD_PYTEST_EXACT,  # noqa: F401
+    _RO_GIT_SUBCMDS as _RO_GIT_SUBCMDS,  # noqa: F401
+    _RO_SIMPLE_VERBS as _RO_SIMPLE_VERBS,  # noqa: F401
+    _SHELL_META_CHARS as _SHELL_META_CHARS,  # noqa: F401
+    has_bad_pytest_flag_impl,
+    is_cmd_safe_ro_impl,
+)
+from _internal.nk_hook_gate.worker_fence_ro_primitives import (
+    SHELL_META_CHARS as SHELL_META_CHARS,  # noqa: F401
+)
 
 SCHEMA = "worker-fence/v1"
 HMAC_DOMAIN = b"worker-fence-v1:"
@@ -43,13 +55,7 @@ _NON_PY_INLINE_RE = re.compile(r"\b(?:node(?:\.exe)?\b[^\n;|&]*\s-(?:e|p|-eval|-
 _PY_MUTATE_TOKENS = ("open(", ".write(", "write_text(", "write_bytes(", "unlink(", "remove(", "rmdir(", "rmtree(", "replace(", "rename(", "copy(", "copy2(", "copytree(", "move(", "os.system(", "subprocess.")
 _REDIR_TARGET_RE = re.compile(r">+\s*[\"']?([^\s\"';|&]+)")
 _LANE_PATH_TOK_RE = re.compile(r"[\"']?((?:[A-Za-z]:[/\\])?[^\s\"';|&]*\.staging[/\\]lanes[/\\][^\s\"';|&]+)[\"']?", re.IGNORECASE)
-_RO_SIMPLE_VERBS = frozenset(("cat", "type", "gc", "get-content", "gci", "get-childitem", "dir", "ls", "rg", "grep", "findstr", "select-string", "sls", "get-filehash", "test-path", "sha256sum"))
-_RO_GIT_SUBCMDS = frozenset(("status", "diff", "log", "show", "rev-parse", "cat-file", "merge-base", "ls-files"))
-_BAD_GIT_PREFIXES = ("--outp", "--ext-d", "--textc", "--exec", "--open-files-in-p", "--git-dir", "--work-tree", "--attr-source", "--config-env")
-_SHELL_META_CHARS = (";", "|", "&", ">", "<", "`", "$", "(", ")", "\n", "\r", "^", "%")
 _MUTATE_SHELL_RE = re.compile(r"\b(?:set-content|add-content|out-file|copy-item|move-item|remove-item|new-item|ri|ac|sc|ni|cp|mv|rm|del|erase|mkdir|touch)\b|[>]", re.IGNORECASE)
-_BAD_PYTEST_EXACT = frozenset(("-o", "--override-ini", "-p", "-c", "--config-file", "--rootdir", "--basetemp", "--junitxml", "--junit-xml", "--cov-config", "--log-file", "--cov-report", "--cache-clear", "--confcutdir", "--import-mode"))
-_BAD_PYTEST_PREFIXES = tuple(f"{f}=" for f in _BAD_PYTEST_EXACT if f.startswith("--")) + ("-o=", "-p=", "-c=")
 _REL_TRAV_RE = re.compile(r"(?:^|[\s\"'=:,;])(\.\.(?:[/\\][^\s\"';|&<>]*)?)")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _FENCE_ID_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}$")
@@ -141,59 +147,12 @@ def matches_protected(rel_posix: str) -> bool:
 
 
 def _has_bad_pytest_flag(low_args: Sequence[str], root: Optional[Path] = None) -> bool:
-    for a in low_args:
-        if a in _BAD_PYTEST_EXACT or a.startswith(_BAD_PYTEST_PREFIXES):
-            return True
-        if a.startswith("-") and not a.startswith("--") and len(a) > 1 and any(ch in a[1:] for ch in ("o", "p", "c")):
-            return True
-        if root is not None and not a.startswith("-") and (".py" in a or "/" in a or "\\" in a or (len(a) >= 2 and a[1] == ":")):
-            tp = Path(a)
-            if ".." in a.replace("\\", "/").split("/"):
-                return True
-            cand = tp if tp.is_absolute() else (root / tp)
-            if not is_within(cand, root):
-                return True
-    return False
+    return has_bad_pytest_flag_impl(low_args, root=root)
 
 
 def is_cmd_safe_ro(cmd: str, root: Optional[Path] = None) -> bool:
     """Fail-closed allowlist of single pure read-only commands for readonly fences."""
-    raw = str(cmd or "").strip()
-    if not raw or any(ch in raw for ch in _SHELL_META_CHARS):
-        return False
-    try:
-        toks = shlex.split(raw, posix=False)
-    except ValueError:
-        return False
-    if not toks:
-        return False
-    verb = toks[0].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
-    args = [t.strip("\"'") for t in toks[1:]]
-    low_args = [a.lower() for a in args]
-    if verb in ("pytest", "pytest.exe"):
-        return not _has_bad_pytest_flag(low_args, root=root)
-    if verb in ("python", "python3", "python.exe", "python3.exe", "py"):
-        if low_args in (["-v"], ["--version"]):
-            return True
-        if len(low_args) >= 2 and low_args[:2] == ["-m", "pytest"]:
-            return not _has_bad_pytest_flag(low_args[2:], root=root)
-        if len(low_args) >= 3 and low_args[:3] == ["-b", "-m", "pytest"]:
-            return not _has_bad_pytest_flag(low_args[3:], root=root)
-        return False
-    if verb in ("git", "git.exe"):
-        if any(a == "-c" or (a.startswith("-c") and len(a) > 2) or a.lower().startswith(_BAD_GIT_PREFIXES) for a in args):
-            return False
-        i = 0
-        while i < len(args) and args[i] in ("-C", "--no-pager"):
-            i += 2 if args[i] == "-C" else 1
-        if i >= len(low_args) or low_args[i] not in _RO_GIT_SUBCMDS:
-            return False
-        return not any(a == "-o" or a.startswith(_BAD_GIT_PREFIXES) for a in low_args[i + 1 :])
-    if verb in _RO_SIMPLE_VERBS:
-        if verb == "rg" and any(a in ("--pre", "--hostname-bin") or a.startswith(("--pre=", "--hostname-bin=")) for a in low_args):
-            return False
-        return True
-    return False
+    return is_cmd_safe_ro_impl(cmd, root=root)
 
 
 def cmd_mutates_protected(cmd: str) -> bool:

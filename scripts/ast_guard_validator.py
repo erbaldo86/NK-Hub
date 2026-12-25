@@ -11,7 +11,7 @@ Funzionalita principali:
 2. Verifica integrita dello scope, incluso uso post-'del var' senza re-binding e rami if.
 3. Traccia alias di importazione, scope lessicale, taint SQL 1-hop e test-gaming.
 4. Scansiona scripts, src_app e tests con --target all, --overlay-staging e --output-json atomico.
-5. Supporta --quality-diff (ratchet CC/nesting/except/test/frontend) e --allowed-files scope guard.
+5. Supporta --quality-diff (ratchet CC/nesting/except/test/frontend), --audit-golfing e --allowed-files scope guard.
 """
 
 from __future__ import annotations
@@ -81,6 +81,7 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "check_duplicate_defs": ("_internal.ast_guard_validator", "check_duplicate_defs"),
     "check_indent_golfing": ("_internal.ast_guard_validator", "check_indent_golfing"),
     "collect_test_audit_violations": ("_internal.ast_guard_validator", "collect_test_audit_violations"),
+    "collect_golfing_audit_violations": ("_internal.ast_guard_validator.cli_helpers", "collect_golfing_audit_violations"),
     "collect_anti_goodhart_violations": ("_internal.ast_guard_validator.anti_goodhart_rules", "collect_anti_goodhart_violations"),
     "count_transitive_patch_ops": ("_internal.ast_guard_validator.anti_goodhart_rules", "count_transitive_patch_ops"),
     "compute_file_delta_cc": ("_internal.ast_guard_validator", "compute_file_delta_cc"),

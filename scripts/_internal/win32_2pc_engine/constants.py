@@ -202,13 +202,17 @@ _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
 _EXTRA_GOV_TCB_REL_LOW: FrozenSet[str] = frozenset(
     rel[3:].lower() for rel in GOV_LOCK_EXTRA_REPO_FILES if rel.startswith("../")
 )
+_HUB_ONLY_BASELINE_EXACT: Tuple[str, ...] = ("nk_tracking/arch_baseline.json", "arch_baseline.json")
 _COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
     *_LOCK_DENY_ENTRIES, "nk_tracking/quality_baseline.json", "quality_baseline.json",
-    "nk_tracking/arch_baseline.json", "arch_baseline.json",
     "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
-    "active.json", "hooks.json", "mcp_config.json", *TIER_C_EXACT, *VERIFIER_ENTRYPOINTS,
+    "active.json", "hooks.json", "mcp_config.json",
+    *(p for p in TIER_C_EXACT if p not in _HUB_ONLY_BASELINE_EXACT),
+    *VERIFIER_ENTRYPOINTS,
 )))
-PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = _COMMON_GOV_DENYLIST + ("tests",)
+PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
+    *_COMMON_GOV_DENYLIST, *_HUB_ONLY_BASELINE_EXACT, "tests",
+)))
 _COMMON_GOV_PREFIXES: Tuple[str, ...] = TIER_C_PREFIXES
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
 

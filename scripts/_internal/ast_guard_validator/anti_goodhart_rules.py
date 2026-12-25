@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import ast
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 _MUTATOR_ATTRS = frozenset({"setattr", "delattr", "setenv", "delenv", "setitem", "delitem", "chdir", "syspath_prepend"})
 _ENV_MUT_METHODS = frozenset({"pop", "setdefault", "update", "clear"})
@@ -313,6 +313,90 @@ def match_spec_mock_name(fn: ast.AST) -> Optional[str]:
     if fn.attr in _SPEC_MOCK_TYPES:
         return fn.attr
     return "patch.object" if (fn.attr == "object" and _is_mock_patch_expr(fn.value)) else None
+
+
+_MOCK_MOD_NAMES = frozenset({"unittest.mock", "mock"})
+
+
+def _record_mock_import_from(
+    node: ast.ImportFrom,
+    mod_aliases: Set[str],
+    patch_aliases: Set[str],
+    cls_aliases: Set[str],
+) -> None:
+    if node.level != 0 or node.module not in ("unittest", "unittest.mock", "mock"):
+        return
+    for al in node.names:
+        if not al.asname:
+            continue
+        if node.module == "unittest":
+            if al.name == "mock":
+                mod_aliases.add(al.asname)
+        elif al.name == "patch":
+            patch_aliases.add(al.asname)
+        elif al.name in _SPEC_MOCK_TYPES:
+            cls_aliases.add(al.asname)
+
+
+def collect_mock_import_aliases(
+    tree: ast.AST,
+) -> Tuple[FrozenSet[str], FrozenSet[str], FrozenSet[str]]:
+    """Raccoglie alias di import per unittest.mock/mock, patch e classi Mock/MagicMock/AsyncMock."""
+    mod_aliases: Set[str] = set()
+    patch_aliases: Set[str] = set()
+    cls_aliases: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mod_aliases.update(
+                al.asname for al in node.names if al.asname and al.name in _MOCK_MOD_NAMES
+            )
+        elif isinstance(node, ast.ImportFrom):
+            _record_mock_import_from(node, mod_aliases, patch_aliases, cls_aliases)
+    return frozenset(mod_aliases), frozenset(patch_aliases), frozenset(cls_aliases)
+
+
+def _is_aliased_mod_patch(node: ast.AST, mod_aliases: FrozenSet[str]) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "patch"
+        and isinstance(node.value, ast.Name)
+        and node.value.id in mod_aliases
+    )
+
+
+def _match_aliased_attr_mock(
+    fn: ast.Attribute,
+    mod_aliases: FrozenSet[str],
+    patch_aliases: FrozenSet[str],
+) -> Optional[str]:
+    recv = fn.value
+    if isinstance(recv, ast.Name):
+        if recv.id in mod_aliases and fn.attr in _SPEC_REQUIRED_MOCK_CALLS:
+            return fn.attr
+        if fn.attr == "object" and recv.id in patch_aliases:
+            return "patch.object"
+        return None
+    if fn.attr == "object" and _is_aliased_mod_patch(recv, mod_aliases):
+        return "patch.object"
+    return None
+
+
+def match_spec_mock_name_aliased(
+    fn: ast.AST,
+    mod_aliases: FrozenSet[str],
+    patch_aliases: FrozenSet[str],
+    cls_aliases: FrozenSet[str],
+) -> Optional[str]:
+    """Identifica chiamate Mock/MagicMock/AsyncMock/patch/patch.object inclusi import con alias."""
+    if (std := match_spec_mock_name(fn)) is not None:
+        return std
+    if isinstance(fn, ast.Name):
+        if fn.id in patch_aliases:
+            return "patch"
+        return fn.id if fn.id in cls_aliases else None
+    if isinstance(fn, ast.Attribute):
+        return _match_aliased_attr_mock(fn, mod_aliases, patch_aliases)
+    return None
 
 
 def collect_anti_goodhart_violations(

@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from _internal.nk_common.io import is_reparse_entry, read_json_safe
 from _internal.nk_verify_engine import VERIFY_SCHEMA_VERSION, build_sanitized_env
+from _internal.nk_verify_engine.sarif_scoping import build_mypy_cmd, build_mypy_rel_filter, build_pip_audit_cmd, filter_node_check_js_files, select_tool_rel_filter, should_skip_code_shape
 
 _SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
 _SKIP_DIRS = frozenset((".git", ".venv", "venv", "node_modules", "__pycache__", ".staging", ".wal", "dist", "build", ".next"))
@@ -460,7 +461,7 @@ def _combine_statuses(statuses: Sequence[str]) -> str:
 def _run_node_check_fallback(
     root: Path, files: Optional[Sequence[str]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Dict[str, str],
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    js_files = _collect_js_check_files(root, files)
+    js_files = filter_node_check_js_files(root, _collect_js_check_files(root, files), _norm_rel)
     if not js_files:
         return "SKIPPED", []
     env = build_sanitized_env(os.environ)
@@ -606,10 +607,13 @@ def _resolve_code_shape_profile(root: Path) -> str:
 
 
 def _run_code_shape_guard(root: Path, py_items: Sequence[Tuple[Path, str, str]]) -> List[Dict[str, Any]]:
-    from _internal.nk_common import code_shape as cs
-    pol, bp = cs.load_code_shape_policy(workspace_root=root), root / "nk_tracking" / "arch_baseline.json"
+    bp = root / "nk_tracking" / "arch_baseline.json"
     base = read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry) or {}
-    prof, reports, lmap, out = _resolve_code_shape_profile(root), [], {}, []
+    prof = _resolve_code_shape_profile(root)
+    if should_skip_code_shape(root, prof, base):
+        return []
+    from _internal.nk_common import code_shape as cs
+    pol, reports, lmap, out = cs.load_code_shape_policy(workspace_root=root), [], {}, []
     for fp, _, code in py_items:
         rel = _norm_rel(str(fp), root)
         try:
@@ -656,12 +660,11 @@ def _run_ast_guard(root: Path, py_files: List[Path]) -> Tuple[str, List[Dict[str
 
 
 def _build_cli_specs(root: Path, files: Optional[Sequence[str]], py_files: List[Path]) -> Tuple[Dict[str, Optional[List[str]]], Dict[str, List[str]], Optional[set[str]]]:
-    has_py, has_man = bool(py_files), _has_py_deps_manifest(root)
+    has_py = bool(py_files)
     py_tgts = [str(f) for f in py_files] if py_files else []
-    mypy_cmd: Optional[List[str]] = None
-    if has_py:
-        mypy_cmd = ["mypy", "--no-error-summary", "--show-column-numbers", "--explicit-package-bases"] if (root / "scripts").is_dir() else ["mypy", "--no-error-summary", "--show-column-numbers"]
+    mypy_cmd = build_mypy_cmd(root, files, has_py)
     confined = _confined_files(root, files) if files is not None else None
+    pip_cmd = build_pip_audit_cmd(root, confined, has_root_manifest_fn=_has_py_deps_manifest, pyproject_has_deps_fn=_pyproject_has_deps)
     has_stg_tgt = any(".staging" in p.as_posix().lower() for p in (root, *py_files))
     has_tst_tgt = any("tests/" in p.as_posix().lower() or p.name.lower().startswith("test_") for p in (root, *py_files))
     ruff_excl = ".git,.venv,venv,node_modules,__pycache__,dist,build,.next" if has_stg_tgt else ".git,.venv,venv,node_modules,.staging,__pycache__,dist,build,.next"
@@ -675,7 +678,7 @@ def _build_cli_specs(root: Path, files: Optional[Sequence[str]], py_files: List[
     specs: Dict[str, Optional[List[str]]] = {
         "ruff": ruff_cmd, "mypy": mypy_cmd, "bandit": bandit_cmd,
         "gitleaks": ["gitleaks", "detect", "--no-git", "--source", gl_src, "--report-format", "json", "--report-path", "-"] if has_in_scope else None,
-        "pip-audit": ["pip-audit", "--format", "json"] if has_man else None,
+        "pip-audit": pip_cmd,
         "eslint": ["eslint", "-f", "json"] if (_has_js_files(root, files) and (confined is None or bool(js_tgts))) else None,
         "tsc": ["tsc", "--noEmit"] if (root / "tsconfig.json").is_file() else None,
     }
@@ -715,11 +718,13 @@ def run_deterministic_sarif_audit(project_root: Path, *, files: Optional[Sequenc
     raw_findings.extend(ag_findings)
     diagnostics: Dict[str, str] = {}
     specs, batches, gl_filter = _build_cli_specs(root, files, py_files)
+    mypy_filter = build_mypy_rel_filter(root, files, _confined_files, _norm_rel)
     for tool, cmd in specs.items():
         if cmd is None:
             statuses[tool] = "SKIPPED"
             continue
-        statuses[tool], tf = _run_cli_tool(tool, cmd, root, run_sub_fn=run_sub_fn, which_fn=which_fn, timeout_sec=eff_to, diagnostics=diagnostics, batch_targets=batches.get(tool), allowed_rel_filter=(gl_filter if tool == "gitleaks" else None))
+        rel_flt = select_tool_rel_filter(tool, gl_filter, mypy_filter)
+        statuses[tool], tf = _run_cli_tool(tool, cmd, root, run_sub_fn=run_sub_fn, which_fn=which_fn, timeout_sec=eff_to, diagnostics=diagnostics, batch_targets=batches.get(tool), allowed_rel_filter=rel_flt)
         raw_findings.extend(tf)
     raw_findings.extend(_maybe_run_js_fallback(root, files, statuses, policy_pack, run_sub_fn=run_sub_fn, which_fn=which_fn, timeout_sec=eff_to, diagnostics=diagnostics))
     deduped = deduplicate_findings(raw_findings)

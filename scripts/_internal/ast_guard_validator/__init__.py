@@ -534,7 +534,7 @@ def _parse_delta_trees(pre_code: str, post_code: str) -> Optional[Tuple[ast.AST,
     return None if (pre_err is not None or post_err is not None or pre_tree is None or post_tree is None) else (pre_tree, post_tree)
 
 
-_CTRL_ONE_LINE_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.ExceptHandler)
+_CTRL_ONE_LINE_TYPES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.ExceptHandler) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 
 
 def _is_exempt_dup_def(node: ast.AST) -> bool:
@@ -584,6 +584,32 @@ def check_duplicate_defs(code: str, target_file: str = "<target>", tree: Optiona
     return out
 
 
+def _alt_suite_line(node: ast.AST, attr: str) -> int:
+    sub = getattr(node, attr, None)
+    if not isinstance(sub, list) or not sub:
+        return 0
+    el = attr == "orelse" and isinstance(node, ast.If) and len(sub) == 1
+    return 0 if (el and isinstance(sub[0], ast.If)) else int(getattr(sub[0], "lineno", 0) or 0)
+
+
+def _check_alt_one_line_suites(
+    code: str, tree: ast.AST, target_file: str, seen: Set[Tuple[int, str]],
+) -> List[QualityDiffViolation]:
+    """Rileva suite su singola riga per rami else:/finally:."""
+    lines, out = code.splitlines(), []
+    for node in ast.walk(tree):
+        for attr, kw, kind in (("orelse", "else:", "else"), ("finalbody", "finally:", "finally")):
+            ln = _alt_suite_line(node, attr)
+            hit = 1 <= ln <= len(lines) and bool(re.match(rf"^{kind}\s*:", lines[ln - 1].lstrip()))
+            if hit and (ln, "suite") not in seen:
+                seen.add((ln, "suite"))
+                out.append(QualityDiffViolation(
+                    rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=ln,
+                    severity="MEDIUM", message=f"Single-line compound suite ({kind}) is forbidden.",
+                ))
+    return out
+
+
 def check_indent_golfing(code: str, target_file: str = "<target>") -> List[QualityDiffViolation]:
     """Segnala QD-INDENT-GOLFING per tab, indentazione non x4, suite control-flow su 1 riga o ';'."""
     if not code.strip():
@@ -624,6 +650,7 @@ def check_indent_golfing(code: str, target_file: str = "<target>") -> List[Quali
                 if getattr(sub[0], "lineno", 0) == getattr(node, "lineno", -1) and (int(node.lineno), "suite") not in seen:
                     seen.add((int(node.lineno), "suite"))
                     viols.append(QualityDiffViolation(rule_id="QD-INDENT-GOLFING", file_path=target_file, line_number=int(node.lineno), severity="MEDIUM", message=f"Single-line compound suite ({type(node).__name__}) is forbidden."))
+        viols.extend(_check_alt_one_line_suites(code, tree, target_file, seen))
     return viols
 
 

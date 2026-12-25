@@ -50,3 +50,14 @@ Ogni sessione salva i risultati in `nk_tracking/reports_and_briefs/audits/<audit
 * **`audit_sarif.json`:** Risultati strutturati in formato `SARIF 2.1.0` per automazione e tracciamento.
 * **`audit_report.md`:** Relazione leggibile con esito, metriche `M1..M7`, prove e limiti residui.
 * **`fix_handoff.json`:** Elenco dei soli rilievi confermati con digest di integrità `SHA-256` (non-keyed), pronto per la chat di scrittura.
+
+## Guardrail Deterministici Anti-Deriva (`ADR-2`)
+
+* **Tetto di convergenza (`MAX_VALIDATE_ROUNDS = 3`):** `R1` esegue l'audit iniziale, `R2` verifica i fix e `R3` chiude la convergenza. Se restano rilievi `CONFIRMED_EXEC` o `VERIFIED_STATIC` (`P0`/`P1`) dopo `R3` o i rilievi oscillano su `2` round consecutivi, scatta **`STOP_AND_ESCALATE`** verso l'operatore umano. E vietato avviare `R4+` in autonomia.
+* **Tagging obbligatorio del perimetro (`IN_SCOPE` vs `PRE_EXISTING_DEFERRED`):** Prima dell'ingresso in `fix_handoff.json`, ogni rilievo va classificato come `IN_SCOPE` (introdotto o rotto dal diff corrente o da `allowed_files`) oppure `PRE_EXISTING_DEFERRED` (superficie preesistente fuori perimetro: solo nota di backlog, mai patch in-place). Scatta escalation umana se `dirty_files > 2 * len(allowed_files)`.
+* **Gate CI pre-round obbligatorio (prima di `R2` e `R3`):**
+  * `ruff check --config ruff.toml` (`0` errori sui `.py` modificati, zero aggiunte a `per-file-ignores`) e `ruff format --check --line-length 100` sui file nuovi.
+  * `code_shape.py --check` (`0` regressioni; divieto esplicito di usare `--allow-governance-override` per ricongelare `arch_baseline.json` nel ciclo di fix senza un `ADR` dedicato).
+  * `nk_session_handoff.py --verify-registry --json` (`passed: true`).
+  * `adr_engine.py --verify --check-invariants --json` (`passed: true`).
+* **Tripwire di escalation governance:** Superare `2` override di governance in una stessa sessione richiede conferma umana immediata.

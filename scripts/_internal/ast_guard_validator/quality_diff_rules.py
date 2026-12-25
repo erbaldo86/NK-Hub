@@ -6,15 +6,17 @@ from __future__ import annotations
 import ast
 from collections import Counter, deque
 import re
-from typing import Any, Deque, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Deque, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.ast_guard_validator.anti_goodhart_rules import (
     _collect_fixture_nodes, _iter_used_fixture_keys, collect_anti_goodhart_violations,
+    collect_mock_import_aliases,
     find_forbidden_constructs as _find_forbidden_constructs,
     is_private_helper_fn as _is_private_helper_fn,
     match_spec_mock_name as _match_spec_mock_name,
+    match_spec_mock_name_aliased,
 )
 
 _NESTED_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -285,13 +287,52 @@ def _collect_transitive_helpers(initial_calls: Set[str], helpers: Dict[str, Set[
     return visited
 
 
+def _has_valid_spec_kwarg(call_node: ast.Call) -> bool:
+    """True solo se esiste un kwarg spec/spec_set/autospec non falsy (None/False)."""
+    for kw in call_node.keywords:
+        if kw.arg not in _SPEC_KW_ARGS:
+            continue
+        if isinstance(kw.value, ast.Constant) and kw.value.value in (None, False):
+            continue
+        return True
+    return False
+
+
 def _check_test_mock_and_monkeypatch(
     fn_node: ast.AST, target_file: str, sym: str, ln: int,
 ) -> List[QualityDiffViolation]:
     """Rileva mock privi di spec/autospec."""
     viols: List[QualityDiffViolation] = []
     for node in ast.walk(fn_node):
-        if isinstance(node, ast.Call) and (mock_name := _match_spec_mock_name(node.func)) is not None and not any(kw.arg in _SPEC_KW_ARGS for kw in node.keywords):
+        if not isinstance(node, ast.Call):
+            continue
+        mock_name = _match_spec_mock_name(node.func)
+        if mock_name is not None and not _has_valid_spec_kwarg(node):
+            viols.append(QualityDiffViolation(
+                rule_id="QD-TEST-MOCK-NO-SPEC", file_path=target_file, symbol_name=sym,
+                line_number=int(getattr(node, "lineno", ln)), severity="HIGH",
+                message=f"Mock call '{mock_name}(...)' in '{sym}' requires spec/spec_set/autospec.",
+            ))
+    return viols
+
+
+def _collect_aliased_mock_violations(
+    fn_node: ast.AST,
+    target_file: str,
+    sym: str,
+    ln: int,
+    aliases: Tuple[FrozenSet[str], FrozenSet[str], FrozenSet[str]],
+) -> List[QualityDiffViolation]:
+    """Rileva mock con import alias privi di spec/spec_set/autospec validi."""
+    mod_al, patch_al, cls_al = aliases
+    if not (mod_al or patch_al or cls_al):
+        return []
+    viols: List[QualityDiffViolation] = []
+    for node in ast.walk(fn_node):
+        if not isinstance(node, ast.Call):
+            continue
+        mock_name = match_spec_mock_name_aliased(node.func, mod_al, patch_al, cls_al)
+        if mock_name is not None and not _has_valid_spec_kwarg(node):
             viols.append(QualityDiffViolation(
                 rule_id="QD-TEST-MOCK-NO-SPEC", file_path=target_file, symbol_name=sym,
                 line_number=int(getattr(node, "lineno", ln)), severity="HIGH",
@@ -381,6 +422,31 @@ def _evaluate_external_app_test_fn(
     return viols
 
 
+def _evaluate_target_with_aliases(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    target_file: str,
+    sym_label: Optional[str],
+    aliases: Tuple[FrozenSet[str], FrozenSet[str], FrozenSet[str]],
+    *,
+    external_app: bool = False,
+) -> List[QualityDiffViolation]:
+    viols = (
+        _evaluate_external_app_test_fn(fn_node, target_file, sym_label)
+        if external_app
+        else _evaluate_single_test_fn(fn_node, target_file, sym_label)
+    )
+    sym = sym_label if sym_label is not None else fn_node.name
+    seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}
+    for av in _collect_aliased_mock_violations(
+        fn_node, target_file, sym, int(fn_node.lineno), aliases
+    ):
+        key = (av.rule_id, av.symbol_name, av.line_number)
+        if key not in seen:
+            seen.add(key)
+            viols.append(av)
+    return viols
+
+
 def check_test_file_anti_megatest(
     tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = (), *, external_app: bool = False,
 ) -> List[QualityDiffViolation]:
@@ -389,6 +455,7 @@ def check_test_file_anti_megatest(
     short_t = _normalize_exemption_target(norm_t)
     helpers = _collect_local_helpers(tree)
     test_targets = _collect_test_targets(tree)
+    aliases = collect_mock_import_aliases(tree)
     exempt_syms = {
         sym for fn_node, sym_label in test_targets
         if _is_test_exempt(norm_t, short_t, sym := (sym_label if sym_label is not None else fn_node.name), exemptions)
@@ -397,7 +464,9 @@ def check_test_file_anti_megatest(
         v
         for fn_node, sym_label in test_targets
         if (sym := sym_label if sym_label is not None else fn_node.name) not in exempt_syms
-        for v in (_evaluate_external_app_test_fn(fn_node, target_file, sym_label) if external_app else _evaluate_single_test_fn(fn_node, target_file, sym_label))
+        for v in _evaluate_target_with_aliases(
+            fn_node, target_file, sym_label, aliases, external_app=external_app
+        )
     ]
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
     seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}
