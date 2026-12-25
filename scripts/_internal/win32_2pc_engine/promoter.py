@@ -29,6 +29,7 @@ from . import guards_ratchet as _ratchet_guards
 from .canary_preswap import (  # noqa: F401
     _cleanup_promoted_staging,
     _purge_production_bytecode,
+    run_code_shape_preswap_ratchet,
     run_external_tier_c_preswap_canary,
     run_golden_core_preswap_canary,
     run_hook_preswap_canary,
@@ -308,6 +309,7 @@ def _verify_preswap_locks_and_canary(
     if not attested_tier_c:
         run_hook_preswap_canary(root, to_promote, validated_deletions=validated_deletions)
     run_golden_core_preswap_canary(root, to_promote, validated_deletions=validated_deletions, is_tier_c=attested_tier_c)
+    run_code_shape_preswap_ratchet(root, to_promote, validated_deletions=validated_deletions)
 
 
 def _recover_and_scan_staging(

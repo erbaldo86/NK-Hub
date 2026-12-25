@@ -56,6 +56,11 @@ jobs:
         run: |
           printf '{"tool_name":"write_file","tool_input":{"path":"NK Proget/Online/blocked.py"}}\n' | python -I -S -B -u scripts/nk_hook_gate.py write-gate --event PreToolUse --native-contract --strict-external
 
+      - name: CodeShape & Ruff Gate
+        run: |
+          ruff check --config ruff.toml scripts tests
+          python -B -u scripts/_internal/nk_common/code_shape.py --check
+
       - name: ADR Invariants, AST Guard & Pinned Locks
         run: |
           mkdir -p .staging nk_tracking/manifests nk_tracking/anchor

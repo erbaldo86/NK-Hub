@@ -564,3 +564,173 @@ def _purge_production_bytecode(root: Path, touched_rel_paths: Optional[Sequence[
         return
     for rel_dir in ("scripts", "tests", "src", "src_app", "app", "backend"):
         _purge_dir_bytecode(root / rel_dir)
+
+
+_CODE_SHAPE_POLICY_REL = "nk_genome/configs/code_shape_policy.json"
+_ARCH_BASELINE_REL = "nk_tracking/arch_baseline.json"
+_CONTROL_PLANE_PY_ROOTS: frozenset[str] = frozenset({"scripts", "tests"})
+_APP_REPO_PY_ROOTS: frozenset[str] = frozenset({"src_app", "src", "app", "backend", "tests"})
+
+
+def _normalize_staged_rel_posix(raw_rel: Any) -> str:
+    rel_posix = str(raw_rel or "").replace("\\", "/").strip()
+    while rel_posix.startswith("./"):
+        rel_posix = rel_posix[2:]
+    return rel_posix.lstrip("/")
+
+
+def _parse_code_shape_json_dict(raw_bytes: bytes, label: str) -> Dict[str, Any]:
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError, TypeError) as exc:
+        raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_INVALID_JSON: {label}: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_INVALID_JSON: {label}: atteso oggetto JSON.")
+    return parsed
+
+
+def _read_repo_file_no_reparse(root: Path, rel_posix: str) -> Optional[bytes]:
+    current = root
+    for segment in rel_posix.split("/"):
+        current = current / segment
+        if current.is_symlink() or is_reparse_entry(current):
+            raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_REPARSE: {current}")
+    if not current.is_file():
+        return None
+    try:
+        return _win_long_path(current).read_bytes()
+    except OSError as exc:
+        raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_IO_ERROR: {rel_posix}: {exc}") from exc
+
+
+def _load_staged_or_disk_json(
+    root: Path,
+    to_promote: Sequence[Tuple[Any, ...]],
+    rel_posix: str,
+    *,
+    skip_disk: bool = False,
+) -> Optional[Dict[str, Any]]:
+    target_lower = rel_posix.lower()
+    staged_bytes = next(
+        (
+            bytes(entry[3])
+            for entry in to_promote
+            if _normalize_canary_rel(entry[1]) == target_lower
+        ),
+        None,
+    )
+    if staged_bytes is not None:
+        return _parse_code_shape_json_dict(staged_bytes, rel_posix)
+    if skip_disk:
+        return None
+    disk_bytes = _read_repo_file_no_reparse(root, rel_posix)
+    return None if disk_bytes is None else _parse_code_shape_json_dict(disk_bytes, rel_posix)
+
+
+def _merge_policy_dict(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    merged: Dict[str, Any] = dict(base)
+    for key, value in override.items():
+        current = merged.get(key)
+        merged[key] = (
+            _merge_policy_dict(current, value)
+            if isinstance(value, dict) and isinstance(current, dict)
+            else value
+        )
+    return merged
+
+
+def _collect_staged_py_targets(
+    to_promote: Sequence[Tuple[Any, ...]], allowed_roots: frozenset[str]
+) -> List[Tuple[str, bytes]]:
+    targets: List[Tuple[str, bytes]] = []
+    for entry in to_promote:
+        rel_posix = _normalize_staged_rel_posix(entry[1])
+        parts = [segment for segment in rel_posix.split("/") if segment]
+        is_target = (
+            len(parts) >= 2
+            and parts[0].lower() in allowed_roots
+            and parts[-1].lower().endswith(".py")
+            and all(segment.lower() != "__pycache__" for segment in parts)
+        )
+        if is_target:
+            targets.append((rel_posix, bytes(entry[3])))
+    return targets
+
+
+def _format_code_shape_regressions(regressions: Sequence[Dict[str, Any]]) -> str:
+    formatted = [
+        f"{item.get('file_path', '?')}:{item.get('rule_id', '?')}:{item.get('message', '')}"
+        for item in regressions[:5]
+    ]
+    remaining = len(regressions) - len(formatted)
+    suffix = f" (+{remaining} more)" if remaining > 0 else ""
+    return "; ".join(formatted) + suffix
+
+
+def _evaluate_staged_py_reports(
+    py_targets: Sequence[Tuple[str, bytes]],
+    merged_policy: Dict[str, Any],
+    profile: str,
+    evaluate_file_shape_fn: Any,
+) -> List[Dict[str, Any]]:
+    reports: List[Dict[str, Any]] = []
+    for rel_posix, raw_bytes in py_targets:
+        try:
+            source_text = raw_bytes.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise TwoPhaseCommitError(
+                f"CODE_SHAPE_RATCHET_REGRESSION: {rel_posix}:CS-UTF8-DECODE:{exc}"
+            ) from exc
+        report = evaluate_file_shape_fn(
+            rel_posix, source_text, policy=merged_policy, profile=profile
+        )
+        report["bytes"] = len(raw_bytes)
+        reports.append(report)
+    return reports
+
+
+def run_code_shape_preswap_ratchet(
+    root: Path,
+    to_promote: Sequence[Tuple[Any, ...]],
+    validated_deletions: Sequence[Tuple[Any, ...]] = (),
+) -> None:
+    """Applica il ratchet CodeShape Pre-Swap pure-stdlib sui file .py staged prima del commit 2PC."""
+    resolved_root = Path(root).resolve()
+    raw_policy = _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
+    if raw_policy is None:
+        return
+    if "profiles" in raw_policy and not isinstance(raw_policy["profiles"], dict):
+        raise TwoPhaseCommitError(
+            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_CODE_SHAPE_POLICY_REL}: 'profiles' non valido."
+        )
+    is_external_app = classify_repo_role(resolved_root) == "EXTERNAL_APP"
+    profile = "app-repo" if is_external_app else "control-plane"
+    allowed_roots = _APP_REPO_PY_ROOTS if is_external_app else _CONTROL_PLANE_PY_ROOTS
+    py_targets = _collect_staged_py_targets(to_promote, allowed_roots)
+    if not py_targets:
+        return
+    baseline_deleted = any(
+        _normalize_canary_rel(item[0]) == _ARCH_BASELINE_REL for item in validated_deletions
+    )
+    baseline = (
+        _load_staged_or_disk_json(
+            resolved_root, to_promote, _ARCH_BASELINE_REL, skip_disk=baseline_deleted
+        )
+        or {}
+    )
+    if "files" in baseline and not isinstance(baseline["files"], dict):
+        raise TwoPhaseCommitError(
+            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_ARCH_BASELINE_REL}: 'files' non valido."
+        )
+    from _internal.nk_common.code_shape import (
+        DEFAULT_POLICY,
+        evaluate_baseline_ratchet,
+        evaluate_file_shape,
+    )
+
+    merged_policy = _merge_policy_dict(json.loads(json.dumps(DEFAULT_POLICY)), raw_policy)
+    reports = _evaluate_staged_py_reports(py_targets, merged_policy, profile, evaluate_file_shape)
+    ratchet = evaluate_baseline_ratchet(reports, baseline, policy=merged_policy)
+    if not ratchet.get("ok"):
+        summary = _format_code_shape_regressions(ratchet.get("regressions") or ())
+        raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_REGRESSION: {summary}")

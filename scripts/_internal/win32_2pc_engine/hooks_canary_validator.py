@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Validatore anti-tamper hooks.json (PreToolUse/PreInvocation) per canary_preswap (pure stdlib -S)."""
+"""Validatore anti-tamper hooks.json (PreToolUse/PreInvocation/PostToolUse) per canary_preswap (pure stdlib -S)."""
 
 from __future__ import annotations
 
@@ -181,8 +181,56 @@ def _assert_preinvocation_valid(preinv_list: Any) -> None:
         raise TwoPhaseCommitError("TIER_REDLINE_PREINVOCATION_INVALID: PreInvocation su nk_hook_gate.py pre-invocation mancante.")
 
 
+def _resolve_nk_hook_script_idx(low: List[str]) -> int | None:
+    if _is_canonical_nk_hook_gate_path(low[0]):
+        return 0
+    if _has_py_nk_hook_target(low):
+        return next((i for i, tok in enumerate(low) if _is_canonical_nk_hook_gate_path(tok)), None)
+    return None
+
+
+def _is_valid_posttooluse_cmd(cmd: Any) -> bool:
+    if not isinstance(cmd, str) or not cmd.strip() or _has_forbidden_hook_shell_chars(cmd):
+        return False
+    try:
+        low = [tok.strip("\"'").lower() for tok in shlex.split(cmd, posix=False) if tok.strip("\"'")]
+    except ValueError:
+        return False
+    if not low or not _has_valid_hook_tokens(low, "posttooluse"):
+        return False
+    script_idx = _resolve_nk_hook_script_idx(low)
+    return (
+        script_idx is not None
+        and (script_idx + 1) < len(low)
+        and low[script_idx + 1] == "post-tool-use"
+    )
+
+
+def _assert_posttooluse_item_valid(item: Any) -> bool:
+    if not isinstance(item, dict):
+        raise TwoPhaseCommitError("TIER_REDLINE_POSTTOOLUSE_INVALID: voce PostToolUse non valida.")
+    if item.get("enabled") is False:
+        return False
+    cmds = _item_cmds(item)
+    if not cmds or not all(_is_valid_posttooluse_cmd(cmd) for cmd in cmds):
+        raise TwoPhaseCommitError(
+            "TIER_REDLINE_POSTTOOLUSE_INVALID: comando PostToolUse vuoto, manomesso o non canonico."
+        )
+    return True
+
+
+def _assert_posttooluse_valid(post_list: Any) -> None:
+    if post_list is None:
+        return
+    if not isinstance(post_list, list) or not post_list:
+        raise TwoPhaseCommitError("TIER_REDLINE_POSTTOOLUSE_INVALID: PostToolUse vuoto o non valido.")
+    enabled_flags = [_assert_posttooluse_item_valid(item) for item in post_list]
+    if not any(enabled_flags):
+        raise TwoPhaseCommitError("TIER_REDLINE_POSTTOOLUSE_INVALID: nessuna voce PostToolUse abilitata.")
+
+
 def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]], validated_deletions: Sequence[Tuple[Any, ...]] = ()) -> None:
-    """Garantisce che hooks.json preservi i matcher PreToolUse e PreInvocation su nk_hook_gate.py."""
+    """Garantisce che hooks.json preservi i matcher PreToolUse, PreInvocation e PostToolUse su nk_hook_gate.py."""
     for del_entry in validated_deletions:
         if _normalize_canary_rel(del_entry[0]) == _HOOKS_JSON_REL:
             raise TwoPhaseCommitError(f"TIER_REDLINE_PRETOOLUSE_REMOVED: eliminazione {_HOOKS_JSON_REL} vietata.")
@@ -199,6 +247,7 @@ def _assert_hooks_json_preserves_pretooluse(to_promote: Sequence[Tuple[Any, ...]
             raise TwoPhaseCommitError("TIER_REDLINE_PRETOOLUSE_REMOVED: PreToolUse write-gate su nk_hook_gate.py mancante o disabilitato.")
         if gate_obj.get("PreInvocation") is not None:
             _assert_preinvocation_valid(gate_obj.get("PreInvocation"))
+        _assert_posttooluse_valid(gate_obj.get("PostToolUse"))
 
 
 def _extract_ext_staged_entry(entry: Tuple[Any, ...]) -> Tuple[str, bytes]:

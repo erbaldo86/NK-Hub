@@ -12,6 +12,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|multi_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S -B -u ../../../scripts/nk_hook_gate.py post-tool-use --event PostToolUse --native-contract",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

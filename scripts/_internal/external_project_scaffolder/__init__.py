@@ -21,6 +21,8 @@ from _internal.nk_common.paths import (
     reconfigure_streams,
     resolve_nk_proget_roots,
 )
+__path__ = pkgutil.extend_path(__path__, __name__)
+
 from .security_templates import _VALID_ISOLATIONS, build_idor_scaffold_files  # noqa: F401
 from .templates import (  # noqa: F401
     PACKAGE_INIT_TARGETS,
@@ -33,8 +35,6 @@ from .templates import (  # noqa: F401
     build_static_project_templates,
     build_template_spec,
 )
-
-__path__ = pkgutil.extend_path(__path__, __name__)
 
 __all__ = (
     "ExternalProjectScaffolder",
@@ -99,6 +99,23 @@ def _normalize_data_isolation(data_isolation: Optional[str]) -> str:
     if eff_iso not in _VALID_ISOLATIONS:
         raise ValueError(f"data_isolation non valida: '{eff_iso}'. Attese: {_VALID_ISOLATIONS}")
     return eff_iso
+
+
+def _merge_code_shape_payload(existing_text: str, generated_text: str) -> Optional[str]:
+    """Unisce code_shape dal JSON generato in un nk_project.json esistente se assente."""
+    try:
+        existing = json.loads(existing_text)
+        generated = json.loads(generated_text)
+    except ValueError:
+        return None
+    cs_block = generated.get("code_shape") if isinstance(generated, dict) else None
+    if (
+        not isinstance(existing, dict)
+        or isinstance(existing.get("code_shape"), dict)
+        or not isinstance(cs_block, dict)
+    ):
+        return None
+    return json.dumps({**existing, "code_shape": cs_block}, indent=2, ensure_ascii=False) + "\n"
 
 
 class ExternalProjectScaffolder:
@@ -235,6 +252,31 @@ class ExternalProjectScaffolder:
             created_dirs.append(str(dir_path))
         return created_dirs
 
+    def _maybe_merge_nk_project_code_shape(
+        self,
+        rel_path: str,
+        fpath: Path,
+        content: str,
+        is_retrofit: bool,
+        is_dry_run: bool,
+        skip_sym: Callable[[Path], bool],
+    ) -> bool:
+        """Unisce non-distruttivamente code_shape in nk_project.json esistente durante retrofit."""
+        if not is_retrofit or rel_path != "nk_project.json" or skip_sym(fpath) or not fpath.is_file():
+            return False
+        try:
+            existing_text = fpath.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            return False
+        merged_text = _merge_code_shape_payload(existing_text, content)
+        if merged_text is None:
+            return False
+        if not is_dry_run:
+            ok, err = atomic_write_text(fpath, merged_text, reparse_check=skip_sym, fsync_data=False)
+            if not ok:
+                raise OSError(err or f"Scrittura atomica fallita per {fpath}")
+        return True
+
     def _write_scaffold_file(
         self,
         rel_path: str,
@@ -255,6 +297,11 @@ class ExternalProjectScaffolder:
         fpath = self.target_dir / rel_path
         self._assert_safe_child_path(fpath)
         if fpath.exists() and (is_retrofit or not is_force):
+            if self._maybe_merge_nk_project_code_shape(
+                rel_path, fpath, content, is_retrofit, is_dry_run, skip_sym
+            ):
+                created_files.append(rel_path)
+                return
             skipped_existing.append(rel_path)
             return
         if not is_dry_run:
@@ -314,6 +361,7 @@ class ExternalProjectScaffolder:
             data_isolation=self.data_isolation,
             ux_mode=self.ux_mode,
             intake_spec=self.intake_spec,
+            hub_root=self.hub_root,
         )
         created_dirs = self._create_scaffold_dirs(dir_rels, is_dry_run)
         created_files: List[str] = []

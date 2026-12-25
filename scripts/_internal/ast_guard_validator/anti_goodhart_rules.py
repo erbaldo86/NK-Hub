@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 _MUTATOR_ATTRS = frozenset({"setattr", "delattr", "setenv", "delenv", "setitem", "delitem", "chdir", "syspath_prepend"})
 _ENV_MUT_METHODS = frozenset({"pop", "setdefault", "update", "clear"})
 _MOCK_OR_PATCH_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock", "patch", "MonkeyPatch"})
+_MOCK_NON_PATCH_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock", "MonkeyPatch"})
+_MOCK_PATCH_RECEIVERS = frozenset({"mock", "mocker"})
 _PATCH_SUB_ATTRS = frozenset({"object", "dict", "multiple", "stopall"})
 _GLOBAL_MODULE_NAMES = frozenset({
     "sys", "os", "time", "shutil", "subprocess", "pathlib", "json", "importlib",
@@ -42,22 +44,33 @@ def _is_os_env_or_sys_mod(node: ast.AST) -> bool:
     )
 
 
+def _is_mock_patch_expr(node: ast.AST) -> bool:
+    """True solo per patch, mock.patch, mocker.patch, *.mock.patch e *.mocker.patch."""
+    if isinstance(node, ast.Name):
+        return node.id == "patch"
+    if not isinstance(node, ast.Attribute) or node.attr != "patch":
+        return False
+    recv = node.value
+    if isinstance(recv, ast.Name):
+        return recv.id in _MOCK_PATCH_RECEIVERS
+    return isinstance(recv, ast.Attribute) and recv.attr in _MOCK_PATCH_RECEIVERS
+
+
 def _is_patch_or_mock_call(func: ast.AST) -> bool:
+    if _is_mock_patch_expr(func):
+        return True
     if isinstance(func, ast.Name):
-        return func.id in _MOCK_OR_PATCH_NAMES
+        return func.id in _MOCK_NON_PATCH_NAMES
     if not isinstance(func, ast.Attribute):
         return False
-    if func.attr in _MOCK_OR_PATCH_NAMES:
+    if func.attr in _MOCK_NON_PATCH_NAMES:
         return True
     if func.attr == "context":
-        return (isinstance(func.value, ast.Name) and func.value.id == "MonkeyPatch") or (
-            isinstance(func.value, ast.Attribute) and func.value.attr == "MonkeyPatch"
+        recv = func.value
+        return (isinstance(recv, ast.Name) and recv.id == "MonkeyPatch") or (
+            isinstance(recv, ast.Attribute) and recv.attr == "MonkeyPatch"
         )
-    if func.attr in _PATCH_SUB_ATTRS:
-        return (isinstance(func.value, ast.Name) and func.value.id == "patch") or (
-            isinstance(func.value, ast.Attribute) and func.value.attr == "patch"
-        )
-    return False
+    return func.attr in _PATCH_SUB_ATTRS and _is_mock_patch_expr(func.value)
 
 
 def _is_direct_patch_call(node: ast.Call) -> bool:
@@ -270,6 +283,7 @@ def _make_viol(rule_id: str, rel_path: str, symbol: str, line_number: int, sever
 
 _FORBIDDEN_CALL_ATTRS = frozenset({"subTest", "skip", "skipTest", "xfail", "importorskip", "skipif"})
 _SPEC_REQUIRED_MOCK_CALLS = frozenset({"Mock", "MagicMock", "AsyncMock", "patch"})
+_SPEC_MOCK_TYPES = frozenset({"Mock", "MagicMock", "AsyncMock"})
 
 
 def find_forbidden_constructs(fn_node: ast.AST) -> List[Tuple[int, str]]:
@@ -278,7 +292,11 @@ def find_forbidden_constructs(fn_node: ast.AST) -> List[Tuple[int, str]]:
     for node in ast.walk(fn_node):
         if isinstance(node, ast.Call):
             fn = node.func
-            name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+            name = (
+                fn.attr
+                if isinstance(fn, ast.Attribute)
+                else (fn.id if isinstance(fn, ast.Name) else "")
+            )
             if name in _FORBIDDEN_CALL_ATTRS:
                 found.append((int(getattr(node, "lineno", 1)), name))
     return found
@@ -286,18 +304,23 @@ def find_forbidden_constructs(fn_node: ast.AST) -> List[Tuple[int, str]]:
 
 def match_spec_mock_name(fn: ast.AST) -> Optional[str]:
     """Identifica chiamate Mock/MagicMock/AsyncMock/patch/patch.object soggette a spec."""
+    if _is_mock_patch_expr(fn):
+        return "patch"
     if isinstance(fn, ast.Name):
-        return fn.id if fn.id in _SPEC_REQUIRED_MOCK_CALLS else None
+        return fn.id if fn.id in _SPEC_MOCK_TYPES else None
     if not isinstance(fn, ast.Attribute):
         return None
-    if fn.attr in _SPEC_REQUIRED_MOCK_CALLS:
+    if fn.attr in _SPEC_MOCK_TYPES:
         return fn.attr
-    base = fn.value.id if isinstance(fn.value, ast.Name) else (fn.value.attr if isinstance(fn.value, ast.Attribute) else "")
-    return "patch.object" if fn.attr == "object" and base == "patch" else None
+    return "patch.object" if (fn.attr == "object" and _is_mock_patch_expr(fn.value)) else None
 
 
 def collect_anti_goodhart_violations(
-    tree: ast.AST, *, filename: str = "<target>", rel_path: str = "<target>", source_code: Optional[str] = None,
+    tree: ast.AST,
+    *,
+    filename: str = "<target>",
+    rel_path: str = "<target>",
+    source_code: Optional[str] = None,
     external_app: bool = False,
 ) -> List[Dict[str, Any]]:
     """LeanCore v5.1: fission/packing/monkeypatch-cap rules retired; enforces anti-tautology and zero-assert checks."""

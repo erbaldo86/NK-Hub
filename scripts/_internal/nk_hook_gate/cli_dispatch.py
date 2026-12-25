@@ -524,8 +524,11 @@ def _dispatch_payload_subcmd(
         return 0
     if args.subcommand == "post-tool-use":
         _maybe_release_orch_on_posttooluse(args, conv_id, payload)
-        print("{}")
-        return 0
+        from _internal.nk_hook_gate.post_tool_advisory import handle_post_tool_use_cli
+
+        return handle_post_tool_use_cli(
+            payload, stdin_parse_error, _resolve_proj_root_path(args.project_root, payload)
+        )
     if args.subcommand == "fasttrack":
         return _handle_fasttrack_cli(args, conv_id, payload)
     if args.subcommand == "write-gate":

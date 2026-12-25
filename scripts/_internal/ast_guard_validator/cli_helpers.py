@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Helper CLI pure-stdlib, overlay FE/quality e scanner statico frontend (.ts/.tsx/.js/.jsx/.css)."""
+"""Helper CLI pure-stdlib, overlay FE/quality e scanner statico frontend (.ts/.tsx/.js/.jsx/.mjs/.css)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from _internal.ast_guard_validator.signature_collector import (
 from _internal.nk_common.io import is_lane_container_entry
 from _internal.nk_common.paths import resolve_staging_dir, strip_staging_rel_parts
 
-FRONTEND_EXTENSIONS: Set[str] = {".ts", ".tsx", ".js", ".jsx", ".css"}
+FRONTEND_EXTENSIONS: Set[str] = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".css"}
 _SKIP_DIRS: Set[str] = {"node_modules", ".next", "dist", "build", "__pycache__", ".git"}
 _TS_BYPASS_COMMENT_RE = re.compile(r"@ts-(?:ignore|nocheck)\b")
 _CSS_CUSTOM_PROP_RE = re.compile(r"--[a-zA-Z0-9_-]+\s*:")
@@ -225,7 +225,7 @@ def _scan_frontend_differential(pre_code: str, post_code: str, file_path: str, e
 
 
 def scan_frontend_code(code: str, file_path: str, pre_code: Optional[str] = None) -> List[QualityDiffViolation]:
-    """Scansiona una sorgente Frontend (.ts, .tsx, .js, .jsx, .css) con supporto differenziale e FE-MAX-LOC."""
+    """Scansiona una sorgente Frontend (.ts, .tsx, .js, .jsx, .mjs, .css) con supporto differenziale e FE-MAX-LOC."""
     if (ext := Path(file_path).suffix.lower()) not in FRONTEND_EXTENSIONS:
         return []
     viols = _scan_frontend_single(code, file_path, ext) if pre_code is None else _scan_frontend_differential(pre_code, code, file_path, ext)

@@ -499,10 +499,39 @@ def _run_post_inline_cli(tokens: list[str]) -> int:
     args = _parse_slim_hook_args(tokens)
     return dispatch_hook_cli(args)
 
+def _is_post_tool_use_tokens(tokens: Sequence[str]) -> bool:
+    """True se i token CLI invocano post-tool-use o l'evento PostToolUse."""
+    if not tokens:
+        return False
+    if tokens[0] == "post-tool-use" or "--event=PostToolUse" in tokens:
+        return True
+    return any(
+        tok == "--event" and idx + 1 < len(tokens) and tokens[idx + 1] == "PostToolUse"
+        for idx, tok in enumerate(tokens)
+    )
+
+def _emit_internal_hook_error(tokens: Sequence[str], exc: Exception) -> int:
+    """Emette fallback protojson fail-closed (PreToolUse) o no-op (PostToolUse) con RC=0."""
+    if _is_post_tool_use_tokens(tokens):
+        print("{}")
+        return 0
+    import json
+
+    payload = {
+        "decision": "deny",
+        "reason": f"Hook internal error (fail-closed): {type(exc).__name__}",
+    }
+    print(json.dumps(payload, ensure_ascii=True))
+    return 0
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point CLI fast-path lazy senza argparse né pydantic."""
     tokens = list(sys.argv[1:] if argv is None else argv)
-    return inline_rc if (inline_rc := _try_inline_entrypoint(tokens)) is not None else _run_post_inline_cli(tokens)
+    try:
+        inline_rc = _try_inline_entrypoint(tokens)
+        return inline_rc if inline_rc is not None else _run_post_inline_cli(tokens)
+    except Exception as exc:
+        return _emit_internal_hook_error(tokens, exc)
 
 if __name__ == "__main__":
     raise SystemExit(main())

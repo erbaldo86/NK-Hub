@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote
 
+from _internal.nk_common.io import is_reparse_entry, read_json_safe
 from _internal.nk_verify_engine import VERIFY_SCHEMA_VERSION, build_sanitized_env
 
 _SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -32,11 +33,7 @@ _DET_ORIGIN = "deterministic_sarif"
 _RICH_PROPS = ("status", "evidence", "source", "sink", "impact", "confidence", "repro_hint", "origin")
 _NOISE_RULE_IDS = frozenset(("B404", "B603", "IMPORT-UNTYPED", "TRY004"))
 _RUFF_HIGH_RULES = frozenset(("E999", "S102", "S105", "S106", "S107", "S301", "S307", "S501", "S602", "S608"))
-_FP001_LOCK_FILES = frozenset((
-    "nk_tracking/oracle_lock.json",
-    "nk_tracking/governance_lock.json",
-    "nk_tracking/internal_integrity_index.json",
-))
+_FP001_LOCK_FILES = frozenset(("nk_tracking/oracle_lock.json", "nk_tracking/governance_lock.json", "nk_tracking/internal_integrity_index.json"))
 _REAL_SECRET_RULES = ("private-key", "private_key", "github-pat", "aws-access", "slack-", "stripe-", "secret-key")
 _FP001_RULE_ALLOW = frozenset(("generic-api-key", "generic-secret", "high-entropy-string", "secret"))
 _WIN32_BATCH_MAX_CHARS = 24000
@@ -247,7 +244,6 @@ def _lock_files_has_sha(root: Optional[Path], rel_fp: str, s_low: str, matched_k
         return False
     p = root / rel_fp
     try:
-        from _internal.nk_common.io import is_reparse_entry
         if not p.is_file() or is_reparse_entry(p) or not p.resolve(strict=False).is_relative_to(root.resolve(strict=False)):
             return False
         doc = json.loads(p.read_text(encoding="utf-8-sig", errors="replace"))
@@ -490,10 +486,7 @@ def _run_node_check_fallback(
     return _combine_statuses(sts), findings
 
 
-def _maybe_run_js_fallback(
-    root: Path, files: Optional[Sequence[str]], statuses: Dict[str, str], policy_pack: Optional[Mapping[str, Any]],
-    *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Dict[str, str],
-) -> List[Dict[str, Any]]:
+def _maybe_run_js_fallback(root: Path, files: Optional[Sequence[str]], statuses: Dict[str, str], policy_pack: Optional[Mapping[str, Any]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Dict[str, str]) -> List[Dict[str, Any]]:
     pref = str((policy_pack or {}).get("js_linter") or "").strip().lower()
     if pref != "node_check":
         if statuses.get("eslint") != "TOOL_MISSING":
@@ -508,11 +501,7 @@ def _maybe_run_js_fallback(
     return nc_f
 
 
-def _run_cli_tool(
-    tool: str, cmd: List[str], root: Path, *, run_sub_fn: Any, which_fn: Any, timeout_sec: float,
-    diagnostics: Optional[Dict[str, str]] = None, batch_targets: Optional[Sequence[str]] = None,
-    allowed_rel_filter: Optional[set[str]] = None,
-) -> Tuple[str, List[Dict[str, Any]]]:
+def _run_cli_tool(tool: str, cmd: List[str], root: Path, *, run_sub_fn: Any, which_fn: Any, timeout_sec: float, diagnostics: Optional[Dict[str, str]] = None, batch_targets: Optional[Sequence[str]] = None, allowed_rel_filter: Optional[set[str]] = None) -> Tuple[str, List[Dict[str, Any]]]:
     sanitized_env = build_sanitized_env(os.environ)
     if tool == "mypy" and (root / "scripts").is_dir():
         sanitized_env["MYPYPATH"] = str(root / "scripts")
@@ -567,9 +556,7 @@ def _run_npm_audit_check(ae: Any, root: Path, run_sub_fn: Any, which_fn: Any, ti
     return str(na.get("status") or "UNVERIFIED"), ([_mk("npm_audit", "NPM-AUDIT-VULN", "package.json", 1, "HIGH", f"{hc} high/critical vulnerabilities", root)] if hc > 0 else [])
 
 
-def _run_opengrep_and_appsec(
-    root: Path, files: Optional[Sequence[str]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float,
-) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
+def _run_opengrep_and_appsec(root: Path, files: Optional[Sequence[str]], *, run_sub_fn: Any, which_fn: Any, timeout_sec: float) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
     try:
         from _internal.ast_guard_validator import appsec_engine as ae
     except ImportError:
@@ -598,6 +585,52 @@ def _scan_py_ast_guard(rel: str, code: str, root: Path, validator_cls: Any, good
     return items
 
 
+def _resolve_ruff_config_path(root: Path) -> Optional[Path]:
+    rel = Path("nk_genome/configs/presets/ruff_nk_v3.toml")
+    cands = [root / "ruff.toml", *(b / rel for b in Path(__file__).resolve().parents[3:])]
+    return next((p for p in cands if not is_reparse_entry(p) and p.is_file()), None)
+
+
+def _build_ruff_cmd(root: Path, ruff_excl: str) -> List[str]:
+    cfg = _resolve_ruff_config_path(root)
+    cfg_args = ["--config", str(cfg)] if cfg else []
+    return ["ruff", "check", "--output-format", "json", *cfg_args, "--extend-select", "F821,S102,S301,S307,S501,S602,S608", "--exclude", ruff_excl]
+
+
+def _resolve_code_shape_profile(root: Path) -> str:
+    proj = root / "nk_project.json"
+    has_app = not is_reparse_entry(proj) and proj.is_file()
+    is_hub = (root / ".agents" / "skills").is_dir()
+    is_cp = (not has_app or is_hub) and ((root / ".cabina_control_plane").is_file() or ((root / "scripts").is_dir() and (root / "nk_genome").is_dir()))
+    return "control-plane" if is_cp else "app-repo"
+
+
+def _run_code_shape_guard(root: Path, py_items: Sequence[Tuple[Path, str, str]]) -> List[Dict[str, Any]]:
+    from _internal.nk_common import code_shape as cs
+    pol, bp = cs.load_code_shape_policy(workspace_root=root), root / "nk_tracking" / "arch_baseline.json"
+    base = read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry) or {}
+    prof, reports, lmap, out = _resolve_code_shape_profile(root), [], {}, []
+    for fp, _, code in py_items:
+        rel = _norm_rel(str(fp), root)
+        try:
+            raw_b = fp.read_bytes()
+            raw_sz, raw_src = len(raw_b), raw_b.decode("utf-8-sig", errors="replace")
+        except OSError:
+            raw_sz, raw_src = len(code.encode("utf-8")), code
+        rep = cs.evaluate_file_shape(rel, raw_src, policy=pol, profile=prof)
+        reports.append({**rep, "bytes": raw_sz})
+        kfp = cs.STAGING_PREFIX_RE.sub("", rel)
+        for v in rep["violations"]:
+            rid, ln = v["rule_id"], int(v.get("line_number") or 1)
+            lmap.setdefault((kfp, rid, str(v.get("symbol_name") or "")), ln)
+            lmap.setdefault((kfp, rid, ""), ln)
+    for r in cs.evaluate_baseline_ratchet(reports, base, policy=pol)["regressions"]:
+        fp, rid, sym = r["file_path"], r["rule_id"], str(r.get("symbol_name") or "")
+        ln = int(r.get("line_number") or 0) or lmap.get((fp, rid, sym), lmap.get((fp, rid, ""), 1))
+        out.append(_mk("ast_guard", rid, fp, ln, "HIGH", r["message"], root))
+    return out
+
+
 def _run_ast_guard(root: Path, py_files: List[Path]) -> Tuple[str, List[Dict[str, Any]]]:
     if not py_files:
         return "SKIPPED", []
@@ -618,12 +651,11 @@ def _run_ast_guard(root: Path, py_files: List[Path]) -> Tuple[str, List[Dict[str
         py_items.append((fp, "", code))
         findings.extend(_scan_py_ast_guard(rel, code, root, ASTGuardValidator, collect_anti_goodhart_violations))
     findings.extend(_mk("ast_guard", s.rule_id, s.file_path, int(s.line_number or 0), s.severity, s.message, root) for s in find_silent_fail_open_violations(py_items))
+    findings.extend(_run_code_shape_guard(root, py_items))
     return ("PASS" if not findings else "FAIL"), findings
 
 
-def _build_cli_specs(
-    root: Path, files: Optional[Sequence[str]], py_files: List[Path],
-) -> Tuple[Dict[str, Optional[List[str]]], Dict[str, List[str]], Optional[set[str]]]:
+def _build_cli_specs(root: Path, files: Optional[Sequence[str]], py_files: List[Path]) -> Tuple[Dict[str, Optional[List[str]]], Dict[str, List[str]], Optional[set[str]]]:
     has_py, has_man = bool(py_files), _has_py_deps_manifest(root)
     py_tgts = [str(f) for f in py_files] if py_files else []
     mypy_cmd: Optional[List[str]] = None
@@ -634,7 +666,7 @@ def _build_cli_specs(
     has_tst_tgt = any("tests/" in p.as_posix().lower() or p.name.lower().startswith("test_") for p in (root, *py_files))
     ruff_excl = ".git,.venv,venv,node_modules,__pycache__,dist,build,.next" if has_stg_tgt else ".git,.venv,venv,node_modules,.staging,__pycache__,dist,build,.next"
     bandit_excl = ",".join(p for p in ("tests", ".venv", ".staging", "node_modules", "venv", ".git") if not ((p == ".staging" and has_stg_tgt) or (p == "tests" and has_tst_tgt)))
-    ruff_cmd = ["ruff", "check", "--output-format", "json", "--select", "E,F,B,S,I", "--ignore", "E501,S603", "--exclude", ruff_excl] if has_py else None
+    ruff_cmd = _build_ruff_cmd(root, ruff_excl) if has_py else None
     bandit_cmd = ["bandit", "-r", "-x", bandit_excl, "-s", "B101", "-f", "json", "-q"] if has_py else None
     allowed_set = {_norm_rel(str(p), root).lower() for p in confined} if confined is not None else None
     js_tgts = [str(p) for p in confined if p.suffix.lower() in _JS_EXTS] if confined is not None else ["."]
@@ -664,16 +696,13 @@ def _compute_score(deduped: Sequence[Dict[str, Any]]) -> Tuple[float, Dict[str, 
 def _missing_root_result() -> Dict[str, Any]:
     return {
         "tool_statuses": {}, "tool_diagnostics": {}, "executed_tools": [], "unverified_tools": ["root_missing"],
-        "failed_tools": [], "skipped_tools": [], "sarif_verified_density": 0.0,
-        "critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "findings": [],
-        "sarif": build_sarif_document([]), "deterministic_score_10": 0.0, "truncated": False, "scope_coverage": "UNVERIFIED",
+        "failed_tools": [], "skipped_tools": [], "sarif_verified_density": 0.0, "critical_count": 0, "high_count": 0,
+        "medium_count": 0, "low_count": 0, "findings": [], "sarif": build_sarif_document([]),
+        "deterministic_score_10": 0.0, "truncated": False, "scope_coverage": "UNVERIFIED",
     }
 
 
-def run_deterministic_sarif_audit(
-    project_root: Path, *, files: Optional[Sequence[str]] = None, run_sub_fn: Any = None, which_fn: Any = None,
-    timeout_sec: float = 45.0, policy_pack: Optional[Mapping[str, Any]] = None,
-) -> Dict[str, Any]:
+def run_deterministic_sarif_audit(project_root: Path, *, files: Optional[Sequence[str]] = None, run_sub_fn: Any = None, which_fn: Any = None, timeout_sec: float = 45.0, policy_pack: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Esegue scanner deterministici, normalizza in SARIF 2.1.0 e calcola M4."""
     root = Path(project_root)
     if not root.is_dir():

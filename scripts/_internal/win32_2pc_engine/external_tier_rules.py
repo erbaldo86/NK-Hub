@@ -21,8 +21,9 @@ _EXT_APP_TIER_A_EXACT: FrozenSet[str] = frozenset({
 _EXT_TIER_C_PREFIXES: Tuple[str, ...] = (".agents/", "scripts/", "prisma/", ".github/", "deploy/", "migrations/")
 _EXT_TIER_C_EXACT: FrozenSet[str] = frozenset({
     "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb",
-    "conftest.py", "pytest.ini", "pyproject.toml", "dockerfile", ".npmrc", ".yarnrc", ".env",
-    "nk_project.json", "alembic.ini",
+    "conftest.py", "pytest.ini", "pyproject.toml", "ruff.toml", "dockerfile", ".npmrc", ".yarnrc",
+    ".env", "nk_project.json", "alembic.ini", "nk_tracking/arch_baseline.json",
+    "arch_baseline.json",
 })
 _EXT_TIER_C_BASE_PREFIXES: Tuple[str, ...] = (
     "requirements", "dockerfile", "docker-compose", "wrangler.", ".yarnrc", ".env",

@@ -1,10 +1,15 @@
 # Antigravity (`NK Hub LeanCore v5.1`)
 
-> `LeanCore v5.1`: Schema `5.0`, Diff-Coverage `80%/75%`, hook write-only (`NK Proget/Online/` e segreti), `[RULE-PLAIN-IT]`.
+> `LeanCore v5.1`: Schema `5.0`, Diff-Coverage `80%/75%`, hook write-gate e PostToolUse advisory (`NK Proget/Online/` e segreti), `[RULE-PLAIN-IT]`.
 
 ## `[RULE-PLAIN-IT]` Comunicazione Utente
 * Rispondi all'utente in italiano diretto e forma attiva con massimo `25` parole per frase.
 * Nei file `.agents/` evita trattini spaziati e mantieni codice o simboli dentro apici inversi (`CODETOKEN`).
+
+## `[RULE-CODE-SHAPE]` Forma Codice e Modularita
+* Applica `NK-CodeShape-v3.1` secondo `.agents/rules/code_shape_and_hygiene.md` con SSOT `nk_genome/configs/code_shape_policy.json` e `ruff.toml`.
+* Profilo `control-plane`: `<= 750` righe `ruff(100)`, `<= 42` KB, `CogC <= 15`, `CC <= 15`, `Nest <= 4`, `Params <= 8`, `0` SCC.
+* Profilo `app-repo`: rispetta `NK-DeepModule-v1` e `ADR-0021` Role Bands, vieta golfing, alias opachi e test append-only.
 
 ## Perimetro e Sviluppo Locale
 * Crea applicazioni esterne solo in `NK Proget/Locale/<Nome>/`; `NK Proget/Online/` resta in sola lettura.

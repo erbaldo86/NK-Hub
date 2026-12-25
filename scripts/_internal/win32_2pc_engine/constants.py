@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Union
 
 from _internal.nk_common import (
     NK_LOCK_FILENAMES,
@@ -23,6 +23,7 @@ from _internal.nk_common import (
     resolve_facade_attr,  # noqa: F401
     resolve_registered_facade_attr,
 )
+from _internal.nk_common.governance_seal import GOV_LOCK_EXTRA_REPO_FILES
 from _internal.nk_common.io import (
     atomic_write_bytes_strict as _common_atomic_write_bytes_strict,
     unlink_with_retry as _common_unlink_with_retry,
@@ -198,8 +199,12 @@ _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
 
 _LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower()))
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
+_EXTRA_GOV_TCB_REL_LOW: FrozenSet[str] = frozenset(
+    rel[3:].lower() for rel in GOV_LOCK_EXTRA_REPO_FILES if rel.startswith("../")
+)
 _COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
     *_LOCK_DENY_ENTRIES, "nk_tracking/quality_baseline.json", "quality_baseline.json",
+    "nk_tracking/arch_baseline.json", "arch_baseline.json",
     "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
     "active.json", "hooks.json", "mcp_config.json", *TIER_C_EXACT, *VERIFIER_ENTRYPOINTS,
 )))
@@ -231,8 +236,11 @@ def _normalize_rel_gov_path(rel_norm: str) -> str:
 
 def is_protected_governance_path(rel_norm: str, repo_root: Optional[Path] = None) -> bool:
     """Verifica se rel_norm appartiene a percorsi protetti distinguendo Hub vs app esterne."""
-    norm, base = _normalize_rel_gov_path(rel_norm), Path(_normalize_rel_gov_path(rel_norm)).name
+    norm = _normalize_rel_gov_path(rel_norm)
+    base = Path(norm).name
     hub_strict = is_hub_repository_root(repo_root)
+    if hub_strict and norm in _EXTRA_GOV_TCB_REL_LOW:
+        return True
     denylist = PROTECTED_GOVERNANCE_DENYLIST if hub_strict else _COMMON_GOV_DENYLIST
     prefixes = PROTECTED_GOVERNANCE_PREFIXES if hub_strict else _COMMON_GOV_PREFIXES
     return norm in denylist or norm.startswith(prefixes) or base in (*_LOCK_BASES, "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json", "conftest.py")
