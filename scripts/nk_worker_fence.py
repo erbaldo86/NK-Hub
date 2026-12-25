@@ -30,6 +30,7 @@ for _cand in (_PROD_SD, _SD):
     if _cand and _cand not in sys.path and os.path.isdir(_cand):
         sys.path.insert(0, _cand)
 
+from _internal.nk_hook_gate.worker_fence_helpers import resolve_cli_owner_pid  # noqa: E402
 from _internal.nk_hook_gate.worker_fence_state import (  # noqa: E402
     SCHEMA,
     check_worker_fence_cmd,
@@ -61,6 +62,8 @@ def _build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--conv-id", default="")
         if name in ("fence-issue", "fence-revoke"):
             sp.add_argument("--require-key-match", action="store_true")
+        if name == "fence-issue":
+            sp.add_argument("--owner-pid", type=int, default=None)
         elif name == "fence-check-write":
             sp.add_argument("--target-path", required=True)
         elif name == "fence-check-cmd":
@@ -79,7 +82,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     hdir = Path(args.hooks_dir) if args.hooks_dir else None
     try:
         if args.action == "fence-issue":
-            return _emit(*issue_worker_fence(root, _read_stdin_obj(), hooks_dir=hdir, key_file=args.key_file, require_key_match=bool(args.require_key_match)))
+            req = _read_stdin_obj()
+            if args.owner_pid is not None:
+                req["owner_pid"] = args.owner_pid
+            elif req.get("owner_pid") is None:
+                req["owner_pid"] = resolve_cli_owner_pid()
+            return _emit(*issue_worker_fence(root, req, hooks_dir=hdir, key_file=args.key_file, require_key_match=bool(args.require_key_match)))
         if args.action == "fence-check-write":
             return _emit(*check_worker_fence_write(root, args.target_path, conv_id=args.conv_id, hooks_dir=hdir, key_file=args.key_file))
         if args.action == "fence-check-cmd":

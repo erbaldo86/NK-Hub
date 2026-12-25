@@ -569,8 +569,8 @@
     "scripts/_internal/nk_hook_gate/worker_fence_helpers.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "f0a31c48036a6a7158fc6b8810c237fe716b5a73751bf526abdc7e51fbe36a49",
-      "loc": 391
+      "sha256": "5b522a2a95ac93cd5d0add9c24003ed804729958dd4a22f9c22681f3a0687477",
+      "loc": 575
     },
     "scripts/_internal/nk_hook_gate/worker_fence_ro_allowlist.py": {
       "kind": "internal",
@@ -593,8 +593,8 @@
     "scripts/_internal/nk_hook_gate/worker_fence_state.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "5264aee7e1494947baf30e30964ce48673cb398fda478ed84044a764adf536db",
-      "loc": 229
+      "sha256": "cc7de31db8f77bf1512e049acd9ab61b8d8ce08a32d113fa0948f0994f495ecc",
+      "loc": 571
     },
     "scripts/_internal/nk_hook_gate/write_gate.py": {
       "kind": "internal",
