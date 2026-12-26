@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, List, Sequence
+from typing import Any, List, Optional, Sequence, Tuple
 
 _EXEC_ENV_NAMES = (
     r"GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+"
@@ -59,28 +59,32 @@ _RO_EXT_GIT_TAG_ALLOWED_FLAGS = frozenset((
 _SORT_SHORT_O_RE = re.compile(r"^-[a-zA-Z]*o(.*)$")
 
 
+def _step_paren_in_quote(text: str, idx: int, in_q: str) -> Tuple[int, str]:
+    """Avanza di un passo dentro una stringa quotata gestendo escape PowerShell '' e backtick."""
+    ch, n = text[idx], len(text)
+    if in_q == "'" and ch == "'" and idx + 1 < n and text[idx + 1] == "'":
+        return idx + 2, in_q
+    if in_q == '"' and ch == "`" and idx + 1 < n:
+        return idx + 2, in_q
+    return idx + 1, ("" if ch == in_q else in_q)
+
+
 def _extract_paren_body(text: str, open_idx: int) -> str:
-    depth, in_q, i, n = 1, "", open_idx + 1, len(text)
-    while i < n:
-        ch = text[i]
+    depth, in_q, idx, n = 1, "", open_idx + 1, len(text)
+    while idx < n:
+        ch = text[idx]
         if in_q:
-            if in_q == "'" and ch == "'" and i + 1 < n and text[i + 1] == "'":
-                i += 2
-                continue
-            if in_q == '"' and ch == "`" and i + 1 < n:
-                i += 2
-                continue
-            if ch == in_q:
-                in_q = ""
-        elif ch in ("'", '"'):
+            idx, in_q = _step_paren_in_quote(text, idx, in_q)
+            continue
+        if ch in ("'", '"'):
             in_q = ch
         elif ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
             if depth == 0:
-                return text[open_idx + 1 : i]
-        i += 1
+                return text[open_idx + 1 : idx]
+        idx += 1
     return text[open_idx + 1 :]
 
 
@@ -128,22 +132,38 @@ def strip_shell_redir_tokens(words: List[str]) -> List[str]:
     return out
 
 
+def _is_short_flag_with_char(word: str, chars: str) -> bool:
+    """True se word e un flag corto (-x) contenente almeno uno dei caratteri in chars."""
+    return word.startswith("-") and not word.startswith("--") and any(ch in word[1:] for ch in chars)
+
+
+def _is_declare_env_dump(rest: List[str]) -> bool:
+    """Rileva dump env tramite declare/typeset senza argomenti, con -p, o con -x senza assegnazioni."""
+    if not rest:
+        return True
+    if any(_is_short_flag_with_char(w, "p") for w in rest):
+        return True
+    has_x = any(_is_short_flag_with_char(w, "x") for w in rest)
+    has_eq = any("=" in w for w in rest if not w.startswith("-"))
+    return has_x and not has_eq
+
+
+def _is_compgen_env_dump(rest: List[str]) -> bool:
+    """Rileva dump env tramite compgen -e, -v oppure -A export/variable."""
+    for idx, word in enumerate(rest):
+        if _is_short_flag_with_char(word, "ev"):
+            return True
+        if word == "-A" and idx + 1 < len(rest) and rest[idx + 1].lower() in ("export", "variable"):
+            return True
+    return False
+
+
 def is_extended_env_dump_words(verb: str, rest: List[str], seg_clean: str) -> bool:
     """Rileva dump env tramite declare/typeset, compgen -e/-v e awk ENVIRON."""
     if verb in ("declare", "typeset"):
-        if not rest:
-            return True
-        if any(w.startswith("-") and not w.startswith("--") and "p" in w[1:] for w in rest):
-            return True
-        has_x = any(w.startswith("-") and not w.startswith("--") and "x" in w[1:] for w in rest)
-        has_eq = any("=" in w for w in rest if not w.startswith("-"))
-        return has_x and not has_eq
+        return _is_declare_env_dump(rest)
     if verb == "compgen":
-        for i, w in enumerate(rest):
-            if w.startswith("-") and not w.startswith("--") and ("e" in w[1:] or "v" in w[1:]):
-                return True
-            if w == "-A" and i + 1 < len(rest) and rest[i + 1].lower() in ("export", "variable"):
-                return True
+        return _is_compgen_env_dump(rest)
     if verb in ("awk", "gawk", "nawk", "mawk"):
         return bool(re.search(r"\bENVIRON\b", seg_clean))
     return False
@@ -179,43 +199,42 @@ def has_shell_ls_addr_tamper(seg: str) -> bool:
     return False
 
 
+def _consume_next_sort_target(words: List[str], idx: int, strip_q_fn: Any) -> Tuple[str, int]:
+    """Consuma il token successivo come target output di sort o emette segnaposto vuoto."""
+    if idx + 1 < len(words) and words[idx + 1].strip():
+        return strip_q_fn(words[idx + 1]), 2
+    return "__empty_redirect__", 1
+
+
+def _match_sort_output_token(words: List[str], idx: int, strip_q_fn: Any) -> Tuple[Optional[str], int]:
+    """Riconosce flag output di sort (/o, /o:, --out*, -o, -uo) restituendo (target|None, step)."""
+    tok, low = words[idx], words[idx].lower()
+    if low == "/o":
+        return _consume_next_sort_target(words, idx, strip_q_fn)
+    if low.startswith(("/o:", "/o=")):
+        return strip_q_fn(tok[3:]) or "__empty_redirect__", 1
+    if low.startswith("--out") and "--output".startswith(low.split("=", 1)[0]):
+        if "=" in tok:
+            return strip_q_fn(tok.split("=", 1)[1]) or "__empty_redirect__", 1
+        return _consume_next_sort_target(words, idx, strip_q_fn)
+    if (match := _SORT_SHORT_O_RE.match(tok)) is not None:
+        if tail := match.group(1):
+            return strip_q_fn(tail) or "__empty_redirect__", 1
+        return _consume_next_sort_target(words, idx, strip_q_fn)
+    return None, 1
+
+
 def extract_sort_output_targets(words: List[str], strip_q_fn: Any) -> List[str]:
     """Estrae i target output per GNU/Windows sort (/o, /o:, -o, -o<val>, -uo, --out*)."""
     out: List[str] = []
-    i, n = 1, len(words)
-    while i < n:
-        tok, low = words[i], words[i].lower()
-        if low == "--":
+    idx, n = 1, len(words)
+    while idx < n:
+        if words[idx].lower() == "--":
             break
-        if low == "/o":
-            nxt = strip_q_fn(words[i + 1]) if (i + 1 < n and words[i + 1].strip()) else "__empty_redirect__"
-            out.append(nxt)
-            i += 2 if (i + 1 < n and words[i + 1].strip()) else 1
-            continue
-        if low.startswith(("/o:", "/o=")):
-            out.append(strip_q_fn(tok[3:]) or "__empty_redirect__")
-            i += 1
-            continue
-        if low.startswith("--out") and "--output".startswith(low.split("=", 1)[0]):
-            if "=" in tok:
-                out.append(strip_q_fn(tok.split("=", 1)[1]) or "__empty_redirect__")
-                i += 1
-            else:
-                nxt = strip_q_fn(words[i + 1]) if (i + 1 < n and words[i + 1].strip()) else "__empty_redirect__"
-                out.append(nxt)
-                i += 2 if (i + 1 < n and words[i + 1].strip()) else 1
-            continue
-        if (m := _SORT_SHORT_O_RE.match(tok)) is not None:
-            tail = m.group(1)
-            if tail:
-                out.append(strip_q_fn(tail) or "__empty_redirect__")
-                i += 1
-            else:
-                nxt = strip_q_fn(words[i + 1]) if (i + 1 < n and words[i + 1].strip()) else "__empty_redirect__"
-                out.append(nxt)
-                i += 2 if (i + 1 < n and words[i + 1].strip()) else 1
-            continue
-        i += 1
+        target, step = _match_sort_output_token(words, idx, strip_q_fn)
+        if target is not None:
+            out.append(target)
+        idx += step
     return out
 
 
@@ -280,7 +299,7 @@ def _is_ruff_m_args_unsafe(arg_words: Sequence[str]) -> bool:
     has_check_or_diff = False
     for w in arg_words:
         low = w.strip("\"'").lower()
-        if low in _RUFF_BAD_FLAGS or low.startswith("--output-file="):
+        if low in _RUFF_BAD_FLAGS or low.startswith(("--output-file=", "-o")):
             return True
         if low == "format":
             has_format = True
@@ -337,10 +356,23 @@ def _is_pytest_m_args_unsafe(arg_words: Sequence[str], is_protected_fn: Any) -> 
     return False
 
 
+_MYPY_BAD_EXACT = frozenset(("--install-types", "--python-executable", "--config-file"))
+_MYPY_BAD_PFX = ("--python-executable=", "--config-file=")
+
+
+def _is_mypy_flag_always_unsafe(low: str) -> bool:
+    return (
+        low in _MYPY_BAD_EXACT
+        or low.startswith(_MYPY_BAD_PFX)
+        or low.endswith("-report")
+        or "-report=" in low
+    )
+
+
 def _is_mypy_m_args_unsafe(arg_words: Sequence[str], is_protected_fn: Any) -> bool:
     i = 0
     while i < len(arg_words):
-        if arg_words[i].strip("\"'").lower() == "--install-types":
+        if _is_mypy_flag_always_unsafe(arg_words[i].strip("\"'").lower()):
             return True
         val, step = _flag_value_at(arg_words, i, _MYPY_OUT_FLAGS)
         if step:

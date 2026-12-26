@@ -9,6 +9,7 @@ import importlib
 import importlib.metadata
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -62,13 +63,27 @@ def get_expected_skills_count(workspace_root: Path, stage_dir: Optional[Path] = 
     return 6
 
 
+def _coerce_finite_metric(val: Any, key: str) -> float:
+    if val is None:
+        raise ValueError(f"Null metric value for {key}")
+    if isinstance(val, bool):
+        raise ValueError(f"Boolean metric value for {key}")
+    if isinstance(val, (int, float, str)):
+        fv = float(val)
+        if not math.isfinite(fv):
+            raise ValueError(f"Non-finite metric value for {key}")
+        return fv
+    raise ValueError(f"Invalid metric type for {key}: {type(val).__name__}")
+
+
 def _pick_metric_num(data: Dict[str, Any], metrics: Dict[str, Any], keys: Tuple[str, ...]) -> Optional[float]:
     for k in keys:
         for src in (metrics, data):
-            raw = src.get(k)
-            val = raw.get("value") if isinstance(raw, dict) else raw
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return float(val)
+            if k not in src:
+                continue
+            raw = src[k]
+            val = raw["value"] if (isinstance(raw, dict) and "value" in raw) else raw
+            return _coerce_finite_metric(val, k)
     return None
 
 
@@ -84,6 +99,7 @@ def _check_external_app_baseline(data: Dict[str, Any], metrics: Dict[str, Any]) 
     )
     return {
         "passed": ok,
+        "status": "PASS" if ok else "FAIL",
         "version": data.get("_version", data.get("version", DEFAULT_VERSION)),
         "tests_total": tot,
         "failed_tests": fail,
@@ -93,54 +109,56 @@ def _check_external_app_baseline(data: Dict[str, Any], metrics: Dict[str, Any]) 
     }
 
 
-def check_baseline_alignment(checker: Any) -> Dict[str, Any]:
-    """Verifica che quality_baseline.json sia valido e allineato al manifesto."""
-    ws = Path(checker.workspace_root)
-    stg_bl = _stage_base(checker) / "nk_tracking" / "quality_baseline.json"
-    target = stg_bl if stg_bl.exists() else checker.baseline_file
-    if not target.exists():
-        return {"passed": False, "details": "quality_baseline.json not found"}
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError) as exc:
-        return {"passed": False, "details": f"Corrupted quality_baseline.json: {exc}"}
-    if not isinstance(data, dict):
-        return {"passed": False, "details": "quality_baseline.json root is not a dict"}
-    metrics = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
-    has_agents = (ws / ".agents" / "skills").is_dir() or (_stage_base(checker) / ".agents" / "skills").is_dir()
-    if (ws / "src_app").is_dir() and not has_agents:
-        return _check_external_app_baseline(data, metrics)
+def _eval_hub_baseline_alignment(checker: Any, data: Dict[str, Any], metrics: Dict[str, Any]) -> Dict[str, Any]:
     raw_sv = str(data.get("schema_version") or "").strip()
     pass_raw = _pick_metric_num(data, metrics, ("unit_tests_pass_pct",))
-    pass_pct = float(pass_raw if pass_raw is not None else 100.0)
-    if raw_sv.startswith("5"):
-        ok = pass_pct >= 100.0
-        details = f"Baseline Schema v{raw_sv} aligned (pass_pct={pass_pct}%)"
-        return {
-            "passed": ok,
-            "version": data.get("_version", DEFAULT_VERSION),
-            "skills_audited": int(_pick_metric_num(data, metrics, ("skills_audited",)) or 0),
-            "expected_skills": checker._get_expected_skills_count(),
-            "crv_macro_phases": int(_pick_metric_num(data, metrics, ("crv_macro_phases",)) or 0),
-            "details": details,
-        }
     exp_skills = checker._get_expected_skills_count()
     skills_a = int(_pick_metric_num(data, metrics, ("skills_audited",)) or 0)
     crv = int(_pick_metric_num(data, metrics, ("crv_macro_phases",)) or 0)
-    ok = skills_a == exp_skills and crv == 4 and pass_pct >= 100.0
-    details = (
-        f"Baseline perfectly aligned ({exp_skills} canonical skills, CRV 4 Macro-Phases)"
-        if ok
-        else f"Discrepancy: skills={skills_a}/{exp_skills}, crv_phases={crv}/4, pass_pct={pass_pct}"
-    )
+    if raw_sv.startswith("5"):
+        pass_pct = float(pass_raw) if pass_raw is not None else 0.0
+        ok = pass_raw is not None and pass_pct >= 100.0
+        details = f"Baseline Schema v{raw_sv} aligned (pass_pct={pass_pct}%)"
+    else:
+        pass_pct = float(pass_raw if pass_raw is not None else 100.0)
+        ok = skills_a == exp_skills and crv == 4 and pass_pct >= 100.0
+        details = (
+            f"Baseline perfectly aligned ({exp_skills} canonical skills, CRV 4 Macro-Phases)"
+            if ok
+            else f"Discrepancy: skills={skills_a}/{exp_skills}, crv_phases={crv}/4, pass_pct={pass_pct}"
+        )
     return {
         "passed": ok,
+        "status": "PASS" if ok else "FAIL",
         "version": data.get("_version", DEFAULT_VERSION),
         "skills_audited": skills_a,
         "expected_skills": exp_skills,
         "crv_macro_phases": crv,
         "details": details,
     }
+
+
+def check_baseline_alignment(checker: Any) -> Dict[str, Any]:
+    """Verifica che quality_baseline.json sia valido e allineato al manifesto senza mai sovrascriverlo."""
+    ws = Path(checker.workspace_root)
+    stg_bl = _stage_base(checker) / "nk_tracking" / "quality_baseline.json"
+    target = stg_bl if stg_bl.exists() else checker.baseline_file
+    if not target.exists():
+        return {"passed": False, "status": "MISSING", "details": "quality_baseline.json not found"}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"passed": False, "status": "CORRUPTED", "details": "quality_baseline.json root is not a dict"}
+        raw_metrics = data.get("metrics")
+        if raw_metrics is not None and not isinstance(raw_metrics, dict):
+            return {"passed": False, "status": "CORRUPTED", "details": "quality_baseline.json metrics is not a dict"}
+        metrics = raw_metrics or {}
+        has_agents = (ws / ".agents" / "skills").is_dir() or (_stage_base(checker) / ".agents" / "skills").is_dir()
+        if (ws / "src_app").is_dir() and not has_agents:
+            return _check_external_app_baseline(data, metrics)
+        return _eval_hub_baseline_alignment(checker, data, metrics)
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError) as exc:
+        return {"passed": False, "status": "CORRUPTED", "details": f"Corrupted quality_baseline.json: {exc}"}
 
 
 def _load_tombstone_deleted(checker: Any, tombstone_file: Path) -> Set[str]:
@@ -357,46 +375,44 @@ def _match_cached_baseline(
 
 
 def _extract_baseline_pct(data: Dict[str, Any], metrics: Dict[str, Any]) -> float:
-    raw_pct = metrics.get("unit_tests_pass_pct")
-    if isinstance(raw_pct, dict) and "value" in raw_pct:
-        return float(raw_pct["value"])
-    if isinstance(raw_pct, (int, float)):
-        return float(raw_pct)
-    for key in ("pass_rate_pct", "pass_rate"):
-        if data.get(key) is not None:
-            return float(data[key])
-    return 0.0
+    picked = _pick_metric_num(data, metrics, ("unit_tests_pass_pct", "pass_rate_pct", "pass_rate"))
+    return 0.0 if picked is None else picked
 
 
 def _extract_baseline_total(data: Dict[str, Any], metrics: Dict[str, Any]) -> int:
-    raw_tot = metrics.get("unit_tests_total") or metrics.get("total_golden_tests")
-    if isinstance(raw_tot, dict) and "value" in raw_tot:
-        return int(raw_tot["value"])
-    if isinstance(raw_tot, (int, float)):
-        return int(raw_tot)
-    return int(data.get("total_tests") or data.get("golden_tests_count") or data.get("passed_tests") or 0)
+    picked = _pick_metric_num(
+        data, metrics, ("unit_tests_total", "total_golden_tests", "total_tests", "golden_tests_count", "passed_tests")
+    )
+    return 0 if picked is None else int(picked)
 
 
 def verify_baseline(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Verifica che quality_baseline.json esista e abbia pass rate pari a 100%."""
+    """Verifica che quality_baseline.json esista e abbia pass rate pari a 100% senza mai sovrascriverlo."""
     baseline_path, b_stat = _find_baseline_stat(self_obj)
     if baseline_path is None or b_stat is None:
-        return {"passed": False, "details": "quality_baseline.json missing."}
+        return {"passed": False, "status": "MISSING", "details": "quality_baseline.json missing."}
     if (hit := _match_cached_baseline(cached, baseline_path, b_stat)) is not None:
         return hit
     try:
         data = json.loads(baseline_path.read_text(encoding="utf-8"))
-        metrics = data.get("metrics", {}) if isinstance(data.get("metrics"), dict) else {}
+        if not isinstance(data, dict):
+            return {"passed": False, "status": "CORRUPTED", "details": "Corrupted quality_baseline.json: root is not a dict"}
+        raw_metrics = data.get("metrics")
+        if raw_metrics is not None and not isinstance(raw_metrics, dict):
+            return {"passed": False, "status": "CORRUPTED", "details": "Corrupted quality_baseline.json: metrics is not a dict"}
+        metrics = raw_metrics or {}
         unit_pass = _extract_baseline_pct(data, metrics)
         total_tests = _extract_baseline_total(data, metrics)
+        ok = unit_pass >= 100.0
         return {
-            "passed": unit_pass >= 100.0,
+            "passed": ok,
+            "status": "PASS" if ok else "FAIL",
             "unit_pass_pct": unit_pass,
             "total_tests": total_tests,
             "details": f"Baseline pass rate: {unit_pass}%",
         }
-    except Exception as exc:
-        return {"passed": False, "details": str(exc)}
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError) as exc:
+        return {"passed": False, "status": "CORRUPTED", "details": f"Corrupted quality_baseline.json: {exc}"}
 
 
 STANDARD_MODULES_TO_PROBE: List[str] = ["sqlite3", "json", "csv", "re", "asyncio", "pathlib", "typing"]

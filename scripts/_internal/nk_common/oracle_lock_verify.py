@@ -59,6 +59,32 @@ def _lock_mutex(target_root: Path) -> FailClosedNamedMutex:
     return FailClosedNamedMutex(mutex_name, wait_ms=5000)
 
 
+def _resolve_single_sibling_hash(
+    resolved_target: Path,
+    bound_root: Path,
+    raw_rel: Any,
+    live_map: Dict[str, str],
+    ops: OracleVerifyOps,
+) -> Optional[str]:
+    if not isinstance(raw_rel, str) or "\x00" in raw_rel:
+        return None
+    rel_str = raw_rel.replace("\\", "/")
+    if not rel_str.startswith("../") or rel_str in live_map:
+        return None
+    ext_raw = resolved_target / rel_str
+    if ops.reparse_fn(ext_raw):
+        return f"reparse:{rel_str}"
+    try:
+        ext_cand = ext_raw.resolve()
+    except (OSError, ValueError):
+        return f"escaped:{rel_str}"
+    if ext_cand != bound_root and bound_root not in ext_cand.parents:
+        return f"escaped:{rel_str}"
+    if ext_cand.is_file():
+        live_map[raw_rel] = ops.compute_sha_fn(ext_cand)
+    return None
+
+
 def _collect_sibling_hashes(
     resolved_target: Path,
     saved_files: Dict[str, Any],
@@ -75,19 +101,9 @@ def _collect_sibling_hashes(
         except ValueError as exc:
             escape_errors.append(str(exc))
     for raw_rel in saved_files:
-        rel_str = str(raw_rel).replace("\\", "/")
-        if not rel_str.startswith("../") or rel_str in live_map:
-            continue
-        ext_raw = resolved_target / rel_str
-        if ops.reparse_fn(ext_raw):
-            escape_errors.append(f"reparse:{rel_str}")
-            continue
-        ext_cand = ext_raw.resolve()
-        if ext_cand != bound_root and bound_root not in ext_cand.parents:
-            escape_errors.append(f"escaped:{rel_str}")
-            continue
-        if ext_cand.is_file():
-            live_map[str(raw_rel)] = ops.compute_sha_fn(ext_cand)
+        err = _resolve_single_sibling_hash(resolved_target, bound_root, raw_rel, live_map, ops)
+        if err is not None:
+            escape_errors.append(err)
     return escape_errors
 
 
@@ -117,7 +133,7 @@ def _collect_live_hash_map(
 
 
 def _is_safe_live_rel(rel: Any) -> bool:
-    if not isinstance(rel, str) or not rel or ":" in rel:
+    if not isinstance(rel, str) or not rel or ":" in rel or "\x00" in rel:
         return False
     norm = rel.replace("\\", "/")
     return not norm.startswith("/") and ".." not in norm.split("/")
@@ -130,7 +146,10 @@ def _resolve_safe_entry_path(
         return ctx.resolved_target, None
     rel_str = str(rel).replace("\\", "/")
     cand_raw = ctx.resolved_target / rel_str
-    cand_path = cand_raw.resolve()
+    try:
+        cand_path = cand_raw.resolve()
+    except (OSError, ValueError):
+        return None, f"escaped:{rel}"
     raw_b = ctx.parent_bound if rel_str.startswith("../") else ctx.resolved_target
     bound = raw_b if ctx.pre_resolved else raw_b.resolve()
     if cand_path != bound and bound not in cand_path.parents:
@@ -177,6 +196,9 @@ def _check_saved_oracle_entry(
     effective_map: Dict[str, str],
     mismatches: List[str],
 ) -> None:
+    if not isinstance(rel, str) or not rel.strip() or "\x00" in rel:
+        mismatches.append(f"invalid_key:{rel!r}")
+        return
     if not is_valid_sha256_hex(old_sha):
         mismatches.append(f"invalid_digest:{rel}")
         return
@@ -457,6 +479,44 @@ def build_oracle_lock_payload_dict(
     }
 
 
+def _write_lock_and_seal_unlocked(
+    lock_path: Path,
+    resolved_target: Path,
+    payload: Dict[str, Any],
+    files_count: int,
+    ops: OracleVerifyOps,
+    *,
+    sign_hmac: bool,
+    hmac_key_path: Optional[Union[str, Path]],
+) -> Dict[str, Any]:
+    raw_json = json.dumps(payload, indent=2, ensure_ascii=False)
+    ok, err = atomic_write_text(lock_path, raw_json, reparse_check=ops.reparse_fn)
+    if not ok:
+        return {"status": "ERROR", "passed": False, "error": str(err or "write_failed")}
+    combined = str(payload["combined_sha256"])
+    if sign_hmac and lock_path.name.lower() == "governance_lock.json":
+        seal_res = write_governance_lock_seal(
+            _resolve_gov_repo_root(lock_path, resolved_target), lock_path, key_path=hmac_key_path
+        )
+        if not seal_res.get("passed"):
+            err_msg = str(seal_res.get("error") or "seal_write_failed")
+            return {"status": "ERROR", "passed": False, "error": err_msg}
+        return {
+            "status": "LOCKED",
+            "passed": True,
+            "files_count": files_count,
+            "combined_sha256": combined,
+            "hmac_status": "VERIFIED",
+            "seal_path": seal_res.get("seal_path"),
+        }
+    return {
+        "status": "LOCKED",
+        "passed": True,
+        "files_count": files_count,
+        "combined_sha256": combined,
+    }
+
+
 def write_oracle_lock_with_ops(
     lock_file: Union[str, Path],
     target_root: Union[str, Path],
@@ -478,41 +538,19 @@ def write_oracle_lock_with_ops(
         }
     lock_path, resolved_target = Path(lock_file), raw_target.resolve()
     payload = build_oracle_lock_payload_dict(lock_path, resolved_target, files_map)
-    combined = str(payload["combined_sha256"])
-    raw_json = json.dumps(payload, indent=2, ensure_ascii=False)
 
     def _do_write() -> Dict[str, Any]:
-        ok, err = atomic_write_text(lock_path, raw_json, reparse_check=ops.reparse_fn)
-        return {"passed": ok, "error": err}
-
-    res = _run_under_oracle_mutex(resolved_target, _do_write, verify_mode=False)
-    if not res.get("passed"):
-        return {
-            "status": "ERROR",
-            "passed": False,
-            "error": str(res.get("error") or "write_failed"),
-        }
-    if sign_hmac and lock_path.name.lower() == "governance_lock.json":
-        seal_res = write_governance_lock_seal(
-            _resolve_gov_repo_root(lock_path, resolved_target), lock_path, key_path=hmac_key_path
+        return _write_lock_and_seal_unlocked(
+            lock_path,
+            resolved_target,
+            payload,
+            len(files_map),
+            ops,
+            sign_hmac=sign_hmac,
+            hmac_key_path=hmac_key_path,
         )
-        if not seal_res.get("passed"):
-            err_msg = str(seal_res.get("error") or "seal_write_failed")
-            return {"status": "ERROR", "passed": False, "error": err_msg}
-        return {
-            "status": "LOCKED",
-            "passed": True,
-            "files_count": len(files_map),
-            "combined_sha256": combined,
-            "hmac_status": "VERIFIED",
-            "seal_path": seal_res.get("seal_path"),
-        }
-    return {
-        "status": "LOCKED",
-        "passed": True,
-        "files_count": len(files_map),
-        "combined_sha256": combined,
-    }
+
+    return _run_under_oracle_mutex(resolved_target, _do_write, verify_mode=False)
 
 
 __all__ = [

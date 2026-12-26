@@ -136,44 +136,60 @@ def _loads_strict_hook_json(cleaned: str) -> Any:
     return parsed
 
 
+def _is_stdin_stream_idle(stream: Any) -> bool:
+    """True se lo stream stdin e un TTY o una pipe Win32 vuota oltre la finestra EX-14."""
+    try:
+        is_tty = bool(stream.isatty())
+    except (AttributeError, OSError, ValueError):
+        is_tty = False
+    if is_tty:
+        return True
+    if not (_IS_WIN and hasattr(stream, "fileno")):
+        return False
+    try:
+        fd = stream.fileno()
+        return (os.fstat(fd).st_mode & 0xF000) == 0x1000 and _is_win_pipe_empty(fd)
+    except (AttributeError, OSError, ValueError, TypeError):
+        return False
+
+
+def _read_raw_from_stream(stream: Any) -> Optional[str]:
+    """Legge il testo grezzo da stream via buffer UTF-8 con fallback text read; None se vuoto/OSError."""
+    if stream is None or _is_stdin_stream_idle(stream):
+        return None
+    buf = getattr(stream, "buffer", None)
+    try:
+        if buf is None:
+            return stream.read()
+        raw_b = buf.read()
+        return raw_b.decode("utf-8", errors="replace") if isinstance(raw_b, (bytes, bytearray)) else str(raw_b or "")
+    except OSError:
+        return None
+
+
+def _parse_strict_payload_str(raw: str) -> Tuple[Dict[str, Any], bool]:
+    """Decodifica un payload JSON strict da stringa restituendo (payload_dict, parse_error)."""
+    cleaned = raw.lstrip("\ufeff").strip() if raw else ""
+    if not cleaned:
+        return {}, False
+    try:
+        parsed = _loads_strict_hook_json(cleaned)
+    except Exception:
+        return {}, True
+    return (parsed, False) if isinstance(parsed, dict) else ({}, True)
+
+
 def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: Any = None) -> Tuple[Dict[str, Any], bool]:
     """Legge JSON da stdin via buffer UTF-8 con fallback StringIO restituendo (payload, parse_error)."""
     try:
         if stdin_text is not None:
-            raw = stdin_text
+            raw: Optional[str] = stdin_text
         else:
             stream = stdin_stream if stdin_stream is not None else sys.stdin
-            if stream is None:
-                return {}, False
-            try:
-                if stream.isatty():
-                    return {}, False
-            except Exception:
-                pass
-            if _IS_WIN and hasattr(stream, "fileno"):
-                try:
-                    fd = stream.fileno()
-                    if (os.fstat(fd).st_mode & 0xF000) == 0x1000 and _is_win_pipe_empty(fd):
-                        return {}, False
-                except Exception:
-                    pass
-            buf = getattr(stream, "buffer", None)
-            try:
-                if buf is not None:
-                    raw_b = buf.read()
-                    raw = raw_b.decode("utf-8", errors="replace") if isinstance(raw_b, (bytes, bytearray)) else str(raw_b or "")
-                else:
-                    raw = stream.read()
-            except OSError:
-                return {}, False
-        cleaned = raw.lstrip("\ufeff").strip() if raw else ""
-        if not cleaned:
+            raw = _read_raw_from_stream(stream)
+        if raw is None:
             return {}, False
-        try:
-            parsed = _loads_strict_hook_json(cleaned)
-        except Exception:
-            return {}, True
-        return (parsed, False) if isinstance(parsed, dict) else ({}, True)
+        return _parse_strict_payload_str(raw)
     except Exception:
         return {}, True
 
@@ -196,11 +212,9 @@ def _is_path_reparse_str(path_str: str) -> bool:
         if os.path.islink(path_str):
             return True
         st = os.lstat(path_str)
-        if (getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR_MASK) != 0:
-            return True
+        return (getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR_MASK) != 0
     except OSError:
-        pass
-    return False
+        return False
 
 
 def _is_path_reparse_point(path_obj: Path | str) -> bool:
@@ -211,6 +225,38 @@ def _is_path_reparse_point(path_obj: Path | str) -> bool:
 def _read_json_safe(path_obj: Path | str) -> Optional[Dict[str, Any]]:
     """Legge un JSON locale rifiutando symlink o reparse point su path e parent."""
     return read_json_safe(path_obj, require_dict=True, reparse_check=_is_path_reparse_point)
+
+
+def _write_temp_exclusive(tmp_str: str, raw: bytes) -> None:
+    """Crea e scrive un file temporaneo esclusivo (O_EXCL, 0o600)."""
+    fd = os.open(tmp_str, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, raw)
+    finally:
+        os.close(fd)
+
+
+def _replace_with_win_retry(tmp_str: str, path_str: str) -> None:
+    """Esegue os.replace(tmp_str, path_str) con controllo reparse e backoff su errori Win32."""
+    for attempt, delay in enumerate((0.01, 0.02, 0.04, 0.08, 0.16, 0.32)):
+        try:
+            if os.path.exists(path_str) and _is_path_reparse_str(path_str):
+                return
+            os.replace(tmp_str, path_str)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in _RETRY_WINERRORS or attempt >= 5:
+                return
+            time.sleep(delay)
+
+
+def _cleanup_temp_safe(tmp_str: str) -> None:
+    """Rimuove il file temporaneo residuo se presente e non reparse."""
+    try:
+        if os.path.exists(tmp_str) and not _is_path_reparse_str(tmp_str):
+            os.unlink(tmp_str)
+    except OSError:
+        return
 
 
 def _write_json_atomic_str(path_str: str, data: Dict[str, Any]) -> None:
@@ -225,30 +271,12 @@ def _write_json_atomic_str(path_str: str, data: Dict[str, Any]) -> None:
         return
     raw = json.dumps(data, ensure_ascii=True).encode("utf-8")
     try:
-        fd = os.open(tmp_str, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            os.write(fd, raw)
-        finally:
-            os.close(fd)
-        for attempt, delay in enumerate((0.01, 0.02, 0.04, 0.08, 0.16, 0.32)):
-            try:
-                if os.path.exists(path_str) and _is_path_reparse_str(path_str):
-                    return
-                os.replace(tmp_str, path_str)
-                return
-            except OSError as exc:
-                if getattr(exc, "winerror", None) in _RETRY_WINERRORS and attempt < 5:
-                    time.sleep(delay)
-                    continue
-                return
-    except Exception:
-        pass
+        _write_temp_exclusive(tmp_str, raw)
+        _replace_with_win_retry(tmp_str, path_str)
+    except (OSError, ValueError, TypeError):
+        return
     finally:
-        try:
-            if os.path.exists(tmp_str) and not _is_path_reparse_str(tmp_str):
-                os.unlink(tmp_str)
-        except OSError:
-            pass
+        _cleanup_temp_safe(tmp_str)
 
 
 def _write_json_atomic_safe(path_obj: Path, data: Dict[str, Any]) -> None:
@@ -298,10 +326,10 @@ def _extract_args_dict(payload: Dict[str, Any], tool_call: Dict[str, Any]) -> Di
         if isinstance(cand, str) and cand.strip().startswith("{"):
             try:
                 parsed_c = json.loads(cand)
-                if isinstance(parsed_c, dict):
-                    return parsed_c
-            except Exception:
-                pass
+            except (json.JSONDecodeError, ValueError, TypeError):
+                continue
+            if isinstance(parsed_c, dict):
+                return parsed_c
     return payload if isinstance(payload, dict) else {}
 
 

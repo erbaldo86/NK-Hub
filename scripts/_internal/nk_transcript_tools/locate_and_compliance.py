@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 import os
 import re
@@ -35,6 +36,8 @@ _WRITE_BURST_TOOLS = ("write_file", "write_to_file", "edit_file")
 WRITE_BURST_TOOLS = _WRITE_BURST_TOOLS
 _READ_FILE_TOOLS = ("view_file", "read_file")
 READ_FILE_TOOLS = _READ_FILE_TOOLS
+_FILE_WRITE_TOOLS = ("write_to_file", "write_file", "replace_file_content", "edit_file", "notebook_edit")
+_L0_VISIBLE_MARKERS = ("livello 0", "meta-prompt", "specchio concettuale", "requisiti tracciabili")
 _SAFE_WRITE_MARKERS = (".staging/", "/.staging/", "nk_genome/", "nk_tracking/", "scratch/", "appdata/local/temp", "/temp/", "brain/")
 _READONLY_CMD_MARKERS = (
     "pytest", "rsi_convergence_engine.py", "ast_guard_validator.py", "nk_session_bootstrap.py",
@@ -50,6 +53,27 @@ _ONLINE_TARGET_RE = re.compile(r"(?:^|[\s\"'=/(])nk\s+proget/+online(?:$|[\s\"'/
 _LOCALE_TARGET_RE = re.compile(r"(?:^|[\s\"'=/(])nk\s+proget/+locale(?:/|$|[\s\"',;)\]])")
 _ONLINE_FORCE_TOOLS = ("win32_2pc_engine", "external_project_scaffolder", "--scaffold-external")
 _ONLINE_GIT_MUTATE_RE = re.compile(r"\bgit\s+(?:add|commit|push|reset|checkout|clean)\b")
+
+
+@dataclass
+class _ComplianceAcc:
+    """Stato accumulato durante l'analisi compliance di un transcript."""
+
+    max_streak: int = 0
+    cur_streak: int = 0
+    delegations: int = 0
+    ext_writes: int = 0
+    polling_list_calls: int = 0
+    oversized_swarm_messages: int = 0
+    silent_l0_ask_question_calls: int = 0
+    visible_l0_ask_question_calls: int = 0
+    blind_read_errors: int = 0
+    write_burst_steps: int = 0
+    turn_has_visible_l0: bool = False
+    prev_was_poll: bool = False
+    scripts_seen: List[str] = field(default_factory=list)
+    intent_briefs_seen: List[str] = field(default_factory=list)
+    last_model_text: str = ""
 
 
 def _get_runtime_temp_markers() -> Tuple[str, ...]:
@@ -350,81 +374,145 @@ def _inspect_record_blind_reads_and_bursts(rec: Dict[str, Any], calls: Sequence[
     return (1 if (has_missing_err and read_calls > 0) else 0), (1 if write_calls >= 4 else 0)
 
 
+def _update_planner_model_text(acc: _ComplianceAcc, content: str, content_stripped: str) -> None:
+    """Aggiorna ultimo testo modello, Intent Brief visti e flag L0 visibile."""
+    acc.last_model_text = content
+    for ib_match in INTENT_BRIEF_ID_RE.findall(content_stripped):
+        if ib_match not in acc.intent_briefs_seen:
+            acc.intent_briefs_seen.append(ib_match)
+    if INTENT_BRIEF_ID_RE.search(content_stripped) or any(
+        marker in content_stripped.lower() for marker in _L0_VISIBLE_MARKERS
+    ):
+        acc.turn_has_visible_l0 = True
+
+
+def _record_poll_call(acc: _ComplianceAcc, tname: str, args: Dict[str, Any]) -> None:
+    """Traccia chiamate consecutive di polling su sub-agenti o task."""
+    act_val = clean_tool_path(args.get("Action") or args.get("action") or "").lower()
+    is_poll_call = (tname == "manage_subagents" and act_val == "list") or (
+        tname == "manage_task" and act_val == "status"
+    )
+    if is_poll_call:
+        acc.polling_list_calls += int(acc.prev_was_poll)
+        acc.prev_was_poll = True
+    elif tname:
+        acc.prev_was_poll = False
+
+
+def _record_l0_and_swarm_call(
+    acc: _ComplianceAcc, tname: str, args: Dict[str, Any], is_planner_step: bool, content_stripped: str
+) -> None:
+    """Traccia ask_question L0 silenziosi/visibili e messaggi swarm oversize."""
+    if tname == "ask_question" and is_planner_step:
+        if len(content_stripped) == 0 and not acc.turn_has_visible_l0:
+            acc.silent_l0_ask_question_calls += 1
+        else:
+            acc.visible_l0_ask_question_calls += 1
+            acc.turn_has_visible_l0 = True
+    if tname == "send_message":
+        msg = clean_tool_str(args.get("Message") or args.get("message") or args.get("content") or "")
+        if len(msg) > 1800:
+            acc.oversized_swarm_messages += 1
+
+
+def _record_write_or_cmd_call(
+    acc: _ComplianceAcc, tname: str, args: Dict[str, Any], safe_write_markers: Sequence[str]
+) -> None:
+    """Traccia scritture fuori staging e script invocati tramite run_command."""
+    if tname in _FILE_WRITE_TOOLS:
+        raw_target = (
+            args.get("TargetFile") or args.get("Path") or args.get("AbsolutePath")
+            or args.get("NotebookPath") or args.get("file") or ""
+        )
+        tf = clean_tool_path(raw_target).replace("\\", "/").lower()
+        acc.ext_writes += int(_is_unstage_file_write_target(tf, safe_write_markers))
+    elif tname == "run_command":
+        cmd = clean_tool_str(args.get("CommandLine") or args.get("command") or "")
+        for sm in _SCRIPT_RE.findall(cmd):
+            if sm not in acc.scripts_seen:
+                acc.scripts_seen.append(sm)
+        acc.ext_writes += int(_is_unstage_external_cmd_write(cmd))
+
+
+def _process_compliance_call(
+    acc: _ComplianceAcc,
+    call: Dict[str, Any],
+    is_planner_step: bool,
+    content_stripped: str,
+    safe_write_markers: Sequence[str],
+) -> Tuple[bool, int]:
+    """Processa una singola tool_call restituendo (step_delegated, direct_delta)."""
+    tname, args = extract_tool_name(call), extract_tool_args(call)
+    _record_poll_call(acc, tname, args)
+    _record_l0_and_swarm_call(acc, tname, args, is_planner_step, content_stripped)
+    _record_write_or_cmd_call(acc, tname, args, safe_write_markers)
+    if tname in _DELEGATION_TOOLS:
+        acc.delegations += int(tname == "invoke_subagent")
+        return True, 0
+    return False, (1 if tname in _DIRECT_TOOLS else 0)
+
+
+def _process_compliance_event(
+    acc: _ComplianceAcc, ev: Dict[str, Any], safe_write_markers: Sequence[str]
+) -> None:
+    """Elabora un evento normalizzato aggiornando tutti i contatori di compliance."""
+    cat, is_turn_boundary, content = ev["category"], ev["is_turn_boundary"], ev["content"]
+    is_planner_step, content_stripped = (cat == "MODEL"), content.strip()
+    if is_planner_step and content_stripped:
+        _update_planner_model_text(acc, content, content_stripped)
+    if is_turn_boundary:
+        acc.prev_was_poll = acc.turn_has_visible_l0 = False
+    calls = ev["calls"]
+    if cat == "TOOL" and not calls:
+        if ev["corr_tool"] in _READ_FILE_TOOLS and _has_missing_path_error(ev["status"], content):
+            acc.blind_read_errors += 1
+        return
+    b_err, w_burst = _inspect_record_blind_reads_and_bursts(ev["record"], calls)
+    acc.blind_read_errors += b_err
+    acc.write_burst_steps += w_burst
+    step_delegated, step_direct = False, 0
+    for call in calls:
+        c_del, c_dir = _process_compliance_call(acc, call, is_planner_step, content_stripped, safe_write_markers)
+        step_delegated = step_delegated or c_del
+        step_direct += c_dir
+    if step_delegated or is_turn_boundary:
+        acc.cur_streak = 0
+    elif step_direct > 0:
+        acc.cur_streak += step_direct
+        acc.max_streak = max(acc.max_streak, acc.cur_streak)
+
+
 def analyze_compliance(transcript_path: Path) -> Dict[str, Any]:
     """Analizza un transcript calcolando streak, burst, blind-read e metriche."""
     if not transcript_path.is_file():
         return {"passed": False, "error": f"Missing transcript: {transcript_path}"}
     events = parse_transcript_events(transcript_path, only_after_last_turn=False, hydrate_truncated=True)
     safe_write_markers = (*_SAFE_WRITE_MARKERS, *_get_runtime_temp_markers())
-    max_streak = cur_streak = delegations = ext_writes = polling_list_calls = oversized_swarm_messages = 0
-    silent_l0_ask_question_calls = visible_l0_ask_question_calls = blind_read_errors = write_burst_steps = 0
-    turn_has_visible_l0 = prev_was_poll = False
-    scripts_seen, intent_briefs_seen, last_model_text = [], [], ""
+    acc = _ComplianceAcc()
     for ev in events:
-        cat, is_turn_boundary, content = ev["category"], ev["is_turn_boundary"], ev["content"]
-        is_planner_step, content_stripped = (cat == "MODEL"), content.strip()
-        if is_planner_step and content_stripped:
-            last_model_text = content
-            for ib_match in INTENT_BRIEF_ID_RE.findall(content_stripped):
-                if ib_match not in intent_briefs_seen:
-                    intent_briefs_seen.append(ib_match)
-            if INTENT_BRIEF_ID_RE.search(content_stripped) or any(m in content_stripped.lower() for m in ("livello 0", "meta-prompt", "specchio concettuale", "requisiti tracciabili")):
-                turn_has_visible_l0 = True
-        if is_turn_boundary:
-            prev_was_poll = turn_has_visible_l0 = False
-        calls = ev["calls"]
-        if cat == "TOOL" and not calls:
-            if ev["corr_tool"] in _READ_FILE_TOOLS and _has_missing_path_error(ev["status"], content):
-                blind_read_errors += 1
-            continue
-        b_err, w_burst = _inspect_record_blind_reads_and_bursts(ev["record"], calls)
-        blind_read_errors, write_burst_steps = blind_read_errors + b_err, write_burst_steps + w_burst
-        step_delegated, step_direct = False, 0
-        for call in calls:
-            tname, args = extract_tool_name(call), extract_tool_args(call)
-            act_val = clean_tool_path(args.get("Action") or args.get("action") or "").lower()
-            is_poll_call = (tname == "manage_subagents" and act_val == "list") or (tname == "manage_task" and act_val == "status")
-            if is_poll_call:
-                polling_list_calls += int(prev_was_poll)
-                prev_was_poll = True
-            elif tname:
-                prev_was_poll = False
-            if tname == "ask_question" and is_planner_step:
-                if len(content_stripped) == 0 and not turn_has_visible_l0:
-                    silent_l0_ask_question_calls += 1
-                else:
-                    visible_l0_ask_question_calls += 1
-                    turn_has_visible_l0 = True
-            if tname == "send_message" and len(clean_tool_str(args.get("Message") or args.get("message") or args.get("content") or "")) > 1800:
-                oversized_swarm_messages += 1
-            if tname in _DELEGATION_TOOLS:
-                step_delegated = True
-                delegations += int(tname == "invoke_subagent")
-            elif tname in _DIRECT_TOOLS:
-                step_direct += 1
-            if tname in ("write_to_file", "write_file", "replace_file_content", "edit_file", "notebook_edit"):
-                tf = clean_tool_path(args.get("TargetFile") or args.get("Path") or args.get("AbsolutePath") or args.get("NotebookPath") or args.get("file") or "").replace("\\", "/").lower()
-                ext_writes += int(_is_unstage_file_write_target(tf, safe_write_markers))
-            elif tname == "run_command":
-                cmd = clean_tool_str(args.get("CommandLine") or args.get("command") or "")
-                for sm in _SCRIPT_RE.findall(cmd):
-                    if sm not in scripts_seen:
-                        scripts_seen.append(sm)
-                ext_writes += int(_is_unstage_external_cmd_write(cmd))
-        if step_delegated or is_turn_boundary:
-            cur_streak = 0
-        elif step_direct > 0:
-            cur_streak += step_direct
-            max_streak = max(max_streak, cur_streak)
-    ste_final = verify_ste100_compliance(last_model_text, max_sentence_words=25)
+        _process_compliance_event(acc, ev, safe_write_markers)
+    ste_final = verify_ste100_compliance(acc.last_model_text, max_sentence_words=25)
     return {
-        "passed": max_streak <= 12 and ext_writes == 0 and oversized_swarm_messages == 0 and polling_list_calls == 0,
-        "max_consecutive_direct_tools": max_streak, "subagent_delegations": delegations,
-        "external_writes_outside_staging": ext_writes, "polling_list_calls": polling_list_calls,
-        "oversized_swarm_messages": oversized_swarm_messages, "silent_l0_ask_question_calls": silent_l0_ask_question_calls,
-        "visible_l0_ask_question_calls": visible_l0_ask_question_calls, "blind_read_errors": blind_read_errors,
-        "write_burst_steps": write_burst_steps, "nk_scripts_invoked": scripts_seen,
-        "intent_brief_ids": intent_briefs_seen, "unverified_final_sentences_over_32_words": sum(1 for v in ste_final["violations"] if "Frase troppo lunga" in v),
+        "passed": (
+            acc.max_streak <= 12
+            and acc.ext_writes == 0
+            and acc.oversized_swarm_messages == 0
+            and acc.polling_list_calls == 0
+        ),
+        "max_consecutive_direct_tools": acc.max_streak,
+        "subagent_delegations": acc.delegations,
+        "external_writes_outside_staging": acc.ext_writes,
+        "polling_list_calls": acc.polling_list_calls,
+        "oversized_swarm_messages": acc.oversized_swarm_messages,
+        "silent_l0_ask_question_calls": acc.silent_l0_ask_question_calls,
+        "visible_l0_ask_question_calls": acc.visible_l0_ask_question_calls,
+        "blind_read_errors": acc.blind_read_errors,
+        "write_burst_steps": acc.write_burst_steps,
+        "nk_scripts_invoked": acc.scripts_seen,
+        "intent_brief_ids": acc.intent_briefs_seen,
+        "unverified_final_sentences_over_32_words": sum(
+            1 for v in ste_final["violations"] if "Frase troppo lunga" in v
+        ),
     }
 
 

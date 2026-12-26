@@ -213,6 +213,22 @@ def _resolve_win32_localappdata(env: Optional[Dict[str, str]] = None) -> str:
     return sh_path or raw_env or os.path.join(os.path.expanduser("~"), "AppData", "Local")
 
 
+def _is_checked_path_key(key: Any, key_tuple: Tuple[str, ...], canonical_set: frozenset[str]) -> bool:
+    if not isinstance(key, str):
+        return False
+    return key in key_tuple or key.strip().lower().replace("_", "") in canonical_set
+
+
+def _validate_checked_path_val(val: Any) -> Tuple[bool, Optional[str]]:
+    if val is None or val == "":
+        return True, None
+    if isinstance(val, bool) or not isinstance(val, str) or "\x00" in val:
+        return False, None
+    if val != val.strip() or val != val.rstrip(". "):
+        return False, None
+    return True, val
+
+
 def _inline_extract_checked_paths(
     args: Dict[str, Any], key_tuple: Tuple[str, ...], *, staging_mode: bool = False,
 ) -> Optional[list[str]]:
@@ -220,24 +236,27 @@ def _inline_extract_checked_paths(
         return None
     canonical_set = _STG_PATH_CANONICAL_NAMES if staging_mode else _PATH_CANONICAL_NAMES
     found: list[str] = []
-    seen_keys: set[str] = set()
     for k, val in args.items():
-        if not isinstance(k, str):
+        if not _is_checked_path_key(k, key_tuple, canonical_set):
             continue
-        k_norm = k.strip().lower().replace("_", "")
-        if k not in key_tuple and k_norm not in canonical_set:
-            continue
-        seen_keys.add(k)
-        if val is None or val == "":
-            continue
-        if isinstance(val, bool) or not isinstance(val, str) or "\x00" in val:
+        ok, clean_val = _validate_checked_path_val(val)
+        if not ok:
             return None
-        if val != val.strip() or val != val.rstrip(". "):
-            return None
-        found.append(val)
+        if clean_val is not None:
+            found.append(clean_val)
     if staging_mode and len(set(found)) != 1:
         return None
     return found
+
+
+def _has_unsafe_stg_seg(norm: str) -> bool:
+    for raw_p in norm.split("/"):
+        if not raw_p or raw_p == ".":
+            continue
+        stripped = raw_p.rstrip(". ")
+        if not stripped or stripped in ("..", ".wal"):
+            return True
+    return False
 
 
 def _inline_stg_target(
@@ -253,8 +272,7 @@ def _inline_stg_target(
         return None
     if raw_p.startswith(("~", "%", "$")) or ":" in tail:
         return None
-    parts = norm.split("/")
-    if ".." in parts or ".wal" in parts or any(tok in norm for tok in sensitive_tokens):
+    if _has_unsafe_stg_seg(norm) or any(tok in norm for tok in sensitive_tokens):
         return None
     return raw_p
 
@@ -271,41 +289,66 @@ def _inline_read_dict_file(path_str: str) -> Tuple[bool, Optional[Dict[str, Any]
         return True, None
 
 
-def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
+def _inline_resolve_lane_paths(ws_abs: str) -> Optional[Tuple[str, str]]:
     import hashlib
-    import hmac
-    import json
     import tempfile
-    import time
 
-    if not (_is_valid_inline_cid(cid) and not cid.lower().startswith("default_") and _is_valid_inline_cid(lane_id)):
-        return False
     par_raw = os.environ.get("NK_PARALLEL_DIR", "").strip()
     if par_raw and "%" in par_raw:
-        return False
+        return None
     par_base = par_raw or os.path.join(tempfile.gettempdir(), "nk_parallel")
     la_base = _resolve_win32_localappdata()
     h12 = hashlib.sha256(os.path.realpath(ws_abs).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:12]
     reg_p = os.path.join(par_base, h12, "lane_registry.json")
     key_p = os.path.join(la_base, "nk_hub", "report_signing_hmac.key")
     if any(_inline_is_reparse(p) for p in (par_base, os.path.dirname(reg_p), os.path.dirname(key_p), key_p)) or not os.path.isfile(key_p):
+        return None
+    return reg_p, key_p
+
+
+def _inline_compute_registry_sig(kb: bytes, data: Dict[str, Any], lanes: Dict[str, Any]) -> str:
+    import hashlib
+    import hmac
+    import json
+
+    payload = {"version": int(data.get("version") or 1), "lanes": lanes}
+    msg = b"nk-lane-registry-v1:" + json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return hmac.new(kb, msg, hashlib.sha256).hexdigest()
+
+
+def _inline_lane_record_authorizes(rec: Any, cid: str) -> bool:
+    import time
+
+    if not isinstance(rec, dict) or rec.get("active") is not True:
         return False
+    exp = rec.get("expires_at")
+    if exp is None or isinstance(exp, bool) or not isinstance(exp, (int, float)) or float(exp) <= time.time():
+        return False
+    return cid == rec.get("owner_cid") or cid in (rec.get("authorized_cids") or ())
+
+
+def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
+    import hmac
+
+    if not (_is_valid_inline_cid(cid) and not cid.lower().startswith("default_") and _is_valid_inline_cid(lane_id)):
+        return False
+    paths = _inline_resolve_lane_paths(ws_abs)
+    if paths is None:
+        return False
+    reg_p, key_p = paths
     reg_ex, data = _inline_read_dict_file(reg_p)
-    lanes = data.get("lanes") if (reg_ex and isinstance(data, dict)) else None
-    sig = str(data.get("registry_hmac") or "").lower() if isinstance(data, dict) else ""
+    if not reg_ex or not isinstance(data, dict):
+        return False
+    lanes = data.get("lanes")
+    sig = str(data.get("registry_hmac") or "").lower()
+    if not isinstance(lanes, dict) or len(sig) != 64:
+        return False
     try:
         with open(key_p, "rb") as kfh:
             kb = kfh.read().strip()
-        if not kb or not isinstance(lanes, dict) or len(sig) != 64:
+        if not kb or not hmac.compare_digest(_inline_compute_registry_sig(kb, data, lanes), sig):
             return False
-        payload = {"version": int(data.get("version") or 1), "lanes": lanes}
-        msg = b"nk-lane-registry-v1:" + json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
-        expected_sig = hmac.new(kb, msg, hashlib.sha256).hexdigest()
-        rec = lanes.get(lane_id) if hmac.compare_digest(expected_sig, sig) else None
-        exp = rec.get("expires_at") if (isinstance(rec, dict) and rec.get("active") is True) else None
-        if exp is None or isinstance(exp, bool) or not isinstance(exp, (int, float)) or float(exp) <= time.time():
-            return False
-        return cid == rec.get("owner_cid") or cid in (rec.get("authorized_cids") or ())
+        return _inline_lane_record_authorizes(lanes.get(lane_id), cid)
     except (OSError, ValueError, TypeError):
         return False
 
@@ -326,6 +369,21 @@ _NON_ACTIVE_INLINE_Q_STATUSES = frozenset((
 _NON_QUEUE_META_NAMES = frozenset(("queue_archives", "STOP_QUEUE", "night_orchestrator.pid"))
 
 
+def _inline_qdir_entry_busy(ent: Any, cid: str, depth: int) -> bool:
+    nm = ent.name
+    if nm in _NON_QUEUE_META_NAMES or nm.lower().startswith("morning_report_"):
+        return False
+    if ent.is_dir(follow_symlinks=False):
+        return depth == 0 and _inline_qdir_busy(ent.path, cid, depth=1)
+    if not nm.endswith(".json"):
+        return True
+    ok, doc = _inline_read_dict_file(ent.path)
+    if not ok or doc is None:
+        return True
+    st = str(doc.get("status") or "").strip().upper()
+    return not st or st not in _NON_ACTIVE_INLINE_Q_STATUSES
+
+
 def _inline_qdir_busy(qd: str, cid: str, depth: int = 0) -> bool:
     if os.path.islink(qd) or not os.path.isdir(qd):
         return True
@@ -335,24 +393,7 @@ def _inline_qdir_busy(qd: str, cid: str, depth: int = 0) -> bool:
         return False
     try:
         with os.scandir(qd) as it:
-            for ent in it:
-                nm = ent.name
-                if nm in _NON_QUEUE_META_NAMES or nm.lower().startswith("morning_report_"):
-                    continue
-                if ent.is_dir(follow_symlinks=False):
-                    if depth == 0 and _inline_qdir_busy(ent.path, cid, depth=1):
-                        return True
-                    continue
-                if nm.endswith(".json"):
-                    ok, doc = _inline_read_dict_file(ent.path)
-                    if not ok or doc is None:
-                        return True
-                    st = str(doc.get("status") or "").strip().upper()
-                    if not st or st not in _NON_ACTIVE_INLINE_Q_STATUSES:
-                        return True
-                    continue
-                return True
-        return False
+            return any(_inline_qdir_entry_busy(ent, cid, depth) for ent in it)
     except OSError:
         return True
 
@@ -373,14 +414,29 @@ def _inline_stop_has_queues(hdir: str, cid: str) -> bool:
     return any(_inline_qdir_busy(qd, cid) for qd in _inline_queue_dirs() if os.path.lexists(qd))
 
 
+def _inline_env_stop_queue_present() -> bool:
+    env_q = os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip()
+    if not env_q:
+        return False
+    q_par = env_q if os.path.isdir(env_q) else os.path.dirname(env_q)
+    return bool(q_par and os.path.lexists(os.path.join(q_par, "STOP_QUEUE")))
+
+
+def _inline_active_queue_has_worker(aq_path: str, cid: str) -> bool:
+    if not cid or not os.path.lexists(aq_path):
+        return False
+    ok, doc = _inline_read_dict_file(aq_path)
+    if not ok or doc is None:
+        return True
+    st = str(doc.get("status") or "").strip().upper()
+    workers = doc.get("worker_cids")
+    return st not in _NON_ACTIVE_INLINE_Q_STATUSES and isinstance(workers, dict) and cid in workers
+
+
 def _inline_has_stop_queue_or_night(ws_root: str, cid: str) -> bool:
     """True se STOP_QUEUE o una coda notturna attiva per cid richiede routing al gate lento."""
-    if os.path.lexists(os.path.join(ws_root, "STOP_QUEUE")):
+    if os.path.lexists(os.path.join(ws_root, "STOP_QUEUE")) or _inline_env_stop_queue_present():
         return True
-    if env_q := os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip():
-        q_par = env_q if os.path.isdir(env_q) else os.path.dirname(env_q)
-        if q_par and os.path.lexists(os.path.join(q_par, "STOP_QUEUE")):
-            return True
     import hashlib
 
     h12 = hashlib.sha256(os.path.realpath(ws_root).lower().replace("/", "\\").rstrip("\\").encode("utf-8")).hexdigest()[:12]
@@ -388,15 +444,8 @@ def _inline_has_stop_queue_or_night(ws_root: str, cid: str) -> bool:
         sub = os.path.join(qd, h12)
         if os.path.lexists(os.path.join(qd, "STOP_QUEUE")) or os.path.lexists(os.path.join(sub, "STOP_QUEUE")):
             return True
-        aq = os.path.join(sub, "active_queue.json")
-        if cid and os.path.lexists(aq):
-            ok, doc = _inline_read_dict_file(aq)
-            if not ok or doc is None:
-                return True
-            st = str(doc.get("status") or "").strip().upper()
-            workers = doc.get("worker_cids")
-            if st not in _NON_ACTIVE_INLINE_Q_STATUSES and isinstance(workers, dict) and cid in workers:
-                return True
+        if _inline_active_queue_has_worker(os.path.join(sub, "active_queue.json"), cid):
+            return True
     return False
 
 

@@ -49,6 +49,14 @@ def wal_bucket_hash(workspace_root: Union[str, Path]) -> str:
     return repo_wal_bucket_hash(workspace_root)
 
 
+def _unlink_temp_best_effort(path_obj: Path) -> None:
+    try:
+        if _win_long_path(path_obj).exists():
+            _unlink_with_retry(path_obj)
+    except OSError:
+        pass
+
+
 def _prune_empty_temp_wal_bucket(w_dir: Path, temp_wal_root: Path) -> bool:
     """Rimuove un bucket WAL vuoto dentro nk_2pc_wal/ evitando di lasciare cartelle orfane."""
     if w_dir == temp_wal_root or temp_wal_root not in w_dir.parents:
@@ -107,16 +115,24 @@ class WriteAheadLogManager:
 
     _get_wal_path = get_wal_path
 
+    @staticmethod
+    def _atomic_dump_wal_record(wal_path: Path, record: Dict[str, Any]) -> None:
+        temp_wal = wal_path.with_suffix(".tmp")
+        try:
+            with open(_win_long_path(temp_wal), "w", encoding="utf-8") as f:
+                json.dump(record, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            _replace_with_retry(temp_wal, wal_path)
+        except Exception:
+            _unlink_temp_best_effort(temp_wal)
+            raise
+
     def write_wal(self, tx_id: str, target_path: Union[str, Path], staging_path: Union[str, Path], payload_sha256: str, payload_crc32: int, state: str = "PREPARED") -> Path:
-        """Scrive su disco un record WAL atomico con fsync."""
+        """Scrive su disco un record WAL atomico con fsync e cleanup temp su errore."""
         wal_path = self.get_wal_path(target_path, tx_id)
         record = {"tx_id": tx_id, "target_path": str(Path(target_path).resolve()), "staging_path": str(Path(staging_path).resolve()), "payload_sha256": payload_sha256, "payload_crc32": payload_crc32, "state": state, "timestamp_utc": time.time()}
-        temp_wal = wal_path.with_suffix(".tmp")
-        with open(_win_long_path(temp_wal), "w", encoding="utf-8") as f:
-            json.dump(record, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        _replace_with_retry(temp_wal, wal_path)
+        self._atomic_dump_wal_record(wal_path, record)
         return wal_path
 
     def update_wal_state(self, target_path: Union[str, Path], tx_id: str, state: str) -> None:
@@ -127,12 +143,7 @@ class WriteAheadLogManager:
         with open(_win_long_path(wal_path), "r", encoding="utf-8-sig") as f:
             record = json.load(f)
         record["state"], record["updated_at"] = state, time.time()
-        temp_wal = wal_path.with_suffix(".tmp")
-        with open(_win_long_path(temp_wal), "w", encoding="utf-8") as f:
-            json.dump(record, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        _replace_with_retry(temp_wal, wal_path)
+        self._atomic_dump_wal_record(wal_path, record)
 
     def purge_wal(self, target_path: Union[str, Path], tx_id: str) -> None:
         """Elimina il file WAL completato e pulisce la cartella se vuota."""
@@ -316,7 +327,7 @@ class TwoPhaseCommitEngine:
                     pass
 
     def prepare(self, target_path: Union[str, Path], content: Union[bytes, str], timeout_ms: int = 5000) -> TwoPhaseCommitPrepare:
-        """Fase 1 (Prepare): scrive il file temporaneo di staging e registra il WAL."""
+        """Fase 1 (Prepare): scrive il file temporaneo di staging e registra il WAL con cleanup su errore."""
         _consts._ensure_ipc_contracts_loaded()
         target = Path(target_path).resolve()
         _win_long_path(target.parent).mkdir(parents=True, exist_ok=True)
@@ -324,11 +335,15 @@ class TwoPhaseCommitEngine:
         sha256_hash, crc32_hash = compute_sha256(raw_bytes), compute_crc32(raw_bytes)
         tx_id = f"tx_{uuid.uuid4().hex[:12]}_{int(time.time()*1000)}"
         staging_file = target.parent / f".staging_{target.name}.{tx_id}.tmp"
-        with open(_win_long_path(staging_file), "wb") as f:
-            f.write(raw_bytes)
-            f.flush()
-            os.fsync(f.fileno())
-        self.wal.write_wal(tx_id=tx_id, target_path=target, staging_path=staging_file, payload_sha256=sha256_hash, payload_crc32=crc32_hash, state="PREPARED")
+        try:
+            with open(_win_long_path(staging_file), "wb") as f:
+                f.write(raw_bytes)
+                f.flush()
+                os.fsync(f.fileno())
+            self.wal.write_wal(tx_id=tx_id, target_path=target, staging_path=staging_file, payload_sha256=sha256_hash, payload_crc32=crc32_hash, state="PREPARED")
+        except Exception:
+            _unlink_temp_best_effort(staging_file)
+            raise
         return _consts.TwoPhaseCommitPrepare(transaction_id=tx_id, target_path=str(target), staging_path=str(staging_file), expected_sha256=sha256_hash, crc32=crc32_hash, timeout_ms=timeout_ms, timestamp_utc=time.time())
 
     def _maybe_cleanup_abandoned(self, mtx: Win32NamedMutex, target: Path) -> None:
@@ -408,6 +423,15 @@ class TwoPhaseCommitEngine:
             return self._shadow_swap_fallback(src, dst)
 
     @staticmethod
+    def _unlink_shadow_backup_best_effort(old_lp: Path) -> None:
+        if not old_lp.exists():
+            return
+        try:
+            old_lp.unlink()
+        except OSError:
+            return
+
+    @staticmethod
     def _attempt_shadow_swap_once(src_lp: Path, dst_lp: Path, shadow_lp: Path, old_lp: Path) -> bool:
         moved_to_old = False
         try:
@@ -422,8 +446,7 @@ class TwoPhaseCommitEngine:
                 os.replace(dst_lp, old_lp)
                 moved_to_old = True
             os.replace(shadow_lp, dst_lp)
-            if old_lp.exists():
-                old_lp.unlink()
+            TwoPhaseCommitEngine._unlink_shadow_backup_best_effort(old_lp)
             return True
         except Exception:
             if moved_to_old and old_lp.exists() and not dst_lp.exists():

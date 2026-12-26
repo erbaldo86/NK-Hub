@@ -154,10 +154,10 @@ def _read_anchor_tail_cid(cand: Path) -> Optional[Tuple[Optional[str], bool]]:
             return None
         with open(cand, "rb") as fh:
             fh.seek(max(0, sz - 65536))
-            lines = [ln.strip() for ln in fh.read().decode("utf-8", errors="replace").splitlines() if ln.strip()]
-        if not lines:
+            raw_lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
+        if not raw_lines:
             return None
-        rec = json.loads(lines[-1])
+        rec = json.loads(raw_lines[-1].decode("utf-8"))
         if not isinstance(rec, dict):
             return None, True
         return (str(rec.get("conversation_id") or "").strip() or None), False
@@ -299,17 +299,28 @@ def _read_transcript_handoff(transcript_path: Optional[Path], has_fb: bool) -> O
     return last_u if (has_hint or not has_fb) else None
 
 
+def _read_text_safe(path_obj: Path) -> Optional[str]:
+    try:
+        return path_obj.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 def _read_handoff_input(project_root: Path, prompt_text: Optional[str], handoff_file: Optional[Path], transcript_path: Optional[Path], hub_root: Optional[Path] = None) -> Tuple[Optional[str], str]:
     if handoff_file is not None:
         hf = Path(handoff_file)
-        return (hf.read_text(encoding="utf-8", errors="replace"), "handoff_file") if hf.is_file() else (None, "HANDOFF_FILE_NOT_FOUND")
+        if not hf.is_file():
+            return None, "HANDOFF_FILE_NOT_FOUND"
+        txt = _read_text_safe(hf)
+        return (txt, "handoff_file") if txt is not None else (None, "HANDOFF_FILE_UNREADABLE")
     if prompt_text is not None:
         return (prompt_text, "prompt_text") if prompt_text.strip() else (None, "EMPTY_PROMPT_TEXT")
     fb_existing = _find_fallback_prompt_file(project_root, hub_root)
     if (tr_u := _read_transcript_handoff(transcript_path, fb_existing is not None)) is not None:
         return tr_u, "transcript"
     if fb_existing is not None:
-        return fb_existing.read_text(encoding="utf-8", errors="replace"), "next_session_prompt"
+        txt = _read_text_safe(fb_existing)
+        return (txt, "next_session_prompt") if txt is not None else (None, "HANDOFF_FILE_UNREADABLE")
     return None, "EMPTY_OR_MISSING_HANDOFF"
 
 

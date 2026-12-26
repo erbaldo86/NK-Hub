@@ -14,6 +14,12 @@ from _internal.nk_hook_gate.constants import (
 from _internal.nk_hook_gate.shell_parser import _extract_balanced_parens, _split_top_level_args
 
 _DRIVE_ABS_RE = re.compile(r"^[a-zA-Z]:")
+_PREV_DOT_IDENT_RE = re.compile(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*\.$")
+_MODE_KW_RE = re.compile(r"^mode\s*=", re.IGNORECASE)
+_OS_WRITE_FLAGS = ("o_wronly", "o_creat", "o_rdwr", "o_trunc", "o_append")
+_OS_RDONLY_ARGS = ("0", "os.o_rdonly", "o_rdonly")
+_STD_OPEN_OWNERS = ("io", "_io", "builtins", "codecs")
+_PROMPT_ESC_HAZARD_OPS = ("(", ")", ";", "|", "&", "<", ">", "`", "$", "{", "}")
 _UNSAFE_DYN_AST_TYPES = (
     ast.Subscript, ast.IfExp, ast.Tuple, ast.List, ast.Dict, ast.Set,
     ast.Lambda, ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp,
@@ -279,54 +285,54 @@ def _scan_quotes_clean(text: str, allow_backslash_escape: bool) -> bool:
     return in_q == ""
 
 
+def _prev_dot_ident(prefix: str) -> Tuple[bool, str]:
+    """Estrae (has_dot, prev_ident_low) dal prefisso che precede una chiamata open(...)."""
+    has_dot = prefix.endswith(".")
+    if not has_dot:
+        return False, ""
+    m_prev = _PREV_DOT_IDENT_RE.search(prefix)
+    return True, (m_prev.group(1).lower() if m_prev else "")
+
+
+def _is_os_open_non_readonly(inner: str, top_args: List[str]) -> bool:
+    """True se os.open(...) usa flag di scrittura o un secondo argomento non O_RDONLY."""
+    inner_low = inner.lower()
+    if any(flag in inner_low for flag in _OS_WRITE_FLAGS):
+        return True
+    return len(top_args) >= 2 and top_args[1].strip().lower() not in _OS_RDONLY_ARGS
+
+
+def _is_open_args_non_readonly(has_dot: bool, prev_ident: str, inner: str, top_args: List[str]) -> bool:
+    """Valuta gli argomenti top-level di open(...) rispetto al chiamante (os, Path, io/builtins)."""
+    if has_dot and prev_ident == "os":
+        return _is_os_open_non_readonly(inner, top_args)
+    if has_dot and prev_ident not in _STD_OPEN_OWNERS:
+        return bool(top_args) and not _READONLY_OPEN_TAIL_RE.match(", ".join(top_args))
+    if len(top_args) >= 2:
+        return not _READONLY_OPEN_TAIL_RE.match(", ".join(top_args[1:]))
+    if len(top_args) == 1 and _MODE_KW_RE.match(top_args[0]):
+        return not _READONLY_OPEN_TAIL_RE.match(top_args[0])
+    return False
+
+
+def _is_open_match_non_readonly(cmd_str: str, match: re.Match[str]) -> bool:
+    """Verifica una singola occorrenza open(...) tramite parentesi bilanciate e coda di mutazione."""
+    bal = _extract_balanced_parens(cmd_str, match.end() - 1)
+    if bal is None:
+        return True
+    inner, after_idx = bal
+    if _CHAINED_FILE_WRITE_RE.match(cmd_str[after_idx:]):
+        return True
+    has_dot, prev_ident = _prev_dot_ident(cmd_str[: match.start()].rstrip())
+    top_args = _split_top_level_args(inner.strip()) if inner.strip() else []
+    return _is_open_args_non_readonly(has_dot, prev_ident, inner, top_args)
+
+
 def _has_non_readonly_open(cmd_str: str) -> bool:
     """Rileva chiamate open(...) con argomenti di scrittura o dinamici usando parentesi bilanciate."""
     if "open" not in cmd_str.lower():
         return False
-    for match in _OPEN_TOKEN_RE.finditer(cmd_str):
-        paren_idx = match.end() - 1
-        bal = _extract_balanced_parens(cmd_str, paren_idx)
-        if bal is None:
-            return True
-        inner, after_idx = bal
-        if _CHAINED_FILE_WRITE_RE.match(cmd_str[after_idx:]):
-            return True
-
-        prefix = cmd_str[: match.start()].rstrip()
-        has_dot = prefix.endswith(".")
-        prev_ident = ""
-        if has_dot:
-            m_prev = re.search(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*\.$", prefix)
-            if m_prev:
-                prev_ident = m_prev.group(1).lower()
-
-        top_args = _split_top_level_args(inner.strip()) if inner.strip() else []
-
-        if has_dot and prev_ident == "os":
-            inner_low = inner.lower()
-            if any(f in inner_low for f in ("o_wronly", "o_creat", "o_rdwr", "o_trunc", "o_append")):
-                return True
-            if len(top_args) >= 2 and top_args[1].strip().lower() not in ("0", "os.o_rdonly", "o_rdonly"):
-                return True
-            continue
-
-        if has_dot and prev_ident not in ("io", "_io", "builtins", "codecs"):
-            if top_args:
-                tail = ", ".join(top_args)
-                if not _READONLY_OPEN_TAIL_RE.match(tail):
-                    return True
-            continue
-
-        if len(top_args) >= 2:
-            tail = ", ".join(top_args[1:])
-            if not _READONLY_OPEN_TAIL_RE.match(tail):
-                return True
-        elif len(top_args) == 1 and re.match(
-            r"^mode\s*=", top_args[0], re.IGNORECASE
-        ):
-            if not _READONLY_OPEN_TAIL_RE.match(top_args[0]):
-                return True
-    return False
+    return any(_is_open_match_non_readonly(cmd_str, match) for match in _OPEN_TOKEN_RE.finditer(cmd_str))
 
 
 def _has_balanced_path_mutation(cmd_str: str) -> bool:
@@ -362,96 +368,109 @@ def _redact_safe_si_literals(raw_cmd: str, cand_s: str) -> str:
     return _SAFE_SI_QUOTED_ARG_RE.sub(r'\1"__SAFE_SI__"', cand_s)
 
 
-def _mask_balanced_prompt_payloads(raw_cmd: str, cand_s: str) -> str:
-    """Maschera payload testuali quotati e bilanciati di flag prompt su scripts/*.py prima dei word-check."""
+def _has_prompt_precheck_hazard(text: str) -> bool:
+    """True se il comando contiene hazard shell o wrapper codificati/annidati."""
+    return bool(
+        _PROMPT_SHELL_HAZARD_RE.search(text)
+        or _ENCODED_CMD_RE.search(text)
+        or _CMD_C_WRAPPER_RE.search(text)
+        or _PS_COMMAND_WRAPPER_RE.search(text)
+    )
+
+
+def _can_mask_prompt_payloads(raw_cmd: str, cand_s: str) -> bool:
+    """Valida precondizioni di sicurezza prima del mascheramento di flag prompt su scripts/*.py."""
     if not raw_cmd or not cand_s:
-        return cand_s
-    for text in (raw_cmd, cand_s):
-        if _PROMPT_SHELL_HAZARD_RE.search(text):
-            return cand_s
-        if _ENCODED_CMD_RE.search(text) or _CMD_C_WRAPPER_RE.search(text) or _PS_COMMAND_WRAPPER_RE.search(text):
-            return cand_s
-    if not _scan_quotes_clean(cand_s, allow_backslash_escape=True) or not _scan_quotes_clean(cand_s, allow_backslash_escape=False):
-        return cand_s
+        return False
+    if _has_prompt_precheck_hazard(raw_cmd) or _has_prompt_precheck_hazard(cand_s):
+        return False
+    if not _scan_quotes_clean(cand_s, allow_backslash_escape=True):
+        return False
+    if not _scan_quotes_clean(cand_s, allow_backslash_escape=False):
+        return False
     m_cand = _SAFE_SI_CMD_START_RE.match(cand_s)
     if not m_cand or ".." in m_cand.group(0):
-        return cand_s
-    if (m_raw := _SAFE_SI_CMD_START_RE.match(raw_cmd)) and ".." in m_raw.group(0):
-        return cand_s
+        return False
+    m_raw = _SAFE_SI_CMD_START_RE.match(raw_cmd)
+    return not (m_raw and ".." in m_raw.group(0))
 
+
+def _find_prompt_quote_end(text: str, q_start: int, q_char: str) -> int:
+    """Trova l'indice subito dopo la chiusura della stringa quotata, oppure -1 se non chiusa."""
+    idx, n = q_start + 1, len(text)
+    while idx < n:
+        ch = text[idx]
+        if q_char == '"' and ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
+            idx += 2
+            continue
+        if ch == q_char:
+            if q_char == "'" and idx + 1 < n and text[idx + 1] == "'":
+                idx += 2
+                continue
+            return idx + 1
+        idx += 1
+    return -1
+
+
+def _match_prompt_flag_span(cand_s: str, idx: int) -> Tuple[str, int, int]:
+    """Tenta il match di un flag prompt quotato a idx restituendo ('span'|'abort'|'none', start, end)."""
+    m_flag = _PROMPT_FLAG_EQ_SCAN_RE.match(cand_s, idx)
+    if not m_flag:
+        return "none", 0, 0
+    q_start = idx + len(m_flag.group(1)) + len(m_flag.group(2))
+    q_char = m_flag.group(3)
+    end_idx = _find_prompt_quote_end(cand_s, q_start, q_char)
+    if end_idx < 0 or (end_idx < len(cand_s) and not cand_s[end_idx].isspace()):
+        return "none", 0, 0
+    raw_span = cand_s[q_start:end_idx]
+    if q_char == '"' and '\\"' in raw_span and any(op in raw_span for op in _PROMPT_ESC_HAZARD_OPS):
+        return "abort", 0, 0
+    return "span", q_start, end_idx
+
+
+def _collect_prompt_mask_spans(cand_s: str) -> Optional[List[Tuple[int, int]]]:
+    """Raccoglie gli span quotati dei flag prompt da mascherare; None in caso di hazard escapato."""
     spans: List[Tuple[int, int]] = []
-    in_q = ""
-    idx = 0
-    n = len(cand_s)
+    in_q, idx, n = "", 0, len(cand_s)
     while idx < n:
         ch = cand_s[idx]
         if in_q:
-            if (
-                in_q == '"'
-                and ch == "\\"
-                and idx + 1 < n
-                and cand_s[idx + 1] in ('"', "\\")
-            ):
-                idx += 2
-                continue
-            if in_q == "'" and ch == "'" and idx + 1 < n and cand_s[idx + 1] == "'":
-                idx += 2
-                continue
-            if ch == in_q:
-                in_q = ""
-            idx += 1
+            idx, in_q = _step_in_quote(cand_s, idx, n, in_q, True)
             continue
-        if cand_s[idx] == "-":
-            can_start_flag = idx == 0 or cand_s[idx - 1].isspace()
-            if can_start_flag:
-                m_flag = _PROMPT_FLAG_EQ_SCAN_RE.match(cand_s, idx)
-                if m_flag:
-                    q_start = idx + len(m_flag.group(1)) + len(m_flag.group(2))
-                    q_char = m_flag.group(3)
-                    j = q_start + 1
-                    closed = False
-                    while j < n:
-                        c2 = cand_s[j]
-                        if (
-                            q_char == '"'
-                            and c2 == "\\"
-                            and j + 1 < n
-                            and cand_s[j + 1] in ('"', "\\")
-                        ):
-                            j += 2
-                            continue
-                        if c2 == q_char:
-                            if q_char == "'" and j + 1 < n and cand_s[j + 1] == "'":
-                                j += 2
-                                continue
-                            j += 1
-                            closed = True
-                            break
-                        j += 1
-                    if closed and (j == n or cand_s[j].isspace()):
-                        raw_span = cand_s[q_start:j]
-                        if q_char == '"' and '\\"' in raw_span and any(
-                            op in raw_span
-                            for op in ("(", ")", ";", "|", "&", "<", ">", "`", "$", "{", "}")
-                        ):
-                            return cand_s
-                        spans.append((q_start, j))
-                        idx = j
-                        continue
+        if ch == "-" and (idx == 0 or cand_s[idx - 1].isspace()):
+            status, q_start, end_idx = _match_prompt_flag_span(cand_s, idx)
+            if status == "abort":
+                return None
+            if status == "span":
+                spans.append((q_start, end_idx))
+                idx = end_idx
+                continue
         if ch in ("'", '"'):
             in_q = ch
         idx += 1
+    return spans
 
-    if not spans:
-        return cand_s
+
+def _apply_prompt_mask_spans(cand_s: str, spans: List[Tuple[int, int]]) -> str:
+    """Sostituisce gli span raccolti con il segnaposto '\"__SAFE_PROMPT__\"'."""
     out_parts: List[str] = []
     prev = 0
-    for s_idx, e_idx in spans:
-        out_parts.append(cand_s[prev:s_idx])
+    for start_idx, end_idx in spans:
+        out_parts.append(cand_s[prev:start_idx])
         out_parts.append('"__SAFE_PROMPT__"')
-        prev = e_idx
+        prev = end_idx
     out_parts.append(cand_s[prev:])
     return "".join(out_parts)
+
+
+def _mask_balanced_prompt_payloads(raw_cmd: str, cand_s: str) -> str:
+    """Maschera payload testuali quotati e bilanciati di flag prompt su scripts/*.py prima dei word-check."""
+    if not _can_mask_prompt_payloads(raw_cmd, cand_s):
+        return cand_s
+    spans = _collect_prompt_mask_spans(cand_s)
+    if not spans:
+        return cand_s
+    return _apply_prompt_mask_spans(cand_s, spans)
 
 
 def _append_opt(out: Optional[List[str]], val: str) -> None:
@@ -484,7 +503,7 @@ def _step_dq_quote(text: str, idx: int, allow_bt: bool, check_sub: bool, out: Op
         _append_opt(out, text[idx + 1])
         return idx + 2, '"', True
     if ch == "`":
-        if not allow_bt:
+        if not allow_bt or (idx + 1 < n and text[idx + 1] in ("\n", "\r")):
             return idx, '"', False
         if idx + 1 < n:
             _append_opt(out, text[idx + 1])
@@ -526,24 +545,49 @@ def _scan_safe_ro_meta(text: str, *, allow_pipe: bool = False, allow_quoted_back
     return in_q == ""
 
 
+def _is_pipe_forbidden_char(ch: str, in_q: str) -> bool:
+    """True se il carattere interrompe la pipeline RO (newline ovunque, oppure ';'/'&' fuori quote)."""
+    if ch in ("\n", "\r"):
+        return True
+    return not in_q and ch in (";", "&")
+
+
+def _step_pipe_quoted(cmd: str, idx: int, in_q: str, curr: List[str]) -> Tuple[int, str]:
+    """Avanza di un passo dentro una stringa quotata durante lo split di pipeline; idx=-1 su errore."""
+    if in_q == "'":
+        return _step_sq_quote(cmd, idx, curr)
+    nxt_idx, nxt_q, ok = _step_dq_quote(cmd, idx, True, False, curr)
+    return (nxt_idx, nxt_q) if ok else (-1, '"')
+
+
+def _flush_pipe_stage(cmd: str, idx: int, curr: List[str], stages: List[str]) -> bool:
+    """Valida '|' singolo (non '||') e accoda lo stage corrente non vuoto in stages."""
+    if idx + 1 < len(cmd) and cmd[idx + 1] == "|":
+        return False
+    seg = "".join(curr).strip()
+    if not seg:
+        return False
+    stages.append(seg)
+    curr.clear()
+    return True
+
+
 def _split_unquoted_single_pipes(cmd: str) -> Optional[List[str]]:
     """Divide una pipeline solo su '|' singolo non quotato; None se presenti '||', ';', '&&', '&' o newline."""
-    stages, curr, in_q, idx, n = [], [], "", 0, len(cmd)
+    stages: List[str] = []
+    curr: List[str] = []
+    in_q, idx, n = "", 0, len(cmd)
     while 0 <= idx < n:
         ch = cmd[idx]
-        if ch in ("\n", "\r") or (not in_q and ch in (";", "&")):
+        if _is_pipe_forbidden_char(ch, in_q):
             return None
-        if in_q == "'":
-            idx, in_q = _step_sq_quote(cmd, idx, curr)
-            continue
-        if in_q == '"':
-            idx, in_q, _ = _step_dq_quote(cmd, idx, True, False, curr)
+        if in_q:
+            idx, in_q = _step_pipe_quoted(cmd, idx, in_q, curr)
             continue
         if ch == "|":
-            if (idx + 1 < n and cmd[idx + 1] == "|") or not (seg := "".join(curr).strip()):
+            if not _flush_pipe_stage(cmd, idx, curr, stages):
                 return None
-            stages.append(seg)
-            curr, idx = [], idx + 1
+            idx += 1
             continue
         if ch in ("'", '"'):
             in_q = ch

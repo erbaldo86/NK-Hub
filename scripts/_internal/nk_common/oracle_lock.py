@@ -75,10 +75,12 @@ from _internal.nk_common.night_queue_store import (  # noqa: F401
     clear_stop_queue_sentinel,
     flush_queue_sync,
     is_stop_queue_requested,
+    list_queue_archives_safe,
     load_queue_state,
     pause_queue_compact,
     pause_queue_ls_unreachable,
     pause_queue_tier_c,
+    quarantine_corrupt_queue_file,
     read_queue_state,
     read_queue_status,
     resolve_queue_hmac_key_path,
@@ -284,13 +286,16 @@ def scan_directory_lf_hashes(target_dir: Path) -> Dict[str, str]:
     return dict(sorted(hashes.items()))
 
 
-def _acquire_lock_mutex_state(target_root: Path) -> Tuple[Optional[int], bool, Optional[str]]:
-    """Acquisisce il Named Mutex Win32 per oracle_lock.json (compatibilita nk_transcript_tools)."""
+def acquire_lock_mutex_state(target_root: Path) -> Tuple[Optional[int], bool, Optional[str]]:
+    """Acquisisce il Named Mutex Win32 per oracle_lock.json (API pubblica cross-package)."""
     if sys.platform != "win32":
         return None, True, None
     mutex_name = get_named_mutex_name(target_root.resolve(), "Local\\NK_OracleLock", chars=12)
     handle, acquired, err = create_or_open_named_mutex(mutex_name, wait_ms=5000)
     return handle, bool(acquired), err
+
+
+_acquire_lock_mutex_state = acquire_lock_mutex_state
 
 
 def _current_verify_ops() -> OracleVerifyOps:
@@ -352,6 +357,7 @@ __all__ = [
     "GOV_SEAL_SCHEMA_VERSION",
     "FailClosedNamedMutex",
     "OracleVerifyOps",
+    "acquire_lock_mutex_state",
     "advance_queue_lane",
     "archive_queue_state",
     "build_governance_manifest_dict",
@@ -370,10 +376,12 @@ __all__ = [
     "has_oracle_sibling_scope",
     "is_repo_batch_lock_held",
     "is_stop_queue_requested",
+    "list_queue_archives_safe",
     "load_queue_state",
     "pause_queue_compact",
     "pause_queue_ls_unreachable",
     "pause_queue_tier_c",
+    "quarantine_corrupt_queue_file",
     "read_queue_state",
     "read_queue_status",
     "release_win32_mutex",

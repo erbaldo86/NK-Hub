@@ -13,7 +13,7 @@ from _internal.nk_common import HALLUCINATED_SCRIPT_DENYLIST, NK_LOCK_FILENAMES
 from _internal.nk_common.io import is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import release_win32_mutex
 from _internal.nk_common.oracle_lock import (
-    _acquire_lock_mutex_state, collect_extra_governance_tcb_hashes, compute_lf_sha256, has_oracle_sibling_scope,
+    acquire_lock_mutex_state, collect_extra_governance_tcb_hashes, compute_lf_sha256, has_oracle_sibling_scope,
     sha256_eol_matches,  # noqa: F401
     verify_oracle_lock_manifest, write_governance_lock_seal, write_oracle_lock_manifest,
 )
@@ -249,6 +249,42 @@ def _flush_ste100_paragraph(
     return seg_chk
 
 
+def _check_ste100_struct_line(
+    masked: str, is_table: bool, line_idx: int, max_sentence_words: int, violations: List[str],
+) -> int:
+    checked = 0
+    dash_seen = False
+    for seg in (masked.split("|") if is_table else [masked]):
+        if not seg.strip():
+            continue
+        seg_v, seg_chk, dash_seen = _check_ste100_segment(seg, line_idx, max_sentence_words, dash_seen)
+        violations.extend(seg_v)
+        checked += seg_chk
+    return checked
+
+
+def _process_ste100_work_line(
+    work_line: str,
+    line_idx: int,
+    max_sentence_words: int,
+    para_lines: List[str],
+    para_start_line: int,
+    violations: List[str],
+) -> Tuple[int, int]:
+    stripped_work = work_line.strip()
+    if _is_ste100_skippable_line(stripped_work):
+        return _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations), para_start_line
+    masked = _mask_ste100_text(work_line)
+    is_table = "|" in masked and (stripped_work.startswith("|") or stripped_work.endswith("|"))
+    if is_table or _STE100_STRUCT_LINE_RE.match(stripped_work):
+        checked = _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
+        checked += _check_ste100_struct_line(masked, is_table, line_idx, max_sentence_words, violations)
+        return checked, para_start_line
+    next_start = line_idx if not para_lines else para_start_line
+    para_lines.append(stripped_work)
+    return 0, next_start
+
+
 def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[str, Any]:
     """Valida in modo Code-Safe la conformita ASD-STE100 su Markdown anche su paragrafi multi-riga."""
     violations: List[str] = []
@@ -261,24 +297,10 @@ def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[st
             checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
             continue
         work_line, in_html_comment = _strip_ste100_html_comments(raw_line, in_html_comment)
-        stripped_work = work_line.strip()
-        if _is_ste100_skippable_line(stripped_work):
-            checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
-            continue
-        masked = _mask_ste100_text(work_line)
-        is_table = "|" in masked and (stripped_work.startswith("|") or stripped_work.endswith("|"))
-        if is_table or _STE100_STRUCT_LINE_RE.match(stripped_work):
-            checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
-            dash_seen = False
-            for seg in (masked.split("|") if is_table else [masked]):
-                if seg.strip():
-                    seg_v, seg_chk, dash_seen = _check_ste100_segment(seg, line_idx, max_sentence_words, dash_seen)
-                    violations.extend(seg_v)
-                    checked_sentences += seg_chk
-        else:
-            if not para_lines:
-                para_start_line = line_idx
-            para_lines.append(stripped_work)
+        delta_checked, para_start_line = _process_ste100_work_line(
+            work_line, line_idx, max_sentence_words, para_lines, para_start_line, violations
+        )
+        checked_sentences += delta_checked
     checked_sentences += _flush_ste100_paragraph(para_lines, para_start_line, max_sentence_words, violations)
     return {"passed": not violations, "violations_count": len(violations), "violations": violations, "checked_sentences": checked_sentences}
 
@@ -368,7 +390,7 @@ def handle_oracle_lock(action: str, target: Path, lock_file: Path, *, manifest_o
     if is_reparse_entry(raw_target) or is_reparse_entry(raw_lock):
         return {"status": "ERROR", "passed": False, "error": "Refusing symlink/reparse oracle lock path."}, 1
     resolved_target, resolved_lock = raw_target.resolve(), raw_lock.resolve()
-    mutex_handle, acquired, lock_err = _acquire_lock_mutex_state(resolved_target)
+    mutex_handle, acquired, lock_err = acquire_lock_mutex_state(resolved_target)
     if not acquired:
         return {"status": "ERROR", "passed": False, "error": f"mutex_acquire_failed:{lock_err or 'timeout'}"}, 1
     try:
@@ -431,51 +453,86 @@ def _resolve_grounding_paths(root_dir: Path, mpath: Path, lane_id: Optional[str]
     return index_candidates, script_dirs
 
 
+def _register_grounding_script_key(
+    raw_key: str, valid_basenames: Set[str], valid_rel_paths: Set[str]
+) -> None:
+    norm_k = re.sub(r"^(?:\./)+", "", str(raw_key).strip().replace("\\", "/")).lstrip("/")
+    if not norm_k.endswith(".py"):
+        return
+    valid_basenames.add(Path(norm_k).name)
+    if norm_k.startswith("scripts/"):
+        valid_rel_paths.add(norm_k)
+    elif norm_k.startswith(("_internal/", "schemas/")) or "/" not in norm_k:
+        valid_rel_paths.add(f"scripts/{norm_k}")
+
+
+def _register_grounding_manifest(
+    mpath: Path, valid_basenames: Set[str], valid_rel_paths: Set[str]
+) -> None:
+    if not mpath.is_file():
+        return
+    try:
+        data = json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    scripts_idx = data.get("scripts_index")
+    if not isinstance(scripts_idx, dict):
+        return
+    for key in scripts_idx.keys():
+        _register_grounding_script_key(key, valid_basenames, valid_rel_paths)
+
+
+def _register_grounding_index_section(
+    sect: Any, valid_basenames: Set[str], valid_rel_paths: Set[str]
+) -> None:
+    if isinstance(sect, dict):
+        for key in sect.keys():
+            _register_grounding_script_key(key, valid_basenames, valid_rel_paths)
+    elif isinstance(sect, list):
+        for item in sect:
+            if isinstance(item, str):
+                _register_grounding_script_key(item, valid_basenames, valid_rel_paths)
+
+
+def _register_grounding_index_file(
+    idx_path: Path, valid_basenames: Set[str], valid_rel_paths: Set[str]
+) -> None:
+    if not idx_path.is_file():
+        return
+    try:
+        idata = json.loads(idx_path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(idata, dict):
+        return
+    for sect_k in ("files", "scripts_index", "internal_index", "modules"):
+        _register_grounding_index_section(idata.get(sect_k), valid_basenames, valid_rel_paths)
+    for key in idata.keys():
+        _register_grounding_script_key(key, valid_basenames, valid_rel_paths)
+
+
+def _register_grounding_script_dir(
+    sdir: Path, valid_basenames: Set[str], valid_rel_paths: Set[str]
+) -> None:
+    if not sdir.is_dir():
+        return
+    for p in sdir.rglob("*.py"):
+        if "__pycache__" not in p.parts:
+            valid_basenames.add(p.name)
+            valid_rel_paths.add(f"scripts/{p.relative_to(sdir).as_posix()}")
+
+
 def _collect_grounding_valid_scripts(root_dir: Path, mpath: Path, lane_id: Optional[str] = None) -> Tuple[Set[str], Set[str]]:
-    valid_basenames, valid_rel_paths = set(), set()
-
-    def _register_entry(raw_key: str) -> None:
-        norm_k = re.sub(r"^(?:\./)+", "", str(raw_key).strip().replace("\\", "/")).lstrip("/")
-        if not norm_k.endswith(".py"):
-            return
-        valid_basenames.add(Path(norm_k).name)
-        if norm_k.startswith("scripts/"):
-            valid_rel_paths.add(norm_k)
-        elif norm_k.startswith(("_internal/", "schemas/")) or "/" not in norm_k:
-            valid_rel_paths.add(f"scripts/{norm_k}")
-
-    if mpath.is_file():
-        try:
-            for k in json.loads(mpath.read_text(encoding="utf-8")).get("scripts_index", {}).keys():
-                _register_entry(k)
-        except Exception:
-            pass
+    valid_basenames: Set[str] = set()
+    valid_rel_paths: Set[str] = set()
+    _register_grounding_manifest(mpath, valid_basenames, valid_rel_paths)
     index_candidates, script_dirs = _resolve_grounding_paths(root_dir, mpath, lane_id=lane_id)
     for idx_path in index_candidates:
-        if not idx_path.is_file():
-            continue
-        try:
-            idata = json.loads(idx_path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if isinstance(idata, dict):
-            for sect_k in ("files", "scripts_index", "internal_index", "modules"):
-                sect = idata.get(sect_k)
-                if isinstance(sect, dict):
-                    for k in sect.keys():
-                        _register_entry(k)
-                elif isinstance(sect, list):
-                    for item in sect:
-                        if isinstance(item, str):
-                            _register_entry(item)
-            for k in idata.keys():
-                _register_entry(k)
+        _register_grounding_index_file(idx_path, valid_basenames, valid_rel_paths)
     for sdir in script_dirs:
-        if sdir.is_dir():
-            for p in sdir.rglob("*.py"):
-                if "__pycache__" not in p.parts:
-                    valid_basenames.add(p.name)
-                    valid_rel_paths.add(f"scripts/{p.relative_to(sdir).as_posix()}")
+        _register_grounding_script_dir(sdir, valid_basenames, valid_rel_paths)
     return valid_basenames, valid_rel_paths
 
 
@@ -508,20 +565,58 @@ def _collect_grounding_path_refs(
             _add_unique_ref(referenced, seen_refs, (f"scripts/{rel_part}" if has_subdir else sc_name, has_subdir))
 
 
+def _collect_grounding_table_refs(
+    line: str, valid_basenames: set[str], valid_rel_paths: set[str], denylist_set: set[str],
+    referenced: List[Tuple[str, bool]], seen_refs: set[Tuple[str, bool]],
+) -> None:
+    for m in _GROUNDING_TABLE_SCRIPT_RE.finditer(line):
+        sub_prefix, sc_name, has_sp = (m.group(1) or "").replace("\\", "/"), m.group(2), m.group(1) is not None
+        if has_sp:
+            is_miss = sc_name.lower() in denylist_set or f"scripts/{sub_prefix}{sc_name}" not in valid_rel_paths
+        else:
+            is_miss = sc_name.lower() in denylist_set or sc_name not in valid_basenames
+        if not (is_miss and _is_explicitly_negated_script_mention(line, m.start(), m.end(), sc_name)):
+            label = f"scripts/{sub_prefix}{sc_name}" if (has_sp and sub_prefix) else sc_name
+            _add_unique_ref(referenced, seen_refs, (label, has_sp))
+
+
+def _collect_grounding_denylist_refs(
+    line: str, referenced: List[Tuple[str, bool]], seen_refs: set[Tuple[str, bool]],
+) -> None:
+    for h_sc in HALLUCINATED_SCRIPT_DENYLIST:
+        for m_h in re.finditer(rf"\b{re.escape(h_sc)}\b", line, re.IGNORECASE):
+            if not _is_explicitly_negated_script_mention(line, m_h.start(), m_h.end(), h_sc):
+                _add_unique_ref(referenced, seen_refs, (h_sc, False))
+
+
 def _collect_grounding_refs_from_line(
     line: str, valid_basenames: set[str], valid_rel_paths: set[str], denylist_set: set[str],
     referenced: List[Tuple[str, bool]], seen_refs: set[Tuple[str, bool]],
 ) -> None:
     _collect_grounding_path_refs(line, valid_rel_paths, denylist_set, referenced, seen_refs)
-    for m in _GROUNDING_TABLE_SCRIPT_RE.finditer(line):
-        sub_prefix, sc_name, has_sp = (m.group(1) or "").replace("\\", "/"), m.group(2), m.group(1) is not None
-        is_miss = (sc_name.lower() in denylist_set or f"scripts/{sub_prefix}{sc_name}" not in valid_rel_paths) if has_sp else (sc_name.lower() in denylist_set or sc_name not in valid_basenames)
-        if not (is_miss and _is_explicitly_negated_script_mention(line, m.start(), m.end(), sc_name)):
-            _add_unique_ref(referenced, seen_refs, (f"scripts/{sub_prefix}{sc_name}" if (has_sp and sub_prefix) else sc_name, has_sp))
-    for h_sc in HALLUCINATED_SCRIPT_DENYLIST:
-        for m_h in re.finditer(rf"\b{re.escape(h_sc)}\b", line, re.IGNORECASE):
-            if not _is_explicitly_negated_script_mention(line, m_h.start(), m_h.end(), h_sc):
-                _add_unique_ref(referenced, seen_refs, (h_sc, False))
+    _collect_grounding_table_refs(line, valid_basenames, valid_rel_paths, denylist_set, referenced, seen_refs)
+    _collect_grounding_denylist_refs(line, referenced, seen_refs)
+
+
+def _classify_grounding_refs(
+    referenced: List[Tuple[str, bool]],
+    valid_basenames: Set[str],
+    valid_rel_paths: Set[str],
+    denylist_set: Set[str],
+) -> Tuple[List[str], List[str]]:
+    verified: List[str] = []
+    hallucinated: List[str] = []
+    for ref_label, check_rel in sorted(referenced, key=lambda item: item[0]):
+        if Path(ref_label).name.lower() in denylist_set:
+            hallucinated.append(ref_label)
+            continue
+        if check_rel:
+            norm_rel = ref_label if ref_label.startswith("scripts/") else f"scripts/{ref_label}"
+            is_valid = norm_rel in valid_rel_paths
+        else:
+            is_valid = ref_label in valid_basenames
+        (verified if is_valid else hallucinated).append(ref_label)
+    return verified, hallucinated
 
 
 def verify_report_grounding(
@@ -537,13 +632,6 @@ def verify_report_grounding(
     ib_info, referenced, seen_refs = validate_intent_brief_id(content), [], set()
     for line in content.splitlines():
         _collect_grounding_refs_from_line(line, valid_basenames, valid_rel_paths, denylist_set, referenced, seen_refs)
-    verified, hallucinated = [], []
-    for ref_label, check_rel in sorted(referenced, key=lambda item: item[0]):
-        if Path(ref_label).name.lower() in denylist_set:
-            hallucinated.append(ref_label)
-        elif check_rel:
-            (verified if (ref_label if ref_label.startswith("scripts/") else f"scripts/{ref_label}") in valid_rel_paths else hallucinated).append(ref_label)
-        else:
-            (verified if ref_label in valid_basenames else hallucinated).append(ref_label)
+    verified, hallucinated = _classify_grounding_refs(referenced, valid_basenames, valid_rel_paths, denylist_set)
     passed = len(hallucinated) == 0
     return {"passed": passed, "status": "GROUNDED" if passed else "HALLUCINATED_SCRIPTS_DETECTED", "report": str(rpath), "verified_scripts": verified, "hallucinated_scripts": hallucinated, "intent_brief_ids": ib_info["ids"], "exit_code": 0 if passed else 1}

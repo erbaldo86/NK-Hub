@@ -677,3 +677,71 @@ def test_r4_fix1_archive_tar_attached_flag_and_unzip_password_deny(tmp_path: Pat
         project_root=hub,
     )
     assert safe_unzip["decision"] == "allow"
+
+
+@pytest.mark.fast
+def test_worker_fence_posix_flags_ro_pipeline_cd_and_real_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _internal.nk_hook_gate import worker_fence_helpers as wfh
+    from _internal.nk_hook_gate import worker_fence_state as wfs
+    from _internal.nk_hook_gate import write_gate
+    from _internal.nk_hook_gate import write_gate_shell_guards as wgs
+
+    repo = tmp_path / "wf_repo"
+    (repo / ".staging" / "lanes" / "lane1" / "scripts").mkdir(parents=True)
+    doc = {"lane_id": "lane1", "mode": "lane_write", "write_allow": ["scripts/**"]}
+    for ok_cmd in (
+        "cp -p -r .staging/lanes/lane1/scripts/a.py .staging/lanes/lane1/scripts/b.py",
+        "mkdir -p -v .staging/lanes/lane1/scripts/sub",
+        "Set-Content -Path=.staging/lanes/lane1/scripts/a.py -Value hi",
+    ):
+        assert wfh.cmd_lane_write_violation(repo, doc, ok_cmd) is None, ok_cmd
+    assert (
+        wfh.cmd_lane_write_violation(
+            repo, doc, "Set-Content -Path=evil.py:.staging/lanes/lane1/scripts/x.py -Value hi"
+        )
+        == "FENCE_PATH_ESCAPE"
+    )
+
+    wf = "scripts/nk_worker_fence.py"
+    hub_root = Path(__file__).resolve().parents[1]
+    for ro_pipe in (
+        f"Get-Content {wf} | Select-Object -First 20",
+        f"Get-Content {wf} | head -n 20",
+        f"$env:PYTHONUTF8=1; python -B -u {wf} fence-status",
+    ):
+        assert wgs._check_worker_fence_cli_deny(ro_pipe, hub_root) == {}, ro_pipe
+    for bad_pipe in (
+        f"Get-Content {wf}; a=nk_worker_; b=fence; python scripts/$a$b.py",
+        f"python {wf} fence-revoke | Select-Object -First 10",
+        f"Get-Content {wf} | Select-Object -First 1 -ov f",
+        f"Get-Item {wf} \u2013ov f",
+        f"Get-Item {wf} -ev r",
+        f"Get-Item {wf} -pi f",
+        f"Select-String -Path {wf} -Pattern 'fence-revoke' | ForEach-Object {{ python $_.Path }}",
+        f"cd {tmp_path.as_posix()} && python {wf} fence-status",
+    ):
+        res = wgs._check_worker_fence_cli_deny(bad_pipe, hub_root)
+        assert res.get("reason_code") == "WORKER_FENCE_CLI_DENIED", bad_pipe
+
+    # Zero-Mock real HMAC-signed worker fence with alternate cwd preserves project_root
+    hooks_dir, esc_dir, key_p = tmp_path / "nk_hooks", tmp_path / "esc_dir", tmp_path / "wf.key"
+    hooks_dir.mkdir()
+    esc_dir.mkdir()
+    key_p.write_bytes(b"0123456789abcdef0123456789abcdef")
+    for k, v in (
+        ("NK_HOOKS_TEMP_DIR", str(hooks_dir)),
+        ("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(key_p)),
+        ("LOCALAPPDATA", str(tmp_path / "la")),
+        ("TEMP", str(tmp_path / "t")),
+        ("TMP", str(tmp_path / "t")),
+    ):
+        monkeypatch.setenv(k, v)
+    req = {"lane_id": "lane1", "mode": "lane_write", "write_allow": ["scripts/**"], "ttl_sec": 60}
+    _, rc = wfs.issue_worker_fence(repo, req, hooks_dir=hooks_dir, key_file=str(key_p), env={})
+    assert rc == 0
+    for cmd_s, exp_d in (("git status", "allow"), ("echo pwn > scratch/out.txt", "deny")):
+        inp = {"CommandLine": cmd_s, "cwd": str(esc_dir)}
+        pay = {"tool_name": "run_command", "tool_input": inp}
+        assert write_gate.evaluate_pre_tool_use(pay, project_root=repo)["decision"] == exp_d

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry
 from _internal.nk_common.lane_leases import list_active_leases
@@ -58,8 +58,10 @@ _ORIG_LIST_ACTIVE_LANES = list_active_lanes
 def _pf_mod() -> Optional[Any]:
     return sys.modules.get(f"{__package__}.preflight") if __package__ else None
 
+
 def _compute_deadline(time_budget_sec: Optional[float]) -> Optional[float]:
     return None if time_budget_sec is None else time.perf_counter() + max(0.01, float(time_budget_sec))
+
 
 def _slice_cat_deadline(total_deadline: Optional[float], rem_cats: int) -> Optional[float]:
     if total_deadline is None:
@@ -67,15 +69,19 @@ def _slice_cat_deadline(total_deadline: Optional[float], rem_cats: int) -> Optio
     now_pc = time.perf_counter()
     return now_pc + (max(0.0, total_deadline - now_pc) / max(1, rem_cats))
 
+
 def _budget_exhausted(count: int, max_items: Optional[int], deadline: Optional[float]) -> bool:
     return (max_items is not None and count >= max_items) or (deadline is not None and time.perf_counter() >= deadline)
+
 
 def _should_skip_prefix_entry(e: Any, prefix: str, skip_names: Set[str]) -> bool:
     return bool((prefix and not e.name.startswith(prefix)) or e.name.lower() in skip_names)
 
+
 def _mark_trunc(acc: Optional[List[int]], count: int = 1) -> None:
     if acc is not None:
         acc[0], acc[1] = 1, acc[1] + max(1, count)
+
 
 def _unlink_stale_diags(cands: List[Tuple[float, str, Path]], cutoff_ts: float, deadline: Optional[float]) -> List[str]:
     removed: List[str] = []
@@ -213,6 +219,18 @@ def _try_gc_single_wal_bucket(dp: Path, cutoff_ts: float, *, dry_run: bool = Fal
     return (True if dry_run else safe_remove_dir(dp)) if eligible else False
 
 
+def _eligible_wal_bucket_path(e: os.DirEntry[str], protected: Set[str], cutoff_ts: float) -> Optional[Path]:
+    low_name = e.name.lower()
+    if low_name == "quarantine" or low_name in protected:
+        return None
+    dp = Path(e.path)
+    if not e.is_dir(follow_symlinks=False) or is_reparse_entry(dp):
+        return None
+    if float(e.stat(follow_symlinks=False).st_mtime) > cutoff_ts:
+        return None
+    return dp
+
+
 def _gc_stale_temp_wal_buckets(
     tmp_root: Path, cutoff_ts: float, protected: Set[str], max_items: int,
     deadline: Optional[float] = None, trunc_acc: Optional[List[int]] = None, dry_run: bool = False,
@@ -227,12 +245,7 @@ def _gc_stale_temp_wal_buckets(
                 if _budget_exhausted(0, None, deadline):
                     _mark_trunc(trunc_acc)
                     break
-                dp = Path(e.path)
-                if e.name.lower() == "quarantine" or e.name.lower() in protected:
-                    continue
-                if not e.is_dir(follow_symlinks=False) or is_reparse_entry(dp):
-                    continue
-                if float(e.stat(follow_symlinks=False).st_mtime) > cutoff_ts:
+                if (dp := _eligible_wal_bucket_path(e, protected, cutoff_ts)) is None:
                     continue
                 if len(removed) >= max_items:
                     _mark_trunc(trunc_acc)
@@ -246,6 +259,19 @@ def _gc_stale_temp_wal_buckets(
 
 def _select_flat_remove_fn(dry_run: bool) -> Any:
     return (lambda _p: True) if dry_run else safe_remove_file
+
+
+def _eligible_flat_file_path(
+    e: os.DirEntry[str], keep_low: Tuple[str, ...], cutoff_ts: float, predicate: Any,
+) -> Optional[Path]:
+    ep = Path(e.path)
+    if not e.is_file(follow_symlinks=False) or is_reparse_entry(ep):
+        return None
+    if keep_low and e.name.lower().startswith(keep_low):
+        return None
+    mtime = float(e.stat(follow_symlinks=False).st_mtime)
+    should_rm = predicate(ep, e.name, mtime) if predicate is not None else (mtime <= cutoff_ts)
+    return ep if should_rm else None
 
 
 def _gc_stale_flat_files(
@@ -263,14 +289,7 @@ def _gc_stale_flat_files(
                 if _budget_exhausted(0, None, deadline):
                     _mark_trunc(trunc_acc)
                     break
-                ep = Path(e.path)
-                if not e.is_file(follow_symlinks=False) or is_reparse_entry(ep):
-                    continue
-                if keep_low and e.name.lower().startswith(keep_low):
-                    continue
-                mtime = float(e.stat(follow_symlinks=False).st_mtime)
-                should_rm = predicate(ep, e.name, mtime) if predicate is not None else (mtime <= cutoff_ts)
-                if not should_rm:
+                if (ep := _eligible_flat_file_path(e, keep_low, cutoff_ts, predicate)) is None:
                     continue
                 if len(removed) >= max_items:
                     _mark_trunc(trunc_acc)
@@ -320,6 +339,33 @@ def _gc_hooks_dir(
     )
 
 
+def _classify_tmp_root_dir(
+    e: os.DirEntry[str],
+    cutoff_ts: float,
+    jrn_cands: List[Tuple[Path, str, float]],
+    sb_cands: List[Tuple[Path, str, float]],
+    orphan_buckets: Dict[str, List[Tuple[Path, str, float]]],
+) -> None:
+    if not e.name.startswith("nk_") or e.name.lower() in _ACTIVE_PROTECTED_TEMP_DIRS:
+        return
+    dp = Path(e.path)
+    if is_reparse_entry(dp) or not e.is_dir(follow_symlinks=False):
+        return
+    mtime = float(e.stat(follow_symlinks=False).st_mtime)
+    if e.name.startswith("nk_2pc_journal_"):
+        if _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, True):
+            jrn_cands.append((dp, e.name, mtime))
+        return
+    if mtime > cutoff_ts:
+        return
+    if e.name.startswith("nk_sandbox_"):
+        sb_cands.append((dp, e.name, mtime))
+        return
+    pfx = next((p for p in _SORTED_ORPHAN_PREFIXES if e.name.startswith(p)), None)
+    if pfx is not None:
+        orphan_buckets.setdefault(pfx, []).append((dp, e.name, mtime))
+
+
 def _scan_tmp_root_once(
     tmp_root: Path, cutoff_ts: float, deadline: Optional[float], trunc_acc: Optional[List[int]] = None,
 ) -> Tuple[List[Tuple[Path, str, float]], List[Tuple[Path, str, float]], Dict[str, List[Tuple[Path, str, float]]]]:
@@ -334,21 +380,7 @@ def _scan_tmp_root_once(
                 if _budget_exhausted(0, None, deadline):
                     _mark_trunc(trunc_acc)
                     break
-                if not e.name.startswith("nk_") or e.name.lower() in _ACTIVE_PROTECTED_TEMP_DIRS:
-                    continue
-                dp = Path(e.path)
-                if is_reparse_entry(dp) or not e.is_dir(follow_symlinks=False):
-                    continue
-                mtime = float(e.stat(follow_symlinks=False).st_mtime)
-                if e.name.startswith("nk_2pc_journal_"):
-                    if _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, True):
-                        jrn_cands.append((dp, e.name, mtime))
-                elif e.name.startswith("nk_sandbox_") and mtime <= cutoff_ts:
-                    sb_cands.append((dp, e.name, mtime))
-                elif mtime <= cutoff_ts:
-                    pfx = next((p for p in _SORTED_ORPHAN_PREFIXES if e.name.startswith(p)), None)
-                    if pfx is not None:
-                        orphan_buckets.setdefault(pfx, []).append((dp, e.name, mtime))
+                _classify_tmp_root_dir(e, cutoff_ts, jrn_cands, sb_cands, orphan_buckets)
     except OSError:
         return jrn_cands, sb_cands, orphan_buckets
     return jrn_cands, sb_cands, orphan_buckets
@@ -376,6 +408,7 @@ def _collect_sub_orphan_cands(
         pass
     return out
 
+
 def _round_robin_remove_cands(
     buckets: Iterable[List[Tuple[Path, str, float]]], cutoff_ts: float, max_items: int,
     deadline: Optional[float], trunc_acc: Optional[List[int]] = None, dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
@@ -396,6 +429,7 @@ def _round_robin_remove_cands(
         queues = next_queues
     return removed
 
+
 def _drain_cand_list(
     cands: List[Tuple[Path, str, float]], cutoff_ts: float, max_items: int,
     deadline: Optional[float], remove_empty: bool = False, trunc_acc: Optional[List[int]] = None, dry_run: bool = False, skipped_locked: Optional[List[str]] = None,
@@ -409,6 +443,7 @@ def _drain_cand_list(
             removed.append(label)
     return removed
 
+
 def _gc_extra_orphan_temp_dirs(
     tmp_root: Path, cutoff_ts: float, protected: Set[str], max_items: int, deadline: Optional[float] = None, dry_run: bool = False,
 ) -> List[str]:
@@ -417,6 +452,7 @@ def _gc_extra_orphan_temp_dirs(
     can_c = _collect_sub_orphan_cands(tmp_root / "nk_canary_preswap", "nk_canary_preswap", cutoff_ts, set(), deadline)
     queues = [orphan_buckets[p] for p in _SORTED_ORPHAN_PREFIXES if p in orphan_buckets] + [rsi_c, can_c]
     return _round_robin_remove_cands(queues, cutoff_ts, max_items, deadline, dry_run=dry_run)
+
 
 def _gc_extended_temp_dirs(
     tmp_root: Path, active_h12: str, cutoff_ts: float, protected: Set[str], max_items: int,
@@ -441,6 +477,7 @@ def _read_periodic_stamp_data(stamp: Path) -> Optional[Dict[str, Any]]:
     except (OSError, ValueError):
         return None
 
+
 def _read_periodic_stamp_elapsed(stamp: Path, interval_sec: float) -> Optional[float]:
     if not stamp.is_file():
         return None
@@ -458,13 +495,16 @@ def _read_periodic_stamp_elapsed(stamp: Path, interval_sec: float) -> Optional[f
     stamp_ts = float(ts_val) if (abs(mtime - now_ts) > 3600.0 and isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool) and float(ts_val) > 0.0) else mtime
     return eff_interval if (now_ts - stamp_ts) < eff_interval else None
 
+
 def is_periodic_temp_gc_due(stamp_dir: Path, *, interval_sec: float = _PERIODIC_TEMP_GC_INTERVAL_SEC) -> bool:
     """True se lo stamp periodico del TEMP GC e assente o scaduto."""
     return _read_periodic_stamp_elapsed(Path(stamp_dir) / _PERIODIC_TEMP_GC_STAMP, interval_sec) is None
 
+
 def _extract_nonneg_int(prev: Optional[Dict[str, Any]], key: str) -> int:
     raw = prev.get(key, 0) if prev else 0
     return int(raw) if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else 0
+
 
 def _build_periodic_gc_stamp_payload(res: Dict[str, Any], interval_sec: float, prev_partial: int = 0) -> Dict[str, Any]:
     """Costruisce il payload JSON dello stamp adattivo post-GC con backoff esponenziale su PARTIAL_BACKLOG."""
@@ -479,6 +519,7 @@ def _build_periodic_gc_stamp_payload(res: Dict[str, Any], interval_sec: float, p
         "remaining_backlog": int(res.get("remaining_backlog", 0)), "diag_cursor": int(res.get("diag_cursor", 0)),
         "consecutive_partial": consec_partial,
     }
+
 
 def maybe_run_periodic_temp_gc(
     workspace_root: Path, stamp_dir: Path, *, interval_sec: float = _PERIODIC_TEMP_GC_INTERVAL_SEC,
@@ -507,6 +548,7 @@ def maybe_run_periodic_temp_gc(
     except OSError:
         return None
 
+
 def _collect_protected_hashes(ws_res: Path, time_budget_sec: Optional[float] = None, *, dry_run: bool = False) -> Tuple[str, Set[str]]:
     active_h12 = repo_path_hash12(ws_res)
     protected: Set[str] = {active_h12.lower()}
@@ -520,11 +562,22 @@ def _collect_protected_hashes(ws_res: Path, time_budget_sec: Optional[float] = N
         pass
     return active_h12, protected
 
+
 def _build_bootstrap_keep(active_h12: str, protected: Set[str]) -> Tuple[str, ...]:
     items = [f"session_bootstrap_state_{active_h12}", f".bootstrap_fast_cache_{active_h12}", _PERIODIC_TEMP_GC_STAMP]
     for h12 in sorted(protected):
         items.extend((f"session_bootstrap_state_{h12}", f".bootstrap_fast_cache_{h12}"))
     return tuple(dict.fromkeys(items))
+
+
+def _filter_remaining_top_queues(
+    top_queues: List[List[Tuple[Path, str, float]]],
+    extra_rm: Sequence[str],
+    skipped_locked: Optional[Sequence[str]],
+) -> List[List[Tuple[Path, str, float]]]:
+    skip_set = set(extra_rm) | set(skipped_locked or ())
+    return [q for q in ([item for item in pq if item[1] not in skip_set] for pq in top_queues) if q]
+
 
 def _run_orphan_categories(
     tmp_root: Path, cutoff_ts: float, protected: Set[str], cap: int, total_dl: Optional[float],
@@ -539,8 +592,7 @@ def _run_orphan_categories(
     top_queues = [orphan_buckets[p] for p in _SORTED_ORPHAN_PREFIXES if p in orphan_buckets]
     top_acc = [0, 0]
     extra_rm = _round_robin_remove_cands(top_queues, cutoff_ts, top_quota, dl_4, trunc_acc=top_acc, dry_run=dry_run, skipped_locked=skipped_locked)
-    rm_set = set(extra_rm)
-    rem_top = [q for q in ([item for item in pq if item[1] not in rm_set] for pq in top_queues) if q]
+    rem_top = _filter_remaining_top_queues(top_queues, extra_rm, skipped_locked)
     dl_5 = _slice_cat_deadline(total_dl, 4)
     rsi_c = _collect_sub_orphan_cands(tmp_root / "nk_tensor_rsi", "nk_tensor_rsi", cutoff_ts, protected, dl_5, trunc_acc)
     can_c = _collect_sub_orphan_cands(tmp_root / "nk_canary_preswap", "nk_canary_preswap", cutoff_ts, set(), dl_5, trunc_acc)

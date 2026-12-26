@@ -389,15 +389,20 @@ def _build_handoff_adr_passive_context(proj_res: Path) -> str:
     return _adr_eng.sanitize_adr_for_prompt(redacted)
 
 
-def _load_latest_handoff_json(proj_res: Path) -> Dict[str, Any]:
+def _inspect_latest_handoff_json(proj_res: Path) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Legge session_handoff_latest.json segnalando corruzione senza sovrascrivere il file."""
     latest_p = proj_res / "nk_tracking" / "handoff" / "session_handoff_latest.json"
     if not latest_p.is_file():
-        return {}
+        return {}, None
     try:
         loaded = json.loads(latest_p.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
+        return (loaded, None) if isinstance(loaded, dict) else ({}, "CORRUPTED")
     except (OSError, ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
-        return {}
+        return {}, "CORRUPTED"
+
+
+def _load_latest_handoff_json(proj_res: Path) -> Dict[str, Any]:
+    return _inspect_latest_handoff_json(proj_res)[0]
 
 
 def _norm_target_repos(target_repo_ids: Optional[Sequence[str]], proj_name: str) -> List[str]:
@@ -428,9 +433,12 @@ def serialize_handoff_v2(hub_root: Path, project_root: Path, mode: str = "PASSIV
     snaps, scan_redactions, ignored_non_nk = _scan_ecosystem_snapshots_detailed(hub_res, proj_res, bool(ecosystem_scan), cid, eff_targets, transcript_path)
     primary_snap = next((s for s in snaps if Path(s["repo_root"]).resolve() == proj_res), snaps[0])
     proj_state_sha, proj_dirty = str(primary_snap["state_sha256"]), bool(primary_snap["staging_dirty"])
-    turn_val, turn_phase, milestone_val = _resolve_turn_and_milestone(proj_res, cid, norm_mode, proj_state_sha, primary_snap, _load_latest_handoff_json(proj_res), milestone_id, explicit_turn)
+    latest_data, latest_err = _inspect_latest_handoff_json(proj_res)
+    turn_val, turn_phase, milestone_val = _resolve_turn_and_milestone(proj_res, cid, norm_mode, proj_state_sha, primary_snap, latest_data, milestone_id, explicit_turn)
     eff_brief_id, ib_path_str, ib_sha_str, norm_reqs = _resolve_brief_and_requirements(proj_res, active_brief_id, cid, proj_state_sha, requirements, prompt_text, milestone_val, mode=norm_mode)
     payload_dict, manifest_dict, pending_actions, last_summary, diff_redactions, failed_checks = _build_handoff_payload_and_manifest(hub_res, proj_res, cid, norm_mode, turn_phase, milestone_val, snaps, ignored_non_nk, eff_brief_id, eff_targets, norm_reqs)
+    if latest_err:
+        failed_checks.append(f"LATEST_HANDOFF_{latest_err}:{proj_res.name}")
     hub_norm, proj_norm = str(hub_res).replace("\\", "/"), str(proj_res).replace("\\", "/")
     raw_env: Dict[str, Any] = {
         "schema_version": "2.0.0", "handoff_id": f"HO-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{proj_state_sha[:8].upper()}", "manifest": manifest_dict, "payload": payload_dict,

@@ -104,19 +104,23 @@ def _collect_repo_files(repo_root: Path, overlay_ctx: Optional[Tuple[Path, Path,
     return files
 
 
+def _normalize_py_item_rel(py_path: Path, root_res: Path) -> str:
+    p_res = Path(py_path).resolve()
+    rel = p_res.relative_to(root_res).as_posix() if p_res.is_relative_to(root_res) else p_res.name
+    if rel.startswith(".staging/lanes/"):
+        parts = rel.split("/", 3)
+        return parts[3] if len(parts) == 4 else rel
+    if rel.startswith(".staging/"):
+        return rel[len(".staging/"):]
+    return rel
+
+
 def _build_py_map(repo_root: Path, files_map: Dict[str, Tuple[Path, Optional[str]]], py_items: Optional[Sequence[Tuple[Path, str, str]]]) -> Dict[str, str]:
     py_texts: Dict[str, str] = {}
     if py_items is not None:
         root_res = Path(repo_root).resolve()
         for py_path, _pre, code in py_items:
-            p_res = Path(py_path).resolve()
-            rel = p_res.relative_to(root_res).as_posix() if p_res.is_relative_to(root_res) else p_res.name
-            if rel.startswith(".staging/lanes/"):
-                parts = rel.split("/", 3)
-                rel = parts[3] if len(parts) == 4 else rel
-            elif rel.startswith(".staging/"):
-                rel = rel[len(".staging/"):]
-            py_texts[rel] = code
+            py_texts[_normalize_py_item_rel(py_path, root_res)] = code
     for rel, (fp, _) in files_map.items():
         if rel.endswith(".py") and rel not in py_texts:
             py_texts[rel] = fp.read_text(encoding="utf-8-sig", errors="replace")
@@ -170,6 +174,23 @@ def _is_type_checking_guard(test: ast.AST) -> bool:
     return False
 
 
+_COMPOUND_CYCLE_NODES = (ast.If, ast.Try, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)
+
+
+def _child_cycle_stmts(node: ast.AST) -> List[ast.AST]:
+    if isinstance(node, ast.ClassDef):
+        return list(node.body)
+    if not isinstance(node, _COMPOUND_CYCLE_NODES):
+        return []
+    children: List[ast.AST] = []
+    for attr in ("body", "orelse", "finalbody"):
+        if sub := getattr(node, attr, None):
+            children.extend(sub)
+    for handler in getattr(node, "handlers", ()) or ():
+        children.extend(handler.body)
+    return children
+
+
 def _iter_cycle_ast_nodes(tree: ast.AST) -> List[ast.AST]:
     out: List[ast.AST] = []
     stack: List[ast.AST] = list(getattr(tree, "body", ()))
@@ -181,14 +202,7 @@ def _iter_cycle_ast_nodes(tree: ast.AST) -> List[ast.AST]:
             stack.extend(node.orelse)
             continue
         out.append(node)
-        if isinstance(node, ast.ClassDef):
-            stack.extend(node.body)
-        elif isinstance(node, (ast.If, ast.Try, ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
-            for attr in ("body", "orelse", "finalbody"):
-                if sub := getattr(node, attr, None):
-                    stack.extend(sub)
-            for h in getattr(node, "handlers", ()) or ():
-                stack.extend(h.body)
+        stack.extend(_child_cycle_stmts(node))
     return out
 
 
@@ -303,41 +317,71 @@ def _rel_to_mod_candidates(rel: str) -> List[str]:
     return sorted(cands)
 
 
-def _has_import_cycle(graph: Dict[str, Set[str]]) -> Optional[str]:
-    color: Dict[str, int] = {}
-    for start in sorted(graph):
-        if color.get(start, 0) != 0:
-            continue
-        stack: List[Tuple[str, bool]] = [(start, False)]
-        while stack:
-            u, done = stack.pop()
-            if done:
-                color[u] = 2
-            elif color.get(u, 0) == 0:
-                color[u] = 1
-                stack.append((u, True))
-                for v in sorted(graph[u]):
-                    if color.get(v, 0) == 1:
-                        return f"{u} -> {v}"
-                    if color.get(v, 0) == 0:
-                        stack.append((v, False))
+def _visit_cycle_neighbors(
+    u: str, graph: Dict[str, Set[str]], color: Dict[str, int], stack: List[Tuple[str, bool]]
+) -> Optional[str]:
+    for v in sorted(graph[u]):
+        st_v = color.get(v, 0)
+        if st_v == 1:
+            return f"{u} -> {v}"
+        if st_v == 0:
+            stack.append((v, False))
     return None
 
 
-def _check_forbid_import_cycle(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
-    if (scope_g := _safe_rel_posix(inv.get("scope_glob") or "scripts/**")) is None:
-        return [_inv_err(adr_id, "forbid_import_cycle invalido")]
-    scoped = {rel: code for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_g)}
+def _dfs_import_cycle_from(start: str, graph: Dict[str, Set[str]], color: Dict[str, int]) -> Optional[str]:
+    stack: List[Tuple[str, bool]] = [(start, False)]
+    while stack:
+        u, done = stack.pop()
+        if done:
+            color[u] = 2
+            continue
+        if color.get(u, 0) != 0:
+            continue
+        color[u] = 1
+        stack.append((u, True))
+        if (cyc := _visit_cycle_neighbors(u, graph, color, stack)) is not None:
+            return cyc
+    return None
+
+
+def _has_import_cycle(graph: Dict[str, Set[str]]) -> Optional[str]:
+    color: Dict[str, int] = {}
+    for start in sorted(graph):
+        if color.get(start, 0) == 0 and (cyc := _dfs_import_cycle_from(start, graph, color)) is not None:
+            return cyc
+    return None
+
+
+def _add_tree_import_edges(
+    rel: str, tree: ast.AST, mod_to_rel: Dict[str, str], graph: Dict[str, Set[str]]
+) -> None:
+    for _ln, names in _iter_tree_imports(tree, rel=rel, top_level_only=True):
+        graph[rel].update(tgt for n in names if (tgt := mod_to_rel.get(n)) and tgt != rel)
+
+
+def _build_import_cycle_graph(
+    adr_id: str, scoped: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]]
+) -> Tuple[Dict[str, Set[str]], List[Dict[str, Any]]]:
     mod_to_rel: Dict[str, str] = {m: rel for rel in scoped for m in _rel_to_mod_candidates(rel)}
     graph: Dict[str, Set[str]] = {rel: set() for rel in scoped}
     syn_errs: List[Dict[str, Any]] = []
     for rel, code in scoped.items():
         tree, syn_err = _parse_py_entry(code, rel, ast_cache)
         if syn_err is not None or tree is None:
-            syn_errs.append(_inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import_cycle: {syn_err.msg if syn_err else 'parse'}", file_path=rel, line=int(getattr(syn_err, "lineno", None) or 1)))
+            msg = syn_err.msg if syn_err else "parse"
+            ln = int(getattr(syn_err, "lineno", None) or 1)
+            syn_errs.append(_inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import_cycle: {msg}", file_path=rel, line=ln))
             continue
-        for _ln, names in _iter_tree_imports(tree, rel=rel, top_level_only=True):
-            graph[rel].update(tgt for n in names if (tgt := mod_to_rel.get(n)) and tgt != rel)
+        _add_tree_import_edges(rel, tree, mod_to_rel, graph)
+    return graph, syn_errs
+
+
+def _check_forbid_import_cycle(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
+    if (scope_g := _safe_rel_posix(inv.get("scope_glob") or "scripts/**")) is None:
+        return [_inv_err(adr_id, "forbid_import_cycle invalido")]
+    scoped = {rel: code for rel, code in sorted(py_texts.items()) if _glob_match(rel, scope_g)}
+    graph, syn_errs = _build_import_cycle_graph(adr_id, scoped, ast_cache)
     if syn_errs:
         return syn_errs
     cyc = _has_import_cycle(graph)
@@ -352,6 +396,38 @@ def _check_forbid_layer_dep(adr_id: str, inv: Mapping[str, Any], py_texts: Dict[
     return _check_forbid_import(adr_id, {"module": to_mod, "scope_glob": from_g}, py_texts, ast_cache)
 
 
+def _extract_assign_exported_names(names_t: Sequence[str], value: Optional[ast.AST]) -> Set[str]:
+    extra: Set[str] = set()
+    if "_LAZY_EXPORT_MAP" in names_t and isinstance(value, ast.Dict):
+        extra.update(k.value for k in value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+    if "__all__" in names_t and isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        extra.update(e.value for e in value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+    return extra
+
+
+def _collect_stmt_symbols(node: ast.AST) -> Set[str]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, ast.Import):
+        return {a.asname or a.name.split(".", 1)[0] for a in node.names}
+    if isinstance(node, ast.ImportFrom):
+        return {a.asname or a.name for a in node.names if a.name != "*"}
+    if isinstance(node, ast.Assign):
+        names_t = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        return set(names_t) | _extract_assign_exported_names(names_t, node.value)
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        tid = node.target.id
+        return {tid} | _extract_assign_exported_names((tid,), node.value)
+    return set()
+
+
+def _collect_module_top_symbols(tree: ast.AST) -> Set[str]:
+    found: Set[str] = set()
+    for node in getattr(tree, "body", ()):
+        found.update(_collect_stmt_symbols(node))
+    return found
+
+
 def _check_require_symbol(adr_id: str, inv: Mapping[str, Any], files_map: Dict[str, Tuple[Path, Optional[str]]], py_texts: Dict[str, str], ast_cache: Optional[Dict[str, _AstCacheEntry]] = None) -> List[Dict[str, Any]]:
     req, sym = _safe_rel_posix(inv.get("path")), str(inv.get("symbol") or "").strip()
     if req is None or not sym:
@@ -362,27 +438,7 @@ def _check_require_symbol(adr_id: str, inv: Mapping[str, Any], files_map: Dict[s
     tree, syn_err = _parse_py_entry(code, req, ast_cache)
     if syn_err is not None or tree is None:
         return [_inv_err(adr_id, f"SyntaxError in require_symbol '{sym}'", file_path=req)]
-    found: Set[str] = set()
-    for node in getattr(tree, "body", ()):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            found.add(node.name)
-        elif isinstance(node, ast.Import):
-            found.update(a.asname or a.name.split(".", 1)[0] for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            found.update(a.asname or a.name for a in node.names if a.name != "*")
-        elif isinstance(node, ast.Assign):
-            names_t = [t.id for t in node.targets if isinstance(t, ast.Name)]
-            found.update(names_t)
-            if "_LAZY_EXPORT_MAP" in names_t and isinstance(node.value, ast.Dict):
-                found.update(k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
-            if "__all__" in names_t and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
-                found.update(e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            found.add(node.target.id)
-            if node.target.id == "_LAZY_EXPORT_MAP" and isinstance(node.value, ast.Dict):
-                found.update(k.value for k in node.value.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
-            if node.target.id == "__all__" and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
-                found.update(e.value for e in node.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str))
+    found = _collect_module_top_symbols(tree)
     return [] if sym in found else [_inv_err(adr_id, f"simbolo '{sym}' mancante in '{req}'", file_path=req)]
 
 
@@ -416,6 +472,35 @@ def _check_single_invariant(
     return handlers[itype]() if itype in handlers else [_inv_err(adr_id, f"invariante non supportato '{itype}'")]
 
 
+def _check_missing_decisions_error(
+    root_p: Path, dec_rel: str, overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]]
+) -> List[Dict[str, Any]]:
+    deleted_norm = {n.lower() for x in (overlay_ctx[2] if overlay_ctx else ()) if (n := _safe_rel_posix(x))}
+    prod_dec = root_p / "DECISIONS.md"
+    stg_dec = (overlay_ctx[1] / "DECISIONS.md") if overlay_ctx else None
+    is_reparse = (os.path.lexists(prod_dec) and _is_reparse_or_link(prod_dec)) or (
+        stg_dec is not None and os.path.lexists(stg_dec) and _is_reparse_or_link(stg_dec)
+    )
+    is_hub_sovereign = (root_p / ".agents" / "skills").is_dir() and (root_p / "scripts" / "adr_engine.py").is_file()
+    if "decisions.md" not in deleted_norm and not is_reparse and not is_hub_sovereign:
+        return []
+    reason = "reparse/symlink" if is_reparse else ("cancellato nel manifest" if "decisions.md" in deleted_norm else "mancante su HUB_SOVEREIGN")
+    return [{"rule_id": "ADR-CHAIN-MISSING", "file_path": dec_rel, "line_number": 1, "severity": "HIGH", "message": f"DECISIONS.md {reason}."}]
+
+
+def _select_active_adrs(
+    entries: Sequence[Dict[str, Any]], require_invariants_after_id: int
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    superseded = {sid for e in entries if e["status"] == "ACCEPTED" for sid in e["supersedes_list"]}
+    accepted = [e for e in entries if e["status"] == "ACCEPTED" and e["adr_id"] not in superseded]
+    empty_new = [
+        _inv_err(e["adr_id"], "ADR ACCEPTED con invariants: [] non consentito; sposta note in nk_genome/PATCH_NOTES.md", line=e["start_line"])
+        for e in accepted
+        if not e["invariants"] and _adr_numeric_id(e["adr_id"]) > require_invariants_after_id
+    ]
+    return [e for e in accepted if e["invariants"]], empty_new
+
+
 def evaluate_adr_invariants(
     repo_root: Union[str, Path], *, py_items: Optional[Sequence[Tuple[Path, str, str]]] = None,
     overlay_ctx: Optional[Tuple[Path, Path, Sequence[str]]] = None, require_invariants_after_id: int = 40,
@@ -424,28 +509,21 @@ def evaluate_adr_invariants(
     root_p = Path(repo_root)
     dec_text, dec_rel = _read_effective_decisions(root_p, overlay_ctx=overlay_ctx)
     if dec_text is None:
-        deleted_norm = {n.lower() for x in (overlay_ctx[2] if overlay_ctx else ()) if (n := _safe_rel_posix(x))}
-        prod_dec = root_p / "DECISIONS.md"
-        stg_dec = (overlay_ctx[1] / "DECISIONS.md") if overlay_ctx else None
-        is_reparse = (os.path.lexists(prod_dec) and _is_reparse_or_link(prod_dec)) or (stg_dec is not None and os.path.lexists(stg_dec) and _is_reparse_or_link(stg_dec))
-        is_hub_sovereign = (root_p / ".agents" / "skills").is_dir() and (root_p / "scripts" / "adr_engine.py").is_file()
-        if "decisions.md" in deleted_norm or is_reparse or is_hub_sovereign:
-            reason = "reparse/symlink" if is_reparse else ("cancellato nel manifest" if "decisions.md" in deleted_norm else "mancante su HUB_SOVEREIGN")
-            return [{"rule_id": "ADR-CHAIN-MISSING", "file_path": dec_rel, "line_number": 1, "severity": "HIGH", "message": f"DECISIONS.md {reason}."}]
-        return []
+        return _check_missing_decisions_error(root_p, dec_rel, overlay_ctx)
     chain = verify_decisions_chain(dec_text)
     if not chain["valid"]:
         return [{"rule_id": "ADR-CHAIN-INVALID", "file_path": dec_rel, "line_number": 1, "severity": "HIGH", "message": err} for err in chain["errors"]]
-    superseded = {sid for e in chain["entries"] if e["status"] == "ACCEPTED" for sid in e["supersedes_list"]}
-    accepted = [e for e in chain["entries"] if e["status"] == "ACCEPTED" and e["adr_id"] not in superseded]
-    empty_new = [_inv_err(e["adr_id"], "ADR ACCEPTED con invariants: [] non consentito; sposta note in nk_genome/PATCH_NOTES.md", line=e["start_line"]) for e in accepted if not e["invariants"] and _adr_numeric_id(e["adr_id"]) > require_invariants_after_id]
-    active = [e for e in accepted if e["invariants"]]
+    active, empty_new = _select_active_adrs(chain["entries"], require_invariants_after_id)
     if not active and not empty_new:
         return []
-    files_map = _collect_repo_files(Path(repo_root), overlay_ctx=overlay_ctx)
-    py_texts = _build_py_map(Path(repo_root), files_map, py_items)
+    files_map = _collect_repo_files(root_p, overlay_ctx=overlay_ctx)
+    py_texts = _build_py_map(root_p, files_map, py_items)
     ast_cache: Dict[str, _AstCacheEntry] = {}
-    return list(empty_new) + [err for ent in active for inv in ent["invariants"] for err in _check_single_invariant(ent["adr_id"], inv, files_map, py_texts, ast_cache)]
+    out = list(empty_new)
+    for ent in active:
+        for inv in ent["invariants"]:
+            out.extend(_check_single_invariant(ent["adr_id"], inv, files_map, py_texts, ast_cache))
+    return out
 
 
 def __getattr__(name: str) -> Any:

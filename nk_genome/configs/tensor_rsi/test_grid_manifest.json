@@ -61,7 +61,8 @@
         "tests/test_platform_runner_fast.py",
         "tests/test_temp_gc_budget_fast.py",
         "tests/test_temp_hygiene_fast.py",
-        "tests/test_dag_layer_scc_and_stores_fast.py"
+        "tests/test_dag_layer_scc_and_stores_fast.py",
+        "tests/test_complexity_core_burn_fast.py"
       ],
       "integration_files": [
         "tests/test_integration_e2e.py"
@@ -84,7 +85,8 @@
         "tests/test_adr_engine_fast.py",
         "tests/test_tensor_rsi_fast.py",
         "tests/test_win32_2pc_locks_fast.py",
-        "tests/test_win32_2pc_preswap_gates_fast.py"
+        "tests/test_win32_2pc_preswap_gates_fast.py",
+        "tests/test_fault_isolation_hub_fast.py"
       ],
       "integration_files": [],
       "stress_files": [
@@ -110,7 +112,8 @@
         "tests/test_triad_purity.py",
         "tests/test_hook_gate_ast_split_fast.py",
         "tests/test_hook_gate_core_split_fast.py",
-        "tests/test_hook_gate_shell_split_fast.py"
+        "tests/test_hook_gate_shell_split_fast.py",
+        "tests/test_hook_gate_complexity_fast.py"
       ],
       "integration_files": [],
       "stress_files": [],
@@ -202,7 +205,8 @@
         "tests/test_janitor_cli_fast.py",
         "tests/test_janitor_gc_fast.py",
         "tests/test_session_handoff_memory_fast.py",
-        "tests/test_janitor_and_ratchet_split_fast.py"
+        "tests/test_janitor_and_ratchet_split_fast.py",
+        "tests/test_handoff_verify_complexity_fast.py"
       ],
       "integration_files": [],
       "stress_files": [],

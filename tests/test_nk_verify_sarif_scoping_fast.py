@@ -273,3 +273,53 @@ def test_sarif_scoping_pure_stdlib_isolated_import() -> None:
         check=False,
     )
     assert proc.returncode == 0 and proc.stdout.strip() == "SARIF_SCOPING_STDLIB_OK", proc.stderr
+
+
+@pytest.mark.fast
+def test_sarif_parsers_mixed_out_of_scope_and_corrupt_stays_unverified(tmp_path: Path) -> None:
+    """Scoped rc=1 output with valid out-of-scope dict + corrupt row never flips to PASS."""
+    from types import SimpleNamespace
+
+    from _internal.nk_verify_engine import sarif_parsers as sp
+
+    ruff_mix = '[{"code":"E1","filename":"other.py","location":{"row":1},"message":"m"},"bad"]'
+    bandit_mix = '{"results":[{"test_id":"B1","filename":"other.py","line_number":1},"bad"]}'
+    gitleaks_mix = '[{"RuleID":"R1","File":"other.py","StartLine":1},"bad"]'
+    pip_mix = '{"dependencies":[{"name":"p","vulns":[{"id":"V1"},"bad"]}]}'
+    eslint_mix = '[{"filePath":"other.js","messages":[{"ruleId":"r","line":1,"severity":2},"bad"]}]'
+    for fn, payload in (
+        (sp._parse_ruff, ruff_mix),
+        (sp._parse_bandit, bandit_mix),
+        (sp._parse_gitleaks, gitleaks_mix),
+        (sp._parse_pip_audit, pip_mix),
+        (sp._parse_eslint, eslint_mix),
+    ):
+        assert fn(1, payload, tmp_path) == ("UNVERIFIED", [])
+
+    st_scoped, items_scoped = sn._run_cli_tool(
+        "ruff",
+        ["ruff"],
+        tmp_path,
+        which_fn=lambda _t: "ruff",
+        allowed_rel_filter={"target.py"},
+        run_sub_fn=lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout=ruff_mix, stderr=""),
+    )
+    assert (st_scoped, items_scoped) == ("UNVERIFIED", [])
+
+
+@pytest.mark.fast
+def test_sarif_parsers_sn_attr_respects_direct_parser_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Direct monkeypatches on sarif_parsers are not shadowed by loaded sarif_normalizer."""
+    from _internal.nk_verify_engine import sarif_parsers as sp
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["httpx"]\n', encoding="utf-8"
+    )
+    (tmp_path / "nk_tracking").mkdir()
+    (tmp_path / "nk_tracking" / "oracle_lock.json").write_text('{"files":{}}', encoding="utf-8")
+    monkeypatch.setattr(sp, "_pyproject_has_deps", lambda _p: False)
+    monkeypatch.setattr(sp, "is_reparse_entry", lambda _p: True)
+    assert sp._has_py_deps_manifest(tmp_path) is False
+    assert sp._read_lock_files_map(tmp_path, "nk_tracking/oracle_lock.json") is None

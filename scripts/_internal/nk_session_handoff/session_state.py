@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import importlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -88,7 +89,12 @@ def _parent_attr(name: str, local_val: Any, orig_val: Any) -> Any:
 
 
 def _is_num(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except OverflowError:
+        return False
 
 
 def _extract_pass_rate_from_baseline(metrics: Dict[str, Any], data: Dict[str, Any]) -> float:
@@ -290,16 +296,13 @@ def _add_valid_cid(raw: Any, out: Set[str]) -> bool:
     return False
 
 
-def _extract_cids_from_orch_node(node: Any, out: Set[str], depth: int = 0) -> None:
-    if depth > 6 or node is None:
-        return
-    if isinstance(node, list):
-        for item in node:
-            if not _add_valid_cid(item, out) and isinstance(item, (dict, list)):
-                _extract_cids_from_orch_node(item, out, depth + 1)
-        return
-    if not isinstance(node, dict):
-        return
+def _extract_cids_from_orch_list(items: List[Any], out: Set[str], depth: int) -> None:
+    for item in items:
+        if not _add_valid_cid(item, out) and isinstance(item, (dict, list)):
+            _extract_cids_from_orch_node(item, out, depth + 1)
+
+
+def _extract_cids_from_orch_dict(node: Dict[str, Any], out: Set[str], depth: int) -> None:
     status = str(node.get("status") or "").strip().upper()
     if node.get("active") is False or status in _INACTIVE_TREE_STATUSES:
         return
@@ -308,6 +311,15 @@ def _extract_cids_from_orch_node(node: Any, out: Set[str], depth: int = 0) -> No
     for lkey in _ORCH_LIST_KEYS:
         if lkey in node:
             _extract_cids_from_orch_node(node.get(lkey), out, depth + 1)
+
+
+def _extract_cids_from_orch_node(node: Any, out: Set[str], depth: int = 0) -> None:
+    if depth > 6 or node is None:
+        return
+    if isinstance(node, list):
+        _extract_cids_from_orch_list(node, out, depth)
+    elif isinstance(node, dict):
+        _extract_cids_from_orch_dict(node, out, depth)
 
 
 def _iter_orch_tree_files(resolved_root: Path) -> List[Path]:
@@ -452,6 +464,70 @@ def _write_handoff_memo_locked(cache_file: Path, disk_memo: Dict[str, List[Any]]
         return False
 
 
+def _match_disk_memo_digest(dh: Any, mtime_ns: int, fsize: int) -> Optional[str]:
+    if isinstance(dh, list) and len(dh) == 3 and dh[0] == mtime_ns and dh[1] == fsize and isinstance(dh[2], str):
+        return dh[2]
+    return None
+
+
+def _resolve_workspace_file_sha(
+    entry: os.DirEntry[str], rel_file: str, now_ns: int, disk_memo: Dict[str, List[Any]],
+) -> Tuple[str, bool]:
+    st = entry.stat(follow_symlinks=False)
+    mtime_ns, fsize, abs_key = st.st_mtime_ns, st.st_size, entry.path
+    is_settled = (now_ns - mtime_ns) > 2_000_000_000
+    with _FILE_HASH_LOCK:
+        memo_hit = _FILE_HASH_MEMO.get(abs_key)
+    if is_settled and memo_hit is not None and memo_hit[0] == mtime_ns and memo_hit[1] == fsize:
+        return memo_hit[2], False
+    if is_settled and (disk_sha := _match_disk_memo_digest(disk_memo.get(rel_file), mtime_ns, fsize)) is not None:
+        with _FILE_HASH_LOCK:
+            _FILE_HASH_MEMO[abs_key] = (mtime_ns, fsize, disk_sha)
+        return disk_sha, False
+    digest = hashlib.sha256(Path(abs_key).read_bytes()).hexdigest()
+    with _FILE_HASH_LOCK:
+        _FILE_HASH_MEMO[abs_key] = (mtime_ns, fsize, digest)
+    disk_memo[rel_file] = [mtime_ns, fsize, digest]
+    return digest, True
+
+
+def _process_workspace_state_entry(
+    entry: os.DirEntry[str], rel_dir: str, skip_prefixes: Tuple[str, ...], now_ns: int,
+    stack: List[Tuple[Path, str]], files_map: Dict[str, str], disk_memo: Dict[str, List[Any]],
+) -> bool:
+    name = entry.name
+    sub_rel = f"{rel_dir}/{name}" if rel_dir else name
+    if entry.is_dir(follow_symlinks=False):
+        if name not in _EXCLUDED_STATE_DIRS and sub_rel not in _SKIP_STATE_REL_DIRS and not sub_rel.startswith(skip_prefixes):
+            stack.append((Path(entry.path), sub_rel))
+        return False
+    if not entry.is_file(follow_symlinks=False) or name in _EXCLUDED_STATE_FILENAMES:
+        return False
+    if sub_rel in _SKIP_STATE_REL_FILES or sub_rel.startswith(skip_prefixes):
+        return False
+    digest, dirty = _resolve_workspace_file_sha(entry, sub_rel, now_ns, disk_memo)
+    files_map[sub_rel] = digest
+    return dirty
+
+
+def _scan_workspace_dir_state(
+    cur_dir: Path, rel_dir: str, skip_prefixes: Tuple[str, ...], now_ns: int,
+    stack: List[Tuple[Path, str]], files_map: Dict[str, str], disk_memo: Dict[str, List[Any]],
+) -> bool:
+    try:
+        entries = list(os.scandir(cur_dir))
+    except OSError:
+        return False
+    dirty = False
+    for entry in entries:
+        try:
+            if _process_workspace_state_entry(entry, rel_dir, skip_prefixes, now_ns, stack, files_map, disk_memo):
+                dirty = True
+        except OSError:
+            continue
+    return dirty
+
+
 def _compute_workspace_state_sha256(root: Path) -> str:
     """Calcola l'hash SHA-256 deterministico dello stato dei file."""
     resolved = root.resolve()
@@ -462,47 +538,11 @@ def _compute_workspace_state_sha256(root: Path) -> str:
     files_map: Dict[str, str] = {}
     memo_dirty, now_ns = False, time.time_ns()
     stack: List[Tuple[Path, str]] = [(resolved, "")]
-    skip_dirs, skip_files = _SKIP_STATE_REL_DIRS, _SKIP_STATE_REL_FILES
-    skip_prefixes = tuple(f"{d}/" for d in skip_dirs)
+    skip_prefixes = tuple(f"{d}/" for d in _SKIP_STATE_REL_DIRS)
     while stack:
         cur_dir, rel_dir = stack.pop()
-        try:
-            entries = list(os.scandir(cur_dir))
-        except OSError:
-            continue
-        for entry in entries:
-            name = entry.name
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    if name not in _EXCLUDED_STATE_DIRS:
-                        sub_rel = f"{rel_dir}/{name}" if rel_dir else name
-                        if sub_rel not in skip_dirs and not sub_rel.startswith(skip_prefixes):
-                            stack.append((Path(entry.path), sub_rel))
-                elif entry.is_file(follow_symlinks=False) and name not in _EXCLUDED_STATE_FILENAMES:
-                    rel_file = f"{rel_dir}/{name}" if rel_dir else name
-                    if rel_file in skip_files or rel_file.startswith(skip_prefixes):
-                        continue
-                    st = entry.stat(follow_symlinks=False)
-                    mtime_ns, fsize, abs_key = st.st_mtime_ns, st.st_size, entry.path
-                    is_settled = (now_ns - mtime_ns) > 2_000_000_000
-                    with _FILE_HASH_LOCK:
-                        memo_hit = _FILE_HASH_MEMO.get(abs_key)
-                    if is_settled and memo_hit is not None and memo_hit[0] == mtime_ns and memo_hit[1] == fsize:
-                        files_map[rel_file] = memo_hit[2]
-                        continue
-                    dh = disk_memo.get(rel_file)
-                    if is_settled and isinstance(dh, list) and len(dh) == 3 and dh[0] == mtime_ns and dh[1] == fsize and isinstance(dh[2], str):
-                        with _FILE_HASH_LOCK:
-                            _FILE_HASH_MEMO[abs_key] = (mtime_ns, fsize, dh[2])
-                        files_map[rel_file] = dh[2]
-                        continue
-                    digest = hashlib.sha256(Path(abs_key).read_bytes()).hexdigest()
-                    with _FILE_HASH_LOCK:
-                        _FILE_HASH_MEMO[abs_key] = (mtime_ns, fsize, digest)
-                    disk_memo[rel_file] = [mtime_ns, fsize, digest]
-                    memo_dirty, files_map[rel_file] = True, digest
-            except OSError:
-                continue
+        if _scan_workspace_dir_state(cur_dir, rel_dir, skip_prefixes, now_ns, stack, files_map, disk_memo):
+            memo_dirty = True
     if memo_dirty and len(files_map) >= 16:
         _write_handoff_memo_locked(cache_file, disk_memo)
     return hashlib.sha256(json.dumps(files_map, sort_keys=True).encode("utf-8")).hexdigest()
@@ -554,43 +594,77 @@ def _check_git_dirty_fast(repo_dir: Path, git_exe: str, stash_output_dir: Option
                 with open(stash_patch, "w", encoding="utf-8") as patch_f:
                     sp_mod.call([git_exe, "-C", str(repo_dir), "diff"], stdout=patch_f, stderr=sp_mod.DEVNULL, env=git_env, timeout=15.0)
             return True, stash_patch
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError):
+        return _has_dirty_staging_inprocess(repo_dir), None
     return _has_dirty_staging_inprocess(repo_dir), None
+
+
+def _is_nonbool_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _build_pytest_artifact_candidates(repo_res: Path, sess_dir: Optional[Path]) -> Tuple[List[Path], Set[Path]]:
+    cands: List[Path] = [sess_dir / n for n in ("pytest_iso_last.json", "pytest_result.json", "live_pytest_result.json")] if sess_dir is not None else []
+    diag_env = os.environ.get("NK_DIAGNOSTICS_DIR", "").strip()
+    diag_dir = Path(diag_env) if diag_env else (Path(tempfile.gettempdir()) / "nk_diagnostics")
+    diag_repo_last = diag_dir / f"pytest_iso_last_{repo_path_hash12(repo_res)}.json"
+    diag_last = diag_dir / "pytest_iso_last.json"
+    cands.extend([repo_res / "nk_tracking" / "diagnostics" / "pytest_iso_last.json", diag_repo_last, diag_last])
+    return cands, {diag_repo_last, diag_last}
+
+
+def _extract_passing_pytest_count(data: Any, repo_name: str) -> Optional[int]:
+    if not isinstance(data, dict):
+        return None
+    if data.get("mirror_dir") and Path(str(data["mirror_dir"])).name != repo_name:
+        return None
+    rc, passed = data.get("exit_code"), data.get("passed")
+    ok = (
+        _is_nonbool_int(rc) and rc == 0 and _is_nonbool_int(passed) and passed > 0
+        and data.get("failed", 0) == 0 and data.get("errors", 0) == 0 and data.get("success") is True
+    )
+    return int(passed) if ok else None
+
+
+def _try_read_live_pytest_artifact(cand: Path, is_diag_shared: bool, sess_start_ns: int, repo_name: str) -> Optional[int]:
+    try:
+        if not cand.is_file():
+            return None
+        if is_diag_shared and (sess_start_ns <= 0 or cand.stat().st_mtime_ns < sess_start_ns):
+            return None
+        return _extract_passing_pytest_count(json.loads(cand.read_text(encoding="utf-8")), repo_name)
+    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+        return None
+
+
+def _read_disk_baseline_fallback(repo_res: Path) -> Optional[Tuple[int, float]]:
+    for b_cand in (repo_res / ".staging" / "nk_tracking" / "quality_baseline.json", repo_res / "nk_tracking" / "quality_baseline.json"):
+        try:
+            if not b_cand.is_file():
+                continue
+            b_data = json.loads(b_cand.read_text(encoding="utf-8"))
+            if isinstance(b_data, dict):
+                tot_i, pass_f = _extract_baseline_pair(b_data)
+                if tot_i is not None:
+                    return tot_i, pass_f
+        except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError):
+            continue
+    return None
 
 
 def resolve_baseline_verification_source(repo_root: Path, conversation_id: str, session_start_ns: int = 0) -> Tuple[int, float, bool, str]:
     """Verifica evidenza pytest live scoped per repository/sessione o baseline su disco."""
     from _internal.nk_session_handoff.ecosystem_scanner import _read_fastguard_session_start_ns
+
     repo_res, cid_s = Path(repo_root).resolve(), str(conversation_id or "").strip()
     sess_dir = resolve_session_tracking_dir(repo_res, cid_s)
-    sess_start_ns = session_start_ns if (isinstance(session_start_ns, int) and not isinstance(session_start_ns, bool) and session_start_ns > 0) else 0
+    sess_start_ns = session_start_ns if (_is_nonbool_int(session_start_ns) and session_start_ns > 0) else 0
     if sess_start_ns <= 0 and cid_s:
         sess_start_ns = _read_fastguard_session_start_ns(repo_res, cid_s)
-    cands: List[Path] = [sess_dir / n for n in ("pytest_iso_last.json", "pytest_result.json", "live_pytest_result.json")] if sess_dir is not None else []
-    diag_env = os.environ.get("NK_DIAGNOSTICS_DIR", "").strip()
-    diag_dir = Path(diag_env) if diag_env else (Path(tempfile.gettempdir()) / "nk_diagnostics")
-    diag_repo_last, diag_last = diag_dir / f"pytest_iso_last_{repo_path_hash12(repo_res)}.json", diag_dir / "pytest_iso_last.json"
-    cands.extend([repo_res / "nk_tracking" / "diagnostics" / "pytest_iso_last.json", diag_repo_last, diag_last])
+    cands, shared_set = _build_pytest_artifact_candidates(repo_res, sess_dir)
     for cand in cands:
-        try:
-            is_diag_shared = cand in (diag_repo_last, diag_last)
-            if not cand.is_file() or (is_diag_shared and (sess_start_ns <= 0 or cand.stat().st_mtime_ns < sess_start_ns)):
-                continue
-            data = json.loads(cand.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or (data.get("mirror_dir") and Path(str(data["mirror_dir"])).name != repo_res.name):
-                continue
-            rc, passed = data.get("exit_code"), data.get("passed")
-            if isinstance(rc, int) and not isinstance(rc, bool) and rc == 0 and isinstance(passed, int) and not isinstance(passed, bool) and passed > 0 and data.get("failed", 0) == 0 and data.get("errors", 0) == 0 and data.get("success") is True:
-                return passed, 100.0, True, "LIVE_PYTEST_ARTIFACT"
-        except Exception:
-            continue
-    for b_cand in (repo_res / ".staging" / "nk_tracking" / "quality_baseline.json", repo_res / "nk_tracking" / "quality_baseline.json"):
-        try:
-            if b_cand.is_file() and isinstance(b_data := json.loads(b_cand.read_text(encoding="utf-8")), dict):
-                tot_i, pass_f = _extract_baseline_pair(b_data)
-                if tot_i is not None:
-                    return tot_i, pass_f, False, "DISK_BASELINE_UNVERIFIED_IN_SESSION"
-        except Exception:
-            continue
+        if (passed := _try_read_live_pytest_artifact(cand, cand in shared_set, sess_start_ns, repo_res.name)) is not None:
+            return passed, 100.0, True, "LIVE_PYTEST_ARTIFACT"
+    if (disk_pair := _read_disk_baseline_fallback(repo_res)) is not None:
+        return disk_pair[0], disk_pair[1], False, "DISK_BASELINE_UNVERIFIED_IN_SESSION"
     return 0, 0.0, False, "FALLBACK_UNVERIFIED"

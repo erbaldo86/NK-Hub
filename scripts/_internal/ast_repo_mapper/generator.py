@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass, field
 import hashlib
 import os
 import stat
@@ -24,7 +25,6 @@ from _internal.ast_repo_mapper import (
 )
 from _internal.ast_repo_mapper.ranking_and_slicing import (
     PersonalizedPageRank,
-    ResilientParser,
     _can_reuse_repo_map_cache,
     _resolve_disk_cache_target,
     link_cross_file_calls_impl,
@@ -35,6 +35,7 @@ from _internal.ast_repo_mapper.ranking_and_slicing import (
 )
 from _internal.ast_repo_mapper.symbol_extractor import (
     PolyglotExtractor,
+    ResilientParser,
     SymbolExtractor,
 )
 from _internal.nk_common.io import is_reparse_entry
@@ -53,6 +54,19 @@ except ImportError:  # pragma: no cover
     from _internal.nk_common.catalog import group_lazy_exports_by_module, resolve_dotted_module_file
 
 RACY_MTIME_WINDOW_NS = 2_000_000_000
+
+
+@dataclass
+class _FacadeCollectCtx:
+    """Contesto condiviso per la raccolta ricorsiva dei re-export _internal.* di una facade."""
+
+    roots: List[Path]
+    facade_rel_str: str
+    nodes: Dict[str, SymbolNode]
+    edges: List[SymbolEdge]
+    scope_calls: Dict[str, Set[str]]
+    dep_stamps: Dict[str, Tuple[int, int, str]]
+    visited: Set[Tuple[Path, Tuple[str, ...]]] = field(default_factory=set)
 
 
 def read_and_stamp_file(path: Path) -> Tuple[str, Tuple[int, int, str]]:
@@ -153,11 +167,10 @@ def _is_internal_mod_name(mod_name: Optional[str]) -> bool:
 
 
 def _resolve_and_parse_internal_subfile(
-    mod_name: str, wanted_names: Optional[Set[str]], roots: List[Path], facade_rel_str: str,
-    visited: Set[Tuple[Path, Tuple[str, ...]]], dep_stamps: Dict[str, Tuple[int, int, str]],
+    mod_name: str, wanted_names: Optional[Set[str]], ctx: _FacadeCollectCtx
 ) -> Optional[Tuple[Path, ast.AST, List[str]]]:
     """Risolve, marca e analizza in AST un sottomodulo _internal non ancora visitato."""
-    sub_file = _resolve_internal_file(mod_name, roots)
+    sub_file = _resolve_internal_file(mod_name, ctx.roots)
     if sub_file is None:
         return None
     try:
@@ -166,11 +179,11 @@ def _resolve_and_parse_internal_subfile(
     except OSError:
         return None
     visit_key = (resolved_sub, tuple(sorted(wanted_names)) if wanted_names is not None else ("*",))
-    if visit_key in visited:
+    if visit_key in ctx.visited:
         return None
-    visited.add(visit_key)
-    dep_stamps[str(sub_file)] = stamp
-    sub_tree, _ = ResilientParser.parse_safe(sub_content, filename=facade_rel_str)
+    ctx.visited.add(visit_key)
+    ctx.dep_stamps[str(sub_file)] = stamp
+    sub_tree, _ = ResilientParser.parse_safe(sub_content, filename=ctx.facade_rel_str)
     return (sub_file, sub_tree, sub_content.splitlines(keepends=True)) if sub_tree else None
 
 
@@ -193,19 +206,26 @@ def _collect_kept_symbol_ids(sub_ext: SymbolExtractor, wanted_names: Optional[Se
     return kept_ids, kept_top_names
 
 
-def _merge_kept_sub_graph(
-    sub_ext: SymbolExtractor, kept_ids: Set[str], collected_nodes: Dict[str, SymbolNode],
-    collected_edges: List[SymbolEdge], collected_calls: Dict[str, Set[str]],
-) -> None:
+def _merge_kept_sub_graph(sub_ext: SymbolExtractor, kept_ids: Set[str], ctx: _FacadeCollectCtx) -> None:
     """Unisce nodi, archi e chiamate filtrati nel grafo aggregato della facade."""
     for nid in kept_ids:
-        collected_nodes.setdefault(nid, sub_ext.graph.nodes[nid])
+        ctx.nodes.setdefault(nid, sub_ext.graph.nodes[nid])
     for edge in sub_ext.graph.edges:
         if edge.source_id in kept_ids and edge.target_id in kept_ids:
-            collected_edges.append(edge)
+            ctx.edges.append(edge)
     for sc_id, sc_vals in sub_ext.scope_calls.items():
         if sc_id in kept_ids:
-            collected_calls.setdefault(sc_id, set()).update(sc_vals)
+            ctx.scope_calls.setdefault(sc_id, set()).update(sc_vals)
+
+
+def _resolve_importfrom_wanted(
+    stmt: ast.ImportFrom, remaining: Optional[Set[str]]
+) -> Tuple[bool, Set[str]]:
+    if any(a.name == "*" for a in stmt.names):
+        return True, (remaining if remaining is not None else set())
+    names = {a.name for a in stmt.names}
+    sub_wanted = names if remaining is None else (names & remaining)
+    return (True, sub_wanted) if sub_wanted else (False, set())
 
 
 def _pending_importfrom_targets(
@@ -219,14 +239,9 @@ def _pending_importfrom_targets(
         tgt_mod = _resolve_relative_module(mod_name, stmt.module, stmt.level, sub_file)
         if not _is_internal_mod_name(tgt_mod):
             continue
-        if any(a.name == "*" for a in stmt.names):
-            sub_wanted = remaining
-        else:
-            names = {a.name for a in stmt.names}
-            sub_wanted = names if remaining is None else (names & remaining)
-            if not sub_wanted:
-                continue
-        pending.append((tgt_mod, sub_wanted if sub_wanted is not None else set()))
+        keep, sub_wanted = _resolve_importfrom_wanted(stmt, remaining)
+        if keep:
+            pending.append((tgt_mod, sub_wanted))
     return pending
 
 
@@ -250,56 +265,36 @@ def _pending_lazy_targets(
 
 
 def _collect_from_internal_module(
-    mod_name: str, wanted_names: Optional[Set[str]], roots: List[Path], facade_rel_str: str,
-    visited: Set[Tuple[Path, Tuple[str, ...]]], collected_nodes: Dict[str, SymbolNode],
-    collected_edges: List[SymbolEdge], collected_calls: Dict[str, Set[str]],
-    dep_stamps: Dict[str, Tuple[int, int, str]],
+    mod_name: str, wanted_names: Optional[Set[str]], ctx: _FacadeCollectCtx
 ) -> None:
     """Estrae simboli esportati da un modulo _internal mantenendo module_path della facade."""
-    parsed = _resolve_and_parse_internal_subfile(
-        mod_name, wanted_names, roots, facade_rel_str, visited, dep_stamps
-    )
+    parsed = _resolve_and_parse_internal_subfile(mod_name, wanted_names, ctx)
     if parsed is None:
         return
     sub_file, sub_tree, sub_lines = parsed
-    sub_ext = SymbolExtractor(module_path=facade_rel_str, source_lines=sub_lines)
+    sub_ext = SymbolExtractor(module_path=ctx.facade_rel_str, source_lines=sub_lines)
     sub_ext.visit(sub_tree)
 
     kept_ids, kept_top_names = _collect_kept_symbol_ids(sub_ext, wanted_names)
-    _merge_kept_sub_graph(sub_ext, kept_ids, collected_nodes, collected_edges, collected_calls)
+    _merge_kept_sub_graph(sub_ext, kept_ids, ctx)
 
     remaining = None if wanted_names is None else (wanted_names - kept_top_names)
     if (remaining is None or remaining) and isinstance(sub_tree, ast.Module):
         pending_targets = _pending_importfrom_targets(sub_tree, mod_name, sub_file, remaining)
         pending_targets.extend(_pending_lazy_targets(sub_tree, mod_name, sub_file, remaining))
         for tgt_mod, target_wanted in pending_targets:
-            _collect_from_internal_module(
-                mod_name=tgt_mod, wanted_names=target_wanted or remaining, roots=roots,
-                facade_rel_str=facade_rel_str, visited=visited, collected_nodes=collected_nodes,
-                collected_edges=collected_edges, collected_calls=collected_calls, dep_stamps=dep_stamps,
-            )
+            _collect_from_internal_module(tgt_mod, target_wanted or remaining, ctx)
 
 
-def _collect_facade_reexports(
-    tree: ast.Module, file_path: Path, rel_str: str, root_dir: Optional[Path],
-    nodes_map: Dict[str, SymbolNode], edges_list: List[SymbolEdge],
-    scope_calls_map: Dict[str, Set[str]], dep_stamps: Dict[str, Tuple[int, int, str]],
-    *, lane_id: Optional[str] = None,
-) -> None:
+def _collect_facade_reexports(tree: ast.Module, ctx: _FacadeCollectCtx) -> None:
     """Raccoglie i simboli re-esportati da _internal.* per uno script facade canonico."""
-    roots = _candidate_scripts_roots(file_path, root_dir, lane_id=lane_id)
-    visited: Set[Tuple[Path, Tuple[str, ...]]] = set()
     for stmt in tree.body:
         if isinstance(stmt, ast.ImportFrom) and _is_internal_mod_name(stmt.module):
             wanted = None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
-            _collect_from_internal_module(
-                stmt.module or "", wanted, roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
-            )
+            _collect_from_internal_module(stmt.module or "", wanted, ctx)
     for mod_name, lazy_names in group_lazy_exports_by_module(tree).items():
         if _is_internal_mod_name(mod_name):
-            _collect_from_internal_module(
-                mod_name, set(lazy_names), roots, rel_str, visited, nodes_map, edges_list, scope_calls_map, dep_stamps
-            )
+            _collect_from_internal_module(mod_name, set(lazy_names), ctx)
 
 
 def extract_python_module_symbols(
@@ -324,9 +319,15 @@ def extract_python_module_symbols(
 
     is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in ("scripts", "schemas")
     if is_canonical_script and isinstance(tree, ast.Module):
-        _collect_facade_reexports(
-            tree, file_path, rel_str, root_dir, nodes_map, edges_list, scope_calls_map, dep_stamps, lane_id=lane_id,
+        ctx = _FacadeCollectCtx(
+            roots=_candidate_scripts_roots(file_path, root_dir, lane_id=lane_id),
+            facade_rel_str=rel_str,
+            nodes=nodes_map,
+            edges=edges_list,
+            scope_calls=scope_calls_map,
+            dep_stamps=dep_stamps,
         )
+        _collect_facade_reexports(tree, ctx)
 
     deps_meta = [[p, m, s, h] for p, (m, s, h) in sorted(dep_stamps.items())]
     return list(nodes_map.values()), edges_list, scope_calls_map, deps_meta
@@ -361,43 +362,74 @@ _STAGING_OVERLAY_SUBDIRS: Tuple[str, ...] = (
 )
 
 
+def _record_supported_file(
+    p: Path,
+    rel_base: Path,
+    excluded_dirs: Set[str],
+    supported_exts: Set[str],
+    file_map: Dict[str, Path],
+    *,
+    require_is_file: bool = False,
+) -> None:
+    if is_reparse_entry(p) or p.suffix.lower() not in supported_exts:
+        return
+    if require_is_file and not p.is_file():
+        return
+    try:
+        rel_path = p.relative_to(rel_base)
+    except ValueError:
+        return
+    if not any(part in excluded_dirs for part in rel_path.parts):
+        file_map[str(rel_path).replace("\\", "/")] = p
+
+
+def _scan_supported_tree(
+    scan_root: Path,
+    rel_base: Path,
+    excluded_dirs: Set[str],
+    supported_exts: Set[str],
+    file_map: Dict[str, Path],
+    *,
+    require_is_file: bool = False,
+) -> None:
+    for dirpath, dirnames, filenames in os.walk(scan_root, topdown=True, followlinks=False):
+        dpath = Path(dirpath)
+        dirnames[:] = [d for d in dirnames if d not in excluded_dirs and not is_reparse_entry(dpath / d)]
+        for fname in filenames:
+            _record_supported_file(
+                dpath / fname, rel_base, excluded_dirs, supported_exts, file_map, require_is_file=require_is_file
+            )
+
+
+def _apply_deleted_manifest(staging_root: Path, file_map: Dict[str, Path]) -> None:
+    del_manifest = staging_root / ".deleted_files.json"
+    if not del_manifest.is_file() or is_reparse_entry(del_manifest):
+        return
+    try:
+        for rel_del in parse_deleted_files_manifest(del_manifest):
+            file_map.pop(str(rel_del).replace("\\", "/").lstrip("/"), None)
+    except ValueError:
+        pass
+
+
+def _apply_staging_overlay_files(cls: type, staging_root: Path, file_map: Dict[str, Path]) -> None:
+    if not staging_root.is_dir() or is_reparse_entry(staging_root):
+        return
+    non_staging_excluded = cls.EXCLUDED_DIRS - {".staging"}
+    for sub_name in _STAGING_OVERLAY_SUBDIRS:
+        sub_dir = staging_root / sub_name
+        if sub_dir.is_dir() and not is_reparse_entry(sub_dir):
+            _scan_supported_tree(
+                sub_dir, staging_root, non_staging_excluded, cls.SUPPORTED_EXTS, file_map, require_is_file=True
+            )
+    _apply_deleted_manifest(staging_root, file_map)
+
+
 def _collect_repo_and_staging_files(cls: type, root_dir: Path, lane_id: Optional[str]) -> Dict[str, Path]:
     file_map: Dict[str, Path] = {}
-    for dirpath, dirnames, filenames in os.walk(root_dir, topdown=True, followlinks=False):
-        dpath = Path(dirpath)
-        dirnames[:] = [d for d in dirnames if d not in cls.EXCLUDED_DIRS and not is_reparse_entry(dpath / d)]
-        for fname in filenames:
-            p = dpath / fname
-            if not is_reparse_entry(p) and p.suffix.lower() in cls.SUPPORTED_EXTS:
-                try:
-                    rel_parts = p.relative_to(root_dir).parts
-                except ValueError:
-                    rel_parts = p.parts
-                if not any(part in cls.EXCLUDED_DIRS for part in rel_parts):
-                    file_map[str(p.relative_to(root_dir)).replace("\\", "/")] = p
+    _scan_supported_tree(root_dir, root_dir, cls.EXCLUDED_DIRS, cls.SUPPORTED_EXTS, file_map)
     staging_root, _ = resolve_staging_dir(root_dir, lane_id=lane_id)
-    if staging_root.is_dir() and not is_reparse_entry(staging_root):
-        non_staging_excluded = cls.EXCLUDED_DIRS - {".staging"}
-        for sub_name in _STAGING_OVERLAY_SUBDIRS:
-            sub_dir = staging_root / sub_name
-            if not sub_dir.is_dir() or is_reparse_entry(sub_dir):
-                continue
-            for dp, dirnames, filenames in os.walk(sub_dir, topdown=True, followlinks=False):
-                dpath = Path(dp)
-                dirnames[:] = [d for d in dirnames if d not in non_staging_excluded and not is_reparse_entry(dpath / d)]
-                for fname in filenames:
-                    p = dpath / fname
-                    if not is_reparse_entry(p) and p.is_file() and p.suffix.lower() in cls.SUPPORTED_EXTS:
-                        rel_parts = p.relative_to(staging_root).parts
-                        if not any(part in non_staging_excluded for part in rel_parts):
-                            file_map[str(p.relative_to(staging_root)).replace("\\", "/")] = p
-        del_manifest = staging_root / ".deleted_files.json"
-        if del_manifest.is_file() and not is_reparse_entry(del_manifest):
-            try:
-                for rel_del in parse_deleted_files_manifest(del_manifest):
-                    file_map.pop(str(rel_del).replace("\\", "/").lstrip("/"), None)
-            except ValueError:
-                pass
+    _apply_staging_overlay_files(cls, staging_root, file_map)
     return file_map
 
 
@@ -414,6 +446,106 @@ def _load_matching_cached_files(cache_path: Optional[Path], config: RepoMapConfi
     return {}
 
 
+def _restore_cached_file_entry(
+    c_entry: Dict[str, Any], master_graph: SymbolGraph, all_scope_calls: Dict[str, Set[str]]
+) -> None:
+    for nd in c_entry.get("nodes", []):
+        try:
+            master_graph.add_node(SymbolNode.model_validate(nd))
+        except (ValueError, TypeError):
+            continue
+    for ed in c_entry.get("edges", []):
+        try:
+            master_graph.add_edge(SymbolEdge.model_validate(ed))
+        except (ValueError, TypeError):
+            continue
+    for sc_id, sc_list in c_entry.get("scope_calls", {}).items():
+        all_scope_calls[sc_id] = set(sc_list)
+
+
+def _maybe_add_empty_init_node(rel_str: str, file_nodes: List[SymbolNode]) -> None:
+    if (
+        rel_str.startswith("scripts/")
+        and rel_str.endswith("/__init__.py")
+        and not any(n.symbol_type != SymbolType.IMPORT for n in file_nodes)
+    ):
+        file_nodes.append(
+            SymbolNode(
+                id=f"{rel_str}:init",
+                name="init",
+                symbol_type=SymbolType.CONSTANT,
+                module_path=rel_str,
+                line_start=1,
+                line_end=1,
+                signature="init",
+            )
+        )
+
+
+def _merge_file_symbols_into_graph(
+    file_nodes: List[SymbolNode],
+    file_edges: List[SymbolEdge],
+    raw_sc: Dict[str, Set[str]],
+    master_graph: SymbolGraph,
+    all_scope_calls: Dict[str, Set[str]],
+) -> Dict[str, List[str]]:
+    file_scope_calls: Dict[str, List[str]] = {}
+    for node in file_nodes:
+        master_graph.add_node(node)
+    for edge in file_edges:
+        master_graph.add_edge(edge)
+    for sc_id, sc_vals in raw_sc.items():
+        all_scope_calls[sc_id] = set(sc_vals)
+        file_scope_calls[sc_id] = sorted(sc_vals)
+    return file_scope_calls
+
+
+def _parse_and_cache_fresh_file(
+    rel_str: str,
+    file_path: Path,
+    root_dir: Path,
+    config: RepoMapConfig,
+    master_graph: SymbolGraph,
+    all_scope_calls: Dict[str, Set[str]],
+) -> Optional[Dict[str, Any]]:
+    try:
+        content, (mtime_ns, size, sha256) = read_and_stamp_file(file_path)
+    except Exception:
+        return None
+    cached_at_ns = time.time_ns()
+    file_nodes: List[SymbolNode] = []
+    file_edges: List[SymbolEdge] = []
+    raw_sc: Dict[str, Set[str]] = {}
+    internal_deps: List[List[Any]] = []
+    if file_path.suffix.lower() == ".py":
+        file_nodes, file_edges, raw_sc, internal_deps = extract_python_module_symbols(
+            file_path=file_path, rel_str=rel_str, content=content, root_dir=root_dir, lane_id=config.lane_id
+        )
+        _maybe_add_empty_init_node(rel_str, file_nodes)
+    elif config.polyglot:
+        file_nodes = PolyglotExtractor.extract_symbols(rel_str, content)
+        file_edges, raw_sc = PolyglotExtractor.extract_call_edges(rel_str, content, file_nodes)
+    file_scope_calls = _merge_file_symbols_into_graph(
+        file_nodes, file_edges, raw_sc, master_graph, all_scope_calls
+    )
+    return {
+        "abs_path": str(file_path),
+        "mtime_ns": mtime_ns,
+        "size": size,
+        "sha256": sha256,
+        "cached_at_ns": cached_at_ns,
+        "internal_deps": internal_deps,
+        "nodes": [n.model_dump() for n in file_nodes],
+        "edges": [e.model_dump() for e in file_edges],
+        "scope_calls": file_scope_calls,
+    }
+
+
+def _compute_focal_ids(master_graph: SymbolGraph, focal_files: List[str]) -> Set[str]:
+    clean_focals = [f.replace("\\", "/") for f in focal_files]
+    return {fid for fid in master_graph.nodes if any(cf in fid for cf in clean_focals)}
+
+
 def generate_repo_map_impl(
     cls: type, root_dir: Path, config: Optional[RepoMapConfig] = None
 ) -> RepoMapResult:
@@ -422,7 +554,6 @@ def generate_repo_map_impl(
     config = config or RepoMapConfig()
     cache_path = _resolve_disk_cache_target(root_dir, config)
     cached_files = _load_matching_cached_files(cache_path, config)
-
     file_map = _collect_repo_and_staging_files(cls, root_dir, config.lane_id)
 
     master_graph = SymbolGraph()
@@ -433,89 +564,15 @@ def generate_repo_map_impl(
     for rel_str, file_path in sorted(file_map.items()):
         c_entry = cached_files.get(rel_str)
         if _can_reuse_repo_map_cache(c_entry, rel_str, file_path):
-            for nd in c_entry.get("nodes", []):
-                try:
-                    master_graph.add_node(SymbolNode.model_validate(nd))
-                except Exception:
-                    pass
-            for ed in c_entry.get("edges", []):
-                try:
-                    master_graph.add_edge(SymbolEdge.model_validate(ed))
-                except Exception:
-                    pass
-            for sc_id, sc_list in c_entry.get("scope_calls", {}).items():
-                all_scope_calls[sc_id] = set(sc_list)
+            _restore_cached_file_entry(c_entry, master_graph, all_scope_calls)
             new_cached_files[rel_str] = c_entry
             hits += 1
             continue
-
-        try:
-            content, (mtime_ns, size, sha256) = read_and_stamp_file(file_path)
-        except Exception:
-            continue
-        cached_at_ns = time.time_ns()
-
-        file_nodes: List[SymbolNode] = []
-        file_edges: List[SymbolEdge] = []
-        file_scope_calls: Dict[str, List[str]] = {}
-        internal_deps: List[List[Any]] = []
-        if file_path.suffix.lower() == ".py":
-            file_nodes, file_edges, raw_sc, internal_deps = extract_python_module_symbols(
-                file_path=file_path,
-                rel_str=rel_str,
-                content=content,
-                root_dir=root_dir,
-                lane_id=config.lane_id,
-            )
-            if (
-                rel_str.startswith("scripts/")
-                and rel_str.endswith("/__init__.py")
-                and not any(n.symbol_type != SymbolType.IMPORT for n in file_nodes)
-            ):
-                file_nodes.append(
-                    SymbolNode(
-                        id=f"{rel_str}:init",
-                        name="init",
-                        symbol_type=SymbolType.CONSTANT,
-                        module_path=rel_str,
-                        line_start=1,
-                        line_end=1,
-                        signature="init",
-                    )
-                )
-            for node in file_nodes:
-                master_graph.add_node(node)
-            for edge in file_edges:
-                master_graph.add_edge(edge)
-            for sc_id, sc_vals in raw_sc.items():
-                all_scope_calls[sc_id] = set(sc_vals)
-                file_scope_calls[sc_id] = sorted(sc_vals)
-        elif config.polyglot:
-            p_nodes = PolyglotExtractor.extract_symbols(rel_str, content)
-            p_edges, p_calls = PolyglotExtractor.extract_call_edges(
-                rel_str, content, p_nodes
-            )
-            for node in p_nodes:
-                master_graph.add_node(node)
-                file_nodes.append(node)
-            for edge in p_edges:
-                master_graph.add_edge(edge)
-                file_edges.append(edge)
-            for sc_id, sc_vals in p_calls.items():
-                all_scope_calls[sc_id] = set(sc_vals)
-                file_scope_calls[sc_id] = sorted(sc_vals)
-
-        new_cached_files[rel_str] = {
-            "abs_path": str(file_path),
-            "mtime_ns": mtime_ns,
-            "size": size,
-            "sha256": sha256,
-            "cached_at_ns": cached_at_ns,
-            "internal_deps": internal_deps,
-            "nodes": [n.model_dump() for n in file_nodes],
-            "edges": [e.model_dump() for e in file_edges],
-            "scope_calls": file_scope_calls,
-        }
+        fresh_entry = _parse_and_cache_fresh_file(
+            rel_str, file_path, root_dir, config, master_graph, all_scope_calls
+        )
+        if fresh_entry is not None:
+            new_cached_files[rel_str] = fresh_entry
 
     cls._link_cross_module_edges(master_graph)
     cls._link_cross_file_calls(master_graph, all_scope_calls)
@@ -525,14 +582,8 @@ def generate_repo_map_impl(
             {"version": CACHE_SCHEMA_VERSION, "polyglot": bool(config.polyglot), "files": new_cached_files}, cache_path
         )
 
-    focal_ids: Set[str] = set()
-    clean_focals = [f.replace("\\", "/") for f in config.focal_files]
-    for fid in master_graph.nodes:
-        if any(cf in fid for cf in clean_focals):
-            focal_ids.add(fid)
-
+    focal_ids = _compute_focal_ids(master_graph, config.focal_files)
     pr_result = PersonalizedPageRank.compute(master_graph, target_symbol_ids=focal_ids)
-
     formatted_map, final_tokens = cls._render_two_tier_map(
         root_dir=root_dir,
         graph=master_graph,

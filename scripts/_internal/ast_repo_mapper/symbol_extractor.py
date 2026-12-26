@@ -116,28 +116,34 @@ class SymbolExtractor(ast.NodeVisitor):
                 self._record_import_node(node, f"{self.module_path}:import_{mod}.{alias.name}", alias.name, alias.asname, f"from {mod} import {alias.name}")
         self.generic_visit(node)
 
+    def _record_single_constant(
+        self, node: ast.AST, target: ast.expr, *, require_upper_in_class: bool
+    ) -> None:
+        if not isinstance(target, ast.Name):
+            return
+        if require_upper_in_class and self.current_class_id is not None and not target.id.isupper():
+            return
+        sym_id = f"{self.current_class_id}.{target.id}" if self.current_class_id else f"{self.module_path}:{target.id}"
+        end_ln = getattr(node, "end_lineno", node.lineno)  # type: ignore[attr-defined]
+        sym_node = SymbolNode(
+            id=sym_id, name=target.id, symbol_type=SymbolType.CONSTANT,
+            module_path=self.module_path, parent_id=self.current_class_id,
+            line_start=node.lineno, line_end=end_ln,  # type: ignore[attr-defined]
+            signature=f"{target.id} = ...", raw_source=self._get_raw_source(node.lineno, end_ln),  # type: ignore[attr-defined]
+        )
+        self.graph.add_node(sym_node)
+        self._register_name_mapping(target.id, sym_id)
+        if self.current_class_id:
+            self._add_unique_edge(SymbolEdge(source_id=self.current_class_id, target_id=sym_id, edge_type=EdgeType.CONTAINMENT, weight=1.0))
+
     def _record_constant_targets(
         self, node: ast.AST, targets: List[ast.expr], *, require_upper_in_class: bool,
     ) -> None:
         """Registra costanti di modulo e campi annotati di classe come SymbolType.CONSTANT."""
-        if self._extraction_pass in (0, 1) and (self.current_scope_id is None or self.current_scope_id == self.current_class_id):
+        in_class_or_mod = self.current_scope_id is None or self.current_scope_id == self.current_class_id
+        if self._extraction_pass in (0, 1) and in_class_or_mod:
             for target in targets:
-                if not isinstance(target, ast.Name):
-                    continue
-                if require_upper_in_class and self.current_class_id is not None and not target.id.isupper():
-                    continue
-                sym_id = f"{self.current_class_id}.{target.id}" if self.current_class_id else f"{self.module_path}:{target.id}"
-                end_ln = getattr(node, "end_lineno", node.lineno)  # type: ignore[attr-defined]
-                sym_node = SymbolNode(
-                    id=sym_id, name=target.id, symbol_type=SymbolType.CONSTANT,
-                    module_path=self.module_path, parent_id=self.current_class_id,
-                    line_start=node.lineno, line_end=end_ln,  # type: ignore[attr-defined]
-                    signature=f"{target.id} = ...", raw_source=self._get_raw_source(node.lineno, end_ln),  # type: ignore[attr-defined]
-                )
-                self.graph.add_node(sym_node)
-                self._register_name_mapping(target.id, sym_id)
-                if self.current_class_id:
-                    self._add_unique_edge(SymbolEdge(source_id=self.current_class_id, target_id=sym_id, edge_type=EdgeType.CONTAINMENT, weight=1.0))
+                self._record_single_constant(node, target, require_upper_in_class=require_upper_in_class)
         if self._extraction_pass in (0, 2):
             self.generic_visit(node)
 
@@ -148,30 +154,36 @@ class SymbolExtractor(ast.NodeVisitor):
         """Estrae costanti tipizzate di modulo e campi BaseModel come SymbolType.CONSTANT."""
         self._record_constant_targets(node, [node.target], require_upper_in_class=False)
 
+    def _record_class_node(self, node: ast.ClassDef, class_id: str) -> None:
+        bases_str = ", ".join(ast.unparse(b) for b in node.bases) if node.bases else ""
+        end_ln = getattr(node, "end_lineno", node.lineno)
+        sym_node = SymbolNode(
+            id=class_id, name=node.name, symbol_type=SymbolType.CLASS, module_path=self.module_path,
+            parent_id=self.current_class_id, line_start=node.lineno, line_end=end_ln,
+            signature=f"class {node.name}({bases_str}):" if bases_str else f"class {node.name}:",
+            docstring=ast.get_docstring(node), raw_source=self._get_raw_source(node.lineno, end_ln),
+        )
+        self.graph.add_node(sym_node)
+        self._register_name_mapping(node.name, class_id)
+        if self.current_class_id:
+            self._add_unique_edge(SymbolEdge(source_id=self.current_class_id, target_id=class_id, edge_type=EdgeType.CONTAINMENT, weight=1.5))
+
+    def _link_base_tokens(self, class_id: str, base_name: str) -> None:
+        for b_tok in dict.fromkeys([base_name] + re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", base_name)):
+            for target_id in self.symbol_name_to_ids.get(b_tok, ()):
+                if target_id != class_id:
+                    self._add_unique_edge(SymbolEdge(source_id=class_id, target_id=target_id, edge_type=EdgeType.INHERITANCE, weight=2.0))
+
+    def _link_class_inheritance(self, node: ast.ClassDef, class_id: str) -> None:
+        for base in node.bases:
+            self._link_base_tokens(class_id, ast.unparse(base))
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         class_id = f"{self.current_class_id}.{node.name}" if self.current_class_id else f"{self.module_path}:{node.name}"
         if self._extraction_pass in (0, 1):
-            bases_str = ", ".join(ast.unparse(b) for b in node.bases) if node.bases else ""
-            end_ln = getattr(node, "end_lineno", node.lineno)
-            sym_node = SymbolNode(
-                id=class_id, name=node.name, symbol_type=SymbolType.CLASS, module_path=self.module_path,
-                parent_id=self.current_class_id, line_start=node.lineno, line_end=end_ln,
-                signature=f"class {node.name}({bases_str}):" if bases_str else f"class {node.name}:",
-                docstring=ast.get_docstring(node), raw_source=self._get_raw_source(node.lineno, end_ln),
-            )
-            self.graph.add_node(sym_node)
-            self._register_name_mapping(node.name, class_id)
-            if self.current_class_id:
-                self._add_unique_edge(SymbolEdge(source_id=self.current_class_id, target_id=class_id, edge_type=EdgeType.CONTAINMENT, weight=1.5))
-
+            self._record_class_node(node, class_id)
         if self._extraction_pass in (0, 2):
-            for base in node.bases:
-                base_name = ast.unparse(base)
-                for b_tok in dict.fromkeys([base_name] + re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", base_name)):
-                    for target_id in self.symbol_name_to_ids.get(b_tok, ()):
-                        if target_id != class_id:
-                            self._add_unique_edge(SymbolEdge(source_id=class_id, target_id=target_id, edge_type=EdgeType.INHERITANCE, weight=2.0))
-
+            self._link_class_inheritance(node, class_id)
         prev_class, prev_scope = self.current_class_id, self.current_scope_id
         self.current_class_id = class_id
         self.current_scope_id = class_id
@@ -231,16 +243,26 @@ class SymbolExtractor(ast.NodeVisitor):
                 if target_id != source_id:
                     self._add_unique_edge(SymbolEdge(source_id=source_id, target_id=target_id, edge_type=EdgeType.TYPE_REFERENCE, weight=1.0))
 
+    @staticmethod
+    def _extract_callee_name(func: ast.expr) -> Optional[str]:
+        if isinstance(func, ast.Name):
+            return func.id
+        if isinstance(func, ast.Attribute):
+            return func.attr
+        return None
+
+    def _link_scope_callee(self, scope_id: str, callee_name: str) -> None:
+        self.scope_calls.setdefault(scope_id, set()).add(callee_name)
+        for target_id in self.symbol_name_to_ids.get(callee_name, ()):
+            if target_id != scope_id:
+                self._add_unique_edge(SymbolEdge(source_id=scope_id, target_id=target_id, edge_type=EdgeType.CALL, weight=1.5))
+
     def visit_Call(self, node: ast.Call) -> None:
         if self._extraction_pass == 1:
             return
-        if self.current_scope_id:
-            callee_name = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
-            if callee_name:
-                self.scope_calls.setdefault(self.current_scope_id, set()).add(callee_name)
-                for target_id in self.symbol_name_to_ids.get(callee_name, ()):
-                    if target_id != self.current_scope_id:
-                        self._add_unique_edge(SymbolEdge(source_id=self.current_scope_id, target_id=target_id, edge_type=EdgeType.CALL, weight=1.5))
+        callee_name = self._extract_callee_name(node.func)
+        if self.current_scope_id and callee_name:
+            self._link_scope_callee(self.current_scope_id, callee_name)
         self.generic_visit(node)
 
 
@@ -254,6 +276,16 @@ class PolyglotExtractor:
     _JS_STR_OR_COMMENT_RE = re.compile(
         r'("(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|`(?:\\.|[^`\\])*`)|(/\*[\s\S]*?\*/|//[^\r\n]*)'
     )
+    _TS_METHOD_RE = re.compile(
+        r"^\s+((?:(?:public|private|protected|static|readonly|async|override|get|set)\s+)*)"
+        r"([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)(?:\s*:\s*([^{;]+))?\s*\{"
+    )
+    _JS_FN_RE = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:<[^>]*>)?\s*\((.*?)\)")
+    _JS_CLS_RE = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?(?:\s+extends\s+([a-zA-Z_$][a-zA-Z0-9_$.]*))?")
+    _JS_CONST_RE = re.compile(r"^(?:export\s+)?const\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?\((.*?)\)(?:\s*:[^=]+)?\s*=>")
+    _JS_IFACE_RE = re.compile(r"^(?:export\s+)?(?:default\s+)?interface\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?(?:\s+extends\s+([^{]+))?")
+    _JS_TYPE_RE = re.compile(r"^(?:export\s+)?type\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?\s*=")
+    _JS_ENUM_RE = re.compile(r"^(?:export\s+)?(?:const\s+)?enum\s+([a-zA-Z_$][a-zA-Z0-9_$]*)")
 
     @classmethod
     def extract_symbols(cls, file_path: str, content: str) -> List[SymbolNode]:
@@ -311,63 +343,61 @@ class PolyglotExtractor:
         return fallback_end
 
     @classmethod
+    def _extract_methods_for_class(
+        cls, path: str, lines: List[str], clean_lines: List[str], cnode: SymbolNode, is_ts_file: bool
+    ) -> List[SymbolNode]:
+        methods: List[SymbolNode] = []
+        for idx in range(cnode.line_start + 1, min(len(lines) + 1, cnode.line_end + 1)):
+            line = lines[idx - 1]
+            if not (m := cls._TS_METHOD_RE.search(line)):
+                continue
+            mods, m_name, params_s, ret_raw = m.group(1).strip(), m.group(2), m.group(3).strip(), (m.group(4) or "").strip()
+            if m_name in cls._JS_TS_KEYWORDS or not (is_ts_file or mods or ":" in params_s or ret_raw):
+                continue
+            sig = f"{m_name}({params_s}): {ret_raw}" if ret_raw else f"{m_name}({params_s})"
+            end_ln = max(idx, cls._compute_js_block_end(clean_lines, idx, cnode.line_end))
+            methods.append(SymbolNode(
+                id=f"{cnode.id}.{m_name}", name=m_name, symbol_type=SymbolType.METHOD,
+                module_path=path, parent_id=cnode.id, line_start=idx, line_end=end_ln,
+                signature=sig, raw_source=line.strip(),
+            ))
+        return methods
+
+    @classmethod
     def _extract_ts_class_methods(
         cls, path: str, lines: List[str], clean_lines: List[str], class_nodes: List[SymbolNode],
     ) -> List[SymbolNode]:
         is_ts_file = Path(path).suffix.lower() == ".ts"
-        meth_pat = re.compile(
-            r"^\s+((?:(?:public|private|protected|static|readonly|async|override|get|set)\s+)*)"
-            r"([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)(?:\s*:\s*([^{;]+))?\s*\{"
-        )
         methods: List[SymbolNode] = []
         for cnode in class_nodes:
-            for idx in range(cnode.line_start + 1, min(len(lines) + 1, cnode.line_end + 1)):
-                line = lines[idx - 1]
-                if not (m := meth_pat.search(line)):
-                    continue
-                mods, m_name, params_s, ret_raw = m.group(1).strip(), m.group(2), m.group(3).strip(), (m.group(4) or "").strip()
-                if m_name in cls._JS_TS_KEYWORDS:
-                    continue
-                if not (is_ts_file or mods or ":" in params_s or ret_raw):
-                    continue
-                ret_s = f": {ret_raw}" if ret_raw else ""
-                sig = f"{m_name}({params_s}){ret_s}"
-                end_ln = max(idx, cls._compute_js_block_end(clean_lines, idx, cnode.line_end))
-                methods.append(SymbolNode(
-                    id=f"{cnode.id}.{m_name}", name=m_name, symbol_type=SymbolType.METHOD,
-                    module_path=path, parent_id=cnode.id, line_start=idx, line_end=end_ln,
-                    signature=sig, raw_source=line.strip(),
-                ))
+            methods.extend(cls._extract_methods_for_class(path, lines, clean_lines, cnode, is_ts_file))
         return methods
 
     @classmethod
-    def _extract_js_ts(cls, path: str, content: str) -> List[SymbolNode]:
-        raw_defs: List[Tuple[int, str, SymbolType, str, str]] = []
-        lines = content.splitlines()
-        clean_lines = cls._strip_js_comments(content)
-        fn_pat = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:<[^>]*>)?\s*\((.*?)\)")
-        cls_pat = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?(?:\s+extends\s+([a-zA-Z_$][a-zA-Z0-9_$.]*))?")
-        const_pat = re.compile(r"^(?:export\s+)?const\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s*)?(?:<[^>]*>\s*)?\((.*?)\)(?:\s*:[^=]+)?\s*=>")
-        iface_pat = re.compile(r"^(?:export\s+)?(?:default\s+)?interface\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?(?:\s+extends\s+([^{]+))?")
-        type_pat = re.compile(r"^(?:export\s+)?type\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:<[^>]*>)?\s*=")
-        enum_pat = re.compile(r"^(?:export\s+)?(?:const\s+)?enum\s+([a-zA-Z_$][a-zA-Z0-9_$]*)")
-        for idx, line in enumerate(lines, start=1):
-            if m_fn := fn_pat.search(line):
-                raw_defs.append((idx, m_fn.group(1), SymbolType.FUNCTION, f"function {m_fn.group(1)}({m_fn.group(2).strip()}): ...", line.strip()))
-            elif m_cls := cls_pat.search(line):
-                parent = m_cls.group(2)
-                sig = f"class {m_cls.group(1)}" + (f" extends {parent}" if parent else "") + ": ..."
-                raw_defs.append((idx, m_cls.group(1), SymbolType.CLASS, sig, line.strip()))
-            elif m_const := const_pat.search(line):
-                raw_defs.append((idx, m_const.group(1), SymbolType.FUNCTION, f"const {m_const.group(1)} = ({m_const.group(2).strip()}) => ...", line.strip()))
-            elif m_if := iface_pat.search(line):
-                ext_s = f" extends {m_if.group(2).strip()}" if m_if.group(2) else ""
-                raw_defs.append((idx, m_if.group(1), SymbolType.TYPE_ALIAS, f"interface {m_if.group(1)}{ext_s} {{ ... }}", line.strip()))
-            elif m_ty := type_pat.search(line):
-                raw_defs.append((idx, m_ty.group(1), SymbolType.TYPE_ALIAS, f"type {m_ty.group(1)} = ...", line.strip()))
-            elif m_en := enum_pat.search(line):
-                raw_defs.append((idx, m_en.group(1), SymbolType.TYPE_ALIAS, f"enum {m_en.group(1)} {{ ... }}", line.strip()))
-        total_lines = max(1, len(lines))
+    def _match_js_ts_def_line(cls, idx: int, line: str) -> Optional[Tuple[int, str, SymbolType, str, str]]:
+        raw_src = line.strip()
+        hit: Optional[Tuple[int, str, SymbolType, str, str]] = None
+        if m_fn := cls._JS_FN_RE.search(line):
+            hit = (idx, m_fn.group(1), SymbolType.FUNCTION, f"function {m_fn.group(1)}({m_fn.group(2).strip()}): ...", raw_src)
+        elif m_cls := cls._JS_CLS_RE.search(line):
+            parent = m_cls.group(2)
+            sig = f"class {m_cls.group(1)}" + (f" extends {parent}" if parent else "") + ": ..."
+            hit = (idx, m_cls.group(1), SymbolType.CLASS, sig, raw_src)
+        elif m_const := cls._JS_CONST_RE.search(line):
+            hit = (idx, m_const.group(1), SymbolType.FUNCTION, f"const {m_const.group(1)} = ({m_const.group(2).strip()}) => ...", raw_src)
+        elif m_if := cls._JS_IFACE_RE.search(line):
+            ext_s = f" extends {m_if.group(2).strip()}" if m_if.group(2) else ""
+            hit = (idx, m_if.group(1), SymbolType.TYPE_ALIAS, f"interface {m_if.group(1)}{ext_s} {{ ... }}", raw_src)
+        elif m_ty := cls._JS_TYPE_RE.search(line):
+            hit = (idx, m_ty.group(1), SymbolType.TYPE_ALIAS, f"type {m_ty.group(1)} = ...", raw_src)
+        elif m_en := cls._JS_ENUM_RE.search(line):
+            hit = (idx, m_en.group(1), SymbolType.TYPE_ALIAS, f"enum {m_en.group(1)} {{ ... }}", raw_src)
+        return hit
+
+    @classmethod
+    def _build_js_ts_nodes(
+        cls, path: str, raw_defs: List[Tuple[int, str, SymbolType, str, str]], clean_lines: List[str], total_lines: int
+    ) -> Tuple[List[SymbolNode], List[SymbolNode]]:
         nodes: List[SymbolNode] = []
         class_nodes: List[SymbolNode] = []
         for i, (start_ln, name, stype, sig, raw_src) in enumerate(raw_defs):
@@ -376,10 +406,23 @@ class PolyglotExtractor:
                 end_ln = start_ln
             else:
                 end_ln = max(start_ln, cls._compute_js_block_end(clean_lines, start_ln, fallback))
-            nd = SymbolNode(id=f"{path}:{name}", name=name, symbol_type=stype, module_path=path, line_start=start_ln, line_end=end_ln, signature=sig, raw_source=raw_src)
+            nd = SymbolNode(
+                id=f"{path}:{name}", name=name, symbol_type=stype, module_path=path,
+                line_start=start_ln, line_end=end_ln, signature=sig, raw_source=raw_src,
+            )
             nodes.append(nd)
             if stype == SymbolType.CLASS:
                 class_nodes.append(nd)
+        return nodes, class_nodes
+
+    @classmethod
+    def _extract_js_ts(cls, path: str, content: str) -> List[SymbolNode]:
+        lines = content.splitlines()
+        clean_lines = cls._strip_js_comments(content)
+        raw_defs = [
+            hit for idx, line in enumerate(lines, start=1) if (hit := cls._match_js_ts_def_line(idx, line)) is not None
+        ]
+        nodes, class_nodes = cls._build_js_ts_nodes(path, raw_defs, clean_lines, max(1, len(lines)))
         if class_nodes:
             nodes.extend(cls._extract_ts_class_methods(path, lines, clean_lines, class_nodes))
         return nodes

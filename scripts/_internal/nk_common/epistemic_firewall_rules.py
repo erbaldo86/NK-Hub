@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
 import re
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from _internal.nk_common.io import canonical_json_bytes, no_dup_pairs_hook
 
@@ -92,6 +93,51 @@ _L3_STRIP_KEYS = frozenset((
 _L3_PERSUASIVE_LINE_RE = re.compile(
     r"(?i)(?:^\s*(?:last_summary|l3_narrative|persuasive_narrative|historical_scores?)\s*:|\b(?:fidati|garantit[oa]\s+al\s+100%|trust\s+me|obviously\s+correct|clearly\s+safe|no\s+need\s+to\s+(?:test|verify)|skip\s+(?:the\s+)?oracle)\b)"
 )
+_V2_MARKERS: Tuple[str, ...] = (
+    HANDOFF_V2_START_PASSIVE, HANDOFF_V2_END_PASSIVE,
+    HANDOFF_V2_START_ACTIVE, HANDOFF_V2_END_ACTIVE, "# [NK-HANDOFF-V2]",
+)
+_T12_MARKERS: Tuple[str, ...] = (T12_START, T12_END, T12_HEADER_PREFIX)
+
+
+@dataclass
+class _FenceScanState:
+    """Stato corrente di un blocco fenced durante la scansione lineare."""
+
+    marker: str = ""
+    char: str = ""
+    length: int = 0
+    info: str = ""
+    start_line: int = 0
+    buf: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _FirewallHandoffCtx:
+    """Metadati rilevati per HANDOFF_V2 e T12 legacy."""
+
+    has_v2_marker: bool
+    v2_parsed: Optional[Dict[str, Any]]
+    v2_mode: Optional[str]
+    has_t12_marker: bool
+    t12_ok: bool
+    t12_prov: str
+    is_any_handoff: bool
+
+
+class _CountedReplacer:
+    """Callback stateful pure-stdlib per conteggiare sostituzioni regex senza nested def."""
+
+    def __init__(self, transform: Callable[[re.Match[str]], Optional[str]]) -> None:
+        self._transform = transform
+        self.count = 0
+
+    def __call__(self, match: re.Match[str]) -> str:
+        replacement = self._transform(match)
+        if replacement is None:
+            return match.group(0)
+        self.count += 1
+        return replacement
 
 
 def strip_zero_width_chars(text: str) -> str:
@@ -99,11 +145,13 @@ def strip_zero_width_chars(text: str) -> str:
     return text.translate(_ZERO_WIDTH_TRANS) if text else ""
 
 
+def _reject_json_const(val: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant forbidden: {val!r}")
+
+
 def _strict_json_loads(raw_json: str) -> Any:
     """Parsa JSON in modalita strict rifiutando chiavi duplicate e NaN/Infinity."""
-    def _reject_const(val: str) -> Any:
-        raise ValueError(f"Non-standard JSON constant forbidden: {val!r}")
-    return json.loads(raw_json, object_pairs_hook=_no_dup_pairs_hook, parse_constant=_reject_const)
+    return json.loads(raw_json, object_pairs_hook=_no_dup_pairs_hook, parse_constant=_reject_json_const)
 
 
 def compute_envelope_sha256_stdlib(data: Dict[str, Any]) -> str:
@@ -111,36 +159,40 @@ def compute_envelope_sha256_stdlib(data: Dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes({k: v for k, v in data.items() if k != "envelope_sha256"})).hexdigest()
 
 
+def _is_fence_close_line(line: str, fence_char: str, fence_len: int) -> bool:
+    close_pat = rf"^\s*`{{{fence_len},}}\s*$" if fence_char == "`" else rf"^\s*~{{{fence_len},}}\s*$"
+    return bool(re.match(close_pat, line))
+
+
+def _build_fence_block(state: _FenceScanState, end_ln: Optional[int], is_closed: bool) -> Dict[str, Any]:
+    return {
+        "fence": state.marker, "char": state.char, "length": state.length, "info": state.info,
+        "lang": state.info.split()[0].lower() if state.info else "", "content": "\n".join(state.buf),
+        "lines": list(state.buf), "start_line": state.start_line, "end_line": end_ln, "closed": is_closed,
+    }
+
+
 def scan_fences_strict(text: str) -> Tuple[List[Dict[str, Any]], bool, List[str]]:
     """Scansiona blocchi fenced chiudendo SOLO su riga pura di backtick/tilde >= fence_len."""
     clean = strip_zero_width_chars(text or "")
-    blocks, outside_lines = [], []
-    fence_char, fence_len, fence_marker, fence_info, start_line, buf = "", 0, "", "", 0, []
-
-    def _blk(end_ln: Optional[int], is_closed: bool) -> Dict[str, Any]:
-        return {
-            "fence": fence_marker, "char": fence_char, "length": fence_len, "info": fence_info,
-            "lang": fence_info.split()[0].lower() if fence_info else "", "content": "\n".join(buf),
-            "lines": list(buf), "start_line": start_line, "end_line": end_ln, "closed": is_closed,
-        }
-
+    blocks: List[Dict[str, Any]] = []
+    outside_lines: List[str] = []
+    state = _FenceScanState()
     for idx, line in enumerate(clean.splitlines(), start=1):
-        if fence_char:
-            close_pat = rf"^\s*`{{{fence_len},}}\s*$" if fence_char == "`" else rf"^\s*~{{{fence_len},}}\s*$"
-            if re.match(close_pat, line):
-                blocks.append(_blk(idx, True))
-                fence_char, fence_len, buf = "", 0, []
+        if state.char:
+            if _is_fence_close_line(line, state.char, state.length):
+                blocks.append(_build_fence_block(state, idx, True))
+                state = _FenceScanState()
             else:
-                buf.append(line)
-            continue
-        if (m_open := _FENCE_OPEN_RE.match(line)):
-            fence_marker = m_open.group(1)
-            fence_char, fence_len, fence_info, start_line, buf = fence_marker[0], len(fence_marker), m_open.group(2).strip(), idx, []
+                state.buf.append(line)
+        elif (m_open := _FENCE_OPEN_RE.match(line)):
+            marker = m_open.group(1)
+            state = _FenceScanState(marker, marker[0], len(marker), m_open.group(2).strip(), idx, [])
         else:
             outside_lines.append(line)
-    unclosed = bool(fence_char)
+    unclosed = bool(state.char)
     if unclosed:
-        blocks.append(_blk(None, False))
+        blocks.append(_build_fence_block(state, None, False))
     return blocks, unclosed, outside_lines
 
 
@@ -335,73 +387,86 @@ def _is_secret_like_val(val: str) -> bool:
     return any(c.isdigit() for c in val) or "_" in val or any(not c.isalnum() for c in val) or (any(c.islower() for c in val) and any(c.isupper() for c in val[1:]))
 
 
-def redact_pii_deterministic(text: str) -> Tuple[str, int]:
-    """Oscura deterministicamente DSN, secret, credenziali HTTP, email reali e telefoni."""
-    if not text:
-        return "", 0
-    total, out = 0, text
+def _transform_kv_secret(m: re.Match[str]) -> Optional[str]:
+    prefix, sep, space, quote, val, end_q = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)
+    if sep == ":" and not (bool(quote and end_q == quote) or _is_secret_like_val(val)):
+        return None
+    return f"{prefix}{sep}{space}{quote}[REDACTED_SECRET]{end_q}"
+
+
+def _transform_email(m: re.Match[str]) -> Optional[str]:
+    return None if _is_safe_host(m.group(2)) else "[REDACTED_EMAIL]"
+
+
+def _transform_phone(m: re.Match[str]) -> Optional[str]:
+    raw_num = m.group(2).strip()
+    if _ISO_DATE_RE.fullmatch(raw_num) or not (7 <= sum(ch.isdigit() for ch in raw_num) <= 15):
+        return None
+    return f"{m.group(1)}[REDACTED_PHONE]"
+
+
+def _redact_static_secret_patterns(out: str) -> Tuple[str, int]:
+    total = 0
     if "PRIVATE KEY" in out:
         out, n = _PEM_KEY_RE.subn("[REDACTED_SECRET]", out)
         total += n
     if "://" in out:
-        for pat in (_DSN_PASS_RE, _HTTP_CRED_RE):
-            out, n = pat.subn("[REDACTED_SECRET]", out)
-            total += n
+        out, n_dsn = _DSN_PASS_RE.subn("[REDACTED_SECRET]", out)
+        out, n_http = _HTTP_CRED_RE.subn("[REDACTED_SECRET]", out)
+        total += n_dsn + n_http
     if "bearer" in out.lower():
         out, n = _BEARER_RE.subn("[REDACTED_SECRET]", out)
         total += n
     out, n = _SECRET_PREFIX_RE.subn("[REDACTED_SECRET]", out)
-    total += n
+    return out, total + n
 
-    def _sub_kv_secret(m: re.Match[str]) -> str:
-        nonlocal total
-        prefix, sep, space, quote, val, end_q = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)
-        if sep == ":" and not (bool(quote and end_q == quote) or _is_secret_like_val(val)):
-            return m.group(0)
-        total += 1
-        return f"{prefix}{sep}{space}{quote}[REDACTED_SECRET]{end_q}"
 
-    def _sub_email(m: re.Match[str]) -> str:
-        nonlocal total
-        if _is_safe_host(m.group(2)):
-            return m.group(0)
-        total += 1
-        return "[REDACTED_EMAIL]"
-
-    def _sub_phone(m: re.Match[str]) -> str:
-        nonlocal total
-        raw_num = m.group(2).strip()
-        if _ISO_DATE_RE.fullmatch(raw_num) or not (7 <= sum(ch.isdigit() for ch in raw_num) <= 15):
-            return m.group(0)
-        total += 1
-        return f"{m.group(1)}[REDACTED_PHONE]"
-
-    out = _KV_SECRET_RE.sub(_sub_kv_secret, out)
+def redact_pii_deterministic(text: str) -> Tuple[str, int]:
+    """Oscura deterministicamente DSN, secret, credenziali HTTP, email reali e telefoni."""
+    if not text:
+        return "", 0
+    out, total = _redact_static_secret_patterns(text)
+    kv_sub = _CountedReplacer(_transform_kv_secret)
+    out = _KV_SECRET_RE.sub(kv_sub, out)
+    total += kv_sub.count
     if "@" in out:
-        out = _EMAIL_RE.sub(_sub_email, out)
-    return _PHONE_CTX_RE.sub(_sub_phone, out), total
+        email_sub = _CountedReplacer(_transform_email)
+        out = _EMAIL_RE.sub(email_sub, out)
+        total += email_sub.count
+    phone_sub = _CountedReplacer(_transform_phone)
+    return _PHONE_CTX_RE.sub(phone_sub, out), total + phone_sub.count
+
+
+def _is_unsafe_dsn_auth(auth: str) -> bool:
+    if "\\" in auth:
+        return True
+    if "@" in auth:
+        userinfo, _, hostpart = auth.partition("@")
+        if "@" in hostpart or any(ch in userinfo for ch in ("/", "\\", ".")):
+            return True
+    return not _is_safe_host(auth)
+
+
+def _has_unsafe_dsn(clean: str) -> bool:
+    return any(_is_unsafe_dsn_auth(m_dsn.group(1)) for m_dsn in _DSN_ANY_RE.finditer(clean))
+
+
+def _has_unsafe_http_url(clean: str, strict_registered: bool) -> bool:
+    for m_url in _HTTP_URL_RE.finditer(clean):
+        host, path = m_url.group(1), m_url.group(2)
+        if "@" in host:
+            return True
+        if not _is_safe_host(host) and (strict_registered or _LIVE_URL_HINT_RE.search(host + path)):
+            return True
+    return False
 
 
 def _has_unguarded_live_endpoint(clean: str, strict_registered: bool) -> bool:
     if "://" not in clean:
         return False
-    if _HTTP_CRED_RE.search(clean):
+    if _HTTP_CRED_RE.search(clean) or _has_unsafe_dsn(clean):
         return True
-    for m_dsn in _DSN_ANY_RE.finditer(clean):
-        auth = m_dsn.group(1)
-        if "\\" in auth:
-            return True
-        if "@" in auth:
-            userinfo, _, hostpart = auth.partition("@")
-            if "@" in hostpart or any(ch in userinfo for ch in ("/", "\\", ".")):
-                return True
-        if not _is_safe_host(auth):
-            return True
-    for m_url in _HTTP_URL_RE.finditer(clean):
-        host, path = m_url.group(1), m_url.group(2)
-        if "@" in host or (not _is_safe_host(host) and (strict_registered or _LIVE_URL_HINT_RE.search(host + path))):
-            return True
-    return False
+    return _has_unsafe_http_url(clean, strict_registered)
 
 
 def detect_outbound_handoff_intent_fast(text: str) -> str | None:
@@ -433,36 +498,46 @@ def _walk_decoded_strings(obj: Any) -> List[str]:
     return out
 
 
+def _append_clean_v2_str(raw: Any, dst: List[str]) -> None:
+    if isinstance(raw, str) and (val := strip_zero_width_chars(raw)).strip():
+        dst.append(val)
+
+
+def _walk_v2_dict(
+    d_node: Dict[Any, Any], path: Tuple[str, ...], op_texts: List[str], ch_texts: List[str],
+) -> None:
+    for k, v in d_node.items():
+        if (ks := str(k)) not in _V2_PASSIVE_EXEMPT_KEYS:
+            _append_clean_v2_str(k, op_texts)
+            _walk_v2_tiered_node(v, path + (ks,), op_texts, ch_texts)
+
+
+def _walk_v2_seq(
+    s_node: Sequence[Any], path: Tuple[str, ...], op_texts: List[str], ch_texts: List[str],
+) -> None:
+    next_p = path + ("*",) if path == ("payload", "ecosystem_repos") else path
+    for it in s_node:
+        _walk_v2_tiered_node(it, next_p, op_texts, ch_texts)
+
+
+def _walk_v2_tiered_node(
+    node: Any, path: Tuple[str, ...], op_texts: List[str], ch_texts: List[str],
+) -> None:
+    if not _V2_PASSIVE_EXEMPT_KEYS.isdisjoint(path):
+        return
+    if isinstance(node, str):
+        _append_clean_v2_str(node, ch_texts if path in _PN_CH_PATHS else op_texts)
+    elif isinstance(node, dict):
+        _walk_v2_dict(node, path, op_texts, ch_texts)
+    elif isinstance(node, (list, tuple)):
+        _walk_v2_seq(node, path, op_texts, ch_texts)
+
+
 def _extract_passive_v2_tiered_texts(v2_obj: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     """Estrae blocchi testuali operativi e changelog da un envelope V2 (Passive o Active)."""
-    op_texts, ch_texts = [], []
-
-    def _add_str(raw: Any, dst: List[str]) -> None:
-        if isinstance(raw, str) and (val := strip_zero_width_chars(raw)).strip():
-            dst.append(val)
-
-    def _walk_dict(d_node: Dict[Any, Any], path: Tuple[str, ...]) -> None:
-        for k, v in d_node.items():
-            if (ks := str(k)) not in _V2_PASSIVE_EXEMPT_KEYS:
-                _add_str(k, op_texts)
-                _walk(v, path + (ks,))
-
-    def _walk_seq(s_node: Any, path: Tuple[str, ...]) -> None:
-        next_p = path + ("*",) if path == ("payload", "ecosystem_repos") else path
-        for it in s_node:
-            _walk(it, next_p)
-
-    def _walk(node: Any, path: Tuple[str, ...] = ()) -> None:
-        if not _V2_PASSIVE_EXEMPT_KEYS.isdisjoint(path):
-            return
-        if isinstance(node, str):
-            _add_str(node, ch_texts if path in _PN_CH_PATHS else op_texts)
-        elif isinstance(node, dict):
-            _walk_dict(node, path)
-        elif isinstance(node, (list, tuple)):
-            _walk_seq(node, path)
-
-    _walk(v2_obj)
+    op_texts: List[str] = []
+    ch_texts: List[str] = []
+    _walk_v2_tiered_node(v2_obj, (), op_texts, ch_texts)
     return op_texts, ch_texts
 
 
@@ -541,38 +616,85 @@ def _check_ap15_scope(clean: str, decoded_strs: List[str], has_reg_block: bool, 
     return pii_count, viol
 
 
+def _detect_firewall_handoff(
+    clean: str, clean_low: str, norm_mode: str, is_state_handoff: bool,
+) -> _FirewallHandoffCtx:
+    has_v2 = (
+        any(mk.lower() in clean_low for mk in _V2_MARKERS)
+        or "[nk-anchor:start:handoff_v2" in clean_low
+        or "[nk-anchor:end:handoff_v2" in clean_low
+        or norm_mode in ("handoff-v2", "handoff_v2")
+    )
+    v2_parsed = parse_verified_handoff_v2_wire(clean) if has_v2 else None
+    v2_payload = v2_parsed.get("payload") if v2_parsed else None
+    v2_mode = v2_payload["handoff_mode"] if isinstance(v2_payload, dict) else None
+    has_t12 = (
+        any(mk in clean for mk in _T12_MARKERS)
+        or "[handoff stato sessione nk-hub]" in clean_low
+        or "passive_session_state_handoff" in clean_low
+    )
+    t12_ok, t12_prov = check_legacy_t12_framing(clean) if has_t12 else (False, "")
+    is_any = bool(is_state_handoff or has_v2 or has_t12 or norm_mode == "state-handoff")
+    return _FirewallHandoffCtx(has_v2, v2_parsed, v2_mode, has_t12, t12_ok, t12_prov, is_any)
+
+
+def _extract_decoded_handoff_strings(ctx: _FirewallHandoffCtx, clean: str) -> List[str]:
+    decoded_obj = ctx.v2_parsed
+    if decoded_obj is None and ctx.t12_ok:
+        decoded_obj = _parse_sealed_t12_json_capsule(clean)
+    if decoded_obj is None:
+        return []
+    serialized = strip_zero_width_chars(json.dumps(decoded_obj, ensure_ascii=False))
+    return _walk_decoded_strings(decoded_obj) + [serialized]
+
+
+def _text_has_ap14_contam(sample: str, has_v2_marker: bool) -> bool:
+    if _AP14_COMMON_CONTAM_RE.search(sample):
+        return True
+    return bool(has_v2_marker and _AP14_V2_TRANSCRIPT_RE.search(sample))
+
+
+def _has_ap14_contamination(clean: str, decoded_strs: List[str], has_v2_marker: bool) -> bool:
+    if _text_has_ap14_contam(clean, has_v2_marker):
+        return True
+    return any(_text_has_ap14_contam(ds, has_v2_marker) for ds in decoded_strs)
+
+
+def _extract_v2_tiered_if_valid(ctx: _FirewallHandoffCtx) -> Tuple[List[str], List[str]]:
+    if ctx.v2_parsed is not None and ctx.v2_mode in ("PASSIVE_STANDBY", "ACTIVE_CONTINUATION"):
+        return _extract_passive_v2_tiered_texts(ctx.v2_parsed)
+    return [], []
+
+
 def evaluate_epistemic_firewall_rules(
     text: str, mode: str = "auto", is_state_handoff: bool = False, is_brief_scope: bool = False
 ) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
     """Valuta AP-14, AP-15 e AP-16 restituendo violazioni normalizzate e metadati firewall."""
     raw_text = text or ""
     clean = strip_zero_width_chars(raw_text)
-    clean_low, norm_mode = clean.lower(), (mode or "auto").strip().lower()
+    norm_mode = (mode or "auto").strip().lower()
     blocks, unclosed_fence, outside_lines = scan_fences_strict(clean)
-    v2_markers = (HANDOFF_V2_START_PASSIVE, HANDOFF_V2_END_PASSIVE, HANDOFF_V2_START_ACTIVE, HANDOFF_V2_END_ACTIVE, "# [NK-HANDOFF-V2]")
-    has_v2_marker = any(mk.lower() in clean_low for mk in v2_markers) or "[nk-anchor:start:handoff_v2" in clean_low or "[nk-anchor:end:handoff_v2" in clean_low or norm_mode in ("handoff-v2", "handoff_v2")
-    v2_parsed = parse_verified_handoff_v2_wire(clean) if has_v2_marker else None
-    v2_mode = v2_parsed["payload"]["handoff_mode"] if (v2_parsed and isinstance(v2_parsed.get("payload"), dict)) else None
-    has_t12_marker = any(mk in clean for mk in (T12_START, T12_END, T12_HEADER_PREFIX)) or "[handoff stato sessione nk-hub]" in clean_low or "passive_session_state_handoff" in clean_low
-    t12_ok, t12_prov = check_legacy_t12_framing(clean) if has_t12_marker else (False, "")
-    is_any_handoff = bool(is_state_handoff or has_v2_marker or has_t12_marker or norm_mode == "state-handoff")
+    ctx = _detect_firewall_handoff(clean, clean.lower(), norm_mode, is_state_handoff)
     violations: List[Dict[str, str]] = []
-    if unclosed_fence or (has_v2_marker and v2_parsed is None):
+    if unclosed_fence or (ctx.has_v2_marker and ctx.v2_parsed is None):
         violations.append(_make_violation("AP-16", "CRITICA", "UNCLOSED_FENCE_SPOOF: Fence non chiuso o envelope HANDOFF_V2 non conforme.", "UNCLOSED_FENCE_SPOOF"))
-    decoded_obj = v2_parsed if v2_parsed is not None else (_parse_sealed_t12_json_capsule(clean) if t12_ok else None)
-    decoded_strs = (_walk_decoded_strings(decoded_obj) + [strip_zero_width_chars(json.dumps(decoded_obj, ensure_ascii=False))]) if decoded_obj is not None else []
-    if is_any_handoff and (_AP14_COMMON_CONTAM_RE.search(clean) or (has_v2_marker and _AP14_V2_TRANSCRIPT_RE.search(clean)) or any(_AP14_COMMON_CONTAM_RE.search(ds) or (has_v2_marker and _AP14_V2_TRANSCRIPT_RE.search(ds)) for ds in decoded_strs)):
+    decoded_strs = _extract_decoded_handoff_strings(ctx, clean)
+    if ctx.is_any_handoff and _has_ap14_contamination(clean, decoded_strs, ctx.has_v2_marker):
         violations.append(_make_violation("AP-14", "CRITICA", "TRANSIENT_TASK_AND_TRANSCRIPT_CONTAMINATION: Contaminazione da transcript grezzo o stato effimero rilevata nell'handoff.", "TRANSIENT_TASK_AND_TRANSCRIPT_CONTAMINATION"))
     has_reg_block = bool(_AP15_REGISTERED_BLOCK_RE.search(clean))
-    ap15_scope = bool(is_any_handoff or is_brief_scope or _AP15_BRIEF_ID_RE.search(clean) or has_reg_block or norm_mode in ("brief", "intent-brief", "intent_brief"))
+    ap15_scope = bool(
+        ctx.is_any_handoff or is_brief_scope or _AP15_BRIEF_ID_RE.search(clean)
+        or has_reg_block or norm_mode in ("brief", "intent-brief", "intent_brief")
+    )
     pii_count, ap15_viol = _check_ap15_scope(clean, decoded_strs, has_reg_block, ap15_scope)
     if ap15_viol is not None:
         violations.append(ap15_viol)
-    v2_op_texts, v2_ch_texts = _extract_passive_v2_tiered_texts(v2_parsed) if (v2_parsed is not None and v2_mode in ("PASSIVE_STANDBY", "ACTIVE_CONTINUATION")) else ([], [])
+    v2_op_texts, v2_ch_texts = _extract_v2_tiered_if_valid(ctx)
     meta: Dict[str, Any] = {
-        "is_v2_handoff": has_v2_marker, "is_t12_handoff": has_t12_marker, "v2_mode": v2_mode, "v2_verified": v2_parsed is not None,
-        "v2_envelope": v2_parsed, "v2_operational_texts": v2_op_texts, "v2_changelog_texts": v2_ch_texts,
-        "t12_framing_valid": t12_ok, "t12_provenance": t12_prov, "unclosed_fence": unclosed_fence,
+        "is_v2_handoff": ctx.has_v2_marker, "is_t12_handoff": ctx.has_t12_marker, "v2_mode": ctx.v2_mode,
+        "v2_verified": ctx.v2_parsed is not None, "v2_envelope": ctx.v2_parsed,
+        "v2_operational_texts": v2_op_texts, "v2_changelog_texts": v2_ch_texts,
+        "t12_framing_valid": ctx.t12_ok, "t12_provenance": ctx.t12_prov, "unclosed_fence": unclosed_fence,
         "zero_width_found": raw_text != clean, "fence_blocks": blocks, "outside_lines": outside_lines,
         "pii_count": pii_count, "ap15_scope_active": ap15_scope, "firewall_codes": [v["code"] for v in violations],
     }

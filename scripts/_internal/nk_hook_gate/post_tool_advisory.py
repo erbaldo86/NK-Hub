@@ -166,7 +166,9 @@ def _evaluate_python_file(norm_target: Path, project_root: Path) -> Optional[Dic
 
 
 def _evaluate_payload_shape(payload: Dict[str, Any], project_root: Path) -> Dict[str, Any]:
-    if not isinstance(payload, dict) or payload.get("error"):
+    if not isinstance(payload, dict) or (
+        "error" in payload and payload.get("error") not in (None, False)
+    ):
         return {}
     if _extract_tool_name(payload) not in _WRITE_TOOLS:
         return {}
@@ -192,6 +194,10 @@ def handle_post_tool_use_cli(
     payload: Dict[str, Any], stdin_parse_error: bool, project_root: Path
 ) -> int:
     """Gestisce il sottocomando post-tool-use emettendo {} o overwriteResult sempre con RC=0."""
-    advisory = {} if stdin_parse_error else evaluate_post_tool_advisory(payload, project_root)
-    print(json.dumps(advisory, ensure_ascii=True) if advisory else "{}")
+    try:
+        advisory = {} if stdin_parse_error else evaluate_post_tool_advisory(payload, project_root)
+        out = json.dumps(advisory, ensure_ascii=True) if advisory else "{}"
+    except Exception:
+        out = "{}"
+    print(out)
     return 0

@@ -6,7 +6,7 @@ from __future__ import annotations
 import ast
 from collections import Counter, deque
 import re
-from typing import Any, Deque, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -131,37 +131,58 @@ def _eval_pure_const_node(node: ast.AST) -> Tuple[bool, Any]:
     return _eval_pure_const_seq(node) if isinstance(node, (ast.Tuple, ast.List)) else (False, None)
 
 
+def _is_tautological_or_op(test: ast.BoolOp) -> bool:
+    if not isinstance(test.op, ast.Or):
+        return False
+    pos_dumps: Set[str] = set()
+    neg_dumps: Set[str] = set()
+    for val in test.values:
+        ok_v, c_val = _eval_pure_const_node(val)
+        if ok_v and bool(c_val):
+            return True
+        if isinstance(val, ast.UnaryOp) and isinstance(val.op, ast.Not):
+            neg_dumps.add(ast.dump(val.operand, include_attributes=False))
+        else:
+            pos_dumps.add(ast.dump(val, include_attributes=False))
+    return bool(pos_dumps & neg_dumps)
+
+
+def _is_allow_deny_literal_set(comp: ast.AST) -> bool:
+    if not isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
+        return False
+    if not all(isinstance(elt, ast.Constant) and isinstance(elt.value, str) for elt in comp.elts):
+        return False
+    return {str(elt.value).lower() for elt in comp.elts} == {"allow", "deny"}
+
+
+def _is_tautological_compare(test: ast.Compare) -> bool:
+    if len(test.ops) != 1 or len(test.comparators) != 1:
+        return False
+    op, comp = test.ops[0], test.comparators[0]
+    if isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
+        return ast.dump(test.left, include_attributes=False) == ast.dump(comp, include_attributes=False)
+    return isinstance(op, ast.In) and _is_allow_deny_literal_set(comp)
+
+
+def _is_tautological_isinstance_bool(test: ast.AST) -> bool:
+    if not (isinstance(test, ast.Call) and isinstance(test.func, ast.Name)):
+        return False
+    if test.func.id != "isinstance" or len(test.args) != 2:
+        return False
+    return isinstance(test.args[1], ast.Name) and test.args[1].id == "bool"
+
+
 def _is_tautological_assert(node: ast.Assert) -> bool:
     """Riconosce asserzioni sempre vere (assert True, assert 1 + 1 == 2, assert x == x, or truthy, x or not x, in {allow,deny}, isinstance(x, bool))."""
     test = node.test
     ok_const, const_val = _eval_pure_const_node(test)
     if ok_const:
         return bool(const_val)
-    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
-        pos_dumps: Set[str] = set()
-        neg_dumps: Set[str] = set()
-        for val in test.values:
-            ok_v, c_val = _eval_pure_const_node(val)
-            if ok_v and bool(c_val):
-                return True
-            if isinstance(val, ast.UnaryOp) and isinstance(val.op, ast.Not):
-                neg_dumps.add(ast.dump(val.operand, include_attributes=False))
-            else:
-                pos_dumps.add(ast.dump(val, include_attributes=False))
-        if pos_dumps & neg_dumps:
-            return True
-    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
-        op, comp = test.ops[0], test.comparators[0]
-        if isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
-            return ast.dump(test.left, include_attributes=False) == ast.dump(comp, include_attributes=False)
-        if isinstance(op, ast.In) and isinstance(comp, (ast.Tuple, ast.List, ast.Set)):
-            if all(isinstance(elt, ast.Constant) and isinstance(elt.value, str) for elt in comp.elts):
-                if {str(elt.value).lower() for elt in comp.elts} == {"allow", "deny"}:
-                    return True
-    if isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "isinstance" and len(test.args) == 2:
-        if isinstance(test.args[1], ast.Name) and test.args[1].id == "bool":
-            return True
-    return False
+    if isinstance(test, ast.BoolOp):
+        return _is_tautological_or_op(test)
+    if isinstance(test, ast.Compare):
+        return _is_tautological_compare(test)
+    return _is_tautological_isinstance_bool(test)
 
 
 def _is_test_verification_call(call_node: ast.Call) -> bool:
@@ -344,8 +365,6 @@ def _collect_aliased_mock_violations(
 def _evaluate_single_test_fn(
     node: ast.FunctionDef | ast.AsyncFunctionDef, target_file: str, symbol_label: Optional[str] = None,
 ) -> List[QualityDiffViolation]:
-    # LeanCore v5.1: disable test-shattering fission rules;
-    # keep real anti-cheat guards (tautological/zero asserts, mock-no-spec, forbidden skip/xfail).
     ln, sym = int(node.lineno), (symbol_label if symbol_label is not None else node.name)
     viols = _check_test_mock_and_monkeypatch(node, target_file, sym, ln)
     for bad_ln, bad_name in _find_forbidden_constructs(node):
@@ -447,6 +466,22 @@ def _evaluate_target_with_aliases(
     return viols
 
 
+def _append_unique_ag_violations(
+    viols: List[QualityDiffViolation],
+    ag_items: Sequence[Dict[str, Any]],
+    is_exempt_fn: Optional[Callable[[str], bool]] = None,
+) -> None:
+    seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}
+    for ag in ag_items:
+        sym = str(ag.get("symbol_name") or "")
+        if is_exempt_fn is not None and is_exempt_fn(sym):
+            continue
+        key = (str(ag.get("rule_id") or ""), sym, int(ag.get("line_number", 1)))
+        if key not in seen:
+            seen.add(key)
+            viols.append(QualityDiffViolation(**ag))
+
+
 def check_test_file_anti_megatest(
     tree: ast.AST, source_code: str, target_file: str, exemptions: Sequence[str] = (), *, external_app: bool = False,
 ) -> List[QualityDiffViolation]:
@@ -460,23 +495,21 @@ def check_test_file_anti_megatest(
         sym for fn_node, sym_label in test_targets
         if _is_test_exempt(norm_t, short_t, sym := (sym_label if sym_label is not None else fn_node.name), exemptions)
     }
-    viols = [
-        v
-        for fn_node, sym_label in test_targets
-        if (sym := sym_label if sym_label is not None else fn_node.name) not in exempt_syms
-        for v in _evaluate_target_with_aliases(
-            fn_node, target_file, sym_label, aliases, external_app=external_app
-        )
-    ]
+    viols: List[QualityDiffViolation] = []
+    for fn_node, sym_label in test_targets:
+        sym = sym_label if sym_label is not None else fn_node.name
+        if sym not in exempt_syms:
+            viols.extend(_evaluate_target_with_aliases(fn_node, target_file, sym_label, aliases, external_app=external_app))
     helper_callers = _build_helper_callers_map(tree, helpers) if exemptions else {}
-    seen = {(v.rule_id, v.symbol_name, v.line_number) for v in viols}
-    for ag in collect_anti_goodhart_violations(tree, filename=target_file, rel_path=target_file, source_code=source_code, external_app=external_app):
-        sym = str(ag.get("symbol_name") or "")
-        if not (exemptions and _is_ag_viol_exempt(sym, norm_t, short_t, exemptions, exempt_syms, helper_callers)):
-            key = (str(ag.get("rule_id") or ""), sym, int(ag.get("line_number", 1)))
-            if key not in seen:
-                seen.add(key)
-                viols.append(QualityDiffViolation(**ag))
+    ag_items = collect_anti_goodhart_violations(
+        tree, filename=target_file, rel_path=target_file, source_code=source_code, external_app=external_app
+    )
+    exempt_fn = (
+        (lambda sym: _is_ag_viol_exempt(sym, norm_t, short_t, exemptions, exempt_syms, helper_callers))
+        if exemptions
+        else None
+    )
+    _append_unique_ag_violations(viols, ag_items, exempt_fn)
     return viols
 
 

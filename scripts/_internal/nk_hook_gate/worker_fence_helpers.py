@@ -46,15 +46,9 @@ _WIN_KERNEL32: Any = None
 WORKER_ENV_MARKERS = ("WORKER_FENCE_CONTEXT", "NK_IS_SUBAGENT", "ANTIGRAVITY_IS_SUBAGENT", "NK_NIGHT_WORKER_ROLE")
 FORBIDDEN_CMD_TOKENS = ("nk_worker_fence", "worker_fence_state", "worker_fence_helpers", "fence-revoke", "fence-issue", "win32_2pc_engine")
 PROTECTED_PATTERNS = (
-    "conftest.py",
-    "tests/conftest.py",
-    "nk_tracking/governance_lock.json",
-    "nk_tracking/oracle_lock.json",
-    "nk_tracking/oracle_lock_holdout.json",
-    "nk_tracking/tensor_rsi_lock.json",
-    "tests/holdout/**",
-    "nk_tracking/commit_train/**",
-    ".agents/plugins/nk-gate/**",
+    "conftest.py", "tests/conftest.py", "nk_tracking/governance_lock.json", "nk_tracking/oracle_lock.json",
+    "nk_tracking/oracle_lock_holdout.json", "nk_tracking/tensor_rsi_lock.json", "tests/holdout/**",
+    "nk_tracking/commit_train/**", ".agents/plugins/nk-gate/**",
 )
 _PROTECTED_BASES = ("conftest.py", "governance_lock.json", "oracle_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "hooks.json", "holdout", "commit_train")
 _PY_INLINE_C_RE = re.compile(r"\b(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?\b[^\n;|&]*\s-[A-Za-z]*c\b", re.IGNORECASE)
@@ -68,6 +62,10 @@ _SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _FENCE_ID_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}$")
 _FENCE_FILE_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}\.json$")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:$")
+_MUT_PATH_FLAGS = frozenset(("-path", "-literalpath", "-destination", "-dest", "-lp", "-filepath"))
+_MUT_COLON_PREFIXES = ("-path:", "-literalpath:", "-destination:", "-dest:", "-lp:", "-filepath:")
+_MUT_EQ_PREFIXES = ("-path=", "-literalpath=", "-destination=", "-dest=", "-lp=", "-filepath=")
+_MUT_VALUE_PREV_FLAGS = frozenset(("-value", "-content", "-encoding", "-itemtype", "-type"))
 HOOKS_MUTEX_PREFIX = r"Local\NK_WorkerFence_"
 
 
@@ -166,6 +164,8 @@ def is_cmd_safe_ro(cmd: str, root: Optional[Path] = None) -> bool:
 
 def cmd_mutates_protected(cmd: str) -> bool:
     raw = str(cmd or "")
+    if is_cmd_safe_ro(raw):
+        return False
     low = raw.lower()
     if _MUTATE_SHELL_RE.search(raw) and any(base in low for base in _PROTECTED_BASES):
         return True
@@ -177,6 +177,22 @@ def cmd_mutates_protected(cmd: str) -> bool:
     return False
 
 
+def _extract_mut_arg_target(args: List[str], idx: int) -> Optional[str]:
+    tok = args[idx]
+    tl = tok.lower()
+    if tl in _MUT_PATH_FLAGS:
+        return args[idx + 1] if idx + 1 < len(args) else None
+    if tl.startswith(_MUT_COLON_PREFIXES):
+        return tok.split(":", 1)[1].strip("\"'")
+    if tl.startswith(_MUT_EQ_PREFIXES):
+        return tok.split("=", 1)[1].strip("\"'")
+    if tok.startswith("-") or tok in ("|", "&", ";") or tok.isdigit():
+        return None
+    if idx > 0 and args[idx - 1].lower() in _MUT_VALUE_PREV_FLAGS:
+        return None
+    return tok
+
+
 def _extract_mut_cmd_targets(raw: str) -> List[str]:
     targets = list(_REDIR_TARGET_RE.findall(raw))
     try:
@@ -184,16 +200,9 @@ def _extract_mut_cmd_targets(raw: str) -> List[str]:
     except ValueError:
         return []
     args = [t.strip("\"'") for t in toks[1:]]
-    for idx, tok in enumerate(args):
-        tl = tok.lower()
-        if tl in ("-path", "-literalpath", "-destination", "-lp") and idx + 1 < len(args):
-            targets.append(args[idx + 1])
-        elif tl.startswith(("-path:", "-literalpath:", "-destination:", "-path=", "-literalpath=", "-destination=")):
-            targets.append(tok.split(":", 1)[1] if ":" in tok and not (len(tok) > 2 and tok[1] == ":") else tok.split("=", 1)[1])
-        elif not tok.startswith("-") and tok not in ("|", "&", ";"):
-            if (idx > 0 and args[idx - 1].lower() in ("-value", "-content", "-encoding", "-itemtype", "-type")) or tok.isdigit():
-                continue
-            targets.append(tok)
+    for idx in range(len(args)):
+        if (cand := _extract_mut_arg_target(args, idx)) is not None:
+            targets.append(cand)
     return list(dict.fromkeys(targets or list(_LANE_PATH_TOK_RE.findall(raw))))
 
 
@@ -201,21 +210,32 @@ def extract_rel_cmd_paths(cmd_deobf: str, proj_res: Path) -> List[Path]:
     return [(proj_res / m.strip("\"'")).resolve(strict=False) for m in _REL_TRAV_RE.findall(cmd_deobf or "")]
 
 
+def _check_mut_cmd_targets_violation(
+    root: Path, doc: Mapping[str, Any], raw: str
+) -> Optional[str]:
+    targets = _extract_mut_cmd_targets(raw)
+    if not targets:
+        return "FENCE_WRITE_OUTSIDE_LANE"
+    for tgt in targets:
+        res, rc = check_single_write(root, doc, tgt)
+        if rc != 0:
+            return str(res.get("error_code") or "FENCE_SCOPE_DENIED")
+    return None
+
+
 def cmd_lane_write_violation(root: Path, doc: Mapping[str, Any], cmd: str) -> Optional[str]:
+    if is_cmd_safe_ro(cmd, root=root):
+        return None
     if cmd_mutates_protected(cmd):
         return "FENCE_PROTECTED_FILE"
     raw = str(cmd or "")
-    if _NON_PY_INLINE_RE.search(raw) or _PY_INLINE_C_RE.search(raw):
-        return "FENCE_WRITE_OUTSIDE_LANE" if _PY_INLINE_C_RE.search(raw) else "FENCE_CMD_FORBIDDEN"
-    if _MUTATE_SHELL_RE.search(raw):
-        targets = _extract_mut_cmd_targets(raw)
-        if not targets:
-            return "FENCE_WRITE_OUTSIDE_LANE"
-        for tgt in targets:
-            res, rc = check_single_write(root, doc, tgt)
-            if rc != 0:
-                return str(res.get("error_code") or "FENCE_SCOPE_DENIED")
-    return None
+    if _PY_INLINE_C_RE.search(raw):
+        return "FENCE_WRITE_OUTSIDE_LANE"
+    if _NON_PY_INLINE_RE.search(raw):
+        return "FENCE_CMD_FORBIDDEN"
+    if not _MUTATE_SHELL_RE.search(raw):
+        return None
+    return _check_mut_cmd_targets_violation(root, doc, raw)
 
 
 def _get_win_kernel32() -> Any:
@@ -330,9 +350,7 @@ def prune_dead_owner_fence(fp: Path, doc: Mapping[str, Any], hdir: Path) -> bool
         return False
 
 
-def _collect_mut_targets_in_root(
-    seg: str, cur_dir: Path, eff_root: Path, seg_paths: Sequence[Path]
-) -> Tuple[List[str], bool]:
+def _collect_mut_targets_in_root(seg: str, cur_dir: Path, eff_root: Path, seg_paths: Sequence[Path]) -> Tuple[List[str], bool]:
     in_root: List[str] = []
     for raw_t in _extract_mut_cmd_targets(seg):
         if has_unsafe_win_segment(raw_t):
@@ -346,13 +364,7 @@ def _collect_mut_targets_in_root(
     return list(dict.fromkeys(in_root)), False
 
 
-def cmd_sibling_lane_write_violation(
-    eff_root: Path,
-    doc: Mapping[str, Any],
-    seg: str,
-    cur_dir: Path,
-    seg_paths: Sequence[Path],
-) -> Optional[str]:
+def cmd_sibling_lane_write_violation(eff_root: Path, doc: Mapping[str, Any], seg: str, cur_dir: Path, seg_paths: Sequence[Path]) -> Optional[str]:
     """Fail-closed validation of a non-RO shell segment touching a sibling lane_write fence."""
     raw = str(seg or "")
     if cmd_mutates_protected(raw):
@@ -441,13 +453,7 @@ def verify_fence_file(fp: Path, root: Optional[Path], key_file: str, req_exp_key
     return doc, "OK"
 
 
-def _load_dir_fences(
-    hdir: Path,
-    eff_hashes: Optional[Set[str]],
-    verify_root: Optional[Path],
-    key_cfg: Tuple[str, bool, Optional[Path]],
-    out: List[Tuple[Path, Dict[str, Any], str]],
-) -> bool:
+def _load_dir_fences(hdir: Path, eff_hashes: Optional[Set[str]], verify_root: Optional[Path], key_cfg: Tuple[str, bool, Optional[Path]], out: List[Tuple[Path, Dict[str, Any], str]]) -> bool:
     try:
         names = sorted(e.name for e in os.scandir(hdir) if e.name.lower().startswith("wf_") and e.name.lower().endswith(".json"))
     except OSError:
@@ -468,15 +474,7 @@ def _load_dir_fences(
     return bad
 
 
-def load_active_fences(
-    repo_root: Optional[Path] = None,
-    *,
-    hooks_dir: Optional[Path] = None,
-    key_file: str = "",
-    require_explicit_key: bool = False,
-    want_hashes: Optional[Set[str]] = None,
-    key_root: Optional[Path] = None,
-) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
+def load_active_fences(repo_root: Optional[Path] = None, *, hooks_dir: Optional[Path] = None, key_file: str = "", require_explicit_key: bool = False, want_hashes: Optional[Set[str]] = None, key_root: Optional[Path] = None) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
     """Load and verify wf_*.json fences (filtered by repo_h12 or want_hashes when provided)."""
     eff_hashes = want_hashes if want_hashes is not None else ({repo_path_hash12(Path(repo_root).resolve())} if repo_root is not None else None)
     verify_root = repo_root if (repo_root is not None and want_hashes is None) else None
@@ -518,47 +516,52 @@ def _parse_valid_ttl(raw_ttl: Any) -> Optional[float]:
     return ttl if (math.isfinite(ttl) and 0 < ttl <= MAX_TTL_SEC) else None
 
 
+def _req_str(req: Mapping[str, Any], key: str, default: str = "") -> str:
+    return str(req.get(key) or default).strip()
+
+
+def _is_valid_write_allow(raw_allow: Any) -> bool:
+    return raw_allow is None or (isinstance(raw_allow, list) and all(isinstance(x, str) for x in raw_allow))
+
+
 def validate_issue_req(req: Mapping[str, Any], *, repo_root: Optional[Path] = None) -> Optional[Tuple[str, str, str, str, List[str], float]]:
-    lane_id = str(req.get("lane_id") or "").strip()
-    mode = str(req.get("mode") or "lane_write").strip()
-    conv_id = str(req.get("conv_id") or "").strip()
-    dropbox_dir = str(req.get("dropbox_dir") or "").strip()
+    lane_id = _req_str(req, "lane_id")
+    mode = _req_str(req, "mode", "lane_write")
+    conv_id = _req_str(req, "conv_id")
+    dropbox_dir = _req_str(req, "dropbox_dir")
     raw_allow = req.get("write_allow")
     ttl = _parse_valid_ttl(req.get("ttl_sec"))
-    allow_ok = raw_allow is None or (isinstance(raw_allow, list) and all(isinstance(x, str) for x in raw_allow))
-    if (
-        ttl is None
-        or not _is_valid_lane_slug(lane_id)
-        or mode not in ("lane_write", "readonly")
-        or (conv_id and not _SLUG_RE.match(conv_id))
-        or parse_owner_pid(req.get("owner_pid")) is None
-        or not allow_ok
-        or (dropbox_dir and not _dropbox_is_safe(dropbox_dir, repo_root))
-    ):
+    if ttl is None or not _is_valid_lane_slug(lane_id) or mode not in ("lane_write", "readonly"):
+        return None
+    if (conv_id and not _SLUG_RE.match(conv_id)) or parse_owner_pid(req.get("owner_pid")) is None:
+        return None
+    if not _is_valid_write_allow(raw_allow) or (dropbox_dir and not _dropbox_is_safe(dropbox_dir, repo_root)):
         return None
     return lane_id, mode, conv_id, dropbox_dir, list(raw_allow or []), ttl
 
 
-def check_single_write(root: Path, state: Mapping[str, Any], raw_target: str) -> Tuple[Dict[str, Any], int]:
-    raw_s = str(raw_target or "")
-    if not raw_s.strip() or has_unsafe_win_segment(raw_s):
-        return {"ok": False, "error_code": "FENCE_PATH_ESCAPE"}, 2
-    t_path = Path(raw_s) if Path(raw_s).is_absolute() else root / raw_s
-    res = t_path.resolve(strict=False)
-    segs = raw_s.replace("\\", "/").split("/")
+def _check_dropbox_write(
+    root: Path, state: Mapping[str, Any], t_path: Path, res: Path, segs: List[str],
+) -> Optional[Tuple[Dict[str, Any], int]]:
     db_raw = str(state.get("dropbox_dir") or "").strip()
-    if db_raw:
-        db_path = Path(db_raw)
-        db_res = db_path.resolve(strict=False)
-        if is_within(res, db_res) and res != db_res and ".." not in segs and not has_reparse_chain(t_path):
-            if not _dropbox_is_safe(db_raw, root):
-                return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
-            rel_db = res.relative_to(db_res).as_posix()
-            if matches_protected(rel_db):
-                return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
-            if state.get("mode") != "readonly" or rel_db.lower().endswith(".json"):
-                return {"ok": True, "decision": "ALLOW", "zone": "dropbox"}, 0
-            return {"ok": False, "error_code": "FENCE_READONLY_VIOLATION"}, 2
+    if not db_raw or ".." in segs:
+        return None
+    db_res = Path(db_raw).resolve(strict=False)
+    if not is_within(res, db_res) or res == db_res or has_reparse_chain(t_path):
+        return None
+    if not _dropbox_is_safe(db_raw, root):
+        return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
+    rel_db = res.relative_to(db_res).as_posix()
+    if matches_protected(rel_db):
+        return {"ok": False, "error_code": "FENCE_PROTECTED_FILE"}, 2
+    if state.get("mode") != "readonly" or rel_db.lower().endswith(".json"):
+        return {"ok": True, "decision": "ALLOW", "zone": "dropbox"}, 0
+    return {"ok": False, "error_code": "FENCE_READONLY_VIOLATION"}, 2
+
+
+def _check_lane_write(
+    root: Path, state: Mapping[str, Any], t_path: Path, res: Path, segs: List[str],
+) -> Tuple[Dict[str, Any], int]:
     lane_dir = (root / ".staging" / "lanes" / str(state.get("lane_id") or "")).resolve(strict=False)
     if (".." in segs and not is_within(res, lane_dir)) or has_reparse_chain(t_path, root):
         return {"ok": False, "error_code": "FENCE_PATH_ESCAPE"}, 2
@@ -573,3 +576,15 @@ def check_single_write(root: Path, state: Mapping[str, Any], raw_target: str) ->
     if not allow or not matches_any(rel, allow):
         return {"ok": False, "error_code": "FENCE_SCOPE_DENIED"}, 2
     return {"ok": True, "decision": "ALLOW", "zone": "lane"}, 0
+
+
+def check_single_write(root: Path, state: Mapping[str, Any], raw_target: str) -> Tuple[Dict[str, Any], int]:
+    raw_s = str(raw_target or "")
+    if not raw_s.strip() or has_unsafe_win_segment(raw_s):
+        return {"ok": False, "error_code": "FENCE_PATH_ESCAPE"}, 2
+    t_path = Path(raw_s) if Path(raw_s).is_absolute() else root / raw_s
+    res = t_path.resolve(strict=False)
+    segs = raw_s.replace("\\", "/").split("/")
+    if (db_verdict := _check_dropbox_write(root, state, t_path, res, segs)) is not None:
+        return db_verdict
+    return _check_lane_write(root, state, t_path, res, segs)

@@ -149,10 +149,22 @@ def _inline_hits_d4(text: str, *, check_nk_hub: bool = False, allow_nk_tracking:
     prefixes = _inline_env_prefixes() if env_prefixes is None else env_prefixes
     return any(low == p or low.startswith(p + "/") for p in prefixes)
 
+def _inline_payload_ws_root(payload: Dict[str, Any]) -> Optional[str]:
+    for key in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd"):
+        if isinstance(val := payload.get(key), str) and val.strip():
+            return val.strip()
+    for list_key in ("workspacePaths", "workspace_paths"):
+        ws_list = payload.get(list_key)
+        if isinstance(ws_list, (list, tuple)):
+            for item in ws_list:
+                if isinstance(item, str) and item.strip():
+                    return item.strip()
+    return None
+
 def _inline_safe_ws(cli_root: Optional[str], payload: Dict[str, Any], env_prefixes: Optional[Tuple[str, ...]] = None) -> Optional[Tuple[str, str]]:
     raw_ws = cli_root.strip() if (isinstance(cli_root, str) and cli_root.strip()) else None
     if raw_ws is None:
-        raw_ws = next((v.strip() for k in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd") if isinstance(v := payload.get(k), str) and v.strip()), None) or os.path.dirname(_PROD_SCRIPTS_DIR)
+        raw_ws = _inline_payload_ws_root(payload) or os.path.dirname(_PROD_SCRIPTS_DIR)
     ws_abs, ws_real = os.path.normpath(os.path.abspath(raw_ws)), os.path.realpath(os.path.abspath(raw_ws))
     if os.path.normcase(ws_real) != os.path.normcase(ws_abs) or _inline_is_reparse(ws_abs) or not os.path.isdir(ws_real) or _inline_hits_d4(ws_real, env_prefixes=env_prefixes):
         return None
@@ -326,8 +338,7 @@ def _inline_stg_target(args: Dict[str, Any]) -> Optional[str]:
 def _inline_verify_lane_hmac(ws_abs: str, lane_id: str, cid: str) -> bool:
     return _helper_verify_lane_hmac(ws_abs, lane_id, cid)
 
-def _inline_has_active_worker_fence() -> bool:
-    """Zero-import fail-closed check: forza bail da fast-path staging se esiste wf_*.json o env incompleta."""
+def _inline_collect_temp_hook_dirs() -> Optional[list[str]]:
     import tempfile
 
     raw_hdir = os.environ.get("NK_HOOKS_TEMP_DIR", "").strip()
@@ -335,41 +346,48 @@ def _inline_has_active_worker_fence() -> bool:
     if raw_hdir:
         exp_hdir = os.path.expanduser(os.path.expandvars(raw_hdir))
         if "%" in exp_hdir or "$" in exp_hdir:
-            return True
+            return None
     temp_bases = [os.environ.get(k, "").strip() for k in ("TEMP", "TMP", "TMPDIR") if os.environ.get(k, "").strip()]
     try:
-        sys_tmp = tempfile.gettempdir()
-        if sys_tmp:
+        if sys_tmp := tempfile.gettempdir():
             temp_bases.append(sys_tmp)
     except (OSError, FileNotFoundError):
         if not temp_bases:
-            return True
+            return None
     if not temp_bases and os.name != "nt":
         temp_bases.append("/tmp")
-    dirs = ([exp_hdir] if exp_hdir else []) + [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in temp_bases]
+    base_dirs = [os.path.join(os.path.expanduser(os.path.expandvars(b)), "nk_hooks") for b in temp_bases]
+    return ([exp_hdir] if exp_hdir else []) + base_dirs
+
+def _inline_appdata_hook_dir() -> Tuple[bool, str]:
     la = os.environ.get("LOCALAPPDATA", "").strip()
     if la:
-        dirs.append(os.path.join(la, "nk_hub", "hooks"))
-    elif os.name == "nt":
+        return True, os.path.join(la, "nk_hub", "hooks")
+    if os.name == "nt":
         up = os.environ.get("USERPROFILE", "").strip()
-        if not up:
-            return True
-        dirs.append(os.path.join(up, "AppData", "Local", "nk_hub", "hooks"))
-    else:
-        xdg = os.environ.get("XDG_DATA_HOME", "").strip() or os.path.expanduser("~/.local/share")
-        if xdg:
-            dirs.append(os.path.join(xdg, "nk_hub", "hooks"))
-    for hdir in dict.fromkeys(d for d in dirs if d):
-        if _inline_is_reparse(hdir):
-            return True
-        if not os.path.isdir(hdir):
-            continue
-        try:
-            if any(e.name.lower().startswith("wf_") and e.name.lower().endswith(".json") for e in os.scandir(hdir)):
-                return True
-        except OSError:
-            return True
-    return False
+        return (True, os.path.join(up, "AppData", "Local", "nk_hub", "hooks")) if up else (False, "")
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip() or os.path.expanduser("~/.local/share")
+    return True, (os.path.join(xdg, "nk_hub", "hooks") if xdg else "")
+
+def _inline_hdir_has_fence(hdir: str) -> bool:
+    if _inline_is_reparse(hdir):
+        return True
+    if not os.path.isdir(hdir):
+        return False
+    try:
+        return any(e.name.lower().startswith("wf_") and e.name.lower().endswith(".json") for e in os.scandir(hdir))
+    except OSError:
+        return True
+
+def _inline_has_active_worker_fence() -> bool:
+    """Zero-import fail-closed check: forza bail da fast-path staging se esiste wf_*.json o env incompleta."""
+    dirs = _inline_collect_temp_hook_dirs()
+    ok_app, app_dir = _inline_appdata_hook_dir()
+    if dirs is None or not ok_app:
+        return True
+    if app_dir:
+        dirs.append(app_dir)
+    return any(_inline_hdir_has_fence(hdir) for hdir in dict.fromkeys(d for d in dirs if d))
 
 def _inline_path_is_cabina(raw_p: Any) -> bool:
     if not isinstance(raw_p, str) or not raw_p.strip():
@@ -409,56 +427,98 @@ def _extract_lane_id_segs(cand_norm: str, lanes_tok: str) -> str:
 def _inline_extract_lane_id(cand_norm: str, lanes_tok: str = "/.staging/lanes/") -> str:
     return _extract_lane_id_segs(cand_norm, lanes_tok)
 
-def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
-    """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""
-    if not tokens or tokens[0] != "write-gate" or any(f.split("=", 1)[0] in ("--ro-only", "-h", "--help") for f in tokens) or os.environ.get("NK_HOOK_DEBUG", "").strip() or any(os.environ.get(k, "").strip() for k in _FAST_EX06_ENV):
+def _inline_stg_eligible_tokens(tokens: list[str]) -> Optional[Tuple[Dict[str, Optional[str]], bool]]:
+    if not tokens or tokens[0] != "write-gate" or os.environ.get("NK_HOOK_DEBUG", "").strip():
         return None
-    if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") not in (None, "Unknown", "PreToolUse") or (raw_stdin := _inline_read_stdin_raw()) is None:
+    if any(f.split("=", 1)[0] in ("--ro-only", "-h", "--help") for f in tokens):
         return None
-    vals, native = res
-    if not isinstance(pay := _parse_inline_json_dict(raw_stdin), dict) or not pay or _inline_ro_tool_name(pay) not in _INLINE_STG_TOOLS or (args := _inline_extract_args_dict(pay)) is None or (raw_p := _inline_stg_target(args)) is None or (ws := _inline_safe_ws_non_cabina(vals.get("--project-root"), pay)) is None:
-        return _inline_abort(raw_stdin)
+    if any(os.environ.get(k, "").strip() for k in _FAST_EX06_ENV):
+        return None
+    res = _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)
+    if res is None or res[0].get("--event") not in (None, "Unknown", "PreToolUse"):
+        return None
+    return res
+
+def _inline_stg_parse_context(raw_stdin: str, cli_root: Optional[str]) -> Optional[Tuple[Dict[str, Any], str, Tuple[str, str]]]:
+    pay = _parse_inline_json_dict(raw_stdin)
+    if not isinstance(pay, dict) or not pay or _inline_ro_tool_name(pay) not in _INLINE_STG_TOOLS:
+        return None
+    args = _inline_extract_args_dict(pay)
+    if args is None or (raw_p := _inline_stg_target(args)) is None:
+        return None
+    ws = _inline_safe_ws_non_cabina(cli_root, pay)
+    return (pay, raw_p, ws) if ws is not None else None
+
+def _inline_cand_in_lane(ws_abs: str, lane_id: str, cand: str) -> bool:
+    if not lane_id:
+        return False
+    lane_real = os.path.realpath(os.path.join(ws_abs, ".staging", "lanes", lane_id))
+    cand_real = os.path.realpath(cand)
+    if os.path.normcase(cand_real) == os.path.normcase(lane_real):
+        return False
+    try:
+        return os.path.normcase(os.path.commonpath([lane_real, cand_real])) == os.path.normcase(lane_real)
+    except ValueError:
+        return False
+
+def _inline_stg_lane_authorized(ws: Tuple[str, str], raw_p: str, vals: Dict[str, Optional[str]], pay: Dict[str, Any]) -> bool:
     cand = os.path.normpath(raw_p if os.path.isabs(raw_p) else os.path.join(ws[0], raw_p))
     cand_norm, lanes_tok = cand.replace("\\", "/"), "/.staging/lanes/"
     if lanes_tok not in cand_norm.lower() or _inline_has_ancestor_reparse(cand, ws[1]):
-        return _inline_abort(raw_stdin)
+        return False
     lane_id = _inline_extract_lane_id(cand_norm, lanes_tok)
     cid = next((str(c) for c in (vals.get("--conversation-id"), pay.get("conversationId"), pay.get("conversation_id"), _inline_env_cid()) if _is_valid_inline_cid(c)), "")
     if _inline_has_stop_queue_or_night(ws[0], cid) or _inline_has_active_worker_fence():
+        return False
+    return _inline_cand_in_lane(ws[0], lane_id, cand) and _inline_verify_lane_hmac(ws[0], lane_id, cid)
+
+def _try_inline_staging_write(tokens: list[str]) -> Optional[int]:
+    """Zero-import fast-allow inline per mutazioni in .staging/lanes/<cid>/ previa verifica HMAC."""
+    res = _inline_stg_eligible_tokens(tokens)
+    if res is None or (raw_stdin := _inline_read_stdin_raw()) is None:
+        return None
+    vals, native = res
+    ctx = _inline_stg_parse_context(raw_stdin, vals.get("--project-root"))
+    if ctx is None:
         return _inline_abort(raw_stdin)
-    lane_real, cand_real = (os.path.realpath(os.path.join(ws[0], ".staging", "lanes", lane_id)) if lane_id else ""), os.path.realpath(cand)
-    try:
-        in_lane = bool(lane_real) and os.path.normcase(cand_real) != os.path.normcase(lane_real) and os.path.normcase(os.path.commonpath([lane_real, cand_real])) == os.path.normcase(lane_real)
-    except ValueError:
-        in_lane = False
-    if not in_lane or not _inline_verify_lane_hmac(ws[0], lane_id, cid):
+    pay, raw_p, ws = ctx
+    if not _inline_stg_lane_authorized(ws, raw_p, vals, pay):
         return _inline_abort(raw_stdin)
     print('{"decision": "allow"}' if native else '{"allowed": true}')
     return 0
 
+def _inline_post_eligible_tokens(tokens: list[str]) -> bool:
+    if not tokens or tokens[0] != "post-tool-use" or os.environ.get("NK_HOOK_DEBUG", "").strip():
+        return False
+    if "-h" in tokens or "--help" in tokens:
+        return False
+    res = _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)
+    return res is not None and res[0].get("--event") == "PostToolUse"
+
+def _inline_post_parse_args(pay: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+    if (args_d := _inline_extract_args_dict(pay)) is not None:
+        return True, args_d
+    tc = pay.get("tool_call") or pay.get("toolCall")
+    tc_d = tc if isinstance(tc, dict) else {}
+    for cand_raw in (pay.get("tool_input"), pay.get("toolInput"), pay.get("arguments"), pay.get("args"), tc_d.get("arguments"), tc_d.get("input")):
+        if isinstance(cand_raw, str):
+            parsed = _parse_inline_json_dict(cand_raw)
+            return (False, {}) if parsed is None else (True, parsed)
+    return True, {}
+
+def _inline_post_is_orch_tool(tool_low: str, args: Dict[str, Any]) -> bool:
+    t_type = str(args.get("TypeName") or args.get("type_name") or args.get("typename") or "").strip().lower()
+    act = str(args.get("action") or args.get("Action") or "").strip().lower()
+    return (tool_low == "invoke_subagent" and t_type == "teamwork") or (tool_low == "swarm" and act in ("kill", "add", "status"))
+
 def _try_inline_post_tool_use(tokens: list[str]) -> Optional[int]:
     """Zero-import fast-exit per PostToolUse non-orchestrativo (< 40 ms)."""
-    if not tokens or tokens[0] != "post-tool-use" or "-h" in tokens or "--help" in tokens or os.environ.get("NK_HOOK_DEBUG", "").strip():
-        return None
-    if (res := _scan_cli_flags(tokens, ("--event", "--project-root", "--conversation-id"), start=1)) is None or res[0].get("--event") != "PostToolUse" or (raw_stdin := _inline_read_stdin_raw()) is None:
+    if not _inline_post_eligible_tokens(tokens) or (raw_stdin := _inline_read_stdin_raw()) is None:
         return None
     if (pay := _parse_inline_json_dict(raw_stdin)) is None:
         return _inline_abort(raw_stdin)
-    tool_low = _inline_ro_tool_name(pay)
-    args_d = _inline_extract_args_dict(pay)
-    if args_d is None:
-        tc = pay.get("tool_call") or pay.get("toolCall")
-        tc_d = tc if isinstance(tc, dict) else {}
-        for cand_raw in (pay.get("tool_input"), pay.get("toolInput"), pay.get("arguments"), pay.get("args"), tc_d.get("arguments"), tc_d.get("input")):
-            if isinstance(cand_raw, str):
-                args_d = _parse_inline_json_dict(cand_raw)
-                if args_d is None:
-                    return _inline_abort(raw_stdin)
-                break
-    args = args_d or {}
-    t_type = str(args.get("TypeName") or args.get("type_name") or args.get("typename") or "").strip().lower()
-    act = str(args.get("action") or args.get("Action") or "").strip().lower()
-    if (tool_low == "invoke_subagent" and t_type == "teamwork") or (tool_low == "swarm" and act in ("kill", "add", "status")):
+    ok_args, args = _inline_post_parse_args(pay)
+    if not ok_args or _inline_post_is_orch_tool(_inline_ro_tool_name(pay), args):
         return _inline_abort(raw_stdin)
     print("{}")
     return 0
@@ -475,9 +535,10 @@ def _parse_slim_hook_args(tokens: list[str]) -> Any:
         subcommand=sub, event="PreToolUse", native_contract=False, strict_external=False,
         ro_only=False, shadow=False, enforce_stop=False, init=False, check=False,
         target="", command="", content="", conversation_id=None, project_root=None, transcript=None,
+        action="status", ports=None, ttl_sec=None, lease_id=None,
     )
     i = 0
-    val_map = {"--event": "event", "--target": "target", "--command": "command", "--content": "content", "--conversation-id": "conversation_id", "--project-root": "project_root", "--transcript": "transcript"}
+    val_map = {"--event": "event", "--target": "target", "--command": "command", "--content": "content", "--conversation-id": "conversation_id", "--project-root": "project_root", "--transcript": "transcript", "--action": "action", "--ports": "ports", "--ttl-sec": "ttl_sec", "--lease-id": "lease_id"}
     flag_map = {"--native-contract": "native_contract", "--strict-external": "strict_external", "--ro-only": "ro_only", "--shadow": "shadow", "--enforce-stop": "enforce_stop", "--init": "init", "--check": "check"}
     while i < len(tokens):
         t = tokens[i]
@@ -499,20 +560,31 @@ def _run_post_inline_cli(tokens: list[str]) -> int:
     args = _parse_slim_hook_args(tokens)
     return dispatch_hook_cli(args)
 
+_NON_PRETOOL_SUBCMDS = frozenset((
+    "post-tool-use", "session-start", "fasttrack", "integrity",
+    "stop-evidence", "probe", "pre-invocation",
+))
+
+def _is_browser_loopback_tokens(tokens: Sequence[str]) -> bool:
+    return bool(tokens and tokens[0] == "browser-loopback")
+
 def _is_post_tool_use_tokens(tokens: Sequence[str]) -> bool:
     """True se i token CLI invocano post-tool-use o l'evento PostToolUse."""
     if not tokens:
         return False
-    if tokens[0] == "post-tool-use" or "--event=PostToolUse" in tokens:
+    if tokens[0] == "post-tool-use" or any(tok.lower() == "--event=posttooluse" for tok in tokens):
         return True
     return any(
-        tok == "--event" and idx + 1 < len(tokens) and tokens[idx + 1] == "PostToolUse"
+        tok == "--event" and idx + 1 < len(tokens) and tokens[idx + 1].lower() == "posttooluse"
         for idx, tok in enumerate(tokens)
     )
 
+def _is_non_pretool_noop_tokens(tokens: Sequence[str]) -> bool:
+    return _is_post_tool_use_tokens(tokens) or bool(tokens and tokens[0] in _NON_PRETOOL_SUBCMDS)
+
 def _emit_internal_hook_error(tokens: Sequence[str], exc: Exception) -> int:
-    """Emette fallback protojson fail-closed (PreToolUse) o no-op (PostToolUse) con RC=0."""
-    if _is_post_tool_use_tokens(tokens):
+    """Emette fallback protojson fail-closed (PreToolUse) o no-op (PostToolUse/non-PreTool) con RC=0."""
+    if _is_non_pretool_noop_tokens(tokens):
         print("{}")
         return 0
     import json
@@ -531,6 +603,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         inline_rc = _try_inline_entrypoint(tokens)
         return inline_rc if inline_rc is not None else _run_post_inline_cli(tokens)
     except Exception as exc:
+        if _is_browser_loopback_tokens(tokens):
+            raise
         return _emit_internal_hook_error(tokens, exc)
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-import re
+from dataclasses import dataclass
 from pathlib import Path as _RuntimePath
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -21,6 +21,14 @@ from _internal.nk_hook_gate.path_safety import (
     _is_whitelisted_outside_staging, _resolve_effective_hub_root, _resolve_target_path, _sanitize_staged_tokens_in_cmd,
 )
 from _internal.nk_hook_gate.target_classifier import _classify_protected_target, _is_safe_temp_git_segment, _strip_verified_inline_py_c
+from _internal.nk_hook_gate.write_gate_shell_guards import (  # noqa: F401
+    _LEAF_ALT_CD_RE, _LEAF_CABINA_DENY_RES, _PY_EXEC_VERBS,
+    _WF_BAD_GIT_FLAGS, _WF_BAD_PY_FLAGS, _WF_RO_GIT_SUBS,
+    _WORKER_FENCE_CLI_RE, _WORKER_FENCE_DENY_RES, _WORKER_FENCE_JOINED_RE, _WORKER_FENCE_RO_VERBS,
+    _check_leaf_shell_cabina_write, _check_worker_fence_cli_deny,
+    _is_ro_worker_fence_seg, _is_wf_canonical_script, _is_wf_ro_git, _is_wf_ro_linter,
+    _seg_executes_cabina_script,
+)
 from _internal.nk_hook_gate.write_gate_targets import (  # noqa: F401
     _ASSIGNED_LITERAL_RE, _BARE_PROTECTED_NAMES, _CABINA_SAFE_KV_SKIP_FLAGS, _CABINA_SAFE_SWITCH_FLAGS,
     _CALL_PATH_TOKEN_RE, _DOTNET_IO_TYPE_NAMES, _DOTNET_SHORT_MEMBERS, _DOTNET_SHORT_TYPES,
@@ -67,19 +75,40 @@ _TARGET_KEYS = ("TargetFile", "target_file", "Path", "path", "file_path", "fileP
 _CMD_KEYS = ("CommandLine", "command_line", "command", "cmd")
 _CONTENT_KEYS = ("Content", "content", "CodeContent", "code_content", "Replacement", "replacement", "ReplacementContent", "replacement_content", "new_string", "new_str")
 _CHUNK_TARGET_KEYS, _CHUNK_REP_KEYS, _SINGLE_REP_KEYS = ("TargetContent", "Target", "old_string", "old_str"), ("ReplacementContent", "Replacement", "new_string", "new_str"), ("Replacement", "ReplacementContent", "new_string", "new_str")
-_WORKER_FENCE_CLI_RE = re.compile(r"(?:^|[\s\"'/\\=:,;(])(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)(?:\.py)?(?=$|[\s\"';|&),:])", re.IGNORECASE)
-_WORKER_FENCE_JOINED_RE = re.compile(r"(?:nk_worker_fence|worker_fence_state|worker_fence_helpers|issue_worker_fence|revoke_worker_fence|fence-issue|fence-revoke)", re.IGNORECASE)
-_WF_BAD_PY_FLAGS = frozenset(("-c", "-m", "-e", "-enc", "-encodedcommand", "-command"))
-_WORKER_FENCE_RO_VERBS = frozenset(("get-filehash", "get-content", "gc", "cat", "type", "select-string", "sls", "findstr", "rg", "grep", "get-item", "gi", "get-childitem", "gci", "dir", "ls", "test-path", "sha256sum", "shasum"))
-_WF_RO_GIT_SUBS = frozenset(("diff", "show", "status", "log", "blame", "ls-files", "grep", "cat-file", "rev-parse"))
-_WF_BAD_GIT_FLAGS = ("--ext-diff", "--textconv", "--output", "--exec", "core.pager", "core.fsmonitor", "core.sshcommand", "diff.external")
-_WORKER_FENCE_DENY_RES: Dict[str, Any] = {"decision": "deny", "reason_code": "WORKER_FENCE_CLI_DENIED", "reason": "Direct LLM invocation of nk_worker_fence fence-issue/fence-revoke is forbidden."}
-_LEAF_CABINA_DENY_RES: Dict[str, Any] = {"decision": "deny", "reason_code": "LEAF_CABINA_WRITE_DENIED", "reason": "Leaf subagents cannot write to NK_Cabina/*; control-plane mutations belong to top-level orchestrator."}
-_PY_EXEC_VERBS = frozenset(("python", "python3", "py", "pythonw", "pyw", "python3w"))
 _D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
 _D4_SECRET_DIR_PARTS = frozenset((".ssh", ".aws", ".gnupg", "nk_secret"))
 _D4_SECRET_NAMES = frozenset(("id_rsa", "id_ed25519", "credentials.json"))
-_LEAF_ALT_CD_RE = re.compile(r"(?:^|\s)(?:-WorkingDirectory|--chdir|env\s+-C)(?:\s+|=|:)[\"']?([^\"'\s;|&\)]+)", re.IGNORECASE)
+_SHELL_CWD_KEY_NORMS = frozenset(("cwd", "workingdirectory", "workdir"))
+_SENSITIVE_CWD_PARTS = _D4_SECRET_DIR_PARTS | frozenset((".gemini", "nk_holdout", "oracle_holdout"))
+
+
+@dataclass(frozen=True, slots=True)
+class _WriteGateCtx:
+    """Contesto immutabile interno per la valutazione del write-gate PreToolUse."""
+
+    tool_name: str
+    tool_low: str
+    args: Dict[str, Any]
+    payload: Dict[str, Any]
+    project_root: Path
+    strict_external: bool
+    cli_target: str
+    cli_cmd: str
+    cli_content: str
+    conv_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _WriteTargetInputs:
+    """Input normalizzati (target, comando, chunk e flag foglia) per la valutazione write-gate."""
+
+    target: str
+    cmd: str
+    cmd_deobf: str
+    cmd_low: str
+    chunks: List[Any]
+    new_content: str
+    is_leaf: bool = False
 
 
 def _first_nonempty_str(args: Dict[str, Any], keys: Tuple[str, ...]) -> str:
@@ -95,142 +124,6 @@ def _first_present_arg(args: Dict[str, Any], keys: Tuple[str, ...], fallback: An
             val = args.get(key)
             return "" if val is None else val
     return fallback
-
-
-def _is_wf_ro_git(low: List[str]) -> bool:
-    bad_pfx = ("--ext-d", "--textc", "--outp", "--exec", "--open-files-in-p", "--git-dir", "--work-tree")
-    i = 0
-    while i < len(low):
-        tok = low[i]
-        if tok == "-c" or (tok.startswith("-c") and len(tok) > 2) or tok.startswith(bad_pfx) or any(bad in tok for bad in _WF_BAD_GIT_FLAGS):
-            return False
-        if tok.startswith("--"):
-            i += 1
-            continue
-        return tok in _WF_RO_GIT_SUBS and not any(w.startswith(bad_pfx) or any(bad in w for bad in _WF_BAD_GIT_FLAGS) for w in low[i + 1 :])
-    return False
-
-
-def _is_wf_ro_linter(verb: str, low: List[str]) -> bool:
-    if verb == "ruff":
-        return bool(low) and low[0] == "check" and not any(w in ("--fix", "--unsafe-fixes", "--config", "-c", "-o", "--output-file") or w.startswith(("--config=", "-c=", "--output-file=")) for w in low[1:])
-    if verb == "mypy":
-        return not any(w in ("--config-file", "--python-executable", "--cache-dir", "--junit-xml") or w.startswith(("--config-file=", "--python-executable=", "--junit-xml=")) or w.endswith("-report") or "-report=" in w for w in low)
-    return verb == "bandit" and not any(w in ("-o", "--output", "-c", "--configfile", "--ini") or w.startswith(("--output=", "--configfile=", "--ini=")) for w in low)
-
-
-def _is_wf_canonical_script(script_arg: str, rel_suffix: str, project_root: Optional[Path] = None) -> bool:
-    norm = script_arg.replace("\\", "/")
-    if ".." in norm.split("/"):
-        return False
-    if norm == rel_suffix:
-        return True
-    p = _RuntimePath(script_arg)
-    if not p.is_absolute():
-        return False
-    pr = p.resolve(strict=False)
-    roots = [r for r in (_resolve_effective_hub_root(project_root) if project_root else None, _canonical_path(project_root) if project_root else None, _canonical_path(_WORKSPACE_ROOT) / "NK_Hub") if r is not None]
-    return any(pr == (r / rel_suffix).resolve(strict=False) for r in roots)
-
-
-def _is_ro_worker_fence_seg(seg: str, project_root: Optional[Path] = None) -> bool:
-    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
-    from _internal.nk_hook_gate.shell_ps_posix import _norm_cmd_verb
-    if any(ch in seg for ch in (">", "(", "+", "$", "`", "%", "^")) or not (toks := _tokenize_shell_tokens(seg)):
-        return False
-    words = [u for _, u, _ in toks]
-    if not words or words[0] == "&":
-        return False
-    verb, low = _norm_cmd_verb(words[0]), [w.lower() for w in words[1:]]
-    if verb == "rg" and any(w in ("--pre", "--hostname-bin") or w.startswith(("--pre=", "--hostname-bin=")) for w in low):
-        return False
-    if verb in _WORKER_FENCE_RO_VERBS:
-        return True
-    if verb == "git":
-        return _is_wf_ro_git(low)
-    if verb in ("ruff", "mypy", "bandit"):
-        return _is_wf_ro_linter(verb, low)
-    if verb not in _PY_EXEC_VERBS or any(a in _WF_BAD_PY_FLAGS for a in low):
-        return False
-    pos: List[str] = []
-    k = 0
-    while k < len(low):
-        if low[k] in ("-b", "-u", "-i", "-s", "-e"):
-            k += 1
-            continue
-        if low[k] in ("-x", "-w") and k + 1 < len(low):
-            k += 2
-            continue
-        pos = low[k:]
-        break
-    if not pos:
-        return False
-    if _is_wf_canonical_script(pos[0], "scripts/nk_verify_engine.py", project_root):
-        return ("--run-deterministic" in pos[1:] or "--doctor" in pos[1:]) and "--run-prover" not in pos[1:]
-    if _is_wf_canonical_script(pos[0], "scripts/ast_guard_validator.py", project_root):
-        return not any(f.startswith(("--output", "--snapshot-out")) for f in pos[1:])
-    if len(pos) < 2 or not _is_wf_canonical_script(pos[0], "scripts/nk_worker_fence.py", project_root):
-        return False
-    if pos[1] in ("-h", "--help"):
-        return len(pos) == 2
-    return pos[1] == "fence-status" and (pos[2:] == [] or (len(pos[2:]) == 2 and pos[2] == "--root" and bool(pos[3])))
-
-
-def _check_worker_fence_cli_deny(cmd_deobf: str, project_root: Optional[Path] = None) -> Dict[str, Any]:
-    """Blocca invocazioni shell LLM dirette o offuscate di nk_worker_fence e moduli interni."""
-    from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
-    for cand in (cmd_deobf, *_unwrap_shell_subcommands(cmd_deobf)):
-        decaret = cand.replace("^", "")
-        segs = _split_shell_segments(decaret) or [decaret]
-        for seg in segs:
-            if (_WORKER_FENCE_CLI_RE.search(seg) or _WORKER_FENCE_JOINED_RE.search(re.sub(r"['\"+\s^]", "", seg))) and not _is_ro_worker_fence_seg(seg, project_root):
-                return dict(_WORKER_FENCE_DENY_RES)
-        flat = re.sub(r"(?:\$\{?(?:[A-Za-z0-9_]+:)?[A-Za-z0-9_]+\}?\s*=)|\bset\s+[\"']?[A-Za-z0-9_]+\s*=|\b[A-Za-z_][A-Za-z0-9_]*\s*=|['\"+\s^;&{}]", "", decaret, flags=re.IGNORECASE)
-        if _WORKER_FENCE_JOINED_RE.search(flat) and not all(_is_ro_worker_fence_seg(s, project_root) or not re.search(r"worker|fence|revoke|issue", s, re.IGNORECASE) for s in segs):
-            return dict(_WORKER_FENCE_DENY_RES)
-    return {}
-
-
-def _seg_executes_cabina_script(seg: str, cur_dir: Path, project_root: Path) -> bool:
-    from _internal.nk_hook_gate import _advance_inline_py_idx, _is_py_inline_verb
-    from _internal.nk_hook_gate.shell_parser import _tokenize_shell_tokens
-    if not (toks := _tokenize_shell_tokens(seg)):
-        return False
-    words = [u for _, u, _ in toks]
-    idx = _advance_inline_py_idx(words)
-    if idx >= len(words):
-        return False
-    cands = words[idx + 1 :] if _is_py_inline_verb(words[idx]) else [words[idx]]
-    for tok in cands:
-        low = tok.replace("\\", "/").lower()
-        if low.endswith((".py", ".ps1", ".bat", ".cmd")) and ("nk_cabina" in low or _is_any_cabina_path(_resolve_target_path(tok, cur_dir), project_root)):
-            return True
-    return False
-
-
-def _check_leaf_shell_cabina_write(cmd: str, project_root: Path, conv_id: str, *, is_leaf: bool = False) -> Dict[str, Any]:
-    """Blocca scritture shell, git non-RO o script su NK_Cabina/* solo per sub-agenti foglia."""
-    if not is_leaf:
-        return {}
-    from _internal.nk_hook_gate.constants import _CD_SHELL_VERBS, extract_cd_target
-    from _internal.nk_hook_gate.shell_parser import _norm_cmd_verb, _split_shell_segments, _tokenize_shell_tokens, _unwrap_shell_subcommands
-    from _internal.nk_hook_gate.shell_write_detector import _has_cmd_write_indicator
-    from _internal.nk_hook_gate.target_classifier import _CD_INLINE_PREFIXES, _CD_SKIP_FLAGS
-    from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_git_seg, _split_verb_rest
-    base_dir = _resolve_target_path(alt_m.group(1), project_root) if (alt_m := _LEAF_ALT_CD_RE.search(cmd)) else project_root
-    for cand in (cmd, *_unwrap_shell_subcommands(cmd)):
-        cur_dir = base_dir
-        for seg in _split_shell_segments(cand) or [cand]:
-            if (toks := _tokenize_shell_tokens(seg)) and (cd_arg := extract_cd_target(toks, _norm_cmd_verb, _CD_SHELL_VERBS, _CD_SKIP_FLAGS, _CD_INLINE_PREFIXES)):
-                cur_dir = _resolve_target_path(cd_arg, cur_dir)
-            for t_cand in _extract_candidate_write_targets(seg, cur_dir):
-                if den := _deny_leaf_cabina_write(_resolve_target_path(t_cand, cur_dir), cur_dir, is_leaf=True):
-                    return den
-            touches_cab = "nk_cabina" in seg.replace("\\", "/").lower() or _is_any_cabina_path(cur_dir, project_root)
-            v_cab, r_cab = _split_verb_rest(seg) if touches_cab else ("", [])
-            if touches_cab and ((v_cab == "git" and not _is_safe_ro_git_seg(r_cab)) or _has_cmd_write_indicator(seg, cur_dir, conv_id=conv_id, check_temp_scripts=False) or _seg_executes_cabina_script(seg, cur_dir, project_root)):
-                return dict(_LEAF_CABINA_DENY_RES)
-    return {}
 
 
 def _is_pure_consolidate_merge_only_cmd(cmd_deobf: str) -> bool:
@@ -325,7 +218,7 @@ def _resolve_write_cmd(args: Dict[str, Any], cli_cmd: str, tool_low: str) -> str
     if direct := (cli_cmd or _first_nonempty_str(args, _CMD_KEYS)):
         return str(direct)
     if tool_low in ("manage_task", "send_command_input"):
-        return str((args.get('Input') or args.get('input') or '') if isinstance(args, dict) else '')
+        return str((args.get("Input") or args.get("input") or "") if isinstance(args, dict) else "")
     return ""
 
 
@@ -416,12 +309,22 @@ def _extract_write_inputs(args: Dict[str, Any], cli_target: str, cli_cmd: str, c
     return target, cmd, chunks, new_content
 
 
-def _evaluate_pre_command_gates(cmd_deobf: str, cmd_low: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False) -> Dict[str, Any]:
+def _evaluate_pre_command_gates(
+    cmd_deobf: str,
+    cmd_low: str,
+    project_root: Path,
+    conv_id: str = "",
+    *,
+    is_leaf: bool = False,
+    cwd_path: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Esegue pre_command_gate, blocco nk_worker_fence CLI e Tensor-RSI promote gate."""
     _ = is_leaf
     if hallucinated_res := pre_command_gate(cmd_deobf):
         return hallucinated_res
-    if wf_res := _check_worker_fence_cli_deny(cmd_deobf):
+    if wf_res := _check_worker_fence_cli_deny(
+        cmd_deobf, project_root=project_root, cwd_path=cwd_path
+    ):
         return wf_res
     return _check_tensor_session_promote_gate(cmd_deobf, cmd_low, project_root, conv_id=conv_id)
 
@@ -552,20 +455,56 @@ def _check_readonly_fast_gate(tool_name: str, tool_low: str, args: Dict[str, Any
     return {} if (not cli_target and not cli_cmd and not cli_content and not _is_ro_fast_gate_bypassed_args(tool_low, args)) else None
 
 
-def _check_protected_cwd_shell_gate(
-    args: Dict[str, Any], cmd_deobf: str, project_root: Path
+def _is_sensitive_cwd_dir(cwd_path: Path) -> bool:
+    parts_low = [p.lower().rstrip(". ") for p in cwd_path.parts]
+    if any(part in _SENSITIVE_CWD_PARTS for part in parts_low):
+        return True
+    norm = str(cwd_path).replace("\\", "/").lower().rstrip("/")
+    return norm.endswith("/tests/holdout") or "/tests/holdout/" in norm
+
+
+def _iter_shell_cwd_raw(args: Dict[str, Any]) -> List[str]:
+    vals: List[str] = []
+    for key, val in args.items():
+        if not isinstance(key, str) or not val:
+            continue
+        if key.strip().lower().replace("_", "").replace("-", "") not in _SHELL_CWD_KEY_NORMS:
+            continue
+        if clean := str(val).strip():
+            vals.append(clean)
+    return vals
+
+
+def _iter_shell_cwd_paths(args: Dict[str, Any], project_root: Path) -> List[Path]:
+    return [
+        _resolve_target_path(raw_cwd, project_root)
+        for raw_cwd in _iter_shell_cwd_raw(args)
+        if "\x00" not in raw_cwd and not _is_nt_device_namespace(raw_cwd)
+    ]
+
+
+def _check_single_protected_cwd(
+    raw_cwd: str, cmd_deobf: str, project_root: Path
 ) -> Dict[str, Any]:
-    """Blocca shell mutanti con Cwd in Online/ e qualsiasi Cwd in EX-06 / nk_hooks."""
-    raw_cwd = _first_nonempty_str(args, ("Cwd", "WorkingDirectory", "workdir")).strip()
-    if not raw_cwd:
-        return {}
-    if "\x00" in raw_cwd:
+    if "\x00" in raw_cwd or _is_nt_device_namespace(raw_cwd):
         return {
             "decision": "deny",
             "reason_code": "INVALID_CWD",
-            "reason": "NUL byte in command Cwd is forbidden.",
+            "reason": "NUL byte or NT device namespace in command Cwd is forbidden.",
         }
     cwd_path = _resolve_target_path(raw_cwd, project_root)
+    from _internal.nk_hook_gate.turbo_policy_guard import is_nk_hooks_write_target
+
+    if (
+        _is_protected_local_appdata_nk_path(cwd_path)
+        or is_nk_hooks_write_target(cwd_path)
+        or _is_sensitive_cwd_dir(cwd_path)
+    ):
+        return {
+            "decision": "deny",
+            "reason_code": "EX06_CWD_DENIED",
+            "reason": "Shell command with Cwd inside protected EX-06 / nk_hooks dir is forbidden.",
+        }
     if _is_nk_proget_online_target(cwd_path):
         from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_external_cmd
 
@@ -579,69 +518,104 @@ def _check_protected_cwd_shell_gate(
                 "(read-only production mirror)."
             ),
         }
-    from _internal.nk_hook_gate.turbo_policy_guard import is_nk_hooks_write_target
-
-    if _is_protected_local_appdata_nk_path(cwd_path) or is_nk_hooks_write_target(cwd_path):
-        return {
-            "decision": "deny",
-            "reason_code": "EX06_CWD_DENIED",
-            "reason": "Shell command with Cwd inside protected EX-06 / nk_hooks dir is forbidden.",
-        }
     return {}
 
 
-def _eval_write_target_and_cmd(target: str, cmd: str, cmd_deobf: str, cmd_low: str, project_root: Path, args: Dict[str, Any], chunks: List[Any], new_content: str, conv_id: str, strict_external: bool, *, is_leaf: bool = False) -> Dict[str, Any]:
-    all_targets, has_conflict = _extract_all_write_targets(args, target)
+def _check_protected_cwd_shell_gate(
+    args: Dict[str, Any], cmd_deobf: str, project_root: Path
+) -> Dict[str, Any]:
+    """Blocca shell mutanti con Cwd in Online/ e qualsiasi Cwd in EX-06 / nk_hooks / holdout."""
+    for raw_cwd in _iter_shell_cwd_raw(args):
+        if den := _check_single_protected_cwd(raw_cwd, cmd_deobf, project_root):
+            return den
+    return {}
+
+
+def _eval_write_targets(ctx: _WriteGateCtx, inputs: _WriteTargetInputs) -> Dict[str, Any]:
+    all_targets, has_conflict = _extract_all_write_targets(ctx.args, inputs.target)
     if has_conflict:
         return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
     for t_item in all_targets:
-        if prot_t := _classify_protected_target(t_item, "", project_root, strict_external=strict_external, conv_id=conv_id, is_leaf=is_leaf):
+        if prot_t := _classify_protected_target(t_item, "", ctx.project_root, strict_external=ctx.strict_external, conv_id=ctx.conv_id, is_leaf=inputs.is_leaf):
             return prot_t
-        if tgt_res := _classify_direct_file_write_target(t_item, project_root, args, chunks, new_content, conv_id, strict_external=strict_external, is_leaf=is_leaf):
+        if tgt_res := _classify_direct_file_write_target(t_item, ctx.project_root, ctx.args, inputs.chunks, inputs.new_content, ctx.conv_id, strict_external=ctx.strict_external, is_leaf=inputs.is_leaf):
             return tgt_res
-    if cmd_low:
-        if cwd_res := _check_protected_cwd_shell_gate(args, cmd_deobf or cmd, project_root):
-            return cwd_res
-        if leaf_sh := _check_leaf_shell_cabina_write(cmd_deobf or cmd, project_root, conv_id, is_leaf=is_leaf):
-            return leaf_sh
-        if prot_c := _classify_protected_target("", cmd, project_root, strict_external=strict_external, conv_id=conv_id, is_leaf=is_leaf):
-            return prot_c
-        return _check_shell_write_and_lane_gate(cmd, project_root, conv_id, cmd_deobf=cmd_deobf, is_leaf=is_leaf)
     return {}
 
 
-def _check_crit01_or_readonly(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, cli_content: str, payload: Dict[str, Any], conv_id: str = "") -> Optional[Dict[str, Any]]:
-    _ = payload
-    return _check_readonly_fast_gate(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, conv_id=conv_id)
+def _eval_write_cmd(ctx: _WriteGateCtx, inputs: _WriteTargetInputs) -> Dict[str, Any]:
+    if not inputs.cmd_low:
+        return {}
+    cmd_eff = inputs.cmd_deobf or inputs.cmd
+    if cwd_res := _check_protected_cwd_shell_gate(ctx.args, cmd_eff, ctx.project_root):
+        return cwd_res
+    extra_dirs = tuple(
+        p for p in _iter_shell_cwd_paths(ctx.args, ctx.project_root) if p != ctx.project_root
+    )
+    if leaf_sh := _check_leaf_shell_cabina_write(
+        cmd_eff, ctx.project_root, ctx.conv_id, is_leaf=inputs.is_leaf, extra_base_dirs=extra_dirs
+    ):
+        return leaf_sh
+    if prot_c := _classify_protected_target(
+        "", inputs.cmd, ctx.project_root, strict_external=ctx.strict_external, conv_id=ctx.conv_id, is_leaf=inputs.is_leaf
+    ):
+        return prot_c
+    return _check_shell_write_and_lane_gate(
+        inputs.cmd, ctx.project_root, ctx.conv_id, cmd_deobf=inputs.cmd_deobf, is_leaf=inputs.is_leaf
+    )
 
 
-def _check_mcp_or_orch_dispatch(tool_name: str, tool_low: str, args: Dict[str, Any], project_root: Path, cli_target: str, cli_cmd: str, payload: Dict[str, Any], conv_id: str, strict_external: bool) -> Optional[Dict[str, Any]]:
-    _ = tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external
+def _eval_write_target_and_cmd(ctx: _WriteGateCtx, inputs: _WriteTargetInputs) -> Dict[str, Any]:
+    if tgt_den := _eval_write_targets(ctx, inputs):
+        return tgt_den
+    return _eval_write_cmd(ctx, inputs)
+
+
+def _check_crit01_or_readonly(ctx: _WriteGateCtx) -> Optional[Dict[str, Any]]:
+    return _check_readonly_fast_gate(
+        ctx.tool_name, ctx.tool_low, ctx.args, ctx.project_root, ctx.cli_target, ctx.cli_cmd, ctx.cli_content, conv_id=ctx.conv_id
+    )
+
+
+def _check_mcp_or_orch_dispatch(ctx: _WriteGateCtx) -> Optional[Dict[str, Any]]:
+    _ = ctx
     return None
 
 
-def _handle_write_gate_inner(tool_name: str, tool_low: str, args: Dict[str, Any], payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str) -> Dict[str, Any]:
-    if (pre_den := _check_crit01_or_readonly(tool_name, tool_low, args, project_root, cli_target, cli_cmd, cli_content, payload, conv_id=conv_id)) is not None:
+def _eval_worker_fence_gate(ctx: _WriteGateCtx, target: str, cmd_deobf: str) -> Optional[Dict[str, Any]]:
+    from _internal.nk_hook_gate.worker_fence_state import evaluate_worker_fence_pretool, has_active_worker_fence
+
+    if not has_active_worker_fence():
+        return None
+    wf_targets, wf_conflict = _extract_all_write_targets(ctx.args, target)
+    if wf_conflict:
+        return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
+    return evaluate_worker_fence_pretool(ctx.conv_id, wf_targets, cmd_deobf, ctx.project_root)
+
+
+def _handle_write_gate_inner(ctx: _WriteGateCtx) -> Dict[str, Any]:
+    if (pre_den := _check_crit01_or_readonly(ctx)) is not None:
         return pre_den
-    target, cmd, chunks, new_content = _extract_write_inputs(args, cli_target, cli_cmd, cli_content, tool_low=tool_low)
-    if (disp_res := _check_mcp_or_orch_dispatch(tool_name, tool_low, args, project_root, cli_target, cli_cmd, payload, conv_id, strict_external)) is not None:
+    target, cmd, chunks, new_content = _extract_write_inputs(ctx.args, ctx.cli_target, ctx.cli_cmd, ctx.cli_content, tool_low=ctx.tool_low)
+    if (disp_res := _check_mcp_or_orch_dispatch(ctx)) is not None:
         return disp_res
-    is_leaf = bool(is_leaf_subagent_payload(payload))
+    is_leaf = bool(is_leaf_subagent_payload(ctx.payload))
     cmd_deobf, cmd_low = "", ""
     if cmd.strip():
         from _internal.nk_hook_gate.shell_parser import _deobfuscate_ps_backticks
+
         cmd_deobf = _deobfuscate_ps_backticks(cmd)
         cmd_low = cmd_deobf.replace("\\", "/").lower()
-        if pre_res := _evaluate_pre_command_gates(cmd_deobf, cmd_low, project_root, conv_id=conv_id, is_leaf=is_leaf):
-            return pre_res
-    from _internal.nk_hook_gate.worker_fence_state import evaluate_worker_fence_pretool, has_active_worker_fence
-    if has_active_worker_fence():
-        wf_targets, wf_conflict = _extract_all_write_targets(args, target)
-        if wf_conflict:
-            return {"decision": "deny", "reason_code": "DUAL_KEY_TARGET_SMUGGLING", "reason": "Conflicting target keys detected in tool payload (fail-closed)."}
-        if wf_den := evaluate_worker_fence_pretool(conv_id, wf_targets, cmd_deobf, project_root):
-            return wf_den
-    return _eval_write_target_and_cmd(target, cmd, cmd_deobf, cmd_low, project_root, args, chunks, new_content, conv_id, strict_external, is_leaf=is_leaf)
+        cwd_paths = list(dict.fromkeys(_iter_shell_cwd_paths(ctx.args, ctx.project_root)))
+        for cwd_p in cwd_paths or [None]:
+            if pre_res := _evaluate_pre_command_gates(
+                cmd_deobf, cmd_low, ctx.project_root, conv_id=ctx.conv_id, is_leaf=is_leaf, cwd_path=cwd_p
+            ):
+                return pre_res
+    if wf_den := _eval_worker_fence_gate(ctx, target, cmd_deobf):
+        return wf_den
+    inputs = _WriteTargetInputs(target=target, cmd=cmd, cmd_deobf=cmd_deobf, cmd_low=cmd_low, chunks=chunks, new_content=new_content, is_leaf=is_leaf)
+    return _eval_write_target_and_cmd(ctx, inputs)
 
 
 def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_external: bool, cli_target: str, cli_cmd: str, cli_content: str, conv_id: str = "") -> Dict[str, Any]:
@@ -650,9 +624,14 @@ def _handle_write_gate(payload: Dict[str, Any], project_root: Path, strict_exter
 
     tool_call, tool_name = _extract_tool_identity(payload)
     tool_low, args = tool_name.lower(), _extract_args_dict(payload, tool_call)
+    ctx = _WriteGateCtx(
+        tool_name=tool_name, tool_low=tool_low, args=args, payload=payload,
+        project_root=project_root, strict_external=strict_external,
+        cli_target=cli_target, cli_cmd=cli_cmd, cli_content=cli_content, conv_id=conv_id,
+    )
     ctx_tok = _HARD_DENY_CTX.set((conv_id, tool_name or "run_command"))
     try:
-        return _handle_write_gate_inner(tool_name, tool_low, args, payload, project_root, strict_external, cli_target, cli_cmd, cli_content, conv_id)
+        return _handle_write_gate_inner(ctx)
     finally:
         _HARD_DENY_CTX.reset(ctx_tok)
 

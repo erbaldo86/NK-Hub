@@ -55,7 +55,10 @@ _RO_SENSITIVE_MARKERS = (
     "oracle_lock", "governance_lock", "tensor_rsi_lock", "commit_train", "tensor_sessions",
     ".ssh", ".aws", ".gnupg", "id_rsa", "id_ed25519", "credentials", "nk_secret", ".env", ".key", ".pem",
 )
-_RO_QUERY_HINTS = ("/", "\\", "~", "%", "$", "gemini", "holdout")
+_RO_QUERY_HINTS = (
+    "/", "\\", "~", "%", "$", "gemini", "holdout",
+    ".ssh", ".aws", "governance_lock", "tensor_rsi_lock", ".env",
+)
 _EX06_ENV_KEYS = (
     "NK_HOLDOUT_DIR", "NK_COMMIT_TRAIN_DIR", "NK_TEST_EX06_ROOT",
     "NK_COMMIT_TRAIN_HMAC_KEY_PATH", "NK_SESSION_GRANT_HMAC_KEY_PATH",
@@ -222,6 +225,16 @@ def _extract_single_staging_target(tool_args: Dict[str, Any]) -> Optional[str]:
     return raw_path if ("/.staging/lanes/" in raw_low or "\\.staging\\lanes\\" in raw_low) else None
 
 
+def _has_unsafe_stg_seg(norm_low: str) -> bool:
+    for raw_p in norm_low.split("/"):
+        if not raw_p or raw_p == ".":
+            continue
+        stripped = raw_p.rstrip(". ")
+        if not stripped or stripped in ("..", ".wal"):
+            return True
+    return False
+
+
 def _is_unsafe_staging_raw_path(raw_path: str) -> bool:
     if not raw_path or "\x00" in raw_path or raw_path[0] in ("'", '"') or raw_path[-1] in ("'", '"') or raw_path.startswith(("~", "%", "$")):
         return True
@@ -229,8 +242,7 @@ def _is_unsafe_staging_raw_path(raw_path: str) -> bool:
     if ":" in (raw_path[2:] if has_drive else raw_path):
         return True
     norm_low = raw_path.replace("\\", "/").lower()
-    parts = [p for p in norm_low.split("/") if p]
-    return ".." in parts or ".wal" in parts or any(tok in norm_low for tok in _STAGING_SENSITIVE_TOKENS)
+    return _has_unsafe_stg_seg(norm_low) or any(tok in norm_low for tok in _STAGING_SENSITIVE_TOKENS)
 
 
 def _chain_has_reparse(path_str: str) -> bool:
@@ -238,7 +250,7 @@ def _chain_has_reparse(path_str: str) -> bool:
     for _ in range(len(cur) + 1):
         if not cur:
             break
-        if (os.path.exists(cur) or os.path.islink(cur)) and _is_path_reparse_point(cur):
+        if os.path.lexists(cur) and _is_path_reparse_point(cur):
             return True
         parent = os.path.dirname(cur)
         if not parent or parent == cur:
@@ -388,6 +400,19 @@ def _ro_outside_root(norm: str, raw_root: Optional[str]) -> bool:
     return norm_abs != root_abs and not norm_abs.startswith(root_abs.rstrip("/\\") + os.sep)
 
 
+def _ro_path_has_reparse(raw_val: str, raw_root: Optional[str]) -> bool:
+    cleaned = raw_val.strip().strip("\"'")
+    if not cleaned:
+        return False
+    if "\x00" in cleaned:
+        return True
+    if os.path.isabs(cleaned):
+        return _chain_has_reparse(cleaned)
+    if not raw_root:
+        return True
+    return _chain_has_reparse(os.path.join(raw_root, cleaned))
+
+
 def _ro_str_needs_deep_check(raw_val: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = (), raw_root: Optional[str] = None) -> bool:
     norm = raw_val.strip().strip("\"'").replace("\\", "/").lower()
     if not norm:
@@ -395,7 +420,7 @@ def _ro_str_needs_deep_check(raw_val: str, env_prefixes: tuple[str, ...], exact_
     if _low_path_hits_sensitive(norm, env_prefixes, exact_dirs) or _ro_subpath_hits_nk_hub(norm, raw_root):
         return True
     drive_tail = norm[2:] if (len(norm) >= 2 and norm[0].isalpha() and norm[1] == ":") else norm
-    return (":" in drive_tail) or _ro_outside_root(norm, raw_root)
+    return (":" in drive_tail) or _ro_outside_root(norm, raw_root) or _ro_path_has_reparse(raw_val, raw_root)
 
 
 def _env_vault_prefixes(key: str, suffix: str = "", *, env: Optional[Mapping[str, str]] = None) -> tuple[str, ...]:
@@ -428,19 +453,38 @@ def _ro_needs_deep_confidentiality_check(ro_args: Dict[str, Any], raw_root: Opti
     if any(os.environ.get(k, "").strip() for k in _EX06_ENV_KEYS):
         return True
     ep_tuple, ex_dirs = _ro_env_prefixes(), _ro_exact_dirs()
-    if isinstance(raw_root, str) and _ro_str_needs_deep_check(raw_root, ep_tuple, ex_dirs):
-        return True
+    if isinstance(raw_root, str):
+        root_base = raw_root if os.path.isabs(raw_root) else os.getcwd()
+        if _ro_str_needs_deep_check(raw_root, ep_tuple, ex_dirs, root_base):
+            return True
     return any(_ro_val_needs_deep(ro_args.get(k), ep_tuple, ex_dirs, raw_root) for k in _RO_FAST_PATH_KEYS) or _ro_query_needs_deep(ro_args, ep_tuple, ex_dirs, raw_root)
 
 
+def _first_nonempty_list_str(raw: Any) -> Optional[str]:
+    if not isinstance(raw, (list, tuple)):
+        return None
+    return next((item.strip() for item in raw if isinstance(item, str) and item.strip()), None)
+
+
+def _extract_raw_payload_root(payload: Any) -> Optional[str]:
+    if not isinstance(payload, dict):
+        return None
+    for key in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd"):
+        if isinstance(val := payload.get(key), str) and val.strip():
+            return val.strip()
+    for list_key in ("workspacePaths", "workspace_paths"):
+        if item := _first_nonempty_list_str(payload.get(list_key)):
+            return item
+    return None
+
+
 def _eval_ro_deep_resp(tool_name: str, ro_args: Dict[str, Any], args: argparse.Namespace, payload: Dict[str, Any], conv_id: str) -> str:
-    raw_root = getattr(args, "project_root", None)
-    if not raw_root and isinstance(payload, dict):
-        raw_root = next((v.strip() for k in ("projectRoot", "project_root", "workspacePath", "workspace_path", "workspace_root", "cwd") if isinstance(v := payload.get(k), str) and v.strip()), None)
+    proj_path = _resolve_proj_root_path(getattr(args, "project_root", None), payload)
+    raw_root = getattr(args, "project_root", None) or _extract_raw_payload_root(payload) or str(proj_path)
     if _ro_needs_deep_confidentiality_check(ro_args, raw_root):
         from _internal.nk_hook_gate.turbo_policy_guard import check_readonly_tool_confidentiality
 
-        if conf_den := check_readonly_tool_confidentiality(tool_name, ro_args, _resolve_proj_root_path(getattr(args, "project_root", None), payload), conv_id=conv_id):
+        if conf_den := check_readonly_tool_confidentiality(tool_name, ro_args, proj_path, conv_id=conv_id):
             return json.dumps(_format_write_gate_output(conf_den, args.native_contract), ensure_ascii=True)
     return json.dumps({"decision": "allow"} if args.native_contract else {}, ensure_ascii=True)
 
@@ -491,23 +535,60 @@ def _handle_fasttrack_cli(args: argparse.Namespace, conv_id: str, payload: Dict[
     return 0
 
 
-def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
-    if stdin_parse_error or (args.event == "PreToolUse" and not payload and not (args.target or args.command)):
-        res: Dict[str, Any] = {"decision": "deny", "reason": "Malformed or empty JSON payload on PreToolUse hook (fail-closed)."}
-    else:
-        if (fast_ro := _fast_readonly_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
-            print(fast_ro)
-            return 0
-        if (fast_stg := _fast_staging_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
-            print(fast_stg)
-            return 0
-        from _internal.nk_hook_gate.write_gate import _handle_write_gate
+def _eval_write_gate_cli_res(
+    args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool,
+) -> Tuple[Optional[str], Dict[str, Any]]:
+    is_bad_pay = not isinstance(payload, dict)
+    if stdin_parse_error or is_bad_pay or (args.event == "PreToolUse" and not payload and not (args.target or args.command)):
+        return None, {
+            "decision": "deny",
+            "hard_deny": True,
+            "reason": "Malformed or empty JSON payload on PreToolUse hook (fail-closed).",
+        }
+    if (fast_ro := _fast_readonly_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
+        return fast_ro, {}
+    if (fast_stg := _fast_staging_write_gate_resp(args, payload, conv_id=conv_id)) is not None:
+        return fast_stg, {}
+    from _internal.nk_hook_gate.write_gate import _handle_write_gate
 
-        res = _handle_write_gate(payload, _resolve_proj_root_path(args.project_root, payload), args.strict_external, args.target, args.command, args.content, conv_id=conv_id)
-    if args.shadow and not res.get("hard_deny"):
-        return _emit_shadow_write_gate_resp(args, conv_id, payload, res)
-    _emit_json(_format_write_gate_output(res, args.native_contract))
-    return 0
+    proj_root = _resolve_proj_root_path(args.project_root, payload)
+    res = _handle_write_gate(payload, proj_root, args.strict_external, args.target, args.command, args.content, conv_id=conv_id)
+    return None, res
+
+
+def _handle_write_gate_cli(args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool) -> int:
+    native_contract = bool(getattr(args, "native_contract", False))
+    try:
+        fast_resp, res = _eval_write_gate_cli_res(args, conv_id, payload, stdin_parse_error)
+        if fast_resp is not None:
+            print(fast_resp)
+            return 0
+        if args.shadow and not res.get("hard_deny"):
+            return _emit_shadow_write_gate_resp(args, conv_id, payload, res)
+        _emit_json(_format_write_gate_output(res, native_contract))
+        return 0
+    except Exception as exc:
+        err_res = {
+            "decision": "deny",
+            "reason": f"Hook internal error (fail-closed): {type(exc).__name__}",
+        }
+        _emit_json(_format_write_gate_output(err_res, native_contract))
+        return 0
+
+
+def _handle_post_tool_use_dispatch(
+    args: argparse.Namespace, conv_id: str, payload: Dict[str, Any], stdin_parse_error: bool,
+) -> int:
+    """Gestisce post-tool-use con isolamento rigoroso FI-H1: sempre RC=0 e {} su eccezione."""
+    try:
+        _maybe_release_orch_on_posttooluse(args, conv_id, payload)
+        from _internal.nk_hook_gate.post_tool_advisory import handle_post_tool_use_cli
+
+        proj_root = _resolve_proj_root_path(args.project_root, payload)
+        return handle_post_tool_use_cli(payload, stdin_parse_error, proj_root)
+    except Exception:
+        print("{}")
+        return 0
 
 
 def _handle_pre_invocation_cli(args: argparse.Namespace) -> int:
@@ -523,12 +604,7 @@ def _dispatch_payload_subcmd(
         print("{}")
         return 0
     if args.subcommand == "post-tool-use":
-        _maybe_release_orch_on_posttooluse(args, conv_id, payload)
-        from _internal.nk_hook_gate.post_tool_advisory import handle_post_tool_use_cli
-
-        return handle_post_tool_use_cli(
-            payload, stdin_parse_error, _resolve_proj_root_path(args.project_root, payload)
-        )
+        return _handle_post_tool_use_dispatch(args, conv_id, payload, stdin_parse_error)
     if args.subcommand == "fasttrack":
         return _handle_fasttrack_cli(args, conv_id, payload)
     if args.subcommand == "write-gate":
@@ -566,10 +642,29 @@ def _resolve_cli_conv_id(cli_id: Optional[str], payload: Dict[str, Any], env: Op
     return _resolve_conv_id(None, {})
 
 
-def dispatch_hook_cli(
+def _emit_dispatch_fallback(args: argparse.Namespace, exc: Exception) -> int:
+    """Fallback FI-H1 per eccezioni impreviste nel dispatcher CLI (RC=0)."""
+    subcmd = str(getattr(args, "subcommand", "") or "")
+    event = str(getattr(args, "event", "") or "")
+    if subcmd == "browser-loopback":
+        raise exc
+    if subcmd == "post-tool-use" or event.lower() == "posttooluse":
+        print("{}")
+        return 0
+    if subcmd == "write-gate" or event.lower() == "pretooluse":
+        err_res = {
+            "decision": "deny",
+            "reason": f"Hook internal error (fail-closed): {type(exc).__name__}",
+        }
+        _emit_json(_format_write_gate_output(err_res, bool(getattr(args, "native_contract", False))))
+        return 0
+    print("{}")
+    return 0
+
+
+def _dispatch_hook_cli_inner(
     args: argparse.Namespace, *, stdin_text: Optional[str] = None, env: Optional[Mapping[str, str]] = None,
 ) -> int:
-    """Esegue il sottocomando CLI HookGateV2 con caricamento lazy per fast-path < 80ms."""
     if args.subcommand == "pre-invocation":
         return _handle_pre_invocation_cli(args)
     skip_stdin = args.subcommand in ("integrity", "browser-loopback") or (args.event == "Unknown" and bool(args.target or args.command or args.init or args.check))
@@ -584,3 +679,15 @@ def dispatch_hook_cli(
     if args.subcommand == "probe" or eff_env.get("NK_HOOK_DEBUG", "0").strip().lower() in ("1", "true", "yes"):
         _write_probe_record(conv_id, args.event, payload)
     return _dispatch_payload_subcmd(args, conv_id, payload, stdin_parse_error, env=env)
+
+
+def dispatch_hook_cli(
+    args: argparse.Namespace, *, stdin_text: Optional[str] = None, env: Optional[Mapping[str, str]] = None,
+) -> int:
+    """Esegue il sottocomando CLI HookGateV2 con caricamento lazy per fast-path < 80ms."""
+    try:
+        return _dispatch_hook_cli_inner(args, stdin_text=stdin_text, env=env)
+    except Exception as exc:
+        if str(getattr(args, "subcommand", "") or "") == "browser-loopback":
+            raise
+        return _emit_dispatch_fallback(args, exc)

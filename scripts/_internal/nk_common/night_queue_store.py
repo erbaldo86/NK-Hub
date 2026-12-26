@@ -6,10 +6,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from _internal.nk_common.command_ledger import _create_report_key_exclusive, _read_report_key_bytes
 from _internal.nk_common.governance_seal import resolve_temp_only_env_override
@@ -38,6 +40,23 @@ from _internal.nk_common.nvme_storage_guards import (
     repo_path_hash12,
     resolve_local_appdata_dir,
 )
+
+
+class _QueueKeyError(ValueError):
+    """Errore infrastrutturale di risoluzione o lettura della chiave HMAC coda."""
+
+
+def _load_queue_key_bytes(
+    kp: Optional[Union[str, Path]],
+    repo_root: Optional[Union[str, Path]],
+    key_bytes: Optional[bytes],
+) -> bytes:
+    if key_bytes is not None:
+        return key_bytes
+    try:
+        return _read_report_key_bytes(resolve_queue_hmac_key_path(kp, repo_root=repo_root))
+    except (ValueError, OSError) as exc:
+        raise _QueueKeyError(str(exc)) from exc
 
 
 def _assert_no_reparse(paths: Sequence[Path]) -> None:
@@ -139,6 +158,7 @@ def _read_env_unlocked(
     kp: Optional[Union[str, Path]],
     *,
     repo_root: Optional[Union[str, Path]] = None,
+    key_bytes: Optional[bytes] = None,
 ) -> Optional[Tuple[Dict[str, Any], Dict[str, int], str]]:
     _assert_no_reparse((qp.parent, qp))
     if not qp.is_file():
@@ -146,7 +166,7 @@ def _read_env_unlocked(
     try:
         raw_text = win_long_path(qp).read_text(encoding="utf-8-sig")
         raw = json.loads(raw_text, object_pairs_hook=no_dup_pairs_hook)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError) as exc:
         raise ValueError(f"active_queue.json corrotto: {exc}") from exc
     bad_env = (
         not isinstance(raw, dict)
@@ -155,7 +175,7 @@ def _read_env_unlocked(
     )
     if bad_env:
         raise ValueError("Envelope active_queue non valido o manomesso")
-    kb = _read_report_key_bytes(resolve_queue_hmac_key_path(kp, repo_root=repo_root))
+    kb = _load_queue_key_bytes(kp, repo_root, key_bytes)
     if not hmac.compare_digest(_queue_hmac(raw, kb), str(raw["queue_hmac"]).lower()):
         raise ValueError("Firma HMAC active_queue non valida (fail-closed)")
     raw_ret = raw.get("lane_retries") or {}
@@ -178,6 +198,125 @@ def _acquire_queue_lock(repo_root: Union[str, Path]) -> Iterator[Tuple[str, Path
         )
     with FailClosedNamedMutex(m_name, wait_ms=_WAIT_MS):
         yield h12, resolve_queue_path(repo_root)
+
+
+def _alloc_quarantine_dst(quarantine_dir: Path, filename_prefix: str) -> Path:
+    for _ in range(4):
+        tag = f"{filename_prefix}_{time.time_ns()}_{uuid.uuid4().hex[:8]}.json"
+        cand = quarantine_dir / tag
+        _assert_no_reparse((cand,))
+        if not win_long_path(cand).exists():
+            return cand
+    raise OSError(f"Impossibile allocare file quarantena univoco in {quarantine_dir}")
+
+
+def _replace_with_retry(src_lp: Path, dst_lp: Path) -> None:
+    last_exc: Optional[OSError] = None
+    for attempt in range(3):
+        try:
+            os.replace(str(src_lp), str(dst_lp))
+            return
+        except (PermissionError, OSError) as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.01 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+
+
+def _move_to_quarantine_atomic(src_path: Path, quarantine_dir: Path, filename_prefix: str) -> Path:
+    """Sposta atomicamente un file corrotto in quarantine/ senza toccare altri file."""
+    _assert_no_reparse((src_path.parent, src_path, quarantine_dir))
+    win_long_path(quarantine_dir).mkdir(parents=True, exist_ok=True)
+    dst = _alloc_quarantine_dst(quarantine_dir, filename_prefix)
+    _replace_with_retry(win_long_path(src_path), win_long_path(dst))
+    return dst
+
+
+def quarantine_corrupt_queue_file(
+    repo_root: Union[str, Path], *, key_path: Optional[Union[str, Path]] = None
+) -> Dict[str, Any]:
+    """Quarantena active_queue.json se corrotto o manomesso, preservando code sane e archivi."""
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        _assert_no_reparse((qp.parent, qp))
+        if not qp.is_file():
+            return {"quarantined": False, "status": "ABSENT"}
+        try:
+            _read_env_unlocked(qp, h12, key_path, repo_root=repo_root)
+        except _QueueKeyError:
+            raise
+        except (ValueError, UnicodeDecodeError, TypeError) as exc:
+            q_dir = qp.parent / "quarantine"
+            q_path = _move_to_quarantine_atomic(qp, q_dir, "corrupt_active_queue")
+            return {"quarantined": True, "quarantine_path": str(q_path), "error": str(exc)}
+        return {"quarantined": False, "status": "HEALTHY"}
+
+
+def _inspect_single_archive_unlocked(
+    entry: Path,
+    h12: str,
+    key_path: Optional[Union[str, Path]],
+    repo_root: Union[str, Path],
+    quarantine_corrupt: bool,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Valida JSON+HMAC+schema di un archivio isolando gli entry corrotti in quarantine/."""
+    _assert_no_reparse((entry.parent, entry))
+    try:
+        parsed = _read_env_unlocked(entry, h12, key_path, repo_root=repo_root)
+        if parsed is None:
+            return None, None
+        st, _retries, _reason = parsed
+        return {
+            "path": str(entry),
+            "name": entry.name,
+            "queue_id": st["queue_id"],
+            "status": st["status"],
+            "state": st,
+        }, None
+    except _QueueKeyError:
+        raise
+    except (ValueError, UnicodeDecodeError, TypeError) as exc:
+        rec: Dict[str, Any] = {
+            "source_path": str(entry),
+            "name": entry.name,
+            "error": str(exc),
+            "quarantined": False,
+        }
+        if quarantine_corrupt:
+            q_path = _move_to_quarantine_atomic(
+                entry, entry.parent / "quarantine", f"corrupt_{entry.stem}"
+            )
+            rec["quarantined"] = True
+            rec["quarantine_path"] = str(q_path)
+        return None, rec
+
+
+def list_queue_archives_safe(
+    repo_root: Union[str, Path],
+    *,
+    key_path: Optional[Union[str, Path]] = None,
+    quarantine_corrupt: bool = True,
+) -> Dict[str, Any]:
+    """Ispeziona queue_archives/*.json isolando gli archivi corrotti senza contaminare i sani."""
+    with _acquire_queue_lock(repo_root) as (h12, qp):
+        arch_dir = qp.parent / "queue_archives"
+        _assert_no_reparse((qp.parent, arch_dir))
+        if not arch_dir.is_dir():
+            return {"healthy": [], "quarantined": []}
+        entries = [entry for entry in sorted(arch_dir.glob("*.json")) if entry.is_file()]
+        if not entries:
+            return {"healthy": [], "quarantined": []}
+        healthy: List[Dict[str, Any]] = []
+        quarantined: List[Dict[str, Any]] = []
+        for entry in entries:
+            ok_rec, bad_rec = _inspect_single_archive_unlocked(
+                entry, h12, key_path, repo_root, quarantine_corrupt
+            )
+            if ok_rec is not None:
+                healthy.append(ok_rec)
+            elif bad_rec is not None:
+                quarantined.append(bad_rec)
+        return {"healthy": healthy, "quarantined": quarantined}
 
 
 def resolve_stop_queue_sentinel_path(repo_root: Union[str, Path]) -> Path:
@@ -523,10 +662,12 @@ __all__ = [
     "clear_stop_queue_sentinel",
     "flush_queue_sync",
     "is_stop_queue_requested",
+    "list_queue_archives_safe",
     "load_queue_state",
     "pause_queue_compact",
     "pause_queue_ls_unreachable",
     "pause_queue_tier_c",
+    "quarantine_corrupt_queue_file",
     "read_queue_state",
     "read_queue_status",
     "resolve_queue_hmac_key_path",

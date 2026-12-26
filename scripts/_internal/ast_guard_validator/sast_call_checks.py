@@ -27,6 +27,23 @@ _GETATTR_RESOLVED_SYMS: Tuple[str, ...] = (
     "__getattribute__", "builtins.__getattribute__", "__builtins__.__getattribute__",
     "object.__getattribute__", "type.__getattribute__",
 )
+_EVAL_EXEC_RESOLVED_SYMS: Tuple[str, ...] = (
+    "eval", "exec", "compile",
+    "builtins.eval", "builtins.exec", "builtins.compile",
+    "__builtins__.eval", "__builtins__.exec", "__builtins__.compile",
+)
+_DESER_RESOLVED_SYMS: Tuple[str, ...] = (
+    "pickle.loads", "pickle.load",
+    "_pickle.loads", "_pickle.load",
+    "marshal.loads", "marshal.load",
+)
+_OPEN_RESOLVED_SYMS: Tuple[str, ...] = ("open", "builtins.open", "__builtins__.open", "io.open")
+_OS_PATH_FS_SYMS: Tuple[str, ...] = (
+    "os.path.join", "posixpath.join", "ntpath.join", "os.makedirs", "os.mkdir",
+)
+_STACK_GAMING_SYMS: Tuple[str, ...] = (
+    "currentframe", "_getframe", "inspect.currentframe", "inspect.stack", "sys._getframe",
+)
 
 
 def _sast_consts() -> Any:
@@ -127,9 +144,12 @@ def _check_shell_arg(
 
 
 def check_subprocess_call(checker: Any, symbol: str, attr: str, node: ast.Call) -> None:
-    """Verifica shell=True/var, getoutput, **kwargs e args=/cmd= nei wrapper subprocess."""
+    """Verifica shell=True/var, getoutput, *args/**kwargs e args=/cmd= nei wrapper subprocess."""
     if attr in ("getoutput", "getstatusoutput"):
         checker._emit_sast(symbol, node, f"Unsafe implicit shell execution '{symbol}()' detected.")
+        return
+    if any(isinstance(a, ast.Starred) for a in node.args):
+        checker._emit_sast(symbol, node, f"Unsafe starred *args unpacking in '{symbol}()' detected.")
         return
     for kw in node.keywords:
         if kw.arg is None:
@@ -142,27 +162,30 @@ def check_subprocess_call(checker: Any, symbol: str, attr: str, node: ast.Call) 
     _check_subprocess_cmd_keywords(checker, symbol, node)
 
 
+def _find_yaml_loader_node(node: ast.Call) -> Optional[ast.AST]:
+    for kw in node.keywords:
+        if kw.arg == "Loader":
+            return kw.value
+    return node.args[1] if len(node.args) >= 2 else None
+
+
+def _is_safe_yaml_loader(checker: Any, loader_node: Optional[ast.AST]) -> bool:
+    if loader_node is None:
+        return False
+    loader_sym = checker._resolve_symbol_expr(loader_node) or ""
+    loader_tail = loader_sym.split(".")[-1] if loader_sym else ""
+    if loader_tail in ("SafeLoader", "CSafeLoader"):
+        return True
+    return isinstance(loader_node, ast.Attribute) and loader_node.attr in ("SafeLoader", "CSafeLoader")
+
+
 def check_yaml_call(checker: Any, attr: str, node: ast.Call) -> None:
     """Impone SafeLoader o CSafeLoader nelle chiamate PyYAML."""
     if attr in ("unsafe_load", "unsafe_load_all", "full_load", "full_load_all"):
         checker._emit_sast(f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' deserialization detected.")
         return
-    if attr in ("load", "load_all"):
-        loader_node: Optional[ast.AST] = node.args[1] if len(node.args) >= 2 else None
-        for kw in node.keywords:
-            if kw.arg == "Loader":
-                loader_node = kw.value
-                break
-        is_safe = False
-        if loader_node is not None:
-            loader_sym = checker._resolve_symbol_expr(loader_node) or ""
-            loader_tail = loader_sym.split(".")[-1] if loader_sym else ""
-            if loader_tail in ("SafeLoader", "CSafeLoader"):
-                is_safe = True
-            elif isinstance(loader_node, ast.Attribute) and loader_node.attr in ("SafeLoader", "CSafeLoader"):
-                is_safe = True
-        if not is_safe:
-            checker._emit_sast(f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' without SafeLoader detected.")
+    if attr in ("load", "load_all") and not _is_safe_yaml_loader(checker, _find_yaml_loader_node(node)):
+        checker._emit_sast(f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' without SafeLoader detected.")
 
 
 def check_path_traversal_args(checker: Any, symbol: str, node: ast.Call) -> None:
@@ -366,27 +389,17 @@ def _emit_eval_exec_compile_if_active(
         checker._emit_sast(sym_name, node, f"Unsafe SAST construct '{resolved}()' detected.")
 
 
-def check_call_resolved(
+def _check_resolved_meta_or_import(
     checker: Any, node: ast.Call, func: ast.expr, resolved: str
 ) -> Tuple[bool, bool]:
-    """Verifica chiamate con simbolo risolto rispetto a SAST, Zero-Mock e gaming."""
-    sc = _sast_consts()
-    handled_mock = False
+    """Gestisce eval/exec/compile, import dinamici, attrgetter/methodcaller, map/partial, getattr."""
+    matched = True
     handled_gaming = False
-
-    if resolved in (
-        "eval", "exec", "compile",
-        "builtins.eval", "builtins.exec", "builtins.compile",
-        "__builtins__.eval", "__builtins__.exec", "__builtins__.compile",
-    ):
+    if resolved in _EVAL_EXEC_RESOLVED_SYMS:
         _emit_eval_exec_compile_if_active(checker, node, func, resolved)
     elif resolved in ("import_module", "importlib.import_module"):
         checker._check_import_module_call(node)
-    elif (
-        resolved
-        in ("attrgetter", "operator.attrgetter", "methodcaller", "operator.methodcaller")
-        and node.args
-    ):
+    elif resolved in ("attrgetter", "operator.attrgetter", "methodcaller", "operator.methodcaller") and node.args:
         _check_methodcaller_attrgetter_call(checker, node, resolved)
     elif resolved in ("map", "builtins.map", "partial", "functools.partial"):
         _check_indirect_callable_call(checker, node, resolved)
@@ -394,32 +407,52 @@ def check_call_resolved(
         _check_dunder_import_call(checker, node)
     elif resolved in _GETATTR_RESOLVED_SYMS:
         pair = _extract_getattr_pair(node)
-        if pair is not None:
-            handled_gaming = check_dynamic_attr_access(
-                checker, node, pair[0], pair[1], resolved
-            )
-    elif (
+        handled_gaming = (
+            check_dynamic_attr_access(checker, node, pair[0], pair[1], resolved)
+            if pair is not None
+            else False
+        )
+    else:
+        matched = False
+    return matched, handled_gaming
+
+
+def _is_mock_resolved_sym(resolved: str, sc: Any) -> bool:
+    return (
         resolved in sc.MOCK_SYMBOLS
         or any(resolved.endswith(f".{m}") for m in sc.MOCK_SYMBOLS)
         or resolved.startswith(("unittest.mock.", "mock."))
-    ):
+    )
+
+
+def _check_resolved_mock_or_fs(
+    checker: Any, node: ast.Call, func: ast.expr, resolved: str, sc: Any
+) -> Tuple[bool, bool]:
+    """Gestisce simboli Zero-Mock e API filesystem (open, pathlib, os.path.join/mkdir)."""
+    if _is_mock_resolved_sym(resolved, sc):
         sym_mock = func.id if isinstance(func, ast.Name) else resolved
-        checker._emit_sast(
-            sym_mock, node, f"Zero-Mock violation: '{resolved}()' instantiation/patch detected."
-        )
-        handled_mock = True
-    elif resolved in ("open", "builtins.open", "__builtins__.open", "io.open"):
+        checker._emit_sast(sym_mock, node, f"Zero-Mock violation: '{resolved}()' instantiation/patch detected.")
+        return True, True
+    if resolved in _OPEN_RESOLVED_SYMS:
         open_sym = "io.open" if resolved == "io.open" else "open"
         checker._check_path_traversal_args(open_sym, node)
         checker._check_literal_env_path_args(open_sym, node)
-    elif resolved in sc.PATH_CTORS or any(resolved == f"pathlib.{p}" for p in sc.PATH_CTORS):
+        return True, False
+    if resolved in sc.PATH_CTORS or any(resolved == f"pathlib.{p}" for p in sc.PATH_CTORS):
         sym_path = func.id if isinstance(func, ast.Name) else resolved
         checker._check_path_traversal_args(sym_path, node)
         checker._check_literal_env_path_args(sym_path, node)
-    elif resolved in ("os.path.join", "posixpath.join", "ntpath.join", "os.makedirs", "os.mkdir"):
+        return True, False
+    if resolved in _OS_PATH_FS_SYMS:
         checker._check_path_traversal_args(resolved, node)
         checker._check_literal_env_path_args(resolved, node)
-    elif resolved == "pty.spawn":
+        return True, False
+    return False, False
+
+
+def _check_resolved_exec_or_subproc(checker: Any, node: ast.Call, resolved: str, sc: Any) -> None:
+    """Gestisce esecuzione OS/PTY/subprocess, deserializzazione pickle/marshal e yaml."""
+    if resolved == "pty.spawn":
         checker._emit_sast("pty.spawn", node, "Unsafe PTY command execution 'pty.spawn()' detected.")
     elif resolved == "asyncio.create_subprocess_shell":
         checker._emit_sast(
@@ -431,35 +464,44 @@ def check_call_resolved(
         os_attr = resolved.rsplit(".", 1)[1]
         if os_attr in ("system", "popen") or os_attr.startswith(("exec", "spawn")):
             checker._emit_sast(resolved, node, f"Unsafe OS command execution '{resolved}()' detected.")
-    elif resolved in (
-        "pickle.loads", "pickle.load",
-        "_pickle.loads", "_pickle.load",
-        "marshal.loads", "marshal.load",
-    ):
+    elif resolved in _DESER_RESOLVED_SYMS:
         checker._emit_sast(resolved, node, f"Unsafe deserialization '{resolved}()' detected.")
     elif resolved.startswith("subprocess."):
         sp_attr = resolved.split(".", 1)[1]
         if sp_attr in sc.SUBPROCESS_CALLS | {"getoutput", "getstatusoutput"}:
             checker._check_subprocess_call(resolved, sp_attr, node)
     elif resolved.startswith("yaml."):
-        y_attr = resolved.split(".", 1)[1]
-        checker._check_yaml_call(y_attr, node)
+        checker._check_yaml_call(resolved.split(".", 1)[1], node)
 
+
+def _check_resolved_gaming(checker: Any, node: ast.Call, resolved: str, sc: Any) -> bool:
+    """Verifica chiamate anti-gaming (stack introspection e fixture sandbox)."""
+    if resolved in _STACK_GAMING_SYMS:
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D02", node, f"Prohibited stack introspection '{resolved}()' detected."
+        )
+        return True
+    if resolved == sc.TOK_FIXTURE_FN or resolved.endswith(f".{sc.TOK_FIXTURE_FN}"):
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '{resolved}()' detected."
+        )
+        return True
+    return False
+
+
+def check_call_resolved(
+    checker: Any, node: ast.Call, func: ast.expr, resolved: str
+) -> Tuple[bool, bool]:
+    """Verifica chiamate con simbolo risolto rispetto a SAST, Zero-Mock e gaming."""
+    sc = _sast_consts()
+    handled_mock = False
+    matched, handled_gaming = _check_resolved_meta_or_import(checker, node, func, resolved)
+    if not matched:
+        matched, handled_mock = _check_resolved_mock_or_fs(checker, node, func, resolved, sc)
+    if not matched:
+        _check_resolved_exec_or_subproc(checker, node, resolved, sc)
     if not checker.is_test_file and not handled_gaming:
-        if resolved in (
-            "currentframe", "_getframe",
-            "inspect.currentframe", "inspect.stack", "sys._getframe",
-        ):
-            checker._emit_gaming_violation(
-                "SAST-GAMING-D02", node, f"Prohibited stack introspection '{resolved}()' detected."
-            )
-            handled_gaming = True
-        elif resolved == sc.TOK_FIXTURE_FN or resolved.endswith(f".{sc.TOK_FIXTURE_FN}"):
-            checker._emit_gaming_violation(
-                "SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '{resolved}()' detected."
-            )
-            handled_gaming = True
-
+        handled_gaming = _check_resolved_gaming(checker, node, resolved, sc)
     return handled_mock, handled_gaming
 
 
@@ -473,6 +515,59 @@ def _maybe_check_attr_getattribute(
     return bool(check_dynamic_attr_access(checker, node, val, node.args[0], "__getattribute__"))
 
 
+def _check_attr_sys_modules_lookup(
+    checker: Any, node: ast.Call, attr: str, k_str: Optional[str], has_rev: bool, sc: Any
+) -> bool:
+    if k_str in sc.DANGEROUS_MODULES or has_rev:
+        checker._emit_sast(
+            f"sys.modules.{attr}",
+            node,
+            f"Unsafe dynamic module lookup 'sys.modules.{attr}({k_str or '<reversed>'!r})' detected.",
+        )
+        return False
+    if not checker.is_test_file and k_str == "pytest":
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D01", node, f"sys.modules.{attr}('pytest') sniffing detected."
+        )
+        return True
+    return False
+
+
+def _check_attr_dict_lookup(checker: Any, node: ast.Call, val: ast.AST, attr: str, sc: Any) -> bool:
+    k_node = node.args[0]
+    k_str = checker._eval_const_str_expr(k_node)
+    has_rev = checker._has_reverse_slice_expr(k_node)
+    if checker._is_sys_modules_expr(val):
+        return _check_attr_sys_modules_lookup(checker, node, attr, k_str, has_rev, sc)
+    if checker._is_namespace_expr(val):
+        checker._emit_sast(
+            f"namespace.{attr}",
+            node,
+            f"Unsafe dynamic namespace lookup '.{attr}({k_str or '<dynamic>'!r})' detected.",
+        )
+    elif has_rev and k_str in sc.DANGEROUS_LOOKUP_SYMS:
+        checker._emit_sast(
+            f"reverse_lookup.{attr}", node, f"Unsafe reverse-slice lookup '.{attr}({k_str!r})' detected."
+        )
+    return False
+
+
+def _check_attr_gaming(checker: Any, node: ast.Call, val: ast.AST, attr: str, sc: Any) -> None:
+    is_pytest_sniff = (
+        attr == "get"
+        and bool(node.args)
+        and checker._eval_const_str_expr(node.args[0]) == "pytest"
+        and isinstance(val, ast.Attribute)
+        and val.attr == "modules"
+    )
+    if is_pytest_sniff:
+        checker._emit_gaming_violation("SAST-GAMING-D01", node, "sys.modules.get('pytest') sniffing detected.")
+    elif attr in ("currentframe", "_getframe"):
+        checker._emit_gaming_violation("SAST-GAMING-D02", node, f"Prohibited stack introspection '.{attr}()' detected.")
+    elif attr == sc.TOK_FIXTURE_FN:
+        checker._emit_gaming_violation("SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '.{attr}()' detected.")
+
+
 def check_call_attribute(
     checker: Any,
     node: ast.Call,
@@ -482,67 +577,19 @@ def check_call_attribute(
 ) -> None:
     """Verifica chiamate a metodo tramite ast.Attribute su lookup dinamici, SQL e mock."""
     sc = _sast_consts()
-    val = func.value
-    attr = func.attr
-
+    val, attr = func.value, func.attr
     handled_gaming = _maybe_check_attr_getattribute(checker, node, func, val, handled_gaming)
-
     if attr in ("get", "pop", "setdefault") and node.args:
-        k_node = node.args[0]
-        k_str = checker._eval_const_str_expr(k_node)
-        has_rev = checker._has_reverse_slice_expr(k_node)
-        if checker._is_sys_modules_expr(val):
-            if k_str in sc.DANGEROUS_MODULES or has_rev:
-                checker._emit_sast(
-                    f"sys.modules.{attr}",
-                    node,
-                    f"Unsafe dynamic module lookup 'sys.modules.{attr}({k_str or '<reversed>'!r})' detected.",
-                )
-            elif not checker.is_test_file and k_str == "pytest":
-                checker._emit_gaming_violation(
-                    "SAST-GAMING-D01", node, f"sys.modules.{attr}('pytest') sniffing detected."
-                )
-                handled_gaming = True
-        elif checker._is_namespace_expr(val):
-            checker._emit_sast(
-                f"namespace.{attr}",
-                node,
-                f"Unsafe dynamic namespace lookup '.{attr}({k_str or '<dynamic>'!r})' detected.",
-            )
-        elif has_rev and k_str in sc.DANGEROUS_LOOKUP_SYMS:
-            checker._emit_sast(
-                f"reverse_lookup.{attr}", node, f"Unsafe reverse-slice lookup '.{attr}({k_str!r})' detected."
-            )
-
+        handled_gaming = _check_attr_dict_lookup(checker, node, val, attr, sc) or handled_gaming
     if attr == "joinpath":
         checker._check_path_traversal_args("Path.joinpath", node)
         checker._check_literal_env_path_args("Path.joinpath", node)
-
     if attr in ("execute", "executemany"):
         _check_sql_execute_call(checker, attr, node)
-
     if not handled_mock and attr in sc.MOCK_SYMBOLS:
         checker._emit_sast(attr, node, f"Zero-Mock violation: '{attr}' attribute call detected.")
-
     if not checker.is_test_file and not handled_gaming:
-        if (
-            attr == "get"
-            and node.args
-            and checker._eval_const_str_expr(node.args[0]) == "pytest"
-            and isinstance(val, ast.Attribute)
-            and val.attr == "modules"
-        ):
-            checker._emit_gaming_violation(
-                "SAST-GAMING-D01", node, "sys.modules.get('pytest') sniffing detected."
-            )
-        elif attr in ("currentframe", "_getframe"):
-            checker._emit_gaming_violation(
-                "SAST-GAMING-D02", node, f"Prohibited stack introspection '.{attr}()' detected."
-            )
-        elif attr == sc.TOK_FIXTURE_FN:
-            checker._emit_gaming_violation(
-                "SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '.{attr}()' detected."
-            )
+        _check_attr_gaming(checker, node, val, attr, sc)
 
 
 _check_dynamic_attr_access = check_dynamic_attr_access

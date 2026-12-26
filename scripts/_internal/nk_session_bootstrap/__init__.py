@@ -61,7 +61,7 @@ def _load_disk_fast_cache(
             raw_text = candidate.read_text(encoding="utf-8")
         except FileNotFoundError:
             continue
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             return None
         try:
             data = json.loads(raw_text)

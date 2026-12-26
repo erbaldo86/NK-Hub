@@ -42,34 +42,50 @@ def _resolve_fe_dir_opt(project_dir: Path) -> Optional[Path]:
     return Path(fe) if fe is not None else None
 
 
+def _resolve_js_bin_candidate(cand: Path, nm_res: Path) -> Optional[str]:
+    """Valida un candidato in node_modules/.bin rifiutando reparse esterni a node_modules."""
+    if not is_reparse_entry(cand):
+        return str(cand) if cand.is_file() else None
+    if not cand.is_symlink():
+        return None
+    try:
+        resolved = cand.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return str(cand) if (resolved.is_file() and resolved.is_relative_to(nm_res)) else None
+
+
+def _find_js_bin_in_dir(bdir: Path, names: Tuple[str, ...]) -> Optional[str]:
+    """Cerca il primo binario valido in bdir/node_modules/.bin."""
+    nm_dir = bdir / "node_modules"
+    bin_dir = nm_dir / ".bin"
+    if not bin_dir.is_dir() or is_reparse_entry(nm_dir) or is_reparse_entry(bin_dir):
+        return None
+    nm_res = nm_dir.resolve()
+    for nm in names:
+        if (found := _resolve_js_bin_candidate(bin_dir / nm, nm_res)) is not None:
+            return found
+    return None
+
+
+def _resolve_js_adapter_binary(tool_name: str, proj: Path) -> Optional[str]:
+    """Risolve un adapter JS/TS (tsc, eslint) in frontend_dir o project_dir."""
+    fe_dir = _resolve_fe_dir_opt(proj)
+    base_dirs = (fe_dir, proj) if (fe_dir is not None and fe_dir != proj) else (proj,)
+    names = (f"{tool_name}.cmd", tool_name) if os.name == "nt" else (tool_name,)
+    for bdir in base_dirs:
+        if (found := _find_js_bin_in_dir(bdir, names)) is not None:
+            return found
+    return None
+
+
 def resolve_adapter_binary(tool_name: str, project_dir: Path) -> Optional[str]:
     """Risolve il binario locale non-reparse o di sistema per tool_name."""
     if tool_name not in _ADAPTER_SPECS:
         raise ValueError(f"Adapter polyglot non supportato: {tool_name!r}")
     if tool_name in _JS_TOOLS:
-        proj = Path(project_dir)
-        fe_dir = _resolve_fe_dir_opt(proj)
-        base_dirs = (fe_dir, proj) if (fe_dir is not None and fe_dir != proj) else (proj,)
-        names = (f"{tool_name}.cmd", tool_name) if os.name == "nt" else (tool_name,)
-        for bdir in base_dirs:
-            nm_dir = bdir / "node_modules"
-            bin_dir = nm_dir / ".bin"
-            if not bin_dir.is_dir() or is_reparse_entry(nm_dir) or is_reparse_entry(bin_dir):
-                continue
-            nm_res = nm_dir.resolve()
-            for nm in names:
-                cand = bin_dir / nm
-                if not is_reparse_entry(cand):
-                    if cand.is_file():
-                        return str(cand)
-                    continue
-                if cand.is_symlink():
-                    try:
-                        resolved = cand.resolve(strict=True)
-                    except (OSError, RuntimeError):
-                        continue
-                    if resolved.is_file() and resolved.is_relative_to(nm_res):
-                        return str(cand)
+        if (local_js := _resolve_js_adapter_binary(tool_name, Path(project_dir))) is not None:
+            return local_js
     return _resolve_python_tool_bin(tool_name)
 
 
