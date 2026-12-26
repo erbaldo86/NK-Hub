@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import ast
 from fnmatch import fnmatch
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
+import threading
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
+import weakref
 
 from _internal.adr_engine.chain_and_prompt import (
     _adr_numeric_id,
@@ -26,10 +29,16 @@ _GLOB_TOK_RE = re.compile(r"\*\*/|\*\*|\*|\?")
 _GLOB_TOK_MAP = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
 _SKIP_PARTS = frozenset({"__pycache__", ".git", ".pytest_cache", ".staging", "node_modules", ".next"})
 _AstCacheEntry = Tuple[Optional[ast.AST], Optional[SyntaxError]]
+_TreeImports = List[Tuple[int, List[str]]]
+_FrozenTreeImports = Tuple[Tuple[int, Tuple[str, ...]], ...]
+_IMPORTS_CACHE_LOCK = threading.Lock()
+_IMPORTS_CACHE: weakref.WeakKeyDictionary[ast.AST, Dict[Tuple[str, bool], _FrozenTreeImports]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
-def _glob_match(rel_posix: str, pattern: str) -> bool:
-    rel_n, pat_n = rel_posix.replace("\\", "/").strip("/"), pattern.replace("\\", "/").strip("/")
+@lru_cache(maxsize=512)
+def _compile_glob_re(pat_n: str) -> re.Pattern[str]:
     out, pos = ["^"], 0
     for m in _GLOB_TOK_RE.finditer(pat_n):
         if m.start() > pos:
@@ -38,7 +47,13 @@ def _glob_match(rel_posix: str, pattern: str) -> bool:
         pos = m.end()
     if pos < len(pat_n):
         out.append(re.escape(pat_n[pos:]))
-    return bool(re.match("".join(out) + "$", rel_n))
+    return re.compile("".join(out) + "$")
+
+
+def _glob_match(rel_posix: str, pattern: str) -> bool:
+    rel_n = rel_posix.replace("\\", "/").strip("/")
+    pat_n = pattern.replace("\\", "/").strip("/")
+    return bool(_compile_glob_re(pat_n).match(rel_n))
 
 
 def _scandir_sorted(cur_dir: Path) -> List[os.DirEntry[str]]:
@@ -177,9 +192,14 @@ def _iter_cycle_ast_nodes(tree: ast.AST) -> List[ast.AST]:
     return out
 
 
-def _iter_tree_imports(tree: ast.AST, *, rel: str = "", top_level_only: bool = False) -> List[Tuple[int, List[str]]]:
+def _iter_tree_imports(tree: ast.AST, *, rel: str = "", top_level_only: bool = False) -> _TreeImports:
+    cache_key = (rel, top_level_only)
+    with _IMPORTS_CACHE_LOCK:
+        cached = _IMPORTS_CACHE.get(tree, {}).get(cache_key)
+    if cached is not None:
+        return [(ln, list(ns)) for ln, ns in cached]
     nodes = _iter_cycle_ast_nodes(tree) if top_level_only else list(ast.walk(tree))
-    out: List[Tuple[int, List[str]]] = []
+    out: List[Tuple[int, Tuple[str, ...]]] = []
     for node in nodes:
         names: List[str] = []
         if isinstance(node, ast.Import):
@@ -189,27 +209,37 @@ def _iter_tree_imports(tree: ast.AST, *, rel: str = "", top_level_only: bool = F
         elif isinstance(node, ast.Call):
             names = _extract_call_import_targets(node)
         if names:
-            out.append((int(getattr(node, "lineno", 1)), names))
-    return out
+            out.append((int(getattr(node, "lineno", 1)), tuple(names)))
+    frozen = tuple(out)
+    with _IMPORTS_CACHE_LOCK:
+        _IMPORTS_CACHE.setdefault(tree, {})[cache_key] = frozen
+    return [(ln, list(ns)) for ln, ns in frozen]
 
 
-def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str) -> Optional[int]:
-    for ln, names in _iter_tree_imports(tree):
-        if any(fnmatch(n, mod_name) or n.startswith(f"{mod_name}.") for n in names if n):
+def _matches_forbidden_mod(name: str, mod_name: str) -> bool:
+    if not name:
+        return False
+    cands = (name, name[8:]) if name.startswith("scripts.") else (name,)
+    return any(fnmatch(c, mod_name) or c.startswith(f"{mod_name}.") for c in cands)
+
+
+def _find_forbidden_import_in_tree(tree: ast.AST, mod_name: str, *, rel: str = "") -> Optional[int]:
+    for ln, names in _iter_tree_imports(tree, rel=rel):
+        if any(_matches_forbidden_mod(n, mod_name) for n in names):
             return ln
     return None
 
 
 def _find_forbidden_import_line(code: str, rel: str, mod_name: str) -> Optional[int]:
     tree, _syn = _parse_py_entry(code, rel)
-    return _find_forbidden_import_in_tree(tree, mod_name) if tree is not None else None
+    return _find_forbidden_import_in_tree(tree, mod_name, rel=rel) if tree is not None else None
 
 
 def _check_single_forbid_import(adr_id: str, mod_name: str, rel: str, code: str, ast_cache: Optional[Dict[str, _AstCacheEntry]]) -> Optional[Dict[str, Any]]:
     tree, syn_err = _parse_py_entry(code, rel, ast_cache)
     if syn_err is not None:
         return _inv_err(adr_id, f"SyntaxError impedisce verifica forbid_import '{mod_name}': {syn_err.msg}", file_path=rel, line=int(getattr(syn_err, "lineno", None) or 1))
-    if tree is not None and (ln := _find_forbidden_import_in_tree(tree, mod_name)) is not None:
+    if tree is not None and (ln := _find_forbidden_import_in_tree(tree, mod_name, rel=rel)) is not None:
         return _inv_err(adr_id, f"vieta import '{mod_name}'", file_path=rel, line=ln)
     return None
 

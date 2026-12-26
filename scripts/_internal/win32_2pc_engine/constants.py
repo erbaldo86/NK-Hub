@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+# [ROLE]: Win32 2PC constants, exceptions, pure-stdlib IPC contracts, and reparse-safe I/O helpers.
 """Costanti Win32, eccezioni, contratti IPC stdlib (-I/-S), I/O long-path e sicurezza reparse."""
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from _internal.nk_common import (
     resolve_registered_facade_attr,
 )
 from _internal.nk_common.governance_seal import GOV_LOCK_EXTRA_REPO_FILES
+from _internal.nk_common.governance_token import GovernanceTokenError
 from _internal.nk_common.io import (
     atomic_write_bytes_strict as _common_atomic_write_bytes_strict,
     unlink_with_retry as _common_unlink_with_retry,
@@ -36,7 +36,10 @@ from _internal.nk_common.nvme_storage_guards import (
 )
 from _internal.nk_common.paths import resolve_scripts_dir, resolve_workspace_root
 from .tier_classifier import (  # noqa: F401
-    TIER_C_BASENAMES, TIER_C_EXACT, TIER_C_PREFIXES, VERIFIER_ENTRYPOINTS,
+    TIER_C_BASENAMES,
+    TIER_C_EXACT,
+    TIER_C_PREFIXES,
+    VERIFIER_ENTRYPOINTS,
 )
 
 try:
@@ -129,17 +132,27 @@ class _StdlibTwoPhaseCommitVerdict:
 def load_ipc_contract_classes_for_dir(scripts_dir: Path) -> Tuple[Any, Any, Any]:
     """Carica i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib."""
     try:
-        from schemas.nk_ipc_contracts import IPCPointerReturn as p1, TwoPhaseCommitPrepare as p2, TwoPhaseCommitVerdict as p3
+        from schemas.nk_ipc_contracts import (
+            IPCPointerReturn as p1,
+            TwoPhaseCommitPrepare as p2,
+            TwoPhaseCommitVerdict as p3,
+        )
+
         return p1, p2, p3
     except (ImportError, ModuleNotFoundError):
         repo_parent = scripts_dir.parent
-        root_scripts = repo_parent.parent / "scripts" if repo_parent.name == ".staging" else scripts_dir
+        root_scripts = (
+            repo_parent.parent / "scripts" if repo_parent.name == ".staging" else scripts_dir
+        )
         for cand in (scripts_dir, repo_parent, root_scripts, Path.cwd(), Path.cwd() / "scripts"):
             if str(cand) not in sys.path and cand.exists():
                 sys.path.insert(0, str(cand))
         for mod_name in ("schemas.nk_ipc_contracts", "scripts.schemas.nk_ipc_contracts"):
             try:
-                mod = __import__(mod_name, fromlist=["IPCPointerReturn", "TwoPhaseCommitPrepare", "TwoPhaseCommitVerdict"])
+                mod = __import__(
+                    mod_name,
+                    fromlist=["IPCPointerReturn", "TwoPhaseCommitPrepare", "TwoPhaseCommitVerdict"],
+                )
                 return mod.IPCPointerReturn, mod.TwoPhaseCommitPrepare, mod.TwoPhaseCommitVerdict
             except (ImportError, ModuleNotFoundError):
                 continue
@@ -158,7 +171,12 @@ def _register_facade_module(mod: Any) -> None:
 
 def _get_facade_attr(name: str, default: Any = None) -> Any:
     """Risolve un attributo sul modulo facade registrato o tramite resolve_registered_facade_attr."""
-    return resolve_registered_facade_attr(("scripts.win32_2pc_engine", "win32_2pc_engine"), name, default, registry=list(reversed(_FACADE_MODULES)))
+    return resolve_registered_facade_attr(
+        ("scripts.win32_2pc_engine", "win32_2pc_engine"),
+        name,
+        default,
+        registry=list(reversed(_FACADE_MODULES)),
+    )
 
 
 def _load_ipc_contract_classes() -> Tuple[Any, Any, Any]:
@@ -166,7 +184,11 @@ def _load_ipc_contract_classes() -> Tuple[Any, Any, Any]:
 
 
 def _sync_ipc_facade_attrs() -> None:
-    attrs = (("IPCPointerReturn", IPCPointerReturn), ("TwoPhaseCommitPrepare", TwoPhaseCommitPrepare), ("TwoPhaseCommitVerdict", TwoPhaseCommitVerdict))
+    attrs = (
+        ("IPCPointerReturn", IPCPointerReturn),
+        ("TwoPhaseCommitPrepare", TwoPhaseCommitPrepare),
+        ("TwoPhaseCommitVerdict", TwoPhaseCommitVerdict),
+    )
     for mod in _FACADE_MODULES:
         for attr, val in attrs:
             if hasattr(mod, attr):
@@ -176,43 +198,77 @@ def _sync_ipc_facade_attrs() -> None:
 def _ensure_ipc_contracts_loaded() -> None:
     """Carica pigramente i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib sotto -I/-S."""
     global IPCPointerReturn, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict
-    if IPCPointerReturn is not _UNSET and TwoPhaseCommitPrepare is not _UNSET and TwoPhaseCommitVerdict is not _UNSET:
+    if (
+        IPCPointerReturn is not _UNSET
+        and TwoPhaseCommitPrepare is not _UNSET
+        and TwoPhaseCommitVerdict is not _UNSET
+    ):
         return
     with _IPC_LOAD_LOCK:
-        if IPCPointerReturn is _UNSET or TwoPhaseCommitPrepare is _UNSET or TwoPhaseCommitVerdict is _UNSET:
+        if (
+            IPCPointerReturn is _UNSET
+            or TwoPhaseCommitPrepare is _UNSET
+            or TwoPhaseCommitVerdict is _UNSET
+        ):
             _ipc_ptr, _tpc_prep, _tpc_verd = _load_ipc_contract_classes()
             IPCPointerReturn = _ipc_ptr if IPCPointerReturn is _UNSET else IPCPointerReturn
-            TwoPhaseCommitPrepare = _tpc_prep if TwoPhaseCommitPrepare is _UNSET else TwoPhaseCommitPrepare
-            TwoPhaseCommitVerdict = _tpc_verd if TwoPhaseCommitVerdict is _UNSET else TwoPhaseCommitVerdict
+            TwoPhaseCommitPrepare = (
+                _tpc_prep if TwoPhaseCommitPrepare is _UNSET else TwoPhaseCommitPrepare
+            )
+            TwoPhaseCommitVerdict = (
+                _tpc_verd if TwoPhaseCommitVerdict is _UNSET else TwoPhaseCommitVerdict
+            )
             _sync_ipc_facade_attrs()
 
 
 WAIT_OBJECT_0, WAIT_ABANDONED_0, WAIT_TIMEOUT = 0x00000000, 0x00000080, 0x00000102
 INFINITE = 0xFFFFFFFF
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-MOVEFILE_REPLACE_EXISTING, MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH = 0x00000001, 0x00000002, 0x00000008
+MOVEFILE_REPLACE_EXISTING, MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH = (
+    0x00000001,
+    0x00000002,
+    0x00000008,
+)
 INVALID_FILE_ATTRIBUTES, FILE_ATTRIBUTE_REPARSE_POINT = 0xFFFFFFFF, 0x00000400
 ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION = 5, 32, 33
 RETRY_ATTEMPTS_IO, RETRY_DELAY_SEC_IO = 5, 0.025
 IGNORED_STAGING_SUFFIXES: Tuple[str, ...] = (".pyc", ".pyo", ".tmp", ".bak")
 _PATCH_NOTES_HEADER_RE = re.compile(r"^\s*##\s+`?\[[^\]]+\].*$", re.MULTILINE)
 
-_LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower()))
+_LOCK_DENY_ENTRIES: Tuple[str, ...] = tuple(
+    item for name in NK_LOCK_FILENAMES for item in (f"nk_tracking/{name.lower()}", name.lower())
+)
 _LOCK_BASES: Tuple[str, ...] = tuple(name.lower() for name in NK_LOCK_FILENAMES)
 _EXTRA_GOV_TCB_REL_LOW: FrozenSet[str] = frozenset(
     rel[3:].lower() for rel in GOV_LOCK_EXTRA_REPO_FILES if rel.startswith("../")
 )
 _HUB_ONLY_BASELINE_EXACT: Tuple[str, ...] = ("nk_tracking/arch_baseline.json", "arch_baseline.json")
-_COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
-    *_LOCK_DENY_ENTRIES, "nk_tracking/quality_baseline.json", "quality_baseline.json",
-    "nk_tracking/tensor_sessions/active.json", "nk_tracking/tensor_sessions", "nk_tracking/commit_train",
-    "active.json", "hooks.json", "mcp_config.json",
-    *(p for p in TIER_C_EXACT if p not in _HUB_ONLY_BASELINE_EXACT),
-    *VERIFIER_ENTRYPOINTS,
-)))
-PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = tuple(dict.fromkeys((
-    *_COMMON_GOV_DENYLIST, *_HUB_ONLY_BASELINE_EXACT, "tests",
-)))
+_COMMON_GOV_DENYLIST: Tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *_LOCK_DENY_ENTRIES,
+            "nk_tracking/quality_baseline.json",
+            "quality_baseline.json",
+            "nk_tracking/tensor_sessions/active.json",
+            "nk_tracking/tensor_sessions",
+            "nk_tracking/commit_train",
+            "active.json",
+            "hooks.json",
+            "mcp_config.json",
+            *(p for p in TIER_C_EXACT if p not in _HUB_ONLY_BASELINE_EXACT),
+            *VERIFIER_ENTRYPOINTS,
+        )
+    )
+)
+PROTECTED_GOVERNANCE_DENYLIST: Tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *_COMMON_GOV_DENYLIST,
+            *_HUB_ONLY_BASELINE_EXACT,
+            "tests",
+        )
+    )
+)
 _COMMON_GOV_PREFIXES: Tuple[str, ...] = TIER_C_PREFIXES
 PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/",)
 
@@ -225,7 +281,11 @@ def is_hub_repository_root(repo_root: Optional[Path]) -> bool:
     parts_low = [p.lower() for p in rp.parts]
     if "nk_external_projects" in parts_low or ("nk proget" in parts_low and "locale" in parts_low):
         return False
-    if ((rp / ".agents" / "skills").is_dir() and (rp / "scripts" / "tensor_rsi.py").is_file()) or (rp / "nk_tracking" / "oracle_holdout").is_dir() or (rp / "tests" / "evals").is_dir():
+    if (
+        ((rp / ".agents" / "skills").is_dir() and (rp / "scripts" / "tensor_rsi.py").is_file())
+        or (rp / "nk_tracking" / "oracle_holdout").is_dir()
+        or (rp / "tests" / "evals").is_dir()
+    ):
         return True
     return not any((rp / d).is_dir() for d in ("src_app", "src", "app"))
 
@@ -247,7 +307,19 @@ def is_protected_governance_path(rel_norm: str, repo_root: Optional[Path] = None
         return True
     denylist = PROTECTED_GOVERNANCE_DENYLIST if hub_strict else _COMMON_GOV_DENYLIST
     prefixes = PROTECTED_GOVERNANCE_PREFIXES if hub_strict else _COMMON_GOV_PREFIXES
-    return norm in denylist or norm.startswith(prefixes) or base in (*_LOCK_BASES, "active.json", ".deleted_files.json", "hooks.json", "mcp_config.json", "conftest.py")
+    return (
+        norm in denylist
+        or norm.startswith(prefixes)
+        or base
+        in (
+            *_LOCK_BASES,
+            "active.json",
+            ".deleted_files.json",
+            "hooks.json",
+            "mcp_config.json",
+            "conftest.py",
+        )
+    )
 
 
 if sys.platform == "win32":
@@ -277,7 +349,11 @@ _POSIX_HELD_LOCKS = threading.local()
 def _get_active_kernel32() -> Any:
     """Risolve dinamicamente _kernel32 supportando monkeypatch su qualsiasi modulo facade."""
     for mod in reversed(_FACADE_MODULES):
-        if mod is not None and hasattr(mod, "_kernel32") and getattr(mod, "_kernel32") is not _kernel32:
+        if (
+            mod is not None
+            and hasattr(mod, "_kernel32")
+            and getattr(mod, "_kernel32") is not _kernel32
+        ):
             return getattr(mod, "_kernel32")
     for mod_name in ("scripts.win32_2pc_engine", "win32_2pc_engine"):
         m = sys.modules.get(mod_name)
@@ -303,14 +379,16 @@ class Win32LockTimeoutError(TimeoutError):
     """Sollevata quando l'acquisizione del mutex Win32 supera il timeout."""
 
 
-class TwoPhaseCommitError(RuntimeError):
+class TwoPhaseCommitError(GovernanceTokenError):
     """Sollevata quando il commit atomico 2PC fallisce i controlli di integrita."""
 
 
 def validate_override_reason(reason: Optional[str], context_path: str) -> str:
     """Richiede una motivazione non vuota (>= 8 char) per ogni override di governance."""
     if not isinstance(reason, str) or len(reason.strip()) < 8:
-        raise TwoPhaseCommitError(f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri).")
+        raise TwoPhaseCommitError(
+            f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri)."
+        )
     return reason.strip()
 
 
@@ -332,8 +410,13 @@ def _win_long_path(p: Union[str, Path]) -> Path:
 
 
 def _replace_with_retry(
-    src: Path, dst: Path, retries: int = RETRY_ATTEMPTS_IO, delay_sec: float = RETRY_DELAY_SEC_IO,
-    *, replace_fn: Any = None, sleep_fn: Any = None,
+    src: Path,
+    dst: Path,
+    retries: int = RETRY_ATTEMPTS_IO,
+    delay_sec: float = RETRY_DELAY_SEC_IO,
+    *,
+    replace_fn: Any = None,
+    sleep_fn: Any = None,
 ) -> None:
     """Esegue os.replace con retry e backoff progressivo su errori WinError (5, 32, 33)."""
     src_lp, dst_lp = _win_long_path(src), _win_long_path(dst)
@@ -348,7 +431,12 @@ def _replace_with_retry(
         except OSError as exc:
             last_exc = exc
             winerr = getattr(exc, "winerror", None)
-            is_retryable = (winerr in (5, 32, 33)) or (winerr is None and (isinstance(exc, PermissionError) or getattr(exc, "errno", None) in (11, 13, 16)))
+            is_retryable = (winerr in (5, 32, 33)) or (
+                winerr is None
+                and (
+                    isinstance(exc, PermissionError) or getattr(exc, "errno", None) in (11, 13, 16)
+                )
+            )
             if not is_retryable:
                 raise
             if attempt + 1 < attempts:
@@ -357,7 +445,9 @@ def _replace_with_retry(
         raise last_exc
 
 
-def _unlink_with_retry(target: Path, retries: int = RETRY_ATTEMPTS_IO, delay_sec: float = RETRY_DELAY_SEC_IO) -> None:
+def _unlink_with_retry(
+    target: Path, retries: int = RETRY_ATTEMPTS_IO, delay_sec: float = RETRY_DELAY_SEC_IO
+) -> None:
     """Elimina un file con retry deterministico delegando a nk_common.io."""
     attempts = max(1, int(retries))
     delays = [max(0.0, float(delay_sec))] * max(0, attempts - 1)
@@ -392,7 +482,10 @@ def _is_reparse_point(path_obj: Path, *, k32: Any = None) -> bool:
             return True
     except OSError:
         pass
-    lp_str, eff_k32 = str(_win_long_path(path_obj)), (k32 if k32 is not None else _get_active_kernel32())
+    lp_str, eff_k32 = (
+        str(_win_long_path(path_obj)),
+        (k32 if k32 is not None else _get_active_kernel32()),
+    )
     if eff_k32 is not None:
         attrs = eff_k32.GetFileAttributesW(lp_str)
         if attrs != INVALID_FILE_ATTRIBUTES and (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0:
@@ -406,10 +499,18 @@ def _is_reparse_point(path_obj: Path, *, k32: Any = None) -> bool:
 
 
 def _assert_no_external_reparse(
-    path_obj: Path, real_root: Path, stop_at: Optional[Path] = None, *, k32: Any = None,
+    path_obj: Path,
+    real_root: Path,
+    stop_at: Optional[Path] = None,
+    *,
+    k32: Any = None,
 ) -> None:
     """Rifiuta symlink o junction che puntino fuori dalla root canonica del repository."""
-    curr, stop_resolved, visited = Path(path_obj), (Path(stop_at) if stop_at is not None else real_root), set()
+    curr, stop_resolved, visited = (
+        Path(path_obj),
+        (Path(stop_at) if stop_at is not None else real_root),
+        set(),
+    )
     while True:
         curr_key = str(curr)
         if curr_key in visited:
@@ -418,7 +519,9 @@ def _assert_no_external_reparse(
         if _is_reparse_point(curr, k32=k32):
             real_target = Path(os.path.realpath(str(curr)))
             if real_target != real_root and real_root not in real_target.parents:
-                raise TwoPhaseCommitError(f"Reparse point o junction esterna a root rilevata ({curr} -> {real_target})")
+                raise TwoPhaseCommitError(
+                    f"Reparse point o junction esterna a root rilevata ({curr} -> {real_target})"
+                )
         if curr == stop_resolved or curr.parent == curr:
             break
         curr = curr.parent
@@ -430,7 +533,9 @@ def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
     if not raw_str or "\x00" in raw_str:
         raise TwoPhaseCommitError(f"Percorso relativo vuoto o null-byte rilevato: {rel_raw!r}")
     if ":" in raw_str:
-        raise TwoPhaseCommitError(f"Alternate Data Stream (ADS) o ':' vietato nel percorso: {rel_raw!r}")
+        raise TwoPhaseCommitError(
+            f"Alternate Data Stream (ADS) o ':' vietato nel percorso: {rel_raw!r}"
+        )
     cleaned: List[str] = []
     for comp in raw_str.replace("\\", "/").split("/"):
         if comp in ("", "."):
@@ -440,7 +545,9 @@ def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
         if comp.lower().rstrip(". ") == ".git":
             raise TwoPhaseCommitError(f"Componente '.git' vietato nel percorso: {rel_raw!r}")
         if comp != comp.rstrip(". "):
-            raise TwoPhaseCommitError(f"Componente percorso Win32 con punto o spazio finale vietato ({comp!r} in {rel_raw!r})")
+            raise TwoPhaseCommitError(
+                f"Componente percorso Win32 con punto o spazio finale vietato ({comp!r} in {rel_raw!r})"
+            )
         cleaned.append(comp)
     if not cleaned:
         raise TwoPhaseCommitError(f"Percorso relativo privo di componenti validi: {rel_raw!r}")
@@ -454,7 +561,49 @@ def _extract_patch_notes_headers(text: str) -> List[str]:
 
 def _resolve_repo_root(repo_root: Optional[Union[str, Path]] = None) -> Path:
     """Risolve in modo deterministico la radice del repository tramite nk_common.paths."""
-    return Path(repo_root).resolve() if repo_root else Path(resolve_workspace_root(__file__)).resolve()
+    return (
+        Path(repo_root).resolve() if repo_root else Path(resolve_workspace_root(__file__)).resolve()
+    )
 
 
 sys.modules.setdefault("_internal.win32_2pc_engine.io_and_paths", sys.modules[__name__])
+
+__all__ = [
+    "ERROR_ACCESS_DENIED",
+    "ERROR_LOCK_VIOLATION",
+    "ERROR_SHARING_VIOLATION",
+    "FILE_ATTRIBUTE_REPARSE_POINT",
+    "GovernanceTokenError",
+    "IGNORED_STAGING_SUFFIXES",
+    "INFINITE",
+    "INVALID_FILE_ATTRIBUTES",
+    "INVALID_HANDLE_VALUE",
+    "IPCPointerReturn",
+    "MOVEFILE_COPY_ALLOWED",
+    "MOVEFILE_REPLACE_EXISTING",
+    "MOVEFILE_WRITE_THROUGH",
+    "PROTECTED_GOVERNANCE_DENYLIST",
+    "PROTECTED_GOVERNANCE_PREFIXES",
+    "RETRY_ATTEMPTS_IO",
+    "RETRY_DELAY_SEC_IO",
+    "TIER_C_BASENAMES",
+    "TIER_C_EXACT",
+    "TIER_C_PREFIXES",
+    "TwoPhaseCommitError",
+    "TwoPhaseCommitPrepare",
+    "TwoPhaseCommitVerdict",
+    "VERIFIER_ENTRYPOINTS",
+    "WAIT_ABANDONED_0",
+    "WAIT_OBJECT_0",
+    "WAIT_TIMEOUT",
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "compute_crc32",
+    "compute_sha256",
+    "get_mutex_name_for_path",
+    "get_repo_batch_mutex_name",
+    "is_hub_repository_root",
+    "is_protected_governance_path",
+    "load_ipc_contract_classes_for_dir",
+    "validate_override_reason",
+]

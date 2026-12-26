@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+# [ROLE]: Non-mutating polyglot static adapters (ruff, mypy, tsc, eslint) and FE-MAX-LOC guard.
 """Adapter polyglot non-mutanti (ruff, mypy, tsc, eslint) e guardia FE-MAX-LOC."""
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from _internal.ast_guard_validator.appsec_engine import _resolve_python_tool_bin
 from _internal.ast_guard_validator.quality_diff_rules import QualityDiffViolation
 from _internal.nk_common.io import is_reparse_entry, read_json_safe
 from _internal.nk_common.paths import strip_staging_rel_parts
+from _internal.nk_common.project_layout import resolve_frontend_dir
 
 _ADAPTER_SPECS: Dict[str, Tuple[str, ...]] = {
     "ruff": ("check", "--output-format=json"),
@@ -22,7 +23,9 @@ _ADAPTER_SPECS: Dict[str, Tuple[str, ...]] = {
 }
 _JS_TOOLS = frozenset(("tsc", "eslint"))
 _PY_TOOLS = ("ruff", "mypy")
-_SKIP_DIRS = frozenset(("node_modules", ".next", "dist", "build", "__pycache__", ".git", ".venv", ".staging", ".wal"))
+_SKIP_DIRS = frozenset(
+    ("node_modules", ".next", "dist", "build", "__pycache__", ".git", ".venv", ".staging", ".wal")
+)
 _DEFAULT_FE_MAX_LOC = 600
 _GLOB_TOKEN_RE = re.compile(r"\*\*/|\*\*|\*|\?")
 _GLOB_TOKEN_MAP: Dict[str, str] = {
@@ -35,16 +38,8 @@ _GLOB_TOKEN_MAP: Dict[str, str] = {
 
 def _resolve_fe_dir_opt(project_dir: Path) -> Optional[Path]:
     proj = Path(project_dir)
-    try:
-        from _internal.dast_sandbox_runner import project_profile as _pp
-
-        fn = getattr(_pp, "resolve_frontend_dir", None)
-        if callable(fn):
-            fe = fn(proj)
-            return Path(fe) if fe is not None else None
-    except ImportError:
-        pass
-    return proj if (proj / "package.json").is_file() else None
+    fe = resolve_frontend_dir(proj)
+    return Path(fe) if fe is not None else None
 
 
 def resolve_adapter_binary(tool_name: str, project_dir: Path) -> Optional[str]:
@@ -79,23 +74,43 @@ def resolve_adapter_binary(tool_name: str, project_dir: Path) -> Optional[str]:
 
 
 def _default_run_adapter(cmd: List[str], *, cwd: Path, timeout_sec: float) -> Any:
-    return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout_sec, shell=False)
+    return subprocess.run(
+        cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout_sec, shell=False
+    )
 
 
 def run_polyglot_adapter(
-    tool_name: str, project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 30.0,
+    tool_name: str,
+    project_dir: Path,
+    *,
+    run_sub_fn: Any = None,
+    timeout_sec: float = 30.0,
 ) -> Dict[str, Any]:
     """Esegue un adapter statico con TOOL_MISSING (passed=None) onesto se il binario manca."""
     proj = Path(project_dir)
     binary = resolve_adapter_binary(tool_name, proj)
     if not binary and run_sub_fn is None:
-        return {"status": "TOOL_MISSING", "passed": None, "executed": False, "tool": tool_name, "reason": "binary_missing"}
+        return {
+            "status": "TOOL_MISSING",
+            "passed": None,
+            "executed": False,
+            "tool": tool_name,
+            "reason": "binary_missing",
+        }
     cwd = (_resolve_fe_dir_opt(proj) or proj) if tool_name in _JS_TOOLS else proj
     cmd = [binary or tool_name, *_ADAPTER_SPECS[tool_name]]
     try:
-        proc = (run_sub_fn or _default_run_adapter)(cmd, cwd=cwd, timeout_sec=max(1.0, float(timeout_sec)))
+        proc = (run_sub_fn or _default_run_adapter)(
+            cmd, cwd=cwd, timeout_sec=max(1.0, float(timeout_sec))
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"status": "UNVERIFIED", "passed": None, "executed": False, "tool": tool_name, "reason": type(exc).__name__}
+        return {
+            "status": "UNVERIFIED",
+            "passed": None,
+            "executed": False,
+            "tool": tool_name,
+            "reason": type(exc).__name__,
+        }
     rc = int(getattr(proc, "returncode", 1))
     return {
         "tool": tool_name,
@@ -126,14 +141,23 @@ def _has_typescript_project(fe_dir: Path, project_dir: Path) -> bool:
             continue
         for walk_root, dirs, files in os.walk(base, followlinks=False):
             wp = Path(walk_root)
-            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not is_reparse_entry(wp / d))
-            if any(fn.lower().endswith((".ts", ".tsx")) and not is_reparse_entry(wp / fn) for fn in files):
+            dirs[:] = sorted(
+                d for d in dirs if d not in _SKIP_DIRS and not is_reparse_entry(wp / d)
+            )
+            if any(
+                fn.lower().endswith((".ts", ".tsx")) and not is_reparse_entry(wp / fn)
+                for fn in files
+            ):
                 return True
     return False
 
 
 def _build_polyglot_suite_result(
-    tool_results: Dict[str, Dict[str, Any]], status: str, passed: Optional[bool], unverified: List[str], failed: List[str],
+    tool_results: Dict[str, Dict[str, Any]],
+    status: str,
+    passed: Optional[bool],
+    unverified: List[str],
+    failed: List[str],
 ) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "executed": any(bool(r.get("executed")) for r in tool_results.values()),
@@ -161,15 +185,29 @@ def _select_default_polyglot_tools(proj: Path) -> List[str]:
 
 
 def run_polyglot_lint_suite(
-    project_dir: Path, *, tools: Optional[Sequence[str]] = None, strict: bool = False,
-    run_sub_fn: Any = None, timeout_sec: float = 30.0,
+    project_dir: Path,
+    *,
+    tools: Optional[Sequence[str]] = None,
+    strict: bool = False,
+    run_sub_fn: Any = None,
+    timeout_sec: float = 30.0,
 ) -> Dict[str, Any]:
     """Esegue ruff/mypy/tsc/eslint sui linguaggi presenti con verdetto onesto a 3 stati."""
     proj = Path(project_dir)
     selected = list(tools) if tools is not None else _select_default_polyglot_tools(proj)
     if not selected:
-        return {"executed": False, "status": "UNVERIFIED" if not strict else "FAIL", "passed": None if not strict else False, "reason": "no_applicable_languages", "tools": {}, "unverified_tools": []}
-    tool_results = {t: run_polyglot_adapter(t, proj, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec) for t in selected}
+        return {
+            "executed": False,
+            "status": "UNVERIFIED" if not strict else "FAIL",
+            "passed": None if not strict else False,
+            "reason": "no_applicable_languages",
+            "tools": {},
+            "unverified_tools": [],
+        }
+    tool_results = {
+        t: run_polyglot_adapter(t, proj, run_sub_fn=run_sub_fn, timeout_sec=timeout_sec)
+        for t in selected
+    }
     unverified = [t for t, r in tool_results.items() if r.get("passed") is None]
     failed = [t for t, r in tool_results.items() if r.get("passed") is False]
     if failed:
@@ -206,7 +244,9 @@ def _rel_candidate_to_root(raw_p: Path, project_root: Path) -> str:
             cwd_cand = (cwd / raw_p).resolve()
             if cwd_cand.is_relative_to(res_root) and (cwd_cand.exists() or not root_cand.exists()):
                 return cwd_cand.relative_to(res_root).as_posix()
-        return root_cand.relative_to(res_root).as_posix() if root_cand.is_relative_to(res_root) else ""
+        return (
+            root_cand.relative_to(res_root).as_posix() if root_cand.is_relative_to(res_root) else ""
+        )
     except OSError:
         return ""
 
@@ -346,3 +386,11 @@ def run_fe_max_loc_check(
         severity="HIGH",
         message=f"Frontend file exceeds FE-MAX-LOC={eff_max} ({post_loc} LOC).",
     )
+
+
+__all__ = [
+    "resolve_adapter_binary",
+    "run_fe_max_loc_check",
+    "run_polyglot_adapter",
+    "run_polyglot_lint_suite",
+]

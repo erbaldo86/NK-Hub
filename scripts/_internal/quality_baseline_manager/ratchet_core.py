@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+# [ROLE]: Quality baseline ratchet evaluator, CAS baseline mutex, oracle_lock coherence, and recalibration.
 """Valutazione conformita Ratchet Schema v2/v3/v4, CAS baseline mutex, oracle_lock, check read-only e ricalibrazione."""
 
 from __future__ import annotations
@@ -240,16 +240,16 @@ def _authorize_ratchet_down_governance(
     if not str(eff_tok or "").strip():
         return {"status": "REJECTED", "verdict": "FAIL", "message": "Errore: --governance-token obbligatorio quando si utilizza --allow-ratchet-down.", "regressions": []}
     try:
-        from _internal.win32_2pc_engine.governance_auth import TwoPhaseCommitError, verify_governance_token
+        from _internal.nk_common.governance_token import GovernanceTokenError, verify_governance_token
     except ImportError:
-        from scripts._internal.win32_2pc_engine.governance_auth import TwoPhaseCommitError, verify_governance_token  # type: ignore[no-redef]
+        from scripts._internal.nk_common.governance_token import GovernanceTokenError, verify_governance_token  # type: ignore[no-redef]
     eff_root: Optional[Path] = None
     if baseline_path:
         bl_p = Path(baseline_path).resolve()
         eff_root = bl_p.parent.parent if bl_p.parent.name == "nk_tracking" else bl_p.parent
     try:
         verify_governance_token(eff_tok, reason, consume_nonce=consume_nonce, repo_root=eff_root)
-    except TwoPhaseCommitError as exc:
+    except GovernanceTokenError as exc:
         return {"status": "REJECTED", "verdict": "FAIL", "message": f"Governance token non valido per ratchet-down: {exc}", "regressions": []}
     return None
 
@@ -569,3 +569,14 @@ def recalibrate_baseline(
         monkeypatch_density=monkeypatch_density, reason=reason, update_fn=update_baseline_metrics,
         governance_token=governance_token, require_governance_auth=False, governance_already_authorized=True,
     )
+
+
+__all__ = [
+    "BASELINE_CAS_CONFLICT",
+    "baseline_mutex",
+    "check_baseline_cas",
+    "check_baseline_compliance",
+    "compute_baseline_file_sha256",
+    "recalibrate_baseline",
+    "update_baseline_metrics",
+]

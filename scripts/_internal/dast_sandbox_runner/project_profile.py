@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+# [ROLE]: Polyglot Python/Frontend project profile autodetector and isolated node_modules cache.
 """Autodetect profilo progetto polyglot (Python/FE) e cache esterna isolata node_modules (A7)."""
 
 from __future__ import annotations
@@ -14,7 +14,10 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from _internal.nk_common.io import atomic_write_bytes, is_reparse_entry
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex
-from _internal.nk_common.project_layout import resolve_windows_cmd_executable
+from _internal.nk_common.project_layout import (
+    resolve_frontend_dir,
+    resolve_windows_cmd_executable,
+)
 
 _TRUE_LOCKFILES: Tuple[str, ...] = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock")
 _LOCKFILE_ORDER: Tuple[str, ...] = (*_TRUE_LOCKFILES, "package.json")
@@ -24,7 +27,15 @@ _PM_BY_LOCK: Dict[str, str] = {
     "package-lock.json": "npm",
     "package.json": "npm",
 }
-_FE_FRAMEWORKS: Tuple[str, ...] = ("next", "react", "vite", "vitest", "jest", "playwright", "typescript")
+_FE_FRAMEWORKS: Tuple[str, ...] = (
+    "next",
+    "react",
+    "vite",
+    "vitest",
+    "jest",
+    "playwright",
+    "typescript",
+)
 _FE_TEST_EXTS = frozenset((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"))
 _SAFE_CACHE_ID_CHARS = frozenset("0123456789abcdef")
 
@@ -39,7 +50,11 @@ def _count_e2e_files(project_dir: Path) -> Tuple[bool, int]:
         for w_root, dirs, files in os.walk(sub, followlinks=False):
             w_p = Path(w_root)
             dirs[:] = [d for d in dirs if not is_reparse_entry(w_p / d)]
-            count += sum(1 for fn in files if not is_reparse_entry(fp := w_p / fn) and fp.suffix.lower() in _FE_TEST_EXTS)
+            count += sum(
+                1
+                for fn in files
+                if not is_reparse_entry(fp := w_p / fn) and fp.suffix.lower() in _FE_TEST_EXTS
+            )
     return has_e2e, count
 
 
@@ -66,62 +81,6 @@ def _has_python_project(project_dir: Path) -> bool:
         if bsrc.is_dir() and not is_reparse_entry(bsrc) and any(bsrc.rglob("*.py")):
             return True
     return False
-
-
-def _has_valid_pkg_json(cand: Path) -> bool:
-    pkg_p = cand / "package.json"
-    return cand.is_dir() and not is_reparse_entry(cand) and pkg_p.is_file() and not is_reparse_entry(pkg_p)
-
-
-def _resolve_nk_project_frontend_dir(proj: Path) -> Optional[Path]:
-    nk_proj = proj / "nk_project.json"
-    if not nk_proj.is_file() or is_reparse_entry(nk_proj):
-        return None
-    try:
-        data = json.loads(nk_proj.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(data, dict) or not isinstance(raw_fe := data.get("frontend_dir"), str):
-        return None
-    clean = raw_fe.strip().replace("\\", "/")
-    if not clean or clean.startswith("/") or ":" in clean or "\x00" in clean:
-        return None
-    if clean == ".":
-        return proj if _has_valid_pkg_json(proj) else None
-    parts = [p for p in clean.split("/") if p]
-    if not parts or any(p in (".", "..") for p in parts):
-        return None
-    cand, proj_res = proj, proj.resolve()
-    for part in parts:
-        cand = cand / part
-        if is_reparse_entry(cand):
-            return None
-    try:
-        if not cand.resolve().is_relative_to(proj_res):
-            return None
-    except OSError:
-        return None
-    return cand if _has_valid_pkg_json(cand) else None
-
-
-def resolve_frontend_dir(project_dir: Path) -> Optional[Path]:
-    """Risolve la directory frontend valida (nk_project.json -> root -> frontend/web/client -> apps/*)."""
-    proj = Path(project_dir)
-    if not proj.is_dir() or is_reparse_entry(proj):
-        return None
-    if (cfg_fe := _resolve_nk_project_frontend_dir(proj)) is not None:
-        return cfg_fe
-    if _has_valid_pkg_json(proj):
-        return proj
-    for sub_name in ("frontend", "web", "client"):
-        if _has_valid_pkg_json(cand := proj / sub_name):
-            return cand
-    apps_d = proj / "apps"
-    if apps_d.is_dir() and not is_reparse_entry(apps_d):
-        for sub in sorted(apps_d.iterdir(), key=lambda p: p.name):
-            if _has_valid_pkg_json(sub):
-                return sub
-    return None
 
 
 def _parse_pkg_json(pkg_file: Path) -> Optional[Dict[str, Any]]:
@@ -166,7 +125,11 @@ def detect_project_profile(project_dir: Path) -> Dict[str, Any]:
     has_e2e, e2e_count = _count_e2e_files(fe_dir if fe_dir is not None else root)
     if not has_e2e and fe_dir is not None and fe_dir != root:
         has_e2e, e2e_count = _count_e2e_files(root)
-    fe_rel = ("." if fe_dir == root else fe_dir.relative_to(root).as_posix()) if fe_dir is not None else None
+    fe_rel = (
+        ("." if fe_dir == root else fe_dir.relative_to(root).as_posix())
+        if fe_dir is not None
+        else None
+    )
     return {
         "has_python": has_py,
         "has_frontend": has_fe,
@@ -198,14 +161,19 @@ def _assert_not_vault_and_no_reparse(cand: Path) -> Path:
 
 
 def _default_fe_cache_base(
-    *, os_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+    *,
+    os_name: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+    appdata_fn: Any = None,
 ) -> Path:
     eff_os = os.name if os_name is None else os_name
     eff_env = os.environ if env is None else env
     if eff_os != "nt":
         try:
             if appdata_fn is None:
-                from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir as _rla
+                from _internal.nk_common.nvme_storage_guards import (
+                    resolve_local_appdata_dir as _rla,
+                )
 
                 return Path(_rla())
             return Path(appdata_fn())
@@ -215,7 +183,11 @@ def _default_fe_cache_base(
 
 
 def resolve_fe_cache_root(
-    cache_root: Optional[Path] = None, *, os_name: Optional[str] = None, env: Optional[Mapping[str, str]] = None, appdata_fn: Any = None,
+    cache_root: Optional[Path] = None,
+    *,
+    os_name: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+    appdata_fn: Any = None,
 ) -> Path:
     """Risolve la cache esterna FE (%LOCALAPPDATA%/nk_fe_cache o NK_FE_CACHE_DIR), mai in nk_hub."""
     if cache_root is not None:
@@ -224,12 +196,16 @@ def resolve_fe_cache_root(
     override = (eff_env.get("NK_FE_CACHE_DIR") or "").strip()
     if override:
         return _assert_not_vault_and_no_reparse(Path(override))
-    return _assert_not_vault_and_no_reparse(_default_fe_cache_base(os_name=os_name, env=eff_env, appdata_fn=appdata_fn) / "nk_fe_cache")
+    return _assert_not_vault_and_no_reparse(
+        _default_fe_cache_base(os_name=os_name, env=eff_env, appdata_fn=appdata_fn) / "nk_fe_cache"
+    )
 
 
 def compute_lockfile_sha32(project_dir: Path) -> str:
     """Calcola sha32 deterministico sul primo lockfile/package.json valido trovato."""
     proj = Path(project_dir)
+    if is_reparse_entry(proj) or is_reparse_entry(proj / "package.json"):
+        return ""
     eff_dir = resolve_frontend_dir(proj) or proj
     lock_rel = detect_lockfile_rel(eff_dir)
     if not lock_rel:
@@ -293,7 +269,13 @@ def write_and_verify_nm_manifest(cache_entry_dir: Path) -> str:
     entry = Path(cache_entry_dir)
     digest = compute_nm_manifest_sha256(entry / "node_modules")
     manifest_p = entry / ".nm_manifest.sha256"
-    ok, err = atomic_write_bytes(manifest_p, (digest + "\n").encode("ascii"), ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+    ok, err = atomic_write_bytes(
+        manifest_p,
+        (digest + "\n").encode("ascii"),
+        ensure_parent=True,
+        fsync_data=True,
+        reparse_check=is_reparse_entry,
+    )
     if not ok:
         raise OSError(f"Scrittura .nm_manifest.sha256 fallita: {err}")
     valid, reason = verify_nm_manifest(entry)
@@ -320,11 +302,23 @@ def verify_nm_manifest(cache_entry_dir: Path) -> Tuple[bool, str]:
 
 def _default_run_sub(cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float) -> Any:
     eff_cmd = resolve_windows_cmd_executable(cmd)
-    return subprocess.run(eff_cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout_sec, shell=False)
+    return subprocess.run(
+        eff_cmd,
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout_sec,
+        shell=False,
+    )
 
 
 def _install_cold_node_modules(
-    project_dir: Path, entry_dir: Path, lock_rel: str, run_fn: Any, timeout_sec: float,
+    project_dir: Path,
+    entry_dir: Path,
+    lock_rel: str,
+    run_fn: Any,
+    timeout_sec: float,
 ) -> Optional[str]:
     if lock_rel not in _TRUE_LOCKFILES:
         return "no_lockfile"
@@ -342,13 +336,29 @@ def _install_cold_node_modules(
         env = {**os.environ, "NPM_CONFIG_IGNORE_SCRIPTS": "true"}
         pm = _PM_BY_LOCK.get(lock_rel, "npm")
         if pm == "pnpm":
-            cmd, fail_pfx = ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"], "pnpm_install_failed_rc"
+            cmd, fail_pfx = (
+                ["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
+                "pnpm_install_failed_rc",
+            )
         elif pm == "yarn":
-            cmd, fail_pfx = ["yarn", "install", "--frozen-lockfile", "--ignore-scripts"], "yarn_install_failed_rc"
+            cmd, fail_pfx = (
+                ["yarn", "install", "--frozen-lockfile", "--ignore-scripts"],
+                "yarn_install_failed_rc",
+            )
         else:
             empty_rc = build_p / ".empty_npmrc"
             empty_rc.write_text("", encoding="ascii")
-            cmd, fail_pfx = ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", f"--userconfig={empty_rc}"], "npm_ci_failed_rc"
+            cmd, fail_pfx = (
+                [
+                    "npm",
+                    "ci",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    f"--userconfig={empty_rc}",
+                ],
+                "npm_ci_failed_rc",
+            )
         try:
             proc = run_fn(cmd, cwd=build_p, env=env, timeout_sec=timeout_sec)
         except FileNotFoundError:
@@ -361,10 +371,22 @@ def _install_cold_node_modules(
 
 
 def populate_or_verify_fe_cache(
-    project_dir: Path, *, run_sub_fn: Any = None, timeout_sec: float = 120.0, cache_root: Optional[Path] = None,
+    project_dir: Path,
+    *,
+    run_sub_fn: Any = None,
+    timeout_sec: float = 120.0,
+    cache_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Popola o verifica la cache isolata node_modules sotto %LOCALAPPDATA%/nk_fe_cache/<sha32>/."""
     proj = Path(project_dir)
+    if is_reparse_entry(proj) or is_reparse_entry(proj / "package.json"):
+        return {
+            "status": "ERROR",
+            "passed": False,
+            "ready": False,
+            "cache_hit": False,
+            "reason": "frontend_reparse_rejected",
+        }
     eff_dir = resolve_frontend_dir(proj) or proj
     lock_rel = detect_lockfile_rel(eff_dir)
     sha32 = compute_lockfile_sha32(eff_dir)
@@ -377,8 +399,35 @@ def populate_or_verify_fe_cache(
         ok, _ = verify_nm_manifest(entry_dir)
         if ok:
             digest = (entry_dir / ".nm_manifest.sha256").read_text(encoding="ascii").strip()
-            return {"ready": True, "cache_hit": True, "sha32": sha32, "node_modules_dir": str(entry_dir / "node_modules"), "manifest_sha256": digest}
-        if (err := _install_cold_node_modules(eff_dir, entry_dir, lock_rel, run_fn, timeout_sec)) is not None:
+            return {
+                "ready": True,
+                "cache_hit": True,
+                "sha32": sha32,
+                "node_modules_dir": str(entry_dir / "node_modules"),
+                "manifest_sha256": digest,
+            }
+        if (
+            err := _install_cold_node_modules(eff_dir, entry_dir, lock_rel, run_fn, timeout_sec)
+        ) is not None:
             return {"ready": False, "cache_hit": False, "sha32": sha32, "reason": err}
         digest = write_and_verify_nm_manifest(entry_dir)
-        return {"ready": True, "cache_hit": False, "sha32": sha32, "node_modules_dir": str(entry_dir / "node_modules"), "manifest_sha256": digest}
+        return {
+            "ready": True,
+            "cache_hit": False,
+            "sha32": sha32,
+            "node_modules_dir": str(entry_dir / "node_modules"),
+            "manifest_sha256": digest,
+        }
+
+
+__all__ = [
+    "compute_lockfile_sha32",
+    "compute_nm_manifest_sha256",
+    "detect_lockfile_rel",
+    "detect_project_profile",
+    "populate_or_verify_fe_cache",
+    "resolve_fe_cache_root",
+    "resolve_frontend_dir",
+    "verify_nm_manifest",
+    "write_and_verify_nm_manifest",
+]
