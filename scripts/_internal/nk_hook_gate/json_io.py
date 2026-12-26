@@ -1,4 +1,6 @@
-"""I/O stdin/JSON atomico, PeekNamedPipe deadline 50ms (EX-14), fast-path e helper CLI stop-evidence."""
+"""
+I/O stdin/JSON atomico, PeekNamedPipe deadline 50ms (EX-14), fast-path e helper CLI stop-evidence.
+"""
 
 from __future__ import annotations
 
@@ -30,7 +32,11 @@ else:
 
 def _ensure_hooks_subdir(raw_base: str) -> str:
     norm_base = os.path.normpath(raw_base)
-    base = norm_base if os.path.basename(norm_base).lower() == "nk_hooks" else os.path.join(norm_base, "nk_hooks")
+    base = (
+        norm_base
+        if os.path.basename(norm_base).lower() == "nk_hooks"
+        else os.path.join(norm_base, "nk_hooks")
+    )
     os.makedirs(base, exist_ok=True)
     return base
 
@@ -76,7 +82,9 @@ def _wait_win_pipe_data(handle: int, winapi_mod: Any, deadline_ms: float) -> boo
     return True
 
 
-def _is_win_pipe_empty(fd: int, deadline_ms: float = 50.0, *, platform_name: Optional[str] = None) -> bool:
+def _is_win_pipe_empty(
+    fd: int, deadline_ms: float = 50.0, *, platform_name: Optional[str] = None
+) -> bool:
     """Verifica con PeekNamedPipe su finestra deadline >= 50ms (EX-14) se la pipe Win32 e vuota."""
     if (sys.platform if platform_name is None else platform_name) != "win32":
         return False
@@ -154,7 +162,9 @@ def _is_stdin_stream_idle(stream: Any) -> bool:
 
 
 def _read_raw_from_stream(stream: Any) -> Optional[str]:
-    """Legge il testo grezzo da stream via buffer UTF-8 con fallback text read; None se vuoto/OSError."""
+    """
+    Legge il testo grezzo da stream via buffer UTF-8 con fallback text read; None se vuoto/OSError.
+    """
     if stream is None or _is_stdin_stream_idle(stream):
         return None
     buf = getattr(stream, "buffer", None)
@@ -162,7 +172,11 @@ def _read_raw_from_stream(stream: Any) -> Optional[str]:
         if buf is None:
             return stream.read()
         raw_b = buf.read()
-        return raw_b.decode("utf-8", errors="replace") if isinstance(raw_b, (bytes, bytearray)) else str(raw_b or "")
+        return (
+            raw_b.decode("utf-8", errors="replace")
+            if isinstance(raw_b, (bytes, bytearray))
+            else str(raw_b or "")
+        )
     except OSError:
         return None
 
@@ -179,8 +193,12 @@ def _parse_strict_payload_str(raw: str) -> Tuple[Dict[str, Any], bool]:
     return (parsed, False) if isinstance(parsed, dict) else ({}, True)
 
 
-def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: Any = None) -> Tuple[Dict[str, Any], bool]:
-    """Legge JSON da stdin via buffer UTF-8 con fallback StringIO restituendo (payload, parse_error)."""
+def _read_stdin_payload_ex(
+    *, stdin_text: Optional[str] = None, stdin_stream: Any = None
+) -> Tuple[Dict[str, Any], bool]:
+    """
+    Legge JSON da stdin via buffer UTF-8 con fallback StringIO restituendo (payload, parse_error).
+    """
     try:
         if stdin_text is not None:
             raw: Optional[str] = stdin_text
@@ -194,10 +212,18 @@ def _read_stdin_payload_ex(*, stdin_text: Optional[str] = None, stdin_stream: An
         return {}, True
 
 
-def _resolve_conv_id(cli_id: Optional[str], payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None) -> str:
+def _resolve_conv_id(
+    cli_id: Optional[str], payload: Dict[str, Any], *, env: Optional[Mapping[str, str]] = None
+) -> str:
     """Risolve l'identificativo di conversazione validato o fallback SHA-256."""
     eff_env = env if env is not None else os.environ
-    for raw in (cli_id, payload.get("conversationId"), payload.get("conversation_id"), eff_env.get("NK_CONVERSATION_ID"), eff_env.get("ANTIGRAVITY_CONVERSATION_ID")):
+    for raw in (
+        cli_id,
+        payload.get("conversationId"),
+        payload.get("conversation_id"),
+        eff_env.get("NK_CONVERSATION_ID"),
+        eff_env.get("ANTIGRAVITY_CONVERSATION_ID"),
+    ):
         if _is_safe_conv_id(raw):
             return str(raw)
     import hashlib
@@ -307,10 +333,19 @@ def _extract_historical_headers(text: str) -> List[str]:
 
 def _extract_tool_identity(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
     """Estrae (tool_call, tool_name) dal payload supportando camelCase e snake_case."""
-    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else (payload.get("tool_call") if isinstance(payload.get("tool_call"), dict) else {})
+    tc = (
+        payload.get("toolCall")
+        if isinstance(payload.get("toolCall"), dict)
+        else (payload.get("tool_call") if isinstance(payload.get("tool_call"), dict) else {})
+    )
     tname = str(
-        payload.get("toolName") or payload.get("tool_name") or payload.get("name")
-        or tc.get("name") or tc.get("toolName") or tc.get("tool_name") or ""
+        payload.get("toolName")
+        or payload.get("tool_name")
+        or payload.get("name")
+        or tc.get("name")
+        or tc.get("toolName")
+        or tc.get("tool_name")
+        or ""
     ).strip()
     return tc, tname
 
@@ -318,8 +353,16 @@ def _extract_tool_identity(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], str
 def _extract_args_dict(payload: Dict[str, Any], tool_call: Dict[str, Any]) -> Dict[str, Any]:
     """Estrae il dizionario argomenti supportando sia chiavi camelCase sia snake_case."""
     for cand in (
-        payload.get("args"), payload.get("arguments"), payload.get("tool_input"), payload.get("toolInput"), payload.get("input"),
-        tool_call.get("args"), tool_call.get("arguments"), tool_call.get("tool_input"), tool_call.get("toolInput"), tool_call.get("input"),
+        payload.get("args"),
+        payload.get("arguments"),
+        payload.get("tool_input"),
+        payload.get("toolInput"),
+        payload.get("input"),
+        tool_call.get("args"),
+        tool_call.get("arguments"),
+        tool_call.get("tool_input"),
+        tool_call.get("toolInput"),
+        tool_call.get("input"),
     ):
         if isinstance(cand, dict):
             return cand
@@ -334,7 +377,10 @@ def _extract_args_dict(payload: Dict[str, Any], tool_call: Dict[str, Any]) -> Di
 
 
 def _has_unsafe_readonly_args(args: Dict[str, Any]) -> bool:
-    """Verifica che gli argomenti di un tool read-only non contengano chiavi shell/scrittura/MCP o byte nulli."""
+    """
+    Verifica che gli argomenti di un tool read-only non contengano chiavi shell/scrittura/MCP o byte
+    nulli.
+    """
     if not isinstance(args, dict):
         return True
     for k in _SAFE_READONLY_UNSAFE_ARG_KEYS:
@@ -354,7 +400,13 @@ def _write_probe_record(conv_id: str, event: str, payload: Dict[str, Any]) -> Di
     """Registra in modo leggero e veloce evento e chiavi payload nella sonda jsonl."""
     probe_file = os.path.join(_get_hooks_temp_dir_str(), f"probe_{conv_id}.jsonl")
     _, tool_name = _extract_tool_identity(payload)
-    record = {"timestamp": time.time(), "event": event, "conversation_id": conv_id, "payload_keys": sorted(payload.keys()), "tool_name": tool_name}
+    record = {
+        "timestamp": time.time(),
+        "event": event,
+        "conversation_id": conv_id,
+        "payload_keys": sorted(payload.keys()),
+        "tool_name": tool_name,
+    }
     with open(probe_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")
     return {}
@@ -392,7 +444,13 @@ def _update_fasttrack_streak(conv_id: str, payload: Dict[str, Any]) -> Dict[str,
             state["streak"] = 1
     _write_json_atomic_str(ft_file, state)
     if state["streak"] > 32:
-        return {"streak": state["streak"], "ephemeralMessage": f"[RULE-01] Fast-Track streak ({state['streak']} > 32). Delegate work via invoke_subagent."}
+        return {
+            "streak": state["streak"],
+            "ephemeralMessage": (
+                f"[RULE-01] Fast-Track streak ({state['streak']} > 32). "
+                "Delegate work via invoke_subagent."
+            ),
+        }
     return {}
 
 
@@ -401,8 +459,13 @@ def _log_shadow_decision(conv_id: str, subcommand: str, event: str, res: Dict[st
     shadow_file = os.path.join(_get_hooks_temp_dir_str(), f"shadow_{conv_id}.jsonl")
     decision_val = res.get("decision") or ("warn" if res.get("ephemeralMessage") else "allow")
     record = {
-        "timestamp": time.time(), "subcommand": subcommand, "event": event, "conversation_id": conv_id,
-        "would_decide": decision_val, "decision": decision_val, "reason": res.get("reason") or res.get("ephemeralMessage") or "",
+        "timestamp": time.time(),
+        "subcommand": subcommand,
+        "event": event,
+        "conversation_id": conv_id,
+        "would_decide": decision_val,
+        "decision": decision_val,
+        "reason": res.get("reason") or res.get("ephemeralMessage") or "",
     }
     with open(shadow_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")

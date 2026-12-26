@@ -147,9 +147,7 @@ def init_cold_fts_schema_impl(conn: sqlite3.Connection) -> None:
     )
 
 
-def sync_cold_fts5_index_impl(
-    engine: Any, cold_file: Path, conn: sqlite3.Connection
-) -> None:
+def sync_cold_fts5_index_impl(engine: Any, cold_file: Path, conn: sqlite3.Connection) -> None:
     """Sincronizza la cache SQLite FTS5 solo quando mtime_ns o size cambiano."""
     st = cold_file.stat()
     gz_key = os.path.realpath(str(cold_file)).lower()
@@ -171,17 +169,19 @@ def sync_cold_fts5_index_impl(
         conn.execute("DELETE FROM cold_episodes_fts WHERE gz_path = ?", (gz_key,))
         if ep_rows:
             conn.executemany(
-                "INSERT INTO cold_episodes (gz_path, seq_idx, episode_id, episode_json) VALUES (?, ?, ?, ?)",
+                "INSERT INTO cold_episodes (gz_path, seq_idx, episode_id, episode_json) "
+                "VALUES (?, ?, ?, ?)",
                 ep_rows,
             )
             conn.executemany(
-                "INSERT INTO cold_episodes_fts (gz_path, episode_id, episode_json, title, content, tags) "
+                "INSERT INTO cold_episodes_fts "
+                "(gz_path, episode_id, episode_json, title, content, tags) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 fts_rows,
             )
         conn.execute(
-            "INSERT OR REPLACE INTO cold_archive_meta (gz_path, mtime_ns, file_size, episode_count) "
-            "VALUES (?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO cold_archive_meta "
+            "(gz_path, mtime_ns, file_size, episode_count) VALUES (?, ?, ?, ?)",
             (gz_key, st.st_mtime_ns, st.st_size, len(episodes)),
         )
 
@@ -192,12 +192,16 @@ def _cold_fts_mutex(db_path: Any) -> FailClosedNamedMutex:
 
 @contextlib.contextmanager
 def _open_or_reuse_cold_conn(engine: Any, sql_mod: Any):
-    """Restituisce la connessione SQLite WAL persistente dell'engine (riconnettendo se path/mod cambia)."""
+    """Restituisce la connessione SQLite WAL persistente dell'engine (riconnettendo se path/mod
+    cambia).
+    """
     conn_ref = getattr(engine, "_cold_conn_ref", None)
     conn_meta = getattr(engine, "_cold_conn_meta", None)
     db_key = str(engine._cold_fts_db_path)
     if conn_ref is None or conn_meta is None or bool(getattr(engine, "_closed", False)):
-        with contextlib.closing(sql_mod.connect(db_key, timeout=5.0, check_same_thread=False)) as conn:
+        with contextlib.closing(
+            sql_mod.connect(db_key, timeout=5.0, check_same_thread=False)
+        ) as conn:
             yield conn
         return
     if conn_ref[0] is not None and (conn_meta[0] != db_key or conn_meta[1] is not sql_mod):
@@ -220,16 +224,23 @@ def _parse_episode_rows(rows: Sequence[Tuple[str, ...]]) -> List[MemoryEpisode]:
 
 
 def get_cached_cold_episodes_impl(engine: Any, cold_file: Path) -> List[MemoryEpisode]:
-    """Recupera gli episodi cold dalla cache SQLite WAL persistente senza decomprimere file invariati."""
+    """
+    Recupera gli episodi cold dalla cache SQLite WAL persistente senza decomprimere file invariati.
+    """
     if not cold_file.exists():
         return []
     gz_key = os.path.realpath(str(cold_file)).lower()
     sql_mod = _facade_attr("sqlite3", sqlite3)
     try:
-        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), _open_or_reuse_cold_conn(engine, sql_mod) as conn:
+        with (
+            engine._lock,
+            _cold_fts_mutex(engine._cold_fts_db_path),
+            _open_or_reuse_cold_conn(engine, sql_mod) as conn,
+        ):
             engine._sync_cold_fts5_index(cold_file, conn)
             rows = conn.execute(
-                "SELECT episode_json FROM cold_episodes WHERE gz_path = ? ORDER BY seq_idx ASC", (gz_key,)
+                "SELECT episode_json FROM cold_episodes WHERE gz_path = ? ORDER BY seq_idx ASC",
+                (gz_key,),
             ).fetchall()
         return _parse_episode_rows(rows)
     except (sqlite3.Error, OSError, TimeoutError):
@@ -239,7 +250,7 @@ def get_cached_cold_episodes_impl(engine: Any, cold_file: Path) -> List[MemoryEp
 def search_cold_fts5_impl(
     engine: Any, cold_file: Path, query: str, limit: int = 64
 ) -> List[MemoryEpisode]:
-    """Interroga l'archivio cold tramite indice FTS5 persistente evitando decompressioni ripetute."""
+    """Interroga l'archivio cold via indice FTS5 persistente evitando decompressioni ripetute."""
     if not cold_file.exists() or not query or not query.strip():
         return []
     raw_toks = re.findall(r"\b\w{2,}\b", query.lower())
@@ -257,7 +268,11 @@ def search_cold_fts5_impl(
     gz_key = os.path.realpath(str(cold_file)).lower()
     sql_mod = _facade_attr("sqlite3", sqlite3)
     try:
-        with engine._lock, _cold_fts_mutex(engine._cold_fts_db_path), _open_or_reuse_cold_conn(engine, sql_mod) as conn:
+        with (
+            engine._lock,
+            _cold_fts_mutex(engine._cold_fts_db_path),
+            _open_or_reuse_cold_conn(engine, sql_mod) as conn,
+        ):
             engine._sync_cold_fts5_index(cold_file, conn)
             rows = conn.execute(
                 "SELECT episode_json FROM cold_episodes_fts "
@@ -276,9 +291,7 @@ def _write_gzip_fsync(raw_f: Any, payload: bytes) -> None:
     os.fsync(raw_f.fileno())
 
 
-def _write_tmp_fsync_and_replace(
-    tmp_file: Path, dst_file: Path, payload: str, rep_fn: Any
-) -> None:
+def _write_tmp_fsync_and_replace(tmp_file: Path, dst_file: Path, payload: str, rep_fn: Any) -> None:
     try:
         with open(tmp_file, "w", encoding="utf-8") as fh:
             fh.write(payload)
@@ -293,9 +306,7 @@ def _write_tmp_fsync_and_replace(
                 pass
 
 
-def archive_to_tier3_impl(
-    base_dir: Path, domain: str, surplus: Sequence[MemoryEpisode]
-) -> None:
+def archive_to_tier3_impl(base_dir: Path, domain: str, surplus: Sequence[MemoryEpisode]) -> None:
     """Appende in gzip gli episodi eccedenti con flush + fsync sotto Named Mutex cross-processo."""
     if not surplus:
         return
@@ -347,14 +358,18 @@ class Tier1CoreMemory:
             self.token_cap = TIER1_TOKEN_CAP_CARBON
         else:
             self.token_cap = token_cap
-        self._domains: Dict[str, Tier1DomainState] = {d: Tier1DomainState(domain=d) for d in NK_DOMAINS}
+        self._domains: Dict[str, Tier1DomainState] = {
+            d: Tier1DomainState(domain=d) for d in NK_DOMAINS
+        }
 
     def set_item(self, domain: str, key: str, value: str, priority: int = 1) -> None:
         """Inserisce o aggiorna una voce nel dominio e applica il budget token."""
         canon = resolve_domain(domain)
         d_state = self._domains[canon]
         tok = estimate_tokens(f"{key}: {value}")
-        d_state.items[key] = Tier1Item(key=key, value=value, priority=priority, estimated_tokens=tok)
+        d_state.items[key] = Tier1Item(
+            key=key, value=value, priority=priority, estimated_tokens=tok
+        )
         self._enforce_budget(canon)
 
     def get_token_usage(self, domain: str) -> int:
@@ -393,22 +408,34 @@ def _normalize_tier1_profile(profile: Optional[str]) -> Optional[str]:
 
 
 def _sync_tier1_profile_and_items(engine: Any, profile: Optional[str]) -> str:
-    """Allinea token cap Tier-1 (inclusa mappa flash -> standard) e promuove gli ultimi episodi dal Tier-2."""
+    """Allinea token cap Tier-1 (inclusa mappa flash -> standard) e promuove gli ultimi episodi dal
+    Tier-2.
+    """
     norm_prof = _normalize_tier1_profile(profile)
     if norm_prof in HIGH_CAPACITY_PROFILES and engine.tier1.token_cap == TIER1_TOKEN_CAP:
         engine.tier1.token_cap = TIER1_TOKEN_CAP_CARBON
-    elif norm_prof == "standard" and profile is not None and engine.tier1.token_cap == TIER1_TOKEN_CAP_CARBON:
+    elif (
+        norm_prof == "standard"
+        and profile is not None
+        and engine.tier1.token_cap == TIER1_TOKEN_CAP_CARBON
+    ):
         engine.tier1.token_cap = TIER1_TOKEN_CAP
     for dom in NK_DOMAINS:
         for idx, ep in enumerate(engine.get_tier2_episodes(dom)[-5:], start=1):
             existing = engine.tier1._domains[dom].items.get(ep.episode_id)
             eff_prio = max(existing.priority if existing else 0, min(10, idx + 2))
-            engine.tier1.set_item(domain=dom, key=ep.episode_id, value=f"{ep.title}: {ep.content}", priority=eff_prio)
-    return norm_prof or ("generation" if engine.tier1.token_cap == TIER1_TOKEN_CAP_CARBON else "standard")
+            engine.tier1.set_item(
+                domain=dom, key=ep.episode_id, value=f"{ep.title}: {ep.content}", priority=eff_prio
+            )
+    return norm_prof or (
+        "generation" if engine.tier1.token_cap == TIER1_TOKEN_CAP_CARBON else "standard"
+    )
 
 
 def sync_engine_tier1_capsule_impl(
-    engine: Any, output_path: Optional[Path | str] = None, profile: Optional[str] = None,
+    engine: Any,
+    output_path: Optional[Path | str] = None,
+    profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Sincronizza e persiste su disco il file tier1_active_capsule.json."""
     active_profile = _sync_tier1_profile_and_items(engine, profile)
@@ -422,16 +449,28 @@ def sync_engine_tier1_capsule_impl(
             "items": [it.model_dump() for it in d_state.items.values()],
         }
         for it in d_state.items.values():
-            lessons_list.append({
-                "domain": dom, "key": it.key, "lesson": f"[{it.key}] {it.value}",
-                "priority": it.priority, "estimated_tokens": it.estimated_tokens,
-            })
+            lessons_list.append(
+                {
+                    "domain": dom,
+                    "key": it.key,
+                    "lesson": f"[{it.key}] {it.value}",
+                    "priority": it.priority,
+                    "estimated_tokens": it.estimated_tokens,
+                }
+            )
     capsule_data: Dict[str, Any] = {
-        "schema_version": MEMORY_SCHEMA_VERSION, "updated_at": time.time(),
-        "profile": active_profile, "token_cap": engine.tier1.token_cap,
-        "domains": domains_payload, "lessons": lessons_list,
+        "schema_version": MEMORY_SCHEMA_VERSION,
+        "updated_at": time.time(),
+        "profile": active_profile,
+        "token_cap": engine.tier1.token_cap,
+        "domains": domains_payload,
+        "lessons": lessons_list,
     }
-    is_nk_t2 = output_path is None and engine.base_dir.name == "memory_3tier" and engine.base_dir.parent.name == "nk_tracking"
+    is_nk_t2 = (
+        output_path is None
+        and engine.base_dir.name == "memory_3tier"
+        and engine.base_dir.parent.name == "nk_tracking"
+    )
     target_file = (
         Path(output_path).resolve()
         if output_path
@@ -444,7 +483,9 @@ def sync_engine_tier1_capsule_impl(
     target_file.parent.mkdir(parents=True, exist_ok=True)
     tmp_capsule = target_file.parent / f"tier1_capsule_{uuid.uuid4().hex[:8]}.tmp"
     rep_fn = _facade_attr("win32_atomic_replace", win32_atomic_replace)
-    _write_tmp_fsync_and_replace(tmp_capsule, target_file, json.dumps(capsule_data, indent=2, ensure_ascii=False), rep_fn)
+    _write_tmp_fsync_and_replace(
+        tmp_capsule, target_file, json.dumps(capsule_data, indent=2, ensure_ascii=False), rep_fn
+    )
     return capsule_data
 
 
@@ -474,32 +515,45 @@ def read_shadow_cache_impl(
 
 
 def _write_shadow_cache_payload(
-    cache_dir: Path, project_cache_id: str, base_dir: Path, domain: str, episodes: Sequence[MemoryEpisode],
+    cache_dir: Path,
+    project_cache_id: str,
+    base_dir: Path,
+    domain: str,
+    episodes: Sequence[MemoryEpisode],
 ) -> None:
     src_file = base_dir / domain / "episodes.jsonl"
     st = src_file.stat() if src_file.exists() else None
     meta_file = cache_dir / f"{project_cache_id}_{domain}_meta.json"
     data_file = cache_dir / f"{project_cache_id}_{domain}_data.json"
     ok_data, _ = atomic_write_text(
-        data_file, json.dumps([e.model_dump() for e in episodes]), encoding="utf-8", fsync_data=False
+        data_file,
+        json.dumps([e.model_dump() for e in episodes]),
+        encoding="utf-8",
+        fsync_data=False,
     )
     if not ok_data:
         return
     atomic_write_text(
         meta_file,
-        json.dumps({
-            "mtime": st.st_mtime if st is not None else time.time(),
-            "mtime_ns": st.st_mtime_ns if st is not None else time.time_ns(),
-            "size": st.st_size if st is not None else 0,
-            "domain": domain,
-        }),
+        json.dumps(
+            {
+                "mtime": st.st_mtime if st is not None else time.time(),
+                "mtime_ns": st.st_mtime_ns if st is not None else time.time_ns(),
+                "size": st.st_size if st is not None else 0,
+                "domain": domain,
+            }
+        ),
         encoding="utf-8",
         fsync_data=False,
     )
 
 
 def update_shadow_cache_impl(
-    cache_dir: Path, project_cache_id: str, base_dir: Path, domain: str, episodes: Sequence[MemoryEpisode],
+    cache_dir: Path,
+    project_cache_id: str,
+    base_dir: Path,
+    domain: str,
+    episodes: Sequence[MemoryEpisode],
 ) -> None:
     """Aggiorna atomicamente data poi meta per prevenire letture strappate in parallelo."""
     try:
@@ -509,19 +563,28 @@ def update_shadow_cache_impl(
 
 
 def _find_matching_episode_idx(
-    engine: Any, ep_vec: List[float], ep_text: str,
-    kept_vecs: List[List[float]], kept_texts: List[str], eff_threshold: float,
+    engine: Any,
+    ep_vec: List[float],
+    ep_text: str,
+    kept_vecs: List[List[float]],
+    kept_texts: List[str],
+    eff_threshold: float,
 ) -> int:
     for idx, (k_vec, k_text) in enumerate(zip(kept_vecs, kept_texts)):
         if _has_opposite_polarity(ep_text, k_text):
             continue
-        sim = max(DenseEmbedder.cosine_similarity(ep_vec, k_vec), engine._char_trigram_cosine(ep_text, k_text))
+        sim = max(
+            DenseEmbedder.cosine_similarity(ep_vec, k_vec),
+            engine._char_trigram_cosine(ep_text, k_text),
+        )
         if sim >= eff_threshold:
             return idx
     return -1
 
 
-def _merge_consolidated_episode(dom: str, base_ep: MemoryEpisode, ep: MemoryEpisode, ep_vec: List[float]) -> MemoryEpisode:
+def _merge_consolidated_episode(
+    dom: str, base_ep: MemoryEpisode, ep: MemoryEpisode, ep_vec: List[float]
+) -> MemoryEpisode:
     merged_tags = list(dict.fromkeys(list(base_ep.tags) + list(ep.tags)))
     merged_meta = dict(ep.metadata)
     merged_meta.update(base_ep.metadata)
@@ -533,14 +596,23 @@ def _merge_consolidated_episode(dom: str, base_ep: MemoryEpisode, ep: MemoryEpis
     cons_list.append(ep.episode_id)
     merged_meta["consolidated_ids"] = cons_list
     return MemoryEpisode(
-        episode_id=base_ep.episode_id, domain=dom, timestamp=max(base_ep.timestamp, ep.timestamp),
-        title=base_ep.title, content=base_ep.content if len(base_ep.content) >= len(ep.content) else ep.content,
-        tags=merged_tags, vector=base_ep.vector or ep_vec, metadata=merged_meta,
+        episode_id=base_ep.episode_id,
+        domain=dom,
+        timestamp=max(base_ep.timestamp, ep.timestamp),
+        title=base_ep.title,
+        content=base_ep.content if len(base_ep.content) >= len(ep.content) else ep.content,
+        tags=merged_tags,
+        vector=base_ep.vector or ep_vec,
+        metadata=merged_meta,
     )
 
 
 def _consolidate_domain_episodes(
-    engine: Any, dom: str, episodes: List[MemoryEpisode], eff_threshold: float, rep_fn: Any,
+    engine: Any,
+    dom: str,
+    episodes: List[MemoryEpisode],
+    eff_threshold: float,
+    rep_fn: Any,
 ) -> Tuple[int, int]:
     kept: List[MemoryEpisode] = []
     kept_vecs: List[List[float]] = []
@@ -549,7 +621,9 @@ def _consolidate_domain_episodes(
     for ep in episodes:
         ep_text = f"{ep.title} {ep.content}".strip()
         ep_vec = ep.vector or DenseEmbedder.vector_from_text(ep_text)
-        matched_idx = _find_matching_episode_idx(engine, ep_vec, ep_text, kept_vecs, kept_texts, eff_threshold)
+        matched_idx = _find_matching_episode_idx(
+            engine, ep_vec, ep_text, kept_vecs, kept_texts, eff_threshold
+        )
         if matched_idx >= 0:
             dom_merged += 1
             kept[matched_idx] = _merge_consolidated_episode(dom, kept[matched_idx], ep, ep_vec)
@@ -569,7 +643,9 @@ def _consolidate_domain_episodes(
 
 
 def consolidate_episodes_impl(
-    engine: Any, domain: Optional[str] = None, threshold: float = 0.92,
+    engine: Any,
+    domain: Optional[str] = None,
+    threshold: float = 0.92,
 ) -> Dict[str, Any]:
     """Consolida in modo deterministico Zero-LLM gli episodi con similarita >= threshold."""
     if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
@@ -590,10 +666,15 @@ def consolidate_episodes_impl(
             if len(episodes) <= 1:
                 total_remaining += len(episodes)
                 continue
-            dom_merged, dom_kept = _consolidate_domain_episodes(engine, dom, episodes, eff_threshold, rep_fn)
+            dom_merged, dom_kept = _consolidate_domain_episodes(
+                engine, dom, episodes, eff_threshold, rep_fn
+            )
             total_merged += dom_merged
             total_remaining += dom_kept
     return {
-        "status": "CONSOLIDATED", "passed": True,
-        "merged_count": total_merged, "remaining_count": total_remaining, "threshold": float(threshold),
+        "status": "CONSOLIDATED",
+        "passed": True,
+        "merged_count": total_merged,
+        "remaining_count": total_remaining,
+        "threshold": float(threshold),
     }

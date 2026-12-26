@@ -23,7 +23,16 @@ from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolv
 from _internal.nk_common.paths import extract_lane_id_from_path
 
 from . import constants as _consts
-from .constants import TwoPhaseCommitError, _atomic_write_bytes, _get_repo_hash16, _replace_with_retry, _unlink_with_retry, _win_long_path, compute_crc32, compute_sha256
+from .constants import (
+    TwoPhaseCommitError,
+    _atomic_write_bytes,
+    _get_repo_hash16,
+    _replace_with_retry,
+    _unlink_with_retry,
+    _win_long_path,
+    compute_crc32,
+    compute_sha256,
+)
 from .lock_refreeze import (  # noqa: F401
     _resolve_repo_snapshot_root,
     list_rollback_snapshots,
@@ -33,14 +42,22 @@ from .lock_refreeze import (  # noqa: F401
 from .mutex import Win32NamedMutex
 
 JOURNAL_STATES: Tuple[str, str, str] = ("PREPARED", "COMMITTED_FS", "FINALIZED")
-_VALID_TRANSITIONS: Dict[str, Tuple[str, ...]] = {"PREPARED": ("COMMITTED_FS", "FINALIZED"), "COMMITTED_FS": ("FINALIZED",), "FINALIZED": ()}
+_VALID_TRANSITIONS: Dict[str, Tuple[str, ...]] = {
+    "PREPARED": ("COMMITTED_FS", "FINALIZED"),
+    "COMMITTED_FS": ("FINALIZED",),
+    "FINALIZED": (),
+}
 _HMAC_KEY_MUTEX_NAME = "Local\\NK_JournalV3HmacKey"
 
 
 def resolve_journal_hmac_key_path() -> Path:
     """Risolve il percorso della chiave HMAC esterna del JournalV3 fuori dal repo."""
     env_p = os.environ.get("NK_JOURNAL_V3_HMAC_KEY_PATH", "").strip()
-    cand = Path(env_p).expanduser() if env_p else (resolve_local_appdata_dir() / "nk_hub" / "journal_v3_hmac.key")
+    cand = (
+        Path(env_p).expanduser()
+        if env_p
+        else (resolve_local_appdata_dir() / "nk_hub" / "journal_v3_hmac.key")
+    )
     if cand.is_symlink() or is_reparse_entry(cand) or is_reparse_entry(cand.parent):
         raise TwoPhaseCommitError(f"Reparse point vietato su chiave HMAC JournalV3: {cand}")
     return cand.resolve()
@@ -62,7 +79,9 @@ def _ensure_and_read_journal_hmac_key() -> bytes:
             return _read_journal_hmac_key_bytes(resolved)
         _win_long_path(resolved.parent).mkdir(parents=True, exist_ok=True)
         if is_reparse_entry(resolved.parent) or is_reparse_entry(resolved):
-            raise TwoPhaseCommitError(f"Reparse point vietato su directory chiave JournalV3: {resolved.parent}")
+            raise TwoPhaseCommitError(
+                f"Reparse point vietato su directory chiave JournalV3: {resolved.parent}"
+            )
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
         try:
             fd = os.open(str(_win_long_path(resolved)), flags, 0o600)
@@ -84,7 +103,9 @@ def _ensure_and_read_journal_hmac_key() -> bytes:
 def _sign_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
     key_bytes = _ensure_and_read_journal_hmac_key()
     unsigned = {k: v for k, v in manifest.items() if k != "hmac_sha256"}
-    manifest["hmac_sha256"] = hmac.new(key_bytes, canonical_json_bytes(unsigned, exc_cls=TwoPhaseCommitError), hashlib.sha256).hexdigest()
+    manifest["hmac_sha256"] = hmac.new(
+        key_bytes, canonical_json_bytes(unsigned, exc_cls=TwoPhaseCommitError), hashlib.sha256
+    ).hexdigest()
     return manifest
 
 
@@ -93,7 +114,13 @@ def _verify_manifest_hmac(manifest: Dict[str, Any]) -> None:
     if not is_valid_sha256_hex(sig):
         raise TwoPhaseCommitError("HMAC MultiBatchJournalV3 mancante o non valido.")
     key_bytes = _read_journal_hmac_key_bytes(resolve_journal_hmac_key_path())
-    expected = hmac.new(key_bytes, canonical_json_bytes({k: v for k, v in manifest.items() if k != "hmac_sha256"}, exc_cls=TwoPhaseCommitError), hashlib.sha256).hexdigest()
+    expected = hmac.new(
+        key_bytes,
+        canonical_json_bytes(
+            {k: v for k, v in manifest.items() if k != "hmac_sha256"}, exc_cls=TwoPhaseCommitError
+        ),
+        hashlib.sha256,
+    ).hexdigest()
     if not hmac.compare_digest(expected, str(sig).lower()):
         raise TwoPhaseCommitError("HMAC MultiBatchJournalV3 mancante o non valido.")
 
@@ -109,7 +136,9 @@ class BatchJournalV2:
     @classmethod
     def _write_json_fsync(cls, target_json: Path, payload: Dict[str, Any]) -> None:
         _win_long_path(target_json.parent).mkdir(parents=True, exist_ok=True)
-        tmp_json = target_json.parent / f".{target_json.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+        tmp_json = (
+            target_json.parent / f".{target_json.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+        )
         raw = json.dumps(payload, indent=2).encode("utf-8")
         try:
             with open(_win_long_path(tmp_json), "wb") as f:
@@ -125,7 +154,9 @@ class BatchJournalV2:
                     pass
 
     @staticmethod
-    def collect_preimage_entries(targets: List[Tuple[str, Path]], preimages_dir: Path) -> List[Dict[str, Any]]:
+    def collect_preimage_entries(
+        targets: List[Tuple[str, Path]], preimages_dir: Path
+    ) -> List[Dict[str, Any]]:
         """Raccoglie le pre-immagini binarie con fsync e restituisce le entry del manifest."""
         seen_real: Set[str] = set()
         entries: List[Dict[str, Any]] = []
@@ -144,9 +175,31 @@ class BatchJournalV2:
                     pf.write(pre_bytes)
                     pf.flush()
                     os.fsync(pf.fileno())
-                entries.append({"index": idx, "relative_path": rel_str, "target_path": str(target_path), "existed_before": True, "preimage_rel": f"preimages/{pre_name}", "preimage_file": str(pre_file), "preimage_sha256": pre_sha, "preimage_crc32": pre_crc})
+                entries.append(
+                    {
+                        "index": idx,
+                        "relative_path": rel_str,
+                        "target_path": str(target_path),
+                        "existed_before": True,
+                        "preimage_rel": f"preimages/{pre_name}",
+                        "preimage_file": str(pre_file),
+                        "preimage_sha256": pre_sha,
+                        "preimage_crc32": pre_crc,
+                    }
+                )
             else:
-                entries.append({"index": idx, "relative_path": rel_str, "target_path": str(target_path), "existed_before": False, "preimage_rel": None, "preimage_file": None, "preimage_sha256": None, "preimage_crc32": None})
+                entries.append(
+                    {
+                        "index": idx,
+                        "relative_path": rel_str,
+                        "target_path": str(target_path),
+                        "existed_before": False,
+                        "preimage_rel": None,
+                        "preimage_file": None,
+                        "preimage_sha256": None,
+                        "preimage_crc32": None,
+                    }
+                )
         return entries
 
     @classmethod
@@ -157,7 +210,17 @@ class BatchJournalV2:
         batch_dir = journal_root / batch_id
         preimages_dir = batch_dir / "preimages"
         _win_long_path(preimages_dir).mkdir(parents=True, exist_ok=True)
-        manifest: Dict[str, Any] = {"schema_version": "BatchJournalV2", "batch_id": batch_id, "repo_root": str(root), "repo_hash16": _get_repo_hash16(root), "batch_dir": str(batch_dir), "pid": os.getpid(), "timestamp_utc": time.time(), "state": "ACTIVE", "entries": cls.collect_preimage_entries(targets, preimages_dir)}
+        manifest: Dict[str, Any] = {
+            "schema_version": "BatchJournalV2",
+            "batch_id": batch_id,
+            "repo_root": str(root),
+            "repo_hash16": _get_repo_hash16(root),
+            "batch_dir": str(batch_dir),
+            "pid": os.getpid(),
+            "timestamp_utc": time.time(),
+            "state": "ACTIVE",
+            "entries": cls.collect_preimage_entries(targets, preimages_dir),
+        }
         cls._write_json_fsync(batch_dir / "active_batch.json", manifest)
         cls._write_json_fsync(journal_root / "active_batch.json", manifest)
         return batch_id, journal_root, batch_dir
@@ -167,7 +230,11 @@ class BatchJournalV2:
         parent_lp = _win_long_path(target_path.parent)
         if not (parent_lp.exists() and parent_lp.is_dir()):
             return
-        for pattern in (f".staging_{target_path.name}.*.tmp", f".shadow_{target_path.name}_*.tmp", f".old_{target_path.name}_*.tmp"):
+        for pattern in (
+            f".staging_{target_path.name}.*.tmp",
+            f".shadow_{target_path.name}_*.tmp",
+            f".old_{target_path.name}_*.tmp",
+        ):
             for leftover in list(parent_lp.glob(pattern)):
                 try:
                     _unlink_with_retry(leftover)
@@ -175,14 +242,26 @@ class BatchJournalV2:
                     pass
 
     @staticmethod
-    def _resolve_verified_preimage(entry: Dict[str, Any], eff_batch_dir: Optional[Path], target_path: Path) -> Tuple[bytes, Optional[str]]:
-        pre_candidates: List[Path] = ([Path(entry["preimage_file"])] if entry.get("preimage_file") else []) + ([eff_batch_dir / str(entry["preimage_rel"])] if (eff_batch_dir is not None and entry.get("preimage_rel")) else [])
+    def _resolve_verified_preimage(
+        entry: Dict[str, Any], eff_batch_dir: Optional[Path], target_path: Path
+    ) -> Tuple[bytes, Optional[str]]:
+        pre_candidates: List[Path] = (
+            [Path(entry["preimage_file"])] if entry.get("preimage_file") else []
+        ) + (
+            [eff_batch_dir / str(entry["preimage_rel"])]
+            if (eff_batch_dir is not None and entry.get("preimage_rel"))
+            else []
+        )
         pre_src = next((c for c in pre_candidates if _win_long_path(c).exists()), None)
         if pre_src is None:
-            raise TwoPhaseCommitError(f"Pre-immagine journal mancante durante il rollback di {target_path}")
+            raise TwoPhaseCommitError(
+                f"Pre-immagine journal mancante durante il rollback di {target_path}"
+            )
         pre_bytes, exp_sha = _win_long_path(pre_src).read_bytes(), entry.get("preimage_sha256")
         if exp_sha and compute_sha256(pre_bytes) != exp_sha:
-            raise TwoPhaseCommitError(f"Corruzione SHA-256 nella pre-immagine journal di {target_path}")
+            raise TwoPhaseCommitError(
+                f"Corruzione SHA-256 nella pre-immagine journal di {target_path}"
+            )
         return pre_bytes, exp_sha
 
     @staticmethod
@@ -209,7 +288,9 @@ class BatchJournalV2:
             return str(target_path)
 
     @classmethod
-    def rollback_from_manifest(cls, manifest: Dict[str, Any], batch_dir_fallback: Optional[Path] = None) -> List[str]:
+    def rollback_from_manifest(
+        cls, manifest: Dict[str, Any], batch_dir_fallback: Optional[Path] = None
+    ) -> List[str]:
         """Ripristina le pre-immagini binarie continuando sugli altri file in caso di errori I/O."""
         restored, errors = [], []
         raw_batch_dir, entries = manifest.get("batch_dir"), manifest.get("entries", [])
@@ -224,7 +305,9 @@ class BatchJournalV2:
             except Exception as exc:
                 errors.append(f"{entry['target_path']}: {exc}")
         if errors:
-            raise TwoPhaseCommitError(f"Rollback batch incompleto ({len(errors)} errori): {'; '.join(errors[:5])}")
+            raise TwoPhaseCommitError(
+                f"Rollback batch incompleto ({len(errors)} errori): {'; '.join(errors[:5])}"
+            )
         return restored
 
     @classmethod
@@ -257,7 +340,11 @@ class BatchJournalV2:
         if _win_long_path(active_manifest_file).exists() or not j_lp.exists():
             return
         for child in list(j_lp.iterdir()):
-            if child.is_dir() and child.name != "active_batches" and not _win_long_path(child / "active_batch.json").exists():
+            if (
+                child.is_dir()
+                and child.name != "active_batches"
+                and not _win_long_path(child / "active_batch.json").exists()
+            ):
                 shutil.rmtree(child, ignore_errors=True)
         try:
             if j_lp.exists() and not any(j_lp.iterdir()):
@@ -267,21 +354,43 @@ class BatchJournalV2:
 
     @classmethod
     def _recover_active_v2_manifest(
-        cls, journal_root: Path, active_manifest_file: Path, recovered: List[Dict[str, Any]], rolled_back_norms: Set[str],
+        cls,
+        journal_root: Path,
+        active_manifest_file: Path,
+        recovered: List[Dict[str, Any]],
+        rolled_back_norms: Set[str],
     ) -> bool:
         try:
-            manifest = json.loads(_win_long_path(active_manifest_file).read_text(encoding="utf-8-sig"))
+            manifest = json.loads(
+                _win_long_path(active_manifest_file).read_text(encoding="utf-8-sig")
+            )
             batch_id = str(manifest.get("batch_id", "unknown_batch"))
-            b_dir = Path(manifest["batch_dir"]) if manifest.get("batch_dir") else (journal_root / batch_id)
+            b_dir = (
+                Path(manifest["batch_dir"])
+                if manifest.get("batch_dir")
+                else (journal_root / batch_id)
+            )
             for entry in manifest.get("entries", []):
                 if isinstance(entry, dict) and entry.get("target_path"):
-                    rolled_back_norms.add(os.path.realpath(str(entry["target_path"])).lower().replace("/", "\\"))
+                    rolled_back_norms.add(
+                        os.path.realpath(str(entry["target_path"])).lower().replace("/", "\\")
+                    )
             restored = cls.rollback_from_manifest(manifest, b_dir)
             cls.cleanup_journal(journal_root, b_dir)
-            recovered.append({"wal_file": str(active_manifest_file), "tx_id": batch_id, "state": "BATCH_ACTIVE", "action": "ROLLED_BACK_BATCH", "restored_count": len(restored)})
+            recovered.append(
+                {
+                    "wal_file": str(active_manifest_file),
+                    "tx_id": batch_id,
+                    "state": "BATCH_ACTIVE",
+                    "action": "ROLLED_BACK_BATCH",
+                    "restored_count": len(restored),
+                }
+            )
             return True
         except Exception as exc:
-            recovered.append({"wal_file": str(active_manifest_file), "error": str(exc), "action": "ERROR"})
+            recovered.append(
+                {"wal_file": str(active_manifest_file), "error": str(exc), "action": "ERROR"}
+            )
             return False
 
     @classmethod
@@ -293,7 +402,9 @@ class BatchJournalV2:
             return recovered, rolled_back_norms
         active_manifest_file, rollback_clean = journal_root / "active_batch.json", True
         if _win_long_path(active_manifest_file).exists():
-            rollback_clean = cls._recover_active_v2_manifest(journal_root, active_manifest_file, recovered, rolled_back_norms)
+            rollback_clean = cls._recover_active_v2_manifest(
+                journal_root, active_manifest_file, recovered, rolled_back_norms
+            )
         if rollback_clean:
             cls._prune_orphan_v2_batch_dirs(j_lp, active_manifest_file)
         return recovered, rolled_back_norms
@@ -309,19 +420,36 @@ class MultiBatchJournalV3:
 
     @classmethod
     def begin_batch(
-        cls, root: Path, targets: List[Tuple[str, Path]], *, lane_id: Optional[str] = None, milestone: str = "", metadata: Optional[Dict[str, Any]] = None,
+        cls,
+        root: Path,
+        targets: List[Tuple[str, Path]],
+        *,
+        lane_id: Optional[str] = None,
+        milestone: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, Path, Path]:
-        """Salva pre-immagini binarie con fsync e crea active_batches/<batch_id>.json firmato HMAC."""
-        active_dir, batch_id = cls.get_active_batches_dir(root), f"batch_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+        """Salva pre-immagini binarie con fsync e crea active_batches/<batch_id>.json HMAC."""
+        active_dir, batch_id = (
+            cls.get_active_batches_dir(root),
+            f"batch_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}",
+        )
         batch_dir = active_dir / batch_id
         preimages_dir = batch_dir / "preimages"
         _win_long_path(preimages_dir).mkdir(parents=True, exist_ok=True)
         eff_lane = lane_id if lane_id is not None else extract_lane_id_from_path(root / ".staging")
         manifest: Dict[str, Any] = {
-            "schema_version": "MultiBatchJournalV3", "batch_id": batch_id, "repo_root": str(Path(root).resolve()),
-            "repo_hash16": _get_repo_hash16(root), "lane_id": eff_lane or "legacy", "milestone": str(milestone or ""),
-            "batch_dir": str(batch_dir), "pid": os.getpid(), "timestamp_utc": time.time(), "state": "PREPARED",
-            "metadata": dict(metadata or {}), "entries": BatchJournalV2.collect_preimage_entries(targets, preimages_dir),
+            "schema_version": "MultiBatchJournalV3",
+            "batch_id": batch_id,
+            "repo_root": str(Path(root).resolve()),
+            "repo_hash16": _get_repo_hash16(root),
+            "lane_id": eff_lane or "legacy",
+            "milestone": str(milestone or ""),
+            "batch_dir": str(batch_dir),
+            "pid": os.getpid(),
+            "timestamp_utc": time.time(),
+            "state": "PREPARED",
+            "metadata": dict(metadata or {}),
+            "entries": BatchJournalV2.collect_preimage_entries(targets, preimages_dir),
         }
         _sign_manifest(manifest)
         journal_file = active_dir / f"{batch_id}.json"
@@ -329,7 +457,9 @@ class MultiBatchJournalV3:
         return batch_id, journal_file, batch_dir
 
     @classmethod
-    def transition_state(cls, journal_file: Path, new_state: str, *, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def transition_state(
+        cls, journal_file: Path, new_state: str, *, extra: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """Verifica HMAC, valida la transizione e firma il manifest aggiornato."""
         if is_reparse_entry(journal_file):
             raise TwoPhaseCommitError(f"Reparse point vietato su journal {journal_file}")
@@ -337,7 +467,9 @@ class MultiBatchJournalV3:
         _verify_manifest_hmac(manifest)
         cur_state = str(manifest.get("state") or "")
         if new_state not in _VALID_TRANSITIONS.get(cur_state, ()):
-            raise TwoPhaseCommitError(f"Transizione MultiBatchJournalV3 non valida: {cur_state!r} -> {new_state!r}")
+            raise TwoPhaseCommitError(
+                f"Transizione MultiBatchJournalV3 non valida: {cur_state!r} -> {new_state!r}"
+            )
         manifest["state"], manifest["updated_utc"] = new_state, time.time()
         if extra:
             manifest.setdefault("metadata", {}).update(extra)
@@ -381,15 +513,24 @@ class MultiBatchJournalV3:
             if active_dir.is_dir() and not any(active_dir.iterdir()):
                 active_dir.rmdir()
             journal_root = active_dir.parent
-            if journal_root.name.startswith("nk_2pc_journal_") and journal_root.is_dir() and not any(journal_root.iterdir()):
+            if (
+                journal_root.name.startswith("nk_2pc_journal_")
+                and journal_root.is_dir()
+                and not any(journal_root.iterdir())
+            ):
                 journal_root.rmdir()
         except OSError:
             pass
 
     @classmethod
     def _process_single_journal(
-        cls, jf: Path, active_dir: Path, *, roll_forward_cb: Optional[Callable[[Dict[str, Any]], None]],
-        prepared_only: bool, rolled_back_norms_out: Optional[Set[str]],
+        cls,
+        jf: Path,
+        active_dir: Path,
+        *,
+        roll_forward_cb: Optional[Callable[[Dict[str, Any]], None]],
+        prepared_only: bool,
+        rolled_back_norms_out: Optional[Set[str]],
     ) -> Optional[Dict[str, Any]]:
         manifest = json.loads(_win_long_path(jf).read_text(encoding="utf-8-sig"))
         bid, st = str(manifest.get("batch_id") or jf.stem), str(manifest.get("state") or "PREPARED")
@@ -402,9 +543,16 @@ class MultiBatchJournalV3:
         if st == "PREPARED":
             restored = BatchJournalV2.rollback_from_manifest(manifest, b_dir)
             if rolled_back_norms_out is not None:
-                rolled_back_norms_out.update(str(Path(os.path.realpath(p))).lower().replace("/", "\\") for p in restored)
+                rolled_back_norms_out.update(
+                    str(Path(os.path.realpath(p))).lower().replace("/", "\\") for p in restored
+                )
             cls.cleanup_batch(jf, b_dir)
-            return {"batch_id": bid, "state": st, "action": "ROLLED_BACK_PREPARED", "restored_count": len(restored)}
+            return {
+                "batch_id": bid,
+                "state": st,
+                "action": "ROLLED_BACK_PREPARED",
+                "restored_count": len(restored),
+            }
         if st == "COMMITTED_FS":
             if roll_forward_cb is not None:
                 roll_forward_cb(manifest)
@@ -416,66 +564,139 @@ class MultiBatchJournalV3:
 
     @classmethod
     def recover_all_batches(
-        cls, root: Path, *, roll_forward_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-        prepared_only: bool = False, rolled_back_norms_out: Optional[Set[str]] = None,
+        cls,
+        root: Path,
+        *,
+        roll_forward_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        prepared_only: bool = False,
+        rolled_back_norms_out: Optional[Set[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Recupera batch interrotti verificando HMAC e reparse in fail-closed."""
         active_dir = cls.get_active_batches_dir(root)
         if is_reparse_entry(active_dir):
-            return [{"journal_file": str(active_dir), "action": "ERROR", "error": f"Reparse point vietato su active_batches: {active_dir}"}]
+            return [
+                {
+                    "journal_file": str(active_dir),
+                    "action": "ERROR",
+                    "error": f"Reparse point vietato su active_batches: {active_dir}",
+                }
+            ]
         if not active_dir.is_dir():
             return []
         outcomes: List[Dict[str, Any]] = []
         for jf in sorted(active_dir.glob("*.json")):
             if is_reparse_entry(jf):
-                outcomes.append({"journal_file": str(jf), "action": "ERROR", "error": f"Reparse point vietato su journal: {jf}"})
+                outcomes.append(
+                    {
+                        "journal_file": str(jf),
+                        "action": "ERROR",
+                        "error": f"Reparse point vietato su journal: {jf}",
+                    }
+                )
                 continue
             try:
-                if (res := cls._process_single_journal(jf, active_dir, roll_forward_cb=roll_forward_cb, prepared_only=prepared_only, rolled_back_norms_out=rolled_back_norms_out)) is not None:
+                if (
+                    res := cls._process_single_journal(
+                        jf,
+                        active_dir,
+                        roll_forward_cb=roll_forward_cb,
+                        prepared_only=prepared_only,
+                        rolled_back_norms_out=rolled_back_norms_out,
+                    )
+                ) is not None:
                     outcomes.append(res)
             except Exception as exc:
                 outcomes.append({"journal_file": str(jf), "action": "ERROR", "error": str(exc)})
         return outcomes
 
 
-def _begin_promote_journal(root: Path, batch_targets: List[Tuple[str, Path]], *, use_multi: bool, norm_lane: Optional[str], milestone: str) -> Tuple[str, Optional[Path], Optional[Path], Optional[Path], Optional[Dict[str, Any]]]:
+def _begin_promote_journal(
+    root: Path,
+    batch_targets: List[Tuple[str, Path]],
+    *,
+    use_multi: bool,
+    norm_lane: Optional[str],
+    milestone: str,
+) -> Tuple[str, Optional[Path], Optional[Path], Optional[Path], Optional[Dict[str, Any]]]:
     if not batch_targets:
         return "", None, None, None, None
     if use_multi:
-        bid, jf, bd = MultiBatchJournalV3.begin_batch(root, batch_targets, lane_id=norm_lane, milestone=milestone)
+        bid, jf, bd = MultiBatchJournalV3.begin_batch(
+            root, batch_targets, lane_id=norm_lane, milestone=milestone
+        )
         return bid, jf, None, bd, json.loads(_win_long_path(jf).read_text(encoding="utf-8-sig"))
     bid, jr, bd = BatchJournalV2.begin_batch(root, batch_targets)
-    return bid, None, jr, bd, json.loads(_win_long_path(jr / "active_batch.json").read_text(encoding="utf-8-sig"))
+    return (
+        bid,
+        None,
+        jr,
+        bd,
+        json.loads(_win_long_path(jr / "active_batch.json").read_text(encoding="utf-8-sig")),
+    )
 
 
 def _recover_multi_batches_fail_closed(root: Path, ct_key: Optional[Union[str, Path]]) -> Set[str]:
     from .tensor_session_guard import _roll_forward_committed_batch
 
     v3_norms: Set[str] = set()
-    outcomes = MultiBatchJournalV3.recover_all_batches(root, roll_forward_cb=lambda m: _roll_forward_committed_batch(m, root, ct_key), rolled_back_norms_out=v3_norms)
+    outcomes = MultiBatchJournalV3.recover_all_batches(
+        root,
+        roll_forward_cb=lambda m: _roll_forward_committed_batch(m, root, ct_key),
+        rolled_back_norms_out=v3_norms,
+    )
     failed = [o for o in outcomes if o.get("action") in ("ERROR", "UNKNOWN_STATE_ERROR")]
     if failed:
-        raise TwoPhaseCommitError(f"Recovery MultiBatchJournalV3 fallito (fail-closed): {failed[:3]}")
+        raise TwoPhaseCommitError(
+            f"Recovery MultiBatchJournalV3 fallito (fail-closed): {failed[:3]}"
+        )
     return v3_norms
 
 
 def _mark_batch_committed_fs(
-    eff_multi: bool, jf: Optional[Path], *, post_consolidate: bool, committed: List[Dict[str, Any]], deleted: List[str],
-    stg_sha: str, pre_lock_valid: bool, has_valid_gov_token: bool, attested_tier_b: bool, bl_upd: Optional[Dict[str, Any]],
-    exp_bl_sha: Optional[str], cleanup_staging: bool, staging_dir: Path, staging_files: List[Path],
-    co_swapped_locks: Sequence[str] = (), attested_tier_c: bool = False,
+    eff_multi: bool,
+    jf: Optional[Path],
+    *,
+    post_consolidate: bool,
+    committed: List[Dict[str, Any]],
+    deleted: List[str],
+    stg_sha: str,
+    pre_lock_valid: bool,
+    has_valid_gov_token: bool,
+    attested_tier_b: bool,
+    bl_upd: Optional[Dict[str, Any]],
+    exp_bl_sha: Optional[str],
+    cleanup_staging: bool,
+    staging_dir: Path,
+    staging_files: List[Path],
+    co_swapped_locks: Sequence[str] = (),
+    attested_tier_c: bool = False,
 ) -> None:
     if eff_multi and jf is not None:
-        MultiBatchJournalV3.transition_state(jf, "COMMITTED_FS", extra={
-            "post_consolidate": bool(post_consolidate), "committed_files": [c["relative_path"] for c in committed], "deleted_files": deleted,
-            "staging_manifest_sha256": stg_sha, "pre_lock_valid": bool(pre_lock_valid), "has_valid_gov_token": bool(has_valid_gov_token),
-            "attested_tier_b": bool(attested_tier_b), "attested_tier_c": bool(attested_tier_c), "baseline_metrics_update": bl_upd,
-            "expected_baseline_sha256": exp_bl_sha, "cleanup_staging": bool(cleanup_staging), "staging_dir": str(staging_dir),
-            "staging_files_rel": [p.relative_to(staging_dir).as_posix() for p in staging_files], "co_swapped_locks": [str(lk) for lk in co_swapped_locks if str(lk)],
-        })
+        MultiBatchJournalV3.transition_state(
+            jf,
+            "COMMITTED_FS",
+            extra={
+                "post_consolidate": bool(post_consolidate),
+                "committed_files": [c["relative_path"] for c in committed],
+                "deleted_files": deleted,
+                "staging_manifest_sha256": stg_sha,
+                "pre_lock_valid": bool(pre_lock_valid),
+                "has_valid_gov_token": bool(has_valid_gov_token),
+                "attested_tier_b": bool(attested_tier_b),
+                "attested_tier_c": bool(attested_tier_c),
+                "baseline_metrics_update": bl_upd,
+                "expected_baseline_sha256": exp_bl_sha,
+                "cleanup_staging": bool(cleanup_staging),
+                "staging_dir": str(staging_dir),
+                "staging_files_rel": [p.relative_to(staging_dir).as_posix() for p in staging_files],
+                "co_swapped_locks": [str(lk) for lk in co_swapped_locks if str(lk)],
+            },
+        )
 
 
-def _close_promote_journal(*, use_multi: bool, jf: Optional[Path], jr: Optional[Path], bd: Optional[Path]) -> None:
+def _close_promote_journal(
+    *, use_multi: bool, jf: Optional[Path], jr: Optional[Path], bd: Optional[Path]
+) -> None:
     if use_multi and jf is not None:
         MultiBatchJournalV3.transition_state(jf, "FINALIZED")
         MultiBatchJournalV3.cleanup_batch(jf, bd)
@@ -486,5 +707,7 @@ def _close_promote_journal(*, use_multi: bool, jf: Optional[Path], jr: Optional[
 def _clear_orphaned_seqlock(root: Path, key_path: Optional[Union[str, Path]]) -> None:
     head = read_commit_train_head(root, verify_hmac=False, key_path=key_path)
     sl_seq = head.get("seqlock_seq")
-    if bool(head.get("seqlock_writing")) or (isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1):
+    if bool(head.get("seqlock_writing")) or (
+        isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1
+    ):
         set_commit_train_seqlock(root, writing=False, key_path=key_path)

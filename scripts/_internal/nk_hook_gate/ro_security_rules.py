@@ -23,9 +23,15 @@ _EXEC_ENV_CMD_RE = re.compile(
 )
 _REDIR_OP_RE = re.compile(r"^(?:\d+|&|\*)?>>?$")
 _REDIR_PREFIX_RE = re.compile(r"^(?:\d+|&|\*)?>>?(.+)$")
-_GET_ENV_VAR_CALL_RE = re.compile(r"\bGetEnvironmentVariable(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE)
-_EXPAND_ENV_VAR_CALL_RE = re.compile(r"\bExpandEnvironmentVariables(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE)
-_SET_ENV_VAR_CALL_RE = re.compile(r"\bSetEnvironmentVariable(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE)
+_GET_ENV_VAR_CALL_RE = re.compile(
+    r"\bGetEnvironmentVariable(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE
+)
+_EXPAND_ENV_VAR_CALL_RE = re.compile(
+    r"\bExpandEnvironmentVariables(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE
+)
+_SET_ENV_VAR_CALL_RE = re.compile(
+    r"\bSetEnvironmentVariable(?:\s*\.\s*Invoke)?\s*\(", re.IGNORECASE
+)
 _STATIC_QUOTED_ARG_RE = re.compile(r"^\s*(?:'([^']*)'|\"([^\"$`]*)\")\s*$")
 _STATIC_FIRST_ARG_RE = re.compile(r"^\s*(?:'([^']*)'|\"([^\"$`]*)\")\s*(?:,|\))")
 _ENV_WILDCARD_RE = re.compile(r"\benv:[^\s;|&\"']*[*?\[]", re.IGNORECASE)
@@ -33,7 +39,9 @@ _ENV_ANTIGRAVITY_ITEM_RE = re.compile(
     r"\b(?:get-item|gi|get-content|gc|cat|type|dir|ls|gci|get-childitem)\b[^\n\r;|&]*\benv:(?:antigravity|\*|[^\s;|&\"']*[*?\[])",
     re.IGNORECASE,
 )
-_ENV_ANTIGRAVITY_READ_RE = re.compile(r"\benv:antigravity_(?!ls_address\b)[a-z0-9_*?\[]+", re.IGNORECASE)
+_ENV_ANTIGRAVITY_READ_RE = re.compile(
+    r"\benv:antigravity_(?!ls_address\b)[a-z0-9_*?\[]+", re.IGNORECASE
+)
 _LS_ADDR_PAT = r"ANTIGRAVITY_LS_ADDRESS"
 _LS_ADDR_WILD_PAT = r"(?:ANTIGRAVITY_LS[A-Z0-9_]*[*?\[]|ANTIGRAVITY_[*?\[]|[*?\[]LS_ADDRESS|\*LS\*)"
 _LS_ADDR_ENV_PROV = r"(?:(?<!\$)(?<!\$\{)\bEnv:|(?:Microsoft\.PowerShell\.Core[\\/])?Environment::)"
@@ -51,11 +59,28 @@ _LS_ADDR_TAMPER_EXT_RE = re.compile(
     rf"|\benv(?:\.exe)?\b[^\n\r;|&]*(?:-u|--unset)(?:\s+|=)[^\n\r;|&]*\b{_LS_ADDR_PAT}\b)",
     re.IGNORECASE,
 )
-_RO_EXT_GIT_TAG_ALLOWED_FLAGS = frozenset((
-    "-l", "--list", "-n", "--sort", "--format", "--merged", "--no-merged",
-    "--contains", "--no-contains", "--points-at", "--color", "--no-color",
-    "--ignore-case", "-i", "--column", "--no-column", "-q", "--quiet",
-))
+_RO_EXT_GIT_TAG_ALLOWED_FLAGS = frozenset(
+    (
+        "-l",
+        "--list",
+        "-n",
+        "--sort",
+        "--format",
+        "--merged",
+        "--no-merged",
+        "--contains",
+        "--no-contains",
+        "--points-at",
+        "--color",
+        "--no-color",
+        "--ignore-case",
+        "-i",
+        "--column",
+        "--no-column",
+        "-q",
+        "--quiet",
+    )
+)
 _SORT_SHORT_O_RE = re.compile(r"^-[a-zA-Z]*o(.*)$")
 
 
@@ -109,14 +134,18 @@ def _is_safe_static_set_env_first_arg(body: str) -> bool:
 
 
 def has_dangerous_exec_env_override(text: str) -> bool:
-    """True se il comando imposta env var git/ripgrep pericolose (es. GIT_EXTERNAL_DIFF, RIPGREP_CONFIG_PATH)."""
+    """True se il comando imposta env var git/ripgrep pericolose (es. GIT_EXTERNAL_DIFF,
+    RIPGREP_CONFIG_PATH).
+    """
     if not text:
         return False
     return bool(_EXEC_ENV_ASSIGN_RE.search(text) or _EXEC_ENV_CMD_RE.search(text))
 
 
 def strip_shell_redir_tokens(words: List[str]) -> List[str]:
-    """Rimuove operatori di redirezione (>, >>, 1>, 2>, &>, *> e target) prima del check env-dump."""
+    """
+    Rimuove operatori di redirezione (>, >>, 1>, 2>, &>, *> e target) prima del check env-dump.
+    """
     out: List[str] = []
     i, n = 0, len(words)
     while i < n:
@@ -134,11 +163,15 @@ def strip_shell_redir_tokens(words: List[str]) -> List[str]:
 
 def _is_short_flag_with_char(word: str, chars: str) -> bool:
     """True se word e un flag corto (-x) contenente almeno uno dei caratteri in chars."""
-    return word.startswith("-") and not word.startswith("--") and any(ch in word[1:] for ch in chars)
+    return (
+        word.startswith("-") and not word.startswith("--") and any(ch in word[1:] for ch in chars)
+    )
 
 
 def _is_declare_env_dump(rest: List[str]) -> bool:
-    """Rileva dump env tramite declare/typeset senza argomenti, con -p, o con -x senza assegnazioni."""
+    """
+    Rileva dump env tramite declare/typeset senza argomenti, con -p, o con -x senza assegnazioni.
+    """
     if not rest:
         return True
     if any(_is_short_flag_with_char(w, "p") for w in rest):
@@ -181,13 +214,19 @@ def has_shell_csrf_bypass(seg: str) -> bool:
         body = _extract_paren_body(seg, m.end() - 1)
         if not _is_safe_static_env_call_arg(body, allow_comma_target=False):
             return True
-    if _ENV_WILDCARD_RE.search(seg) or _ENV_ANTIGRAVITY_ITEM_RE.search(seg) or _ENV_ANTIGRAVITY_READ_RE.search(seg):
+    if (
+        _ENV_WILDCARD_RE.search(seg)
+        or _ENV_ANTIGRAVITY_ITEM_RE.search(seg)
+        or _ENV_ANTIGRAVITY_READ_RE.search(seg)
+    ):
         return True
     return False
 
 
 def has_shell_ls_addr_tamper(seg: str) -> bool:
-    """Blocca manomissioni ANTIGRAVITY_LS_ADDRESS tramite alias PS, wildcard Env:, SetEnvironmentVariable e unset."""
+    """Blocca manomissioni ANTIGRAVITY_LS_ADDRESS tramite alias PS, wildcard Env:,
+    SetEnvironmentVariable e unset.
+    """
     if not seg:
         return False
     if _LS_ADDR_TAMPER_EXT_RE.search(seg):
@@ -206,7 +245,9 @@ def _consume_next_sort_target(words: List[str], idx: int, strip_q_fn: Any) -> Tu
     return "__empty_redirect__", 1
 
 
-def _match_sort_output_token(words: List[str], idx: int, strip_q_fn: Any) -> Tuple[Optional[str], int]:
+def _match_sort_output_token(
+    words: List[str], idx: int, strip_q_fn: Any
+) -> Tuple[Optional[str], int]:
     """Riconosce flag output di sort (/o, /o:, --out*, -o, -uo) restituendo (target|None, step)."""
     tok, low = words[idx], words[idx].lower()
     if low == "/o":
@@ -241,7 +282,11 @@ def extract_sort_output_targets(words: List[str], strip_q_fn: Any) -> List[str]:
 def matches_long_flag_prefix(head: str, canonical_flags: Sequence[str], min_len: int = 4) -> bool:
     """True se head e prefisso lungo univoco (--xxxx) di un flag canonico."""
     low = head.lower().split("=", 1)[0]
-    return low.startswith("--") and len(low) >= min_len and any(f.startswith(low) for f in canonical_flags)
+    return (
+        low.startswith("--")
+        and len(low) >= min_len
+        and any(f.startswith(low) for f in canonical_flags)
+    )
 
 
 def is_safe_ro_git_tag_args(sub_rest: List[str]) -> bool:

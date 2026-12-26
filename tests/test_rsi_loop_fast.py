@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Domain suite: RSI loop, JUnit XML SBFL nodeid parsing, and healing rollback."""
+
 from __future__ import annotations
 
 import sys
@@ -23,7 +24,7 @@ def test_rsi_parse_junit_nodeids(tmp_path: Path) -> None:
         '<testcase classname="tests.test_a" name="test_ok"/>'
         '<testcase classname="tests.test_a" name="test_bad"><failure message="boom"/></testcase>'
         '<testcase classname="tests.test_a" name="test_skip"><skipped/></testcase>'
-        '</testsuite>',
+        "</testsuite>",
         encoding="utf-8",
     )
     passed, failed = rsi_loop._parse_junit_nodeids(xml_p)
@@ -57,7 +58,9 @@ def test_rsi_bounded_loop_converges_and_rolls_back(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
-def test_rsi_check_locks_component_manifest_only_on_temp_mirror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rsi_check_locks_component_manifest_only_on_temp_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from _internal.nk_common.governance_seal import write_governance_lock_seal
     from _internal.nk_common.oracle_lock import compute_combined_sha256, compute_lf_sha256
 
@@ -67,7 +70,11 @@ def test_rsi_check_locks_component_manifest_only_on_temp_mirror(tmp_path: Path, 
     s1.write_text("X = 1\n", encoding="utf-8")
     fmap = {"a.py": compute_lf_sha256(s1)}
     (tmp_path / "nk_tracking" / "governance_lock.json").write_text(
-        '{"schema_version": "gov-manifest-v2", "target": "scripts", "files": {"a.py": "' + fmap["a.py"] + '"}, "combined_sha256": "' + compute_combined_sha256(fmap) + '"}',
+        '{"schema_version": "gov-manifest-v2", "target": "scripts", "files": {"a.py": "'
+        + fmap["a.py"]
+        + '"}, "combined_sha256": "'
+        + compute_combined_sha256(fmap)
+        + '"}',
         encoding="utf-8",
     )
     # Without EX-06 seal, governance_lock MUST fail closed even when strict=False (HUB-E2E-001)
@@ -111,7 +118,11 @@ def test_rsi_bounded_loop_rolls_back_degrading_candidate(tmp_path: Path) -> None
         return {"iteration": it, "tokens_used": 5}
 
     res = rsi_loop.run_bounded_loop(
-        tmp_path, max_iters=2, target_files=["scripts/mod.py"], step_fn=_degrade, strict=True,
+        tmp_path,
+        max_iters=2,
+        target_files=["scripts/mod.py"],
+        step_fn=_degrade,
+        strict=True,
     )
     assert res["passed"] is False
     assert res["rolled_back"] is True
@@ -131,7 +142,11 @@ def test_rsi_collect_sbfl_coverage_records_runs_real_pytest(tmp_path: Path) -> N
         encoding="utf-8",
     )
     recs_pass = rsi_loop._collect_sbfl_coverage_records(
-        tmp_path, ["test_calc_mod.py"], None, ["test_calc_mod::test_ok"], 20.0,
+        tmp_path,
+        ["test_calc_mod.py"],
+        None,
+        ["test_calc_mod::test_ok"],
+        20.0,
         failed_names=["test_calc_mod::test_fail"],
     )
     assert len(recs_pass) >= 2
@@ -150,11 +165,17 @@ def test_rsi_sbfl_mixed_pass_fail_and_nodeid_norm(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     recs_mixed = rsi_loop._collect_sbfl_coverage_records(
-        tmp_path, ["test_calc_mod.py"], None, ["test_calc_mod.py::test_ok"], 20.0,
+        tmp_path,
+        ["test_calc_mod.py"],
+        None,
+        ["test_calc_mod.py::test_ok"],
+        20.0,
     )
     assert any(r.test_id.endswith("test_ok") and r.passed is True for r in recs_mixed)
     assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs_mixed)
-    recs_fail = rsi_loop._collect_sbfl_coverage_records(tmp_path, ["test_calc_mod.py"], None, [], 20.0)
+    recs_fail = rsi_loop._collect_sbfl_coverage_records(
+        tmp_path, ["test_calc_mod.py"], None, [], 20.0
+    )
     assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs_fail)
     assert rsi_loop._normalize_sbfl_nodeid(tmp_path, "test_calc_mod.py") == "test_calc_mod.py"
     assert rsi_loop._normalize_sbfl_nodeid(tmp_path, "missing_mod::test_x") == "missing_mod::test_x"
@@ -174,9 +195,17 @@ def test_rsi_sbfl_class_based_junit_nodeids(tmp_path: Path) -> None:
     assert ok is False
     assert passed == ["test_calc_cls/TestCalc::test_ok"]
     assert fails == ["test_calc_cls/TestCalc::test_fail"]
-    assert rsi_loop._normalize_sbfl_nodeid(tmp_path, fails[0]) == "test_calc_cls.py::TestCalc::test_fail"
+    assert (
+        rsi_loop._normalize_sbfl_nodeid(tmp_path, fails[0])
+        == "test_calc_cls.py::TestCalc::test_fail"
+    )
     recs = rsi_loop._collect_sbfl_coverage_records(
-        tmp_path, ["test_calc_cls.py"], None, passed, 20.0, failed_names=fails,
+        tmp_path,
+        ["test_calc_cls.py"],
+        None,
+        passed,
+        20.0,
+        failed_names=fails,
     )
     assert any(r.test_id.endswith("test_ok") and r.passed is True for r in recs)
     assert any(r.test_id.endswith("test_fail") and r.passed is False for r in recs)
@@ -184,7 +213,8 @@ def test_rsi_sbfl_class_based_junit_nodeids(tmp_path: Path) -> None:
 
 @pytest.mark.fast
 def test_rsi_collect_sbfl_propagates_import_error_and_handles_runtime_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from _internal.sbfl_pytest_bridge.bridge_core import SBFLPytestBridge
 
@@ -197,7 +227,11 @@ def test_rsi_collect_sbfl_propagates_import_error_and_handles_runtime_error(
         mp.syspath_prepend(str(HUB_ROOT))
         mp.setitem(sys.modules, "platform_runner", None)
         run_fn, bridge_cls, sum_cls = rsi_loop._import_sbfl_runtime()
-        assert callable(run_fn) and bridge_cls is SBFLPytestBridge and sum_cls.__name__ == "PytestRunSummary"
+        assert (
+            callable(run_fn)
+            and bridge_cls is SBFLPytestBridge
+            and sum_cls.__name__ == "PytestRunSummary"
+        )
 
     def _boom(*_args: object, **_kwargs: object) -> tuple[None, None]:
         raise RuntimeError("transient_sbfl_io")

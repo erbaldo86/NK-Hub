@@ -29,9 +29,7 @@ _CONFTEST_FILE = Path(__file__).resolve()
 CURRENT_DIR = _CONFTEST_FILE.parent
 STAGING_DIR = CURRENT_DIR.parent
 WORKSPACE_ROOT = (
-    _CONFTEST_FILE.parents[2]
-    if STAGING_DIR.name == ".staging"
-    else _CONFTEST_FILE.parents[1]
+    _CONFTEST_FILE.parents[2] if STAGING_DIR.name == ".staging" else _CONFTEST_FILE.parents[1]
 )
 SCRIPTS_DIR = WORKSPACE_ROOT / "scripts"
 STAGING_ROOT = WORKSPACE_ROOT / ".staging"
@@ -43,9 +41,7 @@ PROD_INTERNAL_DIR = SCRIPTS_DIR / "_internal"
 PROD_TESTS_DIR = WORKSPACE_ROOT / "tests"
 
 
-def _prepend_pkg_path(
-    pkg_obj: Any, overlay_dir: Path, prod_dir: Optional[Path] = None
-) -> None:
+def _prepend_pkg_path(pkg_obj: Any, overlay_dir: Path, prod_dir: Optional[Path] = None) -> None:
     """Inserisce overlay_dir in testa a __path__ preservando prod_dir come fallback."""
     pkg_path = getattr(pkg_obj, "__path__", None)
     if pkg_path is None:
@@ -79,54 +75,84 @@ def _has_staged_overlay_py(base_dir: Path) -> bool:
     return False
 
 
-def _overlay_internal_packages() -> None:
-    """Applica l'overlay .staging/ ai pacchetti _internal, _internal.* e scripts._internal.*."""
-    if not _has_staged_overlay_py(STAGING_INTERNAL_DIR):
-        return
-    if (PROD_INTERNAL_DIR / "__init__.py").is_file() or (
+def _overlay_root_internal_pkg() -> None:
+    """Applica l'overlay .staging/ ai pacchetti radice _internal e scripts._internal."""
+    has_root_init = (PROD_INTERNAL_DIR / "__init__.py").is_file() or (
         STAGING_INTERNAL_DIR / "__init__.py"
-    ).is_file():
-        internal_pkg = importlib.import_module("_internal")
-        _prepend_pkg_path(internal_pkg, STAGING_INTERNAL_DIR, PROD_INTERNAL_DIR)
-        if (SCRIPTS_DIR / "__init__.py").is_file():
-            scripts_internal = importlib.import_module("scripts._internal")
-            _prepend_pkg_path(
-                scripts_internal, STAGING_INTERNAL_DIR, PROD_INTERNAL_DIR
-            )
+    ).is_file()
+    if not has_root_init:
+        return
+    internal_pkg = importlib.import_module("_internal")
+    _prepend_pkg_path(internal_pkg, STAGING_INTERNAL_DIR, PROD_INTERNAL_DIR)
+    if (SCRIPTS_DIR / "__init__.py").is_file():
+        scripts_internal = importlib.import_module("scripts._internal")
+        _prepend_pkg_path(scripts_internal, STAGING_INTERNAL_DIR, PROD_INTERNAL_DIR)
 
-    for sub_dir in sorted(
-        STAGING_INTERNAL_DIR.iterdir(),
-        key=lambda p: (0 if p.name == "nk_common" else 1, p.name),
-    ):
-        if not sub_dir.is_dir() or sub_dir.name == "__pycache__":
+
+def _overlay_single_internal_subpkg(sub_dir: Path) -> None:
+    """Applica l'overlay .staging/ a un singolo sottopacchetto _internal.<sub_dir>."""
+    prod_sub = PROD_INTERNAL_DIR / sub_dir.name
+    has_init = (sub_dir / "__init__.py").is_file() or (prod_sub / "__init__.py").is_file()
+    if not has_init:
+        return
+    for prefix in ("_internal", "scripts._internal"):
+        try:
+            sub_pkg = importlib.import_module(f"{prefix}.{sub_dir.name}")
+        except ImportError:
             continue
-        prod_sub = PROD_INTERNAL_DIR / sub_dir.name
-        if (sub_dir / "__init__.py").is_file() or (prod_sub / "__init__.py").is_file():
-            for prefix in ("_internal", "scripts._internal"):
-                try:
-                    sub_pkg = importlib.import_module(f"{prefix}.{sub_dir.name}")
-                except ImportError:
-                    continue
-                _prepend_pkg_path(sub_pkg, sub_dir, prod_sub)
+        _prepend_pkg_path(sub_pkg, sub_dir, prod_sub)
 
+
+def _overlay_internal_subpackages() -> None:
+    """Applica l'overlay .staging/ a tutti i sottopacchetti presenti in STAGING_INTERNAL_DIR."""
+    sub_dirs = sorted(
+        STAGING_INTERNAL_DIR.iterdir(),
+        key=lambda p: (p.name != "nk_common", p.name),
+    )
+    for sub_dir in sub_dirs:
+        if sub_dir.is_dir() and sub_dir.name != "__pycache__":
+            _overlay_single_internal_subpkg(sub_dir)
+
+
+def _internal_rel_parts(mod_name: str) -> Optional[List[str]]:
+    """Estrae i segmenti relativi sotto _internal per i moduli gia caricati in sys.modules."""
+    if mod_name == "_internal" or mod_name.startswith("_internal."):
+        return mod_name.split(".")[1:]
+    if mod_name == "scripts._internal" or mod_name.startswith("scripts._internal."):
+        return mod_name.split(".")[2:]
+    return None
+
+
+def _overlay_loaded_internal_modules() -> None:
+    """Riallinea __path__ sui pacchetti _internal.* gia presenti in sys.modules."""
     for mod_name, mod_obj in list(sys.modules.items()):
         if mod_obj is None or not hasattr(mod_obj, "__path__"):
             continue
-        rel_parts: Optional[List[str]] = None
-        if mod_name == "_internal" or mod_name.startswith("_internal."):
-            rel_parts = mod_name.split(".")[1:]
-        elif mod_name == "scripts._internal" or mod_name.startswith(
-            "scripts._internal."
-        ):
-            rel_parts = mod_name.split(".")[2:]
+        rel_parts = _internal_rel_parts(mod_name)
         if rel_parts is not None:
             ov_target = STAGING_INTERNAL_DIR.joinpath(*rel_parts)
             pr_target = PROD_INTERNAL_DIR.joinpath(*rel_parts)
             _prepend_pkg_path(mod_obj, ov_target, pr_target)
 
 
+def _overlay_internal_packages() -> None:
+    """Applica l'overlay .staging/ ai pacchetti _internal, _internal.* e scripts._internal.*."""
+    if not _has_staged_overlay_py(STAGING_INTERNAL_DIR):
+        return
+    _overlay_root_internal_pkg()
+    _overlay_internal_subpackages()
+    _overlay_loaded_internal_modules()
+
+
 def _prepend_overlay_sys_paths(has_stg_scripts: bool) -> None:
-    cands = (WORKSPACE_ROOT, PROD_TESTS_DIR, CURRENT_DIR, SCRIPTS_DIR, STAGING_ROOT if has_stg_scripts else None, STAGING_SCRIPTS_DIR if has_stg_scripts else None)
+    cands = (
+        WORKSPACE_ROOT,
+        PROD_TESTS_DIR,
+        CURRENT_DIR,
+        SCRIPTS_DIR,
+        STAGING_ROOT if has_stg_scripts else None,
+        STAGING_SCRIPTS_DIR if has_stg_scripts else None,
+    )
     for cand in cands:
         if cand is not None and cand.exists():
             cand_str = str(cand)
@@ -136,7 +162,10 @@ def _prepend_overlay_sys_paths(has_stg_scripts: bool) -> None:
 
 
 def _overlay_schemas_packages() -> None:
-    if not (_has_staged_overlay_py(STAGING_SCHEMAS_DIR) and (SCRIPTS_DIR / "schemas" / "__init__.py").exists()):
+    if not (
+        _has_staged_overlay_py(STAGING_SCHEMAS_DIR)
+        and (SCRIPTS_DIR / "schemas" / "__init__.py").exists()
+    ):
         return
     import schemas as _schemas_pkg
     import scripts.schemas as _scripts_schemas_pkg
@@ -147,7 +176,7 @@ def _overlay_schemas_packages() -> None:
 
 
 def _install_staging_import_overlay() -> None:
-    """Configura sys.path e __path__ per dare priorita a .staging/ su scripts, schemas e _internal."""
+    """Configura sys.path e __path__ dando priorita a .staging/ su scripts, schemas e _internal."""
     has_stg_scripts = _has_staged_overlay_py(STAGING_SCRIPTS_DIR)
     _prepend_overlay_sys_paths(has_stg_scripts)
     if not has_stg_scripts and not _has_staged_overlay_py(STAGING_TESTS_DIR):
@@ -195,7 +224,7 @@ _IMPORT_STATE_PKGS: Tuple[str, ...] = (
 
 
 def safe_rmtree(path: Path, retries: int = 5, delay: float = 0.025) -> bool:
-    """Rimuove ricorsivamente una directory delegando in lazy import a nvme_base_cache.safe_rmtree."""
+    """Rimuove ricorsivamente una directory delegando in lazy import a safe_rmtree condivisa."""
     from _internal.nk_common.nvme_base_cache import safe_rmtree as _shared_safe_rmtree
 
     _ = (retries, delay)
@@ -228,9 +257,7 @@ def _load_staged_deleted_set(staging_dir: Optional[Path] = None) -> Set[str]:
     else:
         return set()
     return {
-        norm
-        for item in items
-        if isinstance(item, str) and (norm := _normalize_staged_rel(item))
+        norm for item in items if isinstance(item, str) and (norm := _normalize_staged_rel(item))
     }
 
 
@@ -294,17 +321,11 @@ def _resolve_staged_or_prod(rel_path: str) -> Path:
     return WORKSPACE_ROOT / rel_path
 
 
-def load_script_by_relpath(
-    mod_name: str, rel_script: str, *, force_reload: bool = False
-) -> Any:
+def load_script_by_relpath(mod_name: str, rel_script: str, *, force_reload: bool = False) -> Any:
     """Carica un modulo relativo al workspace con cache globale per path risolto."""
     target = _resolve_staged_or_prod(rel_script).resolve()
     target_key = str(target)
-    dotted = (
-        rel_script[:-3].replace("/", ".")
-        if rel_script.endswith(".py")
-        else mod_name
-    )
+    dotted = rel_script[:-3].replace("/", ".") if rel_script.endswith(".py") else mod_name
     canonical = Path(rel_script).stem if rel_script.endswith(".py") else mod_name
 
     if not force_reload:
@@ -463,7 +484,9 @@ def _is_fast_guard_active(request: pytest.FixtureRequest) -> bool:
 
 @pytest.fixture(scope="session", autouse=True)
 def _prewarm_platform_uname_cache() -> None:
-    """Popola platform._uname_cache prima di [FAST-GUARD] evitando fallback WMI->subprocess su Py3.14."""
+    """
+    Popola platform._uname_cache prima di [FAST-GUARD] evitando fallback WMI->subprocess su Py3.14.
+    """
     import platform
 
     platform.uname()
@@ -481,14 +504,15 @@ def _fast_guard_no_subprocess_or_sleep(
 
     def _forbidden_subprocess(*_args: Any, **_kwargs: Any) -> Any:
         pytest.fail(
-            "[FAST-GUARD] Real subprocess forbidden in @pytest.mark.fast; move test to @pytest.mark.integration."
+            (
+                "[FAST-GUARD] Real subprocess forbidden in @pytest.mark.fast; move test to "
+                "@pytest.mark.integration."
+            )
         )
 
     def _guarded_sleep(secs: float, *args: Any, **kwargs: Any) -> Any:
         if float(secs) > 0.05:
-            pytest.fail(
-                f"[FAST-GUARD] time.sleep({secs}) > 0.05s forbidden in @pytest.mark.fast"
-            )
+            pytest.fail(f"[FAST-GUARD] time.sleep({secs}) > 0.05s forbidden in @pytest.mark.fast")
         return real_sleep(secs, *args, **kwargs)
 
     for mod_obj, attr_name in (
@@ -522,9 +546,7 @@ def _get_cached_nsg() -> Any:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_nk_parallel_dir(
-    _nk_iso_session_root: Path, monkeypatch: pytest.MonkeyPatch
-):
+def _isolate_nk_parallel_dir(_nk_iso_session_root: Path, monkeypatch: pytest.MonkeyPatch):
     """Isola NK_PARALLEL_DIR, shell LOCALAPPDATA, ledger, cache, queue e chiavi HMAC per test."""
     nsg = _get_cached_nsg()
     base = _nk_iso_session_root / f"t{next(_NK_ISO_COUNTER)}"
@@ -533,7 +555,14 @@ def _isolate_nk_parallel_dir(
     report_key_dir = base / "rs"
     local_appdata_dir = base / "la"
     hooks_tmp_dir = base / "nk_hooks"
-    for d in (base, parallel_dir, commit_train_dir, report_key_dir, local_appdata_dir, hooks_tmp_dir):
+    for d in (
+        base,
+        parallel_dir,
+        commit_train_dir,
+        report_key_dir,
+        local_appdata_dir,
+        hooks_tmp_dir,
+    ):
         os.mkdir(d)
     orig_shell_fn = nsg._win32_shell_local_appdata
     orig_get_shell32 = nsg._get_shell32
@@ -547,16 +576,24 @@ def _isolate_nk_parallel_dir(
     monkeypatch.setenv("NK_MEMORY_BACKUP_DIR", str(base / "memory_backup"))
     monkeypatch.setenv("NK_FE_CACHE_DIR", str(base / "fe_cache"))
     monkeypatch.setenv("NK_COMMIT_TRAIN_DIR", str(commit_train_dir))
-    monkeypatch.setenv("NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(commit_train_dir / "commit_train_hmac.key"))
+    monkeypatch.setenv(
+        "NK_COMMIT_TRAIN_HMAC_KEY_PATH", str(commit_train_dir / "commit_train_hmac.key")
+    )
     monkeypatch.setenv("NK_JOURNAL_V3_HMAC_KEY_PATH", str(commit_train_dir / "journal_v3_hmac.key"))
     monkeypatch.setenv("NK_TENSOR_RSI_HMAC_KEY_PATH", str(commit_train_dir / "tensor_rsi_hmac.key"))
     monkeypatch.setenv("NK_COMMAND_LEDGER_PATH", str(local_appdata_dir / "command_ledger.jsonl"))
     monkeypatch.setenv("NK_EVIDENCE_CACHE_DIR", str(local_appdata_dir / "evidence_cache"))
     monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_PATH", str(local_appdata_dir / "active_queue.json"))
-    monkeypatch.setenv("NK_SESSION_GRANT_HMAC_KEY_PATH", str(local_appdata_dir / "session_grant_hmac.key"))
-    monkeypatch.setenv("NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(local_appdata_dir / "autonomous_queue.key"))
+    monkeypatch.setenv(
+        "NK_SESSION_GRANT_HMAC_KEY_PATH", str(local_appdata_dir / "session_grant_hmac.key")
+    )
+    monkeypatch.setenv(
+        "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH", str(local_appdata_dir / "autonomous_queue.key")
+    )
     monkeypatch.setenv("NK_HOLDOUT_HMAC_KEY_PATH", str(local_appdata_dir / "holdout.key"))
-    monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(local_appdata_dir / "governance_nonces.json"))
+    monkeypatch.setenv(
+        "NK_GOVERNANCE_NONCE_STORE_PATH", str(local_appdata_dir / "governance_nonces.json")
+    )
     monkeypatch.setenv("NK_ROLLBACK_SNAPSHOTS_DIR", str(local_appdata_dir / "rollback_snapshots"))
     monkeypatch.setenv("NK_GIT_PUSH_LEDGER_PATH", str(local_appdata_dir / "git_push_ledger.json"))
     monkeypatch.setenv(
@@ -568,6 +605,7 @@ def _isolate_nk_parallel_dir(
         monkeypatch.delenv(ag_key, raising=False)
     monkeypatch.delenv("NK_CONVERSATION_ID", raising=False)
     import tempfile
+
     sys_tmp = base / "sys_tmp"
     os.mkdir(sys_tmp)
     monkeypatch.setenv("TEMP", str(sys_tmp))

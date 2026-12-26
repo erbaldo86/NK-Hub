@@ -61,7 +61,12 @@ else:
 
 def _active_kernel32() -> Any:
     """Restituisce _kernel32 leggendo eventuali override test su schemas."""
-    for mod_name in ("schemas", "scripts.schemas", "schemas.dual_ledgers", "scripts.schemas.dual_ledgers"):
+    for mod_name in (
+        "schemas",
+        "scripts.schemas",
+        "schemas.dual_ledgers",
+        "scripts.schemas.dual_ledgers",
+    ):
         mod = sys.modules.get(mod_name)
         if mod is not None and "_kernel32" in vars(mod):
             return getattr(mod, "_kernel32", None)
@@ -115,7 +120,9 @@ class PIDFileLock:
         if os.name == "nt" and k32 is not None:
             handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
             if not handle or handle == INVALID_HANDLE_VALUE:
-                err = (ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0) or k32.GetLastError()
+                err = (
+                    ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0
+                ) or k32.GetLastError()
                 return err == ERROR_ACCESS_DENIED
             try:
                 exit_code = ctypes.c_ulong()
@@ -143,7 +150,11 @@ class PIDFileLock:
         c_pid = int(c_data.get("pid", 0))
         c_time = float(c_data.get("timestamp", 0.0))
         c_key: Tuple[Any, ...] = (c_pid, str(c_data.get("nonce", "")), c_time)
-        return c_key != obs_key and self._is_pid_alive(c_pid) and (time.time() - c_time) <= self.stale_timeout_sec
+        return (
+            c_key != obs_key
+            and self._is_pid_alive(c_pid)
+            and (time.time() - c_time) <= self.stale_timeout_sec
+        )
 
     def _claim_stale_lock(self, current_pid: int, obs_key: Tuple[Any, ...]) -> None:
         """Serializza il recupero di un lock stantio o corrotto tramite sidecar reap atomico."""
@@ -195,7 +206,9 @@ class PIDFileLock:
             lock_pid = int(lock_data.get("pid", 0))
             lock_nonce = str(lock_data.get("nonce", ""))
             lock_time = float(lock_data.get("timestamp", 0.0))
-            if (time.time() - lock_time) > self.stale_timeout_sec or not self._is_pid_alive(lock_pid):
+            if (time.time() - lock_time) > self.stale_timeout_sec or not self._is_pid_alive(
+                lock_pid
+            ):
                 return (lock_pid, lock_nonce, lock_time), False
             return None, False
         except FileNotFoundError:
@@ -234,7 +247,11 @@ class PIDFileLock:
     def acquire(self, timeout_sec: float = -1.0) -> bool:
         """Acquisisce atomicamente il file di lock e recupera lock stantii o orfani."""
         self.lock_file.parent.mkdir(parents=True, exist_ok=True)
-        eff_timeout = (5.0 if self.stale_timeout_sec < 20.0 else 12.0) if timeout_sec < 0 else float(timeout_sec)
+        eff_timeout = (
+            (5.0 if self.stale_timeout_sec < 20.0 else 12.0)
+            if timeout_sec < 0
+            else float(timeout_sec)
+        )
         deadline = time.time() + max(0.0, eff_timeout)
         current_pid = os.getpid()
         first_attempt = True
@@ -243,7 +260,9 @@ class PIDFileLock:
         while first_attempt or time.time() < deadline:
             first_attempt = False
             nonce = uuid.uuid4().hex
-            payload = json.dumps({"pid": current_pid, "nonce": nonce, "timestamp": time.time()}).encode("utf-8")
+            payload = json.dumps(
+                {"pid": current_pid, "nonce": nonce, "timestamp": time.time()}
+            ).encode("utf-8")
             try:
                 fd = os.open(str(self.lock_file), open_flags, 0o600)
             except PermissionError as exc:
@@ -269,11 +288,17 @@ class PIDFileLock:
         return False
 
     def _try_unlink_if_owned(self) -> bool:
-        """Tenta una lettura+unlink atomica del lock; True se completato (anche se non più nostro)."""
+        """Tenta una lettura+unlink atomica del lock; True se completato
+        (anche se non più nostro).
+        """
         if not self.lock_file.exists():
             return True
         data = json.loads(self.lock_file.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and int(data.get("pid", -1)) == os.getpid() and str(data.get("nonce", "")) == self._nonce:
+        if (
+            isinstance(data, dict)
+            and int(data.get("pid", -1)) == os.getpid()
+            and str(data.get("nonce", "")) == self._nonce
+        ):
             self.lock_file.unlink(missing_ok=True)
         return True
 

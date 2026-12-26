@@ -12,13 +12,22 @@ from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set
 
 from _internal.nk_common.paths import normalize_rel_posix
 from schemas.test_grid_contracts import (
-    CANONICAL_GRID_IDS, GridCapAuditReport, GridIdLiteral,
-    GridSelectionPlan, RunTierLiteral, TestGridManifestV1,
+    CANONICAL_GRID_IDS,
+    GridCapAuditReport,
+    GridIdLiteral,
+    GridSelectionPlan,
+    RunTierLiteral,
+    TestGridManifestV1,
 )
 
 _MANIFEST_REL = Path("nk_genome/configs/tensor_rsi/test_grid_manifest.json")
-_DYNAMIC_CALL_NAMES = frozenset({"load_nk_script_module", "load_script_by_relpath", "init_nk_facade", "import_module"})
-_REV_GRAPH_CACHE: Dict[Tuple[str, Optional[str], Tuple[Tuple[str, int, int], ...]], Tuple[Dict[str, Set[str]], List[str]]] = {}
+_DYNAMIC_CALL_NAMES = frozenset(
+    {"load_nk_script_module", "load_script_by_relpath", "init_nk_facade", "import_module"}
+)
+_REV_GRAPH_CACHE: Dict[
+    Tuple[str, Optional[str], Tuple[Tuple[str, int, int], ...]],
+    Tuple[Dict[str, Set[str]], List[str]],
+] = {}
 _CONTRACT_TAG_RE = re.compile(r"\bC-\d{3}\b")
 
 
@@ -32,8 +41,16 @@ def _parametrize_mult(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
         if not isinstance(dec, ast.Call):
             continue
         fn = dec.func
-        nm = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
-        if nm == "parametrize" and len(dec.args) >= 2 and isinstance(dec.args[1], (ast.List, ast.Tuple, ast.Set)):
+        nm = (
+            fn.attr
+            if isinstance(fn, ast.Attribute)
+            else (fn.id if isinstance(fn, ast.Name) else "")
+        )
+        if (
+            nm == "parametrize"
+            and len(dec.args) >= 2
+            and isinstance(dec.args[1], (ast.List, ast.Tuple, ast.Set))
+        ):
             mult *= max(1, len(dec.args[1].elts))
     return mult
 
@@ -46,7 +63,8 @@ def _count_def_tests_ast(py_file: Path) -> Tuple[int, Set[str]]:
     cnt = sum(
         _parametrize_mult(node)
         for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test_")
     )
     return cnt, cids
 
@@ -76,7 +94,12 @@ def _collect_active_tests(ws_root: Path, stg_base: Path, deleted: Set[str]) -> D
 
 
 def _audit_single_grid(
-    gid: GridIdLiteral, sp: Any, min_tests_per_grid: int, always_on_p0: str, active_tests: Dict[str, Path], found_cids: Set[str],
+    gid: GridIdLiteral,
+    sp: Any,
+    min_tests_per_grid: int,
+    always_on_p0: str,
+    active_tests: Dict[str, Path],
+    found_cids: Set[str],
 ) -> Tuple[int, int, List[str]]:
     cnt = p0_cnt = g_l1 = g_l2 = g_l3 = 0
     for rel in (*sp.fast_files, *sp.integration_files, *sp.stress_files):
@@ -114,7 +137,10 @@ def _effective_file_exists(ws_root: Path, stg_base: Path, deleted: Set[str], rel
 
 
 def _audit_manifest_paths(
-    ws_root: Path, stg_base: Path, deleted: Set[str], manifest: TestGridManifestV1,
+    ws_root: Path,
+    stg_base: Path,
+    deleted: Set[str],
+    manifest: TestGridManifestV1,
 ) -> List[str]:
     """Verifica l'esistenza su disco di fail_closed_triggers e contracts[*].target_scripts."""
     viols: List[str] = []
@@ -165,7 +191,9 @@ def _extract_call_str_deps(node: ast.Call) -> Set[str]:
     name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
     if name not in _DYNAMIC_CALL_NAMES:
         return set()
-    return {a.value for a in node.args[:2] if isinstance(a, ast.Constant) and isinstance(a.value, str)}
+    return {
+        a.value for a in node.args[:2] if isinstance(a, ast.Constant) and isinstance(a.value, str)
+    }
 
 
 def _is_lazy_export_map_node(node: ast.Assign | ast.AnnAssign) -> bool:
@@ -204,7 +232,11 @@ def _extract_lazy_map_deps(
 ) -> Set[str]:
     if not _is_lazy_export_map_node(node) or not isinstance(node.value, ast.Dict):
         return set()
-    return {tok for v in node.value.values if (tok := _resolve_lazy_dep_token(v, str_consts)) is not None}
+    return {
+        tok
+        for v in node.value.values
+        if (tok := _resolve_lazy_dep_token(v, str_consts)) is not None
+    }
 
 
 def _extract_import_from_tokens(node: ast.ImportFrom, rel: str) -> Set[str]:
@@ -232,10 +264,16 @@ def _extract_import_from_tokens(node: ast.ImportFrom, rel: str) -> Set[str]:
 
 
 def _build_cf_rel_map(scripts_rels: Collection[str] | Mapping[str, str]) -> Mapping[str, str]:
-    return scripts_rels if isinstance(scripts_rels, Mapping) else {r.casefold(): r for r in scripts_rels}
+    return (
+        scripts_rels
+        if isinstance(scripts_rels, Mapping)
+        else {r.casefold(): r for r in scripts_rels}
+    )
 
 
-def _resolve_mod_token_to_rel(token: str, scripts_rels: Collection[str] | Mapping[str, str]) -> Set[str]:
+def _resolve_mod_token_to_rel(
+    token: str, scripts_rels: Collection[str] | Mapping[str, str]
+) -> Set[str]:
     norm = str(token or "").replace("\\", "/").strip().lstrip("./").casefold()
     if not norm:
         return set()
@@ -245,20 +283,30 @@ def _resolve_mod_token_to_rel(token: str, scripts_rels: Collection[str] | Mappin
         return {cf_map[cand]} if cand in cf_map else set()
     mod = norm[8:] if norm.startswith("scripts.") else norm
     mod_path = mod.replace(".", "/")
-    cands = {f"scripts/{mod_path}.py", f"scripts/{mod_path}/__init__.py", f"scripts/_internal/{mod_path}.py"}
+    cands = {
+        f"scripts/{mod_path}.py",
+        f"scripts/{mod_path}/__init__.py",
+        f"scripts/_internal/{mod_path}.py",
+    }
     return {cf_map[c] for c in cands if c in cf_map}
 
 
 def _iter_scripts_py(base_dir: Path, root_ref: Path) -> Dict[str, Path]:
     if not base_dir.is_dir():
         return {}
-    return {p.relative_to(root_ref).as_posix(): p for p in sorted(base_dir.rglob("*.py")) if "__pycache__" not in p.parts}
+    return {
+        p.relative_to(root_ref).as_posix(): p
+        for p in sorted(base_dir.rglob("*.py"))
+        if "__pycache__" not in p.parts
+    }
 
 
 def _collect_overlay_scripts(ws_root: Path, lane_id: Optional[str] = None) -> Dict[str, Path]:
     stg_base = (ws_root / ".staging" / "lanes" / lane_id) if lane_id else (ws_root / ".staging")
     deleted = _load_deleted_set(stg_base)
-    out = {k: v for k, v in _iter_scripts_py(ws_root / "scripts", ws_root).items() if k not in deleted}
+    out = {
+        k: v for k, v in _iter_scripts_py(ws_root / "scripts", ws_root).items() if k not in deleted
+    }
     out.update(_iter_scripts_py(stg_base / "scripts", stg_base))
     return out
 
@@ -298,7 +346,9 @@ def _extract_single_file_tokens(fp: Path, rel: str) -> Tuple[Set[str], Optional[
     return tokens, None
 
 
-def _build_reverse_import_graph(ws_root: Path, lane_id: Optional[str] = None) -> Tuple[Dict[str, Set[str]], List[str]]:
+def _build_reverse_import_graph(
+    ws_root: Path, lane_id: Optional[str] = None
+) -> Tuple[Dict[str, Set[str]], List[str]]:
     """Costruisce grafo inverso import AST + loader dinamici con cache stat e single-parse."""
     files_map = _collect_overlay_scripts(ws_root, lane_id=lane_id)
     cache_key = (str(Path(ws_root).resolve()), lane_id, _build_scripts_fingerprint(files_map))
@@ -336,7 +386,9 @@ def _expand_depth2(seeds: Sequence[str], rev_graph: Dict[str, Set[str]]) -> Set[
     return visited
 
 
-def _collect_all_grid_files(manifest: TestGridManifestV1, *, tier: RunTierLiteral, include_stress: bool) -> List[str]:
+def _collect_all_grid_files(
+    manifest: TestGridManifestV1, *, tier: RunTierLiteral, include_stress: bool
+) -> List[str]:
     files: List[str] = [manifest.always_on_p0_file]
     for gid in CANONICAL_GRID_IDS:
         spec = manifest.grids[gid]
@@ -358,7 +410,9 @@ def _build_test_file_to_grids(manifest: TestGridManifestV1) -> Dict[str, Set[Gri
 
 
 def _collect_test_file_grids(
-    ch: str, test_to_grids: Dict[str, Set[GridIdLiteral]], impacted_grids: Set[GridIdLiteral],
+    ch: str,
+    test_to_grids: Dict[str, Set[GridIdLiteral]],
+    impacted_grids: Set[GridIdLiteral],
 ) -> None:
     if ch in test_to_grids:
         impacted_grids.update(test_to_grids[ch])
@@ -368,7 +422,9 @@ def _collect_test_file_grids(
 
 
 def _collect_impact_reasons(
-    manifest: TestGridManifestV1, norm_changed: Sequence[str], expanded_py: Set[str],
+    manifest: TestGridManifestV1,
+    norm_changed: Sequence[str],
+    expanded_py: Set[str],
 ) -> Tuple[Set[GridIdLiteral], List[str], List[str]]:
     reasons: List[str] = []
     unmapped: List[str] = []
@@ -392,7 +448,9 @@ def _collect_impact_reasons(
     return impacted_grids, reasons, unmapped
 
 
-def _select_grid_files_for_tier(manifest: TestGridManifestV1, tier: RunTierLiteral, eff_grids: Sequence[GridIdLiteral]) -> Tuple[str, ...]:
+def _select_grid_files_for_tier(
+    manifest: TestGridManifestV1, tier: RunTierLiteral, eff_grids: Sequence[GridIdLiteral]
+) -> Tuple[str, ...]:
     sel: List[str] = [manifest.always_on_p0_file]
     if tier == "T2":
         for gid in CANONICAL_GRID_IDS:
@@ -411,12 +469,16 @@ def select_grid_targets(
     lane_id: Optional[str] = None,
     include_stress: bool = False,
 ) -> GridSelectionPlan:
-    """Seleziona i file test per T1/T2/T3 garantendo P0 always-on e fallback fail-closed FULL_GRID."""
+    """Seleziona i file test per T1/T2/T3 garantendo P0 always-on e fallback
+    fail-closed FULL_GRID.
+    """
     manifest = load_grid_manifest(ws_root, lane_id=lane_id)
     norm_changed = tuple(dict.fromkeys(_norm_rel(f) for f in changed_files if _norm_rel(f)))
     rev_graph, parse_errors = _build_reverse_import_graph(ws_root, lane_id=lane_id)
     changed_py = [f for f in norm_changed if f.startswith("scripts/") and f.endswith(".py")]
-    impacted_grids, reasons, unmapped = _collect_impact_reasons(manifest, norm_changed, _expand_depth2(changed_py, rev_graph))
+    impacted_grids, reasons, unmapped = _collect_impact_reasons(
+        manifest, norm_changed, _expand_depth2(changed_py, rev_graph)
+    )
     if tier == "T3":
         reasons.append("TIER_T3_CERTIFICATION")
     if parse_errors:
@@ -428,25 +490,42 @@ def select_grid_targets(
     if reasons:
         targets = _collect_all_grid_files(manifest, tier="T3", include_stress=include_stress)
         return GridSelectionPlan(
-            tier=tier, mode="FULL_GRID", changed_files=norm_changed, impacted_grids=CANONICAL_GRID_IDS,
-            target_test_files=tuple(targets), fail_closed_reasons=tuple(dict.fromkeys(reasons)),
-            unmapped_scripts=tuple(unmapped), ast_parse_errors=tuple(parse_errors),
+            tier=tier,
+            mode="FULL_GRID",
+            changed_files=norm_changed,
+            impacted_grids=CANONICAL_GRID_IDS,
+            target_test_files=tuple(targets),
+            fail_closed_reasons=tuple(dict.fromkeys(reasons)),
+            unmapped_scripts=tuple(unmapped),
+            ast_parse_errors=tuple(parse_errors),
         )
     eff_grids = tuple(g for g in CANONICAL_GRID_IDS if g in impacted_grids)
     return GridSelectionPlan(
-        tier=tier, mode="GRID_SELECTIVE", changed_files=norm_changed, impacted_grids=eff_grids or ("G0",),
+        tier=tier,
+        mode="GRID_SELECTIVE",
+        changed_files=norm_changed,
+        impacted_grids=eff_grids or ("G0",),
         target_test_files=_select_grid_files_for_tier(manifest, tier, eff_grids),
-        fail_closed_reasons=(), unmapped_scripts=(), ast_parse_errors=(),
+        fail_closed_reasons=(),
+        unmapped_scripts=(),
+        ast_parse_errors=(),
     )
 
 
 def audit_grid_caps(ws_root: Path, *, lane_id: Optional[str] = None) -> GridCapAuditReport:
-    """Verifica file canonici, esistenza path, cap <= 150/griglia, P0 <= 30, min >= 5 e 100% contratti."""
+    """
+    Verifica file canonici, esistenza path, cap <= 150/griglia, P0 <= 30, min >= 5 e 100% contratti.
+    """
     manifest = load_grid_manifest(ws_root, lane_id=lane_id)
     stg_base = (ws_root / ".staging" / "lanes" / lane_id) if lane_id else (ws_root / ".staging")
     deleted = _load_deleted_set(stg_base)
     active_tests = _collect_active_tests(ws_root, stg_base, deleted)
-    allowed_files = {rel for gid in CANONICAL_GRID_IDS for sp in (manifest.grids[gid],) for rel in (*sp.fast_files, *sp.integration_files, *sp.stress_files)}
+    allowed_files = {
+        rel
+        for gid in CANONICAL_GRID_IDS
+        for sp in (manifest.grids[gid],)
+        for rel in (*sp.fast_files, *sp.integration_files, *sp.stress_files)
+    }
     unauthorized = sorted(f for f in active_tests if f not in allowed_files)
     violations: List[str] = [f"UNAUTHORIZED_TEST_FILE:{u}" for u in unauthorized]
     violations.extend(_audit_manifest_paths(ws_root, stg_base, deleted, manifest))
@@ -454,7 +533,14 @@ def audit_grid_caps(ws_root: Path, *, lane_id: Optional[str] = None) -> GridCapA
     found_cids: Set[str] = set()
     p0_cnt = total = 0
     for gid in CANONICAL_GRID_IDS:
-        g_cnt, g_p0, g_viols = _audit_single_grid(gid, manifest.grids[gid], manifest.governor.min_tests_per_grid, manifest.always_on_p0_file, active_tests, found_cids)
+        g_cnt, g_p0, g_viols = _audit_single_grid(
+            gid,
+            manifest.grids[gid],
+            manifest.governor.min_tests_per_grid,
+            manifest.always_on_p0_file,
+            active_tests,
+            found_cids,
+        )
         per_grid[gid] = g_cnt
         total += g_cnt
         p0_cnt = g_p0 or p0_cnt
@@ -465,7 +551,13 @@ def audit_grid_caps(ws_root: Path, *, lane_id: Optional[str] = None) -> GridCapA
     missing_cids = sorted(expected_cids - found_cids)
     violations.extend(f"MISSING_CONTRACT:{mc}" for mc in missing_cids)
     return GridCapAuditReport(
-        passed=(not violations), total_tests=total, per_grid_counts=per_grid, p0_count=p0_cnt,
-        contracts_total=len(expected_cids), contracts_covered=len(expected_cids - set(missing_cids)),
-        missing_contracts=tuple(missing_cids), unauthorized_test_files=tuple(unauthorized), violations=tuple(violations),
+        passed=(not violations),
+        total_tests=total,
+        per_grid_counts=per_grid,
+        p0_count=p0_cnt,
+        contracts_total=len(expected_cids),
+        contracts_covered=len(expected_cids - set(missing_cids)),
+        missing_contracts=tuple(missing_cids),
+        unauthorized_test_files=tuple(unauthorized),
+        violations=tuple(violations),
     )

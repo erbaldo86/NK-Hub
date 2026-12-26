@@ -20,7 +20,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from _internal.nk_common.io import (
-    atomic_write_bytes, atomic_write_bytes_strict, atomic_write_text, atomic_write_text_strict,  # noqa: F401
+    atomic_write_bytes,  # noqa: F401
+    atomic_write_bytes_strict,
+    atomic_write_text,  # noqa: F401
+    atomic_write_text_strict,  # noqa: F401
     is_reparse_entry,
 )
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
@@ -124,7 +127,9 @@ def _target_within_root_no_reparse(target_path: Path, res_root: Optional[Path]) 
 
 
 def _is_safe_restore_target(target_path: Path, repo_root: Optional[Path]) -> bool:
-    """Verifica assenza symlink/reparse su tutta la catena antenati e confinamento entro repo_root (EX-11)."""
+    """Verifica assenza symlink/reparse su tutta la catena antenati e confinamento entro repo_root
+    (EX-11).
+    """
     ok_root, res_root = _resolve_safe_repo_root(repo_root)
     return bool(ok_root and _target_within_root_no_reparse(target_path, res_root))
 
@@ -171,9 +176,13 @@ def _resolve_snapshot_root_base(base_temp_dir: Optional[Path], repo_root: Option
 
 
 def _resolve_lane_dir_and_mutex(
-    base_temp_dir: Optional[Path], lane_id: Optional[str], repo_root: Optional[Path],
+    base_temp_dir: Optional[Path],
+    lane_id: Optional[str],
+    repo_root: Optional[Path],
 ) -> tuple[Optional[str], Path, str]:
-    clean_lane = validate_lane_id(lane_id) if (lane_id is not None and str(lane_id).strip()) else None
+    clean_lane = (
+        validate_lane_id(lane_id) if (lane_id is not None and str(lane_id).strip()) else None
+    )
     root_base = _resolve_snapshot_root_base(base_temp_dir, repo_root)
     eff_dir = (root_base / "lanes" / clean_lane) if clean_lane else root_base
     return clean_lane, eff_dir, f"Local\\NK_HealSnapshots_{repo_path_hash12(eff_dir.resolve())}"
@@ -202,7 +211,9 @@ class HealingSnapshotManager:
         reconfigure_streams()
         self.repo_root = Path(repo_root).resolve() if repo_root else None
         self.lane_id, self.base_temp_dir, self._proc_mutex_name = _resolve_lane_dir_and_mutex(
-            base_temp_dir, lane_id, repo_root,
+            base_temp_dir,
+            lane_id,
+            repo_root,
         )
         self.base_temp_dir.mkdir(parents=True, exist_ok=True)
         self.manifest_path = self.base_temp_dir / "snapshot_manifest.json"
@@ -213,7 +224,11 @@ class HealingSnapshotManager:
         clean_id = _validate_snapshot_id(snapshot_id)
         base_resolved = self.base_temp_dir.resolve()
         cand = (base_resolved / clean_id).resolve()
-        if cand == base_resolved or cand.parent != base_resolved or not cand.is_relative_to(base_resolved):
+        if (
+            cand == base_resolved
+            or cand.parent != base_resolved
+            or not cand.is_relative_to(base_resolved)
+        ):
             raise ValueError(f"Snapshot path escapes base_temp_dir: {cand}")
         return cand
 
@@ -250,14 +265,22 @@ class HealingSnapshotManager:
                 for sid, b_data in raw.items():
                     self.active_snapshots[sid] = SnapshotBundle.model_validate(b_data)
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
-                corrupt_path = self.manifest_path.with_name(f"{self.manifest_path.stem}.corrupt.{int(time.time() * 1000)}{self.manifest_path.suffix}")
+                corrupt_name = (
+                    f"{self.manifest_path.stem}.corrupt."
+                    f"{int(time.time() * 1000)}{self.manifest_path.suffix}"
+                )
+                corrupt_path = self.manifest_path.with_name(corrupt_name)
                 try:
                     os.replace(str(self.manifest_path), str(corrupt_path))
                 except OSError:
                     pass
-                raise ValueError(f"Corrupt snapshot manifest quarantined to {corrupt_path}: {exc}") from exc
+                raise ValueError(
+                    f"Corrupt snapshot manifest quarantined to {corrupt_path}: {exc}"
+                ) from exc
 
-    def _persist_single_snapshot_entry(self, snapshot_id: str, bundle: Optional[SnapshotBundle]) -> None:
+    def _persist_single_snapshot_entry(
+        self, snapshot_id: str, bundle: Optional[SnapshotBundle]
+    ) -> None:
         with _MANIFEST_LOCK, _manifest_file_mutex(self._proc_mutex_name):
             self.base_temp_dir.mkdir(parents=True, exist_ok=True)
             disk_map = self._read_disk_manifest_unlocked()
@@ -271,23 +294,38 @@ class HealingSnapshotManager:
         snapshot_id = f"snap_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         snap_temp_dir = self._resolve_confined_snapshot_dir(snapshot_id)
         snap_temp_dir.mkdir(parents=True, exist_ok=True)
-        bundle = SnapshotBundle(snapshot_id=snapshot_id, temp_backup_dir=str(snap_temp_dir), files={})
+        bundle = SnapshotBundle(
+            snapshot_id=snapshot_id, temp_backup_dir=str(snap_temp_dir), files={}
+        )
 
         for item in target_files:
             p = _resolve_snapshot_candidate(item, self.repo_root)
             if p.exists() and p.is_file():
                 raw_bytes = p.read_bytes()
                 file_snap = FileSnapshot(
-                    relative_path=p.name, absolute_path=str(p), sha256_hash=hashlib.sha256(raw_bytes).hexdigest(),
-                    content=raw_bytes.decode("utf-8", errors="replace"), content_b64=base64.b64encode(raw_bytes).decode("ascii"), exists_before=True,
+                    relative_path=p.name,
+                    absolute_path=str(p),
+                    sha256_hash=hashlib.sha256(raw_bytes).hexdigest(),
+                    content=raw_bytes.decode("utf-8", errors="replace"),
+                    content_b64=base64.b64encode(raw_bytes).decode("ascii"),
+                    exists_before=True,
                 )
                 prefix = hashlib.sha256(str(p).encode("utf-8")).hexdigest()[:8]
                 _atomic_write_bytes(snap_temp_dir / f"{prefix}_{p.name}", raw_bytes)
             else:
-                file_snap = FileSnapshot(relative_path=p.name, absolute_path=str(p), sha256_hash="", content="", content_b64="", exists_before=False)
+                file_snap = FileSnapshot(
+                    relative_path=p.name,
+                    absolute_path=str(p),
+                    sha256_hash="",
+                    content="",
+                    content_b64="",
+                    exists_before=False,
+                )
             bundle.files[str(p)] = file_snap
 
-        _atomic_write_text(snap_temp_dir / "snapshot_manifest.json", bundle.model_dump_json(indent=2))
+        _atomic_write_text(
+            snap_temp_dir / "snapshot_manifest.json", bundle.model_dump_json(indent=2)
+        )
         with _MANIFEST_LOCK:
             self.active_snapshots[snapshot_id] = bundle
         self._persist_single_snapshot_entry(snapshot_id, bundle)
@@ -304,7 +342,9 @@ class HealingSnapshotManager:
             local_manifest = snap_dir / "snapshot_manifest.json"
             if not local_manifest.exists():
                 raise KeyError(f"Unknown snapshot ID: {snapshot_id}")
-            bundle = SnapshotBundle.model_validate_json(local_manifest.read_bytes().decode("utf-8", errors="replace"))
+            bundle = SnapshotBundle.model_validate_json(
+                local_manifest.read_bytes().decode("utf-8", errors="replace")
+            )
             self.active_snapshots[snapshot_id] = bundle
             return bundle
 
@@ -314,7 +354,9 @@ class HealingSnapshotManager:
         confined_backup = self._assert_dir_confined(Path(bundle.temp_backup_dir))
         backup_dir_str = str(confined_backup if confined_backup is not None else snap_dir)
         return {
-            fps: _restore_single_entry(Path(fps), fs, backup_dir_str, _atomic_write_bytes, repo_root=self.repo_root)
+            fps: _restore_single_entry(
+                Path(fps), fs, backup_dir_str, _atomic_write_bytes, repo_root=self.repo_root
+            )
             for fps, fs in bundle.files.items()
         }
 
@@ -381,7 +423,11 @@ def _handle_rollback_cli(mgr: Any, snap_id: str) -> int:
 
 def _build_mgr_cli_kwargs(params: Any, args: Any) -> Dict[str, Any]:
     has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    return {k: v for k in ("lane_id", "repo_root") if (v := getattr(args, k, None)) is not None and (has_kw or k in params)}
+    return {
+        k: v
+        for k in ("lane_id", "repo_root")
+        if (v := getattr(args, k, None)) is not None and (has_kw or k in params)
+    }
 
 
 def _instantiate_snapshot_mgr_from_args(mgr_cls: Any, args: Any) -> Any:
@@ -430,7 +476,9 @@ def run_ochiai_heal_step(
     snapshot_mgr: Optional[HealingSnapshotManager] = None,
     snapshot_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """AR-Heal deterministico: top-3 sospetti Ochiai SBFL, circuit breaker <= 3 retry e rollback SHA-256."""
+    """AR-Heal deterministico: top-3 sospetti Ochiai SBFL, circuit breaker <= 3 retry e rollback
+    SHA-256.
+    """
     from _internal.sbfl_pytest_bridge import compute_ochiai
 
     _ = Path(repo_root)
@@ -449,7 +497,12 @@ def run_ochiai_heal_step(
             pair[1 if ok else 0] += 1
     ranked = sorted(
         (
-            {"location": loc, "ochiai": compute_ochiai(ef, ep, total_failed, total_passed), "n_ef": ef, "n_ep": ep}
+            {
+                "location": loc,
+                "ochiai": compute_ochiai(ef, ep, total_failed, total_passed),
+                "n_ef": ef,
+                "n_ep": ep,
+            }
             for loc, (ef, ep) in stats.items()
         ),
         key=lambda x: (-float(x["ochiai"]), str(x["location"])),
@@ -463,15 +516,16 @@ def run_ochiai_heal_step(
         rolled_back = bool(rb) and all(rb.values())
 
     susp_lines = [f"{s['location']} ({s['ochiai']:.3f})" for s in top3] or ["(none)"]
+    status_lbl = "CIRCUIT_OPEN" if halted else "DIAGNOSED"
     capsule_raw = (
-        f"[AR-HEAL sig={err_sig} attempt={attempt}/{max_retries} status={'CIRCUIT_OPEN' if halted else 'DIAGNOSED'}]\n"
+        f"[AR-HEAL sig={err_sig} attempt={attempt}/{max_retries} status={status_lbl}]\n"
         f"fail={', '.join(list(failing_tests)[:5]) or 'none'}\n"
         f"ochiai_top3={'; '.join(susp_lines)}\n"
         f"err={str(error_signature)[:400]}"
     )
     capsule = capsule_raw[:1790]
     return {
-        "status": "CIRCUIT_OPEN" if halted else "DIAGNOSED",
+        "status": status_lbl,
         "halted": halted,
         "rolled_back": rolled_back,
         "attempt": attempt,

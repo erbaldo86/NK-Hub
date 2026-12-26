@@ -10,12 +10,72 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Set, Tuple
 
-_SKIP_DIRS = frozenset((".git", ".venv", "venv", "node_modules", "__pycache__", ".staging", ".wal", "dist", "build", ".next", "coverage"))
+_SKIP_DIRS = frozenset(
+    (
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".staging",
+        ".wal",
+        "dist",
+        "build",
+        ".next",
+        "coverage",
+    )
+)
 _JS_EXTS = frozenset((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"))
 _SUPPORTED_EXTS = _JS_EXTS | {".py"}
-_SENSITIVE_SEGMENTS = frozenset(("tier_classifier", "hook", "hooks", "nk_hook_gate", "2pc", "win32_2pc_engine", "lock", "locks", "governance_lock", "oracle_lock", "lock_guard", "sandbox", "prover_sandbox"))
-_GENERIC = frozenset(("get", "set", "run", "main", "init", "load", "save", "read", "write", "parse", "build", "check", "test", "update", "create", "delete", "format", "start", "stop", "close", "open", "reset", "clear", "copy", "validate"))
-_JS_DEF_RE = re.compile(r"(?:export\s+)?(?:async\s+)?(?:function|class)\s+([A-Za-z_]\w*)|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=")
+_SENSITIVE_SEGMENTS = frozenset(
+    (
+        "tier_classifier",
+        "hook",
+        "hooks",
+        "nk_hook_gate",
+        "2pc",
+        "win32_2pc_engine",
+        "lock",
+        "locks",
+        "governance_lock",
+        "oracle_lock",
+        "lock_guard",
+        "sandbox",
+        "prover_sandbox",
+    )
+)
+_GENERIC = frozenset(
+    (
+        "get",
+        "set",
+        "run",
+        "main",
+        "init",
+        "load",
+        "save",
+        "read",
+        "write",
+        "parse",
+        "build",
+        "check",
+        "test",
+        "update",
+        "create",
+        "delete",
+        "format",
+        "start",
+        "stop",
+        "close",
+        "open",
+        "reset",
+        "clear",
+        "copy",
+        "validate",
+    )
+)
+_JS_DEF_RE = re.compile(
+    r"(?:export\s+)?(?:async\s+)?(?:function|class)\s+([A-Za-z_]\w*)|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*="
+)
 _JS_IMP_RE = re.compile(r"""(?:import\s+(?:[^"']+\s+from\s+)?|require\s*\(\s*)["']([^"']+)["']""")
 _IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\b")
 
@@ -37,7 +97,14 @@ def _norm_rel(raw: str, root: Path | None = None) -> str:
 def _is_test(rel: str) -> bool:
     parts = rel.lower().split("/")
     name = parts[-1]
-    return "tests" in parts or "__tests__" in parts or name.startswith("test_") or name.endswith("_test.py") or ".test." in name or ".spec." in name
+    return (
+        "tests" in parts
+        or "__tests__" in parts
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or ".test." in name
+        or ".spec." in name
+    )
 
 
 def _is_sensitive_path(rel: str) -> bool:
@@ -79,9 +146,16 @@ def _extract_py_mapper(rel: str, content: str) -> Tuple[Set[str], Set[str], Set[
     for node in ext.graph.nodes.values():
         if node.symbol_type == SymbolType.IMPORT:
             imps.add(node.name)
-            if node.id.startswith(f"{rel}:import_") and (mod := node.id.split(":import_", 1)[1].rsplit(".", 1)[0]):
+            if node.id.startswith(f"{rel}:import_") and (
+                mod := node.id.split(":import_", 1)[1].rsplit(".", 1)[0]
+            ):
                 imps.add(mod)
-        elif node.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION, SymbolType.CLASS, SymbolType.METHOD):
+        elif node.symbol_type in (
+            SymbolType.FUNCTION,
+            SymbolType.ASYNC_FUNCTION,
+            SymbolType.CLASS,
+            SymbolType.METHOD,
+        ):
             defs.add(node.name)
     for called in ext.scope_calls.values():
         refs.update(called)
@@ -103,7 +177,10 @@ def _extract_py_fallback(content: str) -> Tuple[Set[str], Set[str], Set[str]]:
             imps.update(al.name for al in node.names)
             refs.update(al.name.split(".")[0] for al in node.names)
         elif isinstance(node, ast.ImportFrom):
-            imps.update(([node.module, node.module.rsplit(".", 1)[-1]] if node.module else []) + [al.name for al in node.names])
+            imps.update(
+                ([node.module, node.module.rsplit(".", 1)[-1]] if node.module else [])
+                + [al.name for al in node.names]
+            )
             refs.update(al.name for al in node.names)
         elif isinstance(node, ast.Call):
             if isinstance(node.func, (ast.Name, ast.Attribute)):
@@ -112,11 +189,15 @@ def _extract_py_fallback(content: str) -> Tuple[Set[str], Set[str], Set[str]]:
 
 
 def _extract_js(content: str) -> Tuple[Set[str], Set[str], Set[str]]:
-    defs = {m.group(1) or m.group(2) for m in _JS_DEF_RE.finditer(content) if m.group(1) or m.group(2)}
+    defs = {
+        m.group(1) or m.group(2) for m in _JS_DEF_RE.finditer(content) if m.group(1) or m.group(2)
+    }
     return defs, {m.group(1) for m in _JS_IMP_RE.finditer(content)}, set(_IDENT_RE.findall(content))
 
 
-def _index_owners(files: Sequence[str], defs_m: Dict[str, Set[str]]) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+def _index_owners(
+    files: Sequence[str], defs_m: Dict[str, Set[str]]
+) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
     sym_owners: Dict[str, Set[str]] = {}
     stem_owners: Dict[str, Set[str]] = {}
     for fp in files:
@@ -139,7 +220,14 @@ def _imp_to_stem(imp: str) -> str:
     return tail
 
 
-def _add_caller_edges(caller: str, imps: Set[str], refs: Set[str], stem_owners: Dict[str, Set[str]], sym_owners: Dict[str, Set[str]], rev: Dict[str, Set[str]]) -> None:
+def _add_caller_edges(
+    caller: str,
+    imps: Set[str],
+    refs: Set[str],
+    stem_owners: Dict[str, Set[str]],
+    sym_owners: Dict[str, Set[str]],
+    rev: Dict[str, Set[str]],
+) -> None:
     for imp in imps:
         mod_stem = _imp_to_stem(imp)
         if not mod_stem or mod_stem.lower() in ("py", "js", "ts", "jsx", "tsx", "mjs", "cjs"):
@@ -156,11 +244,23 @@ def _add_caller_edges(caller: str, imps: Set[str], refs: Set[str], stem_owners: 
                 rev[tgt].add(caller)
 
 
-def _build_reverse_edges(files: Sequence[str], defs_m: Dict[str, Set[str]], imps_m: Dict[str, Set[str]], refs_m: Dict[str, Set[str]]) -> Dict[str, Set[str]]:
+def _build_reverse_edges(
+    files: Sequence[str],
+    defs_m: Dict[str, Set[str]],
+    imps_m: Dict[str, Set[str]],
+    refs_m: Dict[str, Set[str]],
+) -> Dict[str, Set[str]]:
     sym_owners, stem_owners = _index_owners(files, defs_m)
     rev: Dict[str, Set[str]] = {fp: set() for fp in files}
     for caller in files:
-        _add_caller_edges(caller, imps_m.get(caller, set()), refs_m.get(caller, set()), stem_owners, sym_owners, rev)
+        _add_caller_edges(
+            caller,
+            imps_m.get(caller, set()),
+            refs_m.get(caller, set()),
+            stem_owners,
+            sym_owners,
+            rev,
+        )
     return rev
 
 
@@ -172,7 +272,9 @@ def _classify_risk(impacted_count: int, sensitive: Sequence[str]) -> str:
     return "MEDIUM" if impacted_count >= 1 else "LOW"
 
 
-def _extract_file_entry(rel: str, fp: Path, use_mapper: bool) -> Tuple[Set[str], Set[str], Set[str], bool]:
+def _extract_file_entry(
+    rel: str, fp: Path, use_mapper: bool
+) -> Tuple[Set[str], Set[str], Set[str], bool]:
     content = fp.read_text(encoding="utf-8-sig", errors="replace")
     if fp.suffix.lower() != ".py":
         d, i, r = _extract_js(content)
@@ -187,7 +289,9 @@ def _extract_file_entry(rel: str, fp: Path, use_mapper: bool) -> Tuple[Set[str],
     return d, i, r, False
 
 
-def _bfs_callers(rev: Dict[str, Set[str]], norm_changed: Sequence[str], max_depth: int) -> Tuple[Set[str], Set[str]]:
+def _bfs_callers(
+    rev: Dict[str, Set[str]], norm_changed: Sequence[str], max_depth: int
+) -> Tuple[Set[str], Set[str]]:
     direct: Set[str] = set()
     transitive: Set[str] = set()
     visited: Set[str] = set(norm_changed)
@@ -205,7 +309,9 @@ def _bfs_callers(rev: Dict[str, Set[str]], norm_changed: Sequence[str], max_dept
     return direct, transitive
 
 
-def _collect_graph_maps(file_map: Dict[str, Path], use_mapper: bool) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]], bool]:
+def _collect_graph_maps(
+    file_map: Dict[str, Path], use_mapper: bool
+) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]], Dict[str, Set[str]], bool]:
     defs_m: Dict[str, Set[str]] = {}
     imps_m: Dict[str, Set[str]] = {}
     refs_m: Dict[str, Set[str]] = {}
@@ -229,24 +335,36 @@ def _test_matches_stem(test_path: str, stem_low: str) -> bool:
     return stem_low in toks or (len(stem_low) >= 5 and f"_{stem_low}_" in f"_{tstem}_")
 
 
-def _find_related_tests(all_files: Sequence[str], focus: Set[str], touched: Sequence[str], refs_m: Dict[str, Set[str]]) -> List[str]:
+def _find_related_tests(
+    all_files: Sequence[str], focus: Set[str], touched: Sequence[str], refs_m: Dict[str, Set[str]]
+) -> List[str]:
     stems = {Path(f).stem.lower() for f in focus if Path(f).stem and Path(f).stem != "__init__"}
     sym_flt = {s for s in touched if len(s) >= 4 and s not in _GENERIC}
-    return sorted({
-        fp for fp in all_files
-        if _is_test(fp) and (any(_test_matches_stem(fp, st) for st in stems) or bool(refs_m.get(fp, set()) & sym_flt))
-    })
+    return sorted(
+        {
+            fp
+            for fp in all_files
+            if _is_test(fp)
+            and (
+                any(_test_matches_stem(fp, st) for st in stems)
+                or bool(refs_m.get(fp, set()) & sym_flt)
+            )
+        }
+    )
 
 
 def _mapper_available() -> bool:
     try:
         import _internal.ast_repo_mapper.symbol_extractor  # noqa: F401
+
         return True
     except ImportError:
         return False
 
 
-def compute_blast_radius(project_root: Path, changed_files: Sequence[str], *, max_depth: int = 2) -> Dict[str, Any]:
+def compute_blast_radius(
+    project_root: Path, changed_files: Sequence[str], *, max_depth: int = 2
+) -> Dict[str, Any]:
     """Calcola simboli toccati, chiamanti 1/2-hop, test correlati e rischio M3."""
     root = Path(project_root)
     norm_raw = sorted({_norm_rel(f, root) for f in changed_files if _norm_rel(f, root)})
@@ -256,7 +374,9 @@ def compute_blast_radius(project_root: Path, changed_files: Sequence[str], *, ma
     norm_changed = [case_map.get(f.lower(), f) for f in norm_raw] if case_map else norm_raw
     use_mapper = _mapper_available()
     defs_m, imps_m, refs_m, used_mapper = _collect_graph_maps(file_map, use_mapper)
-    direct, transitive = _bfs_callers(_build_reverse_edges(list(file_map), defs_m, imps_m, refs_m), norm_changed, eff_depth)
+    direct, transitive = _bfs_callers(
+        _build_reverse_edges(list(file_map), defs_m, imps_m, refs_m), norm_changed, eff_depth
+    )
     touched = sorted({s for f in norm_changed for s in defs_m.get(f, ())})
     impacted = sorted(direct | transitive)
     sensitive = sorted({f for f in (*norm_changed, *impacted) if _is_sensitive_path(f)})
@@ -266,7 +386,9 @@ def compute_blast_radius(project_root: Path, changed_files: Sequence[str], *, ma
         "direct_callers": sorted(direct),
         "transitive_callers": sorted(transitive),
         "impacted_callers": impacted,
-        "related_tests": _find_related_tests(list(file_map), set(norm_changed) | set(impacted), touched, refs_m),
+        "related_tests": _find_related_tests(
+            list(file_map), set(norm_changed) | set(impacted), touched, refs_m
+        ),
         "sensitive_touches": sensitive,
         "risk_level": _classify_risk(len(impacted), sensitive),
         "max_depth": eff_depth,

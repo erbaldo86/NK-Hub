@@ -138,7 +138,7 @@ def mint_bound_ephemeral_token(
     tier: str = "TIER_B",
     repo_root: Optional[Union[str, Path]] = None,
 ) -> str:
-    """Conia un token effimero v2-bound: legato a manifest SHA-256, conv_id, nonce, tier, TTL<=60s."""
+    """Conia token effimero v2-bound legato a manifest SHA-256, conv_id, nonce, tier, TTL<=60s."""
     return _common_mint_bound_ephemeral_token(
         reason,
         conv_id,
@@ -199,7 +199,7 @@ def verify_governance_token(
     *,
     repo_root: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Verifica in fail-closed firma HMAC-SHA256, TTL, binding manifest SHA-256 e anti-replay nonce."""
+    """Verifica fail-closed firma HMAC-SHA256, TTL, binding manifest SHA-256 e anti-replay."""
     return _common_verify_governance_token(
         token,
         reason,
@@ -280,7 +280,9 @@ def record_session_anchor_commit(
             "promoted_files_count": len(committed_files),
             "committed_files": committed_names,
             "deleted_files": del_list,
-            "summary": f"Win32 2PC Atomic Promotion ({eff_ms}): {len(committed_files)} files promoted.",
+            "summary": (
+                f"Win32 2PC Atomic Promotion ({eff_ms}): {len(committed_files)} files promoted."
+            ),
             "detail": (
                 f"Atomic 2PC promotion to production. {len(committed_files)} files committed, "
                 f"{len(del_list)} deleted."

@@ -24,7 +24,9 @@ _SKILL_VERSION_RE = re.compile(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?')
 _MD_HEADING_RE = re.compile(r"^#{1,6}\s+")
 _RULE_DEF_RE = re.compile(r"\[(RULE-[A-Z0-9._-]+)\]")
 _RULE_REF_RE = re.compile(r"\[(RULE-[A-Z0-9._*-]+)\]")
-_ROOT_BRIDGE_VERSION_RE = re.compile(rf"(?<![A-Za-z0-9_])`?v?`?{re.escape(VERSION)}`?(?![A-Za-z0-9_.-])")
+_ROOT_BRIDGE_VERSION_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])`?v?`?{re.escape(VERSION)}`?(?![A-Za-z0-9_.-])"
+)
 _RULE_SCAN_EXTS = frozenset({".md", ".json", ".py", ".yml", ".yaml", ".txt"})
 _SYNTHETIC_SKIP_MSG = "Synthetic workspace without .agents constitution."
 
@@ -34,7 +36,9 @@ def _stage_base(checker: Any) -> Path:
     return stg if isinstance(stg, Path) else (checker.workspace_root / ".staging")
 
 
-def resolve_overlay_file(workspace_root: Path, rel_path: str, stage_dir: Optional[Path] = None) -> Optional[Path]:
+def resolve_overlay_file(
+    workspace_root: Path, rel_path: str, stage_dir: Optional[Path] = None
+) -> Optional[Path]:
     """Restituisce il percorso effettivo con priorita .staging/[lanes/<id>/]."""
     stg_base = stage_dir if stage_dir is not None else (workspace_root / ".staging")
     for cand in (stg_base / rel_path, workspace_root / rel_path):
@@ -46,7 +50,10 @@ def resolve_overlay_file(workspace_root: Path, rel_path: str, stage_dir: Optiona
 def get_expected_skills_count(workspace_root: Path, stage_dir: Optional[Path] = None) -> int:
     """Legge il conteggio atteso delle skill da nk_registry_manifest.json."""
     stg_base = stage_dir if stage_dir is not None else (workspace_root / ".staging")
-    for cand in (stg_base / "nk_genome" / "nk_registry_manifest.json", workspace_root / "nk_genome" / "nk_registry_manifest.json"):
+    for cand in (
+        stg_base / "nk_genome" / "nk_registry_manifest.json",
+        workspace_root / "nk_genome" / "nk_registry_manifest.json",
+    ):
         if not cand.is_file():
             continue
         try:
@@ -76,7 +83,9 @@ def _coerce_finite_metric(val: Any, key: str) -> float:
     raise ValueError(f"Invalid metric type for {key}: {type(val).__name__}")
 
 
-def _pick_metric_num(data: Dict[str, Any], metrics: Dict[str, Any], keys: Tuple[str, ...]) -> Optional[float]:
+def _pick_metric_num(
+    data: Dict[str, Any], metrics: Dict[str, Any], keys: Tuple[str, ...]
+) -> Optional[float]:
     for k in keys:
         for src in (metrics, data):
             if k not in src:
@@ -88,9 +97,25 @@ def _pick_metric_num(data: Dict[str, Any], metrics: Dict[str, Any], keys: Tuple[
 
 
 def _check_external_app_baseline(data: Dict[str, Any], metrics: Dict[str, Any]) -> Dict[str, Any]:
-    tot = int(_pick_metric_num(data, metrics, ("unit_tests_total", "total_tests", "tests_total", "total_golden_tests", "golden_tests_count")) or 0)
+    tot = int(
+        _pick_metric_num(
+            data,
+            metrics,
+            (
+                "unit_tests_total",
+                "total_tests",
+                "tests_total",
+                "total_golden_tests",
+                "golden_tests_count",
+            ),
+        )
+        or 0
+    )
     fail = int(_pick_metric_num(data, metrics, ("failed_tests",)) or 0)
-    pct = float(_pick_metric_num(data, metrics, ("unit_tests_pass_pct", "pass_rate_pct", "pass_rate")) or 0.0)
+    pct = float(
+        _pick_metric_num(data, metrics, ("unit_tests_pass_pct", "pass_rate_pct", "pass_rate"))
+        or 0.0
+    )
     ok = tot > 0 and fail == 0 and pct >= 100.0
     details = (
         f"External app baseline aligned ({tot} tests, pass_pct={pct}%)"
@@ -109,7 +134,9 @@ def _check_external_app_baseline(data: Dict[str, Any], metrics: Dict[str, Any]) 
     }
 
 
-def _eval_hub_baseline_alignment(checker: Any, data: Dict[str, Any], metrics: Dict[str, Any]) -> Dict[str, Any]:
+def _eval_hub_baseline_alignment(
+    checker: Any, data: Dict[str, Any], metrics: Dict[str, Any]
+) -> Dict[str, Any]:
     raw_sv = str(data.get("schema_version") or "").strip()
     pass_raw = _pick_metric_num(data, metrics, ("unit_tests_pass_pct",))
     exp_skills = checker._get_expected_skills_count()
@@ -125,7 +152,10 @@ def _eval_hub_baseline_alignment(checker: Any, data: Dict[str, Any], metrics: Di
         details = (
             f"Baseline perfectly aligned ({exp_skills} canonical skills, CRV 4 Macro-Phases)"
             if ok
-            else f"Discrepancy: skills={skills_a}/{exp_skills}, crv_phases={crv}/4, pass_pct={pass_pct}"
+            else (
+                f"Discrepancy: skills={skills_a}/{exp_skills}, "
+                f"crv_phases={crv}/4, pass_pct={pass_pct}"
+            )
         )
     return {
         "passed": ok,
@@ -139,7 +169,9 @@ def _eval_hub_baseline_alignment(checker: Any, data: Dict[str, Any], metrics: Di
 
 
 def check_baseline_alignment(checker: Any) -> Dict[str, Any]:
-    """Verifica che quality_baseline.json sia valido e allineato al manifesto senza mai sovrascriverlo."""
+    """
+    Verifica che quality_baseline.json sia valido e allineato al manifesto senza mai sovrascriverlo.
+    """
     ws = Path(checker.workspace_root)
     stg_bl = _stage_base(checker) / "nk_tracking" / "quality_baseline.json"
     target = stg_bl if stg_bl.exists() else checker.baseline_file
@@ -148,17 +180,31 @@ def check_baseline_alignment(checker: Any) -> Dict[str, Any]:
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            return {"passed": False, "status": "CORRUPTED", "details": "quality_baseline.json root is not a dict"}
+            return {
+                "passed": False,
+                "status": "CORRUPTED",
+                "details": "quality_baseline.json root is not a dict",
+            }
         raw_metrics = data.get("metrics")
         if raw_metrics is not None and not isinstance(raw_metrics, dict):
-            return {"passed": False, "status": "CORRUPTED", "details": "quality_baseline.json metrics is not a dict"}
+            return {
+                "passed": False,
+                "status": "CORRUPTED",
+                "details": "quality_baseline.json metrics is not a dict",
+            }
         metrics = raw_metrics or {}
-        has_agents = (ws / ".agents" / "skills").is_dir() or (_stage_base(checker) / ".agents" / "skills").is_dir()
+        has_agents = (ws / ".agents" / "skills").is_dir() or (
+            _stage_base(checker) / ".agents" / "skills"
+        ).is_dir()
         if (ws / "src_app").is_dir() and not has_agents:
             return _check_external_app_baseline(data, metrics)
         return _eval_hub_baseline_alignment(checker, data, metrics)
     except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError) as exc:
-        return {"passed": False, "status": "CORRUPTED", "details": f"Corrupted quality_baseline.json: {exc}"}
+        return {
+            "passed": False,
+            "status": "CORRUPTED",
+            "details": f"Corrupted quality_baseline.json: {exc}",
+        }
 
 
 def _load_tombstone_deleted(checker: Any, tombstone_file: Path) -> Set[str]:
@@ -166,7 +212,11 @@ def _load_tombstone_deleted(checker: Any, tombstone_file: Path) -> Set[str]:
         return set()
     try:
         raw_del = json.loads(tombstone_file.read_text(encoding="utf-8-sig"))
-        items = raw_del if isinstance(raw_del, list) else (raw_del.get("deleted_files") if isinstance(raw_del, dict) else None)
+        items = (
+            raw_del
+            if isinstance(raw_del, list)
+            else (raw_del.get("deleted_files") if isinstance(raw_del, dict) else None)
+        )
         if not isinstance(items, list) or any(not isinstance(x, str) for x in items):
             err = f"Invalid .deleted_files.json schema in {tombstone_file}"
             checker._last_tombstone_error, checker._tombstone_errors = err, [err]
@@ -186,7 +236,10 @@ def collect_agents_overlay(checker: Any) -> Dict[str, Path]:
     deleted_rel = _load_tombstone_deleted(checker, stg_base / ".deleted_files.json")
     overlay: Dict[str, Path] = {}
     ignored = {"__pycache__", ".pytest_cache", ".wal"}
-    for base, is_prod in ((checker.workspace_root / ".agents", True), (stg_base / ".agents", False)):
+    for base, is_prod in (
+        (checker.workspace_root / ".agents", True),
+        (stg_base / ".agents", False),
+    ):
         if not base.is_dir():
             continue
         for p in base.rglob("*"):
@@ -200,13 +253,17 @@ def collect_agents_overlay(checker: Any) -> Dict[str, Path]:
 
 
 def _is_skill_or_agent_rel(rel_k: str) -> bool:
-    return rel_k.endswith(("/SKILL.md", "/agent.md")) or rel_k in ("SKILL.md", "agent.md") or (
-        rel_k.startswith("plugins/nk-gate/agents/") and rel_k.endswith(".md")
+    return (
+        rel_k.endswith(("/SKILL.md", "/agent.md"))
+        or rel_k in ("SKILL.md", "agent.md")
+        or (rel_k.startswith("plugins/nk-gate/agents/") and rel_k.endswith(".md"))
     )
 
 
 def _check_skill_agent_versions(overlay: Dict[str, Path], agents_txt: str) -> List[str]:
-    mismatches: List[str] = [] if VERSION in agents_txt else [f".agents/AGENTS.md: missing {VERSION}"]
+    mismatches: List[str] = (
+        [] if VERSION in agents_txt else [f".agents/AGENTS.md: missing {VERSION}"]
+    )
     for rel_k in sorted(overlay):
         if not _is_skill_or_agent_rel(rel_k):
             continue
@@ -222,7 +279,10 @@ def _check_skill_agent_versions(overlay: Dict[str, Path], agents_txt: str) -> Li
 
 def _check_json_versions(checker: Any) -> List[str]:
     mismatches: List[str] = []
-    for rel_j, key_n in (("nk_tracking/quality_baseline.json", "_version"), ("nk_genome/nk_registry_manifest.json", "version")):
+    for rel_j, key_n in (
+        ("nk_tracking/quality_baseline.json", "_version"),
+        ("nk_genome/nk_registry_manifest.json", "version"),
+    ):
         jp = checker._resolve_overlay_file(rel_j)
         if jp is None:
             mismatches.append(f"{rel_j}:MISSING")
@@ -237,7 +297,10 @@ def _check_json_versions(checker: Any) -> List[str]:
 
 
 def _check_root_bridge_parity(checker: Any) -> Tuple[Optional[Path], List[str]]:
-    if checker.workspace_root.name != "NK_Hub" or not (checker.workspace_root.parent / ".agents").is_dir():
+    if (
+        checker.workspace_root.name != "NK_Hub"
+        or not (checker.workspace_root.parent / ".agents").is_dir()
+    ):
         return None, []
     rb_cand = checker.workspace_root.parent / ".agents" / "AGENTS.md"
     if not rb_cand.is_file():
@@ -247,9 +310,18 @@ def _check_root_bridge_parity(checker: Any) -> Tuple[Optional[Path], List[str]]:
     rb_txt = rb_path.read_text(encoding="utf-8", errors="replace")
     checks = (
         (VERSION, _ROOT_BRIDGE_VERSION_RE),
-        (f"{counts['skills']} skill", re.compile(rf"(?<!\w)`?{counts['skills']}`?\s+`?skill`?(?!\w)")),
-        (f"{counts['agents']} sub-agenti", re.compile(rf"(?<!\w)`?{counts['agents']}`?\s+`?sub-agenti`?(?!\w)")),
-        (f"{counts['dashboard_nodes']} nodi", re.compile(rf"(?<!\w)`?{counts['dashboard_nodes']}`?\s+`?nodi`?(?!\w)")),
+        (
+            f"{counts['skills']} skill",
+            re.compile(rf"(?<!\w)`?{counts['skills']}`?\s+`?skill`?(?!\w)"),
+        ),
+        (
+            f"{counts['agents']} sub-agenti",
+            re.compile(rf"(?<!\w)`?{counts['agents']}`?\s+`?sub-agenti`?(?!\w)"),
+        ),
+        (
+            f"{counts['dashboard_nodes']} nodi",
+            re.compile(rf"(?<!\w)`?{counts['dashboard_nodes']}`?\s+`?nodi`?(?!\w)"),
+        ),
     )
     rb_missing = [tok for tok, pat in checks if not pat.search(rb_txt)]
     doc_p = checker._resolve_overlay_file("nk_docs_and_setup/root_bridge_AGENTS.md")
@@ -291,7 +363,11 @@ def _scan_overlay_rule_refs(overlay: Dict[str, Path], seen_rules: Set[str]) -> D
 
 
 def _collect_ssot_errors(
-    tomb_err: Optional[str], mismatches: List[str], dup_rules: List[str], orphan_refs: Dict[str, List[str]], rb_missing: List[str],
+    tomb_err: Optional[str],
+    mismatches: List[str],
+    dup_rules: List[str],
+    orphan_refs: Dict[str, List[str]],
+    rb_missing: List[str],
 ) -> Tuple[List[str], Optional[str]]:
     errors: List[str] = []
     if tomb_err:
@@ -302,7 +378,11 @@ def _collect_ssot_errors(
         errors.append(f"Duplicate AGENTS.md rule IDs: {dup_rules}")
     if orphan_refs:
         errors.append(f"Orphan [RULE-*] references: {sorted(orphan_refs)}")
-    rb_adv = f"External parent Root Bridge pending manual sync: missing {rb_missing}" if rb_missing else None
+    rb_adv = (
+        f"External parent Root Bridge pending manual sync: missing {rb_missing}"
+        if rb_missing
+        else None
+    )
     if rb_adv:
         errors.append(rb_adv)
     return errors, rb_adv
@@ -313,11 +393,30 @@ def check_ssot_governance(checker: Any) -> Dict[str, Any]:
     overlay = checker._collect_agents_overlay()
     tomb_err = checker._last_tombstone_error
     if "AGENTS.md" not in overlay:
-        return {"passed": False, "skipped": False, "tombstone_error": tomb_err, "details": tomb_err} if tomb_err else {"passed": True, "skipped": True, "details": _SYNTHETIC_SKIP_MSG}
+        return (
+            {"passed": False, "skipped": False, "tombstone_error": tomb_err, "details": tomb_err}
+            if tomb_err
+            else {"passed": True, "skipped": True, "details": _SYNTHETIC_SKIP_MSG}
+        )
     agents_txt = overlay["AGENTS.md"].read_text(encoding="utf-8", errors="replace")
-    has_tokens = any(t in agents_txt for t in ("RULE-", "Generation", "NK Hub Generation", "Carbon", "Nexus Keystone", "Regolamento", "Versione"))
+    has_tokens = any(
+        t in agents_txt
+        for t in (
+            "RULE-",
+            "Generation",
+            "NK Hub Generation",
+            "Carbon",
+            "Nexus Keystone",
+            "Regolamento",
+            "Versione",
+        )
+    )
     if not (any(_is_skill_or_agent_rel(k) for k in overlay) or has_tokens):
-        return {"passed": False, "skipped": False, "tombstone_error": tomb_err, "details": tomb_err} if tomb_err else {"passed": True, "skipped": True, "details": _SYNTHETIC_SKIP_MSG}
+        return (
+            {"passed": False, "skipped": False, "tombstone_error": tomb_err, "details": tomb_err}
+            if tomb_err
+            else {"passed": True, "skipped": True, "details": _SYNTHETIC_SKIP_MSG}
+        )
     mismatches = _check_skill_agent_versions(overlay, agents_txt) + _check_json_versions(checker)
     rb_path, rb_missing = _check_root_bridge_parity(checker)
     seen_rules, dup_rules = _scan_md_rule_defs(agents_txt)
@@ -381,13 +480,23 @@ def _extract_baseline_pct(data: Dict[str, Any], metrics: Dict[str, Any]) -> floa
 
 def _extract_baseline_total(data: Dict[str, Any], metrics: Dict[str, Any]) -> int:
     picked = _pick_metric_num(
-        data, metrics, ("unit_tests_total", "total_golden_tests", "total_tests", "golden_tests_count", "passed_tests")
+        data,
+        metrics,
+        (
+            "unit_tests_total",
+            "total_golden_tests",
+            "total_tests",
+            "golden_tests_count",
+            "passed_tests",
+        ),
     )
     return 0 if picked is None else int(picked)
 
 
 def verify_baseline(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Verifica che quality_baseline.json esista e abbia pass rate pari a 100% senza mai sovrascriverlo."""
+    """Verifica che quality_baseline.json esista e abbia pass rate pari a 100% senza mai
+    sovrascriverlo.
+    """
     baseline_path, b_stat = _find_baseline_stat(self_obj)
     if baseline_path is None or b_stat is None:
         return {"passed": False, "status": "MISSING", "details": "quality_baseline.json missing."}
@@ -396,10 +505,18 @@ def verify_baseline(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> D
     try:
         data = json.loads(baseline_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            return {"passed": False, "status": "CORRUPTED", "details": "Corrupted quality_baseline.json: root is not a dict"}
+            return {
+                "passed": False,
+                "status": "CORRUPTED",
+                "details": "Corrupted quality_baseline.json: root is not a dict",
+            }
         raw_metrics = data.get("metrics")
         if raw_metrics is not None and not isinstance(raw_metrics, dict):
-            return {"passed": False, "status": "CORRUPTED", "details": "Corrupted quality_baseline.json: metrics is not a dict"}
+            return {
+                "passed": False,
+                "status": "CORRUPTED",
+                "details": "Corrupted quality_baseline.json: metrics is not a dict",
+            }
         metrics = raw_metrics or {}
         unit_pass = _extract_baseline_pct(data, metrics)
         total_tests = _extract_baseline_total(data, metrics)
@@ -412,17 +529,41 @@ def verify_baseline(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> D
             "details": f"Baseline pass rate: {unit_pass}%",
         }
     except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError) as exc:
-        return {"passed": False, "status": "CORRUPTED", "details": f"Corrupted quality_baseline.json: {exc}"}
+        return {
+            "passed": False,
+            "status": "CORRUPTED",
+            "details": f"Corrupted quality_baseline.json: {exc}",
+        }
 
 
-STANDARD_MODULES_TO_PROBE: List[str] = ["sqlite3", "json", "csv", "re", "asyncio", "pathlib", "typing"]
+STANDARD_MODULES_TO_PROBE: List[str] = [
+    "sqlite3",
+    "json",
+    "csv",
+    "re",
+    "asyncio",
+    "pathlib",
+    "typing",
+]
 THIRD_PARTY_MODULES_TO_PROBE: List[str] = [
-    "fastapi", "pydantic", "pytest", "pytest-cov", "pytest-asyncio",
-    "uvicorn", "httpx", "psutil", "pywin32", "sqlalchemy",
+    "fastapi",
+    "pydantic",
+    "pytest",
+    "pytest-cov",
+    "pytest-asyncio",
+    "uvicorn",
+    "httpx",
+    "psutil",
+    "pywin32",
+    "sqlalchemy",
 ]
 CORE_HUB_MODULES: List[str] = ["pydantic", "psutil", "pytest", "pytest-cov", "pytest-asyncio"]
 OPTIONAL_APP_MODULES: List[str] = ["fastapi", "uvicorn", "httpx", "pywin32", "sqlalchemy"]
-_IMPORT_ALIAS_MAP: Dict[str, str] = {"pywin32": "win32api", "pytest-cov": "pytest_cov", "pytest-asyncio": "pytest_asyncio"}
+_IMPORT_ALIAS_MAP: Dict[str, str] = {
+    "pywin32": "win32api",
+    "pytest-cov": "pytest_cov",
+    "pytest-asyncio": "pytest_asyncio",
+}
 
 
 def _resolve_module_version(cleaned_name: str, target_import: str) -> Optional[str]:
@@ -445,7 +586,13 @@ def _resolve_module_version(cleaned_name: str, target_import: str) -> Optional[s
 def check_module_availability(module_name: str) -> Dict[str, Any]:
     """Verifica la disponibilita, la versione e il percorso di un modulo Python."""
     cleaned = module_name.strip()
-    result: Dict[str, Any] = {"module": cleaned, "available": False, "version": None, "location": None, "error": None}
+    result: Dict[str, Any] = {
+        "module": cleaned,
+        "available": False,
+        "version": None,
+        "location": None,
+        "error": None,
+    }
     target_import = _IMPORT_ALIAS_MAP.get(cleaned.lower(), cleaned)
     try:
         spec = importlib.util.find_spec(target_import)
@@ -454,7 +601,13 @@ def check_module_availability(module_name: str) -> Dict[str, Any]:
         return result
     if spec is None:
         try:
-            result.update({"available": True, "version": importlib.metadata.version(cleaned), "location": "site-packages (package metadata)"})
+            result.update(
+                {
+                    "available": True,
+                    "version": importlib.metadata.version(cleaned),
+                    "location": "site-packages (package metadata)",
+                }
+            )
         except importlib.metadata.PackageNotFoundError as exc:
             result["error"] = str(exc)
         return result
@@ -475,7 +628,9 @@ def _append_section_lines(lines: List[str], title: str, mapping: Dict[str, Any])
 def format_human_readable(data: Dict[str, Any]) -> str:
     """Formatta i risultati della sonda in un rapporto testuale leggibile."""
     lines: List[str] = [
-        "=" * 80, "NK HUB GENERATION: ENVIRONMENT CAPABILITY PROBE (1.0.0-Generation)", "=" * 80,
+        "=" * 80,
+        "NK HUB GENERATION: ENVIRONMENT CAPABILITY PROBE (1.0.0-Generation)",
+        "=" * 80,
         f"Timestamp:   {data.get('timestamp')}",
         f"Python:      {data['python']['version'].split()[0]} ({data['python']['implementation']})",
         f"Executable:  {data['python']['executable']}",
@@ -488,5 +643,13 @@ def format_human_readable(data: Dict[str, Any]) -> str:
     ):
         _append_section_lines(lines, title, mapping)
     summary = data["summary"]
-    lines.extend(["=" * 80, f"STATUS: {summary['status']} | Available: {summary['available_count']}/{summary['total_probed']}", "=" * 80])
+    avail_count = summary["available_count"]
+    total_probed = summary["total_probed"]
+    lines.extend(
+        [
+            "=" * 80,
+            f"STATUS: {summary['status']} | Available: {avail_count}/{total_probed}",
+            "=" * 80,
+        ]
+    )
     return "\n".join(lines)

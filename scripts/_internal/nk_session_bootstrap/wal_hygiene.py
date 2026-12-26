@@ -4,14 +4,23 @@
 
 from __future__ import annotations
 
-import json, os, stat, sys, tempfile, time
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..nk_common import nvme_storage_guards as _nk_mutex
 from ..nk_common.io import atomic_write_text, is_reparse_entry, is_reparse_stat
 from ..nk_common.nvme_base_cache import safe_rmtree
-from ..nk_common.nvme_storage_guards import FailClosedNamedMutex, get_named_mutex_name, get_repo_batch_mutex_name
+from ..nk_common.nvme_storage_guards import (
+    FailClosedNamedMutex,
+    get_named_mutex_name,
+    get_repo_batch_mutex_name,
+)
 from ..nk_common.transcript_guards import wal_bucket_hash
 from . import constants as _consts
 
@@ -63,7 +72,11 @@ def has_actionable_wal_entries(self_obj: Any) -> bool:
     """Verifica rapidamente se .wal o %TEMP%/nk_2pc_wal/{ws_hash,scripts_hash} hanno voci WAL."""
     ws_resolved = self_obj.workspace_root.resolve()
     temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
-    scan_dirs = (self_obj.workspace_root / ".wal", temp_wal_base / wal_bucket_hash(ws_resolved), temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"))
+    scan_dirs = (
+        self_obj.workspace_root / ".wal",
+        temp_wal_base / wal_bucket_hash(ws_resolved),
+        temp_wal_base / wal_bucket_hash(ws_resolved / "scripts"),
+    )
     found = any(_dir_has_wal_entries(cand) for cand in scan_dirs)
     self_obj._wal_dir_exists = (self_obj.workspace_root / ".wal").is_dir()
     return found
@@ -71,6 +84,7 @@ def has_actionable_wal_entries(self_obj: Any) -> bool:
 
 _POSIX_2PC_HANDLES: Dict[int, FailClosedNamedMutex] = {}
 _WIN32_2PC_NAMES: Dict[int, str] = {}
+
 
 def _acquire_posix_2pc_nonblocking(global_name: str) -> Optional[int]:
     """Acquisisce in modo non bloccante il lock file POSIX canonico via FailClosedNamedMutex."""
@@ -97,8 +111,12 @@ def _release_posix_2pc_handle(handle: int) -> None:
 
 
 def try_acquire_2pc_mutex_nonblocking(root: Optional[Path] = None) -> Optional[int]:
-    """Tenta l'acquisizione non bloccante del mutex canonico Global\\NK_RepoBatchLock_<sha256[:16]>."""
-    global_name = _consts.get_canonical_repo_batch_mutex_name(Path(root).resolve() if root is not None else _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT))
+    """Tenta acquisizione non bloccante del mutex Global\\NK_RepoBatchLock_<sha256[:16]>."""
+    global_name = _consts.get_canonical_repo_batch_mutex_name(
+        Path(root).resolve()
+        if root is not None
+        else _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT)
+    )
     if sys.platform != "win32":
         return _acquire_posix_2pc_nonblocking(global_name)
     if (k32 := _consts._get_win32_k32()) is None:
@@ -174,10 +192,7 @@ def quarantine_corrupted_wal(self_obj: Any, wal_file: Path) -> Optional[Path]:
         quarantine_dir.mkdir(parents=True, exist_ok=True)
         dest = quarantine_dir / wal_file.name
         if dest.exists():
-            dest = (
-                quarantine_dir
-                / f"{wal_file.stem}.{int(time.time() * 1000)}{wal_file.suffix}"
-            )
+            dest = quarantine_dir / f"{wal_file.stem}.{int(time.time() * 1000)}{wal_file.suffix}"
         try:
             os.replace(str(wal_file), str(dest))
         except OSError:
@@ -212,12 +227,23 @@ def _is_scannable_temp_bucket(sub_entry: os.DirEntry[str], skip: Set[str]) -> bo
 
 
 def _collect_temp_bucket_wals(
-    temp_wal_base: Path, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
-    *, skip_names: Optional[Set[str]] = None, max_buckets: int = _MAX_TEMP_WAL_BUCKETS_SCAN, max_seconds: float = _MAX_TEMP_WAL_SCAN_SEC,
+    temp_wal_base: Path,
+    ws_real: Path,
+    seen_wals: set[Path],
+    discovered_wals: List[tuple[Path, float]],
+    *,
+    skip_names: Optional[Set[str]] = None,
+    max_buckets: int = _MAX_TEMP_WAL_BUCKETS_SCAN,
+    max_seconds: float = _MAX_TEMP_WAL_SCAN_SEC,
 ) -> int:
     if not temp_wal_base.is_dir() or is_reparse_entry(temp_wal_base):
         return 0
-    deadline, now, skip, scanned = time.perf_counter() + max(0.05, float(max_seconds)), time.time(), skip_names or set(), 0
+    deadline, now, skip, scanned = (
+        time.perf_counter() + max(0.05, float(max_seconds)),
+        time.time(),
+        skip_names or set(),
+        0,
+    )
     try:
         with os.scandir(temp_wal_base) as sub_it:
             for sub_entry in sub_it:
@@ -227,26 +253,42 @@ def _collect_temp_bucket_wals(
                     break
                 scanned += 1
                 b_mt = float(sub_entry.stat(follow_symlinks=False).st_mtime)
-                _scan_bucket_dir(sub_entry.path, ws_real, seen_wals, discovered_wals, bucket_mtime=b_mt, now=now)
+                _scan_bucket_dir(
+                    sub_entry.path, ws_real, seen_wals, discovered_wals, bucket_mtime=b_mt, now=now
+                )
     except OSError:
         return scanned
     return scanned
 
 
 def _collect_bucket_wal_entry(
-    w_entry: os.DirEntry[str], ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
+    w_entry: os.DirEntry[str],
+    ws_real: Path,
+    seen_wals: set[Path],
+    discovered_wals: List[tuple[Path, float]],
 ) -> None:
-    if not w_entry.is_file(follow_symlinks=False) or not w_entry.name.endswith((".wal", ".wal_2pc.jsonl")):
+    if not w_entry.is_file(follow_symlinks=False) or not w_entry.name.endswith(
+        (".wal", ".wal_2pc.jsonl")
+    ):
         return
     wpath = Path(w_entry.path)
-    if not _entry_is_reparse_fast(w_entry) and wpath not in seen_wals and _wal_targets_workspace(wpath, ws_real):
+    if (
+        not _entry_is_reparse_fast(w_entry)
+        and wpath not in seen_wals
+        and _wal_targets_workspace(wpath, ws_real)
+    ):
         seen_wals.add(wpath)
         discovered_wals.append((wpath, w_entry.stat().st_mtime))
 
 
 def _scan_bucket_dir(
-    bucket_path: str, ws_real: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]],
-    *, bucket_mtime: float = 0.0, now: float = 0.0,
+    bucket_path: str,
+    ws_real: Path,
+    seen_wals: set[Path],
+    discovered_wals: List[tuple[Path, float]],
+    *,
+    bucket_mtime: float = 0.0,
+    now: float = 0.0,
 ) -> None:
     had_entry = False
     try:
@@ -261,7 +303,10 @@ def _scan_bucket_dir(
 
 
 def _scan_candidate_wal_dir(
-    cdir: Path, quarantine_dir: Path, seen_wals: set[Path], discovered_wals: List[tuple[Path, float]]
+    cdir: Path,
+    quarantine_dir: Path,
+    seen_wals: set[Path],
+    discovered_wals: List[tuple[Path, float]],
 ) -> None:
     if is_reparse_entry(cdir):
         return
@@ -289,15 +334,60 @@ def _unlink_stale_wal_file(wal_file: Path, temp_wal_base: Path) -> int:
     return 1
 
 
-def purge_stale_wal_files(
-    self_obj: Any, ttl_seconds: float = 60.0
-) -> Dict[str, Any]:
+def _handle_single_wal_entry(
+    self_obj: Any,
+    wal_file: Path,
+    age: float,
+    temp_wal_base: Path,
+    ttl_seconds: float,
+) -> Tuple[int, Optional[str]]:
+    """Valuta un singolo file WAL: restituisce (purged_delta, quarantined_path_or_none)."""
+    if ".wal_tmp" in wal_file.name:
+        if age > ttl_seconds:
+            return _unlink_stale_wal_file(wal_file, temp_wal_base), None
+        return 0, None
+    w_state = self_obj._inspect_wal_state(wal_file)
+    if w_state == "CORRUPTED":
+        q_dest = self_obj._quarantine_corrupted_wal(wal_file)
+        return 0, (str(q_dest) if q_dest is not None else None)
+    if w_state == "COMMITTED" or age <= ttl_seconds:
+        return 0, None
+    return _unlink_stale_wal_file(wal_file, temp_wal_base), None
+
+
+def _process_discovered_wals(
+    self_obj: Any,
+    discovered_wals: List[tuple[Path, float]],
+    temp_wal_base: Path,
+    ttl_seconds: float,
+) -> Tuple[int, int, List[str]]:
+    purged = 0
+    quarantined = 0
+    quarantined_paths: List[str] = []
+    now = time.time()
+    for wal_file, mtime in discovered_wals:
+        if not wal_file.exists():
+            continue
+        p_delta, q_path = _handle_single_wal_entry(
+            self_obj, wal_file, now - mtime, temp_wal_base, ttl_seconds
+        )
+        purged += p_delta
+        if q_path is not None:
+            quarantined += 1
+            quarantined_paths.append(q_path)
+    return purged, quarantined, quarantined_paths
+
+
+def purge_stale_wal_files(self_obj: Any, ttl_seconds: float = 60.0) -> Dict[str, Any]:
     """Bonifica i file WAL scaduti e sposta i .wal corrotti in .wal/quarantine/ sotto mutex 2PC."""
     ws_resolved = self_obj.workspace_root.resolve()
     ws_real = Path(os.path.realpath(str(ws_resolved)))
     temp_wal_base = Path(tempfile.gettempdir()) / "nk_2pc_wal"
     quarantine_dir = ws_resolved / ".wal" / "quarantine"
-    ws_bucket, scripts_bucket = wal_bucket_hash(ws_resolved), wal_bucket_hash(ws_resolved / "scripts")
+    ws_bucket, scripts_bucket = (
+        wal_bucket_hash(ws_resolved),
+        wal_bucket_hash(ws_resolved / "scripts"),
+    )
     candidate_dirs = (
         self_obj.workspace_root,
         self_obj.workspace_root / ".staging",
@@ -312,7 +402,13 @@ def purge_stale_wal_files(
     seen_wals: set[Path] = set()
     for cdir in candidate_dirs:
         _scan_candidate_wal_dir(cdir, quarantine_dir, seen_wals, discovered_wals)
-    _collect_temp_bucket_wals(temp_wal_base, ws_real, seen_wals, discovered_wals, skip_names={ws_bucket.lower(), scripts_bucket.lower()})
+    _collect_temp_bucket_wals(
+        temp_wal_base,
+        ws_real,
+        seen_wals,
+        discovered_wals,
+        skip_names={ws_bucket.lower(), scripts_bucket.lower()},
+    )
 
     if not discovered_wals:
         return {
@@ -339,29 +435,10 @@ def purge_stale_wal_files(
             ),
         }
 
-    purged = 0
-    quarantined = 0
-    quarantined_paths: List[str] = []
-    now = time.time()
     try:
-        for wal_file, mtime in discovered_wals:
-            if not wal_file.exists():
-                continue
-            age = now - mtime
-            if ".wal_tmp" in wal_file.name:
-                if age > ttl_seconds:
-                    purged += _unlink_stale_wal_file(wal_file, temp_wal_base)
-                continue
-            w_state = self_obj._inspect_wal_state(wal_file)
-            if w_state == "CORRUPTED":
-                q_dest = self_obj._quarantine_corrupted_wal(wal_file)
-                if q_dest is not None:
-                    quarantined += 1
-                    quarantined_paths.append(str(q_dest))
-            elif w_state == "COMMITTED":
-                continue
-            elif age > ttl_seconds:
-                purged += _unlink_stale_wal_file(wal_file, temp_wal_base)
+        purged, quarantined, quarantined_paths = _process_discovered_wals(
+            self_obj, discovered_wals, temp_wal_base, ttl_seconds
+        )
     finally:
         self_obj._release_2pc_mutex(mutex_handle)
 
@@ -439,7 +516,11 @@ def is_committed_wal(wal_file: Path) -> bool:
 
 
 def _collect_dir_wal_files(
-    checker: Any, target_dir: Path, quarantine_dir: Optional[Path], seen: Set[Path], out: List[Path],
+    checker: Any,
+    target_dir: Path,
+    quarantine_dir: Optional[Path],
+    seen: Set[Path],
+    out: List[Path],
 ) -> None:
     try:
         with os.scandir(target_dir) as it:
@@ -470,23 +551,37 @@ def scan_workspace_once(checker: Any) -> Tuple[List[Path], List[Path], List[Path
         if wdir.exists() and wdir.is_dir() and not is_reparse_entry(wdir):
             wal_dirs.append(wdir)
             _collect_dir_wal_files(checker, wdir, quarantine_dir, seen, wal_files)
-    for shallow_dir in (checker.workspace_root, checker.workspace_root / ".staging", checker.tracking_dir):
+    for shallow_dir in (
+        checker.workspace_root,
+        checker.workspace_root / ".staging",
+        checker.tracking_dir,
+    ):
         if shallow_dir.exists() and shallow_dir.is_dir() and not is_reparse_entry(shallow_dir):
             _collect_dir_wal_files(checker, shallow_dir, None, seen, wal_files)
     checker._cached_walk = ([], wal_files, wal_dirs)
     return checker._cached_walk
 
 
-def _is_stale_uncommitted_wal(checker: Any, f_path: Path, quarantine_dir: Path, now: float, ttl_seconds: float) -> bool:
+def _is_stale_uncommitted_wal(
+    checker: Any, f_path: Path, quarantine_dir: Path, now: float, ttl_seconds: float
+) -> bool:
     try:
-        if is_reparse_entry(f_path) or f_path.parent.resolve() == quarantine_dir or not f_path.exists():
+        if (
+            is_reparse_entry(f_path)
+            or f_path.parent.resolve() == quarantine_dir
+            or not f_path.exists()
+        ):
             return False
-        return (now - f_path.stat().st_mtime) > ttl_seconds and not checker._is_committed_wal(f_path)
+        return (now - f_path.stat().st_mtime) > ttl_seconds and not checker._is_committed_wal(
+            f_path
+        )
     except OSError:
         return False
 
 
-def _quarantine_or_remove_wal(wf: Path, quarantine_dir: Path, can_q: bool, stamp_ns: int, idx: int) -> Tuple[bool, bool]:
+def _quarantine_or_remove_wal(
+    wf: Path, quarantine_dir: Path, can_q: bool, stamp_ns: int, idx: int
+) -> Tuple[bool, bool]:
     if can_q:
         try:
             dest = quarantine_dir / f"{wf.name}.{stamp_ns}_{idx}.quarantine"
@@ -511,7 +606,11 @@ def _ensure_wal_quarantine(root_wal_dir: Path, quarantine_dir: Path, has_stale: 
 
 
 def _purge_stale_wal_batch(
-    checker: Any, root_wal_dir: Path, quarantine_dir: Path, stale: List[Path], stale_wal_dirs: List[Path],
+    checker: Any,
+    root_wal_dir: Path,
+    quarantine_dir: Path,
+    stale: List[Path],
+    stale_wal_dirs: List[Path],
 ) -> Tuple[int, int]:
     purged, quarantined = 0, 0
     with FailClosedNamedMutex(get_repo_batch_mutex_name(checker.workspace_root), wait_ms=3000):
@@ -523,23 +622,36 @@ def _purge_stale_wal_batch(
             quarantined += int(ok and did_q)
         for wd in stale_wal_dirs:
             try:
-                if not is_reparse_entry(wd) and wd.resolve() != root_wal_dir and wd.exists() and not any(wd.iterdir()):
+                if (
+                    not is_reparse_entry(wd)
+                    and wd.resolve() != root_wal_dir
+                    and wd.exists()
+                    and not any(wd.iterdir())
+                ):
                     safe_remove_dir(wd)
             except OSError:
                 continue
     return purged, quarantined
 
 
-def check_and_purge_stale_wals(checker: Any, auto_fix: bool, ttl_seconds: float = 60.0) -> Dict[str, Any]:
+def check_and_purge_stale_wals(
+    checker: Any, auto_fix: bool, ttl_seconds: float = 60.0
+) -> Dict[str, Any]:
     """Scansiona le directory .wal canoniche e mette in quarantena i WAL scaduti sotto mutex L1."""
     now = time.time()
     root_wal_dir = (checker.workspace_root / ".wal").resolve()
     quarantine_dir = (root_wal_dir / "quarantine").resolve()
     _, wal_candidates, stale_wal_dirs = checker._scan_workspace_once()
-    stale = [fp for fp in wal_candidates if _is_stale_uncommitted_wal(checker, fp, quarantine_dir, now, ttl_seconds)]
+    stale = [
+        fp
+        for fp in wal_candidates
+        if _is_stale_uncommitted_wal(checker, fp, quarantine_dir, now, ttl_seconds)
+    ]
     purged, quarantined = (0, 0)
     if auto_fix and (stale or stale_wal_dirs):
-        purged, quarantined = _purge_stale_wal_batch(checker, root_wal_dir, quarantine_dir, stale, stale_wal_dirs)
+        purged, quarantined = _purge_stale_wal_batch(
+            checker, root_wal_dir, quarantine_dir, stale, stale_wal_dirs
+        )
     return {
         "passed": True if auto_fix else (len(stale) == 0),
         "ttl_seconds": ttl_seconds,
@@ -582,7 +694,11 @@ def _validate_anchor_jsonl(checker: Any, auto_fix: bool) -> Tuple[bool, List[str
     if auto_fix and valid:
         _write_anchor_atomic(checker.anchor_file, "\n".join(valid) + "\n", checker.workspace_root)
         return True, ["Sanitized session_anchor.jsonl."]
-    msg = "session_anchor.jsonl contains corrupted JSONL." if not valid else "session_anchor.jsonl contains corrupted or duplicate JSONL entries."
+    msg = (
+        "session_anchor.jsonl contains corrupted JSONL."
+        if not valid
+        else "session_anchor.jsonl contains corrupted or duplicate JSONL entries."
+    )
     return False, [msg]
 
 
@@ -592,8 +708,14 @@ def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
     if not checker.anchor_file.exists():
         if auto_fix:
             checker.anchor_file.parent.mkdir(parents=True, exist_ok=True)
-            entry = {"event": "PREFLIGHT_HEALTH_CHECK_INITIALIZED", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "status": "INITIALIZED"}
-            _write_anchor_atomic(checker.anchor_file, json.dumps(entry) + "\n", checker.workspace_root)
+            entry = {
+                "event": "PREFLIGHT_HEALTH_CHECK_INITIALIZED",
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "status": "INITIALIZED",
+            }
+            _write_anchor_atomic(
+                checker.anchor_file, json.dumps(entry) + "\n", checker.workspace_root
+            )
             details.append("Created canonical session_anchor.jsonl.")
         else:
             passed, details = False, ["Canonical session_anchor.jsonl is missing."]

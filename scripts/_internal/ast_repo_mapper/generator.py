@@ -74,14 +74,23 @@ def read_and_stamp_file(path: Path) -> Tuple[str, Tuple[int, int, str]]:
     with path.open("rb") as fh:
         raw = fh.read()
         st = os.fstat(fh.fileno())
-    return raw.decode("utf-8-sig", errors="replace"), (st.st_mtime_ns, st.st_size, hashlib.sha256(raw).hexdigest())
+    return raw.decode("utf-8-sig", errors="replace"), (
+        st.st_mtime_ns,
+        st.st_size,
+        hashlib.sha256(raw).hexdigest(),
+    )
 
 
 def is_file_stamp_valid(
     path: Path, mtime_ns: int, size: int, sha256: str, cached_at_ns: Optional[int] = None
 ) -> bool:
     """Valida uno stamp file con verifica SHA-256 nella finestra racy-mtime."""
-    if not isinstance(sha256, str) or not sha256 or type(mtime_ns) is not int or type(size) is not int:
+    if (
+        not isinstance(sha256, str)
+        or not sha256
+        or type(mtime_ns) is not int
+        or type(size) is not int
+    ):
         return False
     try:
         st = path.stat()
@@ -109,7 +118,9 @@ def _resolve_lane_scripts_cand(root_dir: Optional[Path], lane_id: Optional[str])
     return resolve_staging_dir(root_dir, lane_id=lane_id)[0] / "scripts"
 
 
-def _candidate_scripts_roots(file_path: Path, root_dir: Optional[Path], lane_id: Optional[str] = None) -> List[Path]:
+def _candidate_scripts_roots(
+    file_path: Path, root_dir: Optional[Path], lane_id: Optional[str] = None
+) -> List[Path]:
     """Restituisce le radici candidate per risolvere package _internal."""
     roots: List[Path] = []
     seen: Set[Path] = set()
@@ -163,7 +174,10 @@ def _resolve_relative_module(
 
 def _is_internal_mod_name(mod_name: Optional[str]) -> bool:
     """Verifica se il nome modulo appartiene al namespace interno _internal.*."""
-    return bool(mod_name and (mod_name.startswith("_internal.") or mod_name.startswith("scripts._internal.")))
+    return bool(
+        mod_name
+        and (mod_name.startswith("_internal.") or mod_name.startswith("scripts._internal."))
+    )
 
 
 def _resolve_and_parse_internal_subfile(
@@ -187,7 +201,9 @@ def _resolve_and_parse_internal_subfile(
     return (sub_file, sub_tree, sub_content.splitlines(keepends=True)) if sub_tree else None
 
 
-def _collect_kept_symbol_ids(sub_ext: SymbolExtractor, wanted_names: Optional[Set[str]]) -> Tuple[Set[str], Set[str]]:
+def _collect_kept_symbol_ids(
+    sub_ext: SymbolExtractor, wanted_names: Optional[Set[str]]
+) -> Tuple[Set[str], Set[str]]:
     """Seleziona gli ID dei simboli top-level richiesti e i rispettivi discendenti."""
     kept_ids: Set[str] = set()
     kept_top_names: Set[str] = set()
@@ -206,7 +222,9 @@ def _collect_kept_symbol_ids(sub_ext: SymbolExtractor, wanted_names: Optional[Se
     return kept_ids, kept_top_names
 
 
-def _merge_kept_sub_graph(sub_ext: SymbolExtractor, kept_ids: Set[str], ctx: _FacadeCollectCtx) -> None:
+def _merge_kept_sub_graph(
+    sub_ext: SymbolExtractor, kept_ids: Set[str], ctx: _FacadeCollectCtx
+) -> None:
     """Unisce nodi, archi e chiamate filtrati nel grafo aggregato della facade."""
     for nid in kept_ids:
         ctx.nodes.setdefault(nid, sub_ext.graph.nodes[nid])
@@ -229,7 +247,10 @@ def _resolve_importfrom_wanted(
 
 
 def _pending_importfrom_targets(
-    sub_tree: ast.Module, mod_name: str, sub_file: Path, remaining: Optional[Set[str]],
+    sub_tree: ast.Module,
+    mod_name: str,
+    sub_file: Path,
+    remaining: Optional[Set[str]],
 ) -> List[Tuple[str, Set[str]]]:
     """Estrae i re-export ImportFrom verso moduli _internal ancora da risolvere."""
     pending: List[Tuple[str, Set[str]]] = []
@@ -246,14 +267,19 @@ def _pending_importfrom_targets(
 
 
 def _pending_lazy_targets(
-    sub_tree: ast.Module, mod_name: str, sub_file: Path, remaining: Optional[Set[str]],
+    sub_tree: ast.Module,
+    mod_name: str,
+    sub_file: Path,
+    remaining: Optional[Set[str]],
 ) -> List[Tuple[str, Set[str]]]:
     """Estrae gli export lazy verso moduli _internal ancora da risolvere."""
     pending: List[Tuple[str, Set[str]]] = []
     for raw_lazy_mod, lazy_names in group_lazy_exports_by_module(sub_tree).items():
         if raw_lazy_mod.startswith("."):
             stripped = raw_lazy_mod.lstrip(".")
-            tgt_mod = _resolve_relative_module(mod_name, stripped or None, len(raw_lazy_mod) - len(stripped), sub_file)
+            tgt_mod = _resolve_relative_module(
+                mod_name, stripped or None, len(raw_lazy_mod) - len(stripped), sub_file
+            )
         else:
             tgt_mod = raw_lazy_mod
         if not _is_internal_mod_name(tgt_mod):
@@ -290,7 +316,9 @@ def _collect_facade_reexports(tree: ast.Module, ctx: _FacadeCollectCtx) -> None:
     """Raccoglie i simboli re-esportati da _internal.* per uno script facade canonico."""
     for stmt in tree.body:
         if isinstance(stmt, ast.ImportFrom) and _is_internal_mod_name(stmt.module):
-            wanted = None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
+            wanted = (
+                None if any(a.name == "*" for a in stmt.names) else {a.name for a in stmt.names}
+            )
             _collect_from_internal_module(stmt.module or "", wanted, ctx)
     for mod_name, lazy_names in group_lazy_exports_by_module(tree).items():
         if _is_internal_mod_name(mod_name):
@@ -317,7 +345,10 @@ def extract_python_module_symbols(
     scope_calls_map: Dict[str, Set[str]] = {k: set(v) for k, v in extractor.scope_calls.items()}
     dep_stamps: Dict[str, Tuple[int, int, str]] = {}
 
-    is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in ("scripts", "schemas")
+    is_canonical_script = rel_str.startswith("scripts/") or file_path.parent.name in (
+        "scripts",
+        "schemas",
+    )
     if is_canonical_script and isinstance(tree, ast.Module):
         ctx = _FacadeCollectCtx(
             roots=_candidate_scripts_roots(file_path, root_dir, lane_id=lane_id),
@@ -357,8 +388,20 @@ def internal_deps_still_valid(c_entry: Dict[str, Any], cached_at_ns: Optional[in
 
 
 _STAGING_OVERLAY_SUBDIRS: Tuple[str, ...] = (
-    "scripts", "tests", "src", "src_app", "app", "frontend", "backend",
-    "packages", "apps", "prisma", "migrations", "web", "client", "server",
+    "scripts",
+    "tests",
+    "src",
+    "src_app",
+    "app",
+    "frontend",
+    "backend",
+    "packages",
+    "apps",
+    "prisma",
+    "migrations",
+    "web",
+    "client",
+    "server",
 )
 
 
@@ -394,10 +437,17 @@ def _scan_supported_tree(
 ) -> None:
     for dirpath, dirnames, filenames in os.walk(scan_root, topdown=True, followlinks=False):
         dpath = Path(dirpath)
-        dirnames[:] = [d for d in dirnames if d not in excluded_dirs and not is_reparse_entry(dpath / d)]
+        dirnames[:] = [
+            d for d in dirnames if d not in excluded_dirs and not is_reparse_entry(dpath / d)
+        ]
         for fname in filenames:
             _record_supported_file(
-                dpath / fname, rel_base, excluded_dirs, supported_exts, file_map, require_is_file=require_is_file
+                dpath / fname,
+                rel_base,
+                excluded_dirs,
+                supported_exts,
+                file_map,
+                require_is_file=require_is_file,
             )
 
 
@@ -420,12 +470,19 @@ def _apply_staging_overlay_files(cls: type, staging_root: Path, file_map: Dict[s
         sub_dir = staging_root / sub_name
         if sub_dir.is_dir() and not is_reparse_entry(sub_dir):
             _scan_supported_tree(
-                sub_dir, staging_root, non_staging_excluded, cls.SUPPORTED_EXTS, file_map, require_is_file=True
+                sub_dir,
+                staging_root,
+                non_staging_excluded,
+                cls.SUPPORTED_EXTS,
+                file_map,
+                require_is_file=True,
             )
     _apply_deleted_manifest(staging_root, file_map)
 
 
-def _collect_repo_and_staging_files(cls: type, root_dir: Path, lane_id: Optional[str]) -> Dict[str, Path]:
+def _collect_repo_and_staging_files(
+    cls: type, root_dir: Path, lane_id: Optional[str]
+) -> Dict[str, Path]:
     file_map: Dict[str, Path] = {}
     _scan_supported_tree(root_dir, root_dir, cls.EXCLUDED_DIRS, cls.SUPPORTED_EXTS, file_map)
     staging_root, _ = resolve_staging_dir(root_dir, lane_id=lane_id)
@@ -433,7 +490,9 @@ def _collect_repo_and_staging_files(cls: type, root_dir: Path, lane_id: Optional
     return file_map
 
 
-def _load_matching_cached_files(cache_path: Optional[Path], config: RepoMapConfig) -> Dict[str, Any]:
+def _load_matching_cached_files(
+    cache_path: Optional[Path], config: RepoMapConfig
+) -> Dict[str, Any]:
     if cache_path is None:
         return {}
     cached_payload = AtomicCacheManager.load_safe(cache_path)
@@ -519,7 +578,11 @@ def _parse_and_cache_fresh_file(
     internal_deps: List[List[Any]] = []
     if file_path.suffix.lower() == ".py":
         file_nodes, file_edges, raw_sc, internal_deps = extract_python_module_symbols(
-            file_path=file_path, rel_str=rel_str, content=content, root_dir=root_dir, lane_id=config.lane_id
+            file_path=file_path,
+            rel_str=rel_str,
+            content=content,
+            root_dir=root_dir,
+            lane_id=config.lane_id,
         )
         _maybe_add_empty_init_node(rel_str, file_nodes)
     elif config.polyglot:
@@ -579,7 +642,12 @@ def generate_repo_map_impl(
 
     if cache_path is not None:
         AtomicCacheManager.save_atomic(
-            {"version": CACHE_SCHEMA_VERSION, "polyglot": bool(config.polyglot), "files": new_cached_files}, cache_path
+            {
+                "version": CACHE_SCHEMA_VERSION,
+                "polyglot": bool(config.polyglot),
+                "files": new_cached_files,
+            },
+            cache_path,
         )
 
     focal_ids = _compute_focal_ids(master_graph, config.focal_files)
@@ -627,9 +695,7 @@ class RepoMapGenerator:
         link_cross_module_edges_impl(graph)
 
     @classmethod
-    def _link_cross_file_calls(
-        cls, graph: SymbolGraph, scope_calls: Dict[str, Set[str]]
-    ) -> None:
+    def _link_cross_file_calls(cls, graph: SymbolGraph, scope_calls: Dict[str, Set[str]]) -> None:
         """Collega nella Passata 2 gli archi CALL verso simboli definiti nel progetto."""
         link_cross_file_calls_impl(graph, scope_calls)
 

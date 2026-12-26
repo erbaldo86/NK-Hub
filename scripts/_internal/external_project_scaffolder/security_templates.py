@@ -10,7 +10,7 @@ __all__ = ["build_idor_scaffold_files"]
 
 _VALID_ISOLATIONS: Tuple[str, ...] = ("multi_user_rbac", "multi_tenant", "single_user_local")
 
-_PY_GUARD_TEMPLATE = '''"""Guardia RBAC / Multi-Tenant reale con token HMAC-SHA256, SQLite WAL e FastAPI."""
+_PY_GUARD_TEMPLATE = '''"""Guardia RBAC / Multi-Tenant con HMAC-SHA256, SQLite WAL e FastAPI."""
 
 from __future__ import annotations
 
@@ -70,8 +70,11 @@ def mint_access_token(
         "role": (role or "member").strip() or "member",
         "exp": int(time.time()) + max(1, int(ttl_seconds)),
     }
-    payload_b64 = _b64url_encode(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    sig_hex = hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    payload_json = json.dumps(claims, separators=(",", ":"), sort_keys=True)
+    payload_b64 = _b64url_encode(payload_json.encode("utf-8"))
+    sig_hex = hmac.new(
+        secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
+    ).hexdigest()
     return f"{payload_b64}.{sig_hex}"
 
 
@@ -79,7 +82,9 @@ def verify_access_token(token: str, *, secret: str) -> AuthContext:
     payload_b64, sep, sig_hex = (token or "").strip().partition(".")
     if not sep or not payload_b64 or not sig_hex or not (secret or "").strip():
         raise HTTPException(status_code=401, detail="authentication_required")
-    expected_sig = hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(
+        secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
+    ).hexdigest()
     if not hmac.compare_digest(expected_sig, sig_hex):
         raise HTTPException(status_code=401, detail="authentication_required")
     try:
@@ -110,14 +115,18 @@ def open_wal_db(db_path: Union[str, Path]) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS resources ("
-        "id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, tenant_id TEXT NOT NULL, title TEXT NOT NULL)"
+        "id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, "
+        "tenant_id TEXT NOT NULL, title TEXT NOT NULL)"
     )
     conn.commit()
     return conn
 
 
 def assert_resource_access(
-    actor: Optional[AuthContext], owner_id: str, tenant_id: str, isolation_mode: str = "multi_user_rbac",
+    actor: Optional[AuthContext],
+    owner_id: str,
+    tenant_id: str,
+    isolation_mode: str = "multi_user_rbac",
 ) -> None:
     if isolation_mode not in _VALID_ISOLATION_MODES:
         raise ValueError(f"Invalid isolation_mode: {isolation_mode!r}")
@@ -130,11 +139,18 @@ def assert_resource_access(
 
 
 def create_guarded_app(
-    db_path: Union[str, Path], *, isolation_mode: str = "__ISOLATION__", auth_secret: Optional[str] = None,
+    db_path: Union[str, Path],
+    *,
+    isolation_mode: str = "__ISOLATION__",
+    auth_secret: Optional[str] = None,
 ) -> FastAPI:
     if isolation_mode not in _VALID_ISOLATION_MODES:
         raise ValueError(f"Invalid isolation_mode: {isolation_mode!r}")
-    eff_secret = (auth_secret or "").strip() or os.environ.get("NK_AUTH_SECRET", "").strip() or secrets.token_hex(32)
+    eff_secret = (
+        (auth_secret or "").strip()
+        or os.environ.get("NK_AUTH_SECRET", "").strip()
+        or secrets.token_hex(32)
+    )
     app = FastAPI(title="NK IDOR Guard")
     app.state.auth_secret = eff_secret
     with closing(open_wal_db(db_path)):
@@ -149,31 +165,50 @@ def create_guarded_app(
     @app.get("/items/{item_id}")
     def read_item(item_id: str, actor: AuthContext = Depends(_require_actor)):
         with closing(_connect_db(db_path)) as conn:
-            row = conn.execute("SELECT id, owner_id, tenant_id, title FROM resources WHERE id = ?", (item_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id, owner_id, tenant_id, title FROM resources WHERE id = ?",
+                (item_id,),
+            ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="item_not_found")
-        assert_resource_access(actor, row["owner_id"], row["tenant_id"], isolation_mode=isolation_mode)
+        assert_resource_access(
+            actor, row["owner_id"], row["tenant_id"], isolation_mode=isolation_mode
+        )
         return dict(row)
 
     @app.put("/items/{item_id}")
-    def update_item(item_id: str, body: ResourceUpdateBody, actor: AuthContext = Depends(_require_actor)):
+    def update_item(
+        item_id: str,
+        body: ResourceUpdateBody,
+        actor: AuthContext = Depends(_require_actor),
+    ):
         with closing(_connect_db(db_path)) as conn:
-            row = conn.execute("SELECT id, owner_id, tenant_id, title FROM resources WHERE id = ?", (item_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id, owner_id, tenant_id, title FROM resources WHERE id = ?",
+                (item_id,),
+            ).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail="item_not_found")
-            assert_resource_access(actor, row["owner_id"], row["tenant_id"], isolation_mode=isolation_mode)
+            assert_resource_access(
+                actor, row["owner_id"], row["tenant_id"], isolation_mode=isolation_mode
+            )
             new_title = body.title.strip() or row["title"]
             if isolation_mode == "multi_tenant":
-                conn.execute("UPDATE resources SET title = ? WHERE id = ? AND tenant_id = ?", (new_title, item_id, row["tenant_id"]))
+                conn.execute(
+                    "UPDATE resources SET title = ? WHERE id = ? AND tenant_id = ?",
+                    (new_title, item_id, row["tenant_id"]),
+                )
             else:
-                conn.execute("UPDATE resources SET title = ? WHERE id = ?", (new_title, item_id))
+                conn.execute(
+                    "UPDATE resources SET title = ? WHERE id = ?", (new_title, item_id)
+                )
             conn.commit()
         return {"id": item_id, "title": new_title}
 
     return app
 '''
 
-_PY_IDOR_TEST_TEMPLATE = '''"""Test reale zero-mock di isolamento IDOR multi-utente / multi-tenant (HMAC Bearer + SQLite WAL + FastAPI)."""
+_PY_IDOR_TEST_TEMPLATE = '''"""Test zero-mock IDOR (HMAC Bearer + SQLite WAL + FastAPI)."""
 
 from __future__ import annotations
 
@@ -197,23 +232,40 @@ def test_idor_isolation_enforced(tmp_path: Path) -> None:
     db_path = tmp_path / "idor_wal.sqlite3"
     secret = secrets.token_hex(24)
     with closing(open_wal_db(db_path)) as conn:
-        conn.execute("INSERT INTO resources (id, owner_id, tenant_id, title) VALUES ('doc-1', 'user-a', 'tenant-1', 'Privato A')")
+        conn.execute(
+            "INSERT INTO resources (id, owner_id, tenant_id, title) "
+            "VALUES ('doc-1', 'user-a', 'tenant-1', 'Privato A')"
+        )
         conn.commit()
-    client = TestClient(create_guarded_app(db_path, isolation_mode="__ISOLATION__", auth_secret=secret))
+    app = create_guarded_app(
+        db_path, isolation_mode="__ISOLATION__", auth_secret=secret
+    )
+    client = TestClient(app)
 
     assert client.get("/items/doc-1").status_code == 401
     assert client.get("/items/missing-id").status_code == 401
-    assert client.get("/items/doc-1", headers={"X-User-Id": "user-a", "X-Tenant-Id": "tenant-1", "X-Role": "admin"}).status_code == 401
-    assert client.get("/items/doc-1", headers={"Authorization": "Bearer forged.token"}).status_code == 401
+    spoof_hdr = {
+        "X-User-Id": "user-a",
+        "X-Tenant-Id": "tenant-1",
+        "X-Role": "admin",
+    }
+    assert client.get("/items/doc-1", headers=spoof_hdr).status_code == 401
+    bad_hdr = {"Authorization": "Bearer forged.token"}
+    assert client.get("/items/doc-1", headers=bad_hdr).status_code == 401
 
     tok_b = mint_access_token("user-b", "tenant-1", secret=secret)
-    tok_cross_adm = mint_access_token("user-a", "tenant-2", role="admin", secret=secret)
+    tok_cross_adm = mint_access_token(
+        "user-a", "tenant-2", role="admin", secret=secret
+    )
     tok_a = mint_access_token("user-a", "tenant-1", secret=secret)
 
-    assert client.get("/items/doc-1", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 403
-    assert client.put("/items/doc-1", json={"title": "Tampered"}, headers={"Authorization": f"Bearer {tok_b}"}).status_code == 403
+    hdr_b = {"Authorization": f"Bearer {tok_b}"}
+    assert client.get("/items/doc-1", headers=hdr_b).status_code == 403
+    put_res = client.put("/items/doc-1", json={"title": "Tampered"}, headers=hdr_b)
+    assert put_res.status_code == 403
     expected_cross = 200 if "__ISOLATION__" != "multi_tenant" else 403
-    assert client.get("/items/doc-1", headers={"Authorization": f"Bearer {tok_cross_adm}"}).status_code == expected_cross
+    hdr_cross = {"Authorization": f"Bearer {tok_cross_adm}"}
+    assert client.get("/items/doc-1", headers=hdr_cross).status_code == expected_cross
 
     ok_res = client.get("/items/doc-1", headers={"Authorization": f"Bearer {tok_a}"})
     assert ok_res.status_code == 200 and ok_res.json()["title"] == "Privato A"
@@ -222,7 +274,7 @@ def test_idor_isolation_enforced(tmp_path: Path) -> None:
         assert row["title"] == "Privato A"
 '''
 
-_TS_GUARD_TEMPLATE = '''export interface AuthContext {
+_TS_GUARD_TEMPLATE = """export interface AuthContext {
   userId: string;
   tenantId: string;
   role?: "member" | "admin";
@@ -253,9 +305,9 @@ export function assertResourceAccess(
     throw new AccessError(403, "cross_user_idor_forbidden");
   }
 }
-'''
+"""
 
-_TS_IDOR_TEST_TEMPLATE = '''import { describe, expect, it } from "vitest";
+_TS_IDOR_TEST_TEMPLATE = """import { describe, expect, it } from "vitest";
 import { AccessError, assertResourceAccess } from "../src/auth/accessGuard";
 
 // @nk-trace R-SEC-IDOR
@@ -275,19 +327,30 @@ describe("IDOR isolation guard", () => {
       expect((err as AccessError).status).toBe(403);
     }
     try {
-      assertResourceAccess({ userId: "u1", tenantId: "t2", role: "admin" }, "u1", "t1", "multi_tenant");
+      assertResourceAccess(
+        { userId: "u1", tenantId: "t2", role: "admin" },
+        "u1",
+        "t1",
+        "multi_tenant",
+      );
       throw new Error("expected 403");
     } catch (err) {
       expect((err as AccessError).status).toBe(403);
     }
-    expect(() => assertResourceAccess({ userId: "u1", tenantId: "t1" }, "u1", "t1")).not.toThrow();
+    expect(() =>
+      assertResourceAccess({ userId: "u1", tenantId: "t1" }, "u1", "t1"),
+    ).not.toThrow();
   });
 });
-'''
+"""
 
 
-def build_idor_scaffold_files(template: str, data_isolation: str = "multi_user_rbac") -> Dict[str, str]:
-    """Genera file auth/IDOR opt-in per python, fullstack o node-ts senza alterare i baseline di default."""
+def build_idor_scaffold_files(
+    template: str, data_isolation: str = "multi_user_rbac"
+) -> Dict[str, str]:
+    """Genera file auth/IDOR opt-in per python, fullstack o node-ts senza alterare i baseline di
+    default.
+    """
     if template not in _VALID_TEMPLATES:
         raise ValueError(f"Template non valido: '{template}'. Attesi: {_VALID_TEMPLATES}")
     raw_iso = str(data_isolation or "multi_user_rbac").strip() or "multi_user_rbac"
@@ -304,5 +367,7 @@ def build_idor_scaffold_files(template: str, data_isolation: str = "multi_user_r
     return {
         f"{prefix}src/auth/__init__.py": '"""Package isolamento e controllo accessi IDOR."""\n',
         f"{prefix}src/auth/access_guard.py": _PY_GUARD_TEMPLATE.replace("__ISOLATION__", raw_iso),
-        f"{prefix}tests/test_idor_isolation.py": _PY_IDOR_TEST_TEMPLATE.replace("__IMPORT_MOD__", "src.auth.access_guard").replace("__ISOLATION__", raw_iso),
+        f"{prefix}tests/test_idor_isolation.py": _PY_IDOR_TEST_TEMPLATE.replace(
+            "__IMPORT_MOD__", "src.auth.access_guard"
+        ).replace("__ISOLATION__", raw_iso),
     }

@@ -16,14 +16,26 @@ from _internal.ast_guard_validator.signature_collector import (
 )
 
 MODULE_DUNDERS: Set[str] = {
-    "__name__", "__doc__", "__file__", "__package__", "__loader__",
-    "__spec__", "__annotations__", "__builtins__", "__cached__",
+    "__name__",
+    "__doc__",
+    "__file__",
+    "__package__",
+    "__loader__",
+    "__spec__",
+    "__annotations__",
+    "__builtins__",
+    "__cached__",
 }
 
 
 def push_scope_frames(
-    checker: Any, local_scope: Set[str], is_class: bool = False, all_bindings: Optional[Set[str]] = None,
-    future_locals: Optional[Set[str]] = None, global_decls: Optional[Set[str]] = None, nonlocal_decls: Optional[Set[str]] = None,
+    checker: Any,
+    local_scope: Set[str],
+    is_class: bool = False,
+    all_bindings: Optional[Set[str]] = None,
+    future_locals: Optional[Set[str]] = None,
+    global_decls: Optional[Set[str]] = None,
+    nonlocal_decls: Optional[Set[str]] = None,
 ) -> None:
     """Aggiunge un frame completo allo stack scope di ScopeIntegrityChecker."""
     checker.scope_stack.append(local_scope)
@@ -63,14 +75,20 @@ def bind_name_with_shared_decls(checker: Any, name: str) -> None:
         for idx in range(len(checker.scope_stack) - 2, 0, -1):
             if checker.scope_is_class[idx]:
                 continue
-            if name in checker.scope_all_bindings[idx] or name in checker.scope_stack[idx] or idx == 1:
+            if (
+                name in checker.scope_all_bindings[idx]
+                or name in checker.scope_stack[idx]
+                or idx == 1
+            ):
                 checker.scope_stack[idx].add(name)
                 checker.deleted_stack[idx].discard(name)
                 checker.scope_future_locals[idx].discard(name)
                 break
 
 
-def visit_func_annotations_impl(checker: Any, node: ast.FunctionDef | ast.AsyncFunctionDef, type_params: Set[str]) -> None:
+def visit_func_annotations_impl(
+    checker: Any, node: ast.FunctionDef | ast.AsyncFunctionDef, type_params: Set[str]
+) -> None:
     """Visita le annotazioni di parametri e ritorno se __future__.annotations non e attivo."""
     if checker._has_future_annotations:
         return
@@ -95,27 +113,51 @@ def stmts_terminate(stmts: Sequence[ast.stmt]) -> bool:
     for stmt in stmts:
         if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
             return True
-        if isinstance(stmt, ast.If) and stmt.orelse and stmts_terminate(stmt.body) and stmts_terminate(stmt.orelse):
+        if (
+            isinstance(stmt, ast.If)
+            and stmt.orelse
+            and stmts_terminate(stmt.body)
+            and stmts_terminate(stmt.orelse)
+        ):
             return True
         if type(stmt).__name__ in ("Try", "TryStar"):
             handlers, finalbody = getattr(stmt, "handlers", ()), getattr(stmt, "finalbody", ())
             if finalbody and stmts_terminate(finalbody):
                 return True
-            if (stmts_terminate(getattr(stmt, "body", ())) or stmts_terminate(getattr(stmt, "orelse", ()))) and handlers and all(stmts_terminate(h.body) for h in handlers):
+            if (
+                (
+                    stmts_terminate(getattr(stmt, "body", ()))
+                    or stmts_terminate(getattr(stmt, "orelse", ()))
+                )
+                and handlers
+                and all(stmts_terminate(h.body) for h in handlers)
+            ):
                 return True
     return False
 
 
 def _snapshot_scope_frames(checker: Any) -> Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]:
-    return [set(s) for s in checker.scope_stack], [set(d) for d in checker.deleted_stack], [set(f) for f in checker.scope_future_locals]
+    return (
+        [set(s) for s in checker.scope_stack],
+        [set(d) for d in checker.deleted_stack],
+        [set(f) for f in checker.scope_future_locals],
+    )
 
 
-def _restore_scope_frames(checker: Any, snap: Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]) -> None:
+def _restore_scope_frames(
+    checker: Any, snap: Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]
+) -> None:
     scopes, deleted, futures = snap
-    checker.scope_stack, checker.deleted_stack, checker.scope_future_locals = [set(s) for s in scopes], [set(d) for d in deleted], [set(f) for f in futures]
+    checker.scope_stack, checker.deleted_stack, checker.scope_future_locals = (
+        [set(s) for s in scopes],
+        [set(d) for d in deleted],
+        [set(f) for f in futures],
+    )
 
 
-def _merge_scope_snapshots(checker: Any, snaps: Sequence[Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]]) -> None:
+def _merge_scope_snapshots(
+    checker: Any, snaps: Sequence[Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]]
+) -> None:
     if not snaps:
         return
     depth = min(len(s[0]) for s in snaps)
@@ -140,7 +182,10 @@ def visit_if_with_branch_merge(checker: Any, node: ast.If) -> None:
     _restore_scope_frames(checker, pre_snap)
     for stmt in node.orelse:
         checker.visit(stmt)
-    else_snap, else_term = _snapshot_scope_frames(checker), (stmts_terminate(node.orelse) if node.orelse else False)
+    else_snap, else_term = (
+        _snapshot_scope_frames(checker),
+        (stmts_terminate(node.orelse) if node.orelse else False),
+    )
     if body_term and not else_term:
         _restore_scope_frames(checker, else_snap)
         return
@@ -158,7 +203,9 @@ def _is_unguarded_wildcard_case(case: Any) -> bool:
 
 
 def _visit_match_case_branch(
-    checker: Any, case: Any, pre_snap: Tuple[List[Set[str]], List[Set[str]], List[Set[str]]],
+    checker: Any,
+    case: Any,
+    pre_snap: Tuple[List[Set[str]], List[Set[str]], List[Set[str]]],
 ) -> Tuple[Optional[Tuple[List[Set[str]], List[Set[str]], List[Set[str]]]], bool]:
     _restore_scope_frames(checker, pre_snap)
     pattern_bindings: Set[str] = set()
@@ -184,7 +231,9 @@ def _visit_match_cases_isolated(checker: Any, node: Any) -> None:
         has_catchall = has_catchall or is_catchall
     if not has_catchall:
         live_snaps.append(pre_snap)
-    _merge_scope_snapshots(checker, live_snaps) if live_snaps else _restore_scope_frames(checker, pre_snap)
+    _merge_scope_snapshots(checker, live_snaps) if live_snaps else _restore_scope_frames(
+        checker, pre_snap
+    )
 
 
 def visit_match_impl(checker: Any, node: Any) -> None:
@@ -218,7 +267,9 @@ def visit_type_alias_impl(checker: Any, node: Any) -> None:
         checker.visit(node.value)
 
 
-def visit_comprehension_common_impl(checker: Any, generators: List[ast.comprehension], visit_elts_fn: Any) -> None:
+def visit_comprehension_common_impl(
+    checker: Any, generators: List[ast.comprehension], visit_elts_fn: Any
+) -> None:
     """Gestisce lo scope isolato di comprehension e generator expression."""
     if generators:
         checker.visit(generators[0].iter)
@@ -251,7 +302,11 @@ def visit_named_expr_impl(checker: Any, node: ast.NamedExpr) -> None:
         checker.deleted_stack[target_idx].discard(name)
         if target_idx < len(checker.scope_future_locals):
             checker.scope_future_locals[target_idx].discard(name)
-        if checker.scope_global_decls and target_idx < len(checker.scope_global_decls) and name in checker.scope_global_decls[target_idx]:
+        if (
+            checker.scope_global_decls
+            and target_idx < len(checker.scope_global_decls)
+            and name in checker.scope_global_decls[target_idx]
+        ):
             checker.scope_stack[0].add(name)
             checker.deleted_stack[0].discard(name)
             checker.scope_all_bindings[0].add(name)
@@ -299,6 +354,8 @@ def _visit_class_bases_with_type_params(checker: Any, node: ast.ClassDef) -> Set
         if type_param_names:
             checker._pop_scope()
     return type_param_names
+
+
 class ScopeIntegrityChecker(ast.NodeVisitor):
     """Verifica che ogni variabile in lettura sia definita, non cancellata e non UnboundLocal."""
 
@@ -387,13 +444,34 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
             self._visit_and_bind_target(node.target)
 
     def _record_undef(self, sym: str, node: ast.AST, message: str) -> None:
-        self.violations.append(GuardViolation(violation_type=ViolationType.UNDEFINED_NAME, symbol_name=sym, line_number=node.lineno, column=node.col_offset, message=message))
+        self.violations.append(
+            GuardViolation(
+                violation_type=ViolationType.UNDEFINED_NAME,
+                symbol_name=sym,
+                line_number=node.lineno,
+                column=node.col_offset,
+                message=message,
+            )
+        )
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         if isinstance(node.target, ast.Name):
-            is_future = bool(self.scope_future_locals and node.target.id in self.scope_future_locals[-1])
-            if node.target.id in self.deleted_stack[-1] or is_future or node.target.id not in self._current_visible_names():
-                self._record_undef(node.target.id, node, f"Undefined or deleted name '{node.target.id}' referenced in augmented assignment.")
+            is_future = bool(
+                self.scope_future_locals and node.target.id in self.scope_future_locals[-1]
+            )
+            if (
+                node.target.id in self.deleted_stack[-1]
+                or is_future
+                or node.target.id not in self._current_visible_names()
+            ):
+                self._record_undef(
+                    node.target.id,
+                    node,
+                    (
+                        f"Undefined or deleted name '{node.target.id}' "
+                        "referenced in augmented assignment."
+                    ),
+                )
         else:
             self.visit(node.target)
         self.visit(node.value)
@@ -430,20 +508,45 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
         _visit_except_handler_impl(self, node)
 
     def _push_scope(
-        self, local_scope: Set[str], is_class: bool = False, all_bindings: Set[str] | None = None,
-        future_locals: Set[str] | None = None, global_decls: Set[str] | None = None, nonlocal_decls: Set[str] | None = None,
+        self,
+        local_scope: Set[str],
+        is_class: bool = False,
+        all_bindings: Set[str] | None = None,
+        future_locals: Set[str] | None = None,
+        global_decls: Set[str] | None = None,
+        nonlocal_decls: Set[str] | None = None,
     ) -> None:
-        push_scope_frames(self, local_scope, is_class=is_class, all_bindings=all_bindings, future_locals=future_locals, global_decls=global_decls, nonlocal_decls=nonlocal_decls)
+        push_scope_frames(
+            self,
+            local_scope,
+            is_class=is_class,
+            all_bindings=all_bindings,
+            future_locals=future_locals,
+            global_decls=global_decls,
+            nonlocal_decls=nonlocal_decls,
+        )
 
     def _pop_scope(self) -> None:
-        for st in (self.scope_nonlocal_decls, self.scope_global_decls, self.scope_future_locals, self.scope_all_bindings, self.scope_is_class, self.deleted_stack, self.scope_stack):
+        for st in (
+            self.scope_nonlocal_decls,
+            self.scope_global_decls,
+            self.scope_future_locals,
+            self.scope_all_bindings,
+            self.scope_is_class,
+            self.deleted_stack,
+            self.scope_stack,
+        ):
             st.pop()
 
     def _collect_signature_params(self, args: ast.arguments, scope: Set[str]) -> None:
-        scope.update(arg.arg for arg in getattr(args, "posonlyargs", []) + args.args + args.kwonlyargs)
+        scope.update(
+            arg.arg for arg in getattr(args, "posonlyargs", []) + args.args + args.kwonlyargs
+        )
         scope.update(va.arg for va in (args.vararg, args.kwarg) if va)
 
-    def _visit_func_annotations(self, node: ast.FunctionDef | ast.AsyncFunctionDef, type_params: Set[str]) -> None:
+    def _visit_func_annotations(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef, type_params: Set[str]
+    ) -> None:
         visit_func_annotations_impl(self, node, type_params)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
@@ -464,8 +567,12 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
         type_param_names = _visit_class_bases_with_type_params(self, node)
         self._bind_name_in_current_scope(node.name)
         g_decls, nl_decls = set(), set()
-        collect_func_local_bindings(list(node.body), set(), declared_globals=g_decls, declared_nonlocals=nl_decls)
-        self._push_scope(set(type_param_names), is_class=True, global_decls=g_decls, nonlocal_decls=nl_decls)
+        collect_func_local_bindings(
+            list(node.body), set(), declared_globals=g_decls, declared_nonlocals=nl_decls
+        )
+        self._push_scope(
+            set(type_param_names), is_class=True, global_decls=g_decls, nonlocal_decls=nl_decls
+        )
         try:
             for child in node.body:
                 self.visit(child)
@@ -479,17 +586,43 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
         self._process_func(node)
 
     def _process_func(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        for expr in (*node.decorator_list, *(d for d in (*node.args.defaults, *getattr(node.args, "kw_defaults", [])) if d is not None)):
+        for expr in (
+            *node.decorator_list,
+            *(
+                d
+                for d in (*node.args.defaults, *getattr(node.args, "kw_defaults", []))
+                if d is not None
+            ),
+        ):
             self.visit(expr)
-        type_param_names = {tp.name for tp in getattr(node, "type_params", []) if hasattr(tp, "name")}
+        type_param_names = {
+            tp.name for tp in getattr(node, "type_params", []) if hasattr(tp, "name")
+        }
         self._visit_func_annotations(node, type_param_names)
         self._bind_name_in_current_scope(node.name)
         local_scope = set(type_param_names)
         self._collect_signature_params(node.args, local_scope)
-        all_func_bindings, declared_shared, g_decls, nl_decls = set(local_scope), set(), set(), set()
-        collect_func_local_bindings(node.body, all_func_bindings, declared_shared, declared_globals=g_decls, declared_nonlocals=nl_decls)
+        all_func_bindings, declared_shared, g_decls, nl_decls = (
+            set(local_scope),
+            set(),
+            set(),
+            set(),
+        )
+        collect_func_local_bindings(
+            node.body,
+            all_func_bindings,
+            declared_shared,
+            declared_globals=g_decls,
+            declared_nonlocals=nl_decls,
+        )
         local_scope.update(declared_shared)
-        self._push_scope(local_scope, all_bindings=all_func_bindings, future_locals=all_func_bindings - local_scope, global_decls=g_decls, nonlocal_decls=nl_decls)
+        self._push_scope(
+            local_scope,
+            all_bindings=all_func_bindings,
+            future_locals=all_func_bindings - local_scope,
+            global_decls=g_decls,
+            nonlocal_decls=nl_decls,
+        )
         try:
             for child in node.body:
                 self.visit(child)
@@ -526,7 +659,9 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
     def visit_TypeAlias(self, node: Any) -> None:
         visit_type_alias_impl(self, node)
 
-    def _visit_comprehension_common(self, generators: List[ast.comprehension], visit_elts_fn: Any) -> None:
+    def _visit_comprehension_common(
+        self, generators: List[ast.comprehension], visit_elts_fn: Any
+    ) -> None:
         visit_comprehension_common_impl(self, generators, visit_elts_fn)
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
@@ -539,7 +674,9 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
         self._visit_comprehension_common(node.generators, lambda: self.visit(node.elt))
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
-        self._visit_comprehension_common(node.generators, lambda: (self.visit(node.key), self.visit(node.value)))
+        self._visit_comprehension_common(
+            node.generators, lambda: (self.visit(node.key), self.visit(node.value))
+        )
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         visit_named_expr_impl(self, node)
@@ -547,9 +684,21 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, ast.Load):
             if self.deleted_stack and node.id in self.deleted_stack[-1]:
-                self._record_undef(node.id, node, f"Variable '{node.id}' referenced after 'del {node.id}' without re-binding.")
+                self._record_undef(
+                    node.id,
+                    node,
+                    f"Variable '{node.id}' referenced after 'del {node.id}' without re-binding.",
+                )
             elif self.scope_future_locals and node.id in self.scope_future_locals[-1]:
-                self._record_undef(node.id, node, f"Local variable '{node.id}' referenced before assignment (UnboundLocalError).")
+                self._record_undef(
+                    node.id,
+                    node,
+                    f"Local variable '{node.id}' referenced before assignment (UnboundLocalError).",
+                )
             elif node.id not in self._current_visible_names():
-                self._record_undef(node.id, node, f"Undefined name '{node.id}' referenced without import or local binding.")
+                self._record_undef(
+                    node.id,
+                    node,
+                    f"Undefined name '{node.id}' referenced without import or local binding.",
+                )
         self.generic_visit(node)

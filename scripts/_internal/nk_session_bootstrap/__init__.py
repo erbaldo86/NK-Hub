@@ -39,7 +39,9 @@ def is_cache_entry_valid(
     """Verifica workspace, TTL 900s, root_mtime e staging_mtime senza mutare il record."""
     from . import constants as _consts
 
-    fast_ttl = float(_consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS))
+    fast_ttl = float(
+        _consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS)
+    )
     cached_ws = data.get("workspace_root")
     if cached_ws is not None and cached_ws != ws_key:
         return False
@@ -55,7 +57,9 @@ def is_cache_entry_valid(
 def _load_disk_fast_cache(
     self_obj: Any, ws_key: str, mem_key: str, now_ts: float
 ) -> Optional[Dict[str, Any]]:
-    """Legge la cache veloce da state_file canonico evitando stat/read ridondanti su fast_cache_file."""
+    """
+    Legge la cache veloce da state_file canonico evitando stat/read ridondanti su fast_cache_file.
+    """
     for candidate in (self_obj.state_file, self_obj.fast_cache_file):
         try:
             raw_text = candidate.read_text(encoding="utf-8")
@@ -81,7 +85,9 @@ def _load_disk_fast_cache(
 
 
 def _is_disk_cache_newer(self_obj: Any, mem_entry: Dict[str, Any]) -> bool:
-    """Verifica su state_file canonico (e fallback legacy fast_cache_file) se il disco e piu recente."""
+    """
+    Verifica su state_file canonico (e fallback legacy fast_cache_file) se il disco e piu recente.
+    """
     mem_ts = _finite_num(mem_entry.get("timestamp_epoch"))
     for disk_cand in (self_obj.state_file, self_obj.fast_cache_file):
         try:
@@ -147,7 +153,9 @@ def _verify_tp_delta_window(
     low_app = appended.lower()
     if any(trig.encode("utf-8") in low_app for trig in triggers):
         return False
-    return not any(_consts.extract_user_prompt_from_line(ln) is not None for ln in appended.splitlines())
+    return not any(
+        _consts.extract_user_prompt_from_line(ln) is not None for ln in appended.splitlines()
+    )
 
 
 def _prompt_matches_cache(self_obj: Any, cached: Dict[str, Any], strip_fn: Any) -> bool:
@@ -157,7 +165,9 @@ def _prompt_matches_cache(self_obj: Any, cached: Dict[str, Any], strip_fn: Any) 
     norm_explicit = strip_fn(str(self_obj.explicit_prompt)).strip() or None
     raw_cached_p = cached.get("latest_user_prompt", cached.get("cached_latest_user_prompt"))
     norm_cached_p = (
-        str(raw_cached_p).strip() if isinstance(raw_cached_p, str) and raw_cached_p.strip() else None
+        str(raw_cached_p).strip()
+        if isinstance(raw_cached_p, str) and raw_cached_p.strip()
+        else None
     )
     return norm_explicit == norm_cached_p
 
@@ -199,10 +209,20 @@ def can_fast_pass(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> boo
     try:
         from . import constants as _consts
 
-        fast_ttl = float(_consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS))
-        state_ttl = float(_consts._get_facade_attr("STATE_CACHE_TTL_SECONDS", _consts.STATE_CACHE_TTL_SECONDS))
-        tp_max_age = float(_consts._get_facade_attr("TRANSCRIPT_MAX_AGE_SECONDS", _consts.TRANSCRIPT_MAX_AGE_SECONDS))
-        tail_limit = int(_consts._get_facade_attr("TAIL_READ_BYTES_LIMIT", _consts.TAIL_READ_BYTES_LIMIT))
+        fast_ttl = float(
+            _consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS)
+        )
+        state_ttl = float(
+            _consts._get_facade_attr("STATE_CACHE_TTL_SECONDS", _consts.STATE_CACHE_TTL_SECONDS)
+        )
+        tp_max_age = float(
+            _consts._get_facade_attr(
+                "TRANSCRIPT_MAX_AGE_SECONDS", _consts.TRANSCRIPT_MAX_AGE_SECONDS
+            )
+        )
+        tail_limit = int(
+            _consts._get_facade_attr("TAIL_READ_BYTES_LIMIT", _consts.TAIL_READ_BYTES_LIMIT)
+        )
 
         now = time.time()
         cached_time = _finite_num(cached.get("timestamp_epoch")) or 0.0
@@ -236,12 +256,16 @@ def save_state(self_obj: Any, report: Dict[str, Any]) -> None:
         report_to_save["root_mtime"] = self_obj._last_root_mtime
         report_to_save["staging_mtime"] = self_obj._get_staging_mtime()
         report_to_save["root_hygiene_violations"] = list(self_obj._last_root_violations)
-        report_to_save["root_hygiene"] = copy.deepcopy(report.get("checks", {}).get("project_isolation", {}))
+        report_to_save["root_hygiene"] = copy.deepcopy(
+            report.get("checks", {}).get("project_isolation", {})
+        )
         report_to_save["cached_latest_user_prompt"] = self_obj._last_detected_user_prompt
         report_to_save["latest_user_prompt"] = self_obj._last_detected_user_prompt
         report_to_save["explicit_prompt_used"] = self_obj.explicit_prompt is not None
 
-        staging_baseline = self_obj.workspace_root / ".staging" / "nk_tracking" / "quality_baseline.json"
+        staging_baseline = (
+            self_obj.workspace_root / ".staging" / "nk_tracking" / "quality_baseline.json"
+        )
         prod_baseline = self_obj.workspace_root / "nk_tracking" / "quality_baseline.json"
         for b_cand in (staging_baseline, prod_baseline):
             try:
@@ -294,7 +318,9 @@ def cleanup_orphan_root_temp_files(self_obj: Any, ttl_seconds: float = 60.0) -> 
     repo_root = Path(getattr(self_obj, "repo_root", self_obj.workspace_root)).resolve()
     if has_scoped_active_wal([repo_root]):
         return 0
-    acq_fn = getattr(self_obj, "_try_acquire_2pc_mutex_nonblocking", try_acquire_2pc_mutex_nonblocking)
+    acq_fn = getattr(
+        self_obj, "_try_acquire_2pc_mutex_nonblocking", try_acquire_2pc_mutex_nonblocking
+    )
     rel_fn = getattr(self_obj, "_release_2pc_mutex", release_2pc_mutex)
     mutex_handle = acq_fn(repo_root)
     if mutex_handle is None or not is_win32_handle_valid(mutex_handle):
@@ -399,9 +425,18 @@ def get_root_mtime(self_obj: Any) -> float:
             continue
 
     extra_cands = (
-        (self_obj.workspace_root, self_obj.workspace_root / "scripts", self_obj.workspace_root / ".agents")
+        (
+            self_obj.workspace_root,
+            self_obj.workspace_root / "scripts",
+            self_obj.workspace_root / ".agents",
+        )
         if is_hub
-        else (self_obj.workspace_root, self_obj.workspace_root / "scripts", self_obj.workspace_root / ".agents", self_obj.workspace_root / "src_app")
+        else (
+            self_obj.workspace_root,
+            self_obj.workspace_root / "scripts",
+            self_obj.workspace_root / ".agents",
+            self_obj.workspace_root / "src_app",
+        )
     )
     for path_cand in extra_cands:
         try:
@@ -425,7 +460,8 @@ def has_root_file_pollution_quick(self_obj: Any, is_hub_root: bool) -> bool:
     try:
         with os.scandir(self_obj.workspace_root) as it:
             return any(
-                entry.is_file(follow_symlinks=False) and _is_root_stray_file(entry.name, is_hub_root)
+                entry.is_file(follow_symlinks=False)
+                and _is_root_stray_file(entry.name, is_hub_root)
                 for entry in it
             )
     except OSError:
@@ -433,7 +469,11 @@ def has_root_file_pollution_quick(self_obj: Any, is_hub_root: bool) -> bool:
 
 
 def _cached_root_hygiene_result(
-    self_obj: Any, cached: Optional[Dict[str, Any]], curr_mtime: float, fast_ttl: float, staging_dirty: bool
+    self_obj: Any,
+    cached: Optional[Dict[str, Any]],
+    curr_mtime: float,
+    fast_ttl: float,
+    staging_dirty: bool,
 ) -> Optional[Dict[str, Any]]:
     if cached is None:
         cached = self_obj._load_fast_cache()
@@ -448,10 +488,14 @@ def _cached_root_hygiene_result(
     self_obj._last_root_violations = detected_cached
     passed_cached = len(detected_cached) == 0
     return {
-        "passed": passed_cached, "status": "PASS" if passed_cached else "FAIL",
-        "root_mtime": curr_mtime, "staging_dirty_warning": staging_dirty,
+        "passed": passed_cached,
+        "status": "PASS" if passed_cached else "FAIL",
+        "root_mtime": curr_mtime,
+        "staging_dirty_warning": staging_dirty,
         "violations": detected_cached,
-        "details": "Workspace root isolated." if passed_cached else f"Pollution detected in: {detected_cached}",
+        "details": "Workspace root isolated."
+        if passed_cached
+        else f"Pollution detected in: {detected_cached}",
     }
 
 
@@ -460,11 +504,19 @@ def _scan_forbidden_root_dirs(dir_check_root: Path, forbidden_dirs: tuple[str, .
     try:
         with os.scandir(dir_check_root) as it:
             for entry in it:
-                if entry.is_dir(follow_symlinks=False) and entry.name in forbidden_dirs and any(Path(entry.path).iterdir()):
+                if (
+                    entry.is_dir(follow_symlinks=False)
+                    and entry.name in forbidden_dirs
+                    and any(Path(entry.path).iterdir())
+                ):
                     detected.append(entry.name)
         return detected
     except OSError:
-        return [d for d in forbidden_dirs if (dir_check_root / d).exists() and any((dir_check_root / d).iterdir())]
+        return [
+            d
+            for d in forbidden_dirs
+            if (dir_check_root / d).exists() and any((dir_check_root / d).iterdir())
+        ]
 
 
 def _scan_root_stray_files(workspace_root: Path, is_hub_root: bool) -> List[str]:
@@ -472,7 +524,9 @@ def _scan_root_stray_files(workspace_root: Path, is_hub_root: bool) -> List[str]
     try:
         with os.scandir(workspace_root) as it:
             for entry in it:
-                if entry.is_file(follow_symlinks=False) and _is_root_stray_file(entry.name, is_hub_root):
+                if entry.is_file(follow_symlinks=False) and _is_root_stray_file(
+                    entry.name, is_hub_root
+                ):
                     detected.append(entry.name)
         return detected
     except OSError:
@@ -484,11 +538,15 @@ def _scan_root_stray_files(workspace_root: Path, is_hub_root: bool) -> List[str]
 
 
 def check_root_hygiene(
-    self_obj: Any, use_fast_cache: bool = False, cached: Optional[Dict[str, Any]] = None,
+    self_obj: Any,
+    use_fast_cache: bool = False,
+    cached: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Verifica l'assenza di cartelle applicative o file .py, .tmp, .bak estranei nella radice."""
     hub_root = _consts._get_facade_attr("HUB_ROOT", _consts.HUB_ROOT)
-    fast_ttl = float(_consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS))
+    fast_ttl = float(
+        _consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS)
+    )
     is_hub_root = self_obj.workspace_root.resolve() == hub_root
     staging_dirty = self_obj._is_staging_dirty(cached=cached if use_fast_cache else None)
     curr_mtime = (
@@ -497,7 +555,11 @@ def check_root_hygiene(
         else self_obj._get_root_mtime()
     )
     if use_fast_cache and not self_obj._has_root_file_pollution_quick(is_hub_root):
-        if (hit := _cached_root_hygiene_result(self_obj, cached, curr_mtime, fast_ttl, staging_dirty)) is not None:
+        if (
+            hit := _cached_root_hygiene_result(
+                self_obj, cached, curr_mtime, fast_ttl, staging_dirty
+            )
+        ) is not None:
             return hit
     forbidden_dirs = ("src_app", "app", "src")
     dir_check_root = self_obj.workspace_root if is_hub_root else hub_root
@@ -508,8 +570,11 @@ def check_root_hygiene(
     self_obj._last_root_violations = detected
     passed = len(detected) == 0
     return {
-        "passed": passed, "status": "PASS" if passed else "FAIL",
-        "root_mtime": curr_mtime, "is_external_project": not is_hub_root,
-        "staging_dirty_warning": staging_dirty, "violations": detected,
+        "passed": passed,
+        "status": "PASS" if passed else "FAIL",
+        "root_mtime": curr_mtime,
+        "is_external_project": not is_hub_root,
+        "staging_dirty_warning": staging_dirty,
+        "violations": detected,
         "details": "Workspace root isolated." if passed else f"Pollution detected in: {detected}",
     }

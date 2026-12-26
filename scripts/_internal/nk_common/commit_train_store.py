@@ -29,6 +29,7 @@ from _internal.nk_common.nvme_storage_guards import (
 try:
     from pydantic import BaseModel, ConfigDict, Field
 except ImportError:  # pragma: no cover - fallback solo in mode -I -S stdlib
+
     class BaseModel:  # type: ignore[no-redef]
         """Fallback minimale BaseModel solo per avvio -I -S stdlib."""
 
@@ -37,6 +38,7 @@ except ImportError:  # pragma: no cover - fallback solo in mode -I -S stdlib
 
     def Field(*_args: Any, **kwargs: Any) -> Any:  # type: ignore[no-redef]
         return kwargs.get("default", None)
+
 
 GENESIS_HASH: str = "0" * 64
 COMMIT_TRAIN_DIR_REL: Tuple[str, str] = ("nk_tracking", "commit_train")
@@ -74,14 +76,20 @@ def casefold_win32_rel(path_str: str) -> str:
 
 
 def resolve_commit_train_hmac_key_path(
-    key_path: Optional[Union[str, Path]] = None, *, repo_root: Optional[Union[str, Path]] = None,
+    key_path: Optional[Union[str, Path]] = None,
+    *,
+    repo_root: Optional[Union[str, Path]] = None,
 ) -> Path:
     """Risolve la chiave HMAC esterna Commit Train tramite SHGetFolderPathW/LOCALAPPDATA."""
     from _internal.nk_common.governance_seal import resolve_temp_only_env_override
 
     if key_path is not None and str(key_path).strip():
         cand = Path(str(key_path).strip()).expanduser()
-    elif (env_p := resolve_temp_only_env_override("NK_COMMIT_TRAIN_HMAC_KEY_PATH", repo_root=repo_root)) is not None:
+    elif (
+        env_p := resolve_temp_only_env_override(
+            "NK_COMMIT_TRAIN_HMAC_KEY_PATH", repo_root=repo_root
+        )
+    ) is not None:
         cand = env_p
     else:
         cand = resolve_local_appdata_dir() / "nk_hub" / "commit_train_hmac.key"
@@ -127,11 +135,15 @@ def _create_key_exclusive_unlocked(resolved: Path) -> None:
 
 
 def ensure_commit_train_hmac_key(
-    key_path: Optional[Union[str, Path]] = None, *, repo_root: Optional[Union[str, Path]] = None,
+    key_path: Optional[Union[str, Path]] = None,
+    *,
+    repo_root: Optional[Union[str, Path]] = None,
 ) -> Path:
     """Crea la chiave HMAC Commit Train su NVMe con mutex foglia e creazione atomica O_EXCL."""
     resolved = resolve_commit_train_hmac_key_path(key_path, repo_root=repo_root)
-    with FailClosedNamedMutex(f"{_HMAC_KEY_MUTEX_NAME}_{repo_path_hash12(resolved)}", wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
+    with FailClosedNamedMutex(
+        f"{_HMAC_KEY_MUTEX_NAME}_{repo_path_hash12(resolved)}", wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS
+    ):
         _read_key_bytes(resolved) if resolved.exists() else _create_key_exclusive_unlocked(resolved)
         return resolved
 
@@ -148,13 +160,17 @@ def sign_commit_train_payload(payload: Dict[str, Any], key_bytes: bytes) -> str:
 def verify_commit_train_signature(payload: Dict[str, Any], key_bytes: bytes) -> bool:
     """Verifica firma HMAC-SHA256 in tempo costante."""
     sig = payload.get("hmac_sha256")
-    return is_valid_sha256_hex(sig) and hmac.compare_digest(sign_commit_train_payload(payload, key_bytes), str(sig).lower())
+    return is_valid_sha256_hex(sig) and hmac.compare_digest(
+        sign_commit_train_payload(payload, key_bytes), str(sig).lower()
+    )
 
 
 def compute_entry_record_hash(entry: Dict[str, Any]) -> str:
     """Calcola record_hash SHA-256 della entry escludendo record_hash e hmac_sha256."""
     return hashlib.sha256(
-        canonical_json_bytes({k: v for k, v in entry.items() if k not in ("record_hash", "hmac_sha256")})
+        canonical_json_bytes(
+            {k: v for k, v in entry.items() if k not in ("record_hash", "hmac_sha256")}
+        )
     ).hexdigest()
 
 
@@ -169,12 +185,18 @@ def resolve_legacy_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Pat
 
 
 def resolve_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Path, Path]:
-    """Restituisce (train_dir, head_path, history_path) su NVMe locale controllando reparse point."""
+    """Restituisce (train_dir, head_path, history_path) su NVMe locale
+    controllando i reparse point.
+    """
     from _internal.nk_common.governance_seal import resolve_temp_only_env_override
 
     h12 = repo_path_hash12(Path(root).resolve())
     env_dir = resolve_temp_only_env_override("NK_COMMIT_TRAIN_DIR", repo_root=root)
-    base_dir = env_dir if env_dir is not None else (resolve_local_appdata_dir() / "nk_hub" / "commit_train")
+    base_dir = (
+        env_dir
+        if env_dir is not None
+        else (resolve_local_appdata_dir() / "nk_hub" / "commit_train")
+    )
     if is_reparse_entry(base_dir):
         raise OSError(f"Reparse point vietato in commit_train base: {base_dir}")
     train_dir = base_dir.resolve() / h12
@@ -187,14 +209,25 @@ def resolve_commit_train_paths(root: Union[str, Path]) -> Tuple[Path, Path, Path
 
 def _genesis_head_dict(root: Union[str, Path]) -> Dict[str, Any]:
     return {
-        "schema_version": "CommitTrainHeadV1", "repo_hash12": repo_path_hash12(Path(root).resolve()),
-        "seq": 0, "seqlock_seq": 0, "seqlock_writing": False, "last_batch_id": "",
-        "last_lane_id": "", "last_record_hash": GENESIS_HASH, "updated_at": 0.0, "hmac_sha256": "",
+        "schema_version": "CommitTrainHeadV1",
+        "repo_hash12": repo_path_hash12(Path(root).resolve()),
+        "seq": 0,
+        "seqlock_seq": 0,
+        "seqlock_writing": False,
+        "last_batch_id": "",
+        "last_lane_id": "",
+        "last_record_hash": GENESIS_HASH,
+        "updated_at": 0.0,
+        "hmac_sha256": "",
     }
 
 
 def _next_even_seqlock(prev_seq: Any, entry_seq: int) -> int:
-    prev_i = prev_seq if isinstance(prev_seq, int) and not isinstance(prev_seq, bool) and prev_seq >= 0 else 0
+    prev_i = (
+        prev_seq
+        if isinstance(prev_seq, int) and not isinstance(prev_seq, bool) and prev_seq >= 0
+        else 0
+    )
     return max(((prev_i // 2) * 2) + 2, int(entry_seq) * 2)
 
 
@@ -203,10 +236,15 @@ def _build_head_from_entry(
 ) -> Dict[str, Any]:
     e_seq = int(entry["seq"])
     head: Dict[str, Any] = {
-        "schema_version": "CommitTrainHeadV1", "repo_hash12": h12, "seq": e_seq,
-        "seqlock_seq": _next_even_seqlock(prev_seqlock_seq, e_seq), "seqlock_writing": False,
-        "last_batch_id": str(entry.get("batch_id") or ""), "last_lane_id": str(entry.get("lane_id") or ""),
-        "last_record_hash": str(entry.get("record_hash") or ""), "updated_at": float(entry.get("timestamp_utc") or time.time()),
+        "schema_version": "CommitTrainHeadV1",
+        "repo_hash12": h12,
+        "seq": e_seq,
+        "seqlock_seq": _next_even_seqlock(prev_seqlock_seq, e_seq),
+        "seqlock_writing": False,
+        "last_batch_id": str(entry.get("batch_id") or ""),
+        "last_lane_id": str(entry.get("lane_id") or ""),
+        "last_record_hash": str(entry.get("record_hash") or ""),
+        "updated_at": float(entry.get("timestamp_utc") or time.time()),
     }
     head["hmac_sha256"] = sign_commit_train_payload(head, key_bytes)
     return head
@@ -240,18 +278,26 @@ def _effective_read_paths(resolved_root: Path) -> Tuple[Path, Path, Path]:
     if _has_store_files(nvme_head, nvme_hist):
         return nvme_dir, nvme_head, nvme_hist
     leg_dir, leg_head, leg_hist = resolve_legacy_commit_train_paths(resolved_root)
-    return (leg_dir, leg_head, leg_hist) if _has_store_files(leg_head, leg_hist) else (nvme_dir, nvme_head, nvme_hist)
+    return (
+        (leg_dir, leg_head, leg_hist)
+        if _has_store_files(leg_head, leg_hist)
+        else (nvme_dir, nvme_head, nvme_hist)
+    )
 
 
 def _copy_and_verify_file(src_p: Path, dst_p: Path) -> None:
     src_bytes = win_long_path(src_p).read_bytes()
     src_sha = hashlib.sha256(src_bytes).hexdigest()
-    ok_w, err_w = atomic_write_bytes(dst_p, src_bytes, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+    ok_w, err_w = atomic_write_bytes(
+        dst_p, src_bytes, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry
+    )
     if not ok_w or is_reparse_entry(dst_p):
         raise OSError(f"Migrazione atomica commit_train fallita su {dst_p}: {err_w}")
     dst_sha = hashlib.sha256(win_long_path(dst_p).read_bytes()).hexdigest()
     if dst_sha != src_sha:
-        raise OSError(f"Verifica SHA-256 post-migrazione fallita su {dst_p}: {dst_sha} != {src_sha}")
+        raise OSError(
+            f"Verifica SHA-256 post-migrazione fallita su {dst_p}: {dst_sha} != {src_sha}"
+        )
 
 
 def _migrate_legacy_to_nvme_unlocked(resolved_root: Path) -> Tuple[Path, Path, Path]:
@@ -285,7 +331,7 @@ def _read_last_history_entry(history_path: Path) -> Optional[Dict[str, Any]]:
             return None
         chunk = chunk[nl_idx + 1 :]
     for raw_line in reversed(chunk.decode("utf-8-sig", errors="replace").splitlines()):
-        if (clean := raw_line.strip()):
+        if clean := raw_line.strip():
             try:
                 return obj if isinstance((obj := json.loads(clean)), dict) else None
             except ValueError:
@@ -309,14 +355,18 @@ def _parse_history_line_unlocked(
     return obj
 
 
-def _load_history_entries_unlocked(history_path: Path, *, allow_torn_tail: bool = False) -> List[Dict[str, Any]]:
+def _load_history_entries_unlocked(
+    history_path: Path, *, allow_torn_tail: bool = False
+) -> List[Dict[str, Any]]:
     if not history_path.exists():
         return []
     lines = win_long_path(history_path).read_text(encoding="utf-8-sig").splitlines(keepends=True)
     last_idx = max((i for i, ln in enumerate(lines) if ln.strip()), default=-1)
     entries: List[Dict[str, Any]] = []
     for idx, line in enumerate(lines, start=1):
-        if (obj := _parse_history_line_unlocked(line, idx, last_idx, history_path, allow_torn_tail)) is not None:
+        if (
+            obj := _parse_history_line_unlocked(line, idx, last_idx, history_path, allow_torn_tail)
+        ) is not None:
             entries.append(obj)
     return entries
 
@@ -328,11 +378,20 @@ def _head_needs_crash_repair(h12: str, head_path: Path, last_seq: int, key_bytes
         data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, ValueError):
         return True
-    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int) or int(data["seq"]) < 0:
+    if (
+        not isinstance(data, dict)
+        or isinstance(data.get("seq"), bool)
+        or not isinstance(data.get("seq"), int)
+        or int(data["seq"]) < 0
+    ):
         return True
     if str(data.get("repo_hash12") or "") != h12 or int(data["seq"]) >= last_seq:
         return False
-    return True if (int(data["seq"]) == 0 and not data.get("hmac_sha256")) else verify_commit_train_signature(data, key_bytes)
+    return (
+        True
+        if (int(data["seq"]) == 0 and not data.get("hmac_sha256"))
+        else verify_commit_train_signature(data, key_bytes)
+    )
 
 
 def _maybe_repair_head_unlocked(
@@ -341,11 +400,19 @@ def _maybe_repair_head_unlocked(
     if not entries:
         return None
     last = entries[-1]
-    if int(last.get("seq", 0)) <= 0 or not _head_needs_crash_repair(h12, head_path, int(last.get("seq", 0)), key_bytes):
+    if int(last.get("seq", 0)) <= 0 or not _head_needs_crash_repair(
+        h12, head_path, int(last.get("seq", 0)), key_bytes
+    ):
         return None
     repaired = _build_head_from_entry(h12, last, key_bytes)
     ok_w, err_w = atomic_write_json(
-        head_path, repaired, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry
+        head_path,
+        repaired,
+        indent=2,
+        ensure_ascii=False,
+        ensure_parent=True,
+        fsync_data=True,
+        reparse_check=is_reparse_entry,
     )
     if not ok_w:
         raise OSError(f"Riparazione atomica head.json fallita: {err_w}")
@@ -363,31 +430,56 @@ def has_commit_train_store(root: Union[str, Path]) -> bool:
 
 
 def _read_head_raw_unlocked(
-    resolved_root: Path, h12: str, head_path: Path,
-    *, verify_hmac: bool = True, key_bytes: Optional[bytes] = None, key_path: Optional[Union[str, Path]] = None,
+    resolved_root: Path,
+    h12: str,
+    head_path: Path,
+    *,
+    verify_hmac: bool = True,
+    key_bytes: Optional[bytes] = None,
+    key_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     if not head_path.exists():
         return _genesis_head_dict(resolved_root)
     data = json.loads(win_long_path(head_path).read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or isinstance(data.get("seq"), bool) or not isinstance(data.get("seq"), int) or int(data["seq"]) < 0:
+    if (
+        not isinstance(data, dict)
+        or isinstance(data.get("seq"), bool)
+        or not isinstance(data.get("seq"), int)
+        or int(data["seq"]) < 0
+    ):
         raise ValueError(f"head.json malformato in {head_path}")
     if str(data.get("repo_hash12") or "") != h12:
         raise ValueError(f"repo_hash12 mismatch in {head_path}")
     if verify_hmac:
-        eff_key = key_bytes if key_bytes is not None else _read_key_bytes(resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root))
+        eff_key = (
+            key_bytes
+            if key_bytes is not None
+            else _read_key_bytes(
+                resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root)
+            )
+        )
         if not verify_commit_train_signature(data, eff_key):
             raise ValueError(f"Firma HMAC non valida in {head_path}")
     return data
 
 
 def _try_fast_read_head_unlocked(
-    resolved_root: Path, h12: str, head_path: Path, history_path: Path, verify_hmac: bool, key_path: Optional[Union[str, Path]],
+    resolved_root: Path,
+    h12: str,
+    head_path: Path,
+    history_path: Path,
+    verify_hmac: bool,
+    key_path: Optional[Union[str, Path]],
 ) -> Optional[Dict[str, Any]]:
     if not head_path.exists() or (last := _read_last_history_entry(history_path)) is None:
         return None
     try:
-        head = _read_head_raw_unlocked(resolved_root, h12, head_path, verify_hmac=verify_hmac, key_path=key_path)
-        if int(head.get("seq", -1)) == int(last.get("seq", -2)) and str(head.get("last_record_hash") or "") == str(last.get("record_hash") or ""):
+        head = _read_head_raw_unlocked(
+            resolved_root, h12, head_path, verify_hmac=verify_hmac, key_path=key_path
+        )
+        if int(head.get("seq", -1)) == int(last.get("seq", -2)) and str(
+            head.get("last_record_hash") or ""
+        ) == str(last.get("record_hash") or ""):
             return head
     except (OSError, ValueError, TypeError):
         return None
@@ -397,9 +489,17 @@ def _try_fast_read_head_unlocked(
 def _read_commit_train_head_unlocked(
     resolved_root: Path, *, verify_hmac: bool = True, key_path: Optional[Union[str, Path]] = None
 ) -> Dict[str, Any]:
-    h12, (_td, head_path, history_path), key_bytes = repo_path_hash12(resolved_root), _effective_read_paths(resolved_root), None
+    h12, (_td, head_path, history_path), key_bytes = (
+        repo_path_hash12(resolved_root),
+        _effective_read_paths(resolved_root),
+        None,
+    )
     if history_path.exists():
-        if (fast_head := _try_fast_read_head_unlocked(resolved_root, h12, head_path, history_path, verify_hmac, key_path)) is not None:
+        if (
+            fast_head := _try_fast_read_head_unlocked(
+                resolved_root, h12, head_path, history_path, verify_hmac, key_path
+            )
+        ) is not None:
             return fast_head
         try:
             entries = _load_history_entries_unlocked(history_path, allow_torn_tail=True)
@@ -407,14 +507,27 @@ def _read_commit_train_head_unlocked(
             entries = []
         if entries:
             try:
-                key_bytes = _read_key_bytes(resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root))
+                key_bytes = _read_key_bytes(
+                    resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root)
+                )
             except (OSError, ValueError):
                 if verify_hmac:
                     raise
-            if key_bytes is not None and not _validate_chain_entries(entries, key_bytes, expected_repo_hash12=h12):
-                if (repaired := _maybe_repair_head_unlocked(h12, head_path, entries, key_bytes)) is not None:
+            if key_bytes is not None and not _validate_chain_entries(
+                entries, key_bytes, expected_repo_hash12=h12
+            ):
+                if (
+                    repaired := _maybe_repair_head_unlocked(h12, head_path, entries, key_bytes)
+                ) is not None:
                     return repaired
-    return _read_head_raw_unlocked(resolved_root, h12, head_path, verify_hmac=verify_hmac, key_bytes=key_bytes, key_path=key_path)
+    return _read_head_raw_unlocked(
+        resolved_root,
+        h12,
+        head_path,
+        verify_hmac=verify_hmac,
+        key_bytes=key_bytes,
+        key_path=key_path,
+    )
 
 
 def read_commit_train_head(
@@ -423,7 +536,9 @@ def read_commit_train_head(
     """Legge head.json verificandone HMAC o restituisce il record genesis se assente."""
     resolved_root = Path(root).resolve()
     with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
-        return _read_commit_train_head_unlocked(resolved_root, verify_hmac=verify_hmac, key_path=key_path)
+        return _read_commit_train_head_unlocked(
+            resolved_root, verify_hmac=verify_hmac, key_path=key_path
+        )
 
 
 def set_commit_train_seqlock(
@@ -437,29 +552,53 @@ def set_commit_train_seqlock(
         _train_dir, head_path, _history_path = _migrate_legacy_to_nvme_unlocked(resolved_root)
         cur = _read_commit_train_head_unlocked(resolved_root, verify_hmac=True, key_path=key_p)
         raw_sl = cur.get("seqlock_seq")
-        cur_sl = raw_sl if isinstance(raw_sl, int) and not isinstance(raw_sl, bool) and raw_sl >= 0 else int(cur.get("seq", 0)) * 2
+        cur_sl = (
+            raw_sl
+            if isinstance(raw_sl, int) and not isinstance(raw_sl, bool) and raw_sl >= 0
+            else int(cur.get("seq", 0)) * 2
+        )
         even_base = (cur_sl // 2) * 2
-        updated = {**cur, "seqlock_seq": (even_base + 1) if writing else (even_base + 2), "seqlock_writing": bool(writing), "updated_at": time.time()}
+        updated = {
+            **cur,
+            "seqlock_seq": (even_base + 1) if writing else (even_base + 2),
+            "seqlock_writing": bool(writing),
+            "updated_at": time.time(),
+        }
         updated["hmac_sha256"] = sign_commit_train_payload(updated, key_bytes)
-        ok_w, err_w = atomic_write_json(head_path, updated, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+        ok_w, err_w = atomic_write_json(
+            head_path,
+            updated,
+            indent=2,
+            ensure_ascii=False,
+            ensure_parent=True,
+            fsync_data=True,
+            reparse_check=is_reparse_entry,
+        )
         if not ok_w:
             raise OSError(f"Aggiornamento atomico seqlock head.json fallito: {err_w}")
         return updated
 
 
-def _resolve_chain_read_paths(resolved_root: Path, paths: Optional[Tuple[Path, Path, Path]]) -> Tuple[Path, Path, Path]:
+def _resolve_chain_read_paths(
+    resolved_root: Path, paths: Optional[Tuple[Path, Path, Path]]
+) -> Tuple[Path, Path, Path]:
     return paths if paths is not None else _effective_read_paths(resolved_root)
 
 
 def _verify_commit_train_chain_unlocked(
-    resolved_root: Path, *, key_path: Optional[Union[str, Path]] = None, paths: Optional[Tuple[Path, Path, Path]] = None,
+    resolved_root: Path,
+    *,
+    key_path: Optional[Union[str, Path]] = None,
+    paths: Optional[Tuple[Path, Path, Path]] = None,
 ) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
     h12 = repo_path_hash12(resolved_root)
     _train_dir, head_path, history_path = _resolve_chain_read_paths(resolved_root, paths)
     if not history_path.exists() and not head_path.exists():
         return True, [], []
     try:
-        key_bytes = _read_key_bytes(resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root))
+        key_bytes = _read_key_bytes(
+            resolve_commit_train_hmac_key_path(key_path, repo_root=resolved_root)
+        )
         entries = _load_history_entries_unlocked(history_path)
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         return False, [], [f"Errore lettura catena Commit Train: {exc}"]
@@ -470,12 +609,16 @@ def _verify_commit_train_chain_unlocked(
         except OSError as exc:
             return False, entries, [f"Riparazione head.json fallita: {exc}"]
     try:
-        head = _read_head_raw_unlocked(resolved_root, h12, head_path, verify_hmac=True, key_bytes=key_bytes)
+        head = _read_head_raw_unlocked(
+            resolved_root, h12, head_path, verify_hmac=True, key_bytes=key_bytes
+        )
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         return False, entries, errors + [f"Verifica head.json fallita: {exc}"]
     if entries:
         last = entries[-1]
-        if int(head.get("seq", -1)) != int(last.get("seq", -2)) or str(head.get("last_record_hash") or "") != str(last.get("record_hash") or ""):
+        if int(head.get("seq", -1)) != int(last.get("seq", -2)) or str(
+            head.get("last_record_hash") or ""
+        ) != str(last.get("record_hash") or ""):
             errors.append("head mismatch rispetto all'ultima entry di history.jsonl")
     elif int(head.get("seq", 0)) != 0:
         errors.append("history.jsonl assente con head.seq > 0")
@@ -492,13 +635,23 @@ def verify_commit_train_chain(
 
 
 def append_commit_train_entry(
-    root: Union[str, Path], *, batch_id: str, lane_id: str, milestone: str,
-    committed_files: Sequence[str], deleted_files: Sequence[str], staging_manifest_sha256: str,
-    chain_anchor_sha256: str = "", key_path: Optional[Union[str, Path]] = None,
+    root: Union[str, Path],
+    *,
+    batch_id: str,
+    lane_id: str,
+    milestone: str,
+    committed_files: Sequence[str],
+    deleted_files: Sequence[str],
+    staging_manifest_sha256: str,
+    chain_anchor_sha256: str = "",
+    key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Appende in modo idempotente un commit in history.jsonl su NVMe e aggiorna head.json."""
     resolved_root = Path(root).resolve()
-    h12, key_p = repo_path_hash12(resolved_root), ensure_commit_train_hmac_key(key_path, repo_root=resolved_root)
+    h12, key_p = (
+        repo_path_hash12(resolved_root),
+        ensure_commit_train_hmac_key(key_path, repo_root=resolved_root),
+    )
     key_bytes = _read_key_bytes(key_p)
     with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
         train_dir, head_path, history_path = _migrate_legacy_to_nvme_unlocked(resolved_root)
@@ -509,13 +662,23 @@ def append_commit_train_entry(
             raise ValueError(f"Catena Commit Train corrotta prima di append: {errs}")
         for existing in entries:
             if existing.get("batch_id") == batch_id:
-                return existing, _read_commit_train_head_unlocked(resolved_root, verify_hmac=True, key_path=key_p)
-        prev_sl = _read_head_raw_unlocked(resolved_root, h12, head_path, verify_hmac=True, key_bytes=key_bytes).get("seqlock_seq", 0)
+                return existing, _read_commit_train_head_unlocked(
+                    resolved_root, verify_hmac=True, key_path=key_p
+                )
+        prev_sl = _read_head_raw_unlocked(
+            resolved_root, h12, head_path, verify_hmac=True, key_bytes=key_bytes
+        ).get("seqlock_seq", 0)
         entry: Dict[str, Any] = {
-            "seq": (int(entries[-1]["seq"]) if entries else 0) + 1, "repo_hash12": h12, "batch_id": str(batch_id),
-            "lane_id": str(lane_id or "legacy"), "milestone": str(milestone or "2PC_PROMOTE"), "timestamp_utc": time.time(),
-            "committed_files": [str(f).replace("\\", "/") for f in committed_files], "deleted_files": [str(f).replace("\\", "/") for f in deleted_files],
-            "staging_manifest_sha256": str(staging_manifest_sha256).lower(), "chain_anchor_sha256": str(chain_anchor_sha256).lower(),
+            "seq": (int(entries[-1]["seq"]) if entries else 0) + 1,
+            "repo_hash12": h12,
+            "batch_id": str(batch_id),
+            "lane_id": str(lane_id or "legacy"),
+            "milestone": str(milestone or "2PC_PROMOTE"),
+            "timestamp_utc": time.time(),
+            "committed_files": [str(f).replace("\\", "/") for f in committed_files],
+            "deleted_files": [str(f).replace("\\", "/") for f in deleted_files],
+            "staging_manifest_sha256": str(staging_manifest_sha256).lower(),
+            "chain_anchor_sha256": str(chain_anchor_sha256).lower(),
             "prev_hash": str(entries[-1]["record_hash"]) if entries else GENESIS_HASH,
         }
         entry["record_hash"] = compute_entry_record_hash(entry)
@@ -526,32 +689,56 @@ def append_commit_train_entry(
             fh.flush()
             os.fsync(fh.fileno())
         head = _build_head_from_entry(h12, entry, key_bytes, prev_seqlock_seq=prev_sl)
-        ok_w, err_w = atomic_write_json(head_path, head, indent=2, ensure_ascii=False, ensure_parent=True, fsync_data=True, reparse_check=is_reparse_entry)
+        ok_w, err_w = atomic_write_json(
+            head_path,
+            head,
+            indent=2,
+            ensure_ascii=False,
+            ensure_parent=True,
+            fsync_data=True,
+            reparse_check=is_reparse_entry,
+        )
         if not ok_w:
             raise OSError(f"Scrittura atomica head.json fallita: {err_w}")
         return entry, head
 
 
 def _compute_changed_files_range_unlocked(
-    resolved_root: Path, from_seq: int, to_seq: Optional[int] = None, *, key_path: Optional[Union[str, Path]] = None,
+    resolved_root: Path,
+    from_seq: int,
+    to_seq: Optional[int] = None,
+    *,
+    key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Set[str], Dict[str, str]]:
     ok, entries, errs = _verify_commit_train_chain_unlocked(resolved_root, key_path=key_path)
     if not ok:
         raise ValueError(f"Catena Commit Train non valida per OCC range: {errs}")
-    eff_to, changed_cf, cf_to_canon = (int(to_seq) if to_seq is not None else (int(entries[-1]["seq"]) if entries else 0)), set(), {}
+    eff_to, changed_cf, cf_to_canon = (
+        (int(to_seq) if to_seq is not None else (int(entries[-1]["seq"]) if entries else 0)),
+        set(),
+        {},
+    )
     for entry in entries:
         if int(from_seq) < int(entry.get("seq", 0)) <= eff_to:
-            for raw_rel in list(entry.get("committed_files", ())) + list(entry.get("deleted_files", ())):
-                if (cf := casefold_win32_rel(raw_rel)):
+            for raw_rel in list(entry.get("committed_files", ())) + list(
+                entry.get("deleted_files", ())
+            ):
+                if cf := casefold_win32_rel(raw_rel):
                     changed_cf.add(cf)
                     cf_to_canon[cf] = str(raw_rel).replace("\\", "/").lstrip("/")
     return changed_cf, cf_to_canon
 
 
 def compute_changed_files_range(
-    root: Union[str, Path], from_seq: int, to_seq: Optional[int] = None, *, key_path: Optional[Union[str, Path]] = None,
+    root: Union[str, Path],
+    from_seq: int,
+    to_seq: Optional[int] = None,
+    *,
+    key_path: Optional[Union[str, Path]] = None,
 ) -> Tuple[Set[str], Dict[str, str]]:
     """Restituisce file toccati in (from_seq, to_seq] con confronto case-folded Win32."""
     resolved_root = Path(root).resolve()
     with FailClosedNamedMutex(_store_mutex_name(resolved_root), wait_ms=_TRAIN_STORE_MUTEX_WAIT_MS):
-        return _compute_changed_files_range_unlocked(resolved_root, from_seq, to_seq=to_seq, key_path=key_path)
+        return _compute_changed_files_range_unlocked(
+            resolved_root, from_seq, to_seq=to_seq, key_path=key_path
+        )

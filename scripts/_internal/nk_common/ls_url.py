@@ -11,7 +11,9 @@ _ALLOWED_LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))
 
 
 def parse_loopback_ls_url(raw: str) -> Tuple[str, str, int]:
-    """Valida strict che raw punti solo a http(s) loopback (127.0.0.1, localhost, [::1]) con porta valida."""
+    """Valida strict che raw punti solo a http(s) loopback (127.0.0.1, localhost, [::1]) con porta
+    valida.
+    """
     txt = str(raw or "").strip()
     if not txt or "\x00" in txt or any(ch.isspace() for ch in txt) or "@" in txt:
         raise ValueError("Invalid loopback LS address")

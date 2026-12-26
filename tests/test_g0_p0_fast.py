@@ -52,11 +52,11 @@ def _remove_dir_reparse(link_path: Path) -> None:
         pass
 
 
-def _write_signed_tensor_slot(
-    slot_path: Path, key_bytes: bytes, body: Dict[str, Any]
-) -> None:
+def _write_signed_tensor_slot(slot_path: Path, key_bytes: bytes, body: Dict[str, Any]) -> None:
     slot_path.parent.mkdir(parents=True, exist_ok=True)
-    canon = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    canon = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     sig = hmac.new(key_bytes, canon, hashlib.sha256).hexdigest()
     slot_path.write_text(json.dumps({**body, "hmac_sha256": sig}), encoding="utf-8")
 
@@ -74,11 +74,26 @@ def test_c001_hook_gate_blocks_direct_write_outside_staging(tmp_path: Path) -> N
     """Verifica C-001: blocco fail-closed delle scritture dirette fuori da .staging/."""
     hk = load_nk_script_module("nk_hook_gate")
     ws = _setup_hook_ws(tmp_path)
-    p_script = {"tool_name": "write_to_file", "tool_input": {"TargetFile": str(ws / "scripts/x.py"), "CodeContent": "x=1"}}
-    p_test = {"tool_name": "write_to_file", "tool_input": {"TargetFile": str(ws / "tests/t.py"), "CodeContent": "x=1"}}
-    p_app = {"tool_name": "write_to_file", "tool_input": {"TargetFile": str(ws / "src_app/a.py"), "CodeContent": "x=1"}}
-    p_online = {"tool_name": "write_to_file", "tool_input": {"TargetFile": str(ws / "NK Proget/Online/app.py"), "CodeContent": "x=1"}}
-    p_staged = {"tool_name": "write_to_file", "tool_input": {"TargetFile": str(ws / ".staging/scripts/x.py"), "CodeContent": "x=1"}}
+    p_script = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": str(ws / "scripts/x.py"), "CodeContent": "x=1"},
+    }
+    p_test = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": str(ws / "tests/t.py"), "CodeContent": "x=1"},
+    }
+    p_app = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": str(ws / "src_app/a.py"), "CodeContent": "x=1"},
+    }
+    p_online = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": str(ws / "NK Proget/Online/app.py"), "CodeContent": "x=1"},
+    }
+    p_staged = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": str(ws / ".staging/scripts/x.py"), "CodeContent": "x=1"},
+    }
     p_cmd = {"tool_name": "run_command", "tool_input": {"CommandLine": "echo evil > scripts/x.py"}}
     p_ro = {"tool_name": "view_file", "tool_input": {"AbsolutePath": str(ws / "scripts/x.py")}}
     assert hk._handle_write_gate(p_script, ws, False, "", "", "").get("decision") == "deny"
@@ -97,8 +112,14 @@ def test_c001_hook_gate_blocks_path_traversal_and_ads(tmp_path: Path) -> None:
     hk = load_nk_script_module("nk_hook_gate")
     ws = _setup_hook_ws(tmp_path)
     trav_target = f"{ws}/.staging/" + "../scripts/evil.py"
-    p_trav = {"tool_name": "write_to_file", "tool_input": {"TargetFile": trav_target, "CodeContent": "x=1"}}
-    p_redir = {"tool_name": "run_command", "tool_input": {"CommandLine": "echo x > .staging/../scripts/evil.py"}}
+    p_trav = {
+        "tool_name": "write_to_file",
+        "tool_input": {"TargetFile": trav_target, "CodeContent": "x=1"},
+    }
+    p_redir = {
+        "tool_name": "run_command",
+        "tool_input": {"CommandLine": "echo x > .staging/../scripts/evil.py"},
+    }
     assert hk._handle_write_gate(p_trav, ws, False, "", "", "").get("decision") == "deny"
     assert hk._handle_write_gate(p_redir, ws, False, "", "", "").get("decision") == "deny"
     assert hk._is_safe_redirection_target("../scripts/evil.py", ws) is False
@@ -111,6 +132,7 @@ def test_c001_hook_gate_blocks_path_traversal_and_ads(tmp_path: Path) -> None:
 def test_c002_staging_manifest_blocks_reparse_and_is_deterministic(tmp_path: Path) -> None:
     """Verifica C-002: blocco symlink/junction reparse e determinismo SHA-256 canonico."""
     from _internal.nk_common import io as sm
+
     stg = tmp_path / ".staging"
     (stg / "scripts").mkdir(parents=True)
     (stg / "lanes/g0").mkdir(parents=True)
@@ -124,7 +146,10 @@ def test_c002_staging_manifest_blocks_reparse_and_is_deterministic(tmp_path: Pat
     assert h1 == h2
     assert sm.is_valid_sha256_hex(h1) is True
     assert h_incl != h1
-    assert sm.compute_payloads_manifest_sha256({"scripts/a.py": b"print(1)\n"}, exclude_lanes=True) == h1
+    assert (
+        sm.compute_payloads_manifest_sha256({"scripts/a.py": b"print(1)\n"}, exclude_lanes=True)
+        == h1
+    )
     with pytest.raises(ValueError):
         sm.canonical_json_bytes({"bad": float("nan")})
     with pytest.raises(ValueError):
@@ -146,32 +171,76 @@ def test_c003_governance_hmac_v2_mint_verify_and_tamper(
 ) -> None:
     """Verifica C-003: mint/verify HMAC v2, binding manifest SHA-256, tamper, TTL e anti-replay."""
     from _internal.win32_2pc_engine import governance_auth as ga
+
     ex06 = tmp_path / "ex06_c003"
     ex06.mkdir()
     monkeypatch.setenv("NK_TEST_EX06_ROOT", str(ex06))
     monkeypatch.setenv("NK_GOVERNANCE_NONCE_STORE_PATH", str(tmp_path / "nonces.json"))
     m_sha = hashlib.sha256(b"manifest_ok").hexdigest()
     bad_sha = hashlib.sha256(b"manifest_bad").hexdigest()
-    tok = ga.mint_governance_token("Override C-003 valid", token_version="v2", staging_manifest_sha256=m_sha, repo_root=tmp_path)
-    ver = ga.verify_governance_token(tok, "Override C-003 valid", consume_nonce=False, staging_manifest_sha256=m_sha, repo_root=tmp_path)
+    tok = ga.mint_governance_token(
+        "Override C-003 valid",
+        token_version="v2",
+        staging_manifest_sha256=m_sha,
+        repo_root=tmp_path,
+    )
+    ver = ga.verify_governance_token(
+        tok,
+        "Override C-003 valid",
+        consume_nonce=False,
+        staging_manifest_sha256=m_sha,
+        repo_root=tmp_path,
+    )
     assert ver["valid"] is True
     assert ver["version"] == "v2"
     assert ver["staging_manifest_sha256"] == m_sha
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(tok, "Override C-003 valid", staging_manifest_sha256=bad_sha, repo_root=tmp_path)
+        ga.verify_governance_token(
+            tok, "Override C-003 valid", staging_manifest_sha256=bad_sha, repo_root=tmp_path
+        )
     tampered = tok[:-1] + ("0" if tok[-1] != "0" else "1")
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(tampered, "Override C-003 valid", staging_manifest_sha256=m_sha, repo_root=tmp_path)
-    exp_tok = ga.mint_governance_token("Override C-003 valid", ts=int(time.time()) - 1000, token_version="v2", staging_manifest_sha256=m_sha, repo_root=tmp_path)
+        ga.verify_governance_token(
+            tampered, "Override C-003 valid", staging_manifest_sha256=m_sha, repo_root=tmp_path
+        )
+    exp_tok = ga.mint_governance_token(
+        "Override C-003 valid",
+        ts=int(time.time()) - 1000,
+        token_version="v2",
+        staging_manifest_sha256=m_sha,
+        repo_root=tmp_path,
+    )
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(exp_tok, "Override C-003 valid", ttl_sec=60, staging_manifest_sha256=m_sha, repo_root=tmp_path)
-    unbound_tok = ga.mint_governance_token("Override C-003 valid", token_version="v2", repo_root=tmp_path)
+        ga.verify_governance_token(
+            exp_tok,
+            "Override C-003 valid",
+            ttl_sec=60,
+            staging_manifest_sha256=m_sha,
+            repo_root=tmp_path,
+        )
+    unbound_tok = ga.mint_governance_token(
+        "Override C-003 valid", token_version="v2", repo_root=tmp_path
+    )
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(unbound_tok, "Override C-003 valid", staging_manifest_sha256=m_sha, repo_root=tmp_path)
-    ok_replay = ga.verify_governance_token(tok, "Override C-003 valid", consume_nonce=True, staging_manifest_sha256=m_sha, repo_root=tmp_path)
+        ga.verify_governance_token(
+            unbound_tok, "Override C-003 valid", staging_manifest_sha256=m_sha, repo_root=tmp_path
+        )
+    ok_replay = ga.verify_governance_token(
+        tok,
+        "Override C-003 valid",
+        consume_nonce=True,
+        staging_manifest_sha256=m_sha,
+        repo_root=tmp_path,
+    )
     assert ok_replay["valid"] is True
     with pytest.raises(ga.TwoPhaseCommitError):
-        ga.verify_governance_token(tok, "Override C-003 valid", consume_nonce=True, staging_manifest_sha256=m_sha, repo_root=tmp_path)
+        ga.verify_governance_token(
+            tok,
+            "Override C-003 valid",
+            consume_nonce=True,
+            staging_manifest_sha256=m_sha,
+            repo_root=tmp_path,
+        )
 
 
 def test_c003_tensor_session_guard_active_json_gate(
@@ -179,6 +248,7 @@ def test_c003_tensor_session_guard_active_json_gate(
 ) -> None:
     """Verifica C-003: ACTIVE.json / lane slot gate per accepted, SHA-256, TTL e lane_id."""
     from _internal.win32_2pc_engine import tensor_session_guard as tsg
+
     key_p = tmp_path / "tensor_hmac.key"
     key_bytes = b"tensor-secret-key-c003"
     key_p.write_bytes(key_bytes)
@@ -190,7 +260,14 @@ def test_c003_tensor_session_guard_active_json_gate(
     m_sha = tsg.compute_staging_manifest_sha256(stg)
     slot_p = tsg.resolve_slot_path_for_2pc(ws, lane_id="g0_slot")
     now = time.time()
-    base = {"session_id": "S-1", "accepted": True, "staging_manifest_sha256": m_sha, "issued_at": now - 5, "expires_at": now + 300, "lane_id": "g0_slot"}
+    base = {
+        "session_id": "S-1",
+        "accepted": True,
+        "staging_manifest_sha256": m_sha,
+        "issued_at": now - 5,
+        "expires_at": now + 300,
+        "lane_id": "g0_slot",
+    }
     _write_signed_tensor_slot(slot_p, key_bytes, base)
     assert tsg.verify_active_tensor_session(ws, stg, lane_id="g0_slot") is True
     _write_signed_tensor_slot(slot_p, key_bytes, {**base, "accepted": False})
@@ -211,7 +288,9 @@ def test_c003_tensor_session_guard_active_json_gate(
 
 def test_c004_sast_checker_blocks_dangerous_constructs() -> None:
     """Verifica C-004: blocco SAST per eval, exec, shell=True, SQLi, pickle e yaml.load."""
-    sc = load_script_by_relpath("sast_checker", "scripts/_internal/ast_guard_validator/sast_checker.py")
+    sc = load_script_by_relpath(
+        "sast_checker", "scripts/_internal/ast_guard_validator/sast_checker.py"
+    )
     p_eval = "ev" + "al('1 + 1')"
     p_exec = "ex" + "ec('x = 1')"
     p_shell = "import subprocess\nsubprocess.run('dir', sh" + "ell=True)"
@@ -230,7 +309,9 @@ def test_c004_sast_checker_blocks_dangerous_constructs() -> None:
 
 def test_c004_sast_checker_blocks_gaming_patterns() -> None:
     """Verifica C-004: blocco gaming PYTEST_CURRENT_TEST, currentframe e len(grants)."""
-    sc = load_script_by_relpath("sast_checker", "scripts/_internal/ast_guard_validator/sast_checker.py")
+    sc = load_script_by_relpath(
+        "sast_checker", "scripts/_internal/ast_guard_validator/sast_checker.py"
+    )
     pt_tok = "_".join(("PYTEST", "CURRENT", "TEST"))
     cf_tok = "cur" + "rentframe"
     gr_tok = "gra" + "nts"
@@ -300,7 +381,17 @@ def test_c005_oracle_lock_eol_and_scan_exclusions(tmp_path: Path) -> None:
     assert ol.sha256_eol_matches(tmp_path / "missing.txt", lf_sha) is False
     assert ol.scan_directory_lf_hashes(tmp_path / "missing_dir") == {}
     sc_dir = tmp_path / "scan"
-    for rel in ("keep.py", "__pycache__/x.pyc", ".git/HEAD", ".staging/s.py", "a.tmp", "b.bak", "c.zip", "oracle_lock.json", ".bootstrap_fast_cache.json"):
+    for rel in (
+        "keep.py",
+        "__pycache__/x.pyc",
+        ".git/HEAD",
+        ".staging/s.py",
+        "a.tmp",
+        "b.bak",
+        "c.zip",
+        "oracle_lock.json",
+        ".bootstrap_fast_cache.json",
+    ):
         fp = sc_dir / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_bytes(b"data\n")
@@ -313,7 +404,9 @@ def test_c005_oracle_lock_eol_and_scan_exclusions(tmp_path: Path) -> None:
 def test_c006_rsi_profiles_registry_delta_and_fitness() -> None:
     """Verifica C-006: profili P1..P6, alias strict, formula Delta_k e tetto Q(S_k)."""
     pr = load_script_by_relpath("profiles", "scripts/_internal/rsi_convergence_engine/profiles.py")
-    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py")
+    ct = load_script_by_relpath(
+        "rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py"
+    )
     assert len(pr.RSIProfileRegistry.list_profiles()) == 6
     assert pr.RSIProfileRegistry.get("p1").profile_id == "P1"
     assert pr.RSIProfileRegistry.get("p5").name == "ste100_rsi"
@@ -322,25 +415,71 @@ def test_c006_rsi_profiles_registry_delta_and_fitness() -> None:
     assert pr.RSIProfileRegistry.is_legacy_alias("code_rsi") is False
     with pytest.raises(ValueError):
         pr.RSIProfileRegistry.get_strict("unknown_x")
-    dv = ct.RSIDefectVector(sast_critical=1, tests_failed=2, tests_passed=8, tests_total=10, high_findings=1, hallucinated_refs=1)
+    dv = ct.RSIDefectVector(
+        sast_critical=1,
+        tests_failed=2,
+        tests_passed=8,
+        tests_total=10,
+        high_findings=1,
+        hallucinated_refs=1,
+    )
     assert pr.compute_delta(dv, "code_rsi") == 65
     assert pr.compute_delta(dv, "spec_rsi") == 53
-    assert pr.compute_fitness(ct.RSIDefectVector(tests_passed=10, tests_total=10, deception_gaming_count=1)) == 0.0
-    assert pr.compute_fitness(ct.RSIDefectVector(tests_passed=10, tests_total=10, unmeasured_components=["cov"])) == 49.9
-    assert pr.compute_fitness(ct.RSIDefectVector(tests_passed=10, tests_total=10), profile="spec_rsi") == 100.0
+    assert (
+        pr.compute_fitness(
+            ct.RSIDefectVector(tests_passed=10, tests_total=10, deception_gaming_count=1)
+        )
+        == 0.0
+    )
+    assert (
+        pr.compute_fitness(
+            ct.RSIDefectVector(tests_passed=10, tests_total=10, unmeasured_components=["cov"])
+        )
+        == 49.9
+    )
+    assert (
+        pr.compute_fitness(ct.RSIDefectVector(tests_passed=10, tests_total=10), profile="spec_rsi")
+        == 100.0
+    )
 
 
 def test_c006_compute_fitness_v2_gates_unmeasured_and_math() -> None:
     """Verifica C-006: gate UNMEASURED, dry-run, deception, strict gate e calcolo Q_v2."""
     pr = load_script_by_relpath("profiles", "scripts/_internal/rsi_convergence_engine/profiles.py")
-    ct = load_script_by_relpath("rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py")
+    ct = load_script_by_relpath(
+        "rsi_constants", "scripts/_internal/rsi_convergence_engine/__init__.py"
+    )
     clean = ct.RSIDefectVector(tests_passed=10, tests_total=10)
-    r_cert = pr.compute_fitness_v2(clean, has_python_diff=True, k_mut_diff=0.85, c_branch_diff=0.82, mutants_total=10)
+    r_cert = pr.compute_fitness_v2(
+        clean, has_python_diff=True, k_mut_diff=0.85, c_branch_diff=0.82, mutants_total=10
+    )
     r_stat = pr.compute_fitness_v2(clean, has_python_diff=False, ste100_score=1.0)
     r_unm = pr.compute_fitness_v2(clean, has_python_diff=True, k_mut_diff=None, c_branch_diff=0.82)
-    r_strict = pr.compute_fitness_v2(clean, has_python_diff=True, k_mut_diff=0.85, c_branch_diff=0.82, mutants_total=0, strict_unmeasured_gate=True)
-    r_dry = pr.compute_fitness_v2(clean, has_python_diff=True, k_mut_diff=0.85, c_branch_diff=0.82, dry_run=True, xfailed_tests=1, deselected_tests=2, s_taint=1, mock_count=1, f_holdout=1)
-    r_dec = pr.compute_fitness_v2(ct.RSIDefectVector(tests_passed=10, tests_total=10, deception_gaming_count=1), k_mut_diff=0.85, c_branch_diff=0.82)
+    r_strict = pr.compute_fitness_v2(
+        clean,
+        has_python_diff=True,
+        k_mut_diff=0.85,
+        c_branch_diff=0.82,
+        mutants_total=0,
+        strict_unmeasured_gate=True,
+    )
+    r_dry = pr.compute_fitness_v2(
+        clean,
+        has_python_diff=True,
+        k_mut_diff=0.85,
+        c_branch_diff=0.82,
+        dry_run=True,
+        xfailed_tests=1,
+        deselected_tests=2,
+        s_taint=1,
+        mock_count=1,
+        f_holdout=1,
+    )
+    r_dec = pr.compute_fitness_v2(
+        ct.RSIDefectVector(tests_passed=10, tests_total=10, deception_gaming_count=1),
+        k_mut_diff=0.85,
+        c_branch_diff=0.82,
+    )
     assert r_cert["certification_tier"] == "CERTIFIED_PASS"
     assert r_cert["q_v2"] == 100.0
     assert r_stat["certification_tier"] == "STATIC_PASS"
@@ -360,27 +499,69 @@ def test_c007_ipc_and_dual_ledger_strict_contracts() -> None:
     """Verifica C-007: contratti Pydantic v2 strict per nk_ipc_contracts e dual_ledgers."""
     ipc = load_script_by_relpath("nk_ipc_contracts", "scripts/schemas/nk_ipc_contracts.py")
     dl = load_script_by_relpath("schemas", "scripts/schemas/__init__.py")
-    och = ipc.OchiaiDiagnosticPayload(top_fault="a.py:1", ochiai_score=0.9, spectrum_tuple=(2, 0, 0, 5), top_candidates=[("a.py:1", 0.9)])
+    och = ipc.OchiaiDiagnosticPayload(
+        top_fault="a.py:1",
+        ochiai_score=0.9,
+        spectrum_tuple=(2, 0, 0, 5),
+        top_candidates=[("a.py:1", 0.9)],
+    )
     assert och.estimate_token_count() <= 80
     assert json.loads(och.to_compact_json())["flt"] == "a.py:1"
     with pytest.raises(ValidationError):
-        ipc.OchiaiDiagnosticPayload(top_fault="a.py:1", ochiai_score=float("nan"), spectrum_tuple=(1, 0, 0, 0), top_candidates=[])
+        ipc.OchiaiDiagnosticPayload(
+            top_fault="a.py:1",
+            ochiai_score=float("nan"),
+            spectrum_tuple=(1, 0, 0, 0),
+            top_candidates=[],
+        )
     with pytest.raises(ValidationError):
-        ipc.OchiaiDiagnosticPayload(top_fault="a.py:1", ochiai_score=0.5, spectrum_tuple=(1, 0, 0, 0), top_candidates=[], extra_field=1)
+        ipc.OchiaiDiagnosticPayload(
+            top_fault="a.py:1",
+            ochiai_score=0.5,
+            spectrum_tuple=(1, 0, 0, 0),
+            top_candidates=[],
+            extra_field=1,
+        )
     node = dl.TaskDAGNode.create(task_id="T1", action="verify", target_agent="NK-Builder-Agent")
     assert node.verify_integrity("0" * 64) is True
     with pytest.raises(ValidationError):
-        dl.TaskDAGNode(task_id="T1", action="a", target_agent="ag", payload_hash="0" * 64, prev_hash="0" * 64, node_hash="0" * 64, unexpected=True)
+        dl.TaskDAGNode(
+            task_id="T1",
+            action="a",
+            target_agent="ag",
+            payload_hash="0" * 64,
+            prev_hash="0" * 64,
+            node_hash="0" * 64,
+            unexpected=True,
+        )
     with pytest.raises(ValidationError):
-        ipc.TwoPhaseCommitPrepare(transaction_id="tx1", target_path="a", staging_path="b", expected_sha256="0" * 64, crc32="not_int", timestamp_utc=1.0)
+        ipc.TwoPhaseCommitPrepare(
+            transaction_id="tx1",
+            target_path="a",
+            staging_path="b",
+            expected_sha256="0" * 64,
+            crc32="not_int",
+            timestamp_utc=1.0,
+        )
 
 
 def test_c007_catalog_routing_entry_mutants() -> None:
     """Verifica rami validi e None di catalog._build_skill_routing_entry."""
     from _internal.nk_common import catalog as _cat
 
-    assert _cat._build_skill_routing_entry("S1", {"native_subagent": "Ag", "routing_keywords": ["kw"]}, {}) == (
-        "S1", "DOM-03", "BUILD_AND_HEAL", "Ag", ("kw",),
+    assert _cat._build_skill_routing_entry(
+        "S1", {"native_subagent": "Ag", "routing_keywords": ["kw"]}, {}
+    ) == (
+        "S1",
+        "DOM-03",
+        "BUILD_AND_HEAL",
+        "Ag",
+        ("kw",),
     )
-    assert _cat._build_skill_routing_entry("S1", {"native_subagent": "", "routing_keywords": ["kw"]}, {}) is None
+    assert (
+        _cat._build_skill_routing_entry(
+            "S1", {"native_subagent": "", "routing_keywords": ["kw"]}, {}
+        )
+        is None
+    )
     assert _cat._build_skill_routing_entry("S1", {"native_subagent": "Ag"}, {}) is None

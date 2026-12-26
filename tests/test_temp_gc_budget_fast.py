@@ -50,7 +50,10 @@ def test_budget_helpers_deadline_and_exhaustion() -> None:
     entry_other = SimpleNamespace(name="other_dir")
     assert pf._should_skip_prefix_entry(entry_match, "nk_g1_fast_vtpl_", set()) is False
     assert pf._should_skip_prefix_entry(entry_other, "nk_g1_fast_vtpl_", set()) is True
-    assert pf._should_skip_prefix_entry(entry_match, "nk_g1_fast_vtpl_", {"nk_g1_fast_vtpl_abc"}) is True
+    assert (
+        pf._should_skip_prefix_entry(entry_match, "nk_g1_fast_vtpl_", {"nk_g1_fast_vtpl_abc"})
+        is True
+    )
 
 
 @pytest.mark.fast
@@ -65,7 +68,11 @@ def test_gc_dir_prefixes_enforces_max_items_and_deadline_on_disk(tmp_path: Path)
     assert len(list(tmp_path.glob("nk_g1_fast_vtpl_*"))) == 2
 
     expired_removed = pf._gc_dir_prefixes(
-        tmp_path, cutoff, prefix="nk_g1_fast_vtpl_", max_items=10, deadline=time.perf_counter() - 1.0
+        tmp_path,
+        cutoff,
+        prefix="nk_g1_fast_vtpl_",
+        max_items=10,
+        deadline=time.perf_counter() - 1.0,
     )
     assert expired_removed == []
     assert len(list(tmp_path.glob("nk_g1_fast_vtpl_*"))) == 2
@@ -106,8 +113,12 @@ def test_gc_stale_temp_artifacts_caps_on_disk(tmp_path: Path) -> None:
     fake_temp, ws = _seed_gc_fixture(tmp_path / "temp_root", tmp_path / "repo")
 
     res = pf.gc_stale_temp_artifacts(
-        ws, max_age_hours=1.0, diag_keep_recent=0, max_items_per_category=2,
-        time_budget_sec=5.0, temp_root=fake_temp,
+        ws,
+        max_age_hours=1.0,
+        diag_keep_recent=0,
+        max_items_per_category=2,
+        time_budget_sec=5.0,
+        temp_root=fake_temp,
     )
     assert res["status"] == "PARTIAL_BACKLOG"
     assert res["truncated"] is True
@@ -122,8 +133,12 @@ def test_gc_stale_temp_artifacts_caps_on_disk(tmp_path: Path) -> None:
     assert len(res["diagnostics_removed"]) == 2
 
     drain = pf.gc_stale_temp_artifacts(
-        ws, max_age_hours=1.0, diag_keep_recent=0, max_items_per_category=16,
-        time_budget_sec=5.0, temp_root=fake_temp,
+        ws,
+        max_age_hours=1.0,
+        diag_keep_recent=0,
+        max_items_per_category=16,
+        time_budget_sec=5.0,
+        temp_root=fake_temp,
     )
     assert drain["status"] == "DRAINED"
     assert drain["truncated"] is False
@@ -138,7 +153,9 @@ def test_periodic_temp_gc_and_staging_hygiene_budget(isolated_nk_env: Path) -> N
     )
 
     stamp_dir = isolated_nk_env / "boot_stamp"
-    periodic = pf.maybe_run_periodic_temp_gc(ws, stamp_dir, max_age_hours=1.0, max_items=1, time_budget_sec=0.40)
+    periodic = pf.maybe_run_periodic_temp_gc(
+        ws, stamp_dir, max_age_hours=1.0, max_items=1, time_budget_sec=0.40
+    )
     assert periodic is not None
     assert periodic["status"] == "PARTIAL_BACKLOG"
     assert periodic["truncated"] is True
@@ -150,7 +167,12 @@ def test_periodic_temp_gc_and_staging_hygiene_budget(isolated_nk_env: Path) -> N
     assert stamp_data["next_interval_sec"] == 60.0
     assert len(periodic["orphan_temp_removed"]) == 1
     assert len(list(fake_temp.glob("nk_g1_fast_vtpl_*"))) == 1
-    assert pf.maybe_run_periodic_temp_gc(ws, stamp_dir, max_age_hours=1.0, max_items=1, time_budget_sec=0.40) is None
+    assert (
+        pf.maybe_run_periodic_temp_gc(
+            ws, stamp_dir, max_age_hours=1.0, max_items=1, time_budget_sec=0.40
+        )
+        is None
+    )
 
     checker = pf.PreflightHealthChecker(workspace_root=ws)
     stg = pf.check_staging_and_temp(checker, auto_fix=True)

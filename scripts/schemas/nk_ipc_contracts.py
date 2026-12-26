@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Contratti IPC, S-OMEGA v1.1 (Grant, Tier, Broker, MCP, Coda) e schemi Pydantic v2 per NK Hub (Core ABI: 1.0.0-Generation).
+Contratti IPC, S-OMEGA v1.1 (Grant, Tier, Broker, MCP, Coda) e schemi Pydantic v2 per NK Hub
+(Core ABI: 1.0.0-Generation).
 Tutti i modelli applicano la validazione rigorosa e supportano Mode A, B, C e D.
 """
 
@@ -36,10 +37,14 @@ class OchiaiDiagnosticPayload(BaseModel):
 
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", allow_inf_nan=False)
 
-    top_fault: str = Field(description="Identificativo dell'istruzione con massima sospettosita Ochiai")
+    top_fault: str = Field(
+        description="Identificativo dell'istruzione con massima sospettosita Ochiai"
+    )
     ochiai_score: float = Field(ge=0.0, le=1.0)
     spectrum_tuple: Tuple[int, int, int, int] = Field(description="(n_ef, n_ep, n_nf, n_np)")
-    top_candidates: List[FaultCandidate] = Field(description="Lista di (statement, score)", max_length=5)
+    top_candidates: List[FaultCandidate] = Field(
+        description="Lista di (statement, score)", max_length=5
+    )
     flaky_filtered_count: int = Field(ge=0, default=0)
 
     @field_validator("spectrum_tuple", mode="before")
@@ -120,7 +125,7 @@ class RSIDefectVector(BaseModel):
     unmeasured_components: List[str] = Field(default_factory=list)
 
     def effective_totals(self) -> Tuple[int, int]:
-        """Restituisce la coppia (tests_passed, tests_total) normalizzata senza default sintetici."""
+        """Restituisce (tests_passed, tests_total) normalizzata senza default sintetici."""
         if self.tests_total > 0:
             return self.tests_passed, self.tests_total
         computed_total = self.tests_passed + self.tests_failed
@@ -212,19 +217,43 @@ if not __package__:
     if _hc_dir not in sys.path:
         sys.path.insert(0, _hc_dir)
     from test_grid_contracts import (  # type: ignore[import-not-found,no-redef]
-        ActiveContinuationPayloadV2, HandoffPayloadV2, ManifestCriticStateV1,
-        ManifestPentadPathsV1, ManifestRSIStateV1, ManifestTopologyV1,
-        NKHandoffEnvelopeV2, NKHandoffManifestV1, PassiveStandbyPayloadV2,
-        PatchNotesHeadV2, RepoSnapshotV2, RequirementClauseV2, Sha256Hex,
-        StagingEntryV2, StagingFileDiffV2, StrictCfg, StrictTuple,
+        ActiveContinuationPayloadV2,
+        HandoffPayloadV2,
+        ManifestCriticStateV1,
+        ManifestPentadPathsV1,
+        ManifestRSIStateV1,
+        ManifestTopologyV1,
+        NKHandoffEnvelopeV2,
+        NKHandoffManifestV1,
+        PassiveStandbyPayloadV2,
+        PatchNotesHeadV2,
+        RepoSnapshotV2,
+        RequirementClauseV2,
+        Sha256Hex,
+        StagingEntryV2,
+        StagingFileDiffV2,
+        StrictCfg,
+        StrictTuple,
         compute_envelope_sha256,
     )
 else:
-    from .test_grid_contracts import (
-        ActiveContinuationPayloadV2, HandoffPayloadV2, ManifestCriticStateV1,
-        ManifestPentadPathsV1, ManifestRSIStateV1, ManifestTopologyV1,
-        NKHandoffEnvelopeV2, NKHandoffManifestV1, PassiveStandbyPayloadV2,
-        PatchNotesHeadV2, RepoSnapshotV2, RequirementClauseV2, Sha256Hex,
-        StagingEntryV2, StagingFileDiffV2, StrictCfg, StrictTuple,
+    from .test_grid_contracts import (  # noqa: F401
+        ActiveContinuationPayloadV2,
+        HandoffPayloadV2,
+        ManifestCriticStateV1,
+        ManifestPentadPathsV1,
+        ManifestRSIStateV1,
+        ManifestTopologyV1,
+        NKHandoffEnvelopeV2,
+        NKHandoffManifestV1,
+        PassiveStandbyPayloadV2,
+        PatchNotesHeadV2,
+        RepoSnapshotV2,
+        RequirementClauseV2,
+        Sha256Hex,
+        StagingEntryV2,
+        StagingFileDiffV2,
+        StrictCfg,
+        StrictTuple,
         compute_envelope_sha256,
     )

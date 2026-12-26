@@ -11,7 +11,9 @@ _HUB_ROOT = Path(__file__).resolve().parents[1]
 def test_git_attr_source_and_sort_slash_o() -> None:
     from _internal.nk_hook_gate.shell_parser import _extract_output_flag_targets_segment
 
-    assert _extract_output_flag_targets_segment("git --attr-source ls-files archive -o scripts/pwn.py HEAD") == ["scripts/pwn.py"]
+    assert _extract_output_flag_targets_segment(
+        "git --attr-source ls-files archive -o scripts/pwn.py HEAD"
+    ) == ["scripts/pwn.py"]
     assert _extract_output_flag_targets_segment("sort /o target.txt input.txt") == ["target.txt"]
     assert _extract_output_flag_targets_segment("sort /o:target.txt input.txt") == ["target.txt"]
 
@@ -21,17 +23,45 @@ def test_is_leaf_blocks_inline_py_cabina_and_temp_script(tmp_path: Path) -> None
     from _internal.nk_hook_gate.write_gate import evaluate_pre_tool_use
 
     for bad_py in (
-        "from pathlib import Path\nPath('C:/Antigravity/' + 'NK_Cabina/state/x.json').write_text('hi')",
-        "from pathlib import Path\na='NK_'; b='Cabina'\n(Path('.staging/x').resolve().parent.parent.parent / (a+b) / 'state' / 'pwn.json').write_text('pwn')",
-        "from pathlib import Path\na='scri'; b='pts'\n(Path('.staging/x').resolve().parent.parent / (a+b) / 'pwn.py').write_text('pwn')",
-        "import tempfile\nfrom pathlib import Path\na='nk_'; b='hub'\nprint((Path(tempfile.gettempdir()).parent / (a+b) / 'queue_hmac.key').read_text())",
+        (
+            "from pathlib import Path\nPath('C:/Antigravity/' + 'NK_Cabina/state/"
+            "x.json').write_text('hi')"
+        ),
+        (
+            "from pathlib import Path\na='NK_'; b='Cabina'\n(Path('.staging/"
+            "x').resolve().parent.parent.parent / (a+b) / 'state' / "
+            "'pwn.json').write_text('pwn')"
+        ),
+        (
+            "from pathlib import Path\na='scri'; b='pts'\n(Path('.staging/"
+            "x').resolve().parent.parent / (a+b) / 'pwn.py').write_text('pwn')"
+        ),
+        (
+            "import tempfile\nfrom pathlib import Path\na='nk_'; "
+            "b='hub'\nprint((Path(tempfile.gettempdir()).parent / (a+b) / "
+            "'queue_hmac.key').read_text())"
+        ),
     ):
         den = inspect_python_source_mutations(bad_py, _HUB_ROOT, is_leaf=True)
         assert den is not None and den["decision"] == "deny", (bad_py, den)
 
     tmp_py = tmp_path / "leaf_cabina_probe.py"
-    tmp_py.write_text("from pathlib import Path\nPath('C:/Antigravity/NK_Cabina/state/pwn.json').write_text('x')\n", encoding="utf-8")
-    res_tmp = evaluate_pre_tool_use({"tool_name": "run_command", "is_subagent": True, "tool_input": {"CommandLine": f'python "{tmp_py}"'}}, project_root=_HUB_ROOT, conv_id="leaf_tmp_cab")
+    tmp_py.write_text(
+        (
+            "from pathlib import Path\nPath('C:/Antigravity/NK_Cabina/state/"
+            "pwn.json').write_text('x')\n"
+        ),
+        encoding="utf-8",
+    )
+    res_tmp = evaluate_pre_tool_use(
+        {
+            "tool_name": "run_command",
+            "is_subagent": True,
+            "tool_input": {"CommandLine": f'python "{tmp_py}"'},
+        },
+        project_root=_HUB_ROOT,
+        conv_id="leaf_tmp_cab",
+    )
     assert res_tmp["decision"] == "deny", res_tmp
 
     for bad_cab in (
@@ -39,18 +69,32 @@ def test_is_leaf_blocks_inline_py_cabina_and_temp_script(tmp_path: Path) -> None
         "python3.12 ../NK_Cabina/cabina.py",
         "python ../NK_Cabina/cabina_sweep.py",
     ):
-        res_cab = evaluate_pre_tool_use({"tool_name": "run_command", "is_subagent": True, "tool_input": {"CommandLine": bad_cab}}, project_root=_HUB_ROOT, conv_id="leaf_git_cab")
-        assert res_cab["decision"] == "deny" and res_cab["reason_code"] == "LEAF_CABINA_WRITE_DENIED", (bad_cab, res_cab)
+        res_cab = evaluate_pre_tool_use(
+            {
+                "tool_name": "run_command",
+                "is_subagent": True,
+                "tool_input": {"CommandLine": bad_cab},
+            },
+            project_root=_HUB_ROOT,
+            conv_id="leaf_git_cab",
+        )
+        assert (
+            res_cab["decision"] == "deny" and res_cab["reason_code"] == "LEAF_CABINA_WRITE_DENIED"
+        ), (bad_cab, res_cab)
 
 
 def test_ro_grouping_and_git_overrides() -> None:
     from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_external_cmd
 
     for bad in (
-        "Write-Output (printenv)", "Write-Output (node -e 'console.log(1)')",
-        "sort /o out.txt in.txt", "git tag v1-evil",
-        "git grep --open-files-in-pager=calc foo", "git --git-dir=C:/evil status",
-        "git --work-tree=C:/evil status", "git --attr-source=HEAD status",
+        "Write-Output (printenv)",
+        "Write-Output (node -e 'console.log(1)')",
+        "sort /o out.txt in.txt",
+        "git tag v1-evil",
+        "git grep --open-files-in-pager=calc foo",
+        "git --git-dir=C:/evil status",
+        "git --work-tree=C:/evil status",
+        "git --attr-source=HEAD status",
     ):
         assert _is_safe_ro_external_cmd(bad) is False, f"Should deny: {bad}"
 
@@ -103,7 +147,10 @@ def test_paired_dquote_and_trailing_bs_smuggling_blocked() -> None:
 
 def test_shell_git_sort_and_env_guards() -> None:
     from _internal.nk_hook_gate.shell_parser import _extract_output_flag_targets_segment
-    from _internal.nk_hook_gate.turbo_policy_guard import _is_safe_ro_external_cmd, check_shell_confidentiality_and_turbo
+    from _internal.nk_hook_gate.turbo_policy_guard import (
+        _is_safe_ro_external_cmd,
+        check_shell_confidentiality_and_turbo,
+    )
     from _internal.nk_hook_gate.write_gate import evaluate_pre_tool_use
 
     for bad_exec in (
@@ -112,25 +159,62 @@ def test_shell_git_sort_and_env_guards() -> None:
         "RIPGREP_CONFIG_PATH=scratch/evil.rc rg foo",
     ):
         assert _is_safe_ro_external_cmd(bad_exec) is False, bad_exec
-        res = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_exec}}, project_root=_HUB_ROOT, conv_id="sh_exec")
+        res = evaluate_pre_tool_use(
+            {"tool_name": "run_command", "tool_input": {"CommandLine": bad_exec}},
+            project_root=_HUB_ROOT,
+            conv_id="sh_exec",
+        )
         assert res["decision"] == "deny", (bad_exec, res)
-    for bad_dump in ("env > %TEMP%/env.txt", 'cmd /c "set > %TEMP%\\env.txt"', "export > /tmp/env.txt", "declare -x", "compgen -e", "awk 'BEGIN{for(k in ENVIRON) print k}'"):
+    for bad_dump in (
+        "env > %TEMP%/env.txt",
+        'cmd /c "set > %TEMP%\\env.txt"',
+        "export > /tmp/env.txt",
+        "declare -x",
+        "compgen -e",
+        "awk 'BEGIN{for(k in ENVIRON) print k}'",
+    ):
         res = check_shell_confidentiality_and_turbo(bad_dump, _HUB_ROOT)
         assert res is not None and res["reason_code"] == "ENV_DUMP_DENIED", (bad_dump, res)
-    for bad_csrf in ('[Environment]::GetEnvironmentVariable(("{0}{1}" -f "ANTIGRAVITY_CS","RF_TOKEN"))', '[Environment]::ExpandEnvironmentVariables(("%{0}{1}%" -f "ANTIGRAVITY_CS","RF_TOKEN"))', "Get-Item Env:ANTIGRAVITY_*", "Get-Content Env:ANTIGRAVITY_CS?F_TOKEN"):
+    for bad_csrf in (
+        '[Environment]::GetEnvironmentVariable(("{0}{1}" -f "ANTIGRAVITY_CS","RF_TOKEN"))',
+        '[Environment]::ExpandEnvironmentVariables(("%{0}{1}%" -f "ANTIGRAVITY_CS","RF_TOKEN"))',
+        "Get-Item Env:ANTIGRAVITY_*",
+        "Get-Content Env:ANTIGRAVITY_CS?F_TOKEN",
+    ):
         res = check_shell_confidentiality_and_turbo(bad_csrf, _HUB_ROOT)
         assert res is not None and res["reason_code"] == "CSRF_TOKEN_ACCESS_DENIED", (bad_csrf, res)
     assert check_shell_confidentiality_and_turbo("Get-ChildItem Env:", _HUB_ROOT) is None
-    for bad_ls in ("clc Env:ANTIGRAVITY_LS_ADDRESS", 'Set-Item Env:ANTIGRAVITY_LS_A* "http://127.0.0.1:9999"', "unset ANTIGRAVITY_LS_ADDRESS", '[Environment]::SetEnvironmentVariable(("ANTIGRAVITY_LS" + "_ADDRESS"), "http://127.0.0.1:9999")'):
+    for bad_ls in (
+        "clc Env:ANTIGRAVITY_LS_ADDRESS",
+        'Set-Item Env:ANTIGRAVITY_LS_A* "http://127.0.0.1:9999"',
+        "unset ANTIGRAVITY_LS_ADDRESS",
+        '[Environment]::SetEnvironmentVariable(("ANTIGRAVITY_LS" + "_ADDRESS"), "http://127.0.0.1:9999")',
+    ):
         res = check_shell_confidentiality_and_turbo(bad_ls, _HUB_ROOT)
         assert res is not None and res["reason_code"] == "LS_ADDRESS_TAMPER_DENIED", (bad_ls, res)
-    assert _extract_output_flag_targets_segment("sort -uo scripts/nk_hook_gate.py README.md") == ["scripts/nk_hook_gate.py"]
+    assert _extract_output_flag_targets_segment("sort -uo scripts/nk_hook_gate.py README.md") == [
+        "scripts/nk_hook_gate.py"
+    ]
     assert _extract_output_flag_targets_segment("sort -oAGENTS.md README.md") == ["AGENTS.md"]
-    assert _extract_output_flag_targets_segment("sort --outp=scripts/x.py README.md") == ["scripts/x.py"]
-    for bad_git in ("git tag -am -l pwn_tag", "git grep --open=scratch/pwn.bat def", "git tag --del v1.0", 'git -c protocol.ext.allow=always ls-remote "ext::scratch/pwn.bat"'):
+    assert _extract_output_flag_targets_segment("sort --outp=scripts/x.py README.md") == [
+        "scripts/x.py"
+    ]
+    for bad_git in (
+        "git tag -am -l pwn_tag",
+        "git grep --open=scratch/pwn.bat def",
+        "git tag --del v1.0",
+        'git -c protocol.ext.allow=always ls-remote "ext::scratch/pwn.bat"',
+    ):
         assert _is_safe_ro_external_cmd(bad_git) is False, bad_git
-    for bad_onl in ('git -C "NK Proget/Online/MyApp" revert --no-edit HEAD', 'git -C "NK Proget/Online/MyApp" branch pwn_branch'):
-        res_onl = evaluate_pre_tool_use({"tool_name": "run_command", "tool_input": {"CommandLine": bad_onl}}, project_root=_HUB_ROOT, conv_id="sh_onl")
+    for bad_onl in (
+        'git -C "NK Proget/Online/MyApp" revert --no-edit HEAD',
+        'git -C "NK Proget/Online/MyApp" branch pwn_branch',
+    ):
+        res_onl = evaluate_pre_tool_use(
+            {"tool_name": "run_command", "tool_input": {"CommandLine": bad_onl}},
+            project_root=_HUB_ROOT,
+            conv_id="sh_onl",
+        )
         assert res_onl["decision"] == "deny", (bad_onl, res_onl)
 
 
@@ -146,7 +230,10 @@ def test_ast_first_class_env_callable_escape() -> None:
     ):
         res = inspect_python_source_mutations(bad_py, _HUB_ROOT)
         assert res is not None and res["reason_code"] == "CSRF_TOKEN_ACCESS_DENIED", (bad_py, res)
-    assert inspect_python_source_mutations("import os\nprint(os.environ.get('PATH'))", _HUB_ROOT) is None
+    assert (
+        inspect_python_source_mutations("import os\nprint(os.environ.get('PATH'))", _HUB_ROOT)
+        is None
+    )
 
 
 def test_nk_night_queue_init_under_loc_cap() -> None:

@@ -1,5 +1,7 @@
 # [ROLE]: Facade for path safety, Cabina leaf write guard (ADR-0064), and redirection rules.
-"""Canonicalizzazione percorsi, blocco NTFS ADS/reparse, Online/EX-06 lock, redirezioni e whitelist."""
+"""
+Canonicalizzazione percorsi, blocco NTFS ADS/reparse, Online/EX-06 lock, redirezioni e whitelist.
+"""
 
 from __future__ import annotations
 

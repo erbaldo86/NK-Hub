@@ -1,4 +1,6 @@
-"""Symbol table AST, risoluzione letterali/dinamica, mascheramento letterali, pipeline RO e verifica open()/Path()."""
+"""Symbol table AST, risoluzione letterali/dinamica, mascheramento letterali, pipeline RO e verifica
+open()/Path().
+"""
 
 from __future__ import annotations
 
@@ -7,9 +9,19 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from _internal.nk_hook_gate.constants import (
-    _CHAINED_FILE_WRITE_RE, _CMD_C_WRAPPER_RE, _ENCODED_CMD_RE, _OPEN_TOKEN_RE, _PATH_CTOR_TOKEN_RE,
-    _PATH_MUTATION_METHOD_RE, _PROMPT_FLAG_EQ_SCAN_RE, _PROMPT_SHELL_HAZARD_RE, _PS_COMMAND_WRAPPER_RE,
-    _READONLY_OPEN_TAIL_RE, _SAFE_SI_CMD_START_RE, _SAFE_SI_FORBIDDEN_RE, _SAFE_SI_QUOTED_ARG_RE,
+    _CHAINED_FILE_WRITE_RE,
+    _CMD_C_WRAPPER_RE,
+    _ENCODED_CMD_RE,
+    _OPEN_TOKEN_RE,
+    _PATH_CTOR_TOKEN_RE,
+    _PATH_MUTATION_METHOD_RE,
+    _PROMPT_FLAG_EQ_SCAN_RE,
+    _PROMPT_SHELL_HAZARD_RE,
+    _PS_COMMAND_WRAPPER_RE,
+    _READONLY_OPEN_TAIL_RE,
+    _SAFE_SI_CMD_START_RE,
+    _SAFE_SI_FORBIDDEN_RE,
+    _SAFE_SI_QUOTED_ARG_RE,
 )
 from _internal.nk_hook_gate.shell_parser import _extract_balanced_parens, _split_top_level_args
 
@@ -21,11 +33,36 @@ _OS_RDONLY_ARGS = ("0", "os.o_rdonly", "o_rdonly")
 _STD_OPEN_OWNERS = ("io", "_io", "builtins", "codecs")
 _PROMPT_ESC_HAZARD_OPS = ("(", ")", ";", "|", "&", "<", ">", "`", "$", "{", "}")
 _UNSAFE_DYN_AST_TYPES = (
-    ast.Subscript, ast.IfExp, ast.Tuple, ast.List, ast.Dict, ast.Set,
-    ast.Lambda, ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp,
+    ast.Subscript,
+    ast.IfExp,
+    ast.Tuple,
+    ast.List,
+    ast.Dict,
+    ast.Set,
+    ast.Lambda,
+    ast.ListComp,
+    ast.DictComp,
+    ast.SetComp,
+    ast.GeneratorExp,
 )
-_SAFE_DYN_CALL_NAMES = frozenset(("path", "posixpath", "windowspath", "purepath", "join", "joinpath", "resolve", "expanduser", "gettempdir", "mkdtemp", "str"))
-_PATH_TRAVERSAL_ATTRS = frozenset(("parent", "parents", "anchor", "root", "drive", "with_name", "with_stem", "with_suffix"))
+_SAFE_DYN_CALL_NAMES = frozenset(
+    (
+        "path",
+        "posixpath",
+        "windowspath",
+        "purepath",
+        "join",
+        "joinpath",
+        "resolve",
+        "expanduser",
+        "gettempdir",
+        "mkdtemp",
+        "str",
+    )
+)
+_PATH_TRAVERSAL_ATTRS = frozenset(
+    ("parent", "parents", "anchor", "root", "drive", "with_name", "with_stem", "with_suffix")
+)
 _OS_ENV_MODULES = frozenset(("os", "nt", "posix"))
 _TEMP_ENV_KEYS = frozenset(("TEMP", "TMP"))
 
@@ -45,11 +82,17 @@ def _bind_target_expr(target: ast.AST, value: ast.AST, symtab: Dict[str, List[as
 
 
 def _bind_for_target(sub: ast.AST, symtab: Dict[str, List[ast.AST]]) -> None:
-    """Registra i binding delle variabili di ciclo For/AsyncFor (inclusi iterabili tuple/list/set)."""
+    """
+    Registra i binding delle variabili di ciclo For/AsyncFor (inclusi iterabili tuple/list/set).
+    """
     if not isinstance(sub, (ast.For, ast.AsyncFor)):
         return
     iter_node = sub.iter
-    elts = list(iter_node.elts[:8]) if isinstance(iter_node, (ast.Tuple, ast.List, ast.Set)) else [iter_node]
+    elts = (
+        list(iter_node.elts[:8])
+        if isinstance(iter_node, (ast.Tuple, ast.List, ast.Set))
+        else [iter_node]
+    )
     for item_expr in elts:
         _bind_target_expr(sub.target, item_expr, symtab)
 
@@ -71,12 +114,17 @@ def build_ast_symtab(tree: ast.AST) -> Dict[str, List[ast.AST]]:
 
 
 def _is_rooted_rhs_path(r_val: str) -> bool:
-    """True se r_val è un percorso radicato (/..., \\..., o X:...) che resetta Path join / os.path.join."""
+    """True se r_val è un percorso radicato (/..., \\..., o X:...) che resetta Path join /
+    os.path.join.
+    """
     return r_val.startswith(("/", "\\")) or bool(_DRIVE_ABS_RE.match(r_val))
 
 
 def _combine_ast_str_pairs(left: List[str], right: List[str], is_div: bool) -> List[str]:
-    """Combina liste di prefissi/suffissi per concatenazione (+) o Path join (/) gestendo RHS radicato (EX-02)."""
+    """
+    Combina liste di prefissi/suffissi per concatenazione (+) o Path join (/) gestendo RHS radicato
+    (EX-02).
+    """
     sep = "/" if is_div else ""
     out: List[str] = []
     for l_val in left[:4]:
@@ -84,7 +132,9 @@ def _combine_ast_str_pairs(left: List[str], right: List[str], is_div: bool) -> L
             if is_div and _is_rooted_rhs_path(r_val):
                 item = r_val
             elif is_div:
-                item = f"{l_val.rstrip('/\\')}{sep}{r_val.lstrip('/\\')}"
+                l_clean = l_val.rstrip("/\\")
+                r_clean = r_val.lstrip("/\\")
+                item = f"{l_clean}{sep}{r_clean}"
             else:
                 item = f"{l_val}{r_val}"
             if item not in out:
@@ -92,10 +142,19 @@ def _combine_ast_str_pairs(left: List[str], right: List[str], is_div: bool) -> L
     return out
 
 
-def _resolve_ast_call_literals(node: ast.Call, symtab: Dict[str, List[ast.AST]], depth: int) -> List[str]:
+def _resolve_ast_call_literals(
+    node: ast.Call, symtab: Dict[str, List[ast.AST]], depth: int
+) -> List[str]:
     """Risolve chiamate Path(...), PurePath(...) o os.path.join(...) con argomenti locali."""
-    fn_nm = node.func.attr if isinstance(node.func, ast.Attribute) else (node.func.id if isinstance(node.func, ast.Name) else "")
-    if fn_nm.lower() not in ("path", "posixpath", "windowspath", "purepath", "join") or not node.args:
+    fn_nm = (
+        node.func.attr
+        if isinstance(node.func, ast.Attribute)
+        else (node.func.id if isinstance(node.func, ast.Name) else "")
+    )
+    if (
+        fn_nm.lower() not in ("path", "posixpath", "windowspath", "purepath", "join")
+        or not node.args
+    ):
         return []
     acc = resolve_ast_literals(node.args[0], symtab, depth + 1)
     for arg in node.args[1:]:
@@ -103,7 +162,9 @@ def _resolve_ast_call_literals(node: ast.Call, symtab: Dict[str, List[ast.AST]],
     return acc
 
 
-def _resolve_ast_joined_str(node: ast.JoinedStr, symtab: Dict[str, List[ast.AST]], depth: int) -> List[str]:
+def _resolve_ast_joined_str(
+    node: ast.JoinedStr, symtab: Dict[str, List[ast.AST]], depth: int
+) -> List[str]:
     """Risolve i segmenti di una f-string AST utilizzando il symtab locale."""
     parts: List[str] = [""]
     for v in node.values:
@@ -138,7 +199,9 @@ def _resolve_ast_ifexp(node: ast.IfExp, symtab: Dict[str, List[ast.AST]], depth:
     return vals
 
 
-def _resolve_ast_subscript(node: ast.Subscript, symtab: Dict[str, List[ast.AST]], depth: int) -> List[str]:
+def _resolve_ast_subscript(
+    node: ast.Subscript, symtab: Dict[str, List[ast.AST]], depth: int
+) -> List[str]:
     """Raccoglie i letterali da tuple/liste indicizzate per impedire bypass per indice."""
     container = node.value
     if isinstance(container, ast.Name) and symtab.get(container.id):
@@ -164,7 +227,9 @@ def _resolve_ast_compound(node: ast.AST, symtab: Dict[str, List[ast.AST]], depth
     return _resolve_ast_call_literals(node, symtab, depth) if isinstance(node, ast.Call) else []
 
 
-def resolve_ast_literals(node: ast.AST, symtab: Dict[str, List[ast.AST]], depth: int = 0) -> List[str]:
+def resolve_ast_literals(
+    node: ast.AST, symtab: Dict[str, List[ast.AST]], depth: int = 0
+) -> List[str]:
     """Risolve letterali stringa AST attraverso variabili, Path(), +, /, f-string e contenitori."""
     if depth >= 6:
         return []
@@ -173,11 +238,17 @@ def resolve_ast_literals(node: ast.AST, symtab: Dict[str, List[ast.AST]], depth:
     if isinstance(node, ast.Name):
         return _resolve_ast_name(node, symtab, depth)
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
-        return _combine_ast_str_pairs(resolve_ast_literals(node.left, symtab, depth + 1), resolve_ast_literals(node.right, symtab, depth + 1), isinstance(node.op, ast.Div))
+        return _combine_ast_str_pairs(
+            resolve_ast_literals(node.left, symtab, depth + 1),
+            resolve_ast_literals(node.right, symtab, depth + 1),
+            isinstance(node.op, ast.Div),
+        )
     return _resolve_ast_compound(node, symtab, depth)
 
 
-def collect_resolved_ast_hints(node: ast.AST, symtab: Dict[str, List[ast.AST]], depth: int = 0) -> List[str]:
+def collect_resolved_ast_hints(
+    node: ast.AST, symtab: Dict[str, List[ast.AST]], depth: int = 0
+) -> List[str]:
     """Raccoglie hint testuali dal sottoalbero AST espandendo i riferimenti locali in symtab."""
     if depth >= 6:
         return []
@@ -229,8 +300,13 @@ def _is_safe_os_temp_call(sub: ast.Call) -> bool:
 
 
 def _is_unsafe_ast_subnode(sub: ast.AST) -> bool:
-    """Rileva costrutti AST dinamici, attributi traversal (.parent/.parents) o chiamate non consentite nel target."""
-    if _is_safe_os_temp_subscript(sub) or (isinstance(sub, ast.Call) and _is_safe_os_temp_call(sub)):
+    """
+    Rileva costrutti AST dinamici, attributi traversal (.parent/.parents) o chiamate non consentite
+    nel target.
+    """
+    if _is_safe_os_temp_subscript(sub) or (
+        isinstance(sub, ast.Call) and _is_safe_os_temp_call(sub)
+    ):
         return False
     if isinstance(sub, ast.Attribute) and sub.attr.lower() in _PATH_TRAVERSAL_ATTRS:
         return True
@@ -239,26 +315,44 @@ def _is_unsafe_ast_subnode(sub: ast.AST) -> bool:
     if not isinstance(sub, ast.Call):
         return False
     fn = sub.func
-    fn_nm = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+    fn_nm = (
+        fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+    )
     return fn_nm.lower() not in _SAFE_DYN_CALL_NAMES
 
 
-def has_unsafe_dynamic_ast(node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, depth: int = 0) -> bool:
+def has_unsafe_dynamic_ast(
+    node: ast.AST, symtab: Optional[Dict[str, List[ast.AST]]] = None, depth: int = 0
+) -> bool:
     """Verifica se target o variabili legate usano indicizzazioni, rami o chiamate dinamiche."""
     if depth >= 6:
         return False
     for sub in ast.walk(node):
         if _is_unsafe_ast_subnode(sub):
             return True
-        if symtab and isinstance(sub, ast.Name) and any(has_unsafe_dynamic_ast(b, symtab, depth + 1) for b in symtab.get(sub.id, [])[:4]):
+        if (
+            symtab
+            and isinstance(sub, ast.Name)
+            and any(
+                has_unsafe_dynamic_ast(b, symtab, depth + 1) for b in symtab.get(sub.id, [])[:4]
+            )
+        ):
             return True
     return False
 
 
-def _step_in_quote(text: str, idx: int, n: int, in_q: str, allow_backslash_escape: bool) -> Tuple[int, str]:
+def _step_in_quote(
+    text: str, idx: int, n: int, in_q: str, allow_backslash_escape: bool
+) -> Tuple[int, str]:
     """Avanza di un passo dentro una stringa quotata gestendo escape \\\" e PowerShell ''."""
     ch = text[idx]
-    if allow_backslash_escape and in_q == '"' and ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
+    if (
+        allow_backslash_escape
+        and in_q == '"'
+        and ch == "\\"
+        and idx + 1 < n
+        and text[idx + 1] in ('"', "\\")
+    ):
         return idx + 2, in_q
     if in_q == "'" and ch == "'" and idx + 1 < n and text[idx + 1] == "'":
         return idx + 2, in_q
@@ -302,7 +396,9 @@ def _is_os_open_non_readonly(inner: str, top_args: List[str]) -> bool:
     return len(top_args) >= 2 and top_args[1].strip().lower() not in _OS_RDONLY_ARGS
 
 
-def _is_open_args_non_readonly(has_dot: bool, prev_ident: str, inner: str, top_args: List[str]) -> bool:
+def _is_open_args_non_readonly(
+    has_dot: bool, prev_ident: str, inner: str, top_args: List[str]
+) -> bool:
     """Valuta gli argomenti top-level di open(...) rispetto al chiamante (os, Path, io/builtins)."""
     if has_dot and prev_ident == "os":
         return _is_os_open_non_readonly(inner, top_args)
@@ -316,7 +412,9 @@ def _is_open_args_non_readonly(has_dot: bool, prev_ident: str, inner: str, top_a
 
 
 def _is_open_match_non_readonly(cmd_str: str, match: re.Match[str]) -> bool:
-    """Verifica una singola occorrenza open(...) tramite parentesi bilanciate e coda di mutazione."""
+    """
+    Verifica una singola occorrenza open(...) tramite parentesi bilanciate e coda di mutazione.
+    """
     bal = _extract_balanced_parens(cmd_str, match.end() - 1)
     if bal is None:
         return True
@@ -329,10 +427,14 @@ def _is_open_match_non_readonly(cmd_str: str, match: re.Match[str]) -> bool:
 
 
 def _has_non_readonly_open(cmd_str: str) -> bool:
-    """Rileva chiamate open(...) con argomenti di scrittura o dinamici usando parentesi bilanciate."""
+    """
+    Rileva chiamate open(...) con argomenti di scrittura o dinamici usando parentesi bilanciate.
+    """
     if "open" not in cmd_str.lower():
         return False
-    return any(_is_open_match_non_readonly(cmd_str, match) for match in _OPEN_TOKEN_RE.finditer(cmd_str))
+    return any(
+        _is_open_match_non_readonly(cmd_str, match) for match in _OPEN_TOKEN_RE.finditer(cmd_str)
+    )
 
 
 def _has_balanced_path_mutation(cmd_str: str) -> bool:
@@ -351,13 +453,19 @@ def _has_balanced_path_mutation(cmd_str: str) -> bool:
 
 
 def _redact_safe_si_literals(raw_cmd: str, cand_s: str) -> str:
-    """Esenta il solo 'si' quotato in --prompt/--text/--content/--message/--reason su scripts/ dopo fail-closed."""
+    """Esenta il solo 'si' quotato in --prompt/--text/--content/--message/--reason su scripts/ dopo
+    fail-closed.
+    """
     if not raw_cmd or not cand_s:
         return cand_s
     for text in (raw_cmd, cand_s):
         if _SAFE_SI_FORBIDDEN_RE.search(text):
             return cand_s
-        if _ENCODED_CMD_RE.search(text) or _CMD_C_WRAPPER_RE.search(text) or _PS_COMMAND_WRAPPER_RE.search(text):
+        if (
+            _ENCODED_CMD_RE.search(text)
+            or _CMD_C_WRAPPER_RE.search(text)
+            or _PS_COMMAND_WRAPPER_RE.search(text)
+        ):
             return cand_s
     m_raw = _SAFE_SI_CMD_START_RE.match(raw_cmd)
     m_cand = _SAFE_SI_CMD_START_RE.match(cand_s)
@@ -413,7 +521,9 @@ def _find_prompt_quote_end(text: str, q_start: int, q_char: str) -> int:
 
 
 def _match_prompt_flag_span(cand_s: str, idx: int) -> Tuple[str, int, int]:
-    """Tenta il match di un flag prompt quotato a idx restituendo ('span'|'abort'|'none', start, end)."""
+    """
+    Tenta il match di un flag prompt quotato a idx restituendo ('span'|'abort'|'none', start, end).
+    """
     m_flag = _PROMPT_FLAG_EQ_SCAN_RE.match(cand_s, idx)
     if not m_flag:
         return "none", 0, 0
@@ -464,7 +574,9 @@ def _apply_prompt_mask_spans(cand_s: str, spans: List[Tuple[int, int]]) -> str:
 
 
 def _mask_balanced_prompt_payloads(raw_cmd: str, cand_s: str) -> str:
-    """Maschera payload testuali quotati e bilanciati di flag prompt su scripts/*.py prima dei word-check."""
+    """Maschera payload testuali quotati e bilanciati di flag prompt su scripts/*.py prima dei
+    word-check.
+    """
     if not _can_mask_prompt_payloads(raw_cmd, cand_s):
         return cand_s
     spans = _collect_prompt_mask_spans(cand_s)
@@ -496,7 +608,9 @@ def _step_sq_quote(text: str, idx: int, out: Optional[List[str]]) -> Tuple[int, 
     return idx + 1, ""
 
 
-def _step_dq_quote(text: str, idx: int, allow_bt: bool, check_sub: bool, out: Optional[List[str]]) -> Tuple[int, str, bool]:
+def _step_dq_quote(
+    text: str, idx: int, allow_bt: bool, check_sub: bool, out: Optional[List[str]]
+) -> Tuple[int, str, bool]:
     ch, n = text[idx], len(text)
     _append_opt(out, ch)
     if ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
@@ -522,8 +636,13 @@ def _is_safe_unquoted_ro_ch(text: str, idx: int, ch: str, allow_pipe: bool) -> b
     return not (ch == "$" and idx + 1 < len(text) and text[idx + 1] in ("(", "{"))
 
 
-def _scan_safe_ro_meta(text: str, *, allow_pipe: bool = False, allow_quoted_backtick: bool = False) -> bool:
-    """Verifica quote bilanciate e assenza di meta-operatori/esecuzioni pericolose (consentendo pipe se richiesto)."""
+def _scan_safe_ro_meta(
+    text: str, *, allow_pipe: bool = False, allow_quoted_backtick: bool = False
+) -> bool:
+    """
+    Verifica quote bilanciate e assenza di meta-operatori/esecuzioni pericolose (consentendo pipe se
+    richiesto).
+    """
     in_q, idx, n = "", 0, len(text)
     while 0 <= idx < n:
         ch = text[idx]
@@ -546,14 +665,18 @@ def _scan_safe_ro_meta(text: str, *, allow_pipe: bool = False, allow_quoted_back
 
 
 def _is_pipe_forbidden_char(ch: str, in_q: str) -> bool:
-    """True se il carattere interrompe la pipeline RO (newline ovunque, oppure ';'/'&' fuori quote)."""
+    """
+    True se il carattere interrompe la pipeline RO (newline ovunque, oppure ';'/'&' fuori quote).
+    """
     if ch in ("\n", "\r"):
         return True
     return not in_q and ch in (";", "&")
 
 
 def _step_pipe_quoted(cmd: str, idx: int, in_q: str, curr: List[str]) -> Tuple[int, str]:
-    """Avanza di un passo dentro una stringa quotata durante lo split di pipeline; idx=-1 su errore."""
+    """
+    Avanza di un passo dentro una stringa quotata durante lo split di pipeline; idx=-1 su errore.
+    """
     if in_q == "'":
         return _step_sq_quote(cmd, idx, curr)
     nxt_idx, nxt_q, ok = _step_dq_quote(cmd, idx, True, False, curr)
@@ -573,7 +696,9 @@ def _flush_pipe_stage(cmd: str, idx: int, curr: List[str], stages: List[str]) ->
 
 
 def _split_unquoted_single_pipes(cmd: str) -> Optional[List[str]]:
-    """Divide una pipeline solo su '|' singolo non quotato; None se presenti '||', ';', '&&', '&' o newline."""
+    """Divide una pipeline solo su '|' singolo non quotato; None se presenti '||', ';', '&&', '&' o
+    newline.
+    """
     stages: List[str] = []
     curr: List[str] = []
     in_q, idx, n = "", 0, len(cmd)

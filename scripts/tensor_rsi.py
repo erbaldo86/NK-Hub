@@ -22,16 +22,25 @@ __nk_role__: str = "facade"
 __nk_facade__: str = "tensor_rsi"
 
 _STEP_CHOICES: Tuple[str, ...] = (
-    "intake", "diagnose", "propose", "evaluate", "decide", "record", "status", "abort",
-    "lane-register", "lane-claim", "lane-authorize-child", "lane-release", "lane-list",
+    "intake",
+    "diagnose",
+    "propose",
+    "evaluate",
+    "decide",
+    "record",
+    "status",
+    "abort",
+    "lane-register",
+    "lane-claim",
+    "lane-authorize-child",
+    "lane-release",
+    "lane-list",
 )
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
     """Costruisce il parser CLI DOM-01 prima degli import pesanti."""
-    parser = argparse.ArgumentParser(
-        description="Tensor-RSI Co-Execution Control Plane (DOM-01)"
-    )
+    parser = argparse.ArgumentParser(description="Tensor-RSI Co-Execution Control Plane (DOM-01)")
     parser.add_argument(
         "--step",
         required=False,
@@ -81,7 +90,15 @@ if __name__ == "__main__" and (
 _SD = os.path.dirname(os.path.realpath(__file__))
 _PD = os.path.dirname(_SD)
 _GD = os.path.dirname(_PD)
-_PROD_SD = os.path.join(_GD, "scripts") if os.path.basename(_PD) == ".staging" else (os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts") if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging" else _SD)
+_PROD_SD = (
+    os.path.join(_GD, "scripts")
+    if os.path.basename(_PD) == ".staging"
+    else (
+        os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts")
+        if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging"
+        else _SD
+    )
+)
 if _PROD_SD not in sys.path and os.path.isdir(_PROD_SD):
     sys.path.insert(0, _PROD_SD)
 
@@ -114,7 +131,9 @@ def _parse_lane_input_stdlib(raw_input: Optional[str]) -> Dict[str, Any]:
         return {}
     s = str(raw_input).strip()
     raw_txt = s if s.startswith("{") else Path(s).read_text(encoding="utf-8-sig")
-    parsed = json.loads(raw_txt, object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=ValueError))
+    parsed = json.loads(
+        raw_txt, object_pairs_hook=lambda p: no_dup_pairs_hook(p, exc_cls=ValueError)
+    )
     if not isinstance(parsed, dict):
         raise ValueError("--input deve rappresentare un oggetto JSON.")
     return parsed
@@ -126,20 +145,44 @@ def _run_lane_cli_stdlib(args: argparse.Namespace) -> int:
 
     reconfigure_streams()
     try:
-        eff_root = Path(args.root).resolve() if args.root else Path(resolve_facade_workspace_root(__file__))
+        eff_root = (
+            Path(args.root).resolve()
+            if args.root
+            else Path(resolve_facade_workspace_root(__file__))
+        )
         inp = _parse_lane_input_stdlib(args.input)
-        need_stdin = args.step == "lane-claim" and not bool(inp.get("refresh")) and not inp.get("claim_secret") and not inp.get("claim_token")
-        raw_stdin = sys.stdin.read().strip() if (need_stdin and sys.stdin is not None and not sys.stdin.isatty()) else ""
-        res = run_tensor_lane_step(args.step, eff_root, getattr(args, "lane_id", None), inp, stdin_secret=raw_stdin or None)
-        print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else f"[OK] step={args.step} lane_id={res.get('lane_id', res.get('count', '-'))}")
+        need_stdin = (
+            args.step == "lane-claim"
+            and not bool(inp.get("refresh"))
+            and not inp.get("claim_secret")
+            and not inp.get("claim_token")
+        )
+        raw_stdin = (
+            sys.stdin.read().strip()
+            if (need_stdin and sys.stdin is not None and not sys.stdin.isatty())
+            else ""
+        )
+        res = run_tensor_lane_step(
+            args.step, eff_root, getattr(args, "lane_id", None), inp, stdin_secret=raw_stdin or None
+        )
+        print(
+            json.dumps(res, indent=2, ensure_ascii=False)
+            if args.json
+            else f"[OK] step={args.step} lane_id={res.get('lane_id', res.get('count', '-'))}"
+        )
         return 0
     except (ValueError, PermissionError, TimeoutError, OSError) as exc:
         err_payload = {"status": "ERROR", "step": args.step, "error": str(exc)}
-        print(json.dumps(err_payload, ensure_ascii=False) if args.json else f"[ERROR] {exc}", file=sys.stdout if args.json else sys.stderr)
+        print(
+            json.dumps(err_payload, ensure_ascii=False) if args.json else f"[ERROR] {exc}",
+            file=sys.stdout if args.json else sys.stderr,
+        )
         return 2
 
 
-def _dispatch_tensor_cli(args: argparse.Namespace, parser: argparse.ArgumentParser, argv: Optional[Sequence[str]]) -> int:
+def _dispatch_tensor_cli(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, argv: Optional[Sequence[str]]
+) -> int:
     if not getattr(args, "step", None):
         parser.error("--step e' obbligatorio.")
     if args.step.startswith("lane-"):

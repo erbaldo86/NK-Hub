@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Classificatore compatto pure-stdlib di IntentTrack e IntentCategory per Tensor RSI (decoupled da vibe_sprint_router)."""
+"""Classificatore compatto pure-stdlib di IntentTrack e IntentCategory per Tensor RSI (decoupled da
+vibe_sprint_router).
+"""
 
 from __future__ import annotations
 
@@ -10,7 +12,8 @@ IntentTrack = Literal["IMPROVEMENT", "OPTIMIZATION", "CONTROL", "DOC_SPEC"]
 IntentCategory = Literal["CODE_BUILD", "AUDIT_RO", "SPEC_DOC", "MICRO_VIBE"]
 
 _CONTROL_RE = re.compile(
-    r"\b(?:audit|verifica|controlla|check|status|report|spiega|explain|review|inspect|read[- ]?only|solo\s+lettura|non\s+modificare|senza\s+modificare)\b",
+    r"\b(?:audit|verifica|controlla|check|status|report|spiega|explain|review|inspect|"
+    r"read[- ]?only|solo\s+lettura|non\s+modificare|senza\s+modificare)\b",
     re.IGNORECASE,
 )
 _WRITE_RE = re.compile(
@@ -21,8 +24,14 @@ _NEG_WRITE_RE = re.compile(
     r"\b(?:non|senza|vietato|mai|not|don't|do\s+not|without|never)\s+(?:modificare|scrivere|toccare|cancellare|eliminare|edit|write|modify|delete|change)\b",
     re.IGNORECASE,
 )
-_DOC_RE = re.compile(r"\b(?:readme|doc|docs|documentazione|spec|prd|adr|decisions\.md|markdown|glossario|changelog)\b", re.IGNORECASE)
-_OPT_RE = re.compile(r"\b(?:ottimizza|optimiz|refactor|snellisci|velocizza|latency|latenza|token|perf|performance|cleanup|pulizia|compact|compress|dedup|riduci)\b", re.IGNORECASE)
+_DOC_RE = re.compile(
+    r"\b(?:readme|doc|docs|documentazione|spec|prd|adr|decisions\.md|markdown|glossario|changelog)\b",
+    re.IGNORECASE,
+)
+_OPT_RE = re.compile(
+    r"\b(?:ottimizza|optimiz|refactor|snellisci|velocizza|latency|latenza|token|perf|performance|cleanup|pulizia|compact|compress|dedup|riduci)\b",
+    re.IGNORECASE,
+)
 _TRACK_TO_CATEGORY: Dict[str, IntentCategory] = {
     "IMPROVEMENT": "CODE_BUILD",
     "OPTIMIZATION": "CODE_BUILD",
@@ -41,7 +50,11 @@ def classify_intent_track(prompt: str) -> IntentTrack:
     has_write = (not has_neg) and bool(_WRITE_RE.search(low))
     if not has_write and (has_neg or _CONTROL_RE.search(low)):
         return "CONTROL"
-    if _DOC_RE.search(low) and not _OPT_RE.search(low) and not re.search(r"\b(?:codice|script|test|py|js|ts|api|bug)\b", low):
+    if (
+        _DOC_RE.search(low)
+        and not _OPT_RE.search(low)
+        and not re.search(r"\b(?:codice|script|test|py|js|ts|api|bug)\b", low)
+    ):
         return "DOC_SPEC"
     if _OPT_RE.search(low):
         return "OPTIMIZATION"

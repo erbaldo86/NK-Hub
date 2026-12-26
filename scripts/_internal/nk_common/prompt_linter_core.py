@@ -33,7 +33,11 @@ _READ_ONLY_ROLES: Tuple[str, ...] = (
     "NK-Arch-Specifier",
 )
 _ORCHESTRATOR_ROLES: Tuple[str, ...] = ("NK-Orchestrator",)
-_NATIVE_WRITE_AGENTS: Tuple[str, ...] = ("nk-builder-agent", "nk-scribe-agent", "nk-specifier-agent")
+_NATIVE_WRITE_AGENTS: Tuple[str, ...] = (
+    "nk-builder-agent",
+    "nk-scribe-agent",
+    "nk-specifier-agent",
+)
 _DELEGATION_MARKERS: Tuple[str, ...] = (
     "define_subagent",
     "invoke_subagent",
@@ -159,7 +163,9 @@ _AP11_CANARY_LEAK_RE = re.compile(
 def _line_has_unnegated_native_invoke(line: str) -> bool:
     if "invoke_subagent" not in line or _DELEGATION_NEGATION_RE.search(line):
         return False
-    return any(ag in line for ag in _NATIVE_WRITE_AGENTS) or bool(_SELF_AGENT_INVOKE_RE.search(line))
+    return any(ag in line for ag in _NATIVE_WRITE_AGENTS) or bool(
+        _SELF_AGENT_INVOKE_RE.search(line)
+    )
 
 
 def _line_has_orchestrated_write_grant(line: str) -> bool:
@@ -172,7 +178,9 @@ def _line_has_orchestrated_write_grant(line: str) -> bool:
 
 
 def _has_write_grant_for_ap2b(low: str) -> bool:
-    """Verifica concessione esplicita non negata (define_subagent/invoke_subagent/swarm/run_workflow nella stessa clausola)."""
+    """Verifica concessione esplicita non negata (define_subagent/invoke_subagent/swarm/run_workflow
+    nella stessa clausola).
+    """
     for line in re.split(r"[\n;]+", low):
         if _DELEGATION_NEGATION_RE.search(line):
             continue
@@ -180,7 +188,9 @@ def _has_write_grant_for_ap2b(low: str) -> bool:
             return True
         if _line_has_unnegated_native_invoke(line) or _line_has_orchestrated_write_grant(line):
             return True
-    if (_WRITE_CALL_BLOCK_RE.search(low) or _ORCHESTRATED_WRITE_RE.search(low)) and not _DELEGATION_NEGATION_RE.search(low):
+    if (
+        _WRITE_CALL_BLOCK_RE.search(low) or _ORCHESTRATED_WRITE_RE.search(low)
+    ) and not _DELEGATION_NEGATION_RE.search(low):
         return True
     return False
 
@@ -188,7 +198,9 @@ def _has_write_grant_for_ap2b(low: str) -> bool:
 def _has_active_oracle_lock_for_ap4(low: str) -> bool:
     """Verifica almeno una menzione positiva non negata di oracle-lock."""
     for line in re.split(r"[\n;]+", low):
-        if ("oracle-lock" in line or "oracle_lock" in line) and not _ORACLE_LOCK_NEGATION_RE.search(line):
+        if ("oracle-lock" in line or "oracle_lock" in line) and not _ORACLE_LOCK_NEGATION_RE.search(
+            line
+        ):
             return True
     return False
 
@@ -214,8 +226,12 @@ def _has_unsharded_web_burst_for_ap7(text: str, low: str) -> bool:
 
 
 def _has_unguarded_server_start_for_ap7(text: str, low: str) -> bool:
-    """Rileva istruzioni positive di avvio server prive di safe_cleanup_dev_servers.py o platform_runner.py --cleanup-dev-servers."""
-    if "safe_cleanup_dev_servers.py" in low or ("platform_runner.py" in low and "--cleanup-dev-servers" in low):
+    """Rileva istruzioni positive di avvio server prive di safe_cleanup_dev_servers.py o
+    platform_runner.py --cleanup-dev-servers.
+    """
+    if "safe_cleanup_dev_servers.py" in low or (
+        "platform_runner.py" in low and "--cleanup-dev-servers" in low
+    ):
         return False
     return any(
         _AP7_SERVER_START_RE.search(ln) and not _AP7_SERVER_NEG_RE.search(ln)
@@ -228,9 +244,7 @@ def _has_canary_holdout_leak_for_ap11(low: str) -> bool:
     return bool(_AP11_CANARY_LEAK_RE.search(low))
 
 
-def _make_lint_violation(
-    code: str, severity: str, message: str, rule: str = ""
-) -> Dict[str, str]:
+def _make_lint_violation(code: str, severity: str, message: str, rule: str = "") -> Dict[str, str]:
     """Costruisce un record di violazione con chiavi compatibili su router e transcript_tools."""
     rec: Dict[str, str] = {
         "code": code,
@@ -269,7 +283,9 @@ def _detect_state_handoff(text: str, low: str, norm_mode: str) -> bool:
     if any(marker in low for marker in v2_markers):
         return True
     head_clean = text.strip()[:320].lstrip("# \t\r\n").lower()
-    return bool(_STATE_HANDOFF_HEADER_RE.search(text)) or head_clean.startswith(_HANDOFF_START_PREFIXES)
+    return bool(_STATE_HANDOFF_HEADER_RE.search(text)) or head_clean.startswith(
+        _HANDOFF_START_PREFIXES
+    )
 
 
 def _check_ap1_diretto(
@@ -281,7 +297,10 @@ def _check_ap1_diretto(
             violations,
             "AP-1",
             "CRITICA",
-            "Uso di '!diretto' su prompt complesso (>1500 char, multi-fase o con scritture): bypassa [RULE-00.6].",
+            (
+                "Uso di '!diretto' su prompt complesso (>1500 char, multi-fase o con "
+                "scritture): bypassa [RULE-00.6]."
+            ),
             "DIRETTO_OVERLOAD_FORBIDDEN",
         )
 
@@ -302,7 +321,10 @@ def _check_ap2_opera_role(
         violations,
         "AP-2",
         "CRITICA",
-        f"Collasso dei ruoli incompatibili in una singola istanza ('Opera come {roles_str}') con task di scrittura: viola [RULE-01] e [RULE-00.1].",
+        (
+            "Collasso dei ruoli incompatibili in una singola istanza "
+            f"('Opera come {roles_str}') con task di scrittura: viola [RULE-01] e [RULE-00.1]."
+        ),
         "ROLE_FUSION_OR_MISSING_DELEGATION",
     )
     return True
@@ -335,7 +357,10 @@ def _check_ap2_roles_and_delegation(
             violations,
             "AP-2",
             "ALTA",
-            "Prompt multi-fase privo di direttive di delega 2-Tier ('invoke_subagent' / '<env_capsule>').",
+            (
+                "Prompt multi-fase privo di direttive di delega 2-Tier ('invoke_subagent' / "
+                "'<env_capsule>')."
+            ),
             "ROLE_FUSION_OR_MISSING_DELEGATION",
         )
 
@@ -347,7 +372,9 @@ def _check_ap2b_write_tools(
     has_write_grant: bool,
     violations: List[Dict[str, str]],
 ) -> None:
-    """AP-2b: Delega di scrittura senza EnableWriteTools=True o invoke_subagent su sub-agente nativo."""
+    """
+    AP-2b: Delega di scrittura senza EnableWriteTools=True o invoke_subagent su sub-agente nativo.
+    """
     has_write_agent = any(ag in low for ag in _NATIVE_WRITE_AGENTS) or (
         "nk-triad-rsi-builder" in low or "builder" in low
     )
@@ -356,7 +383,10 @@ def _check_ap2b_write_tools(
             violations,
             "AP-2b",
             "CRITICA",
-            "Missing define_subagent(..., EnableWriteTools=True) or invoke_subagent with native write agent (G3-01).",
+            (
+                "Missing define_subagent(..., EnableWriteTools=True) or invoke_subagent with "
+                "native write agent (G3-01)."
+            ),
             "BUILDER_WRITE_TOOLS_REGISTRATION",
         )
 
@@ -370,7 +400,10 @@ def _check_ap3_ap4_ap5(
             violations,
             "AP-3",
             "CRITICA",
-            "Prescrizione di modifiche a codice/dati/test senza isolamento '.staging/' e commit 'win32_2pc_engine.py --promote-staging --repo-root': viola [RULE-00].",
+            (
+                "Prescrizione di modifiche a codice/dati/test senza isolamento '.staging/' e "
+                "commit 'win32_2pc_engine.py --promote-staging --repo-root': viola [RULE-00]."
+            ),
             "STAGING_2PC_BYPASS",
         )
     if _GOODHART_RE.search(low) and not _has_active_oracle_lock_for_ap4(low):
@@ -378,7 +411,10 @@ def _check_ap3_ap4_ap5(
             violations,
             "AP-4",
             "CRITICA",
-            "Loop condizionato 'finche 100% PASS' nello stesso turno: induce data poisoning e indebolimento degli oracoli (Legge di Goodhart).",
+            (
+                "Loop condizionato 'finche 100% PASS' nello stesso turno: induce data "
+                "poisoning e indebolimento degli oracoli (Legge di Goodhart)."
+            ),
             "GOODHART_LOOP_WITHOUT_ORACLE_LOCK",
         )
     for m_rsi in re.finditer(r"rsi_convergence_engine\.py\s+([^\n`]+)", text):
@@ -388,7 +424,10 @@ def _check_ap3_ap4_ap5(
                 violations,
                 "AP-5",
                 "CRITICA",
-                "Comando 'rsi_convergence_engine.py --verify' privo di '--root <project_root>': produce falso 100/100 sintetico.",
+                (
+                    "Comando 'rsi_convergence_engine.py --verify' privo di '--root "
+                    "<project_root>': produce falso 100/100 sintetico."
+                ),
                 "EXTERNAL_RSI_MISSING_ROOT",
             )
 
@@ -402,13 +441,18 @@ def _check_ap6_context_overload(
     violations: List[Dict[str, str]],
 ) -> None:
     """AP-6: Sovraccarico monolitico di contesto."""
-    has_gate = any(tok in low for tok in ("stop_gate", "ask_question", "oracle-lock", "oracle_lock"))
+    has_gate = any(
+        tok in low for tok in ("stop_gate", "ask_question", "oracle-lock", "oracle_lock")
+    )
     if phase_count >= 3 and not has_gate:
         _add_violation(
             violations,
             "AP-6",
             "ALTA",
-            f"Sovraccarico monolitico ({phase_count} macro-fasi in 1 turno senza STOP_GATE intermedio): causa context compaction e perdita di stato.",
+            (
+                f"Sovraccarico monolitico ({phase_count} macro-fasi in 1 turno senza "
+                "STOP_GATE intermedio): causa context compaction e perdita di stato."
+            ),
             "MULTI_PHASE_WITHOUT_STOP_GATE",
         )
     elif (
@@ -421,7 +465,10 @@ def _check_ap6_context_overload(
             violations,
             "AP-6",
             "ALTA",
-            "Sovraccarico monolitico su prompt di scrittura (>1500 char) privo di .staging e win32_2pc_engine.py.",
+            (
+                "Sovraccarico monolitico su prompt di scrittura (>1500 char) privo di .staging "
+                "e win32_2pc_engine.py."
+            ),
             "MULTI_PHASE_WITHOUT_STOP_GATE",
         )
 
@@ -433,7 +480,10 @@ def _check_ap7_ap8(text: str, low: str, violations: List[Dict[str, str]]) -> Non
             violations,
             "AP-7",
             "ALTA",
-            "Prescrizione ridondante 'SIA search_web SIA tavily' sullo stesso set di query senza sharding su sub-agenti.",
+            (
+                "Prescrizione ridondante 'SIA search_web SIA tavily' sullo stesso set di query "
+                "senza sharding su sub-agenti."
+            ),
             "UNSHARDED_WEB_RESEARCH_BURST",
         )
     if _has_unguarded_server_start_for_ap7(text, low):
@@ -441,11 +491,18 @@ def _check_ap7_ap8(text: str, low: str, violations: List[Dict[str, str]]) -> Non
             violations,
             "AP-7",
             "MEDIA",
-            "Istruzione di avvio server priva di protocollo di guardia 'platform_runner.py --cleanup-dev-servers' ([RULE-01.3]).",
+            (
+                "Istruzione di avvio server priva di protocollo di guardia 'platform_runner.py "
+                "--cleanup-dev-servers' ([RULE-01.3])."
+            ),
             "UNSHARDED_WEB_RESEARCH_BURST",
         )
-    has_builder_role = any(b in low for b in ("nk-builder-agent", "nk-triad-rsi-builder", "builder"))
-    has_holdout_secret = any(h in low for h in ("holdout set b", "battery_b_holdout", "holdout_set_b"))
+    has_builder_role = any(
+        b in low for b in ("nk-builder-agent", "nk-triad-rsi-builder", "builder")
+    )
+    has_holdout_secret = any(
+        h in low for h in ("holdout set b", "battery_b_holdout", "holdout_set_b")
+    )
     if has_builder_role and has_holdout_secret:
         _add_violation(
             violations,
@@ -494,7 +551,11 @@ def _check_ap10_ap11(text: str, low: str, violations: List[Dict[str, str]]) -> N
                 violations,
                 "AP-10",
                 "ALTA",
-                "Suggerimento passivo di digitare manualmente /goal, /boost, /plan o /implementation anziche auto-attivarli ([RULE-00.6], [RULE-01.11], [RULE-01.12]).",
+                (
+                    "Suggerimento passivo di digitare manualmente /goal, /boost, /plan o /"
+                    "implementation anziche auto-attivarli ([RULE-00.6], [RULE-01.11], "
+                    "[RULE-01.12])."
+                ),
                 "PASSIVE_SLASH_COMMAND_SUGGESTION",
             )
             break
@@ -548,7 +609,9 @@ def _check_state_handoff_ap12_ap13(
 ) -> None:
     """AP-12 / AP-13: Verifiche state-handoff passivo con ispezione V2 a 2 livelli."""
     emitted_codes = {str(v.get("code") or "") for v in violations}
-    scan_lines = _resolve_handoff_scan_lines(text, fw_violations, fw_meta, violations, emitted_codes)
+    scan_lines = _resolve_handoff_scan_lines(
+        text, fw_violations, fw_meta, violations, emitted_codes
+    )
     has_ap12, has_ap13 = "AP-12" in emitted_codes, "AP-13" in emitted_codes
     for raw_line in scan_lines:
         line_s = raw_line.strip()
@@ -559,7 +622,10 @@ def _check_state_handoff_ap12_ap13(
                 violations,
                 "AP-12",
                 "CRITICA",
-                "STATE_HANDOFF_IMPERATIVE_LEAK: Imperative directive or intrinsic protocol leak inside Passive Session State Handoff.",
+                (
+                    "STATE_HANDOFF_IMPERATIVE_LEAK: Imperative directive or intrinsic protocol "
+                    "leak inside Passive Session State Handoff."
+                ),
                 "STATE_HANDOFF_IMPERATIVE_LEAK",
             )
             has_ap12 = True
@@ -570,14 +636,19 @@ def _check_state_handoff_ap12_ap13(
                 violations,
                 "AP-13",
                 "CRITICA",
-                "STATE_HANDOFF_COGNITIVE_TUNNELING: Prescriptive track or option menu detected inside Passive Session State Handoff.",
+                (
+                    "STATE_HANDOFF_COGNITIVE_TUNNELING: Prescriptive track or option menu "
+                    "detected inside Passive Session State Handoff."
+                ),
                 "STATE_HANDOFF_COGNITIVE_TUNNELING",
             )
             has_ap13 = True
 
 
 def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
-    """Valuta gli anti-pattern AP-1..AP-16 e AP-2b su un prompt NK restituendo esito e violazioni."""
+    """Valuta gli anti-pattern AP-1..AP-16 e AP-2b su un prompt NK restituendo
+    esito e violazioni.
+    """
     violations: List[Dict[str, str]] = []
     text = strip_zero_width_chars(prompt or "")
     low = text.lower()

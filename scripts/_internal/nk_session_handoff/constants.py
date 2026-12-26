@@ -46,7 +46,8 @@ _workspace_root = (
     if _SCRIPTS_DIR.parent.name == ".staging"
     else (
         _SCRIPTS_DIR.parent.parent.parent.parent
-        if _SCRIPTS_DIR.parent.parent.name == "lanes" and _SCRIPTS_DIR.parent.parent.parent.name == ".staging"
+        if _SCRIPTS_DIR.parent.parent.name == "lanes"
+        and _SCRIPTS_DIR.parent.parent.parent.name == ".staging"
         else _SCRIPTS_DIR.parent
     )
 )
@@ -68,35 +69,61 @@ _TRANSCRIPT_BACKSCAN_CHUNK_BYTES = 65536
 _TRANSCRIPT_BACKSCAN_MAX_BYTES = 50 * 1024 * 1024
 
 _NK_REPO_MARKERS: Tuple[str, ...] = (
-    "nk_tracking", "nk_genome", ".staging", ".agents", "scripts",
-    "src", "src_app", "backend", "frontend", "tests", ".git",
+    "nk_tracking",
+    "nk_genome",
+    ".staging",
+    ".agents",
+    "scripts",
+    "src",
+    "src_app",
+    "backend",
+    "frontend",
+    "tests",
+    ".git",
 )
 _EXCLUDED_STATE_DIRS = {
-    ".git", ".venv", "venv", "node_modules", "__pycache__",
-    ".pytest_cache", ".ruff_cache", ".staging", ".wal",
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".staging",
+    ".wal",
 }
 _EXCLUDED_STATE_FILENAMES = {
-    "rsi_telemetry.jsonl", "fast_bootstrap_cache.json", "bootstrap_state.json",
+    "rsi_telemetry.jsonl",
+    "fast_bootstrap_cache.json",
+    "bootstrap_state.json",
 }
 _SKIP_STATE_REL_DIRS: Tuple[str, ...] = (
-    "nk_tracking/anchor", "nk_tracking/handoff", "nk_tracking/sessions", "handoff",
+    "nk_tracking/anchor",
+    "nk_tracking/handoff",
+    "nk_tracking/sessions",
+    "handoff",
 )
 _SKIP_STATE_REL_FILES: Tuple[str, ...] = (
-    "nk_tracking/active_context.md", "nk_tracking/anchor/session_anchor.jsonl",
+    "nk_tracking/active_context.md",
+    "nk_tracking/anchor/session_anchor.jsonl",
 )
 _PLACEHOLDER_MILESTONES = _COMMON_PLACEHOLDERS
 
 _MOVED_SS_CACHE_HELPERS = frozenset(("_prune_handoff_memo_cache", "_state_memo_cache_path"))
-_MOVED_HE_CACHE_HELPERS = frozenset((
-    "_dir_latest_activity_ns",
-    "_entry_mtime_ns",
-    "_scan_session_dir_candidate",
-    "_select_retained_session_names",
-))
+_MOVED_HE_CACHE_HELPERS = frozenset(
+    (
+        "_dir_latest_activity_ns",
+        "_entry_mtime_ns",
+        "_scan_session_dir_candidate",
+        "_select_retained_session_names",
+    )
+)
 
 
 def __getattr__(name: str) -> Any:
-    """Delega in modo pigro i helper cache spostati in session_state o handoff_engine per backward-compat."""
+    """Delega in modo pigro i helper cache spostati in session_state o handoff_engine per
+    backward-compat.
+    """
     if name in _MOVED_SS_CACHE_HELPERS:
         return getattr(importlib.import_module("_internal.nk_session_handoff.session_state"), name)
     if name in _MOVED_HE_CACHE_HELPERS:
@@ -110,13 +137,23 @@ def _parse_ts_ns_value(raw_val: Any) -> int:
         return 0
     if isinstance(raw_val, (int, float)):
         val = float(raw_val)
-        return 0 if val <= 0 else (int(val) if val >= 1e15 else (int(val * 1e6) if val >= 1e12 else int(val * 1e9)))
+        return (
+            0
+            if val <= 0
+            else (int(val) if val >= 1e15 else (int(val * 1e6) if val >= 1e12 else int(val * 1e9)))
+        )
     if isinstance(raw_val, str) and (clean_s := raw_val.strip()):
         try:
             if re.fullmatch(r"\d+(?:\.\d+)?", clean_s):
                 return _parse_ts_ns_value(float(clean_s))
             dt = datetime.fromisoformat(clean_s.replace("Z", "+00:00"))
-            return max(0, int((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() * 1_000_000_000))
+            return max(
+                0,
+                int(
+                    (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+                    * 1_000_000_000
+                ),
+            )
         except Exception:
             return 0
     return 0
@@ -125,7 +162,12 @@ def _parse_ts_ns_value(raw_val: Any) -> int:
 def _sanitize_ste100_inline(value: str, fallback: str) -> str:
     """Sanitizza un token inline per active_context.md."""
     cleaned = str(value or "").replace("\r", " ").replace("\n", " ").replace("`", "")
-    cleaned = cleaned.replace(" \u2014 ", "_").replace("\u2014", "_").replace("\u2013", "_").replace(" - ", "_")
+    cleaned = (
+        cleaned.replace(" \u2014 ", "_")
+        .replace("\u2014", "_")
+        .replace("\u2013", "_")
+        .replace(" - ", "_")
+    )
     cleaned = " ".join(cleaned.split()).strip()[:80]
     return cleaned if cleaned else fallback
 
@@ -161,7 +203,11 @@ def _extract_patch_notes_milestone(pn_head: Mapping[str, Any]) -> str:
     title = str(pn_head.get("first_section_title") or "").strip()
     if not title:
         return ""
-    cand = m.group(1).strip() if (m := re.search(r"\[([A-Za-z0-9._-]+)\]", title)) else re.sub(r"\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$", "", title).strip("`[] ")
+    cand = (
+        m.group(1).strip()
+        if (m := re.search(r"\[([A-Za-z0-9._-]+)\]", title))
+        else re.sub(r"\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$", "", title).strip("`[] ")
+    )
     return cand if _is_meaningful_milestone(cand) else ""
 
 
@@ -179,7 +225,7 @@ def _iter_anchor_lines_reversed(anchor_file: Path, chunk_bytes: int = 65536) -> 
             parts = (fh.read(read_sz) + carry).split(b"\n")
             carry = parts[0]
             for raw_ln in reversed(parts[1:]):
-                if (ln := raw_ln.decode("utf-8", errors="replace").strip()):
+                if ln := raw_ln.decode("utf-8", errors="replace").strip():
                     yield ln
         if carry and (ln := carry.decode("utf-8", errors="replace").strip()):
             yield ln
@@ -270,9 +316,7 @@ def _discover_default_transcript() -> str:
                     continue
                 try:
                     dst = entry.stat(follow_symlinks=False)
-                    dir_items.append(
-                        (max(getattr(dst, "st_ctime", 0.0), dst.st_mtime), entry.path)
-                    )
+                    dir_items.append((max(getattr(dst, "st_ctime", 0.0), dst.st_mtime), entry.path))
                 except OSError:
                     continue
         dir_items.sort(key=lambda x: x[0], reverse=True)
@@ -298,23 +342,47 @@ def _discover_default_transcript() -> str:
 def _idle_anchor_state_key(rec: Mapping[str, Any]) -> Tuple[str, str, str, str, str, str]:
     """Estrae la firma canonica di stato per deduplicare eventi auto_checkpoint_idle consecutivi."""
     return (
-        str(rec.get("state_sha256") or "").strip(), str(rec.get("staging_state_sha256") or "").strip(),
-        str(rec.get("milestone_id") or rec.get("milestone") or "").strip(), str(rec.get("gate_status") or "").strip(),
-        str(rec.get("template") or "").strip(), str(rec.get("conversation_id") or "").strip(),
+        str(rec.get("state_sha256") or "").strip(),
+        str(rec.get("staging_state_sha256") or "").strip(),
+        str(rec.get("milestone_id") or rec.get("milestone") or "").strip(),
+        str(rec.get("gate_status") or "").strip(),
+        str(rec.get("template") or "").strip(),
+        str(rec.get("conversation_id") or "").strip(),
     )
 
 
-def _drift_response(turn: int = 0, gate_status: str = "MISSING", milestone_id: str = "") -> Dict[str, Any]:
-    return {"status": "DRIFT_DETECTED", "passed": False, "verified": False, "state_drift": True, "turn": turn, "turn_phase": "IDLE_CHECKPOINT", "gate_status": gate_status, "milestone_id": milestone_id, "state_sha256": ""}
+def _drift_response(
+    turn: int = 0, gate_status: str = "MISSING", milestone_id: str = ""
+) -> Dict[str, Any]:
+    return {
+        "status": "DRIFT_DETECTED",
+        "passed": False,
+        "verified": False,
+        "state_drift": True,
+        "turn": turn,
+        "turn_phase": "IDLE_CHECKPOINT",
+        "gate_status": gate_status,
+        "milestone_id": milestone_id,
+        "state_sha256": "",
+    }
 
 
 def _is_fsm_checkpoint_rec(parsed: Dict[str, Any]) -> bool:
-    return parsed.get("event_type") == "fsm_checkpoint" or parsed.get("event") == "fsm_checkpoint" or parsed.get("type") == "fsm_checkpoint" or ("turn" in parsed and "state_sha256" in parsed)
+    return (
+        parsed.get("event_type") == "fsm_checkpoint"
+        or parsed.get("event") == "fsm_checkpoint"
+        or parsed.get("type") == "fsm_checkpoint"
+        or ("turn" in parsed and "state_sha256" in parsed)
+    )
 
 
 def _resolve_eff_workspace_root() -> Path:
     """Risolve _workspace_root rispettando eventuali monkeypatch sulla facciata."""
-    return Path(resolve_facade_attr(("nk_session_handoff", "scripts.nk_session_handoff"), "_workspace_root", _workspace_root))
+    return Path(
+        resolve_facade_attr(
+            ("nk_session_handoff", "scripts.nk_session_handoff"), "_workspace_root", _workspace_root
+        )
+    )
 
 
 def _sanitize_handoff_prose(raw_text: str, fallback: str) -> str:
@@ -332,7 +400,11 @@ def _write_intent_brief_atomic(ib_file: Path, raw_bytes: bytes) -> None:
     try:
         st = ib_file.stat()
         with _FILE_HASH_LOCK:
-            _FILE_HASH_MEMO[str(ib_file)] = (st.st_mtime_ns, st.st_size, hashlib.sha256(raw_bytes).hexdigest())
+            _FILE_HASH_MEMO[str(ib_file)] = (
+                st.st_mtime_ns,
+                st.st_size,
+                hashlib.sha256(raw_bytes).hexdigest(),
+            )
     except OSError:
         return
 
@@ -340,7 +412,9 @@ def _write_intent_brief_atomic(ib_file: Path, raw_bytes: bytes) -> None:
 def persist_intent_brief(brief_id: str, prompt_text: str, project_root: str = "") -> Path:
     """Salva l'Intent Brief integrale con validazione percorso, redazione PII e SHA-256."""
     raw_id = (brief_id or "").strip()
-    safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_id).strip("_-") or f"IB-{time.strftime('%Y%m%d')}-AUTO"
+    safe_id = (
+        re.sub(r"[^A-Za-z0-9_-]+", "_", raw_id).strip("_-") or f"IB-{time.strftime('%Y%m%d')}-AUTO"
+    )
     clean_id = safe_id if safe_id.startswith("IB-") else f"IB-{safe_id}"
 
     eff_ws_root = _resolve_eff_workspace_root()
@@ -381,7 +455,9 @@ def compile_template_11_prompt(
     from _internal.nk_session_handoff import _format_safe_capsule_lines
 
     eff_ws_root = _resolve_eff_workspace_root().resolve()
-    target_root = Path(project_root).resolve() if (project_root and project_root.strip()) else eff_ws_root
+    target_root = (
+        Path(project_root).resolve() if (project_root and project_root.strip()) else eff_ws_root
+    )
     proj_norm, hub_norm = str(target_root).replace("\\", "/"), str(eff_ws_root).replace("\\", "/")
     is_external = target_root != eff_ws_root
 
@@ -393,29 +469,52 @@ def compile_template_11_prompt(
     fence = _dynamic_code_fence(safe_cap, min_len=3)
     return (
         "# Turnkey Hand-off Prompt (Template 11: SOVEREIGN_SWARM_TASK_PROMPT v1.0.0-Generation)\n\n"
-        "Riprendi la sessione dallo stato salvato con i protocolli intrinseci attivi (`v1.0.0-Generation`).\n\n"
-        f"Orchestra lo Swarm 2-Tier (`[RULE-01]`) sul progetto `{proj_norm}` per il Milestone `{milestone_id}`.\n\n"
-        "### PASSO 0: Bootstrap, Cleanup e Intent Brief (`[RULE-00.4]`, `[RULE-00.6]`, `[RULE-01.3]`)\n"
-        f"1. Esegui `python -B -u {_script_ref('nk_session_bootstrap.py')}` e ferma i server orfani con `python -B -u {_script_ref('platform_runner.py')} --cleanup-dev-servers --workspace-root \"{proj_norm}\"`.\n"
-        "2. Leggi l'Intent Brief salvato in `nk_tracking/reports_and_briefs/IB-*.md` e il piano `nk_genome/implementation_plan.md`.\n"
-        "3. Usa i sub-agenti nativi registrati (`NK-Specifier-Agent`, `NK-Builder-Agent`, `NK-Scribe-Agent`, `NK-RSI-Auditor`) in topologia 2-Tier (`[RULE-01]`).\n"
-        f"4. Rispetta `[RULE-EPISTEMIC-HONESTY]` (`report-conflict`, divieto `{pytest_env_tok}`/`currentframe`/`len(grants)`), `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n\n"
+        "Riprendi la sessione dallo stato salvato con i protocolli intrinseci attivi "
+        "(`v1.0.0-Generation`).\n\n"
+        f"Orchestra lo Swarm 2-Tier (`[RULE-01]`) sul progetto `{proj_norm}` "
+        f"per il Milestone `{milestone_id}`.\n\n"
+        "### PASSO 0: Bootstrap, Cleanup e Intent Brief "
+        "(`[RULE-00.4]`, `[RULE-00.6]`, `[RULE-01.3]`)\n"
+        f"1. Esegui `python -B -u {_script_ref('nk_session_bootstrap.py')}` "
+        f"e ferma i server orfani con `python -B -u {_script_ref('platform_runner.py')} "
+        f'--cleanup-dev-servers --workspace-root "{proj_norm}"`.\n'
+        "2. Leggi l'Intent Brief salvato in `nk_tracking/reports_and_briefs/IB-*.md` "
+        "e il piano `nk_genome/implementation_plan.md`.\n"
+        "3. Usa i sub-agenti nativi registrati (`NK-Specifier-Agent`, `NK-Builder-Agent`, "
+        "`NK-Scribe-Agent`, `NK-RSI-Auditor`) in topologia 2-Tier (`[RULE-01]`).\n"
+        "4. Rispetta `[RULE-EPISTEMIC-HONESTY]` (`report-conflict`, "
+        f"divieto `{pytest_env_tok}`/`currentframe`/`len(grants)`), "
+        "`[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n\n"
         "### FASE 1: Discovery e Audit in Sola Lettura (Mode D)\n"
-        "- Delega con `invoke_subagent` e `<env_capsule>` la verifica dello stato reale a `NK-RSI-Auditor`.\n"
+        "- Delega con `invoke_subagent` e `<env_capsule>` "
+        "la verifica dello stato reale a `NK-RSI-Auditor`.\n"
         "- Partiziona i batch superiori a 8 query web su sub-agenti `research` paralleli.\n"
-        f"- Congela l'oracolo di test con `python -B -u {_script_ref('nk_transcript_tools.py')} oracle-lock freeze --root \"{proj_norm}\"` (`[RULE-ORACLE-LOCK]`).\n"
-        "- `STOP_GATE`: presenta i gap reali misurati (`Measure-First`) tramite `ask_question` prima di modificare i file.\n\n"
+        "- Congela l'oracolo di test con "
+        f"`python -B -u {_script_ref('nk_transcript_tools.py')} "
+        f'oracle-lock freeze --root "{proj_norm}"` (`[RULE-ORACLE-LOCK]`).\n'
+        "- `STOP_GATE`: presenta i gap reali misurati (`Measure-First`) "
+        "tramite `ask_question` prima di modificare i file.\n\n"
         "### FASE 2: Build Chirurgico in `.staging/lanes/<lane_id>/` (Mode B/A)\n"
-        f"- Delega con `invoke_subagent` a `NK-Builder-Agent` (`DOM-03`) la scrittura esclusiva in `{proj_norm}/.staging/lanes/<lane_id>/`.\n"
-        f"- Inietta in `<env_capsule>` le regole `[RULE-EPISTEMIC-HONESTY]` (`report-conflict`, divieto `{pytest_env_tok}`), `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n"
-        "- Esegui il Two-Stage Grounding (`[RULE-02.5]`) leggendo il modello Pydantic target prima di modificare i dati.\n"
-        f"- Valida il codice in staging con `python -B -u {_script_ref('ast_guard_validator.py')} --stage-dir \"{proj_norm}/.staging/lanes/<lane_id>\" --lane-id <lane_id>`.\n\n"
+        "- Delega con `invoke_subagent` a `NK-Builder-Agent` (`DOM-03`) "
+        f"la scrittura esclusiva in `{proj_norm}/.staging/lanes/<lane_id>/`.\n"
+        "- Inietta in `<env_capsule>` le regole `[RULE-EPISTEMIC-HONESTY]` "
+        f"(`report-conflict`, divieto `{pytest_env_tok}`), "
+        "`[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n"
+        "- Esegui il Two-Stage Grounding (`[RULE-02.5]`) "
+        "leggendo il modello Pydantic target prima di modificare i dati.\n"
+        "- Valida il codice in staging con "
+        f"`python -B -u {_script_ref('ast_guard_validator.py')} "
+        f'--stage-dir "{proj_norm}/.staging/lanes/<lane_id>" --lane-id <lane_id>`.\n\n'
         "### FASE 3: Verifica Indipendente, Commit 2PC e Scribe\n"
-        "- Delega a `NK-RSI-Auditor` la verifica indipendente dei test reali e la convergenza matematica:\n"
-        f"  `python -B -u {_script_ref('rsi_convergence_engine.py')} --verify --root \"{proj_norm}\" --benchmark-suite \"{proj_norm}/tests\"`\n"
+        "- Delega a `NK-RSI-Auditor` la verifica indipendente dei test reali "
+        "e la convergenza matematica:\n"
+        f"  `python -B -u {_script_ref('rsi_convergence_engine.py')} "
+        f'--verify --root "{proj_norm}" --benchmark-suite "{proj_norm}/tests"`\n'
         "- Esegui la promozione atomica solo dopo esito `PASS` reale (`[RULE-EVIDENCE]`):\n"
-        f"  `python -B -u {_script_ref('win32_2pc_engine.py')} --promote-staging --repo-root \"{proj_norm}\" --milestone \"{milestone_id}\"`\n"
-        "- Delega infine con `invoke_subagent` a `NK-Scribe-Agent` l'aggiornamento prepend-only di `PATCH_NOTES.md` e `repo_map.md`.\n\n"
+        f"  `python -B -u {_script_ref('win32_2pc_engine.py')} "
+        f'--promote-staging --repo-root "{proj_norm}" --milestone "{milestone_id}"`\n'
+        "- Delega infine con `invoke_subagent` a `NK-Scribe-Agent` "
+        "l'aggiornamento prepend-only di `PATCH_NOTES.md` e `repo_map.md`.\n\n"
         f"### Capsule Info\n\n{fence}json\n{safe_cap}\n{fence}\n"
     )
 
@@ -430,13 +529,21 @@ def compile_template_12_state_handoff(
 ) -> str:
     """Compila un handoff passivo dello stato di sessione conforme al Template 12."""
     from _internal.nk_session_handoff.session_state import (
-        _compute_workspace_state_sha256, _read_baseline_pass_rate, _read_baseline_tests_count,
+        _compute_workspace_state_sha256,
+        _read_baseline_pass_rate,
+        _read_baseline_tests_count,
     )
 
     eff_ws_root = _resolve_eff_workspace_root()
     target_root = Path(project_root).resolve() if project_root else eff_ws_root.resolve()
-    proj_norm, hub_norm = str(target_root).replace("\\", "/"), str(eff_ws_root.resolve()).replace("\\", "/")
-    total_tests, pass_rate = _read_baseline_tests_count(target_root), _read_baseline_pass_rate(target_root)
+    proj_norm, hub_norm = (
+        str(target_root).replace("\\", "/"),
+        str(eff_ws_root.resolve()).replace("\\", "/"),
+    )
+    total_tests, pass_rate = (
+        _read_baseline_tests_count(target_root),
+        _read_baseline_pass_rate(target_root),
+    )
     state_sha256 = state_sha256_override or _compute_workspace_state_sha256(target_root)
     cap_lines = [ln.strip() for ln in (capsule or "").splitlines() if ln.strip()]
     safe_cap = json.dumps(
@@ -452,35 +559,54 @@ def compile_template_12_state_handoff(
         ensure_ascii=False,
     )
     fence = _dynamic_code_fence(safe_cap, min_len=3)
-    clean_summary = _sanitize_handoff_prose(completed_summary, "Sessione precedente chiusa con stato verificato.")
-    clean_open = _sanitize_handoff_prose(open_context, "Nessun task attivo pre-assegnato. In attesa di direttive utente.")
+    clean_summary = _sanitize_handoff_prose(
+        completed_summary, "Sessione precedente chiusa con stato verificato."
+    )
+    clean_open = _sanitize_handoff_prose(
+        open_context, "Nessun task attivo pre-assegnato. In attesa di direttive utente."
+    )
     clean_ms = _sanitize_handoff_prose(milestone_id, "Auto-Saved Milestone")
     return (
         "# [HANDOFF STATO SESSIONE NK-HUB] (Template 12: PASSIVE_SESSION_STATE_HANDOFF)\n"
         f"Modalità: [PASSIVE STATE HANDOFF / STANDBY MODE]\n{T12_START}\n\n"
         "### 1. Identità e Percorsi Operativi\n"
         "- **Ruolo Ricevente:** `NK-Orchestrator` in modalità passiva `STANDBY`.\n"
-        f"- **Hub Root:** `{hub_norm}`.\n- **Project Root:** `{proj_norm}`.\n- **Milestone Anchor:** `{clean_ms}`.\n\n"
+        f"- **Hub Root:** `{hub_norm}`.\n"
+        f"- **Project Root:** `{proj_norm}`.\n"
+        f"- **Milestone Anchor:** `{clean_ms}`.\n\n"
         "### 2. Stato Tecnico Verificato\n"
-        f"- **Baseline Test Certificati:** `{total_tests}` test totali con pass rate `{pass_rate:.1f}%`.\n"
+        f"- **Baseline Test Certificati:** `{total_tests}` test totali "
+        f"con pass rate `{pass_rate:.1f}%`.\n"
         f"- **Workspace State SHA-256:** `{state_sha256}`.\n"
-        "- **Modalità Iniziale Gate L0:** `BYPASSED` (`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).\n\n"
+        "- **Modalità Iniziale Gate L0:** `BYPASSED` "
+        "(`STATE_HANDOFF_STANDBY`, `mode_d` sola lettura).\n\n"
         "### 3. Ultima Attività Conclusa\n"
         f"- **Sintesi Attività:** {clean_summary}\n\n{fence}json\n{safe_cap}\n{fence}\n\n"
         "### 4. Contesto Aperto Neutrale e Vincoli Costituzionali\n"
         f"- **Stato Aperto:** {clean_open}\n"
-        "- **Invarianti Attivi:** Rispetta `[RULE-00]`, `[RULE-01]`, `[RULE-EPISTEMIC-HONESTY]`, `[RULE-EVIDENCE]`, `[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n"
-        "- **Neutralità Cognitiva (`AP-13`):** Il presente handoff non impone alcuna pista prescrittiva e preserva la piena libertà analitica.\n\n"
+        "- **Invarianti Attivi:** Rispetta `[RULE-00]`, `[RULE-01]`, "
+        "`[RULE-EPISTEMIC-HONESTY]`, `[RULE-EVIDENCE]`, "
+        "`[RULE-DATA-PROVENANCE]` e `[RULE-ORACLE-LOCK]`.\n"
+        "- **Neutralità Cognitiva (`AP-13`):** Il presente handoff non impone "
+        "alcuna pista prescrittiva e preserva la piena libertà analitica.\n\n"
         "### 5. Protocollo Ricezione Standby\n"
-        f'1. Esegui `python -B -u "{hub_norm}/scripts/nk_session_bootstrap.py" --project-root "{proj_norm}"` e leggi passivamente `nk_genome/`.\n'
+        f'1. Esegui `python -B -u "{hub_norm}/scripts/nk_session_bootstrap.py" '
+        f'--project-root "{proj_norm}"` e leggi passivamente `nk_genome/`.\n'
         "2. Conferma in modo sintetico l'acquisizione dello stato oggettivo.\n"
-        "3. Vietato attivare `INTRINSIC_GOAL`, `INTRINSIC_PLAN`, invocare `ask_question` per proporre task autonomi o generare `implementation_plan.md`.\n"
-        f"4. Rimani in stato passivo `STANDBY` in attesa delle decisioni dell'utente.\n\n{T12_END}\n"
+        "3. Vietato attivare `INTRINSIC_GOAL`, `INTRINSIC_PLAN`, "
+        "invocare `ask_question` per proporre task autonomi "
+        "o generare `implementation_plan.md`.\n"
+        "4. Rimani in stato passivo `STANDBY` in attesa delle decisioni dell'utente.\n\n"
+        f"{T12_END}\n"
     )
 
 
-def _with_adr_passive_context(envelope_dict: Mapping[str, Any], adr_passive_context: str) -> dict[str, Any]:
-    """Restituisce una copia di envelope_dict iniettando adr_passive_context solo se non vuoto e assente."""
+def _with_adr_passive_context(
+    envelope_dict: Mapping[str, Any], adr_passive_context: str
+) -> dict[str, Any]:
+    """Restituisce una copia di envelope_dict iniettando adr_passive_context solo se non vuoto e
+    assente.
+    """
     out = dict(envelope_dict)
     if (adr_ctx := str(adr_passive_context or "").strip()) and "adr_passive_context" not in out:
         out["adr_passive_context"] = adr_ctx
@@ -488,11 +614,15 @@ def _with_adr_passive_context(envelope_dict: Mapping[str, Any], adr_passive_cont
 
 
 def compile_envelope_v2_markdown(
-    envelope_dict: Mapping[str, Any], compact_json: bool = True, adr_passive_context: str = "",
+    envelope_dict: Mapping[str, Any],
+    compact_json: bool = True,
+    adr_passive_context: str = "",
 ) -> str:
-    """Compila un envelope HANDOFF_V2 sigillato preservando eventuale adr_passive_context nel JSON."""
+    """Compila un envelope HANDOFF_V2 sigillato preservando eventuale adr_passive_context."""
     payload = envelope_dict.get("payload")
-    raw_mode = payload.get("handoff_mode") if isinstance(payload, Mapping) else envelope_dict.get("mode")
+    raw_mode = (
+        payload.get("handoff_mode") if isinstance(payload, Mapping) else envelope_dict.get("mode")
+    )
     mode = str(raw_mode or "PASSIVE_STANDBY").strip().upper()
     if mode == "ACTIVE_CONTINUATION":
         start_tag, end_tag = HANDOFF_V2_START_ACTIVE, HANDOFF_V2_END_ACTIVE
@@ -503,4 +633,7 @@ def compile_envelope_v2_markdown(
     dump_kw["separators" if compact_json else "indent"] = (",", ":") if compact_json else 2
     json_text = json.dumps(_with_adr_passive_context(envelope_dict, adr_passive_context), **dump_kw)
     fence = _dynamic_code_fence(json_text, min_len=3)
-    return f"{start_tag}\n# [NK-HANDOFF-V2] Mode: {mode}\n{fence}json\n{json_text}\n{fence}\n{end_tag}\n"
+    return (
+        f"{start_tag}\n# [NK-HANDOFF-V2] Mode: {mode}\n"
+        f"{fence}json\n{json_text}\n{fence}\n{end_tag}\n"
+    )

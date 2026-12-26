@@ -36,7 +36,9 @@ def is_genome_oracle_json_rel(rel_posix: str) -> bool:
 
 
 def is_genome_oracle_md_rel(rel_posix: str) -> bool:
-    """True per i file Markdown nk_genome protetti da oracle_lock (esclusi shards, generati e 4 Pentad)."""
+    """True per i file Markdown nk_genome protetti da oracle_lock (esclusi shards, generati e 4
+    Pentad).
+    """
     low = _normalize_genome_rel(rel_posix)
     if not (low.startswith("nk_genome/") and low.endswith(".md")):
         return False
@@ -45,7 +47,10 @@ def is_genome_oracle_md_rel(rel_posix: str) -> bool:
         return False
     if rel_n_low == "shards" or rel_n_low.startswith("shards/"):
         return False
-    if rel_n_low in ORACLE_EXCLUDED_GENOME_DOCS or Path(rel_n_low).name in ORACLE_EXCLUDED_GENOME_DOCS:
+    if (
+        rel_n_low in ORACLE_EXCLUDED_GENOME_DOCS
+        or Path(rel_n_low).name in ORACLE_EXCLUDED_GENOME_DOCS
+    ):
         return False
     return "/" not in rel_n_low or rel_n_low.startswith("modules/")
 
@@ -62,4 +67,7 @@ def is_excluded_oracle_genome_key(lock_key: str) -> bool:
     if not sub.startswith("nk_genome/"):
         return False
     rel_n_low = sub[10:]
-    return rel_n_low in ORACLE_EXCLUDED_GENOME_DOCS or Path(rel_n_low).name in ORACLE_EXCLUDED_GENOME_DOCS
+    return (
+        rel_n_low in ORACLE_EXCLUDED_GENOME_DOCS
+        or Path(rel_n_low).name in ORACLE_EXCLUDED_GENOME_DOCS
+    )

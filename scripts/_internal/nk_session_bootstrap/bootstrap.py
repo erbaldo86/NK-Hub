@@ -39,15 +39,20 @@ def _attach_handoff_verify_check(
     bound_tp = self_obj._resolve_bound_transcript_path()
     receiver_cid = str(getattr(self_obj, "conversation_id", "") or "").strip() or None
     hv_res = verify_handoff_envelope_live(
-        hub_root=Path(hub_root), project_root=Path(project_root),
-        prompt_text=self_obj.explicit_prompt, handoff_file=handoff_file,
-        transcript_path=bound_tp, receiver_cid=receiver_cid,
+        hub_root=Path(hub_root),
+        project_root=Path(project_root),
+        prompt_text=self_obj.explicit_prompt,
+        handoff_file=handoff_file,
+        transcript_path=bound_tp,
+        receiver_cid=receiver_cid,
     )
     report["checks"]["handoff_verify"] = hv_res
     report["handoff_verify"] = hv_res
     if not hv_res.get("passed", True):
         report["status"] = "FAIL"
-        report["issues"].append(f"Handoff verify failed ({hv_res.get('status')}): {hv_res.get('reason', 'INVALID')}")
+        report["issues"].append(
+            f"Handoff verify failed ({hv_res.get('status')}): {hv_res.get('reason', 'INVALID')}"
+        )
     elif hv_res.get("status") == "HANDOFF_DRIFT_DETECTED":
         drifts = ", ".join(hv_res.get("drift_reasons") or ["DRIFT"])
         report["issues"].append(f"Handoff live drift detected: {drifts}")
@@ -67,8 +72,11 @@ def _maybe_run_cold_temp_gc(self_obj: Any) -> None:
 
 
 def _record_fast_pass_state(
-    self_obj: Any, report: Dict[str, Any], cached_state: Optional[Dict[str, Any]],
-    wal_check: Dict[str, Any], context_check: Dict[str, Any],
+    self_obj: Any,
+    report: Dict[str, Any],
+    cached_state: Optional[Dict[str, Any]],
+    wal_check: Dict[str, Any],
+    context_check: Dict[str, Any],
 ) -> None:
     """Aggiorna lo stato persistito o solo i timestamp in memoria su Fast-Pass."""
     prev_t_size = int(cached_state.get("last_transcript_size", 0)) if cached_state else 0
@@ -83,7 +91,11 @@ def _record_fast_pass_state(
         or int(context_check.get("step_count", 0)) != prev_t_steps
         or self_obj._last_detected_user_prompt != prev_prompt
     )
-    if wal_check.get("stale_wals_purged", 0) > 0 or wal_check.get("corrupted_wals_quarantined", 0) > 0 or transcript_grew:
+    if (
+        wal_check.get("stale_wals_purged", 0) > 0
+        or wal_check.get("corrupted_wals_quarantined", 0) > 0
+        or transcript_grew
+    ):
         self_obj._last_root_mtime = self_obj._get_root_mtime()
         self_obj._save_state(report)
         return
@@ -111,14 +123,24 @@ def _maybe_run_warm_temp_gc(self_obj: Any) -> None:
 
 
 def _try_fast_pass_report(
-    self_obj: Any, report: Dict[str, Any], cached_state: Optional[Dict[str, Any]],
-    staging_dirty: bool, handoff_verify: bool, handoff_file: Optional[Path], start_time: float,
+    self_obj: Any,
+    report: Dict[str, Any],
+    cached_state: Optional[Dict[str, Any]],
+    staging_dirty: bool,
+    handoff_verify: bool,
+    handoff_file: Optional[Path],
+    start_time: float,
 ) -> Optional[Dict[str, Any]]:
     """Esegue la verifica immediata Fast-Pass (< 15 ms) riusando cached_state."""
     isolation_check = self_obj._check_root_hygiene(use_fast_cache=True, cached=cached_state)
     isolation_check["staging_dirty_warning"] = staging_dirty
     report["checks"]["project_isolation"] = isolation_check
-    wal_check: Dict[str, Any] = {"passed": True, "stale_wals_purged": 0, "corrupted_wals_quarantined": 0, "status": "PASS"}
+    wal_check: Dict[str, Any] = {
+        "passed": True,
+        "stale_wals_purged": 0,
+        "corrupted_wals_quarantined": 0,
+        "status": "PASS",
+    }
     if self_obj._has_actionable_wal_entries():
         wal_check = self_obj._purge_stale_wal_files(ttl_seconds=60.0)
     baseline_check = self_obj._verify_baseline(cached=cached_state)
@@ -126,10 +148,15 @@ def _try_fast_pass_report(
     if not (isolation_check["passed"] and baseline_check["passed"]):
         return None
     context_check = self_obj._verify_context_sentry(use_fast_cache=True, cached=cached_state)
-    report["checks"]["fast_stat"] = {"status": "PASS", "details": "Fast-stat invariant verified. TTL valid (<900s)."}
+    report["checks"]["fast_stat"] = {
+        "status": "PASS",
+        "details": "Fast-stat invariant verified. TTL valid (<900s).",
+    }
     report["checks"]["wal_hygiene"] = wal_check
     report["checks"]["context_sentry"] = context_check
-    report["checks"]["meta_prompt_gate"] = self_obj._verify_meta_prompt_gate_state(cached=cached_state)
+    report["checks"]["meta_prompt_gate"] = self_obj._verify_meta_prompt_gate_state(
+        cached=cached_state
+    )
     if context_check.get("warning"):
         report["issues"].append(context_check["warning"])
     if handoff_verify:
@@ -146,22 +173,34 @@ def _resolve_cold_onboarding(
     """Risolve il gate onboarding dopo Context Sentry se non gia valorizzato su fast-path."""
     if self_obj._resolved_gate_tuple is not None:
         return
-    ob_bypass, _gate_mode = self_obj._resolve_onboarding_and_gate_mode(cached=cached_state if can_fast else None)
+    ob_bypass, _gate_mode = self_obj._resolve_onboarding_and_gate_mode(
+        cached=cached_state if can_fast else None
+    )
     report["onboarding_bypass"] = ob_bypass
 
 
 def _try_fast_pass_with_gate(
-    self_obj: Any, report: Dict[str, Any], cached_state: Optional[Dict[str, Any]],
-    staging_dirty: bool, handoff_verify: bool, handoff_file: Optional[Path], start_time: float,
+    self_obj: Any,
+    report: Dict[str, Any],
+    cached_state: Optional[Dict[str, Any]],
+    staging_dirty: bool,
+    handoff_verify: bool,
+    handoff_file: Optional[Path],
+    start_time: float,
 ) -> Optional[Dict[str, Any]]:
     onboarding_bypass, _gate_mode = self_obj._resolve_onboarding_and_gate_mode(cached=cached_state)
     report["onboarding_bypass"] = onboarding_bypass
-    return _try_fast_pass_report(self_obj, report, cached_state, staging_dirty, handoff_verify, handoff_file, start_time)
+    return _try_fast_pass_report(
+        self_obj, report, cached_state, staging_dirty, handoff_verify, handoff_file, start_time
+    )
 
 
 def _run_bootstrap_impl(
-    self_obj: Any, fast_stat: bool = True, prompt: Optional[str] = None,
-    handoff_verify: bool = False, handoff_file: Optional[Path] = None,
+    self_obj: Any,
+    fast_stat: bool = True,
+    prompt: Optional[str] = None,
+    handoff_verify: bool = False,
+    handoff_file: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Esegue la verifica di avvio controllando prima Fast-Stat e preservando immutabilita cache."""
     start_time = time.perf_counter()
@@ -184,14 +223,33 @@ def _run_bootstrap_impl(
     is_standalone = self_obj.explicit_transcript_path is None and not bool(self_obj.conversation_id)
 
     report: Dict[str, Any] = {
-        "status": "PASS", "session_id": f"NK-BOOT-{int(time.time())}", "conversation_id": self_obj.conversation_id,
-        "context_mode": "CLI_STANDALONE" if is_standalone else "ACTIVE_SESSION", "model_profile": self_obj.model_profile,
-        "pythonutf8": os.environ.get("PYTHONUTF8", "1"), "fast_stat": fast_stat, "onboarding_bypass": "NONE",
-        "staging_dirty_warning": staging_dirty, "checks": {}, "issues": [],
+        "status": "PASS",
+        "session_id": f"NK-BOOT-{int(time.time())}",
+        "conversation_id": self_obj.conversation_id,
+        "context_mode": "CLI_STANDALONE" if is_standalone else "ACTIVE_SESSION",
+        "model_profile": self_obj.model_profile,
+        "pythonutf8": os.environ.get("PYTHONUTF8", "1"),
+        "fast_stat": fast_stat,
+        "onboarding_bypass": "NONE",
+        "staging_dirty_warning": staging_dirty,
+        "checks": {},
+        "issues": [],
     }
-    if can_fast and (
-        fast_report := _try_fast_pass_with_gate(self_obj, report, cached_state, staging_dirty, handoff_verify, handoff_file, start_time)
-    ) is not None:
+    if (
+        can_fast
+        and (
+            fast_report := _try_fast_pass_with_gate(
+                self_obj,
+                report,
+                cached_state,
+                staging_dirty,
+                handoff_verify,
+                handoff_file,
+                start_time,
+            )
+        )
+        is not None
+    ):
         return fast_report
 
     isolation_check = self_obj._check_root_hygiene(use_fast_cache=False)
@@ -214,7 +272,9 @@ def _run_bootstrap_impl(
     context_check = self_obj._verify_context_sentry(use_fast_cache=fast_stat, cached=cached_state)
     report["checks"]["context_sentry"] = context_check
     _resolve_cold_onboarding(self_obj, report, cached_state, can_fast)
-    report["checks"]["meta_prompt_gate"] = self_obj._verify_meta_prompt_gate_state(cached=cached_state)
+    report["checks"]["meta_prompt_gate"] = self_obj._verify_meta_prompt_gate_state(
+        cached=cached_state
+    )
     if context_check.get("warning"):
         report["issues"].append(context_check["warning"])
     if handoff_verify:
@@ -239,26 +299,42 @@ class NKSessionBootstrap:
         return fallback_hub
 
     @staticmethod
-    def _resolve_bootstrap_cache_paths(resolved_ws: Path, conversation_id: str) -> tuple[str, Path, Path, Path]:
-        ws_hash = hashlib.sha256(os.path.realpath(str(resolved_ws)).lower().encode("utf-8")).hexdigest()[:12]
-        cid_suffix = f"_{hashlib.sha256(conversation_id.encode('utf-8')).hexdigest()[:8]}" if conversation_id else ""
+    def _resolve_bootstrap_cache_paths(
+        resolved_ws: Path, conversation_id: str
+    ) -> tuple[str, Path, Path, Path]:
+        ws_hash = hashlib.sha256(
+            os.path.realpath(str(resolved_ws)).lower().encode("utf-8")
+        ).hexdigest()[:12]
+        cid_suffix = (
+            f"_{hashlib.sha256(conversation_id.encode('utf-8')).hexdigest()[:8]}"
+            if conversation_id
+            else ""
+        )
         mem_key = f"{resolved_ws}::{conversation_id or 'global'}"
         temp_dir = Path(tempfile.gettempdir()) / "nk_bootstrap"
         return (
-            mem_key, temp_dir,
+            mem_key,
+            temp_dir,
             temp_dir / f"session_bootstrap_state_{ws_hash}{cid_suffix}.json",
             temp_dir / f".bootstrap_fast_cache_{ws_hash}{cid_suffix}.json",
         )
 
     def __init__(
-        self, workspace_root: Optional[Path] = None, conversation_id: Optional[str] = None,
-        transcript_path: Optional[Path] = None, prompt: Optional[str] = None,
-        hook_mode: bool = False, handoff_verify: bool = False, handoff_file: Optional[Path] = None,
+        self,
+        workspace_root: Optional[Path] = None,
+        conversation_id: Optional[str] = None,
+        transcript_path: Optional[Path] = None,
+        prompt: Optional[str] = None,
+        hook_mode: bool = False,
+        handoff_verify: bool = False,
+        handoff_file: Optional[Path] = None,
     ):
         os.environ["PYTHONUTF8"] = "1"
         os.environ["PYTHONIOENCODING"] = "utf-8"
         _consts.reconfigure_streams()
-        resolved_ws = Path(workspace_root).resolve() if workspace_root else _consts._workspace_root.resolve()
+        resolved_ws = (
+            Path(workspace_root).resolve() if workspace_root else _consts._workspace_root.resolve()
+        )
         if not (resolved_ws / "scripts").is_dir() and (resolved_ws / "NK_Hub" / "scripts").is_dir():
             resolved_ws = (resolved_ws / "NK_Hub").resolve()
         self.repo_root = resolved_ws
@@ -285,7 +361,9 @@ class NKSessionBootstrap:
         )
         self.temp_bootstrap_dir.mkdir(parents=True, exist_ok=True)
         raw_prof = os.environ.get("NK_MODEL_PROFILE", "generation").strip().lower()
-        self.model_profile = raw_prof if raw_prof in _consts.SUPPORTED_MODEL_PROFILES else (raw_prof or "generation")
+        self.model_profile = (
+            raw_prof if raw_prof in _consts.SUPPORTED_MODEL_PROFILES else (raw_prof or "generation")
+        )
         self._last_root_mtime: float = 0.0
         self._cached_root_mtime: Optional[float] = None
         self._cached_staging_mtime: Optional[float] = None
@@ -324,7 +402,9 @@ class NKSessionBootstrap:
     def _get_root_mtime(self) -> float:
         return _fast_cache.get_root_mtime(self)
 
-    def _is_cache_entry_valid(self, data: Dict[str, Any], ws_key: str, now: Optional[float] = None) -> bool:
+    def _is_cache_entry_valid(
+        self, data: Dict[str, Any], ws_key: str, now: Optional[float] = None
+    ) -> bool:
         return _fast_cache.is_cache_entry_valid(self, data, ws_key, now=now)
 
     def _load_fast_cache(self) -> Optional[Dict[str, Any]]:
@@ -340,10 +420,14 @@ class NKSessionBootstrap:
     def _detect_latest_user_prompt(self, cached: Optional[Dict[str, Any]] = None) -> Optional[str]:
         return _consts.detect_latest_user_prompt(self, cached=cached)
 
-    def _resolve_onboarding_and_gate_mode(self, cached: Optional[Dict[str, Any]] = None) -> tuple[str, str]:
+    def _resolve_onboarding_and_gate_mode(
+        self, cached: Optional[Dict[str, Any]] = None
+    ) -> tuple[str, str]:
         return _consts.resolve_onboarding_and_gate_mode(self, cached=cached)
 
-    def _verify_meta_prompt_gate_state(self, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _verify_meta_prompt_gate_state(
+        self, cached: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         return _consts.verify_meta_prompt_gate_state(self, cached=cached)
 
     def _maybe_refresh_late_conv_id(self, eff_hv: bool) -> None:
@@ -358,14 +442,21 @@ class NKSessionBootstrap:
             self._cache_mem_key = _build_cache_mem_key(self)
 
     def run_bootstrap(
-        self, fast_stat: bool = True, prompt: Optional[str] = None,
-        handoff_verify: bool = False, handoff_file: Optional[Path] = None,
+        self,
+        fast_stat: bool = True,
+        prompt: Optional[str] = None,
+        handoff_verify: bool = False,
+        handoff_file: Optional[Path] = None,
     ) -> Dict[str, Any]:
-        """Esegue la verifica di avvio controllando prima Fast-Stat e preservando immutabilita cache."""
+        """
+        Esegue la verifica di avvio controllando prima Fast-Stat e preservando immutabilita cache.
+        """
         eff_hv = bool(handoff_verify or self.handoff_verify)
         self._maybe_refresh_late_conv_id(eff_hv)
         eff_hf = Path(handoff_file).resolve() if handoff_file else self.handoff_file
-        return _run_bootstrap_impl(self, fast_stat=fast_stat, prompt=prompt, handoff_verify=eff_hv, handoff_file=eff_hf)
+        return _run_bootstrap_impl(
+            self, fast_stat=fast_stat, prompt=prompt, handoff_verify=eff_hv, handoff_file=eff_hf
+        )
 
     def _can_fast_pass(self, cached: Optional[Dict[str, Any]] = None) -> bool:
         return _fast_cache.can_fast_pass(self, cached=cached)
@@ -373,7 +464,9 @@ class NKSessionBootstrap:
     def _has_root_file_pollution_quick(self, is_hub_root: bool) -> bool:
         return _fast_cache.has_root_file_pollution_quick(self, is_hub_root)
 
-    def _check_root_hygiene(self, use_fast_cache: bool = False, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _check_root_hygiene(
+        self, use_fast_cache: bool = False, cached: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         return _fast_cache.check_root_hygiene(self, use_fast_cache=use_fast_cache, cached=cached)
 
     @staticmethod
@@ -409,10 +502,14 @@ class NKSessionBootstrap:
 
         return _ssot.verify_baseline(self, cached=cached)
 
-    def _find_recent_transcript(self, brain_dir: Path, max_age_seconds: float = 120.0) -> Optional[Path]:
+    def _find_recent_transcript(
+        self, brain_dir: Path, max_age_seconds: float = 120.0
+    ) -> Optional[Path]:
         from . import resilience_tail as _resilience_tail
 
-        return _resilience_tail.find_recent_transcript(self, brain_dir, max_age_seconds=max_age_seconds)
+        return _resilience_tail.find_recent_transcript(
+            self, brain_dir, max_age_seconds=max_age_seconds
+        )
 
     @staticmethod
     def _has_compaction_candidate_bytes(buf: bytes) -> bool:
@@ -422,15 +519,27 @@ class NKSessionBootstrap:
     def _count_post_compaction_binary(cls, transcript_file: Path, t_size: int) -> tuple[int, int]:
         return _consts.count_post_compaction_binary(transcript_file, t_size)
 
-    def _fast_tail_estimate(self, transcript_file: Path, t_size: int, cached: Optional[Dict[str, Any]], sentry: Any = None) -> Dict[str, Any]:
+    def _fast_tail_estimate(
+        self,
+        transcript_file: Path,
+        t_size: int,
+        cached: Optional[Dict[str, Any]],
+        sentry: Any = None,
+    ) -> Dict[str, Any]:
         from . import resilience_tail as _resilience_tail
 
-        return _resilience_tail.fast_tail_estimate(self, transcript_file, t_size, cached, sentry=sentry)
+        return _resilience_tail.fast_tail_estimate(
+            self, transcript_file, t_size, cached, sentry=sentry
+        )
 
-    def _verify_context_sentry(self, use_fast_cache: bool = False, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _verify_context_sentry(
+        self, use_fast_cache: bool = False, cached: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         from . import resilience_tail as _resilience_tail
 
-        return _resilience_tail.verify_context_sentry(self, use_fast_cache=use_fast_cache, cached=cached)
+        return _resilience_tail.verify_context_sentry(
+            self, use_fast_cache=use_fast_cache, cached=cached
+        )
 
     @staticmethod
     def _atomic_write_json(target_path: Path, serialized: str) -> None:
@@ -441,28 +550,43 @@ class NKSessionBootstrap:
 
 
 def run_bootstrap(
-    workspace_root: Optional[Path] = None, transcript_path: Optional[Path] = None,
-    conversation_id: Optional[str] = None, fast_stat: bool = True, prompt: Optional[str] = None,
-    handoff_verify: bool = False, handoff_file: Optional[Path] = None,
+    workspace_root: Optional[Path] = None,
+    transcript_path: Optional[Path] = None,
+    conversation_id: Optional[str] = None,
+    fast_stat: bool = True,
+    prompt: Optional[str] = None,
+    handoff_verify: bool = False,
+    handoff_file: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Funzione helper di modulo per eseguire il bootstrap Fast-Stat."""
     ws = Path(workspace_root).resolve() if workspace_root else None
     tp = Path(transcript_path).resolve() if transcript_path else None
     hf = Path(handoff_file).resolve() if handoff_file else None
     return NKSessionBootstrap(
-        workspace_root=ws, conversation_id=conversation_id, transcript_path=tp,
-        prompt=prompt, handoff_verify=handoff_verify, handoff_file=hf,
-    ).run_bootstrap(fast_stat=fast_stat, prompt=prompt, handoff_verify=handoff_verify, handoff_file=hf)
+        workspace_root=ws,
+        conversation_id=conversation_id,
+        transcript_path=tp,
+        prompt=prompt,
+        handoff_verify=handoff_verify,
+        handoff_file=hf,
+    ).run_bootstrap(
+        fast_stat=fast_stat, prompt=prompt, handoff_verify=handoff_verify, handoff_file=hf
+    )
 
 
-def verify_fast_stat_invariant(workspace_root: Optional[Path] = None, conversation_id: Optional[str] = None) -> Dict[str, Any]:
+def verify_fast_stat_invariant(
+    workspace_root: Optional[Path] = None, conversation_id: Optional[str] = None
+) -> Dict[str, Any]:
     """Funzione helper di modulo per verificare l'invariante Fast-Stat."""
     ws = Path(workspace_root).resolve() if workspace_root else None
     boot = NKSessionBootstrap(workspace_root=ws, conversation_id=conversation_id)
     cached = boot._load_fast_cache()
     return {
-        "passed": True, "fast_pass_eligible": boot._can_fast_pass(cached=cached),
-        "ttl_seconds": _consts._get_facade_attr("FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS),
+        "passed": True,
+        "fast_pass_eligible": boot._can_fast_pass(cached=cached),
+        "ttl_seconds": _consts._get_facade_attr(
+            "FAST_CACHE_TTL_SECONDS", _consts.FAST_CACHE_TTL_SECONDS
+        ),
         "details": "Fast-stat invariant verified. TTL valid (<900s).",
     }
 
@@ -473,7 +597,9 @@ def verify_project_isolation(workspace_root: Optional[Path] = None) -> Dict[str,
     return NKSessionBootstrap(workspace_root=ws)._check_root_hygiene(use_fast_cache=False)
 
 
-def enforce_wal_hygiene(workspace_root: Optional[Path] = None, ttl_seconds: float = 60.0) -> Dict[str, Any]:
+def enforce_wal_hygiene(
+    workspace_root: Optional[Path] = None, ttl_seconds: float = 60.0
+) -> Dict[str, Any]:
     """Funzione helper di modulo per bonificare i file WAL scaduti e isolare i corrotti."""
     ws = Path(workspace_root).resolve() if workspace_root else None
     return NKSessionBootstrap(workspace_root=ws)._purge_stale_wal_files(ttl_seconds=ttl_seconds)

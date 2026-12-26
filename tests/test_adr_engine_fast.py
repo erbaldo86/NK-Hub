@@ -54,7 +54,8 @@ def test_adr_chain_detects_tampered_body() -> None:
     )
     good = (
         f"## ADR-0001: Init\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n"
-        f"- invariants: {json.dumps(invs)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n"
+        f"- invariants: {json.dumps(invs)}\n"
+        f"- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n"
     )
     assert verify_decisions_chain(good)["valid"] is True
     assert verify_decisions_chain(good.replace("Decision: B.", "Decision: A."))["valid"] is False
@@ -75,7 +76,8 @@ def test_adr_invariants_require_and_forbid_file(tmp_path: Path) -> None:
     )
     (tmp_path / "DECISIONS.md").write_text(
         f"## ADR-0001: T\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n"
-        f"- invariants: {json.dumps(invs_ok)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
+        f"- invariants: {json.dumps(invs_ok)}\n"
+        f"- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
         encoding="utf-8",
     )
     assert evaluate_adr_invariants(tmp_path) == []
@@ -100,7 +102,8 @@ def test_adr_invariants_max_loc_and_import_cycle_negative(tmp_path: Path) -> Non
     )
     (tmp_path / "DECISIONS.md").write_text(
         f"## ADR-0001: Neg\n- status: ACCEPTED\n- date: 2026-12-23\n- supersedes: none\n"
-        f"- invariants: {json.dumps(invs)}\n- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
+        f"- invariants: {json.dumps(invs)}\n"
+        f"- prev_event_sha256: {prev}\n- event_sha256: {sha}\n\n{body}\n",
         encoding="utf-8",
     )
     viols = evaluate_adr_invariants(tmp_path)
@@ -121,8 +124,12 @@ def test_adr_superseding_disables_old_pin(tmp_path: Path) -> None:
     )
     (tmp_path / "kept.py").write_text("K = 1\n", encoding="utf-8")
     (tmp_path / "DECISIONS.md").write_text(
-        f"## ADR-0001: Old\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n- invariants: {json.dumps(i1)}\n- prev_event_sha256: {p0}\n- event_sha256: {s1}\n\n{b1}\n\n"
-        f"## ADR-0002: New\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: ADR-0001\n- invariants: {json.dumps(i2)}\n- prev_event_sha256: {s1}\n- event_sha256: {s2}\n\n{b2}\n",
+        f"## ADR-0001: Old\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: none\n"
+        f"- invariants: {json.dumps(i1)}\n"
+        f"- prev_event_sha256: {p0}\n- event_sha256: {s1}\n\n{b1}\n\n"
+        f"## ADR-0002: New\n- status: ACCEPTED\n- date: 2026-12-22\n- supersedes: ADR-0001\n"
+        f"- invariants: {json.dumps(i2)}\n"
+        f"- prev_event_sha256: {s1}\n- event_sha256: {s2}\n\n{b2}\n",
         encoding="utf-8",
     )
     assert evaluate_adr_invariants(tmp_path) == []
@@ -142,7 +149,9 @@ def test_forbid_layer_dep_blocks_relative_and_scripts_prefix_imports() -> None:
 
     py_rel = {
         "scripts/_internal/nk_common/bad_rel.py": "from ..win32_2pc_engine import constants\n",
-        "scripts/_internal/nk_common/bad_pfx.py": "from scripts._internal.win32_2pc_engine import constants\n",
+        "scripts/_internal/nk_common/bad_pfx.py": (
+            "from scripts._internal.win32_2pc_engine import constants\n"
+        ),
         "scripts/_internal/nk_common/ok_mod.py": "from .io import atomic_write_bytes\n",
     }
     rule = {

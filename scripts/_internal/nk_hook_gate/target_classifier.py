@@ -308,7 +308,9 @@ def _check_cmd_early_blocks(
     *,
     is_leaf: bool = False,
 ) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """Esegue Online lock, unwrap depth, quote multi-view, stdin shell, Turbo, AST inline e pytest."""
+    """
+    Esegue Online lock, unwrap depth, quote multi-view, stdin shell, Turbo, AST inline e pytest.
+    """
     ctx, eff_root = _coerce_cmd_ctx_and_root(ctx_or_cmd, arg2, project_root)
     if (online_denial := _check_cmd_online_mutation(ctx.raw, ctx.deobf, eff_root)) is not None:
         return online_denial, False
@@ -379,7 +381,9 @@ def _classify_cmd_segments(
     temp_scripts_checked: bool = False,
     is_leaf: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Valuta indicatori di scrittura, governance e directory protette per singolo segmento shell."""
+    """
+    Valuta indicatori di scrittura, governance e directory protette per singolo segmento shell.
+    """
     pending_ask: Optional[Dict[str, Any]] = None
     for seg in ctx.all_segments or (ctx.deobf,):
         res = _eval_single_cmd_seg(
@@ -503,7 +507,9 @@ def _classify_protected_target(
     *,
     is_leaf: bool = False,
 ) -> Dict[str, Any]:
-    """Classifica i target protetti, CommandContext multi-view, flag override, leaf e comandi shell."""
+    """
+    Classifica i target protetti, CommandContext multi-view, flag override, leaf e comandi shell.
+    """
     target, cmd = _maybe_promote_target_to_cmd(target, cmd)
     cmd_str, ctx, saw_python_c = str(cmd or ""), None, False
     if cmd_str:

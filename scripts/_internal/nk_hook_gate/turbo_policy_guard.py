@@ -176,7 +176,9 @@ def _home_teamwork_root() -> Path:
 
 
 def _has_reparse_in_gemini_path(cand: Path) -> bool:
-    """True se cand o un suo antenato sotto ~/.gemini/ (inclusa .gemini) e un symlink o reparse point."""
+    """
+    True se cand o un suo antenato sotto ~/.gemini/ (inclusa .gemini) e un symlink o reparse point.
+    """
     try:
         parts_low = [p.lower().rstrip(". ") for p in cand.parts]
     except Exception:
@@ -243,7 +245,9 @@ def is_sensitive_read_target(
     *,
     allow_builtin_skills: bool = False,
 ) -> bool:
-    """True per EX-06, oracle_holdout/tests/holdout, dir padre sensibili, D4 o ~/.gemini fuori allowlist RO."""
+    """True per EX-06, oracle_holdout/tests/holdout, dir padre sensibili, D4 o ~/.gemini fuori
+    allowlist RO.
+    """
     if not (raw_s := _strip_quotes(str(raw_path or ""))):
         return False
     if _has_sensitive_read_text(raw_s, allow_builtin_skills=allow_builtin_skills):
@@ -274,7 +278,9 @@ def check_readonly_tool_confidentiality(
         return {
             "decision": "deny",
             "reason_code": "EX06_READ_DENIED",
-            "reason": "Read access to protected EX-06, holdout, or ~/.gemini config target is denied.",
+            "reason": (
+                "Read access to protected EX-06, holdout, or ~/.gemini config target is denied."
+            ),
         }
     for flt in filters:
         flt_low = flt.replace("\\", "/").lower()
@@ -284,7 +290,10 @@ def check_readonly_tool_confidentiality(
             return {
                 "decision": "deny",
                 "reason_code": "EX06_READ_DENIED",
-                "reason": "Filter/pattern targeting protected EX-06, holdout, or ~/.gemini target is denied.",
+                "reason": (
+                    "Filter/pattern targeting protected EX-06, holdout, or ~/.gemini target is "
+                    "denied."
+                ),
             }
     return None
 
@@ -342,7 +351,9 @@ def _check_home_brain_write(cand_c: Path, conv_id: str) -> tuple[bool, Optional[
     return True, {
         "decision": "deny",
         "reason_code": "BRAIN_CONV_MISMATCH",
-        "reason": f"External write to another conversation brain directory is denied ({conv_id!r}).",
+        "reason": (
+            f"External write to another conversation brain directory is denied ({conv_id!r})."
+        ),
     }
 
 
@@ -372,7 +383,9 @@ def _is_always_denied_external_path(
         return {
             "decision": "deny",
             "reason_code": "NK_HOOKS_WRITE_DENIED",
-            "reason": "Direct write to nk_hooks/nk_parallel/nk_mission_hub state directory is forbidden.",
+            "reason": (
+                "Direct write to nk_hooks/nk_parallel/nk_mission_hub state directory is forbidden."
+            ),
         }
     in_brain, brain_den = _check_home_brain_write(cand_c, str(conv_id or ""))
     if in_brain:
@@ -401,7 +414,9 @@ def _check_external_write_always_denied(
         return {
             "decision": "deny",
             "reason_code": "PROTECTED_SYSTEM_OR_CONFIG_WRITE_DENIED",
-            "reason": "Path traversal or reparse point inside external ~/.gemini target is forbidden.",
+            "reason": (
+                "Path traversal or reparse point inside external ~/.gemini target is forbidden."
+            ),
         }
     return _is_always_denied_external_path(cand_c, conv_id=conv_id)
 
@@ -417,7 +432,9 @@ def _is_allowed_external_root_or_gemini(
 def is_out_of_workspace_write_denied(
     cand: Path, project_root: Path, conv_id: str, strict_external: bool
 ) -> Optional[Dict[str, Any]]:
-    """Blocca scritture sistema/config/brain sempre e confina i path esterni quando strict_external=True."""
+    """Blocca scritture sistema/config/brain sempre e confina i path esterni quando
+    strict_external=True.
+    """
     cand_c = _canonical_path(cand)
     if always_den := _check_external_write_always_denied(cand, cand_c, conv_id):
         return always_den
@@ -428,7 +445,10 @@ def is_out_of_workspace_write_denied(
     return {
         "decision": "deny",
         "reason_code": "EXTERNAL_WRITE_DENIED",
-        "reason": "Strict external write policy denies writes outside workspace, %TEMP%, brain/<conv_id>/, scratch/teamwork/<run_id>/, or Locale/*/.staging/.",
+        "reason": (
+            "Strict external write policy denies writes outside workspace, %TEMP%, brain/"
+            "<conv_id>/, scratch/teamwork/<run_id>/, or Locale/*/.staging/."
+        ),
     }
 
 
@@ -495,7 +515,10 @@ def check_shell_confidentiality_and_turbo(
     conv_id: Optional[str] = None,
     tool_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Applica confidenzialita read/shell, CSRF/LS_ADDRESS/env-dump, hard-deny irreversibili e blocchi Turbo."""
+    """
+    Applica confidenzialita read/shell, CSRF/LS_ADDRESS/env-dump, hard-deny irreversibili e blocchi
+    Turbo.
+    """
     if not cmd_deobf or not cmd_deobf.strip():
         return None
     from _internal.nk_hook_gate.shell_parser import _split_shell_segments, _unwrap_shell_subcommands
@@ -584,20 +607,28 @@ def _is_critical_ws_delete(seg_clean: str, project_root: Path) -> bool:
 def _check_hard_deny_irreversible_seg(
     seg_clean: str, project_root: Path, conv_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
-    """Blocca comandi irreversibili (git push/config/remote/delete/alias, exfil, deploy, delete critici) prima di --shadow."""
+    """Blocca comandi irreversibili (git push/config/remote/delete/alias, exfil, deploy, delete
+    critici) prima di --shadow.
+    """
     verb, rest = _split_verb_rest(seg_clean)
     if _is_turbo_git_cmd(verb, rest):
         return {
             "decision": "deny",
             "reason_code": "TURBO_GIT_DENIED",
-            "reason": "Hard-deny blocks git push, branch -D/--delete --force, tag -d, update-ref -d, -c/config tampering, and remote add/set-url.",
+            "reason": (
+                "Hard-deny blocks git push, branch -D/--delete --force, tag -d, update-ref -d, "
+                "-c/config tampering, and remote add/set-url."
+            ),
             "hard_deny": True,
         }
     if verb in _EXFIL_VERBS:
         return {
             "decision": "deny",
             "reason_code": "TURBO_EXFIL_DENIED",
-            "reason": "Hard-deny blocks outbound network/exfil tools (curl/wget/iwr/irm/certutil/bitsadmin/gh/nc/sftp/rsync/aws/az/gsutil/nslookup).",
+            "reason": (
+                "Hard-deny blocks outbound network/exfil tools (curl/wget/iwr/irm/certutil/"
+                "bitsadmin/gh/nc/sftp/rsync/aws/az/gsutil/nslookup)."
+            ),
             "hard_deny": True,
         }
     if _is_turbo_deploy_cmd(verb, rest):
@@ -618,7 +649,10 @@ def _check_hard_deny_irreversible_seg(
         return {
             "decision": "deny",
             "reason_code": "TURBO_WS_DELETE_DENIED",
-            "reason": "Hard-deny blocks deletion of critical workspace paths (scripts/, .agents/, nk_genome/, nk_tracking/).",
+            "reason": (
+                "Hard-deny blocks deletion of critical workspace paths (scripts/, .agents/, "
+                "nk_genome/, nk_tracking/)."
+            ),
             "hard_deny": True,
         }
     return None

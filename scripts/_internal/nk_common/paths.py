@@ -17,10 +17,15 @@ from _internal.nk_common.io import (
     is_reparse_entry,
 )
 
-_NK_PROGET_ONLINE_CMD_RE = re.compile(r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+online(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE)
-_NK_PROGET_LOCALE_CMD_RE = re.compile(r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+locale(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE)
+_NK_PROGET_ONLINE_CMD_RE = re.compile(
+    r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+online(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE
+)
+_NK_PROGET_LOCALE_CMD_RE = re.compile(
+    r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+locale(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE
+)
 _EXTERNAL_PROJECTS_CMD_RE = re.compile(
-    r"(?:^|[\s\"'=/\\(])(?:nk_external_projects|nk\s+proget[/\\]+locale)(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE
+    r"(?:^|[\s\"'=/\\(])(?:nk_external_projects|nk\s+proget[/\\]+locale)(?:$|[\s\"'/\\,;)\]])",
+    re.IGNORECASE,
 )
 _NK_PROGET_SLICE_RE = re.compile(r"nk\s+proget[/\\][^\"';|&\n\r,)]+", re.IGNORECASE)
 _UNEXPANDED_ENV_RE = re.compile(r"%[^%\s/\\]+%")
@@ -28,9 +33,13 @@ _ORIG_MAP: dict[str, Any] = {}
 
 LANE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _WIN32_DEVICE_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
 )
-RESERVED_LANE_IDS = frozenset({"lanes", "legacy", "active", "default", "index", "all"} | _WIN32_DEVICE_NAMES)
+RESERVED_LANE_IDS = frozenset(
+    {"lanes", "legacy", "active", "default", "index", "all"} | _WIN32_DEVICE_NAMES
+)
 _CID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
 
@@ -94,7 +103,9 @@ def _strip_win32_device_prefix(raw: str) -> str:
 
 def _normalized_path_parts_low(path_or_str: Path | str) -> List[str]:
     """Restituisce i segmenti normalizzati in minuscolo di un percorso FS."""
-    s = _paths_attr("_strip_win32_device_prefix", _strip_win32_device_prefix)(str(path_or_str or ""))
+    s = _paths_attr("_strip_win32_device_prefix", _strip_win32_device_prefix)(
+        str(path_or_str or "")
+    )
     if not s:
         return []
     norm_s = os.path.normpath(s.replace("/", os.sep).replace("\\", os.sep))
@@ -112,7 +123,10 @@ def _find_consecutive_pair(parts_low: Sequence[str], first: str, second: str) ->
 def is_nk_proget_online_path(path_or_str: Path | str) -> bool:
     """Verifica se il percorso ricade sotto il mirror read-only NK Proget/Online/."""
     parts = _paths_attr("_normalized_path_parts_low", _normalized_path_parts_low)(path_or_str)
-    return _paths_attr("_find_consecutive_pair", _find_consecutive_pair)(parts, "nk proget", "online") >= 0
+    return (
+        _paths_attr("_find_consecutive_pair", _find_consecutive_pair)(parts, "nk proget", "online")
+        >= 0
+    )
 
 
 def resolve_nk_proget_roots(anchor_root: Path | str) -> Tuple[Optional[Path], Optional[Path]]:
@@ -162,7 +176,9 @@ def _extract_project_child(resolved_p: Path, base_root: Path) -> Optional[Path]:
     return None if (onl_fn(cand) or rep_fn(str(cand))) else cand
 
 
-def _resolve_legacy_external_project_root(resolved_p: Path, anchor_root: Optional[Path | str]) -> Optional[Path]:
+def _resolve_legacy_external_project_root(
+    resolved_p: Path, anchor_root: Optional[Path | str]
+) -> Optional[Path]:
     """Risolve un progetto sotto NK_External_Projects/<proj> senza reparse point."""
     ext_fn = _paths_attr("_extract_project_child", _extract_project_child)
     onl_fn = _paths_attr("is_nk_proget_online_path", is_nk_proget_online_path)
@@ -193,7 +209,9 @@ def _is_online_root_match(resolved_p: Path, online_root: Optional[Path]) -> bool
     return resolved_p == online_root or resolved_p.is_relative_to(online_root)
 
 
-def _resolve_proget_roots_for_path(norm_abs: Path, anchor_root: Optional[Path | str]) -> Tuple[Optional[Path], Optional[Path]]:
+def _resolve_proget_roots_for_path(
+    norm_abs: Path, anchor_root: Optional[Path | str]
+) -> Tuple[Optional[Path], Optional[Path]]:
     """Risolve le radici Locale/Online per un path assoluto normalizzato."""
     eff_anchor = anchor_root
     if eff_anchor is None:
@@ -209,16 +227,28 @@ def _is_invalid_external_raw(raw: str) -> bool:
     """True se il path grezzo viola i controlli fail-closed su env, Online o reparse."""
     onl_fn = _paths_attr("is_nk_proget_online_path", is_nk_proget_online_path)
     rep_fn = _paths_attr("_has_reparse_segment", _has_reparse_segment)
-    return not raw or "\x00" in raw or bool(_UNEXPANDED_ENV_RE.search(raw)) or onl_fn(raw) or rep_fn(raw)
+    return (
+        not raw
+        or "\x00" in raw
+        or bool(_UNEXPANDED_ENV_RE.search(raw))
+        or onl_fn(raw)
+        or rep_fn(raw)
+    )
 
 
-_ORIG_MAP.update({
-    "resolve_workspace_root": resolve_workspace_root, "_expand_env_strict": _expand_env_strict,
-    "_strip_win32_device_prefix": _strip_win32_device_prefix, "_normalized_path_parts_low": _normalized_path_parts_low,
-    "_find_consecutive_pair": _find_consecutive_pair, "is_nk_proget_online_path": is_nk_proget_online_path,
-    "resolve_nk_proget_roots": resolve_nk_proget_roots, "_has_reparse_segment": _has_reparse_segment,
-    "_extract_project_child": _extract_project_child,
-})
+_ORIG_MAP.update(
+    {
+        "resolve_workspace_root": resolve_workspace_root,
+        "_expand_env_strict": _expand_env_strict,
+        "_strip_win32_device_prefix": _strip_win32_device_prefix,
+        "_normalized_path_parts_low": _normalized_path_parts_low,
+        "_find_consecutive_pair": _find_consecutive_pair,
+        "is_nk_proget_online_path": is_nk_proget_online_path,
+        "resolve_nk_proget_roots": resolve_nk_proget_roots,
+        "_has_reparse_segment": _has_reparse_segment,
+        "_extract_project_child": _extract_project_child,
+    }
+)
 
 
 def resolve_scripts_dir(anchor_file: str) -> str:
@@ -234,7 +264,9 @@ def resolve_scripts_dir(anchor_file: str) -> str:
 
 def reconfigure_streams(include_stdin: bool = False) -> None:
     """Riconfigura gli stream standard in UTF-8 senza dipendenze esterne."""
-    for stream in ((sys.stdout, sys.stderr, sys.stdin) if include_stdin else (sys.stdout, sys.stderr)):
+    for stream in (
+        (sys.stdout, sys.stderr, sys.stdin) if include_stdin else (sys.stdout, sys.stderr)
+    ):
         if stream is not None and hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
@@ -258,7 +290,9 @@ def paths_overlap(path_a: str, path_b: str) -> bool:
 
 
 def strip_rel_dot_prefix(raw: str) -> str:
-    """Rimuove prefissi ./ e / iniziali preservando directory dotfile (.agents/, .github/, .staging/)."""
+    """
+    Rimuove prefissi ./ e / iniziali preservando directory dotfile (.agents/, .github/, .staging/).
+    """
     s = str(raw or "").strip().replace("\\", "/")
     while s.startswith(("./", "/")):
         s = s[2:] if s.startswith("./") else s.lstrip("/")
@@ -266,10 +300,16 @@ def strip_rel_dot_prefix(raw: str) -> str:
 
 
 def normalize_rel_posix(
-    raw: str, *, strip_trailing: bool = False, lower_nt: bool = False,
-    casefold: bool = False, strip_prefixes: Sequence[str] = (),
+    raw: str,
+    *,
+    strip_trailing: bool = False,
+    lower_nt: bool = False,
+    casefold: bool = False,
+    strip_prefixes: Sequence[str] = (),
 ) -> str:
-    """Normalizza un percorso relativo POSIX rimuovendo ./, / iniziali ed opzionalmente prefissi/case."""
+    """
+    Normalizza un percorso relativo POSIX rimuovendo ./, / iniziali ed opzionalmente prefissi/case.
+    """
     clean = strip_rel_dot_prefix(raw)
     for pref in strip_prefixes:
         if pref and clean.startswith(pref):
@@ -282,7 +322,9 @@ def normalize_rel_posix(
 
 
 def get_hooks_temp_dir_common(create: bool = True) -> Path:
-    """Restituisce la directory temporanea per gli hook espandendo NK_HOOKS_TEMP_DIR in fail-closed."""
+    """Restituisce la directory temporanea per gli hook espandendo
+    NK_HOOKS_TEMP_DIR in fail-closed.
+    """
     env_dir = _expand_env_strict("NK_HOOKS_TEMP_DIR")
     hooks_dir = Path(env_dir) if env_dir else (Path(tempfile.gettempdir()) / "nk_hooks")
     if create:
@@ -309,20 +351,31 @@ def iter_hooks_temp_dir_candidates(primary_dir: Optional[Path | str] = None) -> 
 def is_nk_proget_locale_path(path_or_str: Path | str) -> bool:
     """Verifica se il percorso ricade sotto NK Proget/Locale/ (mai Online/)."""
     parts = _normalized_path_parts_low(path_or_str)
-    return _find_consecutive_pair(parts, "nk proget", "online") < 0 and _find_consecutive_pair(parts, "nk proget", "locale") >= 0
+    return (
+        _find_consecutive_pair(parts, "nk proget", "online") < 0
+        and _find_consecutive_pair(parts, "nk proget", "locale") >= 0
+    )
 
 
 def is_external_projects_staging_path(path_or_str: Path | str) -> bool:
-    """Verifica se il path appartiene a .staging/ di un progetto in Locale o NK_External_Projects."""
+    """Verifica se il path appartiene a .staging/ di un progetto in Locale o
+    NK_External_Projects.
+    """
     parts = _normalized_path_parts_low(path_or_str)
     if _find_consecutive_pair(parts, "nk proget", "online") >= 0:
         return False
     loc_idx = _find_consecutive_pair(parts, "nk proget", "locale")
     if loc_idx >= 0:
-        return len(parts) > loc_idx + 3 and parts[loc_idx + 2] != ".staging" and parts[loc_idx + 3] == ".staging"
+        return (
+            len(parts) > loc_idx + 3
+            and parts[loc_idx + 2] != ".staging"
+            and parts[loc_idx + 3] == ".staging"
+        )
     if "nk_external_projects" in parts:
         idx = parts.index("nk_external_projects")
-        return len(parts) > idx + 2 and parts[idx + 1] != ".staging" and parts[idx + 2] == ".staging"
+        return (
+            len(parts) > idx + 2 and parts[idx + 1] != ".staging" and parts[idx + 2] == ".staging"
+        )
     return False
 
 
@@ -344,19 +397,28 @@ def cmd_mentions_external_project(text: str) -> bool:
     return bool(_EXTERNAL_PROJECTS_CMD_RE.search(str(text or "").replace("\\", "/")))
 
 
-def resolve_external_project_root(path: Path | str, *, anchor_root: Optional[Path | str] = None) -> Optional[Path]:
-    """Risolve la root del progetto esterno sotto NK Proget/Locale o NK_External_Projects in fail-closed."""
+def resolve_external_project_root(
+    path: Path | str, *, anchor_root: Optional[Path | str] = None
+) -> Optional[Path]:
+    """Risolve la root del progetto esterno sotto NK Proget/Locale o NK_External_Projects in
+    fail-closed.
+    """
     raw = _strip_win32_device_prefix(str(path or ""))
     if _is_invalid_external_raw(raw):
         return None
-    norm_abs = Path(os.path.abspath(os.path.normpath(raw.replace("/", os.sep).replace("\\", os.sep))))
+    norm_abs = Path(
+        os.path.abspath(os.path.normpath(raw.replace("/", os.sep).replace("\\", os.sep)))
+    )
     resolved_p = norm_abs.resolve(strict=False)
     if is_nk_proget_online_path(norm_abs) or is_nk_proget_online_path(resolved_p):
         return None
     locale_root, online_root = _resolve_proget_roots_for_path(norm_abs, anchor_root)
     if _is_online_root_match(resolved_p, online_root):
         return None
-    if locale_root is not None and (found := _extract_project_child(resolved_p, locale_root)) is not None:
+    if (
+        locale_root is not None
+        and (found := _extract_project_child(resolved_p, locale_root)) is not None
+    ):
         return found
     return _resolve_legacy_external_project_root(resolved_p, anchor_root)
 
@@ -435,10 +497,16 @@ def _has_reparse_in_chain(root_dir: Path, target_dir: Path) -> bool:
     return False
 
 
-def _resolve_explicit_staging_candidate(root: Path, raw_legacy: Path, staging_dir: Union[str, Path]) -> Tuple[Path, Optional[str]]:
+def _resolve_explicit_staging_candidate(
+    root: Path, raw_legacy: Path, staging_dir: Union[str, Path]
+) -> Tuple[Path, Optional[str]]:
     raw_stg = Path(staging_dir)
     lex_stg = Path(os.path.normpath(str(raw_stg if raw_stg.is_absolute() else (root / raw_stg))))
-    if is_reparse_entry(raw_legacy) or is_reparse_entry(lex_stg) or is_reparse_entry(lex_stg.parent):
+    if (
+        is_reparse_entry(raw_legacy)
+        or is_reparse_entry(lex_stg)
+        or is_reparse_entry(lex_stg.parent)
+    ):
         raise OSError(f"Reparse point vietato su staging_dir: {lex_stg}")
     if lex_stg.is_relative_to(root) and _has_reparse_in_chain(root, lex_stg):
         raise OSError(f"Reparse point vietato nella gerarchia staging_dir: {lex_stg}")
@@ -457,7 +525,10 @@ def _resolve_explicit_staging_candidate(root: Path, raw_legacy: Path, staging_di
 
 
 def resolve_staging_dir(
-    repo_root: Union[str, Path], *, lane_id: Optional[str] = None, staging_dir: Optional[Union[str, Path]] = None,
+    repo_root: Union[str, Path],
+    *,
+    lane_id: Optional[str] = None,
+    staging_dir: Optional[Union[str, Path]] = None,
 ) -> Tuple[Path, Optional[str]]:
     """Risolve (resolved_staging_dir, normalized_lane_id) rifiutando conflitti e reparse."""
     root = Path(repo_root).resolve()
@@ -473,7 +544,9 @@ def resolve_staging_dir(
             raw_lane_dir = raw_legacy / LANE_CONTAINER_DIRNAME / norm_lane
             assert_safe_staging_ancestors(raw_legacy, raw_lane_dir, uses_lane=True)
             if stg_res != raw_lane_dir.resolve():
-                raise ValueError(f"Conflitto tra --lane-id ({norm_lane!r}) e --staging-dir ({stg_res})")
+                raise ValueError(
+                    f"Conflitto tra --lane-id ({norm_lane!r}) e --staging-dir ({stg_res})"
+                )
         else:
             norm_lane = detected_lane
         target_stg = stg_res

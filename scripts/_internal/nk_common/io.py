@@ -46,7 +46,9 @@ _ASYNC_FILE_CACHE: Dict[Tuple[str, int, int], bool] = {}
 
 
 def win_long_path(path: Union[str, Path]) -> Path:
-    """Applica il prefisso esteso Win32 \\\\?\\ ai percorsi Windows lunghi (>= 240 char) senza resolve()."""
+    """Applica il prefisso esteso Win32 \\\\?\\ ai percorsi Windows lunghi (>= 240 char) senza
+    resolve().
+    """
     path_obj, raw_str = Path(path), str(Path(path))
     if os.name != "nt" or raw_str.startswith("\\\\?\\"):
         return path_obj
@@ -71,7 +73,10 @@ def _is_retryable_os_error(exc: OSError) -> bool:
 
 
 def unlink_with_retry(
-    path: Union[str, Path], delays: Sequence[float] = (0.025, 0.025, 0.025, 0.025, 0.025), *, raise_on_error: bool = False,
+    path: Union[str, Path],
+    delays: Sequence[float] = (0.025, 0.025, 0.025, 0.025, 0.025),
+    *,
+    raise_on_error: bool = False,
 ) -> bool:
     """Elimina un file con retry su errori transienti Win32/POSIX."""
     target_lp = win_long_path(path)
@@ -101,7 +106,9 @@ def _alloc_tmp_fd(
 ) -> Tuple[Optional[int], Optional[Path], Optional[Path], Optional[str]]:
     open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     for _ in range(4):
-        cand_obj = parent_dir / f".{t_obj.name}.tmp.{os.getpid()}.{time.time_ns()}.{uuid.uuid4().hex[:6]}"
+        cand_obj = (
+            parent_dir / f".{t_obj.name}.tmp.{os.getpid()}.{time.time_ns()}.{uuid.uuid4().hex[:6]}"
+        )
         if reparse_check is not None and reparse_check(cand_obj):
             return None, None, None, "reparse_guard"
         cand_lp = win_long_path(cand_obj)
@@ -129,7 +136,11 @@ def _write_fd_payload(fd: int, payload: bytes, fsync_data: bool) -> None:
 
 
 def _replace_tmp_with_retry(
-    tmp_lp: Path, target_lp: Path, t_obj: Path, delays: Sequence[float], reparse_check: Optional[Callable[[Path], bool]],
+    tmp_lp: Path,
+    target_lp: Path,
+    t_obj: Path,
+    delays: Sequence[float],
+    reparse_check: Optional[Callable[[Path], bool]],
 ) -> Tuple[bool, Optional[str]]:
     last_exc: Optional[OSError] = None
     for attempt in range(max(1, len(delays) + 1)):
@@ -150,13 +161,20 @@ def _replace_tmp_with_retry(
 
 
 def atomic_write_bytes(
-    target_path: Union[str, Path], payload: bytes, *, ensure_parent: bool = True, fsync_data: bool = True,
-    reparse_check: Optional[Callable[[Path], bool]] = None, delays: Sequence[float] = _DEFAULT_IO_DELAYS,
+    target_path: Union[str, Path],
+    payload: bytes,
+    *,
+    ensure_parent: bool = True,
+    fsync_data: bool = True,
+    reparse_check: Optional[Callable[[Path], bool]] = None,
+    delays: Sequence[float] = _DEFAULT_IO_DELAYS,
 ) -> Tuple[bool, Optional[str]]:
     """Scrive atomicamente byte su file tramite .tmp.<pid>.<ns> O_EXCL, fsync e os.replace."""
     t_obj = Path(target_path)
     parent_dir = t_obj.parent
-    if reparse_check is not None and ((parent_dir and reparse_check(parent_dir)) or reparse_check(t_obj)):
+    if reparse_check is not None and (
+        (parent_dir and reparse_check(parent_dir)) or reparse_check(t_obj)
+    ):
         return False, "reparse_guard"
     if ensure_parent:
         try:
@@ -171,7 +189,9 @@ def atomic_write_bytes(
     moved_ok = False
     try:
         _write_fd_payload(fd, payload, fsync_data)
-        ok_rep, err_rep = _replace_tmp_with_retry(tmp_lp, win_long_path(t_obj), t_obj, delays, reparse_check)
+        ok_rep, err_rep = _replace_tmp_with_retry(
+            tmp_lp, win_long_path(t_obj), t_obj, delays, reparse_check
+        )
         moved_ok = ok_rep
         return ok_rep, err_rep
     except OSError as exc:
@@ -186,13 +206,23 @@ def atomic_write_bytes(
 
 
 def atomic_write_text(
-    target_path: Union[str, Path], content: str, *, encoding: str = "utf-8", ensure_parent: bool = True,
-    fsync_data: bool = True, reparse_check: Optional[Callable[[Path], bool]] = None, delays: Sequence[float] = _DEFAULT_IO_DELAYS,
+    target_path: Union[str, Path],
+    content: str,
+    *,
+    encoding: str = "utf-8",
+    ensure_parent: bool = True,
+    fsync_data: bool = True,
+    reparse_check: Optional[Callable[[Path], bool]] = None,
+    delays: Sequence[float] = _DEFAULT_IO_DELAYS,
 ) -> Tuple[bool, Optional[str]]:
     """Codifica il testo e lo scrive atomicamente tramite atomic_write_bytes."""
     return atomic_write_bytes(
-        target_path, content.encode(encoding), ensure_parent=ensure_parent,
-        fsync_data=fsync_data, reparse_check=reparse_check, delays=delays,
+        target_path,
+        content.encode(encoding),
+        ensure_parent=ensure_parent,
+        fsync_data=fsync_data,
+        reparse_check=reparse_check,
+        delays=delays,
     )
 
 
@@ -203,7 +233,9 @@ def atomic_write_bytes_strict(target_path: Union[str, Path], payload: bytes) -> 
         raise OSError(err or f"Scrittura atomica byte fallita per {target_path}")
 
 
-def atomic_write_text_strict(target_path: Union[str, Path], content: str, *, encoding: str = "utf-8") -> None:
+def atomic_write_text_strict(
+    target_path: Union[str, Path], content: str, *, encoding: str = "utf-8"
+) -> None:
     """Scrive atomicamente testo su file sollevando OSError in caso di errore."""
     ok, err = atomic_write_text(target_path, content, encoding=encoding)
     if not ok:
@@ -211,12 +243,17 @@ def atomic_write_text_strict(target_path: Union[str, Path], content: str, *, enc
 
 
 def read_json_safe(
-    path_obj: Union[str, Path], *, require_dict: bool = False, reparse_check: Optional[Callable[[Path], bool]] = None,
+    path_obj: Union[str, Path],
+    *,
+    require_dict: bool = False,
+    reparse_check: Optional[Callable[[Path], bool]] = None,
 ) -> Any:
     """Legge un JSON locale rifiutando file non regolari e reparse point su path e parent."""
     cand = Path(path_obj)
     try:
-        if reparse_check is not None and (reparse_check(cand) or (cand.parent and reparse_check(cand.parent))):
+        if reparse_check is not None and (
+            reparse_check(cand) or (cand.parent and reparse_check(cand.parent))
+        ):
             return None
         if not cand.is_file():
             return None
@@ -227,15 +264,34 @@ def read_json_safe(
 
 
 def atomic_write_json(
-    target_path: Union[str, Path], payload: Any, *, indent: Optional[int] = 2, ensure_ascii: bool = False,
-    sort_keys: bool = False, separators: Optional[Tuple[str, str]] = None, ensure_parent: bool = True,
-    fsync_data: bool = True, reparse_check: Optional[Callable[[Path], bool]] = None, delays: Sequence[float] = _DEFAULT_IO_DELAYS,
+    target_path: Union[str, Path],
+    payload: Any,
+    *,
+    indent: Optional[int] = 2,
+    ensure_ascii: bool = False,
+    sort_keys: bool = False,
+    separators: Optional[Tuple[str, str]] = None,
+    ensure_parent: bool = True,
+    fsync_data: bool = True,
+    reparse_check: Optional[Callable[[Path], bool]] = None,
+    delays: Sequence[float] = _DEFAULT_IO_DELAYS,
 ) -> Tuple[bool, Optional[str]]:
     """Serializza il payload in JSON UTF-8 e lo scrive atomicamente su disco."""
-    serialized = json.dumps(payload, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys, separators=separators)
+    serialized = json.dumps(
+        payload,
+        indent=indent,
+        ensure_ascii=ensure_ascii,
+        sort_keys=sort_keys,
+        separators=separators,
+    )
     return atomic_write_text(
-        target_path, serialized, encoding="utf-8", ensure_parent=ensure_parent,
-        fsync_data=fsync_data, reparse_check=reparse_check, delays=delays,
+        target_path,
+        serialized,
+        encoding="utf-8",
+        ensure_parent=ensure_parent,
+        fsync_data=fsync_data,
+        reparse_check=reparse_check,
+        delays=delays,
     )
 
 
@@ -258,7 +314,13 @@ def _get_kernel32_move() -> Any:
 
 
 def _move_file_ex_with_retry(
-    src_str: str, dst_str: str, retries: int, os_mod: Any, time_mod: Any, k32: Any, get_last_error_fn: Any = None,
+    src_str: str,
+    dst_str: str,
+    retries: int,
+    os_mod: Any,
+    time_mod: Any,
+    k32: Any,
+    get_last_error_fn: Any = None,
 ) -> bool:
     """Tenta MoveFileExW con fallback os.replace e exponential backoff."""
     import ctypes
@@ -279,12 +341,16 @@ def _move_file_ex_with_retry(
                 return True
             except OSError:
                 pass
-        time_mod.sleep(random.uniform(0.010, min(0.080 * (1.6 ** attempt), 1.500)))
+        time_mod.sleep(random.uniform(0.010, min(0.080 * (1.6**attempt), 1.500)))
     return False
 
 
 def _replace_shadow_with_rollback(
-    os_mod: Any, shadow_tmp: Path, old_tmp: Path, dst_str: str, moved_old: bool,
+    os_mod: Any,
+    shadow_tmp: Path,
+    old_tmp: Path,
+    dst_str: str,
+    moved_old: bool,
 ) -> None:
     try:
         os_mod.replace(str(shadow_tmp), dst_str)
@@ -298,7 +364,12 @@ def _replace_shadow_with_rollback(
 
 
 def _shadow_swap_replace(
-    src: Path, dst: Path, dst_str: str, retries: int, os_mod: Any, time_mod: Any,
+    src: Path,
+    dst: Path,
+    dst_str: str,
+    retries: int,
+    os_mod: Any,
+    time_mod: Any,
 ) -> bool:
     """Fallback shadow-swap su file bloccati in lettura/scansione su Windows."""
     ts_tag = f"{os_mod.getpid()}_{int(time_mod.time() * 1000)}.tmp"
@@ -327,8 +398,14 @@ def _shadow_swap_replace(
 
 
 def win32_atomic_replace_file(
-    src_path: Path, dst_path: Path, *, max_retries: int = 8, os_mod: Any = None,
-    time_mod: Any = None, kernel32: Any = _KERNEL32_UNSET, get_last_error_fn: Any = None,
+    src_path: Path,
+    dst_path: Path,
+    *,
+    max_retries: int = 8,
+    os_mod: Any = None,
+    time_mod: Any = None,
+    kernel32: Any = _KERNEL32_UNSET,
+    get_last_error_fn: Any = None,
 ) -> None:
     """Sostituisce dst_path con src_path usando MoveFileExW, shadow-swap e fallback os.replace."""
     src, dst = Path(src_path), Path(dst_path)
@@ -341,7 +418,15 @@ def win32_atomic_replace_file(
     if eff_os.name == "nt":
         eff_k32 = _get_kernel32_move() if kernel32 is _KERNEL32_UNSET else kernel32
         if eff_k32 is not None:
-            if _move_file_ex_with_retry(src_str, dst_str, retries, eff_os, eff_time, eff_k32, get_last_error_fn=get_last_error_fn):
+            if _move_file_ex_with_retry(
+                src_str,
+                dst_str,
+                retries,
+                eff_os,
+                eff_time,
+                eff_k32,
+                get_last_error_fn=get_last_error_fn,
+            ):
                 return
             if _shadow_swap_replace(src_lp, dst_lp, dst_str, retries, eff_os, eff_time):
                 return
@@ -350,7 +435,10 @@ def win32_atomic_replace_file(
 
 def is_lane_container_entry(rel_parts: Sequence[str]) -> bool:
     """True se il primo segmento relativo a .staging/ appartiene al contenitore lanes/."""
-    return bool(rel_parts) and str(rel_parts[0]).lower() in (LANE_CONTAINER_DIRNAME, LANE_REGISTRY_FILENAME)
+    return bool(rel_parts) and str(rel_parts[0]).lower() in (
+        LANE_CONTAINER_DIRNAME,
+        LANE_REGISTRY_FILENAME,
+    )
 
 
 def file_has_async_marker(fp: Path) -> bool:
@@ -380,7 +468,11 @@ def _is_fast_marker_file(rel_f: str, m_res: Path) -> bool:
     except OSError:
         return True
     pm_match = _PYTESTMARK_ASSIGN_RE.search(txt)
-    return False if (pm_match is not None and "fast" not in pm_match.group(1)) else ("mark.fast" in txt)
+    return (
+        False
+        if (pm_match is not None and "fast" not in pm_match.group(1))
+        else ("mark.fast" in txt)
+    )
 
 
 def filter_fast_marker_files(discovered: Sequence[str], profile: str, m_res: Path) -> List[str]:
@@ -396,7 +488,9 @@ def is_reparse_stat(st: os.stat_result) -> bool:
     """Rileva symlink o reparse point Win32 da uno stat_result lstat gia acquisito."""
     if stat.S_ISLNK(st.st_mode):
         return True
-    return bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    return bool(
+        getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    )
 
 
 def is_reparse_entry(p: Path) -> bool:
@@ -423,7 +517,9 @@ def is_valid_sha256_hex(val: Any) -> bool:
     return isinstance(val, str) and len(val) == 64 and all(ch in _HEX_CHARS for ch in val)
 
 
-def no_dup_pairs_hook(pairs: List[Tuple[str, Any]], *, exc_cls: Type[Exception] = ValueError) -> Dict[str, Any]:
+def no_dup_pairs_hook(
+    pairs: List[Tuple[str, Any]], *, exc_cls: Type[Exception] = ValueError
+) -> Dict[str, Any]:
     """Rifiuta chiavi duplicate durante json.loads strict."""
     obj: Dict[str, Any] = {}
     for key, value in pairs:
@@ -436,20 +532,26 @@ def no_dup_pairs_hook(pairs: List[Tuple[str, Any]], *, exc_cls: Type[Exception] 
 def canonical_json_bytes(payload: Any, *, exc_cls: Type[Exception] = ValueError) -> bytes:
     """Serializza payload in JSON UTF-8 canonico deterministico vietando NaN e Inf."""
     try:
-        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        raw = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        )
         return raw.encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise exc_cls(f"Serializzazione JSON canonica fallita: {exc}") from exc
 
 
-def compute_payloads_manifest_sha256(payloads: Mapping[str, bytes], *, exclude_lanes: bool = True) -> str:
+def compute_payloads_manifest_sha256(
+    payloads: Mapping[str, bytes], *, exclude_lanes: bool = True
+) -> str:
     """Calcola lo SHA-256 canonico a partire dai byte in memoria dei payload staged."""
     manifest: Dict[str, str] = {}
     for rel_key in sorted(payloads.keys()):
         norm = str(rel_key).replace("\\", "/").lstrip("/")
         parts = Path(norm).parts
         if (
-            not norm or Path(norm).name == ".gitkeep" or "__pycache__" in parts
+            not norm
+            or Path(norm).name == ".gitkeep"
+            or "__pycache__" in parts
             or Path(norm).suffix.lower() in _MANIFEST_SKIP_SUFFIXES
             or (exclude_lanes and is_lane_container_entry(parts))
         ):
@@ -462,7 +564,11 @@ def _should_skip_manifest_file(cand: Path, rel: Path, exclude_lanes: bool) -> bo
     """True se il file va ignorato dal manifest SHA-256 dello staging."""
     if exclude_lanes and is_lane_container_entry(rel.parts):
         return True
-    return cand.name == ".gitkeep" or "__pycache__" in rel.parts or cand.suffix.lower() in _MANIFEST_SKIP_SUFFIXES
+    return (
+        cand.name == ".gitkeep"
+        or "__pycache__" in rel.parts
+        or cand.suffix.lower() in _MANIFEST_SKIP_SUFFIXES
+    )
 
 
 def _assert_manifest_entry_safe(cand: Path, reject_symlinks: bool) -> bool:
@@ -475,7 +581,10 @@ def _assert_manifest_entry_safe(cand: Path, reject_symlinks: bool) -> bool:
 
 
 def compute_staging_manifest_sha256(
-    staging_dir: Path, *, reject_symlinks: bool = True, exclude_lanes: bool = True,
+    staging_dir: Path,
+    *,
+    reject_symlinks: bool = True,
+    exclude_lanes: bool = True,
 ) -> str:
     """Calcola lo SHA-256 canonico di .staging/ usando win_long_path e controllo reparse."""
     payloads: Dict[str, bytes] = {}
@@ -485,6 +594,8 @@ def compute_staging_manifest_sha256(
             raise ValueError(f"Reparse point vietato nella root staging: {stg}")
         for cand in sorted(stg.rglob("*"), key=lambda p: p.as_posix()):
             rel = cand.relative_to(stg)
-            if not _should_skip_manifest_file(cand, rel, exclude_lanes) and _assert_manifest_entry_safe(cand, reject_symlinks):
+            if not _should_skip_manifest_file(
+                cand, rel, exclude_lanes
+            ) and _assert_manifest_entry_safe(cand, reject_symlinks):
                 payloads[rel.as_posix()] = win_long_path(cand).read_bytes()
     return compute_payloads_manifest_sha256(payloads, exclude_lanes=exclude_lanes)

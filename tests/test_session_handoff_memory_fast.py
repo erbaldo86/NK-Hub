@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Domain suite: Session bootstrap Schema v5.0, handoff_verify spoof guard, registry_core, memory & night queue."""
+"""Domain suite: Session bootstrap Schema v5.0, handoff_verify spoof guard, registry_core, memory &
+night queue.
+"""
+
 from __future__ import annotations
 
 import importlib

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Domain suite: RSI Convergence Engine, GT-14 probes (with_coverage=True) & Blind Verifier Panel."""
+"""Domain suite: RSI Convergence Engine, GT-14 probes (with_coverage) & Blind Verifier Panel."""
+
 from __future__ import annotations
 
 import sys
@@ -22,9 +23,20 @@ def test_gt14_dast_overlay_passes_with_coverage_true(tmp_path: Path) -> None:
         @staticmethod
         def run_staging_shadow_verification(**kwargs):
             seen.update(kwargs)
-            return {"passed": True, "pytest": {"executed": True, "tests_passed": 1, "tests_failed": 0, "tests_skipped": 0, "tests_total": 1}}
+            return {
+                "passed": True,
+                "pytest": {
+                    "executed": True,
+                    "tests_passed": 1,
+                    "tests_failed": 0,
+                    "tests_skipped": 0,
+                    "tests_total": 1,
+                },
+            }
 
-    res, rep = gt14_probes._exec_dast_overlay_uncached(tmp_path, tmp_path, lambda *_a, **_kw: _FakeDast, None, True)
+    res, rep = gt14_probes._exec_dast_overlay_uncached(
+        tmp_path, tmp_path, lambda *_a, **_kw: _FakeDast, None, True
+    )
     assert res["passed"] is True
     assert seen.get("with_coverage") is True
     assert isinstance(rep, dict) and rep.get("tests_passed") == 1 and rep.get("tests_failed") == 0

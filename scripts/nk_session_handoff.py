@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Generatore della capsula di handoff, compilatore Template 11/12, HANDOFF_V2 e Registry O(1) per NK Hub Generation.
+Generatore della capsula di handoff, compilatore Template 11/12, HANDOFF_V2 e Registry O(1)
+per NK Hub Generation.
 Modulo: scripts/nk_session_handoff.py.
 @domain_id: DOM-05
 """
@@ -16,7 +17,15 @@ from typing import Any, Dict, List, Optional
 _SD = os.path.dirname(os.path.realpath(__file__))
 _PD = os.path.dirname(_SD)
 _GD = os.path.dirname(_PD)
-_PROD_SD = os.path.join(_GD, "scripts") if os.path.basename(_PD) == ".staging" else (os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts") if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging" else _SD)
+_PROD_SD = (
+    os.path.join(_GD, "scripts")
+    if os.path.basename(_PD) == ".staging"
+    else (
+        os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts")
+        if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging"
+        else _SD
+    )
+)
 if _PROD_SD not in sys.path and os.path.isdir(_PROD_SD):
     sys.path.insert(0, _PROD_SD)
 
@@ -25,15 +34,22 @@ from _boot import boot_facade  # noqa: E402
 boot_facade(__file__, pkg="nk_session_handoff")
 from _internal.nk_common import make_lazy_getattr  # noqa: E402
 
-from _internal.nk_session_handoff.cli_helpers import generate_active_context_view  # noqa: E402
-from _internal.nk_session_handoff.constants import (  # noqa: E402
+from _internal.nk_session_handoff.cli_helpers import (  # noqa: E402, F401
+    generate_active_context_view,
+)
+from _internal.nk_session_handoff.constants import (  # noqa: E402, F401
     compile_template_11_prompt,
     compile_template_12_state_handoff,
     persist_intent_brief,
     resolve_session_tracking_dir,
 )
-from _internal.nk_session_handoff.handoff_engine import record_fsm_checkpoint, resume_from_anchor  # noqa: E402
-from _internal.nk_session_handoff.session_state import select_auto_checkpoint_template  # noqa: E402
+from _internal.nk_session_handoff.handoff_engine import (  # noqa: E402, F401
+    record_fsm_checkpoint,
+    resume_from_anchor,
+)
+from _internal.nk_session_handoff.session_state import (  # noqa: E402, F401
+    select_auto_checkpoint_template,
+)
 
 _C = "_internal.nk_session_handoff.constants"
 _SS = "_internal.nk_session_handoff.session_state"

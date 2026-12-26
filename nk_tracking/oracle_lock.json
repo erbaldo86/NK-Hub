@@ -1,12 +1,12 @@
 {
   "target": "../tests",
   "files": {
-    "conftest.py": "cafb7c0427ea884486370c392219b0f813b58ed40b6f3100d5df5207eaccf675",
+    "conftest.py": "ff416a9b89cf75677b392d6b978fd6e814b8b0bce691e662d7b360e8121cc41a",
     "evals/skill_golden_eval_set.json": "b266749bf3becb1421b6631a5ff0217bd6471b0b5e8faaf354b8fdfe82196093",
     "fakes/__init__.py": "b743681ec2972c37b23cb636ebb724557637637a606ff51e3b7e42b434119c49",
-    "fakes/sovereign_fakes.py": "6c6362dcd50eeef09898388d0bf428ca58da6d32d463b9c8e889a09f3257dd40",
-    "test_g0_p0_fast.py": "c2ddbc6fed07b8e387b82cd6b31c3ef79b737573a09604e5ea0286ad2c68d1a6"
+    "fakes/sovereign_fakes.py": "b4f6b7f7202d7777c608a699c91a64ebc25e8090b059a69675d29932a98193f2",
+    "test_g0_p0_fast.py": "21c81f3c8bf716e7848a5f9ec379015fba816c180a3331365a8edafcd059b365"
   },
-  "combined_sha256": "6d4b1d7d1b2c3cf37c8e6eee227049c625fc20bfbe109963d9dfc6471d13c5b5",
+  "combined_sha256": "3320fb9bb3a219c7cf0e3681caf5c269e6082fb25099a4eb6fb455ed07e61b99",
   "mode": "pinned_subset"
 }

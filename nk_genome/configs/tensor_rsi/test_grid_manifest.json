@@ -62,7 +62,16 @@
         "tests/test_temp_gc_budget_fast.py",
         "tests/test_temp_hygiene_fast.py",
         "tests/test_dag_layer_scc_and_stores_fast.py",
-        "tests/test_complexity_core_burn_fast.py"
+        "tests/test_complexity_core_burn_fast.py",
+        "tests/test_cleanup_dev_servers_cov_fast.py",
+        "tests/test_nk_common_catalog_lpt_cov_fast.py",
+        "tests/test_nk_common_commit_transcript_cache_cov_fast.py",
+        "tests/test_nk_common_cov_tas_sign_fast.py",
+        "tests/test_nk_common_dast_nvme_cov_fast.py",
+        "tests/test_nk_common_storage_firewall_cov_fast.py",
+        "tests/test_root_facades_doctor_boot_cov_fast.py",
+        "tests/test_root_queue_journal_cov_fast.py",
+        "tests/test_root_verify_ast_rsi_cov_fast.py"
       ],
       "integration_files": [
         "tests/test_integration_e2e.py"
@@ -86,7 +95,14 @@
         "tests/test_tensor_rsi_fast.py",
         "tests/test_win32_2pc_locks_fast.py",
         "tests/test_win32_2pc_preswap_gates_fast.py",
-        "tests/test_fault_isolation_hub_fast.py"
+        "tests/test_fault_isolation_hub_fast.py",
+        "tests/test_win32_2pc_codeshape_canary_fast.py",
+        "tests/test_tensor_rsi_cov_fast.py",
+        "tests/test_win32_2pc_canary_closure_cov_fast.py",
+        "tests/test_win32_2pc_postcommit_promoter_cov_fast.py",
+        "tests/test_win32_2pc_ratchet_tensor_cov_fast.py",
+        "tests/test_win32_2pc_rollback_sublane_cov_fast.py",
+        "tests/test_win32_2pc_train_and_shell_detect_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [
@@ -113,7 +129,14 @@
         "tests/test_hook_gate_ast_split_fast.py",
         "tests/test_hook_gate_core_split_fast.py",
         "tests/test_hook_gate_shell_split_fast.py",
-        "tests/test_hook_gate_complexity_fast.py"
+        "tests/test_hook_gate_complexity_fast.py",
+        "tests/test_hook_post_tool_advisory_fast.py",
+        "tests/test_worker_fence_pid_scoping_fast.py",
+        "tests/test_worker_fence_ro_allowlist_fast.py",
+        "tests/test_hook_gate_backtick_and_canary_cov_fast.py",
+        "tests/test_hook_gate_browser_mcp_cov_fast.py",
+        "tests/test_hook_gate_inline_fast_ro_cov_fast.py",
+        "tests/test_hook_gate_shell_write_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [],
@@ -132,7 +155,11 @@
       ],
       "fast_files": [
         "tests/test_night_queue_fast.py",
-        "tests/test_scaffolder_qbm_fast.py"
+        "tests/test_scaffolder_qbm_fast.py",
+        "tests/test_mapper_platform_misc_cov_fast.py",
+        "tests/test_night_queue_memory_cov_fast.py",
+        "tests/test_qbm_collectors_cov_fast.py",
+        "tests/test_qbm_ratchet_cli_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [],
@@ -155,7 +182,15 @@
         "tests/test_ast_guard_golfing_mock_fast.py",
         "tests/test_dast_holdout_fast.py",
         "tests/test_nk_verify_engine_fast.py",
-        "tests/test_nk_verify_sarif_scoping_fast.py"
+        "tests/test_nk_verify_sarif_scoping_fast.py",
+        "tests/test_ast_guard_loc_shape_fast.py",
+        "tests/test_nk_verify_codeshape_cli_fast.py",
+        "tests/test_ast_guard_appsec_overlay_cov_fast.py",
+        "tests/test_ast_guard_fe_metrics_cov_fast.py",
+        "tests/test_ast_guard_sast_cov_fast.py",
+        "tests/test_dast_e2e_cli_cov_fast.py",
+        "tests/test_dast_snapshot_holdout_cov_fast.py",
+        "tests/test_nk_verify_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [
@@ -181,7 +216,15 @@
         "tests/test_blind_verifier_fast.py",
         "tests/test_rsi_convergence_fast.py",
         "tests/test_rsi_loop_fast.py",
-        "tests/test_gt14_and_coexecutor_split_fast.py"
+        "tests/test_gt14_and_coexecutor_split_fast.py",
+        "tests/test_builder_mutation_cov_fast.py",
+        "tests/test_rsi_audits_cov_fast.py",
+        "tests/test_rsi_cli_panel_cov_fast.py",
+        "tests/test_rsi_eco_bootstrap_polish_cov_fast.py",
+        "tests/test_rsi_eco_verify_cov_fast.py",
+        "tests/test_rsi_epistemic_canary_cov_fast.py",
+        "tests/test_sbfl_bridge_cov_fast.py",
+        "tests/test_transcript_evidence_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [
@@ -206,7 +249,10 @@
         "tests/test_janitor_gc_fast.py",
         "tests/test_session_handoff_memory_fast.py",
         "tests/test_janitor_and_ratchet_split_fast.py",
-        "tests/test_handoff_verify_complexity_fast.py"
+        "tests/test_handoff_verify_complexity_fast.py",
+        "tests/test_bootstrap_ops_cov_fast.py",
+        "tests/test_handoff_registry_cov_fast.py",
+        "tests/test_handoff_state_eco_cov_fast.py"
       ],
       "integration_files": [],
       "stress_files": [],

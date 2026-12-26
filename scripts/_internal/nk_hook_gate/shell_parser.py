@@ -1,5 +1,7 @@
 # [ROLE]: Shell target parser facade, Temp/scratch script inspector, and python -m analyzer.
-"""Estrazione target redirezione, flag output, archivi e analisi script Temp/scratch/python -m (EX-03)."""
+"""
+Estrazione target redirezione, flag output, archivi e analisi script Temp/scratch/python -m (EX-03).
+"""
 
 from __future__ import annotations
 
@@ -150,7 +152,9 @@ def _is_safe_rel_script_dir(low: str) -> bool:
 
 
 def _is_temp_or_scratch_script_token(tok: str) -> bool:
-    """Verifica se un argomento punta a uno script in Temp/scratch/nk_diagnostics fuori da .staging/."""
+    """
+    Verifica se un argomento punta a uno script in Temp/scratch/nk_diagnostics fuori da .staging/.
+    """
     if not (cleaned := _strip_wrapping_quotes(tok).strip()):
         return False
     expanded = expand_temp_env_vars(cleaned)
@@ -281,7 +285,9 @@ def _find_cmd_script_idx(words: List[str], i: int, n: int) -> Optional[int]:
 
 
 def _find_invoked_script_index(words: List[str], first_idx: int, v0: str) -> Optional[int]:
-    """Individua l'indice dello script invocato dall'interprete ignorando i soli flag dell'interprete."""
+    """
+    Individua l'indice dello script invocato dall'interprete ignorando i soli flag dell'interprete.
+    """
     i, n = first_idx + 1, len(words)
     if _is_python_verb(v0):
         return _find_py_script_idx(words, i, n)
@@ -345,7 +351,9 @@ def _is_cabina_unsafe_interpreter_seg(
 
 
 def _inspect_temp_shell_script_content(cleaned_tok: str, project_root: Path) -> bool:
-    """Ispeziona il contenuto di script .ps1/.bat/.cmd in Temp/scratch in fail-closed se protetti (EX-03)."""
+    """Ispeziona il contenuto di script .ps1/.bat/.cmd in Temp/scratch in fail-closed se protetti
+    (EX-03).
+    """
     from _internal.nk_hook_gate.shell_write_detector import _has_inline_governance_env_tampering
 
     try:

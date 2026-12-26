@@ -35,10 +35,19 @@ pytestmark = [pytest.mark.stress, pytest.mark.grid_g1]
 
 def _prepare_dual_lane_stress_repo(tmp_path: Path) -> tuple[Path, Dict[str, str], Path]:
     repo = tmp_path / "stress_2pc_repo"
-    for rel in ("scripts", "tests", ".agents", "nk_tracking/tensor_sessions/lanes", "nk_genome/changelog.d", ".staging"):
+    for rel in (
+        "scripts",
+        "tests",
+        ".agents",
+        "nk_tracking/tensor_sessions/lanes",
+        "nk_genome/changelog.d",
+        ".staging",
+    ):
         (repo / rel).mkdir(parents=True, exist_ok=True)
     (repo / ".agents" / "hooks.json").write_text('{"hooks":{}}', encoding="utf-8")
-    (repo / "nk_genome" / "PATCH_NOTES.md").write_text("# Patch Notes\n\n## `[1.0.0]` Init\n- base\n", encoding="utf-8")
+    (repo / "nk_genome" / "PATCH_NOTES.md").write_text(
+        "# Patch Notes\n\n## `[1.0.0]` Init\n- base\n", encoding="utf-8"
+    )
 
     keys_dir = tmp_path / "keys"
     keys_dir.mkdir(parents=True, exist_ok=True)
@@ -72,13 +81,22 @@ def _prepare_dual_lane_stress_repo(tmp_path: Path) -> tuple[Path, Dict[str, str]
         (stg_dir / "scripts" / f"{lid}.py").write_text(f"LANE = '{lid}'\n", encoding="utf-8")
         now = time.time()
         body: Dict[str, Any] = {
-            "session_id": f"TS_{lid}", "lane_id": lid,
-            "repo_hash12": repo_path_hash12(repo.resolve()), "accepted": True,
-            "issued_at": now - 1.0, "expires_at": now + 600.0,
-            "staging_manifest_sha256": compute_staging_manifest_sha256(stg_dir, exclude_lanes=False),
+            "session_id": f"TS_{lid}",
+            "lane_id": lid,
+            "repo_hash12": repo_path_hash12(repo.resolve()),
+            "accepted": True,
+            "issued_at": now - 1.0,
+            "expires_at": now + 600.0,
+            "staging_manifest_sha256": compute_staging_manifest_sha256(
+                stg_dir, exclude_lanes=False
+            ),
         }
-        body["hmac_sha256"] = hmac.new(ts_key.read_bytes().strip(), canonical_json_bytes(body), hashlib.sha256).hexdigest()
-        (repo / "nk_tracking" / "tensor_sessions" / "lanes" / f"{lid}.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
+        body["hmac_sha256"] = hmac.new(
+            ts_key.read_bytes().strip(), canonical_json_bytes(body), hashlib.sha256
+        ).hexdigest()
+        (repo / "nk_tracking" / "tensor_sessions" / "lanes" / f"{lid}.json").write_text(
+            json.dumps(body, indent=2), encoding="utf-8"
+        )
     return repo, env, ct_key
 
 
@@ -96,17 +114,43 @@ def test_g1_c020_concurrent_dual_lane_2pc_serialization_stress(
 
     def _run_lane(lid: str) -> tuple[int, Dict[str, Any]]:
         proc = subprocess.run(
-            [sys.executable, "-B", "-u", str(w2pc_script), "--promote-staging", "--repo-root", str(repo), "--lane-id", lid, "--milestone", f"STRESS-{lid}"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=45, check=False,
+            [
+                sys.executable,
+                "-B",
+                "-u",
+                str(w2pc_script),
+                "--promote-staging",
+                "--repo-root",
+                str(repo),
+                "--lane-id",
+                lid,
+                "--milestone",
+                f"STRESS-{lid}",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=45,
+            check=False,
         )
-        return proc.returncode, json.loads(proc.stdout) if proc.returncode == 0 else {"stderr": proc.stderr}
+        return proc.returncode, json.loads(proc.stdout) if proc.returncode == 0 else {
+            "stderr": proc.stderr
+        }
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = [fut.result() for fut in (pool.submit(_run_lane, "lane_alpha"), pool.submit(_run_lane, "lane_beta"))]
+        results = [
+            fut.result()
+            for fut in (pool.submit(_run_lane, "lane_alpha"), pool.submit(_run_lane, "lane_beta"))
+        ]
 
     assert [rc for rc, _ in results] == [0, 0]
     assert [payload["status"] for _, payload in results] == ["SUCCESS", "SUCCESS"]
-    assert ((repo / "scripts" / "lane_alpha.py").is_file(), (repo / "scripts" / "lane_beta.py").is_file()) == (True, True)
+    assert (
+        (repo / "scripts" / "lane_alpha.py").is_file(),
+        (repo / "scripts" / "lane_beta.py").is_file(),
+    ) == (True, True)
     head = read_commit_train_head(repo, key_path=ct_key)
     ok_chain, entries, errs = verify_commit_train_chain(repo, key_path=ct_key)
     assert (head["seq"], ok_chain, len(entries), errs) == (2, True, 2, [])

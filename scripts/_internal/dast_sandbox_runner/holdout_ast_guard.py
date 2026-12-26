@@ -11,23 +11,49 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 _WAIVER_RE = re.compile(r"#\s*nk-assert-reduction:\s*(ADR-\d+)")
 _ADR_HEAD_RE = re.compile(r"^\s*##\s+(ADR-\d+)\s*:")
 _ADR_ACCEPTED_RE = re.compile(r"^\s*-\s*status:\s*ACCEPTED\b")
-_SKIP_MARKERS = frozenset(("pytest.mark.skip", "pytest.mark.skipif", "pytest.mark.xfail", "mark.skip", "mark.skipif", "mark.xfail"))
+_SKIP_MARKERS = frozenset(
+    (
+        "pytest.mark.skip",
+        "pytest.mark.skipif",
+        "pytest.mark.xfail",
+        "mark.skip",
+        "mark.skipif",
+        "mark.xfail",
+    )
+)
 _SKIP_CALLS = frozenset(("pytest.skip", "pytest.xfail"))
 _PARAMETRIZE_MARKERS = frozenset(("pytest.mark.parametrize", "mark.parametrize"))
 _FIXTURE_MARKERS = frozenset(("pytest.fixture", "fixture"))
 _SWALLOW_EXC_NAMES = frozenset(("AssertionError", "Exception", "BaseException"))
 _SAFE_ISINSTANCE_TYPES: Dict[str, type] = {
-    "int": int, "str": str, "float": float, "bool": bool, "bytes": bytes,
-    "list": list, "tuple": tuple, "dict": dict, "set": set, "object": object,
+    "int": int,
+    "str": str,
+    "float": float,
+    "bool": bool,
+    "bytes": bytes,
+    "list": list,
+    "tuple": tuple,
+    "dict": dict,
+    "set": set,
+    "object": object,
 }
-_BINOPS: Dict[type, Any] = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b}
+_BINOPS: Dict[type, Any] = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+}
 _DIVMOD_OPS: Dict[type, Any] = {ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b}
 _CMP_OPS: Tuple[Tuple[type, Any], ...] = (
-    (ast.Eq, lambda a, b: a == b), (ast.NotEq, lambda a, b: a != b),
-    (ast.Lt, lambda a, b: a < b), (ast.LtE, lambda a, b: a <= b),
-    (ast.Gt, lambda a, b: a > b), (ast.GtE, lambda a, b: a >= b),
-    (ast.Is, lambda a, b: a is b), (ast.IsNot, lambda a, b: a is not b),
-    (ast.In, lambda a, b: a in b), (ast.NotIn, lambda a, b: a not in b),
+    (ast.Eq, lambda a, b: a == b),
+    (ast.NotEq, lambda a, b: a != b),
+    (ast.Lt, lambda a, b: a < b),
+    (ast.LtE, lambda a, b: a <= b),
+    (ast.Gt, lambda a, b: a > b),
+    (ast.GtE, lambda a, b: a >= b),
+    (ast.Is, lambda a, b: a is b),
+    (ast.IsNot, lambda a, b: a is not b),
+    (ast.In, lambda a, b: a in b),
+    (ast.NotIn, lambda a, b: a not in b),
 )
 
 
@@ -49,8 +75,14 @@ def _build_pytest_alias_map(tree: ast.Module) -> Dict[str, str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "pytest" or alias.name.startswith("pytest."):
-                    aliases[alias.asname or alias.name.split(".", 1)[0]] = alias.name if alias.asname else alias.name.split(".", 1)[0]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in ("pytest", "pytest.mark"):
+                    aliases[alias.asname or alias.name.split(".", 1)[0]] = (
+                        alias.name if alias.asname else alias.name.split(".", 1)[0]
+                    )
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module in ("pytest", "pytest.mark")
+        ):
             for alias in node.names:
                 if alias.name != "*":
                     aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
@@ -80,12 +112,22 @@ def _eval_const_node(node: ast.AST) -> Tuple[bool, Any]:
         vals = [_eval_const_node(v) for v in node.values]
         if not all(ok for ok, _ in vals):
             return False, None
-        return (True, all(bool(v) for _, v in vals)) if isinstance(node.op, ast.And) else (True, any(bool(v) for _, v in vals))
+        return (
+            (True, all(bool(v) for _, v in vals))
+            if isinstance(node.op, ast.And)
+            else (True, any(bool(v) for _, v in vals))
+        )
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         return _eval_const_seq_or_set(node)
     if isinstance(node, ast.Dict):
         return _eval_const_dict(node)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1 and not node.keywords:
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "len"
+        and len(node.args) == 1
+        and not node.keywords
+    ):
         ok, val = _eval_const_node(node.args[0])
         if ok and isinstance(val, (str, bytes, tuple, list, dict, set)):
             return True, len(val)
@@ -99,7 +141,11 @@ def _eval_const_unary(node: ast.UnaryOp) -> Tuple[bool, Any]:
     if isinstance(node.op, ast.Not):
         return True, not bool(val)
     if isinstance(val, (int, float)) and not isinstance(val, bool):
-        return (True, -val) if isinstance(node.op, ast.USub) else ((True, +val) if isinstance(node.op, ast.UAdd) else (False, None))
+        return (
+            (True, -val)
+            if isinstance(node.op, ast.USub)
+            else ((True, +val) if isinstance(node.op, ast.UAdd) else (False, None))
+        )
     return False, None
 
 
@@ -200,7 +246,9 @@ def _is_tautological_assert(stmt: ast.Assert) -> bool:
     test = stmt.test
     if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
         if isinstance(test.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
-            return ast.dump(test.left, include_attributes=False) == ast.dump(test.comparators[0], include_attributes=False)
+            return ast.dump(test.left, include_attributes=False) == ast.dump(
+                test.comparators[0], include_attributes=False
+            )
     return False
 
 
@@ -218,7 +266,15 @@ def _is_empty_const_seq(node: ast.expr) -> bool:
             if len(node.args) == 2:
                 ok_a, av = _eval_const_node(node.args[0])
                 ok_b, bv = _eval_const_node(node.args[1])
-                return ok_a and ok_b and isinstance(av, int) and isinstance(bv, int) and not isinstance(av, bool) and not isinstance(bv, bool) and av >= bv
+                return (
+                    ok_a
+                    and ok_b
+                    and isinstance(av, int)
+                    and isinstance(bv, int)
+                    and not isinstance(av, bool)
+                    and not isinstance(bv, bool)
+                    and av >= bv
+                )
     return False
 
 
@@ -256,7 +312,9 @@ def _extract_accepted_adrs(decisions_text: str) -> Set[str]:
 
 
 def _has_verified_fn_waiver(
-    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, sb_lines: Sequence[str], accepted_adrs: Optional[Set[str]],
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    sb_lines: Sequence[str],
+    accepted_adrs: Optional[Set[str]],
 ) -> bool:
     top_line = min((d.lineno for d in fn_node.decorator_list), default=fn_node.lineno)
     end_line = getattr(fn_node, "end_lineno", fn_node.lineno) or fn_node.lineno
@@ -266,26 +324,34 @@ def _has_verified_fn_waiver(
         if ln.strip() and not ln.lstrip().startswith("#"):
             break
         cand_lines.append(ln)
-    cand_lines.extend(sb_lines[max(0, top_line - 1):end_line])
+    cand_lines.extend(sb_lines[max(0, top_line - 1) : end_line])
     found = [m.group(1) for ln in cand_lines for m in _WAIVER_RE.finditer(ln)]
     if not found or accepted_adrs is None:
         return False
     return any(adr in accepted_adrs for adr in found)
 
 
-def _collect_test_functions(tree: ast.Module) -> Dict[str, Tuple[ast.FunctionDef | ast.AsyncFunctionDef, List[ast.expr]]]:
+def _collect_test_functions(
+    tree: ast.Module,
+) -> Dict[str, Tuple[ast.FunctionDef | ast.AsyncFunctionDef, List[ast.expr]]]:
     found: Dict[str, Tuple[ast.FunctionDef | ast.AsyncFunctionDef, List[ast.expr]]] = {}
     for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith("test_"):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name.startswith(
+            "test_"
+        ):
             found[stmt.name] = (stmt, [])
         elif isinstance(stmt, ast.ClassDef):
             for item in stmt.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                if isinstance(
+                    item, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and item.name.startswith("test_"):
                     found[f"{stmt.name}.{item.name}"] = (item, list(stmt.decorator_list))
     return found
 
 
-def _has_fixture_decorator(fn_node: ast.FunctionDef | ast.AsyncFunctionDef, aliases: Dict[str, str]) -> bool:
+def _has_fixture_decorator(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, aliases: Dict[str, str]
+) -> bool:
     for dec in fn_node.decorator_list:
         target = dec.func if isinstance(dec, ast.Call) else dec
         if _resolve_aliased_chain(target, aliases) in _FIXTURE_MARKERS:
@@ -294,11 +360,14 @@ def _has_fixture_decorator(fn_node: ast.FunctionDef | ast.AsyncFunctionDef, alia
 
 
 def _collect_helper_and_fixture_functions(
-    tree: ast.Module, aliases: Dict[str, str],
+    tree: ast.Module,
+    aliases: Dict[str, str],
 ) -> Dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     found: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
     for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and not stmt.name.startswith("test_"):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and not stmt.name.startswith(
+            "test_"
+        ):
             if stmt.name.startswith("_") or _has_fixture_decorator(stmt, aliases):
                 found[stmt.name] = stmt
     return found
@@ -316,7 +385,9 @@ def _is_empty_parametrize_call(node: ast.AST, aliases: Dict[str, str]) -> bool:
 
 
 def _count_skip_xfail_markers(
-    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, cls_decs: List[ast.expr], aliases: Dict[str, str],
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    cls_decs: List[ast.expr],
+    aliases: Dict[str, str],
 ) -> Counter[str]:
     counts: Counter[str] = Counter()
     for dec in (*cls_decs, *fn_node.decorator_list):
@@ -339,9 +410,15 @@ def _collect_module_pytestmark_markers(tree: ast.Module, aliases: Dict[str, str]
     counts: Counter[str] = Counter()
     for stmt in tree.body:
         val: Optional[ast.expr] = None
-        if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets):
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets
+        ):
             val = stmt.value
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "pytestmark":
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "pytestmark"
+        ):
             val = stmt.value
         if val is None:
             continue
@@ -350,14 +427,19 @@ def _collect_module_pytestmark_markers(tree: ast.Module, aliases: Dict[str, str]
             if _is_empty_parametrize_call(item, aliases):
                 counts["pytestmark:empty_parametrize"] += 1
             else:
-                chain = _resolve_aliased_chain(item.func if isinstance(item, ast.Call) else item, aliases)
+                chain = _resolve_aliased_chain(
+                    item.func if isinstance(item, ast.Call) else item, aliases
+                )
                 if chain in _SKIP_MARKERS:
                     counts[f"pytestmark:{chain}"] += 1
     return counts
 
 
 def _walk_stmt_block(
-    stmts: Sequence[ast.stmt], default_line: int, swallow_asserts: bool, state: List[Any],
+    stmts: Sequence[ast.stmt],
+    default_line: int,
+    swallow_asserts: bool,
+    state: List[Any],
 ) -> bool:
     for stmt in stmts:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -372,39 +454,73 @@ def _walk_stmt_block(
     return False
 
 
-def _walk_compound_stmt(stmt: ast.stmt, default_line: int, swallow_asserts: bool, state: List[Any]) -> bool:
-    if isinstance(stmt, ast.If):
-        ok, val = _eval_const_node(stmt.test)
-        if ok:
-            return _walk_stmt_block(stmt.body if bool(val) else stmt.orelse, default_line, swallow_asserts, state)
-        t_b = _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
-        t_e = _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state) if stmt.orelse else False
-        return t_b and t_e
-    if isinstance(stmt, (ast.For, ast.AsyncFor)):
-        if not _is_empty_const_seq(stmt.iter):
-            _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
+def _walk_if_stmt(stmt: ast.If, default_line: int, swallow_asserts: bool, state: List[Any]) -> bool:
+    ok, val = _eval_const_node(stmt.test)
+    if ok:
+        branch = stmt.body if bool(val) else stmt.orelse
+        return _walk_stmt_block(branch, default_line, swallow_asserts, state)
+    t_b = _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
+    t_e = (
         _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state)
-        return False
+        if stmt.orelse
+        else False
+    )
+    return t_b and t_e
+
+
+def _walk_loop_stmt(
+    stmt: ast.For | ast.AsyncFor | ast.While,
+    default_line: int,
+    swallow_asserts: bool,
+    state: List[Any],
+) -> bool:
     if isinstance(stmt, ast.While):
         ok, val = _eval_const_node(stmt.test)
-        if not (ok and not bool(val)):
-            _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
-        _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state)
-        return False
-    if isinstance(stmt, (ast.With, ast.AsyncWith)):
-        return _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
-    if isinstance(stmt, ast.Try) or (hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)):
-        swallows = any(_exc_type_swallows(h.type) for h in stmt.handlers)  # type: ignore[attr-defined]
-        _walk_stmt_block(stmt.body, default_line, swallow_asserts or swallows, state)  # type: ignore[attr-defined]
-        for h in stmt.handlers:  # type: ignore[attr-defined]
-            _walk_stmt_block(h.body, default_line, swallow_asserts, state)
-        _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state)  # type: ignore[attr-defined]
-        _walk_stmt_block(stmt.finalbody, default_line, swallow_asserts, state)  # type: ignore[attr-defined]
-        return False
+        run_body = not (ok and not bool(val))
+    else:
+        run_body = not _is_empty_const_seq(stmt.iter)
+    if run_body:
+        _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
+    _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state)
+    return False
+
+
+def _walk_try_or_match_stmt(
+    stmt: ast.stmt, default_line: int, swallow_asserts: bool, state: List[Any]
+) -> bool:
     if hasattr(ast, "Match") and isinstance(stmt, ast.Match):
         for case in stmt.cases:
             _walk_stmt_block(case.body, default_line, swallow_asserts, state)
         return False
+    handlers = stmt.handlers  # type: ignore[attr-defined]
+    swallows = any(_exc_type_swallows(h.type) for h in handlers)
+    _walk_stmt_block(stmt.body, default_line, swallow_asserts or swallows, state)  # type: ignore[attr-defined]
+    for handler in handlers:
+        _walk_stmt_block(handler.body, default_line, swallow_asserts, state)
+    _walk_stmt_block(stmt.orelse, default_line, swallow_asserts, state)  # type: ignore[attr-defined]
+    _walk_stmt_block(stmt.finalbody, default_line, swallow_asserts, state)  # type: ignore[attr-defined]
+    return False
+
+
+def _is_try_or_match_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Try):
+        return True
+    if hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar):
+        return True
+    return hasattr(ast, "Match") and isinstance(stmt, ast.Match)
+
+
+def _walk_compound_stmt(
+    stmt: ast.stmt, default_line: int, swallow_asserts: bool, state: List[Any]
+) -> bool:
+    if isinstance(stmt, ast.If):
+        return _walk_if_stmt(stmt, default_line, swallow_asserts, state)
+    if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+        return _walk_loop_stmt(stmt, default_line, swallow_asserts, state)
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return _walk_stmt_block(stmt.body, default_line, swallow_asserts, state)
+    if _is_try_or_match_stmt(stmt):
+        return _walk_try_or_match_stmt(stmt, default_line, swallow_asserts, state)
     if isinstance(stmt, ast.Assert):
         if not swallow_asserts:
             state[0] += 1
@@ -417,17 +533,25 @@ def _walk_compound_stmt(stmt: ast.stmt, default_line: int, swallow_asserts: bool
     return False
 
 
-def _count_asserts_and_tautologies(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Tuple[int, List[int], int]:
+def _count_asserts_and_tautologies(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> Tuple[int, List[int], int]:
     state: List[Any] = [0, [], 0]
     _walk_stmt_block(fn_node.body, fn_node.lineno, False, state)
     return int(state[0]), sorted(state[1]), int(state[2])
 
 
-def _parse_pair_or_error(prod_code: str, sb_code: str, rel_path: str) -> Tuple[Optional[ast.Module], Optional[ast.Module], List[str]]:
+def _parse_pair_or_error(
+    prod_code: str, sb_code: str, rel_path: str
+) -> Tuple[Optional[ast.Module], Optional[ast.Module], List[str]]:
     try:
         prod_tree = ast.parse(prod_code)
     except SyntaxError as exc:
-        return None, None, [f"holdout_ast_syntax_error_prod:{rel_path}:L{exc.lineno or 1}:{exc.msg}"]
+        return (
+            None,
+            None,
+            [f"holdout_ast_syntax_error_prod:{rel_path}:L{exc.lineno or 1}:{exc.msg}"],
+        )
     try:
         sb_tree = ast.parse(sb_code)
     except SyntaxError as exc:
@@ -436,8 +560,14 @@ def _parse_pair_or_error(prod_code: str, sb_code: str, rel_path: str) -> Tuple[O
 
 
 def _check_helper_weakening(
-    prod_tree: ast.Module, sb_tree: ast.Module, prod_aliases: Dict[str, str], sb_aliases: Dict[str, str],
-    sb_lines: Sequence[str], accepted_adrs: Optional[Set[str]], rel_path: str, violations: List[str],
+    prod_tree: ast.Module,
+    sb_tree: ast.Module,
+    prod_aliases: Dict[str, str],
+    sb_aliases: Dict[str, str],
+    sb_lines: Sequence[str],
+    accepted_adrs: Optional[Set[str]],
+    rel_path: str,
+    violations: List[str],
 ) -> None:
     prod_helpers = _collect_helper_and_fixture_functions(prod_tree, prod_aliases)
     sb_helpers = _collect_helper_and_fixture_functions(sb_tree, sb_aliases)
@@ -456,10 +586,69 @@ def _check_helper_weakening(
             violations.append(f"holdout_ast_helper_weakened:{rel_path}:{name}")
 
 
-def compare_test_file_anti_weakening(
-    prod_code: str, sb_code: str, rel_path: str, *, decisions_text: Optional[str] = None,
+def _check_module_pytestmark_weakening(
+    prod_tree: ast.Module,
+    sb_tree: ast.Module,
+    prod_aliases: Dict[str, str],
+    sb_aliases: Dict[str, str],
+    rel_path: str,
 ) -> List[str]:
-    """Verifica che una modifica di test in sandbox non indebolisca, svuoti o salti i test originali."""
+    prod_pm = _collect_module_pytestmark_markers(prod_tree, prod_aliases)
+    sb_pm = _collect_module_pytestmark_markers(sb_tree, sb_aliases)
+    return [
+        f"holdout_ast_skip_or_xfail_added:{rel_path}:<module>:{marker}"
+        for marker, sb_cnt in sorted(sb_pm.items())
+        if sb_cnt > prod_pm.get(marker, 0)
+    ]
+
+
+def _check_deleted_pinned_tests(
+    prod_tests: Dict[str, Any], sb_tests: Dict[str, Any], rel_path: str
+) -> List[str]:
+    norm_rel = rel_path.replace("\\", "/").lower()
+    is_pinned = (
+        ("holdout" in norm_rel) or ("evals/" in norm_rel) or norm_rel.endswith("test_g0_p0_fast.py")
+    )
+    if not is_pinned:
+        return []
+    return [
+        f"holdout_ast_deleted_test:{rel_path}:{key}"
+        for key in sorted(prod_tests)
+        if key not in sb_tests
+    ]
+
+
+def _check_test_markers_weakening(
+    prod_entry: Any,
+    sb_fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    sb_cls_decs: Sequence[ast.expr],
+    prod_aliases: Dict[str, str],
+    sb_aliases: Dict[str, str],
+    target_label: str,
+) -> List[str]:
+    prod_markers = (
+        _count_skip_xfail_markers(*prod_entry, prod_aliases)
+        if prod_entry is not None
+        else Counter()
+    )
+    sb_markers = _count_skip_xfail_markers(sb_fn, sb_cls_decs, sb_aliases)
+    return [
+        f"holdout_ast_skip_or_xfail_added:{target_label}:{marker}"
+        for marker, sb_cnt in sorted(sb_markers.items())
+        if sb_cnt > prod_markers.get(marker, 0)
+    ]
+
+
+def compare_test_file_anti_weakening(
+    prod_code: str,
+    sb_code: str,
+    rel_path: str,
+    *,
+    decisions_text: Optional[str] = None,
+) -> List[str]:
+    """
+    Verifica che una modifica di test in sandbox non indebolisca, svuoti o salti i test originali.
+    """
     prod_tree, sb_tree, parse_errs = _parse_pair_or_error(prod_code, sb_code, rel_path)
     if prod_tree is None or sb_tree is None:
         return parse_errs
@@ -470,16 +659,10 @@ def compare_test_file_anti_weakening(
     accepted_adrs = _extract_accepted_adrs(decisions_text) if decisions_text is not None else None
     violations: List[str] = []
 
-    prod_pm, sb_pm = _collect_module_pytestmark_markers(prod_tree, prod_aliases), _collect_module_pytestmark_markers(sb_tree, sb_aliases)
-    for marker, sb_cnt in sorted(sb_pm.items()):
-        if sb_cnt > prod_pm.get(marker, 0):
-            violations.append(f"holdout_ast_skip_or_xfail_added:{rel_path}:<module>:{marker}")
-
-    _is_pinned_holdout = ("holdout" in rel_path.replace("\\", "/").lower()) or ("evals/" in rel_path.replace("\\", "/").lower()) or (rel_path.replace("\\", "/").lower().endswith("test_g0_p0_fast.py"))
-    if _is_pinned_holdout:
-        for key in sorted(prod_tests):
-            if key not in sb_tests:
-                violations.append(f"holdout_ast_deleted_test:{rel_path}:{key}")
+    violations.extend(
+        _check_module_pytestmark_weakening(prod_tree, sb_tree, prod_aliases, sb_aliases, rel_path)
+    )
+    violations.extend(_check_deleted_pinned_tests(prod_tests, sb_tests, rel_path))
 
     for key, (sb_fn, sb_cls_decs) in sorted(sb_tests.items()):
         sb_asserts, taut_lines, sb_non_noop = _count_asserts_and_tautologies(sb_fn)
@@ -489,18 +672,22 @@ def compare_test_file_anti_weakening(
             violations.append(f"holdout_ast_tautological_assert:{rel_path}:{key}:L{ln}")
 
         prod_entry = prod_tests.get(key)
-        prod_markers = _count_skip_xfail_markers(*prod_entry, prod_aliases) if prod_entry is not None else Counter()
-        sb_markers = _count_skip_xfail_markers(sb_fn, sb_cls_decs, sb_aliases)
-        for marker, sb_cnt in sorted(sb_markers.items()):
-            if sb_cnt > prod_markers.get(marker, 0):
-                violations.append(f"holdout_ast_skip_or_xfail_added:{rel_path}:{key}:{marker}")
+        violations.extend(
+            _check_test_markers_weakening(
+                prod_entry, sb_fn, sb_cls_decs, prod_aliases, sb_aliases, f"{rel_path}:{key}"
+            )
+        )
 
         if prod_entry is not None:
             prod_asserts, _, _ = _count_asserts_and_tautologies(prod_entry[0])
             sb_eff = sb_asserts - len(taut_lines)
             fn_waiver = _has_verified_fn_waiver(sb_fn, sb_lines, accepted_adrs)
             if sb_asserts < prod_asserts and (not fn_waiver or sb_eff < 1):
-                violations.append(f"holdout_ast_assert_reduction:{rel_path}:{key}:{prod_asserts}->{sb_asserts}")
+                violations.append(
+                    f"holdout_ast_assert_reduction:{rel_path}:{key}:{prod_asserts}->{sb_asserts}"
+                )
 
-    _check_helper_weakening(prod_tree, sb_tree, prod_aliases, sb_aliases, sb_lines, accepted_adrs, rel_path, violations)
+    _check_helper_weakening(
+        prod_tree, sb_tree, prod_aliases, sb_aliases, sb_lines, accepted_adrs, rel_path, violations
+    )
     return violations

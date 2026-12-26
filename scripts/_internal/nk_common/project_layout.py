@@ -1,5 +1,7 @@
 # [ROLE]: Pure-stdlib project layout, frontend directory, and Windows executable resolver.
-"""Resolver pure-stdlib per layout di progetto (Hub, python, node-ts, fullstack) ed eseguibili Windows."""
+"""
+Resolver pure-stdlib per layout di progetto (Hub, python, node-ts, fullstack) ed eseguibili Windows.
+"""
 
 from __future__ import annotations
 
@@ -274,7 +276,9 @@ def _find_apps_frontend_dir(apps_d: Path) -> Optional[Path]:
 
 
 def resolve_frontend_dir(project_dir: Path) -> Optional[Path]:
-    """Risolve la directory frontend valida (nk_project.json -> root -> frontend/web/client -> apps/*)."""
+    """
+    Risolve la directory frontend valida (nk_project.json -> root -> frontend/web/client -> apps/*).
+    """
     proj = Path(project_dir)
     if not proj.is_dir() or is_reparse_entry(proj):
         return None

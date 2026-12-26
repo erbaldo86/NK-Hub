@@ -257,7 +257,13 @@ def test_scaffolder_scaffold_flag_overrides_and_target_creation(tmp_path: Path) 
     s_real = ExternalProjectScaffolder(
         "RealTarget", t_real, retrofit=False, dry_run=False, force=False, template="python"
     )
-    assert _snap(s_real.scaffold(dry_run=True), t_real) == ("DRY_RUN", "standard", True, False, False)
+    assert _snap(s_real.scaffold(dry_run=True), t_real) == (
+        "DRY_RUN",
+        "standard",
+        True,
+        False,
+        False,
+    )
     assert _snap(s_real.scaffold(retrofit=True, force=True), t_real) == (
         "SUCCESS",
         "retrofit",
@@ -265,7 +271,13 @@ def test_scaffolder_scaffold_flag_overrides_and_target_creation(tmp_path: Path) 
         True,
         True,
     )
-    assert _snap(s_real.scaffold(dry_run=False), t_real) == ("SUCCESS", "standard", False, False, True)
+    assert _snap(s_real.scaffold(dry_run=False), t_real) == (
+        "SUCCESS",
+        "standard",
+        False,
+        False,
+        True,
+    )
 
 
 @pytest.mark.fast
@@ -275,7 +287,9 @@ def test_scaffolder_retrofit_nk_project_merge_edge_cases(tmp_path: Path) -> None
     t_nondict = tmp_path / "NonDictCS"
     t_nondict.mkdir()
     proj_nd = t_nondict / "nk_project.json"
-    proj_nd.write_text(json.dumps({"name": "nd", "keep": 7, "code_shape": "stale"}), encoding="utf-8")
+    proj_nd.write_text(
+        json.dumps({"name": "nd", "keep": 7, "code_shape": "stale"}), encoding="utf-8"
+    )
     res_nd = ExternalProjectScaffolder("nd", t_nondict, template="python").retrofit()
     assert "nk_project.json" in res_nd["created_files"]
     merged_nd = json.loads(proj_nd.read_text(encoding="utf-8"))
@@ -294,11 +308,36 @@ def test_scaffolder_retrofit_nk_project_merge_edge_cases(tmp_path: Path) -> None
     scaf_arr = ExternalProjectScaffolder("ArrayMeta", t_arr, template="python")
     res_arr = scaf_arr.retrofit()
     assert "nk_project.json" in res_arr["skipped_existing"]
-    assert scaf_arr._maybe_merge_nk_project_code_shape("nk_project.json", t_arr / "nk_project.json", "{}", True, True, lambda _p: True) is False
-    assert scaf_arr._maybe_merge_nk_project_code_shape("nk_project.json", t_arr / "missing.json", "{}", True, True, lambda _p: False) is False
-    assert scaf_arr._maybe_merge_nk_project_code_shape("README.md", t_arr / "nk_project.json", "{}", True, True, lambda _p: False) is False
-    assert scaf_arr._maybe_merge_nk_project_code_shape("nk_project.json", proj_nd, "[]", False, True, lambda _p: False) is False
-    assert scaf_arr._maybe_merge_nk_project_code_shape("nk_project.json", proj_nd, "[]", True, True, lambda _p: False) is False
+    assert (
+        scaf_arr._maybe_merge_nk_project_code_shape(
+            "nk_project.json", t_arr / "nk_project.json", "{}", True, True, lambda _p: True
+        )
+        is False
+    )
+    assert (
+        scaf_arr._maybe_merge_nk_project_code_shape(
+            "nk_project.json", t_arr / "missing.json", "{}", True, True, lambda _p: False
+        )
+        is False
+    )
+    assert (
+        scaf_arr._maybe_merge_nk_project_code_shape(
+            "README.md", t_arr / "nk_project.json", "{}", True, True, lambda _p: False
+        )
+        is False
+    )
+    assert (
+        scaf_arr._maybe_merge_nk_project_code_shape(
+            "nk_project.json", proj_nd, "[]", False, True, lambda _p: False
+        )
+        is False
+    )
+    assert (
+        scaf_arr._maybe_merge_nk_project_code_shape(
+            "nk_project.json", proj_nd, "[]", True, True, lambda _p: False
+        )
+        is False
+    )
 
 
 @pytest.mark.fast
@@ -320,16 +359,28 @@ def test_scaffolder_maybe_merge_guards_bad_utf8_and_atomic_write_error(
         ("nk_project.json", True, lambda _p: True),
     )
     for rel_path, is_retrofit, skip_sym in guard_cases:
-        assert scaf._maybe_merge_nk_project_code_shape(rel_path, proj_p, gen_payload, is_retrofit, False, skip_sym) is False
+        assert (
+            scaf._maybe_merge_nk_project_code_shape(
+                rel_path, proj_p, gen_payload, is_retrofit, False, skip_sym
+            )
+            is False
+        )
         assert "code_shape" not in json.loads(proj_p.read_text(encoding="utf-8"))
 
     bad_utf8 = t_merge / "bad_utf8.json"
     bad_utf8.write_bytes(b"\xff\xfe\x00")
-    assert scaf._maybe_merge_nk_project_code_shape("nk_project.json", bad_utf8, gen_payload, True, False, lambda _p: False) is False
+    assert (
+        scaf._maybe_merge_nk_project_code_shape(
+            "nk_project.json", bad_utf8, gen_payload, True, False, lambda _p: False
+        )
+        is False
+    )
 
     monkeypatch.setattr(scaf_mod, "atomic_write_text", lambda *_a, **_kw: (False, ""))
     with pytest.raises(OSError, match="nk_project.json"):
-        scaf._maybe_merge_nk_project_code_shape("nk_project.json", proj_p, gen_payload, True, False, lambda _p: False)
+        scaf._maybe_merge_nk_project_code_shape(
+            "nk_project.json", proj_p, gen_payload, True, False, lambda _p: False
+        )
 
 
 def _assert_scaffold_governance_files(target: Path) -> None:

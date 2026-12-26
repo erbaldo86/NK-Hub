@@ -12,44 +12,117 @@ import os
 import pkgutil
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 __path__ = pkgutil.extend_path(__path__, __name__)
 
 VERSION: str = "1.0.0-Generation"
 DEFAULT_MILESTONE_ID: str = "NK-HUB-1.0.0-UNIFIED-RELEASE"
-PLACEHOLDER_MILESTONES: FrozenSet[str] = frozenset((
-    "Auto-Saved Milestone", "NK-ACS-AUTO", "2PC_PROMOTE", "NK-GEN-1.0.0", "NK-SUPER-PLAN-W0.1",
-))
+PLACEHOLDER_MILESTONES: FrozenSet[str] = frozenset(
+    (
+        "Auto-Saved Milestone",
+        "NK-ACS-AUTO",
+        "2PC_PROMOTE",
+        "NK-GEN-1.0.0",
+        "NK-SUPER-PLAN-W0.1",
+    )
+)
 CANONICAL_MODEL_PROFILES: Tuple[str, ...] = ("generation", "standard")
 SUPPORTED_MODEL_PROFILES: Tuple[str, ...] = (
-    "neon", "generation", "carbon", "carbon_gen", "pro", "flash", "argon", "standard",
+    "neon",
+    "generation",
+    "carbon",
+    "carbon_gen",
+    "pro",
+    "flash",
+    "argon",
+    "standard",
 )
-HIGH_CAPACITY_PROFILES: Tuple[str, ...] = ("neon", "generation", "carbon", "carbon_gen", "pro", "argon")
-NK_MANDATORY_HUB_LOCKS: Tuple[str, ...] = ("oracle_lock.json", "oracle_lock_holdout.json", "governance_lock.json")
-NK_LOCK_FILENAMES: Tuple[str, ...] = NK_MANDATORY_HUB_LOCKS + ("tensor_rsi_lock.json", "tests_holdout_lock.json")
+HIGH_CAPACITY_PROFILES: Tuple[str, ...] = (
+    "neon",
+    "generation",
+    "carbon",
+    "carbon_gen",
+    "pro",
+    "argon",
+)
+NK_MANDATORY_HUB_LOCKS: Tuple[str, ...] = (
+    "oracle_lock.json",
+    "oracle_lock_holdout.json",
+    "governance_lock.json",
+)
+NK_LOCK_FILENAMES: Tuple[str, ...] = NK_MANDATORY_HUB_LOCKS + (
+    "tensor_rsi_lock.json",
+    "tests_holdout_lock.json",
+)
 LEGACY_ONBOARDING_TRIGGERS: Tuple[str, ...] = (
-    "avvia ambiente nk", "avvia nk hub", "avvia nk", "avvia hub",
-    "start nk", "start hub", "attiva nk", "attiva ambiente nk",
+    "avvia ambiente nk",
+    "avvia nk hub",
+    "avvia nk",
+    "avvia hub",
+    "start nk",
+    "start hub",
+    "attiva nk",
+    "attiva ambiente nk",
 )
 GENERATION_ONBOARDING_TRIGGERS: Tuple[str, ...] = (
-    "avvia generation", "avvia nk generation", "avvia nk hub generation",
-    "avvia ambiente generation", "start generation", "start nk generation",
-    "attiva generation", "attiva ambiente generation",
+    "avvia generation",
+    "avvia nk generation",
+    "avvia nk hub generation",
+    "avvia ambiente generation",
+    "start generation",
+    "start nk generation",
+    "attiva generation",
+    "attiva ambiente generation",
 )
 ONBOARDING_TRIGGERS: Tuple[str, ...] = LEGACY_ONBOARDING_TRIGGERS + GENERATION_ONBOARDING_TRIGGERS
 ONBOARDING_ALIASES: Tuple[str, ...] = ("nk hub", "nk_hub", "nkab")
 ALL_ONBOARDING_TRIGGERS: Tuple[str, ...] = ONBOARDING_TRIGGERS + ONBOARDING_ALIASES
 HALLUCINATED_SCRIPT_DENYLIST: Tuple[str, ...] = (
-    "atomic_2pc_commit.py", "nk_2pc_promoter.py", "nk_2pc_commit.py", "nk_ast_guard.py",
-    "nk_ast_mapper.py", "nk_memory_engine.py", "nk_memory_compactor.py", "nk_oracle_lock.py",
-    "nk_quality_ratchet.py", "nk_rsi_engine.py", "nk_sbfl_engine.py", "nk_sast_scanner.py",
-    "nk_dast_runner.py", "nk_prompt_linter.py", "nk_ste100_validator.py", "nk_mutation_runner.py",
-    "agent_Context_Rot_Sentinel.py", "bootstrap_nk_hub_scaffold.py", "context_pruner.py",
-    "generate_golden_tests.py", "goal_checkpoint_engine.py", "knowledge_graph_engine.py",
-    "micro_ui_hud_renderer.py", "nk_Dag_Orchestrator.py", "nk_genome_validator.py",
-    "nk_git_Engine.py", "nk_ipc_pointer_engine.py", "nk_Mutation_Scorer.py",
-    "nk_Prompt_Gate.py", "owasp_sast_scanner.py", "sbfl_ochiai_localizer.py", "telemetry_logger.py",
+    "atomic_2pc_commit.py",
+    "nk_2pc_promoter.py",
+    "nk_2pc_commit.py",
+    "nk_ast_guard.py",
+    "nk_ast_mapper.py",
+    "nk_memory_engine.py",
+    "nk_memory_compactor.py",
+    "nk_oracle_lock.py",
+    "nk_quality_ratchet.py",
+    "nk_rsi_engine.py",
+    "nk_sbfl_engine.py",
+    "nk_sast_scanner.py",
+    "nk_dast_runner.py",
+    "nk_prompt_linter.py",
+    "nk_ste100_validator.py",
+    "nk_mutation_runner.py",
+    "agent_Context_Rot_Sentinel.py",
+    "bootstrap_nk_hub_scaffold.py",
+    "context_pruner.py",
+    "generate_golden_tests.py",
+    "goal_checkpoint_engine.py",
+    "knowledge_graph_engine.py",
+    "micro_ui_hud_renderer.py",
+    "nk_Dag_Orchestrator.py",
+    "nk_genome_validator.py",
+    "nk_git_Engine.py",
+    "nk_ipc_pointer_engine.py",
+    "nk_Mutation_Scorer.py",
+    "nk_Prompt_Gate.py",
+    "owasp_sast_scanner.py",
+    "sbfl_ochiai_localizer.py",
+    "telemetry_logger.py",
 )
 
 _THRESHOLDS_CANON_REL = Path("nk_genome/configs/saturation_thresholds.json")
@@ -64,10 +137,13 @@ def _is_shadowed_mod(
     mod_file = getattr(mod_obj, "__file__", None)
     if not mod_file or os.path.normcase(os.path.realpath(mod_file)).startswith(norm_stg_pref):
         return False
-    rel_parts = mod_k[len(prefix):].split(".")
+    rel_parts = mod_k[len(prefix) :].split(".")
     return any(
         os.path.isfile(cand)
-        for cand in (os.path.join(stg_dir, *rel_parts) + ".py", os.path.join(stg_dir, *rel_parts, "__init__.py"))
+        for cand in (
+            os.path.join(stg_dir, *rel_parts) + ".py",
+            os.path.join(stg_dir, *rel_parts, "__init__.py"),
+        )
     )
 
 
@@ -117,7 +193,9 @@ def _resolve_facade_dirs(facade_file: str) -> tuple[str, str, bool]:
 
 
 def resolve_facade_workspace_root(facade_file: Union[str, os.PathLike[str]]) -> str:
-    """Risolve la root del workspace per facciate in prod, .staging/scripts/ o .staging/lanes/<id>/scripts/."""
+    """Risolve la root del workspace per facciate in prod, .staging/scripts/ o
+    .staging/lanes/<id>/scripts/.
+    """
     _, prod_scripts_dir, _ = _resolve_facade_dirs(os.fspath(facade_file))
     return os.path.dirname(prod_scripts_dir)
 
@@ -141,7 +219,9 @@ def make_lazy_getattr(
     return _lazy_getattr
 
 
-def _configure_facade_sys_path(script_dir: str, prod_scripts_dir: str, stg_sibling_dir: str, is_staged: bool) -> None:
+def _configure_facade_sys_path(
+    script_dir: str, prod_scripts_dir: str, stg_sibling_dir: str, is_staged: bool
+) -> None:
     for cand_str in (script_dir, prod_scripts_dir):
         if os.path.exists(cand_str) and cand_str not in sys.path:
             sys.path.append(cand_str)
@@ -161,21 +241,27 @@ def _configure_facade_sys_path(script_dir: str, prod_scripts_dir: str, stg_sibli
         sys.path.insert(0, script_dir)
 
 
-def _evict_foreign_internal_cache(script_dir: str, prod_scripts_dir: str, stg_sibling_dir: str) -> None:
+def _evict_foreign_internal_cache(
+    script_dir: str, prod_scripts_dir: str, stg_sibling_dir: str
+) -> None:
     cached_internal = sys.modules.get("_internal")
     if cached_internal is None:
         return
     cached_file = getattr(cached_internal, "__file__", "") or ""
     if not cached_file:
         return
-    cached_root_norm = os.path.normcase(os.path.dirname(os.path.dirname(os.path.realpath(cached_file))))
+    cached_root_norm = os.path.normcase(
+        os.path.dirname(os.path.dirname(os.path.realpath(cached_file)))
+    )
     allowed_roots = {
         os.path.normcase(script_dir),
         os.path.normcase(prod_scripts_dir),
         os.path.normcase(os.path.realpath(stg_sibling_dir)),
     }
     if cached_root_norm not in allowed_roots:
-        for mod_k in [k for k in list(sys.modules) if k == "_internal" or k.startswith("_internal.")]:
+        for mod_k in [
+            k for k in list(sys.modules) if k == "_internal" or k.startswith("_internal.")
+        ]:
             sys.modules.pop(mod_k, None)
 
 
@@ -229,7 +315,9 @@ def register_facade_ref(registry: List[Any], module_obj: Any) -> None:
         registry.append(module_obj)
 
 
-def iter_registered_facades(mod_names: Sequence[str], registry: Optional[Sequence[Any]] = None) -> List[Any]:
+def iter_registered_facades(
+    mod_names: Sequence[str], registry: Optional[Sequence[Any]] = None
+) -> List[Any]:
     """Restituisce tutte le istanze uniche delle facciate attive da sys.modules e registry."""
     found: List[Any] = []
     seen_ids: set[int] = set()
@@ -247,7 +335,11 @@ def iter_registered_facades(mod_names: Sequence[str], registry: Optional[Sequenc
 
 
 def resolve_registered_facade_attr(
-    mod_names: Sequence[str], name: str, default: Any = None, *, registry: Optional[Sequence[Any]] = None,
+    mod_names: Sequence[str],
+    name: str,
+    default: Any = None,
+    *,
+    registry: Optional[Sequence[Any]] = None,
 ) -> Any:
     """Risolve un attributo dalle facciate attive in sys.modules e registry."""
     for mod in iter_registered_facades(mod_names, registry=registry):
@@ -262,7 +354,11 @@ def resolve_registered_facade_attr(
 
 
 def sync_facade_attr(
-    mod_names: Sequence[str], name: str, value: Any, *, registry: Optional[Sequence[Any]] = None,
+    mod_names: Sequence[str],
+    name: str,
+    value: Any,
+    *,
+    registry: Optional[Sequence[Any]] = None,
 ) -> None:
     """Propaga il valore di un attributo verso tutte le istanze attive della facciata."""
     for mod in iter_registered_facades(mod_names, registry=registry):
@@ -298,7 +394,9 @@ def _apply_profile_aliases(profiles: Dict[str, Any], aliases: Any) -> None:
 
 
 def _alias_generation_profile(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Espande profile_aliases verso i 2 profili canonici (generation/standard) preservando simmetria."""
+    """
+    Espande profile_aliases verso i 2 profili canonici (generation/standard) preservando simmetria.
+    """
     out = copy.deepcopy(data)
     profiles = out.get("profiles")
     if not isinstance(profiles, dict):
@@ -313,15 +411,24 @@ def _alias_generation_profile(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def load_saturation_thresholds(
-    thresholds_path: Optional[Path] = None, workspace_root: Optional[Path] = None,
+    thresholds_path: Optional[Path] = None,
+    workspace_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Carica saturation_thresholds.json in sola stdlib dal percorso canonico."""
     from _internal.nk_common.paths import resolve_workspace_root
 
-    base_root = Path(workspace_root).resolve() if workspace_root is not None else Path(resolve_workspace_root(__file__)).resolve()
-    candidates = (Path(thresholds_path),) if thresholds_path is not None else (
-        base_root / ".staging" / _THRESHOLDS_CANON_REL,
-        base_root / _THRESHOLDS_CANON_REL,
+    base_root = (
+        Path(workspace_root).resolve()
+        if workspace_root is not None
+        else Path(resolve_workspace_root(__file__)).resolve()
+    )
+    candidates = (
+        (Path(thresholds_path),)
+        if thresholds_path is not None
+        else (
+            base_root / ".staging" / _THRESHOLDS_CANON_REL,
+            base_root / _THRESHOLDS_CANON_REL,
+        )
     )
     for cand in candidates:
         try:
@@ -343,7 +450,8 @@ def load_saturation_thresholds(
 
 
 def load_deleted_files(
-    workspace_root: Optional[Union[str, Path]] = None, deleted_manifest: Optional[Union[str, Path]] = None,
+    workspace_root: Optional[Union[str, Path]] = None,
+    deleted_manifest: Optional[Union[str, Path]] = None,
 ) -> Set[str]:
     """Carica in modo fail-safe .deleted_files.json delegando al parser SSOT."""
     from _internal.nk_common.paths import normalize_rel_path, resolve_workspace_root
@@ -352,7 +460,11 @@ def load_deleted_files(
     if deleted_manifest is not None:
         manifest_path = Path(deleted_manifest)
     else:
-        base_root = Path(workspace_root).resolve() if workspace_root is not None else Path(resolve_workspace_root(__file__)).resolve()
+        base_root = (
+            Path(workspace_root).resolve()
+            if workspace_root is not None
+            else Path(resolve_workspace_root(__file__)).resolve()
+        )
         manifest_path = base_root / ".staging" / ".deleted_files.json"
     try:
         items = _parse_del(manifest_path)
@@ -396,7 +508,9 @@ def is_valid_finite_score(val: Any) -> Optional[float]:
     return num if math.isfinite(num) else None
 
 
-def _step_double_q(cmd_str: str, idx: int, n: int, curr: List[str], ps_backtick: bool) -> Tuple[int, bool]:
+def _step_double_q(
+    cmd_str: str, idx: int, n: int, curr: List[str], ps_backtick: bool
+) -> Tuple[int, bool]:
     ch = cmd_str[idx]
     curr.append(ch)
     if ch == "\\" and idx + 1 < n and cmd_str[idx + 1] in ('"', "\\"):
@@ -423,7 +537,12 @@ def _flush_seg(curr: List[str], segments: List[str]) -> List[str]:
 
 
 def _consume_separator(
-    cmd_str: str, idx: int, n: int, curr: List[str], segments: List[str], split_single_ampersand: bool
+    cmd_str: str,
+    idx: int,
+    n: int,
+    curr: List[str],
+    segments: List[str],
+    split_single_ampersand: bool,
 ) -> Optional[Tuple[int, List[str]]]:
     ch = cmd_str[idx]
     if ch in (";", "\n", "\r", "|"):
@@ -459,7 +578,10 @@ def split_shell_segments(
         if in_double:
             idx, in_double = _step_double_q(cmd_str, idx, n, curr, ps_backtick_in_double)
             continue
-        if here_string_consumer is not None and (hs_end := here_string_consumer(cmd_str, idx, n)) is not None:
+        if (
+            here_string_consumer is not None
+            and (hs_end := here_string_consumer(cmd_str, idx, n)) is not None
+        ):
             curr.append(cmd_str[idx:hs_end])
             idx = hs_end
             continue
@@ -468,7 +590,9 @@ def split_shell_segments(
             curr.append(ch)
             idx += 1
             continue
-        if (sep_res := _consume_separator(cmd_str, idx, n, curr, segments, split_single_ampersand)) is not None:
+        if (
+            sep_res := _consume_separator(cmd_str, idx, n, curr, segments, split_single_ampersand)
+        ) is not None:
             idx, curr = sep_res
             continue
         curr.append(ch)
@@ -478,14 +602,33 @@ def split_shell_segments(
 
 
 __all__ = [
-    "ALL_ONBOARDING_TRIGGERS", "CANONICAL_MODEL_PROFILES", "DEFAULT_MILESTONE_ID",
-    "GENERATION_ONBOARDING_TRIGGERS", "HALLUCINATED_SCRIPT_DENYLIST", "HIGH_CAPACITY_PROFILES",
-    "LEGACY_ONBOARDING_TRIGGERS", "NK_LOCK_FILENAMES", "NK_MANDATORY_HUB_LOCKS",
-    "ONBOARDING_ALIASES", "ONBOARDING_TRIGGERS", "PLACEHOLDER_MILESTONES",
-    "SUPPORTED_MODEL_PROFILES", "VERSION", "classify_decorator_role", "init_nk_facade",
-    "is_valid_finite_score", "iter_registered_facades", "load_deleted_files",
-    "load_saturation_thresholds", "make_lazy_getattr", "parse_deleted_files_manifest",
-    "register_facade_ref", "resolve_facade_attr", "resolve_facade_workspace_root",
-    "resolve_registered_facade_attr", "split_shell_segments", "sync_facade_attr",
+    "ALL_ONBOARDING_TRIGGERS",
+    "CANONICAL_MODEL_PROFILES",
+    "DEFAULT_MILESTONE_ID",
+    "GENERATION_ONBOARDING_TRIGGERS",
+    "HALLUCINATED_SCRIPT_DENYLIST",
+    "HIGH_CAPACITY_PROFILES",
+    "LEGACY_ONBOARDING_TRIGGERS",
+    "NK_LOCK_FILENAMES",
+    "NK_MANDATORY_HUB_LOCKS",
+    "ONBOARDING_ALIASES",
+    "ONBOARDING_TRIGGERS",
+    "PLACEHOLDER_MILESTONES",
+    "SUPPORTED_MODEL_PROFILES",
+    "VERSION",
+    "classify_decorator_role",
+    "init_nk_facade",
+    "is_valid_finite_score",
+    "iter_registered_facades",
+    "load_deleted_files",
+    "load_saturation_thresholds",
+    "make_lazy_getattr",
+    "parse_deleted_files_manifest",
+    "register_facade_ref",
+    "resolve_facade_attr",
+    "resolve_facade_workspace_root",
+    "resolve_registered_facade_attr",
+    "split_shell_segments",
+    "sync_facade_attr",
     "unpack_shard_intent_table",
 ]

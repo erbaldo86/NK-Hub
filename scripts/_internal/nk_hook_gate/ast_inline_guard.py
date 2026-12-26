@@ -1,5 +1,7 @@
 # [ROLE]: Facade for inline Python -c and Temp/scratch script AST mutation and escape guards.
-"""Guardia AST pure-stdlib per inline python -c e script in scratch/Temp (EX-01/EX-03/EX-06/Carbon P0)."""
+"""
+Guardia AST pure-stdlib per inline python -c e script in scratch/Temp (EX-01/EX-03/EX-06/Carbon P0).
+"""
 
 from __future__ import annotations
 
@@ -176,7 +178,9 @@ _BLOCKED_EXEC_INLINE_MODS = frozenset(("sqlite3", "ctypes", "subprocess", "opera
 _RESTRICTED_INLINE_PREFIXES = ("_internal", "scripts", "nk_")
 _MAX_SCRIPT_AST_BYTES = 524_288
 _ENV_MUT_ATTRS = frozenset(
-    "update setdefault pop popitem clear refresh encodekey encodevalue decodekey decodevalue".split()
+    (
+        "update setdefault pop popitem clear refresh encodekey encodevalue decodekey decodevalue"
+    ).split()
 )
 _ENV_DUMP_ATTRS = frozenset(("items", "keys", "values", "copy", "__iter__", "__repr__", "__str__"))
 
@@ -231,7 +235,10 @@ def _check_import_node_restricted(
             return _import_denial(
                 alias.name,
                 is_cabina,
-                f"Python AST guard: restricted module import {alias.name!r} is forbidden in python -c/Temp (EX-01/D11).",
+                (
+                    f"Python AST guard: restricted module import {alias.name!r} "
+                    "is forbidden in python -c/Temp (EX-01/D11)."
+                ),
             )
     return None
 
@@ -244,7 +251,10 @@ def _check_import_from_node_restricted(
         return _import_denial(
             mod_nm,
             is_cabina,
-            f"Python AST guard: restricted module import from {mod_nm!r} is forbidden in python -c/Temp (EX-01/D11).",
+            (
+                f"Python AST guard: restricted module import from {mod_nm!r} "
+                "is forbidden in python -c/Temp (EX-01/D11)."
+            ),
         )
     for alias in n.names:
         full = f"{mod_nm}.{alias.name}".strip(".") if mod_nm else alias.name
@@ -284,14 +294,17 @@ def _has_class_scope_import(tree: ast.AST) -> bool:
 
 
 def _check_inline_2pc_import(tree: ast.AST, *, is_cabina: bool = False) -> Optional[Dict[str, Any]]:
-    """Blocca importazioni inline verso moduli _internal*, scripts*, nk_*, 2PC/governance e class-scope."""
+    """Blocca importazioni inline verso moduli _internal*, scripts*, nk_*, 2PC/governance e
+    class-scope.
+    """
     if _has_class_scope_import(tree):
         code = "CABINA_CONTROL_PLANE_RO" if is_cabina else "INLINE_2PC_FORBIDDEN"
         return {
             "decision": "deny",
             "reason_code": code,
             "reason": (
-                "Python AST guard: class-scoped import is forbidden in inline/Temp Python (EX-01/D11)."
+                "Python AST guard: class-scoped import is forbidden in inline/Temp Python "
+                "(EX-01/D11)."
             ),
         }
     return _walk_restricted_inline_imports(tree, is_cabina=is_cabina)
@@ -531,7 +544,10 @@ def inspect_python_source_mutations(
         return {
             "decision": "deny",
             "reason_code": "PYTHON_AST_SYNTAX_ERROR",
-            "reason": f"Python AST guard: unparseable inline/Temp Python source is blocked fail-closed ({exc}).",
+            "reason": (
+                "Python AST guard: unparseable inline/Temp Python source is blocked "
+                f"fail-closed ({exc})."
+            ),
         }
     os_al, sh_al, os_mut_al, path_al = collect_ast_import_aliases(tree)
     io_al, open_al, env_al = collect_ast_extra_aliases(tree)
@@ -588,7 +604,9 @@ def _read_script_source_guarded(
                 else {
                     "decision": "deny",
                     "reason_code": "SCRIPT_AST_UNREADABLE",
-                    "reason": f"Python AST guard: unstaged script is not a readable file ({cand.name}).",
+                    "reason": (
+                        f"Python AST guard: unstaged script is not a readable file ({cand.name})."
+                    ),
                 }
             )
         if cand.stat().st_size > _MAX_SCRIPT_AST_BYTES:
@@ -598,7 +616,10 @@ def _read_script_source_guarded(
                 else {
                     "decision": "deny",
                     "reason_code": "SCRIPT_AST_SIZE_LIMIT_EXCEEDED",
-                    "reason": f"Python AST guard: unstaged script exceeds {_MAX_SCRIPT_AST_BYTES} bytes ({cand.name}).",
+                    "reason": (
+                        f"Python AST guard: unstaged script exceeds {_MAX_SCRIPT_AST_BYTES} bytes "
+                        f"({cand.name})."
+                    ),
                 }
             )
         with tokenize.open(str(cand)) as fh:
@@ -618,7 +639,9 @@ def _read_script_source_guarded(
 def inspect_script_file_ast(
     script_token: str, project_root: Path, conv_id: str = "", *, is_leaf: bool = False
 ) -> Optional[Dict[str, Any]]:
-    """Verifica via AST qualsiasi file invocato da Python in scratch/Temp (tokenize.open fail-closed)."""
+    """
+    Verifica via AST qualsiasi file invocato da Python in scratch/Temp (tokenize.open fail-closed).
+    """
     if not (cleaned := _strip_wrapping_quotes(script_token).strip()):
         return None
     cand = _resolve_target_path(expand_temp_env_vars(cleaned), project_root)

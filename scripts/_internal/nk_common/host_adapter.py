@@ -27,12 +27,20 @@ def _norm_expand_dir(raw: str) -> Path:
 
 
 def _win32_shell_profile_dir() -> str:
-    """Risolve CSIDL_PROFILE via shell32 su Windows quando USERPROFILE/HOME mancano (es. canary -I -S)."""
+    """
+    Risolve CSIDL_PROFILE via shell32 su Windows quando USERPROFILE/HOME mancano (es. canary -I -S).
+    """
     try:
         import ctypes
 
         buf = ctypes.create_unicode_buffer(260)
-        if sys.platform == "win32" and ctypes.WinDLL("shell32", use_last_error=True).SHGetFolderPathW(None, 0x0028, None, 0, buf) == 0:
+        if (
+            sys.platform == "win32"
+            and ctypes.WinDLL("shell32", use_last_error=True).SHGetFolderPathW(
+                None, 0x0028, None, 0, buf
+            )
+            == 0
+        ):
             return buf.value.strip()
     except (OSError, AttributeError, ValueError):
         pass
@@ -44,7 +52,9 @@ def _fallback_host_home_str() -> str:
     try:
         return str(Path.home())
     except RuntimeError:
-        return _win32_shell_profile_dir() or str(Path(tempfile.gettempdir()) / "__nk_isolated_home__")
+        return _win32_shell_profile_dir() or str(
+            Path(tempfile.gettempdir()) / "__nk_isolated_home__"
+        )
 
 
 def resolve_host_home_dir() -> Path:
@@ -100,14 +110,19 @@ def resolve_host_global_config_dir() -> Path:
 
 
 def resolve_host_teamwork_dir() -> Path:
-    """Restituisce la directory teamwork scratch dell'host (.gemini/antigravity/scratch/teamwork)."""
+    """Restituisce la directory teamwork scratch dell'host
+    (.gemini/antigravity/scratch/teamwork).
+    """
     if override := os.environ.get("NK_HOST_TEAMWORK_DIR", "").strip():
         return _norm_expand_dir(override)
     return (resolve_host_app_root() / "scratch" / "teamwork").resolve()
 
 
 def resolve_host_transcript_path(conv_id: str, *, prefer_full: bool = False) -> Path:
-    """Risolve il percorso del transcript per conv_id scegliendo transcript_full.jsonl se preferito e presente."""
+    """
+    Risolve il percorso del transcript per conv_id scegliendo transcript_full.jsonl se preferito e
+    presente.
+    """
     clean_cid = str(conv_id or "").strip()
     if not clean_cid:
         raise ValueError("conv_id non valido per host transcript path: ''")
@@ -122,7 +137,11 @@ def resolve_host_transcript_path(conv_id: str, *, prefer_full: bool = False) -> 
 
 def extract_termination_reason(payload: Mapping[str, Any], default: str = "NO_TOOL_CALL") -> str:
     """Estrae terminationReason / termination_reason normalizzato in maiuscolo."""
-    raw = payload.get("terminationReason") if "terminationReason" in payload else payload.get("termination_reason", default)
+    raw = (
+        payload.get("terminationReason")
+        if "terminationReason" in payload
+        else payload.get("termination_reason", default)
+    )
     return str(raw or default).strip().upper() or default
 
 

@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..nk_common import (
     HIGH_CAPACITY_PROFILES,
     ONBOARDING_TRIGGERS,
-    SUPPORTED_MODEL_PROFILES,
+    SUPPORTED_MODEL_PROFILES,  # noqa: F401
     _safe_pos_int,
     load_saturation_thresholds,
     register_facade_ref,
@@ -80,11 +80,23 @@ _k32: Any = None
 _k32_initialized: bool = False
 
 _UNTRUSTED_COMPACTION_SOURCES: tuple[str, ...] = (
-    "USER", "USER_EXPLICIT", "USER_INPUT", "MODEL", "ASSISTANT",
-    "TOOL", "TOOL_RESULT", "TOOL_OUTPUT", "SYSTEM_SDK",
+    "USER",
+    "USER_EXPLICIT",
+    "USER_INPUT",
+    "MODEL",
+    "ASSISTANT",
+    "TOOL",
+    "TOOL_RESULT",
+    "TOOL_OUTPUT",
+    "SYSTEM_SDK",
 )
 _UNTRUSTED_COMPACTION_TYPES: tuple[str, ...] = (
-    "PLANNER_RESPONSE", "MODEL_RESPONSE", "GENERIC", "TOOL_RESPONSE", "TOOL_RESULT", "USER_INPUT",
+    "PLANNER_RESPONSE",
+    "MODEL_RESPONSE",
+    "GENERIC",
+    "TOOL_RESPONSE",
+    "TOOL_RESULT",
+    "USER_INPUT",
 )
 _EXACT_STT_NKAB_TRIGGERS: Tuple[str, ...] = ("nkab", "nk ab", "n k hub")
 _ONBOARDING_META_BLOCKERS: Tuple[str, ...] = (";", "&&", "||", "`", "$(", "|", "/", "\\")
@@ -147,7 +159,9 @@ def _get_win32_k32() -> Any:
 
 
 def get_canonical_repo_batch_mutex_name(root: Path) -> str:
-    """Calcola il nome mutex canonico Global\\NK_RepoBatchLock_<sha256[:16]> delegando a win32_mutex."""
+    """
+    Calcola il nome mutex canonico Global\\NK_RepoBatchLock_<sha256[:16]> delegando a win32_mutex.
+    """
     return get_repo_batch_mutex_name(root)
 
 
@@ -184,7 +198,11 @@ def _resolve_fast_profile_limits(active_prof: str) -> tuple[int, int, int, int, 
     raw_prof = profiles.get(active_prof)
     if not isinstance(raw_prof, dict) and is_high_cap:
         raw_prof = profiles.get("generation") or profiles.get("carbon")
-    prof_cs = raw_prof.get("context_sentry") if isinstance(raw_prof, dict) and isinstance(raw_prof.get("context_sentry"), dict) else {}
+    prof_cs = (
+        raw_prof.get("context_sentry")
+        if isinstance(raw_prof, dict) and isinstance(raw_prof.get("context_sentry"), dict)
+        else {}
+    )
     return (
         _safe_pos_int(prof_cs.get("green_step_threshold"), defaults[0]),
         _safe_pos_int(prof_cs.get("red_step_threshold"), defaults[1]),
@@ -196,7 +214,9 @@ def _resolve_fast_profile_limits(active_prof: str) -> tuple[int, int, int, int, 
     )
 
 
-def _coerce_safe_int(val: Any, *, nonneg: bool = False, default: Optional[int] = 0) -> Optional[int]:
+def _coerce_safe_int(
+    val: Any, *, nonneg: bool = False, default: Optional[int] = 0
+) -> Optional[int]:
     """Normalizza un intero opzionale escludendo booleani e valori non validi."""
     if isinstance(val, bool) or not isinstance(val, int):
         return default
@@ -243,8 +263,11 @@ def _compute_fast_traffic_light(
     safe_actual = _coerce_safe_int(actual_context_tokens, nonneg=True, default=None)
     status = _resolve_traffic_status(safe_steps, safe_est, safe_actual, active_prof, limits)
     return {
-        "status": status, "step_count": safe_steps, "estimated_tokens": safe_est,
-        "actual_context_tokens": safe_actual, "profile": active_prof,
+        "status": status,
+        "step_count": safe_steps,
+        "estimated_tokens": safe_est,
+        "actual_context_tokens": safe_actual,
+        "profile": active_prof,
     }
 
 
@@ -331,7 +354,7 @@ def _iter_regular_hook_entries(hooks_dir: Path) -> List[os.DirEntry[str]]:
 
 
 def _entry_active_cid(entry: os.DirEntry[str], now: float, max_age_seconds: float) -> str:
-    """Restituisce il CID valido se il file hook rientra in max_age_seconds (ignora synth scaduti)."""
+    """Restituisce il CID valido se il file hook e' entro max_age_seconds (ignora synth scaduti)."""
     if not (cid := _extract_cid_from_hook_name(entry.name)):
         return ""
     try:
@@ -344,11 +367,15 @@ def _entry_active_cid(entry: os.DirEntry[str], now: float, max_age_seconds: floa
 def _valid_env_cid(env_key: str) -> str:
     """Restituisce il CID dalla variabile ambiente indicata se valorizzato e non sentinel."""
     env_cid = os.environ.get(env_key, "").strip()
-    return env_cid if (env_cid and env_cid != "default" and not env_cid.startswith("default_")) else ""
+    return (
+        env_cid if (env_cid and env_cid != "default" and not env_cid.startswith("default_")) else ""
+    )
 
 
 def infer_active_conversation_id(cls: Any, max_age_seconds: float = 60.0) -> str:
-    """Deduce il CID da NK_CONVERSATION_ID, file hook attivi (fail-closed >=2) o ANTIGRAVITY_CONVERSATION_ID."""
+    """Deduce il CID da NK_CONVERSATION_ID, file hook attivi (fail-closed >=2) o
+    ANTIGRAVITY_CONVERSATION_ID.
+    """
     if nk_cid := _valid_env_cid("NK_CONVERSATION_ID"):
         return nk_cid
     hooks_dir = cls._get_hooks_temp_dir()
@@ -449,7 +476,9 @@ def _get_cached_user_prompt(
     return False, None
 
 
-def _scan_open_transcript_tail(self_obj: Any, bf: Any, t_size: int, chunk_size: int) -> Optional[str]:
+def _scan_open_transcript_tail(
+    self_obj: Any, bf: Any, t_size: int, chunk_size: int
+) -> Optional[str]:
     """Scansiona a ritroso il file binario aperto fino al primo USER_INPUT valido."""
     offset, carry = t_size, b""
     while offset > 0:
@@ -464,7 +493,9 @@ def _scan_open_transcript_tail(self_obj: Any, bf: Any, t_size: int, chunk_size: 
     return self_obj._extract_user_prompt_from_line(carry) if carry else None
 
 
-def detect_latest_user_prompt(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> Optional[str]:
+def detect_latest_user_prompt(
+    self_obj: Any, cached: Optional[Dict[str, Any]] = None
+) -> Optional[str]:
     """Estrae il prompt esplicito o l'ultimo USER_INPUT verificando prima stat e cache (BOOT-01)."""
     if self_obj.explicit_prompt is not None:
         stripped = strip_antigravity_envelope(str(self_obj.explicit_prompt)).strip()
@@ -499,7 +530,9 @@ def detect_latest_user_prompt(self_obj: Any, cached: Optional[Dict[str, Any]] = 
 
 
 def _is_verified_onboarding_prompt(user_prompt: str, triggers: Any) -> bool:
-    """Verifica trigger onboarding esatti (ALL_ONBOARDING_TRIGGERS + STT nkab esatto), mai sottostringhe."""
+    """Verifica trigger onboarding esatti (ALL_ONBOARDING_TRIGGERS + STT nkab esatto), mai
+    sottostringhe.
+    """
     if not user_prompt or any(tok in user_prompt for tok in _ONBOARDING_META_BLOCKERS):
         return False
     norm_p = " ".join(re.sub(r"[^\w\s]|_", " ", user_prompt.lower().strip()).split())
@@ -509,7 +542,9 @@ def _is_verified_onboarding_prompt(user_prompt: str, triggers: Any) -> bool:
     return norm_p in allowed
 
 
-def resolve_onboarding_and_gate_mode(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> tuple[str, str]:
+def resolve_onboarding_and_gate_mode(
+    self_obj: Any, cached: Optional[Dict[str, Any]] = None
+) -> tuple[str, str]:
     """Emette ONBOARDING_BYPASS_VERIFIED solo su vero trigger utente verificato (BOOT-01)."""
     if self_obj._resolved_gate_tuple is not None:
         return self_obj._resolved_gate_tuple
@@ -527,8 +562,15 @@ def resolve_onboarding_and_gate_mode(self_obj: Any, cached: Optional[Dict[str, A
     return res
 
 
-def verify_meta_prompt_gate_state(self_obj: Any, cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def verify_meta_prompt_gate_state(
+    self_obj: Any, cached: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     """Verifica lo stato del cancello universale Meta-Prompt sincronizzato con l'onboarding."""
     _ob_status, mode = self_obj._resolve_onboarding_and_gate_mode(cached=cached)
     enabled = mode not in ("OFF", "BYPASSED")
-    return {"passed": True, "enabled": enabled, "mode": mode, "details": f"Universal Meta-Prompt Gate active ({mode})."}
+    return {
+        "passed": True,
+        "enabled": enabled,
+        "mode": mode,
+        "details": f"Universal Meta-Prompt Gate active ({mode}).",
+    }

@@ -170,7 +170,7 @@ def _register_facade_module(mod: Any) -> None:
 
 
 def _get_facade_attr(name: str, default: Any = None) -> Any:
-    """Risolve un attributo sul modulo facade registrato o tramite resolve_registered_facade_attr."""
+    """Risolve un attributo sul modulo facade registrato (o via registry)."""
     return resolve_registered_facade_attr(
         ("scripts.win32_2pc_engine", "win32_2pc_engine"),
         name,
@@ -196,7 +196,9 @@ def _sync_ipc_facade_attrs() -> None:
 
 
 def _ensure_ipc_contracts_loaded() -> None:
-    """Carica pigramente i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib sotto -I/-S."""
+    """
+    Carica pigramente i contratti IPC da schemas.nk_ipc_contracts con fallback stdlib sotto -I/-S.
+    """
     global IPCPointerReturn, TwoPhaseCommitPrepare, TwoPhaseCommitVerdict
     if (
         IPCPointerReturn is not _UNSET
@@ -274,7 +276,9 @@ PROTECTED_GOVERNANCE_PREFIXES: Tuple[str, ...] = _COMMON_GOV_PREFIXES + ("tests/
 
 
 def is_hub_repository_root(repo_root: Optional[Path]) -> bool:
-    """True per NK_Hub sovrano o repo non-app; False solo per repo app esterne (src_app/src/app/Proget)."""
+    """True per NK_Hub sovrano o repo non-app; False solo per repo app esterne
+    (src_app/src/app/Proget).
+    """
     if repo_root is None:
         return True
     rp = Path(repo_root)
@@ -291,7 +295,7 @@ def is_hub_repository_root(repo_root: Optional[Path]) -> bool:
 
 
 def _normalize_rel_gov_path(rel_norm: str) -> str:
-    """Normalizza separatori e prefissi './' preservando i file dotfile (es. .deleted_files.json)."""
+    """Normalizza separatori e prefissi './' preservando i dotfile (.deleted_files.json)."""
     norm = str(rel_norm).replace("\\", "/").strip().lower()
     while norm.startswith("./"):
         norm = norm[2:]
@@ -387,7 +391,8 @@ def validate_override_reason(reason: Optional[str], context_path: str) -> str:
     """Richiede una motivazione non vuota (>= 8 char) per ogni override di governance."""
     if not isinstance(reason, str) or len(reason.strip()) < 8:
         raise TwoPhaseCommitError(
-            f"Override di governance bloccato per {context_path}: richiesto --override-reason (>= 8 caratteri)."
+            f"Override di governance bloccato per {context_path}: "
+            "richiesto --override-reason (>= 8 caratteri)."
         )
     return reason.strip()
 
@@ -546,7 +551,8 @@ def _validate_win32_canonical_rel_path(rel_raw: Union[str, Path]) -> str:
             raise TwoPhaseCommitError(f"Componente '.git' vietato nel percorso: {rel_raw!r}")
         if comp != comp.rstrip(". "):
             raise TwoPhaseCommitError(
-                f"Componente percorso Win32 con punto o spazio finale vietato ({comp!r} in {rel_raw!r})"
+                f"Componente percorso Win32 con punto o spazio finale vietato "
+                f"({comp!r} in {rel_raw!r})"
             )
         cleaned.append(comp)
     if not cleaned:

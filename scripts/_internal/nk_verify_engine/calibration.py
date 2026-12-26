@@ -12,15 +12,26 @@ from urllib.parse import unquote
 from _internal.nk_verify_engine import FPR_TARGET_MAX
 
 
-def _passed_calib_gate(recall: float, precision: float, f2: float, fpr: float, res_rate: float) -> bool:
-    return bool(recall >= 0.80 and precision >= 0.80 and f2 >= 0.80 and fpr < FPR_TARGET_MAX and res_rate >= 0.80)
+def _passed_calib_gate(
+    recall: float, precision: float, f2: float, fpr: float, res_rate: float
+) -> bool:
+    return bool(
+        recall >= 0.80
+        and precision >= 0.80
+        and f2 >= 0.80
+        and fpr < FPR_TARGET_MAX
+        and res_rate >= 0.80
+    )
 
 
 def compute_calibration_metrics(cases_results: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """Calcola tp, fp, tn, fn, recall, precision, f1, f2, fpr, resolution_rate e passed_gate."""
     tp = fp = tn = fn = resolved_hits = expected_pos = 0
     for item in cases_results:
-        expected, detected = bool(item.get("expected_bug", False)), bool(item.get("detected", False))
+        expected, detected = (
+            bool(item.get("expected_bug", False)),
+            bool(item.get("detected", False)),
+        )
         if expected:
             expected_pos += 1
             if detected:
@@ -41,12 +52,20 @@ def compute_calibration_metrics(cases_results: Sequence[Mapping[str, Any]]) -> D
     fpr = (fp / (fp + tn)) if has_negatives else 0.0
     resolution_rate = (resolved_hits / expected_pos) if expected_pos > 0 else 0.0
     return {
-        "tp": tp, "fp": fp, "tn": tn, "fn": fn, "total_cases": len(cases_results),
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "total_cases": len(cases_results),
         "has_negatives": has_negatives,
-        "recall": round(recall, 4), "precision": round(precision, 4),
-        "f1": round(f1, 4), "f2": round(f2, 4), "fpr": round(fpr, 4),
+        "recall": round(recall, 4),
+        "precision": round(precision, 4),
+        "f1": round(f1, 4),
+        "f2": round(f2, 4),
+        "fpr": round(fpr, 4),
         "resolution_rate": round(resolution_rate, 4),
-        "passed_gate": has_negatives and _passed_calib_gate(recall, precision, f2, fpr, resolution_rate),
+        "passed_gate": has_negatives
+        and _passed_calib_gate(recall, precision, f2, fpr, resolution_rate),
     }
 
 
@@ -87,7 +106,14 @@ def _finding_rule_and_text(finding: Mapping[str, Any]) -> Tuple[str, str]:
 def _norm_rel_calib_path(filename: str) -> Path:
     norm = str(filename or "sample.py").replace("\\", "/")
     rel = Path(norm)
-    if not norm.strip() or "\x00" in norm or ":" in norm or norm.startswith("/") or rel.is_absolute() or ".." in rel.parts:
+    if (
+        not norm.strip()
+        or "\x00" in norm
+        or ":" in norm
+        or norm.startswith("/")
+        or rel.is_absolute()
+        or ".." in rel.parts
+    ):
         raise ValueError(f"filename non valido nel manifest di calibrazione: {filename!r}")
     return rel
 
@@ -114,7 +140,9 @@ def _finding_file_norm(finding: Mapping[str, Any]) -> str:
     return text.lstrip("/").lower()
 
 
-def _case_result_row(cid: str, case: Mapping[str, Any], findings: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+def _case_result_row(
+    cid: str, case: Mapping[str, Any], findings: Sequence[Mapping[str, Any]]
+) -> Dict[str, Any]:
     expected_bug = bool(case.get("expected_bug", False))
     rule_hint = str(case.get("expected_rule_hint") or "").strip()
     pairs = [_finding_rule_and_text(f) for f in findings]
@@ -124,9 +152,15 @@ def _case_result_row(cid: str, case: Mapping[str, Any], findings: Sequence[Mappi
     detected = (has_finding and rule_matched) if (expected_bug and hint_low) else has_finding
     cls = ("TP" if detected else "FN") if expected_bug else ("FP" if detected else "TN")
     return {
-        "id": cid, "category": str(case.get("category") or "general"), "expected_bug": expected_bug,
-        "detected": detected, "rule_matched": rule_matched, "expected_rule_hint": rule_hint,
-        "findings_count": len(findings), "matched_rules": sorted({rid for rid, _ in pairs if rid}), "classification": cls,
+        "id": cid,
+        "category": str(case.get("category") or "general"),
+        "expected_bug": expected_bug,
+        "detected": detected,
+        "rule_matched": rule_matched,
+        "expected_rule_hint": rule_hint,
+        "findings_count": len(findings),
+        "matched_rules": sorted({rid for rid, _ in pairs if rid}),
+        "classification": cls,
     }
 
 
@@ -135,10 +169,20 @@ def _batch_rel_name(cid: str, filename: str) -> str:
     base_id = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in cid) or "case"
     cid_hash = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:8]
     safe_id = f"{base_id}_{cid_hash}"
-    return (Path(rel.parts[0]) / safe_id / Path(*rel.parts[1:])).as_posix() if len(rel.parts) > 1 else f"cases/{safe_id}/{rel.name}"
+    return (
+        (Path(rel.parts[0]) / safe_id / Path(*rel.parts[1:])).as_posix()
+        if len(rel.parts) > 1
+        else f"cases/{safe_id}/{rel.name}"
+    )
 
 
-def _run_batch_default(cases: Sequence[Tuple[str, Mapping[str, Any]]], active: Callable[..., Any], *, run_sub_fn: Any, which_fn: Any) -> List[Dict[str, Any]]:
+def _run_batch_default(
+    cases: Sequence[Tuple[str, Mapping[str, Any]]],
+    active: Callable[..., Any],
+    *,
+    run_sub_fn: Any,
+    which_fn: Any,
+) -> List[Dict[str, Any]]:
     from _internal.nk_verify_engine.sarif_normalizer import is_info_noise_finding
 
     with tempfile.TemporaryDirectory(prefix="nk_calib_") as tmp:
@@ -150,18 +194,28 @@ def _run_batch_default(cases: Sequence[Tuple[str, Mapping[str, Any]]], active: C
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(str(case.get("code") or ""), encoding="utf-8", newline="\n")
             entries.append((cid, case, rel))
-        raw = active(base, files=[rel for _, _, rel in entries], run_sub_fn=run_sub_fn, which_fn=which_fn)
+        raw = active(
+            base, files=[rel for _, _, rel in entries], run_sub_fn=run_sub_fn, which_fn=which_fn
+        )
     findings = [f for f in _extract_findings(raw) if not is_info_noise_finding(f)]
     return [
         _case_result_row(
-            cid, case,
-            [f for f in findings if (ff := _finding_file_norm(f)) and (ff == rel.lower() or ff.endswith("/" + rel.lower()))],
+            cid,
+            case,
+            [
+                f
+                for f in findings
+                if (ff := _finding_file_norm(f))
+                and (ff == rel.lower() or ff.endswith("/" + rel.lower()))
+            ],
         )
         for cid, case, rel in entries
     ]
 
 
-def _eval_single_case(cid: str, case: Mapping[str, Any], detector_fn: Callable[..., Any]) -> Dict[str, Any]:
+def _eval_single_case(
+    cid: str, case: Mapping[str, Any], detector_fn: Callable[..., Any]
+) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="nk_calib_") as tmp:
         case_dir = Path(tmp)
         case_file = _safe_case_path(case_dir, str(case.get("filename") or "sample.py"))
@@ -172,8 +226,12 @@ def _eval_single_case(cid: str, case: Mapping[str, Any], detector_fn: Callable[.
 
 
 def run_calibration_suite(
-    manifest_path: Path, *, project_root: Optional[Path] = None,
-    detector_fn: Any = None, run_sub_fn: Any = None, which_fn: Any = None,
+    manifest_path: Path,
+    *,
+    project_root: Optional[Path] = None,
+    detector_fn: Any = None,
+    run_sub_fn: Any = None,
+    which_fn: Any = None,
 ) -> Dict[str, Any]:
     """Esegue i casi di calibrazione (batch singolo su detector default) e calcola M7."""
     m_path = Path(manifest_path)
@@ -181,11 +239,24 @@ def run_calibration_suite(
     raw_cases = manifest.get("cases") if isinstance(manifest, Mapping) else None
     if not isinstance(raw_cases, list):
         raise ValueError("Il manifest di calibrazione deve contenere una lista 'cases'.")
-    cases = [(str(c.get("id") or f"CASE-{i + 1:03d}"), c) for i, c in enumerate(raw_cases) if isinstance(c, Mapping)]
+    cases = [
+        (str(c.get("id") or f"CASE-{i + 1:03d}"), c)
+        for i, c in enumerate(raw_cases)
+        if isinstance(c, Mapping)
+    ]
     if detector_fn is not None:
         results = [_eval_single_case(cid, c, detector_fn) for cid, c in cases]
     else:
         from _internal.nk_verify_engine.sarif_normalizer import run_deterministic_sarif_audit
-        results = _run_batch_default(cases, run_deterministic_sarif_audit, run_sub_fn=run_sub_fn, which_fn=which_fn)
+
+        results = _run_batch_default(
+            cases, run_deterministic_sarif_audit, run_sub_fn=run_sub_fn, which_fn=which_fn
+        )
     metrics = compute_calibration_metrics(results)
-    return {"manifest_path": str(m_path), "project_root": str(project_root or ""), "calibration_f2_score": metrics["f2"], "metrics": metrics, "cases": results}
+    return {
+        "manifest_path": str(m_path),
+        "project_root": str(project_root or ""),
+        "calibration_f2_score": metrics["f2"],
+        "metrics": metrics,
+        "cases": results,
+    }

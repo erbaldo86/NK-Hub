@@ -19,7 +19,9 @@ _ChunkEntry = Tuple[str, str, Any]
 
 
 def _dir_has_py_files(path: Path) -> bool:
-    """Restituisce True se path contiene almeno un file .py ignorando __pycache__ e reparse point."""
+    """Restituisce True se path contiene almeno un file .py ignorando
+    __pycache__ e reparse point.
+    """
     if not path.is_dir() or is_reparse_entry(path):
         return False
     for walk_root, dirs, files in os.walk(path, followlinks=False):
@@ -54,7 +56,12 @@ def _read_nk_project_backend_dir(ws: Path) -> Optional[str]:
     if not isinstance(data, dict) or not isinstance(raw_bd := data.get("backend_dir"), str):
         return None
     clean = raw_bd.strip().replace("\\", "/").strip("/")
-    if not clean or ":" in clean or "\x00" in clean or any(p in ("", ".", "..") for p in clean.split("/")):
+    if (
+        not clean
+        or ":" in clean
+        or "\x00" in clean
+        or any(p in ("", ".", "..") for p in clean.split("/"))
+    ):
         return None
     sub = _resolve_safe_backend_subdir(ws, clean)
     return clean if (sub is not None and _dir_has_py_files(sub)) else None
@@ -72,7 +79,10 @@ def resolve_coverage_source(workspace_root: Path) -> str:
     for cand in _COV_SOURCE_CANDIDATES:
         if _dir_has_py_files(ws / cand):
             return cand
-    return next((c for c in _COV_SOURCE_CANDIDATES if (ws / c).is_dir() and not is_reparse_entry(ws / c)), "scripts")
+    return next(
+        (c for c in _COV_SOURCE_CANDIDATES if (ws / c).is_dir() and not is_reparse_entry(ws / c)),
+        "scripts",
+    )
 
 
 def _resolve_cov_config_file(mirror_dir: Path) -> Union[str, bool]:
@@ -97,14 +107,16 @@ def _nums_to_summary(nums: Any, has_arcs: bool) -> Dict[str, Any]:
         "percent_statements_covered_display": nums.pc_statements_str,
     }
     if has_arcs:
-        out.update({
-            "num_branches": nums.n_branches,
-            "num_partial_branches": nums.n_partial_branches,
-            "covered_branches": nums.n_executed_branches,
-            "missing_branches": nums.n_missing_branches,
-            "percent_branches_covered": nums.pc_branches,
-            "percent_branches_covered_display": nums.pc_branches_str,
-        })
+        out.update(
+            {
+                "num_branches": nums.n_branches,
+                "num_partial_branches": nums.n_partial_branches,
+                "covered_branches": nums.n_executed_branches,
+                "missing_branches": nums.n_missing_branches,
+                "percent_branches_covered": nums.pc_branches,
+                "percent_branches_covered_display": nums.pc_branches_str,
+            }
+        )
     return out
 
 
@@ -148,7 +160,13 @@ def _pick_file_reporter(wcov: Any, fname: str, cached_fr: Any) -> Any:
 
 
 def _eval_cov_analysis(
-    wcov: Any, fname: str, fr: Any, cached_fr: Any, analysis_from_fr: Any, data: Any, precision: int,
+    wcov: Any,
+    fname: str,
+    fr: Any,
+    cached_fr: Any,
+    analysis_from_fr: Any,
+    data: Any,
+    precision: int,
 ) -> Any:
     """Calcola l'oggetto Analysis usando il fast-path da reporter in cache quando disponibile."""
     return (
@@ -159,8 +177,17 @@ def _eval_cov_analysis(
 
 
 def _analyze_single_cov_entry(
-    wcov: Any, fname: str, rel_name: str, ignore_errors: bool, not_py_exc: Any, cov_exc: Any,
-    *, cached_fr: Any = None, analysis_from_fr: Any = None, data: Any = None, precision: int = 0,
+    wcov: Any,
+    fname: str,
+    rel_name: str,
+    ignore_errors: bool,
+    not_py_exc: Any,
+    cov_exc: Any,
+    *,
+    cached_fr: Any = None,
+    analysis_from_fr: Any = None,
+    data: Any = None,
+    precision: int = 0,
     include_lines: bool = False,
 ) -> Optional[Tuple[Any, ...]]:
     fr = _pick_file_reporter(wcov, fname, cached_fr)
@@ -176,12 +203,20 @@ def _analyze_single_cov_entry(
         return None
     nt = _nums_tuple(analysis.numbers)
     if include_lines:
-        return (rel_name, nt, sorted(getattr(analysis, "executed", ()) or ()), sorted(getattr(analysis, "missing", ()) or ()))
+        return (
+            rel_name,
+            nt,
+            sorted(getattr(analysis, "executed", ()) or ()),
+            sorted(getattr(analysis, "missing", ()) or ()),
+        )
     return (rel_name, nt)
 
 
 def _analyze_cov_chunk(
-    entries: Sequence[_ChunkEntry], has_arcs: bool, config_file: Union[str, bool], include_lines: bool = False,
+    entries: Sequence[_ChunkEntry],
+    has_arcs: bool,
+    config_file: Union[str, bool],
+    include_lines: bool = False,
 ) -> List[Tuple[Any, ...]]:
     """Analizza un sottoinsieme di file sorgente su istanza Coverage in-memory."""
     if not entries:
@@ -201,7 +236,18 @@ def _analyze_cov_chunk(
         return [
             item
             for fname, rel_name, _data_seq in entries
-            if (item := _analyze_single_cov_entry(wcov, fname, rel_name, ignore_errors, NotPython, CoverageException, include_lines=include_lines)) is not None
+            if (
+                item := _analyze_single_cov_entry(
+                    wcov,
+                    fname,
+                    rel_name,
+                    ignore_errors,
+                    NotPython,
+                    CoverageException,
+                    include_lines=include_lines,
+                )
+            )
+            is not None
         ]
     finally:
         _close_cov_handles(wcov)
@@ -232,10 +278,14 @@ def _entry_file_size(entry: _ChunkEntry) -> int:
 def _collect_source_py_files(src_dir: Path) -> List[str]:
     if not src_dir.is_dir() or is_reparse_entry(src_dir):
         return []
-    return sorted(str(p) for p in src_dir.rglob("*.py") if p.is_file() and "__pycache__" not in p.parts)
+    return sorted(
+        str(p) for p in src_dir.rglob("*.py") if p.is_file() and "__pycache__" not in p.parts
+    )
 
 
-def _preparse_single_fr(cov: Any, fp: str, fr_map: Dict[str, Any], cov_exc: Any, not_py: Any) -> None:
+def _preparse_single_fr(
+    cov: Any, fp: str, fr_map: Dict[str, Any], cov_exc: Any, not_py: Any
+) -> None:
     try:
         fr = cov._get_file_reporter(fp)
         fr.lines()
@@ -248,7 +298,12 @@ def _preparse_single_fr(cov: Any, fp: str, fr_map: Dict[str, Any], cov_exc: Any,
 
 
 def _preparse_file_reporters(
-    cov: Any, py_files: Sequence[str], fr_map: Dict[str, Any], stop_ev: threading.Event, cov_exc: Any, not_py: Any,
+    cov: Any,
+    py_files: Sequence[str],
+    fr_map: Dict[str, Any],
+    stop_ev: threading.Event,
+    cov_exc: Any,
+    not_py: Any,
 ) -> None:
     for fp in py_files:
         if stop_ev.is_set():
@@ -257,7 +312,10 @@ def _preparse_file_reporters(
 
 
 def start_coverage_preparse(
-    mirror_dir: Path, cov_source: Optional[str] = None, *, parallel_threshold: int = 24,
+    mirror_dir: Path,
+    cov_source: Optional[str] = None,
+    *,
+    parallel_threshold: int = 24,
 ) -> Optional[Dict[str, Any]]:
     """Avvia in background il pre-parsing AST dei FileReporter coverage durante gli shard pytest."""
     mods = None if os.environ.get("NK_COV_COMBINE_SERIAL", "") == "1" else _load_coverage_modules()
@@ -270,18 +328,34 @@ def start_coverage_preparse(
         return None
     try:
         from coverage.exceptions import NotPython
-        cov = cov_mod.Coverage(data_file=None, config_file=_resolve_cov_config_file(mirror_dir), source=[str(src_dir)], branch=True)
+
+        cov = cov_mod.Coverage(
+            data_file=None,
+            config_file=_resolve_cov_config_file(mirror_dir),
+            source=[str(src_dir)],
+            branch=True,
+        )
         cov._init()
         cov.get_data()
     except (ImportError, OSError, ValueError, RuntimeError, cov_exc):
         return None
     fr_map: Dict[str, Any] = {}
     stop_ev = threading.Event()
-    thr = threading.Thread(target=_preparse_file_reporters, args=(cov, py_files, fr_map, stop_ev, cov_exc, NotPython), daemon=True)
+    thr = threading.Thread(
+        target=_preparse_file_reporters,
+        args=(cov, py_files, fr_map, stop_ev, cov_exc, NotPython),
+        daemon=True,
+    )
     thr.start()
     return {
-        "cov": cov, "fr_map": fr_map, "thread": thr, "stop_ev": stop_ev,
-        "mirror_dir": str(mirror_dir), "eff_source": eff_source, "analysis_from_fr": analysis_from_fr, "consumed": False,
+        "cov": cov,
+        "fr_map": fr_map,
+        "thread": thr,
+        "stop_ev": stop_ev,
+        "mirror_dir": str(mirror_dir),
+        "eff_source": eff_source,
+        "analysis_from_fr": analysis_from_fr,
+        "consumed": False,
     }
 
 
@@ -296,17 +370,32 @@ def close_coverage_preparse(handle: Optional[Dict[str, Any]]) -> None:
 
 
 def _analyze_with_preparsed(
-    cov: Any, fr_morfs: Sequence[Tuple[Any, Any]], fr_map: Mapping[str, Any], analysis_from_fr: Any,
+    cov: Any,
+    fr_morfs: Sequence[Tuple[Any, Any]],
+    fr_map: Mapping[str, Any],
+    analysis_from_fr: Any,
 ) -> Optional[List[Tuple[str, _NumTuple]]]:
     from coverage.exceptions import CoverageException, NotPython
 
-    data, precision, ignore_errors = cov.get_data(), int(cov.config.precision), bool(cov.config.ignore_errors)
+    data, precision, ignore_errors = (
+        cov.get_data(),
+        int(cov.config.precision),
+        bool(cov.config.ignore_errors),
+    )
     out: List[Tuple[str, _NumTuple]] = []
     for fr, _morf in fr_morfs:
         try:
             item = _analyze_single_cov_entry(
-                cov, fr.filename, fr.relative_filename(), ignore_errors, NotPython, CoverageException,
-                cached_fr=fr_map.get(os.path.normcase(fr.filename)), analysis_from_fr=analysis_from_fr, data=data, precision=precision,
+                cov,
+                fr.filename,
+                fr.relative_filename(),
+                ignore_errors,
+                NotPython,
+                CoverageException,
+                cached_fr=fr_map.get(os.path.normcase(fr.filename)),
+                analysis_from_fr=analysis_from_fr,
+                data=data,
+                precision=precision,
             )
         except TypeError:
             return None
@@ -315,7 +404,9 @@ def _analyze_with_preparsed(
     return out
 
 
-def _consume_matching_preparse(preparsed: Optional[Dict[str, Any]], mirror_dir: Path, eff_source: str) -> Optional[Dict[str, Any]]:
+def _consume_matching_preparse(
+    preparsed: Optional[Dict[str, Any]], mirror_dir: Path, eff_source: str
+) -> Optional[Dict[str, Any]]:
     if not isinstance(preparsed, dict) or preparsed.get("consumed"):
         return None
     if preparsed.get("mirror_dir") != str(mirror_dir) or preparsed.get("eff_source") != eff_source:
@@ -326,7 +417,10 @@ def _consume_matching_preparse(preparsed: Optional[Dict[str, Any]], mirror_dir: 
 
 
 def _run_chunked_analysis(
-    entries: List[_ChunkEntry], has_arcs: bool, cfg_arg: Union[str, bool], parallel_threshold: int,
+    entries: List[_ChunkEntry],
+    has_arcs: bool,
+    cfg_arg: Union[str, bool],
+    parallel_threshold: int,
     include_lines: bool = False,
 ) -> List[Tuple[Any, ...]]:
     if len(entries) < parallel_threshold or os.environ.get("NK_COV_COMBINE_SERIAL", "") == "1":
@@ -336,7 +430,9 @@ def _run_chunked_analysis(
     chunks = [ordered[i::n_w] for i in range(n_w)]
     out: List[Tuple[Any, ...]] = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=n_w) as pool:
-        for part_res in pool.map(_analyze_cov_chunk, chunks, [has_arcs] * n_w, [cfg_arg] * n_w, [include_lines] * n_w):
+        for part_res in pool.map(
+            _analyze_cov_chunk, chunks, [has_arcs] * n_w, [cfg_arg] * n_w, [include_lines] * n_w
+        ):
             out.extend(part_res)
     return out
 
@@ -348,29 +444,52 @@ def _load_coverage_modules() -> Optional[Tuple[Any, Any, Any, Any]]:
         from coverage import results as _cov_results
     except ImportError:
         return None
-    return cov_mod, CoverageException, _cov_results.Numbers, getattr(_cov_results, "analysis_from_file_reporter", None)
+    return (
+        cov_mod,
+        CoverageException,
+        _cov_results.Numbers,
+        getattr(_cov_results, "analysis_from_file_reporter", None),
+    )
 
 
 def _compute_analyzed_entries(
-    cov: Any, fr_morfs: Sequence[Tuple[Any, Any]], cfg_arg: Union[str, bool], parallel_threshold: int,
-    active_pre: Optional[Dict[str, Any]], include_lines: bool = False,
+    cov: Any,
+    fr_morfs: Sequence[Tuple[Any, Any]],
+    cfg_arg: Union[str, bool],
+    parallel_threshold: int,
+    active_pre: Optional[Dict[str, Any]],
+    include_lines: bool = False,
 ) -> List[Tuple[Any, ...]]:
     if active_pre is not None and not include_lines:
-        pre_res = _analyze_with_preparsed(cov, fr_morfs, active_pre["fr_map"], active_pre["analysis_from_fr"])
+        pre_res = _analyze_with_preparsed(
+            cov, fr_morfs, active_pre["fr_map"], active_pre["analysis_from_fr"]
+        )
         if pre_res is not None:
             return pre_res
     data = cov.get_data()
     has_arcs = bool(data.has_arcs())
     entries: List[_ChunkEntry] = [
-        (fr.filename, fr.relative_filename(), data.arcs(fr.filename) if has_arcs else data.lines(fr.filename))
+        (
+            fr.filename,
+            fr.relative_filename(),
+            data.arcs(fr.filename) if has_arcs else data.lines(fr.filename),
+        )
         for fr, _morf in fr_morfs
     ]
-    return _run_chunked_analysis(entries, has_arcs, cfg_arg, parallel_threshold, include_lines=include_lines)
+    return _run_chunked_analysis(
+        entries, has_arcs, cfg_arg, parallel_threshold, include_lines=include_lines
+    )
 
 
 def fast_combine_worker_coverage(
-    cov_parts_dir: Path, mirror_dir: Path, cov_json: Path, cov_source: Optional[str] = None,
-    *, parallel_threshold: int = 24, preparsed: Optional[Dict[str, Any]] = None, include_lines: bool = False,
+    cov_parts_dir: Path,
+    mirror_dir: Path,
+    cov_json: Path,
+    cov_source: Optional[str] = None,
+    *,
+    parallel_threshold: int = 24,
+    preparsed: Optional[Dict[str, Any]] = None,
+    include_lines: bool = False,
 ) -> bool:
     """Combina i file .coverage.w* in RAM, calcola le metriche in parallelo e scrive cov_json."""
     mods = _load_coverage_modules()
@@ -378,7 +497,11 @@ def fast_combine_worker_coverage(
         close_coverage_preparse(preparsed)
         return False
     cov_mod, cov_exc, nums_cls, _affr = mods
-    parts = sorted(p for p in cov_parts_dir.glob(".coverage.w*") if p.is_file()) if cov_parts_dir.is_dir() else []
+    parts = (
+        sorted(p for p in cov_parts_dir.glob(".coverage.w*") if p.is_file())
+        if cov_parts_dir.is_dir()
+        else []
+    )
     if not parts:
         close_coverage_preparse(preparsed)
         return False
@@ -388,21 +511,42 @@ def fast_combine_worker_coverage(
     cov: Any = active_pre["cov"] if active_pre is not None else None
     try:
         if cov is None:
-            cov = cov_mod.Coverage(data_file=None, config_file=cfg_arg, source=[str(mirror_dir / eff_source)], branch=True)
+            cov = cov_mod.Coverage(
+                data_file=None,
+                config_file=cfg_arg,
+                source=[str(mirror_dir / eff_source)],
+                branch=True,
+            )
         cov.combine(data_paths=[str(p) for p in parts], strict=False, keep=False)
         cov._prepare_data_for_reporting()
         fr_morfs = _filter_report_morfs(cov)
         if not fr_morfs:
             return False
         has_arcs = bool(cov.get_data().has_arcs())
-        analyzed = _compute_analyzed_entries(cov, fr_morfs, cfg_arg, parallel_threshold, active_pre, include_lines=include_lines)
+        analyzed = _compute_analyzed_entries(
+            cov, fr_morfs, cfg_arg, parallel_threshold, active_pre, include_lines=include_lines
+        )
         precision = int(cov.config.precision)
         if include_lines:
-            files_out = {row[0]: {"summary": _nums_to_summary(nums_cls(*row[1]), has_arcs), "executed_lines": row[2], "missing_lines": row[3]} for row in analyzed}
+            files_out = {
+                row[0]: {
+                    "summary": _nums_to_summary(nums_cls(*row[1]), has_arcs),
+                    "executed_lines": row[2],
+                    "missing_lines": row[3],
+                }
+                for row in analyzed
+            }
         else:
-            files_out = {row[0]: {"summary": _nums_to_summary(nums_cls(*row[1]), has_arcs)} for row in analyzed}
+            files_out = {
+                row[0]: {"summary": _nums_to_summary(nums_cls(*row[1]), has_arcs)}
+                for row in analyzed
+            }
         tot_nums = sum((nums_cls(*row[1]) for row in analyzed), nums_cls(precision=precision))
-        payload = {"meta": {"format": 3, "branch_coverage": has_arcs}, "files": files_out, "totals": _nums_to_summary(tot_nums, has_arcs)}
+        payload = {
+            "meta": {"format": 3, "branch_coverage": has_arcs},
+            "files": files_out,
+            "totals": _nums_to_summary(tot_nums, has_arcs),
+        }
         cov_json.parent.mkdir(parents=True, exist_ok=True)
         cov_json.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
         return cov_json.is_file()

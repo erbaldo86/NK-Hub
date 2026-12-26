@@ -1,5 +1,7 @@
 # [ROLE]: GT-14 probes compatibility facade, benchmark suite entrypoint, and bundle emitter.
-"""Sonde individuali GT-14 (AST, DAST con verify_holdout=True, Quality Baseline), cache sonde e bundle."""
+"""
+Sonde individuali GT-14 (AST, DAST con verify_holdout=True, Quality Baseline), cache sonde e bundle.
+"""
 
 from __future__ import annotations
 

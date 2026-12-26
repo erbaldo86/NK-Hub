@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Tokenizzazione lessicale shell/PowerShell (here-string @'/@\", backtick, bilanciamento), unwrap e quote guard per HookGateV2."""
+"""Tokenizzazione lessicale shell/PowerShell (here-string @'/@\", backtick, bilanciamento), unwrap e
+quote guard per HookGateV2.
+"""
 
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from _internal.nk_common import split_shell_segments
@@ -24,270 +25,102 @@ from _internal.nk_hook_gate.constants import (
     extract_ps_command_payload,
     extract_ps_positional_payload,  # noqa: F401
 )
+from _internal.nk_hook_gate.shell_backtick_parens import (  # noqa: F401
+    _DEPTH_DELTAS,
+    _apply_arg_depth,
+    _clean_wrapped_inner,
+    _deobfuscate_ps_backticks,
+    _deobfuscate_ps_backticks_pass,
+    _extract_balanced_parens,
+    _extract_leading_quoted,
+    _has_unquoted_ps_backtick_dual,
+    _has_unquoted_ps_backtick_obfuscation,
+    _has_unquoted_ps_backtick_pass,
+    _is_backtick_obf_char,
+    _skip_double_quoted_span,
+    _split_top_level_args,
+    _step_leading_quote_char,
+    _step_paren_quote,
+    _step_ps_backtick_plain,
+    _step_quoted_tok_char,
+    _step_top_arg_quote,
+    _strip_ps_comments_pass,
+)
 from _internal.nk_hook_gate.shell_ps_posix import (  # noqa: F401
-    _ANSIC_ESC_MAP, _HEX_CHARS, _OCT_CHARS, _POSIX_SH_C_VERBS, _POSIX_SH_LONG_VAL_FLAGS, _PS_COMMENT_PREV,
-    _advance_ps_nested_span, _advance_ps_single_q, _append_ps_scriptblocks, _consume_posix_ansic,
-    _consume_posix_quoted_seg, _consume_ps_fd_dup, _consume_ps_redir_leading_atom, _consume_ps_redir_target,
-    _decode_ansic_escape, _extract_posix_sh_c_payloads, _extract_posix_sh_c_wrapper, _flush_ps_pipe,
-    _flush_ps_stmt_sep, _here_string_end_idx, _is_ascii_digit, _is_dq_herestring_close, _is_posix_optname,
-    _norm_cmd_verb, _pop_sb_closer, _posix_opt_transitions, _posix_short_opt_c_mode,
-    _posix_short_opt_o_before_c, _posix_short_opt_transitions, _posix_tok_unq_payload,
-    _ps_backtick_line_cont_end, _ps_redir_op_end, _read_radix_digits, _record_maximal_span,
-    _scan_ps_scriptblock_pass, _skip_leading_meta_tokens, _skip_ps_code_atom, _skip_ps_comment,
-    _skip_ps_pipe_comment, _split_ps_statements_and_pipes, _step_posix_bfs_state, _step_ps_nested_dquote,
-    _step_ps_nested_paren, _step_ps_redir_bareword, _step_sb_code, _step_sb_delim, _step_sb_dquote,
-    _step_sb_herestring_iter, _step_single_q, _stmt_sep_len, _strip_ps_redirections, _unquote_posix_word,
+    _ANSIC_ESC_MAP,
+    _HEX_CHARS,
+    _OCT_CHARS,
+    _POSIX_SH_C_VERBS,
+    _POSIX_SH_LONG_VAL_FLAGS,
+    _PS_COMMENT_PREV,
+    _advance_ps_nested_span,
+    _advance_ps_single_q,
+    _append_ps_scriptblocks,
+    _consume_posix_ansic,
+    _consume_posix_quoted_seg,
+    _consume_ps_fd_dup,
+    _consume_ps_redir_leading_atom,
+    _consume_ps_redir_target,
+    _decode_ansic_escape,
+    _extract_posix_sh_c_payloads,
+    _extract_posix_sh_c_wrapper,
+    _flush_ps_pipe,
+    _flush_ps_stmt_sep,
+    _here_string_end_idx,
+    _is_ascii_digit,
+    _is_dq_herestring_close,
+    _is_posix_optname,
+    _norm_cmd_verb,
+    _pop_sb_closer,
+    _posix_opt_transitions,
+    _posix_short_opt_c_mode,
+    _posix_short_opt_o_before_c,
+    _posix_short_opt_transitions,
+    _posix_tok_unq_payload,
+    _ps_backtick_line_cont_end,
+    _ps_redir_op_end,
+    _read_radix_digits,
+    _record_maximal_span,
+    _scan_ps_scriptblock_pass,
+    _skip_leading_meta_tokens,
+    _skip_ps_code_atom,
+    _skip_ps_comment,
+    _skip_ps_pipe_comment,
+    _split_ps_statements_and_pipes,
+    _step_posix_bfs_state,
+    _step_ps_nested_dquote,
+    _step_ps_nested_paren,
+    _step_ps_redir_bareword,
+    _step_sb_code,
+    _step_sb_delim,
+    _step_sb_dquote,
+    _step_sb_herestring_iter,
+    _step_single_q,
+    _stmt_sep_len,
+    _strip_ps_redirections,
+    _unquote_posix_word,
 )
 
-_DEPTH_DELTAS = {"(": (1, 0, 0), ")": (-1, 0, 0), "[": (0, 1, 0), "]": (0, -1, 0), "{": (0, 0, 1), "}": (0, 0, -1)}
 _CMD_C_FLAGS = frozenset(("/c", "/k", "/r"))
 
 
-def _step_quoted_tok_char(seg: str, idx: int, n: int, in_q: str, unq: List[str]) -> Tuple[int, str]:
-    """Avanza di un passo dentro una stringa quotata durante la tokenizzazione shell."""
-    ch = seg[idx]
-    if in_q == '"' and ch == "\\" and idx + 1 < n and seg[idx + 1] in ('"', "\\"):
-        unq.append(seg[idx + 1])
-        return idx + 2, in_q
-    if in_q == '"' and ch == "`" and idx + 1 < n:
-        unq.append(seg[idx + 1])
-        return idx + 2, in_q
-    if in_q == "'" and ch == "'":
-        nxt, still = _step_single_q(seg, idx, n)
-        if still:
-            unq.append("'")
-        return nxt, ("'" if still else "")
-    if ch == in_q:
-        return idx + 1, ""
-    unq.append(ch)
-    return idx + 1, in_q
-
-
-def _skip_double_quoted_span(text: str, idx: int, n: int) -> Tuple[int, bool]:
-    """Avanza di un passo dentro una stringa double-quote restituendo (next_idx, still_in_double)."""
-    ch = text[idx]
-    if ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\"):
-        return idx + 2, True
-    if ch == "`" and idx + 1 < n:
-        return idx + 2, True
-    return idx + 1, (ch != '"')
-
-
-def _is_backtick_obf_char(text: str, idx: int, n: int) -> bool:
-    return text[idx] == "`" and idx + 1 < n and bool(re.match(r"[a-zA-Z0-9_./\\:-]", text[idx + 1]))
-
-
-def _has_unquoted_ps_backtick_pass(cmd_str: str, aggressive_hash: bool = False, *, skip_ps_comments: bool = False) -> bool:
-    """Esegue una singola passata di rilevamento backtick PS fuori da quote/here-string/commenti."""
-    in_single, in_double, idx, n = False, False, 0, len(cmd_str)
-    while idx < n:
-        ch = cmd_str[idx]
-        if in_single:
-            idx, in_single = _step_single_q(cmd_str, idx, n)
-        elif in_double:
-            idx, in_double = _skip_double_quoted_span(cmd_str, idx, n)
-        elif skip_ps_comments and (cmt_end := _skip_ps_comment(cmd_str, idx, n, aggressive_hash=aggressive_hash)) is not None:
-            idx = cmt_end
-        elif ch == "@" and (hs_end := _here_string_end_idx(cmd_str, idx, n, aggressive_hash=aggressive_hash)) is not None:
-            idx = hs_end
-        elif ch in ("'", '"'):
-            in_single, in_double, idx = (ch == "'"), (ch == '"'), idx + 1
-        elif _is_backtick_obf_char(cmd_str, idx, n):
-            return True
-        else:
-            idx += 1
-    return False
-
-
-def _has_unquoted_ps_backtick_dual(cmd_str: str) -> bool:
-    if "`" not in cmd_str:
-        return False
-    if _has_unquoted_ps_backtick_pass(cmd_str, False, skip_ps_comments=False):
-        return True
-    return "#" in cmd_str and any(_has_unquoted_ps_backtick_pass(cmd_str, agg, skip_ps_comments=True) for agg in (False, True))
-
-
-def _has_unquoted_ps_backtick_obfuscation(cmd_str: str) -> bool:
-    """Rileva backtick di offuscamento PowerShell fuori dalle stringhe quotate e commenti PS."""
-    return _has_unquoted_ps_backtick_dual(cmd_str)
-
-
-def _step_ps_backtick_plain(cmd_str: str, idx: int, n: int, out: List[str]) -> int:
-    if (lc_end := _ps_backtick_line_cont_end(cmd_str, idx, n)) is not None:
-        out.append(" ")
-        return lc_end
-    if _is_backtick_obf_char(cmd_str, idx, n):
-        return idx + 1
-    out.append(cmd_str[idx])
-    return idx + 1
-
-
-def _deobfuscate_ps_backticks_pass(cmd_str: str, *, skip_ps_comments: bool = True, aggressive_hash: bool = False) -> str:
-    """Rimuove i backtick di offuscamento PowerShell fuori da single-quote, here-string @' e commenti PS."""
-    if "`" not in cmd_str:
-        return cmd_str
-    out, in_single, idx, n = [], False, 0, len(cmd_str)
-    while idx < n:
-        ch = cmd_str[idx]
-        if in_single:
-            nxt, in_single = _step_single_q(cmd_str, idx, n)
-            out.append(cmd_str[idx:nxt])
-            idx = nxt
-            continue
-        if skip_ps_comments and (cmt_end := _skip_ps_pipe_comment(cmd_str, idx, n, aggressive_hash=aggressive_hash)) is not None:
-            out.append(cmd_str[idx:cmt_end])
-            idx = cmt_end
-            continue
-        if ch == "@" and (hs_end := _here_string_end_idx(cmd_str, idx, n, single_only=True)) is not None:
-            out.append(cmd_str[idx:hs_end])
-            idx = hs_end
-            continue
-        if ch == "'":
-            in_single = True
-            out.append(ch)
-            idx += 1
-            continue
-        idx = _step_ps_backtick_plain(cmd_str, idx, n, out)
-    return "".join(out)
-
-
-def _deobfuscate_ps_backticks(cmd_str: str) -> str:
-    """Rimuove i backtick di offuscamento PowerShell fuori dalle stringhe a singolo apice e here-string @'."""
-    return _deobfuscate_ps_backticks_pass(cmd_str, skip_ps_comments=True, aggressive_hash=False)
-
-
-def _step_leading_quote_char(text: str, idx: int, n: int, q: str) -> Tuple[int, bool]:
-    """Avanza di un passo in _extract_leading_quoted restituendo (next_idx, closed_here)."""
-    ch = text[idx]
-    if q == '"' and ((ch == "\\" and idx + 1 < n and text[idx + 1] in ('"', "\\")) or (ch == "`" and idx + 1 < n)):
-        return idx + 2, False
-    if q == "'" and ch == "'":
-        nxt, still = _step_single_q(text, idx, n)
-        return nxt, not still
-    return idx + 1, (ch == q)
-
-
-def _extract_leading_quoted(text: str) -> str:
-    """Estrae il payload dalla prima stringa quotata se seguita da fine o operatore shell."""
-    if len(text) < 2 or text[0] not in ('"', "'"):
-        return ""
-    q, idx, n = text[0], 1, len(text)
-    while idx < n:
-        nxt, closed = _step_leading_quote_char(text, idx, n, q)
-        if closed:
-            return text[1:idx].strip() if (nxt == n or text[nxt] in " \t&|;\n\r)") else ""
-        idx = nxt
-    return ""
-
-
-def _clean_wrapped_inner(raw: str) -> str:
-    """Normalizza il payload estratto da wrapper shell rimuovendo quote esterne, escape o graffe."""
-    inner = raw.strip()
-    if inner.startswith(('\\"', '`"')):
-        inner = inner.replace('\\"', '"').replace('`"', '"')
-    inner = _extract_leading_quoted(inner) or _strip_wrapping_quotes(inner)
-    if '\\"' in inner or '`"' in inner:
-        inner = inner.replace('\\"', '"').replace('`"', '"')
-    if inner.startswith("{") and inner.endswith("}"):
-        inner = inner[1:-1].strip()
-    return inner
-
-
-def _step_paren_quote(text: str, idx: int, n: int, quote_ch: str) -> Tuple[int, str]:
-    """Avanza di un passo dentro apici per _extract_balanced_parens."""
-    ch = text[idx]
-    if ch == "\\" and idx + 1 < n:
-        return idx + 2, quote_ch
-    return idx + 1, ("" if ch == quote_ch else quote_ch)
-
-
-def _extract_balanced_parens(text: str, open_paren_idx: int) -> Optional[Tuple[str, int]]:
-    """Estrae il contenuto tra parentesi bilanciate rispettando apici e sequenze di escape."""
-    if open_paren_idx >= len(text) or text[open_paren_idx] != "(":
-        return None
-    depth, in_q, idx, n = 1, "", open_paren_idx + 1, len(text)
-    while idx < n:
-        ch = text[idx]
-        if in_q:
-            idx, in_q = _step_paren_quote(text, idx, n, in_q)
-            continue
-        if ch in ("'", '"'):
-            in_q = ch
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[open_paren_idx + 1 : idx], idx + 1
-        idx += 1
-    return None
-
-
-def _step_top_arg_quote(inner: str, idx: int, n: int, in_q: str, curr: List[str]) -> Tuple[int, str]:
-    """Avanza di un passo dentro stringa quotata per _split_top_level_args."""
-    ch = inner[idx]
-    curr.append(ch)
-    if ch == "\\" and idx + 1 < n:
-        curr.append(inner[idx + 1])
-        return idx + 2, in_q
-    return idx + 1, ("" if ch == in_q else in_q)
-
-
-def _apply_arg_depth(ch: str, p_d: int, b_d: int, c_d: int) -> Tuple[int, int, int]:
-    """Aggiorna le profondita (), [], {} per un carattere non quotato."""
-    dp, db, dc = _DEPTH_DELTAS.get(ch, (0, 0, 0))
-    return max(0, p_d + dp), max(0, b_d + db), max(0, c_d + dc)
-
-
-def _split_top_level_args(inner: str) -> List[str]:
-    """Divide gli argomenti separati da virgola solo al livello zero di annidamento."""
-    args, curr = [], []
-    p_d = b_d = c_d = 0
-    in_q, idx, n = "", 0, len(inner)
-    while idx < n:
-        ch = inner[idx]
-        if in_q:
-            idx, in_q = _step_top_arg_quote(inner, idx, n, in_q, curr)
-            continue
-        if ch in ("'", '"'):
-            in_q = ch
-        elif ch == "," and p_d == 0 and b_d == 0 and c_d == 0:
-            args.append("".join(curr).strip())
-            curr, idx = [], idx + 1
-            continue
-        else:
-            p_d, b_d, c_d = _apply_arg_depth(ch, p_d, b_d, c_d)
-        curr.append(ch)
-        idx += 1
-    tail_arg = "".join(curr).strip()
-    if tail_arg or args:
-        args.append(tail_arg)
-    return args
-
-
 def _split_shell_segments_single(cmd_str: str, aggressive_hash: bool = False) -> List[str]:
-    consumer = (lambda t, i, n: _consume_here_string_raw(t, i, n, True)) if aggressive_hash else _consume_here_string_raw
-    return split_shell_segments(cmd_str, here_string_consumer=consumer, split_single_ampersand=True, ps_backtick_in_double=True)
+    consumer = (
+        (lambda t, i, n: _consume_here_string_raw(t, i, n, True))
+        if aggressive_hash
+        else _consume_here_string_raw
+    )
+    return split_shell_segments(
+        cmd_str,
+        here_string_consumer=consumer,
+        split_single_ampersand=True,
+        ps_backtick_in_double=True,
+    )
 
 
-def _strip_ps_comments_pass(text: str, aggressive_hash: bool = False) -> str:
-    """Rimuove i commenti PowerShell (# fino a newline e <# ... #>) fuori da quote/here-string in O(n)."""
-    out: List[str] = []
-    idx, n = 0, len(text)
-    while idx < n:
-        if (cmt_end := _skip_ps_pipe_comment(text, idx, n, aggressive_hash=aggressive_hash)) is not None:
-            out.append(" ")
-            idx = cmt_end
-        elif (atom_end := _skip_ps_code_atom(text, idx, n, aggressive_hash)) is not None:
-            out.append(text[idx:atom_end])
-            idx = atom_end
-        else:
-            out.append(text[idx])
-            idx += 1
-    return "".join(out)
-
-
-def _append_extra_segs(segs: List[str], seen: set[str], extra: List[str], *, require_balanced: bool = False) -> None:
+def _append_extra_segs(
+    segs: List[str], seen: set[str], extra: List[str], *, require_balanced: bool = False
+) -> None:
     for s in extra:
         if s not in seen and (not require_balanced or _tokenize_shell_tokens(s) is not None):
             seen.add(s)
@@ -303,21 +136,30 @@ def _split_shell_segments_dual(cmd_str: str) -> List[str]:
         _append_extra_segs(segs, seen, _split_shell_segments_single(cmd_str, True))
     no_cmt = _strip_ps_comments_pass(cmd_str, False)
     if no_cmt != cmd_str:
-        _append_extra_segs(segs, seen, _split_shell_segments_single(no_cmt, False), require_balanced=True)
+        _append_extra_segs(
+            segs, seen, _split_shell_segments_single(no_cmt, False), require_balanced=True
+        )
     no_cmt_agg = _strip_ps_comments_pass(cmd_str, True)
     if no_cmt_agg not in (cmd_str, no_cmt):
-        _append_extra_segs(segs, seen, _split_shell_segments_single(no_cmt_agg, False), require_balanced=True)
+        _append_extra_segs(
+            segs, seen, _split_shell_segments_single(no_cmt_agg, False), require_balanced=True
+        )
     return segs
 
 
 def _split_shell_segments(cmd_str: str) -> List[str]:
-    """Divide il comando su separatori shell non quotati (| || && ; newline &) preservando here-string e 2>&1."""
+    """
+    Divide il comando su separatori shell non quotati (| || && ; newline &) preservando here-string
+    e 2>&1.
+    """
     return _split_shell_segments_dual(cmd_str)
 
 
 def _hs_tok_close_idx(seg: str, hs: Tuple[int, str]) -> int:
     close_i = _find_here_string_close(seg, hs[0], hs[1])
-    if close_i == -1 or ("#" in seg and _find_here_string_close(seg, hs[0], hs[1], True) != close_i):
+    if close_i == -1 or (
+        "#" in seg and _find_here_string_close(seg, hs[0], hs[1], True) != close_i
+    ):
         return -1
     return close_i
 
@@ -349,8 +191,12 @@ def _consume_special_tok_atom(seg: str, idx: int, n: int, unq: List[str]) -> Tup
     return False, idx
 
 
-def _consume_single_shell_tok(seg: str, idx: int, n: int) -> Optional[Tuple[int, Tuple[str, str, bool]]]:
-    """Legge un singolo token shell rispettando quote e here-string, restituendo None su chiusura mancante."""
+def _consume_single_shell_tok(
+    seg: str, idx: int, n: int
+) -> Optional[Tuple[int, Tuple[str, str, bool]]]:
+    """Legge un singolo token shell rispettando quote e here-string, restituendo None su chiusura
+    mancante.
+    """
     start, unq, was_quoted, in_q = idx, [], False, ""
     while idx < n:
         ch = seg[idx]
@@ -447,7 +293,9 @@ def _tokenize_shell_tokens(seg: str) -> Optional[List[Tuple[str, str, bool]]]:
 
 
 def _extract_cmd_c_quote_aware(chunk: str) -> str:
-    """Estrae in modo quote-aware il payload dopo cmd /c|/k|/r evitando match falsi dentro argomenti quotati."""
+    """Estrae in modo quote-aware il payload dopo cmd /c|/k|/r evitando match falsi dentro argomenti
+    quotati.
+    """
     toks = _tokenize_shell_tokens(chunk)
     if not toks:
         return ""
@@ -488,7 +336,9 @@ def _short_env_split_pos(low_t: str) -> int:
     return -1
 
 
-def _join_env_split_payload(raw_inner: str, toks: List[Tuple[str, str, bool]], rest_idx: int) -> str:
+def _join_env_split_payload(
+    raw_inner: str, toks: List[Tuple[str, str, bool]], rest_idx: int
+) -> str:
     inner = _clean_wrapped_inner(raw_inner.rstrip(")}"))
     rest = " ".join(t[0] for t in toks[rest_idx:]).strip()
     return f"{inner} {rest}".strip() if rest else inner
@@ -509,8 +359,12 @@ def _resolve_split_inline_raw(is_long: bool, s_pos: int, low_t: str, unq_t: str)
     return None
 
 
-def _extract_env_split_string(toks: List[Tuple[str, str, bool]], j: int, low_t: str, unq_t: str) -> Optional[str]:
-    """Estrae il payload interno di env -S/-iS/--s/--split/--split-string mantenendo argomenti residui."""
+def _extract_env_split_string(
+    toks: List[Tuple[str, str, bool]], j: int, low_t: str, unq_t: str
+) -> Optional[str]:
+    """
+    Estrae il payload interno di env -S/-iS/--s/--split/--split-string mantenendo argomenti residui.
+    """
     is_long, s_pos = _resolve_split_kind(low_t)
     if not is_long and s_pos == -1:
         return None
@@ -559,7 +413,9 @@ def _extract_env_wrapper(toks: Optional[List[Tuple[str, str, bool]]]) -> str:
     return " ".join(t[0] for t in toks[j:]).strip() if j < n else ""
 
 
-def _append_ps_positional(toks: Optional[List[Tuple[str, str, bool]]], text: str, found: List[str]) -> None:
+def _append_ps_positional(
+    toks: Optional[List[Tuple[str, str, bool]]], text: str, found: List[str]
+) -> None:
     """Aggiunge il payload posizionale o multi-argomento PowerShell se non duplicato."""
     pos_raw, is_multi = extract_ps_command_payload(toks, _norm_cmd_verb) if toks else ("", False)
     pos_inner = pos_raw if is_multi else _clean_wrapped_inner(pos_raw)
@@ -592,7 +448,9 @@ def _unwrap_single_view(view: str, orig_text: str, found: List[str]) -> None:
 
 
 def _unwrap_shell_once(text: str) -> List[str]:
-    """Estrae un livello di comandi annidati da powershell -c, cmd /c, env, bash/sh -c o &/%/. {...}."""
+    """
+    Estrae un livello di comandi annidati da powershell -c, cmd /c, env, bash/sh -c o &/%/. {...}.
+    """
     found: List[str] = []
     deobf = _deobfuscate_ps_backticks(text)
     _unwrap_single_view(deobf, text, found)
@@ -606,7 +464,9 @@ def _unwrap_shell_once(text: str) -> List[str]:
 
 
 def _unwrap_shell_subcommands_ex(cmd_str: str, max_depth: int = 4) -> Tuple[List[str], bool]:
-    """Estrae comandi annidati fino a max_depth segnalando depth_exceeded se l'espansione continua."""
+    """
+    Estrae comandi annidati fino a max_depth segnalando depth_exceeded se l'espansione continua.
+    """
     subcommands: List[str] = []
     seen = {cmd_str}
     frontier = [cmd_str]
@@ -626,7 +486,10 @@ def _unwrap_shell_subcommands_ex(cmd_str: str, max_depth: int = 4) -> Tuple[List
 
 
 def _unwrap_shell_subcommands(cmd_str: str) -> List[str]:
-    """Estrae ricorsivamente (fino a 4 livelli) comandi annidati powershell -c, cmd /c, env, bash/sh e & {...}."""
+    """
+    Estrae ricorsivamente (fino a 4 livelli) comandi annidati powershell -c, cmd /c, env, bash/sh e
+    & {...}.
+    """
     subcommands, _ = _unwrap_shell_subcommands_ex(cmd_str, max_depth=4)
     return subcommands
 
@@ -637,7 +500,12 @@ def is_safe_ps_env_assignment_seg(seg: str) -> bool:
     if not m or (m.group(1) or m.group(2) or "").upper() not in _SAFE_PS_ENV_ALLOWLIST:
         return False
     rhs = m.group(3).strip()
-    if not rhs or any(ch in rhs for ch in ("`", ";", "|", "&", "<", ">", "\n", "\r")) or "$(" in rhs or "${" in rhs:
+    if (
+        not rhs
+        or any(ch in rhs for ch in ("`", ";", "|", "&", "<", ">", "\n", "\r"))
+        or "$(" in rhs
+        or "${" in rhs
+    ):
         return False
     if _PS_SIMPLE_LIT_RE.fullmatch(rhs):
         return True
@@ -646,10 +514,25 @@ def is_safe_ps_env_assignment_seg(seg: str) -> bool:
 
 
 def _malformed_quotes_denial() -> Dict[str, Any]:
-    return {"decision": "deny", "reason_code": "MALFORMED_SHELL_QUOTES", "reason": "Malformed/unbalanced shell quotes are blocked fail-closed."}
+    return {
+        "decision": "deny",
+        "reason_code": "MALFORMED_SHELL_QUOTES",
+        "reason": "Malformed/unbalanced shell quotes are blocked fail-closed.",
+    }
 
 
 def check_unbalanced_quotes_fail_closed(cmd_deobf: str) -> Optional[Dict[str, Any]]:
     """Blocca fail-closed quote shell non bilanciate sui segmenti top-level di cmd_deobf."""
-    segs = (_split_shell_segments(cmd_deobf) or [cmd_deobf]) if (cmd_deobf and cmd_deobf.strip()) else ()
-    return next((_malformed_quotes_denial() for s in segs if s.strip() and _tokenize_shell_tokens(s) is None), None)
+    segs = (
+        (_split_shell_segments(cmd_deobf) or [cmd_deobf])
+        if (cmd_deobf and cmd_deobf.strip())
+        else ()
+    )
+    return next(
+        (
+            _malformed_quotes_denial()
+            for s in segs
+            if s.strip() and _tokenize_shell_tokens(s) is None
+        ),
+        None,
+    )

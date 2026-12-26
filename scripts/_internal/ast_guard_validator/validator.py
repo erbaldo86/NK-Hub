@@ -1,4 +1,4 @@
-"""Classe canonica ASTGuardValidator e helper di verifica classi, firme, cache AST e JSON atomico."""
+"""Classe canonica ASTGuardValidator e helper per classi, firme, cache AST e JSON atomico."""
 
 from __future__ import annotations
 
@@ -64,8 +64,7 @@ def _is_public_or_protected(short_name: str, full_key: str) -> bool:
         return True
     is_dunder = short_name.startswith("__") and short_name.endswith("__")
     is_protected = (
-        short_name in PROTECTED_SECURITY_ANCHORS
-        or full_key in PROTECTED_SECURITY_ANCHORS
+        short_name in PROTECTED_SECURITY_ANCHORS or full_key in PROTECTED_SECURITY_ANCHORS
     )
     return is_dunder or is_protected
 
@@ -74,11 +73,18 @@ def _is_pytest_test_module(target_file: str) -> bool:
     """True per moduli test_*.py o *_test.py collocati sotto tests/."""
     parts = [p for p in str(target_file or "").replace("\\", "/").lower().split("/") if p]
     base = parts[-1] if parts else ""
-    return "tests" in parts[:-1] and base.endswith(".py") and (base.startswith("test_") or base.endswith("_test.py"))
+    return (
+        "tests" in parts[:-1]
+        and base.endswith(".py")
+        and (base.startswith("test_") or base.endswith("_test.py"))
+    )
 
 
 def _should_skip_signature_check(
-    name: str, short_name: str, allowed_mutations: Set[str], target_file: str,
+    name: str,
+    short_name: str,
+    allowed_mutations: Set[str],
+    target_file: str,
 ) -> bool:
     """Esenta simboli autorizzati, privati non protetti e funzioni/classi test_* in tests/."""
     if name in allowed_mutations or short_name in allowed_mutations:
@@ -169,7 +175,10 @@ def _check_sig_pos_args(
             GuardViolation(
                 violation_type=ViolationType.SIGNATURE_MUTATION,
                 symbol_name=name,
-                message=f"Positional arguments changed for '{name}'. Expected {pre_sig.pos_args}, got {post_sig.pos_args}",
+                message=(
+                    f"Positional arguments changed for '{name}'. "
+                    f"Expected {pre_sig.pos_args}, got {post_sig.pos_args}"
+                ),
             )
         )
     elif pre_sig.defaults_count != post_sig.defaults_count:
@@ -177,7 +186,10 @@ def _check_sig_pos_args(
             GuardViolation(
                 violation_type=ViolationType.SIGNATURE_MUTATION,
                 symbol_name=name,
-                message=f"Default parameter count changed for '{name}'. Expected {pre_sig.defaults_count}, got {post_sig.defaults_count}",
+                message=(
+                    f"Default parameter count changed for '{name}'. "
+                    f"Expected {pre_sig.defaults_count}, got {post_sig.defaults_count}"
+                ),
             )
         )
 
@@ -204,7 +216,10 @@ def _check_sig_kw_args(
             GuardViolation(
                 violation_type=ViolationType.SIGNATURE_MUTATION,
                 symbol_name=name,
-                message=f"Keyword-only arguments changed for '{name}'. Expected {pre_sig.kwonly_args}, got {post_sig.kwonly_args}",
+                message=(
+                    f"Keyword-only arguments changed for '{name}'. "
+                    f"Expected {pre_sig.kwonly_args}, got {post_sig.kwonly_args}"
+                ),
             )
         )
     if pre_sig.kwarg != post_sig.kwarg:
@@ -212,7 +227,10 @@ def _check_sig_kw_args(
             GuardViolation(
                 violation_type=ViolationType.SIGNATURE_MUTATION,
                 symbol_name=name,
-                message=f"Variadic keyword (**kwargs) changed for '{name}'. Expected {pre_sig.kwarg!r}, got {post_sig.kwarg!r}",
+                message=(
+                    f"Variadic keyword (**kwargs) changed for '{name}'. "
+                    f"Expected {pre_sig.kwarg!r}, got {post_sig.kwarg!r}"
+                ),
             )
         )
 
@@ -230,19 +248,23 @@ def _check_sig_annotations(
                 GuardViolation(
                     violation_type=ViolationType.TYPE_MISMATCH,
                     symbol_name=f"{name}:{arg_name}",
-                    message=f"Type annotation for parameter '{arg_name}' altered in '{name}'. Expected '{pre_ann}', got '{post_ann}'",
+                    message=(
+                        f"Type annotation for parameter '{arg_name}' altered in '{name}'. "
+                        f"Expected '{pre_ann}', got '{post_ann}'"
+                    ),
                 )
             )
-    if (
-        pre_sig.return_annotation is not None
-        and _normalize_type_annotation(pre_sig.return_annotation)
-        != _normalize_type_annotation(post_sig.return_annotation)
-    ):
+    if pre_sig.return_annotation is not None and _normalize_type_annotation(
+        pre_sig.return_annotation
+    ) != _normalize_type_annotation(post_sig.return_annotation):
         violations.append(
             GuardViolation(
                 violation_type=ViolationType.TYPE_MISMATCH,
                 symbol_name=f"{name}:return",
-                message=f"Return type annotation altered for '{name}'. Expected '{pre_sig.return_annotation}', got '{post_sig.return_annotation}'",
+                message=(
+                    f"Return type annotation altered for '{name}'. "
+                    f"Expected '{pre_sig.return_annotation}', got '{post_sig.return_annotation}'"
+                ),
             )
         )
 
@@ -263,7 +285,10 @@ def verify_signatures_impl(
                 GuardViolation(
                     violation_type=ViolationType.UNAUTHORIZED_DELETION,
                     symbol_name=name,
-                    message=f"Function/Method '{name}' was deleted without explicit authorization in allowed_mutations.",
+                    message=(
+                        f"Function/Method '{name}' was deleted without explicit "
+                        "authorization in allowed_mutations."
+                    ),
                 )
             )
             continue
@@ -274,7 +299,10 @@ def verify_signatures_impl(
                 GuardViolation(
                     violation_type=ViolationType.SIGNATURE_MUTATION,
                     symbol_name=name,
-                    message=f"Async modifier altered for '{name}'. Pre: is_async={pre_sig.is_async}, Post: is_async={post_sig.is_async}",
+                    message=(
+                        f"Async modifier altered for '{name}'. "
+                        f"Pre: is_async={pre_sig.is_async}, Post: is_async={post_sig.is_async}"
+                    ),
                 )
             )
         if pre_sig.posonly_args != post_sig.posonly_args:
@@ -282,7 +310,10 @@ def verify_signatures_impl(
                 GuardViolation(
                     violation_type=ViolationType.SIGNATURE_MUTATION,
                     symbol_name=name,
-                    message=f"Positional-only arguments changed for '{name}'. Expected {pre_sig.posonly_args}, got {post_sig.posonly_args}",
+                    message=(
+                        f"Positional-only arguments changed for '{name}'. "
+                        f"Expected {pre_sig.posonly_args}, got {post_sig.posonly_args}"
+                    ),
                 )
             )
         _check_sig_pos_args(name, pre_sig, post_sig, violations)
@@ -291,17 +322,18 @@ def verify_signatures_impl(
                 GuardViolation(
                     violation_type=ViolationType.SIGNATURE_MUTATION,
                     symbol_name=name,
-                    message=f"Variadic positional (*args) changed for '{name}'. Expected {pre_sig.vararg!r}, got {post_sig.vararg!r}",
+                    message=(
+                        f"Variadic positional (*args) changed for '{name}'. "
+                        f"Expected {pre_sig.vararg!r}, got {post_sig.vararg!r}"
+                    ),
                 )
             )
         _check_sig_kw_args(name, pre_sig, post_sig, violations)
         _check_sig_annotations(name, pre_sig, post_sig, violations)
 
 
-def _resolve_production_counterpart(
-    py_file: Path, workspace_root: Path
-) -> Optional[Path]:
-    """Individua il file di produzione corrispondente se py_file risiede in .staging/[lanes/<id>/]."""
+def _resolve_production_counterpart(py_file: Path, workspace_root: Path) -> Optional[Path]:
+    """Individua il file di produzione corrispondente se py_file risiede in .staging/."""
     resolved = py_file.resolve()
     idx, rel_parts, _lane = strip_staging_rel_parts(resolved.parts)
     if idx >= 0 and rel_parts:
@@ -310,11 +342,7 @@ def _resolve_production_counterpart(
         if prod_cand.exists() and prod_cand.is_file() and prod_cand != resolved:
             return prod_cand
         fallback_cand = workspace_root.joinpath(*rel_parts)
-        if (
-            fallback_cand.exists()
-            and fallback_cand.is_file()
-            and fallback_cand != resolved
-        ):
+        if fallback_cand.exists() and fallback_cand.is_file() and fallback_cand != resolved:
             return fallback_cand
     return None
 
@@ -378,9 +406,7 @@ class ASTGuardValidator:
                 s.strip() for s in allowed_mutations.split(",") if s.strip()
             }
         elif allowed_mutations is not None:
-            self.allowed_mutations = {
-                str(s).strip() for s in allowed_mutations if str(s).strip()
-            }
+            self.allowed_mutations = {str(s).strip() for s in allowed_mutations if str(s).strip()}
         else:
             self.allowed_mutations = set()
 
@@ -392,9 +418,7 @@ class ASTGuardValidator:
         return validate_pydantic_catalog_records(records, model_cls)
 
     @classmethod
-    def _syntax_error_violation(
-        cls, se: Optional[Exception], stage_label: str
-    ) -> GuardViolation:
+    def _syntax_error_violation(cls, se: Optional[Exception], stage_label: str) -> GuardViolation:
         err = se if se is not None else SyntaxError("parse failure")
         return GuardViolation(
             violation_type=ViolationType.SYNTAX_ERROR,
@@ -524,8 +548,7 @@ class ASTGuardValidator:
         return ValidationReport(
             is_valid=is_valid,
             pre_symbol_count=len(pre_collector.signatures) + len(pre_collector.classes),
-            post_symbol_count=len(post_collector.signatures)
-            + len(post_collector.classes),
+            post_symbol_count=len(post_collector.signatures) + len(post_collector.classes),
             violations=violations,
             metrics={
                 "diff_line_count": diff_line_count,

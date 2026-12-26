@@ -31,7 +31,13 @@ def test_c060_shared_base_nvme_worker_pool_budget(tmp_path: Path) -> None:
     (ws / "tests" / "test_mini_mod.py").write_text(
         "from scripts.mini_mod import classify\n"
         "def test_classify_all() -> None:\n"
-        "    assert (classify(3, True), classify(3, False), classify(-3, False), classify(0, True)) == (5, 0, -5, 0)\n",
+        "    got = (\n"
+        "        classify(3, True),\n"
+        "        classify(3, False),\n"
+        "        classify(-3, False),\n"
+        "        classify(0, True),\n"
+        "    )\n"
+        "    assert got == (5, 0, -5, 0)\n",
         encoding="utf-8",
     )
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pacchetto interno, costanti, modelli Pydantic, mutex Win32, BM25, Signed Feature Hashing e RRF."""
+"""Pacchetto interno: costanti, modelli Pydantic, mutex Win32, BM25, Signed Feature Hashing, RRF."""
 
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ _workspace_root = (
     if _scripts_dir.parent.name == ".staging"
     else (
         _scripts_dir.parent.parent.parent.parent
-        if _scripts_dir.parent.parent.name == "lanes" and _scripts_dir.parent.parent.parent.name == ".staging"
+        if _scripts_dir.parent.parent.name == "lanes"
+        and _scripts_dir.parent.parent.parent.name == ".staging"
         else _scripts_dir.parent
     )
 )
@@ -106,11 +107,19 @@ def _sync_facade_attr(attr_name: str, value: Any) -> None:
 def _import_win32_2pc_pair() -> Tuple[Any, Any]:
     """Importa Win32NamedMutex e win32_atomic_replace dai moduli 2PC disponibili."""
     try:
-        from win32_2pc_engine import Win32NamedMutex as mod_mutex, win32_atomic_replace as mod_replace
+        from win32_2pc_engine import (
+            Win32NamedMutex as mod_mutex,
+            win32_atomic_replace as mod_replace,
+        )
+
         return mod_mutex, mod_replace
     except ImportError:
         try:
-            from scripts.win32_2pc_engine import Win32NamedMutex as mod_mutex, win32_atomic_replace as mod_replace
+            from scripts.win32_2pc_engine import (
+                Win32NamedMutex as mod_mutex,
+                win32_atomic_replace as mod_replace,
+            )
+
             return mod_mutex, mod_replace
         except ImportError:
             return None, None
@@ -118,7 +127,8 @@ def _import_win32_2pc_pair() -> Tuple[Any, Any]:
 
 def _is_staged_scripts_dir(scripts_dir: Path) -> bool:
     return scripts_dir.parent.name == ".staging" or (
-        scripts_dir.parent.parent.name == "lanes" and scripts_dir.parent.parent.parent.name == ".staging"
+        scripts_dir.parent.parent.name == "lanes"
+        and scripts_dir.parent.parent.parent.name == ".staging"
     )
 
 
@@ -128,6 +138,7 @@ def _sync_staging_internal_paths(scripts_dir: Path) -> None:
     if not _is_staged_scripts_dir(scripts_dir) or not stg_int_root.is_dir():
         return
     import importlib as _il
+
     int_pkg = _il.import_module("_internal")
     if hasattr(int_pkg, "__path__") and str(stg_int_root) not in int_pkg.__path__:
         int_pkg.__path__.insert(0, str(stg_int_root))
@@ -145,9 +156,10 @@ def _sync_staging_internal_paths(scripts_dir: Path) -> None:
 def _ensure_win32_2pc_loaded() -> None:
     """Carica pigramente win32_2pc_engine preservando eventuali override a None."""
     global _Win32NamedMutex, _win32_2pc_atomic_replace
-    if _facade_attr("_Win32NamedMutex", _Win32NamedMutex) is not _UNSET and _facade_attr(
-        "_win32_2pc_atomic_replace", _win32_2pc_atomic_replace
-    ) is not _UNSET:
+    if (
+        _facade_attr("_Win32NamedMutex", _Win32NamedMutex) is not _UNSET
+        and _facade_attr("_win32_2pc_atomic_replace", _win32_2pc_atomic_replace) is not _UNSET
+    ):
         return
     with _MEMORY_THREAD_LOCK:
         cur_mx = _facade_attr("_Win32NamedMutex", _Win32NamedMutex)
@@ -312,10 +324,30 @@ class Tier1DomainState(BaseModel):
     total_tokens: int = Field(default=0)
 
 
-_LEXICAL_STOPWORDS: frozenset[str] = frozenset({
-    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
-    "con", "per", "che", "del", "una", "uno", "gli", "dei", "nel", "sul",
-})
+_LEXICAL_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "are",
+        "was",
+        "were",
+        "con",
+        "per",
+        "che",
+        "del",
+        "una",
+        "uno",
+        "gli",
+        "dei",
+        "nel",
+        "sul",
+    }
+)
 _POLARITY_NEGATIVE_TOKENS: frozenset[str] = frozenset(
     {"mai", "never", "non", "not", "vietato", "vietata", "forbid", "forbidden"}
 )
@@ -497,7 +529,9 @@ class HybridRRFSearchEngine:
             if bm25_scores[idx] <= 0.0 and dense_scores[idx] <= 0.0:
                 continue
             r_bm25, r_vec = bm25_rank_map[idx], dense_rank_map[idx]
-            score_rrf = (bm25_weight / (self.k_rrf + r_bm25)) + (vector_weight / (self.k_rrf + r_vec))
+            score_rrf = (bm25_weight / (self.k_rrf + r_bm25)) + (
+                vector_weight / (self.k_rrf + r_vec)
+            )
             rrf_scores.append((ep, score_rrf))
         rrf_scores.sort(key=lambda item: item[1], reverse=True)
         return rrf_scores[:top_k]

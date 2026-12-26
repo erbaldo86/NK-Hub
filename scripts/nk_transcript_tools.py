@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Strumenti forensi per transcript, FSM evidenze, STE100 SSOT e prompt linter di NK Hub Generation 1.0.0-Generation.
+Strumenti forensi per transcript, FSM evidenze, STE100 SSOT e prompt linter di
+NK Hub Generation 1.0.0-Generation.
 Modulo: scripts/nk_transcript_tools.py.
 @domain_id: DOM-04
 """
@@ -16,7 +17,15 @@ from typing import Any, Dict, List, Optional, Sequence
 _SD = os.path.dirname(os.path.realpath(__file__))
 _PD = os.path.dirname(_SD)
 _GD = os.path.dirname(_PD)
-_PROD_SD = os.path.join(_GD, "scripts") if os.path.basename(_PD) == ".staging" else (os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts") if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging" else _SD)
+_PROD_SD = (
+    os.path.join(_GD, "scripts")
+    if os.path.basename(_PD) == ".staging"
+    else (
+        os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts")
+        if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging"
+        else _SD
+    )
+)
 if _PROD_SD not in sys.path and os.path.isdir(_PROD_SD):
     sys.path.insert(0, _PROD_SD)
 
@@ -25,18 +34,34 @@ from _boot import boot_facade  # noqa: E402
 boot_facade(__file__, pkg="nk_transcript_tools")
 from _internal.nk_common import make_lazy_getattr  # noqa: E402
 
-from _internal.nk_transcript_tools import (  # noqa: E402
-    check_evidence, extract_command_exit_code, is_read_file_output,
-    lint_ears_requirements, lint_prompt_text,
+from _internal.nk_transcript_tools import (  # noqa: E402, F401
+    check_evidence,
+    extract_command_exit_code,
+    is_read_file_output,
+    lint_ears_requirements,
+    lint_prompt_text,
 )
-from _internal.nk_transcript_tools.locate_and_compliance import (  # noqa: E402
-    analyze_compliance, count_transcript_steps, discover_active_main_transcript,
-    is_subagent_transcript_file, load_transcript_records, locate_transcript, parse_transcript_events,
+from _internal.nk_transcript_tools.locate_and_compliance import (  # noqa: E402, F401
+    analyze_compliance,
+    count_transcript_steps,
+    discover_active_main_transcript,
+    is_subagent_transcript_file,
+    load_transcript_records,
+    locate_transcript,
+    parse_transcript_events,
 )
-from _internal.nk_transcript_tools.oracle_and_grounding import (  # noqa: E402
-    classify_transcript_record, clean_tool_path, clean_tool_str, extract_tool_args, extract_tool_name,
-    handle_oracle_lock, handle_report_conflict, is_user_turn_record, validate_intent_brief_id,
-    verify_report_grounding, verify_ste100_compliance,
+from _internal.nk_transcript_tools.oracle_and_grounding import (  # noqa: E402, F401
+    classify_transcript_record,
+    clean_tool_path,
+    clean_tool_str,
+    extract_tool_args,
+    extract_tool_name,
+    handle_oracle_lock,
+    handle_report_conflict,
+    is_user_turn_record,
+    validate_intent_brief_id,
+    verify_report_grounding,
+    verify_ste100_compliance,
 )
 
 _INIT = "_internal.nk_transcript_tools"

@@ -1,5 +1,7 @@
 # [ROLE]: HMAC-SHA256 NVMe session grant store facade (issue, verify, consume, revoke, host renew).
-"""Archivio HMAC-SHA256 su NVMe locale per grant Tier B/All/AutoExt, record L0 e latch Z2 differito (pure stdlib -S)."""
+"""Archivio HMAC-SHA256 su NVMe locale per grant Tier B/All/AutoExt, record L0 e latch Z2 differito
+(pure stdlib -S).
+"""
 
 from __future__ import annotations
 
@@ -505,7 +507,9 @@ def maybe_issue_host_session_grant(
     extra_scopes: Optional[Sequence[str]] = None,
     allow_expired_reissue: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Emette o aggiorna SessionAuthGrantV1 sotto mutex senza promuovere grant scaduti o esauriti."""
+    """Emette o aggiorna SessionAuthGrantV1 sotto mutex senza promuovere grant
+    scaduti o esauriti.
+    """
     invalid_in = (
         not repo_root
         or not conv_id

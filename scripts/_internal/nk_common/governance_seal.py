@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""SSOT pure-stdlib per manifest gov-manifest-v2, sigillo off-repo EX-06 gov-seal-v1 e sibling TCB allowlist."""
+"""SSOT pure-stdlib per manifest gov-manifest-v2, sigillo off-repo EX-06 gov-seal-v1 e sibling TCB
+allowlist.
+"""
 
 from __future__ import annotations
 
@@ -87,7 +89,9 @@ def _has_reparse_chain(path: Path) -> bool:
 
 
 def _os_temp_roots() -> Tuple[Path, ...]:
-    """Risolve le radici TEMP dell'OS (SHGetFolderPathW / /tmp) senza fidarsi di env o mock di conftest."""
+    """Risolve le radici TEMP dell'OS (SHGetFolderPathW / /tmp) senza fidarsi di env o mock di
+    conftest.
+    """
     if sys.platform == "win32":
         try:
             import ctypes
@@ -144,7 +148,9 @@ def resolve_temp_only_env_override(
 
 
 def resolve_ex06_hub_root(repo_root: Optional[Union[str, Path]] = None) -> Path:
-    """Risolve la directory EX-06 nk_hub; NK_TEST_EX06_ROOT e ammesso solo sotto tempdir per repo in tempdir."""
+    """Risolve la directory EX-06 nk_hub; NK_TEST_EX06_ROOT e ammesso solo sotto tempdir per repo in
+    tempdir.
+    """
     if raw_env := os.environ.get("NK_TEST_EX06_ROOT", "").strip():
         cand = Path(raw_env).expanduser()
         if not _is_strictly_inside_tempdir(cand):
@@ -162,7 +168,9 @@ def resolve_governance_hmac_key_path(
     *,
     repo_root: Optional[Union[str, Path]] = None,
 ) -> Path:
-    """Risolve il percorso della chiave HMAC governance EX-06 senza env override di percorso chiave."""
+    """Risolve il percorso della chiave HMAC governance EX-06 senza env
+    override di percorso chiave.
+    """
     if key_path is not None and str(key_path).strip():
         cand = Path(str(key_path).strip()).expanduser()
     else:
@@ -177,7 +185,9 @@ def ensure_governance_lock_hmac_key(
     *,
     repo_root: Optional[Union[str, Path]] = None,
 ) -> Path:
-    """Crea o verifica la chiave HMAC governance EX-06 sotto Named Mutex e chmod 0o700/0o600 POSIX."""
+    """Crea o verifica la chiave HMAC governance EX-06 sotto Named Mutex e
+    chmod 0o700/0o600 POSIX.
+    """
     resolved = resolve_governance_hmac_key_path(key_path, repo_root=repo_root)
     with FailClosedNamedMutex(GOV_LOCK_KEY_MUTEX, wait_ms=5000):
         ensure_ex06_dir_permissions(resolved.parent)
@@ -214,7 +224,9 @@ def resolve_governance_seal_path(
 
 
 def has_forbidden_inline_hmac(data: Mapping[str, Any]) -> bool:
-    """True se governance_lock.json contiene campi HMAC/require inline vietati in gov-manifest-v2."""
+    """True se governance_lock.json contiene campi HMAC/require inline vietati
+    in gov-manifest-v2.
+    """
     return any(k in data for k in FORBIDDEN_INLINE_HMAC_KEYS)
 
 
@@ -358,7 +370,9 @@ def verify_governance_lock_seal(
     ex06_root: Optional[Union[str, Path]] = None,
     require_seal: bool = True,
 ) -> Tuple[bool, str]:
-    """Verifica gov-manifest-v2 + sigillo off-repo EX-06 gov-seal-v1; fail-closed su inline HMAC o assenza."""
+    """Verifica gov-manifest-v2 + sigillo off-repo EX-06 gov-seal-v1; fail-closed su inline HMAC o
+    assenza.
+    """
     if has_forbidden_inline_hmac(manifest_data):
         return False, "forbidden_inline_hmac_in_manifest"
     if not require_seal:
@@ -419,7 +433,9 @@ def load_verified_governance_lock_files(
     key_path: Optional[Union[str, Path]] = None,
     ex06_root: Optional[Union[str, Path]] = None,
 ) -> Tuple[bool, str, Optional[Dict[str, str]]]:
-    """Verifica in sola stdlib schema, reparse, combined_sha256 e sigillo EX-06 di governance_lock.json."""
+    """Verifica in sola stdlib schema, reparse, combined_sha256 e sigillo EX-06 di
+    governance_lock.json.
+    """
     try:
         res_repo = Path(repo_root).resolve()
     except OSError as exc:

@@ -12,37 +12,82 @@ from _internal.ast_guard_validator.sast_expr_eval import (
 )
 
 _BANNED_INDIRECT_CALLABLES: Set[str] = {
-    "eval", "exec", "compile", "__import__",
-    "builtins.eval", "builtins.exec", "builtins.compile", "builtins.__import__",
-    "__builtins__.eval", "__builtins__.exec", "__builtins__.compile", "__builtins__.__import__",
-    "os.system", "os.popen", "nt.system", "nt.popen", "posix.system", "posix.popen",
-    "pty.spawn", "asyncio.create_subprocess_shell",
-    "pickle.loads", "pickle.load", "_pickle.loads", "_pickle.load",
-    "marshal.loads", "marshal.load",
-    "yaml.load", "yaml.load_all", "yaml.full_load", "yaml.full_load_all",
-    "yaml.unsafe_load", "yaml.unsafe_load_all",
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "builtins.eval",
+    "builtins.exec",
+    "builtins.compile",
+    "builtins.__import__",
+    "__builtins__.eval",
+    "__builtins__.exec",
+    "__builtins__.compile",
+    "__builtins__.__import__",
+    "os.system",
+    "os.popen",
+    "nt.system",
+    "nt.popen",
+    "posix.system",
+    "posix.popen",
+    "pty.spawn",
+    "asyncio.create_subprocess_shell",
+    "pickle.loads",
+    "pickle.load",
+    "_pickle.loads",
+    "_pickle.load",
+    "marshal.loads",
+    "marshal.load",
+    "yaml.load",
+    "yaml.load_all",
+    "yaml.full_load",
+    "yaml.full_load_all",
+    "yaml.unsafe_load",
+    "yaml.unsafe_load_all",
 }
 _GETATTR_RESOLVED_SYMS: Tuple[str, ...] = (
-    "getattr", "builtins.getattr", "__builtins__.getattr",
-    "__getattribute__", "builtins.__getattribute__", "__builtins__.__getattribute__",
-    "object.__getattribute__", "type.__getattribute__",
+    "getattr",
+    "builtins.getattr",
+    "__builtins__.getattr",
+    "__getattribute__",
+    "builtins.__getattribute__",
+    "__builtins__.__getattribute__",
+    "object.__getattribute__",
+    "type.__getattribute__",
 )
 _EVAL_EXEC_RESOLVED_SYMS: Tuple[str, ...] = (
-    "eval", "exec", "compile",
-    "builtins.eval", "builtins.exec", "builtins.compile",
-    "__builtins__.eval", "__builtins__.exec", "__builtins__.compile",
+    "eval",
+    "exec",
+    "compile",
+    "builtins.eval",
+    "builtins.exec",
+    "builtins.compile",
+    "__builtins__.eval",
+    "__builtins__.exec",
+    "__builtins__.compile",
 )
 _DESER_RESOLVED_SYMS: Tuple[str, ...] = (
-    "pickle.loads", "pickle.load",
-    "_pickle.loads", "_pickle.load",
-    "marshal.loads", "marshal.load",
+    "pickle.loads",
+    "pickle.load",
+    "_pickle.loads",
+    "_pickle.load",
+    "marshal.loads",
+    "marshal.load",
 )
 _OPEN_RESOLVED_SYMS: Tuple[str, ...] = ("open", "builtins.open", "__builtins__.open", "io.open")
 _OS_PATH_FS_SYMS: Tuple[str, ...] = (
-    "os.path.join", "posixpath.join", "ntpath.join", "os.makedirs", "os.mkdir",
+    "os.path.join",
+    "posixpath.join",
+    "ntpath.join",
+    "os.makedirs",
+    "os.mkdir",
 )
 _STACK_GAMING_SYMS: Tuple[str, ...] = (
-    "currentframe", "_getframe", "inspect.currentframe", "inspect.stack", "sys._getframe",
+    "currentframe",
+    "_getframe",
+    "inspect.currentframe",
+    "inspect.stack",
+    "sys._getframe",
 )
 
 
@@ -76,13 +121,17 @@ def _check_import_mod_arg(checker: Any, node: ast.Call, arg_node: ast.AST) -> bo
     """Verifica un singolo argomento di importlib.import_module; True se emessa violazione."""
     if checker._has_reverse_slice_expr(arg_node):
         checker._emit_sast(
-            "importlib.import_module", node, "Unsafe reverse-slice obfuscation in 'importlib.import_module()' detected."
+            "importlib.import_module",
+            node,
+            "Unsafe reverse-slice obfuscation in 'importlib.import_module()' detected.",
         )
         return True
     mod_arg = checker._eval_const_str_expr(arg_node)
     if mod_arg and mod_arg.strip().split(".")[0] in _sast_consts().DANGEROUS_MODULES | {"sys"}:
         checker._emit_sast(
-            "importlib.import_module", node, f"Unsafe dynamic import 'importlib.import_module({mod_arg!r})' detected."
+            "importlib.import_module",
+            node,
+            f"Unsafe dynamic import 'importlib.import_module({mod_arg!r})' detected.",
         )
         return True
     return False
@@ -105,25 +154,34 @@ def _check_subprocess_cmd_keywords(checker: Any, symbol: str, node: ast.Call) ->
     ]
     for cand in _expand_arg_nodes(cmd_nodes):
         if checker._has_reverse_slice_expr(cand):
-            checker._emit_sast(symbol, node, f"Unsafe reverse-slice obfuscation in '{symbol}()' detected.")
+            checker._emit_sast(
+                symbol, node, f"Unsafe reverse-slice obfuscation in '{symbol}()' detected."
+            )
             return
         if checker._has_traversal_in_node(cand):
-            checker._emit_sast(symbol, node, f"Unsafe constant '..' path traversal in '{symbol}()' detected.")
+            checker._emit_sast(
+                symbol, node, f"Unsafe constant '..' path traversal in '{symbol}()' detected."
+            )
             return
         hit = checker._find_literal_env_token_in_node(cand)
         if hit:
             checker._emit_sast(
                 symbol,
                 node,
-                f"[RULE-NO-LITERAL-ENV-PATH] Unexpanded literal env path '{hit}' passed to '{symbol}()'; use tempfile.gettempdir() or os.environ.get().",
+                (
+                    f"[RULE-NO-LITERAL-ENV-PATH] Unexpanded literal env path '{hit}' "
+                    f"passed to '{symbol}()'; use tempfile.gettempdir() or os.environ.get()."
+                ),
             )
             return
 
 
 def _is_sanctioned_platform_runner_shell(checker: Any, shell_val: ast.AST) -> bool:
-    """Consente esclusivamente shell=effective_shell nel wrapper sicuro scripts/platform_runner.py."""
+    """Consente solo shell=effective_shell nel wrapper sicuro scripts/platform_runner.py."""
     norm_t = str(getattr(checker, "target_file", "") or "").replace("\\", "/").lower()
-    is_runner = norm_t == "scripts/platform_runner.py" or norm_t.endswith("/scripts/platform_runner.py")
+    is_runner = norm_t == "scripts/platform_runner.py" or norm_t.endswith(
+        "/scripts/platform_runner.py"
+    )
     return bool(is_runner and isinstance(shell_val, ast.Name) and shell_val.id == "effective_shell")
 
 
@@ -133,11 +191,17 @@ def _check_shell_arg(
     """Blocca shell=True o shell=var non staticamente falsy nei wrapper subprocess."""
     if checker._is_truthy_constant_expr(shell_val):
         kind = "positional shell" if is_positional else "shell"
-        checker._emit_sast(symbol, node, f"Unsafe truthy {kind} parameter in '{symbol}(..., shell=...)' detected.")
-        return True
-    if not is_falsy_constant_expr(checker, shell_val) and not _is_sanctioned_platform_runner_shell(checker, shell_val):
         checker._emit_sast(
-            symbol, node, f"Unsafe dynamic shell variable/expression in '{symbol}(..., shell=...)' detected."
+            symbol, node, f"Unsafe truthy {kind} parameter in '{symbol}(..., shell=...)' detected."
+        )
+        return True
+    if not is_falsy_constant_expr(checker, shell_val) and not _is_sanctioned_platform_runner_shell(
+        checker, shell_val
+    ):
+        checker._emit_sast(
+            symbol,
+            node,
+            f"Unsafe dynamic shell variable/expression in '{symbol}(..., shell=...)' detected.",
         )
         return True
     return False
@@ -149,15 +213,21 @@ def check_subprocess_call(checker: Any, symbol: str, attr: str, node: ast.Call) 
         checker._emit_sast(symbol, node, f"Unsafe implicit shell execution '{symbol}()' detected.")
         return
     if any(isinstance(a, ast.Starred) for a in node.args):
-        checker._emit_sast(symbol, node, f"Unsafe starred *args unpacking in '{symbol}()' detected.")
+        checker._emit_sast(
+            symbol, node, f"Unsafe starred *args unpacking in '{symbol}()' detected."
+        )
         return
     for kw in node.keywords:
         if kw.arg is None:
-            checker._emit_sast(symbol, node, f"Unsafe arbitrary **kwargs unpacking in '{symbol}()' detected.")
+            checker._emit_sast(
+                symbol, node, f"Unsafe arbitrary **kwargs unpacking in '{symbol}()' detected."
+            )
             return
         if kw.arg == "shell" and _check_shell_arg(checker, symbol, node, kw.value):
             return
-    if len(node.args) >= 9 and _check_shell_arg(checker, symbol, node, node.args[8], is_positional=True):
+    if len(node.args) >= 9 and _check_shell_arg(
+        checker, symbol, node, node.args[8], is_positional=True
+    ):
         return
     _check_subprocess_cmd_keywords(checker, symbol, node)
 
@@ -176,23 +246,34 @@ def _is_safe_yaml_loader(checker: Any, loader_node: Optional[ast.AST]) -> bool:
     loader_tail = loader_sym.split(".")[-1] if loader_sym else ""
     if loader_tail in ("SafeLoader", "CSafeLoader"):
         return True
-    return isinstance(loader_node, ast.Attribute) and loader_node.attr in ("SafeLoader", "CSafeLoader")
+    return isinstance(loader_node, ast.Attribute) and loader_node.attr in (
+        "SafeLoader",
+        "CSafeLoader",
+    )
 
 
 def check_yaml_call(checker: Any, attr: str, node: ast.Call) -> None:
     """Impone SafeLoader o CSafeLoader nelle chiamate PyYAML."""
     if attr in ("unsafe_load", "unsafe_load_all", "full_load", "full_load_all"):
-        checker._emit_sast(f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' deserialization detected.")
+        checker._emit_sast(
+            f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' deserialization detected."
+        )
         return
-    if attr in ("load", "load_all") and not _is_safe_yaml_loader(checker, _find_yaml_loader_node(node)):
-        checker._emit_sast(f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' without SafeLoader detected.")
+    if attr in ("load", "load_all") and not _is_safe_yaml_loader(
+        checker, _find_yaml_loader_node(node)
+    ):
+        checker._emit_sast(
+            f"yaml.{attr}", node, f"Unsafe 'yaml.{attr}()' without SafeLoader detected."
+        )
 
 
 def check_path_traversal_args(checker: Any, symbol: str, node: ast.Call) -> None:
     """Blocca argomenti costanti (posizionali o keyword) con segmento '..' in API filesystem."""
     for arg in _iter_call_arg_nodes(node):
         if checker._has_traversal_in_node(arg):
-            checker._emit_sast(symbol, node, f"Unsafe constant '..' path traversal in '{symbol}()' detected.")
+            checker._emit_sast(
+                symbol, node, f"Unsafe constant '..' path traversal in '{symbol}()' detected."
+            )
             return
 
 
@@ -204,13 +285,24 @@ def check_literal_env_path_args(checker: Any, symbol: str, node: ast.Call) -> No
             checker._emit_sast(
                 symbol,
                 node,
-                f"[RULE-NO-LITERAL-ENV-PATH] Unexpanded literal env path '{hit}' passed to '{symbol}()'; use tempfile.gettempdir() or os.environ.get().",
+                (
+                    f"[RULE-NO-LITERAL-ENV-PATH] Unexpanded literal env path '{hit}' "
+                    f"passed to '{symbol}()'; use tempfile.gettempdir() or os.environ.get()."
+                ),
             )
             return
 
 
 _DANGER_ATTR_MOD_ROOTS = (
-    "os", "nt", "posix", "pty", "subprocess", "builtins", "__builtins__", "pickle", "marshal",
+    "os",
+    "nt",
+    "posix",
+    "pty",
+    "subprocess",
+    "builtins",
+    "__builtins__",
+    "pickle",
+    "marshal",
 )
 
 
@@ -221,7 +313,11 @@ def _is_unsafe_dyn_attr_target(
         return True
     if target_root not in _DANGER_ATTR_MOD_ROOTS:
         return False
-    return attr_arg is None or attr_arg in sc.DANGEROUS_LOOKUP_SYMS or attr_arg.startswith(("exec", "spawn"))
+    return (
+        attr_arg is None
+        or attr_arg in sc.DANGEROUS_LOOKUP_SYMS
+        or attr_arg.startswith(("exec", "spawn"))
+    )
 
 
 def _check_dyn_attr_gaming(
@@ -234,7 +330,9 @@ def _check_dyn_attr_gaming(
     if not (is_inspect or is_sys):
         return False
     rule = "SAST-GAMING-D01" if attr_arg == "modules" else "SAST-GAMING-D02"
-    checker._emit_gaming_violation(rule, node, f"Prohibited {api_name} introspection '{target_root}.{attr_arg}' detected.")
+    checker._emit_gaming_violation(
+        rule, node, f"Prohibited {api_name} introspection '{target_root}.{attr_arg}' detected."
+    )
     return True
 
 
@@ -249,24 +347,36 @@ def check_dynamic_attr_access(
     target_sym = checker._resolve_symbol_expr(target_arg) or ""
     target_root = target_sym.split(".")[0] if target_sym else ""
     if target_root == "ctypes" and attr_arg == "windll":
-        checker._emit_sast("ctypes.windll", node, f"Unsafe dynamic {api_name} access to 'ctypes.windll' detected.")
+        checker._emit_sast(
+            "ctypes.windll", node, f"Unsafe dynamic {api_name} access to 'ctypes.windll' detected."
+        )
         return False
     if _is_unsafe_dyn_attr_target(sc, target_root, attr_arg, has_rev, is_ns_target):
-        checker._emit_sast(api_name, node, f"Unsafe dynamic {api_name} access '{attr_arg or '<dynamic>'}' detected.")
+        checker._emit_sast(
+            api_name,
+            node,
+            f"Unsafe dynamic {api_name} access '{attr_arg or '<dynamic>'}' detected.",
+        )
         return False
     return _check_dyn_attr_gaming(checker, node, target_root, attr_arg, api_name)
 
 
 def _check_dunder_import_call(checker: Any, node: ast.Call) -> None:
     """Verifica argomenti posizionali e keyword name= di __import__()."""
-    cand_nodes: List[ast.AST] = list(node.args[:1]) + [kw.value for kw in node.keywords if kw.arg == "name"]
+    cand_nodes: List[ast.AST] = list(node.args[:1]) + [
+        kw.value for kw in node.keywords if kw.arg == "name"
+    ]
     for arg_node in cand_nodes:
         if checker._has_reverse_slice_expr(arg_node):
-            checker._emit_sast("__import__", node, "Unsafe reverse-slice obfuscation in '__import__()' detected.")
+            checker._emit_sast(
+                "__import__", node, "Unsafe reverse-slice obfuscation in '__import__()' detected."
+            )
             return
         mod_arg = checker._eval_const_str_expr(arg_node)
         if mod_arg and mod_arg.split(".")[0] in _sast_consts().DANGEROUS_MODULES | {"sys"}:
-            checker._emit_sast("__import__", node, f"Unsafe dynamic import '__import__({mod_arg!r})' detected.")
+            checker._emit_sast(
+                "__import__", node, f"Unsafe dynamic import '__import__({mod_arg!r})' detected."
+            )
             return
 
 
@@ -296,7 +406,12 @@ def _check_single_sql_arg(checker: Any, attr: str, node: ast.Call, sql_node: ast
         taint_kind = resolve_tainted_sql_name(checker, sql_node.id)
         if taint_kind:
             checker._emit_sast(
-                attr, node, f"Unsafe 1-hop tainted SQL variable '{sql_node.id}' ({taint_kind}) in '.{attr}()' detected."
+                attr,
+                node,
+                (
+                    f"Unsafe 1-hop tainted SQL variable '{sql_node.id}' ({taint_kind}) "
+                    f"in '.{attr}()' detected."
+                ),
             )
             return True
     return False
@@ -318,14 +433,14 @@ def _is_banned_indirect_callable(resolved_sym: str) -> bool:
         return True
     if "." in resolved_sym:
         mod, attr = resolved_sym.rsplit(".", 1)
-        if mod == "subprocess" or (mod in ("os", "nt", "posix") and attr.startswith(("exec", "spawn"))):
+        if mod == "subprocess" or (
+            mod in ("os", "nt", "posix") and attr.startswith(("exec", "spawn"))
+        ):
             return True
     return False
 
 
-def _check_methodcaller_attrgetter_call(
-    checker: Any, node: ast.Call, resolved: str
-) -> None:
+def _check_methodcaller_attrgetter_call(checker: Any, node: ast.Call, resolved: str) -> None:
     """Verifica attrgetter e methodcaller rispetto a lookup pericolosi o offuscati."""
     sc = _sast_consts()
     is_mc = resolved in ("methodcaller", "operator.methodcaller")
@@ -364,9 +479,7 @@ def _find_banned_indirect_target(checker: Any, node: ast.Call) -> Optional[str]:
     return None
 
 
-def _check_indirect_callable_call(
-    checker: Any, node: ast.Call, resolved: str
-) -> None:
+def _check_indirect_callable_call(checker: Any, node: ast.Call, resolved: str) -> None:
     """Verifica passaggi indiretti di sink vietati tramite map() o partial()."""
     target_cb = _find_banned_indirect_target(checker, node)
     if target_cb:
@@ -392,14 +505,17 @@ def _emit_eval_exec_compile_if_active(
 def _check_resolved_meta_or_import(
     checker: Any, node: ast.Call, func: ast.expr, resolved: str
 ) -> Tuple[bool, bool]:
-    """Gestisce eval/exec/compile, import dinamici, attrgetter/methodcaller, map/partial, getattr."""
+    """Verifica eval/exec/compile, import dinamici, attrgetter/methodcaller, map/partial/getattr."""
     matched = True
     handled_gaming = False
     if resolved in _EVAL_EXEC_RESOLVED_SYMS:
         _emit_eval_exec_compile_if_active(checker, node, func, resolved)
     elif resolved in ("import_module", "importlib.import_module"):
         checker._check_import_module_call(node)
-    elif resolved in ("attrgetter", "operator.attrgetter", "methodcaller", "operator.methodcaller") and node.args:
+    elif (
+        resolved in ("attrgetter", "operator.attrgetter", "methodcaller", "operator.methodcaller")
+        and node.args
+    ):
         _check_methodcaller_attrgetter_call(checker, node, resolved)
     elif resolved in ("map", "builtins.map", "partial", "functools.partial"):
         _check_indirect_callable_call(checker, node, resolved)
@@ -431,7 +547,9 @@ def _check_resolved_mock_or_fs(
     """Gestisce simboli Zero-Mock e API filesystem (open, pathlib, os.path.join/mkdir)."""
     if _is_mock_resolved_sym(resolved, sc):
         sym_mock = func.id if isinstance(func, ast.Name) else resolved
-        checker._emit_sast(sym_mock, node, f"Zero-Mock violation: '{resolved}()' instantiation/patch detected.")
+        checker._emit_sast(
+            sym_mock, node, f"Zero-Mock violation: '{resolved}()' instantiation/patch detected."
+        )
         return True, True
     if resolved in _OPEN_RESOLVED_SYMS:
         open_sym = "io.open" if resolved == "io.open" else "open"
@@ -453,7 +571,9 @@ def _check_resolved_mock_or_fs(
 def _check_resolved_exec_or_subproc(checker: Any, node: ast.Call, resolved: str, sc: Any) -> None:
     """Gestisce esecuzione OS/PTY/subprocess, deserializzazione pickle/marshal e yaml."""
     if resolved == "pty.spawn":
-        checker._emit_sast("pty.spawn", node, "Unsafe PTY command execution 'pty.spawn()' detected.")
+        checker._emit_sast(
+            "pty.spawn", node, "Unsafe PTY command execution 'pty.spawn()' detected."
+        )
     elif resolved == "asyncio.create_subprocess_shell":
         checker._emit_sast(
             "asyncio.create_subprocess_shell",
@@ -463,7 +583,9 @@ def _check_resolved_exec_or_subproc(checker: Any, node: ast.Call, resolved: str,
     elif "." in resolved and resolved.rsplit(".", 1)[0] in ("os", "nt", "posix"):
         os_attr = resolved.rsplit(".", 1)[1]
         if os_attr in ("system", "popen") or os_attr.startswith(("exec", "spawn")):
-            checker._emit_sast(resolved, node, f"Unsafe OS command execution '{resolved}()' detected.")
+            checker._emit_sast(
+                resolved, node, f"Unsafe OS command execution '{resolved}()' detected."
+            )
     elif resolved in _DESER_RESOLVED_SYMS:
         checker._emit_sast(resolved, node, f"Unsafe deserialization '{resolved}()' detected.")
     elif resolved.startswith("subprocess."):
@@ -506,7 +628,11 @@ def check_call_resolved(
 
 
 def _maybe_check_attr_getattribute(
-    checker: Any, node: ast.Call, func: ast.Attribute, val: ast.AST, handled_gaming: bool,
+    checker: Any,
+    node: ast.Call,
+    func: ast.Attribute,
+    val: ast.AST,
+    handled_gaming: bool,
 ) -> bool:
     if func.attr != "__getattribute__" or not node.args or handled_gaming:
         return handled_gaming
@@ -522,7 +648,10 @@ def _check_attr_sys_modules_lookup(
         checker._emit_sast(
             f"sys.modules.{attr}",
             node,
-            f"Unsafe dynamic module lookup 'sys.modules.{attr}({k_str or '<reversed>'!r})' detected.",
+            (
+                f"Unsafe dynamic module lookup "
+                f"'sys.modules.{attr}({k_str or '<reversed>'!r})' detected."
+            ),
         )
         return False
     if not checker.is_test_file and k_str == "pytest":
@@ -547,7 +676,9 @@ def _check_attr_dict_lookup(checker: Any, node: ast.Call, val: ast.AST, attr: st
         )
     elif has_rev and k_str in sc.DANGEROUS_LOOKUP_SYMS:
         checker._emit_sast(
-            f"reverse_lookup.{attr}", node, f"Unsafe reverse-slice lookup '.{attr}({k_str!r})' detected."
+            f"reverse_lookup.{attr}",
+            node,
+            f"Unsafe reverse-slice lookup '.{attr}({k_str!r})' detected.",
         )
     return False
 
@@ -561,11 +692,17 @@ def _check_attr_gaming(checker: Any, node: ast.Call, val: ast.AST, attr: str, sc
         and val.attr == "modules"
     )
     if is_pytest_sniff:
-        checker._emit_gaming_violation("SAST-GAMING-D01", node, "sys.modules.get('pytest') sniffing detected.")
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D01", node, "sys.modules.get('pytest') sniffing detected."
+        )
     elif attr in ("currentframe", "_getframe"):
-        checker._emit_gaming_violation("SAST-GAMING-D02", node, f"Prohibited stack introspection '.{attr}()' detected.")
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D02", node, f"Prohibited stack introspection '.{attr}()' detected."
+        )
     elif attr == sc.TOK_FIXTURE_FN:
-        checker._emit_gaming_violation("SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '.{attr}()' detected.")
+        checker._emit_gaming_violation(
+            "SAST-GAMING-D03", node, f"Prohibited sandbox fixture call '.{attr}()' detected."
+        )
 
 
 def check_call_attribute(
@@ -595,7 +732,13 @@ def check_call_attribute(
 _check_dynamic_attr_access = check_dynamic_attr_access
 
 __all__ = [
-    "check_call_attribute", "check_call_resolved", "check_dynamic_attr_access",
-    "check_import_module_call", "check_literal_env_path_args", "check_path_traversal_args",
-    "check_subprocess_call", "check_yaml_call", "_check_dynamic_attr_access",
+    "check_call_attribute",
+    "check_call_resolved",
+    "check_dynamic_attr_access",
+    "check_import_module_call",
+    "check_literal_env_path_args",
+    "check_path_traversal_args",
+    "check_subprocess_call",
+    "check_yaml_call",
+    "_check_dynamic_attr_access",
 ]

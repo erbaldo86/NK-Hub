@@ -1,5 +1,7 @@
 # [ROLE]: NVMe lane ownership registry with off-path claim secret and HMAC persistence.
-"""Registro NVMe ownership delle lane con Claim Secret >=128-bit off-path e I/O HMAC (pure stdlib)."""
+"""Registro NVMe ownership delle lane con Claim Secret >=128-bit off-path e
+I/O HMAC (pure stdlib).
+"""
 
 from __future__ import annotations
 
@@ -413,7 +415,9 @@ def refresh_owner_lanes_lease(
     lease_ttl_sec: float = _DEFAULT_LEASE_TTL_SEC,
     clock_fn: Optional[Callable[[], float]] = None,
 ) -> int:
-    """Estende lease_expires_at su tutte le lane attive di owner_cid o parent_cid preservando child_cids."""
+    """Estende lease_expires_at su tutte le lane attive di owner_cid o parent_cid preservando
+    child_cids.
+    """
     if not is_valid_owner_cid(owner_cid):
         raise ValueError(f"owner_cid non valido o default_* vietato: {owner_cid!r}")
     clean_owner, ttl = owner_cid.strip(), _validate_lease_ttl(lease_ttl_sec)

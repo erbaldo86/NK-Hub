@@ -84,20 +84,37 @@ class Win32NamedMutex:
             self.handle, _ = held_map[self.name]
             held_map[self.name] = (self.handle, held_map[self.name][1] + 1)
             self.acquired, self.abandoned, self.abandoned_recovered = True, False, False
-            self._owning_thread_id, self._reentry_depth, self._last_wait_result = current_thread, 1, _consts.WAIT_OBJECT_0
+            self._owning_thread_id, self._reentry_depth, self._last_wait_result = (
+                current_thread,
+                1,
+                _consts.WAIT_OBJECT_0,
+            )
             return
         try:
             lock_file = prepare_posix_lock_path(self.name)
         except OSError as exc:
             raise Win32LockError(str(exc)) from exc
         fd = os.open(lock_file, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        deadline = None if self.timeout_ms == _consts.INFINITE else (time.monotonic() + max(0.0, float(self.timeout_ms)) / 1000.0)
+        deadline = (
+            None
+            if self.timeout_ms == _consts.INFINITE
+            else (time.monotonic() + max(0.0, float(self.timeout_ms)) / 1000.0)
+        )
         while True:
             try:
                 fcntl_mod.flock(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
                 held_map[self.name] = (fd, 1)
-                self.handle, self.acquired, self.abandoned, self.abandoned_recovered = fd, True, False, False
-                self._owning_thread_id, self._reentry_depth, self._last_wait_result = current_thread, 1, _consts.WAIT_OBJECT_0
+                self.handle, self.acquired, self.abandoned, self.abandoned_recovered = (
+                    fd,
+                    True,
+                    False,
+                    False,
+                )
+                self._owning_thread_id, self._reentry_depth, self._last_wait_result = (
+                    current_thread,
+                    1,
+                    _consts.WAIT_OBJECT_0,
+                )
                 return
             except (BlockingIOError, OSError):
                 if deadline is not None and time.monotonic() >= deadline:
@@ -105,7 +122,9 @@ class Win32NamedMutex:
                         os.close(fd)
                     except OSError:
                         pass
-                    raise Win32LockTimeoutError(f"Timed out after {self.timeout_ms}ms waiting for mutex '{self.name}'")
+                    raise Win32LockTimeoutError(
+                        f"Timed out after {self.timeout_ms}ms waiting for mutex '{self.name}'"
+                    )
                 time.sleep(0.005)
 
     def acquire(self) -> None:
@@ -115,7 +134,10 @@ class Win32NamedMutex:
         if self.acquired:
             curr_tid = threading.get_ident() if k32 is None else k32.GetCurrentThreadId()
             if self._owning_thread_id is not None and self._owning_thread_id != curr_tid:
-                raise Win32LockError(f"Named Mutex thread affinity violation: owned by {self._owning_thread_id}, requested by {curr_tid}.")
+                raise Win32LockError(
+                    f"Named Mutex thread affinity violation: owned by "
+                    f"{self._owning_thread_id}, requested by {curr_tid}."
+                )
             self._reentry_depth += 1
             return
         if k32 is None:
@@ -126,7 +148,11 @@ class Win32NamedMutex:
         _clear_win32_last_error()
         handle = k32.CreateMutexW(None, False, self.name)
         err = _consts._get_win32_last_error()
-        if not handle or handle == _consts.INVALID_HANDLE_VALUE or not is_win32_handle_valid(handle):
+        if (
+            not handle
+            or handle == _consts.INVALID_HANDLE_VALUE
+            or not is_win32_handle_valid(handle)
+        ):
             raise Win32LockError(f"Failed to create/open mutex '{self.name}'. Win32 Error: {err}")
         self.handle = handle
         _clear_win32_last_error()
@@ -134,16 +160,25 @@ class Win32NamedMutex:
         self._last_wait_result = wait_res
         if wait_res in (_consts.WAIT_OBJECT_0, _consts.WAIT_ABANDONED_0):
             is_abandoned = wait_res == _consts.WAIT_ABANDONED_0
-            self.acquired, self.abandoned, self.abandoned_recovered = True, is_abandoned, is_abandoned
+            self.acquired, self.abandoned, self.abandoned_recovered = (
+                True,
+                is_abandoned,
+                is_abandoned,
+            )
             self._owning_thread_id, self._reentry_depth = current_thread, 1
             register_held_mutex(self.name)
         elif wait_res == _consts.WAIT_TIMEOUT:
             self._cleanup_handle()
-            raise Win32LockTimeoutError(f"Timed out after {self.timeout_ms}ms waiting for mutex '{self.name}'")
+            raise Win32LockTimeoutError(
+                f"Timed out after {self.timeout_ms}ms waiting for mutex '{self.name}'"
+            )
         else:
             last_err = _consts._get_win32_last_error()
             self._cleanup_handle()
-            raise Win32LockError(f"WaitForSingleObject failed on mutex '{self.name}' with code {wait_res}. Win32 Error: {last_err}")
+            raise Win32LockError(
+                f"WaitForSingleObject failed on mutex '{self.name}' with code {wait_res}. "
+                f"Win32 Error: {last_err}"
+            )
 
     def _release_posix(self) -> None:
         fcntl_mod, current_thread = _consts._fcntl, threading.get_ident()
@@ -155,7 +190,10 @@ class Win32NamedMutex:
             self.handle = None
             return
         if self._owning_thread_id is not None and self._owning_thread_id != current_thread:
-            raise Win32LockError(f"Named Mutex thread affinity violation: acquired by thread {self._owning_thread_id} but released by thread {current_thread}.")
+            raise Win32LockError(
+                f"Named Mutex thread affinity violation: acquired by thread "
+                f"{self._owning_thread_id} but released by thread {current_thread}."
+            )
         if self._reentry_depth > 1:
             self._reentry_depth -= 1
             return
@@ -176,7 +214,12 @@ class Win32NamedMutex:
                 except OSError:
                     pass
         finally:
-            self.acquired, self._reentry_depth, self._owning_thread_id, self.handle = False, 0, None, None
+            self.acquired, self._reentry_depth, self._owning_thread_id, self.handle = (
+                False,
+                0,
+                None,
+                None,
+            )
             unregister_held_mutex(self.name)
 
     def release(self) -> None:
@@ -192,7 +235,10 @@ class Win32NamedMutex:
             self._cleanup_handle()
             return
         if self._owning_thread_id is not None and self._owning_thread_id != current_thread:
-            raise Win32LockError(f"Win32 Named Mutex thread affinity violation: acquired by thread {self._owning_thread_id} but released by thread {current_thread}.")
+            raise Win32LockError(
+                f"Win32 Named Mutex thread affinity violation: acquired by thread "
+                f"{self._owning_thread_id} but released by thread {current_thread}."
+            )
         if self._reentry_depth > 1:
             self._reentry_depth -= 1
             return

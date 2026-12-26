@@ -24,7 +24,11 @@ _GD = os.path.dirname(_PD)
 _PROD_SD = (
     os.path.join(_GD, "scripts")
     if os.path.basename(_PD) == ".staging"
-    else (os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts") if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging" else _SD)
+    else (
+        os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts")
+        if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging"
+        else _SD
+    )
 )
 for _cand in (_PROD_SD, _SD):
     if _cand and _cand not in sys.path and os.path.isdir(_cand):
@@ -54,7 +58,13 @@ def _read_stdin_obj() -> Dict[str, Any]:
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=f"NK Hub sovereign {SCHEMA} CLI", allow_abbrev=False)
     sub = p.add_subparsers(dest="action", required=True)
-    for name in ("fence-issue", "fence-check-write", "fence-check-cmd", "fence-revoke", "fence-status"):
+    for name in (
+        "fence-issue",
+        "fence-check-write",
+        "fence-check-cmd",
+        "fence-revoke",
+        "fence-status",
+    ):
         sp = sub.add_parser(name)
         sp.add_argument("--root", default=".")
         sp.add_argument("--hooks-dir", default="")
@@ -87,13 +97,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 req["owner_pid"] = args.owner_pid
             elif req.get("owner_pid") is None:
                 req["owner_pid"] = resolve_cli_owner_pid()
-            return _emit(*issue_worker_fence(root, req, hooks_dir=hdir, key_file=args.key_file, require_key_match=bool(args.require_key_match)))
+            return _emit(
+                *issue_worker_fence(
+                    root,
+                    req,
+                    hooks_dir=hdir,
+                    key_file=args.key_file,
+                    require_key_match=bool(args.require_key_match),
+                )
+            )
         if args.action == "fence-check-write":
-            return _emit(*check_worker_fence_write(root, args.target_path, conv_id=args.conv_id, hooks_dir=hdir, key_file=args.key_file))
+            return _emit(
+                *check_worker_fence_write(
+                    root,
+                    args.target_path,
+                    conv_id=args.conv_id,
+                    hooks_dir=hdir,
+                    key_file=args.key_file,
+                )
+            )
         if args.action == "fence-check-cmd":
-            return _emit(*check_worker_fence_cmd(root, args.cmd, conv_id=args.conv_id, hooks_dir=hdir, key_file=args.key_file))
+            return _emit(
+                *check_worker_fence_cmd(
+                    root, args.cmd, conv_id=args.conv_id, hooks_dir=hdir, key_file=args.key_file
+                )
+            )
         if args.action == "fence-revoke":
-            return _emit(*revoke_worker_fence(root, _read_stdin_obj(), hooks_dir=hdir, key_file=args.key_file, require_key_match=bool(args.require_key_match)))
+            return _emit(
+                *revoke_worker_fence(
+                    root,
+                    _read_stdin_obj(),
+                    hooks_dir=hdir,
+                    key_file=args.key_file,
+                    require_key_match=bool(args.require_key_match),
+                )
+            )
         return _emit(status_worker_fence(root, hooks_dir=hdir, key_file=args.key_file), 0)
     except (ValueError, OSError, PermissionError) as exc:
         return _emit({"ok": False, "schema": SCHEMA, "error_code": str(exc)[:64]}, 2)

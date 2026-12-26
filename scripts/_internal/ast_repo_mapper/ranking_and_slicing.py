@@ -7,8 +7,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from _internal.ast_repo_mapper import (
-    AtomicCacheManager, EdgeType, PageRankResult, RepoMapConfig,
-    SymbolEdge, SymbolGraph, SymbolNode, SymbolType, estimate_tokens,
+    AtomicCacheManager,
+    EdgeType,
+    PageRankResult,
+    RepoMapConfig,
+    SymbolEdge,
+    SymbolGraph,
+    SymbolNode,
+    SymbolType,
+    estimate_tokens,
 )
 from _internal.nk_common.nvme_storage_guards import is_temp_workspace
 
@@ -24,9 +31,18 @@ def link_cross_module_edges_impl(graph: SymbolGraph) -> None:
     for node in list(graph.nodes.values()):
         if node.symbol_type != SymbolType.IMPORT:
             continue
-        for target in list(name_to_defs.get(node.name, ())) + list(module_stem_to_defs.get(node.name, ())):
+        for target in list(name_to_defs.get(node.name, ())) + list(
+            module_stem_to_defs.get(node.name, ())
+        ):
             if target.module_path != node.module_path:
-                graph.add_edge(SymbolEdge(source_id=node.id, target_id=target.id, edge_type=EdgeType.IMPORT_USAGE, weight=1.2))
+                graph.add_edge(
+                    SymbolEdge(
+                        source_id=node.id,
+                        target_id=target.id,
+                        edge_type=EdgeType.IMPORT_USAGE,
+                        weight=1.2,
+                    )
+                )
 
 
 def link_cross_file_calls_impl(graph: SymbolGraph, scope_calls: Dict[str, Set[str]]) -> None:
@@ -37,7 +53,9 @@ def link_cross_file_calls_impl(graph: SymbolGraph, scope_calls: Dict[str, Set[st
     for node in graph.nodes.values():
         if node.symbol_type not in (SymbolType.IMPORT, SymbolType.CSS_RULE):
             name_to_ids.setdefault(node.name, []).append(node.id)
-    existing_calls: Set[Tuple[str, str]] = {(e.source_id, e.target_id) for e in graph.edges if e.edge_type == EdgeType.CALL}
+    existing_calls: Set[Tuple[str, str]] = {
+        (e.source_id, e.target_id) for e in graph.edges if e.edge_type == EdgeType.CALL
+    }
     for src_id, called_names in scope_calls.items():
         if src_id not in graph.nodes:
             continue
@@ -45,7 +63,11 @@ def link_cross_file_calls_impl(graph: SymbolGraph, scope_calls: Dict[str, Set[st
             for tgt_id in name_to_ids.get(cname, ()):
                 if tgt_id != src_id and (src_id, tgt_id) not in existing_calls:
                     existing_calls.add((src_id, tgt_id))
-                    graph.add_edge(SymbolEdge(source_id=src_id, target_id=tgt_id, edge_type=EdgeType.CALL, weight=1.5))
+                    graph.add_edge(
+                        SymbolEdge(
+                            source_id=src_id, target_id=tgt_id, edge_type=EdgeType.CALL, weight=1.5
+                        )
+                    )
 
 
 def _can_reuse_repo_map_cache(c_entry: Any, rel_str: str, file_path: Path) -> bool:
@@ -53,29 +75,53 @@ def _can_reuse_repo_map_cache(c_entry: Any, rel_str: str, file_path: Path) -> bo
     from _internal.ast_repo_mapper.generator import internal_deps_still_valid, is_file_stamp_valid
 
     if not (
-        isinstance(c_entry, dict) and c_entry.get("abs_path") == str(file_path)
-        and "nodes" in c_entry and "edges" in c_entry and "scope_calls" in c_entry
-        and is_file_stamp_valid(file_path, c_entry.get("mtime_ns"), c_entry.get("size"), c_entry.get("sha256"), cached_at_ns=c_entry.get("cached_at_ns"))
+        isinstance(c_entry, dict)
+        and c_entry.get("abs_path") == str(file_path)
+        and "nodes" in c_entry
+        and "edges" in c_entry
+        and "scope_calls" in c_entry
+        and is_file_stamp_valid(
+            file_path,
+            c_entry.get("mtime_ns"),
+            c_entry.get("size"),
+            c_entry.get("sha256"),
+            cached_at_ns=c_entry.get("cached_at_ns"),
+        )
         and internal_deps_still_valid(c_entry)
     ):
         return False
     if rel_str.startswith("scripts/") and rel_str.endswith("/__init__.py"):
-        return any(nd.get("symbol_type") != SymbolType.IMPORT.value for nd in c_entry.get("nodes", []))
+        return any(
+            nd.get("symbol_type") != SymbolType.IMPORT.value for nd in c_entry.get("nodes", [])
+        )
     return True
 
 
 def _resolve_disk_cache_target(root_dir: Path, config: RepoMapConfig) -> Optional[Path]:
     """Risolve il path cache su disco escludendo workspace temporanei senza cache_dir."""
-    if not (bool(config.cache_enabled) and (bool(config.cache_dir) or not is_temp_workspace(root_dir))):
+    if not (
+        bool(config.cache_enabled) and (bool(config.cache_dir) or not is_temp_workspace(root_dir))
+    ):
         return None
-    return Path(config.cache_dir) if config.cache_dir else AtomicCacheManager.get_default_cache_path(root_dir, lane_id=config.lane_id, polyglot=bool(config.polyglot))
+    return (
+        Path(config.cache_dir)
+        if config.cache_dir
+        else AtomicCacheManager.get_default_cache_path(
+            root_dir, lane_id=config.lane_id, polyglot=bool(config.polyglot)
+        )
+    )
 
 
 class PersonalizedPageRank:
     """Calcola Personalized PageRank su un SymbolGraph con fattore di smorzamento d=0.85."""
 
     @staticmethod
-    def _init_teleport_and_weights(graph: SymbolGraph, nodes: List[str], node_index: dict[str, int], target_symbol_ids: Optional[Set[str]]) -> Tuple[List[float], List[float]]:
+    def _init_teleport_and_weights(
+        graph: SymbolGraph,
+        nodes: List[str],
+        node_index: dict[str, int],
+        target_symbol_ids: Optional[Set[str]],
+    ) -> Tuple[List[float], List[float]]:
         n = len(nodes)
         valid_targets = [tid for tid in (target_symbol_ids or set()) if tid in node_index]
         if valid_targets:
@@ -91,7 +137,15 @@ class PersonalizedPageRank:
         return v, out_weights
 
     @staticmethod
-    def _step_ppr(graph: SymbolGraph, nodes: List[str], node_index: dict[str, int], out_weights: List[float], p: List[float], v: List[float], damping: float) -> List[float]:
+    def _step_ppr(
+        graph: SymbolGraph,
+        nodes: List[str],
+        node_index: dict[str, int],
+        out_weights: List[float],
+        p: List[float],
+        v: List[float],
+        damping: float,
+    ) -> List[float]:
         n, p_next, dangling_sum = len(nodes), [0.0] * len(nodes), 0.0
         for i, node_id in enumerate(nodes):
             if out_weights[i] <= 0.0:
@@ -105,7 +159,14 @@ class PersonalizedPageRank:
         return [p_next[i] + teleport_contrib * v[i] for i in range(n)]
 
     @classmethod
-    def compute(cls, graph: SymbolGraph, target_symbol_ids: Optional[Set[str]] = None, damping: float = 0.85, max_iter: int = 100, epsilon: float = 1e-6) -> PageRankResult:
+    def compute(
+        cls,
+        graph: SymbolGraph,
+        target_symbol_ids: Optional[Set[str]] = None,
+        damping: float = 0.85,
+        max_iter: int = 100,
+        epsilon: float = 1e-6,
+    ) -> PageRankResult:
         nodes = list(graph.nodes.keys())
         if not nodes:
             return PageRankResult(scores={}, ranked_symbols=[], iterations=0, converged=True)
@@ -121,7 +182,12 @@ class PersonalizedPageRank:
         if (total_p := sum(p)) > 0.0:
             p = [x / total_p for x in p]
         scores = {nodes[i]: p[i] for i in range(len(nodes))}
-        return PageRankResult(scores=scores, ranked_symbols=sorted(scores.items(), key=lambda item: item[1], reverse=True), iterations=iteration, converged=converged)
+        return PageRankResult(
+            scores=scores,
+            ranked_symbols=sorted(scores.items(), key=lambda item: item[1], reverse=True),
+            iterations=iteration,
+            converged=converged,
+        )
 
 
 def compact_sig_for_ste100_impl(sig: str, max_words: int = 25) -> str:
@@ -130,10 +196,16 @@ def compact_sig_for_ste100_impl(sig: str, max_words: int = 25) -> str:
         return sig
     if m := re.match(r"^((?:async\s+)?def\s+[a-zA-Z0-9_]+)\((.*)\)(.*)$", sig):
         prefix, raw_args, suffix = m.group(1), m.group(2), m.group(3)
-        arg_names = [a.split(":")[0].split("=")[0].strip() for a in raw_args.split(",") if a.strip()]
+        arg_names = [
+            a.split(":")[0].split("=")[0].strip() for a in raw_args.split(",") if a.strip()
+        ]
         short_args = ", ".join(arg_names[:6]) + (", ..." if len(arg_names) > 6 else "")
         short_sig = f"{prefix}({short_args}){suffix}"
-        return short_sig if len([w for w in short_sig.split() if any(ch.isalpha() for ch in w)]) <= max_words else f"{prefix}({short_args})"
+        return (
+            short_sig
+            if len([w for w in short_sig.split() if any(ch.isalpha() for ch in w)]) <= max_words
+            else f"{prefix}({short_args})"
+        )
     return " ".join(sig.split()[:max_words])
 
 
@@ -155,7 +227,9 @@ def _append_chunked_items(lines: List[str], base_label: str, items: List[str]) -
         lines.append(f"  `{_safe_bt(label)}`: `{_safe_bt(', '.join(items[i : i + 8]))}`")
 
 
-def _group_remaining_by_dir(mods: List[str], *, collapse_tests: bool = False) -> Tuple[Dict[str, List[str]], bool]:
+def _group_remaining_by_dir(
+    mods: List[str], *, collapse_tests: bool = False
+) -> Tuple[Dict[str, List[str]], bool]:
     groups, has_tests = {}, False
     for u in mods:
         if collapse_tests and _is_test_module(u):
@@ -168,10 +242,15 @@ def _group_remaining_by_dir(mods: List[str], *, collapse_tests: bool = False) ->
 
 def _dir_chunk_lines(d: str, fnames: List[str]) -> List[str]:
     prefix = "root/*" if (d == "." or not d) else f"{d}/*"
-    return [f"- `{_safe_bt(prefix)}`: `{_safe_bt(', '.join(fnames[i : i + 8]))}`" for i in range(0, len(fnames), 8)]
+    return [
+        f"- `{_safe_bt(prefix)}`: `{_safe_bt(', '.join(fnames[i : i + 8]))}`"
+        for i in range(0, len(fnames), 8)
+    ]
 
 
-def _compact_remaining_dir_lines(rem_groups: Dict[str, List[str]], t1_prefix: str, tier2_lines: List[str], target_budget: int) -> List[str]:
+def _compact_remaining_dir_lines(
+    rem_groups: Dict[str, List[str]], t1_prefix: str, tier2_lines: List[str], target_budget: int
+) -> List[str]:
     full_chunks = [ln for d, fnames in rem_groups.items() for ln in _dir_chunk_lines(d, fnames)]
     if estimate_tokens(t1_prefix + "\n".join(tier2_lines + full_chunks)) <= target_budget:
         return full_chunks
@@ -179,13 +258,22 @@ def _compact_remaining_dir_lines(rem_groups: Dict[str, List[str]], t1_prefix: st
         compact_lines: List[str] = []
         for d, fnames in rem_groups.items():
             prefix = "root/*" if (d == "." or not d) else f"{d}/*"
-            sample = (f"{', '.join(fnames[:preview_n])}, ..." if len(fnames) > preview_n else ", ".join(fnames)) if preview_n > 0 else f"{len(fnames)} files"
+            sample = (
+                (
+                    f"{', '.join(fnames[:preview_n])}, ..."
+                    if len(fnames) > preview_n
+                    else ", ".join(fnames)
+                )
+                if preview_n > 0
+                else f"{len(fnames)} files"
+            )
             compact_lines.append(f"- `{_safe_bt(prefix)} ({len(fnames)})`: `{_safe_bt(sample)}`")
         if estimate_tokens(t1_prefix + "\n".join(tier2_lines + compact_lines)) <= target_budget:
             return compact_lines
     fitted: List[str] = []
     for d, fnames in rem_groups.items():
-        cand = f"- `{_safe_bt('root/*' if (d == '.' or not d) else f'{d}/*')} ({len(fnames)})`: `{len(fnames)} files`"
+        prefix_d = "root/*" if (d == "." or not d) else f"{d}/*"
+        cand = f"- `{_safe_bt(prefix_d)} ({len(fnames)})`: `{len(fnames)} files`"
         if estimate_tokens(t1_prefix + "\n".join(tier2_lines + fitted + [cand])) <= target_budget:
             fitted.append(cand)
     return fitted
@@ -207,16 +295,23 @@ def _truncate_with_marker(final_content: str, hard_cap: int) -> Tuple[str, int]:
                 trimmed.append(marker)
                 break
             trimmed.pop()
-        if not trimmed and estimate_tokens((marker := f"# [TRUNCATED: {len(all_lines)} lines omitted]") + "\n") <= hard_cap:
+        if (
+            not trimmed
+            and estimate_tokens((marker := f"# [TRUNCATED: {len(all_lines)} lines omitted]") + "\n")
+            <= hard_cap
+        ):
             trimmed.append(marker)
     res_txt = "\n".join(trimmed).strip() + "\n"
     return res_txt, estimate_tokens(res_txt)
 
 
 def _render_expanded_class_block(cls_node: SymbolNode, syms: List[SymbolNode]) -> List[str]:
-    lines = [f"  `{_safe_bt(compact_sig_for_ste100_impl(cls_node.signature or f'class {cls_node.name}:'))}`"]
+    cls_sig = compact_sig_for_ste100_impl(cls_node.signature or f"class {cls_node.name}:")
+    lines = [f"  `{_safe_bt(cls_sig)}`"]
     for m in [s for s in syms if s.parent_id == cls_node.id and s.symbol_type == SymbolType.METHOD]:
-        lines.append(f"    `{_safe_bt(compact_sig_for_ste100_impl(m.signature or f'def {m.name}(): ...'))}`")
+        lines.append(
+            f"    `{_safe_bt(compact_sig_for_ste100_impl(m.signature or f'def {m.name}(): ...'))}`"
+        )
     return lines
 
 
@@ -226,12 +321,21 @@ def render_expanded_module_impl(mod: str, syms: List[SymbolNode]) -> str:
     classes = [s for s in syms if s.symbol_type == SymbolType.CLASS]
     for cls_node in classes:
         mod_lines.extend(_render_expanded_class_block(cls_node, syms))
-    functions = [s for s in syms if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None]
+    functions = [
+        s
+        for s in syms
+        if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None
+    ]
     for fn in functions:
-        mod_lines.append(f"  `{_safe_bt(compact_sig_for_ste100_impl(fn.signature or f'def {fn.name}(): ...'))}`")
+        mod_lines.append(
+            f"  `{_safe_bt(compact_sig_for_ste100_impl(fn.signature or f'def {fn.name}(): ...'))}`"
+        )
     if not classes and not functions:
         other_syms = [s for s in syms if s.symbol_type != SymbolType.IMPORT][:5]
-        mod_lines.extend(f"  `{_safe_bt(compact_sig_for_ste100_impl(osym.signature or osym.name))}`" for osym in other_syms)
+        mod_lines.extend(
+            f"  `{_safe_bt(compact_sig_for_ste100_impl(osym.signature or osym.name))}`"
+            for osym in other_syms
+        )
     return "\n".join([*mod_lines, ""])
 
 
@@ -242,12 +346,20 @@ def _filter_public_members(names: List[str], *, keep_init: bool = False, cap: in
     return filtered or names
 
 
-def _render_inline_class_lines(cls_node: SymbolNode, syms: List[SymbolNode], lines: List[str]) -> None:
+def _render_inline_class_lines(
+    cls_node: SymbolNode, syms: List[SymbolNode], lines: List[str]
+) -> None:
     methods = [s for s in syms if s.parent_id == cls_node.id and s.symbol_type == SymbolType.METHOD]
     if methods:
-        _append_chunked_items(lines, f"class {cls_node.name}", _filter_public_members([m.name for m in methods], keep_init=True))
+        _append_chunked_items(
+            lines,
+            f"class {cls_node.name}",
+            _filter_public_members([m.name for m in methods], keep_init=True),
+        )
         return
-    consts = [s for s in syms if s.parent_id == cls_node.id and s.symbol_type == SymbolType.CONSTANT]
+    consts = [
+        s for s in syms if s.parent_id == cls_node.id and s.symbol_type == SymbolType.CONSTANT
+    ]
     if consts:
         _append_chunked_items(lines, f"class {cls_node.name}", [c.name for c in consts])
         return
@@ -260,9 +372,15 @@ def render_inline_compact_module_impl(mod: str, syms: List[SymbolNode]) -> str:
     classes = [s for s in syms if s.symbol_type == SymbolType.CLASS]
     for cls_node in classes:
         _render_inline_class_lines(cls_node, syms, lines)
-    functions = [s for s in syms if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None]
+    functions = [
+        s
+        for s in syms
+        if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None
+    ]
     if functions:
-        _append_chunked_items(lines, "functions", _filter_public_members([fn.name for fn in functions]))
+        _append_chunked_items(
+            lines, "functions", _filter_public_members([fn.name for fn in functions])
+        )
     elif not classes:
         other_syms = [s.name for s in syms if s.symbol_type != SymbolType.IMPORT][:5]
         if other_syms:
@@ -270,12 +388,21 @@ def render_inline_compact_module_impl(mod: str, syms: List[SymbolNode]) -> str:
     return "\n".join([*lines, ""])
 
 
-def _score_and_sort_modules(modules: Dict[str, List[SymbolNode]], pr_scores: Dict[str, float], focal_ids: Set[str]) -> Tuple[Dict[str, float], List[Tuple[str, float, bool]]]:
+def _score_and_sort_modules(
+    modules: Dict[str, List[SymbolNode]], pr_scores: Dict[str, float], focal_ids: Set[str]
+) -> Tuple[Dict[str, float], List[Tuple[str, float, bool]]]:
     mod_pr_map, module_scores = {}, []
     for mod, syms in modules.items():
-        is_focal, base_pr = any(s.id in focal_ids for s in syms), max((pr_scores.get(s.id, 0.0) for s in syms), default=0.0)
+        is_focal, base_pr = (
+            any(s.id in focal_ids for s in syms),
+            max((pr_scores.get(s.id, 0.0) for s in syms), default=0.0),
+        )
         mod_pr_map[mod] = base_pr
-        score = base_pr + (1000.0 if is_focal else 0.0) + (100.0 if _is_canonical_script(mod) else (10.0 if not _is_test_module(mod) else 0.0))
+        score = (
+            base_pr
+            + (1000.0 if is_focal else 0.0)
+            + (100.0 if _is_canonical_script(mod) else (10.0 if not _is_test_module(mod) else 0.0))
+        )
         if any(s.symbol_type == SymbolType.CLASS for s in syms):
             score += 0.01
         module_scores.append((mod, score, is_focal))
@@ -283,20 +410,31 @@ def _score_and_sort_modules(modules: Dict[str, List[SymbolNode]], pr_scores: Dic
     return mod_pr_map, module_scores
 
 
-def _compute_map_budgets(module_scores: List[Tuple[str, float, bool]], max_tokens: int) -> Tuple[int, bool, int]:
+def _compute_map_budgets(
+    module_scores: List[Tuple[str, float, bool]], max_tokens: int
+) -> Tuple[int, bool, int]:
     is_full = max_tokens >= 900 and max_tokens != 1024
     target_budget = min(max_tokens, int(max_tokens * (0.94 if is_full else 0.82)))
     non_test_count = sum(1 for m, _, _ in module_scores if not _is_test_module(m))
     prioritize_all_prod = max_tokens >= 900 and non_test_count >= 12
-    tier1_budget = max(int(target_budget * 0.45), target_budget - (non_test_count * 23) - 45) if prioritize_all_prod else max(40, int(target_budget * 0.55))
+    tier1_budget = (
+        max(int(target_budget * 0.45), target_budget - (non_test_count * 23) - 45)
+        if prioritize_all_prod
+        else max(40, int(target_budget * 0.55))
+    )
     return target_budget, prioritize_all_prod, tier1_budget
 
 
-def _trim_first_inline_block(inline_block: str, header: str, tier1_blocks: List[str], tier1_budget: int) -> Optional[str]:
+def _trim_first_inline_block(
+    inline_block: str, header: str, tier1_blocks: List[str], tier1_budget: int
+) -> Optional[str]:
     cand_lines = inline_block.splitlines()
     trimmed = [cand_lines[0]]
     for ln in cand_lines[1:]:
-        if estimate_tokens(header + "\n".join(tier1_blocks + ["\n".join(trimmed + [ln, ""])])) > tier1_budget:
+        if (
+            estimate_tokens(header + "\n".join(tier1_blocks + ["\n".join(trimmed + [ln, ""])]))
+            > tier1_budget
+        ):
             break
         trimmed.append(ln)
     return "\n".join([*trimmed, ""]) if len(trimmed) > 1 else None
@@ -305,13 +443,20 @@ def _trim_first_inline_block(inline_block: str, header: str, tier1_blocks: List[
 def _is_large_module(syms: List[SymbolNode]) -> bool:
     classes = sum(1 for s in syms if s.symbol_type == SymbolType.CLASS)
     methods = sum(1 for s in syms if s.symbol_type == SymbolType.METHOD)
-    functions = sum(1 for s in syms if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None)
+    functions = sum(
+        1
+        for s in syms
+        if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None
+    )
     return classes >= 3 or (classes >= 1 and methods >= 5) or (classes + functions >= 7)
 
 
 def _build_tier1_section(
-    module_scores: List[Tuple[str, float, bool]], modules: Dict[str, List[SymbolNode]],
-    header: str, tier1_budget: int, prioritize_all_prod: bool,
+    module_scores: List[Tuple[str, float, bool]],
+    modules: Dict[str, List[SymbolNode]],
+    header: str,
+    tier1_budget: int,
+    prioritize_all_prod: bool,
 ) -> Tuple[List[str], Set[str]]:
     tier1_blocks: List[str] = []
     tier1_mods: Set[str] = set()
@@ -321,7 +466,9 @@ def _build_tier1_section(
         if prioritize_all_prod and _is_test_module(mod):
             continue
         syms = modules[mod]
-        if (not _is_large_module(syms) or is_focal) and estimate_tokens(header + "\n".join([*tier1_blocks, exp_b := render_expanded_module_impl(mod, syms)])) <= tier1_budget:
+        if (not _is_large_module(syms) or is_focal) and estimate_tokens(
+            header + "\n".join([*tier1_blocks, exp_b := render_expanded_module_impl(mod, syms)])
+        ) <= tier1_budget:
             tier1_blocks.append(exp_b)
             tier1_mods.add(mod)
             continue
@@ -330,14 +477,20 @@ def _build_tier1_section(
             tier1_blocks.append(inline_b)
             tier1_mods.add(mod)
         elif not tier1_blocks and (not prioritize_all_prod or tier1_budget >= 60):
-            if (trimmed_b := _trim_first_inline_block(inline_b, header, tier1_blocks, tier1_budget)) is not None:
+            if (
+                trimmed_b := _trim_first_inline_block(inline_b, header, tier1_blocks, tier1_budget)
+            ) is not None:
                 tier1_blocks.append(trimmed_b)
                 tier1_mods.add(mod)
     return tier1_blocks, tier1_mods
 
 
 def _tier2_key_syms(classes: List[str], syms: List[SymbolNode]) -> List[str]:
-    fns = [s.name for s in syms if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None]
+    fns = [
+        s.name
+        for s in syms
+        if s.symbol_type in (SymbolType.FUNCTION, SymbolType.ASYNC_FUNCTION) and s.parent_id is None
+    ]
     pub_fns = [f for f in fns if not f.startswith("_")] or fns
     return classes + pub_fns or [s.name for s in syms if s.symbol_type != SymbolType.IMPORT]
 
@@ -348,33 +501,53 @@ def _pick_tier2_top_syms(syms: List[SymbolNode], prioritize_all_prod: bool) -> L
         return classes[:8]
     if len(classes) >= 2 and prioritize_all_prod:
         return classes[:2]
-    return _tier2_key_syms(classes, syms)[:(2 if prioritize_all_prod else 3)]
+    return _tier2_key_syms(classes, syms)[: (2 if prioritize_all_prod else 3)]
 
 
 def _format_tier2_mod_line(mod: str, syms: List[SymbolNode], prioritize_all_prod: bool) -> str:
     top_syms = _pick_tier2_top_syms(syms, prioritize_all_prod)
-    return f"- `{_safe_bt(mod)}`: `{_safe_bt(', '.join(top_syms))}`" if top_syms else f"- `{_safe_bt(mod)}`: `module`"
+    return (
+        f"- `{_safe_bt(mod)}`: `{_safe_bt(', '.join(top_syms))}`"
+        if top_syms
+        else f"- `{_safe_bt(mod)}`: `module`"
+    )
 
 
 def _build_tier2_section(
-    tier2_mods: List[str], modules: Dict[str, List[SymbolNode]], t1_prefix: str, target_budget: int, prioritize_all_prod: bool,
+    tier2_mods: List[str],
+    modules: Dict[str, List[SymbolNode]],
+    t1_prefix: str,
+    target_budget: int,
+    prioritize_all_prod: bool,
 ) -> List[str]:
     tier2_lines, remaining_mods = [], []
     for idx, mod in enumerate(tier2_mods):
         line = _format_tier2_mod_line(mod, modules[mod], prioritize_all_prod)
-        rem_groups, has_rem_tests = _group_remaining_by_dir(tier2_mods[idx + 1 :], collapse_tests=prioritize_all_prod)
-        rem_lines = [ln for d, fnames in rem_groups.items() for ln in _dir_chunk_lines(d, fnames)] + (["- `tests/*`: `suite`"] if has_rem_tests else [])
+        rem_groups, has_rem_tests = _group_remaining_by_dir(
+            tier2_mods[idx + 1 :], collapse_tests=prioritize_all_prod
+        )
+        rem_lines = [
+            ln for d, fnames in rem_groups.items() for ln in _dir_chunk_lines(d, fnames)
+        ] + (["- `tests/*`: `suite`"] if has_rem_tests else [])
         if estimate_tokens(t1_prefix + "\n".join(tier2_lines + [line] + rem_lines)) > target_budget:
             remaining_mods = tier2_mods[idx:]
             break
         tier2_lines.append(line)
     if remaining_mods:
         rem_groups, _ = _group_remaining_by_dir(remaining_mods, collapse_tests=False)
-        tier2_lines.extend(_compact_remaining_dir_lines(rem_groups, t1_prefix, tier2_lines, target_budget))
+        tier2_lines.extend(
+            _compact_remaining_dir_lines(rem_groups, t1_prefix, tier2_lines, target_budget)
+        )
     return tier2_lines
 
 
-def render_two_tier_map_impl(root_dir: Path, graph: SymbolGraph, pr_scores: Dict[str, float], focal_ids: Set[str], max_tokens: int) -> Tuple[str, int]:
+def render_two_tier_map_impl(
+    root_dir: Path,
+    graph: SymbolGraph,
+    pr_scores: Dict[str, float],
+    focal_ids: Set[str],
+    max_tokens: int,
+) -> Tuple[str, int]:
     """Formatta la mappa ad alta densita con compattazione elastica a tre livelli."""
     _ = root_dir
     modules: Dict[str, List[SymbolNode]] = {}
@@ -385,13 +558,41 @@ def render_two_tier_map_impl(root_dir: Path, graph: SymbolGraph, pr_scores: Dict
         return "# REPO-MAP (AST Snapshot)\n", estimate_tokens("# REPO-MAP (AST Snapshot)\n")
     mod_pr_map, module_scores = _score_and_sort_modules(modules, pr_scores, focal_ids)
     header = "# REPO-MAP (AST Snapshot)\n\n"
-    target_budget, prioritize_all_prod, tier1_budget = _compute_map_budgets(module_scores, max_tokens)
-    tier1_blocks, tier1_mods = _build_tier1_section(module_scores, modules, header, tier1_budget, prioritize_all_prod)
-    tier2_mods = sorted([m for m, _, _ in module_scores if m not in tier1_mods], key=lambda m: (_is_canonical_script(m), not _is_test_module(m), any(s.symbol_type == SymbolType.CLASS for s in modules[m]), mod_pr_map.get(m, 0.0), m), reverse=True)
+    target_budget, prioritize_all_prod, tier1_budget = _compute_map_budgets(
+        module_scores, max_tokens
+    )
+    tier1_blocks, tier1_mods = _build_tier1_section(
+        module_scores, modules, header, tier1_budget, prioritize_all_prod
+    )
+    tier2_mods = sorted(
+        [m for m, _, _ in module_scores if m not in tier1_mods],
+        key=lambda m: (
+            _is_canonical_script(m),
+            not _is_test_module(m),
+            any(s.symbol_type == SymbolType.CLASS for s in modules[m]),
+            mod_pr_map.get(m, 0.0),
+            m,
+        ),
+        reverse=True,
+    )
     tier2_header = "### Moduli Secondari\n" if tier2_mods else ""
     t1_prefix = header + "\n".join(tier1_blocks) + "\n" + tier2_header
-    tier2_lines = _build_tier2_section(tier2_mods, modules, t1_prefix, target_budget, prioritize_all_prod)
-    blocks = [header.rstrip(), "", *tier1_blocks, *([tier2_header.rstrip(), *tier2_lines] if (tier2_header and tier2_lines) else [])]
+    tier2_lines = _build_tier2_section(
+        tier2_mods, modules, t1_prefix, target_budget, prioritize_all_prod
+    )
+    blocks = [
+        header.rstrip(),
+        "",
+        *tier1_blocks,
+        *([tier2_header.rstrip(), *tier2_lines] if (tier2_header and tier2_lines) else []),
+    ]
     final_content = "\n".join(blocks).strip() + "\n"
-    final_tokens, hard_cap = estimate_tokens(final_content), (850 if max_tokens == 1024 else max_tokens)
-    return _truncate_with_marker(final_content, hard_cap) if final_tokens > hard_cap else (final_content, final_tokens)
+    final_tokens, hard_cap = (
+        estimate_tokens(final_content),
+        (850 if max_tokens == 1024 else max_tokens),
+    )
+    return (
+        _truncate_with_marker(final_content, hard_cap)
+        if final_tokens > hard_cap
+        else (final_content, final_tokens)
+    )

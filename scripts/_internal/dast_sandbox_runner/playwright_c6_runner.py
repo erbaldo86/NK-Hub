@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Runner Browser C6 Playwright headless fail-closed con loopback pinning e verdetto onesto 3-stati."""
+"""Runner Browser C6 Playwright headless fail-closed con loopback pinning
+e verdetto onesto 3-stati."""
 
 from __future__ import annotations
 
@@ -113,15 +114,21 @@ def _extract_response_status(resp: Any) -> Optional[int]:
         return None
     raw_status = getattr(resp, "status", None)
     status_val = raw_status() if callable(raw_status) else raw_status
-    return status_val if (isinstance(status_val, int) and not isinstance(status_val, bool)) else None
+    return (
+        status_val if (isinstance(status_val, int) and not isinstance(status_val, bool)) else None
+    )
 
 
-def _evaluate_c6_page_result(resp: Any, page_errors: List[str], clean_url: str, eff_port: int) -> Optional[Dict[str, Any]]:
+def _evaluate_c6_page_result(
+    resp: Any, page_errors: List[str], clean_url: str, eff_port: int
+) -> Optional[Dict[str, Any]]:
     status_code = _extract_response_status(resp)
     bad_http = status_code is not None and status_code >= 400
     if not (bad_http or page_errors):
         return None
-    err_parts = ([f"HTTP {status_code}"] if bad_http else []) + ([f"pageerror: {page_errors[0]}"] if page_errors else [])
+    err_parts = ([f"HTTP {status_code}"] if bad_http else []) + (
+        [f"pageerror: {page_errors[0]}"] if page_errors else []
+    )
     return {
         "status": "FAIL",
         "executed": True,
@@ -135,7 +142,9 @@ def _evaluate_c6_page_result(resp: Any, page_errors: List[str], clean_url: str, 
     }
 
 
-def _navigate_and_eval_c6(ctx: Any, clean_url: str, eff_port: int, launch_cfg: Dict[str, Any], timeout_ms: int) -> Dict[str, Any]:
+def _navigate_and_eval_c6(
+    ctx: Any, clean_url: str, eff_port: int, launch_cfg: Dict[str, Any], timeout_ms: int
+) -> Dict[str, Any]:
     page, page_errors = ctx.new_page(), []
     if callable(on_fn := getattr(page, "on", None)):
         on_fn("pageerror", lambda err: page_errors.append(str(err)))
@@ -196,16 +205,30 @@ def _execute_with_factory(
     port_lease_ok: bool,
 ) -> Dict[str, Any]:
     handle = factory()
-    is_cm = callable(getattr(handle, "__enter__", None)) and callable(getattr(handle, "__exit__", None))
+    is_cm = callable(getattr(handle, "__enter__", None)) and callable(
+        getattr(handle, "__exit__", None)
+    )
     if not is_cm:
         return _open_c6_session_and_navigate(
-            handle, clean_url, eff_port, launch_cfg, timeout_ms,
-            conv_id=conv_id, grant=grant, port_lease_ok=port_lease_ok,
+            handle,
+            clean_url,
+            eff_port,
+            launch_cfg,
+            timeout_ms,
+            conv_id=conv_id,
+            grant=grant,
+            port_lease_ok=port_lease_ok,
         )
     with handle as pw:
         return _open_c6_session_and_navigate(
-            pw, clean_url, eff_port, launch_cfg, timeout_ms,
-            conv_id=conv_id, grant=grant, port_lease_ok=port_lease_ok,
+            pw,
+            clean_url,
+            eff_port,
+            launch_cfg,
+            timeout_ms,
+            conv_id=conv_id,
+            grant=grant,
+            port_lease_ok=port_lease_ok,
         )
 
 
@@ -264,14 +287,21 @@ def run_playwright_c6_probe(
     port_allocator: Optional[Callable[..., int]] = None,
     release_lease_fn: Optional[Callable[[str], Any]] = None,
 ) -> Dict[str, Any]:
-    """Esegue il probe Playwright Browser C6 con ServiceWorker block, loopback pinning e triple-lock."""
+    """
+    Esegue il probe Playwright Browser C6 con ServiceWorker block, loopback pinning e triple-lock.
+    """
     clean_url = str(target_url or "").strip()
     allocated_lease_id: Optional[str] = None
     eff_port: int = 0
     try:
-        eff_port, allocated_lease_id = _resolve_c6_port(leased_port, clean_url, repo_root, port_allocator)
+        eff_port, allocated_lease_id = _resolve_c6_port(
+            leased_port, clean_url, repo_root, port_allocator
+        )
         launch_cfg = build_playwright_c6_launch_config(
-            eff_port, conv_id=conv_id, grant=grant, port_lease_ok=port_lease_ok,
+            eff_port,
+            conv_id=conv_id,
+            grant=grant,
+            port_lease_ok=port_lease_ok,
         )
         if not clean_url:
             return {
@@ -296,8 +326,14 @@ def run_playwright_c6_probe(
         if missing_res is not None or factory is None:
             return {**(missing_res or {}), "leased_port": eff_port}
         return _execute_with_factory(
-            factory, clean_url, eff_port, launch_cfg, timeout_ms,
-            conv_id=conv_id, grant=grant, port_lease_ok=port_lease_ok,
+            factory,
+            clean_url,
+            eff_port,
+            launch_cfg,
+            timeout_ms,
+            conv_id=conv_id,
+            grant=grant,
+            port_lease_ok=port_lease_ok,
         )
     except Exception as exc:
         return _classify_c6_exception(exc, eff_port, clean_url)

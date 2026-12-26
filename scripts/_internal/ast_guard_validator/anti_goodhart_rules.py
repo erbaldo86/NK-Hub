@@ -6,23 +6,43 @@ from __future__ import annotations
 import ast
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
-_MUTATOR_ATTRS = frozenset({"setattr", "delattr", "setenv", "delenv", "setitem", "delitem", "chdir", "syspath_prepend"})
+_MUTATOR_ATTRS = frozenset(
+    {"setattr", "delattr", "setenv", "delenv", "setitem", "delitem", "chdir", "syspath_prepend"}
+)
 _ENV_MUT_METHODS = frozenset({"pop", "setdefault", "update", "clear"})
 _MOCK_OR_PATCH_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock", "patch", "MonkeyPatch"})
 _MOCK_NON_PATCH_NAMES = frozenset({"MagicMock", "Mock", "AsyncMock", "MonkeyPatch"})
 _MOCK_PATCH_RECEIVERS = frozenset({"mock", "mocker"})
 _PATCH_SUB_ATTRS = frozenset({"object", "dict", "multiple", "stopall"})
-_GLOBAL_MODULE_NAMES = frozenset({
-    "sys", "os", "time", "shutil", "subprocess", "pathlib", "json", "importlib",
-    "builtins", "io", "socket", "tempfile", "threading", "asyncio",
-})
+_GLOBAL_MODULE_NAMES = frozenset(
+    {
+        "sys",
+        "os",
+        "time",
+        "shutil",
+        "subprocess",
+        "pathlib",
+        "json",
+        "importlib",
+        "builtins",
+        "io",
+        "socket",
+        "tempfile",
+        "threading",
+        "asyncio",
+    }
+)
 
 
 def is_pytest_fixture(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """True se la funzione e decorata con @pytest.fixture (o *.fixture)."""
     for dec in fn_node.decorator_list:
         fn = dec.func if isinstance(dec, ast.Call) else dec
-        name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+        name = (
+            fn.attr
+            if isinstance(fn, ast.Attribute)
+            else (fn.id if isinstance(fn, ast.Name) else "")
+        )
         if name == "fixture":
             return True
     return False
@@ -40,7 +60,10 @@ def _is_os_env_or_sys_mod(node: ast.AST) -> bool:
     return (
         isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
-        and ((node.value.id == "os" and node.attr == "environ") or (node.value.id == "sys" and node.attr == "modules"))
+        and (
+            (node.value.id == "os" and node.attr == "environ")
+            or (node.value.id == "sys" and node.attr == "modules")
+        )
     )
 
 
@@ -130,12 +153,18 @@ def _attr_root_name(node: ast.AST) -> Optional[str]:
 def _is_direct_mut_target(target: ast.AST, imported_names: Set[str], local_names: Set[str]) -> bool:
     if isinstance(target, ast.Subscript) and _is_os_env_or_sys_mod(target.value):
         return True
-    if not isinstance(target, ast.Attribute) or not (root := _attr_root_name(target.value)) or root in ("self", "cls"):
+    if (
+        not isinstance(target, ast.Attribute)
+        or not (root := _attr_root_name(target.value))
+        or root in ("self", "cls")
+    ):
         return False
     return root in imported_names or root in _GLOBAL_MODULE_NAMES or root not in local_names
 
 
-def _count_direct_env_mod_targets(node: ast.AST, imported_names: Set[str], local_names: Set[str]) -> int:
+def _count_direct_env_mod_targets(
+    node: ast.AST, imported_names: Set[str], local_names: Set[str]
+) -> int:
     if isinstance(node, (ast.Assign, ast.Delete)):
         return sum(1 for t in node.targets if _is_direct_mut_target(t, imported_names, local_names))
     if isinstance(node, (ast.AugAssign, ast.AnnAssign)):
@@ -146,12 +175,16 @@ def _count_direct_env_mod_targets(node: ast.AST, imported_names: Set[str], local
 def _count_direct_patch_ops(fn_node: ast.AST, imported_names: Optional[Set[str]] = None) -> int:
     imp, loc = imported_names or set(), _collect_fn_local_names(fn_node)
     return sum(
-        1 if (isinstance(n, ast.Call) and _is_direct_patch_call(n)) else _count_direct_env_mod_targets(n, imp, loc)
+        1
+        if (isinstance(n, ast.Call) and _is_direct_patch_call(n))
+        else _count_direct_env_mod_targets(n, imp, loc)
         for n in ast.walk(fn_node)
     )
 
 
-def _collect_scope_fns(tree: ast.AST, pred: Any) -> Dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+def _collect_scope_fns(
+    tree: ast.AST, pred: Any
+) -> Dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     found: Dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
     for node in getattr(tree, "body", ()):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and pred(node):
@@ -163,7 +196,9 @@ def _collect_scope_fns(tree: ast.AST, pred: Any) -> Dict[str, ast.FunctionDef | 
     return found
 
 
-def _collect_private_helper_nodes(tree: ast.AST) -> Dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+def _collect_private_helper_nodes(
+    tree: ast.AST,
+) -> Dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     return _collect_scope_fns(tree, is_private_helper_fn)
 
 
@@ -172,14 +207,22 @@ def _collect_fixture_nodes(tree: ast.AST) -> Dict[str, ast.FunctionDef | ast.Asy
 
 
 def _iter_used_fixture_keys(
-    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, fixture_keys: Set[str], class_name: Optional[str] = None,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    fixture_keys: Set[str],
+    class_name: Optional[str] = None,
 ) -> List[str]:
     names = list(_fn_param_names(fn_node))
     for dec in fn_node.decorator_list:
         if isinstance(dec, ast.Call):
             fn = dec.func
-            if (fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")) == "usefixtures":
-                names.extend(a.value for a in dec.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+            if (
+                fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+            ) == "usefixtures":
+                names.extend(
+                    a.value
+                    for a in dec.args
+                    if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                )
     matched: List[str] = []
     for nm in names:
         cand = f"{class_name}.{nm}" if (class_name and f"{class_name}.{nm}" in fixture_keys) else nm
@@ -188,7 +231,9 @@ def _iter_used_fixture_keys(
     return matched
 
 
-def _iter_called_helper_keys(fn_node: ast.AST, helper_keys: Set[str], class_name: Optional[str] = None) -> List[str]:
+def _iter_called_helper_keys(
+    fn_node: ast.AST, helper_keys: Set[str], class_name: Optional[str] = None
+) -> List[str]:
     called: List[str] = []
     for node in ast.walk(fn_node):
         if not isinstance(node, ast.Call):
@@ -208,30 +253,48 @@ def _iter_called_helper_keys(fn_node: ast.AST, helper_keys: Set[str], class_name
 
 
 def _resolve_helper_transitive_ops(
-    h_key: str, direct_map: Dict[str, int], call_sites_map: Dict[str, List[str]], memo: Dict[str, int], visiting: Set[str],
+    h_key: str,
+    direct_map: Dict[str, int],
+    call_sites_map: Dict[str, List[str]],
+    memo: Dict[str, int],
+    visiting: Set[str],
 ) -> int:
     if h_key in memo:
         return memo[h_key]
     if h_key in visiting:
         return 0
     visiting.add(h_key)
-    total = direct_map[h_key] + sum(_resolve_helper_transitive_ops(c, direct_map, call_sites_map, memo, visiting) for c in call_sites_map.get(h_key, ()))
+    total = direct_map[h_key] + sum(
+        _resolve_helper_transitive_ops(c, direct_map, call_sites_map, memo, visiting)
+        for c in call_sites_map.get(h_key, ())
+    )
     visiting.remove(h_key)
     memo[h_key] = total
     return total
 
 
-def _collect_test_fn_targets(tree: ast.AST) -> List[Tuple[str, Optional[str], ast.FunctionDef | ast.AsyncFunctionDef]]:
+def _collect_test_fn_targets(
+    tree: ast.AST,
+) -> List[Tuple[str, Optional[str], ast.FunctionDef | ast.AsyncFunctionDef]]:
     targets: List[Tuple[str, Optional[str], ast.FunctionDef | ast.AsyncFunctionDef]] = []
     for node in getattr(tree, "body", ()):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+            "test_"
+        ):
             targets.append((node.name, None, node))
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            targets.extend((f"{node.name}::{m.name}", node.name, m) for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_"))
+            targets.extend(
+                (f"{node.name}::{m.name}", node.name, m)
+                for m in node.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and m.name.startswith("test_")
+            )
     return targets
 
 
-def _build_helper_ops_map(tree: ast.AST, imported_names: Set[str]) -> Tuple[Dict[str, int], Set[str], Set[str]]:
+def _build_helper_ops_map(
+    tree: ast.AST, imported_names: Set[str]
+) -> Tuple[Dict[str, int], Set[str], Set[str]]:
     helpers, fixtures = _collect_private_helper_nodes(tree), _collect_fixture_nodes(tree)
     all_helpers, fixture_keys = {**helpers, **fixtures}, set(fixtures.keys())
     all_keys = set(all_helpers.keys())
@@ -241,7 +304,9 @@ def _build_helper_ops_map(tree: ast.AST, imported_names: Set[str]) -> Tuple[Dict
         cls_nm = k.split(".", 1)[0] if "." in k else None
         callees = _iter_called_helper_keys(fn, all_keys, cls_nm)
         if k in fixture_keys:
-            callees.extend(fk for fk in _iter_used_fixture_keys(fn, fixture_keys, cls_nm) if fk not in callees)
+            callees.extend(
+                fk for fk in _iter_used_fixture_keys(fn, fixture_keys, cls_nm) if fk not in callees
+            )
         call_sites_map[k] = callees
     helper_ops: Dict[str, int] = {}
     for k in all_helpers:
@@ -250,20 +315,40 @@ def _build_helper_ops_map(tree: ast.AST, imported_names: Set[str]) -> Tuple[Dict
 
 
 def count_transitive_patch_ops(tree: ast.AST) -> Dict[str, Any]:
-    """Analizzatore AST a 2 passate per patch/mock/env/sys.modules/attr diretti e transitivi (inclusi fixture)."""
+    """
+    Analizzatore AST a 2 passate per patch/mock/env/sys.modules/attr diretti e transitivi (inclusi
+    fixture).
+    """
     imported_names = _collect_module_import_names(tree)
     helper_ops, all_keys, fixture_keys = _build_helper_ops_map(tree, imported_names)
     per_test, per_test_details, total_ops = {}, [], 0
     for sym, cls_name, fn_node in _collect_test_fn_targets(tree):
         direct = _count_direct_patch_ops(fn_node, imported_names)
-        called, used_fix = _iter_called_helper_keys(fn_node, all_keys, cls_name), _iter_used_fixture_keys(fn_node, fixture_keys, cls_name)
-        trans = sum(helper_ops.get(c, 0) for c in called) + sum(helper_ops.get(fk, 0) for fk in used_fix if fk not in called)
+        called, used_fix = (
+            _iter_called_helper_keys(fn_node, all_keys, cls_name),
+            _iter_used_fixture_keys(fn_node, fixture_keys, cls_name),
+        )
+        trans = sum(helper_ops.get(c, 0) for c in called) + sum(
+            helper_ops.get(fk, 0) for fk in used_fix if fk not in called
+        )
         ops = direct + trans
         per_test[sym], total_ops = ops, total_ops + ops
-        per_test_details.append({"symbol": sym, "lineno": int(fn_node.lineno), "direct": direct, "transitive": trans, "total": ops})
+        per_test_details.append(
+            {
+                "symbol": sym,
+                "lineno": int(fn_node.lineno),
+                "direct": direct,
+                "transitive": trans,
+                "total": ops,
+            }
+        )
     return {
-        "per_test": per_test, "per_test_details": per_test_details, "total_mock_refs": total_ops,
-        "mock_refs": total_ops, "test_count": len(per_test_details), "patch_helpers": {k: v for k, v in helper_ops.items() if v > 0},
+        "per_test": per_test,
+        "per_test_details": per_test_details,
+        "total_mock_refs": total_ops,
+        "mock_refs": total_ops,
+        "test_count": len(per_test_details),
+        "patch_helpers": {k: v for k, v in helper_ops.items() if v > 0},
     }
 
 
@@ -277,11 +362,22 @@ def _fn_param_names(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Set[str]
     return names
 
 
-def _make_viol(rule_id: str, rel_path: str, symbol: str, line_number: int, severity: str, message: str) -> Dict[str, Any]:
-    return {"rule_id": rule_id, "file_path": rel_path, "symbol_name": symbol, "line_number": line_number, "severity": severity, "message": message}
+def _make_viol(
+    rule_id: str, rel_path: str, symbol: str, line_number: int, severity: str, message: str
+) -> Dict[str, Any]:
+    return {
+        "rule_id": rule_id,
+        "file_path": rel_path,
+        "symbol_name": symbol,
+        "line_number": line_number,
+        "severity": severity,
+        "message": message,
+    }
 
 
-_FORBIDDEN_CALL_ATTRS = frozenset({"subTest", "skip", "skipTest", "xfail", "importorskip", "skipif"})
+_FORBIDDEN_CALL_ATTRS = frozenset(
+    {"subTest", "skip", "skipTest", "xfail", "importorskip", "skipif"}
+)
 _SPEC_REQUIRED_MOCK_CALLS = frozenset({"Mock", "MagicMock", "AsyncMock", "patch"})
 _SPEC_MOCK_TYPES = frozenset({"Mock", "MagicMock", "AsyncMock"})
 
@@ -407,7 +503,9 @@ def collect_anti_goodhart_violations(
     source_code: Optional[str] = None,
     external_app: bool = False,
 ) -> List[Dict[str, Any]]:
-    """LeanCore v5.1: fission/packing/monkeypatch-cap rules retired; enforces anti-tautology and zero-assert checks."""
+    """LeanCore v5.1: fission/packing/monkeypatch-cap rules retired; enforces anti-tautology and
+    zero-assert checks.
+    """
     _ = filename, source_code, external_app
     from _internal.ast_guard_validator.quality_diff_rules import find_test_assert_issues
 

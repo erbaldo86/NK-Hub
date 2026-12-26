@@ -192,7 +192,9 @@ def handle_evaluate(
         ticket=raw_tkt,
         policy_cell=cell,
         gate_status=gates,
-        summary=f"Evaluate g_hard={snap.g_hard}, q_v2={snap.q_v2}, gate={gates.last_cold_review_gate}.",
+        summary=(
+            f"Evaluate g_hard={snap.g_hard}, q_v2={snap.q_v2}, gate={gates.last_cold_review_gate}."
+        ),
     )
 
 
@@ -476,7 +478,9 @@ class TensorRSICoExecutor:
                 iteration=t_obj.iteration,
                 ticket=ticket,
                 policy_cell=cell,
-                summary=f"Stato sessione {t_obj.session_id}: phase={t_obj.phase}, seq={t_obj.step_seq}.",
+                summary=(
+                    f"Stato sessione {t_obj.session_id}: phase={t_obj.phase}, seq={t_obj.step_seq}."
+                ),
             )
         if step == "abort":
             return _handle_abort(self.workspace_root, self.key_path, t_obj, state, cell)

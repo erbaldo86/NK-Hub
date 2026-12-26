@@ -119,9 +119,7 @@ class FakeWorkspaceBuilder:
         app_root = root / "NK Proget" / "Locale" / name
         (app_root / "src").mkdir(parents=True, exist_ok=True)
         if tsconfig is not None:
-            (app_root / "tsconfig.json").write_text(
-                json.dumps(tsconfig), encoding="utf-8"
-            )
+            (app_root / "tsconfig.json").write_text(json.dumps(tsconfig), encoding="utf-8")
         return app_root
 
     @staticmethod
@@ -236,12 +234,18 @@ class FakeKernel32:
         return True
 
     def GetFileAttributesW(self, path_str: str) -> int:
-        return 0x400 if any(path_str.endswith(rp) or path_str == rp for rp in self.reparse_paths) else 0x80
+        return (
+            0x400
+            if any(path_str.endswith(rp) or path_str == rp for rp in self.reparse_paths)
+            else 0x80
+        )
 
     def GetFileType(self, _handle: Any) -> int:
         return 3
 
-    def PeekNamedPipe(self, _h: Any, _buf: Any, _sz: int, _read: Any, avail: Any, _left: Any) -> bool:
+    def PeekNamedPipe(
+        self, _h: Any, _buf: Any, _sz: int, _read: Any, avail: Any, _left: Any
+    ) -> bool:
         if hasattr(avail, "value"):
             avail.value = self.pipe_avail
         return True
@@ -293,7 +297,9 @@ class FakePsutil:
     def net_connections(self, kind: str = "inet") -> List[Any]:
         _ = kind
         return [
-            FakePsutil._Conn(status=self.CONN_LISTEN, laddr=type("Addr", (), {"port": port})(), pid=pid)
+            FakePsutil._Conn(
+                status=self.CONN_LISTEN, laddr=type("Addr", (), {"port": port})(), pid=pid
+            )
             for port, pid in self._listen_conns
         ]
 
@@ -329,7 +335,9 @@ class FakePlaywrightWs:
 class FakePlaywrightContext:
     """Fake pure-stdlib per Playwright BrowserContext."""
 
-    def __init__(self, *, service_workers: str = "", goto_error: Optional[BaseException] = None) -> None:
+    def __init__(
+        self, *, service_workers: str = "", goto_error: Optional[BaseException] = None
+    ) -> None:
         self.service_workers = service_workers
         self.goto_error = goto_error
         self.http_cb: Any = None
@@ -455,7 +463,9 @@ class FakeMutationWorkerPool:
     def run_baseline(self, *_args: Any, **_kwargs: Any) -> Tuple[int, float]:
         return self.base_rc, self.base_dur
 
-    def evaluate_mutants(self, *_args: Any, **_kwargs: Any) -> Tuple[List[Any], bool, Optional[str]]:
+    def evaluate_mutants(
+        self, *_args: Any, **_kwargs: Any
+    ) -> Tuple[List[Any], bool, Optional[str]]:
         return list(self.outcomes), False, None
 
 

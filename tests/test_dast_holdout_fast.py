@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Domain suite: DAST holdout guard (fail-closed waiver + pinned-only delete), loopback & oracle policy."""
+"""Domain suite: DAST holdout guard (fail-closed waiver + pinned-only delete), loopback & oracle
+policy.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -30,9 +33,13 @@ def test_holdout_waiver_fails_closed_when_accepted_adrs_missing() -> None:
 def test_holdout_delete_guard_allows_non_pinned_test_compaction() -> None:
     prod = "def test_a():\n    assert 1 == 1\ndef test_b():\n    assert 2 == 2\n"
     sb = "def test_a():\n    assert 1 == 1\n"
-    viols_normal = holdout_ast_guard.compare_test_file_anti_weakening(prod, sb, "tests/test_wave9_fast.py", decisions_text="ACCEPTED")
+    viols_normal = holdout_ast_guard.compare_test_file_anti_weakening(
+        prod, sb, "tests/test_wave9_fast.py", decisions_text="ACCEPTED"
+    )
     assert not any("holdout_ast_deleted_test" in v for v in viols_normal)
-    viols_p0 = holdout_ast_guard.compare_test_file_anti_weakening(prod, sb, "tests/test_g0_p0_fast.py", decisions_text="ACCEPTED")
+    viols_p0 = holdout_ast_guard.compare_test_file_anti_weakening(
+        prod, sb, "tests/test_g0_p0_fast.py", decisions_text="ACCEPTED"
+    )
     assert any("holdout_ast_deleted_test" in v for v in viols_p0)
 
 
@@ -40,7 +47,9 @@ def test_holdout_delete_guard_allows_non_pinned_test_compaction() -> None:
 def test_holdout_verify_allows_unpinned_tombstone_delete() -> None:
     errs = holdout_verify._check_overlay_and_tombstones(set(), ["tests/test_old_wave_fast.py"])
     assert errs == []
-    errs_ho = holdout_verify._check_overlay_and_tombstones(set(), ["nk_tracking/oracle_holdout/tasks_tas_v2.json"])
+    errs_ho = holdout_verify._check_overlay_and_tombstones(
+        set(), ["nk_tracking/oracle_holdout/tasks_tas_v2.json"]
+    )
     assert len(errs_ho) == 1
 
 

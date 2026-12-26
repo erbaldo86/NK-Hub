@@ -88,9 +88,7 @@ class ThreeTierMemoryEngine:
         self._closed = False
         self._cold_conn_ref: List[Optional[sqlite3.Connection]] = [None]
         self._cold_conn_meta: List[Any] = [None, None]
-        self._cold_finalizer = weakref.finalize(
-            self, close_cold_fts_conn_ref, self._cold_conn_ref
-        )
+        self._cold_finalizer = weakref.finalize(self, close_cold_fts_conn_ref, self._cold_conn_ref)
         self.tier1 = Tier1CoreMemory(token_cap=token_cap, profile=profile)
         self.search_engine = HybridRRFSearchEngine()
         self._init_storage()
@@ -153,8 +151,10 @@ class ThreeTierMemoryEngine:
             self._write_episodes_tmp_and_replace(d_dir, t2_file, episodes, rep_fn)
             self._update_shadow_cache(canon, episodes)
             self.tier1.set_item(
-                domain=canon, key=episode.episode_id,
-                value=f"{episode.title}: {episode.content}", priority=5,
+                domain=canon,
+                key=episode.episode_id,
+                value=f"{episode.title}: {episode.content}",
+                priority=5,
             )
 
     def get_tier2_episodes(self, domain: str) -> List[MemoryEpisode]:
@@ -185,7 +185,9 @@ class ThreeTierMemoryEngine:
         """Recupera gli episodi cold dalla cache SQLite senza decomprimere file invariati."""
         return get_cached_cold_episodes_impl(self, cold_file)
 
-    def _search_cold_fts5(self, cold_file: Path, query: str, limit: int = 64) -> List[MemoryEpisode]:
+    def _search_cold_fts5(
+        self, cold_file: Path, query: str, limit: int = 64
+    ) -> List[MemoryEpisode]:
         """Interroga l'archivio cold tramite indice FTS5 evitando decompressioni ripetute."""
         return search_cold_fts5_impl(self, cold_file, query, limit=limit)
 
@@ -247,8 +249,11 @@ class ThreeTierMemoryEngine:
                 tag_pool.extend(ep.tags)
             expanded_query = f"{query} {' '.join(dict.fromkeys(tag_pool))}".strip()
             results = self.search_engine.search(
-                expanded_query, candidate_eps, top_k=top_k,
-                vector_weight=0.65, bm25_weight=0.35,
+                expanded_query,
+                candidate_eps,
+                top_k=top_k,
+                vector_weight=0.65,
+                bm25_weight=0.35,
             )
         return results
 
@@ -314,7 +319,9 @@ def sync_tier1_capsule(
 ) -> Dict[str, Any]:
     """Funzione helper di modulo per sincronizzare tier1_active_capsule.json."""
     ws_root = Path(_facade_attr("_workspace_root", _workspace_root))
-    resolved_base = Path(base_dir).resolve() if base_dir else (ws_root / "nk_tracking" / "memory_3tier")
+    resolved_base = (
+        Path(base_dir).resolve() if base_dir else (ws_root / "nk_tracking" / "memory_3tier")
+    )
     eff_prof = profile or os.environ.get("NK_MODEL_PROFILE")
     if isinstance(eff_prof, str):
         eff_prof = eff_prof.strip().lower() or None
@@ -356,19 +363,57 @@ def _build_cli_parser() -> Any:
     parser = argparse.ArgumentParser(
         description="Motore di Memoria Episodica a 3 Livelli NK Hub Generation 1.0.0-Generation"
     )
-    parser.add_argument("--base-dir", type=str, default=None, help="Directory base della memoria episodica")
-    parser.add_argument("--recall", action="store_true", help="Esegue una ricerca ibrida RRF nel dominio")
-    parser.add_argument("--append", action="store_true", help="Aggiunge un nuovo episodio e sincronizza la capsula Tier-1")
-    parser.add_argument("--tier1-sync", action="store_true", help="Sincronizza e persiste tier1_active_capsule.json")
-    parser.add_argument("--consolidate", action="store_true", help="Consolida gli episodi simili in modo deterministico Zero-LLM")
-    parser.add_argument("--threshold", type=float, default=0.92, help="Soglia di similarita coseno per il consolidamento (default: 0.92)")
-    parser.add_argument("--domain", type=str, default="02_Development_Patterns", help="Dominio NK o alias breve (OPS, ARCH, DEVX, SEC)")
+    parser.add_argument(
+        "--base-dir", type=str, default=None, help="Directory base della memoria episodica"
+    )
+    parser.add_argument(
+        "--recall", action="store_true", help="Esegue una ricerca ibrida RRF nel dominio"
+    )
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="Aggiunge un nuovo episodio e sincronizza la capsula Tier-1",
+    )
+    parser.add_argument(
+        "--tier1-sync", action="store_true", help="Sincronizza e persiste tier1_active_capsule.json"
+    )
+    parser.add_argument(
+        "--consolidate",
+        action="store_true",
+        help="Consolida gli episodi simili in modo deterministico Zero-LLM",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.92,
+        help="Soglia di similarita coseno per il consolidamento (default: 0.92)",
+    )
+    parser.add_argument(
+        "--domain",
+        type=str,
+        default="02_Development_Patterns",
+        help="Dominio NK o alias breve (OPS, ARCH, DEVX, SEC)",
+    )
     parser.add_argument("--query", type=str, default="", help="Query di ricerca per --recall")
-    parser.add_argument("--title", type=str, default="Lesson Learned", help="Titolo dell'episodio per --append")
-    parser.add_argument("--content", type=str, default="", help="Contenuto dell'episodio per --append")
+    parser.add_argument(
+        "--title", type=str, default="Lesson Learned", help="Titolo dell'episodio per --append"
+    )
+    parser.add_argument(
+        "--content", type=str, default="", help="Contenuto dell'episodio per --append"
+    )
     parser.add_argument("--tags", type=str, default="", help="Tag separati da virgola per --append")
-    parser.add_argument("--profile", type=str, default=None, help="Profilo di budget token (standard, generation, carbon o argon)")
-    parser.add_argument("--output", type=str, default=None, help="Percorso di output personalizzato per tier1_active_capsule.json")
+    parser.add_argument(
+        "--profile",
+        type=str,
+        default=None,
+        help="Profilo di budget token (standard, generation, carbon o argon)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help="Percorso di output personalizzato per tier1_active_capsule.json",
+    )
     parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
     return parser
 
@@ -380,7 +425,12 @@ def _handle_recall_cli(args: Any, engine: Any, resolve_dom: Any) -> int:
         "domain": resolve_dom(args.domain),
         "query": args.query,
         "results": [
-            {"episode_id": ep.episode_id, "title": ep.title, "content": ep.content, "score": round(score, 6)}
+            {
+                "episode_id": ep.episode_id,
+                "title": ep.title,
+                "content": ep.content,
+                "score": round(score, 6),
+            }
             for ep, score in hits
         ],
     }
@@ -396,42 +446,72 @@ def _handle_append_cli(args: Any, engine: Any, active_profile: Any, episode_cls:
     tag_list = [t.strip() for t in args.tags.split(",") if t.strip()]
     ep = episode_cls(
         episode_id=f"ep_{int(time.time())}_{uuid.uuid4().hex[:6]}",
-        domain=args.domain, title=args.title, content=args.content or args.title, tags=tag_list,
+        domain=args.domain,
+        title=args.title,
+        content=args.content or args.title,
+        tags=tag_list,
     )
     engine.append_episode(ep)
     capsule = engine.sync_tier1_capsule(output_path=args.output, profile=active_profile)
     out = {
-        "status": "APPENDED", "episode_id": ep.episode_id,
-        "domain": ep.domain, "tier1_synced": True, "token_cap": capsule["token_cap"],
+        "status": "APPENDED",
+        "episode_id": ep.episode_id,
+        "domain": ep.domain,
+        "tier1_synced": True,
+        "token_cap": capsule["token_cap"],
     }
-    print(json.dumps(out, indent=2) if args.json else f"[MEMORY-3TIER] Episodio salvato: {ep.episode_id} ({ep.domain})")
+    print(
+        json.dumps(out, indent=2)
+        if args.json
+        else f"[MEMORY-3TIER] Episodio salvato: {ep.episode_id} ({ep.domain})"
+    )
     return 0
 
 
 def _resolve_consolidate_domain(args: Any, argv: Optional[Sequence[str]]) -> Optional[str]:
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
-    return args.domain if any(a == "--domain" or a.startswith("--domain=") for a in raw_argv) else None
+    return (
+        args.domain if any(a == "--domain" or a.startswith("--domain=") for a in raw_argv) else None
+    )
 
 
 def _execute_cli_action(
-    args: Any, engine: Any, active_profile: Any, base_path: Path, resolve_dom: Any, episode_cls: Any,
-    *, argv: Optional[Sequence[str]] = None,
+    args: Any,
+    engine: Any,
+    active_profile: Any,
+    base_path: Path,
+    resolve_dom: Any,
+    episode_cls: Any,
+    *,
+    argv: Optional[Sequence[str]] = None,
 ) -> int:
     if args.append:
         return _handle_append_cli(args, engine, active_profile, episode_cls)
     if args.tier1_sync:
         capsule = engine.sync_tier1_capsule(output_path=args.output, profile=active_profile)
-        print(json.dumps(capsule, indent=2) if args.json else f"[MEMORY-3TIER] tier1_active_capsule.json sincronizzato (cap={capsule['token_cap']}).")
+        sync_msg = (
+            f"[MEMORY-3TIER] tier1_active_capsule.json sincronizzato (cap={capsule['token_cap']})."
+        )
+        print(json.dumps(capsule, indent=2) if args.json else sync_msg)
         return 0
     if args.consolidate:
-        cons_res = engine.consolidate_similar_episodes(domain=_resolve_consolidate_domain(args, argv), threshold=float(args.threshold))
-        msg = f"[MEMORY-3TIER] Consolidamento completato: {cons_res['merged_count']} uniti, {cons_res['remaining_count']} attivi."
+        cons_res = engine.consolidate_similar_episodes(
+            domain=_resolve_consolidate_domain(args, argv), threshold=float(args.threshold)
+        )
+        msg = (
+            f"[MEMORY-3TIER] Consolidamento completato: {cons_res['merged_count']} uniti, "
+            f"{cons_res['remaining_count']} attivi."
+        )
         print(json.dumps(cons_res, indent=2) if args.json else msg)
         return 0
     if args.recall:
         return _handle_recall_cli(args, engine, resolve_dom)
     capsule = engine.sync_tier1_capsule(output_path=args.output, profile=active_profile)
-    print(json.dumps(capsule, indent=2) if args.json else f"[MEMORY-3TIER] Ready. Base dir: {base_path}")
+    print(
+        json.dumps(capsule, indent=2)
+        if args.json
+        else f"[MEMORY-3TIER] Ready. Base dir: {base_path}"
+    )
     return 0
 
 
@@ -441,13 +521,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     arg_list = list(argv) if argv is not None else None
     args = parser.parse_args(arg_list)
     ws_root = Path(_facade_attr("_workspace_root", _workspace_root))
-    base_path = Path(args.base_dir).resolve() if args.base_dir else (ws_root / "nk_tracking" / "memory_3tier")
+    base_path = (
+        Path(args.base_dir).resolve()
+        if args.base_dir
+        else (ws_root / "nk_tracking" / "memory_3tier")
+    )
     raw_prof = args.profile or os.environ.get("NK_MODEL_PROFILE")
-    active_profile = raw_prof.strip().lower() if isinstance(raw_prof, str) and raw_prof.strip() else None
+    active_profile = (
+        raw_prof.strip().lower() if isinstance(raw_prof, str) and raw_prof.strip() else None
+    )
     eng_cls = _facade_attr("ThreeTierMemoryEngine", ThreeTierMemoryEngine)
     engine = eng_cls(base_dir=base_path, profile=active_profile)
     try:
-        return _execute_cli_action(args, engine, active_profile, base_path, resolve_domain, MemoryEpisode, argv=arg_list)
+        return _execute_cli_action(
+            args, engine, active_profile, base_path, resolve_domain, MemoryEpisode, argv=arg_list
+        )
     finally:
         if hasattr(engine, "close"):
             engine.close()

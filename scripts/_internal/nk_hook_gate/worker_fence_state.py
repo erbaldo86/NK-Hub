@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Domain-agnostic worker-fence/v1 public API & PreToolUse integration (pure stdlib -I -S)."""
+
 from __future__ import annotations
 
 import hmac
@@ -37,7 +38,10 @@ from _internal.nk_hook_gate.worker_fence_helpers import (
     validate_issue_req,
     verify_fence_file,
 )
-from _internal.nk_hook_gate.worker_fence_ro_primitives import has_ctrl_or_meta, tokenize_strict_shell
+from _internal.nk_hook_gate.worker_fence_ro_primitives import (
+    has_ctrl_or_meta,
+    tokenize_strict_shell,
+)
 
 _CMD_PATH_RE = re.compile(r"(?:[A-Za-z]:[/\\][^\s\"';|&<>]+|(?<![A-Za-z0-9_.:])/[^\s\"';|&<>]+)")
 _QUOTED_CMD_PATH_RE = re.compile(
@@ -52,7 +56,9 @@ _PATH_NEXT_FLAGS = frozenset(
 
 def is_worker_caller_env(env: Optional[Mapping[str, str]] = None) -> bool:
     src = os.environ if env is None else env
-    return any(str(src.get(k, "")).strip() not in ("", "0", "false", "False") for k in WORKER_ENV_MARKERS)
+    return any(
+        str(src.get(k, "")).strip() not in ("", "0", "false", "False") for k in WORKER_ENV_MARKERS
+    )
 
 
 def has_active_worker_fence(hooks_dir: Optional[Path] = None) -> bool:
@@ -63,7 +69,10 @@ def has_active_worker_fence(hooks_dir: Optional[Path] = None) -> bool:
         if not hdir.is_dir():
             continue
         try:
-            if any(e.name.lower().startswith("wf_") and e.name.lower().endswith(".json") for e in os.scandir(hdir)):
+            if any(
+                e.name.lower().startswith("wf_") and e.name.lower().endswith(".json")
+                for e in os.scandir(hdir)
+            ):
                 return True
         except OSError:
             return True
@@ -95,7 +104,9 @@ def issue_worker_fence(
     root = raw_root.resolve()
     try:
         eff_hooks = resolve_hooks_dir(hooks_dir)
-        key = load_fence_key(root, key_file, require_explicit=require_key_match, allow_create=not key_file)
+        key = load_fence_key(
+            root, key_file, require_explicit=require_key_match, allow_create=not key_file
+        )
     except PermissionError:
         return {"ok": False, "schema": SCHEMA, "error_code": "FENCE_REVOKE_UNAUTHORIZED"}, 2
     except Exception:
@@ -118,7 +129,9 @@ def issue_worker_fence(
     doc["hmac_sha256"] = sign_fence(key, doc)
     eff_hooks.mkdir(parents=True, exist_ok=True)
     with FailClosedNamedMutex(f"{HOOKS_MUTEX_PREFIX}{repo_h}", wait_ms=5000):
-        ok_w, _err_w = atomic_write_json(eff_hooks / f"{fence_id}.json", doc, reparse_check=is_reparse_or_junc)
+        ok_w, _err_w = atomic_write_json(
+            eff_hooks / f"{fence_id}.json", doc, reparse_check=is_reparse_or_junc
+        )
     if not ok_w:
         return {"ok": False, "schema": SCHEMA, "error_code": "FENCE_WRITE_FAILED"}, 2
     return {
@@ -131,13 +144,26 @@ def issue_worker_fence(
     }, 0
 
 
-def _matching_fences(repo_root: Path, conv_id: str, hooks_dir: Optional[Path], key_file: str) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
+def _matching_fences(
+    repo_root: Path, conv_id: str, hooks_dir: Optional[Path], key_file: str
+) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
     entries, bad = load_active_fences(repo_root, hooks_dir=hooks_dir, key_file=key_file)
-    matched = [(fp, doc, st) for fp, doc, st in entries if st != "OK" or not doc.get("conv_id") or not conv_id or doc.get("conv_id") == conv_id]
+    matched = [
+        (fp, doc, st)
+        for fp, doc, st in entries
+        if st != "OK" or not doc.get("conv_id") or not conv_id or doc.get("conv_id") == conv_id
+    ]
     return matched, bad
 
 
-def check_worker_fence_write(repo_root: Path, target_path: str, *, conv_id: str = "", hooks_dir: Optional[Path] = None, key_file: str = "") -> Tuple[Dict[str, Any], int]:
+def check_worker_fence_write(
+    repo_root: Path,
+    target_path: str,
+    *,
+    conv_id: str = "",
+    hooks_dir: Optional[Path] = None,
+    key_file: str = "",
+) -> Tuple[Dict[str, Any], int]:
     """Validate a target write path against all active fences for repo_root."""
     root = Path(repo_root).resolve()
     hits, bad = _matching_fences(root, conv_id, hooks_dir, key_file)
@@ -155,7 +181,14 @@ def check_worker_fence_write(repo_root: Path, target_path: str, *, conv_id: str 
     return last
 
 
-def check_worker_fence_cmd(repo_root: Path, cmd: str, *, conv_id: str = "", hooks_dir: Optional[Path] = None, key_file: str = "") -> Tuple[Dict[str, Any], int]:
+def check_worker_fence_cmd(
+    repo_root: Path,
+    cmd: str,
+    *,
+    conv_id: str = "",
+    hooks_dir: Optional[Path] = None,
+    key_file: str = "",
+) -> Tuple[Dict[str, Any], int]:
     """Validate a shell command against all active fences for repo_root."""
     root = Path(repo_root).resolve()
     hits, bad = _matching_fences(root, conv_id, hooks_dir, key_file)
@@ -163,7 +196,12 @@ def check_worker_fence_cmd(repo_root: Path, cmd: str, *, conv_id: str = "", hook
         return {"ok": False, "error_code": "FENCE_HMAC_INVALID"}, 2
     if not hits:
         return {"ok": True, "decision": "ALLOW", "note": "FENCE_INACTIVE"}, 0
-    return _eval_cmd_against_docs(cmd, [d for _, d, s in hits if s == "OK"], next((s for _, _, s in hits if s != "OK"), "OK"), default_root=root)
+    return _eval_cmd_against_docs(
+        cmd,
+        [d for _, d, s in hits if s == "OK"],
+        next((s for _, _, s in hits if s != "OK"), "OK"),
+        default_root=root,
+    )
 
 
 def _eval_cmd_against_docs(
@@ -180,10 +218,21 @@ def _eval_cmd_against_docs(
     for doc in docs:
         if any(tok in cmd_low for tok in FORBIDDEN_CMD_TOKENS):
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
-        if doc.get("mode") == "readonly" and not is_cmd_safe_ro(cmd, root=(root_by_h.get(str(doc.get("repo_h12") or ""), default_root) if root_by_h is not None else default_root)):
+        if doc.get("mode") == "readonly" and not is_cmd_safe_ro(
+            cmd,
+            root=(
+                root_by_h.get(str(doc.get("repo_h12") or ""), default_root)
+                if root_by_h is not None
+                else default_root
+            ),
+        ):
             return {"ok": False, "error_code": "FENCE_CMD_FORBIDDEN"}, 2
         if doc.get("mode") == "lane_write":
-            eff_root = root_by_h.get(str(doc.get("repo_h12") or ""), default_root) if root_by_h is not None else default_root
+            eff_root = (
+                root_by_h.get(str(doc.get("repo_h12") or ""), default_root)
+                if root_by_h is not None
+                else default_root
+            )
             if eff_root is not None and (viol := cmd_lane_write_violation(eff_root, doc, cmd)):
                 return {"ok": False, "error_code": viol}, 2
     return {"ok": True, "decision": "ALLOW"}, 0
@@ -198,7 +247,9 @@ def revoke_worker_fence(
     require_key_match: bool = False,
     env: Optional[Mapping[str, str]] = None,
 ) -> Tuple[Dict[str, Any], int]:
-    """Revoke one fence by exact repo-scoped fence_id under mutex with sovereign key verification."""
+    """
+    Revoke one fence by exact repo-scoped fence_id under mutex with sovereign key verification.
+    """
     if is_worker_caller_env(env):
         return {"ok": False, "error_code": "FENCE_CALLER_DENIED"}, 2
     raw_root = Path(repo_root)
@@ -223,14 +274,20 @@ def revoke_worker_fence(
         doc, st = verify_fence_file(fp, root, key_file, require_key_match)
         if st in ("FENCE_HMAC_INVALID", "FENCE_REVOKE_UNAUTHORIZED"):
             return {"ok": False, "error_code": "FENCE_REVOKE_UNAUTHORIZED"}, 2
-        if str(doc.get("repo_h12") or "") != repo_h or not hmac.compare_digest(req_fid, str(doc.get("fence_id") or "")):
+        if str(doc.get("repo_h12") or "") != repo_h or not hmac.compare_digest(
+            req_fid, str(doc.get("fence_id") or "")
+        ):
             return {"ok": False, "error_code": "FENCE_ID_MISMATCH"}, 2
         fp.unlink(missing_ok=True)
     return {"ok": True, "removed": True, "fence_id": req_fid}, 0
 
 
-def status_worker_fence(repo_root: Path, *, hooks_dir: Optional[Path] = None, key_file: str = "") -> Dict[str, Any]:
-    entries, bad = load_active_fences(Path(repo_root).resolve(), hooks_dir=hooks_dir, key_file=key_file)
+def status_worker_fence(
+    repo_root: Path, *, hooks_dir: Optional[Path] = None, key_file: str = ""
+) -> Dict[str, Any]:
+    entries, bad = load_active_fences(
+        Path(repo_root).resolve(), hooks_dir=hooks_dir, key_file=key_file
+    )
     fences = [
         {
             "fence_id": d.get("fence_id", ""),
@@ -274,7 +331,9 @@ def _extract_token_paths(cmd: str, base_dir: Path) -> List[Path]:
     prev_low = ""
     for raw_t in toks:
         clean = _strip_flag_val(raw_t.strip("\"'")).strip("\"'").lstrip(">")
-        bad_ch = not clean or "\x00" in clean or any(ch in clean for ch in (";", "|", "&", "<", ">"))
+        bad_ch = (
+            not clean or "\x00" in clean or any(ch in clean for ch in (";", "|", "&", "<", ">"))
+        )
         if not bad_ch and _should_keep_cmd_tok(clean, prev_low, base_dir):
             p = Path(clean)
             out.append(p if p.is_absolute() else (base_dir / p))
@@ -336,7 +395,11 @@ def _fence_applies_to_target(
     if db_raw and is_within(t_res, Path(db_raw).resolve(strict=False)):
         return True
     is_local = str(doc.get("repo_h12") or "") == proj_h12
-    return is_local and not Path(raw_t).is_absolute() and ".." in str(raw_t).replace("\\", "/").split("/")
+    return (
+        is_local
+        and not Path(raw_t).is_absolute()
+        and ".." in str(raw_t).replace("\\", "/").split("/")
+    )
 
 
 def _eval_targets_pretool(
@@ -354,10 +417,18 @@ def _eval_targets_pretool(
             if not _fence_applies_to_target(doc, eff_root, t, proj_res, proj_h12, conv_bound):
                 continue
             if st != "OK":
-                return {"decision": "deny", "reason_code": st, "reason": f"worker-fence/v1 denied: {st}"}
+                return {
+                    "decision": "deny",
+                    "reason_code": st,
+                    "reason": f"worker-fence/v1 denied: {st}",
+                }
             res, rc = check_single_write(eff_root, doc, t)
             if rc != 0:
-                return {"decision": "deny", "reason_code": res["error_code"], "reason": f"worker-fence/v1 denied write: {res['error_code']}"}
+                return {
+                    "decision": "deny",
+                    "reason_code": res["error_code"],
+                    "reason": f"worker-fence/v1 denied write: {res['error_code']}",
+                }
     return None
 
 
@@ -430,7 +501,9 @@ def _step_cd_dir(seg: str, dir_stack: List[Path]) -> Tuple[bool, bool]:
     raw_dir = _extract_cd_target_arg(toks[1:])
     if not raw_dir or any(ch in raw_dir for ch in ("$", "%", "`", "*", "?")):
         return False, True
-    nxt = (Path(raw_dir) if Path(raw_dir).is_absolute() else (dir_stack[-1] / raw_dir)).resolve(strict=False)
+    nxt = (Path(raw_dir) if Path(raw_dir).is_absolute() else (dir_stack[-1] / raw_dir)).resolve(
+        strict=False
+    )
     if verb in ("push-location", "pushd"):
         dir_stack.append(nxt)
     else:
@@ -510,7 +583,11 @@ def _eval_sibling_cmd(
             ambiguous_cd = True
         cur_dir = dir_stack[-1]
         seg_paths = _extract_cmd_paths(seg, cur_dir)
-        touches = ambiguous_cd or is_within(cur_dir, eff_root) or any(is_within(p, eff_root) for p in seg_paths)
+        touches = (
+            ambiguous_cd
+            or is_within(cur_dir, eff_root)
+            or any(is_within(p, eff_root) for p in seg_paths)
+        )
         if not touches or _is_seg_safe_ro_for_sibling(seg, cur_dir, eff_root):
             continue
         if err_code := _eval_sibling_non_ro_seg(seg, doc, st, cur_dir, eff_root, seg_paths):
@@ -541,31 +618,70 @@ def _partition_matched_fences(
     return None, bound_or_local, sibling
 
 
-def evaluate_worker_fence_pretool(conv_id: str, targets: Sequence[str], cmd_deobf: str, project_root: Path, *, hooks_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """In-band PreToolUse enforcement with cross-repo parallel scoping for targets and shell commands."""
+def evaluate_worker_fence_pretool(
+    conv_id: str,
+    targets: Sequence[str],
+    cmd_deobf: str,
+    project_root: Path,
+    *,
+    hooks_dir: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    In-band PreToolUse enforcement with cross-repo parallel scoping for targets and shell commands.
+    """
     proj_res = Path(project_root).resolve()
     proj_h12 = repo_path_hash12(proj_res)
     entries, bad = load_active_fences(repo_root=None, hooks_dir=hooks_dir, key_root=proj_res)
     if bad:
-        return {"decision": "deny", "reason_code": "FENCE_HMAC_INVALID", "reason": "worker-fence/v1 corrupt/reparse marker"}
+        return {
+            "decision": "deny",
+            "reason_code": "FENCE_HMAC_INVALID",
+            "reason": "worker-fence/v1 corrupt/reparse marker",
+        }
     roots_by_h = _collect_roots_by_h(proj_res, targets, cmd_deobf)
-    hard_st, bound_or_local, sibling = _partition_matched_fences(entries, conv_id, proj_h12, roots_by_h)
+    hard_st, bound_or_local, sibling = _partition_matched_fences(
+        entries, conv_id, proj_h12, roots_by_h
+    )
     if hard_st is not None:
-        return {"decision": "deny", "reason_code": hard_st, "reason": f"worker-fence/v1 denied: {hard_st}"}
+        return {
+            "decision": "deny",
+            "reason_code": hard_st,
+            "reason": f"worker-fence/v1 denied: {hard_st}",
+        }
     if not bound_or_local and not sibling:
         return None
     if (local_bad := next((st for _, st in bound_or_local if st != "OK"), "OK")) != "OK":
-        return {"decision": "deny", "reason_code": local_bad, "reason": f"worker-fence/v1 denied: {local_bad}"}
+        return {
+            "decision": "deny",
+            "reason_code": local_bad,
+            "reason": f"worker-fence/v1 denied: {local_bad}",
+        }
     if targets:
-        if tgt_den := _eval_targets_pretool(targets, proj_res, proj_h12, conv_id, roots_by_h, bound_or_local + sibling):
+        if tgt_den := _eval_targets_pretool(
+            targets, proj_res, proj_h12, conv_id, roots_by_h, bound_or_local + sibling
+        ):
             return tgt_den
     if cmd_deobf.strip():
         if bound_or_local:
-            res_c, rc_c = _eval_cmd_against_docs(cmd_deobf, [d for d, _ in bound_or_local], "OK", root_by_h=roots_by_h, default_root=proj_res)
+            res_c, rc_c = _eval_cmd_against_docs(
+                cmd_deobf,
+                [d for d, _ in bound_or_local],
+                "OK",
+                root_by_h=roots_by_h,
+                default_root=proj_res,
+            )
             if rc_c != 0:
-                return {"decision": "deny", "reason_code": res_c["error_code"], "reason": f"worker-fence/v1 denied cmd: {res_c['error_code']}"}
+                return {
+                    "decision": "deny",
+                    "reason_code": res_c["error_code"],
+                    "reason": f"worker-fence/v1 denied cmd: {res_c['error_code']}",
+                }
         for doc, st in sibling:
             eff_root = roots_by_h.get(str(doc.get("repo_h12") or ""), proj_res)
             if sib_err := _eval_sibling_cmd(cmd_deobf, doc, st, proj_res, eff_root):
-                return {"decision": "deny", "reason_code": sib_err, "reason": f"worker-fence/v1 denied cmd: {sib_err}"}
+                return {
+                    "decision": "deny",
+                    "reason_code": sib_err,
+                    "reason": f"worker-fence/v1 denied cmd: {sib_err}",
+                }
     return None

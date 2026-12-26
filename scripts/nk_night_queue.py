@@ -24,7 +24,9 @@ _GD = os.path.dirname(_PD)
 _PROD_SD = (
     os.path.join(_GD, "scripts")
     if os.path.basename(_PD) == ".staging"
-    else (os.path.join(os.path.dirname(_GD), "scripts") if os.path.basename(_GD) == "lanes" else _SD)
+    else (
+        os.path.join(os.path.dirname(_GD), "scripts") if os.path.basename(_GD) == "lanes" else _SD
+    )
 )
 for _cand in (_PROD_SD, _SD):
     if _cand and _cand not in sys.path and os.path.isdir(_cand):
@@ -72,7 +74,9 @@ def _load_jobs_arg(raw_jobs: str) -> List[Dict[str, Any]]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NK Night-Shift Queue Orchestrator (Mode A/B Z0)", allow_abbrev=False)
+    p = argparse.ArgumentParser(
+        description="NK Night-Shift Queue Orchestrator (Mode A/B Z0)", allow_abbrev=False
+    )
     p.add_argument("--root", type=str, default=".", help="Repository root")
     p.add_argument("--status", action="store_true", help="Read queue status")
     p.add_argument("--init", action="store_true", help="Initialize QueuedJobV2 queue")
@@ -80,10 +84,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", action="store_true", help="Resume paused queue")
     p.add_argument("--stop", action="store_true", help="Write STOP_QUEUE sentinel and halt queue")
     p.add_argument("--clear-stop", action="store_true", help="Remove STOP_QUEUE sentinel")
-    p.add_argument("--authorize-overnight", action="store_true", help="Issue TIER_B_OVERNIGHT grant for session")
-    p.add_argument("--checkout-night-branch", action="store_true", help="Checkout night/<queue_id> branch")
-    p.add_argument("--archive", action="store_true", help="Archive terminal queue to queue_archives/")
-    p.add_argument("--report", action="store_true", help="Write MORNING_REPORT_<YYYYMMDD>_<queue_id>.md")
+    p.add_argument(
+        "--authorize-overnight",
+        action="store_true",
+        help="Issue TIER_B_OVERNIGHT grant for session",
+    )
+    p.add_argument(
+        "--checkout-night-branch", action="store_true", help="Checkout night/<queue_id> branch"
+    )
+    p.add_argument(
+        "--archive", action="store_true", help="Archive terminal queue to queue_archives/"
+    )
+    p.add_argument(
+        "--report", action="store_true", help="Write MORNING_REPORT_<YYYYMMDD>_<queue_id>.md"
+    )
     p.add_argument("--queue-id", type=str, default="")
     p.add_argument("--conv-id", type=str, default="")
     p.add_argument("--project-id", type=str, default="")
@@ -140,58 +154,115 @@ def _handle_run(args: argparse.Namespace, repo_root: Path, conv_id: str) -> Dict
         return handle_mode_a_step(repo_root, eff_cid, q_st, zone=zone_u)
     r_dir = Path(args.report_dir) if args.report_dir.strip() else None
     return run_mode_b_batch(
-        repo_root, eff_cid, model=args.model, project_id=args.project_id, environment_id=args.environment_id,
-        poll_interval_s=args.poll_interval_s, report_dir=r_dir,
+        repo_root,
+        eff_cid,
+        model=args.model,
+        project_id=args.project_id,
+        environment_id=args.environment_id,
+        poll_interval_s=args.poll_interval_s,
+        report_dir=r_dir,
     )
 
 
 def _resolve_env_cid() -> str:
-    return os.environ.get("NK_CONVERSATION_ID", "").strip() or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+    return (
+        os.environ.get("NK_CONVERSATION_ID", "").strip()
+        or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
+    )
+
+
+def _handle_checkout_night_branch(args: Any, repo_root: Path, conv_id: str) -> Dict[str, Any]:
+    q_st = load_queue_state(repo_root, conv_id or None)
+    queue_id = args.queue_id.strip()
+    target_br = args.branch.strip()
+    if not target_br and q_st:
+        target_br = str(q_st.get("branch") or "")
+    if not target_br and queue_id:
+        target_br = f"night/{queue_id}"
+    return {"status": "OK", "branch": ensure_night_branch_checkout(repo_root, target_br)}
+
+
+def _dispatch_control_action(args: Any, repo_root: Path, conv_id: str) -> Optional[Dict[str, Any]]:
+    if args.stop:
+        return {
+            "status": "STOPPED",
+            "queue_state": stop_queue(repo_root, reason=args.reason or "cli_stop"),
+        }
+    if args.clear_stop:
+        return {"status": "OK", "cleared": clear_stop_queue_sentinel(repo_root)}
+    if args.authorize_overnight:
+        if not conv_id:
+            raise ValueError("--conv-id obbligatorio per --authorize-overnight")
+        return {"status": "OK", "grant": authorize_overnight_grant(repo_root, conv_id)}
+    if args.checkout_night_branch:
+        return _handle_checkout_night_branch(args, repo_root, conv_id)
+    if args.archive:
+        ap = archive_queue_state(repo_root)
+        return {
+            "status": "OK",
+            "archived": ap is not None,
+            "archive_path": str(ap) if ap else "",
+        }
+    return None
+
+
+def _dispatch_queue_action(args: Any, repo_root: Path, conv_id: str) -> Dict[str, Any]:
+    if (ctrl_res := _dispatch_control_action(args, repo_root, conv_id)) is not None:
+        return ctrl_res
+    if args.init:
+        return _handle_init(args, repo_root, conv_id)
+    if args.resume:
+        return {
+            "status": "OK",
+            "queue_state": resume_queue(
+                repo_root, lane_id=args.lane_id or None, skip_lane=args.skip_lane
+            ),
+        }
+    if args.report:
+        st = load_queue_state(repo_root, conv_id or None) or {
+            "queue_id": args.queue_id or "none",
+            "status": "IDLE",
+        }
+        r_dir = Path(args.report_dir) if args.report_dir.strip() else None
+        return {
+            "status": "OK",
+            "report_path": str(write_morning_report(repo_root, st, report_dir=r_dir)),
+        }
+    if args.run:
+        return _handle_run(args, repo_root, conv_id)
+    st = read_queue_status(repo_root, conv_id or None)
+    st["stop_queue_requested"] = is_stop_queue_requested(repo_root)
+    return {"status": "OK", "queue_status": st}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point CLI fail-closed per Night-Shift Queue."""
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if any(tok == "--purge" or tok.startswith("--purge=") for tok in raw_argv):
-        _emit({"status": "DENIED", "reason_code": "NIGHT_PURGE_FORBIDDEN", "reason": "--purge is forbidden in night orchestrator"}, True)
+        _emit(
+            {
+                "status": "DENIED",
+                "reason_code": "NIGHT_PURGE_FORBIDDEN",
+                "reason": "--purge is forbidden in night orchestrator",
+            },
+            True,
+        )
         return 2
     args = _build_parser().parse_args(raw_argv)
     repo_root = Path(args.root).resolve()
-    env_cid = _resolve_env_cid()
-    conv_id = env_cid or args.conv_id.strip()
+    conv_id = _resolve_env_cid() or args.conv_id.strip()
     try:
-        if args.stop:
-            res = {"status": "STOPPED", "queue_state": stop_queue(repo_root, reason=args.reason or "cli_stop")}
-        elif args.clear_stop:
-            res = {"status": "OK", "cleared": clear_stop_queue_sentinel(repo_root)}
-        elif args.authorize_overnight:
-            if not conv_id:
-                raise ValueError("--conv-id obbligatorio per --authorize-overnight")
-            res = {"status": "OK", "grant": authorize_overnight_grant(repo_root, conv_id)}
-        elif args.checkout_night_branch:
-            q_st = load_queue_state(repo_root, conv_id or None)
-            target_br = args.branch.strip() or (q_st.get("branch") if q_st else "") or (f"night/{args.queue_id.strip()}" if args.queue_id.strip() else "")
-            res = {"status": "OK", "branch": ensure_night_branch_checkout(repo_root, target_br)}
-        elif args.init:
-            res = _handle_init(args, repo_root, conv_id)
-        elif args.resume:
-            res = {"status": "OK", "queue_state": resume_queue(repo_root, lane_id=args.lane_id or None, skip_lane=args.skip_lane)}
-        elif args.archive:
-            ap = archive_queue_state(repo_root)
-            res = {"status": "OK", "archived": ap is not None, "archive_path": str(ap) if ap else ""}
-        elif args.report:
-            st = load_queue_state(repo_root, conv_id or None) or {"queue_id": args.queue_id or "none", "status": "IDLE"}
-            r_dir = Path(args.report_dir) if args.report_dir.strip() else None
-            res = {"status": "OK", "report_path": str(write_morning_report(repo_root, st, report_dir=r_dir))}
-        elif args.run:
-            res = _handle_run(args, repo_root, conv_id)
-        else:
-            st = read_queue_status(repo_root, conv_id or None)
-            st["stop_queue_requested"] = is_stop_queue_requested(repo_root)
-            res = {"status": "OK", "queue_status": st}
+        res = _dispatch_queue_action(args, repo_root, conv_id)
         _emit(res, args.json)
         return 0 if res.get("status") not in ("ERROR", "DENIED") else 1
-    except (NightForkBombError, LSUnreachableError, PermissionError, ValueError, OSError, RuntimeError) as exc:
+    except (
+        NightForkBombError,
+        LSUnreachableError,
+        PermissionError,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ) as exc:
         _emit({"status": "ERROR", "error": str(exc)}, True)
         return 1
 

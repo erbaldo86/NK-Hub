@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Dual AST + regex purity gate enforcing zero external orchestrator leakage in NK_Hub."""
+
 from __future__ import annotations
 
 import ast
@@ -43,9 +44,17 @@ def _scan_text(text: str, rel_path: str, is_py: bool) -> List[str]:
     hits: List[str] = []
     for label, pat in FORBIDDEN_RULES:
         rx = re.compile(pat)
-        hits.extend(f"{rel_path}:{i} [regex:{label}] {ln.strip()[:80]}" for i, ln in enumerate(text.splitlines(), start=1) if rx.search(ln))
+        hits.extend(
+            f"{rel_path}:{i} [regex:{label}] {ln.strip()[:80]}"
+            for i, ln in enumerate(text.splitlines(), start=1)
+            if rx.search(ln)
+        )
         if is_py:
-            hits.extend(f"{rel_path}:{ln_no} [ast:{kind}:{label}] {val[:80]}" for kind, ln_no, val in _ast_symbols_and_strings(text) if rx.search(val))
+            hits.extend(
+                f"{rel_path}:{ln_no} [ast:{kind}:{label}] {val[:80]}"
+                for kind, ln_no, val in _ast_symbols_and_strings(text)
+                if rx.search(val)
+            )
     return hits
 
 
@@ -53,10 +62,20 @@ def test_nkhub_triad_purity_zero_hits() -> None:
     hits: List[str] = []
     for base in ("scripts", ".agents"):
         for fp in sorted((HUB_ROOT / base).rglob("*")):
-            if not fp.is_file() or "__pycache__" in fp.parts or fp.suffix.lower() not in (".py", ".md", ".json"):
+            if (
+                not fp.is_file()
+                or "__pycache__" in fp.parts
+                or fp.suffix.lower() not in (".py", ".md", ".json")
+            ):
                 continue
             rel = fp.relative_to(HUB_ROOT).as_posix()
-            hits.extend(_scan_text(fp.read_text(encoding="utf-8-sig", errors="replace"), rel, is_py=(fp.suffix.lower() == ".py")))
+            hits.extend(
+                _scan_text(
+                    fp.read_text(encoding="utf-8-sig", errors="replace"),
+                    rel,
+                    is_py=(fp.suffix.lower() == ".py"),
+                )
+            )
     assert hits == [], "NK_Hub Triad purity violations:\n" + "\n".join(hits[:40])
 
 

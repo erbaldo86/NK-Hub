@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Pacchetto interno SBFL Pytest Bridge: modelli spettro, metriche Ochiai/Tarantula/DStar, monitoring e slice Hybrid-FL."""
+"""
+Pacchetto interno SBFL Pytest Bridge: modelli spettro, metriche Ochiai/Tarantula/DStar, monitoring e
+slice Hybrid-FL.
+"""
 
 from __future__ import annotations
 
@@ -28,13 +31,19 @@ def _repoint_staging_pkg_modules(here: Path) -> None:
 
 
 def _ensure_staging_pkg(pkg_dir: Optional[Path] = None) -> None:
-    """Assicura che i sottomoduli fratelli siano caricati da .staging o .staging/lanes/<id> durante gli overlay."""
+    """
+    Assicura che i sottomoduli fratelli siano caricati da .staging o .staging/lanes/<id> durante gli
+    overlay.
+    """
     from _internal.nk_common.paths import strip_staging_rel_parts
 
     here = Path(pkg_dir).resolve() if pkg_dir is not None else Path(__file__).resolve().parent
     idx_stg, rel_parts, _lane = strip_staging_rel_parts(here.parts)
     rel_low = tuple(p.lower() for p in rel_parts)
-    if idx_stg >= 0 and (rel_low[:3] == ("scripts", "_internal", "sbfl_pytest_bridge") or rel_low[:2] == ("_internal", "sbfl_pytest_bridge")):
+    if idx_stg >= 0 and (
+        rel_low[:3] == ("scripts", "_internal", "sbfl_pytest_bridge")
+        or rel_low[:2] == ("_internal", "sbfl_pytest_bridge")
+    ):
         _repoint_staging_pkg_modules(here)
 
 
@@ -130,7 +139,9 @@ def calculate_dstar(spectrum: SpectrumCounts, alpha: float = 2.0) -> float:
 
 
 def calibrate_coincidental_correctness(
-    spectrum: SpectrumCounts, def_use_weight: float = 0.0, gamma: float = 0.5,
+    spectrum: SpectrumCounts,
+    def_use_weight: float = 0.0,
+    gamma: float = 0.5,
 ) -> float:
     """Calibra il punteggio Ochiai scontando n_ep tramite il fattore di propagazione Def-Use."""
     n_ef, n_f = float(spectrum.n_ef), float(spectrum.total_failed)
@@ -140,14 +151,17 @@ def calibrate_coincidental_correctness(
 
 
 def _classify_tri_pass_item(
-    t_id: str, pass_maps: Sequence[Dict[str, CoverageRecord]],
+    t_id: str,
+    pass_maps: Sequence[Dict[str, CoverageRecord]],
 ) -> Optional[CoverageRecord]:
-    """Verifica unanimita 3/3 su un singolo test e restituisce il CoverageRecord unificato o None."""
+    """Verifica unanimita 3/3 su un singolo test e restituisce il record unificato o None."""
     r1, r2, r3 = pass_maps[0].get(t_id), pass_maps[1].get(t_id), pass_maps[2].get(t_id)
     if r1 is None or r2 is None or r3 is None:
         return None
     if (r1.passed, r2.passed, r3.passed) in ((True, True, True), (False, False, False)):
-        unified_stmts = sorted(set(r1.executed_statements) | set(r2.executed_statements) | set(r3.executed_statements))
+        unified_stmts = sorted(
+            set(r1.executed_statements) | set(r2.executed_statements) | set(r3.executed_statements)
+        )
         return CoverageRecord(test_id=t_id, passed=r1.passed, executed_statements=unified_stmts)
     return None
 
@@ -156,15 +170,24 @@ def tri_pass_voting_filter(pass_runs: Sequence[Sequence[CoverageRecord]]) -> Tri
     """Applica il filtro Tri-Pass mantenendo i test unanimi 3/3 e marcando flaky quelli mancanti."""
     if len(pass_runs) < 3:
         raise ValueError(f"Tri-Pass filter requires exactly 3 run passes, got {len(pass_runs)}")
-    pass_maps: List[Dict[str, CoverageRecord]] = [{rec.test_id: rec for rec in run} for run in pass_runs[:3]]
+    pass_maps: List[Dict[str, CoverageRecord]] = [
+        {rec.test_id: rec for rec in run} for run in pass_runs[:3]
+    ]
     all_test_ids = sorted(set(pass_maps[0]) | set(pass_maps[1]) | set(pass_maps[2]))
     retained_records, flaky_test_ids = [], []
     for t_id in all_test_ids:
         unified = _classify_tri_pass_item(t_id, pass_maps)
-        (flaky_test_ids if unified is None else retained_records).append(t_id if unified is None else unified)  # type: ignore[arg-type]
+        (flaky_test_ids if unified is None else retained_records).append(
+            t_id if unified is None else unified
+        )  # type: ignore[arg-type]
     total = len(all_test_ids)
     det_ratio = float(len(retained_records)) / float(total) if total > 0 else 1.0
-    return TriPassFilterResult(retained_records=retained_records, flaky_test_ids=flaky_test_ids, total_analyzed=total, deterministic_ratio=det_ratio)
+    return TriPassFilterResult(
+        retained_records=retained_records,
+        flaky_test_ids=flaky_test_ids,
+        total_analyzed=total,
+        deterministic_ratio=det_ratio,
+    )
 
 
 def normalize_rel_hint(hint: Optional[str]) -> Optional[str]:
@@ -178,7 +201,7 @@ def normalize_rel_hint(hint: Optional[str]) -> Optional[str]:
 
 
 def matches_rel_hint(fpath: str, norm_hint: Optional[str]) -> bool:
-    """Confronta fpath con norm_hint (relpath segment-aware se contiene '/', basename altrimenti)."""
+    """Confronta fpath con norm_hint (relpath segment-aware se ha '/', basename altrimenti)."""
     hint_n = normalize_rel_hint(norm_hint)
     if not hint_n:
         return True
@@ -211,17 +234,33 @@ def stmt_matches_hint(stmt: str, norm_hint: Optional[str]) -> bool:
 
 
 def build_fallback_coverage_records(
-    stmt: str, total_failed: int, n_ef: int, total_passed: int, n_ep: int,
+    stmt: str,
+    total_failed: int,
+    n_ef: int,
+    total_passed: int,
+    n_ep: int,
 ) -> List[CoverageRecord]:
     """Costruisce CoverageRecord coerenti con lo spettro osservato per CoverageMatrix."""
     records: List[CoverageRecord] = []
     eff_total_failed = max(1, total_failed)
     eff_n_ef = min(max(1, n_ef), eff_total_failed)
     for idx in range(eff_total_failed):
-        records.append(CoverageRecord(test_id=f"fail_{idx}", passed=False, executed_statements=[stmt] if idx < eff_n_ef else []))
+        records.append(
+            CoverageRecord(
+                test_id=f"fail_{idx}",
+                passed=False,
+                executed_statements=[stmt] if idx < eff_n_ef else [],
+            )
+        )
     eff_n_ep = min(max(0, n_ep), max(0, total_passed))
     for idx in range(max(0, total_passed)):
-        records.append(CoverageRecord(test_id=f"pass_{idx}", passed=True, executed_statements=[stmt] if idx < eff_n_ep else []))
+        records.append(
+            CoverageRecord(
+                test_id=f"pass_{idx}",
+                passed=True,
+                executed_statements=[stmt] if idx < eff_n_ep else [],
+            )
+        )
     return records
 
 
@@ -278,7 +317,9 @@ def _trim_compact_payload_if_needed(payload: Dict[str, Any]) -> str:
 def _build_compact_location_payload(loc: Any) -> Dict[str, Any]:
     """Costruisce il dizionario compatto condiviso sotto 80 token (< 320 caratteri)."""
     short_file = Path(loc.file_path).name if len(loc.file_path) > 30 else loc.file_path
-    short_msg = (loc.error_message[:40] + "...") if len(loc.error_message) > 40 else loc.error_message
+    short_msg = (
+        (loc.error_message[:40] + "...") if len(loc.error_message) > 40 else loc.error_message
+    )
     return {
         "loc": f"{short_file}:{loc.line_number}",
         "err": f"{loc.error_type}: {short_msg}",
@@ -341,7 +382,9 @@ def _find_enclosing_ast_span(src_text: str, line_number: int, total_lines: int) 
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             s_ln = int(getattr(node, "lineno", 0) or 0)
             e_ln = int(getattr(node, "end_lineno", s_ln) or s_ln)
-            if s_ln <= line_number <= e_ln and (best_span is None or (e_ln - s_ln) < (best_span[1] - best_span[0])):
+            if s_ln <= line_number <= e_ln and (
+                best_span is None or (e_ln - s_ln) < (best_span[1] - best_span[0])
+            ):
                 best_span = (s_ln, e_ln)
     if best_span is None:
         return lo, hi
@@ -363,18 +406,29 @@ def _pop_farthest_context_line(kept: List[str], fault_lno: Optional[int]) -> Non
 
 
 def _fit_slice_to_token_budget(
-    loc_label: str, score: float, raw_lines: List[str], max_tokens: int, *, fault_lno: Optional[int] = None,
+    loc_label: str,
+    score: float,
+    raw_lines: List[str],
+    max_tokens: int,
+    *,
+    fault_lno: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Compatta lo snippet preservando la riga fault_lno ed estimate_tokens <= max_tokens."""
     kept = list(raw_lines)
     snippet = "\n".join(kept).strip()
-    item: Dict[str, Any] = {"loc": loc_label, "score": round(score, 4), "tokens": estimate_tokens(snippet), "slice": snippet}
+    item: Dict[str, Any] = {
+        "loc": loc_label,
+        "score": round(score, 4),
+        "tokens": estimate_tokens(snippet),
+        "slice": snippet,
+    }
     while len(kept) > 1 and estimate_tokens(json.dumps(item, separators=(",", ":"))) > max_tokens:
         _pop_farthest_context_line(kept, fault_lno)
         snippet = "\n".join(kept).strip()
         item["slice"], item["tokens"] = snippet, estimate_tokens(snippet)
     while item["slice"] and (
-        estimate_tokens(item["slice"]) > max_tokens or estimate_tokens(json.dumps(item, separators=(",", ":"))) > max_tokens
+        estimate_tokens(item["slice"]) > max_tokens
+        or estimate_tokens(json.dumps(item, separators=(",", ":"))) > max_tokens
     ):
         item["slice"] = item["slice"][:-16].rstrip()
         item["tokens"] = estimate_tokens(item["slice"])
@@ -403,11 +457,18 @@ def build_hybrid_fl_slices(
         if src_text:
             all_lines = src_text.splitlines()
             start_ln, end_ln = _find_enclosing_ast_span(src_text, lno, len(all_lines))
-            raw_slice = [f"{ln}: {all_lines[ln - 1].rstrip()}" for ln in range(start_ln, min(end_ln, len(all_lines)) + 1)]
+            raw_slice = [
+                f"{ln}: {all_lines[ln - 1].rstrip()}"
+                for ln in range(start_ln, min(end_ln, len(all_lines)) + 1)
+            ]
         else:
             raw_slice = [f"{target_file}:{lno}"]
         loc_label = f"{Path(target_file).name if len(target_file) > 36 else target_file}:{lno}"
-        slices.append(_fit_slice_to_token_budget(loc_label, float(score), raw_slice, min(max_tokens, 80), fault_lno=lno))
+        slices.append(
+            _fit_slice_to_token_budget(
+                loc_label, float(score), raw_slice, min(max_tokens, 80), fault_lno=lno
+            )
+        )
     return slices
 
 

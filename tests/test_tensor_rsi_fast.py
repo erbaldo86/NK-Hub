@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Domain suite: Tensor RSI decoupled intent_classifier, ACS SSOT loader, and PolicyCell."""
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,9 @@ if str(HUB_ROOT / "scripts") not in sys.path:
 
 from _internal.tensor_rsi import co_executor, intent_classifier, schemas
 
-_VECTORS = json.loads((Path(__file__).resolve().parent / "vectors" / "intent_cases.json").read_text(encoding="utf-8"))
+_VECTORS = json.loads(
+    (Path(__file__).resolve().parent / "vectors" / "intent_cases.json").read_text(encoding="utf-8")
+)
 
 
 @pytest.mark.fast
@@ -42,8 +45,12 @@ def test_load_ssot_acs_reads_hub_thresholds() -> None:
 
 @pytest.mark.fast
 def test_build_policy_cell_deterministic() -> None:
-    cell_a = schemas.build_policy_cell(HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5)
-    cell_b = schemas.build_policy_cell(HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5)
+    cell_a = schemas.build_policy_cell(
+        HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5
+    )
+    cell_b = schemas.build_policy_cell(
+        HUB_ROOT, "OPTIMIZATION", tokens_override=50_000, steps_override=5
+    )
     assert cell_a == cell_b
     assert cell_a.intent == "CODE_BUILD"
     assert cell_a.acs_zone == "Z0"

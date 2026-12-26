@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Low-level EX-06 key, path, reparse, glob, RO-cmd, and HMAC helpers for worker-fence/v1."""
+
 from __future__ import annotations
 
 import errno
@@ -19,7 +20,9 @@ from _internal.nk_common.io import canonical_json_bytes, is_reparse_entry, no_du
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, repo_path_hash12
 from _internal.nk_common.oracle_lock import resolve_queue_hmac_key_path
 from _internal.nk_common.paths import (
-    get_hooks_temp_dir_common, is_nk_proget_online_path, iter_hooks_temp_dir_candidates,
+    get_hooks_temp_dir_common,
+    is_nk_proget_online_path,
+    iter_hooks_temp_dir_candidates,
 )
 from _internal.nk_hook_gate.worker_fence_ro_allowlist import (
     _BAD_GIT_PREFIXES as _BAD_GIT_PREFIXES,  # noqa: F401
@@ -43,20 +46,75 @@ _WIN_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _WIN_STILL_ACTIVE = 259
 _WIN_ERROR_INVALID_PARAMETER = 87
 _WIN_KERNEL32: Any = None
-WORKER_ENV_MARKERS = ("WORKER_FENCE_CONTEXT", "NK_IS_SUBAGENT", "ANTIGRAVITY_IS_SUBAGENT", "NK_NIGHT_WORKER_ROLE")
-FORBIDDEN_CMD_TOKENS = ("nk_worker_fence", "worker_fence_state", "worker_fence_helpers", "fence-revoke", "fence-issue", "win32_2pc_engine")
-PROTECTED_PATTERNS = (
-    "conftest.py", "tests/conftest.py", "nk_tracking/governance_lock.json", "nk_tracking/oracle_lock.json",
-    "nk_tracking/oracle_lock_holdout.json", "nk_tracking/tensor_rsi_lock.json", "tests/holdout/**",
-    "nk_tracking/commit_train/**", ".agents/plugins/nk-gate/**",
+WORKER_ENV_MARKERS = (
+    "WORKER_FENCE_CONTEXT",
+    "NK_IS_SUBAGENT",
+    "ANTIGRAVITY_IS_SUBAGENT",
+    "NK_NIGHT_WORKER_ROLE",
 )
-_PROTECTED_BASES = ("conftest.py", "governance_lock.json", "oracle_lock.json", "oracle_lock_holdout.json", "tensor_rsi_lock.json", "hooks.json", "holdout", "commit_train")
-_PY_INLINE_C_RE = re.compile(r"\b(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?\b[^\n;|&]*\s-[A-Za-z]*c\b", re.IGNORECASE)
-_NON_PY_INLINE_RE = re.compile(r"\b(?:node(?:\.exe)?\b[^\n;|&]*\s-(?:e|p|-eval|-print)\b|(?:powershell|pwsh)(?:\.exe)?\b[^\n;|&]*\s-(?:c|co|com|comm|comma|comman|command|ec|en|enc|enco|encodedcommand)\b|(?:bash|sh|zsh|perl|ruby|php|deno|bun)(?:\.exe)?\b[^\n;|&]*\s-(?:c|e|r|-eval)\b)", re.IGNORECASE)
-_PY_MUTATE_TOKENS = ("open(", ".write(", "write_text(", "write_bytes(", "unlink(", "remove(", "rmdir(", "rmtree(", "replace(", "rename(", "copy(", "copy2(", "copytree(", "move(", "os.system(", "subprocess.")
+FORBIDDEN_CMD_TOKENS = (
+    "nk_worker_fence",
+    "worker_fence_state",
+    "worker_fence_helpers",
+    "fence-revoke",
+    "fence-issue",
+    "win32_2pc_engine",
+)
+PROTECTED_PATTERNS = (
+    "conftest.py",
+    "tests/conftest.py",
+    "nk_tracking/governance_lock.json",
+    "nk_tracking/oracle_lock.json",
+    "nk_tracking/oracle_lock_holdout.json",
+    "nk_tracking/tensor_rsi_lock.json",
+    "tests/holdout/**",
+    "nk_tracking/commit_train/**",
+    ".agents/plugins/nk-gate/**",
+)
+_PROTECTED_BASES = (
+    "conftest.py",
+    "governance_lock.json",
+    "oracle_lock.json",
+    "oracle_lock_holdout.json",
+    "tensor_rsi_lock.json",
+    "hooks.json",
+    "holdout",
+    "commit_train",
+)
+_PY_INLINE_C_RE = re.compile(
+    r"\b(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?\b[^\n;|&]*\s-[A-Za-z]*c\b", re.IGNORECASE
+)
+_NON_PY_INLINE_RE = re.compile(
+    r"\b(?:node(?:\.exe)?\b[^\n;|&]*\s-(?:e|p|-eval|-print)\b|(?:powershell|pwsh)(?:\.exe)?\b[^\n;|&]*\s-(?:c|co|com|comm|comma|comman|command|ec|en|enc|enco|encodedcommand)\b|(?:bash|sh|zsh|perl|ruby|php|deno|bun)(?:\.exe)?\b[^\n;|&]*\s-(?:c|e|r|-eval)\b)",
+    re.IGNORECASE,
+)
+_PY_MUTATE_TOKENS = (
+    "open(",
+    ".write(",
+    "write_text(",
+    "write_bytes(",
+    "unlink(",
+    "remove(",
+    "rmdir(",
+    "rmtree(",
+    "replace(",
+    "rename(",
+    "copy(",
+    "copy2(",
+    "copytree(",
+    "move(",
+    "os.system(",
+    "subprocess.",
+)
 _REDIR_TARGET_RE = re.compile(r">+\s*[\"']?([^\s\"';|&]+)")
-_LANE_PATH_TOK_RE = re.compile(r"[\"']?((?:[A-Za-z]:[/\\])?[^\s\"';|&]*\.staging[/\\]lanes[/\\][^\s\"';|&]+)[\"']?", re.IGNORECASE)
-_MUTATE_SHELL_RE = re.compile(r"\b(?:set-content|add-content|out-file|copy-item|move-item|remove-item|new-item|ri|ac|sc|ni|cp|mv|rm|del|erase|mkdir|touch)\b|[>]", re.IGNORECASE)
+_LANE_PATH_TOK_RE = re.compile(
+    r"[\"']?((?:[A-Za-z]:[/\\])?[^\s\"';|&]*\.staging[/\\]lanes[/\\][^\s\"';|&]+)[\"']?",
+    re.IGNORECASE,
+)
+_MUTATE_SHELL_RE = re.compile(
+    r"\b(?:set-content|add-content|out-file|copy-item|move-item|remove-item|new-item|ri|ac|sc|ni|cp|mv|rm|del|erase|mkdir|touch)\b|[>]",
+    re.IGNORECASE,
+)
 _REL_TRAV_RE = re.compile(r"(?:^|[\s\"'=:,;])(\.\.(?:[/\\][^\s\"';|&<>]*)?)")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _FENCE_ID_RE = re.compile(r"^wf_[0-9a-f]{12}_[0-9a-f]{12}$")
@@ -85,7 +143,9 @@ def has_reparse_chain(path: Path, stop_at: Optional[Path] = None) -> bool:
     while True:
         if is_reparse_or_junc(cur):
             return True
-        if (stop_res is not None and os.path.normcase(os.path.abspath(str(cur))) == stop_res) or cur.parent == cur:
+        if (
+            stop_res is not None and os.path.normcase(os.path.abspath(str(cur))) == stop_res
+        ) or cur.parent == cur:
             return False
         cur = cur.parent
 
@@ -207,12 +267,13 @@ def _extract_mut_cmd_targets(raw: str) -> List[str]:
 
 
 def extract_rel_cmd_paths(cmd_deobf: str, proj_res: Path) -> List[Path]:
-    return [(proj_res / m.strip("\"'")).resolve(strict=False) for m in _REL_TRAV_RE.findall(cmd_deobf or "")]
+    return [
+        (proj_res / m.strip("\"'")).resolve(strict=False)
+        for m in _REL_TRAV_RE.findall(cmd_deobf or "")
+    ]
 
 
-def _check_mut_cmd_targets_violation(
-    root: Path, doc: Mapping[str, Any], raw: str
-) -> Optional[str]:
+def _check_mut_cmd_targets_violation(root: Path, doc: Mapping[str, Any], raw: str) -> Optional[str]:
     targets = _extract_mut_cmd_targets(raw)
     if not targets:
         return "FENCE_WRITE_OUTSIDE_LANE"
@@ -350,7 +411,9 @@ def prune_dead_owner_fence(fp: Path, doc: Mapping[str, Any], hdir: Path) -> bool
         return False
 
 
-def _collect_mut_targets_in_root(seg: str, cur_dir: Path, eff_root: Path, seg_paths: Sequence[Path]) -> Tuple[List[str], bool]:
+def _collect_mut_targets_in_root(
+    seg: str, cur_dir: Path, eff_root: Path, seg_paths: Sequence[Path]
+) -> Tuple[List[str], bool]:
     in_root: List[str] = []
     for raw_t in _extract_mut_cmd_targets(seg):
         if has_unsafe_win_segment(raw_t):
@@ -364,7 +427,9 @@ def _collect_mut_targets_in_root(seg: str, cur_dir: Path, eff_root: Path, seg_pa
     return list(dict.fromkeys(in_root)), False
 
 
-def cmd_sibling_lane_write_violation(eff_root: Path, doc: Mapping[str, Any], seg: str, cur_dir: Path, seg_paths: Sequence[Path]) -> Optional[str]:
+def cmd_sibling_lane_write_violation(
+    eff_root: Path, doc: Mapping[str, Any], seg: str, cur_dir: Path, seg_paths: Sequence[Path]
+) -> Optional[str]:
     """Fail-closed validation of a non-RO shell segment touching a sibling lane_write fence."""
     raw = str(seg or "")
     if cmd_mutates_protected(raw):
@@ -399,7 +464,13 @@ def iter_hooks_dirs(hooks_dir: Optional[Path]) -> List[Path]:
     return [Path(hooks_dir)] if hooks_dir is not None else list(iter_hooks_temp_dir_candidates())
 
 
-def load_fence_key(root: Optional[Path], key_file: str = "", *, require_explicit: bool = False, allow_create: bool = False) -> bytes:
+def load_fence_key(
+    root: Optional[Path],
+    key_file: str = "",
+    *,
+    require_explicit: bool = False,
+    allow_create: bool = False,
+) -> bytes:
     clean_kf = str(key_file or "").strip()
     if require_explicit and not clean_kf:
         raise PermissionError("EXPLICIT_KEY_REQUIRED")
@@ -430,14 +501,23 @@ def _fence_meta_valid(doc: Mapping[str, Any], fp: Path, root: Optional[Path]) ->
     return root is None or repo_h == repo_path_hash12(Path(root).resolve())
 
 
-def verify_fence_file(fp: Path, root: Optional[Path], key_file: str, req_exp_key: bool, *, key_root: Optional[Path] = None) -> Tuple[Dict[str, Any], str]:
+def verify_fence_file(
+    fp: Path,
+    root: Optional[Path],
+    key_file: str,
+    req_exp_key: bool,
+    *,
+    key_root: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], str]:
     if is_reparse_or_junc(fp):
         return {}, "FENCE_HMAC_INVALID"
     try:
         doc = json.loads(fp.read_text(encoding="utf-8-sig"), object_pairs_hook=no_dup_pairs_hook)
         if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
             return {}, "FENCE_HMAC_INVALID"
-        key = load_fence_key(key_root if key_root is not None else root, key_file, require_explicit=req_exp_key)
+        key = load_fence_key(
+            key_root if key_root is not None else root, key_file, require_explicit=req_exp_key
+        )
     except PermissionError:
         return {}, "FENCE_REVOKE_UNAUTHORIZED"
     except Exception:
@@ -448,14 +528,29 @@ def verify_fence_file(fp: Path, root: Optional[Path], key_file: str, req_exp_key
     if not _fence_meta_valid(doc, fp, root):
         return {}, "FENCE_HMAC_INVALID"
     exp = doc.get("expires_at")
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(float(exp)) or float(exp) <= time.time():
+    if (
+        isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+        or not math.isfinite(float(exp))
+        or float(exp) <= time.time()
+    ):
         return doc, "FENCE_EXPIRED"
     return doc, "OK"
 
 
-def _load_dir_fences(hdir: Path, eff_hashes: Optional[Set[str]], verify_root: Optional[Path], key_cfg: Tuple[str, bool, Optional[Path]], out: List[Tuple[Path, Dict[str, Any], str]]) -> bool:
+def _load_dir_fences(
+    hdir: Path,
+    eff_hashes: Optional[Set[str]],
+    verify_root: Optional[Path],
+    key_cfg: Tuple[str, bool, Optional[Path]],
+    out: List[Tuple[Path, Dict[str, Any], str]],
+) -> bool:
     try:
-        names = sorted(e.name for e in os.scandir(hdir) if e.name.lower().startswith("wf_") and e.name.lower().endswith(".json"))
+        names = sorted(
+            e.name
+            for e in os.scandir(hdir)
+            if e.name.lower().startswith("wf_") and e.name.lower().endswith(".json")
+        )
     except OSError:
         return True
     key_file, req_exp, key_root = key_cfg
@@ -474,9 +569,21 @@ def _load_dir_fences(hdir: Path, eff_hashes: Optional[Set[str]], verify_root: Op
     return bad
 
 
-def load_active_fences(repo_root: Optional[Path] = None, *, hooks_dir: Optional[Path] = None, key_file: str = "", require_explicit_key: bool = False, want_hashes: Optional[Set[str]] = None, key_root: Optional[Path] = None) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
+def load_active_fences(
+    repo_root: Optional[Path] = None,
+    *,
+    hooks_dir: Optional[Path] = None,
+    key_file: str = "",
+    require_explicit_key: bool = False,
+    want_hashes: Optional[Set[str]] = None,
+    key_root: Optional[Path] = None,
+) -> Tuple[List[Tuple[Path, Dict[str, Any], str]], bool]:
     """Load and verify wf_*.json fences (filtered by repo_h12 or want_hashes when provided)."""
-    eff_hashes = want_hashes if want_hashes is not None else ({repo_path_hash12(Path(repo_root).resolve())} if repo_root is not None else None)
+    eff_hashes = (
+        want_hashes
+        if want_hashes is not None
+        else ({repo_path_hash12(Path(repo_root).resolve())} if repo_root is not None else None)
+    )
     verify_root = repo_root if (repo_root is not None and want_hashes is None) else None
     out: List[Tuple[Path, Dict[str, Any], str]] = []
     bad = False
@@ -485,7 +592,9 @@ def load_active_fences(repo_root: Optional[Path] = None, *, hooks_dir: Optional[
             return out, True
         if not hdir.is_dir():
             continue
-        if _load_dir_fences(hdir, eff_hashes, verify_root, (key_file, require_explicit_key, key_root), out):
+        if _load_dir_fences(
+            hdir, eff_hashes, verify_root, (key_file, require_explicit_key, key_root), out
+        ):
             bad = True
     return out, bad
 
@@ -521,10 +630,14 @@ def _req_str(req: Mapping[str, Any], key: str, default: str = "") -> str:
 
 
 def _is_valid_write_allow(raw_allow: Any) -> bool:
-    return raw_allow is None or (isinstance(raw_allow, list) and all(isinstance(x, str) for x in raw_allow))
+    return raw_allow is None or (
+        isinstance(raw_allow, list) and all(isinstance(x, str) for x in raw_allow)
+    )
 
 
-def validate_issue_req(req: Mapping[str, Any], *, repo_root: Optional[Path] = None) -> Optional[Tuple[str, str, str, str, List[str], float]]:
+def validate_issue_req(
+    req: Mapping[str, Any], *, repo_root: Optional[Path] = None
+) -> Optional[Tuple[str, str, str, str, List[str], float]]:
     lane_id = _req_str(req, "lane_id")
     mode = _req_str(req, "mode", "lane_write")
     conv_id = _req_str(req, "conv_id")
@@ -535,13 +648,19 @@ def validate_issue_req(req: Mapping[str, Any], *, repo_root: Optional[Path] = No
         return None
     if (conv_id and not _SLUG_RE.match(conv_id)) or parse_owner_pid(req.get("owner_pid")) is None:
         return None
-    if not _is_valid_write_allow(raw_allow) or (dropbox_dir and not _dropbox_is_safe(dropbox_dir, repo_root)):
+    if not _is_valid_write_allow(raw_allow) or (
+        dropbox_dir and not _dropbox_is_safe(dropbox_dir, repo_root)
+    ):
         return None
     return lane_id, mode, conv_id, dropbox_dir, list(raw_allow or []), ttl
 
 
 def _check_dropbox_write(
-    root: Path, state: Mapping[str, Any], t_path: Path, res: Path, segs: List[str],
+    root: Path,
+    state: Mapping[str, Any],
+    t_path: Path,
+    res: Path,
+    segs: List[str],
 ) -> Optional[Tuple[Dict[str, Any], int]]:
     db_raw = str(state.get("dropbox_dir") or "").strip()
     if not db_raw or ".." in segs:
@@ -560,7 +679,11 @@ def _check_dropbox_write(
 
 
 def _check_lane_write(
-    root: Path, state: Mapping[str, Any], t_path: Path, res: Path, segs: List[str],
+    root: Path,
+    state: Mapping[str, Any],
+    t_path: Path,
+    res: Path,
+    segs: List[str],
 ) -> Tuple[Dict[str, Any], int]:
     lane_dir = (root / ".staging" / "lanes" / str(state.get("lane_id") or "")).resolve(strict=False)
     if (".." in segs and not is_within(res, lane_dir)) or has_reparse_chain(t_path, root):
@@ -578,7 +701,9 @@ def _check_lane_write(
     return {"ok": True, "decision": "ALLOW", "zone": "lane"}, 0
 
 
-def check_single_write(root: Path, state: Mapping[str, Any], raw_target: str) -> Tuple[Dict[str, Any], int]:
+def check_single_write(
+    root: Path, state: Mapping[str, Any], raw_target: str
+) -> Tuple[Dict[str, Any], int]:
     raw_s = str(raw_target or "")
     if not raw_s.strip() or has_unsafe_win_segment(raw_s):
         return {"ok": False, "error_code": "FENCE_PATH_ESCAPE"}, 2

@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Primitive POSIX -c/--command/-o e scanner PowerShell (commenti, scriptblock, redirezioni, pipe) per HookGateV2."""
+"""
+Primitive POSIX -c/--command/-o e scanner PowerShell (commenti, scriptblock, redirezioni, pipe) per
+HookGateV2.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +18,21 @@ from _internal.nk_hook_gate.constants import (
 
 _POSIX_SH_C_VERBS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "ash"))
 _POSIX_SH_LONG_VAL_FLAGS = frozenset(("--rcfile", "--init-file", "--startup-file", "--login-file"))
-_ANSIC_ESC_MAP = {"n": "\n", "r": "\r", "t": "\t", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b", "E": "\x1b", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+_ANSIC_ESC_MAP = {
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "e": "\x1b",
+    "E": "\x1b",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 _OCT_CHARS = frozenset("01234567")
 _PS_COMMENT_PREV = " \t;|({)}]'\"@\r\n"
@@ -23,7 +40,9 @@ _PS_COMMENT_PREV = " \t;|({)}]'\"@\r\n"
 
 def _norm_cmd_verb(tok: str) -> str:
     """Normalizza il nome di un eseguibile shell eliminando &, parentesi, percorso e .exe."""
-    cleaned = _strip_wrapping_quotes(tok).lstrip("&({$@").rstrip(")}").strip("\"'").replace("\\", "/")
+    cleaned = (
+        _strip_wrapping_quotes(tok).lstrip("&({$@").rstrip(")}").strip("\"'").replace("\\", "/")
+    )
     base = os.path.basename(cleaned).lower()
     return base[:-4] if base.endswith(".exe") else base
 
@@ -37,7 +56,9 @@ def _step_single_q(text: str, idx: int, n: int) -> Tuple[int, bool]:
     return idx + 1, False
 
 
-def _here_string_end_idx(text: str, idx: int, n: int, single_only: bool = False, aggressive_hash: bool = False) -> Optional[int]:
+def _here_string_end_idx(
+    text: str, idx: int, n: int, single_only: bool = False, aggressive_hash: bool = False
+) -> Optional[int]:
     hs = _match_here_string_open(text, idx)
     if hs is None or (single_only and hs[1] != "'"):
         return None
@@ -59,12 +80,16 @@ def _ps_backtick_line_cont_end(text: str, idx: int, n: int) -> Optional[int]:
 def _skip_leading_meta_tokens(toks: List[Tuple[str, str, bool]]) -> int:
     """Salta i prefissi sintattici iniziali di shell e assegnamenti VAR=val prima del verbo."""
     idx = 0
-    while idx < len(toks) and (_is_shell_meta_tok(toks[idx][1]) or _is_env_assign_tok(toks[idx][1])):
+    while idx < len(toks) and (
+        _is_shell_meta_tok(toks[idx][1]) or _is_env_assign_tok(toks[idx][1])
+    ):
         idx += 1
     return idx
 
 
-def _read_radix_digits(raw: str, start: int, n: int, max_len: int, allowed: frozenset[str]) -> Tuple[str, int]:
+def _read_radix_digits(
+    raw: str, start: int, n: int, max_len: int, allowed: frozenset[str]
+) -> Tuple[str, int]:
     end = min(n, start + max_len)
     k = start
     while k < end and raw[k] in allowed:
@@ -91,7 +116,9 @@ def _decode_ansic_escape(raw: str, idx: int, n: int) -> Tuple[str, int]:
     return esc, idx + 2
 
 
-def _consume_posix_ansic(raw: str, start: int, n: int, seg_id: int, chars: List[str], segs: List[int]) -> int:
+def _consume_posix_ansic(
+    raw: str, start: int, n: int, seg_id: int, chars: List[str], segs: List[int]
+) -> int:
     idx = start
     while idx < n:
         ch = raw[idx]
@@ -108,7 +135,9 @@ def _consume_posix_ansic(raw: str, start: int, n: int, seg_id: int, chars: List[
     return n
 
 
-def _consume_posix_quoted_seg(raw: str, q: str, start: int, n: int, seg_id: int, chars: List[str], segs: List[int]) -> int:
+def _consume_posix_quoted_seg(
+    raw: str, q: str, start: int, n: int, seg_id: int, chars: List[str], segs: List[int]
+) -> int:
     idx = start
     while idx < n:
         ch = raw[idx]
@@ -126,7 +155,9 @@ def _consume_posix_quoted_seg(raw: str, q: str, start: int, n: int, seg_id: int,
 
 
 def _unquote_posix_word(raw: str) -> Tuple[str, List[int]]:
-    """Decodifica un token POSIX (quote miste concatenate, $'...' ANSI-C, $\"...\", \\x) con ID segmento per char."""
+    """Decodifica un token POSIX (quote miste concatenate, $'...' ANSI-C, $\"...\", \\x) con ID
+    segmento per char.
+    """
     chars: List[str] = []
     segs: List[int] = []
     idx, n, seg_id = 0, len(raw), 0
@@ -134,7 +165,11 @@ def _unquote_posix_word(raw: str) -> Tuple[str, List[int]]:
         ch = raw[idx]
         if ch == "$" and idx + 1 < n and raw[idx + 1] in ("'", '"'):
             seg_id += 1
-            idx = _consume_posix_ansic(raw, idx + 2, n, seg_id, chars, segs) if raw[idx + 1] == "'" else _consume_posix_quoted_seg(raw, '"', idx + 2, n, seg_id, chars, segs)
+            idx = (
+                _consume_posix_ansic(raw, idx + 2, n, seg_id, chars, segs)
+                if raw[idx + 1] == "'"
+                else _consume_posix_quoted_seg(raw, '"', idx + 2, n, seg_id, chars, segs)
+            )
             seg_id += 1
         elif ch in ("'", '"'):
             seg_id += 1
@@ -169,7 +204,11 @@ def _posix_short_opt_o_before_c(low_w: str, o_idx: int, c_idx: int) -> List[Tupl
 
 
 def _posix_short_opt_c_mode(
-    unq_w: str, segs: List[int], low_w: str, c_idx: int, o_idx: int,
+    unq_w: str,
+    segs: List[int],
+    low_w: str,
+    c_idx: int,
+    o_idx: int,
 ) -> Tuple[List[str], List[Tuple[int, bool]], Optional[Tuple[str, bool]]]:
     tail_s = unq_w[c_idx + 1 :].strip()
     same_seg = c_idx + 1 < len(segs) and segs[c_idx + 1] == segs[c_idx]
@@ -186,7 +225,9 @@ def _posix_short_opt_c_mode(
 
 
 def _posix_short_opt_transitions(
-    unq_w: str, segs: List[int], low_w: str,
+    unq_w: str,
+    segs: List[int],
+    low_w: str,
 ) -> Tuple[List[str], List[Tuple[int, bool]], Optional[Tuple[str, bool]]]:
     o_idx = low_w.find("o", 1)
     c_idx = low_w.find("c", 1) if low_w.startswith("-") else -1
@@ -198,7 +239,9 @@ def _posix_short_opt_transitions(
 
 
 def _posix_opt_transitions(
-    unq_w: str, segs: List[int], low_w: str,
+    unq_w: str,
+    segs: List[int],
+    low_w: str,
 ) -> Tuple[List[str], List[Tuple[int, bool]], Optional[Tuple[str, bool]], bool]:
     if low_w.startswith("--command="):
         val = unq_w.split("=", 1)[1].strip()
@@ -214,8 +257,12 @@ def _posix_opt_transitions(
 
 
 def _step_posix_bfs_state(
-    toks: List[Tuple[str, str, bool]], n: int, pos: int, saw_c: bool,
-    states: List[Tuple[int, bool]], buckets: Tuple[List[str], List[str], List[str], List[str]],
+    toks: List[Tuple[str, str, bool]],
+    n: int,
+    pos: int,
+    saw_c: bool,
+    states: List[Tuple[int, bool]],
+    buckets: Tuple[List[str], List[str], List[str], List[str]],
 ) -> None:
     alpha_pre, operands, inline_hits, alpha_post = buckets
     if pos >= n:
@@ -239,11 +286,17 @@ def _step_posix_bfs_state(
 
 
 def _extract_posix_sh_c_payloads(toks: Optional[List[Tuple[str, str, bool]]]) -> List[str]:
-    """Estrae i payload candidati di bash/sh/zsh/dash/ksh -c|-lc|--command via BFS O(n); ordine bucket: (alpha_pre, operands, inline_hits, alpha_post)."""
+    """
+    Estrae i payload candidati di bash/sh/zsh/dash/ksh -c|-lc|--command via BFS O(n); ordine bucket:
+    (alpha_pre, operands, inline_hits, alpha_post).
+    """
     if not toks:
         return []
     start_j, n = _skip_leading_meta_tokens(toks), len(toks)
-    if start_j >= n or _norm_cmd_verb(_unquote_posix_word(toks[start_j][0])[0]) not in _POSIX_SH_C_VERBS:
+    if (
+        start_j >= n
+        or _norm_cmd_verb(_unquote_posix_word(toks[start_j][0])[0]) not in _POSIX_SH_C_VERBS
+    ):
         return []
     states: List[Tuple[int, bool]] = [(start_j + 1, False)]
     visited: set[Tuple[int, bool]] = set()
@@ -265,7 +318,9 @@ def _extract_posix_sh_c_wrapper(toks: Optional[List[Tuple[str, str, bool]]]) -> 
     return payloads[0] if (payloads := _extract_posix_sh_c_payloads(toks)) else ""
 
 
-def _skip_ps_comment(text: str, idx: int, n: int, *, aggressive_hash: bool = False) -> Optional[int]:
+def _skip_ps_comment(
+    text: str, idx: int, n: int, *, aggressive_hash: bool = False
+) -> Optional[int]:
     if not (aggressive_hash or idx == 0 or text[idx - 1] in _PS_COMMENT_PREV):
         return None
     if text.startswith("<#", idx):
@@ -285,11 +340,19 @@ def _skip_ps_code_atom(text: str, idx: int, n: int, aggressive_hash: bool = Fals
     ch = text[idx]
     if ch == "`" and idx + 1 < n:
         return _ps_backtick_line_cont_end(text, idx, n) or (idx + 2)
-    if ch == "@" and (hs_end := _here_string_end_idx(text, idx, n, aggressive_hash=aggressive_hash)) is not None:
+    if (
+        ch == "@"
+        and (hs_end := _here_string_end_idx(text, idx, n, aggressive_hash=aggressive_hash))
+        is not None
+    ):
         return hs_end
     if ch == "'":
         return _advance_ps_single_q(text, idx, n)
-    return _advance_ps_nested_span(text, idx, n, '"', aggressive_hash=aggressive_hash) if ch == '"' else None
+    return (
+        _advance_ps_nested_span(text, idx, n, '"', aggressive_hash=aggressive_hash)
+        if ch == '"'
+        else None
+    )
 
 
 def _advance_ps_single_q(text: str, open_idx: int, n: int) -> int:
@@ -305,7 +368,9 @@ def _record_maximal_span(candidates: List[Tuple[int, int]], start: int, end: int
     candidates.append((start, end))
 
 
-def _pop_sb_closer(ch: str, idx: int, stack: List[Tuple[str, int]], candidates: List[Tuple[int, int]]) -> None:
+def _pop_sb_closer(
+    ch: str, idx: int, stack: List[Tuple[str, int]], candidates: List[Tuple[int, int]]
+) -> None:
     if not stack:
         return
     top_k = stack[-1][0]
@@ -320,7 +385,14 @@ def _pop_sb_closer(ch: str, idx: int, stack: List[Tuple[str, int]], candidates: 
 
 
 def _is_dq_herestring_close(text: str, idx: int, n: int, top_k: str) -> bool:
-    return top_k == '@"' and text[idx] == '"' and idx + 1 < n and text[idx + 1] == "@" and idx > 0 and text[idx - 1] in ("\n", "\r")
+    return (
+        top_k == '@"'
+        and text[idx] == '"'
+        and idx + 1 < n
+        and text[idx + 1] == "@"
+        and idx > 0
+        and text[idx - 1] in ("\n", "\r")
+    )
 
 
 def _step_sb_dquote(text: str, idx: int, n: int, stack: List[Tuple[str, int]]) -> int:
@@ -340,7 +412,9 @@ def _step_sb_dquote(text: str, idx: int, n: int, stack: List[Tuple[str, int]]) -
     return idx + 1
 
 
-def _step_sb_delim(text: str, idx: int, end: int, stack: List[Tuple[str, int]], candidates: List[Tuple[int, int]]) -> int:
+def _step_sb_delim(
+    text: str, idx: int, end: int, stack: List[Tuple[str, int]], candidates: List[Tuple[int, int]]
+) -> int:
     ch = text[idx]
     if ch == "$" and idx + 1 < end and text[idx + 1] == "(":
         stack.append(("$(", idx + 1))
@@ -354,7 +428,9 @@ def _step_sb_delim(text: str, idx: int, end: int, stack: List[Tuple[str, int]], 
     return idx + 1
 
 
-def _step_sb_herestring_iter(text: str, idx: int, n: int, stack: List[Tuple[str, int]]) -> Optional[int]:
+def _step_sb_herestring_iter(
+    text: str, idx: int, n: int, stack: List[Tuple[str, int]]
+) -> Optional[int]:
     if (hs_open := _match_here_string_open(text, idx)) is None:
         return None
     if hs_open[1] == '"':
@@ -364,7 +440,14 @@ def _step_sb_herestring_iter(text: str, idx: int, n: int, stack: List[Tuple[str,
     return close_i if close_i != -1 else n
 
 
-def _step_sb_code(text: str, idx: int, n: int, stack: List[Tuple[str, int]], candidates: List[Tuple[int, int]], aggressive_hash: bool) -> int:
+def _step_sb_code(
+    text: str,
+    idx: int,
+    n: int,
+    stack: List[Tuple[str, int]],
+    candidates: List[Tuple[int, int]],
+    aggressive_hash: bool,
+) -> int:
     if (cmt_end := _skip_ps_comment(text, idx, n, aggressive_hash=aggressive_hash)) is not None:
         return cmt_end
     ch = text[idx]
@@ -380,7 +463,9 @@ def _step_sb_code(text: str, idx: int, n: int, stack: List[Tuple[str, int]], can
     return _step_sb_delim(text, idx, n, stack, candidates)
 
 
-def _scan_ps_scriptblock_pass(text: str, candidates: List[Tuple[int, int]], aggressive_hash: bool) -> None:
+def _scan_ps_scriptblock_pass(
+    text: str, candidates: List[Tuple[int, int]], aggressive_hash: bool
+) -> None:
     stack: List[Tuple[str, int]] = []
     idx, n = 0, len(text)
     while idx < n:
@@ -392,7 +477,7 @@ def _scan_ps_scriptblock_pass(text: str, candidates: List[Tuple[int, int]], aggr
 
 def _append_ps_scriptblocks(deobf: str, found: List[str]) -> None:
     seen = set(found)
-    for agg in ((False, True) if "#" in deobf else (False,)):
+    for agg in (False, True) if "#" in deobf else (False,):
         candidates: List[Tuple[int, int]] = []
         _scan_ps_scriptblock_pass(deobf, candidates, aggressive_hash=agg)
         for s_i, e_i in candidates:
@@ -407,7 +492,9 @@ def _stmt_sep_len(text: str, i: int) -> int:
     return 1 if text[i] in (";", "\n", "\r") else 0
 
 
-def _flush_ps_pipe(buf: List[str], cur_pipe: List[str], stmts: List[List[str]], reset: bool) -> Tuple[List[str], List[str], bool]:
+def _flush_ps_pipe(
+    buf: List[str], cur_pipe: List[str], stmts: List[List[str]], reset: bool
+) -> Tuple[List[str], List[str], bool]:
     cur_pipe.append("".join(buf).strip())
     if reset:
         if len(cur_pipe) >= 2:
@@ -416,17 +503,30 @@ def _flush_ps_pipe(buf: List[str], cur_pipe: List[str], stmts: List[List[str]], 
     return cur_pipe, [], False
 
 
-def _flush_ps_stmt_sep(text: str, i: int, buf: List[str], buf_has_nonws: bool, cur_pipe: List[str], stmts: List[List[str]]) -> Tuple[List[str], List[str], bool]:
+def _flush_ps_stmt_sep(
+    text: str,
+    i: int,
+    buf: List[str],
+    buf_has_nonws: bool,
+    cur_pipe: List[str],
+    stmts: List[List[str]],
+) -> Tuple[List[str], List[str], bool]:
     if text[i] in ("\n", "\r") and cur_pipe and not buf_has_nonws:
         return cur_pipe, buf, False
     return _flush_ps_pipe(buf, cur_pipe, stmts, True)
 
 
-def _skip_ps_pipe_comment(text: str, i: int, n: int, *, aggressive_hash: bool = False) -> Optional[int]:
+def _skip_ps_pipe_comment(
+    text: str, i: int, n: int, *, aggressive_hash: bool = False
+) -> Optional[int]:
     cmt_end = _skip_ps_comment(text, i, n, aggressive_hash=aggressive_hash)
     if cmt_end is None:
         return None
-    return (cmt_end - 1) if (text[i] == "#" and cmt_end > i and text[cmt_end - 1] in ("\n", "\r")) else cmt_end
+    return (
+        (cmt_end - 1)
+        if (text[i] == "#" and cmt_end > i and text[cmt_end - 1] in ("\n", "\r"))
+        else cmt_end
+    )
 
 
 def _step_ps_nested_dquote(text: str, j: int, n: int, ch: str, stack: List[str]) -> int:
@@ -440,12 +540,18 @@ def _step_ps_nested_dquote(text: str, j: int, n: int, ch: str, stack: List[str])
     return j + 1
 
 
-def _step_ps_nested_paren(text: str, j: int, n: int, ch: str, stack: List[str], aggressive_hash: bool = False) -> int:
+def _step_ps_nested_paren(
+    text: str, j: int, n: int, ch: str, stack: List[str], aggressive_hash: bool = False
+) -> int:
     if (cmt_end := _skip_ps_comment(text, j, n, aggressive_hash=aggressive_hash)) is not None:
         return cmt_end
     if ch == "`" and j + 1 < n:
         return _ps_backtick_line_cont_end(text, j, n) or (j + 2)
-    if ch == "@" and (hs_end := _here_string_end_idx(text, j, n, aggressive_hash=aggressive_hash)) is not None:
+    if (
+        ch == "@"
+        and (hs_end := _here_string_end_idx(text, j, n, aggressive_hash=aggressive_hash))
+        is not None
+    ):
         return hs_end
     if ch == "'":
         return _advance_ps_single_q(text, j, n)
@@ -457,18 +563,31 @@ def _step_ps_nested_paren(text: str, j: int, n: int, ch: str, stack: List[str], 
     return j + 1
 
 
-def _advance_ps_nested_span(text: str, open_idx: int, n: int, init_tok: str, aggressive_hash: bool = False) -> int:
-    """Avanza oltre \"...\" o (...) PowerShell (con \"\", `x, commenti e $(...) annidati) in O(n) stretto."""
+def _advance_ps_nested_span(
+    text: str, open_idx: int, n: int, init_tok: str, aggressive_hash: bool = False
+) -> int:
+    """Avanza oltre \"...\" o (...) PowerShell (con \"\", `x, commenti e $(...) annidati) in O(n)
+    stretto.
+    """
     stack, j = [init_tok], open_idx + 1
     while j < n and stack:
         ch = text[j]
-        j = _step_ps_nested_dquote(text, j, n, ch, stack) if stack[-1] == '"' else _step_ps_nested_paren(text, j, n, ch, stack, aggressive_hash)
+        j = (
+            _step_ps_nested_dquote(text, j, n, ch, stack)
+            if stack[-1] == '"'
+            else _step_ps_nested_paren(text, j, n, ch, stack, aggressive_hash)
+        )
     return j
 
 
 def _ps_redir_op_end(text: str, idx: int, n: int) -> Optional[int]:
     ch = text[idx]
-    if ch in "123456*" and idx + 1 < n and text[idx + 1] == ">" and (idx == 0 or text[idx - 1] in " \t;|&({=?\n\r'\")>"):
+    if (
+        ch in "123456*"
+        and idx + 1 < n
+        and text[idx + 1] == ">"
+        and (idx == 0 or text[idx - 1] in " \t;|&({=?\n\r'\")>")
+    ):
         op_i = idx + 1
     elif ch == ">" and not (idx > 0 and text[idx - 1] in ("-", "=")):
         op_i = idx
@@ -483,7 +602,12 @@ def _is_ascii_digit(ch: str) -> bool:
 
 
 def _consume_ps_fd_dup(text: str, j: int, n: int) -> Optional[int]:
-    if j >= n or text[j] != "&" or j + 1 >= n or not (_is_ascii_digit(text[j + 1]) or text[j + 1] == "-"):
+    if (
+        j >= n
+        or text[j] != "&"
+        or j + 1 >= n
+        or not (_is_ascii_digit(text[j + 1]) or text[j + 1] == "-")
+    ):
         return None
     k = j + 2
     while _is_ascii_digit(text[j + 1]) and k < n and _is_ascii_digit(text[k]):
@@ -491,7 +615,9 @@ def _consume_ps_fd_dup(text: str, j: int, n: int) -> Optional[int]:
     return k
 
 
-def _consume_ps_redir_leading_atom(text: str, j: int, n: int, aggressive_hash: bool = False) -> Optional[int]:
+def _consume_ps_redir_leading_atom(
+    text: str, j: int, n: int, aggressive_hash: bool = False
+) -> Optional[int]:
     if j >= n:
         return None
     ch = text[j]
@@ -514,10 +640,14 @@ def _step_ps_redir_bareword(text: str, j: int, n: int, aggressive_hash: bool) ->
         return _advance_ps_nested_span(text, j, n, '"', aggressive_hash)
     if ch == "$" and j + 1 < n and text[j + 1] == "(":
         return _advance_ps_nested_span(text, j + 1, n, "(", aggressive_hash)
-    return None if ch in (" ", "\t", ";", "|", "&", "\n", "\r", "(", ")", "}", "<", ">") else (j + 1)
+    return (
+        None if ch in (" ", "\t", ";", "|", "&", "\n", "\r", "(", ")", "}", "<", ">") else (j + 1)
+    )
 
 
-def _consume_ps_redir_target(text: str, j: int, n: int, aggressive_hash: bool = False, *, allow_fd_dup: bool = False) -> int:
+def _consume_ps_redir_target(
+    text: str, j: int, n: int, aggressive_hash: bool = False, *, allow_fd_dup: bool = False
+) -> int:
     if allow_fd_dup and (dup_end := _consume_ps_fd_dup(text, j, n)) is not None:
         return dup_end
     while j < n and text[j] in (" ", "\t"):
@@ -532,7 +662,9 @@ def _consume_ps_redir_target(text: str, j: int, n: int, aggressive_hash: bool = 
 
 
 def _strip_ps_redirections(text: str, aggressive_hash: bool = False) -> str:
-    """Rimuove le redirezioni PowerShell non quotate (inclusi target quotati/escaped/$(...)) in O(n)."""
+    """
+    Rimuove le redirezioni PowerShell non quotate (inclusi target quotati/escaped/$(...)) in O(n).
+    """
     if ">" not in text:
         return text
     out: List[str] = []
@@ -544,7 +676,9 @@ def _strip_ps_redirections(text: str, aggressive_hash: bool = False) -> str:
         elif (op_end := _ps_redir_op_end(text, idx, n)) is not None:
             out.append(" ")
             is_single_gt = not (op_end >= 2 and text[op_end - 2] == ">")
-            idx = _consume_ps_redir_target(text, op_end, n, aggressive_hash, allow_fd_dup=is_single_gt)
+            idx = _consume_ps_redir_target(
+                text, op_end, n, aggressive_hash, allow_fd_dup=is_single_gt
+            )
         else:
             out.append(text[idx])
             idx += 1
@@ -552,10 +686,14 @@ def _strip_ps_redirections(text: str, aggressive_hash: bool = False) -> str:
 
 
 def _split_ps_statements_and_pipes(text: str, aggressive_hash: bool = False) -> List[List[str]]:
-    """Divide comandi PS per statement (; && || newline) preservando pipeline '|', commenti, quote e here-string."""
+    """Divide comandi PS per statement (; && || newline) preservando pipeline '|', commenti, quote e
+    here-string.
+    """
     stmts, cur_pipe, buf, buf_has_nonws, brace_d, i, n = [], [], [], False, 0, 0, len(text)
     while i < n:
-        if (cmt_end := _skip_ps_pipe_comment(text, i, n, aggressive_hash=aggressive_hash)) is not None:
+        if (
+            cmt_end := _skip_ps_pipe_comment(text, i, n, aggressive_hash=aggressive_hash)
+        ) is not None:
             buf.append(" ")
             i = cmt_end
         elif (atom_end := _skip_ps_code_atom(text, i, n, aggressive_hash)) is not None:
@@ -568,7 +706,9 @@ def _split_ps_statements_and_pipes(text: str, aggressive_hash: bool = False) -> 
             buf.append(text[i - 1])
             buf_has_nonws = True
         elif brace_d == 0 and (sep_l := _stmt_sep_len(text, i)):
-            cur_pipe, buf, buf_has_nonws = _flush_ps_stmt_sep(text, i, buf, buf_has_nonws, cur_pipe, stmts)
+            cur_pipe, buf, buf_has_nonws = _flush_ps_stmt_sep(
+                text, i, buf, buf_has_nonws, cur_pipe, stmts
+            )
             i += sep_l
         elif brace_d == 0 and text[i] == "|":
             cur_pipe, buf, buf_has_nonws = _flush_ps_pipe(buf, cur_pipe, stmts, False)

@@ -24,23 +24,37 @@ def resolve_prod_scripts_dir(facade_file: str) -> Tuple[str, str, bool]:
 
 def _prepend_pkg_path(pkg_obj: object, stg_dir: str) -> None:
     cur_p = list(getattr(pkg_obj, "__path__", ()))
-    pkg_obj.__path__ = [stg_dir] + [p for p in cur_p if os.path.normcase(p) != os.path.normcase(stg_dir)]
+    pkg_obj.__path__ = [stg_dir] + [
+        p for p in cur_p if os.path.normcase(p) != os.path.normcase(stg_dir)
+    ]
 
 
 def _evict_prod_nkc(stg_nkc_dir: str) -> None:
     if not os.path.isfile(os.path.join(stg_nkc_dir, "__init__.py")):
         return
     cached = sys.modules.get("_internal.nk_common")
-    c_file = os.path.normcase(os.path.realpath(getattr(cached, "__file__", "") or "")) if cached is not None else ""
-    if cached is not None and not c_file.startswith(os.path.normcase(os.path.realpath(stg_nkc_dir)) + os.sep):
-        for mod_k in [k for k in list(sys.modules) if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")]:
+    c_file = (
+        os.path.normcase(os.path.realpath(getattr(cached, "__file__", "") or ""))
+        if cached is not None
+        else ""
+    )
+    if cached is not None and not c_file.startswith(
+        os.path.normcase(os.path.realpath(stg_nkc_dir)) + os.sep
+    ):
+        for mod_k in [
+            k
+            for k in list(sys.modules)
+            if k == "_internal.nk_common" or k.startswith("_internal.nk_common.")
+        ]:
             sys.modules.pop(mod_k, None)
 
 
 def boot_facade(facade_file: str, pkg: Optional[str] = None) -> str:
     """Configura sys.path, overlay _internal e init_nk_facade in modo unificato."""
     script_dir, prod_scripts_dir, _ = resolve_prod_scripts_dir(facade_file)
-    cands = (prod_scripts_dir,) if script_dir == prod_scripts_dir else (prod_scripts_dir, script_dir)
+    cands = (
+        (prod_scripts_dir,) if script_dir == prod_scripts_dir else (prod_scripts_dir, script_dir)
+    )
     for cand_dir in cands:
         if cand_dir and cand_dir not in sys.path and os.path.isdir(cand_dir):
             sys.path.insert(0, cand_dir)

@@ -21,6 +21,7 @@ from _internal.nk_common.paths import (
     reconfigure_streams,
     resolve_nk_proget_roots,
 )
+
 __path__ = pkgutil.extend_path(__path__, __name__)
 
 from .security_templates import _VALID_ISOLATIONS, build_idor_scaffold_files  # noqa: F401
@@ -158,7 +159,8 @@ class ExternalProjectScaffolder:
         for cand in (self._raw_target, self.target_dir, real_target):
             if is_nk_proget_online_path(cand):
                 raise ValueError(
-                    f"Violazione [NK_PROGET_ONLINE_READONLY]: il mirror read-only '{self.target_dir}' e protetto da scrittura."
+                    "Violazione [NK_PROGET_ONLINE_READONLY]: il mirror read-only "
+                    f"'{self.target_dir}' e protetto da scrittura."
                 )
 
     def _validate_project_name_and_raw_target(self) -> None:
@@ -171,7 +173,8 @@ class ExternalProjectScaffolder:
             or self.project_name != self.project_name.rstrip(". ")
         ):
             raise ValueError(
-                f"Violazione [RULE-PROJECT-ISOLATION]: nome progetto invalido o traversal rilevato: '{self.project_name}'."
+                "Violazione [RULE-PROJECT-ISOLATION]: nome progetto invalido o traversal "
+                f"rilevato: '{self.project_name}'."
             )
         raw_s = self._raw_target_str
         if not raw_s.strip() or "\x00" in raw_s:
@@ -186,7 +189,8 @@ class ExternalProjectScaffolder:
         raw_parts = raw_s.replace("\\", "/").split("/")
         if ".." in self._raw_target.parts or ".." in raw_parts:
             raise ValueError(
-                f"Violazione [RULE-PROJECT-ISOLATION]: path traversal '..' vietato in target_dir '{raw_s}'."
+                "Violazione [RULE-PROJECT-ISOLATION]: path traversal '..' vietato in "
+                f"target_dir '{raw_s}'."
             )
 
     def _validate_target_ancestors(self, skip_sym: Callable[[Path], bool]) -> None:
@@ -195,13 +199,15 @@ class ExternalProjectScaffolder:
         for cand in (self._raw_target, abs_target):
             if skip_sym(cand):
                 raise ValueError(
-                    f"Violazione [RULE-PROJECT-ISOLATION]: symlink o junction vietato su target_dir '{self._raw_target}'."
+                    "Violazione [RULE-PROJECT-ISOLATION]: symlink o junction vietato su "
+                    f"target_dir '{self._raw_target}'."
                 )
         curr_anc = abs_target.parent
         while curr_anc != curr_anc.parent:
             if curr_anc.exists() and (curr_anc.is_symlink() or skip_sym(curr_anc)):
                 raise ValueError(
-                    f"Violazione [RULE-PROJECT-ISOLATION]: symlink o junction antenata vietata '{curr_anc}'."
+                    "Violazione [RULE-PROJECT-ISOLATION]: symlink o junction antenata "
+                    f"vietata '{curr_anc}'."
                 )
             curr_anc = curr_anc.parent
 
@@ -232,13 +238,15 @@ class ExternalProjectScaffolder:
         while curr != self.target_dir and curr != curr.parent:
             if skip_sym(curr):
                 raise ValueError(
-                    f"Violazione [RULE-PROJECT-ISOLATION]: symlink o reparse point interno vietato '{curr}'."
+                    "Violazione [RULE-PROJECT-ISOLATION]: symlink o reparse point interno "
+                    f"vietato '{curr}'."
                 )
             curr = curr.parent
         real_child = Path(os.path.realpath(str(child_path)))
         if real_child != real_base and real_base not in real_child.parents:
             raise ValueError(
-                f"Violazione [RULE-PROJECT-ISOLATION]: path escape rilevato '{child_path}' -> '{real_child}'."
+                "Violazione [RULE-PROJECT-ISOLATION]: path escape rilevato "
+                f"'{child_path}' -> '{real_child}'."
             )
 
     def _create_scaffold_dirs(self, dir_rels: Sequence[str], is_dry_run: bool) -> List[str]:
@@ -262,7 +270,12 @@ class ExternalProjectScaffolder:
         skip_sym: Callable[[Path], bool],
     ) -> bool:
         """Unisce non-distruttivamente code_shape in nk_project.json esistente durante retrofit."""
-        if not is_retrofit or rel_path != "nk_project.json" or skip_sym(fpath) or not fpath.is_file():
+        if (
+            not is_retrofit
+            or rel_path != "nk_project.json"
+            or skip_sym(fpath)
+            or not fpath.is_file()
+        ):
             return False
         try:
             existing_text = fpath.read_text(encoding="utf-8-sig")
@@ -272,7 +285,9 @@ class ExternalProjectScaffolder:
         if merged_text is None:
             return False
         if not is_dry_run:
-            ok, err = atomic_write_text(fpath, merged_text, reparse_check=skip_sym, fsync_data=False)
+            ok, err = atomic_write_text(
+                fpath, merged_text, reparse_check=skip_sym, fsync_data=False
+            )
             if not ok:
                 raise OSError(err or f"Scrittura atomica fallita per {fpath}")
         return True
@@ -407,15 +422,47 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="NK Hub Generation 1.0.0-Generation Deterministic External Project Scaffolder"
     )
-    parser.add_argument("--name", type=str, required=True, help="Nome del progetto da inizializzare")
-    parser.add_argument("--target", type=str, required=False, default=None, help="Percorso assoluto esterno a NK-Hub")
-    parser.add_argument("--template", type=str, choices=VALID_TEMPLATES, default="python", help="Template progetto (python, node-ts, fullstack)")
-    parser.add_argument("--retrofit", action="store_true", help="Adegua un progetto esistente senza sovrascrivere")
-    parser.add_argument("--dry-run", action="store_true", help="Simula le operazioni senza scrivere su disco")
-    parser.add_argument("--force", action="store_true", help="Forza la sovrascrittura dei file in modalita standard")
-    parser.add_argument("--with-idor-guard", action="store_true", help="Include guard e test IDOR opt-in")
-    parser.add_argument("--data-isolation", type=str, default=None, help="Profilo isolamento dati (multi_user_rbac, multi_tenant, single_user_local)")
-    parser.add_argument("--ux-mode", choices=("vibe", "pro"), default="vibe", help="Profilo UX predefinito per nk_project.json")
+    parser.add_argument(
+        "--name", type=str, required=True, help="Nome del progetto da inizializzare"
+    )
+    parser.add_argument(
+        "--target",
+        type=str,
+        required=False,
+        default=None,
+        help="Percorso assoluto esterno a NK-Hub",
+    )
+    parser.add_argument(
+        "--template",
+        type=str,
+        choices=VALID_TEMPLATES,
+        default="python",
+        help="Template progetto (python, node-ts, fullstack)",
+    )
+    parser.add_argument(
+        "--retrofit", action="store_true", help="Adegua un progetto esistente senza sovrascrivere"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Simula le operazioni senza scrivere su disco"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Forza la sovrascrittura dei file in modalita standard"
+    )
+    parser.add_argument(
+        "--with-idor-guard", action="store_true", help="Include guard e test IDOR opt-in"
+    )
+    parser.add_argument(
+        "--data-isolation",
+        type=str,
+        default=None,
+        help="Profilo isolamento dati (multi_user_rbac, multi_tenant, single_user_local)",
+    )
+    parser.add_argument(
+        "--ux-mode",
+        choices=("vibe", "pro"),
+        default="vibe",
+        help="Profilo UX predefinito per nk_project.json",
+    )
     parser.add_argument("--json", action="store_true", help="Stampa il risultato in formato JSON")
     return parser
 
@@ -444,8 +491,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(
-                f"[NK-SCAFFOLDER] {res['status']} ({res['mode']}): {res['project_name']} -> {res['target_dir']} "
-                f"(creati: {res['created_files_count']}, preservati: {res['skipped_existing_count']})"
+                f"[NK-SCAFFOLDER] {res['status']} ({res['mode']}): "
+                f"{res['project_name']} -> {res['target_dir']} "
+                f"(creati: {res['created_files_count']}, "
+                f"preservati: {res['skipped_existing_count']})"
             )
         return 0
     except ValueError as exc:

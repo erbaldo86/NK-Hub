@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Contratti L0 Pydantic v2 strict per Test Grid Manifest 7-Griglie, Catalogo SSOT e Handoff v2 (1.0.0-Generation)."""
+"""Contratti L0 Pydantic v2 strict per Test Grid Manifest 7-Griglie, Catalogo SSOT e Handoff v2
+(1.0.0-Generation).
+"""
 
 from __future__ import annotations
 
@@ -128,7 +130,9 @@ class TestGridManifestV1(_StrictGridBase):
         return _validate_safe_rel_paths(v, "fail_closed_triggers")
 
     def validate_paths_exist(self, repo_root: Path) -> List[str]:
-        """Verifica su disco l'esistenza di trigger e target_scripts non glob restituendo i mancanti."""
+        """
+        Verifica su disco l'esistenza di trigger e target_scripts non glob restituendo i mancanti.
+        """
         root = Path(repo_root).resolve()
         missing: set[str] = {rel for rel in self.fail_closed_triggers if not (root / rel).exists()}
         for contract in self.contracts:
@@ -143,7 +147,9 @@ class TestGridManifestV1(_StrictGridBase):
             raise ValueError("Il manifesto deve definire esattamente le 7 griglie chiuse G0..G6.")
         g0 = self.grids["G0"]
         if self.always_on_p0_file not in g0.fast_files or not g0.fail_closed_full_grid:
-            raise ValueError("G0 deve includere test_g0_p0_fast.py ed essere fail_closed_full_grid.")
+            raise ValueError(
+                "G0 deve includere test_g0_p0_fast.py ed essere fail_closed_full_grid."
+            )
         seen_cids = set()
         counts_per_grid: Dict[str, int] = {gid: 0 for gid in CANONICAL_GRID_IDS}
         for c in self.contracts:
@@ -152,8 +158,11 @@ class TestGridManifestV1(_StrictGridBase):
             seen_cids.add(c.contract_id)
             counts_per_grid[c.grid_id] += 1
         for gid, cnt in counts_per_grid.items():
-            if cnt < self.governor.min_tests_per_grid:
-                raise ValueError(f"Griglia {gid} sotto soglia minima contratti ({cnt} < {self.governor.min_tests_per_grid}).")
+            min_req = self.governor.min_tests_per_grid
+            if cnt < min_req:
+                raise ValueError(
+                    f"Griglia {gid} sotto soglia minima contratti ({cnt} < {min_req})."
+                )
         return self
 
 
@@ -221,8 +230,14 @@ class ManifestCriticStateV1(BaseModel):
     fsm_state: str
     correction_attempts: int = Field(ge=0, le=4)
     last_cold_review_gate: Literal[
-        "NONE", "GATE_1_SCOPE", "GATE_2_CODE_GROUNDING", "GATE_3_BRIEF_GROUNDING",
-        "GATE_4_PRESERVATION", "GATE_5_TRUTH_DAST", "GATE_6_RSI_CONVERGENCE", "ALL_PASSED",
+        "NONE",
+        "GATE_1_SCOPE",
+        "GATE_2_CODE_GROUNDING",
+        "GATE_3_BRIEF_GROUNDING",
+        "GATE_4_PRESERVATION",
+        "GATE_5_TRUTH_DAST",
+        "GATE_6_RSI_CONVERGENCE",
+        "ALL_PASSED",
     ] = "NONE"
 
 
@@ -230,12 +245,22 @@ class NKHandoffManifestV1(BaseModel):
     """Manifesto handoff canonico allineato 1:1 a handoff_anchor_schema.md."""
 
     model_config = StrictCfg
-    manifest_version: str = Field(default="1.0.0-Generation", pattern=r"^(?:1\.0\.0-Generation|[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)$")
-    handoff_type: Literal["COMPACT_CHECKPOINT", "SESSION_HANDOFF", "PASSIVE_STATE_HANDOFF", "RSI_CONVERGENCE_CHECKPOINT"]
+    manifest_version: str = Field(
+        default="1.0.0-Generation",
+        pattern=r"^(?:1\.0\.0-Generation|[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)$",
+    )
+    handoff_type: Literal[
+        "COMPACT_CHECKPOINT",
+        "SESSION_HANDOFF",
+        "PASSIVE_STATE_HANDOFF",
+        "RSI_CONVERGENCE_CHECKPOINT",
+    ]
     timestamp: str
     source_conversation_id: str
     topology: ManifestTopologyV1
-    active_mode: Literal["MODE_A_SOVEREIGN", "MODE_B_FAST_TRACK", "MODE_C_VIBE_SPRINT", "MODE_D_DISCOVERY"]
+    active_mode: Literal[
+        "MODE_A_SOVEREIGN", "MODE_B_FAST_TRACK", "MODE_C_VIBE_SPRINT", "MODE_D_DISCOVERY"
+    ]
     milestone_anchor_id: str
     pentad_paths: ManifestPentadPathsV1
     rsi_state: ManifestRSIStateV1
@@ -270,7 +295,12 @@ class StagingFileDiffV2(BaseModel):
             if self.diff_patch is not None:
                 raise ValueError("EXTERNAL_CONCURRENT staging diff requires diff_patch is None")
             if self.action_policy != "DO_NOT_TOUCH_OR_PROMOTE":
-                raise ValueError("EXTERNAL_CONCURRENT staging diff requires action_policy == 'DO_NOT_TOUCH_OR_PROMOTE'")
+                raise ValueError(
+                    (
+                        "EXTERNAL_CONCURRENT staging diff requires action_policy == "
+                        "'DO_NOT_TOUCH_OR_PROMOTE'"
+                    )
+                )
         return self
 
 
@@ -304,7 +334,9 @@ class RepoSnapshotV2(BaseModel):
     tracking_last_conversation_id: Optional[str] = None
     tests_baseline_count: int = Field(ge=0)
     tests_verified_in_session: bool = False
-    verification_source: Literal["LIVE_PYTEST_ARTIFACT", "DISK_BASELINE_UNVERIFIED_IN_SESSION", "FALLBACK_UNVERIFIED"]
+    verification_source: Literal[
+        "LIVE_PYTEST_ARTIFACT", "DISK_BASELINE_UNVERIFIED_IN_SESSION", "FALLBACK_UNVERIFIED"
+    ]
     patch_notes_head: PatchNotesHeadV2
     action_policy_hint: Literal["SAFE", "DO_NOT_TOUCH_OR_PROMOTE"] = "SAFE"
 
@@ -349,7 +381,9 @@ class ActiveContinuationPayloadV2(BaseModel):
     failed_reasoning_included: Literal[False] = False
 
 
-HandoffPayloadV2 = Annotated[Union[PassiveStandbyPayloadV2, ActiveContinuationPayloadV2], Field(discriminator="handoff_mode")]
+HandoffPayloadV2 = Annotated[
+    Union[PassiveStandbyPayloadV2, ActiveContinuationPayloadV2], Field(discriminator="handoff_mode")
+]
 
 
 class NKHandoffEnvelopeV2(BaseModel):
@@ -373,7 +407,9 @@ class NKHandoffEnvelopeV2(BaseModel):
     actual_tokens: int = Field(default=0, ge=0)
     estimated_tokens: int = Field(default=0, ge=0)
     turn: int = Field(default=0, ge=0)
-    turn_phase: Literal["TURN_1", "TURN_2", "TURN_3", "TURN_4", "TURN_5", "IDLE_CHECKPOINT"] = "IDLE_CHECKPOINT"
+    turn_phase: Literal["TURN_1", "TURN_2", "TURN_3", "TURN_4", "TURN_5", "IDLE_CHECKPOINT"] = (
+        "IDLE_CHECKPOINT"
+    )
     handoff_template: str = "HANDOFF_V2"
     standby_mode: bool = True
     baseline_tests: int = Field(default=0, ge=0)
@@ -397,5 +433,7 @@ class NKHandoffEnvelopeV2(BaseModel):
 def compute_envelope_sha256(data: Mapping[str, Any]) -> str:
     """Calcola lo SHA-256 canonico dell'envelope escludendo la chiave envelope_sha256."""
     canonical = {k: v for k, v in data.items() if k != "envelope_sha256"}
-    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    raw = json.dumps(
+        canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

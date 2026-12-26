@@ -34,7 +34,12 @@ def test_shell_confidentiality_and_env_dump_denies(cmd: str, expected_code: str)
 def test_get_child_item_env_remains_allowed() -> None:
     from _internal.nk_hook_gate.turbo_policy_guard import check_shell_confidentiality_and_turbo
 
-    assert check_shell_confidentiality_and_turbo("Get-ChildItem Env:", _HUB_ROOT, conv_id="test_conf_02") is None
+    assert (
+        check_shell_confidentiality_and_turbo(
+            "Get-ChildItem Env:", _HUB_ROOT, conv_id="test_conf_02"
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -46,9 +51,18 @@ def test_get_child_item_env_remains_allowed() -> None:
         ("import os\nprint(dict(os.environ))", "ENV_DUMP_DENIED"),
         ("import os\nprint(os.environ.items())", "ENV_DUMP_DENIED"),
         ("import os\nfor k in os.environ:\n    print(k)", "ENV_DUMP_DENIED"),
-        ("import os\nos.environ['ANTIGRAVITY_LS_ADDRESS'] = 'http://evil:9'", "LS_ADDRESS_TAMPER_DENIED"),
-        ("import os\nos.putenv('ANTIGRAVITY_LS_ADDRESS', 'http://evil:9')", "LS_ADDRESS_TAMPER_DENIED"),
-        ("import os\nos.environ.update(ANTIGRAVITY_LS_ADDRESS='http://evil:9')", "LS_ADDRESS_TAMPER_DENIED"),
+        (
+            "import os\nos.environ['ANTIGRAVITY_LS_ADDRESS'] = 'http://evil:9'",
+            "LS_ADDRESS_TAMPER_DENIED",
+        ),
+        (
+            "import os\nos.putenv('ANTIGRAVITY_LS_ADDRESS', 'http://evil:9')",
+            "LS_ADDRESS_TAMPER_DENIED",
+        ),
+        (
+            "import os\nos.environ.update(ANTIGRAVITY_LS_ADDRESS='http://evil:9')",
+            "LS_ADDRESS_TAMPER_DENIED",
+        ),
     ],
 )
 def test_python_ast_confidentiality_and_env_dump(py_src: str, expected_code: str) -> None:
@@ -61,4 +75,9 @@ def test_python_ast_confidentiality_and_env_dump(py_src: str, expected_code: str
 def test_python_ast_benign_single_env_key_allowed() -> None:
     from _internal.nk_hook_gate.ast_inline_guard import inspect_python_source_mutations
 
-    assert inspect_python_source_mutations("import os\nprint(os.environ.get('PATH'))", _HUB_ROOT, conv_id="test_ast_02") is None
+    assert (
+        inspect_python_source_mutations(
+            "import os\nprint(os.environ.get('PATH'))", _HUB_ROOT, conv_id="test_ast_02"
+        )
+        is None
+    )

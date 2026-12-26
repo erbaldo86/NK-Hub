@@ -348,7 +348,9 @@ def resolve_call_mutation_targets_v4(
     call_path_args_fn: Any,
     path_method_targets_fn: Any,
 ) -> Optional[List[ast.AST]]:
-    """Risolve alias os/shutil/mutazioni dirette, copy* dst-only e .replace prima dei target Path/IO standard."""
+    """Risolve alias os/shutil/mutazioni dirette, copy* dst-only e .replace prima dei target Path/IO
+    standard.
+    """
     ctx = MutCallResolveContext(
         node=node,
         base_nm=base_nm,
@@ -401,7 +403,10 @@ def _record_sink_import_from(node: ast.ImportFrom, ctx: Dict[str, Set[str]]) -> 
 
 
 def collect_sink_aliases(tree: ast.AST) -> Dict[str, Set[str]]:
-    """Indicizza alias AST di builtins, subprocess, os.popen/startfile, importlib, ctypes, runpy, D11 reader, net e archivi."""
+    """
+    Indicizza alias AST di builtins, subprocess, os.popen/startfile, importlib, ctypes, runpy, D11
+    reader, net e archivi.
+    """
     ctx: Dict[str, Set[str]] = {
         "builtins": {"builtins"},
         "dyn_exec": {"eval", "exec", "__import__", "compile"},
@@ -447,7 +452,9 @@ def build_with_symtab(tree: ast.AST, symtab: Dict[str, List[ast.AST]]) -> Dict[s
 
 
 def check_dunder_escape_attr(node: ast.AST) -> Optional[Dict[str, Any]]:
-    """Blocca accesso AST ad attributi dunder di escape (__subclasses__, __builtins__, __globals__, __mro__, __bases__)."""
+    """Blocca accesso AST ad attributi dunder di escape (__subclasses__, __builtins__, __globals__,
+    __mro__, __bases__).
+    """
     if isinstance(node, ast.Attribute) and node.attr.lower() in _BLOCKED_DUNDER_ATTRS:
         return _deny_sink(
             f"Python AST guard: reflective dunder attribute {node.attr} is forbidden (D11)."
@@ -529,7 +536,10 @@ def check_dangerous_sink_call(
     ctx: Dict[str, Set[str]],
     classify_target_fn: Callable[[ast.AST], Optional[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Rileva sink pericolosi (eval/exec/compile, subprocess.*, os.popen/startfile, importlib, ctypes, runpy, D11 reader, net, FileHandler, ZipFile/tarfile)."""
+    """
+    Rileva sink pericolosi (eval/exec/compile, subprocess.*, os.popen/startfile, importlib, ctypes,
+    runpy, D11 reader, net, FileHandler, ZipFile/tarfile).
+    """
     func_low = (attr_nm or base_nm).lower()
     os_set = _lower_set(os_aliases, ("os", "nt", "posix"))
     if _expr_binds_fn(node.func, symtab, ctx["dyn_exec"], ctx["builtins"], _DANGEROUS_BUILTINS):

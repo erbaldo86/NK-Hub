@@ -13,12 +13,36 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from _internal.nk_common.io import is_reparse_entry
 
 _ORIG_SHUTIL_WHICH = shutil.which
-_OPENGREP_INSTALL_HINT = r"Installa opengrep.exe v2.2.0 in %LOCALAPPDATA%\Programs\opengrep\opengrep.exe"
+_OPENGREP_INSTALL_HINT = (
+    r"Installa opengrep.exe v2.2.0 in %LOCALAPPDATA%\Programs\opengrep\opengrep.exe"
+)
 _OPENGREP_RULES_REL = Path("nk_genome") / "configs" / "opengrep_rules" / "nk_core_security.yml"
 _OG_SECRET_ENV = (
-    "KEY", "SECRET", "TOKEN", "PASS", "CREDENTIAL", "AUTH", "DATABASE_URL", "DSN",
-    "COOKIE", "SESSION", "PRIVATE", "CERT", "NK_", "WEBHOOK", "REDIS", "JWT", "BEARER",
-    "WSLENV", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "SMTP_",
+    "KEY",
+    "SECRET",
+    "TOKEN",
+    "PASS",
+    "CREDENTIAL",
+    "AUTH",
+    "DATABASE_URL",
+    "DSN",
+    "COOKIE",
+    "SESSION",
+    "PRIVATE",
+    "CERT",
+    "NK_",
+    "WEBHOOK",
+    "REDIS",
+    "JWT",
+    "BEARER",
+    "WSLENV",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "SMTP_",
 )
 
 
@@ -30,18 +54,30 @@ def _is_safe_bin_entry(cand: Path) -> bool:
 
 
 def _sanitized_scanner_env(extra: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
-    safe = {k: v for k, v in os.environ.items() if not (k.upper().startswith("ANTIGRAVITY_") or any(t in k.upper() for t in _OG_SECRET_ENV))}
+    safe = {
+        k: v
+        for k, v in os.environ.items()
+        if not (k.upper().startswith("ANTIGRAVITY_") or any(t in k.upper() for t in _OG_SECRET_ENV))
+    }
     if extra:
         safe.update(extra)
     return safe
 
 
 def _coerce_stream_text(raw: Any) -> str:
-    return bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (str(raw) if raw is not None else "")
+    return (
+        bytes(raw).decode("utf-8", errors="replace")
+        if isinstance(raw, (bytes, bytearray))
+        else (str(raw) if raw is not None else "")
+    )
 
 
-def _default_audit_run(cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float) -> Any:
-    return subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout_sec, shell=False)
+def _default_audit_run(
+    cmd: List[str], *, cwd: Path, env: Dict[str, str], timeout_sec: float
+) -> Any:
+    return subprocess.run(
+        cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout_sec, shell=False
+    )
 
 
 def _resolve_opengrep_bin(which_fn: Any = None) -> Optional[str]:
@@ -70,12 +106,22 @@ def _resolve_opengrep_rules(_proj: Path, rules_path: Optional[Path]) -> Optional
 
 
 def _opengrep_base_payload(
-    status: str, *, executed: bool, passed: Optional[bool], findings: List[Dict[str, Any]],
-    reason: Optional[str] = None, exit_code: Optional[int] = None, install_hint: Optional[str] = None,
+    status: str,
+    *,
+    executed: bool,
+    passed: Optional[bool],
+    findings: List[Dict[str, Any]],
+    reason: Optional[str] = None,
+    exit_code: Optional[int] = None,
+    install_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     out: Dict[str, Any] = {
-        "tool": "opengrep", "executed": executed, "status": status, "passed": passed,
-        "findings_count": len(findings), "findings": findings,
+        "tool": "opengrep",
+        "executed": executed,
+        "status": status,
+        "passed": passed,
+        "findings_count": len(findings),
+        "findings": findings,
     }
     if reason is not None:
         out["reason"] = reason
@@ -93,34 +139,68 @@ def _normalize_opengrep_findings(raw_results: List[Any]) -> List[Dict[str, Any]]
             continue
         start = item.get("start")
         extra = item.get("extra")
-        findings.append({
-            "rule_id": str(item.get("check_id") or ""),
-            "file": str(item.get("path") or ""),
-            "line": int(start.get("line", 0) or 0) if isinstance(start, dict) else 0,
-            "severity": str(extra.get("severity") or "WARNING") if isinstance(extra, dict) else "WARNING",
-            "message": str(extra.get("message") or "") if isinstance(extra, dict) else "",
-            "tool": "opengrep",
-        })
+        findings.append(
+            {
+                "rule_id": str(item.get("check_id") or ""),
+                "file": str(item.get("path") or ""),
+                "line": int(start.get("line", 0) or 0) if isinstance(start, dict) else 0,
+                "severity": str(extra.get("severity") or "WARNING")
+                if isinstance(extra, dict)
+                else "WARNING",
+                "message": str(extra.get("message") or "") if isinstance(extra, dict) else "",
+                "tool": "opengrep",
+            }
+        )
     return findings
 
 
 def _parse_opengrep_output(rc: int, stdout: str) -> Dict[str, Any]:
     if rc < 0 or rc >= 2:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason=f"exit_{rc}", exit_code=rc)
+        return _opengrep_base_payload(
+            "UNVERIFIED",
+            executed=False,
+            passed=None,
+            findings=[],
+            reason=f"exit_{rc}",
+            exit_code=rc,
+        )
     text = stdout.strip()
     try:
         parsed = json.loads(text) if text.startswith("{") else None
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict) or not isinstance(parsed.get("results"), list):
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="parse_error", exit_code=rc)
+        return _opengrep_base_payload(
+            "UNVERIFIED",
+            executed=False,
+            passed=None,
+            findings=[],
+            reason="parse_error",
+            exit_code=rc,
+        )
     findings = _normalize_opengrep_findings(parsed["results"])
     if isinstance(parsed.get("errors"), list) and parsed["errors"] and not findings:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="opengrep_errors", exit_code=rc)
+        return _opengrep_base_payload(
+            "UNVERIFIED",
+            executed=False,
+            passed=None,
+            findings=[],
+            reason="opengrep_errors",
+            exit_code=rc,
+        )
     if rc != 0 and not findings:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason=f"exit_{rc}_empty", exit_code=rc)
+        return _opengrep_base_payload(
+            "UNVERIFIED",
+            executed=False,
+            passed=None,
+            findings=[],
+            reason=f"exit_{rc}_empty",
+            exit_code=rc,
+        )
     ok = len(findings) == 0
-    return _opengrep_base_payload("PASS" if ok else "FAIL", executed=True, passed=ok, findings=findings, exit_code=rc)
+    return _opengrep_base_payload(
+        "PASS" if ok else "FAIL", executed=True, passed=ok, findings=findings, exit_code=rc
+    )
 
 
 def _batch_opengrep_targets(base_cmd: List[str], targets: List[str]) -> List[List[str]]:
@@ -139,22 +219,35 @@ def _batch_opengrep_targets(base_cmd: List[str], targets: List[str]) -> List[Lis
 
 
 def run_opengrep_scan(
-    project_dir: Path, *, rules_path: Optional[Path] = None, files: Optional[Sequence[Path]] = None,
-    run_sub_fn: Any = None, which_fn: Any = None, timeout_sec: float = 60.0,
+    project_dir: Path,
+    *,
+    rules_path: Optional[Path] = None,
+    files: Optional[Sequence[Path]] = None,
+    run_sub_fn: Any = None,
+    which_fn: Any = None,
+    timeout_sec: float = 60.0,
 ) -> Dict[str, Any]:
-    """Esegue opengrep offline con regole locali e stato onesto TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
+    """Esegue opengrep offline con regole locali e stato TOOL_MISSING/UNVERIFIED/PASS/FAIL."""
     binary = _resolve_opengrep_bin(which_fn)
     if not binary:
         return _opengrep_base_payload(
-            "TOOL_MISSING", executed=False, passed=None, findings=[],
-            reason="binary_missing", install_hint=_OPENGREP_INSTALL_HINT,
+            "TOOL_MISSING",
+            executed=False,
+            passed=None,
+            findings=[],
+            reason="binary_missing",
+            install_hint=_OPENGREP_INSTALL_HINT,
         )
     proj = Path(project_dir)
     rules_p = _resolve_opengrep_rules(proj, rules_path)
     if rules_p is None:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="rules_missing")
+        return _opengrep_base_payload(
+            "UNVERIFIED", executed=False, passed=None, findings=[], reason="rules_missing"
+        )
     if files is not None and not files:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=[], reason="0_TARGETS")
+        return _opengrep_base_payload(
+            "UNVERIFIED", executed=False, passed=None, findings=[], reason="0_TARGETS"
+        )
     targets = [str(f) for f in files] if files is not None else ["."]
     eff_timeout = min(max(1.0, float(timeout_sec)), 90.0)
     run_fn = run_sub_fn or _default_audit_run
@@ -165,13 +258,34 @@ def run_opengrep_scan(
     first_bad_rc: Optional[int] = None
     for chunk in _batch_opengrep_targets(base_cmd, targets):
         try:
-            proc = run_fn([*base_cmd, *chunk], cwd=proj, env=_sanitized_scanner_env({"SEMGREP_SEND_METRICS": "off"}), timeout_sec=eff_timeout)
+            proc = run_fn(
+                [*base_cmd, *chunk],
+                cwd=proj,
+                env=_sanitized_scanner_env({"SEMGREP_SEND_METRICS": "off"}),
+                timeout_sec=eff_timeout,
+            )
         except (OSError, subprocess.TimeoutExpired) as exc:
             if "FAIL" in statuses:
-                return _opengrep_base_payload("FAIL", executed=True, passed=False, findings=all_findings, exit_code=first_bad_rc if first_bad_rc is not None else last_rc, reason=type(exc).__name__)
-            return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=all_findings, exit_code=first_bad_rc, reason=type(exc).__name__)
+                return _opengrep_base_payload(
+                    "FAIL",
+                    executed=True,
+                    passed=False,
+                    findings=all_findings,
+                    exit_code=first_bad_rc if first_bad_rc is not None else last_rc,
+                    reason=type(exc).__name__,
+                )
+            return _opengrep_base_payload(
+                "UNVERIFIED",
+                executed=False,
+                passed=None,
+                findings=all_findings,
+                exit_code=first_bad_rc,
+                reason=type(exc).__name__,
+            )
         last_rc = int(getattr(proc, "returncode", 1))
-        parsed_res = _parse_opengrep_output(last_rc, _coerce_stream_text(getattr(proc, "stdout", "")))
+        parsed_res = _parse_opengrep_output(
+            last_rc, _coerce_stream_text(getattr(proc, "stdout", ""))
+        )
         st = str(parsed_res.get("status") or "UNVERIFIED")
         statuses.append(st)
         if st in ("FAIL", "UNVERIFIED") and first_bad_rc is None:
@@ -179,7 +293,22 @@ def run_opengrep_scan(
         last_reason = str(parsed_res.get("reason") or last_reason)
         all_findings.extend(parsed_res.get("findings") or [])
     if "FAIL" in statuses:
-        return _opengrep_base_payload("FAIL", executed=True, passed=False, findings=all_findings, exit_code=first_bad_rc if first_bad_rc is not None else last_rc)
+        return _opengrep_base_payload(
+            "FAIL",
+            executed=True,
+            passed=False,
+            findings=all_findings,
+            exit_code=first_bad_rc if first_bad_rc is not None else last_rc,
+        )
     if "UNVERIFIED" in statuses:
-        return _opengrep_base_payload("UNVERIFIED", executed=False, passed=None, findings=all_findings, exit_code=first_bad_rc if first_bad_rc is not None else last_rc, reason=last_reason or None)
-    return _opengrep_base_payload("PASS", executed=True, passed=True, findings=all_findings, exit_code=last_rc)
+        return _opengrep_base_payload(
+            "UNVERIFIED",
+            executed=False,
+            passed=None,
+            findings=all_findings,
+            exit_code=first_bad_rc if first_bad_rc is not None else last_rc,
+            reason=last_reason or None,
+        )
+    return _opengrep_base_payload(
+        "PASS", executed=True, passed=True, findings=all_findings, exit_code=last_rc
+    )

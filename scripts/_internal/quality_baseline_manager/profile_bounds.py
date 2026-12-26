@@ -76,7 +76,9 @@ PROFILE_BOUNDS: Dict[str, Dict[str, Any]] = {
 
 
 def parse_schema_version_tuple(raw_sv: Any, default: Tuple[int, int] = (2, 0)) -> Tuple[int, int]:
-    """Analizza schema_version (int, float o str '4.1') in tupla (major, minor) rifiutando bool/NaN."""
+    """
+    Analizza schema_version (int, float o str '4.1') in tupla (major, minor) rifiutando bool/NaN.
+    """
     if isinstance(raw_sv, bool) or raw_sv is None:
         return default
     if isinstance(raw_sv, int):
@@ -110,7 +112,9 @@ def resolve_project_profile(
     explicit_profile: Optional[str] = None,
     metrics: Optional[Mapping[str, Any]] = None,
 ) -> str:
-    """Risolve il profilo QBM ('hub_lean' o 'external_app') da esplicito, baseline o marker workspace."""
+    """
+    Risolve il profilo QBM ('hub_lean' o 'external_app') da esplicito, baseline o marker workspace.
+    """
     for src_val in (
         explicit_profile,
         baseline.get("project_profile") if isinstance(baseline, Mapping) else None,
@@ -124,7 +128,9 @@ def resolve_project_profile(
             return norm
     ws_root = _infer_ws_root_for_profile(baseline_path)
     if ws_root is not None and ws_root.is_dir():
-        proj_name = str(baseline.get("project", "")).strip() if isinstance(baseline, Mapping) else ""
+        proj_name = (
+            str(baseline.get("project", "")).strip() if isinstance(baseline, Mapping) else ""
+        )
         if proj_name != "NK_Hub" and resolve_project_layout(ws_root)["is_external_app"]:
             return "external_app"
     return "hub_lean"
@@ -135,7 +141,10 @@ def is_fe_only_external_app(
     baseline_path: Optional[str] = None,
 ) -> bool:
     """True per app esterne frontend-only (template node-ts o FE senza test Python)."""
-    if isinstance(baseline, Mapping) and str(baseline.get("template") or "").strip().lower() == "node-ts":
+    if (
+        isinstance(baseline, Mapping)
+        and str(baseline.get("template") or "").strip().lower() == "node-ts"
+    ):
         return True
     ws_root = _infer_ws_root_for_profile(baseline_path)
     if ws_root is None or not ws_root.is_dir():
@@ -143,7 +152,11 @@ def is_fe_only_external_app(
     layout = resolve_project_layout(ws_root)
     if layout.get("template") == "node-ts":
         return True
-    return bool(layout.get("is_external_app") and layout.get("has_frontend") and not layout.get("has_python_tests"))
+    return bool(
+        layout.get("is_external_app")
+        and layout.get("has_frontend")
+        and not layout.get("has_python_tests")
+    )
 
 
 def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Dict[str, Any]:
@@ -188,8 +201,14 @@ def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Di
         tests_ceil = V4_2_TESTS_CEIL
     else:
         tests_ceil = int(base["tests_ceil"])
-    dur_ceil = V4_2_PYTEST_DURATION_CEIL if (norm == "hub_lean" and is_v4_2) else float(base["duration_ceil_s"])
-    stmt_floor = base["v41_statement_coverage_floor"] if is_v4_1 else base["statement_coverage_floor"]
+    dur_ceil = (
+        V4_2_PYTEST_DURATION_CEIL
+        if (norm == "hub_lean" and is_v4_2)
+        else float(base["duration_ceil_s"])
+    )
+    stmt_floor = (
+        base["v41_statement_coverage_floor"] if is_v4_1 else base["statement_coverage_floor"]
+    )
     branch_floor = base["v41_branch_coverage_floor"] if is_v4_1 else base["branch_coverage_floor"]
     return {
         "profile": norm,

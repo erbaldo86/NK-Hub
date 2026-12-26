@@ -13,7 +13,11 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 from _internal.nk_common.io import is_reparse_entry
 from _internal.nk_session_bootstrap.wal_hygiene import safe_remove_dir, safe_remove_file
 
-_CANONICAL_DIAG_FILES: Set[str] = {"pytest_shard_timings.json", "pytest_iso_last.json", "dast_last_report.json"}
+_CANONICAL_DIAG_FILES: Set[str] = {
+    "pytest_shard_timings.json",
+    "pytest_iso_last.json",
+    "dast_last_report.json",
+}
 _DIAG_KEEP_LAST_K, _DIAG_KEEP_REPOMAP_K = 10, 3
 
 
@@ -39,8 +43,14 @@ def _resolve_initial_mtime(dp: Path, fallback_mtime: float) -> Optional[float]:
 
 
 def _bounded_dir_step(
-    cur: Path, depth: int, stack: List[Tuple[Path, int]], best: float, visited: int,
-    deadline: Optional[float], max_entries: int, max_depth: int,
+    cur: Path,
+    depth: int,
+    stack: List[Tuple[Path, int]],
+    best: float,
+    visited: int,
+    deadline: Optional[float],
+    max_entries: int,
+    max_depth: int,
 ) -> Tuple[Optional[float], int]:
     """Scansiona una directory con limiti di budget; ritorna (None, visited) su fail-safe."""
     try:
@@ -48,7 +58,9 @@ def _bounded_dir_step(
             if depth >= max_depth:
                 return (None if any(True for _ in it) else best), visited
             for e in it:
-                if (deadline is not None and time.perf_counter() >= deadline) or visited >= max_entries:
+                if (
+                    deadline is not None and time.perf_counter() >= deadline
+                ) or visited >= max_entries:
                     return None, visited
                 visited += 1
                 if (res := _entry_mtime_if_valid(e)) is None:
@@ -62,7 +74,11 @@ def _bounded_dir_step(
 
 
 def _walk_bounded_tree_mtime(
-    dp: Path, fallback_mtime: float, deadline: Optional[float], max_entries: int, max_depth: int,
+    dp: Path,
+    fallback_mtime: float,
+    deadline: Optional[float],
+    max_entries: int,
+    max_depth: int,
 ) -> float:
     if max_entries <= 0 or (deadline is not None and time.perf_counter() >= deadline):
         return time.time()
@@ -73,7 +89,9 @@ def _walk_bounded_tree_mtime(
     visited = 0
     while stack:
         cur_path, depth = stack.pop()
-        next_best, visited = _bounded_dir_step(cur_path, depth, stack, best, visited, deadline, max_entries, max_depth)
+        next_best, visited = _bounded_dir_step(
+            cur_path, depth, stack, best, visited, deadline, max_entries, max_depth
+        )
         if next_best is None:
             return time.time()
         best = next_best
@@ -81,8 +99,12 @@ def _walk_bounded_tree_mtime(
 
 
 def latest_tree_mtime(
-    dp: Path, fallback_mtime: float = -1.0, *, deadline: Optional[float] = None,
-    max_entries: int = 64, max_depth: int = 3,
+    dp: Path,
+    fallback_mtime: float = -1.0,
+    *,
+    deadline: Optional[float] = None,
+    max_entries: int = 64,
+    max_depth: int = 3,
 ) -> float:
     """Calcola l'mtime piu recente iterativamente con cap O(1) e fail-safe su troncamento."""
     return _walk_bounded_tree_mtime(dp, fallback_mtime, deadline, max_entries, max_depth)
@@ -94,7 +116,11 @@ def remove_confined_diag_dir(ep: Path, diag_dir: Path, tmp_root: Path) -> bool:
         if is_reparse_entry(ep):
             return False
         tmp_res, diag_res, ep_res = tmp_root.resolve(), diag_dir.resolve(), ep.resolve(strict=False)
-        if ep_res == diag_res or not ep_res.is_relative_to(diag_res) or not ep_res.is_relative_to(tmp_res):
+        if (
+            ep_res == diag_res
+            or not ep_res.is_relative_to(diag_res)
+            or not ep_res.is_relative_to(tmp_res)
+        ):
             return False
         return safe_remove_dir(ep)
     except OSError:
@@ -102,7 +128,9 @@ def remove_confined_diag_dir(ep: Path, diag_dir: Path, tmp_root: Path) -> bool:
 
 
 def _dir_has_only_empty_or_sentinel(cur: Path, stack: List[Path]) -> bool:
-    """Verifica una singola directory accodando sottodirectory reali (False su file non-.gitkeep o reparse)."""
+    """Verifica una singola directory accodando sottodirectory reali (False su file non-.gitkeep o
+    reparse).
+    """
     try:
         with os.scandir(cur) as it:
             entries = list(it)
@@ -120,7 +148,7 @@ def _dir_has_only_empty_or_sentinel(cur: Path, stack: List[Path]) -> bool:
 
 
 def has_only_empty_or_sentinel_tree(dp: Path) -> bool:
-    """True se l'albero contiene solo directory vuote e/o file sentinella .gitkeep (zero reparse)."""
+    """True se l'albero contiene solo dir vuote e/o file sentinella .gitkeep (zero reparse)."""
     stack = [dp]
     while stack:
         if not _dir_has_only_empty_or_sentinel(stack.pop(), stack):
@@ -129,7 +157,9 @@ def has_only_empty_or_sentinel_tree(dp: Path) -> bool:
 
 
 def clean_empty_sentinel_children(dp: Path) -> List[Path]:
-    """Rimuove ricorsivamente .gitkeep e sottodirectory vuote annidate, preservando reparse/file reali."""
+    """
+    Rimuove ricorsivamente .gitkeep e sottodirectory vuote annidate, preservando reparse/file reali.
+    """
     remaining: List[Path] = []
     try:
         with os.scandir(dp) as it:
@@ -156,7 +186,9 @@ def clean_empty_sentinel_children(dp: Path) -> List[Path]:
 
 
 def _push_heap(
-    heap: List[Tuple[float, str, Path, bool]], k_limit: int, item: Tuple[float, str, Path, bool],
+    heap: List[Tuple[float, str, Path, bool]],
+    k_limit: int,
+    item: Tuple[float, str, Path, bool],
 ) -> Optional[Tuple[float, str, Path, bool]]:
     if k_limit <= 0:
         return item
@@ -167,9 +199,14 @@ def _push_heap(
 
 
 def _classify_diag_entry(
-    e: os.DirEntry[str], keep_recent: int, *, deadline: Optional[float] = None,
+    e: os.DirEntry[str],
+    keep_recent: int,
+    *,
+    deadline: Optional[float] = None,
 ) -> Optional[Tuple[str, int, Tuple[float, str, Path, bool]]]:
-    """Classifica una entry diagnostica nel bucket min-heap restituendo None se protetta o non valida."""
+    """
+    Classifica una entry diagnostica nel bucket min-heap restituendo None se protetta o non valida.
+    """
     ep = Path(e.path)
     if is_reparse_entry(ep):
         return None
@@ -192,17 +229,32 @@ def _classify_diag_entry(
 
 
 def _remove_or_record_diag(
-    evicted: Tuple[float, str, Path, bool], diag_dir: Path, tmp_root: Path, dry_run: bool,
+    evicted: Tuple[float, str, Path, bool],
+    diag_dir: Path,
+    tmp_root: Path,
+    dry_run: bool,
 ) -> bool:
     if dry_run:
         return True
-    return remove_confined_diag_dir(evicted[2], diag_dir, tmp_root) if evicted[3] else safe_remove_file(evicted[2])
+    return (
+        remove_confined_diag_dir(evicted[2], diag_dir, tmp_root)
+        if evicted[3]
+        else safe_remove_file(evicted[2])
+    )
 
 
 def _eval_diag_entry(
-    entry: os.DirEntry[str], cutoff_ts: float, keep_recent: int, heaps: Dict[str, List[Tuple[float, str, Path, bool]]],
-    removed: List[str], *, deadline: Optional[float], max_items: Optional[int],
-    diag_dir: Path, tmp_root: Path, dry_run: bool,
+    entry: os.DirEntry[str],
+    cutoff_ts: float,
+    keep_recent: int,
+    heaps: Dict[str, List[Tuple[float, str, Path, bool]]],
+    removed: List[str],
+    *,
+    deadline: Optional[float],
+    max_items: Optional[int],
+    diag_dir: Path,
+    tmp_root: Path,
+    dry_run: bool,
 ) -> Optional[bool]:
     """Classifica ed eventualmente rimuove una entry; ritorna None se superato max_items."""
     if (cand := _classify_diag_entry(entry, keep_recent, deadline=deadline)) is None:
@@ -219,8 +271,12 @@ def _eval_diag_entry(
 
 
 def _record_diag_trunc(
-    idx: int, rm_pass: int, dry_run: bool, trunc_acc: Optional[List[int]],
-    cursor_out: Optional[List[int]], mark_trunc_fn: Callable[[Optional[List[int]], int], None],
+    idx: int,
+    rm_pass: int,
+    dry_run: bool,
+    trunc_acc: Optional[List[int]],
+    cursor_out: Optional[List[int]],
+    mark_trunc_fn: Callable[[Optional[List[int]], int], None],
 ) -> None:
     mark_trunc_fn(trunc_acc, 1)
     if cursor_out is not None:
@@ -228,10 +284,20 @@ def _record_diag_trunc(
 
 
 def _scan_diag_pass(
-    diag_dir: Path, cutoff_ts: float, keep_recent: int, heaps: Dict[str, List[Tuple[float, str, Path, bool]]],
-    removed: List[str], *, start_skip: int, stop_at: Optional[int], deadline: Optional[float],
-    max_items: Optional[int], trunc_acc: Optional[List[int]], cursor_out: Optional[List[int]],
-    tmp_root: Path, dry_run: bool,
+    diag_dir: Path,
+    cutoff_ts: float,
+    keep_recent: int,
+    heaps: Dict[str, List[Tuple[float, str, Path, bool]]],
+    removed: List[str],
+    *,
+    start_skip: int,
+    stop_at: Optional[int],
+    deadline: Optional[float],
+    max_items: Optional[int],
+    trunc_acc: Optional[List[int]],
+    cursor_out: Optional[List[int]],
+    tmp_root: Path,
+    dry_run: bool,
     budget_fn: Callable[[int, Optional[int], Optional[float]], bool],
     mark_trunc_fn: Callable[[Optional[List[int]], int], None],
 ) -> Tuple[bool, int]:
@@ -249,8 +315,16 @@ def _scan_diag_pass(
                 if idx < start_skip:
                     continue
                 step = _eval_diag_entry(
-                    entry, cutoff_ts, keep_recent, heaps, removed,
-                    deadline=deadline, max_items=max_items, diag_dir=diag_dir, tmp_root=tmp_root, dry_run=dry_run,
+                    entry,
+                    cutoff_ts,
+                    keep_recent,
+                    heaps,
+                    removed,
+                    deadline=deadline,
+                    max_items=max_items,
+                    diag_dir=diag_dir,
+                    tmp_root=tmp_root,
+                    dry_run=dry_run,
                 )
                 if step is None:
                     _record_diag_trunc(idx, rm_pass, dry_run, trunc_acc, cursor_out, mark_trunc_fn)
@@ -262,9 +336,16 @@ def _scan_diag_pass(
 
 
 def gc_diagnostics_impl(
-    tmp_root: Path, cutoff_ts: float, keep_recent: int, *, deadline: Optional[float],
-    max_items: Optional[int], trunc_acc: Optional[List[int]], diag_cursor: int,
-    cursor_out: Optional[List[int]], budget_fn: Callable[[int, Optional[int], Optional[float]], bool],
+    tmp_root: Path,
+    cutoff_ts: float,
+    keep_recent: int,
+    *,
+    deadline: Optional[float],
+    max_items: Optional[int],
+    trunc_acc: Optional[List[int]],
+    diag_cursor: int,
+    cursor_out: Optional[List[int]],
+    budget_fn: Callable[[int, Optional[int], Optional[float]], bool],
     mark_trunc_fn: Callable[[Optional[List[int]], int], None],
     dry_run: bool = False,
 ) -> List[str]:
@@ -276,19 +357,41 @@ def gc_diagnostics_impl(
     removed: List[str] = []
     start_cur = max(0, int(diag_cursor))
     broke, seen = _scan_diag_pass(
-        diag_dir, cutoff_ts, keep_recent, heaps, removed,
-        start_skip=start_cur, stop_at=None, deadline=deadline, max_items=max_items,
-        trunc_acc=trunc_acc, cursor_out=cursor_out, tmp_root=tmp_root, dry_run=dry_run,
-        budget_fn=budget_fn, mark_trunc_fn=mark_trunc_fn,
+        diag_dir,
+        cutoff_ts,
+        keep_recent,
+        heaps,
+        removed,
+        start_skip=start_cur,
+        stop_at=None,
+        deadline=deadline,
+        max_items=max_items,
+        trunc_acc=trunc_acc,
+        cursor_out=cursor_out,
+        tmp_root=tmp_root,
+        dry_run=dry_run,
+        budget_fn=budget_fn,
+        mark_trunc_fn=mark_trunc_fn,
     )
     if broke:
         return removed
     if start_cur > 0 and seen > 0:
         broke_wrap, _ = _scan_diag_pass(
-            diag_dir, cutoff_ts, keep_recent, heaps, removed,
-            start_skip=0, stop_at=start_cur, deadline=deadline, max_items=max_items,
-            trunc_acc=trunc_acc, cursor_out=cursor_out, tmp_root=tmp_root, dry_run=dry_run,
-            budget_fn=budget_fn, mark_trunc_fn=mark_trunc_fn,
+            diag_dir,
+            cutoff_ts,
+            keep_recent,
+            heaps,
+            removed,
+            start_skip=0,
+            stop_at=start_cur,
+            deadline=deadline,
+            max_items=max_items,
+            trunc_acc=trunc_acc,
+            cursor_out=cursor_out,
+            tmp_root=tmp_root,
+            dry_run=dry_run,
+            budget_fn=budget_fn,
+            mark_trunc_fn=mark_trunc_fn,
         )
         if broke_wrap:
             return removed

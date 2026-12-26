@@ -15,20 +15,46 @@ from _internal.nk_common.host_adapter import HOST_COMPACTION_PREFIXES
 from _internal.nk_common.io import atomic_write_json
 from _internal.nk_common.nvme_storage_guards import repo_wal_bucket_hash
 
-SPOOF_SOURCES: FrozenSet[str] = frozenset(("USER", "USER_EXPLICIT", "MODEL", "ASSISTANT", "TOOL", "GENERIC"))
-SPOOF_TYPES: FrozenSet[str] = frozenset(("USER_INPUT", "PLANNER_RESPONSE", "TOOL_RESULT", "TOOL_OUTPUT", "GENERIC"))
+SPOOF_SOURCES: FrozenSet[str] = frozenset(
+    ("USER", "USER_EXPLICIT", "MODEL", "ASSISTANT", "TOOL", "GENERIC")
+)
+SPOOF_TYPES: FrozenSet[str] = frozenset(
+    ("USER_INPUT", "PLANNER_RESPONSE", "TOOL_RESULT", "TOOL_OUTPUT", "GENERIC")
+)
 SPOOF_ROLES: FrozenSet[str] = frozenset(("user", "model", "assistant", "tool"))
 
-_UNTRUSTED_COMPACTION_SOURCES: FrozenSet[str] = SPOOF_SOURCES | frozenset(("USER_INPUT", "TOOL_RESULT", "TOOL_OUTPUT", "SYSTEM_SDK", "PLANNER_RESPONSE"))
-_UNTRUSTED_COMPACTION_TYPES: FrozenSet[str] = SPOOF_TYPES | frozenset(("MODEL_RESPONSE", "TOOL_RESPONSE", "USER_MESSAGE"))
-_COMPACTION_TYPES: FrozenSet[str] = frozenset(("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY"))
-_COMPACTION_ALLOWED_TYPES: FrozenSet[str] = frozenset(("", "SYSTEM_MESSAGE", "COMPACTION", "CHECKPOINT", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY"))
-_NESTED_TOKEN_KEYS = ("usage", "token_usage", "usageMetadata", "usagemetadata", "usage_metadata", "message", "metadata", "context_window")
+_UNTRUSTED_COMPACTION_SOURCES: FrozenSet[str] = SPOOF_SOURCES | frozenset(
+    ("USER_INPUT", "TOOL_RESULT", "TOOL_OUTPUT", "SYSTEM_SDK", "PLANNER_RESPONSE")
+)
+_UNTRUSTED_COMPACTION_TYPES: FrozenSet[str] = SPOOF_TYPES | frozenset(
+    ("MODEL_RESPONSE", "TOOL_RESPONSE", "USER_MESSAGE")
+)
+_COMPACTION_TYPES: FrozenSet[str] = frozenset(
+    ("CHECKPOINT", "COMPACTION", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY")
+)
+_COMPACTION_ALLOWED_TYPES: FrozenSet[str] = frozenset(
+    ("", "SYSTEM_MESSAGE", "COMPACTION", "CHECKPOINT", "CONTEXT_COMPACTION", "CONTEXT_SUMMARY")
+)
+_NESTED_TOKEN_KEYS = (
+    "usage",
+    "token_usage",
+    "usageMetadata",
+    "usagemetadata",
+    "usage_metadata",
+    "message",
+    "metadata",
+    "context_window",
+)
 _FALLBACK_TOKEN_KEYS = ("actual_context_tokens", "context_tokens", "prompt_tokens", "total_tokens")
 _SAFE_CID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SENDER_TOKEN_RE = re.compile(r"(?:^|[\s\]])sender=([^\s,;\]<>\"']+)")
-_USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL | re.IGNORECASE)
-_METADATA_BLOCKS_RE = re.compile(r"<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|EPHEMERAL_MESSAGE|SYSTEM_MESSAGE)\b[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_USER_REQUEST_RE = re.compile(
+    r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL | re.IGNORECASE
+)
+_METADATA_BLOCKS_RE = re.compile(
+    r"<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|EPHEMERAL_MESSAGE|SYSTEM_MESSAGE)\b[^>]*>.*?</\1>",
+    re.DOTALL | re.IGNORECASE,
+)
 _COMPACTION_PREFIXES = HOST_COMPACTION_PREFIXES
 
 DEFAULT_GT14_MAX_TOKENS: int = 300
@@ -37,19 +63,44 @@ _SNIPPET_CHAR_CAP: int = 256
 _PASS_STATUSES = ("PASS", "CONVERGED_OPTIMAL", "CERTIFIED_PASS", "STATIC_PASS")
 
 
-_NON_STEP_TYPES = frozenset({
-    "GENERIC", "SYSTEM_MESSAGE", "TOOL_CALL", "TOOL_RESULT", "TOOL_OUTPUT", "TOOL_RESPONSE",
-    "THOUGHT", "PROGRESS", "HEARTBEAT", "METADATA", "CHECKPOINT", "COMPACTION",
-    "CONTEXT_COMPACTION", "CONTEXT_SUMMARY",
-})
+_NON_STEP_TYPES = frozenset(
+    {
+        "GENERIC",
+        "SYSTEM_MESSAGE",
+        "TOOL_CALL",
+        "TOOL_RESULT",
+        "TOOL_OUTPUT",
+        "TOOL_RESPONSE",
+        "THOUGHT",
+        "PROGRESS",
+        "HEARTBEAT",
+        "METADATA",
+        "CHECKPOINT",
+        "COMPACTION",
+        "CONTEXT_COMPACTION",
+        "CONTEXT_SUMMARY",
+    }
+)
 _NON_STEP_SOURCES = frozenset({"SYSTEM", "SYSTEM_SDK", "HOOK", "TOOL"})
-_LOGICAL_STEP_TYPES = frozenset({"PLANNER_RESPONSE", "USER_INPUT", "MODEL_RESPONSE", "USER_MESSAGE"})
+_LOGICAL_STEP_TYPES = frozenset(
+    {"PLANNER_RESPONSE", "USER_INPUT", "MODEL_RESPONSE", "USER_MESSAGE"}
+)
 _LOGICAL_STEP_ROLES = frozenset({"user", "assistant", "model"})
 _LOGICAL_STEP_SOURCES = frozenset({"MODEL", "USER", "USER_EXPLICIT", "ASSISTANT"})
 _FALLBACK_STEP_KEYS = (
-    "input_tokens", "prompt_tokens", "promptTokenCount", "context_tokens",
-    "actual_context_tokens", "usage", "token_usage", "usageMetadata",
-    "usagemetadata", "usage_metadata", "content", "text", "tool_calls",
+    "input_tokens",
+    "prompt_tokens",
+    "promptTokenCount",
+    "context_tokens",
+    "actual_context_tokens",
+    "usage",
+    "token_usage",
+    "usageMetadata",
+    "usagemetadata",
+    "usage_metadata",
+    "content",
+    "text",
+    "tool_calls",
 )
 
 
@@ -97,7 +148,9 @@ def _collect_token_candidates(parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def extract_actual_tokens_from_record(parsed: Dict[str, Any]) -> Optional[int]:
-    """Estrae token prompt con max() su Gemini usageMetadata e somma su chiavi Anthropic/Antigravity."""
+    """
+    Estrae token prompt con max() su Gemini usageMetadata e somma su chiavi Anthropic/Antigravity.
+    """
     if not isinstance(parsed, dict):
         return None
     candidates, saw_zero_pair = _collect_token_candidates(parsed), False
@@ -139,7 +192,11 @@ def _content_has_subagent_marker(content: str) -> bool:
 
 def _record_has_subagent_markers(data: Dict[str, Any]) -> bool:
     """Verifica i marker TV-03 reali evitando falsi positivi sulla sola riga SYSTEM iniziale."""
-    src, typ, role = str(data.get("source") or "").strip().upper(), str(data.get("type") or "").strip().upper(), str(data.get("role") or "").strip().lower()
+    src, typ, role = (
+        str(data.get("source") or "").strip().upper(),
+        str(data.get("type") or "").strip().upper(),
+        str(data.get("role") or "").strip().lower(),
+    )
     if src in SPOOF_SOURCES or typ in SPOOF_TYPES or role in SPOOF_ROLES:
         return False
     raw_idx = data.get("step_index")
@@ -155,7 +212,8 @@ def _raw_head_has_subagent_markers(raw_text: str) -> bool:
     return (
         ("<Agent System Instructions>" in raw_text and "<subagent_reminder>" in raw_text)
         or ("[Message]" in raw_text and "sender=" in raw_text and "<env_capsule>" in raw_text)
-        or "<subagent_reminder>" in raw_text or "<swarm_worker>" in raw_text
+        or "<subagent_reminder>" in raw_text
+        or "<swarm_worker>" in raw_text
     )
 
 
@@ -196,15 +254,23 @@ def _extract_record_content_str(data: Dict[str, Any]) -> str:
     if isinstance(raw, str):
         return raw
     if isinstance(raw, list):
-        return "\n".join(str(p.get("text") or p.get("content") or "") for p in raw if isinstance(p, dict))
+        return "\n".join(
+            str(p.get("text") or p.get("content") or "") for p in raw if isinstance(p, dict)
+        )
     return str(raw or "")
 
 
 def _is_trusted_system_record(data: Dict[str, Any]) -> bool:
-    src, typ, role = str(data.get("source") or "").strip().upper(), str(data.get("type") or "").strip().upper(), str(data.get("role") or "").strip().lower()
+    src, typ, role = (
+        str(data.get("source") or "").strip().upper(),
+        str(data.get("type") or "").strip().upper(),
+        str(data.get("role") or "").strip().lower(),
+    )
     if src in SPOOF_SOURCES or typ in SPOOF_TYPES or role in SPOOF_ROLES:
         return False
-    return src in ("", "SYSTEM") and role in ("", "system") and typ in ("", "SYSTEM", "SYSTEM_MESSAGE")
+    return (
+        src in ("", "SYSTEM") and role in ("", "system") and typ in ("", "SYSTEM", "SYSTEM_MESSAGE")
+    )
 
 
 def _extract_sender_cid_from_record(data: Dict[str, Any]) -> Optional[str]:
@@ -220,7 +286,9 @@ def _extract_sender_cid_from_record(data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def extract_verified_parent_sender_cid(tp_path: Union[str, Path], max_non_empty: int = 40) -> Optional[str]:
+def extract_verified_parent_sender_cid(
+    tp_path: Union[str, Path], max_non_empty: int = 40
+) -> Optional[str]:
     """Estrae sender=<cid> verificato da record SYSTEM [Message] nei primi 64 KB."""
     limit, non_empty = max(1, int(max_non_empty)), 0
     try:
@@ -246,15 +314,23 @@ def extract_verified_parent_sender_cid(tp_path: Union[str, Path], max_non_empty:
 def _has_untrusted_compaction_origin(src: str, role_u: str, author_u: str, rtype: str) -> bool:
     if rtype in _UNTRUSTED_COMPACTION_TYPES:
         return True
-    return any(val in _UNTRUSTED_COMPACTION_SOURCES or "USER" in val for val in (src, role_u, author_u))
+    return any(
+        val in _UNTRUSTED_COMPACTION_SOURCES or "USER" in val for val in (src, role_u, author_u)
+    )
 
 
 def is_verified_compaction(record: Dict[str, Any]) -> bool:
     """Verifica TV-08: accetta compattazione reale bloccando spoofing o testo prose."""
     if not isinstance(record, dict):
         return False
-    src, role_u = str(record.get("source") or "").strip().upper(), str(record.get("role") or "").strip().upper()
-    author_u, rtype = str(record.get("author") or "").strip().upper(), str(record.get("type") or "").strip().upper()
+    src, role_u = (
+        str(record.get("source") or "").strip().upper(),
+        str(record.get("role") or "").strip().upper(),
+    )
+    author_u, rtype = (
+        str(record.get("author") or "").strip().upper(),
+        str(record.get("type") or "").strip().upper(),
+    )
     if _has_untrusted_compaction_origin(src, role_u, author_u, rtype):
         return False
     raw_c = record.get("content") or record.get("text") or ""
@@ -264,7 +340,9 @@ def is_verified_compaction(record: Dict[str, Any]) -> bool:
         return False
     if record.get("compacted") is True or rtype in _COMPACTION_TYPES:
         return True
-    return isinstance(raw_c, str) and bool(raw_c) and raw_c.lstrip().startswith(_COMPACTION_PREFIXES)
+    return (
+        isinstance(raw_c, str) and bool(raw_c) and raw_c.lstrip().startswith(_COMPACTION_PREFIXES)
+    )
 
 
 def has_compaction_candidate_bytes(raw_bytes: bytes) -> bool:
@@ -272,7 +350,12 @@ def has_compaction_candidate_bytes(raw_bytes: bytes) -> bool:
     if not raw_bytes:
         return False
     low = raw_bytes.lower()
-    return b"checkpoint" in low or b"compact" in low or b"context_summary" in low or b"resuming from a compaction" in low
+    return (
+        b"checkpoint" in low
+        or b"compact" in low
+        or b"context_summary" in low
+        or b"resuming from a compaction" in low
+    )
 
 
 def strip_antigravity_envelope(text: str) -> str:
@@ -282,7 +365,7 @@ def strip_antigravity_envelope(text: str) -> str:
     cleaned = _METADATA_BLOCKS_RE.sub("", str(text)).strip()
     low = cleaned.lower()
     if low.count("<user_request>") == 1 and low.count("</user_request>") == 1:
-        if (m_req := _USER_REQUEST_RE.fullmatch(cleaned)):
+        if m_req := _USER_REQUEST_RE.fullmatch(cleaned):
             return m_req.group(1).strip()
     return cleaned
 
@@ -317,7 +400,11 @@ def _extract_text_from_record_content(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        parts = [it if isinstance(it, str) else (it.get("text") or it.get("content")) for it in content if isinstance(it, (str, dict))]
+        parts = [
+            it if isinstance(it, str) else (it.get("text") or it.get("content"))
+            for it in content
+            if isinstance(it, (str, dict))
+        ]
         return "\n".join(p for p in parts if isinstance(p, str) and p)
     if isinstance(content, dict):
         txt = content.get("text") or content.get("content")
@@ -352,7 +439,9 @@ def extract_last_user_input(tp_path: Union[str, Path], max_bytes: int = 65536) -
     if not (tail := read_transcript_tail_bytes(tp_path, max_bytes=max_bytes)):
         return None
     for raw_line in reversed(tail.decode("utf-8", errors="replace").splitlines()):
-        if (line := raw_line.strip()) and (cleaned := _extract_user_text_from_line(line)) is not None:
+        if (line := raw_line.strip()) and (
+            cleaned := _extract_user_text_from_line(line)
+        ) is not None:
             return cleaned
     return None
 
@@ -372,19 +461,31 @@ def default_gt14_diagnostics_dir() -> Path:
     return Path(tempfile.gettempdir()) / "nk_diagnostics"
 
 
-def default_gt14_pointer_uri(filename: str = "gt14_evidence_pack.json", diag_dir: Optional[Union[str, Path]] = None) -> str:
+def default_gt14_pointer_uri(
+    filename: str = "gt14_evidence_pack.json", diag_dir: Optional[Union[str, Path]] = None
+) -> str:
     """Genera un pointer_uri canonico dentro %TEMP%/nk_diagnostics."""
-    base = Path(diag_dir).resolve() if diag_dir is not None else default_gt14_diagnostics_dir().resolve()
+    base = (
+        Path(diag_dir).resolve()
+        if diag_dir is not None
+        else default_gt14_diagnostics_dir().resolve()
+    )
     safe_name = Path(str(filename or "gt14_evidence_pack.json")).name or "gt14_evidence_pack.json"
     return (base / safe_name).as_uri()
 
 
-def _derive_certification_tier(norm_status: str, hard_gate: int, explicit_tier: Optional[str]) -> str:
+def _derive_certification_tier(
+    norm_status: str, hard_gate: int, explicit_tier: Optional[str]
+) -> str:
     if explicit_tier and str(explicit_tier).strip():
         return str(explicit_tier).strip().upper()
     if norm_status in ("CERTIFIED_PASS", "STATIC_PASS", "UNMEASURED"):
         return norm_status
-    return "CERTIFIED_PASS" if (norm_status in ("PASS", "CONVERGED_OPTIMAL") and int(hard_gate) == 1) else "FAIL"
+    return (
+        "CERTIFIED_PASS"
+        if (norm_status in ("PASS", "CONVERGED_OPTIMAL") and int(hard_gate) == 1)
+        else "FAIL"
+    )
 
 
 def _trim_metrics_to_budget(payload: Dict[str, Any], max_tokens: int) -> None:
@@ -408,8 +509,13 @@ def _trim_metrics_to_budget(payload: Dict[str, Any], max_tokens: int) -> None:
 
 
 def build_gt14_exec_digest(
-    status: str, hard_gate: int, metrics: Dict[str, Any], top_findings: Sequence[str],
-    pointer_uri: str = "", max_tokens: int = DEFAULT_GT14_MAX_TOKENS, certification_tier: Optional[str] = None,
+    status: str,
+    hard_gate: int,
+    metrics: Dict[str, Any],
+    top_findings: Sequence[str],
+    pointer_uri: str = "",
+    max_tokens: int = DEFAULT_GT14_MAX_TOKENS,
+    certification_tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Costruisce il Tier A gt14_exec_digest garantito <= max_tokens con pointer_uri."""
     norm_status = str(status or "FAIL").strip().upper()
@@ -417,9 +523,16 @@ def build_gt14_exec_digest(
     clean_all = [str(item).strip() for item in top_findings if str(item).strip()]
     findings = [item[:120] for item in clean_all[:3]]
     payload: Dict[str, Any] = {
-        "envelope_tier": "gt14_exec_digest", "status": norm_status, "passed": norm_status in _PASS_STATUSES,
-        "hard_gate": int(hard_gate), "certification_tier": _derive_certification_tier(norm_status, int(hard_gate), certification_tier),
-        "metrics": dict(metrics or {}), "top_findings": findings, "pointer_uri": eff_uri,
+        "envelope_tier": "gt14_exec_digest",
+        "status": norm_status,
+        "passed": norm_status in _PASS_STATUSES,
+        "hard_gate": int(hard_gate),
+        "certification_tier": _derive_certification_tier(
+            norm_status, int(hard_gate), certification_tier
+        ),
+        "metrics": dict(metrics or {}),
+        "top_findings": findings,
+        "pointer_uri": eff_uri,
     }
     if len(clean_all) > 3:
         payload["findings_truncated"] = len(clean_all) - 3
@@ -437,7 +550,9 @@ def build_gt14_exec_digest(
 def _compact_sbfl_window(win: Any, char_cap: int) -> Dict[str, Any]:
     if not isinstance(win, dict):
         return {"snippet": str(win)[:char_cap]}
-    out: Dict[str, Any] = {k: win[k] for k in ("file", "line", "symbol", "score", "suspiciousness") if k in win}
+    out: Dict[str, Any] = {
+        k: win[k] for k in ("file", "line", "symbol", "score", "suspiciousness") if k in win
+    }
     raw_code = win.get("snippet", win.get("code", ""))
     if raw_code is not None and str(raw_code):
         out["snippet"] = str(raw_code)[:char_cap]
@@ -446,7 +561,9 @@ def _compact_sbfl_window(win: Any, char_cap: int) -> Dict[str, Any]:
 
 def _compact_taint_item(item: Any, char_cap: int = 200) -> Any:
     if isinstance(item, dict):
-        return {str(k): (v[:char_cap] if isinstance(v, str) else v) for k, v in list(item.items())[:8]}
+        return {
+            str(k): (v[:char_cap] if isinstance(v, str) else v) for k, v in list(item.items())[:8]
+        }
     return str(item)[:char_cap]
 
 
@@ -464,19 +581,27 @@ def _shrink_gt14_evidence_pack(pack: Dict[str, Any], max_bytes: int) -> None:
         pack["sast_taint_diff"].pop()
     while _pack_utf8_len(pack) > max_bytes and pack["sbfl_windows"]:
         pack["sbfl_windows"].pop()
-    if _pack_utf8_len(pack) > max_bytes and isinstance(lock := pack.get("oracle_lock_state", {}), dict) and isinstance(lock.get("mismatches"), list):
+    if (
+        _pack_utf8_len(pack) > max_bytes
+        and isinstance(lock := pack.get("oracle_lock_state", {}), dict)
+        and isinstance(lock.get("mismatches"), list)
+    ):
         lock["mismatches"] = lock["mismatches"][:5]
 
 
 def build_gt14_evidence_pack(
-    sbfl_windows: Sequence[Any] = (), sast_taint_diff: Sequence[Any] = (),
-    oracle_lock_state: Optional[Dict[str, Any]] = None, extra_evidence: Optional[Dict[str, Any]] = None,
+    sbfl_windows: Sequence[Any] = (),
+    sast_taint_diff: Sequence[Any] = (),
+    oracle_lock_state: Optional[Dict[str, Any]] = None,
+    extra_evidence: Optional[Dict[str, Any]] = None,
     max_bytes: int = DEFAULT_GT14_PACK_MAX_BYTES,
 ) -> Dict[str, Any]:
     """Costruisce il Tier B gt14_evidence_pack.json garantito <= 4 KB (4096 byte)."""
     pack: Dict[str, Any] = {
         "envelope_tier": "gt14_evidence_pack",
-        "sbfl_windows": [_compact_sbfl_window(w, _SNIPPET_CHAR_CAP) for w in list(sbfl_windows)[:3]],
+        "sbfl_windows": [
+            _compact_sbfl_window(w, _SNIPPET_CHAR_CAP) for w in list(sbfl_windows)[:3]
+        ],
         "sast_taint_diff": [_compact_taint_item(it) for it in list(sast_taint_diff)[:10]],
         "oracle_lock_state": dict(oracle_lock_state or {}),
     }
@@ -488,24 +613,66 @@ def build_gt14_evidence_pack(
 
 
 def write_gt14_two_tier_envelope(
-    status: str, hard_gate: int, metrics: Dict[str, Any], top_findings: Sequence[str], *,
-    sbfl_windows: Sequence[Any] = (), sast_taint_diff: Sequence[Any] = (), oracle_lock_state: Optional[Dict[str, Any]] = None,
-    extra_evidence: Optional[Dict[str, Any]] = None, diag_dir: Optional[Union[str, Path]] = None, run_id: str = "",
-    certification_tier: Optional[str] = None, max_digest_tokens: int = DEFAULT_GT14_MAX_TOKENS, max_pack_bytes: int = DEFAULT_GT14_PACK_MAX_BYTES,
+    status: str,
+    hard_gate: int,
+    metrics: Dict[str, Any],
+    top_findings: Sequence[str],
+    *,
+    sbfl_windows: Sequence[Any] = (),
+    sast_taint_diff: Sequence[Any] = (),
+    oracle_lock_state: Optional[Dict[str, Any]] = None,
+    extra_evidence: Optional[Dict[str, Any]] = None,
+    diag_dir: Optional[Union[str, Path]] = None,
+    run_id: str = "",
+    certification_tier: Optional[str] = None,
+    max_digest_tokens: int = DEFAULT_GT14_MAX_TOKENS,
+    max_pack_bytes: int = DEFAULT_GT14_PACK_MAX_BYTES,
 ) -> Dict[str, Any]:
     """Scrive atomicamente Tier B e Tier A in %TEMP%/nk_diagnostics e restituisce l'envelope."""
-    out_dir = Path(diag_dir).resolve() if diag_dir is not None else default_gt14_diagnostics_dir().resolve()
+    out_dir = (
+        Path(diag_dir).resolve()
+        if diag_dir is not None
+        else default_gt14_diagnostics_dir().resolve()
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     clean_id = "".join(ch for ch in str(run_id or "") if ch.isalnum() or ch in ("_", "-"))[:24]
     prefix = f"gt14_{clean_id}_" if clean_id else "gt14_"
-    pack_path, digest_path = out_dir / f"{prefix}evidence_pack.json", out_dir / f"{prefix}exec_digest.json"
-    pack = build_gt14_evidence_pack(sbfl_windows=sbfl_windows, sast_taint_diff=sast_taint_diff, oracle_lock_state=oracle_lock_state, extra_evidence=extra_evidence, max_bytes=max_pack_bytes)
-    ok_pack, err_pack = atomic_write_json(pack_path, pack, indent=None, separators=(",", ":"), ensure_ascii=False)
+    pack_path, digest_path = (
+        out_dir / f"{prefix}evidence_pack.json",
+        out_dir / f"{prefix}exec_digest.json",
+    )
+    pack = build_gt14_evidence_pack(
+        sbfl_windows=sbfl_windows,
+        sast_taint_diff=sast_taint_diff,
+        oracle_lock_state=oracle_lock_state,
+        extra_evidence=extra_evidence,
+        max_bytes=max_pack_bytes,
+    )
+    ok_pack, err_pack = atomic_write_json(
+        pack_path, pack, indent=None, separators=(",", ":"), ensure_ascii=False
+    )
     if not ok_pack:
         raise OSError(err_pack or f"Impossibile scrivere {pack_path}")
     pointer_uri = pack_path.as_uri()
-    digest = build_gt14_exec_digest(status=status, hard_gate=hard_gate, metrics=metrics, top_findings=top_findings, pointer_uri=pointer_uri, max_tokens=max_digest_tokens, certification_tier=certification_tier)
-    ok_dig, err_dig = atomic_write_json(digest_path, digest, indent=None, separators=(",", ":"), ensure_ascii=False)
+    digest = build_gt14_exec_digest(
+        status=status,
+        hard_gate=hard_gate,
+        metrics=metrics,
+        top_findings=top_findings,
+        pointer_uri=pointer_uri,
+        max_tokens=max_digest_tokens,
+        certification_tier=certification_tier,
+    )
+    ok_dig, err_dig = atomic_write_json(
+        digest_path, digest, indent=None, separators=(",", ":"), ensure_ascii=False
+    )
     if not ok_dig:
         raise OSError(err_dig or f"Impossibile scrivere {digest_path}")
-    return {"gt14_exec_digest": digest, "gt14_evidence_pack": pack, "pointer_uri": pointer_uri, "evidence_pack_path": str(pack_path), "exec_digest_path": str(digest_path), "evidence_pack_bytes": _pack_utf8_len(pack)}
+    return {
+        "gt14_exec_digest": digest,
+        "gt14_evidence_pack": pack,
+        "pointer_uri": pointer_uri,
+        "evidence_pack_path": str(pack_path),
+        "exec_digest_path": str(digest_path),
+        "evidence_pack_bytes": _pack_utf8_len(pack),
+    }

@@ -50,13 +50,28 @@ _HOOKS_REGISTERED = False
 
 _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "_CANARY_SPECS": ("_internal.rsi_convergence_engine.engine", "_CANARY_SPECS"),
-    "_detect_assertion_epistemic_conflict": ("_internal.rsi_convergence_engine", "_detect_assertion_epistemic_conflict"),
+    "_detect_assertion_epistemic_conflict": (
+        "_internal.rsi_convergence_engine",
+        "_detect_assertion_epistemic_conflict",
+    ),
     "_extract_lhs_op_rhs": ("_internal.rsi_convergence_engine", "_extract_lhs_op_rhs"),
-    "_literals_strictly_distinct": ("_internal.rsi_convergence_engine", "_literals_strictly_distinct"),
+    "_literals_strictly_distinct": (
+        "_internal.rsi_convergence_engine",
+        "_literals_strictly_distinct",
+    ),
     "_numeric_bounds_disjoint": ("_internal.rsi_convergence_engine", "_numeric_bounds_disjoint"),
-    "_parse_single_assertion_ast": ("_internal.rsi_convergence_engine", "_parse_single_assertion_ast"),
-    "ensure_canary_holdout_file": ("_internal.rsi_convergence_engine.engine", "ensure_canary_holdout_file"),
-    "evaluate_canary_holdout": ("_internal.rsi_convergence_engine.engine", "evaluate_canary_holdout"),
+    "_parse_single_assertion_ast": (
+        "_internal.rsi_convergence_engine",
+        "_parse_single_assertion_ast",
+    ),
+    "ensure_canary_holdout_file": (
+        "_internal.rsi_convergence_engine.engine",
+        "ensure_canary_holdout_file",
+    ),
+    "evaluate_canary_holdout": (
+        "_internal.rsi_convergence_engine.engine",
+        "evaluate_canary_holdout",
+    ),
     "EXCLUDED_SCAN_DIRS": ("_internal.rsi_convergence_engine", "EXCLUDED_SCAN_DIRS"),
     "MODE_ITERATION_CAPS": ("_internal.rsi_convergence_engine", "MODE_ITERATION_CAPS"),
     "_FILE_AST_CACHE": ("_internal.rsi_convergence_engine", "_FILE_AST_CACHE"),
@@ -76,21 +91,66 @@ _LAZY_EXPORT_MAP: Dict[str, Tuple[str, str]] = {
     "compute_delta": ("_internal.rsi_convergence_engine.profiles", "compute_delta"),
     "compute_fitness": ("_internal.rsi_convergence_engine.profiles", "compute_fitness"),
     "compute_fitness_v2": ("_internal.rsi_convergence_engine.profiles", "compute_fitness_v2"),
-    "compute_candidate_sort_key": ("_internal.rsi_convergence_engine.profiles", "compute_candidate_sort_key"),
-    "verify_ste100_compliance": ("_internal.rsi_convergence_engine.profiles", "verify_ste100_compliance"),
-    "audit_sast_report_payload": ("_internal.rsi_convergence_engine.report_sanitizers", "audit_sast_report_payload"),
-    "audit_coverage_report_payload": ("_internal.rsi_convergence_engine.report_sanitizers", "audit_coverage_report_payload"),
-    "sanitize_passive_diff_data": ("_internal.rsi_convergence_engine.blind_verifier_panel", "sanitize_passive_diff_data"),
-    "build_blind_verifier_prompt": ("_internal.rsi_convergence_engine.blind_verifier_panel", "build_blind_verifier_prompt"),
-    "build_diff_snapshot_for_panel": ("_internal.rsi_convergence_engine.blind_verifier_panel", "build_diff_snapshot_for_panel"),
-    "aggregate_panel_verdicts": ("_internal.rsi_convergence_engine.blind_verifier_panel", "aggregate_panel_verdicts"),
-    "measure_monkeypatch_density": ("_internal.rsi_convergence_engine.blind_verifier_panel", "measure_monkeypatch_density"),
-    "measure_monkeypatch_density_for_files": ("_internal.rsi_convergence_engine.blind_verifier_panel", "measure_monkeypatch_density_for_files"),
-    "audit_blind_panel_report_payload": ("_internal.rsi_convergence_engine.blind_verifier_panel", "audit_blind_panel_report_payload"),
-    "run_blind_panel_prepare_cli": ("_internal.rsi_convergence_engine.blind_verifier_panel", "run_blind_panel_prepare_cli"),
-    "run_blind_panel_aggregate_cli": ("_internal.rsi_convergence_engine.blind_verifier_panel", "run_blind_panel_aggregate_cli"),
-    "audit_intake_traceability": ("_internal.rsi_convergence_engine.intake_trace", "audit_intake_traceability"),
-    "audit_overlay_monkeypatch_density": ("_internal.rsi_convergence_engine.intake_trace", "audit_overlay_monkeypatch_density"),
+    "compute_candidate_sort_key": (
+        "_internal.rsi_convergence_engine.profiles",
+        "compute_candidate_sort_key",
+    ),
+    "verify_ste100_compliance": (
+        "_internal.rsi_convergence_engine.profiles",
+        "verify_ste100_compliance",
+    ),
+    "audit_sast_report_payload": (
+        "_internal.rsi_convergence_engine.report_sanitizers",
+        "audit_sast_report_payload",
+    ),
+    "audit_coverage_report_payload": (
+        "_internal.rsi_convergence_engine.report_sanitizers",
+        "audit_coverage_report_payload",
+    ),
+    "sanitize_passive_diff_data": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "sanitize_passive_diff_data",
+    ),
+    "build_blind_verifier_prompt": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "build_blind_verifier_prompt",
+    ),
+    "build_diff_snapshot_for_panel": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "build_diff_snapshot_for_panel",
+    ),
+    "aggregate_panel_verdicts": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "aggregate_panel_verdicts",
+    ),
+    "measure_monkeypatch_density": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "measure_monkeypatch_density",
+    ),
+    "measure_monkeypatch_density_for_files": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "measure_monkeypatch_density_for_files",
+    ),
+    "audit_blind_panel_report_payload": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "audit_blind_panel_report_payload",
+    ),
+    "run_blind_panel_prepare_cli": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "run_blind_panel_prepare_cli",
+    ),
+    "run_blind_panel_aggregate_cli": (
+        "_internal.rsi_convergence_engine.blind_verifier_panel",
+        "run_blind_panel_aggregate_cli",
+    ),
+    "audit_intake_traceability": (
+        "_internal.rsi_convergence_engine.intake_trace",
+        "audit_intake_traceability",
+    ),
+    "audit_overlay_monkeypatch_density": (
+        "_internal.rsi_convergence_engine.intake_trace",
+        "audit_overlay_monkeypatch_density",
+    ),
 }
 
 
@@ -104,28 +164,44 @@ def reconfigure_streams() -> None:
 
 def _get_healing_snapshot_manager_cls() -> Any:
     c_mod = importlib.import_module("_internal.rsi_convergence_engine")
-    return c_mod.facade_get_cached_attr(globals(), "_LAZY_HEALING_SNAPSHOT_LOADED", "_LAZY_HEALING_SNAPSHOT_CLS", c_mod._direct_load_hsm_cls)
+    return c_mod.facade_get_cached_attr(
+        globals(),
+        "_LAZY_HEALING_SNAPSHOT_LOADED",
+        "_LAZY_HEALING_SNAPSHOT_CLS",
+        c_mod._direct_load_hsm_cls,
+    )
 
 
 def _get_ast_guard_validator() -> Any:
     c_mod = importlib.import_module("_internal.rsi_convergence_engine")
-    return c_mod.facade_get_cached_attr(globals(), "_LAZY_AST_GUARD_LOADED", "_LAZY_AST_GUARD_CLS", c_mod._direct_load_agv_cls)
+    return c_mod.facade_get_cached_attr(
+        globals(), "_LAZY_AST_GUARD_LOADED", "_LAZY_AST_GUARD_CLS", c_mod._direct_load_agv_cls
+    )
 
 
 def _get_ste100_validator() -> Callable[..., Dict[str, Any]]:
     c_mod = importlib.import_module("_internal.rsi_convergence_engine")
-    return c_mod.facade_get_cached_attr(globals(), "", "_LAZY_STE100_FN", c_mod._direct_load_ste100_fn)
+    return c_mod.facade_get_cached_attr(
+        globals(), "", "_LAZY_STE100_FN", c_mod._direct_load_ste100_fn
+    )
 
 
 def _get_report_grounding_validator() -> Optional[Callable[..., Dict[str, Any]]]:
     c_mod = importlib.import_module("_internal.rsi_convergence_engine")
-    return c_mod.facade_get_cached_attr(globals(), "", "_LAZY_GROUNDING_FN", c_mod._direct_load_grounding_fn)
+    return c_mod.facade_get_cached_attr(
+        globals(), "", "_LAZY_GROUNDING_FN", c_mod._direct_load_grounding_fn
+    )
 
 
 def _ensure_exports_loaded() -> Dict[str, Any]:
     return importlib.import_module("_internal.rsi_convergence_engine").facade_ensure_exports_loaded(
-        globals(), _LAZY_EXPORT_MAP, reconfigure_fn=reconfigure_streams, hsm_fn=_get_healing_snapshot_manager_cls,
-        agv_fn=_get_ast_guard_validator, ste100_fn=_get_ste100_validator, grounding_fn=_get_report_grounding_validator,
+        globals(),
+        _LAZY_EXPORT_MAP,
+        reconfigure_fn=reconfigure_streams,
+        hsm_fn=_get_healing_snapshot_manager_cls,
+        agv_fn=_get_ast_guard_validator,
+        ste100_fn=_get_ste100_validator,
+        grounding_fn=_get_report_grounding_validator,
     )
 
 
@@ -136,31 +212,48 @@ def __getattr__(name: str) -> Any:
 
 
 _HELP_CLI_BOOL_FLAGS: Tuple[Tuple[str, str], ...] = (
-    ("--verify", "Verifica Guardia G6"), ("--strict-verify", "Pytest reale fail-closed"),
+    ("--verify", "Verifica Guardia G6"),
+    ("--strict-verify", "Pytest reale fail-closed"),
     ("--run-pytest", "Esegue suite pytest"),
-    ("--verify-canary", "Canary Holdout read-only"), ("--emit-gt14-bundle", "Sonde GT-14 in-process"),
-    ("--with-dast", "DAST overlay GT-14"), ("--scan-prod-frontend", "Audit frontend produzione"),
-    ("--persist-telemetry", "Salva telemetria JSONL"), ("--strict-profile", "Rifiuta profili sconosciuti"),
+    ("--verify-canary", "Canary Holdout read-only"),
+    ("--emit-gt14-bundle", "Sonde GT-14 in-process"),
+    ("--with-dast", "DAST overlay GT-14"),
+    ("--scan-prod-frontend", "Audit frontend produzione"),
+    ("--persist-telemetry", "Salva telemetria JSONL"),
+    ("--strict-profile", "Rifiuta profili sconosciuti"),
     ("--diff-aware", "Attiva segnale diff Python solo su staging/allowed"),
-    ("--with-coverage", "Misura coverage branch in benchmark pytest NVMe"), ("--json", "Output JSON"),
-    ("--sbfl", "Attiva bridge SBFL Ochiai/Tarantula/DStar"), ("--hybrid-fl", "Emette slice AST/sorgente compatte (--sbfl)"),
+    ("--with-coverage", "Misura coverage branch in benchmark pytest NVMe"),
+    ("--json", "Output JSON"),
+    ("--sbfl", "Attiva bridge SBFL Ochiai/Tarantula/DStar"),
+    ("--hybrid-fl", "Emette slice AST/sorgente compatte (--sbfl)"),
     ("--tri-pass", "Modalita tri-pass per SBFL bridge (--sbfl)"),
     ("--blind-panel-prepare", "Prepara prompt Clean-Room Blind Verifier Panel"),
     ("--intake-trace", "Verifica tracciabilita requisiti intake e densita mock"),
 )
 _HELP_CLI_STR_FLAGS: Tuple[Tuple[str, str], ...] = (
-    ("--bundle-output", "Output JSON GT-14"), ("--sast-report", "Path report JSON SAST"),
-    ("--mutation-report", "Path report JSON mutation"), ("--dast-report", "Path report JSON DAST"),
-    ("--test-report", "Path report JSON test suite"), ("--coverage-report", "Path report JSON coverage"),
-    ("--allowed-files", "CSV file consentiti in .staging/"), ("--profile", "Profilo Tensor-RSI (P1..P6)"),
-    ("--lane-id", "ID lane di staging isolata"), ("--root", "Directory radice"),
-    ("--test-cmd", "Comando pytest per --sbfl"), ("--target-file", "File target da localizzare (--sbfl)"),
-    ("--cwd", "Directory lavoro (--sbfl)"), ("--stage-dir", "Cartella staging (--sbfl)"),
+    ("--bundle-output", "Output JSON GT-14"),
+    ("--sast-report", "Path report JSON SAST"),
+    ("--mutation-report", "Path report JSON mutation"),
+    ("--dast-report", "Path report JSON DAST"),
+    ("--test-report", "Path report JSON test suite"),
+    ("--coverage-report", "Path report JSON coverage"),
+    ("--allowed-files", "CSV file consentiti in .staging/"),
+    ("--profile", "Profilo Tensor-RSI (P1..P6)"),
+    ("--lane-id", "ID lane di staging isolata"),
+    ("--root", "Directory radice"),
+    ("--test-cmd", "Comando pytest per --sbfl"),
+    ("--target-file", "File target da localizzare (--sbfl)"),
+    ("--cwd", "Directory lavoro (--sbfl)"),
+    ("--stage-dir", "Cartella staging (--sbfl)"),
     ("--records-file", "File JSON CoverageRecord (--sbfl)"),
-    ("--diff-file", "Path diff file (--blind-panel-prepare)"), ("--spec-summary", "Sintesi specifica (--blind-panel-prepare)"),
-    ("--changed-files", "CSV file modificati (--blind-panel-prepare)"), ("--reviewers", "Numero revisori panel"),
-    ("--min-quorum", "Quorum minimo Blind Verifier Panel"), ("--out-panel-report", "Path output report Blind Verifier Panel"),
-    ("--blind-panel-report", "Path report JSON Blind Verifier Panel"), ("--intake-spec", "Path file intake_spec JSON/MD"),
+    ("--diff-file", "Path diff file (--blind-panel-prepare)"),
+    ("--spec-summary", "Sintesi specifica (--blind-panel-prepare)"),
+    ("--changed-files", "CSV file modificati (--blind-panel-prepare)"),
+    ("--reviewers", "Numero revisori panel"),
+    ("--min-quorum", "Quorum minimo Blind Verifier Panel"),
+    ("--out-panel-report", "Path output report Blind Verifier Panel"),
+    ("--blind-panel-report", "Path report JSON Blind Verifier Panel"),
+    ("--intake-spec", "Path file intake_spec JSON/MD"),
 )
 
 
@@ -170,12 +263,37 @@ def _build_fast_help_parser() -> argparse.ArgumentParser:
         parser.add_argument(flag, action="store_true", help=hlp)
     for flag, hlp in _HELP_CLI_STR_FLAGS:
         parser.add_argument(flag, type=str, default=None, help=hlp)
-    parser.add_argument("--vibe-check", nargs="?", const=".", type=str, default=None, help="Micro-loop Vibe Check")
-    parser.add_argument("--blind-panel-aggregate", nargs="?", const="__STDIN__", type=str, default=None, help="Aggrega e firma i verdetti Blind Verifier Panel")
-    parser.add_argument("--auto-diff", action="store_true", help="Genera snapshot diff automatico per Blind Panel")
-    parser.add_argument("--git-base-ref", type=str, default=None, help="Ref base git per diff snapshot")
-    parser.add_argument("--benchmark-suite", "--suite", dest="benchmark_suite", type=str, default=None, help="Target suite pytest")
-    parser.add_argument("--collect-pass-coverage", action=argparse.BooleanOptionalAction, default=True, help="Raccoglie copertura pass/fail (--sbfl)")
+    parser.add_argument(
+        "--vibe-check", nargs="?", const=".", type=str, default=None, help="Micro-loop Vibe Check"
+    )
+    parser.add_argument(
+        "--blind-panel-aggregate",
+        nargs="?",
+        const="__STDIN__",
+        type=str,
+        default=None,
+        help="Aggrega e firma i verdetti Blind Verifier Panel",
+    )
+    parser.add_argument(
+        "--auto-diff", action="store_true", help="Genera snapshot diff automatico per Blind Panel"
+    )
+    parser.add_argument(
+        "--git-base-ref", type=str, default=None, help="Ref base git per diff snapshot"
+    )
+    parser.add_argument(
+        "--benchmark-suite",
+        "--suite",
+        dest="benchmark_suite",
+        type=str,
+        default=None,
+        help="Target suite pytest",
+    )
+    parser.add_argument(
+        "--collect-pass-coverage",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Raccoglie copertura pass/fail (--sbfl)",
+    )
     return parser
 
 
@@ -185,7 +303,9 @@ def _run_main_cli(argv: Optional[Sequence[str]]) -> int:
         _build_fast_help_parser().parse_args(argv_list)
         return 0
     return importlib.import_module("_internal.rsi_convergence_engine.engine").run_rsi_cli(
-        argv=argv, default_root=_workspace_root, ensure_exports_fn=_ensure_exports_loaded,
+        argv=argv,
+        default_root=_workspace_root,
+        ensure_exports_fn=_ensure_exports_loaded,
     )
 
 

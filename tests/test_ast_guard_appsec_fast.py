@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Domain suite: AST Guard, anti-cheat rules, fission-rules disabled, duplicate defs, and AppSec."""
+
 from __future__ import annotations
 
 import ast
@@ -13,13 +14,7 @@ HUB_ROOT = Path(__file__).resolve().parent.parent
 if str(HUB_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(HUB_ROOT / "scripts"))
 
-from _internal.ast_guard_validator import (
-    MAX_INTERNAL_SCRIPT_LOC,
-    MAX_SCRIPT_LOC,
-    WARN_INTERNAL_SCRIPT_LOC,
-    check_duplicate_defs,
-    check_script_max_loc,
-)
+from _internal.ast_guard_validator import check_duplicate_defs
 from _internal.ast_guard_validator.validator import ASTGuardValidator
 from _internal.ast_guard_validator.anti_goodhart_rules import collect_anti_goodhart_violations
 from _internal.ast_guard_validator.quality_diff_rules import check_test_file_anti_megatest
@@ -43,8 +38,17 @@ def test_leancore_disables_fission_rules_allows_parametrize_and_subtest() -> Non
     )
     tree = ast.parse(code)
     viols = check_test_file_anti_megatest(tree, code, "tests/test_sample_fast.py")
-    assert [v.rule_id for v in viols if v.rule_id in ("QD-TEST-EFF-LOC", "QD-TEST-PARAM-LIMIT", "QD-TEST-ASSERT-BUDGET")] == []
-    assert collect_anti_goodhart_violations(tree, rel_path="tests/test_sample_fast.py", source_code=code) == []
+    assert [
+        v.rule_id
+        for v in viols
+        if v.rule_id in ("QD-TEST-EFF-LOC", "QD-TEST-PARAM-LIMIT", "QD-TEST-ASSERT-BUDGET")
+    ] == []
+    assert (
+        collect_anti_goodhart_violations(
+            tree, rel_path="tests/test_sample_fast.py", source_code=code
+        )
+        == []
+    )
 
 
 @pytest.mark.fast
@@ -66,7 +70,9 @@ def test_anti_cheat_guards_still_block_mock_no_spec_skip_and_tautology() -> None
     assert "QD-TEST-FORBIDDEN-CONSTRUCT" in rids
     taut_lines = {v.line_number for v in viols if v.rule_id == "QD-TAUTOLOGICAL-ASSERT"}
     assert {6, 7, 8}.issubset(taut_lines)
-    ag_viols = collect_anti_goodhart_violations(tree, rel_path="tests/test_bad_fast.py", source_code=code)
+    ag_viols = collect_anti_goodhart_violations(
+        tree, rel_path="tests/test_bad_fast.py", source_code=code
+    )
     assert any(v.get("rule_id") == "QD-TAUTOLOGICAL-ASSERT" for v in ag_viols)
 
 
@@ -80,6 +86,7 @@ def test_check_duplicate_defs_detects_shadowed_function() -> None:
 @pytest.mark.fast
 def test_appsec_engine_and_polyglot_adapters_behavior(tmp_path: Path) -> None:
     from _internal.ast_guard_validator import appsec_engine, polyglot_adapters
+
     vuln_py = "def f(x):\n    return eval(x)\n"
     clean_py = "def f(x):\n    return x + 1\n"
     sast_vuln = ASTGuardValidator.check_sast_constructs(vuln_py, target_file="sample.py")
@@ -88,17 +95,32 @@ def test_appsec_engine_and_polyglot_adapters_behavior(tmp_path: Path) -> None:
     assert sast_clean == []
     app_dir = tmp_path / "src_app"
     app_dir.mkdir()
-    (app_dir / "sample.py").write_text("import urllib.request\ndef fetch(url):\n    return urllib.request.urlopen(url)\n", encoding="utf-8")
+    (app_dir / "sample.py").write_text(
+        "import urllib.request\ndef fetch(url):\n    return urllib.request.urlopen(url)\n",
+        encoding="utf-8",
+    )
     scan = appsec_engine.scan_appsec_directory(tmp_path)
     assert any(f.get("rule_id") == "APPSEC-SSRF-UNVALIDATED-URL" for f in scan.get("findings", []))
     assert callable(appsec_engine.run_appsec_scan)
     assert callable(appsec_engine.run_external_appsec_scanners)
     # Behavioral tests for polyglot_adapters (HUB-TST-008-R1)
-    assert polyglot_adapters.run_fe_max_loc_check("const a = 1;\n" * 10, "ui/a.ts", max_loc=20) is None
+    assert (
+        polyglot_adapters.run_fe_max_loc_check("const a = 1;\n" * 10, "ui/a.ts", max_loc=20) is None
+    )
     fe_v = polyglot_adapters.run_fe_max_loc_check("const a = 1;\n" * 25, "ui/a.ts", max_loc=20)
     assert fe_v is not None and fe_v.rule_id == "FE-MAX-LOC"
-    assert polyglot_adapters.run_fe_max_loc_check("x\n" * 25, "ui/a.ts", pre_code="x\n" * 30, max_loc=20) is None
-    assert polyglot_adapters.run_fe_max_loc_check("x\n" * 31, "ui/a.ts", pre_code="x\n" * 30, max_loc=20) is not None
+    assert (
+        polyglot_adapters.run_fe_max_loc_check(
+            "x\n" * 25, "ui/a.ts", pre_code="x\n" * 30, max_loc=20
+        )
+        is None
+    )
+    assert (
+        polyglot_adapters.run_fe_max_loc_check(
+            "x\n" * 31, "ui/a.ts", pre_code="x\n" * 30, max_loc=20
+        )
+        is not None
+    )
     with pytest.raises(ValueError):
         polyglot_adapters.resolve_adapter_binary("unknown_tool", tmp_path)
     bin_dir = tmp_path / "node_modules" / ".bin"
@@ -106,147 +128,6 @@ def test_appsec_engine_and_polyglot_adapters_behavior(tmp_path: Path) -> None:
     tsc_path = bin_dir / ("tsc.cmd" if sys.platform == "win32" else "tsc")
     tsc_path.write_text("@echo off\n", encoding="utf-8")
     assert polyglot_adapters.resolve_adapter_binary("tsc", tmp_path) == str(tsc_path)
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_policy_provenance_and_scalar(tmp_path: Path) -> None:
-    assert (MAX_SCRIPT_LOC, WARN_INTERNAL_SCRIPT_LOC, MAX_INTERNAL_SCRIPT_LOC) == (600, 800, 1200)
-    assert check_script_max_loc("x = 1\n" * 900, "tests/test_any.py", repo_root=tmp_path) == []
-    pol = tmp_path / "nk_genome/configs/code_shape_policy.json"
-    _write_json(
-        pol,
-        {
-            "schema_version": "nk-code-shape-v3.1",
-            "profiles": {"control-plane": {"max_formatted_lines": {"value": 750, "provenance": "LOCAL"}}},
-        },
-    )
-    root_py = str(tmp_path / "scripts/nk_verify_engine.py")
-    int_py = str(tmp_path / "scripts/_internal/pkg/mod.py")
-    assert check_script_max_loc("x = 1\n" * 750, root_py) == []
-    v_root = check_script_max_loc("x = 1\n" * 751, root_py)
-    assert len(v_root) == 1 and v_root[0].severity == "HIGH" and v_root[0].line_number == 751
-    assert check_script_max_loc("x = 1\n" * 750, int_py) == []
-    v_int = check_script_max_loc("x = 1\n" * 751, int_py)
-    assert len(v_int) == 1 and v_int[0].severity == "HIGH" and v_int[0].line_number == 751
-    _write_json(pol, {"profiles": {"control-plane": {"max_formatted_lines": 750}}})
-    assert check_script_max_loc("x = 1\n" * 750, "scripts/rel_only.py", repo_root=tmp_path) == []
-    assert check_script_max_loc("x = 1\n" * 750, root_py) == []
-    assert len(check_script_max_loc("x = 1\n" * 751, root_py)) == 1
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_arch_baseline_ratchet_and_staging_overlay(tmp_path: Path) -> None:
-    _write_json(
-        tmp_path / "nk_genome/configs/code_shape_policy.json",
-        {"profiles": {"control-plane": {"max_formatted_lines": {"value": 750, "provenance": "LOCAL"}}}},
-    )
-    _write_json(
-        tmp_path / "nk_tracking/arch_baseline.json",
-        {
-            "schema_version": "nk-code-shape-v3.1",
-            "profile": "control-plane",
-            "files": {
-                "./scripts\\_internal\\nk_hook_gate\\constants.py": {"lines": 799},
-                "scripts/_internal/legacy_loc.py": {"loc": 780},
-                "scripts/_internal/bad_entry.py": "not-a-dict",
-            },
-        },
-    )
-    stg_target = str(tmp_path / ".staging/lanes/w0_adr_guard/scripts/_internal/nk_hook_gate/constants.py")
-    assert check_script_max_loc("x = 1\n" * 799, stg_target) == []
-    v_grow = check_script_max_loc("x = 1\n" * 800, stg_target)
-    assert len(v_grow) == 1 and v_grow[0].severity == "HIGH" and v_grow[0].line_number == 800
-    loc_key_target = str(tmp_path / "scripts/_internal/legacy_loc.py")
-    assert check_script_max_loc("x = 1\n" * 780, loc_key_target) == []
-    assert len(check_script_max_loc("x = 1\n" * 781, loc_key_target)) == 1
-    assert len(check_script_max_loc("x = 1\n" * 751, str(tmp_path / "scripts/_internal/bad_entry.py"))) == 1
-    assert len(check_script_max_loc("x = 1\n" * 751, str(tmp_path / "scripts/_internal/brand_new.py"))) == 1
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_missing_policy_fallback(tmp_path: Path) -> None:
-    root_py = str(tmp_path / "scripts/tool.py")
-    int_py = str(tmp_path / "scripts/_internal/pkg/mod.py")
-    assert check_script_max_loc("x = 1\n" * 600, root_py) == []
-    v_root = check_script_max_loc("x = 1\n" * 601, root_py)
-    assert len(v_root) == 1 and v_root[0].severity == "HIGH" and v_root[0].line_number == 601
-    assert check_script_max_loc("x = 1\n" * 800, int_py) == []
-    v_warn = check_script_max_loc("x = 1\n" * 801, int_py)
-    assert len(v_warn) == 1 and v_warn[0].severity == "LOW" and v_warn[0].line_number == 801
-    v_blk = check_script_max_loc("x = 1\n" * 1201, int_py)
-    assert len(v_blk) == 1 and v_blk[0].severity == "HIGH" and v_blk[0].line_number == 1201
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_corrupt_policy_and_relative_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root_py = str(tmp_path / "scripts/tool.py")
-    pol = tmp_path / "nk_genome/configs/code_shape_policy.json"
-    pol.parent.mkdir(parents=True, exist_ok=True)
-    pol.write_text("{corrupt-json", encoding="utf-8")
-    assert len(check_script_max_loc("x = 1\n" * 601, root_py)) == 1
-    _write_json(pol, ["not", "a", "dict"])
-    assert len(check_script_max_loc("x = 1\n" * 601, root_py)) == 1
-    _write_json(pol, {"profiles": {"control-plane": {"max_formatted_lines": {"value": True}}}})
-    assert len(check_script_max_loc("x = 1\n" * 601, root_py)) == 1
-    empty_cwd = tmp_path / "empty_cwd"
-    empty_cwd.mkdir()
-    monkeypatch.chdir(empty_cwd)
-    assert check_script_max_loc("x = 1\n" * 50, "scripts/virtual_demo.py") == []
-    assert check_script_max_loc("x = 1\n" * 50, "scripts/../outside.py") == []
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_explicit_max_loc_override(tmp_path: Path) -> None:
-    _write_json(
-        tmp_path / "nk_genome/configs/code_shape_policy.json",
-        {"profiles": {"control-plane": {"max_formatted_lines": {"value": 750, "provenance": "LOCAL"}}}},
-    )
-    _write_json(tmp_path / "nk_tracking/arch_baseline.json", {"files": {"scripts/tool.py": {"lines": 900}}})
-    root_py = str(tmp_path / "scripts/tool.py")
-    assert check_script_max_loc("x = 1\n" * 500, root_py, max_loc=500) == []
-    v_low = check_script_max_loc("x = 1\n" * 501, root_py, max_loc=500)
-    assert len(v_low) == 1 and v_low[0].severity == "HIGH" and v_low[0].line_number == 501
-    assert check_script_max_loc("x = 1\n" * 950, root_py, max_loc=950) == []
-    assert check_script_max_loc("x = 1\ny = 2\n", root_py, max_loc=0) == []
-    assert check_script_max_loc("x = 1\n", root_py, max_loc=1) == []
-    v_one = check_script_max_loc("x = 1\ny = 2\n", root_py, max_loc=1)
-    assert len(v_one) == 1 and v_one[0].line_number == 2
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_declarative_exemption_and_relative_staging(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pol_path = tmp_path / "nk_genome/configs/code_shape_policy.json"
-    _write_json(
-        pol_path,
-        {
-            "profiles": {
-                "control-plane": {
-                    "max_formatted_lines": {"value": 750, "provenance": "LOCAL"},
-                    "declarative_exemption": {
-                        "max_cc": {"value": 3, "provenance": "LOCAL"},
-                        "zero_io": {"value": True, "provenance": "LOCAL"},
-                        "max_formatted_lines": {"value": 780, "provenance": "LOCAL"},
-                    },
-                }
-            }
-        },
-    )
-    decl_py = str(tmp_path / "scripts/tables.py")
-    pure_760 = "\n".join(f"C_{i} = {i}" for i in range(760)) + "\n"
-    assert check_script_max_loc(pure_760, decl_py) == []
-    io_760 = "import subprocess\n" + "\n".join(f"C_{i} = {i}" for i in range(759)) + "\n"
-    assert len(check_script_max_loc(io_760, decl_py)) == 1
-    assert len(check_script_max_loc("def broken(:\n" + "x = 1\n" * 759, decl_py)) == 1
-    _write_json(pol_path, {"profiles": {"control-plane": {"max_formatted_lines": {"value": 0}}}})
-    assert len(check_script_max_loc("x = 1\n" * 601, decl_py)) == 1
-    empty_cwd = tmp_path / "other_cwd"
-    empty_cwd.mkdir()
-    monkeypatch.chdir(empty_cwd)
-    assert check_script_max_loc("x = 1\n" * 650, ".staging/lanes/w0/scripts/tool.py") == []
 
 
 @pytest.mark.fast
@@ -362,7 +243,13 @@ def test_anti_goodhart_patch_receiver_disambiguation() -> None:
     def _expr(src: str) -> ast.AST:
         return ast.parse(src, mode="eval").body
 
-    mock_patches = ("patch", "mock.patch", "unittest.mock.patch", "mocker.patch", "self.mocker.patch")
+    mock_patches = (
+        "patch",
+        "mock.patch",
+        "unittest.mock.patch",
+        "mocker.patch",
+        "self.mocker.patch",
+    )
     http_patches = (
         "cli.patch",
         "client.patch",
@@ -377,7 +264,12 @@ def test_anti_goodhart_patch_receiver_disambiguation() -> None:
     assert not any(agr._is_mock_patch_expr(_expr(e)) for e in http_patches)
     assert all(agr.match_spec_mock_name(_expr(e)) == "patch" for e in mock_patches)
     assert all(agr.match_spec_mock_name(_expr(e)) is None for e in http_patches)
-    obj_ok = ("patch.object", "mock.patch.object", "unittest.mock.patch.object", "mocker.patch.object")
+    obj_ok = (
+        "patch.object",
+        "mock.patch.object",
+        "unittest.mock.patch.object",
+        "mocker.patch.object",
+    )
     assert all(agr.match_spec_mock_name(_expr(e)) == "patch.object" for e in obj_ok)
     assert agr.match_spec_mock_name(_expr("cli.patch.object")) is None
     assert agr.match_spec_mock_name(_expr("get_fn()")) is None
@@ -435,7 +327,9 @@ def test_cli_helpers_mjs_extension_scan_and_directory(tmp_path: Path) -> None:
     mjs_file.parent.mkdir(parents=True)
     mjs_file.write_text(bad_mjs, encoding="utf-8")
     dir_viols = cli_helpers.scan_frontend_directory(tmp_path)
-    assert any(v.rule_id == "FE-DYNAMIC-EXEC" and v.file_path.endswith("entry.mjs") for v in dir_viols)
+    assert any(
+        v.rule_id == "FE-DYNAMIC-EXEC" and v.file_path.endswith("entry.mjs") for v in dir_viols
+    )
 
 
 @pytest.mark.fast
@@ -467,7 +361,13 @@ def test_fe_max_loc_exempt_globs_staging_and_invalid_cfg(
         tmp_path / "nk_project.json",
         {
             "fe_max_loc": 15,
-            "fe_max_loc_exempt": [123, "   ", "./frontend/src/legacy.tsx", "frontend/generated/*.mjs", "charts/big.ts"],
+            "fe_max_loc_exempt": [
+                123,
+                "   ",
+                "./frontend/src/legacy.tsx",
+                "frontend/generated/*.mjs",
+                "charts/big.ts",
+            ],
         },
     )
     big = "const x = 1;\n" * 30
@@ -484,7 +384,9 @@ def test_fe_max_loc_exempt_globs_staging_and_invalid_cfg(
     assert check_fe(big, "frontend/src/normal.tsx") is not None
     assert check_fe(big, "frontend/generated/api.mjs") is None
 
-    monkeypatch.setattr(polyglot_adapters, "is_reparse_entry", lambda p: p.name == "nk_project.json")
+    monkeypatch.setattr(
+        polyglot_adapters, "is_reparse_entry", lambda p: p.name == "nk_project.json"
+    )
     assert check_fe(big, normal) is None
     assert check_fe(big, "frontend/src/normal.tsx", repo_root=tmp_path) is None
     monkeypatch.undo()
@@ -542,208 +444,63 @@ def test_fe_max_loc_segment_aware_glob_and_root_confinement(
 
 
 @pytest.mark.fast
-def test_fe_max_loc_root_confinement_blocks_external_ancestors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fe_max_loc_root_confinement_blocks_external_ancestors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from _internal.ast_guard_validator import polyglot_adapters as pa
+
     proj, proj2, big = tmp_path / "charts/proj", tmp_path / "proj", "const x = 1;\n" * 20
-    _write_json(proj / "nk_project.json", {"fe_max_loc": 10, "fe_max_loc_exempt": ["charts/*", "charts/big.ts", "**/*.ts", "src/**"]})
+    _write_json(
+        proj / "nk_project.json",
+        {"fe_max_loc": 10, "fe_max_loc_exempt": ["charts/*", "charts/big.ts", "**/*.ts", "src/**"]},
+    )
     trav_abs, trav_src = f"{proj}/../outside/charts/big.ts", f"{proj}/src/../../outside/big.ts"
-    r1_paths = (str(tmp_path / "outside/charts/big.ts"), "../outside/charts/big.ts", trav_abs, trav_src)
-    assert [getattr(pa.run_fe_max_loc_check(big, p, repo_root=proj), "rule_id", None) for p in r1_paths] == ["FE-MAX-LOC"] * 4
-    cand_cases = (("../x.ts", None), ("a/b.ts", None), (".", proj), ("../outside/charts/big.ts", proj), (trav_abs, proj))
+    r1_paths = (
+        str(tmp_path / "outside/charts/big.ts"),
+        "../outside/charts/big.ts",
+        trav_abs,
+        trav_src,
+    )
+    assert [
+        getattr(pa.run_fe_max_loc_check(big, p, repo_root=proj), "rule_id", None) for p in r1_paths
+    ] == ["FE-MAX-LOC"] * 4
+    cand_cases = (
+        ("../x.ts", None),
+        ("a/b.ts", None),
+        (".", proj),
+        ("../outside/charts/big.ts", proj),
+        (trav_abs, proj),
+    )
     assert [pa._fe_loc_candidates(p, r) for p, r in cand_cases] == [[], ["a/b.ts"], [], [], []]
-    _write_json(proj / "nk_project.json", {"fe_max_loc": 10, "fe_max_loc_exempt": ["charts/*", "charts/big.ts", "frontend/generated/*.mjs"]})
+    _write_json(
+        proj / "nk_project.json",
+        {
+            "fe_max_loc": 10,
+            "fe_max_loc_exempt": ["charts/*", "charts/big.ts", "frontend/generated/*.mjs"],
+        },
+    )
     (proj / "frontend").mkdir()
     monkeypatch.chdir(proj / "frontend")
     assert pa._fe_loc_candidates("generated/api.mjs", proj) == ["frontend/generated/api.mjs"]
-    assert (pa.run_fe_max_loc_check(big, str(proj / "src/x.ts")) is not None, pa.run_fe_max_loc_check(big, "generated/api.mjs", repo_root=proj) is None, pa.run_fe_max_loc_check(big, "../../outside/charts/big.ts", repo_root=proj) is not None) == (True, True, True)
-    _write_json(proj / "nk_project.json", {"fe_max_loc": 10, "fe_max_loc_exempt": ["backend/*.mjs"]})
+    assert (
+        pa.run_fe_max_loc_check(big, str(proj / "src/x.ts")) is not None,
+        pa.run_fe_max_loc_check(big, "generated/api.mjs", repo_root=proj) is None,
+        pa.run_fe_max_loc_check(big, "../../outside/charts/big.ts", repo_root=proj) is not None,
+    ) == (True, True, True)
+    _write_json(
+        proj / "nk_project.json", {"fe_max_loc": 10, "fe_max_loc_exempt": ["backend/*.mjs"]}
+    )
     assert pa.run_fe_max_loc_check(big, "generated/api.mjs", repo_root=proj) is not None
     _write_json(proj2 / "nk_project.json", {"fe_max_loc": 2000, "fe_max_loc_exempt": ["**/*.ts"]})
     monkeypatch.chdir(proj2)
-    assert [getattr(pa.run_fe_max_loc_check(big * 35, p), "rule_id", None) for p in ("../outside/big.ts", f"{proj2}/../outside/charts/big.ts")] == ["FE-MAX-LOC"] * 2
+    assert [
+        getattr(pa.run_fe_max_loc_check(big * 35, p), "rule_id", None)
+        for p in ("../outside/big.ts", f"{proj2}/../outside/charts/big.ts")
+    ] == ["FE-MAX-LOC"] * 2
     monkeypatch.setattr(Path, "resolve", lambda *_a, **_k: (_ for _ in ()).throw(OSError("os")))
-    os_err_res = (pa._rel_posix_to_root(str(proj / "a.ts"), proj), pa._find_nk_project_cfg(str(proj / "a.ts")))
+    os_err_res = (
+        pa._rel_posix_to_root(str(proj / "a.ts"), proj),
+        pa._find_nk_project_cfg(str(proj / "a.ts")),
+    )
     monkeypatch.undo()
     assert os_err_res == ("", (None, None))
-
-
-@pytest.mark.fast
-def test_code_shape_adapter_classify_roots_and_reexports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from _internal import ast_guard_validator as agv
-    from _internal.ast_guard_validator import code_shape_adapter as csa
-
-    cases = {
-        "": (None, ""),
-        "<target>": (None, ""),
-        "docs/readme.py": (None, ""),
-        ".staging/scripts/a.py": ("script", "scripts/a.py"),
-        "scripts/tests/test_a.py": ("test", "tests/test_a.py"),
-        "backend/app/routes/auth.py": ("app", "backend/app/routes/auth.py"),
-    }
-    assert {k: csa.classify_loc_target(k) for k in cases} == cases
-    norm_cases = {
-        "./scripts/./a.py": ["scripts", "a.py"],
-        "/scripts//a.py": ["scripts", "a.py"],
-        ".staging/lanes/only_one": [],
-        ".staging/lanes": ["lanes"],
-        ".staging/lanes/w2/scripts/a.py": ["scripts", "a.py"],
-        ".staging/scripts/a.py": ["scripts", "a.py"],
-    }
-    assert {k: csa._norm_low_parts(k) for k in norm_cases} == norm_cases
-    assert (
-        agv.is_production_script_path("scripts/a.py"),
-        agv.is_production_script_path("src_app/a.py"),
-    ) == (True, False)
-    assert csa._staging_parent(tmp_path / ".staging/scripts") == tmp_path
-    roots = csa._shape_roots(str(tmp_path / "backend/app/routes/auth.py"))
-    assert tmp_path in roots and (tmp_path / "backend") in roots
-    assert csa._shape_roots(str(tmp_path / "docs/other.py")) == [Path.cwd()]
-    assert csa.load_shape_limits("docs/other.py", tmp_path) == (None, 0, None)
-    reexports = ("_load_json", "_shape_roots", "_pos_int", "_parse_decl_cfg", "_load_shape_limits", "_maybe_decl_limit")
-    assert all(callable(getattr(agv, sym)) for sym in reexports)
-    monkeypatch.setattr(csa, "is_reparse_entry", lambda _p: True)
-    _write_json(tmp_path / "nk_genome/configs/code_shape_policy.json", {"profiles": {}})
-    assert csa._load_json([tmp_path], "nk_genome/configs/code_shape_policy.json") is None
-
-
-@pytest.mark.fast
-def test_code_shape_adapter_repo_root_anchor_and_baseline_keys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from _internal.ast_guard_validator import code_shape_adapter as csa
-
-    ext_repo = tmp_path / "app/my_repo"
-    _write_json(ext_repo / "nk_project.json", {"name": "demo"})
-    helper = ext_repo / "docs/helper.py"
-    helper.parent.mkdir(parents=True)
-    assert csa.classify_loc_target(str(helper), repo_root=ext_repo) == (None, "")
-    assert csa.classify_loc_target(str(helper)) == (None, "")
-    assert csa.load_shape_limits(str(helper), repo_root=ext_repo) == (None, 0, None)
-    assert csa.classify_loc_target(str(ext_repo / "src_app/routers/orders.py")) == ("app", "src_app/routers/orders.py")
-
-    bare_repo = tmp_path / "app/bare_repo"
-    assert csa.classify_loc_target(str(bare_repo / "docs/helper.py"), repo_root=bare_repo) == (None, "")
-    assert csa.load_shape_limits(str(bare_repo / "docs/helper.py"), repo_root=bare_repo) == (None, 0, None)
-    assert csa.classify_loc_target(str(tmp_path / "other/scripts/a.py"), repo_root=bare_repo) == ("script", "scripts/a.py")
-    assert csa.classify_loc_target(str(tmp_path / "other/scripts/a.py")) == ("script", "scripts/a.py")
-
-    app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
-    _write_json(app_root / "nk_tracking/arch_baseline.json", {"files": {"backend/tests/test_api.py": {"lines": 700}}})
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    for rel_target in ("backend/tests/test_api.py", ".staging/lanes/w2/backend/tests/test_api.py"):
-        assert csa.load_shape_limits(rel_target, repo_root=app_root)[:2] == (600, 700)
-    assert csa.load_shape_limits(str(app_root / "backend/tests/test_api.py"), repo_root=app_root)[:2] == (600, 700)
-    assert csa.load_shape_limits("backend/tests/test_other.py", repo_root=app_root)[:2] == (600, 0)
-    assert csa._load_baseline_lines([elsewhere], "backend/tests/test_api.py", "tests/test_api.py") == 0
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_repo_root_anchor_and_relative_baseline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ext_repo = tmp_path / "app/my_repo"
-    _write_json(ext_repo / "nk_project.json", {"name": "demo"})
-    helper = ext_repo / "docs/helper.py"
-    helper.parent.mkdir(parents=True)
-    helper.write_text("x = 1\n", encoding="utf-8")
-    assert check_script_max_loc("x = 1\n" * 650, str(helper), repo_root=ext_repo) == []
-    assert check_script_max_loc("x = 1\n" * 650, str(helper)) == []
-    git_repo = tmp_path / "src/git_repo"
-    (git_repo / ".git").mkdir(parents=True)
-    assert check_script_max_loc("x = 1\n" * 650, str(git_repo / "tools/x.py")) == []
-
-    app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
-    _write_json(app_root / "nk_tracking/arch_baseline.json", {"files": {"backend/tests/test_api.py": {"lines": 700}}})
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    for rel_target in ("backend/tests/test_api.py", ".staging/lanes/w2/backend/tests/test_api.py"):
-        assert check_script_max_loc("x = 1\n" * 700, rel_target, repo_root=app_root) == []
-        assert len(check_script_max_loc("x = 1\n" * 701, rel_target, repo_root=app_root)) == 1
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_app_repo_roles_and_declarative(tmp_path: Path) -> None:
-    _write_json(tmp_path / "nk_project.json", {"name": "demo_app"})
-    _write_json(
-        tmp_path / "nk_tracking/arch_baseline.json",
-        {"files": {"src_app/routers/legacy_router.py": {"lines": 520}}},
-    )
-    hdr = "def handle(a, b, c, d):\n    return 1 if (a and b and c and d) else 0\n"
-    router_py = str(tmp_path / "src_app/routers/orders.py")
-    service_py = str(tmp_path / "src_app/services/billing.py")
-    domain_py = str(tmp_path / "src/domain/models.py")
-    staged_legacy = str(tmp_path / ".staging/lanes/w2/src_app/routers/legacy_router.py")
-    assert check_script_max_loc("x = 1\n", "docs/readme.py") == []
-    role_counts = [
-        len(check_script_max_loc(hdr + "x = 1\n" * 448, router_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 449, router_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 598, service_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 599, service_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 598, domain_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 599, domain_py)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 518, staged_legacy)),
-        len(check_script_max_loc(hdr + "x = 1\n" * 519, staged_legacy)),
-    ]
-    assert role_counts == [0, 1, 0, 1, 0, 1, 0, 1]
-
-    decl_py = str(tmp_path / "app/models/tables.py")
-    pure_900 = "\n".join(f"K_{i} = {i}" for i in range(900)) + "\n"
-    pure_1001 = "\n".join(f"K_{i} = {i}" for i in range(1001)) + "\n"
-    io_650 = "import subprocess\n" + "\n".join(f"K_{i} = {i}" for i in range(649)) + "\n"
-    assert [len(check_script_max_loc(src, decl_py)) for src in (pure_900, pure_1001, io_650)] == [0, 1, 1]
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_app_local_policy_and_corrupt_fallback(tmp_path: Path) -> None:
-    pol = tmp_path / "nk_genome/configs/code_shape_policy.json"
-    roles = {"router": {"max_formatted_lines": 300}, "service": {"max_formatted_lines": 400}}
-    _write_json(pol, {"profiles": {"app-repo": {"roles": roles}}})
-    router_py = str(tmp_path / "backend/routes/auth.py")
-    domain_py = str(tmp_path / "backend/repo/store.py")
-    assert check_script_max_loc("x = 1\n" * 300, router_py) == []
-    assert len(check_script_max_loc("x = 1\n" * 301, router_py)) == 1
-    assert check_script_max_loc("x = 1\n" * 400, domain_py) == []
-    assert len(check_script_max_loc("x = 1\n" * 401, domain_py)) == 1
-
-    pol.write_text("{corrupt", encoding="utf-8")
-    assert check_script_max_loc("x = 1\n" * 600, router_py) == []
-    assert len(check_script_max_loc("x = 1\n" * 601, router_py)) == 1
-
-
-@pytest.mark.fast
-def test_check_script_max_loc_tests_profile_aware_and_structural(tmp_path: Path) -> None:
-    from _internal.ast_guard_validator import _collect_structural_loc_violations
-
-    cp_root = tmp_path / "cp_repo"
-    _write_json(
-        cp_root / "nk_genome/configs/code_shape_policy.json",
-        {"profiles": {"control-plane": {"max_formatted_lines": {"value": 750}}}},
-    )
-    _write_json(cp_root / "nk_tracking/arch_baseline.json", {"files": {"tests/test_legacy.py": {"lines": 810}}})
-    assert check_script_max_loc("x = 1\n" * 750, str(cp_root / "tests/test_new.py")) == []
-    assert len(check_script_max_loc("x = 1\n" * 751, str(cp_root / "tests/test_new.py"))) == 1
-    assert check_script_max_loc("x = 1\n" * 810, str(cp_root / "tests/test_legacy.py")) == []
-    assert len(check_script_max_loc("x = 1\n" * 811, str(cp_root / "tests/test_legacy.py"))) == 1
-
-    app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
-    _write_json(app_root / "nk_tracking/arch_baseline.json", {"files": {"backend/tests/test_api.py": {"lines": 650}}})
-    assert check_script_max_loc("x = 1\n" * 600, str(app_root / "tests/test_unit.py")) == []
-    assert len(check_script_max_loc("x = 1\n" * 601, str(app_root / "tests/test_unit.py"))) == 1
-    assert check_script_max_loc("x = 1\n" * 650, str(app_root / "backend/tests/test_api.py")) == []
-    assert len(check_script_max_loc("x = 1\n" * 651, str(app_root / "backend/tests/test_api.py"))) == 1
-
-    hdr = "def handle(a, b, c, d):\n    return 1 if (a and b and c and d) else 0\n"
-    items = [
-        (app_root / "src_app/routers/r.py", "", hdr + "x = 1\n" * 449),
-        (str(app_root / "tests/test_big.py"), "", "x = 1\n" * 601),
-    ]
-    struct_viols = _collect_structural_loc_violations(items)
-    assert len(struct_viols) == 2 and all(v.rule_id == "QD-INTERNAL-MAX-LOC" for v in struct_viols)

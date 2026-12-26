@@ -12,26 +12,56 @@ OPTIONAL_DAST_PROBES = frozenset(("frontend", "appsec", "browser_e2e"))
 UNVERIFIED_SUB_STATUSES = frozenset(("UNVERIFIED", "TOOL_MISSING"))
 UNVERIFIED_SUB_REASONS = frozenset(("TOOL_MISSING", "OFFLINE", "0_TARGETS"))
 VALID_SANDBOX_PROFILES = frozenset(("builder", "evaluator"))
-BLOCKED_SANDBOX_STATUSES = frozenset((
-    "FAIL", "FAILED", "ERROR", "EXPLOIT_CONFIRMED", "TIMEOUT",
-    "TIMED_OUT", "OOM", "UNMEASURED", "UNVERIFIED", "HALT", "TAMPERED",
-))
-POSITIVE_SANDBOX_STATUSES = frozenset((
-    "PASS", "PASSED", "OK", "CLEAN", "VERIFIED", "CONVERGED_OPTIMAL", "PASS_WITH_UNVERIFIED",
-))
-POSITIVE_SANDBOX_OUTCOMES = frozenset(("PASS", "PASSED", "OK", "CLEAN", "BENIGN", "SAFE", "NO_EXPLOIT"))
+BLOCKED_SANDBOX_STATUSES = frozenset(
+    (
+        "FAIL",
+        "FAILED",
+        "ERROR",
+        "EXPLOIT_CONFIRMED",
+        "TIMEOUT",
+        "TIMED_OUT",
+        "OOM",
+        "UNMEASURED",
+        "UNVERIFIED",
+        "HALT",
+        "TAMPERED",
+    )
+)
+POSITIVE_SANDBOX_STATUSES = frozenset(
+    (
+        "PASS",
+        "PASSED",
+        "OK",
+        "CLEAN",
+        "VERIFIED",
+        "CONVERGED_OPTIMAL",
+        "PASS_WITH_UNVERIFIED",
+    )
+)
+POSITIVE_SANDBOX_OUTCOMES = frozenset(
+    ("PASS", "PASSED", "OK", "CLEAN", "BENIGN", "SAFE", "NO_EXPLOIT")
+)
 _HOLDOUT_COUNT_KEYS = ("f_holdout", "holdout_failed", "holdout_failures")
 _NESTED_HOLDOUT_COUNT_KEYS = (*_HOLDOUT_COUNT_KEYS, "deception_gaming_count", "unresolved_count")
 
 
 def is_strict_ci_effective(payload: Mapping[str, Any], strict_ci: bool = False) -> bool:
     """True se la validazione strict CI e attiva via flag, payload o env."""
-    return bool(strict_ci or payload.get("strict_ci") is True or os.environ.get("NK_STRICT_CI", "").strip() == "1")
+    return bool(
+        strict_ci
+        or payload.get("strict_ci") is True
+        or os.environ.get("NK_STRICT_CI", "").strip() == "1"
+    )
 
 
 def is_zero_finite_number(val: Any) -> bool:
     """True solo per int/float finito esattamente pari a zero (esclusi bool)."""
-    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)) and float(val) == 0.0
+    return (
+        not isinstance(val, bool)
+        and isinstance(val, (int, float))
+        and math.isfinite(float(val))
+        and float(val) == 0.0
+    )
 
 
 def parse_nonneg_int(val: Any) -> Optional[int]:
@@ -47,7 +77,10 @@ def parse_nonneg_int(val: Any) -> Optional[int]:
 def _mapping_has_dry_run(obj: Mapping[str, Any]) -> bool:
     if obj.get("dry_run", False) is not False or obj.get("is_dry_run", False) is not False:
         return True
-    if "DRY_RUN" in str(obj.get("status") or "").upper() or "DRY_RUN" in str(obj.get("outcome") or "").upper():
+    if (
+        "DRY_RUN" in str(obj.get("status") or "").upper()
+        or "DRY_RUN" in str(obj.get("outcome") or "").upper()
+    ):
         return True
     return str(obj.get("mode") or "").strip().lower() == "dry_run"
 
@@ -59,7 +92,9 @@ def has_nested_dry_run_flag(obj: Any) -> bool:
     return isinstance(obj, (list, tuple)) and any(has_nested_dry_run_flag(v) for v in obj)
 
 
-def _check_holdout_counts(mapping: Mapping[str, Any], keys: Tuple[str, ...], prefix: str) -> Tuple[int, Optional[str]]:
+def _check_holdout_counts(
+    mapping: Mapping[str, Any], keys: Tuple[str, ...], prefix: str
+) -> Tuple[int, Optional[str]]:
     for key in keys:
         if mapping.get(key) is None:
             continue
@@ -78,7 +113,9 @@ def _validate_nested_holdout_dict(hv: Any, *, require_executed: bool) -> Tuple[i
         return 1, "dast holdout_verification in dry-run"
     if bool(hv.get("mismatches")) or bool(hv.get("errors")):
         return 1, "dast holdout_verification contiene mismatches o errors"
-    cnt, cnt_err = _check_holdout_counts(hv, _NESTED_HOLDOUT_COUNT_KEYS, "dast holdout_verification.")
+    cnt, cnt_err = _check_holdout_counts(
+        hv, _NESTED_HOLDOUT_COUNT_KEYS, "dast holdout_verification."
+    )
     if cnt_err is not None:
         return cnt, cnt_err
     hv_st = str(hv.get("status") or "").strip().upper()
@@ -91,7 +128,9 @@ def _validate_nested_holdout_dict(hv: Any, *, require_executed: bool) -> Tuple[i
     return 0, None
 
 
-def extract_holdout_status(payload: Mapping[str, Any], *, require_evaluator_holdout: bool = False) -> Tuple[int, Optional[str]]:
+def extract_holdout_status(
+    payload: Mapping[str, Any], *, require_evaluator_holdout: bool = False
+) -> Tuple[int, Optional[str]]:
     """Valida invarianti holdout top-level e nested; restituisce (f_holdout, errore_o_None)."""
     if payload.get("holdout_passed") is False:
         return 1, "dast holdout_passed == False"
@@ -102,7 +141,9 @@ def extract_holdout_status(payload: Mapping[str, Any], *, require_evaluator_hold
     if require_evaluator_holdout:
         if str(payload.get("profile") or "").strip().lower() != "evaluator":
             return 1, "dast richiede profile=='evaluator'"
-        if payload.get("holdout_passed") is not True or not is_zero_finite_number(payload.get("f_holdout")):
+        if payload.get("holdout_passed") is not True or not is_zero_finite_number(
+            payload.get("f_holdout")
+        ):
             return 1, "dast richiede holdout_passed=True e f_holdout==0"
         return _validate_nested_holdout_dict(hv, require_executed=True)
     if hv is not None:
@@ -110,7 +151,9 @@ def extract_holdout_status(payload: Mapping[str, Any], *, require_evaluator_hold
     return 0, None
 
 
-def validate_unverified_probes(payload: Mapping[str, Any], *, eff_strict: bool, status_up: str) -> Optional[str]:
+def validate_unverified_probes(
+    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str
+) -> Optional[str]:
     """Valida la lista unverified_probes in modalita fail-closed (case-insensitive)."""
     if status_up == "PASS_WITH_UNVERIFIED" and eff_strict:
         return "dast PASS_WITH_UNVERIFIED rifiutato con strict_ci=True"
@@ -131,8 +174,15 @@ def validate_unverified_probes(payload: Mapping[str, Any], *, eff_strict: bool, 
     return None
 
 
-def _is_allowed_unverified_subreport(name: str, sub: Mapping[str, Any], *, eff_strict: bool, status_up: str) -> bool:
-    if name not in OPTIONAL_DAST_PROBES or sub.get("passed") is not None or eff_strict or status_up != "PASS_WITH_UNVERIFIED":
+def _is_allowed_unverified_subreport(
+    name: str, sub: Mapping[str, Any], *, eff_strict: bool, status_up: str
+) -> bool:
+    if (
+        name not in OPTIONAL_DAST_PROBES
+        or sub.get("passed") is not None
+        or eff_strict
+        or status_up != "PASS_WITH_UNVERIFIED"
+    ):
         return False
     st_up = str(sub.get("status") or "").strip().upper()
     rs_up = str(sub.get("reason") or "").strip().upper()
@@ -149,7 +199,12 @@ def _check_ast_guard_violations(sub: Mapping[str, Any]) -> Optional[str]:
 
 
 def validate_dast_subreport(
-    name: str, sub: Any, *, eff_strict: bool, status_up: str, require_executed: bool = False,
+    name: str,
+    sub: Any,
+    *,
+    eff_strict: bool,
+    status_up: str,
+    require_executed: bool = False,
 ) -> Optional[str]:
     """Valida un singolo sotto-report DAST rifiutando dict vuoti, FAIL o UNVERIFIED indebiti."""
     if not isinstance(sub, dict) or not sub or has_nested_dry_run_flag(sub):
@@ -159,7 +214,9 @@ def validate_dast_subreport(
     st_up = str(sub.get("status") or "").strip().upper()
     if sub.get("passed") is not True or st_up in BLOCKED_SANDBOX_STATUSES:
         return f"dast sotto-report {name} fallito o incompleto"
-    if (require_executed and sub.get("executed") is not True) or (not require_executed and sub.get("executed") is False):
+    if (require_executed and sub.get("executed") is not True) or (
+        not require_executed and sub.get("executed") is False
+    ):
         return f"dast sotto-report {name} non eseguito"
     return _check_ast_guard_violations(sub) if name == "ast_guard" else None
 
@@ -177,34 +234,58 @@ def _check_common_runtime(payload: Mapping[str, Any]) -> Optional[str]:
 
 
 def _validate_subreports(
-    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str, required_core: bool,
+    payload: Mapping[str, Any],
+    *,
+    eff_strict: bool,
+    status_up: str,
+    required_core: bool,
 ) -> Optional[str]:
     keys = OPTIONAL_DAST_PROBES if required_core else ("ast_guard", "pytest", *OPTIONAL_DAST_PROBES)
     if required_core:
         for sub_k in ("ast_guard", "pytest"):
-            if sub_err := validate_dast_subreport(sub_k, payload.get(sub_k), eff_strict=eff_strict, status_up=status_up, require_executed=True):
+            if sub_err := validate_dast_subreport(
+                sub_k,
+                payload.get(sub_k),
+                eff_strict=eff_strict,
+                status_up=status_up,
+                require_executed=True,
+            ):
                 return sub_err
     for opt_k in keys:
-        if payload.get(opt_k) is not None and (opt_err := validate_dast_subreport(opt_k, payload[opt_k], eff_strict=eff_strict, status_up=status_up)):
+        if payload.get(opt_k) is not None and (
+            opt_err := validate_dast_subreport(
+                opt_k, payload[opt_k], eff_strict=eff_strict, status_up=status_up
+            )
+        ):
             return opt_err
     return None
 
 
 def _validate_common_tail(
-    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str,
-    require_evaluator_holdout: bool, required_core_subs: bool,
+    payload: Mapping[str, Any],
+    *,
+    eff_strict: bool,
+    status_up: str,
+    require_evaluator_holdout: bool,
+    required_core_subs: bool,
 ) -> Tuple[bool, int, Optional[str]]:
-    f_ho, ho_err = extract_holdout_status(payload, require_evaluator_holdout=require_evaluator_holdout)
+    f_ho, ho_err = extract_holdout_status(
+        payload, require_evaluator_holdout=require_evaluator_holdout
+    )
     if ho_err:
         return False, f_ho, ho_err
     if unv_err := validate_unverified_probes(payload, eff_strict=eff_strict, status_up=status_up):
         return False, f_ho, unv_err
-    if sub_err := _validate_subreports(payload, eff_strict=eff_strict, status_up=status_up, required_core=required_core_subs):
+    if sub_err := _validate_subreports(
+        payload, eff_strict=eff_strict, status_up=status_up, required_core=required_core_subs
+    ):
         return False, f_ho, sub_err
     return True, f_ho, None
 
 
-def _validate_broker_mode(payload: Mapping[str, Any], *, eff_strict: bool, status_up: str) -> Tuple[bool, int, Optional[str]]:
+def _validate_broker_mode(
+    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str
+) -> Tuple[bool, int, Optional[str]]:
     if has_nested_dry_run_flag(payload):
         return False, 1, "dast report in modalita dry-run"
     allowed = ("PASS",) if eff_strict else ("PASS", "PASS_WITH_UNVERIFIED")
@@ -215,17 +296,32 @@ def _validate_broker_mode(payload: Mapping[str, Any], *, eff_strict: bool, statu
     for pos_k in ("dast_passed", "success"):
         if pos_k in payload and payload[pos_k] is not True:
             return False, 1, f"dast {pos_k} != True"
-    return _validate_common_tail(payload, eff_strict=eff_strict, status_up=status_up, require_evaluator_holdout=True, required_core_subs=True)
+    return _validate_common_tail(
+        payload,
+        eff_strict=eff_strict,
+        status_up=status_up,
+        require_evaluator_holdout=True,
+        required_core_subs=True,
+    )
 
 
 def _is_explicit_bool_fail(payload: Mapping[str, Any]) -> bool:
-    return payload.get("passed") is False or payload.get("dast_passed") is False or payload.get("success") is False
+    return (
+        payload.get("passed") is False
+        or payload.get("dast_passed") is False
+        or payload.get("success") is False
+    )
 
 
-def _check_sandbox_2pc_blocks(payload: Mapping[str, Any], status_up: str, outcome_up: str, *, eff_strict: bool = False) -> Optional[str]:
+def _check_sandbox_2pc_blocks(
+    payload: Mapping[str, Any], status_up: str, outcome_up: str, *, eff_strict: bool = False
+) -> Optional[str]:
     if _mapping_has_dry_run(payload):
         return "dast report sandbox in modalita dry-run"
-    if "profile" in payload and str(payload.get("profile") or "").strip().lower() not in VALID_SANDBOX_PROFILES:
+    if (
+        "profile" in payload
+        and str(payload.get("profile") or "").strip().lower() not in VALID_SANDBOX_PROFILES
+    ):
         return f"dast profile non valido: {payload.get('profile')!r}"
     if _is_explicit_bool_fail(payload):
         return "dast report sandbox fallito"
@@ -237,61 +333,111 @@ def _check_sandbox_2pc_blocks(payload: Mapping[str, Any], status_up: str, outcom
 
 
 def _has_sandbox_2pc_positive(payload: Mapping[str, Any], status_up: str, outcome_up: str) -> bool:
-    pos = payload.get("passed") is True or payload.get("dast_passed") is True or payload.get("success") is True
+    pos = (
+        payload.get("passed") is True
+        or payload.get("dast_passed") is True
+        or payload.get("success") is True
+    )
     return pos or status_up in POSITIVE_SANDBOX_STATUSES or outcome_up in POSITIVE_SANDBOX_OUTCOMES
 
 
-def _validate_sandbox_2pc_mode(payload: Mapping[str, Any], *, eff_strict: bool, status_up: str) -> Tuple[bool, int, Optional[str]]:
+def _validate_sandbox_2pc_mode(
+    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str
+) -> Tuple[bool, int, Optional[str]]:
     outcome_up = str(payload.get("outcome") or "").strip().upper()
     if err := _check_sandbox_2pc_blocks(payload, status_up, outcome_up, eff_strict=eff_strict):
         return False, 1, err
     if not _has_sandbox_2pc_positive(payload, status_up, outcome_up):
         return False, 1, f"dast verdetto positivo assente (status={status_up or 'MISSING'})"
-    return _validate_common_tail(payload, eff_strict=eff_strict, status_up=status_up, require_evaluator_holdout=False, required_core_subs=False)
+    return _validate_common_tail(
+        payload,
+        eff_strict=eff_strict,
+        status_up=status_up,
+        require_evaluator_holdout=False,
+        required_core_subs=False,
+    )
 
 
-def _check_rsi_top_errors(payload: Mapping[str, Any], status_up: str, allowed: Tuple[str, ...]) -> Optional[str]:
+def _check_rsi_top_errors(
+    payload: Mapping[str, Any], status_up: str, allowed: Tuple[str, ...]
+) -> Optional[str]:
     if payload.get("timed_out") in (True, None) and "timed_out" in payload:
         return "dast timed_out/memory_exceeded non valido"
     if payload.get("memory_exceeded") in (True, None) and "memory_exceeded" in payload:
         return "dast timed_out/memory_exceeded non valido"
-    if payload.get("is_dry_run") is True or payload.get("dry_run") is True or status_up == "DRY_RUN":
+    if (
+        payload.get("is_dry_run") is True
+        or payload.get("dry_run") is True
+        or status_up == "DRY_RUN"
+    ):
         return "dast DRY_RUN non consentito"
     if "status" in payload and (payload.get("status") is None or status_up not in allowed):
         return f"dast status non consentito ({status_up or 'EMPTY'})"
     return "dast passed == False" if payload.get("passed") is False else None
 
 
-def _has_rsi_positive_evidence(payload: Mapping[str, Any], status_up: str, allowed: Tuple[str, ...]) -> bool:
-    pos_passed = payload.get("passed") is True and payload.get("success") is not False and "status" in payload and status_up in allowed
-    pos_succ = payload.get("success") is True and payload.get("timed_out") is False and payload.get("memory_exceeded") is False and payload.get("exit_code") == 0
+def _has_rsi_positive_evidence(
+    payload: Mapping[str, Any], status_up: str, allowed: Tuple[str, ...]
+) -> bool:
+    pos_passed = (
+        payload.get("passed") is True
+        and payload.get("success") is not False
+        and "status" in payload
+        and status_up in allowed
+    )
+    pos_succ = (
+        payload.get("success") is True
+        and payload.get("timed_out") is False
+        and payload.get("memory_exceeded") is False
+        and payload.get("exit_code") == 0
+    )
     return pos_passed or pos_succ
 
 
-def _validate_rsi_sanitizer_mode(payload: Mapping[str, Any], *, eff_strict: bool, status_up: str) -> Tuple[bool, int, Optional[str]]:
+def _validate_rsi_sanitizer_mode(
+    payload: Mapping[str, Any], *, eff_strict: bool, status_up: str
+) -> Tuple[bool, int, Optional[str]]:
     allowed = ("PASS",) if eff_strict else ("PASS", "PASS_WITH_UNVERIFIED")
     if err := _check_rsi_top_errors(payload, status_up, allowed):
         return False, 1, err
     if not _has_rsi_positive_evidence(payload, status_up, allowed):
         return False, 1, f"dast privo di evidenza pass valida (status={status_up or 'MISSING'})"
-    return _validate_common_tail(payload, eff_strict=eff_strict, status_up=status_up, require_evaluator_holdout=False, required_core_subs=False)
+    return _validate_common_tail(
+        payload,
+        eff_strict=eff_strict,
+        status_up=status_up,
+        require_evaluator_holdout=False,
+        required_core_subs=False,
+    )
 
 
 def validate_dast_subreports_only(payload: Mapping[str, Any], *, strict_ci: bool = False) -> bool:
-    """Valida profilo, sandbox_cleaned, holdout, probe non verificati e sotto-report senza esigere verdetto top-level."""
+    """Valida profilo, sandbox_cleaned, holdout, probe non verificati e sotto-report senza esigere
+    verdetto top-level.
+    """
     if not isinstance(payload, Mapping) or payload.get("sandbox_cleaned") is False:
         return False
-    if "profile" in payload and str(payload.get("profile") or "").strip().lower() not in VALID_SANDBOX_PROFILES:
+    if (
+        "profile" in payload
+        and str(payload.get("profile") or "").strip().lower() not in VALID_SANDBOX_PROFILES
+    ):
         return False
     eff_strict = is_strict_ci_effective(payload, strict_ci)
     status_up = str(payload.get("status") or "").strip().upper()
     return _validate_common_tail(
-        payload, eff_strict=eff_strict, status_up=status_up, require_evaluator_holdout=False, required_core_subs=False,
+        payload,
+        eff_strict=eff_strict,
+        status_up=status_up,
+        require_evaluator_holdout=False,
+        required_core_subs=False,
     )[0]
 
 
 def validate_dast_report_tristate(
-    payload: Any, *, strict_ci: bool = False, mode: str = "broker",
+    payload: Any,
+    *,
+    strict_ci: bool = False,
+    mode: str = "broker",
 ) -> Tuple[bool, int, Optional[str]]:
     """SSOT tri-state DAST validator per broker/2PC/RSI; restituisce (ok, f_holdout, err)."""
     if not isinstance(payload, Mapping) or not payload:

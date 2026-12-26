@@ -21,7 +21,15 @@ GENESIS_SHA256: str = "0" * 64
 _SD = os.path.dirname(os.path.realpath(__file__))
 _PD = os.path.dirname(_SD)
 _GD = os.path.dirname(_PD)
-_PROD_SD = os.path.join(_GD, "scripts") if os.path.basename(_PD) == ".staging" else (os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts") if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging" else _SD)
+_PROD_SD = (
+    os.path.join(_GD, "scripts")
+    if os.path.basename(_PD) == ".staging"
+    else (
+        os.path.join(os.path.dirname(os.path.dirname(_GD)), "scripts")
+        if os.path.basename(_GD) == "lanes" and os.path.basename(os.path.dirname(_GD)) == ".staging"
+        else _SD
+    )
+)
 if _PROD_SD not in sys.path and os.path.isdir(_PROD_SD):
     sys.path.insert(0, _PROD_SD)
 
