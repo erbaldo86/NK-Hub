@@ -7,6 +7,11 @@ import ast
 import re
 from typing import Any, List, Optional, Set, Tuple
 
+from _internal.ast_guard_validator.sast_sql_safety import (
+    is_safe_static_sql_iterable,
+    is_safe_static_sql_str,
+)
+
 _MAX_STR_REPEAT: int = 4096
 _TRUTHY_CAST_SYMS = ("bool", "int", "str", "builtins.bool", "builtins.int", "builtins.str")
 SQL_INJ_KEYWORD_RE = re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER)\s", re.IGNORECASE)
@@ -341,11 +346,18 @@ def classify_target_context(
     )
 
 
+def _extract_name_sql_fragment(name: str, checker: Any) -> str:
+    const_map = getattr(checker, "_const_str_vars", {})
+    if name in const_map:
+        return str(const_map[name])
+    return "SELECT " if name in getattr(checker, "_sql_keyword_vars", ()) else ""
+
+
 def extract_static_sql_fragments(node: ast.AST, checker: Any = None) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name) and checker is not None:
-        return str(getattr(checker, "_const_str_vars", {}).get(node.id, ""))
+        return _extract_name_sql_fragment(node.id, checker)
     if isinstance(node, ast.JoinedStr):
         return "".join(extract_static_sql_fragments(p, checker) for p in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
@@ -355,29 +367,35 @@ def extract_static_sql_fragments(node: ast.AST, checker: Any = None) -> str:
     return ""
 
 
-def detect_sql_injection_kind(checker: Any, sql_node: ast.AST) -> Optional[str]:
-    """Identifica vettori SQL injection (f-string, %, .format(), +) su query SQL."""
-    while isinstance(sql_node, ast.NamedExpr):
-        sql_node = sql_node.value
-    raw_sql, kind = "", ""
+def _classify_sql_inj_vector(checker: Any, sql_node: ast.AST) -> Tuple[str, str]:
     if isinstance(sql_node, ast.JoinedStr) and any(
         isinstance(p, ast.FormattedValue) for p in sql_node.values
     ):
-        raw_sql, kind = extract_static_sql_fragments(sql_node, checker), "f-string"
-    elif isinstance(sql_node, ast.BinOp) and isinstance(sql_node.op, ast.Mod):
-        raw_sql, kind = extract_static_sql_fragments(sql_node.left, checker), "%-formatting"
-    elif (
+        return extract_static_sql_fragments(sql_node, checker), "f-string"
+    if isinstance(sql_node, ast.BinOp) and isinstance(sql_node.op, ast.Mod):
+        return extract_static_sql_fragments(sql_node.left, checker), "%-formatting"
+    if (
         isinstance(sql_node, ast.Call)
         and isinstance(sql_node.func, ast.Attribute)
         and sql_node.func.attr == "format"
     ):
-        raw_sql, kind = extract_static_sql_fragments(sql_node.func.value, checker), ".format()"
-    elif (
+        return extract_static_sql_fragments(sql_node.func.value, checker), ".format()"
+    if (
         isinstance(sql_node, ast.BinOp)
         and isinstance(sql_node.op, ast.Add)
         and checker._eval_const_str_expr(sql_node) is None
     ):
-        raw_sql, kind = extract_static_sql_fragments(sql_node, checker), "string concatenation"
+        return extract_static_sql_fragments(sql_node, checker), "string concatenation"
+    return "", ""
+
+
+def detect_sql_injection_kind(checker: Any, sql_node: ast.AST) -> Optional[str]:
+    """Identifica vettori SQL injection (f-string, %, .format(), +) su query SQL."""
+    while isinstance(sql_node, ast.NamedExpr):
+        sql_node = sql_node.value
+    if is_safe_static_sql_str(checker, sql_node):
+        return None
+    raw_sql, kind = _classify_sql_inj_vector(checker, sql_node)
     return kind if (kind and SQL_INJ_KEYWORD_RE.search(raw_sql)) else None
 
 
@@ -441,6 +459,8 @@ __all__ = [
     "eval_int_or_none",
     "extract_static_sql_fragments",
     "is_falsy_constant_expr",
+    "is_safe_static_sql_iterable",
+    "is_safe_static_sql_str",
     "is_truthy_constant_expr",
     "resolve_tainted_sql_name",
     "update_sql_taint_augassign",

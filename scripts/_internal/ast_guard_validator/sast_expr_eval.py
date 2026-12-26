@@ -37,10 +37,22 @@ from _internal.ast_guard_validator.sast_const_eval import (  # noqa: F401
     eval_int_or_none,
     extract_static_sql_fragments,
     is_falsy_constant_expr,
+    is_safe_static_sql_iterable,
+    is_safe_static_sql_str,
     is_truthy_constant_expr,
     resolve_tainted_sql_name,
     update_sql_taint_augassign,
     update_sql_taint_for_name,
+)
+from _internal.ast_guard_validator.sast_sql_flow import (
+    enter_nested_sql_safety_scope,
+    restore_sql_safety_state,
+    snapshot_sql_safety_state,
+)
+from _internal.ast_guard_validator.sast_sql_safety import (
+    bind_sql_safety_for_name,
+    clear_sql_safety_name,
+    track_sql_subscript_target,
 )
 
 
@@ -103,6 +115,7 @@ def visit_with_lexical_scope(
     checker: Any, params: Set[str], body: Sequence[ast.stmt] | ast.AST
 ) -> None:
     has_falsy_attr = hasattr(checker, "_const_falsy_vars")
+    has_sql_safe = hasattr(checker, "_safe_sql_str_vars")
     snap = (
         dict(checker._imported_aliases),
         dict(checker._symbol_aliases),
@@ -112,7 +125,9 @@ def visit_with_lexical_scope(
         set(checker._namespace_vars),
         dict(checker._tainted_sql_vars),
     )
+    sql_safe_snap = snapshot_sql_safety_state(checker) if has_sql_safe else ()
     checker._scope_stack.append({"params": set(params), "locals": set(params), "sql_taint": set()})
+    enter_nested_sql_safety_scope(checker)
     for pname in params:
         checker._clear_bound_name_state(pname)
     try:
@@ -134,6 +149,8 @@ def visit_with_lexical_scope(
         ) = snap
         if has_falsy_attr:
             checker._const_falsy_vars = falsy_snap
+        if has_sql_safe:
+            restore_sql_safety_state(checker, sql_safe_snap)
 
 
 def _collapse_joined_str_chunks(checker: Any, node: ast.JoinedStr) -> List[str]:
@@ -260,6 +277,7 @@ def clear_bound_name_state(checker: Any, name: str) -> None:
         checker._tainted_sql_vars.pop(name, None)
     if getattr(checker, "_scope_stack", None):
         checker._scope_stack[-1]["sql_taint"].discard(name)
+    clear_sql_safety_name(checker, name, mark_unsafe=False)
 
 
 def _bind_truthiness_state(checker: Any, name: str, value_node: ast.AST) -> None:
@@ -296,12 +314,17 @@ def bind_value_to_name(checker: Any, name: str, value_node: ast.AST) -> None:
     checker._namespace_vars.add(name) if is_ns else checker._namespace_vars.discard(name)
     _bind_truthiness_state(checker, name, value_node)
     update_sql_taint_for_name(checker, name, value_node)
+    bind_sql_safety_for_name(
+        checker, name, value_node, extract_static_sql_fragments, SQL_INJ_KEYWORD_RE
+    )
 
 
 def bind_assignment_target(checker: Any, target: ast.AST, value_node: ast.AST) -> None:
     """Propaga il binding SAST su target semplici o tuple/liste scompattate."""
     if isinstance(target, ast.Name):
         bind_value_to_name(checker, target.id, value_node)
+    elif isinstance(target, ast.Subscript):
+        track_sql_subscript_target(checker, target)
     elif (
         isinstance(target, (ast.Tuple, ast.List))
         and isinstance(value_node, (ast.Tuple, ast.List))

@@ -4,9 +4,23 @@
 from __future__ import annotations
 
 import ast
-from typing import Any, Dict, List, Sequence, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 _NESTED_SCOPE_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_NestedFuncNode = ast.FunctionDef | ast.AsyncFunctionDef
+_CORO_RUNNER_ATTRS: FrozenSet[str] = frozenset(
+    {
+        "run",
+        "run_until_complete",
+        "create_task",
+        "ensure_future",
+        "gather",
+        "wait",
+        "wait_for",
+        "shield",
+    }
+)
+_CALLABLE_RUNNER_MODS: FrozenSet[str] = frozenset({"anyio", "trio"})
 
 _PURE_BINOPS: Dict[type, Any] = {
     ast.Add: lambda a, b: a + b,
@@ -184,6 +198,151 @@ def _is_test_verification_call(call_node: ast.Call) -> bool:
     )
 
 
+def _is_coro_runner_call(call_node: ast.Call) -> bool:
+    func = call_node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr in _CORO_RUNNER_ATTRS
+    return isinstance(func, ast.Name) and func.id in (_CORO_RUNNER_ATTRS - {"run"})
+
+
+def _is_callable_runner_call(call_node: ast.Call) -> bool:
+    func = call_node.func
+    return bool(
+        isinstance(func, ast.Attribute)
+        and func.attr == "run"
+        and isinstance(func.value, ast.Name)
+        and func.value.id in _CALLABLE_RUNNER_MODS
+    )
+
+
+def _extract_coro_targets(expr: ast.AST, coro_vars: Dict[str, str]) -> List[str]:
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
+        return [expr.func.id]
+    if isinstance(expr, ast.Name) and expr.id in coro_vars:
+        return [coro_vars[expr.id]]
+    if isinstance(expr, ast.Starred):
+        return _extract_coro_targets(expr.value, coro_vars)
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        out: List[str] = []
+        for elt in expr.elts:
+            out.extend(_extract_coro_targets(elt, coro_vars))
+        return out
+    return []
+
+
+def _record_coro_var_assign(node: ast.AST, coro_vars: Dict[str, str]) -> None:
+    if isinstance(node, ast.Assign):
+        targets, val = node.targets, node.value
+    elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        targets, val = [node.target], node.value
+    else:
+        return
+    callee = val.func.id if (isinstance(val, ast.Call) and isinstance(val.func, ast.Name)) else None
+    for target in targets:
+        if isinstance(target, ast.Name):
+            if callee is not None:
+                coro_vars[target.id] = callee
+            else:
+                coro_vars.pop(target.id, None)
+
+
+def _record_call_invocations(
+    call_node: ast.Call,
+    active_defs: Dict[str, _NestedFuncNode],
+    coro_vars: Dict[str, str],
+    pending_calls: List[Tuple[str, bool, Optional[_NestedFuncNode]]],
+) -> None:
+    if _is_callable_runner_call(call_node) and call_node.args:
+        if isinstance(arg0 := call_node.args[0], ast.Name):
+            pending_calls.append((arg0.id, True, active_defs.get(arg0.id)))
+    if _is_coro_runner_call(call_node):
+        for arg in (*call_node.args, *(kw.value for kw in call_node.keywords)):
+            for cname in _extract_coro_targets(arg, coro_vars):
+                pending_calls.append((cname, True, active_defs.get(cname)))
+    if isinstance(call_node.func, ast.Name):
+        fname = call_node.func.id
+        pending_calls.append((fname, False, active_defs.get(fname)))
+
+
+def _resolve_invoked_helpers(
+    pending_calls: Sequence[Tuple[str, bool, Optional[_NestedFuncNode]]],
+    enclosing_defs: Dict[str, _NestedFuncNode],
+    visible_defs: Dict[str, _NestedFuncNode],
+    is_root: bool,
+) -> List[_NestedFuncNode]:
+    invoked: List[_NestedFuncNode] = []
+    for name, allows_async, def_at_site in pending_calls:
+        target = def_at_site or (enclosing_defs.get(name) if is_root else visible_defs.get(name))
+        if target is None:
+            continue
+        if allows_async or isinstance(target, ast.FunctionDef):
+            invoked.append(target)
+    return invoked
+
+
+def _inspect_scope_node(
+    node: ast.AST,
+    root_name: str,
+    root_lineno: int,
+    active_defs: Dict[str, _NestedFuncNode],
+    coro_vars: Dict[str, str],
+    pending_calls: List[Tuple[str, bool, Optional[_NestedFuncNode]]],
+    issues: List[Tuple[str, int, str]],
+) -> bool:
+    if isinstance(node, ast.Assert):
+        if _is_tautological_assert(node):
+            ln = getattr(node, "lineno", root_lineno)
+            issues.append(
+                (
+                    "QD-TAUTOLOGICAL-ASSERT",
+                    ln,
+                    f"Tautological assertion in '{root_name}' at line {ln}.",
+                )
+            )
+        return True
+    if isinstance(node, ast.Await):
+        for cname in _extract_coro_targets(node.value, coro_vars):
+            pending_calls.append((cname, True, active_defs.get(cname)))
+        return False
+    if isinstance(node, ast.Call):
+        _record_call_invocations(node, active_defs, coro_vars, pending_calls)
+        return _is_test_verification_call(node)
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        _record_coro_var_assign(node, coro_vars)
+    return False
+
+
+def _scan_function_scope(
+    scope_node: _NestedFuncNode,
+    root_name: str,
+    root_lineno: int,
+    enclosing_defs: Dict[str, _NestedFuncNode],
+    is_root: bool,
+) -> Tuple[bool, List[Tuple[str, int, str]], List[_NestedFuncNode], Dict[str, _NestedFuncNode]]:
+    has_verify = False
+    issues: List[Tuple[str, int, str]] = []
+    active_defs: Dict[str, _NestedFuncNode] = {}
+    coro_vars: Dict[str, str] = {}
+    pending_calls: List[Tuple[str, bool, Optional[_NestedFuncNode]]] = []
+    stack: List[ast.AST] = list(reversed(scope_node.body))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            active_defs[node.name] = node
+            continue
+        if isinstance(node, ast.ClassDef):
+            continue
+        if _inspect_scope_node(
+            node, root_name, root_lineno, active_defs, coro_vars, pending_calls, issues
+        ):
+            has_verify = True
+        if children := list(ast.iter_child_nodes(node)):
+            stack.extend(reversed(children))
+    visible_defs = {**enclosing_defs, **active_defs}
+    invoked = _resolve_invoked_helpers(pending_calls, enclosing_defs, visible_defs, is_root)
+    return has_verify, issues, invoked, visible_defs
+
+
 def find_test_assert_issues(
     fn_node: ast.FunctionDef | ast.AsyncFunctionDef, is_test_file: bool
 ) -> List[Tuple[str, int, str]]:
@@ -191,25 +350,21 @@ def find_test_assert_issues(
     if not is_test_file or not fn_node.name.startswith("test_"):
         return []
     issues: List[Tuple[str, int, str]] = []
-    has_verify, stack = False, list(fn_node.body)
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED_SCOPE_TYPES):
-            continue
-        if isinstance(node, ast.Assert):
-            has_verify = True
-            if _is_tautological_assert(node):
-                ln = getattr(node, "lineno", fn_node.lineno)
-                issues.append(
-                    (
-                        "QD-TAUTOLOGICAL-ASSERT",
-                        ln,
-                        f"Tautological assertion in '{fn_node.name}' at line {ln}.",
-                    )
-                )
-        elif isinstance(node, ast.Call) and _is_test_verification_call(node):
-            has_verify = True
-        stack.extend(ast.iter_child_nodes(node))
+    has_verify = False
+    visited_ids: Set[int] = {id(fn_node)}
+    queue: List[Tuple[_NestedFuncNode, Dict[str, _NestedFuncNode], bool]] = [(fn_node, {}, True)]
+    while queue:
+        cur_fn, enc_defs, is_root = queue.pop(0)
+        scope_verify, scope_issues, invoked, visible_defs = _scan_function_scope(
+            cur_fn, fn_node.name, fn_node.lineno, enc_defs, is_root
+        )
+        has_verify = has_verify or scope_verify
+        issues.extend(scope_issues)
+        for target in invoked:
+            if id(target) not in visited_ids:
+                visited_ids.add(id(target))
+                queue.append((target, visible_defs, False))
+    issues.sort(key=lambda item: (item[1], item[0]))
     if not has_verify:
         issues.append(
             (

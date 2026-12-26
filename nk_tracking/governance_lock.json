@@ -48,7 +48,7 @@
     "_internal/ast_guard_validator/anti_goodhart_rules.py": "95c3e566b3b8441cde3d23d7e3cc363a497a281ab43d4363359373e132d937b2",
     "_internal/ast_guard_validator/appsec_engine.py": "89d8fd2db46f9146443b4873adaecb71524305b45cb5fc25bf2c4ea19125800e",
     "_internal/ast_guard_validator/appsec_scanner_parsers.py": "0f9973c86173215b0905d60bdd3fa646f5fbf2a22d6b42fdb473a363ee7691a8",
-    "_internal/ast_guard_validator/assert_tautology_rules.py": "8e1f5e87ddcde11afcec565682d57a6c6facf2cd24c60e7e616ac4005a5f4fe8",
+    "_internal/ast_guard_validator/assert_tautology_rules.py": "742f1389f8e870e991ab4f8dcf22fb713f1c325d28ab39393c3cb77f11b6fce8",
     "_internal/ast_guard_validator/cli_helpers.py": "fcc51bdeed3fb65c4200659fed9f541377eadf4fe95663e45ea8bb4f2b9168d0",
     "_internal/ast_guard_validator/code_shape_adapter.py": "57c5ecb60e01282507fd75fa48ceb8892beffca10202f281855ee94ba90c5d87",
     "_internal/ast_guard_validator/dead_code_guard.py": "fc0f628bb85ec5b975305f2f7f267330837e6406d0a2dcc8fa079e4669b9890d",
@@ -61,9 +61,11 @@
     "_internal/ast_guard_validator/quality_diff_metrics.py": "4b74b059497e257ad14a68e21e7be7629a397d19a2b452bea5afc4a5a26bd8f2",
     "_internal/ast_guard_validator/quality_diff_rules.py": "3f8d94029ce9b515e8658c10bf9629b8ff1de949ead240437b63b356f74b7da4",
     "_internal/ast_guard_validator/sast_call_checks.py": "1247d51c1a09d5b3b49ee0afbf5ad423e478ecbd5c3b94af06e0e9118575b5d4",
-    "_internal/ast_guard_validator/sast_checker.py": "22d7516407b3b913b5e35ef2d0adf4b4baf780578421396aa0033cfb6b6d446a",
-    "_internal/ast_guard_validator/sast_const_eval.py": "49ab89262539cf823ff6e08ebe75012b5c9cf7767cfcef746450b62d19a5eedf",
-    "_internal/ast_guard_validator/sast_expr_eval.py": "a576e71a877baa744fe90157c9da6289c83c9ada90895713178b9d7b963dc38b",
+    "_internal/ast_guard_validator/sast_checker.py": "b12a7cfa125c99e7174e1ccc860e4639fb93a817180f63066068a3bed2ff787f",
+    "_internal/ast_guard_validator/sast_const_eval.py": "9e5954c59263ec285cb42e6587d7f33d1b0653fa18cc527299af0880ad7f0f67",
+    "_internal/ast_guard_validator/sast_expr_eval.py": "b6d6a8737373d5460a06de9d3acdc7c7ab7bd5a007542b6584098a5653dfa7a1",
+    "_internal/ast_guard_validator/sast_sql_flow.py": "9bf2c648edaa509fe48a85ee0172ebac025ede5f61a240027dee24f7e1fddaac",
+    "_internal/ast_guard_validator/sast_sql_safety.py": "1a2a322a7bb57d04c51a92cbdb7995426a19ca73d5b77a452d90db0d8def968f",
     "_internal/ast_guard_validator/scope_checker.py": "b272303f3d602667b8c8318288f412f77d23b29b52bde5f3fbfaba5ebce83293",
     "_internal/ast_guard_validator/signature_collector.py": "e6b15fc864d9da15b5375e7d79c2453e7a3932c23f3e191a0a43835bc447e662",
     "_internal/ast_guard_validator/validator.py": "5d870bf23de411f0fe18de832ad7d2576887680875a93d33b311ed54d3f90d86",
@@ -369,5 +371,5 @@
     "tensor_rsi.py": "0232aafe0eca32e364c2e101a4ea7f78ff10a6d1948837622fdde8f2ee6002dd",
     "win32_2pc_engine.py": "d4b066f22b2430046b00286deab3832c6ed8695cabd3de0ce8552752082c3a07"
   },
-  "combined_sha256": "f38d6bf02cacb8dd7feb35ca625c1754d5bcea2efe923e6adddb026cd8b20335"
+  "combined_sha256": "de907e610ec9043a60203dd9c80de3e0d32d7db92dca9a77671c0da44fdd6e81"
 }

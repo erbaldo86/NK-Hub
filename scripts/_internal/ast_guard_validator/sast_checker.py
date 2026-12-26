@@ -33,6 +33,8 @@ from _internal.ast_guard_validator.sast_expr_eval import (
     visit_function_header,
     visit_with_lexical_scope,
 )
+from _internal.ast_guard_validator import sast_sql_flow as _sql_flow
+from _internal.ast_guard_validator import sast_sql_safety as _sql_safe
 
 TOK_PYTEST_CUR: str = "_".join(("PYTEST", "CURRENT", "TEST"))
 TOK_NK_SANDBOX: str = "_".join(("NK", "SANDBOX"))
@@ -481,6 +483,7 @@ class SASTConstructChecker(ast.NodeVisitor):
         self._const_falsy_vars: Set[str] = set()
         self._namespace_vars: Set[str] = set()
         self._tainted_sql_vars: Dict[str, str] = {}
+        _sql_safe.init_sql_safety_state(self)
         self._scope_stack: List[Dict[str, Set[str]]] = [
             {"params": set(), "locals": set(), "sql_taint": set()}
         ]
@@ -591,9 +594,11 @@ class SASTConstructChecker(ast.NodeVisitor):
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         if not isinstance(node.target, ast.Name):
+            _sql_safe.track_sql_subscript_target(self, node.target)
             self.generic_visit(node)
             return
         update_sql_taint_augassign(self, node.target.id, node.op, node.value)
+        _sql_safe.update_sql_safety_augassign(self, node.target.id, node.op, node.value)
         for m in (self._const_str_vars, self._const_truthy_vars, self._symbol_aliases):
             m.pop(node.target.id, None)
         self._const_falsy_vars.discard(node.target.id)
@@ -609,6 +614,27 @@ class SASTConstructChecker(ast.NodeVisitor):
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         self._bind_assignment_target(node.target, node.value)
         self.generic_visit(node)
+
+    def visit_If(self, node: ast.If) -> None:
+        _sql_flow.visit_if_sql_safe(self, node)
+
+    def visit_For(self, node: ast.For | ast.AsyncFor) -> None:
+        _sql_flow.visit_for_sql_safe(self, node)
+
+    visit_AsyncFor = visit_For
+
+    def visit_While(self, node: ast.While) -> None:
+        _sql_flow.visit_while_sql_safe(self, node)
+
+    def visit_Try(self, node: ast.AST) -> None:
+        _sql_flow.visit_try_sql_safe(self, node)
+
+    visit_TryStar = visit_Try
+
+    def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+        _sql_flow.visit_with_sql_safe(self, node)
+
+    visit_AsyncWith = visit_With
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         if not check_binop_node(self, node):
@@ -700,6 +726,7 @@ class SASTConstructChecker(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
+        _sql_safe.track_sql_container_call(self, node)
         func = node.func
         resolved = self._resolve_symbol_expr(func)
         handled_mock, handled_gaming = (

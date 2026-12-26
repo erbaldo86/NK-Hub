@@ -188,6 +188,7 @@
         "tests/test_ast_guard_appsec_overlay_cov_fast.py",
         "tests/test_ast_guard_fe_metrics_cov_fast.py",
         "tests/test_ast_guard_sast_cov_fast.py",
+        "tests/test_ast_guard_sql_and_nested_assert_fast.py",
         "tests/test_dast_e2e_cli_cov_fast.py",
         "tests/test_dast_snapshot_holdout_cov_fast.py",
         "tests/test_nk_verify_cov_fast.py"
