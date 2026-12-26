@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Diff-scoped dynamic probes for NK-Verify v7 (M1 coverage, M2 mutation, Hypothesis PBT).
 """Probe dinamici diff-scoped per NK-Verify v7: M1 coverage, M2 mutation e PBT Hypothesis."""
 
 from __future__ import annotations
@@ -706,3 +707,12 @@ def run_dynamic_probes(
         )
         out["js_linter"], out["executed_tools"] = js_res, list(js_res["executed_tools"])
     return out
+
+
+__all__ = [
+    "compute_diff_coverage",
+    "parse_diff_added_lines",
+    "probe_hypothesis_pbt",
+    "run_dynamic_probes",
+    "run_js_linter_probe",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Quality baseline ratchet validators, canonical staging scans, and DAST 2PC guards.
 """Validatori quality_baseline ratchet, scansione canonica staging e guardie sandbox DAST 2PC."""
 
 from __future__ import annotations
@@ -563,3 +564,8 @@ def _enforce_batch_baseline_ratchet(
         raise
     except Exception as exc:
         raise TwoPhaseCommitError(f"Errore durante la verifica del baseline: {exc}") from exc
+
+
+__all__ = [
+    "validate_sandbox_report_not_dry_run",
+]

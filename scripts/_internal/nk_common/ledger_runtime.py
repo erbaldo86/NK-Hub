@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Win32/POSIX mutex/PID locking and JSONL runtime for NK Hub Task and Progress ledgers.
 """
 Runtime I/O e locking Win32/POSIX per i Dual Ledgers di NK Hub Generation 1.0.0-Generation.
 Ospita PIDFileLock, LedgerMutexLock, TaskLedger e ProgressLedger separati dai DTO L0.

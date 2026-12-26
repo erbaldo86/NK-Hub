@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Layer-2 Clean-Room Blind Verifier Panel and AST monkeypatch_density analyzer.
 """
 Layer-2 Clean-Room Blind Verifier Panel e analizzatore AST monkeypatch_density ([RULE-HYBRID-CERT]).
 """
@@ -617,3 +618,21 @@ def run_blind_panel_aggregate_cli(
         require_hmac=require_hmac,
         staging_manifest_sha256=staging_manifest_sha256,
     )
+
+
+__all__ = [
+    "aggregate_panel_verdicts",
+    "audit_blind_panel_report_payload",
+    "build_blind_verifier_prompt",
+    "build_diff_snapshot_for_panel",
+    "compute_staging_manifest_sha256",
+    "is_lane_container_entry",
+    "measure_monkeypatch_density",
+    "measure_monkeypatch_density_for_files",
+    "parse_deleted_files_manifest",
+    "resolve_staging_dir",
+    "run_blind_panel_aggregate_cli",
+    "run_blind_panel_prepare_cli",
+    "sanitize_intake_promises",
+    "sanitize_passive_diff_data",
+]

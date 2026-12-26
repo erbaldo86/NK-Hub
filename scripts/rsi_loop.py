@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic RSI loop, check-gate, blind panel prepare/aggregate, and telemetry CLI.
 """
 CLI deterministica RSI Loop, Check-Gate, Prepare/Aggregate Blind Panel e Telemetria SHA-256.
 Modulo: scripts/rsi_loop.py (DOM-04, <= 450 LOC).
@@ -480,6 +481,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     print(json.dumps(res, indent=2 if args.json else None, ensure_ascii=False))
     return 0 if res.get("passed", False) else 2
+
+
+__all__ = [
+    "evaluate_default_gate_components",
+    "main",
+    "run_aggregate_panel",
+    "run_bounded_loop",
+    "run_check_gate",
+    "run_prepare_panel",
+    "run_record_telemetry",
+    "validate_panel_receipts",
+]
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Atomic Win32/POSIX file I/O, MoveFileExW replace, staging SHA-256, and reparse guards.
 """Operazioni atomiche I/O Win32/POSIX, MoveFileExW, hash manifest staging e reparse guard."""
 
 from __future__ import annotations
@@ -599,3 +600,35 @@ def compute_staging_manifest_sha256(
             ) and _assert_manifest_entry_safe(cand, reject_symlinks):
                 payloads[rel.as_posix()] = win_long_path(cand).read_bytes()
     return compute_payloads_manifest_sha256(payloads, exclude_lanes=exclude_lanes)
+
+
+__all__ = [
+    "ERROR_ACCESS_DENIED",
+    "ERROR_LOCK_VIOLATION",
+    "ERROR_SHARING_VIOLATION",
+    "LANE_CONTAINER_DIRNAME",
+    "LANE_REGISTRY_FILENAME",
+    "MOVEFILE_COPY_ALLOWED",
+    "MOVEFILE_REPLACE_EXISTING",
+    "MOVEFILE_WRITE_THROUGH",
+    "atomic_write_bytes",
+    "atomic_write_bytes_strict",
+    "atomic_write_json",
+    "atomic_write_text",
+    "atomic_write_text_strict",
+    "canonical_json_bytes",
+    "compute_payloads_manifest_sha256",
+    "compute_staging_manifest_sha256",
+    "file_has_async_marker",
+    "filter_fast_marker_files",
+    "is_lane_container_entry",
+    "is_reparse_entry",
+    "is_reparse_stat",
+    "is_valid_sha256_hex",
+    "no_dup_pairs_hook",
+    "read_json_safe",
+    "safe_finite_float",
+    "unlink_with_retry",
+    "win32_atomic_replace_file",
+    "win_long_path",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: DECISIONS.md hash-chain verification, passive summary builder, and 5-layer PI shield.
 """
 Catena crittografica DECISIONS.md, zero-truncation passive summary e 5-layer PI shield pure-stdlib
 (-I -S).
@@ -415,3 +416,17 @@ def sanitize_adr_for_prompt(text: str) -> str:
         f"{neutral}\n"
         "</adr_passive_data>"
     )
+
+
+__all__ = [
+    "GENESIS_SHA256",
+    "adr_epoch8",
+    "build_adr_entry_markdown",
+    "build_adr_passive_summary",
+    "compute_adr_event_sha256",
+    "format_clade_with_adr_epoch",
+    "parse_decisions_md",
+    "sanitize_adr_for_prompt",
+    "verify_append_only_transition",
+    "verify_decisions_chain",
+]

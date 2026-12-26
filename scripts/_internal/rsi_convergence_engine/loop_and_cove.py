@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: RSI convergence loop (G1..G5), mutex-guarded SHA-256 telemetry, CoVe, and Vibe Check.
 """Loop di convergenza RSI (G1..G5), telemetria SHA-256 con mutex unificato, CoVe e micro-loop Vibe
 Check.
 """

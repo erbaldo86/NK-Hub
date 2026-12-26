@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: QBM schema v4.1-v5.0 profile bounds (hub_lean vs external_app) and version parser.
 """Profili QBM Schema v4.1/v4.2 (hub_lean vs external_app), parser versione major.minor e bound."""
 
 from __future__ import annotations
@@ -226,3 +227,27 @@ def get_profile_bounds(profile: str = "hub_lean", schema_version: Any = 4) -> Di
         "diff_branch_coverage_floor": 0.0,
         "required_keys": tuple(base["required_keys"]),
     }
+
+
+__all__ = [
+    "EXTERNAL_APP_TESTS_CEIL",
+    "EXTERNAL_APP_TESTS_FLOOR",
+    "LEAN_KERNEL_PYTEST_DURATION_CEIL",
+    "LEAN_KERNEL_TESTS_CEIL",
+    "LEAN_KERNEL_TESTS_FLOOR",
+    "MAX_MONKEYPATCH_DENSITY_CEIL",
+    "MAX_PYTEST_COVERAGE_DURATION_CEIL",
+    "PROFILE_BOUNDS",
+    "SCHEMA_VERSION_V4_1",
+    "SCHEMA_VERSION_V4_2",
+    "SCHEMA_VERSION_V4_3",
+    "SCHEMA_VERSION_V5_0",
+    "V41_MIN_STATEMENT_COVERAGE_FLOOR",
+    "V41_MIN_TRUE_BRANCH_COVERAGE_FLOOR",
+    "V4_2_PYTEST_DURATION_CEIL",
+    "V4_2_TESTS_CEIL",
+    "get_profile_bounds",
+    "is_fe_only_external_app",
+    "parse_schema_version_tuple",
+    "resolve_project_profile",
+]

@@ -71,7 +71,9 @@
         "tests/test_nk_common_storage_firewall_cov_fast.py",
         "tests/test_root_facades_doctor_boot_cov_fast.py",
         "tests/test_root_queue_journal_cov_fast.py",
-        "tests/test_root_verify_ast_rsi_cov_fast.py"
+        "tests/test_root_verify_ast_rsi_cov_fast.py",
+        "tests/test_leaf_bootstrap_fence_fast.py",
+        "tests/test_leaf_crypto_gates_sast_fast.py"
       ],
       "integration_files": [
         "tests/test_integration_e2e.py"

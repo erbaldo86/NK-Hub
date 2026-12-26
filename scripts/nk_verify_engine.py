@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Unified NK-Verify / TAS v7 verification pipeline and SARIF normalization CLI facade.
 """Facciata CLI unificata NK-Verify / TAS v7 (@domain_id: DOM-04)."""
 
 from __future__ import annotations
@@ -522,6 +523,11 @@ def main(
             return _exit_code_for_mode(attr, payload)
     _emit(_handle_doctor(args, di), args, "doctor.json")
     return 0
+
+
+__all__ = [
+    "main",
+]
 
 
 if __name__ == "__main__":

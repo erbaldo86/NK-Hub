@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib Epistemic Firewall rules (AP-12..16), L3 strip, and HANDOFF_V2/T12 wire API.
 """Regole pure stdlib Epistemic Firewall (AP-12..16, strip L3, PII) e wire format HANDOFF_V2/T12."""
 
 from __future__ import annotations
@@ -562,3 +563,30 @@ def evaluate_epistemic_firewall_rules(
         "firewall_codes": [v["code"] for v in violations],
     }
     return violations, meta
+
+
+__all__ = [
+    "HANDOFF_V2_END_ACTIVE",
+    "HANDOFF_V2_END_PASSIVE",
+    "HANDOFF_V2_START_ACTIVE",
+    "HANDOFF_V2_START_PASSIVE",
+    "T12_END",
+    "T12_HEADER_PREFIX",
+    "T12_START",
+    "canonical_json_bytes",
+    "check_legacy_t12_framing",
+    "check_passive_v2_tiered_content",
+    "compute_envelope_sha256_stdlib",
+    "detect_outbound_handoff_intent_fast",
+    "evaluate_epistemic_firewall_rules",
+    "extract_t12_scan_lines",
+    "has_unprohibited_pattern",
+    "has_unprohibited_smuggle",
+    "is_sealed_t12_json_capsule",
+    "no_dup_pairs_hook",
+    "parse_verified_handoff_v2_wire",
+    "redact_pii_deterministic",
+    "scan_fences_strict",
+    "strip_l3_persuasive_narrative",
+    "strip_zero_width_chars",
+]

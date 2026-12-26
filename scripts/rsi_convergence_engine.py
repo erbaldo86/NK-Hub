@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: RSI convergence engine CLI and lazy API facade with blind panel and STE100 audits.
 """
 Facciata CLI e API per il motore di convergenza RSI NK Hub Generation 1.0.0-Generation.
 Modulo: scripts/rsi_convergence_engine.py.
@@ -313,6 +314,43 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point CLI per il motore di convergenza RSI (lazy su --help)."""
     reconfigure_streams()
     return _run_main_cli(argv)
+
+
+__all__ = [
+    "DefectVector",
+    "EXCLUDED_SCAN_DIRS",
+    "MODE_ITERATION_CAPS",
+    "RSIConvergenceEngine",
+    "RSIDefectVector",
+    "RSIIterationRecord",
+    "RSIProfileConfig",
+    "RSIProfileRegistry",
+    "RSISessionReport",
+    "aggregate_panel_verdicts",
+    "audit_blind_panel_report_payload",
+    "audit_coverage_report_payload",
+    "audit_intake_traceability",
+    "audit_overlay_monkeypatch_density",
+    "audit_sast_report_payload",
+    "build_blind_verifier_prompt",
+    "build_diff_snapshot_for_panel",
+    "compute_candidate_sort_key",
+    "compute_delta",
+    "compute_fitness",
+    "compute_fitness_v2",
+    "emit_gt14_bundle",
+    "ensure_canary_holdout_file",
+    "evaluate_canary_holdout",
+    "main",
+    "measure_monkeypatch_density",
+    "measure_monkeypatch_density_for_files",
+    "reconfigure_streams",
+    "run_blind_panel_aggregate_cli",
+    "run_blind_panel_prepare_cli",
+    "run_rsi_cli",
+    "sanitize_passive_diff_data",
+    "verify_ste100_compliance",
+]
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Grid kill-matrix builder, marginal test value U(t|G), and diff-aware mutation gate.
 """
 Kill-Matrix per griglia, valore marginale U(t|G), selezione diff-aware e runner ShadowSandbox NVMe.
 """
@@ -620,3 +621,20 @@ def run_grid_gardener_cli(args: Any, default_ws_root: Path) -> int:
         )
         print(summary_msg)
     return 0 if report["passed"] else 1
+
+
+__all__ = [
+    "build_grid_kill_matrix",
+    "extract_all_nodeids_from_junit",
+    "extract_killing_nodeids_from_junit",
+    "generate_audit_mutants",
+    "get_repo_snapshot_cache",
+    "merge_diff_aware_candidates",
+    "open_diff_pool",
+    "order_diff_aware_tests",
+    "run_grid_gardener_cli",
+    "run_mutation_gate",
+    "safe_subprocess_run",
+    "select_diff_aware_tests",
+    "select_test_portfolio_action",
+]

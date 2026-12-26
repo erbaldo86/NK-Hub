@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Tensor-RSI co-execution control plane CLI and lazy facade (DOM-01 FSM T0..T7).
 """
 Control Plane co-esecutivo Tensor-RSI per NK Hub Generation 1.0.0-Generation.
 Modulo: scripts/tensor_rsi.py.

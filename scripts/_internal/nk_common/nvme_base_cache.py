@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Read-only NVMe base cache, NTFS CoW hardlink clone, and staging mirror synchronizer.
 """Cache base NVMe RO, clone CoW os.link, mirror overlay .staging/ e cache AST thread-safe."""
 
 from __future__ import annotations
@@ -678,3 +679,13 @@ def _resolve_mirror_targets(mirror_dir: Path, ws_root: Path, targets: Sequence[s
             norm = ".staging/" + "/".join(rel_parts)
         resolved.append(norm)
     return resolved or ["tests"]
+
+
+__all__ = [
+    "RepoSnapshotCache",
+    "clone_nvme_base_to_mirror",
+    "get_repo_snapshot_cache",
+    "safe_rmtree",
+    "sync_nvme_base_cache",
+    "unlink_cow_target",
+]

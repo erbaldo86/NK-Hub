@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Lazy fast-path CLI dispatcher, staging root resolution, and HMAC audit for HookGate.
 """
 Dispatcher CLI lazy fast-path, staging fast-path, root resolution, HMAC e shadow per HookGateV2.
 """
@@ -483,3 +484,8 @@ def dispatch_hook_cli(
         if str(getattr(args, "subcommand", "") or "") == "browser-loopback":
             raise
         return _emit_dispatch_fallback(args, exc)
+
+
+__all__ = [
+    "dispatch_hook_cli",
+]

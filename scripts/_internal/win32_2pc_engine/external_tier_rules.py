@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib EXTERNAL_APP path classification rules for 4-tier 2PC tier_classifier.
 """Regole e classificatore path esterni (EXTERNAL_APP) per tier_classifier (pure stdlib -S)."""
 
 from __future__ import annotations
@@ -228,3 +229,6 @@ def _apply_ext_tsconfig_guard(
     ):
         return "TIER_C"
     return tier
+
+
+__all__: list[str] = []

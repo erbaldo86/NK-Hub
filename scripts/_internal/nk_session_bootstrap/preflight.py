@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Unified preflight health diagnostics, WAL hygiene, temp GC integration, and CLI.
 """Diagnostica preflight unificata, WAL hygiene, temp GC e CLI per NK Session Bootstrap."""
 
 from __future__ import annotations
@@ -520,3 +521,14 @@ def run_probe_env_cli(
     elif not export_path:
         print(format_human_readable(report))
     return 1 if (strict and report["summary"]["status"] != "PASS") else 0
+
+
+__all__ = [
+    "PreflightHealthChecker",
+    "check_staging_and_temp",
+    "maybe_run_periodic_temp_gc",
+    "probe_environment",
+    "run_preflight_cli",
+    "run_preflight_conflicts_or_waves",
+    "run_probe_env_cli",
+]

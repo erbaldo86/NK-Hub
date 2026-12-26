@@ -1,3 +1,4 @@
+# [ROLE]: PEP 669 tracing harness, pytest/coverage metrics, and async DASTSandboxRunner.
 """Harness PEP 669, metriche pytest/coverage e runner asincrono DASTSandboxRunner."""
 
 from __future__ import annotations
@@ -502,3 +503,15 @@ class DASTSandboxRunner:
         except (ProcessLookupError, PermissionError, OSError):
             pass
         return True
+
+
+__all__ = [
+    "CoverageTraceItem",
+    "DASTSandboxRunner",
+    "build_traced_command",
+    "cleanup_nvme_staging_snapshot",
+    "parse_pytest_summary",
+    "resolve_coverage_source",
+    "run_parallel_pytest_shards",
+    "should_use_parallel_shards",
+]

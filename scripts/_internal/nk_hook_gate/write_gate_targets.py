@@ -1,3 +1,4 @@
+# [ROLE]: Non-redirection write target extraction and EX-06/Cabina RO target classification.
 """
 Estrazione e classificazione dei target di scrittura non-redirezione per write_gate (EX-06, Cabina
 RO, shutil dst-only).
@@ -531,3 +532,6 @@ def _classify_non_redirection_write_targets(
         ) is not None:
             return viol
     return None
+
+
+__all__: list[str] = []

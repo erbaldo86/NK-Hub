@@ -1,3 +1,4 @@
+# [ROLE]: Canonical ASTGuardValidator orchestrator, cached AST parsing, and signature checks.
 """Classe canonica ASTGuardValidator e helper per classi, firme, cache AST e JSON atomico."""
 
 from __future__ import annotations
@@ -612,3 +613,12 @@ class ASTGuardValidator:
         verify_signatures_impl(
             pre_sigs, post_sigs, allowed_mutations, violations, target_file=target_file
         )
+
+
+__all__ = [
+    "ASTGuardValidator",
+    "load_file_ast_cached",
+    "parse_ast_cached",
+    "verify_classes_impl",
+    "verify_signatures_impl",
+]

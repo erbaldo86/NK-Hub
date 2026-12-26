@@ -1,3 +1,4 @@
+# [ROLE]: Pure-AST constant folding, lexical scope binding, and 1-hop SQL taint evaluators.
 """
 Valutatori costanti pure-AST, contesto target, scope lessicale, folding stringhe e taint SQL 1-hop
 SAST.
@@ -448,3 +449,37 @@ def eval_const_str_expr(checker: Any, node: ast.AST) -> Optional[str]:
     if isinstance(node, ast.JoinedStr):
         return _eval_const_joined_str(checker, node)
     return _eval_const_call_str(checker, node) if isinstance(node, ast.Call) else None
+
+
+__all__ = [
+    "ENV_VAR_NAMES_PATTERN",
+    "LITERAL_ENV_PATH_RE",
+    "SQL_INJ_KEYWORD_RE",
+    "bind_assignment_target",
+    "bind_value_to_name",
+    "classify_target_context",
+    "clear_bound_name_state",
+    "collapse_partial_str_chunks",
+    "collect_param_names",
+    "detect_sql_injection_kind",
+    "eval_const_compare",
+    "eval_const_mult_str",
+    "eval_const_str_expr",
+    "eval_int_or_none",
+    "extract_static_sql_fragments",
+    "find_literal_env_token_in_node",
+    "has_reverse_slice_expr",
+    "has_traversal_in_node",
+    "is_falsy_constant_expr",
+    "is_param_shadowed",
+    "is_safe_static_sql_iterable",
+    "is_safe_static_sql_str",
+    "is_truthy_constant_expr",
+    "resolve_name_alias_with_shadow",
+    "resolve_symbol_expr",
+    "resolve_tainted_sql_name",
+    "update_sql_taint_augassign",
+    "update_sql_taint_for_name",
+    "visit_function_header",
+    "visit_with_lexical_scope",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: ThreeTierMemoryEngine orchestrator, capsule sync, episode consolidation, and CLI.
 """Orchestratore ThreeTierMemoryEngine, helper sync/consolidate e CLI per memory_3tier_engine."""
 
 from __future__ import annotations
@@ -539,3 +540,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     finally:
         if hasattr(engine, "close"):
             engine.close()
+
+
+__all__ = [
+    "ThreeTierMemoryEngine",
+    "consolidate_similar_episodes",
+    "main",
+    "sync_tier1_capsule",
+]

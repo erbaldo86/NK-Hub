@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Shell/PowerShell lexical tokenizer, here-string/backtick scanner, and quote guard.
 """Tokenizzazione lessicale shell/PowerShell (here-string @'/@\", backtick, bilanciamento), unwrap e
 quote guard per HookGateV2.
 """
@@ -536,3 +537,10 @@ def check_unbalanced_quotes_fail_closed(cmd_deobf: str) -> Optional[Dict[str, An
         ),
         None,
     )
+
+
+__all__ = [
+    "check_unbalanced_quotes_fail_closed",
+    "extract_ps_positional_payload",
+    "is_safe_ps_env_assignment_seg",
+]

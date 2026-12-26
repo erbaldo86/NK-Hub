@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Differential AST mutation testing gate CLI and lazy API facade for NK Hub.
 """
 Gate di Mutation Testing Differenziale AST per NK Hub Generation 1.0.0-Generation.
 Modulo: scripts/builder_mutation_gate.py.
@@ -643,6 +644,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         tag = "[PASS]" if report.passed else "[FAIL]"
         print(f"{tag} {report.message} (elapsed={report.elapsed_sec}s)")
     return 0 if report.passed else 1
+
+
+__all__ = [
+    "MutantOutcome",
+    "MutantSpec",
+    "MutationGateReport",
+    "SharedBaseNVMeWorkerPool",
+    "find_touched_functions",
+    "generate_audit_mutants",
+    "generate_differential_mutants",
+    "main",
+    "run_full_module_audit",
+    "run_multi_module_audit",
+    "run_mutation_gate",
+    "select_hotspot_functions",
+]
 
 
 if __name__ == "__main__":

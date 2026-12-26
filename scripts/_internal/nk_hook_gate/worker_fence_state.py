@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Domain-agnostic worker-fence/v1 public API and PreToolUse enforcement engine.
 """Domain-agnostic worker-fence/v1 public API & PreToolUse integration (pure stdlib -I -S)."""
 
 from __future__ import annotations
@@ -685,3 +686,16 @@ def evaluate_worker_fence_pretool(
                     "reason": f"worker-fence/v1 denied cmd: {sib_err}",
                 }
     return None
+
+
+__all__ = [
+    "SCHEMA",
+    "check_worker_fence_cmd",
+    "check_worker_fence_write",
+    "evaluate_worker_fence_pretool",
+    "has_active_worker_fence",
+    "is_worker_caller_env",
+    "issue_worker_fence",
+    "revoke_worker_fence",
+    "status_worker_fence",
+]

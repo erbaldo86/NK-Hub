@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: POSIX -c/--command/-o primitives and PowerShell comment/scriptblock/pipe scanners.
 """
 Primitive POSIX -c/--command/-o e scanner PowerShell (commenti, scriptblock, redirezioni, pipe) per
 HookGateV2.
@@ -719,3 +720,6 @@ def _split_ps_statements_and_pipes(text: str, aggressive_hash: bool = False) -> 
             i += 1
     _flush_ps_pipe(buf, cur_pipe, stmts, True)
     return stmts
+
+
+__all__: list[str] = []

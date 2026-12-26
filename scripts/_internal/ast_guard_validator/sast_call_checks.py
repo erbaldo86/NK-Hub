@@ -1,3 +1,4 @@
+# [ROLE]: SAST ast.Call checks for dynamic imports, subprocess, YAML, path traversal, and SQL.
 """Controlli SAST su nodi ast.Call, import dinamici, subprocess, yaml, path e SQL."""
 
 from __future__ import annotations

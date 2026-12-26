@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Isolated NVMe detached pytest runner, mirror overlay, and diff branch coverage facade.
 """Runner isolato NVMe per pytest detached, WorkerBudgetSlot e diff branch coverage."""
 
 from __future__ import annotations

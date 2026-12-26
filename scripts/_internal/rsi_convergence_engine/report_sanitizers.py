@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Fail-closed report sanitizers (mutation/SAST/coverage/DAST) and GT-14 probe cache.
 """Sanitizzatori fail-closed per report mutation, SAST, coverage, DAST e cache sonde GT-14."""
 
 from __future__ import annotations
@@ -346,3 +347,23 @@ def cached_dast_overlay_probe(
             no_cache=no_cache,
         )
     return dast_res, test_rep
+
+
+__all__ = [
+    "MIN_KILL_RATE_FLOOR",
+    "audit_coverage_report_payload",
+    "audit_dast_report_payload",
+    "audit_dast_report_payload_impl",
+    "audit_mutation_report_payload",
+    "audit_sast_report_payload",
+    "build_probe_cache_key",
+    "cached_bundle_test_measure",
+    "cached_dast_overlay_probe",
+    "injected_check_passed_ext",
+    "is_reparse_entry",
+    "parse_injected_counts_ext",
+    "read_cached_probe_result",
+    "validate_dast_report_tristate",
+    "verify_external_report_hmac",
+    "write_cached_probe_result",
+]

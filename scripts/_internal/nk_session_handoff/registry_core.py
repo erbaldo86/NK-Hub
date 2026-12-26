@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic O(1) manifest/shard DOM-00..06 sync-verify indexer and GT-14 auditor.
 """Motore deterministico O(1) per sync/verify manifesto, shard DOM-00..06 e audit GT-14."""
 
 from __future__ import annotations
@@ -697,3 +698,12 @@ class NKRegistryIndexer(_NKRegistryVerifyAndRenderMixin):
     def verify(self) -> Dict[str, Any]:
         """Verifica hash SHA-256, guardie GT-14, shard DOM-00..06 e internal_integrity_index."""
         return super().verify()
+
+
+__all__ = [
+    "CRIT01_FORBIDDEN_TOOLS",
+    "MANIFEST_MAX_BYTES",
+    "NKRegistryIndexer",
+    "SHARD_MAX_BYTES",
+    "rehydrate_manifest_from_shards",
+]

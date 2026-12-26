@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Confined tree-mtime scanner and min-heap GC helpers for nk_diagnostics and lanes.
 """Helper di scansione albero e GC sicuro per nk_diagnostics e .staging/lanes."""
 
 from __future__ import annotations
@@ -398,3 +399,12 @@ def gc_diagnostics_impl(
     if cursor_out is not None:
         cursor_out[0] = 0
     return removed
+
+
+__all__ = [
+    "clean_empty_sentinel_children",
+    "gc_diagnostics_impl",
+    "has_only_empty_or_sentinel_tree",
+    "latest_tree_mtime",
+    "remove_confined_diag_dir",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib (-I -S -B) inline fast-path helpers for nk_hook_gate staging and Stop hooks.
 """
 Helper pure-stdlib per fast-path inline (-I -S -B) di nk_hook_gate.py (stdin pipe, JSON strict, Stop
 idle, Win32 LocalAppData).
@@ -484,3 +485,6 @@ def _inline_stop_eligible(tokens: Sequence[str]) -> bool:
         and not os.environ.get("NK_HOOK_DEBUG", "").strip()
         and not os.environ.get("NK_AUTONOMOUS_QUEUE_PATH", "").strip()
     )
+
+
+__all__ = []

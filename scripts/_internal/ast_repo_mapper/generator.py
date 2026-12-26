@@ -1,3 +1,4 @@
+# [ROLE]: High-density AST repo-map orchestrator, facade resolver, and cross-module linker.
 """Orchestratore della High-Density AST Repo-Map, risoluzione facade e collegamento cross-modulo."""
 
 from __future__ import annotations
@@ -713,3 +714,19 @@ class RepoMapGenerator:
         Garantisce un margine di sicurezza <= 82% di max_tokens.
         """
         return render_two_tier_map_impl(root_dir, graph, pr_scores, focal_ids, max_tokens)
+
+
+__all__ = [
+    "EdgeType",
+    "RACY_MTIME_WINDOW_NS",
+    "RepoMapGenerator",
+    "are_internal_deps_fresh",
+    "extract_python_module_symbols",
+    "generate_repo_map_impl",
+    "internal_deps_still_valid",
+    "is_file_stamp_valid",
+    "is_temp_workspace",
+    "read_and_stamp_file",
+    "render_expanded_module_impl",
+    "render_inline_compact_module_impl",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib (-I -S) staging-overlay and facade bootstrap helper for NK Hub CLIs.
 """Bootstrap compatto pure-stdlib (-I -S) per le facciate CLI di NK Hub Generation."""
 
 from __future__ import annotations
@@ -71,3 +72,9 @@ def boot_facade(facade_file: str, pkg: Optional[str] = None) -> str:
     from _internal.nk_common import init_nk_facade
 
     return init_nk_facade(facade_file, pkg=pkg)
+
+
+__all__ = [
+    "boot_facade",
+    "resolve_prod_scripts_dir",
+]

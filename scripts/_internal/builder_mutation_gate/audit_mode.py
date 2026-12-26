@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic AST mutant generator and NVMe worker-pool mutation audit runner.
 """Generazione deterministica mutanti AST e audit mutazione NVMe con WorkerBudgetSlot condiviso."""
 
 from __future__ import annotations
@@ -587,3 +588,24 @@ def run_multi_module_audit(
     return _sign_audit_summary(
         _build_multi_module_summary(modules_out, min_kill_rate, t0), stg_dir, ws_root, lane_id
     )
+
+
+__all__ = [
+    "MutantSpec",
+    "SharedBaseNVMeWorkerPool",
+    "apply_node_mutation",
+    "find_touched_functions",
+    "generate_audit_mutants",
+    "generate_differential_mutants",
+    "get_repo_snapshot_cache",
+    "has_executable_python_diff",
+    "is_boundary_context",
+    "is_ignored_scope_node",
+    "is_path_div_binop",
+    "is_path_expr",
+    "iter_owned_children",
+    "match_operator_for_node",
+    "replace_unary_not_child",
+    "run_full_module_audit",
+    "run_multi_module_audit",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Night-Shift Queue Mode A/B Z0 orchestrator CLI facade for autonomous lane execution.
 """
 Orchestratore Night-Shift Queue Mode A/B Z0 per NK Hub.
 Modulo: scripts/nk_night_queue.py.
@@ -265,6 +266,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ) as exc:
         _emit({"status": "ERROR", "error": str(exc)}, True)
         return 1
+
+
+__all__ = [
+    "main",
+]
 
 
 if __name__ == "__main__":

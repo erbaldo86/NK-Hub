@@ -1,3 +1,4 @@
+# [ROLE]: Win32 Job Object subprocess isolation, tree-kill fallback, and RSS memory sampler.
 """Gestione Win32 Job Object, sottoprocessi Job-isolated, tree-kill fallback e campionamento RSS."""
 
 from __future__ import annotations
@@ -720,3 +721,6 @@ def _run_job_isolated_subprocess(
         if not completed and proc is not None:
             _kill_and_reap_proc(proc)
         _close_handle_ref(handle_ref, use_close)
+
+
+__all__: list[str] = []

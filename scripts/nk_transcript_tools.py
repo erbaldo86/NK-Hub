@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Forensic transcript tools, evidence FSM, STE100 SSOT, and prompt linter CLI facade.
 """
 Strumenti forensi per transcript, FSM evidenze, STE100 SSOT e prompt linter di
 NK Hub Generation 1.0.0-Generation.
@@ -107,6 +108,41 @@ def __dir__() -> List[str]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Punto di ingresso CLI delegato a _internal.nk_transcript_tools."""
     return importlib.import_module("_internal.nk_transcript_tools").main(argv)
+
+
+__all__ = [
+    "DELEGATION_TOOLS",
+    "DIRECT_TOOLS",
+    "EXIT_CODE_RE",
+    "HALLUCINATED_SCRIPT_DENYLIST",
+    "INTENT_BRIEF_ID_RE",
+    "READ_FILE_TOOLS",
+    "WRITE_BURST_TOOLS",
+    "analyze_compliance",
+    "check_evidence",
+    "classify_transcript_record",
+    "clean_tool_path",
+    "clean_tool_str",
+    "count_transcript_steps",
+    "discover_active_main_transcript",
+    "extract_command_exit_code",
+    "extract_tool_args",
+    "extract_tool_name",
+    "handle_oracle_lock",
+    "handle_report_conflict",
+    "is_read_file_output",
+    "is_subagent_transcript_file",
+    "is_user_turn_record",
+    "lint_ears_requirements",
+    "lint_prompt_text",
+    "load_transcript_records",
+    "locate_transcript",
+    "main",
+    "parse_transcript_events",
+    "validate_intent_brief_id",
+    "verify_report_grounding",
+    "verify_ste100_compliance",
+]
 
 
 if __name__ == "__main__":

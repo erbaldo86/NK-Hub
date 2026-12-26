@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: AST anti-escape guards (chdir, reflection, indirect aliases) for inline Python.
 """
 Costanti e guardie anti-escape AST (chdir, reflection, alias indiretti) per inline/Temp Python.
 """
@@ -518,3 +519,6 @@ def _check_inline_post_ast(
     return _check_inline_chdir_or_reflect_tree(
         tree, project_root
     ) or _check_indirect_callable_escape(tree, aliases, project_root)
+
+
+__all__: list[str] = []

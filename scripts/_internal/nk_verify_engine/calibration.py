@@ -1,3 +1,4 @@
+# [ROLE]: M7 calibration metrics (Recall, Precision, F1, F2, FPR) and suite runner for NK-Verify.
 """Suite di calibrazione M7 (Recall, Precision, F1, F2, FPR) per NK-Verify / TAS v7."""
 
 from __future__ import annotations
@@ -260,3 +261,9 @@ def run_calibration_suite(
         "metrics": metrics,
         "cases": results,
     }
+
+
+__all__ = [
+    "compute_calibration_metrics",
+    "run_calibration_suite",
+]

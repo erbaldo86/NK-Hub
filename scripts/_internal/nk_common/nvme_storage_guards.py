@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Win32/POSIX NVMe named mutexes, cloud-mount detection, EX-06 perms, and WAL guards.
 """Guardie NVMe Win32, rilevamento cloud-mount, Named Mutex fail-closed e isolamento WAL."""
 
 from __future__ import annotations
@@ -568,3 +569,40 @@ class FailClosedNamedMutex:
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.release()
+
+
+__all__ = [
+    "ERROR_ACCESS_DENIED",
+    "FailClosedNamedMutex",
+    "WAIT_ABANDONED_0",
+    "WAIT_OBJECT_0",
+    "WAIT_TIMEOUT",
+    "assert_lock_order_for_mutex",
+    "canonical_mutex_path",
+    "clear_win32_last_error",
+    "create_or_open_named_mutex",
+    "ensure_ex06_dir_permissions",
+    "ensure_nvme_local_dir",
+    "get_held_mutex_names",
+    "get_kernel32",
+    "get_named_mutex_name",
+    "get_repo_batch_mutex_name",
+    "get_scoped_wal_dirs",
+    "get_tensor_active_mutex_name",
+    "get_win32_last_error",
+    "has_scoped_active_wal",
+    "is_cloud_mount_path",
+    "is_queue_lock_held",
+    "is_repo_batch_lock_held",
+    "is_temp_workspace",
+    "is_win32_handle_valid",
+    "prepare_posix_lock_path",
+    "register_held_mutex",
+    "release_win32_mutex",
+    "repo_path_hash",
+    "repo_path_hash12",
+    "repo_wal_bucket_hash",
+    "resolve_local_appdata_dir",
+    "try_acquire_mutex_nonblocking",
+    "unregister_held_mutex",
+]

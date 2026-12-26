@@ -1,3 +1,4 @@
+# [ROLE]: Deterministic lexical scope integrity checker for del/if merges and global/nonlocal.
 """Controllo deterministico integrita scope lessicale, branch del/if e global/nonlocal."""
 
 from __future__ import annotations
@@ -702,3 +703,19 @@ class ScopeIntegrityChecker(ast.NodeVisitor):
                     f"Undefined name '{node.id}' referenced without import or local binding.",
                 )
         self.generic_visit(node)
+
+
+__all__ = [
+    "MODULE_DUNDERS",
+    "ScopeIntegrityChecker",
+    "bind_name_with_shared_decls",
+    "push_scope_frames",
+    "register_shared_decl_in_scope",
+    "stmts_terminate",
+    "visit_comprehension_common_impl",
+    "visit_func_annotations_impl",
+    "visit_if_with_branch_merge",
+    "visit_match_impl",
+    "visit_named_expr_impl",
+    "visit_type_alias_impl",
+]

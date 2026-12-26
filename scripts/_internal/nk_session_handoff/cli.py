@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Session handoff CLI entrypoint, Template 12 helpers, summary, and shard rehydration.
 """Punto di ingresso CLI, helper Template 12, executive summary e reidratazione shard."""
 
 from __future__ import annotations
@@ -631,3 +632,28 @@ def rehydrate_manifest_from_shards(
         if (sdata := _load_shard_json(base_dir, str(rel_p))) is not None:
             _dispatch_single_shard(sid, sdata, slim_data, merged, buckets)
     return finalize_rehydrated_manifest(slim_data, merged, buckets)
+
+
+__all__ = [
+    "HANDOFF_VERSION",
+    "SKILL_PRIMARY_SCRIPTS",
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "build_handoff_manifest_v1",
+    "compile_template_11_prompt",
+    "compile_template_12_state_handoff",
+    "get_repo_batch_mutex_name",
+    "locate_transcript",
+    "main",
+    "persist_intent_brief",
+    "record_fsm_checkpoint",
+    "record_idle_checkpoint_anchor",
+    "record_wave_dispatch_anchor",
+    "record_wave_dispatch_from_raw",
+    "rehydrate_manifest_from_shards",
+    "resolve_hub_and_project_roots",
+    "resolve_session_tracking_dir",
+    "resume_from_anchor",
+    "select_auto_checkpoint_template",
+    "serialize_handoff_v2",
+]

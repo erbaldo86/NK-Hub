@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: SARIF 2.1.0 normalizer, finding deduplicator, and M4 deterministic audit runner.
 """Normalizzatore SARIF 2.1.0, deduplica findings e metrica M4 per NK-Verify v7."""
 
 from __future__ import annotations
@@ -621,3 +622,13 @@ def run_deterministic_sarif_audit(
         "truncated": truncated,
         "scope_coverage": "UNVERIFIED" if truncated else "COMPLETE",
     }
+
+
+__all__ = [
+    "build_sanitized_env",
+    "build_sarif_document",
+    "deduplicate_findings",
+    "filter_node_check_js_files",
+    "is_info_noise_finding",
+    "run_deterministic_sarif_audit",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: AST guards detecting unreferenced new public symbols and silent fail-open excepts.
 """
 Guardie AST anti-bias per simboli pubblici nuovi non collegati (DEAD_NEW_CODE) e except fail-open.
 """
@@ -631,3 +632,9 @@ def find_silent_fail_open_violations(
 
         _walk(tree, "")
     return out
+
+
+__all__ = [
+    "find_dead_new_code_violations",
+    "find_silent_fail_open_violations",
+]

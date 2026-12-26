@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib (-S) policy for nk_genome document inclusion and exclusion in oracle_lock.
 """Policy centralizzata pure-stdlib (-S) per documenti nk_genome inclusi/esclusi da oracle_lock."""
 
 from __future__ import annotations
@@ -71,3 +72,15 @@ def is_excluded_oracle_genome_key(lock_key: str) -> bool:
         rel_n_low in ORACLE_EXCLUDED_GENOME_DOCS
         or Path(rel_n_low).name in ORACLE_EXCLUDED_GENOME_DOCS
     )
+
+
+__all__ = [
+    "ORACLE_EXCLUDED_GENOME_DOCS",
+    "ORACLE_GENOME_EXCLUDED_LOW",
+    "ORACLE_GENOME_GENERATED_EXCLUDED_LOW",
+    "ORACLE_GENOME_PENTAD_EXCLUDED_LOW",
+    "is_excluded_oracle_genome_key",
+    "is_genome_oracle_json_rel",
+    "is_genome_oracle_locked_rel",
+    "is_genome_oracle_md_rel",
+]

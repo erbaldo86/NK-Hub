@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Atomic batch staging-to-production promoter with Goldilocks Nonce and JournalV3.
 """
 Promozione atomica batch da .staging/[lanes/<id>/] alla produzione con Goldilocks Nonce e JournalV3.
 """
@@ -690,3 +691,51 @@ def promote_staging_to_production(
             "cons_res": cons_res,
         },
     )
+
+
+__all__ = [
+    "BatchJournalV2",
+    "MultiBatchJournalV3",
+    "TwoPhaseCommitError",
+    "acquire_impacted_oracle_mutexes",
+    "acquire_sorted_oracle_mutexes",
+    "assert_no_active_tensor_session_for_quarantine",
+    "authorize_governance_override",
+    "backup_governance_seal",
+    "classify_staging_tier",
+    "cleanup_governance_seal_backup",
+    "close_active_tensor_session_post_commit",
+    "collect_staged_payloads",
+    "collect_validated_deletions",
+    "compute_crc32",
+    "compute_sha256",
+    "compute_staging_manifest_sha256",
+    "consolidate_post_commit",
+    "flush_pending_batch_nonces",
+    "get_repo_batch_mutex_name",
+    "governance_batch_nonce_scope",
+    "is_external_tier_c_batch",
+    "is_lane_container_entry",
+    "is_nk_proget_online_path",
+    "parse_deleted_files_manifest",
+    "prepare_refrozen_lock_payloads",
+    "promote_staging_to_production",
+    "quarantine_staging",
+    "read_commit_train_head",
+    "resolve_slot_path_for_2pc",
+    "resolve_staging_dir",
+    "restore_governance_seal_backup",
+    "run_code_shape_preswap_ratchet",
+    "run_decisions_preswap_gate",
+    "run_external_tier_c_preswap_canary",
+    "run_git_sync",
+    "run_golden_core_preswap_canary",
+    "run_hook_preswap_canary",
+    "run_post_swap_live_canary",
+    "save_durable_rollback_snapshot",
+    "set_commit_train_seqlock",
+    "validate_staging_json_files",
+    "verify_impacted_locks_pre_swap",
+    "verify_staged_payloads_tensor_session",
+    "write_governance_lock_seal",
+]

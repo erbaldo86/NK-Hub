@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Fast-stat session bootstrap gate, WAL hygiene, handoff verify, and CLI facade.
 """
 Session Bootstrap Gate Fast-Stat per NK Hub Generation 1.0.0-Generation.
 Modulo: nk_session_bootstrap.py.
@@ -519,6 +520,35 @@ def main(argv: Optional[List[str]] = None) -> int:
         handoff_file=hf_path,
     )
     return _emit_bootstrap_result(args, res)
+
+
+__all__ = [
+    "BINARY_CHUNK_SIZE",
+    "FAST_CACHE_TTL_SECONDS",
+    "HUB_ROOT",
+    "MAX_EXACT_COUNT_BYTES",
+    "NKContextSentry",
+    "NKSessionBootstrap",
+    "ONBOARDING_TRIGGERS",
+    "PreflightHealthChecker",
+    "STATE_CACHE_TTL_SECONDS",
+    "SUPPORTED_MODEL_PROFILES",
+    "TAIL_READ_BYTES_LIMIT",
+    "TRANSCRIPT_MAX_AGE_SECONDS",
+    "check_module_availability",
+    "enforce_wal_hygiene",
+    "format_human_readable",
+    "get_canonical_repo_batch_mutex_name",
+    "main",
+    "probe_environment",
+    "reconfigure_streams",
+    "run_bootstrap",
+    "safe_remove_dir",
+    "safe_remove_file",
+    "verify_fast_stat_invariant",
+    "verify_handoff_envelope_live",
+    "verify_project_isolation",
+]
 
 
 if __name__ == "__main__":

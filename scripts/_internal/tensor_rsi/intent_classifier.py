@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib IntentTrack and IntentCategory classifier for Tensor-RSI (DOM-01).
 """Classificatore compatto pure-stdlib di IntentTrack e IntentCategory per Tensor RSI (decoupled da
 vibe_sprint_router).
 """
@@ -68,3 +69,11 @@ def resolve_intent_category(track: IntentTrack, *, is_micro: bool = False) -> In
     if track == "DOC_SPEC":
         return "SPEC_DOC"
     return "MICRO_VIBE" if is_micro else _TRACK_TO_CATEGORY.get(track, "CODE_BUILD")
+
+
+__all__ = [
+    "IntentCategory",
+    "IntentTrack",
+    "classify_intent_track",
+    "resolve_intent_category",
+]

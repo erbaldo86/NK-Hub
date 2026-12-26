@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: FSM checkpoint engine, anchor resume, and NKHandoffEngine v2 envelope serializer.
 """Motore checkpoint FSM, resume da anchor e serializzazione NKHandoffEngine v2."""
 
 from __future__ import annotations
@@ -615,3 +616,30 @@ def serialize_handoff_v2(
             proj_res / "nk_tracking" / "handoff" / "session_handoff_latest.json"
         ),
     }
+
+
+__all__ = [
+    "ANCHOR_MAX_LINES",
+    "FailClosedNamedMutex",
+    "SESSION_RETENTION_LIMIT",
+    "Win32NamedMutex",
+    "atomic_write_bytes",
+    "build_handoff_manifest_v1",
+    "get_named_mutex_name",
+    "get_repo_batch_mutex_name",
+    "is_session_dir_protected",
+    "iter_hooks_temp_dir_candidates",
+    "list_active_lanes",
+    "prune_session_tracking_dirs",
+    "read_commit_train_head",
+    "record_fsm_checkpoint",
+    "record_idle_checkpoint_anchor",
+    "record_wave_dispatch_anchor",
+    "record_wave_dispatch_from_raw",
+    "resolve_session_tracking_dir",
+    "resume_from_anchor",
+    "serialize_handoff_v2",
+    "verify_anchor_commit_train_coherence",
+    "write_bytes_via_2pc_locked",
+    "write_session_isolated_files",
+]

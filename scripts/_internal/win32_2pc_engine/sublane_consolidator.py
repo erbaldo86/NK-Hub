@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Multi sub-lane consolidator, payload/deletion validators, and staging quarantine.
 """Consolidatore multi sub-lane, quarantena staging e validatori payload/cancellazioni."""
 
 from __future__ import annotations
@@ -716,3 +717,16 @@ def __getattr__(name: str) -> Any:
     if (target := _LAZY_EXPORT_MAP.get(name)) is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(importlib.import_module(target[0]), target[1])
+
+
+__all__ = [
+    "LANE_CONTAINER_DIRNAME",
+    "collect_staged_payloads",
+    "collect_validated_deletions",
+    "consolidate_sublanes_and_promote",
+    "discover_sublanes",
+    "is_lane_container_entry",
+    "is_reparse_entry",
+    "is_sublane_of",
+    "promote_staging_to_production",
+]

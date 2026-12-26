@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Sovereign domain-agnostic worker-fence/v1 CLI for EX-06 HMAC worker containment.
 """
 Sovereign domain-agnostic worker-fence/v1 CLI for NK Hub.
 Modulo: scripts/nk_worker_fence.py.
@@ -135,6 +136,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _emit(status_worker_fence(root, hooks_dir=hdir, key_file=args.key_file), 0)
     except (ValueError, OSError, PermissionError) as exc:
         return _emit({"ok": False, "schema": SCHEMA, "error_code": str(exc)[:64]}, 2)
+
+
+__all__ = [
+    "main",
+]
 
 
 if __name__ == "__main__":

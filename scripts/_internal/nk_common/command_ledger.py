@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib append-only JSONL command ledger, chain anchor, and worker budget slot.
 """Firma HMAC-SHA256 report, chain anchor e command ledger JSONL append-only (pure stdlib -S)."""
 
 from __future__ import annotations
@@ -474,3 +475,24 @@ class WorkerBudgetSlot:
             return None
         finally:
             self._entered = False
+
+
+__all__ = [
+    "GLOBAL_WORKER_CAP",
+    "REPORT_SIGNING_DOMAINS",
+    "WorkerBudgetSlot",
+    "append_ledger_entry",
+    "compute_fair_worker_budget",
+    "compute_live_chain_anchor_parts",
+    "compute_live_chain_anchor_sha256",
+    "ensure_report_signing_hmac_key",
+    "hash_tree_manifest",
+    "read_last_nonempty_line",
+    "read_ledger_tail",
+    "resolve_command_ledger_path",
+    "resolve_report_signing_hmac_key_path",
+    "sha256_lf_file",
+    "sign_report_payload",
+    "verify_command_ledger",
+    "verify_report_payload",
+]

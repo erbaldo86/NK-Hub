@@ -1,3 +1,4 @@
+# [ROLE]: Fail-closed evaluator-profile oracle holdout and asset verifier for Shadow Sandbox.
 """Verifica fail-closed dei holdout dell'oracolo e asset in Shadow Sandbox (profilo evaluator)."""
 
 from __future__ import annotations
@@ -578,3 +579,9 @@ def verify_sandbox_holdouts(
         "mismatches": mismatches,
         "errors": errors,
     }
+
+
+__all__ = [
+    "scan_directory_lf_hashes",
+    "verify_sandbox_holdouts",
+]

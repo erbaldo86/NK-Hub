@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: HMAC-SHA256 3-state transactional pre-image journals (BatchJournalV2 & V3).
 """Journal transazionali pre-immagine BatchJournalV2 e MultiBatchJournalV3 a 3 stati HMAC-SHA256."""
 
 from __future__ import annotations
@@ -711,3 +712,14 @@ def _clear_orphaned_seqlock(root: Path, key_path: Optional[Union[str, Path]]) ->
         isinstance(sl_seq, int) and not isinstance(sl_seq, bool) and sl_seq % 2 == 1
     ):
         set_commit_train_seqlock(root, writing=False, key_path=key_path)
+
+
+__all__ = [
+    "BatchJournalV2",
+    "JOURNAL_STATES",
+    "MultiBatchJournalV3",
+    "list_rollback_snapshots",
+    "resolve_journal_hmac_key_path",
+    "restore_durable_rollback_snapshot",
+    "save_durable_rollback_snapshot",
+]

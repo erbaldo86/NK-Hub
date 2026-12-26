@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Oracle lock handler, report-conflict checks, report grounding, and tool-record helpers.
 """Oracle lock, report-conflict, verify_report_grounding, STE100 e helper tool record per
 nk_transcript_tools.
 """
@@ -690,3 +691,20 @@ def verify_report_grounding(
         "intent_brief_ids": ib_info["ids"],
         "exit_code": 0 if passed else 1,
     }
+
+
+__all__ = [
+    "INTENT_BRIEF_ID_RE",
+    "classify_transcript_record",
+    "clean_tool_path",
+    "clean_tool_str",
+    "extract_tool_args",
+    "extract_tool_name",
+    "handle_oracle_lock",
+    "handle_report_conflict",
+    "is_user_turn_record",
+    "sha256_eol_matches",
+    "validate_intent_brief_id",
+    "verify_report_grounding",
+    "verify_ste100_compliance",
+]

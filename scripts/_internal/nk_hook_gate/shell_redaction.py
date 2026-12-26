@@ -1,3 +1,4 @@
+# [ROLE]: AST symbol table, literal/dynamic resolution, masking, and open()/Path() checks.
 """Symbol table AST, risoluzione letterali/dinamica, mascheramento letterali, pipeline RO e verifica
 open()/Path().
 """
@@ -722,3 +723,11 @@ def _split_unquoted_single_pipes(cmd: str) -> Optional[List[str]]:
         return None
     stages.append(tail)
     return stages
+
+
+__all__ = [
+    "build_ast_symtab",
+    "collect_resolved_ast_hints",
+    "has_unsafe_dynamic_ast",
+    "resolve_ast_literals",
+]

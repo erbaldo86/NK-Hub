@@ -1,3 +1,4 @@
+# [ROLE]: Filesystem confinement, sanitized env, package copier, C6 config, and ShadowSandbox.
 """Confinamento filesystem, ambiente sanitizzato, copia package, Browser C6 e ShadowSandbox."""
 
 from __future__ import annotations
@@ -710,3 +711,15 @@ def configure_playwright_c6_context(
     context.route("**/*", lambda route: _handle_c6_http_route(route, leased_port))
     context.route_web_socket("**/*", lambda ws: _handle_c6_ws_route(ws, leased_port))
     return cfg
+
+
+__all__ = [
+    "CoverageTraceItem",
+    "SandboxConfig",
+    "SandboxTelemetryReport",
+    "ShadowSandbox",
+    "build_playwright_c6_launch_config",
+    "configure_playwright_c6_context",
+    "copy_script_package_context",
+    "is_loopback_pinned_url",
+]

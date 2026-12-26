@@ -1,3 +1,4 @@
+# [ROLE]: AST signature, class, and re-export collector with staging-overlay re-exports.
 """Collector AST per firme/classi/re-export e helper overlay staging su produzione."""
 
 from __future__ import annotations
@@ -572,3 +573,18 @@ def _resolve_local_import_exports(
         ] or [(sym, sym) for sym in sorted(export_names)]
         for orig_sym, as_sym in matched_pairs:
             _merge_symbol_from_collector(src_collector, orig_sym, as_sym, collector)
+
+
+__all__ = [
+    "SignatureCollector",
+    "collect_func_local_bindings",
+    "collect_module_global_bindings",
+    "extract_deleted_names",
+    "extract_pattern_bindings",
+    "extract_target_names",
+    "is_deleted_rel_path",
+    "load_deleted_manifest_set",
+    "resolve_overlay_roots",
+    "resolve_overlay_scan_files",
+    "validate_pydantic_catalog_records",
+]

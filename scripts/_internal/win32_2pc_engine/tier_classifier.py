@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib 4-tier (A/B/C/REDLINE) classifier, RepoRole, and verifier AST closure.
 """Classificatore 4-Tier (TIER_A/B/C/REDLINE), RepoRole (S-ADR-04) e chiusura AST transitiva (pure
 stdlib -S).
 """
@@ -629,3 +630,17 @@ def classify_staging_tier(
         "broker_eligible": broker_ok,
         "reason": reason,
     }
+
+
+__all__ = [
+    "TIER_C_BASENAMES",
+    "TIER_C_EXACT",
+    "TIER_C_PREFIXES",
+    "TIER_REDLINE_BASENAMES",
+    "TIER_REDLINE_PREFIXES",
+    "VERIFIER_ENTRYPOINTS",
+    "classify_repo_role",
+    "classify_staging_tier",
+    "compute_verifier_ast_closure",
+    "compute_verifier_ast_closure_with_status",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: NKSessionBootstrap orchestrator, Fast-Stat execution, and workspace isolation API.
 """Orchestratore NKSessionBootstrap, esecuzione Fast-Stat ed helper pubblici di modulo."""
 
 from __future__ import annotations
@@ -608,3 +609,13 @@ def enforce_wal_hygiene(
 def cleanup_orphan_root_temp_files(self_obj: Any, ttl_seconds: float = 60.0) -> int:
     """Delega a _fast_cache.cleanup_orphan_root_temp_files preservando la firma pubblica."""
     return _fast_cache.cleanup_orphan_root_temp_files(self_obj, ttl_seconds=ttl_seconds)
+
+
+__all__ = [
+    "NKSessionBootstrap",
+    "cleanup_orphan_root_temp_files",
+    "enforce_wal_hygiene",
+    "run_bootstrap",
+    "verify_fast_stat_invariant",
+    "verify_project_isolation",
+]

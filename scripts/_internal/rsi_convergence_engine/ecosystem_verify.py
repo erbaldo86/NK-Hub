@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Guard G6 ecosystem verifier with Overlay Union, Q_v2(S_k), HMAC signing, & gate checks.
 """Verifica ecosistema Guardia G6 con Overlay Union, Q_v2(S_k), firma report RSI e gate
 SAST/DAST/Mutation.
 """

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Fail-closed 7-grid Test Impact Analysis (Grid TIA) engine and NVMe grid cap auditor.
 """Motore Grid TIA (Test Impact Analysis) fail-closed a 7 griglie + audit cap NVMe."""
 
 from __future__ import annotations
@@ -561,3 +562,11 @@ def audit_grid_caps(ws_root: Path, *, lane_id: Optional[str] = None) -> GridCapA
         unauthorized_test_files=tuple(unauthorized),
         violations=tuple(violations),
     )
+
+
+__all__ = [
+    "audit_grid_caps",
+    "load_grid_manifest",
+    "map_script_to_grid",
+    "select_grid_targets",
+]

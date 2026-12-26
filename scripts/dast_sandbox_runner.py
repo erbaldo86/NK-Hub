@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: DAST shadow sandbox runner CLI and lazy export facade for isolated staging verification.
 """
 Facciata DAST Shadow Sandbox Runner per NK Hub Generation 1.0.0-Generation.
 Modulo: dast_sandbox_runner.py.
@@ -177,6 +178,41 @@ def __getattr__(name: str) -> Any:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Interfaccia CLI per l'esecuzione isolata in Shadow Sandbox."""
     return importlib.import_module("_internal.dast_sandbox_runner").main(argv=argv)
+
+
+__all__ = [
+    "CREATE_SUSPENDED",
+    "CoverageTraceItem",
+    "DASTSandboxRunner",
+    "INVALID_HANDLE_VALUE",
+    "JOBOBJECT_BASIC_LIMIT_INFORMATION",
+    "JOBOBJECT_EXTENDED_LIMIT_INFORMATION",
+    "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+    "JobObjectExtendedLimitInformation",
+    "PROCESSENTRY32",
+    "PROCESS_QUERY_INFORMATION",
+    "PROCESS_SET_QUOTA",
+    "PROCESS_TERMINATE",
+    "PROCESS_VM_READ",
+    "SandboxConfig",
+    "SandboxTelemetryReport",
+    "ShadowSandbox",
+    "TH32CS_SNAPPROCESS",
+    "atomic_write_json",
+    "build_playwright_c6_launch_config",
+    "classify_poc_outcome",
+    "configure_playwright_c6_context",
+    "copy_script_package_context",
+    "is_loopback_pinned_url",
+    "main",
+    "prepare_staging_overlay",
+    "psutil",
+    "resolve_dast_report_path",
+    "run_playwright_c6_probe",
+    "run_staging_shadow_verification",
+    "verify_sandbox_holdouts",
+    "write_atomic_dast_report",
+]
 
 
 if __name__ == "__main__":

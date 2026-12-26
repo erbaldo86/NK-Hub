@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Win32 Two-Phase Commit transactional staging promotion and Commit Train CLI facade.
 """
 Motore transazionale Win32 Two-Phase Commit per NK Hub Generation 1.0.0-Generation.
 Garantisce mutua esclusione rientrante, integrita SHA-256, rollback pre-immagine e Commit Train.
@@ -544,6 +545,56 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _run_promote_cli(args)
     parser.print_help()
     return 0
+
+
+__all__ = [
+    "BatchJournalV2",
+    "ERROR_ACCESS_DENIED",
+    "ERROR_LOCK_VIOLATION",
+    "ERROR_SHARING_VIOLATION",
+    "FILE_ATTRIBUTE_REPARSE_POINT",
+    "IGNORED_STAGING_SUFFIXES",
+    "INFINITE",
+    "INVALID_FILE_ATTRIBUTES",
+    "INVALID_HANDLE_VALUE",
+    "IPCPointerReturn",
+    "MOVEFILE_COPY_ALLOWED",
+    "MOVEFILE_REPLACE_EXISTING",
+    "MOVEFILE_WRITE_THROUGH",
+    "PROTECTED_GOVERNANCE_DENYLIST",
+    "PROTECTED_GOVERNANCE_PREFIXES",
+    "RETRY_ATTEMPTS_IO",
+    "RETRY_DELAY_SEC_IO",
+    "TwoPhaseCommitEngine",
+    "TwoPhaseCommitError",
+    "TwoPhaseCommitPrepare",
+    "TwoPhaseCommitVerdict",
+    "WAIT_ABANDONED_0",
+    "WAIT_OBJECT_0",
+    "WAIT_TIMEOUT",
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "Win32NamedMutex",
+    "WriteAheadLogManager",
+    "authorize_governance_override",
+    "compute_crc32",
+    "compute_sha256",
+    "ensure_governance_hmac_key",
+    "get_mutex_name_for_path",
+    "get_repo_batch_mutex_name",
+    "is_protected_governance_path",
+    "main",
+    "mint_governance_token",
+    "promote_staging_to_production",
+    "quarantine_staging",
+    "record_governance_override_audit",
+    "record_session_anchor_commit",
+    "resolve_governance_hmac_key_path",
+    "validate_sandbox_report_not_dry_run",
+    "validate_staging_json_files",
+    "verify_governance_token",
+    "win32_atomic_replace",
+]
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Transcript discovery, JSONL record loader, event parser, and compliance analyzer.
 """Discovery, caricamento record, parser eventi e analisi compliance per nk_transcript_tools."""
 
 from __future__ import annotations

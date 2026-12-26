@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib anti-tamper hooks.json validator and external pre-swap canary helpers.
 """Validatore anti-tamper hooks.json (PreToolUse/PreInvocation/PostToolUse) per canary_preswap (pure
 stdlib -S).
 """
@@ -565,3 +566,6 @@ def _run_ext_tsc_smoke(resolved_root: Path, fmt_err_fn: Any) -> None:
                     f"External Tier-C Canary tsc --noEmit fallito "
                     f"(rc={proc.returncode}): {fmt_err_fn(proc)}"
                 )
+
+
+__all__: list[str] = []

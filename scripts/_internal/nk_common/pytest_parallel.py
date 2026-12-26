@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: File-level parallel pytest sharding on NVMe with JUnit XML timing and LPT partitioning.
 """Sharding parallelo file-level su NVMe, timing JUnit XML e partizionamento LPT."""
 
 from __future__ import annotations
@@ -578,3 +579,19 @@ def run_parallel_pytest_shards(
         "workers_used": workers_used,
         "junit_xml": junit_xml_path,
     }
+
+
+__all__ = [
+    "FailClosedNamedMutex",
+    "combine_worker_coverage",
+    "detect_async_pytest_needed",
+    "merge_junit_xml_files",
+    "partition_files_lpt",
+    "partition_targets_lpt",
+    "repo_path_hash12",
+    "resolve_coverage_source",
+    "resolve_worker_count",
+    "run_parallel_pytest_shards",
+    "should_use_parallel_shards",
+    "strip_junitxml_args",
+]

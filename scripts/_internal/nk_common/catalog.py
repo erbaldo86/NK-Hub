@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib O(1) catalog facade for manifest, DOM shards, routing, and AST exports.
 """Facciata stdlib O(1) per manifesto, shard DOM-00..DOM-06, routing e AST export resolver."""
 
 from __future__ import annotations

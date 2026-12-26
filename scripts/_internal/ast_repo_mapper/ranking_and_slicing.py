@@ -1,3 +1,4 @@
+# [ROLE]: Cross-module edge linking, Personalized PageRank, and STE100 repo-map renderer.
 """Linking cross-modulo, Personalized PageRank e rendering STE100 per AST Repo-Map."""
 
 from __future__ import annotations
@@ -596,3 +597,14 @@ def render_two_tier_map_impl(
         if final_tokens > hard_cap
         else (final_content, final_tokens)
     )
+
+
+__all__ = [
+    "PersonalizedPageRank",
+    "compact_sig_for_ste100_impl",
+    "link_cross_file_calls_impl",
+    "link_cross_module_edges_impl",
+    "render_expanded_module_impl",
+    "render_inline_compact_module_impl",
+    "render_two_tier_map_impl",
+]

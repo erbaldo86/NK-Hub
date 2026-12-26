@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib (-I -S) Dual-Track ADR chain verifier, invariant evaluator, and CLI facade.
 """
 Motore Dual-Track ADR + RSI pure-stdlib (-I -S) per NK Hub (Core ABI: 1.0.0-Generation).
 Modulo: scripts/adr_engine.py (Slim Facade lazy).
@@ -115,6 +116,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from _internal.adr_engine.cli import main as _main_impl
 
     return _main_impl(argv)
+
+
+__all__ = [
+    "GENESIS_SHA256",
+    "adr_epoch8",
+    "build_adr_entry_markdown",
+    "build_adr_passive_summary",
+    "compute_adr_event_sha256",
+    "evaluate_adr_invariants",
+    "format_clade_with_adr_epoch",
+    "main",
+    "parse_decisions_md",
+    "sanitize_adr_for_prompt",
+    "verify_append_only_transition",
+    "verify_decisions_chain",
+]
 
 
 if __name__ == "__main__":

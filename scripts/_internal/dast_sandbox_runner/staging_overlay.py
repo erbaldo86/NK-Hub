@@ -1,3 +1,4 @@
+# [ROLE]: Shadow Sandbox NVMe mirror, .staging/ overlay preparation, and FrontendShadowSandbox.
 """Preparazione Shadow Sandbox, mirroring NVMe, overlay .staging/ e Frontend Shadow Sandbox."""
 
 from __future__ import annotations
@@ -673,3 +674,18 @@ def run_fe_shadow_cli_command(
         else f"[FE-SHADOW] {payload['status']} | Exit: {rc}"
     )
     return rc
+
+
+__all__ = [
+    "FrontendShadowSandbox",
+    "allocate_dast_port",
+    "cleanup_nvme_staging_snapshot",
+    "detect_frontend_project",
+    "evaluate_frontend_test_suite",
+    "nvme_staging_snapshot_ctx",
+    "prepare_staging_overlay",
+    "remove_junction_safely",
+    "resolve_dast_lane_report_path",
+    "run_fe_shadow_cli_command",
+    "snapshot_overlay_staging_to_nvme",
+]

@@ -1,3 +1,4 @@
+# [ROLE]: Orthogonal review lenses, diff slicing/shuffling, and Adversarial Disprover panel.
 """Lenti ortogonali, diff slicing/shuffling deterministico e Adversarial Disprover (NK-Verify / TAS
 v7).
 """
@@ -625,3 +626,13 @@ def filter_and_score_findings(
         "audit_score_10": score_10,
         "verdict": verdict,
     }
+
+
+__all__ = [
+    "filter_and_score_findings",
+    "parse_memories_exclusions",
+    "prepare_disprover_prompt",
+    "prepare_lens_prompts",
+    "shuffle_diff_hunks",
+    "slice_unified_diff",
+]

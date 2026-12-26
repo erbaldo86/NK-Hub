@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Tensor-RSI 2D profiles, Delta_k/Q/Q_v2 fitness formulas, and lane/telemetry re-exports.
 """
 Profili Tensor-RSI 2D, formule Delta_k / Q / Q_v2, helper lane staging, bundle GT-14, HMAC report e
 mutex telemetria.
@@ -483,3 +484,36 @@ def compute_fitness(
 def verify_ste100_compliance(text: str, max_sentence_words: int = 25) -> Dict[str, Any]:
     """Verifica la conformita ASD-STE100 delegando al modulo SSOT nk_transcript_tools."""
     return get_ste100_validator()(text, max_sentence_words=max_sentence_words)
+
+
+__all__ = [
+    "FailClosedNamedMutex",
+    "RSIProfileConfig",
+    "RSIProfileRegistry",
+    "build_gt14_raw_bundle",
+    "build_lane_optional_kwargs",
+    "collect_lane_script_dirs",
+    "compute_candidate_sort_key",
+    "compute_delta",
+    "compute_fitness",
+    "compute_fitness_v2",
+    "extract_lane_id_from_path",
+    "instantiate_with_lane",
+    "is_active_staged_py",
+    "is_lane_container_entry",
+    "is_reparse_entry",
+    "load_indexer_cls_from_dirs",
+    "read_telemetry_lines_locked",
+    "repo_path_hash12",
+    "resolve_audit_staging_dir",
+    "resolve_gt14_bundle_path",
+    "resolve_staging_dir",
+    "resolve_staging_with_excl",
+    "telemetry_file_mutex",
+    "validate_lane_id",
+    "verify_external_report_hmac",
+    "verify_report_payload",
+    "verify_ste100_compliance",
+    "verify_telemetry_chain_locked",
+    "wrap_resolve_candidate",
+]

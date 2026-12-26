@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: HMAC-SHA256 signed orchestration tree state (R3_SWARM/R4_TEAMWORK) and lane guards.
 """
 Stato firmato HMAC-SHA256 dell'albero R3_SWARM/R4_TEAMWORK, TTL e helper pure-stdlib MCP/sovereign.
 """
@@ -561,3 +562,19 @@ def _verify_parent_brain_provenance(brain_root: Path, child_conv_id: str, parent
         )
         for ln in non_empty_lines
     )
+
+
+__all__ = [
+    "decrement_swarm_worker",
+    "get_active_execution_lane",
+    "get_fastguard_zone",
+    "is_orch_tree_expired",
+    "is_verified_teamwork_parent",
+    "is_z2_or_z3_active",
+    "is_z3_active",
+    "load_orch_tree_state",
+    "release_orch_tree_mode",
+    "try_acquire_orch_mode",
+    "try_bind_teamwork_child",
+    "update_orch_tree_state",
+]

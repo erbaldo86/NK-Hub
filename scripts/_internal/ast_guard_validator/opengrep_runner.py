@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Offline Opengrep scanner runner and shared AppSec environment sanitization helpers.
 """Runner offline opengrep e helper di sanitizzazione env condivisi per AppSec."""
 
 from __future__ import annotations
@@ -312,3 +313,8 @@ def run_opengrep_scan(
     return _opengrep_base_payload(
         "PASS", executed=True, passed=True, findings=all_findings, exit_code=last_rc
     )
+
+
+__all__ = [
+    "run_opengrep_scan",
+]

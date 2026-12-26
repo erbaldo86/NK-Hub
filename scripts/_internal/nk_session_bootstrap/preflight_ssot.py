@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Baseline alignment, .agents overlay collection, and SSOT governance parity checks.
 """Verifiche baseline, overlay .agents e parita SSOT per preflight unificato."""
 
 from __future__ import annotations
@@ -653,3 +654,20 @@ def format_human_readable(data: Dict[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+__all__ = [
+    "CORE_HUB_MODULES",
+    "DEFAULT_VERSION",
+    "OPTIONAL_APP_MODULES",
+    "STANDARD_MODULES_TO_PROBE",
+    "THIRD_PARTY_MODULES_TO_PROBE",
+    "check_baseline_alignment",
+    "check_module_availability",
+    "check_ssot_governance",
+    "collect_agents_overlay",
+    "format_human_readable",
+    "get_expected_skills_count",
+    "resolve_overlay_file",
+    "verify_baseline",
+]

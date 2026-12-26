@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Strict Pydantic v2 L0 contracts for 7-grid test manifests, catalog, and HANDOFF_V2.
 """Contratti L0 Pydantic v2 strict per Test Grid Manifest 7-Griglie, Catalogo SSOT e Handoff v2
 (1.0.0-Generation).
 """
@@ -437,3 +438,39 @@ def compute_envelope_sha256(data: Mapping[str, Any]) -> str:
         canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+__all__ = [
+    "ActiveContinuationPayloadV2",
+    "CANONICAL_GRID_IDS",
+    "ContractSpec",
+    "GovernorThresholds",
+    "GridCapAuditReport",
+    "GridIdLiteral",
+    "GridSelectionPlan",
+    "GridSpec",
+    "GridTierCaps",
+    "HandoffPayloadV2",
+    "ManifestCriticStateV1",
+    "ManifestPentadPathsV1",
+    "ManifestRSIStateV1",
+    "ManifestTopologyV1",
+    "NKHandoffEnvelopeV2",
+    "NKHandoffManifestV1",
+    "PassiveStandbyPayloadV2",
+    "PatchNotesHeadV2",
+    "RepoSnapshotV2",
+    "RequirementClauseV2",
+    "RunTierLiteral",
+    "SelectionModeLiteral",
+    "Sha256Hex",
+    "StagingEntryV2",
+    "StagingFileDiffV2",
+    "StrictCfg",
+    "StrictGridCfg",
+    "StrictTuple",
+    "TestGridManifestV1",
+    "TestTierLiteral",
+    "ZoneStateLiteral",
+    "compute_envelope_sha256",
+]

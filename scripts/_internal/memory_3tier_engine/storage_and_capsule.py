@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Cold gzip/SQLite FTS5 WAL archive, Tier1CoreMemory capsule, and shadow cache.
 """Archivio cold gzip/SQLite FTS5 WAL, Tier1CoreMemory, shadow cache e consolidamento."""
 
 from __future__ import annotations
@@ -678,3 +679,20 @@ def consolidate_episodes_impl(
         "remaining_count": total_remaining,
         "threshold": float(threshold),
     }
+
+
+__all__ = [
+    "Tier1CoreMemory",
+    "archive_to_tier3_impl",
+    "close_cold_fts_conn_ref",
+    "consolidate_episodes_impl",
+    "get_cached_cold_episodes_impl",
+    "init_cold_fts_schema_impl",
+    "load_tier2_raw_impl",
+    "read_cold_archive_impl",
+    "read_shadow_cache_impl",
+    "search_cold_fts5_impl",
+    "sync_cold_fts5_index_impl",
+    "sync_engine_tier1_capsule_impl",
+    "update_shadow_cache_impl",
+]

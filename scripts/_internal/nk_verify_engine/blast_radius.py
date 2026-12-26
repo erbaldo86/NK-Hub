@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Two-hop cross-file blast-radius analyzer and M3 risk scorer for NK-Verify v7.
 """Calcolo blast radius cross-file (2-hop) e rischio M3 per NK-Verify v7."""
 
 from __future__ import annotations
@@ -395,3 +396,8 @@ def compute_blast_radius(
         "truncated": truncated,
         "graph_engine": "symbol_extractor" if used_mapper else "ast_fallback",
     }
+
+
+__all__ = [
+    "compute_blast_radius",
+]

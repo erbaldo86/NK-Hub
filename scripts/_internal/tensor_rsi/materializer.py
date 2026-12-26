@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Tensor-RSI candidate isolation, lock-free NVMe eval, rollback commit, and ledger I/O.
 """
 Isolamento candidati in LOCALAPPDATA/nk_tensor, eval lock-free NVMe, materializzazione con rollback,
 mapping GATE_1..6 e ledger Tensor-RSI.
@@ -19,6 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, TypeVar, Union
 
+from _internal.healing_snapshot_rollback import HealingSnapshotManager
 from _internal.nk_common.io import (
     atomic_write_bytes,
     compute_staging_manifest_sha256 as _sm_compute_staging_manifest_sha256,
@@ -45,34 +47,28 @@ from _internal.tensor_rsi import (
     tensor_named_mutex,
     verify_slot_payload_integrity,  # noqa: F401
 )
+from _internal.tensor_rsi.materializer_gates import (  # noqa: F401
+    _DEFAULT_GATE_ORDER,
+    _is_g5_truth_ok,
+    _is_snapshot_measured,
+    _ordered_gate_names,
+    map_gates,
+)
 from _internal.tensor_rsi.schemas import (
-    GateNameLiteral,
-    GateStatusSummary,
     MetricSnapshot,
     ParetoDecisionResult,
     PolicyCell,
-    RSIReasoningFrame,
     TensorRSILedgerEntry,
     TensorRSIStateTicket,
-    load_tensor_v3_config,
     next_ledger_prev_hash,
     parse_verified_active_file,  # noqa: F401
     scan_cand_tree,
     validate_segment_id,
 )
-from _internal.healing_snapshot_rollback import HealingSnapshotManager
 
 T = TypeVar("T")
 _ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _IGNORED_STG_SUFFIXES = (".pyc", ".pyo", ".tmp", ".bak")
-_DEFAULT_GATE_ORDER: Tuple[GateNameLiteral, ...] = (
-    "GATE_1_SCOPE",
-    "GATE_2_CODE_GROUNDING",
-    "GATE_3_BRIEF_GROUNDING",
-    "GATE_4_PRESERVATION",
-    "GATE_5_TRUTH_DAST",
-    "GATE_6_RSI_CONVERGENCE",
-)
 _OPTIONAL_V4_LEDGER_KEYS: Tuple[str, ...] = (
     "mission_id",
     "wave_id",
@@ -490,81 +486,6 @@ def commit_accepted_candidate(
         )
 
 
-def _is_g5_truth_ok(snapshot: MetricSnapshot) -> bool:
-    return all(
-        (
-            snapshot.sast_critical == 0,
-            snapshot.dast_passed == 1,
-            snapshot.mock_count == 0,
-            snapshot.deception_gaming_count == 0,
-            snapshot.s_taint == 0,
-            snapshot.poc_confirmed_exploits == 0,
-            snapshot.f_holdout == 0,
-            snapshot.dry_run == 0,
-        )
-    )
-
-
-def _is_snapshot_measured(snapshot: MetricSnapshot) -> bool:
-    return (
-        snapshot.certification_tier != "UNMEASURED"
-        and not snapshot.unmeasured_reasons
-        and snapshot.dry_run == 0
-    )
-
-
-def _ordered_gate_names(
-    workspace_root: Optional[Union[str, Path]] = None,
-) -> Tuple[GateNameLiteral, ...]:
-    rules = load_tensor_v3_config(workspace_root).get("gate_rules", {})
-    valid = set(_DEFAULT_GATE_ORDER)
-    items = [
-        (int(v.get("order", 99)), k) for k, v in rules.items() if k in valid and isinstance(v, dict)
-    ]
-    if len(items) == len(_DEFAULT_GATE_ORDER):
-        return tuple(k for _, k in sorted(items))  # type: ignore[return-value]
-    return _DEFAULT_GATE_ORDER
-
-
-def map_gates(
-    snapshot: MetricSnapshot,
-    *,
-    reasoning_frame: Optional[RSIReasoningFrame] = None,
-    pareto: Optional[ParetoDecisionResult] = None,
-    conservation_ok: bool = True,
-    tier1_ok: bool = True,
-    ast_ok: Optional[bool] = None,
-    staging_confined: bool = True,
-    workspace_root: Optional[Union[str, Path]] = None,
-) -> GateStatusSummary:
-    """Valuta in ordine deterministico i 6 gate canonici restituendo GateStatusSummary."""
-    has_hyp = reasoning_frame is None or len(reasoning_frame.hypotheses) >= 2
-    g2_ast = snapshot.contract_violations == 0 if ast_ok is None else bool(ast_ok)
-    g6_ok = (
-        snapshot.g_hard == 1
-        and _is_snapshot_measured(snapshot)
-        and (pareto is None or pareto.accepted)
-    )
-    details: Dict[str, bool] = {
-        "GATE_1_SCOPE": snapshot.scope_creep == 0 and bool(staging_confined),
-        "GATE_2_CODE_GROUNDING": g2_ast and snapshot.hallucinated_refs == 0,
-        "GATE_3_BRIEF_GROUNDING": snapshot.contract_violations == 0 and has_hyp,
-        "GATE_4_PRESERVATION": bool(conservation_ok and tier1_ok),
-        "GATE_5_TRUTH_DAST": _is_g5_truth_ok(snapshot),
-        "GATE_6_RSI_CONVERGENCE": g6_ok,
-    }
-    order = _ordered_gate_names(workspace_root)
-    passed_gates = [g for g in order if details[g]]
-    failed_gates = [g for g in order if not details[g]]
-    last_gate: GateNameLiteral = failed_gates[0] if failed_gates else "ALL_PASSED"  # type: ignore[assignment]
-    return GateStatusSummary(
-        last_cold_review_gate=last_gate,
-        passed_gates=tuple(passed_gates),
-        failed_gates=tuple(failed_gates),
-        gate_details=details,
-    )
-
-
 def read_verified_active_session(
     root: Path,
     *,
@@ -734,3 +655,26 @@ def append_tensor_ledger_entry(
             fh.write(entry.model_dump_json(exclude_none=True) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+
+
+__all__ = [
+    "append_tensor_ledger_entry",
+    "assert_slot_owner_or_idle",
+    "claim_active_session_slot",
+    "close_active_session",
+    "collect_candidate_payloads",
+    "commit_accepted_candidate",
+    "compute_staging_manifest_sha256",
+    "ensure_tensor_hmac_key",
+    "map_gates",
+    "materialize_and_evaluate",
+    "parse_verified_active_file",
+    "read_tensor_ledger_entries",
+    "read_verified_active_session",
+    "resolve_active_slot_mutex_name",
+    "resolve_active_slot_path",
+    "resolve_candidate_dir",
+    "unlink_with_retry",
+    "verify_slot_payload_integrity",
+    "write_active_session",
+]

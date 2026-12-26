@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Handoff capsule generator, Template 11/12 compiler, HANDOFF_V2, and CLI facade.
 """
 Generatore della capsula di handoff, compilatore Template 11/12, HANDOFF_V2 e Registry O(1)
 per NK Hub Generation.
@@ -141,6 +142,51 @@ def __dir__() -> List[str]:
 def main(argv: Optional[List[str]] = None) -> int:
     """Punto di ingresso CLI delegato a _internal.nk_session_handoff.cli."""
     return importlib.import_module("_internal.nk_session_handoff.cli").main(argv)
+
+
+__all__ = [
+    "CRIT01_FORBIDDEN_TOOLS",
+    "DEFAULT_MILESTONE_ID",
+    "DOMAIN_TAXONOMY",
+    "FORBIDDEN_PHANTOM_MCP_TOOLS",
+    "HANDOFF_SCHEMA_VERSION",
+    "HANDOFF_V2_END_ACTIVE",
+    "HANDOFF_V2_END_PASSIVE",
+    "HANDOFF_V2_START_ACTIVE",
+    "HANDOFF_V2_START_PASSIVE",
+    "HANDOFF_VERSION",
+    "NATIVE_AGENT_DOMAIN_MAP",
+    "NKRegistryIndexer",
+    "VERSION",
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "Win32NamedMutex",
+    "build_handoff_manifest_v1",
+    "compile_envelope_v2_markdown",
+    "compile_template_11_prompt",
+    "compile_template_12_state_handoff",
+    "discover_ecosystem_repos",
+    "extract_patch_notes_head",
+    "extract_transcript_telemetry_v2",
+    "generate_active_context_view",
+    "lint_prompt_text",
+    "locate_transcript",
+    "main",
+    "persist_intent_brief",
+    "record_fsm_checkpoint",
+    "record_idle_checkpoint_anchor",
+    "record_wave_dispatch_anchor",
+    "resolve_baseline_verification_source",
+    "resolve_hub_and_project_roots",
+    "resolve_session_start_ns",
+    "resolve_session_tracking_dir",
+    "resume_from_anchor",
+    "scan_ecosystem_snapshots",
+    "select_auto_checkpoint_template",
+    "serialize_handoff_v2",
+    "subprocess",
+    "walk_staging_entries_recursive",
+]
 
 
 if __name__ == "__main__":

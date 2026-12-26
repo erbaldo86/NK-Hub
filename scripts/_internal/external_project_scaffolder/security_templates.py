@@ -1,3 +1,4 @@
+# [ROLE]: Opt-in zero-mock IDOR and access-guard scaffold templates for external app profiles.
 """Template opt-in IDOR & Access Guard zero-mock per app esterne (python, fullstack, node-ts)."""
 
 from __future__ import annotations

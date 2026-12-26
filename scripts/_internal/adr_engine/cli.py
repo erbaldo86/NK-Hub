@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib Dual-Track ADR Engine CLI with MADR-Lite entry validation.
 """CLI Dual-Track ADR Engine pure-stdlib (-I -S) con validazione MADR-Lite."""
 
 from __future__ import annotations
@@ -242,3 +243,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     payload, rc = _run_cli_main(args)
     print(json.dumps(payload, indent=(2 if args.json else None), ensure_ascii=False))
     return rc
+
+
+__all__ = [
+    "main",
+]

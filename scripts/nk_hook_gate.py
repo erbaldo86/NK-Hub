@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib HookGateV2 runtime gate CLI with inline fast-path and lazy facade loading.
 """Gate runtime leggero HookGateV2 pure-stdlib con lazy loading e zero crash cp1252. (@domain_id:
 DOM-01)
 """
@@ -524,6 +525,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if _is_browser_loopback_tokens(tokens):
             raise
         return _emit_internal_hook_error(tokens, exc)
+
+
+__all__ = [
+    "CommandContext",
+    "HALLUCINATED_SCRIPT_DENYLIST",
+    "build_ast_symtab",
+    "build_command_context",
+    "dispatch_hook_cli",
+    "evaluate_pre_tool_use",
+    "extract_python_inline_c_payloads",
+    "init_nk_facade",
+    "inspect_python_source_mutations",
+    "inspect_script_file_ast",
+    "main",
+    "pre_command_gate",
+]
 
 
 if __name__ == "__main__":

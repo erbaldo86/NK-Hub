@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Isolated python -I -S pre-swap/post-swap canaries, JSON validation, and cleanup.
 """Canary Pre-Swap/Post-Swap python -I -S, validazione JSON staging, cleanup e purge bytecode."""
 
 from __future__ import annotations
@@ -576,3 +577,13 @@ def run_code_shape_preswap_ratchet(
     if not ratchet.get("ok"):
         summary = _format_code_shape_regressions(ratchet.get("regressions") or ())
         raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_REGRESSION: {summary}")
+
+
+__all__ = [
+    "run_code_shape_preswap_ratchet",
+    "run_external_tier_c_preswap_canary",
+    "run_golden_core_preswap_canary",
+    "run_hook_preswap_canary",
+    "run_post_swap_live_canary",
+    "validate_staging_json_files",
+]

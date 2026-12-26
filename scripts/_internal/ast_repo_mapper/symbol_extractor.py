@@ -1,3 +1,4 @@
+# [ROLE]: Resilient Python AST symbol extractor and polyglot frontend extractor facade.
 """Estrattore AST Python (SymbolExtractor) ed estrattore poliglotta JS/TS/CSS/HTML."""
 
 from __future__ import annotations
@@ -460,3 +461,10 @@ class ResilientParser:
                 except (SyntaxError, ValueError, IndexError, TypeError):
                     pass
         return stubs
+
+
+__all__ = [
+    "PolyglotExtractor",
+    "ResilientParser",
+    "SymbolExtractor",
+]

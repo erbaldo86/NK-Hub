@@ -1,3 +1,4 @@
+# [ROLE]: SHA-256 handoff integrity contract, audit report renderer, and atomic bundle writer.
 """
 Contratto di integrita SHA-256, report in italiano semplice e scrittura atomica bundle (NK-Verify /
 TAS v7).
@@ -462,3 +463,14 @@ def write_audit_bundle(
         "payload_sha256": handoff["payload_sha256"],
         "handoff": handoff,
     }
+
+
+__all__ = [
+    "build_fix_handoff",
+    "compute_handoff_sha256",
+    "is_valid_audit_artifact_path",
+    "render_audit_report_md",
+    "verify_handoff_sha256",
+    "wrap_untrusted_data",
+    "write_audit_bundle",
+]

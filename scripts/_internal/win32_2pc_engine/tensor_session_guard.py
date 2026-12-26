@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Active Tensor-RSI session guards, empty-dir pruning, Git sync, and post-commit.
 """
 Guardia sessioni Tensor-RSI attive, pruning directory vuote, Git sync e consolidamento post-commit.
 Modulo: scripts/_internal/win32_2pc_engine/tensor_session_guard.py.
@@ -656,3 +657,18 @@ def _roll_forward_committed_batch(
     else:
         close_active_tensor_session_post_commit(Path(root).resolve(), lane_id=norm_lane)
     _cleanup_roll_forward_staging(meta, root)
+
+
+__all__ = [
+    "assert_no_active_tensor_session_for_quarantine",
+    "build_namespaced_stash_ref",
+    "close_active_tensor_session_post_commit",
+    "compute_staging_manifest_sha256",
+    "consolidate_post_commit",
+    "materialize_changelog_fragments",
+    "resolve_slot_mutex_for_2pc",
+    "resolve_slot_path_for_2pc",
+    "run_git_sync",
+    "verify_active_tensor_session",
+    "verify_staged_payloads_tensor_session",
+]

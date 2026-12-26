@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Read-only diagnostics and optional fail-closed installer for AppSec scanner tools.
 """
 Diagnostica RO e installazione guidata opzionale (fail-closed) per scanner AppSec NK Hub.
 Modulo: scripts/nk_appsec_doctor.py.
@@ -600,6 +601,15 @@ def main(
     if args.strict and not report["passed"]:
         return 1
     return 0
+
+
+__all__ = [
+    "check_appsec_environment",
+    "format_doctor_table",
+    "install_appsec_tools",
+    "main",
+    "reconfigure_streams",
+]
 
 
 if __name__ == "__main__":

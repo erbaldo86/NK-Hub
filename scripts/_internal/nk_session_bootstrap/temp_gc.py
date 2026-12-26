@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Work-conserving, reparse-safe GC for stale %TEMP% artifacts and .staging/lanes.
 """Bonifica GC work-conserving e reparse-safe per artefatti %TEMP% e .staging/lanes."""
 
 from __future__ import annotations
@@ -41,11 +42,11 @@ from _internal.nk_session_bootstrap.temp_gc_ops import (
     _collect_sub_orphan_cands,
     _compute_deadline,
     _eligible_flat_file_path,
-    _eligible_wal_bucket_path,
+    _eligible_wal_bucket_path,  # noqa: F401
     _extract_nonneg_int,
     _filter_remaining_top_queues,
     _is_dir_eligible_for_gc,
-    _is_orphan_wal_file_safe_to_gc,
+    _is_orphan_wal_file_safe_to_gc,  # noqa: F401
     _mark_trunc,
     _read_periodic_stamp_data,
     _read_periodic_stamp_elapsed,
@@ -57,9 +58,13 @@ from _internal.nk_session_bootstrap.temp_gc_ops import (
     is_periodic_temp_gc_due,  # noqa: F401
 )
 from _internal.nk_session_bootstrap.wal_hygiene import (
-    is_wal_filename,
+    is_wal_filename,  # noqa: F401
     safe_remove_dir,
     safe_remove_file,
+)
+from _internal.nk_session_bootstrap.temp_gc_wal import (
+    gc_stale_temp_wal_buckets as _gc_stale_temp_wal_buckets,
+    try_gc_single_wal_bucket as _try_gc_single_wal_bucket,  # noqa: F401
 )
 
 _ORIG_TEMPFILE = tempfile
@@ -206,54 +211,6 @@ def _gc_dir_prefixes(
                 if res is None:
                     break
                 if res:
-                    removed.append(e.name)
-    except OSError:
-        return removed
-    return removed
-
-
-def _try_gc_single_wal_bucket(dp: Path, cutoff_ts: float, *, dry_run: bool = False) -> bool:
-    try:
-        with os.scandir(dp) as it:
-            entries = list(it)
-    except OSError:
-        return False
-    if not entries:
-        return _gc_single_prefix_dir(dp, 0.0, cutoff_ts, True, dry_run=dry_run)
-    eligible = all(
-        e.is_file(follow_symlinks=False)
-        and is_wal_filename(e.name)
-        and _is_orphan_wal_file_safe_to_gc(Path(e.path), cutoff_ts)
-        for e in entries
-    )
-    return (True if dry_run else safe_remove_dir(dp)) if eligible else False
-
-
-def _gc_stale_temp_wal_buckets(
-    tmp_root: Path,
-    cutoff_ts: float,
-    protected: Set[str],
-    max_items: int,
-    deadline: Optional[float] = None,
-    trunc_acc: Optional[List[int]] = None,
-    dry_run: bool = False,
-) -> List[str]:
-    wal_base = tmp_root / "nk_2pc_wal"
-    if not wal_base.is_dir() or is_reparse_entry(wal_base):
-        return []
-    removed: List[str] = []
-    try:
-        with os.scandir(wal_base) as it:
-            for e in it:
-                if _budget_exhausted(0, None, deadline):
-                    _mark_trunc(trunc_acc)
-                    break
-                if (dp := _eligible_wal_bucket_path(e, protected, cutoff_ts)) is None:
-                    continue
-                if len(removed) >= max_items:
-                    _mark_trunc(trunc_acc)
-                    break
-                if _try_gc_single_wal_bucket(dp, cutoff_ts, dry_run=dry_run):
                     removed.append(e.name)
     except OSError:
         return removed
@@ -744,3 +701,11 @@ def gc_stale_temp_artifacts(
     if lanes_skipped:
         res["lanes_gc_skipped"] = lanes_skipped
     return res
+
+
+__all__ = [
+    "gc_stale_temp_artifacts",
+    "has_only_empty_or_sentinel_tree",
+    "is_periodic_temp_gc_due",
+    "maybe_run_periodic_temp_gc",
+]

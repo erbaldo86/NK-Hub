@@ -1,3 +1,4 @@
+# [ROLE]: Atomic JSON/stdin I/O, Win32 PeekNamedPipe deadline reader, and stop-evidence IO.
 """
 I/O stdin/JSON atomico, PeekNamedPipe deadline 50ms (EX-14), fast-path e helper CLI stop-evidence.
 """
@@ -469,3 +470,6 @@ def _log_shadow_decision(conv_id: str, subcommand: str, event: str, res: Dict[st
     }
     with open(shadow_file, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=True) + "\n")
+
+
+__all__: list[str] = []

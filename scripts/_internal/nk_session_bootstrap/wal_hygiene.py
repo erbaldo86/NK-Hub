@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Canonical 2PC mutex, stale WAL purge/quarantine, and SSOT anchor re-export.
 """Gestione mutex canonico 2PC, bonifica/quarantena WAL e integrita session_anchor.jsonl."""
 
 from __future__ import annotations
@@ -14,15 +15,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..nk_common import nvme_storage_guards as _nk_mutex
-from ..nk_common.io import atomic_write_text, is_reparse_entry, is_reparse_stat
+from ..nk_common.io import atomic_write_text, is_reparse_entry, is_reparse_stat  # noqa: F401
 from ..nk_common.nvme_base_cache import safe_rmtree
 from ..nk_common.nvme_storage_guards import (
     FailClosedNamedMutex,
-    get_named_mutex_name,
+    get_named_mutex_name,  # noqa: F401
     get_repo_batch_mutex_name,
 )
 from ..nk_common.transcript_guards import wal_bucket_hash
 from . import constants as _consts
+from .ssot_anchor import (
+    _validate_anchor_jsonl,  # noqa: F401
+    _write_anchor_atomic,  # noqa: F401
+    check_ssot_anchor,
+)
 
 _WAL_JSON_EXC = (OSError, json.JSONDecodeError, ValueError, TypeError)
 _MAX_TEMP_WAL_BUCKETS_SCAN: int = 256
@@ -661,73 +667,19 @@ def check_and_purge_stale_wals(
     }
 
 
-def _write_anchor_atomic(anchor_path: Path, text: str, workspace_root: Path) -> None:
-    h_mtx = get_named_mutex_name(workspace_root.resolve(), "Global\\NK_HandoffState", chars=16)
-    f_mtx = get_named_mutex_name(anchor_path.resolve(), "Global\\NK_FileLock", chars=64)
-    with FailClosedNamedMutex(h_mtx, wait_ms=2000), FailClosedNamedMutex(f_mtx, wait_ms=2000):
-        ok, err = atomic_write_text(anchor_path, text)
-        if not ok:
-            raise OSError(err or f"Atomic write failed for {anchor_path}")
-
-
-def _validate_anchor_jsonl(checker: Any, auto_fix: bool) -> Tuple[bool, List[str]]:
-    valid: List[str] = []
-    seen: Set[str] = set()
-    had_invalid = False
-    try:
-        lines = checker.anchor_file.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError) as exc:
-        return False, [f"Error reading session_anchor.jsonl: {exc}"]
-    for line in lines:
-        s = line.strip()
-        if not s or s in seen:
-            had_invalid = True
-            continue
-        try:
-            json.loads(s)
-            seen.add(s)
-            valid.append(s)
-        except json.JSONDecodeError:
-            had_invalid = True
-    if not had_invalid:
-        return True, []
-    if auto_fix and valid:
-        _write_anchor_atomic(checker.anchor_file, "\n".join(valid) + "\n", checker.workspace_root)
-        return True, ["Sanitized session_anchor.jsonl."]
-    msg = (
-        "session_anchor.jsonl contains corrupted JSONL."
-        if not valid
-        else "session_anchor.jsonl contains corrupted or duplicate JSONL entries."
-    )
-    return False, [msg]
-
-
-def check_ssot_anchor(checker: Any, auto_fix: bool) -> Dict[str, Any]:
-    """Verifica esistenza e validita JSONL di session_anchor.jsonl."""
-    passed, details = True, []
-    if not checker.anchor_file.exists():
-        if auto_fix:
-            checker.anchor_file.parent.mkdir(parents=True, exist_ok=True)
-            entry = {
-                "event": "PREFLIGHT_HEALTH_CHECK_INITIALIZED",
-                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "status": "INITIALIZED",
-            }
-            _write_anchor_atomic(
-                checker.anchor_file, json.dumps(entry) + "\n", checker.workspace_root
-            )
-            details.append("Created canonical session_anchor.jsonl.")
-        else:
-            passed, details = False, ["Canonical session_anchor.jsonl is missing."]
-    else:
-        passed, d_lines = _validate_anchor_jsonl(checker, auto_fix)
-        details.extend(d_lines)
-    rogue = checker.workspace_root / "session_anchor.jsonl"
-    if rogue.exists():
-        if auto_fix:
-            safe_remove_file(rogue)
-            details.append("Removed duplicate session_anchor.jsonl from workspace root.")
-        else:
-            passed = False
-            details.append("Rogue session_anchor.jsonl found in workspace root.")
-    return {"passed": passed, "canonical_path": str(checker.anchor_file), "details": details}
+__all__ = [
+    "canonical_wal_directories",
+    "check_and_purge_stale_wals",
+    "check_ssot_anchor",
+    "has_actionable_wal_entries",
+    "inspect_wal_state",
+    "is_committed_wal",
+    "is_wal_filename",
+    "purge_stale_wal_files",
+    "quarantine_corrupted_wal",
+    "release_2pc_mutex",
+    "safe_remove_dir",
+    "safe_remove_file",
+    "scan_workspace_once",
+    "try_acquire_2pc_mutex_nonblocking",
+]

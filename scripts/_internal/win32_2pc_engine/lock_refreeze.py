@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pre-swap oracle lock verification, O(|batch|) atomic refreeze, and NVMe snapshots.
 """Verifica pre-swap, refreeze atomico O(|batch|) dei lock non-holdout e snapshot NVMe."""
 
 from __future__ import annotations
@@ -616,3 +617,22 @@ def restore_durable_rollback_snapshot(
     return _restore_durable_rollback_snapshot_with_cb(
         root, batch_id, BatchJournalV2.rollback_from_manifest, key_path=key_path
     )
+
+
+__all__ = [
+    "REFREEZABLE_LOCKS",
+    "TwoPhaseCommitError",
+    "acquire_impacted_oracle_mutexes",
+    "acquire_sorted_oracle_mutexes",
+    "assert_refreeze_authorized",
+    "compute_crc32",
+    "compute_sha256",
+    "is_explicitly_promoted_lock_coherent",
+    "is_protected_governance_path",
+    "list_rollback_snapshots",
+    "prepare_refrozen_lock_payloads",
+    "refreeze_impacted_locks_atomic",
+    "restore_durable_rollback_snapshot",
+    "save_durable_rollback_snapshot",
+    "verify_impacted_locks_pre_swap",
+]

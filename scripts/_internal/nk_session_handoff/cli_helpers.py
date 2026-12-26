@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Handoff CLI helpers, checkpoint persistence, serializer, and active_context view.
 """Helper CLI, parser argparse, persistenza checkpoint, compact-checkpoint, serialize e vista
 active_context.
 """
@@ -547,3 +548,19 @@ def _persist_auto_checkpoint_locked(
     }
     print(json.dumps(cp_receipt, indent=2, ensure_ascii=False))
     return 0 if cp_receipt["passed"] else 1
+
+
+__all__ = [
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "generate_active_context_view",
+    "is_reparse_entry",
+    "iter_hooks_temp_dir_candidates",
+    "locate_transcript",
+    "persist_intent_brief",
+    "prune_session_tracking_dirs",
+    "record_wave_dispatch_from_raw",
+    "redact_pii_deterministic",
+    "select_auto_checkpoint_template",
+    "serialize_handoff_v2",
+]

@@ -1,3 +1,4 @@
+# [ROLE]: Primary PreToolUse security anchor (_handle_write_gate) for EX-06 and write guards.
 """Ancora di sicurezza primaria _handle_write_gate per PreToolUse (EX-06, %TEMP% git, target
 non-redirezione).
 """
@@ -644,3 +645,11 @@ def evaluate_pre_tool_use(
     eff_root = _RuntimePath(project_root) if project_root is not None else _RuntimePath.cwd()
     res = _handle_write_gate(payload, eff_root, strict_external, "", "", "", conv_id=conv_id)
     return res if "decision" in res else {"decision": "allow"}
+
+
+__all__ = [
+    "check_readonly_tool_confidentiality",
+    "evaluate_pre_tool_use",
+    "is_nk_hooks_write_target",
+    "is_out_of_workspace_write_denied",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic resolution of workspace, scripts, staging lanes, NK Proget, and UTF-8 stdio.
 """Risoluzione deterministica di scripts/, workspace root, NK Proget, UTF-8 e lane paths."""
 
 from __future__ import annotations
@@ -611,3 +612,38 @@ def is_valid_owner_cid(cid: Optional[str]) -> bool:
         return False
     low = clean.lower()
     return low not in ("auto", "default") and not low.startswith("default_")
+
+
+__all__ = [
+    "LANE_ID_RE",
+    "RESERVED_LANE_IDS",
+    "assert_safe_staging_ancestors",
+    "cmd_mentions_external_project",
+    "cmd_mentions_nk_proget_locale",
+    "cmd_mentions_nk_proget_online",
+    "extract_lane_id_from_path",
+    "extract_lane_plan_id_from_rel_parts",
+    "get_hooks_temp_dir_common",
+    "is_external_projects_staging_path",
+    "is_lane_container_entry",
+    "is_nk_proget_locale_path",
+    "is_nk_proget_online_path",
+    "is_skipped_lane_root_entry",
+    "is_unsafe_lane_staged_token",
+    "is_valid_lane_plan_rel_parts",
+    "is_valid_lane_subpath_no_reparse",
+    "is_valid_owner_cid",
+    "iter_hooks_temp_dir_candidates",
+    "normalize_rel_path",
+    "normalize_rel_posix",
+    "paths_overlap",
+    "reconfigure_streams",
+    "resolve_external_project_root",
+    "resolve_nk_proget_roots",
+    "resolve_scripts_dir",
+    "resolve_staging_dir",
+    "resolve_workspace_root",
+    "strip_rel_dot_prefix",
+    "strip_staging_rel_parts",
+    "validate_lane_id",
+]

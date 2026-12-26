@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Quality Baseline Manager CLI (check, update, recalibrate, duration-ceiling flags).
 """
 Interfaccia CLI del Quality Baseline Manager (check, update, recalibrate, --duration-ceiling-s).
 """
@@ -399,3 +400,8 @@ def main() -> int:
         res["ratchet_reason"] = str(args.reason).strip()
     print(json.dumps(res, indent=2, allow_nan=False))
     return 1 if (res.get("verdict") == "FAIL" or res.get("status") in ("ERROR", "REJECTED")) else 0
+
+
+__all__ = [
+    "main",
+]

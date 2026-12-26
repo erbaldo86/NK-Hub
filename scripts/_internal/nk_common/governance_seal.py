@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib SSOT for gov-manifest-v2, off-repo EX-06 gov-seal-v1, and TCB allowlist.
 """SSOT pure-stdlib per manifest gov-manifest-v2, sigillo off-repo EX-06 gov-seal-v1 e sibling TCB
 allowlist.
 """
@@ -515,3 +516,31 @@ def cleanup_governance_seal_backup(backup_state: Optional[Mapping[str, Any]]) ->
     bak_p = Path(str(backup_state["bak_path"]))
     if bak_p.is_file() and not is_reparse_entry(bak_p):
         bak_p.unlink(missing_ok=True)
+
+
+__all__ = [
+    "FORBIDDEN_INLINE_HMAC_KEYS",
+    "GOV_LOCK_EXTRA_REPO_FILES",
+    "GOV_LOCK_KEY_MUTEX",
+    "GOV_MANIFEST_SCHEMA_VERSION",
+    "GOV_SEAL_HMAC_DOMAIN",
+    "GOV_SEAL_MUTEX_PREFIX",
+    "GOV_SEAL_SCHEMA_VERSION",
+    "backup_governance_seal",
+    "build_governance_manifest_dict",
+    "cleanup_governance_seal_backup",
+    "collect_extra_governance_tcb_hashes",
+    "compute_governance_seal_hmac",
+    "ensure_governance_lock_hmac_key",
+    "has_forbidden_inline_hmac",
+    "is_extra_governance_tcb_rel",
+    "load_verified_governance_lock_files",
+    "requires_governance_hmac",
+    "resolve_ex06_hub_root",
+    "resolve_governance_hmac_key_path",
+    "resolve_governance_seal_path",
+    "resolve_temp_only_env_override",
+    "restore_governance_seal_backup",
+    "verify_governance_lock_seal",
+    "write_governance_lock_seal",
+]

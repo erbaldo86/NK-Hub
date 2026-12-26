@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Fail-closed HMAC session state and PreToolUse gates for sandbox browser loopback.
 """
 Stato HMAC fail-closed per sessioni browser loopback sandbox e validazione URL/porte (-S safe).
 """
@@ -520,3 +521,17 @@ def handle_browser_loopback_cli(
         }
     )
     return 2
+
+
+__all__ = [
+    "BROWSER_LOOPBACK_TTL_SEC",
+    "FORBIDDEN_LOOPBACK_PORTS",
+    "check_browser_mcp_gate",
+    "check_browser_tool_gate",
+    "grant_browser_loopback_session",
+    "handle_browser_loopback_cli",
+    "is_allowed_loopback_url",
+    "load_browser_loopback_session",
+    "revoke_browser_loopback_session",
+    "validate_loopback_url",
+]

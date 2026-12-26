@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Transcript TV-03/TV-08 guards, compaction/subagent probes, and GT-14 two-tier envelope.
 """Guardie TV-03/TV-08 transcript, utility I/O transcript e Two-Tier GT-14 Envelope."""
 
 from __future__ import annotations
@@ -676,3 +677,32 @@ def write_gt14_two_tier_envelope(
         "exec_digest_path": str(digest_path),
         "evidence_pack_bytes": _pack_utf8_len(pack),
     }
+
+
+__all__ = [
+    "DEFAULT_GT14_MAX_TOKENS",
+    "DEFAULT_GT14_PACK_MAX_BYTES",
+    "SPOOF_ROLES",
+    "SPOOF_SOURCES",
+    "SPOOF_TYPES",
+    "build_gt14_evidence_pack",
+    "build_gt14_exec_digest",
+    "default_gt14_diagnostics_dir",
+    "default_gt14_pointer_uri",
+    "estimate_compact_tokens",
+    "estimate_tokens",
+    "extract_actual_tokens_from_record",
+    "extract_last_user_input",
+    "extract_verified_parent_sender_cid",
+    "has_compaction_candidate_bytes",
+    "is_logical_step_record",
+    "is_subagent_head_bytes",
+    "is_subagent_transcript_head",
+    "is_verified_compaction",
+    "normalize_prompt_for_hash",
+    "read_transcript_tail_bytes",
+    "strip_antigravity_envelope",
+    "valid_token_int",
+    "wal_bucket_hash",
+    "write_gt14_two_tier_envelope",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Anti-Goodhart AST analyzer for test helpers, packed asserts, and transitive mocks.
 """Analizzatore AST Anti-Goodhart per helper di test, packed asserts e patch/mock transitivi."""
 
 from __future__ import annotations
@@ -514,3 +515,15 @@ def collect_anti_goodhart_violations(
         for rule_id, line_no, msg in find_test_assert_issues(fn_node, True):
             viols.append(_make_viol(rule_id, rel_path, sym, int(line_no), "MEDIUM", msg))
     return viols
+
+
+__all__ = [
+    "collect_anti_goodhart_violations",
+    "collect_mock_import_aliases",
+    "count_transitive_patch_ops",
+    "find_forbidden_constructs",
+    "is_private_helper_fn",
+    "is_pytest_fixture",
+    "match_spec_mock_name",
+    "match_spec_mock_name_aliased",
+]

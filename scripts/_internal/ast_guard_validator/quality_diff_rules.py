@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-AST quality-diff rules for Anti-Megatest, host coupling, and test suites.
 """Regole pure AST per test tautologici, Anti-Megatest Grid-7, nesting e host-coupling."""
 
 from __future__ import annotations
@@ -514,3 +515,17 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__all__ = [
+    "QualityDiffViolation",
+    "check_test_file_anti_megatest",
+    "compute_cyclomatic_complexity",
+    "compute_max_nesting",
+    "extract_function_metrics",
+    "find_host_coupling_violations",
+    "find_silent_except_handlers",
+    "find_test_assert_issues",
+    "is_canonical_grid_test_path",
+    "is_test_suite_file",
+]

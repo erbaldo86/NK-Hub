@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Domain taxonomy SSOT constants, YAML/AST metadata parsers, and shard helpers.
 """Tassonomia domini, costanti SSOT, parser YAML/AST e compattazione shard DOM-00..06."""
 
 from __future__ import annotations
@@ -688,3 +689,22 @@ def resolve_skill_native_subagent_impl(
         "DOM-04": "NK-RSI-Auditor",
         "DOM-05": "NK-Scribe-Agent",
     }.get(dom_id, "NK-Builder-Agent")
+
+
+__all__ = [
+    "CRIT01_FORBIDDEN_TOOLS",
+    "DOMAIN_TAXONOMY",
+    "FORBIDDEN_PHANTOM_MCP_TOOLS",
+    "MANIFEST_MAX_BYTES",
+    "NATIVE_AGENT_DOMAIN_MAP",
+    "SHARD_MAX_BYTES",
+    "SKILL_PRIMARY_SCRIPTS",
+    "VERSION",
+    "build_shards_and_slim_manifest",
+    "collect_internal_integrity_index",
+    "extract_script_metadata_impl",
+    "parse_native_agent_metadata_impl",
+    "parse_skill_metadata_impl",
+    "resolve_host_global_config_dir",
+    "resolve_skill_native_subagent_impl",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Fail-closed loopback URL parser and builder for Language Server anti-SSRF protection.
 """Parser fail-closed per URL loopback Language Server (anti-SSRF e anti-userinfo)."""
 
 from __future__ import annotations
@@ -43,3 +44,9 @@ def build_loopback_ls_base_url(raw: str) -> str:
     """Restituisce l'URL base canonico http(s)://host:port verificato loopback."""
     scheme, host_fmt, port = parse_loopback_ls_url(raw)
     return f"{scheme}://{host_fmt}:{port}"
+
+
+__all__ = [
+    "build_loopback_ls_base_url",
+    "parse_loopback_ls_url",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Isolated executable-proof sandbox runner and M5 prover summarizer for NK-Verify v7.
 """Sandbox isolata per la prova eseguibile (M5 executable_proof_rate) di NK-Verify v7.
 
 Modulo: scripts/_internal/nk_verify_engine/prover_sandbox.py
@@ -380,3 +381,9 @@ def summarize_prover_results(results: Sequence[Mapping[str, Any]]) -> Dict[str, 
         "total_attempted": total,
         "counts": counts,
     }
+
+
+__all__ = [
+    "execute_repro_test_in_sandbox",
+    "summarize_prover_results",
+]

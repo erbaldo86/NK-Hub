@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic read-only intake traceability and overlay monkeypatch-density auditor.
 """Audit deterministico RO per tracciabilita intake (@pytest.mark.nk_trace / // @nk-trace) e
 monkeypatch density.
 """

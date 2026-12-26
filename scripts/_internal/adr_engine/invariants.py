@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib zero-exec evaluator for the 8 ADR architectural invariants.
 """Valutatore 8 invarianti zero-exec ADR (pure stdlib -I -S)."""
 
 from __future__ import annotations
@@ -521,3 +522,8 @@ def __getattr__(name: str) -> Any:
 
         return getattr(_cli, name)
     raise AttributeError(name)
+
+
+__all__ = [
+    "evaluate_adr_invariants",
+]

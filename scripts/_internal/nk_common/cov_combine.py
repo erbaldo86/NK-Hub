@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Parallel NVMe worker coverage combiner, pre-parser, and compact JSON report emitter.
 """Analisi coverage parallela per worker NVMe ed emissione report JSON compatto."""
 
 from __future__ import annotations
@@ -555,3 +556,11 @@ def fast_combine_worker_coverage(
     finally:
         close_coverage_preparse(preparsed)
         _close_cov_handles(cov)
+
+
+__all__ = [
+    "close_coverage_preparse",
+    "fast_combine_worker_coverage",
+    "resolve_coverage_source",
+    "start_coverage_preparse",
+]

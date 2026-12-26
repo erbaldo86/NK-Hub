@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Live pytest metric measurement (tas_ssot_io SSOT) and NVMe branch-coverage runner.
 """Misurazione metriche Pytest reali (parser SSOT tas_ssot_io) e copertura branch NVMe."""
 
 from __future__ import annotations
@@ -572,3 +573,8 @@ def measure_live_pytest_metrics(
     )
     _write_qbm_cached_metrics(ws_root, cache_key, stg_sha, norm_lane, rc, result, no_cache)
     return result
+
+
+__all__ = [
+    "measure_live_pytest_metrics",
+]

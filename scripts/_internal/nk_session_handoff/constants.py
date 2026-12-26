@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Session handoff constants, tracking-path helpers, and Template 11/12/v2 compilers.
 """Costanti, helper base di sessione e compilatore Template 11/12/HANDOFF_V2."""
 
 from __future__ import annotations
@@ -637,3 +638,16 @@ def compile_envelope_v2_markdown(
         f"{start_tag}\n# [NK-HANDOFF-V2] Mode: {mode}\n"
         f"{fence}json\n{json_text}\n{fence}\n{end_tag}\n"
     )
+
+
+__all__ = [
+    "DEFAULT_MILESTONE_ID",
+    "HANDOFF_SCHEMA_VERSION",
+    "HANDOFF_VERSION",
+    "VERSION",
+    "compile_envelope_v2_markdown",
+    "compile_template_11_prompt",
+    "compile_template_12_state_handoff",
+    "persist_intent_brief",
+    "resolve_session_tracking_dir",
+]

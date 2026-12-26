@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Multi-repo ecosystem scanner, fail-closed .staging/ ownership, and PATCH_NOTES reader.
 """Scanner multi-repo dell'ecosistema, ownership .staging/ fail-closed e PATCH_NOTES head."""
 
 from __future__ import annotations
@@ -654,3 +655,19 @@ def build_staging_diffs_for_continuation(
                 }
             )
     return diffs, total_red
+
+
+__all__ = [
+    "build_staging_diffs_for_continuation",
+    "classify_lane_staging_rel",
+    "discover_ecosystem_repos",
+    "extract_patch_notes_head",
+    "is_nk_proget_locale_path",
+    "is_nk_proget_online_path",
+    "resolve_hub_and_project_roots",
+    "resolve_lane_prod_counterpart",
+    "resolve_nk_proget_roots",
+    "resolve_session_start_ns",
+    "scan_ecosystem_snapshots",
+    "walk_staging_entries_recursive",
+]

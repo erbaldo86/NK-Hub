@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Overlay SAST/Mojibake/JSON/Mock/Taint scanner, Markdown doc audit, and TAS grounding.
 """Scansione SAST/Mojibake/JSON/Mock/Taint in Overlay, audit Markdown, grounding TAS e CoVe."""
 
 from __future__ import annotations
@@ -462,3 +463,15 @@ def audit_tas_reports_impl(
         "hallucinated_refs": hallucinated_refs_count,
         "details": tas_grounding_reports,
     }
+
+
+__all__ = [
+    "audit_markdown_doc_references",
+    "audit_tas_reports_impl",
+    "extract_cove_args_tail",
+    "extract_script_supported_flags_impl",
+    "resolve_staging_dir",
+    "scan_sast_and_mojibake_impl",
+    "scan_staging_ast_mock_and_taint_ext",
+    "verify_cli_flags_cove_impl",
+]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Reentrant RAII Win32NamedMutex with POSIX flock fallback for atomic 2PC locking.
 """Gestore RAII rientrante Win32NamedMutex con fallback POSIX flock."""
 
 from __future__ import annotations
@@ -255,3 +256,13 @@ class Win32NamedMutex:
         if k32 is not None and self.handle and self.handle != _consts.INVALID_HANDLE_VALUE:
             k32.CloseHandle(self.handle)
             self.handle = None
+
+
+__all__ = [
+    "Win32LockError",
+    "Win32LockTimeoutError",
+    "Win32NamedMutex",
+    "compute_sha256",
+    "get_mutex_name_for_path",
+    "load_ipc_contract_classes_for_dir",
+]

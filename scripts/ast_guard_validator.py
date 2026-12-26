@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic AST static guard, quality-diff, SAST, and anti-Goodhart CLI facade.
 """
 Validatore statico AST deterministico per NK Hub Generation 1.0.0-Generation.
 Modulo: ast_guard_validator.py.
@@ -606,6 +607,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return _emit_ast_guard_cli_output(
         args, json_payload, total_violations, len(py_files), _write_json_atomic, exit_rc=exit_rc
     )
+
+
+__all__ = [
+    "ASTGuardValidator",
+    "FunctionSignatureSnapshot",
+    "GuardViolation",
+    "MODULE_DUNDERS",
+    "PROTECTED_SECURITY_ANCHORS",
+    "QualityDiffReport",
+    "QualityDiffViolation",
+    "SASTConstructChecker",
+    "ScopeIntegrityChecker",
+    "SignatureCollector",
+    "ValidationReport",
+    "ViolationType",
+    "check_allowed_files",
+    "check_duplicate_defs",
+    "check_indent_golfing",
+    "check_python_quality_diff",
+    "collect_anti_goodhart_violations",
+    "collect_golfing_audit_violations",
+    "collect_test_audit_violations",
+    "compute_file_delta_cc",
+    "count_transitive_patch_ops",
+    "main",
+    "resolve_staging_dir",
+    "scan_frontend_code",
+    "scan_frontend_directory",
+    "validate_pydantic_catalog_records",
+]
 
 
 if __name__ == "__main__":

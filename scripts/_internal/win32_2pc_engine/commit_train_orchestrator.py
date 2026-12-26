@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: FIFO Commit Train 2PC queue, Priority Barrier, CAS verification, and promotion.
 """Orchestratore Commit Train 2PC (queue FIFO, Priority Barrier, CAS) e helper pipeline 2PC."""
 
 from __future__ import annotations
@@ -695,3 +696,15 @@ def __getattr__(name: str) -> Any:
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(importlib.import_module(target[0]), target[1])
+
+
+__all__ = [
+    "dequeue_lane",
+    "enqueue_lane",
+    "is_lane_turn",
+    "list_queue_items",
+    "promote_staging_to_production",
+    "record_rebase_and_promote_barrier",
+    "resolve_commit_train_queue_path",
+    "run_commit_train_promote",
+]

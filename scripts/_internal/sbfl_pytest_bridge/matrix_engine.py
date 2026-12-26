@@ -1,3 +1,4 @@
+# [ROLE]: Binary CoverageMatrix, batched pass-coverage plugin, and unified SBFLEngine ranker.
 """Matrice binaria CoverageMatrix, template plugin SBFL, batched pass-cov e motore SBFLEngine
 unificato.
 """
@@ -423,3 +424,13 @@ def _is_frame_boundary(line_str: str) -> bool:
     return line_str.startswith(("___", "_ _ _", "===")) or line_str.endswith(
         (" PASSED", " FAILED", " ERROR", " SKIPPED", " XFAIL", " XPASS")
     )
+
+
+__all__ = [
+    "CoverageMatrix",
+    "SBFLEngine",
+    "collect_coverage_records_batched",
+    "collect_passed_lines_batched",
+    "compute_ast_def_use_weights",
+    "rank_bridge_coverage",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Shared deterministic AP-1..AP-16 and AP-2b rule evaluator for generated prompt linting.
 """Valutatore condiviso delle regole deterministiche AP-1..AP-16 e AP-2b su prompt generati."""
 
 from __future__ import annotations
@@ -691,3 +692,8 @@ def evaluate_ap_rules(prompt: str, mode: str = "auto") -> Dict[str, Any]:
         "violations": violations,
         "write_tools_mounted": bool(_ENABLE_WRITE_TRUE_RE.search(text) or has_write_grant),
     }
+
+
+__all__ = [
+    "evaluate_ap_rules",
+]

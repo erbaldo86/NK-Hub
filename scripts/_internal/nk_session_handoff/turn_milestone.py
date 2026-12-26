@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Isolated FSM turn and milestone resolver across session_anchor, 2PC, and PATCH_NOTES.
 """Risoluzione turno FSM e milestone isolati da session_anchor, 2PC e PATCH_NOTES per
 nk_session_handoff.
 """
@@ -236,3 +237,6 @@ def _resolve_turn_and_milestone(
         turn_phase,
         _resolve_milestone_from_promo_or_pn(proj_res, primary_snap, latest_data),
     )
+
+
+__all__: list[str] = []

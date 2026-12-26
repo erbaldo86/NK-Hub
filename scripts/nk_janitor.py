@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: NK Janitor CLI facade for 3-stage hygiene (dry-run, quarantine, restore, purge).
 """
 NK Janitor CLI: igiene ciclica 3-stadi (--dry-run, --quarantine, --restore, --purge),
 chat LS e allowlist Cabina.
@@ -163,6 +164,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     _emit(res, as_json)
     return 0 if res.get("passed", True) else 1
+
+
+__all__ = [
+    "main",
+]
 
 
 if __name__ == "__main__":

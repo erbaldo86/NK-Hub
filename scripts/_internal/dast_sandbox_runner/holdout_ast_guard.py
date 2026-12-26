@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib AST anti-weakening guard for sandbox-overwritten test files.
 """Guardia AST anti-indebolimento per file di test sovrascritti in sandbox (pure stdlib)."""
 
 from __future__ import annotations
@@ -691,3 +692,8 @@ def compare_test_file_anti_weakening(
         prod_tree, sb_tree, prod_aliases, sb_aliases, sb_lines, accepted_adrs, rel_path, violations
     )
     return violations
+
+
+__all__ = [
+    "compare_test_file_anti_weakening",
+]

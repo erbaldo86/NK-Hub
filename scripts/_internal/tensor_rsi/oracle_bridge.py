@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Read-only RSIConvergenceEngine adapter and Tensor-RSI v4 Pre/Intra/Reflexion hooks.
 """Adapter Read-Only verso RSIConvergenceEngine (DOM-04) e hook runtime Tensor-RSI v4
 (Pre/Intra/Reflexion).
 """
@@ -662,3 +663,36 @@ def append_v1_telemetry_projection(
 
 
 sys.modules.setdefault("_internal.tensor_rsi.rsi_v4_gates", sys.modules[__name__])
+
+
+__all__ = [
+    "ACCEPT_DECISION_VERDICTS",
+    "IntentTrackLiteral",
+    "MIN_BRANCH_COVERAGE_FLOOR",
+    "MIN_DIRECTIONAL_EFFECT",
+    "MIN_GLOBAL_BRANCH_COVERAGE_FLOOR",
+    "MIN_KILL_RATE_FLOOR",
+    "MetricSnapshot",
+    "ParetoDecisionResult",
+    "PolicyCell",
+    "PrimaryInvariantVector",
+    "RSIV4GateVerdict",
+    "TensorRSIStateTicket",
+    "append_v1_telemetry_projection",
+    "compute_intake_halt_and_reason",
+    "compute_next_stall_count",
+    "evaluate_ecosystem_ro",
+    "evaluate_intake_gate_1",
+    "evaluate_intra_wave_gate_2",
+    "evaluate_pareto_decision",
+    "evaluate_rsi_gate_1_pre_wave",
+    "evaluate_rsi_gate_2_intra_wave",
+    "evaluate_rsi_gate_3_post_mission",
+    "evaluate_tier0_hard_gates",
+    "extract_conv_id_from_input",
+    "load_rsi_v4_config",
+    "load_tensor_v3_config",
+    "record_reflexion_lazy",
+    "should_record_reflexion_v4",
+    "snapshot_from_oracle_result",
+]

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Safe UTF-8 subprocess runner, isolated NVMe pytest launcher, and Grid TIA CLI facade.
 """
 Esecutore sicuro di sottoprocessi e gestore stream UTF-8 per NK Hub Generation 1.0.0-Generation.
 Inietta -u nei comandi Python, supporta pytest NVMe detached, Grid TIA e tree-kill su timeout.

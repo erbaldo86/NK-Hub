@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Deterministic AppSec scanner engine for app/deploy checks and offline-safe npm audit.
 """Motore AppSec deterministico per app/deploy e npm audit offline-safe (A5)."""
 
 from __future__ import annotations
@@ -612,3 +613,13 @@ def run_appsec_scan(
     return _build_appsec_scan_payload(
         static_res, audit_res, scanners_res, status, passed, unverified_tools
     )
+
+
+__all__ = [
+    "has_installed_wsl_distro",
+    "run_appsec_scan",
+    "run_external_appsec_scanners",
+    "run_npm_audit_safe",
+    "run_opengrep_scan",
+    "scan_appsec_directory",
+]

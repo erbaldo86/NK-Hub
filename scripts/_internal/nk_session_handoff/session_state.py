@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Workspace state hashing, atomic 2PC commit, git dirty check, and baseline resolution.
 """Stato workspace, hash SHA-256, commit atomico, retention e baseline per nk_session_handoff."""
 
 from __future__ import annotations
@@ -7,13 +8,12 @@ import contextlib
 import hashlib
 import importlib
 import json
-import math
 import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 from _internal.nk_common import resolve_facade_attr
 from _internal.nk_common.io import (
@@ -25,10 +25,21 @@ from _internal.nk_common.lane_registry import list_active_lanes  # noqa: F401
 from _internal.nk_common.nvme_storage_guards import (
     FailClosedNamedMutex,
     get_named_mutex_name,
-    repo_path_hash12,
     resolve_local_appdata_dir,  # noqa: F401
 )
 from _internal.nk_common.paths import iter_hooks_temp_dir_candidates  # noqa: F401
+from _internal.nk_session_handoff.baseline_evidence import (
+    _FLAT_TEST_KEYS,  # noqa: F401
+    _METRIC_TEST_KEYS,  # noqa: F401
+    build_pytest_artifact_candidates,
+    extract_baseline_pair,
+    extract_pass_rate_from_baseline,
+    extract_passing_pytest_count,
+    is_finite_number,
+    is_nonbool_int,
+    read_disk_baseline_fallback,
+    try_read_live_pytest_artifact,
+)
 from _internal.nk_session_handoff.constants import (  # noqa: F401
     _BASELINE_LOCK,
     _BASELINE_MEMO,
@@ -80,15 +91,6 @@ _FACADES = ("nk_session_handoff", "scripts.nk_session_handoff")
 _PARENT_MODS = (
     "_internal.nk_session_handoff.session_state",
     "scripts._internal.nk_session_handoff.session_state",
-)
-_METRIC_TEST_KEYS = ("unit_tests_total", "total_golden_tests", "tests_total", "tests_passed")
-_FLAT_TEST_KEYS = (
-    "total_tests",
-    "golden_tests_count",
-    "unit_tests_total",
-    "tests_total",
-    "passed_tests",
-    "tests_passed",
 )
 _ORIG_WORKSPACE_ROOT = _workspace_root
 _ORIG_SUBPROCESS = subprocess
@@ -164,45 +166,14 @@ def _parent_attr(name: str, local_val: Any, orig_val: Any) -> Any:
     )
 
 
-def _is_num(val: Any) -> bool:
-    if not isinstance(val, (int, float)) or isinstance(val, bool):
-        return False
-    try:
-        return math.isfinite(float(val))
-    except OverflowError:
-        return False
-
-
-def _extract_pass_rate_from_baseline(metrics: Dict[str, Any], data: Dict[str, Any]) -> float:
-    rp = metrics.get("unit_tests_pass_pct")
-    if isinstance(rp, dict):
-        pv = rp.get("value")
-    elif _is_num(rp):
-        pv = rp
-    else:
-        pv = next(
-            (data[k] for k in ("pass_rate_pct", "pass_rate") if data.get(k) is not None), 100.0
-        )
-    return float(pv) if _is_num(pv) else 100.0
-
-
-def _extract_baseline_pair(data: Dict[str, Any]) -> Tuple[Optional[int], float]:
-    """Estrae (tests_count, pass_rate_pct) da un dizionario quality_baseline.json."""
-    if not data:
-        return None, 100.0
-    metrics = data.get("metrics", {}) if isinstance(data.get("metrics"), dict) else {}
-    tot_v: Any = next(
-        (
-            (rt.get("value") if isinstance(rt, dict) else rt)
-            for k in _METRIC_TEST_KEYS
-            if (rt := metrics.get(k)) is not None
-        ),
-        None,
-    )
-    if tot_v is None:
-        tot_v = next((data.get(k) for k in _FLAT_TEST_KEYS if data.get(k) is not None), None)
-    tot_i = int(tot_v) if (_is_num(tot_v) and int(tot_v) >= 0) else None
-    return tot_i, _extract_pass_rate_from_baseline(metrics, data)
+_is_num = is_finite_number
+_extract_pass_rate_from_baseline = extract_pass_rate_from_baseline
+_extract_baseline_pair = extract_baseline_pair
+_is_nonbool_int = is_nonbool_int
+_build_pytest_artifact_candidates = build_pytest_artifact_candidates
+_extract_passing_pytest_count = extract_passing_pytest_count
+_try_read_live_pytest_artifact = try_read_live_pytest_artifact
+_read_disk_baseline_fallback = read_disk_baseline_fallback
 
 
 _ORIG_EXTRACT_BASELINE_PAIR = _extract_baseline_pair
@@ -624,86 +595,6 @@ def _check_git_dirty_fast(
     return _has_dirty_staging_inprocess(repo_dir), None
 
 
-def _is_nonbool_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool)
-
-
-def _build_pytest_artifact_candidates(
-    repo_res: Path, sess_dir: Optional[Path]
-) -> Tuple[List[Path], Set[Path]]:
-    cands: List[Path] = (
-        [
-            sess_dir / n
-            for n in ("pytest_iso_last.json", "pytest_result.json", "live_pytest_result.json")
-        ]
-        if sess_dir is not None
-        else []
-    )
-    diag_env = os.environ.get("NK_DIAGNOSTICS_DIR", "").strip()
-    diag_dir = Path(diag_env) if diag_env else (Path(tempfile.gettempdir()) / "nk_diagnostics")
-    diag_repo_last = diag_dir / f"pytest_iso_last_{repo_path_hash12(repo_res)}.json"
-    diag_last = diag_dir / "pytest_iso_last.json"
-    cands.extend(
-        [
-            repo_res / "nk_tracking" / "diagnostics" / "pytest_iso_last.json",
-            diag_repo_last,
-            diag_last,
-        ]
-    )
-    return cands, {diag_repo_last, diag_last}
-
-
-def _extract_passing_pytest_count(data: Any, repo_name: str) -> Optional[int]:
-    if not isinstance(data, dict):
-        return None
-    if data.get("mirror_dir") and Path(str(data["mirror_dir"])).name != repo_name:
-        return None
-    rc, passed = data.get("exit_code"), data.get("passed")
-    ok = (
-        _is_nonbool_int(rc)
-        and rc == 0
-        and _is_nonbool_int(passed)
-        and passed > 0
-        and data.get("failed", 0) == 0
-        and data.get("errors", 0) == 0
-        and data.get("success") is True
-    )
-    return int(passed) if ok else None
-
-
-def _try_read_live_pytest_artifact(
-    cand: Path, is_diag_shared: bool, sess_start_ns: int, repo_name: str
-) -> Optional[int]:
-    try:
-        if not cand.is_file():
-            return None
-        if is_diag_shared and (sess_start_ns <= 0 or cand.stat().st_mtime_ns < sess_start_ns):
-            return None
-        return _extract_passing_pytest_count(
-            json.loads(cand.read_text(encoding="utf-8")), repo_name
-        )
-    except (OSError, UnicodeDecodeError, ValueError, TypeError):
-        return None
-
-
-def _read_disk_baseline_fallback(repo_res: Path) -> Optional[Tuple[int, float]]:
-    for b_cand in (
-        repo_res / ".staging" / "nk_tracking" / "quality_baseline.json",
-        repo_res / "nk_tracking" / "quality_baseline.json",
-    ):
-        try:
-            if not b_cand.is_file():
-                continue
-            b_data = json.loads(b_cand.read_text(encoding="utf-8"))
-            if isinstance(b_data, dict):
-                tot_i, pass_f = _extract_baseline_pair(b_data)
-                if tot_i is not None:
-                    return tot_i, pass_f
-        except (OSError, UnicodeDecodeError, ValueError, TypeError, OverflowError):
-            continue
-    return None
-
-
 def resolve_baseline_verification_source(
     repo_root: Path, conversation_id: str, session_start_ns: int = 0
 ) -> Tuple[int, float, bool, str]:
@@ -728,3 +619,34 @@ def resolve_baseline_verification_source(
     if (disk_pair := _read_disk_baseline_fallback(repo_res)) is not None:
         return disk_pair[0], disk_pair[1], False, "DISK_BASELINE_UNVERIFIED_IN_SESSION"
     return 0, 0.0, False, "FALLBACK_UNVERIFIED"
+
+
+__all__ = [
+    "SESSION_RETENTION_LIMIT",
+    "TwoPhaseCommitEngine",
+    "Win32NamedMutex",
+    "build_pytest_artifact_candidates",
+    "classify_lane_staging_rel",
+    "extract_baseline_pair",
+    "extract_pass_rate_from_baseline",
+    "extract_passing_pytest_count",
+    "get_active_leased_conversation_ids",
+    "get_handoff_state_mutex_name",
+    "get_repo_batch_mutex_name",
+    "is_finite_number",
+    "is_nonbool_int",
+    "is_reparse_entry",
+    "is_session_dir_protected",
+    "iter_hooks_temp_dir_candidates",
+    "list_active_lanes",
+    "prune_session_tracking_dirs",
+    "read_disk_baseline_fallback",
+    "resolve_baseline_verification_source",
+    "resolve_lane_prod_counterpart",
+    "resolve_local_appdata_dir",
+    "select_auto_checkpoint_template",
+    "try_read_live_pytest_artifact",
+    "verify_anchor_commit_train_coherence",
+    "write_bytes_via_2pc_locked",
+    "write_session_isolated_files",
+]

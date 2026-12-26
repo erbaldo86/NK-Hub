@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Low-level EX-06 key, path, reparse, glob, RO-cmd, and HMAC helpers for worker-fence.
 """Low-level EX-06 key, path, reparse, glob, RO-cmd, and HMAC helpers for worker-fence/v1."""
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import hmac
 import json
@@ -37,15 +37,24 @@ from _internal.nk_hook_gate.worker_fence_ro_primitives import (
     SHELL_META_CHARS as SHELL_META_CHARS,  # noqa: F401
     has_raw_prefix_reparse,
 )
+from _internal.nk_hook_gate.worker_fence_pid import (
+    _MAX_PID_VAL,  # noqa: F401
+    _WIN_ERROR_INVALID_PARAMETER,  # noqa: F401
+    _WIN_KERNEL32,  # noqa: F401
+    _WIN_PROCESS_QUERY_LIMITED_INFORMATION,  # noqa: F401
+    _WIN_STILL_ACTIVE,  # noqa: F401
+    _get_win_kernel32,  # noqa: F401
+    _is_pid_alive_posix,  # noqa: F401
+    _is_pid_alive_win32,  # noqa: F401
+    is_pid_alive,
+    is_valid_owner_pid,
+    parse_owner_pid,
+    resolve_cli_owner_pid,
+)
 
 SCHEMA = "worker-fence/v1"
 HMAC_DOMAIN = b"worker-fence-v1:"
 MAX_TTL_SEC = 7200.0
-_MAX_PID_VAL = 0x7FFFFFFF
-_WIN_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_WIN_STILL_ACTIVE = 259
-_WIN_ERROR_INVALID_PARAMETER = 87
-_WIN_KERNEL32: Any = None
 WORKER_ENV_MARKERS = (
     "WORKER_FENCE_CONTEXT",
     "NK_IS_SUBAGENT",
@@ -56,6 +65,7 @@ FORBIDDEN_CMD_TOKENS = (
     "nk_worker_fence",
     "worker_fence_state",
     "worker_fence_helpers",
+    "worker_fence_pid",
     "fence-revoke",
     "fence-issue",
     "win32_2pc_engine",
@@ -297,85 +307,6 @@ def cmd_lane_write_violation(root: Path, doc: Mapping[str, Any], cmd: str) -> Op
     if not _MUTATE_SHELL_RE.search(raw):
         return None
     return _check_mut_cmd_targets_violation(root, doc, raw)
-
-
-def _get_win_kernel32() -> Any:
-    global _WIN_KERNEL32
-    if _WIN_KERNEL32 is not None:
-        return _WIN_KERNEL32
-    import ctypes
-
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
-    k32.OpenProcess.restype = ctypes.c_void_p
-    k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
-    k32.GetExitCodeProcess.restype = ctypes.c_bool
-    k32.CloseHandle.argtypes = [ctypes.c_void_p]
-    k32.CloseHandle.restype = ctypes.c_bool
-    _WIN_KERNEL32 = k32
-    return k32
-
-
-def _is_pid_alive_win32(pid: int) -> bool:
-    import ctypes
-
-    k32 = _get_win_kernel32()
-    invalid_h = ctypes.c_void_p(-1).value
-    handle = k32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-    if not handle or handle == invalid_h:
-        return ctypes.get_last_error() != _WIN_ERROR_INVALID_PARAMETER
-    try:
-        exit_code = ctypes.c_ulong(0)
-        if not k32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-            return True
-        return exit_code.value == _WIN_STILL_ACTIVE
-    finally:
-        k32.CloseHandle(handle)
-
-
-def _is_pid_alive_posix(pid: int) -> bool:
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError as exc:
-        return exc.errno != errno.ESRCH
-
-
-def is_valid_owner_pid(val: Any) -> bool:
-    """Return True iff val is a strictly positive 32-bit integer PID (excluding bool)."""
-    return not isinstance(val, bool) and isinstance(val, int) and 0 < val <= _MAX_PID_VAL
-
-
-def is_pid_alive(pid: Any) -> bool:
-    """Return True if pid is alive or indeterminate (fail-safe: never mark live PID dead)."""
-    if not is_valid_owner_pid(pid):
-        return False
-    try:
-        return _is_pid_alive_win32(int(pid)) if os.name == "nt" else _is_pid_alive_posix(int(pid))
-    except OSError:
-        return True
-
-
-def parse_owner_pid(raw_pid: Any, *, default_pid: Optional[int] = None) -> Optional[int]:
-    """Validate optional owner_pid; return fallback PID when omitted/None, or None if invalid."""
-    if raw_pid is None:
-        eff = os.getpid() if default_pid is None else default_pid
-        return int(eff) if is_valid_owner_pid(eff) else None
-    return int(raw_pid) if is_valid_owner_pid(raw_pid) else None
-
-
-def resolve_cli_owner_pid(explicit_pid: Any = None) -> int:
-    """Resolve CLI owner_pid: explicit -> live parent PID -> current process PID."""
-    if explicit_pid is not None:
-        return int(explicit_pid)
-    ppid = os.getppid()
-    if is_valid_owner_pid(ppid) and is_pid_alive(ppid):
-        return int(ppid)
-    return int(os.getpid())
 
 
 def _is_valid_lane_slug(lane_id: str) -> bool:
@@ -713,3 +644,40 @@ def check_single_write(
     if (db_verdict := _check_dropbox_write(root, state, t_path, res, segs)) is not None:
         return db_verdict
     return _check_lane_write(root, state, t_path, res, segs)
+
+
+__all__ = [
+    "FORBIDDEN_CMD_TOKENS",
+    "HMAC_DOMAIN",
+    "HOOKS_MUTEX_PREFIX",
+    "MAX_TTL_SEC",
+    "PROTECTED_PATTERNS",
+    "SCHEMA",
+    "SHELL_META_CHARS",
+    "WORKER_ENV_MARKERS",
+    "check_single_write",
+    "cmd_lane_write_violation",
+    "cmd_mutates_protected",
+    "cmd_sibling_lane_write_violation",
+    "extract_rel_cmd_paths",
+    "has_reparse_chain",
+    "has_unsafe_win_segment",
+    "is_cmd_safe_ro",
+    "is_pid_alive",
+    "is_reparse_or_junc",
+    "is_valid_owner_pid",
+    "is_within",
+    "iter_hooks_dirs",
+    "load_active_fences",
+    "load_fence_key",
+    "matches_any",
+    "matches_protected",
+    "parse_owner_pid",
+    "prune_dead_owner_fence",
+    "resolve_cli_owner_pid",
+    "resolve_hooks_dir",
+    "sign_fence",
+    "strip_dot_slash",
+    "validate_issue_req",
+    "verify_fence_file",
+]

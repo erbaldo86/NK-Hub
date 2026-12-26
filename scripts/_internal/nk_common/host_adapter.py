@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Confined pure-stdlib IDE host path, transcript, and config adapter (S-ADR-08).
 """Adattatore confinato per path e configurazione dell'host IDE (S-ADR-08, pure stdlib -S)."""
 
 from __future__ import annotations
@@ -149,3 +150,22 @@ def is_host_brain_path(path: Union[str, Path]) -> bool:
     """True se il path appartiene alla gerarchia host antigravity/brain."""
     parts = [p.lower() for p in Path(str(path or "")).parts]
     return any(parts[i : i + 2] == list(_BRAIN_MARKER) for i in range(max(0, len(parts) - 1)))
+
+
+__all__ = [
+    "HOST_COMPACTION_PREFIXES",
+    "HOST_COUPLING_PATTERNS",
+    "HOST_SKIP_INTERVIEW_MARKER",
+    "HOST_TRANSCRIPT_FILENAME",
+    "HOST_TRANSCRIPT_FULL_FILENAME",
+    "extract_termination_reason",
+    "is_host_brain_path",
+    "resolve_host_app_root",
+    "resolve_host_brain_dir",
+    "resolve_host_config_root",
+    "resolve_host_global_config_dir",
+    "resolve_host_home_dir",
+    "resolve_host_mcp_dir",
+    "resolve_host_teamwork_dir",
+    "resolve_host_transcript_path",
+]

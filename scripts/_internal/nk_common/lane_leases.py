@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: NVMe runtime lane lease registry, PID/port liveness probes, and stale parallel GC.
 """
 Registro runtime lease NVMe, sonde lease-aware, isolation conflicts e GC nk_parallel (pure stdlib).
 """
@@ -634,3 +635,27 @@ def gc_stale_nk_parallel_dirs(
         "skipped": skipped,
         "removed_count": len(removed),
     }
+
+
+__all__ = [
+    "allocate_lane_loopback_port",
+    "authorize_lane_child",
+    "claim_lane",
+    "gc_stale_nk_parallel_dirs",
+    "get_active_leased_conversation_ids",
+    "get_active_leased_pids_and_ports",
+    "get_process_create_time_epoch",
+    "get_protected_leased_pids",
+    "is_active_2pc_dot_tmp",
+    "is_pid_lease_alive",
+    "list_active_lanes",
+    "list_active_leases",
+    "refresh_lane_claim",
+    "register_lane",
+    "register_runtime_lease",
+    "release_lane",
+    "release_runtime_lease",
+    "resolve_epistemic_conflict_paths",
+    "run_tensor_lane_step",
+    "validate_lane_id",
+]

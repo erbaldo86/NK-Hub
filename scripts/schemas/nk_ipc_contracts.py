@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Strict Pydantic v2 IPC, 2PC, Ochiai, and RSI contracts for NK Hub Core ABI.
 """
 Contratti IPC, S-OMEGA v1.1 (Grant, Tier, Broker, MCP, Coda) e schemi Pydantic v2 per NK Hub
 (Core ABI: 1.0.0-Generation).
@@ -257,3 +258,33 @@ else:
         StrictTuple,
         compute_envelope_sha256,
     )
+
+
+__all__ = [
+    "ActiveContinuationPayloadV2",
+    "FaultCandidate",
+    "HandoffPayloadV2",
+    "IPCPointerReturn",
+    "ManifestCriticStateV1",
+    "ManifestPentadPathsV1",
+    "ManifestRSIStateV1",
+    "ManifestTopologyV1",
+    "NKHandoffEnvelopeV2",
+    "NKHandoffManifestV1",
+    "OchiaiDiagnosticPayload",
+    "PassiveStandbyPayloadV2",
+    "PatchNotesHeadV2",
+    "RSIDefectVector",
+    "RSIIterationRecord",
+    "RSISessionReport",
+    "RepoSnapshotV2",
+    "RequirementClauseV2",
+    "Sha256Hex",
+    "StagingEntryV2",
+    "StagingFileDiffV2",
+    "StrictCfg",
+    "StrictTuple",
+    "TwoPhaseCommitPrepare",
+    "TwoPhaseCommitVerdict",
+    "compute_envelope_sha256",
+]

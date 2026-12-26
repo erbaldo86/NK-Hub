@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Canonical RSIConvergenceEngine, Canary Holdout evaluator, GT-14 bundle, and CLI facade.
 """
 Classe canonica RSIConvergenceEngine, Canary Holdout evaluator, emit_gt14_bundle e dispatcher CLI.
 """
@@ -446,3 +447,13 @@ def run_rsi_cli(
         default_root=default_root,
         ensure_exports_fn=ensure_exports_fn,
     )
+
+
+__all__ = [
+    "RSIConvergenceEngine",
+    "VIBE_SCAN_SUFFIXES",
+    "emit_gt14_bundle",
+    "ensure_canary_holdout_file",
+    "run_rsi_cli",
+    "run_rsi_cli_impl",
+]

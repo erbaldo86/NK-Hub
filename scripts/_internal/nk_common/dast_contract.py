@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib (-I -S) fail-closed SSOT validator for tri-state DAST sandbox reports.
 """SSOT pure stdlib (-I -S) per validazione fail-closed report DAST tri-stato."""
 
 from __future__ import annotations
@@ -453,3 +454,24 @@ def validate_dast_report_tristate(
     if mode == "rsi_sanitizer":
         return _validate_rsi_sanitizer_mode(payload, eff_strict=eff_strict, status_up=status_up)
     return False, 1, f"modalita dast_contract non supportata: {mode!r}"
+
+
+__all__ = [
+    "BLOCKED_SANDBOX_STATUSES",
+    "CORE_DAST_PROBES",
+    "OPTIONAL_DAST_PROBES",
+    "POSITIVE_SANDBOX_OUTCOMES",
+    "POSITIVE_SANDBOX_STATUSES",
+    "UNVERIFIED_SUB_REASONS",
+    "UNVERIFIED_SUB_STATUSES",
+    "VALID_SANDBOX_PROFILES",
+    "extract_holdout_status",
+    "has_nested_dry_run_flag",
+    "is_strict_ci_effective",
+    "is_zero_finite_number",
+    "parse_nonneg_int",
+    "validate_dast_report_tristate",
+    "validate_dast_subreport",
+    "validate_dast_subreports_only",
+    "validate_unverified_probes",
+]

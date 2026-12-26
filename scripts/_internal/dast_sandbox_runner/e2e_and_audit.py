@@ -1,3 +1,4 @@
+# [ROLE]: End-to-end Shadow Sandbox staging verifier with AST guard, pytest, FE, and AppSec.
 """Verifica end-to-end in Shadow Sandbox con overlay .staging/, AST Guard, pytest, FE dual-runner e
 AppSec.
 """
@@ -693,3 +694,8 @@ def run_staging_shadow_verification(
         report_payload,
     )
     return report_payload
+
+
+__all__ = [
+    "run_staging_shadow_verification",
+]

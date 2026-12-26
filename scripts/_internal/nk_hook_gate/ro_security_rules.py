@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib bottom-of-DAG read-only shell/git/sort/CSRF/env bypass detection rules.
 """Regole pure-stdlib bottom-of-DAG per bypass RO shell/git/sort/CSRF/env (Round 2 /validate)."""
 
 from __future__ import annotations
@@ -451,3 +452,16 @@ def is_allowed_py_m_args_unsafe(
         pos = [w for w in arg_words if w == "-" or not w.startswith("-")]
         return len(pos) >= 2 and bool(is_protected_fn(pos[1]))
     return False
+
+
+__all__ = [
+    "extract_sort_output_targets",
+    "has_dangerous_exec_env_override",
+    "has_shell_csrf_bypass",
+    "has_shell_ls_addr_tamper",
+    "is_allowed_py_m_args_unsafe",
+    "is_extended_env_dump_words",
+    "is_safe_ro_git_tag_args",
+    "matches_long_flag_prefix",
+    "strip_shell_redir_tokens",
+]

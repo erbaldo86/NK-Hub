@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Ecosystem audits for GT-14/CRIT-01, twin parity, dry-run detection, and external gates.
 """Audit Markdown, GT-14/CRIT-01, twin parity, quality-diff AST, frontend, dry-run ed ext gates."""
 
 from __future__ import annotations
@@ -505,3 +506,23 @@ def audit_builder_ecosystem_gates_ext(
         "medium": int(qd_res.get("medium_findings", 0)),
         "low": int(qd_res.get("low_findings", 0)),
     }
+
+
+__all__ = [
+    "FRONTEND_SUFFIXES",
+    "audit_builder_ecosystem_gates_ext",
+    "audit_gt14_governance_impl",
+    "audit_markdown_docs_impl",
+    "audit_quality_and_frontend_impl",
+    "audit_twin_manifest_parity_impl",
+    "classify_quality_violations",
+    "evaluate_holdout_gate_ext",
+    "inspect_frontend_file",
+    "inspect_python_quality_staged",
+    "is_lane_container_entry",
+    "record_coverage_gate_result_ext",
+    "record_dast_gate_result_ext",
+    "report_is_dry_run_impl",
+    "resolve_staging_dir",
+    "strip_staging_rel_parts",
+]

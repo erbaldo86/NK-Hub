@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Shared bootstrap constants, model profiles, O(1) semaphore, and transcript scanners.
 """Costanti condivise, profili, semaforo O(1), analisi binaria e prompt transcript."""
 
 from __future__ import annotations
@@ -574,3 +575,35 @@ def verify_meta_prompt_gate_state(
         "mode": mode,
         "details": f"Universal Meta-Prompt Gate active ({mode}).",
     }
+
+
+__all__ = [
+    "ALL_ONBOARDING_TRIGGERS",
+    "BINARY_CHUNK_SIZE",
+    "FAST_CACHE_TTL_SECONDS",
+    "HUB_ROOT",
+    "MAX_EXACT_COUNT_BYTES",
+    "NKContextSentry",
+    "ONBOARDING_ALIASES",
+    "ONBOARDING_TRIGGERS",
+    "STATE_CACHE_TTL_SECONDS",
+    "SUPPORTED_MODEL_PROFILES",
+    "TAIL_READ_BYTES_LIMIT",
+    "TRANSCRIPT_MAX_AGE_SECONDS",
+    "count_lines_binary_64kb",
+    "count_post_compaction_binary",
+    "detect_latest_user_prompt",
+    "extract_user_prompt_from_line",
+    "extract_user_prompt_from_rec",
+    "get_canonical_repo_batch_mutex_name",
+    "get_hooks_temp_dir",
+    "has_compaction_candidate_bytes",
+    "infer_active_conversation_id",
+    "is_compaction_line_bytes",
+    "is_subagent_transcript_head",
+    "reconfigure_streams",
+    "resolve_bound_transcript_path",
+    "resolve_facade_attr",
+    "resolve_onboarding_and_gate_mode",
+    "verify_meta_prompt_gate_state",
+]

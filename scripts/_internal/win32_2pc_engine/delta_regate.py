@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pre-L1 Delta Re-Gate on seqlock-consistent NVMe mirrors and OCC/AST gate checks.
 """Delta Re-Gate pre-commit fuori da L1 su mirror NVMe Seqlock-coerente e gate pre-L1 OCC/AST."""
 
 from __future__ import annotations
@@ -633,3 +634,13 @@ def run_delta_regate(
         }
     finally:
         safe_rmtree(mirror_dir.parent)
+
+
+__all__ = [
+    "build_seqlock_consistent_mirror",
+    "capture_public_signatures_snapshot",
+    "collect_staged_write_set",
+    "evaluate_occ_and_ast_gate",
+    "extract_public_signatures",
+    "run_delta_regate",
+]

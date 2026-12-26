@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Live V2/T12 handoff envelope verification, Fast-Stat metadata, and tail anchors.
 """Verifica live V2/T12, I/O metadati Fast-Stat, scope e tail anchor per handoff_verify."""
 
 from __future__ import annotations
@@ -492,3 +493,10 @@ def verify_handoff_envelope_live(
         evaluate_epistemic_firewall_rules,
         check_passive_v2_tiered_content,
     )
+
+
+__all__ = [
+    "is_nk_proget_online_path",
+    "resolve_nk_proget_roots",
+    "verify_handoff_envelope_live",
+]

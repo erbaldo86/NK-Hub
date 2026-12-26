@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib SSOT primitives for TAS I/O and fail-closed HMAC evidence cache.
 """Primitive stdlib SSOT per I/O deterministico TAS e Evidence Cache HMAC fail-closed."""
 
 from __future__ import annotations
@@ -481,3 +482,29 @@ def write_cached_evidence(
         return _write_cache_entry_locked(
             repo_dir, repo_dir / f"{cache_key}.json", envelope, root, clean_stg, max_entries
         )
+
+
+__all__ = [
+    "DEFAULT_CACHE_TTL_SEC",
+    "MAX_CACHE_ENTRIES",
+    "MAX_CACHE_TTL_SEC",
+    "build_evidence_cache_key",
+    "build_gt14_evidence_pack",
+    "build_gt14_exec_digest",
+    "compute_prod_tree_fingerprint",
+    "default_gt14_diagnostics_dir",
+    "default_gt14_pointer_uri",
+    "estimate_compact_tokens",
+    "extract_pytest_metrics_from_dict",
+    "hash_sequence",
+    "parse_deleted_files_manifest",
+    "parse_deleted_files_manifest_bytes",
+    "parse_junit_xml_summary",
+    "parse_pytest_summary",
+    "read_cached_evidence",
+    "read_last_jsonl_entry",
+    "reconfigure_stdio_utf8",
+    "resolve_evidence_cache_dir",
+    "write_cached_evidence",
+    "write_gt14_two_tier_envelope",
+]

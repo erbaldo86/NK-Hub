@@ -1,3 +1,4 @@
+# [ROLE]: SBFLPytestBridge NVMe pytest runner, traceback parser, SBFL localizer, and CLI.
 """SBFLPytestBridge per esecuzione pytest su NVMe, parser traceback, localizzazione SBFL e CLI
 unificata SSOT.
 """
@@ -659,3 +660,14 @@ def _dispatch_cli_args(args: Any) -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     reconfigure_streams()
     return _dispatch_cli_args(_build_cli_parser().parse_args(argv))
+
+
+__all__ = [
+    "CoverageMatrix",
+    "SBFLPytestBridge",
+    "SpectrumCounts",
+    "main",
+    "mirror_workspace_to_nvme",
+    "resolve_staging_dir",
+    "validate_lane_id",
+]

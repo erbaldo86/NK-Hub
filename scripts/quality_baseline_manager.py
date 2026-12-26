@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: Quality ratchet baseline manager CLI and lazy API facade (Schema v2..v5).
 """
 Gestore del Ratchet di qualita per NK Hub Generation 1.0.0-Generation (Schema v2/v3/v4).
 Modulo: scripts/quality_baseline_manager.py.
@@ -164,6 +165,51 @@ def __dir__() -> List[str]:
 def main() -> int:
     """Punto di ingresso CLI per il gestore del Ratchet di qualita."""
     return importlib.import_module("_internal.quality_baseline_manager").main()
+
+
+__all__ = [
+    "BASELINE_FILENAME",
+    "BASELINE_SCHEMA_VERSION",
+    "CONSTITUTIONAL_GOLDEN_FLOOR",
+    "DEFAULT_BASELINE_VERSION",
+    "EXTERNAL_APP_TESTS_CEIL",
+    "EXTERNAL_APP_TESTS_FLOOR",
+    "LEAN_KERNEL_PYTEST_DURATION_CEIL",
+    "LEAN_KERNEL_TESTS_CEIL",
+    "LEAN_KERNEL_TESTS_FLOOR",
+    "LOWER_IS_BETTER_KEYS",
+    "MAX_MONKEYPATCH_DENSITY_CEIL",
+    "MAX_PYTEST_DURATION_CEIL",
+    "MAX_PYTEST_FAST_DURATION_CEIL",
+    "MIN_GOLDEN_TESTS_FLOOR",
+    "PHANTOM_V1_METRIC_KEYS",
+    "PROFILE_BOUNDS",
+    "RECALIBRATED_COUNT_KEYS",
+    "REQUIRED_RATCHET_KEYS",
+    "SCHEMA_V2_LIVE_KEYS",
+    "SCHEMA_VERSION_V2",
+    "SCHEMA_VERSION_V3",
+    "SCHEMA_VERSION_V4",
+    "SCHEMA_VERSION_V4_1",
+    "SCHEMA_VERSION_V4_2",
+    "SCHEMA_VERSION_V4_3",
+    "V41_MIN_STATEMENT_COVERAGE_FLOOR",
+    "V41_MIN_TRUE_BRANCH_COVERAGE_FLOOR",
+    "atomic_write_json",
+    "check_baseline_compliance",
+    "create_default_baseline",
+    "extract_baseline_metrics_v1_fallback",
+    "get_profile_bounds",
+    "load_baseline",
+    "load_registry_manifest",
+    "main",
+    "measure_live_pytest_metrics",
+    "parse_schema_version_tuple",
+    "recalibrate_baseline",
+    "resolve_project_profile",
+    "subprocess",
+    "update_baseline_metrics",
+]
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Pure-stdlib CLI target collection, golfing audit, and frontend overlay re-exports.
 """
 Helper CLI pure-stdlib, overlay FE/quality e scanner statico frontend (.ts/.tsx/.js/.jsx/.mjs/.css).
 """
@@ -606,3 +607,19 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Fail-closed su TOOL_MISSING/UNVERIFIED per AppSec e polyglot-lint",
     )
     return parser
+
+
+__all__ = [
+    "FRONTEND_EXTENSIONS",
+    "collect_cli_raw_targets_with_lane",
+    "collect_golfing_audit_violations",
+    "collect_overlay_frontend_files",
+    "expand_py_files_from_targets",
+    "format_compact_violation",
+    "is_deleted_rel_path",
+    "load_deleted_manifest_set",
+    "resolve_overlay_roots",
+    "resolve_overlay_scan_files",
+    "scan_frontend_code",
+    "scan_frontend_directory",
+]

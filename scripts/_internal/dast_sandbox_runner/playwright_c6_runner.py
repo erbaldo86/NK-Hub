@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# [ROLE]: Fail-closed headless Playwright C6 probe with loopback pinning and 3-state verdict.
 """Runner Browser C6 Playwright headless fail-closed con loopback pinning
 e verdetto onesto 3-stati."""
 
@@ -340,3 +341,8 @@ def run_playwright_c6_probe(
     finally:
         if allocated_lease_id:
             (release_lease_fn or release_runtime_lease)(allocated_lease_id)
+
+
+__all__ = [
+    "run_playwright_c6_probe",
+]

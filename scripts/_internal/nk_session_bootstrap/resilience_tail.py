@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# [ROLE]: KV-Cache resilience, RPC burst metrics, Context Sentry, and unified tail scanner.
 """Analisi resilienza KV-Cache, burst RPC, Context Sentry, discovery transcript e tail unificato."""
 
 from __future__ import annotations
@@ -703,3 +704,13 @@ def verify_context_sentry(
             "actual_context_tokens": None,
             "details": f"Context Sentry check error: {exc}",
         }
+
+
+__all__ = [
+    "HOST_TRANSCRIPT_FILENAME",
+    "fast_tail_estimate",
+    "find_recent_transcript",
+    "has_newer_brain_directory",
+    "scan_transcript_tail_unified",
+    "verify_context_sentry",
+]
