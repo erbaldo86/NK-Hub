@@ -214,7 +214,7 @@
     "_internal/win32_2pc_engine/lock_refreeze.py": "56213d69be6bc7551bd122fdaed56267d6279898dde836404c0674c6127538c2",
     "_internal/win32_2pc_engine/mutex.py": "640a7dd7c3917500178bdbdb76d3f78859395abf01376b4c1906911d55b78285",
     "_internal/win32_2pc_engine/preswap_adr_gate.py": "b02791305068fc85ac010a35fbd6d839040990b88dac6cdd67031ef3bfb50c18",
-    "_internal/win32_2pc_engine/promoter.py": "14932485e5503046b57275fa5c27eade142d4185e391091b44c48e078af640b0",
+    "_internal/win32_2pc_engine/promoter.py": "362058305fa68fd6416eeacf3b5d20870a84f77fc1270a57ca4365a5b14ecd93",
     "_internal/win32_2pc_engine/sublane_consolidator.py": "835bd98aa0e28947dd14f71a0f06a2fac7eadff693a48f156e2fe6ca170db178",
     "_internal/win32_2pc_engine/tensor_session_guard.py": "caec316714944a85b53805fb363f97c5c46d457e3b45afd6310b061b307bc8f1",
     "_internal/win32_2pc_engine/tier_classifier.py": "7b088d60064da71c5edf6d1f7195908d602b901afebf3126767855d64e9fc296",
@@ -241,5 +241,5 @@
     "tensor_rsi.py": "c2660319d207fbf6fbd2b73981b9c10280ae99126cf8991b539e7a0b1f03624c",
     "win32_2pc_engine.py": "56456ef27224250ed79029cfbd9683cce2254437daa20798badfde3bee035155"
   },
-  "combined_sha256": "0ca919c242090e46a216e9626756972b17478991655219a53a0ed2c13781883c"
+  "combined_sha256": "3d479bfa7ae29f62d14d1d3765f4a1b16959ff5cd49af42f5451ad97e0d1fdfe"
 }

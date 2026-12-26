@@ -530,3 +530,90 @@ def test_fix3_strip_win_nt_prefix_and_mutex_hash_parity(tmp_path: Path) -> None:
         plain = str(tmp_path.resolve())
         ext = f"\\\\?\\{plain}"
         assert repo_path_hash12(ext) == repo_path_hash12(plain)
+
+
+@pytest.mark.fast
+def test_external_tier_c_dry_run_rejects_raw_ufffd_and_null_allows_escape(
+    tmp_path: Path,
+) -> None:
+    """Verify --promote-staging --dry-run runs fast syntax/UTF-8 check on external Tier-C."""
+    from conftest import call_script_main_captured, load_nk_script_module
+
+    win32_2pc_mod = load_nk_script_module("win32_2pc_engine")
+    repo = tmp_path / "ext_dry_run_utf8"
+    _seed_repo(repo, external=True, with_adr1=False)
+    (repo / "tests").mkdir(parents=True, exist_ok=True)
+    (repo / "tests" / "test_smoke.py").write_text("def test_ok():\n    assert True\n", "utf-8")
+    (repo / "tsconfig.json").write_text('{"compilerOptions": {}}\n', encoding="utf-8")
+    cli_args = ["--promote-staging", "--dry-run", "--repo-root", str(repo)]
+    rel_target = "src_app/auth/login.py"
+
+    for bad_payload in (
+        b'TOKEN_ERR = "bad \xef\xbf\xbd char"\n',
+        b'TOKEN_ERR = "bad \x00 byte"\n',
+        b"def broken(:\n",
+    ):
+        _stage_file(repo, rel_target, bad_payload)
+        rc, out, err = call_script_main_captured(win32_2pc_mod, cli_args)
+        assert rc == 1, f"Expected dry-run rejection, got rc={rc}, out={out!r}, err={err!r}"
+        assert "External Tier-C Canary" in err
+        assert not (repo / rel_target).exists()
+
+    _stage_file(repo, rel_target, b'TOKEN_OK = "safe \\ufffd escape"\n')
+    rc_ok, out_ok, err_ok = call_script_main_captured(win32_2pc_mod, cli_args)
+    assert rc_ok == 0, f"Expected DRY_RUN_OK, got rc={rc_ok}, out={out_ok!r}, err={err_ok!r}"
+    parsed = json.loads(out_ok)
+    assert parsed["status"] == "DRY_RUN_OK"
+    assert parsed["passed"] is True
+    assert parsed["dry_run"] is True
+    assert not (repo / rel_target).exists()
+
+
+@pytest.mark.fast
+def test_external_tier_c_dry_run_skips_when_attested_or_tier_a_or_subprocesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify dry_run skips slow external smokes and guards attested/Tier-A branches."""
+    repo = tmp_path / "ext_dry_run_guards"
+    _seed_repo(repo, external=True, with_adr1=False)
+    (repo / "tests").mkdir(parents=True, exist_ok=True)
+    (repo / "tests" / "test_smoke.py").write_text("def test_ok():\n    assert True\n", "utf-8")
+    (repo / "tsconfig.json").write_text('{"compilerOptions": {}}\n', encoding="utf-8")
+
+    def _forbid_full_canary(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("Slow full external canary must not run during dry_run")
+
+    monkeypatch.setattr(canary_preswap, "run_external_tier_c_preswap_canary", _forbid_full_canary)
+    monkeypatch.setattr(promoter_mod, "run_external_tier_c_preswap_canary", _forbid_full_canary)
+    monkeypatch.setattr(canary_preswap, "_run_ext_mirror_smokes", _forbid_full_canary)
+
+    _stage_file(repo, "Dockerfile", b"FROM python:3.12-slim\n")
+    _stage_file(repo, "src_app/auth/token.py", b'SAFE = "\\ufffd"\n')
+    res_ok = promote_staging_to_production(repo_root=repo, dry_run=True)
+    assert res_ok["status"] == "DRY_RUN_OK"
+
+    bad_entry = (
+        repo / ".staging" / "src_app" / "auth" / "token.py",
+        Path("src_app/auth/token.py"),
+        repo / "src_app" / "auth" / "token.py",
+        b'BAD = "\xef\xbf\xbd"\n',
+        "0" * 64,
+    )
+    promoter_mod._verify_preswap_locks_and_canary(
+        repo,
+        [("src_app/auth/token.py", repo / "src_app" / "auth" / "token.py")],
+        post_commit_consolidate=False,
+        has_valid_gov_token=False,
+        attested_tier_b=False,
+        dry_run=True,
+        to_promote=[bad_entry],
+        validated_deletions=(),
+        staging_dir=repo / ".staging",
+        attested_tier_c=True,
+    )
+
+    tier_a_repo = tmp_path / "ext_dry_run_tier_a"
+    _seed_repo(tier_a_repo, external=True, with_adr1=False)
+    _stage_file(tier_a_repo, "src_app/hello.py", b'OK = "\\ufffd"\n')
+    res_tier_a = promote_staging_to_production(repo_root=tier_a_repo, dry_run=True)
+    assert res_tier_a["status"] == "DRY_RUN_OK"

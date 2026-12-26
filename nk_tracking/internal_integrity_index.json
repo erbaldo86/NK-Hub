@@ -1061,8 +1061,8 @@
     "scripts/_internal/win32_2pc_engine/promoter.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "14932485e5503046b57275fa5c27eade142d4185e391091b44c48e078af640b0",
-      "loc": 605
+      "sha256": "362058305fa68fd6416eeacf3b5d20870a84f77fc1270a57ca4365a5b14ecd93",
+      "loc": 621
     },
     "scripts/_internal/win32_2pc_engine/sublane_consolidator.py": {
       "kind": "internal",

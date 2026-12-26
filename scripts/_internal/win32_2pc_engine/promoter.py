@@ -26,6 +26,7 @@ from _internal.win32_2pc_engine import TwoPhaseCommitEngine
 from . import canary_preswap as _canary_mod
 from . import constants as _consts
 from . import guards_ratchet as _ratchet_guards
+from . import hooks_canary_validator as _hooks_canary_mod
 from .canary_preswap import (  # noqa: F401
     _cleanup_promoted_staging,
     _purge_production_bytecode,
@@ -307,14 +308,27 @@ def _make_batch_rollback_cb(active_manifest: Optional[Dict[str, Any]], eff_multi
     return _rollback_batch
 
 
+def _is_unattested_external_tier_c_batch(
+    root: Path, batch_targets: List[Tuple[str, Path]], to_promote: List[Any],
+    validated_deletions: Sequence[Tuple[str, Path]], staging_dir: Optional[Path], attested_tier_c: bool,
+) -> bool:
+    if attested_tier_c or _canary_mod._touches_hook_surface(to_promote, validated_deletions):
+        return False
+    cls_fn = _prom_attr("classify_staging_tier", classify_staging_tier)
+    return is_external_tier_c_batch(root, batch_targets, staging_dir=staging_dir, classify_fn=cls_fn)
+
+
+def _validate_external_tier_c_staged_syntax(to_promote: Sequence[Tuple[Any, ...]]) -> None:
+    for entry in to_promote:
+        rel_s, raw = _hooks_canary_mod._extract_ext_staged_entry(entry)
+        _hooks_canary_mod._validate_ext_staged_syntax(rel_s, raw)
+
+
 def _maybe_run_external_tier_c_canary(
     root: Path, batch_targets: List[Tuple[str, Path]], to_promote: List[Any],
     validated_deletions: Sequence[Tuple[str, Path]], staging_dir: Optional[Path], attested_tier_c: bool,
 ) -> None:
-    if attested_tier_c or _canary_mod._touches_hook_surface(to_promote, validated_deletions):
-        return
-    cls_fn = _prom_attr("classify_staging_tier", classify_staging_tier)
-    if is_external_tier_c_batch(root, batch_targets, staging_dir=staging_dir, classify_fn=cls_fn):
+    if _is_unattested_external_tier_c_batch(root, batch_targets, to_promote, validated_deletions, staging_dir, attested_tier_c):
         _resolve_external_tier_c_canary()(root, to_promote, validated_deletions)
 
 
@@ -327,6 +341,8 @@ def _verify_preswap_locks_and_canary(
         verify_impacted_locks_pre_swap(root, [str(rp) for rp, _ in batch_targets], has_valid_gov_token=has_valid_gov_token, attested_tier_b=attested_tier_b, attested_tier_c=attested_tier_c, staging_dir=staging_dir)
     run_decisions_preswap_gate(root, to_promote, validated_deletions=validated_deletions)
     if dry_run:
+        if _is_unattested_external_tier_c_batch(root, batch_targets, to_promote, validated_deletions, staging_dir, attested_tier_c):
+            _validate_external_tier_c_staged_syntax(to_promote)
         return
     if not attested_tier_c:
         run_hook_preswap_canary(root, to_promote, validated_deletions=validated_deletions)
