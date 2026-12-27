@@ -81,9 +81,17 @@ def _extract_target_paths(tool_args: Dict[str, Any]) -> list[str]:
     return collected
 
 
-def _has_reparse_in_chain(path_obj: Path) -> bool:
+def _has_reparse_in_chain(path_obj: Path, stop_at: Optional[Path] = None) -> bool:
     norm_path = Path(os.path.normpath(os.path.abspath(str(path_obj))))
-    return any(is_reparse_entry(node) for node in (norm_path, *norm_path.parents))
+    if stop_at is None:
+        return any(is_reparse_entry(node) for node in (norm_path, *norm_path.parents))
+    norm_root_key = os.path.normcase(os.path.normpath(os.path.abspath(str(stop_at))))
+    nodes: list[Path] = []
+    for node in (norm_path, *norm_path.parents):
+        nodes.append(node)
+        if os.path.normcase(str(node)) == norm_root_key:
+            break
+    return any(is_reparse_entry(node) for node in nodes)
 
 
 def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path]:
@@ -91,7 +99,10 @@ def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path
         return None
     joined = Path(raw_path) if os.path.isabs(raw_path) else (project_root / raw_path)
     norm_target = Path(os.path.normpath(os.path.abspath(str(joined))))
-    if norm_target.suffix.lower() != ".py" or _has_reparse_in_chain(norm_target):
+    if norm_target.suffix.lower() != ".py":
+        return None
+    repo_root = _resolve_repo_root(norm_target, project_root)
+    if _has_reparse_in_chain(norm_target, stop_at=repo_root):
         return None
     if not norm_target.is_file() or norm_target.stat().st_size > _MAX_FILE_BYTES:
         return None
@@ -137,7 +148,7 @@ def _normalize_safe_baseline_rel(raw: Any) -> Optional[str]:
 
 def _read_project_baseline_rel(repo_root: Path) -> tuple[bool, Optional[str]]:
     proj_path = repo_root / "nk_project.json"
-    if _has_reparse_in_chain(proj_path):
+    if _has_reparse_in_chain(proj_path, stop_at=repo_root):
         return True, None
     if not proj_path.is_file():
         return False, None
@@ -158,12 +169,14 @@ def _resolve_baseline_path(repo_root: Path) -> Optional[Path]:
     configured, safe_rel = _read_project_baseline_rel(repo_root)
     if not configured:
         default_path = repo_root / "nk_tracking" / "arch_baseline.json"
-        return None if _has_reparse_in_chain(default_path) else default_path
+        return None if _has_reparse_in_chain(default_path, stop_at=repo_root) else default_path
     if safe_rel is None:
         return None
     cand = repo_root.joinpath(*safe_rel.split("/"))
     try:
-        if _has_reparse_in_chain(cand) or not cand.resolve().is_relative_to(repo_root.resolve()):
+        if _has_reparse_in_chain(cand, stop_at=repo_root) or not cand.resolve().is_relative_to(
+            repo_root.resolve()
+        ):
             return None
     except (OSError, ValueError):
         return None

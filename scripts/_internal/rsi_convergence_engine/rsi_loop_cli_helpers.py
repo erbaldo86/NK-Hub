@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 from _internal.nk_common.paths import resolve_staging_dir
 
@@ -406,23 +406,79 @@ def evaluate_default_gate_components(
     return measured, unmeasured, failed, details
 
 
-def parse_junit_nodeids(xml_path: Path) -> Tuple[List[str], List[str]]:
-    passed: List[str] = []
-    failed: List[str] = []
-    if not xml_path.is_file():
-        return passed, failed
-    try:
-        root_el = ET.parse(xml_path).getroot()
-        for tc in root_el.iter("testcase"):
-            cls, nm = tc.get("classname", ""), tc.get("name", "")
+def _reject_xml_declaration(*_args: Any, **_kwargs: Any) -> int:
+    raise ValueError("unsafe_xml_declaration")
+
+
+def _has_unsafe_xml_decl(raw_xml: bytes) -> bool:
+    upper = raw_xml.upper()
+    return b"<!DOCTYPE" in upper or b"<!ENTITY" in upper
+
+
+class _JUnitNodeCollector:
+    def __init__(self) -> None:
+        self.passed: List[str] = []
+        self.failed: List[str] = []
+        self._active: Optional[List[Any]] = None
+
+    def _record_child(self, name: str) -> None:
+        if self._active is None:
+            return
+        if name in ("failure", "error"):
+            self._active[1] = "failed"
+        elif name == "skipped" and self._active[1] is None:
+            self._active[1] = "skipped"
+
+    def start(self, name: str, attrs: Dict[str, str]) -> None:
+        if self._active is not None:
+            if self._active[2] == 0:
+                self._record_child(name)
+            self._active[2] += 1
+            return
+        if name == "testcase":
+            cls, nm = attrs.get("classname", ""), attrs.get("name", "")
             nid = f"{cls.replace('.', '/')}::{nm}" if cls else nm
-            if tc.find("failure") is not None or tc.find("error") is not None:
-                failed.append(nid)
-            elif tc.find("skipped") is None:
-                passed.append(nid)
-    except ET.ParseError:
-        pass
-    return passed, failed
+            self._active = [nid, None, 0]
+
+    def end(self, name: str) -> None:
+        if self._active is None:
+            return
+        if self._active[2] > 0:
+            self._active[2] -= 1
+            return
+        if name == "testcase":
+            nid, status, _ = self._active
+            self._active = None
+            if status == "failed":
+                self.failed.append(nid)
+            elif status is None:
+                self.passed.append(nid)
+
+
+def _parse_junit_bytes(raw_xml: bytes) -> Tuple[List[str], List[str]]:
+    if _has_unsafe_xml_decl(raw_xml):
+        return [], []
+    collector = _JUnitNodeCollector()
+    parser = expat.ParserCreate()
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.StartDoctypeDeclHandler = _reject_xml_declaration
+    parser.EntityDeclHandler = _reject_xml_declaration
+    parser.ExternalEntityRefHandler = _reject_xml_declaration
+    parser.UnparsedEntityDeclHandler = _reject_xml_declaration
+    parser.NotationDeclHandler = _reject_xml_declaration
+    parser.StartElementHandler = collector.start
+    parser.EndElementHandler = collector.end
+    parser.Parse(raw_xml, True)
+    return collector.passed, collector.failed
+
+
+def parse_junit_nodeids(xml_path: Path) -> Tuple[List[str], List[str]]:
+    if not xml_path.is_file():
+        return [], []
+    try:
+        return _parse_junit_bytes(xml_path.read_bytes())
+    except (expat.ExpatError, ValueError, OSError):
+        return [], []
 
 
 def run_pytest_step(

@@ -20,7 +20,7 @@ Suite `Grid-7` Schema `v4.3` (HEAD `fe9bf9d`): `1.208/1.208 PASS` in `41.06s` (`
 | ID | Pilastro | Meccanismo Principale | Modulo Attuatore | Vincolo Chiave |
 | :--- | :--- | :--- | :--- | :--- |
 | `PIL-01` | Confinamento I/O | Corsie `.staging/lanes/` e `2PC` | `scripts/win32_2pc_engine.py` | Named Mutex (`[RULE-00]`) |
-| `PIL-02` | Topologia `2-Tier` | Hub `DOM-01` e `4` foglie `Single-SSOT` | `scripts/vibe_sprint_router.py` | Zero sub-orchestratori |
+| `PIL-02` | Topologia `2-Tier` | Hub `DOM-01` e `4` foglie `Single-SSOT` | `NK-Orchestrator` (`nk_hook_gate.py`, `tensor_rsi.py`) | Zero sub-orchestratori (`ADR-0061/0063`) |
 | `PIL-03` | Isolamento App | `NK Proget/Locale/` su NTFS `C:\` | `scripts/nk_session_bootstrap.py` | Blocco `Online/` e `NK_Cabina` |
 | `PIL-04` | Processi e Pytest | Runner UTF-8 NVMe CoW | `scripts/platform_runner.py` | `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
 | `PIL-05` | Onestà e ADR | `3` lock `SHA-256` e `DECISIONS.md` | `scripts/adr_engine.py` | `4` invarianti `G_hard` |

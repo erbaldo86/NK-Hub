@@ -25,7 +25,7 @@
     "../.agents/skills/NK-Security-Auditor/references/mode_validate_cleanroom.md": "f3eb891cd44698f005ee84af722f0db47b5bcfb8a6018c020b408cd402901c50",
     "../.agents/skills/NK-System-Architect/SKILL.md": "1ed3fcad675cf3312c8bb51d9e445c6f04cb0ef1240ba1939b18a6c97dc9ccdd",
     "../.agents/workflows/adr.md": "7c413e292669661d7dd9ad455a52fc6b0b48b6f3a9563edcc358a31a69a80676",
-    "../.agents/workflows/nk_wave_dispatch.py": "31fba518d0aa016df8304a8550eaa6d115ef78585e775602113edf99850f8fa9",
+    "../.agents/workflows/nk_wave_dispatch.py": "36da826cf83d08adb325729329db93c91bcb94bda84632b44ec1dfae679176c3",
     "../.agents/workflows/rsi.md": "edf42ff132e7e916bdd32c896b7df9d044433cdb713653d64b9b77d39db194d8",
     "../.agents/workflows/swarm.md": "28c9841537e48f24456734397d618dc631ce1324aaedaa781de0af687df01e35",
     "../.agents/workflows/teamwork.md": "15045e2cb4a9da763e3c14067c782e8c9798bdd063a530deff6e16a0749a0240",
@@ -182,7 +182,7 @@
     "_internal/nk_hook_gate/path_primitives.py": "f5f0320bcfdc0913ba83a3e1392dfc2283480fe7fbb8e04d05d6bda63e17c7c2",
     "_internal/nk_hook_gate/path_redirection_rules.py": "9028e768ea5324769d16dfc47b268f4257f87405f1058a3a68e9ae8f08223cd5",
     "_internal/nk_hook_gate/path_safety.py": "f84d87e8122ee06480685f4b17a992ad0845dbe3e9c846695a64ebe05531096e",
-    "_internal/nk_hook_gate/post_tool_advisory.py": "9ce32f929f494b7f0737258170631a1dd60ad05bc5c469b0b2fafe14a2caf331",
+    "_internal/nk_hook_gate/post_tool_advisory.py": "8f97dc2e56b38a445e3c49efd4813cc1a4e8c1b8db9c791afc6a652040791ed0",
     "_internal/nk_hook_gate/ps_quote_scanner.py": "e76fbbdc2c6d0fa0f4d715b95650445cb7f653ca03328ff6eddb9408e8e9780a",
     "_internal/nk_hook_gate/ro_security_rules.py": "1c71ea41f17b637717830f82f6327bf9ff3faaec0241bbb1efe67859f6ea6c8c",
     "_internal/nk_hook_gate/shell_archive_targets.py": "4cc0a6f2a80282691a8dfeb9c1701226064f85f29459c6ba025891fca8a71f94",
@@ -304,7 +304,7 @@
     "_internal/rsi_convergence_engine/report_payload_audits.py": "33102b71bd8ed6a84d121335966906837220de89bb2db1d0bf2224612756b1c6",
     "_internal/rsi_convergence_engine/report_sanitizers.py": "7c39734d9eb167ef6280acb1fcfff580cf9f3c35a07eb27d9feca16983692ef0",
     "_internal/rsi_convergence_engine/rsi_cli.py": "24210f680ed56ea38bdb2f6babb50ec619a39aaff22b6d582a80cddeead0b234",
-    "_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": "3cd4194e3e437c9254ab0ec28759077b5c0215c22dac8719f59f837e17a36f66",
+    "_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": "c7d9c3e372ac27bc35192cf6ddb52250864c377dca516521fdac8625577bd579",
     "_internal/rsi_convergence_engine/sast_ast_scanner.py": "27c142d0e197beb36f841e18edf5f65fc20a7f5c2939074c3f79683475a778cd",
     "_internal/rsi_convergence_engine/sast_scanner.py": "371c3b684573a30c1411858fe13f2c48cd6fd5e7e4b78d81eb0deda305f7fd65",
     "_internal/rsi_convergence_engine/vibe_check_runner.py": "c94e2bc0f692eee87c31ee3b070057bbe873687361cf699563572c85f92c00e4",
@@ -379,5 +379,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "efc61a5e2d2bdcbee1be67be866645ab917a7672bc2174b297496f2bc14e9e15"
+  "combined_sha256": "711947598d9a253eab05a976738f3db09e66e5c14085b5da1b895e87eeb0e986"
 }

@@ -1,4 +1,5 @@
 """NK wave dispatcher."""
+
 from __future__ import annotations
 
 import json
@@ -8,10 +9,18 @@ from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 if TYPE_CHECKING:
     args: Dict[str, Any] = {}
 
-    def phase(name: str) -> None: ...
-    def log(*values: Any) -> None: ...
-    def agent(**kwargs: Any) -> Any: ...
-    def parallel(items: Any, fn: Any) -> Any: ...
+    def phase(name: str) -> None:
+        pass
+
+    def log(*values: Any) -> None:
+        pass
+
+    def agent(**kwargs: Any) -> Any:
+        pass
+
+    def parallel(items: Any, fn: Any) -> Any:
+        pass
+
 
 _ALLOWED_LEAF_AGENTS = frozenset(
     f"NK-{x}" for x in "Builder-Agent Specifier-Agent RSI-Auditor Scribe-Agent".split()
@@ -25,7 +34,10 @@ _DEFAULT_RECEIPT_SCHEMA = {
     "type": "object",
     "properties": {
         **{k: _S for k in ("mission_id", "node_id", "status", "lane_id", "error_sig", "summary")},
-        **{k: {"type": "array", "items": _S} for k in ("files_touched", "checks_passed", "residual_risks")},
+        **{
+            k: {"type": "array", "items": _S}
+            for k in ("files_touched", "checks_passed", "residual_risks")
+        },
         "tokens_used": {"type": "integer"},
     },
     "required": ["status", "summary"],
@@ -81,7 +93,10 @@ def _ws_required_missing(it: Dict[str, Any], any_ws: bool) -> bool:
 
 
 def _claim_task_ws(
-    i: int, it: Dict[str, Any], claimed: List[Tuple[int, str]], any_ws: bool,
+    i: int,
+    it: Dict[str, Any],
+    claimed: List[Tuple[int, str]],
+    any_ws: bool,
 ) -> None:
     ws = _task_write_set(it)
     if ws is None:
@@ -91,7 +106,10 @@ def _claim_task_ws(
     _chk(not _is_writer_task(it) or len(ws) > 0, f"ws_empty#{i}")
     for r in ws:
         np = _normalize_write_path(str(r))
-        _chk(not any(pi != i and _paths_overlap(np, pp) for pi, pp in claimed), f"Conflitto write_set #{i}")
+        _chk(
+            not any(pi != i and _paths_overlap(np, pp) for pi, pp in claimed),
+            f"Conflitto write_set #{i}",
+        )
         claimed.append((i, np))
 
 

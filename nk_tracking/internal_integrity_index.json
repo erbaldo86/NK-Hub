@@ -869,8 +869,8 @@
     "scripts/_internal/nk_hook_gate/post_tool_advisory.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "9ce32f929f494b7f0737258170631a1dd60ad05bc5c469b0b2fafe14a2caf331",
-      "loc": 261
+      "sha256": "8f97dc2e56b38a445e3c49efd4813cc1a4e8c1b8db9c791afc6a652040791ed0",
+      "loc": 274
     },
     "scripts/_internal/nk_hook_gate/ps_quote_scanner.py": {
       "kind": "internal",
@@ -1601,8 +1601,8 @@
     "scripts/_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": {
       "kind": "internal",
       "package": "rsi_convergence_engine",
-      "sha256": "3cd4194e3e437c9254ab0ec28759077b5c0215c22dac8719f59f837e17a36f66",
-      "loc": 675
+      "sha256": "c7d9c3e372ac27bc35192cf6ddb52250864c377dca516521fdac8625577bd579",
+      "loc": 731
     },
     "scripts/_internal/rsi_convergence_engine/sast_ast_scanner.py": {
       "kind": "internal",

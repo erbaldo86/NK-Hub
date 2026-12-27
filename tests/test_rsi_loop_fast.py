@@ -41,6 +41,38 @@ def test_rsi_parse_junit_handles_missing_and_corrupt(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
+def test_rsi_parse_junit_rejects_doctype_entity_and_nested_tags(tmp_path: Path) -> None:
+    xxe = tmp_path / "xxe.xml"
+    xxe.write_text(
+        '<!DOCTYPE foo [<!ENTITY xxe "boom">]>'
+        '<testsuite><testcase classname="t" name="&xxe;"/></testsuite>',
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(xxe) == ([], [])
+
+    xxe_utf16 = tmp_path / "xxe16.xml"
+    xxe_utf16.write_bytes(
+        '<?xml version="1.0" encoding="utf-16"?>'
+        '<!DOCTYPE foo><testsuite><testcase classname="t" name="a"/></testsuite>'.encode("utf-16")
+    )
+    assert rsi_loop._parse_junit_nodeids(xxe_utf16) == ([], [])
+
+    bom_xml = tmp_path / "bom.xml"
+    bom_xml.write_text(
+        "<testsuite>"
+        '<testcase classname="pkg.t" name="err"><error message="e"/></testcase>'
+        '<testcase classname="pkg.t" name="ok"><system-out><failure/></system-out></testcase>'
+        '<testcase classname="pkg.t" name="sk"><skipped/><failure message="f"/></testcase>'
+        '<testcase classname="" name="bare"/>'
+        "</testsuite>",
+        encoding="utf-8-sig",
+    )
+    passed, failed = rsi_loop._parse_junit_nodeids(bom_xml)
+    assert passed == ["pkg/t::ok", "bare"]
+    assert failed == ["pkg/t::err", "pkg/t::sk"]
+
+
+@pytest.mark.fast
 def test_rsi_bounded_loop_converges_and_rolls_back(tmp_path: Path) -> None:
     target = tmp_path / "mod.py"
     target.write_text("X = 1\n", encoding="utf-8")

@@ -587,3 +587,50 @@ def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
         lambda node: Path(node).name == "code_shape_baseline.json",
     )
     assert post_tool_advisory._load_baseline_dict(repo) is None
+
+
+@pytest.mark.fast
+def test_post_tool_advisory_reparse_walk_bounded_to_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mount_parent = tmp_path / "ext_mount"
+    repo = mount_parent / "bounded_repo"
+    (repo / ".git").mkdir(parents=True, exist_ok=True)
+    bad_py = repo / "src" / "bad.py"
+    _write_violating_py(bad_py)
+    payload = {"tool_name": "write_file", "tool_input": {"path": str(bad_py)}}
+
+    checked_outside: list[Path] = []
+
+    def _fake_reparse_outside(node: Path) -> bool:
+        checked_outside.append(Path(node))
+        return Path(node) == mount_parent
+
+    monkeypatch.setattr(post_tool_advisory, "is_reparse_entry", _fake_reparse_outside)
+    adv = post_tool_advisory.evaluate_post_tool_advisory(payload, repo)
+    assert "[SHAPE-ADVISORY]" in adv["overwriteResult"]
+    assert mount_parent not in checked_outside
+    assert tmp_path not in checked_outside
+    assert repo in checked_outside
+    assert bad_py in checked_outside
+
+    monkeypatch.setattr(post_tool_advisory, "is_reparse_entry", lambda node: Path(node) == repo)
+    assert post_tool_advisory.evaluate_post_tool_advisory(payload, repo) == {}
+
+    monkeypatch.setattr(
+        post_tool_advisory, "is_reparse_entry", lambda node: Path(node) == bad_py.parent
+    )
+    assert post_tool_advisory.evaluate_post_tool_advisory(payload, repo) == {}
+
+    checked_baseline: list[Path] = []
+
+    def _fake_reparse_bl(node: Path) -> bool:
+        checked_baseline.append(Path(node))
+        return Path(node) == mount_parent
+
+    monkeypatch.setattr(post_tool_advisory, "is_reparse_entry", _fake_reparse_bl)
+    assert post_tool_advisory._resolve_baseline_path(repo) == (
+        repo / "nk_tracking" / "arch_baseline.json"
+    )
+    assert mount_parent not in checked_baseline
+    assert repo in checked_baseline
