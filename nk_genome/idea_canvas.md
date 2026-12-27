@@ -10,10 +10,10 @@ standard: "ASD-STE100"
 
 ## 1. Identità, Problema e Visione `Generation-Native`
 
-`NK Hub` (`2.0.4-Showcase-And-Docs-Sync`, Core ABI `1.0.0-Generation`) governa un runtime multi-agente deterministico su NTFS `C:\Antigravity\` (`G:\` backup DR freddo).
+`NK Hub` (`2.0.5-CodeShape-v3.1-Closure`, Core ABI `1.0.0-Generation`) governa un runtime multi-agente deterministico su NTFS `C:\Antigravity\` (`G:\` backup DR freddo).
 I `2` profili (`generation`, `standard`) e `4` livelli (`TIER_A`, `TIER_B`, `TIER_C`, `TIER_REDLINE`) regolano `5` workflow (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`).
-La `Pentad 4+1`, i `3` lock `SHA-256` (`+` EX-06 `gov-seal-v1`) e `DECISIONS.md` (`ADR-0001..ADR-0057`) separano spec, `.staging/lanes/` e audit read-only.
-Suite `Grid-7` Schema `v4.3` (HEAD `fe9bf9d`): `1.208/1.208 PASS` in `41.06s` (`98/98` contratti, `92.63%` stmt, `86.72%` true-branch, `90.91%` comb); floor QBM in [quality_baseline.json](../nk_tracking/quality_baseline.json).
+La `Pentad 4+1`, i `3` lock `SHA-256` (`+` EX-06 `gov-seal-v1`) e `DECISIONS.md` (`ADR-0001..ADR-0069`) separano spec, `.staging/lanes/` e audit read-only.
+Suite `Grid-7` Schema `5.0` (QBM attivo): `1.326` test (`0` failed); snapshot storico `v4.3` (`fe9bf9d`: `1.208/1.208`) e floor in [quality_baseline.json](../nk_tracking/quality_baseline.json).
 
 ## 2. Pilastri Ingegneristici Invarianti
 
@@ -36,16 +36,16 @@ Suite `Grid-7` Schema `v4.3` (HEAD `fe9bf9d`): `1.208/1.208 PASS` in `41.06s` (`
 * **R7:** `SE` un path temp non è espanso, `DEVE` bloccarlo (`[RULE-NO-LITERAL-ENV-PATH]`).
 * **R8:** `QUANDO` usa `Write-Lite Phase 1/2` o `Night-Shift`, `DEVE` invocare `nk_night_queue.py` (`TIER_C` stop).
 * **R9:** `DEVE` separare `/validate` (`nk_verify_engine.py`, `opengrep v2.2.0`) dai `3` writer.
-* **R10:** `DEVE` mantenere `0` cicli Tarjan su `229` `.py` (`<= 600` top, `800/1200` `_internal`).
-* **R11:** `DEVE` orchestrare `nk-sovereign-mcp` (`9` tool) proteggendo `Online/` e `NK_Cabina v3.0`.
-* **R12:** `DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0057`) con catena `64-hex`.
+* **R10:** `DEVE` mantenere `0` cicli SCC cross-package su `317` moduli (`<= 750 L / 42 KB` `NK-CodeShape-v3.1`).
+* **R11:** `DEVE` isolare `Online/` e `NK_Cabina v3.0` (MCP `nk-sovereign-mcp` ritirato per `ADR-0061`).
+* **R12:** `DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0069`) con catena `64-hex`.
 
 ## 4. Target Architetturali `SSOT`
 
-| ID | Ambito | Specifica `2.0.4` | Verifica |
+| ID | Ambito | Specifica `2.0.5` | Verifica |
 | :--- | :--- | :--- | :--- |
 | `SLA-01` | Contesto | `Tier-0 <= 950`, `Tier-1 <= 1.100`, `6` skill | `ast_guard_validator.py --repo-map` |
-| `SLA-02` | Moduli | `0` cicli, `229` `.py` (`24` indicizzati, `800/1200`) | `ast_guard_validator.py` |
-| `SLA-03` | Grid-7 | `v4.3` (`1.208`, `98` contr., `41.06s`, `92.63/86.72/90.91%`, `0.4332`) | `quality_baseline_manager.py` |
+| `SLA-02` | Moduli | `0` SCC, `317` non-`__init__` (`23` script, `<= 750 L / 42 KB`) | `code_shape.py --check` |
+| `SLA-03` | Grid-7 | Schema `5.0` (`1.326` test, `98` contratti) | `quality_baseline_manager.py` |
 | `SLA-04` | Sigilli | [oracle_lock.json](../nk_tracking/oracle_lock.json), holdout, `gov-seal-v1` | `nk_transcript_tools.py` |
-| `SLA-05` | ADR | `Delta_k = 0`, `G_hard == 1`, `Q_v2 == 100.0`, `ADR-0001..0057` | `rsi_convergence_engine.py` |
+| `SLA-05` | ADR | `Delta_k = 0`, `G_hard == 1`, `Q_v2 == 100.0`, `ADR-0001..0069` | `rsi_convergence_engine.py` |

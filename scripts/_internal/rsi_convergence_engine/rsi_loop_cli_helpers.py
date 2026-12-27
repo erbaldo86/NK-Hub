@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pickle
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,13 +37,8 @@ def _discover_static_ast_targets(root: Path, lane_id: Optional[str]) -> List[Pat
         return targets
     for base in (root / "scripts", root / ".agents" / "workflows"):
         if base.is_dir():
-            targets.extend(
-                sorted(
-                    p
-                    for p in base.rglob("*.py")
-                    if not any(sd in p.relative_to(base).parts for sd in skip_dirs)
-                )
-            )
+            rels = ((p, p.relative_to(base).parts) for p in base.rglob("*.py"))
+            targets.extend(sorted(p for p, rp in rels if skip_dirs.isdisjoint(rp)))
     return targets
 
 
@@ -63,13 +59,8 @@ def _discover_code_shape_targets(root: Path, lane_id: Optional[str]) -> Tuple[Li
         return targets, stg_dir
     for base in (root / "scripts", root / "tests"):
         if base.is_dir():
-            targets.extend(
-                sorted(
-                    p
-                    for p in base.rglob("*.py")
-                    if not any(sd in p.relative_to(base).parts for sd in skip_dirs)
-                )
-            )
+            rels = ((p, p.relative_to(base).parts) for p in base.rglob("*.py"))
+            targets.extend(sorted(p for p, rp in rels if skip_dirs.isdisjoint(rp)))
     return targets, root
 
 
@@ -406,12 +397,27 @@ def evaluate_default_gate_components(
     return measured, unmeasured, failed, details
 
 
+_MAX_JUNIT_XML_BYTES = 10 * 1024 * 1024
+
+
+def _strip_cdata(raw_xml: bytes) -> bytes:
+    out: List[bytes] = []
+    pos = 0
+    while (st := raw_xml.find(b"<![CDATA[", pos)) != -1:
+        if (en := raw_xml.find(b"]]>", st + 9)) == -1:
+            break
+        out.append(raw_xml[pos:st])
+        pos = en + 3
+    out.append(raw_xml[pos:])
+    return b"".join(out)
+
+
 def _reject_xml_declaration(*_args: Any, **_kwargs: Any) -> int:
     raise ValueError("unsafe_xml_declaration")
 
 
 def _has_unsafe_xml_decl(raw_xml: bytes) -> bool:
-    upper = raw_xml.upper()
+    upper = _strip_cdata(raw_xml).upper()
     return b"<!DOCTYPE" in upper or b"<!ENTITY" in upper
 
 
@@ -473,10 +479,27 @@ def _parse_junit_bytes(raw_xml: bytes) -> Tuple[List[str], List[str]]:
 
 
 def parse_junit_nodeids(xml_path: Path) -> Tuple[List[str], List[str]]:
-    if not xml_path.is_file():
-        return [], []
     try:
-        return _parse_junit_bytes(xml_path.read_bytes())
+        if not xml_path.is_file():
+            return [], []
+        st = os.lstat(xml_path)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or (getattr(st, "st_file_attributes", 0) & 0x400)
+            or st.st_size > _MAX_JUNIT_XML_BYTES
+        ):
+            return [], []
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(xml_path, flags), "rb") as fh:
+            fst = os.fstat(fh.fileno())
+            raw_xml = (
+                b""
+                if not stat.S_ISREG(fst.st_mode) or fst.st_size > _MAX_JUNIT_XML_BYTES
+                else fh.read(_MAX_JUNIT_XML_BYTES + 1)
+            )
+        if not raw_xml or len(raw_xml) > _MAX_JUNIT_XML_BYTES:
+            return [], []
+        return _parse_junit_bytes(raw_xml)
     except (expat.ExpatError, ValueError, OSError):
         return [], []
 
@@ -489,17 +512,8 @@ def run_pytest_step(
     fd, tmp_xml_str = tempfile.mkstemp(prefix="nk_rsi_junit_", suffix=".xml")
     os.close(fd)
     tmp_xml = Path(tmp_xml_str)
-    cmd = [
-        sys.executable,
-        "-B",
-        "-u",
-        "-m",
-        "pytest",
-        *targets,
-        "-q",
-        "--tb=short",
-        f"--junitxml={tmp_xml}",
-    ]
+    cmd = [sys.executable, "-B", "-u", "-m", "pytest", *targets, "-q", "--tb=short"]
+    cmd.append(f"--junitxml={tmp_xml}")
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"

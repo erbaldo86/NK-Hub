@@ -27,8 +27,8 @@ def test_live_hub_decisions_chain_and_invariants() -> None:
     dec = HUB_ROOT / "DECISIONS.md"
     txt = dec.read_text(encoding="utf-8")
     entries = parse_decisions_md(txt)
-    assert len(entries) >= 68
-    assert entries[-1]["adr_id"] == "ADR-0068"
+    assert len(entries) >= 69
+    assert entries[-1]["adr_id"] == "ADR-0069"
     dag_pairs = {
         (inv["from_glob"], inv["to_module"])
         for ent in entries

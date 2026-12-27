@@ -57,6 +57,8 @@
       "fast_files": [
         "tests/test_g0_p0_fast.py",
         "tests/test_code_shape_fast.py",
+        "tests/test_code_shape_multilayout_fast.py",
+        "tests/test_pre_commit_gate_fast.py",
         "tests/test_kernel_pbt_invariants_fast.py",
         "tests/test_platform_runner_fast.py",
         "tests/test_temp_gc_budget_fast.py",
@@ -158,6 +160,7 @@
       "fast_files": [
         "tests/test_night_queue_fast.py",
         "tests/test_scaffolder_qbm_fast.py",
+        "tests/test_advisory_hook_hardening_fast.py",
         "tests/test_mapper_platform_misc_cov_fast.py",
         "tests/test_night_queue_memory_cov_fast.py",
         "tests/test_qbm_collectors_cov_fast.py",

@@ -20,65 +20,57 @@ if _IN_HUB and ".staging" in (low := [part.lower() for part in _THIS_DIR.parts])
     _PATHS.append(str(Path(*_THIS_DIR.parts[: low.index(".staging")]) / "scripts"))
 sys.path[:0] = [item for item in _PATHS if item not in sys.path]
 
-try:
-    from _internal.nk_common.code_shape_metrics import (  # noqa: E402
-        STAGING_PREFIX_RE,
-        check_indent_golfing_shape,
-        compute_bytes_per_loc,
-        compute_cognitive_complexity,
-        compute_cyclomatic_complexity,
-        compute_max_nesting,
-        compute_sloc_fmt,
-        count_function_params,
-        find_cross_package_private_access,
-        inspect_module_hygiene,
-        is_ast_declarative,
-        is_test_path,
-        make_violation,
-        merge_policy_dicts,
-        normalize_rel_path,
-        validate_safe_rel_path,
-    )
-except ImportError:
-    from nk_code_shape_metrics import *  # type: ignore[import-not-found]  # noqa: E402,F403
+if _IN_HUB:
+    from _internal.nk_common.code_shape_metrics import find_cross_package_private_access
+    from _internal.nk_common.code_shape_metrics import compute_cyclomatic_complexity, make_violation
+    from _internal.nk_common.code_shape_metrics import compute_cognitive_complexity, is_test_path
+    from _internal.nk_common.code_shape_metrics import check_indent_golfing_shape, compute_sloc_fmt
+    from _internal.nk_common.code_shape_metrics import compute_bytes_per_loc, validate_safe_rel_path
+    from _internal.nk_common.code_shape_metrics import count_function_params, inspect_module_hygiene
+    from _internal.nk_common.code_shape_metrics import compute_max_nesting, is_ast_declarative
+    from _internal.nk_common.code_shape_metrics import merge_policy_dicts, normalize_rel_path
+    from _internal.nk_common.code_shape_metrics import STAGING_PREFIX_RE
+else:
+    from nk_code_shape_metrics import check_indent_golfing_shape, find_cross_package_private_access
+    from nk_code_shape_metrics import compute_cognitive_complexity, compute_cyclomatic_complexity
+    from nk_code_shape_metrics import inspect_module_hygiene, is_test_path, validate_safe_rel_path
+    from nk_code_shape_metrics import compute_bytes_per_loc, count_function_params, make_violation
+    from nk_code_shape_metrics import compute_max_nesting, is_ast_declarative, merge_policy_dicts
+    from nk_code_shape_metrics import STAGING_PREFIX_RE, compute_sloc_fmt, normalize_rel_path
 
 
 def _build_default_policy() -> JsonDict:
-    def tag(raw: JsonMap) -> JsonDict:
+    def tag(r: JsonMap) -> JsonDict:
         off = {"max_cogc", "max_cc_warn", "max_cc_hard"}
         return {
-            key: (dict(val) if "value" in val else tag(val))
-            if isinstance(val, Mapping)
-            else {"value": val, "provenance": "OFFICIAL" if key in off else "LOCAL"}
-            for key, val in raw.items()
+            k: (dict(v) if "value" in v else tag(v))
+            if isinstance(v, Mapping)
+            else {"value": v, "provenance": "OFFICIAL" if k in off else "LOCAL"}
+            for k, v in r.items()
         }
 
-    def cap(lines: int, max_bytes: int, **extra: Any) -> JsonDict:
-        return {"max_formatted_lines": lines, "max_file_bytes": max_bytes, **extra}
-
-    shared: JsonDict = {"line_length": 100, "max_cogc": 15, "max_cc_warn": 10, "max_cc_hard": 15}
-    shared.update({"max_nesting": 4, "max_params_warn": 6, "max_params_hard": 8})
-    shared.update({"bytes_per_loc_warn": 85, "forbid_test_name_regex": r"^test_(w|ws|round)\d+"})
+    cap = lambda ln, mb, **extra: {"max_formatted_lines": ln, "max_file_bytes": mb, **extra}
+    sh: JsonDict = {"line_length": 100, "max_cogc": 15, "max_cc_warn": 10, "max_cc_hard": 15}
+    sh.update(max_nesting=4, max_params_warn=6, max_params_hard=8, bytes_per_loc_warn=85)
+    sh["forbid_test_name_regex"] = r"^test_(w|ws|round)\d+"
     decl = {"ast_verified": True, "suffix_only_forbidden": True, "max_cc": 3, "zero_io": True}
-    cp_cfg = {**shared, **cap(750, 42000, sloc_fmt_soft=450, allow_if_false_mirrors=True)}
-    cp_cfg["declarative_exemption"] = {**decl, **cap(780, 44000)}
+    cp = {**sh, **cap(750, 42000, sloc_fmt_soft=450, allow_if_false_mirrors=True)}
+    cp["declarative_exemption"] = {**decl, **cap(780, 44000)}
     roles = {"router": cap(450, 28000), "service": cap(600, 36000), "repo_domain": cap(600, 44000)}
     roles["declarative"] = {**decl, **cap(1000, 44000, max_formatted_lines_soft=800)}
     roles["test"] = cap(600, 44000, max_formatted_lines_warn=400)
-    app_cfg = {**shared, "allow_if_false_mirrors": False, "frontend_caps_source": "nk_project.json"}
-    profs = {"control-plane": tag(cp_cfg), "app-repo": tag({**app_cfg, "roles": roles})}
+    app = {**sh, "allow_if_false_mirrors": False, "frontend_caps_source": "nk_project.json"}
+    profs = {"control-plane": tag(cp), "app-repo": tag({**app, "roles": roles})}
     return {"schema_version": "nk-code-shape-v3.1", "profiles": profs}
 
 
-JsonDict = dict[str, Any]
-JsonMap = Mapping[str, Any]
+JsonDict, JsonMap = dict[str, Any], Mapping[str, Any]
 DEFAULT_POLICY: JsonDict = _build_default_policy()
 
 
-def _cfg(cfg: JsonMap, key: str, default: Any) -> Any:
-    raw = cfg.get(key, default)
-    is_box = isinstance(raw, Mapping) and "value" in raw
-    return raw["value"] if is_box else (default if raw is None else raw)
+def _cfg(cfg: JsonMap, k: str, d: Any) -> Any:
+    r = cfg.get(k, d)
+    return r["value"] if isinstance(r, Mapping) and "value" in r else (d if r is None else r)
 
 
 def _root_and_lane(path: str | Path) -> tuple[Path, Path | None]:
@@ -110,37 +102,47 @@ def _has_reparse(path: Path, stop: Path | None = None) -> bool:
 
 
 def _read_json(path: Path, root: Path | None = None) -> JsonDict | None:
-    if _has_reparse(path, root):
-        return None
     try:
-        data = json.loads(path.read_text("utf-8-sig")) if path.is_file() else None
-        return data if isinstance(data, dict) else None
+        txt = path.read_text("utf-8-sig") if not _has_reparse(path, root) and path.is_file() else ""
+        return d if txt and isinstance(d := json.loads(txt), dict) else None
     except (OSError, UnicodeDecodeError, ValueError):
         return None
 
 
-def _valid_rel_dir(root: Path, raw_dir: Any) -> str | None:
-    cand = validate_safe_rel_path(root, raw_dir, _has_reparse, want_dir=True)
+def _valid_rel_dir(root: Path, raw_dir: Any, allow_py: bool = False) -> str | None:
+    clean = raw_dir.strip().replace("\\", "/") if isinstance(raw_dir, str) else ""
+    is_py = allow_py and Path(clean).suffix == ".py"
+    cand = validate_safe_rel_path(root, raw_dir, _has_reparse, want_dir=not is_py)
     return cand.relative_to(root).as_posix() if cand is not None else None
 
 
-def _resolve_project_defaults(
-    root: Path, cli_profile: str | None, cli_baseline: str | None
-) -> tuple[str, Path]:
+def _resolve_project_defaults(root: Path, cp: str | None, cb: str | None) -> tuple[str, Path]:
     cfg = _read_json(root / "nk_project.json", root) or {}
     cs_cfg = raw if isinstance(raw := cfg.get("code_shape"), Mapping) else {}
     raw_p = cs_cfg.get("profile")
-    prof = cli_profile or (raw_p if raw_p in ("control-plane", "app-repo") else "control-plane")
-    if cli_baseline:
-        return prof, Path(cli_baseline)
+    prof = cp or (raw_p if raw_p in ("control-plane", "app-repo") else "control-plane")
+    if cb:
+        return prof, Path(cb)
     base = validate_safe_rel_path(root, cs_cfg.get("baseline"), _has_reparse)
     return prof, base or (root / "nk_tracking/arch_baseline.json")
 
 
+def _cp_scan_dirs(root: Path, cfg: JsonMap) -> tuple[str, ...]:
+    cs = raw if isinstance(raw := cfg.get("code_shape"), Mapping) else {}
+    if isinstance(rd := cs.get("scan_dirs"), list):
+        if ov := dict.fromkeys(v for x in rd if (v := _valid_rel_dir(root, x, True))):
+            return tuple(ov)
+    found = [d for d in "scripts src mcp_app cabina_core tests".split() if _valid_rel_dir(root, d)]
+    if "scripts" not in found:
+        blds = (p.name for p in sorted(root.glob("build_*.py")))
+        found.extend(n for n in blds if _valid_rel_dir(root, n, True))
+    return tuple(found) if found else ("scripts", "tests")
+
+
 def _resolve_scan_dirs(root: Path, profile: str) -> tuple[str, ...]:
-    if profile != "app-repo":
-        return ("scripts", "tests")
     cfg = _read_json(root / "nk_project.json", root) or {}
+    if profile != "app-repo":
+        return _cp_scan_dirs(root, cfg)
     found = [be] if (be := _valid_rel_dir(root, cfg.get("backend_dir"))) else []
     cands = ("src_app", "src", "app", "backend", "backend/tests", "tests")
     found.extend(item for item in cands if item not in found and (root / item).is_dir())
@@ -195,23 +197,20 @@ class _Eval:
     def resolve_caps(self, is_d: bool) -> tuple[str, int, int, int | None]:
         if self.prof == "app-repo":
             eff, roles = self.app_role(is_d), self.pcfg.get("roles", {})
-            rcfg = roles.get(eff, roles.get("service", {}))
-            s_def = _cfg(rcfg, "max_formatted_lines_soft", None)
-            soft = _cfg(rcfg, "max_formatted_lines_warn", s_def)
-            return eff, *self.lim(rcfg, 600, 36000), (int(soft) if soft is not None else None)
+            rc = roles.get(eff, roles.get("service", {}))
+            sf = _cfg(rc, "max_formatted_lines_warn", _cfg(rc, "max_formatted_lines_soft", None))
+            return eff, *self.lim(rc, 600, 36000), (int(sf) if sf is not None else None)
         if is_d:
             dcfg = self.pcfg.get("declarative_exemption", {})
             return "declarative", *self.lim(dcfg, 780, 44000), None
         return ("test" if self.is_t else "control-plane"), *self.lim(self.pcfg, 750, 42000), None
 
     def chk_fns(self, fns: Sequence[JsonMap]) -> None:
-        specs = (
-            "cogc:max_cogc:15::0 cc:max_cc_hard:15:max_cc_warn:10 "
-            "nesting:max_nesting:4::0 params:max_params_hard:8:max_params_warn:6"
-        )
+        s1 = "cogc:max_cogc:15::0 cc:max_cc_hard:15:max_cc_warn:10"
+        s2 = "nesting:max_nesting:4::0 params:max_params_hard:8:max_params_warn:6"
         for fn in fns:
             nm, ln = str(fn["name"]), int(fn["lineno"])
-            for key, hkey, hdef, wkey, wdef in (item.split(":") for item in specs.split()):
+            for key, hkey, hdef, wkey, wdef in (item.split(":") for item in f"{s1} {s2}".split()):
                 val, hcap, ukey = int(fn[key]), int(_cfg(self.pcfg, hkey, int(hdef))), key.upper()
                 if val > hcap:
                     self.add(self.viols, f"CS-MAX-{ukey}", f"'{nm}' {key} {val} > {hcap}.", ln, nm)
@@ -240,26 +239,20 @@ class _Eval:
         min_s = int(bcfg.get("min_sloc", 50)) if isinstance(bcfg, Mapping) else 50
         if sloc >= min_s and bpl > (lim := float(_cfg(self.pcfg, "bytes_per_loc_warn", 85))):
             self.add(self.warns, "CS-BYTES-PER-LOC", f"{bpl} B/SLOC > {lim}.")
-        if self.is_t:
-            return
-        reqs = "role_header:ROLE-HEADER module_docstring:DOCSTRING dunder_all:DUNDER-ALL".split()
-        for item in reqs:
-            ckey, rid = item.split(":")
+        reqs = "role_header:ROLE-HEADER module_docstring:DOCSTRING dunder_all:DUNDER-ALL"
+        for ckey, rid in (x.split(":") for x in (() if self.is_t else reqs.split())):
             hkey = "has_docstring" if ckey == "module_docstring" else f"has_{ckey}"
             if _cfg(self.pcfg, f"require_{ckey}", True) and not hyg[hkey]:
                 self.add(self.warns, f"CS-MISSING-{rid}", f"Missing {hkey}.")
 
-    def pack(
-        self, role: str, is_d: bool, nums: tuple[Any, ...], fns: Sequence[JsonMap], hyg: JsonMap
-    ) -> JsonDict:
-        keys = ("cogc", "cc", "nesting", "params")
-        maxima = {f"max_{k}": max((int(fn[k]) for fn in fns), default=0) for k in keys}
-        fl = [{k: fn[k] for k in ("name", "lineno", *keys)} for fn in fns]
-        nkeys = "lines bytes sloc_fmt bytes_per_loc golfing_count".split()
-        rep: JsonDict = {"file_path": self.path, "profile": self.prof, "role": role}
-        rep.update(dict(zip(nkeys, nums, strict=True)), is_test=self.is_t, is_declarative=is_d)
-        rep.update({"hygiene": dict(hyg), "functions": fl, **maxima, "violations": self.viols})
-        return {**rep, "warnings": self.warns, "ok": not self.viols}
+    def pack(self, role: str, is_d: bool, nums: Any, fns: Any, hyg: JsonMap) -> JsonDict:
+        ks = ("cogc", "cc", "nesting", "params")
+        mx = {f"max_{k}": max((int(fn[k]) for fn in fns), default=0) for k in ks}
+        fl = [{k: fn[k] for k in ("name", "lineno", *ks)} for fn in fns]
+        nks = "lines bytes sloc_fmt bytes_per_loc golfing_count".split()
+        rep = dict(zip(nks, nums, strict=True), file_path=self.path, profile=self.prof, role=role)
+        rep.update(is_test=self.is_t, is_declarative=is_d, hygiene=dict(hyg), functions=fl, **mx)
+        return {**rep, "violations": self.viols, "warnings": self.warns, "ok": not self.viols}
 
     def run(self, code: str, nb: int) -> JsonDict:
         nl, cfg = len(code.splitlines()), self.pcfg
@@ -282,9 +275,9 @@ class _Eval:
         if not bool(_cfg(cfg, "cross_package_private_access", False)):
             scan_p = find_cross_package_private_access
             self.viols.extend(scan_p(tree, self.path, allow_if_false_mirrors=af))
-        bmap = rb if isinstance(rb := cfg.get("bytes_per_loc_warn"), Mapping) else {}
-        excl = ("exclude_role_header", "exclude_multiline_strings")
-        kw = {k: bool(bmap.get(k, True)) for k in excl}
+        bm = rb if isinstance(rb := cfg.get("bytes_per_loc_warn"), Mapping) else {}
+        ek = ("exclude_role_header", "exclude_multiline_strings")
+        kw = {k: bool(bm.get(k, True)) for k in ek}
         bpl, sloc = compute_bytes_per_loc(code, allow_if_false_mirrors=af, **kw)
         self.chk_hyg(sloc, bpl, hyg := inspect_module_hygiene(code, tree))
         return self.pack(caps[0], is_d, (nl, nb, sloc, bpl, len(golf)), fns, hyg)
@@ -305,14 +298,30 @@ def evaluate_file_shape(
     return _Eval(normalize_rel_path(file_path), profile, pcfg, role).run(code, len(raw))
 
 
-def _iter_repo(root: Path, dirs: Sequence[str], pol: JsonMap, prof: str) -> list[JsonDict]:
+def _walk_py(base: Path) -> list[Path]:
     skip = {".git", ".staging", ".venv", "venv", "node_modules", "__pycache__"}
-    res_root, found, reps = root.resolve(), {}, []
-    for rel_dir in dirs:
-        for dp, dns, fns in os.walk(base) if (base := root / rel_dir).is_dir() else ():
-            dns[:] = sorted(name for name in dns if name not in skip)
-            found.update((Path(dp, fn).resolve(), None) for fn in sorted(fns) if fn.endswith(".py"))
-    for rpath in found:
+    out: list[Path] = []
+    for dp, dns, fns in os.walk(base):
+        dns[:] = sorted(n for n in dns if n.lower() not in skip and not _is_reparse(Path(dp, n)))
+        out.extend(Path(dp, fn) for fn in sorted(fns) if fn.endswith(".py"))
+    return out
+
+
+def _iter_repo(root: Path, dirs: Sequence[str], pol: JsonMap, prof: str) -> list[JsonDict]:
+    res_root, cands, reps = root.resolve(), [], []
+    for rel in dirs:
+        try:
+            ok = (base := root / rel).resolve().is_relative_to(res_root)
+        except OSError:
+            continue
+        if not ok or _has_reparse(base, root):
+            continue
+        if base.is_file() and base.suffix == ".py":
+            cands.append(base)
+        elif base.is_dir():
+            cands.extend(_walk_py(base))
+    rps = (p.resolve() for p in cands if not _is_reparse(p))
+    for rpath in dict.fromkeys(rp for rp in rps if rp.is_relative_to(res_root)):
         rel, raw = rpath.relative_to(res_root).as_posix(), rpath.read_bytes()
         rep = evaluate_file_shape(rel, raw.decode("utf-8-sig"), policy=pol, profile=prof)
         reps.append({**rep, "bytes": len(raw)})
@@ -341,83 +350,75 @@ def generate_baseline(
     return {"schema_version": sv, "profile": profile, "files": dict(sorted(fmap.items()))}
 
 
-def _reg(rel: str, reason: str, rid: str, msg: str, **kw: Any) -> JsonDict:
-    return {"file_path": rel, "reason": reason, "rule_id": rid, "message": msg, **kw}
+class _Ratchet:
+    def _cl(self, x: Any) -> list[JsonDict]:
+        return [dict(v) for v in x if isinstance(v, Mapping)] if isinstance(x, list) else []
 
+    def _si(self, v: Any) -> int:
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
-def _safe_int(val: Any) -> int:
-    return val if isinstance(val, int) and not isinstance(val, bool) else 0
+    def reg(self, r: str, why: str, rid: str, msg: str, **kw: Any) -> JsonDict:
+        return {"file_path": r, "reason": why, "rule_id": rid, "message": msg, **kw}
 
+    def scores(self, viols: Sequence[JsonMap]) -> dict[tuple[str, str], int]:
+        out: dict[tuple[str, str], int] = {}
+        for item in viols:
+            if (rid := str(item.get("rule_id") or "")) and (sym := item.get("symbol_name")):
+                m = re.search(r"\b(\d+)\s*>\s*\d+", str(item.get("message") or ""))
+                key = (rid, str(sym))
+                out[key] = max(out.get(key, 0), int(m.group(1)) if m else 0)
+        return out
 
-def _clean_viols(raw: Any) -> list[JsonDict]:
-    return [dict(v) for v in raw if isinstance(v, Mapping)] if isinstance(raw, list) else []
+    def syms(self, r: str, vs: Sequence[JsonMap], bvs: Sequence[JsonMap]) -> list[JsonDict]:
+        bsym, out, rg = self.scores(bvs), [], self.reg
+        for (rid, sym), cv in sorted(self.scores(vs).items()):
+            if (rid, sym) not in bsym:
+                msg = f"New {rid} on '{sym}'."
+                out.append(rg(r, "new_symbol_violation", rid, msg, symbol_name=sym))
+            elif cv > (bv := bsym[(rid, sym)]):
+                kw = {"symbol_name": sym, "baseline": bv, "current": cv}
+                out.append(rg(r, "symbol_metric_regression", rid, f"'{sym}' {bv}->{cv}.", **kw))
+        return out
 
-
-def _sym_scores(viols: Sequence[JsonMap]) -> dict[tuple[str, str], int]:
-    out: dict[tuple[str, str], int] = {}
-    for item in viols:
-        if (rid := str(item.get("rule_id") or "")) and (sym := item.get("symbol_name")):
-            m = re.search(r"\b(\d+)\s*>\s*\d+", str(item.get("message") or ""))
-            key = (rid, str(sym))
-            out[key] = max(out.get(key, 0), int(m.group(1)) if m else 0)
-    return out
-
-
-def _ratchet_syms(rel: str, viols: Sequence[JsonMap], b_viols: Sequence[JsonMap]) -> list[JsonDict]:
-    bsym, out = _sym_scores(b_viols), []
-    for (rid, sym), cv in sorted(_sym_scores(viols).items()):
-        if (rid, sym) not in bsym:
-            msg = f"New {rid} on '{sym}'."
-            out.append(_reg(rel, "new_symbol_violation", rid, msg, symbol_name=sym))
-        elif cv > (bv := bsym[(rid, sym)]):
-            kw = {"symbol_name": sym, "baseline": bv, "current": cv}
-            out.append(_reg(rel, "symbol_metric_regression", rid, f"'{sym}' {bv}->{cv}.", **kw))
-    return out
-
-
-def _ratchet_file(rep: JsonMap, base: Any) -> tuple[list[JsonDict], bool]:
-    rel, viols = str(rep["file_path"]), _clean_viols(rep.get("violations"))
-    if not viols:
-        return [], False
-    if not isinstance(base, Mapping):
-        out = []
-        for v in viols:
-            kw = {"symbol_name": v.get("symbol_name"), "line_number": v.get("line_number")}
-            out.append(_reg(rel, "new_file_violation", v["rule_id"], v["message"], **kw))
-        return out, False
-    regs, b_viols = [], _clean_viols(base.get("violations"))
-    cc = Counter(str(v.get("rule_id") or "") for v in viols)
-    bc = Counter(str(v.get("rule_id") or "") for v in b_viols)
-    ps = (
-        "lines:CS-MAX-LINES bytes:CS-MAX-BYTES max_cogc:CS-MAX-COGC max_cc:CS-MAX-CC "
-        "max_nesting:CS-MAX-NESTING max_params:CS-MAX-PARAMS golfing_count:QD-INDENT-GOLFING"
-    )
-    for m, rid in (item.split(":") for item in ps.split()):
-        cv, bv = _safe_int(rep.get(m, 0)), _safe_int(base.get(m, 0))
-        if cc.get(rid, 0) > 0 and cv > bv:
-            kw = {"metric": m, "baseline": bv, "current": cv}
-            regs.append(_reg(rel, "metric_regression", rid, f"{m} {bv}->{cv}.", **kw))
-    for rid, cn in sorted(cc.items()):
-        if cn > (bn := bc.get(rid, 0)):
-            kw = {"baseline": bn, "current": cn}
-            regs.append(_reg(rel, "violation_count_regression", rid, f"{rid} {bn}->{cn}.", **kw))
-    regs.extend(_ratchet_syms(rel, viols, b_viols))
-    return regs, not regs
+    def file(self, rep: JsonMap, base: Any) -> tuple[list[JsonDict], bool]:
+        r, vs, rg = str(rep["file_path"]), self._cl(rep.get("violations")), self.reg
+        if not vs:
+            return [], False
+        if not isinstance(base, Mapping):
+            out = []
+            for v in vs:
+                kw = {"symbol_name": v.get("symbol_name"), "line_number": v.get("line_number")}
+                out.append(rg(r, "new_file_violation", v["rule_id"], v["message"], **kw))
+            return out, False
+        bvs = self._cl(base.get("violations"))
+        cc, bc = (Counter(str(v.get("rule_id") or "") for v in s) for s in (vs, bvs))
+        p1 = "lines:CS-MAX-LINES bytes:CS-MAX-BYTES max_cogc:CS-MAX-COGC max_cc:CS-MAX-CC"
+        p2 = "max_nesting:CS-MAX-NESTING max_params:CS-MAX-PARAMS golfing_count:QD-INDENT-GOLFING"
+        rs: list[JsonDict] = []
+        for m, rid in (i.split(":") for i in f"{p1} {p2}".split()):
+            if cc.get(rid) and (cv := self._si(rep.get(m))) > (bv := self._si(base.get(m))):
+                kw = {"metric": m, "baseline": bv, "current": cv}
+                rs.append(rg(r, "metric_regression", rid, f"{m} {bv}->{cv}.", **kw))
+        for rid, cn in sorted(cc.items()):
+            if cn > (bn := bc.get(rid, 0)):
+                kw = {"baseline": bn, "current": cn}
+                rs.append(rg(r, "violation_count_regression", rid, f"{rid} {bn}->{cn}.", **kw))
+        rs.extend(self.syms(r, vs, bvs))
+        return rs, not rs
 
 
 def evaluate_baseline_ratchet(reports: Any, baseline: Any, *, policy: Any = None) -> JsonDict:
     reps = [reports] if isinstance(reports, Mapping) else list(reports)
-    raw_bf = baseline.get("files") if isinstance(baseline, Mapping) else None
-    bf = raw_bf if isinstance(raw_bf, Mapping) else {}
+    b = baseline
+    bf = rf if isinstance(b, Mapping) and isinstance(rf := b.get("files"), Mapping) else {}
     fold, strip = os.name == "nt", STAGING_PREFIX_RE.sub
     bmap: JsonDict = {}
     for key, val in bf.items():
         bmap[(nk := strip("", normalize_rel_path(key))).lower() if fold else nk] = val
-    regs, gf = [], []
+    regs, gf, ratchet = [], [], _Ratchet().file
     for rep in reps:
         rel = strip("", normalize_rel_path(str(rep["file_path"])))
-        entry = bmap.get(rel.lower() if fold else rel)
-        f_regs, is_gf = _ratchet_file({**rep, "file_path": rel}, entry)
+        f_regs, is_gf = ratchet({**rep, "file_path": rel}, bmap.get(rel.lower() if fold else rel))
         regs.extend(f_regs)
         if is_gf:
             gf.append(rel)
@@ -435,18 +436,18 @@ def _emit(payload: JsonMap, out_path: str | None, show: bool, rc: int = 0) -> in
     return rc
 
 
-def _run_single(args: argparse.Namespace, root: Path, pol: JsonMap, prof: str) -> int:
-    target = Path(args.single_file)
-    if not target.is_file():
-        return _emit({"ok": False, "error": f"File not found: {target}"}, args.output, True, 1)
-    res, in_root = target.resolve(), target.resolve().is_relative_to(root)
-    rel = res.relative_to(root).as_posix() if in_root else normalize_rel_path(target)
-    raw = target.read_bytes()
+def _run_single(args: argparse.Namespace, rt: Path, pol: JsonMap, prof: str) -> int:
+    t = Path(args.single_file)
+    if not t.is_file():
+        return _emit({"ok": False, "error": f"File not found: {t}"}, args.output, True, 1)
+    res = t.resolve()
+    rel = res.relative_to(rt).as_posix() if res.is_relative_to(rt) else normalize_rel_path(t)
+    raw = t.read_bytes()
     rep = evaluate_file_shape(rel, raw.decode("utf-8-sig"), policy=pol, profile=prof)
     rep["bytes"] = len(raw)
     if not args.baseline:
         return _emit(rep, args.output, True, int(not rep["ok"]))
-    rat = evaluate_baseline_ratchet(rep, _read_json(Path(args.baseline), root) or {}, policy=pol)
+    rat = evaluate_baseline_ratchet(rep, _read_json(Path(args.baseline), rt) or {}, policy=pol)
     out: JsonDict = {"report": rep, "ratchet": rat, "ok": rat["ok"]}
     return _emit(out, args.output, True, int(not out["ok"]))
 

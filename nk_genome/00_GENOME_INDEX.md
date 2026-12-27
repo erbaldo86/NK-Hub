@@ -7,7 +7,7 @@ standard: "ASD-STE100"
 
 # `00_GENOME_INDEX`: Router `O(1)` (`NK Hub` / `1.0.0-Generation`)
 
-Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0068`, `NK-CodeShape-v3.1`).
+Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0069`, `NK-CodeShape-v3.1`).
 
 ## 1. Mappa Genoma (`nk_genome/` & Root Indexes)
 
@@ -22,8 +22,8 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 | GN-06 | T0 | [nk_registry_manifest.json](nk_registry_manifest.json) | `6` skill, `23` script | `<= 800` tok |
 | GN-07 | T0 | [SKILL_INDEX.md](SKILL_INDEX.md) | Registro `DOM-01..05` | `<= 800` tok |
 | GN-08 | T0 | [MODULE_INDEX.md](../MODULE_INDEX.md) | `317` moduli, `23` pkg, DAG `L0..L3` | on-demand |
-| GN-09 | T0 | [ADR_ACTIVE_INDEX.md](../ADR_ACTIVE_INDEX.md) | Indice compatto `< 8 KB` (`68` ADR) | `<= 1.800` tok |
-| GN-10 | T0 | [DECISIONS.md](../DECISIONS.md) | `ADR-0001..0068` `64-hex` (append-only) | on-demand |
+| GN-09 | T0 | [ADR_ACTIVE_INDEX.md](../ADR_ACTIVE_INDEX.md) | Indice compatto `< 8 KB` (`69` ADR) | `<= 1.800` tok |
+| GN-10 | T0 | [DECISIONS.md](../DECISIONS.md) | `ADR-0001..0069` `64-hex` (append-only) | on-demand |
 
 ## 2. Shard Modulari (`Tier-2`)
 
@@ -33,7 +33,7 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 * [DOM-03](modules/DOM-03_BUILD_HEAL_FORGE.md): `.staging/lanes/`, `Write-Lite`, `platform_runner.py`.
 * [DOM-04](modules/DOM-04_AUDIT_DAST_RSI_ORACLE.md): `/validate` (`nk_verify_engine.py`), `opengrep`, `rsi_loop.py`.
 * [DOM-05](modules/DOM-05_MEMORY_SCRIBE_SSOT.md): Handoff, `nk_janitor.py`, `nk_session_handoff.py`, SSOT.
-* [DOM-06](modules/DOM-06_TESTS_LOCK_CI_SETUP.md): `Grid-7` (`1.263` test, Schema `5.0`, `clean-room-install`).
+* [DOM-06](modules/DOM-06_TESTS_LOCK_CI_SETUP.md): `Grid-7` (`1.326` test, Schema `5.0`, `clean-room-install`).
 * [Graphs](modules/SYSTEM_GRAPHS_DAG_DSM_RTM_HEATMAP.md): `DAG` `L0..L3`, `DSM`, `RTM`, heatmap.
 
 ## 3. Shard (`shards/`), Config e Runtime

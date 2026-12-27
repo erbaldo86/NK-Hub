@@ -1,8 +1,8 @@
 # `NK_Hub` — Active ADR Index (`O(1)` Lookup)
 
-Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`134,750` B, SHA-256 `f07e3a137e0c`, `epoch8=8132b94e`, `chain_valid=true`). Covers all **`68` ADRs** (**`18` active** enforcing **`320` live invariants**; **`50` superseded**). NEVER edit/truncate `DECISIONS.md`; append only via `scripts/adr_engine.py --append`.
+Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`137,280` B, SHA-256 `c5e6019c2b73`, `epoch8=10b9c880`, `chain_valid=true`). Covers all **`69` ADRs** (**`19` active** enforcing **`326` live invariants**; **`50` superseded**). NEVER edit/truncate `DECISIONS.md`; append only via `scripts/adr_engine.py --append`.
 
-## Active ADRs (`18` entries · `320` live invariants)
+## Active ADRs (`19` entries · `326` live invariants)
 
 | ID | Date | Inv | `sha8` | Decision Summary |
 | :--- | :---: | :---: | :---: | :--- |
@@ -24,6 +24,7 @@ Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`134
 | `ADR-0066` | 2026-12-26 | 119 | `fb1c1bca` | Wave 4A: 4-Layer Logical DAG, Zero Cross-Package SCCs & <=750L/42KB Envelope Split |
 | `ADR-0067` | 2026-12-26 | 93 | `d8912c17` | Wave 4A Completeness Amendment: Full 186/186 Upward 4-Layer DAG Enforcements |
 | `ADR-0068` | 2026-12-27 | 12 | `8132b94e` | Wave G0+G1: NK-CodeShape-v3.1 Governance Propagation & Hardening |
+| `ADR-0069` | 2026-12-27 | 6 | `10b9c880` | Wave H1: NK_Hub SSOT Foundation (Multi-Layout CodeShape, Pre-Commit, Hardening & NO-GO) |
 
 ## Superseded ADRs (`50` entries · preserved in hash chain)
 

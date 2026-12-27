@@ -377,8 +377,8 @@
     "scripts/_internal/external_project_scaffolder/governance_templates.py": {
       "kind": "internal",
       "package": "external_project_scaffolder",
-      "sha256": "d7a0d1d410bdf97cdb852e6d5e86de123612efb74960be1b9d953e90f467caa4",
-      "loc": 309
+      "sha256": "ea1f3d63b979634e36adfa606695bba6ec88ef0eeeb9e2e844bf36e78d22aaa9",
+      "loc": 319
     },
     "scripts/_internal/external_project_scaffolder/security_templates.py": {
       "kind": "internal",
@@ -437,8 +437,8 @@
     "scripts/_internal/nk_common/code_shape.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "70abf7c02b6dedbb4e49a06d31ef822c97309bad8754c890f9f59323ed936434",
-      "loc": 498
+      "sha256": "6b4cb9a4d869aa76018759f3a22fe62476b63505b177d161b60dd2b9e3d6fef6",
+      "loc": 499
     },
     "scripts/_internal/nk_common/code_shape_metrics.py": {
       "kind": "internal",
@@ -1601,8 +1601,8 @@
     "scripts/_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": {
       "kind": "internal",
       "package": "rsi_convergence_engine",
-      "sha256": "c7d9c3e372ac27bc35192cf6ddb52250864c377dca516521fdac8625577bd579",
-      "loc": 731
+      "sha256": "3d67923e7fdf1b1a3b9019f03eb9fb9e91fd9e5aad122850a86b3837fd8a7d39",
+      "loc": 745
     },
     "scripts/_internal/rsi_convergence_engine/sast_ast_scanner.py": {
       "kind": "internal",

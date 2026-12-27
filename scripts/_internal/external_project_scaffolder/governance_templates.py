@@ -132,30 +132,20 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "from __future__ import annotations\n\n"
     "import json\n"
     "import os\n"
+    "import stat\n"
     "import sys\n"
     "from pathlib import Path\n"
     "from typing import Any\n\n"
     '__all__ = ["evaluate_payload", "main"]\n'
+    "_MAX_STDIN = 1_048_576\n"
     "_ROOT = Path(__file__).resolve().parents[2]\n"
-    "_TOOLS = {\n"
-    '    "write_file",\n'
-    '    "edit_file",\n'
-    '    "write_to_file",\n'
-    '    "replace_file_content",\n'
-    '    "multi_replace_file_content",\n'
-    '    "multi_edit",\n'
-    "}\n"
-    "_KEYS = (\n"
-    '    "TargetFile",\n'
-    '    "target_file",\n'
-    '    "Path",\n'
-    '    "path",\n'
-    '    "file_path",\n'
-    '    "filePath",\n'
-    '    "AbsolutePath",\n'
-    '    "absolute_path",\n'
-    '    "file",\n'
-    '    "target",\n'
+    "_TOOLS = frozenset(\n"
+    '    "write_file edit_file write_to_file replace_file_content "\n'
+    '    "multi_replace_file_content multi_edit".split()\n'
+    ")\n"
+    "_KEYS = tuple(\n"
+    '    "TargetFile target_file Path path file_path filePath "\n'
+    '    "AbsolutePath absolute_path file target".split()\n'
     ")\n"
     '_LISTS = ("edits", "files", "targets", "changes", "operations", "patches")\n\n\n'
     "def _reparse(path: Path, root: Path = _ROOT) -> bool:\n"
@@ -225,7 +215,8 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "            out.extend(_item_paths(ent))\n"
     '    return [p for p in dict.fromkeys(out) if p and "\\x00" not in p]\n\n\n'
     "def _confined_py(raw: str, root: Path) -> Path | None:\n"
-    '    if raw.startswith(("\\\\\\\\", "//")):\n'
+    '    is_drv = raw[1:3] in (":\\\\", ":/") and raw[0].isascii() and raw[0].isalpha()\n'
+    '    if raw.startswith(("\\\\\\\\", "//")) or ":" in (raw[2:] if is_drv else raw):\n'
     "        return None\n"
     "    src = str(raw if os.path.isabs(raw) else root / raw)\n"
     "    tgt = Path(os.path.normpath(os.path.abspath(src)))\n"
@@ -234,12 +225,24 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     '    return tgt if in_r and tgt.suffix.lower() == ".py" else None\n\n\n'
     "def _check_one(cs: Any, base: dict[str, Any] | None, root: Path, raw: str) -> str:\n"
     "    tgt = _confined_py(raw, root)\n"
-    "    if tgt is None or _reparse(tgt, root) or not tgt.is_file():\n"
+    "    if tgt is None or _reparse(tgt, root):\n"
     '        return ""\n'
-    "    if not tgt.resolve().is_relative_to(root) or tgt.stat().st_size > 262144:\n"
+    "    try:\n"
+    "        resolved = tgt.resolve()\n"
+    "        if not resolved.is_relative_to(root):\n"
+    '            return ""\n'
+    '        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)\n'
+    '        with os.fdopen(os.open(tgt, flags), "rb") as fh:\n'
+    "            st = os.fstat(fh.fileno())\n"
+    "            if not stat.S_ISREG(st.st_mode) or st.st_size > 262144:\n"
+    '                return ""\n'
+    "            buf = fh.read(262145)\n"
+    "        if len(buf) > 262144:\n"
+    '            return ""\n'
+    '        src, rel = buf.decode("utf-8-sig"), resolved.relative_to(root).as_posix()\n'
+    "    except (OSError, UnicodeDecodeError):\n"
     '        return ""\n'
-    "    rel, buf = tgt.resolve().relative_to(root).as_posix(), tgt.read_bytes()\n"
-    '    rep = cs.evaluate_file_shape(rel, buf.decode("utf-8-sig"), profile="app-repo")\n'
+    '    rep = cs.evaluate_file_shape(rel, src, profile="app-repo")\n'
     '    rep["bytes"] = len(buf)\n'
     "    rat = cs.evaluate_baseline_ratchet\n"
     '    hits = rep["violations"] if base is None else rat(rep, base)["regressions"]\n'
@@ -265,7 +268,14 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "def main() -> int:\n"
     '    """Read PostToolUse JSON from stdin and emit ASCII advisory JSON with exit code 0."""\n'
     "    try:\n"
-    "        data = json.loads(sys.stdin.read())\n"
+    '        buf = getattr(sys.stdin, "buffer", None)\n'
+    "        if buf is not None:\n"
+    "            raw_b = buf.read(_MAX_STDIN + 1)\n"
+    '            raw = "" if len(raw_b) > _MAX_STDIN else raw_b.decode("utf-8")\n'
+    "        else:\n"
+    "            raw_s = sys.stdin.read(_MAX_STDIN + 1)\n"
+    '            raw = "" if len(raw_s.encode("utf-8")) > _MAX_STDIN else raw_s\n'
+    "        data = json.loads(raw) if raw else None\n"
     "        res = evaluate_payload(data) if isinstance(data, dict) else {}\n"
     "    except Exception:\n"
     "        res = {}\n"

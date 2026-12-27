@@ -1,6 +1,6 @@
 # `NK_Hub` — Module Index (`O(1)` Lookup)
 
-Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v3.1`, 4-layer acyclic DAG `ADR-0066/0067`, `0` cross-package SCCs, `<= 750 L / 42 KB` envelope, `100%` `# [ROLE]` + docstring + `__all__` across all **`317`** non-`__init__` production modules). See [ADR_ACTIVE_INDEX.md](ADR_ACTIVE_INDEX.md) for fast ADR lookup and [DECISIONS.md](DECISIONS.md) (`ADR-0001..0068`) for the immutable hash-chained ledger.
+Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v3.1`, 4-layer acyclic DAG `ADR-0066/0067`, `0` cross-package SCCs, `<= 750 L / 42 KB` envelope, `100%` `# [ROLE]` + docstring + `__all__` across all **`317`** non-`__init__` production modules). See [ADR_ACTIVE_INDEX.md](ADR_ACTIVE_INDEX.md) for fast ADR lookup and [DECISIONS.md](DECISIONS.md) (`ADR-0001..0069`) for the immutable hash-chained ledger.
 
 ## Table 1 — Top-Level Entrypoints, Bootstrap & `L0` Schemas (`23` non-`__init__` files)
 

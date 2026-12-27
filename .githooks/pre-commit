@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+set -eu
+
+if ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$ROOT" ]; then
+    :
+else
+    SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+    ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+fi
+
+if command -v python >/dev/null 2>&1; then
+    PY="python"
+elif command -v python3 >/dev/null 2>&1; then
+    PY="python3"
+else
+    echo "[pre-commit] Neither python nor python3 found in PATH." >&2
+    exit 1
+fi
+
+GATE="$ROOT/.githooks/pre_commit_gate.py"
+if [ ! -f "$GATE" ]; then
+    echo "[pre-commit] Missing gate script: $GATE" >&2
+    exit 1
+fi
+
+exec "$PY" -I -B "$GATE"

@@ -373,3 +373,114 @@ def test_rsi_code_shape_target_guards_and_hub_scripts_dir(tmp_path: Path) -> Non
 
     assert issubclass(pickle.UnpicklingError, hlp._POOL_FALLBACK_ERRORS)
     assert issubclass(pickle.PicklingError, hlp._POOL_FALLBACK_ERRORS)
+
+
+@pytest.mark.fast
+def test_rsi_parse_junit_allows_cdata_doctype_and_blocks_real_decl(tmp_path: Path) -> None:
+    cdata_xml = tmp_path / "cdata_html.xml"
+    cdata_xml.write_text(
+        "<testsuite>"
+        '<testcase classname="pkg.t" name="test_ok"/>'
+        '<testcase classname="pkg.t" name="test_html">'
+        '<failure><![CDATA[<!DOCTYPE html><!ENTITY x "1"><html>err</html>]]></failure>'
+        "</testcase>"
+        "</testsuite>",
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(cdata_xml) == (
+        ["pkg/t::test_ok"],
+        ["pkg/t::test_html"],
+    )
+
+    real_doctype = tmp_path / "real_doctype.xml"
+    real_doctype.write_text(
+        '<!DOCTYPE suite><testsuite><testcase classname="pkg.t" name="test_a">'
+        "<failure><![CDATA[<!DOCTYPE html>]]></failure></testcase></testsuite>",
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(real_doctype) == ([], [])
+
+    real_entity = tmp_path / "real_entity.xml"
+    real_entity.write_text(
+        '<!ENTITY x "1"><testsuite><testcase classname="pkg.t" name="test_b">'
+        "<failure><![CDATA[safe]]></failure></testcase></testsuite>",
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(real_entity) == ([], [])
+
+
+@pytest.mark.fast
+def test_rsi_parse_junit_enforces_size_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _internal.rsi_convergence_engine import rsi_loop_cli_helpers as hlp
+
+    assert hlp._MAX_JUNIT_XML_BYTES == 10 * 1024 * 1024
+    monkeypatch.setattr(hlp, "_MAX_JUNIT_XML_BYTES", 128)
+    big_xml = tmp_path / "big.xml"
+    big_xml.write_text(
+        '<testsuite><testcase classname="pkg.t" name="' + ("a" * 200) + '"/></testsuite>',
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(big_xml) == ([], [])
+    small_xml = tmp_path / "small.xml"
+    small_xml.write_text(
+        '<testsuite><testcase classname="t" name="ok"/></testsuite>',
+        encoding="utf-8",
+    )
+    assert rsi_loop._parse_junit_nodeids(small_xml) == (["t::ok"], [])
+
+
+@pytest.mark.fast
+def test_rsi_parse_junit_cdata_edge_cases_and_no_redos(tmp_path: Path) -> None:
+    import time
+
+    from _internal.rsi_convergence_engine import rsi_loop_cli_helpers as hlp
+
+    bomb = b"<![CDATA[" * 4000
+    t0 = time.perf_counter()
+    assert hlp._has_unsafe_xml_decl(bomb) is False
+    assert (time.perf_counter() - t0) < 0.5
+    bomb_xml = tmp_path / "bomb.xml"
+    bomb_xml.write_bytes(bomb)
+    assert rsi_loop._parse_junit_nodeids(bomb_xml) == ([], [])
+
+    unclosed_dt = b"<![CDATA[unclosed <!DOCTYPE foo><testsuite/>"
+    assert hlp._has_unsafe_xml_decl(unclosed_dt) is True
+    unclosed_xml = tmp_path / "unclosed_dt.xml"
+    unclosed_xml.write_bytes(unclosed_dt)
+    assert rsi_loop._parse_junit_nodeids(unclosed_xml) == ([], [])
+
+    split_xml = tmp_path / "split_cdata.xml"
+    split_xml.write_bytes(
+        b'<testsuite><testcase classname="pkg.t" name="test_split">'
+        b"<failure><![CDATA[a]]]]><![CDATA[>b]]></failure>"
+        b"</testcase></testsuite>"
+    )
+    assert rsi_loop._parse_junit_nodeids(split_xml) == ([], ["pkg/t::test_split"])
+
+    comment_dt = (
+        b"<!-- <![CDATA[ --><!DOCTYPE foo><!-- ]]> -->"
+        b'<testsuite><testcase classname="pkg.t" name="ok"/></testsuite>'
+    )
+    assert hlp._has_unsafe_xml_decl(comment_dt) is False
+    comment_xml = tmp_path / "comment_dt.xml"
+    comment_xml.write_bytes(comment_dt)
+    assert rsi_loop._parse_junit_nodeids(comment_xml) == ([], [])
+
+
+@pytest.mark.fast
+def test_rsi_parse_junit_exact_size_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _internal.rsi_convergence_engine import rsi_loop_cli_helpers as hlp
+
+    base = b'<testsuite><testcase classname="t" name="ok"/></testsuite>'
+    limit = len(base)
+    monkeypatch.setattr(hlp, "_MAX_JUNIT_XML_BYTES", limit)
+    exact_xml = tmp_path / "exact.xml"
+    exact_xml.write_bytes(base)
+    assert rsi_loop._parse_junit_nodeids(exact_xml) == (["t::ok"], [])
+    over_xml = tmp_path / "over.xml"
+    over_xml.write_bytes(base + b" ")
+    assert rsi_loop._parse_junit_nodeids(over_xml) == ([], [])
