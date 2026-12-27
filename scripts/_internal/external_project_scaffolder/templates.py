@@ -11,6 +11,19 @@ from typing import Any, Dict, Optional, Tuple
 from _internal.nk_common import VERSION
 from _internal.nk_common.project_layout import _VALID_TEMPLATES as VALID_TEMPLATES
 
+from .governance_templates import (
+    CODE_SHAPE_RULE_MD as _CODE_SHAPE_RULE_MD,
+)
+from .governance_templates import (
+    FALLBACK_RUFF_TOML as _FALLBACK_RUFF_TOML,
+)
+from .governance_templates import (
+    FALLBACK_VALIDATE_WORKFLOW_MD as _FALLBACK_VALIDATE_WORKFLOW_MD,
+)
+from .governance_templates import (
+    build_app_governance_files,
+)
+
 SCAFFOLDER_VERSION: str = VERSION
 
 PACKAGE_INIT_TARGETS: Tuple[str, ...] = (
@@ -31,7 +44,9 @@ _FULLSTACK_INIT_TARGETS: Tuple[str, ...] = (
 
 _COMMON_DIRS: Tuple[str, ...] = (
     ".staging",
+    ".agents/hooks",
     ".agents/rules",
+    ".agents/workflows",
     "nk_genome",
     "nk_tracking",
     "nk_tracking/reports_and_briefs",
@@ -72,41 +87,10 @@ _TEMPLATE_LAYOUT: Dict[str, Tuple[Optional[str], Optional[str]]] = {
 _CODE_SHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
 _CODE_SHAPE_PROFILE = "app-repo"
 _RUFF_PRESET_REL = "nk_genome/configs/presets/ruff_nk_v3.toml"
+_VALIDATE_WORKFLOW_REL = ".agents/workflows/validate.md"
 _CODE_SHAPE_MIRRORS: Tuple[Tuple[str, str], ...] = (
     ("tools/nk_code_shape.py", "scripts/_internal/nk_common/code_shape.py"),
     ("tools/nk_code_shape_metrics.py", "scripts/_internal/nk_common/code_shape_metrics.py"),
-)
-
-_FALLBACK_RUFF_TOML = (
-    "line-length = 100\n"
-    'target-version = "py311"\n\n'
-    "[format]\n"
-    'quote-style = "double"\n'
-    'indent-style = "space"\n'
-    'line-ending = "lf"\n\n'
-    "[lint]\n"
-    "select = [\n"
-    '    "E401",\n'
-    '    "E501",\n'
-    '    "E701",\n'
-    '    "E702",\n'
-    '    "F401",\n'
-    '    "F841",\n'
-    '    "F811",\n'
-    '    "C901",\n'
-    '    "PLR0911",\n'
-    '    "PLR0912",\n'
-    '    "PLR0913",\n'
-    '    "PLR0915",\n'
-    '    "ERA001",\n'
-    "]\n\n"
-    "[lint.mccabe]\n"
-    "max-complexity = 15\n\n"
-    "[lint.pylint]\n"
-    "max-args = 8\n"
-    "max-branches = 12\n"
-    "max-returns = 6\n"
-    "max-statements = 50\n"
 )
 
 _EDITORCONFIG = (
@@ -140,33 +124,6 @@ _DOCKERIGNORE = (
     ".venv/\n"
     "node_modules/\n"
     ".env\n"
-)
-
-_CODE_SHAPE_RULE_MD = (
-    "---\n"
-    "trigger: glob\n"
-    'globs: "**/*.py, **/*.js, **/*.mjs, **/*.ts, **/*.tsx, **/*.css, **/tests/**"\n'
-    'description: "Standard NK-DeepModule-v1 / ADR-0021, NK-CodeShape-v3.1 e igiene AST."\n'
-    "---\n"
-    "# Code Shape e Igiene (NK-DeepModule-v1 / ADR-0021)\n\n"
-    "* Rispetta le bande di ruolo Python (`profile=app-repo`, `ruff.toml` line-length `100`):\n"
-    "  - `router`: max `450` righe / `28 KB`.\n"
-    "  - `service`: max `600` righe / `36 KB`.\n"
-    "  - `repo_domain`: max `600` righe / `44 KB`.\n"
-    "  - `declarative` (verificato AST: `CC <= 3`, zero I/O, mai solo suffisso): "
-    "soft `800` / hard `1000` righe, `44 KB`.\n"
-    "  - `test`: warn `400` / hard `600` righe, `44 KB`.\n"
-    "* Limiti per funzione: `CogC <= 15`, `CC <= 15` (warn `10`), `Nesting <= 4`, "
-    "`Params <= 8` (warn `6`).\n"
-    "* I cap frontend (JS/TS/CSS) e gli hash mirror vivono in `nk_project.json`.\n"
-    "* Esegui sempre il gate AST standalone prima della chiusura:\n"
-    "  `python -I -S -B tools/nk_code_shape.py --check --profile app-repo`\n"
-    "* Mantieni `tools/nk_code_shape.py` e `tools/nk_code_shape_metrics.py` fuori dalle "
-    "immagini Docker (`.dockerignore`) e allineati con `nk_project.json`.\n"
-    "* Vietati indent-golfing (`def f(): return 1`, `;`, indent non-PEP8), alias criptici "
-    "di 1-2 caratteri e nomi test temporanei `test_w[0-9]*`, `test_ws[0-9]*`, `test_round[0-9]*`.\n"
-    "* Aggiungi `# [ROLE]`, docstring e `__all__` ai moduli di produzione; "
-    "evita accessi a simboli privati cross-package.\n"
 )
 
 _PYTHON_REQS = (
@@ -302,6 +259,12 @@ def _load_ruff_toml(hub_root: Optional[Path] = None) -> str:
     """Legge il preset ruff_nk_v3.toml da Hub root con fallback identico."""
     loaded = _resolve_hub_text_lf(_RUFF_PRESET_REL, hub_root, fallback_to_runtime=False)
     return loaded if loaded is not None else _FALLBACK_RUFF_TOML
+
+
+def _load_validate_workflow_md(hub_root: Optional[Path] = None) -> str:
+    """Restituisce il workflow standalone app-repo ADR-2 (zero leak di interni Hub/Triad)."""
+    _ = hub_root
+    return _FALLBACK_VALIDATE_WORKFLOW_MD
 
 
 def build_arch_baseline_json() -> str:
@@ -440,6 +403,9 @@ def build_static_project_templates(
         f"Percorso: `{target_dir}`\n"
     )
     mirrors = _load_code_shape_mirrors(hub_root)
+    gov_files = build_app_governance_files(
+        validate_workflow_md=_load_validate_workflow_md(hub_root)
+    )
     files: Dict[str, str] = {
         ".staging/.gitkeep": "",
         "nk_tracking/quality_baseline.json": build_baseline_json(project_name, template=template),
@@ -455,9 +421,9 @@ def build_static_project_templates(
         "ruff.toml": _load_ruff_toml(hub_root),
         ".editorconfig": _EDITORCONFIG,
         ".dockerignore": _DOCKERIGNORE,
-        ".agents/rules/code_shape_and_hygiene.md": _CODE_SHAPE_RULE_MD,
         ".gitignore": gitignore,
         "README.md": readme,
+        **gov_files,
         **mirrors,
     }
     if template == "python":
@@ -568,6 +534,8 @@ __all__ = [
     "PACKAGE_INIT_TARGETS",
     "SCAFFOLDER_VERSION",
     "VALID_TEMPLATES",
+    "_CODE_SHAPE_RULE_MD",
+    "_FALLBACK_RUFF_TOML",
     "build_arch_baseline_json",
     "build_baseline_json",
     "build_nk_project_json",

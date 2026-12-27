@@ -1,35 +1,34 @@
-# DOM-02: Specifica, Architettura, ADR e Confine GT-14 (`v1.0.0-Generation`)
+# DOM-02: Specifica, Architettura, ADR e Confine GT-14 (`1.0.0-Generation`)
 
-## 1. Perimetro e Obiettivo `DOM-02` (`1.0.0-Generation`, `ADR-0008`, `ADR-0011`)
+## 1. Perimetro e Obiettivo `DOM-02` (`ADR-0064..0068`)
 
 Il dominio `DOM-02` governa discovery `Mode D`, ideazione `SCAMPER`, architettura backend/UI, `Pentad 4+1`, `Dual-Track ADR`, mappa AST e controllo `GT-14`.
-La separazione netta tra specifica in staging (`NK-Specifier-Agent`) e audit read-only (`NK-RSI-Auditor` in `DOM-04`) mantiene chiuso il difetto `CRIT-01`.
+La separazione tra specifica in staging (`NK-Specifier-Agent`) e audit in sola lettura (`NK-RSI-Auditor` in `DOM-04`) preserva chiuso `CRIT-01`.
 Il catalogo consolidato usa `6` skill canoniche, `5` nodi `[0]..[4]` e `4` agenti foglia `Single-SSOT` nel plugin `nk-gate`.
 
 | ID | Asset `DOM-02` | Tipo | Perimetro `1.0.0-Generation` |
 | :--- | :--- | :--- | :--- |
-| `S-01` | `NK-System-Architect` | Skill (`[0]`) | Discovery `Mode D`, `SCAMPER`, `Pentad Sovrana 4+1`, UX/UI `8px/HSL`, DAG di Kahn, OpenAPI `3.0` e `Dual-Track ADR` |
-| `S-02` | `NK-Specifier-Agent` | Agente Writer | Confina scritture a `.staging/lanes/<lane_id>/nk_genome/` e `DECISIONS.md` (`Online/` RO, zero MCP) |
+| `S-01` | `NK-System-Architect` | Skill (`[0]`) | `SCAMPER`, `Pentad 4+1`, UX/UI `8px/HSL`, OpenAPI `3.0`, Role Bands `NK-CodeShape-v3.1` e `/adr` |
+| `S-02` | `NK-Specifier-Agent` | Agente Writer | Confina scritture a `nk_genome/` e `reports_and_briefs/` (zero `run_command`, zero MCP) |
 
-## 2. Enforcement `GT-14`, `CRIT-01` e Isolamento `NK Proget`
+## 2. Enforcement `GT-14`, `CRIT-01` e `NK-CodeShape-v3.1`
 
-1. **Audit Read-Only (`GT-14`):** `NK-RSI-Auditor` (`DOM-04`) valida contratti `L0`, report `--preflight conflicts|waves` e `DECISIONS.md` tramite `read_file` e `send_message`.
-2. **`NK-Specifier-Agent` (`Writer`):** Aggiorna `.staging/lanes/<lane_id>/nk_genome/` senza `run_command`, `search_web`, `generate_image` o `mcp_*`.
-3. **Chiusura `CRIT-01`:** Tutti i `4` agenti foglia disabilitano `enable_mcp_tools: false` e `enable_subagent_tools: false`.
-4. **Bundle unico `GT-14`:** `scripts/rsi_convergence_engine.py --emit-gt14-bundle --with-dast` genera l'evidenza per gli auditor.
-5. **Isolamento `NK Proget/Locale/` e `Online/` RO:** Le nuove app nascono su NTFS `C:\Antigravity\NK Proget\Locale\<Nome>\` bloccando `NK Proget/Online/`.
+1. **Audit Read-Only (`GT-14`):** `NK-RSI-Auditor` (`DOM-04`) valida contratti `L0`, bundle `gt14_evidence_pack.json` e `DECISIONS.md` via `read_file` e `send_message`.
+2. **Chiusura `CRIT-01`:** tutti i `4` agenti foglia mantengono `enable_mcp_tools: false` e `enable_subagent_tools: false`.
+3. **Role Bands `app-repo`:** assegna `Router` (`450/28KB`), `Service` (`600/36KB`), `Repo/Domain` (`600/44KB`), `Declarative` (`800-1000/44KB`) o `Test` (`400/600/44KB`).
+4. **Envelope `control-plane`:** ogni nuovo modulo `NK_Hub` rispetta `<= 750` righe `ruff(100)`, `<= 42` KB, `0` SCC, `# [ROLE]`, docstring e `__all__`.
+5. **Isolamento `NK Proget`:** le nuove app nascono in `C:\Antigravity\NK Proget\Locale\<Nome>\`; `NK Proget/Online/` resta in sola lettura.
 
 ## 3. Moduli Python `DOM-02`
 
-| ID | Modulo Python | Funzione / `_internal/` | Ruolo Operativo |
+| ID | Modulo Python | Pacchetto `_internal/` | Ruolo Operativo |
 | :--- | :--- | :--- | :--- |
-| `P-01` | `scripts/ast_guard_validator.py --repo-map` | `_internal/ast_repo_mapper/` (`<= 600` LOC) | Mappa `.py`, `.ts`, `.sql`, `.prisma` e `.staging/lanes/` in STE100 |
-| `P-02` | `scripts/nk_session_bootstrap.py --scaffold-external` | `external_project_scaffolder/` (`<= 600` LOC) | Crea app `--template python\|node-ts\|fullstack` con `nk_project.json` bloccando `Online/` |
-| `P-03` | `scripts/nk_session_bootstrap.py --probe-env` | `probe_environment` | Espone probe deterministico librerie e runtime |
+| `P-01` | `scripts/ast_guard_validator.py --repo-map` | `_internal/ast_repo_mapper/` (`L1`) | Mappa `.py`, `.ts`, `.sql`, `.prisma` in STE-100 |
+| `P-02` | `scripts/nk_session_bootstrap.py --scaffold-external` | `_internal/external_project_scaffolder/` (`L1`) | Crea app `python`, `node-ts` o `fullstack` con `ruff.toml` e `tools/nk_code_shape.py` |
+| `P-03` | `scripts/adr_engine.py --verify --check-invariants` | `_internal/adr_engine/` (`L0`) | Verifica catena `64-hex` e invarianti AST zero-exec (`ADR-0064..0068`) |
 
 ## 4. Criteri di Verifica `DOM-02`
 
-1. `NK-Specifier-Agent` opera senza `mcp_*` o `subagent_*`; la verifica indipendente resta in capo a `NK-RSI-Auditor` RO.
-2. `ast_guard_validator.py --repo-map --snapshot-out` copre `scripts/`, `_internal/` e `schemas/` con zero violazioni STE100.
-3. `nk_session_bootstrap.py --scaffold-external` rifiuta ogni target sotto `NK Proget/Online/`.
-4. I dettagli completi di skill e moduli risiedono in [DOM-02.json](../shards/DOM-02.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).
+1. `NK-Specifier-Agent` non esegue `run_command` ne tool esterni; il controllo indipendente resta a `NK-RSI-Auditor`.
+2. `ast_guard_validator.py --repo-map` copre `scripts/`, `_internal/` e `schemas/` senza link rotti.
+3. I dettagli completi risiedono in [DOM-02.json](../shards/DOM-02.json), [MODULE_INDEX.md](../../MODULE_INDEX.md) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

@@ -1,33 +1,33 @@
-# DOM-03: Build, Fast-Healing, Runtime e Forge STE-100 (`v1.0.0-Generation`)
+# DOM-03: Build, Fast-Healing, Runtime e Forge STE-100 (`1.0.0-Generation`)
 
-## 1. Perimetro e Asset `DOM-03` (`1.0.0-Generation`, `ADR-0025`)
+## 1. Perimetro e Asset `DOM-03` (`ADR-0064..0068`)
 
-Il dominio `DOM-03` gestisce sviluppo in `.staging/lanes/<lane_id>/`, UI Next.js/React, regole `L1`, runtime Windows e Fast-Healing.
-Solo `DOM-01 Orchestrator-Direct` delega media o built-in; `NK-Builder-Agent` opera confinato in `.staging/lanes/<lane_id>/` (`batch <= 3`).
+Il dominio `DOM-03` gestisce sviluppo chirurgico in `.staging/lanes/<lane_id>/`, UI Next.js/React, `NK-CodeShape-v3.1`, runtime Windows e Fast-Healing.
+`NK-Builder-Agent` opera confinato in `.staging/lanes/<lane_id>/` con `Write-Lite` Fase 2 e zero `MagicMock`.
 
 | ID | Asset `DOM-03` | Tipo | Ruolo Operativo |
 | :--- | :--- | :--- | :--- |
-| `C-01` | `NK-Python-Async-Builder` | Skill (`[1]`) | Backend Python async, Pydantic `v2`, SQLite WAL, UI Next.js, refactor chirurgico, Forge STE-100 e Fast-Healing |
-| `C-02` | `NK-Builder-Agent` | Agente Nativo | Esegue codice, rules/skill STE100 e test in `.staging/lanes/<lane_id>/` via `platform_runner.py` |
+| `C-01` | `NK-Python-Async-Builder` | Skill (`[1]`) | Backend Python async, Pydantic `v2`, SQLite WAL, UI Next.js, refactor Karpathy e `NK-CodeShape-v3.1` |
+| `C-02` | `NK-Builder-Agent` | Agente Nativo | Esegue codice, rules/skill STE-100 e test diretti su NTFS locale (`win32_io_and_testing.md`) |
 
-## 2. Topologia Aciclica (`C_k = 0`) e Soglia `<= 600` LOC
+## 2. Envelope `NK-CodeShape-v3.1` e Topologia Aciclica (`0` SCC)
 
-I `203` file `.py` in `scripts/` rispettano `QD-INTERNAL-MAX-LOC` (`<= 600` LOC) e `scc_cycle_count = 0`:
+I `317` moduli produzione (`23` pacchetti `_internal/`) rispettano il DAG (`ADR-0066/0067`) e `0` SCC:
 
-1. **Estrazione DTO `L0`:** `RSIDefectVector`, `RSIIterationRecord`, `RSISessionReport` e `OchiaiDiagnosticPayload` vivono in `scripts/schemas/nk_ipc_contracts.py`.
-2. **Consolidamento `nk_common`:** `command_ledger.py`, `session_grant_store.py`, `commit_train_store.py`, `nvme_storage_guards.py`, `paths.py` e `__init__.py`.
-3. **Zero archi retrogradi:** Ogni import ascendente verso `rsi_convergence_engine.py` resta vietato garantendo `scc_cycle_count = 0`.
-4. **Confinamento Sibling NVMe:** `_internal/platform_runner/`, `isolated_test_runner.py`, `pytest_parallel.py` e `nvme_base_cache.py` isolano cache e `TEMP`/`TMP`.
+1. **Single-Envelope `control-plane`:** `<= 750` righe `ruff(100)`, `<= 42` KB (soft `450` SLOC), `CogC <= 15`, `CC <= 10/15`, `Nest <= 4`, `Params <= 6/8`.
+2. **Role Bands `app-repo`:** `Router` (`450/28KB`), `Service` (`600/36KB`), `Repo/Domain` (`600/44KB`), `Declarative` (`800-1000/44KB` AST-verified), `Test` (`400/600/44KB`).
+3. **Igiene Modulo e Anti-Golfing:** `# [ROLE]`, docstring e `__all__` su ogni modulo di produzione; zero `;`, tab, suite inline o test append-only.
+4. **Ratchet Monotonico:** `scripts/_internal/nk_common/code_shape.py --check` confronta contro [arch_baseline.json](../../nk_tracking/arch_baseline.json) senza regressioni.
+5. **Test Locali:** usa `python -B -u -m pytest -q --tb=short --no-header --maxfail=3` su NTFS. Riserva `platform_runner.py --pytest-isolated` a CLI esterne.
 
 ## 3. Moduli Runtime e Rollback (`DOM-03`)
 
 | ID | Modulo Python (`scripts/`) | Simboli Chiave | Garanzia Operativa |
 | :--- | :--- | :--- | :--- |
-| `W-02` | `scripts/win32_2pc_engine.py --healing-snapshot` | `HealingSnapshotManager`, `_resolve_snapshot_candidate` | Snapshot e ripristino atomico multi-file ancorato a `repo_root` |
-| `W-03` | `scripts/builder_mutation_gate.py` | `SharedBaseNVMeWorkerPool`, `value_matrix.py` | Timer `t_mut0` post-pool, blocco `PASS` su `0` mutanti |
-| `W-04` | `scripts/platform_runner.py` | `safe_subprocess_run`, `_internal/platform_runner/` | Processi `-B -u`, cache NVMe isolata, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` |
-| `W-06` | `scripts/platform_runner.py --cleanup-dev-servers` | `scan_listening_port_range`, `--lease-op` | Libera porte orfane in `NK Proget/Locale/` ignorando `Online/` |
-| `W-08` | `scripts/platform_runner.py --grid-select` / `--check-grid-caps` | `select_grid_targets`, `audit_grid_caps` | Selettore TIA `Grid-7` e audit `95` contratti (`894` test su floor `>= 874` in `[120..1050]`, `7/7` cap `T2`) |
-| `W-09` | `scripts/builder_mutation_gate.py --grid-gardener` | `_evaluate_grid_rows`, `build_grid_kill_matrix` | Governatore `3-Zone` e `Kill-Matrix` proposal-only su `Grid-7` |
+| `W-01` | `scripts/_internal/nk_common/code_shape.py` | `evaluate_file_shape`, `evaluate_baseline_ratchet` | Checker AST pure stdlib e ratchet `NK-CodeShape-v3.1` |
+| `W-02` | `scripts/win32_2pc_engine.py --healing-snapshot` | `HealingSnapshotManager`, `preswap_adr_gate.py` | Snapshot atomico e gate pre-swap `DECISIONS.md` / `TIER_C` |
+| `W-03` | `scripts/builder_mutation_gate.py` | `value_matrix.py`, `audit_mode.py` | Mutation testing diff-aware e kill-matrix |
+| `W-04` | `scripts/platform_runner.py` | `safe_subprocess_run`, `_internal/platform_runner/` | Compatibilita CLI esterna e cache evidenze |
+| `W-05` | `scripts/platform_runner.py --cleanup-dev-servers` | `scan_listening_port_range` | Libera porte orfane in `NK Proget/Locale/` ignorando `Online/` |
 
-Tutti gli shard di dominio e flag CLI sono indicizzati in [DOM-03.json](../shards/DOM-03.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).
+Dettagli shard e flag CLI risiedono in [DOM-03.json](../shards/DOM-03.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

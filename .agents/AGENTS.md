@@ -1,6 +1,6 @@
-# Antigravity (`NK Hub LeanCore v5.1`)
+# Antigravity (`NK Hub LeanCore v5.1` / `1.0.0-Generation`)
 
-> `LeanCore v5.1`: Schema `5.0`, Diff-Coverage `80%/75%`, hook write-gate e PostToolUse advisory (`NK Proget/Online/` e segreti), `[RULE-PLAIN-IT]`.
+> `LeanCore v5.1` (`1.0.0-Generation`): Schema `5.0`, Diff-Coverage `80%/75%`, hook write-gate e PostToolUse advisory (`NK Proget/Online/` e segreti), `[RULE-PLAIN-IT]`.
 
 ## `[RULE-PLAIN-IT]` Comunicazione Utente
 * Rispondi all'utente in italiano diretto e forma attiva con massimo `25` parole per frase.

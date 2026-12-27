@@ -234,6 +234,8 @@ def test_code_shape_preswap_staged_policy_corrupt_and_reparse(
 
     with pytest.raises(TwoPhaseCommitError, match=_ERR_JSON):
         _run_ratchet(tmp_path, [(_POLICY_REL, b"{bad")])
+    with pytest.raises(TwoPhaseCommitError, match=_ERR_JSON):
+        _run_ratchet(tmp_path, [(_POLICY_REL, b'{"profiles":"bad"}')])
     policy_fp = _write_policy_file(tmp_path)
     for bad_text in ("[]", json.dumps({"profiles": "bad"})):
         policy_fp.write_text(bad_text, encoding="utf-8")
@@ -509,3 +511,113 @@ def test_preswap_mutant_boundaries_targets_and_tier_c_canary(
         tmp_path, [], dry_run=True, attested_tier_c=False, **base_kw
     )
     assert calls == []
+
+
+@pytest.mark.fast
+def test_code_shape_preswap_external_v31_without_policy_and_custom_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _internal.nk_common.code_shape import generate_baseline
+
+    # Legacy external app without v3.1 and without policy still no-ops.
+    legacy_app = tmp_path / "legacy_ext"
+    (legacy_app / "src_app").mkdir(parents=True)
+    (legacy_app / "nk_project.json").write_text('{"name": "legacy"}\n', encoding="utf-8")
+    _run_ratchet(legacy_app, [("src_app/router.py", _build_procedural_lines(460))])
+
+    # v3.1 external app without code_shape_policy.json enforces using DEFAULT_POLICY.
+    app = tmp_path / "v31_ext"
+    (app / "src_app").mkdir(parents=True)
+    proj_doc = {
+        "name": "v31_ext",
+        "code_shape": {
+            "schema_version": "nk-code-shape-v3.1",
+            "baseline": "code_shape_baseline.json",
+        },
+    }
+    proj_fp = app / "nk_project.json"
+    proj_fp.write_text(json.dumps(proj_doc), encoding="utf-8")
+    router_bytes = _build_procedural_lines(460)
+    router_fp = app / "src_app" / "router.py"
+    router_fp.write_bytes(router_bytes)
+
+    with pytest.raises(TwoPhaseCommitError, match=f"{_ERR_REG}.*CS-MAX-LINES"):
+        _run_ratchet(app, [("src_app/router.py", router_bytes)])
+
+    bl_doc = generate_baseline(app, profile="app-repo", scan_dirs=("src_app",))
+    bl_bytes = json.dumps(bl_doc).encode("utf-8")
+    bl_fp = app / "code_shape_baseline.json"
+    bl_fp.write_bytes(bl_bytes)
+
+    _run_ratchet(app, [("src_app/router.py", router_bytes)])
+    with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
+        _run_ratchet(app, [("src_app/router.py", _build_procedural_lines(465))])
+    with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
+        _run_ratchet(
+            app, [("src_app/router.py", router_bytes)], [("code_shape_baseline.json", bl_fp)]
+        )
+
+    # Staged nk_project.json + staged baseline on external marker dir (no nk_project.json on disk).
+    staged_app = tmp_path / "staged_v31"
+    (staged_app / "src_app").mkdir(parents=True)
+    _run_ratchet(
+        staged_app,
+        [
+            ("nk_project.json", json.dumps(proj_doc).encode("utf-8")),
+            ("code_shape_baseline.json", bl_bytes),
+            ("src_app/router.py", router_bytes),
+        ],
+    )
+
+    # Legacy v1 arch_baseline.json ignored on external v3.1 app when baseline unset.
+    (app / "nk_tracking").mkdir(parents=True)
+    (app / "nk_tracking" / "arch_baseline.json").write_text(
+        json.dumps({"policy": "NK-DeepModule-v1", "files": bl_doc["files"]}), encoding="utf-8"
+    )
+    proj_no_bl = {"name": "v31_ext", "code_shape": {"schema_version": "nk-code-shape-v3.1"}}
+    with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
+        _run_ratchet(
+            app,
+            [
+                ("nk_project.json", json.dumps(proj_no_bl).encode("utf-8")),
+                ("src_app/router.py", router_bytes),
+            ],
+        )
+
+    # Traversal & Win32 dot/space alias baselines raise CODE_SHAPE_RATCHET_INVALID_BASELINE.
+    for bad_rel in (
+        "../escape.json",
+        "./code_shape_baseline.json",
+        "C:/x.json",
+        "a\x00.json",
+        "nk_tracking/arch_baseline.json.",
+        "nk_tracking/.. /x.json",
+    ):
+        bad_proj = {
+            "name": "v31_ext",
+            "code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad_rel},
+        }
+        with pytest.raises(TwoPhaseCommitError, match="CODE_SHAPE_RATCHET_INVALID_BASELINE"):
+            _run_ratchet(
+                app,
+                [
+                    ("nk_project.json", json.dumps(bad_proj).encode("utf-8")),
+                    ("src_app/router.py", router_bytes),
+                ],
+            )
+
+    # Non-Python promotion on EXTERNAL_APP with corrupt nk_project.json skips ratchet cleanly.
+    corrupt_app = tmp_path / "corrupt_nonpy_app"
+    (corrupt_app / "src_app").mkdir(parents=True)
+    (corrupt_app / "nk_project.json").write_text("{corrupt", encoding="utf-8")
+    _run_ratchet(corrupt_app, [("README.md", b"# readme\n"), ("package.json", b"{}\n")])
+
+    # Reparse point on custom baseline raises CODE_SHAPE_RATCHET_REPARSE.
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            canary_preswap,
+            "is_reparse_entry",
+            lambda path_obj: Path(path_obj).name == "code_shape_baseline.json",
+        )
+        with pytest.raises(TwoPhaseCommitError, match="CODE_SHAPE_RATCHET_REPARSE"):
+            _run_ratchet(app, [("src_app/router.py", router_bytes)])

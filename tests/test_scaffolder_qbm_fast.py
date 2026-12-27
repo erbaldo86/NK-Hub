@@ -21,12 +21,19 @@ HUB_ROOT = (
 if str(HUB_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(HUB_ROOT / "scripts"))
 if _FILE_ROOT != HUB_ROOT:
+    import importlib
+
     from _internal.nk_common import init_nk_facade
 
     init_nk_facade(
         str(_FILE_ROOT / "scripts" / "external_project_scaffolder.py"),
         pkg="external_project_scaffolder",
     )
+    _eps_pkg = importlib.import_module("_internal.external_project_scaffolder")
+    _eps_tpl = importlib.import_module("_internal.external_project_scaffolder.templates")
+    for _sym in _eps_tpl.__all__:
+        if hasattr(_eps_pkg, _sym):
+            setattr(_eps_pkg, _sym, getattr(_eps_tpl, _sym))
 
 from _internal.nk_common.project_layout import resolve_project_layout
 from _internal.quality_baseline_manager import cli as qbm_cli
@@ -146,7 +153,8 @@ def test_external_project_scaffolder_and_mutation_gate_behavioral(tmp_path: Path
     dirs, files_map, init_targets = eps.build_template_spec(
         "DemoApp", tmp_path / "demo", template="python"
     )
-    assert "src" in dirs and "tests" in dirs and "tools" in dirs and ".agents/rules" in dirs
+    assert "src" in dirs and "tests" in dirs and "tools" in dirs
+    assert {".agents/rules", ".agents/hooks", ".agents/workflows"} <= set(dirs)
     assert "nk_project.json" in files_map and "nk_tracking/quality_baseline.json" in files_map
     assert "src/__init__.py" in init_targets
     pentad = eps.build_pentad_genome_templates("DemoApp")
@@ -167,6 +175,58 @@ def test_external_project_scaffolder_and_mutation_gate_behavioral(tmp_path: Path
     path_div = ast.parse("root / 'file.py'", mode="eval").body
     assert isinstance(path_div, ast.BinOp) and bmg.is_path_div_binop(path_div) is True
     assert bmg.match_operator_for_node(path_div, None) is None
+
+
+def _assert_agents_governance_map(files: dict[str, str]) -> None:
+    for req_f in (
+        "ruff.toml",
+        ".editorconfig",
+        ".dockerignore",
+        ".agents/AGENTS.md",
+        ".agents/hooks.json",
+        ".agents/hooks/code_shape_advisory.py",
+        ".agents/rules/code_shape_and_hygiene.md",
+        ".agents/workflows/validate.md",
+        "nk_tracking/arch_baseline.json",
+        "tools/nk_code_shape.py",
+        "tools/nk_code_shape_metrics.py",
+    ):
+        assert req_f in files, f"Missing {req_f}"
+    agents_b = files[".agents/AGENTS.md"].encode("utf-8")
+    assert len(agents_b) < 1536
+    assert "NK-CodeShape-v3.1" in files[".agents/AGENTS.md"]
+    assert "tools/nk_code_shape.py --check --json" in files[".agents/AGENTS.md"]
+    hooks_cfg = json.loads(files[".agents/hooks.json"])
+    entry = hooks_cfg["PostToolUse"][0]
+    expected_matcher = (
+        "write_file|edit_file|write_to_file|replace_file_content|"
+        "multi_replace_file_content|multi_edit"
+    )
+    assert entry["matcher"] == expected_matcher
+    assert entry["hooks"][0]["command"] == "python -I -S -B hooks/code_shape_advisory.py"
+    assert entry["hooks"][0]["timeout"] == 5
+    hook_lines = files[".agents/hooks/code_shape_advisory.py"].splitlines()
+    assert len(hook_lines) < 135
+    wf = files[".agents/workflows/validate.md"]
+    for tok in (
+        "MAX_VALIDATE_ROUNDS = 3",
+        "IN_SCOPE",
+        "PRE_EXISTING_DEFERRED",
+        "ruff check",
+        "tools/nk_code_shape.py --check --json",
+    ):
+        assert tok in wf, f"Missing workflow token: {tok}"
+    for leak in (
+        "NK-RSI-Auditor",
+        "TAS v7",
+        "nk_verify_engine.py",
+        "adr_engine.py",
+        "nk_session_handoff.py",
+        "CHARTER.md",
+        "memories.md",
+        "nk_sandbox_",
+    ):
+        assert leak not in wf, f"Hub/Triad leak in app-repo validate.md: {leak}"
 
 
 @pytest.mark.fast
@@ -202,7 +262,9 @@ def test_templates_runtime_roots_ruff_fallback_and_multitemplate(tmp_path: Path)
     preset_lf = preset.replace(b"\r\n", b"\n").decode("utf-8")
     empty_hub = tmp_path / "empty_hub"
     empty_hub.mkdir()
-    assert tpl._load_ruff_toml(hub_root=empty_hub) == preset_lf
+    fallback_ruff = tpl._load_ruff_toml(hub_root=empty_hub)
+    assert 'target-version = "py312"' in fallback_ruff
+    assert fallback_ruff == tpl._FALLBACK_RUFF_TOML
     assert tpl._load_ruff_toml(hub_root=HUB_ROOT) == preset_lf
     empty_meta = json.loads(tpl.build_nk_project_json("Empty", "python", hub_root=empty_hub))
     assert empty_meta["code_shape"]["profile"] == "app-repo"
@@ -217,20 +279,11 @@ def test_templates_runtime_roots_ruff_fallback_and_multitemplate(tmp_path: Path)
     assert m_sha["tools/nk_code_shape.py"] == hashlib.sha256(b"A = 1\nB = 2\n").hexdigest()
     assert m_sha["tools/nk_code_shape_metrics.py"] == hashlib.sha256(b"C = 3\n").hexdigest()
 
-    for tpl_name in ("node-ts", "fullstack"):
+    for tpl_name in ("python", "node-ts", "fullstack"):
         files = tpl.build_static_project_templates(
             f"Demo_{tpl_name}", tmp_path / tpl_name, template=tpl_name, hub_root=HUB_ROOT
         )
-        for req_f in (
-            "ruff.toml",
-            ".editorconfig",
-            ".dockerignore",
-            ".agents/rules/code_shape_and_hygiene.md",
-            "nk_tracking/arch_baseline.json",
-            "tools/nk_code_shape.py",
-            "tools/nk_code_shape_metrics.py",
-        ):
-            assert req_f in files
+        _assert_agents_governance_map(files)
 
 
 @pytest.mark.fast
@@ -401,12 +454,32 @@ def _assert_scaffold_governance_files(target: Path) -> None:
         "ADR-0021",
         "tools/nk_code_shape.py",
         "nk_project.json",
+        "--check --json",
+        "ruff check",
+        "ruff format",
     )
     assert all(tok in rule_txt for tok in req_tokens)
-    dockerignore = (target / ".dockerignore").read_text(encoding="utf-8")
+    gov_map = {
+        rel: (target / rel).read_text(encoding="utf-8")
+        for rel in (
+            "ruff.toml",
+            ".editorconfig",
+            ".dockerignore",
+            ".agents/AGENTS.md",
+            ".agents/hooks.json",
+            ".agents/hooks/code_shape_advisory.py",
+            ".agents/rules/code_shape_and_hygiene.md",
+            ".agents/workflows/validate.md",
+            "nk_tracking/arch_baseline.json",
+            "tools/nk_code_shape.py",
+            "tools/nk_code_shape_metrics.py",
+        )
+    }
+    _assert_agents_governance_map(gov_map)
+    dockerignore = gov_map[".dockerignore"]
     req_ign = ("tools/", ".staging/", ".agents/", "tests/", "nk_tracking/", ".env")
     assert all(entry in dockerignore for entry in req_ign)
-    arch_bl = json.loads((target / "nk_tracking" / "arch_baseline.json").read_text("utf-8"))
+    arch_bl = json.loads(gov_map["nk_tracking/arch_baseline.json"])
     assert arch_bl == {"schema_version": "nk-code-shape-v3.1", "profile": "app-repo", "files": {}}
 
 
@@ -428,6 +501,102 @@ def _assert_mirror_parity_and_purity(target: Path) -> None:
     assert {rel: _sha256_lf_file(target / rel) for rel in expected} == expected
     purity_lines = (target / "tests" / "test_ast_purity.py").read_text("utf-8").splitlines()
     assert len(purity_lines) <= 50
+
+
+def _run_standalone_hook(target: Path, raw_stdin: str) -> tuple[int, dict[str, object]]:
+    proc = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "hooks/code_shape_advisory.py"],
+        cwd=str(target / ".agents"),
+        input=raw_stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    return proc.returncode, json.loads(proc.stdout)
+
+
+@pytest.mark.integration
+def test_scaffolder_standalone_hook_advisory_smoke(tmp_path: Path) -> None:
+    from _internal.external_project_scaffolder import ExternalProjectScaffolder
+
+    target = tmp_path / "HookSmokeApp"
+    ExternalProjectScaffolder("HookSmokeApp", target, template="python").scaffold()
+    clean_f = target / "src" / "clean_mod.py"
+    clean_f.write_text('"""Clean."""\n\nVALUE = 1\n', encoding="utf-8")
+    rc, out = _run_standalone_hook(
+        target, json.dumps({"tool_name": "write_file", "tool_input": {"Path": str(clean_f)}})
+    )
+    assert rc == 0 and out == {}
+
+    golf_f = target / "src" / "golf_mod.py"
+    golf_f.write_text("x = 1; y = 2\n", encoding="utf-8")
+    rc, out = _run_standalone_hook(
+        target,
+        json.dumps({"tool_name": "multi_edit", "arguments": {"files": [{"path": str(golf_f)}]}}),
+    )
+    assert rc == 0 and "[SHAPE-ADVISORY]" in str(out.get("overwriteResult", ""))
+
+    rc, out = _run_standalone_hook(target, "{malformed-json")
+    assert rc == 0 and out == {}
+
+
+@pytest.mark.integration
+def test_scaffolder_standalone_hook_security_guards(tmp_path: Path) -> None:
+    from _internal.external_project_scaffolder import ExternalProjectScaffolder
+
+    target = tmp_path / "HookSecApp"
+    ExternalProjectScaffolder("HookSecApp", target, template="python").scaffold()
+    golf_f = target / "src" / "golf_mod.py"
+    golf_f.write_text("x = 1; y = 2\n", encoding="utf-8")
+
+    # AbsolutePath key, string items in nested list keys (DEEP-10), and UNC rejection (DEEP-05).
+    for payload, expect_adv in (
+        ({"tool_name": "edit_file", "tool_input": {"AbsolutePath": str(golf_f)}}, True),
+        ({"tool_name": "multi_edit", "arguments": {"files": [str(golf_f)]}}, True),
+        (
+            {
+                "tool_name": "write_file",
+                "tool_input": {"path": r"\\attacker.invalid\share\evil.py"},
+            },
+            False,
+        ),
+    ):
+        rc, out = _run_standalone_hook(target, json.dumps(payload))
+        assert rc == 0
+        assert ("[SHAPE-ADVISORY]" in str(out.get("overwriteResult", ""))) is expect_adv
+
+    # Invalid/traversal baseline MUST NOT fall back to a v3.1 arch_baseline.json (DEEP-01).
+    bl_p = target / "nk_tracking" / "arch_baseline.json"
+    v31_gf = {
+        "schema_version": "nk-code-shape-v3.1",
+        "files": {
+            "src/golf_mod.py": {
+                "golfing_count": 99,
+                "violations": [{"rule_id": "QD-INDENT-GOLFING", "line_number": 1}],
+            }
+        },
+    }
+    bl_p.write_text(json.dumps(v31_gf), encoding="utf-8")
+    (tmp_path / "outside.json").write_text(json.dumps(v31_gf), encoding="utf-8")
+    meta_p = target / "nk_project.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+    meta["code_shape"]["baseline"] = "../outside.json"
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    rc, out = _run_standalone_hook(
+        target, json.dumps({"tool_name": "write_file", "tool_input": {"Path": str(golf_f)}})
+    )
+    assert rc == 0 and "[SHAPE-ADVISORY]" in str(out.get("overwriteResult", ""))
+
+    # Legacy v1 arch_baseline.json is ignored when baseline is unset.
+    del meta["code_shape"]["baseline"]
+    meta_p.write_text(json.dumps(meta), encoding="utf-8")
+    v1_bl = {"policy": "NK-DeepModule-v1", "files": {"src/golf_mod.py": {"golfing_count": 99}}}
+    bl_p.write_text(json.dumps(v1_bl), encoding="utf-8")
+    rc, out = _run_standalone_hook(
+        target, json.dumps({"tool_name": "edit_file", "tool_input": {"file_path": str(golf_f)}})
+    )
+    assert rc == 0 and "[SHAPE-ADVISORY]" in str(out.get("overwriteResult", ""))
 
 
 @pytest.mark.integration
@@ -492,7 +661,11 @@ def test_scaffolder_retrofit_adds_code_shape_and_preserves_existing(tmp_path: Pa
         "ruff.toml",
         ".editorconfig",
         ".dockerignore",
+        ".agents/AGENTS.md",
+        ".agents/hooks.json",
+        ".agents/hooks/code_shape_advisory.py",
         ".agents/rules/code_shape_and_hygiene.md",
+        ".agents/workflows/validate.md",
         "nk_project.json",
         "nk_tracking/arch_baseline.json",
         "tools/nk_code_shape.py",

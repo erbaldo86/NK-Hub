@@ -47,6 +47,8 @@ from _internal.nk_verify_engine.sarif_scoping import (
     build_mypy_rel_filter,
     build_pip_audit_cmd,
     filter_node_check_js_files,  # noqa: F401
+    is_legacy_v1_baseline,
+    resolve_code_shape_baseline_path,
     select_tool_rel_filter,
     should_skip_code_shape,
 )
@@ -311,14 +313,22 @@ def _resolve_code_shape_profile(root: Path) -> str:
     return "control-plane" if is_cp else "app-repo"
 
 
+def _load_code_shape_baseline(root: Path) -> Dict[str, Any]:
+    bp = resolve_code_shape_baseline_path(root)
+    if bp is None:
+        return {}
+    return read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry) or {}
+
+
 def _run_code_shape_guard(
     root: Path, py_items: Sequence[Tuple[Path, str, str]]
 ) -> List[Dict[str, Any]]:
-    bp = root / "nk_tracking" / "arch_baseline.json"
-    base = read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry) or {}
+    base = _load_code_shape_baseline(root)
     prof = _resolve_code_shape_profile(root)
     if should_skip_code_shape(root, prof, base):
         return []
+    if prof == "app-repo" and is_legacy_v1_baseline(base):
+        base = {}
     from _internal.nk_common import code_shape as cs
 
     pol, reports, lmap, out = cs.load_code_shape_policy(workspace_root=root), [], {}, []

@@ -1,8 +1,8 @@
 # `NK_Hub` — Active ADR Index (`O(1)` Lookup)
 
-Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`132,027` B, SHA-256 `a958b0ba43f8`, `epoch8=d8912c17`, `chain_valid=true`). Covers all **`67` ADRs** (**`17` active** enforcing **`308` live invariants**; **`50` superseded**). NEVER edit/truncate `DECISIONS.md`; append only via `scripts/adr_engine.py --append`.
+Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`134,750` B, SHA-256 `f07e3a137e0c`, `epoch8=8132b94e`, `chain_valid=true`). Covers all **`68` ADRs** (**`18` active** enforcing **`320` live invariants**; **`50` superseded**). NEVER edit/truncate `DECISIONS.md`; append only via `scripts/adr_engine.py --append`.
 
-## Active ADRs (`17` entries · `308` live invariants)
+## Active ADRs (`18` entries · `320` live invariants)
 
 | ID | Date | Inv | `sha8` | Decision Summary |
 | :--- | :---: | :---: | :---: | :--- |
@@ -23,6 +23,7 @@ Read-optimized index derived from append-only [DECISIONS.md](DECISIONS.md) (`132
 | `ADR-0065` | 2026-12-25 | 11 | `08c5993b` | PLAN-034 Residual & Phase 2 Hub Governance Alignment (--audit-golfing, HTTP .patch, Pre… |
 | `ADR-0066` | 2026-12-26 | 119 | `fb1c1bca` | Wave 4A: 4-Layer Logical DAG, Zero Cross-Package SCCs & <=750L/42KB Envelope Split |
 | `ADR-0067` | 2026-12-26 | 93 | `d8912c17` | Wave 4A Completeness Amendment: Full 186/186 Upward 4-Layer DAG Enforcements |
+| `ADR-0068` | 2026-12-27 | 12 | `8132b94e` | Wave G0+G1: NK-CodeShape-v3.1 Governance Propagation & Hardening |
 
 ## Superseded ADRs (`50` entries · preserved in hash chain)
 

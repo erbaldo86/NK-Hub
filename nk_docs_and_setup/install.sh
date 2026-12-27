@@ -60,9 +60,23 @@ if [ -f "nk_docs_and_setup/root_bridge_AGENTS.md" ]; then
         echo "[OK] Bridge radice ../.agents/AGENTS.md allineato."
     fi
 fi
+if [ -f ".agents/workflows/validate.md" ]; then
+    mkdir -p "../.agents/workflows"
+    if [ ! -f "../.agents/workflows/validate.md" ] || ! cmp -s ".agents/workflows/validate.md" "../.agents/workflows/validate.md"; then
+        cp -f ".agents/workflows/validate.md" "../.agents/workflows/validate.md"
+        echo "[OK] Sincronizzato ../.agents/workflows/validate.md."
+    fi
+fi
+if [ -f ".agents/rules/code_shape_and_hygiene.md" ]; then
+    mkdir -p "../.agents/rules"
+    if [ ! -f "../.agents/rules/code_shape_and_hygiene.md" ] || ! cmp -s ".agents/rules/code_shape_and_hygiene.md" "../.agents/rules/code_shape_and_hygiene.md"; then
+        cp -f ".agents/rules/code_shape_and_hygiene.md" "../.agents/rules/code_shape_and_hygiene.md"
+        echo "[OK] Sincronizzato ../.agents/rules/code_shape_and_hygiene.md."
+    fi
+fi
 
 if [ -d ".agents" ]; then
-    echo "[OK] Cartella .agents/ rilevata (4 Sub-Agenti Nativi, 6 Skill Playbook, 16 script in scripts/, 3 lock unificati, 5 nodi [0]..[4], NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
+    echo "[OK] Cartella .agents/ rilevata (4 Sub-Agenti Nativi, 6 Skill Playbook, 23 script in scripts/, 3 lock unificati, 5 nodi [0]..[4], NK_MODEL_PROFILE=$NK_MODEL_PROFILE)."
 fi
 
 PY_CMD=""
@@ -129,6 +143,9 @@ if [ -f "scripts/nk_session_handoff.py" ]; then
 fi
 if [ -f "scripts/adr_engine.py" ]; then
     "$PY_CMD" -B -u scripts/adr_engine.py --verify --check-invariants --root . --json
+fi
+if [ -f "scripts/_internal/nk_common/code_shape.py" ]; then
+    "$PY_CMD" -B -u scripts/_internal/nk_common/code_shape.py --check
 fi
 if [ -f "tests/test_g0_p0_fast.py" ]; then
     echo "[INFO] Esecuzione smoke P0 pytest diretto (LeanCore v5.1)..."

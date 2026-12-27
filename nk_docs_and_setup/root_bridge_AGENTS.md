@@ -9,5 +9,6 @@
 
 ## Scrittura, Comandi e Test
 * `[RULE-PLAIN-IT]`: rispondi all'utente in italiano chiaro, forma attiva e frasi di massimo `25` parole.
-* Workflow on-demand: `/swarm` su `NK_Hub` (`.staging/lanes/`), `/teamwork` su `NK Proget/Locale/*` (`ws=branch`), `/adr` (`DECISIONS.md`) e `/rsi` (`rsi_loop.py`).
-* Valida gli ADR con `adr_engine.py`, la promozione 2PC con `win32_2pc_engine.py` e i test con `platform_runner.py --pytest-isolated`.
+* Forma codice: applica `NK-CodeShape-v3.1` (`ruff` e `scripts/_internal/nk_common/code_shape.py --check`, oppure `tools/nk_code_shape.py --check --json` su `app-repo`).
+* Workflow on-demand: `/swarm` su `NK_Hub` (`.staging/lanes/`), `/teamwork` su `NK Proget/Locale/*` (`ws=branch`), `/adr` (`DECISIONS.md`), `/rsi` (`rsi_loop.py`) e `/validate`.
+* Valida gli ADR con `adr_engine.py`, la promozione 2PC con `win32_2pc_engine.py` e i test con `pytest` diretto su NTFS locale (`python -B -u -m pytest -q --tb=short --no-header --maxfail=3`).

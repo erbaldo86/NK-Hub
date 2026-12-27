@@ -411,6 +411,9 @@ def run_post_swap_live_canary(
 
 _CODE_SHAPE_POLICY_REL = "nk_genome/configs/code_shape_policy.json"
 _ARCH_BASELINE_REL = "nk_tracking/arch_baseline.json"
+_NK_PROJECT_REL = "nk_project.json"
+_CODESHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
+_LEGACY_V1_POLICY = "NK-DeepModule-v1"
 _CONTROL_PLANE_PY_ROOTS: frozenset[str] = frozenset({"scripts", "tests"})
 _APP_REPO_PY_ROOTS: frozenset[str] = frozenset({"src_app", "src", "app", "backend", "tests"})
 
@@ -441,6 +444,8 @@ def _read_repo_file_no_reparse(root: Path, rel_posix: str) -> Optional[bytes]:
     if not current.is_file():
         return None
     try:
+        if not current.resolve().is_relative_to(root.resolve()):
+            raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_REPARSE: {current}")
         return _win_long_path(current).read_bytes()
     except OSError as exc:
         raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_IO_ERROR: {rel_posix}: {exc}") from exc
@@ -532,6 +537,96 @@ def _evaluate_staged_py_reports(
     return reports
 
 
+def _is_v31_codeshape_project(nk_project: Optional[Dict[str, Any]]) -> bool:
+    cs_cfg = nk_project.get("code_shape") if isinstance(nk_project, dict) else None
+    return (
+        isinstance(cs_cfg, dict)
+        and str(cs_cfg.get("schema_version") or "") == _CODESHAPE_SCHEMA_VERSION
+    )
+
+
+def _is_legacy_v1_baseline(baseline: Dict[str, Any]) -> bool:
+    return (
+        str(baseline.get("policy") or "") == _LEGACY_V1_POLICY
+        and str(baseline.get("schema_version") or "") != _CODESHAPE_SCHEMA_VERSION
+    )
+
+
+def _is_unsafe_baseline_part(part: str) -> bool:
+    return part in ("", ".", "..") or part.endswith((".", " "))
+
+
+def _resolve_codeshape_baseline_rel(nk_project: Optional[Dict[str, Any]]) -> str:
+    cs_cfg = nk_project.get("code_shape") if isinstance(nk_project, dict) else None
+    raw_bl = cs_cfg.get("baseline") if isinstance(cs_cfg, dict) else None
+    if raw_bl is None or (isinstance(raw_bl, str) and not raw_bl.strip()):
+        return _ARCH_BASELINE_REL
+    clean = raw_bl.strip().replace("\\", "/") if isinstance(raw_bl, str) else ""
+    parts = clean.split("/") if clean else []
+    bad = (
+        not clean
+        or clean.startswith("/")
+        or clean.endswith("/")
+        or ":" in clean
+        or "\x00" in clean
+        or any(_is_unsafe_baseline_part(part) for part in parts)
+    )
+    if bad:
+        raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_INVALID_BASELINE: {raw_bl!r}")
+    return "/".join(parts)
+
+
+def _load_preswap_ratchet_config(
+    resolved_root: Path,
+    to_promote: Sequence[Tuple[Any, ...]],
+    validated_deletions: Sequence[Tuple[Any, ...]],
+) -> Optional[Tuple[Optional[Dict[str, Any]], bool, bool, str]]:
+    is_external_app = classify_repo_role(resolved_root) == "EXTERNAL_APP"
+    raw_policy = _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
+    if raw_policy is None and not is_external_app:
+        return None
+    nk_proj_deleted = any(
+        _normalize_canary_rel(item[0]) == _NK_PROJECT_REL for item in validated_deletions
+    )
+    nk_project = (
+        _load_staged_or_disk_json(
+            resolved_root, to_promote, _NK_PROJECT_REL, skip_disk=nk_proj_deleted
+        )
+        if is_external_app
+        else None
+    )
+    is_v31_ext = is_external_app and _is_v31_codeshape_project(nk_project)
+    if raw_policy is None and not is_v31_ext:
+        return None
+    _assert_valid_policy_profiles(raw_policy)
+    baseline_rel = (
+        _resolve_codeshape_baseline_rel(nk_project) if is_external_app else _ARCH_BASELINE_REL
+    )
+    return raw_policy, is_external_app, is_v31_ext, baseline_rel
+
+
+def _assert_valid_policy_profiles(raw_policy: Optional[Dict[str, Any]]) -> None:
+    if (
+        raw_policy is not None
+        and "profiles" in raw_policy
+        and not isinstance(raw_policy["profiles"], dict)
+    ):
+        raise TwoPhaseCommitError(
+            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_CODE_SHAPE_POLICY_REL}: 'profiles' non valido."
+        )
+
+
+def _validate_staged_policy_only(
+    resolved_root: Path, to_promote: Sequence[Tuple[Any, ...]]
+) -> None:
+    if any(
+        _normalize_canary_rel(entry[1]) == _CODE_SHAPE_POLICY_REL.lower() for entry in to_promote
+    ):
+        _assert_valid_policy_profiles(
+            _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
+        )
+
+
 def run_code_shape_preswap_ratchet(
     root: Path,
     to_promote: Sequence[Tuple[Any, ...]],
@@ -539,39 +634,43 @@ def run_code_shape_preswap_ratchet(
 ) -> None:
     """Applica il ratchet CodeShape Pre-Swap pure-stdlib sui file .py staged prima del commit."""
     resolved_root = Path(root).resolve()
-    raw_policy = _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
-    if raw_policy is None:
-        return
-    if "profiles" in raw_policy and not isinstance(raw_policy["profiles"], dict):
-        raise TwoPhaseCommitError(
-            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_CODE_SHAPE_POLICY_REL}: 'profiles' non valido."
-        )
     is_external_app = classify_repo_role(resolved_root) == "EXTERNAL_APP"
-    profile = "app-repo" if is_external_app else "control-plane"
     allowed_roots = _APP_REPO_PY_ROOTS if is_external_app else _CONTROL_PLANE_PY_ROOTS
     py_targets = _collect_staged_py_targets(to_promote, allowed_roots)
     if not py_targets:
+        _validate_staged_policy_only(resolved_root, to_promote)
         return
+    cfg = _load_preswap_ratchet_config(resolved_root, to_promote, validated_deletions)
+    if cfg is None:
+        return
+    raw_policy, is_external_app, is_v31_ext, baseline_rel = cfg
+    profile = "app-repo" if is_external_app else "control-plane"
+    baseline_rel_low = baseline_rel.lower()
     baseline_deleted = any(
-        _normalize_canary_rel(item[0]) == _ARCH_BASELINE_REL for item in validated_deletions
+        _normalize_canary_rel(item[0]) == baseline_rel_low for item in validated_deletions
     )
     baseline = (
         _load_staged_or_disk_json(
-            resolved_root, to_promote, _ARCH_BASELINE_REL, skip_disk=baseline_deleted
+            resolved_root, to_promote, baseline_rel, skip_disk=baseline_deleted
         )
         or {}
     )
     if "files" in baseline and not isinstance(baseline["files"], dict):
         raise TwoPhaseCommitError(
-            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_ARCH_BASELINE_REL}: 'files' non valido."
+            f"CODE_SHAPE_RATCHET_INVALID_JSON: {baseline_rel}: 'files' non valido."
         )
+    if is_v31_ext and _is_legacy_v1_baseline(baseline):
+        baseline = {}
     from _internal.nk_common.code_shape import (
         DEFAULT_POLICY,
         evaluate_baseline_ratchet,
         evaluate_file_shape,
     )
 
-    merged_policy = _merge_policy_dict(json.loads(json.dumps(DEFAULT_POLICY)), raw_policy)
+    default_copy = json.loads(json.dumps(DEFAULT_POLICY))
+    merged_policy = (
+        _merge_policy_dict(default_copy, raw_policy) if raw_policy is not None else default_copy
+    )
     reports = _evaluate_staged_py_reports(py_targets, merged_policy, profile, evaluate_file_shape)
     ratchet = evaluate_baseline_ratchet(reports, baseline, policy=merged_policy)
     if not ratchet.get("ok"):

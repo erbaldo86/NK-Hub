@@ -471,3 +471,119 @@ def test_post_tool_advisory_resolve_repo_root_staging_index_boundaries(
         Path("repo_one/.staging/decoy/mod.py"), fallback_root
     )
     assert resolved_one == Path("repo_one")
+
+
+@pytest.mark.fast
+def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "dual_app"
+    target = repo / "src" / "legacy.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("x = 1; y = 2\n", encoding="utf-8")
+    legacy_v1 = {
+        "policy": "NK-DeepModule-v1",
+        "files": {"src/legacy.py": {"violations": [{"rule_id": "QD-INDENT-GOLFING"}]}},
+    }
+    v1_file = repo / "nk_tracking" / "arch_baseline.json"
+    v1_file.parent.mkdir(parents=True, exist_ok=True)
+    v1_file.write_text(json.dumps(legacy_v1), encoding="utf-8")
+
+    # Legacy v1 arch_baseline.json alone is ignored (returns None -> raw violations).
+    proj_fp = repo / "nk_project.json"
+    proj_fp.write_text(
+        json.dumps({"code_shape": {"schema_version": "nk-code-shape-v3.1"}}), encoding="utf-8"
+    )
+    assert post_tool_advisory._load_baseline_dict(repo) is None
+    payload = {"tool_name": "write_file", "tool_input": {"path": str(target)}}
+    adv_v1 = post_tool_advisory.evaluate_post_tool_advisory(payload, repo)
+    assert "QD-INDENT-GOLFING" in adv_v1["overwriteResult"]
+
+    # Custom v3.1 code_shape_baseline.json grandfathers legacy file while ignoring v1 baseline.
+    v31_bl = {
+        "schema_version": "nk-code-shape-v3.1",
+        "profile": "app-repo",
+        "files": {
+            "src/legacy.py": {
+                "lines": 1,
+                "bytes": 13,
+                "golfing_count": 1,
+                "violations": [
+                    {
+                        "rule_id": "QD-INDENT-GOLFING",
+                        "symbol_name": None,
+                        "line_number": 1,
+                        "message": "Multiple statements packed with ';'.",
+                    }
+                ],
+            }
+        },
+    }
+    custom_fp = repo / "code_shape_baseline.json"
+    custom_fp.write_text(json.dumps(v31_bl), encoding="utf-8")
+    proj_fp.write_text(
+        json.dumps(
+            {
+                "code_shape": {
+                    "schema_version": "nk-code-shape-v3.1",
+                    "baseline": "code_shape_baseline.json",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert post_tool_advisory.evaluate_post_tool_advisory(payload, repo) == {}
+
+    target.write_text("x = 1; y = 2\nz = 3; w = 4\n", encoding="utf-8")
+    reg = post_tool_advisory.evaluate_post_tool_advisory(payload, repo)
+    assert "[SHAPE-ADVISORY]" in reg["overwriteResult"]
+
+    # Traversal and invalid paths return None and never read outside files.
+    escape_fp = tmp_path / "escape.json"
+    escape_fp.write_text(json.dumps(v31_bl), encoding="utf-8")
+    for bad in (
+        "../escape.json",
+        "./code_shape_baseline.json",
+        "C:/x.json",
+        "/a.json",
+        "a\x00.j",
+        "nk_tracking/arch_baseline.json.",
+    ):
+        proj_fp.write_text(
+            json.dumps({"code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad}}),
+            encoding="utf-8",
+        )
+        assert post_tool_advisory._load_baseline_dict(repo) is None
+
+    # Corrupt or reparse nk_project.json fails closed to None (no fallback to arch_baseline.json).
+    (repo / "nk_tracking" / "arch_baseline.json").write_text(json.dumps(v31_bl), encoding="utf-8")
+    proj_fp.write_text("{corrupt-json", encoding="utf-8")
+    assert post_tool_advisory._load_baseline_dict(repo) is None
+    proj_fp.write_text("[]", encoding="utf-8")
+    assert post_tool_advisory._load_baseline_dict(repo) is None
+
+    # Reparse point on nk_project.json or custom baseline returns None.
+    proj_fp.write_text(
+        json.dumps(
+            {
+                "code_shape": {
+                    "schema_version": "nk-code-shape-v3.1",
+                    "baseline": "code_shape_baseline.json",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            post_tool_advisory,
+            "is_reparse_entry",
+            lambda node: Path(node).name == "nk_project.json",
+        )
+        assert post_tool_advisory._load_baseline_dict(repo) is None
+    monkeypatch.setattr(
+        post_tool_advisory,
+        "is_reparse_entry",
+        lambda node: Path(node).name == "code_shape_baseline.json",
+    )
+    assert post_tool_advisory._load_baseline_dict(repo) is None

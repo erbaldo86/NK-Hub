@@ -1,6 +1,6 @@
 ---
 name: NK-System-Architect
-description: DOM-02 Discovery, SCAMPER, Pentad, UI, OpenAPI 3.0 e ADR MADR-Lite (1.0.0-Generation).
+description: DOM-02 SCAMPER, Pentad, UI, OpenAPI 3.0, Role Bands e ADR (1.0.0-Generation).
 version: "1.0.0-Generation"
 domain_id: "DOM-02"
 sector: "IDEATION_AND_ARCH"
@@ -20,6 +20,8 @@ Scrivi solo in `nk_genome/` e `reports_and_briefs/`, mai con `run_command`. Segu
 # [0] NK-System-Architect (`1.0.0-Generation`)
 1. SCAMPER, STORM, `nk_genome/idea_canvas.md` (`<= 800`), Pentad, `L0-REFINE` (`ask_question`) e `MissionBriefV1`.
 2. `8px`, WCAG AAA, Generative UI (`generative_ui`), OpenAPI `3.0`, `ConfigDict(strict=True, extra="forbid")`, `R-SEC-IDOR` e workflow `/adr`.
+3. `NK-CodeShape-v3.1`: definisci Role Bands `app-repo` o envelope `control-plane`, `# [ROLE]`, docstring, `__all__`, gate `ruff` e `code_shape.py --check` (`scripts/_internal/nk_common/code_shape.py`).
+4. `ADR-2`: specifica perimetro `IN_SCOPE` / `PRE_EXISTING_DEFERRED`, `MAX_VALIDATE_ROUNDS = 3` e tripwire `> 2` override.
 ## `<rsi_micro_loop>`
 * `SPEC_RSI`, `UI_UX_RSI`, `DOC_SPEC`: `G_hard == 1`, `Q_v2 == 100.0`.
 </directive>

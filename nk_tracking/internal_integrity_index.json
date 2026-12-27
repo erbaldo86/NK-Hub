@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0-Generation",
-  "total_files": 320,
+  "total_files": 321,
   "files": {
     "scripts/_internal/__init__.py": {
       "kind": "internal",
@@ -374,6 +374,12 @@
       "sha256": "d351756aa5fb53770f95e78b4289e17ca191ccaf779a68e0929106f5fe3f923f",
       "loc": 502
     },
+    "scripts/_internal/external_project_scaffolder/governance_templates.py": {
+      "kind": "internal",
+      "package": "external_project_scaffolder",
+      "sha256": "198ba5a8a2f7e15dde6665073a1feb3ffbaf871b506570aed34c87c4003e8a03",
+      "loc": 286
+    },
     "scripts/_internal/external_project_scaffolder/security_templates.py": {
       "kind": "internal",
       "package": "external_project_scaffolder",
@@ -383,8 +389,8 @@
     "scripts/_internal/external_project_scaffolder/templates.py": {
       "kind": "internal",
       "package": "external_project_scaffolder",
-      "sha256": "17f44a29b83469193b1ee46f89bdca868eed22811694f756d606427d430cb91f",
-      "loc": 578
+      "sha256": "0208a0700052e6ff18b25edf944e1869b30cec32ddd851dfb9dd9f8047156773",
+      "loc": 546
     },
     "scripts/_internal/healing_snapshot_rollback/__init__.py": {
       "kind": "internal",
@@ -863,8 +869,8 @@
     "scripts/_internal/nk_hook_gate/post_tool_advisory.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "1b2c45fa250b1b41e1fad3afe37aa1a76ef52dd74c05a70968a4782e3979acdd",
-      "loc": 203
+      "sha256": "9ce32f929f494b7f0737258170631a1dd60ad05bc5c469b0b2fafe14a2caf331",
+      "loc": 261
     },
     "scripts/_internal/nk_hook_gate/ps_quote_scanner.py": {
       "kind": "internal",
@@ -1355,8 +1361,8 @@
     "scripts/_internal/nk_verify_engine/sarif_normalizer.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "d3b1c216210b523b5a58b0f6204e7af384939fcda1a28ee4f49a2c36e0815f73",
-      "loc": 634
+      "sha256": "6a43da722f8722f4855b9dbe6d22139598bab4826608e670128f092cfbdc2980",
+      "loc": 644
     },
     "scripts/_internal/nk_verify_engine/sarif_parsers.py": {
       "kind": "internal",
@@ -1367,8 +1373,8 @@
     "scripts/_internal/nk_verify_engine/sarif_scoping.py": {
       "kind": "internal",
       "package": "nk_verify_engine",
-      "sha256": "4f2bcb60ef02bdb7261df29ec614d98333d69bf18f4be45a92752669603964a4",
-      "loc": 134
+      "sha256": "1be71a1d74a7dad8218d76674504643fd064f0bc790d1ee3e7df6027a1310cf0",
+      "loc": 227
     },
     "scripts/_internal/nk_verify_engine/sarif_tool_runners.py": {
       "kind": "internal",
@@ -1595,8 +1601,8 @@
     "scripts/_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": {
       "kind": "internal",
       "package": "rsi_convergence_engine",
-      "sha256": "b1944d7f09eb813edd381a52e58d3a5b8e162d72eb0659f9e1c1e5a82545e3fc",
-      "loc": 488
+      "sha256": "3cd4194e3e437c9254ab0ec28759077b5c0215c22dac8719f59f837e17a36f66",
+      "loc": 675
     },
     "scripts/_internal/rsi_convergence_engine/sast_ast_scanner.py": {
       "kind": "internal",
@@ -1757,8 +1763,8 @@
     "scripts/_internal/win32_2pc_engine/canary_preswap.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "b7d27d4adfe9a7ac5a5bdbfd84acd5dc9da31a05b555480908d5017755e35a96",
-      "loc": 589
+      "sha256": "a0a7782754054273d9f0205497787ce932de21ac0265ace59668d57415117ffb",
+      "loc": 688
     },
     "scripts/_internal/win32_2pc_engine/canary_staging_cleanup.py": {
       "kind": "internal",

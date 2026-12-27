@@ -238,3 +238,106 @@ def test_rsi_collect_sbfl_propagates_import_error_and_handles_runtime_error(
 
     monkeypatch.setattr(SBFLPytestBridge, "_collect_run_coverage", _boom)
     assert rsi_loop._collect_sbfl_coverage_records(tmp_path, ["test_x.py"], None, [], 5.0) == []
+
+
+@pytest.mark.fast
+def test_rsi_collect_static_ast_issues_enforces_code_shape_ratchet(tmp_path: Path) -> None:
+    import json
+
+    from _internal.nk_common.code_shape import generate_baseline
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests").mkdir()
+    clean_mod = tmp_path / "scripts" / "clean_mod.py"
+    clean_mod.write_text(
+        '# [ROLE]: Clean sample.\n"""Clean sample."""\n\n__all__ = ["ok"]\n\n\n'
+        "def ok(x: int) -> int:\n    return x + 1\n",
+        encoding="utf-8",
+    )
+    clean_test = tmp_path / "tests" / "test_sample_fast.py"
+    clean_test.write_text(
+        "def test_uses_eval_fixture():\n    _ = eval('1 + 1')\n", encoding="utf-8"
+    )
+
+    cnt_ok, issues_ok = rsi_loop._collect_static_ast_issues(tmp_path, None)
+    assert cnt_ok == 2 and issues_ok == []
+
+    heavy_mod = tmp_path / "scripts" / "heavy_mod.py"
+    heavy_mod.write_text(
+        "def heavy(a: int, b: int, c: int, d: int, e: int) -> int:\n"
+        "    total = 0\n"
+        "    for i in range(a):\n"
+        "        if i > b:\n"
+        "            for j in range(c):\n"
+        "                if j > d:\n"
+        "                    if (i + j) > e and i > 0 or j < 0:\n"
+        "                        total += 1\n"
+        "                    else:\n"
+        "                        total -= 1\n"
+        "    return total\n",
+        encoding="utf-8",
+    )
+    bad_test = tmp_path / "tests" / "test_bad_name_fast.py"
+    bad_test.write_text("def test_w1_forbidden() -> None:\n    assert True\n", encoding="utf-8")
+
+    cnt_bad, issues_bad = rsi_loop._collect_static_ast_issues(tmp_path, None)
+    assert cnt_bad == 4
+    by_rule = {item["rule_id"]: item for item in issues_bad}
+    assert {"CS-MAX-COGC", "CS-FORBID-TEST-NAME"} <= set(by_rule)
+    assert by_rule["CS-MAX-COGC"]["severity"] == "HIGH"
+    assert by_rule["CS-FORBID-TEST-NAME"]["severity"] == "HIGH"
+
+    bl_path = tmp_path / "nk_tracking" / "arch_baseline.json"
+    bl_path.parent.mkdir(parents=True, exist_ok=True)
+    bl_doc = generate_baseline(tmp_path, profile="control-plane", scan_dirs=("scripts", "tests"))
+    bl_path.write_text(json.dumps(bl_doc), encoding="utf-8")
+    cnt_gf, issues_gf = rsi_loop._collect_static_ast_issues(tmp_path, None)
+    assert cnt_gf == 4 and issues_gf == []
+
+    # Lane mode scans staged scripts/ and tests/ without running legacy SAST on tests/.
+    lane_tests = tmp_path / ".staging" / "lanes" / "lane_demo" / "tests"
+    lane_tests.mkdir(parents=True)
+    (lane_tests / "test_lane_bad_fast.py").write_text(
+        "def test_w2_lane() -> None:\n    _ = eval('2')\n", encoding="utf-8"
+    )
+    cnt_ln, issues_ln = rsi_loop._collect_static_ast_issues(tmp_path, "lane_demo")
+    assert cnt_ln == 1
+    assert [it["rule_id"] for it in issues_ln] == ["CS-FORBID-TEST-NAME"]
+
+
+@pytest.mark.fast
+def test_rsi_code_shape_target_guards_and_hub_scripts_dir(tmp_path: Path) -> None:
+    import unittest.mock as mock
+
+    from _internal.rsi_convergence_engine import rsi_loop_cli_helpers as hlp
+
+    # Ancestor dir named '.staging' must not hide scripts/ or tests/ targets (DEEP-08).
+    nested_root = tmp_path / ".staging" / "mirror_hub"
+    (nested_root / "scripts").mkdir(parents=True)
+    (nested_root / "tests").mkdir(parents=True)
+    (nested_root / "scripts" / "m.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (nested_root / "tests" / "test_m_fast.py").write_text(
+        "def test_ok() -> None:\n    assert True\n", encoding="utf-8"
+    )
+    cs_found, _ = hlp._discover_code_shape_targets(nested_root, None)
+    assert len(cs_found) == 2
+
+    # Reparse target is skipped safely (DEEP-11), and worker path uses Hub scripts/ (DEEP-04).
+    assert (
+        hlp._is_safe_cs_target(
+            nested_root / "scripts" / "m.py", nested_root, lambda p: p.name == "m.py"
+        )
+        is False
+    )
+    seen_dirs: list[str] = []
+    fake_root = tmp_path / "untrusted_root"
+    (fake_root / "scripts").mkdir(parents=True)
+    with mock.patch.object(
+        hlp, "_eval_code_shape_chunk", side_effect=lambda pay: seen_dirs.append(pay[0]) or []
+    ):
+        hlp._run_code_shape_reports(fake_root, [("scripts/m.py", b"X = 1\n")], {})
+    assert seen_dirs == [str((HUB_ROOT / "scripts").resolve())]
+    import pickle
+
+    assert issubclass(pickle.UnpicklingError, hlp._POOL_FALLBACK_ERRORS)
+    assert issubclass(pickle.PicklingError, hlp._POOL_FALLBACK_ERRORS)

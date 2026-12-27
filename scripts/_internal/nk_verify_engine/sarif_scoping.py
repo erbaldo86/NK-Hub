@@ -4,11 +4,15 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Callable, FrozenSet, List, Mapping, Optional, Sequence
 
-from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_common.io import is_reparse_entry, read_json_safe
 
+CODESHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
+DEFAULT_BASELINE_REL = "nk_tracking/arch_baseline.json"
+_LEGACY_V1_POLICY = "NK-DeepModule-v1"
 _DEP_LOCK_EXACT: FrozenSet[str] = frozenset(
     ("setup.py", "poetry.lock", "uv.lock", "pdm.lock", "pipfile.lock")
 )
@@ -83,12 +87,94 @@ def select_tool_rel_filter(
     return None
 
 
+def _has_reparse_in_chain(path: Path, root: Path) -> bool:
+    cur = Path(os.path.abspath(str(path)))
+    stop = Path(os.path.abspath(str(root)))
+    while cur != stop:
+        if is_reparse_entry(cur):
+            return True
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    return is_reparse_entry(stop)
+
+
+def normalize_safe_baseline_rel(raw: Any) -> Optional[str]:
+    """Valida e normalizza un path relativo sicuro per code_shape.baseline (no traversal)."""
+    if not isinstance(raw, str):
+        return None
+    clean = raw.strip().replace("\\", "/")
+    if not clean or clean.startswith("/") or clean.endswith("/"):
+        return None
+    if ":" in clean or "\x00" in clean:
+        return None
+    parts = clean.split("/")
+    if any(part in ("", ".", "..") or part.endswith((".", " ")) for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def read_code_shape_project_config(root: Path) -> dict[str, Any]:
+    """Legge la sezione code_shape da root/nk_project.json senza seguire reparse point."""
+    proj_fp = root / "nk_project.json"
+    if _has_reparse_in_chain(proj_fp, root):
+        return {}
+    data = read_json_safe(proj_fp, require_dict=True, reparse_check=is_reparse_entry)
+    if not isinstance(data, dict):
+        return {}
+    cs_cfg = data.get("code_shape")
+    return dict(cs_cfg) if isinstance(cs_cfg, Mapping) else {}
+
+
+def is_v31_app_project(root: Path) -> bool:
+    """True se nk_project.json dichiara code_shape.schema_version == nk-code-shape-v3.1."""
+    cs_cfg = read_code_shape_project_config(root)
+    return str(cs_cfg.get("schema_version") or "") == CODESHAPE_SCHEMA_VERSION
+
+
+def is_legacy_v1_baseline(base: Mapping[str, Any]) -> bool:
+    """True se la baseline usa lo schema legacy NK-DeepModule-v1 (non v3.1)."""
+    return (
+        str(base.get("policy") or "") == _LEGACY_V1_POLICY
+        and str(base.get("schema_version") or "") != CODESHAPE_SCHEMA_VERSION
+    )
+
+
+def resolve_code_shape_baseline_path(
+    root: Path, *, project_cfg: Optional[Mapping[str, Any]] = None
+) -> Optional[Path]:
+    """Risolve code_shape.baseline da nk_project.json con guard anti-traversal e anti-reparse."""
+    cs_cfg = project_cfg if project_cfg is not None else read_code_shape_project_config(root)
+    raw_bl = cs_cfg.get("baseline")
+    if raw_bl is None or (isinstance(raw_bl, str) and not raw_bl.strip()):
+        default_bp = root / "nk_tracking" / "arch_baseline.json"
+        return None if _has_reparse_in_chain(default_bp, root) else default_bp
+    safe_rel = normalize_safe_baseline_rel(raw_bl)
+    if safe_rel is None:
+        return None
+    cand = root.joinpath(*safe_rel.split("/"))
+    try:
+        if _has_reparse_in_chain(cand, root):
+            return None
+        if not cand.resolve().is_relative_to(root.resolve()):
+            return None
+    except (OSError, ValueError):
+        return None
+    return cand
+
+
 def should_skip_code_shape(root: Path, prof: str, base: Mapping[str, Any]) -> bool:
-    """Salta _run_code_shape_guard per app-repo con NK-DeepModule-v1 o policy assente."""
+    """Salta _run_code_shape_guard solo per app-repo legacy v1 o con policy assente."""
     if prof != "app-repo":
         return False
+    proj_fp = root / "nk_project.json"
     pol_fp = root / "nk_genome" / "configs" / "code_shape_policy.json"
-    return str(base.get("policy") or "") == "NK-DeepModule-v1" or not pol_fp.is_file()
+    if _has_reparse_in_chain(proj_fp, root) or _has_reparse_in_chain(pol_fp, root):
+        return False
+    if is_v31_app_project(root):
+        return False
+    return is_legacy_v1_baseline(base) or not pol_fp.is_file()
 
 
 def has_asset_bundle_builder(root: Path) -> bool:
@@ -122,13 +208,20 @@ def filter_node_check_js_files(
 
 
 __all__ = [
+    "CODESHAPE_SCHEMA_VERSION",
+    "DEFAULT_BASELINE_REL",
     "build_mypy_cmd",
     "build_mypy_rel_filter",
     "build_pip_audit_cmd",
     "filter_node_check_js_files",
     "has_asset_bundle_builder",
     "is_bundle_part_js",
+    "is_legacy_v1_baseline",
     "is_requirements_manifest",
+    "is_v31_app_project",
+    "normalize_safe_baseline_rel",
+    "read_code_shape_project_config",
+    "resolve_code_shape_baseline_path",
     "select_tool_rel_filter",
     "should_skip_code_shape",
 ]

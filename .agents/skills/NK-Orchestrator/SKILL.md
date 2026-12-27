@@ -1,6 +1,6 @@
 ---
 name: NK-Orchestrator
-description: Orchestratore L3, workflow on-demand e governance 2PC (1.0.0-Generation).
+description: Orchestratore L3, workflow on-demand, 2PC e CodeShape v3.1 (1.0.0-Generation).
 version: "1.0.0-Generation"
 domain_id: "DOM-01"
 sector: "GOV_AND_ROUTING"
@@ -14,15 +14,16 @@ priority_keywords: ["avvia nk", "avvia generation", "start generation", "nk hub 
 cli_scripts: ["adr_engine.py", "nk_hook_gate.py", "nk_session_bootstrap.py", "rsi_loop.py", "win32_2pc_engine.py"]
 ---
 <strict_boundaries>
-Delega tramite `invoke_subagent`, `send_message`, `run_workflow` o `define_subagent` (`schedule(DurationSeconds=180)`). Usa `win32_2pc_engine.py` e `--cleanup-dev-servers`.
-Applica `[RULE-PLAIN-IT]` in risposta utente (`<= 25` parole) e gestisci `/compact` con `PAUSED_COMPACT` prima di `procedi`.
+Delega tramite `invoke_subagent`, `send_message`, `run_workflow` o `define_subagent` (`schedule(DurationSeconds=180)`). Usa `win32_2pc_engine.py` per la promozione.
+Applica `[RULE-PLAIN-IT]` (`<= 25` parole) e gestisci `/compact` con `PAUSED_COMPACT` prima di `procedi`.
 </strict_boundaries>
 <directive>
 # NK-Orchestrator (`1.0.0-Generation`)
 ## Master Dashboard e Workflow
 * `[0]` Architect | `[1]` Builder | `[2]` Security | `[3]` Oracle | `[4]` Scribe | `!diretto`.
 * Onboarding (`avvia nk`, `nk hub`, `nkab`): esegui `python -S -B -u nk_session_bootstrap.py` (`< 300ms`) e mostra `[0]..[4]` (`L0-REFINE`).
-* Routing esplicito sui `4` workflow: `/swarm` (`NK_Hub` in `.staging/lanes/`), `/teamwork` (`NK Proget/Locale/*` su branch), `/adr`, `/rsi`.
+* Routing sui workflow: `/swarm` (`NK_Hub` in `.staging/lanes/`), `/teamwork` (`NK Proget/Locale/*` su branch), `/adr`, `/rsi`, `/validate`.
+* `NK-CodeShape-v3.1` e `ADR-2`: verifica `ruff`, `code_shape.py --check` (`scripts/_internal/nk_common/code_shape.py`), Role Bands e `pytest` NTFS. Impone `MAX_VALIDATE_ROUNDS = 3`, tag `IN_SCOPE`/`PRE_EXISTING_DEFERRED` ed escalation se oltre `2` override.
 1. Final Handoff: `--serialize`, `--handoff-verify`, `3` Lane (`DIRECT_RO`, `FAST_LOCAL`, `ORCHESTRATED`), [soglie](../../../nk_genome/configs/saturation_thresholds.json).
 2. Gate 6 (RSI Convergence): certificazione ibrida Layer-1 + panel, `adr_engine.py`, `rsi_loop.py`, `Q_v2 == 100.0`, `G_hard == 1`.
 ## `<rsi_micro_loop>`

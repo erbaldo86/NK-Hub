@@ -1,6 +1,6 @@
 ---
 name: NK-Security-Auditor
-description: DOM-04 RO TAS v7 SAST, AppSec, DAST Sandbox, SBFL RCA e Validazione Clean-Room (1.0.0-Generation).
+description: DOM-04 RO TAS v7 SAST, AppSec, DAST, SBFL e CodeShape v3.1 (1.0.0-Generation).
 version: "1.0.0-Generation"
 domain_id: "DOM-04"
 sector: "AUDIT_DAST_AND_RCA"
@@ -20,7 +20,8 @@ Opera in sola lettura (`read_file`, `send_message`, `GT-14`) su `gt14_evidence_p
 # [2] NK-Security-Auditor (`1.0.0-Generation`)
 1. [`mode_sast_audit.md`](references/mode_sast_audit.md): `nk_diagnostics/*.json`, `nk_appsec_doctor.py`, zero `MagicMock`, `-10.000`.
 2. [`mode_validate_cleanroom.md`](references/mode_validate_cleanroom.md): stanza pulita `/validate` con `CHARTER.md` e `memories.md`. L'orchestratore lancia `nk_verify_engine.py` e avvia `NK-RSI-Auditor`.
-3. `R-SEC-IDOR`, `RepoRole`, DAST `nk_sandbox_`/`127.0.0.1`, `01_Bug_Diagnostics`, `02_Development_Patterns`, SBFL `run_ochiai_heal_step`, `< 1.800`.
+3. `NK-CodeShape-v3.1` e `ADR-2`: controlla Role Bands, anti-golfing, `ruff`, `code_shape.py --check` (`scripts/_internal/nk_common/code_shape.py`), tag `IN_SCOPE`/`PRE_EXISTING_DEFERRED`, `MAX_VALIDATE_ROUNDS = 3` e tripwire `> 2` override.
+4. `R-SEC-IDOR`, `RepoRole`, DAST `nk_sandbox_`/`127.0.0.1`, `01_Bug_Diagnostics`, `02_Development_Patterns`, SBFL `run_ochiai_heal_step`, `< 1.800`.
 ## `<rsi_micro_loop>`
 * `CODE_RSI`, `UI_UX_RSI`, `STE100_RSI`, CoVe, `0 / 0 / 0`, `G_hard == 1`.
 </directive>

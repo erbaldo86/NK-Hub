@@ -194,6 +194,123 @@ def test_code_shape_guard_skips_app_repo_deep_module_or_missing_policy(tmp_path:
 
 
 @pytest.mark.fast
+def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> None:
+    """v3.1 app-repo enforces without policy file, uses code_shape.baseline, blocks traversal."""
+    from _internal.nk_common.code_shape import generate_baseline
+    from _internal.nk_verify_engine import sarif_scoping as sc
+
+    app = tmp_path / "v31_app"
+    (app / "src_app").mkdir(parents=True)
+    (app / "nk_tracking").mkdir(parents=True)
+    proj_fp = app / "nk_project.json"
+    proj_fp.write_text(
+        json.dumps(
+            {
+                "name": "v31_demo",
+                "code_shape": {
+                    "schema_version": "nk-code-shape-v3.1",
+                    "baseline": "code_shape_baseline.json",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (app / "nk_tracking" / "arch_baseline.json").write_text(
+        json.dumps({"policy": "NK-DeepModule-v1", "files": {}}), encoding="utf-8"
+    )
+    router_py = app / "src_app" / "router.py"
+    router_py.write_text(_non_decl_py(480), encoding="utf-8")
+
+    # Without code_shape_policy.json and before baseline: enforced -> CS-MAX-LINES.
+    regs_init = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
+    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_init)
+
+    # Grandfathered in code_shape_baseline.json -> clean PASS.
+    bl_doc = generate_baseline(app, profile="app-repo", scan_dirs=("src_app",))
+    (app / "code_shape_baseline.json").write_text(json.dumps(bl_doc), encoding="utf-8")
+    assert sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))]) == []
+
+    # Growing past grandfathered baseline -> FAIL.
+    router_py.write_text(_non_decl_py(485), encoding="utf-8")
+    regs_grow = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
+    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_grow)
+
+    # v3.1 app without baseline falls back to legacy v1 arch_baseline treated as {}.
+    proj_fp.write_text(
+        json.dumps({"name": "v31_demo", "code_shape": {"schema_version": "nk-code-shape-v3.1"}}),
+        encoding="utf-8",
+    )
+    regs_v1_ign = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
+    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_v1_ign)
+
+    # Traversal baselines are strictly blocked and never read.
+    outside = tmp_path / "escape.json"
+    outside.write_text(json.dumps(bl_doc), encoding="utf-8")
+    for bad_rel in (
+        "../escape.json",
+        "./code_shape_baseline.json",
+        "C:/x.json",
+        "/a.json",
+        "a/",
+        "nk_tracking/arch_baseline.json.",
+        "nk_tracking/.. /x.json",
+    ):
+        assert sc.normalize_safe_baseline_rel(bad_rel) is None
+        proj_fp.write_text(
+            json.dumps(
+                {"code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad_rel}}
+            ),
+            encoding="utf-8",
+        )
+        assert sc.resolve_code_shape_baseline_path(app) is None
+    assert sc.normalize_safe_baseline_rel("bad\x00.json") is None
+
+
+@pytest.mark.fast
+def test_code_shape_guard_reparse_never_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reparse tampering on nk_project.json or code_shape_policy.json never skips enforcement."""
+    from _internal.nk_verify_engine import sarif_scoping as sc
+
+    app = tmp_path / "reparse_app"
+    (app / "nk_genome" / "configs").mkdir(parents=True)
+    (app / "nk_project.json").write_text('{"name": "demo"}', encoding="utf-8")
+    (app / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
+        '{"schema_version": "nk-code-shape-v3.1", "profiles": {}}', encoding="utf-8"
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(sc, "is_reparse_entry", lambda p: Path(p).name == "nk_project.json")
+        assert sc.should_skip_code_shape(app, "app-repo", {}) is False
+    with monkeypatch.context() as mp:
+        mp.setattr(sc, "is_reparse_entry", lambda p: Path(p).name == "code_shape_policy.json")
+        assert sc.should_skip_code_shape(app, "app-repo", {}) is False
+
+    # Reparse point on code_shape.baseline is blocked.
+    proj_fp = app / "nk_project.json"
+    proj_fp.write_text(
+        json.dumps(
+            {
+                "code_shape": {
+                    "schema_version": "nk-code-shape-v3.1",
+                    "baseline": "code_shape_baseline.json",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (app / "src_app").mkdir(parents=True)
+    router_py = app / "src_app" / "router.py"
+    router_py.write_text(_non_decl_py(480), encoding="utf-8")
+    monkeypatch.setattr(
+        sc, "is_reparse_entry", lambda p: Path(p).name == "code_shape_baseline.json"
+    )
+    assert sc.resolve_code_shape_baseline_path(app) is None
+    regs_rep = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
+    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_rep)
+
+
+@pytest.mark.fast
 def test_node_check_fallback_skips_bundle_part_js_only_with_asset_builder(tmp_path: Path) -> None:
     """*_part.js under assets/modules/ is skipped when build_assets/build_platform_assets exists."""
     for idx, builder_rel in enumerate(
@@ -263,6 +380,8 @@ def test_sarif_scoping_pure_stdlib_isolated_import() -> None:
         "import _internal.nk_verify_engine.sarif_scoping as sc; "
         "import _internal.nk_verify_engine.sarif_normalizer as sn; "
         "assert callable(sc.build_pip_audit_cmd) and callable(sn.run_deterministic_sarif_audit); "
+        "assert callable(sc.resolve_code_shape_baseline_path) "
+        "and callable(sc.is_v31_app_project) and callable(sc.is_legacy_v1_baseline); "
         "assert 'pydantic' not in sys.modules; print('SARIF_SCOPING_STDLIB_OK')"
     )
     proc = subprocess.run(

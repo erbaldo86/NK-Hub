@@ -65,7 +65,7 @@ try {
     if (Test-Path $RootBridgeSrc) {
         $SrcBridgeText = [System.IO.File]::ReadAllText($RootBridgeSrc, [System.Text.Encoding]::UTF8)
         $DstBridgeText = if (Test-Path $RootBridgeDst) { [System.IO.File]::ReadAllText($RootBridgeDst, [System.Text.Encoding]::UTF8) } else { $null }
-        if ($SrcBridgeText -ne $DstBridgeText) {
+        if ($SrcBridgeText -cne $DstBridgeText) {
             [System.IO.File]::WriteAllText($RootBridgeDst, $SrcBridgeText, $Utf8NoBom)
             if ($null -eq $DstBridgeText) {
                 Write-Host "[OK] Creato bridge radice ../.agents/AGENTS.md." -ForegroundColor Green
@@ -77,10 +77,31 @@ try {
         }
     }
 
+    $BridgeSyncPairs = @(
+        @{ Src = ".agents/workflows/validate.md"; Dst = "workflows/validate.md" },
+        @{ Src = ".agents/rules/code_shape_and_hygiene.md"; Dst = "rules/code_shape_and_hygiene.md" }
+    )
+    foreach ($Pair in $BridgeSyncPairs) {
+        $PairSrc = Join-Path $HubRoot $Pair.Src
+        $PairDst = Join-Path $ParentAgentsDir $Pair.Dst
+        if (Test-Path $PairSrc) {
+            $PairDstDir = Split-Path -Path $PairDst -Parent
+            if (-not (Test-Path $PairDstDir)) {
+                New-Item -ItemType Directory -Path $PairDstDir -Force | Out-Null
+            }
+            $SrcPairText = [System.IO.File]::ReadAllText($PairSrc, [System.Text.Encoding]::UTF8)
+            $DstPairText = if (Test-Path $PairDst) { [System.IO.File]::ReadAllText($PairDst, [System.Text.Encoding]::UTF8) } else { $null }
+            if ($SrcPairText -cne $DstPairText) {
+                [System.IO.File]::WriteAllText($PairDst, $SrcPairText, $Utf8NoBom)
+                Write-Host "[OK] Sincronizzato ../.agents/$($Pair.Dst)." -ForegroundColor Green
+            }
+        }
+    }
+
     if (Test-Path ".agents") {
         $agentsItem = Get-Item ".agents" -Force
         $agentsItem.Attributes = $agentsItem.Attributes -band (-bnot [System.IO.FileAttributes]::Hidden)
-        Write-Host "[OK] Cartella .agents/ configurata (4 Sub-Agenti Nativi, 6 Skill Playbook, 16 script in scripts/, 3 lock unificati, 5 nodi [0]..[4])." -ForegroundColor Green
+        Write-Host "[OK] Cartella .agents/ configurata (4 Sub-Agenti Nativi, 6 Skill Playbook, 23 script in scripts/, 3 lock unificati, 5 nodi [0]..[4])." -ForegroundColor Green
     }
 
     if (Test-Path ".agents/AGENTS.md") {
@@ -140,6 +161,10 @@ try {
     if (Test-Path "scripts/adr_engine.py") {
         python -B -u scripts/adr_engine.py --verify --check-invariants --root $HubRoot --json
         if ($LASTEXITCODE -ne 0) { throw "Verifica Dual-Track ADR fallita ($LASTEXITCODE)." }
+    }
+    if (Test-Path "scripts/_internal/nk_common/code_shape.py") {
+        python -B -u scripts/_internal/nk_common/code_shape.py --check
+        if ($LASTEXITCODE -ne 0) { throw "Verifica code_shape.py fallita ($LASTEXITCODE)." }
     }
     if (Test-Path "tests/test_g0_p0_fast.py") {
         Write-Host "[INFO] Esecuzione smoke P0 pytest diretto (LeanCore v5.1)..." -ForegroundColor Cyan

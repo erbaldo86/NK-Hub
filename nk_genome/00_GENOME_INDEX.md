@@ -7,7 +7,7 @@ standard: "ASD-STE100"
 
 # `00_GENOME_INDEX`: Router `O(1)` (`NK Hub` / `1.0.0-Generation`)
 
-Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0067`, `NK-CodeShape-v3.1`).
+Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0068`, `NK-CodeShape-v3.1`).
 
 ## 1. Mappa Genoma (`nk_genome/` & Root Indexes)
 
@@ -22,8 +22,8 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 | GN-06 | T0 | [nk_registry_manifest.json](nk_registry_manifest.json) | `6` skill, `23` script | `<= 800` tok |
 | GN-07 | T0 | [SKILL_INDEX.md](SKILL_INDEX.md) | Registro `DOM-01..05` | `<= 800` tok |
 | GN-08 | T0 | [MODULE_INDEX.md](../MODULE_INDEX.md) | `316` moduli, `23` pkg, DAG `L0..L3` | on-demand |
-| GN-09 | T0 | [ADR_ACTIVE_INDEX.md](../ADR_ACTIVE_INDEX.md) | Indice compatto `< 8 KB` (`67` ADR) | `<= 1.800` tok |
-| GN-10 | T0 | [DECISIONS.md](../DECISIONS.md) | `ADR-0001..0067` `64-hex` (append-only) | on-demand |
+| GN-09 | T0 | [ADR_ACTIVE_INDEX.md](../ADR_ACTIVE_INDEX.md) | Indice compatto `< 8 KB` (`68` ADR) | `<= 1.800` tok |
+| GN-10 | T0 | [DECISIONS.md](../DECISIONS.md) | `ADR-0001..0068` `64-hex` (append-only) | on-demand |
 
 ## 2. Shard Modulari (`Tier-2`)
 

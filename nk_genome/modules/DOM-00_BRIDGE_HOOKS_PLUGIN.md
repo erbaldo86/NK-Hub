@@ -2,49 +2,46 @@
 
 ## 1. Perimetro e Stato `DOM-00`
 
-Il dominio `DOM-00` governa bootstrap zero-discovery su `C:\Antigravity\`, plugin `nk-gate`, hook `hooks.json` e regole Windows (`1.0.0-Generation`, `ADR-0011`, `ADR-0012`).
-I path operativi risiedono in `../00_GENOME_INDEX.md`, `../shards/DOM-00.json` e `../../.agents/plugins/nk-gate/`.
-La cura `S-OMEGA v2.0` consolida `4` agenti Single-SSOT, `9` tool MCP, `2` profili (`generation`, `standard`) e `.agents/` a `24.5 KB`.
+Il dominio `DOM-00` governa bootstrap zero-discovery su `C:\Antigravity\`, plugin `nk-gate`, hook `hooks.json` e regole (`1.0.0-Generation`, `ADR-0064..0068`).
+I path operativi risiedono in [00_GENOME_INDEX.md](../00_GENOME_INDEX.md), [DOM-00.json](../shards/DOM-00.json) e `../../.agents/plugins/nk-gate/`.
+La configurazione `LeanCore v5.1` consolida `4` agenti Single-SSOT, `2` profili (`generation`, `standard`), MCP disabilitato (`mcpServers: {}`) e `NK-CodeShape-v3.1`.
 
 | ID | Componente Reale | Percorso Canonico | Funzione Chiave |
 | :--- | :--- | :--- | :--- |
-| `B-01` | Bridge Root | `../../../.agents/AGENTS.md` | Instrada verso `NK_Hub` con `[RULE-00.4]` e `[RULE-00.5]` |
-| `B-02` | Manifest Root | `../../../.agents/plugins.json`, `../../../.agents/skills.json` | Montano `nk-gate` e il catalogo `6` skill JIT |
-| `B-03` | Costituzione Hub | `../../.agents/AGENTS.md` | Regole `S-OMEGA v2.0`, `4-Tier`, `3-Lane` e regimi `R0..R4` |
-| `B-04` | Regole Windows NVMe | `../../.agents/rules/win32_io_and_testing.md` | Regole I/O Windows, WAL e `[RULE-WIN32-ISOLATED-PYTEST]` |
-| `B-05` | Riferimento CLI | `../../.agents/rules/rsi_and_sovereign_cli.md` | Comandi verificati per `MCP`, `ADR`, `2PC`, `RSI` e `R0..R4` |
-| `B-06` | Agenti Single-SSOT | `../../.agents/plugins/nk-gate/agents/*.md` | `4/4` sub-agenti foglia senza duplicati e `mcp_config.json` `9` tool |
-| `B-07` | Hook Runtime | `../../.agents/plugins/nk-gate/hooks.json` | Esegue `4` hook (`SessionStart`, `PreToolUse` split `--ro-only`, `PreInvocation`, `Stop`) |
+| `B-01` | Bridge Root | `../../../.agents/AGENTS.md` | Instrada verso `NK_Hub` e rispecchia `nk_docs_and_setup/root_bridge_AGENTS.md` |
+| `B-02` | Manifest Root | `../../../.agents/plugins.json`, `../../../.agents/skills.json` | Montano `nk-gate` e il catalogo di `6` skill JIT |
+| `B-03` | Costituzione Hub | `../../.agents/AGENTS.md` | Regole `LeanCore v5.1`, `[RULE-PLAIN-IT]`, `[RULE-CODE-SHAPE]` e Schema `5.0` |
+| `B-04` | Regole Code Shape | `../../.agents/rules/code_shape_and_hygiene.md` | Standard `NK-CodeShape-v3.1` dual-profile (`control-plane` e `app-repo`) |
+| `B-05` | Regole Windows NTFS | `../../.agents/rules/win32_io_and_testing.md` | Regole I/O Windows, WAL retry e `pytest` diretto su NTFS locale |
+| `B-06` | Riferimento CLI | `../../.agents/rules/rsi_and_sovereign_cli.md` | Comandi verificati per `ADR`, `RSI`, `AppSec` e `nk_verify_engine.py` |
+| `B-07` | Agenti Single-SSOT | `../../.agents/plugins/nk-gate/agents/*.md` | `4/4` sub-agenti foglia senza duplicati e `mcp_config.json` disabilitato |
+| `B-08` | Hook Runtime | `../../.agents/plugins/nk-gate/hooks.json` | Esegue `2` hook (`PreToolUse` `write-gate` e `PostToolUse` `post-tool-use` advisory) |
 
-## 2. Hardening Hook (`nk_hook_gate.py`, `--ro-only`, `pre-invocation`, `S-OMEGA v2.0`)
+## 2. Hardening Hook (`nk_hook_gate.py`, `PreToolUse`, `PostToolUse`)
 
-Tutti gli hook in `.agents/plugins/nk-gate/hooks.json` usano `python -I -S -B -u` con fast-path zero-import.
+Entrambi gli hook in `.agents/plugins/nk-gate/hooks.json` eseguono `python -I -S -B -u` in stdlib pura (`L1`).
 
 | ID | Modulo Python (`scripts/`) | Facciata / `_internal/` | Garanzia Operativa |
 | :--- | :--- | :--- | :--- |
-| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 600` LOC) | `pregate_fast.py`, `pregate_stop.py`, `browser_loopback_state.py`, `orchestration_gate.py` |
-| `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia `pure stdlib -S` | Rileva alias AST, `ast_sink_guard`, `symtab` ed env tamper |
-| `H-03` | `scripts/_internal/nk_hook_gate/shell_tokenize.py` | Contesto lessicale `-S` | Rileva quote sbilanciate, ambiguità PowerShell o POSIX e `Select-String` |
-| `H-04` | `scripts/_internal/nk_hook_gate/turbo_policy_guard.py` | Guardia shell e `git push` | Blocca `git push`, wrapper `env`/`bash`, `git config` ed `holdout` |
-| `H-05` | `scripts/nk_hook_gate.py pre-invocation` | `_internal/nk_hook_gate/pre_invocation*.py` | `compaction_epoch`, `pre_invocation_l0.py`, `l0_gate` HMAC (`C7`) e `PAUSED_COMPACT` |
+| `H-01` | `scripts/nk_hook_gate.py` | `_internal/nk_hook_gate/` (`<= 750` righe) | Dispatcher `write-gate`, `post-tool-use`, `pre-invocation`, `session-start`, `stop-evidence` |
+| `H-02` | `scripts/_internal/nk_hook_gate/ast_alias_guard.py` | Modulo foglia pure stdlib `-S` | Rileva alias AST, sink inline ed env tamper |
+| `H-03` | `scripts/_internal/nk_hook_gate/shell_tokenize.py` | Contesto lessicale `-S` | Rileva quote sbilanciate e comandi PowerShell o POSIX ambigui |
+| `H-04` | `scripts/_internal/nk_hook_gate/turbo_policy_guard.py` | Guardia shell e `git push` | Blocca `git push`, wrapper `env`/`bash` e scritture su `NK Proget/Online/` |
+| `H-05` | `scripts/_internal/nk_hook_gate/worker_fence_state.py` | Isolamento `worker-fence/v1` | Confina `write_allow` ed esegue allowlist RO via `worker_fence_ro_allowlist.py` |
 
 Vincoli operativi attivi per `DOM-00`:
-1. **Guard `PreToolUse` & Fast-Path `<80ms`:** `nk_hook_gate.py` applica fast-path RO `<80ms` su `NK_Hub/`. Usa sandbox loopback HMAC `600s` (blocco `5387`/CDP/esterni).
-   La guardia blocca inoltre `nk-sovereign-mcp` fuori da `DOM-01` e abilita `Mode D` Q&A in `PreInvocation`.
-2. **Regimi `R0..R4` e Mutua Esclusione:** `intent_track_classifier.py` separa `/swarm` (`R3`) da `/teamwork` (`R4` `[skip-interview]`) con `orchestration_gate.py`.
-3. **Re-Trigger L0 e `l0_gate` Firmato:** `[RULE-00.6]` richiede `--meta-prompt-gate` e verifica HMAC su `l0_gate_<cid>.json`.
-   Per `C7`, gli esiti `ECHO` e `BYPASSED` non emettono grant.
-4. **Compact e Ripresa (`S-OMEGA v2.0`):** `stop_evidence.py` sospende in `PAUSED_COMPACT`, applica retry cap `1` (`[UNVERIFIED_CLAIM_STOP_CAP_REACHED]`) e riprende con `/compact -> procedi`.
-5. **Onboarding a `16` Shortcut:** `[RULE-00.5]` riconosce `8` trigger legacy e `8` trigger `Generation` in singolo passaggio.
+1. **`PreToolUse` (`write-gate`):** protegge `NK Proget/Online/`, segreti/env, confini esterni e recinti `worker-fence/v1` (`ADR-0063..0065`).
+2. **`PostToolUse` (`post-tool-use` advisory):** fornisce verifiche post-scrittura non bloccanti su file appena modificati (`--event PostToolUse --native-contract`).
+3. **Sync Installer:** `install.ps1` e `install.sh` allineano anche `../.agents/workflows/validate.md` e `../.agents/rules/code_shape_and_hygiene.md`.
+4. **Onboarding `16` Trigger:** `scripts/_internal/nk_common/catalog.py` riconosce `8` trigger legacy e `8` trigger `Generation` piu `3` alias.
 
-## 3. Flusso Single-Gate e Criteri di Verifica
+## 3. Flusso Single-Gate e Verifica
 
 ```text
-Prompt / Comando --> Hook (python -I -S -B -u) --> nk_hook_gate.py (pre-invocation / write-gate --ro-only)
-                 --> PreToolUse Guard          --> ast_alias_guard + turbo_policy_guard + orchestration_gate
-                 --> VibeSprintRouter          --> intent_track_classifier (R0..R4) o 16 shortcut avvio
+Tool Call --> Hook (python -I -S -B -u) --> nk_hook_gate.py (PreToolUse write-gate)
+          --> Post-Write Advisory       --> nk_hook_gate.py (PostToolUse post-tool-use)
+          --> Worker Fence              --> nk_worker_fence.py + worker_fence_ro_allowlist.py
 ```
 
-1. Il plugin `nk-gate` espone `4/4` sub-agenti Single-SSOT in `.agents/plugins/nk-gate/agents/*.md` e `5` nodi `[0]..[4]`.
-2. Tutti gli hook girano sotto `python -I -S -B -u` con stdlib pura e facciata unica `nk_hook_gate.py`.
-3. Puntatore dati: [DOM-00.json](../shards/DOM-00.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).
+1. Il plugin `nk-gate` espone `4/4` sub-agenti Single-SSOT e `5` nodi `[0]..[4]`.
+2. Puntatori dati: [DOM-00.json](../shards/DOM-00.json), [00_GENOME_INDEX.md](../00_GENOME_INDEX.md) e [code_shape_policy.json](../configs/code_shape_policy.json).

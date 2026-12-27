@@ -23,12 +23,12 @@ Manifesto `1.0.0-Generation` con `5` domini (`7` shard), `6` skill e `23` script
 
 | Skill | Dominio | Sub-Agente | Livello | SHA-256 |
 | --- | --- | --- | --- | --- |
-| NK-Oracle-Evaluator | DOM-04 | NK-RSI-Auditor | HIGH | b8b29390 |
-| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | 69af3630 |
-| NK-Python-Async-Builder | DOM-03 | NK-Builder-Agent | HIGH | e4f1b985 |
-| NK-Scribe-Memory | DOM-05 | NK-Scribe-Agent | HIGH | d0e98716 |
-| NK-Security-Auditor | DOM-04 | NK-RSI-Auditor | HIGH | 1eb2e10c |
-| NK-System-Architect | DOM-02 | NK-Specifier-Agent | HIGH | 1589f2bc |
+| NK-Oracle-Evaluator | DOM-04 | NK-RSI-Auditor | HIGH | 02805006 |
+| NK-Orchestrator | DOM-01 | Orchestrator-Direct | HIGH | b370bcfa |
+| NK-Python-Async-Builder | DOM-03 | NK-Builder-Agent | HIGH | 0d0fd4e9 |
+| NK-Scribe-Memory | DOM-05 | NK-Scribe-Agent | HIGH | 027e6e4a |
+| NK-Security-Auditor | DOM-04 | NK-RSI-Auditor | HIGH | 72025953 |
+| NK-System-Architect | DOM-02 | NK-Specifier-Agent | HIGH | 1ed3fcad |
 
 ## 3. Script, Igiene e Lookup
 

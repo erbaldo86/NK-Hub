@@ -1,50 +1,35 @@
-# DOM-01: Governance, Routing, Win32 2PC e ACS (`v1.0.0-Generation`)
+# DOM-01: Governance, Routing, Win32 2PC e ACS (`1.0.0-Generation`)
 
-## 1. Perimetro e Facciate `DOM-01` (`1.0.0-Generation`, `ADR-0001..ADR-0025`)
+## 1. Perimetro e Facciate `DOM-01` (`ADR-0064..0068`)
 
-Il dominio `DOM-01` governa routing `Single-Gate`, `3-Lane`, `Dual-Track ADR`, `16+3` shortcut, bootstrap, `Win32 2PC`, `Tensor-RSI`, `nk-sovereign-mcp` e `ACS` su `C:\Antigravity\`.
-I `203` file `.py` in `scripts/` (`16` CLI + `_boot.py` + `__init__.py`) rispettano aciclicità Tarjan (`C_k = 0`) e soglia `<= 600` LOC (`QD-INTERNAL-MAX-LOC`).
+Il dominio `DOM-01` governa routing, `3-Lane`, `Dual-Track ADR`, bootstrap, `Win32 2PC`, `Tensor-RSI`, `worker-fence/v1` e `NK-CodeShape-v3.1`.
+I `317` moduli produzione non-`__init__` (`23` pacchetti `_internal/`, `23` script indicizzati) seguono il DAG a `4` layer (`0` SCC). Ogni modulo rispetta `<= 750` righe `ruff(100)` e `<= 42` KB.
 
-| ID | Asset `DOM-01` | Tipo | Perimetro Reale |
+| ID | Asset `DOM-01` | Layer / Tipo | Perimetro Reale |
 | :--- | :--- | :--- | :--- |
-| `G-01` | `NK-Orchestrator` | Skill (`Hub`) | Orchestrazione `2-Tier` (`6` skill, `4` foglie, `5` nodi), `3-Lane`, `call_mcp_tool` e `ACS` |
-| `G-02` | `scripts/vibe_sprint_router.py` | Facciata CLI | `_internal/vibe_sprint_router/`: `intent_track_classifier`, `prompt_linter`, `router_core` |
-| `G-03` | `scripts/adr_engine.py` | Motore `ADR` | Valida `DECISIONS.md` (`ADR-0001..0025`, `64-hex`), `4` invarianti `G_hard`, `--lane-id` e scudo PI 5-layer |
-| `G-04` | `scripts/nk_hook_gate.py` | Facciata Unica | `_internal/nk_hook_gate/`: `--ro-only`, `pregate_fast`, `pregate_stop`, `browser_loopback_state`, `orchestration_gate` |
-| `G-05` | `scripts/win32_2pc_engine.py` | Facciata CLI | `_internal/win32_2pc_engine/`: `promoter`, `canary_preswap`, `hooks_canary_validator`, `external_tier_rules` |
-| `G-06` | `scripts/nk_session_bootstrap.py` | Facciata CLI | `_internal/nk_session_bootstrap/`: `preflight`, `temp_gc` (`--preflight gc-drain`), `wal_hygiene`, Fast-Stat |
-| `G-07` | `scripts/_boot.py` | Bootstrap Pure-Stdlib | `resolve_prod_scripts_dir`, `boot_facade` per esecuzione `-I -S` |
-| `G-09` | `scripts/schemas/` | `3` Foglie `L0` | `__init__`, `nk_ipc_contracts`, `test_grid_contracts` |
-| `G-10` | `scripts/_internal/nk_common/` | Runtime | `governance_seal`, `release_packager`, `oracle_lock`, `oracle_policy`, `host_adapter`, `session_grant_store` |
-| `G-11` | `scripts/tensor_rsi.py` | Facciata CLI | `_internal/tensor_rsi/`: Dual-Track `co_executor`, `oracle_bridge`, `cold_warm_bandit`, ticket `trsi1` HMAC |
-| `G-12` | `scripts/nk_sovereign_mcp.py` | Server MCP `-I -S` | `_VerifiedSourceLoader`, blocco `.pyc`, sigillo EX-06 `gov-seal-v1`, `git_push_ops`, `strict_ci` passthrough, `9` tool |
+| `G-01` | `NK-Orchestrator` | Skill (`Hub`) | Orchestrazione `6` skill, `4` sub-agenti, `5` nodi e workflow `/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate` |
+| `G-02` | `scripts/adr_engine.py` | `L0` CLI | Valida `DECISIONS.md` (`ADR-0001..0068`, `64-hex`) e invarianti AST zero-exec (`ADR-0064..0067`) |
+| `G-03` | `scripts/nk_hook_gate.py` | `L1` Facciata | `_internal/nk_hook_gate/`: `write-gate` (`PreToolUse`), `post-tool-use` (`PostToolUse`) e `worker_fence_state.py` |
+| `G-04` | `scripts/nk_worker_fence.py` | `L1` CLI | Isolamento sovrano `worker-fence/v1` (`fence-issue`, `fence-check-write`, `fence-check-cmd`, `fence-revoke`) |
+| `G-05` | `scripts/win32_2pc_engine.py` | `L3` Facciata | `_internal/win32_2pc_engine/`: promozione 2PC, `preswap_adr_gate.py`, commit train e canary pre-swap |
+| `G-06` | `scripts/nk_session_bootstrap.py` | `L3` Facciata | `_internal/nk_session_bootstrap/`: cold bootstrap, `preflight_ssot.py`, `temp_gc.py` e `wal_hygiene.py` |
+| `G-07` | `scripts/_boot.py` | `L0` Bootstrap | `resolve_prod_scripts_dir` e `boot_facade` pure stdlib (`-I -S`) |
+| `G-08` | `scripts/schemas/` | `L0` Foglie | `nk_ipc_contracts.py` e `test_grid_contracts.py` (Pydantic `strict=True, extra="forbid"`) |
+| `G-09` | `scripts/_internal/nk_common/` | `L0` Runtime | `code_shape.py`, `code_shape_metrics.py`, `governance_seal.py`, `oracle_lock.py`, `catalog.py`, `io.py` |
+| `G-10` | `scripts/tensor_rsi.py` | `L2` Facciata | `_internal/tensor_rsi/`: `co_executor.py`, `oracle_bridge.py`, `pareto_gates.py`, ticket `trsi1` HMAC |
+| `G-11` | `scripts/nk_night_queue.py` | `L3` CLI | `_internal/nk_night_queue/`: coda notturna `Mode A/B`, `STOP_QUEUE` e telemetria |
 
-## 2. Shortcut Onboarding (`16` Trigger + `3` Alias) e Runner Isolato NVMe
+## 2. Shortcut Onboarding (`16` Trigger + `3` Alias)
 
-`scripts/_internal/nk_common/catalog.py` definisce `ONBOARDING_TRIGGERS` (`8` legacy, `8` Generation) e `ONBOARDING_ALIASES` (`nk hub`, `nk_hub`, `nkab`):
-* **Legacy:** `avvia ambiente nk`, `avvia nk hub`, `avvia nk`, `avvia hub`, `start nk`, `start hub`, `attiva nk`, `attiva ambiente nk`.
-* **Generation:** `avvia generation`, `avvia nk generation`, `avvia nk hub generation`, `avvia ambiente generation`, `start generation`, `start nk generation`, `attiva generation`, `attiva ambiente generation`.
+`scripts/_internal/nk_common/catalog.py` espone `ONBOARDING_TRIGGERS` (`8` legacy, `8` Generation) e `ONBOARDING_ALIASES` (`nk hub`, `nk_hub`, `nkab`).
+Su NTFS locale `C:\Antigravity\`, `nvme_base_cache.py` (hardlink CoW `os.link`) e `PIDFileLock` prevengono contese I/O.
 
-Su NTFS locale `C:\Antigravity\`, `mirror_workspace_to_nvme()`, `nvme_base_cache.py` (hardlink CoW `os.link` + `head.json`), `is_temp_workspace` e `PIDFileLock` eliminano crash `0xC000013A`.
+## 3. Policy `NK-CodeShape-v3.1`, `3-Lane` e `Dual-Track ADR`
 
-## 3. Hardening `ACS`, `S-OMEGA v2.0`, `3-Lane` e `Dual-Track ADR`
+1. **SSOT Shape:** [code_shape_policy.json](../configs/code_shape_policy.json), [ruff_nk_v3.toml](../configs/presets/ruff_nk_v3.toml) (`target-version = "py312"`) e [ruff.toml](../../ruff.toml) governano `control-plane` (`<= 750` righe / `<= 42` KB) e `app-repo`.
+2. **Pre-Swap 2PC Incondizionato:** `scripts/_internal/win32_2pc_engine/preswap_adr_gate.py` verifica catena `DECISIONS.md` e canary `TIER_C` anche senza attestazione broker (`ADR-0065`).
+3. **Soglie ACS:** [saturation_thresholds.json](../configs/saturation_thresholds.json) mantiene profili `generation` (`250k/375k/480k` token, `150/200/250` step) e `standard`.
+4. **DAG a `4` Layer:** `ADR-0066` e `ADR-0067` bloccano tutte le `186/186` coppie ascendenti `_internal.*` (`L0 -> L1 -> L2 -> L3`).
+5. **Handoff L0 in `1` Step:** `scripts/nk_session_handoff.py --serialize` e `scripts/nk_session_bootstrap.py --handoff-verify` validano `envelope_sha256`.
 
-Sotto `python -I -S`, `scripts/nk_hook_gate.py pre-invocation` carica `nk_genome/configs/saturation_thresholds.json` (`250k/375k/480k` token, `150/200/250` step; `velocity_floor=375000`, `velocity_step_floor=185`, `velocity_jump=60000`).
-Il compilatore SSOT estrae `SKILL_ROUTING_RULES` e `DASHBOARD_NODE_MAP` via `nk_common.catalog`.
-
-1. **Isolamento sessioni:** Salva checkpoint in `nk_tracking/sessions/<conversation_id>/fastguard_<conv_id>.json`.
-2. **Coerenza `Tensor-RSI`:** `cold_warm_bandit.py` e `oracle_bridge.py` usano [oracle_lock.json](../../nk_tracking/oracle_lock.json) (include `nk_genome/configs/tensor_rsi/*.json`) e `saturation_thresholds.json`.
-3. **Hardening `S-OMEGA v2.0`:** `token_broker.py` cattura `expected_head_seq` CAS T0 (`verify_hmac=True`); `canary_preswap` esegue canary un-overlaid e valida `PreToolUse` + `PreInvocation`.
-4. **Matrice `4-Tier`, `3-Lane` & `ADR`:** `tier_classifier.py` separa `TIER_A/B/C/REDLINE`; le lane `DIRECT_RO`/`FAST_LOCAL`/`ORCHESTRATED` attivano `ADR_NONE`, `ADR_LITE` o `ADR_COUNCIL` su `DECISIONS.md`.
-5. **Anchor e Lazy CLI:** `io.py` condivide `sha256` chunked; `win32_2pc_engine.py` e `nk_hook_gate.py` avviano senza import pesanti.
-6. **Foglie acicliche `L0`:** I `3` file in `scripts/schemas/` prevengono cicli Tarjan e rifiutano `NaN` o `Inf`.
-
-## 4. Routing L0 `NKHandoffEngine v2` e Ricezione in `1` Step
-
-1. **Trigger `EXECUTE_HANDOFF_SERIALIZE`:** `scripts/vibe_sprint_router.py --meta-prompt-gate --prompt "<testo>"` instrada l'handoff su `NK-Scribe-Agent`.
-2. **Comando Serializzatore:** Il router emette `scripts/nk_session_handoff.py --serialize --ecosystem-scan` con `--compact-checkpoint`.
-3. **Verifica `1` Step:** `scripts/nk_session_bootstrap.py --handoff-verify --project-root "<root>"` valida `envelope_sha256` via `FAST_STAT_HIT`.
-4. **Firewall (`AP-12..16`):** `scripts/_internal/nk_common/epistemic_firewall_rules.py` applica `AP-12/13`, `strip_l3_persuasive_narrative` e `AP-14..16`.
-5. **Ricezione L0:** `PASSIVE_STANDBY` attiva `STATE_HANDOFF_STANDBY` (`BYPASSED`). `ACTIVE_CONTINUATION` impone `AWAIT_CONFIRM`.
-
-Dati operativi e SHA-256 risiedono in [DOM-01.json](../shards/DOM-01.json) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).
+Dati operativi e SHA-256 risiedono in [DOM-01.json](../shards/DOM-01.json), [ADR_ACTIVE_INDEX.md](../../ADR_ACTIVE_INDEX.md) e [00_GENOME_INDEX.md](../00_GENOME_INDEX.md).

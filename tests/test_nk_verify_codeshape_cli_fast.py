@@ -260,6 +260,41 @@ def test_ast_guard_code_shape_respects_baseline_and_flags_growth(tmp_path: Path)
 
 
 @pytest.mark.fast
+def test_ast_guard_v31_app_without_policy_uses_custom_baseline(tmp_path: Path) -> None:
+    from _internal.nk_common.code_shape import generate_baseline
+    from _internal.nk_verify_engine.sarif_normalizer import _run_ast_guard
+
+    app_root = tmp_path / "v31_app"
+    (app_root / "src_app").mkdir(parents=True)
+    (app_root / "nk_project.json").write_text(
+        json.dumps(
+            {
+                "name": "v31_app",
+                "code_shape": {
+                    "schema_version": "nk-code-shape-v3.1",
+                    "baseline": "code_shape_baseline.json",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    svc = app_root / "src_app" / "service.py"
+    base_src = "for _i in range(1):\n    pass\n" + "".join(f"ITEM_{i} = {i}\n" for i in range(605))
+    svc.write_text(base_src, encoding="utf-8")
+
+    st_init, f_init = _run_ast_guard(app_root, [svc])
+    assert st_init == "FAIL" and "CS-MAX-LINES" in {f["rule_id"] for f in f_init}
+
+    bl_doc = generate_baseline(app_root, profile="app-repo", scan_dirs=("src_app",))
+    (app_root / "code_shape_baseline.json").write_text(json.dumps(bl_doc), encoding="utf-8")
+    assert _run_ast_guard(app_root, [svc]) == ("PASS", [])
+
+    svc.write_text(base_src + "EXTRA = 1\n", encoding="utf-8")
+    st_reg, f_reg = _run_ast_guard(app_root, [svc])
+    assert st_reg == "FAIL" and "CS-MAX-LINES" in {f["rule_id"] for f in f_reg}
+
+
+@pytest.mark.fast
 def test_ruff_pin_installer_and_ci_gates_contract() -> None:
     req_txt = (HUB_ROOT / "nk_docs_and_setup" / "requirements.txt").read_text(encoding="utf-8")
     assert "ruff==0.17.8" in req_txt.splitlines()

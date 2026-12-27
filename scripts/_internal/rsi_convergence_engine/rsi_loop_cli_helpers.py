@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 import json
 import os
 from pathlib import Path
+import pickle
 import re
 import subprocess
 import sys
@@ -25,18 +27,192 @@ def _discover_static_ast_targets(root: Path, lane_id: Optional[str]) -> List[Pat
     if lane_id:
         stg_dir, _ = resolve_staging_dir(root, lane_id=lane_id)
         if stg_dir.is_dir():
-            targets.extend(sorted(p for p in stg_dir.rglob("*.py") if "__pycache__" not in p.parts))
+            for p in sorted(stg_dir.rglob("*.py")):
+                rel_parts = p.relative_to(stg_dir).parts
+                if "__pycache__" not in p.parts and (
+                    not rel_parts or rel_parts[0].lower() != "tests"
+                ):
+                    targets.append(p)
         return targets
     for base in (root / "scripts", root / ".agents" / "workflows"):
         if base.is_dir():
             targets.extend(
-                sorted(p for p in base.rglob("*.py") if not any(sd in p.parts for sd in skip_dirs))
+                sorted(
+                    p
+                    for p in base.rglob("*.py")
+                    if not any(sd in p.relative_to(base).parts for sd in skip_dirs)
+                )
             )
     return targets
 
 
+def _discover_code_shape_targets(root: Path, lane_id: Optional[str]) -> Tuple[List[Path], Path]:
+    skip_dirs = {"__pycache__", ".staging", ".pytest_cache"}
+    targets: List[Path] = []
+    if lane_id:
+        stg_dir, _ = resolve_staging_dir(root, lane_id=lane_id)
+        if stg_dir.is_dir():
+            for p in sorted(stg_dir.rglob("*.py")):
+                rel_parts = p.relative_to(stg_dir).parts
+                if (
+                    "__pycache__" not in rel_parts
+                    and rel_parts
+                    and rel_parts[0].lower() in ("scripts", "tests")
+                ):
+                    targets.append(p)
+        return targets, stg_dir
+    for base in (root / "scripts", root / "tests"):
+        if base.is_dir():
+            targets.extend(
+                sorted(
+                    p
+                    for p in base.rglob("*.py")
+                    if not any(sd in p.relative_to(base).parts for sd in skip_dirs)
+                )
+            )
+    return targets, root
+
+
+def _eval_code_shape_chunk(
+    payload: Tuple[str, Dict[str, Any], List[Tuple[str, bytes]]],
+) -> List[Dict[str, Any]]:
+    scripts_dir, pol, batch = payload
+    if scripts_dir and scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from _internal.nk_common import code_shape as cs
+
+    reports: List[Dict[str, Any]] = []
+    for rel, raw_b in batch:
+        try:
+            raw_src = raw_b.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            reports.append({"error_rel": rel, "error_msg": str(exc)})
+            continue
+        rep = cs.evaluate_file_shape(rel, raw_src, policy=pol, profile="control-plane")
+        rep["bytes"] = len(raw_b)
+        reports.append(rep)
+    return reports
+
+
+_POOL_FALLBACK_ERRORS = (
+    OSError,
+    PermissionError,
+    RuntimeError,
+    ValueError,
+    EOFError,
+    ImportError,
+    ModuleNotFoundError,
+    AttributeError,
+    pickle.PickleError,
+)
+
+
+def _run_code_shape_reports(
+    root: Path, payloads: List[Tuple[str, bytes]], pol: Dict[str, Any]
+) -> List[Dict[str, Any]]:
+    _ = root
+    scripts_dir = str(Path(__file__).resolve().parents[2])
+    if len(payloads) >= 64:
+        workers = min(6, max(2, os.cpu_count() or 2))
+        chunks = [payloads[idx::workers] for idx in range(workers)]
+        tasks = [(scripts_dir, pol, chunk) for chunk in chunks if chunk]
+        try:
+            with ProcessPoolExecutor(max_workers=len(tasks)) as pool:
+                return [item for part in pool.map(_eval_code_shape_chunk, tasks) for item in part]
+        except _POOL_FALLBACK_ERRORS:
+            pass
+    return _eval_code_shape_chunk((scripts_dir, pol, payloads))
+
+
+def _partition_code_shape_reports(
+    raw_reports: Sequence[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], Dict[Tuple[str, str, str], int], List[Dict[str, Any]]]:
+    reports: List[Dict[str, Any]] = []
+    lmap: Dict[Tuple[str, str, str], int] = {}
+    issues: List[Dict[str, Any]] = []
+    for rep in raw_reports:
+        if "error_rel" in rep:
+            issues.append(
+                {
+                    "rule_id": "CS-UTF8-DECODE",
+                    "file_path": str(rep["error_rel"]),
+                    "line_number": 1,
+                    "severity": "HIGH",
+                    "message": str(rep["error_msg"]),
+                }
+            )
+            continue
+        rel = str(rep["file_path"])
+        reports.append(rep)
+        for v in rep["violations"]:
+            rid, ln = str(v["rule_id"]), int(v.get("line_number") or 1)
+            sym = str(v.get("symbol_name") or "")
+            lmap.setdefault((rel, rid, sym), ln)
+            lmap.setdefault((rel, rid, ""), ln)
+    return reports, lmap, issues
+
+
+def _is_safe_cs_target(pyf: Path, rel_base: Path, reparse_fn: Any) -> bool:
+    try:
+        base_res = rel_base.resolve()
+        rel_parts = pyf.relative_to(rel_base).parts
+    except (OSError, ValueError):
+        return False
+    cur = rel_base
+    for part in rel_parts:
+        cur = cur / part
+        if reparse_fn(cur):
+            return False
+    try:
+        return pyf.resolve().is_relative_to(base_res)
+    except (OSError, ValueError):
+        return False
+
+
+def _collect_code_shape_issues(
+    root: Path, cs_targets: Sequence[Path], rel_base: Path
+) -> List[Dict[str, Any]]:
+    if not cs_targets:
+        return []
+    from _internal.nk_common import code_shape as cs
+    from _internal.nk_common.io import is_reparse_entry, read_json_safe
+
+    bp = root / "nk_tracking" / "arch_baseline.json"
+    base = read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry) or {}
+    pol = cs.load_code_shape_policy(workspace_root=root)
+    payloads: List[Tuple[str, bytes]] = []
+    for pyf in cs_targets:
+        if not _is_safe_cs_target(pyf, rel_base, is_reparse_entry):
+            continue
+        try:
+            payloads.append((pyf.relative_to(rel_base).as_posix(), pyf.read_bytes()))
+        except (OSError, ValueError):
+            continue
+    reports, lmap, issues = _partition_code_shape_reports(
+        _run_code_shape_reports(root, payloads, pol)
+    )
+    for r in cs.evaluate_baseline_ratchet(reports, base, policy=pol)["regressions"]:
+        fp, rid = str(r["file_path"]), str(r["rule_id"])
+        sym = str(r.get("symbol_name") or "")
+        ln = int(r.get("line_number") or 0) or lmap.get((fp, rid, sym), lmap.get((fp, rid, ""), 1))
+        issues.append(
+            {
+                "rule_id": rid,
+                "file_path": fp,
+                "line_number": ln,
+                "severity": "HIGH",
+                "message": str(r["message"]),
+            }
+        )
+    return issues
+
+
 def _scan_single_ast_target(
-    pyf: Path, root: Path, checkers: Tuple[Any, Any, Any, Any]
+    pyf: Path,
+    root: Path,
+    checkers: Tuple[Any, Any, Any, Any],
+    *,
+    skip_loc_and_golf: bool = False,
 ) -> List[Dict[str, Any]]:
     check_max_loc, check_golf, check_dup, validator_cls = checkers
     try:
@@ -45,8 +221,7 @@ def _scan_single_ast_target(
     except (OSError, UnicodeDecodeError, ValueError):
         return []
     issues: List[Dict[str, Any]] = []
-    viols = list(check_max_loc(code, rel))
-    viols.extend(check_golf(code, rel))
+    viols = [] if skip_loc_and_golf else [*check_max_loc(code, rel), *check_golf(code, rel)]
     viols.extend(check_dup(code, rel))
     for v in viols:
         if v.severity in ("HIGH", "MEDIUM", "CRITICAL"):
@@ -84,11 +259,23 @@ def collect_static_ast_issues(
     from _internal.ast_guard_validator.validator import ASTGuardValidator
 
     targets = _discover_static_ast_targets(root, lane_id)
+    cs_targets, rel_base = _discover_code_shape_targets(root, lane_id)
+    cs_set = set(cs_targets)
     checkers = (check_script_max_loc, check_indent_golfing, check_duplicate_defs, ASTGuardValidator)
-    issues: List[Dict[str, Any]] = []
+    raw_issues: List[Dict[str, Any]] = []
     for pyf in targets:
-        issues.extend(_scan_single_ast_target(pyf, root, checkers))
-    return len(targets), issues
+        raw_issues.extend(
+            _scan_single_ast_target(pyf, root, checkers, skip_loc_and_golf=(pyf in cs_set))
+        )
+    raw_issues.extend(_collect_code_shape_issues(root, cs_targets, rel_base))
+    seen: set[Tuple[str, str, int]] = set()
+    issues: List[Dict[str, Any]] = []
+    for item in raw_issues:
+        key = (str(item["rule_id"]), str(item["file_path"]), int(item["line_number"] or 0))
+        if key not in seen:
+            seen.add(key)
+            issues.append(item)
+    return len({*targets, *cs_targets}), issues
 
 
 def check_locks_component(root: Path, *, strict: bool = False) -> Tuple[bool, List[str]]:

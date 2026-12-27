@@ -14,6 +14,8 @@ from _internal.nk_common.io import is_reparse_entry
 __all__ = ["evaluate_post_tool_advisory", "handle_post_tool_use_cli"]
 
 _MAX_FILE_BYTES = 256 * 1024
+_CODESHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
+_LEGACY_V1_POLICY = "NK-DeepModule-v1"
 _STAGING_PREFIX_RE = re.compile(r"^(?:.*/)?\.staging/(?:lanes/[^/]+/)?", re.IGNORECASE)
 _WRITE_TOOLS = frozenset(
     {
@@ -119,15 +121,71 @@ def _compute_rel_path(norm_target: Path, repo_root: Path) -> str:
     return _STAGING_PREFIX_RE.sub("", raw_rel).lstrip("/") or norm_target.name
 
 
+def _normalize_safe_baseline_rel(raw: Any) -> Optional[str]:
+    if not isinstance(raw, str):
+        return None
+    clean = raw.strip().replace("\\", "/")
+    if not clean or clean.startswith("/") or clean.endswith("/"):
+        return None
+    if ":" in clean or "\x00" in clean:
+        return None
+    parts = clean.split("/")
+    if any(part in ("", ".", "..") or part.endswith((".", " ")) for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def _read_project_baseline_rel(repo_root: Path) -> tuple[bool, Optional[str]]:
+    proj_path = repo_root / "nk_project.json"
+    if _has_reparse_in_chain(proj_path):
+        return True, None
+    if not proj_path.is_file():
+        return False, None
+    try:
+        proj_data = json.loads(proj_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return True, None
+    if not isinstance(proj_data, dict):
+        return True, None
+    cs_cfg = proj_data.get("code_shape")
+    raw_bl = cs_cfg.get("baseline") if isinstance(cs_cfg, dict) else None
+    if raw_bl is None or (isinstance(raw_bl, str) and not raw_bl.strip()):
+        return False, None
+    return True, _normalize_safe_baseline_rel(raw_bl)
+
+
+def _resolve_baseline_path(repo_root: Path) -> Optional[Path]:
+    configured, safe_rel = _read_project_baseline_rel(repo_root)
+    if not configured:
+        default_path = repo_root / "nk_tracking" / "arch_baseline.json"
+        return None if _has_reparse_in_chain(default_path) else default_path
+    if safe_rel is None:
+        return None
+    cand = repo_root.joinpath(*safe_rel.split("/"))
+    try:
+        if _has_reparse_in_chain(cand) or not cand.resolve().is_relative_to(repo_root.resolve()):
+            return None
+    except (OSError, ValueError):
+        return None
+    return cand
+
+
 def _load_baseline_dict(repo_root: Path) -> Optional[Dict[str, Any]]:
-    base_path = repo_root / "nk_tracking" / "arch_baseline.json"
-    if _has_reparse_in_chain(base_path) or not base_path.is_file():
+    base_path = _resolve_baseline_path(repo_root)
+    if base_path is None or not base_path.is_file():
         return None
     try:
         data = json.loads(base_path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if (
+        str(data.get("policy") or "") == _LEGACY_V1_POLICY
+        and str(data.get("schema_version") or "") != _CODESHAPE_SCHEMA_VERSION
+    ):
+        return None
+    return data
 
 
 def _format_advisory(rel_path: str, findings: list[Dict[str, Any]]) -> Dict[str, Any]:
