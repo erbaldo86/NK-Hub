@@ -206,7 +206,7 @@ def _assert_agents_governance_map(files: dict[str, str]) -> None:
     assert entry["hooks"][0]["command"] == "python -I -S -B hooks/code_shape_advisory.py"
     assert entry["hooks"][0]["timeout"] == 5
     hook_lines = files[".agents/hooks/code_shape_advisory.py"].splitlines()
-    assert len(hook_lines) < 135
+    assert len(hook_lines) < 185
     wf = files[".agents/workflows/validate.md"]
     for tok in (
         "MAX_VALIDATE_ROUNDS = 3",

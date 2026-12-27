@@ -128,16 +128,36 @@ POST_TOOL_HOOKS_JSON = (
 
 POST_TOOL_ADVISORY_HOOK_PY = (
     "# [ROLE]: Standalone PostToolUse NK-CodeShape-v3.1 advisory hook (-I -S -B, fail-open).\n"
-    '"""Non-blocking PostToolUse code-shape advisory hook for scaffolded app repos."""\n'
+    '"""Non-blocking PostToolUse code-shape advisory hook for scaffolded app repos."""\n\n'
     "from __future__ import annotations\n\n"
-    "import json\nimport os\nimport sys\nfrom pathlib import Path\nfrom typing import Any\n\n"
+    "import json\n"
+    "import os\n"
+    "import sys\n"
+    "from pathlib import Path\n"
+    "from typing import Any\n\n"
     '__all__ = ["evaluate_payload", "main"]\n'
     "_ROOT = Path(__file__).resolve().parents[2]\n"
-    '_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content",\n'
-    '          "multi_replace_file_content", "multi_edit"}\n'
-    '_KEYS = ("TargetFile", "target_file", "Path", "path", "file_path", "filePath",\n'
-    '         "AbsolutePath", "absolute_path", "file", "target")\n'
-    '_LISTS = ("edits", "files", "targets", "changes", "operations", "patches")\n'
+    "_TOOLS = {\n"
+    '    "write_file",\n'
+    '    "edit_file",\n'
+    '    "write_to_file",\n'
+    '    "replace_file_content",\n'
+    '    "multi_replace_file_content",\n'
+    '    "multi_edit",\n'
+    "}\n"
+    "_KEYS = (\n"
+    '    "TargetFile",\n'
+    '    "target_file",\n'
+    '    "Path",\n'
+    '    "path",\n'
+    '    "file_path",\n'
+    '    "filePath",\n'
+    '    "AbsolutePath",\n'
+    '    "absolute_path",\n'
+    '    "file",\n'
+    '    "target",\n'
+    ")\n"
+    '_LISTS = ("edits", "files", "targets", "changes", "operations", "patches")\n\n\n'
     "def _reparse(path: Path, root: Path = _ROOT) -> bool:\n"
     "    cur, lim = Path(os.path.abspath(str(path))), Path(os.path.abspath(str(root)))\n"
     "    while True:\n"
@@ -151,20 +171,21 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "            return True\n"
     "        if cur in (lim, cur.parent):\n"
     "            return False\n"
-    "        cur = cur.parent\n"
+    "        cur = cur.parent\n\n\n"
     "def _read_json(path: Path, root: Path) -> dict[str, Any] | None:\n"
     "    try:\n"
     '        raw = None if _reparse(path, root) else json.loads(path.read_text("utf-8-sig"))\n'
     "    except (OSError, UnicodeDecodeError, ValueError):\n"
     "        return None\n"
-    "    return raw if isinstance(raw, dict) else None\n"
+    "    return raw if isinstance(raw, dict) else None\n\n\n"
     "def _bl_path(root: Path, raw: Any, safe_rel: Any) -> Path | None:\n"
     "    if raw is None or (isinstance(raw, str) and not raw.strip()):\n"
     '        return root / "nk_tracking/arch_baseline.json"\n'
     '    parts = raw.strip().replace("\\\\", "/").split("/") if isinstance(raw, str) else ["."]\n'
     '    if any(p.endswith((".", " ")) for p in parts):\n'
     "        return None\n"
-    "    return safe_rel(root, raw, _reparse)\n"
+    "    res = safe_rel(root, raw, _reparse)\n"
+    "    return res if isinstance(res, Path) else None\n\n\n"
     "def _load_baseline(root: Path, safe_rel: Any) -> dict[str, Any] | None:\n"
     '    proj_p = root / "nk_project.json"\n'
     "    if _reparse(proj_p, root):\n"
@@ -178,7 +199,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "    data = None if base is None else _read_json(base, root)\n"
     '    if data is not None and data.get("policy") == "NK-DeepModule-v1":\n'
     '        return data if data.get("schema_version") == "nk-code-shape-v3.1" else None\n'
-    "    return data\n"
+    "    return data\n\n\n"
     "def _extract_args(payload: dict[str, Any]) -> dict[str, Any] | None:\n"
     '    raw_call = payload.get("tool_call") or payload.get("toolCall")\n'
     "    call = raw_call if isinstance(raw_call, dict) else {}\n"
@@ -189,19 +210,20 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     '        for key in ("tool_input", "toolInput", "arguments", "args", "input"):\n'
     "            if isinstance(val := src.get(key), dict):\n"
     "                return val\n"
-    "    return None\n"
+    "    return None\n\n\n"
     "def _item_paths(ent: Any) -> list[str]:\n"
     "    if isinstance(ent, str):\n"
     "        return [ent.strip()]\n"
     "    if isinstance(ent, dict):\n"
     "        return [ent[k].strip() for k in _KEYS if isinstance(ent.get(k), str)]\n"
-    "    return []\n"
+    "    return []\n\n\n"
     "def _extract_paths(box: dict[str, Any]) -> list[str]:\n"
     "    out = _item_paths(box)\n"
     "    for lk in _LISTS:\n"
-    "        for ent in box.get(lk) if isinstance(box.get(lk), list) else ():\n"
+    "        items = box.get(lk)\n"
+    "        for ent in items if isinstance(items, list) else ():\n"
     "            out.extend(_item_paths(ent))\n"
-    '    return [p for p in dict.fromkeys(out) if p and "\\x00" not in p]\n'
+    '    return [p for p in dict.fromkeys(out) if p and "\\x00" not in p]\n\n\n'
     "def _confined_py(raw: str, root: Path) -> Path | None:\n"
     '    if raw.startswith(("\\\\\\\\", "//")):\n'
     "        return None\n"
@@ -209,7 +231,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "    tgt = Path(os.path.normpath(os.path.abspath(src)))\n"
     '    nr = os.path.normcase(os.path.normpath(os.path.abspath(str(root)))).rstrip("\\\\/")\n'
     "    in_r = os.path.normcase(str(tgt)).startswith(nr + os.sep)\n"
-    '    return tgt if in_r and tgt.suffix.lower() == ".py" else None\n'
+    '    return tgt if in_r and tgt.suffix.lower() == ".py" else None\n\n\n'
     "def _check_one(cs: Any, base: dict[str, Any] | None, root: Path, raw: str) -> str:\n"
     "    tgt = _confined_py(raw, root)\n"
     "    if tgt is None or _reparse(tgt, root) or not tgt.is_file():\n"
@@ -223,7 +245,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     '    hits = rep["violations"] if base is None else rat(rep, base)["regressions"]\n'
     "    parts = [f\"{h.get('rule_id', 'CS')}:{h.get('message', '')}\" for h in hits[:3]]\n"
     '    msg = "; ".join(parts)\n'
-    '    return f"Write succeeded ({rel}). [SHAPE-ADVISORY] {msg}" if hits else ""\n'
+    '    return f"Write succeeded ({rel}). [SHAPE-ADVISORY] {msg}" if hits else ""\n\n\n'
     "def evaluate_payload(payload: dict[str, Any], repo_root: Path = _ROOT) -> dict[str, Any]:\n"
     '    """Evaluate modified .py files against NK-CodeShape-v3.1 without blocking writes."""\n'
     '    if payload.get("error") not in (None, False) or (box := _extract_args(payload)) is None:\n'
@@ -234,11 +256,12 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "        return {}\n"
     "    if str(tools) not in sys.path:\n"
     "        sys.path.insert(0, str(tools))\n"
-    "    import nk_code_shape as cs\n"
-    "    from nk_code_shape_metrics import validate_safe_rel_path\n"
+    "    import nk_code_shape as cs  # type: ignore[import-not-found]\n"
+    "    from nk_code_shape_metrics import validate_safe_rel_path"
+    "  # type: ignore[import-not-found]\n\n"
     "    base = _load_baseline(root, validate_safe_rel_path)\n"
     "    msgs = (_check_one(cs, base, root, raw) for raw in _extract_paths(box))\n"
-    '    return next(({"overwriteResult": msg} for msg in msgs if msg), {})\n'
+    '    return next(({"overwriteResult": msg} for msg in msgs if msg), {})\n\n\n'
     "def main() -> int:\n"
     '    """Read PostToolUse JSON from stdin and emit ASCII advisory JSON with exit code 0."""\n'
     "    try:\n"
@@ -247,7 +270,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "    except Exception:\n"
     "        res = {}\n"
     "    print(json.dumps(res, ensure_ascii=True))\n"
-    "    return 0\n"
+    "    return 0\n\n\n"
     'if __name__ == "__main__":\n'
     "    raise SystemExit(main())\n"
 )

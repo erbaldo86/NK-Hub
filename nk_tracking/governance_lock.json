@@ -100,7 +100,7 @@
     "_internal/dast_sandbox_runner/win32_job.py": "a7adddab84f28f778ee0b723e9c9b1fc78a5f55493369933fadc0a0120ffc81b",
     "_internal/dast_sandbox_runner/win32_types.py": "ede04da112aa5457ba1b366ac14b6d9a4aa69db661bab5df21f76a98b14fe9ca",
     "_internal/external_project_scaffolder/__init__.py": "d351756aa5fb53770f95e78b4289e17ca191ccaf779a68e0929106f5fe3f923f",
-    "_internal/external_project_scaffolder/governance_templates.py": "198ba5a8a2f7e15dde6665073a1feb3ffbaf871b506570aed34c87c4003e8a03",
+    "_internal/external_project_scaffolder/governance_templates.py": "d7a0d1d410bdf97cdb852e6d5e86de123612efb74960be1b9d953e90f467caa4",
     "_internal/external_project_scaffolder/security_templates.py": "8187d393585d9a8efdcd651022d4e27479c27b11cc1b2eeb9d717629e6b1f823",
     "_internal/external_project_scaffolder/templates.py": "0208a0700052e6ff18b25edf944e1869b30cec32ddd851dfb9dd9f8047156773",
     "_internal/healing_snapshot_rollback/__init__.py": "88e557d3f3aa26538e088c12979aa05d046d89780aee3d74377b6a3946101a57",
@@ -379,5 +379,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "e929118750f05ed0862ab13776b1fce2e649dd8e15e75d8fb326728ce6f96eab"
+  "combined_sha256": "efc61a5e2d2bdcbee1be67be866645ab917a7672bc2174b297496f2bc14e9e15"
 }

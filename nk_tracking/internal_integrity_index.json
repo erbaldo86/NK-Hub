@@ -377,8 +377,8 @@
     "scripts/_internal/external_project_scaffolder/governance_templates.py": {
       "kind": "internal",
       "package": "external_project_scaffolder",
-      "sha256": "198ba5a8a2f7e15dde6665073a1feb3ffbaf871b506570aed34c87c4003e8a03",
-      "loc": 286
+      "sha256": "d7a0d1d410bdf97cdb852e6d5e86de123612efb74960be1b9d953e90f467caa4",
+      "loc": 309
     },
     "scripts/_internal/external_project_scaffolder/security_templates.py": {
       "kind": "internal",

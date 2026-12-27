@@ -1,6 +1,6 @@
 # `NK_Hub` — Module Index (`O(1)` Lookup)
 
-Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v3.1`, 4-layer acyclic DAG `ADR-0066/0067`, `0` cross-package SCCs, `<= 750 L / 42 KB` envelope, `100%` `# [ROLE]` + docstring + `__all__` across all **`316`** non-`__init__` production modules). See [ADR_ACTIVE_INDEX.md](ADR_ACTIVE_INDEX.md) for fast ADR lookup and [DECISIONS.md](DECISIONS.md) (`ADR-0001..0067`) for the immutable hash-chained ledger.
+Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v3.1`, 4-layer acyclic DAG `ADR-0066/0067`, `0` cross-package SCCs, `<= 750 L / 42 KB` envelope, `100%` `# [ROLE]` + docstring + `__all__` across all **`317`** non-`__init__` production modules). See [ADR_ACTIVE_INDEX.md](ADR_ACTIVE_INDEX.md) for fast ADR lookup and [DECISIONS.md](DECISIONS.md) (`ADR-0001..0068`) for the immutable hash-chained ledger.
 
 ## Table 1 — Top-Level Entrypoints, Bootstrap & `L0` Schemas (`23` non-`__init__` files)
 
@@ -30,7 +30,7 @@ Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v
 | `scripts/schemas/nk_ipc_contracts.py` | `L0` leaf schema | `scripts/schemas` | Strict Pydantic v2 IPC, S-OMEGA v1.1 grant/tier/broker/queue contracts (acyclic leaf) |
 | `scripts/schemas/test_grid_contracts.py` | `L0` leaf schema | `scripts/schemas` | Strict Pydantic v2 contracts for Test Grid Manifest, SSOT catalog & HANDOFF_V2 (acyclic leaf) |
 
-## Table 2 — `scripts/_internal/` Packages (`23` packages · `316` files)
+## Table 2 — `scripts/_internal/` Packages (`23` packages · `317` files)
 
 | Package | Layer | Files (non-init) | Primary Responsibilities & Key Modules |
 | :--- | :---: | :---: | :--- |
@@ -39,7 +39,7 @@ Architecture reference for the `NK_Hub` Sovereign Control Plane (`NK-CodeShape-v
 | `scripts/_internal/ast_repo_mapper/` | `L1 Gov` | `5` (`4`) | Polyglot AST symbol extraction (`symbol_extractor.py`, `polyglot_extractor.py`), call-graph PageRank slicing (`ranking_and_slicing.py`), and bounded markdown repo-map generator (`generator.py`). |
 | `scripts/_internal/builder_mutation_gate/` | `L2 Verify` | `7` (`6`) | Differential & full-module AST mutation operators (`ast_contracts.py`, `mutant_ast_gen.py`), kill-matrix math (`kill_matrix_math.py`, `value_matrix.py`), and sandbox execution (`audit_mode.py`, `sandbox_mut_helpers.py`). |
 | `scripts/_internal/dast_sandbox_runner/` | `L2 Verify` | `17` (`16`) | Win32 Job-Object isolation (`win32_job.py`, `win32_types.py`), confined sandbox FS & staging overlay (`sandbox_fs.py`, `staging_overlay.py`, `staging_snapshot.py`), holdout anti-weakening verification (`holdout_verify.py`, `holdout_ast_guard.py`, `holdout_assets.py`), Playwright C6 (`playwright_c6_runner.py`), and pytest E2E metrics. |
-| `scripts/_internal/external_project_scaffolder/` | `L1 Gov` | `3` (`2`) | External polyglot project templates and zero-mock AppSec/IDOR security templates (`templates.py`, `security_templates.py`). |
+| `scripts/_internal/external_project_scaffolder/` | `L1 Gov` | `4` (`3`) | External polyglot project templates, governance templates, and zero-mock AppSec/IDOR security templates (`templates.py`, `governance_templates.py`, `security_templates.py`). |
 | `scripts/_internal/healing_snapshot_rollback/` | `L1 Gov` | `1` (`0`) | Strict Pydantic v2 models, atomic binary pre-image snapshots, and `HealingSnapshotManager` / Ochiai heal step (`__init__.py`). |
 | `scripts/_internal/memory_3tier_engine/` | `L3 Orch` | `3` (`2`) | 3-tier episodic memory with BM25, signed feature hashing, RRF hybrid recall, and Win32 mutexed capsule storage (`engine_core.py`, `storage_and_capsule.py`). |
 | `scripts/_internal/nk_common/` | `L0 Core` | `50` (`49`) | Pure-stdlib shared foundation (`L0`): `code_shape.py` & `code_shape_metrics.py` (`7/7` mirror parity), EX-06 `governance_seal.py` / `governance_token.py` / `governance_nonce_store.py`, `oracle_lock.py` / `oracle_lock_verify.py`, `commit_train_store.py` / `commit_train_crypto.py`, `session_grant_*`, `epistemic_firewall_*`, `nvme_*`, `lane_*`, `pytest_lpt_planner.py`, `release_packager.py`, `io.py`, `paths.py`. |
