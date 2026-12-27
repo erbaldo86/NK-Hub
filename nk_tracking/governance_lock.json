@@ -50,7 +50,7 @@
     "_internal/ast_guard_validator/appsec_scanner_parsers.py": "0f9973c86173215b0905d60bdd3fa646f5fbf2a22d6b42fdb473a363ee7691a8",
     "_internal/ast_guard_validator/assert_tautology_rules.py": "742f1389f8e870e991ab4f8dcf22fb713f1c325d28ab39393c3cb77f11b6fce8",
     "_internal/ast_guard_validator/cli_helpers.py": "5b231b3528a92bc01fb792c5b84cf6f35e0a327c1fa0c062fb46eeb28ea7c9af",
-    "_internal/ast_guard_validator/code_shape_adapter.py": "57c5ecb60e01282507fd75fa48ceb8892beffca10202f281855ee94ba90c5d87",
+    "_internal/ast_guard_validator/code_shape_adapter.py": "83d95aca32215ad1a6f8c812af00a6ea357a5ec362cdbbd64b62ee966c20d57f",
     "_internal/ast_guard_validator/dead_code_guard.py": "ed8708a6979c2824965fa6807ce5ba580e53ccfbede5ef676f52bc9046acf2ec",
     "_internal/ast_guard_validator/external_appsec_runners.py": "1806bbf89c584b8176f0f5d4c017a9024c0a9b31859218b84a580566391393e7",
     "_internal/ast_guard_validator/frontend_diff_scanner.py": "28f6daa1530ab79c761911a2d5131a561202b911b0d833390a6b459a19a86348",
@@ -109,8 +109,8 @@
     "_internal/nk_common/__init__.py": "be81e6f1ce54a0e0c5164f24eab60f2fae93dc2b1cf136381e88f9798df6545f",
     "_internal/nk_common/catalog.py": "9ee95cea2747c97488b80437a12e079b603034f039564c6b98a990d9456c28d3",
     "_internal/nk_common/catalog_ast_exports.py": "0550741d3d8790334dd7966799d89ec29f40e10fc79adad339dab98215540f7b",
-    "_internal/nk_common/code_shape.py": "6eeb04d3ab5255fe44c5d4c7f732d52d2e27ce327621cd5d2192de33641aecd5",
-    "_internal/nk_common/code_shape_metrics.py": "26670ae9c56adec2aae4459c4a8bc63c093ba60ca1cab013f741c547e7188ed4",
+    "_internal/nk_common/code_shape.py": "70abf7c02b6dedbb4e49a06d31ef822c97309bad8754c890f9f59323ed936434",
+    "_internal/nk_common/code_shape_metrics.py": "b4cf924938830c93f2fd3fb99b97444d25313a4a7e7bd127d864f1f8e7a659ad",
     "_internal/nk_common/command_ledger.py": "2dafb99fd434ea474ee8b9f35b06a714d2ceb31621277fa308967b1665bade80",
     "_internal/nk_common/commit_train_crypto.py": "34d05f06febc00a506606d28085d03fc64e9d98564774ca1c854c8ae7c596a6f",
     "_internal/nk_common/commit_train_store.py": "dffaefb16cd895732dcdb095febf3e6590611f267bd6803ecf46621ea5a3d8c5",
@@ -378,5 +378,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "326abfa6b21ee2080f8deba0c841519fc37ab79dc82a8df409d1fafb8012e90c"
+  "combined_sha256": "89a4126a871573a8d16322177418a47c2dbcf0f7a65366cabe8f21701498d278"
 }

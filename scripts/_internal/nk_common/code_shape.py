@@ -35,7 +35,9 @@ try:
         is_ast_declarative,
         is_test_path,
         make_violation,
+        merge_policy_dicts,
         normalize_rel_path,
+        validate_safe_rel_path,
     )
 except ImportError:
     from nk_code_shape_metrics import *  # type: ignore[import-not-found]  # noqa: E402,F403
@@ -79,14 +81,6 @@ def _cfg(cfg: JsonMap, key: str, default: Any) -> Any:
     return raw["value"] if is_box else (default if raw is None else raw)
 
 
-def _merge(base: JsonDict, override: JsonMap) -> JsonDict:
-    out = dict(base)
-    for key, val in override.items():
-        nested = isinstance(val, Mapping) and isinstance(out.get(key), dict)
-        out[key] = _merge(out[key], val) if nested else val
-    return out
-
-
 def _root_and_lane(path: str | Path) -> tuple[Path, Path | None]:
     res = Path(path).resolve()
     low = [part.lower() for part in res.parts]
@@ -126,14 +120,21 @@ def _read_json(path: Path, root: Path | None = None) -> JsonDict | None:
 
 
 def _valid_rel_dir(root: Path, raw_dir: Any) -> str | None:
-    clean = raw_dir.strip().replace("\\", "/") if isinstance(raw_dir, str) else ""
-    parts = [part for part in clean.split("/") if part]
-    bad = not parts or clean.startswith("/") or ":" in clean or "\x00" in clean
-    if bad or any(part in (".", "..") for part in parts):
-        return None
-    cand = root.joinpath(*parts)
-    ok = cand.is_dir() and cand.resolve().is_relative_to(root.resolve())
-    return "/".join(parts) if ok else None
+    cand = validate_safe_rel_path(root, raw_dir, _has_reparse, want_dir=True)
+    return cand.relative_to(root).as_posix() if cand is not None else None
+
+
+def _resolve_project_defaults(
+    root: Path, cli_profile: str | None, cli_baseline: str | None
+) -> tuple[str, Path]:
+    cfg = _read_json(root / "nk_project.json", root) or {}
+    cs_cfg = raw if isinstance(raw := cfg.get("code_shape"), Mapping) else {}
+    raw_p = cs_cfg.get("profile")
+    prof = cli_profile or (raw_p if raw_p in ("control-plane", "app-repo") else "control-plane")
+    if cli_baseline:
+        return prof, Path(cli_baseline)
+    base = validate_safe_rel_path(root, cs_cfg.get("baseline"), _has_reparse)
+    return prof, base or (root / "nk_tracking/arch_baseline.json")
 
 
 def _resolve_scan_dirs(root: Path, profile: str) -> tuple[str, ...]:
@@ -152,7 +153,7 @@ def load_code_shape_policy(policy_path: Any = None, workspace_root: Any = None) 
     auto = ([ln / rel] if ln else []) + [rt / ".staging" / rel, rt / rel]
     for cand in [Path(policy_path)] if policy_path is not None else auto:
         if (doc := _read_json(cand, rt)) is not None and isinstance(doc.get("profiles"), dict):
-            return _merge(json.loads(json.dumps(DEFAULT_POLICY)), doc)
+            return merge_policy_dicts(json.loads(json.dumps(DEFAULT_POLICY)), doc)
     return json.loads(json.dumps(DEFAULT_POLICY))
 
 
@@ -434,14 +435,14 @@ def _emit(payload: JsonMap, out_path: str | None, show: bool, rc: int = 0) -> in
     return rc
 
 
-def _run_single(args: argparse.Namespace, root: Path, pol: JsonMap) -> int:
+def _run_single(args: argparse.Namespace, root: Path, pol: JsonMap, prof: str) -> int:
     target = Path(args.single_file)
     if not target.is_file():
         return _emit({"ok": False, "error": f"File not found: {target}"}, args.output, True, 1)
     res, in_root = target.resolve(), target.resolve().is_relative_to(root)
     rel = res.relative_to(root).as_posix() if in_root else normalize_rel_path(target)
     raw = target.read_bytes()
-    rep = evaluate_file_shape(rel, raw.decode("utf-8-sig"), policy=pol, profile=args.profile)
+    rep = evaluate_file_shape(rel, raw.decode("utf-8-sig"), policy=pol, profile=prof)
     rep["bytes"] = len(raw)
     if not args.baseline:
         return _emit(rep, args.output, True, int(not rep["ok"]))
@@ -453,22 +454,22 @@ def _run_single(args: argparse.Namespace, root: Path, pol: JsonMap) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description="NK-CodeShape-v3.1 AST checker & ratchet CLI.")
     for opt in "--single-file --root --policy --baseline --output --profile".split():
-        cli.add_argument(opt, type=str, default="control-plane" if opt == "--profile" else None)
+        cli.add_argument(opt, type=str, default=None)
     for opt in "--check --generate-baseline --json".split():
         cli.add_argument(opt, action="store_true")
     args = cli.parse_args(argv)
     root = Path(args.root).resolve() if args.root else _root_and_lane(__file__)[0]
     pol = load_code_shape_policy(policy_path=args.policy, workspace_root=root)
+    prof, base_path = _resolve_project_defaults(root, args.profile, args.baseline)
     if args.single_file:
-        return _run_single(args, root, pol)
-    prof, dirs = args.profile, _resolve_scan_dirs(root, args.profile)
+        return _run_single(args, root, pol, prof)
+    dirs = _resolve_scan_dirs(root, prof)
     if args.generate_baseline:
         pay = generate_baseline(root, policy=pol, profile=prof, scan_dirs=dirs)
         return _emit(pay, args.output, args.json)
     if args.check:
-        bp = Path(args.baseline) if args.baseline else (root / "nk_tracking/arch_baseline.json")
         reps = _iter_repo(root, dirs, pol, prof)
-        rat = evaluate_baseline_ratchet(reps, _read_json(bp, root) or {})
+        rat = evaluate_baseline_ratchet(reps, _read_json(base_path, root) or {})
         return _emit(rat, args.output, True, int(not rat["ok"]))
     cli.print_help()
     return 2

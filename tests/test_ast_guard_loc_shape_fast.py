@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -412,3 +413,126 @@ def test_check_script_max_loc_tests_profile_aware_and_structural(tmp_path: Path)
     ]
     struct_viols = _collect_structural_loc_violations(items)
     assert len(struct_viols) == 2 and all(v.rule_id == "QD-INTERNAL-MAX-LOC" for v in struct_viols)
+
+
+def _create_dir_reparse(link_path: Path, target_dir: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target_dir), str(link_path))
+        return
+    link_path.symlink_to(target_dir, target_is_directory=True)
+
+
+def _remove_dir_reparse(link_path: Path) -> None:
+    if sys.platform == "win32" and link_path.exists():
+        os.rmdir(link_path)
+    elif link_path.is_symlink():
+        link_path.unlink()
+
+
+@pytest.mark.fast
+def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> None:
+    from _internal.ast_guard_validator import code_shape_adapter as csa
+
+    app_root = tmp_path / "app_proj"
+    billing = app_root / "src_app/services/billing.py"
+    other = app_root / "src_app/services/other.py"
+    _write_json(
+        app_root / "nk_tracking/arch_baseline.json",
+        {
+            "files": {
+                "src_app/services/billing.py": {"lines": 640},
+                "src_app/services/other.py": {"lines": 690},
+            }
+        },
+    )
+    _write_json(
+        app_root / "nk_tracking/code_shape_baseline.json",
+        {"files": {"src_app/services/billing.py": {"lines": 710}}},
+    )
+    _write_json(
+        app_root / "nk_project.json",
+        {
+            "name": "demo",
+            "code_shape": {
+                "profile": "app-repo",
+                "baseline": "nk_tracking/code_shape_baseline.json",
+            },
+        },
+    )
+    assert csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py") == 710
+    assert csa._load_baseline_lines([app_root], str(other), "src_app/services/other.py") == 0
+    hdr = "def handle(a, b, c, d):\n    return 1 if (a and b and c and d) else 0\n"
+    assert check_script_max_loc(hdr + "x = 1\n" * 708, str(billing), repo_root=app_root) == []
+    assert len(check_script_max_loc(hdr + "x = 1\n" * 709, str(billing), repo_root=app_root)) == 1
+
+    outside = tmp_path / "outside_base"
+    _write_json(outside / "escape.json", {"files": {"src_app/services/billing.py": {"lines": 999}}})
+    link_dir = app_root / "nk_tracking/link_dir"
+    root_link = tmp_path / "root_link"
+    _create_dir_reparse(link_dir, outside)
+    _create_dir_reparse(root_link, app_root)
+    try:
+        assert (
+            csa._safe_rel_baseline_file(root_link, "nk_tracking/code_shape_baseline.json") is None
+        )
+        assert (
+            csa._load_baseline_lines([root_link], str(billing), "src_app/services/billing.py") == 0
+        )
+        bad_entries = (
+            None,
+            123,
+            "",
+            "../outside_base/escape.json",
+            "/etc/passwd",
+            "C:/abs.json",
+            "a\x00b",
+            "./nk_tracking/code_shape_baseline.json",
+            "nk_tracking/",
+            "nk_tracking/missing.json",
+            "nk_tracking/link_dir/escape.json",
+            "nk_tracking/bad*?.json",
+            "nk_tracking/" + ("a" * 300) + ".json",
+        )
+        for bad_entry in bad_entries:
+            _write_json(
+                app_root / "nk_project.json",
+                {"name": "demo", "code_shape": {"profile": "app-repo", "baseline": bad_entry}},
+            )
+            assert (
+                csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py")
+                == 640
+            )
+    finally:
+        _remove_dir_reparse(link_dir)
+        _remove_dir_reparse(root_link)
+
+    lane_root = tmp_path / "lane_overlay"
+    _write_json(
+        app_root / "nk_project.json",
+        {"name": "demo", "code_shape": {"baseline": "nk_tracking/code_shape_baseline.json"}},
+    )
+    assert (
+        csa._load_baseline_lines([lane_root, app_root], str(billing), "src_app/services/billing.py")
+        == 710
+    )
+    _write_json(
+        lane_root / "nk_tracking/code_shape_baseline.json",
+        {"files": {"src_app/services/billing.py": {"lines": 735}}},
+    )
+    assert (
+        csa._load_baseline_lines([lane_root, app_root], str(billing), "src_app/services/billing.py")
+        == 735
+    )
+    (app_root / "nk_tracking/code_shape_baseline.json").write_text("{corrupt", encoding="utf-8")
+    assert csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py") == 0
+
+    class _BoomPath(Path):
+        def is_file(self, *_args: object, **_kw: object) -> bool:
+            raise OSError("boom")
+
+    assert (
+        csa._safe_rel_baseline_file(_BoomPath(app_root), "nk_tracking/code_shape_baseline.json")
+        is None
+    )

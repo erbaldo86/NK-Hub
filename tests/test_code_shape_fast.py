@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -46,16 +47,7 @@ def test_root_and_lane_and_default_provenance(tmp_path: Path) -> None:
     def_cp = cs.DEFAULT_POLICY["profiles"]["control-plane"]
     assert def_cp["max_cogc"]["provenance"] == "OFFICIAL"
     assert def_cp["max_formatted_lines"]["provenance"] == "LOCAL"
-    lane_file = (
-        tmp_path
-        / ".staging"
-        / "lanes"
-        / "demo"
-        / "scripts"
-        / "_internal"
-        / "nk_common"
-        / "code_shape.py"
-    )
+    lane_file = tmp_path / ".staging/lanes/demo/scripts/_internal/nk_common/code_shape.py"
     hub_r, ln_r = cs._root_and_lane(lane_file)
     assert hub_r == tmp_path.resolve()
     assert ln_r == (tmp_path / ".staging" / "lanes" / "demo").resolve()
@@ -86,14 +78,10 @@ def test_policy_loader_defaults_explicit_and_overrides(tmp_path: Path) -> None:
     arr_json.write_text("[1, 2, 3]", encoding="utf-8")
     assert cs.load_code_shape_policy(policy_path=arr_json) == cs.DEFAULT_POLICY
 
-    stg = tmp_path / ".staging" / "nk_genome" / "configs" / "code_shape_policy.json"
+    stg = tmp_path / ".staging/nk_genome/configs/code_shape_policy.json"
     stg.parent.mkdir(parents=True)
-    stg.write_text(
-        json.dumps(
-            {"profiles": {"control-plane": {"max_cogc": {"value": 12, "provenance": "LOCAL"}}}}
-        ),
-        encoding="utf-8",
-    )
+    ovr = {"profiles": {"control-plane": {"max_cogc": {"value": 12, "provenance": "LOCAL"}}}}
+    stg.write_text(json.dumps(ovr), encoding="utf-8")
     merged = cs.load_code_shape_policy(workspace_root=tmp_path)
     assert merged["profiles"]["control-plane"]["max_cogc"]["value"] == 12
     assert merged["profiles"]["control-plane"]["max_file_bytes"]["value"] == 42000
@@ -461,26 +449,31 @@ def test_baseline_ratchet_and_cli_modes(tmp_path: Path, capsys: object) -> None:
     _ = capsys
 
 
-@pytest.mark.fast
-def test_ratchet_staging_prefix_and_per_symbol_anti_trading() -> None:
-    def _v(sym: str, ln: int, val: int) -> dict[str, object]:
-        return {
-            "rule_id": "CS-MAX-COGC",
-            "symbol_name": sym,
-            "line_number": ln,
-            "message": f"'{sym}' cogc {val} > 15.",
-        }
+def _cogc_viol(sym: str, ln: int, val: int) -> dict[str, object]:
+    return {
+        "rule_id": "CS-MAX-COGC",
+        "symbol_name": sym,
+        "line_number": ln,
+        "message": f"'{sym}' cogc {val} > 15.",
+    }
 
-    m0 = {
+
+def _base_metrics(max_cogc: int) -> dict[str, object]:
+    return {
         "lines": 100,
         "bytes": 2000,
-        "max_cogc": 30,
+        "max_cogc": max_cogc,
         "max_cc": 10,
         "max_nesting": 3,
         "max_params": 4,
         "golfing_count": 0,
     }
-    v1, v2 = _v("f1", 10, 30), _v("f2", 40, 16)
+
+
+@pytest.mark.fast
+def test_ratchet_staging_prefix_and_per_symbol_anti_trading() -> None:
+    m0 = _base_metrics(30)
+    v1, v2 = _cogc_viol("f1", 10, 30), _cogc_viol("f2", 40, 16)
     base = {
         "schema_version": "nk-code-shape-v3.1",
         "profile": "control-plane",
@@ -488,12 +481,14 @@ def test_ratchet_staging_prefix_and_per_symbol_anti_trading() -> None:
     }
     stg_rep = {"file_path": ".staging/lanes/w0/scripts/mod.py", **m0, "violations": [v1, v2]}
     assert cs.evaluate_baseline_ratchet(stg_rep, base)["ok"] is True
-    r_sec = cs.evaluate_baseline_ratchet({**stg_rep, "violations": [v1, _v("f2", 40, 25)]}, base)
+    r_sec = cs.evaluate_baseline_ratchet(
+        {**stg_rep, "violations": [v1, _cogc_viol("f2", 40, 25)]}, base
+    )
     assert not r_sec["ok"] and any(
         x["reason"] == "symbol_metric_regression" for x in r_sec["regressions"]
     )
     r_trade = cs.evaluate_baseline_ratchet(
-        {**stg_rep, "violations": [v2, _v("f_new", 70, 20)]}, base
+        {**stg_rep, "violations": [v2, _cogc_viol("f_new", 70, 20)]}, base
     )
     assert not r_trade["ok"] and any(
         x["reason"] == "new_symbol_violation" for x in r_trade["regressions"]
@@ -502,21 +497,9 @@ def test_ratchet_staging_prefix_and_per_symbol_anti_trading() -> None:
 
 @pytest.mark.fast
 def test_ratchet_metric_regression_zero_vs_single_violation() -> None:
-    cogc_v = [
-        {
-            "rule_id": "CS-MAX-COGC",
-            "symbol_name": "f1",
-            "line_number": 10,
-            "message": "'f1' cogc 18 > 15.",
-        }
-    ]
+    cogc_v = [_cogc_viol("f1", 10, 18)]
     base_cogc = {"files": {"scripts/mod.py": {"lines": 100, "max_cogc": 18, "violations": cogc_v}}}
-    rep_cogc = {
-        "file_path": "scripts/mod.py",
-        "lines": 120,
-        "max_cogc": 18,
-        "violations": cogc_v,
-    }
+    rep_cogc = {"file_path": "scripts/mod.py", "lines": 120, "max_cogc": 18, "violations": cogc_v}
     res_ok = cs.evaluate_baseline_ratchet(rep_cogc, base_cogc)
     assert res_ok["ok"] is True and res_ok["regressions"] == []
 
@@ -532,24 +515,8 @@ def test_ratchet_metric_regression_zero_vs_single_violation() -> None:
 
 @pytest.mark.fast
 def test_ratchet_malformed_baseline_fail_closed() -> None:
-    rep = {
-        "file_path": "scripts/mod.py",
-        "lines": 100,
-        "bytes": 2000,
-        "max_cogc": 20,
-        "max_cc": 10,
-        "max_nesting": 3,
-        "max_params": 4,
-        "golfing_count": 0,
-        "violations": [
-            {
-                "rule_id": "CS-MAX-COGC",
-                "symbol_name": "f1",
-                "line_number": 10,
-                "message": "'f1' cogc 20 > 15.",
-            }
-        ],
-    }
+    v20 = [_cogc_viol("f1", 10, 20)]
+    rep = {"file_path": "scripts/mod.py", **_base_metrics(20), "violations": v20}
     for bad_base in (
         {"files": None},
         {"files": ["not-a-dict"]},
@@ -564,13 +531,8 @@ def test_ratchet_malformed_baseline_fail_closed() -> None:
 @pytest.mark.fast
 def test_resolve_scan_dirs_and_deduplication(tmp_path: Path) -> None:
     assert cs._resolve_scan_dirs(tmp_path, "control-plane") == ("scripts", "tests")
-    assert cs._resolve_scan_dirs(tmp_path, "app-repo") == (
-        "src_app",
-        "src",
-        "app",
-        "backend",
-        "tests",
-    )
+    exp_app = ("src_app", "src", "app", "backend", "tests")
+    assert cs._resolve_scan_dirs(tmp_path, "app-repo") == exp_app
 
     for bad_val in (None, 123, "", "/abs/path", "C:/drive", "../escape", "a\x00b", "missing_dir"):
         assert cs._valid_rel_dir(tmp_path, bad_val) is None
@@ -584,6 +546,7 @@ def test_resolve_scan_dirs_and_deduplication(tmp_path: Path) -> None:
     )
     dirs = cs._resolve_scan_dirs(tmp_path, "app-repo")
     assert dirs == ("backend/src", "backend", "backend/tests")
+    assert cs._valid_rel_dir(tmp_path, "backend/src/") == "backend/src"
     reports = cs._iter_repo(tmp_path, dirs, cs.DEFAULT_POLICY, "app-repo")
     assert sorted(r["file_path"] for r in reports) == [
         "backend/src/service.py",
@@ -636,90 +599,146 @@ def test_reparse_guard_skips_policy_and_json_reads(
     assert cs._has_reparse(pol_p, tmp_path) is True
 
 
-@pytest.mark.integration
-def test_standalone_tools_mirror_isolated_cli(tmp_path: Path) -> None:
+def _create_dir_reparse(link_path: Path, target_dir: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target_dir), str(link_path))
+        return
+    link_path.symlink_to(target_dir, target_is_directory=True)
+
+
+def _remove_dir_reparse(link_path: Path) -> None:
+    if sys.platform == "win32" and link_path.exists():
+        os.rmdir(link_path)
+    elif link_path.is_symlink():
+        link_path.unlink()
+
+
+def _run_isolated_tool(tool: str, *cli_args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", "-S", "-B", tool, *cli_args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+
+@pytest.mark.fast
+def test_project_defaults_autodiscover_and_fail_closed(tmp_path: Path) -> None:
+    hub_dir = tmp_path / "hub_default"
+    (hub_dir / "scripts").mkdir(parents=True)
+    (hub_dir / "tests").mkdir()
+    (hub_dir / "scripts" / "ok.py").write_text(_CLEAN_HDR + "x = 1\n", encoding="utf-8")
+    (hub_dir / "tests" / "test_ok.py").write_text("def test_ok():\n    assert 1\n", "utf-8")
+    def_bp = hub_dir / "nk_tracking" / "arch_baseline.json"
+    assert cs._resolve_project_defaults(hub_dir, None, None) == ("control-plane", def_bp)
+    assert cs.main(["--check", "--root", str(hub_dir)]) == 0
+
+    app_dir, outside = tmp_path / "app_bad_cfg", tmp_path / "outside_dir"
+    (app_dir / "nk_tracking").mkdir(parents=True)
+    outside.mkdir()
+    fallback_bp = app_dir / "nk_tracking" / "arch_baseline.json"
+    fallback_bp.write_text('{"files": {}}', encoding="utf-8")
+    (outside / "escape.json").write_text('{"files": {}}', encoding="utf-8")
+    exp_fb = ("control-plane", fallback_bp)
+    reparse_dir, root_link = app_dir / "nk_tracking" / "link_dir", tmp_path / "root_link"
+    _create_dir_reparse(reparse_dir, outside)
+    _create_dir_reparse(root_link, app_dir)
+    try:
+        v_root = csm.validate_safe_rel_path(
+            root_link, "nk_tracking/arch_baseline.json", cs._has_reparse
+        )
+        assert v_root is None
+        bad_a = (None, 123, "", "../outside_dir/escape.json", "/etc/passwd", "C:/abs.json")
+        bad_b = ("a\x00b", "./nk_tracking/arch_baseline.json", "nk_tracking/", "nk_tracking")
+        bad_c = ("nk_tracking/missing.json", "nk_tracking/link_dir/escape.json")
+        for bad_base in (*bad_a, *bad_b, *bad_c):
+            cfg = {"code_shape": {"profile": "bogus", "baseline": bad_base}}
+            (app_dir / "nk_project.json").write_text(json.dumps(cfg), encoding="utf-8")
+            assert cs._resolve_project_defaults(app_dir, None, None) == exp_fb
+    finally:
+        _remove_dir_reparse(reparse_dir)
+        _remove_dir_reparse(root_link)
+
+    def _raise_os(_path: Path, _root: Path) -> bool:
+        raise OSError("lstat blocked")
+
+    assert csm.validate_safe_rel_path(app_dir, "nk_tracking/arch_baseline.json", _raise_os) is None
+    (app_dir / "nk_project.json").write_text('{"code_shape": ["not-dict"]}', encoding="utf-8")
+    assert cs._resolve_project_defaults(app_dir, None, None) == exp_fb
+    esc = outside / "escape.json"
+    assert cs._resolve_project_defaults(app_dir, "app-repo", str(esc)) == ("app-repo", esc)
+
+
+def _stage_standalone_app(tmp_path: Path) -> tuple[str, Path, Path]:
     tools_dir = tmp_path / "tools"
     tools_dir.mkdir()
-    src_cs = Path(cs.__file__).resolve()
-    src_metrics = Path(csm.__file__).resolve()
+    src_cs, src_metrics = Path(cs.__file__).resolve(), Path(csm.__file__).resolve()
     assert len(src_cs.read_text(encoding="utf-8").splitlines()) < 500
+    assert len(src_metrics.read_text(encoding="utf-8").splitlines()) < 500
     (tools_dir / "nk_code_shape.py").write_bytes(src_cs.read_bytes())
     (tools_dir / "nk_code_shape_metrics.py").write_bytes(src_metrics.read_bytes())
-
     (tmp_path / "services" / "api").mkdir(parents=True)
     (tmp_path / "tests").mkdir()
+    cs_meta = {"profile": "app-repo", "baseline": "nk_tracking/code_shape_baseline.json"}
     (tmp_path / "nk_project.json").write_text(
-        json.dumps({"backend_dir": "services/api"}), encoding="utf-8"
+        json.dumps({"backend_dir": "services/api", "code_shape": cs_meta}), encoding="utf-8"
     )
     api_py = tmp_path / "services" / "api" / "handler.py"
-    api_py.write_text(_CLEAN_HDR + "def handle(val: int) -> int:\n    return val + 1\n", "utf-8")
-    (tmp_path / "tests" / "test_handler.py").write_text("def test_ok():\n    assert 1\n", "utf-8")
-
-    tool = str(tools_dir / "nk_code_shape.py")
-    base_path = tmp_path / "nk_tracking" / "arch_baseline.json"
-    gen = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-S",
-            "-B",
-            tool,
-            "--generate-baseline",
-            "--profile",
-            "app-repo",
-            "--output",
-            str(base_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert gen.returncode == 0, gen.stderr
-    assert json.loads(base_path.read_text(encoding="utf-8"))["profile"] == "app-repo"
-
-    chk = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", tool, "--check", "--profile", "app-repo"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert chk.returncode == 0, chk.stderr or chk.stdout
-    chk_data = json.loads(chk.stdout)
-    assert chk_data["ok"] is True and chk_data["checked_files"] == 2
-
     api_py.write_text(_CLEAN_HDR + "a = 1; b = 2\n", encoding="utf-8")
-    bad_chk = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", tool, "--check", "--profile", "app-repo"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert bad_chk.returncode == 1
-    assert json.loads(bad_chk.stdout)["ok"] is False
+    test_py = tmp_path / "tests" / "test_handler.py"
+    test_py.write_text("def test_ok():\n    assert 1\n", encoding="utf-8")
+    return str(tools_dir / "nk_code_shape.py"), api_py, test_py
+
+
+@pytest.mark.integration
+def test_standalone_tools_mirror_isolated_cli(tmp_path: Path) -> None:
+    tool, api_py, _test_py = _stage_standalone_app(tmp_path)
+    base_path = tmp_path / "nk_tracking" / "code_shape_baseline.json"
+    gen = _run_isolated_tool(tool, "--generate-baseline", "--output", str(base_path))
+    assert (gen.returncode, json.loads(base_path.read_text("utf-8"))["profile"]) == (0, "app-repo")
+    chk = _run_isolated_tool(tool, "--check")
+    chk_data = json.loads(chk.stdout)
+    assert (chk.returncode, chk_data["ok"], chk_data["checked_files"]) == (0, True, 2)
+    assert chk_data["grandfathered_files"] == ["services/api/handler.py"]
+    api_py.write_text(_CLEAN_HDR + "a = 1; b = 2\nc = 3; d = 4\n", encoding="utf-8")
+    bad_chk = _run_isolated_tool(tool, "--check")
+    assert (bad_chk.returncode, json.loads(bad_chk.stdout)["ok"]) == (1, False)
+
+
+@pytest.mark.integration
+def test_standalone_tools_cli_overrides_and_single_file(tmp_path: Path) -> None:
+    tool, _api_py, test_py = _stage_standalone_app(tmp_path)
+    bp = tmp_path / "nk_tracking/code_shape_baseline.json"
+    assert _run_isolated_tool(tool, "--generate-baseline", "--output", str(bp)).returncode == 0
+    empty_bp = tmp_path / "nk_tracking/arch_baseline.json"
+    empty_bp.write_text('{"files": {}}', encoding="utf-8")
+    ovr_base = _run_isolated_tool(tool, "--check", "--baseline", str(empty_bp))
+    assert (ovr_base.returncode, json.loads(ovr_base.stdout)["ok"]) == (1, False)
+    ovr_prof = _run_isolated_tool(tool, "--check", "--profile", "control-plane")
+    assert (ovr_prof.returncode, json.loads(ovr_prof.stdout)["checked_files"]) == (0, 1)
+    sf_auto = _run_isolated_tool(tool, "--single-file", str(test_py))
+    assert (sf_auto.returncode, json.loads(sf_auto.stdout)["profile"]) == (0, "app-repo")
+    sf_ovr = _run_isolated_tool(tool, "--single-file", str(test_py), "--profile", "control-plane")
+    assert (sf_ovr.returncode, json.loads(sf_ovr.stdout)["profile"]) == (0, "control-plane")
+    empty_bp.write_text(bp.read_text("utf-8"), encoding="utf-8")
+    bp.write_text("{corrupt", encoding="utf-8")
+    assert _run_isolated_tool(tool, "--check").returncode == 1
 
 
 @pytest.mark.integration
 def test_isolated_stdlib_import_smoke() -> None:
-    scripts_dir = str(_LANE_ROOT / "scripts")
-    hub_scripts = str(Path(csm.__file__).resolve().parents[2])
+    scripts_dir, hub_scripts = str(_LANE_ROOT / "scripts"), str(Path(csm.__file__).parents[2])
     code = (
         f"import sys; sys.path[:0] = [{scripts_dir!r}, {hub_scripts!r}]; "
-        "import _internal.nk_common.code_shape as m; "
-        "assert 'pydantic' not in sys.modules; "
+        "import _internal.nk_common.code_shape as m; assert 'pydantic' not in sys.modules; "
         "req = {'evaluate_file_shape','load_code_shape_policy','compute_cognitive_complexity',"
         "'compute_cyclomatic_complexity','compute_sloc_fmt','is_ast_declarative',"
         "'check_indent_golfing_shape','evaluate_baseline_ratchet','generate_baseline','main'}; "
         "assert req <= set(m.__all__); print('STDLIB_OK')"
     )
-    proc = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", "-u", "-c", code],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=15,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "STDLIB_OK" in proc.stdout
+    cmd = [sys.executable, "-I", "-S", "-B", "-u", "-c", code]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=15)
+    assert proc.returncode == 0 and "STDLIB_OK" in proc.stdout

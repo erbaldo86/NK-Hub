@@ -8,7 +8,7 @@ import io
 import re
 import tokenize as tk
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 _D, _L, _P = dict[str, Any], list[dict[str, Any]], str | Path
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -35,6 +35,30 @@ _IO_FN = _IO_B | _IO_A | _IO_RM
 
 def normalize_rel_path(p: _P) -> str:
     return re.sub(r"^(?:\./)+", "", str(p or "").strip().replace("\\", "/"))
+
+
+def merge_policy_dicts(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = dict(base)
+    for key, val in override.items():
+        nested = isinstance(val, Mapping) and isinstance(out.get(key), dict)
+        out[key] = merge_policy_dicts(out[key], val) if nested else val
+    return out
+
+
+def validate_safe_rel_path(
+    root: Path, raw: Any, has_reparse_fn: Any, *, want_dir: bool = False
+) -> Path | None:
+    clean = raw.strip().replace("\\", "/") if isinstance(raw, str) else ""
+    parts = list(filter(None, clean.split("/")))
+    bad = not parts or clean[0] == "/" or (not want_dir and clean[-1] == "/")
+    if bad or set(":\x00").intersection(clean) or {".", ".."}.intersection(parts):
+        return None
+    cand = root.joinpath(*parts)
+    try:
+        hit = not has_reparse_fn(cand, root) and (cand.is_dir() if want_dir else cand.is_file())
+        return cand if hit and cand.resolve().is_relative_to(root.resolve()) else None
+    except OSError:
+        return None
 
 
 def is_test_path(p: str) -> bool:
@@ -467,5 +491,7 @@ __all__ = [
     "is_ast_declarative",
     "is_test_path",
     "make_violation",
+    "merge_policy_dicts",
     "normalize_rel_path",
+    "validate_safe_rel_path",
 ]

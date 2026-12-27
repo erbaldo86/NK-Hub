@@ -77,8 +77,8 @@
     "scripts/_internal/ast_guard_validator/code_shape_adapter.py": {
       "kind": "internal",
       "package": "ast_guard_validator",
-      "sha256": "57c5ecb60e01282507fd75fa48ceb8892beffca10202f281855ee94ba90c5d87",
-      "loc": 220
+      "sha256": "83d95aca32215ad1a6f8c812af00a6ea357a5ec362cdbbd64b62ee966c20d57f",
+      "loc": 259
     },
     "scripts/_internal/ast_guard_validator/dead_code_guard.py": {
       "kind": "internal",
@@ -431,14 +431,14 @@
     "scripts/_internal/nk_common/code_shape.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "6eeb04d3ab5255fe44c5d4c7f732d52d2e27ce327621cd5d2192de33641aecd5",
-      "loc": 497
+      "sha256": "70abf7c02b6dedbb4e49a06d31ef822c97309bad8754c890f9f59323ed936434",
+      "loc": 498
     },
     "scripts/_internal/nk_common/code_shape_metrics.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "26670ae9c56adec2aae4459c4a8bc63c093ba60ca1cab013f741c547e7188ed4",
-      "loc": 471
+      "sha256": "b4cf924938830c93f2fd3fb99b97444d25313a4a7e7bd127d864f1f8e7a659ad",
+      "loc": 497
     },
     "scripts/_internal/nk_common/command_ledger.py": {
       "kind": "internal",

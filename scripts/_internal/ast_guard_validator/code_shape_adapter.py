@@ -156,8 +156,47 @@ def _baseline_keys(roots: Sequence[Path], target_file: str, rel_key: str) -> lis
     return keys
 
 
+def _parse_safe_rel_parts(raw_rel: Any) -> list[str]:
+    if not isinstance(raw_rel, str):
+        return []
+    clean = raw_rel.strip().replace("\\", "/")
+    parts = list(filter(None, clean.split("/")))
+    if not parts or clean[0] == "/" or clean[-1] == "/":
+        return []
+    if set(":\x00").intersection(clean) or {".", ".."}.intersection(parts):
+        return []
+    return parts
+
+
+def _safe_rel_baseline_file(root: Path, raw_rel: Any) -> Path | None:
+    if not (parts := _parse_safe_rel_parts(raw_rel)) or is_reparse_entry(root):
+        return None
+    cur = root
+    for part in parts:
+        cur = cur / part
+        if is_reparse_entry(cur):
+            return None
+    try:
+        if not cur.is_file():
+            return None
+        return cur if cur.resolve().is_relative_to(root.resolve()) else None
+    except OSError:
+        return None
+
+
+def _load_baseline_doc(roots: Sequence[Path]) -> dict[str, Any] | None:
+    raw_base = _dict_get(_load_json(roots, _PROJECT_REL), "code_shape", "baseline")
+    for rel in (raw_base, _BASELINE_REL):
+        if rel is None:
+            continue
+        for root in roots:
+            if (cand := _safe_rel_baseline_file(root, rel)) is not None:
+                return read_json_safe(cand, require_dict=True, reparse_check=is_reparse_entry)
+    return None
+
+
 def _load_baseline_lines(roots: Sequence[Path], target_file: str, rel_key: str) -> int:
-    fmap = _dict_get(_load_json(roots, _BASELINE_REL), "files")
+    fmap = _dict_get(_load_baseline_doc(roots), "files")
     if not isinstance(fmap, dict):
         return 0
     low_map = {str(k).replace("\\", "/").lstrip("./").lower(): v for k, v in fmap.items()}
