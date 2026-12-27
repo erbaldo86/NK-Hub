@@ -634,3 +634,59 @@ def test_post_tool_advisory_reparse_walk_bounded_to_repo_root(
     )
     assert mount_parent not in checked_baseline
     assert repo in checked_baseline
+
+
+@pytest.mark.fast
+def test_post_tool_advisory_reparse_nested_marker_and_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mount_parent = tmp_path / "ext_mount"
+    repo = mount_parent / "bounded_repo"
+    (repo / ".git").mkdir(parents=True, exist_ok=True)
+    bad_py = repo / "src" / "bad.py"
+    _write_violating_py(bad_py)
+
+    # Nested marker under a reparse directory inside project_root must still be rejected.
+    evil_link = repo / "evil_link"
+    nested_app = evil_link / "sub"
+    nested_app.mkdir(parents=True, exist_ok=True)
+    (nested_app / "nk_project.json").write_text('{"name": "nested"}\n', encoding="utf-8")
+    nested_bad = nested_app / "bad.py"
+    _write_violating_py(nested_bad)
+    monkeypatch.setattr(
+        post_tool_advisory, "is_reparse_entry", lambda node: Path(node) == evil_link
+    )
+    assert (
+        post_tool_advisory.evaluate_post_tool_advisory(
+            {"tool_name": "write_file", "tool_input": {"path": str(nested_bad)}}, repo
+        )
+        == {}
+    )
+
+    # stop_at=None and non-ancestor stop_at fall back to full chain; case-mismatch stops cleanly.
+    checked_full: list[Path] = []
+    monkeypatch.setattr(
+        post_tool_advisory,
+        "is_reparse_entry",
+        lambda node: checked_full.append(Path(node)) or Path(node) == mount_parent,
+    )
+    assert post_tool_advisory._has_reparse_in_chain(bad_py) is True
+    assert mount_parent in checked_full
+    checked_non_anc: list[Path] = []
+    monkeypatch.setattr(
+        post_tool_advisory,
+        "is_reparse_entry",
+        lambda node: checked_non_anc.append(Path(node)) or Path(node) == mount_parent,
+    )
+    assert post_tool_advisory._has_reparse_in_chain(bad_py, stop_at=tmp_path / "other") is True
+    assert mount_parent in checked_non_anc
+    checked_case: list[Path] = []
+    monkeypatch.setattr(
+        post_tool_advisory,
+        "is_reparse_entry",
+        lambda node: checked_case.append(Path(node)) or Path(node) == mount_parent,
+    )
+    assert (
+        post_tool_advisory._has_reparse_in_chain(bad_py, stop_at=Path(str(repo).upper())) is False
+    )
+    assert mount_parent not in checked_case

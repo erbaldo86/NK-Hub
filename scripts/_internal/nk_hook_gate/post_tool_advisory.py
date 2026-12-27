@@ -94,6 +94,11 @@ def _has_reparse_in_chain(path_obj: Path, stop_at: Optional[Path] = None) -> boo
     return any(is_reparse_entry(node) for node in nodes)
 
 
+def _is_strict_ancestor(candidate: Path, descendant: Path) -> bool:
+    cand_key = os.path.normcase(str(candidate))
+    return any(os.path.normcase(str(parent)) == cand_key for parent in descendant.parents)
+
+
 def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path]:
     if "\x00" in raw_path:
         return None
@@ -101,8 +106,10 @@ def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path
     norm_target = Path(os.path.normpath(os.path.abspath(str(joined))))
     if norm_target.suffix.lower() != ".py":
         return None
-    repo_root = _resolve_repo_root(norm_target, project_root)
-    if _has_reparse_in_chain(norm_target, stop_at=repo_root):
+    norm_proj = Path(os.path.normpath(os.path.abspath(str(project_root))))
+    repo_root = _resolve_repo_root(norm_target, norm_proj)
+    stop_root = norm_proj if _is_strict_ancestor(norm_proj, repo_root) else repo_root
+    if _has_reparse_in_chain(norm_target, stop_at=stop_root):
         return None
     if not norm_target.is_file() or norm_target.stat().st_size > _MAX_FILE_BYTES:
         return None

@@ -182,7 +182,7 @@
     "_internal/nk_hook_gate/path_primitives.py": "f5f0320bcfdc0913ba83a3e1392dfc2283480fe7fbb8e04d05d6bda63e17c7c2",
     "_internal/nk_hook_gate/path_redirection_rules.py": "9028e768ea5324769d16dfc47b268f4257f87405f1058a3a68e9ae8f08223cd5",
     "_internal/nk_hook_gate/path_safety.py": "f84d87e8122ee06480685f4b17a992ad0845dbe3e9c846695a64ebe05531096e",
-    "_internal/nk_hook_gate/post_tool_advisory.py": "8f97dc2e56b38a445e3c49efd4813cc1a4e8c1b8db9c791afc6a652040791ed0",
+    "_internal/nk_hook_gate/post_tool_advisory.py": "09af315e2fdb3d2b208cfbf1f1db2d26cbb69b9f6b908c6b24979548ae391c07",
     "_internal/nk_hook_gate/ps_quote_scanner.py": "e76fbbdc2c6d0fa0f4d715b95650445cb7f653ca03328ff6eddb9408e8e9780a",
     "_internal/nk_hook_gate/ro_security_rules.py": "1c71ea41f17b637717830f82f6327bf9ff3faaec0241bbb1efe67859f6ea6c8c",
     "_internal/nk_hook_gate/shell_archive_targets.py": "4cc0a6f2a80282691a8dfeb9c1701226064f85f29459c6ba025891fca8a71f94",
@@ -379,5 +379,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "711947598d9a253eab05a976738f3db09e66e5c14085b5da1b895e87eeb0e986"
+  "combined_sha256": "76964a19ea51e14522439670ef44bbe9d19b8c2b6483f15012ac01828145c8d4"
 }

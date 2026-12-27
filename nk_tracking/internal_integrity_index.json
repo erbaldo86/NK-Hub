@@ -869,8 +869,8 @@
     "scripts/_internal/nk_hook_gate/post_tool_advisory.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "8f97dc2e56b38a445e3c49efd4813cc1a4e8c1b8db9c791afc6a652040791ed0",
-      "loc": 274
+      "sha256": "09af315e2fdb3d2b208cfbf1f1db2d26cbb69b9f6b908c6b24979548ae391c07",
+      "loc": 281
     },
     "scripts/_internal/nk_hook_gate/ps_quote_scanner.py": {
       "kind": "internal",
