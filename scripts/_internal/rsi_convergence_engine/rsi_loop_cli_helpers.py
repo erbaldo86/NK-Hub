@@ -245,6 +245,8 @@ def _advisory_ecosystem_check(root: Path, eff_prof: str) -> Tuple[bool, Dict[str
         *([] if not env_idx else [Path(env_idx)]),
         root / "ECOSYSTEM_INDEX.json",
         root.parent / "index" / "ECOSYSTEM_INDEX.json",
+        root.parent.parent / "index" / "ECOSYSTEM_INDEX.json",
+        root.parent.parent.parent / "index" / "ECOSYSTEM_INDEX.json",
     )
     for cand in cands:
         if cand.is_file():

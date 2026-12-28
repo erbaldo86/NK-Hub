@@ -3,10 +3,8 @@
   "files": {
     "__init__.py": "c9032bb4059fb59b65427ca93f8456e8fa572916ecd26ac86d1b58054d35216f",
     "conftest.py": "ff416a9b89cf75677b392d6b978fd6e814b8b0bce691e662d7b360e8121cc41a",
-    "evals/skill_golden_eval_set.json": "b266749bf3becb1421b6631a5ff0217bd6471b0b5e8faaf354b8fdfe82196093",
     "fakes/__init__.py": "b743681ec2972c37b23cb636ebb724557637637a606ff51e3b7e42b434119c49",
     "fakes/sovereign_fakes.py": "b4f6b7f7202d7777c608a699c91a64ebc25e8090b059a69675d29932a98193f2",
-    "fixtures/vibe_mission_eval_set.json": "e2088d91ba69feed42793aa581cfb3a3fced1e9a42a8301303720693bf75ca52",
     "stress/__init__.py": "b209d0c918b654ae47d84e09ce0957af4f106441e129cc06c40c02cad180c214",
     "stress/test_g1_2pc_stress.py": "36a51dddb503e86e116b0a44273e381bdc4751791593232cc3742c51a13a2211",
     "stress/test_g4_stress.py": "1676b6433ae9389b02242a80c9e739b5d96a83783c11d5aff8a1972084d4321d",
@@ -20,7 +18,7 @@
     "test_ast_guard_loc_shape_fast.py": "3f73e8eee09775c9d4debc365f00a67b546ea1235429a3c6bf285a4612b9d1f7",
     "test_ast_guard_sast_cov_fast.py": "e5a7d769cb1cc5a55da803ec90c450dd7fce6ef10da8d3bc38cc524bf9afc513",
     "test_ast_guard_sql_and_nested_assert_fast.py": "14c625e1f605d05fccd963b2a581690ddf49a2836d9a3c8ea211a3ee6f333951",
-    "test_blind_verifier_fast.py": "8ac37037c9cd7d669e469d854aeccba3553ff2d533a70293fd3e59903e382d7a",
+    "test_blind_verifier_fast.py": "e52d88ff5b599a60b319b741b7428e6bf4d549647e9e963b155651a298838cfb",
     "test_bootstrap_ops_cov_fast.py": "3d9d46ca1f146cb8998ff101ca7d979190e4489814bb7636c7117ea4ce94b02c",
     "test_builder_mutation_cov_fast.py": "bc49bd8937c1a73c7c772f8fb938964a0981dc590f9f78f2314af47815eb2751",
     "test_cleanup_dev_servers_cov_fast.py": "2f257e8d5b40c8fe33b752de184d6e0882076fa436841bda3faa8dcd25833c82",
@@ -31,6 +29,7 @@
     "test_dast_e2e_cli_cov_fast.py": "e3d0c7083a2e03e7a709514bc6ce04edb9e2a0ff50c19e95fc65aaae14f87723",
     "test_dast_holdout_fast.py": "577a22e6084a2b4fcafd9351ef10d79f2e601112b81ac35a4fd7fac0616b25bd",
     "test_dast_snapshot_holdout_cov_fast.py": "f853383a6cd938e7a02b8fc76b3f923b3f2621d77a5bc03ea707c3672c6b486c",
+    "test_ecosystem_governance_engines.py": "c05c43bd251db04a2f9c6d171a6346bfd3624a9e2fae3544d3feb63db98294d1",
     "test_fault_isolation_hub_fast.py": "ce859d9b8b2eecc525bb368bdc6c7a0d1428c3d4c78a505ae007f68534d3cc61",
     "test_g0_p0_fast.py": "21c81f3c8bf716e7848a5f9ec379015fba816c180a3331365a8edafcd059b365",
     "test_gt14_and_coexecutor_split_fast.py": "8d89fe296a068bf1e6bdc2d72f3c741d99ea80a967feff82cf52b8ae9c355e2a",
@@ -74,7 +73,7 @@
     "test_qbm_collectors_cov_fast.py": "1333a87c72e910cc656a49f5b5353e1191a18e7b95d8e948b732212d11e7eab6",
     "test_qbm_ratchet_cli_cov_fast.py": "f317180f9584664e004440f4529954cb894a5d54c89028be0b8b9fedb74e051d",
     "test_root_facades_doctor_boot_cov_fast.py": "3ee318e12b4c5163ea20518905e09bfd1fe48ae14c2eea708c2b5cabfbac91a3",
-    "test_root_queue_journal_cov_fast.py": "0556838f41bb58bb4beff034065c8efe966f9e71623cf80a97604ece1c01b85f",
+    "test_root_queue_journal_cov_fast.py": "bde1706950babac76d80fae44a3221259f7747dca6003e5e24b1d7e1ef2155f6",
     "test_root_verify_ast_rsi_cov_fast.py": "96adae0f9ebd279f43c242448f29f14156167dec2683c02152ff1c526a828533",
     "test_rsi_audits_cov_fast.py": "ea928d6ad0e77f1dd77a752b656afa2fccbdb38b83a8d31ca640b18e1dbce25e",
     "test_rsi_cli_panel_cov_fast.py": "6b41eb76226a77c7bc7202d2daf6122b573fc575f7c8944ef86bef138419d541",
@@ -92,6 +91,7 @@
     "test_tensor_rsi_fast.py": "c745f05a33507798eeee36211b47ba32ec6f753f7b944665865e6c6d5a605fc5",
     "test_transcript_evidence_cov_fast.py": "f78f0f3797d952e2acf9487486543847fc7c94491d677f9eb74e5e24de795a11",
     "test_triad_purity.py": "58d01ed53167cf7b177f7e56dab78497b3f77d0a620e398dbc15b06d15acaaa9",
+    "test_v10_2_security_and_gc_fixes.py": "0b7665d9fe805f008a7778d80237f06952874f34ced55c1c32c22a5a0351a698",
     "test_win32_2pc_canary_closure_cov_fast.py": "619d698994b89b64d28881c862c00f1966d935677a4c3f43ae0b1df43e0229f6",
     "test_win32_2pc_codeshape_canary_fast.py": "da6f10870c845cdf9a7213576e3e3687958480a3e5a79186e8ef4c1a471e9f2b",
     "test_win32_2pc_locks_fast.py": "321494f5d59ec5a23ccfc836ee259de085063057a1c2b64c0bb00a8958846727",
@@ -104,8 +104,10 @@
     "test_worker_fence_pid_scoping_fast.py": "7b106fac77f0fa60d37c6c118d50f72c1536498960e41ea001d87dea6db91c84",
     "test_worker_fence_ro_allowlist_fast.py": "32db76bc1b1e6292fb534a1da5f7587d687d740f6be643e6538e83538236d464",
     "test_worker_fence_ro_security_fast.py": "7956dbc604f5cad810b65c72446714f44988217ae34746c8017ab4f2997a9161",
+    "evals/skill_golden_eval_set.json": "b266749bf3becb1421b6631a5ff0217bd6471b0b5e8faaf354b8fdfe82196093",
+    "fixtures/vibe_mission_eval_set.json": "e2088d91ba69feed42793aa581cfb3a3fced1e9a42a8301303720693bf75ca52",
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "af35f16d30fc9b6427bb17cac5f2fab852e1e96923e409eb9e1bc6c13c276a09"
+  "combined_sha256": "7aa50fbfba2b141b1a35fb8d21147b33ab6a96fa712e70b11ed7cca4bbae57c4"
 }

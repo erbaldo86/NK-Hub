@@ -304,8 +304,8 @@
     "_internal/rsi_convergence_engine/report_payload_audits.py": "33102b71bd8ed6a84d121335966906837220de89bb2db1d0bf2224612756b1c6",
     "_internal/rsi_convergence_engine/report_sanitizers.py": "7c39734d9eb167ef6280acb1fcfff580cf9f3c35a07eb27d9feca16983692ef0",
     "_internal/rsi_convergence_engine/rsi_cli.py": "24210f680ed56ea38bdb2f6babb50ec619a39aaff22b6d582a80cddeead0b234",
-    "_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": "6d9edf1e9a8669d53187714f884c9e7fd05b0fb1fb19223ae202f78229c56b80",
-    "_internal/rsi_convergence_engine/rsi_profile_policy.py": "9843f8e05d31840ee4dfc5fe638c163cc07825bb520fe35edb5b8145852bf6de",
+    "_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py": "b192179c065512272ef5b7f349811171b9faadd16a64538a0e6700052d88d334",
+    "_internal/rsi_convergence_engine/rsi_profile_policy.py": "4f63d8c59a513098d815016d8189981c36ea0d201b4774ffff9e1d9e78249934",
     "_internal/rsi_convergence_engine/sast_ast_scanner.py": "27c142d0e197beb36f841e18edf5f65fc20a7f5c2939074c3f79683475a778cd",
     "_internal/rsi_convergence_engine/sast_scanner.py": "371c3b684573a30c1411858fe13f2c48cd6fd5e7e4b78d81eb0deda305f7fd65",
     "_internal/rsi_convergence_engine/vibe_check_runner.py": "c94e2bc0f692eee87c31ee3b070057bbe873687361cf699563572c85f92c00e4",
@@ -381,5 +381,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "b396957d626a2ae933abf26e2f266f46fe632897c40ea67475ac664b0013df79"
+  "combined_sha256": "7085a32f32b378af16e2a73e64787d9e26cdab793fd4e04df5c9078ae2736c97"
 }

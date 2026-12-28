@@ -111,6 +111,8 @@ def _lookup_ecosystem_index_profile(root: Path) -> Optional[str]:
         *([] if not env_idx else [Path(env_idx)]),
         root / "ECOSYSTEM_INDEX.json",
         root.parent / "index" / "ECOSYSTEM_INDEX.json",
+        root.parent.parent / "index" / "ECOSYSTEM_INDEX.json",
+        root.parent.parent.parent / "index" / "ECOSYSTEM_INDEX.json",
     ]
     norm_root = os.path.normcase(str(root.resolve()))
     for idx_path in candidates:
