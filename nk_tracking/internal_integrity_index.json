@@ -437,8 +437,8 @@
     "scripts/_internal/nk_common/code_shape.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "6b4cb9a4d869aa76018759f3a22fe62476b63505b177d161b60dd2b9e3d6fef6",
-      "loc": 499
+      "sha256": "16e39a2fbacc173e5fab27788e7e1881fb3a9032daae474983370345de0d8782",
+      "loc": 498
     },
     "scripts/_internal/nk_common/code_shape_metrics.py": {
       "kind": "internal",
@@ -563,7 +563,7 @@
     "scripts/_internal/nk_common/ledger_runtime.py": {
       "kind": "internal",
       "package": "nk_common",
-      "sha256": "5921f35829296a66dc545b19a782d59bb54896b44569d8a8f04d0b4ee557ac4f",
+      "sha256": "932e98ceb3b5664b1efe8ced063fe04a7752c6831d4dd078d2a6df2ccdd1efa5",
       "loc": 485
     },
     "scripts/_internal/nk_common/ls_url.py": {
@@ -833,7 +833,7 @@
     "scripts/_internal/nk_hook_gate/json_io.py": {
       "kind": "internal",
       "package": "nk_hook_gate",
-      "sha256": "d10758e2c2afd107ccd08bd2257a54c78f4e2876de50270fdc64657fa623f5b7",
+      "sha256": "64b3d6483ff513fb6fbe3dfbb0fe0ec05655b937f29f6333a4ddf2161c657bd1",
       "loc": 475
     },
     "scripts/_internal/nk_hook_gate/mcp_sovereign_helpers.py": {
@@ -1565,7 +1565,7 @@
     "scripts/_internal/rsi_convergence_engine/loop_and_cove.py": {
       "kind": "internal",
       "package": "rsi_convergence_engine",
-      "sha256": "2569a34ad054b97b834918e8b08a6e04fe52f0aabe5a443089ab78e652b0d924",
+      "sha256": "e3f9e618cf870ffcd23fda774e2f9d56a72bd07baaafd0c4d321a2192a78866a",
       "loc": 455
     },
     "scripts/_internal/rsi_convergence_engine/overlay_and_epistemic.py": {
@@ -1697,7 +1697,7 @@
     "scripts/_internal/tensor_rsi/materializer.py": {
       "kind": "internal",
       "package": "tensor_rsi",
-      "sha256": "4229c7bd5fe260437dab65e3aa05ec3e2af2342055e66a874ecb717cb5a3ab2c",
+      "sha256": "045c486949bd5c6d1741283f47b22a1f99270169220cfaf7d117f3c04ac2249d",
       "loc": 680
     },
     "scripts/_internal/tensor_rsi/materializer_gates.py": {
@@ -1799,7 +1799,7 @@
     "scripts/_internal/win32_2pc_engine/governance_auth.py": {
       "kind": "internal",
       "package": "win32_2pc_engine",
-      "sha256": "1aae3f0092dde920e0a4f98ecc2ea5186143d06db712d1d00630eaa22121140d",
+      "sha256": "02818d4c05046347bbfd459a641a28fbee55d51bc22864c1f8e28f38d63c598a",
       "loc": 336
     },
     "scripts/_internal/win32_2pc_engine/guards_ratchet.py": {

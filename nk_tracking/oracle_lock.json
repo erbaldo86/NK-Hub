@@ -90,7 +90,7 @@
     "test_tensor_rsi_cov_fast.py": "779706aa9cc3dc59104a5e87da278c87b892551e6410742806721d62e9b8dbc7",
     "test_tensor_rsi_fast.py": "c745f05a33507798eeee36211b47ba32ec6f753f7b944665865e6c6d5a605fc5",
     "test_transcript_evidence_cov_fast.py": "f78f0f3797d952e2acf9487486543847fc7c94491d677f9eb74e5e24de795a11",
-    "test_triad_purity.py": "77edb5ab61ab8fd0ccf1870deaf900d5ea1c55073217d0db33056f128a51adf2",
+    "test_triad_purity.py": "58d01ed53167cf7b177f7e56dab78497b3f77d0a620e398dbc15b06d15acaaa9",
     "test_win32_2pc_canary_closure_cov_fast.py": "619d698994b89b64d28881c862c00f1966d935677a4c3f43ae0b1df43e0229f6",
     "test_win32_2pc_codeshape_canary_fast.py": "da6f10870c845cdf9a7213576e3e3687958480a3e5a79186e8ef4c1a471e9f2b",
     "test_win32_2pc_locks_fast.py": "321494f5d59ec5a23ccfc836ee259de085063057a1c2b64c0bb00a8958846727",
@@ -106,5 +106,5 @@
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "1631f4a70f92814199d38388ebda08eab26e827b6c1e0c24a8cc02762241d594"
+  "combined_sha256": "ef5f479a24b15ae847ff13c60520bfeda71dcfed526b84c73f5ebb7671122c40"
 }

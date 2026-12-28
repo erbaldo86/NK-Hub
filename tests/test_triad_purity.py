@@ -58,27 +58,40 @@ def _scan_text(text: str, rel_path: str, is_py: bool) -> List[str]:
     return hits
 
 
-def test_nkhub_triad_purity_zero_hits() -> None:
-    hits: List[str] = []
+EXTRA_PURITY_FILES: Tuple[str, ...] = (
+    ".github/workflows/ci.yml",
+    "ruff.toml",
+    "README.md",
+    "README.it.md",
+)
+
+
+def _iter_purity_targets() -> List[Path]:
+    targets: List[Path] = []
     for base in ("scripts", ".agents", ".githooks"):
         for fp in sorted((HUB_ROOT / base).rglob("*")):
-            if (
-                not fp.is_file()
-                or "__pycache__" in fp.parts
-                or (
-                    fp.suffix.lower() not in (".py", ".md", ".json")
-                    and not (base == ".githooks" and fp.suffix == "")
-                )
-            ):
+            if not fp.is_file() or "__pycache__" in fp.parts:
                 continue
-            rel = fp.relative_to(HUB_ROOT).as_posix()
-            hits.extend(
-                _scan_text(
-                    fp.read_text(encoding="utf-8-sig", errors="replace"),
-                    rel,
-                    is_py=(fp.suffix.lower() == ".py"),
-                )
+            if fp.suffix.lower() in (".py", ".md", ".json") or (
+                base == ".githooks" and fp.suffix == ""
+            ):
+                targets.append(fp)
+    targets.extend(HUB_ROOT / rel for rel in EXTRA_PURITY_FILES)
+    targets.extend(fp for fp in sorted((HUB_ROOT / "nk_genome").rglob("*.md")) if fp.is_file())
+    return targets
+
+
+def test_nkhub_triad_purity_zero_hits() -> None:
+    hits: List[str] = []
+    for fp in _iter_purity_targets():
+        rel = fp.relative_to(HUB_ROOT).as_posix()
+        hits.extend(
+            _scan_text(
+                fp.read_text(encoding="utf-8-sig", errors="replace"),
+                rel,
+                is_py=(fp.suffix.lower() == ".py"),
             )
+        )
     assert hits == [], "NK_Hub Triad purity violations:\n" + "\n".join(hits[:40])
 
 
