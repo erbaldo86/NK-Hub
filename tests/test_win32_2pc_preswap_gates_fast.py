@@ -47,7 +47,9 @@ def _seed_repo(root: Path, *, external: bool, with_adr1: bool = True) -> str:
     base_doc.write_text("# Base\n", encoding="utf-8")
     if external:
         (root / "src_app").mkdir(parents=True, exist_ok=True)
-        (root / "nk_project.json").write_text('{"name": "demo_ext"}\n', encoding="utf-8")
+        (root / "nk_project.json").write_text(
+            '{"schema_version": 1, "name": "demo_ext"}\n', encoding="utf-8"
+        )
     if not with_adr1:
         return ""
     adr1 = _append_adr(
@@ -309,6 +311,9 @@ def test_external_app_attested_tier_c_calls_canary_once_and_detector(
     _seed_repo(ext_repo, external=True, with_adr1=False)
     hub_repo = tmp_path / "hub_det"
     _seed_repo(hub_repo, external=False, with_adr1=False)
+    (hub_repo / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
+    (hub_repo / "scripts").mkdir(parents=True, exist_ok=True)
+    (hub_repo / "scripts" / "tensor_rsi.py").write_text("", encoding="utf-8")
 
     df_bytes = b"FROM python:3.12-slim\n"
     stg_df = _stage_file(ext_repo, "Dockerfile", df_bytes)

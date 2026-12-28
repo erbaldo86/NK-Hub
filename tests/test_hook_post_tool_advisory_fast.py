@@ -168,7 +168,9 @@ def test_post_tool_advisory_clean_violating_multi_edit_and_external(tmp_path: Pa
 
     outside_dir = tmp_path / "other_root"
     outside_dir.mkdir(parents=True, exist_ok=True)
-    (outside_dir / "nk_project.json").write_text('{"name": "other"}\n', encoding="utf-8")
+    (outside_dir / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "other"}\n', encoding="utf-8"
+    )
     ext_advisory = post_tool_advisory.evaluate_post_tool_advisory(
         {"toolName": "edit_file", "toolInput": {"filePath": str(bad_py)}}, outside_dir
     )
@@ -188,7 +190,9 @@ def test_post_tool_advisory_app_repo_and_hub_profiles(tmp_path: Path) -> None:
 
     app_repo = tmp_path / "app_repo"
     (app_repo / "nk_project.json").parent.mkdir(parents=True, exist_ok=True)
-    (app_repo / "nk_project.json").write_text('{"name": "demo"}', encoding="utf-8")
+    (app_repo / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo"}', encoding="utf-8"
+    )
     app_router = app_repo / "src" / "router.py"
     app_router.parent.mkdir(parents=True, exist_ok=True)
     app_router.write_text(long_lines, encoding="utf-8")
@@ -202,7 +206,9 @@ def test_post_tool_advisory_app_repo_and_hub_profiles(tmp_path: Path) -> None:
     hub_like = tmp_path / "hub_like"
     for rel_d in (".agents/skills", "scripts", "nk_genome"):
         (hub_like / rel_d).mkdir(parents=True, exist_ok=True)
-    (hub_like / "nk_project.json").write_text('{"name": "hub"}', encoding="utf-8")
+    (hub_like / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "hub"}', encoding="utf-8"
+    )
     hub_router = hub_like / "src" / "router.py"
     hub_router.parent.mkdir(parents=True, exist_ok=True)
     hub_router.write_text(long_lines, encoding="utf-8")
@@ -281,7 +287,9 @@ def test_cli_dispatch_post_tool_use_routes_to_advisory(
 ) -> None:
     clean_py = tmp_path / "clean.py"
     bad_py = tmp_path / "bad.py"
-    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    (tmp_path / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo"}\n', encoding="utf-8"
+    )
     _write_clean_py(clean_py)
     _write_violating_py(bad_py)
     args = SimpleNamespace(
@@ -330,7 +338,9 @@ def test_hook_gate_subprocess_isolated_contracts(tmp_path: Path) -> None:
     hook_script = HUB_ROOT / "scripts" / "nk_hook_gate.py"
     clean_py = tmp_path / "ok.py"
     bad_py = tmp_path / "bad.py"
-    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    (tmp_path / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo"}\n', encoding="utf-8"
+    )
     _write_clean_py(clean_py)
     _write_violating_py(bad_py)
 
@@ -385,7 +395,9 @@ def test_hook_gate_subprocess_isolated_contracts(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_hook_gate_subprocess_isolated_zero_pydantic(tmp_path: Path) -> None:
     bad_py = tmp_path / "bad.py"
-    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    (tmp_path / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo"}\n', encoding="utf-8"
+    )
     _write_violating_py(bad_py)
     probe_code = (
         "import io, json, sys\n"
@@ -463,7 +475,9 @@ def test_post_tool_advisory_resolve_repo_root_staging_index_boundaries(
 
     staged_root_dir = tmp_path / ".staging" / "nested_app"
     staged_root_dir.mkdir(parents=True, exist_ok=True)
-    (staged_root_dir / "nk_project.json").write_text('{"name": "nested"}\n', encoding="utf-8")
+    (staged_root_dir / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "nested"}\n', encoding="utf-8"
+    )
     resolved_zero = post_tool_advisory._resolve_repo_root(
         Path(".staging/nested_app/mod.py"), fallback_root
     )
@@ -472,8 +486,12 @@ def test_post_tool_advisory_resolve_repo_root_staging_index_boundaries(
     repo_one = tmp_path / "repo_one"
     decoy_dir = repo_one / ".staging" / "decoy"
     decoy_dir.mkdir(parents=True, exist_ok=True)
-    (repo_one / "nk_project.json").write_text('{"name": "repo_one"}\n', encoding="utf-8")
-    (decoy_dir / "nk_project.json").write_text('{"name": "decoy"}\n', encoding="utf-8")
+    (repo_one / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "repo_one"}\n', encoding="utf-8"
+    )
+    (decoy_dir / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "decoy"}\n', encoding="utf-8"
+    )
     resolved_one = post_tool_advisory._resolve_repo_root(
         Path("repo_one/.staging/decoy/mod.py"), fallback_root
     )
@@ -499,7 +517,8 @@ def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
     # Legacy v1 arch_baseline.json alone is ignored (returns None -> raw violations).
     proj_fp = repo / "nk_project.json"
     proj_fp.write_text(
-        json.dumps({"code_shape": {"schema_version": "nk-code-shape-v3.1"}}), encoding="utf-8"
+        json.dumps({"schema_version": 1, "code_shape": {"schema_version": "nk-code-shape-v3.1"}}),
+        encoding="utf-8",
     )
     assert post_tool_advisory._load_baseline_dict(repo) is None
     payload = {"tool_name": "write_file", "tool_input": {"path": str(target)}}
@@ -531,10 +550,11 @@ def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
     proj_fp.write_text(
         json.dumps(
             {
+                "schema_version": 1,
                 "code_shape": {
                     "schema_version": "nk-code-shape-v3.1",
                     "baseline": "code_shape_baseline.json",
-                }
+                },
             }
         ),
         encoding="utf-8",
@@ -557,7 +577,12 @@ def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
         "nk_tracking/arch_baseline.json.",
     ):
         proj_fp.write_text(
-            json.dumps({"code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad}}),
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad},
+                }
+            ),
             encoding="utf-8",
         )
         assert post_tool_advisory._load_baseline_dict(repo) is None
@@ -573,10 +598,11 @@ def test_post_tool_advisory_custom_baseline_dual_v1_and_safety(
     proj_fp.write_text(
         json.dumps(
             {
+                "schema_version": 1,
                 "code_shape": {
                     "schema_version": "nk-code-shape-v3.1",
                     "baseline": "code_shape_baseline.json",
-                }
+                },
             }
         ),
         encoding="utf-8",
@@ -657,7 +683,9 @@ def test_post_tool_advisory_reparse_nested_marker_and_fallbacks(
     evil_link = repo / "evil_link"
     nested_app = evil_link / "sub"
     nested_app.mkdir(parents=True, exist_ok=True)
-    (nested_app / "nk_project.json").write_text('{"name": "nested"}\n', encoding="utf-8")
+    (nested_app / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "nested"}\n', encoding="utf-8"
+    )
     nested_bad = nested_app / "bad.py"
     _write_violating_py(nested_bad)
     monkeypatch.setattr(

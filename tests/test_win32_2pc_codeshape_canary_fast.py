@@ -258,7 +258,9 @@ def test_code_shape_preswap_staged_policy_corrupt_and_reparse(
 def test_code_shape_preswap_external_app_and_promote_integration(tmp_path: Path) -> None:
     app_repo = tmp_path / "ext_app"
     (app_repo / "src_app").mkdir(parents=True)
-    (app_repo / "nk_project.json").write_text('{"name": "demo_app"}\n', encoding="utf-8")
+    (app_repo / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo_app"}\n', encoding="utf-8"
+    )
     _write_policy_file(app_repo)
     _run_ratchet(
         app_repo,
@@ -367,7 +369,9 @@ def test_arch_baseline_tier_c_and_protected_hub_and_external(tmp_path: Path) -> 
 
     app_repo = tmp_path / "ext_arch_app"
     (app_repo / "src_app").mkdir(parents=True)
-    (app_repo / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
+    (app_repo / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "demo"}\n', encoding="utf-8"
+    )
     ext_cls = classify_staging_tier(app_repo, [_BASELINE_REL, "arch_baseline.json"])
     assert (ext_cls["repo_role"], ext_cls["effective_tier"]) == ("EXTERNAL_APP", "TIER_C")
     assert set(ext_cls["tier_c_paths"]) == {_BASELINE_REL, "arch_baseline.json"}
@@ -522,13 +526,16 @@ def test_code_shape_preswap_external_v31_without_policy_and_custom_baseline(
     # Legacy external app without v3.1 and without policy still no-ops.
     legacy_app = tmp_path / "legacy_ext"
     (legacy_app / "src_app").mkdir(parents=True)
-    (legacy_app / "nk_project.json").write_text('{"name": "legacy"}\n', encoding="utf-8")
+    (legacy_app / "nk_project.json").write_text(
+        '{"schema_version": 1, "name": "legacy"}\n', encoding="utf-8"
+    )
     _run_ratchet(legacy_app, [("src_app/router.py", _build_procedural_lines(460))])
 
     # v3.1 external app without code_shape_policy.json enforces using DEFAULT_POLICY.
     app = tmp_path / "v31_ext"
     (app / "src_app").mkdir(parents=True)
     proj_doc = {
+        "schema_version": 1,
         "name": "v31_ext",
         "code_shape": {
             "schema_version": "nk-code-shape-v3.1",
@@ -574,7 +581,11 @@ def test_code_shape_preswap_external_v31_without_policy_and_custom_baseline(
     (app / "nk_tracking" / "arch_baseline.json").write_text(
         json.dumps({"policy": "NK-DeepModule-v1", "files": bl_doc["files"]}), encoding="utf-8"
     )
-    proj_no_bl = {"name": "v31_ext", "code_shape": {"schema_version": "nk-code-shape-v3.1"}}
+    proj_no_bl = {
+        "schema_version": 1,
+        "name": "v31_ext",
+        "code_shape": {"schema_version": "nk-code-shape-v3.1"},
+    }
     with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
         _run_ratchet(
             app,
@@ -594,6 +605,7 @@ def test_code_shape_preswap_external_v31_without_policy_and_custom_baseline(
         "nk_tracking/.. /x.json",
     ):
         bad_proj = {
+            "schema_version": 1,
             "name": "v31_ext",
             "code_shape": {"schema_version": "nk-code-shape-v3.1", "baseline": bad_rel},
         }

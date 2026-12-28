@@ -103,23 +103,32 @@ def _is_strict_ancestor(candidate: Path, descendant: Path) -> bool:
     return any(os.path.normcase(str(parent)) == cand_key for parent in descendant.parents)
 
 
+def _realpath_if_safe_py(norm_target: Path) -> Optional[Path]:
+    if norm_target.suffix.lower() != ".py" or is_nk_proget_online_path(norm_target):
+        return None
+    try:
+        real_target = Path(os.path.realpath(str(norm_target)))
+    except OSError:
+        return None
+    if real_target.suffix.lower() != ".py" or is_nk_proget_online_path(real_target):
+        return None
+    return real_target
+
+
 def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path]:
     if "\x00" in raw_path:
         return None
     joined = Path(raw_path) if os.path.isabs(raw_path) else (project_root / raw_path)
     norm_target = Path(os.path.normpath(os.path.abspath(str(joined))))
-    if norm_target.suffix.lower() != ".py":
-        return None
-    if is_nk_proget_online_path(norm_target) or is_nk_proget_online_path(
-        Path(os.path.realpath(str(norm_target)))
-    ):
+    real_target = _realpath_if_safe_py(norm_target)
+    if real_target is None:
         return None
     norm_proj = Path(os.path.normpath(os.path.abspath(str(project_root))))
     repo_root = _resolve_repo_root(norm_target, norm_proj)
     stop_root = norm_proj if _is_strict_ancestor(norm_proj, repo_root) else repo_root
     if _has_reparse_in_chain(norm_target, stop_at=stop_root):
         return None
-    if not norm_target.is_file() or norm_target.stat().st_size > _MAX_FILE_BYTES:
+    if not real_target.is_file() or real_target.stat().st_size > _MAX_FILE_BYTES:
         return None
     return norm_target
 
@@ -192,7 +201,14 @@ def _evaluate_python_file(norm_target: Path, project_root: Path) -> Optional[Dic
         return None
     profile = contract.profile
     rel_path = _compute_rel_path(norm_target, repo_root)
-    raw_bytes = norm_target.read_bytes()
+    try:
+        real_target = Path(os.path.realpath(str(norm_target)))
+        real_repo = Path(os.path.realpath(str(repo_root)))
+    except OSError:
+        return None
+    if is_nk_proget_online_path(real_target) or is_nk_proget_online_path(real_repo):
+        return None
+    raw_bytes = real_target.read_bytes()
     policy = code_shape.load_code_shape_policy(workspace_root=repo_root)
     report = code_shape.evaluate_file_shape(
         rel_path, raw_bytes.decode("utf-8-sig"), policy=policy, profile=profile

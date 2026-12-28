@@ -659,7 +659,7 @@ def test_project_defaults_autodiscover_and_fail_closed(tmp_path: Path) -> None:
         bad_b = ("a\x00b", "./nk_tracking/arch_baseline.json", "nk_tracking/", "nk_tracking")
         bad_c = ("nk_tracking/missing.json", "nk_tracking/link_dir/escape.json")
         for bad_base in (*bad_a, *bad_b, *bad_c):
-            cfg = {"code_shape": {"profile": "bogus", "baseline": bad_base}}
+            cfg = {"schema_version": 1, "code_shape": {"profile": "bogus", "baseline": bad_base}}
             (app_dir / "nk_project.json").write_text(json.dumps(cfg), encoding="utf-8")
             assert cs._resolve_project_defaults(app_dir, None, None) == exp_fb
     finally:
@@ -670,7 +670,8 @@ def test_project_defaults_autodiscover_and_fail_closed(tmp_path: Path) -> None:
         raise OSError("lstat blocked")
 
     assert csm.validate_safe_rel_path(app_dir, "nk_tracking/arch_baseline.json", _raise_os) is None
-    (app_dir / "nk_project.json").write_text('{"code_shape": ["not-dict"]}', encoding="utf-8")
+    bad_cfg = '{"schema_version": 1, "code_shape": ["not-dict"]}'
+    (app_dir / "nk_project.json").write_text(bad_cfg, encoding="utf-8")
     assert cs._resolve_project_defaults(app_dir, None, None) == exp_fb
     esc, full = outside / "escape.json", "app-repo-fullstack"
     assert cs._resolve_project_defaults(app_dir, "app-repo", str(esc)) == (full, esc)

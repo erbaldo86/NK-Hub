@@ -1,6 +1,6 @@
 ---
 name: NK-Orchestrator
-description: Orchestratore L3, workflow on-demand, 2PC e CodeShape v3.1 (1.0.0-Generation).
+description: Orchestratore L3, workflow on-demand, 2PC e CodeShape v4.0 (1.0.0-Generation).
 version: "1.0.0-Generation"
 domain_id: "DOM-01"
 sector: "GOV_AND_ROUTING"
@@ -23,7 +23,7 @@ Applica `[RULE-PLAIN-IT]` (`<= 25` parole) e gestisci `/compact` con `PAUSED_COM
 * `[0]` Architect | `[1]` Builder | `[2]` Security | `[3]` Oracle | `[4]` Scribe | `!diretto`.
 * Onboarding (`avvia nk`, `nk hub`, `nkab`): esegui `python -S -B -u nk_session_bootstrap.py` (`< 300ms`) e mostra `[0]..[4]` (`L0-REFINE`).
 * Routing sui workflow: `/swarm` e `/teamwork` (utilizzabili liberamente su tutti i piani dell'ecosistema, inclusi `NK Core` e `projects/NK Progetti/*`, anche combinati), `/adr`, `/rsi`, `/validate`.
-* `NK-CodeShape-v3.1` e `ADR-2`: verifica `ruff`, `code_shape.py --check` (`scripts/_internal/nk_common/code_shape.py`), Role Bands e `pytest` NTFS. Impone `MAX_VALIDATE_ROUNDS = 3`, tag `IN_SCOPE`/`PRE_EXISTING_DEFERRED` ed escalation se oltre `2` override.
+* `NK-CodeShape-v4.0` e `ADR-2`: verifica `ruff`, `code_shape.py --check` (`scripts/_internal/nk_common/code_shape.py`), profili tri-profile e `pytest` NTFS. Impone `MAX_VALIDATE_ROUNDS = 3`, tag `IN_SCOPE`/`PRE_EXISTING_DEFERRED` ed escalation se oltre `2` override.
 1. Final Handoff: `--serialize`, `--handoff-verify`, `3` Lane (`DIRECT_RO`, `FAST_LOCAL`, `ORCHESTRATED`), [soglie](../../../nk_genome/configs/saturation_thresholds.json).
 2. Gate 6 (RSI Convergence): certificazione ibrida Layer-1 + panel, `adr_engine.py`, `rsi_loop.py`, `Q_v2 == 100.0`, `G_hard == 1`.
 ## `<rsi_micro_loop>`

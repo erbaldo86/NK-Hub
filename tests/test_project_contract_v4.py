@@ -148,6 +148,137 @@ def test_canary_preswap_rejects_huge_src_file_on_nk_board() -> None:
 
 
 @pytest.mark.fast
+def test_p1_1_staged_app_profile_cannot_bypass_floor3_or_floor4_cap() -> None:
+    huge_src = ("for _idx in range(1):\n    pass\n" + "VALUE = 1\n" * 800).encode("utf-8")
+    spoof_cfg = json.dumps(
+        {"schema_version": 2, "profile": "app-repo-fullstack", "governance_tier": "nk-app"}
+    ).encode("utf-8")
+    for repo_root, rel_py in (
+        (Path(r"C:\Antigravity\orchestration\NK Board"), "src/nk_board/huge.py"),
+        (Path(r"C:\Antigravity\control\NK Cabina"), "cabina_core/huge.py"),
+    ):
+        assert repo_root.is_dir()
+        staged = [
+            (repo_root / "nk_project.json", "nk_project.json", False, spoof_cfg),
+            (repo_root / rel_py, rel_py, False, huge_src),
+        ]
+        with pytest.raises(
+            TwoPhaseCommitError, match="CODE_SHAPE_RATCHET_REGRESSION.*CS-MAX-LINES"
+        ):
+            canary_preswap.run_code_shape_preswap_ratchet(repo_root, staged, ())
+
+
+@pytest.mark.fast
+def test_p1_2_corrupt_schema_version_preserves_index_and_fails_closed() -> None:
+    entries = _load_index_entries()
+    bad_payloads = (
+        {"schema_version": True, "profile": "app-repo-fullstack"},
+        {"schema_version": False, "profile": "control-plane"},
+        {"schema_version": 2.0, "profile": "app-repo-fullstack"},
+        {"schema_version": "2", "profile": "app-repo-fullstack"},
+        {"schema_version": 99, "profile": "app-repo-fullstack"},
+        {"profile": "app-repo-fullstack"},
+    )
+    for slug, rel_py in (
+        ("nk-board", "src/nk_board/ok.py"),
+        ("nk-cabina", "cabina_core/ok.py"),
+    ):
+        meta = entries[slug]
+        repo_root = Path(str(meta["abs_path"]))
+        assert repo_root.is_dir()
+        for bad_doc in bad_payloads:
+            c = npc.load_project_contract(repo_root, staged_project_data=bad_doc)
+            assert c.project_json_corrupt is True, (slug, bad_doc)
+            assert c.baseline_invalid is True, (slug, bad_doc)
+            assert c.floor == meta["floor"], (slug, bad_doc)
+            assert c.index_governance_tier == meta["governance_tier"], (slug, bad_doc)
+            assert c.governance_mode == meta["governance_mode"], (slug, bad_doc)
+            assert c.index_slug == slug, (slug, bad_doc)
+            staged = [
+                (
+                    repo_root / "nk_project.json",
+                    "nk_project.json",
+                    False,
+                    json.dumps(bad_doc).encode("utf-8"),
+                ),
+                (repo_root / rel_py, rel_py, False, b"VALUE = 1\n"),
+            ]
+            with pytest.raises(TwoPhaseCommitError, match="CODE_SHAPE_RATCHET_INVALID_JSON"):
+                canary_preswap.run_code_shape_preswap_ratchet(repo_root, staged, ())
+
+
+@pytest.mark.fast
+def test_p1_3_basename_spoof_outside_index_abs_path_rejected(tmp_path: Path) -> None:
+    for spoof_name in ("NK Board", "NK Core", "NK_Hub", "NK_Cabina"):
+        fake = tmp_path / "elsewhere" / spoof_name
+        fake.mkdir(parents=True)
+        c_bare = npc.load_project_contract(fake)
+        assert c_bare.governance_tier not in ("hub-sovereign", "nk-platform"), spoof_name
+        assert c_bare.repo_role != "HUB_SOVEREIGN", spoof_name
+        assert c_bare.index_slug is None, spoof_name
+
+        (fake / "nk_project.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "profile": "control-plane",
+                    "governance_tier": "nk-platform",
+                }
+            ),
+            encoding="utf-8",
+        )
+        c_json = npc.load_project_contract(fake)
+        assert c_json.governance_tier not in ("hub-sovereign", "nk-platform"), spoof_name
+        assert c_json.repo_role != "HUB_SOVEREIGN", spoof_name
+        assert c_json.index_slug is None, spoof_name
+
+
+@pytest.mark.fast
+def test_strict_schema_version_rejects_non_int_and_missing(tmp_path: Path) -> None:
+    for idx, bad_doc in enumerate(
+        (
+            {"schema_version": 2.0, "profile": "control-plane"},
+            {"schema_version": "2", "profile": "control-plane"},
+            {"schema_version": 99, "profile": "control-plane"},
+            {"schema_version": True, "profile": "control-plane"},
+            {"schema_version": False, "profile": "control-plane"},
+            {"schema_version": None, "profile": "control-plane"},
+            {"name": "no_sv", "profile": "control-plane"},
+        )
+    ):
+        d = tmp_path / f"bad_sv_{idx}"
+        d.mkdir()
+        (d / "nk_project.json").write_text(json.dumps(bad_doc), encoding="utf-8")
+        c = npc.load_project_contract(d)
+        assert c.project_json_corrupt is True, bad_doc
+        assert c.baseline_invalid is True, bad_doc
+        assert c.source == "nk_project.json:invalid-schema-version", bad_doc
+
+
+@pytest.mark.fast
+def test_post_tool_advisory_realpath_blocks_online_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _internal.nk_hook_gate import post_tool_advisory as pta
+
+    target = tmp_path / "safe_alias" / "secret.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("a = 1; b = 2\n", encoding="utf-8")
+    real_online = str(Path(r"C:\Antigravity\NK Proget\Online\secret.py"))
+    orig_realpath = pta.os.path.realpath
+
+    def _fake_realpath(p: object, **kwargs: object) -> str:
+        return real_online if Path(str(p)) == target else orig_realpath(str(p), **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pta.os.path, "realpath", _fake_realpath)
+        res = pta.evaluate_post_tool_advisory(
+            {"tool_name": "write_file", "tool_input": {"path": str(target)}}, tmp_path
+        )
+    assert res == {}
+
+
+@pytest.mark.fast
 def test_sarif_structured_properties_emitted(tmp_path: Path) -> None:
     (tmp_path / "scripts").mkdir()
     (tmp_path / "nk_genome").mkdir()

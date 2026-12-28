@@ -243,7 +243,7 @@ def test_code_shape_adapter_repo_root_anchor_and_baseline_keys(
     from _internal.ast_guard_validator import code_shape_adapter as csa
 
     ext_repo = tmp_path / "app/my_repo"
-    _write_json(ext_repo / "nk_project.json", {"name": "demo"})
+    _write_json(ext_repo / "nk_project.json", {"schema_version": 1, "name": "demo"})
     helper = ext_repo / "docs/helper.py"
     helper.parent.mkdir(parents=True)
     assert csa.classify_loc_target(str(helper), repo_root=ext_repo) == (None, "")
@@ -274,7 +274,7 @@ def test_code_shape_adapter_repo_root_anchor_and_baseline_keys(
     )
 
     app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
+    _write_json(app_root / "nk_project.json", {"schema_version": 1, "name": "demo"})
     _write_json(
         app_root / "nk_tracking/arch_baseline.json",
         {"files": {"backend/tests/test_api.py": {"lines": 700}}},
@@ -302,7 +302,7 @@ def test_check_script_max_loc_repo_root_anchor_and_relative_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ext_repo = tmp_path / "app/my_repo"
-    _write_json(ext_repo / "nk_project.json", {"name": "demo"})
+    _write_json(ext_repo / "nk_project.json", {"schema_version": 1, "name": "demo"})
     helper = ext_repo / "docs/helper.py"
     helper.parent.mkdir(parents=True)
     helper.write_text("x = 1\n", encoding="utf-8")
@@ -313,7 +313,7 @@ def test_check_script_max_loc_repo_root_anchor_and_relative_baseline(
     assert check_script_max_loc("x = 1\n" * 650, str(git_repo / "tools/x.py")) == []
 
     app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
+    _write_json(app_root / "nk_project.json", {"schema_version": 1, "name": "demo"})
     _write_json(
         app_root / "nk_tracking/arch_baseline.json",
         {"files": {"backend/tests/test_api.py": {"lines": 700}}},
@@ -329,7 +329,7 @@ def test_check_script_max_loc_repo_root_anchor_and_relative_baseline(
 
 @pytest.mark.fast
 def test_check_script_max_loc_app_repo_roles_and_declarative(tmp_path: Path) -> None:
-    _write_json(tmp_path / "nk_project.json", {"name": "demo_app"})
+    _write_json(tmp_path / "nk_project.json", {"schema_version": 1, "name": "demo_app"})
     _write_json(
         tmp_path / "nk_genome/configs/code_shape_policy.json",
         {
@@ -423,7 +423,7 @@ def test_check_script_max_loc_tests_profile_aware_and_structural(tmp_path: Path)
     assert len(check_script_max_loc("x = 1\n" * 811, str(cp_root / "tests/test_legacy.py"))) == 1
 
     app_root = tmp_path / "app_repo"
-    _write_json(app_root / "nk_project.json", {"name": "demo"})
+    _write_json(app_root / "nk_project.json", {"schema_version": 1, "name": "demo"})
     _write_json(
         app_root / "nk_genome/configs/code_shape_policy.json",
         {
@@ -509,6 +509,7 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
     _write_json(
         app_root / "nk_project.json",
         {
+            "schema_version": 1,
             "name": "demo",
             "code_shape": {
                 "profile": "app-repo",
@@ -547,7 +548,11 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
         for bad_entry in bad_entries:
             _write_json(
                 app_root / "nk_project.json",
-                {"name": "demo", "code_shape": {"profile": "app-repo", "baseline": bad_entry}},
+                {
+                    "schema_version": 1,
+                    "name": "demo",
+                    "code_shape": {"profile": "app-repo", "baseline": bad_entry},
+                },
             )
             assert (
                 csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py")
@@ -560,7 +565,11 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
     lane_root = tmp_path / "lane_overlay"
     _write_json(
         app_root / "nk_project.json",
-        {"name": "demo", "code_shape": {"baseline": "nk_tracking/code_shape_baseline.json"}},
+        {
+            "schema_version": 1,
+            "name": "demo",
+            "code_shape": {"baseline": "nk_tracking/code_shape_baseline.json"},
+        },
     )
     assert (
         csa._load_baseline_lines([lane_root, app_root], str(billing), "src_app/services/billing.py")

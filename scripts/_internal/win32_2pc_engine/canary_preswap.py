@@ -427,8 +427,12 @@ _CONTROL_PLANE_PY_ROOTS: frozenset[str] = frozenset(
 _APP_REPO_PY_ROOTS: frozenset[str] = frozenset({"src_app", "src", "app", "backend", "tests"})
 
 
-def _is_platform_contract(contract: ProjectContract) -> bool:
-    return contract.governance_tier == "nk-platform" or contract.index_governance_tier == 1
+def _is_platform_contract(c: ProjectContract) -> bool:
+    return (
+        c.governance_tier in ("hub-sovereign", "nk-platform")
+        or c.floor in (2, 3, 4)
+        or c.index_governance_tier == 1
+    )
 
 
 def _effective_cp_py_roots(contract: ProjectContract) -> frozenset[str]:
@@ -493,16 +497,11 @@ def _load_staged_or_disk_json(
     skip_disk: bool = False,
 ) -> Optional[Dict[str, Any]]:
     target_lower = rel_posix.lower()
-    staged_bytes = next(
-        (
-            bytes(entry[3])
-            for entry in to_promote
-            if _normalize_canary_rel(entry[1]) == target_lower
-        ),
-        None,
+    raw = next(
+        (bytes(e[3]) for e in to_promote if _normalize_canary_rel(e[1]) == target_lower), None
     )
-    if staged_bytes is not None:
-        return _parse_code_shape_json_dict(staged_bytes, rel_posix)
+    if raw is not None:
+        return _parse_code_shape_json_dict(raw, rel_posix)
     if skip_disk:
         return None
     disk_bytes = _read_repo_file_no_reparse(root, rel_posix)
@@ -573,9 +572,7 @@ def _resolve_codeshape_baseline_rel(nk_project: Optional[Dict[str, Any]]) -> str
 def _resolve_eff_ratchet_profile(
     contract: ProjectContract, is_platform: bool, has_policy: bool
 ) -> str:
-    if is_platform and contract.profile != "app-repo-fullstack":
-        return "control-plane"
-    if contract.source == "fallback:default" and has_policy:
+    if is_platform or (contract.source == "fallback:default" and has_policy):
         return "control-plane"
     return contract.profile
 
@@ -595,6 +592,9 @@ def _load_preswap_ratchet_config(
     contract = load_project_contract(
         resolved_root, reparse_fn=is_reparse_entry, staged_project_data=nk_project
     )
+    if contract.project_json_corrupt:
+        err = f"CODE_SHAPE_RATCHET_INVALID_JSON: {_NK_PROJECT_REL}: {contract.source}"
+        raise TwoPhaseCommitError(err)
     is_platform = _is_platform_contract(contract)
     eff_profile = _resolve_eff_ratchet_profile(contract, is_platform, raw_policy is not None)
     if contract.online_readonly or eff_profile == "generic":
@@ -605,31 +605,26 @@ def _load_preswap_ratchet_config(
     _assert_valid_policy_profiles(raw_policy)
     if contract.baseline_invalid:
         _resolve_codeshape_baseline_rel(nk_project)
-    baseline_rel = (
+    bl_rel = (
         _resolve_codeshape_baseline_rel(nk_project)
         if nk_project is not None
         else (contract.baseline_rel or _ARCH_BASELINE_REL)
     )
-    return raw_policy, contract, baseline_rel, eff_profile
+    return raw_policy, contract, bl_rel, eff_profile
 
 
 def _assert_valid_policy_profiles(raw_policy: Optional[Dict[str, Any]]) -> None:
-    if (
-        raw_policy is not None
-        and "profiles" in raw_policy
-        and not isinstance(raw_policy["profiles"], dict)
-    ):
-        raise TwoPhaseCommitError(
-            f"CODE_SHAPE_RATCHET_INVALID_JSON: {_CODE_SHAPE_POLICY_REL}: 'profiles' non valido."
-        )
+    if raw_policy is not None and "profiles" in raw_policy:
+        if not isinstance(raw_policy["profiles"], dict):
+            msg = f"CODE_SHAPE_RATCHET_INVALID_JSON: {_CODE_SHAPE_POLICY_REL}: 'profiles' invalid."
+            raise TwoPhaseCommitError(msg)
 
 
 def _validate_staged_policy_only(
     resolved_root: Path, to_promote: Sequence[Tuple[Any, ...]]
 ) -> None:
-    if any(
-        _normalize_canary_rel(entry[1]) == _CODE_SHAPE_POLICY_REL.lower() for entry in to_promote
-    ):
+    pol_low = _CODE_SHAPE_POLICY_REL.lower()
+    if any(_normalize_canary_rel(e[1]) == pol_low for e in to_promote):
         _assert_valid_policy_profiles(
             _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
         )
@@ -692,8 +687,9 @@ def run_code_shape_preswap_ratchet(
     """Applica il ratchet CodeShape Pre-Swap pure-stdlib sui file .py staged prima del commit."""
     resolved_root = Path(root).resolve()
     pre_contract = _pre_resolve_ratchet_contract(resolved_root, to_promote, validated_deletions)
+    pol_low = _CODE_SHAPE_POLICY_REL.lower()
     has_pol = (
-        any(_normalize_canary_rel(e[1]) == _CODE_SHAPE_POLICY_REL.lower() for e in to_promote)
+        any(_normalize_canary_rel(e[1]) == pol_low for e in to_promote)
         or (resolved_root / _CODE_SHAPE_POLICY_REL).is_file()
     )
     use_cp = (
@@ -701,7 +697,12 @@ def run_code_shape_preswap_ratchet(
         or _is_platform_contract(pre_contract)
         or (pre_contract.source == "fallback:default" and has_pol)
     )
-    allowed_roots = _effective_cp_py_roots(pre_contract) if use_cp else _APP_REPO_PY_ROOTS
+    cp_roots = _effective_cp_py_roots(pre_contract)
+    allowed_roots = (
+        (cp_roots | _APP_REPO_PY_ROOTS)
+        if pre_contract.project_json_corrupt
+        else (cp_roots if use_cp else _APP_REPO_PY_ROOTS)
+    )
     py_targets = _collect_staged_py_targets(to_promote, allowed_roots)
     if not py_targets:
         _validate_staged_policy_only(resolved_root, to_promote)

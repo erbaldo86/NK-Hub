@@ -257,17 +257,16 @@ def _entry_allowed_for_ext(ent: _EcosystemEntry, is_ext: bool) -> bool:
 
 
 def _entry_path_matches(ent: _EcosystemEntry, norm_real: str) -> bool:
-    if not ent.abs_path:
+    if not ent.abs_path or not os.path.isabs(ent.abs_path):
         return False
     try:
-        ent_real = os.path.normcase(os.path.realpath(ent.abs_path))
+        ent_real = os.path.normcase(os.path.normpath(os.path.realpath(ent.abs_path)))
     except OSError:
-        ent_real = os.path.normcase(ent.abs_path)
+        return False
     return ent_real == norm_real
 
 
 def _match_ecosystem_entry(
-    rp: Path,
     real_rp: Path,
     reparse_fn: Callable[[Path], bool],
     *,
@@ -275,46 +274,11 @@ def _match_ecosystem_entry(
     hub_root: Optional[Path] = None,
 ) -> Optional[_EcosystemEntry]:
     entries = _load_ecosystem_entries(hub_root, reparse_fn)
-    norm_real = os.path.normcase(str(real_rp))
+    norm_real = os.path.normcase(os.path.normpath(str(real_rp)))
     for ent in entries:
         if _entry_allowed_for_ext(ent, is_ext) and _entry_path_matches(ent, norm_real):
             return ent
-    cand_names = {real_rp.name.lower(), rp.name.lower()}
-    for ent in entries:
-        if not _entry_allowed_for_ext(ent, is_ext):
-            continue
-        names = {ent.slug.lower(), ent.display_name.lower(), ent.legacy_dir_name.lower()}
-        if cand_names & names:
-            return ent
     return None
-
-
-def _policy_cp_examples(base: Path, reparse_fn: Callable[[Path], bool]) -> set[str]:
-    pol_fp = base / POLICY_REL
-    if _has_reparse_in_chain(pol_fp, base, reparse_fn) or not pol_fp.is_file():
-        return set()
-    try:
-        doc = json.loads(pol_fp.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError, TypeError):
-        return set()
-    profiles = doc.get("profiles") if isinstance(doc, dict) else None
-    cp = profiles.get("control-plane", {}) if isinstance(profiles, Mapping) else {}
-    raw = cp.get("applies_to_examples") if isinstance(cp, Mapping) else None
-    return (
-        {str(item).strip().lower() for item in raw if str(item).strip()}
-        if isinstance(raw, list)
-        else set()
-    )
-
-
-def _load_cp_roster(hub_root: Optional[Path], reparse_fn: Callable[[Path], bool]) -> frozenset[str]:
-    names: set[str] = set()
-    for ent in _load_ecosystem_entries(hub_root, reparse_fn):
-        if _is_platform_entry(ent):
-            names.update({ent.slug.lower(), ent.display_name.lower(), ent.legacy_dir_name.lower()})
-    base = hub_root if hub_root is not None else _resolve_default_hub_root()
-    names.update(_policy_cp_examples(base, reparse_fn))
-    return frozenset(names)
 
 
 def _is_platform_entry(ent: Optional[_EcosystemEntry]) -> bool:
@@ -359,7 +323,6 @@ def _infer_non_roster_profile(real_rp: Path, is_ext: bool) -> tuple[str, str, st
 def _infer_marker_profile(
     rp: Path,
     real_rp: Path,
-    reparse_fn: Callable[[Path], bool],
     idx_ent: Optional[_EcosystemEntry],
 ) -> tuple[str, str, str]:
     is_ext = _is_explicit_ext_root(rp, real_rp)
@@ -370,8 +333,6 @@ def _infer_marker_profile(
         flr = idx_ent.floor
         src = f"ecosystem_index:floor-{flr}" if flr is not None else "ecosystem_index"
         return (prof, "nk-platform", src)
-    if not is_ext and real_rp.name.lower() in _load_cp_roster(None, reparse_fn):
-        return ("control-plane", "nk-platform", "marker:control-plane-roster")
     if idx_ent is not None and idx_ent.floor == 5:
         return (idx_ent.profile or "app-repo-fullstack", "nk-app", "ecosystem_index:floor-5")
     return _infer_non_roster_profile(real_rp, is_ext)
@@ -389,15 +350,12 @@ def _derive_tier_from_json(
     profile: str,
     rp: Path,
     real_rp: Path,
-    reparse_fn: Callable[[Path], bool],
     idx_ent: Optional[_EcosystemEntry],
 ) -> str:
     is_ext = _is_explicit_ext_root(rp, real_rp)
     if not is_ext and _has_hub_markers(real_rp, strict=True):
         return "hub-sovereign"
-    in_roster = not is_ext and (
-        _is_platform_entry(idx_ent) or real_rp.name.lower() in _load_cp_roster(None, reparse_fn)
-    )
+    in_roster = not is_ext and _is_platform_entry(idx_ent)
     raw_tier = _safe_str(data.get("governance_tier"))
     req_tier = raw_tier.lower() if raw_tier and raw_tier.lower() in VALID_GOVERNANCE_TIERS else None
     if req_tier in ("nk-app", "external"):
@@ -417,7 +375,6 @@ def _parse_baseline_field(cs_cfg: Mapping[str, Any]) -> tuple[Optional[str], boo
 
 def _infer_json_fallback_profile(
     real_rp: Path,
-    reparse_fn: Callable[[Path], bool],
     idx_ent: Optional[_EcosystemEntry],
     *,
     is_ext: bool = False,
@@ -425,8 +382,6 @@ def _infer_json_fallback_profile(
 ) -> str:
     if idx_ent is not None and idx_ent.profile is not None:
         return idx_ent.profile
-    if not is_ext and real_rp.name.lower() in _load_cp_roster(None, reparse_fn):
-        return "control-plane"
     if _has_generic_markers(real_rp):
         return "generic"
     if not is_ext and (real_rp / ".cabina_control_plane").is_file():
@@ -440,7 +395,6 @@ def _resolve_json_profile_and_tier(
     rp: Path,
     real_rp: Path,
     data: Mapping[str, Any],
-    reparse_fn: Callable[[Path], bool],
     idx_ent: Optional[_EcosystemEntry],
     sv: int,
 ) -> tuple[str, str, Optional[str]]:
@@ -455,37 +409,45 @@ def _resolve_json_profile_and_tier(
         cs_bad = "code_shape" in data and not isinstance(data.get("code_shape"), Mapping)
         bad_raw = raw_prof is not None or cs_bad
         profile = canon or _infer_json_fallback_profile(
-            real_rp, reparse_fn, idx_ent, is_ext=is_ext, raw_invalid=bad_raw
+            real_rp, idx_ent, is_ext=is_ext, raw_invalid=bad_raw
         )
-    tier = _derive_tier_from_json(data, profile, rp, real_rp, reparse_fn, idx_ent)
+    tier = _derive_tier_from_json(data, profile, rp, real_rp, idx_ent)
     return profile, tier, raw_prof
+
+
+def _invalid_schema_contract(
+    real_rp: Path, data: Mapping[str, Any], idx_ent: Optional[_EcosystemEntry]
+) -> ProjectContract:
+    return ProjectContract(
+        repo_root=real_rp,
+        name=_safe_str(data.get("name")) or real_rp.name,
+        schema_version=0,
+        profile="generic",
+        governance_tier="external",
+        online_readonly=False,
+        source="nk_project.json:invalid-schema-version",
+        has_project_json=True,
+        project_json_corrupt=True,
+        baseline_invalid=True,
+        floor=idx_ent.floor if idx_ent else None,
+        index_governance_tier=idx_ent.index_governance_tier if idx_ent else None,
+        governance_mode=idx_ent.governance_mode if idx_ent else None,
+        index_slug=idx_ent.slug if idx_ent else None,
+    )
 
 
 def _build_contract_from_json(
     rp: Path,
     real_rp: Path,
     data: Mapping[str, Any],
-    reparse_fn: Callable[[Path], bool],
     idx_ent: Optional[_EcosystemEntry],
 ) -> ProjectContract:
-    if isinstance(data.get("schema_version"), bool):
-        return ProjectContract(
-            repo_root=real_rp,
-            name=_safe_str(data.get("name")) or real_rp.name,
-            schema_version=0,
-            profile="generic",
-            governance_tier="external",
-            online_readonly=False,
-            source="nk_project.json:invalid-schema-version",
-            has_project_json=True,
-            project_json_corrupt=True,
-            baseline_invalid=True,
-        )
-    sv = CONTRACT_SCHEMA_V2 if data.get("schema_version") == CONTRACT_SCHEMA_V2 else 1
+    raw_sv = data.get("schema_version")
+    if type(raw_sv) is not int or raw_sv not in (1, 2):
+        return _invalid_schema_contract(real_rp, data, idx_ent)
+    sv = raw_sv
     cs_cfg = data.get("code_shape") if isinstance(data.get("code_shape"), Mapping) else {}
-    profile, tier, raw_prof = _resolve_json_profile_and_tier(
-        rp, real_rp, data, reparse_fn, idx_ent, sv
-    )
+    profile, tier, raw_prof = _resolve_json_profile_and_tier(rp, real_rp, data, idx_ent, sv)
     bl_rel, bl_bad = _parse_baseline_field(cs_cfg)
     gov_mode = _safe_str(data.get("governance_mode")) or (
         idx_ent.governance_mode if idx_ent else None
@@ -550,18 +512,18 @@ def load_project_contract(
     if has_rep or is_nk_proget_online_path(rp) or is_nk_proget_online_path(real_rp):
         return _readonly_contract(real_rp, "online_readonly")
     is_ext = _is_explicit_ext_root(rp, real_rp)
-    idx_ent = _match_ecosystem_entry(rp, real_rp, check_rep, is_ext=is_ext)
+    idx_ent = _match_ecosystem_entry(real_rp, check_rep, is_ext=is_ext)
     if idx_ent is not None and idx_ent.read_only:
         ro_src = f"ecosystem_index:readonly:{idx_ent.slug}"
         return _readonly_contract(real_rp, ro_src, idx_ent=idx_ent)
     if staged_project_data is not None:
-        return _build_contract_from_json(rp, real_rp, staged_project_data, check_rep, idx_ent)
+        return _build_contract_from_json(rp, real_rp, staged_project_data, idx_ent)
     data, has_json, corrupt, is_reparse_cfg = _read_project_json(real_rp, check_rep)
     if is_reparse_cfg:
         return _readonly_contract(real_rp, "nk_project.json:reparse", corrupt=True, idx_ent=idx_ent)
     if data is not None:
-        return _build_contract_from_json(rp, real_rp, data, check_rep, idx_ent)
-    profile, tier, src = _infer_marker_profile(rp, real_rp, check_rep, idx_ent)
+        return _build_contract_from_json(rp, real_rp, data, idx_ent)
+    profile, tier, src = _infer_marker_profile(rp, real_rp, idx_ent)
     return ProjectContract(
         repo_root=real_rp,
         name=real_rp.name,

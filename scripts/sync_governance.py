@@ -25,7 +25,14 @@ TEMPLATE_ORDER: tuple[str, ...] = (
     "profile_app_repo_fullstack.md",
     "profile_generic.md",
 )
-WORKFLOW_PARITY_FILES: tuple[str, ...] = ("adr.md", "rsi.md", "swarm.md", "teamwork.md")
+WORKFLOW_PARITY_FILES: tuple[str, ...] = (
+    "adr.md",
+    "nk_wave_dispatch.py",
+    "rsi.md",
+    "swarm.md",
+    "teamwork.md",
+    "validate.md",
+)
 _RULE_REL = Path("rules/code_shape_and_hygiene.md")
 _TEMPLATES_REL = Path("nk_genome/rules_templates")
 _TOOLKIT_REL = Path("index/plugins_catalog/nk-toolkit")
