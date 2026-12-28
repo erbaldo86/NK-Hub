@@ -10,7 +10,7 @@ standard: "ASD-STE100"
 
 ## 1. Identità, Problema e Visione `Generation-Native`
 
-`NK Hub` (`2.0.5-CodeShape-v3.1-Closure`, Core ABI `1.0.0-Generation`) governa un runtime multi-agente deterministico su NTFS `C:\Antigravity\` (`G:\` backup DR freddo).
+`NK Hub` (`2.0.5-CodeShape-v4.0-Closure`, Core ABI `1.0.0-Generation`) governa un runtime multi-agente deterministico su NTFS `C:\Antigravity\` (`G:\` backup DR freddo).
 I `2` profili (`generation`, `standard`) e `4` livelli (`TIER_A`, `TIER_B`, `TIER_C`, `TIER_REDLINE`) regolano `5` workflow (`/swarm`, `/teamwork`, `/adr`, `/rsi`, `/validate`).
 La `Pentad 4+1`, i `3` lock `SHA-256` (`+` EX-06 `gov-seal-v1`) e `DECISIONS.md` (`ADR-0001..ADR-0069`) separano spec, `.staging/lanes/` e audit read-only.
 Suite `Grid-7` Schema `5.0` (QBM attivo): `1.326` test (`0` failed); snapshot storico `v4.3` (`fe9bf9d`: `1.208/1.208`) e floor in [quality_baseline.json](../nk_tracking/quality_baseline.json).
@@ -36,7 +36,7 @@ Suite `Grid-7` Schema `5.0` (QBM attivo): `1.326` test (`0` failed); snapshot st
 * **R7:** `SE` un path temp non è espanso, `DEVE` bloccarlo (`[RULE-NO-LITERAL-ENV-PATH]`).
 * **R8:** `QUANDO` usa `Write-Lite Phase 1/2` o `Night-Shift`, `DEVE` invocare `nk_night_queue.py` (`TIER_C` stop).
 * **R9:** `DEVE` separare `/validate` (`nk_verify_engine.py`, `opengrep v2.2.0`) dai `3` writer.
-* **R10:** `DEVE` mantenere `0` cicli SCC cross-package su `317` moduli (`<= 750 L / 42 KB` `NK-CodeShape-v3.1`).
+* **R10:** `DEVE` mantenere `0` cicli SCC cross-package su `317` moduli (`<= 750 L / 42 KB` `NK-CodeShape-v4.0`).
 * **R11:** `DEVE` isolare `Online/` e `NK_Cabina v4` (MCP `nk-sovereign-mcp` ritirato per `ADR-0061`).
 * **R12:** `DEVE` validare `DECISIONS.md` (`ADR-0001..ADR-0069`) con catena `64-hex`.
 

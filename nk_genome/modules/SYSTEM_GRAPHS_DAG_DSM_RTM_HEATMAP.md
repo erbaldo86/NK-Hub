@@ -6,7 +6,7 @@
 I contratti `L0` risiedono in `scripts/schemas/` (`nk_ipc_contracts.py`, `test_grid_contracts.py`). Le fondazioni condivise vivono in `scripts/_internal/nk_common/`.
 La baseline Schema `5.0` (`80%/75%` diff-cov, `100%` pass) risiede in [quality_baseline.json](../../nk_tracking/quality_baseline.json).
 
-* **Envelope `NK-CodeShape-v3.1`:** `<= 750` righe `ruff(100)`, `<= 42` KB (soft `450` SLOC), `CogC <= 15`, `CC <= 10/15`, `Nest <= 4`, `Params <= 6/8`.
+* **Envelope `NK-CodeShape-v4.0`:** `<= 750` righe `ruff(100)`, `<= 42` KB (soft `450` SLOC), `CogC <= 15`, `CC <= 10/15`, `Nest <= 4`, `Params <= 6/8`.
 * **Inventario Reale:** `22` script top-level, `2` foglie `L0` (`23` indicizzati in [nk_registry_manifest.json](../nk_registry_manifest.json)) e `321` file in `internal_integrity_index.json`.
 * **Enforcement `ADR-0066/0067`:** `186/186` coppie ascendenti `_internal.*` bloccate via `forbid_layer_dep`.
 
@@ -37,7 +37,7 @@ flowchart TD
 | `HM-01` | Plugin `nk-gate` | `hooks.json` (`PreToolUse` `write-gate` + `PostToolUse` advisory), MCP disabilitato, `4/4` agenti Single-SSOT | Minimo overhead `-I -S` |
 | `HM-02` | Costituzione `.agents/` | `LeanCore v5.1`, `[RULE-PLAIN-IT]`, `[RULE-CODE-SHAPE]`, `6` skill, `4` agenti, `33` file extra sigillati | Coerenza SSOT |
 | `HM-03` | `nk_genome/` e `ADR` | `00_GENOME_INDEX.md <= 950` tok, `7` shard `<= 4.700` B, `DECISIONS.md` (`ADR-0001..0068`) | Lookup `O(1)` |
-| `HM-04` | `NK-CodeShape-v3.1` | `code_shape_policy.json`, `ruff_nk_v3.toml` (`py312`), `arch_baseline.json` ratchet, Role Bands `app-repo` | Zero golfing |
+| `HM-04` | `NK-CodeShape-v4.0` | `code_shape_policy.json`, `ruff_nk_v3.toml` (`py312`), `arch_baseline.json` ratchet, Role Bands `app-repo` | Zero golfing |
 | `HM-05` | DAG `4-Layer` | `23` pacchetti `_internal/`, `317` moduli produzione `# [ROLE]` + docstring + `__all__`, `0` SCC | Zero cicli |
 | `HM-06` | `nk_verify_engine` & `ADR-2` | `/validate` clean-room `SARIF 2.1.0`, `MAX_VALIDATE_ROUNDS = 3`, `IN_SCOPE` / `PRE_EXISTING_DEFERRED` | Anti-deriva |
 | `HM-07` | Test & Baseline `5.0` | `89` file `test_*.py` top-level, `pytest` diretto su NTFS locale, Diff-Coverage `80%/75%`, `pinned_subset` | Feedback rapido |
@@ -49,7 +49,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- | :--- |
 | `R-01` | Orchestrator-Direct | DOM-01 | Lettura e CLI | Instrada workflow, `2PC`, `ADR` e gate `ADR-2` |
 | `R-02` | NK-Specifier-Agent | DOM-02 | Staging no-CLI, no-MCP | Discovery, `Pentad 4+1`, Role Bands e `ADR` |
-| `R-03` | NK-Builder-Agent | DOM-03 | Staging no-MCP | Implementa codice `NK-CodeShape-v3.1` e test NTFS |
+| `R-03` | NK-Builder-Agent | DOM-03 | Staging no-MCP | Implementa codice `NK-CodeShape-v4.0` e test NTFS |
 | `R-04` | NK-RSI-Auditor | DOM-04 | RO no-MCP | Audit `/validate`, SAST, DAST, SBFL, `6` Gate |
 | `R-05` | NK-Scribe-Agent | DOM-05 | Staging no-MCP | Memoria `3-Tier`, `PATCH_NOTES`, Schema `5.0` e SSOT |
 | `R-06` | Built-In browser research image | Trasversale | Sandbox nativa | Delegati solo da `DOM-01` |

@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Facciate `DOM-01` (`ADR-0064..0068`)
 
-Il dominio `DOM-01` governa routing, `3-Lane`, `Dual-Track ADR`, bootstrap, `Win32 2PC`, `Tensor-RSI`, `worker-fence/v1` e `NK-CodeShape-v3.1`.
+Il dominio `DOM-01` governa routing, `3-Lane`, `Dual-Track ADR`, bootstrap, `Win32 2PC`, `Tensor-RSI`, `worker-fence/v1` e `NK-CodeShape-v4.0`.
 I `317` moduli produzione non-`__init__` (`23` pacchetti `_internal/`, `23` script indicizzati) seguono il DAG a `4` layer (`0` SCC). Ogni modulo rispetta `<= 750` righe `ruff(100)` e `<= 42` KB.
 
 | ID | Asset `DOM-01` | Layer / Tipo | Perimetro Reale |
@@ -24,7 +24,7 @@ I `317` moduli produzione non-`__init__` (`23` pacchetti `_internal/`, `23` scri
 `scripts/_internal/nk_common/catalog.py` espone `ONBOARDING_TRIGGERS` (`8` legacy, `8` Generation) e `ONBOARDING_ALIASES` (`nk hub`, `nk_hub`, `nkab`).
 Su NTFS locale `C:\Antigravity\`, `nvme_base_cache.py` (hardlink CoW `os.link`) e `PIDFileLock` prevengono contese I/O.
 
-## 3. Policy `NK-CodeShape-v3.1`, `3-Lane` e `Dual-Track ADR`
+## 3. Policy `NK-CodeShape-v4.0`, `3-Lane` e `Dual-Track ADR`
 
 1. **SSOT Shape:** [code_shape_policy.json](../configs/code_shape_policy.json), [ruff_nk_v3.toml](../configs/presets/ruff_nk_v3.toml) (`target-version = "py312"`) e [ruff.toml](../../ruff.toml) governano `control-plane` (`<= 750` righe / `<= 42` KB) e `app-repo`.
 2. **Pre-Swap 2PC Incondizionato:** `scripts/_internal/win32_2pc_engine/preswap_adr_gate.py` verifica catena `DECISIONS.md` e canary `TIER_C` anche senza attestazione broker (`ADR-0065`).

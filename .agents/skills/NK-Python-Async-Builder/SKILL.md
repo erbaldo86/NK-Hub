@@ -9,7 +9,7 @@ native_subagent: "NK-Builder-Agent"
 dashboard_node: "1"
 default_mode: "mode_b"
 read_only: false
-routing_keywords: ["backend python", "asincrono", "async", "sqlite", "endpoint", "tailwind", "nextjs", "next.js", "fullstack", "full-stack", "refactor", "estrai modulo", "forgia", "forge", "agent.md", "playbook", "skill_golden_eval_set.json"]
+routing_keywords: ["backend python", "asincrono", "async", "sqlite", "endpoint", "tailwind", "fullstack", "full-stack", "refactor", "estrai modulo", "forgia", "forge", "agent.md", "playbook", "skill_golden_eval_set.json"]
 priority_keywords: ["fastapi", "pydantic", "asyncio", "react", "typescript", "refactoring", "surgical refactor", "skill.md", "ste100"]
 cli_scripts: ["ast_guard_validator.py", "builder_mutation_gate.py", "platform_runner.py", "rsi_loop.py"]
 ---

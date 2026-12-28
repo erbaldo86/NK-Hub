@@ -1,5 +1,5 @@
 {
-  "schema_version": "nk-code-shape-v3.1",
+  "schema_version": "nk-code-shape-v4.0",
   "profile": "control-plane",
   "files": {
     "scripts/_internal/ast_guard_validator/__init__.py": {

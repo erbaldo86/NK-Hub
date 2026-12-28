@@ -3,7 +3,7 @@
 # [ROLE]: Deterministic RSI loop, check-gate, blind panel prepare/aggregate, and telemetry CLI.
 """
 CLI deterministica RSI Loop, Check-Gate, Prepare/Aggregate Blind Panel e Telemetria SHA-256.
-Modulo: scripts/rsi_loop.py (DOM-04, NK-CodeShape-v3.1).
+Modulo: scripts/rsi_loop.py (DOM-04, NK-CodeShape-v4.0).
 """
 
 from __future__ import annotations

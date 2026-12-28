@@ -4,14 +4,14 @@
 
 Il dominio `DOM-00` governa bootstrap zero-discovery su `C:\Antigravity\`, plugin `nk-gate`, hook `hooks.json` e regole (`1.0.0-Generation`, `ADR-0064..0068`).
 I path operativi risiedono in [00_GENOME_INDEX.md](../00_GENOME_INDEX.md), [DOM-00.json](../shards/DOM-00.json) e `../../.agents/plugins/nk-gate/`.
-La configurazione `LeanCore v5.1` consolida `4` agenti Single-SSOT, `2` profili (`generation`, `standard`), MCP disabilitato (`mcpServers: {}`) e `NK-CodeShape-v3.1`.
+La configurazione `LeanCore v5.1` consolida `4` agenti Single-SSOT, `2` profili (`generation`, `standard`), MCP disabilitato (`mcpServers: {}`) e `NK-CodeShape-v4.0`.
 
 | ID | Componente Reale | Percorso Canonico | Funzione Chiave |
 | :--- | :--- | :--- | :--- |
 | `B-01` | Bridge Root | `../../../.agents/AGENTS.md` | Instrada verso `NK_Hub` e rispecchia `nk_docs_and_setup/root_bridge_AGENTS.md` |
 | `B-02` | Manifest Root | `../../../.agents/plugins.json`, `../../../.agents/skills.json` | Montano `nk-gate` e il catalogo di `6` skill JIT |
 | `B-03` | Costituzione Hub | `../../.agents/AGENTS.md` | Regole `LeanCore v5.1`, `[RULE-PLAIN-IT]`, `[RULE-CODE-SHAPE]` e Schema `5.0` |
-| `B-04` | Regole Code Shape | `../../.agents/rules/code_shape_and_hygiene.md` | Standard `NK-CodeShape-v3.1` dual-profile (`control-plane` e `app-repo`) |
+| `B-04` | Regole Code Shape | `../../.agents/rules/code_shape_and_hygiene.md` | Standard `NK-CodeShape-v4.0` tri-profile (`control-plane`, `app-repo-fullstack`, `generic`) |
 | `B-05` | Regole Windows NTFS | `../../.agents/rules/win32_io_and_testing.md` | Regole I/O Windows, WAL retry e `pytest` diretto su NTFS locale |
 | `B-06` | Riferimento CLI | `../../.agents/rules/rsi_and_sovereign_cli.md` | Comandi verificati per `ADR`, `RSI`, `AppSec` e `nk_verify_engine.py` |
 | `B-07` | Agenti Single-SSOT | `../../.agents/plugins/nk-gate/agents/*.md` | `4/4` sub-agenti foglia senza duplicati e `mcp_config.json` disabilitato |

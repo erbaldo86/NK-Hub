@@ -2,13 +2,13 @@
 
 ## 1. Perimetro Integrita e Baseline Schema `5.0` (`DOM-06`)
 
-Il dominio `DOM-06` presidia sigilli EX-06, baseline Schema `5.0`, gate `NK-CodeShape-v3.1`, suite modulare per dominio e CI cross-OS (`ADR-0064..0068`).
+Il dominio `DOM-06` presidia sigilli EX-06, baseline Schema `5.0`, gate `NK-CodeShape-v4.0`, suite modulare per dominio e CI cross-OS (`ADR-0064..0068`).
 La baseline [quality_baseline.json](../../nk_tracking/quality_baseline.json) richiede `100%` pass, `0` SAST critici e Diff-Coverage `>= 80%` linea / `>= 75%` branch.
 
 | ID | Asset Reale (`NK_Hub`) | Percorso Canonico | Funzione Operativa |
 | :--- | :--- | :--- | :--- |
 | `G-01` | Baseline Ratchet SSOT | [quality_baseline.json](../../nk_tracking/quality_baseline.json) | Schema `5.0` (`hub_lean`, Diff-Coverage `80%/75%`, pass `100%`) |
-| `G-02` | Ratchet Strutturale | [arch_baseline.json](../../nk_tracking/arch_baseline.json) | `nk-code-shape-v3.1` (`control-plane`, blocca crescita oltre baseline o `750` righe) |
+| `G-02` | Ratchet Strutturale | [arch_baseline.json](../../nk_tracking/arch_baseline.json) | `nk-code-shape-v4.0` (`control-plane`, blocca crescita oltre baseline o `750` righe) |
 | `G-03` | `3` Sigilli SHA-256 + EX-06 | [oracle_lock.json](../../nk_tracking/oracle_lock.json), [oracle_lock_holdout.json](../../nk_tracking/oracle_lock_holdout.json), [governance_lock.json](../../nk_tracking/governance_lock.json) | `oracle_lock.json` `pinned_subset` su test P0/core; `governance_lock.json` (`33` extra file) |
 | `G-04` | Manifest Test & Suite | [test_grid_manifest.json](../configs/tensor_rsi/test_grid_manifest.json), `tests/test_*.py` | `89` file `test_*.py` top-level modulari per dominio (`<= 750` righe / `<= 42` KB) |
 | `G-05` | Eval Set e Holdout | `tests/evals/skill_golden_eval_set.json`, `nk_tracking/oracle_holdout/` | Verifica invarianti `6` skill, `tasks_tas_v2.json` e `tas_behavioral_v2.json` |

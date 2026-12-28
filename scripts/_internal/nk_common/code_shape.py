@@ -145,11 +145,15 @@ def _resolve_project_defaults(root: Path, cp: str | None, cb: str | None) -> tup
     return prof, (Path(cb) if cb else (base or def_bl))
 
 
+def _cfg_scan_dirs(root: Path, cfg: JsonMap) -> tuple[str, ...] | None:
+    rd = (raw if isinstance(raw := cfg.get("code_shape"), Mapping) else {}).get("scan_dirs")
+    ok = (v for x in rd if (v := _valid_rel_dir(root, x, True))) if isinstance(rd, list) else ()
+    return tuple(dict.fromkeys(ok)) or None
+
+
 def _cp_scan_dirs(root: Path, cfg: JsonMap) -> tuple[str, ...]:
-    cs = raw if isinstance(raw := cfg.get("code_shape"), Mapping) else {}
-    if isinstance(rd := cs.get("scan_dirs"), list):
-        if ov := dict.fromkeys(v for x in rd if (v := _valid_rel_dir(root, x, True))):
-            return tuple(ov)
+    if ov := _cfg_scan_dirs(root, cfg):
+        return ov
     found = [d for d in "scripts src mcp_app cabina_core tests".split() if _valid_rel_dir(root, d)]
     extra = ("cabina*.py", ".githooks/*.py", ".agents/workflows/*.py")
     pats = extra if "scripts" in found else ("build_*.py", *extra)
@@ -162,7 +166,7 @@ def _resolve_scan_dirs(root: Path, profile: str) -> tuple[str, ...]:
     prof, cfg = _cp(profile) or "control-plane", _read_json(root / "nk_project.json", root) or {}
     if prof == "generic":
         fd = [d for d in ("src", "cmd", "pkg", "internal", "tests") if _valid_rel_dir(root, d)]
-        return tuple(fd) if fd else ("src", "tests")
+        return _cfg_scan_dirs(root, cfg) or tuple(fd) or ("src", "tests")
     if prof != "app-repo-fullstack":
         return _cp_scan_dirs(root, cfg)
     fd = [be] if (be := _valid_rel_dir(root, cfg.get("backend_dir"))) else []

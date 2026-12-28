@@ -1,13 +1,13 @@
 ---
 title: "Genome Index O(1) Tier-0"
-version: "2.0.5-CodeShape-v3.1-Closure"
+version: "2.0.5-CodeShape-v4.0-Closure"
 tier: "Tier-0"
 standard: "ASD-STE100"
 ---
 
 # `00_GENOME_INDEX`: Router `O(1)` (`NK Hub` / `1.0.0-Generation`)
 
-Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0069`, `NK-CodeShape-v3.1`).
+Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0069`, `NK-CodeShape-v4.0`).
 
 ## 1. Mappa Genoma (`nk_genome/` & Root Indexes)
 
@@ -17,7 +17,7 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 | GN-01 | T1 | [idea_canvas.md](idea_canvas.md) | Visione e EARS | `<= 1.100` tok |
 | GN-02 | T1 | [concept_map.md](concept_map.md) | C4, `3-Lane`, `5` wf | `<= 1.100` tok |
 | GN-03 | T1 | [structural_tree.md](structural_tree.md) | `317` moduli, `Grid-7` | `<= 1.100` tok |
-| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | `NK-CodeShape-v3.1`, `ADR-0067` | `<= 1.100` tok |
+| GN-04 | T1 | [implementation_plan.md](implementation_plan.md) | `NK-CodeShape-v4.0`, `ADR-0067` | `<= 1.100` tok |
 | GN-05 | T1 | [repo_map.md](repo_map.md) | Snapshot AST | on-demand |
 | GN-06 | T0 | [nk_registry_manifest.json](nk_registry_manifest.json) | `6` skill, `23` script | `<= 800` tok |
 | GN-07 | T0 | [SKILL_INDEX.md](SKILL_INDEX.md) | Registro `DOM-01..05` | `<= 800` tok |
@@ -47,4 +47,4 @@ Caricamento progressivo `<= 950` tok su NTFS `C:\Antigravity\` (`ADR-0001..ADR-0
 
 1. Leggi `00_GENOME_INDEX.md` al Turno `0`.
 2. Consulta [MODULE_INDEX.md](../MODULE_INDEX.md) e [ADR_ACTIVE_INDEX.md](../ADR_ACTIVE_INDEX.md) per lookup `O(1)`.
-3. Interroga `_internal/` via `nk_registry_manifest.json` (`NK-CodeShape-v3.1`: `<= 750 L / 42 KB`).
+3. Interroga `_internal/` via `nk_registry_manifest.json` (`NK-CodeShape-v4.0`: `<= 750 L / 42 KB`).

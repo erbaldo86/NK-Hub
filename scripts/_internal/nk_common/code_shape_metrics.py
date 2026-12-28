@@ -1,5 +1,5 @@
 # [ROLE] Pure-stdlib AST complexity, SLOC, declarative, golfing, and hygiene metrics.
-"""Leaf AST metric calculators for NK-CodeShape-v3.1 (`-I -S` safe, zero third-party deps)."""
+"""Leaf AST metric calculators for NK-CodeShape-v4.0 (`-I -S` safe, zero third-party deps)."""
 
 from __future__ import annotations
 

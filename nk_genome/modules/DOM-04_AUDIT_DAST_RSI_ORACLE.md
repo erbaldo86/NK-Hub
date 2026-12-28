@@ -2,7 +2,7 @@
 
 ## 1. Perimetro e Consolidamento Auditor (`DOM-04`)
 
-Il dominio `DOM-04` esegue `/validate` (`nk_verify_engine.py`), SAST `L1..L3`, AppSec polyglot, `anti_goodhart_rules.py`, `--audit-golfing` (`ADR-0065`) e verifiche `NK-CodeShape-v3.1` (`ADR-0064..0068`).
+Il dominio `DOM-04` esegue `/validate` (`nk_verify_engine.py`), SAST `L1..L3`, AppSec polyglot, `anti_goodhart_rules.py`, `--audit-golfing` (`ADR-0065`) e verifiche `NK-CodeShape-v4.0` (`ADR-0064..0068`).
 Gestisce anche sandbox DAST, SBFL Ochiai, `blind_verifier_panel.py` e `Q_v2`.
 L'auditor nativo read-only (`NK-RSI-Auditor`) opera con `enable_write_tools: false`, `enable_mcp_tools: false` ed `enable_subagent_tools: false`.
 
@@ -10,7 +10,7 @@ L'auditor nativo read-only (`NK-RSI-Auditor`) opera con `enable_write_tools: fal
 | :--- | :--- | :--- | :--- |
 | `S-01` | `NK-Security-Auditor` | Skill (`[2]`, `L0 + L2`) | SAST, AppSec, DAST sandbox e `/validate` con [mode_sast_audit.md](../../.agents/skills/NK-Security-Auditor/references/mode_sast_audit.md) e [mode_validate_cleanroom.md](../../.agents/skills/NK-Security-Auditor/references/mode_validate_cleanroom.md) |
 | `S-02` | `NK-Oracle-Evaluator` | Skill (`[3]`, `L0`) | `6` Gate CRV, `3` lock SHA-256 e `/rsi` con [mode_oracle_gate.md](../../.agents/skills/NK-Oracle-Evaluator/references/mode_oracle_gate.md) |
-| `A-01` | `NK-RSI-Auditor` | Agente Nativo (`RO GT-14`) | Verificatore unificato SAST/DAST/SBFL, `NK-CodeShape-v3.1`, `6` Gate e `ADR-2` |
+| `A-01` | `NK-RSI-Auditor` | Agente Nativo (`RO GT-14`) | Verificatore unificato SAST/DAST/SBFL, `NK-CodeShape-v4.0`, `6` Gate e `ADR-2` |
 
 ## 2. Guardie Anti-Bias e `ADR-2` (`DOM-04`)
 

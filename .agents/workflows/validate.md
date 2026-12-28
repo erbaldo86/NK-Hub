@@ -38,7 +38,7 @@ Il validatore è neutrale rispetto al modello ed eredita il modello scelto dall'
 1. **Tetto massimo di round (`MAX_VALIDATE_ROUNDS = 3`):** Esegui `R1` (audit iniziale), `R2` (verifica fix) e `R3` (convergenza finale). Se dopo `R3` restano rilievi `CONFIRMED_EXEC` o `VERIFIED_STATIC` (`P0`/`P1`) o i rilievi oscillano su `2` round consecutivi, scatta `STOP_AND_ESCALATE` verso umano. E vietato avviare `R4+` in autonomia.
 2. **Tagging obbligatorio del perimetro (`IN_SCOPE` vs `PRE_EXISTING_DEFERRED`):** Prima di `fix_handoff.json`, marca ogni rilievo come `IN_SCOPE` o `PRE_EXISTING_DEFERRED`. Usa `IN_SCOPE` per difetti introdotti dal diff o in `allowed_files`. Usa `PRE_EXISTING_DEFERRED` per superfici preesistenti fuori perimetro, annotandole nel backlog senza patch. Se `dirty_files > 2 * len(allowed_files)`, attiva escalation umana immediata.
 3. **Gate CI pre-round obbligatorio (prima di `R2` e `R3`):**
-   * `ruff check --config ruff.toml` (`0` errori sui `.py` modificati, nessuna aggiunta a `per-file-ignores`) e `ruff format --check --line-length 100` sui file nuovi.
+   * `ruff check --config pyproject.toml` (`0` errori sui `.py` modificati, nessuna aggiunta a `per-file-ignores`) e `ruff format --check --line-length 100` sui file nuovi.
    * `code_shape.py --check` (`0` regressioni; divieto esplicito di `--allow-governance-override` su `arch_baseline.json` nel ciclo di fix senza `ADR` dedicato).
    * `nk_session_handoff.py --verify-registry --json` (`passed: true`).
    * `adr_engine.py --verify --check-invariants --json` (`passed: true`).

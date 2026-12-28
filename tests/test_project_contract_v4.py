@@ -327,7 +327,12 @@ def test_sync_governance_check_and_token_budget() -> None:
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     data = json.loads(proc.stdout)
-    assert data["ok"] is True and data["drifted"] == [] and data["workflow_drifted"] == []
+    assert (
+        data["ok"] is True
+        and data["drifted"] == []
+        and data["workflow_drifted"] == []
+        and data["agent_drifted"] == []
+    )
 
     for agents_dir in (HUB_ROOT / ".agents", ECO_ROOT / ".agents"):
         total_bytes = (agents_dir / "AGENTS.md").stat().st_size
@@ -357,3 +362,97 @@ def test_adr_engine_verify_ecosystem_default_root() -> None:
     assert out["passed"] is True
     exp = (ECO_ROOT / "index" / "DECISIONS.md").resolve()
     assert Path(out["parent_decisions"]).resolve() == exp
+
+
+@pytest.mark.fast
+def test_generic_scan_dirs_override_and_fallback(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "custom").mkdir()
+    (tmp_path / "tool.py").write_text("VALUE = 1\n", encoding="utf-8")
+    cfg_p = tmp_path / "nk_project.json"
+    cfg_p.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "profile": "generic",
+                "code_shape": {
+                    "scan_dirs": ["custom", "tool.py", "custom", "../escape", "missing_dir"]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cs._resolve_scan_dirs(tmp_path, "generic") == ("custom", "tool.py")
+    assert cs._cfg_scan_dirs(tmp_path, {"code_shape": {"scan_dirs": ["tool.py"]}}) == ("tool.py",)
+
+    for bad_dirs in ([], ["../escape", "missing_dir"], "not-a-list"):
+        cfg_p.write_text(
+            json.dumps(
+                {"schema_version": 2, "profile": "generic", "code_shape": {"scan_dirs": bad_dirs}}
+            ),
+            encoding="utf-8",
+        )
+        assert cs._resolve_scan_dirs(tmp_path, "generic") == ("src", "pkg")
+
+    cfg_p.unlink()
+    assert cs._resolve_scan_dirs(tmp_path, "generic") == ("src", "pkg")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    assert cs._resolve_scan_dirs(bare, "generic") == ("src", "tests")
+
+
+def _init_sync_fixture(
+    tmp_path: Path,
+    sg: object,
+) -> tuple[Path, Path, Path, Path, Path]:
+    hub = tmp_path / "hub"
+    tdir = hub / "nk_genome" / "rules_templates"
+    tdir.mkdir(parents=True)
+    for name in sg.TEMPLATE_ORDER:
+        (tdir / name).write_text(f"# {name}\n", encoding="utf-8", newline="\n")
+    src_agents = hub / ".agents" / "plugins" / "nk-gate" / "agents"
+    src_agents.mkdir(parents=True)
+    toolkit = tmp_path / "toolkit"
+    dst_agents = toolkit / "agents"
+    dst_agents.mkdir(parents=True)
+    for name in sg.AGENT_PARITY_FILES:
+        (src_agents / name).write_text(f"canonical {name}\n", encoding="utf-8", newline="\n")
+        (dst_agents / name).write_text(f"stale {name}\n", encoding="utf-8", newline="\n")
+    eco_agents = tmp_path / "eco_agents"
+    (eco_agents / "workflows").mkdir(parents=True)
+    (toolkit / "workflows").mkdir(parents=True)
+    for name in sg.WORKFLOW_PARITY_FILES:
+        (eco_agents / "workflows" / name).write_text(f"wf {name}\n", encoding="utf-8", newline="\n")
+        (toolkit / "workflows" / name).write_text(f"wf {name}\n", encoding="utf-8", newline="\n")
+    return hub, eco_agents, toolkit, src_agents, dst_agents
+
+
+@pytest.mark.fast
+def test_sync_governance_agent_parity_check_and_apply(tmp_path: Path) -> None:
+    import sync_governance as sg
+
+    hub, eco_agents, toolkit, src_agents, dst_agents = _init_sync_fixture(tmp_path, sg)
+    sg.sync_governance(hub, agents_root=eco_agents, toolkit_root=toolkit, apply=True)
+    res_check = sg.sync_governance(hub, agents_root=eco_agents, toolkit_root=toolkit, apply=False)
+    assert res_check["ok"] is True
+    assert res_check["agent_drifted"] == []
+    assert res_check["agent_updated"] == []
+
+    target_agent = dst_agents / sg.AGENT_PARITY_FILES[0]
+    target_agent.write_text("drifted\n", encoding="utf-8", newline="\n")
+    res_drift = sg.sync_governance(hub, agents_root=eco_agents, toolkit_root=toolkit, apply=False)
+    assert res_drift["ok"] is False
+    assert res_drift["agent_drifted"] == [sg.AGENT_PARITY_FILES[0]]
+
+    res_apply = sg.sync_governance(hub, agents_root=eco_agents, toolkit_root=toolkit, apply=True)
+    assert res_apply["ok"] is True
+    assert res_apply["agent_drifted"] == [sg.AGENT_PARITY_FILES[0]]
+    assert res_apply["agent_updated"] == [sg.AGENT_PARITY_FILES[0]]
+    assert target_agent.read_bytes() == (src_agents / sg.AGENT_PARITY_FILES[0]).read_bytes()
+
+    (src_agents / sg.AGENT_PARITY_FILES[1]).unlink()
+    res_missing = sg.sync_governance(hub, agents_root=eco_agents, toolkit_root=toolkit, apply=True)
+    assert res_missing["ok"] is False
+    assert sg.AGENT_PARITY_FILES[1] in res_missing["agent_drifted"]
+    assert sg.AGENT_PARITY_FILES[1] not in res_missing["agent_updated"]

@@ -33,6 +33,12 @@ WORKFLOW_PARITY_FILES: tuple[str, ...] = (
     "teamwork.md",
     "validate.md",
 )
+AGENT_PARITY_FILES: tuple[str, ...] = (
+    "NK-Builder-Agent.md",
+    "NK-RSI-Auditor.md",
+    "NK-Scribe-Agent.md",
+    "NK-Specifier-Agent.md",
+)
 _RULE_REL = Path("rules/code_shape_and_hygiene.md")
 _TEMPLATES_REL = Path("nk_genome/rules_templates")
 _TOOLKIT_REL = Path("index/plugins_catalog/nk-toolkit")
@@ -128,6 +134,36 @@ def _check_workflow_parity(
     return drifted
 
 
+def _sync_agent_parity(
+    hub_root: Path,
+    toolkit_root: Optional[Path],
+    *,
+    apply: bool,
+) -> tuple[list[str], list[str]]:
+    if toolkit_root is None:
+        return [], []
+    drifted: list[str] = []
+    updated: list[str] = []
+    for name in AGENT_PARITY_FILES:
+        src = hub_root / ".agents" / "plugins" / "nk-gate" / "agents" / name
+        dst = toolkit_root / "agents" / name
+        _assert_safe_target(dst)
+        if is_reparse_entry(src) or not src.is_file():
+            drifted.append(name)
+            continue
+        src_norm = _norm_lf(src.read_text(encoding="utf-8-sig"))
+        dst_norm = _norm_lf(dst.read_text(encoding="utf-8-sig")) if dst.is_file() else None
+        if dst_norm == src_norm:
+            continue
+        drifted.append(name)
+        if apply:
+            ok, err = atomic_write_text(dst, src_norm, reparse_check=is_reparse_entry)
+            if not ok:
+                raise OSError(f"Failed to write {dst}: {err}")
+            updated.append(name)
+    return drifted, updated
+
+
 def _sync_rule_targets(
     targets: Sequence[Path], rendered: str, *, apply: bool
 ) -> tuple[list[str], list[str]]:
@@ -164,15 +200,19 @@ def sync_governance(
     )
     drifted, updated = _sync_rule_targets(targets, rendered, apply=apply)
     wf_drifted = _check_workflow_parity(eff_agents, eff_toolkit)
+    agent_drifted, agent_updated = _sync_agent_parity(hub, eff_toolkit, apply=apply)
     rules_ok = len(updated) == len(drifted) if apply else not drifted
+    agents_ok = len(agent_updated) == len(agent_drifted) if apply else not agent_drifted
     return {
-        "ok": rules_ok and not wf_drifted,
+        "ok": rules_ok and not wf_drifted and agents_ok,
         "mode": "apply" if apply else "check",
         "source_sha256": sha,
         "targets": [str(p) for p in targets],
         "drifted": drifted,
         "updated": updated,
         "workflow_drifted": wf_drifted,
+        "agent_drifted": agent_drifted,
+        "agent_updated": agent_updated,
     }
 
 
@@ -199,6 +239,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 __all__ = [
+    "AGENT_PARITY_FILES",
     "TEMPLATE_ORDER",
     "WORKFLOW_PARITY_FILES",
     "main",

@@ -72,7 +72,7 @@
     "test_nk_verify_sarif_scoping_fast.py": "ac5e70c482da62b5d8dad048b3ccb9ad223be656cd877e673c5e746191983a44",
     "test_platform_runner_fast.py": "474c111c8dd56622756632f10ca65c4b139a709bde09dbb72d81eea402461db0",
     "test_pre_commit_gate_fast.py": "5d93db2bd7096ec46e1f8a80959eee186bf248ded0afa00a9a0209b7dd06d85a",
-    "test_project_contract_v4.py": "8634f369d5f2123056e355cd5ac3d761d8810c5241e90ff7c1de43c3ab8d828c",
+    "test_project_contract_v4.py": "6fa52a4c581f52d7f2803a16b37f651449151210b03e731af017a15e300c35f8",
     "test_qbm_collectors_cov_fast.py": "1333a87c72e910cc656a49f5b5353e1191a18e7b95d8e948b732212d11e7eab6",
     "test_qbm_ratchet_cli_cov_fast.py": "f317180f9584664e004440f4529954cb894a5d54c89028be0b8b9fedb74e051d",
     "test_root_facades_doctor_boot_cov_fast.py": "3ee318e12b4c5163ea20518905e09bfd1fe48ae14c2eea708c2b5cabfbac91a3",
@@ -110,5 +110,5 @@
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "ce6099a796e60e8d5c859ab8f6641f0d9be1c00ee8339d83acd8db27c78ca10c"
+  "combined_sha256": "76aac6283990d28e764fddf878359c0b1758c7271a54da73e0bf066b7101ba68"
 }

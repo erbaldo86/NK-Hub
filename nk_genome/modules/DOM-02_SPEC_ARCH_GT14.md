@@ -8,10 +8,10 @@ Il catalogo consolidato usa `6` skill canoniche, `5` nodi `[0]..[4]` e `4` agent
 
 | ID | Asset `DOM-02` | Tipo | Perimetro `1.0.0-Generation` |
 | :--- | :--- | :--- | :--- |
-| `S-01` | `NK-System-Architect` | Skill (`[0]`) | `SCAMPER`, `Pentad 4+1`, UX/UI `8px/HSL`, OpenAPI `3.0`, Role Bands `NK-CodeShape-v3.1` e `/adr` |
+| `S-01` | `NK-System-Architect` | Skill (`[0]`) | `SCAMPER`, `Pentad 4+1`, UX/UI `8px/HSL`, OpenAPI `3.0`, Role Bands `NK-CodeShape-v4.0` e `/adr` |
 | `S-02` | `NK-Specifier-Agent` | Agente Writer | Confina scritture a `nk_genome/` e `reports_and_briefs/` (zero `run_command`, zero MCP) |
 
-## 2. Enforcement `GT-14`, `CRIT-01` e `NK-CodeShape-v3.1`
+## 2. Enforcement `GT-14`, `CRIT-01` e `NK-CodeShape-v4.0`
 
 1. **Audit Read-Only (`GT-14`):** `NK-RSI-Auditor` (`DOM-04`) valida contratti `L0`, bundle `gt14_evidence_pack.json` e `DECISIONS.md` via `read_file` e `send_message`.
 2. **Chiusura `CRIT-01`:** tutti i `4` agenti foglia mantengono `enable_mcp_tools: false` e `enable_subagent_tools: false`.
