@@ -58,7 +58,7 @@ jobs:
 
       - name: CodeShape & Ruff Gate
         run: |
-          ruff check --config ruff.toml scripts tests
+          ruff check --config ruff.toml scripts tests .githooks .agents/workflows
           python -B -u scripts/_internal/nk_common/code_shape.py --check
 
       - name: ADR Invariants, AST Guard & Pinned Locks

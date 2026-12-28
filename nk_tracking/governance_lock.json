@@ -30,7 +30,7 @@
     "../.agents/workflows/swarm.md": "28c9841537e48f24456734397d618dc631ce1324aaedaa781de0af687df01e35",
     "../.agents/workflows/teamwork.md": "15045e2cb4a9da763e3c14067c782e8c9798bdd063a530deff6e16a0749a0240",
     "../.agents/workflows/validate.md": "78d5f9d44bf0e501a7b157cf3cffb243a91b155947e692e4f51d564d3b3029d1",
-    "../.github/workflows/ci.yml": "9dc0813f42415b9ab6ec0436f2ff2c01851d2fbaa54a5027268734fa737b6d5d",
+    "../.github/workflows/ci.yml": "56e2b73f35d8c801dea41140b221ac2b75cc6add3da8e43b2b273fa09bb27358",
     "../nk_genome/configs/code_shape_policy.json": "4bd0c415ebef4396527b54fe1bc8d8e49b07808226c63c63175feaea6bfe0d7d",
     "../nk_genome/configs/presets/ruff_nk_v3.toml": "fd206a028601a33109d20e79a08bde9acbfe12e69005b2d777dac5e1fe8a324a",
     "../pytest.ini": "0c8cd57afd5b3fd2501e486d63e875d57a23b17971a49936c9246932a1d309f5",
@@ -379,5 +379,5 @@
     "tensor_rsi.py": "24e837765ef4c685e4da5506d526436b852661a8b06da681b92806ff8a059fc5",
     "win32_2pc_engine.py": "59a21ef9be700e659091a374ebbd6c1d247de4d781195b638c91652fa855f339"
   },
-  "combined_sha256": "065ad958b963884cf92aace1c7b326248200ac6485c1b6174f700289e19eb5d0"
+  "combined_sha256": "e9b083820a995a28359b370651511110ad21528911b8fb8fd41212bc7247e0c5"
 }

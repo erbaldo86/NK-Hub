@@ -56,6 +56,7 @@
     "test_kernel_pbt_invariants_fast.py": "6ff8bf07efb952f28033c799924e79843af74f61290fae58fe0513ae054b0584",
     "test_leaf_bootstrap_fence_fast.py": "a7f293b622353d3f0e74d540f1e86d55b49b6e540df5ca40d93f6eef9783441d",
     "test_leaf_crypto_gates_sast_fast.py": "9690ac19b1bdd8fcf9224daf771be9833b5aaf68074ba1990e311b8f7b358e9f",
+    "test_legacy_scc_ratchet_fast.py": "e829dca5b56a6c0bfc9d82caa32a7ea30574ffa359da2f9e9e4560918bf9cf61",
     "test_mapper_platform_misc_cov_fast.py": "931f8fd9802ff9724d49035e6aafce8a175159fbd8ff79e802b7ac6ccc8c5cdc",
     "test_night_queue_fast.py": "cda20091b825d89709394455f84629e8db03e0332eccbfd7c14f2e294419f624",
     "test_night_queue_memory_cov_fast.py": "2dc5b70ead8d4dda1604d1339a07be41d9086fc9b67a7c0af500454dedeb71f8",
@@ -106,5 +107,5 @@
     "vectors/hook_write_gate_cases.json": "cc89b78ba39f2986de7be5a1e506a9c442c2974a9adbd471771590e5ea43de59",
     "vectors/intent_cases.json": "8bf5f8f103b022e602c0e0233578251b1d1be5d9d97f04f8a443237c67c093a9"
   },
-  "combined_sha256": "ef5f479a24b15ae847ff13c60520bfeda71dcfed526b84c73f5ebb7671122c40"
+  "combined_sha256": "af35f16d30fc9b6427bb17cac5f2fab852e1e96923e409eb9e1bc6c13c276a09"
 }
