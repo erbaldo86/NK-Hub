@@ -53,7 +53,13 @@ def expand_temp_env_vars(raw_path: str) -> str:
         return raw_path
     temp_val = os.environ.get("TEMP", "").strip() or tempfile.gettempdir()
     tmp_val = os.environ.get("TMP", "").strip() or temp_val
-    local_val = os.environ.get("LOCALAPPDATA", "").strip()
+    local_val = ""
+    try:
+        from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+        local_val = str(resolve_local_appdata_dir())
+    except (ImportError, OSError):
+        local_val = os.environ.get("LOCALAPPDATA", "").strip()
     if not local_val and temp_val.replace("\\", "/").rstrip("/").lower().endswith(
         "/appdata/local/temp"
     ):
@@ -208,9 +214,14 @@ def is_protected_temp_runtime_dir(cand_c: Path, raw_parts: tuple[str, ...]) -> b
 
 def _lookup_home_or_la(key: str) -> str:
     if key == "LOCALAPPDATA":
-        return os.environ.get("LOCALAPPDATA") or str(
-            Path(os.path.expanduser("~")) / "AppData" / "Local"
-        )
+        try:
+            from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+            return str(resolve_local_appdata_dir())
+        except (ImportError, OSError):
+            return os.environ.get("LOCALAPPDATA") or str(
+                Path(os.path.expanduser("~")) / "AppData" / "Local"
+            )
     return os.environ.get("USERPROFILE") or os.environ.get("HOME") or os.path.expanduser("~")
 
 

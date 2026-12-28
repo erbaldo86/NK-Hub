@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 
 _ORIG_SHUTIL_WHICH = shutil.which
 _OPENGREP_INSTALL_HINT = (
@@ -89,8 +90,10 @@ def _resolve_opengrep_bin(which_fn: Any = None) -> Optional[str]:
     if eff_which is not _ORIG_SHUTIL_WHICH:
         return None
     candidates: List[Path] = []
-    if local_app := os.environ.get("LOCALAPPDATA", "").strip():
-        candidates.append(Path(local_app) / "Programs" / "opengrep" / "opengrep.exe")
+    try:
+        candidates.append(resolve_local_appdata_dir() / "Programs" / "opengrep" / "opengrep.exe")
+    except OSError:
+        pass
     candidates.append(Path.home() / "AppData" / "Local" / "Programs" / "opengrep" / "opengrep.exe")
     for cand in candidates:
         if _is_safe_bin_entry(cand):

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from _internal.nk_common.commit_train_store import read_commit_train_head, set_commit_train_seqlock
+from _internal.nk_common.governance_seal import resolve_temp_only_env_override
 from _internal.nk_common.io import canonical_json_bytes, is_reparse_entry, is_valid_sha256_hex
 from _internal.nk_common.nvme_base_cache import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import FailClosedNamedMutex, resolve_local_appdata_dir
@@ -53,10 +54,10 @@ _HMAC_KEY_MUTEX_NAME = "Local\\NK_JournalV3HmacKey"
 
 def resolve_journal_hmac_key_path() -> Path:
     """Risolve il percorso della chiave HMAC esterna del JournalV3 fuori dal repo."""
-    env_p = os.environ.get("NK_JOURNAL_V3_HMAC_KEY_PATH", "").strip()
+    env_p = resolve_temp_only_env_override("NK_JOURNAL_V3_HMAC_KEY_PATH")
     cand = (
-        Path(env_p).expanduser()
-        if env_p
+        env_p
+        if env_p is not None
         else (resolve_local_appdata_dir() / "nk_hub" / "journal_v3_hmac.key")
     )
     if cand.is_symlink() or is_reparse_entry(cand) or is_reparse_entry(cand.parent):
@@ -103,7 +104,7 @@ def _ensure_and_read_journal_hmac_key() -> bytes:
 
 def _sign_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
     key_bytes = _ensure_and_read_journal_hmac_key()
-    unsigned = {k: v for k, v in manifest.items() if k != "hmac_sha256"}
+    unsigned = {k: v for k, v in manifest.items() if k not in ("hmac_sha256", "snapshot_hmac")}
     manifest["hmac_sha256"] = hmac.new(
         key_bytes, canonical_json_bytes(unsigned, exc_cls=TwoPhaseCommitError), hashlib.sha256
     ).hexdigest()
@@ -118,7 +119,8 @@ def _verify_manifest_hmac(manifest: Dict[str, Any]) -> None:
     expected = hmac.new(
         key_bytes,
         canonical_json_bytes(
-            {k: v for k, v in manifest.items() if k != "hmac_sha256"}, exc_cls=TwoPhaseCommitError
+            {k: v for k, v in manifest.items() if k not in ("hmac_sha256", "snapshot_hmac")},
+            exc_cls=TwoPhaseCommitError,
         ),
         hashlib.sha256,
     ).hexdigest()

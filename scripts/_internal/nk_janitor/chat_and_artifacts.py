@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry
 from _internal.nk_common.ls_url import build_loopback_ls_base_url
+from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.paths import is_nk_proget_online_path
 
 from .quarantine_and_gc import _has_ntfs_ads, _is_protected_archive_path
@@ -283,8 +284,7 @@ def _resolve_archived_cache_path(
     if local_appdata_root is not None:
         return Path(local_appdata_root) / "janitor_archived_cache.json"
     if ag_dir is None:
-        la = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        return la / "nk_hub" / "janitor_archived_cache.json"
+        return resolve_local_appdata_dir() / "nk_hub" / "janitor_archived_cache.json"
     return eff_ag / ".janitor_archived_cache.json"
 
 

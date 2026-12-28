@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import math
 import os
@@ -17,6 +18,7 @@ from _internal.nk_session_bootstrap.temp_gc_diag import has_only_empty_or_sentin
 __all__ = (
     "_ACTIVE_DIR_MIN_TTL_HOURS",
     "_ACTIVE_PROTECTED_TEMP_DIRS",
+    "_GC_POLICY_PATH",
     "_HOOKS_BROWSER_TTL_SEC",
     "_HOOKS_GC_KEEP_PREFIXES",
     "_HOOKS_LONG_TTL_SEC",
@@ -25,6 +27,7 @@ __all__ = (
     "_PERIODIC_TEMP_GC_BACKOFF",
     "_PERIODIC_TEMP_GC_INTERVAL_SEC",
     "_PERIODIC_TEMP_GC_STAMP",
+    "_PROTECTED_TEMP_DIR_PREFIXES",
     "_SORTED_ORPHAN_PREFIXES",
     "_TEMP_PREFIX_REPORTS",
     "_UUID_TAIL_RE",
@@ -39,7 +42,9 @@ __all__ = (
     "_extract_nonneg_int",
     "_filter_remaining_top_queues",
     "_is_dir_eligible_for_gc",
+    "_is_matching_flat_orphan",
     "_is_orphan_wal_file_safe_to_gc",
+    "_load_temp_gc_policy",
     "_mark_trunc",
     "_read_periodic_stamp_data",
     "_read_periodic_stamp_elapsed",
@@ -92,8 +97,14 @@ _ACTIVE_PROTECTED_TEMP_DIRS: FrozenSet[str] = frozenset(
         "nk_2pc_posix_locks",
         "nk_cache",
         "nk_parallel",
+        "nk_canary_preswap",
     }
 )
+_PROTECTED_TEMP_DIR_PREFIXES: Tuple[str, ...] = (
+    "nk_cabina_backup_pre_v4_",
+    "nk_cabina_pre_passo2_backup_",
+)
+_GC_POLICY_PATH = Path(r"C:\Antigravity\index\gc_policy.json")
 _ACTIVE_DIR_MIN_TTL_HOURS: float = 24.0
 _SORTED_ORPHAN_PREFIXES: Tuple[str, ...] = tuple(
     sorted((p for p in _ORPHAN_TEMP_DIR_PREFIXES if p != "nk_2pc_journal_"), key=len, reverse=True)
@@ -218,31 +229,115 @@ def _should_unlink_browser_loopback(ep: Path, mtime: float, now_ts: float) -> bo
     return mtime <= (now_ts - _HOOKS_BROWSER_TTL_SEC)
 
 
+def _load_temp_gc_policy(
+    policy_path: Optional[Path] = None,
+) -> Tuple[Set[str], Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
+    """Carica dinamicamente regole extra di GC/protezione da gc_policy.json se presente."""
+    cand = _GC_POLICY_PATH if policy_path is None else policy_path
+    if not cand.is_file() or is_reparse_entry(cand):
+        return set(), (), (), ()
+    try:
+        raw = json.loads(cand.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return set(), (), (), ()
+    if not isinstance(raw, dict):
+        return set(), (), (), ()
+
+    def _clean_strs(key: str) -> List[str]:
+        vals = raw.get(key)
+        if not isinstance(vals, list):
+            return []
+        return [s for v in vals if isinstance(v, str) and (s := v.strip().lower())]
+
+    return (
+        set(_clean_strs("protected_dirs")),
+        tuple(_clean_strs("protected_prefixes")),
+        tuple(_clean_strs("extra_orphan_prefixes")),
+        tuple(_clean_strs("extra_flat_file_patterns")),
+    )
+
+
+def _is_matching_flat_orphan(low_name: str, flat_patterns: Sequence[str]) -> bool:
+    return bool(flat_patterns) and any(fnmatch.fnmatchcase(low_name, pat) for pat in flat_patterns)
+
+
+def _classify_flat_orphan_entry(
+    e: os.DirEntry[str],
+    dp: Path,
+    low_name: str,
+    cutoff_ts: float,
+    all_orphan_prefixes: Tuple[str, ...],
+    flat_patterns: Sequence[str],
+    orphan_buckets: Dict[str, List[Tuple[Path, str, float]]],
+) -> None:
+    if not _is_matching_flat_orphan(low_name, flat_patterns):
+        return
+    mtime = float(e.stat(follow_symlinks=False).st_mtime)
+    if mtime <= cutoff_ts:
+        flat_pfx = next(
+            (p for p in all_orphan_prefixes if low_name.startswith(p)),
+            low_name.split("_", 1)[0] + "_",
+        )
+        orphan_buckets.setdefault(flat_pfx, []).append((dp, e.name, mtime))
+
+
+def _classify_tmp_dir_bucket(
+    e: os.DirEntry[str],
+    dp: Path,
+    low_name: str,
+    cutoff_ts: float,
+    all_orphan_prefixes: Tuple[str, ...],
+    jrn_cands: List[Tuple[Path, str, float]],
+    sb_cands: List[Tuple[Path, str, float]],
+    orphan_buckets: Dict[str, List[Tuple[Path, str, float]]],
+) -> None:
+    mtime = float(e.stat(follow_symlinks=False).st_mtime)
+    if low_name.startswith("nk_2pc_journal_"):
+        if _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, True):
+            jrn_cands.append((dp, e.name, mtime))
+        return
+    if mtime > cutoff_ts:
+        return
+    if low_name.startswith("nk_sandbox_"):
+        sb_cands.append((dp, e.name, mtime))
+        return
+    pfx = next((p for p in all_orphan_prefixes if low_name.startswith(p)), None)
+    if pfx is not None:
+        orphan_buckets.setdefault(pfx, []).append((dp, e.name, mtime))
+
+
 def _classify_tmp_root_dir(
     e: os.DirEntry[str],
     cutoff_ts: float,
     jrn_cands: List[Tuple[Path, str, float]],
     sb_cands: List[Tuple[Path, str, float]],
     orphan_buckets: Dict[str, List[Tuple[Path, str, float]]],
+    *,
+    policy: Optional[Tuple[Set[str], Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]] = None,
 ) -> None:
-    if not e.name.startswith("nk_") or e.name.lower() in _ACTIVE_PROTECTED_TEMP_DIRS:
+    ext_dirs, ext_prot_pfx, ext_orph_pfx, ext_flat_pats = policy or (set(), (), (), ())
+    low_name = e.name.lower()
+    if not low_name.startswith("nk_") or low_name in (_ACTIVE_PROTECTED_TEMP_DIRS | ext_dirs):
+        return
+    if any(low_name.startswith(p) for p in (_PROTECTED_TEMP_DIR_PREFIXES + ext_prot_pfx)):
         return
     dp = Path(e.path)
-    if is_reparse_entry(dp) or not e.is_dir(follow_symlinks=False):
+    if is_reparse_entry(dp):
         return
-    mtime = float(e.stat(follow_symlinks=False).st_mtime)
-    if e.name.startswith("nk_2pc_journal_"):
-        if _is_dir_eligible_for_gc(dp, mtime, cutoff_ts, True):
-            jrn_cands.append((dp, e.name, mtime))
+    all_orphan_prefixes = (
+        tuple(sorted(set(_SORTED_ORPHAN_PREFIXES) | set(ext_orph_pfx), key=len, reverse=True))
+        if ext_orph_pfx
+        else _SORTED_ORPHAN_PREFIXES
+    )
+    if e.is_file(follow_symlinks=False):
+        _classify_flat_orphan_entry(
+            e, dp, low_name, cutoff_ts, all_orphan_prefixes, ext_flat_pats, orphan_buckets
+        )
         return
-    if mtime > cutoff_ts:
-        return
-    if e.name.startswith("nk_sandbox_"):
-        sb_cands.append((dp, e.name, mtime))
-        return
-    pfx = next((p for p in _SORTED_ORPHAN_PREFIXES if e.name.startswith(p)), None)
-    if pfx is not None:
-        orphan_buckets.setdefault(pfx, []).append((dp, e.name, mtime))
+    if e.is_dir(follow_symlinks=False):
+        _classify_tmp_dir_bucket(
+            e, dp, low_name, cutoff_ts, all_orphan_prefixes, jrn_cands, sb_cands, orphan_buckets
+        )
 
 
 def _scan_tmp_root_once(
@@ -250,6 +345,8 @@ def _scan_tmp_root_once(
     cutoff_ts: float,
     deadline: Optional[float],
     trunc_acc: Optional[List[int]] = None,
+    *,
+    policy_path: Optional[Path] = None,
 ) -> Tuple[
     List[Tuple[Path, str, float]],
     List[Tuple[Path, str, float]],
@@ -260,13 +357,16 @@ def _scan_tmp_root_once(
     orphan_buckets: Dict[str, List[Tuple[Path, str, float]]] = {}
     if not tmp_root.is_dir() or is_reparse_entry(tmp_root):
         return jrn_cands, sb_cands, orphan_buckets
+    policy = _load_temp_gc_policy(policy_path)
     try:
         with os.scandir(tmp_root) as it:
             for e in it:
                 if _budget_exhausted(0, None, deadline):
                     _mark_trunc(trunc_acc)
                     break
-                _classify_tmp_root_dir(e, cutoff_ts, jrn_cands, sb_cands, orphan_buckets)
+                _classify_tmp_root_dir(
+                    e, cutoff_ts, jrn_cands, sb_cands, orphan_buckets, policy=policy
+                )
     except OSError:
         return jrn_cands, sb_cands, orphan_buckets
     return jrn_cands, sb_cands, orphan_buckets

@@ -254,19 +254,33 @@ _EX06_ENV_KEYS = (
     "NK_REPORT_SIGNING_HMAC_KEY_PATH",
     "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH",
     "NK_COMMAND_LEDGER_PATH",
+    "NK_JOURNAL_V3_HMAC_KEY_PATH",
+    "NK_ROLLBACK_SNAPSHOTS_DIR",
+    "NK_TENSOR_RSI_HMAC_KEY_PATH",
+    "NK_HOLDOUT_HMAC_KEY_PATH",
+    "NK_CANARY_HMAC_SECRET",
+    "NK_GOVERNANCE_HMAC_KEY_PATH",
 )
 
 
 def _iter_protected_local_appdata_roots() -> List[Path]:
     """Restituisce le root canoniche protette EX-06 (%LOCALAPPDATA%/nk_hub, nk_holdout, env)."""
     roots: List[Path] = []
+    la_bases: List[Path] = []
+    try:
+        from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+        la_bases.append(resolve_local_appdata_dir())
+    except (ImportError, OSError):
+        pass
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if not local_app:
         temp_s = os.environ.get("TEMP", "").strip()
         if temp_s.replace("\\", "/").rstrip("/").lower().endswith("/appdata/local/temp"):
             local_app = str(Path(temp_s).parent)
     if local_app:
-        la_path = Path(local_app)
+        la_bases.append(Path(local_app))
+    for la_path in la_bases:
         roots.extend((_canonical_path(la_path / "nk_hub"), _canonical_path(la_path / "nk_holdout")))
     xdg_bases = [ev for ev in (os.environ.get("XDG_DATA_HOME", "").strip(),) if ev]
     for posix_base in xdg_bases + list(_safe_home_posix_share()):

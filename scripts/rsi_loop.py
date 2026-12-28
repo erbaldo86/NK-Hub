@@ -9,6 +9,7 @@ Modulo: scripts/rsi_loop.py (DOM-04, NK-CodeShape-v3.1).
 from __future__ import annotations
 
 import argparse
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -45,6 +46,7 @@ from _internal.nk_common.paths import reconfigure_streams  # noqa: E402
 from _internal.rsi_convergence_engine.rsi_loop_cli_helpers import (  # noqa: E402, F401
     PYTEST_FAILED_LINE_RE as _PYTEST_FAILED_LINE_RE,
     PYTEST_PASSED_LINE_RE as _PYTEST_PASSED_LINE_RE,
+    RSI_PROFILE_CHOICES,
     build_sbfl_run_summary as _build_sbfl_run_summary,
     check_ecosystem_registry as _check_ecosystem_registry,
     check_locks_component as _check_locks_component,
@@ -54,6 +56,7 @@ from _internal.rsi_convergence_engine.rsi_loop_cli_helpers import (  # noqa: E40
     import_sbfl_runtime as _import_sbfl_runtime,
     normalize_sbfl_nodeid as _normalize_sbfl_nodeid,
     parse_junit_nodeids as _parse_junit_nodeids,
+    resolve_rsi_profile,
     run_pytest_step as _run_pytest_step,
     validate_panel_receipts,
 )
@@ -67,13 +70,15 @@ def run_check_gate(
     allow_empty_measured: bool = False,
     components_override: Optional[Sequence[str]] = None,
     with_ecosystem: bool = False,
+    profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Valuta i gate statici G_hard con elenco componenti misurati (fail-closed se vuoto)."""
+    eff_prof = resolve_rsi_profile(root, profile)
     if components_override is not None:
         measured = list(components_override)
         unmeasured: List[str] = []
         failed: List[str] = []
-        details: Dict[str, Any] = {}
+        details: Dict[str, Any] = {"profile": eff_prof}
     else:
         measured, unmeasured, failed, details = evaluate_default_gate_components(
             root,
@@ -83,6 +88,7 @@ def run_check_gate(
             ast_collector=_collect_static_ast_issues,
             locks_checker=_check_locks_component,
             eco_checker=_check_ecosystem_registry,
+            profile=eff_prof,
         )
 
     if not measured and not allow_empty_measured:
@@ -94,6 +100,7 @@ def run_check_gate(
     return {
         "passed": passed,
         "status": "PASS" if passed else "FAIL",
+        "profile": eff_prof,
         "g_hard": g_hard,
         "q_v2": q_v2,
         "measured_components": measured,
@@ -156,6 +163,9 @@ def _evaluate_loop_stop_reason(
     return None
 
 
+_ACTIVE_PROFILE_CTX: ContextVar[Optional[str]] = ContextVar("_ACTIVE_PROFILE_CTX", default=None)
+
+
 def _step_bounded_iteration(
     root: Path,
     it: int,
@@ -170,7 +180,12 @@ def _step_bounded_iteration(
         step_res = step_fn(it)
         if isinstance(step_res, dict):
             state["tokens_used"] += int(step_res.get("tokens_used", 0))
-    gate = run_check_gate(root, lane_id=loop_ctx["lane_id"], strict=loop_ctx["strict"])
+    gate = run_check_gate(
+        root,
+        lane_id=loop_ctx["lane_id"],
+        strict=loop_ctx["strict"],
+        profile=loop_ctx.get("profile") or _ACTIVE_PROFILE_CTX.get(),
+    )
     rem_s = max(5.0, loop_ctx["budget_s"] - (time.monotonic() - loop_ctx["t0"]))
     py_ok, err_sig, fails, passed_names = _run_pytest_step(root, loop_ctx["pytest_targets"], rem_s)
     if not py_ok:
@@ -210,6 +225,8 @@ def run_bounded_loop(
     """
     from _internal.healing_snapshot_rollback import HealingSnapshotManager
 
+    profile = _ACTIVE_PROFILE_CTX.get()
+
     eff_max = max(2, min(4, int(max_iters)))
     eff_retries = (
         int(max_retries)
@@ -230,6 +247,7 @@ def run_bounded_loop(
         "step_fn": step_fn,
         "eff_retries": eff_retries,
         "strict": strict,
+        "profile": profile,
         "mgr": mgr,
         "snap_id": snap_id,
         "attempt_counts": {},
@@ -404,6 +422,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ):
         p.add_argument(flg, action="store_true")
     p.add_argument("--mode", choices=("gate", "loop"), default="gate")
+    p.add_argument("--profile", choices=RSI_PROFILE_CHOICES, default="auto")
     p.add_argument("--root", default=None)
     p.add_argument("--lane-id", default=None)
     p.add_argument("--max-iters", type=int, default=4)
@@ -454,7 +473,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     elif args.record:
         gate = run_check_gate(
-            root, lane_id=args.lane_id, strict=strict_eff, with_ecosystem=args.with_ecosystem
+            root,
+            lane_id=args.lane_id,
+            strict=strict_eff,
+            with_ecosystem=args.with_ecosystem,
+            profile=args.profile,
         )
         res = run_record_telemetry(
             root,
@@ -465,27 +488,37 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             measured_components=gate["measured_components"],
         )
     elif args.mode == "loop":
-        res = run_bounded_loop(
-            root,
-            max_iters=args.max_iters,
-            budget_s=args.budget_s,
-            budget_tokens=args.budget_tokens,
-            target_files=args.target_files,
-            pytest_targets=args.pytest_targets,
-            lane_id=args.lane_id,
-            strict=strict_eff,
-        )
+        tok = _ACTIVE_PROFILE_CTX.set(args.profile)
+        try:
+            res = run_bounded_loop(
+                root,
+                max_iters=args.max_iters,
+                budget_s=args.budget_s,
+                budget_tokens=args.budget_tokens,
+                target_files=args.target_files,
+                pytest_targets=args.pytest_targets,
+                lane_id=args.lane_id,
+                strict=strict_eff,
+            )
+        finally:
+            _ACTIVE_PROFILE_CTX.reset(tok)
     else:
         res = run_check_gate(
-            root, lane_id=args.lane_id, strict=strict_eff, with_ecosystem=args.with_ecosystem
+            root,
+            lane_id=args.lane_id,
+            strict=strict_eff,
+            with_ecosystem=args.with_ecosystem,
+            profile=args.profile,
         )
     print(json.dumps(res, indent=2 if args.json else None, ensure_ascii=False))
     return 0 if res.get("passed", False) else 2
 
 
 __all__ = [
+    "RSI_PROFILE_CHOICES",
     "evaluate_default_gate_components",
     "main",
+    "resolve_rsi_profile",
     "run_aggregate_panel",
     "run_bounded_loop",
     "run_check_gate",

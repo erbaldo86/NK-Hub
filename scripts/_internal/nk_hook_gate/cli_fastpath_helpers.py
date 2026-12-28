@@ -88,7 +88,7 @@ _RO_FAST_PATH_KEYS = (
     "glob",
 )
 _RO_SENSITIVE_MARKERS = (
-    "gemini",
+    ".gemini/config",
     "holdout",
     "appdata",
     "nk_holdout",
@@ -136,6 +136,12 @@ _EX06_ENV_KEYS = (
     "NK_REPORT_SIGNING_HMAC_KEY_PATH",
     "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH",
     "NK_COMMAND_LEDGER_PATH",
+    "NK_JOURNAL_V3_HMAC_KEY_PATH",
+    "NK_ROLLBACK_SNAPSHOTS_DIR",
+    "NK_TENSOR_RSI_HMAC_KEY_PATH",
+    "NK_HOLDOUT_HMAC_KEY_PATH",
+    "NK_CANARY_HMAC_SECRET",
+    "NK_GOVERNANCE_HMAC_KEY_PATH",
 )
 _STAGING_NESTED_WRITE_KEYS = frozenset(
     ("edits", "files", "targets", "changes", "operations", "patches", "replacementchunks")
@@ -417,6 +423,26 @@ def _ro_exact_dirs(*, env: Optional[Mapping[str, str]] = None) -> tuple[str, ...
     return tuple(out)
 
 
+_SAFE_GEMINI_RO_DENY = (
+    "..",
+    ".ssh",
+    ".key",
+    ".pem",
+    ".env",
+    "nk_holdout",
+    ".gemini/config",
+    "credentials",
+    "nk_secret",
+)
+
+
+def _is_safe_gemini_brain_or_scratch(low_s: str) -> bool:
+    """Consente /.gemini/antigravity/{brain,scratch}/ solo se privo di token sensibili."""
+    if any(tok in low_s for tok in _SAFE_GEMINI_RO_DENY):
+        return False
+    return ("/.gemini/antigravity/brain/" in low_s) or ("/.gemini/antigravity/scratch/" in low_s)
+
+
 def _low_path_hits_sensitive(
     low_s: str, env_prefixes: tuple[str, ...], exact_dirs: tuple[str, ...] = ()
 ) -> bool:
@@ -427,6 +453,8 @@ def _low_path_hits_sensitive(
         or "local/nk_hub" in low_s
     ):
         return True
+    if _is_safe_gemini_brain_or_scratch(low_s):
+        return False
     return bool(env_prefixes) and any(low_s == p or low_s.startswith(p + "/") for p in env_prefixes)
 
 

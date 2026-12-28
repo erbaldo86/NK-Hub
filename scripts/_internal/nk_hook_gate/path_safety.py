@@ -134,8 +134,13 @@ def _is_temp_root_path(path: Path) -> bool:
     temp_cands = [tempfile.gettempdir()] + [
         val for k in ("TEMP", "TMP", "TMPDIR") if (val := os.environ.get(k, "").strip())
     ]
-    if la := os.environ.get("LOCALAPPDATA", "").strip():
-        temp_cands.append(os.path.join(la, "Temp"))
+    try:
+        from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+        temp_cands.append(str(resolve_local_appdata_dir() / "Temp"))
+    except (ImportError, OSError):
+        if la := os.environ.get("LOCALAPPDATA", "").strip():
+            temp_cands.append(os.path.join(la, "Temp"))
     p_canon = _canonical_path(path)
     return any(
         (tc_c := _canonical_path(tc)) == p_canon or tc_c in p_canon.parents for tc in temp_cands

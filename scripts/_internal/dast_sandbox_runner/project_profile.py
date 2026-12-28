@@ -150,9 +150,18 @@ def _assert_not_vault_and_no_reparse(cand: Path) -> Path:
         if is_reparse_entry(anc):
             raise OSError(f"Reparse point vietato su FE cache path: {anc}")
     res = cand.resolve()
+    vault_bases: List[Path] = []
+    try:
+        from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+        vault_bases.append(resolve_local_appdata_dir())
+    except (ImportError, OSError):
+        pass
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
-        vault = (Path(local_app) / "nk_hub").resolve()
+        vault_bases.append(Path(local_app))
+    for base_p in vault_bases:
+        vault = (base_p / "nk_hub").resolve()
         if res == vault or vault in res.parents:
             raise ValueError(f"FE cache vietata dentro vault nk_hub: {res}")
     if "nk_hub" in {p.lower() for p in res.parts}:

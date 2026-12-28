@@ -29,7 +29,10 @@ from _internal.nk_common.io import (
     unlink_with_retry,  # noqa: F401
 )
 from _internal.nk_common.nvme_base_cache import safe_rmtree
-from _internal.nk_common.nvme_storage_guards import ensure_nvme_local_dir
+from _internal.nk_common.nvme_storage_guards import (
+    ensure_nvme_local_dir,
+    resolve_local_appdata_dir,
+)
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_common.tas_ssot_io import read_last_jsonl_entry
 from _internal.tensor_rsi import (
@@ -81,8 +84,11 @@ _OPTIONAL_V4_LEDGER_KEYS: Tuple[str, ...] = (
 def resolve_candidate_dir(session_id: str, candidate_id: str) -> Path:
     """Risolve la directory isolata del candidato rifiutando segmenti . / .. / trailing dot."""
     clean_sid, clean_cid = validate_segment_id(session_id, candidate_id, _ID_RE)
-    base = os.environ.get("LOCALAPPDATA", "").strip() or tempfile.gettempdir()
-    cand = Path(base) / "nk_tensor" / clean_sid / clean_cid
+    try:
+        base = resolve_local_appdata_dir()
+    except OSError:
+        base = Path(tempfile.gettempdir())
+    cand = base / "nk_tensor" / clean_sid / clean_cid
     if is_reparse_entry(cand):
         raise ValueError(f"Symlink/reparse non consentito per candidato: {cand}")
     return cand.resolve()

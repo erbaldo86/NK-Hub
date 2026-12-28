@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import stat
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, Union
 
 from _internal.nk_common.io import is_reparse_entry as _is_reparse_entry
+
+_logger = logging.getLogger(__name__)
 
 
 def _chmod_file(path: Path, mode: int) -> None:
@@ -38,8 +41,8 @@ def _handle_rm_readonly(func: Any, path: str, _exc: Any) -> None:
     try:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
         func(path)
-    except OSError:
-        pass
+    except OSError as exc:
+        _logger.debug("Impossibile rimuovere percorso bloccato %s: %s", path, exc)
 
 
 def _unlink_reparse_only(path: Path) -> bool:

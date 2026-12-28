@@ -19,6 +19,7 @@ from _internal.nk_common.io import (
 )
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_common.tas_ssot_io import parse_deleted_files_manifest
+from _internal.nk_verify_engine.lens_diff_slicer import shuffle_diff_hunks
 
 _GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/^~-]+$")
 
@@ -72,6 +73,8 @@ def build_blind_verifier_prompt(
     *,
     reviewer_slot: int = 1,
     intake_spec: Optional[Any] = None,
+    diff_sha256: Optional[str] = None,
+    shuffle_hunks: bool = True,
 ) -> str:
     """Genera un prompt isolato per un revisore fresco NK-RSI-Auditor senza bias del creatore."""
     if reviewer_slot < 1:
@@ -79,7 +82,15 @@ def build_blind_verifier_prompt(
     safe_spec = _strip_untrusted_tags(str(spec_summary or "").strip())
     cleaned_files = [_strip_untrusted_tags(str(f).strip()) for f in changed_files if str(f).strip()]
     file_lines = "\n".join(f"- {cf}" for cf in cleaned_files if cf) or "- (none)"
-    passive_block = sanitize_passive_diff_data(diff_text)
+    eff_diff = str(diff_text or "")
+    if shuffle_hunks and eff_diff.strip() and "... [TRUNCATED:" not in eff_diff:
+        canon_sha = (
+            str(diff_sha256).strip().lower()
+            if diff_sha256
+            else hashlib.sha256(eff_diff.encode("utf-8", errors="replace")).hexdigest()
+        )
+        eff_diff = _shuffle_diff_for_slot(eff_diff, canon_sha, reviewer_slot)
+    passive_block = sanitize_passive_diff_data(eff_diff)
     promises_block = sanitize_intake_promises(intake_spec)
     promises_part = f"{promises_block}\n\n" if promises_block else ""
     return (
@@ -156,6 +167,26 @@ def _cap_diff_with_hash(diff_text: str, max_bytes: int) -> Tuple[str, str, int, 
     return diff_text, sha, total_b, False
 
 
+def _shuffle_diff_for_slot(diff_text: str, diff_sha256: str, reviewer_slot: int) -> str:
+    """Permuta deterministica hunk per slot preservando il diff_sha256 canonico."""
+    if reviewer_slot < 1:
+        raise ValueError(f"reviewer_slot deve essere >= 1, ricevuto {reviewer_slot!r}.")
+    if not str(diff_text or "").strip():
+        return diff_text
+    return shuffle_diff_hunks(diff_text, f"{diff_sha256}:slot={reviewer_slot}")
+
+
+def _maybe_shuffle_snapshot(
+    capped: str,
+    diff_sha256: str,
+    truncated: bool,
+    reviewer_slot: Optional[int],
+) -> Tuple[str, bool]:
+    if reviewer_slot is None or truncated or not str(capped or "").strip():
+        return capped, False
+    return _shuffle_diff_for_slot(capped, diff_sha256, reviewer_slot), True
+
+
 def _run_git_diff(ws_root: Path, flag: str, clean_ref: str, run_sub_fn: Any) -> Any:
     return (run_sub_fn or subprocess.run)(
         ["git", "-C", str(ws_root), "diff", flag, f"{clean_ref}..HEAD"],
@@ -170,7 +201,12 @@ def _run_git_diff(ws_root: Path, flag: str, clean_ref: str, run_sub_fn: Any) -> 
 
 
 def _git_diff_snapshot(
-    ws_root: Path, base_ref: str, max_bytes: int, *, run_sub_fn: Any = None
+    ws_root: Path,
+    base_ref: str,
+    max_bytes: int,
+    *,
+    run_sub_fn: Any = None,
+    reviewer_slot: Optional[int] = None,
 ) -> Tuple[str, List[str], Dict[str, Any]]:
     clean_ref = str(base_ref or "").strip()
     if (
@@ -186,17 +222,18 @@ def _git_diff_snapshot(
     names_res = _run_git_diff(ws_root, "--name-only", clean_ref, run_sub_fn)
     files = [ln.strip() for ln in (names_res.stdout or "").splitlines() if ln.strip()]
     capped, sha, total_b, trunc = _cap_diff_with_hash(diff_res.stdout or "", max_bytes)
-    return (
-        capped,
-        files,
-        {
-            "source": "git_diff",
-            "base_ref": clean_ref,
-            "diff_sha256": sha,
-            "total_bytes": total_b,
-            "truncated": trunc,
-        },
-    )
+    rendered, shuffled = _maybe_shuffle_snapshot(capped, sha, trunc, reviewer_slot)
+    meta: Dict[str, Any] = {
+        "source": "git_diff",
+        "base_ref": clean_ref,
+        "diff_sha256": sha,
+        "total_bytes": total_b,
+        "truncated": trunc,
+    }
+    if shuffled:
+        meta["hunks_shuffled"] = True
+        meta["reviewer_slot"] = reviewer_slot
+    return rendered, files, meta
 
 
 def _collect_staging_diff_targets(
@@ -246,7 +283,11 @@ def _unified_diff_single_rel(
 
 
 def _staging_diff_snapshot(
-    ws_root: Path, lane_id: Optional[str], max_bytes: int
+    ws_root: Path,
+    lane_id: Optional[str],
+    max_bytes: int,
+    *,
+    reviewer_slot: Optional[int] = None,
 ) -> Tuple[str, List[str], Dict[str, Any]]:
     stg_dir, norm_l = resolve_staging_dir(ws_root, lane_id=lane_id)
     excl_lanes = norm_l is None and stg_dir.name == ".staging"
@@ -254,17 +295,18 @@ def _staging_diff_snapshot(
     files = sorted(rel_map.keys())
     chunks = [_unified_diff_single_rel(ws_root, rs, rel_map[rs], rs in deleted) for rs in files]
     capped, sha, total_b, trunc = _cap_diff_with_hash("".join(ch for ch in chunks if ch), max_bytes)
-    return (
-        capped,
-        files,
-        {
-            "source": "staging_overlay",
-            "lane_id": norm_l or "",
-            "diff_sha256": sha,
-            "total_bytes": total_b,
-            "truncated": trunc,
-        },
-    )
+    rendered, shuffled = _maybe_shuffle_snapshot(capped, sha, trunc, reviewer_slot)
+    meta: Dict[str, Any] = {
+        "source": "staging_overlay",
+        "lane_id": norm_l or "",
+        "diff_sha256": sha,
+        "total_bytes": total_b,
+        "truncated": trunc,
+    }
+    if shuffled:
+        meta["hunks_shuffled"] = True
+        meta["reviewer_slot"] = reviewer_slot
+    return rendered, files, meta
 
 
 def build_diff_snapshot_for_panel(
@@ -273,12 +315,15 @@ def build_diff_snapshot_for_panel(
     lane_id: Optional[str] = None,
     git_base_ref: Optional[str] = None,
     max_bytes: int = 512_000,
+    reviewer_slot: Optional[int] = None,
 ) -> Tuple[str, List[str], Dict[str, Any]]:
     """Costruisce uno snapshot diff completo (git diff o overlay staging) con digest SHA-256."""
     ws_root = Path(workspace_root).resolve()
     if git_base_ref is not None and str(git_base_ref).strip():
-        return _git_diff_snapshot(ws_root, str(git_base_ref), max_bytes)
-    return _staging_diff_snapshot(ws_root, lane_id, max_bytes)
+        return _git_diff_snapshot(
+            ws_root, str(git_base_ref), max_bytes, reviewer_slot=reviewer_slot
+        )
+    return _staging_diff_snapshot(ws_root, lane_id, max_bytes, reviewer_slot=reviewer_slot)
 
 
 def _resolve_prepare_diff_and_files(
@@ -289,6 +334,8 @@ def _resolve_prepare_diff_and_files(
     auto_diff: bool,
     git_base_ref: Optional[str],
     max_diff_bytes: int,
+    *,
+    reviewer_slot: Optional[int] = None,
 ) -> Tuple[str, List[str], Dict[str, Any]]:
     files_list = _parse_changed_files_arg(changed_files)
     if diff_file is not None and str(diff_file).strip():
@@ -297,14 +344,24 @@ def _resolve_prepare_diff_and_files(
             raise ValueError(f"diff_file non trovato o reparse: {diff_p}")
         diff_txt = diff_p.read_text(encoding="utf-8-sig")
         capped, sha, total_b, trunc = _cap_diff_with_hash(diff_txt, 0)
-        return (
-            capped,
-            files_list,
-            {"source": "diff_file", "diff_sha256": sha, "total_bytes": total_b, "truncated": trunc},
-        )
+        rendered, shuffled = _maybe_shuffle_snapshot(capped, sha, trunc, reviewer_slot)
+        meta: Dict[str, Any] = {
+            "source": "diff_file",
+            "diff_sha256": sha,
+            "total_bytes": total_b,
+            "truncated": trunc,
+        }
+        if shuffled:
+            meta["hunks_shuffled"] = True
+            meta["reviewer_slot"] = reviewer_slot
+        return rendered, files_list, meta
     if (auto_diff or (git_base_ref and str(git_base_ref).strip())) and workspace_root is not None:
         snap_diff, snap_files, meta = build_diff_snapshot_for_panel(
-            workspace_root, lane_id=lane_id, git_base_ref=git_base_ref, max_bytes=max_diff_bytes
+            workspace_root,
+            lane_id=lane_id,
+            git_base_ref=git_base_ref,
+            max_bytes=max_diff_bytes,
+            reviewer_slot=reviewer_slot,
         )
         return snap_diff, (files_list or snap_files), meta
     _, sha, total_b, trunc = _cap_diff_with_hash("", 0)
@@ -324,11 +381,13 @@ __all__ = [
     "_collect_staging_diff_targets",
     "_escape_passive_match",
     "_git_diff_snapshot",
+    "_maybe_shuffle_snapshot",
     "_parse_changed_files_arg",
     "_resolve_panel_staging_sha",
     "_resolve_prepare_diff_and_files",
     "_resolve_prepare_intake_spec",
     "_run_git_diff",
+    "_shuffle_diff_for_slot",
     "_staging_diff_snapshot",
     "_strip_untrusted_tags",
     "_unified_diff_single_rel",

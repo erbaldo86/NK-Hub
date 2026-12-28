@@ -495,11 +495,13 @@ def is_reparse_stat(st: os.stat_result) -> bool:
 
 
 def is_reparse_entry(p: Path) -> bool:
-    """Rileva symlink, junction o reparse point Win32 con una singola lstat."""
+    """Rileva symlink, junction o reparse point Win32 con una singola lstat (fail-closed)."""
     try:
         return is_reparse_stat(os.lstat(win_long_path(p)))
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except (OSError, ValueError):
+        return True
 
 
 def safe_finite_float(val: Any, default: float = 0.0) -> float:

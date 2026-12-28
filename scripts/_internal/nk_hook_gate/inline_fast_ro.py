@@ -7,6 +7,9 @@ import os
 import types
 
 from _internal.nk_hook_gate.inline_io_primitives import (
+    _FAST_D4_MARKERS,
+    _FAST_EX06_ENV,
+    _SAFE_GEMINI_D4_DENY,
     inline_abort as _inline_abort,
     inline_extract_checked_paths as _inline_extract_checked_paths,
     inline_is_reparse as _inline_is_reparse,
@@ -145,62 +148,6 @@ _FAST_RO_FILTER_KEYS = (
     "Query",
     "query",
 )
-_FAST_D4_MARKERS = (
-    ".gemini",
-    "gemini",
-    "holdout",
-    "oracle_lock",
-    "governance_lock",
-    "tensor_rsi_lock",
-    "nk_tracking",
-    "commit_train",
-    "tensor_sessions",
-    "appdata",
-    "nk_holdout",
-    "nk proget/online",
-    "%temp%",
-    "%tmp%",
-    "%userprofile%",
-    "%localappdata%",
-    "%appdata%",
-    "%home%",
-    "%homedrive%",
-    "%homepath%",
-    "%systemroot%",
-    "%windir%",
-    "%comspec%",
-    "~",
-    "$env:",
-    "${env:",
-    "$home",
-    "$(",
-    "../",
-    "..\\",
-    "/..",
-    "\\..",
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    "id_rsa",
-    "id_ed25519",
-    "credentials",
-    "nk_secret",
-    ".key",
-    ".pem",
-    ".env",
-)
-_FAST_EX06_ENV = (
-    "NK_HOLDOUT_DIR",
-    "NK_COMMIT_TRAIN_DIR",
-    "NK_TEST_EX06_ROOT",
-    "NK_COMMIT_TRAIN_HMAC_KEY_PATH",
-    "NK_SESSION_GRANT_HMAC_KEY_PATH",
-    "NK_REPORT_SIGNING_HMAC_KEY_PATH",
-    "NK_AUTONOMOUS_QUEUE_HMAC_KEY_PATH",
-    "NK_COMMAND_LEDGER_PATH",
-    "NK_NIGHT_MODE",
-    "NK_NIGHT_WORKER_ROLE",
-)
 
 
 def _inline_env_prefixes(
@@ -223,6 +170,13 @@ def _inline_env_prefixes(
     )
 
 
+def _is_safe_gemini_brain_or_scratch(low: str) -> bool:
+    """Consente /.gemini/antigravity/{brain,scratch}/ solo se privo di token sensibili."""
+    if any(tok in low for tok in _SAFE_GEMINI_D4_DENY):
+        return False
+    return ("/.gemini/antigravity/brain/" in low) or ("/.gemini/antigravity/scratch/" in low)
+
+
 def _inline_hits_d4(
     text: str,
     *,
@@ -239,6 +193,8 @@ def _inline_hits_d4(
         return True
     if check_nk_hub and "nk_hub" in low:
         return True
+    if _is_safe_gemini_brain_or_scratch(low):
+        return False
     prefixes = _inline_env_prefixes() if env_prefixes is None else env_prefixes
     return any(low == p or low.startswith(p + "/") for p in prefixes)
 
@@ -351,7 +307,8 @@ def _strip_verified_hub_repo_rel(rel_sub: str, ws_norm: str) -> str:
         ws_norm, norm_low
     ):
         return rel_sub
-    hub_dir = os.path.join(ws_norm, "NK_Hub")
+    nk_core_dir = os.path.join(ws_norm, "platform", "NK Core")
+    hub_dir = nk_core_dir if os.path.isdir(nk_core_dir) else os.path.join(ws_norm, "NK_Hub")
     if not os.path.isdir(hub_dir):
         hub_dir = os.path.join(ws_norm, norm_rel.split("/", 1)[0])
     scripts_dir = os.path.join(hub_dir, "scripts")
@@ -512,6 +469,7 @@ def _inline_extract_args_dict(pay: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 pay.get("args"),
                 tc_d.get("arguments"),
                 tc_d.get("input"),
+                tc_d.get("args"),
             )
             if isinstance(c, dict)
         ),
@@ -600,22 +558,18 @@ def _inline_post_parse_args(pay: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         pay.get("args"),
         tc_d.get("arguments"),
         tc_d.get("input"),
+        tc_d.get("args"),
     ):
-        if isinstance(cand_raw, str):
+        if isinstance(cand_raw, str) and cand_raw.strip():
             parsed = _parse_inline_json_dict(cand_raw)
             return (False, {}) if parsed is None else (True, parsed)
     return True, {}
 
 
 def _inline_post_is_orch_tool(tool_low: str, args: Dict[str, Any]) -> bool:
-    t_type = (
-        str(args.get("TypeName") or args.get("type_name") or args.get("typename") or "")
-        .strip()
-        .lower()
-    )
     act = str(args.get("action") or args.get("Action") or "").strip().lower()
-    return (tool_low == "invoke_subagent" and t_type == "teamwork") or (
-        tool_low == "swarm" and act in ("kill", "add", "status")
+    return tool_low in ("invoke_subagent", "run_workflow") or (
+        tool_low == "swarm" and act in ("kill", "add", "status", "model", "title")
     )
 
 

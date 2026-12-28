@@ -6,13 +6,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from _internal.adr_engine.chain_and_prompt import (
     _adr_numeric_id,
+    _adr_prefix,
+    _infer_next_adr_id,
     _is_reparse_or_link,
+    _norm_eol,
     _parse_supersedes,
     _read_effective_decisions,
     _safe_rel_posix,
@@ -57,10 +62,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="NK Hub Dual-Track ADR Engine CLI")
     for flg in (
         "--verify",
+        "--verify-ecosystem",
         "--check-invariants",
         "--epoch",
         "--sanitize",
         "--append",
+        "--write",
         "--json",
         "--madr-lite",
         "--strict-invariants",
@@ -75,34 +82,97 @@ def _build_parser() -> argparse.ArgumentParser:
         ("--status", {"default": "ACCEPTED"}),
         ("--decision", {"default": ""}),
         ("--supersedes", {"default": ""}),
+        ("--tier", {"default": None}),
+        ("--parent-decisions", {"default": None}),
+        ("--grandfather-through", {"type": int, "default": 0}),
+        ("--grandfather-sha256", {"default": None}),
         ("--invariant", {"action": "append", "default": []}),
     ):
         p.add_argument(flg, **kw)
     return p
 
 
-def _handle_append_cli(args: argparse.Namespace, dec_text: str) -> Tuple[Dict[str, Any], int]:
-    invs = _parse_cli_invariants(args.invariant)
-    chain = verify_decisions_chain(dec_text)
-    target_id = args.adr_id or f"ADR-{chain['count'] + 1:04d}"
+def _atomic_write_decisions(target: Path, content: str) -> None:
+    if target.exists() and _is_reparse_or_link(target):
+        raise ValueError(f"DECISIONS.md reparse/symlink rifiutato: {target}")
+    if _is_reparse_or_link(target.parent):
+        raise ValueError(f"Directory DECISIONS.md reparse/symlink rifiutata: {target.parent}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[Path] = None
+    try:
+        fd, tmp_str = tempfile.mkstemp(prefix=".decisions_", suffix=".tmp", dir=str(target.parent))
+        tmp_path = Path(tmp_str)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(_norm_eol(content))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def _validate_append_policy(
+    args: argparse.Namespace, target_id: str, invs: Sequence[Mapping[str, Any]], dec_body: str
+) -> Optional[str]:
     next_num = _adr_numeric_id(target_id)
+    is_eco = _adr_prefix(target_id) == "ECO-ADR-"
     status_up = str(args.status or "ACCEPTED").strip().upper()
-    strict_new = (next_num > 40 or getattr(args, "strict_invariants", False)) and not getattr(
-        args, "allow_empty_invariants", False
+    allow_empty = bool(getattr(args, "allow_empty_invariants", False))
+    strict_new = (is_eco or next_num > 40 or getattr(args, "strict_invariants", False)) and (
+        not allow_empty
     )
     if strict_new and status_up == "ACCEPTED" and not invs:
-        return {
-            "passed": False,
-            "error": (
-                "ADR ACCEPTED richiede almeno un invariante AST; usa nk_genome/PATCH_NOTES.md "
-                "per log CI."
-            ),
-        }, 2
+        return (
+            "ADR ACCEPTED richiede almeno un invariante AST; usa nk_genome/PATCH_NOTES.md "
+            "per log CI."
+        )
+    need_madr = bool(getattr(args, "madr_lite", False)) or (
+        (is_eco or next_num > 40) and status_up == "ACCEPTED"
+    )
+    return _validate_madr_lite_decision(dec_body) if need_madr else None
+
+
+def _persist_appended_decisions(
+    dec_text: str, section: str, root: Optional[Path], overlay_ctx: Any
+) -> Tuple[Optional[str], Optional[str]]:
+    if root is None:
+        return None, "write_requires_root"
+    if _decisions_deleted_in_overlay(overlay_ctx):
+        return None, "DECISIONS.md marcato eliminato nell'overlay."
+    base_dir = overlay_ctx[1] if overlay_ctx is not None else root
+    target_path = Path(base_dir) / "DECISIONS.md"
+    updated = (f"{_norm_eol(dec_text).rstrip()}\n\n{section}") if dec_text.strip() else section
+    _atomic_write_decisions(target_path, updated)
+    return str(target_path), None
+
+
+def _handle_append_cli(
+    args: argparse.Namespace,
+    dec_text: str,
+    *,
+    root: Optional[Path] = None,
+    overlay_ctx: Any = None,
+) -> Tuple[Dict[str, Any], int]:
+    invs = _parse_cli_invariants(args.invariant)
+    gf_through = int(getattr(args, "grandfather_through", 0) or 0)
+    gf_sha = getattr(args, "grandfather_sha256", None)
+    tier_val = getattr(args, "tier", None)
+    chain = verify_decisions_chain(
+        dec_text, grandfather_through=gf_through, grandfather_sha256=gf_sha
+    )
+    if not chain["valid"]:
+        return {"passed": False, "error": f"Catena ADR esistente invalida: {chain['errors']}"}, 2
+    target_id = args.adr_id or _infer_next_adr_id(
+        chain, tier=tier_val, grandfather_through=gf_through
+    )
     dec_body = args.decision or "Accepted."
-    if (getattr(args, "madr_lite", False) or (next_num > 40 and status_up == "ACCEPTED")) and (
-        madr_err := _validate_madr_lite_decision(dec_body)
-    ):
-        return {"passed": False, "error": madr_err}, 2
+    if policy_err := _validate_append_policy(args, target_id, invs, dec_body):
+        return {"passed": False, "error": policy_err}, 2
     sec, sha = build_adr_entry_markdown(
         dec_text,
         title=args.title or "Decision",
@@ -110,9 +180,19 @@ def _handle_append_cli(args: argparse.Namespace, dec_text: str) -> Tuple[Dict[st
         status=args.status,
         supersedes=_parse_supersedes(args.supersedes),
         invariants=invs,
-        adr_id=args.adr_id,
+        adr_id=target_id,
+        tier=tier_val,
+        grandfather_through=gf_through,
+        grandfather_sha256=gf_sha,
     )
-    return {"passed": True, "event_sha256": sha, "markdown": sec}, 0
+    payload: Dict[str, Any] = {"passed": True, "event_sha256": sha, "markdown": sec}
+    if getattr(args, "write", False):
+        written_path, write_err = _persist_appended_decisions(dec_text, sec, root, overlay_ctx)
+        if write_err is not None:
+            return {"passed": False, "error": write_err}, 2
+        payload["written"] = True
+        payload["decisions_path"] = written_path
+    return payload, 0
 
 
 def _resolve_default_root(raw_root: Optional[str]) -> Path:
@@ -137,17 +217,59 @@ def _decisions_deleted_in_overlay(overlay_ctx: Any) -> bool:
     )
 
 
-def _dispatch_cli(
-    args: argparse.Namespace, root: Path, overlay_ctx: Any
+def _attach_local_chain_result(
+    args: argparse.Namespace, dec_text: str, result: Dict[str, Any]
+) -> None:
+    local_chain = verify_decisions_chain(
+        dec_text,
+        grandfather_through=int(getattr(args, "grandfather_through", 0) or 0),
+        grandfather_sha256=getattr(args, "grandfather_sha256", None),
+    )
+    result["local_chain_valid"] = local_chain["valid"]
+    result["local_count"] = local_chain["count"]
+    if not local_chain["valid"]:
+        result["passed"] = False
+        result["errors"].extend(f"local:{err}" for err in local_chain["errors"])
+
+
+def _verify_ecosystem_cli(
+    args: argparse.Namespace, root: Path, dec_text: Optional[str]
 ) -> Tuple[Dict[str, Any], int]:
-    dec_text, _ = _read_effective_decisions(root, overlay_ctx=overlay_ctx)
-    if args.epoch:
-        res_ep = adr_epoch8(root, decisions_text=dec_text or "")
-        return {"passed": True, "epoch8": res_ep, "has_decisions": dec_text is not None}, 0
-    if args.sanitize:
-        return {"passed": True, "sanitized": sanitize_adr_for_prompt(dec_text or "")}, 0
-    if args.append:
-        return _handle_append_cli(args, dec_text or "")
+    parent_raw = getattr(args, "parent_decisions", None)
+    eco_path = Path(parent_raw).resolve() if parent_raw else (root / "DECISIONS.md")
+    if _is_reparse_or_link(eco_path) or not eco_path.is_file():
+        return {
+            "passed": False,
+            "chain_valid": False,
+            "count": 0,
+            "epoch8": "",
+            "errors": [f"ecosystem_decisions_missing_or_reparse: {eco_path}"],
+            "violations": [],
+        }, 2
+    eco_chain = verify_decisions_chain(eco_path.read_text(encoding="utf-8-sig", errors="replace"))
+    errs = list(eco_chain["errors"])
+    if eco_chain["count"] == 0:
+        errs.append("ecosystem_decisions_empty")
+    eco_prefix_ok = {_adr_prefix(e["adr_id"]) for e in eco_chain["entries"]} == {"ECO-ADR-"}
+    if eco_chain["entries"] and not eco_prefix_ok:
+        errs.append("ecosystem_chain_requires_eco_adr_prefix")
+    result: Dict[str, Any] = {
+        "passed": len(errs) == 0,
+        "chain_valid": bool(eco_chain["valid"]) and eco_prefix_ok,
+        "count": eco_chain["count"],
+        "epoch8": eco_chain["epoch8"],
+        "parent_decisions": str(eco_path),
+        "errors": errs,
+        "violations": [],
+    }
+    if parent_raw and dec_text is not None and eco_path != (root / "DECISIONS.md").resolve():
+        _attach_local_chain_result(args, dec_text, result)
+    return result, (0 if result["passed"] else 2)
+
+
+def _verify_local_decisions_cli(
+    args: argparse.Namespace, root: Path, overlay_ctx: Any, dec_text: Optional[str]
+) -> Tuple[Dict[str, Any], int]:
     if dec_text is None or _decisions_deleted_in_overlay(overlay_ctx):
         return {
             "passed": False,
@@ -157,7 +279,11 @@ def _dispatch_cli(
             "errors": ["DECISIONS.md mancante o marcato eliminato."],
             "violations": [],
         }, 2
-    chain = verify_decisions_chain(dec_text)
+    chain = verify_decisions_chain(
+        dec_text,
+        grandfather_through=int(getattr(args, "grandfather_through", 0) or 0),
+        grandfather_sha256=getattr(args, "grandfather_sha256", None),
+    )
     if chain["count"] == 0:
         errs = list(chain["errors"]) or ["DECISIONS.md vuoto (nessun ADR nella catena)."]
         return {
@@ -185,6 +311,22 @@ def _dispatch_cli(
         "errors": chain["errors"],
         "violations": viols,
     }, (0 if passed else 2)
+
+
+def _dispatch_cli(
+    args: argparse.Namespace, root: Path, overlay_ctx: Any
+) -> Tuple[Dict[str, Any], int]:
+    dec_text, _ = _read_effective_decisions(root, overlay_ctx=overlay_ctx)
+    if args.epoch:
+        res_ep = adr_epoch8(root, decisions_text=dec_text or "")
+        return {"passed": True, "epoch8": res_ep, "has_decisions": dec_text is not None}, 0
+    if args.sanitize:
+        return {"passed": True, "sanitized": sanitize_adr_for_prompt(dec_text or "")}, 0
+    if args.append:
+        return _handle_append_cli(args, dec_text or "", root=root, overlay_ctx=overlay_ctx)
+    if getattr(args, "verify_ecosystem", False):
+        return _verify_ecosystem_cli(args, root, dec_text)
+    return _verify_local_decisions_cli(args, root, overlay_ctx, dec_text)
 
 
 def _validate_adr_lane_id(raw_lane: str) -> str:

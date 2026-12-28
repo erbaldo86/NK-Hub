@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor
 import json
 import os
 from pathlib import Path
-import pickle
 import re
 import stat
 import subprocess
@@ -17,102 +15,34 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from xml.parsers import expat
 
 from _internal.nk_common.paths import resolve_staging_dir
+from _internal.rsi_convergence_engine.rsi_profile_policy import (  # noqa: F401
+    _POOL_FALLBACK_ERRORS,
+    _PROFILE_CANONICAL_MAP,
+    _SKIP_SCAN_DIRS,
+    RSI_PROFILE_CHOICES,
+    _code_shape_profile_for_rsi,
+    _collect_py_under,
+    _default_scan_roots_for_profile,
+    _discover_code_shape_targets,
+    _discover_static_ast_targets,
+    _entry_matches_root,
+    _eval_code_shape_chunk,
+    _is_reparse_safe,
+    _is_valid_rel_parts,
+    _iter_base_py_files,
+    _load_project_scan_dirs,
+    _lookup_ecosystem_index_profile,
+    _normalize_profile_token,
+    _profile_from_index_doc,
+    _profile_from_project_cfg,
+    _read_json_dict_safe,
+    _run_code_shape_reports,
+    _safe_scan_rel_path,
+    resolve_rsi_profile,
+)
 
 PYTEST_PASSED_LINE_RE = re.compile(r"^\s*([^\s]+::[^\s]+)\s+PASSED\b", re.MULTILINE)
 PYTEST_FAILED_LINE_RE = re.compile(r"^\s*FAILED\s+([^\s]+::[^\s]+)\b", re.MULTILINE)
-
-
-def _discover_static_ast_targets(root: Path, lane_id: Optional[str]) -> List[Path]:
-    targets: List[Path] = []
-    skip_dirs = {"__pycache__", ".staging", ".pytest_cache"}
-    if lane_id:
-        stg_dir, _ = resolve_staging_dir(root, lane_id=lane_id)
-        if stg_dir.is_dir():
-            for p in sorted(stg_dir.rglob("*.py")):
-                rel_parts = p.relative_to(stg_dir).parts
-                if "__pycache__" not in p.parts and (
-                    not rel_parts or rel_parts[0].lower() != "tests"
-                ):
-                    targets.append(p)
-        return targets
-    for base in (root / "scripts", root / ".agents" / "workflows"):
-        if base.is_dir():
-            rels = ((p, p.relative_to(base).parts) for p in base.rglob("*.py"))
-            targets.extend(sorted(p for p, rp in rels if skip_dirs.isdisjoint(rp)))
-    return targets
-
-
-def _discover_code_shape_targets(root: Path, lane_id: Optional[str]) -> Tuple[List[Path], Path]:
-    skip_dirs = {"__pycache__", ".staging", ".pytest_cache"}
-    targets: List[Path] = []
-    if lane_id:
-        stg_dir, _ = resolve_staging_dir(root, lane_id=lane_id)
-        if stg_dir.is_dir():
-            for p in sorted(stg_dir.rglob("*.py")):
-                rel_parts = p.relative_to(stg_dir).parts
-                if (
-                    "__pycache__" not in rel_parts
-                    and rel_parts
-                    and rel_parts[0].lower() in ("scripts", "tests")
-                ):
-                    targets.append(p)
-        return targets, stg_dir
-    for base in (root / "scripts", root / "tests"):
-        if base.is_dir():
-            rels = ((p, p.relative_to(base).parts) for p in base.rglob("*.py"))
-            targets.extend(sorted(p for p, rp in rels if skip_dirs.isdisjoint(rp)))
-    return targets, root
-
-
-def _eval_code_shape_chunk(
-    payload: Tuple[str, Dict[str, Any], List[Tuple[str, bytes]]],
-) -> List[Dict[str, Any]]:
-    scripts_dir, pol, batch = payload
-    if scripts_dir and scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from _internal.nk_common import code_shape as cs
-
-    reports: List[Dict[str, Any]] = []
-    for rel, raw_b in batch:
-        try:
-            raw_src = raw_b.decode("utf-8-sig")
-        except UnicodeDecodeError as exc:
-            reports.append({"error_rel": rel, "error_msg": str(exc)})
-            continue
-        rep = cs.evaluate_file_shape(rel, raw_src, policy=pol, profile="control-plane")
-        rep["bytes"] = len(raw_b)
-        reports.append(rep)
-    return reports
-
-
-_POOL_FALLBACK_ERRORS = (
-    OSError,
-    PermissionError,
-    RuntimeError,
-    ValueError,
-    EOFError,
-    ImportError,
-    ModuleNotFoundError,
-    AttributeError,
-    pickle.PickleError,
-)
-
-
-def _run_code_shape_reports(
-    root: Path, payloads: List[Tuple[str, bytes]], pol: Dict[str, Any]
-) -> List[Dict[str, Any]]:
-    _ = root
-    scripts_dir = str(Path(__file__).resolve().parents[2])
-    if len(payloads) >= 64:
-        workers = min(6, max(2, os.cpu_count() or 2))
-        chunks = [payloads[idx::workers] for idx in range(workers)]
-        tasks = [(scripts_dir, pol, chunk) for chunk in chunks if chunk]
-        try:
-            with ProcessPoolExecutor(max_workers=len(tasks)) as pool:
-                return [item for part in pool.map(_eval_code_shape_chunk, tasks) for item in part]
-        except _POOL_FALLBACK_ERRORS:
-            pass
-    return _eval_code_shape_chunk((scripts_dir, pol, payloads))
 
 
 def _partition_code_shape_reports(
@@ -161,7 +91,11 @@ def _is_safe_cs_target(pyf: Path, rel_base: Path, reparse_fn: Any) -> bool:
 
 
 def _collect_code_shape_issues(
-    root: Path, cs_targets: Sequence[Path], rel_base: Path
+    root: Path,
+    cs_targets: Sequence[Path],
+    rel_base: Path,
+    *,
+    cs_profile: str = "control-plane",
 ) -> List[Dict[str, Any]]:
     if not cs_targets:
         return []
@@ -180,7 +114,7 @@ def _collect_code_shape_issues(
         except (OSError, ValueError):
             continue
     reports, lmap, issues = _partition_code_shape_reports(
-        _run_code_shape_reports(root, payloads, pol)
+        _run_code_shape_reports(root, payloads, pol, cs_profile=cs_profile)
     )
     for r in cs.evaluate_baseline_ratchet(reports, base, policy=pol)["regressions"]:
         fp, rid = str(r["file_path"]), str(r["rule_id"])
@@ -240,7 +174,7 @@ def _scan_single_ast_target(
 
 
 def collect_static_ast_issues(
-    root: Path, lane_id: Optional[str]
+    root: Path, lane_id: Optional[str], *, profile: Optional[str] = None
 ) -> Tuple[int, List[Dict[str, Any]]]:
     from _internal.ast_guard_validator import (
         check_duplicate_defs,
@@ -249,8 +183,10 @@ def collect_static_ast_issues(
     )
     from _internal.ast_guard_validator.validator import ASTGuardValidator
 
-    targets = _discover_static_ast_targets(root, lane_id)
-    cs_targets, rel_base = _discover_code_shape_targets(root, lane_id)
+    eff_prof = resolve_rsi_profile(root, profile)
+    cs_prof = _code_shape_profile_for_rsi(root, eff_prof)
+    targets = _discover_static_ast_targets(root, lane_id, profile=eff_prof)
+    cs_targets, rel_base = _discover_code_shape_targets(root, lane_id, profile=eff_prof)
     cs_set = set(cs_targets)
     checkers = (check_script_max_loc, check_indent_golfing, check_duplicate_defs, ASTGuardValidator)
     raw_issues: List[Dict[str, Any]] = []
@@ -258,7 +194,7 @@ def collect_static_ast_issues(
         raw_issues.extend(
             _scan_single_ast_target(pyf, root, checkers, skip_loc_and_golf=(pyf in cs_set))
         )
-    raw_issues.extend(_collect_code_shape_issues(root, cs_targets, rel_base))
+    raw_issues.extend(_collect_code_shape_issues(root, cs_targets, rel_base, cs_profile=cs_prof))
     seen: set[Tuple[str, str, int]] = set()
     issues: List[Dict[str, Any]] = []
     for item in raw_issues:
@@ -269,9 +205,12 @@ def collect_static_ast_issues(
     return len({*targets, *cs_targets}), issues
 
 
-def check_locks_component(root: Path, *, strict: bool = False) -> Tuple[bool, List[str]]:
+def check_locks_component(
+    root: Path, *, strict: bool = False, profile: Optional[str] = None
+) -> Tuple[bool, List[str]]:
     from _internal.nk_common import oracle_lock as ol
 
+    eff_prof = resolve_rsi_profile(root, profile)
     lock_specs = (
         ("oracle_lock.json", root / "tests", False),
         ("governance_lock.json", root / "scripts", True),
@@ -285,7 +224,7 @@ def check_locks_component(root: Path, *, strict: bool = False) -> Tuple[bool, Li
     if not present:
         return False, []
     errs: List[str] = []
-    if strict and len(present) < len(lock_specs):
+    if strict and eff_prof == "control-plane" and len(present) < len(lock_specs):
         missing = [nm for nm, _t, _h in lock_specs if not (root / "nk_tracking" / nm).is_file()]
         errs.extend(f"lock_missing:{m}" for m in missing)
     for lp, tgt, req_hm in present:
@@ -298,10 +237,34 @@ def check_locks_component(root: Path, *, strict: bool = False) -> Tuple[bool, Li
     return True, errs
 
 
-def check_ecosystem_registry(root: Path) -> Tuple[bool, Dict[str, Any]]:
+def _advisory_ecosystem_check(root: Path, eff_prof: str) -> Tuple[bool, Dict[str, Any]]:
+    if eff_prof == "control-plane":
+        return False, {"error": "nk_session_handoff.py_missing"}
+    env_idx = os.environ.get("NK_ECOSYSTEM_INDEX_PATH", "").strip()
+    cands = (
+        *([] if not env_idx else [Path(env_idx)]),
+        root / "ECOSYSTEM_INDEX.json",
+        root.parent / "index" / "ECOSYSTEM_INDEX.json",
+    )
+    for cand in cands:
+        if cand.is_file():
+            if _read_json_dict_safe(cand) is None:
+                return False, {"error": f"ecosystem_index_corrupt:{cand.name}"}
+            return True, {"status": "advisory_index_ok", "profile": eff_prof}
+    return True, {
+        "status": "advisory_skipped",
+        "profile": eff_prof,
+        "reason": "nk_session_handoff.py_missing",
+    }
+
+
+def check_ecosystem_registry(
+    root: Path, *, profile: Optional[str] = None
+) -> Tuple[bool, Dict[str, Any]]:
+    eff_prof = resolve_rsi_profile(root, profile)
     handoff = root / "scripts" / "nk_session_handoff.py"
     if not handoff.is_file():
-        return False, {"error": "nk_session_handoff.py_missing"}
+        return _advisory_ecosystem_check(root, eff_prof)
     try:
         proc = subprocess.run(
             [sys.executable, "-B", "-u", str(handoff), "--verify-registry"],
@@ -329,13 +292,29 @@ def _record_adr_and_root_gate(
     measured: List[str],
     failed: List[str],
     details: Dict[str, Any],
+    *,
+    profile: Optional[str] = None,
 ) -> None:
     import adr_engine
 
-    if strict and (not (root / "DECISIONS.md").is_file() or not (root / "scripts").is_dir()):
+    eff_prof = resolve_rsi_profile(root, profile)
+    if (
+        strict
+        and eff_prof == "control-plane"
+        and (not (root / "DECISIONS.md").is_file() or not (root / "scripts").is_dir())
+    ):
         measured.append("workspace_root")
         failed.append("workspace_root")
         details["workspace_root"] = {"error": f"invalid_workspace_root: {root}"}
+    if eff_prof != "control-plane" and not (root / "DECISIONS.md").is_file():
+        measured.append("adr_invariants")
+        details["adr_invariants"] = {
+            "status": "advisory_no_decisions",
+            "profile": eff_prof,
+            "violations": 0,
+            "items": [],
+        }
+        return
     overlay_ctx = None
     if lane_id:
         stg_dir, clean_lane = resolve_staging_dir(root, lane_id=lane_id)
@@ -348,24 +327,33 @@ def _record_adr_and_root_gate(
         failed.append("adr_invariants")
 
 
+def _call_with_optional_profile(fn: Callable[..., Any], *args: Any, profile: str, **kw: Any) -> Any:
+    try:
+        return fn(*args, profile=profile, **kw)
+    except TypeError:
+        return fn(*args, **kw)
+
+
 def evaluate_default_gate_components(
     root: Path,
     *,
     lane_id: Optional[str],
     strict: bool,
     with_ecosystem: bool,
-    ast_collector: Callable[[Path, Optional[str]], Tuple[int, List[Dict[str, Any]]]],
+    ast_collector: Callable[..., Tuple[int, List[Dict[str, Any]]]],
     locks_checker: Callable[..., Tuple[bool, List[str]]],
-    eco_checker: Callable[[Path], Tuple[bool, Dict[str, Any]]],
+    eco_checker: Callable[..., Tuple[bool, Dict[str, Any]]],
+    profile: Optional[str] = None,
 ) -> Tuple[List[str], List[str], List[str], Dict[str, Any]]:
+    eff_prof = resolve_rsi_profile(root, profile)
     measured: List[str] = []
     unmeasured: List[str] = []
     failed: List[str] = []
-    details: Dict[str, Any] = {}
+    details: Dict[str, Any] = {"profile": eff_prof}
 
-    _record_adr_and_root_gate(root, lane_id, strict, measured, failed, details)
+    _record_adr_and_root_gate(root, lane_id, strict, measured, failed, details, profile=eff_prof)
 
-    py_cnt, ast_issues = ast_collector(root, lane_id)
+    py_cnt, ast_issues = _call_with_optional_profile(ast_collector, root, lane_id, profile=eff_prof)
     if py_cnt > 0:
         measured.append("ast_guard")
         details["ast_guard"] = {
@@ -375,20 +363,28 @@ def evaluate_default_gate_components(
         }
         if ast_issues:
             failed.append("ast_guard")
-    elif strict:
+    elif strict and eff_prof == "control-plane":
         unmeasured.append("ast_guard")
 
-    locks_present, lock_errs = locks_checker(root, strict=strict)
+    locks_present, lock_errs = _call_with_optional_profile(
+        locks_checker, root, profile=eff_prof, strict=strict
+    )
     if locks_present:
         measured.append("oracle_governance_locks")
         details["oracle_governance_locks"] = {"errors": lock_errs[:10]}
         if lock_errs:
             failed.append("oracle_governance_locks")
-    elif strict:
+    elif strict and eff_prof == "control-plane":
         unmeasured.append("oracle_governance_locks")
+    else:
+        details["oracle_governance_locks"] = {
+            "status": "advisory_absent",
+            "profile": eff_prof,
+            "errors": [],
+        }
 
     if with_ecosystem:
-        eco_ok, eco_det = eco_checker(root)
+        eco_ok, eco_det = _call_with_optional_profile(eco_checker, root, profile=eff_prof)
         measured.append("ecosystem_registry")
         details["ecosystem_registry"] = eco_det
         if not eco_ok:
@@ -731,6 +727,7 @@ def validate_panel_receipts(
 __all__ = [
     "PYTEST_FAILED_LINE_RE",
     "PYTEST_PASSED_LINE_RE",
+    "RSI_PROFILE_CHOICES",
     "build_sbfl_run_summary",
     "check_ecosystem_registry",
     "check_locks_component",
@@ -740,6 +737,7 @@ __all__ = [
     "import_sbfl_runtime",
     "normalize_sbfl_nodeid",
     "parse_junit_nodeids",
+    "resolve_rsi_profile",
     "run_pytest_step",
     "validate_panel_receipts",
 ]

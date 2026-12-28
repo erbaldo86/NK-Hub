@@ -14,6 +14,7 @@ from _internal.nk_common.nvme_storage_guards import (
     is_cloud_mount_path,
     is_temp_workspace,
     repo_path_hash12,
+    resolve_local_appdata_dir,
 )
 from _internal.nk_common.paths import resolve_staging_dir
 from _internal.nk_common.project_layout import resolve_project_layout
@@ -40,8 +41,10 @@ def _temp_relative_parts(resolved: Path) -> Tuple[str, ...]:
     roots = [Path(tempfile.gettempdir()).resolve()] + [
         Path(v).resolve() for k in ("TEMP", "TMP", "TMPDIR") if (v := os.environ.get(k, "").strip())
     ]
-    if la := os.environ.get("LOCALAPPDATA", "").strip():
-        roots.append((Path(la) / "Temp").resolve())
+    try:
+        roots.append((resolve_local_appdata_dir() / "Temp").resolve())
+    except OSError:
+        pass
     matched = [r for r in roots if resolved.is_relative_to(r)]
     if not matched:
         return ()

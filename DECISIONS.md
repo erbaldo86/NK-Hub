@@ -746,3 +746,115 @@ Context: NK-CodeShape-v3.1 rules existed in NK_Hub, but external scaffolds lacke
 - event_sha256: 10b9c880f458d4702e3175b220851d8b4aacbe919021d98481f4e644f35ba5d7
 
 Context: Wave H1 consolidates NK_Hub SSOT governance before external rollout, addressing non-standard layouts in control-plane repos, unversioned local commit checks, advisory hook and JUnit XML hardening, and bulk-reformat risk across legacy apps. Opzioni: A) Rely on ad-hoc per-repo rules and bulk-reformat the 4 large legacy external apps; B) Embed third-party hook frameworks and duplicate CodeShape scripts; C) Extend pure-stdlib code_shape.py (<500 L, zero third-party deps) with multi-layout control-plane discovery and nk_project.json code_shape.scan_dirs, version LF-only .githooks/pre-commit and .githooks/pre_commit_gate.py under .gitattributes (core.hooksPath .githooks), harden POST_TOOL_ADVISORY_HOOK_PY (Windows ADS rejection, 1 MiB stdin cap, S_ISREG target check) and JUnit XML parsing (10 MiB cap, CDATA-safe declaration screening), ratify NO-GO for bulk-reformat legacy across the 4 large external apps, and record freeze plus Post-Refactoring Memo for NK_Cabina and nk-board. Decision: Adopt Option C, locking hook files and Wave H1 symbols as 6 AST invariants via append-only hash-chaining. Conseguenze: Repos gain deterministic commit-time Ruff and CodeShape gating without third-party hook drift; legacy apps stay protected by .githooks/pre-commit, Diff-Scoped Ruff, and code_shape --check; NK_Cabina and nk-board remain frozen pending Post-Refactoring Memo review. Total: 69 ADRs, 19 active entries, 326 live invariants. Revisit-If: External repos require non-stdlib hook runners, legacy NO-GO criteria change, or the NK_Cabina/nk-board freeze is lifted.
+
+## ADR-0070: Topologia a 6 Piani, Quiesce MCP, Freeze ADR-0069 e Conferma Separata Online/
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"DECISIONS.md"},{"type":"require_file","path":"scripts/_boot.py"},{"type":"require_symbol","path":"scripts/_boot.py","symbol":"resolve_prod_scripts_dir"},{"type":"require_symbol","path":"scripts/_internal/nk_common/io.py","symbol":"is_reparse_entry"}]
+- prev_event_sha256: 10b9c880f458d4702e3175b220851d8b4aacbe919021d98481f4e644f35ba5d7
+- event_sha256: 0a2064f57ae1daadba615763d47b53342081005c61f31ed424447f3d13ccd3bf
+
+Context: La root piatta di `C:\Antigravity` mescola control-plane, orchestrazione, cache e `NK Proget\Online\` (`2` ref quarantena, `3` DB divergenti). `nk-board` (`29` moduli, `9.524` LOC, `max=498L`) supera il vecchio vincolo v9.2; `NK_Cabina` e `nk-board` restano sotto raccordo del freeze `ADR-0069` (*Post-Refactoring Memo*) e server MCP risultano attivi via plugin IDE.
+Opzioni: A) Mantenere la root piatta con junction NTFS; B) Eseguire swap e cancellare `Online/` in automatico senza quiesce MCP; C) Adottare la topologia a 6 piani (`platform\NK Core`, `control\NK Cabina`, `orchestration\*`, `projects\NK Progetti\*`), zero junction NTFS (`io.py:497-502` fail-closed), nessun tag su `ed78267`, gate quiesce bloccante MCP pre-`W3`, e `W6` `Online/` solo su conferma esplicita separata dopo backup SHA-256 e bundle Git esterni.
+Decision: Adottare l'Opzione C con `platform\NK Core\` confermato e raccordo esplicito al freeze `ADR-0069` per `NK_Cabina` e `nk-board`.
+Conseguenze: Zero `WinError 32` e scritture concorrenti nello swap, piena tutela dei DB divergenti in `Online/` e decadimento naturale di `ed78267`.
+Revisit-If: L'ecosistema introduce un settimo piano applicativo o viene revocato il freeze `ADR-0069`.
+
+## ADR-0071: Normalizzazione Naming Umano `NK <spazio> Nome` e Split dagli Slug Tecnici Vincolati
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_common/paths.py"},{"type":"require_symbol","path":"scripts/_internal/nk_common/paths.py","symbol":"LANE_ID_RE"},{"type":"require_symbol","path":"scripts/_internal/nk_common/paths.py","symbol":"validate_lane_id"},{"type":"require_file","path":"scripts/_internal/nk_hook_gate/path_primitives.py"}]
+- prev_event_sha256: 0a2064f57ae1daadba615763d47b53342081005c61f31ed424447f3d13ccd3bf
+- event_sha256: 8da959be919f5cce7abb09588a79c35d7f279bd27d7204c05a4c5d71e28fca90
+
+Context: Il censimento live rileva `62` voci Livello A (`40` con prefisso NK, `0/40` strettamente conformi), il typo `NK Proget` e `499` citazioni Livello B. Inoltre la Sandbox Pass 1 ha confermato che `paths.py` rifiuta `projects\NK Progetti\` in `resolve_nk_proget_roots` (`L133-144`), `is_nk_proget_locale_path` (`L351-358`) e `is_external_projects_staging_path` (`L361-379`), e `capsule.ts:201,236` espone ancora `'NK_Cabina/'`.
+Opzioni: A) Rinominare sia cartelle che identificatori tecnici; B) Lasciare invariati nomi con `-`, `_`, `.` e typo; C) Separare rigorosamente il naming umano Livello A (`NK <spazio> Nome`, incluso `NK Proget` in `NK Progetti`) dagli slug tecnici vincolati Livello B, mantenendo mapping 1:1 in `ECOSYSTEM_INDEX.json`, aggiornando `paths.py`/`capsule.ts`/`run_tests.bat` e usando quoting sicuro PowerShell 5.1 / `shell=False`.
+Decision: Adottare l'Opzione C; `NK Core` è confermato (`nk-core`/`nk_core`) e `Autopilot Kit` resta senza prefisso `NK` secondo `ADR-0063`.
+Conseguenze: Piena leggibilità umana senza rompere ABI, plugin, regex di validazione o path `%LOCALAPPDATA%`. Evitare `cmd /c` senza apici esterni (`S2-01`).
+Revisit-If: Un vincolo OS/CI impedisce spazi nei percorsi di produzione oppure parte una migrazione major degli ID Livello B.
+
+## ADR-0072: Governance Condivisa (`nk-toolkit`, `nk-gate-router`), Strato `L0`, Seam v4.0 e Triad Purity
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/nk_hook_gate.py"},{"type":"require_symbol","path":"scripts/nk_hook_gate.py","symbol":"main"},{"type":"require_file","path":"scripts/_internal/nk_common/governance_seal.py"},{"type":"require_symbol","path":"scripts/_internal/nk_common/governance_seal.py","symbol":"GOV_LOCK_EXTRA_REPO_FILES"}]
+- prev_event_sha256: 8da959be919f5cce7abb09588a79c35d7f279bd27d7204c05a4c5d71e28fca90
+- event_sha256: 97660c425f5d9468697b4e3ce3b3435b639a886250c630867a7361c79ecc8997
+
+Context: Regole e workflow presentano drift su `12` cartelle; inoltre i riferimenti `tools/nk_code_shape.py` e i tetti rigidi `v3.1` stanno per essere ritirati dalla Governance v4.0 (`ruff(100)` + `basedpyright` + `tach`). Le `4` suite Triad Purity richiedono isolamento totale fra i `4` repo.
+Opzioni: A) Propagare `tools/nk_code_shape.py` e copiare i file per repo; B) Governance solo su `NK Core`; C) Centralizzare in `index/` `ATLAS.md` (`<= 120` righe), `ECOSYSTEM_GLOSSARY_L0.md`, `l0_profiles.json` e `plugins_catalog/{nk-toolkit, nk-gate-router}/` con regole always-on `<= 3,500` token, zero propagazione di `tools/nk_code_shape.py`/`v3.1`, zero menzioni `Autopilot Kit` in `NK Core\.agents\workflows\*` e `4` suite Triad Purity hard-gate in `W5`.
+Decision: Adottare l'Opzione C; le `33` chiavi `../` di `governance_lock.json` restano repo-interne (`lock_refreeze_index.py:141,214,272` e `.agents/skills` shim) e `index/index_tcb_lock.json` sigilla `index/` (EX-06).
+Conseguenze: Compatibilità diretta con Governance v4.0 senza doppio lavoro, contesto leggero `<= 3,500` token e purezza Triad certificata in `W5`.
+Revisit-If: L'host IDE modifica il formato `plugins.json` o cambia la soglia token always-on.
+
+## ADR-0073: Regolamento ADR Stratificato a 3 Livelli (`Tier 0 > Tier 1 > Tier 2`) e Neutralità Autopilot Kit
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/adr_engine.py"},{"type":"require_symbol","path":"scripts/_internal/adr_engine/chain_and_prompt.py","symbol":"verify_decisions_chain"},{"type":"require_symbol","path":"scripts/_internal/adr_engine/invariants.py","symbol":"evaluate_adr_invariants"},{"type":"require_file","path":"scripts/_internal/adr_engine/cli.py"}]
+- prev_event_sha256: 97660c425f5d9468697b4e3ce3b3435b639a886250c630867a7361c79ecc8997
+- event_sha256: 5dc6f1aeb59cd418401a0174c0355d8e11802b02b7d996e889086eba1d49a48f
+
+Context: Solo `NK Core` e `9` app usano `DECISIONS.md` hash-chained. `NK Cabina` (`ADR-0001..0014`) e `NK Atlante` (`ADR-0001..0006`) sono pre-hash, mentre `NK Board`, `NK Autopilot Connectors` e `NK EU AI Act Presentazione` ne sono privi. Creare `DECISIONS.md` con `- inherits: ECO-ADR-0001` dentro `Autopilot Kit` violerebbe la neutralità `ADR-0063` / Triad Purity.
+Opzioni: A) Riscrivere lo storico pre-hash; B) Nessuna gerarchia; C) `3` tier (`Tier 0`: `index/DECISIONS.md` `ECO-ADR-NNNN`; `Tier 1`: `NK Core`, `NK Cabina`, `NK Board`, `NK Atlante`, `NK Autopilot Connectors`; `Tier 2`: `10` app) con precedenza monotonica e grandfathering `prefix_sha256`, mantenendo **`Autopilot Kit` privo di `DECISIONS.md`** (tracciato solo in `index/ECOSYSTEM_INDEX.json`).
+Decision: Adottare l'Opzione C preservando invariati gli hash storici e includendo `_OPTIONAL_META_KEYS` nel digest solo quando presenti.
+Conseguenze: Tracciabilità completa senza violare la neutralità di `Autopilot Kit` né rompere catene storiche.
+Revisit-If: Un nuovo repo richiede più di tre livelli o cambia il contratto di neutralità `ADR-0063`.
+
+## ADR-0074: Regolamento RSI Universale Multi-Profilo (`control-plane | app-repo-fullstack | generic`) e `BlindVerifierPanel` `k=2`
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/rsi_loop.py"},{"type":"require_symbol","path":"scripts/rsi_loop.py","symbol":"run_check_gate"},{"type":"require_symbol","path":"scripts/_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py","symbol":"evaluate_default_gate_components"},{"type":"require_symbol","path":"scripts/_internal/rsi_convergence_engine/rsi_loop_cli_helpers.py","symbol":"check_locks_component"},{"type":"require_symbol","path":"scripts/_internal/rsi_convergence_engine/blind_panel_diff.py","symbol":"build_blind_verifier_prompt"}]
+- prev_event_sha256: 5dc6f1aeb59cd418401a0174c0355d8e11802b02b7d996e889086eba1d49a48f
+- event_sha256: a1163ebdbf034cc646fe77b969ee1d1bae6f6ee813c5addd485b5f49220b7ebe
+
+Context: `rsi_loop.py` e `rsi_loop_cli_helpers.py` hardcodano `scripts/`, `.agents/workflows/`, `tests/`, `profile="control-plane"` e i `3` lock di `NK Core`. Inoltre `shuffle_diff_hunks` (`lens_diff_slicer.py:183-196`) non è ancora cablato in `blind_panel_diff.py` (`S5-05`).
+Opzioni: A) Limitare RSI a `NK Core`; B) Duplicare `rsi_loop.py` per repo; C) Disaccoppiare scoperta file, check e lock tramite **`--profile auto|control-plane|app-repo-fullstack|generic`** (con `app-repo` alias compatibile), **disaccoppiato da `governance_tier`**, e cablare `shuffle_diff_hunks` in `blind_panel_diff.py` dopo `_cap_diff_with_hash` (`L145-156`).
+Decision: Adottare l'Opzione C su tutto l'ecosistema mantenendo invariata la soglia `G_hard == 1` su `NK Core`.
+Conseguenze: Compatibilità nativa con la tassonomia di Governance v4.0 e futuro `nk-platform-sdk`, zero duplicazione e panel cieco anti-bias `k=2`.
+Revisit-If: Viene introdotto uno stack non coperto dai profili canonici o cambia il quorum `k=2`.
+
+## ADR-0075: Libertà Piena e Congiunta di `/swarm` e `/teamwork` su Tutto l'Ecosistema
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":".agents/workflows/nk_wave_dispatch.py"},{"type":"require_symbol","path":".agents/workflows/nk_wave_dispatch.py","symbol":"_MAX_WAVE_TASKS"},{"type":"require_symbol","path":"scripts/_internal/nk_hook_gate/inline_fast_ro.py","symbol":"_inline_post_is_orch_tool"},{"type":"require_file","path":".agents/workflows/swarm.md"},{"type":"require_file","path":".agents/workflows/teamwork.md"}]
+- prev_event_sha256: a1163ebdbf034cc646fe77b969ee1d1bae6f6ee813c5addd485b5f49220b7ebe
+- event_sha256: 510e9690dfa80b03e0ba1c847dc3470f043b8f02464829dc71108864c9e9fa9b
+
+Context: I workflow attuali confinano `/swarm` al solo `NK_Hub` (`workspace="inherit"`, `fanout <= 3` fisso) e `/teamwork` al solo `NK Proget/Locale/*`. La Sandbox Pass 1 conferma i blocchi in `nk_wave_dispatch.py` (`L31`, `L132`, `L149-157`, `L162`) e il gap in `_inline_post_is_orch_tool` (`inline_fast_ro.py:610-618`).
+Opzioni: A) Mantenere la segregazione artificiale; B) Rimuovere qualsiasi vincolo di coordinamento; C) Abilitare `/swarm`, `/teamwork`, `/swarm` dentro `/teamwork` e pod multi-repo su tutti i piani con `workspace in ("inherit","branch","share")` e `max_fanout` `3` (override `6`), preservando lease HMAC `%TEMP%/nk_parallel/<repo_h12>/coord_leases.json`, `2PC` + `governance_lock.json`, `Gate-0`/`Gate #2`, EX-06 e blocco RO su `Online/`.
+Decision: Adottare l'Opzione C distribuendo il workflow unificato via `index/plugins_catalog/nk-toolkit/` con mirror sincronizzato in `NK Core\.agents\workflows\*` (zero menzioni esterne vietate da Triad Purity).
+Conseguenze: Massima libertà operativa senza sacrificare atomicità `2PC`, isolamento lease o confini di sicurezza.
+Revisit-If: L'host IDE introduce nuove primitive di orchestrazione o emerge contesa ricorrente oltre `max_fanout=6`.
+
+## ADR-0076: Policy GC `index/gc_policy.json`, Watchdog `04:00`, Tombstone `paths.py` e Fix v9.2/v10.2
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/_internal/nk_session_bootstrap/temp_gc_ops.py"},{"type":"require_symbol","path":"scripts/_internal/nk_session_bootstrap/temp_gc_ops.py","symbol":"_ORPHAN_TEMP_DIR_PREFIXES"},{"type":"require_symbol","path":"scripts/_internal/nk_session_bootstrap/temp_gc_ops.py","symbol":"_ACTIVE_PROTECTED_TEMP_DIRS"},{"type":"require_file","path":"scripts/_internal/win32_2pc_engine/journal.py"},{"type":"require_symbol","path":"scripts/_internal/win32_2pc_engine/journal.py","symbol":"_verify_manifest_hmac"}]
+- prev_event_sha256: 510e9690dfa80b03e0ba1c847dc3470f043b8f02464829dc71108864c9e9fa9b
+- event_sha256: 6c24025eab2b6423d88d8f8eea1afde54113563ce3690c1b165508307d53d642
+
+Context: Oltre ai `7` fix v9.2, la Sandbox Pass 1 ha evidenziato `io.is_reparse_entry` fail-open (`io.py:497-502`), `quarantine_and_gc.py:244-250` (`retention=10`), `temp_gc_ops.py:230` (`10` file flat), `canary_holdout.py:83-106`, `3` chiavi `autopilot_hmac.key`, empty-string shadow (`inline_io_primitives.py:229`), `connectors_registry.py:195` e `9` siti raw `LOCALAPPDATA`. Hardcodare path `autopilot-kit` in `NK Core` violerebbe `test_triad_purity.py`.
+Opzioni: A) Pulizia manuale e path hardcoded; B) Cancellazione cieca `nk_*`; C) Collocare la policy in **`index/gc_policy.json`** (caricata dinamicamente da `NK Core`), centralizzare `nk_tool_cache`, sostituire `nk-janitor-weekly` con `NK_Ecosystem_Watchdog` `04:00` (`0` token), chiudere tutti i fix v9.2/v10.2 e **mantenere `is_nk_proget_online_path()` come tombstone** in `paths.py` anche dopo `W6`.
+Decision: Adottare l'Opzione C con prima esecuzione dry-run e report JSON auditabile.
+Conseguenze: Triad Purity preservata in `NK Core`, recupero oltre `700 MB` effimeri senza rischi sulle chiavi e zero rotture degli import downstream post-`W6`.
+Revisit-If: Un nuovo strumento introduce prefissi temporanei permanenti o Windows Task Scheduler non è disponibile.
+
+## ADR-0077: Adozione delle 7 Regole Analitiche di Rigore, Sicurezza e Doppia Certificazione Sandbox (`ACCEPTED`)
+- status: ACCEPTED
+- date: 2026-12-28
+- supersedes: none
+- invariants: [{"type":"require_file","path":"scripts/adr_engine.py"},{"type":"require_symbol","path":"scripts/_internal/adr_engine/invariants.py","symbol":"evaluate_adr_invariants"},{"type":"require_symbol","path":"scripts/_internal/adr_engine/chain_and_prompt.py","symbol":"verify_decisions_chain"},{"type":"require_symbol","path":"scripts/_internal/nk_verify_engine/lens_diff_slicer.py","symbol":"shuffle_diff_hunks"},{"type":"require_symbol","path":"scripts/_internal/rsi_convergence_engine/blind_panel_diff.py","symbol":"_cap_diff_with_hash"},{"type":"forbid_path","pattern":"**/__pycache__/**"},{"type":"forbid_import_cycle","scope_glob":"scripts/_internal/adr_engine/*.py"},{"type":"max_loc","scope_glob":"scripts/_internal/adr_engine/*.py","limit":600}]
+- prev_event_sha256: 6c24025eab2b6423d88d8f8eea1afde54113563ce3690c1b165508307d53d642
+- event_sha256: 1e5b32d7905bbf1b7c6339819a66646c8f6a11de8f43e8470fe5141f528426cf
+
+Context: L'utente ha approvato esplicitamente tutte e `6` le regole proposte in `v10.0` più la settima regola di certificazione empirica in doppia sandbox isolata, prevenendo derive puntatori, discrepanze contrattuali, sprawl `%TEMP%`, rollback non provati, wave troppo grandi e claim privi di evidenza.
+Opzioni: A) Mantenere le regole come proposte non vincolanti; B) Attivarle senza invarianti AST eseguibili; C) Promuovere `ADR-0077` ad `ACCEPTED` con tutte le `7` regole (`[RULE-SSOT-POINTER-ZERO-DRIFT]`, `[RULE-CONTRACT-PARITY-GATE]`, `[RULE-ZERO-RESIDUAL-TEMP-BUDGET]`, `[RULE-PRE-CUTOVER-SHADOW-REHEARSAL]`, `[RULE-UNIFIED-CHANGE-BUDGET]`, `[RULE-EVIDENCE-FIRST-L0]`, `[RULE-DOUBLE-SANDBOX-CERTIFICATION]`) e `8` invarianti zero-exec validati da `adr_engine.py`.
+Decision: Adottare l'Opzione C; ogni cutover strutturale deve superare `2` passaggi completi in sandbox isolata con aggiornamento del piano tra Pass 1 e Pass 2, verifica di non-regressione in Pass 2 e pulizia verificata a residuo zero al termine di ogni sandbox.
+Conseguenze: Massima copertura empirica pre-cutover, zero residui `%TEMP%` lasciati dagli stress-test, vincoli AST verificabili automaticamente e chiusura definitiva dei buchi scoperti solo in esecuzione reale.
+Revisit-If: L'utente modifica la policy di certificazione o il Watchdog evidenzia falsi positivi sistematici su una delle regole.

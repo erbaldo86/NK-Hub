@@ -22,10 +22,12 @@ _NK_PROGET_ONLINE_CMD_RE = re.compile(
     r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+online(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE
 )
 _NK_PROGET_LOCALE_CMD_RE = re.compile(
-    r"(?:^|[\s\"'=/\\(])nk\s+proget[/\\]+locale(?:$|[\s\"'/\\,;)\]])", re.IGNORECASE
+    r"(?:^|[\s\"'=/\\(])(?:nk\s+proget[/\\]+locale|nk\s+progetti)(?:$|[\s\"'/\\,;)\]])",
+    re.IGNORECASE,
 )
 _EXTERNAL_PROJECTS_CMD_RE = re.compile(
-    r"(?:^|[\s\"'=/\\(])(?:nk_external_projects|nk\s+proget[/\\]+locale)(?:$|[\s\"'/\\,;)\]])",
+    r"(?:^|[\s\"'=/\\(])(?:nk_external_projects|nk\s+proget[/\\]+locale|nk\s+progetti)"
+    r"(?:$|[\s\"'/\\,;)\]])",
     re.IGNORECASE,
 )
 _NK_PROGET_SLICE_RE = re.compile(r"nk\s+proget[/\\][^\"';|&\n\r,)]+", re.IGNORECASE)
@@ -141,6 +143,12 @@ def resolve_nk_proget_roots(anchor_root: Path | str) -> Tuple[Optional[Path], Op
         cand = anc if anc.name == "NK Proget" else (anc / "NK Proget")
         if cand.is_dir():
             return (cand / "Locale").resolve(), (cand / "Online").resolve()
+        for proj_cand in (
+            anc if anc.name == "NK Progetti" else (anc / "projects" / "NK Progetti"),
+            anc / "NK Progetti",
+        ):
+            if proj_cand.is_dir():
+                return proj_cand.resolve(), None
     return None, None
 
 
@@ -350,16 +358,15 @@ def iter_hooks_temp_dir_candidates(primary_dir: Optional[Path | str] = None) -> 
 
 
 def is_nk_proget_locale_path(path_or_str: Path | str) -> bool:
-    """Verifica se il percorso ricade sotto NK Proget/Locale/ (mai Online/)."""
+    """Verifica se il percorso ricade sotto NK Proget/Locale/ o NK Progetti/ (mai Online/)."""
     parts = _normalized_path_parts_low(path_or_str)
-    return (
-        _find_consecutive_pair(parts, "nk proget", "online") < 0
-        and _find_consecutive_pair(parts, "nk proget", "locale") >= 0
-    )
+    if _find_consecutive_pair(parts, "nk proget", "online") >= 0:
+        return False
+    return _find_consecutive_pair(parts, "nk proget", "locale") >= 0 or "nk progetti" in parts
 
 
 def is_external_projects_staging_path(path_or_str: Path | str) -> bool:
-    """Verifica se il path appartiene a .staging/ di un progetto in Locale o
+    """Verifica se il path appartiene a .staging/ di un progetto in Locale, NK Progetti o
     NK_External_Projects.
     """
     parts = _normalized_path_parts_low(path_or_str)
@@ -371,6 +378,11 @@ def is_external_projects_staging_path(path_or_str: Path | str) -> bool:
             len(parts) > loc_idx + 3
             and parts[loc_idx + 2] != ".staging"
             and parts[loc_idx + 3] == ".staging"
+        )
+    if "nk progetti" in parts:
+        idx = parts.index("nk progetti")
+        return (
+            len(parts) > idx + 2 and parts[idx + 1] != ".staging" and parts[idx + 2] == ".staging"
         )
     if "nk_external_projects" in parts:
         idx = parts.index("nk_external_projects")

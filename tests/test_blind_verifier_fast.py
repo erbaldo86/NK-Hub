@@ -310,11 +310,15 @@ def test_blind_verifier_fast_holdout_fallback_and_git_diff(tmp_path: Path) -> No
         raise OSError("no xdg")
 
     r_win = (
-        rsi_eng._default_holdout_dir(platform_name="win32", env={"LOCALAPPDATA": str(la_ho)})
+        rsi_eng._default_holdout_dir(
+            platform_name="win32", env={"LOCALAPPDATA": str(la_ho)}, appdata_fn=lambda: la_ho
+        )
         == (la_ho / "nk_holdout").resolve()
     )
     r_tmp = (
-        rsi_eng._default_holdout_dir(platform_name="win32", env={"LOCALAPPDATA": ""})
+        rsi_eng._default_holdout_dir(
+            platform_name="win32", env={"LOCALAPPDATA": ""}, appdata_fn=_raise_ho
+        )
         == (Path(tempfile.gettempdir()) / "nk_holdout").resolve()
     )
     r_px = (

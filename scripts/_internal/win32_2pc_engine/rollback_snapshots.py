@@ -7,7 +7,6 @@ from __future__ import annotations
 import hmac
 import json
 import re
-import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -23,6 +22,7 @@ from _internal.nk_common.io import (
     is_valid_sha256_hex,
     no_dup_pairs_hook,
 )
+from _internal.nk_common.nvme_base_cache import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import (
     FailClosedNamedMutex,
     repo_path_hash12,
@@ -76,7 +76,7 @@ def _resolve_repo_snapshot_root(root: Union[str, Path]) -> Tuple[Path, str]:
 
 
 def _compute_snapshot_hmac(body: Mapping[str, Any], key_bytes: bytes) -> str:
-    clean = {k: v for k, v in body.items() if k != "snapshot_hmac"}
+    clean = {k: v for k, v in body.items() if k not in ("snapshot_hmac", "hmac_sha256")}
     return hmac.new(
         key_bytes,
         _SNAP_DOMAIN_PREFIX + canonical_json_bytes(clean, exc_cls=TwoPhaseCommitError),
@@ -159,7 +159,9 @@ def save_durable_rollback_snapshot(
             for e in manifest.get("entries", ())
             if isinstance(e, Mapping)
         ]
-        body = {k: v for k, v in manifest.items() if k != "snapshot_hmac"}
+        body = {k: v for k, v in manifest.items() if k not in ("snapshot_hmac", "hmac_sha256")}
+        if "hmac_sha256" in manifest:
+            body["journal_manifest"] = dict(manifest)
         body.update(
             {
                 "batch_id": clean_bid,
@@ -187,7 +189,7 @@ def save_durable_rollback_snapshot(
         )
         for victim in dirs[: max(0, len(dirs) - keep)]:
             if victim.name != clean_bid:
-                shutil.rmtree(_win_long_path(victim), ignore_errors=True)
+                safe_rmtree(_win_long_path(victim))
         return snap_dir
 
 

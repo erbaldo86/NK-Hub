@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import json
 import os
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -86,21 +85,19 @@ def _fallback_holdout_dir(
     env: Optional[Mapping[str, str]] = None,
     appdata_fn: Any = None,
 ) -> Path:
-    eff_plat = sys.platform if platform_name is None else platform_name
     eff_env = os.environ if env is None else env
-    if eff_plat != "win32":
-        try:
-            if appdata_fn is None:
-                from _internal.nk_common.nvme_storage_guards import (
-                    resolve_local_appdata_dir as _rla,
-                )
+    try:
+        if appdata_fn is None:
+            from _internal.nk_common.nvme_storage_guards import (
+                resolve_local_appdata_dir as _rla,
+            )
 
-                base_p = _rla()
-            else:
-                base_p = appdata_fn()
-            return (Path(base_p) / "nk_holdout").resolve()
-        except OSError:
-            pass
+            base_p = _rla(env=env, platform_name=platform_name)
+        else:
+            base_p = appdata_fn()
+        return (Path(base_p) / "nk_holdout").resolve()
+    except OSError:
+        pass
     return (
         Path((eff_env.get("LOCALAPPDATA") or "").strip() or tempfile.gettempdir()) / "nk_holdout"
     ).resolve()
@@ -135,13 +132,15 @@ def _resolve_offrepo_hmac_key(
     """Risolve o inizializza la chiave HMAC Canary fuori dal repository."""
     if env_sec := os.environ.get("NK_CANARY_HMAC_SECRET", "").strip():
         return env_sec.encode("utf-8")
-    env_kp = os.environ.get("NK_HOLDOUT_HMAC_KEY_PATH", "").strip()
+    from _internal.nk_common.governance_seal import resolve_temp_only_env_override
+
+    env_kp = resolve_temp_only_env_override("NK_HOLDOUT_HMAC_KEY_PATH")
     base_dir = (
-        Path(env_kp).resolve().parent
-        if env_kp
+        env_kp.parent
+        if env_kp is not None
         else (Path(holdout_dir).resolve() if holdout_dir else _default_holdout_dir())
     )
-    key_file = Path(env_kp).resolve() if env_kp else (base_dir / "canary_hmac.key")
+    key_file = env_kp if env_kp is not None else (base_dir / "canary_hmac.key")
     if key_file.is_file():
         return _read_key_bytes_safe(key_file)
     if not create_if_missing:

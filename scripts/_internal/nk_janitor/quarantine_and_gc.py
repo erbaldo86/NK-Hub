@@ -15,9 +15,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from _internal.nk_common.io import atomic_write_json, is_reparse_entry
+from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
 from _internal.nk_common.paths import is_nk_proget_online_path
 
 DEFAULT_QUARANTINE_ROOT = Path(r"C:\Antigravity\.nk_quarantine")
+_GC_POLICY_PATH = Path(r"C:\Antigravity\index\gc_policy.json")
+_HARD_PINNED_LEDGER_HASHES = frozenset({"f7af67aadef8"})
 _PROTECTED_ARCHIVE_MARKERS = ("_archivio_progetti",)
 _D4_SAFE_ENV_NAMES = frozenset((".env.example", ".env.template", ".env.sample"))
 _FORBIDDEN_RESTORE_MARKERS = (
@@ -165,6 +168,24 @@ def _prune_expired_grants(
             out["skipped_locked"].append(str(sub))
 
 
+def _load_gc_policy_protected_dirs(policy_path: Optional[Path] = None) -> Set[str]:
+    cand = _GC_POLICY_PATH if policy_path is None else policy_path
+    if not cand.is_file() or is_reparse_entry(cand):
+        return set()
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    return {
+        str(item).strip()
+        for key in ("protected_dirs", "protected_repo_hashes")
+        for item in (data.get(key) or ())
+        if isinstance(item, str) and item.strip()
+    }
+
+
 def _prune_state_bucket(
     sub_root: Path,
     sub_name: str,
@@ -173,8 +194,9 @@ def _prune_state_bucket(
     dry_run: bool,
     out: Dict[str, Any],
 ) -> None:
+    eff_prot = set(prot_hashes) | (_HARD_PINNED_LEDGER_HASHES if sub_name == "ledgers" else set())
     for entry in sorted(sub_root.iterdir()):
-        if not entry.is_dir() or is_reparse_entry(entry) or entry.name in prot_hashes:
+        if not entry.is_dir() or is_reparse_entry(entry) or entry.name in eff_prot:
             continue
         try:
             if sub_name == "queues" and _has_running_queue_file(entry):
@@ -221,15 +243,27 @@ def _prune_stale_m1_test_dirs(
             out["skipped_locked"].append(str(entry))
 
 
+def _is_protected_cache_item(item: Path, prot_names: Set[str]) -> bool:
+    if is_reparse_entry(item) or item.suffix.lower() == ".key":
+        return True
+    if not item.is_dir():
+        return False
+    low = item.name.lower()
+    return low == "_keys" or low.endswith("_keys") or item.name in prot_names
+
+
 def _prune_single_cache_subdir(
     sub_dir: Path,
     sub_name: str,
     cutoff_cache: float,
     dry_run: bool,
     out: Dict[str, Any],
+    *,
+    protected_names: Optional[Set[str]] = None,
 ) -> None:
+    prot_names = protected_names or set()
     for item in sorted(sub_dir.iterdir()):
-        if is_reparse_entry(item) or item.suffix.lower() == ".key":
+        if _is_protected_cache_item(item, prot_names):
             continue
         try:
             if float(item.stat(follow_symlinks=False).st_mtime) > cutoff_cache:
@@ -246,12 +280,16 @@ def _prune_stale_cache_subdirs(
     cutoff_cache: float,
     dry_run: bool,
     out: Dict[str, Any],
+    *,
+    protected_names: Optional[Set[str]] = None,
 ) -> None:
-    for sub_name in ("evidence_cache", "rollback_snapshots"):
+    for sub_name in ("evidence_cache",):
         sub_dir = base / sub_name
         if not sub_dir.is_dir() or is_reparse_entry(sub_dir):
             continue
-        _prune_single_cache_subdir(sub_dir, sub_name, cutoff_cache, dry_run, out)
+        _prune_single_cache_subdir(
+            sub_dir, sub_name, cutoff_cache, dry_run, out, protected_names=protected_names
+        )
 
 
 def gc_localappdata_nk_hub(
@@ -262,10 +300,8 @@ def gc_localappdata_nk_hub(
     protected_repo_hashes: Optional[Set[str]] = None,
     orphan_state_max_age_days: float = 7.0,
 ) -> Dict[str, Any]:
-    """Pulisce m1_test_*, cache/rollback, grant scaduti >24h e dir orfane >7g in nk_hub."""
-    default_base = (
-        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "nk_hub"
-    )
+    """Pulisce m1_test_*, cache, grant scaduti >24h e dir orfane >7g in nk_hub."""
+    default_base = resolve_local_appdata_dir() / "nk_hub"
     base = Path(local_appdata_root) if local_appdata_root else default_base
     out: Dict[str, Any] = {
         "root": str(base),
@@ -282,9 +318,10 @@ def gc_localappdata_nk_hub(
     age_sec = max(1.0, float(max_age_hours)) * 3600.0
     cutoff_age = now_ts - age_sec
     cutoff_orphan = now_ts - max(1.0, float(orphan_state_max_age_days)) * 86400.0
-    prot = set(protected_repo_hashes or ())
+    policy_prot = _load_gc_policy_protected_dirs()
+    prot = set(protected_repo_hashes or ()) | policy_prot
     _prune_stale_m1_test_dirs(base, cutoff_age, dry_run, out)
-    _prune_stale_cache_subdirs(base, cutoff_age, dry_run, out)
+    _prune_stale_cache_subdirs(base, cutoff_age, dry_run, out, protected_names=policy_prot)
     _prune_expired_grants(base / "grants", prot, now_ts, cutoff_orphan, dry_run, out)
     _prune_orphan_state_dirs(base, prot, cutoff_orphan, dry_run, out)
     return out

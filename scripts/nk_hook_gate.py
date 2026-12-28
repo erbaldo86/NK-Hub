@@ -34,7 +34,7 @@ except ImportError:
 for _cand_dir in (
     (_PROD_SCRIPTS_DIR,) if _SCRIPT_DIR == _PROD_SCRIPTS_DIR else (_PROD_SCRIPTS_DIR, _SCRIPT_DIR)
 ):
-    if _cand_dir and os.path.isdir(_cand_dir):
+    if _cand_dir and (os.path.isdir(_cand_dir) or ".pyz" in _cand_dir.lower()):
         if _cand_dir in sys.path:
             if _SCRIPT_DIR != _PROD_SCRIPTS_DIR and _cand_dir == _SCRIPT_DIR:
                 sys.path.remove(_cand_dir)
@@ -256,6 +256,12 @@ def _inline_collect_temp_hook_dirs() -> Optional[list[str]]:
 
 
 def _inline_appdata_hook_dir() -> Tuple[bool, str]:
+    try:
+        from _internal.nk_common.nvme_storage_guards import resolve_local_appdata_dir
+
+        return True, os.path.join(str(resolve_local_appdata_dir()), "nk_hub", "hooks")
+    except (ImportError, OSError):
+        pass
     la = os.environ.get("LOCALAPPDATA", "").strip()
     if la:
         return True, os.path.join(la, "nk_hub", "hooks")

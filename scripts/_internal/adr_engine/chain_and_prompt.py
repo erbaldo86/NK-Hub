@@ -19,13 +19,22 @@ import unicodedata
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 GENESIS_SHA256: str = "0" * 64
-_ADR_HEADER_RE = re.compile(r"^##\s+(ADR-\d{4}):\s+(.+?)\s*$")
+_ADR_HEADER_RE = re.compile(r"^##\s+((?:ECO-)?ADR-\d{4}):\s+(.+?)\s*$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _VALID_ADR_STATUSES = frozenset({"PROPOSED", "ACCEPTED", "DEPRECATED", "SUPERSEDED", "REJECTED"})
 _TAG_OR_COMMENT_RE = re.compile(r"<!--|-->|</?[A-Za-z][^>]*>")
 _TAG_BLOCK_START = 0xE0000
 _TAG_BLOCK_END = 0xE007F
-_META_KEYS = ("status", "date", "supersedes", "invariants", "prev_event_sha256", "event_sha256")
+_REQUIRED_META_KEYS = (
+    "status",
+    "date",
+    "supersedes",
+    "invariants",
+    "prev_event_sha256",
+    "event_sha256",
+)
+_OPTIONAL_META_KEYS = ("tier", "inherits", "profile", "scope")
+_META_KEYS = _REQUIRED_META_KEYS + _OPTIONAL_META_KEYS
 
 
 def _adr_numeric_id(adr_id: str) -> int:
@@ -51,6 +60,32 @@ def _safe_rel_posix(raw: Any) -> Optional[str]:
     return "/".join(parts)
 
 
+def _adr_prefix(adr_id: str) -> str:
+    return "ECO-ADR-" if str(adr_id).startswith("ECO-ADR-") else "ADR-"
+
+
+def compute_adr_event_sha256_record(record: Mapping[str, Any]) -> str:
+    """Calcola lo SHA-256 canonico 64-hex da un dict evento ADR (supporta chiavi opzionali)."""
+    payload: Dict[str, Any] = {
+        "adr_id": str(record["adr_id"]).strip(),
+        "title": str(record["title"]).strip(),
+        "status": str(record["status"]).strip().upper(),
+        "date": str(record["date"]).strip(),
+        "supersedes": list(record.get("supersedes") or record.get("supersedes_list") or ()),
+        "invariants": [dict(i) for i in (record.get("invariants") or ())],
+        "prev_event_sha256": str(record["prev_event_sha256"]).strip().lower(),
+        "body": _norm_eol(str(record.get("body") or "")).strip(),
+    }
+    for key in _OPTIONAL_META_KEYS:
+        val = record.get(key)
+        if val is not None:
+            payload[key] = str(val).strip()
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(raw).hexdigest()
+
+
 def compute_adr_event_sha256(
     adr_id: str,
     title: str,
@@ -61,21 +96,19 @@ def compute_adr_event_sha256(
     prev_event_sha256: str,
     body: str,
 ) -> str:
-    """Calcola lo SHA-256 canonico 64-hex dell'evento ADR."""
-    payload = {
-        "adr_id": str(adr_id).strip(),
-        "title": str(title).strip(),
-        "status": str(status).strip().upper(),
-        "date": str(date).strip(),
-        "supersedes": list(supersedes),
-        "invariants": [dict(i) for i in invariants],
-        "prev_event_sha256": str(prev_event_sha256).strip().lower(),
-        "body": _norm_eol(body).strip(),
-    }
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
+    """Calcola lo SHA-256 canonico 64-hex dell'evento ADR storico (8 campi base)."""
+    return compute_adr_event_sha256_record(
+        {
+            "adr_id": adr_id,
+            "title": title,
+            "status": status,
+            "date": date,
+            "supersedes": supersedes,
+            "invariants": invariants,
+            "prev_event_sha256": prev_event_sha256,
+            "body": body,
+        }
     )
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _parse_supersedes(raw: str) -> List[str]:
@@ -103,7 +136,7 @@ def _parse_meta_fields(lines: List[str], idx: int, adr_id: str) -> Tuple[Dict[st
             j += 1
             continue
         break
-    missing = [k for k in _META_KEYS if k not in meta]
+    missing = [k for k in _REQUIRED_META_KEYS if k not in meta]
     if missing:
         raise ValueError(f"Metadati ADR mancanti in {adr_id}: {missing}")
     return meta, j
@@ -124,7 +157,7 @@ def _parse_single_section(lines: List[str], header_idx: int) -> Tuple[Dict[str, 
     if not isinstance(invs, list) or not all(isinstance(x, dict) for x in invs):
         raise ValueError(f"invariants deve essere una lista di oggetti in {adr_id}")
     body = "\n".join(lines[body_start:j]).strip()
-    entry = {
+    entry: Dict[str, Any] = {
         "adr_id": adr_id,
         "title": title,
         "status": meta["status"].strip().upper(),
@@ -137,6 +170,9 @@ def _parse_single_section(lines: List[str], header_idx: int) -> Tuple[Dict[str, 
         "start_line": header_idx + 1,
         "raw_section": "\n".join(lines[header_idx:j]).strip(),
     }
+    for opt_key in _OPTIONAL_META_KEYS:
+        if opt_key in meta:
+            entry[opt_key] = meta[opt_key].strip()
     return entry, j
 
 
@@ -154,16 +190,45 @@ def parse_decisions_md(text: str) -> List[Dict[str, Any]]:
     return entries
 
 
-def verify_decisions_chain(text: str) -> Dict[str, Any]:
-    """Verifica ID sequenziali ADR-NNNN, status validi, prev_event_sha256 e event_sha256."""
+def _resolve_chain_anchor(
+    entries: Sequence[Mapping[str, Any]],
+    grandfather_through: int,
+    grandfather_sha256: Optional[str],
+) -> Tuple[int, str, List[str]]:
+    if grandfather_through < 0:
+        return 1, GENESIS_SHA256, [f"invalid_grandfather_through: {grandfather_through}"]
+    start_num = grandfather_through + 1
+    if grandfather_sha256 is not None:
+        norm_gf = str(grandfather_sha256).strip().lower()
+        if not _HEX64_RE.fullmatch(norm_gf):
+            return start_num, GENESIS_SHA256, ["invalid_grandfather_sha256"]
+        return start_num, norm_gf, []
+    if grandfather_through == 0:
+        return 1, GENESIS_SHA256, []
+    first_prev = str(entries[0]["prev_event_sha256"]).strip().lower() if entries else ""
+    if not _HEX64_RE.fullmatch(first_prev):
+        return start_num, GENESIS_SHA256, ["invalid_grandfather_prev_sha256"]
+    return start_num, first_prev, []
+
+
+def verify_decisions_chain(
+    text: str,
+    *,
+    grandfather_through: int = 0,
+    grandfather_sha256: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verifica ID sequenziali (ECO-)ADR-NNNN, status validi, prev_event_sha256 e event_sha256."""
     norm = _norm_eol(text).strip()
     if not norm:
+        _, anchor_sha, anchor_errs = _resolve_chain_anchor(
+            [], grandfather_through, grandfather_sha256
+        )
         return {
-            "valid": True,
+            "valid": len(anchor_errs) == 0,
             "count": 0,
-            "head_sha256": GENESIS_SHA256,
-            "epoch8": GENESIS_SHA256[:8],
-            "errors": [],
+            "head_sha256": anchor_sha,
+            "epoch8": anchor_sha[:8],
+            "errors": anchor_errs,
             "entries": [],
         }
     try:
@@ -186,10 +251,12 @@ def verify_decisions_chain(text: str) -> Dict[str, Any]:
             "errors": ["non_empty_file_zero_adrs"],
             "entries": [],
         }
-    errors: List[str] = []
-    prev_sha = GENESIS_SHA256
-    for idx, ent in enumerate(entries, start=1):
-        exp_id = f"ADR-{idx:04d}"
+    start_num, prev_sha, errors = _resolve_chain_anchor(
+        entries, grandfather_through, grandfather_sha256
+    )
+    id_prefix = _adr_prefix(entries[0]["adr_id"])
+    for idx, ent in enumerate(entries, start=start_num):
+        exp_id = f"{id_prefix}{idx:04d}"
         if ent["adr_id"] != exp_id:
             errors.append(f"Sequenza ADR non valida: atteso {exp_id}, trovato {ent['adr_id']}")
         if ent["status"] not in _VALID_ADR_STATUSES:
@@ -199,16 +266,7 @@ def verify_decisions_chain(text: str) -> Dict[str, Any]:
             or ent["prev_event_sha256"] != prev_sha
         ):
             errors.append(f"prev_event_sha256 non valido in {ent['adr_id']}")
-        recomp = compute_adr_event_sha256(
-            ent["adr_id"],
-            ent["title"],
-            ent["status"],
-            ent["date"],
-            ent["supersedes_list"],
-            ent["invariants"],
-            ent["prev_event_sha256"],
-            ent["body"],
-        )
+        recomp = compute_adr_event_sha256_record(ent)
         if not _HEX64_RE.fullmatch(ent["event_sha256"]) or ent["event_sha256"] != recomp:
             errors.append(f"event_sha256 tamper/mismatch in {ent['adr_id']}")
         prev_sha = ent["event_sha256"]
@@ -322,6 +380,26 @@ def format_clade_with_adr_epoch(clade_id: str, repo_root: Union[str, Path]) -> s
     return f"{base}@{adr_epoch8(repo_root)}"
 
 
+def _infer_next_adr_id(
+    chain: Mapping[str, Any],
+    *,
+    tier: Optional[str],
+    grandfather_through: int,
+) -> str:
+    entries = chain.get("entries") or []
+    if entries:
+        last_id = str(entries[-1]["adr_id"])
+        pfx = _adr_prefix(last_id)
+        return f"{pfx}{_adr_numeric_id(last_id) + 1:04d}"
+    pfx = "ECO-ADR-" if str(tier or "").strip().lower() == "ecosystem" else "ADR-"
+    return f"{pfx}{max(0, grandfather_through) + 1:04d}"
+
+
+_BUILD_OPT_KEYS = frozenset(
+    (*_OPTIONAL_META_KEYS, "adr_id", "grandfather_through", "grandfather_sha256")
+)
+
+
 def build_adr_entry_markdown(
     existing_text: str,
     *,
@@ -331,28 +409,58 @@ def build_adr_entry_markdown(
     supersedes: Sequence[str] = (),
     invariants: Sequence[Mapping[str, Any]] = (),
     date: Optional[str] = None,
-    adr_id: Optional[str] = None,
+    **options: Any,
 ) -> Tuple[str, str]:
-    """Costruisce un nuovo blocco ADR hash-chained a partire da existing_text."""
+    """Costruisce un nuovo blocco (ECO-)ADR hash-chained a partire da existing_text.
+
+    Opzioni accettate: adr_id, tier, inherits, profile, scope,
+    grandfather_through, grandfather_sha256.
+    """
+    unexpected = set(options) - _BUILD_OPT_KEYS
+    if unexpected:
+        raise TypeError(f"Opzioni build_adr_entry_markdown non valide: {sorted(unexpected)}")
     norm_st = status.strip().upper()
     if norm_st not in _VALID_ADR_STATUSES:
         raise ValueError(f"invalid_adr_status: {status!r}")
-    chain = verify_decisions_chain(existing_text)
+    gf_through = int(options.get("grandfather_through", 0) or 0)
+    gf_sha = options.get("grandfather_sha256")
+    opt_meta = {k: options.get(k) for k in _OPTIONAL_META_KEYS}
+    chain = verify_decisions_chain(
+        existing_text, grandfather_through=gf_through, grandfather_sha256=gf_sha
+    )
     if not chain["valid"]:
         raise ValueError(f"Catena ADR esistente invalida: {chain['errors']}")
-    next_id = adr_id or f"ADR-{chain['count'] + 1:04d}"
+    next_id = options.get("adr_id") or _infer_next_adr_id(
+        chain, tier=opt_meta["tier"], grandfather_through=gf_through
+    )
     eff_date = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     sup_list = [s.strip().upper() for s in supersedes if str(s).strip()]
     inv_list = [dict(i) for i in invariants]
     prev_sha = chain["head_sha256"]
-    ev_sha = compute_adr_event_sha256(
-        next_id, title, status, eff_date, sup_list, inv_list, prev_sha, decision
+    ev_sha = compute_adr_event_sha256_record(
+        {
+            "adr_id": next_id,
+            "title": title,
+            "status": status,
+            "date": eff_date,
+            "supersedes": sup_list,
+            "invariants": inv_list,
+            "prev_event_sha256": prev_sha,
+            "body": decision,
+            **opt_meta,
+        }
     )
     sup_txt = ", ".join(sup_list) if sup_list else "none"
     inv_txt = json.dumps(inv_list, ensure_ascii=False, separators=(",", ":"))
+    opt_lines = "".join(
+        f"- {k}: {str(opt_meta[k]).strip()}\n"
+        for k in _OPTIONAL_META_KEYS
+        if opt_meta[k] is not None
+    )
     section = (
         f"## {next_id}: {title.strip()}\n- status: {norm_st}\n- date: {eff_date}\n"
-        f"- supersedes: {sup_txt}\n- invariants: {inv_txt}\n- prev_event_sha256: {prev_sha}\n"
+        f"- supersedes: {sup_txt}\n- invariants: {inv_txt}\n{opt_lines}"
+        f"- prev_event_sha256: {prev_sha}\n"
         f"- event_sha256: {ev_sha}\n\n{_norm_eol(decision).strip()}\n"
     )
     return section, ev_sha
@@ -420,10 +528,14 @@ def sanitize_adr_for_prompt(text: str) -> str:
 
 __all__ = [
     "GENESIS_SHA256",
+    "_META_KEYS",
+    "_OPTIONAL_META_KEYS",
+    "_REQUIRED_META_KEYS",
     "adr_epoch8",
     "build_adr_entry_markdown",
     "build_adr_passive_summary",
     "compute_adr_event_sha256",
+    "compute_adr_event_sha256_record",
     "format_clade_with_adr_epoch",
     "parse_decisions_md",
     "sanitize_adr_for_prompt",

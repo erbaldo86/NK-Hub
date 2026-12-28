@@ -57,7 +57,11 @@ def boot_facade(facade_file: str, pkg: Optional[str] = None) -> str:
         (prod_scripts_dir,) if script_dir == prod_scripts_dir else (prod_scripts_dir, script_dir)
     )
     for cand_dir in cands:
-        if cand_dir and cand_dir not in sys.path and os.path.isdir(cand_dir):
+        if (
+            cand_dir
+            and cand_dir not in sys.path
+            and (os.path.isdir(cand_dir) or ".pyz" in cand_dir.lower())
+        ):
             sys.path.insert(0, cand_dir)
     stg_int_dir = os.path.join(script_dir, "_internal")
     stg_nkc_dir = os.path.join(stg_int_dir, "nk_common")
