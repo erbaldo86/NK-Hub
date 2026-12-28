@@ -1,5 +1,5 @@
 # [ROLE]: Static governance rules, hook scripts, and workflow templates for external app scaffolds.
-"""Template di governance NK-CodeShape-v3.1 per progetti esterni (app-repo)."""
+"""Template di governance NK-CodeShape-v4.0 per progetti esterni (app-repo-fullstack)."""
 
 from __future__ import annotations
 
@@ -56,10 +56,11 @@ CODE_SHAPE_RULE_MD = (
     "---\n"
     "trigger: glob\n"
     'globs: "**/*.py, **/*.js, **/*.mjs, **/*.ts, **/*.tsx, **/*.css, **/tests/**"\n'
-    'description: "Standard NK-DeepModule-v1 / ADR-0021, NK-CodeShape-v3.1 e igiene AST."\n'
+    'description: "Standard NK-DeepModule-v1 / ADR-0021, NK-CodeShape-v4.0 e igiene AST."\n'
     "---\n"
     "# Code Shape e Igiene (NK-DeepModule-v1 / ADR-0021)\n\n"
-    "* Rispetta le bande di ruolo Python (`profile=app-repo`, `ruff.toml` line-length `100`):\n"
+    "* Rispetta le bande di ruolo Python (`profile=app-repo-fullstack`, "
+    "`ruff.toml` line-length `100`):\n"
     "  - `router`: max `450` righe / `28 KB`.\n"
     "  - `service`: max `600` righe / `36 KB`.\n"
     "  - `repo_domain`: max `600` righe / `44 KB`.\n"
@@ -85,7 +86,7 @@ APP_AGENTS_MD = (
     "---\n"
     "trigger: always_on\n"
     "---\n"
-    "# Governance Progetto (`NK-CodeShape-v3.1` / `app-repo`)\n\n"
+    "# Governance Progetto (`NK-CodeShape-v4.0` / `app-repo-fullstack`)\n\n"
     "* Regole dettagliate in `.agents/rules/code_shape_and_hygiene.md` e `nk_project.json`.\n"
     "* Bande backend Python (`ruff.toml`, line-length `100`): "
     "`router` `450/28KB`, `service` `600/36KB`, `repo_domain` `600/44KB`, "
@@ -127,7 +128,7 @@ POST_TOOL_HOOKS_JSON = (
 )
 
 POST_TOOL_ADVISORY_HOOK_PY = (
-    "# [ROLE]: Standalone PostToolUse NK-CodeShape-v3.1 advisory hook (-I -S -B, fail-open).\n"
+    "# [ROLE]: Standalone PostToolUse NK-CodeShape-v4.0 advisory hook (-I -S -B, fail-open).\n"
     '"""Non-blocking PostToolUse code-shape advisory hook for scaffolded app repos."""\n\n'
     "from __future__ import annotations\n\n"
     "import json\n"
@@ -188,7 +189,8 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     "    base = _bl_path(root, raw, safe_rel)\n"
     "    data = None if base is None else _read_json(base, root)\n"
     '    if data is not None and data.get("policy") == "NK-DeepModule-v1":\n'
-    '        return data if data.get("schema_version") == "nk-code-shape-v3.1" else None\n'
+    '        ok_sv = {"nk-code-shape-v3.1", "nk-code-shape-v4.0"}\n'
+    '        return data if data.get("schema_version") in ok_sv else None\n'
     "    return data\n\n\n"
     "def _extract_args(payload: dict[str, Any]) -> dict[str, Any] | None:\n"
     '    raw_call = payload.get("tool_call") or payload.get("toolCall")\n'
@@ -242,7 +244,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     '        src, rel = buf.decode("utf-8-sig"), resolved.relative_to(root).as_posix()\n'
     "    except (OSError, UnicodeDecodeError):\n"
     '        return ""\n'
-    '    rep = cs.evaluate_file_shape(rel, src, profile="app-repo")\n'
+    '    rep = cs.evaluate_file_shape(rel, src, profile="app-repo-fullstack")\n'
     '    rep["bytes"] = len(buf)\n'
     "    rat = cs.evaluate_baseline_ratchet\n"
     '    hits = rep["violations"] if base is None else rat(rep, base)["regressions"]\n'
@@ -250,7 +252,7 @@ POST_TOOL_ADVISORY_HOOK_PY = (
     '    msg = "; ".join(parts)\n'
     '    return f"Write succeeded ({rel}). [SHAPE-ADVISORY] {msg}" if hits else ""\n\n\n'
     "def evaluate_payload(payload: dict[str, Any], repo_root: Path = _ROOT) -> dict[str, Any]:\n"
-    '    """Evaluate modified .py files against NK-CodeShape-v3.1 without blocking writes."""\n'
+    '    """Evaluate modified .py files against NK-CodeShape-v4.0 without blocking writes."""\n'
     '    if payload.get("error") not in (None, False) or (box := _extract_args(payload)) is None:\n'
     "        return {}\n"
     '    root, tools = repo_root.resolve(), repo_root.resolve() / "tools"\n'
@@ -288,9 +290,9 @@ POST_TOOL_ADVISORY_HOOK_PY = (
 FALLBACK_VALIDATE_WORKFLOW_MD = (
     "---\n"
     "name: validate\n"
-    "description: Validazione post-scrittura in sola lettura per app-repo.\n"
+    "description: Validazione post-scrittura in sola lettura per app-repo-fullstack.\n"
     "---\n"
-    "# Workflow `/validate` (`app-repo`)\n\n"
+    "# Workflow `/validate` (`app-repo-fullstack`)\n\n"
     "## Guardrail Deterministici Anti-Deriva (`ADR-2`)\n"
     "1. **Tetto massimo di round (`MAX_VALIDATE_ROUNDS = 3`):** "
     "Esegui al massimo `R1`, `R2` e `R3`; poi scatta `STOP_AND_ESCALATE` verso umano.\n"
@@ -308,7 +310,7 @@ FALLBACK_VALIDATE_WORKFLOW_MD = (
 
 
 def build_app_governance_files(*, validate_workflow_md: str | None = None) -> Dict[str, str]:
-    """Restituisce i file .agents/ di governance NK-CodeShape-v3.1 per app esterne."""
+    """Restituisce i file .agents/ di governance NK-CodeShape-v4.0 per app esterne."""
     wf = FALLBACK_VALIDATE_WORKFLOW_MD if validate_workflow_md is None else validate_workflow_md
     return {
         ".agents/AGENTS.md": APP_AGENTS_MD,

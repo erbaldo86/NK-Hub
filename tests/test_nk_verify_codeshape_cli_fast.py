@@ -120,11 +120,19 @@ def test_ast_guard_code_shape_flags_new_and_app_repo_violations(tmp_path: Path) 
 
     app_root = tmp_path / "app_repo"
     (app_root / "nk_genome" / "configs").mkdir(parents=True)
+    (app_root / "nk_project.json").write_text('{"name": "app_repo"}\n', encoding="utf-8")
     (app_root / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
-        '{"schema_version": "nk-code-shape-v3.1", "profiles": {}}\n', encoding="utf-8"
+        json.dumps(
+            {
+                "schema_version": "nk-code-shape-v4.0",
+                "profiles": {"app-repo-fullstack": {"hard_file_cap_enforced": {"value": True}}},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
     )
     svc = app_root / "svc.py"
-    svc_src = "for _i in range(1):\n    pass\n" + "".join(f"ITEM_{i} = {i}\n" for i in range(605))
+    svc_src = "for _i in range(1):\n    pass\n" + "".join(f"ITEM_{i} = {i}\n" for i in range(805))
     svc.write_text(svc_src, encoding="utf-8")
     st_app, f_app = _run_ast_guard(app_root, [svc])
     assert st_app == "FAIL"
@@ -151,9 +159,9 @@ def test_ast_guard_profile_app_repo_vs_control_plane_markers(
     (ext_root / "nk_project.json").write_text(json.dumps({"name": "ext_app"}), encoding="utf-8")
     router_py = ext_root / "src" / "api" / "routes.py"
     router_py.write_text(_non_decl(460), encoding="utf-8")
-    assert sn._resolve_code_shape_profile(ext_root) == "app-repo"
-    st_ext, f_ext = sn._run_ast_guard(ext_root, [router_py])
-    assert st_ext == "FAIL" and "CS-MAX-LINES" in {f["rule_id"] for f in f_ext}
+    assert sn._resolve_code_shape_profile(ext_root) == "app-repo-fullstack"
+    # v4.0: app-repo-fullstack demotes file line caps to soft advisory.
+    assert sn._run_ast_guard(ext_root, [router_py]) == ("PASS", [])
 
     cab_root = tmp_path / "cab_cp"
     cab_root.mkdir()
@@ -174,7 +182,8 @@ def test_ast_guard_profile_app_repo_vs_control_plane_markers(
     assert sn._resolve_code_shape_profile(hub_like) == "control-plane"
 
     monkeypatch.setattr(sn, "is_reparse_entry", lambda p: p.name == "nk_project.json")
-    assert sn._resolve_code_shape_profile(ext_root) == "control-plane"
+    # RSI-1 fail-closed: reparse nk_project.json never escalates to control-plane.
+    assert sn._resolve_code_shape_profile(ext_root) == "generic"
 
 
 @pytest.mark.fast
@@ -280,18 +289,18 @@ def test_ast_guard_v31_app_without_policy_uses_custom_baseline(tmp_path: Path) -
     )
     svc = app_root / "src_app" / "service.py"
     base_src = "for _i in range(1):\n    pass\n" + "".join(f"ITEM_{i} = {i}\n" for i in range(605))
-    svc.write_text(base_src, encoding="utf-8")
+    svc.write_text(base_src + "a = 1; b = 2\n", encoding="utf-8")
 
     st_init, f_init = _run_ast_guard(app_root, [svc])
-    assert st_init == "FAIL" and "CS-MAX-LINES" in {f["rule_id"] for f in f_init}
+    assert st_init == "FAIL" and "QD-INDENT-GOLFING" in {f["rule_id"] for f in f_init}
 
-    bl_doc = generate_baseline(app_root, profile="app-repo", scan_dirs=("src_app",))
+    bl_doc = generate_baseline(app_root, profile="app-repo-fullstack", scan_dirs=("src_app",))
     (app_root / "code_shape_baseline.json").write_text(json.dumps(bl_doc), encoding="utf-8")
     assert _run_ast_guard(app_root, [svc]) == ("PASS", [])
 
-    svc.write_text(base_src + "EXTRA = 1\n", encoding="utf-8")
+    svc.write_text(base_src + "a = 1; b = 2\nc = 3; d = 4\n", encoding="utf-8")
     st_reg, f_reg = _run_ast_guard(app_root, [svc])
-    assert st_reg == "FAIL" and "CS-MAX-LINES" in {f["rule_id"] for f in f_reg}
+    assert st_reg == "FAIL" and "QD-INDENT-GOLFING" in {f["rule_id"] for f in f_reg}
 
 
 @pytest.mark.fast

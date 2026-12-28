@@ -168,6 +168,7 @@ def test_post_tool_advisory_clean_violating_multi_edit_and_external(tmp_path: Pa
 
     outside_dir = tmp_path / "other_root"
     outside_dir.mkdir(parents=True, exist_ok=True)
+    (outside_dir / "nk_project.json").write_text('{"name": "other"}\n', encoding="utf-8")
     ext_advisory = post_tool_advisory.evaluate_post_tool_advisory(
         {"toolName": "edit_file", "toolInput": {"filePath": str(bad_py)}}, outside_dir
     )
@@ -183,7 +184,7 @@ def test_post_tool_advisory_app_repo_and_hub_profiles(tmp_path: Path) -> None:
         "    if mode == 3:\n        return 3\n"
         "    return 0\n\n"
     )
-    long_lines = router_header + "\n".join(f"VALUE_{idx} = {idx}" for idx in range(460)) + "\n"
+    long_lines = router_header + "\n".join(f"VALUE_{idx} = {idx}" for idx in range(790)) + "\n"
 
     app_repo = tmp_path / "app_repo"
     (app_repo / "nk_project.json").parent.mkdir(parents=True, exist_ok=True)
@@ -192,14 +193,15 @@ def test_post_tool_advisory_app_repo_and_hub_profiles(tmp_path: Path) -> None:
     app_router.parent.mkdir(parents=True, exist_ok=True)
     app_router.write_text(long_lines, encoding="utf-8")
 
+    # v4.0: app-repo-fullstack demotes file line caps to soft advisory (no blocking violation).
     app_res = post_tool_advisory.evaluate_post_tool_advisory(
         {"tool_name": "write_file", "tool_input": {"path": str(app_router)}}, tmp_path
     )
-    assert set(app_res.keys()) == {"overwriteResult"}
-    assert "CS-MAX-LINES" in app_res["overwriteResult"]
+    assert app_res == {}
 
     hub_like = tmp_path / "hub_like"
-    (hub_like / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
+    for rel_d in (".agents/skills", "scripts", "nk_genome"):
+        (hub_like / rel_d).mkdir(parents=True, exist_ok=True)
     (hub_like / "nk_project.json").write_text('{"name": "hub"}', encoding="utf-8")
     hub_router = hub_like / "src" / "router.py"
     hub_router.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +210,7 @@ def test_post_tool_advisory_app_repo_and_hub_profiles(tmp_path: Path) -> None:
     hub_res = post_tool_advisory.evaluate_post_tool_advisory(
         {"tool_name": "write_file", "tool_input": {"path": str(hub_router)}}, tmp_path
     )
-    assert hub_res == {}
+    assert "CS-MAX-LINES" in hub_res["overwriteResult"]
 
 
 @pytest.mark.fast
@@ -216,6 +218,8 @@ def test_post_tool_advisory_baseline_ratchet_staging_and_fail_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = tmp_path / "hub_repo"
+    (repo / "scripts").mkdir(parents=True, exist_ok=True)
+    (repo / "nk_genome").mkdir(parents=True, exist_ok=True)
     staged_py = repo / ".staging" / "lanes" / "lane_demo" / "scripts" / "legacy.py"
     staged_py.parent.mkdir(parents=True, exist_ok=True)
     staged_py.write_text("x = 1; y = 2\n", encoding="utf-8")
@@ -277,6 +281,7 @@ def test_cli_dispatch_post_tool_use_routes_to_advisory(
 ) -> None:
     clean_py = tmp_path / "clean.py"
     bad_py = tmp_path / "bad.py"
+    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
     _write_clean_py(clean_py)
     _write_violating_py(bad_py)
     args = SimpleNamespace(
@@ -325,6 +330,7 @@ def test_hook_gate_subprocess_isolated_contracts(tmp_path: Path) -> None:
     hook_script = HUB_ROOT / "scripts" / "nk_hook_gate.py"
     clean_py = tmp_path / "ok.py"
     bad_py = tmp_path / "bad.py"
+    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
     _write_clean_py(clean_py)
     _write_violating_py(bad_py)
 
@@ -379,6 +385,7 @@ def test_hook_gate_subprocess_isolated_contracts(tmp_path: Path) -> None:
 @pytest.mark.integration
 def test_hook_gate_subprocess_isolated_zero_pydantic(tmp_path: Path) -> None:
     bad_py = tmp_path / "bad.py"
+    (tmp_path / "nk_project.json").write_text('{"name": "demo"}\n', encoding="utf-8")
     _write_violating_py(bad_py)
     probe_code = (
         "import io, json, sys\n"

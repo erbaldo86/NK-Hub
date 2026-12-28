@@ -1,5 +1,5 @@
-# [ROLE]: Profile-aware NK-CodeShape-v3.1 LOC policy and baseline ratchet adapter.
-"""Adattatore foglia profile-aware per limiti LOC (scripts, app-repo e tests) con ratchet."""
+# [ROLE]: Profile-aware NK-CodeShape-v4.0 LOC policy and baseline ratchet adapter.
+"""Adattatore foglia profile-aware per limiti LOC delegato a nk_project_contract."""
 
 from __future__ import annotations
 
@@ -8,14 +8,19 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from _internal.nk_common.io import LANE_CONTAINER_DIRNAME, is_reparse_entry, read_json_safe
+from _internal.nk_common.nk_project_contract import (
+    DEFAULT_BASELINE_REL,
+    POLICY_REL,
+    canonicalize_profile,
+    load_project_contract,
+)
 
-_POLICY_REL = "nk_genome/configs/code_shape_policy.json"
-_BASELINE_REL = "nk_tracking/arch_baseline.json"
+_POLICY_REL = POLICY_REL
+_BASELINE_REL = DEFAULT_BASELINE_REL
 _PROJECT_REL, _APP_DIRS = "nk_project.json", ("src_app", "src", "app", "backend")
 _ANCHOR_DIRS = frozenset({"scripts", "tests", *_APP_DIRS})
 _ROUTER_TOKS = ("/router", "/routes", "/endpoints", "router.py", "routes.py")
 _REPO_TOKS = ("/repo", "/domain", "/models")
-_APP_DEFAULTS = {"router": 450, "service": 600, "repo_domain": 600, "test": 600}
 _LANES = LANE_CONTAINER_DIRNAME
 DeclCfg = tuple[int, int, bool]
 ShapeLimits = tuple[int | None, int, DeclCfg | None]
@@ -126,13 +131,16 @@ def _pos_int(raw: Any) -> int | None:
     return val if isinstance(val, int) and not isinstance(val, bool) and val > 0 else None
 
 
+def _bool_cfg(raw: Any, default: bool = True) -> bool:
+    val = raw.get("value", default) if isinstance(raw, dict) else raw
+    return default if val is None else bool(val)
+
+
 def _parse_decl_cfg(prof: Any, key: str = "declarative_exemption") -> DeclCfg | None:
     decl = _dict_get(prof, key)
     if not isinstance(decl, dict) or (dmax := _pos_int(decl.get("max_formatted_lines"))) is None:
         return None
-    zio = decl.get("zero_io", True)
-    flag = bool(zio.get("value", True) if isinstance(zio, dict) else zio)
-    return (dmax, _pos_int(decl.get("max_cc")) or 3, flag)
+    return (dmax, _pos_int(decl.get("max_cc")) or 3, _bool_cfg(decl.get("zero_io"), True))
 
 
 def _add_key(keys: list[str], raw_key: str) -> None:
@@ -156,42 +164,17 @@ def _baseline_keys(roots: Sequence[Path], target_file: str, rel_key: str) -> lis
     return keys
 
 
-def _parse_safe_rel_parts(raw_rel: Any) -> list[str]:
-    if not isinstance(raw_rel, str):
-        return []
-    clean = raw_rel.strip().replace("\\", "/")
-    parts = list(filter(None, clean.split("/")))
-    if not parts or clean[0] == "/" or clean[-1] == "/":
-        return []
-    if set(":\x00").intersection(clean) or {".", ".."}.intersection(parts):
-        return []
-    return parts
-
-
-def _safe_rel_baseline_file(root: Path, raw_rel: Any) -> Path | None:
-    if not (parts := _parse_safe_rel_parts(raw_rel)) or is_reparse_entry(root):
-        return None
-    cur = root
-    for part in parts:
-        cur = cur / part
-        if is_reparse_entry(cur):
-            return None
-    try:
-        if not cur.is_file():
-            return None
-        return cur if cur.resolve().is_relative_to(root.resolve()) else None
-    except OSError:
-        return None
-
-
 def _load_baseline_doc(roots: Sequence[Path]) -> dict[str, Any] | None:
-    raw_base = _dict_get(_load_json(roots, _PROJECT_REL), "code_shape", "baseline")
-    for rel in (raw_base, _BASELINE_REL):
-        if rel is None:
+    proj_root = next((r for r in roots if (r / _PROJECT_REL).is_file()), roots[0])
+    contract = load_project_contract(proj_root, reparse_fn=is_reparse_entry)
+    if contract.online_readonly or contract.project_json_corrupt or contract.baseline_invalid:
+        return None
+    rel = contract.baseline_rel or DEFAULT_BASELINE_REL
+    for root in roots:
+        bp = root.joinpath(*rel.split("/"))
+        if is_reparse_entry(root) or is_reparse_entry(bp) or not bp.is_file():
             continue
-        for root in roots:
-            if (cand := _safe_rel_baseline_file(root, rel)) is not None:
-                return read_json_safe(cand, require_dict=True, reparse_check=is_reparse_entry)
+        return read_json_safe(bp, require_dict=True, reparse_check=is_reparse_entry)
     return None
 
 
@@ -206,39 +189,68 @@ def _load_baseline_lines(roots: Sequence[Path], target_file: str, rel_key: str) 
     return 0
 
 
-def _app_limits(rel_key: str, pol: Any, has_loc: bool, is_test: bool) -> tuple[int, DeclCfg | None]:
-    roles, mfl = _dict_get(pol, "profiles", "app-repo", "roles"), "max_formatted_lines"
+def _pick_profile_node(pol: Any, profile: str) -> Any:
+    canon = canonicalize_profile(profile) or profile
+    profs = _dict_get(pol, "profiles")
+    if not isinstance(profs, dict):
+        return None
+    return profs.get(canon) if canon in profs else profs.get(profile)
+
+
+def _app_limits(rel_key: str, pol: Any, is_test: bool) -> tuple[int | None, DeclCfg | None]:
+    pnode = _pick_profile_node(pol, "app-repo-fullstack")
+    if not _bool_cfg(_dict_get(pnode, "hard_file_cap_enforced"), False):
+        return None, None
+    roles, mfl = _dict_get(pnode, "roles"), "max_formatted_lines"
+    if not isinstance(roles, dict):
+        return None, None
     if is_test:
-        return _pos_int(_dict_get(roles, "test", mfl)) or 600, None
+        return _pos_int(_dict_get(roles, "test", mfl)), None
     chk = "/" + rel_key.lstrip("/").lower()
     role = "router" if any(t in chk for t in _ROUTER_TOKS) else "service"
     if role == "service" and any(t in chk for t in _REPO_TOKS):
         role = "repo_domain"
-    if not isinstance(roles, dict):
-        return (600, None) if has_loc else (_APP_DEFAULTS[role], (1000, 3, True))
     rmax = _pos_int(_dict_get(roles, role, mfl)) or _pos_int(_dict_get(roles, "service", mfl))
-    return rmax or 600, _parse_decl_cfg(roles, "declarative")
+    return rmax, _parse_decl_cfg(roles, "declarative")
+
+
+def _uses_cp_profile(kind: str, has_pol: bool, contract: Any) -> bool:
+    if not contract.has_project_json:
+        return kind == "script" or (kind == "test" and has_pol)
+    return contract.profile == "control-plane" and contract.source != "fallback:default"
+
+
+def _skip_for_contract(contract: Any, local_pol: Any) -> bool:
+    if contract.online_readonly:
+        return True
+    return contract.profile == "generic" and not (
+        local_pol is not None and contract.source == "fallback:default"
+    )
 
 
 def load_shape_limits(target_file: str, repo_root: Path | None = None) -> ShapeLimits:
-    """Risolve (policy_max_loc, baseline_lines, declarative_cfg) profile-aware."""
+    """Risolve (policy_max_loc, baseline_lines, declarative_cfg) tramite nk_project_contract."""
     kind, rel_key = classify_loc_target(target_file, repo_root)
     if kind is None:
         return None, 0, None
     roots = _shape_roots(target_file, repo_root)
-    has_pol, has_prj = _has_reg_file(roots, _POLICY_REL), _has_reg_file(roots, _PROJECT_REL)
+    has_pol = _has_reg_file(roots, _POLICY_REL)
     local_pol = _load_json(roots, _POLICY_REL)
     blines = _load_baseline_lines(roots, target_file, rel_key)
-    if kind == "test" and not has_pol and not has_prj:
+    proj_root = next((r for r in roots if (r / _PROJECT_REL).is_file()), roots[0])
+    contract = load_project_contract(proj_root, reparse_fn=is_reparse_entry)
+    if _skip_for_contract(contract, local_pol):
         return None, blines, None
-    if kind == "script" or (kind == "test" and not has_prj):
-        prof = _dict_get(local_pol, "profiles", "control-plane")
+    if kind == "test" and not has_pol and not contract.has_project_json:
+        return None, blines, None
+    if _uses_cp_profile(kind, has_pol, contract):
+        prof = _pick_profile_node(local_pol, "control-plane")
         decl = _parse_decl_cfg(prof) if kind == "script" else None
         return _pos_int(_dict_get(prof, "max_formatted_lines")), blines, decl
     sdir = Path(__file__).resolve().parents[2]
     hub = _staging_parent(sdir) or sdir.parent
     eff = local_pol if has_pol else _load_json((hub,), _POLICY_REL)
-    app_max, decl = _app_limits(rel_key, eff, has_pol, kind == "test")
+    app_max, decl = _app_limits(rel_key, eff, kind == "test")
     return app_max, blines, decl
 
 

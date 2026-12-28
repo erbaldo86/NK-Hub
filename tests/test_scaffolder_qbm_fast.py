@@ -194,7 +194,7 @@ def _assert_agents_governance_map(files: dict[str, str]) -> None:
         assert req_f in files, f"Missing {req_f}"
     agents_b = files[".agents/AGENTS.md"].encode("utf-8")
     assert len(agents_b) < 1536
-    assert "NK-CodeShape-v3.1" in files[".agents/AGENTS.md"]
+    assert "NK-CodeShape-v4.0" in files[".agents/AGENTS.md"]
     assert "tools/nk_code_shape.py --check --json" in files[".agents/AGENTS.md"]
     hooks_cfg = json.loads(files[".agents/hooks.json"])
     entry = hooks_cfg["PostToolUse"][0]
@@ -267,7 +267,7 @@ def test_templates_runtime_roots_ruff_fallback_and_multitemplate(tmp_path: Path)
     assert fallback_ruff == tpl._FALLBACK_RUFF_TOML
     assert tpl._load_ruff_toml(hub_root=HUB_ROOT) == preset_lf
     empty_meta = json.loads(tpl.build_nk_project_json("Empty", "python", hub_root=empty_hub))
-    assert empty_meta["code_shape"]["profile"] == "app-repo"
+    assert empty_meta["code_shape"]["profile"] == "app-repo-fullstack"
 
     custom_hub = tmp_path / "custom_hub"
     nk_dir = custom_hub / "scripts" / "_internal" / "nk_common"
@@ -480,7 +480,11 @@ def _assert_scaffold_governance_files(target: Path) -> None:
     req_ign = ("tools/", ".staging/", ".agents/", "tests/", "nk_tracking/", ".env")
     assert all(entry in dockerignore for entry in req_ign)
     arch_bl = json.loads(gov_map["nk_tracking/arch_baseline.json"])
-    assert arch_bl == {"schema_version": "nk-code-shape-v3.1", "profile": "app-repo", "files": {}}
+    assert arch_bl == {
+        "schema_version": "nk-code-shape-v4.0",
+        "profile": "app-repo-fullstack",
+        "files": {},
+    }
 
 
 def _assert_mirror_parity_and_purity(target: Path) -> None:
@@ -491,8 +495,8 @@ def _assert_mirror_parity_and_purity(target: Path) -> None:
     src_metrics = Path(csm.__file__).resolve()
     proj_meta = json.loads((target / "nk_project.json").read_text(encoding="utf-8"))
     cs_meta = proj_meta["code_shape"]
-    assert cs_meta["schema_version"] == "nk-code-shape-v3.1"
-    assert cs_meta["profile"] == "app-repo"
+    assert cs_meta["schema_version"] == "nk-code-shape-v4.0"
+    assert cs_meta["profile"] == "app-repo-fullstack"
     expected = {
         "tools/nk_code_shape.py": _sha256_lf_file(src_cs),
         "tools/nk_code_shape_metrics.py": _sha256_lf_file(src_metrics),

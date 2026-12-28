@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "name": "NK Core",
+  "profile": "control-plane",
+  "languages": [
+    "python"
+  ],
+  "governance_tier": "hub-sovereign",
+  "governance_mode": "builder-strict",
+  "code_shape": {
+    "schema_version": "nk-code-shape-v4.0",
+    "policy_version": "nk-code-shape-v4.0",
+    "profile": "control-plane",
+    "line_length": 100,
+    "target_version": "py312",
+    "py_hard_cap": 750,
+    "file_max_kb": 42,
+    "golfing_max": 0,
+    "policy": "nk_genome/configs/code_shape_policy.json",
+    "baseline": "nk_tracking/arch_baseline.json"
+  },
+  "gates": {
+    "adr": true,
+    "ast_guard": true,
+    "two_pc_meta": true
+  },
+  "invariants": [
+    "pure-stdlib-core",
+    "zero-external-orchestrator-leak",
+    "ruff-100-py312"
+  ],
+  "rules_overlay": []
+}

@@ -176,10 +176,21 @@ def test_code_shape_guard_skips_app_repo_deep_module_or_missing_policy(tmp_path:
     )
     assert sn._run_code_shape_guard(app_no_pol, [(big_py, "", big_py.read_text("utf-8"))]) == []
 
-    # Case 3: app-repo WITH code_shape_policy.json and standard policy still enforces CodeShape
-    (app_no_pol / "nk_tracking" / "arch_baseline.json").write_text(
-        json.dumps({"policy": "nk-code-shape-v3.1", "files": {}}), encoding="utf-8"
+    # Case 3: app-repo WITH code_shape_policy.json (hard_file_cap_enforced=true) enforces.
+    (app_no_pol / "nk_genome" / "configs" / "code_shape_policy.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "nk-code-shape-v4.0",
+                "profiles": {"app-repo-fullstack": {"hard_file_cap_enforced": {"value": True}}},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
     )
+    (app_no_pol / "nk_tracking" / "arch_baseline.json").write_text(
+        json.dumps({"policy": "nk-code-shape-v4.0", "files": {}}), encoding="utf-8"
+    )
+    big_py.write_text(_non_decl_py(805), encoding="utf-8")
     enforced = sn._run_code_shape_guard(app_no_pol, [(big_py, "", big_py.read_text("utf-8"))])
     assert any(f["rule_id"] == "CS-MAX-LINES" for f in enforced)
 
@@ -219,21 +230,21 @@ def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> 
         json.dumps({"policy": "NK-DeepModule-v1", "files": {}}), encoding="utf-8"
     )
     router_py = app / "src_app" / "router.py"
-    router_py.write_text(_non_decl_py(480), encoding="utf-8")
+    router_py.write_text(_non_decl_py(480) + "a = 1; b = 2\n", encoding="utf-8")
 
-    # Without code_shape_policy.json and before baseline: enforced -> CS-MAX-LINES.
+    # Without code_shape_policy.json and before baseline: anti-golfing enforced.
     regs_init = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
-    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_init)
+    assert any(f["rule_id"] == "QD-INDENT-GOLFING" for f in regs_init)
 
     # Grandfathered in code_shape_baseline.json -> clean PASS.
-    bl_doc = generate_baseline(app, profile="app-repo", scan_dirs=("src_app",))
+    bl_doc = generate_baseline(app, profile="app-repo-fullstack", scan_dirs=("src_app",))
     (app / "code_shape_baseline.json").write_text(json.dumps(bl_doc), encoding="utf-8")
     assert sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))]) == []
 
     # Growing past grandfathered baseline -> FAIL.
-    router_py.write_text(_non_decl_py(485), encoding="utf-8")
+    router_py.write_text(_non_decl_py(480) + "a = 1; b = 2\nc = 3; d = 4\n", encoding="utf-8")
     regs_grow = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
-    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_grow)
+    assert any(f["rule_id"] == "QD-INDENT-GOLFING" for f in regs_grow)
 
     # v3.1 app without baseline falls back to legacy v1 arch_baseline treated as {}.
     proj_fp.write_text(
@@ -241,7 +252,7 @@ def test_code_shape_guard_v31_app_custom_baseline_and_safety(tmp_path: Path) -> 
         encoding="utf-8",
     )
     regs_v1_ign = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
-    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_v1_ign)
+    assert any(f["rule_id"] == "QD-INDENT-GOLFING" for f in regs_v1_ign)
 
     # Traversal baselines are strictly blocked and never read.
     outside = tmp_path / "escape.json"
@@ -301,13 +312,13 @@ def test_code_shape_guard_reparse_never_skips(
     )
     (app / "src_app").mkdir(parents=True)
     router_py = app / "src_app" / "router.py"
-    router_py.write_text(_non_decl_py(480), encoding="utf-8")
+    router_py.write_text(_non_decl_py(480) + "a = 1; b = 2\n", encoding="utf-8")
     monkeypatch.setattr(
         sc, "is_reparse_entry", lambda p: Path(p).name == "code_shape_baseline.json"
     )
     assert sc.resolve_code_shape_baseline_path(app) is None
     regs_rep = sn._run_code_shape_guard(app, [(router_py, "", router_py.read_text("utf-8"))])
-    assert any(f["rule_id"] == "CS-MAX-LINES" for f in regs_rep)
+    assert any(f["rule_id"] == "QD-INDENT-GOLFING" for f in regs_rep)
 
 
 @pytest.mark.fast

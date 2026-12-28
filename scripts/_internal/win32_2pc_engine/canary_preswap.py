@@ -13,7 +13,16 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from _internal.nk_common.code_shape_metrics import merge_policy_dicts
 from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_common.nk_project_contract import (
+    DEFAULT_BASELINE_REL,
+    POLICY_REL,
+    ProjectContract,
+    is_legacy_v1_baseline,
+    load_project_contract,
+    normalize_safe_baseline_rel,
+)
 from _internal.nk_common.nvme_base_cache import safe_rmtree
 from _internal.nk_common.nvme_storage_guards import ensure_nvme_local_dir
 
@@ -409,13 +418,38 @@ def run_post_swap_live_canary(
     )
 
 
-_CODE_SHAPE_POLICY_REL = "nk_genome/configs/code_shape_policy.json"
-_ARCH_BASELINE_REL = "nk_tracking/arch_baseline.json"
+_CODE_SHAPE_POLICY_REL = POLICY_REL
+_ARCH_BASELINE_REL = DEFAULT_BASELINE_REL
 _NK_PROJECT_REL = "nk_project.json"
-_CODESHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
-_LEGACY_V1_POLICY = "NK-DeepModule-v1"
-_CONTROL_PLANE_PY_ROOTS: frozenset[str] = frozenset({"scripts", "tests"})
+_CONTROL_PLANE_PY_ROOTS: frozenset[str] = frozenset(
+    {"scripts", "src", "mcp_app", "cabina_core", "tests"}
+)
 _APP_REPO_PY_ROOTS: frozenset[str] = frozenset({"src_app", "src", "app", "backend", "tests"})
+
+
+def _is_platform_contract(contract: ProjectContract) -> bool:
+    return contract.governance_tier == "nk-platform" or contract.index_governance_tier == 1
+
+
+def _effective_cp_py_roots(contract: ProjectContract) -> frozenset[str]:
+    extra = {d.split("/", 1)[0].lower() for d in contract.scan_dirs if d.strip()}
+    return _CONTROL_PLANE_PY_ROOTS | extra
+
+
+def _load_hub_ssot_policy() -> Optional[Dict[str, Any]]:
+    this = Path(__file__).resolve()
+    low = [part.lower() for part in this.parts]
+    hub_root = (
+        Path(*this.parts[: low.index(".staging")])
+        if ".staging" in low and low.index(".staging") > 0
+        else this.parents[3]
+    )
+    try:
+        raw = _read_repo_file_no_reparse(hub_root, _CODE_SHAPE_POLICY_REL)
+        doc = None if raw is None else json.loads(raw.decode("utf-8-sig"))
+    except (TwoPhaseCommitError, UnicodeDecodeError, ValueError, TypeError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("profiles"), dict) else None
 
 
 def _normalize_staged_rel_posix(raw_rel: Any) -> str:
@@ -475,18 +509,6 @@ def _load_staged_or_disk_json(
     return None if disk_bytes is None else _parse_code_shape_json_dict(disk_bytes, rel_posix)
 
 
-def _merge_policy_dict(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
-    merged: Dict[str, Any] = dict(base)
-    for key, value in override.items():
-        current = merged.get(key)
-        merged[key] = (
-            _merge_policy_dict(current, value)
-            if isinstance(value, dict) and isinstance(current, dict)
-            else value
-        )
-    return merged
-
-
 def _collect_staged_py_targets(
     to_promote: Sequence[Tuple[Any, ...]], allowed_roots: frozenset[str]
 ) -> List[Tuple[str, bytes]]:
@@ -537,72 +559,58 @@ def _evaluate_staged_py_reports(
     return reports
 
 
-def _is_v31_codeshape_project(nk_project: Optional[Dict[str, Any]]) -> bool:
-    cs_cfg = nk_project.get("code_shape") if isinstance(nk_project, dict) else None
-    return (
-        isinstance(cs_cfg, dict)
-        and str(cs_cfg.get("schema_version") or "") == _CODESHAPE_SCHEMA_VERSION
-    )
-
-
-def _is_legacy_v1_baseline(baseline: Dict[str, Any]) -> bool:
-    return (
-        str(baseline.get("policy") or "") == _LEGACY_V1_POLICY
-        and str(baseline.get("schema_version") or "") != _CODESHAPE_SCHEMA_VERSION
-    )
-
-
-def _is_unsafe_baseline_part(part: str) -> bool:
-    return part in ("", ".", "..") or part.endswith((".", " "))
-
-
 def _resolve_codeshape_baseline_rel(nk_project: Optional[Dict[str, Any]]) -> str:
     cs_cfg = nk_project.get("code_shape") if isinstance(nk_project, dict) else None
     raw_bl = cs_cfg.get("baseline") if isinstance(cs_cfg, dict) else None
     if raw_bl is None or (isinstance(raw_bl, str) and not raw_bl.strip()):
         return _ARCH_BASELINE_REL
-    clean = raw_bl.strip().replace("\\", "/") if isinstance(raw_bl, str) else ""
-    parts = clean.split("/") if clean else []
-    bad = (
-        not clean
-        or clean.startswith("/")
-        or clean.endswith("/")
-        or ":" in clean
-        or "\x00" in clean
-        or any(_is_unsafe_baseline_part(part) for part in parts)
-    )
-    if bad:
+    safe_bl = normalize_safe_baseline_rel(raw_bl)
+    if safe_bl is None:
         raise TwoPhaseCommitError(f"CODE_SHAPE_RATCHET_INVALID_BASELINE: {raw_bl!r}")
-    return "/".join(parts)
+    return safe_bl
+
+
+def _resolve_eff_ratchet_profile(
+    contract: ProjectContract, is_platform: bool, has_policy: bool
+) -> str:
+    if is_platform and contract.profile != "app-repo-fullstack":
+        return "control-plane"
+    if contract.source == "fallback:default" and has_policy:
+        return "control-plane"
+    return contract.profile
 
 
 def _load_preswap_ratchet_config(
     resolved_root: Path,
     to_promote: Sequence[Tuple[Any, ...]],
     validated_deletions: Sequence[Tuple[Any, ...]],
-) -> Optional[Tuple[Optional[Dict[str, Any]], bool, bool, str]]:
-    is_external_app = classify_repo_role(resolved_root) == "EXTERNAL_APP"
-    raw_policy = _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
-    if raw_policy is None and not is_external_app:
-        return None
+) -> Optional[Tuple[Optional[Dict[str, Any]], ProjectContract, str, str]]:
     nk_proj_deleted = any(
         _normalize_canary_rel(item[0]) == _NK_PROJECT_REL for item in validated_deletions
     )
-    nk_project = (
-        _load_staged_or_disk_json(
-            resolved_root, to_promote, _NK_PROJECT_REL, skip_disk=nk_proj_deleted
-        )
-        if is_external_app
-        else None
+    raw_policy = _load_staged_or_disk_json(resolved_root, to_promote, _CODE_SHAPE_POLICY_REL)
+    nk_project = _load_staged_or_disk_json(
+        resolved_root, to_promote, _NK_PROJECT_REL, skip_disk=nk_proj_deleted
     )
-    is_v31_ext = is_external_app and _is_v31_codeshape_project(nk_project)
-    if raw_policy is None and not is_v31_ext:
+    contract = load_project_contract(
+        resolved_root, reparse_fn=is_reparse_entry, staged_project_data=nk_project
+    )
+    is_platform = _is_platform_contract(contract)
+    eff_profile = _resolve_eff_ratchet_profile(contract, is_platform, raw_policy is not None)
+    if contract.online_readonly or eff_profile == "generic":
         return None
+    if raw_policy is None and not (is_platform or contract.is_codeshape_enforced_without_policy):
+        return None
+    raw_policy = _load_hub_ssot_policy() if (raw_policy is None and is_platform) else raw_policy
     _assert_valid_policy_profiles(raw_policy)
+    if contract.baseline_invalid:
+        _resolve_codeshape_baseline_rel(nk_project)
     baseline_rel = (
-        _resolve_codeshape_baseline_rel(nk_project) if is_external_app else _ARCH_BASELINE_REL
+        _resolve_codeshape_baseline_rel(nk_project)
+        if nk_project is not None
+        else (contract.baseline_rel or _ARCH_BASELINE_REL)
     )
-    return raw_policy, is_external_app, is_v31_ext, baseline_rel
+    return raw_policy, contract, baseline_rel, eff_profile
 
 
 def _assert_valid_policy_profiles(raw_policy: Optional[Dict[str, Any]]) -> None:
@@ -627,24 +635,36 @@ def _validate_staged_policy_only(
         )
 
 
-def run_code_shape_preswap_ratchet(
-    root: Path,
+def _pre_resolve_ratchet_contract(
+    resolved_root: Path,
     to_promote: Sequence[Tuple[Any, ...]],
-    validated_deletions: Sequence[Tuple[Any, ...]] = (),
-) -> None:
-    """Applica il ratchet CodeShape Pre-Swap pure-stdlib sui file .py staged prima del commit."""
-    resolved_root = Path(root).resolve()
-    is_external_app = classify_repo_role(resolved_root) == "EXTERNAL_APP"
-    allowed_roots = _APP_REPO_PY_ROOTS if is_external_app else _CONTROL_PLANE_PY_ROOTS
-    py_targets = _collect_staged_py_targets(to_promote, allowed_roots)
-    if not py_targets:
-        _validate_staged_policy_only(resolved_root, to_promote)
-        return
-    cfg = _load_preswap_ratchet_config(resolved_root, to_promote, validated_deletions)
-    if cfg is None:
-        return
-    raw_policy, is_external_app, is_v31_ext, baseline_rel = cfg
-    profile = "app-repo" if is_external_app else "control-plane"
+    validated_deletions: Sequence[Tuple[Any, ...]],
+) -> ProjectContract:
+    nk_proj_del = any(
+        _normalize_canary_rel(item[0]) == _NK_PROJECT_REL for item in validated_deletions
+    )
+    staged_proj = next(
+        (
+            _parse_code_shape_json_dict(bytes(entry[3]), _NK_PROJECT_REL)
+            for entry in to_promote
+            if _normalize_canary_rel(entry[1]) == _NK_PROJECT_REL
+        ),
+        None,
+    )
+    return load_project_contract(
+        resolved_root,
+        reparse_fn=is_reparse_entry,
+        staged_project_data=None if nk_proj_del else staged_proj,
+    )
+
+
+def _load_ratchet_baseline(
+    resolved_root: Path,
+    to_promote: Sequence[Tuple[Any, ...]],
+    validated_deletions: Sequence[Tuple[Any, ...]],
+    contract: ProjectContract,
+    baseline_rel: str,
+) -> Dict[str, Any]:
     baseline_rel_low = baseline_rel.lower()
     baseline_deleted = any(
         _normalize_canary_rel(item[0]) == baseline_rel_low for item in validated_deletions
@@ -659,8 +679,40 @@ def run_code_shape_preswap_ratchet(
         raise TwoPhaseCommitError(
             f"CODE_SHAPE_RATCHET_INVALID_JSON: {baseline_rel}: 'files' non valido."
         )
-    if is_v31_ext and _is_legacy_v1_baseline(baseline):
-        baseline = {}
+    if contract.is_codeshape_enforced_without_policy and is_legacy_v1_baseline(baseline):
+        return {}
+    return baseline
+
+
+def run_code_shape_preswap_ratchet(
+    root: Path,
+    to_promote: Sequence[Tuple[Any, ...]],
+    validated_deletions: Sequence[Tuple[Any, ...]] = (),
+) -> None:
+    """Applica il ratchet CodeShape Pre-Swap pure-stdlib sui file .py staged prima del commit."""
+    resolved_root = Path(root).resolve()
+    pre_contract = _pre_resolve_ratchet_contract(resolved_root, to_promote, validated_deletions)
+    has_pol = (
+        any(_normalize_canary_rel(e[1]) == _CODE_SHAPE_POLICY_REL.lower() for e in to_promote)
+        or (resolved_root / _CODE_SHAPE_POLICY_REL).is_file()
+    )
+    use_cp = (
+        pre_contract.profile == "control-plane"
+        or _is_platform_contract(pre_contract)
+        or (pre_contract.source == "fallback:default" and has_pol)
+    )
+    allowed_roots = _effective_cp_py_roots(pre_contract) if use_cp else _APP_REPO_PY_ROOTS
+    py_targets = _collect_staged_py_targets(to_promote, allowed_roots)
+    if not py_targets:
+        _validate_staged_policy_only(resolved_root, to_promote)
+        return
+    cfg = _load_preswap_ratchet_config(resolved_root, to_promote, validated_deletions)
+    if cfg is None:
+        return
+    raw_policy, contract, baseline_rel, eff_profile = cfg
+    baseline = _load_ratchet_baseline(
+        resolved_root, to_promote, validated_deletions, contract, baseline_rel
+    )
     from _internal.nk_common.code_shape import (
         DEFAULT_POLICY,
         evaluate_baseline_ratchet,
@@ -669,9 +721,11 @@ def run_code_shape_preswap_ratchet(
 
     default_copy = json.loads(json.dumps(DEFAULT_POLICY))
     merged_policy = (
-        _merge_policy_dict(default_copy, raw_policy) if raw_policy is not None else default_copy
+        merge_policy_dicts(default_copy, raw_policy) if raw_policy is not None else default_copy
     )
-    reports = _evaluate_staged_py_reports(py_targets, merged_policy, profile, evaluate_file_shape)
+    reports = _evaluate_staged_py_reports(
+        py_targets, merged_policy, eff_profile, evaluate_file_shape
+    )
     ratchet = evaluate_baseline_ratchet(reports, baseline, policy=merged_policy)
     if not ratchet.get("ok"):
         summary = _format_code_shape_regressions(ratchet.get("regressions") or ())

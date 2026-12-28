@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import ast
 import fnmatch
-import json
 import os
 import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
-from _internal.nk_common.io import is_reparse_entry, no_dup_pairs_hook
+from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_common.nk_project_contract import load_project_contract
 from _internal.nk_common.paths import is_nk_proget_online_path
 from .external_tier_rules import (  # noqa: F401
     _EXT_APP_TIER_A_EXACT,
@@ -201,67 +201,14 @@ def _has_reparse_in_root(rp: Path) -> bool:
         cur = cur.parent
 
 
-def _is_explicit_ext_root(rp: Path, real_rp: Path) -> bool:
-    return any(
-        "nk_external_projects" in (pl := [p.lower() for p in c.parts])
-        or ("nk proget" in pl and "locale" in pl)
-        for c in (rp, real_rp)
-    )
-
-
-def _has_hub_markers(real_rp: Path) -> bool:
-    return (
-        (
-            (real_rp / ".agents" / "skills").is_dir()
-            and (real_rp / "scripts" / "tensor_rsi.py").is_file()
-        )
-        or (real_rp / "nk_tracking" / "oracle_holdout").is_dir()
-        or (real_rp / "tests" / "evals").is_dir()
-    )
-
-
-def _has_valid_nk_project_json(real_rp: Path) -> bool:
-    cfg = real_rp / "nk_project.json"
-    if is_reparse_entry(cfg) or not cfg.is_file():
-        return False
-    try:
-        return isinstance(
-            json.loads(cfg.read_text(encoding="utf-8-sig"), object_pairs_hook=no_dup_pairs_hook),
-            dict,
-        )
-    except (OSError, UnicodeDecodeError, ValueError):
-        return False
-
-
 def classify_repo_role(repo_root: Optional[Path] = None) -> str:
-    """
-    Classifica il ruolo repository con precedence ONLINE_READONLY > HUB_SOVEREIGN > EXTERNAL_APP via
-    realpath.
-    """
+    """Classifica RepoRole via nk_project_contract con ONLINE_READONLY massima precedenza."""
     self_real = Path(os.path.realpath(__file__))
     if is_nk_proget_online_path(self_real):
         return "ONLINE_READONLY"
     if repo_root is None:
         return "HUB_SOVEREIGN"
-    rp = Path(repo_root)
-    real_rp = Path(os.path.realpath(str(rp)))
-    if (
-        _has_reparse_in_root(rp)
-        or is_nk_proget_online_path(rp)
-        or is_nk_proget_online_path(real_rp)
-    ):
-        return "ONLINE_READONLY"
-    if _has_hub_markers(real_rp):
-        return "HUB_SOVEREIGN"
-    if _is_explicit_ext_root(rp, real_rp):
-        return "EXTERNAL_APP"
-    if _has_valid_nk_project_json(real_rp):
-        return "EXTERNAL_APP"
-    return (
-        "EXTERNAL_APP"
-        if any((real_rp / d).is_dir() for d in _EXT_ROLE_MARKER_DIRS)
-        else "HUB_SOVEREIGN"
-    )
+    return load_project_contract(repo_root, reparse_fn=is_reparse_entry).repo_role
 
 
 _WIN_SHORT_SEG_RE = re.compile(r"~[0-9]+(?:\.[A-Za-z0-9_~]{0,3})?$")

@@ -273,6 +273,8 @@ def _select_loc_limit(
     pmax, blines, decl = load_shape_limits(target_file, repo_root)
     if kind == "test":
         return (max(pmax, blines), "HIGH", "Test") if pmax else (0, "HIGH", "Test")
+    if kind == "app" and pmax is None:
+        return 0, "LOW", "App"
     if kind == "script" and pmax is None and "_internal" in rel_key.split("/")[1:]:
         blim = max(MAX_INTERNAL_SCRIPT_LOC, blines)
         if loc > blim:

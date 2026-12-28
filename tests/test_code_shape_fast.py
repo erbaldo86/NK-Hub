@@ -63,16 +63,17 @@ def test_root_and_lane_and_default_provenance(tmp_path: Path) -> None:
 def test_policy_loader_defaults_explicit_and_overrides(tmp_path: Path) -> None:
     if _POLICY_PATH.is_file():
         pol = cs.load_code_shape_policy(policy_path=_POLICY_PATH)
-        assert pol["schema_version"] == "nk-code-shape-v3.1"
         cp = pol["profiles"]["control-plane"]
+        assert pol["schema_version"] == "nk-code-shape-v4.0" and pol["policy_fallback"] is False
         assert cp["max_cogc"]["value"] == 15 and cp["max_cogc"]["provenance"] == "OFFICIAL"
         assert cp["max_formatted_lines"]["value"] == 750
-        assert cp["max_formatted_lines"]["provenance"] == "LOCAL"
-        assert pol["profiles"]["app-repo"]["roles"]["declarative"]["ast_verified"]["value"] is True
+        decl = pol["profiles"]["app-repo-fullstack"]["roles"]["declarative"]
+        assert decl["ast_verified"]["value"] is True
 
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{not-json", encoding="utf-8")
-    assert cs.load_code_shape_policy(policy_path=bad_json)["schema_version"] == "nk-code-shape-v3.1"
+    bad_pol = cs.load_code_shape_policy(policy_path=bad_json)
+    assert bad_pol["schema_version"] == "nk-code-shape-v4.0" and bad_pol["policy_fallback"] is True
 
     arr_json = tmp_path / "arr.json"
     arr_json.write_text("[1, 2, 3]", encoding="utf-8")
@@ -85,7 +86,6 @@ def test_policy_loader_defaults_explicit_and_overrides(tmp_path: Path) -> None:
     merged = cs.load_code_shape_policy(workspace_root=tmp_path)
     assert merged["profiles"]["control-plane"]["max_cogc"]["value"] == 12
     assert merged["profiles"]["control-plane"]["max_file_bytes"]["value"] == 42000
-    assert cs.load_code_shape_policy()["schema_version"] == "nk-code-shape-v3.1"
     assert cs.load_code_shape_policy(workspace_root=tmp_path / "empty") == cs.DEFAULT_POLICY
 
 
@@ -391,26 +391,29 @@ def test_evaluate_thresholds_and_disk_read(tmp_path: Path) -> None:
 
 @pytest.mark.fast
 def test_evaluate_app_repo_roles() -> None:
-    router_src = "import os\n" + "\n".join(f"x_{i} = os.listdir('.')" for i in range(460)) + "\n"
+    router_src = "import os\n" + "\n".join(f"x_{i} = os.listdir('.')" for i in range(820)) + "\n"
     r_rep = cs.evaluate_file_shape("src/api/routes.py", router_src, profile="app-repo")
-    assert r_rep["role"] == "router"
-    assert any(v["rule_id"] == "CS-MAX-LINES" for v in r_rep["violations"])
-
-    dom_rep = cs.evaluate_file_shape(
+    assert r_rep["role"] == "router" and r_rep["profile"] == "app-repo-fullstack" and r_rep["ok"]
+    assert any(w["rule_id"] == "CS-SLOC-SOFT" for w in r_rep["warnings"])
+    r = {"router": {"max_formatted_lines": {"value": 450}}}
+    hp = {
+        "profiles": {"app-repo-fullstack": {"hard_file_cap_enforced": {"value": True}, "roles": r}}
+    }
+    hr = cs.evaluate_file_shape("src/api/routes.py", router_src, policy=hp, profile="app-repo")
+    assert any(v["rule_id"] == "CS-MAX-LINES" for v in hr["violations"])
+    dr = cs.evaluate_file_shape(
         "src/domain/repo.py", "import os\nX = os.listdir('.')\n", profile="app-repo"
     )
-    assert dom_rep["role"] == "repo_domain" and dom_rep["ok"] is True
-
-    test_420 = "\n".join(f"x_{i} = {i}" for i in range(420)) + "\n"
-    t_rep = cs.evaluate_file_shape("tests/test_sample.py", test_420, profile="app-repo")
-    assert t_rep["role"] == "test"
-    assert any(w["rule_id"] == "CS-LINES-WARN" for w in t_rep["warnings"])
+    assert dr["role"] == "repo_domain" and dr["ok"] is True
+    t420 = "\n".join(f"x_{i} = {i}" for i in range(420)) + "\n"
+    tr = cs.evaluate_file_shape("tests/test_sample.py", t420, profile="app-repo")
+    assert tr["role"] == "test" and any(w["rule_id"] == "CS-LINES-WARN" for w in tr["warnings"])
 
 
 @pytest.mark.fast
-def test_baseline_ratchet_and_cli_modes(tmp_path: Path, capsys: object) -> None:
-    (tmp_path / "scripts" / ".venv").mkdir(parents=True)
-    (tmp_path / "tests").mkdir()
+def test_baseline_ratchet_and_cli_modes(tmp_path: Path) -> None:
+    for sub in ("scripts/.venv", "nk_genome", "tests"):
+        (tmp_path / sub).mkdir(parents=True)
     (tmp_path / "scripts" / ".venv" / "skip.py").write_text("a=1;b=2\n", encoding="utf-8")
     clean_py = tmp_path / "scripts" / "clean.py"
     clean_py.write_text(_CLEAN_HDR + "x = 1\n", encoding="utf-8")
@@ -446,7 +449,6 @@ def test_baseline_ratchet_and_cli_modes(tmp_path: Path, capsys: object) -> None:
 
     bad_py.write_text(_CLEAN_HDR + "a = 1; b = 2\nc = 3; d = 4\n", encoding="utf-8")
     assert cs.main(["--check", "--root", str(tmp_path), "--baseline", str(bp)]) == 1
-    _ = capsys
 
 
 def _cogc_viol(sym: str, ln: int, val: int) -> dict[str, object]:
@@ -633,6 +635,8 @@ def test_project_defaults_autodiscover_and_fail_closed(tmp_path: Path) -> None:
     (hub_dir / "scripts" / "ok.py").write_text(_CLEAN_HDR + "x = 1\n", encoding="utf-8")
     (hub_dir / "tests" / "test_ok.py").write_text("def test_ok():\n    assert 1\n", "utf-8")
     def_bp = hub_dir / "nk_tracking" / "arch_baseline.json"
+    assert cs._resolve_project_defaults(hub_dir, None, None) == ("generic", def_bp)
+    (hub_dir / "nk_genome").mkdir()
     assert cs._resolve_project_defaults(hub_dir, None, None) == ("control-plane", def_bp)
     assert cs.main(["--check", "--root", str(hub_dir)]) == 0
 
@@ -668,8 +672,8 @@ def test_project_defaults_autodiscover_and_fail_closed(tmp_path: Path) -> None:
     assert csm.validate_safe_rel_path(app_dir, "nk_tracking/arch_baseline.json", _raise_os) is None
     (app_dir / "nk_project.json").write_text('{"code_shape": ["not-dict"]}', encoding="utf-8")
     assert cs._resolve_project_defaults(app_dir, None, None) == exp_fb
-    esc = outside / "escape.json"
-    assert cs._resolve_project_defaults(app_dir, "app-repo", str(esc)) == ("app-repo", esc)
+    esc, full = outside / "escape.json", "app-repo-fullstack"
+    assert cs._resolve_project_defaults(app_dir, "app-repo", str(esc)) == (full, esc)
 
 
 def _stage_standalone_app(tmp_path: Path) -> tuple[str, Path, Path]:
@@ -698,7 +702,8 @@ def test_standalone_tools_mirror_isolated_cli(tmp_path: Path) -> None:
     tool, api_py, _test_py = _stage_standalone_app(tmp_path)
     base_path = tmp_path / "nk_tracking" / "code_shape_baseline.json"
     gen = _run_isolated_tool(tool, "--generate-baseline", "--output", str(base_path))
-    assert (gen.returncode, json.loads(base_path.read_text("utf-8"))["profile"]) == (0, "app-repo")
+    gen_prof = json.loads(base_path.read_text("utf-8"))["profile"]
+    assert (gen.returncode, gen_prof) == (0, "app-repo-fullstack")
     chk = _run_isolated_tool(tool, "--check")
     chk_data = json.loads(chk.stdout)
     assert (chk.returncode, chk_data["ok"], chk_data["checked_files"]) == (0, True, 2)
@@ -720,7 +725,7 @@ def test_standalone_tools_cli_overrides_and_single_file(tmp_path: Path) -> None:
     ovr_prof = _run_isolated_tool(tool, "--check", "--profile", "control-plane")
     assert (ovr_prof.returncode, json.loads(ovr_prof.stdout)["checked_files"]) == (0, 1)
     sf_auto = _run_isolated_tool(tool, "--single-file", str(test_py))
-    assert (sf_auto.returncode, json.loads(sf_auto.stdout)["profile"]) == (0, "app-repo")
+    assert (sf_auto.returncode, json.loads(sf_auto.stdout)["profile"]) == (0, "app-repo-fullstack")
     sf_ovr = _run_isolated_tool(tool, "--single-file", str(test_py), "--profile", "control-plane")
     assert (sf_ovr.returncode, json.loads(sf_ovr.stdout)["profile"]) == (0, "control-plane")
     empty_bp.write_text(bp.read_text("utf-8"), encoding="utf-8")

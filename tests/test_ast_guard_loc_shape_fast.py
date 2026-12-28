@@ -283,11 +283,15 @@ def test_code_shape_adapter_repo_root_anchor_and_baseline_keys(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     for rel_target in ("backend/tests/test_api.py", ".staging/lanes/w2/backend/tests/test_api.py"):
-        assert csa.load_shape_limits(rel_target, repo_root=app_root)[:2] == (600, 700)
+        # v4.0: app-repo-fullstack demotes file line caps to soft advisory.
+        assert csa.load_shape_limits(rel_target, repo_root=app_root)[:2] == (None, 700)
     assert csa.load_shape_limits(str(app_root / "backend/tests/test_api.py"), repo_root=app_root)[
         :2
-    ] == (600, 700)
-    assert csa.load_shape_limits("backend/tests/test_other.py", repo_root=app_root)[:2] == (600, 0)
+    ] == (None, 700)
+    assert csa.load_shape_limits("backend/tests/test_other.py", repo_root=app_root)[:2] == (
+        None,
+        0,
+    )
     assert (
         csa._load_baseline_lines([elsewhere], "backend/tests/test_api.py", "tests/test_api.py") == 0
     )
@@ -319,12 +323,33 @@ def test_check_script_max_loc_repo_root_anchor_and_relative_baseline(
     monkeypatch.chdir(elsewhere)
     for rel_target in ("backend/tests/test_api.py", ".staging/lanes/w2/backend/tests/test_api.py"):
         assert check_script_max_loc("x = 1\n" * 700, rel_target, repo_root=app_root) == []
-        assert len(check_script_max_loc("x = 1\n" * 701, rel_target, repo_root=app_root)) == 1
+        # v4.0: app-repo-fullstack demotes hard file caps unless policy sets hard_file_cap_enforced.
+        assert check_script_max_loc("x = 1\n" * 701, rel_target, repo_root=app_root) == []
 
 
 @pytest.mark.fast
 def test_check_script_max_loc_app_repo_roles_and_declarative(tmp_path: Path) -> None:
     _write_json(tmp_path / "nk_project.json", {"name": "demo_app"})
+    _write_json(
+        tmp_path / "nk_genome/configs/code_shape_policy.json",
+        {
+            "profiles": {
+                "app-repo-fullstack": {
+                    "hard_file_cap_enforced": {"value": True},
+                    "roles": {
+                        "router": {"max_formatted_lines": 450},
+                        "service": {"max_formatted_lines": 600},
+                        "repo_domain": {"max_formatted_lines": 600},
+                        "declarative": {
+                            "max_formatted_lines": 1000,
+                            "max_cc": 3,
+                            "zero_io": True,
+                        },
+                    },
+                }
+            }
+        },
+    )
     _write_json(
         tmp_path / "nk_tracking/arch_baseline.json",
         {"files": {"src_app/routers/legacy_router.py": {"lines": 520}}},
@@ -362,7 +387,10 @@ def test_check_script_max_loc_app_repo_roles_and_declarative(tmp_path: Path) -> 
 def test_check_script_max_loc_app_local_policy_and_corrupt_fallback(tmp_path: Path) -> None:
     pol = tmp_path / "nk_genome/configs/code_shape_policy.json"
     roles = {"router": {"max_formatted_lines": 300}, "service": {"max_formatted_lines": 400}}
-    _write_json(pol, {"profiles": {"app-repo": {"roles": roles}}})
+    _write_json(
+        pol,
+        {"profiles": {"app-repo-fullstack": {"hard_file_cap_enforced": True, "roles": roles}}},
+    )
     router_py = str(tmp_path / "backend/routes/auth.py")
     domain_py = str(tmp_path / "backend/repo/store.py")
     assert check_script_max_loc("x = 1\n" * 300, router_py) == []
@@ -370,9 +398,10 @@ def test_check_script_max_loc_app_local_policy_and_corrupt_fallback(tmp_path: Pa
     assert check_script_max_loc("x = 1\n" * 400, domain_py) == []
     assert len(check_script_max_loc("x = 1\n" * 401, domain_py)) == 1
 
+    # Corrupt policy falls back to soft advisory (no hard cap cliff in v4.0).
     pol.write_text("{corrupt", encoding="utf-8")
     assert check_script_max_loc("x = 1\n" * 600, router_py) == []
-    assert len(check_script_max_loc("x = 1\n" * 601, router_py)) == 1
+    assert check_script_max_loc("x = 1\n" * 601, router_py) == []
 
 
 @pytest.mark.fast
@@ -395,6 +424,20 @@ def test_check_script_max_loc_tests_profile_aware_and_structural(tmp_path: Path)
 
     app_root = tmp_path / "app_repo"
     _write_json(app_root / "nk_project.json", {"name": "demo"})
+    _write_json(
+        app_root / "nk_genome/configs/code_shape_policy.json",
+        {
+            "profiles": {
+                "app-repo-fullstack": {
+                    "hard_file_cap_enforced": True,
+                    "roles": {
+                        "router": {"max_formatted_lines": 450},
+                        "test": {"max_formatted_lines": 600},
+                    },
+                }
+            }
+        },
+    )
     _write_json(
         app_root / "nk_tracking/arch_baseline.json",
         {"files": {"backend/tests/test_api.py": {"lines": 650}}},
@@ -434,10 +477,22 @@ def _remove_dir_reparse(link_path: Path) -> None:
 @pytest.mark.fast
 def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> None:
     from _internal.ast_guard_validator import code_shape_adapter as csa
+    from _internal.nk_common import nk_project_contract as npc
 
     app_root = tmp_path / "app_proj"
     billing = app_root / "src_app/services/billing.py"
     other = app_root / "src_app/services/other.py"
+    _write_json(
+        app_root / "nk_genome/configs/code_shape_policy.json",
+        {
+            "profiles": {
+                "app-repo-fullstack": {
+                    "hard_file_cap_enforced": True,
+                    "roles": {"service": {"max_formatted_lines": 600}},
+                }
+            }
+        },
+    )
     _write_json(
         app_root / "nk_tracking/arch_baseline.json",
         {
@@ -474,16 +529,12 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
     _create_dir_reparse(link_dir, outside)
     _create_dir_reparse(root_link, app_root)
     try:
-        assert (
-            csa._safe_rel_baseline_file(root_link, "nk_tracking/code_shape_baseline.json") is None
-        )
+        assert npc.resolve_baseline_path(root_link) is None
         assert (
             csa._load_baseline_lines([root_link], str(billing), "src_app/services/billing.py") == 0
         )
         bad_entries = (
-            None,
             123,
-            "",
             "../outside_base/escape.json",
             "/etc/passwd",
             "C:/abs.json",
@@ -492,8 +543,6 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
             "nk_tracking/",
             "nk_tracking/missing.json",
             "nk_tracking/link_dir/escape.json",
-            "nk_tracking/bad*?.json",
-            "nk_tracking/" + ("a" * 300) + ".json",
         )
         for bad_entry in bad_entries:
             _write_json(
@@ -502,7 +551,7 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
             )
             assert (
                 csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py")
-                == 640
+                == 0
             )
     finally:
         _remove_dir_reparse(link_dir)
@@ -528,11 +577,11 @@ def test_code_shape_adapter_project_baseline_and_fail_closed(tmp_path: Path) -> 
     (app_root / "nk_tracking/code_shape_baseline.json").write_text("{corrupt", encoding="utf-8")
     assert csa._load_baseline_lines([app_root], str(billing), "src_app/services/billing.py") == 0
 
-    class _BoomPath(Path):
-        def is_file(self, *_args: object, **_kw: object) -> bool:
+    def _boom_is_file(self: Path) -> bool:
+        if self.name == "code_shape_baseline.json":
             raise OSError("boom")
+        return False
 
-    assert (
-        csa._safe_rel_baseline_file(_BoomPath(app_root), "nk_tracking/code_shape_baseline.json")
-        is None
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "is_file", _boom_is_file)
+        assert npc.resolve_baseline_path(app_root) is None

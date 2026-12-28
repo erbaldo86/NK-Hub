@@ -84,8 +84,8 @@ _TEMPLATE_LAYOUT: Dict[str, Tuple[Optional[str], Optional[str]]] = {
     "fullstack": ("backend/src", "frontend"),
 }
 
-_CODE_SHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
-_CODE_SHAPE_PROFILE = "app-repo"
+_CODE_SHAPE_SCHEMA_VERSION = "nk-code-shape-v4.0"
+_CODE_SHAPE_PROFILE = "app-repo-fullstack"
 _RUFF_PRESET_REL = "nk_genome/configs/presets/ruff_nk_v3.toml"
 _VALIDATE_WORKFLOW_REL = ".agents/workflows/validate.md"
 _CODE_SHAPE_MIRRORS: Tuple[Tuple[str, str], ...] = (
@@ -175,8 +175,8 @@ _AST_PURITY_TEST = (
     '        assert target.is_file(), f"Missing {rel}"\n'
     '        assert _sha256_lf(target) == mirrors[rel], f"SHA-256 mismatch: {rel}"\n'
     '    tool = str(ROOT / "tools" / "nk_code_shape.py")\n'
-    '    cmd = [sys.executable, "-I", "-S", "-B", tool, "--check", "--profile", "app-repo"]\n'
-    '    cmd.extend(["--root", str(ROOT)])\n'
+    '    cmd = [sys.executable, "-I", "-S", "-B", tool, "--check", "--profile"]\n'
+    '    cmd.extend(["app-repo-fullstack", "--root", str(ROOT)])\n'
     "    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=30)\n"
     "    assert proc.returncode == 0, proc.stderr or proc.stdout\n"
     '    assert json.loads(proc.stdout)["ok"] is True\n'

@@ -1,6 +1,6 @@
 ---
 trigger: model_decision
-description: "CLI sovrane NK Hub LeanCore v5.1: ADR MADR-Lite, RSI loop, Tensor RSI, AppSec e verify."
+description: "CLI sovrane NK Core: ADR MADR-Lite, RSI loop, Tensor RSI, AppSec e verify."
 ---
 # CLI Sovrane ADR e RSI
 * Valida architettura con `python -B -u scripts/adr_engine.py --verify --check-invariants --json`.

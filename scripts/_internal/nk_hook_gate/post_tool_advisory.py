@@ -10,12 +10,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from _internal.nk_common.io import is_reparse_entry
+from _internal.nk_common.nk_project_contract import (
+    is_legacy_v1_baseline,
+    load_project_contract,
+    resolve_baseline_path,
+)
+from _internal.nk_common.paths import is_nk_proget_online_path
 
 __all__ = ["evaluate_post_tool_advisory", "handle_post_tool_use_cli"]
 
 _MAX_FILE_BYTES = 256 * 1024
-_CODESHAPE_SCHEMA_VERSION = "nk-code-shape-v3.1"
-_LEGACY_V1_POLICY = "NK-DeepModule-v1"
 _STAGING_PREFIX_RE = re.compile(r"^(?:.*/)?\.staging/(?:lanes/[^/]+/)?", re.IGNORECASE)
 _WRITE_TOOLS = frozenset(
     {
@@ -106,6 +110,10 @@ def _resolve_valid_py_target(raw_path: str, project_root: Path) -> Optional[Path
     norm_target = Path(os.path.normpath(os.path.abspath(str(joined))))
     if norm_target.suffix.lower() != ".py":
         return None
+    if is_nk_proget_online_path(norm_target) or is_nk_proget_online_path(
+        Path(os.path.realpath(str(norm_target)))
+    ):
+        return None
     norm_proj = Path(os.path.normpath(os.path.abspath(str(project_root))))
     repo_root = _resolve_repo_root(norm_target, norm_proj)
     stop_root = norm_proj if _is_strict_ancestor(norm_proj, repo_root) else repo_root
@@ -139,55 +147,11 @@ def _compute_rel_path(norm_target: Path, repo_root: Path) -> str:
     return _STAGING_PREFIX_RE.sub("", raw_rel).lstrip("/") or norm_target.name
 
 
-def _normalize_safe_baseline_rel(raw: Any) -> Optional[str]:
-    if not isinstance(raw, str):
-        return None
-    clean = raw.strip().replace("\\", "/")
-    if not clean or clean.startswith("/") or clean.endswith("/"):
-        return None
-    if ":" in clean or "\x00" in clean:
-        return None
-    parts = clean.split("/")
-    if any(part in ("", ".", "..") or part.endswith((".", " ")) for part in parts):
-        return None
-    return "/".join(parts)
-
-
-def _read_project_baseline_rel(repo_root: Path) -> tuple[bool, Optional[str]]:
-    proj_path = repo_root / "nk_project.json"
-    if _has_reparse_in_chain(proj_path, stop_at=repo_root):
-        return True, None
-    if not proj_path.is_file():
-        return False, None
-    try:
-        proj_data = json.loads(proj_path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return True, None
-    if not isinstance(proj_data, dict):
-        return True, None
-    cs_cfg = proj_data.get("code_shape")
-    raw_bl = cs_cfg.get("baseline") if isinstance(cs_cfg, dict) else None
-    if raw_bl is None or (isinstance(raw_bl, str) and not raw_bl.strip()):
-        return False, None
-    return True, _normalize_safe_baseline_rel(raw_bl)
-
-
 def _resolve_baseline_path(repo_root: Path) -> Optional[Path]:
-    configured, safe_rel = _read_project_baseline_rel(repo_root)
-    if not configured:
-        default_path = repo_root / "nk_tracking" / "arch_baseline.json"
-        return None if _has_reparse_in_chain(default_path, stop_at=repo_root) else default_path
-    if safe_rel is None:
-        return None
-    cand = repo_root.joinpath(*safe_rel.split("/"))
-    try:
-        if _has_reparse_in_chain(cand, stop_at=repo_root) or not cand.resolve().is_relative_to(
-            repo_root.resolve()
-        ):
-            return None
-    except (OSError, ValueError):
-        return None
-    return cand
+    contract = load_project_contract(
+        repo_root, reparse_fn=is_reparse_entry, check_root_ancestors=False
+    )
+    return resolve_baseline_path(repo_root, contract=contract, reparse_fn=is_reparse_entry)
 
 
 def _load_baseline_dict(repo_root: Path) -> Optional[Dict[str, Any]]:
@@ -200,10 +164,7 @@ def _load_baseline_dict(repo_root: Path) -> Optional[Dict[str, Any]]:
         return None
     if not isinstance(data, dict):
         return None
-    if (
-        str(data.get("policy") or "") == _LEGACY_V1_POLICY
-        and str(data.get("schema_version") or "") != _CODESHAPE_SCHEMA_VERSION
-    ):
+    if is_legacy_v1_baseline(data):
         return None
     return data
 
@@ -224,9 +185,12 @@ def _evaluate_python_file(norm_target: Path, project_root: Path) -> Optional[Dic
     from _internal.nk_common import code_shape
 
     repo_root = _resolve_repo_root(norm_target, project_root)
-    has_app = (repo_root / "nk_project.json").is_file()
-    is_hub = (repo_root / ".agents" / "skills").is_dir()
-    profile = "app-repo" if (has_app and not is_hub) else "control-plane"
+    contract = load_project_contract(
+        repo_root, reparse_fn=is_reparse_entry, check_root_ancestors=False
+    )
+    if contract.online_readonly:
+        return None
+    profile = contract.profile
     rel_path = _compute_rel_path(norm_target, repo_root)
     raw_bytes = norm_target.read_bytes()
     policy = code_shape.load_code_shape_policy(workspace_root=repo_root)

@@ -195,18 +195,43 @@ def _handle_append_cli(
     return payload, 0
 
 
-def _resolve_default_root(raw_root: Optional[str]) -> Path:
+def _resolve_ecosystem_index_root(hub_root: Path) -> Path:
+    candidates: List[Path] = []
+    if len(hub_root.parents) > 1:
+        candidates.append(hub_root.parents[1] / "index")
+    if hub_root.parents:
+        candidates.append(hub_root.parent / "index")
+    for cand in candidates:
+        if (
+            not _is_reparse_or_link(cand)
+            and cand.is_dir()
+            and not _is_reparse_or_link(cand / "ECOSYSTEM_INDEX.json")
+            and (cand / "ECOSYSTEM_INDEX.json").is_file()
+            and not _is_reparse_or_link(cand / "DECISIONS.md")
+            and (cand / "DECISIONS.md").is_file()
+        ):
+            return cand.resolve()
+    return hub_root
+
+
+def _resolve_default_root(raw_root: Optional[str], *, verify_ecosystem: bool = False) -> Path:
     if raw_root is not None and str(raw_root).strip():
         return Path(str(raw_root).strip()).resolve()
     here = Path(__file__).resolve()
+    hub_root = here.parents[3] if len(here.parents) > 3 else here.parent
     for anc in here.parents:
         if anc.name == ".staging":
-            return anc.parent
+            hub_root = anc.parent
+            break
         if anc.name == "scripts" and anc.parent.name != ".staging":
             if anc.parent.parent.name == "lanes" and anc.parent.parent.parent.name == ".staging":
-                return anc.parent.parent.parent.parent
-            return anc.parent
-    return here.parents[3] if len(here.parents) > 3 else here.parent
+                hub_root = anc.parent.parent.parent.parent
+            else:
+                hub_root = anc.parent
+            break
+    if verify_ecosystem:
+        return _resolve_ecosystem_index_root(hub_root)
+    return hub_root
 
 
 def _decisions_deleted_in_overlay(overlay_ctx: Any) -> bool:
@@ -366,7 +391,10 @@ def _load_lane_deleted(lane_dir: Path) -> Tuple[str, ...]:
 
 def _run_cli_main(args: Any) -> Tuple[Dict[str, Any], int]:
     """Valida root/lane_id ed esegue il dispatch CLI ADR catturando errori di I/O o schema."""
-    root = _resolve_default_root(args.root)
+    want_eco_default = bool(getattr(args, "verify_ecosystem", False)) and not getattr(
+        args, "parent_decisions", None
+    )
+    root = _resolve_default_root(args.root, verify_ecosystem=want_eco_default)
     if not root.exists() or not root.is_dir():
         return {"passed": False, "error": f"root_not_directory: {root}"}, 2
     try:

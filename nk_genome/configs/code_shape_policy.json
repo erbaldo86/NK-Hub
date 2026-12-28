@@ -1,13 +1,22 @@
 {
-  "schema_version": "nk-code-shape-v3.1",
-  "description": "Single Source of Truth (SSOT) for NK-CodeShape-v3.1 dual-profile code shape, complexity, and modularity policy.",
+  "schema_version": "nk-code-shape-v4.0",
+  "description": "Single Source of Truth (SSOT) for NK-CodeShape-v4.0 tri-profile code shape, complexity, and modularity policy.",
+  "profile_aliases": {
+    "app-repo": "app-repo-fullstack"
+  },
   "profiles": {
     "control-plane": {
-      "description": "Control-plane repositories (NK_Hub, NK_Cabina): single-envelope limits with AST-verified declarative exemption and complexity gates.",
-      "applies_to": [
+      "description": "Control-plane repositories: single-envelope hard limits with AST-verified declarative exemption and complexity gates.",
+      "applies_to_examples": [
+        "NK Core",
+        "NK Cabina",
         "NK_Hub",
         "NK_Cabina"
       ],
+      "hard_file_cap_enforced": {
+        "value": true,
+        "provenance": "LOCAL"
+      },
       "max_formatted_lines": {
         "value": 750,
         "provenance": "LOCAL"
@@ -112,18 +121,45 @@
         "value": true,
         "provenance": "LOCAL",
         "blocking": false
-      }
+      },
+      "recommended_tools": [
+        "ruff"
+      ]
     },
-    "app-repo": {
-      "description": "NK-DeepModule-v1 profile compatible with ADR-0021 for 7 app repositories in NK Proget/Locale/* and future projects.",
+    "app-repo-fullstack": {
+      "description": "Fullstack application repositories (alias: app-repo): function complexity enforced, file byte/line caps demoted to soft advisory > 800 SLOC.",
+      "aliases": [
+        "app-repo"
+      ],
       "standard": "NK-DeepModule-v1",
       "adr_reference": "ADR-0021",
-      "applies_to": [
-        "NK Proget/Locale/*"
+      "applies_to_examples": [
+        "NK Cloud Platform",
+        "NK Drive",
+        "NK Fascicoli",
+        "NK Pratiche",
+        "NK Bandi",
+        "NK Studio CRM",
+        "NK Addon Copilot",
+        "projects/NK Progetti/*"
+      ],
+      "hard_file_cap_enforced": {
+        "value": false,
+        "provenance": "LOCAL"
+      },
+      "recommended_tools": [
+        "ruff",
+        "basedpyright",
+        "tach"
       ],
       "line_length": {
         "value": 100,
         "provenance": "LOCAL"
+      },
+      "sloc_fmt_soft": {
+        "value": 800,
+        "provenance": "LOCAL",
+        "blocking": false
       },
       "max_cogc": {
         "value": 15,
@@ -178,33 +214,54 @@
       },
       "roles": {
         "router": {
-          "max_formatted_lines": {
-            "value": 450,
-            "provenance": "LOCAL"
+          "max_formatted_lines_soft": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
           },
-          "max_file_bytes": {
-            "value": 28000,
-            "provenance": "LOCAL"
-          }
-        },
-        "service": {
           "max_formatted_lines": {
-            "value": 600,
-            "provenance": "LOCAL"
-          },
-          "max_file_bytes": {
-            "value": 36000,
-            "provenance": "LOCAL"
-          }
-        },
-        "repo_domain": {
-          "max_formatted_lines": {
-            "value": 600,
-            "provenance": "LOCAL"
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
           },
           "max_file_bytes": {
             "value": 44000,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
+          }
+        },
+        "service": {
+          "max_formatted_lines_soft": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
+          },
+          "max_formatted_lines": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
+          },
+          "max_file_bytes": {
+            "value": 44000,
+            "provenance": "LOCAL",
+            "blocking": false
+          }
+        },
+        "repo_domain": {
+          "max_formatted_lines_soft": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
+          },
+          "max_formatted_lines": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
+          },
+          "max_file_bytes": {
+            "value": 44000,
+            "provenance": "LOCAL",
+            "blocking": false
           }
         },
         "declarative": {
@@ -226,31 +283,90 @@
           },
           "max_formatted_lines_soft": {
             "value": 800,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
           },
           "max_formatted_lines": {
             "value": 1000,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
           },
           "max_file_bytes": {
             "value": 44000,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
           }
         },
         "test": {
           "max_formatted_lines_warn": {
             "value": 400,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
+          },
+          "max_formatted_lines_soft": {
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
           },
           "max_formatted_lines": {
-            "value": 600,
-            "provenance": "LOCAL"
+            "value": 800,
+            "provenance": "LOCAL",
+            "blocking": false
           },
           "max_file_bytes": {
             "value": 44000,
-            "provenance": "LOCAL"
+            "provenance": "LOCAL",
+            "blocking": false
           }
         }
+      }
+    },
+    "generic": {
+      "description": "Generic, floor-only orchestration, docs, or non-Python repositories (Go, Rust, JVM, etc.): advisory-only soft shape defaults.",
+      "applies_to_examples": [
+        "NK Board",
+        "NK Atlante",
+        "Autopilot Kit",
+        "NK Autopilot Connectors",
+        "NK Brand Identity",
+        "NK EU AI Act Presentazione",
+        "NK Studio Lab Progettazione",
+        "go.mod",
+        "Cargo.toml",
+        "external/*"
+      ],
+      "hard_file_cap_enforced": {
+        "value": false,
+        "provenance": "LOCAL"
+      },
+      "recommended_tools": [],
+      "line_length": {
+        "value": 100,
+        "provenance": "LOCAL"
+      },
+      "sloc_fmt_soft": {
+        "value": 800,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "forbid_test_name_regex": {
+        "value": "^test_(w|ws|round)\\d+",
+        "provenance": "LOCAL"
+      },
+      "require_role_header": {
+        "value": false,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "require_module_docstring": {
+        "value": false,
+        "provenance": "LOCAL",
+        "blocking": false
+      },
+      "require_dunder_all": {
+        "value": false,
+        "provenance": "LOCAL",
+        "blocking": false
       }
     }
   }

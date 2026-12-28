@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 from _internal.nk_common.io import is_reparse_entry, read_json_safe
+from _internal.nk_common.nk_project_contract import resolve_profile
 from _internal.nk_verify_engine import VERIFY_SCHEMA_VERSION, build_sanitized_env  # noqa: F401
 from _internal.nk_verify_engine.sarif_parsers import (  # noqa: F401
     _CLI_PARSERS,
@@ -104,7 +105,13 @@ _RICH_PROPS = (
     "confidence",
     "repro_hint",
     "origin",
+    "metric",
+    "symbol_name",
+    "baseline",
+    "current",
+    "delta",
 )
+_STRUCT_CS_PROPS = ("metric", "symbol_name", "baseline", "current", "delta")
 _NOISE_RULE_IDS = frozenset(("B404", "B603", "IMPORT-UNTYPED", "TRY004"))
 
 
@@ -143,7 +150,9 @@ def _norm_dedup_entry(raw: Dict[str, Any]) -> Tuple[Tuple[str, int, str], Dict[s
     }
     for k in _RICH_PROPS:
         val = (raw.get("evidence") or raw.get("prover_evidence")) if k == "evidence" else raw.get(k)
-        if val not in (None, ""):
+        if k in _STRUCT_CS_PROPS and k in raw:
+            entry[k] = val
+        elif val not in (None, ""):
             entry[k] = val
     return (fp.lower(), ln, rid if rid else msg[:80]), entry
 
@@ -303,14 +312,7 @@ def _build_ruff_cmd(root: Path, ruff_excl: str) -> List[str]:
 
 
 def _resolve_code_shape_profile(root: Path) -> str:
-    proj = root / "nk_project.json"
-    has_app = not is_reparse_entry(proj) and proj.is_file()
-    is_hub = (root / ".agents" / "skills").is_dir()
-    is_cp = (not has_app or is_hub) and (
-        (root / ".cabina_control_plane").is_file()
-        or ((root / "scripts").is_dir() and (root / "nk_genome").is_dir())
-    )
-    return "control-plane" if is_cp else "app-repo"
+    return resolve_profile(root, reparse_fn=is_reparse_entry)
 
 
 def _load_code_shape_baseline(root: Path) -> Dict[str, Any]:
@@ -327,7 +329,7 @@ def _run_code_shape_guard(
     prof = _resolve_code_shape_profile(root)
     if should_skip_code_shape(root, prof, base):
         return []
-    if prof == "app-repo" and is_legacy_v1_baseline(base):
+    if prof == "app-repo-fullstack" and is_legacy_v1_baseline(base):
         base = {}
     from _internal.nk_common import code_shape as cs
 
@@ -349,7 +351,9 @@ def _run_code_shape_guard(
     for r in cs.evaluate_baseline_ratchet(reports, base, policy=pol)["regressions"]:
         fp, rid, sym = r["file_path"], r["rule_id"], str(r.get("symbol_name") or "")
         ln = int(r.get("line_number") or 0) or lmap.get((fp, rid, sym), lmap.get((fp, rid, ""), 1))
-        out.append(_mk("ast_guard", rid, fp, ln, "HIGH", r["message"], root))
+        finding = _mk("ast_guard", rid, fp, ln, "HIGH", r["message"], root)
+        finding.update({k: r.get(k) for k in _STRUCT_CS_PROPS})
+        out.append(finding)
     return out
 
 

@@ -266,13 +266,15 @@ def test_cli_check_multilayout_and_override(tmp_path: Path, capsys: pytest.Captu
     _write_py(tmp_path / "src" / "app_mod.py")
     _write_py(tmp_path / "tests" / "test_app.py", "def test_ok():\n    assert 1\n")
     _write_py(tmp_path / "build_pkg.py")
-    assert cs.main(["--check", "--root", str(tmp_path), "--json"]) == 0
+    cli_args = ["--check", "--root", str(tmp_path), "--profile", "control-plane", "--json"]
+    assert cs.main(cli_args) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is True and out["checked_files"] == 3
 
     cfg = {"code_shape": {"scan_dirs": ["build_pkg.py", "src"]}}
     (tmp_path / "nk_project.json").write_text(json.dumps(cfg), encoding="utf-8")
-    assert cs.main(["--check", "--root", str(tmp_path), "--json"]) == 0
+    cli_args = ["--check", "--root", str(tmp_path), "--profile", "control-plane", "--json"]
+    assert cs.main(cli_args) == 0
     ovr = json.loads(capsys.readouterr().out)
     assert ovr["ok"] is True and ovr["checked_files"] == 2
 

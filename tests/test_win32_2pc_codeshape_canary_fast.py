@@ -267,8 +267,8 @@ def test_code_shape_preswap_external_app_and_promote_integration(tmp_path: Path)
             ("scripts/ignored_in_app.py", _build_procedural_lines(760)),
         ],
     )
-    with pytest.raises(TwoPhaseCommitError, match=f"{_ERR_REG}.*CS-MAX-LINES"):
-        _run_ratchet(app_repo, [("src_app/router.py", _build_procedural_lines(460))])
+    with pytest.raises(TwoPhaseCommitError, match=f"{_ERR_REG}.*QD-INDENT-GOLFING"):
+        _run_ratchet(app_repo, [("src_app/router.py", b"a = 1; b = 2\n")])
 
     hub_repo = tmp_path / "hub_promote"
     _write_policy_file(hub_repo)
@@ -537,21 +537,21 @@ def test_code_shape_preswap_external_v31_without_policy_and_custom_baseline(
     }
     proj_fp = app / "nk_project.json"
     proj_fp.write_text(json.dumps(proj_doc), encoding="utf-8")
-    router_bytes = _build_procedural_lines(460)
+    router_bytes = _build_procedural_lines(460) + b"a = 1; b = 2\n"
     router_fp = app / "src_app" / "router.py"
     router_fp.write_bytes(router_bytes)
 
-    with pytest.raises(TwoPhaseCommitError, match=f"{_ERR_REG}.*CS-MAX-LINES"):
+    with pytest.raises(TwoPhaseCommitError, match=f"{_ERR_REG}.*QD-INDENT-GOLFING"):
         _run_ratchet(app, [("src_app/router.py", router_bytes)])
 
-    bl_doc = generate_baseline(app, profile="app-repo", scan_dirs=("src_app",))
+    bl_doc = generate_baseline(app, profile="app-repo-fullstack", scan_dirs=("src_app",))
     bl_bytes = json.dumps(bl_doc).encode("utf-8")
     bl_fp = app / "code_shape_baseline.json"
     bl_fp.write_bytes(bl_bytes)
 
     _run_ratchet(app, [("src_app/router.py", router_bytes)])
     with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
-        _run_ratchet(app, [("src_app/router.py", _build_procedural_lines(465))])
+        _run_ratchet(app, [("src_app/router.py", router_bytes + b"c = 3; d = 4\n")])
     with pytest.raises(TwoPhaseCommitError, match=_ERR_REG):
         _run_ratchet(
             app, [("src_app/router.py", router_bytes)], [("code_shape_baseline.json", bl_fp)]
