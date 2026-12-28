@@ -12,7 +12,7 @@
 * Profilo `app-repo`: rispetta `NK-DeepModule-v1` e `ADR-0021` Role Bands, vieta golfing, alias opachi e test append-only.
 
 ## Perimetro e Sviluppo Locale
-* Crea applicazioni esterne solo in `NK Proget/Locale/<Nome>/`; `NK Proget/Online/` resta in sola lettura.
+* Crea applicazioni esterne solo in `projects/NK Progetti/<Nome>/`; `NK Proget/Online/` resta in sola lettura.
 * L'hook `nk_hook_gate.py write-gate` protegge `NK Proget/Online/`, segreti/env e isolamento esterno.
 * Usa branch Git standard e test diretti su disco NTFS locale con `python -B -m pytest -q --tb=short --no-header --maxfail=3`.
 
@@ -20,7 +20,7 @@
 * `/adr` (`DECISIONS.md`): redigi voci MADR-Lite (`<= 250` parole) con invarianti AST e verifica `adr_engine.py --verify --check-invariants`.
 * `/rsi` (`rsi_loop.py` e `tensor_rsi.py`): esegui convergenza RSI con SBFL Ochiai e Blind Panel su modifiche critiche.
 * `/validate` (`nk_verify_engine.py`, opt-in o pre-release): validazione pulita in sola lettura secondo `nk_genome/validator/CHARTER.md`.
-* `/swarm` e `/teamwork`: orchestrazione multi-agente su richiesta.
+* `/swarm` e `/teamwork`: orchestrazione multi-agente utilizzabile liberamente su tutti i piani dell'ecosistema.
 
 ## Test, Qualita e Lock
 * Mantieni i test modulari per dominio (`<= 750` righe / `<= 42` KB su `control-plane` per `ADR-0064`; `400/600` `SLOC_fmt`, `<= 44` KB su `app-repo`). Vieta file append-only `test_w[0-9]*`, `test_ws*`, `test_round*`.
